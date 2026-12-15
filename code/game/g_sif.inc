@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The generated call table and the interpreter replace the same SDK functions.
+SIF(ps2_stubs, sceSifInitRpc)
+SIF(ps2_stubs, sceSifBindRpc)
+SIF(ps2_syscalls, sceSifCallRpc)
+SIF(ps2_stubs, sceSifCheckStatRpc)
+SIF(ps2_stubs, sceSifInitCmd)
+SIF(ps2_stubs, sceSifAddCmdHandler)
+SIF(ps2_syscalls, sceSifSendCmd)
+SIF(ps2_stubs, sceSifSetDma)
+SIF(ps2_stubs, sceSifWriteBackDCache)
+SIF(ps2_stubs, sceSifRebootIop)
+SIF(ps2_stubs, sceSifSyncIop)
+SIF(ps2_syscalls, sceSifLoadModule)
+SIF(ps2_stubs, sceSifAllocIopHeap)
+SIF(ps2_stubs, sceSifInitIopHeap)
