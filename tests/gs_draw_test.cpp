@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <array>
+#include <bit>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include "gs/gs_state.h"
+#include "shim.h"
+
+PS2Runtime *g_rt;
+uint8_t *g_ram;
+void shim_missing(const std::string &name) {
+    std::fprintf(stderr, "Missing shim call %s\n", name.c_str());
+    std::exit(1);
+}
+void k_intc_raise(int) {}
+uint64_t k_vblank_count() { return 0; }
+
+static int failures;
+#define CHECK(expr) do { if (!(expr)) { ++failures; std::fprintf(stderr, "Line %d failed: %s\n", __LINE__, #expr); } } while (0)
+
+static void reg(int id, uint64_t value) {
+    const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
+    gif_write(reinterpret_cast<const uint8_t *>(packet), 2, 3);
+}
+
+static uint32_t hash_pixel(uint32_t hash, uint32_t pixel) {
+    return (hash ^ pixel) * 16777619u;
+}
+
+static void layouts() {
+    // Reference fingerprints calculated from the independent PCSX2 GSTables.cpp
+    // page/block/column tables. Walk two pages on each axis with a six-unit
+    // stride and an unaligned base near the end of VRAM.
+    struct Layout { int psm, width, height; uint32_t hash; };
+    constexpr Layout cases[] = {
+        {PSMCT32, 64, 32, 0x9f56bdc5u},
+        {PSMCT24, 64, 32, 0x3656bdc5u},
+        {PSMCT16, 64, 64, 0x11f6d7e8u},
+        {PSMCT16S, 64, 64, 0xeb4f0974u},
+        {PSMT8, 128, 64, 0x3f65085au},
+        {PSMT8H, 64, 32, 0xc3e2c292u},
+        {PSMT4, 128, 128, 0xc7bd8b4cu},
+        {PSMT4HL, 64, 32, 0xf285ab82u},
+        {PSMT4HH, 64, 32, 0x810e2bdcu},
+        {PSMZ32, 64, 32, 0x25777dc5u},
+        {PSMZ24, 64, 32, 0x1a777dc5u},
+        {PSMZ16, 64, 64, 0x2386db70u},
+        {PSMZ16S, 64, 64, 0x1e5340acu},
+    };
+    for (uint32_t i = 0; i < (1u << 20); ++i)
+        gs_vram[i] = ((i ^ 0x591ac73du) * 0x9e3779b9u) ^ (i * i);
+    for (const auto &layout : cases) {
+        uint32_t hash = 2166136261u;
+        for (int y = 0; y < 2 * layout.height; ++y)
+            for (int x = 0; x < 2 * layout.width; ++x)
+                hash = hash_pixel(hash, gs_px_read(layout.psm, 16371, 6, x, y));
+        if (hash != layout.hash) std::fprintf(stderr, "PSM %02x hash %08x\n", layout.psm, hash);
+        CHECK(hash == layout.hash);
+    }
+
+    gs_vram[0] = 0x56341298;
+    gs_px_write(PSMCT24, 0, 1, 0, 0, 0xabcdef);
+    CHECK(gs_vram[0] == 0x56abcdef);
+    gs_px_write(PSMT4HL, 0, 1, 0, 0, 0x1a);
+    gs_px_write(PSMT4HH, 0, 1, 0, 0, 0x27);
+    CHECK(gs_vram[0] == 0x7aabcdef);
+    gs_px_write(PSMT8H, 0, 1, 0, 0, 0x29b);
+    CHECK(gs_vram[0] == 0x9babcdef);
+    gs_px_write(PSMCT16, 0, 1, 8, 0, 0x4321);
+    CHECK(gs_vram[0] == 0x4321cdef);
+    gs_px_write(PSMT8, 0, 2, 8, 0, 0x56);
+    gs_px_write(PSMT4, 0, 2, 8, 0, 0x7);
+    CHECK(gs_vram[0] == 0x4356c7ef);
+    gs_vram[25 * 64] = 0xaa000000;
+    gs_px_write(PSMZ24, 1, 1, 0, 0, 0x654321);
+    CHECK(gs_vram[25 * 64] == 0xaa654321);
+}
+
+static void target(int psm = PSMCT32) {
+    std::memset(gs_reg, 0, sizeof gs_reg);
+    std::memset(gs_vram, 0, 4 * 1024 * 1024);
+    reg(R_FRAME_1, 2ull << 16 | uint64_t(psm) << 24);
+    reg(R_ZBUF_1, 0x40 | 1ull << 32);
+    reg(R_COLCLAMP, 1);
+    reg(R_SCISSOR_1, 127ull << 16 | 127ull << 48);
+}
+
+static void vertex(int x, int y, int u = 0, int v = 0, uint32_t z = 0) {
+    reg(R_UV, uint64_t(u * 16) | uint64_t(v * 16) << 16);
+    reg(R_XYZ2, uint64_t(x * 16) | uint64_t(y * 16) << 16 | uint64_t(z) << 32);
+}
+
+static void sprite(int x, int y, int w, int h, int u, int v, int opts) {
+    reg(R_PRIM, 6 | opts);
+    vertex(x, y);
+    vertex(x + w, y + h, u, v);
+}
+
+static uint64_t tex0(int bp, int psm, int tw, int th) {
+    return uint64_t(bp) | 2ull << 14 | uint64_t(psm) << 20 |
+           uint64_t(tw) << 26 | uint64_t(th) << 30 | 1ull << 34 | 1ull << 35;
+}
+
+static void transfer_and_sample() {
+    target();
+    constexpr uint64_t texture = 0x1000, palette = 0x1800;
+    constexpr int textured_uv = (1 << 4) | (1 << 8);
+    reg(R_BITBLTBUF, texture << 32 | 1ull << 48);
+    reg(R_TRXREG, 8 | 8ull << 32);
+    reg(R_TRXDIR, 0);
+    // Fill one PSMCT32 block through an IMAGE packet. Its first two columns
+    // expose different byte and nibble lanes when read as indexed textures.
+    std::array<uint32_t, 68> packet{};
+    packet[0] = 0x8010;
+    packet[1] = 2u << 26;
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x)
+            packet[4 + y * 8 + x] = 0x76543210u + 0x01010101u * (x + y);
+    gif_write(reinterpret_cast<const uint8_t *>(packet.data()), 17, 3);
+    CHECK(gs_px_read(PSMCT16, texture, 1, 0, 0) == 0x3210);
+    CHECK(gs_px_read(PSMCT16S, texture, 1, 8, 0) == 0x7654);
+    CHECK(gs_px_read(PSMCT24, texture, 1, 0, 0) == 0x543210);
+    for (int i = 0; i < 256; ++i) {
+        int j = (i & 0xe7) | ((i & 0x10) >> 1) | ((i & 8) << 1);
+        gs_px_write(PSMCT32, palette, 1, j % 16, j / 16, 0x80000000u | i);
+    }
+    reg(R_TEX0_1, tex0(texture, PSMT8, 4, 4) | palette << 37 | 1ull << 61);
+    sprite(0, 0, 16, 16, 16, 16, textured_uv);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 0, 0) == 0x80000010);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 8, 0) == 0x80000054);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 0, 2) == 0x80000036);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 0, 4) == 0x80000016);
+
+    for (int i = 0; i < 16; ++i)
+        gs_px_write(PSMCT32, palette, 1, i % 8, i / 8, 0x80001000u | i);
+    reg(R_TEX0_1, tex0(texture, PSMT4, 5, 4) | palette << 37 | 1ull << 61);
+    sprite(0, 0, 32, 16, 32, 16, textured_uv);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 0, 0) == 0x80001000);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 8, 0) == 0x80001002);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 16, 0) == 0x80001004);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 24, 0) == 0x80001006);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 0, 2) == 0x80001001);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 0, 4) == 0x80001006);
+
+    // The high formats transfer packed indexes but update only the high lane.
+    for (int psm : {PSMT8H, PSMT4HL, PSMT4HH}) {
+        gs_px_write(PSMCT32, texture, 1, 0, 0, 0x56123456);
+        reg(R_BITBLTBUF, texture << 32 | 1ull << 48 | uint64_t(psm) << 56);
+        reg(R_TRXREG, 1 | 1ull << 32);
+        reg(R_TRXDIR, 0);
+        reg(R_HWREG, 0x3b);
+        const uint32_t expected = psm == PSMT8H ? 0x3b123456 :
+                                  psm == PSMT4HL ? 0x5b123456 : 0xb6123456;
+        CHECK(gs_px_read(PSMCT32, texture, 1, 0, 0) == expected);
+        reg(R_BITBLTBUF, texture | 1ull << 16 | uint64_t(psm) << 24);
+        reg(R_TRXDIR, 1);
+        uint8_t index = 0;
+        CHECK(gs_read_fifo(&index, 1) == 1);
+        CHECK(index == (psm == PSMT8H ? 0x3b : 0x0b));
+    }
+}
+
+static void clut_16bit() {
+    target();
+    constexpr int texture = 0x1000, palette = 0x1800;
+    constexpr int textured_uv = (1 << 4) | (1 << 8);
+    const uint64_t indexed = tex0(texture, PSMT4, 0, 0) | uint64_t(palette) << 37 |
+                             uint64_t(PSMCT16S) << 51 | 5ull << 56 | 1ull << 61;
+    gs_px_write(PSMT4, texture, 2, 0, 0, 9);
+    gs_px_write(PSMCT16S, palette, 1, 1, 1, 0x8000);
+    reg(R_TEXA, 0x20 | 1 << 15 | 0x70ull << 32);
+    reg(R_TEX0_1, indexed);
+    sprite(0, 0, 1, 1, 0, 0, textured_uv);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 0, 0) == 0x70000000);
+    gs_px_write(PSMCT16S, palette, 3, 89, 65, 0x001f);
+    reg(R_TEXCLUT, 3 | 5 << 6 | 65 << 12);
+    reg(R_TEX0_1, indexed | 1ull << 55);
+    sprite(0, 0, 1, 1, 0, 0, textured_uv);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 0, 0) == 0x200000ff);
+}
+
+static void dither() {
+    constexpr int matrix[4][4] = {{-4, 1, -2, 3}, {2, -3, 0, -1}, {-2, 3, -4, 1}, {0, -1, 2, -3}};
+    for (int psm : {PSMCT16, PSMCT16S, PSMCT32}) {
+        target(psm);
+        uint64_t dimx = 0;
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x)
+                dimx |= uint64_t((matrix[y][x] & 7) | 8) << ((4 * y + x) * 4);
+        reg(R_DIMX, dimx);
+        reg(R_RGBAQ, 0x80ff0008);
+        sprite(0, 0, 4, 4, 0, 0, 0);
+        CHECK(gs_px_read(psm, 0, 2, 0, 0) == (psm == PSMCT32 ? 0x80ff0008u : 0xfc01u));
+        reg(R_DTHE, 1);
+        sprite(0, 0, 4, 4, 0, 0, 0);
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x)
+                CHECK(gs_px_read(psm, 0, 2, x, y) ==
+                      (psm == PSMCT32 ? 0x80ff0008u : 0xfc00u | unsigned(matrix[y][x] >= 0)));
+    }
+    target(PSMCT16);
+    reg(R_DTHE, 1);
+    reg(R_DIMX, 4);                            // -4 at the first pixel
+    reg(R_RGBAQ, 0x80000001);
+    sprite(0, 0, 1, 1, 0, 0, 0);
+    CHECK(gs_px_read(PSMCT16, 0, 2, 0, 0) == 0x8000);
+    reg(R_COLCLAMP, 0);
+    sprite(0, 0, 1, 1, 0, 0, 0);
+    CHECK(gs_px_read(PSMCT16, 0, 2, 0, 0) == 0xffff);
+}
+
+static void mipmaps() {
+    target();
+    constexpr int texture = 0x1000;
+    for (int i = 0; i < 7; ++i)
+        gs_px_write(PSMCT32, texture + i, 1, 0, 0, 0x80000000u | (i * 16));
+    reg(R_TEX0_1, tex0(texture, PSMCT32, 0, 0));
+    auto mip = [](int base) {
+        return uint64_t(base | 1 << 14) | uint64_t((base + 1) | 1 << 14) << 20 |
+               uint64_t((base + 2) | 1 << 14) << 40;
+    };
+    reg(R_MIPTBP1_1, mip(texture + 1));
+    reg(R_MIPTBP2_1, mip(texture + 4));
+    const auto draw = [](uint64_t tex1, int expected) {
+        reg(R_TEX1_1, tex1);
+        sprite(0, 0, 1, 1, 0, 0, (1 << 8) | (1 << 4));
+        CHECK(gs_px_read(PSMCT32, 0, 2, 0, 0) == (0x80000000u | expected));
+    };
+    constexpr uint64_t nearest = 1 | 6 << 2 | 2 << 6;
+    draw(nearest | 24ull << 32, 32);                 // K = 1.5, rounded to 2
+    draw(nearest | 64ull << 32, 64);                 // Level 4 from MIPTBP2
+    draw(nearest | 0x7ffull << 32, 96);              // Cap at MXL
+    draw(nearest | 0xff0ull << 32, 0);               // K = -1
+    draw(nearest | 1 << 6 | 24ull << 32, 24);        // Trilinear level blend
+    draw(nearest | 3 << 6 | 96ull << 32, 96);        // Last level with interpolation enabled
+    reg(R_TEX1_1, (nearest & ~1ull) | 1 << 19);
+    reg(R_RGBAQ, uint64_t(std::bit_cast<uint32_t>(0.25f)) << 32);
+    reg(R_ST, 0);
+    sprite(0, 0, 1, 1, 0, 0, 1 << 4);             // LOD = -2 * log2(Q) = 4
+    CHECK(gs_px_read(PSMCT32, 0, 2, 0, 0) == 0x80000040);
+    reg(R_TEX1_1, 1 << 9);
+    reg(R_TEX0_1, tex0(texture, PSMCT32, 5, 2));
+    CHECK(gs_reg[R_MIPTBP1_1] ==
+          (uint64_t((texture + 16) | 1 << 14) | uint64_t((texture + 20) | 1 << 14) << 20 |
+           uint64_t((texture + 21) | 1 << 14) << 40));
+
+    reg(R_TEX1_1, 1 | 1 << 2 | 4 << 6 | 16ull << 32);
+    reg(R_TEX0_1, tex0(texture, PSMCT32, 2, 2));
+    reg(R_MIPTBP1_1, mip(texture + 1));
+    gs_px_write(PSMCT32, texture + 1, 1, 0, 0, 0x80000000);
+    gs_px_write(PSMCT32, texture + 1, 1, 1, 0, 0x80000020);
+    gs_px_write(PSMCT32, texture + 1, 1, 0, 1, 0x80000040);
+    gs_px_write(PSMCT32, texture + 1, 1, 1, 1, 0x80000060);
+    sprite(0, 0, 1, 1, 4, 4, (1 << 8) | (1 << 4));
+    CHECK(gs_px_read(PSMCT32, 0, 2, 0, 0) == 0x80000030);
+}
+
+static void pixel_pipeline() {
+    target();
+    reg(R_SCISSOR_1, 1 | 2ull << 16 | 1ull << 32 | 2ull << 48);
+    reg(R_ZBUF_1, 0x40);
+    reg(R_FOGCOL, 0x332211);
+    reg(R_FOG, 0);
+    reg(R_RGBAQ, 0x80445566);
+    reg(R_TEST_1, 1 << 16 | 3 << 17);
+    reg(R_PRIM, 6 | 1 << 5);
+    vertex(0, 0);
+    vertex(4, 4, 0, 0, 10);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 1, 1) == 0x80332211);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 0, 0) == 0);
+    CHECK(gs_px_read(PSMZ32, 0x800, 2, 2, 2) == 10);
+    reg(R_RGBAQ, 0x80ffffff);
+    reg(R_PRIM, 6);
+    vertex(0, 0);
+    vertex(4, 4, 0, 0, 9);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 2, 2) == 0x80332211);
+    reg(R_TEST_1, 1 | 6 << 1 | 128 << 4);
+    sprite(0, 0, 4, 4, 0, 0, 0);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 1, 1) == 0x80332211);
+
+    target(PSMCT16);
+    gs_px_write(PSMCT16, 0, 2, 0, 0, 0x8000);
+    reg(R_TEST_1, 1 | 3 << 12);               // Alpha rejects, write RGB only
+    reg(R_RGBAQ, 0x000000ff);
+    sprite(0, 0, 1, 1, 0, 0, 0);
+    CHECK(gs_px_read(PSMCT16, 0, 2, 0, 0) == 0x801f);
+}
+
+static void fractional_triangle() {
+    target();
+    reg(R_SCISSOR_1, 1 | 4ull << 16 | 2ull << 32 | 4ull << 48);
+    reg(R_PRIM, 3);
+    reg(R_RGBAQ, 0x80808080);
+    reg(R_XYZ2, 8 | 8ull << 16);
+    reg(R_XYZ2, 88 | 8ull << 16);
+    reg(R_XYZ2, 8 | 88ull << 16);
+    for (int y = 0; y < 6; ++y)
+        for (int x = 0; x < 6; ++x) {
+            const bool covered = x >= 1 && x <= 4 && y >= 2 && y <= 4 && x + y < 5;
+            CHECK(gs_px_read(PSMCT32, 0, 2, x, y) == (covered ? 0x80808080u : 0));
+        }
+}
+
+static void raster_workload() {
+    target();
+    constexpr int texture = 0x1000;
+    gs_px_write(PSMCT32, texture, 2, 0, 0, 0x40706050);
+    reg(R_TEX0_1, tex0(texture, PSMCT32, 0, 0));
+    constexpr int textured_uv = (1 << 8) | (1 << 4);
+    const auto tiles = [](int flags) {
+        reg(R_PRIM, 3 | textured_uv | flags);
+        vertex(0, 0); vertex(128, 0); vertex(0, 128);
+        reg(R_PRIM, 3 | textured_uv | flags);
+        vertex(128, 128); vertex(0, 128); vertex(128, 0);
+    };
+    const auto check_frame = [] {
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 128; ++x)
+                CHECK(gs_px_read(PSMCT32, 0, 2, x, y) == 0x40404040);
+    };
+    const auto before = gs_pixels_drawn;
+    sprite(0, 0, 128, 128, 0, 0, textured_uv);
+    // (source - destination) * source alpha / 128 + destination
+    gs_px_write(PSMCT32, texture, 2, 0, 0, 0x40102030);
+    reg(R_ALPHA_1, 1 << 2 | 1 << 6);
+    tiles(1 << 6);
+    CHECK(gs_pixels_drawn - before == 2 * 128 * 128);
+    check_frame();
+    gs_px_write(PSMCT32, texture, 2, 0, 0, 0x40706050);
+    tiles(0);
+    gs_px_write(PSMCT32, texture, 2, 0, 0, 0x40102030);
+    sprite(0, 0, 128, 128, 0, 0, textured_uv | 1 << 6);
+    CHECK(gs_pixels_drawn - before == 4 * 128 * 128);
+    check_frame();
+}
+
+int main() {
+    gs_init();
+    layouts();
+    transfer_and_sample();
+    clut_16bit();
+    dither();
+    mipmaps();
+    pixel_pipeline();
+    fractional_triangle();
+    raster_workload();
+    std::printf("GS draw tests: %d failures\n", failures);
+    return failures != 0;
+}

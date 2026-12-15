@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "iop/cd.h"
+#include "ui/options_store.h"
+#include <cassert>
+#include <cstdlib>
+#include <cstring>
+
+namespace fs = std::filesystem;
+using dfs::ModPack;
+
+uint8_t *g_ram = nullptr;
+[[noreturn]] void shim_missing(const std::string &what) { throw std::runtime_error(what); }
+void k_call_guest(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { std::abort(); }
+
+static void write_file(const fs::path &file, std::string_view bytes) {
+    assert(dfs::sys::write_atomic(file, bytes));
+}
+
+static void manifests(const fs::path &root) {
+    assert(ModPack::discover(root).empty());
+    for (auto name : {"", ".", "..", "/absolute", "../x", "a/b", "x\\y", "-flag", "a.b", "a b", "c:x"})
+        assert(!ModPack::load(root, name) && !dfs::valid_mod_name(name));
+    assert(dfs::valid_mod_name(std::string(64, 'a')));
+    assert(!dfs::valid_mod_name(std::string(65, 'a')));
+    assert(!dfs::valid_mod_name(std::string("abc\0def", 7)));
+    for (auto text : {"", "{", "null", "[]", "{}", R"({"name":2})", R"({"name":"other"})",
+                      R"({"name":"../bad"})", R"({"name":"bad","name":"bad"})",
+                      R"({"name":"bad","root":".."})", R"({"name":"bad"}junk)", R"({"name":[{}]})"}) {
+        write_file(root / "bad/mod.json", text);
+        assert(!ModPack::load(root, "bad"));
+    }
+    std::string valid = R"({"name":"bad"})";
+    write_file(root / "bad/mod.json", valid + '\0' + "junk");
+    assert(!ModPack::load(root, "bad"));
+    write_file(root / "bad/mod.json", valid + std::string(4096, ' '));
+    write_file(root / "z/mod.json", R"({"name":"z"})");
+    write_file(root / "A_1-x/mod.json", R"( { "name" : "A_1-x" } )");
+    fs::create_directory_symlink("z", root / "alias");
+    fs::create_directory(root / "link");
+    write_file(root / "outside", R"({"name":"link"})");
+    fs::create_symlink("../outside", root / "link/mod.json");
+    assert((ModPack::discover(root) == std::vector<std::string>{"A_1-x", "z"}));
+    assert(!OptionsStore::select_mod(root, nullptr));
+    try {
+        OptionsStore::select_mod(root, "bad");
+        assert(false);
+    } catch (const std::invalid_argument &) {}
+}
+
+static ModPack selection(const fs::path &root) {
+    char elf[] = "program", names[] = "symbols", disc[] = "disc", flag[] = "--mod", mod[] = "A_1-x";
+    char invalid[] = "../escape";
+    char *args[]{flag, mod, elf, names, disc};
+    auto launch = dfs::parse_command(args);
+    assert(launch && launch->elf == elf && launch->names == names && launch->disc == disc);
+    char *tail[]{elf, flag, mod, flag, mod};
+    assert(dfs::parse_command({tail, 3})->mod == mod);
+    assert(!dfs::parse_command(tail) && !dfs::parse_command({tail, 2}));
+    assert(!dfs::parse_command({args, 2}));
+    for (auto arg : {invalid, flag, static_cast<char *>(nullptr)}) {
+        tail[2] = arg;
+        assert(!dfs::parse_command({tail, 3}));
+    }
+    auto pack = OptionsStore::select_mod(root, launch->mod);
+    assert(pack && pack->name() == mod && !pack->lookup("mod.json"));
+    return *pack;
+}
+
+static void traversal(const fs::path &dir, const ModPack &pack) {
+    auto root = dir / "mods" / pack.name();
+    fs::create_directory_symlink("../../disc", root / "redirect");
+    fs::create_symlink("../../disc/base", root / "link");
+    for (auto path : {"", ".", "..", "../disc/base", "/base", "c:/base", "a//b", "a/", "a/./b",
+                      "a/../b", "a\\..\\base", "redirect/base", "link"}) {
+        try {
+            pack.lookup(path);
+            assert(false);
+        } catch (const std::invalid_argument &) {
+        } catch (const std::system_error &) {}
+    }
+    assert(!dfs::valid_asset_path(std::string("a\0b", 3)));
+    assert(!pack.lookup("absent"));
+}
+
+static void assets(const fs::path &dir, const ModPack &pack) {
+    auto base = dir / "disc";
+    auto root = dir / "mods" / pack.name();
+    write_file(base / "base", "original");
+    write_file(base / "link", "blocked");
+    write_file(base / "dir/item", "old");
+    write_file(root / "dir/item", std::string(2048, 'a') + "tail");
+    write_file(root / "empty", "");
+    traversal(dir, pack);
+    assert(cd_open(base.c_str(), pack));
+    uint32_t size, sector, again;
+    uint8_t data[4096], date[8];
+    assert(cd_find_file("cdrom0:\\dir\\item;1", &size, &sector, date) && size == 2052);
+    assert(cd_find_file("dir/item", nullptr, &again, nullptr) && again == sector);
+    assert(cd_read_sectors(sector, 2, data) == 2 && data[2047] == 'a' && data[2052] == 0);
+    assert(cd_read_sectors(sector + 1, 1, data) == 1 && !std::memcmp(data, "tail", 4) && !data[4]);
+    assert(cd_find_file("base", &size, &again, nullptr) && size == 8 && again != sector);
+    assert(cd_read_sectors(again, 1, data) == 1 && !std::memcmp(data, "original", 8));
+    assert(cd_read_sectors(sector, 1, data) == 1 && data[0] == 'a');
+    assert(cd_read_sectors(again, 1, data) == 1 && !std::memcmp(data, "original", 8));
+    assert(cd_find_file("empty", &size, nullptr, nullptr) && size == 0);
+    for (auto path : {"missing", "link", "redirect/base", "cdrom0:\\..\\base", "dir/../base", "//base"})
+        assert(!cd_find_file(path, nullptr, nullptr, nullptr));
+    assert(cd_open(base.c_str()));
+    assert(cd_find_file("dir/item", &size, &sector, nullptr) && size == 3);
+    assert(cd_read_sectors(sector, 1, data) == 1 && !std::memcmp(data, "old", 3));
+    assert(!g_ram);
+}
+
+// Synthetic ISO with two entries sharing the same underlying sector.
+static void image(const fs::path &dir, const ModPack &pack) {
+    std::string bytes(19 * 2048, '\0');
+    auto put = [&](size_t at, uint32_t number) { std::memcpy(&bytes[at], &number, 4); };
+    size_t descriptor = 16 * 2048;
+    bytes.replace(descriptor + 1, 5, "CD001");
+    put(descriptor + 158, 17);
+    put(descriptor + 166, 2048);
+    size_t record = 17 * 2048;
+    for (std::string name : {"ITEM;1", "BASE;1"}) {
+        bytes[record] = 40;
+        put(record + 2, 18);
+        put(record + 10, 4);
+        bytes[record + 32] = name.size();
+        bytes.replace(record + 33, name.size(), name);
+        record += 40;
+    }
+    bytes.replace(18 * 2048, 4, "disc");
+    write_file(dir / "base.iso", bytes);
+    write_file(dir / "mods" / pack.name() / "ITEM", "loose");
+    assert(cd_open((dir / "base.iso").c_str(), pack));
+    uint32_t size, sector;
+    uint8_t data[2048];
+    assert(cd_find_file("ITEM;1", &size, &sector, nullptr) && size == 5 && sector >= 19);
+    assert(cd_read_sectors(sector, 1, data) == 1 && !std::memcmp(data, "loose", 5));
+    assert(cd_find_file("BASE", &size, &sector, nullptr) && size == 4 && sector == 18);
+    assert(cd_read_sectors(sector, 1, data) == 1 && !std::memcmp(data, "disc", 4));
+}
+
+int main() {
+    char dir[] = "mods.XXXXXX";
+    assert(mkdtemp(dir));
+    auto root = fs::path(dir) / "mods";
+    manifests(root);
+    auto pack = selection(root);
+    assets(dir, pack);
+    image(dir, pack);
+    fs::remove_all(dir);
+}

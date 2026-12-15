@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "g_r5900_interp.h"
+#include "boot/standalone.h"
+#include "shim.h"
+#include <fstream>
+#include <algorithm>
+#include <cassert>
+#include <stdexcept>
+#include <vector>
+
+using U = uint32_t;
+constexpr U base = 0x200000;
+constexpr U i(U op, U s, U t, U imm) { return op << 26 | s << 21 | t << 16 | (imm & 65535); }
+constexpr U r(U op, U s, U t, U d, U h, U fn) { return i(op, s, t, d << 11 | h << 6 | fn); }
+constexpr U ret = r(0, 31, 0, 0, 0, 8);
+constexpr U callee = base + 0x400;
+static void nested(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
+    ctx->pc = callee;
+    rt->dispatchGuestBranch(ram, ctx, callee, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "nested");
+}
+static void test_edition_launch() {
+    namespace fs = std::filesystem;
+    auto original = fs::current_path();
+    auto dir = original / "edition test";
+    fs::create_directory(dir);
+    char name[] = "dutyfree2000";
+    auto boot = [](const dfs::Launch &args) {
+        assert(std::string_view(args.elf) == "SLES_500.78");
+        assert(std::string_view(args.names) == "-");
+        assert(std::string_view(args.disc) == "disc.bin" && fs::exists(args.disc));
+        return 17;
+    };
+    std::ofstream(dir / "disc.bin") << "test";
+    assert(standalone_launch(name, boot, dir) == 2);
+    std::ofstream(dir / "SLES_500.78") << "test";
+    assert(standalone_launch(name, boot, dir) == 17);
+    fs::current_path(original);
+    fs::remove_all(dir);
+}
+
+static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
+    R5900Context main;
+    g_ram = ram;
+    g_rt = &rt;
+    k_init();
+    // A higher priority guest returns to its caller and can reuse its thread slot.
+    constexpr U descriptor = 0x800;
+    U fields[] = {0, callee, 0x10000, 0x4000, 0, 0, 0, 0};
+    std::memcpy(ram + descriptor, fields, sizeof fields);
+    g_ps2RecompiledFunctionTable[(callee - base) / 4] = [](uint8_t *bytes, R5900Context *ctx, PS2Runtime *) {
+        bytes[descriptor] = uint8_t(getRegU32(ctx, 4));
+    };
+    main.r[4] = _mm_cvtsi32_si128(descriptor);
+    assert(k_syscall("CreateThread", &main));
+    main.r[4] = main.r[2];
+    for (int value : {7, 19}) {
+        main.r[5] = _mm_cvtsi32_si128(value);
+        assert(k_syscall("StartThread", &main));
+        assert(ram[descriptor] == value);
+    }
+    assert(k_syscall("DeleteThread", &main));
+    k_shutdown();
+    g_ram = nullptr;
+    g_rt = nullptr;
+}
+
+int main() {
+    test_edition_launch();
+    std::vector<uint8_t> ram(PS2_RAM_SIZE);
+    auto imports = shim_imports();
+    imports.kernel_trap = [](int n, R5900Context *c) {
+        assert(n == 7);
+        c->r[2] = _mm_cvtsi32_si128(42);
+    };
+    PS2Runtime rt(imports);
+    rt.rdram = ram.data();
+    test_guest_threads(ram.data(), rt);
+    R5900Context c;
+    std::fill_n(g_ps2RecompiledFunctionTable, g_ps2RecompiledFunctionTableSlotCount, r5900_interpret);
+    auto run = [&](std::initializer_list<U> ops) {
+        std::memcpy(ram.data() + base, ops.begin(), ops.size() * 4);
+        c.pc = base;
+        c.r[31] = _mm_setzero_si128();
+        r5900_interpret(ram.data(), &c, &rt);
+        assert(!c.pc && !c.in_delay_slot && !getRegU32(&c, 0));
+    };
+    auto reg = [&](int n) { return getRegU32(&c, n); };
+    run({i(9, 0, 1, 3), i(9, 1, 1, -1), i(5, 1, 0, -2), i(9, 2, 2, 2), i(21, 0, 0, 1), i(9, 2, 2, 99), ret,
+         r(0, 2, 2, 3, 0, 33)});
+    assert(reg(2) == 6 && reg(3) == 12);
+    run({i(9, 0, 3, 7), 12, ret, 0});
+    assert(rt.syscalls == 1 && reg(2) == 42);
+    run({r(16, 4, 2, 12, 0, 0), r(16, 0, 3, 12, 0, 0), ret, 0});
+    assert(reg(3) == 42);
+    for (unsigned offset = 0; offset < 8; offset++) {
+        c.r[4] = _mm_set_epi64x(0x1122334455667788LL, 0xfedcba9887654321ULL);
+        unsigned p = 256 + offset;
+        std::fill_n(ram.data() + 255, 18, 0xcc);
+        run({i(42, 0, 4, p + 3), i(46, 0, 4, p), i(34, 0, 5, p + 3), i(38, 0, 5, p), ret, 0});
+        assert(reg(5) == reg(4) && ram[p - 1] == 0xcc && ram[p + 4] == 0xcc);
+        assert(!std::memcmp(ram.data() + p, &c.r[4], 4));
+        run({i(44, 0, 4, p + 7), i(45, 0, 4, p), i(26, 0, 6, p + 7), i(27, 0, 6, p), ret, 0});
+        assert(!std::memcmp(&c.r[6], &c.r[4], 8) && ram[p + 8] == 0xcc);
+    }
+    run({i(31, 0, 4, 512), i(30, 0, 7, 512), i(43, 0, 4, 544), i(35, 0, 8, 544), ret, 0});
+    assert(!std::memcmp(&c.r[7], &c.r[4], 16) && _mm_cvtsi128_si64(c.r[8]) == int32_t(reg(4)));
+    c.f[1] = 2;
+    c.f[2] = 3;
+    c.f_acc = 4;
+    run({r(17, 16, 2, 1, 3, 0), r(17, 16, 2, 1, 4, 2), r(17, 16, 2, 1, 5, 28), r(17, 16, 2, 1, 0, 52),
+         i(17, 8, 1, 2), i(9, 0, 8, 1), i(9, 0, 8, 2), ret, 0});
+    assert(c.f[3] == 5 && c.f[4] == 6 && c.f[5] == 10 && reg(8) == 1);
+    c.r[1] = _mm_set_epi32(4, 3, 2, 1);
+    c.r[2] = _mm_set_epi32(8, 7, 6, 5);
+    run({r(28, 1, 2, 3, 0, 8), r(28, 1, 2, 4, 12, 9), r(28, 1, 2, 5, 14, 9), r(28, 1, 2, 6, 18, 41), ret, 0});
+    assert(reg(3) == 6 && _mm_extract_epi32(c.r[3], 3) == 12);
+    assert(reg(4) == 5 && c.lo == 5 && c.lo1 == 21 && _mm_extract_epi64(c.r[4], 1) == 21);
+    assert(reg(5) == 5 && _mm_extract_epi32(c.r[5], 2) == 1 && _mm_extract_epi32(c.r[6], 2) == 7);
+    c.r[1] = _mm_set_epi16(8, 7, 6, 5, 4, 3, 2, -1);
+    c.r[2] = _mm_set1_epi16(3);
+    run({r(28, 1, 2, 3, 28, 9), ret, 0});
+    assert(int32_t(reg(3)) == -3 && _mm_extract_epi32(c.r[3], 3) == 21);
+    assert((c.lo >> 32) == 6 && (c.hi1 >> 32) == 24);
+    c.vu0_vf[1] = _mm_set1_ps(2);
+    c.vu0_vf[2] = _mm_set1_ps(3);
+    run({r(18, 24, 2, 1, 3, 40), r(18, 31, 2, 1, 4, 42), ret, 0});
+    assert(c.vu0_vf[3][0] == 5 && c.vu0_vf[3][1] == 0 && c.vu0_vf[4][3] == 6);
+
+    // JAL reaches the actual native PowerOf2 with an argument set in the delay slot.
+    assert(game_register_native_promotions("us-2.0"));
+    constexpr U power = 0x2b48c0;
+    assert(game_promote_lookup(power));
+    run({(3u << 26) | (power >> 2), i(9, 0, 4, 17), i(9, 2, 9, 1), 8, 0});
+    assert(reg(9) == 6);
+    // A native adapter calls an unpromoted guest which returns directly to the outer caller.
+    constexpr U adapter = base + 0x300;
+    assert(game_promote_address(adapter, nested));
+    U body[] = {i(9, 4, 2, 10), ret, i(9, 2, 2, 1)};
+    std::memcpy(ram.data() + callee, body, sizeof body);
+    c.r[10] = _mm_cvtsi32_si128(adapter);
+    run({r(0, 10, 0, 31, 0, 9), i(9, 0, 4, 1), i(9, 2, 9, 1), 8, 0});
+    assert(reg(9) == 13);
+    run({(2u << 26) | (power >> 2), i(9, 0, 4, 17)});
+    assert(reg(2) == 5);
+    c.r[10] = _mm_cvtsi32_si128(power);
+    run({r(0, 10, 0, 0, 0, 8), i(9, 0, 4, 8)});
+    assert(reg(2) == 3);
+    bool failed = false;
+    try {
+        run({19u << 26});
+    } catch (const std::runtime_error &) {
+        failed = true;
+    }
+    assert(failed);
+}
