@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#ifdef __ANDROID__
+struct ANativeWindow;
+#endif
+#include <array>
+#include <string>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string_view>
+
+namespace dfs::sys {
+uint64_t monotonic_ns();
+int run(size_t stack_bytes, const std::function<int()> &entry);
+enum class Read { ok, missing, error };
+Read read_file(const std::filesystem::path &path, std::string &out);
+bool write_atomic(const std::filesystem::path &path, std::string_view bytes);
+
+bool audio_open(int rate, void (*pull)(int16_t *, size_t));
+void audio_close();
+std::string key_name(int code);
+
+struct Size { int w, h; };
+#if defined(_WIN32) || defined(__ANDROID__)
+struct NativeInput {
+    uint16_t buttons{};
+    std::array<int, 4> axes{128, 128, 128, 128};
+};
+NativeInput native_frame(const uint32_t *pixels, Size size);
+#endif
+#ifdef __ANDROID__
+void audio_suspend();
+void audio_resume();
+void android_surface(ANativeWindow *window);
+void android_input(NativeInput input);
+#endif
+struct Rect { int x, y, w, h; };
+struct Display { Size size; int mode; bool vsync; };
+enum class PadType { Unknown, Xbox, Switch, PS4, PS5, PS3 };
+#ifdef TS_WITH_SDL
+void open_window(Size size);
+bool window_open();
+Size window_size();
+Display display();
+std::filesystem::path preferences();
+bool supports_targets();
+void save_display();
+void restore_display();
+std::string set_mode(Size size, int mode, bool exact);
+bool set_vsync(bool enabled);
+void upload(const uint32_t *pixels, Size size);
+void draw_frame(Rect dest, Size target, bool linear, uint8_t brightness);
+void fill(Rect rect, uint32_t rgba);
+void clip(const Rect *rect);
+bool atlas_ready();
+bool upload_atlas(const void *pixels, Size size);
+void draw_icon(Rect source, Rect dest);
+bool button_labels();
+void present();
+
+enum class EventType {
+    Other, Quit, Focus, Blur, Leave, Resize, KeyDown, KeyUp, Motion, MouseDown,
+    MouseUp, Wheel, Devices, Remap, Button, Axis
+};
+struct Event {
+    EventType type{};
+    int code{}, value{}, x{}, y{}, dx{}, dy{};
+    bool repeat{};
+};
+bool next_event(Event &event, bool wait);
+void cursor(bool visible);
+void relative_mouse(bool enabled);
+struct PadInfo { int id; PadType type; std::string guid, name; };
+struct PadState {
+    uint32_t buttons;
+    std::array<int16_t, 6> axes;
+};
+int pad_count();
+PadInfo pad_info(int index);
+PadState pad_state(int index);
+bool rumble(int index, uint16_t low, uint16_t high);
+#endif
+}

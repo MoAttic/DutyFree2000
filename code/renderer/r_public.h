@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "sys/sys_public.h"
+#include <functional>
+#include <span>
+
+struct TsOptions;
+enum class OptionsContext;
+
+namespace dfs::renderer {
+// Borrowed for the duration of submit. Each word is 0xAABBGGRR.
+struct Frame {
+    std::span<const uint32_t> pixels;
+    sys::Size size;
+    bool valid() const;
+};
+struct Layout {
+    sys::Rect destination;
+    sys::Size target;
+    bool linear;
+    uint8_t brightness;
+};
+Layout layout(sys::Size source, sys::Size output, const TsOptions &options);
+sys::Display display_request(sys::Size automatic, const TsOptions &options);
+bool due(uint64_t now_ns, uint64_t last_ns, const TsOptions &options);
+enum class Overlay { None, Menu, Fps };
+Overlay overlay(bool menu, bool fps);
+bool capture(const char *path, Frame frame);
+uint64_t captured();
+void submit(uint64_t vsync, Frame frame);
+
+#ifdef TS_WITH_SDL
+using ReturnToParent = std::function<void()>;
+struct Host {
+    OptionsContext (*context)();
+    void (*exclude_time)(uint64_t);
+    int version;
+    bool (*slots)(bool, bool);
+    void (*on_open)();
+    ReturnToParent (*options_page)(OptionsContext) = nullptr;
+};
+void configure(Host host);
+void pump_input();
+void present(Frame frame);
+#endif
+}
