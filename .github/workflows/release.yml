@@ -1,0 +1,220 @@
+name: Release
+on:
+  push:
+    branches: ['main']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag (e.g. v0.1.0); leave blank to auto-bump beta'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      prev_tag: ${{ steps.resolve.outputs.prev_tag }}
+      is_private: ${{ steps.resolve.outputs.is_private }}
+      should_release: ${{ steps.resolve.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Resolve release tag
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          is_private=$(gh repo view --json isPrivate --jq .isPrivate)
+          if [ -n "$INPUT_TAG" ]; then
+            release_tag="$INPUT_TAG"
+          elif [ "$is_private" = "true" ]; then
+            release_tag="v0.1.0-beta.1"
+          else
+            latest_beta=""
+            while IFS= read -r t; do
+              latest_beta="$t"
+              break
+            done < <(git tag --list 'v0.1.0-beta.*' --sort=-v:refname)
+            if [ -n "$latest_beta" ]; then
+              num="${latest_beta##*.}"
+              release_tag="v0.1.0-beta.$((num + 1))"
+            else
+              release_tag="v0.1.0-beta.1"
+            fi
+          fi
+          prev_tag=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // ""' || true)
+          should_release="true"
+          if [ -z "$INPUT_TAG" ] && [ -n "$prev_tag" ] && git rev-parse -q --verify "refs/tags/${prev_tag}" >/dev/null; then
+            changed=$(git diff --name-only "${prev_tag}..HEAD" -- ':!README.md' ':!ROADMAP.md' ':!.github/workflows/release.yml')
+            if [ -z "$changed" ]; then
+              should_release="false"
+            fi
+          fi
+          echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
+          echo "prev_tag=$prev_tag" >> "$GITHUB_OUTPUT"
+          echo "is_private=$is_private" >> "$GITHUB_OUTPUT"
+          echo "should_release=$should_release" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: $release_tag (previous release: ${prev_tag:-none}, private: $is_private, publish: $should_release)"
+
+  ci:
+    needs: tag
+    uses: ./.github/workflows/ci.yml
+    with:
+      release_tag: ${{ needs.tag.outputs.release_tag }}
+      version_code: ${{ github.run_number }}
+      upload_release_artifacts: true
+
+  release:
+    needs: [tag, ci]
+    if: needs.tag.outputs.should_release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-test-headless-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'code/**', 'tools/**') }}
+          restore-keys: |
+            ccache-test-headless-
+      - name: Cache Android build-tools
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/build-tools/35.0.0
+          key: android-build-tools-35.0.0-v1
+      - name: Cache ClamAV database
+        uses: actions/cache@v4
+        with:
+          path: /tmp/clamav-db
+          key: clamav-db-${{ github.run_id }}
+          restore-keys: |
+            clamav-db-
+      - name: Download built installers from CI
+        uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: dist-in
+          merge-multiple: true
+      - name: Sign Android APK and build df_tool
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          RELEASE_TAG: ${{ needs.tag.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ nlohmann-json3-dev zlib1g-dev ccache clamav
+          if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
+            yes | head -n 100 | "$SDKM" --licenses >/dev/null || true
+            "$SDKM" "build-tools;35.0.0"
+          fi
+          ver="${RELEASE_TAG#v}"
+          mkdir -p dist
+          cp "dist-in/DutyFree2000Installer-${ver}-windows-x86_64.exe" dist/
+          cp "dist-in/DutyFree2000Installer-${ver}-linux-x86_64.run" dist/
+          KEYSTORE="$RUNNER_TEMP/signing.jks"
+          export KEYSTORE
+          trap 'rm -f "$KEYSTORE"' EXIT
+          printf %s "${ANDROID_KEYSTORE_BASE64:?Missing Android signing key}" | base64 --decode > "$KEYSTORE"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --ks "$KEYSTORE" --ks-pass env:STORE_PASSWORD --v4-signing-enabled false \
+            --out "dist/DutyFree2000Installer-${ver}-android-arm64.apk" dist-in/android-aligned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "dist/DutyFree2000Installer-${ver}-android-arm64.apk"
+          export CCACHE_DIR="$HOME/.ccache"
+          export CCACHE_COMPILERCHECK="%compiler% -v"
+          export CCACHE_NOHASHDIR=1
+          export CCACHE_BASEDIR="$PWD"
+          cmake --preset headless -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build --preset headless --target df_tool --parallel "$(nproc)"
+          (cd dist && LC_ALL=C sha256sum \
+            "DutyFree2000Installer-${ver}-android-arm64.apk" \
+            "DutyFree2000Installer-${ver}-linux-x86_64.run" \
+            "DutyFree2000Installer-${ver}-windows-x86_64.exe" > SHA256SUMS)
+      - name: Scan all release files with clamscan
+        env:
+          RELEASE_TAG: ${{ needs.tag.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo systemctl stop clamav-freshclam || true
+          if [ -d /tmp/clamav-db ]; then
+            sudo cp -a /tmp/clamav-db/. /var/lib/clamav/ 2>/dev/null || true
+            sudo chown -R clamav:clamav /var/lib/clamav
+          fi
+          sudo freshclam
+          mkdir -p /tmp/clamav-db
+          sudo cp -a /var/lib/clamav/*.c[lv]d /tmp/clamav-db/ 2>/dev/null || true
+          sudo chown -R "$USER:$USER" /tmp/clamav-db
+          .scratch/headless/df_tool release scan "$RELEASE_TAG" dist | tee receipt.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clamav-receipt
+          path: receipt.txt
+          if-no-files-found: error
+      - name: Verify receipt and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.tag.outputs.release_tag }}
+          PREV_TAG: ${{ needs.tag.outputs.prev_tag }}
+          IS_PRIVATE: ${{ needs.tag.outputs.is_private }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > changelog.txt
+          if [ "$IS_PRIVATE" != "true" ] && [ -n "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/${PREV_TAG}" >/dev/null; then
+            while IFS= read -r subj; do
+              case "$subj" in
+                feat\(ci\):*|feat\(test\):*|feat\(packaging\):*|feat\(release\):*|feat\(build\):*) continue ;;
+                fix\(ci\):*|fix\(test\):*|fix\(packaging\):*|fix\(release\):*|fix\(build\):*) continue ;;
+                feat\(*\):*|fix\(*\):*)
+                  desc="${subj#*: }"
+                  printf -- '- %s\n' "$desc" >> changelog.txt
+                  ;;
+              esac
+            done < <(git log --no-merges --pretty=format:'%s' "${PREV_TAG}..HEAD")
+          fi
+          .scratch/headless/df_tool release notes "$RELEASE_TAG" dist \
+            --repo-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --changelog-file changelog.txt \
+            < receipt.txt > release-notes.md
+          if [ "$IS_PRIVATE" = "true" ]; then
+            while IFS= read -r old_rel; do
+              [ -n "$old_rel" ] || continue
+              gh release delete "$old_rel" --yes --cleanup-tag || true
+            done < <(gh release list --limit 100 --json tagName --jq '.[].tagName')
+            while IFS= read -r old_tag; do
+              [ -n "$old_tag" ] || continue
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${old_tag}" || true
+            done < <(gh api --paginate "repos/${GITHUB_REPOSITORY}/tags" --jq '.[].name')
+          fi
+          flags=()
+          case "$RELEASE_TAG" in
+            nightly*) flags+=(--prerelease) ;;
+          esac
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" "${flags[@]}" \
+            --title "DutyFree2000Installer ${RELEASE_TAG#v}" \
+            --notes-file release-notes.md \
+            dist/*.exe dist/*.run dist/*.apk dist/SHA256SUMS

@@ -1,0 +1,233 @@
+name: CI
+
+on:
+  push:
+    branches-ignore: ['main']
+  pull_request:
+  workflow_call:
+    inputs:
+      release_tag:
+        required: false
+        type: string
+        default: 'v0.0.0'
+      version_code:
+        required: false
+        type: string
+        default: ''
+      upload_release_artifacts:
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Reject tracked scripts and workflow interpreter calls
+        run: |
+          g++ -std=c++20 tests/repo_hygiene_test.cpp -o "$RUNNER_TEMP/repo_hygiene_test"
+          "$RUNNER_TEMP/repo_hygiene_test"
+      - name: Check commit message format
+        shell: bash
+        run: |
+          re='^[a-z]+\([^[:space:]]+\)!?: .+$'
+          range="HEAD"
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && [ -n "${{ github.event.pull_request.base.sha }}" ]; then
+            range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          fi
+          while IFS= read -r sha; do
+            subj=$(git show -s --format=%s "$sha")
+            body=$(git show -s --format=%B "$sha")
+            if ! [[ "$subj" =~ $re ]] || [ "${#subj}" -gt 100 ]; then
+              echo "Commit $sha fails conventional format type(scope): subject (max 100 chars) -> $subj" >&2
+              exit 1
+            fi
+            if printf '%s\n' "$body" | grep -qiE '^(Co-Authored-By:.*(Claude|Codex|Copilot|Gemini|Anthropic|OpenAI)|Generated with )'; then
+              echo "Commit $sha contains disallowed attribution trailer" >&2
+              exit 1
+            fi
+          done < <(git rev-list --no-merges "$range")
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [default, headless]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-test-${{ matrix.preset }}-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'code/**', 'shim/**', 'tools/**', 'tests/**') }}
+          restore-keys: |
+            ccache-test-${{ matrix.preset }}-
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
+      - name: Build and test (${{ matrix.preset }})
+        run: |
+          export CCACHE_DIR="$HOME/.ccache"
+          export CCACHE_MAXSIZE=1G
+          export CCACHE_COMPILERCHECK="%compiler% -v"
+          export CCACHE_NOHASHDIR=1
+          export CCACHE_BASEDIR="$PWD"
+          cmake --preset "${{ matrix.preset }}" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build --preset "${{ matrix.preset }}" --parallel "$(nproc)"
+          ctest --preset "${{ matrix.preset }}" --output-on-failure --parallel "$(nproc)"
+          ccache -s
+
+  installers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows, linux, android]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-pkg-${{ matrix.platform }}-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'code/**', 'shim/**', 'tools/**', 'packaging/**') }}
+          restore-keys: |
+            ccache-pkg-${{ matrix.platform }}-
+      - name: Cache Android SDK components
+        if: matrix.platform == 'android'
+        id: android-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-35
+            /usr/local/lib/android/sdk/build-tools/35.0.0
+            /usr/local/lib/android/sdk/ndk/27.2.12479018
+          key: android-sdk-35-35.0.0-ndk-27.2.12479018-v1
+      - name: Install platform toolchain
+        shell: bash
+        run: |
+          sudo apt-get update
+          case "${{ matrix.platform }}" in
+            windows)
+              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
+              ;;
+            linux)
+              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ binutils pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
+              ;;
+            android)
+              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ libsimde-dev binutils nlohmann-json3-dev zlib1g-dev ccache
+              if [ ! -d "$ANDROID_HOME/ndk/27.2.12479018" ] || [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+                SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
+                yes | head -n 100 | "$SDKM" --licenses >/dev/null || true
+                "$SDKM" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+              fi
+              ;;
+          esac
+      - name: Build ${{ matrix.platform }} installer
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || 'v0.0.0' }}
+          VERSION_CODE: ${{ inputs.version_code || github.run_number }}
+        run: |
+          set -euo pipefail
+          export CCACHE_DIR="$HOME/.ccache"
+          export CCACHE_MAXSIZE=1G
+          export CCACHE_COMPILERCHECK="%compiler% -v"
+          export CCACHE_NOHASHDIR=1
+          export CCACHE_BASEDIR="$PWD"
+          ver="${RELEASE_TAG#v}"
+          mkdir -p dist
+          case "${{ matrix.platform }}" in
+            windows)
+              out="dist/DutyFree2000Installer-${ver}-windows-x86_64.exe"
+              cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=windows -DDF_OUTPUT="$PWD/$out" \
+                -DDF_WORK_DIR="$PWD/.scratch/pkg-windows" \
+                -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
+              ;;
+            linux)
+              out="dist/DutyFree2000Installer-${ver}-linux-x86_64.run"
+              cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=linux -DDF_OUTPUT="$PWD/$out" \
+                -DDF_WORK_DIR="$PWD/.scratch/pkg-linux" \
+                -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
+              ;;
+            android)
+              out="dist/DutyFree2000Installer-${ver}-android-arm64.apk"
+              KEYSTORE="$RUNNER_TEMP/signing.jks"
+              export KEYSTORE STORE_PASSWORD=temporary
+              trap 'rm -f "$KEYSTORE"' EXIT
+              keytool -genkeypair -alias test -keyalg RSA -dname CN=Test -keystore "$KEYSTORE" -storepass "$STORE_PASSWORD"
+              cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=android -DDF_OUTPUT="$PWD/$out" \
+                -DDF_WORK_DIR="$PWD/.scratch/pkg-android" \
+                -DDF_ANDROID_ALIGNED_OUT="$PWD/dist/android-aligned.apk" \
+                -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
+              ;;
+          esac
+          ccache -s
+          ls -lh dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.platform }}
+          path: dist/
+          retention-days: 1
+
+  installers-verify:
+    needs: installers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-test-headless-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'code/**', 'tools/**', 'tests/installer_test.cpp') }}
+          restore-keys: |
+            ccache-test-headless-
+      - name: Cache Android build-tools
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/build-tools/35.0.0
+          key: android-build-tools-35.0.0-v1
+      - name: Install verification tools
+        shell: bash
+        run: |
+          sudo apt-get update
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
+          if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
+            yes | head -n 100 | "$SDKM" --licenses >/dev/null || true
+            "$SDKM" "build-tools;35.0.0"
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: dist
+          merge-multiple: true
+      - name: Verify built installers
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || 'v0.0.0' }}
+        run: |
+          set -euo pipefail
+          export CCACHE_DIR="$HOME/.ccache"
+          export CCACHE_COMPILERCHECK="%compiler% -v"
+          export CCACHE_NOHASHDIR=1
+          export CCACHE_BASEDIR="$PWD"
+          ver="${RELEASE_TAG#v}"
+          mkdir -p verify-dist
+          cp "dist/DutyFree2000Installer-${ver}-windows-x86_64.exe" verify-dist/DutyFree2000Installer-0.0.0-windows-x86_64.exe
+          cp "dist/DutyFree2000Installer-${ver}-linux-x86_64.run" verify-dist/DutyFree2000Installer-0.0.0-linux-x86_64.run
+          cp "dist/DutyFree2000Installer-${ver}-android-arm64.apk" verify-dist/DutyFree2000Installer-0.0.0-android-arm64.apk
+          cmake --preset headless -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build --preset headless --target installer_test --parallel "$(nproc)"
+          .scratch/headless/installer_test "$PWD" verify-dist
