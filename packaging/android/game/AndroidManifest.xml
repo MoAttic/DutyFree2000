@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.dutyfree2000">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <application android:label="DutyFree2000" android:allowBackup="false"
+        android:icon="@drawable/icon" android:extractNativeLibs="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".LaunchActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".GameActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <meta-data android:name="android.app.lib_name" android:value="dutyfree2000"/>
+        </activity>
+        <service android:name=".CrashWatch" android:exported="false" android:process=":crash"/>
+        <activity android:name=".CrashActivity" android:exported="false" android:process=":crash"
+            android:taskAffinity="org.dutyfree2000.crash" android:launchMode="singleTask"/>
+    </application>
+</manifest>

@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.dutyfree2000.installer">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <queries>
+        <package android:name="org.dutyfree2000"/>
+    </queries>
+    <application android:label="DutyFree2000Installer" android:allowBackup="false"
+        android:icon="@drawable/icon" android:extractNativeLibs="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <provider android:name=".ApkFileProvider" android:authorities="org.dutyfree2000.installer.provider"
+            android:exported="false" android:grantUriPermissions="true"/>
+        <activity android:name=".SetupActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

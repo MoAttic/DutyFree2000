@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=DutyFree2000
+Comment=Launch your local TimeSplitters build
+Exec=dutyfree2000
+Terminal=true
+Categories=Game;ActionGame;
