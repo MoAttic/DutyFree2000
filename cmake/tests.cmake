@@ -28,7 +28,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   dfs_tool_test(packaging "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
 
-foreach(test IN ITEMS audio_lifecycle core game_api game_promote client ui_assets renderer)
+foreach(test IN ITEMS audio_lifecycle core game_api game_promote client ui_assets renderer frame_pacing)
   add_executable(${test}_test tests/${test}_test.cpp)
   dfs_house(${test}_test)
   target_compile_options(${test}_test PRIVATE -UNDEBUG)
@@ -118,8 +118,7 @@ if(TARGET PkgConfig::SDL2)
   dfs_adapter_test(window_input dfs_renderer)
   target_link_libraries(window_input_test PRIVATE PkgConfig::SDL2)
   add_test(NAME window_input COMMAND window_input_test)
-  set_tests_properties(window_input PROPERTIES
-    ENVIRONMENT "SDL_VIDEODRIVER=dummy;XDG_DATA_HOME=${CMAKE_CURRENT_BINARY_DIR}/window-input-profile")
+  set_tests_properties(window_input PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
 endif()
 
 add_executable(vu1_test tests/vu1_test.cpp shim/vu/vu1.cpp shim/vu/vu1_compiled.cpp)
@@ -149,6 +148,7 @@ target_include_directories(vu1_recomp_test PRIVATE shim code code/game "${CMAKE_
 add_test(NAME vu1_recomp COMMAND vu1_recomp_test synthetic)
 
 target_link_libraries(renderer_test PRIVATE dfs_renderer)
+target_link_libraries(frame_pacing_test PRIVATE dfs_renderer)
 foreach(name IN ITEMS display gs_draw)
   dfs_adapter_test(${name} dfs_shim)
   add_test(NAME ${name} COMMAND ${name}_test)

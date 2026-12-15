@@ -22,7 +22,12 @@ struct Layout {
 };
 Layout layout(sys::Size source, sys::Size output, const TsOptions &options);
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
-bool due(uint64_t now_ns, uint64_t last_ns, const TsOptions &options);
+class FramePacer {
+    uint64_t next_ns = 0;
+    int hz = 0;
+public:
+    bool due(uint64_t now_ns, const TsOptions &options);
+};
 enum class Overlay { None, Menu, Fps };
 Overlay overlay(bool menu, bool fps);
 bool capture(const char *path, Frame frame);

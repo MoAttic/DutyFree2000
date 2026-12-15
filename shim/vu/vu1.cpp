@@ -3,6 +3,7 @@
 // instruction word is an upper and a lower half. The upper half runs first on the live registers. The lower half
 // reads the registers as they stood before the pair. Floats follow the VU: no infinity or NaN (an overflow gives
 // the largest finite value), a denormal is zero, and the MAC, status and clip flags are kept.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -78,10 +79,14 @@ void vu1_xgkick(const uint8_t *data, uint32_t qa) {
         if (eop || n >= 1024) break;
     }
     if (n > 1024) n = 1024;
-    uint8_t tmp[1024 * 16];
-    for (uint32_t i = 0; i < n; ++i) std::memcpy(tmp + i * 16, data + ((a + i) & 0x3FF) * 16, 16);
-    if (g_kick_logging) g_kick_log.insert(g_kick_log.end(), tmp, tmp + n * 16);
-    gif_write(tmp, n, 1);
+    // GIF keeps packet state across writes. Split only at the VU memory boundary.
+    auto send = [](const uint8_t *p, uint32_t count) {
+        if (g_kick_logging) g_kick_log.insert(g_kick_log.end(), p, p + count * 16);
+        gif_write(p, count, 1);
+    };
+    const uint32_t tail = std::min(n, 1024u - a);
+    send(data + a * 16, tail);
+    if (tail < n) send(data, n - tail);
 }
 void vu1_report(FILE *f) {
     std::fprintf(f, "vu1: pairs %llu xgkicks %llu, programs run (hash entry count):", (unsigned long long)g_vu.instructions, (unsigned long long)g_vu.kicks);

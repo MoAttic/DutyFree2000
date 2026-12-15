@@ -85,6 +85,10 @@ int main() {
         assert(!c.pc && !c.in_delay_slot && !getRegU32(&c, 0));
     };
     auto reg = [&](int n) { return getRegU32(&c, n); };
+    const auto instructions = c.insn_count;
+    const auto ticks = c.cop0_count;
+    run({0, ret, 0});
+    assert(c.insn_count == instructions + 3 && c.cop0_count == ticks + 3);
     run({i(9, 0, 1, 3), i(9, 1, 1, -1), i(5, 1, 0, -2), i(9, 2, 2, 2), i(21, 0, 0, 1), i(9, 2, 2, 99), ret,
          r(0, 2, 2, 3, 0, 33)});
     assert(reg(2) == 6 && reg(3) == 12);

@@ -29,8 +29,20 @@ sys::Display display_request(sys::Size automatic, const TsOptions &options) {
     return {sizes[options.resolution], options.display_mode, bool(options.vsync)};
 }
 
-bool due(uint64_t now_ns, uint64_t last_ns, const TsOptions &options) {
-    return options.cap_policy != 1 || !last_ns || now_ns - last_ns >= 1000000000ULL / options.cap_hz;
+bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
+    if (options.cap_policy != 1) {
+        hz = 0;
+        return true;
+    }
+    if (hz != options.cap_hz) {
+        hz = options.cap_hz;
+        next_ns = now_ns;
+    }
+    if (now_ns < next_ns) return false;
+    // Keep the original cadence across late uploads. Consume missed slots at once.
+    const uint64_t period = 1000000000ULL / hz;
+    next_ns += (1 + (now_ns - next_ns) / period) * period;
+    return true;
 }
 
 #ifdef TS_WITH_SDL
@@ -141,9 +153,9 @@ void present(Frame frame) {
     if (back) g_menu->open(current);
     else ui::pump(current);
     const auto &options = g_store ? g_store->effective() : g_defaults;
-    static uint64_t last;
+    static FramePacer pacer;
     const bool menu = g_menu && g_menu->open();
-    if (!menu && !due(sys::monotonic_ns(), last, options)) return;
+    if (!menu && !pacer.due(sys::monotonic_ns(), options)) return;
     sys::upload(frame.pixels.data(), frame.size);
     if (menu) {
         auto start = sys::monotonic_ns();
@@ -155,8 +167,8 @@ void present(Frame frame) {
         if (host.exclude_time) host.exclude_time(sys::monotonic_ns() - start);
         ui::suppress();
         observe();
+        pacer = {};
     }
-    last = sys::monotonic_ns();
     render(frame.size, options);
 }
 #endif

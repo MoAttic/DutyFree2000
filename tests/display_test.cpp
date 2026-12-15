@@ -43,10 +43,18 @@ int main() {
     CHECK(w == 640 && h == 448);
     CHECK(((px[3 * 640] >> 16) & 0xFF) == ((3 & 31) << 3 | (3 & 31) >> 2));
     CHECK(((px[300 * 640 + 9] >> 16) & 0xFF) == (((300 & 31) << 3) | ((300 & 31) >> 2)));
-    // the other circuit
+    // Capture the blue gradient from the other circuit before modifying it.
     gs_pmode = 0x01; gs_dispfb[0] = gs_dispfb[1]; gs_display[0] = gs_display[1];
     CHECK(gs_display_rgba(px, w, h) && h == 448);
     for (int frame = 0; frame < 4; ++frame) gs_vblank();
+    // Distinct channels and halfwords catch a swapped row or lane during scanout.
+    for (int x = 0; x < 640; ++x)
+        gs_px_write(PSMCT16, 0x60 * 32, 10, x, 7, c16(x & 31, (x >> 1) & 31, (x >> 3) & 31));
+    CHECK(gs_display_rgba(px, w, h));
+    auto expand = [](unsigned v) { return (v << 3) | (v >> 2); };
+    for (int x = 0; x < 640; ++x)
+        CHECK(px[7 * 640 + x] == (0xff000000u | expand(x & 31) | expand((x >> 1) & 31) << 8 |
+                                  expand((x >> 3) & 31) << 16));
     // mode three: 32-bit frame readback fast path
     gs_px_write(PSMCT32, 0x80 * 32, 10, 17, 42, 0x80112233u);
     gs_pmode = 0x66; gs_dispfb[1] = 0x01400 | 0x80;

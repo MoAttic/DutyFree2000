@@ -809,6 +809,13 @@ struct Cpu {
     }
     void execute() {
         w = load<u32>(c.pc);
+        ++c.insn_count;
+        ++c.cop0_count;
+        // SLL zero, zero, 0 is the architectural NOP, including in delay slots.
+        if (!w) {
+            c.r[0] = _mm_setzero_si128();
+            return;
+        }
         s = (w >> 21) & 31;
         t = (w >> 16) & 31;
         d = (w >> 11) & 31;
@@ -816,8 +823,6 @@ struct Cpu {
         f = w & 63;
         u64 a = reg(s), b = reg(t), imm = i64(int16_t(w));
         u32 addr = a + imm, op = w >> 26;
-        ++c.insn_count;
-        ++c.cop0_count;
         switch (op) {
         case 0:
             special(a, b);

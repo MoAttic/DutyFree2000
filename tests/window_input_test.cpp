@@ -2,6 +2,8 @@
 #include <SDL.h>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <vector>
 #include "ui/options_store.h"
 #include "client/in_public.h"
@@ -136,6 +138,15 @@ static int gameplay_input() {
 }
 
 int main() {
+    // The menu saves remapped controls. Never load them into a later test.
+    auto path = (std::filesystem::current_path() / "window-input-XXXXXX").string();
+    if (!mkdtemp(path.data())) return 2;
+    struct Profile {
+        std::filesystem::path root;
+        ~Profile() { std::filesystem::remove_all(root); }
+    } profile_dir{path};
+    if (SDL_setenv("XDG_DATA_HOME", path.c_str(), 1) != 0) return 2;
+
     // The dummy video driver has no OS focus for virtual joystick events.
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) return 2;

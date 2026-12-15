@@ -2,6 +2,7 @@
 // The GS, stage A: the privileged registers, the register file of the packets, 4 MB of local memory with the
 // page, block and column layout, the image moves in both directions, SIGNAL, FINISH and the vsync flags, and the
 // GIF tag state machine. The drawing is in gs_draw.cpp behind the same register file.
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -19,7 +20,7 @@ namespace {
 uint64_t g_siglblid = 0;
 uint32_t g_busdir = 0;
 std::map<uint32_t, uint64_t> g_priv_other;
-std::map<int, uint64_t> g_reg_first;      // register number to write count, for the log
+std::array<uint64_t, std::size(gs_reg)> g_reg_writes{};
 std::map<uint32_t, uint64_t> g_priv_log;  // privileged offset to write count
 uint64_t g_gif_tags[4], g_transfers_in, g_transfers_out, g_signals, g_finishes, g_packed_q;
 bool g_log_regs = false;
@@ -128,7 +129,7 @@ uint32_t gs_read_fifo(uint8_t *dst, uint32_t n) {
 static void gs_reg_write(int r, uint64_t v) {
     if (r < 0 || r >= 0x80) return;
     if (g_log_regs && g_logf) std::fprintf(g_logf, "gs %02x %016llx\n", r, (unsigned long long)v);
-    ++g_reg_first[r];
+    ++g_reg_writes[r];
     switch (r) {
         case R_XYZF2: case R_XYZ2: gs_reg[r] = v; ++gs_vertices; draw_vertex_kick(r, true); return;
         case R_XYZF3: case R_XYZ3: gs_reg[r] = v; draw_vertex_kick(r, false); return;
@@ -219,8 +220,12 @@ void gif_write(const uint8_t *p, uint32_t nqw, int) {
                 if (++g_gif.ri >= g_gif.nreg) { g_gif.ri = 0; if (--g_gif.left == 0) g_gif.active = false; }
             }
         } else {   // IMAGE (2), and 3 which the GS takes as an image too
-            xfer_data(p, 16);
-            if (--g_gif.left == 0) g_gif.active = false;
+            const uint32_t count = std::min(g_gif.left, nqw - i);
+            xfer_data(p, count * 16);
+            g_gif.left -= count;
+            g_gif.active = g_gif.left != 0;
+            i += count - 1;
+            p += (count - 1) * 16;
         }
     }
 }
@@ -292,6 +297,7 @@ void gs_stats(FILE *f) {
     std::fprintf(f, "gs: privileged writes:");
     for (auto &kv : g_priv_log) std::fprintf(f, " %04x x%llu", kv.first, (unsigned long long)kv.second);
     std::fprintf(f, "\ngs: register writes:");
-    for (auto &kv : g_reg_first) std::fprintf(f, " %02x x%llu", kv.first, (unsigned long long)kv.second);
+    for (unsigned r = 0; r < g_reg_writes.size(); ++r)
+        if (g_reg_writes[r]) std::fprintf(f, " %02x x%llu", r, (unsigned long long)g_reg_writes[r]);
     std::fprintf(f, "\n");
 }

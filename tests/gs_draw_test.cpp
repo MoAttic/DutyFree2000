@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdio>
@@ -289,6 +290,57 @@ static void pixel_pipeline() {
     CHECK(gs_px_read(PSMCT16, 0, 2, 0, 0) == 0x801f);
 }
 
+static void indexed_sprite() {
+    target();
+    constexpr uint64_t texture = 0x1007, palette = 0x1800;
+    for (int i = 0; i < 256; ++i) {
+        const int j = (i & 0xe7) | ((i & 0x10) >> 1) | ((i & 8) << 1);
+        gs_px_write(PSMCT32, palette, 1, j % 16, j / 16, 0x80000000u | i);
+    }
+    for (int y = 0; y < 256; ++y)
+        for (int x = 0; x < 256; ++x)
+            gs_px_write(PSMT8, texture, 4, x, y, (x * 37 + y * 13) & 255);
+
+    // Each output pixel samples the center of four texels, across page and column swaps.
+    reg(R_TEX0_1, (tex0(texture, PSMT8, 8, 8) & ~(63ull << 14)) | 4ull << 14 | palette << 37 | 1ull << 61);
+    reg(R_TEX1_1, 1 << 5 | 1 << 6);
+    sprite(0, 0, 128, 128, 256, 256, 1 << 8 | 1 << 4);
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 128; ++x) {
+            unsigned sum = 0;
+            for (int i = 0; i < 4; ++i)
+                sum += gs_px_read(PSMT8, texture, 4, 2 * x + i % 2, 2 * y + i / 2);
+            CHECK(gs_px_read(PSMCT32, 0, 2, x, y) == (0x80000000u | sum / 4));
+        }
+
+    // Compare both observed blend equations with the general pipeline. An
+    // always-passing alpha test forces the latter without changing the output.
+    reg(R_FRAME_1, 2ull << 16 | uint64_t(PSMCT16) << 24);
+    reg(R_TEX0_1, texture | 4ull << 14 | uint64_t(PSMT8) << 20 | 8ull << 26 |
+        8ull << 30 | 1ull << 34 | palette << 37 | 1ull << 61);
+    reg(R_RGBAQ, 0xa0c180ff);
+    reg(R_DIMX, 0x1234567012345670ull);
+    for (int mode : {0x44, 0x48}) {
+        reg(R_ALPHA_1, mode);
+        for (int clamp : {0, 1}) {
+            reg(R_COLCLAMP, clamp);
+            reg(R_DTHE, clamp);
+            reg(R_FBA_1, clamp);
+            auto draw = [](uint64_t test) {
+                for (int y = 0; y < 128; ++y)
+                    for (int x = 0; x < 128; ++x)
+                        gs_px_write(PSMCT16, 0, 2, x, y, 137 * x + 379 * y);
+                reg(R_TEST_1, test);
+                sprite(0, 0, 128, 128, 256, 256, 0x150);
+            };
+            draw(0x30003);
+            std::vector<uint32_t> reference(gs_vram, gs_vram + 128 * 128 / 2);
+            draw(0x30000);
+            CHECK(std::equal(reference.begin(), reference.end(), gs_vram));
+        }
+    }
+}
+
 static void fractional_triangle() {
     target();
     reg(R_SCISSOR_1, 1 | 4ull << 16 | 2ull << 32 | 4ull << 48);
@@ -306,6 +358,10 @@ static void fractional_triangle() {
 
 static void raster_workload() {
     target();
+    reg(R_ALPHA_1, 0x88);
+    reg(R_RGBAQ, 0x40604020);
+    sprite(0, 0, 8, 8, 0, 0, 1 << 6);
+    CHECK(gs_px_read(PSMCT32, 0, 2, 4, 5) == 0x40302010);
     constexpr int texture = 0x1000;
     gs_px_write(PSMCT32, texture, 2, 0, 0, 0x40706050);
     reg(R_TEX0_1, tex0(texture, PSMCT32, 0, 0));
@@ -345,6 +401,7 @@ int main() {
     dither();
     mipmaps();
     pixel_pipeline();
+    indexed_sprite();
     fractional_triangle();
     raster_workload();
     std::printf("GS draw tests: %d failures\n", failures);

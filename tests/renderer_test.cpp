@@ -29,10 +29,6 @@ int main() {
     assert(plan.target.w == 960 && plan.target.h == 672 && plan.linear && plan.brightness == 127);
     auto wide = layout(source, {2560, 1080}, options).destination;
     assert(wide.x == 320 && wide.y == 0 && wide.w == 1920 && wide.h == 1080);
-    assert(due(101, 100, options));
-    options.cap_policy = 1;
-    assert(due(1, 0, options) && !due(101, 100, options));
-    assert(due(100 + 1000000000 / options.cap_hz, 100, options));
     assert(overlay(true, true) == Overlay::Menu && overlay(true, false) == Overlay::Menu);
     assert(overlay(false, true) == Overlay::Fps && overlay(false, false) == Overlay::None);
 

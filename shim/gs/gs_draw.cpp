@@ -140,11 +140,7 @@ inline int wrap1(int v, int mode, int size, int minv, int maxv) {
         default: return (v & minv) | maxv;
     }
 }
-inline uint32_t texel(const Tex &t, const TexLevel &level, int u, int v) {
-    u = wrap1(u, t.wms, level.w, level.minu, level.maxu);
-    v = wrap1(v, t.wmt, level.h, level.minv, level.maxv);
-    uint32_t px = gs_px_read(t.psm, level.tbp, level.tbw, u, v);
-    ++g_texture_samples;
+inline uint32_t texture_color(const Tex &t, uint32_t px) {
     uint32_t c = t.palette ? t.palette[px] : to_rgba(t.psm, px);
     // alpha of the formats that carry less than 8 bits of it
     int cps = t.cps;
@@ -157,6 +153,23 @@ inline uint32_t texel(const Tex &t, const TexLevel &level, int u, int v) {
     }
     return c;
 }
+inline uint32_t texel(const Tex &t, const TexLevel &level, int u, int v) {
+    u = wrap1(u, t.wms, level.w, level.minu, level.maxu);
+    v = wrap1(v, t.wmt, level.h, level.minv, level.maxv);
+    ++g_texture_samples;
+    return texture_color(t, gs_px_read(t.psm, level.tbp, level.tbw, u, v));
+}
+
+inline __m128 bilinear(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11, float fu, float fv) {
+    auto weighted = [](uint32_t c, float weight) {
+        auto channels = _mm_cvtepu8_epi32(_mm_cvtsi32_si128(c));
+        return _mm_mul_ps(_mm_cvtepi32_ps(channels), _mm_set1_ps(weight));
+    };
+    auto sum = _mm_add_ps(weighted(c00, (1 - fu) * (1 - fv)), weighted(c10, fu * (1 - fv)));
+    sum = _mm_add_ps(sum, weighted(c01, (1 - fu) * fv));
+    return _mm_add_ps(sum, weighted(c11, fu * fv));
+}
+
 inline void sample_level(const Tex &t, int index, bool linear, float u, float v,
                          float &r, float &g, float &b, float &a) {
     const TexLevel &level = t.levels[index];
@@ -171,10 +184,25 @@ inline void sample_level(const Tex &t, int index, bool linear, float u, float v,
     float uu = u - 0.5f, vv = v - 0.5f;
     int u0 = (int)std::floor(uu), v0 = (int)std::floor(vv);
     float fu = uu - u0, fv = vv - v0;
-    uint32_t c00 = texel(t, level, u0, v0), c10 = texel(t, level, u0 + 1, v0), c01 = texel(t, level, u0, v0 + 1), c11 = texel(t, level, u0 + 1, v0 + 1);
-    float w00 = (1 - fu) * (1 - fv), w10 = fu * (1 - fv), w01 = (1 - fu) * fv, w11 = fu * fv;
-    auto ch = [&](int sh) { return w00 * ((c00 >> sh) & 255) + w10 * ((c10 >> sh) & 255) + w01 * ((c01 >> sh) & 255) + w11 * ((c11 >> sh) & 255); };
-    r = ch(0); g = ch(8); b = ch(16); a = ch(24);
+    // Wrap each axis once per pair of taps for repeating textures.
+    uint32_t c00, c10, c01, c11;
+    if (!t.wms && !t.wmt && (t.psm == PSMCT32 || (t.psm == PSMT8 && t.cps == PSMCT32))) {
+        const int x0 = u0 & (level.w - 1), x1 = (u0 + 1) & (level.w - 1);
+        const int y0 = v0 & (level.h - 1), y1 = (v0 + 1) & (level.h - 1);
+        auto read = [&](int x, int y) {
+            if (t.psm == PSMCT32) return gs_vram[gs_word32(level.tbp, level.tbw, x, y)];
+            return t.palette[gs_px_read(PSMT8, level.tbp, level.tbw, x, y)];
+        };
+        c00 = read(x0, y0); c10 = read(x1, y0);
+        c01 = read(x0, y1); c11 = read(x1, y1);
+        g_texture_samples += 4;
+    } else {
+        c00 = texel(t, level, u0, v0); c10 = texel(t, level, u0 + 1, v0);
+        c01 = texel(t, level, u0, v0 + 1); c11 = texel(t, level, u0 + 1, v0 + 1);
+    }
+    float rgba[4];
+    _mm_storeu_ps(rgba, bilinear(c00, c10, c01, c11, fu, fv));
+    r = rgba[0]; g = rgba[1]; b = rgba[2]; a = rgba[3];
 }
 
 inline float fast_log2_abs(float q) {
@@ -252,13 +280,14 @@ inline bool atest(int mode, int a, int ref) {
     }
 }
 
-inline void put_pixel(const Target &T, int x, int y, uint32_t z, float r, float g, float b, float a, float f,
-                      float u, float v, float lod) {
+template<class Fetch>
+inline void shade(const Target &T, int x, int y, uint32_t z, float r, float g, float b, float a, float f,
+                  Fetch fetch) {
     // texture
     float tr = r, tg = g, tb = b, ta = a;
     if (T.tme) {
         float cr, cg, cb, ca;
-        sample(T.tex, u, v, lod, cr, cg, cb, ca);
+        fetch(cr, cg, cb, ca);
         if (!T.tex.tcc) ca = a;
         switch (T.tex.tfx) {
             case 0: tr = cr * r / 128.0f; tg = cg * g / 128.0f; tb = cb * b / 128.0f; ta = T.tex.tcc ? ca * a / 128.0f : a; break;
@@ -285,9 +314,12 @@ inline void put_pixel(const Target &T, int x, int y, uint32_t z, float r, float 
         }
     }
     // destination alpha test
-    const bool read_dst = T.date || (fb_write && (blend || T.fbmask || rgb_only));
-    uint32_t dpx = read_dst ? gs_px_read(T.fpsm, T.fbp, T.fbw, x, y) : 0;
-    uint32_t dst = (T.date || blend) ? to_rgba(T.fpsm, dpx) : 0;
+    const bool read_dst = T.date || (fb_write && (T.fbmask || rgb_only ||
+        (blend && (T.ab_a == 1 || T.ab_b == 1 || T.ab_c == 1 || T.ab_d == 1))));
+    const auto location = gs_locate(T.fpsm, T.fbp, T.fbw, x, y);
+    uint32_t &word = gs_vram[location.word];
+    uint32_t dpx = read_dst ? (word >> location.shift) & location.mask : 0;
+    uint32_t dst = read_dst ? to_rgba(T.fpsm, dpx) : 0;
     if (T.date) {
         int da = T.fpsm == PSMCT32 ? (dst >> 31) : (T.fpsm == PSMCT16 || T.fpsm == PSMCT16S ? (dst >> 31) : 1);
         if (da != (int)T.datm) return;
@@ -299,8 +331,12 @@ inline void put_pixel(const Target &T, int x, int y, uint32_t z, float r, float 
         const uint32_t zold = gs_px_read(T.zpsm, T.zbp, T.fbw, x, y);
         if (z < zold || (T.ztst == 3 && z == zold)) { ++g_ztest_fail; return; }
     }
-    // blend
-    if (blend && fb_write) {
+    // Source-only blend. No destination channels participate in this equation.
+    if (blend && fb_write && T.ab_a == 0 && T.ab_b == 2 && T.ab_c == 0 && T.ab_d == 2) {
+        const float weight = alpha / 128.0f;
+        tr *= weight; tg *= weight; tb *= weight;
+        ++g_blended;
+    } else if (blend && fb_write) {
         float sc[3] = {tr, tg, tb}, dc[3] = {(float)(dst & 255), (float)((dst >> 8) & 255), (float)((dst >> 16) & 255)};
         float asrc = (float)(ia & 255), adst = T.fpsm == PSMCT32 ? (float)(dst >> 24) : 128.0f;
         float cf = T.ab_c == 0 ? asrc : (T.ab_c == 1 ? adst : (float)T.fix);
@@ -323,10 +359,17 @@ inline void put_pixel(const Target &T, int x, int y, uint32_t z, float r, float 
         uint32_t px = from_rgba(T.fpsm, src);
         const uint32_t mask = T.fbmask | (rgb_only ? T.alpha_mask : 0);
         px = (px & ~mask) | (dpx & mask);
-        gs_px_write(T.fpsm, T.fbp, T.fbw, x, y, px);
+        word = (word & ~(location.mask << location.shift)) | ((px & location.mask) << location.shift);
         ++gs_pixels_drawn;
     }
     if (z_write && !T.zmsk) gs_px_write(T.zpsm, T.zbp, T.fbw, x, y, z);
+}
+
+inline void put_pixel(const Target &T, int x, int y, uint32_t z, float r, float g, float b, float a, float f,
+                      float u, float v, float lod) {
+    shade(T, x, y, z, r, g, b, a, f, [&](float &cr, float &cg, float &cb, float &ca) {
+        sample(T.tex, u, v, lod, cr, cg, cb, ca);
+    });
 }
 
 inline bool in_scissor(const Target &T, int x, int y) {
@@ -484,6 +527,67 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
     }
 }
 
+// An indexed sprite reuses the same horizontal filter for every row. Cache
+// addresses, never colors: a draw can also write to the sampled memory.
+struct FilterAxis {
+    uint32_t lo, hi;
+    float fraction;
+};
+
+template<class Address>
+FilterAxis filter_axis(float coord, Address address) {
+    const float center = std::clamp(coord, -1073741824.0f, 1073741824.0f) - 0.5f;
+    const int i = static_cast<int>(std::floor(center));
+    return {address(i), address(i + 1), center - i};
+}
+
+inline uint32_t byte_offset(GsPixelLocation loc) {
+    return 4 * loc.word + loc.shift / 8;
+}
+
+inline uint32_t indexed_color(const uint32_t *palette, uint32_t col, uint32_t row) {
+    // PSMT8 page and block offsets add. The column swap in gs_indexed_columns
+    // toggles word bit 3 (byte bit 5), the only bit shared by the two axes.
+    const uint32_t offset = ((col + (row & ~32u)) ^ (row & 32u)) & 0x3fffff;
+    return palette[reinterpret_cast<const uint8_t *>(gs_vram)[offset]];
+}
+
+// Modulated sprites with source-alpha blending need neither depth traffic nor
+// a second framebuffer lookup. Keep all four channels together until packing.
+inline bool simple_blend(const Target &t) {
+    return t.fpsm == PSMCT16 && !t.fbmask && !t.fge && !t.ate && !t.date &&
+           t.zmsk && (!t.zte || t.ztst == 1) && t.tex.tfx == 0 && t.tex.tcc &&
+           t.abe && !t.pabe && t.ab_a == 0 && (t.ab_b == 1 || t.ab_b == 2) &&
+           t.ab_c == 0 && t.ab_d == 1;
+}
+
+inline __m128i expand_rgb555(__m128i v) {
+    const auto r = _mm_slli_epi32(_mm_and_si128(v, _mm_set1_epi32(31)), 3);
+    const auto g = _mm_slli_epi32(_mm_and_si128(v, _mm_set1_epi32(31 << 5)), 6);
+    const auto b = _mm_slli_epi32(_mm_and_si128(v, _mm_set1_epi32(31 << 10)), 9);
+    const auto rgb = _mm_or_si128(_mm_or_si128(r, g), b);
+    const auto low = _mm_and_si128(_mm_srli_epi32(rgb, 5), _mm_set1_epi32(0x070707));
+    return _mm_or_si128(_mm_or_si128(rgb, low), _mm_set1_epi32(0xff000000));
+}
+
+inline void blend16(const Target &t, int x, int y, __m128 source) {
+    const auto loc = gs_locate(PSMCT16, t.fbp, t.fbw, x, y);
+    uint32_t &word = gs_vram[loc.word];
+    const uint32_t dst = to_rgba(PSMCT16, (word >> loc.shift) & 0xffff);
+    const auto color = _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(dst)));
+    const auto alpha = _mm_cvttps_epi32(source);
+    const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
+    const auto delta = t.ab_b == 1 ? _mm_sub_ps(source, color) : source;
+    auto result = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(delta, weight), color));
+    if (t.dither) result = _mm_add_epi32(result, _mm_set1_epi32(t.dither_matrix[y & 3][x & 3]));
+    if (!t.colclamp) result = _mm_and_si128(result, _mm_set1_epi32(255));
+    result = _mm_blend_epi16(result, alpha, 0xc0);
+    auto halves = _mm_packs_epi32(result, result);
+    uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
+    if (t.fba) rgba |= 0x80000000u;
+    word = (word & ~(0xffffu << loc.shift)) | (from_rgba(PSMCT16, rgba) << loc.shift);
+}
+
 void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, bool fge) {
     Target T = make_target(c, tme, abe, fge);
     float xl = std::min(a.x, b.x), xr = std::max(a.x, b.x), yt = std::min(a.y, b.y), yb = std::max(a.y, b.y);
@@ -495,15 +599,61 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
     float columns[2048];
     const float iq = inverse_q(b.q);
     const float lod = tme ? texture_lod(T.tex, b.q, b.uv) : 0;
+    const auto &tex = T.tex;
+    const auto &level = tex.levels[0];
+    bool indexed = tme && tex.psm == PSMT8 && tex.mag_linear && (tex.single_filter || lod <= 0);
+    const bool blend = indexed && simple_blend(T);
+    const auto modulation = _mm_mul_ps(_mm_set_ps(b.a, b.b, b.g, b.r), _mm_set1_ps(1.f / 128));
+    uint32_t expanded[256];
+    const uint32_t *palette = tex.palette;
+    if (indexed && tex.cps != PSMCT32) {
+        for (unsigned i = 0; i < 256; ++i) expanded[i] = texture_color(tex, i);
+        palette = expanded;
+    }
+    FilterAxis taps[2048];
     if (tme) {
         for (int x = x0; x <= x1; ++x) {
             const float s = a.s + (b.s - a.s) * ((x + 0.5f - a.x) / dx);
             columns[x] = b.uv ? s : s * iq * T.tex.levels[0].w;
+            if (indexed && !std::isfinite(columns[x])) indexed = false;
+            if (indexed) {
+                taps[x] = filter_axis(columns[x], [&](int u) {
+                    u = wrap1(u, tex.wms, level.w, level.minu, level.maxu);
+                    return byte_offset(gs_locate(PSMT8, 0, 0, u, 0));
+                });
+            }
         }
     }
     for (int y = y0; y <= y1; ++y) {
         const float t = tme ? a.t + (b.t - a.t) * ((y + 0.5f - a.y) / dy) : 0;
         const float v = tme && !b.uv ? t * iq * T.tex.levels[0].h : t;
+        if (indexed && std::isfinite(v)) {
+            const auto row = filter_axis(v, [&](int ytex) {
+                ytex = wrap1(ytex, tex.wmt, level.h, level.minv, level.maxv);
+                return byte_offset(gs_locate(PSMT8, level.tbp, level.tbw, 0, ytex));
+            });
+            g_texture_samples += 4 * (x1 - x0 + 1);
+            if (blend) {
+                gs_pixels_drawn += x1 - x0 + 1;
+                g_blended += x1 - x0 + 1;
+            }
+            for (int x = x0; x <= x1; ++x) {
+                const auto col = taps[x];
+                auto sample = bilinear(indexed_color(palette, col.lo, row.lo), indexed_color(palette, col.hi, row.lo),
+                                       indexed_color(palette, col.lo, row.hi), indexed_color(palette, col.hi, row.hi),
+                                       col.fraction, row.fraction);
+                if (blend) {
+                    blend16(T, x, y, _mm_min_ps(_mm_mul_ps(sample, modulation), _mm_set1_ps(255)));
+                    continue;
+                }
+                shade(T, x, y, b.z, b.r, b.g, b.b, b.a, b.f, [&](float &r, float &g, float &blue, float &alpha) {
+                    float rgba[4];
+                    _mm_storeu_ps(rgba, sample);
+                    r = rgba[0]; g = rgba[1]; blue = rgba[2]; alpha = rgba[3];
+                });
+            }
+            continue;
+        }
         for (int x = x0; x <= x1; ++x) {
             put_pixel(T, x, y, b.z, b.r, b.g, b.b, b.a, b.f, tme ? columns[x] : 0, v, lod);
         }
@@ -626,17 +776,21 @@ inline void read_display_row(uint32_t *row, int psm, uint32_t fbp, uint32_t fbw,
             row[x] = 0xFF000000u | (gs_vram[word] & 0xFFFFFFu);
         }
     } else if (psm == PSMCT16 || psm == PSMCT16S) {
-        const uint32_t page_row = (sy >> 6) * fbw;
-        const uint8_t *blk_row = (psm == PSMCT16S ? kGsBt16s : kGsBt16)[(sy & 63) >> 3];
-        const uint32_t col_base = ((sy & 7) >> 1) << 4;
-        const int ybit = sy & 1;
-        for (int x = 0; x < w; ++x) {
-            const int sx = dbx + x;
-            const uint32_t blk = blk_row[(sx & 63) >> 4] + fbp + ((page_row + (sx >> 6)) << 5);
-            const uint32_t word = ((blk << 6) + col_base + gs_w32(sx & 7, ybit)) & 0xFFFFFu;
-            const uint32_t v = (gs_vram[word] >> ((sx & 8) * 2)) & 0xFFFFu;
-            row[x] = 0xFF000000u | expand5(v & 31u) | (expand5((v >> 5) & 31u) << 8) | (expand5((v >> 10) & 31u) << 16);
+        int x = 0;
+        // A 16-pixel block shares eight words. Gather pairs from one row,
+        // then expand the low and high halfwords into their respective pixels.
+        for (; !(dbx & 15) && x + 16 <= w; x += 16) {
+            const auto *base = gs_vram + gs_locate(psm, fbp, fbw, dbx + x, sy).word;
+            for (int i : {0, 4}) {
+                const auto *p = base + i * 2;
+                const auto words = _mm_unpacklo_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(p)),
+                                                      _mm_loadl_epi64(reinterpret_cast<const __m128i *>(p + 4)));
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(row + x + i), expand_rgb555(words));
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(row + x + i + 8), expand_rgb555(_mm_srli_epi32(words, 16)));
+            }
         }
+        for (; x < w; ++x)
+            row[x] = 0xff000000u | to_rgba(psm, gs_px_read(psm, fbp, fbw, dbx + x, sy));
     } else {
         for (int x = 0; x < w; ++x) {
             uint32_t c = to_rgba(psm, gs_px_read(psm, fbp, fbw, dbx + x, sy));
@@ -732,7 +886,25 @@ bool gs_display_rgba(std::vector<uint32_t> &px, int &w, int &h) {
                     const uint32_t *prev_up = same_old.data() + (size_t)y_up * w;
                     const uint32_t *prev_dn = same_old.data() + (size_t)y_dn * w;
                     const uint32_t *prev_old_row = have_other_old ? (other_old.data() + (size_t)y * w) : nullptr;
-                    for (int x = 0; x < w; ++x) {
+                    int x = 0;
+                    // Scan four opaque pixels at once. Any RGB channel over the threshold
+                    // selects the rounded vertical average for that whole pixel.
+                    for (; x + 4 <= w; x += 4) {
+                        auto load = [x](const uint32_t *p) {
+                            return _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + x));
+                        };
+                        auto diff = [](__m128i a, __m128i b) {
+                            return _mm_sub_epi8(_mm_max_epu8(a, b), _mm_min_epu8(a, b));
+                        };
+                        const auto up = load(up_row), dn = load(dn_row), old = load(old_row);
+                        auto motion = _mm_max_epu8(diff(up, load(prev_up)), diff(dn, load(prev_dn)));
+                        if (prev_old_row) motion = _mm_max_epu8(motion, diff(old, load(prev_old_row)));
+                        const auto excess = _mm_subs_epu8(motion, _mm_set1_epi8(16));
+                        const auto still = _mm_cmpeq_epi32(excess, _mm_setzero_si128());
+                        const auto result = _mm_blendv_epi8(_mm_avg_epu8(up, dn), old, still);
+                        _mm_storeu_si128(reinterpret_cast<__m128i *>(dst_other + x), result);
+                    }
+                    for (; x < w; ++x) {
                         int motion = std::max(px_diff(up_row[x], prev_up[x]), px_diff(dn_row[x], prev_dn[x]));
                         if (prev_old_row) motion = std::max(motion, px_diff(old_row[x], prev_old_row[x]));
                         dst_other[x] = (motion > 16) ? avg_px(up_row[x], dn_row[x]) : old_row[x];

@@ -124,8 +124,13 @@ void upload(const uint32_t *pixels, Size size) {
 static SDL_Rect native(Rect r) { return {r.x, r.y, r.w, r.h}; }
 
 void draw_frame(Rect dest, Size target, bool linear, uint8_t brightness) {
-    SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
-    require(SDL_RenderClear(g_ren));
+    int width, height;
+    require(SDL_GetRendererOutputSize(g_ren, &width, &height));
+    // The opaque frame replaces the full output unless there are borders.
+    if (dest.x || dest.y || dest.w != width || dest.h != height) {
+        SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
+        require(SDL_RenderClear(g_ren));
+    }
     auto filter = linear ? SDL_ScaleModeLinear : SDL_ScaleModeNearest;
     require(SDL_SetTextureScaleMode(g_tex, filter));
     require(SDL_SetTextureColorMod(g_tex, brightness, brightness, brightness));
