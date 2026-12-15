@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "standalone.h"
+#include "df_elf.h"
+#include "g_r5900_interp.h"
+#include "ps2_stubs.h"
+#include "ps2_syscalls.h"
+#include "qcommon/com_sha256.h"
+#include "shim.h"
+#include <algorithm>
+#include <cstdlib>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include <filesystem>
+#include <stdexcept>
+
+// Only the executable section has callable slots. The three editions share this range.
+const uint32_t g_ps2RecompiledFunctionTableBase = 0x200000;
+const uint32_t g_ps2RecompiledFunctionTableEnd = 0x300000;
+const uint32_t g_ps2RecompiledFunctionTableSlotCount =
+    (g_ps2RecompiledFunctionTableEnd - g_ps2RecompiledFunctionTableBase) / 4;
+game_native_fn g_ps2RecompiledFunctionTable[g_ps2RecompiledFunctionTableSlotCount]{};
+
+namespace {
+struct Edition { const char *id, *digest, *boot; };
+constexpr Edition editions[] = {
+#include "editions.inc"
+};
+
+template<game_native_fn handler>
+void sif(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
+    handler(ram, ctx, rt);
+    ctx->pc = getRegU32(ctx, 31);
+}
+
+struct Override { std::string_view name; game_native_fn fn; };
+constexpr Override overrides[] = {
+#define SIF(ns, name) {#name, sif<ns::name>},
+#include "g_sif.inc"
+#undef SIF
+};
+}
+
+void standalone_bind(const df::Elf &elf) {
+    const auto &image = elf.bytes();
+    char hash[65];
+    Com_SHA256(image.data(), image.size(), hash);
+    const char *version = TS_VERSION;
+    for (auto &edition : editions)
+        if (!std::strcmp(hash, edition.digest)) version = edition.id;
+    if (!game_promote_select(version)) throw std::runtime_error("Unknown ELF digest. Select a supported disc.");
+    const auto *text = elf.section(".text");
+    if (!text || text->addr != g_ps2RecompiledFunctionTableBase ||
+        text->size > g_ps2RecompiledFunctionTableEnd - text->addr || text->size % 4)
+        throw std::runtime_error("Invalid executable section");
+    std::fill_n(g_ps2RecompiledFunctionTable, g_ps2RecompiledFunctionTableSlotCount, nullptr);
+    std::fill_n(g_ps2RecompiledFunctionTable, text->size / 4, r5900_interpret);
+    auto symbols = elf.symbols();
+    for (auto &symbol : symbols) {
+        if (symbol.type != 2 || symbol.value < text->addr || symbol.value >= text->addr + text->size) continue;
+        for (auto &entry : overrides)
+            if (symbol.name == entry.name)
+                g_ps2RecompiledFunctionTable[(symbol.value - text->addr) / 4] = entry.fn;
+    }
+    auto range = elf.mdebug_unit_range("klib.s");
+    if (!range) throw std::runtime_error("Missing kernel symbols");
+    for (auto &row : elf.syscalls(*range, symbols))
+        if (row.has_num) shim_syscall(row.num, row.name);
+}
+
+int standalone_launch(char *program, int (*boot)(const dfs::Launch &), std::filesystem::path dir) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    if (dir.empty()) {
+#ifdef _WIN32
+        std::wstring path(32768, 0);
+        auto length = GetModuleFileNameW(nullptr, path.data(), path.size());
+        if (!length || length == path.size()) return 1;
+        path.resize(length);
+        dir = fs::path(path).parent_path();
+#else
+        dir = fs::canonical("/proc/self/exe", error).parent_path();
+#endif
+    }
+    if (!error && fs::is_regular_file(dir / "disc.bin", error)) {
+        for (auto &edition : editions) {
+            if (!fs::is_regular_file(dir / edition.boot, error)) continue;
+            fs::current_path(dir, error);
+#ifdef _WIN32
+            if (error || _putenv_s("TS_WINDOW", "1") || _putenv_s("TS_REALTIME", "1")) return 1;
+#else
+            if (error || setenv("TS_WINDOW", "1", 1) || setenv("TS_REALTIME", "1", 1)) return 1;
+#endif
+            std::string elf = edition.boot, names = "-", disc = "disc.bin";
+            char *args[] = {program, elf.data(), names.data(), disc.data()};
+            return dfs::run(4, args, 512u << 20, boot);
+        }
+    }
+    return dfs::run(1, &program, 512u << 20, boot);
+}
