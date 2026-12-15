@@ -1,0 +1,305 @@
+# units of SLUS_200.90 USA v2.00. Source: the dig, table2-files.tsv, sha256 f8eb1f256ca9f1705063c1ca4607f2050b9eed774f3446e44404487942856e51.
+# side: game = recompiled, lib = replaced by the host shim, vu = microcode. Names and ranges only, no game byte.
+order	path	start	end	side
+0	Make/crt0.s	0x00200008	0x002000c0	game
+1	boss/boss.c	0x002000c0	0x00201a5c	game
+2	boss/strings_e.c			game
+3	boss/strings_f.c			game
+4	boss/strings_i.c			game
+5	boss/strings_g.c			game
+6	boss/strings_s.c			game
+7	mem/mem.c	0x00201a60	0x00201e98	game
+8	mem/memdb.c	0x00201e98	0x00201fa4	game
+9	text/text.c	0x00201fa8	0x00202d58	game
+10	text/grids.c			game
+11	text/fonts.c			game
+12	text/newsfont.c			game
+13	text/squarefont.c			game
+14	text/itckabelfont.c			game
+15	joy/joy.c	0x00202d58	0x002043e4	game
+16	sound/sound.c	0x002043e8	0x00205a50	game
+17	sound/music.c	0x00205a50	0x00205d88	game
+18	sound/streamrpc.c	0x00205d88	0x00205e88	game
+19	sound/sounddata.c			game
+20	sound/soundtool.c	0x00205e88	0x002077d8	game
+21	mcard/mcard.c	0x002077d8	0x00208f6c	game
+22	hittest/hittest.c	0x00208f70	0x0020c0fc	game
+23	view/view.c	0x0020c100	0x0020c324	game
+24	window/window.c	0x0020c328	0x0020c93c	game
+25	menu/menu.c	0x0020c940	0x0020d524	game
+26	menu/debugmenu.c	0x0020d528	0x0020dc44	game
+27	menu/ingame.c	0x0020dc48	0x00212cf8	game
+28	anim/anim.c	0x00212cf8	0x00219cc8	game
+29	file/file.c	0x00219cc8	0x0021a74c	game
+30	file/inflate.c	0x0021a750	0x0021c1f8	game
+31	file/preload.c	0x0021c1f8	0x0021c948	game
+32	game/game.c	0x0021c948	0x0021f044	game
+33	game/challenge.c	0x0021f048	0x0021fbec	game
+34	game/signon.c	0x0021fbf0	0x00220a48	game
+35	game/stats.c	0x00220a48	0x00224bac	game
+36	game/unlock.c	0x00224bb0	0x00225508	game
+37	game/cheats.c	0x00225508	0x002256dc	game
+38	game/demo.c	0x002256e0	0x002257e4	game
+39	lv/lv.c	0x002257e8	0x00226e10	game
+40	lv/lvsetup.c	0x00226e10	0x0022a0b0	game
+41	lv/setup_tomb.c			game
+42	lv/setup_mansion.c			game
+43	lv/setup_industrial.c			game
+44	lv/setup_docks.c			game
+45	lv/setup_planet.c			game
+46	lv/setup_launch.c			game
+47	lv/setup_compound.c			game
+48	lv/setup_streets.c			game
+49	lv/setup_future.c			game
+50	lv/setup_site.c			game
+51	lv/setup_lab.c			game
+52	lv/setup_ron.c			game
+53	lv/setup_bank.c			game
+54	lv/setup_chinese.c			game
+55	lv/setup_village.c			game
+56	lv/setup_scifi.c			game
+57	lv/setup_mall.c			game
+58	lv/setup_spaceship.c			game
+59	lv/setup_graveyard.c			game
+60	lv/setup_tech.c			game
+61	front/loading.c	0x0022a0b0	0x0022a38c	game
+62	front/frontfx.c	0x0022a390	0x0022c1cc	game
+63	front/front.c	0x0022c1d0	0x0022cec0	game
+64	front/menus.c	0x0022cec0	0x0022e204	game
+65	front/gui.c	0x0022e208	0x0022ecdc	game
+66	front/zoombox.c	0x0022ece0	0x0022f0ec	game
+67	front/textbox.c	0x0022f0f0	0x0022fef4	game
+68	front/frontred.c	0x0022fef8	0x002300a8	game
+69	front/front_mpg.c	0x002300a8	0x00243324	game
+70	front/mcseq.c	0x00243328	0x00245238	game
+71	mapmaker/mm_main.c	0x00245238	0x00248578	game
+72	mapmaker/mm_objs.c	0x00248578	0x00248eac	game
+73	mapmaker/mm_tiles.c	0x00248eb0	0x00249340	game
+74	mapmaker/mm_draw.c	0x00249340	0x0024ba08	game
+75	mapmaker/mm_menus.c	0x0024ba08	0x0024fac0	game
+76	mapmaker/mm_dialogs.c	0x0024fac0	0x00253568	game
+77	mapmaker/mmfile.c	0x00253568	0x00253b88	game
+78	tool1/tool1.c			game
+79	bg/bg.c	0x00253b88	0x0025a5b4	game
+80	bg/tiles.c			game
+81	ob/ob.c	0x0025a5b8	0x00264054	game
+82	pad/pad.c	0x00264058	0x00266d54	game
+83	prop/prop.c	0x00266d58	0x002756d0	game
+84	prop/car.c	0x002756d0	0x00277b00	game
+85	prop/special.c	0x00277b00	0x0027c138	game
+86	propsetup/propsetup.c	0x0027c138	0x0027c4a8	game
+87	move/move.c	0x0027c4a8	0x0027e2f4	game
+88	cam/cam.c	0x0027e2f8	0x0027efa8	game
+89	player/player.c	0x0027efa8	0x00284fc4	game
+90	chr/chr.c	0x00284fc8	0x002891fc	game
+91	gun/bullet.c	0x00289200	0x0028d3a4	game
+92	gun/gun.c	0x0028d3a8	0x00295264	game
+93	gun/cartridge.c	0x00295268	0x00295dd0	game
+94	fx/imageproc.c	0x00295dd0	0x00296834	game
+95	fx/particle.c	0x00296838	0x002a2484	game
+96	fx/decal.c	0x002a2488	0x002a62d4	game
+97	fx/zbtest.c	0x002a62d8	0x002a7290	game
+98	fx/blastring.c	0x002a7290	0x002a7840	game
+99	fx/roomlight.c	0x002a7840	0x002a8010	game
+100	fx/weather.c	0x002a8010	0x002a8628	game
+101	fx/starfield.c	0x002a8628	0x002a96dc	game
+102	fx/specialfx.c	0x002a96e0	0x002ae5f0	game
+103	fx/credits.c	0x002ae5f0	0x002b04f8	game
+104	hud/hud.c	0x002b04f8	0x002b35a0	game
+105	util/sceecd.c	0x002b35a0	0x002b3984	game
+106	util/rtc.c	0x002b3988	0x002b3d00	game
+107	util/crc.c	0x002b3d00	0x002b3d7c	game
+108	util/quaternion.c	0x002b3d80	0x002b4864	game
+109	util/misc.c	0x002b4868	0x002b49f4	game
+110	util/matrix.c	0x002b49f8	0x002b5fe0	game
+111	util/profile.c	0x002b5fe0	0x002b662c	game
+112	util/timer.c	0x002b6630	0x002b6880	game
+113	util/assert.c	0x002b6880	0x002b6888	game
+114	util/rnd.c	0x002b6888	0x002b6910	game
+115	util/screendump.c	0x002b6910	0x002b6930	game
+116	util/trig.c	0x002b6930	0x002b69a4	game
+117	em/em.c	0x002b69a8	0x002b7a0c	game
+118	em/dl.c	0x002b7a10	0x002b9050	game
+119	em/image.c	0x002b9050	0x002b9d6c	game
+120	enemy/enemy.c	0x002b9d70	0x002cdaf4	game
+121	timer/timers.c	0x002cdaf8	0x002cddc0	game
+122	ilink/ilink.c	0x002cddc0	0x002cde08	game
+123	boss/marker.c	0x002cde08	0x002cde10	game
+124	graphdev.c	0x002cde10	0x002cdf5c	lib
+125	graphdev.c	0x002cdf60	0x002cdfc8	lib
+126	graphdev.c	0x002cdfc8	0x002ce274	lib
+127	graphdev.c	0x002ce278	0x002ce2d4	lib
+128	graphdev.c	0x002ce2d8	0x002ce36c	lib
+129	graphdev.c	0x002ce370	0x002ce684	lib
+130	graphdev.c	0x002ce688	0x002ce86c	lib
+131	graphdev.c	0x002ce870	0x002ce8ac	lib
+132	graphdev.c	0x002ce8b0	0x002ce938	lib
+133	graphdev.c	0x002ce938	0x002ce954	lib
+134	graphdev.c	0x002ce958	0x002cebb8	lib
+135	graphdev.c	0x002cebb8	0x002cec74	lib
+136	graphdev.c	0x002cec78	0x002ced40	lib
+137	graphdev.c	0x002ced40	0x002cef24	lib
+138	graphdev.c	0x002cef28	0x002cf02c	lib
+139	graphdev.c	0x002cf030	0x002cf118	lib
+140	libdma.c	0x002cf118	0x002cfc34	lib
+141	libgifpk.c	0x002cfc38	0x002cfc48	lib
+142	libgifpk.c	0x002cfc48	0x002cfc58	lib
+143	libgifpk.c	0x002cfc58	0x002cfcbc	lib
+144	libgifpk.c	0x002cfcc0	0x002cfcd4	lib
+145	libgifpk.c	0x002cfcd8	0x002cfd00	lib
+146	klib.s	0x002cfd00	0x002d0590	lib
+147	../include/syscall.h			lib
+148	version.h			lib
+149	glue.c	0x002d0590	0x002d090c	lib
+150	cache.c	0x002d0910	0x002d0b7c	lib
+151	intr.c	0x002d0b80	0x002d0eb8	lib
+152	tty.c	0x002d0eb8	0x002d13c4	lib
+153	kprintf.c	0x002d13c8	0x002d1df0	lib
+154	sifcmd.c	0x002d1df0	0x002d2520	lib
+155	sifrpc.c	0x002d2520	0x002d3380	lib
+156	filestub.c	0x002d3380	0x002d3bd8	lib
+157	iopheap.c	0x002d3bd8	0x002d3e30	lib
+158	eeloadfile.c	0x002d3e30	0x002d43f8	lib
+159	iopreset.c	0x002d43f8	0x002d4690	lib
+160	thread.c	0x002d4690	0x002d4730	lib
+161	deci2.c	0x002d4730	0x002d490c	lib
+162	libpad.c	0x002d4910	0x002d599c	lib
+163	libmtap.c	0x002d59a0	0x002d5e68	lib
+164	libvu0.c	0x002d5e68	0x002d6ba4	lib
+165	../../../../../src/newlib/libm/math/s_atan.c	0x002d6ba8	0x002d6fb4	lib
+166	../../../../../src/newlib/libm/math/s_fabs.c	0x002d6fb8	0x002d6fec	lib
+167	../../../../../src/newlib/libm/math/s_floor.c	0x002d6ff0	0x002d71c8	lib
+168	../../../../../src/newlib/libm/math/sf_cos.c	0x002d71c8	0x002d72b0	lib
+169	../../../../../src/newlib/libm/math/sf_floor.c	0x002d72b0	0x002d7394	lib
+170	../../../../../src/newlib/libm/math/sf_sin.c	0x002d7398	0x002d7488	lib
+171	../../../../../src/newlib/libm/math/sf_tan.c	0x002d7488	0x002d7510	lib
+172	../../../../../src/newlib/libm/math/w_atan2.c	0x002d7510	0x002d7628	lib
+173	../../../../../src/newlib/libm/math/w_pow.c	0x002d7628	0x002d7a58	lib
+174	../../../../../src/newlib/libm/math/w_sqrt.c	0x002d7a58	0x002d7b64	lib
+175	../../../../../src/newlib/libm/math/wf_acos.c	0x002d7b68	0x002d7c64	lib
+176	../../../../../src/newlib/libm/math/wf_asin.c	0x002d7c68	0x002d7d64	lib
+177	../../../../../src/newlib/libm/math/wf_atan2.c	0x002d7d68	0x002d7e90	lib
+178	../../../../../src/newlib/libm/math/wf_pow.c	0x002d7e90	0x002d8398	lib
+179	../../../../../src/newlib/libm/math/wf_sqrt.c	0x002d8398	0x002d84ac	lib
+180	../../../../../src/newlib/libm/math/e_atan2.c	0x002d84b0	0x002d87e4	lib
+181	../../../../../src/newlib/libm/math/e_pow.c	0x002d87e8	0x002d9510	lib
+182	../../../../../src/newlib/libm/math/e_sqrt.c	0x002d9510	0x002d9814	lib
+183	../../../../../src/newlib/libm/math/ef_acos.c	0x002d9818	0x002d9c48	lib
+184	../../../../../src/newlib/libm/math/ef_asin.c	0x002d9c48	0x002d9fe4	lib
+185	../../../../../src/newlib/libm/math/ef_atan2.c	0x002d9fe8	0x002da2d0	lib
+186	../../../../../src/newlib/libm/math/ef_pow.c	0x002da2d0	0x002dab5c	lib
+187	../../../../../src/newlib/libm/math/ef_rem_pio2.c	0x002dab60	0x002daf40	lib
+188	../../../../../src/newlib/libm/math/ef_sqrt.c	0x002daf40	0x002db078	lib
+189	../../../../../src/newlib/libm/math/kf_cos.c	0x002db078	0x002db1d0	lib
+190	../../../../../src/newlib/libm/math/kf_rem_pio2.c	0x002db1d0	0x002dbb1c	lib
+191	../../../../../src/newlib/libm/math/kf_sin.c	0x002dbb20	0x002dbc24	lib
+192	../../../../../src/newlib/libm/math/kf_tan.c	0x002dbc28	0x002dbebc	lib
+193	../../../../../src/newlib/libm/common/s_finite.c	0x002dbec0	0x002dbee0	lib
+194	../../../../../src/newlib/libm/math/s_infconst.c			lib
+195	../../../../../src/newlib/libm/math/s_isnan.c	0x002dbee0	0x002dbf18	lib
+196	../../../../../src/newlib/libm/common/s_lib_ver.c			lib
+197	../../../../../src/newlib/libm/common/s_matherr.c	0x002dbf18	0x002dbf3c	lib
+198	../../../../../src/newlib/libm/common/s_rint.c	0x002dbf40	0x002dc13c	lib
+199	../../../../../src/newlib/libm/common/s_scalbn.c	0x002dc140	0x002dc2f4	lib
+200	../../../../../src/newlib/libm/math/sf_atan.c	0x002dc2f8	0x002dc5a0	lib
+201	../../../../../src/newlib/libm/math/sf_fabs.c	0x002dc5a0	0x002dc5bc	lib
+202	../../../../../src/newlib/libm/common/sf_finite.c	0x002dc5c0	0x002dc5e4	lib
+203	../../../../../src/newlib/libm/math/sf_isnan.c	0x002dc5e8	0x002dc60c	lib
+204	../../../../../src/newlib/libm/common/sf_scalbn.c	0x002dc610	0x002dc770	lib
+205	../../../../../src/newlib/libm/common/s_copysign.c	0x002dc770	0x002dc7b4	lib
+206	../../../../../src/newlib/libm/common/sf_copysign.c	0x002dc7b8	0x002dc7e8	lib
+207	../libmc.c	0x002dc7e8	0x002dd8c8	lib
+208	sdr_main.c	0x002dd8c8	0x002ddc20	lib
+209	sdr_cb.c	0x002ddc20	0x002dde40	lib
+210	../eecdvd.c	0x002dde40	0x002e0878	lib
+211	libscf.c	0x002e0878	0x002e1228	lib
+212	../../src/gcc/libgcc2.c	0x002e1228	0x002e1350	lib
+213	../../src/gcc/libgcc2.c			lib
+214	../../src/gcc/libgcc2.c	0x002e1350	0x002e1a3c	lib
+215	../../src/gcc/libgcc2.c	0x002e1a40	0x002e1a70	lib
+216	../../src/gcc/libgcc2.c	0x002e1a70	0x002e1b5c	lib
+217	../../src/gcc/libgcc2.c	0x002e1b60	0x002e1bf8	lib
+218	../../src/gcc/libgcc2.c	0x002e1bf8	0x002e2260	lib
+219	../../src/gcc/libgcc2.c	0x002e2260	0x002e2830	lib
+220	../../src/gcc/libgcc2.c	0x002e2830	0x002e2d70	lib
+221	dp-bit.c	0x002e2d70	0x002e3a64	lib
+222	fp-bit.c	0x002e3a68	0x002e4648	lib
+223	../../src/gcc/libgcc2.c	0x002e4648	0x002e46a8	lib
+224	../../../../../src/newlib/libc/stdlib/assert.c	0x002e46a8	0x002e46dc	lib
+225	../../../../../src/newlib/libc/stdlib/atoi.c	0x002e46e0	0x002e4708	lib
+226	../../../../../src/newlib/libc/string/bcopy.c	0x002e4708	0x002e4718	lib
+227	../../../../../src/newlib/libc/errno/errno.c	0x002e4718	0x002e4724	lib
+228	../../../../../src/newlib/libc/stdio/findfp.c	0x002e4728	0x002e497c	lib
+229	../../../../../src/newlib/libc/stdio/fiprintf.c	0x002e4980	0x002e49b4	lib
+230	../../../../../src/newlib/libc/stdio/fwalk.c	0x002e49b8	0x002e4a4c	lib
+231	../../../../../src/newlib/libc/reent/impure.c			lib
+232	../../../../../src/newlib/libc/stdlib/malloc.c	0x002e4a50	0x002e4a88	lib
+233	../../../../../src/newlib/libc/stdlib/mallocr.c	0x002e4a88	0x002e5458	lib
+234	../../../../../../src/newlib/libc/machine/r5900/memcpy.S	0x002e5458	0x002e5508	lib
+235	../../../../../../src/newlib/libc/machine/r5900/memmove.S	0x002e5508	0x002e560c	lib
+236	../../../../../../src/newlib/libc/machine/r5900/memset.S	0x002e560c	0x002e56cc	lib
+237	../../../../../src/newlib/libc/stdlib/mlock.c	0x002e56d0	0x002e56e0	lib
+238	../../../../../src/newlib/libc/stdio/printf.c	0x002e56e0	0x002e5770	lib
+239	../../../../../src/newlib/libc/reent/sbrkr.c	0x002e5770	0x002e57cc	lib
+240	../../../../../src/newlib/libc/stdio/sprintf.c	0x002e57d0	0x002e58a8	lib
+241	../../../../../src/newlib/libc/stdio/sscanf.c	0x002e58a8	0x002e5938	lib
+242	../../../../../src/newlib/libc/stdio/stdio.c	0x002e5938	0x002e5aa8	lib
+243	../../../../../src/newlib/libc/string/strcasecmp.c	0x002e5aa8	0x002e5b5c	lib
+244	../../../../../../src/newlib/libc/machine/r5900/strcat.S	0x002e5b5c	0x002e5c88	lib
+245	../../../../../../src/newlib/libc/machine/r5900/strchr.S	0x002e5c88	0x002e5e18	lib
+246	../../../../../../src/newlib/libc/machine/r5900/strcmp.S	0x002e5e18	0x002e5f5c	lib
+247	../../../../../../src/newlib/libc/machine/r5900/strcpy.S	0x002e5f5c	0x002e6070	lib
+248	../../../../../../src/newlib/libc/machine/r5900/strlen.S	0x002e6070	0x002e61a8	lib
+249	../../../../../../src/newlib/libc/machine/r5900/strncmp.S	0x002e61a8	0x002e6360	lib
+250	../../../../../../src/newlib/libc/machine/r5900/strncpy.S	0x002e6360	0x002e651c	lib
+251	../../../../../src/newlib/libc/stdlib/strtol.c	0x002e6520	0x002e678c	lib
+252	../../../../../src/newlib/libc/stdio/vfprintf.c	0x002e6790	0x002e74d4	lib
+253	../../../../../src/newlib/libc/stdio/vfprintf.c	0x002e74d8	0x002e8df8	lib
+254	../../../../../src/newlib/libc/stdio/vfscanf.c	0x002e8df8	0x002e9a04	lib
+255	../../../../../src/newlib/libc/stdio/vsprintf.c	0x002e9a08	0x002e9a5c	lib
+256	../../../../../src/newlib/libc/reent/writer.c	0x002e9a60	0x002e9ac0	lib
+257	../../../../../src/newlib/libc/stdio/wsetup.c	0x002e9ac0	0x002e9bcc	lib
+258	../../../../../src/newlib/libc/stdlib/abort.c	0x002e9bd0	0x002e9bf0	lib
+259	../../../../../src/newlib/libc/stdlib/atof.c	0x002e9bf0	0x002e9c0c	lib
+260	../../../../../src/newlib/libc/reent/closer.c	0x002e9c10	0x002e9c68	lib
+261	../../../../../src/newlib/libc/ctype/ctype_.c			lib
+262	../../../../../src/newlib/libc/stdlib/dtoa.c	0x002e9c68	0x002eb04c	lib
+263	../../../../../src/newlib/libc/stdio/fflush.c	0x002eb050	0x002eb154	lib
+264	../../../../../src/newlib/libc/stdio/fread.c	0x002eb158	0x002eb274	lib
+265	../../../../../src/newlib/libc/stdlib/mallocr.c	0x002eb278	0x002eb704	lib
+266	../../../../../src/newlib/libc/stdio/fvwrite.c	0x002eb708	0x002ebae0	lib
+267	../../../../../src/newlib/libc/locale/locale.c	0x002ebae0	0x002ebbcc	lib
+268	../../../../../src/newlib/libc/reent/lseekr.c	0x002ebbd0	0x002ebc30	lib
+269	../../../../../src/newlib/libc/stdio/makebuf.c	0x002ebc30	0x002ebd80	lib
+270	../../../../../src/newlib/libc/stdlib/mbtowc_r.c	0x002ebd80	0x002ebdbc	lib
+271	../../../../../../src/newlib/libc/machine/r5900/memchr.S	0x002ebdbc	0x002ebe9c	lib
+272	../../../../../src/newlib/libc/stdlib/mprec.c	0x002ebea0	0x002ecebc	lib
+273	../../../../../src/newlib/libc/reent/readr.c	0x002ecec0	0x002ecf20	lib
+274	../../../../../src/newlib/libc/stdio/refill.c	0x002ecf20	0x002ed0b8	lib
+275	../../../../../src/newlib/libm/math/s_isinf.c	0x002ed0b8	0x002ed100	lib
+276	../../../../../src/newlib/libc/signal/signal.c	0x002ed100	0x002ed450	lib
+277	../../../../../src/newlib/libc/reent/signalr.c	0x002ed450	0x002ed4cc	lib
+278	../../../../../src/newlib/libc/stdlib/strtod.c	0x002ed4d0	0x002ee424	lib
+279	../../../../../src/newlib/libc/stdlib/strtoul.c	0x002ee428	0x002ee67c	lib
+280	../../../../../src/newlib/libc/stdio/ungetc.c	0x002ee680	0x002ee8f8	lib
+281	../../../../../src/newlib/libc/stdlib/mallocr.c	0x002ee8f8	0x002ee9b4	lib
+282	../../../../../src/newlib/libc/reent/fstatr.c	0x002ee9b8	0x002eea14	lib
+283	../../../../../src/newlib/libc/stdlib/mallocr.c	0x002eea18	0x002eef88	lib
+284	../../src/gcc/libgcc2.c	0x002eef88	0x002eefe4	lib
+vu0	./ucode/ucode_opt.vsm	0x002eeff8	0x002efc68	vu
+vu1	./ucode/ucode_reflect.vsm	0x002efc70	0x002f0990	vu
+vu2	./ucode/ucode_lit.vsm	0x002f0998	0x002f1628	vu
+vu3	./ucode/ucode_litfillet.vsm	0x002f1630	0x002f2348	vu
+vu4	./ucode/ucode_lit_nc.vsm	0x002f2350	0x002f2650	vu
+vu5	./ucode/ucode_pass.vsm	0x002f2658	0x002f2678	vu
+vu6	./ucode/ucode_loadp.vsm	0x002f2680	0x002f26d8	vu
+vu7	./ucode/ucode_loadm.vsm	0x002f26e0	0x002f27c0	vu
+vu8	./ucode/ucode_loadm2.vsm	0x002f27c8	0x002f28a8	vu
+vu9	./ucode/ucode_loadm3.vsm	0x002f28b0	0x002f2990	vu
+vu10	./ucode/ucode_loadvp.vsm	0x002f2998	0x002f29f0	vu
+vu11	./ucode/ucode_loadtags.vsm	0x002f29f8	0x002f2a30	vu
+vu12	./ucode/ucode_loadlcol.vsm	0x002f2a38	0x002f2a90	vu
+vu13	./ucode/ucode_loadldir1.vsm	0x002f2a98	0x002f2af0	vu
+vu14	./ucode/ucode_loadldir2.vsm	0x002f2af8	0x002f2b50	vu
+vu15	./ucode/ucode_loadldir3.vsm	0x002f2b58	0x002f2bc0	vu
+vuload	ucode/ucodeload.dsm	0x002eeff0	0x002f2bc0	vu

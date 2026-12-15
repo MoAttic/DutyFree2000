@@ -1,0 +1,31 @@
+{
+  "versions": {
+    "us-2.0": {
+      "name": "TimeSplitters (USA) (v2.00)",
+      "disc_id": "SLUS_200.90",
+      "elf_size": 2606981,
+      "sha256": "19f3adca55a338d75ec7acbf56a808ec1a3e62eb567971867a7d38e1e39938c2",
+      "region": "us",
+      "vmode": "ntsc",
+      "romver": "0200AC20040614"
+    },
+    "us-1.1": {
+      "name": "TimeSplitters (USA) (v1.10)",
+      "disc_id": "SLUS_200.90",
+      "elf_size": 2538278,
+      "sha256": "68f6497d79d9aa6e03843d6d2cd79925fa59d038a8a831f92772b50c2f966aa8",
+      "region": "us",
+      "vmode": "ntsc",
+      "romver": "0200AC20040614"
+    },
+    "eu": {
+      "name": "TimeSplitters (Europe) (EnFrDeEsIt)",
+      "disc_id": "SLES_500.78",
+      "elf_size": 2714195,
+      "sha256": "4f7733232ce5ce2d69a4892180b2879cb48fd0e10b48c2d78063168b354493eb",
+      "region": "eu",
+      "vmode": "pal",
+      "romver": "0200EC20040614"
+    }
+  }
+}

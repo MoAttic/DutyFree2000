@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+if(NOT IS_DIRECTORY "${TS_GEN}" OR NOT EXISTS "${TS_INC}/ps2_runtime_macros.h")
+  message(FATAL_ERROR "Missing TS_GEN or TS_INC. Run df_tool build.")
+endif()
+file(GLOB TS_GENERATED CONFIGURE_DEPENDS "${TS_GEN}/*.cpp")
+if(NOT TS_GENERATED)
+  message(FATAL_ERROR "No generated sources in TS_GEN. Run df_tool build.")
+endif()
+add_library(dfs_generated OBJECT ${TS_GENERATED})
+# Amortize runtime header parsing across the per-function sources.
+set_target_properties(dfs_generated PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 24)
+target_include_directories(dfs_generated PRIVATE code/game "${TS_INC}" "${TS_GEN}")
+target_compile_options(dfs_generated PRIVATE -msse4.1 -O1 -g0 -fno-strict-aliasing -w)
+target_compile_definitions(dfs_generated PRIVATE TS_VERSION="${TS_VERSION}")
+add_executable(dutyfree2000 shim/boot/main.cpp)
+dfs_house(dutyfree2000)
+target_link_libraries(dutyfree2000 PRIVATE dfs_generated dfs_shim df_elf)

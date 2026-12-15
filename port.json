@@ -1,0 +1,13 @@
+{
+  "schema_version": 3,
+  "format": 1,
+  "name": "dutyfree2000",
+  "title": "TimeSplitters",
+  "license": "GPL-3.0-or-later",
+  "game": {"source": "code/game", "versions": ["us-2.0", "us-1.1", "eu"]},
+  "boot": {"entry": "GetGameAPI", "rdram_bytes": "0x2000000"},
+  "install": {
+    "game": "dutyfree2000", "title": "TimeSplitters", "product": "DutyFree2000",
+    "package": "dutyfree2000", "user_dir": "dutyfree2000", "dumps": "data/versions.json#versions"
+  }
+}

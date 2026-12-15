@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+add_library(dfs_shim STATIC
+  shim/shim.h
+  shim/ee/guest.h
+  shim/ee/ee.cpp shim/ee/kernel.cpp shim/ee/rpc.cpp
+  shim/gs/gs.cpp shim/gs/gs_draw.cpp
+  shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
+  shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
+  shim/vu/vif.cpp shim/vu/vu1.cpp shim/vu/vu1_compiled.cpp)
+target_include_directories(dfs_shim PUBLIC shim)
+if(TS_VU1)
+  if(NOT EXISTS "${TS_VU1}")
+    message(FATAL_ERROR "TS_VU1 source is missing. Run df_tool setup.")
+  endif()
+  target_compile_definitions(dfs_shim PRIVATE TS_VU1_GENERATED="${TS_VU1}")
+endif()
+target_compile_definitions(dfs_shim PUBLIC TS_VERSION="${TS_VERSION}")
+dfs_house(dfs_shim)
+target_compile_options(dfs_shim PUBLIC -fno-strict-aliasing)
+if(ANDROID)
+  target_include_directories(dfs_game SYSTEM PUBLIC "${DF_HEADERS}")
+else()
+  target_compile_options(dfs_shim PUBLIC -msse4.1)
+endif()
+target_link_libraries(dfs_shim PUBLIC dfs_renderer dfs_game)
+if(WIN32)
+  target_link_libraries(dfs_shim PRIVATE shell32 ole32 uuid)
+endif()
