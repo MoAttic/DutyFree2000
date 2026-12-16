@@ -14,13 +14,15 @@ DutyFree2000 is a game preservation and modernization project for *TimeSplitters
 
 - **Platforms**: **Linux**, **Windows**, and **Android**.
 - **Features**:
-  - Widescreen display and native audio
-  - Keyboard, mouse, and modern gamepad support
-  - Multi-edition support (USA v2.00, USA v1.10, Europe)
-  - ISO, BIN, and standalone CHD disc image support
-  - Standalone setup installers, uninstallers, and portable manual archives
+  - Widescreen support
+  - Custom resolution and render scale
+  - Keyboard, mouse, and gamepad support
+  - Rebindable controls
+  - Multi-edition disc support (USA v2.00, USA v1.10, Europe)
+  - ISO, BIN, and CHD disc image support
+  - Standalone installers and portable archives
   - In-game Options menus
-  - Native PS2 `.ps2` memory card format support
+  - Native PS2 memory card format support
   - Experimental mod support (`mods/`)
 
 ## Install
