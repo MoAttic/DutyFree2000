@@ -112,8 +112,9 @@ int main(int argc, char **argv) {
     assert(readme.find("<img src=\"assets/dutyfree2000-title.png\"") != std::string::npos);
     assert(readme.find("<sup>Free font by <a href=\"https://chequered.ink/\">Chequered Ink</a></sup>") !=
            std::string::npos);
-    assert(readme.find("> [!TIP]\n> Restored from the [TimeSplittersDecomp](https://github.com/MoAttic/TimeSplittersDecomp) decompilation effort.") !=
+    assert(readme.find("restored from the [*TimeSplitters* decompilation effort](https://github.com/MoAttic/TimeSplittersDecomp)") !=
            std::string::npos);
+    assert(readme.find("> [!TIP]") == std::string::npos);
     assert(readme.find("portable.txt") != std::string::npos);
     for (fs::recursive_directory_iterator it(root), end; it != end; ++it) {
         if (it->path() == root / ".git" || it->path() == root / ".scratch") {

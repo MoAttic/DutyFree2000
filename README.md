@@ -3,12 +3,9 @@
   <sup>Free font by <a href="https://chequered.ink/">Chequered Ink</a></sup>
 </p>
 
-DutyFree2000 is a game preservation and modernization project for *TimeSplitters* (PS2).
+DutyFree2000 is a game preservation and modernization project for *TimeSplitters* (PS2), restored from the [*TimeSplitters* decompilation effort](https://github.com/MoAttic/TimeSplittersDecomp).
 
 > No game content is included. Supply your own legally acquired *TimeSplitters* disc copy.
-
-> [!TIP]
-> Restored from the [TimeSplittersDecomp](https://github.com/MoAttic/TimeSplittersDecomp) decompilation effort.
 
 ## Highlights
 
