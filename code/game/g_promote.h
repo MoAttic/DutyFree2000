@@ -19,6 +19,7 @@ const char *game_version(void);
 bool game_promote_address(uint32_t address, game_native_fn handler);
 bool game_promote_symbol(const char *symbol, game_native_fn handler);
 game_native_fn game_promote_lookup(uint32_t address);
+const game_native_fn *game_promote_table(uint32_t *slot_count);
 void game_promote_clear(void);
 
 #ifdef __cplusplus

@@ -105,22 +105,84 @@ static void xfer_data(const uint8_t *p, uint32_t n) {
 
 // Reads of the local to host move, in the order the pixels were asked for.
 uint32_t gs_read_fifo(uint8_t *dst, uint32_t n) {
-    std::memset(dst, 0, n);
-    if (!g_x.active || g_x.dir != 1) return 0;
-    uint32_t bits = gs_psm_bits(g_x.psm), o = 0;
-    auto next = [&]() -> uint32_t {
-        if (g_x.py >= g_x.rrh) return 0;
-        uint32_t v = gs_px_read(g_x.psm, g_x.bp, g_x.bw, (g_x.sx + g_x.px) & 2047, (g_x.sy + g_x.py) & 2047);
-        if (++g_x.px >= g_x.rrw) { g_x.px = 0; ++g_x.py; }
-        return v;
-    };
-    while (o < n && g_x.py < g_x.rrh) {
-        if (g_x.psm == PSMCT24 || g_x.psm == PSMZ24) { uint32_t v = next(); for (int k = 0; k < 3 && o < n; ++k) dst[o++] = (uint8_t)(v >> (8 * k)); }
-        else if (bits == 32) { uint32_t v = next(); for (int k = 0; k < 4 && o < n; ++k) dst[o++] = (uint8_t)(v >> (8 * k)); }
-        else if (bits == 16) { uint32_t v = next(); dst[o++] = (uint8_t)v; if (o < n) dst[o++] = (uint8_t)(v >> 8); }
-        else if (bits == 8) dst[o++] = (uint8_t)next();
-        else { uint32_t a = next(); uint32_t b = next(); dst[o++] = (uint8_t)(a | b << 4); }
+    if (!g_x.active || g_x.dir != 1) {
+        std::memset(dst, 0, n);
+        return 0;
     }
+    uint32_t o = 0;
+    if (g_x.psm == PSMCT32) {
+        while (o + 4 <= n && g_x.py < g_x.rrh) {
+            const int y = (g_x.sy + g_x.py) & 2047;
+            const uint32_t row_page = static_cast<uint32_t>(y >> 5) * static_cast<uint32_t>(g_x.bw);
+            const uint8_t *bt_row = kGsBt32[(y & 31) >> 3];
+            const uint32_t inblk_y = static_cast<uint32_t>(((y & 7) >> 1) << 4) + static_cast<uint32_t>((y & 1) << 1);
+            const int take = std::min<int>(g_x.rrw - g_x.px, static_cast<int>((n - o) >> 2));
+            for (int i = 0; i < take; ++i) {
+                const int x = (g_x.sx + g_x.px + i) & 2047;
+                const uint32_t blk = bt_row[(x & 63) >> 3] + g_x.bp + ((row_page + static_cast<uint32_t>(x >> 6)) << 5);
+                const uint32_t inblk = inblk_y + (x & 1) + ((x & 6) << 1);
+                const uint32_t v = gs_vram[((blk << 6) + inblk) & 0xFFFFFu];
+                std::memcpy(dst + o, &v, 4);
+                o += 4;
+            }
+            g_x.px += take;
+            if (g_x.px >= g_x.rrw) { g_x.px = 0; ++g_x.py; }
+        }
+    } else if (g_x.psm == PSMCT16 || g_x.psm == PSMCT16S || g_x.psm == PSMZ16 || g_x.psm == PSMZ16S) {
+        const bool z = (g_x.psm & 0x30) == 0x30;
+        const auto &blocks = (g_x.psm & 8) ? kGsBt16s : kGsBt16;
+        while (o + 2 <= n && g_x.py < g_x.rrh) {
+            const int y = (g_x.sy + g_x.py) & 2047;
+            const uint32_t row_page = static_cast<uint32_t>(y >> 6) * static_cast<uint32_t>(g_x.bw);
+            const uint8_t *bt_row = blocks[(y & 63) >> 3];
+            const uint32_t inblk_y = static_cast<uint32_t>(((y & 7) >> 1) << 4) + static_cast<uint32_t>((y & 1) << 1);
+            const int take = std::min<int>(g_x.rrw - g_x.px, static_cast<int>((n - o) >> 1));
+            for (int i = 0; i < take; ++i) {
+                const int x = (g_x.sx + g_x.px + i) & 2047;
+                uint32_t blk = bt_row[(x & 63) >> 4] + g_x.bp + ((row_page + static_cast<uint32_t>(x >> 6)) << 5);
+                if (z) blk ^= 24u;
+                const uint32_t inblk = inblk_y + (x & 1) + ((x & 6) << 1);
+                const uint16_t v = static_cast<uint16_t>(gs_vram[((blk << 6) + inblk) & 0xFFFFFu] >> ((x & 8) * 2));
+                std::memcpy(dst + o, &v, 2);
+                o += 2;
+            }
+            g_x.px += take;
+            if (g_x.px >= g_x.rrw) { g_x.px = 0; ++g_x.py; }
+        }
+    } else if (g_x.psm == PSMT8) {
+        while (o < n && g_x.py < g_x.rrh) {
+            const int y = (g_x.sy + g_x.py) & 2047;
+            const uint32_t row_page = static_cast<uint32_t>(y >> 6) * static_cast<uint32_t>(g_x.bw >> 1);
+            const uint8_t *bt_row = kGsBt32[(y & 63) >> 4];
+            const auto &col_row = kGsColumns8[y & 15];
+            const int take = std::min<int>(g_x.rrw - g_x.px, static_cast<int>(n - o));
+            for (int i = 0; i < take; ++i) {
+                const int x = (g_x.sx + g_x.px + i) & 2047;
+                const uint32_t blk = bt_row[(x & 127) >> 4] + g_x.bp + ((row_page + static_cast<uint32_t>(x >> 7)) << 5);
+                const GsColumnLane lane = col_row[x & 15];
+                dst[o++] = static_cast<uint8_t>((gs_vram[((blk << 6) + lane.word) & 0xFFFFFu] >> lane.shift) & 255u);
+            }
+            g_x.px += take;
+            if (g_x.px >= g_x.rrw) { g_x.px = 0; ++g_x.py; }
+        }
+    }
+    if (o < n && g_x.py < g_x.rrh) {
+        uint32_t bits = gs_psm_bits(g_x.psm);
+        auto next = [&]() -> uint32_t {
+            if (g_x.py >= g_x.rrh) return 0;
+            uint32_t v = gs_px_read(g_x.psm, g_x.bp, g_x.bw, (g_x.sx + g_x.px) & 2047, (g_x.sy + g_x.py) & 2047);
+            if (++g_x.px >= g_x.rrw) { g_x.px = 0; ++g_x.py; }
+            return v;
+        };
+        while (o < n && g_x.py < g_x.rrh) {
+            if (g_x.psm == PSMCT24 || g_x.psm == PSMZ24) { uint32_t v = next(); for (int k = 0; k < 3 && o < n; ++k) dst[o++] = (uint8_t)(v >> (8 * k)); }
+            else if (bits == 32) { uint32_t v = next(); for (int k = 0; k < 4 && o < n; ++k) dst[o++] = (uint8_t)(v >> (8 * k)); }
+            else if (bits == 16) { uint32_t v = next(); dst[o++] = (uint8_t)v; if (o < n) dst[o++] = (uint8_t)(v >> 8); }
+            else if (bits == 8) dst[o++] = (uint8_t)next();
+            else { uint32_t a = next(); uint32_t b = next(); dst[o++] = (uint8_t)(a | b << 4); }
+        }
+    }
+    if (o < n) std::memset(dst + o, 0, n - o);
     if (g_x.py >= g_x.rrh) g_x.active = false;
     return o;
 }

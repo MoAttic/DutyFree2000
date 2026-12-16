@@ -20,10 +20,14 @@ struct Cpu {
     u32 w = 0, s = 0, t = 0, d = 0, h = 0, f = 0;
     u32 next = 0;
     bool delay = false, transfer = false;
-    u64 reg(unsigned i) const { return _mm_cvtsi128_si64(c.r[i]); }
+    u64 reg(unsigned i) const {
+        u64 v;
+        std::memcpy(&v, &c.r[i], sizeof v);
+        return v;
+    }
     void put(unsigned i, u64 v) {
         if (i)
-            c.r[i] = _mm_insert_epi64(c.r[i], v, 0);
+            std::memcpy(&c.r[i], &v, sizeof v);
     }
     void word(unsigned i, u32 v) { put(i, i32(v)); }
     [[noreturn]] void unsupported() {
@@ -655,7 +659,8 @@ struct Cpu {
         auto &v = c.vu0_vf;
         switch (s) {
         case 1:
-            c.r[t] = _mm_castps_si128(v[d]);
+            if (t)
+                c.r[t] = _mm_castps_si128(v[d]);
             return;
         case 2:
             word(t, d < 16    ? c.vi[d]
@@ -758,6 +763,49 @@ struct Cpu {
         } else if (acc)
             z = c.vu0_acc;
         bool special = f >= 60;
+        const unsigned mask = s & 15u;
+        if (!mask)
+            return;
+        if ((!special && op <= 47 && op != 46) ||
+            (special && (op < 16 || (op >= 24 && op < 46 && op != 29)))) {
+            __m128 vb;
+            if (op < 28) {
+                alignas(16) float yf[4];
+                _mm_store_ps(yf, y);
+                vb = _mm_set1_ps(yf[op & 3]);
+            } else if (op < 40) {
+                vb = _mm_set1_ps((op == 28 || op == 32 || op == 33 || op == 36 || op == 37) ? c.vu0_q : c.vu0_i);
+            } else {
+                vb = y;
+            }
+            __m128 vres;
+            if (op < 4 || op == 32 || op == 34 || op == 40)
+                vres = _mm_add_ps(x, vb);
+            else if (op < 8 || op == 36 || op == 38 || op == 44)
+                vres = _mm_sub_ps(x, vb);
+            else if (op < 12 || op == 33 || op == 35 || op == 41)
+                vres = _mm_add_ps(c.vu0_acc, _mm_mul_ps(x, vb));
+            else if (op < 16 || op == 37 || op == 39 || op == 45)
+                vres = _mm_sub_ps(c.vu0_acc, _mm_mul_ps(x, vb));
+            else if (op < 20 || op == 29 || op == 43)
+                vres = _mm_blendv_ps(x, vb, _mm_cmplt_ps(x, vb));
+            else if (op < 24 || op == 31 || op == 47)
+                vres = _mm_blendv_ps(x, vb, _mm_cmplt_ps(vb, x));
+            else
+                vres = _mm_mul_ps(x, vb);
+            alignas(16) static constexpr uint32_t kMask[16][4] = {
+                {0u, 0u, 0u, 0u},       {0u, 0u, 0u, ~0u},      {0u, 0u, ~0u, 0u},      {0u, 0u, ~0u, ~0u},
+                {0u, ~0u, 0u, 0u},      {0u, ~0u, 0u, ~0u},     {0u, ~0u, ~0u, 0u},     {0u, ~0u, ~0u, ~0u},
+                {~0u, 0u, 0u, 0u},      {~0u, 0u, 0u, ~0u},     {~0u, 0u, ~0u, 0u},     {~0u, 0u, ~0u, ~0u},
+                {~0u, ~0u, 0u, 0u},     {~0u, ~0u, 0u, ~0u},    {~0u, ~0u, ~0u, 0u},    {~0u, ~0u, ~0u, ~0u},
+            };
+            if (acc) {
+                c.vu0_acc = mask == 15u ? vres : _mm_blendv_ps(c.vu0_acc, vres, _mm_castsi128_ps(_mm_load_si128(reinterpret_cast<const __m128i *>(kMask[mask]))));
+            } else if (dest) {
+                v[dest] = mask == 15u ? vres : _mm_blendv_ps(v[dest], vres, _mm_castsi128_ps(_mm_load_si128(reinterpret_cast<const __m128i *>(kMask[mask]))));
+            }
+            return;
+        }
         for (unsigned i = 0; i < 4; i++) {
             if (!(s & (8 >> i)))
                 continue;
@@ -777,20 +825,6 @@ struct Cpu {
                 z[i] = x[(i + (op == 49)) & 3];
             else if (op == 61)
                 z[i] = std::bit_cast<float>(i32(int16_t(c.vi[d & 15])));
-            else if (op < 4 || op == 32 || op == 34 || op == 40)
-                z[i] = a + b;
-            else if (op < 8 || op == 36 || op == 38 || op == 44)
-                z[i] = a - b;
-            else if (op < 12 || op == 33 || op == 35 || op == 41)
-                z[i] = c.vu0_acc[i] + a * b;
-            else if (op < 16 || op == 37 || op == 39 || op == 45)
-                z[i] = c.vu0_acc[i] - a * b;
-            else if (op < 20 || op == 29 || op == 43)
-                z[i] = std::max(a, b);
-            else if (op < 24 || op == 31 || op == 47)
-                z[i] = std::min(a, b);
-            else if (op <= 28 || op == 30 || op == 42)
-                z[i] = a * b;
             else if (op == 46) {
                 float p = x[(i + 1) % 3] * y[(i + 2) % 3];
                 z[i] = acc ? p : c.vu0_acc[i] - p;
@@ -810,18 +844,21 @@ struct Cpu {
         ++c.insn_count;
         ++c.cop0_count;
         // SLL zero, zero, 0 is the architectural NOP, including in delay slots.
-        if (!w) {
-            c.r[0] = _mm_setzero_si128();
+        if (!w)
             return;
-        }
+        const u32 op = w >> 26;
         s = (w >> 21) & 31;
         t = (w >> 16) & 31;
-        u64 a = reg(s), b = reg(t), imm = i64(int16_t(w));
-        u32 addr = a + imm, op = w >> 26;
-        if (op == 9 || op == 35 || op == 43) {
-            if (op == 43) store(addr, u32(b));
-            else word(t, op == 9 ? addr : load<u32>(addr));
-            c.r[0] = _mm_setzero_si128();
+        if (op == 9) {
+            word(t, u32(reg(s)) + i32(int16_t(w)));
+            return;
+        }
+        if (op == 35) {
+            word(t, load<u32>(u32(reg(s)) + i32(int16_t(w))));
+            return;
+        }
+        if (op == 43) {
+            store(u32(reg(s)) + i32(int16_t(w)), u32(reg(t)));
             return;
         }
         d = (w >> 11) & 31;
@@ -829,9 +866,10 @@ struct Cpu {
         f = w & 63;
         switch (op) {
         case 0:
-            special(a, b);
+            special(reg(s), reg(t));
             break;
-        case 1:
+        case 1: {
+            const u64 a = reg(s), imm = i64(int16_t(w));
             if (t == 24)
                 c.sa = (a ^ imm) & 15;
             else if (t == 25)
@@ -843,43 +881,44 @@ struct Cpu {
             } else
                 unsupported();
             break;
+        }
         case 2:
         case 3:
             jump(((c.pc + 4) & 0xf0000000) | ((w & 0x3ffffff) << 2), op == 3 ? 31 : 0);
             break;
         case 4:
         case 20:
-            branch(a == b, op & 16);
+            branch(reg(s) == reg(t), op & 16);
             break;
         case 5:
         case 21:
-            branch(a != b, op & 16);
+            branch(reg(s) != reg(t), op & 16);
             break;
         case 6:
         case 22:
-            branch(i64(a) <= 0, op & 16);
+            branch(i64(reg(s)) <= 0, op & 16);
             break;
         case 7:
         case 23:
-            branch(i64(a) > 0, op & 16);
+            branch(i64(reg(s)) > 0, op & 16);
             break;
         case 8:
-            word(t, addr);
+            word(t, u32(reg(s)) + i32(int16_t(w)));
             break;
         case 10:
-            put(t, i64(a) < i64(imm));
+            put(t, i64(reg(s)) < i64(int16_t(w)));
             break;
         case 11:
-            put(t, a < imm);
+            put(t, reg(s) < u64(i64(int16_t(w))));
             break;
         case 12:
-            put(t, a & uint16_t(w));
+            put(t, reg(s) & uint16_t(w));
             break;
         case 13:
-            put(t, a | uint16_t(w));
+            put(t, reg(s) | uint16_t(w));
             break;
         case 14:
-            put(t, a ^ uint16_t(w));
+            put(t, reg(s) ^ uint16_t(w));
             break;
         case 15:
             word(t, w << 16);
@@ -895,103 +934,118 @@ struct Cpu {
             break;
         case 24:
         case 25:
-            put(t, a + imm);
+            put(t, reg(s) + i64(int16_t(w)));
             break;
         case 26:
         case 27:
-            merge<u64>(addr, op == 26, false);
+            merge<u64>(u32(reg(s)) + i32(int16_t(w)), op == 26, false);
             break;
         case 28:
             mmi();
+            if (!d)
+                c.r[0] = _mm_setzero_si128();
             break;
-        case 30:
-            c.r[t] = load<Quad>(addr & ~15u);
+        case 30: {
+            const u32 addr = u32(reg(s)) + i32(int16_t(w));
+            const auto q = load<Quad>(addr & ~15u);
+            if (t)
+                c.r[t] = q;
             break;
+        }
         case 31:
-            store(addr & ~15u, c.r[t]);
+            store((u32(reg(s)) + i32(int16_t(w))) & ~15u, c.r[t]);
             break;
         case 32:
-            put(t, int8_t(load<uint8_t>(addr)));
+            put(t, int8_t(load<uint8_t>(u32(reg(s)) + i32(int16_t(w)))));
             break;
         case 33:
-            put(t, int16_t(load<uint16_t>(addr)));
+            put(t, int16_t(load<uint16_t>(u32(reg(s)) + i32(int16_t(w)))));
             break;
         case 34:
         case 38:
-            merge<u32>(addr, op == 34, false);
+            merge<u32>(u32(reg(s)) + i32(int16_t(w)), op == 34, false);
             break;
         case 36:
-            put(t, load<uint8_t>(addr));
+            put(t, load<uint8_t>(u32(reg(s)) + i32(int16_t(w))));
             break;
         case 37:
-            put(t, load<uint16_t>(addr));
+            put(t, load<uint16_t>(u32(reg(s)) + i32(int16_t(w))));
             break;
         case 39:
-            put(t, load<u32>(addr));
+            put(t, load<u32>(u32(reg(s)) + i32(int16_t(w))));
             break;
         case 40:
-            store(addr, uint8_t(b));
+            store(u32(reg(s)) + i32(int16_t(w)), uint8_t(reg(t)));
             break;
         case 41:
-            store(addr, uint16_t(b));
+            store(u32(reg(s)) + i32(int16_t(w)), uint16_t(reg(t)));
             break;
         case 42:
         case 46:
-            merge<u32>(addr, op == 42, true);
+            merge<u32>(u32(reg(s)) + i32(int16_t(w)), op == 42, true);
             break;
         case 44:
         case 45:
-            merge<u64>(addr, op == 44, true);
+            merge<u64>(u32(reg(s)) + i32(int16_t(w)), op == 44, true);
             break;
         case 47:
         case 51:
             break; // cache and prefetch
         case 49:
-            c.f[t] = std::bit_cast<float>(load<u32>(addr));
+            c.f[t] = std::bit_cast<float>(load<u32>(u32(reg(s)) + i32(int16_t(w))));
             break;
         case 54: {
-            auto q = load<Quad>(addr & ~15u);
+            auto q = load<Quad>((u32(reg(s)) + i32(int16_t(w))) & ~15u);
             if (t)
                 c.vu0_vf[t] = _mm_castsi128_ps(q);
             break;
         }
         case 55:
-            put(t, load<u64>(addr));
+            put(t, load<u64>(u32(reg(s)) + i32(int16_t(w))));
             break;
         case 57:
-            store(addr, std::bit_cast<u32>(c.f[t]));
+            store(u32(reg(s)) + i32(int16_t(w)), std::bit_cast<u32>(c.f[t]));
             break;
         case 62:
-            store(addr & ~15u, _mm_castps_si128(c.vu0_vf[t]));
+            store((u32(reg(s)) + i32(int16_t(w))) & ~15u, _mm_castps_si128(c.vu0_vf[t]));
             break;
         case 63:
-            store(addr, b);
+            store(u32(reg(s)) + i32(int16_t(w)), reg(t));
             break;
         default:
             unsupported();
         }
-        c.r[0] = _mm_setzero_si128();
     }
     void run() {
+        c.r[0] = _mm_setzero_si128();
         const u32 resume = reg(31);
+        u32 promote_count = 0;
+        const game_native_fn *promote = game_promote_table(&promote_count);
         bool lookup = true;
         while (!rt.stopRequested) {
             u32 pc = c.pc, physical = pc & 0x1fffffff;
             if ((pc & 3) || physical >= PS2_RAM_SIZE)
                 rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
             if (lookup) {
-                auto fn = game_promote_lookup(physical);
-                if (!fn && physical >= g_ps2RecompiledFunctionTableBase &&
-                    physical < g_ps2RecompiledFunctionTableEnd) {
-                    fn = g_ps2RecompiledFunctionTable[(physical - g_ps2RecompiledFunctionTableBase) / 4];
-                    if (!fn)
-                        rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
+                game_native_fn fn = nullptr;
+                const u32 base = g_ps2RecompiledFunctionTableBase;
+                if (physical >= base && physical < g_ps2RecompiledFunctionTableEnd) {
+                    const u32 slot = (physical - base) >> 2;
+                    if (slot < promote_count)
+                        fn = promote[slot];
+                    if (!fn) {
+                        fn = g_ps2RecompiledFunctionTable[slot];
+                        if (!fn)
+                            rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
+                    }
                 }
                 if (fn && fn != r5900_interpret) {
                     rt.dispatchGuestBranch(ram, &c, pc, pc, reg(31), PS2Runtime::GuestBranchKind::DirectCall,
                                            "interpreter");
                     if (c.pc == resume)
                         return;
+                    c.r[0] = _mm_setzero_si128();
+                    promote = game_promote_table(&promote_count);
                     continue;
                 }
             }

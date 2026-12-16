@@ -641,6 +641,16 @@ game_native_fn game_promote_lookup(uint32_t address) {
     return table[slot];
 }
 
+const game_native_fn *game_promote_table(uint32_t *slot_count) {
+    if (active >= handlers.size()) {
+        if (slot_count) *slot_count = 0;
+        return nullptr;
+    }
+    const auto &table = handlers[active];
+    if (slot_count) *slot_count = static_cast<uint32_t>(table.size());
+    return table.empty() ? nullptr : table.data();
+}
+
 void game_promote_clear() {
     for (auto &table : handlers) table.clear();
     active = version_index(TS_VERSION);
