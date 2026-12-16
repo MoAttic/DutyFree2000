@@ -9,7 +9,7 @@
 namespace installer {
 namespace fs = std::filesystem;
 inline constexpr wchar_t uninstall_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DutyFree2000";
-inline constexpr const char *saves[] = {"memcards", "options.cfg", "settings.json"};
+inline constexpr const char *saves[] = {"memcards", "options.cfg", "settings.json", "video.cfg"};
 
 inline bool directory(const fs::path &path) {
 #ifdef _WIN32
@@ -49,6 +49,7 @@ void remove_install(const fs::path &root, const Editions &editions, bool purge) 
         if (purge)
             for (auto name : saves) fs::remove_all(dir / name);
     };
+    if (purge) fs::remove(root / "portable.txt");
     remove_saves(root);
     for (const auto &edition : editions) {
         auto dir = root / edition.key;

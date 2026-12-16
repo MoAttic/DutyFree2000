@@ -6,7 +6,6 @@
 #include <windows.h>
 #include <knownfolders.h>
 #include <shlobj.h>
-#include <wrl/client.h>
 
 using namespace installer;
 
@@ -28,28 +27,6 @@ fs::path known_folder(REFKNOWNFOLDERID id) {
     fs::path result(raw);
     CoTaskMemFree(raw);
     return result;
-}
-
-struct Apartment {
-    HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    ~Apartment() {
-        if (SUCCEEDED(result)) CoUninitialize();
-    }
-};
-
-void save_shortcut(const fs::path &path, const fs::path &game, const fs::path &directory) {
-    Microsoft::WRL::ComPtr<IShellLinkW> link;
-    Microsoft::WRL::ComPtr<IPersistFile> file;
-    fs::create_directories(path.parent_path());
-    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW,
-                                reinterpret_cast<void **>(link.GetAddressOf()))) ||
-        FAILED(link->SetPath(game.c_str())) ||
-        FAILED(link->SetWorkingDirectory(directory.c_str())) ||
-        FAILED(link->SetDescription(L"DutyFree2000")) ||
-        FAILED(link->SetIconLocation(game.c_str(), 0)) ||
-        FAILED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void **>(file.GetAddressOf()))) ||
-        FAILED(file->Save(path.c_str(), TRUE)))
-        throw std::runtime_error("Shortcut creation failed. Create the shortcut manually.");
 }
 
 using installer::uninstall_key;
@@ -85,12 +62,17 @@ void installer::register_game(const fs::path &directory) {
 }
 
 void installer::shortcuts(const fs::path &directory, bool menu, bool desktop) {
-    Apartment apartment;
-    if (FAILED(apartment.result) && apartment.result != RPC_E_CHANGED_MODE)
-        throw std::runtime_error("Cannot initialize shortcuts. Restart setup.");
+    auto game = (directory / L"dutyfree2000.exe").u8string();
+    auto dir = directory.u8string();
     ShortcutOptions{menu, desktop}.each([&](bool start, const fs::path &name) {
-        save_shortcut(known_folder(start ? FOLDERID_Programs : FOLDERID_Desktop) / name,
-                      directory / L"dutyfree2000.exe", directory);
+        auto path = known_folder(start ? FOLDERID_Programs : FOLDERID_Desktop) / name;
+        fs::create_directories(path.parent_path());
+        auto link = path.u8string();
+        auto utf8 = [](const std::u8string &s) { return reinterpret_cast<const char *>(s.c_str()); };
+        char error[512]{};
+        if (!shimmy_desktop_write_windows_lnk(utf8(link), utf8(game), utf8(dir), utf8(game),
+                                               "DutyFree2000", error, sizeof error))
+            throw std::runtime_error(error);
     });
 }
 #endif

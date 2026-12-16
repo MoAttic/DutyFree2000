@@ -309,6 +309,12 @@ int main(int argc, char **argv) {
     assert(dfs::sys::resolve_portable_dir(portable_root).empty());
     assert(dfs::sys::resolve_preferences_dir(portable_root, profile) == profile);
     assert(dfs::sys::write_atomic(portable_root / "portable.txt", ""));
+    auto edition = portable_root / "us-2.0";
+    fs::create_directory(edition);
+    assert(dfs::sys::resolve_portable_dir(edition).empty());
+    assert(dfs::sys::write_atomic(edition / "version.json", "{}"));
+    assert(dfs::sys::resolve_preferences_dir(edition, profile) == edition);
+    assert(mc_resolve_dir(nullptr, nullptr, false, dfs::sys::resolve_portable_dir(edition)) == edition / "memcards");
     auto detected_portable = dfs::sys::resolve_portable_dir(portable_root);
     assert(detected_portable == portable_root);
     assert(dfs::sys::resolve_preferences_dir(portable_root, profile) == portable_root);

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include <SDL.h>
+#include <shimmy/runtime.h>
 #include <cstdint>
+#include <algorithm>
+#include <fstream>
+#include "sys/sys_public.h"
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -19,9 +22,9 @@ static ReturnToParent options_page(OptionsContext context) {
 }
 bool mc_set_slots(bool, bool) { return true; }
 
-static void key(Uint32 type, SDL_Scancode code) {
-    SDL_Event e{}; e.type = type; e.key.type = type; e.key.keysym.scancode = code;
-    if (SDL_PushEvent(&e) < 0) std::fprintf(stderr, "SDL_PushEvent: %s\n", SDL_GetError());
+static void key(SDL_EventType type, SDL_Scancode code) {
+    SDL_Event e{}; e.type = type; e.key.type = type; e.key.scancode = code;
+    if (!SDL_PushEvent(&e)) std::fprintf(stderr, "SDL_PushEvent: %s\n", SDL_GetError());
 }
 
 static void mouse_button(Uint32 type, Uint8 button, int x, int y) {
@@ -34,13 +37,13 @@ static void mouse_button(Uint32 type, Uint8 button, int x, int y) {
 }
 
 static void click(Uint8 button, int x, int y) {
-    mouse_button(SDL_MOUSEBUTTONDOWN, button, x, y);
-    mouse_button(SDL_MOUSEBUTTONUP, button, x, y);
+    mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, button, x, y);
+    mouse_button(SDL_EVENT_MOUSE_BUTTON_UP, button, x, y);
 }
 
 static void motion(int x, int y) {
     SDL_Event event{};
-    event.type = SDL_MOUSEMOTION;
+    event.type = SDL_EVENT_MOUSE_MOTION;
     event.motion.x = x;
     event.motion.y = y;
     SDL_PushEvent(&event);
@@ -48,73 +51,84 @@ static void motion(int x, int y) {
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "FAIL %d %s\n", __LINE__, #expr); return 1; } } while (0)
 
+static bool relative_mouse_active() {
+    int count = 0;
+    auto windows = SDL_GetWindows(&count);
+    bool active = count == 1 && SDL_GetWindowRelativeMouseMode(windows[0]);
+    SDL_free(windows);
+    return active;
+}
+
 static int gameplay_input() {
     configure({[] { return OptionsContext::Unavailable; }, nullptr, 0, mc_set_slots, nullptr});
     SDL_Event focus{};
-    focus.type = SDL_WINDOWEVENT;
-    focus.window.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+    focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
     SDL_PushEvent(&focus);
-    const int device = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
-        SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
-    CHECK(device >= 0 && SDL_IsGameController(device));
-    auto *stick = SDL_JoystickOpen(device);
+    SDL_VirtualJoystickDesc desc{};
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    const auto device = SDL_AttachVirtualJoystick(&desc);
+    CHECK(device != 0 && SDL_IsGamepad(device));
+    auto *stick = SDL_OpenJoystick(device);
     CHECK(stick);
     pump_input();
-    CHECK(SDL_GetRelativeMouseMode());
+    CHECK(relative_mouse_active());
     static OptionsContext current;
     for (auto context : {OptionsContext::Unavailable, OptionsContext::Main, OptionsContext::Pause}) {
         current = context;
         configure({[] { return current; }, nullptr, 0, mc_set_slots, nullptr});
-        key(SDL_KEYDOWN, SDL_SCANCODE_F1);
+        key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_F1);
         pump_input();
         CHECK(!pad_suppressed());
-        key(SDL_KEYUP, SDL_SCANCODE_F1);
-        SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 1);
-        SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 1);
+        key(SDL_EVENT_KEY_UP, SDL_SCANCODE_F1);
+        SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 1);
+        SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 1);
         pump_input();
         CHECK(!pad_suppressed() && pad_held(0) == 0x0300);
-        SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0);
-        SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 0);
+        SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0);
+        SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0);
         pump_input();
     }
     current = OptionsContext::Unavailable;
-    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_LEFTX, 32767);
-    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_LEFTY, -32768);
-    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_RIGHTX, -32768);
-    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_RIGHTY, 32767);
-    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -8000);
-    SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 1);
+    SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFTX, 32767);
+    SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFTY, -32768);
+    SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHTX, -32768);
+    SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHTY, 32767);
+    SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -8000);
+    SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 1);
     pump_input();
     CHECK(pad_held(0) == 0x0900);
     CHECK(pad_input(0).axes[0] == 0 && pad_input(0).axes[1] == 255 && pad_input(0).axes[2] == 255 && pad_input(0).axes[3] == 0);
-    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -32768);
-    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767);
-    SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0);
-    SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 1);
+    SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
+    SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32767);
+    SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0);
+    SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 1);
     pump_input();
     CHECK(pad_held(0) == 0x0600);
-    SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768);
-    SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 0);
-    SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_A, 1);
-    key(SDL_KEYDOWN, SDL_SCANCODE_A);
-    key(SDL_KEYDOWN, SDL_SCANCODE_S);
-    key(SDL_KEYDOWN, SDL_SCANCODE_R);
-    mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 0, 0);
+    SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768);
+    SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0);
+    SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_SOUTH, 1);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_A);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_S);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_R);
+    mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 0, 0);
     SDL_Event look{};
-    look.type = SDL_MOUSEMOTION;
+    look.type = SDL_EVENT_MOUSE_MOTION;
     look.motion.xrel = 32;
     look.motion.yrel = -32;
     SDL_PushEvent(&look);
     pump_input();
     CHECK(pad_held(0) == 0xc800);
     CHECK(pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 0 && pad_input(0).axes[2] == 0 && pad_input(0).axes[3] == 255);
-    SDL_JoystickClose(stick);
-    CHECK(SDL_JoystickDetachVirtual(device) == 0);
-    key(SDL_KEYUP, SDL_SCANCODE_R);
-    mouse_button(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 0, 0);
-    mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 0, 0);
+    SDL_CloseJoystick(stick);
+    CHECK(SDL_DetachVirtualJoystick(device));
+    key(SDL_EVENT_KEY_UP, SDL_SCANCODE_R);
+    mouse_button(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 0, 0);
+    mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, 0, 0);
     SDL_Event wheel{};
-    wheel.type = SDL_MOUSEWHEEL;
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
     for (int direction : {1, -1}) {
         wheel.wheel.y = direction;
         SDL_PushEvent(&wheel);
@@ -123,15 +137,15 @@ static int gameplay_input() {
         pump_input();
         CHECK(pad_held(0) == 0x0400);
     }
-    focus.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+    focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     SDL_PushEvent(&focus);
     pump_input();
-    CHECK(!pad_held(0) && !SDL_GetRelativeMouseMode());
-    focus.window.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+    CHECK(!pad_held(0) && !relative_mouse_active());
+    focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
     SDL_PushEvent(&focus);
     pump_input();
-    CHECK(!pad_held(0) && SDL_GetRelativeMouseMode());
-    mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 0, 0);
+    CHECK(!pad_held(0) && relative_mouse_active());
+    mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 0, 0);
     pump_input();
     CHECK(pad_held(0) == 0x0800);
     return 0;
@@ -145,19 +159,26 @@ int main() {
         std::filesystem::path root;
         ~Profile() { std::filesystem::remove_all(root); }
     } profile_dir{path};
-    if (SDL_setenv("XDG_DATA_HOME", path.c_str(), 1) != 0) return 2;
+    if (SDL_setenv_unsafe("XDG_DATA_HOME", path.c_str(), 1) != 0) return 2;
+
+    auto config = dfs::sys::preferences() / "video.cfg";
+    std::ofstream(config) << "renderer=software\n";
+    CHECK(dfs::sys::audio_open(48000, [](int16_t *samples, size_t frames) {
+        std::fill_n(samples, frames * 2, int16_t{});
+    }));
+    dfs::sys::audio_close();
 
     // The dummy video driver has no OS focus for virtual joystick events.
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    if (SDL_Init(SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) return 2;
-    key(SDL_KEYDOWN, SDL_SCANCODE_W); key(SDL_KEYDOWN, SDL_SCANCODE_SPACE);
+    if (!SDL_Init(SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) return 2;
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W); key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_SPACE);
     pump_input();
     int fail = !(pad_input(0).axes[3] == 0 && pad_input(0).axes[2] == 128 && (pad_held(0) & (1u << 14)));
-    key(SDL_KEYUP, SDL_SCANCODE_SPACE); key(SDL_KEYUP, SDL_SCANCODE_W); key(SDL_KEYDOWN, SDL_SCANCODE_D);
-    key(SDL_KEYDOWN, SDL_SCANCODE_I); key(SDL_KEYDOWN, SDL_SCANCODE_L); key(SDL_KEYDOWN, SDL_SCANCODE_UP);
+    key(SDL_EVENT_KEY_UP, SDL_SCANCODE_SPACE); key(SDL_EVENT_KEY_UP, SDL_SCANCODE_W); key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_D);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_I); key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_L); key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_UP);
     pump_input();
     fail |= !(pad_input(0).axes[2] == 255 && pad_input(0).axes[3] == 128 && pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 0 && !(pad_held(0) & (1u << 14)) && (pad_held(0) & (1u << 4)));
-    SDL_Event focus{}; focus.type = SDL_WINDOWEVENT; focus.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+    SDL_Event focus{}; focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     SDL_PushEvent(&focus);
     pump_input();
     fail |= !(pad_input(0).axes[0] == 128 && pad_input(0).axes[1] == 128 && pad_input(0).axes[2] == 128 && pad_input(0).axes[3] == 128 && pad_held(0) == 0);
@@ -173,31 +194,31 @@ int main() {
         {SDL_SCANCODE_V, 12}, {SDL_SCANCODE_C, 13}, {SDL_SCANCODE_BACKSPACE, 13},
         {SDL_SCANCODE_RETURN, 14}, {SDL_SCANCODE_KP_ENTER, 14}, {SDL_SCANCODE_SPACE, 14}, {SDL_SCANCODE_F, 15}};
     for (auto binding : bindings) {
-        key(SDL_KEYDOWN, binding.key);
+        key(SDL_EVENT_KEY_DOWN, binding.key);
         pump_input();
-        CHECK(pad_held(0) == (1u << binding.bit) && !SDL_GetRelativeMouseMode());
-        key(SDL_KEYUP, binding.key);
+        CHECK(pad_held(0) == (1u << binding.bit) && !relative_mouse_active());
+        key(SDL_EVENT_KEY_UP, binding.key);
     }
     char *profile = SDL_GetPrefPath("TimeSplitters", "Recomp");
     if (!profile) return 3;
     const std::filesystem::path directory(profile);
     SDL_free(profile);
     page = OptionsContext::Main;
-    key(SDL_KEYDOWN, SDL_SCANCODE_DOWN);
-    key(SDL_KEYDOWN, SDL_SCANCODE_RETURN);
-    key(SDL_KEYDOWN, SDL_SCANCODE_LEFT);
-    key(SDL_KEYDOWN, SDL_SCANCODE_ESCAPE);
-    key(SDL_KEYDOWN, SDL_SCANCODE_ESCAPE);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_DOWN);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_LEFT);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
     present({frame, {640, 480}});
     CHECK(returns == 1 && page == OptionsContext::Unavailable);
     OptionsStore settings(directory);
     fail |= !settings.load().empty() || settings.effective().master != 95 || !pad_suppressed() || !waited;
 
     // Start the pause scenario with a fresh SDL event batch.
-    SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
     waited = false;
     configure({[] { return OptionsContext::Pause; }, [](uint64_t) { waited = true; }, 0, mc_set_slots, nullptr, options_page});
-    focus.window.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+    focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
     SDL_PushEvent(&focus);
     page = OptionsContext::Pause;
     // The 1280 by 896 drawable uses zoom 3 with a 30 pixel pause margin.
@@ -205,15 +226,15 @@ int main() {
     click(SDL_BUTTON_RIGHT, 0, 150);
     click(SDL_BUTTON_LEFT, 96, 150);
     SDL_Event stick{};
-    stick.type = SDL_CONTROLLERAXISMOTION;
-    stick.caxis.axis = SDL_CONTROLLER_AXIS_LEFTX;
-    stick.caxis.value = 20000;
+    stick.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    stick.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTX;
+    stick.gaxis.value = 20000;
     SDL_PushEvent(&stick);
     click(SDL_BUTTON_LEFT, 640, 117);
     motion(640, 117);
     SDL_Event dpad{};
-    dpad.type = SDL_CONTROLLERBUTTONDOWN;
-    dpad.cbutton.button = SDL_CONTROLLER_BUTTON_DPAD_DOWN;
+    dpad.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    dpad.gbutton.button = SDL_GAMEPAD_BUTTON_DPAD_DOWN;
     SDL_PushEvent(&dpad);
     click(SDL_BUTTON_LEFT, 640, 117);
     motion(640, 117);
@@ -229,8 +250,8 @@ int main() {
         fail = 1;
     }
     // Capture through the live menu and sample the saved bindings without reopening the window.
-    SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
-    auto press = [](SDL_Scancode scan) { key(SDL_KEYDOWN, scan); key(SDL_KEYUP, scan); };
+    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+    auto press = [](SDL_Scancode scan) { key(SDL_EVENT_KEY_DOWN, scan); key(SDL_EVENT_KEY_UP, scan); };
     page = OptionsContext::Pause;
     for (int page = 0; page < 2; ++page) {
         press(SDL_SCANCODE_DOWN);
@@ -250,7 +271,7 @@ int main() {
     press(SDL_SCANCODE_RIGHT);
     capture();
     SDL_Event scroll{};
-    scroll.type = SDL_MOUSEWHEEL;
+    scroll.type = SDL_EVENT_MOUSE_WHEEL;
     scroll.wheel.y = -1;
     SDL_PushEvent(&scroll);
     for (int i = 0; i < 3; ++i) press(SDL_SCANCODE_UP);
@@ -258,12 +279,12 @@ int main() {
     press(SDL_SCANCODE_DOWN);
     capture();
     SDL_Event trigger{};
-    trigger.type = SDL_CONTROLLERAXISMOTION;
-    trigger.caxis.axis = SDL_CONTROLLER_AXIS_TRIGGERLEFT;
-    trigger.caxis.value = binding::trigger_threshold;
+    trigger.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    trigger.gaxis.axis = SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
+    trigger.gaxis.value = binding::trigger_threshold;
     SDL_PushEvent(&trigger);
-    trigger.caxis.axis = SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
-    ++trigger.caxis.value;
+    trigger.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    ++trigger.gaxis.value;
     SDL_PushEvent(&trigger);
     for (int i = 0; i < 3; ++i) press(SDL_SCANCODE_ESCAPE);
     present({frame, {640, 480}});
@@ -275,8 +296,8 @@ int main() {
     configure({[] { return OptionsContext::Unavailable; }, nullptr, 0, mc_set_slots, nullptr});
     // Drain the closing key release and finish the menu's SDL event batch.
     pump_input();
-    CHECK(!pad_suppressed() && !pad_held(0) && SDL_GetRelativeMouseMode());
-    mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_MIDDLE, 0, 0);
+    CHECK(!pad_suppressed() && !pad_held(0) && relative_mouse_active());
+    mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_MIDDLE, 0, 0);
     SDL_PushEvent(&scroll);
     pump_input();
     CHECK(pad_held(0) == 0x0203);

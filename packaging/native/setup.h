@@ -99,7 +99,6 @@ inline int run_setup() {
             dir = fs::path(root) / edition;
             install_runtime(dir, dir);
             write_bundled_files(root);
-            register_game(dir);
         });
     };
     game.register_shortcuts = [](const ShimmyGameDescriptor *, const char *, const char *, const char *,
@@ -116,7 +115,17 @@ inline int run_setup() {
 #endif
         return shimmy_desktop_launch_binary(binary.string().c_str(), dir.string().c_str(), error, cap);
     };
-    return shimmy_run_gui(&game);
+    int result = shimmy_run_gui(&game);
+    // The wizard writes its marker after the binary callback finishes.
+    if (!result && !directory.empty() && !fs::exists(directory.parent_path() / "portable.txt")) {
+        try {
+            register_game(directory);
+        } catch (const std::exception &e) {
+            std::fprintf(stderr, "%s\n", e.what());
+            return 1;
+        }
+    }
+    return result;
 }
 } // namespace installer
 #endif

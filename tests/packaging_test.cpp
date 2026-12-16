@@ -146,18 +146,13 @@ int main(int argc, char **argv) {
     auto setup = read_str(root / "packaging/windows/setup.cpp");
     for (auto required : {"SHGetKnownFolderPath", "FOLDERID_Programs", "FOLDERID_Desktop",
                           "InstallLocation", "HKEY_CURRENT_USER", "installer::uninstall_values",
-                          "CLSID_ShellLink", "SetPath(game.c_str())",
-                          "SetWorkingDirectory(directory.c_str())",
-                          "SetIconLocation(game.c_str(), 0)", "IID_IPersistFile"})
+                          "shimmy_desktop_write_windows_lnk"})
         assert(setup.find(required) != std::string::npos);
     assert(setup.find("HKEY_LOCAL_MACHINE") == std::string::npos);
     assert(setup.find("CSIDL_LOCAL_APPDATA") == std::string::npos);
     assert(setup.find("C:\\\\Program Files") == std::string::npos);
     assert(setup.find("Chequered Ink") == std::string::npos);
     assert(setup.find("chequered.ink") == std::string::npos);
-    auto android_setup = read_str(root / "packaging/android/installer/SetupActivity.java");
-    assert(android_setup.find("Chequered Ink") == std::string::npos);
-    assert(android_setup.find("chequered.ink") == std::string::npos);
     auto manifest = read_str(root / "packaging/windows/installer.manifest");
     assert(manifest.find("asInvoker") != std::string::npos);
     assert(manifest.find("PerMonitorV2") != std::string::npos);

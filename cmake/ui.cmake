@@ -4,7 +4,7 @@ add_library(dfs_ui STATIC
   code/ui/ui_font.cpp code/ui/ui_draw.cpp)
 dfs_house(dfs_ui)
 target_link_libraries(dfs_ui PUBLIC dfs_client)
-if(TARGET PkgConfig::SDL2)
+if(NOT ANDROID)
   target_sources(dfs_ui PRIVATE code/ui/ui_input.cpp)
 endif()
 

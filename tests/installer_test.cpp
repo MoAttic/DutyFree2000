@@ -94,10 +94,10 @@ int main(int argc, char **argv) {
     assert(df::sha256_hex(title.data(), title.size()) ==
            "60c143ffdddbb48741cafe4319070ef33befeb39504ae8b160317eb78bf30012");
 
-    const auto activity = read_str(root / "packaging/android/installer/SetupActivity.java");
-    assert(activity.find(".logoAsset(\"dutyfree2000-logo.png\")") != std::string::npos);
-    assert(activity.find(".gameIconAsset(\"dutyfree2000-game-icon.png\")") != std::string::npos);
-    assert(activity.find(".supportUrl(\"https://ko-fi.com/moalawi\")") != std::string::npos);
+    const auto package = read_str(root / "packaging/build.cmake");
+    for (auto option : {"shimmy_android_apk(", "GAME_ACTIVITY NATIVE", "UNPACK_ASSET_DIR edition",
+                        "GAME_PACKAGE_ID org.dutyfree2000", "INSTALLER_PACKAGE_ID org.dutyfree2000.installer"})
+        assert(package.find(option) != std::string::npos);
     assert(read_str(root / "assets/dutyfree2000-game-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
     assert(read_str(root / "assets/dutyfree2000-installer-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
 
@@ -109,21 +109,6 @@ int main(int argc, char **argv) {
         assert(inc.find(v.sha256) != std::string::npos);
         assert(inc.find(v.disc_id) != std::string::npos);
     }
-
-    std::string manifest = read_str(root / "packaging/android/AndroidManifest.xml");
-    assert(manifest.find("package=\"org.dutyfree2000.installer\"") != std::string::npos);
-    assert(manifest.find("<package android:name=\"org.dutyfree2000\"") != std::string::npos);
-    for (auto value : {"SetupActivity", "UninstallActivity", "REQUEST_INSTALL_PACKAGES", "REQUEST_DELETE_PACKAGES",
-                       "ApkFileProvider", "Theme.Shimmy.DayNight", "android:grantUriPermissions=\"true\""})
-        assert(manifest.find(value) != std::string::npos);
-    manifest = read_str(root / "packaging/android/game/AndroidManifest.xml");
-    assert(manifest.find("package=\"org.dutyfree2000\"") != std::string::npos);
-    assert(manifest.find("uses-permission") == std::string::npos);
-    for (auto value : {"GameActivity", "io.shimmy.installer.ShimmyCrashReportActivity",
-                       "android:hasFragileUserData=\"true\"",
-                       "Theme.Material.Light.NoActionBar", "android:extractNativeLibs=\"false\""})
-        assert(manifest.find(value) != std::string::npos);
-    assert(manifest.find("android.intent.action.MAIN") != std::string::npos);
 
     auto names = df::release_names(tag);
     assert(names.size() == 3);
@@ -264,7 +249,7 @@ int main(int argc, char **argv) {
                            .parent_path().parent_path() / "include";
         auto jni = df::run_process({"g++", "-std=c++20", "-fsyntax-only", "-Icode", "-Itools",
                                     "-I", work.string(), "-I", include.string(), "-I", (include / "linux").string(),
-                                    "packaging/android/setup.cpp"}, root);
+                                    "-I", DF_SHIMMY_DIR "/include", "packaging/android/setup.cpp"}, root);
         if (jni.exit_code) std::cerr << jni.stderr_data;
         assert(jni.exit_code == 0);
     }
@@ -284,7 +269,8 @@ int main(int argc, char **argv) {
         {"g++", "-std=c++20", version_define, "-Wl,-z,noexecstack", (work / "payload.o").string(),
          "-Wall", "-Wextra", "-Werror", "-Icode", "-I", work.string(),
          "packaging/linux/setup.cpp", "packaging/linux/runtime.cpp",
-         "packaging/native/install.cpp", hash_o.string(), lzma, puff, "-o", prog.string()},
+         "packaging/native/install.cpp", hash_o.string(), lzma, puff,
+         "-I", DF_SHIMMY_DIR "/include", DF_SHIMMY_LIB, "-o", prog.string()},
         root);
     if (setup_build.exit_code != 0) std::cerr << setup_build.stderr_data;
     assert(setup_build.exit_code == 0);
@@ -366,6 +352,7 @@ int shimmy_run_gui(const ShimmyGameDescriptor *game) {
         assert(!fs::exists(run_dir / "installer/shimmy_backend_x11.so"));
         auto setup_dyn = df::run_process({"readelf", "-d", setup_elf.string()}, work);
         assert(setup_dyn.exit_code == 0 && setup_dyn.stdout_data.find("libX11") == std::string::npos);
+        assert(setup_dyn.stdout_data.find("libSDL") == std::string::npos);
         assert(setup_dyn.stdout_data.find("libwayland-client") != std::string::npos);
         assert(df::run_process({"x86_64-w64-mingw32-objcopy", "-O", "binary", "-j", ".payload",
                                 pe.string(), "game.exe"}, work).exit_code == 0);
@@ -376,9 +363,11 @@ int shimmy_run_gui(const ShimmyGameDescriptor *game) {
         assert(embedded.starts_with("MZ") && embedded.find("asInvoker") != std::string::npos);
         payload = read_str(work / "game.exe");
         assert(payload.starts_with("MZ") && payload != read_str(pe));
+        auto setup_imports = df::run_process({"x86_64-w64-mingw32-objdump", "-p", pe.string()}, work);
+        assert(setup_imports.exit_code == 0 && setup_imports.stdout_data.find("SDL") == std::string::npos);
         auto imports = df::run_process({"x86_64-w64-mingw32-objdump", "-p", "game.exe"}, work);
-        assert(imports.exit_code == 0 && imports.stdout_data.find("StretchDIBits") != std::string::npos);
-        for (auto library : {"libwinpthread", "libstdc++", "libgcc", "SDL2"})
+        assert(imports.exit_code == 0 && imports.stdout_data.find("DLL Name:") != std::string::npos);
+        for (auto library : {"libwinpthread", "libstdc++", "libgcc", "SDL"})
             assert(imports.stdout_data.find(library) == std::string::npos);
 
         assert(df::run_process({"unzip", "-j", apk.string(), "assets/game-template.apk",
@@ -391,24 +380,16 @@ int shimmy_run_gui(const ShimmyGameDescriptor *game) {
         assert(result.exit_code == 0);
         return result.stdout_data;
     };
-    if (argc == 3 || javac.exit_code == 0) {
-        auto android = root / "packaging/android";
-        auto helpers = fs::path(DF_SHIMMY_DIR) / "android/java/io/shimmy/installer";
-        run({"javac", "--release", "11", "-sourcepath", (fs::path(DF_SHIMMY_DIR) / "android/java").string(),
-             (helpers / "ShimmyNativeExtractor.java").string(), (helpers / "ShimmyAndroidConfig.java").string(),
-             (android / "test/Assemble.java").string(), "-d", ".", (helpers / "ShimmyApkZipBuilder.java").string(),
-             (helpers / "ShimmyLocalSigningKey.java").string(), (helpers / "ShimmyApkV2Signer.java").string(),
-             (helpers / "ShimmyCrashReport.java").string(), (helpers / "ShimmyCrashStore.java").string(),
-             (helpers / "ShimmyUninstallPlan.java").string(), (android / "test/GameApkTest.java").string()});
-        if (argc == 3) run({"java", "-ea", "org.dutyfree2000.installer.GameApkTest", "game-template.apk"});
-        else run({"java", "-ea", "org.dutyfree2000.installer.GameApkTest"});
-    }
     if (argc == 3) {
+        auto apk = fs::absolute(argv[2]) / df::release_names("v0.0.0").at("android");
         assert(std::getenv("ANDROID_HOME"));
         auto tools = fs::path(std::getenv("ANDROID_HOME")) / "build-tools/35.0.0";
-        run({(tools / "zipalign").string(), "-c", "-P", "16", "4", "game.apk"});
-        auto verification = run({(tools / "apksigner").string(), "verify", "--verbose", "game.apk"});
-        assert(verification.find("Verified using v2 scheme (APK Signature Scheme v2): true") != std::string::npos);
+        run({(tools / "zipalign").string(), "-c", "-P", "16", "4", "game-template.apk"});
+        run({(tools / "apksigner").string(), "verify", "--verbose", apk.string()});
+        auto config = run({"unzip", "-p", "game-template.apk", "assets/shimmy-game.properties"});
+        assert(config.find("unpackAssetDir=edition") != std::string::npos);
+        assert(run({"readelf", "-d", "libdfinstaller.so"}).find("libSDL") == std::string::npos);
+        assert(run({"nm", "-D", "libdfinstaller.so"}).find("nativeExtractMediaSet") != std::string::npos);
         auto symbols = df::run_process({"nm", "-DC", "libdutyfree2000.so"}, work);
         assert(symbols.exit_code == 0);
         for (auto symbol : {" T ANativeActivity_onCreate", " T android_boot(", " T standalone_bind(",

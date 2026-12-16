@@ -84,24 +84,33 @@ function(df_installer_codecs cc)
   set(codec_objects "${work_dir}/LzmaDec.o" "${work_dir}/puff.o" PARENT_SCOPE)
 endfunction()
 
-set(shimmy_args -DDF_BUILD_INSTALLER=ON "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}")
+set(shimmy_args "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}")
 function(df_build_runtime jobs)
-  set(targets dutyfree2000)
-  if(NOT DF_PLATFORM STREQUAL "android")
-    list(APPEND targets shimmy)
+  df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target dutyfree2000 --parallel "${jobs}")
+  file(READ "${work_dir}/runtime/shimmy-path.txt" path)
+  set(shimmy "${path}" PARENT_SCOPE)
+  if(DF_PLATFORM STREQUAL "android")
+    return()
   endif()
+
+  # Configure the installer separately so its build graph contains no SDL targets.
+  if(NOT DEFINED DF_INSTALLER_SHIMMY_DIR)
+    set(DF_INSTALLER_SHIMMY_DIR "${DF_SHIMMY_DIR}")
+  endif()
+  set(setup "${work_dir}/setup")
+  set(targets shimmy)
   if(DF_PLATFORM STREQUAL "linux")
     list(APPEND targets shimmy_pack_run)
   endif()
-  df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target ${targets} --parallel "${jobs}")
-  file(READ "${work_dir}/runtime/shimmy-path.txt" path)
+  df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${setup}" -G Ninja
+    -DDF_BUILD_INSTALLER=ON "-DDF_SHIMMY_DIR=${DF_INSTALLER_SHIMMY_DIR}" -DCMAKE_BUILD_TYPE=Release ${ARGN})
+  df_run("${CMAKE_COMMAND}" --build "${setup}" --target ${targets} --parallel "${jobs}")
+  file(READ "${setup}/shimmy-path.txt" path)
   set(shimmy "${path}" PARENT_SCOPE)
-  if(NOT DF_PLATFORM STREQUAL "android")
-    file(READ "${work_dir}/runtime/shimmy-lib.txt" lib)
-    set(shimmy_lib "${lib}" PARENT_SCOPE)
-  endif()
+  file(READ "${setup}/shimmy-lib.txt" lib)
+  set(shimmy_lib "${lib}" PARENT_SCOPE)
   if(DF_PLATFORM STREQUAL "linux")
-    file(READ "${work_dir}/runtime/shimmy-pack-run.txt" pack_run)
+    file(READ "${setup}/shimmy-pack-run.txt" pack_run)
     set(shimmy_pack_run "${pack_run}" PARENT_SCOPE)
   endif()
 endfunction()
@@ -131,7 +140,7 @@ function(df_cross_runtime)
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" -G Ninja
     -DBUILD_TESTING=OFF ${shimmy_args} "-DDF_APP_VERSION=${DF_VERSION}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
     "-DDF_HEADERS=${work_dir}" "-DDF_PROMOTER=${work_dir}/promoter" ${ccache_args} ${ARGN})
-  df_build_runtime("${jobs}")
+  df_build_runtime("${jobs}" ${ARGN})
   set(shimmy "${shimmy}" PARENT_SCOPE)
   if(NOT DF_PLATFORM STREQUAL "android")
     set(shimmy_lib "${shimmy_lib}" PARENT_SCOPE)
@@ -204,7 +213,7 @@ elseif(DF_PLATFORM STREQUAL "linux")
   endif()
   # A fresh build excludes generated guest sources even when packaging from a developer tree.
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" -G Ninja
-    -DBUILD_TESTING=OFF ${shimmy_args} "-DDF_APP_VERSION=${DF_VERSION}" -DCMAKE_BUILD_TYPE=Release -DDFS_REQUIRE_SDL=ON ${linux_ccache_args})
+    -DBUILD_TESTING=OFF ${shimmy_args} "-DDF_APP_VERSION=${DF_VERSION}" -DCMAKE_BUILD_TYPE=Release ${linux_ccache_args})
   df_build_runtime("${linux_jobs}")
   df_installer_codecs(gcc)
   df_run(gcc -O2 "-I${DF_ROOT}/code" -c "${DF_ROOT}/code/qcommon/com_sha256.c" -o "${work_dir}/hash.o")
@@ -231,29 +240,13 @@ elseif(DF_PLATFORM STREQUAL "android")
   if(NOT DEFINED ENV{ANDROID_HOME} OR "$ENV{ANDROID_HOME}" STREQUAL "")
     message(FATAL_ERROR "Set ANDROID_HOME to the Android SDK")
   endif()
-  if(NOT DEFINED ENV{KEYSTORE} OR "$ENV{KEYSTORE}" STREQUAL "")
-    message(FATAL_ERROR "Set KEYSTORE to the Android signing key")
+  set(ndk "$ENV{ANDROID_HOME}/ndk/27.2.12479018")
+  if(NOT DEFINED DF_CODE)
+    set(DF_CODE 1)
   endif()
-  set(sdk "$ENV{ANDROID_HOME}")
-  set(tools "${sdk}/build-tools/35.0.0")
-  set(platform "${sdk}/platforms/android-35/android.jar")
-
-  set(android_src "${DF_ROOT}/packaging/android")
-  set(ndk "${sdk}/ndk/27.2.12479018")
-  set(abi arm64-v8a)
-  set(game_dir "${work_dir}/game")
-  set(installer_dir "${work_dir}/installer")
-  foreach(dir IN ITEMS "${game_dir}" "${installer_dir}")
-    file(MAKE_DIRECTORY "${dir}/lib/${abi}" "${dir}/assets" "${dir}/res/drawable" "${dir}/classes")
-    file(COPY "${DF_ROOT}/LICENSE" "${DF_ROOT}/packaging/README.txt" DESTINATION "${dir}/assets")
-  endforeach()
-  configure_file("${DF_ROOT}/assets/dutyfree2000-installer-icon.png"
-                 "${installer_dir}/assets/dutyfree2000-logo.png" COPYONLY)
-  configure_file("${DF_ROOT}/assets/dutyfree2000-game-icon.png"
-                 "${installer_dir}/assets/dutyfree2000-game-icon.png" COPYONLY)
   df_cross_runtime("-DCMAKE_TOOLCHAIN_FILE=${ndk}/build/cmake/android.toolchain.cmake"
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static
-    "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${game_dir}/lib/${abi}")
+    "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${work_dir}/native")
 
   file(GLOB clang "${ndk}/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android26-clang")
   df_installer_codecs("${clang}")
@@ -261,52 +254,32 @@ elseif(DF_PLATFORM STREQUAL "android")
     -o "${work_dir}/hash.o")
   df_run("${clang}++" -std=c++20 -shared -fPIC -O2 -static-libstdc++
     -ffunction-sections -fdata-sections -fvisibility=hidden -Wl,--gc-sections -Wl,--no-undefined
-    -Wl,-z,max-page-size=16384 "-I${DF_ROOT}/code" "-I${work_dir}" "-I${DF_ROOT}/tools"
+    -Wl,-z,max-page-size=16384 "-I${shimmy}/include" "-I${DF_ROOT}/code" "-I${work_dir}" "-I${DF_ROOT}/tools"
     ${installer_sources} "${DF_ROOT}/tools/df_ui_extract.cpp" "${DF_ROOT}/tools/df_elf.cpp"
-    "${work_dir}/hash.o" ${codec_objects} -lz -o "${installer_dir}/lib/${abi}/libdfinstaller.so")
+    "${work_dir}/hash.o" ${codec_objects} -lz -o "${work_dir}/native/libdfinstaller.so")
 
-  set(java "${shimmy}/android/java/io/shimmy/installer")
-  foreach(mode IN ITEMS values values-night)
-    configure_file("${shimmy}/android/res/${mode}/styles.xml"
-                   "${installer_dir}/res/${mode}/styles.xml" COPYONLY)
-  endforeach()
-  df_run(javac --release 11 -d "${work_dir}/host" "${java}/ShimmyApkZipBuilder.java" "${android_src}/test/Assemble.java")
-  function(df_android_apk kind manifest library output)
-    set(dir "${work_dir}/${kind}")
-    configure_file("${DF_ROOT}/assets/dutyfree2000-${kind}-icon.png" "${dir}/res/drawable/icon.png" COPYONLY)
-    df_run("${tools}/aapt2" compile --dir "${dir}/res" -o "${dir}/res.zip")
-    df_run("${tools}/aapt2" link -I "${platform}" --manifest "${manifest}"
-      --version-name "${DF_VERSION}" --version-code "${DF_CODE}" -A "${dir}/assets"
-      -o "${dir}/base.apk" "${dir}/res.zip")
-    file(GLOB sources "${android_src}/${kind}/*.java" "${android_src}/common/*.java")
-    if(kind STREQUAL "installer")
-      file(GLOB helpers "${java}/*.java")
-      list(APPEND sources ${helpers})
-    elseif(kind STREQUAL "game")
-      list(APPEND sources
-        "${java}/ShimmyCrash.java"
-        "${java}/ShimmyCrashReport.java"
-        "${java}/ShimmyCrashStore.java"
-        "${java}/ShimmyCrashReportActivity.java"
-        "${java}/ShimmyUi.java")
-    endif()
-    df_run(javac --release 11 -classpath "${platform}" -d "${dir}/classes" ${sources})
-    file(GLOB_RECURSE classes "${dir}/classes/*.class")
-    df_run("${tools}/d8" --min-api 26 --lib "${platform}" --output "${dir}" ${classes})
-    df_run("${CMAKE_COMMAND}" -E chdir "${dir}" java -cp "${work_dir}/host"
-      org.dutyfree2000.installer.Assemble base.apk "${output}" classes.dex "lib/${abi}/${library}")
-    df_run("${tools}/zipalign" -c -P 16 4 "${output}")
-  endfunction()
-  df_android_apk(game "${android_src}/game/AndroidManifest.xml" libdutyfree2000.so "${installer_dir}/assets/game-template.apk")
-  df_android_apk(installer "${android_src}/AndroidManifest.xml" libdfinstaller.so "${work_dir}/aligned.apk")
-  if(DEFINED DF_ANDROID_ALIGNED_OUT AND NOT "${DF_ANDROID_ALIGNED_OUT}" STREQUAL "")
-    get_filename_component(aligned_dir "${DF_ANDROID_ALIGNED_OUT}" DIRECTORY)
-    file(MAKE_DIRECTORY "${aligned_dir}")
-    configure_file("${work_dir}/aligned.apk" "${DF_ANDROID_ALIGNED_OUT}" COPYONLY)
+  include("${shimmy}/cmake/ShimmyAndroidApk.cmake")
+  if(DF_ANDROID_TEST_KEY)
+    set(signing GENERATED_KEY)
+  elseif(DEFINED ENV{KEYSTORE} AND NOT "$ENV{KEYSTORE}" STREQUAL "")
+    set(signing KEYSTORE "$ENV{KEYSTORE}" KEYSTORE_PASSWORD_ENV STORE_PASSWORD)
+  else()
+    message(FATAL_ERROR "Set KEYSTORE to the Android signing key")
   endif()
-  df_run("${tools}/apksigner" sign --ks "$ENV{KEYSTORE}" --ks-pass env:STORE_PASSWORD
-    --v4-signing-enabled false --out "${DF_OUTPUT}" "${work_dir}/aligned.apk")
-  df_run("${tools}/apksigner" verify --verbose "${DF_OUTPUT}")
+  shimmy_android_apk(
+    WORK_DIR "${work_dir}/apk" OUTPUT "${abs_out}" ${signing}
+    VERSION_NAME "${DF_VERSION}" VERSION_CODE "${DF_CODE}"
+    GAME_ID dutyfree2000 TITLE DutyFree2000
+    GAME_PACKAGE_ID org.dutyfree2000 INSTALLER_PACKAGE_ID org.dutyfree2000.installer
+    MEDIA_LABEL "TimeSplitters disc image" MEDIA_EXTENSIONS iso bin chd
+    LOGO_PNG "${DF_ROOT}/assets/dutyfree2000-title.png"
+    INSTALLER_ICON_PNG "${DF_ROOT}/assets/dutyfree2000-installer-icon.png"
+    GAME_ICON_PNG "${DF_ROOT}/assets/dutyfree2000-game-icon.png"
+    INSTALLER_NATIVE_LIBRARY dfinstaller INSTALLER_NATIVE_LIBS "${work_dir}/native/libdfinstaller.so"
+    GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY dutyfree2000
+    GAME_NATIVE_LIBS "${work_dir}/native/libdutyfree2000.so"
+    UNPACK_ASSET_DIR edition UNPACK_MARKER_FILE disc.bin
+    INSTALLER_ASSETS "LICENSE=${DF_ROOT}/LICENSE" "README.txt=${DF_ROOT}/packaging/README.txt")
 else()
   message(FATAL_ERROR "Unknown DF_PLATFORM: ${DF_PLATFORM}")
 endif()

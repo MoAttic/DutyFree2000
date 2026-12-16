@@ -66,7 +66,8 @@ int main(int argc, char **argv) {
     try {
         auto exe = fs::canonical("/proc/self/exe");
         auto root = exe.parent_path();
-        if (purge) {
+        bool portable = fs::is_regular_file(root / "portable.txt");
+        if (purge && !portable) {
             const char *xdg = std::getenv("XDG_DATA_HOME"), *home = std::getenv("HOME");
             fs::path data;
             if (xdg && *xdg) data = xdg;
@@ -79,7 +80,7 @@ int main(int argc, char **argv) {
                 installer::remove_empty(profile);
             }
         }
-        if (std::getenv("XDG_DATA_HOME") || std::getenv("HOME"))
+        if (!portable && (std::getenv("XDG_DATA_HOME") || std::getenv("HOME")))
             for (const auto &edition : installer::versions) launcher::update(root / edition.key, false, false);
         installer::remove_install(root, installer::versions, purge);
         fs::remove(exe);

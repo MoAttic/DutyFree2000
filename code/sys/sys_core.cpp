@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_public.h"
-#include <chrono>
+#include <shimmy/runtime/clock.h>
 #include <exception>
 #include <pthread.h>
 #include <system_error>
 
 namespace dfs::sys {
 uint64_t monotonic_ns() {
-    using namespace std::chrono;
-    return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+    return shimmy_clock_now();
 }
 
 int run(size_t stack_bytes, const std::function<int()> &entry) {

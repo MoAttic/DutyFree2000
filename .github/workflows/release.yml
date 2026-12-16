@@ -141,7 +141,7 @@ jobs:
           printf %s "${ANDROID_KEYSTORE_BASE64:?Missing Android signing key}" | base64 --decode > "$KEYSTORE"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
             --ks "$KEYSTORE" --ks-pass env:STORE_PASSWORD --v4-signing-enabled false \
-            --out "dist/DutyFree2000Installer-${ver}-android-arm64.apk" dist-in/android-aligned.apk
+            --out "dist/DutyFree2000Installer-${ver}-android-arm64.apk" "dist-in/DutyFree2000Installer-${ver}-android-arm64.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "dist/DutyFree2000Installer-${ver}-android-arm64.apk"
           export CCACHE_DIR="$HOME/.ccache"
           export CCACHE_COMPILERCHECK="%compiler% -v"

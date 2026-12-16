@@ -95,12 +95,15 @@ int wmain(int argc, wchar_t **argv) {
         if (!length || length >= path.size()) return 1;
         path.resize(length);
         auto root = fs::path(path).parent_path();
+        bool portable = fs::is_regular_file(root / "portable.txt");
         installer::remove_install(root, installer::versions, purge);
-        installer::remove_profile(root, folder(FOLDERID_LocalAppData) / "DutyFree2000", purge);
-        remove_links();
-        auto status = RegDeleteTreeW(HKEY_CURRENT_USER, installer::uninstall_key);
-        if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND)
-            throw std::runtime_error("Cannot remove registry entry.");
+        if (!portable) {
+            installer::remove_profile(root, folder(FOLDERID_LocalAppData) / "DutyFree2000", purge);
+            remove_links();
+            auto status = RegDeleteTreeW(HKEY_CURRENT_USER, installer::uninstall_key);
+            if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND)
+                throw std::runtime_error("Cannot remove registry entry.");
+        }
         self_cleanup(root);
         return 0;
     } catch (const std::exception &e) {

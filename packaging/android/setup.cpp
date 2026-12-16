@@ -1,21 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../native/disc.h"
 #include "df_ui_extract.h"
-#include <jni.h>
+#include <shimmy/android_jni.h>
 
 namespace fs = std::filesystem;
 namespace {
 using installer::word;
 
-fs::path path_of(JNIEnv *env, jstring value) {
-    auto raw = env->GetStringUTFChars(value, nullptr);
-    if (!raw) throw std::runtime_error("Cannot read media path.");
-    fs::path result(raw);
-    env->ReleaseStringUTFChars(value, raw);
-    return result;
-}
-
-std::vector<jint> game_icon(const fs::path &path) {
+std::vector<uint32_t> game_icon(const fs::path &path) {
     std::ifstream in(path, std::ios::binary);
     in.exceptions(std::ios::badbit | std::ios::failbit);
     auto read = [&](size_t offset, size_t length) {
@@ -32,7 +24,7 @@ std::vector<jint> game_icon(const fs::path &path) {
             if (key != name) continue;
             auto data = reinterpret_cast<const char *>(bytes.data());
             unsigned w = word(data), h = word(data + 4), colors = word(data + 12);
-            std::vector<jint> pixels(2 + w * h);
+            std::vector<uint32_t> pixels(2 + w * h);
             pixels[0] = w;
             pixels[1] = h;
             for (unsigned i = 0; i < w * h; ++i) {
@@ -46,67 +38,58 @@ std::vector<jint> game_icon(const fs::path &path) {
     return {};
 }
 // Shimmy asks for the icon on the same worker immediately after extraction.
-thread_local std::vector<jint> icon_pixels;
-} // namespace
+thread_local std::vector<uint32_t> icon_pixels;
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_io_shimmy_installer_ShimmyNativeExtractor_nativeValidateMedia(JNIEnv *env, jclass, jstring file,
-                                                                 jobjectArray meta) {
+int validate(const char *path, ShimmyAndroidValidation *out) {
     try {
-        auto path = path_of(env, file);
         chd::Image image(path);
         auto disc = image.prepare() ? installer::Disc(image).identify() : installer::Disc(path).identify();
-        env->SetObjectArrayElement(meta, 0, env->NewStringUTF(disc.version.key));
-        env->SetObjectArrayElement(meta, 1, env->NewStringUTF(disc.version.name));
-        return JNI_TRUE;
+        std::snprintf(out->edition_key, sizeof out->edition_key, "%s", disc.version.key);
+        std::snprintf(out->edition_label, sizeof out->edition_label, "%s", disc.version.name);
+        return 1;
     } catch (const std::exception &e) {
-        if (!env->ExceptionCheck()) env->SetObjectArrayElement(meta, 2, env->NewStringUTF(e.what()));
-        return JNI_FALSE;
+        std::snprintf(out->error, sizeof out->error, "%s", e.what());
+        return 0;
     }
 }
 
-extern "C" JNIEXPORT jstring JNICALL
-Java_io_shimmy_installer_ShimmyNativeExtractor_nativeExtractMedia(JNIEnv *env, jclass, jstring file,
-        jstring directory, jstring expected, jobject listener) {
+int extract(ShimmyAndroidExtractJob *job) {
     try {
         icon_pixels.clear();
-        auto source = path_of(env, file);
-        auto stage = path_of(env, directory) / "edition";
+        if (job->media_count != 1) throw std::runtime_error("Select one disc image.");
+        fs::path source(job->media_paths[0]);
+        auto stage = fs::path(job->stage_dir) / "edition";
         fs::create_directory(stage);
         auto image = stage / "disc.bin";
         if (!chd::Image(source).expand(image)) fs::copy_file(source, image);
-        auto method = listener ? env->GetMethodID(env->GetObjectClass(listener), "onProgress",
-                                                   "(ILjava/lang/String;)V") : nullptr;
-        if (listener && !method) return {};
         auto version = installer::Disc(image).extract(stage, [&](const std::string &name, unsigned,
                                                                 unsigned, uint64_t done, uint64_t total) {
-            if (!listener) return;
-            auto text = env->NewStringUTF(name.c_str());
-            env->CallVoidMethod(listener, method, jint(100 * done / total), text);
-            env->DeleteLocalRef(text);
-            if (env->ExceptionCheck()) throw std::runtime_error("Progress callback failed.");
+            if (!shimmy_android_progress(job->progress, total ? int(100 * done / total) : 0, name.c_str()))
+                throw std::runtime_error("Extraction cancelled.");
         });
-        if (version != path_of(env, expected).string())
+        if (!job->expected_edition || version != job->expected_edition)
             throw std::runtime_error("Disc edition changed. Select the disc again.");
         icon_pixels = game_icon(stage / "PAK" / "asset-MISC.PAK");
         // The game reads PAK sectors from disc.bin.
         fs::remove_all(stage / "PAK");
-        return {};
+        return 1;
     } catch (const std::exception &e) {
-        return env->ExceptionCheck() ? nullptr : env->NewStringUTF(e.what());
+        std::snprintf(job->error, sizeof job->error, "%s", e.what());
+        return 0;
     }
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_io_shimmy_installer_ShimmyNativeExtractor_nativeExtractIconPng(JNIEnv *env, jclass, jstring) {
-    if (icon_pixels.empty()) return {};
-    auto activity = env->FindClass("org/dutyfree2000/installer/SetupActivity");
-    if (!activity) return {};
-    auto encode = env->GetStaticMethodID(activity, "icon", "([I)[B");
-    if (!encode) return {};
-    auto pixels = env->NewIntArray(icon_pixels.size());
-    if (!pixels) return {};
-    env->SetIntArrayRegion(pixels, 0, icon_pixels.size(), icon_pixels.data());
+int icon(ShimmyAndroidIcon *out) {
+    if (icon_pixels.empty()) return 0;
+    auto bytes = (icon_pixels.size() - 2) * sizeof(uint32_t);
+    out->argb = static_cast<uint32_t *>(std::malloc(bytes));
+    if (!out->argb) return 0;
+    out->width = int(icon_pixels[0]);
+    out->height = int(icon_pixels[1]);
+    std::memcpy(out->argb, icon_pixels.data() + 2, bytes);
     icon_pixels.clear();
-    return static_cast<jbyteArray>(env->CallStaticObjectMethod(activity, encode, pixels));
+    return 1;
 }
+} // namespace
+
+SHIMMY_ANDROID_EXTRACTOR(validate, extract, icon)

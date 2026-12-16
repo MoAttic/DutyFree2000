@@ -26,15 +26,13 @@ void audio_close();
 std::string key_name(int code);
 
 struct Size { int w, h; };
-#if defined(_WIN32) || defined(__ANDROID__)
+#ifdef __ANDROID__
 struct NativeInput {
     uint16_t buttons{};
     std::array<int, 4> axes{128, 128, 128, 128};
 };
 NativeInput native_frame(const uint32_t *pixels, Size size);
 std::filesystem::path preferences();
-#endif
-#ifdef __ANDROID__
 void audio_suspend();
 void audio_resume();
 void android_paused(bool paused);

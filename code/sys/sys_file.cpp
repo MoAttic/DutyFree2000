@@ -76,6 +76,10 @@ std::filesystem::path resolve_portable_dir(const std::filesystem::path &base_dir
     if (base_dir.empty()) return {};
     std::error_code ec;
     if (std::filesystem::is_regular_file(base_dir / "portable.txt", ec)) return base_dir;
+    // Shimmy marks the selected folder. Each edition runs one level below it.
+    if (std::filesystem::is_regular_file(base_dir / "version.json", ec) &&
+        std::filesystem::is_regular_file(base_dir.parent_path() / "portable.txt", ec))
+        return base_dir;
     return {};
 }
 

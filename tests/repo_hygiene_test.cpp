@@ -18,8 +18,7 @@ bool forbidden(std::string path) {
                                     ".psm1", ".nsi", ".nsh", ".pl", ".rb", ".js", ".mjs", ".cjs"}) {
         if (path.ends_with(suffix)) return true;
     }
-    // Android activities, APK assembly and their tests are compiled by javac.
-    return path.ends_with(".java") && !path.starts_with("packaging/android/");
+    return path.ends_with(".java");
 }
 
 bool check(const std::string &path) {

@@ -81,7 +81,7 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ pkg-config nlohmann-json3-dev zlib1g-dev ccache
       - name: Build and test (${{ matrix.preset }})
         run: |
           export CCACHE_DIR="$HOME/.ccache"
@@ -130,7 +130,7 @@ jobs:
               DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
               ;;
             linux)
-              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ binutils pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
+              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ binutils pkg-config nlohmann-json3-dev zlib1g-dev ccache
               ;;
             android)
               DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ libsimde-dev binutils nlohmann-json3-dev zlib1g-dev ccache
@@ -170,13 +170,9 @@ jobs:
               ;;
             android)
               out="dist/DutyFree2000Installer-${ver}-android-arm64.apk"
-              KEYSTORE="$RUNNER_TEMP/signing.jks"
-              export KEYSTORE STORE_PASSWORD=temporary
-              trap 'rm -f "$KEYSTORE"' EXIT
-              keytool -genkeypair -alias test -keyalg RSA -dname CN=Test -keystore "$KEYSTORE" -storepass "$STORE_PASSWORD"
               cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=android -DDF_OUTPUT="$PWD/$out" \
                 -DDF_WORK_DIR="$PWD/.scratch/pkg-android" \
-                -DDF_ANDROID_ALIGNED_OUT="$PWD/dist/android-aligned.apk" \
+                -DDF_ANDROID_TEST_KEY=ON \
                 -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
               ;;
           esac
