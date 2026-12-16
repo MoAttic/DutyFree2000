@@ -4,6 +4,8 @@
 #   cmake -DDF_ROOT=<repo> -DDF_PLATFORM=<windows|linux|android> -DDF_OUTPUT=<path> \
 #         -DDF_VERSION=<ver> [-DDF_CODE=<num>] -P packaging/build.cmake
 
+cmake_minimum_required(VERSION 3.20)
+
 if(NOT DEFINED DF_ROOT)
   get_filename_component(DF_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 endif()
@@ -216,16 +218,16 @@ elseif(DF_PLATFORM STREQUAL "android")
   set(android_src "${DF_ROOT}/packaging/android")
   set(ndk "${sdk}/ndk/27.2.12479018")
   set(abi arm64-v8a)
-  set(game "${work_dir}/game")
-  set(installer "${work_dir}/installer")
-  foreach(dir IN ITEMS "${game}" "${installer}")
+  set(game_dir "${work_dir}/game")
+  set(installer_dir "${work_dir}/installer")
+  foreach(dir IN ITEMS "${game_dir}" "${installer_dir}")
     file(MAKE_DIRECTORY "${dir}/lib/${abi}" "${dir}/assets" "${dir}/res/drawable" "${dir}/classes")
     file(COPY "${DF_ROOT}/LICENSE" "${DF_ROOT}/packaging/README.txt" DESTINATION "${dir}/assets")
   endforeach()
-  file(COPY "${DF_ROOT}/assets/dutyfree2000-title.png" DESTINATION "${installer}/assets")
+  file(COPY "${DF_ROOT}/assets/dutyfree2000-title.png" DESTINATION "${installer_dir}/assets")
   df_cross_runtime("-DCMAKE_TOOLCHAIN_FILE=${ndk}/build/cmake/android.toolchain.cmake"
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static
-    "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${game}/lib/${abi}")
+    "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${game_dir}/lib/${abi}")
 
   file(GLOB clang "${ndk}/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android26-clang")
   df_installer_codecs("${clang}")
@@ -235,7 +237,7 @@ elseif(DF_PLATFORM STREQUAL "android")
     -ffunction-sections -fdata-sections -fvisibility=hidden -Wl,--gc-sections -Wl,--no-undefined
     -Wl,-z,max-page-size=16384 "-I${DF_ROOT}/code" "-I${work_dir}" "-I${DF_ROOT}/tools"
     ${installer_sources} "${DF_ROOT}/tools/df_ui_extract.cpp" "${DF_ROOT}/tools/df_elf.cpp"
-    "${work_dir}/hash.o" ${codec_objects} -lz -o "${installer}/lib/${abi}/libdfinstaller.so")
+    "${work_dir}/hash.o" ${codec_objects} -lz -o "${installer_dir}/lib/${abi}/libdfinstaller.so")
 
   set(java "${shimmy}/android/java/io/shimmy/installer")
   # Use public framework parents on API 26 and let the resource qualifiers select night mode.
@@ -246,7 +248,7 @@ elseif(DF_PLATFORM STREQUAL "android")
     endif()
     file(READ "${shimmy}/android/res/${mode}/styles.xml" styles)
     string(REPLACE "Theme.DeviceDefault.DayNight.NoActionBar" "${parent}" styles "${styles}")
-    file(WRITE "${installer}/res/${mode}/styles.xml" "${styles}")
+    file(WRITE "${installer_dir}/res/${mode}/styles.xml" "${styles}")
   endforeach()
   df_run(javac --release 11 -d "${work_dir}/host" "${java}/ShimmyApkZipBuilder.java" "${android_src}/test/Assemble.java")
   function(df_android_apk kind manifest library output)
@@ -268,7 +270,7 @@ elseif(DF_PLATFORM STREQUAL "android")
       org.dutyfree2000.installer.Assemble base.apk "${output}" classes.dex "lib/${abi}/${library}")
     df_run("${tools}/zipalign" -c -P 16 4 "${output}")
   endfunction()
-  df_android_apk(game "${android_src}/game/AndroidManifest.xml" libdutyfree2000.so "${installer}/assets/game-template.apk")
+  df_android_apk(game "${android_src}/game/AndroidManifest.xml" libdutyfree2000.so "${installer_dir}/assets/game-template.apk")
   df_android_apk(installer "${android_src}/AndroidManifest.xml" libdfinstaller.so "${work_dir}/aligned.apk")
   if(DEFINED DF_ANDROID_ALIGNED_OUT AND NOT "${DF_ANDROID_ALIGNED_OUT}" STREQUAL "")
     get_filename_component(aligned_dir "${DF_ANDROID_ALIGNED_OUT}" DIRECTORY)
