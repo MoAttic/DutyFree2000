@@ -215,14 +215,11 @@ jobs:
               gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${old_tag}" || true
             done < <(gh api --paginate "repos/${GITHUB_REPOSITORY}/tags" --jq '.[].name')
           fi
-          flags=()
+          flags=(--latest)
           case "$RELEASE_TAG" in
-            nightly*|*-unstable.*|*-alpha.*|*-beta.*|*-rc.*) flags+=(--prerelease) ;;
+            nightly*|*-alpha.*|*-beta.*|*-rc.*) flags=(--prerelease) ;;
           esac
           title="DutyFree2000 ${RELEASE_TAG#v}"
-          if [ -z "$PREV_TAG" ] || [ "$IS_PRIVATE" = "true" ]; then
-            title="Initial release"
-          fi
           gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" "${flags[@]}" \
             --title "$title" \
             --notes-file release-notes.md \
