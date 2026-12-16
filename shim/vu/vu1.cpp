@@ -42,11 +42,14 @@ static uint64_t g_micro_hash = 0;
 static std::vector<uint8_t> g_kick_log;
 static bool g_kick_logging = false;
 static bool g_micro_dirty = true;
+static void vu1_decode_trusted(const uint8_t *micro);
+static void vu1_run_trusted(VU1 *v, uint32_t pc, uint64_t max_pairs, bool force_interp);
 void vu1_micro_touched() { g_micro_dirty = true; }
 void vu1_run(uint32_t pc) {
     VU1 *v = &g_vu;
     if (g_micro_dirty) {
         g_micro_hash = vu1_micro_hash(v->micro);
+        vu1_decode_trusted(v->micro);
         g_micro_dirty = false;
     }
     ++g_programs[{g_micro_hash, pc}];
@@ -63,8 +66,7 @@ void vu1_run(uint32_t pc) {
         g_kick_log.clear(); g_kick_logging = true;
     }
     static const char *interp = std::getenv("TS_VU1_INTERP");
-    if (interp && std::strcmp(interp, "1") == 0) vu1_execute(v, pc, 2000000);
-    else vu1_execute_compiled(v, pc, 2000000);
+    vu1_run_trusted(v, pc, 2000000, interp && std::strcmp(interp, "1") == 0);
     if (cap) {
         g_kick_logging = false;
         char path[600]; std::snprintf(path, sizeof path, "%s/vu1_%016llx_%u", capdir, (unsigned long long)g_micro_hash, pc);
@@ -107,6 +109,9 @@ void vu1_reset(VU1 *v) {
     std::memset(v, 0, sizeof *v);
     v->vf[0][3] = 0x3F800000;
     v->q = 1.0f;
+#ifndef VU1_NO_SHIM
+    if (v == &g_vu) g_micro_dirty = true;
+#endif
 }
 
 namespace {
@@ -621,7 +626,16 @@ const std::span<const VU1CompiledProgram> vu1_compiled_programs{};
 namespace {
 enum UOp : uint8_t {
     U_NOP = 0,
-    U_ADD, U_SUB, U_MUL, U_MADD, U_MSUB, U_MAX, U_MIN,
+    // Flat FMAC ops (1..20): all write MAC/status flags (is_fmac = u_op <= U_MSUB_Q).
+    U_ADD_FT,  U_ADD_BC,  U_ADD_I,  U_ADD_Q,
+    U_SUB_FT,  U_SUB_BC,  U_SUB_I,  U_SUB_Q,
+    U_MUL_FT,  U_MUL_BC,  U_MUL_I,  U_MUL_Q,
+    U_MADD_FT, U_MADD_BC, U_MADD_I, U_MADD_Q,
+    U_MSUB_FT, U_MSUB_BC, U_MSUB_I, U_MSUB_Q,
+    // Flat MAX/MIN ops (21..26): do not write MAC/status flags.
+    U_MAX_FT,  U_MAX_BC,  U_MAX_I,
+    U_MIN_FT,  U_MIN_BC,  U_MIN_I,
+    // Special upper ops (27..32).
     U_OPMSUB, U_OPMULA, U_ITOF, U_FTOI, U_ABS, U_CLIP,
 };
 
@@ -650,17 +664,14 @@ enum PairFlags : uint8_t {
     PF_SNAP_FT    = 1u << 7,
 };
 
-// Pre-decoded VU1 instruction pair, invalidated per slot by exact 64-bit word comparison.
-struct DecodedPair {
-    uint64_t raw;
+// Compact 16-byte pre-decoded VU1 instruction pair (4 pairs per 64B cache line).
+struct alignas(16) DecodedPair {
     uint8_t u_op;
-    uint8_t u_src;
     uint8_t u_dest;
     uint8_t u_fs;
     uint8_t u_ft;
     uint8_t u_fd;
     uint8_t u_bc;
-    uint8_t u_wreg;
     uint8_t l_op;
     uint8_t l_dest;
     uint8_t l_fs;
@@ -669,18 +680,20 @@ struct DecodedPair {
     uint8_t pflags;
     int16_t l_imm11;
     uint16_t l_imm15;
-    uint16_t l_op11;
-    uint8_t valid;
 };
+static_assert(sizeof(DecodedPair) == 16);
 
 DecodedPair g_decode_cache[2048]{};
+uint64_t g_decode_raw[2048]{};
+uint8_t g_decode_valid[2048]{};
+#ifndef VU1_NO_SHIM
+DecodedPair g_trusted_cache[2048]{};
+#endif
 
 void decode_pair_into(DecodedPair &p, uint64_t raw) {
     const uint32_t lo = static_cast<uint32_t>(raw);
     const uint32_t hi = static_cast<uint32_t>(raw >> 32);
     p = {};
-    p.raw = raw;
-    p.valid = 1;
     p.u_dest = (hi >> 21) & 0xFu;
     p.u_ft = (hi >> 16) & 31u;
     p.u_fs = (hi >> 11) & 31u;
@@ -689,73 +702,79 @@ void decode_pair_into(DecodedPair &p, uint64_t raw) {
     if (hi & 0x80000000u) p.pflags |= PF_IBIT;
     if (hi & 0x40000000u) p.pflags |= PF_EBIT;
 
+    uint8_t u_wreg = 0;
     const uint32_t op = hi & 0x3Fu;
     const uint32_t form = (hi >> 6) & 31u;
     if (op < 0x3Cu) {
         if (op < 0x1Cu) {
-            static constexpr uint8_t kBcOps[7] = {U_ADD, U_SUB, U_MADD, U_MSUB, U_MAX, U_MIN, U_MUL};
+            static constexpr uint8_t kBcOps[7] = {
+                U_ADD_BC, U_SUB_BC, U_MADD_BC, U_MSUB_BC, U_MAX_BC, U_MIN_BC, U_MUL_BC,
+            };
             p.u_op = kBcOps[op >> 2];
-            p.u_src = SRC_BC;
-            p.u_wreg = p.u_fd;
+            u_wreg = p.u_fd;
         } else {
             switch (op) {
-                case 0x1C: p.u_op = U_MUL; p.u_src = SRC_Q; p.u_wreg = p.u_fd; break;
-                case 0x1D: p.u_op = U_MAX; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
-                case 0x1E: p.u_op = U_MUL; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
-                case 0x1F: p.u_op = U_MIN; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
-                case 0x20: p.u_op = U_ADD; p.u_src = SRC_Q; p.u_wreg = p.u_fd; break;
-                case 0x21: p.u_op = U_MADD; p.u_src = SRC_Q; p.u_wreg = p.u_fd; break;
-                case 0x22: p.u_op = U_ADD; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
-                case 0x23: p.u_op = U_MADD; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
-                case 0x24: p.u_op = U_SUB; p.u_src = SRC_Q; p.u_wreg = p.u_fd; break;
-                case 0x25: p.u_op = U_MSUB; p.u_src = SRC_Q; p.u_wreg = p.u_fd; break;
-                case 0x26: p.u_op = U_SUB; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
-                case 0x27: p.u_op = U_MSUB; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
-                case 0x28: p.u_op = U_ADD; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
-                case 0x29: p.u_op = U_MADD; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
-                case 0x2A: p.u_op = U_MUL; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
-                case 0x2B: p.u_op = U_MAX; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
-                case 0x2C: p.u_op = U_SUB; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
-                case 0x2D: p.u_op = U_MSUB; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
-                case 0x2E: p.u_op = U_OPMSUB; p.u_wreg = p.u_fd; break;
-                case 0x2F: p.u_op = U_MIN; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
+                case 0x1C: p.u_op = U_MUL_Q; u_wreg = p.u_fd; break;
+                case 0x1D: p.u_op = U_MAX_I; u_wreg = p.u_fd; break;
+                case 0x1E: p.u_op = U_MUL_I; u_wreg = p.u_fd; break;
+                case 0x1F: p.u_op = U_MIN_I; u_wreg = p.u_fd; break;
+                case 0x20: p.u_op = U_ADD_Q; u_wreg = p.u_fd; break;
+                case 0x21: p.u_op = U_MADD_Q; u_wreg = p.u_fd; break;
+                case 0x22: p.u_op = U_ADD_I; u_wreg = p.u_fd; break;
+                case 0x23: p.u_op = U_MADD_I; u_wreg = p.u_fd; break;
+                case 0x24: p.u_op = U_SUB_Q; u_wreg = p.u_fd; break;
+                case 0x25: p.u_op = U_MSUB_Q; u_wreg = p.u_fd; break;
+                case 0x26: p.u_op = U_SUB_I; u_wreg = p.u_fd; break;
+                case 0x27: p.u_op = U_MSUB_I; u_wreg = p.u_fd; break;
+                case 0x28: p.u_op = U_ADD_FT; u_wreg = p.u_fd; break;
+                case 0x29: p.u_op = U_MADD_FT; u_wreg = p.u_fd; break;
+                case 0x2A: p.u_op = U_MUL_FT; u_wreg = p.u_fd; break;
+                case 0x2B: p.u_op = U_MAX_FT; u_wreg = p.u_fd; break;
+                case 0x2C: p.u_op = U_SUB_FT; u_wreg = p.u_fd; break;
+                case 0x2D: p.u_op = U_MSUB_FT; u_wreg = p.u_fd; break;
+                case 0x2E: p.u_op = U_OPMSUB; u_wreg = p.u_fd; break;
+                case 0x2F: p.u_op = U_MIN_FT; u_wreg = p.u_fd; break;
                 default: p.u_op = U_NOP; break;
             }
         }
     } else {
         const uint32_t grp = op & 3u;
         switch (form) {
-            case 0: p.u_op = U_ADD; p.u_src = SRC_BC; p.pflags |= PF_U_ACC; break;
-            case 1: p.u_op = U_SUB; p.u_src = SRC_BC; p.pflags |= PF_U_ACC; break;
-            case 2: p.u_op = U_MADD; p.u_src = SRC_BC; p.pflags |= PF_U_ACC; break;
-            case 3: p.u_op = U_MSUB; p.u_src = SRC_BC; p.pflags |= PF_U_ACC; break;
-            case 4: p.u_op = U_ITOF; p.u_wreg = p.u_ft; break;
-            case 5: p.u_op = U_FTOI; p.u_wreg = p.u_ft; break;
-            case 6: p.u_op = U_MUL; p.u_src = SRC_BC; p.pflags |= PF_U_ACC; break;
+            case 0: p.u_op = U_ADD_BC; p.pflags |= PF_U_ACC; break;
+            case 1: p.u_op = U_SUB_BC; p.pflags |= PF_U_ACC; break;
+            case 2: p.u_op = U_MADD_BC; p.pflags |= PF_U_ACC; break;
+            case 3: p.u_op = U_MSUB_BC; p.pflags |= PF_U_ACC; break;
+            case 4: p.u_op = U_ITOF; u_wreg = p.u_ft; break;
+            case 5: p.u_op = U_FTOI; u_wreg = p.u_ft; break;
+            case 6: p.u_op = U_MUL_BC; p.pflags |= PF_U_ACC; break;
             case 7:
-                if (grp == 0) { p.u_op = U_MUL; p.u_src = SRC_Q; p.pflags |= PF_U_ACC; }
-                else if (grp == 1) { p.u_op = U_ABS; p.u_wreg = p.u_ft; }
-                else if (grp == 2) { p.u_op = U_MUL; p.u_src = SRC_I; p.pflags |= PF_U_ACC; }
+                if (grp == 0) { p.u_op = U_MUL_Q; p.pflags |= PF_U_ACC; }
+                else if (grp == 1) { p.u_op = U_ABS; u_wreg = p.u_ft; }
+                else if (grp == 2) { p.u_op = U_MUL_I; p.pflags |= PF_U_ACC; }
                 else p.u_op = U_CLIP;
                 break;
             case 8:
-                p.u_op = (grp & 1) ? U_MADD : U_ADD;
-                p.u_src = (grp & 2) ? SRC_I : SRC_Q;
+                if (grp == 0) p.u_op = U_ADD_Q;
+                else if (grp == 1) p.u_op = U_MADD_Q;
+                else if (grp == 2) p.u_op = U_ADD_I;
+                else p.u_op = U_MADD_I;
                 p.pflags |= PF_U_ACC;
                 break;
             case 9:
-                p.u_op = (grp & 1) ? U_MSUB : U_SUB;
-                p.u_src = (grp & 2) ? SRC_I : SRC_Q;
+                if (grp == 0) p.u_op = U_SUB_Q;
+                else if (grp == 1) p.u_op = U_MSUB_Q;
+                else if (grp == 2) p.u_op = U_SUB_I;
+                else p.u_op = U_MSUB_I;
                 p.pflags |= PF_U_ACC;
                 break;
             case 10:
-                if (grp == 0) { p.u_op = U_ADD; p.u_src = SRC_FT; p.pflags |= PF_U_ACC; }
-                else if (grp == 1) { p.u_op = U_MADD; p.u_src = SRC_FT; p.pflags |= PF_U_ACC; }
-                else if (grp == 2) { p.u_op = U_MUL; p.u_src = SRC_FT; p.pflags |= PF_U_ACC; }
+                if (grp == 0) { p.u_op = U_ADD_FT; p.pflags |= PF_U_ACC; }
+                else if (grp == 1) { p.u_op = U_MADD_FT; p.pflags |= PF_U_ACC; }
+                else if (grp == 2) { p.u_op = U_MUL_FT; p.pflags |= PF_U_ACC; }
                 break;
             case 11:
-                if (grp == 0) { p.u_op = U_SUB; p.u_src = SRC_FT; p.pflags |= PF_U_ACC; }
-                else if (grp == 1) { p.u_op = U_MSUB; p.u_src = SRC_FT; p.pflags |= PF_U_ACC; }
+                if (grp == 0) { p.u_op = U_SUB_FT; p.pflags |= PF_U_ACC; }
+                else if (grp == 1) { p.u_op = U_MSUB_FT; p.pflags |= PF_U_ACC; }
                 else if (grp == 2) { p.u_op = U_OPMULA; }
                 break;
         }
@@ -774,7 +793,6 @@ void decode_pair_into(DecodedPair &p, uint64_t raw) {
     if (imm11 & 0x400) imm11 -= 0x800;
     p.l_imm11 = static_cast<int16_t>(imm11);
     p.l_imm15 = static_cast<uint16_t>((lo & 0x7FFu) | ((lo >> 10) & 0x7800u));
-    p.l_op11 = static_cast<uint16_t>(lo & 0x7FFu);
 
     bool reads_fs = false, reads_ft = false;
     const uint32_t opc = lo >> 25;
@@ -808,7 +826,8 @@ void decode_pair_into(DecodedPair &p, uint64_t raw) {
         case 0x2E: p.l_op = L_IBLEZ; p.pflags |= PF_BRANCH; break;
         case 0x2F: p.l_op = L_IBGEZ; p.pflags |= PF_BRANCH; break;
         case 0x40: {
-            const uint32_t low6 = p.l_op11 & 0x3Fu;
+            const uint32_t op11 = lo & 0x7FFu;
+            const uint32_t low6 = op11 & 0x3Fu;
             if (low6 == 0x30) { p.l_op = L_IADD; break; }
             if (low6 == 0x31) { p.l_op = L_ISUB; break; }
             if (low6 == 0x32) {
@@ -820,7 +839,7 @@ void decode_pair_into(DecodedPair &p, uint64_t raw) {
             }
             if (low6 == 0x34) { p.l_op = L_IAND; break; }
             if (low6 == 0x35) { p.l_op = L_IOR; break; }
-            switch (p.l_op11) {
+            switch (op11) {
                 case 0x33C: p.l_op = L_MOVE; reads_fs = true; break;
                 case 0x33D: p.l_op = L_MR32; reads_fs = true; break;
                 case 0x37C: p.l_op = L_LQI; break;
@@ -853,12 +872,13 @@ void decode_pair_into(DecodedPair &p, uint64_t raw) {
             break;
     }
 
-    if (p.u_wreg != 0) {
-        if (reads_fs && p.l_fs == p.u_wreg) p.pflags |= PF_SNAP_VF | PF_SNAP_FS;
-        if (reads_ft && p.l_ft == p.u_wreg) p.pflags |= PF_SNAP_VF | PF_SNAP_FT;
+    if (u_wreg != 0) {
+        if (reads_fs && p.l_fs == u_wreg) p.pflags |= PF_SNAP_VF | PF_SNAP_FS;
+        if (reads_ft && p.l_ft == u_wreg) p.pflags |= PF_SNAP_VF | PF_SNAP_FT;
     }
 }
 
+template <bool TrustedMicro>
 static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
     v->hit_limit = false;
     if (max_pairs == 0) {
@@ -905,20 +925,41 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
             return _mm_loadu_ps(reinterpret_cast<const float *>(v->acc));
         return vin4_clean_or_mark(v->acc, acc_clean, 1u);
     };
+    auto load_lo = [&](uint32_t at) -> uint32_t {
+        uint32_t lo;
+        std::memcpy(&lo, v->micro + at * 8, 4);
+        return lo;
+    };
     auto vi_set = [&](uint32_t r, uint32_t val) { if (r) v->vi[r] = static_cast<uint16_t>(val); };
     auto vi_get = [&](uint32_t r) -> uint32_t { return v->vi[r]; };
     auto mem = [&](uint32_t qa) { return reinterpret_cast<uint32_t *>(v->data + ((qa & 0x3FFu) << 4)); };
 
     for (uint64_t n = 0; n < max_pairs; ++n) {
         pc &= 0x7FFu;
-        uint64_t raw;
-        std::memcpy(&raw, v->micro + pc * 8, 8);
-        DecodedPair &p = g_decode_cache[pc];
-        if (__builtin_expect(!p.valid || p.raw != raw, 0)) decode_pair_into(p, raw);
+        const DecodedPair *pp;
+#ifndef VU1_NO_SHIM
+        if constexpr (TrustedMicro) {
+            pp = &g_trusted_cache[pc];
+        } else
+#endif
+        {
+            uint64_t raw;
+            std::memcpy(&raw, v->micro + pc * 8, 8);
+            if (__builtin_expect(!g_decode_valid[pc] || g_decode_raw[pc] != raw, 0)) {
+                decode_pair_into(g_decode_cache[pc], raw);
+                g_decode_raw[pc] = raw;
+                g_decode_valid[pc] = 1;
+            }
+            pp = &g_decode_cache[pc];
+        }
+        const DecodedPair &p = *pp;
 
         const uint8_t pf = p.pflags;
         uint32_t saved_vf[4];
-        if (__builtin_expect(pf & PF_SNAP_VF, 0)) std::memcpy(saved_vf, v->vf[p.u_wreg], 16);
+        if (__builtin_expect(pf & PF_SNAP_VF, 0)) {
+            const uint32_t snap_reg = (pf & PF_SNAP_FS) ? p.l_fs : p.l_ft;
+            std::memcpy(saved_vf, v->vf[snap_reg], 16);
+        }
         uint32_t snap_mac = 0, snap_status = 0, snap_clip = 0;
         if (__builtin_expect(pf & PF_SNAP_FLAGS, 0)) {
             if (flags_pending) flush_flags();
@@ -926,38 +967,50 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
             snap_status = v->status;
             snap_clip = v->clip;
         }
-        if (__builtin_expect(pf & PF_IBIT, 0)) v->i_reg = vin(static_cast<uint32_t>(raw));
+        if (__builtin_expect(pf & PF_IBIT, 0)) v->i_reg = vin(load_lo(pc));
 
         // ---- Upper half ----
         const uint8_t u_op = p.u_op;
         if (u_op) {
-            if (__builtin_expect(u_op <= U_MIN, 1)) {
+            if (__builtin_expect(u_op <= U_MIN_I, 1)) {
                 const __m128 va = load_vf(p.u_fs);
-                __m128 vb;
-                switch (p.u_src) {
-                    case SRC_FT: vb = load_vf(p.u_ft); break;
-                    case SRC_BC: {
-                        const uint32_t b = v->vf[p.u_ft][p.u_bc];
-                        vb = _mm_set1_ps((vf_clean & (1u << p.u_ft)) ? bf(b) : vin(b));
-                        break;
-                    }
-                    case SRC_I: vb = _mm_set1_ps(v->i_reg); break;
-                    default: vb = _mm_set1_ps(v->q); break;
-                }
+                auto load_bc = [&]() -> __m128 {
+                    const uint32_t b = v->vf[p.u_ft][p.u_bc];
+                    return _mm_set1_ps((vf_clean & (1u << p.u_ft)) ? bf(b) : vin(b));
+                };
                 __m128 vres;
                 switch (u_op) {
-                    case U_ADD: vres = _mm_add_ps(va, vb); break;
-                    case U_SUB: vres = _mm_sub_ps(va, vb); break;
-                    case U_MUL: vres = _mm_mul_ps(va, vb); break;
-                    case U_MADD: vres = _mm_add_ps(load_acc(), _mm_mul_ps(va, vb)); break;
-                    case U_MSUB: vres = _mm_sub_ps(load_acc(), _mm_mul_ps(va, vb)); break;
-                    case U_MAX: vres = _mm_blendv_ps(vb, va, _mm_cmpgt_ps(va, vb)); break;
-                    default: vres = _mm_blendv_ps(vb, va, _mm_cmplt_ps(va, vb)); break;
+                    case U_ADD_FT:  vres = _mm_add_ps(va, load_vf(p.u_ft)); break;
+                    case U_ADD_BC:  vres = _mm_add_ps(va, load_bc()); break;
+                    case U_ADD_I:   vres = _mm_add_ps(va, _mm_set1_ps(v->i_reg)); break;
+                    case U_ADD_Q:   vres = _mm_add_ps(va, _mm_set1_ps(v->q)); break;
+                    case U_SUB_FT:  vres = _mm_sub_ps(va, load_vf(p.u_ft)); break;
+                    case U_SUB_BC:  vres = _mm_sub_ps(va, load_bc()); break;
+                    case U_SUB_I:   vres = _mm_sub_ps(va, _mm_set1_ps(v->i_reg)); break;
+                    case U_SUB_Q:   vres = _mm_sub_ps(va, _mm_set1_ps(v->q)); break;
+                    case U_MUL_FT:  vres = _mm_mul_ps(va, load_vf(p.u_ft)); break;
+                    case U_MUL_BC:  vres = _mm_mul_ps(va, load_bc()); break;
+                    case U_MUL_I:   vres = _mm_mul_ps(va, _mm_set1_ps(v->i_reg)); break;
+                    case U_MUL_Q:   vres = _mm_mul_ps(va, _mm_set1_ps(v->q)); break;
+                    case U_MADD_FT: vres = _mm_add_ps(load_acc(), _mm_mul_ps(va, load_vf(p.u_ft))); break;
+                    case U_MADD_BC: vres = _mm_add_ps(load_acc(), _mm_mul_ps(va, load_bc())); break;
+                    case U_MADD_I:  vres = _mm_add_ps(load_acc(), _mm_mul_ps(va, _mm_set1_ps(v->i_reg))); break;
+                    case U_MADD_Q:  vres = _mm_add_ps(load_acc(), _mm_mul_ps(va, _mm_set1_ps(v->q))); break;
+                    case U_MSUB_FT: vres = _mm_sub_ps(load_acc(), _mm_mul_ps(va, load_vf(p.u_ft))); break;
+                    case U_MSUB_BC: vres = _mm_sub_ps(load_acc(), _mm_mul_ps(va, load_bc())); break;
+                    case U_MSUB_I:  vres = _mm_sub_ps(load_acc(), _mm_mul_ps(va, _mm_set1_ps(v->i_reg))); break;
+                    case U_MSUB_Q:  vres = _mm_sub_ps(load_acc(), _mm_mul_ps(va, _mm_set1_ps(v->q))); break;
+                    case U_MAX_FT:  { const __m128 vb = load_vf(p.u_ft); vres = _mm_blendv_ps(vb, va, _mm_cmpgt_ps(va, vb)); break; }
+                    case U_MAX_BC:  { const __m128 vb = load_bc(); vres = _mm_blendv_ps(vb, va, _mm_cmpgt_ps(va, vb)); break; }
+                    case U_MAX_I:   { const __m128 vb = _mm_set1_ps(v->i_reg); vres = _mm_blendv_ps(vb, va, _mm_cmpgt_ps(va, vb)); break; }
+                    case U_MIN_FT:  { const __m128 vb = load_vf(p.u_ft); vres = _mm_blendv_ps(vb, va, _mm_cmplt_ps(va, vb)); break; }
+                    case U_MIN_BC:  { const __m128 vb = load_bc(); vres = _mm_blendv_ps(vb, va, _mm_cmplt_ps(va, vb)); break; }
+                    default:        { const __m128 vb = _mm_set1_ps(v->i_reg); vres = _mm_blendv_ps(vb, va, _mm_cmplt_ps(va, vb)); break; }
                 }
                 const bool to_acc = (pf & PF_U_ACC) != 0;
                 uint32_t *d = to_acc ? v->acc : v->vf[p.u_fd];
                 const bool write_dst = to_acc || (p.u_fd != 0);
-                const bool is_fmac = (u_op <= U_MSUB);
+                const bool is_fmac = (u_op <= U_MSUB_Q);
                 if (__builtin_expect(is_fmac && sticky_zs, 1)) {
                     if (__builtin_expect(norm4_store_noflags(vres, p.u_dest, d, write_dst), 1)) {
                         pending_vres = vres;
@@ -1167,10 +1220,10 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                 case L_XGKICK: ++v->kicks; vu1_xgkick(v->data, vi_get(is)); break;
                 case L_XTOP: vi_set(it, static_cast<uint32_t>(v->top)); break;
                 case L_XITOP: vi_set(it, static_cast<uint32_t>(v->itop)); break;
-                case L_FCEQ: vi_set(1, (snap_clip & 0xFFFFFFu) == (static_cast<uint32_t>(raw) & 0xFFFFFFu)); break;
-                case L_FCSET: v->clip = static_cast<uint32_t>(raw) & 0xFFFFFFu; break;
-                case L_FCAND: vi_set(1, (snap_clip & (static_cast<uint32_t>(raw) & 0xFFFFFFu)) != 0); break;
-                case L_FCOR: vi_set(1, ((snap_clip | (static_cast<uint32_t>(raw) & 0xFFFFFFu)) & 0xFFFFFFu) == 0xFFFFFFu); break;
+                case L_FCEQ: vi_set(1, (snap_clip & 0xFFFFFFu) == (load_lo(pc) & 0xFFFFFFu)); break;
+                case L_FCSET: v->clip = load_lo(pc) & 0xFFFFFFu; break;
+                case L_FCAND: vi_set(1, (snap_clip & (load_lo(pc) & 0xFFFFFFu)) != 0); break;
+                case L_FCOR: vi_set(1, ((snap_clip | (load_lo(pc) & 0xFFFFFFu)) & 0xFFFFFFu) == 0xFFFFFFu); break;
                 case L_FSEQ: vi_set(it, (snap_status & 0xFFFu) == (p.l_imm15 & 0xFFFu)); break;
                 case L_FSSET:
                     if (flags_pending) flush_flags();
@@ -1207,10 +1260,10 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                         vf_clean &= ~(1u << ft);
                     }
                     break;
-                case L_EFU: do_efu(v, p.l_op11, fs_ptr, dest & 3u); break;
+                case L_EFU: do_efu(v, p.l_imm15 & 0x7FFu, fs_ptr, dest & 3u); break;
                 case L_UNKNOWN_OPC: {
                     static int warn = 0;
-                    const uint32_t lo = static_cast<uint32_t>(raw);
+                    const uint32_t lo = load_lo(pc);
                     if (warn++ < 10) std::fprintf(stderr, "vu1: lower opcode 0x%02x not served (word 0x%08x)\n", lo >> 25, lo);
                     break;
                 }
@@ -1249,6 +1302,7 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
 }
 }  // namespace
 
+template <bool TrustedMicro>
 static void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledProgram *program) {
     Ctx c;
     c.v = v;
@@ -1264,8 +1318,6 @@ static void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1C
             if (pending || end_in >= 0) {
                 uint64_t raw;
                 std::memcpy(&raw, v->micro + pc * 8, 8);
-                DecodedPair p;
-                decode_pair_into(p, raw);
                 // Let the single-pair path run through standard upper/lower.
                 const uint32_t lo = static_cast<uint32_t>(raw), hi = static_cast<uint32_t>(raw >> 32);
                 const uint32_t lower_opc = lo >> 25;
@@ -1281,7 +1333,7 @@ static void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1C
                 upper(c, hi, hi & 0x3Fu, (hi >> 6) & 31u);
                 if (!(hi & 0x80000000u) && lo != 0x8000033Cu) lower(c, lo, lower_opc, lo & 0x7FFu);
             } else {
-                execute_interp(v, pc, max_pairs - n);
+                execute_interp<TrustedMicro>(v, pc, max_pairs - n);
                 return;
             }
         }
@@ -1308,13 +1360,33 @@ static void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1C
     v->tpc = pc;
 }
 
+#ifndef VU1_NO_SHIM
+static void vu1_decode_trusted(const uint8_t *micro) {
+    for (uint32_t i = 0; i < 2048; ++i) {
+        uint64_t raw;
+        std::memcpy(&raw, micro + i * 8, 8);
+        decode_pair_into(g_trusted_cache[i], raw);
+    }
+}
+
+static void vu1_run_trusted(VU1 *v, uint32_t pc, uint64_t max_pairs, bool force_interp) {
+    if (force_interp) {
+        execute_interp<true>(v, pc, max_pairs);
+        return;
+    }
+    const auto *program = max_pairs ? vu1_lookup_compiled(*v, pc) : nullptr;
+    if (program) execute_compiled<true>(v, pc, max_pairs, program);
+    else execute_interp<true>(v, pc, max_pairs);
+}
+#endif
+
 void vu1_execute(VU1 *v, uint32_t pc, uint64_t max_pairs) {
-    execute_interp(v, pc, max_pairs);
+    execute_interp<false>(v, pc, max_pairs);
 }
 
 bool vu1_execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs) {
     const auto *program = max_pairs ? vu1_lookup_compiled(*v, pc) : nullptr;
-    if (program) execute_compiled(v, pc, max_pairs, program);
-    else execute_interp(v, pc, max_pairs);
+    if (program) execute_compiled<false>(v, pc, max_pairs, program);
+    else execute_interp<false>(v, pc, max_pairs);
     return program != nullptr;
 }

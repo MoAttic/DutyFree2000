@@ -566,6 +566,51 @@ static void modulated_stq_strip(int palette, int frame, bool blend, bool mipmapp
     CHECK(std::equal(expected.begin(), expected.end(), gs_vram));
 }
 
+static void modulated_stq_large(int tw, int th, uint64_t tbw, int alpha_mode) {
+    target(PSMCT16);
+    constexpr uint64_t texture = 0x1000, clut = 0x1800;
+    const int w = 1 << tw, h = 1 << th;
+    for (int i = 0; i < 256; ++i)
+        gs_px_write(PSMCT32, clut, 1, i & 15, i >> 4,
+                    (0x20u + (i * 3 & 0x7f)) << 24 | uint32_t(i * 37 & 255) << 16 |
+                        uint32_t(i * 19 & 255) << 8 | uint32_t(i * 7 & 255));
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            gs_px_write(PSMT8, texture, tbw, x, y, (x * 7 + y * 13 + (x >> 6) * 19 + (y >> 6) * 29) & 255);
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 128; ++x) {
+            gs_px_write(PSMCT16, 0, 2, x, y, (x * 29 + y * 41) & 0xffff);
+            gs_px_write(PSMZ16, 0x800, 2, x, y, 0x8000);
+        }
+    reg(R_TEX0_1, texture | tbw << 14 | uint64_t(PSMT8) << 20 | uint64_t(tw) << 26 | uint64_t(th) << 30 |
+                      1ull << 34 | clut << 37 | uint64_t(PSMCT32) << 51 | 1ull << 61);
+    reg(R_TEX1_1, (1ull << 5) | (1ull << 6));
+    reg(R_ZBUF_1, 0x40 | 2ull << 24);
+    reg(R_ALPHA_1, alpha_mode);
+    auto stq_vtx = [](int x, int y, float s, float t, float q, uint32_t rgba, uint32_t z) {
+        uint32_t sb, tb, qb;
+        std::memcpy(&sb, &s, 4); std::memcpy(&tb, &t, 4); std::memcpy(&qb, &q, 4);
+        reg(R_RGBAQ, uint64_t(rgba) | uint64_t(qb) << 32);
+        reg(R_ST, uint64_t(sb) | uint64_t(tb) << 32);
+        reg(R_XYZ2, uint64_t(x * 16) | uint64_t(y * 16) << 16 | uint64_t(z) << 32);
+    };
+    auto draw = [stq_vtx](int test) {
+        reg(R_TEST_1, test);
+        reg(R_PRIM, 0x5c);
+        stq_vtx(0, 0, -0.25f, -0.15f, 1.0f, 0xf3908742, 0x8000);
+        stq_vtx(128, 0, 1.75f, 0.35f, 0.6f, 0xd0a06050, 0x7000);
+        stq_vtx(0, 128, 0.25f, 1.85f, 0.5f, 0x407283ff, 0x9000);
+        stq_vtx(128, 128, 2.1f, 2.2f, 0.35f, 0x6090a0c0, 0x9500);
+    };
+    const int base_test = (1 << 16) | (2 << 17);
+    std::vector<uint32_t> initial(gs_vram, gs_vram + (1u << 20));
+    draw(base_test | 3);
+    std::vector<uint32_t> expected(gs_vram, gs_vram + initial.size());
+    std::copy(initial.begin(), initial.end(), gs_vram);
+    draw(base_test);
+    CHECK(std::equal(expected.begin(), expected.end(), gs_vram));
+}
+
 int main() {
     gs_init();
     layouts();
@@ -589,6 +634,10 @@ int main() {
                     }
                 }
             }
+    modulated_stq_large(7, 7, 2, 0x88);
+    modulated_stq_large(7, 7, 2, 0x44);
+    modulated_stq_large(8, 8, 4, 0x88);
+    modulated_stq_large(8, 8, 4, 0x44);
     fractional_triangle();
     raster_workload();
     std::printf("GS draw tests: %d failures\n", failures);

@@ -5,15 +5,15 @@
 #include <cstdio>
 
 struct VU1 {
-    uint32_t vf[32][4];
+    alignas(16) uint32_t vf[32][4];
     uint16_t vi[16];
-    uint32_t acc[4];
+    alignas(16) uint32_t acc[4];
     float q, p, i_reg;
     uint32_t r;
     uint32_t status, mac, clip;
     uint32_t tpc;
     uint8_t micro[16384];
-    uint8_t data[16384];
+    alignas(16) uint8_t data[16384];
     uint64_t instructions;
     uint64_t kicks;
     int top, itop;

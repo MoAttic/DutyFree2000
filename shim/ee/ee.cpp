@@ -330,7 +330,7 @@ void mmio_write(uint32_t a, int width, uint64_t v, R5900Context *c) {
         case 0x1000F010: k_intc_mask_write((uint32_t)v); return;
         case 0x1000F590: g_denablew = (uint32_t)v; return;
     }
-    if (p >= 0x11008000 && p < 0x1100C000) { std::memcpy(vu1_get()->micro + (p - 0x11008000), &v, width > 8 ? 8 : width); return; }
+    if (p >= 0x11008000 && p < 0x1100C000) { std::memcpy(vu1_get()->micro + (p - 0x11008000), &v, width > 8 ? 8 : width); vu1_micro_touched(); return; }
     if (p >= 0x1100C000 && p < 0x11010000) { std::memcpy(vu1_get()->data + (p - 0x1100C000), &v, width > 8 ? 8 : width); return; }
     if (p >= 0x11000000 && p < 0x11008000) return;   // VU0
     if (p >= 0x12000000 && p < 0x12002000) { gs_priv_write(p - 0x12000000, v); return; }
@@ -343,7 +343,7 @@ void mmio_write128(uint32_t a, const uint8_t *q) {
     if (p >= 0x10005000 && p < 0x10006000) { vif1_write(q, 16); return; }
     if (p >= 0x10006000 && p < 0x10007000) { gif_write(q, 1, 3); return; }
     if ((a >> 28) == 7) { std::memcpy(g_spr + (a & 0x3FF0), q, 16); return; }
-    if (p >= 0x11008000 && p < 0x1100C000) { std::memcpy(vu1_get()->micro + (p - 0x11008000), q, 16); return; }
+    if (p >= 0x11008000 && p < 0x1100C000) { std::memcpy(vu1_get()->micro + (p - 0x11008000), q, 16); vu1_micro_touched(); return; }
     if (p >= 0x1100C000 && p < 0x11010000) { std::memcpy(vu1_get()->data + (p - 0x1100C000), q, 16); return; }
     uint64_t v[2]; std::memcpy(v, q, 16);
     mmio_write(a, 8, v[0], nullptr);
