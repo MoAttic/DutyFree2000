@@ -392,13 +392,24 @@ int shimmy_run_gui(const ShimmyGameDescriptor *game) {
         auto lin_port = work / "portable-linux";
         fs::create_directories(win_port);
         fs::create_directories(lin_port);
+        auto single_dir = [](const fs::path &parent) {
+            fs::path found;
+            for (const auto &entry : fs::directory_iterator(parent)) {
+                assert(entry.is_directory() && found.empty());
+                found = entry.path();
+            }
+            assert(!found.empty());
+            return found;
+        };
         assert(df::run_process({"unzip", "-q", win_zip.string(), "-d", win_port.string()}, work).exit_code == 0);
-        auto win_root_dir = win_port / "DutyFree2000-0.0.0-windows-x86_64";
+        auto win_root_dir = single_dir(win_port);
+        assert(win_root_dir.filename().string().ends_with("-windows-x86_64"));
         assert(read_str(win_root_dir / "dutyfree2000.exe") == payload);
         for (auto f : {"portable.txt", "README.txt", "LICENSE", "version.txt"})
             assert(fs::is_regular_file(win_root_dir / f));
         assert(df::run_process({"tar", "-xzf", lin_tgz.string(), "-C", lin_port.string()}, work).exit_code == 0);
-        auto lin_root_dir = lin_port / "DutyFree2000-0.0.0-linux-x86_64";
+        auto lin_root_dir = single_dir(lin_port);
+        assert(lin_root_dir.filename().string().ends_with("-linux-x86_64"));
         assert(fs::is_regular_file(lin_root_dir / "dutyfree2000"));
         assert((fs::status(lin_root_dir / "dutyfree2000").permissions() & fs::perms::owner_exec) != fs::perms::none);
         for (auto f : {"portable.txt", "README.txt", "LICENSE", "version.txt"})
