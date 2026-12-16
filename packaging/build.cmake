@@ -245,11 +245,17 @@ elseif(DF_PLATFORM STREQUAL "linux")
   df_installer_codecs(gcc)
   df_run(gcc -O2 "-I${DF_ROOT}/code" -c "${DF_ROOT}/code/qcommon/com_sha256.c" -o "${work_dir}/hash.o")
   set(setup_bin "${work_dir}/dutyfree2000-setup")
+  set(ft_libs "")
+  execute_process(COMMAND pkg-config --libs freetype2 fontconfig
+    RESULT_VARIABLE ft_rc OUTPUT_VARIABLE ft_out OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(ft_rc EQUAL 0 AND NOT "${ft_out}" STREQUAL "")
+    separate_arguments(ft_libs NATIVE_COMMAND "${ft_out}")
+  endif()
   df_run(g++ -std=c++20 -O2 -static-libstdc++ -static-libgcc -s -DDF_GUI_INSTALLER -DDF_SHIMMY_BUNDLE
     "-I${shimmy}/include" -Wl,-z,noexecstack ${icons}
     "${work_dir}/uninstall.o" "-DDF_INSTALLER_VERSION=\"${DF_VERSION}\"" "-I${DF_ROOT}/code" "-I${work_dir}"
     ${installer_sources} "${work_dir}/hash.o" ${codec_objects}
-    "${shimmy_lib}" -lwayland-client -lwayland-cursor -lxkbcommon -ldl -pthread -o "${setup_bin}")
+    "${shimmy_lib}" ${ft_libs} -lwayland-client -lwayland-cursor -lxkbcommon -ldl -pthread -o "${setup_bin}")
   df_run("${shimmy_pack_run}"
     --output "${DF_OUTPUT}"
     --installer "${setup_bin}"

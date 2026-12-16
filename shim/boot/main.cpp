@@ -243,6 +243,10 @@ int android_boot(const std::filesystem::path &directory) {
 #define DF_APP_VERSION "0.1.0-unstable"
 #endif
 
+#ifdef DF_HAS_EMBEDDED_ICONS
+#include "df_icons.inc"
+#endif
+
 static const ShimmyGameDescriptor &dutyfree2000_descriptor() {
     static constexpr const char *kPreserved[] = {
         "memcards", "mods", "settings", "settings.json", "options.cfg", "user"
@@ -254,6 +258,12 @@ static const ShimmyGameDescriptor &dutyfree2000_descriptor() {
         d.version = DF_APP_VERSION;
         d.executable_name = "dutyfree2000";
         d.accent_rgb = 0x2563eb;
+#ifdef DF_HAS_EMBEDDED_ICONS
+        d.game_icon_png = kDfGameIconPng;
+        d.game_icon_png_size = sizeof(kDfGameIconPng);
+        d.installer_icon_png = kDfInstallerIconPng;
+        d.installer_icon_png_size = sizeof(kDfInstallerIconPng);
+#endif
         d.preserved_user_paths = kPreserved;
         d.preserved_user_path_count = std::size(kPreserved);
         d.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
