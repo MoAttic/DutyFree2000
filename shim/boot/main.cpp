@@ -18,6 +18,11 @@
 #include "renderer/r_public.h"
 #include "ui/ui_public.h"
 #include "ui/options_store.h"
+#ifndef __ANDROID__
+#include <shimmy/crash.h>
+#include <shimmy/paths.h>
+#include <shimmy/uninstall.h>
+#endif
 
 #ifdef DFS_STANDALONE
 #include "standalone.h"
@@ -234,7 +239,64 @@ int android_boot(const std::filesystem::path &directory) {
     return standalone_launch(program, boot, directory);
 }
 #else
+#ifndef DF_APP_VERSION
+#define DF_APP_VERSION "0.1.0-unstable"
+#endif
+
+static const ShimmyGameDescriptor &dutyfree2000_descriptor() {
+    static constexpr const char *kPreserved[] = {
+        "memcards", "mods", "settings", "settings.json", "options.cfg", "user"
+    };
+    static const ShimmyGameDescriptor desc = [] {
+        ShimmyGameDescriptor d{};
+        d.id = "dutyfree2000";
+        d.title = "DutyFree2000";
+        d.version = DF_APP_VERSION;
+        d.executable_name = "dutyfree2000";
+        d.accent_rgb = 0x2563eb;
+        d.preserved_user_paths = kPreserved;
+        d.preserved_user_path_count = std::size(kPreserved);
+        d.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
+        return d;
+    }();
+    return desc;
+}
+
+static bool is_crash_helper_invocation(int argc, char **argv) {
+    for (int i = 1; i < argc; ++i)
+        if (argv[i] && std::strcmp(argv[i], SHIMMY_CRASH_HELPER_FLAG) == 0) return true;
+    return false;
+}
+
 int main(int argc, char **argv) {
+    const auto &game = dutyfree2000_descriptor();
+    if (int rc = shimmy_uninstall_main(&game, argc, argv); rc >= 0) return rc;
+
+    ShimmyPaths paths{};
+    char err[256]{};
+    const bool have_paths = shimmy_paths_resolve(&game, &paths, err, sizeof(err)) &&
+                            shimmy_paths_ensure(&paths, err, sizeof(err));
+#if defined(TS_WITH_SDL) || defined(_WIN32)
+    const bool headless = !is_crash_helper_invocation(argc, argv) && argc > 1 && std::getenv("TS_WINDOW") == nullptr;
+#else
+    const bool headless = true;
+#endif
+    ShimmyCrashConfig crash{};
+    bool crash_installed = false;
+    if (have_paths) {
+        crash.desc = &game;
+        crash.crash_dir = paths.crash_dir;
+        crash.log_path = nullptr;
+        crash.present = headless ? SHIMMY_CRASH_PRESENT_NEXT_START : SHIMMY_CRASH_PRESENT_HELPER;
+        crash.headless = headless;
+        if (int rc = shimmy_crash_helper_main(argc, argv, &crash); rc >= 0) return rc;
+        shimmy_crash_check_pending(&crash);
+        crash_installed = shimmy_crash_install(&crash, err, sizeof(err));
+    }
+    struct CrashGuard {
+        bool active;
+        ~CrashGuard() { if (active) shimmy_crash_uninstall(); }
+    } crash_guard{crash_installed};
 #ifdef SIGUSR1
     signal(SIGUSR1, on_usr1);
 #endif

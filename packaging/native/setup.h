@@ -60,9 +60,10 @@ inline int run_setup() {
     game.title_banner_png_size = bytes(game.title_banner_png, _binary_dutyfree2000_title_png_end);
     game.editions = editions.data();
     game.edition_count = editions.size();
-    static constexpr const char *keep[]{"memcards", "mods", "settings", "settings.json", "options.cfg"};
+    static constexpr const char *keep[]{"memcards", "mods", "settings", "settings.json", "options.cfg", "user"};
     game.preserved_user_paths = keep;
     game.preserved_user_path_count = std::size(keep);
+    game.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
     game.userdata = &directory;
     game.validate_media = [](const char *path, char *key, size_t n, char *label, size_t m,
                              char *error, size_t cap, void *) {

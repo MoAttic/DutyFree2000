@@ -110,13 +110,14 @@ int main(int argc, char **argv) {
     std::string manifest = read_str(root / "packaging/android/AndroidManifest.xml");
     assert(manifest.find("package=\"org.dutyfree2000.installer\"") != std::string::npos);
     assert(manifest.find("<package android:name=\"org.dutyfree2000\"") != std::string::npos);
-    for (auto value : {"SetupActivity", "REQUEST_INSTALL_PACKAGES", "ApkFileProvider",
-                       "Theme.Shimmy.DayNight", "android:grantUriPermissions=\"true\""})
+    for (auto value : {"SetupActivity", "UninstallActivity", "REQUEST_INSTALL_PACKAGES", "REQUEST_DELETE_PACKAGES",
+                       "ApkFileProvider", "Theme.Shimmy.DayNight", "android:grantUriPermissions=\"true\""})
         assert(manifest.find(value) != std::string::npos);
     manifest = read_str(root / "packaging/android/game/AndroidManifest.xml");
     assert(manifest.find("package=\"org.dutyfree2000\"") != std::string::npos);
     assert(manifest.find("uses-permission") == std::string::npos);
-    for (auto value : {"GameActivity", "CrashActivity", "android:process=\":crash\"",
+    for (auto value : {"GameActivity", "io.shimmy.installer.ShimmyCrashReportActivity",
+                       "android:hasFragileUserData=\"true\"",
                        "Theme.Material.Light.NoActionBar", "android:extractNativeLibs=\"false\""})
         assert(manifest.find(value) != std::string::npos);
     assert(manifest.find("android.intent.action.MAIN") != std::string::npos);
@@ -428,9 +429,8 @@ int shimmy_run_gui(const ShimmyGameDescriptor *game) {
              (helpers / "ShimmyNativeExtractor.java").string(), (helpers / "ShimmyAndroidConfig.java").string(),
              (android / "test/Assemble.java").string(), "-d", ".", (helpers / "ShimmyApkZipBuilder.java").string(),
              (helpers / "ShimmyLocalSigningKey.java").string(), (helpers / "ShimmyApkV2Signer.java").string(),
-             (android / "game/CrashReport.java").string(), (android / "test/GameApkTest.java").string(),
-             (android / "test/CrashReportTest.java").string()});
-        run({"java", "-ea", "org.dutyfree2000.CrashReportTest"});
+             (helpers / "ShimmyCrashReport.java").string(), (helpers / "ShimmyCrashStore.java").string(),
+             (helpers / "ShimmyUninstallPlan.java").string(), (android / "test/GameApkTest.java").string()});
         if (argc == 3) run({"java", "-ea", "org.dutyfree2000.installer.GameApkTest", "game-template.apk"});
         else run({"java", "-ea", "org.dutyfree2000.installer.GameApkTest"});
     }

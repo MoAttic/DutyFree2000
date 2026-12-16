@@ -14,7 +14,7 @@ if(NOT DF_SHIMMY_DIR)
   include(FetchContent)
   FetchContent_Declare(shimmy
     GIT_REPOSITORY https://github.com/MoAttic/Shimmy.git
-    GIT_TAG 652b08f7a083992ca7f687569a4ccdb41c02a5fe)
+    GIT_TAG 82c3e78bcc191106cd3cea4fdb2c6636f17604e5)
   FetchContent_MakeAvailable(shimmy)
   set(DF_SHIMMY_DIR "${shimmy_SOURCE_DIR}")
 else()
@@ -25,8 +25,8 @@ if(NOT EXISTS "${DF_SHIMMY_DIR}/include/shimmy/shimmy.h")
   message(FATAL_ERROR "Missing Shimmy headers. Set DF_SHIMMY_DIR to the checkout.")
 endif()
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/shimmy-path.txt" "${DF_SHIMMY_DIR}")
+add_library(df_shimmy ALIAS shimmy)
 if(NOT ANDROID)
-  add_library(df_shimmy ALIAS shimmy)
   file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shimmy-lib.txt"
     CONTENT "$<TARGET_FILE:shimmy>")
   if(TARGET shimmy_backend_x11)

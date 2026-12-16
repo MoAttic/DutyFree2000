@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "boot/standalone.h"
 #include "sys/sys_public.h"
-#include <csignal>
-#include <fcntl.h>
-#include <unistd.h>
+#include <shimmy/crash.h>
 #include <exception>
 #include <android/input.h>
 #include <android/looper.h>
@@ -23,57 +21,30 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// Only async-signal-safe operations run here. The observer in :crash
-// formats the report after close. The marker mtime is the crash time.
-volatile sig_atomic_t marker = -1;
+#ifndef DF_APP_VERSION
+#define DF_APP_VERSION "0.1.0-unstable"
+#endif
 
-void record(const char *message, size_t length) {
-    int fd = marker;
-    marker = -1;
-    if (fd >= 0) {
-        (void)write(fd, message, length);
-        close(fd);
-    }
-}
-
-void fatal(int number) {
-    switch (number) {
-#define REPORT(sig) case sig: record("Signal: " #sig, sizeof("Signal: " #sig) - 1); break
-        REPORT(SIGSEGV);
-        REPORT(SIGABRT);
-        REPORT(SIGBUS);
-        REPORT(SIGILL);
-        REPORT(SIGFPE);
-        REPORT(SIGTRAP);
-#undef REPORT
-    }
-    raise(number); // SA_RESETHAND restores the default disposition.
-}
-
+// Install Shimmy's shared POSIX crash handler pointing at ShimmyCrash.crashDir(context).
 void watch_crashes(const fs::path &root) {
-    marker = open((root / "crash.pending").c_str(), O_CREAT | O_WRONLY | O_CLOEXEC | O_TRUNC, 0600);
-    if (marker < 0) throw std::runtime_error("Cannot create crash report");
-    alignas(16) static unsigned char signal_stack[65536];
-    stack_t alt{};
-    alt.ss_sp = signal_stack;
-    alt.ss_size = sizeof signal_stack;
-    (void)sigaltstack(&alt, nullptr);
-    struct sigaction action{};
-    action.sa_handler = fatal;
-    action.sa_flags = SA_RESETHAND | SA_ONSTACK;
-    sigemptyset(&action.sa_mask);
-    for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP})
-        if (sigaction(sig, &action, nullptr)) throw std::runtime_error("Cannot register crash handler");
-    std::set_terminate([] {
-        try {
-            if (auto error = std::current_exception()) std::rethrow_exception(error);
-        } catch (const std::exception &error) {
-            record(error.what(), std::strlen(error.what()));
-        } catch (...) {}
-        constexpr char message[] = "C++ terminate";
-        record(message, sizeof message - 1);
-        std::abort();
-    });
+    static std::string crash_dir = (root / "shimmy_crashes").string();
+    static std::string log_path = (root / "runtime.log").string();
+    static ShimmyGameDescriptor game{};
+    game.id = "dutyfree2000";
+    game.title = "DutyFree2000";
+    game.version = DF_APP_VERSION;
+    game.executable_name = "dutyfree2000";
+    game.accent_rgb = 0x2563eb;
+    game.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
+    ShimmyCrashConfig cfg{};
+    cfg.desc = &game;
+    cfg.crash_dir = crash_dir.c_str();
+    cfg.log_path = log_path.c_str();
+    cfg.present = SHIMMY_CRASH_PRESENT_NEXT_START;
+    cfg.headless = true;
+    char err[256]{};
+    (void)shimmy_crash_install(&cfg, err, sizeof(err));
+    std::set_terminate([] { std::abort(); });
 }
 
 struct AndroidApp {

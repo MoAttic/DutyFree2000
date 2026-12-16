@@ -2,9 +2,12 @@
 package org.dutyfree2000;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.widget.*;
+import io.shimmy.installer.ShimmyCrash;
 import java.io.*;
 import java.nio.file.*;
 import java.util.concurrent.Executors;
@@ -14,10 +17,23 @@ import org.dutyfree2000.ui.Screen;
 public final class LaunchActivity extends Activity {
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
 
+    static ShimmyCrash.Info crashInfo(Context context) {
+        String version = "0.1.0-unstable";
+        try {
+            String v = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
+            if (v != null && !v.isEmpty()) version = v;
+        } catch (PackageManager.NameNotFoundException ignored) {}
+        return new ShimmyCrash.Info(
+            "dutyfree2000", "DutyFree2000", version, 0x2563EB,
+            "https://github.com/MoAttic/DutyFree2000/issues/new", false);
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        if (new File(getFilesDir(), "crash.pending").length() > 0) {
-            launch(CrashActivity.class);
+        ShimmyCrash.Info info = crashInfo(this);
+        ShimmyCrash.install(this, info);
+        if (ShimmyCrash.showPendingIfAny(this, info)) {
+            finish();
             return;
         }
         Screen screen = new Screen(this);

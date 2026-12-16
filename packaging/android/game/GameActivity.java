@@ -2,7 +2,6 @@
 package org.dutyfree2000;
 
 import android.app.NativeActivity;
-import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
@@ -14,13 +13,14 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import io.shimmy.installer.ShimmyCrash;
 import java.io.*;
 import java.nio.file.*;
 
 public final class GameActivity extends NativeActivity {
     @Override public void onCreate(Bundle state) {
         captureLog();
-        startService(new Intent(this, CrashWatch.class));
+        ShimmyCrash.install(this, LaunchActivity.crashInfo(this));
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));

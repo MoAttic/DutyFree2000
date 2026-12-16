@@ -2,6 +2,7 @@
     package="org.dutyfree2000.installer">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
     <queries>
         <package android:name="org.dutyfree2000"/>
     </queries>
@@ -17,5 +18,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".UninstallActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"/>
     </application>
 </manifest>

@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.dutyfree2000">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <application android:label="DutyFree2000" android:allowBackup="false"
+        android:hasFragileUserData="true"
         android:icon="@drawable/icon" android:extractNativeLibs="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <profileable android:shell="true"/>
@@ -17,8 +18,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|keyboardHidden|keyboard|navigation|touchscreen">
             <meta-data android:name="android.app.lib_name" android:value="dutyfree2000"/>
         </activity>
-        <service android:name=".CrashWatch" android:exported="false" android:process=":crash"/>
-        <activity android:name=".CrashActivity" android:exported="false" android:process=":crash"
-            android:taskAffinity="org.dutyfree2000.crash" android:launchMode="singleTask"/>
+        <activity android:name="io.shimmy.installer.ShimmyCrashReportActivity" android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight"/>
     </application>
 </manifest>

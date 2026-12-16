@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_recomp.h"
 #include "../packaging/native/uninstall.h"
+#include <shimmy/crash.h>
 #include <shimmy/desktop.h>
+#include <shimmy/paths.h>
+#include <shimmy/uninstall.h>
 #include <shimmy/wizard.h>
 #include <map>
 #include <algorithm>
@@ -228,6 +231,61 @@ int main(int argc, char **argv) {
     assert(res.stdout_data == expected_out);
 
     test_windows_removal(stage / "Program Files/DutyFree2000");
+
+    // Verify Shimmy 3f682ac shared paths, uninstaller plan, and crash report helpers for DutyFree2000.
+    {
+        static constexpr const char *kKeep[] = {"memcards", "mods", "settings.json", "user"};
+        ShimmyGameDescriptor desc{};
+        desc.id = "dutyfree2000";
+        desc.title = "DutyFree2000";
+        desc.version = "0.1.0-unstable.1";
+        desc.executable_name = "dutyfree2000";
+        desc.accent_rgb = 0x2563eb;
+        desc.preserved_user_paths = kKeep;
+        desc.preserved_user_path_count = std::size(kKeep);
+        desc.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
+
+        fs::path std_dir = stage / "shimmy-std";
+        fs::path port_dir = stage / "shimmy-port";
+        fs::create_directories(std_dir);
+        fs::create_directories(port_dir);
+        std::ofstream(std_dir / "version.txt") << "0.1.0-unstable.1\n";
+        std::ofstream(port_dir / "portable.txt") << "portable\n";
+
+        ShimmyPathEnv env{};
+        std::string home = (stage / "home").string();
+        env.home = home.c_str();
+        ShimmyPaths std_paths{}, port_paths{};
+        char err[256]{};
+        assert(shimmy_paths_resolve_with(&desc, std_dir.c_str(), &env, &std_paths, err, sizeof(err)));
+        assert(std_paths.mode == SHIMMY_INSTALL_STANDARD);
+        assert(shimmy_paths_resolve_with(&desc, port_dir.c_str(), &env, &port_paths, err, sizeof(err)));
+        assert(port_paths.mode == SHIMMY_INSTALL_PORTABLE);
+        assert(std::string(port_paths.user_dir) == (port_dir / "user").string());
+
+        ShimmyUninstallEnv uenv{};
+        uenv.path_env = env;
+        ShimmyUninstallPlan plan{};
+        assert(shimmy_uninstall_plan(&desc, &port_paths, SHIMMY_UNINSTALL_KEEP_USER_DATA, &uenv, &plan, err, sizeof(err)));
+        assert(plan.item_count > 0 && plan.preserved_count >= 1);
+
+        const char *raw_crash =
+            "format=shimmy-crash-1\n"
+            "game_id=dutyfree2000\n"
+            "title=DutyFree2000\n"
+            "version=0.1.0-unstable.1\n"
+            "platform=linux\n"
+            "signal=11\n"
+            "signal_name=SIGSEGV\n";
+        ShimmyCrashRecord rec{};
+        assert(shimmy_crash_parse_record(raw_crash, &rec));
+        char report[4096]{}, link[4096]{};
+        assert(shimmy_crash_format_report(&rec, &desc, "last line\n", report, sizeof(report)) > 0);
+        assert(std::string(report).find("DutyFree2000") != std::string::npos);
+        assert(shimmy_crash_issue_link(&desc, &rec, report, 512, link, sizeof(link)));
+        assert(std::string(link).find("https://github.com/MoAttic/DutyFree2000/issues/new?") == 0);
+    }
+
     fs::remove_all(stage);
     return 0;
 }

@@ -131,7 +131,7 @@ function(df_cross_runtime)
   df_run(g++ -std=c++20 -DDF_CHECK_PROMOTED_MAIN "${DF_ROOT}/tools/df_check_promoted.cpp"
     -o "${work_dir}/promoter")
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" -G Ninja
-    -DBUILD_TESTING=OFF ${shimmy_args} -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
+    -DBUILD_TESTING=OFF ${shimmy_args} "-DDF_APP_VERSION=${DF_VERSION}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
     "-DDF_HEADERS=${work_dir}" "-DDF_PROMOTER=${work_dir}/promoter" ${ccache_args} ${ARGN})
   df_build_runtime("${jobs}")
   set(shimmy "${shimmy}" PARENT_SCOPE)
@@ -236,7 +236,7 @@ elseif(DF_PLATFORM STREQUAL "linux")
   endif()
   # A fresh build excludes generated guest sources even when packaging from a developer tree.
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" -G Ninja
-    -DBUILD_TESTING=OFF ${shimmy_args} -DCMAKE_BUILD_TYPE=Release -DDFS_REQUIRE_SDL=ON ${linux_ccache_args})
+    -DBUILD_TESTING=OFF ${shimmy_args} "-DDF_APP_VERSION=${DF_VERSION}" -DCMAKE_BUILD_TYPE=Release -DDFS_REQUIRE_SDL=ON ${linux_ccache_args})
   df_build_runtime("${linux_jobs}")
   df_pack_portable(linux "${work_dir}/runtime/dutyfree2000")
   df_installer_codecs(gcc)
@@ -308,6 +308,13 @@ elseif(DF_PLATFORM STREQUAL "android")
     if(kind STREQUAL "installer")
       file(GLOB helpers "${java}/*.java")
       list(APPEND sources ${helpers})
+    elseif(kind STREQUAL "game")
+      list(APPEND sources
+        "${java}/ShimmyCrash.java"
+        "${java}/ShimmyCrashReport.java"
+        "${java}/ShimmyCrashStore.java"
+        "${java}/ShimmyCrashReportActivity.java"
+        "${java}/ShimmyUi.java")
     endif()
     df_run(javac --release 11 -classpath "${platform}" -d "${dir}/classes" ${sources})
     file(GLOB_RECURSE classes "${dir}/classes/*.class")

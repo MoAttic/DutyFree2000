@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.dutyfree2000.installer;
 
+import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import io.shimmy.installer.ShimmyAndroidConfig;
@@ -10,18 +11,22 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 
 public final class SetupActivity extends ShimmyInstallerActivity {
-    @Override protected ShimmyAndroidConfig createShimmyConfig() {
+    static ShimmyAndroidConfig buildShimmyConfig(Context context) {
         try {
             return new ShimmyAndroidConfig.Builder()
                 .gameId("dutyfree2000").title("DutyFree2000")
-                .installerPackageId(getPackageName()).gamePackageId("org.dutyfree2000")
-                .targetVersion(getPackageManager().getPackageInfo(getPackageName(), 0).versionName)
+                .installerPackageId(context.getPackageName()).gamePackageId("org.dutyfree2000")
+                .targetVersion(context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName)
                 .mediaLabel("TimeSplitters disc image").mediaExtensions("iso", "bin", "chd")
                 .logoAsset("dutyfree2000-logo.png").templateApkAsset("game-template.apk")
                 .extractor(new ShimmyNativeExtractor("dfinstaller")).build();
         } catch (PackageManager.NameNotFoundException e) {
             throw new IllegalStateException("Missing installer metadata. Reinstall setup.", e);
         }
+    }
+
+    @Override protected ShimmyAndroidConfig createShimmyConfig() {
+        return buildShimmyConfig(this);
     }
 
     private static byte[] icon(int[] pixels) throws IOException {
