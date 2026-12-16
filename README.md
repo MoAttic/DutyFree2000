@@ -13,6 +13,9 @@ DutyFree2000 is a game preservation and modernization project for *TimeSplitters
 
 > No game content is included. Supply your own legally acquired *TimeSplitters* disc copy.
 
+> [!WARNING]
+> **Early Testing (Unstable):** DutyFree2000 is in early testing (`v0.1.0-unstable.*`). Decompilation, recompilation cleanup, and native shims are still underway, so expect bugs, incomplete features, and breaking changes.
+
 ## Highlights
 
 - **Platforms**: **Linux**, **Windows**, and **Android**.
