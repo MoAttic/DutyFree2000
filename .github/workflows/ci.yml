@@ -241,6 +241,7 @@ jobs:
           cp "dist/DutyFree2000Installer-${ver}-windows-x86_64.exe" verify-dist/DutyFree2000Installer-0.0.0-windows-x86_64.exe
           cp "dist/DutyFree2000-${ver}-windows-x86_64-portable.zip" verify-dist/DutyFree2000-0.0.0-windows-x86_64-portable.zip
           cp "dist/DutyFree2000Installer-${ver}-linux-x86_64.run" verify-dist/DutyFree2000Installer-0.0.0-linux-x86_64.run
+          chmod +x verify-dist/DutyFree2000Installer-0.0.0-linux-x86_64.run
           cp "dist/DutyFree2000-${ver}-linux-x86_64-portable.tar.gz" verify-dist/DutyFree2000-0.0.0-linux-x86_64-portable.tar.gz
           cp "dist/DutyFree2000Installer-${ver}-android-arm64.apk" verify-dist/DutyFree2000Installer-0.0.0-android-arm64.apk
           cmake --preset headless -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache

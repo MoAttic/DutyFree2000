@@ -354,6 +354,8 @@ int shimmy_run_gui(const ShimmyGameDescriptor *game) {
         auto pe = dist / packages.at("windows");
         auto run_bundle = dist / packages.at("linux");
         auto apk = dist / packages.at("android");
+        fs::permissions(run_bundle, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
+                        fs::perm_options::add);
         assert(df::run_process({run_bundle.string(), "--check"}, work).exit_code == 0);
         auto run_dir = work / "run-extracted";
         assert(df::run_process({run_bundle.string(), "--extract", run_dir.string()}, work).exit_code == 0);
