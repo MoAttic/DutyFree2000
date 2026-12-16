@@ -80,7 +80,7 @@ endforeach()
 
 add_executable(boot_test shim/boot/main.cpp tests/boot_guest.cpp)
 dfs_house(boot_test)
-target_link_libraries(boot_test PRIVATE dfs_shim df_elf)
+target_link_libraries(boot_test PRIVATE dfs_shim df_elf df_shimmy)
 dfs_tool_test(boot_runner $<TARGET_FILE:boot_test>)
 # These fixtures supply small synthetic tables even in versioned builds.
 set_tests_properties(game_api game_promote boot_runner PROPERTIES ENVIRONMENT "TS_NATIVE_PROMOTE=0")

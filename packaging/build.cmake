@@ -179,6 +179,9 @@ function(df_pack_portable platform binary_path)
   else()
     file(CHMOD "${stage}/dutyfree2000"
       PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    if(DEFINED shimmy_x11_plugin AND EXISTS "${shimmy_x11_plugin}")
+      file(COPY "${shimmy_x11_plugin}" DESTINATION "${stage}")
+    endif()
     df_run("${CMAKE_COMMAND}" -E chdir "${stage_root}"
       "${CMAKE_COMMAND}" -E tar czf "${abs_portable}" "${bundle_name}")
   endif()

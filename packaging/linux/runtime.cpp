@@ -15,6 +15,9 @@ void installer::install_runtime(const fs::path &stage, const fs::path &destinati
     if (!bundled || !*bundled || !fs::is_regular_file(bundled))
         throw std::runtime_error("Missing bundled game binary. Re-download the installer.");
     fs::copy_file(bundled, binary, fs::copy_options::overwrite_existing);
+    const auto x11_plugin = fs::path(bundled).parent_path().parent_path() / "installer/shimmy_backend_x11.so";
+    if (fs::is_regular_file(x11_plugin))
+        fs::copy_file(x11_plugin, stage / "shimmy_backend_x11.so", fs::copy_options::overwrite_existing);
     std::ofstream(binary.parent_path() / "version.txt") << DF_INSTALLER_VERSION << '\n';
 #else
     write_runtime(binary, _binary_dutyfree2000_start, _binary_dutyfree2000_end);
