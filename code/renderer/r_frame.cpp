@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_public.h"
-#if defined(_WIN32) || defined(__ANDROID__)
-#include "client/in_public.h"
-#endif
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -115,15 +112,9 @@ void submit(uint64_t vsync, Frame frame) {
         if (capture(path.string().c_str(), frame)) ++saved;
         else std::fprintf(stderr, "Cannot capture %s\n", path.string().c_str());
     }
-#ifdef TS_WITH_SDL
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     static const bool window = std::getenv("TS_WINDOW") != nullptr;
     if (window) present(frame);
-#elif defined(_WIN32) || defined(__ANDROID__)
-    if (std::getenv("TS_WINDOW")) {
-        auto input = sys::native_frame(frame.pixels.data(), frame.size);
-        for (unsigned i = 0; i < 16; ++i) pad_host_button(i, input.buttons & (1u << i));
-        for (unsigned i = 0; i < 4; ++i) pad_host_axis(i, input.axes[i]);
-    }
 #endif
 }
 }

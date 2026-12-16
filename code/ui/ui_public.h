@@ -4,7 +4,6 @@
 #include "ui_archive.h"
 #include "ui_button_icons.h"
 
-#ifdef TS_WITH_SDL
 struct MenuRenderer {
     void text(int x, int y, int scale, std::string_view text, uint32_t color);
     void draw(OptionsMenu &menu, const MenuLayout &layout, InputFamily family, std::optional<MenuPoint> cursor);
@@ -13,6 +12,7 @@ private:
     void prompts(InputFamily family, int x, int y, int scale, uint32_t color);
 };
 
+#ifdef TS_WITH_SDL
 namespace dfs::ui {
 void attach(OptionsMenu &menu, OptionsSettings &store);
 void pump(OptionsContext context);

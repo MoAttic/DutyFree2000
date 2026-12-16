@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "sys/sys_public.h"
+#include <cstdint>
 #include <functional>
 #include <span>
 
 struct TsOptions;
 enum class OptionsContext;
+enum class OptionsKey;
 
 namespace dfs::renderer {
 // Borrowed for the duration of submit. Each word is 0xAABBGGRR.
@@ -30,11 +32,12 @@ public:
 };
 enum class Overlay { None, Menu, Fps };
 Overlay overlay(bool menu, bool fps);
+OptionsKey menu_key_from_native(uint16_t pressed_buttons, int prev_lx, int prev_ly, int lx, int ly);
 bool capture(const char *path, Frame frame);
 uint64_t captured();
 void submit(uint64_t vsync, Frame frame);
 
-#ifdef TS_WITH_SDL
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
 using ReturnToParent = std::function<void()>;
 struct Host {
     OptionsContext (*context)();
@@ -45,7 +48,9 @@ struct Host {
     ReturnToParent (*options_page)(OptionsContext) = nullptr;
 };
 void configure(Host host);
-void pump_input();
 void present(Frame frame);
+#endif
+#ifdef TS_WITH_SDL
+void pump_input();
 #endif
 }

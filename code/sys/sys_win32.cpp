@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_public.h"
 #include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
 
 #include <windows.h>
@@ -86,6 +87,14 @@ static HWND open_game() {
     window_dc = GetDC(window);
     if (window_dc) SetStretchBltMode(window_dc, COLORONCOLOR);
     return window;
+}
+
+std::filesystem::path preferences() {
+    if (const char *local = std::getenv("LOCALAPPDATA"); local && *local)
+        return std::filesystem::path(local) / "DutyFree2000";
+    std::error_code ec;
+    auto current = std::filesystem::current_path(ec);
+    return ec ? std::filesystem::path{} : current;
 }
 
 NativeInput native_frame(const uint32_t *pixels, Size size) {

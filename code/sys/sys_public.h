@@ -28,18 +28,29 @@ struct NativeInput {
     std::array<int, 4> axes{128, 128, 128, 128};
 };
 NativeInput native_frame(const uint32_t *pixels, Size size);
+std::filesystem::path preferences();
 #endif
 #ifdef __ANDROID__
 void audio_suspend();
 void audio_resume();
 void android_paused(bool paused);
 uint64_t android_wait_resumed();
+void android_preferences(std::filesystem::path directory);
 void android_surface(ANativeWindow *window);
 void android_input(NativeInput input);
 #endif
 struct Rect { int x, y, w, h; };
 struct Display { Size size; int mode; bool vsync; };
 enum class PadType { Unknown, Xbox, Switch, PS4, PS5, PS3 };
+void fill(Rect rect, uint32_t rgba);
+void clip(const Rect *rect);
+bool atlas_ready();
+bool upload_atlas(const void *pixels, Size size);
+void draw_icon(Rect source, Rect dest);
+bool button_labels();
+#ifndef TS_WITH_SDL
+void soft_bind(uint32_t *pixels, Size size);
+#endif
 #ifdef TS_WITH_SDL
 void open_window(Size size);
 bool window_open();
@@ -53,12 +64,6 @@ std::string set_mode(Size size, int mode, bool exact);
 bool set_vsync(bool enabled);
 void upload(const uint32_t *pixels, Size size);
 void draw_frame(Rect dest, Size target, bool linear, uint8_t brightness);
-void fill(Rect rect, uint32_t rgba);
-void clip(const Rect *rect);
-bool atlas_ready();
-bool upload_atlas(const void *pixels, Size size);
-void draw_icon(Rect source, Rect dest);
-bool button_labels();
 void present();
 
 enum class EventType {

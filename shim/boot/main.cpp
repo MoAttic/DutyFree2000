@@ -30,7 +30,7 @@ static void on_usr1(int) { shim_report(stderr); }   // a debug aid: kill -USR1 p
 #endif
 
 
-#ifdef TS_WITH_SDL
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
 // Decomp symbol_addrs.txt, in the same order as the settings version selector.
 struct MenuSymbols {
     uint32_t level, state, pause_player;
@@ -151,11 +151,9 @@ static int boot(const dfs::Launch &args) {
     vu1_reset(vu1_get());
     audio_init(cd_audio_source());
     struct AudioSession { ~AudioSession() { audio_shutdown(); } } audio;
-#ifdef TS_WITH_SDL
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
                               mc_set_slots, [] { audio_host_open(); }, guest_options_page});
-#elif defined(_WIN32) || defined(__ANDROID__)
-    audio_host_open();
 #endif
     if (const char *reg = std::getenv("TS_REGION")) {
         cd_set_region(reg);

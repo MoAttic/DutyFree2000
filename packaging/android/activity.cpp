@@ -141,13 +141,20 @@ bool handle_input(AndroidApp *app, AInputEvent *event) {
     std::lock_guard lock(app->mu);
     if (!app->window) return false;
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) {
-        constexpr int keys[]{AKEYCODE_BUTTON_SELECT, AKEYCODE_BUTTON_THUMBL, AKEYCODE_BUTTON_THUMBR,
-            AKEYCODE_BUTTON_START, AKEYCODE_DPAD_UP, AKEYCODE_DPAD_RIGHT, AKEYCODE_DPAD_DOWN, AKEYCODE_DPAD_LEFT,
-            AKEYCODE_BUTTON_L2, AKEYCODE_BUTTON_R2, AKEYCODE_BUTTON_L1, AKEYCODE_BUTTON_R1,
-            AKEYCODE_BUTTON_Y, AKEYCODE_BUTTON_B, AKEYCODE_BUTTON_A, AKEYCODE_BUTTON_X};
-        for (int i = 0; i < 16; ++i) if (AKeyEvent_getKeyCode(event) == keys[i]) {
-            if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN) app->key_buttons |= 1u << i;
-            else app->key_buttons &= ~(1u << i);
+        const int code = AKeyEvent_getKeyCode(event);
+        int bit = -1;
+        if (code == AKEYCODE_BACK) bit = 13;
+        else if (code == AKEYCODE_DPAD_CENTER || code == AKEYCODE_ENTER) bit = 14;
+        else {
+            constexpr int keys[]{AKEYCODE_BUTTON_SELECT, AKEYCODE_BUTTON_THUMBL, AKEYCODE_BUTTON_THUMBR,
+                AKEYCODE_BUTTON_START, AKEYCODE_DPAD_UP, AKEYCODE_DPAD_RIGHT, AKEYCODE_DPAD_DOWN, AKEYCODE_DPAD_LEFT,
+                AKEYCODE_BUTTON_L2, AKEYCODE_BUTTON_R2, AKEYCODE_BUTTON_L1, AKEYCODE_BUTTON_R1,
+                AKEYCODE_BUTTON_Y, AKEYCODE_BUTTON_B, AKEYCODE_BUTTON_A, AKEYCODE_BUTTON_X};
+            for (int i = 0; i < 16; ++i) if (code == keys[i]) { bit = i; break; }
+        }
+        if (bit >= 0) {
+            if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN) app->key_buttons |= 1u << bit;
+            else app->key_buttons &= ~(1u << bit);
             app->input.buttons = app->key_buttons | app->axis_buttons;
             dfs::sys::android_input(app->input);
             return true;
@@ -257,6 +264,7 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity *activity, void *, size
     std::lock_guard lock(app->mu);
     if (app->root.empty()) {
         app->root = activity->internalDataPath;
+        dfs::sys::android_preferences(app->root);
         watch_crashes(app->root);
     }
     activity->instance = app;

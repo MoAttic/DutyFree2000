@@ -77,6 +77,20 @@ static uint64_t pending_seq = 0;
 static bool presenter_started = false;
 static std::atomic<bool> paused_flag{false};
 static std::atomic<uint64_t> paused_ns{0};
+static std::filesystem::path prefs_dir;
+
+void android_preferences(std::filesystem::path directory) {
+    std::lock_guard lock(surface_mutex);
+    prefs_dir = std::move(directory);
+}
+
+std::filesystem::path preferences() {
+    std::lock_guard lock(surface_mutex);
+    if (!prefs_dir.empty()) return prefs_dir;
+    std::error_code ec;
+    auto current = std::filesystem::current_path(ec);
+    return ec ? std::filesystem::path{} : current;
+}
 
 static void android_presenter_loop() {
     std::vector<uint32_t> local;
