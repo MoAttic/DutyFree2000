@@ -197,7 +197,7 @@ int main(int argc, char **argv) {
         "https://github.com/MoAttic/DutyFree2000",
         "https://github.com/MoAttic/DutyFree2000/actions/runs/999",
         "");
-    assert(init_notes.find("Initial release with standalone installers and portable archives for Windows, Linux, and Android.") != std::string::npos);
+    assert(init_notes.find("- Initial release\n") != std::string::npos);
 
     auto expect_bad_receipt = [&](const std::string &bad) {
         bool threw = false;

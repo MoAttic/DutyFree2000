@@ -164,7 +164,7 @@ std::string release_notes(const fs::path &root,
         trimmed_log.pop_back();
     }
     if (trimmed_log.empty()) {
-        trimmed_log = "- Initial release with standalone installers and portable archives for Windows, Linux, and Android.";
+        trimmed_log = "- Initial release";
     }
     out << "### Changelog\n\n" << trimmed_log << "\n\n";
     out << top_badge << "\n\n";
