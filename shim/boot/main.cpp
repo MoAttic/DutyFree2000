@@ -10,6 +10,7 @@
 #include <signal.h>
 #include "ps2_runtime.h"
 #include "shim.h"
+#include "iop/cd.h"
 #include "iop/pad.h"
 #include "iop/mc.h"
 #include "iop/audio_disc.h"
@@ -33,18 +34,18 @@ static void on_usr1(int) { shim_report(stderr); }   // a debug aid: kill -USR1 p
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
 // Decomp symbol_addrs.txt, in the same order as the settings version selector.
 struct MenuSymbols {
-    uint32_t level, state, pause_player;
+    uint32_t level, state, pause_player, fonts;
     uint32_t front, frontdefs, pages, tree, position, audio_video, page_out;
     uint32_t igmparms, main_setup, prefs, setup, exit_menu;
 };
 static constexpr MenuSymbols menus[] = {
-    {0x003ae760, 0x003ae59c, 0x003afe78,
+    {0x003ae760, 0x003ae59c, 0x003afe78, 0x003198a8,
      0x003ae7f4, 0x00352da0, 0x01fc01d0, 0x01fc1308, 0x003aff2c, 0x00353cd8, 0x00230148,
      0x01fb3240, 0x0032aad0, 0x0032a980, 0x0032a7d8, 0x00212ae8},
-    {0x003a2a30, 0x003a276c, 0x003a4570,
+    {0x003a2a30, 0x003a276c, 0x003a4570, 0x0030e0d0,
      0x003a2b14, 0x00347b98, 0x01fb88e0, 0x01fb99d8, 0x003a4624, 0x00348ad0, 0x0022f1c0,
      0x01fab940, 0x0031f820, 0x0031f6d0, 0x0031f528, 0x00212138},
-    {0x003c89b0, 0x003c87ec, 0x003ca078,
+    {0x003c89b0, 0x003c87ec, 0x003ca078, 0x00319c28,
      0x003c8a5c, 0x00353138, 0x01fbcc50, 0x01fbdd88, 0x003ca134, 0x00354070, 0x00230468,
      0x01fafcc0, 0x0032ae50, 0x0032ad00, 0x0032ab58, 0x00212ae8},
 };
@@ -69,6 +70,55 @@ static OptionsContext guest_options_context() {
     if (menu_read(v.level) == 102) return OptionsContext::Main;
     if (menu_read(v.state) == 3 && menu_read(v.pause_player) < 4) return OptionsContext::Pause;
     return OptionsContext::Unavailable;
+}
+
+static bool guest_in_gameplay() {
+    if (options_version() == 0 && std::strcmp(game_version(), "us-2.0") != 0)
+        return false;
+    const auto &v = menus[options_version()];
+    const uint32_t level = menu_read(v.level);
+    const uint32_t state = menu_read(v.state);
+    const uint32_t pause = menu_read(v.pause_player);
+    // game.c: active levels use gamestate 3 and unpaused pauseplayer (-1); 6 and 100..105 are menus/loading/credits.
+    return state == 3 && pause >= 4 && level != 6 && level < 100;
+}
+
+static void load_canonical_font(const uint8_t *ram, size_t ram_size) {
+    if (options_version() == 0 && std::strcmp(game_version(), "us-2.0") != 0) return;
+    uint32_t size = 0, lsn = 0;
+    if (!cd_find_file("PAK/MISC.PAK", &size, &lsn, nullptr) &&
+        !cd_find_file("\\PAK\\MISC.PAK;1", &size, &lsn, nullptr))
+        return;
+    auto reader = [lsn, size](uint64_t offset, void *dst, size_t len) -> bool {
+        if (offset + len > size) return false;
+        uint8_t *out = static_cast<uint8_t *>(dst);
+        std::vector<uint8_t> sector(2048);
+        while (len > 0) {
+            const uint32_t sec = lsn + uint32_t(offset / 2048);
+            const size_t skip = size_t(offset % 2048);
+            if (skip == 0 && len >= 2048) {
+                const uint32_t count = uint32_t(len / 2048);
+                if (cd_read_sectors(sec, count, out) != count) return false;
+                const size_t done = size_t(count) * 2048;
+                out += done;
+                offset += done;
+                len -= done;
+                continue;
+            }
+            const size_t chunk = std::min(len, 2048 - skip);
+            if (cd_read_sectors(sec, 1, sector.data()) != 1) return false;
+            std::memcpy(out, sector.data() + skip, chunk);
+            out += chunk;
+            offset += chunk;
+            len -= chunk;
+        }
+        return true;
+    };
+    std::vector<uint8_t> qpm;
+    if (!dfs::ui::extract_p4ck_entry(reader, size, "textures/misc/font07.qpm", qpm)) return;
+    dfs::ui::GameFont font;
+    if (dfs::ui::load_game_font_from_ram(ram, ram_size, menus[options_version()].fonts, 1, qpm, font))
+        dfs::ui::set_game_font(std::move(font));
 }
 
 // menu/ingame.c keeps a tab set per player, with a pending replacement per tab.
@@ -154,7 +204,7 @@ static int boot(const dfs::Launch &args) {
     struct AudioSession { ~AudioSession() { audio_shutdown(); } } audio;
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
-                              mc_set_slots, [] { audio_host_open(); }, guest_options_page});
+                              mc_set_slots, [] { audio_host_open(); }, guest_options_page, guest_in_gameplay});
 #endif
     if (const char *reg = std::getenv("TS_REGION")) {
         cd_set_region(reg);
@@ -162,6 +212,9 @@ static int boot(const dfs::Launch &args) {
         cd_set_region("eu");
     }
     if (args.disc && !cd_open(args.disc, std::move(mod))) { std::fprintf(stderr, "cannot open the disc %s\n", args.disc); return 1; }
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
+    if (args.disc) load_canonical_font(ram.data(), ram.size());
+#endif
     if (const char *l = std::getenv("TS_CALLTRACE")) { extern void shim_set_calltrace(const char *, unsigned long long); shim_set_calltrace(l, 3000000); }
     extern void shim_set_limit(unsigned long long);
     if (const char *l = std::getenv("TS_LIMIT")) shim_set_limit(std::strtoull(l, nullptr, 10));

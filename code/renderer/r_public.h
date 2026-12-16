@@ -40,7 +40,7 @@ public:
     void reset();
 };
 enum class Overlay { None, Menu, Fps };
-Overlay overlay(bool menu, bool fps);
+Overlay overlay(bool menu, bool fps, bool in_gameplay = true);
 OptionsKey menu_key_from_native(uint16_t pressed_buttons, int prev_lx, int prev_ly, int lx, int ly);
 bool capture(const char *path, Frame frame);
 uint64_t captured();
@@ -55,6 +55,7 @@ struct Host {
     bool (*slots)(bool, bool);
     void (*on_open)();
     ReturnToParent (*options_page)(OptionsContext) = nullptr;
+    bool (*in_gameplay)() = nullptr;
 };
 void configure(Host host);
 void present(Frame frame);

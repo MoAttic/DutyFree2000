@@ -3,9 +3,9 @@
 #include "ui/ui_public.h"
 
 namespace dfs::renderer {
-Overlay overlay(bool menu, bool fps) {
+Overlay overlay(bool menu, bool fps, bool in_gameplay) {
     if (menu) return Overlay::Menu;
-    return fps ? Overlay::Fps : Overlay::None;
+    return (fps && in_gameplay) ? Overlay::Fps : Overlay::None;
 }
 
 OptionsKey menu_key_from_native(uint16_t pressed, int prev_lx, int prev_ly, int lx, int ly) {
@@ -55,9 +55,9 @@ void FpsCounter::reset() {
     displayed = 0;
 }
 
-void composite(OptionsMenu *menu, bool fps, sys::Size size, InputFamily family, std::optional<MenuPoint> cursor) {
+void composite(OptionsMenu *menu, bool fps, bool in_gameplay, sys::Size size, InputFamily family, std::optional<MenuPoint> cursor) {
     static FpsCounter counter;
-    switch (overlay(menu && menu->open(), fps)) {
+    switch (overlay(menu && menu->open(), fps, in_gameplay)) {
     case Overlay::Menu: {
         counter.reset();
         const auto layout = menu_layout(menu->page(), menu->style().full_screen, menu->selected(), size.w, size.h);
@@ -66,7 +66,7 @@ void composite(OptionsMenu *menu, bool fps, sys::Size size, InputFamily family, 
     }
     case Overlay::Fps: {
         const uint32_t rate = counter.sample(sys::monotonic_ns());
-        if (rate > 0) MenuRenderer{}.text(12, 12, 2, std::to_string(rate) + " FPS", 0xffffffff);
+        if (rate > 0) MenuRenderer{}.fps_hud(size, rate);
         break;
     }
     case Overlay::None:

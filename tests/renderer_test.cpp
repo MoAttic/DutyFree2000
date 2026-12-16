@@ -31,6 +31,12 @@ static void test_soft_canvas_and_native_menu_keys() {
     canvas.draw_icon({0, 0, 2, 2}, {10, 10, 4, 4});
     assert(fb[10 * 16 + 10] == 0xff00ff00u && fb[13 * 16 + 13] == 0xff00ff00u);
 
+    // Font atlas upload and tinted glyph draw.
+    const uint32_t font_pixels[4] = {0xffffffffu, 0x00ffffffu, 0xffffffffu, 0xffffffffu};
+    assert(!canvas.font_ready() && canvas.upload_font(font_pixels, {2, 2}) && canvas.font_ready());
+    canvas.draw_glyph({0, 0, 2, 2}, {0, 0, 2, 2}, 0x804020ffu);
+    assert(fb[0] == 0xff204080u && fb[1] == 0xff204060u);
+
     // Brightness scaling.
     uint32_t px = 0xff6432c8u;
     dfs::sys::SoftCanvas::apply_brightness(&px, 1, 50);
@@ -70,8 +76,71 @@ int main() {
     assert(plan.target.w == 960 && plan.target.h == 672 && plan.linear && plan.brightness == 127);
     auto wide = layout(source, {2560, 1080}, options).destination;
     assert(wide.x == 320 && wide.y == 0 && wide.w == 1920 && wide.h == 1080);
-    assert(overlay(true, true) == Overlay::Menu && overlay(true, false) == Overlay::Menu);
-    assert(overlay(false, true) == Overlay::Fps && overlay(false, false) == Overlay::None);
+    assert(overlay(true, true, true) == Overlay::Menu && overlay(true, false, true) == Overlay::Menu);
+    assert(overlay(true, true, false) == Overlay::Menu && overlay(true, false, false) == Overlay::Menu);
+    assert(overlay(false, true, true) == Overlay::Fps && overlay(false, false, true) == Overlay::None);
+    assert(overlay(false, true, false) == Overlay::None && overlay(false, false, false) == Overlay::None);
+
+    // Canonical TimeSplitters font loader (Q8 QPM + P4CK + ELF Font/FontChar table).
+    std::string qpm_hdr = "Q8\n8 8\n255 v 256\n";
+    std::vector<uint8_t> qpm(qpm_hdr.begin(), qpm_hdr.end());
+    for (int i = 0; i < 256; ++i) {
+        const uint8_t v = i == 1 ? 255 : 0;
+        qpm.insert(qpm.end(), {v, v, v, v});
+    }
+    qpm.insert(qpm.end(), 64, 1);
+    std::vector<uint8_t> pak(12, 0);
+    std::memcpy(pak.data(), "P4CK", 4);
+    const uint32_t entry_off = 12;
+    pak.insert(pak.end(), qpm.begin(), qpm.end());
+    const uint32_t dir_off = uint32_t(pak.size());
+    std::vector<uint8_t> rec(60, 0);
+    const std::string entry_name = "textures/misc/font07.qpm";
+    std::memcpy(rec.data(), entry_name.data(), entry_name.size());
+    auto put32 = [](uint8_t *p, uint32_t v) {
+        p[0] = v & 255u; p[1] = (v >> 8) & 255u; p[2] = (v >> 16) & 255u; p[3] = (v >> 24) & 255u;
+    };
+    auto put16 = [](uint8_t *p, uint16_t v) {
+        p[0] = v & 255u; p[1] = (v >> 8) & 255u;
+    };
+    put32(rec.data() + 48, entry_off);
+    put32(rec.data() + 52, uint32_t(qpm.size()));
+    put32(rec.data() + 56, 0);
+    pak.insert(pak.end(), rec.begin(), rec.end());
+    put32(pak.data() + 4, dir_off);
+    put32(pak.data() + 8, 60);
+    std::vector<uint8_t> extracted;
+    auto pak_read = [&](uint64_t off, void *dst, size_t len) {
+        if (off + len > pak.size()) return false;
+        std::memcpy(dst, pak.data() + off, len);
+        return true;
+    };
+    assert(dfs::ui::extract_p4ck_entry(pak_read, pak.size(), entry_name, extracted) && extracted == qpm);
+
+    std::vector<uint8_t> ram(0x2000, 0);
+    const uint32_t fonts_va = 0x100, entries_va = 0x400;
+    put32(ram.data() + fonts_va + 24 + 0, entries_va);
+    put32(ram.data() + fonts_va + 24 + 12, 12);
+    for (int i = 0; i < 96; ++i) {
+        uint8_t *g = ram.data() + entries_va + i * 10;
+        put16(g + 0, 1); put16(g + 2, 1); put16(g + 4, 6); put16(g + 6, 6);
+        g[8] = 1;
+    }
+    dfs::ui::GameFont loaded;
+    assert(dfs::ui::load_game_font_from_ram(ram.data(), ram.size(), fonts_va, 1, extracted, loaded));
+    assert(loaded.width == 8 && loaded.height == 8 && loaded.glyphs['0' - 32].w == 6 && loaded.glyphs['0' - 32].h == 6);
+    dfs::ui::set_game_font(std::move(loaded));
+    assert(dfs::ui::game_font() != nullptr);
+#ifndef TS_WITH_SDL
+    std::vector<uint32_t> hud_fb(320 * 240, 0xff101010u);
+    dfs::sys::soft_bind(hud_fb.data(), {320, 240});
+    MenuRenderer{}.fps_hud({320, 240}, 60);
+    bool drew_hud = false;
+    for (uint32_t px : hud_fb)
+        if (px != 0xff101010u) { drew_hud = true; break; }
+    assert(drew_hud);
+#endif
+    dfs::ui::clear_game_font();
 
     // Smoothed FPS counter averages across a 500 ms window and ignores single-frame spikes and pauses.
     FpsCounter counter;

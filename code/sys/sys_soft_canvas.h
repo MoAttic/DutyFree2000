@@ -16,6 +16,8 @@ struct SoftCanvas {
     Rect clip_rect{};
     std::vector<uint32_t> atlas;
     Size atlas_size{};
+    std::vector<uint32_t> font_atlas;
+    Size font_size{};
 
     void bind(uint32_t *buffer, Size s) {
         pixels = buffer;
@@ -108,6 +110,53 @@ struct SoftCanvas {
                 const int sx = std::clamp(src.x + (x - dst.x) * src.w / dst.w, 0, atlas_size.w - 1);
                 const uint32_t px = in[sx];
                 out[x] = blend_pixel(out[x], px & 255u, (px >> 8) & 255u, (px >> 16) & 255u, px >> 24);
+            }
+        }
+    }
+
+    bool font_ready() const { return !font_atlas.empty(); }
+
+    bool upload_font(const void *rgba32, Size s) {
+        if (!rgba32 || s.w <= 0 || s.h <= 0) return false;
+        font_size = s;
+        font_atlas.resize(size_t(s.w) * size_t(s.h));
+        std::memcpy(font_atlas.data(), rgba32, font_atlas.size() * sizeof(uint32_t));
+        return true;
+    }
+
+    void draw_glyph(Rect src, Rect dst, uint32_t rrggbbaa) {
+        if (!pixels || font_atlas.empty() || size.w <= 0 || size.h <= 0 ||
+            src.w <= 0 || src.h <= 0 || dst.w <= 0 || dst.h <= 0)
+            return;
+        const uint32_t ta = rrggbbaa & 255u;
+        if (ta == 0) return;
+        int x0 = std::max(0, dst.x);
+        int y0 = std::max(0, dst.y);
+        int x1 = std::min(size.w, dst.x + dst.w);
+        int y1 = std::min(size.h, dst.y + dst.h);
+        if (has_clip) {
+            x0 = std::max(x0, clip_rect.x);
+            y0 = std::max(y0, clip_rect.y);
+            x1 = std::min(x1, clip_rect.x + clip_rect.w);
+            y1 = std::min(y1, clip_rect.y + clip_rect.h);
+        }
+        if (x0 >= x1 || y0 >= y1) return;
+        const uint32_t tr = rrggbbaa >> 24;
+        const uint32_t tg = (rrggbbaa >> 16) & 255u;
+        const uint32_t tb = (rrggbbaa >> 8) & 255u;
+        for (int y = y0; y < y1; ++y) {
+            const int sy = std::clamp(src.y + (y - dst.y) * src.h / dst.h, 0, font_size.h - 1);
+            uint32_t *out = pixels + y * size.w;
+            const uint32_t *in = font_atlas.data() + sy * font_size.w;
+            for (int x = x0; x < x1; ++x) {
+                const int sx = std::clamp(src.x + (x - dst.x) * src.w / dst.w, 0, font_size.w - 1);
+                const uint32_t px = in[sx];
+                const uint32_t a = ((px >> 24) * ta) / 255u;
+                if (a == 0) continue;
+                const uint32_t r = ((px & 255u) * tr) / 255u;
+                const uint32_t g = (((px >> 8) & 255u) * tg) / 255u;
+                const uint32_t b = (((px >> 16) & 255u) * tb) / 255u;
+                out[x] = blend_pixel(out[x], r, g, b, a);
             }
         }
     }

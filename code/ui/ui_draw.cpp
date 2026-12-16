@@ -2,13 +2,68 @@
 #include "ui_public.h"
 #include "sys/sys_public.h"
 #include <algorithm>
+#include <cmath>
+#include <string>
 
 namespace sys = dfs::sys;
 using sys::fill;
 
-// Original host glyphs. Five rows of five pixels, packed high row first.
-void MenuRenderer::text(int x, int y, int scale, std::string_view text, uint32_t color) {
-    for (unsigned char c : text) {
+namespace {
+
+const dfs::ui::GameFont *ready_font() {
+    const auto *font = dfs::ui::game_font();
+    if (!font || !font->valid()) return nullptr;
+    if (!sys::font_ready() && !sys::upload_font(font->pixels.data(), {font->width, font->height}))
+        return nullptr;
+    return font;
+}
+
+} // namespace
+
+void MenuRenderer::draw_canonical(int x, int y, float sx, float sy, std::string_view str, uint32_t color) {
+    const auto *font = ready_font();
+    if (!font) return;
+    float cx = float(x);
+    for (size_t i = 0; i < str.size(); ++i) {
+        const unsigned idx = static_cast<unsigned char>(str[i]) - 32u;
+        if (idx >= 96u) continue;
+        const auto &g = font->glyphs[idx];
+        int adv = g.w;
+        if (str[i] != ' ') {
+            if (i + 1 < str.size()) adv += font->kerning(str[i], str[i + 1]);
+            if (g.w > 0 && g.h > 0) {
+                const sys::Rect src{g.x, g.y, g.w, g.h};
+                const sys::Rect dst{
+                    int(std::lround(cx)),
+                    int(std::lround(float(y) + float(g.yoff) * sy)),
+                    std::max(1, int(std::lround(float(g.w) * sx))),
+                    std::max(1, int(std::lround(float(g.h) * sy))),
+                };
+                sys::draw_glyph(src, dst, color);
+            }
+        }
+        cx += float(std::max(1, adv)) * sx;
+    }
+}
+
+int MenuRenderer::measure_text(int scale, std::string_view str) {
+    if (const auto *font = dfs::ui::game_font(); font && font->valid()) {
+        const float sy = float(9 * scale) / float(font->line_height);
+        const float sx = sy * 0.5f;
+        return int(std::lround(float(font->measure_width(str)) * sx));
+    }
+    return int(str.size()) * 6 * scale;
+}
+
+void MenuRenderer::text(int x, int y, int scale, std::string_view str, uint32_t color) {
+    if (const auto *font = ready_font()) {
+        const float sy = float(9 * scale) / float(font->line_height);
+        const float sx = sy * 0.5f;
+        draw_canonical(x, y, sx, sy, str, color);
+        return;
+    }
+    // Fallback host glyphs for headless tests without a disc image. Five rows of five pixels.
+    for (unsigned char c : str) {
         const auto glyph = prompt_glyph(c);
         for (int row = 0; row < 5; ++row)
             for (int col = 0; col < 5; ++col)
@@ -16,6 +71,31 @@ void MenuRenderer::text(int x, int y, int scale, std::string_view text, uint32_t
                     fill({x + col * scale, y + row * scale, scale, scale}, color);
         x += 6 * scale;
     }
+}
+
+void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate) {
+    if (rate == 0 || viewport.w <= 0 || viewport.h <= 0) return;
+    const std::string label = std::to_string(rate) + " FPS";
+    const int x = std::max(12, viewport.w / 40);
+    const int y = std::max(10, viewport.h / 36);
+    if (const auto *font = ready_font()) {
+        // Match TimeSplitters HUD textOutline + drop shadow proportions (1:2 vertical aspect from 224p fields).
+        const int target_h = std::clamp(viewport.h / 24, 14, 40);
+        const float sy = float(target_h) / float(font->line_height);
+        const float sx = sy * 0.5f;
+        const int outline = std::max(1, target_h / 16);
+        const int shadow = std::max(1, target_h / 10);
+        draw_canonical(x + shadow, y + shadow, sx, sy, label, 0x00000090u);
+        draw_canonical(x - outline, y, sx, sy, label, 0x000000e0u);
+        draw_canonical(x + outline, y, sx, sy, label, 0x000000e0u);
+        draw_canonical(x, y - outline, sx, sy, label, 0x000000e0u);
+        draw_canonical(x, y + outline, sx, sy, label, 0x000000e0u);
+        draw_canonical(x, y, sx, sy, label, 0xf4f0d8ffu);
+        return;
+    }
+    const int scale = std::max(1, viewport.h / 240);
+    text(x + scale, y + scale, scale, label, 0x000000c0u);
+    text(x, y, scale, label, 0xf4f0d8ffu);
 }
 
 void MenuRenderer::prompts(InputFamily family, int x, int y, int scale, uint32_t color) {
@@ -55,7 +135,7 @@ void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, InputFamily
     const sys::Rect clip{margin, margin, panel_width, int(view.clip.height)};
     sys::clip(&clip);
     fill(clip, style.panel);
-    text(left, margin + 10 * scale, scale * 2, menu.title(), style.accent);
+    text(left, margin + 8 * scale, scale * 2, menu.title(), style.accent);
     const int count = std::min(visible, int(rows.size()) - first);
     for (int offset = 0; offset < count; ++offset) {
         int index = first + offset;
@@ -71,8 +151,10 @@ void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, InputFamily
             text(layout.value_right(), y, scale, ">", ink);
         }
         const int end = arrows ? layout.value_right() - 3 * scale : view.width - margin - 12 * scale;
-        const auto value = row.value.substr(0, std::max(0, (end - layout.value_left() - 7 * scale) / (6 * scale)));
-        text(end - int(value.size()) * 6 * scale, y, scale, value, ink);
+        const int avail = std::max(0, end - layout.value_left() - 7 * scale);
+        std::string value = row.value;
+        while (!value.empty() && measure_text(scale, value) > avail) value.pop_back();
+        text(end - measure_text(scale, value), y, scale, value, ink);
     }
     const int footer_y = view.height - margin - 15 * scale;
     if (menu.error().empty()) {

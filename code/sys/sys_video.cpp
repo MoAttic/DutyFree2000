@@ -10,6 +10,7 @@ static SDL_Window *g_win;
 static SDL_Renderer *g_ren;
 static SDL_Texture *g_tex, *g_scaled;
 static SDL_Texture *g_prompt_atlas;
+static SDL_Texture *g_font_atlas;
 struct DisplaySnapshot {
     Uint32 fullscreen;
     SDL_DisplayMode mode;
@@ -177,6 +178,33 @@ bool upload_atlas(const void *pixels, Size size) {
 void draw_icon(Rect source, Rect dest) {
     auto from = native(source), to = native(dest);
     require(SDL_RenderCopy(g_ren, g_prompt_atlas, &from, &to));
+}
+
+bool font_ready() { return g_font_atlas != nullptr; }
+
+bool upload_font(const void *pixels, Size size) {
+    if (g_font_atlas) {
+        SDL_DestroyTexture(g_font_atlas);
+        g_font_atlas = nullptr;
+    }
+    auto &atlas = g_font_atlas;
+    atlas = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, size.w, size.h);
+    if (!atlas || SDL_SetTextureBlendMode(atlas, SDL_BLENDMODE_BLEND) != 0 ||
+        SDL_SetTextureScaleMode(atlas, SDL_ScaleModeLinear) != 0 ||
+        SDL_UpdateTexture(atlas, nullptr, pixels, size.w * 4) != 0) {
+        SDL_DestroyTexture(atlas);
+        atlas = nullptr;
+        return false;
+    }
+    return true;
+}
+
+void draw_glyph(Rect source, Rect dest, uint32_t rgba) {
+    if (!g_font_atlas) return;
+    auto from = native(source), to = native(dest);
+    SDL_SetTextureColorMod(g_font_atlas, uint8_t(rgba >> 24), uint8_t((rgba >> 16) & 255u), uint8_t((rgba >> 8) & 255u));
+    SDL_SetTextureAlphaMod(g_font_atlas, uint8_t(rgba & 255u));
+    require(SDL_RenderCopy(g_ren, g_font_atlas, &from, &to));
 }
 
 bool button_labels() { return SDL_GetHintBoolean(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, SDL_TRUE); }

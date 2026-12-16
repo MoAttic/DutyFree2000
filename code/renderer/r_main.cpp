@@ -52,7 +52,7 @@ bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
     return true;
 }
 
-void composite(OptionsMenu *menu, bool fps, sys::Size size, InputFamily family, std::optional<MenuPoint> cursor);
+void composite(OptionsMenu *menu, bool fps, bool in_gameplay, sys::Size size, InputFamily family, std::optional<MenuPoint> cursor);
 
 #ifdef TS_WITH_SDL
 
@@ -67,6 +67,10 @@ void configure(Host callbacks) { host = callbacks; }
 
 static OptionsContext context() {
     return host.context ? host.context() : OptionsContext::Main;
+}
+
+static bool in_gameplay() {
+    return host.in_gameplay ? host.in_gameplay() : false;
 }
 
 void pump_input() { ui::pump(context()); }
@@ -147,7 +151,7 @@ static void render(sys::Size source, const TsOptions &options) {
     const auto cursor = g_menu && g_menu->open()
         ? ui::cursor(menu_layout(g_menu->page(), g_menu->style().full_screen, g_menu->selected(), size.w, size.h))
         : std::optional<MenuPoint>{};
-    composite(g_menu.get(), options.fps, size, ui::family(), cursor);
+    composite(g_menu.get(), options.fps, in_gameplay(), size, ui::family(), cursor);
     sys::present();
 }
 
@@ -195,6 +199,10 @@ static OptionsContext context() {
     return host.context ? host.context() : OptionsContext::Main;
 }
 
+static bool in_gameplay() {
+    return host.in_gameplay ? host.in_gameplay() : false;
+}
+
 static std::string apply_native_options(const TsOptions &next, const TsOptions &previous) {
     for (const auto &field : options_fields()) {
         if (next.*field.member == previous.*field.member) continue;
@@ -238,13 +246,15 @@ static void init_native_options() {
 
 static sys::NativeInput render_native(Frame frame, const TsOptions &options, OptionsMenu *menu) {
     const bool draw_menu = menu && menu->open();
-    if (!draw_menu && !options.fps && options.brightness >= 100)
+    const bool gameplay = in_gameplay();
+    const bool show_fps = options.fps && gameplay;
+    if (!draw_menu && !show_fps && options.brightness >= 100)
         return sys::native_frame(frame.pixels.data(), frame.size);
     static std::vector<uint32_t> scratch;
     scratch.assign(frame.pixels.begin(), frame.pixels.end());
     sys::SoftCanvas::apply_brightness(scratch.data(), scratch.size(), options.brightness);
     sys::soft_bind(scratch.data(), frame.size);
-    composite(draw_menu ? menu : nullptr, options.fps, frame.size, InputFamily::PS2, std::nullopt);
+    composite(draw_menu ? menu : nullptr, options.fps, gameplay, frame.size, InputFamily::PS2, std::nullopt);
     return sys::native_frame(scratch.data(), frame.size);
 }
 

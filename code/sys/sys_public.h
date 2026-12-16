@@ -51,6 +51,9 @@ void clip(const Rect *rect);
 bool atlas_ready();
 bool upload_atlas(const void *pixels, Size size);
 void draw_icon(Rect source, Rect dest);
+bool font_ready();
+bool upload_font(const void *pixels, Size size);
+void draw_glyph(Rect source, Rect dest, uint32_t rgba);
 bool button_labels();
 #ifndef TS_WITH_SDL
 void soft_bind(uint32_t *pixels, Size size);
