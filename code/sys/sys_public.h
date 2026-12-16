@@ -32,6 +32,8 @@ NativeInput native_frame(const uint32_t *pixels, Size size);
 #ifdef __ANDROID__
 void audio_suspend();
 void audio_resume();
+void android_paused(bool paused);
+uint64_t android_wait_resumed();
 void android_surface(ANativeWindow *window);
 void android_input(NativeInput input);
 #endif

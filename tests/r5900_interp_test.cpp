@@ -59,6 +59,34 @@ static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
         assert(ram[descriptor] == value);
     }
     assert(k_syscall("DeleteThread", &main));
+    // A completed DMAC interrupt runs before an overdue alarm so gsMain can release its timeout.
+    constexpr U dmac_fn = base + 0x420;
+    constexpr U alarm_fn = base + 0x440;
+    ram[descriptor] = 0;
+    ram[descriptor + 1] = 0;
+    g_ps2RecompiledFunctionTable[(dmac_fn - base) / 4] = [](uint8_t *bytes, R5900Context *, PS2Runtime *) {
+        bytes[descriptor] = 1;
+    };
+    g_ps2RecompiledFunctionTable[(alarm_fn - base) / 4] = [](uint8_t *bytes, R5900Context *, PS2Runtime *) {
+        bytes[descriptor + 1] = 1;
+    };
+    main.r[4] = _mm_cvtsi32_si128(1);
+    main.r[5] = _mm_cvtsi32_si128(dmac_fn);
+    main.r[6] = _mm_cvtsi32_si128(0);
+    main.r[7] = _mm_cvtsi32_si128(0);
+    assert(k_syscall("AddDmacHandler", &main));
+    main.r[4] = _mm_cvtsi32_si128(1);
+    assert(k_syscall("EnableDmac", &main));
+    main.r[4] = _mm_cvtsi32_si128(0); // 0 ticks -> already due on next deliver()
+    main.r[5] = _mm_cvtsi32_si128(alarm_fn);
+    main.r[6] = _mm_cvtsi32_si128(0);
+    assert(k_syscall("SetAlarm", &main));
+    const U alarm_id = getRegU32(&main, 2);
+    k_dmac_raise(1);
+    k_checkpoint();
+    assert(ram[descriptor] == 1 && ram[descriptor + 1] == 0);
+    main.r[4] = _mm_cvtsi32_si128(alarm_id);
+    assert(k_syscall("ReleaseAlarm", &main));
     k_shutdown();
     g_ram = nullptr;
     g_rt = nullptr;
@@ -89,6 +117,12 @@ int main() {
     const auto ticks = c.cop0_count;
     run({0, ret, 0});
     assert(c.insn_count == instructions + 3 && c.cop0_count == ticks + 3);
+    for (U segment : {0u, 0x80000000u, 0xa0000000u}) {
+        c.r[9] = _mm_cvtsi32_si128(segment + PS2_RAM_SIZE - 4);
+        run({i(9, 0, 10, -7), i(43, 9, 10, 0), ret, i(35, 9, 11, 0)});
+        assert(_mm_cvtsi128_si64(c.r[11]) == -7);
+        assert(!std::memcmp(ram.data() + PS2_RAM_SIZE - 4, &c.r[10], 4));
+    }
     run({i(9, 0, 1, 3), i(9, 1, 1, -1), i(5, 1, 0, -2), i(9, 2, 2, 2), i(21, 0, 0, 1), i(9, 2, 2, 99), ret,
          r(0, 2, 2, 3, 0, 33)});
     assert(reg(2) == 6 && reg(3) == 12);

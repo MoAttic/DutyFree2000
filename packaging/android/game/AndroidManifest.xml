@@ -5,14 +5,16 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <profileable android:shell="true"/>
         <activity android:name=".LaunchActivity" android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden">
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|keyboardHidden|keyboard|navigation|touchscreen">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
         <activity android:name=".GameActivity" android:exported="false"
-            android:configChanges="orientation|screenSize|keyboardHidden">
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|keyboardHidden|keyboard|navigation|touchscreen">
             <meta-data android:name="android.app.lib_name" android:value="dutyfree2000"/>
         </activity>
         <service android:name=".CrashWatch" android:exported="false" android:process=":crash"/>

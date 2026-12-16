@@ -177,9 +177,16 @@ static void preempt() {
     Thread *b = best_ready(true);
     if (b && b != g_cur && b->prio < g_cur->prio) { g_cur->state = T_READY; g_cur->seq = --g_front; switch_to(b); }
 }
+static inline void wait_if_paused() {
+#ifdef __ANDROID__
+    if (uint64_t paused = dfs::sys::android_wait_resumed()) k_exclude_host_menu_time(paused);
+#endif
+}
+
 // The current thread has blocked: run another one, idling the clock when none is ready.
 static void block_cur() {
     for (int spin = 0;; ++spin) {
+        wait_if_paused();
         deliver();
         Thread *b = best_ready(false);
         if (b) { switch_to(b); return; }
@@ -251,6 +258,20 @@ static void run_handlers(std::vector<Handler> &v, int cause, uint32_t addr) {
 }
 static void deliver() {
     if (g_in_irq) return;
+    wait_if_paused();
+    if (g_pending_dmac) {
+        bool ran = false;
+        while (g_pending_dmac) {
+            int ch = __builtin_ctz(g_pending_dmac);
+            g_pending_dmac &= ~(1u << ch);
+            if (g_dmac_en & (1u << ch)) {
+                run_handlers(g_dmac[ch], ch, 0);
+                ran = true;
+            }
+        }
+        // Let a completed DMA wake its waiter and cancel any timeout alarm first.
+        if (ran) return;
+    }
     uint64_t now = k_now_ns();
     if (g_next_vblank == 0) g_next_vblank = now + g_vblank_ns;
     if (g_realtime) {
@@ -301,6 +322,7 @@ static void deliver() {
     }
 }
 void k_checkpoint() {
+    wait_if_paused();
     if ((++g_ck & 0xFF) == 0 || g_pending_intc || g_pending_dmac) {
         deliver();
         preempt();

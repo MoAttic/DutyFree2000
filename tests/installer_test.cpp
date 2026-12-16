@@ -94,6 +94,10 @@ int main(int argc, char **argv) {
     assert(df::sha256_hex(title.data(), title.size()) ==
            "60c143ffdddbb48741cafe4319070ef33befeb39504ae8b160317eb78bf30012");
 
+    const auto activity = read_str(root / "packaging/android/installer/SetupActivity.java");
+    assert(activity.find(".logoAsset(\"dutyfree2000-logo.png\")") != std::string::npos);
+    assert(read_str(root / "assets/dutyfree2000-game-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
+
     // Metadata and tag validation.
     auto versions = df::load_versions(root / "data/versions.json");
     assert(versions.size() == 3 && versions[0].id == "us-2.0" && versions[1].id == "us-1.1" && versions[2].id == "eu");

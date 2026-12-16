@@ -4,6 +4,7 @@
 #include <aaudio/AAudio.h>
 #include <android/log.h>
 #include <android/native_window.h>
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <cstring>
@@ -74,30 +75,43 @@ static std::vector<uint32_t> pending_pixels;
 static Size pending_size{};
 static uint64_t pending_seq = 0;
 static bool presenter_started = false;
-static bool presenter_busy = false;
-static std::condition_variable presenter_idle;
+static std::atomic<bool> paused_flag{false};
+static std::atomic<uint64_t> paused_ns{0};
 
 static void android_presenter_loop() {
     std::vector<uint32_t> local;
     Size local_size{};
     uint64_t presented = 0;
+    ANativeWindow *configured_win = nullptr;
+    Size configured_size{};
     for (;;) {
         ANativeWindow *win = nullptr;
         {
             std::unique_lock lock(surface_mutex);
-            ready.wait(lock, [&] { return surface != nullptr && pending_seq != presented; });
+            ready.wait(lock, [&] {
+                return surface != nullptr && !paused_flag.load(std::memory_order_acquire) &&
+                       pending_seq != presented;
+            });
             win = surface;
+            ANativeWindow_acquire(win);
             local.swap(pending_pixels);
             local_size = pending_size;
             presented = pending_seq;
-            presenter_busy = true;
         }
         if (win && local_size.w > 0 && local_size.h > 0 && local.size() == size_t(local_size.w) * local_size.h) {
-            if (ANativeWindow_getWidth(win) != local_size.w || ANativeWindow_getHeight(win) != local_size.h)
-                ANativeWindow_setBuffersGeometry(win, local_size.w, local_size.h, WINDOW_FORMAT_RGBA_8888);
+            if (win != configured_win || configured_size.w != local_size.w || configured_size.h != local_size.h) {
+                if (ANativeWindow_setBuffersGeometry(win, local_size.w, local_size.h, WINDOW_FORMAT_RGBA_8888) == 0) {
+                    configured_win = win;
+                    configured_size = local_size;
+                } else {
+                    configured_win = nullptr;
+                    configured_size = {};
+                }
+            }
             ANativeWindow_Buffer buffer{};
             if (ANativeWindow_lock(win, &buffer, nullptr) == 0) {
-                if (buffer.width == local_size.w && buffer.height == local_size.h && buffer.format == WINDOW_FORMAT_RGBA_8888) {
+                if (buffer.bits && buffer.width == local_size.w && buffer.height == local_size.h &&
+                    buffer.format == WINDOW_FORMAT_RGBA_8888) {
                     if (buffer.stride == local_size.w) {
                         std::memcpy(buffer.bits, local.data(), local.size() * sizeof(uint32_t));
                     } else {
@@ -105,24 +119,51 @@ static void android_presenter_loop() {
                             std::memcpy(static_cast<uint32_t *>(buffer.bits) + y * buffer.stride,
                                         local.data() + y * local_size.w, local_size.w * sizeof(uint32_t));
                     }
+                } else {
+                    configured_win = nullptr;
+                    configured_size = {};
                 }
                 ANativeWindow_unlockAndPost(win);
+            } else {
+                configured_win = nullptr;
+                configured_size = {};
             }
         }
-        {
-            std::lock_guard lock(surface_mutex);
-            presenter_busy = false;
-            presenter_idle.notify_all();
-        }
+        if (win) ANativeWindow_release(win);
     }
 }
 
-void android_surface(ANativeWindow *window) {
-    std::unique_lock lock(surface_mutex);
-    surface = window;
-    input = {};
-    if (!window) presenter_idle.wait(lock, [] { return !presenter_busy; });
+void android_paused(bool paused) {
+    {
+        std::lock_guard lock(surface_mutex);
+        paused_flag.store(paused, std::memory_order_release);
+    }
     ready.notify_all();
+}
+
+uint64_t android_wait_resumed() {
+    if (!paused_flag.load(std::memory_order_acquire))
+        return paused_ns.exchange(0, std::memory_order_acq_rel);
+    const uint64_t start = monotonic_ns();
+    {
+        std::unique_lock lock(surface_mutex);
+        ready.wait(lock, [] { return !paused_flag.load(std::memory_order_acquire); });
+    }
+    paused_ns.fetch_add(monotonic_ns() - start, std::memory_order_acq_rel);
+    return paused_ns.exchange(0, std::memory_order_acq_rel);
+}
+
+void android_surface(ANativeWindow *window) {
+    ANativeWindow *previous = nullptr;
+    {
+        std::lock_guard lock(surface_mutex);
+        previous = surface;
+        surface = window;
+        if (surface) ANativeWindow_acquire(surface);
+        input = {};
+    }
+    ready.notify_all();
+    if (previous) ANativeWindow_release(previous);
 }
 
 void android_input(NativeInput value) {
@@ -132,13 +173,20 @@ void android_input(NativeInput value) {
 
 NativeInput native_frame(const uint32_t *pixels, Size size) {
     std::unique_lock lock(surface_mutex);
-    ready.wait(lock, [] { return surface != nullptr; });
+    if (surface == nullptr || paused_flag.load(std::memory_order_acquire)) {
+        const uint64_t start = monotonic_ns();
+        ready.wait(lock, [] {
+            return surface != nullptr && !paused_flag.load(std::memory_order_acquire);
+        });
+        paused_ns.fetch_add(monotonic_ns() - start, std::memory_order_acq_rel);
+    }
     if (!presenter_started) {
         presenter_started = true;
         std::thread(android_presenter_loop).detach();
     }
     const size_t count = size_t(size.w) * size.h;
-    pending_pixels.assign(pixels, pixels + count);
+    if (pending_pixels.size() != count) pending_pixels.resize(count);
+    std::memcpy(pending_pixels.data(), pixels, count * sizeof(uint32_t));
     pending_size = size;
     ++pending_seq;
     ready.notify_one();

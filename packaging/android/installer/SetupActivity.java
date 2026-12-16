@@ -17,7 +17,7 @@ public final class SetupActivity extends ShimmyInstallerActivity {
                 .installerPackageId(getPackageName()).gamePackageId("org.dutyfree2000")
                 .targetVersion(getPackageManager().getPackageInfo(getPackageName(), 0).versionName)
                 .mediaLabel("TimeSplitters disc image").mediaExtensions("iso", "bin", "chd")
-                .logoAsset("dutyfree2000-title.png").templateApkAsset("game-template.apk")
+                .logoAsset("dutyfree2000-logo.png").templateApkAsset("game-template.apk")
                 .extractor(new ShimmyNativeExtractor("dfinstaller")).build();
         } catch (PackageManager.NameNotFoundException e) {
             throw new IllegalStateException("Missing installer metadata. Reinstall setup.", e);

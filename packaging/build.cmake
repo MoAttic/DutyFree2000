@@ -224,7 +224,8 @@ elseif(DF_PLATFORM STREQUAL "android")
     file(MAKE_DIRECTORY "${dir}/lib/${abi}" "${dir}/assets" "${dir}/res/drawable" "${dir}/classes")
     file(COPY "${DF_ROOT}/LICENSE" "${DF_ROOT}/packaging/README.txt" DESTINATION "${dir}/assets")
   endforeach()
-  file(COPY "${DF_ROOT}/assets/dutyfree2000-title.png" DESTINATION "${installer_dir}/assets")
+  configure_file("${DF_ROOT}/assets/dutyfree2000-game-icon.png"
+                 "${installer_dir}/assets/dutyfree2000-logo.png" COPYONLY)
   df_cross_runtime("-DCMAKE_TOOLCHAIN_FILE=${ndk}/build/cmake/android.toolchain.cmake"
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static
     "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${game_dir}/lib/${abi}")
