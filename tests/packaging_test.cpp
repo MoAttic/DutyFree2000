@@ -118,7 +118,7 @@ int main(int argc, char **argv) {
     assert(readme.find("restored from the [*TimeSplitters* decompilation effort](https://github.com/MoAttic/TimeSplittersDecomp)") !=
            std::string::npos);
     assert(readme.find("> [!TIP]") == std::string::npos);
-    assert(readme.find("portable.txt") != std::string::npos);
+    assert(readme.find("Install portable mode") != std::string::npos);
     for (fs::recursive_directory_iterator it(root), end; it != end; ++it) {
         if (it->path() == root / ".git" || it->path() == root / ".scratch") {
             it.disable_recursion_pending();

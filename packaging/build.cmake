@@ -153,35 +153,6 @@ function(df_title_art objcopy format)
   set(icons "${icons}" PARENT_SCOPE)
 endfunction()
 
-function(df_pack_portable platform binary_path)
-  if(NOT DEFINED DF_PORTABLE_OUTPUT OR "${DF_PORTABLE_OUTPUT}" STREQUAL "")
-    return()
-  endif()
-  get_filename_component(abs_portable "${DF_PORTABLE_OUTPUT}" ABSOLUTE)
-  get_filename_component(portable_dir "${abs_portable}" DIRECTORY)
-  file(MAKE_DIRECTORY "${portable_dir}")
-  set(bundle_name "DutyFree2000-${DF_VERSION}-${platform}-x86_64")
-  set(stage_root "${work_dir}/portable-stage")
-  set(stage "${stage_root}/${bundle_name}")
-  file(REMOVE_RECURSE "${stage_root}")
-  file(MAKE_DIRECTORY "${stage}")
-  file(COPY "${binary_path}" DESTINATION "${stage}")
-  configure_file("${DF_ROOT}/packaging/PORTABLE.txt" "${stage}/README.txt" COPYONLY)
-  configure_file("${DF_ROOT}/LICENSE" "${stage}/LICENSE" COPYONLY)
-  file(WRITE "${stage}/version.txt" "${DF_VERSION}\n")
-  file(WRITE "${stage}/portable.txt"
-    "Keep this file beside the executable to store settings.json and memcards in this folder.\n")
-  if(platform STREQUAL "windows")
-    df_run("${CMAKE_COMMAND}" -E chdir "${stage_root}"
-      "${CMAKE_COMMAND}" -E tar cf "${abs_portable}" --format=zip "${bundle_name}")
-  else()
-    file(CHMOD "${stage}/dutyfree2000"
-      PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
-    df_run("${CMAKE_COMMAND}" -E chdir "${stage_root}"
-      "${CMAKE_COMMAND}" -E tar czf "${abs_portable}" "${bundle_name}")
-  endif()
-endfunction()
-
 if(DF_PLATFORM STREQUAL "windows")
   df_title_art(x86_64-w64-mingw32-objcopy pe-x86-64)
   configure_file("${DF_ROOT}/assets/dutyfree2000-installer.ico" "${work_dir}/installer.ico" COPYONLY)
@@ -203,7 +174,6 @@ if(DF_PLATFORM STREQUAL "windows")
     --rename-section .data=.uninst,alloc,load,readonly,data,contents uninstaller uninstall.o)
   df_cross_runtime(-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix
     -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix "-DDF_WIN_GAME_RES=${work_dir}/game_res.o")
-  df_pack_portable(windows "${work_dir}/runtime/dutyfree2000.exe")
   df_run("${CMAKE_COMMAND}" -E chdir "${work_dir}/runtime"
     x86_64-w64-mingw32-objcopy -I binary -O pe-x86-64 -B i386:x86-64
     --rename-section .data=.payload,alloc,load,readonly,data,contents dutyfree2000.exe payload.o)
@@ -236,7 +206,6 @@ elseif(DF_PLATFORM STREQUAL "linux")
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" -G Ninja
     -DBUILD_TESTING=OFF ${shimmy_args} "-DDF_APP_VERSION=${DF_VERSION}" -DCMAKE_BUILD_TYPE=Release -DDFS_REQUIRE_SDL=ON ${linux_ccache_args})
   df_build_runtime("${linux_jobs}")
-  df_pack_portable(linux "${work_dir}/runtime/dutyfree2000")
   df_installer_codecs(gcc)
   df_run(gcc -O2 "-I${DF_ROOT}/code" -c "${DF_ROOT}/code/qcommon/com_sha256.c" -o "${work_dir}/hash.o")
   set(setup_bin "${work_dir}/dutyfree2000-setup")

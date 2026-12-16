@@ -61,9 +61,7 @@ std::map<std::string, std::string> release_names(std::string_view tag) {
     std::string ver = release_version(tag);
     return {
         {"windows", std::string(kProductName) + "-" + ver + "-windows-x86_64.exe"},
-        {"windows-portable", "DutyFree2000-" + ver + "-windows-x86_64-portable.zip"},
         {"linux", std::string(kProductName) + "-" + ver + "-linux-x86_64.run"},
-        {"linux-portable", "DutyFree2000-" + ver + "-linux-x86_64-portable.tar.gz"},
         {"android", std::string(kProductName) + "-" + ver + "-android-arm64.apk"},
     };
 }
@@ -171,7 +169,7 @@ std::string release_notes(const fs::path &root,
     out << "| File | Scan | SHA-256 |\n";
     out << "| --- | --- | --- |\n";
 
-    static constexpr const char *keys[] = {"windows", "windows-portable", "linux", "linux-portable", "android"};
+    static constexpr const char *keys[] = {"windows", "linux", "android"};
     for (const char *key : keys) {
         const std::string &fn = names.at(key);
         out << "| [" << fn << "](" << dl_base << fn << ") | "

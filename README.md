@@ -26,24 +26,16 @@ DutyFree2000 is a game preservation and modernization project for *TimeSplitters
   - Rebindable controls
   - Multi-edition disc support (USA v2.00, USA v1.10, Europe)
   - ISO, BIN, and CHD disc image support
-  - Standalone installers and portable archives
+  - Standalone installers
   - In-game Options menus
   - Native PS2 memory card format support
   - Experimental mod support (`mods/`)
 
 ## Install
 
-### Standard (Guided Setup)
-
-1. Download the setup installer for **Linux**, **Windows**, or **Android** from [Releases](https://github.com/MoAttic/DutyFree2000/releases).
-2. Run the setup installer and select your *TimeSplitters* disc copy to extract game assets and install DutyFree2000.
-3. Launch DutyFree2000 and configure settings in the in-game **Options** menu.
-
-### Portable (Manual Archive)
-
-1. Download the portable archive (`.zip` for **Windows** or `.tar.gz` for **Linux**) from [Releases](https://github.com/MoAttic/DutyFree2000/releases).
-2. Extract it to any writable folder and keep `portable.txt` beside the binary so `settings.json` and `memcards/` stay in that folder.
-3. Copy your legally acquired *TimeSplitters* `disc.bin` and boot ELF (`SLUS_200.90` or `SLES_500.78`) into the folder and launch `dutyfree2000`.
+1. Download the [installer](https://github.com/MoAttic/DutyFree2000/releases) for Windows, Linux, or Android.
+2. Run it and select your *TimeSplitters* disc image. On Windows or Linux, tick **Install portable mode** to keep saves and settings in the game folder.
+3. Launch DutyFree2000 and adjust **Options** in the game.
 
 For project milestones, see [ROADMAP.md](ROADMAP.md).
 

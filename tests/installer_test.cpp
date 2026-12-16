@@ -126,10 +126,9 @@ int main(int argc, char **argv) {
     assert(manifest.find("android.intent.action.MAIN") != std::string::npos);
 
     auto names = df::release_names(tag);
+    assert(names.size() == 3);
     assert(names["windows"] == "DutyFree2000Installer-1.2.3-rc.1-windows-x86_64.exe");
-    assert(names["windows-portable"] == "DutyFree2000-1.2.3-rc.1-windows-x86_64-portable.zip");
     assert(names["linux"] == "DutyFree2000Installer-1.2.3-rc.1-linux-x86_64.run");
-    assert(names["linux-portable"] == "DutyFree2000-1.2.3-rc.1-linux-x86_64-portable.tar.gz");
     assert(names["android"] == "DutyFree2000Installer-1.2.3-rc.1-android-arm64.apk");
 
     assert(df::release_version("nightly") == "nightly");
@@ -179,9 +178,7 @@ int main(int argc, char **argv) {
     assert(notes.find("| File | Scan | SHA-256 |") != std::string::npos);
     assert(notes.find("| Platform |") == std::string::npos);
     assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-windows-x86_64.exe](") != std::string::npos);
-    assert(notes.find("| [DutyFree2000-1.2.3-rc.1-windows-x86_64-portable.zip](") != std::string::npos);
     assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-linux-x86_64.run](") != std::string::npos);
-    assert(notes.find("| [DutyFree2000-1.2.3-rc.1-linux-x86_64-portable.tar.gz](") != std::string::npos);
     assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-android-arm64.apk](") != std::string::npos);
     assert(notes.find("| [SHA256SUMS](") == std::string::npos);
     assert(notes.find("| Checksums |") == std::string::npos);
@@ -387,35 +384,6 @@ int shimmy_run_gui(const ShimmyGameDescriptor *game) {
         assert(df::run_process({"unzip", "-j", apk.string(), "assets/game-template.apk",
                                 "lib/arm64-v8a/libdfinstaller.so"}, work).exit_code == 0);
         assert(df::run_process({"unzip", "-j", "game-template.apk", "lib/arm64-v8a/libdutyfree2000.so"}, work).exit_code == 0);
-
-        auto win_zip = dist / packages.at("windows-portable");
-        auto lin_tgz = dist / packages.at("linux-portable");
-        auto win_port = work / "portable-win";
-        auto lin_port = work / "portable-linux";
-        fs::create_directories(win_port);
-        fs::create_directories(lin_port);
-        auto single_dir = [](const fs::path &parent) {
-            fs::path found;
-            for (const auto &entry : fs::directory_iterator(parent)) {
-                assert(entry.is_directory() && found.empty());
-                found = entry.path();
-            }
-            assert(!found.empty());
-            return found;
-        };
-        assert(df::run_process({"unzip", "-q", win_zip.string(), "-d", win_port.string()}, work).exit_code == 0);
-        auto win_root_dir = single_dir(win_port);
-        assert(win_root_dir.filename().string().ends_with("-windows-x86_64"));
-        assert(read_str(win_root_dir / "dutyfree2000.exe") == payload);
-        for (auto f : {"portable.txt", "README.txt", "LICENSE", "version.txt"})
-            assert(fs::is_regular_file(win_root_dir / f));
-        assert(df::run_process({"tar", "-xzf", lin_tgz.string(), "-C", lin_port.string()}, work).exit_code == 0);
-        auto lin_root_dir = single_dir(lin_port);
-        assert(lin_root_dir.filename().string().ends_with("-linux-x86_64"));
-        assert(fs::is_regular_file(lin_root_dir / "dutyfree2000"));
-        assert((fs::status(lin_root_dir / "dutyfree2000").permissions() & fs::perms::owner_exec) != fs::perms::none);
-        for (auto f : {"portable.txt", "README.txt", "LICENSE", "version.txt"})
-            assert(fs::is_regular_file(lin_root_dir / f));
     }
     auto run = [&](const std::vector<std::string> &command) {
         auto result = df::run_process(command, work);
