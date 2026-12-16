@@ -82,6 +82,18 @@ function(df_installer_codecs cc)
   set(codec_objects "${work_dir}/LzmaDec.o" "${work_dir}/puff.o" PARENT_SCOPE)
 endfunction()
 
+set(shimmy_args -DDF_BUILD_INSTALLER=ON "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}")
+set(shimmy_lib "${work_dir}/runtime/libdf_shimmy.a")
+function(df_build_runtime jobs)
+  set(targets dutyfree2000)
+  if(NOT DF_PLATFORM STREQUAL "android")
+    list(APPEND targets df_shimmy)
+  endif()
+  df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target ${targets} --parallel "${jobs}")
+  file(READ "${work_dir}/runtime/shimmy-path.txt" path)
+  set(shimmy "${path}" PARENT_SCOPE)
+endfunction()
+
 function(df_cross_runtime)
   # Run the table generator on the host. Keep host libc headers out of the target include path.
   find_path(json_dir nlohmann/json.hpp PATHS /usr/include REQUIRED)
@@ -105,16 +117,25 @@ function(df_cross_runtime)
   df_run(g++ -std=c++20 -DDF_CHECK_PROMOTED_MAIN "${DF_ROOT}/tools/df_check_promoted.cpp"
     -o "${work_dir}/promoter")
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" -G Ninja
-    -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
+    -DBUILD_TESTING=OFF ${shimmy_args} -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
     "-DDF_HEADERS=${work_dir}" "-DDF_PROMOTER=${work_dir}/promoter" ${ccache_args} ${ARGN})
-  df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target dutyfree2000 --parallel "${jobs}")
+  df_build_runtime("${jobs}")
+  set(shimmy "${shimmy}" PARENT_SCOPE)
 endfunction()
 
 function(df_title_art objcopy format)
-  configure_file("${DF_ROOT}/assets/dutyfree2000-title.png" "${work_dir}/dutyfree2000_title.png" COPYONLY)
-  df_run("${CMAKE_COMMAND}" -E chdir "${work_dir}"
-    "${objcopy}" -I binary -O "${format}" -B i386:x86-64
-    --rename-section .data=.rodata,alloc,load,readonly,data,contents dutyfree2000_title.png title_art.o)
+  foreach(asset IN ITEMS installer game dutyfree2000_title)
+    set(input "dutyfree2000-${asset}-icon")
+    if(asset STREQUAL "dutyfree2000_title")
+      set(input dutyfree2000-title)
+    endif()
+    configure_file("${DF_ROOT}/assets/${input}.png" "${work_dir}/${asset}.png" COPYONLY)
+    df_run("${CMAKE_COMMAND}" -E chdir "${work_dir}"
+      "${objcopy}" -I binary -O "${format}" -B i386:x86-64
+      --rename-section .data=.rodata,alloc,load,readonly,data,contents "${asset}.png" "${asset}.o")
+    list(APPEND icons "${work_dir}/${asset}.o")
+  endforeach()
+  set(icons "${icons}" PARENT_SCOPE)
 endfunction()
 
 if(DF_PLATFORM STREQUAL "windows")
@@ -143,14 +164,14 @@ if(DF_PLATFORM STREQUAL "windows")
     --rename-section .data=.payload,alloc,load,readonly,data,contents dutyfree2000.exe payload.o)
   df_installer_codecs(x86_64-w64-mingw32-gcc)
   df_run(x86_64-w64-mingw32-gcc -O2 "-I${DF_ROOT}/code" -c "${DF_ROOT}/code/qcommon/com_sha256.c" -o "${work_dir}/hash.o")
-  df_run(x86_64-w64-mingw32-g++ -std=c++20 -O2 -static -s -mwindows -municode -D_WIN32_WINNT=0x0601 -DDF_GUI_INSTALLER "${work_dir}/runtime/payload.o"
+  df_run(x86_64-w64-mingw32-g++ -std=c++20 -O2 -static -s -mwindows -municode -D_WIN32_WINNT=0x0601 -DDF_GUI_INSTALLER "-I${shimmy}/include" "${work_dir}/runtime/payload.o"
     "${work_dir}/uninstall.o" "-DDF_INSTALLER_VERSION=\"${DF_VERSION}\"" "-I${DF_ROOT}/code" "-I${work_dir}"
     ${installer_sources} "${work_dir}/hash.o" ${codec_objects}
-    "${work_dir}/title_art.o" "${work_dir}/installer_res.o" -lgdiplus -lcomctl32 -lshell32 -lole32 -luuid -ladvapi32 -o "${DF_OUTPUT}")
+    ${icons} "${work_dir}/installer_res.o" "${shimmy_lib}" -lgdi32 -lcomdlg32 -lcomctl32 -lshell32 -lole32 -luuid -ladvapi32 -o "${DF_OUTPUT}")
 elseif(DF_PLATFORM STREQUAL "linux")
   df_title_art(objcopy elf64-x86-64)
   df_run(g++ -std=c++20 -O2 -static-libstdc++ -static-libgcc -s "-I${work_dir}"
-    "${DF_ROOT}/packaging/linux/uninstall.cpp" -o "${work_dir}/uninstaller")
+    "${DF_ROOT}/packaging/linux/uninstall.cpp" -lX11 -o "${work_dir}/uninstaller")
   df_run("${CMAKE_COMMAND}" -E chdir "${work_dir}"
     objcopy -I binary -O elf64-x86-64 -B i386:x86-64
     --rename-section .data=.rodata,alloc,load,readonly,data,contents uninstaller uninstall.o)
@@ -168,18 +189,18 @@ elseif(DF_PLATFORM STREQUAL "linux")
   endif()
   # A fresh build excludes generated guest sources even when packaging from a developer tree.
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" -G Ninja
-    -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DDFS_REQUIRE_SDL=ON ${linux_ccache_args})
-  df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target dutyfree2000 --parallel "${linux_jobs}")
+    -DBUILD_TESTING=OFF ${shimmy_args} -DCMAKE_BUILD_TYPE=Release -DDFS_REQUIRE_SDL=ON ${linux_ccache_args})
+  df_build_runtime("${linux_jobs}")
   df_run("${CMAKE_COMMAND}" -E chdir "${work_dir}/runtime"
     objcopy -I binary -O elf64-x86-64 -B i386:x86-64
     --rename-section .data=.rodata,alloc,load,readonly,data,contents dutyfree2000 payload.o)
   df_installer_codecs(gcc)
   df_run(gcc -O2 "-I${DF_ROOT}/code" -c "${DF_ROOT}/code/qcommon/com_sha256.c" -o "${work_dir}/hash.o")
-  df_run(g++ -std=c++20 -O2 -static-libstdc++ -static-libgcc -s -DDF_GUI_INSTALLER
-    -Wl,-z,noexecstack "${work_dir}/runtime/payload.o" "${work_dir}/title_art.o"
+  df_run(g++ -std=c++20 -O2 -static-libstdc++ -static-libgcc -s -DDF_GUI_INSTALLER "-I${shimmy}/include"
+    -Wl,-z,noexecstack "${work_dir}/runtime/payload.o" ${icons}
     "${work_dir}/uninstall.o" "-DDF_INSTALLER_VERSION=\"${DF_VERSION}\"" "-I${DF_ROOT}/code" "-I${work_dir}"
     ${installer_sources} "${work_dir}/hash.o" ${codec_objects}
-    -o "${DF_OUTPUT}")
+    "${shimmy_lib}" -lX11 -pthread -o "${DF_OUTPUT}")
   file(CHMOD "${DF_OUTPUT}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 elseif(DF_PLATFORM STREQUAL "android")
   if(NOT DEFINED ENV{ANDROID_HOME} OR "$ENV{ANDROID_HOME}" STREQUAL "")
@@ -216,7 +237,18 @@ elseif(DF_PLATFORM STREQUAL "android")
     ${installer_sources} "${DF_ROOT}/tools/df_ui_extract.cpp" "${DF_ROOT}/tools/df_elf.cpp"
     "${work_dir}/hash.o" ${codec_objects} -lz -o "${installer}/lib/${abi}/libdfinstaller.so")
 
-  df_run(javac --release 8 -d "${work_dir}/host" "${android_src}/installer/GameApk.java" "${android_src}/test/Assemble.java")
+  set(java "${shimmy}/android/java/io/shimmy/installer")
+  # Use public framework parents on API 26 and let the resource qualifiers select night mode.
+  foreach(mode IN ITEMS values values-night)
+    set(parent Theme.DeviceDefault.NoActionBar)
+    if(mode STREQUAL "values")
+      set(parent Theme.DeviceDefault.Light.NoActionBar)
+    endif()
+    file(READ "${shimmy}/android/res/${mode}/styles.xml" styles)
+    string(REPLACE "Theme.DeviceDefault.DayNight.NoActionBar" "${parent}" styles "${styles}")
+    file(WRITE "${installer}/res/${mode}/styles.xml" "${styles}")
+  endforeach()
+  df_run(javac --release 11 -d "${work_dir}/host" "${java}/ShimmyApkZipBuilder.java" "${android_src}/test/Assemble.java")
   function(df_android_apk kind manifest library output)
     set(dir "${work_dir}/${kind}")
     configure_file("${DF_ROOT}/assets/dutyfree2000-${kind}-icon.png" "${dir}/res/drawable/icon.png" COPYONLY)
@@ -225,7 +257,11 @@ elseif(DF_PLATFORM STREQUAL "android")
       --version-name "${DF_VERSION}" --version-code "${DF_CODE}" -A "${dir}/assets"
       -o "${dir}/base.apk" "${dir}/res.zip")
     file(GLOB sources "${android_src}/${kind}/*.java" "${android_src}/common/*.java")
-    df_run(javac --release 8 -classpath "${platform}" -d "${dir}/classes" ${sources})
+    if(kind STREQUAL "installer")
+      file(GLOB helpers "${java}/*.java")
+      list(APPEND sources ${helpers})
+    endif()
+    df_run(javac --release 11 -classpath "${platform}" -d "${dir}/classes" ${sources})
     file(GLOB_RECURSE classes "${dir}/classes/*.class")
     df_run("${tools}/d8" --min-api 26 --lib "${platform}" --output "${dir}" ${classes})
     df_run("${CMAKE_COMMAND}" -E chdir "${dir}" java -cp "${work_dir}/host"

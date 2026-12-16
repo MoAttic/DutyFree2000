@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../native/editions.h"
 #include "../native/uninstall.h"
-#include "zenity.h"
+#include <X11/Xlib.h>
+#include <X11/keysym.h>
 #include "launchers.h"
 #include <cstdlib>
 #include <iostream>
@@ -20,17 +21,47 @@ int main(int argc, char **argv) {
         }
     }
     if (!yes) {
-        std::string choice;
-        int status = run_zenity({"--list", "--checklist", "--title=Uninstall DutyFree2000",
-            "--text=Remove DutyFree2000 and all extracted editions?", "--ok-label=Uninstall",
-            "--column=Delete", "--column=Optional data", "--column=Value", "--hide-column=3",
-            "--print-column=3", purge ? "TRUE" : "FALSE", "Save files and settings", "purge"}, &choice);
-        if (status == 1) return 0;
-        if (status != 0 || (!choice.empty() && choice != "purge")) {
-            std::cerr << "Cannot open Zenity. Run with --yes to uninstall without a dialog.\n";
+        auto display = XOpenDisplay(nullptr);
+        if (!display) {
+            std::cerr << "Cannot open X11. Use --yes to uninstall without a dialog.\n";
             return 1;
         }
-        purge = choice == "purge";
+        auto screen = DefaultScreen(display);
+        auto window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 380, 130,
+                                          0, BlackPixel(display, screen), WhitePixel(display, screen));
+        auto close = XInternAtom(display, "WM_DELETE_WINDOW", False);
+        XSetWMProtocols(display, window, &close, 1);
+        XStoreName(display, window, "Uninstall DutyFree2000");
+        XSelectInput(display, window, ExposureMask | ButtonPressMask | KeyPressMask);
+        XMapWindow(display, window);
+        auto gc = DefaultGC(display, screen);
+        auto label = [&](int x, int y, const std::string &text) {
+            XDrawString(display, window, gc, x, y, text.c_str(), text.size());
+        };
+        bool confirmed = false;
+        for (;;) {
+            XEvent event;
+            XNextEvent(display, &event);
+            if (event.type == ClientMessage) break;
+            if (event.type == KeyPress && XLookupKeysym(&event.xkey, 0) == XK_Escape) break;
+            if (event.type == ButtonPress && event.xbutton.button == Button1) {
+                int x = event.xbutton.x, y = event.xbutton.y;
+                if (y >= 85 && y <= 115) {
+                    if (x >= 250 && x <= 360) { confirmed = true; break; }
+                    if (x >= 120 && x <= 230) break;
+                }
+                if (x >= 20 && x <= 220 && y >= 39 && y <= 65) purge = !purge;
+            }
+            XClearWindow(display, window);
+            label(20, 24, "Remove DutyFree2000 and all extracted editions?");
+            label(20, 55, purge ? "[x] Delete saves and settings" : "[ ] Delete saves and settings");
+            XDrawRectangle(display, window, gc, 120, 85, 110, 30);
+            XDrawRectangle(display, window, gc, 250, 85, 110, 30);
+            label(155, 104, "Cancel");
+            label(275, 104, "Uninstall");
+        }
+        XCloseDisplay(display);
+        if (!confirmed) return 0;
     }
     try {
         auto exe = fs::canonical("/proc/self/exe");
@@ -56,7 +87,6 @@ int main(int argc, char **argv) {
         return 0;
     } catch (const std::exception &e) {
         std::cerr << "Uninstall failed: " << e.what() << '\n';
-        if (!yes) run_zenity({"--error", "--no-markup", "--text=Uninstall failed. Check file permissions and retry."});
         return 1;
     }
 }

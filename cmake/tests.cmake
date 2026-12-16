@@ -23,9 +23,12 @@ dfs_tool_test(ui_extract)
 dfs_tool_test(vu1_gen)
 dfs_tool_test(setup_version "${CMAKE_CURRENT_SOURCE_DIR}")
 dfs_tool_test(installer "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(installer_test PRIVATE DF_SHIMMY_DIR="${DF_SHIMMY_DIR}" DF_SHIMMY_LIB="$<TARGET_FILE:df_shimmy>")
+target_link_libraries(installer_test PRIVATE df_shimmy)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   dfs_tool_test(packaging "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(packaging_test PRIVATE df_shimmy)
 endif()
 
 foreach(test IN ITEMS audio_lifecycle core game_api game_promote client ui_assets renderer frame_pacing)

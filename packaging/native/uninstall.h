@@ -26,7 +26,7 @@ inline void remove_empty(const fs::path &path) {
 // Only visit setup outputs. Editions can also contain user mods and memory cards.
 template<class Editions, class Visit>
 void installed_files(const fs::path &root, const Editions &editions, Visit visit) {
-    for (auto name : {"README.txt", "LICENSE", "dutyfree2000-title.png"}) visit(root / name);
+    for (auto name : {"README.txt", "LICENSE", "dutyfree2000.png"}) visit(root / name);
     for (const auto &edition : editions) {
         auto dir = root / edition.key;
         if (!directory(dir)) continue;

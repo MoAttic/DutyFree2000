@@ -20,6 +20,42 @@ void write_runtime(const fs::path &binary, const char *first, const char *last) 
     std::ofstream(binary.parent_path() / "version.txt") << DF_INSTALLER_VERSION << '\n';
 }
 
+std::string extract(const fs::path &source, const fs::path &stage, const Progress &progress,
+                    const std::string &expected) {
+    auto image = stage / "disc.bin";
+    int percent = -1;
+    auto update = [&](uint64_t done, uint64_t total) {
+        int value = int(60 * done / total);
+        if (progress && value != percent) {
+            percent = value;
+            progress(value, "Extracting CHD data");
+        }
+    };
+    if (!chd::Image(source).expand(image, update)) {
+        require(fs::is_regular_file(source));
+        auto bytes = fs::file_size(source);
+        std::ifstream in(source, std::ios::binary);
+        in.exceptions(std::ios::badbit | std::ios::failbit);
+        auto out = output(image);
+        std::vector<char> block(1024 * 1024);
+        for (uint64_t pos = 0; pos < bytes;) {
+            auto n = std::min<uint64_t>(block.size(), bytes - pos);
+            in.read(block.data(), n);
+            out.write(block.data(), n);
+            pos += n;
+            if (progress) progress(int(60 * pos / bytes), "Copying disc image");
+        }
+        out.close();
+    }
+    auto version = Disc(image).extract(stage, [&](const std::string &, unsigned, unsigned,
+                                                  uint64_t done, uint64_t total) {
+        if (progress) progress(60 + int(28 * done / total), "Extracting game files");
+    });
+    if (!expected.empty() && expected != version)
+        throw std::runtime_error("Disc edition changed. Restart setup with the selected disc.");
+    return version;
+}
+
 std::string install(const fs::path &source, const fs::path &root, bool replace_existing,
                     const Progress &progress, const std::string &expected) {
     fs::create_directories(root);
@@ -30,37 +66,7 @@ std::string install(const fs::path &source, const fs::path &root, bool replace_e
     fs::path destination;
     bool moved_old = false;
     try {
-        auto image = stage / "disc.bin";
-        int percent = -1;
-        auto update = [&](uint64_t done, uint64_t total) {
-            int value = int(60 * done / total);
-            if (progress && value != percent) {
-                percent = value;
-                progress(value, "Extracting CHD data");
-            }
-        };
-        if (!chd::Image(source).expand(image, update)) {
-            require(fs::is_regular_file(source));
-            auto bytes = fs::file_size(source);
-            std::ifstream in(source, std::ios::binary);
-            in.exceptions(std::ios::badbit | std::ios::failbit);
-            auto out = output(image);
-            std::vector<char> block(1024 * 1024);
-            for (uint64_t pos = 0; pos < bytes;) {
-                auto n = std::min<uint64_t>(block.size(), bytes - pos);
-                in.read(block.data(), n);
-                out.write(block.data(), n);
-                pos += n;
-                if (progress) progress(int(60 * pos / bytes), "Copying disc image");
-            }
-            out.close();
-        }
-        auto version = Disc(image).extract(stage, [&](const std::string &, unsigned, unsigned,
-                                                      uint64_t done, uint64_t total) {
-            if (progress) progress(60 + int(28 * done / total), "Extracting game files");
-        });
-        if (!expected.empty() && expected != version)
-            throw std::runtime_error("Disc edition changed. Restart setup with the selected disc.");
+        auto version = extract(source, stage, progress, expected);
         if (progress) progress(89, "Installing DutyFree2000");
         destination = root / version;
         if (fs::exists(destination)) {

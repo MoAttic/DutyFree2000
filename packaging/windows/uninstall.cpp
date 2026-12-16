@@ -42,14 +42,12 @@ fs::path folder(REFKNOWNFOLDERID id) {
 }
 
 void remove_links() {
-    for (auto id : {FOLDERID_Programs, FOLDERID_CommonPrograms}) {
-        auto menu = folder(id) / "DutyFree2000";
-        if (!installer::directory(menu)) continue;
+    auto menu = folder(FOLDERID_Programs) / "DutyFree2000";
+    if (installer::directory(menu)) {
         fs::remove(menu / "DutyFree2000.lnk");
         installer::remove_empty(menu);
     }
-    for (auto id : {FOLDERID_Desktop, FOLDERID_PublicDesktop})
-        fs::remove(folder(id) / "DutyFree2000.lnk");
+    fs::remove(folder(FOLDERID_Desktop) / "DutyFree2000.lnk");
 }
 
 // cmd waits for EOF on its input. Only this process owns the write end, until exit.
@@ -100,11 +98,9 @@ int wmain(int argc, wchar_t **argv) {
         installer::remove_install(root, installer::versions, purge);
         installer::remove_profile(root, folder(FOLDERID_LocalAppData) / "DutyFree2000", purge);
         remove_links();
-        for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
-            auto status = RegDeleteTreeW(hive, installer::uninstall_key);
-            if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND)
-                throw std::runtime_error("Cannot remove registry entry.");
-        }
+        auto status = RegDeleteTreeW(HKEY_CURRENT_USER, installer::uninstall_key);
+        if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND)
+            throw std::runtime_error("Cannot remove registry entry.");
         self_cleanup(root);
         return 0;
     } catch (const std::exception &e) {

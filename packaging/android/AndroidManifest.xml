@@ -7,8 +7,8 @@
     </queries>
     <application android:label="DutyFree2000Installer" android:allowBackup="false"
         android:icon="@drawable/icon" android:extractNativeLibs="false"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <provider android:name=".ApkFileProvider" android:authorities="org.dutyfree2000.installer.provider"
+        android:theme="@style/Theme.Shimmy.DayNight">
+        <provider android:name="io.shimmy.installer.ShimmyApkFileProvider" android:authorities="org.dutyfree2000.installer.shimmy.apkprovider"
             android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".SetupActivity" android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden">

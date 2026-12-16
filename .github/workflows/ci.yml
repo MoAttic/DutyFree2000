@@ -74,7 +74,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev g++ pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
       - name: Build and test (${{ matrix.preset }})
         run: |
           export CCACHE_DIR="$HOME/.ccache"
@@ -122,7 +122,7 @@ jobs:
               DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
               ;;
             linux)
-              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ binutils pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
+              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev g++ binutils pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
               ;;
             android)
               DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ libsimde-dev binutils nlohmann-json3-dev zlib1g-dev ccache
@@ -202,7 +202,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
           if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
             SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
             yes | head -n 100 | "$SDKM" --licenses >/dev/null || true

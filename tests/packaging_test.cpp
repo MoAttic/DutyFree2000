@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_recomp.h"
 #include "../packaging/native/uninstall.h"
-#include "../packaging/native/wizard.h"
+#include <shimmy/wizard.h>
 #include <map>
 #include <algorithm>
 #include <cassert>
@@ -69,88 +69,32 @@ static void test_windows_removal(const fs::path &root) {
 }
 
 static void test_wizard(const fs::path &folder) {
-    using namespace installer;
-    auto cancel = [](Wizard copy) {
-        auto page = copy.step;
-        copy.cancel();
-        copy.back();
-        copy.next();
-        copy.validated("eu");
-        copy.target(fs::current_path(), true);
-        assert(copy.result == Result::Cancelled && copy.step == page);
-    };
-    for (bool upgrade : {false, true}) {
-        Wizard w;
-        assert(w.counter() == "Step 1 of 7" && !w.can_back());
-        cancel(w);
-        w.back();
-        w.next();
-        w.validated("");
-        assert(w.step == Step::Disc && !w.error.empty());
-        w.validated("eu");
-        assert(w.step == Step::Welcome && w.error.empty() && w.edition == "eu");
-        cancel(w);
-        w.back();
-        assert(w.step == Step::Disc && w.edition.empty());
-        w.validated("us-2.0");
-        w.next();
-        cancel(w);
-        w.next();
-        assert(w.step == Step::Folder);
-        for (auto path : {fs::path{}, fs::path("relative"), folder.root_path(), folder / "a\nb"}) {
-            w.target(path, true);
-            assert(!w.error.empty() && w.step == Step::Folder);
-        }
-        w.back();
-        assert(w.step == Step::Welcome && w.error.empty());
-        w.next();
-        w.target(folder, !upgrade);
-        w.back();
-        assert(w.step == Step::Folder);
-        w.target(folder, upgrade);
-        assert(w.upgrade == upgrade);
-        if (upgrade) {
-            assert(w.step == Step::Upgrade && w.counter() == "Step 4 of 7");
-            cancel(w);
-            w.next();
-        }
-        assert(w.step == Step::Ready && w.action() == (upgrade ? "Upgrade" : "Install"));
-        cancel(w);
-        w.back();
-        assert(w.step == (upgrade ? Step::Upgrade : Step::Folder));
-        if (upgrade) w.next();
-        else w.target(folder, false);
-        w.next();
-        w.back();
-        w.next();
-        w.cancel();
-        assert(w.step == Step::Installing && w.result == Result::Running && !w.interactive());
-        auto failed = w;
-        failed.complete("Cannot write files.");
-        assert(failed.error == "Cannot write files." && failed.step == Step::Complete);
-        failed.next();
-        assert(failed.result == Result::Finished);
-        w.complete({});
-        w.back();
-        w.cancel();
-        assert(w.step == Step::Complete && w.counter() == "Step 7 of 7" && w.error.empty());
-        assert(w.action() == "Finish" && w.result == Result::Running);
-        w.next();
-        assert(w.result == Result::Finished && !w.interactive());
-    }
-
-    using L = Layout;
-    static_assert(L::margin + L::content == L::width - L::margin);
-    static_assert(L::content * 10 >= L::width * 9);
-    static_assert(L::back >= L::margin && L::back + 3 * L::button + 2 * L::gap == L::right);
-    static_assert(L::footer + 16 < L::height && L::footer > 181);
-    assert(display_path("disc.iso", 8) == "disc.iso");
-    assert(display_path("abcdefghijk", 7) == "ab...jk");
-    for (size_t limit = 0; limit < 100; ++limit) {
-        auto text = display_path("ééé" + std::string(200, 'x') + "ééé", limit);
-        assert(text.size() <= limit);
-        assert(nlohmann::json(text).dump().size() >= 2); // Reject split UTF-8 sequences.
-    }
+    ShimmyGameDescriptor game{};
+    game.id = "dutyfree2000";
+    game.version = "1.1.0";
+    ShimmyWizardState state{};
+    shimmy_wizard_init(&state, &game);
+    assert(!shimmy_wizard_go_next(&state));
+    assert(!shimmy_wizard_go_back(&state));
+    assert(shimmy_wizard_set_media(&state, "disc.iso"));
+    assert(shimmy_wizard_go_next(&state) && state.step == SHIMMY_STEP_DESTINATION);
+    shimmy_wizard_set_destination(&state, "");
+    assert(!shimmy_wizard_go_next(&state));
+    shimmy_wizard_set_destination(&state, folder.c_str());
+    assert(shimmy_wizard_go_next(&state) && state.step == SHIMMY_STEP_READY);
+    assert(shimmy_wizard_go_back(&state) && state.step == SHIMMY_STEP_DESTINATION);
+    assert(shimmy_compare_versions("1.0.0", game.version).tone == SHIMMY_TONE_POSITIVE);
+    assert(shimmy_compare_versions("1.1.0", game.version).tone == SHIMMY_TONE_NEUTRAL);
+    assert(shimmy_compare_versions("2.0.0", game.version).tone == SHIMMY_TONE_WARNING);
+    auto target = folder / "shimmy-version";
+    fs::create_directories(target);
+    std::ofstream(target / "version.txt") << "1.1.0-beta.2";
+    game.version = "1.1.0-beta.10";
+    shimmy_wizard_set_destination(&state, target.c_str());
+    assert(state.version_summary.relation == SHIMMY_VER_UPGRADE);
+    fs::remove(target / "version.txt");
+    fs::remove(target);
+    shimmy_wizard_destroy(&state);
 }
 
 int main(int argc, char **argv) {
@@ -188,23 +132,13 @@ int main(int argc, char **argv) {
         assert(body.find(std::string("dfs::sys::") + call) != std::string::npos);
     }
     auto setup = read_str(root / "packaging/windows/setup.cpp");
-    auto comparison = setup.find("void comparison()");
-    auto show = setup.find("void show()", comparison);
-    assert(comparison < show && show != std::string::npos);
-    auto version_box = setup.substr(comparison, show - comparison);
-    assert(version_box.find("version_id") != std::string::npos);
-    assert(version_box.find("WS_VSCROLL") == std::string::npos);
-    for (auto required : {"SPI_GETNONCLIENTMETRICS", "DEFAULT_GUI_FONT", "BS_AUTOCHECKBOX",
-                          "Create Start Menu shortcut", "Create Desktop shortcut",
-                          "SHGetKnownFolderPath", "FOLDERID_ProgramFiles", "ProgramW6432",
-                          "ProgramFiles", "FOLDERID_CommonPrograms", "FOLDERID_PublicDesktop",
-                          "FOLDERID_LocalAppData", "InstallLocation", "HKEY_LOCAL_MACHINE",
-                          "HKEY_CURRENT_USER", "installer::uninstall_values",
+    for (auto required : {"SHGetKnownFolderPath", "FOLDERID_Programs", "FOLDERID_Desktop",
+                          "InstallLocation", "HKEY_CURRENT_USER", "installer::uninstall_values",
                           "CLSID_ShellLink", "SetPath(game.c_str())",
                           "SetWorkingDirectory(directory.c_str())",
-                          "SetIconLocation(game.c_str(), 0)", "IID_IPersistFile",
-                          "WrapModeTileFlipXY"})
+                          "SetIconLocation(game.c_str(), 0)", "IID_IPersistFile"})
         assert(setup.find(required) != std::string::npos);
+    assert(setup.find("HKEY_LOCAL_MACHINE") == std::string::npos);
     assert(setup.find("CSIDL_LOCAL_APPDATA") == std::string::npos);
     assert(setup.find("C:\\\\Program Files") == std::string::npos);
     assert(setup.find("Chequered Ink") == std::string::npos);
@@ -213,7 +147,7 @@ int main(int argc, char **argv) {
     assert(android_setup.find("Chequered Ink") == std::string::npos);
     assert(android_setup.find("chequered.ink") == std::string::npos);
     auto manifest = read_str(root / "packaging/windows/installer.manifest");
-    assert(manifest.find("requireAdministrator") != std::string::npos);
+    assert(manifest.find("asInvoker") != std::string::npos);
     assert(manifest.find("PerMonitorV2") != std::string::npos);
     auto build_cmake = read_str(root / "packaging/build.cmake");
     assert(build_cmake.find("-luuid") != std::string::npos);

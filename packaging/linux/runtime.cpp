@@ -25,7 +25,7 @@ void installer::install_runtime(const fs::path &stage, const fs::path &destinati
             << command << "\"\n";
 #ifdef DF_GUI_INSTALLER
     desktop << "Icon=";
-    for (char ch : fs::absolute(destination.parent_path() / "dutyfree2000-title.png").string()) {
+    for (char ch : fs::absolute(destination.parent_path() / "dutyfree2000.png").string()) {
         if (ch == '\\') desktop << '\\';
         desktop << ch;
     }
