@@ -298,6 +298,13 @@ static void test_pair_reads_old() {
     p.add(U(ADD, XYZW, 2, 1, 1), Ls(MOVE, XYZW, 3, 1));   // vf1 = vf1 + vf2 in the upper, vf3 = vf1 in the lower
     p.end(); run(v, p);
     CHECK(vf(v, 1, 0) == 6 && vf(v, 3, 0) == 1);
+    // Rewrite each half at the same PC without resetting the machine.
+    p.w[0] = (p.w[0] & 0xffffffff00000000ull) | Ls(DIV, 0, 1, 2);
+    run(v, p);
+    CHECK(v->q == 5.f / 6.f && vf(v, 1, 0) == 11);
+    p.w[0] = (uint64_t(U(SUB, XYZW, 2, 1, 1)) << 32) | uint32_t(p.w[0]);
+    run(v, p);
+    CHECK(v->q == 5.f / 11.f && vf(v, 1, 0) == 6);
 }
 
 int main() {

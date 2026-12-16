@@ -420,32 +420,46 @@ static inline __attribute__((always_inline)) void lower(Ctx &c, uint32_t code, u
     (void)ftfs;
 }
 
+// Compare the instruction itself so partial MPG writes, resets and direct
+// micro-memory writes all invalidate exactly the affected pair.
+struct DecodedPair {
+    uint32_t lo, hi;
+    uint16_t special;
+    uint8_t upper, form, lower, fs, ft;
+};
+
+static const DecodedPair &decode(const VU1 &v, uint32_t pc) {
+    static thread_local DecodedPair cache[2048]{};
+    auto &p = cache[pc];
+    uint32_t lo, hi;
+    std::memcpy(&lo, v.micro + pc * 8, 4);
+    std::memcpy(&hi, v.micro + pc * 8 + 4, 4);
+    if (p.lo != lo || p.hi != hi) {
+        p = {lo, hi, uint16_t(lo & 2047), uint8_t(hi & 63), uint8_t((hi >> 6) & 31),
+             uint8_t(lo >> 25), uint8_t((lo >> 11) & 31), uint8_t((lo >> 16) & 31)};
+    }
+    return p;
+}
+
 template <bool Static, uint32_t Lo = 0, uint32_t Hi = 0, uint32_t Upper = 0,
           uint32_t Form = 0, uint32_t Lower = 0, uint32_t Special = 0>
 static inline __attribute__((always_inline)) void pair(Ctx &c, uint32_t pc) {
     VU1 *v = c.v;
-    uint32_t lo = Lo, hi = Hi;
-    if constexpr (!Static) {
-        std::memcpy(&lo, v->micro + pc * 8, 4);
-        std::memcpy(&hi, v->micro + pc * 8 + 4, 4);
-        std::memcpy(c.snap_vf, v->vf, sizeof c.snap_vf);
-    } else if constexpr (!(Hi & 0x80000000u)) {
+    DecodedPair p{Lo, Hi, Special, Upper, Form, Lower, uint8_t((Lo >> 11) & 31), uint8_t((Lo >> 16) & 31)};
+    if constexpr (!Static) p = decode(*v, pc);
+    const auto lo = p.lo, hi = p.hi;
+    if (!(hi & 0x80000000u) && (p.lower == 1 || p.lower == 0x40)) {
         // Lower vector operands can only read fs and ft from the old state.
-        constexpr uint32_t fs = (Lo >> 11) & 31, ft = (Lo >> 16) & 31;
+        const auto fs = p.fs, ft = p.ft;
         std::memcpy(c.snap_vf[fs], v->vf[fs], sizeof v->vf[fs]);
-        if constexpr (ft != fs) std::memcpy(c.snap_vf[ft], v->vf[ft], sizeof v->vf[ft]);
+        if (ft != fs && p.lower == 0x40) std::memcpy(c.snap_vf[ft], v->vf[ft], sizeof v->vf[ft]);
     }
     c.snap_mac = v->mac; c.snap_status = v->status; c.snap_clip = v->clip;
     c.branch = false; c.absolute = false;
     c.lower_word = lo; c.upper_word = hi;
     if (hi & 0x80000000u) v->i_reg = vin(lo);
-    if constexpr (Static) {
-        upper(c, Hi, Upper, Form);
-        if constexpr (!(Hi & 0x80000000u)) lower(c, Lo, Lower, Special);
-    } else {
-        upper(c, hi, hi & 0x3F, (hi >> 6) & 31);
-        if (!(hi & 0x80000000u)) lower(c, lo, lo >> 25, lo & 0x7FF);
-    }
+    upper(c, hi, p.upper, p.form);
+    if (!(hi & 0x80000000u) && lo != 0x8000033cu) lower(c, lo, p.lower, p.special);
 }
 
 #ifdef TS_VU1_GENERATED

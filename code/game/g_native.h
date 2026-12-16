@@ -46,7 +46,8 @@ struct EnvironmentGlobals {
         bases, escort, numEscorts, levelportals, currentplayer, levelpads, levellinks, soundbuffers,
         thissoundbuf, sound_core, sound_voice, soundbatch, soundbatchlen, num_instances,
         num_deleted_instances, doclip, disptunenums, gv_tune, numfreeitems, freeitems, addptr,
-        testptr, drawptr, numzbvals, numglows, numflarefx, numtorches, zbuffer, zbval;
+        testptr, drawptr, numzbvals, numglows, numflarefx, numtorches, zbuffer, zbval, sounds,
+        scratchbuffer, ioploadbuf, fileSize, fileLoadTo, sceSdTransToIOP, sceSdRemote;
 };
 
 struct UtilGlobals {
@@ -170,6 +171,7 @@ struct Call {
     void soundSetChannel();
     void soundBatchAdd();
     void soundBatchReset();
+    void soundLoad();
     void obRestart();
     void obLoadSetClip();
     void obInstDelete();

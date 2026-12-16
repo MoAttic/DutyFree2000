@@ -187,6 +187,36 @@ void Call::soundBatchAdd() {
 void Call::soundBatchReset() {
     slot(globals.env.soundbatchlen) = 0;
 }
+void Call::soundLoad() {
+    const auto &e = globals.env;
+    const uint32_t entry = e.sounds + arg(0) * 36u;
+    if (word(entry + 24)) return;
+    const uint32_t file = word(entry + 4);
+    const int32_t size = static_cast<int32_t>(nestedCall(e.fileSize, 32, {file}));
+    nestedCall(e.fileLoadTo, 32, {file, e.scratchbuffer, static_cast<uint32_t>(size)});
+    int32_t len = size - 64;
+    if (len < 0) len = 0;
+    const uint32_t data = e.scratchbuffer + 64;
+    if (len >= 16) {
+        while (len & 0x3f) {
+            std::memcpy(memory<uint8_t>(data + static_cast<uint32_t>(len), 16),
+                        memory<uint8_t>(data + static_cast<uint32_t>(len - 16), 16), 16);
+            len += 16;
+        }
+    }
+    const uint32_t iop_buf = word(e.ioploadbuf);
+    nestedCall(e.sceSdTransToIOP, 32, {data, iop_buf, static_cast<uint32_t>(len), 1});
+    auto *buf = memory<SoundBuffer>(word(e.thissoundbuf));
+    const uint32_t spu_addr = buf->current;
+    slot(entry + 24) = spu_addr;
+    slot(entry + 32) = static_cast<uint32_t>(len);
+    buf->current += static_cast<uint32_t>(len);
+    buf->remaining -= static_cast<uint32_t>(len);
+    // Synchronous host SPU transfer completes immediately; skip the PS2 hardware busy loop.
+    nestedCall(e.sceSdRemote, 48,
+               {1, 0x80d0, 1, 0, iop_buf, spu_addr, static_cast<uint32_t>(len)});
+    nestedCall(e.sceSdRemote, 32, {1, 0x80f0, 1, 1});
+}
 
 void Call::obRestart() {
     slot(globals.env.num_instances) = 0;

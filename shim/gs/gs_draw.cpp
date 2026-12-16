@@ -160,6 +160,10 @@ inline uint32_t texel(const Tex &t, const TexLevel &level, int u, int v) {
     return texture_color(t, gs_px_read(t.psm, level.tbp, level.tbw, u, v));
 }
 
+inline __m128 channels(uint32_t rgba) {
+    return _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(rgba)));
+}
+
 inline __m128 bilinear(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11, float fu, float fv) {
     auto weighted = [](uint32_t c, float weight) {
         auto channels = _mm_cvtepu8_epi32(_mm_cvtsi32_si128(c));
@@ -168,6 +172,58 @@ inline __m128 bilinear(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11, f
     auto sum = _mm_add_ps(weighted(c00, (1 - fu) * (1 - fv)), weighted(c10, fu * (1 - fv)));
     sum = _mm_add_ps(sum, weighted(c01, (1 - fu) * fv));
     return _mm_add_ps(sum, weighted(c11, fu * fv));
+}
+
+// The indexed page repeats every 128 by 64 texels. The GS swaps byte
+// bit five between columns, so apply that bit separately from the sum.
+inline uint32_t index8(const uint32_t *palette, uint32_t col, uint32_t row) {
+    const uint32_t byte = ((col + (row & ~32u)) ^ (row & 32u)) & 0x3fffff;
+    return palette[reinterpret_cast<const uint8_t *>(gs_vram)[byte]];
+}
+
+inline __m128 linear8_level(const Tex &tex, const TexLevel &l, const uint32_t *palette, float s, float t) {
+    static constexpr auto cols = [] {
+        std::array<uint16_t, 128> result{};
+        for (int i = 0; i < 128; ++i) {
+            auto loc = gs_locate(PSMT8, 0, 0, i, 0);
+            result[i] = loc.word * 4 + loc.shift / 8;
+        }
+        return result;
+    }();
+    static constexpr auto rows = [] {
+        std::array<uint16_t, 64> result{};
+        for (int i = 0; i < 64; ++i) {
+            auto loc = gs_locate(PSMT8, 0, 0, 0, i);
+            result[i] = loc.word * 4 + loc.shift / 8;
+        }
+        return result;
+    }();
+    auto col = [&](int x) {
+        x = wrap1(x, tex.wms, l.w, l.minu, l.maxu);
+        return ((x >> 7) << 13) + cols[x & 127];
+    };
+    auto row = [&](int y) {
+        y = wrap1(y, tex.wmt, l.h, l.minv, l.maxv);
+        return (l.tbp << 8) + (((y >> 6) * (l.tbw >> 1)) << 13) + rows[y & 63];
+    };
+    s -= 0.5f;
+    t -= 0.5f;
+    const int x = int(std::floor(s)), y = int(std::floor(t));
+    const float fu = s - x, fv = t - y;
+    g_texture_samples += 4;
+    if (fu == 0 || fv == 0) {
+        const uint32_t c0 = col(x);
+        const uint32_t r0 = row(y);
+        const auto first = index8(palette, c0, r0);
+        const float fraction = fu + fv;
+        if (!fraction) return channels(first);
+        const auto second = index8(palette, fu ? uint32_t(col(x + 1)) : c0, fv ? row(y + 1) : r0);
+        return bilinear(first, second, 0, 0, fraction, 0);
+    }
+    const auto a = col(x), b = col(x + 1);
+    const auto c = row(y), d = row(y + 1);
+    return bilinear(index8(palette, a, c), index8(palette, b, c),
+                    index8(palette, a, d), index8(palette, b, d), fu, fv);
 }
 
 inline void sample_level(const Tex &t, int index, bool linear, float u, float v,
@@ -181,20 +237,34 @@ inline void sample_level(const Tex &t, int index, bool linear, float u, float v,
         r = c & 255; g = (c >> 8) & 255; b = (c >> 16) & 255; a = c >> 24;
         return;
     }
+    if (t.psm == PSMT8 && t.cps == PSMCT32) {
+        float rgba[4];
+        _mm_storeu_ps(rgba, linear8_level(t, level, t.palette, u, v));
+        r = rgba[0]; g = rgba[1]; b = rgba[2]; a = rgba[3];
+        return;
+    }
     float uu = u - 0.5f, vv = v - 0.5f;
     int u0 = (int)std::floor(uu), v0 = (int)std::floor(vv);
     float fu = uu - u0, fv = vv - v0;
+    // Preserve the logical sample count even when taps have zero weight.
+    if (fu == 0 || fv == 0) {
+        const auto first = texel(t, level, u0, v0);
+        const float fraction = fu + fv;
+        const auto second = fraction ? texel(t, level, u0 + (fu != 0), v0 + (fv != 0)) : first;
+        g_texture_samples += fraction ? 2 : 3;
+        float rgba[4];
+        _mm_storeu_ps(rgba, bilinear(first, second, 0, 0, fraction, 0));
+        r = rgba[0]; g = rgba[1]; b = rgba[2]; a = rgba[3];
+        return;
+    }
     // Wrap each axis once per pair of taps.
     uint32_t c00, c10, c01, c11;
-    if (t.psm == PSMCT32 || (t.psm == PSMT8 && t.cps == PSMCT32)) {
+    if (t.psm == PSMCT32) {
         const int x0 = wrap1(u0, t.wms, level.w, level.minu, level.maxu);
         const int x1 = wrap1(u0 + 1, t.wms, level.w, level.minu, level.maxu);
         const int y0 = wrap1(v0, t.wmt, level.h, level.minv, level.maxv);
         const int y1 = wrap1(v0 + 1, t.wmt, level.h, level.minv, level.maxv);
-        auto read = [&](int x, int y) {
-            if (t.psm == PSMCT32) return gs_vram[gs_word32(level.tbp, level.tbw, x, y)];
-            return t.palette[gs_px_read(PSMT8, level.tbp, level.tbw, x, y)];
-        };
+        auto read = [&](int x, int y) { return gs_vram[gs_word32(level.tbp, level.tbw, x, y)]; };
         c00 = read(x0, y0); c10 = read(x1, y0);
         c01 = read(x0, y1); c11 = read(x1, y1);
         g_texture_samples += 4;
@@ -446,12 +516,15 @@ inline float inverse_q(float q) { return q != 0 ? 1.0f / q : 0; }
 
 inline void put_vertex_pixel(const Target &T, const Scanline &line, int x, int y, uint32_t z, float r, float g, float b, float a,
                              float f, float s, float t, float q, bool uv) {
-    if (T.tme && !uv) {
-        const float iq = inverse_q(q);
-        s = s * iq * T.tex.levels[0].w;
-        t = t * iq * T.tex.levels[0].h;
-    }
-    put_pixel(T, line, x, y, z, r, g, b, a, f, s, t, T.tme ? texture_lod(T.tex, q, uv) : 0);
+    // Reject hidden pixels before the perspective divide and LOD calculation.
+    shade(T, line, x, y, z, r, g, b, a, f, [&](float &cr, float &cg, float &cb, float &ca) {
+        if (!uv) {
+            const float iq = inverse_q(q);
+            s = s * iq * T.tex.levels[0].w;
+            t = t * iq * T.tex.levels[0].h;
+        }
+        sample(T.tex, s, t, texture_lod(T.tex, q, uv), cr, cg, cb, ca);
+    });
 }
 
 Target make_target(const Ctx &c, bool tme, bool abe, bool fge) {
@@ -521,13 +594,6 @@ Target make_target(const Ctx &c, bool tme, bool abe, bool fge) {
 template<bool Blend16 = false, bool MaskDepth = false>
 inline void write_color(const Target &, const Scanline &, int, int, uint32_t, __m128);
 
-// The indexed page repeats every 128 by 64 texels. The GS swaps byte
-// bit five between columns, so apply that bit separately from the sum.
-inline uint32_t index8(const uint32_t *palette, uint32_t col, uint32_t row) {
-    const uint32_t byte = ((col + (row & ~32u)) ^ (row & 32u)) & 0x3fffff;
-    return palette[reinterpret_cast<const uint8_t *>(gs_vram)[byte]];
-}
-
 inline const uint32_t *sprite_palette(const Tex &tex, uint32_t *expanded) {
     if (tex.cps == PSMCT32) return tex.palette;
     const int entries = tex.psm == PSMT8 ? 256 : 16;
@@ -535,40 +601,31 @@ inline const uint32_t *sprite_palette(const Tex &tex, uint32_t *expanded) {
     return expanded;
 }
 
-inline __m128 linear8(const Tex &tex, const uint32_t *palette, float s, float t) {
-    static constexpr auto cols = [] {
-        std::array<uint16_t, 128> result{};
-        for (int i = 0; i < 128; ++i) {
-            auto loc = gs_locate(PSMT8, 0, 0, i, 0);
-            result[i] = loc.word * 4 + loc.shift / 8;
-        }
-        return result;
-    }();
-    static constexpr auto rows = [] {
-        std::array<uint16_t, 64> result{};
-        for (int i = 0; i < 64; ++i) {
-            auto loc = gs_locate(PSMT8, 0, 0, 0, i);
-            result[i] = loc.word * 4 + loc.shift / 8;
-        }
-        return result;
-    }();
-    const auto &l = tex.levels[0];
-    auto col = [&](int x) {
-        x = wrap1(x, tex.wms, l.w, l.minu, l.maxu);
-        return ((x >> 7) << 13) + cols[x & 127];
-    };
-    auto row = [&](int y) {
-        y = wrap1(y, tex.wmt, l.h, l.minv, l.maxv);
-        return (l.tbp << 8) + (((y >> 6) * (l.tbw >> 1)) << 13) + rows[y & 63];
-    };
-    s -= 0.5f;
-    t -= 0.5f;
-    const int x = int(std::floor(s)), y = int(std::floor(t));
-    const auto a = col(x), b = col(x + 1);
-    const auto c = row(y), d = row(y + 1);
-    g_texture_samples += 4;
-    return bilinear(index8(palette, a, c), index8(palette, b, c),
-                    index8(palette, a, d), index8(palette, b, d), s - x, t - y);
+inline __m128 sample_linear8(const Tex &tex, const uint32_t *palette, float s, float t, float q, bool uv) {
+    float u = s, v = t;
+    if (!uv) {
+        const float iq = inverse_q(q);
+        u = s * iq * tex.levels[0].w;
+        v = t * iq * tex.levels[0].h;
+    }
+    if (!std::isfinite(u) || !std::isfinite(v)) return _mm_setzero_ps();
+    u = std::clamp(u, -1073741824.0f, 1073741824.0f);
+    v = std::clamp(v, -1073741824.0f, 1073741824.0f);
+    if (tex.single_filter) return linear8_level(tex, tex.levels[0], palette, u, v);
+    const float lod = texture_lod(tex, q, uv);
+    if (lod <= 0) return linear8_level(tex, tex.levels[0], palette, u, v);
+    const float clod = std::min(lod, static_cast<float>(tex.max_level));
+    const bool interpolate = tex.min_filter & 1;
+    const int level = static_cast<int>(clod + (interpolate ? 0.0f : 0.5f));
+    const float scale = 1.0f / (1 << level);
+    auto rgba = linear8_level(tex, tex.levels[level], palette, u * scale, v * scale);
+    const float fraction = clod - level;
+    if (interpolate && fraction > 0) {
+        const float next_scale = scale * 0.5f;
+        const auto next = linear8_level(tex, tex.levels[level + 1], palette, u * next_scale, v * next_scale);
+        rgba = _mm_add_ps(rgba, _mm_mul_ps(_mm_set1_ps(fraction), _mm_sub_ps(next, rgba)));
+    }
+    return rgba;
 }
 
 // ---- triangles ----
@@ -613,11 +670,18 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
     const float dt = tme ? (db0 * v0.t + db1 * v1.t + db2 * v2.t) : 0.0f;
     const float dq = (tme && !v2.uv) ? (db0 * v0.q + db1 * v1.q + db2 * v2.q) : 0.0f;
     const float df = fge ? (db0 * v0.f + db1 * v1.f + db2 * v2.f) : 0.0f;
-    const bool modulated = tme && v2.uv && T.tex.single_filter && T.tex.mag_linear &&
+    const bool linear_mips = T.tex.single_filter
+        ? T.tex.mag_linear
+        : (T.tex.mag_linear && (T.tex.min_filter == 4 || T.tex.min_filter == 5));
+    const bool modulated = tme && linear_mips &&
                            T.tex.psm == PSMT8 && T.tex.tfx == 0 && T.tex.tcc &&
-                           !fge && !T.ate && !T.date && !T.fbmask && T.fpsm == PSMCT16 &&
-                           abe && !T.pabe && T.ab_a == 0 && T.ab_b == 1 && T.ab_c == 0 && T.ab_d == 1 &&
-                           T.zte && T.ztst == 2;
+                           !fge && !T.ate && !T.date && !T.fbmask &&
+                           (T.fpsm == PSMCT16 || T.fpsm == PSMCT32) &&
+                           (!abe || (!T.pabe && T.ab_a == 0 && (T.ab_b == 1 || T.ab_b == 2) &&
+                                     T.ab_c == 0 && T.ab_d == 1)) &&
+                           (!T.zte || T.ztst == 2 || T.ztst == 1);
+    const bool check_gequal = T.zte && T.ztst == 2;
+    const bool blend16 = abe && T.fpsm == PSMCT16;
     uint32_t expanded[256];
     const uint32_t *palette = modulated ? sprite_palette(T.tex, expanded) : nullptr;
     for (int y = y0; y <= y1; ++y) {
@@ -644,26 +708,51 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
         float f = fge ? (b0 * v0.f + b1 * v1.f + b2 * v2.f) : 0.0f;
         const Scanline line(T, y);
         // GS coordinates are multiples of 1/16, so scanline stepping is exact.
-        for (int x = x0 + first; x <= x0 + last; ++x) {
-            uint32_t z = zf < 0 ? 0 : (zf > 4294967295.0 ? 0xFFFFFFFFu : (uint32_t)zf);
-            if (modulated) {
+        if (modulated) {
+            for (int x = x0 + first; x <= x0 + last; ++x) {
+                uint32_t z = zf < 0 ? 0 : (zf > 4294967295.0 ? 0xFFFFFFFFu : (uint32_t)zf);
                 z = std::min(z, T.zmax);
-                const auto loc = line.depth.at(x);
-                if (z < ((gs_vram[loc.word] >> loc.shift) & loc.mask)) {
-                    ++g_ztest_fail;
-                } else {
-                    const auto src = _mm_mul_ps(linear8(T.tex, palette, s, t), _mm_set_ps(a, b, g, r));
-                    const auto scaled = _mm_mul_ps(src, _mm_set1_ps(1.f / 128));
-                    write_color<true>(T, line, x, y, z, _mm_min_ps(scaled, _mm_set1_ps(255)));
-                    ++gs_pixels_drawn;
-                    ++g_blended;
+                GsPixelLocation dloc{};
+                bool pass = true;
+                if (check_gequal) {
+                    dloc = line.depth.at(x);
+                    if (z < ((gs_vram[dloc.word] >> dloc.shift) & dloc.mask)) {
+                        ++g_ztest_fail;
+                        pass = false;
+                    }
                 }
-            } else {
-                put_vertex_pixel(T, line, x, y, z, r, g, b, a, f, s, t, q, v2.uv);
+                if (pass) {
+                    const auto src = _mm_mul_ps(sample_linear8(T.tex, palette, s, t, q, v2.uv), _mm_set_ps(a, b, g, r));
+                    const auto scaled = _mm_mul_ps(src, _mm_set1_ps(1.f / 128));
+                    const auto color = _mm_min_ps(_mm_max_ps(scaled, _mm_setzero_ps()), _mm_set1_ps(255));
+                    if (blend16) {
+                        if (check_gequal) {
+                            write_color<true, true>(T, line, x, y, z, color);
+                            if (!T.zmsk) store_pixel(dloc, z);
+                        } else {
+                            write_color<true>(T, line, x, y, z, color);
+                        }
+                        ++gs_pixels_drawn;
+                        ++g_blended;
+                    } else if (check_gequal) {
+                        write_color<false, true>(T, line, x, y, z, color);
+                        if (!T.zmsk) store_pixel(dloc, z);
+                    } else {
+                        write_color(T, line, x, y, z, color);
+                    }
+                }
+                r += dr; g += dg; b += db; a += da;
+                zf += dz;
+                s += ds; t += dt; q += dq;
             }
-            r += dr; g += dg; b += db; a += da;
-            zf += dz;
-            s += ds; t += dt; q += dq; f += df;
+        } else {
+            for (int x = x0 + first; x <= x0 + last; ++x) {
+                uint32_t z = zf < 0 ? 0 : (zf > 4294967295.0 ? 0xFFFFFFFFu : (uint32_t)zf);
+                put_vertex_pixel(T, line, x, y, z, r, g, b, a, f, s, t, q, v2.uv);
+                r += dr; g += dg; b += db; a += da;
+                zf += dz;
+                s += ds; t += dt; q += dq; f += df;
+            }
         }
     }
 }
@@ -688,10 +777,6 @@ inline uint32_t texture_offset(GsPixelLocation loc) {
     // Use byte addresses directly for the frequent 8-bit palette lookup.
     if (loc.mask == 255) return 4 * loc.word + loc.shift / 8;
     return 8 * loc.word + loc.shift / 4;
-}
-
-inline __m128 channels(uint32_t rgba) {
-    return _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(rgba)));
 }
 
 template<class Read>

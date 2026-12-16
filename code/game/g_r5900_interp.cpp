@@ -33,13 +33,12 @@ struct Cpu {
     }
     template <class T> T load(u32 a) {
         T v;
-        if (!PS2Runtime::isSpecialAddress(a)) {
-            auto p = a & PS2_RAM_MASK;
-            if (p > PS2_RAM_SIZE - sizeof(T))
-                rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
+        const auto p = a & 0x1fffffffu;
+        if (p <= PS2_RAM_SIZE - sizeof(T)) [[likely]] {
             std::memcpy(&v, ram + p, sizeof v);
             return v;
         }
+        if (p < PS2_RAM_SIZE) rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
         if constexpr (sizeof(T) == 1)
             return rt.Load8(ram, &c, a);
         if constexpr (sizeof(T) == 2)
@@ -52,13 +51,12 @@ struct Cpu {
             return rt.Load128(ram, &c, a);
     }
     template <class T> void store(u32 a, T v) {
-        if (!PS2Runtime::isSpecialAddress(a)) {
-            auto p = a & PS2_RAM_MASK;
-            if (p > PS2_RAM_SIZE - sizeof(T))
-                rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
+        const auto p = a & 0x1fffffffu;
+        if (p <= PS2_RAM_SIZE - sizeof(T)) [[likely]] {
             std::memcpy(ram + p, &v, sizeof v);
             return;
         }
+        if (p < PS2_RAM_SIZE) rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
         if constexpr (sizeof(T) == 1)
             rt.Store8(ram, &c, a, v);
         if constexpr (sizeof(T) == 2)
@@ -807,8 +805,8 @@ struct Cpu {
                     v[dest][i] = z[i];
             }
     }
-    void execute() {
-        w = load<u32>(c.pc);
+    void execute(u32 instruction) {
+        w = instruction;
         ++c.insn_count;
         ++c.cop0_count;
         // SLL zero, zero, 0 is the architectural NOP, including in delay slots.
@@ -818,11 +816,17 @@ struct Cpu {
         }
         s = (w >> 21) & 31;
         t = (w >> 16) & 31;
+        u64 a = reg(s), b = reg(t), imm = i64(int16_t(w));
+        u32 addr = a + imm, op = w >> 26;
+        if (op == 9 || op == 35 || op == 43) {
+            if (op == 43) store(addr, u32(b));
+            else word(t, op == 9 ? addr : load<u32>(addr));
+            c.r[0] = _mm_setzero_si128();
+            return;
+        }
         d = (w >> 11) & 31;
         h = (w >> 6) & 31;
         f = w & 63;
-        u64 a = reg(s), b = reg(t), imm = i64(int16_t(w));
-        u32 addr = a + imm, op = w >> 26;
         switch (op) {
         case 0:
             special(a, b);
@@ -860,7 +864,6 @@ struct Cpu {
             branch(i64(a) > 0, op & 16);
             break;
         case 8:
-        case 9:
             word(t, addr);
             break;
         case 10:
@@ -917,9 +920,6 @@ struct Cpu {
         case 38:
             merge<u32>(addr, op == 34, false);
             break;
-        case 35:
-            word(t, load<u32>(addr));
-            break;
         case 36:
             put(t, load<uint8_t>(addr));
             break;
@@ -938,9 +938,6 @@ struct Cpu {
         case 42:
         case 46:
             merge<u32>(addr, op == 42, true);
-            break;
-        case 43:
-            store(addr, u32(b));
             break;
         case 44:
         case 45:
@@ -1000,13 +997,17 @@ struct Cpu {
             }
             next = pc + 4;
             delay = transfer = false;
-            execute();
+            // The aligned main instruction is already checked above. A delay
+            // slot can cross the end of RAM and still needs a mapped load.
+            u32 instruction;
+            std::memcpy(&instruction, ram + physical, sizeof instruction);
+            execute(instruction);
             lookup = delay;
             if (delay) {
                 c.branch_pc = pc;
                 c.in_delay_slot = true;
                 c.pc = pc + 4;
-                execute();
+                execute(load<u32>(c.pc));
                 c.in_delay_slot = false;
                 if (transfer && next == resume) {
                     c.pc = next;

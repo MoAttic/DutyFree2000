@@ -482,6 +482,7 @@ soundCreateBuffer	sound/sound.c	0x002044A0	0x00204240	0x002044A0	promoted
 soundSetChannel	sound/sound.c	0x002048F8	0x00204698	0x002048F8	promoted
 soundBatchAdd	sound/sound.c	0x00204908	0x002046A8	0x00204908	promoted
 soundBatchReset	sound/sound.c	0x002049B8	0x00204758	0x002049B8	promoted
+soundLoad	sound/sound.c	0x002052B8	0x00205058	0x002052B8	promoted
 obRestart	ob/ob.c	0x0025D188	0x0025A538	0x0025D4B8	promoted
 obLoadSetClip	ob/ob.c	0x0025EB28	0x0025BED8	0x0025EE58	promoted
 obInstDelete	ob/ob.c	0x00260A58	0x0025DDF8	0x00260D88	promoted

@@ -409,8 +409,8 @@ static void sprite_equivalence() {
     }
 }
 
-static void modulated_strip(int palette_format) {
-    target(PSMCT16);
+static void modulated_strip(int palette_format, int frame, bool blend) {
+    target(frame);
     for (unsigned i = 0; i < (1u << 20); ++i) gs_vram[i] = i * 0x9e3779b9u;
     reg(R_TEXA, 0x40ull | 0xbfull << 32);
     reg(R_TEX0_1, (tex0(0x1000, PSMT8, 7, 7) & ~(1ull << 35)) | 0x1800ull << 37 |
@@ -421,9 +421,9 @@ static void modulated_strip(int palette_format) {
     reg(R_ALPHA_1, 0x44);
     reg(R_DTHE, 1);
     reg(R_DIMX, 0x0123456701234567ull);
-    auto draw = [](int test) {
+    auto draw = [blend](int test) {
         reg(R_TEST_1, test);
-        reg(R_PRIM, 0x15c);
+        reg(R_PRIM, blend ? 0x15c : 0x11c);
         reg(R_RGBAQ, 0xf3908742);
         vertex(0, 0, 0, 0, 0x8000);
         vertex(128, 0, 150, 0, 0x7000);
@@ -515,6 +515,55 @@ static void raster_workload() {
     check_frame();
 }
 
+static void modulated_stq_strip(int palette, int frame, bool blend, bool mipmapped) {
+    target(frame);
+    constexpr uint64_t texture = 0x1000, mip = 0x1400, clut = 0x1800;
+    for (int i = 0; i < 256; ++i)
+        gs_px_write(palette, clut, 1, i & 15, i >> 4,
+                    palette == PSMCT32 ? (0x20u + (i * 3 & 0x7f)) << 24 | uint32_t(i * 37 & 255) << 16 |
+                                             uint32_t(i * 19 & 255) << 8 | uint32_t(i * 7 & 255)
+                                       : uint32_t(i * 137 & 0xffff));
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) {
+            gs_px_write(PSMT8, texture, 2, x, y, (x * 7 + y * 13) & 255);
+            gs_px_write(PSMT8, mip, 2, x >> 1, y >> 1, (x * 11 + y * 5 + 17) & 255);
+        }
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 128; ++x) {
+            gs_px_write(frame, 0, 2, x, y, (x * 29 + y * 41) & 0xffff);
+            gs_px_write(PSMZ16, 0x800, 2, x, y, 0x8000);
+        }
+    reg(R_TEX0_1, texture | 2ull << 14 | uint64_t(PSMT8) << 20 | 6ull << 26 | 6ull << 30 |
+                      1ull << 34 | clut << 37 | uint64_t(palette) << 51 | 1ull << 61);
+    reg(R_MIPTBP1_1, mip | 2ull << 14);
+    reg(R_TEX1_1, mipmapped ? (1ull << 2 | 1ull << 5 | 5ull << 6) : (1ull << 5 | 1ull << 6));
+    reg(R_ZBUF_1, 0x40 | 2ull << 24);
+    reg(R_ALPHA_1, 0x44);
+    reg(R_DTHE, 1);
+    reg(R_DIMX, 0x0123456701234567ull);
+    auto stq_vtx = [](int x, int y, float s, float t, float q, uint32_t rgba, uint32_t z) {
+        uint32_t sb, tb, qb;
+        std::memcpy(&sb, &s, 4); std::memcpy(&tb, &t, 4); std::memcpy(&qb, &q, 4);
+        reg(R_RGBAQ, uint64_t(rgba) | uint64_t(qb) << 32);
+        reg(R_ST, uint64_t(sb) | uint64_t(tb) << 32);
+        reg(R_XYZ2, uint64_t(x * 16) | uint64_t(y * 16) << 16 | uint64_t(z) << 32);
+    };
+    auto draw = [blend, stq_vtx](int test) {
+        reg(R_TEST_1, test);
+        reg(R_PRIM, blend ? 0x5c : 0x1c);
+        stq_vtx(0, 0, 0.0f, 0.0f, 1.0f, 0xf3908742, 0x8000);
+        stq_vtx(128, 0, 1.2f, 0.1f, 0.6f, 0xd0a06050, 0x7000);
+        stq_vtx(0, 128, 0.1f, 1.3f, 0.5f, 0x407283ff, 0x9000);
+        stq_vtx(128, 128, 1.4f, 1.5f, 0.35f, 0x6090a0c0, 0x9500);
+    };
+    std::vector<uint32_t> initial(gs_vram, gs_vram + (1u << 20));
+    draw(0x50003); // ATE ALWAYS forces fallback path.
+    std::vector<uint32_t> expected(gs_vram, gs_vram + initial.size());
+    std::copy(initial.begin(), initial.end(), gs_vram);
+    draw(0x50000); // Fast modulated STQ path.
+    CHECK(std::equal(expected.begin(), expected.end(), gs_vram));
+}
+
 int main() {
     gs_init();
     layouts();
@@ -526,8 +575,13 @@ int main() {
     indexed_sprite();
     sprite_equivalence();
     triangle_depth();
-    modulated_strip(PSMCT32);
-    modulated_strip(PSMCT16);
+    for (int frame : {PSMCT16, PSMCT32})
+        for (bool blend : {false, true})
+            for (int palette : {PSMCT32, PSMCT16}) {
+                modulated_strip(palette, frame, blend);
+                for (bool mipmapped : {false, true})
+                    modulated_stq_strip(palette, frame, blend, mipmapped);
+            }
     fractional_triangle();
     raster_workload();
     std::printf("GS draw tests: %d failures\n", failures);
