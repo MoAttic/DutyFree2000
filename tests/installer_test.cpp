@@ -123,11 +123,14 @@ int main(int argc, char **argv) {
 
     auto names = df::release_names(tag);
     assert(names["windows"] == "DutyFree2000Installer-1.2.3-rc.1-windows-x86_64.exe");
+    assert(names["windows-portable"] == "DutyFree2000-1.2.3-rc.1-windows-x86_64-portable.zip");
     assert(names["linux"] == "DutyFree2000Installer-1.2.3-rc.1-linux-x86_64.run");
+    assert(names["linux-portable"] == "DutyFree2000-1.2.3-rc.1-linux-x86_64-portable.tar.gz");
     assert(names["android"] == "DutyFree2000Installer-1.2.3-rc.1-android-arm64.apk");
 
     assert(df::release_version("nightly") == "nightly");
     assert(df::release_version("nightly-20240229") == "nightly-20240229");
+    assert(df::release_version("v0.1.0-unstable.1") == "0.1.0-unstable.1");
     assert(df::release_version("v0.1.2") == "0.1.2");
     for (const char *bad : {"v1.0", "v01.0.1", "1.0.0", "nightly-20230229", "v1.0.0-rc.0", "../v1.2.3"}) {
         bool threw = false;
@@ -172,9 +175,11 @@ int main(int argc, char **argv) {
     assert(notes.find("| File | Scan | SHA-256 |") != std::string::npos);
     assert(notes.find("| Platform |") == std::string::npos);
     assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-windows-x86_64.exe](") != std::string::npos);
+    assert(notes.find("| [DutyFree2000-1.2.3-rc.1-windows-x86_64-portable.zip](") != std::string::npos);
     assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-linux-x86_64.run](") != std::string::npos);
+    assert(notes.find("| [DutyFree2000-1.2.3-rc.1-linux-x86_64-portable.tar.gz](") != std::string::npos);
     assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-android-arm64.apk](") != std::string::npos);
-    assert(notes.find("| [SHA256SUMS](") != std::string::npos);
+    assert(notes.find("| [SHA256SUMS](") == std::string::npos);
     assert(notes.find("| Checksums |") == std::string::npos);
     assert(notes.find("\nScanned using [ClamAV](https://github.com/Cisco-Talos/clamav)\n") != std::string::npos);
     assert(notes.find("Scanned by ") == std::string::npos);
@@ -191,7 +196,7 @@ int main(int argc, char **argv) {
         "https://github.com/MoAttic/DutyFree2000",
         "https://github.com/MoAttic/DutyFree2000/actions/runs/999",
         "");
-    assert(init_notes.find("Initial release with standalone installers for Windows, Linux, and Android.") != std::string::npos);
+    assert(init_notes.find("Initial release with standalone installers and portable archives for Windows, Linux, and Android.") != std::string::npos);
 
     auto expect_bad_receipt = [&](const std::string &bad) {
         bool threw = false;
@@ -378,6 +383,24 @@ int shimmy_run_gui(const ShimmyGameDescriptor *game) {
         assert(df::run_process({"unzip", "-j", apk.string(), "assets/game-template.apk",
                                 "lib/arm64-v8a/libdfinstaller.so"}, work).exit_code == 0);
         assert(df::run_process({"unzip", "-j", "game-template.apk", "lib/arm64-v8a/libdutyfree2000.so"}, work).exit_code == 0);
+
+        auto win_zip = dist / packages.at("windows-portable");
+        auto lin_tgz = dist / packages.at("linux-portable");
+        auto win_port = work / "portable-win";
+        auto lin_port = work / "portable-linux";
+        fs::create_directories(win_port);
+        fs::create_directories(lin_port);
+        assert(df::run_process({"unzip", "-q", win_zip.string(), "-d", win_port.string()}, work).exit_code == 0);
+        auto win_root_dir = win_port / "DutyFree2000-0.0.0-windows-x86_64";
+        assert(read_str(win_root_dir / "dutyfree2000.exe") == payload);
+        for (auto f : {"portable.txt", "README.txt", "LICENSE", "version.txt"})
+            assert(fs::is_regular_file(win_root_dir / f));
+        assert(df::run_process({"tar", "-xzf", lin_tgz.string(), "-C", lin_port.string()}, work).exit_code == 0);
+        auto lin_root_dir = lin_port / "DutyFree2000-0.0.0-linux-x86_64";
+        assert(fs::is_regular_file(lin_root_dir / "dutyfree2000"));
+        assert((fs::status(lin_root_dir / "dutyfree2000").permissions() & fs::perms::owner_exec) != fs::perms::none);
+        for (auto f : {"portable.txt", "README.txt", "LICENSE", "version.txt"})
+            assert(fs::is_regular_file(lin_root_dir / f));
     }
     auto run = [&](const std::vector<std::string> &command) {
         auto result = df::run_process(command, work);

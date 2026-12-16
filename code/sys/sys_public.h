@@ -16,6 +16,10 @@ int run(size_t stack_bytes, const std::function<int()> &entry);
 enum class Read { ok, missing, error };
 Read read_file(const std::filesystem::path &path, std::string &out);
 bool write_atomic(const std::filesystem::path &path, std::string_view bytes);
+std::filesystem::path executable_dir();
+std::filesystem::path resolve_portable_dir(const std::filesystem::path &base_dir);
+std::filesystem::path resolve_preferences_dir(const std::filesystem::path &exe_dir,
+                                              const std::filesystem::path &system_dir);
 
 bool audio_open(int rate, void (*pull)(int16_t *, size_t));
 void audio_close();

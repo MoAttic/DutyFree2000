@@ -2,8 +2,10 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
-// Resolve the memory card directory. Explicit overrides win; Windows defaults to LOCALAPPDATA/DutyFree2000/memcards.
-std::filesystem::path mc_resolve_dir(const char *explicit_dir, const char *local_app_data, bool is_windows);
+// Resolve the memory card directory. Explicit overrides win, then portable.txt beside the binary,
+// then LOCALAPPDATA/DutyFree2000/memcards on Windows.
+std::filesystem::path mc_resolve_dir(const char *explicit_dir, const char *local_app_data, bool is_windows,
+                                     const std::filesystem::path &portable_dir = {});
 // Mount the first image and leave the second slot empty.
 bool mc_set_dir(const char *dir);
 bool mc_set_slots(bool first, bool second);

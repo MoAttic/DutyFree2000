@@ -55,4 +55,33 @@ bool write_atomic(const std::filesystem::path &path, std::string_view bytes) {
     return false;
 #endif
 }
+
+std::filesystem::path executable_dir() {
+#ifdef _WIN32
+    std::wstring path(32768, 0);
+    auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (!length || length == path.size()) return {};
+    path.resize(length);
+    return std::filesystem::path(path).parent_path();
+#elif defined(__ANDROID__)
+    return {};
+#else
+    std::error_code ec;
+    auto exe = std::filesystem::canonical("/proc/self/exe", ec);
+    return ec ? std::filesystem::path{} : exe.parent_path();
+#endif
+}
+
+std::filesystem::path resolve_portable_dir(const std::filesystem::path &base_dir) {
+    if (base_dir.empty()) return {};
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(base_dir / "portable.txt", ec)) return base_dir;
+    return {};
+}
+
+std::filesystem::path resolve_preferences_dir(const std::filesystem::path &exe_dir,
+                                              const std::filesystem::path &system_dir) {
+    if (auto portable = resolve_portable_dir(exe_dir); !portable.empty()) return portable;
+    return system_dir;
+}
 }

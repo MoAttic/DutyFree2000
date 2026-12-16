@@ -41,7 +41,7 @@ std::filesystem::path preferences() {
     char *pref = SDL_GetPrefPath("TimeSplitters", "Recomp");
     const auto directory = pref ? std::filesystem::path(pref) : std::filesystem::path{};
     SDL_free(pref);
-    return directory;
+    return resolve_preferences_dir(executable_dir(), directory);
 }
 
 Display display() {

@@ -61,7 +61,9 @@ std::map<std::string, std::string> release_names(std::string_view tag) {
     std::string ver = release_version(tag);
     return {
         {"windows", std::string(kProductName) + "-" + ver + "-windows-x86_64.exe"},
+        {"windows-portable", "DutyFree2000-" + ver + "-windows-x86_64-portable.zip"},
         {"linux", std::string(kProductName) + "-" + ver + "-linux-x86_64.run"},
+        {"linux-portable", "DutyFree2000-" + ver + "-linux-x86_64-portable.tar.gz"},
         {"android", std::string(kProductName) + "-" + ver + "-android-arm64.apk"},
     };
 }
@@ -162,21 +164,19 @@ std::string release_notes(const fs::path &root,
         trimmed_log.pop_back();
     }
     if (trimmed_log.empty()) {
-        trimmed_log = "- Initial release with standalone installers for Windows, Linux, and Android.";
+        trimmed_log = "- Initial release with standalone installers and portable archives for Windows, Linux, and Android.";
     }
     out << "### Changelog\n\n" << trimmed_log << "\n\n";
     out << top_badge << "\n\n";
     out << "| File | Scan | SHA-256 |\n";
     out << "| --- | --- | --- |\n";
 
-    static constexpr const char *keys[] = {"windows", "linux", "android"};
+    static constexpr const char *keys[] = {"windows", "windows-portable", "linux", "linux-portable", "android"};
     for (const char *key : keys) {
         const std::string &fn = names.at(key);
         out << "| [" << fn << "](" << dl_base << fn << ") | "
             << row_badge << " | `" << hashes.at(fn) << "` |\n";
     }
-    out << "| [SHA256SUMS](" << dl_base << "SHA256SUMS) | "
-        << row_badge << " | `" << hashes.at("SHA256SUMS") << "` |\n";
     out << "\nScanned using [ClamAV](https://github.com/Cisco-Talos/clamav)\n";
     return out.str();
 }

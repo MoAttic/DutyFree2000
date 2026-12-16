@@ -2,6 +2,7 @@
 #include "iop/mc.h"
 #include "iop/ps2_mc_fs.h"
 #include "ee/guest.h"
+#include "sys/sys_public.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -31,9 +32,12 @@ std::string packet_string(uint32_t a, size_t cap = 1024) {
 
 } // namespace
 
-std::filesystem::path mc_resolve_dir(const char *explicit_dir, const char *local_app_data, bool is_windows) {
+std::filesystem::path mc_resolve_dir(const char *explicit_dir, const char *local_app_data, bool is_windows,
+                                     const std::filesystem::path &portable_dir) {
     if (explicit_dir && *explicit_dir)
         return explicit_dir;
+    if (!portable_dir.empty())
+        return portable_dir / "memcards";
     if (is_windows && local_app_data && *local_app_data)
         return std::filesystem::path(local_app_data) / "DutyFree2000" / "memcards";
     return "memcards";
@@ -41,9 +45,12 @@ std::filesystem::path mc_resolve_dir(const char *explicit_dir, const char *local
 
 bool mc_set_dir(const char *d) {
     mc_reset_state();
+    auto portable = dfs::sys::resolve_portable_dir(dfs::sys::executable_dir());
 #ifdef _WIN32
     if (d && *d) {
         directory = d;
+    } else if (!portable.empty()) {
+        directory = portable / "memcards";
     } else if (const wchar_t *lad = _wgetenv(L"LOCALAPPDATA"); lad && *lad) {
         directory = std::filesystem::path(lad) / L"DutyFree2000" / L"memcards";
     } else {
@@ -58,7 +65,7 @@ bool mc_set_dir(const char *d) {
         }
     }
 #else
-    directory = mc_resolve_dir(d, nullptr, false);
+    directory = mc_resolve_dir(d, nullptr, false, portable);
 #endif
     for (unsigned i = 0; i < 2; ++i) {
         cards[i] = {};

@@ -303,6 +303,19 @@ int main(int argc, char **argv) {
     assert(mc_resolve_dir(nullptr, "", true) == fs::path("memcards"));
     assert(mc_resolve_dir(nullptr, fake_lad.c_str(), false) == fs::path("memcards"));
 
+    // Portable mode keeps settings and memcards beside the executable whenever portable.txt exists.
+    fs::path portable_root = root / "portable_dir";
+    fs::create_directories(portable_root);
+    assert(dfs::sys::resolve_portable_dir(portable_root).empty());
+    assert(dfs::sys::resolve_preferences_dir(portable_root, profile) == profile);
+    assert(dfs::sys::write_atomic(portable_root / "portable.txt", ""));
+    auto detected_portable = dfs::sys::resolve_portable_dir(portable_root);
+    assert(detected_portable == portable_root);
+    assert(dfs::sys::resolve_preferences_dir(portable_root, profile) == portable_root);
+    assert(mc_resolve_dir(nullptr, fake_lad.c_str(), true, detected_portable) == portable_root / "memcards");
+    assert(mc_resolve_dir(nullptr, nullptr, false, detected_portable) == portable_root / "memcards");
+    assert(mc_resolve_dir("/custom/mc", fake_lad.c_str(), true, detected_portable) == fs::path("/custom/mc"));
+
     fs::path readonly_install = root / "program_files_ro";
     fs::create_directories(readonly_install);
     fs::permissions(readonly_install, fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);

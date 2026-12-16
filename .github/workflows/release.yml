@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Optional release tag (e.g. v0.1.0); leave blank to auto-bump beta'
+        description: 'Optional release tag (e.g. v0.1.0); leave blank to auto-bump unstable'
         required: false
         default: ''
 
@@ -42,18 +42,18 @@ jobs:
           if [ -n "$INPUT_TAG" ]; then
             release_tag="$INPUT_TAG"
           elif [ "$is_private" = "true" ]; then
-            release_tag="v0.1.0-beta.1"
+            release_tag="v0.1.0-unstable.1"
           else
-            latest_beta=""
+            latest_unstable=""
             while IFS= read -r t; do
-              latest_beta="$t"
+              latest_unstable="$t"
               break
-            done < <(git tag --list 'v0.1.0-beta.*' --sort=-v:refname)
-            if [ -n "$latest_beta" ]; then
-              num="${latest_beta##*.}"
-              release_tag="v0.1.0-beta.$((num + 1))"
+            done < <(git tag --list 'v0.1.0-unstable.*' --sort=-v:refname)
+            if [ -n "$latest_unstable" ]; then
+              num="${latest_unstable##*.}"
+              release_tag="v0.1.0-unstable.$((num + 1))"
             else
-              release_tag="v0.1.0-beta.1"
+              release_tag="v0.1.0-unstable.1"
             fi
           fi
           prev_tag=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // ""' || true)
@@ -134,7 +134,9 @@ jobs:
           ver="${RELEASE_TAG#v}"
           mkdir -p dist
           cp "dist-in/DutyFree2000Installer-${ver}-windows-x86_64.exe" dist/
+          cp "dist-in/DutyFree2000-${ver}-windows-x86_64-portable.zip" dist/
           cp "dist-in/DutyFree2000Installer-${ver}-linux-x86_64.run" dist/
+          cp "dist-in/DutyFree2000-${ver}-linux-x86_64-portable.tar.gz" dist/
           KEYSTORE="$RUNNER_TEMP/signing.jks"
           export KEYSTORE
           trap 'rm -f "$KEYSTORE"' EXIT
@@ -150,6 +152,8 @@ jobs:
           cmake --preset headless -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build --preset headless --target df_tool --parallel "$(nproc)"
           (cd dist && LC_ALL=C sha256sum \
+            "DutyFree2000-${ver}-linux-x86_64-portable.tar.gz" \
+            "DutyFree2000-${ver}-windows-x86_64-portable.zip" \
             "DutyFree2000Installer-${ver}-android-arm64.apk" \
             "DutyFree2000Installer-${ver}-linux-x86_64.run" \
             "DutyFree2000Installer-${ver}-windows-x86_64.exe" > SHA256SUMS)
@@ -213,9 +217,13 @@ jobs:
           fi
           flags=()
           case "$RELEASE_TAG" in
-            nightly*) flags+=(--prerelease) ;;
+            nightly*|*-unstable.*|*-alpha.*|*-beta.*|*-rc.*) flags+=(--prerelease) ;;
           esac
+          title="DutyFree2000 ${RELEASE_TAG#v}"
+          if [ -z "$PREV_TAG" ] || [ "$IS_PRIVATE" = "true" ]; then
+            title="Initial release"
+          fi
           gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" "${flags[@]}" \
-            --title "DutyFree2000Installer ${RELEASE_TAG#v}" \
+            --title "$title" \
             --notes-file release-notes.md \
-            dist/*.exe dist/*.run dist/*.apk dist/SHA256SUMS
+            dist/*.exe dist/*.run dist/*.apk dist/*.zip dist/*.tar.gz dist/SHA256SUMS
