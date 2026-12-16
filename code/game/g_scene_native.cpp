@@ -138,6 +138,39 @@ void Call::fillets(uint32_t index, bool translation) {
     if (part[4] >= 0)
         fillets(part[4], translation);
 }
+void Call::calGlobalMatricesNode(uint32_t parts, uint32_t matrices, int32_t idx, int32_t parent) {
+    auto part = memory<int8_t>(parts + 80u * static_cast<uint32_t>(idx), 5);
+    const int32_t origparent = parent;
+    if (part[0] == 0) {
+        if (parent >= 0) {
+            const int8_t par_mtx = *memory<int8_t>(parts + 80u * static_cast<uint32_t>(parent) + 1);
+            float *dst = memory<float>(matrices + 64u * static_cast<uint32_t>(part[1]), 16);
+            const float *m = memory<float>(matrices + 64u * static_cast<uint32_t>(par_mtx), 16);
+            const __m128 m0 = _mm_loadu_ps(m + 0);
+            const __m128 m1 = _mm_loadu_ps(m + 4);
+            const __m128 m2 = _mm_loadu_ps(m + 8);
+            const __m128 m3 = _mm_loadu_ps(m + 12);
+            for (int i = 0; i < 4; ++i) {
+                const __m128 row = _mm_loadu_ps(dst + i * 4);
+                __m128 acc = _mm_mul_ps(m0, _mm_shuffle_ps(row, row, _MM_SHUFFLE(0, 0, 0, 0)));
+                acc = _mm_add_ps(acc, _mm_mul_ps(m1, _mm_shuffle_ps(row, row, _MM_SHUFFLE(1, 1, 1, 1))));
+                acc = _mm_add_ps(acc, _mm_mul_ps(m2, _mm_shuffle_ps(row, row, _MM_SHUFFLE(2, 2, 2, 2))));
+                acc = _mm_add_ps(acc, _mm_mul_ps(m3, _mm_shuffle_ps(row, row, _MM_SHUFFLE(3, 3, 3, 3))));
+                _mm_storeu_ps(dst + i * 4, acc);
+            }
+        }
+        parent = idx;
+    }
+    if (part[3] >= 0 && part[0] != 3)
+        calGlobalMatricesNode(parts, matrices, part[3], parent);
+    if (part[4] >= 0)
+        calGlobalMatricesNode(parts, matrices, part[4], origparent);
+}
+void Call::calGlobalMatrices() {
+    auto model = word(arg(0));
+    auto parts = model - 80u * word(model);
+    calGlobalMatricesNode(parts, arg(1), static_cast<int32_t>(arg(2)), static_cast<int32_t>(arg(3)));
+}
 void Call::calDoubleFillets() {
     fillets(arg(1), false);
 }

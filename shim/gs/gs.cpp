@@ -13,6 +13,7 @@
 
 uint64_t gs_reg[0x80];
 uint32_t *gs_vram;
+uint64_t gs_vram_gen = 1;
 uint64_t gs_csr, gs_imr = 0xFF00, gs_pmode, gs_smode1, gs_smode2, gs_dispfb[2], gs_display[2], gs_bgcolor, gs_extbuf;
 uint64_t gs_prims_drawn, gs_prim_kinds[8], gs_vertices;
 
@@ -70,6 +71,7 @@ static void xfer_begin() {
         g_x.sx = (int)(pos & 0x7FF); g_x.sy = (int)((pos >> 16) & 0x7FF);
         g_x.active = true; ++g_transfers_out;
     } else if (dir == 2) {
+        ++gs_vram_gen;
         uint32_t sbp = (uint32_t)(bb & 0x3FFF), dbp = (uint32_t)((bb >> 32) & 0x3FFF);
         int sbw = (int)((bb >> 16) & 63), dbw = (int)((bb >> 48) & 63), spsm = (int)((bb >> 24) & 63), dpsm = (int)((bb >> 56) & 63);
         int sx = (int)(pos & 0x7FF), sy = (int)((pos >> 16) & 0x7FF), dx = (int)((pos >> 32) & 0x7FF), dy = (int)((pos >> 48) & 0x7FF);
@@ -85,6 +87,7 @@ static inline void xfer_put(uint32_t v) {   // one pixel of the incoming stream
 }
 static void xfer_data(const uint8_t *p, uint32_t n) {
     if (!g_x.active || g_x.dir != 0) return;
+    ++gs_vram_gen;
     uint32_t bits = gs_psm_bits(g_x.psm);
     uint32_t i = 0;
     if (bits == 32 && g_x.psm != PSMCT24 && g_x.psm != PSMZ24) {
@@ -296,6 +299,7 @@ uint32_t gif_stat() { return (g_busdir ? 0x1000u : 0u); }
 // ---- the privileged window ----
 void gs_init() {
     gs_vram = (uint32_t *)std::calloc(1u << 20, 4);
+    ++gs_vram_gen;
     const char *l = std::getenv("TS_GS_LOG");
     if (l) { g_logf = std::fopen(l, "w"); g_log_regs = g_logf != nullptr; }
 }

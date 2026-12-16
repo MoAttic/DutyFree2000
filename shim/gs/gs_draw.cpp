@@ -33,6 +33,9 @@ int g_n = 0;
 uint32_t g_clut[2][256];   // per context, as RGBA8888 with R in the low byte, A in the high byte
 alignas(16) __m128 g_clut_f[2][256];
 bool g_clut_valid[2];
+uint64_t g_clut_key[2];
+uint64_t g_clut_gen[2];
+uint32_t g_clut_cbp[2];
 // Last XYOFFSET vertical half-pixel parity rendered into each 512-page framebuffer slot (-1 = unknown).
 int8_t g_fbp_field[512];
 bool g_fbp_field_init = false;
@@ -94,31 +97,69 @@ void load_clut(int c, uint64_t tex0) {
     const uint32_t cbp = (tex0 >> 37) & 0x3FFF;
     const int cpsm = (tex0 >> 51) & 15;
     const bool csm2 = (tex0 >> 55) & 1;
+    const int csa = (tex0 >> 56) & 15;
     const int n = 1 << bits;
     const bool clut16 = cpsm == PSMCT16 || cpsm == PSMCT16S;
     const int cp = clut16 || cpsm == PSMCT24 ? cpsm : PSMCT32;
-    const uint64_t texclut = REG(R_TEXCLUT);
-    const int cbw = texclut & 63, cou = ((texclut >> 6) & 63) * 16, cov = (texclut >> 12) & 1023;
-    for (int i = 0; i < n; ++i) {
-        uint32_t v;
-        if (csm2) {
-            v = gs_px_read(cp, cbp, cbw, cou + i, cov);
-        } else if (n == 16 || clut16) {
-            // CSM1 four-bit palettes occupy two rows of eight source texels.
-            // A 16-bit CLUT fits two such groups across each pair of rows.
-            const int x = (i & 7) + ((i & 16) >> 1);
-            const int y = ((i & 8) >> 3) + ((i >> 5) * 2);
-            v = gs_px_read(cp, cbp, 1, x, y);
-        } else {
-            const int csa = (tex0 >> 56) & 15;
-            const int entry = std::min((i >> 4) + csa, 15) * 16 + (i & 15);
-            const int j = (entry & 0xE7) | ((entry & 0x10) >> 1) | ((entry & 8) << 1);
-            v = gs_px_read(cp, cbp, 1, j & 15, j >> 4);
+    const uint64_t texclut = csm2 ? (REG(R_TEXCLUT) & 0x3FFFFFull) : 0ull;
+    const uint64_t key = static_cast<uint64_t>(bits) | (static_cast<uint64_t>(cbp) << 8) |
+                         (static_cast<uint64_t>(cpsm) << 24) | (static_cast<uint64_t>(csm2) << 28) |
+                         (static_cast<uint64_t>(csa) << 29) | (texclut << 33);
+    if (g_clut_valid[c] && g_clut_gen[c] == gs_vram_gen && g_clut_key[c] == key) return;
+    static constexpr auto csm1_32_off = [] {
+        std::array<uint16_t, 256> table{};
+        for (int i = 0; i < 256; ++i) {
+            const int j = (i & 0xE7) | ((i & 0x10) >> 1) | ((i & 8) << 1);
+            table[i] = static_cast<uint16_t>(gs_locate(PSMCT32, 0, 1, j & 15, j >> 4).word);
         }
-        const uint32_t rgba = to_rgba(cp, v);
-        g_clut[c][i] = rgba;
-        g_clut_f[c][i] = channels(rgba);
+        return table;
+    }();
+    if (!csm2 && n == 256 && cp == PSMCT32 && csa == 0) {
+        const uint32_t base = cbp << 6;
+        for (int i = 0; i < 256; ++i) {
+            const uint32_t rgba = gs_vram[(base + csm1_32_off[i]) & 0xFFFFFu];
+            g_clut[c][i] = rgba;
+            g_clut_f[c][i] = channels(rgba);
+        }
+    } else if (!csm2 && n == 16 && cp == PSMCT32) {
+        static constexpr auto csm1_4_off = [] {
+            std::array<uint16_t, 16> table{};
+            for (int i = 0; i < 16; ++i) {
+                const int x = i & 7;
+                const int y = (i & 8) >> 3;
+                table[i] = static_cast<uint16_t>(gs_locate(PSMCT32, 0, 1, x, y).word);
+            }
+            return table;
+        }();
+        const uint32_t base = cbp << 6;
+        for (int i = 0; i < 16; ++i) {
+            const uint32_t rgba = gs_vram[(base + csm1_4_off[i]) & 0xFFFFFu];
+            g_clut[c][i] = rgba;
+            g_clut_f[c][i] = channels(rgba);
+        }
+    } else {
+        const int cbw = texclut & 63, cou = ((texclut >> 6) & 63) * 16, cov = (texclut >> 12) & 1023;
+        for (int i = 0; i < n; ++i) {
+            uint32_t v;
+            if (csm2) {
+                v = gs_px_read(cp, cbp, cbw, cou + i, cov);
+            } else if (n == 16 || clut16) {
+                const int x = (i & 7) + ((i & 16) >> 1);
+                const int y = ((i & 8) >> 3) + ((i >> 5) * 2);
+                v = gs_px_read(cp, cbp, 1, x, y);
+            } else {
+                const int entry = std::min((i >> 4) + csa, 15) * 16 + (i & 15);
+                const int j = (entry & 0xE7) | ((entry & 0x10) >> 1) | ((entry & 8) << 1);
+                v = gs_px_read(cp, cbp, 1, j & 15, j >> 4);
+            }
+            const uint32_t rgba = to_rgba(cp, v);
+            g_clut[c][i] = rgba;
+            g_clut_f[c][i] = channels(rgba);
+        }
     }
+    g_clut_key[c] = key;
+    g_clut_gen[c] = gs_vram_gen;
+    g_clut_cbp[c] = cbp;
     g_clut_valid[c] = true;
 }
 
@@ -610,6 +651,10 @@ Target make_target(const Ctx &c, bool tme, bool abe, bool fge) {
     Target T{};
     T.fpsm = (c.frame >> 24) & 63; if (T.fpsm == 0x1B) T.fpsm = PSMCT32;
     T.fbp = (uint32_t)(c.frame & 0x1FF) * 32; T.fbw = (uint32_t)((c.frame >> 16) & 63); if (!T.fbw) T.fbw = 1;
+    for (int k = 0; k < 2; ++k) {
+        if (g_clut_valid[k] && (((g_clut_cbp[k] - T.fbp) & 0x3FFFu) < 1024u))
+            g_clut_valid[k] = false;
+    }
     const bool frame16 = T.fpsm == PSMCT16 || T.fpsm == PSMCT16S;
     T.fbmask = from_rgba(T.fpsm, static_cast<uint32_t>(c.frame >> 32));
     T.alpha_mask = frame16 ? 0x8000 : 0xFF000000u;
@@ -721,18 +766,20 @@ inline __m128 sample_linear8(const Tex &tex, const __m128 *palette_f, float s, f
 }
 
 template<bool Frame16>
-inline void write_source_only(const Target &t, const Scanline &line, int x, const int *dither_row, __m128 source) {
+inline void write_source_only(const Target &t, const Scanline &line, int x, const __m128i *dither_vec, __m128 source) {
     const auto alpha = _mm_cvttps_epi32(source);
-    const auto weight = _mm_set1_ps(static_cast<float>(_mm_extract_epi32(alpha, 3)) * (1.f / 128));
+    const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
     auto result = _mm_cvttps_epi32(_mm_mul_ps(source, weight));
-    if (t.dither) result = _mm_add_epi32(result, _mm_set1_epi32(dither_row[x & 3]));
+    if (t.dither) result = _mm_add_epi32(result, dither_vec[x & 3]);
     if (!t.colclamp) result = _mm_and_si128(result, _mm_set1_epi32(255));
     result = _mm_blend_epi16(result, alpha, 0xc0);
     const auto halves = _mm_packs_epi32(result, result);
     uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
     if (t.fba) rgba |= 0x80000000u;
     if constexpr (Frame16) {
-        store_pixel(line.frame.at16(x), from_rgba(PSMCT16, rgba));
+        const uint32_t px16 = ((rgba >> 3) & 0x1Fu) | ((rgba >> 6) & 0x3E0u) |
+                              ((rgba >> 9) & 0x7C00u) | ((rgba >> 16) & 0x8000u);
+        store_pixel(line.frame.at16(x), px16);
     } else {
         gs_vram[line.frame.word_at(x)] = rgba;
     }
@@ -749,7 +796,16 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
     const __m128 vzero = _mm_setzero_ps();
     const __m128 v255 = _mm_set1_ps(255.f);
     const double zmax_d = static_cast<double>(T.zmax);
-    const int *dither_row = T.dither_matrix[y & 3];
+    alignas(16) __m128i dither_vec[4];
+    if constexpr (SourceOnly) {
+        if (T.dither) {
+            const int *dr = T.dither_matrix[y & 3];
+            dither_vec[0] = _mm_set1_epi32(dr[0]);
+            dither_vec[1] = _mm_set1_epi32(dr[1]);
+            dither_vec[2] = _mm_set1_epi32(dr[2]);
+            dither_vec[3] = _mm_set1_epi32(dr[3]);
+        }
+    }
     uint64_t samples = 0, zfail = 0, drawn = 0;
     for (int x = x_start; x <= x_end; ++x) {
         [[maybe_unused]] uint32_t z = 0;
@@ -771,7 +827,7 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
             const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vc), vinv128);
             const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
             if constexpr (SourceOnly) {
-                write_source_only<Frame16>(T, line, x, dither_row, color);
+                write_source_only<Frame16>(T, line, x, dither_vec, color);
                 if constexpr (WriteZ) store_pixel(dloc, z);
                 ++drawn;
             } else if constexpr (Frame16) {

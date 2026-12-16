@@ -24,6 +24,7 @@ enum Psm {
 
 extern uint64_t gs_reg[0x80];       // by register number
 extern uint32_t *gs_vram;           // 1M words, 4 MB
+extern uint64_t gs_vram_gen;
 extern uint64_t gs_csr, gs_imr, gs_pmode, gs_smode1, gs_smode2, gs_dispfb[2], gs_display[2], gs_bgcolor, gs_extbuf;
 
 inline constexpr uint8_t kGsBt32[4][8] = {

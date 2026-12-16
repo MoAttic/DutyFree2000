@@ -171,6 +171,7 @@ bglightAdd	ob/ob.c	0x0025A720	0x00257EA8	0x0025AA50	promoted
 obCalcChunkBounds	ob/ob.c	0x0025E4D8	0x0025B888	0x0025E808	promoted
 texinfoRelocate	ob/ob.c	0x0025EB30	0x0025BEE0	0x0025EE60	promoted
 getKeyFrames	anim/anim.c	0x00214C50	0x00214268	0x00214C48	promoted
+calGlobalMatrices	anim/anim.c	0x002149B0	0x00213FC8	0x002149A8	promoted
 calDoubleFillets	anim/anim.c	0x00214A88	0x002140A0	0x00214A80	promoted
 calDoubleFilletTrans	anim/anim.c	0x00214B58	0x00214170	0x00214B50	promoted
 textSelect	text/text.c	0x00202270	0x002022D0	0x00202270	promoted

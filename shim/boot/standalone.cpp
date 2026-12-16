@@ -6,6 +6,7 @@
 #include "ps2_syscalls.h"
 #include "qcommon/com_sha256.h"
 #include "shim.h"
+#include "vu/vu0_lib.h"
 #include <algorithm>
 #include <cstdlib>
 #ifdef _WIN32
@@ -38,6 +39,51 @@ constexpr Override overrides[] = {
 #define SIF(ns, name) {#name, sif<ns::name>},
 #include "g_sif.inc"
 #undef SIF
+    {"sceVu0ApplyMatrix", sif<vu0_lib::sceVu0ApplyMatrix>},
+    {"sceVu0MulMatrix", sif<vu0_lib::sceVu0MulMatrix>},
+    {"sceVu0OuterProduct", sif<vu0_lib::sceVu0OuterProduct>},
+    {"sceVu0InnerProduct", sif<vu0_lib::sceVu0InnerProduct>},
+    {"sceVu0Normalize", sif<vu0_lib::sceVu0Normalize>},
+    {"sceVu0TransposeMatrix", sif<vu0_lib::sceVu0TransposeMatrix>},
+    {"sceVu0InversMatrix", sif<vu0_lib::sceVu0InversMatrix>},
+    {"sceVu0DivVector", sif<vu0_lib::sceVu0DivVector>},
+    {"sceVu0DivVectorXYZ", sif<vu0_lib::sceVu0DivVectorXYZ>},
+    {"sceVu0InterVector", sif<vu0_lib::sceVu0InterVector>},
+    {"sceVu0InterVectorXYZ", sif<vu0_lib::sceVu0InterVectorXYZ>},
+    {"sceVu0AddVector", sif<vu0_lib::sceVu0AddVector>},
+    {"sceVu0SubVector", sif<vu0_lib::sceVu0SubVector>},
+    {"sceVu0MulVector", sif<vu0_lib::sceVu0MulVector>},
+    {"sceVu0ScaleVector", sif<vu0_lib::sceVu0ScaleVector>},
+    {"sceVu0ScaleVectorXYZ", sif<vu0_lib::sceVu0ScaleVectorXYZ>},
+    {"sceVu0TransMatrix", sif<vu0_lib::sceVu0TransMatrix>},
+    {"sceVu0CopyVector", sif<vu0_lib::sceVu0CopyVector>},
+    {"sceVu0CopyVectorXYZ", sif<vu0_lib::sceVu0CopyVectorXYZ>},
+    {"sceVu0CopyMatrix", sif<vu0_lib::sceVu0CopyMatrix>},
+    {"sceVu0UnitMatrix", sif<vu0_lib::sceVu0UnitMatrix>},
+    {"sceVu0FTOI4Vector", sif<vu0_lib::sceVu0FTOI4Vector>},
+    {"sceVu0FTOI0Vector", sif<vu0_lib::sceVu0FTOI0Vector>},
+    {"sceVu0ITOF4Vector", sif<vu0_lib::sceVu0ITOF4Vector>},
+    {"sceVu0ITOF0Vector", sif<vu0_lib::sceVu0ITOF0Vector>},
+    {"memcpy", sif<vu0_lib::libc_memcpy>},
+    {"memmove", sif<vu0_lib::libc_memmove>},
+    {"memset", sif<vu0_lib::libc_memset>},
+    {"strcmp", sif<vu0_lib::libc_strcmp>},
+    {"strncmp", sif<vu0_lib::libc_strncmp>},
+    {"strcpy", sif<vu0_lib::libc_strcpy>},
+    {"strncpy", sif<vu0_lib::libc_strncpy>},
+    {"strlen", sif<vu0_lib::libc_strlen>},
+    {"strchr", sif<vu0_lib::libc_strchr>},
+    {"sinf", sif<vu0_lib::libm_sinf>},
+    {"cosf", sif<vu0_lib::libm_cosf>},
+    {"tanf", sif<vu0_lib::libm_tanf>},
+    {"sqrtf", sif<vu0_lib::libm_sqrtf>},
+    {"acosf", sif<vu0_lib::libm_acosf>},
+    {"asinf", sif<vu0_lib::libm_asinf>},
+    {"atan2f", sif<vu0_lib::libm_atan2f>},
+    {"atanf", sif<vu0_lib::libm_atanf>},
+    {"floorf", sif<vu0_lib::libm_floorf>},
+    {"fabsf", sif<vu0_lib::libm_fabsf>},
+    {"powf", sif<vu0_lib::libm_powf>},
 };
 }
 

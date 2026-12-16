@@ -466,6 +466,8 @@ struct Call {
     void obCalcChunkBounds();
     void texinfoRelocate();
     void getKeyFrames();
+    void calGlobalMatrices();
+    void calGlobalMatricesNode(uint32_t parts, uint32_t matrices, int32_t idx, int32_t parent);
     void calDoubleFillets();
     void calDoubleFilletTrans();
     void textSelect();
