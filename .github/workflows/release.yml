@@ -16,6 +16,9 @@ concurrency:
   group: release-main
   cancel-in-progress: false
 
+env:
+  SINGLE_RELEASE_MODE: "true"
+
 jobs:
   tag:
     runs-on: ubuntu-24.04
@@ -23,7 +26,7 @@ jobs:
     outputs:
       release_tag: ${{ steps.resolve.outputs.release_tag }}
       prev_tag: ${{ steps.resolve.outputs.prev_tag }}
-      is_private: ${{ steps.resolve.outputs.is_private }}
+      single_release: ${{ steps.resolve.outputs.single_release }}
       should_release: ${{ steps.resolve.outputs.should_release }}
     steps:
       - uses: actions/checkout@v4
@@ -39,9 +42,13 @@ jobs:
         run: |
           set -euo pipefail
           is_private=$(gh repo view --json isPrivate --jq .isPrivate)
+          single_release="false"
+          if [ "$is_private" = "true" ] || [ "${SINGLE_RELEASE_MODE:-false}" = "true" ]; then
+            single_release="true"
+          fi
           if [ -n "$INPUT_TAG" ]; then
             release_tag="$INPUT_TAG"
-          elif [ "$is_private" = "true" ]; then
+          elif [ "$single_release" = "true" ]; then
             release_tag="v0.1.0-unstable.1"
           else
             latest_unstable=""
@@ -66,9 +73,9 @@ jobs:
           fi
           echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
           echo "prev_tag=$prev_tag" >> "$GITHUB_OUTPUT"
-          echo "is_private=$is_private" >> "$GITHUB_OUTPUT"
+          echo "single_release=$single_release" >> "$GITHUB_OUTPUT"
           echo "should_release=$should_release" >> "$GITHUB_OUTPUT"
-          echo "Resolved release tag: $release_tag (previous release: ${prev_tag:-none}, private: $is_private, publish: $should_release)"
+          echo "Resolved release tag: $release_tag (previous release: ${prev_tag:-none}, single_release: $single_release, publish: $should_release)"
 
   ci:
     needs: tag
@@ -179,12 +186,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.tag.outputs.release_tag }}
           PREV_TAG: ${{ needs.tag.outputs.prev_tag }}
-          IS_PRIVATE: ${{ needs.tag.outputs.is_private }}
+          SINGLE_RELEASE: ${{ needs.tag.outputs.single_release }}
         shell: bash
         run: |
           set -euo pipefail
           : > changelog.txt
-          if [ "$IS_PRIVATE" != "true" ] && [ -n "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/${PREV_TAG}" >/dev/null; then
+          if [ "$SINGLE_RELEASE" != "true" ] && [ -n "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/${PREV_TAG}" >/dev/null; then
             while IFS= read -r subj; do
               case "$subj" in
                 feat\(ci\):*|feat\(test\):*|feat\(packaging\):*|feat\(release\):*|feat\(build\):*) continue ;;
@@ -201,7 +208,7 @@ jobs:
             --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             --changelog-file changelog.txt \
             < receipt.txt > release-notes.md
-          if [ "$IS_PRIVATE" = "true" ]; then
+          if [ "$SINGLE_RELEASE" = "true" ]; then
             while IFS= read -r old_rel; do
               [ -n "$old_rel" ] || continue
               gh release delete "$old_rel" --yes --cleanup-tag || true
