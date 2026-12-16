@@ -6,6 +6,7 @@
 #include "uninstall.h"
 #include <shimmy/desktop.h>
 #include <array>
+#include <vector>
 #include <cstdio>
 
 extern "C" {
@@ -15,9 +16,6 @@ extern const uint8_t _binary_game_png_start[], _binary_game_png_end[];
 }
 
 namespace installer {
-void register_game(const fs::path &directory);
-void shortcuts(const fs::path &directory, bool menu, bool desktop);
-
 template<class Action>
 bool attempt(char *error, size_t cap, Action action) {
     try {
@@ -39,7 +37,7 @@ inline void write_icon(const fs::path &root) {
     icon.close();
 }
 
-inline int run_setup() {
+inline int run_setup(int argc, char **argv) {
     std::array<ShimmyEdition, std::size(versions)> editions{};
     for (size_t i = 0; i < editions.size(); ++i)
         editions[i] = {versions[i].key, versions[i].name};
@@ -60,9 +58,17 @@ inline int run_setup() {
     game.title_banner_png_size = bytes(game.title_banner_png, _binary_dutyfree2000_title_png_end);
     game.editions = editions.data();
     game.edition_count = editions.size();
-    static constexpr const char *keep[]{"memcards", "mods", "settings", "settings.json", "options.cfg", "user"};
-    game.preserved_user_paths = keep;
-    game.preserved_user_path_count = std::size(keep);
+    // Staging uses paths relative to an edition. Removal uses the whole install root.
+    std::vector<std::string> paths;
+    for (auto name : saves) {
+        paths.emplace_back(name);
+        for (const auto &edition : versions)
+            paths.emplace_back(std::string(edition.key) + "/" + name);
+    }
+    std::vector<const char *> keep;
+    for (auto &path : paths) keep.push_back(path.c_str());
+    game.preserved_user_paths = keep.data();
+    game.preserved_user_path_count = keep.size();
     game.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
     game.support_url = "https://ko-fi.com/moalawi";
     game.userdata = &directory;
@@ -101,31 +107,21 @@ inline int run_setup() {
             write_bundled_files(root);
         });
     };
-    game.register_shortcuts = [](const ShimmyGameDescriptor *, const char *, const char *, const char *,
+    game.register_shortcuts = [](const ShimmyGameDescriptor *desc, const char *, const char *, const char *icon,
                                  bool desktop, bool menu, char *error, size_t cap, void *data) {
-        return attempt(error, cap, [&] { shortcuts(*static_cast<fs::path *>(data), menu, desktop); });
+        auto dir = static_cast<fs::path *>(data)->string();
+        char binary[4096]{};
+        return shimmy_desktop_clean_binary_path(desc, dir.c_str(), binary, sizeof binary) &&
+               shimmy_desktop_register_shortcuts(desc, dir.c_str(), binary, icon, desktop, menu, error, cap);
     };
-    game.launch_game = [](const ShimmyGameDescriptor *, const char *, const char *,
+    game.launch_game = [](const ShimmyGameDescriptor *desc, const char *, const char *,
                           char *error, size_t cap, void *data) {
         auto &dir = *static_cast<fs::path *>(data);
-#ifdef _WIN32
-        auto binary = dir / "dutyfree2000.exe";
-#else
-        auto binary = dir / "dutyfree2000";
-#endif
-        return shimmy_desktop_launch_binary(binary.string().c_str(), dir.string().c_str(), error, cap);
+        char binary[4096]{};
+        return shimmy_desktop_clean_binary_path(desc, dir.string().c_str(), binary, sizeof binary) &&
+               shimmy_desktop_launch_binary(binary, dir.string().c_str(), error, cap);
     };
-    int result = shimmy_run_gui(&game);
-    // The wizard writes its marker after the binary callback finishes.
-    if (!result && !directory.empty() && !fs::exists(directory.parent_path() / "portable.txt")) {
-        try {
-            register_game(directory);
-        } catch (const std::exception &e) {
-            std::fprintf(stderr, "%s\n", e.what());
-            return 1;
-        }
-    }
-    return result;
+    return shimmy_installer_main(&game, argc, argv);
 }
 } // namespace installer
 #endif

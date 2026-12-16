@@ -4,9 +4,7 @@
 #include "uninstall.h"
 
 #ifdef DF_GUI_INSTALLER
-extern "C" {
-extern const char _binary_uninstaller_start[], _binary_uninstaller_end[];
-}
+#include <shimmy/paths.h>
 #include "assets.inc"
 #endif
 
@@ -131,13 +129,11 @@ void write_bundled_files(const fs::path &root) {
 #else
     auto path = root / "uninstall-dutyfree2000";
 #endif
-    auto uninstall = output(path);
-    uninstall.write(_binary_uninstaller_start, reinterpret_cast<std::uintptr_t>(_binary_uninstaller_end) -
-                                               reinterpret_cast<std::uintptr_t>(_binary_uninstaller_start));
-    uninstall.close();
-#ifndef _WIN32
-    fs::permissions(path, fs::perms::owner_exec, fs::perm_options::add);
-#endif
+    char self[SHIMMY_PATHS_MAX]{};
+    if (!shimmy_paths_binary_path(self, sizeof self))
+        throw std::runtime_error("Cannot locate setup.");
+    fs::copy_file(self, path, fs::copy_options::overwrite_existing);
+    std::ofstream(root / "version.txt") << DF_INSTALLER_VERSION << '\n';
     auto r = output(root / "README.txt");
     r.write(reinterpret_cast<const char *>(kReadmeBytes), sizeof kReadmeBytes);
     r.close();

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_recomp.h"
-#include "../packaging/native/uninstall.h"
 #include <shimmy/crash.h>
 #include <shimmy/desktop.h>
 #include <shimmy/paths.h>
@@ -24,52 +23,6 @@ namespace fs = std::filesystem;
 static std::string read_str(const fs::path &p) {
     std::ifstream in(p, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
-
-static void test_windows_removal(const fs::path &root) {
-    const struct { const char *key, *boot; } editions[] = {{"us-2.0", "SLUS_200.90"}, {"eu", "SLES_500.78"}};
-    auto game = root / editions[0].key;
-    fs::create_directories(game / "memcards");
-    fs::create_directories(game / "PAK");
-    std::ofstream(root / "Uninstall.exe") << std::string(1024, 'x');
-    std::ofstream(game / "memcards/mc0.ps2") << std::string(4096, 'm');
-    std::ofstream(root / "options.cfg") << "profile";
-    std::ofstream(game / "options.cfg") << "options";
-    std::ofstream(game / "dutyfree2000.exe") << "game";
-    std::ofstream(game / "PAK/asset-MISC.PAK") << "pak";
-    std::ofstream(game / editions[0].boot) << "elf";
-    std::ofstream(game / "mod.txt") << "keep";
-    fs::create_directory_symlink(game, root / "eu");
-    std::map<std::wstring, std::wstring> strings;
-    std::map<std::wstring, unsigned> numbers;
-    installer::uninstall_values(root, editions, L"0.1.0-beta.2",
-        [&](auto key, auto value) { strings[key] = value; },
-        [&](auto key, auto value) { numbers[key] = value; });
-    assert(std::wstring(installer::uninstall_key) ==
-           L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\DutyFree2000");
-    assert(strings.at(L"DisplayVersion") == L"0.1.0-beta.2");
-    auto command = L"\"" + (root / "Uninstall.exe").wstring() + L"\"";
-    assert(strings.at(L"UninstallString") == command);
-    assert(strings.at(L"QuietUninstallString") == command + L" --quiet");
-    assert(numbers.at(L"EstimatedSize") == 2);
-    auto profile = root.parent_path() / "LocalAppData/DutyFree2000";
-    fs::create_directories(profile);
-    std::ofstream(profile / "settings.json") << "user";
-    installer::remove_profile(root, profile, false);
-    assert(read_str(profile / "settings.json") == "user");
-    installer::remove_install(root, editions, false);
-    assert(!fs::exists(game / "dutyfree2000.exe") && !fs::exists(game / "PAK"));
-    assert(!fs::exists(game / editions[0].boot));
-    assert(read_str(game / "memcards/mc0.ps2") == std::string(4096, 'm'));
-    assert(read_str(game / "options.cfg") == "options" && read_str(root / "options.cfg") == "profile");
-    installer::remove_profile(root, profile, true);
-    assert(!fs::exists(profile));
-    installer::remove_profile(root, root, true);
-    assert(fs::exists(root / "Uninstall.exe"));
-    installer::remove_install(root, editions, true);
-    assert(!fs::exists(game / "memcards") && !fs::exists(game / "options.cfg"));
-    assert(!fs::exists(root / "options.cfg") && read_str(game / "mod.txt") == "keep");
-    assert(fs::is_symlink(root / "eu"));
 }
 
 static void test_wizard(const fs::path &folder) {
@@ -143,22 +96,15 @@ int main(int argc, char **argv) {
         auto call = std::string(handler) == "on_resume" ? "audio_resume();" : "audio_suspend();";
         assert(body.find(std::string("dfs::sys::") + call) != std::string::npos);
     }
-    auto setup = read_str(root / "packaging/windows/setup.cpp");
-    for (auto required : {"SHGetKnownFolderPath", "FOLDERID_Programs", "FOLDERID_Desktop",
-                          "InstallLocation", "HKEY_CURRENT_USER", "installer::uninstall_values",
-                          "shimmy_desktop_write_windows_lnk"})
-        assert(setup.find(required) != std::string::npos);
-    assert(setup.find("HKEY_LOCAL_MACHINE") == std::string::npos);
-    assert(setup.find("CSIDL_LOCAL_APPDATA") == std::string::npos);
-    assert(setup.find("C:\\\\Program Files") == std::string::npos);
-    assert(setup.find("Chequered Ink") == std::string::npos);
-    assert(setup.find("chequered.ink") == std::string::npos);
-    auto manifest = read_str(root / "packaging/windows/installer.manifest");
-    assert(manifest.find("asInvoker") != std::string::npos);
-    assert(manifest.find("PerMonitorV2") != std::string::npos);
-    auto build_cmake = read_str(root / "packaging/build.cmake");
-    assert(build_cmake.find("-luuid") != std::string::npos);
-    assert(build_cmake.find("x86_64-w64-mingw32-windres") != std::string::npos);
+    auto setup = read_str(root / "packaging/native/setup.h");
+    assert(setup.find("shimmy_installer_main(") != std::string::npos);
+    auto targets = read_str(root / "cmake/installer.cmake");
+    assert(targets.find("shimmy_add_win32_manifest_and_icon(") != std::string::npos);
+    assert(targets.find("shimmy_add_run_bundle(") != std::string::npos);
+    for (const auto &file : fs::directory_iterator(root / "packaging/windows")) {
+        assert(file.path().extension() != ".rc");
+        assert(file.path().extension() != ".manifest");
+    }
 
     nlohmann::json port = nlohmann::json::parse(read_str(root / "port.json"));
     std::string name = port.at("install").at("package").get<std::string>();
@@ -225,9 +171,8 @@ int main(int argc, char **argv) {
                                f_elf.string() + "\n" + f_tab.string() + "\n" + f_disc.string() + "\n";
     assert(res.stdout_data == expected_out);
 
-    test_windows_removal(stage / "Program Files/DutyFree2000");
 
-    // Verify Shimmy 3f682ac shared paths, uninstaller plan, and crash report helpers for DutyFree2000.
+    // Verify Shimmy shared paths, uninstaller plan, and crash report helpers for DutyFree2000.
     {
         static constexpr const char *kKeep[] = {"memcards", "mods", "settings.json", "user"};
         ShimmyGameDescriptor desc{};

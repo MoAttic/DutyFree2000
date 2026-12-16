@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+set(extractor packaging/native/codecs/LzmaDec.c packaging/native/codecs/puff.c
+  code/qcommon/com_sha256.c)
+if(ANDROID)
+  add_library(dfinstaller SHARED packaging/android/setup.cpp tools/df_ui_extract.cpp
+    tools/df_elf.cpp ${extractor})
+  target_include_directories(dfinstaller PRIVATE code tools "${DF_WORK_DIR}" "${DF_SHIMMY_DIR}/include")
+  target_compile_options(dfinstaller PRIVATE -fvisibility=hidden)
+  target_link_options(dfinstaller PRIVATE -Wl,--gc-sections -Wl,--no-undefined -Wl,-z,max-page-size=16384)
+  target_link_libraries(dfinstaller PRIVATE z)
+  return()
+endif()
+
+add_executable(dutyfree2000-setup WIN32 packaging/native/setup.cpp
+  packaging/native/install.cpp ${extractor})
+target_include_directories(dutyfree2000-setup PRIVATE code "${DF_WORK_DIR}")
+target_compile_definitions(dutyfree2000-setup PRIVATE DF_GUI_INSTALLER DF_INSTALLER_VERSION="${DF_APP_VERSION}")
+target_link_libraries(dutyfree2000-setup PRIVATE shimmy)
+
+if(WIN32)
+  set(format pe-x86-64)
+  target_sources(dutyfree2000-setup PRIVATE packaging/windows/runtime.cpp)
+  target_link_options(dutyfree2000-setup PRIVATE -static -s)
+  shimmy_add_win32_manifest_and_icon(TARGET dutyfree2000-setup TITLE "DutyFree2000 Setup"
+    VERSION "${DF_APP_VERSION}" ICON_ICO assets/dutyfree2000-installer.ico)
+else()
+  set(format elf64-x86-64)
+  target_sources(dutyfree2000-setup PRIVATE packaging/linux/runtime.cpp)
+  target_compile_definitions(dutyfree2000-setup PRIVATE DF_SHIMMY_BUNDLE)
+  target_link_options(dutyfree2000-setup PRIVATE -static-libstdc++ -static-libgcc -s -Wl,-z,noexecstack)
+endif()
+
+include(cmake/embedded.cmake)
+df_embed_icons(dutyfree2000-setup "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+if(WIN32)
+  df_embed(dutyfree2000-setup "${DF_WORK_DIR}/runtime/dutyfree2000.exe" dutyfree2000.exe .payload)
+  add_custom_target(bundle DEPENDS dutyfree2000-setup
+    COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:dutyfree2000-setup>" "${DF_OUTPUT}" VERBATIM)
+else()
+  include("${DF_SHIMMY_DIR}/cmake/ShimmyRunBundle.cmake")
+  add_executable(game_binary IMPORTED)
+  set_target_properties(game_binary PROPERTIES IMPORTED_LOCATION "${DF_WORK_DIR}/runtime/dutyfree2000")
+  shimmy_add_run_bundle(TARGET bundle OUTPUT "${DF_OUTPUT}" INSTALLER dutyfree2000-setup
+    GAME_BINARY game_binary GAME_ID dutyfree2000 VERSION "${DF_APP_VERSION}")
+endif()

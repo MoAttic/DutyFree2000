@@ -81,7 +81,7 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ pkg-config nlohmann-json3-dev zlib1g-dev ccache
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxss-dev libegl-dev libgl-dev libgles-dev libxrender-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ pkg-config nlohmann-json3-dev zlib1g-dev ccache
       - name: Build and test (${{ matrix.preset }})
         run: |
           export CCACHE_DIR="$HOME/.ccache"
@@ -130,7 +130,7 @@ jobs:
               DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
               ;;
             linux)
-              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ binutils pkg-config nlohmann-json3-dev zlib1g-dev ccache
+              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxss-dev libegl-dev libgl-dev libgles-dev libxrender-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ binutils pkg-config nlohmann-json3-dev zlib1g-dev ccache
               ;;
             android)
               DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ libsimde-dev binutils nlohmann-json3-dev zlib1g-dev ccache
@@ -207,7 +207,7 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
           if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
             SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
             yes | head -n 100 | "$SDKM" --licenses >/dev/null || true

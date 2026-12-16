@@ -26,7 +26,5 @@ target_link_libraries(df_tool PRIVATE df_tools)
 target_compile_definitions(df_tool PRIVATE DF_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 dfs_house(df_tool)
 
-add_executable(df_check_promoted tools/df_check_promoted.cpp)
-target_compile_definitions(df_check_promoted PRIVATE DF_CHECK_PROMOTED_MAIN)
-target_link_libraries(df_check_promoted PRIVATE nlohmann_json::nlohmann_json)
+include(cmake/promoter.cmake)
 dfs_house(df_check_promoted)

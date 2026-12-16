@@ -234,7 +234,6 @@ int main(int argc, char **argv) {
     assert(detect().order == 0);
     std::ofstream(work / "b/version.txt") << "0.1.0";
     assert(detect().text == "Detected v0.1.0, installing v0.1.0-beta.2" && detect().order < 0);
-    const std::string version_define = "-DDF_INSTALLER_VERSION=\"0.1.0-beta.2\"";
     auto synthetic = versions;
     for (auto &v : synthetic) {
         v.elf_size = v.id.size();
@@ -243,96 +242,8 @@ int main(int argc, char **argv) {
         v.raw["sha256"] = v.sha256;
     }
     std::ofstream(work / "versions.inc") << df::generate_versions_inc(synthetic);
-    auto javac = df::run_process({"which", "javac"}, root);
-    if (javac.exit_code == 0) {
-        auto include = fs::canonical(javac.stdout_data.substr(0, javac.stdout_data.find('\n')))
-                           .parent_path().parent_path() / "include";
-        auto jni = df::run_process({"g++", "-std=c++20", "-fsyntax-only", "-Icode", "-Itools",
-                                    "-I", work.string(), "-I", include.string(), "-I", (include / "linux").string(),
-                                    "-I", DF_SHIMMY_DIR "/include", "packaging/android/setup.cpp"}, root);
-        if (jni.exit_code) std::cerr << jni.stderr_data;
-        assert(jni.exit_code == 0);
-    }
-    fs::path hash_o = work / "hash.o";
-    fs::path prog = work / "setup";
-    auto lzma = (work / "LzmaDec.o").string();
-    auto puff = (work / "puff.o").string();
-    for (std::string name : {"LzmaDec", "puff"})
-        assert(df::run_process({"gcc", "-c", "packaging/native/codecs/" + name + ".c",
-                                "-o", (work / (name + ".o")).string()}, root).exit_code == 0);
-    assert(df::run_process({"gcc", "-Icode", "-c", "code/qcommon/com_sha256.c", "-o", hash_o.string()}, root).exit_code == 0);
-    std::ofstream(work / "dutyfree2000") << "synthetic runtime";
-    assert(df::run_process({"objcopy", "-I", "binary", "-O", "elf64-x86-64", "-B", "i386:x86-64",
-                            "--rename-section", ".data=.rodata,alloc,load,readonly,data,contents",
-                            "dutyfree2000", "payload.o"}, work).exit_code == 0);
-    auto setup_build = df::run_process(
-        {"g++", "-std=c++20", version_define, "-Wl,-z,noexecstack", (work / "payload.o").string(),
-         "-Wall", "-Wextra", "-Werror", "-Icode", "-I", work.string(),
-         "packaging/linux/setup.cpp", "packaging/linux/runtime.cpp",
-         "packaging/native/install.cpp", hash_o.string(), lzma, puff,
-         "-I", DF_SHIMMY_DIR "/include", DF_SHIMMY_LIB, "-o", prog.string()},
-        root);
-    if (setup_build.exit_code != 0) std::cerr << setup_build.stderr_data;
-    assert(setup_build.exit_code == 0);
-
-    // Exercise the desktop icon writer without opening a display.
-    fs::copy_file(root / "assets/dutyfree2000-title.png", work / "dutyfree2000_title.png");
-    assert(df::run_process({"objcopy", "-I", "binary", "-O", "elf64-x86-64", "-B", "i386:x86-64",
-                            "dutyfree2000_title.png", "title_art.o"}, work).exit_code == 0);
-    for (std::string kind : {"installer", "game"}) {
-        fs::copy_file(root / "assets" / ("dutyfree2000-" + kind + "-icon.png"), work / (kind + ".png"));
-        assert(df::run_process({"objcopy", "-I", "binary", "-O", "elf64-x86-64", "-B", "i386:x86-64",
-                                kind + ".png", kind + ".o"}, work).exit_code == 0);
-    }
-    std::ofstream(work / "assets.inc") << "constexpr unsigned char kReadmeBytes[]{0}, kLicenseBytes[]{0};\n";
-    auto uninstall = work / "uninstaller";
-    auto compiled = df::run_process({"g++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
-        "-I", work.string(), "packaging/linux/uninstall.cpp", "-lX11", "-o", uninstall.string()}, root);
-    if (compiled.exit_code) std::cerr << compiled.stderr_data;
-    assert(compiled.exit_code == 0);
-    assert(df::run_process({"objcopy", "-I", "binary", "-O", "elf64-x86-64", "-B", "i386:x86-64",
-                            "uninstaller", "uninstall.o"}, work).exit_code == 0);
+    auto prog = work / "setup";
     auto gui = work / "gui-setup";
-    // Replace only the X11 event loop. Drive the real Shimmy wizard and game callbacks.
-    std::ofstream(work / "driver.cpp") << R"cpp(
-#include <shimmy/wizard.h>
-#include <cassert>
-#include <fstream>
-#include <filesystem>
-int shimmy_run_gui(const ShimmyGameDescriptor *game) {
-    ShimmyWizardState state{};
-    shimmy_wizard_init(&state, game);
-    std::string path;
-    std::getline(std::ifstream("image"), path);
-    assert(game->edition_count == 3 && game->game_icon_png_size && game->installer_icon_png_size);
-    assert(game->title_banner_png_size && game->launch_game);
-    if (!shimmy_wizard_set_media(&state, path.c_str())) return 1;
-    assert(shimmy_wizard_go_next(&state));
-    assert(shimmy_wizard_go_next(&state));
-    if (std::filesystem::exists("upgrade"))
-        assert(state.version_summary.relation == SHIMMY_VER_UPGRADE);
-    else assert(state.version_summary.relation == SHIMMY_VER_FRESH);
-    std::ofstream log("progress");
-    bool ok = shimmy_wizard_execute_install(&state, [](int percent, const char *text, void *data) {
-        *static_cast<std::ofstream *>(data) << text << ' ' << percent << '\n';
-    }, &log);
-    assert(state.step == SHIMMY_STEP_FINISH);
-    shimmy_wizard_destroy(&state);
-    return ok ? 0 : 1;
-}
-)cpp";
-    auto gui_build = df::run_process(
-        {"g++", "-std=c++20", version_define, "-DDF_GUI_INSTALLER", "-Wl,-z,noexecstack",
-         (work / "payload.o").string(), (work / "title_art.o").string(), (work / "uninstall.o").string(),
-         "-Wall", "-Wextra", "-Werror",
-         "-Icode", "-I", work.string(), "packaging/linux/setup.cpp", "packaging/linux/runtime.cpp",
-         "packaging/native/install.cpp", hash_o.string(), lzma, puff,
-         "-I", DF_SHIMMY_DIR "/include", (work / "driver.cpp").string(), (work / "installer.o").string(),
-         (work / "game.o").string(), DF_SHIMMY_LIB, "-ldl", "-pthread", "-o", gui.string()}, root);
-    if (gui_build.exit_code) std::cerr << gui_build.stderr_data;
-    assert(gui_build.exit_code == 0);
-
-    // Exercise the Windows payload writer on the host with the same binary symbols as COFF.
     auto windows = work / "windows-setup";
     std::string payload("MZ\0runtime", 10);
     if (argc == 3) {
@@ -356,12 +267,12 @@ int shimmy_run_gui(const ShimmyGameDescriptor *game) {
         assert(setup_dyn.stdout_data.find("libwayland-client") != std::string::npos);
         assert(df::run_process({"x86_64-w64-mingw32-objcopy", "-O", "binary", "-j", ".payload",
                                 pe.string(), "game.exe"}, work).exit_code == 0);
-        assert(df::run_process({"x86_64-w64-mingw32-objcopy", "-O", "binary", "-j", ".uninst",
-                                pe.string(), "Uninstall.exe"}, work).exit_code == 0);
-        assert(read_str(pe).find("requireAdministrator") == std::string::npos);
-        auto embedded = read_str(work / "Uninstall.exe");
-        assert(embedded.starts_with("MZ") && embedded.find("asInvoker") != std::string::npos);
         payload = read_str(work / "game.exe");
+        for (auto &image : {read_str(pe), payload}) {
+            assert(image.find("asInvoker") != std::string::npos);
+            assert(image.find("PerMonitorV2") != std::string::npos);
+            assert(image.find("requireAdministrator") == std::string::npos);
+        }
         assert(payload.starts_with("MZ") && payload != read_str(pe));
         auto setup_imports = df::run_process({"x86_64-w64-mingw32-objdump", "-p", pe.string()}, work);
         assert(setup_imports.exit_code == 0 && setup_imports.stdout_data.find("SDL") == std::string::npos);
@@ -396,43 +307,15 @@ int shimmy_run_gui(const ShimmyGameDescriptor *game) {
                             " T r5900_interpret(", " T dfs::sys::native_frame("})
             assert(symbols.stdout_data.find(symbol) != std::string::npos);
     }
-    std::ofstream(work / "dutyfree2000.exe", std::ios::binary) << payload;
-    assert(df::run_process({"objcopy", "-I", "binary", "-O", "elf64-x86-64", "-B", "i386:x86-64",
-                            "dutyfree2000.exe", "windows.o"}, work).exit_code == 0);
-    // Run the real shortcut selection logic in the host payload test without touching a profile.
-    auto driver = work / "windows.cpp";
-    std::ofstream(driver) << R"cpp(
-#include <cassert>
-#include "install.h"
-#include "shortcuts.h"
-#include <vector>
-using namespace installer;
-int main(int argc, char **argv) {
-    ShortcutOptions defaults;
-    assert(defaults.start_menu && defaults.desktop);
-    for (bool start : {false, true}) {
-        for (bool desktop : {false, true}) {
-            std::vector<fs::path> links;
-            ShortcutOptions{start, desktop}.each([&](bool menu, const fs::path &relative) {
-                links.push_back((menu ? "Programs" : "Desktop") / relative);
-            });
-            std::vector<fs::path> expected;
-            if (start) expected.emplace_back("Programs/DutyFree2000/DutyFree2000.lnk");
-            if (desktop) expected.emplace_back("Desktop/DutyFree2000.lnk");
-            assert(links == expected);
-        }
-    }
-    assert(argc == 3);
-    install(argv[1], argv[2]);
-}
-)cpp";
-    auto win_build = df::run_process(
-        {"g++", "-std=c++20", version_define, "-Wl,-z,noexecstack", (work / "windows.o").string(),
-         "-Wall", "-Wextra", "-Werror", "-Icode", "-I", work.string(),
-         "-Ipackaging/native", "-Ipackaging/windows", driver.string(),
-         "packaging/native/install.cpp", "packaging/windows/runtime.cpp", hash_o.string(), lzma, puff, "-o", windows.string()}, root);
-    if (win_build.exit_code) std::cerr << win_build.stderr_data;
-    assert(win_build.exit_code == 0);
+    fs::create_directory(work / "payload");
+    std::ofstream(work / "payload/windows", std::ios::binary) << payload;
+    std::ofstream(work / "payload/linux") << "synthetic runtime";
+    std::ofstream(work / "assets.inc") << "constexpr unsigned char kReadmeBytes[]{0}, kLicenseBytes[]{0};\n";
+    run({"cmake", "-S", (root / "tests/installer").string(), "-B", ".", "-G", "Ninja",
+         "-DDF_SHIMMY_DIR=" DF_SHIMMY_DIR, "-DDF_SHIMMY_LIB=" DF_SHIMMY_LIB});
+    run({"cmake", "--build", ".", "--parallel", "1"});
+    assert(setenv("SHIMMY_GAME_BIN", (work / "payload/linux").c_str(), 1) == 0);
+    assert(run({gui.string(), "--version"}).find("0.1.0-beta.2") != std::string::npos);
 
     for (int mode = 0; mode < static_cast<int>(synthetic.size()); ++mode) {
         const auto &v = synthetic[mode];
@@ -471,17 +354,20 @@ int main(int argc, char **argv) {
 
     auto installed = work / "gui files";
     auto remover = installed / "uninstall-dutyfree2000";
-    assert(read_str(remover) == read_str(uninstall));
-    auto settings = work / "data/TimeSplitters/Recomp/settings.json";
+    assert(read_str(remover) == read_str(gui));
+    auto settings = work / "data/dutyfree2000/settings.json";
     fs::create_directories(settings.parent_path());
     std::ofstream(settings) << "settings";
     assert(setenv("XDG_DATA_HOME", (work / "data").c_str(), 1) == 0);
+    const std::string home = std::getenv("HOME") ? std::getenv("HOME") : "";
+    assert(setenv("HOME", work.c_str(), 1) == 0);
+    assert(setenv("XDG_STATE_HOME", (work / "state").c_str(), 1) == 0);
     auto edition = installed / synthetic.back().id;
     fs::create_directory(edition / "memcards");
     std::ofstream(edition / "memcards/mc0.ps2") << "save";
     std::ofstream(edition / "options.cfg") << "options";
-    assert(df::run_process({remover.string(), "--unknown"}).exit_code == 2);
-    assert(df::run_process({remover.string(), "--yes"}).exit_code == 0);
+    assert(df::run_process({remover.string(), "--silent"}).exit_code == 2);
+    assert(df::run_process({remover.string(), "--silent", "--keep-user-data"}).exit_code == 0);
     assert(!fs::exists(remover) && !fs::exists(installed / "dutyfree2000.png"));
     for (const auto &v : synthetic) {
         if (v.id != synthetic.back().id) assert(!fs::exists(installed / v.id));
@@ -493,13 +379,13 @@ int main(int argc, char **argv) {
     assert(read_str(edition / "memcards/mc0.ps2") == "save");
     assert(df::run_process({gui.string(), (work / "my disc.bin").string(), installed.string()}).exit_code == 0);
     assert(read_str(edition / "memcards/mc0.ps2") == "save");
-    assert(df::run_process({remover.string(), "--yes", "--purge-saves"}).exit_code == 0);
+    assert(df::run_process({remover.string(), "--silent", "--remove-everything"}).exit_code == 0);
     assert(!fs::exists(installed) && !fs::exists(settings));
     assert(fs::exists(work / "my disc.bin"));
 
     auto dialog = work / "dialog";
     fs::create_directory(dialog);
-    const std::string home = std::getenv("HOME") ? std::getenv("HOME") : "";
+    fs::create_directory(dialog / "Desktop");
     assert(setenv("HOME", dialog.c_str(), 1) == 0);
 
     auto run_wizard = [&](const fs::path &image) {
@@ -508,14 +394,14 @@ int main(int argc, char **argv) {
     };
     auto target_gui = work / "data/dutyfree2000";
     auto version_gui = target_gui / synthetic.back().id;
-    auto link = "DutyFree2000-" + synthetic.back().id + ".desktop";
+    auto link = "dutyfree2000.desktop";
     auto menu_link = work / "data/applications" / link;
     auto desktop_link = dialog / "Desktop" / link;
     assert(run_wizard(work / "my disc.bin").exit_code == 0);
 
     assert(read_str(dialog / "progress").find("Copying disc image") != std::string::npos);
-    assert(fs::read_symlink(menu_link) == version_gui / "DutyFree2000.desktop");
-    assert(fs::read_symlink(desktop_link) == fs::read_symlink(menu_link));
+    assert(read_str(menu_link).find((version_gui / "dutyfree2000").string()) != std::string::npos);
+    assert(read_str(desktop_link) == read_str(menu_link));
     std::ofstream(dialog / "upgrade") << "yes";
     std::ofstream(version_gui / "version.txt") << "0.1.0-beta.1";
     std::ofstream(version_gui / "options.cfg") << "options";
@@ -536,8 +422,8 @@ int main(int argc, char **argv) {
     for (auto stage : {"Extracting CHD", "Extracting game files", "Installing standalone game binary",
                        "Registering shortcuts", "100\n"})
         assert(progress.find(stage) != std::string::npos);
-    assert(df::run_process({(target_gui / "uninstall-dutyfree2000").string(), "--yes"}).exit_code == 0);
-    assert(!fs::is_symlink(menu_link) && !fs::is_symlink(desktop_link));
+    assert(df::run_process({(target_gui / "uninstall-dutyfree2000").string(), "--silent", "--keep-user-data"}).exit_code == 0);
+    assert(!fs::exists(menu_link) && !fs::exists(desktop_link));
     std::ofstream(test_chd) << "invalid disc data";
     assert(run_wizard(test_chd).exit_code == 1);
 
