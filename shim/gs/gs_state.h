@@ -87,7 +87,7 @@ inline uint32_t gs_word32(uint32_t bp, uint32_t bw, int x, int y) {
     return ((blk << 6) + inblk) & 0xFFFFFu;
 }
 
-inline GsPixelLocation gs_locate(int psm, uint32_t bp, uint32_t bw, int x, int y) {
+inline constexpr GsPixelLocation gs_locate(int psm, uint32_t bp, uint32_t bw, int x, int y) {
     const bool z = (psm & 0x30) == 0x30;
     uint32_t page, blk, inblk, mask = 0xFFFFFFFFu;
     int shift = 0;

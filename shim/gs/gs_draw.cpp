@@ -184,11 +184,13 @@ inline void sample_level(const Tex &t, int index, bool linear, float u, float v,
     float uu = u - 0.5f, vv = v - 0.5f;
     int u0 = (int)std::floor(uu), v0 = (int)std::floor(vv);
     float fu = uu - u0, fv = vv - v0;
-    // Wrap each axis once per pair of taps for repeating textures.
+    // Wrap each axis once per pair of taps.
     uint32_t c00, c10, c01, c11;
-    if (!t.wms && !t.wmt && (t.psm == PSMCT32 || (t.psm == PSMT8 && t.cps == PSMCT32))) {
-        const int x0 = u0 & (level.w - 1), x1 = (u0 + 1) & (level.w - 1);
-        const int y0 = v0 & (level.h - 1), y1 = (v0 + 1) & (level.h - 1);
+    if (t.psm == PSMCT32 || (t.psm == PSMT8 && t.cps == PSMCT32)) {
+        const int x0 = wrap1(u0, t.wms, level.w, level.minu, level.maxu);
+        const int x1 = wrap1(u0 + 1, t.wms, level.w, level.minu, level.maxu);
+        const int y0 = wrap1(v0, t.wmt, level.h, level.minv, level.maxv);
+        const int y1 = wrap1(v0 + 1, t.wmt, level.h, level.minv, level.maxv);
         auto read = [&](int x, int y) {
             if (t.psm == PSMCT32) return gs_vram[gs_word32(level.tbp, level.tbw, x, y)];
             return t.palette[gs_px_read(PSMT8, level.tbp, level.tbw, x, y)];
@@ -280,9 +282,79 @@ inline bool atest(int mode, int a, int ref) {
     }
 }
 
+// Frame and depth bases are page aligned. Within a page the row and
+// column select disjoint bits, then depth toggles block bits 3 and 4.
+struct PixelRow {
+    static constexpr auto columns(int format) {
+        std::array<uint16_t, 64> words{};
+        for (int x = 0; x < 64; ++x) words[x] = gs_locate(format, 0, 0, x, 0).word;
+        return words;
+    }
+
+    int format, y;
+    uint32_t bp, bw, base, mask;
+    const uint16_t *offsets;
+
+    PixelRow(int psm, uint32_t page, uint32_t width, int line)
+        : format(psm), y(line), bp(page), bw(width) {
+        static constexpr auto wide = columns(PSMCT32);
+        static constexpr auto narrow = columns(PSMCT16);
+        static constexpr auto swapped = columns(PSMCT16S);
+        const int layout = psm >= PSMZ32 ? psm & 15 : psm;
+        switch (layout) {
+            case PSMCT32: case PSMCT24: offsets = wide.data(); break;
+            case PSMCT16: offsets = narrow.data(); break;
+            case PSMCT16S: offsets = swapped.data(); break;
+            default: offsets = nullptr; return;
+        }
+        const auto row = gs_locate(layout, bp, bw, 0, y);
+        base = row.word;
+        mask = row.mask;
+    }
+
+    uint32_t word_at(int x) const {
+        return (base + ((x >> 6) << 11) + offsets[x & 63]) & 0xfffff;
+    }
+
+    GsPixelLocation at(int x) const {
+        if (!offsets) return gs_locate(format, bp, bw, x, y);
+        uint32_t word = word_at(x);
+        if (format >= PSMZ32) word ^= 24u << 6;
+        return {word, mask, mask == 0xffff ? (x & 8) * 2 : 0};
+    }
+
+    GsPixelLocation at16(int x) const {
+        return {word_at(x), 0xffff, (x & 8) * 2};
+    }
+};
+
+struct Scanline {
+    PixelRow frame, depth;
+    Scanline(const Target &t, int y)
+        : frame(t.fpsm, t.fbp, t.fbw, y), depth(t.zpsm, t.zbp, t.fbw, y) {}
+};
+
+inline void store_pixel(GsPixelLocation loc, uint32_t value) {
+    auto &word = gs_vram[loc.word];
+    word = (word & ~(loc.mask << loc.shift)) | ((value & loc.mask) << loc.shift);
+}
+
 template<class Fetch>
-inline void shade(const Target &T, int x, int y, uint32_t z, float r, float g, float b, float a, float f,
+inline void shade(const Target &T, const Scanline &line, int x, int y, uint32_t z, float r, float g, float b, float a, float f,
                   Fetch fetch) {
+    z = std::min(z, T.zmax);
+    const bool test_depth = T.zte && T.ztst != 1;
+    GsPixelLocation depth{};
+    if (test_depth || !T.zmsk) depth = line.depth.at(x);
+    auto rejected = [&] {
+        const uint32_t old = (gs_vram[depth.word] >> depth.shift) & depth.mask;
+        if (T.ztst && (z > old || (T.ztst == 2 && z == old))) return false;
+        ++g_ztest_fail;
+        return true;
+    };
+    // Keep the order of failure counters when either alpha test can reject.
+    const bool early = !T.date && (!T.ate || T.atst == 1);
+    if (test_depth && early && rejected()) return;
     // texture
     float tr = r, tg = g, tb = b, ta = a;
     if (T.tme) {
@@ -316,7 +388,7 @@ inline void shade(const Target &T, int x, int y, uint32_t z, float r, float g, f
     // destination alpha test
     const bool read_dst = T.date || (fb_write && (T.fbmask || rgb_only ||
         (blend && (T.ab_a == 1 || T.ab_b == 1 || T.ab_c == 1 || T.ab_d == 1))));
-    const auto location = gs_locate(T.fpsm, T.fbp, T.fbw, x, y);
+    const auto location = line.frame.at(x);
     uint32_t &word = gs_vram[location.word];
     uint32_t dpx = read_dst ? (word >> location.shift) & location.mask : 0;
     uint32_t dst = read_dst ? to_rgba(T.fpsm, dpx) : 0;
@@ -324,13 +396,7 @@ inline void shade(const Target &T, int x, int y, uint32_t z, float r, float g, f
         int da = T.fpsm == PSMCT32 ? (dst >> 31) : (T.fpsm == PSMCT16 || T.fpsm == PSMCT16S ? (dst >> 31) : 1);
         if (da != (int)T.datm) return;
     }
-    // depth test
-    z = std::min(z, T.zmax);
-    if (T.zte && T.ztst != 1) {
-        if (T.ztst == 0) { ++g_ztest_fail; return; }
-        const uint32_t zold = gs_px_read(T.zpsm, T.zbp, T.fbw, x, y);
-        if (z < zold || (T.ztst == 3 && z == zold)) { ++g_ztest_fail; return; }
-    }
+    if (test_depth && !early && rejected()) return;
     // Source-only blend. No destination channels participate in this equation.
     if (blend && fb_write && T.ab_a == 0 && T.ab_b == 2 && T.ab_c == 0 && T.ab_d == 2) {
         const float weight = alpha / 128.0f;
@@ -362,12 +428,12 @@ inline void shade(const Target &T, int x, int y, uint32_t z, float r, float g, f
         word = (word & ~(location.mask << location.shift)) | ((px & location.mask) << location.shift);
         ++gs_pixels_drawn;
     }
-    if (z_write && !T.zmsk) gs_px_write(T.zpsm, T.zbp, T.fbw, x, y, z);
+    if (z_write && !T.zmsk) store_pixel(depth, z);
 }
 
-inline void put_pixel(const Target &T, int x, int y, uint32_t z, float r, float g, float b, float a, float f,
+inline void put_pixel(const Target &T, const Scanline &line, int x, int y, uint32_t z, float r, float g, float b, float a, float f,
                       float u, float v, float lod) {
-    shade(T, x, y, z, r, g, b, a, f, [&](float &cr, float &cg, float &cb, float &ca) {
+    shade(T, line, x, y, z, r, g, b, a, f, [&](float &cr, float &cg, float &cb, float &ca) {
         sample(T.tex, u, v, lod, cr, cg, cb, ca);
     });
 }
@@ -378,14 +444,14 @@ inline bool in_scissor(const Target &T, int x, int y) {
 
 inline float inverse_q(float q) { return q != 0 ? 1.0f / q : 0; }
 
-inline void put_vertex_pixel(const Target &T, int x, int y, uint32_t z, float r, float g, float b, float a,
+inline void put_vertex_pixel(const Target &T, const Scanline &line, int x, int y, uint32_t z, float r, float g, float b, float a,
                              float f, float s, float t, float q, bool uv) {
     if (T.tme && !uv) {
         const float iq = inverse_q(q);
         s = s * iq * T.tex.levels[0].w;
         t = t * iq * T.tex.levels[0].h;
     }
-    put_pixel(T, x, y, z, r, g, b, a, f, s, t, T.tme ? texture_lod(T.tex, q, uv) : 0);
+    put_pixel(T, line, x, y, z, r, g, b, a, f, s, t, T.tme ? texture_lod(T.tex, q, uv) : 0);
 }
 
 Target make_target(const Ctx &c, bool tme, bool abe, bool fge) {
@@ -452,6 +518,59 @@ Target make_target(const Ctx &c, bool tme, bool abe, bool fge) {
     return T;
 }
 
+template<bool Blend16 = false, bool MaskDepth = false>
+inline void write_color(const Target &, const Scanline &, int, int, uint32_t, __m128);
+
+// The indexed page repeats every 128 by 64 texels. The GS swaps byte
+// bit five between columns, so apply that bit separately from the sum.
+inline uint32_t index8(const uint32_t *palette, uint32_t col, uint32_t row) {
+    const uint32_t byte = ((col + (row & ~32u)) ^ (row & 32u)) & 0x3fffff;
+    return palette[reinterpret_cast<const uint8_t *>(gs_vram)[byte]];
+}
+
+inline const uint32_t *sprite_palette(const Tex &tex, uint32_t *expanded) {
+    if (tex.cps == PSMCT32) return tex.palette;
+    const int entries = tex.psm == PSMT8 ? 256 : 16;
+    for (int i = 0; i < entries; ++i) expanded[i] = texture_color(tex, i);
+    return expanded;
+}
+
+inline __m128 linear8(const Tex &tex, const uint32_t *palette, float s, float t) {
+    static constexpr auto cols = [] {
+        std::array<uint16_t, 128> result{};
+        for (int i = 0; i < 128; ++i) {
+            auto loc = gs_locate(PSMT8, 0, 0, i, 0);
+            result[i] = loc.word * 4 + loc.shift / 8;
+        }
+        return result;
+    }();
+    static constexpr auto rows = [] {
+        std::array<uint16_t, 64> result{};
+        for (int i = 0; i < 64; ++i) {
+            auto loc = gs_locate(PSMT8, 0, 0, 0, i);
+            result[i] = loc.word * 4 + loc.shift / 8;
+        }
+        return result;
+    }();
+    const auto &l = tex.levels[0];
+    auto col = [&](int x) {
+        x = wrap1(x, tex.wms, l.w, l.minu, l.maxu);
+        return ((x >> 7) << 13) + cols[x & 127];
+    };
+    auto row = [&](int y) {
+        y = wrap1(y, tex.wmt, l.h, l.minv, l.maxv);
+        return (l.tbp << 8) + (((y >> 6) * (l.tbw >> 1)) << 13) + rows[y & 63];
+    };
+    s -= 0.5f;
+    t -= 0.5f;
+    const int x = int(std::floor(s)), y = int(std::floor(t));
+    const auto a = col(x), b = col(x + 1);
+    const auto c = row(y), d = row(y + 1);
+    g_texture_samples += 4;
+    return bilinear(index8(palette, a, c), index8(palette, b, c),
+                    index8(palette, a, d), index8(palette, b, d), s - x, t - y);
+}
+
 // ---- triangles ----
 inline double edge(double ax, double ay, double bx, double by, double px, double py) { return (bx - ax) * (py - ay) - (by - ay) * (px - ax); }
 
@@ -494,6 +613,13 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
     const float dt = tme ? (db0 * v0.t + db1 * v1.t + db2 * v2.t) : 0.0f;
     const float dq = (tme && !v2.uv) ? (db0 * v0.q + db1 * v1.q + db2 * v2.q) : 0.0f;
     const float df = fge ? (db0 * v0.f + db1 * v1.f + db2 * v2.f) : 0.0f;
+    const bool modulated = tme && v2.uv && T.tex.single_filter && T.tex.mag_linear &&
+                           T.tex.psm == PSMT8 && T.tex.tfx == 0 && T.tex.tcc &&
+                           !fge && !T.ate && !T.date && !T.fbmask && T.fpsm == PSMCT16 &&
+                           abe && !T.pabe && T.ab_a == 0 && T.ab_b == 1 && T.ab_c == 0 && T.ab_d == 1 &&
+                           T.zte && T.ztst == 2;
+    uint32_t expanded[256];
+    const uint32_t *palette = modulated ? sprite_palette(T.tex, expanded) : nullptr;
     for (int y = y0; y <= y1; ++y) {
         const double px = x0 + 0.5, py = y + 0.5;
         double w0 = edge(v1.x, v1.y, v2.x, v2.y, px, py) * sgn;
@@ -516,10 +642,25 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
         float t = tme ? (b0 * v0.t + b1 * v1.t + b2 * v2.t) : 0.0f;
         float q = (tme && !v2.uv) ? (b0 * v0.q + b1 * v1.q + b2 * v2.q) : 1.0f;
         float f = fge ? (b0 * v0.f + b1 * v1.f + b2 * v2.f) : 0.0f;
+        const Scanline line(T, y);
         // GS coordinates are multiples of 1/16, so scanline stepping is exact.
         for (int x = x0 + first; x <= x0 + last; ++x) {
             uint32_t z = zf < 0 ? 0 : (zf > 4294967295.0 ? 0xFFFFFFFFu : (uint32_t)zf);
-            put_vertex_pixel(T, x, y, z, r, g, b, a, f, s, t, q, v2.uv);
+            if (modulated) {
+                z = std::min(z, T.zmax);
+                const auto loc = line.depth.at(x);
+                if (z < ((gs_vram[loc.word] >> loc.shift) & loc.mask)) {
+                    ++g_ztest_fail;
+                } else {
+                    const auto src = _mm_mul_ps(linear8(T.tex, palette, s, t), _mm_set_ps(a, b, g, r));
+                    const auto scaled = _mm_mul_ps(src, _mm_set1_ps(1.f / 128));
+                    write_color<true>(T, line, x, y, z, _mm_min_ps(scaled, _mm_set1_ps(255)));
+                    ++gs_pixels_drawn;
+                    ++g_blended;
+                }
+            } else {
+                put_vertex_pixel(T, line, x, y, z, r, g, b, a, f, s, t, q, v2.uv);
+            }
             r += dr; g += dg; b += db; a += da;
             zf += dz;
             s += ds; t += dt; q += dq; f += df;
@@ -527,38 +668,51 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
     }
 }
 
-// An indexed sprite reuses the same horizontal filter for every row. Cache
-// addresses, never colors: a draw can also write to the sampled memory.
+// Split sprite texture addresses into axes so even PSMT4 can reuse the
+// horizontal taps. Never cache colors across framebuffer writes.
 struct FilterAxis {
     uint32_t lo, hi;
     float fraction;
 };
 
 template<class Address>
-FilterAxis filter_axis(float coord, Address address) {
-    const float center = std::clamp(coord, -1073741824.0f, 1073741824.0f) - 0.5f;
+FilterAxis filter_axis(float coord, bool linear, Address address) {
+    const float center = std::clamp(coord, -1073741824.0f, 1073741824.0f) - (linear ? 0.5f : 0.f);
     const int i = static_cast<int>(std::floor(center));
-    return {address(i), address(i + 1), center - i};
+    const float fraction = linear ? center - i : 0.f;
+    const uint32_t lo = address(i);
+    return {lo, fraction ? address(i + 1) : lo, fraction};
 }
 
-inline uint32_t byte_offset(GsPixelLocation loc) {
-    return 4 * loc.word + loc.shift / 8;
+inline uint32_t texture_offset(GsPixelLocation loc) {
+    // Use byte addresses directly for the frequent 8-bit palette lookup.
+    if (loc.mask == 255) return 4 * loc.word + loc.shift / 8;
+    return 8 * loc.word + loc.shift / 4;
 }
 
-inline uint32_t indexed_color(const uint32_t *palette, uint32_t col, uint32_t row) {
-    // PSMT8 page and block offsets add. The column swap in gs_indexed_columns
-    // toggles word bit 3 (byte bit 5), the only bit shared by the two axes.
-    const uint32_t offset = ((col + (row & ~32u)) ^ (row & 32u)) & 0x3fffff;
-    return palette[reinterpret_cast<const uint8_t *>(gs_vram)[offset]];
+inline __m128 channels(uint32_t rgba) {
+    return _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(rgba)));
 }
 
-// Modulated sprites with source-alpha blending need neither depth traffic nor
-// a second framebuffer lookup. Keep all four channels together until packing.
-inline bool simple_blend(const Target &t) {
-    return t.fpsm == PSMCT16 && !t.fbmask && !t.fge && !t.ate && !t.date &&
-           t.zmsk && (!t.zte || t.ztst == 1) && t.tex.tfx == 0 && t.tex.tcc &&
-           t.abe && !t.pabe && t.ab_a == 0 && (t.ab_b == 1 || t.ab_b == 2) &&
-           t.ab_c == 0 && t.ab_d == 1;
+template<class Read>
+inline __m128 filtered(FilterAxis col, FilterAxis row, Read read) {
+    const auto a = read(col.lo, row.lo);
+    if (!col.fraction && !row.fraction) return channels(a);
+    if (!col.fraction || !row.fraction) {
+        const float f = col.fraction + row.fraction;
+        return _mm_add_ps(_mm_mul_ps(channels(a), _mm_set1_ps(1 - f)),
+                          _mm_mul_ps(channels(read(col.hi, row.hi)), _mm_set1_ps(f)));
+    }
+    return bilinear(a, read(col.hi, row.lo), read(col.lo, row.hi), read(col.hi, row.hi),
+                    col.fraction, row.fraction);
+}
+
+inline bool simple_sprite(const Target &t) {
+    return (t.fpsm == PSMCT16 || t.fpsm == PSMCT32) && !t.fbmask && !t.fge && !t.date &&
+           (!t.ate || t.afail == 0) && (!t.zte || t.ztst == 1) &&
+           (!t.tme || t.tex.tfx <= 1) &&
+           (!t.abe || (!t.pabe && t.ab_a == 0 && (t.ab_b == 1 || t.ab_b == 2) &&
+                       t.ab_c == 0 && t.ab_d == 1));
 }
 
 inline __m128i expand_rgb555(__m128i v) {
@@ -570,22 +724,48 @@ inline __m128i expand_rgb555(__m128i v) {
     return _mm_or_si128(_mm_or_si128(rgb, low), _mm_set1_epi32(0xff000000));
 }
 
-inline void blend16(const Target &t, int x, int y, __m128 source) {
-    const auto loc = gs_locate(PSMCT16, t.fbp, t.fbw, x, y);
-    uint32_t &word = gs_vram[loc.word];
-    const uint32_t dst = to_rgba(PSMCT16, (word >> loc.shift) & 0xffff);
-    const auto color = _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(dst)));
+template<bool Blend16, bool MaskDepth>
+inline void write_color(const Target &t, const Scanline &line, int x, int y, uint32_t z, __m128 source) {
     const auto alpha = _mm_cvttps_epi32(source);
-    const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
-    const auto delta = t.ab_b == 1 ? _mm_sub_ps(source, color) : source;
-    auto result = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(delta, weight), color));
+    if (!Blend16 && t.ate && !atest(t.atst, _mm_extract_epi32(alpha, 3), t.aref)) {
+        ++g_atest_fail;
+        return;
+    }
+    const auto loc = Blend16 ? line.frame.at16(x) : line.frame.at(x);
+    auto result = alpha;
+    const int format = Blend16 ? PSMCT16 : t.fpsm;
+    if (Blend16 || t.abe) {
+        const uint32_t dst = (gs_vram[loc.word] >> loc.shift) & loc.mask;
+        const auto color = channels(to_rgba(format, dst));
+        const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
+        const auto delta = t.ab_b == 1 ? _mm_sub_ps(source, color) : source;
+        result = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(delta, weight), color));
+        if (!Blend16) ++g_blended;
+    }
     if (t.dither) result = _mm_add_epi32(result, _mm_set1_epi32(t.dither_matrix[y & 3][x & 3]));
     if (!t.colclamp) result = _mm_and_si128(result, _mm_set1_epi32(255));
     result = _mm_blend_epi16(result, alpha, 0xc0);
     auto halves = _mm_packs_epi32(result, result);
     uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
     if (t.fba) rgba |= 0x80000000u;
-    word = (word & ~(0xffffu << loc.shift)) | (from_rgba(PSMCT16, rgba) << loc.shift);
+    store_pixel(loc, from_rgba(format, rgba));
+    if (!MaskDepth && !t.zmsk) store_pixel(line.depth.at(x), z);
+    if (!Blend16) ++gs_pixels_drawn;
+}
+
+// A complete 16-bit block row owns both halves of eight words. Only
+// combine the writes when neither texture nor depth can observe their order.
+void fill_row(const PixelRow &row, int x, int last, uint32_t pixel) {
+    gs_pixels_drawn += last - x + 1;
+    if (row.format == PSMCT16) {
+        const uint32_t pair = pixel | (pixel << 16);
+        for (; x <= last && (x & 15); ++x) store_pixel(row.at(x), pixel);
+        for (; x + 15 <= last; x += 16) {
+            auto *dst = gs_vram + row.at(x).word;
+            for (int i = 0; i < 16; i += 4) dst[i] = dst[i + 1] = pair;
+        }
+    }
+    for (; x <= last; ++x) store_pixel(row.at(x), pixel);
 }
 
 void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, bool fge) {
@@ -601,61 +781,116 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
     const float lod = tme ? texture_lod(T.tex, b.q, b.uv) : 0;
     const auto &tex = T.tex;
     const auto &level = tex.levels[0];
-    bool indexed = tme && tex.psm == PSMT8 && tex.mag_linear && (tex.single_filter || lod <= 0);
-    const bool blend = indexed && simple_blend(T);
-    const auto modulation = _mm_mul_ps(_mm_set_ps(b.a, b.b, b.g, b.r), _mm_set1_ps(1.f / 128));
-    uint32_t expanded[256];
-    const uint32_t *palette = tex.palette;
-    if (indexed && tex.cps != PSMCT32) {
-        for (unsigned i = 0; i < 256; ++i) expanded[i] = texture_color(tex, i);
-        palette = expanded;
+    const bool linear = tex.single_filter || lod <= 0 ? tex.mag_linear : tex.min_filter == 1;
+    const bool indexed = tex.psm == PSMT8 || tex.psm == PSMT4;
+    bool cached = tme && (indexed || tex.psm == PSMCT32 || tex.psm == PSMCT16) &&
+                  (tex.single_filter || lod <= 0 || tex.min_filter < 2);
+    const bool simple = simple_sprite(T);
+    const uint32_t z = std::min(b.z, T.zmax);
+    const bool source_only = abe && !T.pabe && T.ab_a == 0 && T.ab_b == 2 && T.ab_c == 0 && T.ab_d == 2;
+    if (!tme && !fge && (!abe || source_only) && !T.ate && !T.date && !T.fbmask &&
+        (!T.zte || T.ztst == 1) && (T.fpsm == PSMCT16 || T.fpsm == PSMCT32)) {
+        const float weight = abe ? b.a / 128.f : 1.f;
+        uint32_t pixels[4][4];
+        for (int j = 0; j < 4; ++j) {
+            for (int i = 0; i < 4; ++i) {
+                auto channel = [&](float v) -> uint32_t {
+                    const int c = int(v * weight) + T.dither_matrix[j][i];
+                    return T.colclamp ? std::clamp(c, 0, 255) : c & 255;
+                };
+                const uint32_t rgba = channel(b.r) | channel(b.g) << 8 | channel(b.b) << 16 |
+                                      uint32_t(b.a) << 24 | (T.fba ? 0x80000000u : 0);
+                pixels[j][i] = from_rgba(T.fpsm, rgba);
+            }
+        }
+        if (abe) g_blended += (x1 - x0 + 1) * (y1 - y0 + 1);
+        for (int y = y0; y <= y1; ++y) {
+            const Scanline line(T, y);
+            if (!T.dither && T.zmsk) {
+                fill_row(line.frame, x0, x1, pixels[0][0]);
+                continue;
+            }
+            gs_pixels_drawn += x1 - x0 + 1;
+            for (int x = x0; x <= x1; ++x) {
+                store_pixel(line.frame.at(x), pixels[y & 3][x & 3]);
+                if (!T.zmsk) store_pixel(line.depth.at(x), z);
+            }
+        }
+        return;
     }
+    const auto color = _mm_set_ps(b.a, b.b, b.g, b.r);
+    const auto modulation = _mm_mul_ps(color, _mm_set1_ps(1.f / 128));
+    uint32_t expanded[256];
+    const uint32_t *palette = cached && indexed ? sprite_palette(tex, expanded) : nullptr;
     FilterAxis taps[2048];
     if (tme) {
         for (int x = x0; x <= x1; ++x) {
             const float s = a.s + (b.s - a.s) * ((x + 0.5f - a.x) / dx);
             columns[x] = b.uv ? s : s * iq * T.tex.levels[0].w;
-            if (indexed && !std::isfinite(columns[x])) indexed = false;
-            if (indexed) {
-                taps[x] = filter_axis(columns[x], [&](int u) {
+            if (!std::isfinite(columns[x])) cached = false;
+            if (cached) {
+                taps[x] = filter_axis(columns[x], linear, [&](int u) {
                     u = wrap1(u, tex.wms, level.w, level.minu, level.maxu);
-                    return byte_offset(gs_locate(PSMT8, 0, 0, u, 0));
+                    return texture_offset(gs_locate(tex.psm, 0, 0, u, 0));
                 });
             }
         }
     }
     for (int y = y0; y <= y1; ++y) {
+        const Scanline line(T, y);
+        if (!tme && simple) {
+            for (int x = x0; x <= x1; ++x) write_color(T, line, x, y, z, color);
+            continue;
+        }
         const float t = tme ? a.t + (b.t - a.t) * ((y + 0.5f - a.y) / dy) : 0;
-        const float v = tme && !b.uv ? t * iq * T.tex.levels[0].h : t;
-        if (indexed && std::isfinite(v)) {
-            const auto row = filter_axis(v, [&](int ytex) {
-                ytex = wrap1(ytex, tex.wmt, level.h, level.minv, level.maxv);
-                return byte_offset(gs_locate(PSMT8, level.tbp, level.tbw, 0, ytex));
-            });
-            g_texture_samples += 4 * (x1 - x0 + 1);
-            if (blend) {
-                gs_pixels_drawn += x1 - x0 + 1;
-                g_blended += x1 - x0 + 1;
+        const float v = tme && !b.uv ? t * iq * level.h : t;
+        if (!cached || !std::isfinite(v)) {
+            for (int x = x0; x <= x1; ++x)
+                put_pixel(T, line, x, y, z, b.r, b.g, b.b, b.a, b.f, tme ? columns[x] : 0, v, lod);
+            continue;
+        }
+        const auto row = filter_axis(v, linear, [&](int ytex) {
+            ytex = wrap1(ytex, tex.wmt, level.h, level.minv, level.maxv);
+            return texture_offset(gs_locate(tex.psm, level.tbp, level.tbw, 0, ytex));
+        });
+        const auto read = [&](uint32_t col, uint32_t base) {
+            // Indexed column swaps toggle word bit 3, the only shared bit.
+            if (tex.psm == PSMT8) return index8(palette, col, base);
+            if (tex.psm == PSMT4) {
+                const uint32_t n = ((col + (base & ~64u)) ^ (base & 64u)) & 0x7fffff;
+                const auto byte = reinterpret_cast<const uint8_t *>(gs_vram)[n >> 1];
+                return palette[(byte >> ((n & 1) * 4)) & 15];
             }
+            const uint32_t n = (col + base) & 0x7fffff;
+            const uint32_t word = gs_vram[n >> 3];
+            return tex.psm == PSMCT32 ? word : texture_color(tex, (word >> ((n & 4) * 4)) & 65535);
+        };
+        g_texture_samples += (linear ? 4 : 1) * (x1 - x0 + 1);
+        if (simple && tex.psm == PSMT8 && T.fpsm == PSMCT16 && abe && !T.ate &&
+            tex.tfx == 0 && tex.tcc && T.zmsk) {
+            gs_pixels_drawn += x1 - x0 + 1;
+            g_blended += x1 - x0 + 1;
             for (int x = x0; x <= x1; ++x) {
-                const auto col = taps[x];
-                auto sample = bilinear(indexed_color(palette, col.lo, row.lo), indexed_color(palette, col.hi, row.lo),
-                                       indexed_color(palette, col.lo, row.hi), indexed_color(palette, col.hi, row.hi),
-                                       col.fraction, row.fraction);
-                if (blend) {
-                    blend16(T, x, y, _mm_min_ps(_mm_mul_ps(sample, modulation), _mm_set1_ps(255)));
-                    continue;
-                }
-                shade(T, x, y, b.z, b.r, b.g, b.b, b.a, b.f, [&](float &r, float &g, float &blue, float &alpha) {
-                    float rgba[4];
-                    _mm_storeu_ps(rgba, sample);
-                    r = rgba[0]; g = rgba[1]; blue = rgba[2]; alpha = rgba[3];
+                const auto sample = filtered(taps[x], row, [&](uint32_t col, uint32_t base) {
+                    return index8(palette, col, base);
                 });
+                write_color<true, true>(T, line, x, y, z, _mm_min_ps(_mm_mul_ps(sample, modulation), _mm_set1_ps(255)));
             }
             continue;
         }
         for (int x = x0; x <= x1; ++x) {
-            put_pixel(T, x, y, b.z, b.r, b.g, b.b, b.a, b.f, tme ? columns[x] : 0, v, lod);
+            if (simple) {
+                auto source = filtered(taps[x], row, read);
+                if (tex.tfx == 0) source = _mm_min_ps(_mm_mul_ps(source, modulation), _mm_set1_ps(255));
+                if (!tex.tcc) source = _mm_blend_ps(source, color, 8);
+                write_color(T, line, x, y, z, source);
+                continue;
+            }
+            shade(T, line, x, y, z, b.r, b.g, b.b, b.a, b.f, [&](float &r, float &g, float &blue, float &alpha) {
+                float rgba[4];
+                _mm_storeu_ps(rgba, filtered(taps[x], row, read));
+                r = rgba[0]; g = rgba[1]; blue = rgba[2]; alpha = rgba[3];
+            });
         }
     }
 }
@@ -671,7 +906,7 @@ void draw_line(const Ctx &c, const Vtx &a, const Vtx &b, bool gouraud, bool tme,
         if (!in_scissor(T, x, y)) continue;
         float r = gouraud ? a.r + (b.r - a.r) * k : b.r, g = gouraud ? a.g + (b.g - a.g) * k : b.g, bl = gouraud ? a.b + (b.b - a.b) * k : b.b, al = gouraud ? a.a + (b.a - a.a) * k : b.a;
         double zf = (double)a.z + ((double)b.z - (double)a.z) * k;
-        put_vertex_pixel(T, x, y, zf < 0 ? 0 : (uint32_t)zf, r, g, bl, al, a.f + (b.f - a.f) * k, a.s + (b.s - a.s) * k, a.t + (b.t - a.t) * k, a.q + (b.q - a.q) * k, b.uv);
+        put_vertex_pixel(T, Scanline(T, y), x, y, zf < 0 ? 0 : (uint32_t)zf, r, g, bl, al, a.f + (b.f - a.f) * k, a.s + (b.s - a.s) * k, a.t + (b.t - a.t) * k, a.q + (b.q - a.q) * k, b.uv);
     }
 }
 }  // namespace
@@ -716,7 +951,7 @@ void draw_vertex_kick(int reg, bool kick) {
             const Vtx &point = g_q[0];
             int x = (int)std::floor(point.x), y = (int)std::floor(point.y);
             if (in_scissor(T, x, y))
-                put_vertex_pixel(T, x, y, point.z, point.r, point.g, point.b, point.a,
+                put_vertex_pixel(T, Scanline(T, y), x, y, point.z, point.r, point.g, point.b, point.a,
                                  point.f, point.s, point.t, point.q, point.uv);
             g_n = 0;
             break;

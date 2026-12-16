@@ -3,6 +3,7 @@
     <application android:label="DutyFree2000" android:allowBackup="false"
         android:icon="@drawable/icon" android:extractNativeLibs="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <profileable android:shell="true"/>
         <activity android:name=".LaunchActivity" android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>

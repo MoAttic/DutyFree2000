@@ -333,10 +333,132 @@ static void indexed_sprite() {
                 reg(R_TEST_1, test);
                 sprite(0, 0, 128, 128, 256, 256, 0x150);
             };
-            draw(0x30003);
+                draw(0x31003);
             std::vector<uint32_t> reference(gs_vram, gs_vram + 128 * 128 / 2);
             draw(0x30000);
             CHECK(std::equal(reference.begin(), reference.end(), gs_vram));
+        }
+    }
+}
+
+// Point primitives use the general sampler and shader. Feed the exact UV
+// centers of the sprite in raster order, including reads of earlier writes.
+static void sprite_equivalence() {
+    struct Case {
+        int texture, frame, du, dv, wrap, blend;
+        bool linear, decal, overlap;
+        uint32_t test;
+    };
+    constexpr Case cases[] = {
+        {PSMT8, PSMCT16, 16, 16, 0, 0x44, true, false, false, 0x3000d | 96 << 4},
+        {PSMT8, PSMCT16, 24, 16, 1, 0x48, true, true, false, 0},
+        {PSMT4, PSMCT32, 16, 24, 2, 0, true, true, false, 0},
+        {PSMT4, PSMCT16, 24, 24, 3, 0x44, false, false, false, 0},
+        {PSMT4, PSMCT16, 32, 32, 0, 0, true, false, false, 0},
+        {PSMCT32, PSMCT32, 16, 16, 0, 0, false, true, true, 0},
+        {PSMCT16, PSMCT16, 24, 24, 0, 0x48, true, false, true, 0},
+        {PSMCT16, PSMCT32, 16, 16, 0, 0, false, true, false, 0},
+        {PSMCT32, PSMCT16S, 24, 24, 1, 0x44, true, true, false, 0x54000},
+        {-1, PSMCT16, 0, 0, 0, 0, false, false, false, 0},
+        {-1, PSMCT32, 0, 0, 0, 0, false, true, false, 0},
+        {-1, PSMCT32, 0, 0, 0, 0x44, false, false, false, 0},
+        {-1, PSMCT16, 0, 0, 0, 0x88, true, false, false, 0x30000},
+    };
+    for (auto c : cases) {
+        target(c.frame);
+        for (unsigned i = 0; i < (1u << 20); ++i) gs_vram[i] = i * 0x9e3779b9u;
+        reg(R_SCISSOR_1, 5 | 121ull << 16 | 3ull << 32 | 76ull << 48);
+        reg(R_DIMX, 0x4765231047652310ull);
+        reg(R_DTHE, c.linear);
+        reg(R_FBA_1, c.decal);
+        reg(R_COLCLAMP, c.decal);
+        reg(R_ALPHA_1, c.blend);
+        reg(R_RGBAQ, 0x9ef870db);
+        reg(R_TEST_1, c.test);
+        reg(R_ZBUF_1, 0x40 | 2ull << 24 | uint64_t(c.texture < 0 && !c.test) << 32);
+        if (c.texture >= 0) {
+            auto tex = tex0(c.overlap ? 0 : 0x1ffd, c.texture, 7, 7);
+            if (!c.decal) tex &= ~(1ull << 35);
+            if (c.wrap == 3) tex &= ~(1ull << 34);
+            reg(R_TEXA, 0x3full | 0xd1ull << 32);
+            reg(R_TEX0_1, tex | 0x1800ull << 37 | 1ull << 61);
+            reg(R_TEX1_1, c.linear ? 0x60 : 0);
+            reg(R_CLAMP_1, c.wrap * 5 | 15ull << 4 | 64ull << 14 | 31ull << 24 | 64ull << 34);
+        }
+        const int flags = (c.texture >= 0 ? 0x110 : 0) | (c.blend ? 0x40 : 0);
+        std::vector<uint32_t> initial(gs_vram, gs_vram + (1u << 20));
+        reg(R_PRIM, flags);
+        // Power-of-two extents keep the sprite's normalized steps exact.
+        for (int y = 2; y < 66; ++y)
+            for (int x = 2; x < 130; ++x) {
+                const unsigned u = (x - 2) * c.du + c.du / 2;
+                const unsigned v = (y - 2) * c.dv + c.dv / 2;
+                reg(R_UV, u | v << 16);
+                reg(R_XYZ2, x * 16 | uint64_t(y * 16) << 16 | 0x7265ull << 32);
+            }
+        std::vector<uint32_t> expected(gs_vram, gs_vram + initial.size());
+        std::copy(initial.begin(), initial.end(), gs_vram);
+        reg(R_PRIM, 6 | flags);
+        vertex(2, 2);
+        vertex(130, 66, 8 * c.du, 4 * c.dv, 0x7265);
+        auto mismatch = std::mismatch(expected.begin(), expected.end(), gs_vram);
+        if (mismatch.first != expected.end())
+            std::fprintf(stderr, "Texture %d frame %d wrap %d word %td expected %08x got %08x\n",
+                         c.texture, c.frame, c.wrap, mismatch.first - expected.begin(), *mismatch.first, *mismatch.second);
+        CHECK(mismatch.first == expected.end());
+    }
+}
+
+static void modulated_strip(int palette_format) {
+    target(PSMCT16);
+    for (unsigned i = 0; i < (1u << 20); ++i) gs_vram[i] = i * 0x9e3779b9u;
+    reg(R_TEXA, 0x40ull | 0xbfull << 32);
+    reg(R_TEX0_1, (tex0(0x1000, PSMT8, 7, 7) & ~(1ull << 35)) | 0x1800ull << 37 |
+                  uint64_t(palette_format) << 51 | 1ull << 61);
+    reg(R_TEX1_1, 0x60);
+    reg(R_CLAMP_1, 5);
+    reg(R_ZBUF_1, 0x40 | 2ull << 24);
+    reg(R_ALPHA_1, 0x44);
+    reg(R_DTHE, 1);
+    reg(R_DIMX, 0x0123456701234567ull);
+    auto draw = [](int test) {
+        reg(R_TEST_1, test);
+        reg(R_PRIM, 0x15c);
+        reg(R_RGBAQ, 0xf3908742);
+        vertex(0, 0, 0, 0, 0x8000);
+        vertex(128, 0, 150, 0, 0x7000);
+        reg(R_RGBAQ, 0x407283ff);
+        vertex(0, 128, 0, 150, 0x9000);
+        vertex(128, 128, 150, 150, 0x9500);
+    };
+    std::vector<uint32_t> initial(gs_vram, gs_vram + (1u << 20));
+    draw(0x50003);
+    std::vector<uint32_t> expected(gs_vram, gs_vram + initial.size());
+    std::copy(initial.begin(), initial.end(), gs_vram);
+    draw(0x50000);
+    CHECK(std::equal(expected.begin(), expected.end(), gs_vram));
+}
+
+static void triangle_depth() {
+    for (int format : {PSMZ16, PSMZ16S, PSMZ24, PSMZ32}) {
+        target(PSMCT24);
+        reg(R_ZBUF_1, 0x40 | uint64_t(format & 15) << 24);
+        reg(R_RGBAQ, 0x80543210);
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 128; ++x)
+                gs_px_write(format, 0x800, 2, x, y, 90 + (x % 3));
+        for (int mode : {3, 2}) {
+            reg(R_TEST_1, 1 << 16 | mode << 17);
+            reg(R_PRIM, 3);
+            vertex(0, 0, 0, 0, 91);
+            vertex(128, 0, 0, 0, 91);
+            vertex(0, 128, 0, 0, 91);
+            for (int y = 0; y < 128; ++y)
+                for (int x = 0; x < 128; ++x) {
+                    const bool pass = x + y < 127 && x % 3 <= 3 - mode;
+                    CHECK(gs_px_read(PSMCT24, 0, 2, x, y) == (pass ? 0x543210u : 0u));
+                    CHECK(gs_px_read(format, 0x800, 2, x, y) == (pass ? 91u : 90u + x % 3));
+                }
         }
     }
 }
@@ -402,6 +524,10 @@ int main() {
     mipmaps();
     pixel_pipeline();
     indexed_sprite();
+    sprite_equivalence();
+    triangle_depth();
+    modulated_strip(PSMCT32);
+    modulated_strip(PSMCT16);
     fractional_triangle();
     raster_workload();
     std::printf("GS draw tests: %d failures\n", failures);
