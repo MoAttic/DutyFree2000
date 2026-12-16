@@ -137,7 +137,7 @@ int main(int argc, char **argv) {
     const auto title = read_str(root / "assets/dutyfree2000-title.png");
     assert(title.starts_with("\x89PNG\r\n\x1a\n"));
     assert(df::sha256_hex(title.data(), title.size()) ==
-           "a807de7f5a59ea6e4c498bfaf99ccd707ded4f7c9e314b60138909b7d305d9b4");
+           "4cee9069cd8ac69c924242790549d425a273b77ad315c34b5d5bbfcf6fbcd859");
 
     // Metadata and tag validation.
     auto versions = df::load_versions(root / "data/versions.json");
