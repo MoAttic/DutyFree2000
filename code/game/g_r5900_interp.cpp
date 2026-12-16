@@ -809,11 +809,7 @@ struct Cpu {
         for (unsigned i = 0; i < 4; i++) {
             if (!(s & (8 >> i)))
                 continue;
-            float a = x[i],
-                  b = op < 28 ? y[op & 3]
-                      : op < 40
-                          ? ((op == 28 || op == 32 || op == 33 || op == 36 || op == 37) ? c.vu0_q : c.vu0_i)
-                          : y[i];
+            float a = x[i];
             if (special && op >= 16 && op <= 23) {
                 constexpr int bits[] = {0, 4, 12, 15};
                 float scale = float(1 << bits[op & 3]);
@@ -875,8 +871,10 @@ struct Cpu {
             else if (t == 25)
                 c.sa = ((a ^ imm) & 7) * 2;
             else if ((t & 12) == 0) {
-                if (t & 16)
+                if (t & 16) {
                     word(31, c.pc + 8);
+                    transfer = true;
+                }
                 branch((i64(a) >= 0) == bool(t & 1), t & 2);
             } else
                 unsupported();
@@ -1056,7 +1054,7 @@ struct Cpu {
             u32 instruction;
             std::memcpy(&instruction, ram + physical, sizeof instruction);
             execute(instruction);
-            lookup = delay;
+            lookup = transfer;
             if (delay) {
                 c.branch_pc = pc;
                 c.in_delay_slot = true;

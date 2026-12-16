@@ -441,10 +441,12 @@ inline __m128 linear8_level(const Tex &tex, const TexLevel &l, const __m128 *DFS
                       palette_f[vram8[((b + d_hi) ^ d_sw) & 0x3fffffu]], fu, fv);
 }
 
+inline constexpr float kMipScale[7] = {1.0f, 0.5f, 0.25f, 0.125f, 0.0625f, 0.03125f, 0.015625f};
+
 inline void sample_level(const Tex &t, int index, bool linear, float u, float v,
                          float &r, float &g, float &b, float &a) {
     const TexLevel &level = t.levels[index];
-    const float scale = 1.0f / (1 << index);
+    const float scale = kMipScale[index];
     u *= scale;
     v *= scale;
     if (!linear) {
@@ -952,11 +954,11 @@ DFS_FORCE_INLINE __m128 sample_linear8_uv(const Tex &tex, const __m128 *DFS_REST
     const float clod = std::min(lod, static_cast<float>(tex.max_level));
     const bool interpolate = tex.min_filter & 1;
     const int level = static_cast<int>(clod + (interpolate ? 0.0f : 0.5f));
-    const float scale = 1.0f / (1 << level);
+    const float scale = kMipScale[level];
     auto rgba = sample_linear8_level(tex, level, palette_f, u * scale, v * scale, samples);
     const float fraction = clod - level;
     if (interpolate && fraction > 0) {
-        const float next_scale = scale * 0.5f;
+        const float next_scale = kMipScale[level + 1];
         const auto next = sample_linear8_level(tex, level + 1, palette_f, u * next_scale, v * next_scale, samples);
         rgba = _mm_add_ps(rgba, _mm_mul_ps(_mm_set1_ps(fraction), _mm_sub_ps(next, rgba)));
     }
@@ -972,6 +974,16 @@ DFS_FORCE_INLINE __m128 sample_linear8(const Tex &tex, const __m128 *DFS_RESTRIC
         v = t * iq * tex.levels[0].h;
     }
     return sample_linear8_uv(tex, palette_f, u, v, q, uv, samples);
+}
+
+DFS_FORCE_INLINE void write_source_only_half16(uint16_t *DFS_RESTRICT vram16, uint32_t fhalf, __m128 source) {
+    const auto alpha = _mm_cvttps_epi32(source);
+    const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
+    auto result = _mm_cvttps_epi32(_mm_mul_ps(source, weight));
+    result = _mm_blend_epi16(result, alpha, 0xc0);
+    const auto halves = _mm_packs_epi32(result, result);
+    const uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
+    vram16[fhalf] = static_cast<uint16_t>(pack_rgba16(rgba));
 }
 
 template<bool Frame16, bool FastNoDither = false>
@@ -1034,64 +1046,66 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
         if (fast_no_dither && z_in_range && !uv) [[likely]] {
             const float w0 = static_cast<float>(T.tex.levels[0].w);
             const float h0 = static_cast<float>(T.tex.levels[0].h);
+            const uint32_t f_hbase = line.frame.half_base;
+            const uint16_t *DFS_RESTRICT const f_hoff = line.frame.half_offsets;
             const uint32_t d_hbase = line.depth.half_base;
             const uint16_t *DFS_RESTRICT const d_hoff = line.depth.half_offsets;
             int x = x_start;
             if constexpr (Depth16 || (!CheckZ && !WriteZ)) {
                 const __m128 vone = _mm_set1_ps(1.0f);
-                const __m128 vhalf = _mm_set1_ps(0.5f);
                 const __m128 vw0 = _mm_set1_ps(w0);
                 const __m128 vh0 = _mm_set1_ps(h0);
-                const __m128 vneg_lim = _mm_set1_ps(-1073741824.0f);
-                const __m128 vpos_lim = _mm_set1_ps(1073741824.0f);
-                const TexLevel &l0 = T.tex.levels[0];
-                const uint8_t *DFS_RESTRICT const base8 = reinterpret_cast<const uint8_t *>(gs_vram) + l0.tbp_bytes;
-                const uint16_t *DFS_RESTRICT const cols = l0.col_lut;
-                const uint16_t *DFS_RESTRICT const rhi = l0.row_hi_lut;
-                const __m128i vmask_u = _mm_set1_epi32(l0.mask_u);
-                const __m128i vmask_v = _mm_set1_epi32(l0.mask_v);
-                const __m128i vones_i = _mm_set1_epi32(1);
-                for (; x + 3 <= x_end; x += 4) {
-                    const __m128 vc0 = vc;
-                    const __m128 vc1 = _mm_add_ps(vc0, vdc);
-                    const __m128 vc2 = _mm_add_ps(vc1, vdc);
-                    const __m128 vc3 = _mm_add_ps(vc2, vdc);
-                    vc = _mm_add_ps(vc3, vdc);
-                    const float s0 = s, s1 = s0 + ds, s2 = s1 + ds, s3 = s2 + ds; s = s3 + ds;
-                    const float t0 = t, t1 = t0 + dt, t2 = t1 + dt, t3 = t2 + dt; t = t3 + dt;
-                    const float q0 = q, q1 = q0 + dq, q2 = q1 + dq, q3 = q2 + dq; q = q3 + dq;
-                    uint32_t z4[4]{}, dhalf4[4]{};
-                    int pass_mask = 0xF;
-                    if constexpr (CheckZ || WriteZ) {
-                        const double z0 = zf, z1 = z0 + dz, z2 = z1 + dz, z3 = z2 + dz; zf = z3 + dz;
-                        z4[0] = static_cast<uint32_t>(z0);
-                        z4[1] = static_cast<uint32_t>(z1);
-                        z4[2] = static_cast<uint32_t>(z2);
-                        z4[3] = static_cast<uint32_t>(z3);
-                        dhalf4[0] = (d_hbase + (((x + 0) >> 6) << 12) + d_hoff[(x + 0) & 63]) & 0x1fffffu;
-                        dhalf4[1] = (d_hbase + (((x + 1) >> 6) << 12) + d_hoff[(x + 1) & 63]) & 0x1fffffu;
-                        dhalf4[2] = (d_hbase + (((x + 2) >> 6) << 12) + d_hoff[(x + 2) & 63]) & 0x1fffffu;
-                        dhalf4[3] = (d_hbase + (((x + 3) >> 6) << 12) + d_hoff[(x + 3) & 63]) & 0x1fffffu;
-                        if constexpr (CheckZ) {
-                            pass_mask = (z4[0] >= vram16[dhalf4[0]] ? 1 : 0) |
-                                        (z4[1] >= vram16[dhalf4[1]] ? 2 : 0) |
-                                        (z4[2] >= vram16[dhalf4[2]] ? 4 : 0) |
-                                        (z4[3] >= vram16[dhalf4[3]] ? 8 : 0);
-                            if (!pass_mask) {
-                                zfail += 4;
-                                continue;
+                if (fast_repeat_level) {
+                    const __m128 vhalf = _mm_set1_ps(0.5f);
+                    const __m128 vneg_lim = _mm_set1_ps(-1073741824.0f);
+                    const __m128 vpos_lim = _mm_set1_ps(1073741824.0f);
+                    const TexLevel &l0 = T.tex.levels[0];
+                    const uint8_t *DFS_RESTRICT const base8 = reinterpret_cast<const uint8_t *>(gs_vram) + l0.tbp_bytes;
+                    const uint16_t *DFS_RESTRICT const cols = l0.col_lut;
+                    const uint16_t *DFS_RESTRICT const rhi = l0.row_hi_lut;
+                    const __m128i vmask_u = _mm_set1_epi32(l0.mask_u);
+                    const __m128i vmask_v = _mm_set1_epi32(l0.mask_v);
+                    const __m128i vones_i = _mm_set1_epi32(1);
+                    for (; x + 3 <= x_end; x += 4) {
+                        const __m128 vc0 = vc;
+                        const __m128 vc1 = _mm_add_ps(vc0, vdc);
+                        const __m128 vc2 = _mm_add_ps(vc1, vdc);
+                        const __m128 vc3 = _mm_add_ps(vc2, vdc);
+                        vc = _mm_add_ps(vc3, vdc);
+                        const float s0 = s, s1 = s0 + ds, s2 = s1 + ds, s3 = s2 + ds; s = s3 + ds;
+                        const float t0 = t, t1 = t0 + dt, t2 = t1 + dt, t3 = t2 + dt; t = t3 + dt;
+                        const float q0 = q, q1 = q0 + dq, q2 = q1 + dq, q3 = q2 + dq; q = q3 + dq;
+                        uint32_t z4[4]{}, dhalf4[4]{};
+                        int pass_mask = 0xF;
+                        if constexpr (CheckZ || WriteZ) {
+                            const double z0 = zf, z1 = z0 + dz, z2 = z1 + dz, z3 = z2 + dz; zf = z3 + dz;
+                            z4[0] = static_cast<uint32_t>(z0);
+                            z4[1] = static_cast<uint32_t>(z1);
+                            z4[2] = static_cast<uint32_t>(z2);
+                            z4[3] = static_cast<uint32_t>(z3);
+                            dhalf4[0] = (d_hbase + (((x + 0) >> 6) << 12) + d_hoff[(x + 0) & 63]) & 0x1fffffu;
+                            dhalf4[1] = (d_hbase + (((x + 1) >> 6) << 12) + d_hoff[(x + 1) & 63]) & 0x1fffffu;
+                            dhalf4[2] = (d_hbase + (((x + 2) >> 6) << 12) + d_hoff[(x + 2) & 63]) & 0x1fffffu;
+                            dhalf4[3] = (d_hbase + (((x + 3) >> 6) << 12) + d_hoff[(x + 3) & 63]) & 0x1fffffu;
+                            if constexpr (CheckZ) {
+                                pass_mask = (z4[0] >= vram16[dhalf4[0]] ? 1 : 0) |
+                                            (z4[1] >= vram16[dhalf4[1]] ? 2 : 0) |
+                                            (z4[2] >= vram16[dhalf4[2]] ? 4 : 0) |
+                                            (z4[3] >= vram16[dhalf4[3]] ? 8 : 0);
+                                if (!pass_mask) {
+                                    zfail += 4;
+                                    continue;
+                                }
+                                zfail += static_cast<uint64_t>(4 - std::popcount(static_cast<unsigned>(pass_mask)));
                             }
-                            zfail += static_cast<uint64_t>(4 - std::popcount(static_cast<unsigned>(pass_mask)));
                         }
-                    }
-                    const __m128 vs4 = _mm_set_ps(s3, s2, s1, s0);
-                    const __m128 vt4 = _mm_set_ps(t3, t2, t1, t0);
-                    const __m128 vq4 = _mm_set_ps(q3, q2, q1, q0);
-                    const __m128 viq4 = _mm_and_ps(_mm_cmpneq_ps(vq4, vzero), _mm_div_ps(vone, vq4));
-                    const __m128 vu4 = _mm_mul_ps(_mm_mul_ps(vs4, viq4), vw0);
-                    const __m128 vv4 = _mm_mul_ps(_mm_mul_ps(vt4, viq4), vh0);
-                    const __m128 vcs[4] = {vc0, vc1, vc2, vc3};
-                    if (fast_repeat_level) {
+                        const __m128 vs4 = _mm_set_ps(s3, s2, s1, s0);
+                        const __m128 vt4 = _mm_set_ps(t3, t2, t1, t0);
+                        const __m128 vq4 = _mm_set_ps(q3, q2, q1, q0);
+                        const __m128 viq4 = _mm_and_ps(_mm_cmpneq_ps(vq4, vzero), _mm_div_ps(vone, vq4));
+                        const __m128 vu4 = _mm_mul_ps(_mm_mul_ps(vs4, viq4), vw0);
+                        const __m128 vv4 = _mm_mul_ps(_mm_mul_ps(vt4, viq4), vh0);
+                        const __m128 vcs[4] = {vc0, vc1, vc2, vc3};
                         const __m128 ok4 = _mm_and_ps(
                             _mm_and_ps(_mm_cmpge_ps(vu4, vneg_lim), _mm_cmple_ps(vu4, vpos_lim)),
                             _mm_and_ps(_mm_cmpge_ps(vv4, vneg_lim), _mm_cmple_ps(vv4, vpos_lim)));
@@ -1119,25 +1133,93 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
                                     x0_4[k], x1_4[k], y0_4[k], y1_4[k], fu_4[k], fv_4[k], samples);
                                 const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vcs[k]), vinv128);
                                 const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
-                                write_source_only<true, true>(T, line, x + k, dither_vec, vram16, color);
+                                const int xk = x + k;
+                                const uint32_t fhalf = (f_hbase + ((xk >> 6) << 12) + f_hoff[xk & 63]) & 0x1fffffu;
+                                write_source_only_half16(vram16, fhalf, color);
                                 if constexpr (WriteZ) vram16[dhalf4[k]] = static_cast<uint16_t>(z4[k]);
                                 ++drawn;
                             }
                             continue;
                         }
+                        alignas(16) float u_4[4], v_4[4];
+                        _mm_store_ps(u_4, vu4);
+                        _mm_store_ps(v_4, vv4);
+                        for (int k = 0; k < 4; ++k) {
+                            if (!(pass_mask & (1 << k))) continue;
+                            float u = u_4[k], v = v_4[k];
+                            __m128 tex;
+                            if (!std::isfinite(u) || !std::isfinite(v)) [[unlikely]] {
+                                tex = vzero;
+                            } else {
+                                u = std::clamp(u, -1073741824.0f, 1073741824.0f);
+                                v = std::clamp(v, -1073741824.0f, 1073741824.0f);
+                                tex = linear8_repeat_level(l0, palette_f, u, v, samples);
+                            }
+                            const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vcs[k]), vinv128);
+                            const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
+                            const int xk = x + k;
+                            const uint32_t fhalf = (f_hbase + ((xk >> 6) << 12) + f_hoff[xk & 63]) & 0x1fffffu;
+                            write_source_only_half16(vram16, fhalf, color);
+                            if constexpr (WriteZ) vram16[dhalf4[k]] = static_cast<uint16_t>(z4[k]);
+                            ++drawn;
+                        }
                     }
-                    alignas(16) float u_4[4], v_4[4];
-                    const float q_4[4] = {q0, q1, q2, q3};
-                    _mm_store_ps(u_4, vu4);
-                    _mm_store_ps(v_4, vv4);
-                    for (int k = 0; k < 4; ++k) {
-                        if (!(pass_mask & (1 << k))) continue;
-                        const __m128 tex = sample_linear8_uv(T.tex, palette_f, u_4[k], v_4[k], q_4[k], false, samples);
-                        const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vcs[k]), vinv128);
-                        const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
-                        write_source_only<true, true>(T, line, x + k, dither_vec, vram16, color);
-                        if constexpr (WriteZ) vram16[dhalf4[k]] = static_cast<uint16_t>(z4[k]);
-                        ++drawn;
+                } else {
+                    for (; x + 3 <= x_end; x += 4) {
+                        const __m128 vc0 = vc;
+                        const __m128 vc1 = _mm_add_ps(vc0, vdc);
+                        const __m128 vc2 = _mm_add_ps(vc1, vdc);
+                        const __m128 vc3 = _mm_add_ps(vc2, vdc);
+                        vc = _mm_add_ps(vc3, vdc);
+                        const float s0 = s, s1 = s0 + ds, s2 = s1 + ds, s3 = s2 + ds; s = s3 + ds;
+                        const float t0 = t, t1 = t0 + dt, t2 = t1 + dt, t3 = t2 + dt; t = t3 + dt;
+                        const float q0 = q, q1 = q0 + dq, q2 = q1 + dq, q3 = q2 + dq; q = q3 + dq;
+                        uint32_t z4[4]{}, dhalf4[4]{};
+                        int pass_mask = 0xF;
+                        if constexpr (CheckZ || WriteZ) {
+                            const double z0 = zf, z1 = z0 + dz, z2 = z1 + dz, z3 = z2 + dz; zf = z3 + dz;
+                            z4[0] = static_cast<uint32_t>(z0);
+                            z4[1] = static_cast<uint32_t>(z1);
+                            z4[2] = static_cast<uint32_t>(z2);
+                            z4[3] = static_cast<uint32_t>(z3);
+                            dhalf4[0] = (d_hbase + (((x + 0) >> 6) << 12) + d_hoff[(x + 0) & 63]) & 0x1fffffu;
+                            dhalf4[1] = (d_hbase + (((x + 1) >> 6) << 12) + d_hoff[(x + 1) & 63]) & 0x1fffffu;
+                            dhalf4[2] = (d_hbase + (((x + 2) >> 6) << 12) + d_hoff[(x + 2) & 63]) & 0x1fffffu;
+                            dhalf4[3] = (d_hbase + (((x + 3) >> 6) << 12) + d_hoff[(x + 3) & 63]) & 0x1fffffu;
+                            if constexpr (CheckZ) {
+                                pass_mask = (z4[0] >= vram16[dhalf4[0]] ? 1 : 0) |
+                                            (z4[1] >= vram16[dhalf4[1]] ? 2 : 0) |
+                                            (z4[2] >= vram16[dhalf4[2]] ? 4 : 0) |
+                                            (z4[3] >= vram16[dhalf4[3]] ? 8 : 0);
+                                if (!pass_mask) {
+                                    zfail += 4;
+                                    continue;
+                                }
+                                zfail += static_cast<uint64_t>(4 - std::popcount(static_cast<unsigned>(pass_mask)));
+                            }
+                        }
+                        const __m128 vs4 = _mm_set_ps(s3, s2, s1, s0);
+                        const __m128 vt4 = _mm_set_ps(t3, t2, t1, t0);
+                        const __m128 vq4 = _mm_set_ps(q3, q2, q1, q0);
+                        const __m128 viq4 = _mm_and_ps(_mm_cmpneq_ps(vq4, vzero), _mm_div_ps(vone, vq4));
+                        const __m128 vu4 = _mm_mul_ps(_mm_mul_ps(vs4, viq4), vw0);
+                        const __m128 vv4 = _mm_mul_ps(_mm_mul_ps(vt4, viq4), vh0);
+                        const __m128 vcs[4] = {vc0, vc1, vc2, vc3};
+                        alignas(16) float u_4[4], v_4[4];
+                        const float q_4[4] = {q0, q1, q2, q3};
+                        _mm_store_ps(u_4, vu4);
+                        _mm_store_ps(v_4, vv4);
+                        for (int k = 0; k < 4; ++k) {
+                            if (!(pass_mask & (1 << k))) continue;
+                            const __m128 tex = sample_linear8_uv(T.tex, palette_f, u_4[k], v_4[k], q_4[k], false, samples);
+                            const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vcs[k]), vinv128);
+                            const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
+                            const int xk = x + k;
+                            const uint32_t fhalf = (f_hbase + ((xk >> 6) << 12) + f_hoff[xk & 63]) & 0x1fffffu;
+                            write_source_only_half16(vram16, fhalf, color);
+                            if constexpr (WriteZ) vram16[dhalf4[k]] = static_cast<uint16_t>(z4[k]);
+                            ++drawn;
+                        }
                     }
                 }
             }
