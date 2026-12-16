@@ -84,6 +84,20 @@ constexpr Override overrides[] = {
     {"floorf", sif<vu0_lib::libm_floorf>},
     {"fabsf", sif<vu0_lib::libm_fabsf>},
     {"powf", sif<vu0_lib::libm_powf>},
+    {"dpadd", sif<vu0_lib::libgcc_dpadd>},
+    {"dpsub", sif<vu0_lib::libgcc_dpsub>},
+    {"dpmul", sif<vu0_lib::libgcc_dpmul>},
+    {"dpdiv", sif<vu0_lib::libgcc_dpdiv>},
+    {"dpcmp", sif<vu0_lib::libgcc_dpcmp>},
+    {"litodp", sif<vu0_lib::libgcc_litodp>},
+    {"dptoli", sif<vu0_lib::libgcc_dptoli>},
+    {"dptoul", sif<vu0_lib::libgcc_dptoul>},
+    {"dptofp", sif<vu0_lib::libgcc_dptofp>},
+    {"fptodp", sif<vu0_lib::libgcc_fptodp>},
+    {"__negdf2", sif<vu0_lib::libgcc_negdf2>},
+    {"__floatdidf", sif<vu0_lib::libgcc_floatdidf>},
+    {"__fixdfdi", sif<vu0_lib::libgcc_fixdfdi>},
+    {"__fixunsdfdi", sif<vu0_lib::libgcc_fixunsdfdi>},
 };
 }
 

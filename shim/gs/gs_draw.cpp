@@ -212,12 +212,19 @@ inline uint32_t texel(const Tex &t, const TexLevel &level, int u, int v) {
     return texture_color(t, gs_px_read(t.psm, level.tbp, level.tbw, u, v));
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+#define DFS_FORCE_INLINE __attribute__((always_inline)) inline
+#elif defined(_MSC_VER)
+#define DFS_FORCE_INLINE __forceinline
+#else
+#define DFS_FORCE_INLINE inline
+#endif
+
 inline int fast_floor(float v) {
-    const int i = static_cast<int>(v);
-    return i - (v < static_cast<float>(i));
+    return _mm_cvtss_si32(_mm_floor_ss(_mm_setzero_ps(), _mm_set_ss(v)));
 }
 
-inline __m128 bilinear_f(__m128 p00, __m128 p10, __m128 p01, __m128 p11, float fu, float fv) {
+DFS_FORCE_INLINE __m128 bilinear_f(__m128 p00, __m128 p10, __m128 p01, __m128 p11, float fu, float fv) {
     const __m128 vfu = _mm_set1_ps(fu);
     const __m128 top = _mm_add_ps(p00, _mm_mul_ps(_mm_sub_ps(p10, p00), vfu));
     const __m128 bot = _mm_add_ps(p01, _mm_mul_ps(_mm_sub_ps(p11, p01), vfu));
@@ -239,6 +246,36 @@ inline __m128 linear2(uint32_t first, uint32_t second, float fraction) {
 
 // The indexed page repeats every 128 by 64 texels. The GS swaps byte
 // bit five between columns, so apply that bit separately from the sum.
+inline constexpr auto kLinear8Cols = [] {
+    std::array<uint16_t, 128> result{};
+    for (int i = 0; i < 128; ++i) {
+        auto loc = gs_locate(PSMT8, 0, 0, i, 0);
+        result[i] = static_cast<uint16_t>(loc.word * 4 + loc.shift / 8);
+    }
+    return result;
+}();
+
+inline constexpr auto kLinear8Rows = [] {
+    std::array<uint16_t, 64> result{};
+    for (int i = 0; i < 64; ++i) {
+        auto loc = gs_locate(PSMT8, 0, 0, 0, i);
+        result[i] = static_cast<uint16_t>(loc.word * 4 + loc.shift / 8);
+    }
+    return result;
+}();
+
+inline constexpr auto kLinear8RowHi = [] {
+    std::array<uint16_t, 64> result{};
+    for (int i = 0; i < 64; ++i) result[i] = static_cast<uint16_t>(kLinear8Rows[i] & ~32u);
+    return result;
+}();
+
+inline constexpr auto kLinear8RowSw = [] {
+    std::array<uint8_t, 64> result{};
+    for (int i = 0; i < 64; ++i) result[i] = static_cast<uint8_t>(kLinear8Rows[i] & 32u);
+    return result;
+}();
+
 inline uint32_t index8(const uint32_t *palette, uint32_t col, uint32_t row) {
     const uint32_t byte = ((col + (row & ~32u)) ^ (row & 32u)) & 0x3fffff;
     return palette[reinterpret_cast<const uint8_t *>(gs_vram)[byte]];
@@ -249,46 +286,73 @@ inline __m128 index8_f(const __m128 *palette_f, uint32_t col, uint32_t row) {
     return palette_f[reinterpret_cast<const uint8_t *>(gs_vram)[byte]];
 }
 
+DFS_FORCE_INLINE __m128 linear8_repeat_small(const TexLevel &l, const __m128 *palette_f, float s, float t,
+                                             uint64_t &samples) {
+    const __m128 st = _mm_sub_ps(_mm_set_ps(0.f, 0.f, t, s), _mm_set1_ps(0.5f));
+    const __m128 fl = _mm_floor_ps(st);
+    const __m128 frac = _mm_sub_ps(st, fl);
+    const __m128i xy = _mm_cvttps_epi32(fl);
+    const int x = _mm_cvtsi128_si32(xy);
+    const int y = _mm_extract_epi32(xy, 1);
+    const float fu = _mm_cvtss_f32(frac);
+    const float fv = _mm_cvtss_f32(_mm_shuffle_ps(frac, frac, 1));
+    samples += 4;
+    const uint8_t *const base8 = reinterpret_cast<const uint8_t *>(gs_vram) + l.tbp_bytes;
+    const int x0 = x & l.mask_u;
+    const int y0 = y & l.mask_v;
+    if (fu == 0.f || fv == 0.f) [[unlikely]] {
+        const uint32_t c0 = kLinear8Cols[x0];
+        const uint32_t r0_hi = kLinear8RowHi[y0], r0_sw = kLinear8RowSw[y0];
+        const auto first = palette_f[base8[(c0 + r0_hi) ^ r0_sw]];
+        const float fraction = fu + fv;
+        if (!fraction) return first;
+        const uint32_t c1 = fu ? kLinear8Cols[(x + 1) & l.mask_u] : c0;
+        const int y1 = fv ? ((y + 1) & l.mask_v) : y0;
+        const auto second = palette_f[base8[(c1 + kLinear8RowHi[y1]) ^ kLinear8RowSw[y1]]];
+        return linear2_f(first, second, fraction);
+    }
+    const uint32_t a = kLinear8Cols[x0];
+    const uint32_t b = kLinear8Cols[(x + 1) & l.mask_u];
+    const int y1 = (y + 1) & l.mask_v;
+    const uint32_t c_hi = kLinear8RowHi[y0], c_sw = kLinear8RowSw[y0];
+    const uint32_t d_hi = kLinear8RowHi[y1], d_sw = kLinear8RowSw[y1];
+    return bilinear_f(palette_f[base8[(a + c_hi) ^ c_sw]],
+                      palette_f[base8[(b + c_hi) ^ c_sw]],
+                      palette_f[base8[(a + d_hi) ^ d_sw]],
+                      palette_f[base8[(b + d_hi) ^ d_sw]], fu, fv);
+}
+
 inline __m128 linear8_level(const Tex &tex, const TexLevel &l, const __m128 *palette_f, float s, float t,
                             uint64_t &samples) {
-    static constexpr auto cols = [] {
-        std::array<uint16_t, 128> result{};
-        for (int i = 0; i < 128; ++i) {
-            auto loc = gs_locate(PSMT8, 0, 0, i, 0);
-            result[i] = loc.word * 4 + loc.shift / 8;
-        }
-        return result;
-    }();
-    static constexpr auto rows = [] {
-        std::array<uint16_t, 64> result{};
-        for (int i = 0; i < 64; ++i) {
-            auto loc = gs_locate(PSMT8, 0, 0, 0, i);
-            result[i] = loc.word * 4 + loc.shift / 8;
-        }
-        return result;
-    }();
-    s -= 0.5f;
-    t -= 0.5f;
-    const int x = fast_floor(s), y = fast_floor(t);
-    const float fu = s - x, fv = t - y;
+    if (tex.wms == 0 && tex.wmt == 0 && l.w <= 128 && l.h <= 64 && l.tbp_bytes + 8192u <= 0x400000u) [[likely]] {
+        return linear8_repeat_small(l, palette_f, s, t, samples);
+    }
+    const __m128 st = _mm_sub_ps(_mm_set_ps(0.f, 0.f, t, s), _mm_set1_ps(0.5f));
+    const __m128 fl = _mm_floor_ps(st);
+    const __m128 frac = _mm_sub_ps(st, fl);
+    const __m128i xy = _mm_cvttps_epi32(fl);
+    const int x = _mm_cvtsi128_si32(xy);
+    const int y = _mm_extract_epi32(xy, 1);
+    const float fu = _mm_cvtss_f32(frac);
+    const float fv = _mm_cvtss_f32(_mm_shuffle_ps(frac, frac, 1));
     samples += 4;
     const auto *vram8 = reinterpret_cast<const uint8_t *>(gs_vram);
     if (tex.wms == 0 && tex.wmt == 0) {
         if (fu == 0 || fv == 0) [[unlikely]] {
             const int x0 = x & l.mask_u, y0 = y & l.mask_v;
-            const uint32_t c0 = l.w <= 128 ? cols[x0] : (((x0 >> 7) << 13) + cols[x0 & 127]);
-            const uint32_t r0 = l.tbp_bytes + (l.h <= 64 ? rows[y0] : ((y0 >> 6) * l.page_row_stride + rows[y0 & 63]));
+            const uint32_t c0 = l.w <= 128 ? kLinear8Cols[x0] : (((x0 >> 7) << 13) + kLinear8Cols[x0 & 127]);
+            const uint32_t r0 = l.tbp_bytes + (l.h <= 64 ? kLinear8Rows[y0] : ((y0 >> 6) * l.page_row_stride + kLinear8Rows[y0 & 63]));
             const auto first = index8_f(palette_f, c0, r0);
             const float fraction = fu + fv;
             if (!fraction) return first;
             uint32_t c1 = c0, r1 = r0;
             if (fu) {
                 const int x1 = (x + 1) & l.mask_u;
-                c1 = l.w <= 128 ? cols[x1] : (((x1 >> 7) << 13) + cols[x1 & 127]);
+                c1 = l.w <= 128 ? kLinear8Cols[x1] : (((x1 >> 7) << 13) + kLinear8Cols[x1 & 127]);
             }
             if (fv) {
                 const int y1 = (y + 1) & l.mask_v;
-                r1 = l.tbp_bytes + (l.h <= 64 ? rows[y1] : ((y1 >> 6) * l.page_row_stride + rows[y1 & 63]));
+                r1 = l.tbp_bytes + (l.h <= 64 ? kLinear8Rows[y1] : ((y1 >> 6) * l.page_row_stride + kLinear8Rows[y1 & 63]));
             }
             return linear2_f(first, index8_f(palette_f, c1, r1), fraction);
         }
@@ -296,18 +360,18 @@ inline __m128 linear8_level(const Tex &tex, const TexLevel &l, const __m128 *pal
         const int y0 = y & l.mask_v, y1 = (y + 1) & l.mask_v;
         uint32_t a, b, c, d;
         if (l.w <= 128) {
-            a = cols[x0];
-            b = cols[x1];
+            a = kLinear8Cols[x0];
+            b = kLinear8Cols[x1];
         } else {
-            a = ((x0 >> 7) << 13) + cols[x0 & 127];
-            b = ((x1 >> 7) << 13) + cols[x1 & 127];
+            a = ((x0 >> 7) << 13) + kLinear8Cols[x0 & 127];
+            b = ((x1 >> 7) << 13) + kLinear8Cols[x1 & 127];
         }
         if (l.h <= 64) {
-            c = l.tbp_bytes + rows[y0];
-            d = l.tbp_bytes + rows[y1];
+            c = l.tbp_bytes + kLinear8Rows[y0];
+            d = l.tbp_bytes + kLinear8Rows[y1];
         } else {
-            c = l.tbp_bytes + (y0 >> 6) * l.page_row_stride + rows[y0 & 63];
-            d = l.tbp_bytes + (y1 >> 6) * l.page_row_stride + rows[y1 & 63];
+            c = l.tbp_bytes + (y0 >> 6) * l.page_row_stride + kLinear8Rows[y0 & 63];
+            d = l.tbp_bytes + (y1 >> 6) * l.page_row_stride + kLinear8Rows[y1 & 63];
         }
         const uint32_t c_hi = c & ~32u, c_sw = c & 32u;
         const uint32_t d_hi = d & ~32u, d_sw = d & 32u;
@@ -318,11 +382,11 @@ inline __m128 linear8_level(const Tex &tex, const TexLevel &l, const __m128 *pal
     }
     auto col = [&](int u) {
         u = wrap1(u, tex.wms, l.w, l.minu, l.maxu);
-        return ((u >> 7) << 13) + cols[u & 127];
+        return ((u >> 7) << 13) + kLinear8Cols[u & 127];
     };
     auto row = [&](int v) {
         v = wrap1(v, tex.wmt, l.h, l.minv, l.maxv);
-        return l.tbp_bytes + (v >> 6) * l.page_row_stride + rows[v & 63];
+        return l.tbp_bytes + (v >> 6) * l.page_row_stride + kLinear8Rows[v & 63];
     };
     if (fu == 0 || fv == 0) [[unlikely]] {
         const uint32_t c0 = col(x);
@@ -825,8 +889,8 @@ inline const __m128 *sprite_palette_f(const Tex &tex, __m128 *expanded) {
     return expanded;
 }
 
-inline __m128 sample_linear8(const Tex &tex, const __m128 *palette_f, float s, float t, float q, bool uv,
-                             uint64_t &samples) {
+DFS_FORCE_INLINE __m128 sample_linear8(const Tex &tex, const __m128 *palette_f, float s, float t, float q, bool uv,
+                                       uint64_t &samples) {
     float u = s, v = t;
     if (!uv) {
         const float iq = inverse_q(q);
@@ -853,17 +917,21 @@ inline __m128 sample_linear8(const Tex &tex, const __m128 *palette_f, float s, f
     return rgba;
 }
 
-template<bool Frame16>
-inline void write_source_only(const Target &t, const Scanline &line, int x, const __m128i *dither_vec, __m128 source) {
+template<bool Frame16, bool FastNoDither = false>
+DFS_FORCE_INLINE void write_source_only(const Target &t, const Scanline &line, int x, const __m128i *dither_vec, __m128 source) {
     const auto alpha = _mm_cvttps_epi32(source);
     const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
     auto result = _mm_cvttps_epi32(_mm_mul_ps(source, weight));
-    if (t.dither) result = _mm_add_epi32(result, dither_vec[x & 3]);
-    if (!t.colclamp) result = _mm_and_si128(result, _mm_set1_epi32(255));
+    if constexpr (!FastNoDither) {
+        if (t.dither) result = _mm_add_epi32(result, dither_vec[x & 3]);
+        if (!t.colclamp) result = _mm_and_si128(result, _mm_set1_epi32(255));
+    }
     result = _mm_blend_epi16(result, alpha, 0xc0);
     const auto halves = _mm_packs_epi32(result, result);
     uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
-    if (t.fba) rgba |= 0x80000000u;
+    if constexpr (!FastNoDither) {
+        if (t.fba) rgba |= 0x80000000u;
+    }
     if constexpr (Frame16) {
         vram16_ptr()[line.frame.half_at(x)] = static_cast<uint16_t>(pack_rgba16(rgba));
     } else {
@@ -883,6 +951,15 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
     const __m128 v255 = _mm_set1_ps(255.f);
     const double zmax_d = static_cast<double>(T.zmax);
     [[maybe_unused]] uint16_t *const vram16 = vram16_ptr();
+    const bool z_in_range = [&] {
+        if constexpr (!(CheckZ || WriteZ)) return true;
+        const double zf_end = zf + static_cast<double>(x_end - x_start) * dz;
+        return zf >= 0.0 && zf <= zmax_d && zf_end >= 0.0 && zf_end <= zmax_d;
+    }();
+    const bool fast_no_dither = SourceOnly && !T.dither && T.colclamp && !T.fba;
+    const bool fast_repeat_small = T.tex.single_filter && T.tex.wms == 0 && T.tex.wmt == 0 &&
+                                   T.tex.levels[0].w <= 128 && T.tex.levels[0].h <= 64 &&
+                                   T.tex.levels[0].tbp_bytes + 8192u <= 0x400000u;
     alignas(16) __m128i dither_vec[4];
     if constexpr (SourceOnly) {
         if (T.dither) {
@@ -894,12 +971,69 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
         }
     }
     uint64_t samples = 0, zfail = 0, drawn = 0;
+    if constexpr (SourceOnly && Frame16) {
+        if (fast_no_dither && z_in_range && !uv) [[likely]] {
+            const float w0 = static_cast<float>(T.tex.levels[0].w);
+            const float h0 = static_cast<float>(T.tex.levels[0].h);
+            for (int x = x_start; x <= x_end; ++x) {
+                [[maybe_unused]] uint32_t z = 0;
+                [[maybe_unused]] uint32_t dhalf = 0;
+                [[maybe_unused]] GsPixelLocation dloc{};
+                if constexpr (CheckZ || WriteZ) {
+                    z = static_cast<uint32_t>(zf);
+                    if constexpr (Depth16) dhalf = line.depth.half_at(x);
+                    else dloc = line.depth.at(x);
+                }
+                bool pass = true;
+                if constexpr (CheckZ) {
+                    const uint32_t old_z = Depth16 ? vram16[dhalf] : ((gs_vram[dloc.word] >> dloc.shift) & dloc.mask);
+                    if (z < old_z) {
+                        ++zfail;
+                        pass = false;
+                    }
+                }
+                if (pass) {
+                    __m128 tex;
+                    if (fast_repeat_small) {
+                        const float iq = inverse_q(q);
+                        float u = s * iq * w0;
+                        float v = t * iq * h0;
+                        if (!std::isfinite(u) || !std::isfinite(v)) [[unlikely]] {
+                            tex = vzero;
+                        } else {
+                            u = std::clamp(u, -1073741824.0f, 1073741824.0f);
+                            v = std::clamp(v, -1073741824.0f, 1073741824.0f);
+                            tex = linear8_repeat_small(T.tex.levels[0], palette_f, u, v, samples);
+                        }
+                    } else {
+                        tex = sample_linear8(T.tex, palette_f, s, t, q, false, samples);
+                    }
+                    const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vc), vinv128);
+                    const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
+                    write_source_only<true, true>(T, line, x, dither_vec, color);
+                    if constexpr (WriteZ) {
+                        if constexpr (Depth16) vram16[dhalf] = static_cast<uint16_t>(z);
+                        else store_pixel(dloc, z);
+                    }
+                    ++drawn;
+                }
+                vc = _mm_add_ps(vc, vdc);
+                if constexpr (CheckZ || WriteZ) zf += dz;
+                s += ds; t += dt; q += dq;
+            }
+            g_texture_samples += samples;
+            g_ztest_fail += zfail;
+            gs_pixels_drawn += drawn;
+            g_blended += drawn;
+            return;
+        }
+    }
     for (int x = x_start; x <= x_end; ++x) {
         [[maybe_unused]] uint32_t z = 0;
         [[maybe_unused]] uint32_t dhalf = 0;
         [[maybe_unused]] GsPixelLocation dloc{};
         if constexpr (CheckZ || WriteZ) {
-            const double zc = zf < 0.0 ? 0.0 : (zf > zmax_d ? zmax_d : zf);
+            const double zc = z_in_range ? zf : (zf < 0.0 ? 0.0 : (zf > zmax_d ? zmax_d : zf));
             z = static_cast<uint32_t>(zc);
             if constexpr (Depth16) dhalf = line.depth.half_at(x);
             else dloc = line.depth.at(x);
@@ -917,7 +1051,8 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
             const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vc), vinv128);
             const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
             if constexpr (SourceOnly) {
-                write_source_only<Frame16>(T, line, x, dither_vec, color);
+                if (fast_no_dither) write_source_only<Frame16, true>(T, line, x, dither_vec, color);
+                else write_source_only<Frame16, false>(T, line, x, dither_vec, color);
                 if constexpr (WriteZ) {
                     if constexpr (Depth16) vram16[dhalf] = static_cast<uint16_t>(z);
                     else store_pixel(dloc, z);

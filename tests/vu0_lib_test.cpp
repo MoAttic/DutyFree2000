@@ -181,6 +181,42 @@ void test_libc_and_libm(uint8_t *ram, PS2Runtime &rt) {
     ctx.f[13] = 3.0f;
     vu0_lib::libm_powf(ram, &ctx, &rt);
     assert(nearf(ctx.f[0], 8.0f));
+
+    auto set_f64 = [&](int idx, double d) {
+        uint64_t bits;
+        std::memcpy(&bits, &d, 8);
+        std::memcpy(&ctx.r[4 + idx], &bits, 8);
+    };
+    auto get_f64 = [&]() {
+        uint64_t bits;
+        std::memcpy(&bits, &ctx.r[2], 8);
+        double d;
+        std::memcpy(&d, &bits, 8);
+        return d;
+    };
+    set_f64(0, 3.5);
+    set_f64(1, 2.25);
+    vu0_lib::libgcc_dpadd(ram, &ctx, &rt);
+    assert(get_f64() == 5.75);
+    vu0_lib::libgcc_dpsub(ram, &ctx, &rt);
+    assert(get_f64() == 1.25);
+    vu0_lib::libgcc_dpmul(ram, &ctx, &rt);
+    assert(get_f64() == 7.875);
+    vu0_lib::libgcc_dpdiv(ram, &ctx, &rt);
+    assert(std::fabs(get_f64() - (3.5 / 2.25)) < 1e-12);
+    vu0_lib::libgcc_dpcmp(ram, &ctx, &rt);
+    assert(static_cast<int32_t>(get_v0(ctx)) == 1);
+    set_f64(0, -12.75);
+    vu0_lib::libgcc_dptoli(ram, &ctx, &rt);
+    assert(static_cast<int32_t>(get_v0(ctx)) == -12);
+    vu0_lib::libgcc_dptofp(ram, &ctx, &rt);
+    assert(ctx.f[0] == -12.75f);
+    ctx.f[12] = 6.5f;
+    vu0_lib::libgcc_fptodp(ram, &ctx, &rt);
+    assert(get_f64() == 6.5);
+    set_arg(ctx, 0, static_cast<uint32_t>(-42));
+    vu0_lib::libgcc_litodp(ram, &ctx, &rt);
+    assert(get_f64() == -42.0);
 }
 
 void test_cal_global_matrices(uint8_t *ram, PS2Runtime &rt) {

@@ -23,9 +23,34 @@ inline uint32_t arg_u32(const R5900Context *ctx, int i) {
     return v;
 }
 
+inline uint64_t arg_u64(const R5900Context *ctx, int i) {
+    uint64_t v;
+    std::memcpy(&v, &ctx->r[4 + i], sizeof v);
+    return v;
+}
+
+inline double arg_f64(const R5900Context *ctx, int i) {
+    uint64_t bits = arg_u64(ctx, i);
+    // Match EE libgcc __unpack_d: flush denormal doubles to signed zero.
+    if ((bits & 0x7ff0000000000000ull) == 0) bits &= 0x8000000000000000ull;
+    double d;
+    std::memcpy(&d, &bits, sizeof d);
+    return d;
+}
+
 inline void ret_u32(R5900Context *ctx, uint32_t v) {
     int64_t ext = static_cast<int32_t>(v);
     std::memcpy(&ctx->r[2], &ext, sizeof ext);
+}
+
+inline void ret_u64(R5900Context *ctx, uint64_t v) {
+    std::memcpy(&ctx->r[2], &v, sizeof v);
+}
+
+inline void ret_f64(R5900Context *ctx, double d) {
+    uint64_t bits;
+    std::memcpy(&bits, &d, sizeof bits);
+    ret_u64(ctx, bits);
 }
 
 inline uint8_t *byte_ptr(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt, uint32_t addr, uint32_t len, uint32_t *avail = nullptr) {
@@ -448,5 +473,61 @@ void libm_atanf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::a
 void libm_floorf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::floor(ctx->f[12]); }
 void libm_fabsf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::fabs(ctx->f[12]); }
 void libm_powf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::pow(ctx->f[12], ctx->f[13]); }
+
+void libgcc_dpadd(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_f64(ctx, arg_f64(ctx, 0) + arg_f64(ctx, 1)); }
+void libgcc_dpsub(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_f64(ctx, arg_f64(ctx, 0) - arg_f64(ctx, 1)); }
+void libgcc_dpmul(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_f64(ctx, arg_f64(ctx, 0) * arg_f64(ctx, 1)); }
+void libgcc_dpdiv(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_f64(ctx, arg_f64(ctx, 0) / arg_f64(ctx, 1)); }
+void libgcc_dpcmp(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    const double a = arg_f64(ctx, 0), b = arg_f64(ctx, 1);
+    int32_t res = 1;
+    if (std::isnan(a) || std::isnan(b)) res = 1;
+    else if (a < b) res = -1;
+    else if (a == b) res = 0;
+    ret_u32(ctx, static_cast<uint32_t>(res));
+}
+void libgcc_litodp(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ret_f64(ctx, static_cast<double>(static_cast<int32_t>(arg_u32(ctx, 0))));
+}
+void libgcc_dptoli(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    const double a = arg_f64(ctx, 0);
+    int32_t res;
+    if (std::isnan(a)) res = 0;
+    else if (a >= 2147483648.0) res = 2147483647;
+    else if (a <= -2147483648.0) res = -2147483647 - 1;
+    else res = static_cast<int32_t>(a);
+    ret_u32(ctx, static_cast<uint32_t>(res));
+}
+void libgcc_dptoul(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    const double a = arg_f64(ctx, 0);
+    uint32_t res;
+    if (std::isnan(a) || a < 0.0) res = 0;
+    else if (a >= 4294967296.0) res = ~0u;
+    else res = static_cast<uint32_t>(a);
+    ret_u32(ctx, res);
+}
+void libgcc_dptofp(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = static_cast<float>(arg_f64(ctx, 0)); }
+void libgcc_fptodp(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_f64(ctx, static_cast<double>(ctx->f[12])); }
+void libgcc_negdf2(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_u64(ctx, arg_u64(ctx, 0) ^ 0x8000000000000000ull); }
+void libgcc_floatdidf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ret_f64(ctx, static_cast<double>(static_cast<int64_t>(arg_u64(ctx, 0))));
+}
+void libgcc_fixdfdi(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    const double a = arg_f64(ctx, 0);
+    int64_t res;
+    if (std::isnan(a)) res = 0;
+    else if (a >= 9223372036854775808.0) res = INT64_MAX;
+    else if (a <= -9223372036854775808.0) res = INT64_MIN;
+    else res = static_cast<int64_t>(a);
+    ret_u64(ctx, static_cast<uint64_t>(res));
+}
+void libgcc_fixunsdfdi(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    const double a = arg_f64(ctx, 0);
+    uint64_t res;
+    if (std::isnan(a) || a < 0.0) res = 0;
+    else if (a >= 18446744073709551616.0) res = UINT64_MAX;
+    else res = static_cast<uint64_t>(a);
+    ret_u64(ctx, res);
+}
 
 } // namespace vu0_lib

@@ -50,4 +50,19 @@ void libm_atanf(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
 void libm_floorf(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
 void libm_fabsf(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
 void libm_powf(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+
+void libgcc_dpadd(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_dpsub(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_dpmul(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_dpdiv(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_dpcmp(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_litodp(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_dptoli(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_dptoul(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_dptofp(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_fptodp(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_negdf2(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_floatdidf(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_fixdfdi(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
+void libgcc_fixunsdfdi(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt);
 } // namespace vu0_lib
