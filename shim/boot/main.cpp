@@ -65,7 +65,8 @@ static OptionsContext guest_options_context() {
     if (options_version() == 0 && std::strcmp(game_version(), "us-2.0") != 0)
         return OptionsContext::Unavailable;
     const auto &v = menus[options_version()];
-    if (menu_read(v.level) == 104) return OptionsContext::Main;
+    // lv.c: 102 is the frontend main menu (frontmpgPreload); 104 is the loading screen.
+    if (menu_read(v.level) == 102) return OptionsContext::Main;
     if (menu_read(v.state) == 3 && menu_read(v.pause_player) < 4) return OptionsContext::Pause;
     return OptionsContext::Unavailable;
 }
