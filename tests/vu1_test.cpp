@@ -322,10 +322,46 @@ static void test_pair_reads_old() {
     uint32_t *m5 = reinterpret_cast<uint32_t *>(v->data + 5 * 16);
     CHECK(m5[0] == 0x80000000u && m5[1] == 0x00000001u && bf(m5[2]) == 1e38f);
 }
+static void test_deferred_flags_and_clean() {
+    // Sticky Z+S already set: verify deferred FMAC flags flush identically before FMAND, FSAND, FSSET, DIV, and exit.
+    VU1 *v = fresh(); Prog p;
+    setv(v, 1, -2.0f, 0.0f, 3.0f, 4.0f);
+    setv(v, 2, 1.0f, 0.0f, -5.0f, 0.0f);
+    p.add(U(ADD, XYZW, 2, 1, 3), NOPL);                                      // sets sticky Z+S (x=-1, y=0, z=-2, w=4)
+    p.add(U(MUL, XYZW, 2, 1, 4), NOPL);                                      // deferred (x=-2, y=0, z=-15, w=0)
+    p.add(U(ADD, XYZW, 1, 2, 5), Lw(0x1A, 0, 1, 0, 0));                      // lower FMAND reads pre-upper (MUL) mac; upper defers ADD
+    p.add(U(SUB, XYZW, 1, 1, 6), (0x16u << 25) | (2u << 16) | 0xFFFu);       // lower FSAND reads pre-upper (ADD) status; upper defers SUB (all zeros)
+    p.add(NOPU, Lw(0x08, 0, 3, 0, 0xFF));                                    // vi3 = 0xFF
+    p.add(NOPU, Lw(0x1A, 0, 4, 3, 0));                                       // FMAND vi4 = mac & 0xFF -> 0x0F (all 4 zero bits from SUB)
+    p.add(U(ADD, XYZW, 2, 2, 7), (0x15u << 25) | 0x000);                     // upper ADD (+2,0,-10,0), lower FSSET 0 clears sticky bits
+    p.add(U(ADD, XYZW, 1, 1, 8), Ls(DIV, 0, 2, 1));                          // upper ADD (-4,0,6,8), lower DIV vf1.x / vf2.x = -2
+    p.end(); run(v, p);
+    CHECK(v->vi[4] == 0x0Fu);
+    CHECK((v->vi[2] & 0xC3u) == 0xC3u);                                      // ADD had negative + zero + sticky Z+S
+    CHECK(v->q == -2.0f);
+    CHECK((v->status & 0xFC0u) == 0xC0u);                                    // sticky Z+S re-latched by ADD after FSSET 0
+    CHECK((v->mac & 0xFFu) == 0x84u);                                        // ADD(-4,0,6,8): x negative (0x80), y zero (0x04)
+
+    // Verify vf_clean invalidation when LQ/FTOI overwrites a clean register with denormals.
+    v = fresh(); Prog q;
+    setv(v, 1, 2.0f, 3.0f, 4.0f, 5.0f);
+    setv(v, 2, 1.0f, 1.0f, 1.0f, 1.0f);
+    uint32_t *dm = reinterpret_cast<uint32_t *>(v->data + 16);
+    dm[0] = 0x00000001u; dm[1] = 0x80000002u; dm[2] = fb(1.0f); dm[3] = fb(2.0f);
+    q.add(U(ADD, XYZW, 2, 1, 3), NOPL);                                      // vf3 clean (3,4,5,6)
+    q.add(U(ADD, XYZW, 3, 2, 4), Lw(0x00, XYZW, 3, 0, 1));                   // LQ loads denormals into vf3
+    q.add(U(ADD, XYZW, 3, 2, 5), NOPL);                                      // vf5 = vf2 + vin(vf3) = (1,1,2,3)
+    q.add(U(FTOI0, XYZW, 5, 2, 0), NOPL);                                    // vf5 now holds int 1 (denormal bit pattern!)
+    q.add(U(ADD, XYZW, 5, 2, 6), NOPL);                                      // vf6 = vf2 + vin(vf5) = (1,1,1,1)
+    q.end(); run(v, q);
+    CHECK(vf(v, 5, 0) != 0.0f);                                              // raw int bits 1 in vf5
+    CHECK(v->vf[5][0] == 1u);
+    CHECK(vf(v, 6, 0) == 1.0f && vf(v, 6, 1) == 1.0f && vf(v, 6, 2) == 1.0f && vf(v, 6, 3) == 1.0f);
+}
 
 int main() {
     test_fmac(); test_q_i(); test_acc(); test_minmax_conv(); test_cross_clip(); test_int_branch(); test_memory(); test_flags();
-    test_efu_div(); test_end_and_kick(); test_mtir_mfir_mr32(); test_pair_reads_old();
+    test_efu_div(); test_end_and_kick(); test_mtir_mfir_mr32(); test_pair_reads_old(); test_deferred_flags_and_clean();
     std::printf("vu1 tests: %d checks, %d failed\n", g_run, g_fail);
     return g_fail ? 1 : 0;
 }

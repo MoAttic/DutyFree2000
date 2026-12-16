@@ -5,6 +5,7 @@
 // gouraud shading, perspective correct texture, the CLUT formats, alpha test, depth test, alpha blending, fog,
 // scissor and the frame mask.
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -469,44 +470,121 @@ inline bool atest(int mode, int a, int ref) {
 }
 
 // Frame and depth bases are page aligned. Within a page the row and
-// column select disjoint bits, then depth toggles block bits 3 and 4.
+// column select disjoint bits, and depth toggles block bits 3 and 4
+// independently across the row and column tables.
 struct PixelRow {
-    static constexpr auto columns(int format) {
+    static constexpr auto columns(int format, uint32_t xor_mask = 0) {
         std::array<uint16_t, 64> words{};
-        for (int x = 0; x < 64; ++x) words[x] = gs_locate(format, 0, 0, x, 0).word;
+        for (int x = 0; x < 64; ++x) words[x] = static_cast<uint16_t>(gs_locate(format, 0, 0, x, 0).word ^ xor_mask);
+        return words;
+    }
+    static constexpr auto half_columns(const std::array<uint16_t, 64> &words) {
+        std::array<uint16_t, 64> halves{};
+        for (int x = 0; x < 64; ++x) halves[x] = static_cast<uint16_t>((words[x] << 1) | ((x >> 3) & 1));
+        return halves;
+    }
+    static constexpr auto rows32(int format, uint32_t xor_mask = 0) {
+        std::array<uint16_t, 32> words{};
+        for (int y = 0; y < 32; ++y) words[y] = static_cast<uint16_t>(gs_locate(format, 0, 1, 0, y).word ^ xor_mask);
+        return words;
+    }
+    static constexpr auto rows64(int format, uint32_t xor_mask = 0) {
+        std::array<uint16_t, 64> words{};
+        for (int y = 0; y < 64; ++y) words[y] = static_cast<uint16_t>(gs_locate(format, 0, 1, 0, y).word ^ xor_mask);
         return words;
     }
 
-    int format, y;
-    uint32_t bp, bw, base, mask;
-    const uint16_t *offsets;
+    int format = 0, y = 0;
+    uint32_t bp = 0, bw = 0, base = 0, half_base = 0, mask = 0;
+    const uint16_t *offsets = nullptr;
+    const uint16_t *half_offsets = nullptr;
+
+    PixelRow() = default;
 
     PixelRow(int psm, uint32_t page, uint32_t width, int line)
         : format(psm), y(line), bp(page), bw(width) {
         static constexpr auto wide = columns(PSMCT32);
         static constexpr auto narrow = columns(PSMCT16);
         static constexpr auto swapped = columns(PSMCT16S);
-        const int layout = psm >= PSMZ32 ? psm & 15 : psm;
-        switch (layout) {
-            case PSMCT32: case PSMCT24: offsets = wide.data(); break;
-            case PSMCT16: offsets = narrow.data(); break;
-            case PSMCT16S: offsets = swapped.data(); break;
-            default: offsets = nullptr; return;
+        static constexpr auto z32_cols = columns(PSMCT32, 16u << 6);
+        static constexpr auto z16_cols = columns(PSMCT16, 8u << 6);
+        static constexpr auto z16s_cols = columns(PSMCT16S, 16u << 6);
+        static constexpr auto h_narrow = half_columns(narrow);
+        static constexpr auto h_swapped = half_columns(swapped);
+        static constexpr auto h_z16 = half_columns(z16_cols);
+        static constexpr auto h_z16s = half_columns(z16s_cols);
+        static constexpr auto r32 = rows32(PSMCT32);
+        static constexpr auto rz32 = rows32(PSMCT32, 8u << 6);
+        static constexpr auto r16 = rows64(PSMCT16);
+        static constexpr auto r16s = rows64(PSMCT16S);
+        static constexpr auto rz16 = rows64(PSMCT16, 16u << 6);
+        static constexpr auto rz16s = rows64(PSMCT16S, 8u << 6);
+        if (bp & 31u) return;
+        switch (psm) {
+            case PSMCT32:
+                offsets = wide.data();
+                base = ((bp << 6) + (((y >> 5) * bw) << 11) + r32[y & 31]) & 0xFFFFFu;
+                mask = 0xFFFFFFFFu;
+                break;
+            case PSMCT24:
+                offsets = wide.data();
+                base = ((bp << 6) + (((y >> 5) * bw) << 11) + r32[y & 31]) & 0xFFFFFu;
+                mask = 0xFFFFFFu;
+                break;
+            case PSMZ32:
+                offsets = z32_cols.data();
+                base = ((bp << 6) + (((y >> 5) * bw) << 11) + rz32[y & 31]) & 0xFFFFFu;
+                mask = 0xFFFFFFFFu;
+                break;
+            case PSMZ24:
+                offsets = z32_cols.data();
+                base = ((bp << 6) + (((y >> 5) * bw) << 11) + rz32[y & 31]) & 0xFFFFFu;
+                mask = 0xFFFFFFu;
+                break;
+            case PSMCT16:
+                offsets = narrow.data();
+                half_offsets = h_narrow.data();
+                base = ((bp << 6) + (((y >> 6) * bw) << 11) + r16[y & 63]) & 0xFFFFFu;
+                half_base = base << 1;
+                mask = 0xFFFFu;
+                break;
+            case PSMCT16S:
+                offsets = swapped.data();
+                half_offsets = h_swapped.data();
+                base = ((bp << 6) + (((y >> 6) * bw) << 11) + r16s[y & 63]) & 0xFFFFFu;
+                half_base = base << 1;
+                mask = 0xFFFFu;
+                break;
+            case PSMZ16:
+                offsets = z16_cols.data();
+                half_offsets = h_z16.data();
+                base = ((bp << 6) + (((y >> 6) * bw) << 11) + rz16[y & 63]) & 0xFFFFFu;
+                half_base = base << 1;
+                mask = 0xFFFFu;
+                break;
+            case PSMZ16S:
+                offsets = z16s_cols.data();
+                half_offsets = h_z16s.data();
+                base = ((bp << 6) + (((y >> 6) * bw) << 11) + rz16s[y & 63]) & 0xFFFFFu;
+                half_base = base << 1;
+                mask = 0xFFFFu;
+                break;
+            default:
+                return;
         }
-        const auto row = gs_locate(layout, bp, bw, 0, y);
-        base = row.word;
-        mask = row.mask;
     }
 
     uint32_t word_at(int x) const {
         return (base + ((x >> 6) << 11) + offsets[x & 63]) & 0xfffff;
     }
 
+    uint32_t half_at(int x) const {
+        return (half_base + ((x >> 6) << 12) + half_offsets[x & 63]) & 0x1fffff;
+    }
+
     GsPixelLocation at(int x) const {
         if (!offsets) return gs_locate(format, bp, bw, x, y);
-        uint32_t word = word_at(x);
-        if (format >= PSMZ32) word ^= 24u << 6;
-        return {word, mask, mask == 0xffff ? (x & 8) * 2 : 0};
+        return {word_at(x), mask, mask == 0xffff ? (x & 8) * 2 : 0};
     }
 
     GsPixelLocation at16(int x) const {
@@ -514,15 +592,25 @@ struct PixelRow {
     }
 
     GsPixelLocation at_z16(int x) const {
-        return {word_at(x) ^ (24u << 6), 0xffff, (x & 8) * 2};
+        return {word_at(x), 0xffff, (x & 8) * 2};
     }
 };
 
 struct Scanline {
     PixelRow frame, depth;
-    Scanline(const Target &t, int y)
-        : frame(t.fpsm, t.fbp, t.fbw, y), depth(t.zpsm, t.zbp, t.fbw, y) {}
+    Scanline(const Target &t, int y, bool need_depth = true)
+        : frame(t.fpsm, t.fbp, t.fbw, y),
+          depth(need_depth ? PixelRow(t.zpsm, t.zbp, t.fbw, y) : PixelRow()) {}
 };
+
+static_assert(std::endian::native == std::endian::little, "gs_draw 16-bit halfword VRAM access requires little-endian");
+
+inline uint16_t *vram16_ptr() { return reinterpret_cast<uint16_t *>(gs_vram); }
+
+inline uint32_t pack_rgba16(uint32_t rgba) {
+    return ((rgba >> 3) & 0x1Fu) | ((rgba >> 6) & 0x3E0u) |
+           ((rgba >> 9) & 0x7C00u) | ((rgba >> 16) & 0x8000u);
+}
 
 inline void store_pixel(GsPixelLocation loc, uint32_t value) {
     auto &word = gs_vram[loc.word];
@@ -777,9 +865,7 @@ inline void write_source_only(const Target &t, const Scanline &line, int x, cons
     uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
     if (t.fba) rgba |= 0x80000000u;
     if constexpr (Frame16) {
-        const uint32_t px16 = ((rgba >> 3) & 0x1Fu) | ((rgba >> 6) & 0x3E0u) |
-                              ((rgba >> 9) & 0x7C00u) | ((rgba >> 16) & 0x8000u);
-        store_pixel(line.frame.at16(x), px16);
+        vram16_ptr()[line.frame.half_at(x)] = static_cast<uint16_t>(pack_rgba16(rgba));
     } else {
         gs_vram[line.frame.word_at(x)] = rgba;
     }
@@ -796,6 +882,7 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
     const __m128 vzero = _mm_setzero_ps();
     const __m128 v255 = _mm_set1_ps(255.f);
     const double zmax_d = static_cast<double>(T.zmax);
+    [[maybe_unused]] uint16_t *const vram16 = vram16_ptr();
     alignas(16) __m128i dither_vec[4];
     if constexpr (SourceOnly) {
         if (T.dither) {
@@ -809,15 +896,18 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
     uint64_t samples = 0, zfail = 0, drawn = 0;
     for (int x = x_start; x <= x_end; ++x) {
         [[maybe_unused]] uint32_t z = 0;
+        [[maybe_unused]] uint32_t dhalf = 0;
         [[maybe_unused]] GsPixelLocation dloc{};
         if constexpr (CheckZ || WriteZ) {
             const double zc = zf < 0.0 ? 0.0 : (zf > zmax_d ? zmax_d : zf);
             z = static_cast<uint32_t>(zc);
-            dloc = Depth16 ? line.depth.at_z16(x) : line.depth.at(x);
+            if constexpr (Depth16) dhalf = line.depth.half_at(x);
+            else dloc = line.depth.at(x);
         }
         bool pass = true;
         if constexpr (CheckZ) {
-            if (z < ((gs_vram[dloc.word] >> dloc.shift) & dloc.mask)) {
+            const uint32_t old_z = Depth16 ? vram16[dhalf] : ((gs_vram[dloc.word] >> dloc.shift) & dloc.mask);
+            if (z < old_z) {
                 ++zfail;
                 pass = false;
             }
@@ -828,20 +918,32 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
             const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
             if constexpr (SourceOnly) {
                 write_source_only<Frame16>(T, line, x, dither_vec, color);
-                if constexpr (WriteZ) store_pixel(dloc, z);
+                if constexpr (WriteZ) {
+                    if constexpr (Depth16) vram16[dhalf] = static_cast<uint16_t>(z);
+                    else store_pixel(dloc, z);
+                }
                 ++drawn;
             } else if constexpr (Frame16) {
                 if (T.abe) {
                     write_color<true, true>(T, line, x, y, z, color);
-                    if constexpr (WriteZ) store_pixel(dloc, z);
+                    if constexpr (WriteZ) {
+                        if constexpr (Depth16) vram16[dhalf] = static_cast<uint16_t>(z);
+                        else store_pixel(dloc, z);
+                    }
                     ++drawn;
                 } else {
                     write_color<false, true>(T, line, x, y, z, color);
-                    if constexpr (WriteZ) store_pixel(dloc, z);
+                    if constexpr (WriteZ) {
+                        if constexpr (Depth16) vram16[dhalf] = static_cast<uint16_t>(z);
+                        else store_pixel(dloc, z);
+                    }
                 }
             } else {
                 write_color<false, true>(T, line, x, y, z, color);
-                if constexpr (WriteZ) store_pixel(dloc, z);
+                if constexpr (WriteZ) {
+                    if constexpr (Depth16) vram16[dhalf] = static_cast<uint16_t>(z);
+                    else store_pixel(dloc, z);
+                }
             }
         }
         vc = _mm_add_ps(vc, vdc);
@@ -944,7 +1046,7 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
         float t = tme ? (b0 * v0.t + b1 * v1.t + b2 * v2.t) : 0.0f;
         float q = (tme && !v2.uv) ? (b0 * v0.q + b1 * v1.q + b2 * v2.q) : 1.0f;
         float f = fge ? (b0 * v0.f + b1 * v1.f + b2 * v2.f) : 0.0f;
-        const Scanline line(T, y);
+        const Scanline line(T, y, !modulated || check_gequal || write_z);
         // GS coordinates are multiples of 1/16, so scanline stepping is exact.
         if (modulated) {
             const __m128 vc = _mm_set_ps(a, b, g, r);
@@ -954,6 +1056,8 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
                     draw_modulated_span<true, true, true, true, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
                 } else if (check_gequal && write_z) {
                     draw_modulated_span<true, true, true, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                } else if (check_gequal && depth16) {
+                    draw_modulated_span<true, true, true, false, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
                 } else if (check_gequal) {
                     draw_modulated_span<true, true, true, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
                 } else if (write_z && depth16) {
@@ -978,8 +1082,12 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
                     draw_modulated_span<false, true, true, true, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
                 } else if (check_gequal && write_z) {
                     draw_modulated_span<false, true, true, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                } else if (check_gequal && depth16) {
+                    draw_modulated_span<false, true, true, false, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
                 } else if (check_gequal) {
                     draw_modulated_span<false, true, true, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                } else if (write_z && depth16) {
+                    draw_modulated_span<false, true, false, true, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
                 } else if (write_z) {
                     draw_modulated_span<false, true, false, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
                 } else {
@@ -1067,16 +1175,33 @@ inline void write_color(const Target &t, const Scanline &line, int x, int y, uin
         ++g_atest_fail;
         return;
     }
-    const auto loc = Blend16 ? line.frame.at16(x) : line.frame.at(x);
+    if constexpr (Blend16) {
+        const uint32_t fhalf = line.frame.half_at(x);
+        const uint32_t dst = vram16_ptr()[fhalf];
+        const auto color = channels(to_rgba(PSMCT16, dst));
+        const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
+        const auto delta = t.ab_b == 1 ? _mm_sub_ps(source, color) : source;
+        auto result = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(delta, weight), color));
+        if (t.dither) result = _mm_add_epi32(result, _mm_set1_epi32(t.dither_matrix[y & 3][x & 3]));
+        if (!t.colclamp) result = _mm_and_si128(result, _mm_set1_epi32(255));
+        result = _mm_blend_epi16(result, alpha, 0xc0);
+        auto halves = _mm_packs_epi32(result, result);
+        uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
+        if (t.fba) rgba |= 0x80000000u;
+        vram16_ptr()[fhalf] = static_cast<uint16_t>(pack_rgba16(rgba));
+        if (!MaskDepth && !t.zmsk) store_pixel(line.depth.at(x), z);
+        return;
+    }
+    const auto loc = line.frame.at(x);
     auto result = alpha;
-    const int format = Blend16 ? PSMCT16 : t.fpsm;
-    if (Blend16 || t.abe) {
+    const int format = t.fpsm;
+    if (t.abe) {
         const uint32_t dst = (gs_vram[loc.word] >> loc.shift) & loc.mask;
         const auto color = channels(to_rgba(format, dst));
         const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
         const auto delta = t.ab_b == 1 ? _mm_sub_ps(source, color) : source;
         result = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(delta, weight), color));
-        if (!Blend16) ++g_blended;
+        ++g_blended;
     }
     if (t.dither) result = _mm_add_epi32(result, _mm_set1_epi32(t.dither_matrix[y & 3][x & 3]));
     if (!t.colclamp) result = _mm_and_si128(result, _mm_set1_epi32(255));
@@ -1084,9 +1209,15 @@ inline void write_color(const Target &t, const Scanline &line, int x, int y, uin
     auto halves = _mm_packs_epi32(result, result);
     uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
     if (t.fba) rgba |= 0x80000000u;
-    store_pixel(loc, from_rgba(format, rgba));
+    if (format == PSMCT16 || format == PSMCT16S) {
+        vram16_ptr()[line.frame.half_at(x)] = static_cast<uint16_t>(pack_rgba16(rgba));
+    } else if (format == PSMCT32) {
+        gs_vram[loc.word] = rgba;
+    } else {
+        store_pixel(loc, from_rgba(format, rgba));
+    }
     if (!MaskDepth && !t.zmsk) store_pixel(line.depth.at(x), z);
-    if (!Blend16) ++gs_pixels_drawn;
+    ++gs_pixels_drawn;
 }
 
 // A complete 16-bit block row owns both halves of eight words. Only
@@ -1094,12 +1225,16 @@ inline void write_color(const Target &t, const Scanline &line, int x, int y, uin
 void fill_row(const PixelRow &row, int x, int last, uint32_t pixel) {
     gs_pixels_drawn += last - x + 1;
     if (row.format == PSMCT16) {
+        uint16_t *const vram16 = vram16_ptr();
+        const uint16_t px16 = static_cast<uint16_t>(pixel);
         const uint32_t pair = pixel | (pixel << 16);
-        for (; x <= last && (x & 15); ++x) store_pixel(row.at(x), pixel);
+        for (; x <= last && (x & 15); ++x) vram16[row.half_at(x)] = px16;
         for (; x + 15 <= last; x += 16) {
-            auto *dst = gs_vram + row.at(x).word;
+            auto *dst = gs_vram + row.word_at(x);
             for (int i = 0; i < 16; i += 4) dst[i] = dst[i + 1] = pair;
         }
+        for (; x <= last; ++x) vram16[row.half_at(x)] = px16;
+        return;
     }
     for (; x <= last; ++x) store_pixel(row.at(x), pixel);
 }
@@ -1140,21 +1275,63 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
             }
         }
         if (abe) g_blended += (x1 - x0 + 1) * (y1 - y0 + 1);
+        const bool f16 = T.fpsm == PSMCT16;
+        const bool z16 = T.zpsm == PSMZ16 || T.zpsm == PSMZ16S;
+        uint16_t *const vram16 = vram16_ptr();
         for (int y = y0; y <= y1; ++y) {
-            const Scanline line(T, y);
+            const Scanline line(T, y, !T.zmsk);
             if (!T.dither && T.zmsk) {
                 fill_row(line.frame, x0, x1, pixels[0][0]);
                 continue;
             }
             gs_pixels_drawn += x1 - x0 + 1;
+            const uint32_t *prow = pixels[y & 3];
             for (int x = x0; x <= x1; ++x) {
-                store_pixel(line.frame.at(x), pixels[y & 3][x & 3]);
-                if (!T.zmsk) store_pixel(line.depth.at(x), z);
+                if (f16) vram16[line.frame.half_at(x)] = static_cast<uint16_t>(prow[x & 3]);
+                else gs_vram[line.frame.word_at(x)] = prow[x & 3];
+                if (!T.zmsk) {
+                    if (z16) vram16[line.depth.half_at(x)] = static_cast<uint16_t>(z);
+                    else store_pixel(line.depth.at(x), z);
+                }
             }
         }
         return;
     }
     const auto color = _mm_set_ps(b.a, b.b, b.g, b.r);
+    if (!tme && simple && T.fpsm == PSMCT16 && T.abe && !T.ate && T.zmsk) {
+        const auto alpha = _mm_cvttps_epi32(color);
+        const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
+        const bool ab_b1 = T.ab_b == 1;
+        const uint64_t row_px = static_cast<uint64_t>(x1 - x0 + 1);
+        uint16_t *const vram16 = vram16_ptr();
+        gs_pixels_drawn += row_px * static_cast<uint64_t>(y1 - y0 + 1);
+        g_blended += row_px * static_cast<uint64_t>(y1 - y0 + 1);
+        for (int y = y0; y <= y1; ++y) {
+            const PixelRow frow(PSMCT16, T.fbp, T.fbw, y);
+            alignas(16) __m128i dither_vec[4];
+            if (T.dither) {
+                const int *dr = T.dither_matrix[y & 3];
+                dither_vec[0] = _mm_set1_epi32(dr[0]);
+                dither_vec[1] = _mm_set1_epi32(dr[1]);
+                dither_vec[2] = _mm_set1_epi32(dr[2]);
+                dither_vec[3] = _mm_set1_epi32(dr[3]);
+            }
+            for (int x = x0; x <= x1; ++x) {
+                const uint32_t fhalf = frow.half_at(x);
+                const auto dst_f = channels(to_rgba(PSMCT16, vram16[fhalf]));
+                const auto delta = ab_b1 ? _mm_sub_ps(color, dst_f) : color;
+                auto result = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(delta, weight), dst_f));
+                if (T.dither) result = _mm_add_epi32(result, dither_vec[x & 3]);
+                if (!T.colclamp) result = _mm_and_si128(result, _mm_set1_epi32(255));
+                result = _mm_blend_epi16(result, alpha, 0xc0);
+                const auto halves = _mm_packs_epi32(result, result);
+                uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
+                if (T.fba) rgba |= 0x80000000u;
+                vram16[fhalf] = static_cast<uint16_t>(pack_rgba16(rgba));
+            }
+        }
+        return;
+    }
     const auto modulation = _mm_mul_ps(color, _mm_set1_ps(1.f / 128));
     uint32_t expanded[256];
     const uint32_t *palette = cached && indexed ? sprite_palette(tex, expanded) : nullptr;

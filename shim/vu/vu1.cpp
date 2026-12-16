@@ -136,6 +136,20 @@ alignas(16) constexpr uint32_t kDestMask[16][4] = {
 };
 constexpr uint8_t kRev4[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
 
+inline __m128 vin4_clean_or_mark(const uint32_t *p, uint32_t &clean_mask, uint32_t bit) {
+    const __m128i raw = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i exp_zero = _mm_cmpeq_epi32(_mm_and_si128(raw, _mm_set1_epi32(0x7F800000)), zero);
+    const __m128i abs_v = _mm_and_si128(raw, _mm_set1_epi32(0x7FFFFFFF));
+    const __m128i is_denorm = _mm_andnot_si128(_mm_cmpeq_epi32(abs_v, zero), exp_zero);
+    if (__builtin_expect(_mm_testz_si128(is_denorm, is_denorm), 1)) {
+        clean_mask |= bit;
+        return _mm_castsi128_ps(raw);
+    }
+    const __m128i sign_only = _mm_and_si128(raw, _mm_set1_epi32(int(0x80000000u)));
+    return _mm_castsi128_ps(_mm_or_si128(_mm_andnot_si128(exp_zero, raw), _mm_and_si128(exp_zero, sign_only)));
+}
+
 inline __m128 vin4(const uint32_t *p) {
     const __m128i raw = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
     const __m128i zero_exp = _mm_cmpeq_epi32(_mm_and_si128(raw, _mm_set1_epi32(0x7F800000)), _mm_setzero_si128());
@@ -166,8 +180,46 @@ static inline void flags_after(VU1 *v, uint32_t mac) {
     v->status = keep | inst | (inst << 6);
 }
 
+static inline void norm4_store_slow(VU1 *v, __m128 vres, uint32_t dest, uint32_t *d,
+                                    bool write_dst, bool flags) {
+    alignas(16) float tmp[4];
+    _mm_store_ps(tmp, vres);
+    uint32_t mac = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (!lane_on(dest, i)) continue;
+        uint32_t value = norm(tmp[i], i, mac);
+        if (write_dst) d[i] = value;
+    }
+    if (flags) flags_after(v, mac);
+}
+
+static inline bool norm4_store_noflags(__m128 vres, uint32_t dest, uint32_t *d, bool write_dst) {
+    const __m128i bi = _mm_castps_si128(vres);
+    const __m128i exp_mask = _mm_set1_epi32(0x7F800000);
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i exp = _mm_and_si128(bi, exp_mask);
+    const __m128i abs_b = _mm_and_si128(bi, _mm_set1_epi32(0x7FFFFFFF));
+    const __m128i is_zero = _mm_cmpeq_epi32(abs_b, zero);
+    const __m128i is_denorm = _mm_andnot_si128(is_zero, _mm_cmpeq_epi32(exp, zero));
+    const __m128i is_ovf = _mm_cmpeq_epi32(exp, exp_mask);
+    const __m128i any_special = _mm_or_si128(is_ovf, is_denorm);
+    const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[dest]));
+    if (__builtin_expect(_mm_testz_si128(any_special, dmask), 1)) {
+        if (write_dst) {
+            if (dest == 0xFu) {
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(d), bi);
+            } else {
+                const __m128i old = _mm_loadu_si128(reinterpret_cast<const __m128i *>(d));
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(d), _mm_blendv_epi8(old, bi, dmask));
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
 static inline void norm4_store(VU1 *v, __m128 vres, uint32_t dest, uint32_t *d,
-                                                              bool write_dst, bool flags) {
+                               bool write_dst, bool flags) {
     const __m128i bi = _mm_castps_si128(vres);
     const __m128i exp_mask = _mm_set1_epi32(0x7F800000);
     const __m128i zero = _mm_setzero_si128();
@@ -196,15 +248,7 @@ static inline void norm4_store(VU1 *v, __m128 vres, uint32_t dest, uint32_t *d,
         }
         return;
     }
-    alignas(16) float tmp[4];
-    _mm_store_ps(tmp, vres);
-    uint32_t mac = 0;
-    for (int i = 0; i < 4; ++i) {
-        if (!lane_on(dest, i)) continue;
-        uint32_t value = norm(tmp[i], i, mac);
-        if (write_dst) d[i] = value;
-    }
-    if (flags) flags_after(v, mac);
+    norm4_store_slow(v, vres, dest, d, write_dst, flags);
 }
 
 enum { SRC_FT, SRC_BC, SRC_I, SRC_Q };
@@ -260,11 +304,10 @@ static inline void do_itof(VU1 *v, uint32_t dest, uint32_t fs, uint32_t ft, uint
     }
 }
 
-static inline void do_ftoi(VU1 *v, uint32_t dest, uint32_t fs, uint32_t ft, uint32_t grp) {
+static inline void do_ftoi_v(VU1 *v, uint32_t dest, uint32_t fs, uint32_t ft, uint32_t grp, __m128 vf) {
     if (!ft || !dest) return;
     static constexpr int kShift[4] = {0, 4, 12, 15};
     static constexpr float kScale[4] = {1.0f, 16.0f, 4096.0f, 32768.0f};
-    const __m128 vf = vin4(v->vf[fs]);
     const __m128 scaled = grp ? _mm_mul_ps(vf, _mm_set1_ps(kScale[grp])) : vf;
     const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[dest]));
     const __m128 in_lo = _mm_cmpge_ps(scaled, _mm_set1_ps(-2147483648.0f));
@@ -285,9 +328,30 @@ static inline void do_ftoi(VU1 *v, uint32_t dest, uint32_t fs, uint32_t ft, uint
         if (lane_on(dest, i)) v->vf[ft][i] = fto_int(vin(v->vf[fs][i]), s);
 }
 
+static inline void do_ftoi(VU1 *v, uint32_t dest, uint32_t fs, uint32_t ft, uint32_t grp) {
+    if (!ft || !dest) return;
+    do_ftoi_v(v, dest, fs, ft, grp, vin4(v->vf[fs]));
+}
+
 static inline void do_clip(VU1 *v, uint32_t fs, uint32_t ft) {
     const float w = std::fabs(vin(v->vf[ft][3]));
     const float x = vin(v->vf[fs][0]), y = vin(v->vf[fs][1]), z = vin(v->vf[fs][2]);
+    uint32_t b = 0;
+    if (x > w) b |= 1;
+    if (x < -w) b |= 2;
+    if (y > w) b |= 4;
+    if (y < -w) b |= 8;
+    if (z > w) b |= 16;
+    if (z < -w) b |= 32;
+    v->clip = ((v->clip << 6) | b) & 0xFFFFFF;
+}
+
+static inline void do_clip_clean(VU1 *v, uint32_t fs, uint32_t ft, uint32_t vf_clean) {
+    const float w = std::fabs((vf_clean & (1u << ft)) ? bf(v->vf[ft][3]) : vin(v->vf[ft][3]));
+    const bool fs_ok = (vf_clean & (1u << fs)) != 0;
+    const float x = fs_ok ? bf(v->vf[fs][0]) : vin(v->vf[fs][0]);
+    const float y = fs_ok ? bf(v->vf[fs][1]) : vin(v->vf[fs][1]);
+    const float z = fs_ok ? bf(v->vf[fs][2]) : vin(v->vf[fs][2]);
     uint32_t b = 0;
     if (x > w) b |= 1;
     if (x < -w) b |= 2;
@@ -810,6 +874,37 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
     uint32_t pend_tgt = 0;
     int end_in = -1;
 
+    // Track registers guaranteed to hold zero denormal lanes so repeated reads skip vin4().
+    uint32_t vf_clean = 1u;
+    uint32_t acc_clean = 0u;
+    // Defer fast-path FMAC MAC/status updates once sticky Z+S bits are already latched.
+    bool sticky_zs = (v->status & 0xC0u) == 0xC0u;
+    bool flags_pending = false;
+    __m128 pending_vres = _mm_setzero_ps();
+    uint32_t pending_dest = 0;
+
+    auto flush_flags = [&]() {
+        const __m128i bi = _mm_castps_si128(pending_vres);
+        const __m128i abs_b = _mm_and_si128(bi, _mm_set1_epi32(0x7FFFFFFF));
+        const __m128i is_zero = _mm_cmpeq_epi32(abs_b, _mm_setzero_si128());
+        const uint32_t z_bits = kRev4[_mm_movemask_ps(_mm_castsi128_ps(is_zero))] & pending_dest;
+        const uint32_t s_bits = kRev4[_mm_movemask_ps(pending_vres)] & pending_dest;
+        v->mac = z_bits | (s_bits << 4);
+        const uint32_t inst = (z_bits ? 1u : 0u) | (s_bits ? 2u : 0u);
+        v->status = (v->status & 0xFC0u) | inst | (inst << 6);
+        flags_pending = false;
+    };
+    auto load_vf = [&](uint32_t r) -> __m128 {
+        const uint32_t bit = 1u << r;
+        if (__builtin_expect((vf_clean & bit) != 0, 1))
+            return _mm_loadu_ps(reinterpret_cast<const float *>(v->vf[r]));
+        return vin4_clean_or_mark(v->vf[r], vf_clean, bit);
+    };
+    auto load_acc = [&]() -> __m128 {
+        if (__builtin_expect(acc_clean != 0, 1))
+            return _mm_loadu_ps(reinterpret_cast<const float *>(v->acc));
+        return vin4_clean_or_mark(v->acc, acc_clean, 1u);
+    };
     auto vi_set = [&](uint32_t r, uint32_t val) { if (r) v->vi[r] = static_cast<uint16_t>(val); };
     auto vi_get = [&](uint32_t r) -> uint32_t { return v->vi[r]; };
     auto mem = [&](uint32_t qa) { return reinterpret_cast<uint32_t *>(v->data + ((qa & 0x3FFu) << 4)); };
@@ -826,6 +921,7 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
         if (__builtin_expect(pf & PF_SNAP_VF, 0)) std::memcpy(saved_vf, v->vf[p.u_wreg], 16);
         uint32_t snap_mac = 0, snap_status = 0, snap_clip = 0;
         if (__builtin_expect(pf & PF_SNAP_FLAGS, 0)) {
+            if (flags_pending) flush_flags();
             snap_mac = v->mac;
             snap_status = v->status;
             snap_clip = v->clip;
@@ -836,11 +932,15 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
         const uint8_t u_op = p.u_op;
         if (u_op) {
             if (__builtin_expect(u_op <= U_MIN, 1)) {
-                const __m128 va = vin4(v->vf[p.u_fs]);
+                const __m128 va = load_vf(p.u_fs);
                 __m128 vb;
                 switch (p.u_src) {
-                    case SRC_FT: vb = vin4(v->vf[p.u_ft]); break;
-                    case SRC_BC: vb = _mm_set1_ps(vin(v->vf[p.u_ft][p.u_bc])); break;
+                    case SRC_FT: vb = load_vf(p.u_ft); break;
+                    case SRC_BC: {
+                        const uint32_t b = v->vf[p.u_ft][p.u_bc];
+                        vb = _mm_set1_ps((vf_clean & (1u << p.u_ft)) ? bf(b) : vin(b));
+                        break;
+                    }
                     case SRC_I: vb = _mm_set1_ps(v->i_reg); break;
                     default: vb = _mm_set1_ps(v->q); break;
                 }
@@ -849,14 +949,35 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                     case U_ADD: vres = _mm_add_ps(va, vb); break;
                     case U_SUB: vres = _mm_sub_ps(va, vb); break;
                     case U_MUL: vres = _mm_mul_ps(va, vb); break;
-                    case U_MADD: vres = _mm_add_ps(vin4(v->acc), _mm_mul_ps(va, vb)); break;
-                    case U_MSUB: vres = _mm_sub_ps(vin4(v->acc), _mm_mul_ps(va, vb)); break;
+                    case U_MADD: vres = _mm_add_ps(load_acc(), _mm_mul_ps(va, vb)); break;
+                    case U_MSUB: vres = _mm_sub_ps(load_acc(), _mm_mul_ps(va, vb)); break;
                     case U_MAX: vres = _mm_blendv_ps(vb, va, _mm_cmpgt_ps(va, vb)); break;
                     default: vres = _mm_blendv_ps(vb, va, _mm_cmplt_ps(va, vb)); break;
                 }
                 const bool to_acc = (pf & PF_U_ACC) != 0;
                 uint32_t *d = to_acc ? v->acc : v->vf[p.u_fd];
-                norm4_store(v, vres, p.u_dest, d, to_acc || (p.u_fd != 0), u_op <= U_MSUB);
+                const bool write_dst = to_acc || (p.u_fd != 0);
+                const bool is_fmac = (u_op <= U_MSUB);
+                if (__builtin_expect(is_fmac && sticky_zs, 1)) {
+                    if (__builtin_expect(norm4_store_noflags(vres, p.u_dest, d, write_dst), 1)) {
+                        pending_vres = vres;
+                        pending_dest = p.u_dest;
+                        flags_pending = true;
+                    } else {
+                        norm4_store_slow(v, vres, p.u_dest, d, write_dst, true);
+                        flags_pending = false;
+                    }
+                } else {
+                    norm4_store(v, vres, p.u_dest, d, write_dst, is_fmac);
+                    if (is_fmac) {
+                        flags_pending = false;
+                        sticky_zs = (v->status & 0xC0u) == 0xC0u;
+                    }
+                }
+                if (p.u_dest == 0xFu) {
+                    if (to_acc) acc_clean = 1u;
+                    else if (p.u_fd) vf_clean |= (1u << p.u_fd);
+                }
             } else {
                 switch (u_op) {
                     case U_OPMSUB: {
@@ -866,6 +987,8 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                         for (int i = 0; i < 3; ++i) out[i] = norm(vin(v->acc[i]) - a[i] * b[i], i, mac);
                         if (p.u_fd) for (int i = 0; i < 3; ++i) v->vf[p.u_fd][i] = out[i];
                         flags_after(v, mac);
+                        flags_pending = false;
+                        sticky_zs = (v->status & 0xC0u) == 0xC0u;
                         break;
                     }
                     case U_OPMULA: {
@@ -874,17 +997,32 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                         uint32_t mac = 0;
                         for (int i = 0; i < 3; ++i) v->acc[i] = norm(a[i] * b[i], i, mac);
                         flags_after(v, mac);
+                        flags_pending = false;
+                        sticky_zs = (v->status & 0xC0u) == 0xC0u;
                         break;
                     }
-                    case U_ITOF: do_itof(v, p.u_dest, p.u_fs, p.u_ft, p.u_bc); break;
-                    case U_FTOI: do_ftoi(v, p.u_dest, p.u_fs, p.u_ft, p.u_bc); break;
-                    case U_ABS:
-                        if (p.u_ft) {
-                            for (int i = 0; i < 4; ++i)
-                                if (lane_on(p.u_dest, i)) v->vf[p.u_ft][i] = v->vf[p.u_fs][i] & 0x7FFFFFFFu;
+                    case U_ITOF:
+                        do_itof(v, p.u_dest, p.u_fs, p.u_ft, p.u_bc);
+                        if (p.u_ft && p.u_dest == 0xFu) vf_clean |= (1u << p.u_ft);
+                        break;
+                    case U_FTOI:
+                        if (p.u_ft && p.u_dest) {
+                            do_ftoi_v(v, p.u_dest, p.u_fs, p.u_ft, p.u_bc, load_vf(p.u_fs));
+                            vf_clean &= ~(1u << p.u_ft);
                         }
                         break;
-                    case U_CLIP: do_clip(v, p.u_fs, p.u_ft); break;
+                    case U_ABS:
+                        if (p.u_ft && p.u_dest) {
+                            for (int i = 0; i < 4; ++i)
+                                if (lane_on(p.u_dest, i)) v->vf[p.u_ft][i] = v->vf[p.u_fs][i] & 0x7FFFFFFFu;
+                            if (vf_clean & (1u << p.u_fs)) {
+                                if (p.u_dest == 0xFu) vf_clean |= (1u << p.u_ft);
+                            } else {
+                                vf_clean &= ~(1u << p.u_ft);
+                            }
+                        }
+                        break;
+                    case U_CLIP: do_clip_clean(v, p.u_fs, p.u_ft, vf_clean); break;
                     default: break;
                 }
             }
@@ -902,9 +1040,10 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
             switch (p.l_op) {
                 case L_LQ: {
                     uint32_t *m = mem(vi_get(is) + p.l_imm11);
-                    if (ft) {
+                    if (ft && dest) {
                         if (dest == 0xFu) std::memcpy(v->vf[ft], m, 16);
                         else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = m[i];
+                        vf_clean &= ~(1u << ft);
                     }
                     break;
                 }
@@ -916,9 +1055,10 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                 }
                 case L_LQI: {
                     uint32_t *m = mem(vi_get(is));
-                    if (ft) {
+                    if (ft && dest) {
                         if (dest == 0xFu) std::memcpy(v->vf[ft], m, 16);
                         else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = m[i];
+                        vf_clean &= ~(1u << ft);
                     }
                     vi_set(is, vi_get(is) + 1);
                     break;
@@ -933,9 +1073,10 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                 case L_LQD: {
                     vi_set(is, vi_get(is) - 1);
                     uint32_t *m = mem(vi_get(is));
-                    if (ft) {
+                    if (ft && dest) {
                         if (dest == 0xFu) std::memcpy(v->vf[ft], m, 16);
                         else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = m[i];
+                        vf_clean &= ~(1u << ft);
                     }
                     break;
                 }
@@ -947,15 +1088,25 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                     break;
                 }
                 case L_MOVE:
-                    if (ft) {
+                    if (ft && dest) {
                         if (dest == 0xFu) std::memcpy(v->vf[ft], fs_ptr, 16);
                         else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = fs_ptr[i];
+                        if (!(pf & PF_SNAP_FS) && (vf_clean & (1u << fs))) {
+                            if (dest == 0xFu) vf_clean |= (1u << ft);
+                        } else {
+                            vf_clean &= ~(1u << ft);
+                        }
                     }
                     break;
                 case L_MR32:
-                    if (ft) {
+                    if (ft && dest) {
                         uint32_t t[4] = {fs_ptr[1], fs_ptr[2], fs_ptr[3], fs_ptr[0]};
                         for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = t[i];
+                        if (!(pf & PF_SNAP_FS) && (vf_clean & (1u << fs))) {
+                            if (dest == 0xFu) vf_clean |= (1u << ft);
+                        } else {
+                            vf_clean &= ~(1u << ft);
+                        }
                     }
                     break;
                 case L_IADDIU: vi_set(it, vi_get(is) + p.l_imm15); break;
@@ -971,9 +1122,10 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                 case L_ISWR: { uint32_t *m = mem(vi_get(is)); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = vi_get(it); break; }
                 case L_MTIR: vi_set(it, fs_ptr[dest & 3u] & 0xFFFFu); break;
                 case L_MFIR:
-                    if (ft) {
+                    if (ft && dest) {
                         const uint32_t val = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(vi_get(is))));
                         for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = val;
+                        vf_clean &= ~(1u << ft);
                     }
                     break;
                 case L_B: branch = true; target = static_cast<uint32_t>(p.l_imm11); break;
@@ -987,6 +1139,7 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                 case L_IBLEZ: if (static_cast<int16_t>(vi_get(is)) <= 0) { branch = true; target = static_cast<uint32_t>(p.l_imm11); } break;
                 case L_IBGEZ: if (static_cast<int16_t>(vi_get(is)) >= 0) { branch = true; target = static_cast<uint32_t>(p.l_imm11); } break;
                 case L_DIV: {
+                    if (flags_pending) flush_flags();
                     const float a = vin(fs_ptr[dest & 3u]), b = vin(ft_ptr[(dest >> 2) & 3u]);
                     v->status &= ~0x30u;
                     if (b == 0.0f) {
@@ -996,6 +1149,7 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                     break;
                 }
                 case L_SQRT: {
+                    if (flags_pending) flush_flags();
                     const float b = vin(ft_ptr[(dest >> 2) & 3u]);
                     v->status &= ~0x30u;
                     if (b < 0.0f) v->status |= 0x10 | 0x400;
@@ -1003,6 +1157,7 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                     break;
                 }
                 case L_RSQRT: {
+                    if (flags_pending) flush_flags();
                     const float a = vin(fs_ptr[dest & 3u]), b = vin(ft_ptr[(dest >> 2) & 3u]);
                     v->status &= ~0x30u;
                     if (b == 0.0f) { v->status |= (a == 0.0f ? 0x10 | 0x400 : 0x20 | 0x800); v->q = bf(((fb(a) ^ fb(b)) & 0x80000000u) | 0x7F7FFFFFu); }
@@ -1017,7 +1172,11 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                 case L_FCAND: vi_set(1, (snap_clip & (static_cast<uint32_t>(raw) & 0xFFFFFFu)) != 0); break;
                 case L_FCOR: vi_set(1, ((snap_clip | (static_cast<uint32_t>(raw) & 0xFFFFFFu)) & 0xFFFFFFu) == 0xFFFFFFu); break;
                 case L_FSEQ: vi_set(it, (snap_status & 0xFFFu) == (p.l_imm15 & 0xFFFu)); break;
-                case L_FSSET: v->status = (v->status & 0x3Fu) | (p.l_imm15 & 0xFC0u); break;
+                case L_FSSET:
+                    if (flags_pending) flush_flags();
+                    v->status = (v->status & 0x3Fu) | (p.l_imm15 & 0xFC0u);
+                    sticky_zs = (v->status & 0xC0u) == 0xC0u;
+                    break;
                 case L_FSAND: vi_set(it, snap_status & (p.l_imm15 & 0xFFFu)); break;
                 case L_FSOR: vi_set(it, snap_status | (p.l_imm15 & 0xFFFu)); break;
                 case L_FMEQ: vi_set(it, snap_mac == vi_get(is)); break;
@@ -1027,13 +1186,27 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
                 case L_RNEXT: {
                     uint32_t x = ((v->r >> 4) ^ (v->r >> 22)) & 1u;
                     v->r = 0x3F800000u | (((v->r << 1) | x) & 0x7FFFFFu);
-                    if (ft) for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = v->r;
+                    if (ft && dest) {
+                        for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = v->r;
+                        if (dest == 0xFu) vf_clean |= (1u << ft);
+                    }
                     break;
                 }
-                case L_RGET: if (ft) for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = v->r; break;
+                case L_RGET:
+                    if (ft && dest) {
+                        for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = v->r;
+                        if (dest == 0xFu) vf_clean |= (1u << ft);
+                    }
+                    break;
                 case L_RINIT: v->r = 0x3F800000u | (fs_ptr[dest & 3u] & 0x7FFFFFu); break;
                 case L_RXOR: v->r = 0x3F800000u | ((v->r ^ fs_ptr[dest & 3u]) & 0x7FFFFFu); break;
-                case L_MFP: if (ft) { const uint32_t pb = fb(v->p); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = pb; } break;
+                case L_MFP:
+                    if (ft && dest) {
+                        const uint32_t pb = fb(v->p);
+                        for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = pb;
+                        vf_clean &= ~(1u << ft);
+                    }
+                    break;
                 case L_EFU: do_efu(v, p.l_op11, fs_ptr, dest & 3u); break;
                 case L_UNKNOWN_OPC: {
                     static int warn = 0;
@@ -1059,6 +1232,7 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
             new_branch = true;
         }
         if (end_in == 0) {
+            if (flags_pending) flush_flags();
             v->instructions += n + 1;
             v->tpc = pending ? pend_tgt : pc + 1;
             return;
@@ -1068,6 +1242,7 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
         if (new_branch) { pending = true; pend_tgt = new_tgt; }
         if ((pf & PF_EBIT) && end_in < 0) end_in = 0;
     }
+    if (flags_pending) flush_flags();
     v->instructions += max_pairs;
     v->hit_limit = true;
     v->tpc = pc;
