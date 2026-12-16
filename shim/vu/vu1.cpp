@@ -142,17 +142,16 @@ alignas(16) constexpr uint32_t kDestMask[16][4] = {
 constexpr uint8_t kRev4[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
 
 inline __m128 vin4_clean_or_mark(const uint32_t *p, uint32_t &clean_mask, uint32_t bit) {
-    const __m128i raw = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
-    const __m128i zero = _mm_setzero_si128();
-    const __m128i exp_zero = _mm_cmpeq_epi32(_mm_and_si128(raw, _mm_set1_epi32(0x7F800000)), zero);
+    const __m128i raw = _mm_load_si128(reinterpret_cast<const __m128i *>(p));
     const __m128i abs_v = _mm_and_si128(raw, _mm_set1_epi32(0x7FFFFFFF));
-    const __m128i is_denorm = _mm_andnot_si128(_mm_cmpeq_epi32(abs_v, zero), exp_zero);
+    const __m128i is_denorm = _mm_and_si128(_mm_cmpgt_epi32(abs_v, _mm_setzero_si128()),
+                                            _mm_cmpgt_epi32(_mm_set1_epi32(0x00800000), abs_v));
     if (__builtin_expect(_mm_testz_si128(is_denorm, is_denorm), 1)) {
         clean_mask |= bit;
         return _mm_castsi128_ps(raw);
     }
     const __m128i sign_only = _mm_and_si128(raw, _mm_set1_epi32(int(0x80000000u)));
-    return _mm_castsi128_ps(_mm_or_si128(_mm_andnot_si128(exp_zero, raw), _mm_and_si128(exp_zero, sign_only)));
+    return _mm_castsi128_ps(_mm_or_si128(_mm_andnot_si128(is_denorm, raw), _mm_and_si128(is_denorm, sign_only)));
 }
 
 inline __m128 vin4(const uint32_t *p) {
@@ -200,23 +199,22 @@ static inline void norm4_store_slow(VU1 *v, __m128 vres, uint32_t dest, uint32_t
 
 static inline bool norm4_store_noflags(__m128 vres, uint32_t dest, uint32_t *d, bool write_dst) {
     const __m128i bi = _mm_castps_si128(vres);
-    const __m128i exp_mask = _mm_set1_epi32(0x7F800000);
-    const __m128i zero = _mm_setzero_si128();
-    const __m128i exp = _mm_and_si128(bi, exp_mask);
     const __m128i abs_b = _mm_and_si128(bi, _mm_set1_epi32(0x7FFFFFFF));
-    const __m128i is_zero = _mm_cmpeq_epi32(abs_b, zero);
-    const __m128i is_denorm = _mm_andnot_si128(is_zero, _mm_cmpeq_epi32(exp, zero));
-    const __m128i is_ovf = _mm_cmpeq_epi32(exp, exp_mask);
-    const __m128i any_special = _mm_or_si128(is_ovf, is_denorm);
+    const __m128i not_normal = _mm_cmpgt_epi32(_mm_set1_epi32(0x01000000),
+                                               _mm_add_epi32(abs_b, _mm_set1_epi32(0x00800000)));
+    const __m128i any_special = _mm_andnot_si128(_mm_cmpeq_epi32(abs_b, _mm_setzero_si128()), not_normal);
+    if (dest == 0xFu) {
+        if (__builtin_expect(_mm_testz_si128(any_special, any_special), 1)) {
+            if (write_dst) _mm_store_si128(reinterpret_cast<__m128i *>(d), bi);
+            return true;
+        }
+        return false;
+    }
     const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[dest]));
     if (__builtin_expect(_mm_testz_si128(any_special, dmask), 1)) {
         if (write_dst) {
-            if (dest == 0xFu) {
-                _mm_storeu_si128(reinterpret_cast<__m128i *>(d), bi);
-            } else {
-                const __m128i old = _mm_loadu_si128(reinterpret_cast<const __m128i *>(d));
-                _mm_storeu_si128(reinterpret_cast<__m128i *>(d), _mm_blendv_epi8(old, bi, dmask));
-            }
+            const __m128i old = _mm_load_si128(reinterpret_cast<const __m128i *>(d));
+            _mm_store_si128(reinterpret_cast<__m128i *>(d), _mm_blendv_epi8(old, bi, dmask));
         }
         return true;
     }
@@ -226,22 +224,19 @@ static inline bool norm4_store_noflags(__m128 vres, uint32_t dest, uint32_t *d, 
 static inline void norm4_store(VU1 *v, __m128 vres, uint32_t dest, uint32_t *d,
                                bool write_dst, bool flags) {
     const __m128i bi = _mm_castps_si128(vres);
-    const __m128i exp_mask = _mm_set1_epi32(0x7F800000);
-    const __m128i zero = _mm_setzero_si128();
-    const __m128i exp = _mm_and_si128(bi, exp_mask);
     const __m128i abs_b = _mm_and_si128(bi, _mm_set1_epi32(0x7FFFFFFF));
-    const __m128i is_zero = _mm_cmpeq_epi32(abs_b, zero);
-    const __m128i is_denorm = _mm_andnot_si128(is_zero, _mm_cmpeq_epi32(exp, zero));
-    const __m128i is_ovf = _mm_cmpeq_epi32(exp, exp_mask);
-    const __m128i any_special = _mm_or_si128(is_ovf, is_denorm);
+    const __m128i is_zero = _mm_cmpeq_epi32(abs_b, _mm_setzero_si128());
+    const __m128i not_normal = _mm_cmpgt_epi32(_mm_set1_epi32(0x01000000),
+                                               _mm_add_epi32(abs_b, _mm_set1_epi32(0x00800000)));
+    const __m128i any_special = _mm_andnot_si128(is_zero, not_normal);
     const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[dest]));
     if (__builtin_expect(_mm_testz_si128(any_special, dmask), 1)) {
         if (write_dst) {
             if (dest == 0xFu) {
-                _mm_storeu_si128(reinterpret_cast<__m128i *>(d), bi);
+                _mm_store_si128(reinterpret_cast<__m128i *>(d), bi);
             } else {
-                const __m128i old = _mm_loadu_si128(reinterpret_cast<const __m128i *>(d));
-                _mm_storeu_si128(reinterpret_cast<__m128i *>(d), _mm_blendv_epi8(old, bi, dmask));
+                const __m128i old = _mm_load_si128(reinterpret_cast<const __m128i *>(d));
+                _mm_store_si128(reinterpret_cast<__m128i *>(d), _mm_blendv_epi8(old, bi, dmask));
             }
         }
         if (flags) {
@@ -917,12 +912,12 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
     auto load_vf = [&](uint32_t r) -> __m128 {
         const uint32_t bit = 1u << r;
         if (__builtin_expect((vf_clean & bit) != 0, 1))
-            return _mm_loadu_ps(reinterpret_cast<const float *>(v->vf[r]));
+            return _mm_load_ps(reinterpret_cast<const float *>(v->vf[r]));
         return vin4_clean_or_mark(v->vf[r], vf_clean, bit);
     };
     auto load_acc = [&]() -> __m128 {
         if (__builtin_expect(acc_clean != 0, 1))
-            return _mm_loadu_ps(reinterpret_cast<const float *>(v->acc));
+            return _mm_load_ps(reinterpret_cast<const float *>(v->acc));
         return vin4_clean_or_mark(v->acc, acc_clean, 1u);
     };
     auto load_lo = [&](uint32_t at) -> uint32_t {
@@ -955,10 +950,11 @@ static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
         const DecodedPair &p = *pp;
 
         const uint8_t pf = p.pflags;
-        uint32_t saved_vf[4];
+        alignas(16) uint32_t saved_vf[4];
         if (__builtin_expect(pf & PF_SNAP_VF, 0)) {
             const uint32_t snap_reg = (pf & PF_SNAP_FS) ? p.l_fs : p.l_ft;
-            std::memcpy(saved_vf, v->vf[snap_reg], 16);
+            _mm_store_si128(reinterpret_cast<__m128i *>(saved_vf),
+                            _mm_load_si128(reinterpret_cast<const __m128i *>(v->vf[snap_reg])));
         }
         uint32_t snap_mac = 0, snap_status = 0, snap_clip = 0;
         if (__builtin_expect(pf & PF_SNAP_FLAGS, 0)) {

@@ -313,6 +313,32 @@ inline __m128 index8_f(const __m128 *palette_f, uint32_t col, uint32_t row) {
     return palette_f[reinterpret_cast<const uint8_t *>(gs_vram)[byte]];
 }
 
+DFS_FORCE_INLINE __m128 linear8_repeat_precomputed(
+    const uint8_t *DFS_RESTRICT base8, const uint16_t *DFS_RESTRICT cols,
+    const uint16_t *DFS_RESTRICT rhi, const __m128 *DFS_RESTRICT palette_f,
+    int x0, int x1, int y0, int y1, float fu, float fv, uint64_t &samples) {
+    samples += 4;
+    if (fu == 0.f || fv == 0.f) [[unlikely]] {
+        const uint32_t c0 = cols[x0];
+        const uint32_t r0_hi = rhi[y0], r0_sw = kLinear8RowSw[y0 & 63];
+        const auto first = palette_f[base8[(c0 + r0_hi) ^ r0_sw]];
+        const float fraction = fu + fv;
+        if (!fraction) return first;
+        const uint32_t c1 = fu ? cols[x1] : c0;
+        const int yy1 = fv ? y1 : y0;
+        const auto second = palette_f[base8[(c1 + rhi[yy1]) ^ kLinear8RowSw[yy1 & 63]]];
+        return linear2_f(first, second, fraction);
+    }
+    const uint32_t a = cols[x0];
+    const uint32_t b = cols[x1];
+    const uint32_t c_hi = rhi[y0], c_sw = kLinear8RowSw[y0 & 63];
+    const uint32_t d_hi = rhi[y1], d_sw = kLinear8RowSw[y1 & 63];
+    return bilinear_f(palette_f[base8[(a + c_hi) ^ c_sw]],
+                      palette_f[base8[(b + c_hi) ^ c_sw]],
+                      palette_f[base8[(a + d_hi) ^ d_sw]],
+                      palette_f[base8[(b + d_hi) ^ d_sw]], fu, fv);
+}
+
 DFS_FORCE_INLINE __m128 linear8_repeat_level(const TexLevel &l, const __m128 *DFS_RESTRICT palette_f,
                                              float s, float t, uint64_t &samples) {
     const __m128 st = _mm_sub_ps(_mm_set_ps(0.f, 0.f, t, s), _mm_set1_ps(0.5f));
@@ -323,32 +349,11 @@ DFS_FORCE_INLINE __m128 linear8_repeat_level(const TexLevel &l, const __m128 *DF
     const int y = _mm_extract_epi32(xy, 1);
     const float fu = _mm_cvtss_f32(frac);
     const float fv = _mm_cvtss_f32(_mm_shuffle_ps(frac, frac, 1));
-    samples += 4;
     const uint8_t *DFS_RESTRICT const base8 = reinterpret_cast<const uint8_t *>(gs_vram) + l.tbp_bytes;
-    const uint16_t *DFS_RESTRICT const cols = l.col_lut;
-    const uint16_t *DFS_RESTRICT const rhi = l.row_hi_lut;
-    const int x0 = x & l.mask_u;
-    const int y0 = y & l.mask_v;
-    if (fu == 0.f || fv == 0.f) [[unlikely]] {
-        const uint32_t c0 = cols[x0];
-        const uint32_t r0_hi = rhi[y0], r0_sw = kLinear8RowSw[y0 & 63];
-        const auto first = palette_f[base8[(c0 + r0_hi) ^ r0_sw]];
-        const float fraction = fu + fv;
-        if (!fraction) return first;
-        const uint32_t c1 = fu ? cols[(x + 1) & l.mask_u] : c0;
-        const int y1 = fv ? ((y + 1) & l.mask_v) : y0;
-        const auto second = palette_f[base8[(c1 + rhi[y1]) ^ kLinear8RowSw[y1 & 63]]];
-        return linear2_f(first, second, fraction);
-    }
-    const uint32_t a = cols[x0];
-    const uint32_t b = cols[(x + 1) & l.mask_u];
-    const int y1 = (y + 1) & l.mask_v;
-    const uint32_t c_hi = rhi[y0], c_sw = kLinear8RowSw[y0 & 63];
-    const uint32_t d_hi = rhi[y1], d_sw = kLinear8RowSw[y1 & 63];
-    return bilinear_f(palette_f[base8[(a + c_hi) ^ c_sw]],
-                      palette_f[base8[(b + c_hi) ^ c_sw]],
-                      palette_f[base8[(a + d_hi) ^ d_sw]],
-                      palette_f[base8[(b + d_hi) ^ d_sw]], fu, fv);
+    return linear8_repeat_precomputed(base8, l.col_lut, l.row_hi_lut, palette_f,
+                                      x & l.mask_u, (x + 1) & l.mask_u,
+                                      y & l.mask_v, (y + 1) & l.mask_v,
+                                      fu, fv, samples);
 }
 
 inline __m128 linear8_level(const Tex &tex, const TexLevel &l, const __m128 *DFS_RESTRICT palette_f, float s, float t,
@@ -928,6 +933,36 @@ inline const __m128 *sprite_palette_f(const Tex &tex, __m128 *expanded) {
     return expanded;
 }
 
+DFS_FORCE_INLINE __m128 sample_linear8_level(const Tex &tex, int idx, const __m128 *DFS_RESTRICT palette_f,
+                                             float u, float v, uint64_t &samples) {
+    const TexLevel &l = tex.levels[idx];
+    if (tex.wms == 0 && tex.wmt == 0 && l.fast_repeat) [[likely]]
+        return linear8_repeat_level(l, palette_f, u, v, samples);
+    return linear8_level(tex, l, palette_f, u, v, samples);
+}
+
+DFS_FORCE_INLINE __m128 sample_linear8_uv(const Tex &tex, const __m128 *DFS_RESTRICT palette_f,
+                                          float u, float v, float q, bool uv, uint64_t &samples) {
+    if (!std::isfinite(u) || !std::isfinite(v)) [[unlikely]] return _mm_setzero_ps();
+    u = std::clamp(u, -1073741824.0f, 1073741824.0f);
+    v = std::clamp(v, -1073741824.0f, 1073741824.0f);
+    if (tex.single_filter) return sample_linear8_level(tex, 0, palette_f, u, v, samples);
+    const float lod = texture_lod(tex, q, uv);
+    if (lod <= 0) return sample_linear8_level(tex, 0, palette_f, u, v, samples);
+    const float clod = std::min(lod, static_cast<float>(tex.max_level));
+    const bool interpolate = tex.min_filter & 1;
+    const int level = static_cast<int>(clod + (interpolate ? 0.0f : 0.5f));
+    const float scale = 1.0f / (1 << level);
+    auto rgba = sample_linear8_level(tex, level, palette_f, u * scale, v * scale, samples);
+    const float fraction = clod - level;
+    if (interpolate && fraction > 0) {
+        const float next_scale = scale * 0.5f;
+        const auto next = sample_linear8_level(tex, level + 1, palette_f, u * next_scale, v * next_scale, samples);
+        rgba = _mm_add_ps(rgba, _mm_mul_ps(_mm_set1_ps(fraction), _mm_sub_ps(next, rgba)));
+    }
+    return rgba;
+}
+
 DFS_FORCE_INLINE __m128 sample_linear8(const Tex &tex, const __m128 *DFS_RESTRICT palette_f, float s, float t, float q, bool uv,
                                        uint64_t &samples) {
     float u = s, v = t;
@@ -936,24 +971,7 @@ DFS_FORCE_INLINE __m128 sample_linear8(const Tex &tex, const __m128 *DFS_RESTRIC
         u = s * iq * tex.levels[0].w;
         v = t * iq * tex.levels[0].h;
     }
-    if (!std::isfinite(u) || !std::isfinite(v)) [[unlikely]] return _mm_setzero_ps();
-    u = std::clamp(u, -1073741824.0f, 1073741824.0f);
-    v = std::clamp(v, -1073741824.0f, 1073741824.0f);
-    if (tex.single_filter) return linear8_level(tex, tex.levels[0], palette_f, u, v, samples);
-    const float lod = texture_lod(tex, q, uv);
-    if (lod <= 0) return linear8_level(tex, tex.levels[0], palette_f, u, v, samples);
-    const float clod = std::min(lod, static_cast<float>(tex.max_level));
-    const bool interpolate = tex.min_filter & 1;
-    const int level = static_cast<int>(clod + (interpolate ? 0.0f : 0.5f));
-    const float scale = 1.0f / (1 << level);
-    auto rgba = linear8_level(tex, tex.levels[level], palette_f, u * scale, v * scale, samples);
-    const float fraction = clod - level;
-    if (interpolate && fraction > 0) {
-        const float next_scale = scale * 0.5f;
-        const auto next = linear8_level(tex, tex.levels[level + 1], palette_f, u * next_scale, v * next_scale, samples);
-        rgba = _mm_add_ps(rgba, _mm_mul_ps(_mm_set1_ps(fraction), _mm_sub_ps(next, rgba)));
-    }
-    return rgba;
+    return sample_linear8_uv(tex, palette_f, u, v, q, uv, samples);
 }
 
 template<bool Frame16, bool FastNoDither = false>
@@ -1018,7 +1036,112 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
             const float h0 = static_cast<float>(T.tex.levels[0].h);
             const uint32_t d_hbase = line.depth.half_base;
             const uint16_t *DFS_RESTRICT const d_hoff = line.depth.half_offsets;
-            for (int x = x_start; x <= x_end; ++x) {
+            int x = x_start;
+            if constexpr (Depth16 || (!CheckZ && !WriteZ)) {
+                const __m128 vone = _mm_set1_ps(1.0f);
+                const __m128 vhalf = _mm_set1_ps(0.5f);
+                const __m128 vw0 = _mm_set1_ps(w0);
+                const __m128 vh0 = _mm_set1_ps(h0);
+                const __m128 vneg_lim = _mm_set1_ps(-1073741824.0f);
+                const __m128 vpos_lim = _mm_set1_ps(1073741824.0f);
+                const TexLevel &l0 = T.tex.levels[0];
+                const uint8_t *DFS_RESTRICT const base8 = reinterpret_cast<const uint8_t *>(gs_vram) + l0.tbp_bytes;
+                const uint16_t *DFS_RESTRICT const cols = l0.col_lut;
+                const uint16_t *DFS_RESTRICT const rhi = l0.row_hi_lut;
+                const __m128i vmask_u = _mm_set1_epi32(l0.mask_u);
+                const __m128i vmask_v = _mm_set1_epi32(l0.mask_v);
+                const __m128i vones_i = _mm_set1_epi32(1);
+                for (; x + 3 <= x_end; x += 4) {
+                    const __m128 vc0 = vc;
+                    const __m128 vc1 = _mm_add_ps(vc0, vdc);
+                    const __m128 vc2 = _mm_add_ps(vc1, vdc);
+                    const __m128 vc3 = _mm_add_ps(vc2, vdc);
+                    vc = _mm_add_ps(vc3, vdc);
+                    const float s0 = s, s1 = s0 + ds, s2 = s1 + ds, s3 = s2 + ds; s = s3 + ds;
+                    const float t0 = t, t1 = t0 + dt, t2 = t1 + dt, t3 = t2 + dt; t = t3 + dt;
+                    const float q0 = q, q1 = q0 + dq, q2 = q1 + dq, q3 = q2 + dq; q = q3 + dq;
+                    uint32_t z4[4]{}, dhalf4[4]{};
+                    int pass_mask = 0xF;
+                    if constexpr (CheckZ || WriteZ) {
+                        const double z0 = zf, z1 = z0 + dz, z2 = z1 + dz, z3 = z2 + dz; zf = z3 + dz;
+                        z4[0] = static_cast<uint32_t>(z0);
+                        z4[1] = static_cast<uint32_t>(z1);
+                        z4[2] = static_cast<uint32_t>(z2);
+                        z4[3] = static_cast<uint32_t>(z3);
+                        dhalf4[0] = (d_hbase + (((x + 0) >> 6) << 12) + d_hoff[(x + 0) & 63]) & 0x1fffffu;
+                        dhalf4[1] = (d_hbase + (((x + 1) >> 6) << 12) + d_hoff[(x + 1) & 63]) & 0x1fffffu;
+                        dhalf4[2] = (d_hbase + (((x + 2) >> 6) << 12) + d_hoff[(x + 2) & 63]) & 0x1fffffu;
+                        dhalf4[3] = (d_hbase + (((x + 3) >> 6) << 12) + d_hoff[(x + 3) & 63]) & 0x1fffffu;
+                        if constexpr (CheckZ) {
+                            pass_mask = (z4[0] >= vram16[dhalf4[0]] ? 1 : 0) |
+                                        (z4[1] >= vram16[dhalf4[1]] ? 2 : 0) |
+                                        (z4[2] >= vram16[dhalf4[2]] ? 4 : 0) |
+                                        (z4[3] >= vram16[dhalf4[3]] ? 8 : 0);
+                            if (!pass_mask) {
+                                zfail += 4;
+                                continue;
+                            }
+                            zfail += static_cast<uint64_t>(4 - std::popcount(static_cast<unsigned>(pass_mask)));
+                        }
+                    }
+                    const __m128 vs4 = _mm_set_ps(s3, s2, s1, s0);
+                    const __m128 vt4 = _mm_set_ps(t3, t2, t1, t0);
+                    const __m128 vq4 = _mm_set_ps(q3, q2, q1, q0);
+                    const __m128 viq4 = _mm_and_ps(_mm_cmpneq_ps(vq4, vzero), _mm_div_ps(vone, vq4));
+                    const __m128 vu4 = _mm_mul_ps(_mm_mul_ps(vs4, viq4), vw0);
+                    const __m128 vv4 = _mm_mul_ps(_mm_mul_ps(vt4, viq4), vh0);
+                    const __m128 vcs[4] = {vc0, vc1, vc2, vc3};
+                    if (fast_repeat_level) {
+                        const __m128 ok4 = _mm_and_ps(
+                            _mm_and_ps(_mm_cmpge_ps(vu4, vneg_lim), _mm_cmple_ps(vu4, vpos_lim)),
+                            _mm_and_ps(_mm_cmpge_ps(vv4, vneg_lim), _mm_cmple_ps(vv4, vpos_lim)));
+                        if (_mm_movemask_ps(ok4) == 0xF) [[likely]] {
+                            const __m128 vu_s = _mm_sub_ps(vu4, vhalf);
+                            const __m128 vv_s = _mm_sub_ps(vv4, vhalf);
+                            const __m128 vfx = _mm_floor_ps(vu_s);
+                            const __m128 vfy = _mm_floor_ps(vv_s);
+                            const __m128 vfu = _mm_sub_ps(vu_s, vfx);
+                            const __m128 vfv = _mm_sub_ps(vv_s, vfy);
+                            const __m128i vix = _mm_cvttps_epi32(vfx);
+                            const __m128i viy = _mm_cvttps_epi32(vfy);
+                            alignas(16) int x0_4[4], x1_4[4], y0_4[4], y1_4[4];
+                            alignas(16) float fu_4[4], fv_4[4];
+                            _mm_store_si128(reinterpret_cast<__m128i *>(x0_4), _mm_and_si128(vix, vmask_u));
+                            _mm_store_si128(reinterpret_cast<__m128i *>(x1_4), _mm_and_si128(_mm_add_epi32(vix, vones_i), vmask_u));
+                            _mm_store_si128(reinterpret_cast<__m128i *>(y0_4), _mm_and_si128(viy, vmask_v));
+                            _mm_store_si128(reinterpret_cast<__m128i *>(y1_4), _mm_and_si128(_mm_add_epi32(viy, vones_i), vmask_v));
+                            _mm_store_ps(fu_4, vfu);
+                            _mm_store_ps(fv_4, vfv);
+                            for (int k = 0; k < 4; ++k) {
+                                if (!(pass_mask & (1 << k))) continue;
+                                const __m128 tex = linear8_repeat_precomputed(
+                                    base8, cols, rhi, palette_f,
+                                    x0_4[k], x1_4[k], y0_4[k], y1_4[k], fu_4[k], fv_4[k], samples);
+                                const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vcs[k]), vinv128);
+                                const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
+                                write_source_only<true, true>(T, line, x + k, dither_vec, vram16, color);
+                                if constexpr (WriteZ) vram16[dhalf4[k]] = static_cast<uint16_t>(z4[k]);
+                                ++drawn;
+                            }
+                            continue;
+                        }
+                    }
+                    alignas(16) float u_4[4], v_4[4];
+                    const float q_4[4] = {q0, q1, q2, q3};
+                    _mm_store_ps(u_4, vu4);
+                    _mm_store_ps(v_4, vv4);
+                    for (int k = 0; k < 4; ++k) {
+                        if (!(pass_mask & (1 << k))) continue;
+                        const __m128 tex = sample_linear8_uv(T.tex, palette_f, u_4[k], v_4[k], q_4[k], false, samples);
+                        const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vcs[k]), vinv128);
+                        const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
+                        write_source_only<true, true>(T, line, x + k, dither_vec, vram16, color);
+                        if constexpr (WriteZ) vram16[dhalf4[k]] = static_cast<uint16_t>(z4[k]);
+                        ++drawn;
+                    }
+                }
+            }
+            for (; x <= x_end; ++x) {
                 [[maybe_unused]] uint32_t z = 0;
                 [[maybe_unused]] uint32_t dhalf = 0;
                 [[maybe_unused]] GsPixelLocation dloc{};
