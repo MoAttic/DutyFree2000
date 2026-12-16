@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_recomp.h"
 #include "../packaging/native/uninstall.h"
+#include <shimmy/desktop.h>
 #include <shimmy/wizard.h>
 #include <map>
 #include <algorithm>
@@ -95,6 +96,10 @@ static void test_wizard(const fs::path &folder) {
     fs::remove(target / "version.txt");
     fs::remove(target);
     shimmy_wizard_destroy(&state);
+    char formatted[256]{}, err[128]{};
+    assert(shimmy_desktop_format_exec("/opt/My Games/dutyfree2000", formatted, sizeof formatted, err, sizeof err));
+    assert(shimmy_desktop_validate_clean_exec(formatted, err, sizeof err));
+    assert(!shimmy_desktop_validate_clean_exec("/opt/dutyfree2000 --flag", err, sizeof err));
 }
 
 int main(int argc, char **argv) {

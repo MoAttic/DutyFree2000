@@ -75,7 +75,7 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev g++ pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev g++ pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
       - name: Build and test (${{ matrix.preset }})
         run: |
           export CCACHE_DIR="$HOME/.ccache"
@@ -124,7 +124,7 @@ jobs:
               DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
               ;;
             linux)
-              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev g++ binutils pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
+              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev g++ binutils pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
               ;;
             android)
               DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ libsimde-dev binutils nlohmann-json3-dev zlib1g-dev ccache

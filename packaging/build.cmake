@@ -85,15 +85,27 @@ function(df_installer_codecs cc)
 endfunction()
 
 set(shimmy_args -DDF_BUILD_INSTALLER=ON "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}")
-set(shimmy_lib "${work_dir}/runtime/libdf_shimmy.a")
 function(df_build_runtime jobs)
   set(targets dutyfree2000)
   if(NOT DF_PLATFORM STREQUAL "android")
-    list(APPEND targets df_shimmy)
+    list(APPEND targets shimmy)
+  endif()
+  if(DF_PLATFORM STREQUAL "linux")
+    list(APPEND targets shimmy_backend_x11 shimmy_pack_run)
   endif()
   df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target ${targets} --parallel "${jobs}")
   file(READ "${work_dir}/runtime/shimmy-path.txt" path)
   set(shimmy "${path}" PARENT_SCOPE)
+  if(NOT DF_PLATFORM STREQUAL "android")
+    file(READ "${work_dir}/runtime/shimmy-lib.txt" lib)
+    set(shimmy_lib "${lib}" PARENT_SCOPE)
+  endif()
+  if(DF_PLATFORM STREQUAL "linux")
+    file(READ "${work_dir}/runtime/shimmy-x11-plugin.txt" x11_plugin)
+    file(READ "${work_dir}/runtime/shimmy-pack-run.txt" pack_run)
+    set(shimmy_x11_plugin "${x11_plugin}" PARENT_SCOPE)
+    set(shimmy_pack_run "${pack_run}" PARENT_SCOPE)
+  endif()
 endfunction()
 
 function(df_cross_runtime)
@@ -123,6 +135,9 @@ function(df_cross_runtime)
     "-DDF_HEADERS=${work_dir}" "-DDF_PROMOTER=${work_dir}/promoter" ${ccache_args} ${ARGN})
   df_build_runtime("${jobs}")
   set(shimmy "${shimmy}" PARENT_SCOPE)
+  if(NOT DF_PLATFORM STREQUAL "android")
+    set(shimmy_lib "${shimmy_lib}" PARENT_SCOPE)
+  endif()
 endfunction()
 
 function(df_title_art objcopy format)
@@ -193,17 +208,22 @@ elseif(DF_PLATFORM STREQUAL "linux")
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" -G Ninja
     -DBUILD_TESTING=OFF ${shimmy_args} -DCMAKE_BUILD_TYPE=Release -DDFS_REQUIRE_SDL=ON ${linux_ccache_args})
   df_build_runtime("${linux_jobs}")
-  df_run("${CMAKE_COMMAND}" -E chdir "${work_dir}/runtime"
-    objcopy -I binary -O elf64-x86-64 -B i386:x86-64
-    --rename-section .data=.rodata,alloc,load,readonly,data,contents dutyfree2000 payload.o)
   df_installer_codecs(gcc)
   df_run(gcc -O2 "-I${DF_ROOT}/code" -c "${DF_ROOT}/code/qcommon/com_sha256.c" -o "${work_dir}/hash.o")
-  df_run(g++ -std=c++20 -O2 -static-libstdc++ -static-libgcc -s -DDF_GUI_INSTALLER "-I${shimmy}/include"
-    -Wl,-z,noexecstack "${work_dir}/runtime/payload.o" ${icons}
+  set(setup_bin "${work_dir}/dutyfree2000-setup")
+  df_run(g++ -std=c++20 -O2 -static-libstdc++ -static-libgcc -s -DDF_GUI_INSTALLER -DDF_SHIMMY_BUNDLE
+    "-I${shimmy}/include" -Wl,-z,noexecstack ${icons}
     "${work_dir}/uninstall.o" "-DDF_INSTALLER_VERSION=\"${DF_VERSION}\"" "-I${DF_ROOT}/code" "-I${work_dir}"
     ${installer_sources} "${work_dir}/hash.o" ${codec_objects}
-    "${shimmy_lib}" -lX11 -pthread -o "${DF_OUTPUT}")
-  file(CHMOD "${DF_OUTPUT}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    "${shimmy_lib}" -lwayland-client -lwayland-cursor -lxkbcommon -ldl -pthread -o "${setup_bin}")
+  df_run("${shimmy_pack_run}"
+    --output "${DF_OUTPUT}"
+    --installer "${setup_bin}"
+    --plugin "${shimmy_x11_plugin}"
+    --game-bin "${work_dir}/runtime/dutyfree2000"
+    --id dutyfree2000
+    --version "${DF_VERSION}")
+  df_run("${DF_OUTPUT}" --check)
 elseif(DF_PLATFORM STREQUAL "android")
   if(NOT DEFINED ENV{ANDROID_HOME} OR "$ENV{ANDROID_HOME}" STREQUAL "")
     message(FATAL_ERROR "Set ANDROID_HOME to the Android SDK")
@@ -241,15 +261,9 @@ elseif(DF_PLATFORM STREQUAL "android")
     "${work_dir}/hash.o" ${codec_objects} -lz -o "${installer_dir}/lib/${abi}/libdfinstaller.so")
 
   set(java "${shimmy}/android/java/io/shimmy/installer")
-  # Use public framework parents on API 26 and let the resource qualifiers select night mode.
   foreach(mode IN ITEMS values values-night)
-    set(parent Theme.DeviceDefault.NoActionBar)
-    if(mode STREQUAL "values")
-      set(parent Theme.DeviceDefault.Light.NoActionBar)
-    endif()
-    file(READ "${shimmy}/android/res/${mode}/styles.xml" styles)
-    string(REPLACE "Theme.DeviceDefault.DayNight.NoActionBar" "${parent}" styles "${styles}")
-    file(WRITE "${installer_dir}/res/${mode}/styles.xml" "${styles}")
+    configure_file("${shimmy}/android/res/${mode}/styles.xml"
+                   "${installer_dir}/res/${mode}/styles.xml" COPYONLY)
   endforeach()
   df_run(javac --release 11 -d "${work_dir}/host" "${java}/ShimmyApkZipBuilder.java" "${android_src}/test/Assemble.java")
   function(df_android_apk kind manifest library output)
