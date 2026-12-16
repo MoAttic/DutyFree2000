@@ -50,7 +50,8 @@ constexpr uint32_t newrndseed[] = {0x002B68F8, 0x002B2F70, 0x002B6C60};
 static void vectors(unsigned index, bool native) {
     auto version = versions[index];
     std::vector<uint8_t> ram(PS2_RAM_SIZE);
-    PS2Runtime runtime(shim_imports());
+    const auto imports = shim_imports();
+    PS2Runtime runtime(imports);
     runtime.rdram = ram.data();
     R5900Context ctx;
     unsigned calls = 0;
@@ -133,6 +134,16 @@ static void vectors(unsigned index, bool native) {
     put(v, {0,0,1,0});
     run(quaternionToMatrix, out, v);
     expect(out, {-1,0,0,0, 0,-1,0,0, 0,0,1,0, 0,0,0,1});
+    if (native) {
+        // Tomb passes scratch memory to quaternionToMatrix. Exercise both
+        // ends of the window through EE stores, promoted code and EE loads.
+        constexpr uint32_t input = 0x70000000, output = 0x70003fc0;
+        for (unsigned i = 0; i < 16; i += 4)
+            runtime.Store32(ram.data(), &ctx, input + i, word(v + i));
+        run(quaternionToMatrix, output, input);
+        for (unsigned i = 0; i < 64; i += 4)
+            assert(runtime.Load32(ram.data(), &ctx, output + i) == word(out + i));
+    }
     run(matrixLerp, m, out, v, {.5f});
     expect(v, {0,0,0,0, 0,-.375f,0,0, 0,0,.25f,0, 3,2,2.5f,1});
     put(m, {1,2,3,4});
@@ -154,16 +165,24 @@ static void vectors(unsigned index, bool native) {
     std::printf("%s native=%d vectors=%u\n", version.name, native, calls);
 }
 
-int main(int argc, char **) {
+int main(int argc, char **argv) {
     if (argc > 1) {
         setenv("TS_NATIVE_PROMOTE", "1", 1);
         assert(game_register_native_promotions("us-2.0"));
-        PS2Runtime runtime(shim_imports());
+        const auto imports = shim_imports();
+        PS2Runtime runtime(imports);
         R5900Context ctx;
         std::vector<uint8_t> ram(PS2_RAM_SIZE);
         ctx.r[4] = _mm_cvtsi32_si128(PS2_RAM_SIZE - 4);
         ctx.r[5] = _mm_cvtsi32_si128(5);
-        runtime.dispatchGuestBranch(ram.data(), &ctx, crcCalc[0], 0, 0,
+        uint32_t target = crcCalc[0];
+        if (std::string_view(argv[1]) != "overrun") {
+            target = quaternionToMatrix[0];
+            const uint32_t address = std::strtoul(argv[1], nullptr, 16);
+            ctx.r[4] = _mm_cvtsi32_si128(address);
+            ctx.r[5] = _mm_cvtsi32_si128(0x1000);
+        }
+        runtime.dispatchGuestBranch(ram.data(), &ctx, target, 0, 0,
                                     PS2Runtime::GuestBranchKind::DirectCall, "overrun");
         return 1;
     }

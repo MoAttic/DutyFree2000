@@ -64,6 +64,8 @@ public:
     enum class GuestBranchKind { DirectJump, DirectCall, IndirectJump, IndirectCall, Return };
 
     /* Group three: the windows. A load or store whose address is not plain main memory comes here. */
+    static constexpr uint32_t scratchpadSize = 0x4000;
+    static uint8_t *scratchpad();
     static inline bool isSpecialAddress(uint32_t a) {
         uint32_t p = a & 0x1FFFFFFFu; /* kuseg, kseg0 and kseg1 share one physical map */
         return p >= PS2_RAM_SIZE;

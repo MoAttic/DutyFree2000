@@ -94,13 +94,17 @@ struct Call {
 
     template<typename T>
     T *memory(uint32_t address, uint32_t count = 1) const {
-        uint32_t offset = address & 0x1fffffff;
-        if (!ram || offset >= PS2_RAM_SIZE || offset % alignof(T) ||
-            count > (PS2_RAM_SIZE - offset) / sizeof(T)) {
+        // Native code needs the same contiguous scratchpad as EE loads and DMA.
+        // Validate the whole span before returning a pointer, without wrapping.
+        const bool scratch = (address >> 28) == 7;
+        const uint32_t offset = scratch ? address - 0x70000000u : address & 0x1fffffffu;
+        const uint32_t size = scratch ? PS2Runtime::scratchpadSize : PS2_RAM_SIZE;
+        if ((!scratch && !ram) || offset >= size || offset % alignof(T) ||
+            count > (size - offset) / sizeof(T)) {
             runtime->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
             std::abort();
         }
-        return reinterpret_cast<T *>(ram + offset);
+        return reinterpret_cast<T *>((scratch ? PS2Runtime::scratchpad() : ram) + offset);
     }
 
     JoyController *controller(bool local = false) const {

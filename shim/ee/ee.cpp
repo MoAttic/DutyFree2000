@@ -31,7 +31,7 @@ uint64_t g_limit = 50000000;
 uint32_t g_heap_end = 0x02000000;
 std::map<uint32_t, std::string> g_func_names;
 std::map<uint32_t, uint64_t> g_regs;     // a window register the shim has no meaning for keeps what was written
-uint8_t g_spr[16384];
+alignas(16) uint8_t g_spr[PS2Runtime::scratchpadSize];
 struct Timer { uint64_t start = 0; uint32_t mode = 0, comp = 0; };
 Timer g_timers[4];
 struct Chan { uint32_t chcr = 0, madr = 0, qwc = 0, tadr = 0, asr0 = 0, asr1 = 0, sadr = 0; };
@@ -41,6 +41,8 @@ uint32_t g_gif_ctrl = 0, g_gif_mode = 0;
 std::vector<uint32_t> g_rpc_ids;
 FILE *g_calltrace = nullptr; uint64_t g_calltrace_n = 0;
 }  // namespace
+
+uint8_t *PS2Runtime::scratchpad() { return g_spr; }
 
 void shim_syscall(int n, const std::string &name) { g_sysnames[n] = name; }
 
