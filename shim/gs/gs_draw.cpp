@@ -33,6 +33,7 @@ Vtx g_q[3];
 int g_n = 0;
 uint32_t g_clut[2][256];   // per context, as RGBA8888 with R in the low byte, A in the high byte
 alignas(16) __m128 g_clut_f[2][256];
+bool g_clut_alpha128[2];
 bool g_clut_valid[2];
 uint64_t g_clut_key[2];
 uint64_t g_clut_gen[2];
@@ -115,12 +116,14 @@ void load_clut(int c, uint64_t tex0) {
         }
         return table;
     }();
+    uint32_t alpha_diff = 0;
     if (!csm2 && n == 256 && cp == PSMCT32 && csa == 0) {
         const uint32_t base = cbp << 6;
         for (int i = 0; i < 256; ++i) {
             const uint32_t rgba = gs_vram[(base + csm1_32_off[i]) & 0xFFFFFu];
             g_clut[c][i] = rgba;
             g_clut_f[c][i] = channels(rgba);
+            alpha_diff |= (rgba & 0xFF000000u) ^ 0x80000000u;
         }
     } else if (!csm2 && n == 16 && cp == PSMCT32) {
         static constexpr auto csm1_4_off = [] {
@@ -137,6 +140,7 @@ void load_clut(int c, uint64_t tex0) {
             const uint32_t rgba = gs_vram[(base + csm1_4_off[i]) & 0xFFFFFu];
             g_clut[c][i] = rgba;
             g_clut_f[c][i] = channels(rgba);
+            alpha_diff |= (rgba & 0xFF000000u) ^ 0x80000000u;
         }
     } else {
         const int cbw = texclut & 63, cou = ((texclut >> 6) & 63) * 16, cov = (texclut >> 12) & 1023;
@@ -156,8 +160,10 @@ void load_clut(int c, uint64_t tex0) {
             const uint32_t rgba = to_rgba(cp, v);
             g_clut[c][i] = rgba;
             g_clut_f[c][i] = channels(rgba);
+            alpha_diff |= (rgba & 0xFF000000u) ^ 0x80000000u;
         }
     }
+    g_clut_alpha128[c] = (alpha_diff == 0u);
     g_clut_key[c] = key;
     g_clut_gen[c] = gs_vram_gen;
     g_clut_cbp[c] = cbp;
@@ -181,6 +187,7 @@ struct Tex {
     int psm, cps, wms, wmt, tfx;
     const uint32_t *palette;
     const __m128 *palette_f;
+    bool palette_alpha128;
     bool tcc, mag_linear, fixed_lod, single_filter;
     int min_filter, max_level, lod_scale;
     float lod_bias;
@@ -870,6 +877,7 @@ Target make_target(const Ctx &c, bool tme, bool abe, bool fge) {
         t.psm = (c.tex0 >> 20) & 63;
         t.palette = gs_psm_bits(t.psm) <= 8 ? g_clut[c.c] : nullptr;
         t.palette_f = t.palette ? g_clut_f[c.c] : nullptr;
+        t.palette_alpha128 = t.palette ? g_clut_alpha128[c.c] : false;
         t.cps = t.palette ? (c.tex0 >> 51) & 15 : t.psm;
         t.tcc = (c.tex0 >> 34) & 1;
         t.tfx = (c.tex0 >> 35) & 3;
@@ -928,10 +936,19 @@ inline const uint32_t *sprite_palette(const Tex &tex, uint32_t *expanded) {
     return expanded;
 }
 
-inline const __m128 *sprite_palette_f(const Tex &tex, __m128 *expanded) {
-    if (tex.cps == PSMCT32) return tex.palette_f;
+inline const __m128 *sprite_palette_f(const Tex &tex, __m128 *expanded, bool *alpha128 = nullptr) {
+    if (tex.cps == PSMCT32) {
+        if (alpha128) *alpha128 = tex.palette_alpha128;
+        return tex.palette_f;
+    }
     const int entries = tex.psm == PSMT8 ? 256 : 16;
-    for (int i = 0; i < entries; ++i) expanded[i] = channels(texture_color(tex, i));
+    uint32_t diff = 0;
+    for (int i = 0; i < entries; ++i) {
+        const uint32_t rgba = texture_color(tex, i);
+        diff |= (rgba & 0xFF000000u) ^ 0x80000000u;
+        expanded[i] = channels(rgba);
+    }
+    if (alpha128) *alpha128 = (diff == 0u);
     return expanded;
 }
 
@@ -976,11 +993,14 @@ DFS_FORCE_INLINE __m128 sample_linear8(const Tex &tex, const __m128 *DFS_RESTRIC
     return sample_linear8_uv(tex, palette_f, u, v, q, uv, samples);
 }
 
-DFS_FORCE_INLINE void write_source_only_half16(uint16_t *DFS_RESTRICT vram16, uint32_t fhalf, __m128 source) {
+DFS_FORCE_INLINE void write_source_only_half16(uint16_t *DFS_RESTRICT vram16, uint32_t fhalf, __m128 source,
+                                               bool unit_alpha = false) {
     const auto alpha = _mm_cvttps_epi32(source);
-    const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
-    auto result = _mm_cvttps_epi32(_mm_mul_ps(source, weight));
-    result = _mm_blend_epi16(result, alpha, 0xc0);
+    auto result = alpha;
+    if (!unit_alpha) {
+        const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
+        result = _mm_blend_epi16(_mm_cvttps_epi32(_mm_mul_ps(source, weight)), alpha, 0xc0);
+    }
     const auto halves = _mm_packs_epi32(result, result);
     const uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
     vram16[fhalf] = static_cast<uint16_t>(pack_rgba16(rgba));
@@ -1017,8 +1037,7 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
                                 __m128 vc, __m128 vdc,
                                 double zf, double dz,
                                 float s, float t, float q,
-                                float ds, float dt, float dq, bool uv) {
-    const __m128 vinv128 = _mm_set1_ps(1.f / 128);
+                                float ds, float dt, float dq, bool uv, bool unit_alpha) {
     const __m128 vzero = _mm_setzero_ps();
     const __m128 v255 = _mm_set1_ps(255.f);
     const double zmax_d = static_cast<double>(T.zmax);
@@ -1131,11 +1150,11 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
                                 const __m128 tex = linear8_repeat_precomputed(
                                     base8, cols, rhi, palette_f,
                                     x0_4[k], x1_4[k], y0_4[k], y1_4[k], fu_4[k], fv_4[k], samples);
-                                const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vcs[k]), vinv128);
+                                const auto scaled = _mm_mul_ps(tex, vcs[k]);
                                 const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
                                 const int xk = x + k;
                                 const uint32_t fhalf = (f_hbase + ((xk >> 6) << 12) + f_hoff[xk & 63]) & 0x1fffffu;
-                                write_source_only_half16(vram16, fhalf, color);
+                                write_source_only_half16(vram16, fhalf, color, unit_alpha);
                                 if constexpr (WriteZ) vram16[dhalf4[k]] = static_cast<uint16_t>(z4[k]);
                                 ++drawn;
                             }
@@ -1155,11 +1174,11 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
                                 v = std::clamp(v, -1073741824.0f, 1073741824.0f);
                                 tex = linear8_repeat_level(l0, palette_f, u, v, samples);
                             }
-                            const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vcs[k]), vinv128);
+                            const auto scaled = _mm_mul_ps(tex, vcs[k]);
                             const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
                             const int xk = x + k;
                             const uint32_t fhalf = (f_hbase + ((xk >> 6) << 12) + f_hoff[xk & 63]) & 0x1fffffu;
-                            write_source_only_half16(vram16, fhalf, color);
+                            write_source_only_half16(vram16, fhalf, color, unit_alpha);
                             if constexpr (WriteZ) vram16[dhalf4[k]] = static_cast<uint16_t>(z4[k]);
                             ++drawn;
                         }
@@ -1212,11 +1231,11 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
                         for (int k = 0; k < 4; ++k) {
                             if (!(pass_mask & (1 << k))) continue;
                             const __m128 tex = sample_linear8_uv(T.tex, palette_f, u_4[k], v_4[k], q_4[k], false, samples);
-                            const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vcs[k]), vinv128);
+                            const auto scaled = _mm_mul_ps(tex, vcs[k]);
                             const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
                             const int xk = x + k;
                             const uint32_t fhalf = (f_hbase + ((xk >> 6) << 12) + f_hoff[xk & 63]) & 0x1fffffu;
-                            write_source_only_half16(vram16, fhalf, color);
+                            write_source_only_half16(vram16, fhalf, color, unit_alpha);
                             if constexpr (WriteZ) vram16[dhalf4[k]] = static_cast<uint16_t>(z4[k]);
                             ++drawn;
                         }
@@ -1256,9 +1275,10 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
                     } else {
                         tex = sample_linear8(T.tex, palette_f, s, t, q, false, samples);
                     }
-                    const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vc), vinv128);
+                    const auto scaled = _mm_mul_ps(tex, vc);
                     const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
-                    write_source_only<true, true>(T, line, x, dither_vec, vram16, color);
+                    const uint32_t fhalf = (f_hbase + ((x >> 6) << 12) + f_hoff[x & 63]) & 0x1fffffu;
+                    write_source_only_half16(vram16, fhalf, color, unit_alpha);
                     if constexpr (WriteZ) {
                         if constexpr (Depth16) vram16[dhalf] = static_cast<uint16_t>(z);
                         else store_pixel(dloc, z);
@@ -1298,7 +1318,7 @@ inline void draw_modulated_span(const Target &T, const Scanline &line, const __m
         }
         if (pass) {
             const auto tex = sample_linear8(T.tex, palette_f, s, t, q, uv, samples);
-            const auto scaled = _mm_mul_ps(_mm_mul_ps(tex, vc), vinv128);
+            const auto scaled = _mm_mul_ps(tex, vc);
             const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
             if constexpr (SourceOnly) {
                 if (fast_no_dither) write_source_only<Frame16, true>(T, line, x, dither_vec, vram16, color);
@@ -1406,9 +1426,13 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
     const bool write_z = !T.zmsk;
     const bool frame16 = T.fpsm == PSMCT16;
     const bool depth16 = T.zpsm == PSMZ16 || T.zpsm == PSMZ16S;
-    const __m128 vdc = _mm_set_ps(da, db, dg, dr);
+    const __m128 vinv128 = _mm_set1_ps(1.f / 128);
+    const __m128 vdc = _mm_mul_ps(_mm_set_ps(da, db, dg, dr), vinv128);
     alignas(16) __m128 expanded[256];
-    const __m128 *palette = modulated ? sprite_palette_f(T.tex, expanded) : nullptr;
+    bool palette_alpha128 = false;
+    const __m128 *palette = modulated ? sprite_palette_f(T.tex, expanded, &palette_alpha128) : nullptr;
+    const bool tri_unit_alpha = palette_alpha128 && !gouraud && flat->a == 128.0f;
+    const bool check_gouraud_unit = palette_alpha128 && gouraud;
     for (int y = y0; y <= y1; ++y) {
         const double px = x0 + 0.5, py = y + 0.5;
         double w0 = edge(v1.x, v1.y, v2.x, v2.y, px, py) * sgn;
@@ -1434,59 +1458,65 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
         const Scanline line(T, y, !modulated || check_gequal || write_z);
         // GS coordinates are multiples of 1/16, so scanline stepping is exact.
         if (modulated) {
-            const __m128 vc = _mm_set_ps(a, b, g, r);
+            const __m128 vc = _mm_mul_ps(_mm_set_ps(a, b, g, r), vinv128);
             const int xs = x0 + first, xe = x0 + last;
+            bool unit_alpha = tri_unit_alpha;
+            if (check_gouraud_unit) {
+                const float a_end = a + static_cast<float>(xe - xs) * da;
+                unit_alpha = (da >= -3.5e-6f && a >= 128.0f && a_end < 128.95f) ||
+                             (da < -3.5e-6f && a < 129.0f && a_end >= 128.05f);
+            }
             if (source_only && frame16) {
                 if (check_gequal && write_z && depth16) {
-                    draw_modulated_span<true, true, true, true, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<true, true, true, true, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (check_gequal && write_z) {
-                    draw_modulated_span<true, true, true, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<true, true, true, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (check_gequal && depth16) {
-                    draw_modulated_span<true, true, true, false, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<true, true, true, false, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (check_gequal) {
-                    draw_modulated_span<true, true, true, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<true, true, true, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (write_z && depth16) {
-                    draw_modulated_span<true, true, false, true, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<true, true, false, true, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (write_z) {
-                    draw_modulated_span<true, true, false, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<true, true, false, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else {
-                    draw_modulated_span<true, true, false, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<true, true, false, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 }
             } else if (source_only) {
                 if (check_gequal && write_z) {
-                    draw_modulated_span<true, false, true, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<true, false, true, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (check_gequal) {
-                    draw_modulated_span<true, false, true, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<true, false, true, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (write_z) {
-                    draw_modulated_span<true, false, false, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<true, false, false, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else {
-                    draw_modulated_span<true, false, false, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<true, false, false, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 }
             } else if (frame16) {
                 if (check_gequal && write_z && depth16) {
-                    draw_modulated_span<false, true, true, true, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<false, true, true, true, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (check_gequal && write_z) {
-                    draw_modulated_span<false, true, true, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<false, true, true, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (check_gequal && depth16) {
-                    draw_modulated_span<false, true, true, false, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<false, true, true, false, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (check_gequal) {
-                    draw_modulated_span<false, true, true, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<false, true, true, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (write_z && depth16) {
-                    draw_modulated_span<false, true, false, true, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<false, true, false, true, true>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (write_z) {
-                    draw_modulated_span<false, true, false, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<false, true, false, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else {
-                    draw_modulated_span<false, true, false, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<false, true, false, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 }
             } else {
                 if (check_gequal && write_z) {
-                    draw_modulated_span<false, false, true, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<false, false, true, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (check_gequal) {
-                    draw_modulated_span<false, false, true, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<false, false, true, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else if (write_z) {
-                    draw_modulated_span<false, false, false, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<false, false, false, true, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 } else {
-                    draw_modulated_span<false, false, false, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv);
+                    draw_modulated_span<false, false, false, false, false>(T, line, palette, xs, xe, y, vc, vdc, zf, dz, s, t, q, ds, dt, dq, v2.uv, unit_alpha);
                 }
             }
         } else {
@@ -1689,34 +1719,94 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
         const auto weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), _mm_set1_ps(1.f / 128));
         const bool ab_b1 = T.ab_b == 1;
         const bool dither = T.dither, colclamp = T.colclamp, fba = T.fba;
+        const int a_clamped = std::clamp(_mm_extract_epi32(alpha, 3), 0, 255);
+        const uint16_t a_bit = (fba || (a_clamped & 0x80)) ? 0x8000u : 0u;
         const uint64_t row_px = static_cast<uint64_t>(x1 - x0 + 1);
         uint16_t *DFS_RESTRICT const vram16 = vram16_ptr();
         gs_pixels_drawn += row_px * static_cast<uint64_t>(y1 - y0 + 1);
         g_blended += row_px * static_cast<uint64_t>(y1 - y0 + 1);
-        for (int y = y0; y <= y1; ++y) {
-            const PixelRow frow(PSMCT16, T.fbp, T.fbw, y);
-            const uint32_t f_hbase = frow.half_base;
-            const uint16_t *DFS_RESTRICT const f_hoff = frow.half_offsets;
-            alignas(16) __m128i dither_vec[4];
-            if (dither) {
-                const int *dr = T.dither_matrix[y & 3];
-                dither_vec[0] = _mm_set1_epi32(dr[0]);
-                dither_vec[1] = _mm_set1_epi32(dr[1]);
-                dither_vec[2] = _mm_set1_epi32(dr[2]);
-                dither_vec[3] = _mm_set1_epi32(dr[3]);
-            }
-            for (int x = x0; x <= x1; ++x) {
-                const uint32_t fhalf = (f_hbase + ((x >> 6) << 12) + f_hoff[x & 63]) & 0x1fffffu;
-                const auto dst_f = channels(to_rgba(PSMCT16, vram16[fhalf]));
-                const auto delta = ab_b1 ? _mm_sub_ps(color, dst_f) : color;
+        if (!dither) {
+            uint16_t lut_r[32], lut_g[32], lut_b[32];
+            for (int i = 0; i < 32; ++i) {
+                const float d8 = static_cast<float>(expand5(static_cast<uint32_t>(i)));
+                const __m128 dst_f = _mm_set1_ps(d8);
+                const __m128 delta = ab_b1 ? _mm_sub_ps(color, dst_f) : color;
                 auto result = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(delta, weight), dst_f));
-                if (dither) result = _mm_add_epi32(result, dither_vec[x & 3]);
                 if (!colclamp) result = _mm_and_si128(result, _mm_set1_epi32(255));
-                result = _mm_blend_epi16(result, alpha, 0xc0);
                 const auto halves = _mm_packs_epi32(result, result);
-                uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
-                if (fba) rgba |= 0x80000000u;
-                vram16[fhalf] = static_cast<uint16_t>(pack_rgba16(rgba));
+                const uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
+                lut_r[i] = static_cast<uint16_t>(((rgba >> 3) & 0x1Fu) | a_bit);
+                lut_g[i] = static_cast<uint16_t>((rgba >> 6) & 0x3E0u);
+                lut_b[i] = static_cast<uint16_t>((rgba >> 9) & 0x7C00u);
+            }
+            for (int y = y0; y <= y1; ++y) {
+                const PixelRow frow(PSMCT16, T.fbp, T.fbw, y);
+                const uint32_t f_hbase = frow.half_base;
+                const uint16_t *DFS_RESTRICT const f_hoff = frow.half_offsets;
+                int x = x0;
+                for (; x <= x1 && (x & 15); ++x) {
+                    const uint32_t fhalf = (f_hbase + ((x >> 6) << 12) + f_hoff[x & 63]) & 0x1fffffu;
+                    const uint32_t d = vram16[fhalf];
+                    vram16[fhalf] = static_cast<uint16_t>(lut_r[d & 31] | lut_g[(d >> 5) & 31] | lut_b[(d >> 10) & 31]);
+                }
+                for (; x + 15 <= x1; x += 16) {
+                    uint32_t *DFS_RESTRICT const dst = gs_vram + frow.word_at(x);
+                    auto blend_pair = [&](uint32_t w) -> uint32_t {
+                        const uint32_t lo = w & 0xFFFFu;
+                        const uint32_t hi = w >> 16;
+                        const uint32_t olo = lut_r[lo & 31] | lut_g[(lo >> 5) & 31] | lut_b[(lo >> 10) & 31];
+                        const uint32_t ohi = lut_r[hi & 31] | lut_g[(hi >> 5) & 31] | lut_b[(hi >> 10) & 31];
+                        return olo | (ohi << 16);
+                    };
+                    for (int i = 0; i < 16; i += 4) {
+                        dst[i] = blend_pair(dst[i]);
+                        dst[i + 1] = blend_pair(dst[i + 1]);
+                    }
+                }
+                for (; x <= x1; ++x) {
+                    const uint32_t fhalf = (f_hbase + ((x >> 6) << 12) + f_hoff[x & 63]) & 0x1fffffu;
+                    const uint32_t d = vram16[fhalf];
+                    vram16[fhalf] = static_cast<uint16_t>(lut_r[d & 31] | lut_g[(d >> 5) & 31] | lut_b[(d >> 10) & 31]);
+                }
+            }
+        } else {
+            alignas(16) __m128i base_res[32];
+            for (int i = 0; i < 32; ++i) {
+                const float d8 = static_cast<float>(expand5(static_cast<uint32_t>(i)));
+                const __m128 dst_f = _mm_set1_ps(d8);
+                const __m128 delta = ab_b1 ? _mm_sub_ps(color, dst_f) : color;
+                base_res[i] = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(delta, weight), dst_f));
+            }
+            bool row_ready[4] = {};
+            uint16_t lut_r[4][4][32], lut_g[4][4][32], lut_b[4][4][32];
+            for (int y = y0; y <= y1; ++y) {
+                const int dy = y & 3;
+                if (!row_ready[dy]) {
+                    const int *dr = T.dither_matrix[dy];
+                    for (int dx = 0; dx < 4; ++dx) {
+                        const __m128i dv = _mm_set1_epi32(dr[dx]);
+                        for (int i = 0; i < 32; ++i) {
+                            auto result = _mm_add_epi32(base_res[i], dv);
+                            if (!colclamp) result = _mm_and_si128(result, _mm_set1_epi32(255));
+                            const auto halves = _mm_packs_epi32(result, result);
+                            const uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
+                            lut_r[dy][dx][i] = static_cast<uint16_t>(((rgba >> 3) & 0x1Fu) | a_bit);
+                            lut_g[dy][dx][i] = static_cast<uint16_t>((rgba >> 6) & 0x3E0u);
+                            lut_b[dy][dx][i] = static_cast<uint16_t>((rgba >> 9) & 0x7C00u);
+                        }
+                    }
+                    row_ready[dy] = true;
+                }
+                const PixelRow frow(PSMCT16, T.fbp, T.fbw, y);
+                const uint32_t f_hbase = frow.half_base;
+                const uint16_t *DFS_RESTRICT const f_hoff = frow.half_offsets;
+                for (int x = x0; x <= x1; ++x) {
+                    const int dx = x & 3;
+                    const uint32_t fhalf = (f_hbase + ((x >> 6) << 12) + f_hoff[x & 63]) & 0x1fffffu;
+                    const uint32_t d = vram16[fhalf];
+                    vram16[fhalf] = static_cast<uint16_t>(
+                        lut_r[dy][dx][d & 31] | lut_g[dy][dx][(d >> 5) & 31] | lut_b[dy][dx][(d >> 10) & 31]);
+                }
             }
         }
         return;
