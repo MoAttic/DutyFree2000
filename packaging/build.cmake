@@ -91,7 +91,7 @@ function(df_build_runtime jobs)
     list(APPEND targets shimmy)
   endif()
   if(DF_PLATFORM STREQUAL "linux")
-    list(APPEND targets shimmy_backend_x11 shimmy_pack_run)
+    list(APPEND targets shimmy_pack_run)
   endif()
   df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target ${targets} --parallel "${jobs}")
   file(READ "${work_dir}/runtime/shimmy-path.txt" path)
@@ -101,9 +101,7 @@ function(df_build_runtime jobs)
     set(shimmy_lib "${lib}" PARENT_SCOPE)
   endif()
   if(DF_PLATFORM STREQUAL "linux")
-    file(READ "${work_dir}/runtime/shimmy-x11-plugin.txt" x11_plugin)
     file(READ "${work_dir}/runtime/shimmy-pack-run.txt" pack_run)
-    set(shimmy_x11_plugin "${x11_plugin}" PARENT_SCOPE)
     set(shimmy_pack_run "${pack_run}" PARENT_SCOPE)
   endif()
 endfunction()
@@ -179,9 +177,6 @@ function(df_pack_portable platform binary_path)
   else()
     file(CHMOD "${stage}/dutyfree2000"
       PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
-    if(DEFINED shimmy_x11_plugin AND EXISTS "${shimmy_x11_plugin}")
-      file(COPY "${shimmy_x11_plugin}" DESTINATION "${stage}")
-    endif()
     df_run("${CMAKE_COMMAND}" -E chdir "${stage_root}"
       "${CMAKE_COMMAND}" -E tar czf "${abs_portable}" "${bundle_name}")
   endif()
@@ -259,7 +254,6 @@ elseif(DF_PLATFORM STREQUAL "linux")
   df_run("${shimmy_pack_run}"
     --output "${DF_OUTPUT}"
     --installer "${setup_bin}"
-    --plugin "${shimmy_x11_plugin}"
     --game-bin "${work_dir}/runtime/dutyfree2000"
     --id dutyfree2000
     --version "${DF_VERSION}")
@@ -284,8 +278,10 @@ elseif(DF_PLATFORM STREQUAL "android")
     file(MAKE_DIRECTORY "${dir}/lib/${abi}" "${dir}/assets" "${dir}/res/drawable" "${dir}/classes")
     file(COPY "${DF_ROOT}/LICENSE" "${DF_ROOT}/packaging/README.txt" DESTINATION "${dir}/assets")
   endforeach()
-  configure_file("${DF_ROOT}/assets/dutyfree2000-game-icon.png"
+  configure_file("${DF_ROOT}/assets/dutyfree2000-installer-icon.png"
                  "${installer_dir}/assets/dutyfree2000-logo.png" COPYONLY)
+  configure_file("${DF_ROOT}/assets/dutyfree2000-game-icon.png"
+                 "${installer_dir}/assets/dutyfree2000-game-icon.png" COPYONLY)
   df_cross_runtime("-DCMAKE_TOOLCHAIN_FILE=${ndk}/build/cmake/android.toolchain.cmake"
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static
     "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${game_dir}/lib/${abi}")

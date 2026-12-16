@@ -267,6 +267,7 @@ static const ShimmyGameDescriptor &dutyfree2000_descriptor() {
         d.preserved_user_paths = kPreserved;
         d.preserved_user_path_count = std::size(kPreserved);
         d.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
+        d.support_url = "https://ko-fi.com/moalawi";
         return d;
     }();
     return desc;

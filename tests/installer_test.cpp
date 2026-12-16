@@ -96,7 +96,10 @@ int main(int argc, char **argv) {
 
     const auto activity = read_str(root / "packaging/android/installer/SetupActivity.java");
     assert(activity.find(".logoAsset(\"dutyfree2000-logo.png\")") != std::string::npos);
+    assert(activity.find(".gameIconAsset(\"dutyfree2000-game-icon.png\")") != std::string::npos);
+    assert(activity.find(".supportUrl(\"https://ko-fi.com/moalawi\")") != std::string::npos);
     assert(read_str(root / "assets/dutyfree2000-game-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
+    assert(read_str(root / "assets/dutyfree2000-installer-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
 
     // Metadata and tag validation.
     auto versions = df::load_versions(root / "data/versions.json");
@@ -361,14 +364,12 @@ int shimmy_run_gui(const ShimmyGameDescriptor *game) {
         auto run_dir = work / "run-extracted";
         assert(df::run_process({run_bundle.string(), "--extract", run_dir.string()}, work).exit_code == 0);
         auto setup_elf = run_dir / "installer/dutyfree2000-setup";
-        auto x11_plugin = run_dir / "installer/shimmy_backend_x11.so";
         auto linux_game = run_dir / "game/dutyfree2000";
-        assert(fs::is_regular_file(setup_elf) && fs::is_regular_file(x11_plugin) && fs::is_regular_file(linux_game));
+        assert(fs::is_regular_file(setup_elf) && fs::is_regular_file(linux_game));
+        assert(!fs::exists(run_dir / "installer/shimmy_backend_x11.so"));
         auto setup_dyn = df::run_process({"readelf", "-d", setup_elf.string()}, work);
         assert(setup_dyn.exit_code == 0 && setup_dyn.stdout_data.find("libX11") == std::string::npos);
         assert(setup_dyn.stdout_data.find("libwayland-client") != std::string::npos);
-        auto plugin_dyn = df::run_process({"readelf", "-d", x11_plugin.string()}, work);
-        assert(plugin_dyn.exit_code == 0 && plugin_dyn.stdout_data.find("libX11") != std::string::npos);
         assert(df::run_process({"x86_64-w64-mingw32-objcopy", "-O", "binary", "-j", ".payload",
                                 pe.string(), "game.exe"}, work).exit_code == 0);
         assert(df::run_process({"x86_64-w64-mingw32-objcopy", "-O", "binary", "-j", ".uninst",

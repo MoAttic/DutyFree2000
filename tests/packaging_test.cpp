@@ -244,6 +244,8 @@ int main(int argc, char **argv) {
         desc.preserved_user_paths = kKeep;
         desc.preserved_user_path_count = std::size(kKeep);
         desc.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
+        desc.support_url = "https://ko-fi.com/moalawi";
+        assert(std::string(shimmy_support_url(&desc)) == "https://ko-fi.com/moalawi");
 
         fs::path std_dir = stage / "shimmy-std";
         fs::path port_dir = stage / "shimmy-port";
@@ -282,6 +284,8 @@ int main(int argc, char **argv) {
         char report[4096]{}, link[4096]{};
         assert(shimmy_crash_format_report(&rec, &desc, "last line\n", report, sizeof(report)) > 0);
         assert(std::string(report).find("DutyFree2000") != std::string::npos);
+        assert(std::string(report).find("Shimmy") == std::string::npos);
+        assert(std::string(report).find("shimmy") == std::string::npos);
         assert(shimmy_crash_issue_link(&desc, &rec, report, 512, link, sizeof(link)));
         assert(std::string(link).find("https://github.com/MoAttic/DutyFree2000/issues/new?") == 0);
     }
