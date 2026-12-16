@@ -73,6 +73,28 @@ int main() {
     assert(overlay(true, true) == Overlay::Menu && overlay(true, false) == Overlay::Menu);
     assert(overlay(false, true) == Overlay::Fps && overlay(false, false) == Overlay::None);
 
+    // Smoothed FPS counter averages across a 500 ms window and ignores single-frame spikes and pauses.
+    FpsCounter counter;
+    constexpr uint64_t tick60 = 16666667ULL;
+    assert(counter.sample(1000000000ULL) == 0);
+    uint32_t rate = 0;
+    for (uint64_t i = 1; i <= 30; ++i) rate = counter.sample(1000000000ULL + i * tick60);
+    assert(rate == 60);
+    // A single 2 ms burst followed by 33 ms frames must not spike to 450 FPS.
+    uint64_t t = 1000000000ULL + 30 * tick60;
+    t += 2000000ULL;
+    assert(counter.sample(t) == 60);
+    for (int i = 0; i < 16; ++i) {
+        t += 33333333ULL;
+        rate = counter.sample(t);
+    }
+    assert(rate >= 29 && rate <= 34);
+    // Pause gap over 1 s resets the window without reporting 1 FPS.
+    t += 3000000000ULL;
+    assert(counter.sample(t) == rate);
+    counter.reset();
+    assert(counter.sample(t + tick60) == 0);
+
     const uint32_t pixels[] = {0xff0000ff, 0xffff0000};
     const char *path = "renderer-test.png";
     assert(!capture(path, {pixels, {1, 1}}));

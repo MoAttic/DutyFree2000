@@ -18,24 +18,60 @@ OptionsKey menu_key_from_native(uint16_t pressed, int prev_lx, int prev_ly, int 
     return OptionsKey::None;
 }
 
+uint32_t FpsCounter::sample(uint64_t now_ns) {
+    constexpr uint64_t kWindowNs = 500000000ULL;
+    constexpr uint64_t kWarmupNs = 100000000ULL;
+    constexpr uint64_t kPauseResetNs = 1000000000ULL;
+    if (window_start_ns == 0) {
+        window_start_ns = now_ns;
+        last_ns = now_ns;
+        frames = 0;
+        return displayed;
+    }
+    if (now_ns <= last_ns) return displayed;
+    if (now_ns - last_ns > kPauseResetNs) {
+        window_start_ns = now_ns;
+        last_ns = now_ns;
+        frames = 0;
+        return displayed;
+    }
+    last_ns = now_ns;
+    ++frames;
+    const uint64_t elapsed = now_ns - window_start_ns;
+    if (elapsed >= kWindowNs) {
+        displayed = static_cast<uint32_t>((uint64_t(frames) * 1000000000ULL + elapsed / 2) / elapsed);
+        window_start_ns = now_ns;
+        frames = 0;
+    } else if (displayed == 0 && elapsed >= kWarmupNs) {
+        return static_cast<uint32_t>((uint64_t(frames) * 1000000000ULL + elapsed / 2) / elapsed);
+    }
+    return displayed;
+}
+
+void FpsCounter::reset() {
+    window_start_ns = 0;
+    last_ns = 0;
+    frames = 0;
+    displayed = 0;
+}
+
 void composite(OptionsMenu *menu, bool fps, sys::Size size, InputFamily family, std::optional<MenuPoint> cursor) {
-    static uint64_t last;
+    static FpsCounter counter;
     switch (overlay(menu && menu->open(), fps)) {
     case Overlay::Menu: {
+        counter.reset();
         const auto layout = menu_layout(menu->page(), menu->style().full_screen, menu->selected(), size.w, size.h);
         MenuRenderer{}.draw(*menu, layout, family, cursor);
         break;
     }
     case Overlay::Fps: {
-        auto now = sys::monotonic_ns();
-        if (last && now > last) {
-            auto rate = 1000000000ULL / (now - last);
-            MenuRenderer{}.text(12, 12, 2, std::to_string(rate) + " FPS", 0xffffffff);
-        }
-        last = now;
+        const uint32_t rate = counter.sample(sys::monotonic_ns());
+        if (rate > 0) MenuRenderer{}.text(12, 12, 2, std::to_string(rate) + " FPS", 0xffffffff);
         break;
     }
-    case Overlay::None: break;
+    case Overlay::None:
+        counter.reset();
+        break;
     }
 }
 }

@@ -30,6 +30,15 @@ class FramePacer {
 public:
     bool due(uint64_t now_ns, const TsOptions &options);
 };
+class FpsCounter {
+    uint64_t window_start_ns = 0;
+    uint64_t last_ns = 0;
+    uint32_t frames = 0;
+    uint32_t displayed = 0;
+public:
+    uint32_t sample(uint64_t now_ns);
+    void reset();
+};
 enum class Overlay { None, Menu, Fps };
 Overlay overlay(bool menu, bool fps);
 OptionsKey menu_key_from_native(uint16_t pressed_buttons, int prev_lx, int prev_ly, int lx, int ly);

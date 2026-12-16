@@ -274,6 +274,7 @@ static void deliver() {
     }
     uint64_t now = k_now_ns();
     if (g_next_vblank == 0) g_next_vblank = now + g_vblank_ns;
+    if (g_next_vbloff && now >= g_next_vbloff) { g_next_vbloff = 0; k_intc_raise(3); }
     if (g_realtime) {
         if (now >= g_next_vblank) {
             ++g_vblanks;
@@ -281,10 +282,12 @@ static void deliver() {
             if (k_vblank_hook) k_vblank_hook();
             audio_vblank();
             k_intc_raise(2);
-            // Keep steady 59.94/50 Hz cadence unless a frame overran the full vblank interval.
+            // Keep steady 59.94/50 Hz cadence across normal jitter, but after a slow
+            // frame overrun advance a full interval from after instead of firing a burst vblank.
             uint64_t after = k_now_ns();
             g_next_vbloff = after + 1400000;
-            g_next_vblank = std::max<uint64_t>(g_next_vblank + g_vblank_ns, after + 1000000ull);
+            const uint64_t next = g_next_vblank + g_vblank_ns;
+            g_next_vblank = (next >= after + g_vblank_ns / 2) ? next : (after + g_vblank_ns);
         }
     } else {
         while (now >= g_next_vblank) {

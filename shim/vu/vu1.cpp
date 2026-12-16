@@ -12,6 +12,14 @@
 #include <map>
 #include <vector>
 #include <set>
+#ifdef __aarch64__
+#ifndef SIMDE_ENABLE_NATIVE_ALIASES
+#define SIMDE_ENABLE_NATIVE_ALIASES
+#endif
+#include <simde/x86/sse4.1.h>
+#else
+#include <smmintrin.h>
+#endif
 #include "vu/vu1.h"
 #include "vu/vu1_compiled.h"
 
@@ -108,6 +116,34 @@ inline float vin(uint32_t b) { if (!(b & 0x7F800000u)) b &= 0x80000000u; return 
 
 using Ctx = VU1PairContext;
 
+alignas(16) constexpr uint32_t kDestMask[16][4] = {
+    {0u, 0u, 0u, 0u},
+    {0u, 0u, 0u, ~0u},
+    {0u, 0u, ~0u, 0u},
+    {0u, 0u, ~0u, ~0u},
+    {0u, ~0u, 0u, 0u},
+    {0u, ~0u, 0u, ~0u},
+    {0u, ~0u, ~0u, 0u},
+    {0u, ~0u, ~0u, ~0u},
+    {~0u, 0u, 0u, 0u},
+    {~0u, 0u, 0u, ~0u},
+    {~0u, 0u, ~0u, 0u},
+    {~0u, 0u, ~0u, ~0u},
+    {~0u, ~0u, 0u, 0u},
+    {~0u, ~0u, 0u, ~0u},
+    {~0u, ~0u, ~0u, 0u},
+    {~0u, ~0u, ~0u, ~0u},
+};
+constexpr uint8_t kRev4[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
+
+inline __m128 vin4(const uint32_t *p) {
+    const __m128i raw = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
+    const __m128i zero_exp = _mm_cmpeq_epi32(_mm_and_si128(raw, _mm_set1_epi32(0x7F800000)), _mm_setzero_si128());
+    const __m128i sign_only = _mm_and_si128(raw, _mm_set1_epi32(int(0x80000000u)));
+    const __m128i cleaned = _mm_or_si128(_mm_andnot_si128(zero_exp, raw), _mm_and_si128(zero_exp, sign_only));
+    return _mm_castsi128_ps(cleaned);
+}
+
 // The result of one lane: the bits to store, and the flag bits of the lane.
 inline uint32_t norm(float r, int lane, uint32_t &mac) {
     uint32_t b = fb(r);
@@ -122,7 +158,7 @@ inline int lane_on(uint32_t dest, int i) { return (dest >> (3 - i)) & 1; }
 }  // namespace
 
 // A status update that keeps the sticky bits: the low 6 bits are the last result, the next 6 accumulate.
-static void flags_after(VU1 *v, uint32_t mac) {
+static inline void flags_after(VU1 *v, uint32_t mac) {
     uint32_t keep = v->status & 0xFC0u;
     v->mac = mac & 0xFFFF;
     uint32_t z = (mac & 0xF) ? 1 : 0, s = (mac & 0xF0) ? 2 : 0, u = (mac & 0xF00) ? 4 : 0, o = (mac & 0xF000) ? 8 : 0;
@@ -130,34 +166,75 @@ static void flags_after(VU1 *v, uint32_t mac) {
     v->status = keep | inst | (inst << 6);
 }
 
-enum { SRC_FT, SRC_BC, SRC_I, SRC_Q };
-enum { DST_FD, DST_ACC, DST_FT };
-
-template <class Fn>
-static inline __attribute__((always_inline)) void fop(Ctx &c, uint32_t code, int src, int dst, bool flags, Fn f) {
-    VU1 *v = c.v;
-    uint32_t dest = (code >> 21) & 0xF;
-    uint32_t ft = (code >> 16) & 31, fs = (code >> 11) & 31, fd = (code >> 6) & 31, bc = code & 3;
-    float a[4], b[4];
-    for (int i = 0; i < 4; ++i) {
-        a[i] = vin(v->vf[fs][i]);
-        switch (src) {
-            case SRC_FT: b[i] = vin(v->vf[ft][i]); break;
-            case SRC_BC: b[i] = vin(v->vf[ft][bc]); break;
-            case SRC_I: b[i] = v->i_reg; break;
-            default: b[i] = v->q; break;
+static inline void norm4_store(VU1 *v, __m128 vres, uint32_t dest, uint32_t *d,
+                                                              bool write_dst, bool flags) {
+    const __m128i bi = _mm_castps_si128(vres);
+    const __m128i exp_mask = _mm_set1_epi32(0x7F800000);
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i exp = _mm_and_si128(bi, exp_mask);
+    const __m128i abs_b = _mm_and_si128(bi, _mm_set1_epi32(0x7FFFFFFF));
+    const __m128i is_zero = _mm_cmpeq_epi32(abs_b, zero);
+    const __m128i is_denorm = _mm_andnot_si128(is_zero, _mm_cmpeq_epi32(exp, zero));
+    const __m128i is_ovf = _mm_cmpeq_epi32(exp, exp_mask);
+    const __m128i any_special = _mm_or_si128(is_ovf, is_denorm);
+    const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[dest]));
+    if (__builtin_expect(_mm_testz_si128(any_special, dmask), 1)) {
+        if (write_dst) {
+            if (dest == 0xFu) {
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(d), bi);
+            } else {
+                const __m128i old = _mm_loadu_si128(reinterpret_cast<const __m128i *>(d));
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(d), _mm_blendv_epi8(old, bi, dmask));
+            }
         }
+        if (flags) {
+            const uint32_t z_bits = kRev4[_mm_movemask_ps(_mm_castsi128_ps(is_zero))] & dest;
+            const uint32_t s_bits = kRev4[_mm_movemask_ps(vres)] & dest;
+            v->mac = z_bits | (s_bits << 4);
+            const uint32_t inst = (z_bits ? 1u : 0u) | (s_bits ? 2u : 0u);
+            v->status = (v->status & 0xFC0u) | inst | (inst << 6);
+        }
+        return;
     }
-    // Both sources are latched above, including broadcasts that alias the destination.
-    uint32_t *d = dst == DST_ACC ? v->acc : v->vf[dst == DST_FT ? ft : fd];
+    alignas(16) float tmp[4];
+    _mm_store_ps(tmp, vres);
     uint32_t mac = 0;
     for (int i = 0; i < 4; ++i) {
         if (!lane_on(dest, i)) continue;
-        float result = f(a[i], b[i], vin(v->acc[i]), i);
-        uint32_t value = norm(result, i, mac);
-        if (d != v->vf[0]) d[i] = value;
+        uint32_t value = norm(tmp[i], i, mac);
+        if (write_dst) d[i] = value;
     }
     if (flags) flags_after(v, mac);
+}
+
+enum { SRC_FT, SRC_BC, SRC_I, SRC_Q };
+enum { DST_FD, DST_ACC, DST_FT };
+enum { FOP_ADD, FOP_SUB, FOP_MUL, FOP_MADD, FOP_MSUB, FOP_MAX, FOP_MIN };
+
+static inline void fop_simd(VU1 *v, uint32_t dest, uint32_t fs, uint32_t ft,
+                                                           uint32_t fd, uint32_t bc, int src, int dst,
+                                                           bool flags, int op) {
+    const __m128 va = vin4(v->vf[fs]);
+    __m128 vb;
+    switch (src) {
+        case SRC_FT: vb = vin4(v->vf[ft]); break;
+        case SRC_BC: vb = _mm_set1_ps(vin(v->vf[ft][bc])); break;
+        case SRC_I: vb = _mm_set1_ps(v->i_reg); break;
+        default: vb = _mm_set1_ps(v->q); break;
+    }
+    __m128 vres;
+    switch (op) {
+        case FOP_ADD: vres = _mm_add_ps(va, vb); break;
+        case FOP_SUB: vres = _mm_sub_ps(va, vb); break;
+        case FOP_MUL: vres = _mm_mul_ps(va, vb); break;
+        case FOP_MADD: vres = _mm_add_ps(vin4(v->acc), _mm_mul_ps(va, vb)); break;
+        case FOP_MSUB: vres = _mm_sub_ps(vin4(v->acc), _mm_mul_ps(va, vb)); break;
+        case FOP_MAX: vres = _mm_blendv_ps(vb, va, _mm_cmpgt_ps(va, vb)); break;
+        default: vres = _mm_blendv_ps(vb, va, _mm_cmplt_ps(va, vb)); break;
+    }
+    uint32_t *d = dst == DST_ACC ? v->acc : v->vf[dst == DST_FT ? ft : fd];
+    const bool write_dst = (dst == DST_ACC) || (d != v->vf[0]);
+    norm4_store(v, vres, dest, d, write_dst, flags);
 }
 
 static inline uint32_t fto_int(float f, int shift) {
@@ -167,120 +244,147 @@ static inline uint32_t fto_int(float f, int shift) {
     return (uint32_t)(int32_t)x;
 }
 
-static inline __attribute__((always_inline)) void upper(Ctx &c, uint32_t code, uint32_t op, uint32_t form) {
+static inline void do_itof(VU1 *v, uint32_t dest, uint32_t fs, uint32_t ft, uint32_t grp) {
+    if (!ft || !dest) return;
+    static constexpr float kInvScale[4] = {1.0f, 1.0f / 16.0f, 1.0f / 4096.0f, 1.0f / 32768.0f};
+    const __m128i raw = _mm_loadu_si128(reinterpret_cast<const __m128i *>(v->vf[fs]));
+    __m128 f = _mm_cvtepi32_ps(raw);
+    if (grp) f = _mm_mul_ps(f, _mm_set1_ps(kInvScale[grp]));
+    const __m128i out = _mm_castps_si128(f);
+    if (dest == 0xFu) {
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(v->vf[ft]), out);
+    } else {
+        const __m128i old = _mm_loadu_si128(reinterpret_cast<const __m128i *>(v->vf[ft]));
+        const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[dest]));
+        _mm_storeu_si128(reinterpret_cast<__m128i *>(v->vf[ft]), _mm_blendv_epi8(old, out, dmask));
+    }
+}
+
+static inline void do_ftoi(VU1 *v, uint32_t dest, uint32_t fs, uint32_t ft, uint32_t grp) {
+    if (!ft || !dest) return;
+    static constexpr int kShift[4] = {0, 4, 12, 15};
+    static constexpr float kScale[4] = {1.0f, 16.0f, 4096.0f, 32768.0f};
+    const __m128 vf = vin4(v->vf[fs]);
+    const __m128 scaled = grp ? _mm_mul_ps(vf, _mm_set1_ps(kScale[grp])) : vf;
+    const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[dest]));
+    const __m128 in_lo = _mm_cmpge_ps(scaled, _mm_set1_ps(-2147483648.0f));
+    const __m128 in_hi = _mm_cmplt_ps(scaled, _mm_set1_ps(2147483648.0f));
+    const __m128i ok = _mm_castps_si128(_mm_and_ps(in_lo, in_hi));
+    if (__builtin_expect(_mm_testz_si128(_mm_andnot_si128(ok, dmask), dmask), 1)) {
+        const __m128i iv = _mm_cvttps_epi32(scaled);
+        if (dest == 0xFu) {
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(v->vf[ft]), iv);
+        } else {
+            const __m128i old = _mm_loadu_si128(reinterpret_cast<const __m128i *>(v->vf[ft]));
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(v->vf[ft]), _mm_blendv_epi8(old, iv, dmask));
+        }
+        return;
+    }
+    const int s = kShift[grp];
+    for (int i = 0; i < 4; ++i)
+        if (lane_on(dest, i)) v->vf[ft][i] = fto_int(vin(v->vf[fs][i]), s);
+}
+
+static inline void do_clip(VU1 *v, uint32_t fs, uint32_t ft) {
+    const float w = std::fabs(vin(v->vf[ft][3]));
+    const float x = vin(v->vf[fs][0]), y = vin(v->vf[fs][1]), z = vin(v->vf[fs][2]);
+    uint32_t b = 0;
+    if (x > w) b |= 1;
+    if (x < -w) b |= 2;
+    if (y > w) b |= 4;
+    if (y < -w) b |= 8;
+    if (z > w) b |= 16;
+    if (z < -w) b |= 32;
+    v->clip = ((v->clip << 6) | b) & 0xFFFFFF;
+}
+
+static inline void upper(Ctx &c, uint32_t code, uint32_t op, uint32_t form) {
     VU1 *v = c.v;
-    uint32_t dest = (code >> 21) & 0xF;
-    uint32_t ft = (code >> 16) & 31, fs = (code >> 11) & 31, fd = (code >> 6) & 31;
-    auto ADD = [](float a, float b, float, int) { return a + b; };
-    auto SUB = [](float a, float b, float, int) { return a - b; };
-    auto MUL = [](float a, float b, float, int) { return a * b; };
-    auto MADD = [](float a, float b, float acc, int) { return acc + a * b; };
-    auto MSUB = [](float a, float b, float acc, int) { return acc - a * b; };
-    auto MAX = [](float a, float b, float, int) { return a > b ? a : b; };
-    auto MIN = [](float a, float b, float, int) { return a < b ? a : b; };
+    const uint32_t dest = (code >> 21) & 0xF;
+    const uint32_t ft = (code >> 16) & 31, fs = (code >> 11) & 31, fd = (code >> 6) & 31, bc = code & 3;
     if (op < 0x3C) {
         if (op < 0x1C) {
-            int g = op >> 2;
-            switch (g) {
-                case 0: fop(c, code, SRC_BC, DST_FD, true, ADD); return;
-                case 1: fop(c, code, SRC_BC, DST_FD, true, SUB); return;
-                case 2: fop(c, code, SRC_BC, DST_FD, true, MADD); return;
-                case 3: fop(c, code, SRC_BC, DST_FD, true, MSUB); return;
-                case 4: fop(c, code, SRC_BC, DST_FD, false, MAX); return;
-                case 5: fop(c, code, SRC_BC, DST_FD, false, MIN); return;
-                default: fop(c, code, SRC_BC, DST_FD, true, MUL); return;
+            switch (op >> 2) {
+                case 0: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_FD, true, FOP_ADD); return;
+                case 1: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_FD, true, FOP_SUB); return;
+                case 2: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_FD, true, FOP_MADD); return;
+                case 3: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_FD, true, FOP_MSUB); return;
+                case 4: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_FD, false, FOP_MAX); return;
+                case 5: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_FD, false, FOP_MIN); return;
+                default: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_FD, true, FOP_MUL); return;
             }
         }
         switch (op) {
-            case 0x1C: fop(c, code, SRC_Q, DST_FD, true, MUL); return;
-            case 0x1D: fop(c, code, SRC_I, DST_FD, false, MAX); return;
-            case 0x1E: fop(c, code, SRC_I, DST_FD, true, MUL); return;
-            case 0x1F: fop(c, code, SRC_I, DST_FD, false, MIN); return;
-            case 0x20: fop(c, code, SRC_Q, DST_FD, true, ADD); return;
-            case 0x21: fop(c, code, SRC_Q, DST_FD, true, MADD); return;
-            case 0x22: fop(c, code, SRC_I, DST_FD, true, ADD); return;
-            case 0x23: fop(c, code, SRC_I, DST_FD, true, MADD); return;
-            case 0x24: fop(c, code, SRC_Q, DST_FD, true, SUB); return;
-            case 0x25: fop(c, code, SRC_Q, DST_FD, true, MSUB); return;
-            case 0x26: fop(c, code, SRC_I, DST_FD, true, SUB); return;
-            case 0x27: fop(c, code, SRC_I, DST_FD, true, MSUB); return;
-            case 0x28: fop(c, code, SRC_FT, DST_FD, true, ADD); return;
-            case 0x29: fop(c, code, SRC_FT, DST_FD, true, MADD); return;
-            case 0x2A: fop(c, code, SRC_FT, DST_FD, true, MUL); return;
-            case 0x2B: fop(c, code, SRC_FT, DST_FD, false, MAX); return;
-            case 0x2C: fop(c, code, SRC_FT, DST_FD, true, SUB); return;
-            case 0x2D: fop(c, code, SRC_FT, DST_FD, true, MSUB); return;
+            case 0x1C: fop_simd(v, dest, fs, ft, fd, bc, SRC_Q, DST_FD, true, FOP_MUL); return;
+            case 0x1D: fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_FD, false, FOP_MAX); return;
+            case 0x1E: fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_FD, true, FOP_MUL); return;
+            case 0x1F: fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_FD, false, FOP_MIN); return;
+            case 0x20: fop_simd(v, dest, fs, ft, fd, bc, SRC_Q, DST_FD, true, FOP_ADD); return;
+            case 0x21: fop_simd(v, dest, fs, ft, fd, bc, SRC_Q, DST_FD, true, FOP_MADD); return;
+            case 0x22: fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_FD, true, FOP_ADD); return;
+            case 0x23: fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_FD, true, FOP_MADD); return;
+            case 0x24: fop_simd(v, dest, fs, ft, fd, bc, SRC_Q, DST_FD, true, FOP_SUB); return;
+            case 0x25: fop_simd(v, dest, fs, ft, fd, bc, SRC_Q, DST_FD, true, FOP_MSUB); return;
+            case 0x26: fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_FD, true, FOP_SUB); return;
+            case 0x27: fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_FD, true, FOP_MSUB); return;
+            case 0x28: fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_FD, true, FOP_ADD); return;
+            case 0x29: fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_FD, true, FOP_MADD); return;
+            case 0x2A: fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_FD, true, FOP_MUL); return;
+            case 0x2B: fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_FD, false, FOP_MAX); return;
+            case 0x2C: fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_FD, true, FOP_SUB); return;
+            case 0x2D: fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_FD, true, FOP_MSUB); return;
             case 0x2E: {   // OPMSUB: fd.xyz = ACC.xyz - fs.yzx * ft.zxy
                 float a[3] = {vin(v->vf[fs][1]), vin(v->vf[fs][2]), vin(v->vf[fs][0])};
                 float b[3] = {vin(v->vf[ft][2]), vin(v->vf[ft][0]), vin(v->vf[ft][1])};
                 uint32_t mac = 0, out[3];
                 for (int i = 0; i < 3; ++i) out[i] = norm(vin(v->acc[i]) - a[i] * b[i], i, mac);
-                if (fd) for (int i = 0; i < 3; ++i) if (lane_on(0xE, i)) v->vf[fd][i] = out[i];
+                if (fd) for (int i = 0; i < 3; ++i) v->vf[fd][i] = out[i];
                 flags_after(v, mac);
                 return;
             }
-            case 0x2F: fop(c, code, SRC_FT, DST_FD, false, MIN); return;
+            case 0x2F: fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_FD, false, FOP_MIN); return;
         }
         return;
     }
     // the special groups: the group is in the low two bits, the form in bits 6 to 10
     uint32_t grp = op & 3;
     switch (form) {
-        case 0: fop(c, code, SRC_BC, DST_ACC, true, ADD); return;      // ADDAbc
-        case 1: fop(c, code, SRC_BC, DST_ACC, true, SUB); return;      // SUBAbc
-        case 2: fop(c, code, SRC_BC, DST_ACC, true, MADD); return;     // MADDAbc
-        case 3: fop(c, code, SRC_BC, DST_ACC, true, MSUB); return;     // MSUBAbc
-        case 6: fop(c, code, SRC_BC, DST_ACC, true, MUL); return;      // MULAbc
-        case 4: case 5: {   // ITOF0 FTOI0 and the shifted forms
-            static const int sh[4] = {0, 4, 12, 15};
-            int s = sh[grp];
-            for (int i = 0; i < 4; ++i) {
-                if (!lane_on(dest, i) || ft == 0) continue;
-                if (form == 4) v->vf[ft][i] = fb((float)(int32_t)v->vf[fs][i] / (float)(1 << s));
-                else v->vf[ft][i] = fto_int(vin(v->vf[fs][i]), s);
-            }
-            return;
-        }
+        case 0: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_ACC, true, FOP_ADD); return;      // ADDAbc
+        case 1: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_ACC, true, FOP_SUB); return;      // SUBAbc
+        case 2: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_ACC, true, FOP_MADD); return;     // MADDAbc
+        case 3: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_ACC, true, FOP_MSUB); return;     // MSUBAbc
+        case 6: fop_simd(v, dest, fs, ft, fd, bc, SRC_BC, DST_ACC, true, FOP_MUL); return;      // MULAbc
+        case 4: do_itof(v, dest, fs, ft, grp); return;
+        case 5: do_ftoi(v, dest, fs, ft, grp); return;
         case 7:
-            if (grp == 0) { fop(c, code, SRC_Q, DST_ACC, true, MUL); return; }   // MULAq
+            if (grp == 0) { fop_simd(v, dest, fs, ft, fd, bc, SRC_Q, DST_ACC, true, FOP_MUL); return; }   // MULAq
             if (grp == 1) {   // ABS
                 for (int i = 0; i < 4; ++i) if (lane_on(dest, i) && ft) v->vf[ft][i] = v->vf[fs][i] & 0x7FFFFFFFu;
                 return;
             }
-            if (grp == 2) { fop(c, code, SRC_I, DST_ACC, true, MUL); return; }   // MULAi
-            {   // CLIP
-                float w = std::fabs(vin(v->vf[ft][3]));
-                float x = vin(v->vf[fs][0]), y = vin(v->vf[fs][1]), z = vin(v->vf[fs][2]);
-                uint32_t b = 0;
-                if (x > w) b |= 1;
-                if (x < -w) b |= 2;
-                if (y > w) b |= 4;
-                if (y < -w) b |= 8;
-                if (z > w) b |= 16;
-                if (z < -w) b |= 32;
-                v->clip = ((v->clip << 6) | b) & 0xFFFFFF;
-                return;
-            }
+            if (grp == 2) { fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_ACC, true, FOP_MUL); return; }   // MULAi
+            do_clip(v, fs, ft);
+            return;
         case 8:
-            if (grp == 0) fop(c, code, SRC_Q, DST_ACC, true, ADD);         // ADDAq
-            else if (grp == 1) fop(c, code, SRC_Q, DST_ACC, true, MADD);   // MADDAq
-            else if (grp == 2) fop(c, code, SRC_I, DST_ACC, true, ADD);    // ADDAi
-            else fop(c, code, SRC_I, DST_ACC, true, MADD);                 // MADDAi
+            if (grp == 0) fop_simd(v, dest, fs, ft, fd, bc, SRC_Q, DST_ACC, true, FOP_ADD);         // ADDAq
+            else if (grp == 1) fop_simd(v, dest, fs, ft, fd, bc, SRC_Q, DST_ACC, true, FOP_MADD);   // MADDAq
+            else if (grp == 2) fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_ACC, true, FOP_ADD);    // ADDAi
+            else fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_ACC, true, FOP_MADD);                 // MADDAi
             return;
         case 9:
-            if (grp == 0) fop(c, code, SRC_Q, DST_ACC, true, SUB);         // SUBAq
-            else if (grp == 1) fop(c, code, SRC_Q, DST_ACC, true, MSUB);   // MSUBAq
-            else if (grp == 2) fop(c, code, SRC_I, DST_ACC, true, SUB);    // SUBAi
-            else fop(c, code, SRC_I, DST_ACC, true, MSUB);                 // MSUBAi
+            if (grp == 0) fop_simd(v, dest, fs, ft, fd, bc, SRC_Q, DST_ACC, true, FOP_SUB);         // SUBAq
+            else if (grp == 1) fop_simd(v, dest, fs, ft, fd, bc, SRC_Q, DST_ACC, true, FOP_MSUB);   // MSUBAq
+            else if (grp == 2) fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_ACC, true, FOP_SUB);    // SUBAi
+            else fop_simd(v, dest, fs, ft, fd, bc, SRC_I, DST_ACC, true, FOP_MSUB);                 // MSUBAi
             return;
         case 10:
-            if (grp == 0) fop(c, code, SRC_FT, DST_ACC, true, ADD);        // ADDA
-            else if (grp == 1) fop(c, code, SRC_FT, DST_ACC, true, MADD);  // MADDA
-            else if (grp == 2) fop(c, code, SRC_FT, DST_ACC, true, MUL);   // MULA
-            return;                                                         // grp 3 is not an instruction
+            if (grp == 0) fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_ACC, true, FOP_ADD);        // ADDA
+            else if (grp == 1) fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_ACC, true, FOP_MADD);  // MADDA
+            else if (grp == 2) fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_ACC, true, FOP_MUL);   // MULA
+            return;                                                                                 // grp 3 is not an instruction
         case 11:
-            if (grp == 0) fop(c, code, SRC_FT, DST_ACC, true, SUB);        // SUBA
-            else if (grp == 1) fop(c, code, SRC_FT, DST_ACC, true, MSUB);  // MSUBA
+            if (grp == 0) fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_ACC, true, FOP_SUB);        // SUBA
+            else if (grp == 1) fop_simd(v, dest, fs, ft, fd, bc, SRC_FT, DST_ACC, true, FOP_MSUB);  // MSUBA
             else if (grp == 2) {   // OPMULA
                 float a[3] = {vin(v->vf[fs][1]), vin(v->vf[fs][2]), vin(v->vf[fs][0])};
                 float b[3] = {vin(v->vf[ft][2]), vin(v->vf[ft][0]), vin(v->vf[ft][1])};
@@ -288,11 +392,32 @@ static inline __attribute__((always_inline)) void upper(Ctx &c, uint32_t code, u
                 for (int i = 0; i < 3; ++i) v->acc[i] = norm(a[i] * b[i], i, mac);
                 flags_after(v, mac);
             }
-            return;                                                         // grp 3: NOP
+            return;                                                                                 // grp 3: NOP
     }
 }
 
-static inline __attribute__((always_inline)) void lower(Ctx &c, uint32_t code, uint32_t opc, uint32_t op11) {
+static inline void do_efu(VU1 *v, uint32_t op11, const uint32_t *fs_ptr, uint32_t fsfs) {
+    auto fsf = [&](uint32_t sel) { return vin(fs_ptr[sel & 3]); };
+    switch (op11) {
+        case 0x73C: { float x = fsf(0), y = fsf(1), z = fsf(2); v->p = x * x + y * y + z * z; return; }
+        case 0x73D: { float x = fsf(0), y = fsf(1), z = fsf(2); float s = x * x + y * y + z * z; v->p = s != 0 ? 1.0f / s : bf(0x7F7FFFFF); return; }
+        case 0x73E: { float x = fsf(0), y = fsf(1), z = fsf(2); v->p = std::sqrt(x * x + y * y + z * z); return; }
+        case 0x73F: { float x = fsf(0), y = fsf(1), z = fsf(2); float s = std::sqrt(x * x + y * y + z * z); v->p = s != 0 ? 1.0f / s : bf(0x7F7FFFFF); return; }
+        case 0x77C: { float x = fsf(0), y = fsf(1); v->p = std::atan2(y, x) * 0.0f + std::atan(x == 0 ? 0.0f : y / x); return; }
+        case 0x77D: { float x = fsf(0), z = fsf(2); v->p = std::atan(x == 0 ? 0.0f : z / x); return; }
+        case 0x77E: v->p = fsf(0) + fsf(1) + fsf(2) + fsf(3); return;
+        case 0x7BC: v->p = std::sqrt(std::fabs(fsf(fsfs))); return;
+        case 0x7BD: { float s = std::sqrt(std::fabs(fsf(fsfs))); v->p = s != 0 ? 1.0f / s : bf(0x7F7FFFFF); return; }
+        case 0x7BE: { float s = fsf(fsfs); v->p = s != 0 ? 1.0f / s : bf(0x7F7FFFFF); return; }
+        case 0x7BF: return;
+        case 0x7FC: v->p = std::sin(fsf(fsfs)); return;
+        case 0x7FD: v->p = std::atan(fsf(fsfs)); return;
+        case 0x7FE: v->p = std::exp(-fsf(fsfs)); return;
+        default: { static int n = 0; if (n++ < 10) std::fprintf(stderr, "vu1: lower special 0x%03x not served\n", op11); return; }
+    }
+}
+
+static inline void lower(Ctx &c, uint32_t code, uint32_t opc, uint32_t op11) {
     VU1 *v = c.v;
     uint32_t dest = (code >> 21) & 0xF;
     uint32_t ft = (code >> 16) & 31, fs = (code >> 11) & 31;
@@ -301,16 +426,14 @@ static inline __attribute__((always_inline)) void lower(Ctx &c, uint32_t code, u
     uint32_t imm15 = (code & 0x7FF) | ((code >> 10) & 0x7800);
     uint32_t imm12 = (code & 0x7FF) | ((code >> 10) & 0x800);
     uint32_t imm24 = code & 0xFFFFFF;
-    uint16_t dummy;
     auto vi_set = [&](uint32_t r, uint32_t val) { if (r) v->vi[r & 15] = (uint16_t)val; };
     auto vi_get = [&](uint32_t r) -> uint32_t { return r ? v->vi[r & 15] : 0; };
     auto mem = [&](uint32_t qa) { return (uint32_t *)(v->data + ((qa & 0x3FF) * 16)); };
     auto snap = [&](uint32_t r, int lane) -> uint32_t { return c.snap_vf[r][lane]; };
     auto fsf = [&](uint32_t reg, uint32_t sel) { return vin(c.snap_vf[reg][sel & 3]); };
-    (void)dummy;
     switch (opc) {
-        case 0x00: { uint32_t *m = mem(vi_get(is) + imm11); for (int i = 0; i < 4; ++i) if (lane_on(dest, i) && ft) v->vf[ft][i] = m[i]; return; }   // LQ
-        case 0x01: { uint32_t *m = mem(vi_get(it) + imm11); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = snap(fs, i); return; }       // SQ
+        case 0x00: { uint32_t *m = mem(vi_get(is) + imm11); if (dest == 0xF && ft) std::memcpy(v->vf[ft], m, 16); else for (int i = 0; i < 4; ++i) if (lane_on(dest, i) && ft) v->vf[ft][i] = m[i]; return; }   // LQ
+        case 0x01: { uint32_t *m = mem(vi_get(it) + imm11); if (dest == 0xF) std::memcpy(m, c.snap_vf[fs], 16); else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = snap(fs, i); return; }               // SQ
         case 0x04: { uint32_t *m = mem(vi_get(is) + imm11); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) vi_set(it, m[i]); return; }          // ILW
         case 0x05: { uint32_t *m = mem(vi_get(is) + imm11); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = vi_get(it); return; }        // ISW
         case 0x08: vi_set(it, vi_get(is) + imm15); return;   // IADDIU
@@ -350,16 +473,16 @@ static inline __attribute__((always_inline)) void lower(Ctx &c, uint32_t code, u
         case 0x35: vi_set(id, vi_get(is) | vi_get(it)); return;   // IOR
     }
     switch (op11) {
-        case 0x33C: for (int i = 0; i < 4; ++i) if (lane_on(dest, i) && ft) v->vf[ft][i] = snap(fs, i); return;   // MOVE
+        case 0x33C: if (dest == 0xF && ft) std::memcpy(v->vf[ft], c.snap_vf[fs], 16); else for (int i = 0; i < 4; ++i) if (lane_on(dest, i) && ft) v->vf[ft][i] = snap(fs, i); return;   // MOVE
         case 0x33D: {   // MR32
             uint32_t t[4] = {snap(fs, 1), snap(fs, 2), snap(fs, 3), snap(fs, 0)};
             for (int i = 0; i < 4; ++i) if (lane_on(dest, i) && ft) v->vf[ft][i] = t[i];
             return;
         }
-        case 0x37C: { uint32_t *m = mem(vi_get(is)); for (int i = 0; i < 4; ++i) if (lane_on(dest, i) && ft) v->vf[ft][i] = m[i]; vi_set(is, vi_get(is) + 1); return; }   // LQI
-        case 0x37D: { uint32_t *m = mem(vi_get(it)); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = snap(fs, i); vi_set(it, vi_get(it) + 1); return; }       // SQI
-        case 0x37E: { vi_set(is, vi_get(is) - 1); uint32_t *m = mem(vi_get(is)); for (int i = 0; i < 4; ++i) if (lane_on(dest, i) && ft) v->vf[ft][i] = m[i]; return; } // LQD
-        case 0x37F: { vi_set(it, vi_get(it) - 1); uint32_t *m = mem(vi_get(it)); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = snap(fs, i); return; }       // SQD
+        case 0x37C: { uint32_t *m = mem(vi_get(is)); if (dest == 0xF && ft) std::memcpy(v->vf[ft], m, 16); else for (int i = 0; i < 4; ++i) if (lane_on(dest, i) && ft) v->vf[ft][i] = m[i]; vi_set(is, vi_get(is) + 1); return; }   // LQI
+        case 0x37D: { uint32_t *m = mem(vi_get(it)); if (dest == 0xF) std::memcpy(m, c.snap_vf[fs], 16); else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = snap(fs, i); vi_set(it, vi_get(it) + 1); return; }           // SQI
+        case 0x37E: { vi_set(is, vi_get(is) - 1); uint32_t *m = mem(vi_get(is)); if (dest == 0xF && ft) std::memcpy(v->vf[ft], m, 16); else for (int i = 0; i < 4; ++i) if (lane_on(dest, i) && ft) v->vf[ft][i] = m[i]; return; } // LQD
+        case 0x37F: { vi_set(it, vi_get(it) - 1); uint32_t *m = mem(vi_get(it)); if (dest == 0xF) std::memcpy(m, c.snap_vf[fs], 16); else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = snap(fs, i); return; }           // SQD
         case 0x3BC: {   // DIV
             float a = fsf(fs, fsfs), b = fsf(ft, ftfs);
             v->status &= ~0x30u;
@@ -401,65 +524,28 @@ static inline __attribute__((always_inline)) void lower(Ctx &c, uint32_t code, u
         case 0x6BC: vi_set(it, (uint32_t)v->top); return;    // XTOP
         case 0x6BD: vi_set(it, (uint32_t)v->itop); return;   // XITOP
         case 0x6FC: ++v->kicks; vu1_xgkick(v->data, vi_get(is)); return;   // XGKICK
-        case 0x73C: { float x = fsf(fs, 0), y = fsf(fs, 1), z = fsf(fs, 2); v->p = x * x + y * y + z * z; return; }                     // ESADD
-        case 0x73D: { float x = fsf(fs, 0), y = fsf(fs, 1), z = fsf(fs, 2); float s = x * x + y * y + z * z; v->p = s != 0 ? 1.0f / s : bf(0x7F7FFFFF); return; }   // ERSADD
-        case 0x73E: { float x = fsf(fs, 0), y = fsf(fs, 1), z = fsf(fs, 2); v->p = std::sqrt(x * x + y * y + z * z); return; }          // ELENG
-        case 0x73F: { float x = fsf(fs, 0), y = fsf(fs, 1), z = fsf(fs, 2); float s = std::sqrt(x * x + y * y + z * z); v->p = s != 0 ? 1.0f / s : bf(0x7F7FFFFF); return; }   // ERLENG
-        case 0x77C: { float x = fsf(fs, 0), y = fsf(fs, 1); v->p = std::atan2(y, x) * 0.0f + std::atan(x == 0 ? 0.0f : y / x); return; }   // EATANxy (approximation)
-        case 0x77D: { float x = fsf(fs, 0), z = fsf(fs, 2); v->p = std::atan(x == 0 ? 0.0f : z / x); return; }                           // EATANxz
-        case 0x77E: v->p = fsf(fs, 0) + fsf(fs, 1) + fsf(fs, 2) + fsf(fs, 3); return;                                                  // ESUM
-        case 0x7BC: v->p = std::sqrt(std::fabs(fsf(fs, fsfs))); return;                                                                 // ESQRT
-        case 0x7BD: { float s = std::sqrt(std::fabs(fsf(fs, fsfs))); v->p = s != 0 ? 1.0f / s : bf(0x7F7FFFFF); return; }              // ERSQRT
-        case 0x7BE: { float s = fsf(fs, fsfs); v->p = s != 0 ? 1.0f / s : bf(0x7F7FFFFF); return; }                                     // ERCPR
-        case 0x7BF: return;                                                                                                              // WAITP
-        case 0x7FC: v->p = std::sin(fsf(fs, fsfs)); return;                                                                              // ESIN
-        case 0x7FD: v->p = std::atan(fsf(fs, fsfs)); return;                                                                             // EATAN
-        case 0x7FE: v->p = std::exp(-fsf(fs, fsfs)); return;                                                                             // EEXP
-        default: { static int n = 0; if (n++ < 10) std::fprintf(stderr, "vu1: lower special 0x%03x not served (word 0x%08x)\n", op11, code); return; }
+        default: do_efu(v, op11, c.snap_vf[fs], fsfs); return;
     }
     (void)ftfs;
 }
 
-// Compare the instruction itself so partial MPG writes, resets and direct
-// micro-memory writes all invalidate exactly the affected pair.
-struct DecodedPair {
-    uint32_t lo, hi;
-    uint16_t special;
-    uint8_t upper, form, lower, fs, ft;
-};
-
-static const DecodedPair &decode(const VU1 &v, uint32_t pc) {
-    static thread_local DecodedPair cache[2048]{};
-    auto &p = cache[pc];
-    uint32_t lo, hi;
-    std::memcpy(&lo, v.micro + pc * 8, 4);
-    std::memcpy(&hi, v.micro + pc * 8 + 4, 4);
-    if (p.lo != lo || p.hi != hi) {
-        p = {lo, hi, uint16_t(lo & 2047), uint8_t(hi & 63), uint8_t((hi >> 6) & 31),
-             uint8_t(lo >> 25), uint8_t((lo >> 11) & 31), uint8_t((lo >> 16) & 31)};
-    }
-    return p;
-}
-
 template <bool Static, uint32_t Lo = 0, uint32_t Hi = 0, uint32_t Upper = 0,
           uint32_t Form = 0, uint32_t Lower = 0, uint32_t Special = 0>
-static inline __attribute__((always_inline)) void pair(Ctx &c, uint32_t pc) {
+static inline void pair(Ctx &c, uint32_t pc) {
+    (void)pc;
     VU1 *v = c.v;
-    DecodedPair p{Lo, Hi, Special, Upper, Form, Lower, uint8_t((Lo >> 11) & 31), uint8_t((Lo >> 16) & 31)};
-    if constexpr (!Static) p = decode(*v, pc);
-    const auto lo = p.lo, hi = p.hi;
-    if (!(hi & 0x80000000u) && (p.lower == 1 || p.lower == 0x40)) {
-        // Lower vector operands can only read fs and ft from the old state.
-        const auto fs = p.fs, ft = p.ft;
+    const auto lo = Lo, hi = Hi;
+    if constexpr (!(Hi & 0x80000000u) && (Lower == 1 || Lower == 0x40)) {
+        constexpr uint32_t fs = (Lo >> 11) & 31, ft = (Lo >> 16) & 31;
         std::memcpy(c.snap_vf[fs], v->vf[fs], sizeof v->vf[fs]);
-        if (ft != fs && p.lower == 0x40) std::memcpy(c.snap_vf[ft], v->vf[ft], sizeof v->vf[ft]);
+        if constexpr (ft != fs && Lower == 0x40) std::memcpy(c.snap_vf[ft], v->vf[ft], sizeof v->vf[ft]);
     }
     c.snap_mac = v->mac; c.snap_status = v->status; c.snap_clip = v->clip;
     c.branch = false; c.absolute = false;
     c.lower_word = lo; c.upper_word = hi;
-    if (hi & 0x80000000u) v->i_reg = vin(lo);
-    upper(c, hi, p.upper, p.form);
-    if (!(hi & 0x80000000u) && lo != 0x8000033cu) lower(c, lo, p.lower, p.special);
+    if constexpr (Hi & 0x80000000u) v->i_reg = vin(lo);
+    upper(c, hi, Upper, Form);
+    if constexpr (!(Hi & 0x80000000u) && Lo != 0x8000033cu) lower(c, lo, Lower, Special);
 }
 
 #ifdef TS_VU1_GENERATED
@@ -468,7 +554,527 @@ static inline __attribute__((always_inline)) void pair(Ctx &c, uint32_t pc) {
 const std::span<const VU1CompiledProgram> vu1_compiled_programs{};
 #endif
 
-static void execute(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledProgram *program) {
+namespace {
+enum UOp : uint8_t {
+    U_NOP = 0,
+    U_ADD, U_SUB, U_MUL, U_MADD, U_MSUB, U_MAX, U_MIN,
+    U_OPMSUB, U_OPMULA, U_ITOF, U_FTOI, U_ABS, U_CLIP,
+};
+
+enum LOp : uint8_t {
+    L_NOP = 0,
+    L_LQ, L_SQ, L_ILW, L_ISW, L_IADDIU, L_ISUBIU,
+    L_FCEQ, L_FCSET, L_FCAND, L_FCOR, L_FSEQ, L_FSSET, L_FSAND, L_FSOR,
+    L_FMEQ, L_FMAND, L_FMOR, L_FCGET,
+    L_B, L_BAL, L_JR, L_JALR, L_IBEQ, L_IBNE, L_IBLTZ, L_IBGTZ, L_IBLEZ, L_IBGEZ,
+    L_IADD, L_ISUB, L_IADDI, L_IAND, L_IOR,
+    L_MOVE, L_MR32, L_LQI, L_SQI, L_LQD, L_SQD,
+    L_DIV, L_SQRT, L_RSQRT,
+    L_MTIR, L_MFIR, L_ILWR, L_ISWR,
+    L_RNEXT, L_RGET, L_RINIT, L_RXOR,
+    L_MFP, L_XTOP, L_XITOP, L_XGKICK, L_EFU, L_UNKNOWN_OPC,
+};
+
+enum PairFlags : uint8_t {
+    PF_IBIT       = 1u << 0,
+    PF_EBIT       = 1u << 1,
+    PF_U_ACC      = 1u << 2,
+    PF_SNAP_VF    = 1u << 3,
+    PF_SNAP_FLAGS = 1u << 4,
+    PF_BRANCH     = 1u << 5,
+    PF_SNAP_FS    = 1u << 6,
+    PF_SNAP_FT    = 1u << 7,
+};
+
+// Pre-decoded VU1 instruction pair, invalidated per slot by exact 64-bit word comparison.
+struct DecodedPair {
+    uint64_t raw;
+    uint8_t u_op;
+    uint8_t u_src;
+    uint8_t u_dest;
+    uint8_t u_fs;
+    uint8_t u_ft;
+    uint8_t u_fd;
+    uint8_t u_bc;
+    uint8_t u_wreg;
+    uint8_t l_op;
+    uint8_t l_dest;
+    uint8_t l_fs;
+    uint8_t l_ft;
+    uint8_t l_id;
+    uint8_t pflags;
+    int16_t l_imm11;
+    uint16_t l_imm15;
+    uint16_t l_op11;
+    uint8_t valid;
+};
+
+DecodedPair g_decode_cache[2048]{};
+
+void decode_pair_into(DecodedPair &p, uint64_t raw) {
+    const uint32_t lo = static_cast<uint32_t>(raw);
+    const uint32_t hi = static_cast<uint32_t>(raw >> 32);
+    p = {};
+    p.raw = raw;
+    p.valid = 1;
+    p.u_dest = (hi >> 21) & 0xFu;
+    p.u_ft = (hi >> 16) & 31u;
+    p.u_fs = (hi >> 11) & 31u;
+    p.u_fd = (hi >> 6) & 31u;
+    p.u_bc = hi & 3u;
+    if (hi & 0x80000000u) p.pflags |= PF_IBIT;
+    if (hi & 0x40000000u) p.pflags |= PF_EBIT;
+
+    const uint32_t op = hi & 0x3Fu;
+    const uint32_t form = (hi >> 6) & 31u;
+    if (op < 0x3Cu) {
+        if (op < 0x1Cu) {
+            static constexpr uint8_t kBcOps[7] = {U_ADD, U_SUB, U_MADD, U_MSUB, U_MAX, U_MIN, U_MUL};
+            p.u_op = kBcOps[op >> 2];
+            p.u_src = SRC_BC;
+            p.u_wreg = p.u_fd;
+        } else {
+            switch (op) {
+                case 0x1C: p.u_op = U_MUL; p.u_src = SRC_Q; p.u_wreg = p.u_fd; break;
+                case 0x1D: p.u_op = U_MAX; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
+                case 0x1E: p.u_op = U_MUL; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
+                case 0x1F: p.u_op = U_MIN; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
+                case 0x20: p.u_op = U_ADD; p.u_src = SRC_Q; p.u_wreg = p.u_fd; break;
+                case 0x21: p.u_op = U_MADD; p.u_src = SRC_Q; p.u_wreg = p.u_fd; break;
+                case 0x22: p.u_op = U_ADD; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
+                case 0x23: p.u_op = U_MADD; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
+                case 0x24: p.u_op = U_SUB; p.u_src = SRC_Q; p.u_wreg = p.u_fd; break;
+                case 0x25: p.u_op = U_MSUB; p.u_src = SRC_Q; p.u_wreg = p.u_fd; break;
+                case 0x26: p.u_op = U_SUB; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
+                case 0x27: p.u_op = U_MSUB; p.u_src = SRC_I; p.u_wreg = p.u_fd; break;
+                case 0x28: p.u_op = U_ADD; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
+                case 0x29: p.u_op = U_MADD; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
+                case 0x2A: p.u_op = U_MUL; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
+                case 0x2B: p.u_op = U_MAX; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
+                case 0x2C: p.u_op = U_SUB; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
+                case 0x2D: p.u_op = U_MSUB; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
+                case 0x2E: p.u_op = U_OPMSUB; p.u_wreg = p.u_fd; break;
+                case 0x2F: p.u_op = U_MIN; p.u_src = SRC_FT; p.u_wreg = p.u_fd; break;
+                default: p.u_op = U_NOP; break;
+            }
+        }
+    } else {
+        const uint32_t grp = op & 3u;
+        switch (form) {
+            case 0: p.u_op = U_ADD; p.u_src = SRC_BC; p.pflags |= PF_U_ACC; break;
+            case 1: p.u_op = U_SUB; p.u_src = SRC_BC; p.pflags |= PF_U_ACC; break;
+            case 2: p.u_op = U_MADD; p.u_src = SRC_BC; p.pflags |= PF_U_ACC; break;
+            case 3: p.u_op = U_MSUB; p.u_src = SRC_BC; p.pflags |= PF_U_ACC; break;
+            case 4: p.u_op = U_ITOF; p.u_wreg = p.u_ft; break;
+            case 5: p.u_op = U_FTOI; p.u_wreg = p.u_ft; break;
+            case 6: p.u_op = U_MUL; p.u_src = SRC_BC; p.pflags |= PF_U_ACC; break;
+            case 7:
+                if (grp == 0) { p.u_op = U_MUL; p.u_src = SRC_Q; p.pflags |= PF_U_ACC; }
+                else if (grp == 1) { p.u_op = U_ABS; p.u_wreg = p.u_ft; }
+                else if (grp == 2) { p.u_op = U_MUL; p.u_src = SRC_I; p.pflags |= PF_U_ACC; }
+                else p.u_op = U_CLIP;
+                break;
+            case 8:
+                p.u_op = (grp & 1) ? U_MADD : U_ADD;
+                p.u_src = (grp & 2) ? SRC_I : SRC_Q;
+                p.pflags |= PF_U_ACC;
+                break;
+            case 9:
+                p.u_op = (grp & 1) ? U_MSUB : U_SUB;
+                p.u_src = (grp & 2) ? SRC_I : SRC_Q;
+                p.pflags |= PF_U_ACC;
+                break;
+            case 10:
+                if (grp == 0) { p.u_op = U_ADD; p.u_src = SRC_FT; p.pflags |= PF_U_ACC; }
+                else if (grp == 1) { p.u_op = U_MADD; p.u_src = SRC_FT; p.pflags |= PF_U_ACC; }
+                else if (grp == 2) { p.u_op = U_MUL; p.u_src = SRC_FT; p.pflags |= PF_U_ACC; }
+                break;
+            case 11:
+                if (grp == 0) { p.u_op = U_SUB; p.u_src = SRC_FT; p.pflags |= PF_U_ACC; }
+                else if (grp == 1) { p.u_op = U_MSUB; p.u_src = SRC_FT; p.pflags |= PF_U_ACC; }
+                else if (grp == 2) { p.u_op = U_OPMULA; }
+                break;
+        }
+    }
+
+    if ((hi & 0x80000000u) || lo == 0x8000033Cu) {
+        p.l_op = L_NOP;
+        return;
+    }
+
+    p.l_dest = (lo >> 21) & 0xFu;
+    p.l_ft = (lo >> 16) & 31u;
+    p.l_fs = (lo >> 11) & 31u;
+    p.l_id = (lo >> 6) & 15u;
+    int32_t imm11 = static_cast<int32_t>(lo & 0x7FFu);
+    if (imm11 & 0x400) imm11 -= 0x800;
+    p.l_imm11 = static_cast<int16_t>(imm11);
+    p.l_imm15 = static_cast<uint16_t>((lo & 0x7FFu) | ((lo >> 10) & 0x7800u));
+    p.l_op11 = static_cast<uint16_t>(lo & 0x7FFu);
+
+    bool reads_fs = false, reads_ft = false;
+    const uint32_t opc = lo >> 25;
+    switch (opc) {
+        case 0x00: p.l_op = L_LQ; break;
+        case 0x01: p.l_op = L_SQ; reads_fs = true; break;
+        case 0x04: p.l_op = L_ILW; break;
+        case 0x05: p.l_op = L_ISW; break;
+        case 0x08: p.l_op = L_IADDIU; break;
+        case 0x09: p.l_op = L_ISUBIU; break;
+        case 0x10: p.l_op = L_FCEQ; p.pflags |= PF_SNAP_FLAGS; break;
+        case 0x11: p.l_op = L_FCSET; break;
+        case 0x12: p.l_op = L_FCAND; p.pflags |= PF_SNAP_FLAGS; break;
+        case 0x13: p.l_op = L_FCOR; p.pflags |= PF_SNAP_FLAGS; break;
+        case 0x14: p.l_op = L_FSEQ; p.pflags |= PF_SNAP_FLAGS; break;
+        case 0x15: p.l_op = L_FSSET; break;
+        case 0x16: p.l_op = L_FSAND; p.pflags |= PF_SNAP_FLAGS; break;
+        case 0x17: p.l_op = L_FSOR; p.pflags |= PF_SNAP_FLAGS; break;
+        case 0x18: p.l_op = L_FMEQ; p.pflags |= PF_SNAP_FLAGS; break;
+        case 0x1A: p.l_op = L_FMAND; p.pflags |= PF_SNAP_FLAGS; break;
+        case 0x1B: p.l_op = L_FMOR; p.pflags |= PF_SNAP_FLAGS; break;
+        case 0x1C: p.l_op = L_FCGET; p.pflags |= PF_SNAP_FLAGS; break;
+        case 0x20: p.l_op = L_B; p.pflags |= PF_BRANCH; break;
+        case 0x21: p.l_op = L_BAL; p.pflags |= PF_BRANCH; break;
+        case 0x24: p.l_op = L_JR; p.pflags |= PF_BRANCH; break;
+        case 0x25: p.l_op = L_JALR; p.pflags |= PF_BRANCH; break;
+        case 0x28: p.l_op = L_IBEQ; p.pflags |= PF_BRANCH; break;
+        case 0x29: p.l_op = L_IBNE; p.pflags |= PF_BRANCH; break;
+        case 0x2C: p.l_op = L_IBLTZ; p.pflags |= PF_BRANCH; break;
+        case 0x2D: p.l_op = L_IBGTZ; p.pflags |= PF_BRANCH; break;
+        case 0x2E: p.l_op = L_IBLEZ; p.pflags |= PF_BRANCH; break;
+        case 0x2F: p.l_op = L_IBGEZ; p.pflags |= PF_BRANCH; break;
+        case 0x40: {
+            const uint32_t low6 = p.l_op11 & 0x3Fu;
+            if (low6 == 0x30) { p.l_op = L_IADD; break; }
+            if (low6 == 0x31) { p.l_op = L_ISUB; break; }
+            if (low6 == 0x32) {
+                int32_t k = static_cast<int32_t>((lo >> 6) & 31u);
+                if (k & 16) k -= 32;
+                p.l_imm11 = static_cast<int16_t>(k);
+                p.l_op = L_IADDI;
+                break;
+            }
+            if (low6 == 0x34) { p.l_op = L_IAND; break; }
+            if (low6 == 0x35) { p.l_op = L_IOR; break; }
+            switch (p.l_op11) {
+                case 0x33C: p.l_op = L_MOVE; reads_fs = true; break;
+                case 0x33D: p.l_op = L_MR32; reads_fs = true; break;
+                case 0x37C: p.l_op = L_LQI; break;
+                case 0x37D: p.l_op = L_SQI; reads_fs = true; break;
+                case 0x37E: p.l_op = L_LQD; break;
+                case 0x37F: p.l_op = L_SQD; reads_fs = true; break;
+                case 0x3BC: p.l_op = L_DIV; reads_fs = true; reads_ft = true; break;
+                case 0x3BD: p.l_op = L_SQRT; reads_ft = true; break;
+                case 0x3BE: p.l_op = L_RSQRT; reads_fs = true; reads_ft = true; break;
+                case 0x3BF: p.l_op = L_NOP; break;
+                case 0x3FC: p.l_op = L_MTIR; reads_fs = true; break;
+                case 0x3FD: p.l_op = L_MFIR; break;
+                case 0x3FE: p.l_op = L_ILWR; break;
+                case 0x3FF: p.l_op = L_ISWR; break;
+                case 0x43C: p.l_op = L_RNEXT; break;
+                case 0x43D: p.l_op = L_RGET; break;
+                case 0x43E: p.l_op = L_RINIT; reads_fs = true; break;
+                case 0x43F: p.l_op = L_RXOR; reads_fs = true; break;
+                case 0x67C: p.l_op = L_MFP; break;
+                case 0x6BC: p.l_op = L_XTOP; break;
+                case 0x6BD: p.l_op = L_XITOP; break;
+                case 0x6FC: p.l_op = L_XGKICK; break;
+                case 0x7BF: p.l_op = L_NOP; break;
+                default: p.l_op = L_EFU; reads_fs = true; break;
+            }
+            break;
+        }
+        default:
+            p.l_op = L_UNKNOWN_OPC;
+            break;
+    }
+
+    if (p.u_wreg != 0) {
+        if (reads_fs && p.l_fs == p.u_wreg) p.pflags |= PF_SNAP_VF | PF_SNAP_FS;
+        if (reads_ft && p.l_ft == p.u_wreg) p.pflags |= PF_SNAP_VF | PF_SNAP_FT;
+    }
+}
+
+static void execute_interp(VU1 *v, uint32_t pc, uint64_t max_pairs) {
+    v->hit_limit = false;
+    if (max_pairs == 0) {
+        v->hit_limit = true;
+        v->tpc = pc;
+        return;
+    }
+    v->vf[0][0] = v->vf[0][1] = v->vf[0][2] = 0;
+    v->vf[0][3] = 0x3F800000u;
+    v->vi[0] = 0;
+
+    bool pending = false;
+    uint32_t pend_tgt = 0;
+    int end_in = -1;
+
+    auto vi_set = [&](uint32_t r, uint32_t val) { if (r) v->vi[r] = static_cast<uint16_t>(val); };
+    auto vi_get = [&](uint32_t r) -> uint32_t { return v->vi[r]; };
+    auto mem = [&](uint32_t qa) { return reinterpret_cast<uint32_t *>(v->data + ((qa & 0x3FFu) << 4)); };
+
+    for (uint64_t n = 0; n < max_pairs; ++n) {
+        pc &= 0x7FFu;
+        uint64_t raw;
+        std::memcpy(&raw, v->micro + pc * 8, 8);
+        DecodedPair &p = g_decode_cache[pc];
+        if (__builtin_expect(!p.valid || p.raw != raw, 0)) decode_pair_into(p, raw);
+
+        const uint8_t pf = p.pflags;
+        uint32_t saved_vf[4];
+        if (__builtin_expect(pf & PF_SNAP_VF, 0)) std::memcpy(saved_vf, v->vf[p.u_wreg], 16);
+        uint32_t snap_mac = 0, snap_status = 0, snap_clip = 0;
+        if (__builtin_expect(pf & PF_SNAP_FLAGS, 0)) {
+            snap_mac = v->mac;
+            snap_status = v->status;
+            snap_clip = v->clip;
+        }
+        if (__builtin_expect(pf & PF_IBIT, 0)) v->i_reg = vin(static_cast<uint32_t>(raw));
+
+        // ---- Upper half ----
+        const uint8_t u_op = p.u_op;
+        if (u_op) {
+            if (__builtin_expect(u_op <= U_MIN, 1)) {
+                const __m128 va = vin4(v->vf[p.u_fs]);
+                __m128 vb;
+                switch (p.u_src) {
+                    case SRC_FT: vb = vin4(v->vf[p.u_ft]); break;
+                    case SRC_BC: vb = _mm_set1_ps(vin(v->vf[p.u_ft][p.u_bc])); break;
+                    case SRC_I: vb = _mm_set1_ps(v->i_reg); break;
+                    default: vb = _mm_set1_ps(v->q); break;
+                }
+                __m128 vres;
+                switch (u_op) {
+                    case U_ADD: vres = _mm_add_ps(va, vb); break;
+                    case U_SUB: vres = _mm_sub_ps(va, vb); break;
+                    case U_MUL: vres = _mm_mul_ps(va, vb); break;
+                    case U_MADD: vres = _mm_add_ps(vin4(v->acc), _mm_mul_ps(va, vb)); break;
+                    case U_MSUB: vres = _mm_sub_ps(vin4(v->acc), _mm_mul_ps(va, vb)); break;
+                    case U_MAX: vres = _mm_blendv_ps(vb, va, _mm_cmpgt_ps(va, vb)); break;
+                    default: vres = _mm_blendv_ps(vb, va, _mm_cmplt_ps(va, vb)); break;
+                }
+                const bool to_acc = (pf & PF_U_ACC) != 0;
+                uint32_t *d = to_acc ? v->acc : v->vf[p.u_fd];
+                norm4_store(v, vres, p.u_dest, d, to_acc || (p.u_fd != 0), u_op <= U_MSUB);
+            } else {
+                switch (u_op) {
+                    case U_OPMSUB: {
+                        float a[3] = {vin(v->vf[p.u_fs][1]), vin(v->vf[p.u_fs][2]), vin(v->vf[p.u_fs][0])};
+                        float b[3] = {vin(v->vf[p.u_ft][2]), vin(v->vf[p.u_ft][0]), vin(v->vf[p.u_ft][1])};
+                        uint32_t mac = 0, out[3];
+                        for (int i = 0; i < 3; ++i) out[i] = norm(vin(v->acc[i]) - a[i] * b[i], i, mac);
+                        if (p.u_fd) for (int i = 0; i < 3; ++i) v->vf[p.u_fd][i] = out[i];
+                        flags_after(v, mac);
+                        break;
+                    }
+                    case U_OPMULA: {
+                        float a[3] = {vin(v->vf[p.u_fs][1]), vin(v->vf[p.u_fs][2]), vin(v->vf[p.u_fs][0])};
+                        float b[3] = {vin(v->vf[p.u_ft][2]), vin(v->vf[p.u_ft][0]), vin(v->vf[p.u_ft][1])};
+                        uint32_t mac = 0;
+                        for (int i = 0; i < 3; ++i) v->acc[i] = norm(a[i] * b[i], i, mac);
+                        flags_after(v, mac);
+                        break;
+                    }
+                    case U_ITOF: do_itof(v, p.u_dest, p.u_fs, p.u_ft, p.u_bc); break;
+                    case U_FTOI: do_ftoi(v, p.u_dest, p.u_fs, p.u_ft, p.u_bc); break;
+                    case U_ABS:
+                        if (p.u_ft) {
+                            for (int i = 0; i < 4; ++i)
+                                if (lane_on(p.u_dest, i)) v->vf[p.u_ft][i] = v->vf[p.u_fs][i] & 0x7FFFFFFFu;
+                        }
+                        break;
+                    case U_CLIP: do_clip(v, p.u_fs, p.u_ft); break;
+                    default: break;
+                }
+            }
+        }
+
+        // ---- Lower half ----
+        bool branch = false, absolute = false;
+        uint32_t target = 0;
+        if (p.l_op) {
+            const uint32_t dest = p.l_dest;
+            const uint32_t fs = p.l_fs, ft = p.l_ft;
+            const uint32_t is = fs & 15u, it = ft & 15u;
+            const uint32_t *fs_ptr = (pf & PF_SNAP_FS) ? saved_vf : v->vf[fs];
+            const uint32_t *ft_ptr = (pf & PF_SNAP_FT) ? saved_vf : v->vf[ft];
+            switch (p.l_op) {
+                case L_LQ: {
+                    uint32_t *m = mem(vi_get(is) + p.l_imm11);
+                    if (ft) {
+                        if (dest == 0xFu) std::memcpy(v->vf[ft], m, 16);
+                        else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = m[i];
+                    }
+                    break;
+                }
+                case L_SQ: {
+                    uint32_t *m = mem(vi_get(it) + p.l_imm11);
+                    if (dest == 0xFu) std::memcpy(m, fs_ptr, 16);
+                    else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = fs_ptr[i];
+                    break;
+                }
+                case L_LQI: {
+                    uint32_t *m = mem(vi_get(is));
+                    if (ft) {
+                        if (dest == 0xFu) std::memcpy(v->vf[ft], m, 16);
+                        else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = m[i];
+                    }
+                    vi_set(is, vi_get(is) + 1);
+                    break;
+                }
+                case L_SQI: {
+                    uint32_t *m = mem(vi_get(it));
+                    if (dest == 0xFu) std::memcpy(m, fs_ptr, 16);
+                    else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = fs_ptr[i];
+                    vi_set(it, vi_get(it) + 1);
+                    break;
+                }
+                case L_LQD: {
+                    vi_set(is, vi_get(is) - 1);
+                    uint32_t *m = mem(vi_get(is));
+                    if (ft) {
+                        if (dest == 0xFu) std::memcpy(v->vf[ft], m, 16);
+                        else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = m[i];
+                    }
+                    break;
+                }
+                case L_SQD: {
+                    vi_set(it, vi_get(it) - 1);
+                    uint32_t *m = mem(vi_get(it));
+                    if (dest == 0xFu) std::memcpy(m, fs_ptr, 16);
+                    else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = fs_ptr[i];
+                    break;
+                }
+                case L_MOVE:
+                    if (ft) {
+                        if (dest == 0xFu) std::memcpy(v->vf[ft], fs_ptr, 16);
+                        else for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = fs_ptr[i];
+                    }
+                    break;
+                case L_MR32:
+                    if (ft) {
+                        uint32_t t[4] = {fs_ptr[1], fs_ptr[2], fs_ptr[3], fs_ptr[0]};
+                        for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = t[i];
+                    }
+                    break;
+                case L_IADDIU: vi_set(it, vi_get(is) + p.l_imm15); break;
+                case L_ISUBIU: vi_set(it, vi_get(is) - p.l_imm15); break;
+                case L_IADD: vi_set(p.l_id, vi_get(is) + vi_get(it)); break;
+                case L_ISUB: vi_set(p.l_id, vi_get(is) - vi_get(it)); break;
+                case L_IADDI: vi_set(it, vi_get(is) + p.l_imm11); break;
+                case L_IAND: vi_set(p.l_id, vi_get(is) & vi_get(it)); break;
+                case L_IOR: vi_set(p.l_id, vi_get(is) | vi_get(it)); break;
+                case L_ILW: { uint32_t *m = mem(vi_get(is) + p.l_imm11); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) vi_set(it, m[i]); break; }
+                case L_ISW: { uint32_t *m = mem(vi_get(is) + p.l_imm11); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = vi_get(it); break; }
+                case L_ILWR: { uint32_t *m = mem(vi_get(is)); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) vi_set(it, m[i]); break; }
+                case L_ISWR: { uint32_t *m = mem(vi_get(is)); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) m[i] = vi_get(it); break; }
+                case L_MTIR: vi_set(it, fs_ptr[dest & 3u] & 0xFFFFu); break;
+                case L_MFIR:
+                    if (ft) {
+                        const uint32_t val = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(vi_get(is))));
+                        for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = val;
+                    }
+                    break;
+                case L_B: branch = true; target = static_cast<uint32_t>(p.l_imm11); break;
+                case L_BAL: vi_set(it, 0); branch = true; target = static_cast<uint32_t>(p.l_imm11); break;
+                case L_JR: branch = true; absolute = true; target = vi_get(is); break;
+                case L_JALR: branch = true; absolute = true; target = vi_get(is); break;
+                case L_IBEQ: if (vi_get(it) == vi_get(is)) { branch = true; target = static_cast<uint32_t>(p.l_imm11); } break;
+                case L_IBNE: if (vi_get(it) != vi_get(is)) { branch = true; target = static_cast<uint32_t>(p.l_imm11); } break;
+                case L_IBLTZ: if (static_cast<int16_t>(vi_get(is)) < 0) { branch = true; target = static_cast<uint32_t>(p.l_imm11); } break;
+                case L_IBGTZ: if (static_cast<int16_t>(vi_get(is)) > 0) { branch = true; target = static_cast<uint32_t>(p.l_imm11); } break;
+                case L_IBLEZ: if (static_cast<int16_t>(vi_get(is)) <= 0) { branch = true; target = static_cast<uint32_t>(p.l_imm11); } break;
+                case L_IBGEZ: if (static_cast<int16_t>(vi_get(is)) >= 0) { branch = true; target = static_cast<uint32_t>(p.l_imm11); } break;
+                case L_DIV: {
+                    const float a = vin(fs_ptr[dest & 3u]), b = vin(ft_ptr[(dest >> 2) & 3u]);
+                    v->status &= ~0x30u;
+                    if (b == 0.0f) {
+                        if (a == 0.0f) v->status |= 0x10 | 0x400; else v->status |= 0x20 | 0x800;
+                        v->q = bf(((fb(a) ^ fb(b)) & 0x80000000u) | 0x7F7FFFFFu);
+                    } else { v->q = a / b; uint32_t m = 0; v->q = bf(norm(v->q, 0, m)); }
+                    break;
+                }
+                case L_SQRT: {
+                    const float b = vin(ft_ptr[(dest >> 2) & 3u]);
+                    v->status &= ~0x30u;
+                    if (b < 0.0f) v->status |= 0x10 | 0x400;
+                    v->q = std::sqrt(std::fabs(b));
+                    break;
+                }
+                case L_RSQRT: {
+                    const float a = vin(fs_ptr[dest & 3u]), b = vin(ft_ptr[(dest >> 2) & 3u]);
+                    v->status &= ~0x30u;
+                    if (b == 0.0f) { v->status |= (a == 0.0f ? 0x10 | 0x400 : 0x20 | 0x800); v->q = bf(((fb(a) ^ fb(b)) & 0x80000000u) | 0x7F7FFFFFu); }
+                    else { if (b < 0.0f) v->status |= 0x10 | 0x400; v->q = a / std::sqrt(std::fabs(b)); uint32_t m = 0; v->q = bf(norm(v->q, 0, m)); }
+                    break;
+                }
+                case L_XGKICK: ++v->kicks; vu1_xgkick(v->data, vi_get(is)); break;
+                case L_XTOP: vi_set(it, static_cast<uint32_t>(v->top)); break;
+                case L_XITOP: vi_set(it, static_cast<uint32_t>(v->itop)); break;
+                case L_FCEQ: vi_set(1, (snap_clip & 0xFFFFFFu) == (static_cast<uint32_t>(raw) & 0xFFFFFFu)); break;
+                case L_FCSET: v->clip = static_cast<uint32_t>(raw) & 0xFFFFFFu; break;
+                case L_FCAND: vi_set(1, (snap_clip & (static_cast<uint32_t>(raw) & 0xFFFFFFu)) != 0); break;
+                case L_FCOR: vi_set(1, ((snap_clip | (static_cast<uint32_t>(raw) & 0xFFFFFFu)) & 0xFFFFFFu) == 0xFFFFFFu); break;
+                case L_FSEQ: vi_set(it, (snap_status & 0xFFFu) == (p.l_imm15 & 0xFFFu)); break;
+                case L_FSSET: v->status = (v->status & 0x3Fu) | (p.l_imm15 & 0xFC0u); break;
+                case L_FSAND: vi_set(it, snap_status & (p.l_imm15 & 0xFFFu)); break;
+                case L_FSOR: vi_set(it, snap_status | (p.l_imm15 & 0xFFFu)); break;
+                case L_FMEQ: vi_set(it, snap_mac == vi_get(is)); break;
+                case L_FMAND: vi_set(it, snap_mac & vi_get(is)); break;
+                case L_FMOR: vi_set(it, snap_mac | vi_get(is)); break;
+                case L_FCGET: vi_set(it, snap_clip & 0xFFFu); break;
+                case L_RNEXT: {
+                    uint32_t x = ((v->r >> 4) ^ (v->r >> 22)) & 1u;
+                    v->r = 0x3F800000u | (((v->r << 1) | x) & 0x7FFFFFu);
+                    if (ft) for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = v->r;
+                    break;
+                }
+                case L_RGET: if (ft) for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = v->r; break;
+                case L_RINIT: v->r = 0x3F800000u | (fs_ptr[dest & 3u] & 0x7FFFFFu); break;
+                case L_RXOR: v->r = 0x3F800000u | ((v->r ^ fs_ptr[dest & 3u]) & 0x7FFFFFu); break;
+                case L_MFP: if (ft) { const uint32_t pb = fb(v->p); for (int i = 0; i < 4; ++i) if (lane_on(dest, i)) v->vf[ft][i] = pb; } break;
+                case L_EFU: do_efu(v, p.l_op11, fs_ptr, dest & 3u); break;
+                case L_UNKNOWN_OPC: {
+                    static int warn = 0;
+                    const uint32_t lo = static_cast<uint32_t>(raw);
+                    if (warn++ < 10) std::fprintf(stderr, "vu1: lower opcode 0x%02x not served (word 0x%08x)\n", lo >> 25, lo);
+                    break;
+                }
+                default: break;
+            }
+        }
+
+        // Fast-path common straight-line instruction (no branch, no E-bit, no pending delay slot).
+        if (__builtin_expect(!(pf & (PF_BRANCH | PF_EBIT)) && !pending && end_in < 0, 1)) {
+            ++pc;
+            continue;
+        }
+
+        bool new_branch = false;
+        uint32_t new_tgt = 0;
+        if (branch && !pending) {
+            new_tgt = absolute ? (target & 0x7FFu) : static_cast<uint32_t>(static_cast<int32_t>(pc) + 1 + static_cast<int32_t>(target)) & 0x7FFu;
+            if (p.l_op == L_BAL || p.l_op == L_JALR) vi_set(p.l_ft & 15u, pc + 2);
+            new_branch = true;
+        }
+        if (end_in == 0) {
+            v->instructions += n + 1;
+            v->tpc = pending ? pend_tgt : pc + 1;
+            return;
+        }
+        if (end_in > 0) --end_in;
+        if (pending) { pc = pend_tgt; pending = false; } else ++pc;
+        if (new_branch) { pending = true; pend_tgt = new_tgt; }
+        if ((pf & PF_EBIT) && end_in < 0) end_in = 0;
+    }
+    v->instructions += max_pairs;
+    v->hit_limit = true;
+    v->tpc = pc;
+}
+}  // namespace
+
+static void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledProgram *program) {
     Ctx c;
     c.v = v;
     bool pending = false; uint32_t pend_tgt = 0;
@@ -476,10 +1082,33 @@ static void execute(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledPr
     v->hit_limit = false;
     for (uint64_t n = 0; n < max_pairs; ++n) {
         pc &= 0x7FF;
-        if (program && pc - program->entry < program->words.size()) program->step(c, pc);
-        else {
-            program = nullptr;
-            pair<false>(c, pc);
+        if (program && pc - program->entry < program->words.size()) {
+            program->step(c, pc);
+        } else {
+            // Fall back cleanly to the interpreter for the remaining budget.
+            if (pending || end_in >= 0) {
+                uint64_t raw;
+                std::memcpy(&raw, v->micro + pc * 8, 8);
+                DecodedPair p;
+                decode_pair_into(p, raw);
+                // Let the single-pair path run through standard upper/lower.
+                const uint32_t lo = static_cast<uint32_t>(raw), hi = static_cast<uint32_t>(raw >> 32);
+                const uint32_t lower_opc = lo >> 25;
+                if (!(hi & 0x80000000u) && (lower_opc == 1 || lower_opc == 0x40)) {
+                    const uint32_t fs = (lo >> 11) & 31, ft = (lo >> 16) & 31;
+                    std::memcpy(c.snap_vf[fs], v->vf[fs], sizeof v->vf[fs]);
+                    if (ft != fs && lower_opc == 0x40) std::memcpy(c.snap_vf[ft], v->vf[ft], sizeof v->vf[ft]);
+                }
+                c.snap_mac = v->mac; c.snap_status = v->status; c.snap_clip = v->clip;
+                c.branch = false; c.absolute = false;
+                c.lower_word = lo; c.upper_word = hi;
+                if (hi & 0x80000000u) v->i_reg = vin(lo);
+                upper(c, hi, hi & 0x3Fu, (hi >> 6) & 31u);
+                if (!(hi & 0x80000000u) && lo != 0x8000033Cu) lower(c, lo, lower_opc, lo & 0x7FFu);
+            } else {
+                execute_interp(v, pc, max_pairs - n);
+                return;
+            }
         }
         v->vf[0][0] = v->vf[0][1] = v->vf[0][2] = 0; v->vf[0][3] = 0x3F800000u;
         v->vi[0] = 0;
@@ -488,7 +1117,10 @@ static void execute(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledPr
         if (c.branch && !pending) {
             uint32_t opc = c.lower_word >> 25;
             new_tgt = c.absolute ? (c.target & 0x7FF) : (uint32_t)((int32_t)pc + 1 + (int32_t)c.target) & 0x7FF;
-            if (opc == 0x21 || opc == 0x25) v->vi[(c.lower_word >> 16) & 15] = (uint16_t)(pc + 2);
+            if (opc == 0x21 || opc == 0x25) {
+                uint32_t rt = (c.lower_word >> 16) & 15;
+                if (rt) v->vi[rt] = (uint16_t)(pc + 2);
+            }
             new_branch = true;
         }
         if (end_in == 0) { v->tpc = pending ? pend_tgt : pc + 1; return; }
@@ -502,11 +1134,12 @@ static void execute(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledPr
 }
 
 void vu1_execute(VU1 *v, uint32_t pc, uint64_t max_pairs) {
-    execute(v, pc, max_pairs, nullptr);
+    execute_interp(v, pc, max_pairs);
 }
 
 bool vu1_execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs) {
     const auto *program = max_pairs ? vu1_lookup_compiled(*v, pc) : nullptr;
-    execute(v, pc, max_pairs, program);
+    if (program) execute_compiled(v, pc, max_pairs, program);
+    else execute_interp(v, pc, max_pairs);
     return program != nullptr;
 }

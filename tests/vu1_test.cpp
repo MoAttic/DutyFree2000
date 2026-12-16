@@ -305,6 +305,22 @@ static void test_pair_reads_old() {
     p.w[0] = (uint64_t(U(SUB, XYZW, 2, 1, 1)) << 32) | uint32_t(p.w[0]);
     run(v, p);
     CHECK(v->q == 5.f / 11.f && vf(v, 1, 0) == 6);
+    // Denormal flushing, negative zero MAC flags, masked FTOI clamp, and SQ snap hazard.
+    v = fresh(); Prog s;
+    v->vf[1][0] = 0x80000000u; // -0.0f
+    v->vf[1][1] = 0x00000001u; // denormal -> +0.0f
+    v->vf[1][2] = fb(1e38f);
+    v->vf[1][3] = fb(-1e38f);
+    setv(v, 2, 0.0f, 0.0f, 0.0f, 0.0f);
+    v->vf[2][0] = 0x80000000u; // -0.0f + -0.0f == -0.0f
+    s.add(U(ADD, X | Y, 2, 1, 3), NOPL);
+    s.add(U(FTOI4, Z | W, 4, 1, 0), NOPL);
+    s.add(U(ADD, XYZW, 1, 1, 1), Lw(0x01, XYZW, 0, 1, 5)); // upper updates vf1, SQ stores pre-upper vf1 to mem[5]
+    s.end(); run(v, s);
+    CHECK(v->vf[3][0] == 0x80000000u && v->vf[3][1] == 0x00000000u);
+    CHECK(v->vf[4][2] == 0x7FFFFFFFu && v->vf[4][3] == 0x80000000u);
+    uint32_t *m5 = reinterpret_cast<uint32_t *>(v->data + 5 * 16);
+    CHECK(m5[0] == 0x80000000u && m5[1] == 0x00000001u && bf(m5[2]) == 1e38f);
 }
 
 int main() {
