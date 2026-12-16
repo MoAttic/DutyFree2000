@@ -123,6 +123,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
           DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ nlohmann-json3-dev zlib1g-dev ccache clamav
           if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then

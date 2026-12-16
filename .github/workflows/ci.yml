@@ -73,6 +73,7 @@ jobs:
             ccache-test-${{ matrix.preset }}-
       - name: Install dependencies
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
           DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev g++ pkg-config libsdl2-dev nlohmann-json3-dev zlib1g-dev ccache
       - name: Build and test (${{ matrix.preset }})
@@ -116,6 +117,7 @@ jobs:
       - name: Install platform toolchain
         shell: bash
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
           case "${{ matrix.platform }}" in
             windows)
@@ -201,6 +203,7 @@ jobs:
       - name: Install verification tools
         shell: bash
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
           DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
           if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
