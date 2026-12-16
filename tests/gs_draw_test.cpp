@@ -515,7 +515,8 @@ static void raster_workload() {
     check_frame();
 }
 
-static void modulated_stq_strip(int palette, int frame, bool blend, bool mipmapped) {
+static void modulated_stq_strip(int palette, int frame, bool blend, bool mipmapped, int alpha_mode = 0x44,
+                                bool zmask = false, int ztest = 2) {
     target(frame);
     constexpr uint64_t texture = 0x1000, mip = 0x1400, clut = 0x1800;
     for (int i = 0; i < 256; ++i)
@@ -537,8 +538,8 @@ static void modulated_stq_strip(int palette, int frame, bool blend, bool mipmapp
                       1ull << 34 | clut << 37 | uint64_t(palette) << 51 | 1ull << 61);
     reg(R_MIPTBP1_1, mip | 2ull << 14);
     reg(R_TEX1_1, mipmapped ? (1ull << 2 | 1ull << 5 | 5ull << 6) : (1ull << 5 | 1ull << 6));
-    reg(R_ZBUF_1, 0x40 | 2ull << 24);
-    reg(R_ALPHA_1, 0x44);
+    reg(R_ZBUF_1, 0x40 | 2ull << 24 | (zmask ? (1ull << 32) : 0ull));
+    reg(R_ALPHA_1, alpha_mode);
     reg(R_DTHE, 1);
     reg(R_DIMX, 0x0123456701234567ull);
     auto stq_vtx = [](int x, int y, float s, float t, float q, uint32_t rgba, uint32_t z) {
@@ -556,11 +557,12 @@ static void modulated_stq_strip(int palette, int frame, bool blend, bool mipmapp
         stq_vtx(0, 128, 0.1f, 1.3f, 0.5f, 0x407283ff, 0x9000);
         stq_vtx(128, 128, 1.4f, 1.5f, 0.35f, 0x6090a0c0, 0x9500);
     };
+    const int base_test = (1 << 16) | (ztest << 17);
     std::vector<uint32_t> initial(gs_vram, gs_vram + (1u << 20));
-    draw(0x50003); // ATE ALWAYS forces fallback path.
+    draw(base_test | 3); // ATE ALWAYS forces fallback path.
     std::vector<uint32_t> expected(gs_vram, gs_vram + initial.size());
     std::copy(initial.begin(), initial.end(), gs_vram);
-    draw(0x50000); // Fast modulated STQ path.
+    draw(base_test); // Fast modulated STQ path.
     CHECK(std::equal(expected.begin(), expected.end(), gs_vram));
 }
 
@@ -579,8 +581,13 @@ int main() {
         for (bool blend : {false, true})
             for (int palette : {PSMCT32, PSMCT16}) {
                 modulated_strip(palette, frame, blend);
-                for (bool mipmapped : {false, true})
+                for (bool mipmapped : {false, true}) {
                     modulated_stq_strip(palette, frame, blend, mipmapped);
+                    if (blend) {
+                        modulated_stq_strip(palette, frame, true, mipmapped, 0x88, false, 2);
+                        modulated_stq_strip(palette, frame, true, mipmapped, 0x88, true, 1);
+                    }
+                }
             }
     fractional_triangle();
     raster_workload();
