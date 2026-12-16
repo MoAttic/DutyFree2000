@@ -7,7 +7,7 @@ On Windows and Linux, choose your install folder and shortcuts after setup verif
 The default Windows folder is %LOCALAPPDATA%\Programs\DutyFree2000.
 On Android, open DutyFree2000Installer, select your disc image, and install DutyFree2000 when prompted.
 On Linux, open dutyfree2000 or DutyFree2000.desktop in the edition folder to play again.
-Linux requires the SDL2 runtime and X11 for setup.
+Linux requires the SDL2 runtime.
 
 Supported editions: USA v2.00, USA v1.10, and Europe.
 Project home: https://github.com/MoAttic/DutyFree2000
