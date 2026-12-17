@@ -37,7 +37,8 @@ void mmio_write128(uint32_t addr, const uint8_t *q);
 void gs_init();
 uint64_t gs_priv_read(uint32_t off);
 void gs_priv_write(uint32_t off, uint64_t v);
-void gs_vblank();
+// The field ends. The display state always advances. The frame is only converted and shown when display is set.
+void gs_vblank(bool display = true);
 // A stream of quad words for the GIF. path is 1 (VU1 XGKICK), 2 (VIF1 DIRECT), 3 (DMA channel 2).
 void gif_write(const uint8_t *q, uint32_t nqw, int path);
 uint32_t gif_stat();

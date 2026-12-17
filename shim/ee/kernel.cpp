@@ -5,6 +5,7 @@
 // thread waited, so a headless run never sleeps unless TS_REALTIME is set.
 #include <time.h>
 #include "sys/sys_public.h"
+#include "sys/sys_frame.h"
 #if defined(_WIN32)
 #include <windows.h>
 #include <mmsystem.h>
@@ -97,14 +98,17 @@ uint32_t g_stat = 0, g_mask = 0, g_pending_intc = 0, g_pending_dmac = 0, g_dmac_
 uint32_t g_gp_default = 0;
 uint64_t g_next_vblank = 0, g_next_vbloff = 0, g_vblanks = 0;
 uint64_t g_host_menu_ns = 0;
-bool g_in_irq = false, g_realtime = false;
+bool g_in_irq = false, g_realtime = false, g_frame_stats = false;
+uint64_t g_frame_stats_limit = 0;
+dfs::sys::FrameProfile g_profile;
+dfs::sys::VblankClock g_vclock(16683333, 2);
 uint64_t g_vblank_ns = 16683333;   // 59.94 Hz NTSC default; SetGsCrt switches PAL to 20000000 (50 Hz)
 const uint64_t ALARM_TICK_NS = 63552;  // one tick is one horizontal line, 15734 per second
 }  // namespace
 
 void (*k_vblank_hook)() = nullptr;
 void k_exclude_host_menu_time(uint64_t ns) { g_host_menu_ns += ns; }
-void k_set_vblank_ns(uint64_t ns) { if (ns) g_vblank_ns = ns; }
+void k_set_vblank_ns(uint64_t ns) { if (ns) { g_vblank_ns = ns; g_vclock.set_period(ns); } }
 
 // The clock of the program. With TS_REALTIME it is the host clock. Without it the clock is the work done: each
 // backward branch, each call and each pair of the VU1 costs a fixed time, so a slow host does not make the
@@ -276,18 +280,39 @@ static void deliver() {
     if (g_next_vblank == 0) g_next_vblank = now + g_vblank_ns;
     if (g_next_vbloff && now >= g_next_vbloff) { g_next_vbloff = 0; k_intc_raise(3); }
     if (g_realtime) {
-        if (now >= g_next_vblank) {
+        // The guest clock is a fixed rate wall clock. A frame that was slow to draw or show owes the fields it
+        // missed, up to a small bound, so the game keeps its speed whatever the display costs. Only the last
+        // owed field is converted and shown.
+        if (g_vclock.next() == 0) g_vclock.due(now);
+        const uint32_t owed = g_vclock.due(now);
+        g_next_vblank = g_vclock.next();
+        for (uint32_t i = 0; i < owed; ++i) {
             ++g_vblanks;
-            gs_vblank();
+            const uint64_t host_start = dfs::sys::monotonic_ns();
+            gs_vblank(i + 1 == owed);
             if (k_vblank_hook) k_vblank_hook();
             audio_vblank();
+            if (g_frame_stats) {
+                const uint64_t host_end = dfs::sys::monotonic_ns();
+                g_profile.frame(host_start, host_end - host_start);
+                if (g_vblanks % 600 == 0) g_profile.report(stderr, "vblank");
+                // TS_FRAMESTATS=N with N above one ends the run after N fields, for the frame timing test.
+                if (g_frame_stats_limit > 1 && g_vblanks == g_frame_stats_limit) {
+                    g_profile.report(stderr, "vblank");
+                    std::fflush(stderr);
+                    std::_Exit(0);
+                }
+            }
             k_intc_raise(2);
-            // Keep steady 59.94/50 Hz cadence across normal jitter, but after a slow
-            // frame overrun advance a full interval from after instead of firing a burst vblank.
-            uint64_t after = k_now_ns();
-            g_next_vbloff = after + 1400000;
-            const uint64_t next = g_next_vblank + g_vblank_ns;
-            g_next_vblank = (next >= after + g_vblank_ns / 2) ? next : (after + g_vblank_ns);
+            g_next_vbloff = k_now_ns() + 1400000;
+            // Each owed field reaches the guest as its own interrupt.
+            if (i + 1 < owed) {
+                while (g_pending_intc) {
+                    int cause = __builtin_ctz(g_pending_intc);
+                    g_pending_intc &= ~(1u << cause);
+                    if (g_mask & (1u << cause)) run_handlers(g_intc[cause], cause, 0);
+                }
+            }
         }
     } else {
         while (now >= g_next_vblank) {
@@ -347,6 +372,9 @@ void k_init() {
     worker_error = nullptr;
 #endif
     g_host_menu_ns = 0;
+    g_frame_stats = std::getenv("TS_FRAMESTATS") != nullptr;
+    g_frame_stats_limit = g_frame_stats ? std::strtoull(std::getenv("TS_FRAMESTATS"), nullptr, 10) : 0;
+    g_vclock.restart();
     g_realtime = std::getenv("TS_REALTIME") != nullptr ||
                  (std::getenv("TS_WINDOW") != nullptr && std::getenv("TS_NO_REALTIME") == nullptr);
 #ifdef _WIN32

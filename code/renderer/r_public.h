@@ -26,7 +26,8 @@ Layout layout(sys::Size source, sys::Size output, const TsOptions &options);
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
 class FramePacer {
     uint64_t next_ns = 0;
-    int hz = 0;
+    uint64_t last_ns = 0, field_ns = 0;
+    int hz = 0, every = 0, counted = 0;
 public:
     bool due(uint64_t now_ns, const TsOptions &options);
 };

@@ -347,10 +347,10 @@ void gs_priv_write(uint32_t off, uint64_t v) {
     }
     g_priv_other[off] = v;
 }
-void gs_vblank() {
+void gs_vblank(bool display) {
     gs_csr |= 8;
     if (!(gs_imr & 0x800)) k_intc_raise(0);
-    draw_frame_present();
+    if (display) draw_frame_present();
 }
 
 void gs_stats(FILE *f) {

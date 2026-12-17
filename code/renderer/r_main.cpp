@@ -47,11 +47,39 @@ bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
     if (hz != options.cap_hz) {
         hz = options.cap_hz;
         next_ns = now_ns;
+        last_ns = 0;
+        every = 0;
     }
-    if (now_ns < next_ns) return false;
-    // Keep the original cadence across late uploads. Consume missed slots at once.
     const uint64_t period = 1000000000ULL / hz;
-    next_ns += (1 + (now_ns - next_ns) / period) * period;
+    // Learn the field interval from the calls themselves. A cap that is a whole number of fields, such as 30 on
+    // a 59.94 Hz game, shows every Nth field. A time grid would drift against the fields and slip a field now and
+    // then, which is a visible hitch.
+    if (last_ns && now_ns > last_ns && now_ns - last_ns >= period / 8 && now_ns - last_ns <= 2 * period) {
+        const uint64_t gap = now_ns - last_ns;
+        field_ns = field_ns ? (field_ns * 7 + gap) / 8 : gap;
+    }
+    last_ns = now_ns;
+    if (field_ns) {
+        const double ratio = double(period) / double(field_ns);
+        const int whole = int(ratio + 0.5);
+        const int fields = whole >= 2 && ratio > whole * 0.97 && ratio < whole * 1.03 ? whole : 0;
+        if (fields != every) {
+            every = fields;
+            counted = fields - 1;
+        }
+        if (fields) {
+            if (++counted < fields) return false;
+            counted = 0;
+            next_ns = now_ns + period;
+            return true;
+        }
+    }
+    // A field that arrives a little early still takes its slot, so host wakeup jitter cannot push a
+    // frame to the following field and make the cadence stutter.
+    const uint64_t slot_ns = now_ns + period / 8;
+    if (slot_ns < next_ns) return false;
+    // Keep the original cadence across late uploads. Consume missed slots at once.
+    next_ns += (1 + (slot_ns - next_ns) / period) * period;
     return true;
 }
 
