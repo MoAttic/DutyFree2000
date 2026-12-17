@@ -262,6 +262,8 @@ int main(int argc, char **argv) {
     auto targets = read_str(root / "cmake/installer.cmake");
     assert(targets.find("shimmy_add_win32_manifest_and_icon(") != std::string::npos);
     assert(targets.find("shimmy_add_run_bundle(") != std::string::npos);
+    auto shimmy_cmake = read_str(root / "cmake/shimmy.cmake");
+    assert(shimmy_cmake.find("shimmy_patch_sdl3_wayland(") != std::string::npos);
     for (const auto &file : fs::directory_iterator(root / "packaging/windows")) {
         assert(file.path().extension() != ".rc");
         assert(file.path().extension() != ".manifest");
