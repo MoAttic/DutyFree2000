@@ -200,6 +200,102 @@ static void staging_checks() {
     menu.close();
 }
 
+// Ruling 2121: on APPLY CHANGES? NO discards and exits to the parent, Back cancels to the panel,
+// and YES applies and exits to the parent.
+static void apply_exit_checks() {
+    Fake settings;
+    OptionsMenu menu(settings, OptionsPlatform::Desktop);
+    auto enter = [&](size_t row) { menu.focus(row); menu.step(OptionsKey::Confirm); };
+    auto go_back = [&] { enter(menu.rows().size() - 1); };
+    menu.open(OptionsContext::Pause);
+    enter(0);
+    enter(0);
+    assert(menu.page() == Page::Display);
+    menu.focus(1);
+    menu.step(OptionsKey::Right);
+    assert(menu.dirty() && menu.staged().resolution == 1 && settings.value.resolution == 0);
+
+    go_back();
+    assert(menu.page() == Page::Apply && menu.selected() == 0);
+    menu.step(OptionsKey::Back);
+    assert(menu.page() == Page::Display && menu.selected() == menu.rows().size() - 1);
+    assert(menu.dirty() && menu.staged().resolution == 1 && settings.requests == 0);
+
+    go_back();
+    menu.step(OptionsKey::Down);
+    assert(menu.page() == Page::Apply && menu.selected() == 1 && menu.rows()[1].label == "NO");
+    menu.step(OptionsKey::Confirm);
+    assert(menu.page() == Page::Video && menu.selected() == 0 && menu.title() == "Video Options");
+    assert(!menu.dirty() && menu.staged() == settings.value && settings.requests == 0);
+    assert(settings.value.resolution == 0 && menu.rows().back().label == "Go Back");
+    enter(0);
+    assert(menu.page() == Page::Display && menu.rows()[1].value == "Auto");
+    go_back();
+    assert(menu.page() == Page::Video && settings.requests == 0);
+    go_back();
+    assert(menu.page() == Page::Root);
+
+    enter(2);
+    enter(1);
+    enter(0);
+    assert(menu.page() == Page::Gamepad);
+    menu.focus(1);
+    menu.step(OptionsKey::Right);
+    assert(menu.dirty() && menu.staged().invert_look == 1);
+    go_back();
+    menu.focus(1);
+    menu.step(OptionsKey::Confirm);
+    assert(menu.page() == Page::Configure && menu.selected() == 0 && !menu.dirty());
+    assert(settings.value.invert_look == 0 && settings.requests == 0);
+
+    enter(0);
+    menu.focus(1);
+    menu.step(OptionsKey::Right);
+    go_back();
+    menu.step(OptionsKey::Confirm);
+    assert(menu.page() == Page::Configure && !menu.dirty());
+    assert(settings.value.invert_look == 1 && settings.requests == 1);
+    menu.close();
+}
+
+// Ruling 2120: mobile builds hide the Windowed and Fullscreen display modes with the Display Mode row.
+static void mobile_display_checks() {
+    static_assert(host_options_platform() == OptionsPlatform::Desktop);
+    Fake settings;
+    auto display_rows = [&](OptionsPlatform platform) {
+        OptionsMenu menu(settings, platform);
+        assert(menu.platform() == platform);
+        menu.open(OptionsContext::Main);
+        menu.step(OptionsKey::Confirm);
+        menu.step(OptionsKey::Confirm);
+        assert(menu.page() == Page::Display);
+        return menu.rows();
+    };
+    const auto desktop = display_rows(OptionsPlatform::Desktop);
+    assert(desktop.size() == 8 && desktop[0].label == "Display Mode" && desktop[0].value == "Windowed");
+    assert(OptionsMenu(settings).platform() == OptionsPlatform::Desktop);
+
+    for (int mode = 0; mode < 3; ++mode) {
+        settings.value.display_mode = mode;
+        const auto mobile = display_rows(OptionsPlatform::Mobile);
+        assert(mobile.size() == 7 && mobile[0].label == "Resolution");
+        for (size_t row = 0; row + 1 < desktop.size(); ++row) assert(mobile[row].label == desktop[row + 1].label);
+        for (const auto &row : mobile) {
+            assert(row.label != "Display Mode");
+            assert(row.value != "Windowed" && row.value != "Fullscreen" && row.value != "Borderless");
+        }
+    }
+
+    settings.value = {};
+    OptionsMenu menu(settings, OptionsPlatform::Mobile);
+    menu.open(OptionsContext::Main);
+    menu.step(OptionsKey::Confirm);
+    menu.step(OptionsKey::Confirm);
+    menu.step(OptionsKey::Right);
+    assert(menu.staged().resolution == 1 && menu.staged().display_mode == 0);
+    menu.close();
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     auto fresh = (fs::path(argv[1]) / "options.XXXXXX").string();
@@ -266,6 +362,8 @@ int main(int argc, char **argv) {
     assert(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);
 
     staging_checks();
+    apply_exit_checks();
+    mobile_display_checks();
     Counting counting(store);
     OptionsMenu menu(counting);
     auto key = [&](OptionsKey value) { assert(menu.open()); menu.step(value); };

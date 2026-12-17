@@ -75,6 +75,32 @@ static void mapping() {
     assert(menu_layout(Page::Root, true, 0, 800, 600).view.map({0, 0}, 800, 600));
 }
 
+// Ruling 2120: APPLY CHANGES? is a compact centred dialog, never the full options panel.
+static void apply_dialog() {
+    for (const bool full_screen : {false, true}) {
+        const auto panel = menu_layout(Page::Sound, full_screen, 0, 800, 600);
+        const auto dialog = menu_layout(Page::Apply, full_screen, 1, 800, 600);
+        const auto &clip = dialog.view.clip;
+        assert(dialog.view.zoom == 2 && dialog.view.page == PointerPage::Options);
+        assert(clip == (MenuRect{208, 230, 384, 140}));
+        assert(clip.width * clip.height * 4 < panel.view.clip.width * panel.view.clip.height);
+        assert(dialog.margin == 208 && dialog.left == 232 && dialog.top == 288);
+        assert(dialog.visible == 2 && dialog.first == 0 && dialog.line == panel.line);
+        assert(dialog.top - int(clip.y) == panel.top - int(panel.view.clip.y));
+        assert(clip.y + clip.height - (dialog.top + dialog.visible * dialog.line) == 38);
+        assert(dialog.row_at({16, 29}, 2) == 0 && dialog.row_at({16, 40}, 2) == 1);
+        assert(dialog.row_at({16, 51}, 2) == -1 && dialog.row_at({16, 26}, 2) == -1);
+        const auto yes = dialog.view.map({240, 300}, 800, 600);
+        assert(yes && std::abs(yes->x - 16) < 0.001 && std::abs(yes->y - 35) < 0.001);
+        assert(dialog.row_at(*yes, 2) == 0);
+        assert(!dialog.view.map({200, 300}, 800, 600) && !dialog.view.map({400, 220}, 800, 600));
+        assert(!dialog.view.map({400, 380}, 800, 600) && !dialog.view.map({600, 300}, 800, 600));
+    }
+    const auto small = menu_layout(Page::Apply, false, 0, 300, 60);
+    assert(small.view.zoom == 1 && small.view.clip == (MenuRect{54, 0, 192, 60}));
+    assert(small.row_at({16, 40}, 2) == 1);
+}
+
 static void dispatch(Harness &h) {
     assert(!h.pointer.visible());
     h.click(PointerButton::Left, h.row(0));
@@ -197,6 +223,7 @@ static void gestures(Harness &h) {
 int main(int argc, char **argv) {
     assert(argc == 2);
     mapping();
+    apply_dialog();
     const auto path = std::filesystem::path(argv[1]) / "pointer-options";
     Harness harness(path);
     dispatch(harness);

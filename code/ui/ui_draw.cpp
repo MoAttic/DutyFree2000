@@ -132,10 +132,10 @@ void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, InputFamily
     const auto rows = menu.rows();
     const auto &[view, margin, left, top, line, visible, first] = layout;
     const int scale = view.zoom, panel_width = int(view.clip.width);
-    const sys::Rect clip{margin, margin, panel_width, int(view.clip.height)};
+    const sys::Rect clip{margin, int(view.clip.y), panel_width, int(view.clip.height)};
     sys::clip(&clip);
     fill(clip, style.panel);
-    text(left, margin + 8 * scale, scale * 2, menu.title(), style.accent);
+    text(left, clip.y + 8 * scale, scale * 2, menu.title(), style.accent);
     const int count = std::min(visible, int(rows.size()) - first);
     for (int offset = 0; offset < count; ++offset) {
         int index = first + offset;
@@ -150,13 +150,13 @@ void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, InputFamily
             text(layout.value_left(), y, scale, "<", ink);
             text(layout.value_right(), y, scale, ">", ink);
         }
-        const int end = arrows ? layout.value_right() - 3 * scale : view.width - margin - 12 * scale;
+        const int end = arrows ? layout.value_right() - 3 * scale : margin + panel_width - 12 * scale;
         const int avail = std::max(0, end - layout.value_left() - 7 * scale);
         std::string value = row.value;
         while (!value.empty() && measure_text(scale, value) > avail) value.pop_back();
         text(end - measure_text(scale, value), y, scale, value, ink);
     }
-    const int footer_y = view.height - margin - 15 * scale;
+    const int footer_y = clip.y + clip.h - 15 * scale;
     if (menu.error().empty()) {
         prompts(family, left, footer_y, scale, style.accent);
     } else {

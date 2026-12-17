@@ -35,6 +35,19 @@ std::optional<MenuPoint> MenuViewport::map(MenuPoint point, int window_width, in
 
 MenuLayout menu_layout(Page page, bool full_screen, size_t selected, int width, int height) {
     const int zoom = std::max(1, std::min(width / 340, height / 220));
+    if (page == Page::Apply) {
+        // APPLY CHANGES? is a compact centred dialog: title, YES and NO rows, then the prompt footer.
+        const int line = 11 * zoom;
+        const int panel_width = std::min(width, apply_dialog_width * zoom);
+        const int panel_height = std::min(height, apply_dialog_height * zoom);
+        const int x = (width - panel_width) / 2, y = (height - panel_height) / 2;
+        const MenuRect clip{double(x), double(y), double(panel_width), double(panel_height)};
+        MenuRect normalized{};
+        if (width > 0 && height > 0)
+            normalized = {clip.x / width, clip.y / height, clip.width / width, clip.height / height};
+        return {{pointer_page(page), normalized, clip, width, height, zoom},
+                x, x + 12 * zoom, y + 29 * zoom, line, 2, 0};
+    }
     const int margin = full_screen ? 0 : 10 * zoom;
     const int panel_width = std::max(0, width - 2 * margin);
     const int panel_height = std::max(0, height - 2 * margin);
@@ -51,7 +64,7 @@ MenuLayout menu_layout(Page page, bool full_screen, size_t selected, int width, 
 
 int MenuLayout::row_at(MenuPoint point, int count) const {
     const int zoom = view.zoom;
-    const MenuRect rows{double((left - margin) / zoom - 4), double((top - margin) / zoom - 2),
+    const MenuRect rows{double((left - margin) / zoom - 4), double((top - int(view.clip.y)) / zoom - 2),
                         view.clip.width / zoom - 16, double(visible * line / zoom)};
     if (!rows.contains(point)) return -1;
     const int row = first + int((point.y - rows.y) / (line / zoom));

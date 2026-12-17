@@ -45,6 +45,8 @@ struct MenuLayout {
     int value_right() const;
     OptionsKey click_at(MenuPoint point, bool value_row) const;
 };
+// APPLY CHANGES? dialog size in zoom units, sized to the title, the YES and NO rows and the prompts.
+constexpr int apply_dialog_width = 192, apply_dialog_height = 70;
 MenuLayout menu_layout(Page page, bool full_screen, size_t selected, int width, int height);
 
 enum class PointerButton { Left, Right };

@@ -210,6 +210,12 @@ int main() {
     // Escape on the dirty panel opens APPLY CHANGES? and Return confirms YES.
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
+    // A second edit answered NO discards it and lands on the parent, so one Escape closes the menu.
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_LEFT);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_DOWN);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
     present({frame, {640, 480}});
     CHECK(returns == 1 && page == OptionsContext::Unavailable);
@@ -242,8 +248,10 @@ int main() {
     motion(640, 117);
     click(SDL_BUTTON_LEFT, 640, 117);
     // Right click on the dirty panel opens APPLY CHANGES? and a left click on YES applies.
+    // The compact dialog spans 576 by 210 pixels centred at 352, 343, so YES sits at 400, 448.
     click(SDL_BUTTON_RIGHT, 96, 117);
     click(SDL_BUTTON_LEFT, 96, 117);
+    click(SDL_BUTTON_LEFT, 400, 448);
     click(SDL_BUTTON_RIGHT, 96, 117);
     present({frame, {640, 480}});
     CHECK(returns == 2 && page == OptionsContext::Unavailable);

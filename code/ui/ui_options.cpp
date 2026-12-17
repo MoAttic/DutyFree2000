@@ -164,9 +164,11 @@ std::vector<OptionsMenu::Row> OptionsMenu::build_rows() {
         }, (page() != Page::Assign || assignable) && field.min != field.max &&
             (field.member != &TsOptions::cap_hz || options.cap_policy == 1), true);
     };
-    for (const auto &field : options_fields())
+    for (const auto &field : options_fields()) {
+        if (platform_ == OptionsPlatform::Mobile && field.member == &TsOptions::display_mode) continue;
         if (field.page == page() || (page() == Page::Enhanced && field.member == &TsOptions::widescreen))
             field_row(field);
+    }
 
     if (page() == Page::Enhanced) add("Reset to PS2 Fidelity", confirm_ ? "Confirm again" : "", [this](int) {
         if (confirm_) {

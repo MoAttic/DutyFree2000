@@ -9,6 +9,15 @@
 #include <vector>
 
 enum class OptionsContext { Unavailable, Main, Pause };
+// Mobile builds run full screen always, so the Display Mode row with Windowed and Fullscreen stays hidden.
+enum class OptionsPlatform { Desktop, Mobile };
+constexpr OptionsPlatform host_options_platform() {
+#ifdef __ANDROID__
+    return OptionsPlatform::Mobile;
+#else
+    return OptionsPlatform::Desktop;
+#endif
+}
 OptionsKey options_action(int code);
 struct TsOptions : InputOptions {
     int display_mode, resolution, render_scale, unlock, cap_policy, cap_hz, vsync;
@@ -38,7 +47,9 @@ struct OptionsSettings {
 
 class OptionsMenu : public PointerMenu {
 public:
-    explicit OptionsMenu(OptionsSettings &store) : store_(store) {}
+    explicit OptionsMenu(OptionsSettings &store, OptionsPlatform platform = host_options_platform())
+        : store_(store), platform_(platform) {}
+    OptionsPlatform platform() const { return platform_; }
     bool open() const { return open_; }
     Page page() const { return path_.back().page; }
     size_t selected() const { return path_.back().selection; }
@@ -68,6 +79,7 @@ private:
     void leave();
     void resolve(bool apply);
     OptionsSettings &store_;
+    OptionsPlatform platform_;
     std::optional<TsOptions> staged_;
     bool open_ = false, quit_ = false, capture_ = false, confirm_ = false;
     OptionsContext context_ = OptionsContext::Unavailable;
