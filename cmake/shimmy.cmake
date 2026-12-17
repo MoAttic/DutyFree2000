@@ -47,7 +47,7 @@ if(NOT DF_SHIMMY_DIR)
   include(FetchContent)
   set(shimmy_repo https://github.com/MoAttic/Shimmy.git)
   FetchContent_Declare(shimmy GIT_REPOSITORY "${shimmy_repo}"
-    GIT_TAG d2748fe6f65621c443afbead38b3fcf62fb77df8)
+    GIT_TAG 9f9e912ba5d916dc91aac058b8c7cc5e5e1799af)
   FetchContent_MakeAvailable(shimmy)
   set(DF_SHIMMY_DIR "${shimmy_SOURCE_DIR}")
 else()

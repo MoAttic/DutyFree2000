@@ -123,7 +123,7 @@ if(DF_PLATFORM STREQUAL "android")
   endif()
   include("${shimmy}/cmake/ShimmyAndroidApk.cmake")
   if(DF_ANDROID_TEST_KEY)
-    set(signing GENERATED_KEY)
+    set(signing TEST_KEY)
   elseif(DEFINED ENV{KEYSTORE} AND NOT "$ENV{KEYSTORE}" STREQUAL "")
     set(signing KEYSTORE "$ENV{KEYSTORE}" KEYSTORE_PASSWORD_ENV STORE_PASSWORD)
   else()
@@ -133,16 +133,15 @@ if(DF_PLATFORM STREQUAL "android")
     WORK_DIR "${work_dir}/apk" OUTPUT "${abs_out}" ${signing}
     VERSION_NAME "${DF_VERSION}" VERSION_CODE "${DF_CODE}"
     GAME_ID dutyfree2000 TITLE DutyFree2000
-    GAME_PACKAGE_ID org.dutyfree2000 INSTALLER_PACKAGE_ID org.dutyfree2000.installer
+    PACKAGE_ID org.dutyfree2000
     MEDIA_LABEL "TimeSplitters disc image" MEDIA_EXTENSIONS iso bin chd
     LOGO_PNG "${DF_ROOT}/assets/dutyfree2000-title.png"
-    INSTALLER_ICON_PNG "${DF_ROOT}/assets/dutyfree2000-installer-icon.png"
-    GAME_ICON_PNG "${DF_ROOT}/assets/dutyfree2000-game-icon.png"
-    INSTALLER_NATIVE_LIBRARY dfinstaller INSTALLER_NATIVE_LIBS "${work_dir}/native/libdfinstaller.so"
+    ICON_PNG "${DF_ROOT}/assets/dutyfree2000-game-icon.png"
+    EXTRACTOR_LIBRARY dfinstaller EXTRACTOR_NATIVE_LIBS "${work_dir}/native/libdfinstaller.so"
     GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY dutyfree2000
     GAME_NATIVE_LIBS "${work_dir}/native/libdutyfree2000.so"
-    UNPACK_ASSET_DIR edition UNPACK_MARKER_FILE disc.bin
-    INSTALLER_ASSETS "LICENSE=${DF_ROOT}/LICENSE" "README.txt=${DF_ROOT}/packaging/README.txt")
+    DATA_DIR edition DATA_MARKER_FILE disc.bin
+    GAME_ASSETS "LICENSE=${DF_ROOT}/LICENSE" "README.txt=${DF_ROOT}/packaging/README.txt")
 else()
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/setup" ${common}
     -DDF_BUILD_INSTALLER=ON "-DDF_SHIMMY_DIR=${shimmy}" "-DDF_OUTPUT=${abs_out}")

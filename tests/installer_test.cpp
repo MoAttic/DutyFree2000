@@ -95,11 +95,10 @@ int main(int argc, char **argv) {
            "60c143ffdddbb48741cafe4319070ef33befeb39504ae8b160317eb78bf30012");
 
     const auto package = read_str(root / "packaging/build.cmake");
-    for (auto option : {"shimmy_android_apk(", "GAME_ACTIVITY NATIVE", "UNPACK_ASSET_DIR edition",
-                        "GAME_PACKAGE_ID org.dutyfree2000", "INSTALLER_PACKAGE_ID org.dutyfree2000.installer"})
+    for (auto option : {"shimmy_android_apk(", "GAME_ACTIVITY NATIVE", "DATA_DIR edition", "DATA_MARKER_FILE disc.bin",
+                        "PACKAGE_ID org.dutyfree2000", "EXTRACTOR_LIBRARY dfinstaller", "ICON_PNG"})
         assert(package.find(option) != std::string::npos);
     assert(read_str(root / "assets/dutyfree2000-game-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
-    assert(read_str(root / "assets/dutyfree2000-installer-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
 
     // Metadata and tag validation.
     auto versions = df::load_versions(root / "data/versions.json");
@@ -304,9 +303,8 @@ int main(int argc, char **argv) {
         for (auto library : {"libwinpthread", "libstdc++", "libgcc", "SDL"})
             assert(imports.stdout_data.find(library) == std::string::npos);
 
-        assert(df::run_process({"unzip", "-j", apk.string(), "assets/game-template.apk",
-                                "lib/arm64-v8a/libdfinstaller.so"}, work).exit_code == 0);
-        assert(df::run_process({"unzip", "-j", "game-template.apk", "lib/arm64-v8a/libdutyfree2000.so"}, work).exit_code == 0);
+        assert(df::run_process({"unzip", "-j", apk.string(), "lib/arm64-v8a/libdfinstaller.so",
+                                "lib/arm64-v8a/libdutyfree2000.so"}, work).exit_code == 0);
     }
     auto run = [&](const std::vector<std::string> &command) {
         auto result = df::run_process(command, work);
@@ -318,10 +316,12 @@ int main(int argc, char **argv) {
         auto apk = fs::absolute(argv[2]) / df::release_names("v0.0.0").at("android");
         assert(std::getenv("ANDROID_HOME"));
         auto tools = fs::path(std::getenv("ANDROID_HOME")) / "build-tools/35.0.0";
-        run({(tools / "zipalign").string(), "-c", "-P", "16", "4", "game-template.apk"});
+        run({(tools / "zipalign").string(), "-c", "-P", "16", "4", apk.string()});
         run({(tools / "apksigner").string(), "verify", "--verbose", apk.string()});
-        auto config = run({"unzip", "-p", "game-template.apk", "assets/shimmy-game.properties"});
-        assert(config.find("unpackAssetDir=edition") != std::string::npos);
+        assert(df::run_process({"unzip", "-l", apk.string(), "assets/game-template.apk"}, work).exit_code != 0);
+        auto config = run({"unzip", "-p", apk.string(), "assets/shimmy-game.properties"});
+        assert(config.find("dataDir=edition") != std::string::npos);
+        assert(config.find("dataMarkerFile=disc.bin") != std::string::npos);
         assert(run({"readelf", "-d", "libdfinstaller.so"}).find("libSDL") == std::string::npos);
         assert(run({"nm", "-D", "libdfinstaller.so"}).find("nativeExtractMediaSet") != std::string::npos);
         auto symbols = df::run_process({"nm", "-DC", "libdutyfree2000.so"}, work);
