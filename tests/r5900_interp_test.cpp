@@ -31,7 +31,7 @@ static void test_edition_launch() {
         return 17;
     };
     std::ofstream(dir / "disc.bin") << "test";
-    assert(standalone_launch(name, boot, dir) == 2);
+    assert(standalone_launch(name, boot, dir) == 3);
     std::ofstream(dir / "SLES_500.78") << "test";
     assert(standalone_launch(name, boot, dir) == 17);
     fs::current_path(original);

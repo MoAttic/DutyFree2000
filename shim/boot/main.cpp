@@ -287,8 +287,18 @@ int main(int argc, char **argv) {
     char err[256]{};
     const bool have_paths = shimmy_paths_resolve(&game, &paths, err, sizeof(err)) &&
                             shimmy_paths_ensure(&paths, err, sizeof(err));
+#ifdef DFS_STANDALONE
+    const StandaloneArgs standalone_args = standalone_parse_args(argc, argv);
+#endif
 #if defined(TS_WITH_SDL) || defined(_WIN32)
+#ifdef DFS_STANDALONE
+    const bool headless = !is_crash_helper_invocation(argc, argv) &&
+                          (standalone_args.use_standalone
+                               ? (standalone_args.no_dialog || !standalone_has_display())
+                               : (argc > 1 && std::getenv("TS_WINDOW") == nullptr));
+#else
     const bool headless = !is_crash_helper_invocation(argc, argv) && argc > 1 && std::getenv("TS_WINDOW") == nullptr;
+#endif
 #else
     const bool headless = true;
 #endif
@@ -312,7 +322,16 @@ int main(int argc, char **argv) {
     signal(SIGUSR1, on_usr1);
 #endif
 #ifdef DFS_STANDALONE
-    if (argc == 1) return standalone_launch(argv[0], boot);
+    if (standalone_args.use_standalone) {
+        if (standalone_args.error) {
+            std::fprintf(stderr, "%s\n", standalone_args.error_message.c_str());
+            return 2;
+        }
+        StandaloneOptions options{};
+        options.disc_path = standalone_args.disc_path;
+        options.no_dialog = standalone_args.no_dialog;
+        return standalone_launch(argv[0], boot, options);
+    }
 #endif
     return dfs::run(argc, argv, 512u << 20, boot);
 }

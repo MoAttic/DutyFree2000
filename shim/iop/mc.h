@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <filesystem>
 // Resolve the memory card directory. Explicit overrides win, then portable.txt beside the binary,
-// then LOCALAPPDATA/DutyFree2000/memcards on Windows.
+// then LOCALAPPDATA/DutyFree2000/memcards on Windows, then XDG_DATA_HOME/dutyfree2000/memcards on Linux.
 std::filesystem::path mc_resolve_dir(const char *explicit_dir, const char *local_app_data, bool is_windows,
-                                     const std::filesystem::path &portable_dir = {});
+                                     const std::filesystem::path &portable_dir = {},
+                                     const char *xdg_data_home = nullptr,
+                                     const char *home = nullptr);
 // Mount the first image and leave the second slot empty.
 bool mc_set_dir(const char *dir);
 bool mc_set_slots(bool first, bool second);

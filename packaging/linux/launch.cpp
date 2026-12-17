@@ -5,6 +5,7 @@
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
 #include <unistd.h>
 #include <vector>
 
@@ -78,7 +79,10 @@ int main(int argc, char **argv) {
     if (const char *override_bin = std::getenv("DUTYFREE2000_BIN"); override_bin && *override_bin) {
         exec_system_binary(fs::path(override_bin), argc, argv);
     }
-    if (argc == 1) {
+    if (argc == 1 || (argc > 1 && argv[1] &&
+                      (std::string_view(argv[1]) == "--no-dialog" ||
+                       std::string_view(argv[1]) == "--disc" ||
+                       std::string_view(argv[1]).starts_with("--disc=")))) {
         if (fs::path system_bin = resolve_system_binary(); !system_bin.empty()) {
             exec_system_binary(system_bin, argc, argv);
         }

@@ -33,13 +33,21 @@ std::string packet_string(uint32_t a, size_t cap = 1024) {
 } // namespace
 
 std::filesystem::path mc_resolve_dir(const char *explicit_dir, const char *local_app_data, bool is_windows,
-                                     const std::filesystem::path &portable_dir) {
+                                     const std::filesystem::path &portable_dir,
+                                     const char *xdg_data_home, const char *home) {
     if (explicit_dir && *explicit_dir)
         return explicit_dir;
     if (!portable_dir.empty())
         return portable_dir / "memcards";
-    if (is_windows && local_app_data && *local_app_data)
-        return std::filesystem::path(local_app_data) / "DutyFree2000" / "memcards";
+    if (is_windows) {
+        if (local_app_data && *local_app_data)
+            return std::filesystem::path(local_app_data) / "DutyFree2000" / "memcards";
+        return "memcards";
+    }
+    if (xdg_data_home && *xdg_data_home)
+        return std::filesystem::path(xdg_data_home) / "dutyfree2000" / "memcards";
+    if (home && *home)
+        return std::filesystem::path(home) / ".local" / "share" / "dutyfree2000" / "memcards";
     return "memcards";
 }
 
@@ -64,8 +72,10 @@ bool mc_set_dir(const char *d) {
             directory = "memcards";
         }
     }
-#else
+#elif defined(__ANDROID__)
     directory = mc_resolve_dir(d, nullptr, false, portable);
+#else
+    directory = mc_resolve_dir(d, nullptr, false, portable, std::getenv("XDG_DATA_HOME"), std::getenv("HOME"));
 #endif
     for (unsigned i = 0; i < 2; ++i) {
         cards[i] = {};

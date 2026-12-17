@@ -322,6 +322,18 @@ int main(int argc, char **argv) {
     assert(mc_resolve_dir(nullptr, nullptr, false, detected_portable) == portable_root / "memcards");
     assert(mc_resolve_dir("/custom/mc", fake_lad.c_str(), true, detected_portable) == fs::path("/custom/mc"));
 
+    // Linux non-portable installs default memcards under writable XDG_DATA_HOME/dutyfree2000/memcards.
+    fs::path fake_xdg = root / "xdg_data_home";
+    fs::path fake_home = root / "fake_home";
+    assert(mc_resolve_dir(nullptr, nullptr, false, {}, fake_xdg.c_str(), fake_home.c_str()) ==
+           fake_xdg / "dutyfree2000" / "memcards");
+    assert(mc_resolve_dir("", nullptr, false, {}, "", fake_home.c_str()) ==
+           fake_home / ".local" / "share" / "dutyfree2000" / "memcards");
+    assert(mc_resolve_dir("/custom/linux/mc", nullptr, false, {}, fake_xdg.c_str(), fake_home.c_str()) ==
+           fs::path("/custom/linux/mc"));
+    assert(mc_resolve_dir(nullptr, nullptr, false, detected_portable, fake_xdg.c_str(), fake_home.c_str()) ==
+           portable_root / "memcards");
+
     fs::path readonly_install = root / "program_files_ro";
     fs::create_directories(readonly_install);
     fs::permissions(readonly_install, fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);
@@ -332,6 +344,18 @@ int main(int argc, char **argv) {
     assert(fs::is_regular_file(fake_lad / "DutyFree2000" / "memcards" / "mc0.ps2"));
     assert(!fs::exists(readonly_install / "memcards"));
     mc_reset_state();
+#if !defined(_WIN32) && !defined(__ANDROID__)
+    {
+        const std::string saved_xdg = std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "";
+        assert(setenv("XDG_DATA_HOME", fake_xdg.c_str(), 1) == 0);
+        assert(mc_set_dir(nullptr));
+        assert(fs::is_regular_file(fake_xdg / "dutyfree2000" / "memcards" / "mc0.ps2"));
+        assert(!fs::exists(readonly_install / "memcards"));
+        mc_reset_state();
+        if (!saved_xdg.empty()) setenv("XDG_DATA_HOME", saved_xdg.c_str(), 1);
+        else unsetenv("XDG_DATA_HOME");
+    }
+#endif
     fs::current_path(saved_cwd);
     fs::permissions(readonly_install, fs::perms::owner_all, fs::perm_options::replace);
 

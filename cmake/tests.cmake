@@ -178,4 +178,40 @@ if(TARGET dfs_standalone)
     dfs_house(${name}_test)
     add_test(NAME ${name} COMMAND ${name}_test)
   endforeach()
+  if(NOT ANDROID)
+    add_executable(standalone_launch_test tests/standalone_launch_test.cpp)
+    target_link_libraries(standalone_launch_test PRIVATE dfs_standalone df_tools df_shimmy)
+    target_compile_options(standalone_launch_test PRIVATE -UNDEBUG)
+    dfs_house(standalone_launch_test)
+    add_dependencies(standalone_launch_test dutyfree2000)
+    add_test(NAME standalone_launch COMMAND standalone_launch_test
+             $<TARGET_FILE:dutyfree2000> "${CMAKE_CURRENT_BINARY_DIR}")
+
+    set(_df_synth_dir "${CMAKE_CURRENT_BINARY_DIR}/synthetic-standalone")
+    file(MAKE_DIRECTORY "${_df_synth_dir}")
+    string(SHA256 _df_sha_us20 "us-2.0")
+    string(SHA256 _df_sha_us11 "us-1.1")
+    string(SHA256 _df_sha_eu "eu")
+    file(CONFIGURE OUTPUT "${_df_synth_dir}/editions.inc" CONTENT
+      "{\"us-2.0\", \"${_df_sha_us20}\", \"SLUS_200.90\"},\n{\"us-1.1\", \"${_df_sha_us11}\", \"SLUS_200.90\"},\n{\"eu\", \"${_df_sha_eu}\", \"SLES_500.78\"},\n")
+    file(CONFIGURE OUTPUT "${_df_synth_dir}/versions.inc" CONTENT
+      "{\"us-2.0\", \"SLUS_200.90\", 6, \"${_df_sha_us20}\", \"{\\\"version\\\":\\\"us-2.0\\\"}\\n\", \"TimeSplitters (USA) (v2.00)\"},\n{\"us-1.1\", \"SLUS_200.90\", 6, \"${_df_sha_us11}\", \"{\\\"version\\\":\\\"us-1.1\\\"}\\n\", \"TimeSplitters (USA) (v1.10)\"},\n{\"eu\", \"SLES_500.78\", 2, \"${_df_sha_eu}\", \"{\\\"version\\\":\\\"eu\\\"}\\n\", \"TimeSplitters (Europe)\"},\n")
+    add_executable(standalone_extract_test
+      tests/standalone_extract_test.cpp
+      shim/boot/standalone.cpp
+      code/game/g_r5900_interp.cpp
+      packaging/native/install.cpp)
+    target_include_directories(standalone_extract_test BEFORE PRIVATE "${_df_synth_dir}")
+    target_include_directories(standalone_extract_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" packaging/native)
+    target_compile_definitions(standalone_extract_test PRIVATE
+      DF_EXTRACTOR_ONLY
+      DF_HAS_EMBEDDED_ICONS=1
+      DF_PACKAGE_SLUG="timesplitters"
+      DF_APP_VERSION="${DF_APP_VERSION}")
+    target_compile_options(standalone_extract_test PRIVATE -UNDEBUG -ffp-contract=off)
+    target_link_libraries(standalone_extract_test PRIVATE
+      dfs_shim df_elf df_chd_codecs df_shimmy df_tools ZLIB::ZLIB)
+    dfs_house(standalone_extract_test)
+    add_test(NAME standalone_extract COMMAND standalone_extract_test "${CMAKE_CURRENT_BINARY_DIR}")
+  endif()
 endif()

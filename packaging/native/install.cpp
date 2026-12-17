@@ -10,6 +10,7 @@
 
 namespace installer {
 
+#ifndef DF_EXTRACTOR_ONLY
 void write_runtime(const fs::path &binary, const char *first, const char *last) {
     auto game = output(binary);
     game.write(first, static_cast<std::streamsize>(reinterpret_cast<std::uintptr_t>(last) -
@@ -17,6 +18,7 @@ void write_runtime(const fs::path &binary, const char *first, const char *last) 
     game.close();
     std::ofstream(binary.parent_path() / "version.txt") << DF_INSTALLER_VERSION << '\n';
 }
+#endif
 
 std::string extract(const fs::path &source, const fs::path &stage, const Progress &progress,
                     const std::string &expected) {
@@ -54,6 +56,7 @@ std::string extract(const fs::path &source, const fs::path &stage, const Progres
     return version;
 }
 
+#ifndef DF_EXTRACTOR_ONLY
 std::string install(const fs::path &source, const fs::path &root, bool replace_existing,
                     const Progress &progress, const std::string &expected) {
     fs::create_directories(root);
@@ -108,6 +111,7 @@ std::string install(const fs::path &source, const fs::path &root, bool replace_e
         throw;
     }
 }
+#endif
 
 std::string validate_disc(const fs::path &path) {
     if (path.empty()) throw std::runtime_error("No disc selected. Browse for a TimeSplitters disc image.");
