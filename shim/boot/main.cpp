@@ -318,6 +318,7 @@ int main(int argc, char **argv) {
         bool active;
         ~CrashGuard() { if (active) shimmy_crash_uninstall(); }
     } crash_guard{crash_installed};
+    dfs::sys::apply_low_end_env_hints();
 #ifdef SIGUSR1
     signal(SIGUSR1, on_usr1);
 #endif

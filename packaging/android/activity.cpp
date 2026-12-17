@@ -215,6 +215,7 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity *activity, void *, size
         app->root = activity->internalDataPath;
         dfs::sys::android_preferences(app->root);
         watch_crashes(app->root);
+        dfs::sys::apply_low_end_env_hints();
     }
     activity->instance = app;
     activity->callbacks->onNativeWindowCreated = on_window_created;

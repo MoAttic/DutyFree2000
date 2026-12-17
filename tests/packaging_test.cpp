@@ -573,18 +573,60 @@ int main(int argc, char **argv) {
             "game_id=dutyfree2000\n"
             "title=DutyFree2000\n"
             "version=0.1.0-unstable.1\n"
+            "build_commit=6c759367\n"
             "platform=linux\n"
+            "arch=x86_64\n"
             "signal=11\n"
-            "signal_name=SIGSEGV\n";
+            "signal_name=SIGSEGV\n"
+            "program_counter=0x0000000000000000\n"
+            "stack_pointer=0x00007fff00001000\n"
+            "module_base=0x0000555500000000\n"
+            "reg=RIP=0x0000000000000000\n"
+            "reg=RSP=0x00007fff00001000\n"
+            "stack_word=0x0000555500001234 dutyfree2000+0x1234\n"
+            "backtrace=0x0000000000000000\n"
+            "backtrace=0x0000555500001234 dutyfree2000+0x1234\n"
+            "module=0x0000555500000000 0x100000 dutyfree2000\n"
+            "end=1\n";
         ShimmyCrashRecord rec{};
         assert(shimmy_crash_parse_record(raw_crash, &rec));
-        char report[4096]{}, link[4096]{};
+        assert(std::string(rec.build_commit) == "6c759367");
+        assert(rec.has_stack_pointer && rec.stack_pointer == 0x00007fff00001000ULL);
+        assert(rec.register_count == 2 && std::string(rec.registers[0].name) == "RIP");
+        assert(rec.stack_word_count == 1 && rec.stack_words[0].resolved);
+        assert(std::string(rec.stack_words[0].module_name) == "dutyfree2000");
+        assert(rec.stack_words[0].module_offset == 0x1234ULL);
+        assert(rec.backtrace_count == 2 && rec.backtrace[1].resolved);
+        assert(rec.module_count == 1 && std::string(rec.modules[0].name) == "dutyfree2000");
+        char report[8192]{}, link[4096]{};
         assert(shimmy_crash_format_report(&rec, &desc, "last line\n", report, sizeof(report)) > 0);
-        assert(std::string(report).find("DutyFree2000") != std::string::npos);
-        assert(std::string(report).find("Shimmy") == std::string::npos);
-        assert(std::string(report).find("shimmy") == std::string::npos);
+        const std::string report_str(report);
+        assert(report_str.find("DutyFree2000") != std::string::npos);
+        assert(report_str.find("Build commit: 6c759367\n") != std::string::npos);
+        assert(report_str.find("\nRegisters:\n") != std::string::npos);
+        assert(report_str.find("RIP") != std::string::npos);
+        assert(report_str.find("\nStack words (from SP):\n") != std::string::npos);
+        assert(report_str.find("dutyfree2000+0x1234") != std::string::npos);
+        assert(report_str.find("\nBacktrace:\n") != std::string::npos);
+        assert(report_str.find("\nLoaded modules:\n") != std::string::npos);
+        assert(report_str.find("Shimmy") == std::string::npos);
+        assert(report_str.find("shimmy") == std::string::npos);
         assert(shimmy_crash_issue_link(&desc, &rec, report, 512, link, sizeof(link)));
         assert(std::string(link).find("https://github.com/MoAttic/DutyFree2000/issues/new?") == 0);
+
+        ShimmyCrashModule live_mods[SHIMMY_CRASH_MAX_MODULES]{};
+        const size_t live_mod_count = shimmy_crash_collect_modules(live_mods, SHIMMY_CRASH_MAX_MODULES);
+        assert(live_mod_count > 0);
+        uint64_t live_bt[SHIMMY_CRASH_MAX_BACKTRACE]{};
+        const size_t live_bt_count = shimmy_crash_capture_backtrace(live_bt, SHIMMY_CRASH_MAX_BACKTRACE);
+        assert(live_bt_count >= 1);
+        bool resolved_live_frame = false;
+        for (size_t i = 0; i < live_bt_count; ++i) {
+            ShimmyCrashResolvedAddr frame{};
+            if (shimmy_crash_resolve_address(live_bt[i], live_mods, live_mod_count, &frame))
+                resolved_live_frame = true;
+        }
+        assert(resolved_live_frame);
     }
 
     fs::remove_all(stage);

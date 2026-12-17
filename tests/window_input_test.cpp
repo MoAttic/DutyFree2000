@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
+#include <string>
 #include <vector>
 #include "ui/options_store.h"
 #include "client/in_public.h"
@@ -346,6 +348,36 @@ int main() {
     const uint32_t px4[4] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
     CHECK(dfs::sys::upload_atlas(px4, {2, 2}));
     CHECK(dfs::sys::upload_atlas(px4, {2, 2}));
+
+    // Verify Shimmy portable CPU budget and low-end env hints via fake env hooks.
+    {
+        auto env_get = [](const char *name, void *ud) -> const char * {
+            auto &env = *static_cast<std::map<std::string, std::string> *>(ud);
+            auto it = env.find(name);
+            return it == env.end() ? nullptr : it->second.c_str();
+        };
+        auto env_set = [](const char *name, const char *val, void *ud) -> bool {
+            auto &env = *static_cast<std::map<std::string, std::string> *>(ud);
+            env[name] = val;
+            return true;
+        };
+        ShimmyCpuBudget low{};
+        shimmy_runtime_compute_cpu_budget(4.0, 0.0, 0.5, &low);
+        CHECK(low.is_low_end && low.recommended_workers == 1);
+        std::map<std::string, std::string> env{{"LP_NUM_THREADS", "3"}};
+        int applied = shimmy_runtime_apply_low_end_env_hints_with(&low, env_get, env_set, &env);
+        CHECK(applied == 4);
+        CHECK(env["LP_NUM_THREADS"] == "3");
+        CHECK(env["OMP_NUM_THREADS"] == "1");
+        CHECK(env["MESA_GLTHREAD"] == "false");
+
+        ShimmyCpuBudget high{};
+        shimmy_runtime_compute_cpu_budget(8.0, 4.0, 0.0, &high);
+        CHECK(!high.is_low_end && high.recommended_workers == 3);
+        std::map<std::string, std::string> high_env;
+        CHECK(shimmy_runtime_apply_low_end_env_hints_with(&high, env_get, env_set, &high_env) == 0);
+        CHECK(high_env.empty());
+    }
 
     SDL_Quit();
     std::printf("window_input_test: %s\n", fail ? "failed" : "passed");

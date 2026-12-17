@@ -23,6 +23,7 @@ int main() {
     assert(parse_command({args, 3})->disc == disc);
     assert(work_ns(2, 3, 4) == 147);
     auto start = sys::monotonic_ns();
+    assert(sys::apply_low_end_env_hints() >= 0);
     assert(sys::run(1 << 20, [] { return 17; }) == 17);
     assert(sys::monotonic_ns() >= start);
     try {

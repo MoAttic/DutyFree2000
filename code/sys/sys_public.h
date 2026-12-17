@@ -13,6 +13,7 @@ struct ANativeWindow;
 namespace dfs::sys {
 uint64_t monotonic_ns();
 int run(size_t stack_bytes, const std::function<int()> &entry);
+int apply_low_end_env_hints();
 enum class Read { ok, missing, error };
 Read read_file(const std::filesystem::path &path, std::string &out);
 bool write_atomic(const std::filesystem::path &path, std::string_view bytes);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_public.h"
 #include <shimmy/runtime/clock.h>
+#include <shimmy/runtime/cpu_budget.h>
 #include <exception>
 #include <pthread.h>
 #include <system_error>
@@ -8,6 +9,10 @@
 namespace dfs::sys {
 uint64_t monotonic_ns() {
     return shimmy_clock_now();
+}
+
+int apply_low_end_env_hints() {
+    return shimmy_runtime_apply_low_end_env_hints(nullptr);
 }
 
 int run(size_t stack_bytes, const std::function<int()> &entry) {
