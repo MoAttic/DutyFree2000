@@ -10,6 +10,11 @@ if(CMAKE_CROSSCOMPILING)
   return()
 endif()
 find_package(ZLIB REQUIRED)
+add_library(df_chd_codecs STATIC
+  packaging/native/codecs/LzmaDec.c
+  packaging/native/codecs/puff.c)
+target_include_directories(df_chd_codecs PUBLIC packaging/native)
+
 add_library(df_tools STATIC
   tools/df_versions.cpp
   tools/df_check_promoted.cpp
@@ -17,8 +22,8 @@ add_library(df_tools STATIC
   tools/df_recomp.cpp
   tools/df_ui_extract.cpp
   tools/df_release.cpp)
-target_include_directories(df_tools PUBLIC tools code)
-target_link_libraries(df_tools PUBLIC df_elf dfs_qcommon PRIVATE nlohmann_json::nlohmann_json ZLIB::ZLIB)
+target_include_directories(df_tools PUBLIC tools code packaging/native)
+target_link_libraries(df_tools PUBLIC df_elf dfs_qcommon df_chd_codecs PRIVATE nlohmann_json::nlohmann_json ZLIB::ZLIB)
 dfs_house(df_tools)
 
 add_executable(df_tool tools/df_tool.cpp)

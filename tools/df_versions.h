@@ -10,6 +10,10 @@
 #include <string_view>
 #include <vector>
 
+namespace chd {
+class Image;
+}
+
 namespace df {
 
 struct VersionInfo {
@@ -46,14 +50,17 @@ struct IsoFile {
 class IsoReader {
 public:
     explicit IsoReader(const std::filesystem::path &image_path);
+    explicit IsoReader(chd::Image &image);
 
     const std::vector<IsoFile> &files() const { return files_; }
     std::vector<uint8_t> read_extent(uint32_t lba, uint32_t size);
 
 private:
+    void init();
     std::vector<uint8_t> read_sector(uint32_t lba);
     void walk(uint32_t lba, uint32_t size, const std::string &prefix, int depth, std::vector<uint32_t> &visited);
 
+    chd::Image *chd_ = nullptr;
     std::ifstream file_;
     uint32_t sector_size_ = 2048;
     uint32_t user_off_ = 0;

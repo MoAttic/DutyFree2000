@@ -4,7 +4,7 @@ set(extractor packaging/native/codecs/LzmaDec.c packaging/native/codecs/puff.c
 if(ANDROID)
   add_library(dfinstaller SHARED packaging/android/setup.cpp tools/df_ui_extract.cpp
     tools/df_elf.cpp ${extractor})
-  target_include_directories(dfinstaller PRIVATE code tools "${DF_WORK_DIR}" "${DF_SHIMMY_DIR}/include")
+  target_include_directories(dfinstaller PRIVATE code tools packaging/native "${DF_WORK_DIR}" "${DF_SHIMMY_DIR}/include")
   target_compile_options(dfinstaller PRIVATE -fvisibility=hidden)
   target_link_options(dfinstaller PRIVATE -Wl,--gc-sections -Wl,--no-undefined -Wl,-z,max-page-size=16384)
   target_link_libraries(dfinstaller PRIVATE z)

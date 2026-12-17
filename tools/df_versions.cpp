@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_versions.h"
+#include "chd.h"
 #include "df_elf.h"
 #include "qcommon/com_sha256.h"
 #include <algorithm>
@@ -184,7 +185,14 @@ IsoReader::IsoReader(const fs::path &image_path) {
     }
     file_.clear();
     sectors_ = total_size / sector_size_;
+    init();
+}
 
+IsoReader::IsoReader(chd::Image &image) : chd_(&image), sectors_(image.sector_count()) {
+    init();
+}
+
+void IsoReader::init() {
     auto pvd = read_sector(16);
     static constexpr uint8_t magic[7] = {1, 'C', 'D', '0', '0', '1', 1};
     if (std::memcmp(pvd.data(), magic, 7) != 0) {
@@ -198,6 +206,16 @@ IsoReader::IsoReader(const fs::path &image_path) {
 
 std::vector<uint8_t> IsoReader::read_sector(uint32_t lba) {
     if (lba >= sectors_) throw std::runtime_error("ISO sector exceeds image");
+    if (chd_) {
+        std::vector<uint8_t> buf;
+        buf.reserve(2048);
+        chd_->sectors(lba, 2048, [&](const char *block, unsigned count) {
+            buf.insert(buf.end(), reinterpret_cast<const uint8_t *>(block),
+                       reinterpret_cast<const uint8_t *>(block) + count);
+        });
+        if (buf.size() != 2048) throw std::runtime_error("Truncated ISO sector");
+        return buf;
+    }
     std::vector<uint8_t> buf(2048);
     file_.seekg(static_cast<std::streamoff>(static_cast<uint64_t>(lba) * sector_size_ + user_off_));
     file_.read(reinterpret_cast<char *>(buf.data()), 2048);
@@ -208,6 +226,16 @@ std::vector<uint8_t> IsoReader::read_sector(uint32_t lba) {
 std::vector<uint8_t> IsoReader::read_extent(uint32_t lba, uint32_t size) {
     uint64_t count = (static_cast<uint64_t>(size) + 2047) / 2048;
     if (static_cast<uint64_t>(lba) + count > sectors_) throw std::runtime_error("ISO extent exceeds image");
+    if (chd_) {
+        std::vector<uint8_t> out;
+        out.reserve(size);
+        chd_->sectors(lba, size, [&](const char *block, unsigned n) {
+            out.insert(out.end(), reinterpret_cast<const uint8_t *>(block),
+                       reinterpret_cast<const uint8_t *>(block) + n);
+        });
+        if (out.size() != size) throw std::runtime_error("Truncated ISO extent");
+        return out;
+    }
     std::vector<uint8_t> out(count * 2048);
     for (uint64_t i = 0; i < count; ++i) {
         auto sec = read_sector(static_cast<uint32_t>(lba + i));

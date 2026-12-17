@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_recomp.h"
+#include "chd.h"
 #include "df_vu1.h"
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -319,43 +321,33 @@ void run_setup(const fs::path &input_path,
         return;
     }
 
-    fs::path tmp_dir;
+    std::unique_ptr<chd::Image> chd_img;
+    std::unique_ptr<IsoReader> iso_ptr;
     fs::path disc_bin = input_path;
-    struct Cleanup {
-        fs::path *dir;
-        ~Cleanup() {
-            if (dir && !dir->empty()) {
-                std::error_code ec;
-                fs::remove_all(*dir, ec);
-            }
-        }
-    } cleanup{&tmp_dir};
-
     std::string low_ext = to_lower_ascii(input_path.extension().string());
     if (low_ext == ".chd") {
-        const char *env_chd = std::getenv("CHDMAN");
-        std::string chdman = (env_chd && *env_chd) ? env_chd : "chdman";
-        fs::path disc_cue;
+        chd_img = std::make_unique<chd::Image>(input_path);
         if (disc_out) {
             disc_bin = fs::absolute(*disc_out);
             fs::create_directories(disc_bin.parent_path());
-            disc_cue = disc_bin;
-            disc_cue.replace_extension(".cue");
+            if (!chd_img->expand(disc_bin)) {
+                throw std::runtime_error("Invalid CHD image: " + input_path.string());
+            }
+            iso_ptr = std::make_unique<IsoReader>(disc_bin);
         } else {
-            tmp_dir = fs::temp_directory_path() / ("ts-chd-" + std::to_string(std::rand()));
-            fs::create_directories(tmp_dir);
-            disc_bin = tmp_dir / "disc.bin";
-            disc_cue = tmp_dir / "disc.cue";
+            if (!chd_img->prepare()) {
+                throw std::runtime_error("Invalid CHD image: " + input_path.string());
+            }
+            iso_ptr = std::make_unique<IsoReader>(*chd_img);
         }
-        auto res = run_process({chdman, "extractcd", "-f", "-i", input_path.string(),
-                                "-o", disc_cue.string(), "-ob", disc_bin.string()},
-                               std::nullopt, true);
-        if (res.exit_code != 0) throw std::runtime_error("chdman extractcd failed");
-    } else if (low_ext == ".cue") {
-        disc_bin = resolve_cue_bin(input_path);
+    } else {
+        if (low_ext == ".cue") {
+            disc_bin = resolve_cue_bin(input_path);
+        }
+        iso_ptr = std::make_unique<IsoReader>(disc_bin);
     }
 
-    IsoReader iso(disc_bin);
+    IsoReader &iso = *iso_ptr;
     std::map<std::string, IsoFile> by_upper;
     for (const auto &f : iso.files()) by_upper[to_upper_ascii(f.path)] = f;
 
@@ -440,8 +432,6 @@ int run_full_build(const fs::path &repo_root,
     fs::path run_disc = disc;
     if (fs::exists(tmp_setup / "disc.bin")) {
         fs::rename(tmp_setup / "disc.bin", vw / "user/disc.bin");
-        std::error_code ec;
-        fs::remove(tmp_setup / "disc.cue", ec);
         run_disc = vw / "user/disc.bin";
     }
     {

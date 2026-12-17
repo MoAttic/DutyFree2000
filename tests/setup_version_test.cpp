@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_recomp.h"
 #include "df_versions.h"
+#include "chd.h"
+#include "chd_fixture.h"
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -76,6 +78,49 @@ void make_iso(const fs::path &path, const std::vector<std::pair<std::string, std
     }
     std::ofstream out(path, std::ios::binary);
     out.write(reinterpret_cast<const char *>(img.data()), static_cast<std::streamsize>(img.size()));
+}
+
+std::vector<uint8_t> make_raw_iso_bytes(const std::vector<std::pair<std::string, std::vector<uint8_t>>> &files) {
+    uint32_t next_lba = 18;
+    struct Ent { std::string name; uint32_t lba, size; };
+    std::vector<Ent> entries;
+    std::vector<std::vector<uint8_t>> blocks(22, std::vector<uint8_t>(2048, 0));
+    for (const auto &[name, data] : files) {
+        uint32_t nsec = std::max<uint32_t>(1, static_cast<uint32_t>((data.size() + 2047) / 2048));
+        assert(next_lba + nsec <= blocks.size());
+        entries.push_back({name, next_lba, static_cast<uint32_t>(data.size())});
+        for (uint32_t i = 0; i < nsec; ++i) {
+            size_t off = i * 2048u;
+            size_t n = std::min<size_t>(2048, data.size() - off);
+            std::memcpy(blocks[next_lba + i].data(), data.data() + off, n);
+        }
+        next_lba += nsec;
+    }
+    std::vector<uint8_t> root;
+    auto add = [&](const std::vector<uint8_t> &r) { root.insert(root.end(), r.begin(), r.end()); };
+    add(dirrec(17, 2048, 2, std::string(1, '\0')));
+    add(dirrec(17, 2048, 2, std::string(1, '\1')));
+    for (const auto &e : entries) add(dirrec(e.lba, e.size, 0, e.name + ";1"));
+    std::memcpy(blocks[17].data(), root.data(), root.size());
+
+    blocks[16][0] = 1;
+    std::memcpy(&blocks[16][1], "CD001", 5);
+    blocks[16][6] = 1;
+    auto rr = dirrec(17, 2048, 2, std::string(1, '\0'));
+    std::memcpy(&blocks[16][156], rr.data(), 34);
+    put_u32(blocks[16], 158, 17);
+    put_u32(blocks[16], 166, 2048);
+
+    std::vector<uint8_t> raw;
+    raw.reserve(blocks.size() * 2352);
+    for (const auto &b : blocks) {
+        std::vector<uint8_t> sec(2352, 0);
+        std::memset(&sec[1], 0xff, 10);
+        sec[15] = 1;
+        std::memcpy(&sec[16], b.data(), 2048);
+        raw.insert(raw.end(), sec.begin(), sec.end());
+    }
+    return raw;
 }
 
 void make_synthetic_elf(const fs::path &path, uint32_t base_addr, uint32_t klib_addr,
@@ -242,6 +287,69 @@ int main(int argc, char **argv) {
         try { df::run_setup(bad_iso, tmp / "out_bad", std::nullopt, std::nullopt, data_dir); } catch (const std::exception &e) {
             threw = true;
             assert(std::string(e.what()).find("unknown program sha256") != std::string::npos);
+        }
+        assert(threw);
+
+        // Native CHD reading without external chdman across formats.
+        auto raw_disc = make_raw_iso_bytes({{"SYSTEM.CNF", {cnf.begin(), cnf.end()}}, {"SLES_500.78", bad_elf}});
+        int fmt_idx = 0;
+        for (auto fmt : {fixture::Format::V4Zlib, fixture::Format::V5Raw, fixture::Format::Cdzl, fixture::Format::Cdlz}) {
+            auto chd_bytes = fixture::image(raw_disc, fmt, tmp);
+            fs::path chd_path = tmp / ("synthetic_" + std::to_string(fmt_idx) + ".chd");
+            {
+                std::ofstream out(chd_path, std::ios::binary);
+                out.write(reinterpret_cast<const char *>(chd_bytes.data()), static_cast<std::streamsize>(chd_bytes.size()));
+            }
+            {
+                chd::Image img(chd_path);
+                assert(img.prepare());
+                df::IsoReader iso(img);
+                assert(iso.files().size() == 2);
+                bool saw_elf = false;
+                for (const auto &f : iso.files()) {
+                    if (f.path == "SLES_500.78") {
+                        assert(iso.read_extent(f.lba, f.size) == bad_elf);
+                        saw_elf = true;
+                    }
+                }
+                assert(saw_elf);
+            }
+            threw = false;
+            try {
+                df::run_setup(chd_path, tmp / ("out_chd_" + std::to_string(fmt_idx)), std::nullopt, std::nullopt, data_dir);
+            } catch (const std::exception &e) {
+                threw = true;
+                assert(std::string(e.what()).find("unknown program sha256") != std::string::npos);
+            }
+            assert(threw);
+
+            fs::path expanded = tmp / ("expanded_" + std::to_string(fmt_idx) + ".bin");
+            threw = false;
+            try {
+                df::run_setup(chd_path, tmp / ("out_chd_exp_" + std::to_string(fmt_idx)), std::nullopt, expanded, data_dir);
+            } catch (const std::exception &e) {
+                threw = true;
+                assert(std::string(e.what()).find("unknown program sha256") != std::string::npos);
+            }
+            assert(threw);
+            assert(fs::is_regular_file(expanded));
+            df::IsoReader exp_iso(expanded);
+            assert(exp_iso.files().size() == 2);
+            ++fmt_idx;
+        }
+
+        // Corrupt CHD rejected cleanly without invoking any subprocess.
+        fs::path bad_chd = tmp / "corrupt.chd";
+        {
+            std::ofstream out(bad_chd, std::ios::binary);
+            out << "NOT_A_CHD_HEADER";
+        }
+        threw = false;
+        try {
+            df::run_setup(bad_chd, tmp / "out_corrupt", std::nullopt, std::nullopt, data_dir);
+        } catch (const std::exception &e) {
+            threw = true;
+            assert(std::string(e.what()).find("Invalid CHD") != std::string::npos);
         }
         assert(threw);
     }

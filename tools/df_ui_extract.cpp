@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_ui_extract.h"
+#include "chd.h"
 #include "df_elf.h"
 #include "df_recomp.h"
 #include "df_versions.h"
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -386,19 +388,21 @@ size_t write_ui_archive(const fs::path &disc_path,
         }
     } cleanup{scratch};
 
-    fs::path source = disc_path;
+    std::unique_ptr<chd::Image> chd_img;
+    std::unique_ptr<IsoReader> iso_ptr;
     std::string ext = to_lower_ascii(disc_path.extension().string());
     if (ext == ".chd") {
-        source = scratch / "disc.bin";
-        fs::path cue = scratch / "disc.cue";
-        auto r = run_process({"chdman", "extractcd", "-i", disc_path.string(), "-o", cue.string(), "-ob", source.string()},
-                             std::nullopt, true);
-        if (r.exit_code != 0) throw std::runtime_error("Install chdman or provide a BIN or ISO image");
-    } else if (ext == ".cue") {
-        source = resolve_cue_bin(disc_path);
+        chd_img = std::make_unique<chd::Image>(disc_path);
+        if (!chd_img->prepare()) {
+            throw std::runtime_error("Invalid CHD image: " + disc_path.string());
+        }
+        iso_ptr = std::make_unique<IsoReader>(*chd_img);
+    } else {
+        fs::path source = (ext == ".cue") ? resolve_cue_bin(disc_path) : disc_path;
+        iso_ptr = std::make_unique<IsoReader>(source);
     }
 
-    IsoReader iso(source);
+    IsoReader &iso = *iso_ptr;
     std::map<std::string, std::pair<uint32_t, uint32_t>> entries;
     for (const auto &f : iso.files()) {
         if (!entries.emplace(to_upper_ascii(f.path), std::make_pair(f.lba, f.size)).second) {
