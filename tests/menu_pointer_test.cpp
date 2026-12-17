@@ -96,18 +96,62 @@ static void dispatch(Harness &h) {
     assert(h.menu.page() == Page::Sound);
     const MenuPoint left_arrow{double(h.layout.value_left() - h.layout.margin) / h.layout.view.zoom, h.row(0).y};
     h.click(PointerButton::Left, left_arrow);
-    assert(h.store.effective().master == 95);
+    assert(h.menu.staged().master == 95 && h.store.effective().master == 100);
+    assert(h.menu.rows()[3].label == "Go Back*");
     const MenuPoint right_arrow{double(h.layout.value_right() - h.layout.margin) / h.layout.view.zoom, h.row(0).y};
     h.click(PointerButton::Left, right_arrow);
-    assert(h.store.effective().master == 100);
+    assert(h.menu.staged().master == 100 && h.menu.rows()[3].label == "Go Back" && !h.menu.dirty());
     h.wheel(-1, 0, h.row(0));
-    assert(h.store.effective().master == 95);
+    assert(h.menu.staged().master == 95 && h.store.effective().master == 100);
     h.wheel(0, -1, h.row(1));
-    assert(h.store.effective().music == 95 && h.menu.selected() == 1);
+    assert(h.menu.staged().music == 95 && h.menu.selected() == 1);
     h.click(PointerButton::Left, h.row(0));
-    assert(h.store.effective().master == 100);
+    assert(h.menu.staged().master == 100 && h.menu.rows()[3].label == "Go Back*");
+    assert(h.store.effective() == TsOptions{});
+}
+
+static void apply(Harness &h, const std::filesystem::path &path) {
+    assert(h.menu.page() == Page::Sound && h.menu.dirty());
+    h.click(PointerButton::Right, h.row(0));
+    assert(h.menu.page() == Page::Apply && h.menu.rows().size() == 2 && h.menu.selected() == 0);
+    assert(h.store.effective() == TsOptions{});
+    h.click(PointerButton::Right, h.row(0));
+    assert(h.menu.page() == Page::Sound && h.menu.dirty() && h.menu.staged().music == 95);
+    h.motion(h.row(3));
+    assert(h.menu.selected() == 3 && h.menu.rows()[3].label == "Go Back*");
+    h.click(PointerButton::Left, h.row(3));
+    assert(h.menu.page() == Page::Apply);
+    h.motion(h.row(1));
+    assert(h.menu.selected() == 1);
+    h.click(PointerButton::Left, h.row(2));
+    assert(h.menu.page() == Page::Apply);
+    h.wheel(0, 1, h.row(1));
+    assert(h.menu.page() == Page::Apply && h.menu.selected() == 0);
+    h.click(PointerButton::Left, h.row(1));
+    assert(h.menu.page() == Page::Root && h.menu.selected() == 1 && !h.menu.dirty());
+    assert(h.store.effective() == TsOptions{});
+
+    h.click(PointerButton::Left, h.row(1));
+    assert(h.menu.page() == Page::Sound && h.menu.rows()[1].value == "100");
     h.click(PointerButton::Right, h.row(0));
     assert(h.menu.page() == Page::Root);
+    h.click(PointerButton::Left, h.row(1));
+    h.click(PointerButton::Left, h.row(3));
+    assert(h.menu.page() == Page::Root);
+
+    h.click(PointerButton::Left, h.row(1));
+    h.wheel(0, -1, h.row(1));
+    assert(h.menu.staged().music == 95 && h.menu.rows()[3].label == "Go Back*");
+    h.button(PointerButton::Left, true, h.row(3));
+    h.menu.step(OptionsKey::Back);
+    h.sync();
+    assert(h.menu.page() == Page::Apply);
+    h.button(PointerButton::Left, false, h.row(0));
+    assert(h.menu.page() == Page::Apply && h.store.effective() == TsOptions{});
+    h.click(PointerButton::Left, h.row(0));
+    assert(h.menu.page() == Page::Root && h.store.effective().music == 95 && !h.menu.dirty());
+    OptionsStore reopened(path);
+    assert(reopened.load().empty() && reopened.effective().music == 95);
 }
 
 static void gestures(Harness &h) {
@@ -153,8 +197,10 @@ static void gestures(Harness &h) {
 int main(int argc, char **argv) {
     assert(argc == 2);
     mapping();
-    Harness harness(std::filesystem::path(argv[1]) / "pointer-options");
+    const auto path = std::filesystem::path(argv[1]) / "pointer-options";
+    Harness harness(path);
     dispatch(harness);
+    apply(harness, path);
     gestures(harness);
     std::puts("menu_pointer_test: passed");
 }

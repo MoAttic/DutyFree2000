@@ -123,18 +123,27 @@ static void blit_checks() {
 static void menu_checks() {
     struct Settings : OptionsSettings {
         TsOptions value;
+        int requests = 0;
         const TsOptions &effective() const override { return value; }
-        std::string request(const TsOptions &next) override { value = next; return {}; }
+        std::string request(const TsOptions &next) override { ++requests; value = next; return {}; }
     } settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Pause);
     menu.step(OptionsKey::Down);
     menu.step(OptionsKey::Confirm);
     assert(menu.page() == Page::Sound && settings.value.master == 100);
+    assert(menu.rows().back().label == "Go Back");
     menu.step(OptionsKey::Left);
-    assert(settings.value.master == 95);
+    assert(settings.value.master == 100 && settings.requests == 0);
+    assert(menu.rows()[0].value == "95" && menu.rows().back().label == "Go Back*");
     menu.step(OptionsKey::Back);
+    assert(menu.page() == Page::Apply && menu.title() == "APPLY CHANGES?");
+    menu.step(OptionsKey::Confirm);
+    assert(settings.value.master == 95 && settings.requests == 1);
     assert(menu.page() == Page::Root && menu.selected() == 1);
+    menu.step(OptionsKey::Confirm);
+    menu.step(OptionsKey::Back);
+    assert(menu.page() == Page::Root && settings.requests == 1);
 }
 
 int main(int argc, char **argv) {

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,8 @@ public:
     OptionsStyle style() const;
     std::string title() const;
     std::vector<OptionsRow> rows() override;
+    const TsOptions &staged() const { return staged_ ? *staged_ : store_.effective(); }
+    bool dirty() const { return staged_ && !(*staged_ == store_.effective()); }
     const std::string &error() const { return error_; }
     void error(std::string text) { error_ = std::move(text); }
     bool take_quit();
@@ -61,8 +64,11 @@ private:
     struct Location { Page page; size_t selection = 0; };
     struct Row : OptionsRow { std::function<void(int)> action; };
     std::vector<Row> build_rows();
-    void update(const TsOptions &options);
+    void stage(const TsOptions &options);
+    void leave();
+    void resolve(bool apply);
     OptionsSettings &store_;
+    std::optional<TsOptions> staged_;
     bool open_ = false, quit_ = false, capture_ = false, confirm_ = false;
     OptionsContext context_ = OptionsContext::Unavailable;
     std::vector<Location> path_{{Page::Root}};

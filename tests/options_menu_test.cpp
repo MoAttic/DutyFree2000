@@ -18,6 +18,188 @@ static std::string read(const fs::path &path) {
     return {std::istreambuf_iterator<char>(stream), {}};
 }
 
+struct Counting : OptionsSettings {
+    OptionsStore &store;
+    int requests = 0;
+    explicit Counting(OptionsStore &inner) : store(inner) {}
+    const TsOptions &effective() const override { return store.effective(); }
+    std::string request(const TsOptions &next) override { ++requests; return store.request(next); }
+};
+
+struct Fake : OptionsSettings {
+    TsOptions value;
+    int requests = 0;
+    std::string refuse;
+    const TsOptions &effective() const override { return value; }
+    std::string request(const TsOptions &next) override {
+        ++requests;
+        if (!refuse.empty()) return refuse;
+        value = next;
+        return {};
+    }
+};
+
+static void staging_checks() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    auto key = [&](OptionsKey value) { assert(menu.open()); menu.step(value); };
+    auto enter = [&](size_t row) { menu.focus(row); key(OptionsKey::Confirm); };
+    auto back_label = [&] { return menu.rows().back().label; };
+    menu.open(OptionsContext::Main);
+    assert(back_label() == "QUIT GAME");
+    for (const auto &row : menu.rows()) assert(row.label.rfind("Go Back", 0) != 0);
+
+    enter(1);
+    assert(menu.page() == Page::Sound && menu.rows().size() == 4 && back_label() == "Go Back");
+    assert(menu.rows().back().enabled && !menu.rows().back().adjustable);
+    key(OptionsKey::Back);
+    assert(menu.page() == Page::Root && menu.selected() == 1 && settings.requests == 0);
+    enter(1);
+    enter(3);
+    assert(menu.page() == Page::Root && settings.requests == 0);
+    menu.step(OptionsKey::Confirm);
+    assert(menu.page() == Page::Sound);
+    menu.focus(3);
+    key(OptionsKey::Right);
+    key(OptionsKey::Left);
+    assert(menu.page() == Page::Sound && back_label() == "Go Back" && settings.requests == 0);
+
+    menu.focus(0);
+    key(OptionsKey::Left);
+    assert(menu.rows()[0].value == "95" && back_label() == "Go Back*" && menu.dirty());
+    assert(settings.value.master == 100 && menu.staged().master == 95 && settings.requests == 0);
+    key(OptionsKey::Right);
+    assert(menu.rows()[0].value == "100" && back_label() == "Go Back" && !menu.dirty());
+    key(OptionsKey::Left);
+    menu.focus(1);
+    key(OptionsKey::Left);
+    assert(menu.rows()[1].value == "95" && back_label() == "Go Back*");
+    key(OptionsKey::Right);
+    assert(menu.rows()[1].value == "100" && back_label() == "Go Back*");
+    menu.focus(0);
+    key(OptionsKey::Right);
+    assert(back_label() == "Go Back" && !menu.dirty() && menu.staged() == settings.value);
+    assert(settings.requests == 0);
+
+    key(OptionsKey::Left);
+    key(OptionsKey::Back);
+    assert(menu.page() == Page::Apply && menu.title() == "APPLY CHANGES?" && menu.selected() == 0);
+    auto rows = menu.rows();
+    assert(rows.size() == 2 && rows[0].label == "YES" && rows[1].label == "NO");
+    assert(rows[0].enabled && rows[1].enabled && !rows[0].adjustable && !rows[1].adjustable);
+    assert(rows[0].value.empty() && rows[1].value.empty());
+    key(OptionsKey::Left);
+    key(OptionsKey::Right);
+    assert(menu.page() == Page::Apply && menu.selected() == 0 && settings.requests == 0);
+    key(OptionsKey::Back);
+    assert(menu.page() == Page::Sound && menu.selected() == 0 && back_label() == "Go Back*");
+    assert(menu.rows()[0].value == "95" && menu.dirty() && settings.requests == 0);
+
+    enter(3);
+    assert(menu.page() == Page::Apply);
+    key(OptionsKey::Down);
+    assert(menu.selected() == 1);
+    key(OptionsKey::Down);
+    assert(menu.selected() == 0);
+    key(OptionsKey::Up);
+    assert(menu.selected() == 1);
+    key(OptionsKey::Confirm);
+    assert(menu.page() == Page::Root && menu.selected() == 1 && settings.requests == 0);
+    assert(settings.value.master == 100 && !menu.dirty() && menu.staged() == settings.value);
+    key(OptionsKey::Confirm);
+    assert(menu.rows()[0].value == "100" && back_label() == "Go Back");
+
+    key(OptionsKey::Left);
+    key(OptionsKey::Back);
+    key(OptionsKey::Confirm);
+    assert(menu.page() == Page::Root && settings.requests == 1 && settings.value.master == 95);
+    assert(!menu.dirty() && menu.error().empty());
+    key(OptionsKey::Confirm);
+    assert(menu.rows()[0].value == "95" && back_label() == "Go Back");
+
+    settings.refuse = "Display refused";
+    key(OptionsKey::Left);
+    key(OptionsKey::Back);
+    key(OptionsKey::Confirm);
+    assert(settings.requests == 2 && menu.error() == "Display refused" && settings.value.master == 95);
+    assert(menu.page() == Page::Sound && menu.selected() == 0 && back_label() == "Go Back*");
+    assert(menu.rows()[0].value == "90" && menu.staged().master == 90);
+    settings.refuse.clear();
+    key(OptionsKey::Back);
+    assert(menu.page() == Page::Apply && menu.error().empty());
+    key(OptionsKey::Confirm);
+    assert(menu.page() == Page::Root && settings.requests == 3 && settings.value.master == 90);
+
+    enter(0);
+    enter(0);
+    assert(menu.page() == Page::Display && menu.rows().size() == 8);
+    key(OptionsKey::Right);
+    assert(back_label() == "Go Back*" && settings.value.display_mode == 0);
+    enter(7);
+    assert(menu.page() == Page::Apply);
+    key(OptionsKey::Confirm);
+    assert(menu.page() == Page::Video && settings.value.display_mode == 1 && settings.requests == 4);
+    assert(back_label() == "Go Back");
+    enter(3);
+    assert(menu.page() == Page::Root && settings.requests == 4);
+
+    enter(1);
+    key(OptionsKey::Left);
+    assert(menu.dirty());
+    menu.close();
+    assert(!menu.open() && !menu.dirty() && settings.requests == 4 && settings.value.master == 90);
+    menu.open(OptionsContext::Main);
+    enter(1);
+    assert(menu.rows()[0].value == "90" && back_label() == "Go Back");
+    key(OptionsKey::Back);
+
+    enter(3);
+    enter(2);
+    assert(menu.page() == Page::Enhanced && menu.rows()[2].label == "Reset to PS2 Fidelity");
+    enter(2);
+    assert(back_label() == "Go Back" && menu.rows()[2].value == "Confirm again");
+    key(OptionsKey::Confirm);
+    assert(back_label() == "Go Back*" && menu.staged().master == 100 && settings.value.master == 90);
+    assert(menu.staged().display_mode == 0 && settings.requests == 4);
+    key(OptionsKey::Back);
+    key(OptionsKey::Down);
+    key(OptionsKey::Confirm);
+    assert(menu.page() == Page::Game && settings.requests == 4 && settings.value.master == 90);
+    key(OptionsKey::Back);
+
+    enter(2);
+    enter(2);
+    assert(menu.page() == Page::Bindings && back_label() == "Go Back");
+    enter(3);
+    menu.capture(binding::mouse + 2);
+    assert(menu.rows()[3].value == "MMB" && back_label() == "Go Back*" && settings.requests == 4);
+    assert(settings.value.bindings[0][0][0] == TsOptions::default_binding);
+    key(OptionsKey::Back);
+    key(OptionsKey::Confirm);
+    assert(menu.page() == Page::Control && settings.requests == 5);
+    assert(settings.value.bindings[0][0][0] == binding::mouse + 2);
+    key(OptionsKey::Back);
+    key(OptionsKey::Back);
+    assert(!menu.open());
+
+    menu.open(OptionsContext::Pause);
+    enter(2);
+    enter(0);
+    assert(menu.page() == Page::Assign);
+    rows = menu.rows();
+    for (size_t row = 0; row + 1 < rows.size(); ++row) assert(!rows[row].enabled);
+    assert(rows.back().label == "Go Back" && rows.back().enabled);
+    menu.focus(0);
+    key(OptionsKey::Right);
+    assert(!menu.dirty());
+    enter(rows.size() - 1);
+    assert(menu.page() == Page::Control && settings.requests == 5);
+    enter(0);
+    key(OptionsKey::Back);
+    assert(menu.page() == Page::Control && settings.requests == 5);
+    menu.close();
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     auto fresh = (fs::path(argv[1]) / "options.XXXXXX").string();
@@ -83,7 +265,9 @@ int main(int argc, char **argv) {
     assert(runtime == next && store.effective() == next);
     assert(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);
 
-    OptionsMenu menu(store);
+    staging_checks();
+    Counting counting(store);
+    OptionsMenu menu(counting);
     auto key = [&](OptionsKey value) { assert(menu.open()); menu.step(value); };
     for (auto context : {OptionsContext::Unavailable, OptionsContext::Main, OptionsContext::Pause}) {
         menu.open(context);
@@ -101,15 +285,33 @@ int main(int argc, char **argv) {
     assert(menu.rows().size() == 6 && menu.rows()[5].label == "QUIT GAME");
 
     key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Video && menu.rows().size() == 3);
+    assert(menu.page() == Page::Video && menu.rows().size() == 4 && menu.rows()[3].label == "Go Back");
     key(OptionsKey::Confirm);
     assert(menu.page() == Page::Display && menu.rows()[0].value == "Windowed");
-    fail_apply = true;
+    assert(menu.rows().back().label == "Go Back");
     key(OptionsKey::Right);
+    assert(menu.rows()[0].value == "Borderless" && menu.rows().back().label == "Go Back*");
+    assert(counting.requests == 0 && applied == 3 && store.effective() == next && read(file) == prior);
+    key(OptionsKey::Back);
+    assert(menu.page() == Page::Apply && menu.title() == "APPLY CHANGES?" && menu.rows().size() == 2);
+    fail_apply = true;
+    key(OptionsKey::Confirm);
     fail_apply = false;
-    assert(menu.error() == "Display refused" && menu.rows()[0].value == "Windowed");
+    assert(menu.error() == "Display refused" && counting.requests == 1 && applied == 4 && restored == 3);
+    assert(menu.page() == Page::Display && menu.rows()[0].value == "Borderless");
+    assert(menu.rows().back().label == "Go Back*" && store.effective() == next && runtime == next);
+    assert(read(file) == prior);
+    key(OptionsKey::Back);
+    assert(menu.page() == Page::Apply && menu.error().empty());
+    key(OptionsKey::Down);
+    key(OptionsKey::Confirm);
+    assert(menu.page() == Page::Video && counting.requests == 1 && applied == 4);
+    assert(store.effective() == next && read(file) == prior);
+    key(OptionsKey::Confirm);
+    assert(menu.rows()[0].value == "Windowed" && menu.rows().back().label == "Go Back");
     key(OptionsKey::Back);
     key(OptionsKey::Back);
+    assert(menu.page() == Page::Root && counting.requests == 1);
     key(OptionsKey::Up);
     assert(menu.selected() == 5);
     key(OptionsKey::Confirm);
@@ -172,7 +374,16 @@ int main(int argc, char **argv) {
     assert(ram[0x402] == 255 && ram[0x403] == 255);
     for (int axis = 4; axis < 8; ++axis) assert(ram[0x400 + axis] == 128);
 
+    assert(menu.dirty() && menu.rows().back().label == "Go Back*");
+    assert(counting.requests == 1 && store.effective().bindings == next.bindings);
     key(OptionsKey::Back);
+    assert(menu.page() == Page::Apply && menu.selected() == 0);
+    key(OptionsKey::Confirm);
+    assert(menu.page() == Page::Control && !menu.dirty() && counting.requests == 2 && applied == 5);
+    assert(store.effective().bindings == TsOptions{}.bindings && runtime == store.effective());
+    OptionsStore persisted(directory);
+    assert(persisted.load().empty() && persisted.effective() == store.effective());
+    assert(read(file) != prior);
     key(OptionsKey::Back);
     key(OptionsKey::Back);
     assert(!menu.open());
@@ -186,8 +397,12 @@ int main(int argc, char **argv) {
     key(OptionsKey::Confirm);
     key(OptionsKey::Confirm);
     assert(menu.page() == Page::Assign);
-    for (const auto &row : menu.rows()) assert(!row.enabled);
-    key(OptionsKey::Back);
+    const auto assign = menu.rows();
+    for (size_t row = 0; row + 1 < assign.size(); ++row) assert(!assign[row].enabled);
+    assert(assign.back().label == "Go Back" && assign.back().enabled);
+    menu.focus(assign.size() - 1);
+    key(OptionsKey::Confirm);
+    assert(menu.page() == Page::Control && counting.requests == 2);
     key(OptionsKey::Back);
     key(OptionsKey::Back);
     assert(!menu.open());

@@ -207,7 +207,9 @@ int main() {
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_DOWN);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_LEFT);
+    // Escape on the dirty panel opens APPLY CHANGES? and Return confirms YES.
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
     present({frame, {640, 480}});
     CHECK(returns == 1 && page == OptionsContext::Unavailable);
@@ -239,7 +241,9 @@ int main() {
     click(SDL_BUTTON_LEFT, 640, 117);
     motion(640, 117);
     click(SDL_BUTTON_LEFT, 640, 117);
+    // Right click on the dirty panel opens APPLY CHANGES? and a left click on YES applies.
     click(SDL_BUTTON_RIGHT, 96, 117);
+    click(SDL_BUTTON_LEFT, 96, 117);
     click(SDL_BUTTON_RIGHT, 96, 117);
     present({frame, {640, 480}});
     CHECK(returns == 2 && page == OptionsContext::Unavailable);
@@ -286,7 +290,10 @@ int main() {
     trigger.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
     ++trigger.gaxis.value;
     SDL_PushEvent(&trigger);
-    for (int i = 0; i < 3; ++i) press(SDL_SCANCODE_ESCAPE);
+    // Escape on the dirty Bindings panel opens APPLY CHANGES? and Return confirms YES.
+    press(SDL_SCANCODE_ESCAPE);
+    press(SDL_SCANCODE_RETURN);
+    for (int i = 0; i < 2; ++i) press(SDL_SCANCODE_ESCAPE);
     present({frame, {640, 480}});
     CHECK(returns == 3 && page == OptionsContext::Unavailable);
     CHECK(settings.load().empty());

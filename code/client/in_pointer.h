@@ -7,7 +7,7 @@
 #include <vector>
 
 enum class Page { Root, Video, Display, Graphics, Interface, Sound, Control, Assign, Configure,
-                  Gamepad, Mouse, Keyboard, Bindings, Game, General, Hardware, Enhanced, Cheats };
+                  Gamepad, Mouse, Keyboard, Bindings, Game, General, Hardware, Enhanced, Cheats, Apply };
 enum class OptionsKey { None, Up, Down, Left, Right, Confirm, Back };
 
 struct OptionsRow { std::string label, value; bool enabled = true, adjustable = false; };
