@@ -3,6 +3,7 @@
 #include "client/snd_public.h"
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 
 int main() {
     pad_clear();
@@ -52,4 +53,18 @@ int main() {
     audio_set_vblank_ns(20000000);
     audio_vblank();
     assert(audio_stats().frames == 960);
+
+    // Deadzone clamping prevents division by zero at 100 and negative deadzones.
+    assert(std::isfinite(binding::axis(32767, 100)) && binding::axis(32767, 100) == 1.0f);
+    assert(std::isfinite(binding::axis(-32768, 100)) && binding::axis(-32768, 100) == -1.0f);
+    assert(std::isfinite(binding::axis(0, 100)) && binding::axis(0, 100) == 0.0f);
+    assert(std::isfinite(binding::axis(16384, -10)) && binding::axis(16384, -10) > 0.0f);
+
+    // Volume clamping prevents negative or over-100 host gains.
+    audio_host_volume(-50, 200, 200);
+    int16_t muted[16];
+    std::fill_n(muted, 16, int16_t(1234));
+    audio_render_frames(muted, 8);
+    for (int16_t s : muted) assert(s == 0);
+    audio_host_volume(100, 100, 100);
 }

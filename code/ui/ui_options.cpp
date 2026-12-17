@@ -152,7 +152,9 @@ std::vector<OptionsMenu::Row> OptionsMenu::build_rows() {
 
     auto field_row = [&](const OptionsField &field) {
         const int current = options.*field.member;
-        auto value = field.choices.empty() ? std::to_string(current) : field.choices[current];
+        auto value = field.choices.empty()
+            ? std::to_string(current)
+            : field.choices[static_cast<size_t>(std::clamp(current, 0, int(field.choices.size()) - 1))];
         if (field.member == &TsOptions::fov && current == 0) value = "Original";
         add(field.label, value, [this, field = &field](int direction) {
             auto next = staged();
@@ -335,7 +337,9 @@ void OptionsMenu::step(OptionsKey key) {
         return;
     }
     auto entries = build_rows();
+    if (entries.empty()) return;
     auto &selection = path_.back().selection;
+    if (selection >= entries.size()) selection = entries.size() - 1;
     if (key == OptionsKey::Up || key == OptionsKey::Down) {
         selection = (selection + entries.size() + (key == OptionsKey::Up ? -1 : 1)) % entries.size();
         confirm_ = false;
@@ -343,6 +347,11 @@ void OptionsMenu::step(OptionsKey key) {
         if (key != OptionsKey::Confirm) confirm_ = false;
         if (key == OptionsKey::Confirm || !entries[selection].value.empty())
             entries[selection].action(key == OptionsKey::Left ? -1 : 1);
+        if (open_ && !path_.empty()) {
+            const auto after = build_rows();
+            if (!after.empty() && path_.back().selection >= after.size())
+                path_.back().selection = after.size() - 1;
+        }
     }
 }
 

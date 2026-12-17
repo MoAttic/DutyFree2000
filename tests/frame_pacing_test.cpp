@@ -33,4 +33,11 @@ int main() {
     assert(pacer.due(resume + 2, options));
     options.cap_policy = 1;
     assert(pacer.due(resume + 3, options));
+
+    // Zero or negative cap_hz must never divide by zero.
+    options.cap_policy = 1;
+    options.cap_hz = 0;
+    assert(pacer.due(resume + 4, options));
+    options.cap_hz = -60;
+    assert(pacer.due(resume + 5, options));
 }

@@ -97,7 +97,7 @@ static bool process_event(const sys::Event &event, OptionsContext context) {
         clear_mouse();
     }
     if (g_menu_focused && (event.type == KeyDown || event.type == KeyUp) &&
-        event.code < binding::mouse)
+        event.code >= 0 && event.code < binding::mouse)
         g_keys[event.code] = event.type == KeyDown;
     int code = 0;
     if (event.type == MouseDown) code = binding::mouse + event.code;
@@ -109,7 +109,8 @@ static bool process_event(const sys::Event &event, OptionsContext context) {
         if (event.type == Motion) {
             g_mouse_x += event.dx;
             g_mouse_y += event.dy;
-        } else if (event.type == MouseDown || event.type == MouseUp) {
+        } else if ((event.type == MouseDown || event.type == MouseUp) &&
+                   event.code >= 0 && size_t(event.code) < g_mouse_buttons.size()) {
             g_mouse_buttons[event.code] = event.type == MouseDown;
         }
         g_wheel_up |= code == binding::wheel_up;
@@ -163,10 +164,10 @@ static bool process_event(const sys::Event &event, OptionsContext context) {
         return true;
     }
     const bool was_open = g_menu->open();
-    if (was_open) pointer_event(event, layout);
     const auto devices = settings.devices;
     const auto plugged = settings.plugged;
     const auto automatic = settings.automatic;
+    if (was_open) pointer_event(event, layout);
     g_menu->step(key);
     const auto &applied = g_store->effective();
     if (devices != applied.devices || plugged != applied.plugged || automatic != applied.automatic)

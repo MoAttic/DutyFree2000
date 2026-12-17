@@ -316,6 +316,37 @@ int main() {
     SDL_PushEvent(&scroll);
     pump_input();
     CHECK(pad_held(0) == 0x0203);
+
+    // Duplicate SDL_EVENT_GAMEPAD_ADDED must not duplicate controller entries, and out-of-range pad_info is safe.
+    {
+        CHECK(dfs::sys::pad_info(0).name.empty());
+        CHECK(dfs::sys::pad_info(99).name.empty());
+        SDL_VirtualJoystickDesc vdesc{};
+        SDL_INIT_INTERFACE(&vdesc);
+        vdesc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        vdesc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        vdesc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        const auto vdev = SDL_AttachVirtualJoystick(&vdesc);
+        CHECK(vdev != 0);
+        pump_input();
+        const int before = dfs::sys::pad_count();
+        SDL_Event dup{};
+        dup.type = SDL_EVENT_GAMEPAD_ADDED;
+        dup.gdevice.which = vdev;
+        SDL_PushEvent(&dup);
+        pump_input();
+        CHECK(dfs::sys::pad_count() == before);
+        CHECK(SDL_DetachVirtualJoystick(vdev));
+        pump_input();
+    }
+
+    // Audio open validates inputs and re-uploading prompt atlas replaces cleanly.
+    CHECK(!dfs::sys::audio_open(0, nullptr));
+    CHECK(!dfs::sys::audio_open(48000, nullptr));
+    const uint32_t px4[4] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+    CHECK(dfs::sys::upload_atlas(px4, {2, 2}));
+    CHECK(dfs::sys::upload_atlas(px4, {2, 2}));
+
     SDL_Quit();
     std::printf("window_input_test: %s\n", fail ? "failed" : "passed");
     return fail ? 1 : 0;

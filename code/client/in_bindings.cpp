@@ -69,7 +69,7 @@ static uint8_t axis_byte(float value) {
 
 float binding::axis(int16_t raw, int deadzone) {
     float value = raw / (raw < 0 ? 32768.0f : 32767.0f);
-    const float cutoff = deadzone / 100.0f;
+    const float cutoff = std::clamp(deadzone, 0, 99) / 100.0f;
     return std::copysign(std::max(0.0f, (std::abs(value) - cutoff) / (1 - cutoff)), value);
 }
 

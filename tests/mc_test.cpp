@@ -108,6 +108,24 @@ int main(int argc, char **argv) {
     W(S + 4, 0); CHECK(call(1) == -10);
     CHECK(mc_set_slots(true, false));
     W(S, 0x7fffffff); CHECK(call(0xa) == -4); CHECK(call(0x14) == 0);
+    // Negative fd and closed/ejected slot fd return missing (-4).
+    W(S, 0xffffffffu); CHECK(call(3) == -4);
+    W(S, 0xffffffffu); CHECK(call(0xa) == -4);
+    W(S, 1); CHECK(call(3) == -4);
+    // Atomic rollback in mc_set_slots when slot 1 fails to mount after slot 0 mounts.
+    CHECK(mc_set_slots(false, false));
+    {
+        std::filesystem::remove(card + "/mc1.ps2");
+        FILE *bad = std::fopen((card + "/mc1.ps2").c_str(), "wb");
+        CHECK(bad != nullptr);
+        std::fputs("corrupt", bad);
+        std::fclose(bad);
+    }
+    CHECK(!mc_set_slots(true, true));
+    W(S + 4, 0); W(S + 8, 0); W(S + 0x1c, 0x3000);
+    CHECK(call(1) == -10); // slot 0 rolled back cleanly
+    std::filesystem::remove(card + "/mc1.ps2");
+    CHECK(mc_set_slots(true, false));
     bool thrown = false; try { call(0x30); } catch (Missing &) { thrown = true; } CHECK(thrown);
     std::filesystem::remove_all(card);
     std::printf("mc_test: %d checks passed, %d failed\n", g_ok, g_fail);

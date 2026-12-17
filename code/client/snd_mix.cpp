@@ -311,13 +311,13 @@ void audio_reset() {
     close_wav();
     for (auto &core : g_audio.voices) for (auto &v : core) v = VoiceRuntime{};
     g_audio.stream = StreamRuntime{};
-    bool host_open = g_audio.stats.host_open;
-    g_audio.stats = AudioStats{};
-    g_audio.stats.host_open = host_open;
     g_audio.vblank_acc = 0;
     g_audio.vblank_count = 0;
     g_audio.vblank_ns = kVblankNs;
     std::lock_guard<std::mutex> lk(g_audio.ring_mtx);
+    bool host_open = g_audio.stats.host_open;
+    g_audio.stats = AudioStats{};
+    g_audio.stats.host_open = host_open;
     g_audio.ring_read = 0;
     g_audio.ring_write = 0;
     g_audio.ring_count = 0;
@@ -343,9 +343,9 @@ void audio_shutdown() {
 }
 
 void audio_host_volume(int master, int music, int sfx) {
-    host_master = master / 100.0f;
-    host_music = music / 100.0f;
-    host_sfx = sfx / 100.0f;
+    host_master = std::clamp(master, 0, 100) / 100.0f;
+    host_music = std::clamp(music, 0, 100) / 100.0f;
+    host_sfx = std::clamp(sfx, 0, 100) / 100.0f;
 }
 
 void audio_render_frames(int16_t *out_stereo, size_t frames) {

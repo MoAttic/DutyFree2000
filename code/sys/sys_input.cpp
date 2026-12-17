@@ -33,15 +33,19 @@ static PadType pad_type(SDL_Gamepad *pad) {
 }
 
 static void connect(int device) {
-    if (SDL_IsGamepad(device))
-        if (auto *pad = SDL_OpenGamepad(device)) g_controllers.push_back(pad);
+    if (!SDL_IsGamepad(device)) return;
+    for (SDL_Gamepad *existing : g_controllers)
+        if (SDL_GetGamepadID(existing) == static_cast<SDL_JoystickID>(device)) return;
+    if (auto *pad = SDL_OpenGamepad(device)) g_controllers.push_back(pad);
 }
 
 int pad_count() { return int(g_controllers.size()); }
 
 PadInfo pad_info(int index) {
     auto *pad = controller(index);
+    if (!pad) return {};
     auto *joystick = SDL_GetGamepadJoystick(pad);
+    if (!joystick) return {};
     char guid[33];
     SDL_GUIDToString(SDL_GetJoystickGUID(joystick), guid, sizeof guid);
     const auto *name = SDL_GetGamepadName(pad);
@@ -77,7 +81,10 @@ bool next_event(Event &out, bool wait) {
     using enum EventType;
     out = {};
     switch (event.type) {
-    case SDL_EVENT_QUIT: out.type = Quit; break;
+    case SDL_EVENT_QUIT:
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        out.type = Quit;
+        break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: out.type = Focus; break;
     case SDL_EVENT_WINDOW_FOCUS_LOST: out.type = Blur; break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE: out.type = Leave; break;

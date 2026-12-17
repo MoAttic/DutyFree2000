@@ -76,6 +76,19 @@ int main() {
     assert(plan.target.w == 960 && plan.target.h == 672 && plan.linear && plan.brightness == 127);
     auto wide = layout(source, {2560, 1080}, options).destination;
     assert(wide.x == 320 && wide.y == 0 && wide.w == 1920 && wide.h == 1080);
+
+    // Out-of-range resolution, brightness, and zero/negative output sizes stay clamped.
+    TsOptions extreme;
+    extreme.resolution = 99;
+    assert(display_request(source, extreme).size.w == 1920);
+    extreme.resolution = -5;
+    assert(display_request(source, extreme).size.w == 640);
+    extreme.brightness = 150;
+    assert(layout(source, {800, 600}, extreme).brightness == 255);
+    extreme.brightness = -20;
+    assert(layout(source, {800, 600}, extreme).brightness == 0);
+    auto minimized = layout(source, {-10, 0}, extreme);
+    assert(minimized.destination.w == 0 && minimized.destination.h == 0);
     assert(overlay(true, true, true) == Overlay::Menu && overlay(true, false, true) == Overlay::Menu);
     assert(overlay(true, true, false) == Overlay::Menu && overlay(true, false, false) == Overlay::Menu);
     assert(overlay(false, true, true) == Overlay::Fps && overlay(false, false, true) == Overlay::None);

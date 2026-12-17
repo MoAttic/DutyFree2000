@@ -76,11 +76,21 @@ bool mc_set_dir(const char *d) {
 
 bool mc_set_slots(bool first, bool second) {
     bool wanted[] = {first, second};
+    bool mounted[2]{};
     for (unsigned i = 0; i < 2; ++i) {
-        if (wanted[i] && !inserted[i] && !cards[i].mount(directory / (i ? "mc1.ps2" : "mc0.ps2")))
+        if (wanted[i] && !inserted[i]) {
+            if (!cards[i].mount(directory / (i ? "mc1.ps2" : "mc0.ps2"))) {
+                for (unsigned j = 0; j < i; ++j)
+                    if (mounted[j]) cards[j] = {};
+                return false;
+            }
+            mounted[i] = true;
+        }
+        if (!wanted[i] && inserted[i] && cards[i].flush() < 0) {
+            for (unsigned j = 0; j < i; ++j)
+                if (mounted[j]) cards[j] = {};
             return false;
-        if (!wanted[i] && inserted[i] && cards[i].flush() < 0)
-            return false;
+        }
     }
     for (unsigned i = 0; i < 2; ++i) {
         if (!wanted[i])
@@ -121,6 +131,7 @@ bool mc_serve(uint32_t id, uint32_t fn, uint32_t send, uint32_t ssize, uint32_t 
         return finish(0);
     if ((fn >= 3 && fn <= 6) || fn == 0xa) {
         int fd = arg(0);
+        if (fd < 0) return finish(missing);
         auto &card = cards[fd & 1];
         switch (fn) {
         case 3:
@@ -179,7 +190,7 @@ bool mc_serve(uint32_t id, uint32_t fn, uint32_t send, uint32_t ssize, uint32_t 
         if (!result && arg(16)) {
             auto out = ram_ptr(arg(16));
             std::memset(out, 0, 1024);
-            std::memcpy(out, card.cwd().data(), card.cwd().size());
+            std::memcpy(out, card.cwd().data(), std::min<size_t>(card.cwd().size(), 1023));
         }
         return finish(result);
     }

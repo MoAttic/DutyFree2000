@@ -138,8 +138,10 @@ void upload(const uint32_t *pixels, Size size) {
 static SDL_FRect native(Rect r) { return {float(r.x), float(r.y), float(r.w), float(r.h)}; }
 
 void draw_frame(Rect dest, Size target, bool linear, uint8_t brightness) {
-    int width, height;
+    if (!g_ren || !g_tex) return;
+    int width = 0, height = 0;
     require(SDL_GetRenderOutputSize(g_ren, &width, &height));
+    if (width <= 0 || height <= 0) return;
     // The opaque frame replaces the full output unless there are borders.
     if (dest.x || dest.y || dest.w != width || dest.h != height) {
         SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
@@ -176,6 +178,11 @@ void clip(const Rect *rect) {
 bool atlas_ready() { return g_prompt_atlas != nullptr; }
 
 bool upload_atlas(const void *pixels, Size size) {
+    if (!g_ren || !pixels || size.w <= 0 || size.h <= 0) return false;
+    if (g_prompt_atlas) {
+        SDL_DestroyTexture(g_prompt_atlas);
+        g_prompt_atlas = nullptr;
+    }
     auto &atlas = g_prompt_atlas;
     atlas = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, size.w, size.h);
     if (!atlas || !SDL_SetTextureBlendMode(atlas, SDL_BLENDMODE_BLEND) ||
@@ -189,6 +196,7 @@ bool upload_atlas(const void *pixels, Size size) {
 }
 
 void draw_icon(Rect source, Rect dest) {
+    if (!g_prompt_atlas || !g_ren) return;
     auto from = native(source), to = native(dest);
     require(SDL_RenderTexture(g_ren, g_prompt_atlas, &from, &to));
 }
@@ -196,6 +204,7 @@ void draw_icon(Rect source, Rect dest) {
 bool font_ready() { return g_font_atlas != nullptr; }
 
 bool upload_font(const void *pixels, Size size) {
+    if (!g_ren || !pixels || size.w <= 0 || size.h <= 0) return false;
     if (g_font_atlas) {
         SDL_DestroyTexture(g_font_atlas);
         g_font_atlas = nullptr;
@@ -213,7 +222,7 @@ bool upload_font(const void *pixels, Size size) {
 }
 
 void draw_glyph(Rect source, Rect dest, uint32_t rgba) {
-    if (!g_font_atlas) return;
+    if (!g_font_atlas || !g_ren) return;
     auto from = native(source), to = native(dest);
     SDL_SetTextureColorMod(g_font_atlas, uint8_t(rgba >> 24), uint8_t((rgba >> 16) & 255u), uint8_t((rgba >> 8) & 255u));
     SDL_SetTextureAlphaMod(g_font_atlas, uint8_t(rgba & 255u));
@@ -221,5 +230,5 @@ void draw_glyph(Rect source, Rect dest, uint32_t rgba) {
 }
 
 bool button_labels() { return true; }
-void present() { SDL_RenderPresent(g_ren); }
+void present() { if (g_ren) SDL_RenderPresent(g_ren); }
 }

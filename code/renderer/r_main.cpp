@@ -15,7 +15,8 @@
 
 namespace dfs::renderer {
 Layout layout(sys::Size source, sys::Size output, const TsOptions &options) {
-    auto [width, height] = output;
+    const int width = std::max(0, output.w);
+    const int height = std::max(0, output.h);
     sys::Rect dest{0, 0, width, height};
     if (options.widescreen) {
         dest.w = std::min(width, height * 16 / 9);
@@ -25,19 +26,21 @@ Layout layout(sys::Size source, sys::Size output, const TsOptions &options) {
     }
     sys::Size target{};
     if (options.render_scale != 100) {
-        target.w = std::max(1, source.w * options.render_scale / 100);
-        target.h = std::max(1, source.h * options.render_scale / 100);
+        const int scale = std::clamp(options.render_scale, 50, 200);
+        target.w = std::max(1, source.w * scale / 100);
+        target.h = std::max(1, source.h * scale / 100);
     }
-    return {dest, target, options.filter == 1, uint8_t(255 * options.brightness / 100)};
+    const int brightness = std::clamp(options.brightness, 0, 100);
+    return {dest, target, options.filter == 1, uint8_t(255 * brightness / 100)};
 }
 
 sys::Display display_request(sys::Size automatic, const TsOptions &options) {
     const sys::Size sizes[] = {automatic, {640, 480}, {1280, 720}, {1920, 1080}};
-    return {sizes[options.resolution], options.display_mode, bool(options.vsync)};
+    return {sizes[std::clamp(options.resolution, 0, 3)], options.display_mode, bool(options.vsync)};
 }
 
 bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
-    if (options.cap_policy != 1) {
+    if (options.cap_policy != 1 || options.cap_hz <= 0) {
         hz = 0;
         return true;
     }

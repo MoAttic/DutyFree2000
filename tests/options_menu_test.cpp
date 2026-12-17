@@ -504,6 +504,37 @@ int main(int argc, char **argv) {
     key(OptionsKey::Back);
     key(OptionsKey::Back);
     assert(!menu.open());
+
+    // Selection remains in bounds if a page shrinks row count or receives out-of-range choice values.
+    {
+        struct OutOfRangeStore : OptionsSettings {
+            TsOptions val{};
+            const TsOptions &effective() const override { return val; }
+            std::string request(const TsOptions &next) override { val = next; return {}; }
+        } bad_store;
+        bad_store.val.display_mode = 99;
+        OptionsMenu safe_menu(bad_store);
+        safe_menu.open(OptionsContext::Main);
+        safe_menu.step(OptionsKey::Confirm); // Video
+        safe_menu.step(OptionsKey::Confirm); // Display
+        assert(safe_menu.rows()[0].value == "Fullscreen");
+        safe_menu.close();
+
+        // Bindings page: toggling scheme between KBM (10 rows) and Gamepad (9 rows) keeps selection valid.
+        safe_menu.open(OptionsContext::Main);
+        safe_menu.focus(2); // Control
+        safe_menu.step(OptionsKey::Confirm);
+        safe_menu.focus(2); // Bindings
+        safe_menu.step(OptionsKey::Confirm);
+        assert(safe_menu.rows().size() == 10);
+        safe_menu.focus(9); // Go Back
+        assert(safe_menu.selected() == 9);
+        safe_menu.focus(0); // Scheme
+        safe_menu.step(OptionsKey::Right); // Switch to Gamepad (9 rows)
+        assert(safe_menu.rows().size() == 9 && safe_menu.selected() < safe_menu.rows().size());
+        safe_menu.close();
+    }
+
     assert(fs::remove_all(root));
     std::cout << "options_menu_test: passed\n";
 }
