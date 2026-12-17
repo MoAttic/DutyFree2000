@@ -1,0 +1,49 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "TimeSplitters",
+  "wikidata": "Q2116558",
+  "system": "PS2",
+  "type": "port",
+  "project": "DutyFree2000",
+  "status": "playable",
+  "targets": [
+    "Linux",
+    "Windows",
+    "Android"
+  ],
+  "approach": "Native C++20 source port built from the TimeSplitters decompilation.",
+  "original": [
+    {
+      "region": "USA",
+      "revision": "2.00",
+      "serial": "SLUS-20090"
+    },
+    {
+      "region": "USA",
+      "revision": "1.10",
+      "serial": "SLUS-20090"
+    },
+    {
+      "region": "Europe",
+      "revision": "1.00",
+      "serial": "SLES-50078"
+    }
+  ],
+  "maintainers": [
+    {
+      "name": "mo",
+      "link": "https://itsmo.me"
+    }
+  ],
+  "links": [
+    {
+      "label": "Decompilation",
+      "url": "https://github.com/MoAttic/TimeSplittersDecomp"
+    },
+    {
+      "label": "Progress map",
+      "url": "https://itsmo.me/attic/cake-unbake/slus-20090/"
+    }
+  ],
+  "notes": "Early testing (unstable). Supports USA v2.00, USA v1.10, and Europe disc images (ISO, BIN, CHD) with widescreen, custom resolution, rebindable controls, and native PS2 memory card support."
+}
