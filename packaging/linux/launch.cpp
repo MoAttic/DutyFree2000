@@ -22,9 +22,9 @@ fs::path expand_home(const std::string &raw) {
 
 void print_help() {
     std::cout << "usage: dutyfree2000 [--help] [directory] [disc]\n\n"
-              << "Launch a local DutyFree2000 build.\n\n"
+              << "Launch DutyFree2000 from an installed system package or a local build directory.\n\n"
               << "positional arguments:\n"
-              << "  directory  version directory under the work directory\n"
+              << "  directory  version directory from df_tool build\n"
               << "  disc       disc image (defaults to user/disc.bin)\n";
 }
 
@@ -33,9 +33,53 @@ void print_help() {
     std::exit(2);
 }
 
+fs::path resolve_system_binary() {
+    if (const char *override_bin = std::getenv("DUTYFREE2000_BIN"); override_bin && *override_bin) {
+        return fs::path(override_bin);
+    }
+    std::error_code ec;
+    fs::path self = fs::canonical("/proc/self/exe", ec);
+    if (!ec) {
+        fs::path sibling = self.parent_path() / "dutyfree2000";
+        if (fs::is_regular_file(sibling, ec) && access(sibling.c_str(), X_OK) == 0) {
+            return sibling;
+        }
+    }
+    fs::path system_bin("/usr/games/dutyfree2000");
+    if (fs::exists(system_bin, ec) && access(system_bin.c_str(), X_OK) == 0) {
+        return system_bin;
+    }
+    return {};
+}
+
+[[noreturn]] void exec_system_binary(const fs::path &binary, int argc, char **argv) {
+    if (const char *home = std::getenv("HOME"); home && *home) {
+        fs::path root(home);
+        setenv("XDG_CONFIG_HOME", (root / ".config").c_str(), 1);
+        setenv("XDG_DATA_HOME", (root / ".local/share").c_str(), 1);
+    }
+    std::string target = binary.string();
+    std::vector<char *> exec_argv;
+    exec_argv.reserve(static_cast<size_t>(argc) + 1);
+    exec_argv.push_back(target.data());
+    for (int i = 1; i < argc; ++i) exec_argv.push_back(argv[i]);
+    exec_argv.push_back(nullptr);
+    execv(target.c_str(), exec_argv.data());
+    usage_error("Failed to launch " + target);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
+    if (const char *override_bin = std::getenv("DUTYFREE2000_BIN"); override_bin && *override_bin) {
+        exec_system_binary(fs::path(override_bin), argc, argv);
+    }
+    if (argc == 1) {
+        if (fs::path system_bin = resolve_system_binary(); !system_bin.empty()) {
+            exec_system_binary(system_bin, argc, argv);
+        }
+    }
+
     std::vector<std::string> pos;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];

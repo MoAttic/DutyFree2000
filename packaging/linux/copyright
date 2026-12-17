@@ -1,0 +1,11 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: dutyfree2000
+Source: https://github.com/MoAttic/DutyFree2000
+Comment: The package contains no game data. Supply your own legally acquired
+ TimeSplitters disc image to extract game assets into your user directory.
+
+Files: *
+Copyright: DutyFree2000 contributors
+License: GPL-3.0-or-later
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in /usr/share/common-licenses/GPL-3.

@@ -14,6 +14,7 @@
 #endif
 #include <filesystem>
 #include <stdexcept>
+#include <vector>
 
 // Only the executable section has callable slots. The three editions share this range.
 const uint32_t g_ps2RecompiledFunctionTableBase = 0x200000;
@@ -131,21 +132,38 @@ void standalone_bind(const df::Elf &elf) {
 int standalone_launch(char *program, int (*boot)(const dfs::Launch &), std::filesystem::path dir) {
     namespace fs = std::filesystem;
     std::error_code error;
-    if (dir.empty()) {
+    std::vector<fs::path> candidates;
+    if (!dir.empty()) {
+        candidates.push_back(dir);
+    } else {
 #ifdef _WIN32
         std::wstring path(32768, 0);
         auto length = GetModuleFileNameW(nullptr, path.data(), path.size());
         if (!length || length == path.size()) return 1;
         path.resize(length);
-        dir = fs::path(path).parent_path();
+        candidates.push_back(fs::path(path).parent_path());
 #else
-        dir = fs::canonical("/proc/self/exe", error).parent_path();
+        fs::path exe_dir = fs::canonical("/proc/self/exe", error).parent_path();
+        if (!error) candidates.push_back(exe_dir);
+        fs::path data_root;
+        if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
+            data_root = fs::path(xdg) / "dutyfree2000";
+        } else if (const char *home = std::getenv("HOME"); home && *home) {
+            data_root = fs::path(home) / ".local/share/dutyfree2000";
+        }
+        if (!data_root.empty()) {
+            candidates.push_back(data_root);
+            for (auto &edition : editions) candidates.push_back(data_root / edition.id);
+        }
 #endif
     }
-    if (!error && fs::is_regular_file(dir / "disc.bin", error)) {
+    for (const auto &candidate : candidates) {
+        error.clear();
+        if (!fs::is_regular_file(candidate / "disc.bin", error) || error) continue;
         for (auto &edition : editions) {
-            if (!fs::is_regular_file(dir / edition.boot, error)) continue;
-            fs::current_path(dir, error);
+            error.clear();
+            if (!fs::is_regular_file(candidate / edition.boot, error) || error) continue;
+            fs::current_path(candidate, error);
 #ifdef _WIN32
             if (error || _putenv_s("TS_WINDOW", "1") || _putenv_s("TS_REALTIME", "1")) return 1;
 #else
