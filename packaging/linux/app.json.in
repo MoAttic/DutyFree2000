@@ -1,0 +1,1 @@
+{"Name":"@DF_STREAMING_APP_NAME@","Kind":"Program","Command":["/usr/lib/games/@DF_PACKAGE_SLUG@/launch"],"Instances":"Many","HostGamepads":true,"Summary":"Native PC port of the classic PlayStation 2 first-person shooter.","Art":{"Portrait":"/usr/share/pixmaps/@DF_PACKAGE_SLUG@-cover.png"}}

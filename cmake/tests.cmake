@@ -29,6 +29,9 @@ target_link_libraries(installer_test PRIVATE df_shimmy)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   dfs_tool_test(packaging "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
   target_link_libraries(packaging_test PRIVATE df_shimmy)
+  target_compile_definitions(packaging_test PRIVATE
+    DF_PACKAGE_SLUG="${dfs_package}"
+    DF_STREAMING_APPS_DIR="${_df_streaming_apps_dir}")
   add_dependencies(packaging_test dutyfree2000_launcher)
   if(TARGET dfs_standalone AND TARGET dutyfree2000)
     add_dependencies(packaging_test dutyfree2000)

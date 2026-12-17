@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=DutyFree2000
+Name=@DF_DESKTOP_NAME@
 GenericName=Game
 Comment=Native PC port of TimeSplitters (bring your own disc)
-Exec=/usr/lib/games/dutyfree2000/launch
-Icon=dutyfree2000
+Exec=/usr/lib/games/@DF_PACKAGE_SLUG@/launch
+Icon=@DF_PACKAGE_SLUG@
 Terminal=false
 Categories=Game;ActionGame;

@@ -25,6 +25,163 @@ static std::string read_str(const fs::path &p) {
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
+static void assert_png_600x900(const std::string &bytes) {
+    static constexpr unsigned char kHeader[24] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+        0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x02, 0x58, 0x00, 0x00, 0x03, 0x84,
+    };
+    assert(bytes.size() >= sizeof(kHeader));
+    for (size_t i = 0; i < sizeof(kHeader); ++i) {
+        assert(static_cast<unsigned char>(bytes[i]) == kHeader[i]);
+    }
+}
+
+static void assert_streaming_json(const std::string &raw, const std::string &slug) {
+    nlohmann::json app = nlohmann::json::parse(raw);
+    assert(app.at("Name").get<std::string>() == "TimeSplitters");
+    assert(app.at("Kind").get<std::string>() == "Program");
+    assert(app.at("Instances").get<std::string>() == "Many");
+    assert(app.at("HostGamepads").is_boolean() && app.at("HostGamepads").get<bool>());
+    assert(!app.contains("Owner"));
+    const auto &cmd = app.at("Command");
+    assert(cmd.is_array() && cmd.size() == 1);
+    assert(cmd.at(0).get<std::string>() == "/usr/lib/games/" + slug + "/launch");
+    const std::string summary = app.at("Summary").get<std::string>();
+    assert(!summary.empty() && summary.size() <= 400);
+    assert(summary.find("Shimmy") == std::string::npos);
+    assert(summary.find("shimmy") == std::string::npos);
+    const auto &art = app.at("Art");
+    assert(art.is_object() && art.size() == 1);
+    assert(art.at("Portrait").get<std::string>() == "/usr/share/pixmaps/" + slug + "-cover.png");
+}
+
+static void verify_deb_variant(const fs::path &root, const fs::path &stage,
+                               const std::string &slug, const std::string &streaming_apps_dir,
+                               const std::string &expected_desktop_name) {
+    fs::path var_root = stage / ("variant-" + slug);
+    fs::path src = var_root / "src";
+    fs::path bld = var_root / "bld";
+    fs::path cpack_out = var_root / "cpack-out";
+    fs::path extracted = var_root / "extracted";
+    fs::remove_all(var_root);
+    fs::create_directories(src);
+    fs::create_directories(cpack_out);
+    fs::create_directories(extracted);
+
+    std::ofstream(src / "stub_game.cpp")
+        << "#include <cstdio>\n#include <cstdlib>\n"
+        << "int main(int argc, char **argv) {\n"
+        << "  std::printf(\"%s\\n%s\\n%s\\n\", \"" << slug << "\","
+        << "              std::getenv(\"XDG_CONFIG_HOME\") ? std::getenv(\"XDG_CONFIG_HOME\") : \"\","
+        << "              std::getenv(\"XDG_DATA_HOME\") ? std::getenv(\"XDG_DATA_HOME\") : \"\");\n"
+        << "  for (int i = 1; i < argc; ++i) std::printf(\"%s\\n\", argv[i]);\n"
+        << "  return 0;\n}\n";
+
+    std::ofstream(src / "CMakeLists.txt")
+        << "cmake_minimum_required(VERSION 3.20)\n"
+        << "project(df_pkg_variant LANGUAGES C CXX)\n"
+        << "set(CMAKE_CXX_STANDARD 20)\n"
+        << "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n"
+        << "find_package(nlohmann_json REQUIRED)\n"
+        << "function(dfs_house target)\n"
+        << "endfunction()\n"
+        << "add_library(dfs_standalone INTERFACE)\n"
+        << "add_executable(dutyfree2000 stub_game.cpp)\n"
+        << "set(DF_APP_VERSION \"0.1.0-unstable\")\n"
+        << "set(DF_PACKAGING_ROOT \"" << root.string() << "\")\n"
+        << "include(\"" << (root / "cmake/install.cmake").string() << "\")\n"
+        << "include(\"" << (root / "cmake/package.cmake").string() << "\")\n";
+
+    std::vector<std::string> cfg = {
+        "cmake", "-S", src.string(), "-B", bld.string(),
+        "-DDF_PACKAGE_SLUG=" + slug,
+        "-DDF_STREAMING_APPS_DIR=" + streaming_apps_dir,
+    };
+    assert(df::run_process(cfg).exit_code == 0);
+    assert(df::run_process({"cmake", "--build", bld.string(), "--parallel", "2"}).exit_code == 0);
+
+    auto pack = df::run_process({"cpack", "-G", "DEB", "--config",
+                                 (bld / "CPackConfig.cmake").string(), "-B", cpack_out.string()});
+    assert(pack.exit_code == 0);
+
+    fs::path deb_path;
+    for (const auto &ent : fs::directory_iterator(cpack_out)) {
+        if (ent.path().extension() == ".deb") {
+            deb_path = ent.path();
+            break;
+        }
+    }
+    assert(!deb_path.empty() && fs::is_regular_file(deb_path));
+    assert(deb_path.filename().string().rfind(slug + "_", 0) == 0);
+
+    auto ctrl = df::run_process({"dpkg-deb", "-f", deb_path.string()});
+    assert(ctrl.exit_code == 0);
+    assert(ctrl.stdout_data.find("Package: " + slug + "\n") != std::string::npos);
+    assert(ctrl.stdout_data.find("Section: games\n") != std::string::npos);
+    assert(ctrl.stdout_data.find("Shimmy") == std::string::npos);
+
+    assert(df::run_process({"dpkg-deb", "-x", deb_path.string(), extracted.string()}).exit_code == 0);
+
+    fs::path prog_dir = extracted / "usr/lib/games" / slug;
+    fs::path launcher = prog_dir / "launch";
+    fs::path game_bin = prog_dir / slug;
+    fs::path games_link = extracted / "usr/games" / slug;
+    fs::path desktop = extracted / "usr/share/applications" / (slug + ".desktop");
+    fs::path cover = extracted / "usr/share/pixmaps" / (slug + "-cover.png");
+    fs::path icon_pixmap = extracted / "usr/share/pixmaps" / (slug + ".png");
+    fs::path icon_hicolor = extracted / "usr/share/icons/hicolor/1024x1024/apps" / (slug + ".png");
+    fs::path copyright = extracted / "usr/share/doc" / slug / "copyright";
+
+    assert(fs::is_regular_file(launcher) && access(launcher.c_str(), X_OK) == 0);
+    assert(fs::is_regular_file(game_bin) && access(game_bin.c_str(), X_OK) == 0);
+    assert(fs::is_symlink(games_link));
+    assert(fs::read_symlink(games_link) == fs::path("../lib/games") / slug / slug);
+    assert(fs::is_regular_file(desktop));
+    assert(fs::is_regular_file(cover));
+    assert(fs::is_regular_file(icon_pixmap));
+    assert(fs::is_regular_file(icon_hicolor));
+    assert(fs::is_regular_file(copyright));
+
+    std::string cover_bytes = read_str(cover);
+    assert_png_600x900(cover_bytes);
+    assert(cover_bytes == read_str(root / "assets/dutyfree2000-cover.png"));
+
+    std::string desk = read_str(desktop);
+    assert(desk.find("Name=" + expected_desktop_name + "\n") != std::string::npos);
+    assert(desk.find("Exec=/usr/lib/games/" + slug + "/launch\n") != std::string::npos);
+    assert(desk.find("Icon=" + slug + "\n") != std::string::npos);
+    assert(desk.find("Terminal=false\n") != std::string::npos);
+
+    if (!streaming_apps_dir.empty()) {
+        fs::path app_json = extracted / "usr/share" / streaming_apps_dir / (slug + ".json");
+        assert(fs::is_regular_file(app_json));
+        assert_streaming_json(read_str(app_json), slug);
+    } else {
+        for (const auto &ent : fs::recursive_directory_iterator(extracted)) {
+            assert(ent.path().extension() != ".json");
+        }
+    }
+
+    // Verify compiled slug launcher resolves sibling binary and normalizes XDG dirs to $HOME.
+    fs::path fake_home = var_root / "home";
+    fs::create_directories(fake_home);
+    const std::string saved_home = std::getenv("HOME") ? std::getenv("HOME") : "";
+    const std::string saved_cfg = std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : "";
+    const std::string saved_data = std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "";
+    unsetenv("DUTYFREE2000_BIN");
+    assert(setenv("HOME", fake_home.c_str(), 1) == 0);
+    assert(setenv("XDG_CONFIG_HOME", (var_root / "iso-cfg").c_str(), 1) == 0);
+    assert(setenv("XDG_DATA_HOME", (var_root / "iso-data").c_str(), 1) == 0);
+    auto launch_res = df::run_process({launcher.string()});
+    if (!saved_home.empty()) setenv("HOME", saved_home.c_str(), 1);
+    if (!saved_cfg.empty()) setenv("XDG_CONFIG_HOME", saved_cfg.c_str(), 1); else unsetenv("XDG_CONFIG_HOME");
+    if (!saved_data.empty()) setenv("XDG_DATA_HOME", saved_data.c_str(), 1); else unsetenv("XDG_DATA_HOME");
+    assert(launch_res.exit_code == 0);
+    assert(launch_res.stdout_data ==
+           slug + "\n" + (fake_home / ".config").string() + "\n" + (fake_home / ".local/share").string() + "\n");
+}
+
 static void test_wizard(const fs::path &folder) {
     ShimmyGameDescriptor game{};
     game.id = "dutyfree2000";
@@ -111,7 +268,13 @@ int main(int argc, char **argv) {
     }
 
     nlohmann::json port = nlohmann::json::parse(read_str(root / "port.json"));
-    std::string name = port.at("install").at("package").get<std::string>();
+    std::string name = DF_PACKAGE_SLUG;
+    std::string streaming_apps_dir = DF_STREAMING_APPS_DIR;
+    std::string expected_desktop_name =
+        (name == "timesplitters") ? port.at("install").at("title").get<std::string>()
+                                  : port.at("install").at("product").get<std::string>();
+
+    assert_png_600x900(read_str(root / "assets/dutyfree2000-cover.png"));
 
     fs::path stage = build / "df-packaging-stage-test";
     fs::remove_all(stage);
@@ -125,13 +288,17 @@ int main(int argc, char **argv) {
     fs::path desktop = stage / "share/applications" / (name + ".desktop");
     fs::path icon_hicolor = stage / "share/icons/hicolor/1024x1024/apps" / (name + ".png");
     fs::path icon_pixmap = stage / "share/pixmaps" / (name + ".png");
+    fs::path cover_pixmap = stage / "share/pixmaps" / (name + "-cover.png");
     fs::path docs = stage / "share/doc" / name;
 
     std::set<fs::path> expected = {
         launcher, prog_dir / "VERSION", prog_dir / "LICENSE", prog_dir / "README.md",
-        desktop, icon_hicolor, icon_pixmap,
+        desktop, icon_hicolor, icon_pixmap, cover_pixmap,
         docs / "copyright", docs / "README.md", docs / "LICENSE",
     };
+    if (!streaming_apps_dir.empty()) {
+        expected.insert(stage / "share" / streaming_apps_dir / (name + ".json"));
+    }
 #ifdef DF_HAS_STANDALONE_DEB
     fs::path game_bin = prog_dir / name;
     fs::path games_link = stage / "games" / name;
@@ -150,10 +317,14 @@ int main(int argc, char **argv) {
     assert(fs::read_symlink(games_link) == fs::path("../lib/games") / name / name);
 #endif
 
-    assert(read_str(desktop) == read_str(root / "packaging/linux" / (name + ".desktop")));
     assert(read_str(docs / "copyright") == read_str(root / "packaging/linux/copyright"));
-    assert(read_str(icon_hicolor) == read_str(root / "assets" / (name + "-game-icon.png")));
-    assert(read_str(icon_pixmap) == read_str(root / "assets" / (name + "-game-icon.png")));
+    assert(read_str(icon_hicolor) == read_str(root / "assets/dutyfree2000-game-icon.png"));
+    assert(read_str(icon_pixmap) == read_str(root / "assets/dutyfree2000-game-icon.png"));
+    assert(read_str(cover_pixmap) == read_str(root / "assets/dutyfree2000-cover.png"));
+    assert_png_600x900(read_str(cover_pixmap));
+    if (!streaming_apps_dir.empty()) {
+        assert_streaming_json(read_str(stage / "share" / streaming_apps_dir / (name + ".json")), name);
+    }
     for (const char *f : {"LICENSE", "README.md"}) {
         assert(read_str(docs / f) == read_str(root / f));
         assert(read_str(prog_dir / f) == read_str(root / f));
@@ -170,7 +341,7 @@ int main(int argc, char **argv) {
 
     std::string desk = read_str(desktop);
     assert(desk.find("Type=Application") != std::string::npos);
-    assert(desk.find("Name=" + port.at("install").at("product").get<std::string>()) != std::string::npos);
+    assert(desk.find("Name=" + expected_desktop_name) != std::string::npos);
     assert(desk.find("GenericName=Game") != std::string::npos);
     assert(desk.find("Exec=/usr/lib/games/" + name + "/launch") != std::string::npos);
     assert(desk.find("Icon=" + name) != std::string::npos);
@@ -337,6 +508,10 @@ int main(int argc, char **argv) {
         assert(contents.stdout_data.find("./usr/share/applications/" + name + ".desktop") != std::string::npos);
         assert(contents.stdout_data.find("./usr/share/icons/hicolor/1024x1024/apps/" + name + ".png") != std::string::npos);
         assert(contents.stdout_data.find("./usr/share/pixmaps/" + name + ".png") != std::string::npos);
+        assert(contents.stdout_data.find("./usr/share/pixmaps/" + name + "-cover.png") != std::string::npos);
+        if (!streaming_apps_dir.empty()) {
+            assert(contents.stdout_data.find("./usr/share/" + streaming_apps_dir + "/" + name + ".json") != std::string::npos);
+        }
         assert(contents.stdout_data.find("./usr/share/doc/" + name + "/copyright") != std::string::npos);
         assert(contents.stdout_data.find("disc.bin") == std::string::npos);
         assert(contents.stdout_data.find("SLUS_") == std::string::npos);
@@ -345,6 +520,10 @@ int main(int argc, char **argv) {
         assert(contents.stdout_data.find("./usr/lib/games/" + name + "/" + name) != std::string::npos);
         assert(contents.stdout_data.find("./usr/games/" + name + " -> ../lib/games/" + name + "/" + name) != std::string::npos);
 #endif
+
+        // Verify both default dutyfree2000 (empty DF_STREAMING_APPS_DIR) and timesplitters Arcade door DEB builds.
+        verify_deb_variant(root, stage, "dutyfree2000", "", "DutyFree2000");
+        verify_deb_variant(root, stage, "timesplitters", "streaming-apps/apps", "TimeSplitters");
     }
 
 

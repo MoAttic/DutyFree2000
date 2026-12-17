@@ -10,6 +10,10 @@
 
 namespace fs = std::filesystem;
 
+#ifndef DF_PACKAGE_SLUG
+#define DF_PACKAGE_SLUG "dutyfree2000"
+#endif
+
 namespace {
 
 fs::path expand_home(const std::string &raw) {
@@ -21,7 +25,7 @@ fs::path expand_home(const std::string &raw) {
 }
 
 void print_help() {
-    std::cout << "usage: dutyfree2000 [--help] [directory] [disc]\n\n"
+    std::cout << "usage: " << DF_PACKAGE_SLUG << " [--help] [directory] [disc]\n\n"
               << "Launch DutyFree2000 from an installed system package or a local build directory.\n\n"
               << "positional arguments:\n"
               << "  directory  version directory from df_tool build\n"
@@ -29,7 +33,7 @@ void print_help() {
 }
 
 [[noreturn]] void usage_error(const std::string &msg) {
-    std::cerr << "dutyfree2000: error: " << msg << "\n";
+    std::cerr << DF_PACKAGE_SLUG << ": error: " << msg << "\n";
     std::exit(2);
 }
 
@@ -40,12 +44,12 @@ fs::path resolve_system_binary() {
     std::error_code ec;
     fs::path self = fs::canonical("/proc/self/exe", ec);
     if (!ec) {
-        fs::path sibling = self.parent_path() / "dutyfree2000";
+        fs::path sibling = self.parent_path() / DF_PACKAGE_SLUG;
         if (fs::is_regular_file(sibling, ec) && access(sibling.c_str(), X_OK) == 0) {
             return sibling;
         }
     }
-    fs::path system_bin("/usr/games/dutyfree2000");
+    fs::path system_bin = fs::path("/usr/games") / DF_PACKAGE_SLUG;
     if (fs::exists(system_bin, ec) && access(system_bin.c_str(), X_OK) == 0) {
         return system_bin;
     }
