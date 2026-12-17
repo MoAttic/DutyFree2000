@@ -83,6 +83,10 @@ int main(int argc, char **argv) {
     }
 
     auto activitySource = read_str(root / "packaging/android/activity.cpp");
+    assert(activitySource.find("AINPUT_SOURCE_CLASS_JOYSTICK") != std::string::npos);
+    assert(activitySource.find("AMotionEvent_getX(") == std::string::npos);
+    assert(activitySource.find("AMotionEvent_getY(") == std::string::npos);
+    assert(activitySource.find("AMOTION_EVENT_ACTION_UP") == std::string::npos);
     auto create = activitySource.find("void ANativeActivity_onCreate(");
     assert(create != std::string::npos);
     auto registration = activitySource.substr(create, activitySource.find("\n}", create) - create);

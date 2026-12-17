@@ -53,7 +53,6 @@ struct AndroidApp {
     fs::path root;
     std::mutex mu;
     bool started = false;
-    int width = 0, height = 0;
     uint16_t key_buttons = 0, axis_buttons = 0;
     dfs::sys::NativeInput input;
 };
@@ -68,8 +67,6 @@ void on_window_created(ANativeActivity *act, ANativeWindow *win) {
         app->key_buttons = 0;
         app->axis_buttons = 0;
         app->input = {};
-        app->width = win ? ANativeWindow_getWidth(win) : 0;
-        app->height = win ? ANativeWindow_getHeight(win) : 0;
         if (!app->started) {
             app->started = true;
             launch = true;
@@ -83,15 +80,6 @@ void on_window_created(ANativeActivity *act, ANativeWindow *win) {
         std::lock_guard lock(app->mu);
         app->started = false;
     }).detach();
-}
-
-void on_window_resized(ANativeActivity *act, ANativeWindow *win) {
-    auto *app = static_cast<AndroidApp *>(act->instance);
-    if (!app || !win) return;
-    std::lock_guard lock(app->mu);
-    if (app->window != win) return;
-    app->width = ANativeWindow_getWidth(win);
-    app->height = ANativeWindow_getHeight(win);
 }
 
 void on_window_destroyed(ANativeActivity *act, ANativeWindow *window) {
@@ -158,17 +146,7 @@ bool handle_input(AndroidApp *app, AInputEvent *event) {
         dfs::sys::android_input(app->input);
         return true;
     }
-    if (!app->width || !app->height) return false;
-    int action = AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK;
-    float x = AMotionEvent_getX(event, 0) / app->width;
-    float y = AMotionEvent_getY(event, 0) / app->height;
-    int bit = x > 0.5f ? (y < 0.33f ? 3 : y < 0.67f ? 14 : 13)
-                       : (y < 0.33f ? 4 : y > 0.67f ? 6 : x < 0.25f ? 7 : 5);
-    auto input = app->input;
-    if (action != AMOTION_EVENT_ACTION_UP && action != AMOTION_EVENT_ACTION_CANCEL)
-        input.buttons |= 1u << bit;
-    dfs::sys::android_input(input);
-    return true;
+    return false;
 }
 
 int on_input_events(int, int, void *data) {
@@ -240,7 +218,6 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity *activity, void *, size
     }
     activity->instance = app;
     activity->callbacks->onNativeWindowCreated = on_window_created;
-    activity->callbacks->onNativeWindowResized = on_window_resized;
     activity->callbacks->onNativeWindowDestroyed = on_window_destroyed;
     activity->callbacks->onInputQueueCreated = on_input_created;
     activity->callbacks->onInputQueueDestroyed = on_input_destroyed;
