@@ -2,6 +2,18 @@ name: Release
 on:
   push:
     branches: ['main']
+    paths:
+      - 'code/**'
+      - 'shim/**'
+      - 'packaging/**'
+      - 'cmake/**'
+      - 'assets/**'
+      - 'tools/**'
+      - 'data/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'port.json'
+      - '.recomp.json'
   workflow_dispatch:
     inputs:
       tag:
@@ -66,7 +78,7 @@ jobs:
           prev_tag=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // ""' || true)
           should_release="true"
           if [ -z "$INPUT_TAG" ] && [ -n "$prev_tag" ] && git rev-parse -q --verify "refs/tags/${prev_tag}" >/dev/null; then
-            changed=$(git diff --name-only "${prev_tag}..HEAD" -- ':!README.md' ':!ROADMAP.md' ':!.github/workflows/release.yml')
+            changed=$(git diff --name-only "${prev_tag}..HEAD" -- code shim packaging cmake assets tools data CMakeLists.txt CMakePresets.json port.json .recomp.json)
             if [ -z "$changed" ]; then
               should_release="false"
             fi
@@ -190,19 +202,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          : > changelog.txt
-          if [ "$SINGLE_RELEASE" != "true" ] && [ -n "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/${PREV_TAG}" >/dev/null; then
-            while IFS= read -r subj; do
-              case "$subj" in
-                feat\(ci\):*|feat\(test\):*|feat\(packaging\):*|feat\(release\):*|feat\(build\):*) continue ;;
-                fix\(ci\):*|fix\(test\):*|fix\(packaging\):*|fix\(release\):*|fix\(build\):*) continue ;;
-                feat\(*\):*|fix\(*\):*)
-                  desc="${subj#*: }"
-                  printf -- '- %s\n' "$desc" >> changelog.txt
-                  ;;
-              esac
-            done < <(git log --no-merges --pretty=format:'%s' "${PREV_TAG}..HEAD")
+          range="HEAD"
+          if [ -n "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/${PREV_TAG}" >/dev/null; then
+            range="${PREV_TAG}..HEAD"
           fi
+          git log --no-merges --pretty=format:'%s' -n 200 "$range" \
+            | .scratch/headless/df_tool release changelog > changelog.txt
           .scratch/headless/df_tool release notes "$RELEASE_TAG" dist \
             --repo-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \

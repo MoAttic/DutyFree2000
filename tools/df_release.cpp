@@ -2,6 +2,7 @@
 #include "df_release.h"
 #include "df_versions.h"
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <regex>
 #include <sstream>
@@ -136,6 +137,49 @@ void release_verify(const fs::path &root, std::string_view tag, std::string_view
     }
 }
 
+std::string release_changelog(std::string_view subjects, size_t max_entries) {
+    static const std::regex subject_re(R"(^(feat|fix)\(([^)\s]+)\)!?:\s*(.+)$)");
+    std::vector<std::string> seen;
+    std::string out;
+    std::istringstream in{std::string(subjects)};
+    std::string line;
+    while (seen.size() < max_entries && std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        std::smatch m;
+        if (!std::regex_match(line, m, subject_re)) continue;
+        std::string scope = m[2];
+        if (scope == "ci" || scope == "test" || scope == "docs" || scope == "chore") continue;
+        std::string desc = m[3];
+        while (!desc.empty() && (desc.back() == '.' || desc.back() == ' ')) desc.pop_back();
+        if (desc.empty()) continue;
+        desc[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(desc[0])));
+        if (std::find(seen.begin(), seen.end(), desc) != seen.end()) continue;
+        seen.push_back(desc);
+        out += "- " + desc + "\n";
+    }
+    return out;
+}
+
+namespace {
+
+std::string normalize_bullets(std::string_view changelog) {
+    std::string out;
+    std::istringstream in{std::string(changelog)};
+    std::string line;
+    while (std::getline(in, line)) {
+        size_t b = line.find_first_not_of(" \t\r");
+        if (b == std::string::npos) continue;
+        line.erase(0, b);
+        if (line.rfind("- ", 0) == 0 || line.rfind("* ", 0) == 0) line.erase(0, 2);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty()) continue;
+        out += "- " + line + "\n";
+    }
+    return out;
+}
+
+} // namespace
+
 std::string release_notes(const fs::path &root,
                           std::string_view tag,
                           std::string_view receipt,
@@ -157,10 +201,8 @@ std::string release_notes(const fs::path &root,
                             std::string(run_url) + ")";
 
     std::ostringstream out;
-    std::string trimmed_log(changelog);
-    while (!trimmed_log.empty() && (trimmed_log.back() == '\n' || trimmed_log.back() == '\r' || trimmed_log.back() == ' ')) {
-        trimmed_log.pop_back();
-    }
+    std::string trimmed_log = normalize_bullets(changelog);
+    while (!trimmed_log.empty() && trimmed_log.back() == '\n') trimmed_log.pop_back();
     if (trimmed_log.empty()) {
         trimmed_log = "- Initial release";
     }

@@ -17,6 +17,9 @@ std::map<std::string, std::string> release_names(std::string_view tag);
 std::string release_checksums(const std::filesystem::path &root, std::string_view tag);
 std::vector<std::filesystem::path> release_assets(const std::filesystem::path &root, std::string_view tag);
 void release_verify(const std::filesystem::path &root, std::string_view tag, std::string_view receipt);
+// Turns commit subjects (one per line, newest first) into concise bullet lines.
+// Keeps only feat and fix subjects and drops ci, test, docs, chore scopes.
+std::string release_changelog(std::string_view subjects, size_t max_entries = 10);
 std::string release_notes(const std::filesystem::path &root,
                           std::string_view tag,
                           std::string_view receipt,

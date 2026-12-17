@@ -106,8 +106,15 @@ int cmd_build(const std::vector<std::string> &args) {
 }
 
 int cmd_release(const std::vector<std::string> &args) {
+    if (!args.empty() && args[0] == "changelog") {
+        // Reads commit subjects on stdin and writes bullet entries.
+        std::string subjects((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
+        std::cout << df::release_changelog(subjects);
+        return 0;
+    }
     if (args.size() < 3) {
-        std::cerr << "usage: df_tool release (scan|notes) <tag> <dir> [--repo-url U] [--run-url U]\n";
+        std::cerr << "usage: df_tool release (scan|notes) <tag> <dir> [--repo-url U] [--run-url U]\n"
+                     "       df_tool release changelog < subjects\n";
         return 2;
     }
     std::string action = args[0];

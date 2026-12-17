@@ -184,6 +184,29 @@ int main(int argc, char **argv) {
         "");
     assert(init_notes.find("- Initial release\n") != std::string::npos);
 
+    std::string loose_notes = df::release_notes(
+        rel_dir, tag, receipt,
+        "https://github.com/MoAttic/DutyFree2000",
+        "https://github.com/MoAttic/DutyFree2000/actions/runs/999",
+        "* First entry\n\n  Second entry  \r\n- Third entry\n");
+    assert(loose_notes.rfind("### Changelog\n\n- First entry\n- Second entry\n- Third entry\n\n", 0) == 0);
+
+    std::string log = df::release_changelog(
+        "feat(ui): add setup screen.\n"
+        "fix(audio): stop crackle on pause\n"
+        "ci(release): gate on paths\n"
+        "feat(ci): add job\n"
+        "fix(test): flaky case\n"
+        "feat(docs): rewrite readme\n"
+        "fix(chore): bump\n"
+        "docs(readme): trim\n"
+        "not a conventional subject\n"
+        "fix(audio): stop crackle on pause\n"
+        "feat(gfx)!: new renderer\n");
+    assert(log == "- Add setup screen\n- Stop crackle on pause\n- New renderer\n");
+    assert(df::release_changelog("feat(a): one\nfeat(b): two\nfeat(c): three\n", 2) == "- One\n- Two\n");
+    assert(df::release_changelog("ci(x): y\n").empty());
+
     auto expect_bad_receipt = [&](const std::string &bad) {
         bool threw = false;
         try { df::release_verify(rel_dir, tag, bad); } catch (const std::exception &) { threw = true; }
