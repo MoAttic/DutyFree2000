@@ -37,53 +37,7 @@ sys::Display display_request(sys::Size automatic, const TsOptions &options) {
 }
 
 bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
-    if (options.cap_policy != 1 || options.cap_hz <= 0) {
-        hz = 0;
-        return true;
-    }
-    if (hz != options.cap_hz) {
-        hz = options.cap_hz;
-        next_ns = now_ns;
-        last_ns = 0;
-        every = 0;
-    }
-    const uint64_t period = 1000000000ULL / hz;
-    // Learn the field interval from the calls themselves. A cap that is a whole number of fields, such as 30 on
-    // a 59.94 Hz game, shows every Nth field. A time grid would drift against the fields and slip a field now and
-    // then, which is a visible hitch.
-    if (last_ns && now_ns > last_ns && now_ns - last_ns >= period / 8 && now_ns - last_ns <= 2 * period) {
-        const uint64_t gap = now_ns - last_ns;
-        field_ns = field_ns ? (field_ns * 7 + gap) / 8 : gap;
-    }
-    last_ns = now_ns;
-    if (field_ns) {
-        const double ratio = double(period) / double(field_ns);
-        const int whole = int(ratio + 0.5);
-        const int fields = whole >= 2 && ratio > whole * 0.97 && ratio < whole * 1.03 ? whole : 0;
-        if (fields != every) {
-            every = fields;
-            counted = fields - 1;
-        }
-        if (fields) {
-            if (++counted < fields) return false;
-            counted = 0;
-            next_ns = now_ns + period;
-            return true;
-        }
-    }
-    // A field that arrives a little early still takes its slot, so host wakeup jitter cannot push a
-    // frame to the following field and make the cadence stutter.
-    const uint64_t slot_ns = now_ns + period / 8;
-    if (slot_ns < next_ns) return false;
-    // Keep the original cadence across late uploads. Consume missed slots at once.
-    next_ns += (1 + (slot_ns - next_ns) / period) * period;
-    return true;
-}
-
-uint64_t menu_wait_ns(uint64_t frame_start_ns, uint64_t now_ns, uint64_t period_ns) {
-    if (now_ns <= frame_start_ns) return period_ns;
-    const uint64_t spent = now_ns - frame_start_ns;
-    return spent >= period_ns ? 0 : period_ns - spent;
+    return pacer.due(now_ns, options.cap_policy == 1 ? options.cap_hz : 0);
 }
 
 void composite(OptionsMenu *menu, bool fps, bool in_gameplay, sys::Size size, InputFamily family, std::optional<MenuPoint> cursor);
@@ -221,8 +175,6 @@ void present(Frame frame) {
     render(frame.size, options);
 }
 #elif defined(_WIN32) || defined(__ANDROID__)
-// The menu runs at the guest field rate, the rate the display is set up for.
-constexpr uint64_t kMenuPeriodNs = 16683333;
 static Host host{};
 static std::unique_ptr<OptionsStore> g_store;
 static std::unique_ptr<OptionsMenu> g_menu;
@@ -328,8 +280,7 @@ void present(Frame frame) {
             if (key != OptionsKey::None) g_menu->step(key);
             if (g_menu->take_quit()) std::exit(0);
             if (g_menu->open())
-                std::this_thread::sleep_for(std::chrono::nanoseconds(
-                    menu_wait_ns(frame_start, sys::monotonic_ns(), kMenuPeriodNs)));
+                sys::sleep_for(sys::menu_wait_ns(frame_start, sys::monotonic_ns(), sys::kNtscFieldNs));
         }
         back();
         if (host.exclude_time) host.exclude_time(sys::monotonic_ns() - start);

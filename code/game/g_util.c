@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Portable forms of matched Decomp util functions.
 #include "g_util.h"
+#include "g_rng.h"
 #include <math.h>
 #include <string.h>
 
@@ -32,23 +33,15 @@ unsigned util_PowerOf2(unsigned n) {
     return r;
 }
 
-// The EE shifts keep bit 32 of the rotated seed in memory.
-uint32_t util_newrnd2(uint64_t *seed) {
-    uint64_t x = ((*seed & 1) << 32) | ((uint32_t)(*seed >> 1));
-    x ^= (uint32_t)(*seed << 12);
-    *seed = x ^ ((x >> 20) & 0xfff);
-    return (uint32_t)*seed;
-}
+// The generator lives in g_rng.c, the one seam a test pins to replay a run.
+uint32_t util_newrnd2(uint64_t *seed) { return game_rng_step(seed); }
 
 uint32_t util_newrnd(uint64_t *seed, uint32_t *count) {
     ++*count;
     return util_newrnd2(seed);
 }
 
-void util_newrndseed(uint64_t *seed, uint32_t *count, uint32_t value) {
-    *count = 0;
-    *seed = (uint64_t)value + 1;
-}
+void util_newrndseed(uint64_t *seed, uint32_t *count, uint32_t value) { game_rng_seed(seed, count, value); }
 
 void util_matrixScaleSet(float m[4][4], float x, float y, float z)
 {

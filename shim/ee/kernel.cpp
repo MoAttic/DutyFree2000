@@ -6,6 +6,7 @@
 #include <time.h>
 #include "sys/sys_public.h"
 #include "sys/sys_frame.h"
+#include "sys/sys_time.h"
 #if defined(_WIN32)
 #include <windows.h>
 #include <mmsystem.h>
@@ -224,24 +225,8 @@ static void block_cur() {
                     uint64_t start;
                     ~IdleTime() { if (start) counters.idle_ns += dfs::sys::monotonic_ns() - start; }
                 } idle{telemetry, idle_start};
-                const uint64_t wait_ns = next - now;
-                if (wait_ns > 2000000ull) {
-                    const uint64_t coarse_ns = wait_ns - 1500000ull;
-#ifdef _WIN32
-                    Sleep(static_cast<DWORD>(coarse_ns / 1000000ull));
-#else
-                    timespec ts{(time_t)(coarse_ns / 1000000000ull), (long)(coarse_ns % 1000000000ull)};
-                    nanosleep(&ts, nullptr);
-#endif
-                }
-                while (k_now_ns() < next) {
-#ifdef _WIN32
-                    YieldProcessor();
-#else
-                    timespec tiny{0, 200000};
-                    nanosleep(&tiny, nullptr);
-#endif
-                }
+                // The guest clock here is the host clock plus offsets that do not move during the wait.
+                dfs::sys::sleep_for(next - now);
             } else {
                 g_skip += next - now;
             }

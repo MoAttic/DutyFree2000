@@ -5,7 +5,7 @@ add_custom_command(OUTPUT promoted.inc
           --emit "${CMAKE_CURRENT_BINARY_DIR}/promoted.inc"
   DEPENDS df_check_promoted data/promoted.tsv data/units.tsv data/versions.json
   VERBATIM)
-add_library(dfs_game STATIC code/game/g_promote.cpp code/game/g_util.c code/game/g_geometry.c
+add_library(dfs_game STATIC code/game/g_promote.cpp code/game/g_util.c code/game/g_rng.c code/game/g_geometry.c
   code/game/g_collision.c code/game/g_math.c code/game/g_rtc.c
   code/game/g_joy.c code/game/g_move.c code/game/g_state.c
   code/game/g_level.c code/game/g_fx.c code/game/g_world.c code/game/g_stats.c

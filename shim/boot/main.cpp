@@ -9,6 +9,7 @@
 #include "qcommon/com_public.h"
 #include <signal.h>
 #include "ps2_runtime.h"
+#include "g_rng.h"
 #include "shim.h"
 #include "iop/cd.h"
 #include "iop/pad.h"
@@ -220,6 +221,8 @@ static int boot(const dfs::Launch &args) {
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     if (args.disc) load_canonical_font(ram.data(), ram.size());
 #endif
+    // TS_RNG_SEED pins every reseed of the game generator so a run replays the same draws.
+    if (const char *seed = std::getenv("TS_RNG_SEED")) game_rng_pin(static_cast<uint32_t>(std::strtoull(seed, nullptr, 0)));
     if (const char *l = std::getenv("TS_CALLTRACE")) { extern void shim_set_calltrace(const char *, unsigned long long); shim_set_calltrace(l, 3000000); }
     extern void shim_set_limit(unsigned long long);
     if (const char *l = std::getenv("TS_LIMIT")) shim_set_limit(std::strtoull(l, nullptr, 10));

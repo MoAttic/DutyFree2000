@@ -46,6 +46,23 @@ with `DF_FRAMESTATS_FIELDS` for the length and `DF_TELEMETRY_OUT` to keep the li
   guest field.
 - Harness floors: a checked in table of the worst frame and p99 ceilings per scenario. Ceilings only move down.
 
+## Two clean code milestones
+
+Both land before the Phase 4 tick clock, because the clock and every replay stand on them.
+
+- Milestone A, one seedable random seam. Every draw and every reseed of the game generator goes through
+  `code/game/g_rng.h`. `TS_RNG_SEED` or `game_rng_pin` pins the seed, so a test replays a problem spot with the same
+  draws. Done for the native generator. Open: a draw made by interpreted guest code is outside the seam until its
+  function is promoted, and the promotion list names those functions.
+- Milestone B, one timing module. Every wait, frame cap and menu period goes through `code/sys/sys_time.h`: the
+  gameplay cap (`Pacer`), the menu period (`menu_wait_ns` with `kNtscFieldNs`), and the guest idle wait
+  (`sleep_for`). Done for those three paths. Open: the desktop menu loop still blocks on window events and the
+  display vsync, and the unlock option still maps to the vsync request in `code/renderer/r_main.cpp`. Both move into
+  the module when the tick clock lands.
+
+Audit of waits in this tree: the idle wait in `shim/ee/kernel.cpp`, the Android menu period and the gameplay cap in
+`code/renderer/r_main.cpp`, and the vsync switch in `code/sys/sys_video.cpp`. No other sleep or cap exists.
+
 ## Android
 
 The APK carries arm64-v8a and x86_64, so x86_64 hosts such as Waydroid run native code instead of translated ARM.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "sys/sys_public.h"
+#include "sys/sys_time.h"
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -26,15 +27,12 @@ Layout layout(sys::Size source, sys::Size output, const TsOptions &options);
 // The GPU side of a frame for a host that sizes its own output: fit, filter and brightness from the options.
 sys::Presentation presentation(const TsOptions &options);
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
+// The gameplay frame cap from the options, over the timing module's pacer.
 class FramePacer {
-    uint64_t next_ns = 0;
-    uint64_t last_ns = 0, field_ns = 0;
-    int hz = 0, every = 0, counted = 0;
+    sys::Pacer pacer;
 public:
     bool due(uint64_t now_ns, const TsOptions &options);
 };
-// Host time to wait after a menu frame that began at frame_start_ns so menu frames run one period apart.
-uint64_t menu_wait_ns(uint64_t frame_start_ns, uint64_t now_ns, uint64_t period_ns);
 class FpsCounter {
     uint64_t window_start_ns = 0;
     uint64_t last_ns = 0;
