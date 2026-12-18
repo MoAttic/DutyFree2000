@@ -11,6 +11,13 @@ uint64_t coarse_sleep_ns(uint64_t wait_ns) {
     return wait_ns > kSleepMinNs ? wait_ns - kSleepMarginNs : 0;
 }
 
+FramePolicy frame_policy(int cap_policy, int cap_hz, int vsync) {
+    const bool fixed = cap_policy == static_cast<int>(CapPolicy::Fixed) && cap_hz > 0;
+    return {fixed ? cap_hz : 0, vsync != 0};
+}
+
+int menu_event_wait_ms() { return static_cast<int>((kNtscFieldNs + 999999) / 1000000); }
+
 uint64_t menu_wait_ns(uint64_t frame_start_ns, uint64_t now_ns, uint64_t period_ns) {
     if (now_ns <= frame_start_ns) return period_ns;
     const uint64_t spent = now_ns - frame_start_ns;

@@ -233,8 +233,9 @@ void pump(OptionsContext context) {
 
 void wait(OptionsContext context) {
     sys::Event event;
-    if (sys::next_event(event, true)) process_event(event, context);
-    else {
+    if (sys::next_event(event, true)) {
+        if (event.type != Timeout) process_event(event, context);
+    } else {
         g_menu->close();
         sync_pointer();
         sync_cursor();

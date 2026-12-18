@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_public.h"
+#include "sys_time.h"
 #ifdef TS_WITH_SDL
 #include <shimmy/runtime.h>
 #include <algorithm>
@@ -75,7 +76,11 @@ void audio_event(const SDL_Event &event);
 
 bool next_event(Event &out, bool wait) {
     SDL_Event event;
-    if (!(wait ? SDL_WaitEvent(&event) : SDL_PollEvent(&event))) return false;
+    if (!(wait ? SDL_WaitEventTimeout(&event, menu_event_wait_ms()) : SDL_PollEvent(&event))) {
+        out = {};
+        if (wait) out.type = EventType::Timeout;
+        return wait;
+    }
     shimmy_input_event(&input, &event);
     audio_event(event);
     using enum EventType;

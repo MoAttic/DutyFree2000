@@ -34,6 +34,25 @@ int main() {
     assert(change.due(1, 45));
     assert(change.due(2, 0));
 
+    // The frame cap and the unlock come from one policy. Auto and Max never cap, Fixed holds its rate.
+    for (int hz : {-1, 0, 30, 240}) {
+        assert(frame_policy(int(CapPolicy::Auto), hz, 1).cap_hz == 0);
+        assert(frame_policy(int(CapPolicy::Max), hz, 0).cap_hz == 0);
+        assert(frame_policy(int(CapPolicy::Fixed), hz, 0).cap_hz == (hz > 0 ? hz : 0));
+        assert(frame_policy(int(CapPolicy::Fixed), hz, 7).vsync && !frame_policy(int(CapPolicy::Fixed), hz, 0).vsync);
+    }
+    assert(frame_policy(99, 60, 1).cap_hz == 0);
+    // The policy drives the pacer: Max shows every field, Fixed 30 shows about half of them.
+    Pacer unlocked, fixed;
+    int all = 0, held = 0;
+    for (uint64_t i = 0; i < 600; ++i) {
+        all += unlocked.due(i * kNtscFieldNs, frame_policy(int(CapPolicy::Max), 30, 0).cap_hz);
+        held += fixed.due(i * kNtscFieldNs, frame_policy(int(CapPolicy::Fixed), 30, 0).cap_hz);
+    }
+    assert(all == 600 && held >= 297 && held <= 303);
+    // An idle menu redraws once a field: the event wait is the field rounded up to whole milliseconds.
+    assert(menu_event_wait_ms() == 17);
+
     // The real waits land at or after the deadline and never run long by a field.
     const uint64_t start = monotonic_ns();
     sleep_for(5000000);

@@ -94,13 +94,15 @@ void present();
 
 enum class EventType {
     Other, Quit, Focus, Blur, Leave, Resize, KeyDown, KeyUp, Motion, MouseDown,
-    MouseUp, Wheel, Devices, Remap, Button, Axis
+    MouseUp, Wheel, Devices, Remap, Button, Axis, Timeout
 };
 struct Event {
     EventType type{};
     int code{}, value{}, x{}, y{}, dx{}, dy{};
     bool repeat{};
 };
+// With wait, an idle menu returns a Timeout event after one guest field (sys_time) so it redraws on the same cadence
+// as the Android menu. False means the event queue failed.
 bool next_event(Event &event, bool wait);
 void cursor(bool visible);
 void relative_mouse(bool enabled);

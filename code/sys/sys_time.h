@@ -17,6 +17,19 @@ inline constexpr uint64_t kNapNs = 200000;
 // The coarse part of a wait of wait_ns, zero when it is too short to sleep.
 uint64_t coarse_sleep_ns(uint64_t wait_ns);
 
+// The frame cap option: Auto follows the display, Fixed holds cap_hz, Max never skips a field.
+enum class CapPolicy : int { Auto = 0, Fixed = 1, Max = 2 };
+// What the options ask of the frame loop: a cap in Hz, zero for none, and whether the display holds the frame to its
+// refresh. Menus and gameplay both read it, so the cap and the unlock cannot disagree.
+struct FramePolicy {
+    int cap_hz;
+    bool vsync;
+};
+FramePolicy frame_policy(int cap_policy, int cap_hz, int vsync);
+
+// How long a menu waits for a window event before it redraws, in whole milliseconds, one guest field rounded up.
+int menu_event_wait_ms();
+
 // Host time to wait after a menu frame that began at frame_start_ns so menu frames run one period apart.
 uint64_t menu_wait_ns(uint64_t frame_start_ns, uint64_t now_ns, uint64_t period_ns);
 

@@ -33,11 +33,12 @@ sys::Presentation presentation(const TsOptions &options) {
 
 sys::Display display_request(sys::Size automatic, const TsOptions &options) {
     const sys::Size sizes[] = {automatic, {640, 480}, {1280, 720}, {1920, 1080}};
-    return {sizes[std::clamp(options.resolution, 0, 3)], options.display_mode, bool(options.vsync)};
+    const auto policy = sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync);
+    return {sizes[std::clamp(options.resolution, 0, 3)], options.display_mode, policy.vsync};
 }
 
 bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
-    return pacer.due(now_ns, options.cap_policy == 1 ? options.cap_hz : 0);
+    return pacer.due(now_ns, sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync).cap_hz);
 }
 
 void composite(OptionsMenu *menu, bool fps, bool in_gameplay, sys::Size size, InputFamily family, std::optional<MenuPoint> cursor);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ps2_runtime.h"
+#include "g_rng.h"
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -112,6 +113,19 @@ static void vectors(unsigned index, bool native) {
     assert(word(version.seed + 4) == 1 && word(version.seed + 8) == 1);
     run(newrndseed, 4);
     assert(word(version.seed) == 5 && !word(version.seed + 8));
+
+    // A pinned seed controls the draws the promoted dispatch makes, so a seeded rerun replays the guest generator.
+    game_rng_pin(7);
+    run(newrndseed, 123456);
+    assert(word(version.seed) == 8 && !word(version.seed + 8));
+    const uint64_t draws_before = game_rng_draws();
+    const auto first_draw = run(newrnd, 0), second_draw = run(newrnd2, 0);
+    assert(game_rng_draws() == draws_before + 2);
+    run(newrndseed, 0xdeadbeef);
+    assert(run(newrnd, 0) == first_draw && run(newrnd2, 0) == second_draw);
+    game_rng_unpin();
+    run(newrndseed, 123456);
+    assert(word(version.seed) == 123457);
 
     constexpr unsigned m = 0x100, v = 0x200, out = 0x300;
     run(matrixOrtho, m, 0, 0, {-1, 0, -1, 8, 2, 6});
