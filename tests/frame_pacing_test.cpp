@@ -40,4 +40,13 @@ int main() {
     assert(pacer.due(resume + 4, options));
     options.cap_hz = -60;
     assert(pacer.due(resume + 5, options));
+
+    // A menu frame waits out the rest of its period, never a fixed sleep on top of the time it took to draw.
+    using dfs::renderer::menu_wait_ns;
+    assert(menu_wait_ns(1000, 1000, tick) == tick);
+    assert(menu_wait_ns(1000, 1000 + 10'000'000, tick) == tick - 10'000'000);
+    assert(menu_wait_ns(1000, 1000 + tick, tick) == 0);
+    assert(menu_wait_ns(1000, 1000 + 3 * tick, tick) == 0);
+    // A clock that reads earlier than the start never waits more than one period.
+    assert(menu_wait_ns(5000, 1000, tick) == tick);
 }

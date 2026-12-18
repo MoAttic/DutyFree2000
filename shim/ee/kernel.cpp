@@ -101,6 +101,7 @@ uint64_t g_host_menu_ns = 0;
 bool g_in_irq = false, g_realtime = false, g_frame_stats = false;
 uint64_t g_frame_stats_limit = 0;
 dfs::sys::FrameProfile g_profile;
+dfs::sys::FrameTelemetry g_telemetry(16683333);
 dfs::sys::VblankClock g_vclock(16683333, 2);
 uint64_t g_vblank_ns = 16683333;   // 59.94 Hz NTSC default; SetGsCrt switches PAL to 20000000 (50 Hz)
 const uint64_t ALARM_TICK_NS = 63552;  // one tick is one horizontal line, 15734 per second
@@ -108,7 +109,22 @@ const uint64_t ALARM_TICK_NS = 63552;  // one tick is one horizontal line, 15734
 
 void (*k_vblank_hook)() = nullptr;
 void k_exclude_host_menu_time(uint64_t ns) { g_host_menu_ns += ns; }
-void k_set_vblank_ns(uint64_t ns) { if (ns) { g_vblank_ns = ns; g_vclock.set_period(ns); } }
+void k_set_vblank_ns(uint64_t ns) {
+    if (ns) {
+        g_vblank_ns = ns;
+        g_vclock.set_period(ns);
+        g_telemetry.set_period(ns);
+    }
+}
+
+static void report_frames() {
+    g_profile.report(stderr, "vblank");
+    g_telemetry.report(stderr);
+    const AudioStats &audio = audio_stats();
+    std::fprintf(stderr, "telemetry: audio host_open=%d underruns=%llu queued=%llu played=%llu\n", audio.host_open,
+                 (unsigned long long)audio.host_underruns, (unsigned long long)audio.host_frames_queued,
+                 (unsigned long long)audio.host_frames_played);
+}
 
 // The clock of the program. With TS_REALTIME it is the host clock. Without it the clock is the work done: each
 // backward branch, each call and each pair of the VU1 costs a fixed time, so a slow host does not make the
@@ -201,6 +217,13 @@ static void block_cur() {
         uint64_t now = k_now_ns();
         if (next > now) {
             if (g_realtime) {
+                auto &telemetry = dfs::sys::telemetry_counters();
+                const uint64_t idle_start = telemetry.on ? dfs::sys::monotonic_ns() : 0;
+                struct IdleTime {
+                    dfs::sys::TelemetryCounters &counters;
+                    uint64_t start;
+                    ~IdleTime() { if (start) counters.idle_ns += dfs::sys::monotonic_ns() - start; }
+                } idle{telemetry, idle_start};
                 const uint64_t wait_ns = next - now;
                 if (wait_ns > 2000000ull) {
                     const uint64_t coarse_ns = wait_ns - 1500000ull;
@@ -286,19 +309,24 @@ static void deliver() {
         if (g_vclock.next() == 0) g_vclock.due(now);
         const uint32_t owed = g_vclock.due(now);
         g_next_vblank = g_vclock.next();
+        auto &telemetry = dfs::sys::telemetry_counters();
+        if (owed && telemetry.on) g_telemetry.field(telemetry.take(dfs::sys::monotonic_ns(), owed));
         for (uint32_t i = 0; i < owed; ++i) {
             ++g_vblanks;
             const uint64_t host_start = dfs::sys::monotonic_ns();
             gs_vblank(i + 1 == owed);
             if (k_vblank_hook) k_vblank_hook();
+            const uint64_t audio_start = telemetry.on ? dfs::sys::monotonic_ns() : 0;
             audio_vblank();
             if (g_frame_stats) {
                 const uint64_t host_end = dfs::sys::monotonic_ns();
+                telemetry.present_ns += audio_start - host_start;
+                telemetry.audio_ns += host_end - audio_start;
                 g_profile.frame(host_start, host_end - host_start);
-                if (g_vblanks % 600 == 0) g_profile.report(stderr, "vblank");
+                if (g_vblanks % 600 == 0) report_frames();
                 // TS_FRAMESTATS=N with N above one ends the run after N fields, for the frame timing test.
                 if (g_frame_stats_limit > 1 && g_vblanks == g_frame_stats_limit) {
-                    g_profile.report(stderr, "vblank");
+                    report_frames();
                     std::fflush(stderr);
                     std::_Exit(0);
                 }
@@ -374,6 +402,9 @@ void k_init() {
     g_host_menu_ns = 0;
     g_frame_stats = std::getenv("TS_FRAMESTATS") != nullptr;
     g_frame_stats_limit = g_frame_stats ? std::strtoull(std::getenv("TS_FRAMESTATS"), nullptr, 10) : 0;
+    dfs::sys::telemetry_counters() = {};
+    dfs::sys::telemetry_counters().on = g_frame_stats;
+    g_telemetry = dfs::sys::FrameTelemetry(g_vblank_ns);
     g_vclock.restart();
     g_realtime = std::getenv("TS_REALTIME") != nullptr ||
                  (std::getenv("TS_WINDOW") != nullptr && std::getenv("TS_NO_REALTIME") == nullptr);

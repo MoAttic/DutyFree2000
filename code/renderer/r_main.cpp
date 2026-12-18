@@ -83,6 +83,10 @@ bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
     return true;
 }
 
+uint64_t menu_wait_ns(uint64_t, uint64_t, uint64_t) {
+    return 16'000'000;
+}
+
 void composite(OptionsMenu *menu, bool fps, bool in_gameplay, sys::Size size, InputFamily family, std::optional<MenuPoint> cursor);
 
 #ifdef TS_WITH_SDL
@@ -218,6 +222,8 @@ void present(Frame frame) {
     render(frame.size, options);
 }
 #elif defined(_WIN32) || defined(__ANDROID__)
+// The menu runs at the guest field rate, the rate the display is set up for.
+constexpr uint64_t kMenuPeriodNs = 16683333;
 static Host host{};
 static std::unique_ptr<OptionsStore> g_store;
 static std::unique_ptr<OptionsMenu> g_menu;
@@ -309,6 +315,7 @@ void present(Frame frame) {
         for (unsigned i = 0; i < 16; ++i) pad_host_button(i, false);
         for (unsigned i = 0; i < 4; ++i) pad_host_axis(i, 128);
         while (g_menu->open()) {
+            const uint64_t frame_start = sys::monotonic_ns();
             const auto &live = g_store ? g_store->effective() : g_defaults;
             auto input = render_native(frame, live, g_menu.get());
             const uint16_t pressed = uint16_t(input.buttons & ~prev_buttons);
@@ -318,7 +325,9 @@ void present(Frame frame) {
             prev_ly = input.axes[3];
             if (key != OptionsKey::None) g_menu->step(key);
             if (g_menu->take_quit()) std::exit(0);
-            if (g_menu->open()) std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            if (g_menu->open())
+                std::this_thread::sleep_for(std::chrono::nanoseconds(
+                    menu_wait_ns(frame_start, sys::monotonic_ns(), kMenuPeriodNs)));
         }
         back();
         if (host.exclude_time) host.exclude_time(sys::monotonic_ns() - start);

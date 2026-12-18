@@ -31,6 +31,8 @@ class FramePacer {
 public:
     bool due(uint64_t now_ns, const TsOptions &options);
 };
+// Host time to wait after a menu frame that began at frame_start_ns so menu frames run one period apart.
+uint64_t menu_wait_ns(uint64_t frame_start_ns, uint64_t now_ns, uint64_t period_ns);
 class FpsCounter {
     uint64_t window_start_ns = 0;
     uint64_t last_ns = 0;

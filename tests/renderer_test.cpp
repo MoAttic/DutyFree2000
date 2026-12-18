@@ -53,8 +53,23 @@ static void test_soft_canvas_and_native_menu_keys() {
     assert(menu_key_from_native(0, 128, 30, 128, 20) == OptionsKey::None);
 }
 
+// A frame is any positive size whose pixels match it. A native target above 2048 by 2048, such as 1440p or a 200
+// percent render scale, is a valid frame.
+static void test_frame_has_no_fixed_size_cap() {
+    std::vector<uint32_t> big(size_t(2560) * 1440);
+    assert((Frame{big, {2560, 1440}}.valid()));
+    std::vector<uint32_t> tall(size_t(16) * 4096);
+    assert((Frame{tall, {16, 4096}}.valid()));
+    assert(!(Frame{big, {2560, 1441}}.valid()));
+    assert(!(Frame{big, {-2560, -1440}}.valid()));
+    assert(!(Frame{big, {0, 1440}}.valid()));
+    // A size whose pixel count overflows is refused, never wrapped to a small count.
+    assert(!(Frame{big, {1 << 30, 1 << 30}}.valid()));
+}
+
 int main() {
     test_soft_canvas_and_native_menu_keys();
+    test_frame_has_no_fixed_size_cap();
     TsOptions options;
     const dfs::sys::Size source{640, 448};
     auto display = display_request(source, options);

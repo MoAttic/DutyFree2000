@@ -8,6 +8,8 @@ bool cd_open(const char *path, std::optional<dfs::ModPack> mod = {});
 // A call of those servers that is not listed stops the run through shim_missing.
 bool cd_serve(uint32_t server_id, uint32_t fn, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize, uint32_t endfn, uint32_t endarg);
 uint32_t cd_read_sectors(uint32_t lsn, uint32_t n, uint8_t *dst);
+// Reads issued to the disc image file since it was opened.
+uint64_t cd_file_reads();
 bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date8);
 void cd_reset_state();
 void cd_set_region(const char *region);

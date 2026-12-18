@@ -83,6 +83,7 @@ struct AudioStats {
     double mixed_sum_sq = 0.0;
     uint64_t host_frames_queued = 0;
     uint64_t host_frames_played = 0;
+    uint64_t host_underruns = 0;
     bool host_open = false;
 };
 

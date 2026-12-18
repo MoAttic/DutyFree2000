@@ -58,4 +58,60 @@ void FrameProfile::report(std::FILE *out, const char *label) const {
                  i.jitter_ns / 1000.0, (unsigned long long)(w.p50 / 1000), (unsigned long long)(w.p95 / 1000),
                  (unsigned long long)(w.p99 / 1000), (unsigned long long)(w.max / 1000));
 }
+
+TelemetryCounters &telemetry_counters() {
+    static TelemetryCounters counters;
+    return counters;
+}
+
+void FrameTelemetry::field(const FieldCost &cost) {
+    // The first boundary only anchors the clock. It has no interval to split.
+    if (!last_at_ || cost.at_ns <= last_at_) {
+        last_at_ = cost.at_ns;
+        return;
+    }
+    const uint64_t interval = cost.at_ns - last_at_;
+    last_at_ = cost.at_ns;
+    const uint64_t render = cost.gs_ns + cost.present_ns;
+    // The guest share is the interval less the measured render and idle time. Audio is part of the CPU share.
+    const uint64_t taken = render + cost.idle_ns;
+    const uint64_t cpu = interval > taken ? interval - taken : 0;
+    samples_.push_back({interval, cpu, render, cost.owed});
+}
+
+FrameTelemetry::Window FrameTelemetry::window(size_t first, size_t last) const {
+    Window out;
+    if (first >= last) return out;
+    std::vector<uint64_t> interval, cpu, render;
+    interval.reserve(last - first);
+    cpu.reserve(last - first);
+    render.reserve(last - first);
+    for (size_t i = first; i < last; ++i) {
+        const auto &s = samples_[i];
+        interval.push_back(s.interval);
+        cpu.push_back(s.cpu);
+        render.push_back(s.render);
+        out.hitches += s.interval * 2 > period_ * 3;
+        out.bursts += s.owed > 1;
+    }
+    out.fields = last - first;
+    out.interval = frame_stats(std::move(interval));
+    out.cpu = frame_stats(std::move(cpu));
+    out.render = frame_stats(std::move(render));
+    return out;
+}
+
+void FrameTelemetry::report(std::FILE *out) const {
+    auto ms = [](uint64_t ns) { return double(ns) / 1e6; };
+    const struct { const char *name; Window w; } windows[] = {{"startup", startup()}, {"steady", steady()}};
+    for (const auto &[name, w] : windows) {
+        std::fprintf(out,
+                     "telemetry: window=%s fields=%zu worst_cpu_ms=%.3f p99_cpu_ms=%.3f p50_cpu_ms=%.3f "
+                     "worst_render_ms=%.3f p99_render_ms=%.3f p50_render_ms=%.3f worst_frame_ms=%.3f "
+                     "p99_frame_ms=%.3f hitches=%llu bursts=%llu\n",
+                     name, w.fields, ms(w.cpu.max), ms(w.cpu.p99), ms(w.cpu.p50), ms(w.render.max),
+                     ms(w.render.p99), ms(w.render.p50), ms(w.interval.max), ms(w.interval.p99),
+                     (unsigned long long)w.hitches, (unsigned long long)w.bursts);
+    }
+}
 }  // namespace dfs::sys

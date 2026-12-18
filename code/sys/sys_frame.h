@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Frame timing shared by the guest clock, the display cap and the tests. Nothing here touches a device.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <vector>
@@ -47,5 +48,59 @@ public:
 private:
     std::vector<uint64_t> intervals_, work_;
     uint64_t last_ = 0;
+};
+
+// Host time spent inside one presented field, split by who spent it. The kernel fills one per field it shows.
+// The guest share is what is left of the interval once the measured parts are taken out.
+struct FieldCost {
+    uint64_t at_ns = 0;       // when the field boundary was reached
+    uint64_t gs_ns = 0;       // GS packet decode and software rasterizing since the last field
+    uint64_t present_ns = 0;  // display readout, conversion and the host present
+    uint64_t audio_ns = 0;    // mixing the field's audio
+    uint64_t idle_ns = 0;     // sleeping while every guest thread waited
+    uint32_t owed = 1;        // fields the clock owed at this boundary, above one is a catch up burst
+};
+
+// Running totals the GS, the scheduler and the field boundary add to while a telemetry run is on. The kernel takes
+// and clears them at each field boundary. Only the running guest thread writes them.
+struct TelemetryCounters {
+    bool on = false;
+    uint64_t gs_ns = 0, present_ns = 0, audio_ns = 0, idle_ns = 0;
+    FieldCost take(uint64_t at_ns, uint32_t owed) {
+        const FieldCost cost{at_ns, gs_ns, present_ns, audio_ns, idle_ns, owed};
+        gs_ns = present_ns = audio_ns = idle_ns = 0;
+        return cost;
+    }
+};
+TelemetryCounters &telemetry_counters();
+
+// Worst frame CPU and render time of a run, kept apart for the startup window and the steady state after it.
+// CPU is the guest program plus the audio mix. Render is GS rasterizing plus the display readout and present.
+class FrameTelemetry {
+public:
+    explicit FrameTelemetry(uint64_t period_ns, size_t startup_fields = 600)
+        : period_(period_ns), startup_fields_(startup_fields) {}
+    void set_period(uint64_t period_ns) { if (period_ns) period_ = period_ns; }
+    // Takes the costs spent since the previous boundary. The first call only anchors the clock.
+    void field(const FieldCost &cost);
+    struct Window {
+        size_t fields = 0;
+        FrameStats interval, cpu, render;
+        uint64_t hitches = 0;  // intervals longer than one and a half field periods
+        uint64_t bursts = 0;   // boundaries that owed more than one field
+    };
+    Window startup() const { return window(0, std::min(samples_.size(), startup_fields_)); }
+    Window steady() const { return window(std::min(samples_.size(), startup_fields_), samples_.size()); }
+    size_t fields() const { return samples_.size(); }
+    // One line per window: "telemetry: window=startup fields=N worst_cpu_ms=... ".
+    void report(std::FILE *out) const;
+
+private:
+    struct Sample { uint64_t interval, cpu, render; uint32_t owed; };
+    Window window(size_t first, size_t last) const;
+    uint64_t period_;
+    size_t startup_fields_;
+    uint64_t last_at_ = 0;
+    std::vector<Sample> samples_;
 };
 }  // namespace dfs::sys

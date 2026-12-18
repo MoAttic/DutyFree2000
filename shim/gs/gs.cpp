@@ -10,6 +10,8 @@
 #include <map>
 #include "shim.h"
 #include "gs/gs_state.h"
+#include "sys/sys_frame.h"
+#include "sys/sys_public.h"
 
 uint64_t gs_reg[0x80];
 uint32_t *gs_vram;
@@ -262,6 +264,12 @@ static void gif_packed(int desc, const uint8_t *q) {
 }
 
 void gif_write(const uint8_t *p, uint32_t nqw, int) {
+    auto &telemetry = dfs::sys::telemetry_counters();
+    struct GsTime {
+        dfs::sys::TelemetryCounters &counters;
+        uint64_t start;
+        ~GsTime() { if (start) counters.gs_ns += dfs::sys::monotonic_ns() - start; }
+    } timed{telemetry, telemetry.on ? dfs::sys::monotonic_ns() : 0};
     for (uint32_t i = 0; i < nqw; ++i, p += 16) {
         if (!g_gif.active) {
             uint64_t lo, hi; std::memcpy(&lo, p, 8); std::memcpy(&hi, p + 8, 8);

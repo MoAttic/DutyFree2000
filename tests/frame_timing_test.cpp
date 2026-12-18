@@ -144,9 +144,46 @@ void spikes() {
     assert(frame_stats({}).max == 0);
 }
 
+// The telemetry splits each field interval into CPU and render time and keeps startup apart from the steady state.
+void telemetry() {
+    dfs::sys::FrameTelemetry t(kVblank, 3);
+    uint64_t at = kSecond;
+    t.field({at, 0, 0, 0, 0, 1});  // anchors only
+    assert(t.fields() == 0);
+    // Startup: three fields, one of them a 40 ms hitch with 25 ms of rasterizing that owed two fields.
+    const uint64_t ms = 1'000'000;
+    at += kVblank; t.field({at, 4 * ms, 2 * ms, 1 * ms, 6 * ms, 1});
+    at += 40 * ms; t.field({at, 25 * ms, 3 * ms, 1 * ms, 0, 2});
+    at += kVblank; t.field({at, 4 * ms, 2 * ms, 1 * ms, 6 * ms, 1});
+    // Steady: two fields that idle most of the period.
+    at += kVblank; t.field({at, 3 * ms, 1 * ms, 1 * ms, 10 * ms, 1});
+    at += kVblank; t.field({at, 3 * ms, 1 * ms, 1 * ms, 10 * ms, 1});
+    assert(t.fields() == 5);
+    const auto startup = t.startup(), steady = t.steady();
+    assert(startup.fields == 3 && steady.fields == 2);
+    assert(startup.render.max == 28 * ms);
+    assert(startup.cpu.max == 12 * ms);  // 40 less 28 render, no idle
+    assert(startup.interval.max == 40 * ms);
+    assert(startup.hitches == 1 && startup.bursts == 1);
+    assert(steady.render.max == 4 * ms && steady.hitches == 0 && steady.bursts == 0);
+    assert(steady.cpu.max == kVblank - 14 * ms);
+    // A boundary that does not move forward only re-anchors.
+    t.field({at, 0, 0, 0, 0, 1});
+    assert(t.fields() == 5);
+    std::FILE *sink = std::tmpfile();
+    assert(sink);
+    t.report(sink);
+    std::rewind(sink);
+    char line[512];
+    assert(std::fgets(line, sizeof line, sink) && std::strstr(line, "telemetry: window=startup fields=3 worst_cpu_ms=12.000"));
+    assert(std::fgets(line, sizeof line, sink) && std::strstr(line, "telemetry: window=steady fields=2"));
+    std::fclose(sink);
+}
+
 #ifndef _WIN32
 // A real realtime boot of the dump, windowless video, reporting its own frame times. Skipped with a message
-// when no dump is given.
+// when no dump is given. DF_FRAMESTATS_FIELDS sets the run length in fields and DF_TELEMETRY_OUT appends the
+// telemetry lines to a file for before and after comparisons.
 bool real_profile(const char *exe) {
     const char *disc = std::getenv("DF_DISC_PATH");
     const char *scratch = std::getenv("DF_SCRATCH_DIR");
@@ -154,9 +191,14 @@ bool real_profile(const char *exe) {
         std::printf("real realtime profile skipped: set DF_DISC_PATH and DF_SCRATCH_DIR\n");
         return true;
     }
+    const char *fields_env = std::getenv("DF_FRAMESTATS_FIELDS");
+    const size_t fields = fields_env ? std::max<size_t>(1800, std::strtoull(fields_env, nullptr, 10)) : 1800;
     const std::string command = std::string("XDG_DATA_HOME=\"") + scratch + "/xdg\" HOME=\"" + scratch +
-                                "/home\" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy TS_FRAMESTATS=1800 \"" + exe +
-                                "\" --no-dialog --disc \"" + disc + "\" 2>&1";
+                                "/home\" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy TS_FRAMESTATS=" +
+                                std::to_string(fields) + " \"" + exe + "\" --no-dialog --disc \"" + disc + "\" 2>&1";
+    const char *telemetry_out = std::getenv("DF_TELEMETRY_OUT");
+    FILE *record = telemetry_out ? std::fopen(telemetry_out, "a") : nullptr;
+    size_t telemetry_lines = 0;
     std::filesystem::create_directories(std::filesystem::path(scratch) / "xdg");
     std::filesystem::create_directories(std::filesystem::path(scratch) / "home");
     FILE *pipe = popen(command.c_str(), "r");
@@ -167,8 +209,15 @@ bool real_profile(const char *exe) {
     size_t frames = 0;
     bool found = false;
     while (std::fgets(line, sizeof line, pipe)) {
+        if (!std::strncmp(line, "telemetry:", 10)) {
+            std::fputs(line, stdout);
+            if (record) std::fputs(line, record);
+            ++telemetry_lines;
+            continue;
+        }
         if (std::strncmp(line, "frames:", 7)) continue;
         std::fputs(line, stdout);
+        if (record) std::fputs(line, record);
         found = std::sscanf(line,
                             "frames: vblank n=%zu rate_hz=%lf interval_us p50=%llu p95=%llu p99=%llu max=%llu spikes=%llu "
                             "jitter=%lf work_us p50=%llu p95=%llu p99=%llu max=%llu",
@@ -176,7 +225,9 @@ bool real_profile(const char *exe) {
                             &work[0], &work[1], &work[2], &work[3]) == 12;
     }
     const int status = pclose(pipe);
-    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0 && found && frames >= 1800);
+    if (record) std::fclose(record);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0 && found && frames >= fields);
+    assert(telemetry_lines >= 3);
     // The game keeps its speed: the field rate stays near the 59.94 Hz clock, with no stall near a second.
     assert(rate > 25.0 && rate < 61.0);
     assert(interval[3] < 1'000'000);
@@ -191,6 +242,7 @@ int main(int argc, char **argv) {
     present_rates();
     smoothness();
     spikes();
+    telemetry();
 #ifndef _WIN32
     real_profile(argc > 1 ? argv[1] : nullptr);
 #else

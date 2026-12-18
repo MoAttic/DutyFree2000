@@ -69,6 +69,7 @@ struct LooseDisc {
 };
 static LooseDisc loose;
 static long g_sector = 2048, g_user = 0;   // a raw dump of 2352 byte sectors is read through its user data
+static uint64_t g_file_reads = 0;
 static std::string g_region;
 
 static bool is_eu_region(const char *r) {
@@ -143,11 +144,14 @@ uint32_t cd_read_sectors(uint32_t lsn, uint32_t n, uint8_t *dst) {
     uint32_t got = 0;
     for (uint32_t i = 0; i < n; ++i) {
         auto offset = (int64_t(lsn) + i) * g_sector + g_user;
+        ++g_file_reads;
         if (!fseeko64(g_disc, offset, SEEK_SET) && std::fread(dst + (size_t)i * 2048, 1, 2048, g_disc) == 2048) ++got;
         else std::memset(dst + (size_t)i * 2048, 0, 2048);
     }
     return got;
 }
+
+uint64_t cd_file_reads() { return g_file_reads; }
 
 // ISO 9660 search of a path like "\\DIR\\NAME.EXT;1" or "DIR/NAME.EXT". Fills size and lsn. False when absent.
 bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date8) {

@@ -132,6 +132,22 @@ int main(int argc, char **argv) {
     // a server that is not the CD's is left to the caller
     CHECK(!cd_serve(0x80000100, 1, 0, 0, 0, 0, 0, 0)); CHECK(!cd_serve(0x80000701, 1, 0, 0, 0, 0, 0, 0));
 
+    // A contiguous load is one read of the image, not one seek and read per sector.
+    {
+        std::vector<uint8_t> run(8 * 2048);
+        const uint64_t before = cd_file_reads();
+        CHECK(cd_read_sectors(20, 8, run.data()) == 8);
+        CHECK(cd_file_reads() - before == 1);
+        bool sectors_ok = true;
+        for (uint32_t s = 0; s < 8; ++s)
+            if (run[size_t(s) * 2048] != uint8_t(s + 21) || run[size_t(s) * 2048 + 2047] != uint8_t(s + 21)) sectors_ok = false;
+        CHECK(sectors_ok);
+        // A run that crosses the end of the image reads what is there and gives zeros for the rest.
+        std::vector<uint8_t> tail(4 * 2048, 0xEE);
+        CHECK(cd_read_sectors(28, 4, tail.data()) == 2);
+        CHECK(tail[2047] == 29 && tail[2048 + 2047] == 30 && tail[2 * 2048] == 0 && tail[4 * 2048 - 1] == 0);
+    }
+
     std::remove(disc.c_str());
     std::printf("cd_test: %d checks passed, %d failed\n", g_ok, g_fail);
     return g_fail ? 1 : 0;

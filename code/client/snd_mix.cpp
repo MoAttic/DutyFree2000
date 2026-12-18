@@ -10,6 +10,7 @@
 #include <string>
 #include "sys/sys_public.h"
 #include "snd_public.h"
+#include "snd_ring.h"
 
 namespace {
 AudioDisc disc{};
@@ -76,10 +77,7 @@ struct AudioState {
     FILE *wav_file = nullptr;
     uint32_t wav_data_bytes = 0;
     std::mutex ring_mtx;
-    std::array<int16_t, kRingCapacityFrames * 2> ring{};
-    size_t ring_read = 0;
-    size_t ring_write = 0;
-    size_t ring_count = 0;
+    dfs::client::AudioRing ring{kRingCapacityFrames};
 } g_audio;
 
 float s15_gain(uint16_t v) {
@@ -140,40 +138,14 @@ void register_atexit() {
 
 void pull_audio(int16_t *dst, size_t want_frames) {
     std::lock_guard<std::mutex> lk(g_audio.ring_mtx);
-    size_t take = std::min(want_frames, g_audio.ring_count);
-    for (size_t i = 0; i < take; ++i) {
-        size_t idx = (g_audio.ring_read + i) % kRingCapacityFrames;
-        dst[i * 2] = g_audio.ring[idx * 2];
-        dst[i * 2 + 1] = g_audio.ring[idx * 2 + 1];
-    }
-    if (take < want_frames) {
-        std::memset(dst + take * 2, 0, (want_frames - take) * 4u);
-    }
-    g_audio.ring_read = (g_audio.ring_read + take) % kRingCapacityFrames;
-    g_audio.ring_count -= take;
-    g_audio.stats.host_frames_played += take;
+    g_audio.stats.host_frames_played += g_audio.ring.pull(dst, want_frames);
+    g_audio.stats.host_underruns = g_audio.ring.underruns();
 }
 
 void push_host_frames(const int16_t *stereo, size_t frames) {
     if (!g_audio.stats.host_open || !frames) return;
     std::lock_guard<std::mutex> lk(g_audio.ring_mtx);
-    if (frames >= kRingCapacityFrames) {
-        stereo += (frames - kRingCapacityFrames) * 2;
-        frames = kRingCapacityFrames;
-        g_audio.ring_read = 0;
-        g_audio.ring_write = 0;
-        g_audio.ring_count = 0;
-    } else if (g_audio.ring_count + frames > kRingCapacityFrames) {
-        size_t drop = g_audio.ring_count + frames - kRingCapacityFrames;
-        g_audio.ring_read = (g_audio.ring_read + drop) % kRingCapacityFrames;
-        g_audio.ring_count -= drop;
-    }
-    for (size_t i = 0; i < frames; ++i) {
-        g_audio.ring[g_audio.ring_write * 2] = stereo[i * 2];
-        g_audio.ring[g_audio.ring_write * 2 + 1] = stereo[i * 2 + 1];
-        g_audio.ring_write = (g_audio.ring_write + 1) % kRingCapacityFrames;
-    }
-    g_audio.ring_count += frames;
+    g_audio.ring.push(stereo, frames);
     g_audio.stats.host_frames_queued += frames;
 }
 
@@ -318,9 +290,7 @@ void audio_reset() {
     bool host_open = g_audio.stats.host_open;
     g_audio.stats = AudioStats{};
     g_audio.stats.host_open = host_open;
-    g_audio.ring_read = 0;
-    g_audio.ring_write = 0;
-    g_audio.ring_count = 0;
+    g_audio.ring.clear();
 }
 
 bool audio_host_open() {
