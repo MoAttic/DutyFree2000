@@ -83,8 +83,10 @@ bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
     return true;
 }
 
-uint64_t menu_wait_ns(uint64_t, uint64_t, uint64_t) {
-    return 16'000'000;
+uint64_t menu_wait_ns(uint64_t frame_start_ns, uint64_t now_ns, uint64_t period_ns) {
+    if (now_ns <= frame_start_ns) return period_ns;
+    const uint64_t spent = now_ns - frame_start_ns;
+    return spent >= period_ns ? 0 : period_ns - spent;
 }
 
 void composite(OptionsMenu *menu, bool fps, bool in_gameplay, sys::Size size, InputFamily family, std::optional<MenuPoint> cursor);
