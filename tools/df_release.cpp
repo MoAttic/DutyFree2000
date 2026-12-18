@@ -63,7 +63,7 @@ std::map<std::string, std::string> release_names(std::string_view tag) {
     return {
         {"windows", std::string(kProductName) + "-" + ver + "-windows-x86_64.exe"},
         {"linux", std::string(kProductName) + "-" + ver + "-linux-x86_64.run"},
-        {"android", std::string(kProductName) + "-" + ver + "-android-arm64.apk"},
+        {"android", std::string(kProductName) + "-" + ver + "-android-universal.apk"},
     };
 }
 

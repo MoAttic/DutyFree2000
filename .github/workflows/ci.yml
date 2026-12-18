@@ -145,7 +145,7 @@ jobs:
                 -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
               ;;
             android)
-              out="dist/DutyFree2000Installer-${ver}-android-arm64.apk"
+              out="dist/DutyFree2000Installer-${ver}-android-universal.apk"
               cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=android -DDF_OUTPUT="$PWD/$out" \
                 -DDF_WORK_DIR="$PWD/.scratch/pkg-android" \
                 -DDF_ANDROID_TEST_KEY=ON \
@@ -209,7 +209,7 @@ jobs:
           cp "dist/DutyFree2000Installer-${ver}-windows-x86_64.exe" verify-dist/DutyFree2000Installer-0.0.0-windows-x86_64.exe
           cp "dist/DutyFree2000Installer-${ver}-linux-x86_64.run" verify-dist/DutyFree2000Installer-0.0.0-linux-x86_64.run
           chmod +x verify-dist/DutyFree2000Installer-0.0.0-linux-x86_64.run
-          cp "dist/DutyFree2000Installer-${ver}-android-arm64.apk" verify-dist/DutyFree2000Installer-0.0.0-android-arm64.apk
+          cp "dist/DutyFree2000Installer-${ver}-android-universal.apk" verify-dist/DutyFree2000Installer-0.0.0-android-universal.apk
           cmake --preset headless -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build --preset headless --target installer_test --parallel "$(nproc)"
           .scratch/headless/installer_test "$PWD" verify-dist

@@ -113,7 +113,7 @@ int main(int argc, char **argv) {
     assert(names.size() == 3);
     assert(names["windows"] == "DutyFree2000Installer-1.2.3-rc.1-windows-x86_64.exe");
     assert(names["linux"] == "DutyFree2000Installer-1.2.3-rc.1-linux-x86_64.run");
-    assert(names["android"] == "DutyFree2000Installer-1.2.3-rc.1-android-arm64.apk");
+    assert(names["android"] == "DutyFree2000Installer-1.2.3-rc.1-android-universal.apk");
 
     assert(df::release_version("nightly") == "nightly");
     assert(df::release_version("nightly-20240229") == "nightly-20240229");
@@ -163,7 +163,7 @@ int main(int argc, char **argv) {
     assert(notes.find("| Platform |") == std::string::npos);
     assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-windows-x86_64.exe](") != std::string::npos);
     assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-linux-x86_64.run](") != std::string::npos);
-    assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-android-arm64.apk](") != std::string::npos);
+    assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-android-universal.apk](") != std::string::npos);
     assert(notes.find("| [SHA256SUMS](") == std::string::npos);
     assert(notes.find("| Checksums |") == std::string::npos);
     assert(notes.find("\nScanned using [ClamAV](https://github.com/Cisco-Talos/clamav)\n") != std::string::npos);
@@ -303,8 +303,12 @@ int main(int argc, char **argv) {
         for (auto library : {"libwinpthread", "libstdc++", "libgcc", "SDL"})
             assert(imports.stdout_data.find(library) == std::string::npos);
 
-        assert(df::run_process({"unzip", "-j", apk.string(), "lib/arm64-v8a/libdfinstaller.so",
-                                "lib/arm64-v8a/libdutyfree2000.so"}, work).exit_code == 0);
+        // One APK carries both ABIs, so phones and x86_64 hosts such as Waydroid run native code.
+        const auto listing = df::run_process({"unzip", "-l", apk.string()}, work);
+        assert(listing.exit_code == 0);
+        for (auto entry : {"lib/arm64-v8a/libdfinstaller.so", "lib/arm64-v8a/libdutyfree2000.so",
+                           "lib/x86_64/libdfinstaller.so", "lib/x86_64/libdutyfree2000.so"})
+            assert(listing.stdout_data.find(entry) != std::string::npos);
     }
     auto run = [&](const std::vector<std::string> &command) {
         auto result = df::run_process(command, work);

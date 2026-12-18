@@ -94,8 +94,7 @@ elseif(DF_PLATFORM STREQUAL "android")
   endif()
   set(ndk "$ENV{ANDROID_HOME}/ndk/27.2.12479018")
   list(APPEND common "-DCMAKE_TOOLCHAIN_FILE=${ndk}/build/cmake/android.toolchain.cmake"
-    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static
-    "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${work_dir}/native")
+    -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static)
   list(APPEND targets dfinstaller)
   find_path(simde_dir simde/x86/sse4.1.h PATHS /usr/include REQUIRED)
   file(COPY "${simde_dir}/simde" DESTINATION "${work_dir}")
@@ -112,10 +111,27 @@ if(NOT DF_PLATFORM STREQUAL "linux")
     "-DDF_PROMOTER=${work_dir}/host/df_check_promoted")
 endif()
 
-df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" ${common}
-  "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}")
-df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target ${targets} --parallel "${jobs}")
-file(READ "${work_dir}/runtime/shimmy-path.txt" shimmy)
+if(DF_PLATFORM STREQUAL "android")
+  # One APK for phones (arm64-v8a) and for x86_64 hosts such as Waydroid, which then run without ARM translation.
+  set(android_abis arm64-v8a x86_64)
+  set(game_libs "")
+  set(extractor_libs "")
+  foreach(abi IN LISTS android_abis)
+    df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime-${abi}" ${common} "-DANDROID_ABI=${abi}"
+      "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${work_dir}/native/${abi}"
+      "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}")
+    df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime-${abi}" --target ${targets} --parallel "${jobs}")
+    list(APPEND game_libs "${abi}=${work_dir}/native/${abi}/libdutyfree2000.so")
+    list(APPEND extractor_libs "${abi}=${work_dir}/native/${abi}/libdfinstaller.so")
+  endforeach()
+  list(GET android_abis 0 first_abi)
+  file(READ "${work_dir}/runtime-${first_abi}/shimmy-path.txt" shimmy)
+else()
+  df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" ${common}
+    "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}")
+  df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target ${targets} --parallel "${jobs}")
+  file(READ "${work_dir}/runtime/shimmy-path.txt" shimmy)
+endif()
 
 if(DF_PLATFORM STREQUAL "android")
   if(NOT DEFINED DF_CODE)
@@ -137,9 +153,9 @@ if(DF_PLATFORM STREQUAL "android")
     MEDIA_LABEL "TimeSplitters disc image" MEDIA_EXTENSIONS iso bin chd
     LOGO_PNG "${DF_ROOT}/assets/dutyfree2000-title.png"
     ICON_PNG "${DF_ROOT}/assets/dutyfree2000-game-icon.png"
-    EXTRACTOR_LIBRARY dfinstaller EXTRACTOR_NATIVE_LIBS "${work_dir}/native/libdfinstaller.so"
+    EXTRACTOR_LIBRARY dfinstaller EXTRACTOR_NATIVE_LIBS ${extractor_libs}
     GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY dutyfree2000
-    GAME_NATIVE_LIBS "${work_dir}/native/libdutyfree2000.so"
+    GAME_NATIVE_LIBS ${game_libs}
     DATA_DIR edition DATA_MARKER_FILE disc.bin
     GAME_ASSETS "LICENSE=${DF_ROOT}/LICENSE" "README.txt=${DF_ROOT}/packaging/README.txt")
 else()
