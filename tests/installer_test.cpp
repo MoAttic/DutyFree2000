@@ -309,6 +309,8 @@ int main(int argc, char **argv) {
         for (auto entry : {"lib/arm64-v8a/libdfinstaller.so", "lib/arm64-v8a/libdutyfree2000.so",
                            "lib/x86_64/libdfinstaller.so", "lib/x86_64/libdutyfree2000.so"})
             assert(listing.stdout_data.find(entry) != std::string::npos);
+        assert(df::run_process({"unzip", "-o", "-j", apk.string(), "lib/arm64-v8a/libdfinstaller.so",
+                                "lib/arm64-v8a/libdutyfree2000.so"}, work).exit_code == 0);
     }
     auto run = [&](const std::vector<std::string> &command) {
         auto result = df::run_process(command, work);
