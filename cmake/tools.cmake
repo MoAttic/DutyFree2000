@@ -23,7 +23,7 @@ add_library(df_tools STATIC
   tools/df_ui_extract.cpp
   tools/df_release.cpp)
 target_include_directories(df_tools PUBLIC tools code packaging/native)
-target_link_libraries(df_tools PUBLIC df_elf dfs_qcommon df_chd_codecs PRIVATE nlohmann_json::nlohmann_json ZLIB::ZLIB)
+target_link_libraries(df_tools PUBLIC df_elf dfs_qcommon df_chd_codecs PRIVATE df_shimmy nlohmann_json::nlohmann_json ZLIB::ZLIB)
 dfs_house(df_tools)
 
 add_executable(df_tool tools/df_tool.cpp)

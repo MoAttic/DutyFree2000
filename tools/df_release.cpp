@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_release.h"
 #include "df_versions.h"
+#include <shimmy/release.h>
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -58,12 +59,46 @@ std::string release_version(std::string_view tag) {
     return t.substr(1);
 }
 
-std::map<std::string, std::string> release_names(std::string_view tag) {
+namespace {
+
+// The version a file name carries. Shimmy needs a leading digit, so the nightly tags take a zero base.
+std::string file_version(std::string_view tag) {
     std::string ver = release_version(tag);
+    if (ver == "nightly") return "0.0.0-nightly";
+    if (ver.rfind("nightly-", 0) == 0) return "0.0.0-nightly." + ver.substr(8);
+    return ver;
+}
+
+// One file name from Shimmy's naming module, written with the platform, architecture and kind in lower case. The
+// result is read back through Shimmy's parser, so a name the module would refuse never ships.
+std::string shimmy_file_name(std::string_view ver, ShimmyReleasePlatform platform, ShimmyReleaseKind kind,
+                             ShimmyReleaseExt ext) {
+    const std::string version(ver);
+    ShimmyReleaseError error = SHIMMY_REL_OK;
+    size_t need = shimmy_release_make(kProductName, version.c_str(), platform, SHIMMY_REL_X86_64, kind, ext, nullptr,
+                                      0, &error);
+    if (need == 0) throw std::runtime_error(std::string("Bad release name: ") + shimmy_release_error_text(error));
+    std::string name(need, '\0');
+    shimmy_release_make(kProductName, version.c_str(), platform, SHIMMY_REL_X86_64, kind, ext, name.data(), need + 1,
+                        &error);
+    const size_t prefix = std::string_view(kProductName).size() + 1 + version.size() + 1;
+    for (size_t i = prefix; i < name.size(); ++i)
+        name[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[i])));
+    ShimmyReleaseName parsed;
+    if (shimmy_release_parse(name.c_str(), &parsed) != SHIMMY_REL_OK || parsed.platform != platform ||
+        parsed.kind != kind || parsed.ext != ext)
+        throw std::runtime_error("Release name fails Shimmy parsing");
+    return name;
+}
+
+} // namespace
+
+std::map<std::string, std::string> release_names(std::string_view tag) {
+    std::string ver = file_version(tag);
     return {
-        {"windows", std::string(kProductName) + "-" + ver + "-windows-x86_64.exe"},
-        {"linux", std::string(kProductName) + "-" + ver + "-linux-x86_64.run"},
-        {"android", std::string(kProductName) + "-" + ver + "-android-universal.apk"},
+        {"windows", shimmy_file_name(ver, SHIMMY_REL_WINDOWS, SHIMMY_REL_INSTALLER, SHIMMY_REL_EXE)},
+        {"linux", shimmy_file_name(ver, SHIMMY_REL_LINUX, SHIMMY_REL_INSTALLER, SHIMMY_REL_RUN)},
+        {"android", shimmy_file_name(ver, SHIMMY_REL_ANDROID, SHIMMY_REL_INSTALLER, SHIMMY_REL_APK)},
     };
 }
 
@@ -89,7 +124,7 @@ std::vector<fs::path> release_assets(const fs::path &root, std::string_view tag)
         (void)k;
         expected.push_back(v);
     }
-    expected.push_back("SHA256SUMS");
+    expected.push_back(shimmy_release_checksums_name());
     std::sort(expected.begin(), expected.end());
 
     std::vector<std::string> actual;
@@ -183,8 +218,6 @@ std::string normalize_bullets(std::string_view changelog) {
 std::string release_notes(const fs::path &root,
                           std::string_view tag,
                           std::string_view receipt,
-                          std::string_view repo_url,
-                          std::string_view run_url,
                           std::string_view changelog) {
     release_verify(root, tag, receipt);
 
@@ -194,11 +227,10 @@ std::string release_notes(const fs::path &root,
         hashes[p.filename().string()] = sha256_file(p);
     }
 
-    std::string dl_base = std::string(repo_url) + "/releases/download/" + std::string(tag) + "/";
-    std::string top_badge = "[![Virus Scan: Clean](https://img.shields.io/badge/Virus_Scan-All_Files_Clean-2ea44f?style=for-the-badge)](" +
-                            std::string(run_url) + ")";
-    std::string row_badge = "[![Clean](https://img.shields.io/badge/Clean-0_threats-2ea44f)](" +
-                            std::string(run_url) + ")";
+    // Nothing in the scan section is a link: the badges are plain images and the names are plain code.
+    const std::string top_badge =
+        "![Virus Scan: Clean](https://img.shields.io/badge/Virus_Scan-All_Files_Clean-2ea44f?style=for-the-badge)";
+    static constexpr const char *kRowBadge = "https://img.shields.io/badge/Clean-0_threats-2ea44f";
 
     std::ostringstream out;
     std::string trimmed_log = normalize_bullets(changelog);
@@ -208,16 +240,21 @@ std::string release_notes(const fs::path &root,
     }
     out << "### Changelog\n\n" << trimmed_log << "\n\n";
     out << top_badge << "\n\n";
-    out << "| File | Scan | SHA-256 |\n";
-    out << "| --- | --- | --- |\n";
 
     static constexpr const char *keys[] = {"windows", "linux", "android"};
+    std::vector<ShimmyScanFile> rows;
     for (const char *key : keys) {
         const std::string &fn = names.at(key);
-        out << "| [" << fn << "](" << dl_base << fn << ") | "
-            << row_badge << " | `" << hashes.at(fn) << "` |\n";
+        rows.push_back({fn.c_str(), hashes.at(fn).c_str()});
     }
-    out << "\nScanned using [ClamAV](https://github.com/Cisco-Talos/clamav)\n";
+    ShimmyScanError error = SHIMMY_SCAN_OK;
+    size_t bad = 0;
+    size_t need = shimmy_scan_table(rows.data(), rows.size(), kRowBadge, nullptr, 0, &error, &bad);
+    if (need == 0) throw std::runtime_error(std::string("Scan table refused: ") + shimmy_scan_error_text(error));
+    std::string table(need, '\0');
+    shimmy_scan_table(rows.data(), rows.size(), kRowBadge, table.data(), need + 1, &error, &bad);
+    out << table;
+    out << "\nScanned using ClamAV\n";
     return out.str();
 }
 

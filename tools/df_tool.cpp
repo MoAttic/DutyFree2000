@@ -113,20 +113,16 @@ int cmd_release(const std::vector<std::string> &args) {
         return 0;
     }
     if (args.size() < 3) {
-        std::cerr << "usage: df_tool release (scan|notes) <tag> <dir> [--repo-url U] [--run-url U]\n"
+        std::cerr << "usage: df_tool release (scan|notes) <tag> <dir> [--changelog-file F]\n"
                      "       df_tool release changelog < subjects\n";
         return 2;
     }
     std::string action = args[0];
     std::string tag = args[1];
     fs::path dir = args[2];
-    std::string repo_url;
-    std::string run_url;
     fs::path changelog_path;
     for (size_t i = 3; i < args.size(); ++i) {
-        if (args[i] == "--repo-url" && i + 1 < args.size()) repo_url = args[++i];
-        else if (args[i] == "--run-url" && i + 1 < args.size()) run_url = args[++i];
-        else if (args[i] == "--changelog-file" && i + 1 < args.size()) changelog_path = args[++i];
+        if (args[i] == "--changelog-file" && i + 1 < args.size()) changelog_path = args[++i];
         else throw std::runtime_error("Unknown or incomplete release option " + args[i]);
     }
     if (action == "scan") {
@@ -134,17 +130,13 @@ int cmd_release(const std::vector<std::string> &args) {
         return 0;
     }
     if (action == "notes") {
-        if (repo_url.empty() || run_url.empty()) {
-            std::cerr << "supply --repo-url and --run-url\n";
-            return 2;
-        }
         std::string changelog;
         if (!changelog_path.empty()) {
             std::ifstream cf(changelog_path, std::ios::binary);
             changelog.assign((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
         }
         std::string receipt((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
-        std::cout << df::release_notes(dir, tag, receipt, repo_url, run_url, changelog);
+        std::cout << df::release_notes(dir, tag, receipt, changelog);
         return 0;
     }
     std::cerr << "unknown release action: " << action << "\n";

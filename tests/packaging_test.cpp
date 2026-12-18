@@ -191,12 +191,19 @@ static void test_wizard(const fs::path &folder) {
     assert(!shimmy_wizard_go_next(&state));
     assert(!shimmy_wizard_go_back(&state));
     assert(shimmy_wizard_set_media(&state, "disc.iso"));
-    assert(shimmy_wizard_go_next(&state) && state.step == SHIMMY_STEP_DESTINATION);
+    // The five steps: Welcome, Parsing with its log, Options, Install, Complete.
+    assert(state.step == SHIMMY_STEP_WELCOME && SHIMMY_STEP_COUNT == 5);
+    assert(shimmy_wizard_go_next(&state) && state.step == SHIMMY_STEP_PARSING);
+    assert(!shimmy_wizard_go_next(&state));  // Parsing must finish first
+    assert(shimmy_wizard_parse_run(&state, nullptr, nullptr) && state.parse_complete);
+    assert(shimmy_wizard_parse_percent(&state) == 100 && shimmy_wizard_rom_count(&state) == 1);
+    assert(shimmy_wizard_rom_log_count(&state, 0) == SHIMMY_PARSE_PHASES);
+    assert(shimmy_wizard_go_next(&state) && state.step == SHIMMY_STEP_OPTIONS);
     shimmy_wizard_set_destination(&state, "");
     assert(!shimmy_wizard_go_next(&state));
     shimmy_wizard_set_destination(&state, folder.c_str());
-    assert(shimmy_wizard_go_next(&state) && state.step == SHIMMY_STEP_READY);
-    assert(shimmy_wizard_go_back(&state) && state.step == SHIMMY_STEP_DESTINATION);
+    assert(shimmy_wizard_go_back(&state) && state.step == SHIMMY_STEP_PARSING);
+    assert(shimmy_wizard_go_next(&state) && state.step == SHIMMY_STEP_OPTIONS);
     assert(shimmy_compare_versions("1.0.0", game.version).tone == SHIMMY_TONE_POSITIVE);
     assert(shimmy_compare_versions("1.1.0", game.version).tone == SHIMMY_TONE_NEUTRAL);
     assert(shimmy_compare_versions("2.0.0", game.version).tone == SHIMMY_TONE_WARNING);

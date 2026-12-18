@@ -151,17 +151,23 @@ jobs:
             "$SDKM" "build-tools;35.0.0"
           fi
           ver="${RELEASE_TAG#v}"
+          # Release file names carry a version that starts with a digit, so nightly tags take a zero base.
+          file_ver="$ver"
+          case "$ver" in
+            nightly) file_ver="0.0.0-nightly" ;;
+            nightly-*) file_ver="0.0.0-nightly.${ver#nightly-}" ;;
+          esac
           mkdir -p dist
-          cp "dist-in/DutyFree2000Installer-${ver}-windows-x86_64.exe" dist/
-          cp "dist-in/DutyFree2000Installer-${ver}-linux-x86_64.run" dist/
+          cp "dist-in/DutyFree2000-${file_ver}-windows-x86_64-installer.exe" dist/
+          cp "dist-in/DutyFree2000-${file_ver}-linux-x86_64-installer.run" dist/
           KEYSTORE="$RUNNER_TEMP/signing.jks"
           export KEYSTORE
           trap 'rm -f "$KEYSTORE"' EXIT
           printf %s "${ANDROID_KEYSTORE_BASE64:?Missing Android signing key}" | base64 --decode > "$KEYSTORE"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
             --ks "$KEYSTORE" --ks-pass env:STORE_PASSWORD --v4-signing-enabled false \
-            --out "dist/DutyFree2000Installer-${ver}-android-universal.apk" "dist-in/DutyFree2000Installer-${ver}-android-universal.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "dist/DutyFree2000Installer-${ver}-android-universal.apk"
+            --out "dist/DutyFree2000-${file_ver}-android-universal-installer.apk" "dist-in/DutyFree2000-${file_ver}-android-universal-installer.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "dist/DutyFree2000-${file_ver}-android-universal-installer.apk"
           export CCACHE_DIR="$HOME/.ccache"
           export CCACHE_COMPILERCHECK="%compiler% -v"
           export CCACHE_NOHASHDIR=1
@@ -169,9 +175,9 @@ jobs:
           cmake --preset headless -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build --preset headless --target df_tool --parallel "$(nproc)"
           (cd dist && LC_ALL=C sha256sum \
-            "DutyFree2000Installer-${ver}-android-universal.apk" \
-            "DutyFree2000Installer-${ver}-linux-x86_64.run" \
-            "DutyFree2000Installer-${ver}-windows-x86_64.exe" > SHA256SUMS)
+            "DutyFree2000-${file_ver}-android-universal-installer.apk" \
+            "DutyFree2000-${file_ver}-linux-x86_64-installer.run" \
+            "DutyFree2000-${file_ver}-windows-x86_64-installer.exe" > SHA256SUMS)
       - name: Scan all release files with clamscan
         env:
           RELEASE_TAG: ${{ needs.tag.outputs.release_tag }}
@@ -209,8 +215,6 @@ jobs:
           git log --no-merges --pretty=format:'%s' -n 200 "$range" \
             | .scratch/headless/df_tool release changelog > changelog.txt
           .scratch/headless/df_tool release notes "$RELEASE_TAG" dist \
-            --repo-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             --changelog-file changelog.txt \
             < receipt.txt > release-notes.md
           if [ "$SINGLE_RELEASE" = "true" ]; then

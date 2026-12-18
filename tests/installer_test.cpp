@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <shimmy/release.h>
 #include <string>
 #include <vector>
 
@@ -111,9 +112,22 @@ int main(int argc, char **argv) {
 
     auto names = df::release_names(tag);
     assert(names.size() == 3);
-    assert(names["windows"] == "DutyFree2000Installer-1.2.3-rc.1-windows-x86_64.exe");
-    assert(names["linux"] == "DutyFree2000Installer-1.2.3-rc.1-linux-x86_64.run");
-    assert(names["android"] == "DutyFree2000Installer-1.2.3-rc.1-android-universal.apk");
+    assert(names["windows"] == "DutyFree2000-1.2.3-rc.1-windows-x86_64-installer.exe");
+    assert(names["linux"] == "DutyFree2000-1.2.3-rc.1-linux-x86_64-installer.run");
+    assert(names["android"] == "DutyFree2000-1.2.3-rc.1-android-universal-installer.apk");
+    // Every name reads back through Shimmy's parser as an installer, and no portable launcher glob matches it.
+    for (const auto &[plat, fname] : names) {
+        (void)plat;
+        ShimmyReleaseName parsed;
+        assert(shimmy_release_parse(fname.c_str(), &parsed) == SHIMMY_REL_OK && parsed.kind == SHIMMY_REL_INSTALLER);
+        assert(!shimmy_release_glob_match("*-Portable.*", fname.c_str()) &&
+               !shimmy_release_glob_match("*-portable.*", fname.c_str()));
+    }
+    assert(shimmy_release_is_checksums("SHA256SUMS"));
+    // Nightly tags have no leading digit, so the file name takes a zero base version.
+    assert(df::release_names("nightly")["linux"] == "DutyFree2000-0.0.0-nightly-linux-x86_64-installer.run");
+    assert(df::release_names("nightly-20240229")["android"] ==
+           "DutyFree2000-0.0.0-nightly.20240229-android-universal-installer.apk");
 
     assert(df::release_version("nightly") == "nightly");
     assert(df::release_version("nightly-20240229") == "nightly-20240229");
@@ -150,23 +164,32 @@ int main(int argc, char **argv) {
     assert(calls == 2 && receipt.find("  SHA256SUMS  OK\n") != std::string::npos);
     df::release_verify(rel_dir, tag, receipt);
 
-    std::string notes = df::release_notes(
-        rel_dir, tag, receipt,
-        "https://github.com/MoAttic/DutyFree2000",
-        "https://github.com/MoAttic/DutyFree2000/actions/runs/999",
-        "- Test changelog entry\n");
+    std::string notes = df::release_notes(rel_dir, tag, receipt, "- Test changelog entry\n");
     assert(notes.rfind("### Changelog\n", 0) == 0);
     auto badge_pos = notes.find("img.shields.io/badge/Virus_Scan-All_Files_Clean");
     assert(badge_pos != std::string::npos && badge_pos > notes.find("Test changelog entry"));
-    assert(notes.find("https://github.com/MoAttic/DutyFree2000/actions/runs/999") != std::string::npos);
-    assert(notes.find("| File | Scan | SHA-256 |") != std::string::npos);
+    assert(notes.find("| File | Result | SHA-256 |") != std::string::npos);
     assert(notes.find("| Platform |") == std::string::npos);
-    assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-windows-x86_64.exe](") != std::string::npos);
-    assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-linux-x86_64.run](") != std::string::npos);
-    assert(notes.find("| [DutyFree2000Installer-1.2.3-rc.1-android-universal.apk](") != std::string::npos);
-    assert(notes.find("| [SHA256SUMS](") == std::string::npos);
+    for (const auto &[plat, fname] : names) {
+        (void)plat;
+        assert(notes.find("| `" + fname + "` | ![Clean](https://img.shields.io/badge/Clean-0_threats-2ea44f) | `") !=
+               std::string::npos);
+    }
+    assert(notes.find("`SHA256SUMS`") == std::string::npos);
     assert(notes.find("| Checksums |") == std::string::npos);
-    assert(notes.find("\nScanned using [ClamAV](https://github.com/Cisco-Talos/clamav)\n") != std::string::npos);
+    // The scan section holds no link: every target belongs to an image, and no image sits inside a link.
+    size_t targets = 0, images = 0;
+    for (size_t at = notes.find("]("); at != std::string::npos; at = notes.find("](", at + 1)) {
+        ++targets;
+        size_t open = notes.rfind('[', at);
+        assert(open != std::string::npos && open > 0 && notes[open - 1] == '!');
+    }
+    for (size_t at = notes.find("!["); at != std::string::npos; at = notes.find("![", at + 1)) ++images;
+    assert(targets == images && images == 4);
+    assert(notes.find("[![") == std::string::npos && notes.find("<a ") == std::string::npos &&
+           notes.find("href") == std::string::npos);
+    assert(notes.find("github.com") == std::string::npos);
+    assert(notes.find("\nScanned using ClamAV\n") != std::string::npos);
     assert(notes.find("Scanned by ") == std::string::npos);
     assert(notes.find("definitions") == std::string::npos);
     assert(notes.find("### What's Changed") == std::string::npos);
@@ -176,18 +199,11 @@ int main(int argc, char **argv) {
     assert(notes.find("local compilation") == std::string::npos);
     assert(notes.find("```") == std::string::npos);
 
-    std::string init_notes = df::release_notes(
-        rel_dir, tag, receipt,
-        "https://github.com/MoAttic/DutyFree2000",
-        "https://github.com/MoAttic/DutyFree2000/actions/runs/999",
-        "");
+    std::string init_notes = df::release_notes(rel_dir, tag, receipt, "");
     assert(init_notes.find("- Initial release\n") != std::string::npos);
 
     std::string loose_notes = df::release_notes(
-        rel_dir, tag, receipt,
-        "https://github.com/MoAttic/DutyFree2000",
-        "https://github.com/MoAttic/DutyFree2000/actions/runs/999",
-        "* First entry\n\n  Second entry  \r\n- Third entry\n");
+        rel_dir, tag, receipt, "* First entry\n\n  Second entry  \r\n- Third entry\n");
     assert(loose_notes.rfind("### Changelog\n\n- First entry\n- Second entry\n- Third entry\n\n", 0) == 0);
 
     std::string log = df::release_changelog(

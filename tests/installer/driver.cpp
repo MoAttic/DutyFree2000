@@ -14,6 +14,7 @@ static int drive(const ShimmyGameDescriptor *game) {
     assert(game->title_banner_png_size && game->launch_game);
     if (!shimmy_wizard_set_media(&state, path.c_str())) return 1;
     assert(shimmy_wizard_go_next(&state));
+    assert(shimmy_wizard_parse_run(&state, nullptr, nullptr));
     assert(shimmy_wizard_go_next(&state));
     if (std::filesystem::exists("upgrade"))
         assert(state.version_summary.relation == SHIMMY_VER_UPGRADE);
@@ -22,7 +23,7 @@ static int drive(const ShimmyGameDescriptor *game) {
     bool ok = shimmy_wizard_execute_install(&state, [](int percent, const char *text, void *data) {
         *static_cast<std::ofstream *>(data) << text << ' ' << percent << '\n';
     }, &log);
-    assert(state.step == SHIMMY_STEP_FINISH);
+    assert(state.step == SHIMMY_STEP_COMPLETE);
     shimmy_wizard_destroy(&state);
     return ok ? 0 : 1;
 }

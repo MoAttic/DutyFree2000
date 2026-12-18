@@ -254,6 +254,7 @@ int main(int argc, char **argv) {
             assert(shimmy_wizard_set_media(&state, wizard_chd.c_str()));
             assert(std::string_view(state.edition_key) == "us-2.0");
             assert(shimmy_wizard_go_next(&state));
+            assert(shimmy_wizard_parse_run(&state, nullptr, nullptr));
             assert(shimmy_wizard_go_next(&state));
             bool ok = shimmy_wizard_execute_install(&state, nullptr, nullptr);
             assert(ok && state.install_succeeded);
