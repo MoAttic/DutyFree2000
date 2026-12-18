@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_public.h"
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
 
 namespace dfs::renderer {
+// Any positive size whose pixels match it. The count is checked in 64 bits so no size can wrap to a small count.
 bool Frame::valid() const {
-    return size.w > 0 && size.h > 0 && size.w <= 2048 && size.h <= 2048 &&
-           pixels.size() == size_t(size.w) * size.h;
+    if (size.w <= 0 || size.h <= 0) return false;
+    const uint64_t count = uint64_t(size.w) * uint64_t(size.h);
+    return count <= SIZE_MAX && pixels.size() == size_t(count);
 }
 
 namespace {

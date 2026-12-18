@@ -1663,7 +1663,7 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
     if (x1 < x0 || y1 < y0) return;
     const float dx = b.x - a.x, dy = b.y - a.y;
     // Scissor limits X to 11 bits. Reuse the horizontal interpolation on each row.
-    float columns[2048];
+    float columns[kGsCoordSpan];
     const float iq = inverse_q(b.q);
     const float lod = tme ? texture_lod(T.tex, b.q, b.uv) : 0;
     const auto &tex = T.tex;
@@ -1814,7 +1814,7 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
     const auto modulation = _mm_mul_ps(color, _mm_set1_ps(1.f / 128));
     uint32_t expanded[256];
     const uint32_t *palette = cached && indexed ? sprite_palette(tex, expanded) : nullptr;
-    FilterAxis taps[2048];
+    FilterAxis taps[kGsCoordSpan];
     if (tme) {
         for (int x = x0; x <= x1; ++x) {
             const float s = a.s + (b.s - a.s) * ((x + 0.5f - a.x) / dx);
@@ -2036,7 +2036,7 @@ bool gs_display_rgba(std::vector<uint32_t> &px, int &w, int &h) {
     int dbx = (int)((fb >> 32) & 0x7FF), dby = (int)((fb >> 43) & 0x7FF);
     int magh = (int)((dp >> 23) & 15), magv = (int)((dp >> 27) & 3), dw = (int)((dp >> 32) & 0xFFF), dh = (int)((dp >> 44) & 0x7FF);
     w = (dw + 1) / (magh + 1); h = (dh + 1) / (magv + 1);
-    if (w <= 0 || h <= 0 || w > 2048 || h > 2048 || !fbw) return false;
+    if (w <= 0 || h <= 0 || w > kGsCoordSpan || h > kGsCoordSpan || !fbw) return false;
     // A game that draws one field of half the height into two buffers in turn (the scissor is half the frame and the
     // frame is interlaced) is shown as a progressive frame using each buffer's XYOFFSET half-pixel parity and
     // motion-adaptive deinterlacing (full-resolution weave on static pixels, vertical bob on moving pixels).

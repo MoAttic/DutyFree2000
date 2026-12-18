@@ -27,6 +27,9 @@ extern uint32_t *gs_vram;           // 1M words, 4 MB
 extern uint64_t gs_vram_gen;
 extern uint64_t gs_csr, gs_imr, gs_pmode, gs_smode1, gs_smode2, gs_dispfb[2], gs_display[2], gs_bgcolor, gs_extbuf;
 
+// The GS addresses its local memory with 11 bit coordinates, so no buffer, scissor or display read can pass 2048.
+// This is the hardware's address space, not a limit on what the host may show.
+inline constexpr int kGsCoordSpan = 2048;
 inline constexpr uint8_t kGsBt32[4][8] = {
     {0, 1, 4, 5, 16, 17, 20, 21},
     {2, 3, 6, 7, 18, 19, 22, 23},
