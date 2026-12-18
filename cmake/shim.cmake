@@ -3,7 +3,7 @@ add_library(dfs_shim STATIC
   shim/shim.h
   shim/ee/guest.h
   shim/ee/ee.cpp shim/ee/kernel.cpp shim/ee/rpc.cpp
-  shim/gs/gs.cpp shim/gs/gs_draw.cpp
+  shim/gs/gs.cpp shim/gs/gs_draw.cpp shim/gs/gs_native.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
   shim/vu/vif.cpp shim/vu/vu0_lib.cpp shim/vu/vu1.cpp shim/vu/vu1_compiled.cpp)

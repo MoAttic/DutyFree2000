@@ -25,9 +25,14 @@ with `DF_FRAMESTATS_FIELDS` for the length and `DF_TELEMETRY_OUT` to keep the li
   submitted every frame, storage that grows with use and no fixed counts. The only fixed size is the GPU texture size
   class of the host.
 - GS seam: a native draw is placed in the guest packet stream by id, so it draws in order with guest draws into the
-  same frame and depth buffers. A replayed frame draws it again.
+  same frame and depth buffers. A replayed frame draws it again. Built: a GIF A+D write of the draw id to register
+  0x7e (`R_NATIVE_DRAW`, built by `gs_native_packet`) rasterizes the quads in `shim/gs/gs_native.cpp`. A released id
+  draws nothing. `tests/gs_native_test.cpp` proves order, replay, texture, scissor, mask and no fixed count.
 - Presentation: the displayed frame becomes a texture on a hardware path (SDL GPU on desktop, GLES on Android)
   instead of a CPU copy into a locked window buffer. Scaling, brightness, the options menu and the HUD draw there.
+  Built: desktop presents through an SDL texture and Android through `code/sys/sys_gles.cpp` (EGL and GLES 2), both
+  placed by `sys::fit_output`. Filter and brightness are GPU parameters (`sys::Presentation`). Only a menu or the
+  frame counter still composes pixels on the CPU, until those draw as native quads.
 - World: level geometry, sky, effects and texels are read from guest records once into native records, then drawn
   as native meshes. Each record type moves alone and is checked against the guest picture.
 - UI: menus, fonts and the HUD submit native quads in a design space with the origin at the top left.

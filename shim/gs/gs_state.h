@@ -170,6 +170,20 @@ inline void gs_px_write(int psm, uint32_t bp, uint32_t bw, int x, int y, uint32_
     word = (word & ~(loc.mask << loc.shift)) | ((val & loc.mask) << loc.shift);
 }
 
+// The packet id seam. The GS has no register at this number, so a GIF A+D write of a native draw id to it places that
+// draw in the packet stream. It draws in order with the guest draws into the same frame buffer, and a replay of the
+// packets draws it again. An id that was released draws nothing.
+inline constexpr int R_NATIVE_DRAW = 0x7e;
+// Fills the four words of a one quadword A+D packet, a GIF tag then the register write: eop, one loop, one A+D register.
+inline void gs_native_packet(uint64_t id, uint64_t (&packet)[4]) {
+    packet[0] = 1ull << 60 | 0x8001;
+    packet[1] = 0xE;
+    packet[2] = id;
+    packet[3] = R_NATIVE_DRAW;
+}
+void draw_native_id(uint64_t id);
+extern uint64_t gs_native_draws, gs_native_missed, gs_native_pixels;
+
 // the drawing backend: called by the register writes of gs.cpp
 void draw_vertex_kick(int reg, bool kick);   // XYZ2, XYZF2 kick, XYZ3 and XYZF3 do not
 void draw_prim_changed();

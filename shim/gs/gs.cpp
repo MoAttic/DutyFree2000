@@ -220,6 +220,7 @@ static void gs_reg_write(int r, uint64_t v) {
             gs_reg[r] = v;
             return;
         }
+        case R_NATIVE_DRAW: gs_reg[r] = v; draw_native_id(v); return;
         case R_TEXFLUSH: return; // Texture reads use GS memory directly.
         case R_TEX0_1: case R_TEX0_2: gs_reg[r] = v; draw_tex0_written(r == R_TEX0_2, v); return;
         default: gs_reg[r] = v; return;
