@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_public.h"
 #include "sys_audio_lifecycle.h"
+#include "sys_gles.h"
 #include <aaudio/AAudio.h>
 #include <android/log.h>
 #include <android/native_window.h>
@@ -73,6 +74,7 @@ static ANativeWindow *surface;
 static NativeInput input;
 static std::vector<uint32_t> pending_pixels;
 static Size pending_size{};
+static Presentation pending_presentation{};
 static uint64_t pending_seq = 0;
 static bool presenter_started = false;
 static std::atomic<bool> paused_flag{false};
@@ -95,13 +97,19 @@ std::filesystem::path preferences() {
 static void android_presenter_loop() {
     std::vector<uint32_t> local;
     Size local_size{};
+    Presentation local_presentation{};
     uint64_t presented = 0;
-    ANativeWindow *configured_win = nullptr;
-    Size configured_size{};
+    GlesPresenter gles;
     for (;;) {
         ANativeWindow *win = nullptr;
         {
             std::unique_lock lock(surface_mutex);
+            if (surface == nullptr || paused_flag.load(std::memory_order_acquire)) {
+                // Nothing to show, so give the EGL surface and context back until the window returns.
+                lock.unlock();
+                gles.release();
+                lock.lock();
+            }
             ready.wait(lock, [&] {
                 return surface != nullptr && !paused_flag.load(std::memory_order_acquire) &&
                        pending_seq != presented;
@@ -110,39 +118,13 @@ static void android_presenter_loop() {
             ANativeWindow_acquire(win);
             local.swap(pending_pixels);
             local_size = pending_size;
+            local_presentation = pending_presentation;
             presented = pending_seq;
         }
-        if (win && local_size.w > 0 && local_size.h > 0 && local.size() == size_t(local_size.w) * local_size.h) {
-            if (win != configured_win || configured_size.w != local_size.w || configured_size.h != local_size.h) {
-                if (ANativeWindow_setBuffersGeometry(win, local_size.w, local_size.h, WINDOW_FORMAT_RGBA_8888) == 0) {
-                    configured_win = win;
-                    configured_size = local_size;
-                } else {
-                    configured_win = nullptr;
-                    configured_size = {};
-                }
-            }
-            ANativeWindow_Buffer buffer{};
-            if (ANativeWindow_lock(win, &buffer, nullptr) == 0) {
-                if (buffer.bits && buffer.width == local_size.w && buffer.height == local_size.h &&
-                    buffer.format == WINDOW_FORMAT_RGBA_8888) {
-                    if (buffer.stride == local_size.w) {
-                        std::memcpy(buffer.bits, local.data(), local.size() * sizeof(uint32_t));
-                    } else {
-                        for (int y = 0; y < local_size.h; ++y)
-                            std::memcpy(static_cast<uint32_t *>(buffer.bits) + y * buffer.stride,
-                                        local.data() + y * local_size.w, local_size.w * sizeof(uint32_t));
-                    }
-                } else {
-                    configured_win = nullptr;
-                    configured_size = {};
-                }
-                ANativeWindow_unlockAndPost(win);
-            } else {
-                configured_win = nullptr;
-                configured_size = {};
-            }
-        }
+        // The frame is uploaded straight from the handed over pixels as a texture. Nothing is written into a locked
+        // window buffer. A failed present drops the context and the next frame builds a new one.
+        if (win && local_size.w > 0 && local_size.h > 0 && local.size() == size_t(local_size.w) * local_size.h)
+            gles.present(win, local.data(), local_size, local_presentation);
         if (win) ANativeWindow_release(win);
     }
 }
@@ -185,7 +167,7 @@ void android_input(NativeInput value) {
     input = value;
 }
 
-NativeInput native_frame(const uint32_t *pixels, Size size) {
+NativeInput native_frame(const uint32_t *pixels, Size size, Presentation presentation) {
     std::unique_lock lock(surface_mutex);
     if (surface == nullptr || paused_flag.load(std::memory_order_acquire)) {
         const uint64_t start = monotonic_ns();
@@ -202,6 +184,7 @@ NativeInput native_frame(const uint32_t *pixels, Size size) {
     if (pending_pixels.size() != count) pending_pixels.resize(count);
     std::memcpy(pending_pixels.data(), pixels, count * sizeof(uint32_t));
     pending_size = size;
+    pending_presentation = presentation;
     ++pending_seq;
     ready.notify_one();
     return input;

@@ -23,6 +23,8 @@ struct Layout {
     uint8_t brightness;
 };
 Layout layout(sys::Size source, sys::Size output, const TsOptions &options);
+// The GPU side of a frame for a host that sizes its own output: fit, filter and brightness from the options.
+sys::Presentation presentation(const TsOptions &options);
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
 class FramePacer {
     uint64_t next_ns = 0;

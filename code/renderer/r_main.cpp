@@ -15,15 +15,7 @@
 
 namespace dfs::renderer {
 Layout layout(sys::Size source, sys::Size output, const TsOptions &options) {
-    const int width = std::max(0, output.w);
-    const int height = std::max(0, output.h);
-    sys::Rect dest{0, 0, width, height};
-    if (options.widescreen) {
-        dest.w = std::min(width, height * 16 / 9);
-        dest.h = std::min(height, width * 9 / 16);
-        dest.x = (width - dest.w) / 2;
-        dest.y = (height - dest.h) / 2;
-    }
+    const sys::Rect dest = sys::fit_output(output, options.widescreen);
     sys::Size target{};
     if (options.render_scale != 100) {
         const int scale = std::clamp(options.render_scale, 50, 200);
@@ -32,6 +24,11 @@ Layout layout(sys::Size source, sys::Size output, const TsOptions &options) {
     }
     const int brightness = std::clamp(options.brightness, 0, 100);
     return {dest, target, options.filter == 1, uint8_t(255 * brightness / 100)};
+}
+
+sys::Presentation presentation(const TsOptions &options) {
+    const int brightness = std::clamp(options.brightness, 0, 100);
+    return {bool(options.widescreen), options.filter == 1, uint8_t(255 * brightness / 100)};
 }
 
 sys::Display display_request(sys::Size automatic, const TsOptions &options) {
@@ -250,7 +247,7 @@ static std::string apply_native_options(const TsOptions &next, const TsOptions &
             field.page == Page::Mouse || field.page == Page::Hardware || member == &TsOptions::walk_mode ||
             (field.page == Page::Interface && member != &TsOptions::hud) ||
             member == &TsOptions::cap_policy || member == &TsOptions::cap_hz ||
-            member == &TsOptions::brightness || member == &TsOptions::widescreen ||
+            member == &TsOptions::brightness || member == &TsOptions::widescreen || member == &TsOptions::filter ||
             (member == &TsOptions::base_version && next.base_version == host.version))
             continue;
         return std::string(field.label) + " is unavailable";
@@ -286,15 +283,18 @@ static void init_native_options() {
 static sys::NativeInput render_native(Frame frame, const TsOptions &options, OptionsMenu *menu) {
     const bool draw_menu = menu && menu->open();
     const bool gameplay = in_gameplay();
-    const bool show_fps = options.fps && gameplay;
-    if (!draw_menu && !show_fps && options.brightness >= 100)
-        return sys::native_frame(frame.pixels.data(), frame.size);
+    auto placement = presentation(options);
+    // Without an overlay the frame goes to the GPU as it is and brightness is a shader factor. An overlay is drawn
+    // by the software canvas over a scratch frame, which then holds the brightness itself.
+    if (overlay(draw_menu, options.fps, gameplay) == Overlay::None)
+        return sys::native_frame(frame.pixels.data(), frame.size, placement);
     static std::vector<uint32_t> scratch;
     scratch.assign(frame.pixels.begin(), frame.pixels.end());
     sys::SoftCanvas::apply_brightness(scratch.data(), scratch.size(), options.brightness);
     sys::soft_bind(scratch.data(), frame.size);
     composite(draw_menu ? menu : nullptr, options.fps, gameplay, frame.size, InputFamily::PS2, std::nullopt);
-    return sys::native_frame(scratch.data(), frame.size);
+    placement.brightness = 255;
+    return sys::native_frame(scratch.data(), frame.size, placement);
 }
 
 void present(Frame frame) {

@@ -27,12 +27,33 @@ void audio_close();
 std::string key_name(int code);
 
 struct Size { int w, h; };
+struct Rect { int x, y, w, h; };
+// Where the displayed frame goes in an output: the whole output, or the largest 16 by 9 area centered in it.
+inline Rect fit_output(Size output, bool widescreen) {
+    const int width = output.w > 0 ? output.w : 0, height = output.h > 0 ? output.h : 0;
+    Rect dest{0, 0, width, height};
+    if (widescreen) {
+        dest.w = width < height * 16 / 9 ? width : height * 16 / 9;
+        dest.h = height < width * 9 / 16 ? height : width * 9 / 16;
+        dest.x = (width - dest.w) / 2;
+        dest.y = (height - dest.h) / 2;
+    }
+    return dest;
+}
+// How the host puts a frame on screen. Scaling, filtering and brightness happen on the GPU, not in the pixels.
+struct Presentation {
+    bool widescreen = false;
+    bool linear = false;
+    uint8_t brightness = 255;
+    bool operator==(const Presentation &) const = default;
+};
 #ifdef __ANDROID__
 struct NativeInput {
     uint16_t buttons{};
     std::array<int, 4> axes{128, 128, 128, 128};
 };
-NativeInput native_frame(const uint32_t *pixels, Size size);
+// Hands the frame to the presenter thread, which uploads it as a GLES texture. Returns the latest input.
+NativeInput native_frame(const uint32_t *pixels, Size size, Presentation presentation);
 std::filesystem::path preferences();
 void audio_suspend();
 void audio_resume();
@@ -42,7 +63,6 @@ void android_preferences(std::filesystem::path directory);
 void android_surface(ANativeWindow *window);
 void android_input(NativeInput input);
 #endif
-struct Rect { int x, y, w, h; };
 struct Display { Size size; int mode; bool vsync; };
 enum class PadType { Unknown, Xbox, Switch, PS4, PS5, PS3 };
 void fill(Rect rect, uint32_t rgba);
