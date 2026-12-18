@@ -16,6 +16,7 @@
 #include "gs/gs_state.h"
 #include "renderer/r_public.h"
 #include "shim.h"
+#include "sys/sys_frame.h"
 
 uint64_t gs_pixels_drawn;
 static uint64_t g_texture_samples, g_kinds[8], g_blended, g_atest_fail, g_ztest_fail;
@@ -2166,5 +2167,9 @@ void draw_frame_present() {
     if (dl && n % 100 == 0) std::fprintf(stderr, "disp %llu: pmode %llx smode2 %llx dispfb1 %llx display1 %llx dispfb2 %llx display2 %llx frame1 %llx scissor1 %llx prim %llx\n", (unsigned long long)n, (unsigned long long)gs_pmode, (unsigned long long)gs_smode2, (unsigned long long)gs_dispfb[0], (unsigned long long)gs_display[0], (unsigned long long)gs_dispfb[1], (unsigned long long)gs_display[1], (unsigned long long)REG(R_FRAME_1), (unsigned long long)REG(R_SCISSOR_1), (unsigned long long)REG(R_PRIM));
     static std::vector<uint32_t> pixels;
     int w, h;
-    if (gs_display_rgba(pixels, w, h)) dfs::renderer::submit(n, {pixels, {w, h}});
+    auto &telemetry = dfs::sys::telemetry_counters();
+    const uint64_t readout_start = telemetry.on ? dfs::sys::monotonic_ns() : 0;
+    const bool shown = gs_display_rgba(pixels, w, h);
+    if (readout_start) telemetry.readout_ns += dfs::sys::monotonic_ns() - readout_start;
+    if (shown) dfs::renderer::submit(n, {pixels, {w, h}});
 }

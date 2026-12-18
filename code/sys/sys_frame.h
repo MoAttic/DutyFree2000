@@ -59,16 +59,17 @@ struct FieldCost {
     uint64_t audio_ns = 0;    // mixing the field's audio
     uint64_t idle_ns = 0;     // sleeping while every guest thread waited
     uint32_t owed = 1;        // fields the clock owed at this boundary, above one is a catch up burst
+    uint64_t readout_ns = 0;  // the part of present_ns that read and deinterlaced the frame out of GS memory
 };
 
 // Running totals the GS, the scheduler and the field boundary add to while a telemetry run is on. The kernel takes
 // and clears them at each field boundary. Only the running guest thread writes them.
 struct TelemetryCounters {
     bool on = false;
-    uint64_t gs_ns = 0, present_ns = 0, audio_ns = 0, idle_ns = 0;
+    uint64_t gs_ns = 0, present_ns = 0, audio_ns = 0, idle_ns = 0, readout_ns = 0;
     FieldCost take(uint64_t at_ns, uint32_t owed) {
-        const FieldCost cost{at_ns, gs_ns, present_ns, audio_ns, idle_ns, owed};
-        gs_ns = present_ns = audio_ns = idle_ns = 0;
+        const FieldCost cost{at_ns, gs_ns, present_ns, audio_ns, idle_ns, owed, readout_ns};
+        gs_ns = present_ns = audio_ns = idle_ns = readout_ns = 0;
         return cost;
     }
 };
@@ -86,6 +87,7 @@ public:
     struct Window {
         size_t fields = 0;
         FrameStats interval, cpu, render;
+        FrameStats gs, readout, host;  // render split: rasterizing, GS memory readout, host present
         uint64_t hitches = 0;  // intervals longer than one and a half field periods
         uint64_t bursts = 0;   // boundaries that owed more than one field
     };
@@ -96,7 +98,7 @@ public:
     void report(std::FILE *out) const;
 
 private:
-    struct Sample { uint64_t interval, cpu, render; uint32_t owed; };
+    struct Sample { uint64_t interval, cpu, render, gs, readout, host; uint32_t owed; };
     Window window(size_t first, size_t last) const;
     uint64_t period_;
     size_t startup_fields_;

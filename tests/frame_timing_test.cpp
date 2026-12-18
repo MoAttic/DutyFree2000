@@ -167,6 +167,14 @@ void telemetry() {
     assert(startup.hitches == 1 && startup.bursts == 1);
     assert(steady.render.max == 4 * ms && steady.hitches == 0 && steady.bursts == 0);
     assert(steady.cpu.max == kVblank - 14 * ms);
+    // Render splits into rasterizing, GS memory readout and the host present.
+    assert(startup.gs.max == 25 * ms && startup.host.max == 3 * ms && startup.readout.max == 0);
+    dfs::sys::FrameTelemetry split(kVblank, 1);
+    split.field({kSecond, 0, 0, 0, 0, 1});
+    split.field({kSecond + kVblank, 2 * ms, 5 * ms, 0, 0, 1, 3 * ms});
+    split.field({kSecond + 2 * kVblank, 2 * ms, 5 * ms, 0, 0, 1, 9 * ms});  // readout never above present
+    assert(split.startup().readout.max == 3 * ms && split.startup().host.max == 2 * ms);
+    assert(split.steady().readout.max == 5 * ms && split.steady().host.max == 0);
     // A boundary that does not move forward only re-anchors.
     t.field({at, 0, 0, 0, 0, 1});
     assert(t.fields() == 5);
@@ -174,8 +182,9 @@ void telemetry() {
     assert(sink);
     t.report(sink);
     std::rewind(sink);
-    char line[512];
+    char line[1024];
     assert(std::fgets(line, sizeof line, sink) && std::strstr(line, "telemetry: window=startup fields=3 worst_cpu_ms=12.000"));
+    assert(std::strstr(line, " gs_ms p50=4.000 p99=25.000 max=25.000 readout_ms p50=0.000"));
     assert(std::fgets(line, sizeof line, sink) && std::strstr(line, "telemetry: window=steady fields=2"));
     std::fclose(sink);
 }

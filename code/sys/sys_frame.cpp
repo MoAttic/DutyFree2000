@@ -76,21 +76,23 @@ void FrameTelemetry::field(const FieldCost &cost) {
     // The guest share is the interval less the measured render and idle time. Audio is part of the CPU share.
     const uint64_t taken = render + cost.idle_ns;
     const uint64_t cpu = interval > taken ? interval - taken : 0;
-    samples_.push_back({interval, cpu, render, cost.owed});
+    const uint64_t readout = std::min(cost.readout_ns, cost.present_ns);
+    samples_.push_back({interval, cpu, render, cost.gs_ns, readout, cost.present_ns - readout, cost.owed});
 }
 
 FrameTelemetry::Window FrameTelemetry::window(size_t first, size_t last) const {
     Window out;
     if (first >= last) return out;
-    std::vector<uint64_t> interval, cpu, render;
-    interval.reserve(last - first);
-    cpu.reserve(last - first);
-    render.reserve(last - first);
+    std::vector<uint64_t> interval, cpu, render, gs, readout, host;
+    for (auto *v : {&interval, &cpu, &render, &gs, &readout, &host}) v->reserve(last - first);
     for (size_t i = first; i < last; ++i) {
         const auto &s = samples_[i];
         interval.push_back(s.interval);
         cpu.push_back(s.cpu);
         render.push_back(s.render);
+        gs.push_back(s.gs);
+        readout.push_back(s.readout);
+        host.push_back(s.host);
         out.hitches += s.interval * 2 > period_ * 3;
         out.bursts += s.owed > 1;
     }
@@ -98,6 +100,9 @@ FrameTelemetry::Window FrameTelemetry::window(size_t first, size_t last) const {
     out.interval = frame_stats(std::move(interval));
     out.cpu = frame_stats(std::move(cpu));
     out.render = frame_stats(std::move(render));
+    out.gs = frame_stats(std::move(gs));
+    out.readout = frame_stats(std::move(readout));
+    out.host = frame_stats(std::move(host));
     return out;
 }
 
@@ -108,10 +113,13 @@ void FrameTelemetry::report(std::FILE *out) const {
         std::fprintf(out,
                      "telemetry: window=%s fields=%zu worst_cpu_ms=%.3f p99_cpu_ms=%.3f p50_cpu_ms=%.3f "
                      "worst_render_ms=%.3f p99_render_ms=%.3f p50_render_ms=%.3f worst_frame_ms=%.3f "
-                     "p99_frame_ms=%.3f hitches=%llu bursts=%llu\n",
+                     "p99_frame_ms=%.3f hitches=%llu bursts=%llu gs_ms p50=%.3f p99=%.3f max=%.3f "
+                     "readout_ms p50=%.3f p99=%.3f max=%.3f host_present_ms p50=%.3f p99=%.3f max=%.3f\n",
                      name, w.fields, ms(w.cpu.max), ms(w.cpu.p99), ms(w.cpu.p50), ms(w.render.max),
                      ms(w.render.p99), ms(w.render.p50), ms(w.interval.max), ms(w.interval.p99),
-                     (unsigned long long)w.hitches, (unsigned long long)w.bursts);
+                     (unsigned long long)w.hitches, (unsigned long long)w.bursts, ms(w.gs.p50), ms(w.gs.p99),
+                     ms(w.gs.max), ms(w.readout.p50), ms(w.readout.p99), ms(w.readout.max), ms(w.host.p50),
+                     ms(w.host.p99), ms(w.host.max));
     }
 }
 }  // namespace dfs::sys
