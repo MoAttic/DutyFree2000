@@ -30,36 +30,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Reject tracked scripts and workflow interpreter calls
+      - name: Install dependencies
         run: |
-          g++ -std=c++20 tests/repo_hygiene_test.cpp -o "$RUNNER_TEMP/repo_hygiene_test"
-          "$RUNNER_TEMP/repo_hygiene_test"
-      - name: Check commit message format
-        shell: bash
-        run: |
-          re='^[a-z]+\([^[:space:]]+\)!?: .+$'
-          range="HEAD"
-          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && [ -n "${{ github.event.pull_request.base.sha }}" ]; then
-            range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
-          fi
-          while IFS= read -r sha; do
-            subj=$(git show -s --format=%s "$sha")
-            body=$(git show -s --format=%B "$sha")
-            extra=$(git show -s --format=%b "$sha")
-            if ! [[ "$subj" =~ $re ]] || [ "${#subj}" -gt 100 ]; then
-              echo "Commit $sha fails conventional format type(scope): subject (max 100 chars) -> $subj" >&2
-              exit 1
-            fi
-            extra_lines=$(printf '%s' "$extra" | grep -c '[^[:space:]]' || true)
-            if [ "$extra_lines" -gt 0 ]; then
-              echo "Commit $sha must be a single line with no multi-line body" >&2
-              exit 1
-            fi
-            if printf '%s\n' "$body" | grep -qiE '^(Co-Authored-By:.*(Claude|Codex|Copilot|Gemini|Anthropic|OpenAI)|Generated with )'; then
-              echo "Commit $sha contains disallowed attribution trailer" >&2
-              exit 1
-            fi
-          done < <(git rev-list --no-merges "$range")
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+          sudo apt-get update
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y g++
+      - name: Hygiene and commit checks
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: tools/ci/ci.sh
 
   test:
     runs-on: ubuntu-24.04
@@ -70,6 +50,8 @@ jobs:
         preset: [default, headless]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Cache ccache
         uses: actions/cache@v4
         with:
@@ -82,17 +64,11 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
           DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxss-dev libegl-dev libgl-dev libgles-dev libxrender-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ pkg-config nlohmann-json3-dev zlib1g-dev ccache
-      - name: Build and test (${{ matrix.preset }})
-        run: |
-          export CCACHE_DIR="$HOME/.ccache"
-          export CCACHE_MAXSIZE=1G
-          export CCACHE_COMPILERCHECK="%compiler% -v"
-          export CCACHE_NOHASHDIR=1
-          export CCACHE_BASEDIR="$PWD"
-          cmake --preset "${{ matrix.preset }}" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build --preset "${{ matrix.preset }}" --parallel "$(nproc)"
-          ctest --preset "${{ matrix.preset }}" --output-on-failure --parallel "$(nproc)"
-          ccache -s
+      - name: Gate (${{ matrix.preset }})
+        env:
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: tools/ci/ci.sh "${{ matrix.preset }}"
 
   installers:
     runs-on: ubuntu-24.04
