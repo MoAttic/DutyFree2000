@@ -1,0 +1,46 @@
+# Hardware shim removal plan
+
+Phases 3 and 4 move the game off the PS2 hardware shims in small vertical slices. Each slice keeps the guest path
+working beside it and is proven by the frame telemetry harness before the guest path for that slice is removed.
+
+## Where the time goes today
+
+- The EE program runs through the R5900 interpreter (`code/game/g_r5900_interp.cpp`), with promoted native functions
+  taking over one function at a time.
+- The GS is a software rasterizer (`shim/gs/gs_draw.cpp`) that runs inline on the guest thread as packets arrive.
+- Each displayed field is read back from GS memory, deinterlaced and handed to the host as a CPU image.
+- Audio is mixed per guest field and pulled by the device through a jitter buffer (`code/client/snd_ring.h`).
+
+## Telemetry
+
+`TS_FRAMESTATS=N` ends a run after N fields and prints one `telemetry:` line for the startup window (the first 600
+fields) and one for the steady state. Each line holds the worst, p99 and p50 CPU time (guest program plus audio mix),
+render time (GS rasterizing plus display readout and present), frame interval, hitches above 1.5 field periods and
+catch up bursts. A last line counts audio underruns. `frame_timing_test` runs it on a disc given by `DF_DISC_PATH`,
+with `DF_FRAMESTATS_FIELDS` for the length and `DF_TELEMETRY_OUT` to keep the lines.
+
+## Phase 3: native renderer, world and UI
+
+- Renderer registry in `code/renderer`, Quake 3 style: textures and materials registered once by content, draws
+  submitted every frame, storage that grows with use and no fixed counts. The only fixed size is the GPU texture size
+  class of the host.
+- GS seam: a native draw is placed in the guest packet stream by id, so it draws in order with guest draws into the
+  same frame and depth buffers. A replayed frame draws it again.
+- Presentation: the displayed frame becomes a texture on a hardware path (SDL GPU on desktop, GLES on Android)
+  instead of a CPU copy into a locked window buffer. Scaling, brightness, the options menu and the HUD draw there.
+- World: level geometry, sky, effects and texels are read from guest records once into native records, then drawn
+  as native meshes. Each record type moves alone and is checked against the guest picture.
+- UI: menus, fonts and the HUD submit native quads in a design space with the origin at the top left.
+
+## Phase 4: native simulation tick and audio
+
+- Tick clock: one rational clock (60000/1001 for NTSC, 50 for PAL) as pure integer arithmetic shared by the frame
+  loop and the native simulation. A stall drops wall time, never a tick, and the step never sees wall time.
+- Presentation interpolates between the previous and current tick, so the display rate is free of the tick rate.
+- Audio mixes against the tick clock with a nominal resample ratio and a slow device trim, instead of one block per
+  guest field.
+- Harness floors: a checked in table of the worst frame and p99 ceilings per scenario. Ceilings only move down.
+
+## Android
+
+The APK carries arm64-v8a and x86_64, so x86_64 hosts such as Waydroid run native code instead of translated ARM.
