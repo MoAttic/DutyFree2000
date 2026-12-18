@@ -82,8 +82,9 @@ void fov_override() {
     assert(near(dfs_viewFov(60.0f), 90.0f));
     projection(m, 1.0f, 60.0f);
     assert(near(m[1][1], 1.0f) && near(m[0][0], 1.0f));
+    // A zoomed view keeps its ratio to the normal 60: 30 degrees at fov 90 is 45, not a flat 90.
     projection(m, 1.0f, 30.0f);
-    assert(near(m[1][1], 1.0f));
+    assert(near(m[1][1], 1.0f / std::tan(22.5f * kPi / 180.0f)));
     // The field of view and the widening work together: vertical from the fov, horizontal from both.
     dfs_viewSet(4.0f / 3.0f, 90);
     projection(m, 1.0f, 60.0f);
@@ -95,6 +96,45 @@ void fov_override() {
     assert(near(dfs_viewFov(60.0f), float(DFS_VIEW_MAX_FOV)));
     dfs_viewSet(1.0f, -5);
     assert(near(dfs_viewFov(60.0f), 60.0f));
+    dfs_viewSet(1.0f, 0);
+}
+
+// Sniper scope and weapon zoom: the guest degrees times the set fov over 60, held in the safe bounds.
+void zoom_fov() {
+    dfs_viewSet(1.0f, 0);
+    assert(dfs_viewFovOverride() == 0);
+    // Zero leaves every guest value alone, a scope included.
+    for (float guest : {5.0f, 20.0f, 60.0f, 100.0f}) assert(dfs_viewFov(guest) == guest);
+    dfs_viewSet(1.0f, 90);
+    assert(dfs_viewFovOverride() == 90);
+    assert(near(dfs_viewFov(60.0f), 90.0f));
+    assert(near(dfs_viewFov(20.0f), 30.0f));  // scope
+    assert(near(dfs_viewFov(40.0f), 60.0f));  // weapon zoom
+    // The ratio to the normal view holds at every set fov.
+    for (int fov : {45, 75, 110, 120}) {
+        dfs_viewSet(1.0f, fov);
+        for (float guest : {15.0f, 30.0f, 45.0f})
+            assert(near(dfs_viewFov(guest) / dfs_viewFov(60.0f), guest / 60.0f, 1e-4f));
+    }
+    // A scope that would fall under the floor, or a zoom over the ceiling, is clamped.
+    dfs_viewSet(1.0f, 30);
+    assert(near(dfs_viewFov(10.0f), float(DFS_VIEW_MIN_FOV)));
+    dfs_viewSet(1.0f, 150);
+    assert(near(dfs_viewFov(100.0f), float(DFS_VIEW_MAX_FOV)));
+    // A guest value that is zero or bad gives the set fov.
+    dfs_viewSet(1.0f, 90);
+    assert(near(dfs_viewFov(0.0f), 90.0f));
+    assert(near(dfs_viewFov(std::nanf("")), 90.0f));
+    // The projection follows: the scope at fov 90 is a 30 degree view, and the horizontal axis keeps in step.
+    float m[4][4];
+    dfs_viewSet(4.0f / 3.0f, 90);
+    projection(m, 1.0f, 20.0f);
+    assert(near(m[1][1], 1.0f / std::tan(15.0f * kPi / 180.0f)));
+    assert(near(m[0][0], m[1][1] * 0.75f));
+    // tanY of the projected view and the widened tanX stay in the same ratio as with no override.
+    const float tan_y = 1.0f / m[1][1];
+    float last[2] = {0, 0};
+    assert(near(dfs_viewTanX(tan_y, last), tan_y * 4.0f / 3.0f));
     dfs_viewSet(1.0f, 0);
 }
 
@@ -157,6 +197,7 @@ void guest_player() {
 int main() {
     widescreen_projection();
     fov_override();
+    zoom_fov();
     tan_x_widening();
     guest_player();
     std::puts("view ok");

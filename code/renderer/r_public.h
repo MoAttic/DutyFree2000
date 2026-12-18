@@ -41,6 +41,9 @@ ViewRequest view_request(sys::Size output, const TsOptions &options);
 // How far the picture being presented sits between the current and the next tick, in [0, 1]. One outside an unlocked
 // idle present. A host that draws interpolated state reads it for each present.
 double interpolation_alpha();
+// The camera view matrix (16 floats, row major, the layout the guest look at writes) blended between the last two
+// guest ticks at interpolation_alpha. A teleport or camera cut draws the current view. False before the first tick.
+bool interpolated_view(float out[16]);
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
 // The gameplay frame cap from the options, over the timing module's pacer.
 class FramePacer {

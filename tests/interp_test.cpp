@@ -178,7 +178,105 @@ static void unlocked_pacing() {
     assert(next_extra_present_ns(10000000, kNtscFieldNs, 0, 144, 0) == 10000000 + 1000000000ull / 144);
 }
 
+// A view matrix as the guest look at writes it, for an eye and a yaw about the up axis.
+static void look(float *m, float x, float y, float z, float yaw) {
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    const float r[3][3] = {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) m[row * 4 + col] = r[row][col];
+        m[row * 4 + 3] = 0;
+    }
+    for (int col = 0; col < 3; ++col) m[12 + col] = -(x * r[0][col] + y * r[1][col] + z * r[2][col]);
+    m[15] = 1;
+}
+
+static void live_camera_track() {
+    float a[16], b[16], out[16];
+    // The view survives the trip through a pose, for every quaternion branch.
+    for (float yaw : {0.0f, 0.7f, 2.0f, 3.0f, -2.5f}) {
+        look(a, 10, 20, -30, yaw);
+        view_from_pose(pose_from_view(a), out);
+        for (int i = 0; i < 16; ++i) assert(near(out[i], a[i], 1e-3f));
+    }
+    const float axes[3][9] = {{1, 0, 0, 0, -1, 0, 0, 0, -1}, {-1, 0, 0, 0, 1, 0, 0, 0, -1}, {-1, 0, 0, 0, -1, 0, 0, 0, 1}};
+    for (const auto &r : axes) {
+        float flip[16] = {r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1};
+        view_from_pose(pose_from_view(flip), out);
+        for (int i = 0; i < 16; ++i) assert(near(out[i], flip[i], 1e-5f));
+    }
+
+    LiveCamera camera;
+    assert(!camera.view_at(0.5f, out));
+    // The first tick has nothing to blend from, so every alpha shows it.
+    look(a, 0, 0, 0, 0.0f);
+    camera.capture(a);
+    camera.tick();
+    assert(camera.view_at(0.0f, out) && near(out[12], 0, 1e-4f));
+    assert(camera.view_at(1.0f, out) && near(out[15], 1));
+    // A tick moves the eye 10 units and turns it 0.4 radians. Presenting across unlocked frames walks between them.
+    look(b, 10, 0, 0, 0.4f);
+    camera.capture(b);
+    camera.tick();
+    Pose pose;
+    float last_x = -1.0f;
+    for (int frame = 0; frame <= 8; ++frame) {
+        const float alpha = frame / 8.0f;
+        assert(camera.pose_at(alpha, pose));
+        assert(near(pose.pos[0], 10.0f * alpha, 1e-3f));
+        assert(pose.pos[0] >= last_x);
+        last_x = pose.pos[0];
+        // The rotation is the shorter blend and stays unit length.
+        assert(near(pose.rot[0] * pose.rot[0] + pose.rot[1] * pose.rot[1] + pose.rot[2] * pose.rot[2] +
+                    pose.rot[3] * pose.rot[3], 1.0f, 1e-4f));
+        assert(camera.view_at(alpha, out));
+        float expected[16];
+        look(expected, 10.0f * alpha, 0, 0, 0.4f * alpha);
+        for (int i = 0; i < 16; ++i) assert(near(out[i], expected[i], 2e-2f));
+    }
+    assert(camera.view_at(0.0f, out));
+    for (int i = 0; i < 16; ++i) assert(near(out[i], a[i], 1e-4f));
+    assert(camera.view_at(1.0f, out));
+    for (int i = 0; i < 16; ++i) assert(near(out[i], b[i], 1e-4f));
+    // A second commit with no new look at never advances the track.
+    camera.tick();
+    assert(camera.view_at(0.0f, out));
+    for (int i = 0; i < 16; ++i) assert(near(out[i], a[i], 1e-4f));
+    // The next tick moves previous to current.
+    look(a, 15, 0, 0, 0.6f);
+    camera.capture(a);
+    camera.tick();
+    assert(camera.pose_at(0.0f, pose) && near(pose.pos[0], 10.0f, 1e-3f));
+    assert(camera.pose_at(0.5f, pose) && near(pose.pos[0], 12.5f, 1e-3f));
+    // A look at that did not become a tick is not shown yet.
+    look(b, 1100, 0, 0, 0.0f);
+    camera.capture(b);
+    assert(camera.pose_at(1.0f, pose) && near(pose.pos[0], 15.0f, 1e-3f));
+    // A step past the teleport distance snaps to the new pose at every alpha.
+    camera.tick();
+    for (float alpha : {0.0f, 0.5f, 1.0f}) assert(camera.pose_at(alpha, pose) && near(pose.pos[0], 1100.0f, 1e-2f));
+    look(a, 1105, 0, 0, 0.0f);
+    camera.capture(a);
+    camera.tick();
+    assert(camera.pose_at(0.5f, pose) && near(pose.pos[0], 1102.5f, 1e-2f));
+    // A cut flag from the game snaps a short step too.
+    look(b, 1106, 0, 0, 0.0f);
+    camera.capture(b);
+    camera.tick(true);
+    assert(camera.pose_at(0.0f, pose) && near(pose.pos[0], 1106.0f, 1e-3f));
+    // A bad alpha is held to the ends. After a reset there is no view.
+    look(a, 1107, 0, 0, 0.0f);
+    camera.capture(a);
+    camera.tick();
+    assert(camera.pose_at(7.0f, pose) && near(pose.pos[0], 1107.0f, 1e-3f));
+    assert(camera.pose_at(-3.0f, pose) && near(pose.pos[0], 1106.0f, 1e-3f));
+    camera.reset();
+    assert(!camera.view_at(0.5f, out));
+    // The process wide camera is one object.
+    assert(&live_camera() == &live_camera());
+}
+
 int main() {
+    live_camera_track();
     tick_grid();
     alpha();
     interpolation();

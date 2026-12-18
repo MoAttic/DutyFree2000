@@ -11,6 +11,7 @@
 #include "g_fx.h"
 #include "g_level.h"
 #include "g_world.h"
+#include "sys/sys_interp.h"
 #include <bit>
 #include <initializer_list>
 #include "ps2_runtime.h"
@@ -624,7 +625,11 @@ struct Call {
         auto f = ctx->f + 12;
         dfs_matrixLook(matrix(0), f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], spill(0));
     }
-    void matrixLookAt() { dfs_matrixLookAt(matrix(0), point(1), point(2), point(3)); }
+    void matrixLookAt() {
+        dfs_matrixLookAt(matrix(0), point(1), point(2), point(3));
+        // The look at is the view state of the next camTick. The last one before it is the view of that tick.
+        dfs::sys::live_camera().capture(&matrix(0)[0][0]);
+    }
     float guestTrig(uint32_t target, float angle) {
         R5900Context nested = *ctx;
         nested.pc = target;
@@ -666,10 +671,10 @@ struct Call {
     void matrixPerspective() {
         dfs_matrixPerspective(trig(), matrix(0), ctx->f[12], ctx->f[13], ctx->f[14], ctx->f[15]);
         // The guest takes tanY from the player fov right after this call, so a fov override goes there too.
-        const float fov = dfs_viewFov(0.0f);
+        // The scope or weapon zoom field the game asked for is scaled by the override over 60, never flattened to it.
         const uint32_t player = viewPlayer();
-        if (fov > 0.0f && player && word(player + kPlayerProjection) == arg(0))
-            *memory<float>(player + kPlayerFov) = fov;
+        if (dfs_viewFovOverride() > 0 && player && word(player + kPlayerProjection) == arg(0))
+            *memory<float>(player + kPlayerFov) = dfs_viewFov(ctx->f[13] * 180.0f / 3.14159265f);
     }
     // Called after every guest matrix multiply. camTick ends by writing the combined matrix of the current player,
     // after it has set tanX, so that multiply is where the horizontal tangent gets widened with the projection.
@@ -682,6 +687,10 @@ struct Call {
             slot.player = player;
             float *tan_x = memory<float>(player + kPlayerTanX);
             *tan_x = dfs_viewTanX(*tan_x, slot.last);
+            // One snapshot per guest tick, since camTick ends here. A new camera player is a cut.
+            static uint32_t last_player = 0;
+            dfs::sys::live_camera().tick(player != last_player);
+            last_player = player;
             return;
         }
     }

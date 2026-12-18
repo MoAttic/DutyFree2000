@@ -2,6 +2,7 @@
 #include "r_public.h"
 #include "client/in_public.h"
 #include "client/snd_public.h"
+#include "sys/sys_interp.h"
 #include "sys/sys_soft_canvas.h"
 #include "ui/options_store.h"
 #include "ui/ui_public.h"
@@ -74,6 +75,10 @@ bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
 static std::atomic<double> g_alpha{1.0};
 
 double interpolation_alpha() { return g_alpha.load(std::memory_order_relaxed); }
+
+bool interpolated_view(float out[16]) {
+    return sys::live_camera().view_at(static_cast<float>(interpolation_alpha()), out);
+}
 
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
 static constexpr uint64_t kIdleGuardNs = 500000;

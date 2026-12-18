@@ -146,9 +146,17 @@ void dfs_viewSet(float aspect_scale, int fov_degrees) {
 
 float dfs_viewAspectScale(void) { return view_scale; }
 
+int dfs_viewFovOverride(void) { return view_fov; }
+
 float dfs_viewFov(float guest_degrees) {
     int fov = view_fov;
-    return fov > 0 ? (float)fov : guest_degrees;
+    if (fov <= 0) return guest_degrees;
+    if (!(guest_degrees > 0.0f)) return (float)fov;
+    // Proportional to the 60 degrees of the normal view, so a sniper scope or weapon zoom keeps its ratio.
+    float scaled = guest_degrees * (float)fov / 60.0f;
+    if (scaled < (float)DFS_VIEW_MIN_FOV) scaled = (float)DFS_VIEW_MIN_FOV;
+    if (scaled > (float)DFS_VIEW_MAX_FOV) scaled = (float)DFS_VIEW_MAX_FOV;
+    return scaled;
 }
 
 float dfs_viewTanX(float tan_x, float last[2]) {
@@ -162,7 +170,7 @@ float dfs_viewTanX(float tan_x, float last[2]) {
 void dfs_matrixPerspective(GuestTrig trig, float m[4][4], float aspect, float fovy, float near,
                            float far) {
     aspect *= view_scale;
-    if (view_fov > 0) fovy = dfs_viewFov(0.0f) * 3.14159265f / 180.0f;
+    if (view_fov > 0) fovy = dfs_viewFov(fovy * 180.0f / 3.14159265f) * 3.14159265f / 180.0f;
     float half = fovy * 0.5f;
     float df = far - near;
     float cot = util_ratio(trig.call(trig.context, trig.cosine, half),

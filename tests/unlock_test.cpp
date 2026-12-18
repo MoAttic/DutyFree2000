@@ -2,6 +2,7 @@
 // Widescreen, field of view and frame rate unlock are accepted on every host, and unlock decouples presentation from
 // the simulation tick.
 #include "renderer/r_public.h"
+#include "sys/sys_interp.h"
 #include "ui/ui_options.h"
 #include <cassert>
 #include <cstdio>
@@ -114,6 +115,18 @@ static void pacing() {
     options.unlock = 0;
     assert(sys::unlocked_present_hz(options.unlock, options.cap_policy, options.cap_hz) == 0);
     assert(renderer::interpolation_alpha() == 1.0);
+    // The native renderer reads the camera view at that alpha: the current tick when idle, none before a tick.
+    float view[16];
+    sys::live_camera().reset();
+    assert(!renderer::interpolated_view(view));
+    float first[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float second[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -4, 0, 0, 1};
+    sys::live_camera().capture(first);
+    sys::live_camera().tick();
+    sys::live_camera().capture(second);
+    sys::live_camera().tick();
+    assert(renderer::interpolated_view(view) && view[12] == -4.0f);
+    sys::live_camera().reset();
 }
 
 int main() {
