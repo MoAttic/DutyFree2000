@@ -141,13 +141,23 @@ uint32_t cd_read_sectors(uint32_t lsn, uint32_t n, uint8_t *dst) {
         std::memset(dst, 0, size_t(n) * 2048);
         return 0;
     }
+    if (!n) return 0;
+    // One seek and one read for the whole run. A raw image reads its frames into a scratch buffer and keeps the
+    // user data of each. Sectors past the end of the image are zeros.
+    ++g_file_reads;
     uint32_t got = 0;
-    for (uint32_t i = 0; i < n; ++i) {
-        auto offset = (int64_t(lsn) + i) * g_sector + g_user;
-        ++g_file_reads;
-        if (!fseeko64(g_disc, offset, SEEK_SET) && std::fread(dst + (size_t)i * 2048, 1, 2048, g_disc) == 2048) ++got;
-        else std::memset(dst + (size_t)i * 2048, 0, 2048);
+    if (!fseeko64(g_disc, int64_t(lsn) * g_sector, SEEK_SET)) {
+        if (g_sector == 2048) {
+            got = uint32_t(std::fread(dst, 2048, n, g_disc));
+        } else {
+            static std::vector<uint8_t> frames;
+            frames.resize(size_t(n) * size_t(g_sector));
+            got = uint32_t(std::fread(frames.data(), size_t(g_sector), n, g_disc));
+            for (uint32_t i = 0; i < got; ++i)
+                std::memcpy(dst + size_t(i) * 2048, frames.data() + size_t(i) * size_t(g_sector) + size_t(g_user), 2048);
+        }
     }
+    if (got < n) std::memset(dst + size_t(got) * 2048, 0, size_t(n - got) * 2048);
     return got;
 }
 
