@@ -39,7 +39,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   endif()
 endif()
 
-foreach(test IN ITEMS audio_lifecycle audio_ring core game_api game_promote client ui_assets renderer frame_pacing)
+foreach(test IN ITEMS audio_lifecycle audio_ring core game_api game_promote client ui_assets renderer renderer_native frame_pacing)
   add_executable(${test}_test tests/${test}_test.cpp)
   dfs_house(${test}_test)
   target_compile_options(${test}_test PRIVATE -UNDEBUG)
@@ -164,6 +164,7 @@ target_include_directories(vu1_recomp_test PRIVATE shim code code/game "${CMAKE_
 add_test(NAME vu1_recomp COMMAND vu1_recomp_test synthetic)
 
 target_link_libraries(renderer_test PRIVATE dfs_renderer)
+target_link_libraries(renderer_native_test PRIVATE dfs_renderer)
 target_link_libraries(frame_pacing_test PRIVATE dfs_renderer)
 add_executable(frame_timing_test tests/frame_timing_test.cpp)
 dfs_house(frame_timing_test)

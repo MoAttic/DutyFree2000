@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 add_library(dfs_renderer STATIC
-  code/renderer/r_main.cpp code/renderer/r_frame.cpp code/renderer/r_ui.cpp)
+  code/renderer/r_main.cpp code/renderer/r_frame.cpp code/renderer/r_native.cpp code/renderer/r_ui.cpp)
 dfs_house(dfs_renderer)
 target_link_libraries(dfs_renderer PUBLIC dfs_options)
