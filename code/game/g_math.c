@@ -128,8 +128,41 @@ void dfs_matrixRotZXY(GuestTrig trig, float m[4][4], float rx, float ry, float r
     m[3][3] = 1.0f;
 }
 
+static _Atomic float view_scale = 1.0f;
+static _Atomic int view_fov = 0;
+
+void dfs_viewSet(float aspect_scale, int fov_degrees) {
+    if (!(aspect_scale >= 1.0f)) aspect_scale = 1.0f;
+    if (aspect_scale > DFS_VIEW_MAX_SCALE) aspect_scale = DFS_VIEW_MAX_SCALE;
+    if (fov_degrees > 0) {
+        if (fov_degrees < DFS_VIEW_MIN_FOV) fov_degrees = DFS_VIEW_MIN_FOV;
+        if (fov_degrees > DFS_VIEW_MAX_FOV) fov_degrees = DFS_VIEW_MAX_FOV;
+    } else {
+        fov_degrees = 0;
+    }
+    view_scale = aspect_scale;
+    view_fov = fov_degrees;
+}
+
+float dfs_viewAspectScale(void) { return view_scale; }
+
+float dfs_viewFov(float guest_degrees) {
+    int fov = view_fov;
+    return fov > 0 ? (float)fov : guest_degrees;
+}
+
+float dfs_viewTanX(float tan_x, float last[2]) {
+    const float scale = view_scale;
+    if (tan_x == last[0] && scale == last[1]) return tan_x;
+    last[0] = tan_x * scale;
+    last[1] = scale;
+    return last[0];
+}
+
 void dfs_matrixPerspective(GuestTrig trig, float m[4][4], float aspect, float fovy, float near,
                            float far) {
+    aspect *= view_scale;
+    if (view_fov > 0) fovy = dfs_viewFov(0.0f) * 3.14159265f / 180.0f;
     float half = fovy * 0.5f;
     float df = far - near;
     float cot = util_ratio(trig.call(trig.context, trig.cosine, half),

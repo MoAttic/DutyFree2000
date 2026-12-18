@@ -226,7 +226,7 @@ static void block_cur() {
                     ~IdleTime() { if (start) counters.idle_ns += dfs::sys::monotonic_ns() - start; }
                 } idle{telemetry, idle_start};
                 // The guest clock here is the host clock plus offsets that do not move during the wait.
-                dfs::sys::sleep_for(next - now);
+                dfs::sys::idle_until(dfs::sys::monotonic_ns() + (next - now));
             } else {
                 g_skip += next - now;
             }

@@ -25,7 +25,30 @@ struct FramePolicy {
     int cap_hz;
     bool vsync;
 };
-FramePolicy frame_policy(int cap_policy, int cap_hz, int vsync);
+// With unlock set, the gameplay cap is gone and every field is shown.
+FramePolicy frame_policy(int cap_policy, int cap_hz, int vsync, bool unlock = false);
+
+// The simulation clock. A tick is one guest field: 60000/1001 Hz NTSC or 50 Hz PAL. The start time of tick n is exact
+// integer arithmetic from a fixed origin, so no rounding of the period accumulates and a replay sees the same grid.
+uint64_t tick_start_ns(uint64_t tick, bool pal);
+// The tick that holds elapsed_ns after the origin.
+uint64_t tick_at(uint64_t elapsed_ns, bool pal);
+// Where elapsed_ns sits between the start of its tick and the start of the next, in [0, 1]. Presentation blends the
+// previous and current state by this much. The step itself never reads it.
+double tick_alpha(uint64_t elapsed_ns, bool pal);
+// The same for a tick known by its start and length: where now_ns sits in it, clamped to [0, 1].
+double alpha_within(uint64_t now_ns, uint64_t start_ns, uint64_t length_ns);
+
+// Unlocked presentation. The rate the host presents at between ticks, zero when the host shows one picture per tick:
+// unlock off, or a fixed cap at or under the tick rate. Auto and Max aim at kUnlockedHz and a fixed cap above 60 Hz
+// is honoured up to kUnlockedMaxHz.
+inline constexpr int kUnlockedHz = 144;
+inline constexpr int kUnlockedMaxHz = 1000;
+int unlocked_present_hz(bool unlock, int cap_policy, int cap_hz);
+// When to present again inside the tick that began at tick_start_ns, or zero when the tick has no room left. The
+// next present must end guard_ns before the next tick begins, so presenting never delays the simulation.
+uint64_t next_extra_present_ns(uint64_t tick_start_ns, uint64_t tick_ns, uint64_t last_present_ns, int present_hz,
+                               uint64_t guard_ns);
 
 // How long a menu waits for a window event before it redraws, in whole milliseconds, one guest field rounded up.
 int menu_event_wait_ms();
@@ -41,6 +64,13 @@ class Pacer {
 public:
     bool due(uint64_t now_ns, int cap_hz);
 };
+
+// The guest idles when no thread is ready. The host may use that time, such as presenting again above the tick rate.
+// The hook is told the deadline and must return before it. It runs on the guest thread.
+using IdleHook = void (*)(uint64_t deadline_ns);
+void set_idle_hook(IdleHook hook);
+// Waits until deadline_ns, running the idle hook first when one is set.
+void idle_until(uint64_t deadline_ns);
 
 void sleep_until(uint64_t deadline_ns);  // on the monotonic clock
 void sleep_for(uint64_t ns);

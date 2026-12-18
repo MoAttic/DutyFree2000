@@ -187,6 +187,8 @@ NativeInput native_frame(const uint32_t *pixels, Size size, Presentation present
     pending_presentation = presentation;
     ++pending_seq;
     ready.notify_one();
-    return input;
+    NativeInput result = input;
+    result.output = {ANativeWindow_getWidth(surface), ANativeWindow_getHeight(surface)};
+    return result;
 }
 }

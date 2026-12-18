@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Native SIMD overrides for PS2 SDK libvu0 and newlib memory/string routines.
 #include "vu/vu0_lib.h"
+#include "g_public.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -122,6 +123,7 @@ void sceVu0MulMatrix(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
         const __m128 row = _mm_loadu_ps(b + i * 4);
         _mm_storeu_ps(out + i * 4, transform_vec(m0, m1, m2, m3, row));
     }
+    game_view_after_multiply(ram, arg_u32(ctx, 0));
 }
 
 void sceVu0OuterProduct(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {

@@ -46,9 +46,10 @@ with `DF_FRAMESTATS_FIELDS` for the length and `DF_TELEMETRY_OUT` to keep the li
   guest field.
 - Harness floors: a checked in table of the worst frame and p99 ceilings per scenario. Ceilings only move down.
 
-## Two clean code milestones
+## RNG and interpolation milestones
 
-Both land before the Phase 4 tick clock, because the clock and every replay stand on them.
+All three land before the Phase 4 tick clock, because the clock and every replay stand on them. Widescreen and the
+frame rate unlock are part of this milestone, not a later add on.
 
 - Milestone A, one seedable random seam. Every draw and every reseed of the game generator goes through
   `code/game/g_rng.h`. `TS_RNG_SEED` or `game_rng_pin` pins the seed, so a test replays a problem spot with the same
@@ -59,6 +60,21 @@ Both land before the Phase 4 tick clock, because the clock and every replay stan
   Done: the gameplay cap (`Pacer`), the menu period (`menu_wait_ns`), the guest idle wait (`sleep_for`), the cap
   and vsync unlock (`frame_policy`) and the desktop menu event wait (`menu_event_wait_ms`, one field, then the menu
   redraws). `tests/time_test.cpp` drives them on a fake clock.
+
+- Milestone C, interpolation with widescreen and unlock. The options Widescreen, Field of View and Frame Rate Unlock
+  apply on desktop and native hosts. Built so far:
+  - Hor plus: `dfs_matrixPerspective` widens the horizontal axis by the output aspect over 4 by 3 (16 by 9 up to 32 by
+    9) and keeps the vertical field. The host passes it through `dfs_viewSet`. After the guest sets `tanX` in
+    `camTick`, the next matrix multiply of the player widens it by the same scale, so the frustum and portal
+    culling match the picture in all three versions. A set Field of View replaces the one the game asks for in the
+    projection, `tanY` and `tanX`. `tests/view_test.cpp` proves it.
+  - Tick grid: `sys_time` holds exact 60000/1001 Hz and 50 Hz tick starts and the tick alpha in zero to one.
+    `code/sys/sys_interp.h` blends camera and transform poses with a teleport snap guard.
+    `tests/interp_test.cpp` and `tests/unlock_test.cpp` prove the math and the pacing.
+  - Unlock: the gameplay cap is gone and the host presents the held frame again above 60 Hz while the guest idles,
+    ending before the next tick, so the step never moves.
+  - Still open: a frame drawn from interpolated state needs the native world renderer from Phase 3. Until then
+    the extra presents show the same picture.
 
 Audit of waits in this tree: the idle wait in `shim/ee/kernel.cpp`, the menu wait and gameplay cap in
 `code/renderer/r_main.cpp` and `code/sys/sys_input.cpp`, and the vsync switch in `code/sys/sys_video.cpp`. All read

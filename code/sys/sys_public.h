@@ -33,12 +33,21 @@ inline Rect fit_output(Size output, bool widescreen) {
     const int width = output.w > 0 ? output.w : 0, height = output.h > 0 ? output.h : 0;
     Rect dest{0, 0, width, height};
     if (widescreen) {
-        dest.w = width < height * 16 / 9 ? width : height * 16 / 9;
+        // Narrower than 16 by 9 letterboxes to 16 by 9. Wider fills the output up to 32 by 9, then pillarboxes.
+        dest.w = width < height * 32 / 9 ? width : height * 32 / 9;
         dest.h = height < width * 9 / 16 ? height : width * 9 / 16;
         dest.x = (width - dest.w) / 2;
         dest.y = (height - dest.h) / 2;
     }
     return dest;
+}
+// How much wider than the original 4 by 3 the picture is shown: one with Widescreen off, otherwise the aspect of the
+// placed area over 4 by 3. The game widens its horizontal view by this much, so the stretched frame keeps true shapes.
+inline float view_aspect_scale(Size output, bool widescreen) {
+    const Rect dest = fit_output(output, widescreen);
+    if (!widescreen || dest.w <= 0 || dest.h <= 0) return 1.0f;
+    const float scale = float(dest.w) * 3.0f / (float(dest.h) * 4.0f);
+    return scale > 1.0f ? scale : 1.0f;
 }
 // How the host puts a frame on screen. Scaling, filtering and brightness happen on the GPU, not in the pixels.
 struct Presentation {
@@ -51,6 +60,7 @@ struct Presentation {
 struct NativeInput {
     uint16_t buttons{};
     std::array<int, 4> axes{128, 128, 128, 128};
+    Size output{0, 0};  // the window in pixels, zero when not known yet
 };
 // Hands the frame to the presenter thread, which uploads it as a GLES texture. Returns the latest input.
 NativeInput native_frame(const uint32_t *pixels, Size size, Presentation presentation);

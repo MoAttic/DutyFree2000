@@ -27,3 +27,8 @@ public:
 std::optional<game_export_t> GetGameAPI(game_import_t imports);
 bool game_register_native_promotions(const char *version);
 game_import_t shim_imports();
+// Widens the horizontal frustum of the current camera player. The shim calls it after each guest matrix multiply
+// with the destination address. A multiply that is not the player's combined matrix changes nothing.
+void game_view_after_multiply(uint8_t *ram, uint32_t destination);
+// The guest address of the currentplayer pointer in the active version, for tests.
+uint32_t game_view_player_pointer();

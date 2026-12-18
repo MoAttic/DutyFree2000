@@ -650,8 +650,40 @@ struct Call {
         dfs_matrixRotZXY(trig(), matrix(0), ctx->f[15], ctx->f[16], ctx->f[17]);
         matrixSetTrans();
     }
+    // The camera player record, from currentplayer. Offsets are from the CamPlayer layout in cam.c, the same in all
+    // three versions.
+    static constexpr uint32_t kPlayerTanY = 0xfc, kPlayerTanX = 0x100, kPlayerFov = 0x104,
+        kPlayerProjection = 0x6e0, kPlayerCombined = 0x6e8, kPlayerSize = 0x6f0;
+    // Zero when there is no player yet or the pointer is not inside RAM.
+    uint32_t viewPlayer() const {
+        if (!ram || !globals.currentplayer) return 0;
+        const uint32_t player = word(globals.currentplayer);
+        const uint32_t offset = player & 0x1fffffffu;
+        if (player < 0x00100000u || (player & 3) || (player >> 28) == 7 || offset > PS2_RAM_SIZE - kPlayerSize)
+            return 0;
+        return player;
+    }
     void matrixPerspective() {
         dfs_matrixPerspective(trig(), matrix(0), ctx->f[12], ctx->f[13], ctx->f[14], ctx->f[15]);
+        // The guest takes tanY from the player fov right after this call, so a fov override goes there too.
+        const float fov = dfs_viewFov(0.0f);
+        const uint32_t player = viewPlayer();
+        if (fov > 0.0f && player && word(player + kPlayerProjection) == arg(0))
+            *memory<float>(player + kPlayerFov) = fov;
+    }
+    // Called after every guest matrix multiply. camTick ends by writing the combined matrix of the current player,
+    // after it has set tanX, so that multiply is where the horizontal tangent gets widened with the projection.
+    void viewWiden(uint32_t destination) {
+        const uint32_t player = viewPlayer();
+        if (!player || word(player + kPlayerCombined) != destination) return;
+        static struct { uint32_t player; float last[2]; } slots[8];
+        for (auto &slot : slots) {
+            if (slot.player != player && slot.player) continue;
+            slot.player = player;
+            float *tan_x = memory<float>(player + kPlayerTanX);
+            *tan_x = dfs_viewTanX(*tan_x, slot.last);
+            return;
+        }
     }
     void matrixroll() { dfs_matrixroll(trig(), matrix(0), point(1), ctx->f[12]); }
     void matrix2Euler() { dfs_matrix2Euler(trig(), matrix(0), point(1)); }

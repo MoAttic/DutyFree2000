@@ -11,9 +11,50 @@ uint64_t coarse_sleep_ns(uint64_t wait_ns) {
     return wait_ns > kSleepMinNs ? wait_ns - kSleepMarginNs : 0;
 }
 
-FramePolicy frame_policy(int cap_policy, int cap_hz, int vsync) {
-    const bool fixed = cap_policy == static_cast<int>(CapPolicy::Fixed) && cap_hz > 0;
+FramePolicy frame_policy(int cap_policy, int cap_hz, int vsync, bool unlock) {
+    const bool fixed = cap_policy == static_cast<int>(CapPolicy::Fixed) && cap_hz > 0 && !unlock;
     return {fixed ? cap_hz : 0, vsync != 0};
+}
+
+// 1001 / 60000 s is 50050000 / 3 ns.
+uint64_t tick_start_ns(uint64_t tick, bool pal) {
+    return pal ? tick * kPalFieldNs : tick * 50050000ull / 3;
+}
+
+uint64_t tick_at(uint64_t elapsed_ns, bool pal) {
+    // The largest tick whose start, rounded down, is at or before elapsed_ns.
+    return pal ? elapsed_ns / kPalFieldNs : (elapsed_ns * 3 + 2) / 50050000ull;
+}
+
+double tick_alpha(uint64_t elapsed_ns, bool pal) {
+    const uint64_t tick = tick_at(elapsed_ns, pal);
+    const uint64_t start = tick_start_ns(tick, pal);
+    const uint64_t length = tick_start_ns(tick + 1, pal) - start;
+    const double alpha = double(elapsed_ns - start) / double(length);
+    return alpha < 0.0 ? 0.0 : alpha > 1.0 ? 1.0 : alpha;
+}
+
+double alpha_within(uint64_t now_ns, uint64_t start_ns, uint64_t length_ns) {
+    if (length_ns == 0 || now_ns >= start_ns + length_ns) return 1.0;
+    return now_ns <= start_ns ? 0.0 : double(now_ns - start_ns) / double(length_ns);
+}
+
+int unlocked_present_hz(bool unlock, int cap_policy, int cap_hz) {
+    if (!unlock) return 0;
+    if (cap_policy == static_cast<int>(CapPolicy::Fixed) && cap_hz > 0) {
+        if (cap_hz <= 60) return 0;
+        return cap_hz < kUnlockedMaxHz ? cap_hz : kUnlockedMaxHz;
+    }
+    return kUnlockedHz;
+}
+
+uint64_t next_extra_present_ns(uint64_t tick_start, uint64_t tick_ns, uint64_t last_present_ns, int present_hz,
+                               uint64_t guard_ns) {
+    if (present_hz <= 0 || tick_ns == 0) return 0;
+    const uint64_t period = 1000000000ull / uint64_t(present_hz);
+    const uint64_t next = (last_present_ns < tick_start ? tick_start : last_present_ns) + period;
+    const uint64_t end = tick_start + tick_ns;
+    return end > guard_ns && next < end - guard_ns ? next : 0;
 }
 
 int menu_event_wait_ms() { return static_cast<int>((kNtscFieldNs + 999999) / 1000000); }
@@ -66,6 +107,15 @@ bool Pacer::due(uint64_t now_ns, int cap_hz) {
     // Keep the original cadence across late uploads. Consume missed slots at once.
     next_ns += (1 + (slot_ns - next_ns) / period) * period;
     return true;
+}
+
+static IdleHook g_idle_hook = nullptr;
+
+void set_idle_hook(IdleHook hook) { g_idle_hook = hook; }
+
+void idle_until(uint64_t deadline_ns) {
+    if (g_idle_hook) g_idle_hook(deadline_ns);
+    sleep_until(deadline_ns);
 }
 
 void sleep_until(uint64_t deadline_ns) {

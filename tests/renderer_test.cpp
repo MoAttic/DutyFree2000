@@ -90,7 +90,9 @@ int main() {
     assert(plan.destination.y == 75 && plan.destination.h == 450 && plan.destination.w == 800);
     assert(plan.target.w == 960 && plan.target.h == 672 && plan.linear && plan.brightness == 127);
     auto wide = layout(source, {2560, 1080}, options).destination;
-    assert(wide.x == 320 && wide.y == 0 && wide.w == 1920 && wide.h == 1080);
+    assert(wide.x == 0 && wide.y == 0 && wide.w == 2560 && wide.h == 1080);
+    auto beyond = layout(source, {16384, 4096}, options).destination;
+    assert(beyond.x == (16384 - 14563) / 2 && beyond.w == 14563 && beyond.h == 4096);
 
     // Out-of-range resolution, brightness, and zero/negative output sizes stay clamped.
     TsOptions extreme;

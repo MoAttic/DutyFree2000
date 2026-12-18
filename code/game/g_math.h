@@ -12,6 +12,19 @@ typedef struct {
 
 void dfs_matrixAxis(GuestTrig trig, float m[4][4], unsigned axis, float angle);
 void dfs_matrixRotZXY(GuestTrig trig, float m[4][4], float rx, float ry, float rz);
+// The host view. aspect_scale is how much wider than 4 by 3 the picture is shown (one is the original) and
+// fov_degrees is the vertical field of view, zero for the one the game asks for. Call from the guest thread.
+#define DFS_VIEW_MAX_SCALE 4.0f
+#define DFS_VIEW_MIN_FOV 10
+#define DFS_VIEW_MAX_FOV 150
+void dfs_viewSet(float aspect_scale, int fov_degrees);
+float dfs_viewAspectScale(void);
+// The field of view in degrees to use for what the game asked for, the override when one is set.
+float dfs_viewFov(float guest_degrees);
+// Widens a horizontal tangent the guest just wrote. last holds the value returned and the scale it used, zeroed at
+// first, so a value already widened at the current scale is never widened twice.
+float dfs_viewTanX(float tan_x, float last[2]);
+// Hor plus: a wider aspect_scale only narrows the horizontal axis of the projection, the vertical field stays.
 void dfs_matrixPerspective(GuestTrig trig, float m[4][4], float aspect, float fovy, float near, float far);
 void dfs_matrixroll(GuestTrig trig, float m[4][4], const float *axis, float angle);
 void dfs_matrix2Euler(GuestTrig trig, float m[4][4], float euler[3]);

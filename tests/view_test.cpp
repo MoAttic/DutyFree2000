@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Hor plus widescreen, the field of view override and the frustum widening of the current player.
+#include "g_math.h"
+#include "g_public.h"
+#include "ps2_runtime.h"
+#include "sys/sys_public.h"
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+#include <utility>
+#include <vector>
+
+// The guest function table the promoted dispatch is built against. No guest code runs here.
+PS2Runtime::RecompiledFunction g_ps2RecompiledFunctionTable[] = {nullptr, nullptr};
+const uint32_t g_ps2RecompiledFunctionTableBase = 4;
+const uint32_t g_ps2RecompiledFunctionTableEnd = 12;
+
+namespace {
+constexpr float kPi = 3.14159265f;
+
+float host_trig(void *, uint32_t target, float x) { return target == 1 ? std::sin(x) : std::cos(x); }
+GuestTrig trig() { return {nullptr, host_trig, 1, 2, 3, 4}; }
+bool near(float a, float b, float eps = 1e-5f) { return std::fabs(a - b) <= eps * (1.0f + std::fabs(b)); }
+
+// m[0][0] is cot(fov / 2) over the aspect, m[1][1] is cot(fov / 2).
+void projection(float m[4][4], float aspect, float fov_degrees) {
+    dfs_matrixPerspective(trig(), m, aspect, fov_degrees * kPi / 180.0f, 1.0f, 100.0f);
+}
+
+void widescreen_projection() {
+    dfs_viewSet(1.0f, 0);
+    float original[4][4];
+    projection(original, 1.0f, 60.0f);
+    assert(near(original[1][1], 1.0f / std::tan(30.0f * kPi / 180.0f)));
+    assert(near(original[0][0], original[1][1]));
+
+    // A 16 by 9 output shows 4/3 more to the sides at the same height.
+    const float wide = dfs::sys::view_aspect_scale({1920, 1080}, true);
+    assert(near(wide, 16.0f / 9.0f * 0.75f));
+    dfs_viewSet(wide, 0);
+    float m[4][4];
+    projection(m, 1.0f, 60.0f);
+    assert(near(m[1][1], original[1][1]));
+    assert(near(m[0][0], original[0][0] / wide));
+    // Ultrawide 21 by 9 and 32 by 9 scale the same way and stay in step with the output shape.
+    for (auto [w, h] : std::vector<std::pair<int, int>>{{2560, 1080}, {3440, 1440}, {5120, 1440}}) {
+        const float scale = dfs::sys::view_aspect_scale({w, h}, true);
+        assert(near(scale, float(w) / float(h) * 0.75f, 1e-3f));
+        dfs_viewSet(scale, 0);
+        projection(m, 1.0f, 60.0f);
+        assert(near(m[0][0] * (float(w) / float(h)), original[1][1] * 4.0f / 3.0f, 1e-3f));
+    }
+    // The depth terms never change with the view.
+    float depth[4][4];
+    projection(depth, 1.0f, 60.0f);
+    assert(near(depth[2][2], original[2][2]) && near(depth[3][2], original[3][2]) && depth[2][3] == -1.0f);
+    // Widescreen off, and a narrow output, leave the original view.
+    assert(dfs::sys::view_aspect_scale({1920, 1080}, false) == 1.0f);
+    assert(dfs::sys::view_aspect_scale({-4, 0}, true) == 1.0f);
+    // A bad scale never narrows the view or runs away.
+    dfs_viewSet(0.2f, 0);
+    assert(dfs_viewAspectScale() == 1.0f);
+    dfs_viewSet(std::nanf(""), 0);
+    assert(dfs_viewAspectScale() == 1.0f);
+    dfs_viewSet(100.0f, 0);
+    assert(dfs_viewAspectScale() == DFS_VIEW_MAX_SCALE);
+    dfs_viewSet(1.0f, 0);
+}
+
+void fov_override() {
+    float original[4][4], m[4][4];
+    dfs_viewSet(1.0f, 0);
+    projection(original, 1.0f, 60.0f);
+    assert(near(dfs_viewFov(60.0f), 60.0f));
+    // Zero keeps whatever the game asks for.
+    projection(m, 1.0f, 75.0f);
+    assert(near(m[1][1], 1.0f / std::tan(37.5f * kPi / 180.0f)));
+    // A set field of view replaces the asked one in the projection and for the player.
+    dfs_viewSet(1.0f, 90);
+    assert(near(dfs_viewFov(60.0f), 90.0f));
+    projection(m, 1.0f, 60.0f);
+    assert(near(m[1][1], 1.0f) && near(m[0][0], 1.0f));
+    projection(m, 1.0f, 30.0f);
+    assert(near(m[1][1], 1.0f));
+    // The field of view and the widening work together: vertical from the fov, horizontal from both.
+    dfs_viewSet(4.0f / 3.0f, 90);
+    projection(m, 1.0f, 60.0f);
+    assert(near(m[1][1], 1.0f) && near(m[0][0], 0.75f));
+    // Limits: a tiny or huge value is held in a safe range, and a negative one means original.
+    dfs_viewSet(1.0f, 1);
+    assert(near(dfs_viewFov(60.0f), float(DFS_VIEW_MIN_FOV)));
+    dfs_viewSet(1.0f, 1000);
+    assert(near(dfs_viewFov(60.0f), float(DFS_VIEW_MAX_FOV)));
+    dfs_viewSet(1.0f, -5);
+    assert(near(dfs_viewFov(60.0f), 60.0f));
+    dfs_viewSet(1.0f, 0);
+}
+
+void tan_x_widening() {
+    float last[2] = {0, 0};
+    dfs_viewSet(1.0f, 0);
+    assert(dfs_viewTanX(0.8f, last) == 0.8f);
+    dfs_viewSet(16.0f / 12.0f, 0);
+    // The guest writes 0.8 again on the next tick, and the frustum widens by the scale.
+    assert(near(dfs_viewTanX(0.8f, last), 0.8f * 16.0f / 12.0f));
+    // A second multiply in the same tick sees the widened value and leaves it.
+    const float once = 0.8f * 16.0f / 12.0f;
+    assert(near(dfs_viewTanX(once, last), once));
+    // The next tick writes the original again and widens it again, with no growth.
+    for (int i = 0; i < 5; ++i) assert(near(dfs_viewTanX(0.8f, last), once));
+    // A changed scale takes effect on the next guest write.
+    dfs_viewSet(2.0f, 0);
+    assert(near(dfs_viewTanX(0.8f, last), 1.6f));
+    dfs_viewSet(1.0f, 0);
+    assert(near(dfs_viewTanX(0.8f, last), 0.8f));
+}
+
+// The guest side, per version: the player record in guest memory, tanY from the fov and the horizontal tangent.
+void guest_player() {
+    for (const char *version : {"us-2.0", "us-1.1", "eu"}) {
+        assert(game_promote_select(version));
+        std::vector<uint8_t> ram(PS2_RAM_SIZE, 0);
+        const uint32_t player = 0x00800000, combined = 0x00900000, pointer = game_view_player_pointer();
+        assert(pointer && pointer < PS2_RAM_SIZE);
+        auto word = [&](uint32_t address) -> uint32_t & { return *reinterpret_cast<uint32_t *>(ram.data() + address); };
+        auto real = [&](uint32_t address) -> float & { return *reinterpret_cast<float *>(ram.data() + address); };
+        word(pointer) = player;
+        word(player + 0x6e8) = combined;
+        real(player + 0x100) = 0.6f;
+
+        dfs_viewSet(1.0f, 0);
+        game_view_after_multiply(ram.data(), combined);
+        assert(real(player + 0x100) == 0.6f);
+
+        // A multiply that is not the player's combined matrix changes nothing.
+        dfs_viewSet(16.0f / 12.0f, 0);
+        game_view_after_multiply(ram.data(), combined + 64);
+        assert(real(player + 0x100) == 0.6f);
+        game_view_after_multiply(ram.data(), combined);
+        assert(near(real(player + 0x100), 0.6f * 16.0f / 12.0f));
+        game_view_after_multiply(ram.data(), combined);
+        assert(near(real(player + 0x100), 0.6f * 16.0f / 12.0f));
+
+        // No player yet, or one outside RAM, is left alone.
+        word(pointer) = 0;
+        game_view_after_multiply(ram.data(), combined);
+        word(pointer) = 0x7fffff00;
+        game_view_after_multiply(ram.data(), combined);
+        assert(near(real(player + 0x100), 0.6f * 16.0f / 12.0f));
+    }
+    dfs_viewSet(1.0f, 0);
+}
+}
+
+int main() {
+    widescreen_projection();
+    fov_override();
+    tan_x_widening();
+    guest_player();
+    std::puts("view ok");
+}

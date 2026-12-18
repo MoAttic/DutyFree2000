@@ -14,11 +14,18 @@ int main() {
     // The fit is the whole output, or the largest 16 by 9 area centered in it.
     assert(same(sys::fit_output({800, 600}, false), {0, 0, 800, 600}));
     assert(same(sys::fit_output({800, 600}, true), {0, 75, 800, 450}));
-    assert(same(sys::fit_output({2560, 1080}, true), {320, 0, 1920, 1080}));
+    // Ultrawide up to 32 by 9 fills the output, so the game widens its view to the same shape.
+    assert(same(sys::fit_output({2560, 1080}, true), {0, 0, 2560, 1080}));
     assert(same(sys::fit_output({1920, 1080}, true), {0, 0, 1920, 1080}));
     assert(same(sys::fit_output({-10, 0}, true), {0, 0, 0, 0}));
-    // No upper size: a very large output still fits without a fixed table.
-    assert(same(sys::fit_output({16384, 4096}, true), {(16384 - 7281) / 2, 0, 7281, 4096}));
+    // Past 32 by 9 the area pillarboxes. No upper size: a very large output still fits without a fixed table.
+    assert(same(sys::fit_output({16384, 4096}, true), {(16384 - 14563) / 2, 0, 14563, 4096}));
+
+    // The game widens its view by the placed area over 4 by 3: none with Widescreen off, 4/3 at 16 by 9, more above.
+    assert(sys::view_aspect_scale({1920, 1080}, false) == 1.0f);
+    assert(sys::view_aspect_scale({800, 600}, true) > 1.33f && sys::view_aspect_scale({800, 600}, true) < 1.34f);
+    assert(sys::view_aspect_scale({2560, 1080}, true) > 1.77f && sys::view_aspect_scale({2560, 1080}, true) < 1.78f);
+    assert(sys::view_aspect_scale({1080, 2400}, true) > 1.33f && sys::view_aspect_scale({1080, 2400}, true) < 1.34f);
 
     // The desktop layout and the Android presentation place a frame the same way.
     TsOptions options;

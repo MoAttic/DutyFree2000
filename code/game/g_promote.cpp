@@ -583,6 +583,14 @@ const char *game_version() {
     return active < handlers.size() ? versions[active].data() : "unknown";
 }
 
+void game_view_after_multiply(uint8_t *ram, uint32_t destination) {
+    if (active >= std::size(globals)) return;
+    Call call{ram, nullptr, nullptr, globals[active]};
+    call.viewWiden(destination);
+}
+
+uint32_t game_view_player_pointer() { return active < std::size(globals) ? globals[active].currentplayer : 0; }
+
 bool game_promote_select(const char *version) {
     active = version_index(version);
     return active < handlers.size();

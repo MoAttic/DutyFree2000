@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <span>
+#include <string>
 
 struct TsOptions;
 enum class OptionsContext;
@@ -26,6 +27,20 @@ struct Layout {
 Layout layout(sys::Size source, sys::Size output, const TsOptions &options);
 // The GPU side of a frame for a host that sizes its own output: fit, filter and brightness from the options.
 sys::Presentation presentation(const TsOptions &options);
+// What the game is asked to draw: how much wider than 4 by 3 the horizontal view is and the vertical field of view
+// in degrees, zero for the original. Hor plus, so a wider output shows more to the sides at the same height.
+struct ViewRequest {
+    float aspect_scale;
+    int fov;
+    bool operator==(const ViewRequest &) const = default;
+};
+// The label of the first changed option the host cannot apply, as "<label> is unavailable", empty when all apply.
+// Widescreen, field of view and frame rate unlock apply on desktop and native hosts alike.
+std::string unavailable_option(const TsOptions &next, const TsOptions &previous, int version, bool native);
+ViewRequest view_request(sys::Size output, const TsOptions &options);
+// How far the picture being presented sits between the current and the next tick, in [0, 1]. One outside an unlocked
+// idle present. A host that draws interpolated state reads it for each present.
+double interpolation_alpha();
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
 // The gameplay frame cap from the options, over the timing module's pacer.
 class FramePacer {
@@ -59,6 +74,8 @@ struct Host {
     void (*on_open)();
     ReturnToParent (*options_page)(OptionsContext) = nullptr;
     bool (*in_gameplay)() = nullptr;
+    // Hands the game its view: the horizontal widening and the field of view of ViewRequest.
+    void (*view)(float aspect_scale, int fov) = nullptr;
 };
 void configure(Host host);
 void present(Frame frame);

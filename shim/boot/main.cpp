@@ -10,6 +10,7 @@
 #include <signal.h>
 #include "ps2_runtime.h"
 #include "g_rng.h"
+#include "g_math.h"
 #include "shim.h"
 #include "iop/cd.h"
 #include "iop/pad.h"
@@ -210,7 +211,8 @@ static int boot(const dfs::Launch &args) {
     struct AudioSession { ~AudioSession() { audio_shutdown(); } } audio;
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
-                              mc_set_slots, [] { audio_host_open(); }, guest_options_page, guest_in_gameplay});
+                              mc_set_slots, [] { audio_host_open(); }, guest_options_page, guest_in_gameplay,
+                              dfs_viewSet});
 #endif
     if (const char *reg = std::getenv("TS_REGION")) {
         cd_set_region(reg);

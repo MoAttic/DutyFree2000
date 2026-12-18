@@ -6,7 +6,9 @@
 #include "ui/options_store.h"
 #include "ui/ui_public.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <functional>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -31,15 +33,68 @@ sys::Presentation presentation(const TsOptions &options) {
     return {bool(options.widescreen), options.filter == 1, uint8_t(255 * brightness / 100)};
 }
 
+std::string unavailable_option(const TsOptions &next, const TsOptions &previous, int version, bool native) {
+    for (const auto &field : options_fields()) {
+        if (next.*field.member == previous.*field.member) continue;
+        const auto member = field.member;
+        // Widescreen, field of view and frame rate unlock work on every host.
+        const bool everywhere = member == &TsOptions::widescreen || member == &TsOptions::fov ||
+                                member == &TsOptions::unlock || member == &TsOptions::brightness;
+        const bool shared = field.page == Page::Sound || field.page == Page::Assign || field.page == Page::Gamepad ||
+                            field.page == Page::Mouse || field.page == Page::Hardware ||
+                            member == &TsOptions::walk_mode ||
+                            (field.page == Page::Interface && member != &TsOptions::hud) ||
+                            (member == &TsOptions::base_version && next.base_version == version);
+        const bool desktop = field.page == Page::Display || (member == &TsOptions::filter && next.filter != 0);
+        const bool mobile = member == &TsOptions::cap_policy || member == &TsOptions::cap_hz ||
+                            member == &TsOptions::filter;
+        if (everywhere || shared || (native ? mobile : desktop)) continue;
+        return std::string(field.label) + " is unavailable";
+    }
+    return {};
+}
+
+ViewRequest view_request(sys::Size output, const TsOptions &options) {
+    return {sys::view_aspect_scale(output, options.widescreen != 0), std::max(options.fov, 0)};
+}
+
 sys::Display display_request(sys::Size automatic, const TsOptions &options) {
     const sys::Size sizes[] = {automatic, {640, 480}, {1280, 720}, {1920, 1080}};
-    const auto policy = sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync);
+    const auto policy = sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync, options.unlock != 0);
     return {sizes[std::clamp(options.resolution, 0, 3)], options.display_mode, policy.vsync};
 }
 
 bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
-    return pacer.due(now_ns, sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync).cap_hz);
+    return pacer.due(now_ns, sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync,
+                                               options.unlock != 0).cap_hz);
 }
+
+// Presenting above the tick rate. The guest idles until its next field, and that time shows the held frame again at
+// the unlocked rate. The step never moves: the idle ends at the same deadline either way.
+static std::atomic<double> g_alpha{1.0};
+
+double interpolation_alpha() { return g_alpha.load(std::memory_order_relaxed); }
+
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
+static constexpr uint64_t kIdleGuardNs = 500000;
+// Calls draw until the deadline with the tick alpha, as often as present_hz allows. Returns the count of presents.
+static int present_between(uint64_t deadline_ns, uint64_t tick_ns, int present_hz, uint64_t now_ns, uint64_t guard_ns,
+                           const std::function<uint64_t()> &draw) {
+    int count = 0;
+    const uint64_t tick_start = deadline_ns > tick_ns ? deadline_ns - tick_ns : 0;
+    uint64_t last = now_ns;
+    while (const uint64_t next = sys::next_extra_present_ns(tick_start, tick_ns, last, present_hz, guard_ns)) {
+        sys::sleep_until(next);
+        const uint64_t at = sys::monotonic_ns();
+        g_alpha.store(sys::alpha_within(at, tick_start, tick_ns), std::memory_order_relaxed);
+        last = draw();
+        ++count;
+        if (last >= deadline_ns) break;
+    }
+    g_alpha.store(1.0, std::memory_order_relaxed);
+    return count;
+}
+#endif
 
 void composite(OptionsMenu *menu, bool fps, bool in_gameplay, sys::Size size, InputFamily family, std::optional<MenuPoint> cursor);
 
@@ -81,19 +136,7 @@ static std::string apply_display(const TsOptions &next, const TsOptions &previou
 
 static std::string apply_options(const TsOptions &next, const TsOptions &previous) {
     display_changed = false;
-    for (const auto &field : options_fields()) {
-        if (next.*field.member == previous.*field.member) continue;
-        const auto member = field.member;
-        if ((field.page == Page::Display && member != &TsOptions::unlock) ||
-            field.page == Page::Sound || field.page == Page::Assign || field.page == Page::Gamepad ||
-            field.page == Page::Mouse || field.page == Page::Hardware || member == &TsOptions::walk_mode ||
-            (field.page == Page::Interface && member != &TsOptions::hud) ||
-            member == &TsOptions::brightness || member == &TsOptions::widescreen ||
-            (member == &TsOptions::filter && next.filter != 0) ||
-            (member == &TsOptions::base_version && next.base_version == host.version))
-            continue;
-        return std::string(field.label) + " is unavailable";
-    }
+    if (auto error = unavailable_option(next, previous, host.version, false); !error.empty()) return error;
     if (next.render_scale != 100 && !sys::supports_targets())
         return "Render Scale is unavailable";
     if (next.display_mode != previous.display_mode || next.resolution != previous.resolution ||
@@ -133,8 +176,17 @@ static void init_options() {
     observe();
 }
 
+static void apply_view(sys::Size output, const TsOptions &options) {
+    if (!host.view) return;
+    const auto view = view_request(output, options);
+    host.view(view.aspect_scale, view.fov);
+}
+
+static sys::Size g_held{};
+
 static void render(sys::Size source, const TsOptions &options) {
     auto size = sys::display().size;
+    apply_view(size, options);
     auto plan = layout(source, size, options);
     sys::draw_frame(plan.destination, plan.target, plan.linear, plan.brightness);
     const auto cursor = g_menu && g_menu->open()
@@ -144,14 +196,31 @@ static void render(sys::Size source, const TsOptions &options) {
     sys::present();
 }
 
+// The guest idle: show the uploaded frame again at the unlocked rate until the next field.
+static void idle_present(uint64_t deadline_ns) {
+    if (!g_store || (g_menu && g_menu->open()) || g_held.w <= 0) return;
+    const auto &options = g_store->effective();
+    const int hz = sys::unlocked_present_hz(options.unlock != 0, options.cap_policy, options.cap_hz);
+    if (hz <= 0) return;
+    const uint64_t tick = host.version == 2 ? sys::kPalFieldNs : sys::kNtscFieldNs;
+    // With VSync a present blocks until the next refresh, so one more period is kept clear of the next tick.
+    const uint64_t guard = options.vsync ? 1000000000ull / uint64_t(hz) : kIdleGuardNs;
+    present_between(deadline_ns, tick, hz, sys::monotonic_ns(), guard, [&] {
+        render(g_held, options);
+        return sys::monotonic_ns();
+    });
+}
+
 void present(Frame frame) {
     if (!frame.valid()) return;
     if (!sys::window_open()) {
         automatic = {std::min(1280, frame.size.w * 2), std::min(896, frame.size.h * 2)};
         sys::open_window(automatic);
         init_options();
+        sys::set_idle_hook(idle_present);
         if (host.on_open) host.on_open();
     }
+    g_held = frame.size;
     const auto current = context();
     auto back = g_menu && host.options_page ? host.options_page(current) : ReturnToParent{};
     if (back) g_menu->open(current);
@@ -193,18 +262,7 @@ static bool in_gameplay() {
 }
 
 static std::string apply_native_options(const TsOptions &next, const TsOptions &previous) {
-    for (const auto &field : options_fields()) {
-        if (next.*field.member == previous.*field.member) continue;
-        const auto member = field.member;
-        if (field.page == Page::Sound || field.page == Page::Assign || field.page == Page::Gamepad ||
-            field.page == Page::Mouse || field.page == Page::Hardware || member == &TsOptions::walk_mode ||
-            (field.page == Page::Interface && member != &TsOptions::hud) ||
-            member == &TsOptions::cap_policy || member == &TsOptions::cap_hz ||
-            member == &TsOptions::brightness || member == &TsOptions::widescreen || member == &TsOptions::filter ||
-            (member == &TsOptions::base_version && next.base_version == host.version))
-            continue;
-        return std::string(field.label) + " is unavailable";
-    }
+    if (auto error = unavailable_option(next, previous, host.version, true); !error.empty()) return error;
     if ((next.memory_card_1 != previous.memory_card_1 || next.memory_card_2 != previous.memory_card_2) &&
         (!host.slots || !host.slots(next.memory_card_1, next.memory_card_2)))
         return "Cannot open memory card slot 2";
@@ -219,6 +277,7 @@ static void restore_native_options(const TsOptions &previous) {
 
 static void init_native_options() {
     g_initialized = true;
+    sys::set_idle_hook(idle_present_native);
     auto directory = sys::preferences();
     if (!directory.empty()) {
         g_store = std::make_unique<OptionsStore>(directory, apply_native_options, restore_native_options);
@@ -233,21 +292,50 @@ static void init_native_options() {
     if (host.on_open) host.on_open();
 }
 
+static sys::Size g_output{};  // the window as the last frame reported it
+
+static sys::NativeInput present_native(const uint32_t *pixels, sys::Size size, Presentation placement) {
+    auto input = sys::native_frame(pixels, size, placement);
+    if (input.output.w > 0 && input.output.h > 0) g_output = input.output;
+    return input;
+}
+
 static sys::NativeInput render_native(Frame frame, const TsOptions &options, OptionsMenu *menu) {
     const bool draw_menu = menu && menu->open();
     const bool gameplay = in_gameplay();
     auto placement = presentation(options);
+    if (host.view) {
+        // Until the window size is known, widescreen assumes 16 by 9.
+        const auto view = view_request(g_output.w > 0 ? g_output : sys::Size{1920, 1080}, options);
+        host.view(view.aspect_scale, view.fov);
+    }
     // Without an overlay the frame goes to the GPU as it is and brightness is a shader factor. An overlay is drawn
     // by the software canvas over a scratch frame, which then holds the brightness itself.
     if (overlay(draw_menu, options.fps, gameplay) == Overlay::None)
-        return sys::native_frame(frame.pixels.data(), frame.size, placement);
+        return present_native(frame.pixels.data(), frame.size, placement);
     static std::vector<uint32_t> scratch;
     scratch.assign(frame.pixels.begin(), frame.pixels.end());
     sys::SoftCanvas::apply_brightness(scratch.data(), scratch.size(), options.brightness);
     sys::soft_bind(scratch.data(), frame.size);
     composite(draw_menu ? menu : nullptr, options.fps, gameplay, frame.size, InputFamily::PS2, std::nullopt);
     placement.brightness = 255;
-    return sys::native_frame(scratch.data(), frame.size, placement);
+    return present_native(scratch.data(), frame.size, placement);
+}
+
+static std::vector<uint32_t> g_held_pixels;
+static sys::Size g_held_size{};
+
+// The guest idle: hand the held frame to the presenter again at the unlocked rate until the next field.
+static void idle_present_native(uint64_t deadline_ns) {
+    if (!g_store || (g_menu && g_menu->open()) || g_held_size.w <= 0) return;
+    const auto &options = g_store->effective();
+    const int hz = sys::unlocked_present_hz(options.unlock != 0, options.cap_policy, options.cap_hz);
+    if (hz <= 0) return;
+    const uint64_t tick = host.version == 2 ? sys::kPalFieldNs : sys::kNtscFieldNs;
+    present_between(deadline_ns, tick, hz, sys::monotonic_ns(), kIdleGuardNs, [&] {
+        render_native({g_held_pixels, g_held_size}, options, nullptr);
+        return sys::monotonic_ns();
+    });
 }
 
 void present(Frame frame) {
@@ -290,6 +378,12 @@ void present(Frame frame) {
         return;
     }
 
+    if (options.unlock) {
+        g_held_pixels.assign(frame.pixels.begin(), frame.pixels.end());
+        g_held_size = frame.size;
+    } else {
+        g_held_size = {};
+    }
     auto input = render_native(frame, options, nullptr);
     prev_buttons = input.buttons;
     prev_lx = input.axes[2];
