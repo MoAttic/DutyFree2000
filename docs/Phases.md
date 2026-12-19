@@ -22,15 +22,14 @@ bursts. A last line counts audio underruns. `frame_timing_test` runs it on the d
 ## Phase 3: native renderer, world and UI
 
 - Renderer registry in `code/renderer`, Quake 3 style: textures and materials registered once by content, draws
-  submitted every frame, storage that grows with use and no fixed counts. The only fixed size is the GPU texture size
-  class of the host.
+  submitted every frame, storage that grows with use and no fixed counts beyond the host GPU texture size class.
 - GS seam: a native draw is placed in the guest packet stream by id, so it draws in order with guest draws into the
-  same frame and depth buffers. A replayed frame draws it again. Built: a GIF A+D write of the draw id to register
-  0x7e (`R_NATIVE_DRAW`, built by `gs_native_packet`) rasterizes the quads in `shim/gs/gs_native.cpp`. A released id
+  same frame and depth buffers, and a replayed frame draws it again. Built: a GIF A+D write of the draw id to register
+  0x7e (`R_NATIVE_DRAW`, by `gs_native_packet`) rasterizes the quads in `shim/gs/gs_native.cpp`. A released id
   draws nothing. `tests/gs_native_test.cpp` proves order, replay, texture, scissor, mask and no fixed count.
-- Presentation: the displayed frame is a texture on a hardware path, an SDL texture on desktop and EGL with GLES 2
-  in `code/sys/sys_gles.cpp` on Android, placed by `sys::fit_output`. Filter and brightness are GPU parameters
-  (`sys::Presentation`). The menu and the frame counter draw as native quads over it (see UI).
+- Presentation: the displayed frame is a GPU texture, SDL on desktop and EGL with GLES 2 (`code/sys/sys_gles.cpp`) on
+  Android, placed by `sys::fit_output`. Filter and brightness are GPU parameters (`sys::Presentation`). The menu and
+  the frame counter draw as native quads over it (see UI).
 - World: level geometry, sky, effects and texels are read from guest records once into native records, then drawn
   as native meshes. Each record type moves alone and is checked against the guest picture. Built, the mesh seam:
   - `register_mesh` takes `Vertex` (x, y, z, u, v, r, g, b, a) and an optional index list. Equal content gives one
@@ -44,61 +43,54 @@ bursts. A last line counts audio underruns. `frame_timing_test` runs it on the d
 - UI: menus, fonts and the HUD submit native quads in a design space with the origin at the top left. Built for the
   Options Menu and the FPS counter:
   - `MenuRenderer` draws through `ui::QuadSink`. `renderer::NativeQuadSink` (`code/renderer/r_ui.h`) registers the
-    canonical font atlas and the prompt atlas once with `register_texture` and `register_material`, cuts quads to the
-    panel, and submits each ordered run with `submit_quads`. No count is fixed.
+    font and prompt atlases once, cuts quads to the panel, and submits each ordered run with `submit_quads`.
   - `renderer::build_overlay` returns a `sys::OverlayFrame` (`code/sys/sys_overlay.h`) and frees old draws.
     `sys::OverlayPainter` feeds an `OverlayDevice` that uploads each texture once.
   - Desktop draws it with SDL3 `RenderGeometry` (`sys::draw_overlay`) and Android through `native_frame` into
     `sys_gles.cpp`, both with cached textures. Frame pixels go up untouched.
-  - Without a GPU device `sys::draw_overlay` returns false. `SoftCanvas` rasterizes the same quads headless.
+  - Without a GPU device `sys::draw_overlay` returns false and `SoftCanvas` rasterizes the same quads headless.
   - `tests/native_ui_test.cpp` proves emission, one font texture, layout parity, the panel cut and submission.
 
 ## Phase 4: native simulation tick and audio
 
-- Tick clock: one rational clock (60000/1001 for NTSC, 50 for PAL) as pure integer arithmetic shared by the frame
-  loop and the native simulation. A stall drops wall time, never a tick, and the step never sees wall time.
+- Tick clock, built: `sys::TickClock` (`code/sys/sys_time.h`) keeps a rate of two integers, 60000 ticks per 1001 s
+  NTSC and 50 per 1 s PAL. Tick n starts at floor(n * per / ticks), so 100000 ticks drift by nothing. `advance`
+  returns a count, so the step never sees wall time. A stall past the catch up bound drops wall time and keeps the
+  grid phase. `alpha` is an integer remainder over the tick length. `sys::VblankClock` wraps it for the guest kernel.
 - Presentation interpolates between the previous and current tick, so display rate is free of tick rate.
 - Audio mixes against the tick clock with a nominal resample ratio and a slow device trim. Built: `snd_clock.h`
   owes exact frames per tick (4004 per five NTSC ticks, 960 PAL, zero drift). `AudioRing` reads through a linear
-  resampler trimmed up to 0.5 percent by smoothed fill, so a fast or slow device never underruns or drops, and the
-  ring grows with no fixed cap. Priming stays for startup, pause and a dry ring. `audio_clock_test`.
-- Harness floors: a checked in table of the worst frame and p99 ceilings per scenario. Ceilings only move down.
+  resampler trimmed up to 0.5 percent by smoothed fill, so a fast or slow device never underruns or drops. The ring
+  grows with no fixed cap and primes at startup, pause and a dry ring. `audio_clock_test`.
+- Harness floors, built: `code/sys/sys_floors.h` holds per scenario startup and steady ceilings for worst frame, p99,
+  hitches and underruns, enforced by `frame_timing_test`. Ceilings only move down. `boot_realtime` is loose until measured.
 
 ## RNG and interpolation milestones
 
-All three land before the Phase 4 tick clock, because the clock and every replay stand on them. Widescreen and
-frame rate unlock belong to this milestone.
+These stand under the Phase 4 tick clock and every replay. Widescreen and frame rate unlock belong here.
 
 - Milestone A, one seedable random seam. Every draw and every reseed of the game generator goes through
   `code/game/g_rng.h`. `TS_RNG_SEED` or `game_rng_pin` pins the seed, so a test replays a problem spot with the same
-  draws. Done. The promoted dispatch (`newrndseed`, `newrnd`, `newrnd2`) calls the seam, and
-  `tests/game_native_util_test.cpp` replays seeded draws through it. Interpreted guest draws stay outside the seam
-  until promoted.
+  draws. Done. The promoted dispatch (`newrndseed`, `newrnd`, `newrnd2`) calls the seam, proven by
+  `tests/game_native_util_test.cpp`. Interpreted guest draws stay outside it until promoted.
 - Milestone B, one timing module. Every wait, frame cap, unlock and menu period goes through `code/sys/sys_time.h`.
   Done: the gameplay cap (`Pacer`), menu period (`menu_wait_ns`), guest idle wait (`sleep_for`), cap and vsync
-  unlock (`frame_policy`) and desktop menu event wait (`menu_event_wait_ms`). `tests/time_test.cpp` uses a fake clock.
-
+  unlock (`frame_policy`) and menu event wait (`menu_event_wait_ms`). `tests/time_test.cpp` uses a fake clock.
 - Milestone C, interpolation with widescreen and unlock. The options Widescreen, Field of View and Frame Rate Unlock
   apply on desktop and native hosts. Built so far:
   - Hor plus: `dfs_matrixPerspective` widens the horizontal axis by the output aspect over 4 by 3 (16 by 9 up to 32 by
     9) and keeps the vertical field. The host passes it through `dfs_viewSet`. After the guest sets `tanX` in
-    `camTick`, the next player matrix multiply widens it by the same scale, so frustum and portal culling match the
-    picture in all three versions. A set Field of View replaces the game's in the projection, `tanY` and `tanX`.
-    `tests/view_test.cpp` proves it.
-  - Tick grid: `sys_time` holds exact 60000/1001 Hz and 50 Hz tick starts and the tick alpha in zero to one.
-    `code/sys/sys_interp.h` blends camera and transform poses with a teleport snap guard.
-    `tests/interp_test.cpp` and `tests/unlock_test.cpp` prove the math and the pacing.
+    `camTick`, the next player matrix multiply widens it by the same scale, so culling matches the picture in all
+    three versions. A set Field of View replaces the game's `tanY` and `tanX`. `tests/view_test.cpp` proves it.
+  - Tick grid: `sys_time` holds the exact tick starts and alpha. `code/sys/sys_interp.h` blends camera and transform
+    poses with a teleport snap guard. `tests/interp_test.cpp` and `tests/unlock_test.cpp` prove the math and pacing.
   - Unlock: the gameplay cap is gone and the host presents the held frame again above 60 Hz while the guest idles,
     ending before the next tick, so the step never moves.
-  - Still open: the guest records still draw through the guest path, so extra presents show the same picture
-    until each record type feeds `submit_mesh` from interpolated poses.
+  - Open: guest records still draw through the guest path, so extra presents repeat the picture until each record
+    type feeds `submit_mesh` from interpolated poses.
 
-- Milestone D (near 75% decomp), in game console and deterministic dynamic loader. Add a Source style in game
-  console mode paired with a deterministic dynamic level and mode loader tied into standardized demo replay code,
-  designed cleanly for eventual in game console plugin support.
-
-Every wait (idle in `shim/ee/kernel.cpp`, menu and cap in `code/renderer/r_main.cpp`, vsync in
-`code/sys/sys_video.cpp`) reads its numbers from `sys_time`.
+- Milestone D (near 75% decomp), in game console and deterministic dynamic loader. Add a Source style console mode
+  paired with a deterministic dynamic level and mode loader tied into standard demo replay, built for later plugins.
 
 ## Android
 

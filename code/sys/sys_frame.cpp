@@ -30,22 +30,6 @@ FrameStats frame_stats(std::vector<uint64_t> frame_ns, double spike_factor) {
     return out;
 }
 
-uint32_t VblankClock::due(uint64_t now_ns) {
-    if (!next_) {
-        next_ = now_ns + period_;
-        return 0;
-    }
-    if (now_ns < next_)
-        return 0;
-    const uint64_t owed = 1 + (now_ns - next_) / period_;
-    if (owed > max_catch_up_) {
-        next_ = now_ns + period_;
-        return max_catch_up_;
-    }
-    next_ += owed * period_;
-    return static_cast<uint32_t>(owed);
-}
-
 void FrameProfile::frame(uint64_t now_ns, uint64_t work_ns) {
     if (last_)
         intervals_.push_back(now_ns - last_);

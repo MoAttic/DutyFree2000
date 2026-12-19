@@ -2,10 +2,13 @@
 // Frame timing: the display cap never changes the simulation rate, presents stay smooth, spikes are
 // caught, and a real realtime boot of a dump keeps its frame time inside bounds when one is given.
 #include "renderer/r_public.h"
+#include "sys/sys_floors.h"
 #include "sys/sys_frame.h"
+#include "sys/sys_time.h"
 #include "ui/ui_options.h"
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,7 +41,7 @@ TsOptions options_for(Mode mode) {
 
 struct Run {
     uint64_t vblanks = 0, presents = 0, max_burst = 0;
-    std::vector<uint64_t> present_gaps, vblank_gaps;
+    std::vector<uint64_t> present_gaps, vblank_gaps, vblank_at;
 };
 
 uint32_t next_random(uint32_t &state) {
@@ -60,6 +63,8 @@ Run drive(Mode mode, uint64_t duration_ns, uint64_t stall_at = 0, uint64_t stall
     while (now - start < duration_ns) {
         const uint32_t owed = clock.due(now);
         run.max_burst = std::max<uint64_t>(run.max_burst, owed);
+        if (owed)
+            run.vblank_at.push_back(now);
         for (uint32_t i = 0; i < owed; ++i) {
             ++run.vblanks;
             if (last_vblank)
@@ -154,7 +159,7 @@ void spikes() {
     assert(clock.due(1000 + kVblank) == 1);
     assert(clock.due(1000 + 2 * kVblank + kVblank / 2) ==
            1); // 0.5 field late still on the original grid
-    assert(clock.next() == 1000 + 3 * kVblank);
+    assert(clock.next() == 1000 + dfs::sys::tick_start_ns(3, false));
 
     std::vector<uint64_t> series(100, 16'000'000);
     series[99] = 80'000'000;
@@ -219,7 +224,213 @@ void telemetry() {
     std::fclose(sink);
 }
 
+// One rational clock, no drift: every tick of 100000 starts exactly where floor(n * per / ticks)
+// says, and a wall clock walked in uneven steps ends with exactly the ticks that time holds.
+void tick_clock_zero_drift() {
+    using namespace dfs::sys;
+    constexpr uint64_t kTicks = 100000;
+    for (bool pal : {false, true}) {
+        const TickRate rate = tick_rate(pal);
+        assert(rate == (pal ? kPalRate : kNtscRate));
+        TickClock clock(rate, 2);
+        const uint64_t origin = 5 * kSecond;
+        assert(clock.advance(origin) == 0 && clock.next_ns() == origin + tick_start_ns(1, rate));
+        for (uint64_t k = 1; k <= kTicks; ++k) {
+            const uint64_t start = tick_start_ns(k, rate);
+            // Exact floor: start * ticks <= k * per < (start + 1) * ticks, with no overflow here.
+            assert(start * rate.ticks <= k * rate.per_ns &&
+                   k * rate.per_ns < (start + 1) * rate.ticks);
+            assert(clock.advance(origin + start - 1) == 0);
+            assert(clock.advance(origin + start) == 1);
+        }
+        assert(clock.delivered() == kTicks && clock.dropped() == 0);
+        assert(tick_start_ns(kTicks, rate) == (pal ? 2000000000000ull : 1668333333333ull));
+        // The origin of the next hundred thousand is the same grid, so nothing was lost or gained.
+        assert(tick_at(tick_start_ns(kTicks, rate), rate) == kTicks);
+        assert(tick_at(tick_start_ns(kTicks, rate) - 1, rate) == kTicks - 1);
+    }
+    // Uneven wall steps under a tick give the same count as the grid holds, in one pass.
+    for (bool pal : {false, true}) {
+        const TickRate rate = tick_rate(pal);
+        TickClock clock(rate, 2);
+        uint32_t seed = 7;
+        uint64_t at = 0, total = 0;
+        clock.advance(at);
+        const uint64_t end = tick_start_ns(kTicks, rate);
+        while (at < end) {
+            at = std::min(end, at + 1 + next_random(seed) % 9'000'000);
+            total += clock.advance(at);
+        }
+        assert(total == kTicks && clock.delivered() == kTicks && clock.dropped() == 0);
+    }
+    // The generic rate of the legacy period constructor is one tick per period.
+    VblankClock legacy(1'000'000, 2);
+    legacy.due(0);
+    assert(legacy.next() == 1'000'000 && legacy.due(1'000'000) == 1 && legacy.next() == 2'000'000);
+}
+
+// A host stall drops wall time past the catch up bound. The ticks handed out are whole, the grid
+// keeps its phase, and the step is only ever told a count.
+void tick_clock_stall() {
+    using namespace dfs::sys;
+    for (bool pal : {false, true}) {
+        const TickRate rate = tick_rate(pal);
+        TickClock clock(rate, 2);
+        const uint64_t origin = 1000;
+        clock.advance(origin);
+        uint64_t stepped = 0; // the simulation step sees nothing but this count
+        stepped += clock.advance(origin + tick_start_ns(1, rate));
+        // A one hour stall owes 215784 NTSC ticks or 180000 PAL. Two are stepped.
+        const uint64_t stalled = origin + 3600 * kSecond;
+        const uint32_t run = clock.advance(stalled);
+        stepped += run;
+        assert(run == 2 && stepped == 3);
+        assert(clock.delivered() == 3);
+        const uint64_t reached = tick_at(stalled - origin, rate);
+        assert(clock.dropped() == reached - 3);
+        // The next tick is on the grid and no more than one tick away: the wall time was dropped,
+        // no tick was stretched or shortened.
+        const uint64_t next = clock.next_ns();
+        assert(next > stalled && next - stalled <= (pal ? kPalFieldNs : kNtscFieldNs) + 1);
+        assert(tick_start_ns(tick_at(next - origin, rate), rate) == next - origin);
+        assert(clock.advance(next - 1) == 0);
+        assert(clock.advance(next) == 1 && clock.delivered() == 4);
+        // A stall under the bound loses nothing at all.
+        TickClock small(rate, 3);
+        small.advance(0);
+        assert(small.advance(tick_start_ns(3, rate) + 5) == 3 && small.dropped() == 0);
+        // Alpha after a stall still sits inside the tick: the last tick reached.
+        const TickAlpha a = clock.alpha(next + 1);
+        assert(a.rem == 1 && a.len > 1);
+    }
+    // Pausing moves the grid with the pause and loses nothing.
+    TickClock paused(kNtscRate, 2);
+    paused.advance(0);
+    paused.skip(kSecond);
+    assert(paused.advance(kSecond + tick_start_ns(1, false) - 1) == 0);
+    assert(paused.advance(kSecond + tick_start_ns(1, false)) == 1);
+    // Changing the rate re-anchors instead of mixing grids.
+    paused.set_rate(kPalRate);
+    assert(paused.next_ns() == 0 && paused.advance(7) == 0 && paused.next_ns() == 7 + kPalFieldNs);
+}
+
+// Alpha is the integer remainder over the tick length: zero at a start, strictly under one inside a
+// tick, one only past the end, and it rebuilds the time exactly.
+void tick_alpha_exact() {
+    using namespace dfs::sys;
+    for (bool pal : {false, true}) {
+        const TickRate rate = tick_rate(pal);
+        TickClock clock(rate, 2);
+        const uint64_t origin = 123456789;
+        clock.advance(origin);
+        uint64_t checked = 0;
+        for (uint64_t t = 0; t < 3 * kSecond; t += 7919) {
+            clock.advance(origin + t);
+            const TickAlpha a = clock.alpha(origin + t);
+            const double v = a.value();
+            assert(a.rem < a.len && v >= 0.0 && v < 1.0);
+            assert(a.len == tick_start_ns(tick_at(t, rate) + 1, rate) -
+                                tick_start_ns(tick_at(t, rate), rate));
+            assert(tick_start_ns(tick_at(t, rate), rate) + a.rem == t);
+            ++checked;
+        }
+        assert(checked > 100000);
+        // Exactly zero on every tick start and one step under one just before the next.
+        for (uint64_t k = 1; k < 600; ++k) {
+            const uint64_t start = tick_start_ns(k, rate), next = tick_start_ns(k + 1, rate);
+            TickClock edge(rate, 2);
+            edge.advance(0);
+            edge.advance(start);
+            assert(edge.alpha(start).rem == 0 && edge.alpha(start).value() == 0.0);
+            const TickAlpha last = edge.alpha(next - 1);
+            assert(last.rem + 1 == last.len && last.value() < 1.0);
+            // Not yet advanced past the end: the value is exactly one, never above.
+            const TickAlpha past = edge.alpha(next + 12345);
+            assert(past.rem == past.len && past.value() == 1.0);
+        }
+    }
+    assert(TickClock(kNtscRate, 2).alpha(5).value() == 0.0);
+}
+
+// Telemetry of a driven run, scored against the checked in ceilings of its scenario.
+dfs::sys::FrameTelemetry telemetry_of(const Run &run) {
+    dfs::sys::FrameTelemetry t(kVblank);
+    for (uint64_t at : run.vblank_at)
+        t.field({at, 0, 0, 0, 0, 1});
+    return t;
+}
+
+void floors() {
+    using namespace dfs::sys;
+    // Each ceiling is checked alone: at the ceiling holds, one over breaks only that bit.
+    const FloorCeilings c{40 * kMs, 20 * kMs, 3, 2};
+    assert(check_floor(c, 40 * kMs, 20 * kMs, 3, 2) == 0);
+    assert(check_floor(c, 40 * kMs + 1, 20 * kMs, 3, 2) == kBreachWorstFrame);
+    assert(check_floor(c, 40 * kMs, 20 * kMs + 1, 3, 2) == kBreachP99Frame);
+    assert(check_floor(c, 40 * kMs, 20 * kMs, 4, 2) == kBreachHitches);
+    assert(check_floor(c, 40 * kMs, 20 * kMs, 3, 3) == kBreachUnderruns);
+    assert(check_floor(c, 99 * kMs, 99 * kMs, 9, 9) == 15);
+    // Ceilings only move down.
+    assert(ceilings_only_move_down(c, c));
+    assert(ceilings_only_move_down(c, {39 * kMs, 20 * kMs, 3, 0}));
+    assert(!ceilings_only_move_down(c, {41 * kMs, 20 * kMs, 3, 2}));
+    assert(!ceilings_only_move_down(c, {40 * kMs, 21 * kMs, 3, 2}));
+    assert(!ceilings_only_move_down(c, {40 * kMs, 20 * kMs, 4, 2}));
+    assert(!ceilings_only_move_down(c, {40 * kMs, 20 * kMs, 3, 3}));
+    // The table names each scenario, and no worst frame ceiling sits under its p99 ceiling.
+    assert(find_floors("boot_realtime") && find_floors("synthetic_cap60") &&
+           find_floors("synthetic_stall250") && !find_floors("nothing"));
+    for (const auto &f : kHarnessFloors) {
+        assert(f.startup.worst_frame_ns >= f.startup.p99_frame_ns);
+        assert(f.steady.worst_frame_ns >= f.steady.p99_frame_ns);
+        assert(f.startup.p99_frame_ns > 0 && f.steady.p99_frame_ns > 0);
+    }
+    // Synthetic runs hold their ceilings, and a tightened ceiling is caught.
+    const struct {
+        const char *name;
+        Run run;
+    } scenarios[] = {
+        {"synthetic_cap60", drive(Hz60, 20 * kSecond)},
+        {"synthetic_stall250", drive(Hz60, 20 * kSecond, 3 * kSecond, 250'000'000ull)}};
+    for (const auto &s : scenarios) {
+        const FrameTelemetry t = telemetry_of(s.run);
+        const ScenarioFloors *f = find_floors(s.name);
+        assert(f && t.startup().fields == 600 && t.steady().fields > 500);
+        assert(check_floor(f->startup, t.startup(), 0) == 0);
+        assert(check_floor(f->steady, t.steady(), 0) == 0);
+        FloorCeilings tight = f->steady;
+        tight.worst_frame_ns = t.steady().interval.max - 1;
+        assert(check_floor(tight, t.steady(), 0) == kBreachWorstFrame);
+        assert(check_floor(f->steady, t.steady(), 1) ==
+               (f->steady.underruns ? 0u : kBreachUnderruns));
+    }
+    // The stall run really does break the no stall ceilings of the same window.
+    const FrameTelemetry stalled = telemetry_of(scenarios[1].run);
+    assert(check_floor(find_floors("synthetic_cap60")->startup, stalled.startup(), 0) ==
+           (kBreachWorstFrame | kBreachHitches));
+}
+
 #ifndef _WIN32
+// The numbers of one telemetry line, in nanoseconds and counts.
+struct Window {
+    bool found = false;
+    uint64_t worst_ns = 0, p99_ns = 0, hitches = 0;
+};
+Window parse_window(const char *line, const char *name) {
+    Window w;
+    const std::string tag = std::string("window=") + name + " ";
+    const char *worst = std::strstr(line, "worst_frame_ms=");
+    const char *p99 = std::strstr(line, " p99_frame_ms=");
+    const char *hitches = std::strstr(line, " hitches=");
+    if (!std::strstr(line, tag.c_str()) || !worst || !p99 || !hitches)
+        return w;
+    w.found = true;
+    w.worst_ns = uint64_t(std::llround(std::strtod(worst + 15, nullptr) * 1e6));
+    w.p99_ns = uint64_t(std::llround(std::strtod(p99 + 14, nullptr) * 1e6));
+    w.hitches = std::strtoull(hitches + 9, nullptr, 10);
+    return w;
+}
+
 // A real realtime boot of the dump, windowless video, reporting its own frame times. Skipped with a
 // message when no dump is given. DF_FRAMESTATS_FIELDS sets the run length in fields and
 // DF_TELEMETRY_OUT appends the telemetry lines to a file for before and after comparisons.
@@ -240,6 +451,8 @@ bool real_profile(const char *exe) {
     const char *telemetry_out = std::getenv("DF_TELEMETRY_OUT");
     FILE *record = telemetry_out ? std::fopen(telemetry_out, "a") : nullptr;
     size_t telemetry_lines = 0;
+    Window startup, steady;
+    unsigned long long underruns = 0;
     std::filesystem::create_directories(std::filesystem::path(scratch) / "xdg");
     std::filesystem::create_directories(std::filesystem::path(scratch) / "home");
     FILE *pipe = popen(command.c_str(), "r");
@@ -255,6 +468,13 @@ bool real_profile(const char *exe) {
             if (record)
                 std::fputs(line, record);
             ++telemetry_lines;
+            if (const Window w = parse_window(line, "startup"); w.found)
+                startup = w;
+            if (const Window w = parse_window(line, "steady"); w.found)
+                steady = w;
+            if (const char *u = std::strstr(line, "telemetry: audio"))
+                if (const char *n = std::strstr(u, " underruns="))
+                    underruns = std::strtoull(n + 11, nullptr, 10);
             continue;
         }
         if (std::strncmp(line, "frames:", 7))
@@ -274,6 +494,19 @@ bool real_profile(const char *exe) {
         std::fclose(record);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0 && found && frames >= fields);
     assert(telemetry_lines >= 3);
+    // The checked in floors for this scenario. The underrun count covers the whole run, so it is
+    // held to the two windows' ceilings together.
+    const dfs::sys::ScenarioFloors *limits = dfs::sys::find_floors("boot_realtime");
+    assert(limits && startup.found && steady.found);
+    const uint32_t startup_breach = dfs::sys::check_floor(limits->startup, startup.worst_ns,
+                                                          startup.p99_ns, startup.hitches, 0);
+    const uint32_t steady_breach =
+        dfs::sys::check_floor(limits->steady, steady.worst_ns, steady.p99_ns, steady.hitches, 0);
+    const bool underrun_breach = underruns > limits->startup.underruns + limits->steady.underruns;
+    if (startup_breach || steady_breach || underrun_breach)
+        std::printf("floor violation: startup=%u steady=%u underruns=%llu\n", startup_breach,
+                    steady_breach, underruns);
+    assert(!startup_breach && !steady_breach && !underrun_breach);
     // The game keeps its speed: the field rate stays near the 59.94 Hz clock, with no stall near a
     // second.
     assert(rate > 25.0 && rate < 61.0);
@@ -290,6 +523,10 @@ int main(int argc, char **argv) {
     smoothness();
     spikes();
     telemetry();
+    tick_clock_zero_drift();
+    tick_clock_stall();
+    tick_alpha_exact();
+    floors();
 #ifndef _WIN32
     real_profile(argc > 1 ? argv[1] : nullptr);
 #else

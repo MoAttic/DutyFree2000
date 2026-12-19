@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <vector>
 
+#include "sys_time.h"
+
 namespace dfs::sys {
 
 // Frame time percentiles and spikes over a run of frame durations in nanoseconds.
@@ -17,38 +19,43 @@ struct FrameStats {
 // A spike is a frame longer than spike_factor times the median.
 FrameStats frame_stats(std::vector<uint64_t> frame_ns, double spike_factor = 2.0);
 
-// The fixed rate clock of the simulation. It fires on a wall clock cadence whatever the display
-// does, so the time one frame takes to draw or present never changes how fast the game runs.
+// The fixed rate clock of the simulation, a TickClock from sys_time. It fires on a wall clock
+// cadence whatever the display does, so the time one frame takes to draw or present never changes
+// how fast the game runs. A stall past max_catch_up drops wall time, never a tick.
 class VblankClock {
   public:
     VblankClock(uint64_t period_ns, uint32_t max_catch_up)
-        : period_(period_ns), max_catch_up_(max_catch_up) {}
+        : period_(period_ns), clock_(tick_rate_for_period(period_ns), max_catch_up) {}
     void set_period(uint64_t period_ns) {
-        if (period_ns)
+        if (period_ns) {
             period_ = period_ns;
+            clock_.set_rate(tick_rate_for_period(period_ns));
+        }
     }
     uint64_t period() const {
         return period_;
     }
-    // Whole vblanks owed at now_ns, at most max_catch_up. A longer stall drops the surplus instead
-    // of racing.
-    uint32_t due(uint64_t now_ns);
+    // Whole vblanks owed at now_ns, at most max_catch_up.
+    uint32_t due(uint64_t now_ns) {
+        return clock_.advance(now_ns);
+    }
     uint64_t next() const {
-        return next_;
+        return clock_.next_ns();
+    }
+    TickAlpha alpha(uint64_t now_ns) const {
+        return clock_.alpha(now_ns);
     }
     // Moves the schedule by time the guest was not running, such as a pause.
     void skip(uint64_t ns) {
-        if (next_)
-            next_ += ns;
+        clock_.skip(ns);
     }
     void restart() {
-        next_ = 0;
+        clock_.restart();
     }
 
   private:
     uint64_t period_;
-    uint32_t max_catch_up_;
-    uint64_t next_ = 0;
+    TickClock clock_;
 };
 
 // Records frame to frame intervals and the cost of the work done at each frame.

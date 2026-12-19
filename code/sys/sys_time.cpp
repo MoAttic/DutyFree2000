@@ -16,14 +16,62 @@ FramePolicy frame_policy(int cap_policy, int cap_hz, int vsync, bool unlock) {
     return {fixed ? cap_hz : 0, vsync != 0};
 }
 
-// 1001 / 60000 s is 50050000 / 3 ns.
+TickRate tick_rate_for_period(uint64_t period_ns) {
+    if (period_ns == kPalFieldNs)
+        return kPalRate;
+    if (period_ns == kNtscFieldNs)
+        return kNtscRate;
+    return {1, period_ns ? period_ns : 1};
+}
+
+// floor(tick * per_ns / ticks) split by whole multiples of ticks so nothing overflows: the
+// remainder is under ticks and per_ns is at most 1.001e12.
+uint64_t tick_start_ns(uint64_t tick, TickRate rate) {
+    return tick / rate.ticks * rate.per_ns + tick % rate.ticks * rate.per_ns / rate.ticks;
+}
+
 uint64_t tick_start_ns(uint64_t tick, bool pal) {
-    return pal ? tick * kPalFieldNs : tick * 50050000ull / 3;
+    return tick_start_ns(tick, tick_rate(pal));
+}
+
+uint64_t tick_at(uint64_t elapsed_ns, TickRate rate) {
+    // The largest tick whose start, rounded down, is at or before elapsed_ns, that is
+    // floor(((elapsed_ns + 1) * ticks - 1) / per_ns).
+    const uint64_t x = elapsed_ns + 1;
+    const uint64_t whole = x / rate.per_ns, part = x % rate.per_ns;
+    return whole * rate.ticks + (part ? (part * rate.ticks - 1) / rate.per_ns : -1ull);
 }
 
 uint64_t tick_at(uint64_t elapsed_ns, bool pal) {
-    // The largest tick whose start, rounded down, is at or before elapsed_ns.
-    return pal ? elapsed_ns / kPalFieldNs : (elapsed_ns * 3 + 2) / 50050000ull;
+    return tick_at(elapsed_ns, tick_rate(pal));
+}
+
+uint32_t TickClock::advance(uint64_t now_ns) {
+    if (!anchored_) {
+        anchored_ = true;
+        origin_ns_ = now_ns;
+        grid_ = delivered_ = 0;
+        return 0;
+    }
+    if (now_ns <= origin_ns_)
+        return 0;
+    const uint64_t reached = tick_at(now_ns - origin_ns_, rate_);
+    if (reached <= grid_)
+        return 0;
+    const uint64_t owed = reached - grid_;
+    const uint32_t run = owed > max_catch_up_ ? max_catch_up_ : static_cast<uint32_t>(owed);
+    delivered_ += run;
+    grid_ = reached; // the surplus owed - run is wall time dropped, the phase stays on the grid
+    return run;
+}
+
+TickAlpha TickClock::alpha(uint64_t now_ns) const {
+    if (!anchored_)
+        return {0, 1};
+    const uint64_t start = tick_start_ns(grid_, rate_);
+    const uint64_t len = tick_start_ns(grid_ + 1, rate_) - start;
+    const uint64_t at = now_ns > origin_ns_ ? now_ns - origin_ns_ : 0;
+    return {at <= start ? 0 : at - start < len ? at - start : len, len};
 }
 
 double tick_alpha(uint64_t elapsed_ns, bool pal) {
