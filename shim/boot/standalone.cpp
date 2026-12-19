@@ -4,6 +4,7 @@
 #include "g_r5900_interp.h"
 #include "ps2_stubs.h"
 #include "ps2_syscalls.h"
+#include "qcommon/com_pack.h"
 #include "qcommon/com_sha256.h"
 #include "shim.h"
 #include "vu/vu0_lib.h"
@@ -218,6 +219,13 @@ std::optional<int> try_boot_candidate(char *program, int (*boot)(const dfs::Laun
         error.clear();
         if (!fs::is_regular_file(candidate / edition.boot, error) || error)
             continue;
+        // An older or incomplete install never boots. The search moves on and the player is asked
+        // to supply the disc again. Saves and settings stay where they are.
+        if (auto check = dfs::check_pack(candidate); check.state != dfs::PackState::Ready) {
+            std::fprintf(stderr, "DutyFree2000: %s (%s)\n", dfs::pack_prompt(check.state).c_str(),
+                         candidate.string().c_str());
+            return std::nullopt;
+        }
         fs::current_path(candidate, error);
 #ifdef _WIN32
         if (error || _putenv_s("TS_WINDOW", "1") || _putenv_s("TS_REALTIME", "1"))

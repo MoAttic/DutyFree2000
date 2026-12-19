@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "boot/standalone.h"
 #include "g_r5900_interp.h"
+#include "qcommon/com_pack.h"
 #include "shim.h"
 #include <algorithm>
 #include <cassert>
@@ -38,6 +39,9 @@ static void test_edition_launch() {
     std::ofstream(dir / "disc.bin") << "test";
     assert(standalone_launch(name, boot, dir) == 3);
     std::ofstream(dir / "SLES_500.78") << "test";
+    // An install without its pack is asked for the disc again and does not boot.
+    assert(standalone_launch(name, boot, dir) == 3);
+    dfs::write_pack(dir, "eu", "test");
     assert(standalone_launch(name, boot, dir) == 17);
     fs::current_path(original);
     fs::remove_all(dir);

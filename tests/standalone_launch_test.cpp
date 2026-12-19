@@ -2,6 +2,7 @@
 #include "boot/standalone.h"
 #include "df_recomp.h"
 #include "iop/mc.h"
+#include "qcommon/com_pack.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
@@ -141,6 +142,7 @@ void test_readonly_xdg_data_dirs_and_memcards(const fs::path &root) {
     fs::create_directories(exe_dir);
     std::ofstream(ro_edition / "disc.bin") << "disc";
     std::ofstream(ro_edition / "SLUS_200.90") << "elf";
+    dfs::write_pack(ro_edition, "us-2.0", "d");
 
     fs::permissions(ro_edition, fs::perms::owner_read | fs::perms::owner_exec,
                     fs::perm_options::replace);
@@ -247,6 +249,7 @@ void test_first_run_gui_wiring(const fs::path &root) {
         fs::create_directories(edition_dir);
         std::ofstream(edition_dir / "disc.bin") << "extracted-disc";
         std::ofstream(edition_dir / "SLES_500.78") << "extracted-elf";
+        dfs::write_pack(edition_dir, "eu", "d");
         char err[256]{};
         assert(desc->install_binary(desc, gui_expected_root.c_str(), "eu", err, sizeof err,
                                     desc->userdata));

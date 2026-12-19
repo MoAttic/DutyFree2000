@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "install.h"
 #include "disc.h"
+#include "qcommon/com_pack.h"
 #include "uninstall.h"
 
 #ifdef DF_GUI_INSTALLER
@@ -55,6 +56,11 @@ std::string extract(const fs::path &source, const fs::path &stage, const Progres
         });
     if (!expected.empty() && expected != version)
         throw std::runtime_error("Disc edition changed. Restart setup with the selected disc.");
+    std::string digest;
+    for (const auto &known : versions)
+        if (version == known.key)
+            digest = known.digest;
+    dfs::write_pack(stage, version, digest);
     return version;
 }
 

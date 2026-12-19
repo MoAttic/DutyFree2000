@@ -62,7 +62,7 @@ const std::vector<OptionsField> &options_fields() {
         CHOICE(General, mod_pack, "Mod Pack", 0, "None"),
         TOGGLE(Hardware, memory_card_1, "Memory Card Slot 1", 1),
         TOGGLE(Hardware, memory_card_2, "Memory Card Slot 2", 0),
-        TOGGLE(Enhanced, enhanced_menus, "Enhanced Menus", 0),
+        TOGGLE(EnhancedInterface, enhanced_menus, "Enhanced Menus", 0),
         TOGGLE(Cheats, cheats, "Enable Cheats", 0),
         TOGGLE(Cheats, unlocks, "Enable Unlocks", 0),
     };
@@ -106,6 +106,8 @@ static const char *page_name(Page page) {
                                             "Hardware",
                                             "Enhanced",
                                             "Cheats",
+                                            "Enhanced Video",
+                                            "Enhanced Interface",
                                             "APPLY CHANGES?"};
     return names[static_cast<int>(page)];
 }
@@ -165,7 +167,7 @@ std::vector<OptionsMenu::Row> OptionsMenu::build_rows() {
     const bool assignable = context_ == OptionsContext::Main;
     switch (page()) {
     case Page::Root:
-        pages({Page::Video, Page::Sound, Page::Control, Page::Game, Page::Cheats});
+        pages({Page::Video, Page::Sound, Page::Control, Page::Game, Page::Enhanced, Page::Cheats});
         if (assignable)
             add("QUIT GAME", confirm_ ? "Confirm again" : "", [this](int) {
                 quit_ = confirm_;
@@ -182,7 +184,10 @@ std::vector<OptionsMenu::Row> OptionsMenu::build_rows() {
         pages({Page::Gamepad, Page::Mouse, Page::Keyboard});
         break;
     case Page::Game:
-        pages({Page::General, Page::Hardware, Page::Enhanced});
+        pages({Page::General, Page::Hardware});
+        break;
+    case Page::Enhanced:
+        pages({Page::EnhancedVideo, Page::EnhancedInterface});
         break;
     case Page::Apply:
         add("YES", "", [this](int) { resolve(true); });
@@ -218,8 +223,15 @@ std::vector<OptionsMenu::Row> OptionsMenu::build_rows() {
     for (const auto &field : options_fields()) {
         if (platform_ == OptionsPlatform::Mobile && field.member == &TsOptions::display_mode)
             continue;
-        if (field.page == page() ||
-            (page() == Page::Enhanced && field.member == &TsOptions::widescreen))
+        // Enhanced Video and Enhanced Interface also list the options that live on other pages.
+        const auto member = field.member;
+        const bool enhanced_video =
+            page() == Page::EnhancedVideo &&
+            (member == &TsOptions::widescreen || member == &TsOptions::fov ||
+             member == &TsOptions::unlock || member == &TsOptions::render_scale);
+        const bool enhanced_interface =
+            page() == Page::EnhancedInterface && member == &TsOptions::fps;
+        if (field.page == page() || enhanced_video || enhanced_interface)
             field_row(field);
     }
 

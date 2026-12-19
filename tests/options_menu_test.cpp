@@ -51,6 +51,59 @@ struct Fake : OptionsSettings {
     }
 };
 
+// Enhanced is a top level category with its own submenus and the same APPLY CHANGES? flow.
+static void enhanced_navigation() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    auto key = [&](OptionsKey value) { menu.step(value); };
+    auto enter = [&](size_t row) {
+        menu.focus(row);
+        key(OptionsKey::Confirm);
+    };
+    for (auto context : {OptionsContext::Main, OptionsContext::Pause}) {
+        menu.open(context);
+        assert(menu.rows()[4].label == "Enhanced" && menu.rows()[5].label == "Cheats");
+        enter(4);
+        assert(menu.page() == Page::Enhanced && menu.title() == "Enhanced");
+        const auto top = menu.rows();
+        assert(top.size() == 4 && top[0].label == "Enhanced Video" &&
+               top[1].label == "Enhanced Interface" && top[2].label == "Reset to PS2 Fidelity" &&
+               top[3].label == "Go Back");
+        enter(0);
+        assert(menu.page() == Page::EnhancedVideo && menu.rows().size() == 5);
+        assert(menu.rows()[0].label == "Render Scale" &&
+               menu.rows()[1].label == "Frame Rate Unlock");
+        assert(menu.rows()[2].label == "Field of View" && menu.rows().back().label == "Go Back");
+        // Widescreen sits in this submenu. Changing it stages and asks before applying.
+        size_t wide = 0;
+        while (menu.rows()[wide].label != "Widescreen")
+            ++wide;
+        menu.focus(wide);
+        key(OptionsKey::Right);
+        assert(menu.staged().widescreen == 1 && menu.dirty() && settings.requests == 0);
+        key(OptionsKey::Back);
+        assert(menu.page() == Page::Apply && menu.title() == "APPLY CHANGES?");
+        enter(1);
+        assert(menu.page() == Page::Enhanced && !menu.dirty() && settings.requests == 0);
+        enter(1);
+        assert(menu.page() == Page::EnhancedInterface && menu.rows().size() == 3 &&
+               menu.rows()[0].label == "FPS Counter" && menu.rows()[1].label == "Enhanced Menus");
+        key(OptionsKey::Back);
+        assert(menu.page() == Page::Enhanced);
+        key(OptionsKey::Back);
+        assert(menu.page() == Page::Root);
+        key(OptionsKey::Back);
+        assert(!menu.open());
+    }
+    // The Game category no longer carries Enhanced.
+    menu.open(OptionsContext::Main);
+    enter(3);
+    assert(menu.page() == Page::Game && menu.rows().size() == 3);
+    key(OptionsKey::Back);
+    key(OptionsKey::Back);
+    assert(!menu.open() && settings.requests == 0);
+}
+
 static void staging_checks() {
     Fake settings;
     OptionsMenu menu(settings);
@@ -174,8 +227,7 @@ static void staging_checks() {
     assert(menu.rows()[0].value == "90" && back_label() == "Go Back");
     key(OptionsKey::Back);
 
-    enter(3);
-    enter(2);
+    enter(4);
     assert(menu.page() == Page::Enhanced && menu.rows()[2].label == "Reset to PS2 Fidelity");
     enter(2);
     assert(back_label() == "Go Back" && menu.rows()[2].value == "Confirm again");
@@ -186,8 +238,7 @@ static void staging_checks() {
     key(OptionsKey::Back);
     key(OptionsKey::Down);
     key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Game && settings.requests == 4 && settings.value.master == 90);
-    key(OptionsKey::Back);
+    assert(menu.page() == Page::Root && settings.requests == 4 && settings.value.master == 90);
 
     enter(2);
     enter(2);
@@ -394,6 +445,7 @@ int main(int argc, char **argv) {
     assert(runtime == next && store.effective() == next);
     assert(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);
 
+    enhanced_navigation();
     staging_checks();
     apply_exit_checks();
     mobile_display_checks();
@@ -418,7 +470,8 @@ int main(int argc, char **argv) {
     }
     menu.open(OptionsContext::Main);
     assert(menu.style().full_screen && menu.title() == "Main Options");
-    assert(menu.rows().size() == 6 && menu.rows()[5].label == "QUIT GAME");
+    assert(menu.rows().size() == 7 && menu.rows()[4].label == "Enhanced" &&
+           menu.rows()[6].label == "QUIT GAME");
 
     key(OptionsKey::Confirm);
     assert(menu.page() == Page::Video && menu.rows().size() == 4 &&
@@ -453,9 +506,9 @@ int main(int argc, char **argv) {
     key(OptionsKey::Back);
     assert(menu.page() == Page::Root && counting.requests == 1);
     key(OptionsKey::Up);
-    assert(menu.selected() == 5);
+    assert(menu.selected() == 6);
     key(OptionsKey::Confirm);
-    assert(!menu.take_quit() && menu.rows()[5].value == "Confirm again");
+    assert(!menu.take_quit() && menu.rows()[6].value == "Confirm again");
     key(OptionsKey::Confirm);
     assert(menu.take_quit() && !menu.take_quit());
 
@@ -533,7 +586,7 @@ int main(int argc, char **argv) {
     assert(pad_held(0) == ((1 << 14) | (1 << 3)));
     menu.open(OptionsContext::Pause);
     assert(!menu.style().full_screen && menu.title() == "Pause Options");
-    assert(menu.rows().size() == 5 && menu.rows().back().label == "Cheats");
+    assert(menu.rows().size() == 6 && menu.rows().back().label == "Cheats");
     key(OptionsKey::Down);
     key(OptionsKey::Down);
     key(OptionsKey::Confirm);

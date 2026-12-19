@@ -13,6 +13,8 @@ PointerPage pointer_page(Page page) {
     case Page::General:
     case Page::Hardware:
     case Page::Enhanced:
+    case Page::EnhancedVideo:
+    case Page::EnhancedInterface:
     case Page::Cheats:
         return PointerPage::Game;
     case Page::Control:
