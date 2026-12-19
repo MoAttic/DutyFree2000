@@ -30,15 +30,34 @@ bool valid_yyyymmdd(std::string_view s) {
     return d <= dim;
 }
 
-ProcessResult default_clam_runner(const std::vector<std::string> &args, const fs::path &cwd) {
-    std::vector<std::string> cmd = {"clamscan"};
-    cmd.insert(cmd.end(), args.begin(), args.end());
-    auto r = run_process(cmd, cwd, false);
-    if (r.exit_code != 0) {
-        throw std::runtime_error("clamscan exited with code " + std::to_string(r.exit_code));
-    }
-    return r;
+ProcessResult default_runner(const std::vector<std::string> &cmd, const fs::path &cwd) {
+    return run_process(cmd, cwd, false);
 }
+
+// The scan and attestation receipts hold the same file lines, with another status word.
+std::string receipt_lines(const fs::path &root, std::string_view tag, const char *status) {
+    std::ostringstream out;
+    for (const auto &p : release_assets(root, tag)) {
+        out << sha256_file(p) << "  " << p.filename().string() << "  " << status << "\n";
+    }
+    return out.str();
+}
+
+// Checks a receipt text with Shimmy against every release file. The names and hashes outlive the call.
+struct ReleaseFiles {
+    std::vector<std::string> names, hashes;
+    std::vector<ShimmyScanFile> files;
+    ReleaseFiles(const fs::path &root, std::string_view tag) {
+        auto paths = release_assets(root, tag);
+        names.reserve(paths.size());
+        hashes.reserve(paths.size());
+        for (const auto &p : paths) {
+            names.push_back(p.filename().string());
+            hashes.push_back(sha256_file(p));
+        }
+        for (size_t i = 0; i < paths.size(); ++i) files.push_back({names[i].c_str(), hashes[i].c_str()});
+    }
+};
 
 } // namespace
 
@@ -154,21 +173,33 @@ std::vector<fs::path> release_assets(const fs::path &root, std::string_view tag)
     return paths;
 }
 
-void release_verify(const fs::path &root, std::string_view tag, std::string_view receipt) {
-    size_t nl = receipt.find('\n');
-    if (nl == std::string_view::npos) throw std::runtime_error("Missing ClamAV version");
-    std::string first(receipt.substr(0, nl));
-    static const std::regex ver_re(R"(^ClamAV [0-9][^\r\n]*$)");
-    if (!std::regex_match(first, ver_re)) {
-        throw std::runtime_error("Missing ClamAV version");
+void release_verify_yarax(const fs::path &root, std::string_view tag, std::string_view receipt) {
+    ReleaseFiles rf(root, tag);
+    std::string text(receipt);
+    size_t bad = 0;
+    ShimmyYaraxError error = shimmy_yarax_verify(text.c_str(), rf.files.data(), rf.files.size(), &bad);
+    if (error != SHIMMY_YARAX_OK) {
+        std::string msg = std::string("YARA-X receipt refused: ") + shimmy_yarax_error_text(error);
+        if (error == SHIMMY_YARAX_ERR_HASH || error == SHIMMY_YARAX_ERR_DIGEST ||
+            error == SHIMMY_YARAX_ERR_STATUS || error == SHIMMY_YARAX_ERR_MISSING) {
+            msg += " (" + rf.names[bad] + ")";
+        }
+        throw std::runtime_error(msg);
     }
-    std::string_view rest = receipt.substr(nl + 1);
-    std::ostringstream expected;
-    for (const auto &p : release_assets(root, tag)) {
-        expected << sha256_file(p) << "  " << p.filename().string() << "  OK\n";
-    }
-    if (rest != expected.str()) {
-        throw std::runtime_error("Scan receipt mismatch");
+}
+
+void release_verify_attestation(const fs::path &root, std::string_view tag, std::string_view receipt) {
+    ReleaseFiles rf(root, tag);
+    std::string text(receipt);
+    size_t bad = 0;
+    ShimmyAttestError error = shimmy_attestation_verify(text.c_str(), rf.files.data(), rf.files.size(), &bad);
+    if (error != SHIMMY_ATTEST_OK) {
+        std::string msg = std::string("Attestation receipt refused: ") + shimmy_attestation_error_text(error);
+        if (error == SHIMMY_ATTEST_ERR_HASH || error == SHIMMY_ATTEST_ERR_DIGEST ||
+            error == SHIMMY_ATTEST_ERR_STATUS || error == SHIMMY_ATTEST_ERR_MISSING) {
+            msg += " (" + rf.names[bad] + ")";
+        }
+        throw std::runtime_error(msg);
     }
 }
 
@@ -217,9 +248,11 @@ std::string normalize_bullets(std::string_view changelog) {
 
 std::string release_notes(const fs::path &root,
                           std::string_view tag,
-                          std::string_view receipt,
+                          std::string_view yarax_receipt,
+                          std::string_view attestation_receipt,
                           std::string_view changelog) {
-    release_verify(root, tag, receipt);
+    release_verify_yarax(root, tag, yarax_receipt);
+    release_verify_attestation(root, tag, attestation_receipt);
 
     auto names = release_names(tag);
     std::map<std::string, std::string> hashes;
@@ -254,46 +287,56 @@ std::string release_notes(const fs::path &root,
     std::string table(need, '\0');
     shimmy_scan_table(rows.data(), rows.size(), kRowBadge, table.data(), need + 1, &error, &bad);
     out << table;
-    out << "\nScanned using ClamAV\n";
+    out << "\nScanned using YARA-X and attested by GitHub\n";
     return out.str();
 }
 
-std::string release_scan(const fs::path &root, std::string_view tag, const ClamRunner &runner) {
-    ClamRunner clam = runner ? runner : default_clam_runner;
+std::string release_scan(const fs::path &root,
+                         std::string_view tag,
+                         const fs::path &rules,
+                         const ToolRunner &runner) {
+    ToolRunner run = runner ? runner : default_runner;
+    if (!fs::is_regular_file(rules) || fs::file_size(rules) == 0) {
+        throw std::runtime_error("Missing or empty YARA-X rules file");
+    }
     auto paths = release_assets(root, tag);
-    std::map<fs::path, std::string> before;
-    for (const auto &p : paths) before[p] = sha256_file(p);
-
-    std::string ver_out = clam({"--version"}, root).stdout_data;
-    while (!ver_out.empty() && ver_out.back() == '\n') ver_out.pop_back();
-    std::string receipt = ver_out + "\n";
-
-    std::vector<std::string> scan_args = {
-        "--no-summary", "--alert-exceeds-max=yes", "--max-filesize=512M", "--max-scansize=1024M",
-    };
-    std::vector<std::string> want_lines;
+    // Each file is scanned on its own so a match or an error names the file.
     for (const auto &p : paths) {
-        std::string resolved = fs::canonical(p).string();
-        scan_args.push_back(resolved);
-        want_lines.push_back(resolved + ": OK");
+        ProcessResult r = run({"yr", "scan", fs::canonical(rules).string(), fs::canonical(p).string()}, root);
+        if (r.exit_code != 0) {
+            throw std::runtime_error("YARA-X scan failed for " + p.filename().string() + ": " + r.stderr_data);
+        }
+        if (r.stdout_data.find_first_not_of(" \t\r\n") != std::string::npos) {
+            throw std::runtime_error("YARA-X rule matched " + p.filename().string() + ": " + r.stdout_data);
+        }
     }
-    std::string verdicts_out = clam(scan_args, root).stdout_data;
-    std::vector<std::string> got_lines;
-    std::istringstream vs(verdicts_out);
-    std::string line;
-    while (std::getline(vs, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        got_lines.push_back(line);
+    std::string receipt = "Scanner: YARA-X\nRuleset: " + sha256_file(rules) + "\n";
+    receipt += receipt_lines(root, tag, "clean");
+    receipt += "Matches: 0\nErrors: 0\n";
+    release_verify_yarax(root, tag, receipt);
+    return receipt;
+}
+
+std::string release_attest(const fs::path &root,
+                           std::string_view tag,
+                           std::string_view repo,
+                           std::string_view attestation_id,
+                           const ToolRunner &runner) {
+    ToolRunner run = runner ? runner : default_runner;
+    if (repo.empty() || attestation_id.empty()) {
+        throw std::runtime_error("Missing repository or attestation id");
     }
-    std::sort(got_lines.begin(), got_lines.end());
-    std::sort(want_lines.begin(), want_lines.end());
-    if (got_lines != want_lines) {
-        throw std::runtime_error("Unexpected ClamAV verdicts: " + verdicts_out);
-    }
+    auto paths = release_assets(root, tag);
     for (const auto &p : paths) {
-        receipt += before[p] + "  " + p.filename().string() + "  OK\n";
+        ProcessResult r = run({"gh", "attestation", "verify", fs::canonical(p).string(), "--repo", std::string(repo)}, root);
+        if (r.exit_code != 0) {
+            throw std::runtime_error("Attestation did not verify for " + p.filename().string() + ": " + r.stderr_data);
+        }
     }
-    release_verify(root, tag, receipt);
+    std::string receipt = std::string(SHIMMY_ATTEST_PROVIDER) + "\n";
+    receipt += receipt_lines(root, tag, "verified");
+    receipt += "Attestation: " + std::string(attestation_id) + "\n";
+    release_verify_attestation(root, tag, receipt);
     return receipt;
 }
 

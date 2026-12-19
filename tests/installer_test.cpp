@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <shimmy/release.h>
@@ -150,21 +151,33 @@ int main(int argc, char **argv) {
     }
     std::ofstream(rel_dir / "SHA256SUMS") << df::release_checksums(rel_dir, tag);
 
-    int calls = 0;
-    df::ClamRunner clean = [&](const std::vector<std::string> &args, const fs::path &) {
-        ++calls;
-        if (!args.empty() && args.back() == "--version") return df::ProcessResult{0, "ClamAV 1.4/test\n", ""};
-        std::string out;
-        for (const auto &a : args) {
-            if (a.rfind("--", 0) != 0) out += a + ": OK\n";
-        }
-        return df::ProcessResult{0, out, ""};
+    fs::path rules = tmp / "core.yar";
+    std::ofstream(rules) << "rule never { condition: false }\n";
+    int scans = 0;
+    df::ToolRunner clean_yr = [&](const std::vector<std::string> &args, const fs::path &) {
+        ++scans;
+        assert(args.size() == 4 && args[0] == "yr" && args[1] == "scan" && args[2] == fs::canonical(rules).string());
+        return df::ProcessResult{0, "", ""};
     };
-    std::string receipt = df::release_scan(rel_dir, tag, clean);
-    assert(calls == 2 && receipt.find("  SHA256SUMS  OK\n") != std::string::npos);
-    df::release_verify(rel_dir, tag, receipt);
+    std::string receipt = df::release_scan(rel_dir, tag, rules, clean_yr);
+    assert(scans == 4 && receipt.rfind("Scanner: YARA-X\nRuleset: ", 0) == 0);
+    assert(receipt.find("  SHA256SUMS  clean\n") != std::string::npos && receipt.find("\nMatches: 0\nErrors: 0\n") != std::string::npos);
+    df::release_verify_yarax(rel_dir, tag, receipt);
 
-    std::string notes = df::release_notes(rel_dir, tag, receipt, "- Test changelog entry\n");
+    int attests = 0;
+    df::ToolRunner good_gh = [&](const std::vector<std::string> &args, const fs::path &) {
+        ++attests;
+        assert(args.size() == 6 && args[0] == "gh" && args[1] == "attestation" && args[2] == "verify" &&
+               args[4] == "--repo" && args[5] == "MoAttic/DutyFree2000");
+        return df::ProcessResult{0, "", ""};
+    };
+    std::string attestation = df::release_attest(rel_dir, tag, "MoAttic/DutyFree2000", "12345", good_gh);
+    assert(attests == 4 && attestation.rfind("Provider: GitHub Artifact Attestations\n", 0) == 0);
+    assert(attestation.find("  SHA256SUMS  verified\n") != std::string::npos &&
+           attestation.find("\nAttestation: 12345\n") != std::string::npos);
+    df::release_verify_attestation(rel_dir, tag, attestation);
+
+    std::string notes = df::release_notes(rel_dir, tag, receipt, attestation, "- Test changelog entry\n");
     assert(notes.rfind("### Changelog\n", 0) == 0);
     auto badge_pos = notes.find("img.shields.io/badge/Virus_Scan-All_Files_Clean");
     assert(badge_pos != std::string::npos && badge_pos > notes.find("Test changelog entry"));
@@ -189,21 +202,20 @@ int main(int argc, char **argv) {
     assert(notes.find("[![") == std::string::npos && notes.find("<a ") == std::string::npos &&
            notes.find("href") == std::string::npos);
     assert(notes.find("github.com") == std::string::npos);
-    assert(notes.find("\nScanned using ClamAV\n") != std::string::npos);
+    assert(notes.find("\nScanned using YARA-X and attested by GitHub\n") != std::string::npos);
     assert(notes.find("Scanned by ") == std::string::npos);
     assert(notes.find("definitions") == std::string::npos);
     assert(notes.find("### What's Changed") == std::string::npos);
     assert(notes.find("### Installers & Security Scan") == std::string::npos);
     assert(notes.find("<details>") == std::string::npos);
-    assert(notes.find("(ClamAV)") == std::string::npos);
     assert(notes.find("local compilation") == std::string::npos);
     assert(notes.find("```") == std::string::npos);
 
-    std::string init_notes = df::release_notes(rel_dir, tag, receipt, "");
+    std::string init_notes = df::release_notes(rel_dir, tag, receipt, attestation, "");
     assert(init_notes.find("- Initial release\n") != std::string::npos);
 
     std::string loose_notes = df::release_notes(
-        rel_dir, tag, receipt, "* First entry\n\n  Second entry  \r\n- Third entry\n");
+        rel_dir, tag, receipt, attestation, "* First entry\n\n  Second entry  \r\n- Third entry\n");
     assert(loose_notes.rfind("### Changelog\n\n- First entry\n- Second entry\n- Third entry\n\n", 0) == 0);
 
     std::string log = df::release_changelog(
@@ -222,36 +234,66 @@ int main(int argc, char **argv) {
     assert(df::release_changelog("feat(a): one\nfeat(b): two\nfeat(c): three\n", 2) == "- One\n- Two\n");
     assert(df::release_changelog("ci(x): y\n").empty());
 
-    auto expect_bad_receipt = [&](const std::string &bad) {
+    auto expect_bad = [&](const std::function<void()> &fn) {
         bool threw = false;
-        try { df::release_verify(rel_dir, tag, bad); } catch (const std::exception &) { threw = true; }
+        try { fn(); } catch (const std::exception &) { threw = true; }
         assert(threw);
     };
-    expect_bad_receipt("");
-    { auto b = receipt; b.replace(b.find("OK"), 2, "FOUND"); expect_bad_receipt(b); }
-    { auto b = receipt; b.replace(0, 6, "Unknown"); expect_bad_receipt(b); }
-    { auto b = receipt; b.replace(b.find("SHA256SUMS"), 10, "another"); expect_bad_receipt(b); }
-    { auto b = receipt; b.replace(b.find("  "), 2, " "); expect_bad_receipt(b); }
+    auto expect_bad_yarax = [&](const std::string &bad) { expect_bad([&] { df::release_verify_yarax(rel_dir, tag, bad); }); };
+    auto expect_bad_attestation = [&](const std::string &bad) {
+        expect_bad([&] { df::release_verify_attestation(rel_dir, tag, bad); });
+    };
+    auto replace_first = [](std::string text, const std::string &from, const std::string &to) {
+        text.replace(text.find(from), from.size(), to);
+        return text;
+    };
+    expect_bad_yarax("");
+    expect_bad_yarax(replace_first(receipt, "  clean", "  match"));
+    expect_bad_yarax(replace_first(receipt, "Scanner: YARA-X", "Scanner: Unknown"));
+    expect_bad_yarax(replace_first(receipt, "SHA256SUMS", "another"));
+    expect_bad_yarax(replace_first(receipt, "  SHA256SUMS", " SHA256SUMS"));
+    expect_bad_yarax(replace_first(receipt, "Matches: 0", "Matches: 1"));
+    expect_bad_yarax(replace_first(receipt, "Errors: 0", "Errors: 1"));
+    expect_bad_yarax(replace_first(receipt, "Errors: 0\n", ""));
+    expect_bad_yarax(replace_first(receipt, "Matches: 0\n", "Matches: 0\nMatch: rule file\n"));
+    expect_bad_yarax(attestation);
+    expect_bad_attestation("");
+    expect_bad_attestation(replace_first(attestation, "  verified", "  failed"));
+    expect_bad_attestation(replace_first(attestation, "Provider: GitHub Artifact Attestations", "Provider: Other"));
+    expect_bad_attestation(replace_first(attestation, "SHA256SUMS", "another"));
+    expect_bad_attestation(replace_first(attestation, "Attestation: 12345\n", ""));
+    expect_bad_attestation(replace_first(attestation, "Attestation: 12345", "Attestation:  "));
+    expect_bad_attestation(replace_first(attestation, "\nAttestation", "\nError: not found\nAttestation"));
+    expect_bad_attestation(receipt);
+    // A notes build needs both receipts.
+    expect_bad([&] { (void)df::release_notes(rel_dir, tag, receipt, "", "- x\n"); });
+    expect_bad([&] { (void)df::release_notes(rel_dir, tag, "", attestation, "- x\n"); });
 
     std::ofstream(rel_dir / "debug.zip") << "extra";
-    expect_bad_receipt(receipt);
+    expect_bad_yarax(receipt);
+    expect_bad_attestation(attestation);
     fs::remove(rel_dir / "debug.zip");
 
     std::ofstream(rel_dir / names["android"]) << "changed";
-    expect_bad_receipt(receipt);
+    expect_bad_yarax(receipt);
+    expect_bad_attestation(attestation);
     std::ofstream(rel_dir / "SHA256SUMS") << df::release_checksums(rel_dir, tag);
-    expect_bad_receipt(receipt);
+    expect_bad_yarax(receipt);
+    expect_bad_attestation(attestation);
 
-    // Scanner failure modes.
-    for (const char *bad_v : {"", "wrong: OK\n", "asset: FOUND\n", "asset: ERROR\n"}) {
-        int step = 0;
-        df::ClamRunner bad_clam = [&](const std::vector<std::string> &, const fs::path &) {
-            return (step++ == 0) ? df::ProcessResult{0, "ClamAV 1\n", ""} : df::ProcessResult{0, bad_v, ""};
-        };
-        bool threw = false;
-        try { (void)df::release_scan(rel_dir, tag, bad_clam); } catch (const std::exception &) { threw = true; }
-        assert(threw);
-    }
+    // Scanner and attestation failure modes.
+    df::ToolRunner matching = [&](const std::vector<std::string> &, const fs::path &) {
+        return df::ProcessResult{0, "Win_Trojan /tmp/file\n", ""};
+    };
+    df::ToolRunner failing = [&](const std::vector<std::string> &, const fs::path &) {
+        return df::ProcessResult{1, "", "error: cannot read\n"};
+    };
+    expect_bad([&] { (void)df::release_scan(rel_dir, tag, rules, matching); });
+    expect_bad([&] { (void)df::release_scan(rel_dir, tag, rules, failing); });
+    expect_bad([&] { (void)df::release_scan(rel_dir, tag, tmp / "missing.yar", clean_yr); });
+    expect_bad([&] { (void)df::release_attest(rel_dir, tag, "MoAttic/DutyFree2000", "12345", failing); });
+    expect_bad([&] { (void)df::release_attest(rel_dir, tag, "MoAttic/DutyFree2000", "", good_gh); });
+    expect_bad([&] { (void)df::release_attest(rel_dir, tag, "", "12345", good_gh); });
 
     // Native setup binary compilation and synthetic ISO/BIN extraction test.
     fs::path work = tmp / "extract";

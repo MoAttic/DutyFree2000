@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -105,6 +106,12 @@ int cmd_build(const std::vector<std::string> &args) {
     return df::run_full_build(repo_root, pos[0], pos[1], want_ver);
 }
 
+std::string read_file(const fs::path &path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("Cannot read " + path.string());
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
 int cmd_release(const std::vector<std::string> &args) {
     if (!args.empty() && args[0] == "changelog") {
         // Reads commit subjects on stdin and writes bullet entries.
@@ -113,30 +120,44 @@ int cmd_release(const std::vector<std::string> &args) {
         return 0;
     }
     if (args.size() < 3) {
-        std::cerr << "usage: df_tool release (scan|notes) <tag> <dir> [--changelog-file F]\n"
+        std::cerr << "usage: df_tool release scan <tag> <dir> --rules F\n"
+                     "       df_tool release attest <tag> <dir> --repo OWNER/NAME --attestation-id ID\n"
+                     "       df_tool release notes <tag> <dir> --yarax-receipt F --attestation-receipt F"
+                     " [--changelog-file F]\n"
                      "       df_tool release changelog < subjects\n";
         return 2;
     }
     std::string action = args[0];
     std::string tag = args[1];
     fs::path dir = args[2];
-    fs::path changelog_path;
+    fs::path changelog_path, rules_path, yarax_path, attestation_path;
+    std::string repo, attestation_id;
     for (size_t i = 3; i < args.size(); ++i) {
-        if (args[i] == "--changelog-file" && i + 1 < args.size()) changelog_path = args[++i];
+        bool more = i + 1 < args.size();
+        if (args[i] == "--changelog-file" && more) changelog_path = args[++i];
+        else if (args[i] == "--rules" && more) rules_path = args[++i];
+        else if (args[i] == "--repo" && more) repo = args[++i];
+        else if (args[i] == "--attestation-id" && more) attestation_id = args[++i];
+        else if (args[i] == "--yarax-receipt" && more) yarax_path = args[++i];
+        else if (args[i] == "--attestation-receipt" && more) attestation_path = args[++i];
         else throw std::runtime_error("Unknown or incomplete release option " + args[i]);
     }
     if (action == "scan") {
-        std::cout << df::release_scan(dir, tag);
+        if (rules_path.empty()) throw std::runtime_error("release scan needs --rules");
+        std::cout << df::release_scan(dir, tag, rules_path);
+        return 0;
+    }
+    if (action == "attest") {
+        std::cout << df::release_attest(dir, tag, repo, attestation_id);
         return 0;
     }
     if (action == "notes") {
-        std::string changelog;
-        if (!changelog_path.empty()) {
-            std::ifstream cf(changelog_path, std::ios::binary);
-            changelog.assign((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+        if (yarax_path.empty() || attestation_path.empty()) {
+            throw std::runtime_error("release notes needs --yarax-receipt and --attestation-receipt");
         }
-        std::string receipt((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
-        std::cout << df::release_notes(dir, tag, receipt, changelog);
+        std::string changelog;
+        if (!changelog_path.empty()) changelog = read_file(changelog_path);
+        std::cout << df::release_notes(dir, tag, read_file(yarax_path), read_file(attestation_path), changelog);
         return 0;
     }
     std::cerr << "unknown release action: " << action << "\n";
