@@ -323,6 +323,8 @@ static void restore_native_options(const TsOptions &previous) {
         host.slots(previous.memory_card_1, previous.memory_card_2);
 }
 
+static void idle_present_native(uint64_t deadline_ns);
+
 static void init_native_options() {
     g_initialized = true;
     sys::set_idle_hook(idle_present_native);
@@ -346,7 +348,7 @@ static void init_native_options() {
 static sys::Size g_output{}; // the window as the last frame reported it
 
 static sys::NativeInput present_native(const uint32_t *pixels, sys::Size size,
-                                       Presentation placement,
+                                       sys::Presentation placement,
                                        const sys::OverlayFrame *overlay = nullptr) {
     auto input = sys::native_frame(pixels, size, placement, overlay);
     if (input.output.w > 0 && input.output.h > 0)

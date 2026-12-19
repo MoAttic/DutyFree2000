@@ -9,8 +9,9 @@
 #include "sys/sys_time.h"
 #include <time.h>
 #if defined(_WIN32)
-#include <mmsystem.h>
 #include <windows.h>
+
+#include <mmsystem.h>
 #elif defined(__ANDROID__)
 #include <semaphore>
 #include <thread>
