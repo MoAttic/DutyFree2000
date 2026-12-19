@@ -3,6 +3,7 @@
 #include "client/snd_public.h"
 #include "r_public.h"
 #include "r_ui.h"
+#include "r_world.h"
 #include "sys/sys_interp.h"
 #include "ui/options_store.h"
 #include "ui/ui_public.h"
@@ -103,6 +104,8 @@ static int present_between(uint64_t deadline_ns, uint64_t tick_ns, int present_h
         sys::sleep_until(next);
         const uint64_t at = sys::monotonic_ns();
         g_alpha.store(sys::alpha_within(at, tick_start, tick_ns), std::memory_order_relaxed);
+        if (world_callback_active())
+            run_world_callback(g_alpha.load(std::memory_order_relaxed));
         last = draw();
         ++count;
         if (last >= deadline_ns)
