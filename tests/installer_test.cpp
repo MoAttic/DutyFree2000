@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../packaging/native/installer_version.h"
+#include "chd_fixture.h"
 #include "df_recomp.h"
 #include "df_release.h"
 #include "df_versions.h"
-#include "chd_fixture.h"
-#include "../packaging/native/installer_version.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
-#include <cstring>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -23,7 +23,8 @@ namespace fs = std::filesystem;
 namespace {
 
 void put_u32(std::vector<uint8_t> &b, size_t off, uint32_t v) {
-    for (int i = 0; i < 4; ++i) b[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu);
+    for (int i = 0; i < 4; ++i)
+        b[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu);
 }
 
 std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string &program, int mode,
@@ -67,7 +68,8 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
             out.insert(out.end(), raw.begin(), raw.end());
         }
     } else {
-        for (const auto &b : blocks) out.insert(out.end(), b.begin(), b.end());
+        for (const auto &b : blocks)
+            out.insert(out.end(), b.begin(), b.end());
     }
     return out;
 }
@@ -83,8 +85,8 @@ int main(int argc, char **argv) {
     fs::path root = (argc > 1) ? fs::path(argv[1]) : fs::current_path();
     const std::string tag = "v1.2.3-rc.1";
     const std::vector<std::string> ordered{
-        "0.1.0-1", "0.1.0-alpha", "0.1.0-beta", "0.1.0-beta.1", "0.1.0-beta.2",
-        "0.1.0-beta.10", "0.1.0-rc.1", "0.1.0", "0.1.1", "0.10.0", "1.0.0"};
+        "0.1.0-1",    "0.1.0-alpha", "0.1.0-beta", "0.1.0-beta.1", "0.1.0-beta.2", "0.1.0-beta.10",
+        "0.1.0-rc.1", "0.1.0",       "0.1.1",      "0.10.0",       "1.0.0"};
     for (size_t i = 0; i < ordered.size(); ++i)
         for (size_t j = 0; j < ordered.size(); ++j)
             assert(installer::compare(ordered[i], ordered[j]) == (i > j) - (i < j));
@@ -97,14 +99,16 @@ int main(int argc, char **argv) {
            "60c143ffdddbb48741cafe4319070ef33befeb39504ae8b160317eb78bf30012");
 
     const auto package = read_str(root / "packaging/build.cmake");
-    for (auto option : {"shimmy_android_apk(", "GAME_ACTIVITY NATIVE", "DATA_DIR edition", "DATA_MARKER_FILE disc.bin",
-                        "PACKAGE_ID org.dutyfree2000", "EXTRACTOR_LIBRARY dfinstaller", "ICON_PNG"})
+    for (auto option : {"shimmy_android_apk(", "GAME_ACTIVITY NATIVE", "DATA_DIR edition",
+                        "DATA_MARKER_FILE disc.bin", "PACKAGE_ID org.dutyfree2000",
+                        "EXTRACTOR_LIBRARY dfinstaller", "ICON_PNG"})
         assert(package.find(option) != std::string::npos);
     assert(read_str(root / "assets/dutyfree2000-game-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
 
     // Metadata and tag validation.
     auto versions = df::load_versions(root / "data/versions.json");
-    assert(versions.size() == 3 && versions[0].id == "us-2.0" && versions[1].id == "us-1.1" && versions[2].id == "eu");
+    assert(versions.size() == 3 && versions[0].id == "us-2.0" && versions[1].id == "us-1.1" &&
+           versions[2].id == "eu");
     std::string inc = df::generate_versions_inc(versions);
     for (const auto &v : versions) {
         assert(inc.find(v.sha256) != std::string::npos);
@@ -116,17 +120,20 @@ int main(int argc, char **argv) {
     assert(names["windows"] == "DutyFree2000-1.2.3-rc.1-windows-x86_64-installer.exe");
     assert(names["linux"] == "DutyFree2000-1.2.3-rc.1-linux-x86_64-installer.run");
     assert(names["android"] == "DutyFree2000-1.2.3-rc.1-android-universal-installer.apk");
-    // Every name reads back through Shimmy's parser as an installer, and no portable launcher glob matches it.
+    // Every name reads back through Shimmy's parser as an installer, and no portable launcher glob
+    // matches it.
     for (const auto &[plat, fname] : names) {
         (void)plat;
         ShimmyReleaseName parsed;
-        assert(shimmy_release_parse(fname.c_str(), &parsed) == SHIMMY_REL_OK && parsed.kind == SHIMMY_REL_INSTALLER);
+        assert(shimmy_release_parse(fname.c_str(), &parsed) == SHIMMY_REL_OK &&
+               parsed.kind == SHIMMY_REL_INSTALLER);
         assert(!shimmy_release_glob_match("*-Portable.*", fname.c_str()) &&
                !shimmy_release_glob_match("*-portable.*", fname.c_str()));
     }
     assert(shimmy_release_is_checksums("SHA256SUMS"));
     // Nightly tags have no leading digit, so the file name takes a zero base version.
-    assert(df::release_names("nightly")["linux"] == "DutyFree2000-0.0.0-nightly-linux-x86_64-installer.run");
+    assert(df::release_names("nightly")["linux"] ==
+           "DutyFree2000-0.0.0-nightly-linux-x86_64-installer.run");
     assert(df::release_names("nightly-20240229")["android"] ==
            "DutyFree2000-0.0.0-nightly.20240229-android-universal-installer.apk");
 
@@ -134,9 +141,14 @@ int main(int argc, char **argv) {
     assert(df::release_version("nightly-20240229") == "nightly-20240229");
     assert(df::release_version("v0.1.0-unstable.1") == "0.1.0-unstable.1");
     assert(df::release_version("v0.1.2") == "0.1.2");
-    for (const char *bad : {"v1.0", "v01.0.1", "1.0.0", "nightly-20230229", "v1.0.0-rc.0", "../v1.2.3"}) {
+    for (const char *bad :
+         {"v1.0", "v01.0.1", "1.0.0", "nightly-20230229", "v1.0.0-rc.0", "../v1.2.3"}) {
         bool threw = false;
-        try { (void)df::release_version(bad); } catch (const std::exception &) { threw = true; }
+        try {
+            (void)df::release_version(bad);
+        } catch (const std::exception &) {
+            threw = true;
+        }
         assert(threw);
     }
 
@@ -156,28 +168,32 @@ int main(int argc, char **argv) {
     int scans = 0;
     df::ToolRunner clean_yr = [&](const std::vector<std::string> &args, const fs::path &) {
         ++scans;
-        assert(args.size() == 4 && args[0] == "yr" && args[1] == "scan" && args[2] == fs::canonical(rules).string());
+        assert(args.size() == 4 && args[0] == "yr" && args[1] == "scan" &&
+               args[2] == fs::canonical(rules).string());
         return df::ProcessResult{0, "", ""};
     };
     std::string receipt = df::release_scan(rel_dir, tag, rules, clean_yr);
     assert(scans == 4 && receipt.rfind("Scanner: YARA-X\nRuleset: ", 0) == 0);
-    assert(receipt.find("  SHA256SUMS  clean\n") != std::string::npos && receipt.find("\nMatches: 0\nErrors: 0\n") != std::string::npos);
+    assert(receipt.find("  SHA256SUMS  clean\n") != std::string::npos &&
+           receipt.find("\nMatches: 0\nErrors: 0\n") != std::string::npos);
     df::release_verify_yarax(rel_dir, tag, receipt);
 
     int attests = 0;
     df::ToolRunner good_gh = [&](const std::vector<std::string> &args, const fs::path &) {
         ++attests;
-        assert(args.size() == 6 && args[0] == "gh" && args[1] == "attestation" && args[2] == "verify" &&
-               args[4] == "--repo" && args[5] == "MoAttic/DutyFree2000");
+        assert(args.size() == 6 && args[0] == "gh" && args[1] == "attestation" &&
+               args[2] == "verify" && args[4] == "--repo" && args[5] == "MoAttic/DutyFree2000");
         return df::ProcessResult{0, "", ""};
     };
-    std::string attestation = df::release_attest(rel_dir, tag, "MoAttic/DutyFree2000", "12345", good_gh);
+    std::string attestation =
+        df::release_attest(rel_dir, tag, "MoAttic/DutyFree2000", "12345", good_gh);
     assert(attests == 4 && attestation.rfind("Provider: GitHub Artifact Attestations\n", 0) == 0);
     assert(attestation.find("  SHA256SUMS  verified\n") != std::string::npos &&
            attestation.find("\nAttestation: 12345\n") != std::string::npos);
     df::release_verify_attestation(rel_dir, tag, attestation);
 
-    std::string notes = df::release_notes(rel_dir, tag, receipt, attestation, "- Test changelog entry\n");
+    std::string notes =
+        df::release_notes(rel_dir, tag, receipt, attestation, "- Test changelog entry\n");
     assert(notes.rfind("### Changelog\n", 0) == 0);
     auto badge_pos = notes.find("img.shields.io/badge/Virus_Scan-All_Files_Clean");
     assert(badge_pos != std::string::npos && badge_pos > notes.find("Test changelog entry"));
@@ -185,19 +201,23 @@ int main(int argc, char **argv) {
     assert(notes.find("| Platform |") == std::string::npos);
     for (const auto &[plat, fname] : names) {
         (void)plat;
-        assert(notes.find("| `" + fname + "` | ![Clean](https://img.shields.io/badge/Clean-0_threats-2ea44f) | `") !=
-               std::string::npos);
+        assert(
+            notes.find("| `" + fname +
+                       "` | ![Clean](https://img.shields.io/badge/Clean-0_threats-2ea44f) | `") !=
+            std::string::npos);
     }
     assert(notes.find("`SHA256SUMS`") == std::string::npos);
     assert(notes.find("| Checksums |") == std::string::npos);
-    // The scan section holds no link: every target belongs to an image, and no image sits inside a link.
+    // The scan section holds no link: every target belongs to an image, and no image sits inside a
+    // link.
     size_t targets = 0, images = 0;
     for (size_t at = notes.find("]("); at != std::string::npos; at = notes.find("](", at + 1)) {
         ++targets;
         size_t open = notes.rfind('[', at);
         assert(open != std::string::npos && open > 0 && notes[open - 1] == '!');
     }
-    for (size_t at = notes.find("!["); at != std::string::npos; at = notes.find("![", at + 1)) ++images;
+    for (size_t at = notes.find("!["); at != std::string::npos; at = notes.find("![", at + 1))
+        ++images;
     assert(targets == images && images == 4);
     assert(notes.find("[![") == std::string::npos && notes.find("<a ") == std::string::npos &&
            notes.find("href") == std::string::npos);
@@ -216,30 +236,37 @@ int main(int argc, char **argv) {
 
     std::string loose_notes = df::release_notes(
         rel_dir, tag, receipt, attestation, "* First entry\n\n  Second entry  \r\n- Third entry\n");
-    assert(loose_notes.rfind("### Changelog\n\n- First entry\n- Second entry\n- Third entry\n\n", 0) == 0);
+    assert(loose_notes.rfind("### Changelog\n\n- First entry\n- Second entry\n- Third entry\n\n",
+                             0) == 0);
 
-    std::string log = df::release_changelog(
-        "feat(ui): add setup screen.\n"
-        "fix(audio): stop crackle on pause\n"
-        "ci(release): gate on paths\n"
-        "feat(ci): add job\n"
-        "fix(test): flaky case\n"
-        "feat(docs): rewrite readme\n"
-        "fix(chore): bump\n"
-        "docs(readme): trim\n"
-        "not a conventional subject\n"
-        "fix(audio): stop crackle on pause\n"
-        "feat(gfx)!: new renderer\n");
+    std::string log = df::release_changelog("feat(ui): add setup screen.\n"
+                                            "fix(audio): stop crackle on pause\n"
+                                            "ci(release): gate on paths\n"
+                                            "feat(ci): add job\n"
+                                            "fix(test): flaky case\n"
+                                            "feat(docs): rewrite readme\n"
+                                            "fix(chore): bump\n"
+                                            "docs(readme): trim\n"
+                                            "not a conventional subject\n"
+                                            "fix(audio): stop crackle on pause\n"
+                                            "feat(gfx)!: new renderer\n");
     assert(log == "- Add setup screen\n- Stop crackle on pause\n- New renderer\n");
-    assert(df::release_changelog("feat(a): one\nfeat(b): two\nfeat(c): three\n", 2) == "- One\n- Two\n");
+    assert(df::release_changelog("feat(a): one\nfeat(b): two\nfeat(c): three\n", 2) ==
+           "- One\n- Two\n");
     assert(df::release_changelog("ci(x): y\n").empty());
 
     auto expect_bad = [&](const std::function<void()> &fn) {
         bool threw = false;
-        try { fn(); } catch (const std::exception &) { threw = true; }
+        try {
+            fn();
+        } catch (const std::exception &) {
+            threw = true;
+        }
         assert(threw);
     };
-    auto expect_bad_yarax = [&](const std::string &bad) { expect_bad([&] { df::release_verify_yarax(rel_dir, tag, bad); }); };
+    auto expect_bad_yarax = [&](const std::string &bad) {
+        expect_bad([&] { df::release_verify_yarax(rel_dir, tag, bad); });
+    };
     auto expect_bad_attestation = [&](const std::string &bad) {
         expect_bad([&] { df::release_verify_attestation(rel_dir, tag, bad); });
     };
@@ -259,11 +286,13 @@ int main(int argc, char **argv) {
     expect_bad_yarax(attestation);
     expect_bad_attestation("");
     expect_bad_attestation(replace_first(attestation, "  verified", "  failed"));
-    expect_bad_attestation(replace_first(attestation, "Provider: GitHub Artifact Attestations", "Provider: Other"));
+    expect_bad_attestation(
+        replace_first(attestation, "Provider: GitHub Artifact Attestations", "Provider: Other"));
     expect_bad_attestation(replace_first(attestation, "SHA256SUMS", "another"));
     expect_bad_attestation(replace_first(attestation, "Attestation: 12345\n", ""));
     expect_bad_attestation(replace_first(attestation, "Attestation: 12345", "Attestation:  "));
-    expect_bad_attestation(replace_first(attestation, "\nAttestation", "\nError: not found\nAttestation"));
+    expect_bad_attestation(
+        replace_first(attestation, "\nAttestation", "\nError: not found\nAttestation"));
     expect_bad_attestation(receipt);
     // A notes build needs both receipts.
     expect_bad([&] { (void)df::release_notes(rel_dir, tag, receipt, "", "- x\n"); });
@@ -291,23 +320,29 @@ int main(int argc, char **argv) {
     expect_bad([&] { (void)df::release_scan(rel_dir, tag, rules, matching); });
     expect_bad([&] { (void)df::release_scan(rel_dir, tag, rules, failing); });
     expect_bad([&] { (void)df::release_scan(rel_dir, tag, tmp / "missing.yar", clean_yr); });
-    expect_bad([&] { (void)df::release_attest(rel_dir, tag, "MoAttic/DutyFree2000", "12345", failing); });
-    expect_bad([&] { (void)df::release_attest(rel_dir, tag, "MoAttic/DutyFree2000", "", good_gh); });
+    expect_bad(
+        [&] { (void)df::release_attest(rel_dir, tag, "MoAttic/DutyFree2000", "12345", failing); });
+    expect_bad(
+        [&] { (void)df::release_attest(rel_dir, tag, "MoAttic/DutyFree2000", "", good_gh); });
     expect_bad([&] { (void)df::release_attest(rel_dir, tag, "", "12345", good_gh); });
 
     // Native setup binary compilation and synthetic ISO/BIN extraction test.
     fs::path work = tmp / "extract";
     fs::create_directories(work);
-    const struct { const char *key; } editions[] = {{"a"}, {"b"}};
+    const struct {
+        const char *key;
+    } editions[] = {{"a"}, {"b"}};
     auto detect = [&] { return installer::detect(work, editions, "dutyfree2000", "0.1.0-beta.2"); };
     assert(detect().text.empty());
     fs::create_directory(work / "a");
     std::ofstream(work / "a/dutyfree2000") << "synthetic";
-    assert(detect().text == "Detected unknown version, installing v0.1.0-beta.2" && detect().order == 0);
+    assert(detect().text == "Detected unknown version, installing v0.1.0-beta.2" &&
+           detect().order == 0);
     std::ofstream(work / "a/version.txt") << "1.0.0\nextra";
     assert(detect().order == 0);
     std::ofstream(work / "a/version.txt") << "0.1.0-beta.1\r\n";
-    assert(detect().text == "Detected v0.1.0-beta.1, installing v0.1.0-beta.2" && detect().order > 0);
+    assert(detect().text == "Detected v0.1.0-beta.1, installing v0.1.0-beta.2" &&
+           detect().order > 0);
     fs::create_directory(work / "b");
     std::ofstream(work / "b/version.json") << "{}";
     std::ofstream(work / "b/version.txt") << "0.1.0-beta.2";
@@ -332,22 +367,28 @@ int main(int argc, char **argv) {
         auto pe = dist / packages.at("windows");
         auto run_bundle = dist / packages.at("linux");
         auto apk = dist / packages.at("android");
-        fs::permissions(run_bundle, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
+        fs::permissions(run_bundle,
+                        fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
                         fs::perm_options::add);
         assert(df::run_process({run_bundle.string(), "--check"}, work).exit_code == 0);
         auto run_dir = work / "run-extracted";
-        assert(df::run_process({run_bundle.string(), "--extract", run_dir.string()}, work).exit_code == 0);
+        assert(
+            df::run_process({run_bundle.string(), "--extract", run_dir.string()}, work).exit_code ==
+            0);
         auto setup_elf = run_dir / "installer/dutyfree2000-setup";
         auto linux_game = run_dir / "game/dutyfree2000";
         assert(fs::is_regular_file(setup_elf) && fs::is_regular_file(linux_game));
         assert(!fs::exists(run_dir / "installer/shimmy_backend_x11.so"));
         auto setup_dyn = df::run_process({"readelf", "-d", setup_elf.string()}, work);
-        assert(setup_dyn.exit_code == 0 && setup_dyn.stdout_data.find("libX11") == std::string::npos);
+        assert(setup_dyn.exit_code == 0 &&
+               setup_dyn.stdout_data.find("libX11") == std::string::npos);
         assert(setup_dyn.stdout_data.find("libSDL") == std::string::npos);
         assert(setup_dyn.stdout_data.find("libwayland-client") != std::string::npos);
         // The section holds the game as a gzip stream. It is much smaller than the game it carries.
         assert(df::run_process({"x86_64-w64-mingw32-objcopy", "-O", "binary", "-j", ".payload",
-                                pe.string(), "game.exe.gz"}, work).exit_code == 0);
+                                pe.string(), "game.exe.gz"},
+                               work)
+                   .exit_code == 0);
         const auto packed = read_str(work / "game.exe.gz");
         assert(packed.starts_with("\x1f\x8b\x08"));
         assert(df::run_process({"gzip", "-t", "game.exe.gz"}, work).exit_code == 0);
@@ -360,10 +401,13 @@ int main(int argc, char **argv) {
             assert(image.find("requireAdministrator") == std::string::npos);
         }
         assert(payload.starts_with("MZ") && payload != read_str(pe));
-        auto setup_imports = df::run_process({"x86_64-w64-mingw32-objdump", "-p", pe.string()}, work);
-        assert(setup_imports.exit_code == 0 && setup_imports.stdout_data.find("SDL") == std::string::npos);
+        auto setup_imports =
+            df::run_process({"x86_64-w64-mingw32-objdump", "-p", pe.string()}, work);
+        assert(setup_imports.exit_code == 0 &&
+               setup_imports.stdout_data.find("SDL") == std::string::npos);
         auto imports = df::run_process({"x86_64-w64-mingw32-objdump", "-p", "game.exe"}, work);
-        assert(imports.exit_code == 0 && imports.stdout_data.find("DLL Name:") != std::string::npos);
+        assert(imports.exit_code == 0 &&
+               imports.stdout_data.find("DLL Name:") != std::string::npos);
         for (auto library : {"libwinpthread", "libstdc++", "libgcc", "SDL"})
             assert(imports.stdout_data.find(library) == std::string::npos);
 
@@ -373,12 +417,16 @@ int main(int argc, char **argv) {
         for (auto entry : {"lib/arm64-v8a/libdfinstaller.so", "lib/arm64-v8a/libdutyfree2000.so",
                            "lib/x86_64/libdfinstaller.so", "lib/x86_64/libdutyfree2000.so"})
             assert(listing.stdout_data.find(entry) != std::string::npos);
-        assert(df::run_process({"unzip", "-o", "-j", apk.string(), "lib/arm64-v8a/libdfinstaller.so",
-                                "lib/arm64-v8a/libdutyfree2000.so"}, work).exit_code == 0);
+        assert(
+            df::run_process({"unzip", "-o", "-j", apk.string(), "lib/arm64-v8a/libdfinstaller.so",
+                             "lib/arm64-v8a/libdutyfree2000.so"},
+                            work)
+                .exit_code == 0);
     }
     auto run = [&](const std::vector<std::string> &command) {
         auto result = df::run_process(command, work);
-        if (result.exit_code) std::cerr << result.stderr_data << result.stdout_data;
+        if (result.exit_code)
+            std::cerr << result.stderr_data << result.stdout_data;
         assert(result.exit_code == 0);
         return result.stdout_data;
     };
@@ -388,22 +436,26 @@ int main(int argc, char **argv) {
         auto tools = fs::path(std::getenv("ANDROID_HOME")) / "build-tools/35.0.0";
         run({(tools / "zipalign").string(), "-c", "-P", "16", "4", apk.string()});
         run({(tools / "apksigner").string(), "verify", "--verbose", apk.string()});
-        assert(df::run_process({"unzip", "-l", apk.string(), "assets/game-template.apk"}, work).exit_code != 0);
+        assert(df::run_process({"unzip", "-l", apk.string(), "assets/game-template.apk"}, work)
+                   .exit_code != 0);
         auto config = run({"unzip", "-p", apk.string(), "assets/shimmy-game.properties"});
         assert(config.find("dataDir=edition") != std::string::npos);
         assert(config.find("dataMarkerFile=disc.bin") != std::string::npos);
         assert(run({"readelf", "-d", "libdfinstaller.so"}).find("libSDL") == std::string::npos);
-        assert(run({"nm", "-D", "libdfinstaller.so"}).find("nativeExtractMediaSet") != std::string::npos);
+        assert(run({"nm", "-D", "libdfinstaller.so"}).find("nativeExtractMediaSet") !=
+               std::string::npos);
         auto symbols = df::run_process({"nm", "-DC", "libdutyfree2000.so"}, work);
         assert(symbols.exit_code == 0);
-        for (auto symbol : {" T ANativeActivity_onCreate", " T android_boot(", " T standalone_bind(",
-                            " T r5900_interpret(", " T dfs::sys::native_frame("})
+        for (auto symbol :
+             {" T ANativeActivity_onCreate", " T android_boot(", " T standalone_bind(",
+              " T r5900_interpret(", " T dfs::sys::native_frame("})
             assert(symbols.stdout_data.find(symbol) != std::string::npos);
     }
     fs::create_directory(work / "payload");
     std::ofstream(work / "payload/windows", std::ios::binary) << payload;
     std::ofstream(work / "payload/linux") << "synthetic runtime";
-    std::ofstream(work / "assets.inc") << "constexpr unsigned char kReadmeBytes[]{0}, kLicenseBytes[]{0};\n";
+    std::ofstream(work / "assets.inc")
+        << "constexpr unsigned char kReadmeBytes[]{0}, kLicenseBytes[]{0};\n";
     run({"cmake", "-S", (root / "tests/installer").string(), "-B", ".", "-G", "Ninja",
          "-DDF_SHIMMY_DIR=" DF_SHIMMY_DIR, "-DDF_SHIMMY_LIB=" DF_SHIMMY_LIB});
     run({"cmake", "--build", ".", "--parallel", "1"});
@@ -414,7 +466,9 @@ int main(int argc, char **argv) {
         const auto &v = synthetic[mode];
         fs::path src = work / "my disc.bin";
         auto img = make_disc_image(v.disc_id, v.id, mode);
-        std::ofstream(src, std::ios::binary).write(reinterpret_cast<const char *>(img.data()), static_cast<std::streamsize>(img.size()));
+        std::ofstream(src, std::ios::binary)
+            .write(reinterpret_cast<const char *>(img.data()),
+                   static_cast<std::streamsize>(img.size()));
         auto win_root = work / "windows files";
         assert(df::run_process({windows.string(), src.string(), win_root.string()}).exit_code == 0);
         assert(read_str(win_root / v.id / "dutyfree2000.exe") == payload);
@@ -427,17 +481,19 @@ int main(int argc, char **argv) {
         assert(read_str(dest / v.disc_id) == v.id);
         assert(read_str(dest / "dutyfree2000") == "synthetic runtime");
         assert(read_str(dest / "version.txt") == "0.1.0-beta.2\n");
-        assert((fs::status(dest / "dutyfree2000").permissions() & fs::perms::owner_exec) != fs::perms::none);
+        assert((fs::status(dest / "dutyfree2000").permissions() & fs::perms::owner_exec) !=
+               fs::perms::none);
         auto desktop = read_str(dest / "DutyFree2000.desktop");
         assert(desktop.find("Icon=") == std::string::npos);
         auto gui_root = work / "gui files";
         assert(df::run_process({gui.string(), src.string(), gui_root.string()}).exit_code == 0);
         auto icon = gui_root / "dutyfree2000.png";
         assert(read_str(icon) == read_str(work / "game.png"));
-        assert(read_str(gui_root / v.id / "DutyFree2000.desktop").find("\nIcon=" + icon.string() + "\n") !=
-               std::string::npos);
+        assert(read_str(gui_root / v.id / "DutyFree2000.desktop")
+                   .find("\nIcon=" + icon.string() + "\n") != std::string::npos);
         assert(read_str(gui_root / v.id / "dutyfree2000") == "synthetic runtime");
-        assert(desktop.find("Exec=\"" + (dest / "dutyfree2000").string() + "\"") != std::string::npos);
+        assert(desktop.find("Exec=\"" + (dest / "dutyfree2000").string() + "\"") !=
+               std::string::npos);
         assert(nlohmann::json::parse(read_str(dest / "version.json")).at("version") == v.id);
         assert(read_str(dest / "disc.bin") == read_str(src));
         assert(read_str(dest / "PAK/asset-MISC.PAK") == std::string(2048, 'a') + "bc");
@@ -463,14 +519,17 @@ int main(int argc, char **argv) {
     assert(df::run_process({remover.string(), "--silent", "--keep-user-data"}).exit_code == 0);
     assert(!fs::exists(remover) && !fs::exists(installed / "dutyfree2000.png"));
     for (const auto &v : synthetic) {
-        if (v.id != synthetic.back().id) assert(!fs::exists(installed / v.id));
-        for (auto file : {"dutyfree2000", "disc.bin", "PAK", "DutyFree2000.desktop", "version.json", "version.txt"})
+        if (v.id != synthetic.back().id)
+            assert(!fs::exists(installed / v.id));
+        for (auto file : {"dutyfree2000", "disc.bin", "PAK", "DutyFree2000.desktop", "version.json",
+                          "version.txt"})
             assert(!fs::exists(installed / v.id / file));
         assert(!fs::exists(installed / v.id / v.disc_id));
     }
     assert(read_str(settings) == "settings" && read_str(edition / "options.cfg") == "options");
     assert(read_str(edition / "memcards/mc0.ps2") == "save");
-    assert(df::run_process({gui.string(), (work / "my disc.bin").string(), installed.string()}).exit_code == 0);
+    assert(df::run_process({gui.string(), (work / "my disc.bin").string(), installed.string()})
+               .exit_code == 0);
     assert(read_str(edition / "memcards/mc0.ps2") == "save");
     assert(df::run_process({remover.string(), "--silent", "--remove-everything"}).exit_code == 0);
     assert(!fs::exists(installed) && !fs::exists(settings));
@@ -504,18 +563,22 @@ int main(int argc, char **argv) {
     }
     auto test_chd = work / "wizard.chd";
     auto &last = synthetic.back();
-    auto compressed = fixture::image(make_disc_image(last.disc_id, last.id, 2), fixture::Format::V4Raw, work);
-    std::ofstream(test_chd, std::ios::binary).write(reinterpret_cast<const char *>(compressed.data()), compressed.size());
+    auto compressed =
+        fixture::image(make_disc_image(last.disc_id, last.id, 2), fixture::Format::V4Raw, work);
+    std::ofstream(test_chd, std::ios::binary)
+        .write(reinterpret_cast<const char *>(compressed.data()), compressed.size());
     assert(run_wizard(test_chd).exit_code == 0);
 
     assert(read_str(version_gui / "options.cfg") == "options");
     for (auto dir : {"mods", "memcards", "settings"})
         assert(read_str(version_gui / dir / "keep") == "user");
     auto progress = read_str(dialog / "progress");
-    for (auto stage : {"Extracting CHD", "Extracting game files", "Installing standalone game binary",
-                       "Registering shortcuts", "100\n"})
+    for (auto stage : {"Extracting CHD", "Extracting game files",
+                       "Installing standalone game binary", "Registering shortcuts", "100\n"})
         assert(progress.find(stage) != std::string::npos);
-    assert(df::run_process({(target_gui / "uninstall-dutyfree2000").string(), "--silent", "--keep-user-data"}).exit_code == 0);
+    assert(df::run_process(
+               {(target_gui / "uninstall-dutyfree2000").string(), "--silent", "--keep-user-data"})
+               .exit_code == 0);
     assert(!fs::exists(menu_link) && !fs::exists(desktop_link));
     std::ofstream(test_chd) << "invalid disc data";
     assert(run_wizard(test_chd).exit_code == 1);
@@ -525,19 +588,23 @@ int main(int argc, char **argv) {
     using fixture::Format;
     auto chd = work / "my disc.chd";
     auto install = [&](const fixture::Bytes &bytes, const fs::path &target) {
-        std::ofstream(chd, std::ios::binary).write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+        std::ofstream(chd, std::ios::binary)
+            .write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
         return df::run_process({prog.string(), chd.string(), target.string()});
     };
     for (auto format : {Format::V4Raw, Format::V4Zlib, Format::V5Raw, Format::Cdzl, Format::Cdlz}) {
         auto target = work / std::to_string(static_cast<int>(format));
         for (const auto &v : synthetic) {
-            auto bytes = fixture::image(make_disc_image(v.disc_id, v.id, v.id == "eu" ? 2 : 1), format, work);
+            auto bytes = fixture::image(make_disc_image(v.disc_id, v.id, v.id == "eu" ? 2 : 1),
+                                        format, work);
             auto result = install(bytes, target);
-            if (result.exit_code) std::cerr << result.stderr_data;
+            if (result.exit_code)
+                std::cerr << result.stderr_data;
             assert(result.exit_code == 0 && result.stdout_data == v.id + "\n");
             auto dir = target / v.id;
             auto iso = make_disc_image(v.disc_id, v.id, 0);
-            assert(read_str(dir / "disc.bin") == std::string(reinterpret_cast<const char *>(iso.data()), iso.size()));
+            assert(read_str(dir / "disc.bin") ==
+                   std::string(reinterpret_cast<const char *>(iso.data()), iso.size()));
             assert(read_str(dir / v.disc_id) == v.id);
             assert(read_str(dir / "PAK/asset-MISC.PAK") == std::string(2048, 'a') + "bc");
         }
@@ -548,7 +615,8 @@ int main(int argc, char **argv) {
     wrong[0] ^= 1;
     auto bad = fixture::image(make_disc_image(v.disc_id, wrong, 1), Format::Cdlz, work);
     auto mismatch = install(bad, reject);
-    assert(mismatch.exit_code == 1 && mismatch.stderr_data.find("Unsupported program") != std::string::npos);
+    assert(mismatch.exit_code == 1 &&
+           mismatch.stderr_data.find("Unsupported program") != std::string::npos);
     assert(fs::is_empty(reject));
     bad = fixture::image(make_disc_image(v.disc_id, v.id, 1), Format::Cdzl, work);
     bad.pop_back();
@@ -559,12 +627,19 @@ int main(int argc, char **argv) {
     std::vector<std::vector<uint8_t>> bad_images = {
         {},
         make_disc_image("SLUS_200.90", "us-2.1", 0),
-        [&]() { auto d = make_disc_image("SLES_500.78", "eu", 0); d.resize(d.size() - 2048); return d; }(),
+        [&]() {
+            auto d = make_disc_image("SLES_500.78", "eu", 0);
+            d.resize(d.size() - 2048);
+            return d;
+        }(),
         make_disc_image("SLES_500.78", "eu", 0, "../MISC.PAK"),
     };
     for (const auto &d : bad_images) {
-        std::ofstream(bad_src, std::ios::binary).write(reinterpret_cast<const char *>(d.data()), static_cast<std::streamsize>(d.size()));
-        assert(df::run_process({prog.string(), bad_src.string(), reject_root.string()}).exit_code == 1);
+        std::ofstream(bad_src, std::ios::binary)
+            .write(reinterpret_cast<const char *>(d.data()),
+                   static_cast<std::streamsize>(d.size()));
+        assert(df::run_process({prog.string(), bad_src.string(), reject_root.string()}).exit_code ==
+               1);
         assert(fs::is_empty(reject_root));
     }
 

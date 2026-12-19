@@ -23,10 +23,11 @@ int run(int argc, char **argv, size_t stack_bytes, int (*boot)(const Launch &));
 
 class Files {
     std::filesystem::path root;
-public:
+
+  public:
     explicit Files(std::filesystem::path dir) : root(std::move(dir)) {}
     sys::Read load(const std::filesystem::path &name, std::string &out) const;
     bool save(const std::filesystem::path &name, std::string_view bytes) const;
 };
 uint64_t work_ns(uint64_t checkpoints, uint64_t calls, uint64_t pairs);
-}
+} // namespace dfs

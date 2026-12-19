@@ -16,7 +16,8 @@ static void put16(std::vector<uint8_t> &b, size_t off, uint16_t v) {
 }
 
 static void put32(std::vector<uint8_t> &b, size_t off, uint32_t v) {
-    for (int i = 0; i < 4; ++i) b[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu);
+    for (int i = 0; i < 4; ++i)
+        b[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu);
 }
 
 int main(int argc, char **argv) {
@@ -45,7 +46,8 @@ int main(int argc, char **argv) {
     put32(segment, 24, 5);
     put32(segment, 28, 4);
 
-    auto concat = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, const std::string &tail) {
+    auto concat = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b,
+                     const std::string &tail) {
         std::vector<uint8_t> out = a;
         out.insert(out.end(), b.begin(), b.end());
         out.insert(out.end(), tail.begin(), tail.end());
@@ -66,7 +68,8 @@ int main(int argc, char **argv) {
     };
     for (const auto &[data, expected_code] : cases) {
         std::ofstream out(prog, std::ios::binary);
-        out.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
+        out.write(reinterpret_cast<const char *>(data.data()),
+                  static_cast<std::streamsize>(data.size()));
         out.close();
         auto r = df::run_process({exe, prog.filename().string()}, work);
         assert(r.exit_code == expected_code);

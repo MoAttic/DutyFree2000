@@ -16,9 +16,11 @@ int main(int argc, char **argv) {
     assert(port.at("schema_version") == 3 && port.at("format") == 1);
     assert(port.at("name") == "dutyfree2000" && port.at("title") == "TimeSplitters");
     assert(port.at("license") == "GPL-3.0-or-later");
-    assert(fs::is_regular_file(root / port.at("game").at("source").get<std::string>() / "g_public.h"));
+    assert(
+        fs::is_regular_file(root / port.at("game").at("source").get<std::string>() / "g_public.h"));
     assert(port.at("boot").at("entry") == "GetGameAPI");
-    assert(std::stoull(port.at("boot").at("rdram_bytes").get<std::string>(), nullptr, 0) == 32ULL * 1024 * 1024);
+    assert(std::stoull(port.at("boot").at("rdram_bytes").get<std::string>(), nullptr, 0) ==
+           32ULL * 1024 * 1024);
 
     const auto &install = port.at("install");
     assert(install.at("title") == port.at("title") && install.at("product") == "DutyFree2000");
@@ -38,7 +40,8 @@ int main(int argc, char **argv) {
     for (auto it = vdoc.at(key).begin(); it != vdoc.at(key).end(); ++it) {
         reg_versions.push_back(it.key());
     }
-    std::vector<std::string> game_versions = port.at("game").at("versions").get<std::vector<std::string>>();
+    std::vector<std::string> game_versions =
+        port.at("game").at("versions").get<std::vector<std::string>>();
     std::vector<std::string> expected = {"us-2.0", "us-1.1", "eu"};
     assert(game_versions == reg_versions);
     assert(game_versions == expected);

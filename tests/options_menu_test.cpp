@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "ui/options_store.h"
 #include "iop/pad.h"
+#include "ui/options_store.h"
 #include <cassert>
 #include <cstring>
 #include <fstream>
@@ -10,8 +10,12 @@ namespace fs = std::filesystem;
 
 uint8_t *g_ram;
 void (*k_vblank_hook)() = nullptr;
-uint64_t k_vblank_count() { return 0; }
-[[noreturn]] void shim_missing(const std::string &) { std::abort(); }
+uint64_t k_vblank_count() {
+    return 0;
+}
+[[noreturn]] void shim_missing(const std::string &) {
+    std::abort();
+}
 
 static std::string read(const fs::path &path) {
     std::ifstream stream(path);
@@ -22,18 +26,26 @@ struct Counting : OptionsSettings {
     OptionsStore &store;
     int requests = 0;
     explicit Counting(OptionsStore &inner) : store(inner) {}
-    const TsOptions &effective() const override { return store.effective(); }
-    std::string request(const TsOptions &next) override { ++requests; return store.request(next); }
+    const TsOptions &effective() const override {
+        return store.effective();
+    }
+    std::string request(const TsOptions &next) override {
+        ++requests;
+        return store.request(next);
+    }
 };
 
 struct Fake : OptionsSettings {
     TsOptions value;
     int requests = 0;
     std::string refuse;
-    const TsOptions &effective() const override { return value; }
+    const TsOptions &effective() const override {
+        return value;
+    }
     std::string request(const TsOptions &next) override {
         ++requests;
-        if (!refuse.empty()) return refuse;
+        if (!refuse.empty())
+            return refuse;
         value = next;
         return {};
     }
@@ -42,12 +54,19 @@ struct Fake : OptionsSettings {
 static void staging_checks() {
     Fake settings;
     OptionsMenu menu(settings);
-    auto key = [&](OptionsKey value) { assert(menu.open()); menu.step(value); };
-    auto enter = [&](size_t row) { menu.focus(row); key(OptionsKey::Confirm); };
+    auto key = [&](OptionsKey value) {
+        assert(menu.open());
+        menu.step(value);
+    };
+    auto enter = [&](size_t row) {
+        menu.focus(row);
+        key(OptionsKey::Confirm);
+    };
     auto back_label = [&] { return menu.rows().back().label; };
     menu.open(OptionsContext::Main);
     assert(back_label() == "QUIT GAME");
-    for (const auto &row : menu.rows()) assert(row.label.rfind("Go Back", 0) != 0);
+    for (const auto &row : menu.rows())
+        assert(row.label.rfind("Go Back", 0) != 0);
 
     enter(1);
     assert(menu.page() == Page::Sound && menu.rows().size() == 4 && back_label() == "Go Back");
@@ -121,7 +140,8 @@ static void staging_checks() {
     key(OptionsKey::Left);
     key(OptionsKey::Back);
     key(OptionsKey::Confirm);
-    assert(settings.requests == 2 && menu.error() == "Display refused" && settings.value.master == 95);
+    assert(settings.requests == 2 && menu.error() == "Display refused" &&
+           settings.value.master == 95);
     assert(menu.page() == Page::Sound && menu.selected() == 0 && back_label() == "Go Back*");
     assert(menu.rows()[0].value == "90" && menu.staged().master == 90);
     settings.refuse.clear();
@@ -138,7 +158,8 @@ static void staging_checks() {
     enter(7);
     assert(menu.page() == Page::Apply);
     key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Video && settings.value.display_mode == 1 && settings.requests == 4);
+    assert(menu.page() == Page::Video && settings.value.display_mode == 1 &&
+           settings.requests == 4);
     assert(back_label() == "Go Back");
     enter(3);
     assert(menu.page() == Page::Root && settings.requests == 4);
@@ -159,7 +180,8 @@ static void staging_checks() {
     enter(2);
     assert(back_label() == "Go Back" && menu.rows()[2].value == "Confirm again");
     key(OptionsKey::Confirm);
-    assert(back_label() == "Go Back*" && menu.staged().master == 100 && settings.value.master == 90);
+    assert(back_label() == "Go Back*" && menu.staged().master == 100 &&
+           settings.value.master == 90);
     assert(menu.staged().display_mode == 0 && settings.requests == 4);
     key(OptionsKey::Back);
     key(OptionsKey::Down);
@@ -187,7 +209,8 @@ static void staging_checks() {
     enter(0);
     assert(menu.page() == Page::Assign);
     rows = menu.rows();
-    for (size_t row = 0; row + 1 < rows.size(); ++row) assert(!rows[row].enabled);
+    for (size_t row = 0; row + 1 < rows.size(); ++row)
+        assert(!rows[row].enabled);
     assert(rows.back().label == "Go Back" && rows.back().enabled);
     menu.focus(0);
     key(OptionsKey::Right);
@@ -205,7 +228,10 @@ static void staging_checks() {
 static void apply_exit_checks() {
     Fake settings;
     OptionsMenu menu(settings, OptionsPlatform::Desktop);
-    auto enter = [&](size_t row) { menu.focus(row); menu.step(OptionsKey::Confirm); };
+    auto enter = [&](size_t row) {
+        menu.focus(row);
+        menu.step(OptionsKey::Confirm);
+    };
     auto go_back = [&] { enter(menu.rows().size() - 1); };
     menu.open(OptionsContext::Pause);
     enter(0);
@@ -258,7 +284,8 @@ static void apply_exit_checks() {
     menu.close();
 }
 
-// Ruling 2120: mobile builds hide the Windowed and Fullscreen display modes with the Display Mode row.
+// Ruling 2120: mobile builds hide the Windowed and Fullscreen display modes with the Display Mode
+// row.
 static void mobile_display_checks() {
     static_assert(host_options_platform() == OptionsPlatform::Desktop);
     Fake settings;
@@ -272,17 +299,20 @@ static void mobile_display_checks() {
         return menu.rows();
     };
     const auto desktop = display_rows(OptionsPlatform::Desktop);
-    assert(desktop.size() == 8 && desktop[0].label == "Display Mode" && desktop[0].value == "Windowed");
+    assert(desktop.size() == 8 && desktop[0].label == "Display Mode" &&
+           desktop[0].value == "Windowed");
     assert(OptionsMenu(settings).platform() == OptionsPlatform::Desktop);
 
     for (int mode = 0; mode < 3; ++mode) {
         settings.value.display_mode = mode;
         const auto mobile = display_rows(OptionsPlatform::Mobile);
         assert(mobile.size() == 7 && mobile[0].label == "Resolution");
-        for (size_t row = 0; row + 1 < desktop.size(); ++row) assert(mobile[row].label == desktop[row + 1].label);
+        for (size_t row = 0; row + 1 < desktop.size(); ++row)
+            assert(mobile[row].label == desktop[row + 1].label);
         for (const auto &row : mobile) {
             assert(row.label != "Display Mode");
-            assert(row.value != "Windowed" && row.value != "Fullscreen" && row.value != "Borderless");
+            assert(row.value != "Windowed" && row.value != "Fullscreen" &&
+                   row.value != "Borderless");
         }
     }
 
@@ -312,22 +342,25 @@ int main(int argc, char **argv) {
     assert(defaults.memory_card_1 && !defaults.memory_card_2 && !defaults.cheats);
     int applied = 0, restored = 0;
     bool fail_save = false, fail_apply = false;
-    OptionsStore store(directory, [&](const TsOptions &next, const TsOptions &) -> std::string {
-        ++applied;
-        runtime = next;
-        if (fail_save) {
-            fs::rename(directory, displaced);
-            std::ofstream(directory) << "Block directory creation";
-        }
-        return fail_apply ? "Display refused" : "";
-    }, [&](const TsOptions &previous) {
-        ++restored;
-        runtime = previous;
-        if (fail_save) {
-            fs::remove(directory);
-            fs::rename(displaced, directory);
-        }
-    });
+    OptionsStore store(
+        directory,
+        [&](const TsOptions &next, const TsOptions &) -> std::string {
+            ++applied;
+            runtime = next;
+            if (fail_save) {
+                fs::rename(directory, displaced);
+                std::ofstream(directory) << "Block directory creation";
+            }
+            return fail_apply ? "Display refused" : "";
+        },
+        [&](const TsOptions &previous) {
+            ++restored;
+            runtime = previous;
+            if (fail_save) {
+                fs::remove(directory);
+                fs::rename(displaced, directory);
+            }
+        });
     store.observe({640, 480, 0, false});
     assert(store.observed().width == 640);
     auto next = defaults;
@@ -366,11 +399,16 @@ int main(int argc, char **argv) {
     mobile_display_checks();
     Counting counting(store);
     OptionsMenu menu(counting);
-    auto key = [&](OptionsKey value) { assert(menu.open()); menu.step(value); };
-    for (auto context : {OptionsContext::Unavailable, OptionsContext::Main, OptionsContext::Pause}) {
+    auto key = [&](OptionsKey value) {
+        assert(menu.open());
+        menu.step(value);
+    };
+    for (auto context :
+         {OptionsContext::Unavailable, OptionsContext::Main, OptionsContext::Pause}) {
         menu.open(context);
         assert(menu.open() == (context != OptionsContext::Unavailable));
-        if (menu.open()) key(OptionsKey::Back);
+        if (menu.open())
+            key(OptionsKey::Back);
         constexpr int f1 = 58; // USB scancode for SDL_SCANCODE_F1, also tested without SDL.
         for (int code : {f1, int(binding::LB), int(binding::RB)}) {
             assert(options_action(code) == OptionsKey::None);
@@ -383,19 +421,23 @@ int main(int argc, char **argv) {
     assert(menu.rows().size() == 6 && menu.rows()[5].label == "QUIT GAME");
 
     key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Video && menu.rows().size() == 4 && menu.rows()[3].label == "Go Back");
+    assert(menu.page() == Page::Video && menu.rows().size() == 4 &&
+           menu.rows()[3].label == "Go Back");
     key(OptionsKey::Confirm);
     assert(menu.page() == Page::Display && menu.rows()[0].value == "Windowed");
     assert(menu.rows().back().label == "Go Back");
     key(OptionsKey::Right);
     assert(menu.rows()[0].value == "Borderless" && menu.rows().back().label == "Go Back*");
-    assert(counting.requests == 0 && applied == 3 && store.effective() == next && read(file) == prior);
+    assert(counting.requests == 0 && applied == 3 && store.effective() == next &&
+           read(file) == prior);
     key(OptionsKey::Back);
-    assert(menu.page() == Page::Apply && menu.title() == "APPLY CHANGES?" && menu.rows().size() == 2);
+    assert(menu.page() == Page::Apply && menu.title() == "APPLY CHANGES?" &&
+           menu.rows().size() == 2);
     fail_apply = true;
     key(OptionsKey::Confirm);
     fail_apply = false;
-    assert(menu.error() == "Display refused" && counting.requests == 1 && applied == 4 && restored == 3);
+    assert(menu.error() == "Display refused" && counting.requests == 1 && applied == 4 &&
+           restored == 3);
     assert(menu.page() == Page::Display && menu.rows()[0].value == "Borderless");
     assert(menu.rows().back().label == "Go Back*" && store.effective() == next && runtime == next);
     assert(read(file) == prior);
@@ -426,7 +468,8 @@ int main(int argc, char **argv) {
     unsigned current = 0;
     auto action = [&](unsigned index) {
         menu.focus(1);
-        for (unsigned i = 0; i < (index + 16 - current) % 16; ++i) key(OptionsKey::Right);
+        for (unsigned i = 0; i < (index + 16 - current) % 16; ++i)
+            key(OptionsKey::Right);
         current = index;
         assert(menu.rows()[1].value == options_actions()[index]);
         return menu.rows()[3].value;
@@ -470,7 +513,8 @@ int main(int argc, char **argv) {
     ram[0x100] = 1;
     assert(pad_serve(0x80000100, 1, 0x100, 0x14, 0x200, 0x18));
     assert(ram[0x402] == 255 && ram[0x403] == 255);
-    for (int axis = 4; axis < 8; ++axis) assert(ram[0x400 + axis] == 128);
+    for (int axis = 4; axis < 8; ++axis)
+        assert(ram[0x400 + axis] == 128);
 
     assert(menu.dirty() && menu.rows().back().label == "Go Back*");
     assert(counting.requests == 1 && store.effective().bindings == next.bindings);
@@ -496,7 +540,8 @@ int main(int argc, char **argv) {
     key(OptionsKey::Confirm);
     assert(menu.page() == Page::Assign);
     const auto assign = menu.rows();
-    for (size_t row = 0; row + 1 < assign.size(); ++row) assert(!assign[row].enabled);
+    for (size_t row = 0; row + 1 < assign.size(); ++row)
+        assert(!assign[row].enabled);
     assert(assign.back().label == "Go Back" && assign.back().enabled);
     menu.focus(assign.size() - 1);
     key(OptionsKey::Confirm);
@@ -505,12 +550,18 @@ int main(int argc, char **argv) {
     key(OptionsKey::Back);
     assert(!menu.open());
 
-    // Selection remains in bounds if a page shrinks row count or receives out-of-range choice values.
+    // Selection remains in bounds if a page shrinks row count or receives out-of-range choice
+    // values.
     {
         struct OutOfRangeStore : OptionsSettings {
             TsOptions val{};
-            const TsOptions &effective() const override { return val; }
-            std::string request(const TsOptions &next) override { val = next; return {}; }
+            const TsOptions &effective() const override {
+                return val;
+            }
+            std::string request(const TsOptions &next) override {
+                val = next;
+                return {};
+            }
         } bad_store;
         bad_store.val.display_mode = 99;
         OptionsMenu safe_menu(bad_store);
@@ -520,7 +571,8 @@ int main(int argc, char **argv) {
         assert(safe_menu.rows()[0].value == "Fullscreen");
         safe_menu.close();
 
-        // Bindings page: toggling scheme between KBM (10 rows) and Gamepad (9 rows) keeps selection valid.
+        // Bindings page: toggling scheme between KBM (10 rows) and Gamepad (9 rows) keeps selection
+        // valid.
         safe_menu.open(OptionsContext::Main);
         safe_menu.focus(2); // Control
         safe_menu.step(OptionsKey::Confirm);
@@ -529,7 +581,7 @@ int main(int argc, char **argv) {
         assert(safe_menu.rows().size() == 10);
         safe_menu.focus(9); // Go Back
         assert(safe_menu.selected() == 9);
-        safe_menu.focus(0); // Scheme
+        safe_menu.focus(0);                // Scheme
         safe_menu.step(OptionsKey::Right); // Switch to Gamepad (9 rows)
         assert(safe_menu.rows().size() == 9 && safe_menu.selected() < safe_menu.rows().size());
         safe_menu.close();

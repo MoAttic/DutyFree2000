@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "df_recomp.h"
-#include "df_versions.h"
 #include "chd.h"
 #include "chd_fixture.h"
+#include "df_recomp.h"
+#include "df_versions.h"
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -23,11 +23,13 @@ void push_u16(std::vector<uint8_t> &b, uint16_t v) {
 }
 
 void push_u32(std::vector<uint8_t> &b, uint32_t v) {
-    for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFFu));
+    for (int i = 0; i < 4; ++i)
+        b.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFFu));
 }
 
 void put_u32(std::vector<uint8_t> &b, size_t off, uint32_t v) {
-    for (int i = 0; i < 4; ++i) b[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu);
+    for (int i = 0; i < 4; ++i)
+        b[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu);
 }
 
 std::vector<uint8_t> dirrec(uint32_t lba, uint32_t size, uint8_t flags, const std::string &rname) {
@@ -43,9 +45,13 @@ std::vector<uint8_t> dirrec(uint32_t lba, uint32_t size, uint8_t flags, const st
     return rec;
 }
 
-void make_iso(const fs::path &path, const std::vector<std::pair<std::string, std::vector<uint8_t>>> &files) {
+void make_iso(const fs::path &path,
+              const std::vector<std::pair<std::string, std::vector<uint8_t>>> &files) {
     uint32_t next_lba = 18;
-    struct Ent { std::string name; uint32_t lba, size; };
+    struct Ent {
+        std::string name;
+        uint32_t lba, size;
+    };
     std::vector<Ent> entries;
     std::vector<std::pair<uint32_t, std::vector<uint8_t>>> sectors;
     for (const auto &[name, data] : files) {
@@ -61,7 +67,8 @@ void make_iso(const fs::path &path, const std::vector<std::pair<std::string, std
     auto add = [&](const std::vector<uint8_t> &r) { root.insert(root.end(), r.begin(), r.end()); };
     add(dirrec(17, 2048, 2, std::string(1, '\0')));
     add(dirrec(17, 2048, 2, std::string(1, '\1')));
-    for (const auto &e : entries) add(dirrec(e.lba, e.size, 0, e.name + ";1"));
+    for (const auto &e : entries)
+        add(dirrec(e.lba, e.size, 0, e.name + ";1"));
     std::memcpy(&img[17 * 2048], root.data(), root.size());
 
     uint8_t *pvd = &img[16 * 2048];
@@ -80,9 +87,13 @@ void make_iso(const fs::path &path, const std::vector<std::pair<std::string, std
     out.write(reinterpret_cast<const char *>(img.data()), static_cast<std::streamsize>(img.size()));
 }
 
-std::vector<uint8_t> make_raw_iso_bytes(const std::vector<std::pair<std::string, std::vector<uint8_t>>> &files) {
+std::vector<uint8_t>
+make_raw_iso_bytes(const std::vector<std::pair<std::string, std::vector<uint8_t>>> &files) {
     uint32_t next_lba = 18;
-    struct Ent { std::string name; uint32_t lba, size; };
+    struct Ent {
+        std::string name;
+        uint32_t lba, size;
+    };
     std::vector<Ent> entries;
     std::vector<std::vector<uint8_t>> blocks(22, std::vector<uint8_t>(2048, 0));
     for (const auto &[name, data] : files) {
@@ -100,7 +111,8 @@ std::vector<uint8_t> make_raw_iso_bytes(const std::vector<std::pair<std::string,
     auto add = [&](const std::vector<uint8_t> &r) { root.insert(root.end(), r.begin(), r.end()); };
     add(dirrec(17, 2048, 2, std::string(1, '\0')));
     add(dirrec(17, 2048, 2, std::string(1, '\1')));
-    for (const auto &e : entries) add(dirrec(e.lba, e.size, 0, e.name + ";1"));
+    for (const auto &e : entries)
+        add(dirrec(e.lba, e.size, 0, e.name + ";1"));
     std::memcpy(blocks[17].data(), root.data(), root.size());
 
     blocks[16][0] = 1;
@@ -126,7 +138,11 @@ std::vector<uint8_t> make_raw_iso_bytes(const std::vector<std::pair<std::string,
 void make_synthetic_elf(const fs::path &path, uint32_t base_addr, uint32_t klib_addr,
                         const std::vector<std::pair<int, std::string>> &syscalls_list) {
     std::vector<uint8_t> text(klib_addr - base_addr, 0);
-    struct Sym { std::string name; uint32_t val, sz; uint8_t type; };
+    struct Sym {
+        std::string name;
+        uint32_t val, sz;
+        uint8_t type;
+    };
     std::vector<Sym> syms = {{"", 0, 0, 0}};
     for (const auto &[num, name] : syscalls_list) {
         uint32_t fn_addr = base_addr + static_cast<uint32_t>(text.size());
@@ -175,12 +191,16 @@ void make_synthetic_elf(const fs::path &path, uint32_t base_addr, uint32_t klib_
     std::string shstr("\0.text\0.symtab\0.strtab\0.mdebug\0.shstrtab\0", 41);
 
     uint32_t off = 52 + 32;
-    uint32_t text_off = off; off += static_cast<uint32_t>(text.size());
-    uint32_t sym_off = off; off += static_cast<uint32_t>(symtab.size());
-    uint32_t str_off = off; off += static_cast<uint32_t>(strtab.size());
+    uint32_t text_off = off;
+    off += static_cast<uint32_t>(text.size());
+    uint32_t sym_off = off;
+    off += static_cast<uint32_t>(symtab.size());
+    uint32_t str_off = off;
+    off += static_cast<uint32_t>(strtab.size());
     uint32_t mdebug_off = off;
     std::vector<uint8_t> mdebug(96, 0);
-    mdebug[0] = 0x09; mdebug[1] = 0x70;
+    mdebug[0] = 0x09;
+    mdebug[1] = 0x70;
     put_u32(mdebug, 4 + 13 * 4, static_cast<uint32_t>(ss.size()));
     put_u32(mdebug, 4 + 14 * 4, mdebug_off + 96);
     put_u32(mdebug, 4 + 17 * 4, 2);
@@ -188,29 +208,49 @@ void make_synthetic_elf(const fs::path &path, uint32_t base_addr, uint32_t klib_
     mdebug.insert(mdebug.end(), ss.begin(), ss.end());
     mdebug.insert(mdebug.end(), fdrs.begin(), fdrs.end());
     off += static_cast<uint32_t>(mdebug.size());
-    uint32_t shstr_off = off; off += static_cast<uint32_t>(shstr.size());
+    uint32_t shstr_off = off;
+    off += static_cast<uint32_t>(shstr.size());
     uint32_t shoff = off;
 
     std::vector<uint8_t> ehdr(52, 0);
     const uint8_t ident[7] = {0x7f, 'E', 'L', 'F', 1, 1, 1};
     std::memcpy(ehdr.data(), ident, sizeof ident);
-    ehdr[16] = 2; ehdr[18] = 8; ehdr[20] = 1;
+    ehdr[16] = 2;
+    ehdr[18] = 8;
+    ehdr[20] = 1;
     put_u32(ehdr, 24, base_addr);
     put_u32(ehdr, 28, 52);
     put_u32(ehdr, 32, shoff);
-    ehdr[40] = 52; ehdr[42] = 32; ehdr[44] = 1;
-    ehdr[46] = 40; ehdr[48] = 6; ehdr[50] = 5;
+    ehdr[40] = 52;
+    ehdr[42] = 32;
+    ehdr[44] = 1;
+    ehdr[46] = 40;
+    ehdr[48] = 6;
+    ehdr[50] = 5;
 
     std::vector<uint8_t> phdr;
-    push_u32(phdr, 1); push_u32(phdr, text_off); push_u32(phdr, base_addr); push_u32(phdr, base_addr);
-    push_u32(phdr, static_cast<uint32_t>(text.size())); push_u32(phdr, static_cast<uint32_t>(text.size()));
-    push_u32(phdr, 5); push_u32(phdr, 16);
+    push_u32(phdr, 1);
+    push_u32(phdr, text_off);
+    push_u32(phdr, base_addr);
+    push_u32(phdr, base_addr);
+    push_u32(phdr, static_cast<uint32_t>(text.size()));
+    push_u32(phdr, static_cast<uint32_t>(text.size()));
+    push_u32(phdr, 5);
+    push_u32(phdr, 16);
 
     std::vector<uint8_t> shdrs;
-    auto add_sh = [&](uint32_t ni, uint32_t st, uint32_t fl, uint32_t ad, uint32_t so, uint32_t sz, uint32_t lk = 0) {
-        push_u32(shdrs, ni); push_u32(shdrs, st); push_u32(shdrs, fl); push_u32(shdrs, ad);
-        push_u32(shdrs, so); push_u32(shdrs, sz); push_u32(shdrs, lk); push_u32(shdrs, 0);
-        push_u32(shdrs, 4); push_u32(shdrs, st == 2 ? 16 : 0);
+    auto add_sh = [&](uint32_t ni, uint32_t st, uint32_t fl, uint32_t ad, uint32_t so, uint32_t sz,
+                      uint32_t lk = 0) {
+        push_u32(shdrs, ni);
+        push_u32(shdrs, st);
+        push_u32(shdrs, fl);
+        push_u32(shdrs, ad);
+        push_u32(shdrs, so);
+        push_u32(shdrs, sz);
+        push_u32(shdrs, lk);
+        push_u32(shdrs, 0);
+        push_u32(shdrs, 4);
+        push_u32(shdrs, st == 2 ? 16 : 0);
     };
     add_sh(0, 0, 0, 0, 0, 0);
     add_sh(1, 1, 6, base_addr, text_off, static_cast<uint32_t>(text.size()));
@@ -220,8 +260,17 @@ void make_synthetic_elf(const fs::path &path, uint32_t base_addr, uint32_t klib_
     add_sh(31, 3, 0, 0, shstr_off, static_cast<uint32_t>(shstr.size()));
 
     std::ofstream out(path, std::ios::binary);
-    auto wr = [&](const auto &v) { out.write(reinterpret_cast<const char *>(v.data()), static_cast<std::streamsize>(v.size())); };
-    wr(ehdr); wr(phdr); wr(text); wr(symtab); wr(strtab); wr(mdebug); wr(shstr); wr(shdrs);
+    auto wr = [&](const auto &v) {
+        out.write(reinterpret_cast<const char *>(v.data()), static_cast<std::streamsize>(v.size()));
+    };
+    wr(ehdr);
+    wr(phdr);
+    wr(text);
+    wr(symtab);
+    wr(strtab);
+    wr(mdebug);
+    wr(shstr);
+    wr(shdrs);
 }
 
 } // namespace
@@ -245,7 +294,8 @@ int main(int argc, char **argv) {
 
     auto cnf_eu = df::parse_system_cnf("BOOT2 = cdrom0:\\SLES_500.78;1\nVER = 1.00\nVMODE = PAL\n");
     assert(cnf_eu["boot_file"] == "SLES_500.78" && cnf_eu["vmode"] == "PAL");
-    auto cnf_us = df::parse_system_cnf("BOOT2 = cdrom0:\\SLUS_200.90;1\nVER = 1.10\nVMODE = NTSC\n");
+    auto cnf_us =
+        df::parse_system_cnf("BOOT2 = cdrom0:\\SLUS_200.90;1\nVER = 1.10\nVMODE = NTSC\n");
     assert(cnf_us["boot_file"] == "SLUS_200.90" && cnf_us["ver"] == "1.10");
 
     fs::path tmp = fs::temp_directory_path() / "df-setup-version-test";
@@ -254,17 +304,28 @@ int main(int argc, char **argv) {
 
     // Setup detection & rejection.
     {
-        std::string s11 = "\x7f" "ELFus-1.1-test-bytes";
-        std::string seu = "\x7f" "ELFeu-test-bytes";
+        std::string s11 = "\x7f"
+                          "ELFus-1.1-test-bytes";
+        std::string seu = "\x7f"
+                          "ELFeu-test-bytes";
         std::vector<uint8_t> b11(s11.begin(), s11.end());
         std::vector<uint8_t> beu(seu.begin(), seu.end());
         auto mock = reg;
         for (auto &v : mock) {
-            if (v.id == "us-1.1") { v.elf_size = b11.size(); v.sha256 = df::sha256_hex(b11.data(), b11.size()); v.raw["sha256"] = v.sha256; }
-            if (v.id == "eu") { v.elf_size = beu.size(); v.sha256 = df::sha256_hex(beu.data(), beu.size()); v.raw["sha256"] = v.sha256; }
+            if (v.id == "us-1.1") {
+                v.elf_size = b11.size();
+                v.sha256 = df::sha256_hex(b11.data(), b11.size());
+                v.raw["sha256"] = v.sha256;
+            }
+            if (v.id == "eu") {
+                v.elf_size = beu.size();
+                v.sha256 = df::sha256_hex(beu.data(), beu.size());
+                v.raw["sha256"] = v.sha256;
+            }
         }
         fs::path out_eu = tmp / "out_eu";
-        auto [vid, meta] = df::verify_and_write_program(beu, out_eu, std::nullopt, mock, std::vector<df::IsoFile>{{"SYSTEM.CNF", 18, 40}});
+        auto [vid, meta] = df::verify_and_write_program(
+            beu, out_eu, std::nullopt, mock, std::vector<df::IsoFile>{{"SYSTEM.CNF", 18, 40}});
         assert(vid == "eu" && meta.at("disc_id") == "SLES_500.78");
         assert(fs::is_regular_file(out_eu / "SLES_500.78"));
         std::ifstream mf(out_eu / "version.json");
@@ -275,30 +336,42 @@ int main(int argc, char **argv) {
         assert(vid2 == "us-1.1");
 
         bool threw = false;
-        try { (void)df::verify_and_write_program(beu, tmp / "bad", "us-2.0", mock); } catch (const std::exception &) { threw = true; }
+        try {
+            (void)df::verify_and_write_program(beu, tmp / "bad", "us-2.0", mock);
+        } catch (const std::exception &) {
+            threw = true;
+        }
         assert(threw);
 
         fs::path bad_iso = tmp / "unknown.iso";
         std::string cnf = "BOOT2 = cdrom0:\\SLES_500.78;1\nVMODE = PAL\n";
         std::vector<uint8_t> bad_elf(68, 0);
-        bad_elf[0] = 0x7f; bad_elf[1] = 'E'; bad_elf[2] = 'L'; bad_elf[3] = 'F';
+        bad_elf[0] = 0x7f;
+        bad_elf[1] = 'E';
+        bad_elf[2] = 'L';
+        bad_elf[3] = 'F';
         make_iso(bad_iso, {{"SYSTEM.CNF", {cnf.begin(), cnf.end()}}, {"SLES_500.78", bad_elf}});
         threw = false;
-        try { df::run_setup(bad_iso, tmp / "out_bad", std::nullopt, std::nullopt, data_dir); } catch (const std::exception &e) {
+        try {
+            df::run_setup(bad_iso, tmp / "out_bad", std::nullopt, std::nullopt, data_dir);
+        } catch (const std::exception &e) {
             threw = true;
             assert(std::string(e.what()).find("unknown program sha256") != std::string::npos);
         }
         assert(threw);
 
         // Native CHD reading without external chdman across formats.
-        auto raw_disc = make_raw_iso_bytes({{"SYSTEM.CNF", {cnf.begin(), cnf.end()}}, {"SLES_500.78", bad_elf}});
+        auto raw_disc = make_raw_iso_bytes(
+            {{"SYSTEM.CNF", {cnf.begin(), cnf.end()}}, {"SLES_500.78", bad_elf}});
         int fmt_idx = 0;
-        for (auto fmt : {fixture::Format::V4Zlib, fixture::Format::V5Raw, fixture::Format::Cdzl, fixture::Format::Cdlz}) {
+        for (auto fmt : {fixture::Format::V4Zlib, fixture::Format::V5Raw, fixture::Format::Cdzl,
+                         fixture::Format::Cdlz}) {
             auto chd_bytes = fixture::image(raw_disc, fmt, tmp);
             fs::path chd_path = tmp / ("synthetic_" + std::to_string(fmt_idx) + ".chd");
             {
                 std::ofstream out(chd_path, std::ios::binary);
-                out.write(reinterpret_cast<const char *>(chd_bytes.data()), static_cast<std::streamsize>(chd_bytes.size()));
+                out.write(reinterpret_cast<const char *>(chd_bytes.data()),
+                          static_cast<std::streamsize>(chd_bytes.size()));
             }
             {
                 chd::Image img(chd_path);
@@ -316,7 +389,8 @@ int main(int argc, char **argv) {
             }
             threw = false;
             try {
-                df::run_setup(chd_path, tmp / ("out_chd_" + std::to_string(fmt_idx)), std::nullopt, std::nullopt, data_dir);
+                df::run_setup(chd_path, tmp / ("out_chd_" + std::to_string(fmt_idx)), std::nullopt,
+                              std::nullopt, data_dir);
             } catch (const std::exception &e) {
                 threw = true;
                 assert(std::string(e.what()).find("unknown program sha256") != std::string::npos);
@@ -326,7 +400,8 @@ int main(int argc, char **argv) {
             fs::path expanded = tmp / ("expanded_" + std::to_string(fmt_idx) + ".bin");
             threw = false;
             try {
-                df::run_setup(chd_path, tmp / ("out_chd_exp_" + std::to_string(fmt_idx)), std::nullopt, expanded, data_dir);
+                df::run_setup(chd_path, tmp / ("out_chd_exp_" + std::to_string(fmt_idx)),
+                              std::nullopt, expanded, data_dir);
             } catch (const std::exception &e) {
                 threw = true;
                 assert(std::string(e.what()).find("unknown program sha256") != std::string::npos);
@@ -355,9 +430,11 @@ int main(int argc, char **argv) {
     }
 
     // mkconfig and syscalls across multiple versions.
-    for (const auto &[tag, klib_addr] : std::vector<std::pair<std::string, uint32_t>>{{"us-1.1", 0x002cc1c0}, {"eu", 0x002d0080}}) {
+    for (const auto &[tag, klib_addr] : std::vector<std::pair<std::string, uint32_t>>{
+             {"us-1.1", 0x002cc1c0}, {"eu", 0x002d0080}}) {
         fs::path elf_p = tmp / (tag + ".elf");
-        make_synthetic_elf(elf_p, 0x00200008, klib_addr, {{2, "SetGsCrt"}, {-47, "iWakeupThread"}, {75, "GetOsdConfigParam"}});
+        make_synthetic_elf(elf_p, 0x00200008, klib_addr,
+                           {{2, "SetGsCrt"}, {-47, "iWakeupThread"}, {75, "GetOsdConfigParam"}});
         fs::path toml_p = tmp / (tag + ".toml");
         auto [total, over_n, rec_n] = df::generate_config(elf_p, tmp / (tag + "_gen"), toml_p);
         assert(total == 4 && over_n == 1 && rec_n == 3);
@@ -371,7 +448,8 @@ int main(int argc, char **argv) {
         std::ifstream sf(sc_p);
         std::vector<std::string> rows;
         std::string line;
-        while (std::getline(sf, line)) rows.push_back(line);
+        while (std::getline(sf, line))
+            rows.push_back(line);
         assert(rows.size() == 4);
         assert(rows[1].rfind("-47\tiWakeupThread\t", 0) == 0);
         assert(rows[2].rfind("2\tSetGsCrt\t", 0) == 0);

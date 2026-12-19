@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "g_util.h"
-#include "g_geometry.h"
 #include "g_collision.h"
-#include "g_math.h"
-#include "g_rtc.h"
-#include "g_joy.h"
-#include "g_move.h"
-#include "g_state.h"
 #include "g_fx.h"
+#include "g_geometry.h"
+#include "g_joy.h"
 #include "g_level.h"
+#include "g_math.h"
+#include "g_move.h"
+#include "g_rtc.h"
+#include "g_state.h"
+#include "g_util.h"
 #include "g_world.h"
+#include "ps2_runtime.h"
 #include "sys/sys_interp.h"
 #include <bit>
-#include <initializer_list>
-#include "ps2_runtime.h"
 #include <cstdlib>
+#include <initializer_list>
 
 // Data symbols from the same Decomp maps as promoted.tsv.
 struct SystemGlobals {
@@ -24,7 +24,8 @@ struct SystemGlobals {
         mtree, mtreetitle, w_w, cursorstack, cursorstackpos, mmcursor, tiles, zoomtilewcx,
         zoomtiledest, numactivepads, numactiveintlinks, linkmode, curpadnum, lastpadnum,
         padfileinname, padfileoutname, spadalloc, mask_bits, border, cplens, cplext, cpdist, cpdext,
-        lbits, dbits, exit, propLabel, matrixLabel, padFormat, editSteps, gvFormat, memMark, screenHeight;
+        lbits, dbits, exit, propLabel, matrixLabel, padFormat, editSteps, gvFormat, memMark,
+        screenHeight;
     bool earlyUS;
 };
 
@@ -88,14 +89,15 @@ struct Call {
     PS2Runtime *runtime;
     const UtilGlobals &globals;
 
-    uint32_t arg(int i) const { return getRegU32(ctx, 4 + i); }
+    uint32_t arg(int i) const {
+        return getRegU32(ctx, 4 + i);
+    }
     void result(uint32_t value) {
         int64_t extended = static_cast<int32_t>(value);
         std::memcpy(&ctx->r[2], &extended, sizeof extended);
     }
 
-    template<typename T>
-    T *memory(uint32_t address, uint32_t count = 1) const {
+    template <typename T> T *memory(uint32_t address, uint32_t count = 1) const {
         // Native code needs the same contiguous scratchpad as EE loads and DMA.
         // Validate the whole span before returning a pointer, without wrapping.
         const bool scratch = (address >> 28) == 7;
@@ -523,21 +525,45 @@ struct Call {
     void joyFixVal() {
         ctx->f[0] = joy_fix(static_cast<int32_t>(arg(0)), ctx->f[12]);
     }
-    void joyBut() { result(joy_buttons(controller())); }
-    void joyNewBut() { result(controller()->pressed); }
-    void joyReleaseBut() { result(controller()->released); }
-    void joyClearButs() { joy_clear(controller(), arg(1)); }
-    void joyClearAll() { joy_clear_all(controller()); }
-    void joySetCentreZone() { controller()->centre = ctx->f[12]; }
-    void joyGetAxis() { ctx->f[0] = joy_axis(controller(), arg(1)); }
+    void joyBut() {
+        result(joy_buttons(controller()));
+    }
+    void joyNewBut() {
+        result(controller()->pressed);
+    }
+    void joyReleaseBut() {
+        result(controller()->released);
+    }
+    void joyClearButs() {
+        joy_clear(controller(), arg(1));
+    }
+    void joyClearAll() {
+        joy_clear_all(controller());
+    }
+    void joySetCentreZone() {
+        controller()->centre = ctx->f[12];
+    }
+    void joyGetAxis() {
+        ctx->f[0] = joy_axis(controller(), arg(1));
+    }
     void joySetShock() {
         joy_shock(controller(), static_cast<int32_t>(arg(1)), static_cast<int32_t>(arg(2)));
     }
-    void joyGetShockLeft() { result(controller()->left); }
-    void joyGetShockRight() { result(controller()->right); }
-    void joyNewButLOCAL() { result(controller(true)->pressed); }
-    void joyButLOCAL() { result(joy_buttons(controller(true))); }
-    void joyGetAxisLOCAL() { ctx->f[0] = joy_axis(controller(true), arg(1)); }
+    void joyGetShockLeft() {
+        result(controller()->left);
+    }
+    void joyGetShockRight() {
+        result(controller()->right);
+    }
+    void joyNewButLOCAL() {
+        result(controller(true)->pressed);
+    }
+    void joyButLOCAL() {
+        result(joy_buttons(controller(true)));
+    }
+    void joyGetAxisLOCAL() {
+        ctx->f[0] = joy_axis(controller(true), arg(1));
+    }
 
     void bufferAdd(uint32_t bits, unsigned width) {
         auto cursor = memory<uint32_t>(arg(0));
@@ -547,14 +573,30 @@ struct Call {
         auto cursor = memory<uint32_t>(arg(0));
         return joy_read(cursor, memory<uint8_t>(*cursor, width), width);
     }
-    void BuffAddu8() { bufferAdd(arg(1), 1); }
-    void BuffAddu16() { bufferAdd(arg(1), 2); }
-    void BuffAddu32() { bufferAdd(arg(1), 4); }
-    void BuffAddfloat() { bufferAdd(std::bit_cast<uint32_t>(ctx->f[12]), 4); }
-    void BuffRemoveu8() { result(bufferRemove(1)); }
-    void BuffRemoveu16() { result(bufferRemove(2)); }
-    void BuffRemoveu32() { result(bufferRemove(4)); }
-    void BuffRemovefloat() { ctx->f[0] = std::bit_cast<float>(bufferRemove(4)); }
+    void BuffAddu8() {
+        bufferAdd(arg(1), 1);
+    }
+    void BuffAddu16() {
+        bufferAdd(arg(1), 2);
+    }
+    void BuffAddu32() {
+        bufferAdd(arg(1), 4);
+    }
+    void BuffAddfloat() {
+        bufferAdd(std::bit_cast<uint32_t>(ctx->f[12]), 4);
+    }
+    void BuffRemoveu8() {
+        result(bufferRemove(1));
+    }
+    void BuffRemoveu16() {
+        result(bufferRemove(2));
+    }
+    void BuffRemoveu32() {
+        result(bufferRemove(4));
+    }
+    void BuffRemovefloat() {
+        ctx->f[0] = std::bit_cast<float>(bufferRemove(4));
+    }
 
     void calcfloorheight() {
         ctx->f[0] = move_floor_height(point(0), point(1), point(2), ctx->f[12], ctx->f[13]);
@@ -566,58 +608,118 @@ struct Call {
     }
 
     using Row = float[4];
-    Row *matrix(int i) const { return memory<Row>(arg(i), 4); }
-    float *vec(int i, unsigned n = 4) const { return memory<float>(arg(i), n); }
-    uint64_t *seed() const { return memory<uint64_t>(globals.seed); }
-    uint32_t *count() const { return memory<uint32_t>(globals.count); }
-    uint32_t *table() const { return memory<uint32_t>(globals.crc_table, 256); }
+    Row *matrix(int i) const {
+        return memory<Row>(arg(i), 4);
+    }
+    float *vec(int i, unsigned n = 4) const {
+        return memory<float>(arg(i), n);
+    }
+    uint64_t *seed() const {
+        return memory<uint64_t>(globals.seed);
+    }
+    uint32_t *count() const {
+        return memory<uint32_t>(globals.count);
+    }
+    uint32_t *table() const {
+        return memory<uint32_t>(globals.crc_table, 256);
+    }
 
-    void newrndseed() { util_newrndseed(seed(), count(), arg(0)); }
-    void newrnd2() { result(util_newrnd2(seed())); }
-    void newrnd() { result(util_newrnd(seed(), count())); }
-    void crcCalc() { result(util_crcCalc(memory<uint8_t>(arg(0), arg(1)), arg(1), table())); }
-    void crcCheck() { result(util_crcCheck(memory<uint8_t>(arg(0), arg(1)), arg(1), table(), arg(2))); }
-    void PowerOf2() { result(util_PowerOf2(arg(0))); }
+    void newrndseed() {
+        util_newrndseed(seed(), count(), arg(0));
+    }
+    void newrnd2() {
+        result(util_newrnd2(seed()));
+    }
+    void newrnd() {
+        result(util_newrnd(seed(), count()));
+    }
+    void crcCalc() {
+        result(util_crcCalc(memory<uint8_t>(arg(0), arg(1)), arg(1), table()));
+    }
+    void crcCheck() {
+        result(util_crcCheck(memory<uint8_t>(arg(0), arg(1)), arg(1), table(), arg(2)));
+    }
+    void PowerOf2() {
+        result(util_PowerOf2(arg(0)));
+    }
 
-    void matrixTrans() { util_matrixTrans(matrix(0), ctx->f[12], ctx->f[13], ctx->f[14]); }
+    void matrixTrans() {
+        util_matrixTrans(matrix(0), ctx->f[12], ctx->f[13], ctx->f[14]);
+    }
     void matrixScale() {
         float s = ctx->f[12];
         util_matrixScaleSet(matrix(0), s, s, s);
     }
-    void matrixScaleSet() { util_matrixScaleSet(matrix(0), ctx->f[12], ctx->f[13], ctx->f[14]); }
-    void matrixSetTrans() { util_matrixSetTrans(matrix(0), ctx->f[12], ctx->f[13], ctx->f[14]); }
-    void matrixDoScaleX() { util_matrixDoScaleX(matrix(0), ctx->f[12]); }
+    void matrixScaleSet() {
+        util_matrixScaleSet(matrix(0), ctx->f[12], ctx->f[13], ctx->f[14]);
+    }
+    void matrixSetTrans() {
+        util_matrixSetTrans(matrix(0), ctx->f[12], ctx->f[13], ctx->f[14]);
+    }
+    void matrixDoScaleX() {
+        util_matrixDoScaleX(matrix(0), ctx->f[12]);
+    }
     void matrixOrtho() {
         auto f = ctx->f + 12;
         util_matrixOrtho(matrix(0), f[0], f[1], f[2], f[3], f[4], f[5]);
     }
-    void matrixVecMul() { util_matrixVecMul(matrix(0), vec(1, 3)); }
-    void matrixVecRot() { util_matrixVecRot(matrix(0), vec(1, 3)); }
-    void matrixVecTrans() { util_matrixVecTrans(matrix(0), vec(1, 3)); }
-    void matrixVec3Mul4() { util_matrixVec3Mul4(matrix(0), vec(1, 3), vec(2)); }
-    void matrixVecMulAligned() { util_matrixVecMul(matrix(0), vec(1)); }
-    void matrixVecRotAligned() { util_matrixVecRot(matrix(0), vec(1)); }
+    void matrixVecMul() {
+        util_matrixVecMul(matrix(0), vec(1, 3));
+    }
+    void matrixVecRot() {
+        util_matrixVecRot(matrix(0), vec(1, 3));
+    }
+    void matrixVecTrans() {
+        util_matrixVecTrans(matrix(0), vec(1, 3));
+    }
+    void matrixVec3Mul4() {
+        util_matrixVec3Mul4(matrix(0), vec(1, 3), vec(2));
+    }
+    void matrixVecMulAligned() {
+        util_matrixVecMul(matrix(0), vec(1));
+    }
+    void matrixVecRotAligned() {
+        util_matrixVecRot(matrix(0), vec(1));
+    }
     void matrixVec3Mul4Aligned() {
         // VU loads both operands before the store, even for in-place calls.
         float out[4];
         util_matrixVec3Mul4(matrix(0), vec(1), out);
         std::memcpy(vec(2), out, sizeof out);
     }
-    void matrixToQuaternion() { util_matrixToQuaternion(vec(0), matrix(1)); }
+    void matrixToQuaternion() {
+        util_matrixToQuaternion(vec(0), matrix(1));
+    }
     void matrixToQuaternionNew() {
         float out[4];
         util_matrixToQuaternion(out, matrix(1));
         std::memcpy(vec(0), out, sizeof out);
     }
-    void calInbetweenMatrix() { util_calInbetweenMatrix(matrix(1), matrix(2)); }
-    void matrixLerp() { util_matrixLerp(matrix(0), matrix(1), matrix(2), ctx->f[12]); }
-    void quaternionToMatrix() { util_quaternionToMatrix(matrix(0), vec(1)); }
-    void quaternionLerp() { util_quaternionLerp(vec(0), vec(1), vec(2), ctx->f[12]); }
-    void quaternionMul() { util_quaternionMul(vec(0), vec(1), vec(2)); }
-    void quaternionInvert() { util_quaternionInvert(vec(0), vec(1)); }
-    void quaternionNormalise() { util_quaternionNormalise(vec(0)); }
+    void calInbetweenMatrix() {
+        util_calInbetweenMatrix(matrix(1), matrix(2));
+    }
+    void matrixLerp() {
+        util_matrixLerp(matrix(0), matrix(1), matrix(2), ctx->f[12]);
+    }
+    void quaternionToMatrix() {
+        util_quaternionToMatrix(matrix(0), vec(1));
+    }
+    void quaternionLerp() {
+        util_quaternionLerp(vec(0), vec(1), vec(2), ctx->f[12]);
+    }
+    void quaternionMul() {
+        util_quaternionMul(vec(0), vec(1), vec(2));
+    }
+    void quaternionInvert() {
+        util_quaternionInvert(vec(0), vec(1));
+    }
+    void quaternionNormalise() {
+        util_quaternionNormalise(vec(0));
+    }
 
-    float *point(int i) const { return vec(i, 3); }
+    float *point(int i) const {
+        return vec(i, 3);
+    }
     float spill(unsigned i) const {
         return memory<float>(getRegU32(ctx, 29), 2 * i + 1)[2 * i];
     }
@@ -627,7 +729,8 @@ struct Call {
     }
     void matrixLookAt() {
         dfs_matrixLookAt(matrix(0), point(1), point(2), point(3));
-        // The look at is the view state of the next camTick. The last one before it is the view of that tick.
+        // The look at is the view state of the next camTick. The last one before it is the view of
+        // that tick.
         dfs::sys::live_camera().capture(&matrix(0)[0][0]);
     }
     float guestTrig(uint32_t target, float angle) {
@@ -639,14 +742,27 @@ struct Call {
         return nested.f[0];
     }
     GuestTrig trig() {
-        return {this, [](void *self, uint32_t target, float x) {
+        return {this,
+                [](void *self, uint32_t target, float x) {
                     return static_cast<Call *>(self)->guestTrig(target, x);
-                }, globals.sine, globals.cosine, globals.arcsine, globals.arccosine};
+                },
+                globals.sine,
+                globals.cosine,
+                globals.arcsine,
+                globals.arccosine};
     }
-    void matrixRotX() { dfs_matrixAxis(trig(), matrix(0), 0, ctx->f[12]); }
-    void matrixRotY() { dfs_matrixAxis(trig(), matrix(0), 1, ctx->f[12]); }
-    void matrixRotZ() { dfs_matrixAxis(trig(), matrix(0), 2, ctx->f[12]); }
-    void matrixRotZXY() { dfs_matrixRotZXY(trig(), matrix(0), ctx->f[12], ctx->f[13], ctx->f[14]); }
+    void matrixRotX() {
+        dfs_matrixAxis(trig(), matrix(0), 0, ctx->f[12]);
+    }
+    void matrixRotY() {
+        dfs_matrixAxis(trig(), matrix(0), 1, ctx->f[12]);
+    }
+    void matrixRotZ() {
+        dfs_matrixAxis(trig(), matrix(0), 2, ctx->f[12]);
+    }
+    void matrixRotZXY() {
+        dfs_matrixRotZXY(trig(), matrix(0), ctx->f[12], ctx->f[13], ctx->f[14]);
+    }
     void matrixTransRotY() {
         dfs_matrixAxis(trig(), matrix(0), 1, ctx->f[15]);
         matrixSetTrans();
@@ -655,35 +771,45 @@ struct Call {
         dfs_matrixRotZXY(trig(), matrix(0), ctx->f[15], ctx->f[16], ctx->f[17]);
         matrixSetTrans();
     }
-    // The camera player record, from currentplayer. Offsets are from the CamPlayer layout in cam.c, the same in all
-    // three versions.
+    // The camera player record, from currentplayer. Offsets are from the CamPlayer layout in cam.c,
+    // the same in all three versions.
     static constexpr uint32_t kPlayerTanY = 0xfc, kPlayerTanX = 0x100, kPlayerFov = 0x104,
-        kPlayerProjection = 0x6e0, kPlayerCombined = 0x6e8, kPlayerSize = 0x6f0;
+                              kPlayerProjection = 0x6e0, kPlayerCombined = 0x6e8,
+                              kPlayerSize = 0x6f0;
     // Zero when there is no player yet or the pointer is not inside RAM.
     uint32_t viewPlayer() const {
-        if (!ram || !globals.currentplayer) return 0;
+        if (!ram || !globals.currentplayer)
+            return 0;
         const uint32_t player = word(globals.currentplayer);
         const uint32_t offset = player & 0x1fffffffu;
-        if (player < 0x00100000u || (player & 3) || (player >> 28) == 7 || offset > PS2_RAM_SIZE - kPlayerSize)
+        if (player < 0x00100000u || (player & 3) || (player >> 28) == 7 ||
+            offset > PS2_RAM_SIZE - kPlayerSize)
             return 0;
         return player;
     }
     void matrixPerspective() {
         dfs_matrixPerspective(trig(), matrix(0), ctx->f[12], ctx->f[13], ctx->f[14], ctx->f[15]);
-        // The guest takes tanY from the player fov right after this call, so a fov override goes there too.
-        // The scope or weapon zoom field the game asked for is scaled by the override over 60, never flattened to it.
+        // The guest takes tanY from the player fov right after this call, so a fov override goes
+        // there too. The scope or weapon zoom field the game asked for is scaled by the override
+        // over 60, never flattened to it.
         const uint32_t player = viewPlayer();
         if (dfs_viewFovOverride() > 0 && player && word(player + kPlayerProjection) == arg(0))
             *memory<float>(player + kPlayerFov) = dfs_viewFov(ctx->f[13] * 180.0f / 3.14159265f);
     }
-    // Called after every guest matrix multiply. camTick ends by writing the combined matrix of the current player,
-    // after it has set tanX, so that multiply is where the horizontal tangent gets widened with the projection.
+    // Called after every guest matrix multiply. camTick ends by writing the combined matrix of the
+    // current player, after it has set tanX, so that multiply is where the horizontal tangent gets
+    // widened with the projection.
     void viewWiden(uint32_t destination) {
         const uint32_t player = viewPlayer();
-        if (!player || word(player + kPlayerCombined) != destination) return;
-        static struct { uint32_t player; float last[2]; } slots[8];
+        if (!player || word(player + kPlayerCombined) != destination)
+            return;
+        static struct {
+            uint32_t player;
+            float last[2];
+        } slots[8];
         for (auto &slot : slots) {
-            if (slot.player != player && slot.player) continue;
+            if (slot.player != player && slot.player)
+                continue;
             slot.player = player;
             float *tan_x = memory<float>(player + kPlayerTanX);
             *tan_x = dfs_viewTanX(*tan_x, slot.last);
@@ -694,10 +820,18 @@ struct Call {
             return;
         }
     }
-    void matrixroll() { dfs_matrixroll(trig(), matrix(0), point(1), ctx->f[12]); }
-    void matrix2Euler() { dfs_matrix2Euler(trig(), matrix(0), point(1)); }
-    void rot2fquat() { dfs_rot2fquat(trig(), point(0), vec(1)); }
-    void quaternionSlerp() { dfs_quaternionSlerp(trig(), vec(0), vec(1), vec(2), ctx->f[12]); }
+    void matrixroll() {
+        dfs_matrixroll(trig(), matrix(0), point(1), ctx->f[12]);
+    }
+    void matrix2Euler() {
+        dfs_matrix2Euler(trig(), matrix(0), point(1));
+    }
+    void rot2fquat() {
+        dfs_rot2fquat(trig(), point(0), vec(1));
+    }
+    void quaternionSlerp() {
+        dfs_quaternionSlerp(trig(), vec(0), vec(1), vec(2), ctx->f[12]);
+    }
     void quaternionSlerp2() {
         // The endpoint loads qt from the incoming guest frame before initializing it.
         float t = ctx->f[12];
@@ -731,7 +865,8 @@ struct Call {
         return {this, memory<LevelEntry>(globals.levels, 37),
                 [](void *self, uint32_t key) {
                     auto &c = *static_cast<Call *>(self);
-                    if (!c.globals.languages) return key;
+                    if (!c.globals.languages)
+                        return key;
                     return c.languageText(static_cast<int16_t>(key));
                 },
                 [](void *self, uint32_t a, uint32_t b) {
@@ -743,34 +878,57 @@ struct Call {
                     return c.guestCall(c.globals.number, a);
                 }};
     }
-    void lvGetNumFromName() { result(dfs_levelNumber(levels(), arg(0))); }
-    void lvGetNameFromNum() { result(dfs_levelField(levels(), arg(0), LevelName)); }
+    void lvGetNumFromName() {
+        result(dfs_levelNumber(levels(), arg(0)));
+    }
+    void lvGetNameFromNum() {
+        result(dfs_levelField(levels(), arg(0), LevelName));
+    }
     void levelField(LevelField field) {
         result(dfs_levelField(levels(), *memory<uint32_t>(globals.level), field));
     }
-    void lvGetSkyPropNum() { levelField(LevelSky); }
-    void lvGetGlowTexNum() { levelField(LevelGlow); }
-    void lvGetBgCol() { levelField(LevelBackground); }
-    void lvGetARCADESetup() { result(dfs_setup(&globals.setups, arg(0), 0)); }
-    void lvGetSTORYSetup() { result(dfs_setup(&globals.setups, arg(0), 1)); }
+    void lvGetSkyPropNum() {
+        levelField(LevelSky);
+    }
+    void lvGetGlowTexNum() {
+        levelField(LevelGlow);
+    }
+    void lvGetBgCol() {
+        levelField(LevelBackground);
+    }
+    void lvGetARCADESetup() {
+        result(dfs_setup(&globals.setups, arg(0), 0));
+    }
+    void lvGetSTORYSetup() {
+        result(dfs_setup(&globals.setups, arg(0), 1));
+    }
     void lvGetLevelSetup() {
         result(dfs_levelSetup(&globals.setups, arg(0), *memory<int32_t>(globals.game_params + 72)));
     }
 
-    int localPlayers() { return *memory<int32_t>(globals.local_count); }
-    void particleGetScale() { ctx->f[0] = dfs_particleScale(localPlayers()); }
-    void particleGetNum() { result(dfs_particleCount(localPlayers(), arg(0))); }
+    int localPlayers() {
+        return *memory<int32_t>(globals.local_count);
+    }
+    void particleGetScale() {
+        ctx->f[0] = dfs_particleScale(localPlayers());
+    }
+    void particleGetNum() {
+        result(dfs_particleCount(localPlayers(), arg(0)));
+    }
     void particleSetViewmask() {
-        if (arg(0)) *memory<uint32_t>(arg(0) + 48) = arg(1);
+        if (arg(0))
+            *memory<uint32_t>(arg(0) + 48) = arg(1);
     }
     void particleUpdateRate() {
-        if (arg(0)) *memory<int32_t>(arg(0) + 44) = dfs_particleRate(localPlayers(), ctx->f[12]);
+        if (arg(0))
+            *memory<int32_t>(arg(0) + 44) = dfs_particleRate(localPlayers(), ctx->f[12]);
     }
     void getlastinusedlist() {
         auto node = *memory<uint32_t>(globals.groups + arg(0) * 4);
         while (node) {
             auto next = *memory<uint32_t>(node + 68);
-            if (!next) break;
+            if (!next)
+                break;
             node = next;
         }
         result(node);
@@ -790,9 +948,9 @@ struct Call {
     }
 
     int32_t playerLimit() const {
-        return dfs_playerLimit(*memory<int32_t>(globals.game_params + 72),
-                               *memory<uint32_t>(globals.game_params + 80),
-                               *memory<int32_t>(globals.local_count), *memory<int32_t>(globals.active_chars));
+        return dfs_playerLimit(
+            *memory<int32_t>(globals.game_params + 72), *memory<uint32_t>(globals.game_params + 80),
+            *memory<int32_t>(globals.local_count), *memory<int32_t>(globals.active_chars));
     }
     float *stat(uint32_t offset = 0) const {
         if (static_cast<int32_t>(arg(1)) >= playerLimit())
@@ -801,54 +959,97 @@ struct Call {
     }
     float *gunStat() const {
         return static_cast<int32_t>(arg(2)) < 33
-            ? stat(offsetof(PlayerStats, guns) + arg(2) * sizeof(PlayerStats::guns[0])) : nullptr;
+                   ? stat(offsetof(PlayerStats, guns) + arg(2) * sizeof(PlayerStats::guns[0]))
+                   : nullptr;
     }
     float *charStat() const {
         return static_cast<int32_t>(arg(2)) < playerLimit()
-            ? stat(offsetof(PlayerStats, characters) + arg(2) * sizeof(PlayerStats::characters[0])) : nullptr;
+                   ? stat(offsetof(PlayerStats, characters) +
+                          arg(2) * sizeof(PlayerStats::characters[0]))
+                   : nullptr;
     }
-    void StatsGetGun() { auto p = gunStat(); ctx->f[0] = p ? *p : 0; }
-    void StatsGetChar() { auto p = charStat(); ctx->f[0] = p ? *p : 0; }
-    void StatsSetGun() { if (auto p = gunStat()) *p = ctx->f[12]; }
-    void StatsSetChar() { if (auto p = charStat()) *p = ctx->f[12]; }
-    void StatsAddGun() { if (auto p = gunStat()) *p += ctx->f[12]; }
-    void StatsAddChar() { if (auto p = charStat()) *p += ctx->f[12]; }
+    void StatsGetGun() {
+        auto p = gunStat();
+        ctx->f[0] = p ? *p : 0;
+    }
+    void StatsGetChar() {
+        auto p = charStat();
+        ctx->f[0] = p ? *p : 0;
+    }
+    void StatsSetGun() {
+        if (auto p = gunStat())
+            *p = ctx->f[12];
+    }
+    void StatsSetChar() {
+        if (auto p = charStat())
+            *p = ctx->f[12];
+    }
+    void StatsAddGun() {
+        if (auto p = gunStat())
+            *p += ctx->f[12];
+    }
+    void StatsAddChar() {
+        if (auto p = charStat())
+            *p += ctx->f[12];
+    }
     void StatsResetStruct() {
         dfs_resetStatsRow(memory<PlayerStats>(arg(0)), *memory<float>(globals.stat_limit - 4));
     }
     void StatsReset() {
-        dfs_resetStats(memory<PlayerStats>(globals.stats, 14), *memory<float>(globals.stat_limit - 4));
+        dfs_resetStats(memory<PlayerStats>(globals.stats, 14),
+                       *memory<float>(globals.stat_limit - 4));
     }
-    void StatsRestart() { StatsReset(); }
+    void StatsRestart() {
+        StatsReset();
+    }
     StatColumn column() const {
         int limit = playerLimit();
         int count = static_cast<int32_t>(arg(1));
         int rows = limit < count ? limit : count;
         if (rows <= 0)
             return {nullptr, 0};
-        return {memory<float>(globals.stats + arg(0) * 4, (rows - 1) * (StatsStride / 4) + 1), rows};
+        return {memory<float>(globals.stats + arg(0) * 4, (rows - 1) * (StatsStride / 4) + 1),
+                rows};
     }
     void StatsSet() {
-        if (auto value = stat()) *value = ctx->f[12];
+        if (auto value = stat())
+            *value = ctx->f[12];
     }
     void StatsAdd() {
-        if (auto value = stat()) *value += ctx->f[12];
+        if (auto value = stat())
+            *value += ctx->f[12];
     }
     void StatsGet() {
         auto value = stat();
         ctx->f[0] = value ? *value : 0.0f;
     }
-    void StatsGetMax() { result(dfs_statExtreme(column(), arg(1), -1.0f, true)); }
+    void StatsGetMax() {
+        result(dfs_statExtreme(column(), arg(1), -1.0f, true));
+    }
     void StatsGetMin() {
         result(dfs_statExtreme(column(), arg(1), *memory<float>(globals.stat_limit), false));
     }
-    void StatsGetAverage() { ctx->f[0] = dfs_statAverage(column(), arg(1)); }
-    void camSetMode() { *memory<uint32_t>(globals.camera) = arg(0); }
-    void camGetMode() { result(*memory<uint32_t>(globals.camera)); }
-    void timePause() { dfs_timePause(memory<int32_t>(globals.paused), arg(0)); }
-    void timeGetPause() { result(*memory<int32_t>(globals.paused) != 0); }
-    void bulletGetGroupType() { result(dfs_bulletGetGroupType(arg(0))); }
-    void bulletTypeExplosive() { result(dfs_bulletTypeExplosive(arg(0))); }
+    void StatsGetAverage() {
+        ctx->f[0] = dfs_statAverage(column(), arg(1));
+    }
+    void camSetMode() {
+        *memory<uint32_t>(globals.camera) = arg(0);
+    }
+    void camGetMode() {
+        result(*memory<uint32_t>(globals.camera));
+    }
+    void timePause() {
+        dfs_timePause(memory<int32_t>(globals.paused), arg(0));
+    }
+    void timeGetPause() {
+        result(*memory<int32_t>(globals.paused) != 0);
+    }
+    void bulletGetGroupType() {
+        result(dfs_bulletGetGroupType(arg(0)));
+    }
+    void bulletTypeExplosive() {
+        result(dfs_bulletTypeExplosive(arg(0)));
+    }
     void insertBullet(bool head) {
         auto end = memory<int32_t>((head ? globals.head : globals.tail) + arg(1) * 4);
         auto links = *memory<uint32_t>(globals.bullets) + 4;
@@ -856,46 +1057,73 @@ struct Call {
         auto neighbor = memory<BulletLinks>(links + static_cast<uint32_t>(*end) * BulletStride);
         dfs_insertBullet(node, neighbor, end, arg(0), head);
     }
-    void addhead() { insertBullet(true); }
-    void addtail() { insertBullet(false); }
+    void addhead() {
+        insertBullet(true);
+    }
+    void addtail() {
+        insertBullet(false);
+    }
     void axisQuaternion(unsigned axis) {
         auto q = vec(0);
         float half = ctx->f[12] * 0.5f;
         float cosine = guestTrig(globals.cosine, half);
         dfs_axisQuaternion(q, axis, cosine, guestTrig(globals.sine, half));
     }
-    void rotx2fquat() { axisQuaternion(1); }
-    void roty2fquat() { axisQuaternion(2); }
-    void rotz2fquat() { axisQuaternion(3); }
-    void v3Normalize() { dfs_v3Normalize(point(0), point(1)); }
-    void v3NormalizeFaster() { dfs_v3NormalizeFaster(point(0), point(1)); }
-    void bcd2int() { result(dfs_bcd2int(arg(0))); }
-    void int2bcd() { result(dfs_int2bcd(arg(0))); }
-    void clock2u32() { result(dfs_clock2u32(memory<uint8_t>(arg(0), 8))); }
-    void u322clock() { dfs_u322clock(memory<uint8_t>(arg(0), 8), arg(1)); }
+    void rotx2fquat() {
+        axisQuaternion(1);
+    }
+    void roty2fquat() {
+        axisQuaternion(2);
+    }
+    void rotz2fquat() {
+        axisQuaternion(3);
+    }
+    void v3Normalize() {
+        dfs_v3Normalize(point(0), point(1));
+    }
+    void v3NormalizeFaster() {
+        dfs_v3NormalizeFaster(point(0), point(1));
+    }
+    void bcd2int() {
+        result(dfs_bcd2int(arg(0)));
+    }
+    void int2bcd() {
+        result(dfs_int2bcd(arg(0)));
+    }
+    void clock2u32() {
+        result(dfs_clock2u32(memory<uint8_t>(arg(0), 8)));
+    }
+    void u322clock() {
+        dfs_u322clock(memory<uint8_t>(arg(0), 8), arg(1));
+    }
     void bubbleSort() {
         int n = static_cast<int32_t>(arg(2));
-        if (n <= 0) return;
+        if (n <= 0)
+            return;
         auto out = memory<uint32_t>(arg(1), n);
         dfs_bubbleSort(memory<int32_t>(arg(0), 2 * n), out, n, arg(0));
     }
-    float *circleNormal() const { return arg(0) ? vec(0, 2) : nullptr; }
+    float *circleNormal() const {
+        return arg(0) ? vec(0, 2) : nullptr;
+    }
     void hittestMoveCircleToPoint() {
         auto f = ctx->f + 12;
-        ctx->f[0] = dfs_hittestMoveCircleToPoint(f[0], f[1], f[2], f[3], f[4], f[5], f[6],
-                                                circleNormal());
+        ctx->f[0] =
+            dfs_hittestMoveCircleToPoint(f[0], f[1], f[2], f[3], f[4], f[5], f[6], circleNormal());
     }
     void hittestMoveCircleToLine() {
         auto f = ctx->f + 12;
-        ctx->f[0] = dfs_hittestMoveCircleToLine(f[0], f[1], f[2], f[3], f[4], f[5], f[6],
-                                               f[7], spill(0), circleNormal());
+        ctx->f[0] = dfs_hittestMoveCircleToLine(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7],
+                                                spill(0), circleNormal());
     }
     void hittestMoveCircleToCircle() {
         auto f = ctx->f + 12;
-        ctx->f[0] = dfs_hittestMoveCircleToCircle(f[0], f[1], f[2], f[3], f[4], f[5], f[6],
-                                                 f[7], circleNormal());
+        ctx->f[0] = dfs_hittestMoveCircleToCircle(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7],
+                                                  circleNormal());
     }
-    void hittestLineBox() { result(dfs_hittestLineBox(point(0), point(1), point(2), point(3))); }
+    void hittestLineBox() {
+        result(dfs_hittestLineBox(point(0), point(1), point(2), point(3)));
+    }
     void hittestLineTri() {
         result(dfs_hittestLineTri(point(0), point(1), point(2), point(3), point(4),
                                   optionalPoint(5), optionalPoint(6)));
@@ -909,14 +1137,15 @@ struct Call {
         auto indices = memory<uint8_t>(arg(3), n);
         unsigned last = 0;
         for (unsigned i = 0; i < n; ++i)
-            if (indices[i] > last) last = indices[i];
-        result(dfs_hittestLinePoly(point(0), point(1), memory<float[3]>(arg(2), last + 1),
-                                   indices, n, point(5), optionalPoint(6), optionalPoint(7)));
+            if (indices[i] > last)
+                last = indices[i];
+        result(dfs_hittestLinePoly(point(0), point(1), memory<float[3]>(arg(2), last + 1), indices,
+                                   n, point(5), optionalPoint(6), optionalPoint(7)));
     }
     void hittestLineCyl() {
         auto f = ctx->f + 12;
-        result(dfs_hittestLineCyl(point(0), point(1), f[0], f[1], f[2], f[3], f[4],
-                                  f[5], f[6], f[7], spill(0), spill(1), spill(2)));
+        result(dfs_hittestLineCyl(point(0), point(1), f[0], f[1], f[2], f[3], f[4], f[5], f[6],
+                                  f[7], spill(0), spill(1), spill(2)));
     }
     void HitTestLineCylinder() {
         result(dfs_HitTestLineCylinder(point(0), point(1), point(2), point(3), ctx->f[12],
@@ -926,15 +1155,19 @@ struct Call {
         ctx->f[0] = dfs_HitTestDistanceLineSegmentToLineSegmentSquared(
             point(0), point(1), point(2), point(3), optionalPoint(4), optionalPoint(5));
     }
-    float *optionalPoint(int i) const { return arg(i) ? point(i) : nullptr; }
-    void hittestBoxBox() { result(geom_boxBox(point(0), point(1), point(2), point(3))); }
+    float *optionalPoint(int i) const {
+        return arg(i) ? point(i) : nullptr;
+    }
+    void hittestBoxBox() {
+        result(geom_boxBox(point(0), point(1), point(2), point(3)));
+    }
     void HitTestLineSphere() {
-        result(geom_lineSphere(point(0), point(1), point(2), ctx->f[12],
-                               optionalPoint(3), optionalPoint(4)));
+        result(geom_lineSphere(point(0), point(1), point(2), ctx->f[12], optionalPoint(3),
+                               optionalPoint(4)));
     }
     void HitTestLineBox() {
-        result(geom_lineBox(point(0), point(1), point(2), point(3),
-                            optionalPoint(4), optionalPoint(5)));
+        result(geom_lineBox(point(0), point(1), point(2), point(3), optionalPoint(4),
+                            optionalPoint(5)));
     }
     void HitTestDistancePointToLineSquared() {
         ctx->f[0] = geom_pointLine(point(0), point(1), point(2), optionalPoint(3));
@@ -943,7 +1176,7 @@ struct Call {
         ctx->f[0] = geom_pointSegment(point(0), point(1), point(2), optionalPoint(3));
     }
     void HitTestDistanceLineSegmentToPlane() {
-        ctx->f[0] = geom_segmentPlane(point(0), point(1), point(2), point(3),
-                                      optionalPoint(4), optionalPoint(5));
+        ctx->f[0] = geom_segmentPlane(point(0), point(1), point(2), point(3), optionalPoint(4),
+                                      optionalPoint(5));
     }
 };

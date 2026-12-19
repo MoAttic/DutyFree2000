@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <span>
 #include "vu/vu1.h"
+#include <span>
 
 struct VU1PairContext;
 

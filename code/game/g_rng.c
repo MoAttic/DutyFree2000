@@ -24,11 +24,16 @@ void game_rng_pin(uint32_t value) {
     g_pin_value = value;
 }
 
-void game_rng_unpin(void) { g_pinned = 0; }
+void game_rng_unpin(void) {
+    g_pinned = 0;
+}
 
 int game_rng_pinned(uint32_t *value) {
-    if (g_pinned && value) *value = g_pin_value;
+    if (g_pinned && value)
+        *value = g_pin_value;
     return g_pinned;
 }
 
-uint64_t game_rng_draws(void) { return g_draws; }
+uint64_t game_rng_draws(void) {
+    return g_draws;
+}

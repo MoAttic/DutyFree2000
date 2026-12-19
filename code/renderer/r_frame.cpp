@@ -7,9 +7,11 @@
 #include <vector>
 
 namespace dfs::renderer {
-// Any positive size whose pixels match it. The count is checked in 64 bits so no size can wrap to a small count.
+// Any positive size whose pixels match it. The count is checked in 64 bits so no size can wrap to a
+// small count.
 bool Frame::valid() const {
-    if (size.w <= 0 || size.h <= 0) return false;
+    if (size.w <= 0 || size.h <= 0)
+        return false;
     const uint64_t count = uint64_t(size.w) * uint64_t(size.h);
     return count <= SIZE_MAX && pixels.size() == size_t(count);
 }
@@ -28,12 +30,14 @@ constexpr auto crc_table = [] {
 
 uint32_t crc32_update(uint32_t crc, std::span<const uint8_t> data) {
     crc = ~crc;
-    for (auto byte : data) crc = crc_table[(crc ^ byte) & 255] ^ (crc >> 8);
+    for (auto byte : data)
+        crc = crc_table[(crc ^ byte) & 255] ^ (crc >> 8);
     return ~crc;
 }
 
 void put32(std::vector<uint8_t> &out, uint32_t value) {
-    for (int shift = 24; shift >= 0; shift -= 8) out.push_back(value >> shift);
+    for (int shift = 24; shift >= 0; shift -= 8)
+        out.push_back(value >> shift);
 }
 
 void chunk(FILE *file, const char (&type)[5], const std::vector<uint8_t> &data) {
@@ -42,22 +46,27 @@ void chunk(FILE *file, const char (&type)[5], const std::vector<uint8_t> &data) 
     header.insert(header.end(), type, type + 4);
     auto crc = crc32_update(0, std::span(header).subspan(4));
     std::fwrite(header.data(), 1, header.size(), file);
-    if (!data.empty()) std::fwrite(data.data(), 1, data.size(), file);
+    if (!data.empty())
+        std::fwrite(data.data(), 1, data.size(), file);
     header.clear();
     put32(header, crc32_update(crc, data));
     std::fwrite(header.data(), 1, header.size(), file);
 }
-}  // namespace
+} // namespace
 
 static uint64_t count;
-uint64_t captured() { return count; }
+uint64_t captured() {
+    return count;
+}
 
 bool capture(const char *path, Frame frame) {
-    if (!path || !frame.valid()) return false;
+    if (!path || !frame.valid())
+        return false;
     const auto [px, size] = frame;
     const auto [w, h] = size;
     FILE *f = std::fopen(path, "wb");
-    if (!f) return false;
+    if (!f)
+        return false;
     static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
     std::fwrite(sig, 1, 8, f);
     std::vector<uint8_t> ihdr;
@@ -81,7 +90,10 @@ bool capture(const char *path, Frame frame) {
     z.reserve(raw.size() + 6 + 5 * ((raw.size() + 65534) / 65535));
     size_t pos = 0;
     uint32_t a = 1, b = 0;
-    for (uint8_t v : raw) { a = (a + v) % 65521; b = (b + a) % 65521; }
+    for (uint8_t v : raw) {
+        a = (a + v) % 65521;
+        b = (b + a) % 65521;
+    }
     while (pos < raw.size()) {
         size_t n = std::min<size_t>(65535, raw.size() - pos);
         bool last = pos + n >= raw.size();
@@ -97,27 +109,33 @@ bool capture(const char *path, Frame frame) {
     chunk(f, "IDAT", z);
     chunk(f, "IEND", {});
     bool failed = std::ferror(f);
-    if (std::fclose(f) != 0 || failed) return false;
+    if (std::fclose(f) != 0 || failed)
+        return false;
     ++count;
     return true;
 }
 
 void submit(uint64_t vsync, Frame frame) {
-    if (!frame.valid()) return;
+    if (!frame.valid())
+        return;
     static const char *dir = std::getenv("TS_CAPTURE");
-    static int every = std::getenv("TS_CAPTURE_EVERY") ? std::atoi(std::getenv("TS_CAPTURE_EVERY")) : 60;
+    static int every =
+        std::getenv("TS_CAPTURE_EVERY") ? std::atoi(std::getenv("TS_CAPTURE_EVERY")) : 60;
     static int maxn = std::getenv("TS_CAPTURE_MAX") ? std::atoi(std::getenv("TS_CAPTURE_MAX")) : 40;
     static int saved;
     if (dir && every > 0 && vsync % every == 0 && saved < maxn) {
         char name[40];
         std::snprintf(name, sizeof name, "frame_%06llu.png", (unsigned long long)vsync);
         const auto path = std::filesystem::path(dir) / name;
-        if (capture(path.string().c_str(), frame)) ++saved;
-        else std::fprintf(stderr, "Cannot capture %s\n", path.string().c_str());
+        if (capture(path.string().c_str(), frame))
+            ++saved;
+        else
+            std::fprintf(stderr, "Cannot capture %s\n", path.string().c_str());
     }
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     static const bool window = std::getenv("TS_WINDOW") != nullptr;
-    if (window) present(frame);
+    if (window)
+        present(frame);
 #endif
 }
-}
+} // namespace dfs::renderer

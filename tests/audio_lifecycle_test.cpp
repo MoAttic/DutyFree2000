@@ -5,10 +5,14 @@
 using namespace dfs::sys;
 
 static int pulls;
-static void pull(int16_t *, size_t) { ++pulls; }
+static void pull(int16_t *, size_t) {
+    ++pulls;
+}
 
 struct FakeAudio {
-    struct Stream { AudioPull *callback; };
+    struct Stream {
+        AudioPull *callback;
+    };
     static inline Stream live{};
     static inline int starts, stops;
     static inline bool fail;
@@ -16,7 +20,8 @@ struct FakeAudio {
     static Stream *start(int rate, AudioPull *callback) {
         assert(!live.callback && rate == 48000 && *callback == pull);
         ++starts;
-        if (fail) return nullptr;
+        if (fail)
+            return nullptr;
         live.callback = callback;
         return &live;
     }

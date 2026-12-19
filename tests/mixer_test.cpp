@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Unit tests for SPU2 ADPCM decoding, voice playback, STREAM .MSC playback, stereo mixing, and headless silence.
+// Unit tests for SPU2 ADPCM decoding, voice playback, STREAM .MSC playback, stereo mixing, and
+// headless silence.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -16,31 +17,54 @@
 #include "iop/sound.h"
 
 uint8_t *g_ram;
-struct Missing : std::runtime_error { using std::runtime_error::runtime_error; };
-[[noreturn]] void shim_missing(const std::string &what) { throw Missing(what); }
+struct Missing : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+[[noreturn]] void shim_missing(const std::string &what) {
+    throw Missing(what);
+}
 void k_call_guest(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
 
 static unsigned g_checks, g_failures;
-#define CHECK(x) do { ++g_checks; if (!(x)) { ++g_failures; std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
+#define CHECK(x)                                                                                   \
+    do {                                                                                           \
+        ++g_checks;                                                                                \
+        if (!(x)) {                                                                                \
+            ++g_failures;                                                                          \
+            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x);                      \
+        }                                                                                          \
+    } while (0)
 
-static void wr32(uint32_t a, uint32_t v) { std::memcpy(g_ram + a, &v, 4); }
-static bool sd_call(uint32_t fn, uint32_t a0 = 0, uint32_t a1 = 0, uint32_t a2 = 0, uint32_t a3 = 0, uint32_t a4 = 0) {
-    wr32(0x1000, 0x1000); wr32(0x1004, a0); wr32(0x1008, a1); wr32(0x100c, a2); wr32(0x1010, a3); wr32(0x1014, a4);
+static void wr32(uint32_t a, uint32_t v) {
+    std::memcpy(g_ram + a, &v, 4);
+}
+static bool sd_call(uint32_t fn, uint32_t a0 = 0, uint32_t a1 = 0, uint32_t a2 = 0, uint32_t a3 = 0,
+                    uint32_t a4 = 0) {
+    wr32(0x1000, 0x1000);
+    wr32(0x1004, a0);
+    wr32(0x1008, a1);
+    wr32(0x100c, a2);
+    wr32(0x1010, a3);
+    wr32(0x1014, a4);
     return sound_serve(0x80000701, fn, 0x1000, 64, 0x1000, 16, 0, 0);
 }
-static bool stream_call(uint32_t fn, uint32_t send = 0x1000, uint32_t ssize = 16, uint32_t recv = 0x1000, uint32_t rsize = 64) {
+static bool stream_call(uint32_t fn, uint32_t send = 0x1000, uint32_t ssize = 16,
+                        uint32_t recv = 0x1000, uint32_t rsize = 64) {
     return sound_serve(0x534a4521, fn, send, ssize, recv, rsize, 0, 0);
 }
 
-static void make_adpcm_block(uint8_t blk[16], uint8_t filter, uint8_t shift, uint8_t flags, int8_t nibble) {
+static void make_adpcm_block(uint8_t blk[16], uint8_t filter, uint8_t shift, uint8_t flags,
+                             int8_t nibble) {
     blk[0] = static_cast<uint8_t>(((filter & 0x0f) << 4) | (shift & 0x0f));
     blk[1] = flags;
     uint8_t n = static_cast<uint8_t>(nibble & 0x0f);
     uint8_t pair = static_cast<uint8_t>(n | (n << 4));
-    for (int i = 2; i < 16; ++i) blk[i] = pair;
+    for (int i = 2; i < 16; ++i)
+        blk[i] = pair;
 }
 
-static void dirrec(std::vector<uint8_t> &d, uint32_t lba, uint32_t size, uint8_t flags, const std::string &name) {
+static void dirrec(std::vector<uint8_t> &d, uint32_t lba, uint32_t size, uint8_t flags,
+                   const std::string &name) {
     size_t at = d.size();
     uint8_t len = static_cast<uint8_t>(33 + name.size() + ((name.size() & 1) ? 0 : 1));
     d.resize(at + len, 0);
@@ -93,7 +117,8 @@ static void test_adpcm_decoder() {
 
     // Filter 0, negative nibble (-2 * 256 = -512 at shift 4).
     make_adpcm_block(blk, 0, 4, 1, -2);
-    h1 = 0; h2 = 0;
+    h1 = 0;
+    h2 = 0;
     fl = audio_decode_adpcm_block(blk, out, h1, h2);
     CHECK(fl == 1);
     CHECK(out[0] == -512 && out[27] == -512);
@@ -101,7 +126,8 @@ static void test_adpcm_decoder() {
     // Filters 1..4 accumulate history cleanly and saturate within [-32768, 32767].
     for (uint8_t filt = 1; filt <= 4; ++filt) {
         make_adpcm_block(blk, filt, 2, 0, 5);
-        h1 = 1000; h2 = -500;
+        h1 = 1000;
+        h2 = -500;
         audio_decode_adpcm_block(blk, out, h1, h2);
         CHECK(out[0] > 1000);
         CHECK(out[27] <= 32767 && out[27] >= -32768);
@@ -109,7 +135,8 @@ static void test_adpcm_decoder() {
 
     // Shift > 12 clamps to shift 9 (nibble * 8) and saturates at +32767 for large predictors.
     make_adpcm_block(blk, 0, 15, 2, 4);
-    h1 = 0; h2 = 0;
+    h1 = 0;
+    h2 = 0;
     fl = audio_decode_adpcm_block(blk, out, h1, h2);
     CHECK(fl == 2);
     CHECK(out[0] == 32);
@@ -151,7 +178,7 @@ static void test_spu2_voices() {
     std::vector<int16_t> pcm(128 * 2, 0);
     audio_render_frames(pcm.data(), 64);
     CHECK(pcm[2] > 400 && pcm[3] == 0); // stereo panning: L non-zero, R zero
-    CHECK(sound_voice_keys(0) == 0);     // 56 samples < 64 frames => one-shot ended and set ENDX
+    CHECK(sound_voice_keys(0) == 0);    // 56 samples < 64 frames => one-shot ended and set ENDX
     CHECK((sound_voice_endx(0) & 1u) == 1u);
 
     // Pitch test & loop repeat test: block 0 (flag 4), block 1 (flag 3 = end+repeat).
@@ -182,8 +209,8 @@ static void test_stream_msc_and_saturation(const std::string &scratch_dir) {
     // Build a 0x10000-byte stereo .MSC pair: L (+512) in first 0x8000, R (-512) in second 0x8000.
     std::vector<uint8_t> msc(0x10000, 0);
     for (size_t off = 0; off < 0x8000; off += 16) {
-        make_adpcm_block(&msc[off], 0, 4, 0, 4);            // L = +1024
-        make_adpcm_block(&msc[0x8000 + off], 0, 4, 0, -4);  // R = -1024
+        make_adpcm_block(&msc[off], 0, 4, 0, 4);           // L = +1024
+        make_adpcm_block(&msc[0x8000 + off], 0, 4, 0, -4); // R = -1024
     }
     std::string iso = make_msc_disc(scratch_dir, msc);
     CHECK(cd_open(iso.c_str()));
@@ -217,8 +244,8 @@ static void test_stream_msc_and_saturation(const std::string &scratch_dir) {
     CHECK(sd_call(0x8010, 0x0980, 0x3fff));
     CHECK(sd_call(0x8010, 0x0a80, 0x3fff));
     uint8_t loud[32]{};
-    make_adpcm_block(loud, 0, 0, 4, 7);       // 7 * 4096 = +28672
-    make_adpcm_block(loud + 16, 0, 0, 3, 7);  // loop
+    make_adpcm_block(loud, 0, 0, 4, 7);      // 7 * 4096 = +28672
+    make_adpcm_block(loud + 16, 0, 0, 3, 7); // loop
     sound_iop_write(0x00200000, loud, sizeof loud);
     CHECK(sd_call(0x80d0, 1, 0, 0x00200000, 0x5010, sizeof loud));
     for (unsigned v = 0; v < 2u; ++v) {

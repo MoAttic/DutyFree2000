@@ -29,7 +29,8 @@ int main() {
     try {
         sys::run(1 << 20, []() -> int { throw std::runtime_error("test"); });
         assert(false);
-    } catch (const std::runtime_error &) {}
+    } catch (const std::runtime_error &) {
+    }
 
     char dir[] = "profile.XXXXXX";
     assert(mkdtemp(dir));
@@ -47,10 +48,13 @@ int main() {
 
     char digest[65];
     Com_SHA256(nullptr, 0, digest);
-    assert(std::string_view(digest) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    assert(std::string_view(digest) ==
+           "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     Com_SHA256("abc", 3, digest);
-    assert(std::string_view(digest) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert(std::string_view(digest) ==
+           "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     std::string message(1000000, 'a');
     Com_SHA256(message.data(), message.size(), digest);
-    assert(std::string_view(digest) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    assert(std::string_view(digest) ==
+           "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
 }

@@ -4,10 +4,10 @@
 #ifdef DF_GUI_INSTALLER
 #include "editions.h"
 #include "uninstall.h"
-#include <shimmy/desktop.h>
 #include <array>
-#include <vector>
 #include <cstdio>
+#include <shimmy/desktop.h>
+#include <vector>
 
 extern "C" {
 extern const uint8_t _binary_dutyfree2000_title_png_start[], _binary_dutyfree2000_title_png_end[];
@@ -16,8 +16,7 @@ extern const uint8_t _binary_game_png_start[], _binary_game_png_end[];
 }
 
 namespace installer {
-template<class Action>
-bool attempt(char *error, size_t cap, Action action) {
+template <class Action> bool attempt(char *error, size_t cap, Action action) {
     try {
         action();
         return true;
@@ -33,7 +32,8 @@ inline size_t bytes(const uint8_t *first, const uint8_t *last) {
 
 inline void write_icon(const fs::path &root) {
     auto icon = output(root / "dutyfree2000.png");
-    icon.write(reinterpret_cast<const char *>(_binary_game_png_start), bytes(_binary_game_png_start, _binary_game_png_end));
+    icon.write(reinterpret_cast<const char *>(_binary_game_png_start),
+               bytes(_binary_game_png_start, _binary_game_png_end));
     icon.close();
 }
 
@@ -66,7 +66,8 @@ inline int run_setup(int argc, char **argv) {
             paths.emplace_back(std::string(edition.key) + "/" + name);
     }
     std::vector<const char *> keep;
-    for (auto &path : paths) keep.push_back(path.c_str());
+    for (auto &path : paths)
+        keep.push_back(path.c_str());
     game.preserved_user_paths = keep.data();
     game.preserved_user_path_count = keep.size();
     game.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
@@ -76,11 +77,12 @@ inline int run_setup(int argc, char **argv) {
                              char *error, size_t cap, void *) {
         return attempt(error, cap, [&] {
             auto id = validate_disc(path);
-            for (auto &edition : versions) if (edition.key == id) {
-                std::snprintf(key, n, "%s", edition.key);
-                std::snprintf(label, m, "%s", edition.name);
-                return;
-            }
+            for (auto &edition : versions)
+                if (edition.key == id) {
+                    std::snprintf(key, n, "%s", edition.key);
+                    std::snprintf(label, m, "%s", edition.name);
+                    return;
+                }
             throw std::runtime_error("Unsupported edition. Choose another disc.");
         });
     };
@@ -89,13 +91,18 @@ inline int run_setup(int argc, char **argv) {
         return attempt(error, cap, [&] {
             fs::path root = fs::path(stage).parent_path();
             if (!edition || !*edition || !root.is_absolute() || root == root.root_path())
-                throw std::runtime_error("Invalid destination. Choose an edition folder under your profile.");
+                throw std::runtime_error(
+                    "Invalid destination. Choose an edition folder under your profile.");
             auto target = root / edition;
             if (fs::exists(target) && !installer::directory(target))
                 throw std::runtime_error("Invalid edition folder. Choose another location.");
-            extract(source, stage, [&](int value, const std::string &step) {
-                if (report) report(value, step.c_str(), data);
-            }, edition);
+            extract(
+                source, stage,
+                [&](int value, const std::string &step) {
+                    if (report)
+                        report(value, step.c_str(), data);
+                },
+                edition);
         });
     };
     game.install_binary = [](const ShimmyGameDescriptor *, const char *root, const char *edition,
@@ -107,18 +114,21 @@ inline int run_setup(int argc, char **argv) {
             write_bundled_files(root);
         });
     };
-    game.register_shortcuts = [](const ShimmyGameDescriptor *desc, const char *, const char *, const char *icon,
-                                 bool desktop, bool menu, char *error, size_t cap, void *data) {
+    game.register_shortcuts = [](const ShimmyGameDescriptor *desc, const char *, const char *,
+                                 const char *icon, bool desktop, bool menu, char *error, size_t cap,
+                                 void *data) {
         auto dir = static_cast<fs::path *>(data)->string();
         char binary[4096]{};
         return shimmy_desktop_clean_binary_path(desc, dir.c_str(), binary, sizeof binary) &&
-               shimmy_desktop_register_shortcuts(desc, dir.c_str(), binary, icon, desktop, menu, error, cap);
+               shimmy_desktop_register_shortcuts(desc, dir.c_str(), binary, icon, desktop, menu,
+                                                 error, cap);
     };
-    game.launch_game = [](const ShimmyGameDescriptor *desc, const char *, const char *,
-                          char *error, size_t cap, void *data) {
+    game.launch_game = [](const ShimmyGameDescriptor *desc, const char *, const char *, char *error,
+                          size_t cap, void *data) {
         auto &dir = *static_cast<fs::path *>(data);
         char binary[4096]{};
-        return shimmy_desktop_clean_binary_path(desc, dir.string().c_str(), binary, sizeof binary) &&
+        return shimmy_desktop_clean_binary_path(desc, dir.string().c_str(), binary,
+                                                sizeof binary) &&
                shimmy_desktop_launch_binary(binary, dir.string().c_str(), error, cap);
     };
     return shimmy_installer_main(&game, argc, argv);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "ui_public.h"
 #include "sys/sys_public.h"
+#include "ui_public.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -10,27 +10,32 @@ namespace sys = dfs::sys;
 
 namespace {
 
-// The canonical font once the sink has registered its atlas, null when there is no font from the disc or the sink
-// cannot use it.
+// The canonical font once the sink has registered its atlas, null when there is no font from the
+// disc or the sink cannot use it.
 const dfs::ui::GameFont *ready_font(dfs::ui::QuadSink &sink) {
     const auto *font = dfs::ui::game_font();
-    if (!font || !font->valid() || !sink.use_font(*font)) return nullptr;
+    if (!font || !font->valid() || !sink.use_font(*font))
+        return nullptr;
     return font;
 }
 
 } // namespace
 
-void MenuRenderer::draw_canonical(int x, int y, float sx, float sy, std::string_view str, uint32_t color) {
+void MenuRenderer::draw_canonical(int x, int y, float sx, float sy, std::string_view str,
+                                  uint32_t color) {
     const auto *font = ready_font(sink);
-    if (!font) return;
+    if (!font)
+        return;
     float cx = float(x);
     for (size_t i = 0; i < str.size(); ++i) {
         const unsigned idx = static_cast<unsigned char>(str[i]) - 32u;
-        if (idx >= 96u) continue;
+        if (idx >= 96u)
+            continue;
         const auto &g = font->glyphs[idx];
         int adv = g.w;
         if (str[i] != ' ') {
-            if (i + 1 < str.size()) adv += font->kerning(str[i], str[i + 1]);
+            if (i + 1 < str.size())
+                adv += font->kerning(str[i], str[i + 1]);
             if (g.w > 0 && g.h > 0) {
                 const sys::Rect src{g.x, g.y, g.w, g.h};
                 const sys::Rect dst{
@@ -62,7 +67,8 @@ void MenuRenderer::text(int x, int y, int scale, std::string_view str, uint32_t 
         draw_canonical(x, y, sx, sy, str, color);
         return;
     }
-    // Fallback host glyphs for headless tests without a disc image. Five rows of five pixels, each a native quad.
+    // Fallback host glyphs for headless tests without a disc image. Five rows of five pixels, each
+    // a native quad.
     for (unsigned char c : str) {
         const auto glyph = prompt_glyph(c);
         for (int row = 0; row < 5; ++row)
@@ -74,12 +80,14 @@ void MenuRenderer::text(int x, int y, int scale, std::string_view str, uint32_t 
 }
 
 void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate) {
-    if (rate == 0 || viewport.w <= 0 || viewport.h <= 0) return;
+    if (rate == 0 || viewport.w <= 0 || viewport.h <= 0)
+        return;
     const std::string label = std::to_string(rate) + " FPS";
     const int x = std::max(12, viewport.w / 40);
     const int y = std::max(10, viewport.h / 36);
     if (const auto *font = ready_font(sink)) {
-        // Match TimeSplitters HUD textOutline + drop shadow proportions (1:2 vertical aspect from 224p fields).
+        // Match TimeSplitters HUD textOutline + drop shadow proportions (1:2 vertical aspect from
+        // 224p fields).
         const int target_h = std::clamp(viewport.h / 24, 14, 40);
         const float sy = float(target_h) / float(font->line_height);
         const float sx = sy * 0.5f;
@@ -118,12 +126,12 @@ void MenuRenderer::prompts(InputFamily family, int x, int y, int scale, uint32_t
             return;
         }
     }
-    const bool positional = family == InputFamily::SWITCH &&
-        !sys::button_labels();
+    const bool positional = family == InputFamily::SWITCH && !sys::button_labels();
     for (int col = 0; col < columns; ++col) {
         const int icon = positional && col > 0 ? columns - col : col;
         const int icon_width = button_icon(family, MenuPrompt(icon)).width;
-        const sys::Rect source{icon * cell_width, int(family) * cell_height, icon_width, cell_height};
+        const sys::Rect source{icon * cell_width, int(family) * cell_height, icon_width,
+                               cell_height};
         const sys::Rect dest{x, y, icon_width * scale, cell_height * scale};
         sink.icon(source, dest);
         x += (icon_width + 4) * scale;
@@ -145,19 +153,24 @@ void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, InputFamily
         int index = first + offset;
         int y = top + offset * line;
         bool selected = size_t(index) == menu.selected();
-        if (selected) sink.fill({left - 4 * scale, y - 2 * scale, panel_width - 16 * scale, line}, style.accent);
+        if (selected)
+            sink.fill({left - 4 * scale, y - 2 * scale, panel_width - 16 * scale, line},
+                      style.accent);
         const uint32_t ink = !rows[index].enabled ? 0x9b9b9bff : selected ? 0x10141aff : 0xffffffff;
         const auto &row = rows[index];
         text(left, y, scale, row.label, ink);
-        const bool arrows = row.enabled && row.adjustable && layout.value_right() - layout.value_left() >= 24 * scale;
+        const bool arrows = row.enabled && row.adjustable &&
+                            layout.value_right() - layout.value_left() >= 24 * scale;
         if (arrows) {
             text(layout.value_left(), y, scale, "<", ink);
             text(layout.value_right(), y, scale, ">", ink);
         }
-        const int end = arrows ? layout.value_right() - 3 * scale : margin + panel_width - 12 * scale;
+        const int end =
+            arrows ? layout.value_right() - 3 * scale : margin + panel_width - 12 * scale;
         const int avail = std::max(0, end - layout.value_left() - 7 * scale);
         std::string value = row.value;
-        while (!value.empty() && measure_text(scale, value) > avail) value.pop_back();
+        while (!value.empty() && measure_text(scale, value) > avail)
+            value.pop_back();
         text(end - measure_text(scale, value), y, scale, value, ink);
     }
     const int footer_y = clip.y + clip.h - 15 * scale;
@@ -171,7 +184,8 @@ void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, InputFamily
         for (int row = 0; row < 8; ++row) {
             sink.fill({x, y + row * scale, (1 + row / 2) * scale, scale}, 0x10141aff);
             if (row >= 2 && row <= 6)
-                sink.fill({x + scale, y + row * scale, std::max(1, row / 2 - 1) * scale, scale}, style.accent);
+                sink.fill({x + scale, y + row * scale, std::max(1, row / 2 - 1) * scale, scale},
+                          style.accent);
         }
     }
     sink.clip(nullptr);

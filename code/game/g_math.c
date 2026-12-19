@@ -3,9 +3,9 @@
 #include "g_math.h"
 #include "g_util.h"
 #include <float.h>
-#include <string.h>
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 void dfs_matrixLook(float m[4][4], float px, float py, float pz, float dx, float dy, float dz,
                     float ux, float uy, float uz) {
@@ -17,7 +17,8 @@ void dfs_matrixLook(float m[4][4], float px, float py, float pz, float dx, float
     right[0] = uy * dz - uz * dy;
     right[1] = uz * dx - ux * dz;
     right[2] = ux * dy - uy * dx;
-    scale = util_normalScale(sqrtf(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]));
+    scale =
+        util_normalScale(sqrtf(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]));
     right[0] *= scale;
     right[1] *= scale;
     right[2] *= scale;
@@ -132,11 +133,15 @@ static _Atomic float view_scale = 1.0f;
 static _Atomic int view_fov = 0;
 
 void dfs_viewSet(float aspect_scale, int fov_degrees) {
-    if (!(aspect_scale >= 1.0f)) aspect_scale = 1.0f;
-    if (aspect_scale > DFS_VIEW_MAX_SCALE) aspect_scale = DFS_VIEW_MAX_SCALE;
+    if (!(aspect_scale >= 1.0f))
+        aspect_scale = 1.0f;
+    if (aspect_scale > DFS_VIEW_MAX_SCALE)
+        aspect_scale = DFS_VIEW_MAX_SCALE;
     if (fov_degrees > 0) {
-        if (fov_degrees < DFS_VIEW_MIN_FOV) fov_degrees = DFS_VIEW_MIN_FOV;
-        if (fov_degrees > DFS_VIEW_MAX_FOV) fov_degrees = DFS_VIEW_MAX_FOV;
+        if (fov_degrees < DFS_VIEW_MIN_FOV)
+            fov_degrees = DFS_VIEW_MIN_FOV;
+        if (fov_degrees > DFS_VIEW_MAX_FOV)
+            fov_degrees = DFS_VIEW_MAX_FOV;
     } else {
         fov_degrees = 0;
     }
@@ -144,24 +149,34 @@ void dfs_viewSet(float aspect_scale, int fov_degrees) {
     view_fov = fov_degrees;
 }
 
-float dfs_viewAspectScale(void) { return view_scale; }
+float dfs_viewAspectScale(void) {
+    return view_scale;
+}
 
-int dfs_viewFovOverride(void) { return view_fov; }
+int dfs_viewFovOverride(void) {
+    return view_fov;
+}
 
 float dfs_viewFov(float guest_degrees) {
     int fov = view_fov;
-    if (fov <= 0) return guest_degrees;
-    if (!(guest_degrees > 0.0f)) return (float)fov;
-    // Proportional to the 60 degrees of the normal view, so a sniper scope or weapon zoom keeps its ratio.
+    if (fov <= 0)
+        return guest_degrees;
+    if (!(guest_degrees > 0.0f))
+        return (float)fov;
+    // Proportional to the 60 degrees of the normal view, so a sniper scope or weapon zoom keeps its
+    // ratio.
     float scaled = guest_degrees * (float)fov / 60.0f;
-    if (scaled < (float)DFS_VIEW_MIN_FOV) scaled = (float)DFS_VIEW_MIN_FOV;
-    if (scaled > (float)DFS_VIEW_MAX_FOV) scaled = (float)DFS_VIEW_MAX_FOV;
+    if (scaled < (float)DFS_VIEW_MIN_FOV)
+        scaled = (float)DFS_VIEW_MIN_FOV;
+    if (scaled > (float)DFS_VIEW_MAX_FOV)
+        scaled = (float)DFS_VIEW_MAX_FOV;
     return scaled;
 }
 
 float dfs_viewTanX(float tan_x, float last[2]) {
     const float scale = view_scale;
-    if (tan_x == last[0] && scale == last[1]) return tan_x;
+    if (tan_x == last[0] && scale == last[1])
+        return tan_x;
     last[0] = tan_x * scale;
     last[1] = scale;
     return last[0];
@@ -170,7 +185,8 @@ float dfs_viewTanX(float tan_x, float last[2]) {
 void dfs_matrixPerspective(GuestTrig trig, float m[4][4], float aspect, float fovy, float near,
                            float far) {
     aspect *= view_scale;
-    if (view_fov > 0) fovy = dfs_viewFov(fovy * 180.0f / 3.14159265f) * 3.14159265f / 180.0f;
+    if (view_fov > 0)
+        fovy = dfs_viewFov(fovy * 180.0f / 3.14159265f) * 3.14159265f / 180.0f;
     float half = fovy * 0.5f;
     float df = far - near;
     float cot = util_ratio(trig.call(trig.context, trig.cosine, half),

@@ -28,7 +28,8 @@ int main() {
         };
         std::vector<Case> cases = {
             {{"memcpy", "sceSifLoadModuleBuffer"}, {}},
-            {{"sceSifCallRpc", "memcpy", "sceSifInitRpc", "sceSifCallRpc"}, {"sceSifInitRpc", "sceSifCallRpc"}},
+            {{"sceSifCallRpc", "memcpy", "sceSifInitRpc", "sceSifCallRpc"},
+             {"sceSifInitRpc", "sceSifCallRpc"}},
         };
         for (const auto &tc : cases) {
             std::vector<df::ElfSymbol> syms;
@@ -45,11 +46,13 @@ int main() {
 
             auto [total, over, rec] = df::generate_config_from_symbols(syms, "input", "gen", cfg);
             size_t unique = (tc.names.size() == 2) ? 2 : 3;
-            assert(total == unique && over == tc.expected.size() && rec == unique - tc.expected.size());
+            assert(total == unique && over == tc.expected.size() &&
+                   rec == unique - tc.expected.size());
             std::string body = read_text(cfg);
             std::string want = "stubs = [";
             for (size_t i = 0; i < tc.expected.size(); ++i) {
-                if (i) want += ", ";
+                if (i)
+                    want += ", ";
                 want += "\"" + tc.expected[i] + "\"";
             }
             want += "]";
@@ -71,8 +74,7 @@ int main() {
             out << original;
         }
         std::vector<std::string> responses = {
-            df::kPs2RecompRef, original, df::kPs2RecompRef, original, df::kPs2RecompRef, original
-        };
+            df::kPs2RecompRef, original, df::kPs2RecompRef, original, df::kPs2RecompRef, original};
         size_t idx = 0;
         df::GitRunner mock_git = [&](const fs::path &, const std::vector<std::string> &) {
             assert(idx < responses.size());

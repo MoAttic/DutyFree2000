@@ -14,7 +14,8 @@ uint64_t vu1_micro_hash(std::span<const uint8_t> bytes) {
 const VU1CompiledProgram *vu1_lookup_compiled(const VU1 &v, uint32_t pc) {
     pc &= 0x7FF;
     for (const auto &program : vu1_compiled_programs) {
-        if (pc - program.entry >= program.words.size()) continue;
+        if (pc - program.entry >= program.words.size())
+            continue;
         auto micro = std::span(v.micro).subspan(program.entry * 8, program.words.size_bytes());
         if (vu1_micro_hash(micro) == program.hash &&
             std::memcmp(micro.data(), program.words.data(), micro.size()) == 0)

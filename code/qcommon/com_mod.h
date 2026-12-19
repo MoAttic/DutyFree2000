@@ -21,10 +21,13 @@ class ModPack {
     std::string name_;
     ModPack(std::filesystem::path root, std::string name)
         : root_(std::move(root)), name_(std::move(name)) {}
-public:
+
+  public:
     static std::optional<ModPack> load(const std::filesystem::path &root, std::string_view name);
     static std::vector<std::string> discover(const std::filesystem::path &root);
-    const std::string &name() const { return name_; }
+    const std::string &name() const {
+        return name_;
+    }
     Asset lookup(std::string_view path) const;
 };
-}
+} // namespace dfs

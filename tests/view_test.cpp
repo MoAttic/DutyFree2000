@@ -20,9 +20,15 @@ const uint32_t g_ps2RecompiledFunctionTableEnd = 12;
 namespace {
 constexpr float kPi = 3.14159265f;
 
-float host_trig(void *, uint32_t target, float x) { return target == 1 ? std::sin(x) : std::cos(x); }
-GuestTrig trig() { return {nullptr, host_trig, 1, 2, 3, 4}; }
-bool near(float a, float b, float eps = 1e-5f) { return std::fabs(a - b) <= eps * (1.0f + std::fabs(b)); }
+float host_trig(void *, uint32_t target, float x) {
+    return target == 1 ? std::sin(x) : std::cos(x);
+}
+GuestTrig trig() {
+    return {nullptr, host_trig, 1, 2, 3, 4};
+}
+bool near(float a, float b, float eps = 1e-5f) {
+    return std::fabs(a - b) <= eps * (1.0f + std::fabs(b));
+}
 
 // m[0][0] is cot(fov / 2) over the aspect, m[1][1] is cot(fov / 2).
 void projection(float m[4][4], float aspect, float fov_degrees) {
@@ -55,7 +61,8 @@ void widescreen_projection() {
     // The depth terms never change with the view.
     float depth[4][4];
     projection(depth, 1.0f, 60.0f);
-    assert(near(depth[2][2], original[2][2]) && near(depth[3][2], original[3][2]) && depth[2][3] == -1.0f);
+    assert(near(depth[2][2], original[2][2]) && near(depth[3][2], original[3][2]) &&
+           depth[2][3] == -1.0f);
     // Widescreen off, and a narrow output, leave the original view.
     assert(dfs::sys::view_aspect_scale({1920, 1080}, false) == 1.0f);
     assert(dfs::sys::view_aspect_scale({-4, 0}, true) == 1.0f);
@@ -85,7 +92,8 @@ void fov_override() {
     // A zoomed view keeps its ratio to the normal 60: 30 degrees at fov 90 is 45, not a flat 90.
     projection(m, 1.0f, 30.0f);
     assert(near(m[1][1], 1.0f / std::tan(22.5f * kPi / 180.0f)));
-    // The field of view and the widening work together: vertical from the fov, horizontal from both.
+    // The field of view and the widening work together: vertical from the fov, horizontal from
+    // both.
     dfs_viewSet(4.0f / 3.0f, 90);
     projection(m, 1.0f, 60.0f);
     assert(near(m[1][1], 1.0f) && near(m[0][0], 0.75f));
@@ -99,17 +107,19 @@ void fov_override() {
     dfs_viewSet(1.0f, 0);
 }
 
-// Sniper scope and weapon zoom: the guest degrees times the set fov over 60, held in the safe bounds.
+// Sniper scope and weapon zoom: the guest degrees times the set fov over 60, held in the safe
+// bounds.
 void zoom_fov() {
     dfs_viewSet(1.0f, 0);
     assert(dfs_viewFovOverride() == 0);
     // Zero leaves every guest value alone, a scope included.
-    for (float guest : {5.0f, 20.0f, 60.0f, 100.0f}) assert(dfs_viewFov(guest) == guest);
+    for (float guest : {5.0f, 20.0f, 60.0f, 100.0f})
+        assert(dfs_viewFov(guest) == guest);
     dfs_viewSet(1.0f, 90);
     assert(dfs_viewFovOverride() == 90);
     assert(near(dfs_viewFov(60.0f), 90.0f));
-    assert(near(dfs_viewFov(20.0f), 30.0f));  // scope
-    assert(near(dfs_viewFov(40.0f), 60.0f));  // weapon zoom
+    assert(near(dfs_viewFov(20.0f), 30.0f)); // scope
+    assert(near(dfs_viewFov(40.0f), 60.0f)); // weapon zoom
     // The ratio to the normal view holds at every set fov.
     for (int fov : {45, 75, 110, 120}) {
         dfs_viewSet(1.0f, fov);
@@ -125,7 +135,8 @@ void zoom_fov() {
     dfs_viewSet(1.0f, 90);
     assert(near(dfs_viewFov(0.0f), 90.0f));
     assert(near(dfs_viewFov(std::nanf("")), 90.0f));
-    // The projection follows: the scope at fov 90 is a 30 degree view, and the horizontal axis keeps in step.
+    // The projection follows: the scope at fov 90 is a 30 degree view, and the horizontal axis
+    // keeps in step.
     float m[4][4];
     dfs_viewSet(4.0f / 3.0f, 90);
     projection(m, 1.0f, 20.0f);
@@ -149,7 +160,8 @@ void tan_x_widening() {
     const float once = 0.8f * 16.0f / 12.0f;
     assert(near(dfs_viewTanX(once, last), once));
     // The next tick writes the original again and widens it again, with no growth.
-    for (int i = 0; i < 5; ++i) assert(near(dfs_viewTanX(0.8f, last), once));
+    for (int i = 0; i < 5; ++i)
+        assert(near(dfs_viewTanX(0.8f, last), once));
     // A changed scale takes effect on the next guest write.
     dfs_viewSet(2.0f, 0);
     assert(near(dfs_viewTanX(0.8f, last), 1.6f));
@@ -157,15 +169,21 @@ void tan_x_widening() {
     assert(near(dfs_viewTanX(0.8f, last), 0.8f));
 }
 
-// The guest side, per version: the player record in guest memory, tanY from the fov and the horizontal tangent.
+// The guest side, per version: the player record in guest memory, tanY from the fov and the
+// horizontal tangent.
 void guest_player() {
     for (const char *version : {"us-2.0", "us-1.1", "eu"}) {
         assert(game_promote_select(version));
         std::vector<uint8_t> ram(PS2_RAM_SIZE, 0);
-        const uint32_t player = 0x00800000, combined = 0x00900000, pointer = game_view_player_pointer();
+        const uint32_t player = 0x00800000, combined = 0x00900000,
+                       pointer = game_view_player_pointer();
         assert(pointer && pointer < PS2_RAM_SIZE);
-        auto word = [&](uint32_t address) -> uint32_t & { return *reinterpret_cast<uint32_t *>(ram.data() + address); };
-        auto real = [&](uint32_t address) -> float & { return *reinterpret_cast<float *>(ram.data() + address); };
+        auto word = [&](uint32_t address) -> uint32_t & {
+            return *reinterpret_cast<uint32_t *>(ram.data() + address);
+        };
+        auto real = [&](uint32_t address) -> float & {
+            return *reinterpret_cast<float *>(ram.data() + address);
+        };
         word(pointer) = player;
         word(player + 0x6e8) = combined;
         real(player + 0x100) = 0.6f;
@@ -192,7 +210,7 @@ void guest_player() {
     }
     dfs_viewSet(1.0f, 0);
 }
-}
+} // namespace
 
 int main() {
     widescreen_projection();

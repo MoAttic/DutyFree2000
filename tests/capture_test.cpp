@@ -27,12 +27,14 @@ int main(int argc, char **argv) {
     assert(res.exit_code == 0);
 
     std::vector<fs::path> entries;
-    for (const auto &ent : fs::directory_iterator(work)) entries.push_back(ent.path());
+    for (const auto &ent : fs::directory_iterator(work))
+        entries.push_back(ent.path());
     fs::path image = work / "frame_000002.png";
     assert(entries.size() == 1 && entries[0] == image);
 
     std::ifstream in(image, std::ios::binary);
-    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
+                              std::istreambuf_iterator<char>());
     static constexpr uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
     assert(data.size() > 8 && std::memcmp(data.data(), sig, 8) == 0);
 
@@ -48,8 +50,10 @@ int main(int argc, char **argv) {
         assert(got_crc == df::read_u32_be(&data[end]));
         const uint8_t *payload = &data[offset + 8];
         if (kind == "IHDR") {
-            assert(len == 13 && df::read_u32_be(payload) == 640 && df::read_u32_be(payload + 4) == 448);
-            assert(payload[8] == 8 && payload[9] == 2 && payload[10] == 0 && payload[11] == 0 && payload[12] == 0);
+            assert(len == 13 && df::read_u32_be(payload) == 640 &&
+                   df::read_u32_be(payload + 4) == 448);
+            assert(payload[8] == 8 && payload[9] == 2 && payload[10] == 0 && payload[11] == 0 &&
+                   payload[12] == 0);
         } else if (kind == "IDAT") {
             compressed.insert(compressed.end(), payload, payload + len);
         }
@@ -61,7 +65,8 @@ int main(int argc, char **argv) {
     size_t stride = 1 + 640 * 3;
     std::vector<uint8_t> raw(448 * stride);
     uLongf raw_len = static_cast<uLongf>(raw.size());
-    assert(uncompress(raw.data(), &raw_len, compressed.data(), static_cast<uLong>(compressed.size())) == Z_OK);
+    assert(uncompress(raw.data(), &raw_len, compressed.data(),
+                      static_cast<uLong>(compressed.size())) == Z_OK);
     assert(raw_len == raw.size());
     for (uint32_t y = 0; y < 448; ++y) {
         assert(raw[y * stride] == 0);

@@ -190,12 +190,14 @@ void Call::soundBatchReset() {
 void Call::soundLoad() {
     const auto &e = globals.env;
     const uint32_t entry = e.sounds + arg(0) * 36u;
-    if (word(entry + 24)) return;
+    if (word(entry + 24))
+        return;
     const uint32_t file = word(entry + 4);
     const int32_t size = static_cast<int32_t>(nestedCall(e.fileSize, 32, {file}));
     nestedCall(e.fileLoadTo, 32, {file, e.scratchbuffer, static_cast<uint32_t>(size)});
     int32_t len = size - 64;
-    if (len < 0) len = 0;
+    if (len < 0)
+        len = 0;
     const uint32_t data = e.scratchbuffer + 64;
     if (len >= 16) {
         while (len & 0x3f) {
@@ -213,8 +215,7 @@ void Call::soundLoad() {
     buf->current += static_cast<uint32_t>(len);
     buf->remaining -= static_cast<uint32_t>(len);
     // Synchronous host SPU transfer completes immediately; skip the PS2 hardware busy loop.
-    nestedCall(e.sceSdRemote, 48,
-               {1, 0x80d0, 1, 0, iop_buf, spu_addr, static_cast<uint32_t>(len)});
+    nestedCall(e.sceSdRemote, 48, {1, 0x80d0, 1, 0, iop_buf, spu_addr, static_cast<uint32_t>(len)});
     nestedCall(e.sceSdRemote, 32, {1, 0x80f0, 1, 1});
 }
 

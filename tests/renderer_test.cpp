@@ -14,7 +14,8 @@ static void test_soft_canvas_and_native_menu_keys() {
     std::vector<uint32_t> fb(16 * 16, 0xff204060u);
     dfs::sys::SoftCanvas canvas;
     canvas.bind(fb.data(), {16, 16});
-    // The software fallback rasterizes the same native quads the GPU draws. An untextured opaque red quad:
+    // The software fallback rasterizes the same native quads the GPU draws. An untextured opaque
+    // red quad:
     dfs::sys::OverlayFrame frame;
     frame.design = {16, 16};
     dfs::sys::OverlayRun fills;
@@ -34,7 +35,8 @@ static void test_soft_canvas_and_native_menu_keys() {
     const uint32_t blended = fb[2 * 16 + 2];
     assert((blended & 255u) < 140 && ((blended >> 8) & 255u) > 120);
 
-    // A textured quad samples its texels and a tint multiplies them. The texel with no alpha leaves the pixel.
+    // A textured quad samples its texels and a tint multiplies them. The texel with no alpha leaves
+    // the pixel.
     const uint32_t font_pixels[4] = {0xffffffffu, 0x00ffffffu, 0xffffffffu, 0xffffffffu};
     dfs::sys::OverlayRun glyphs;
     glyphs.key = 1;
@@ -61,8 +63,8 @@ static void test_soft_canvas_and_native_menu_keys() {
     assert(menu_key_from_native(0, 128, 30, 128, 20) == OptionsKey::None);
 }
 
-// A frame is any positive size whose pixels match it. A native target above 2048 by 2048, such as 1440p or a 200
-// percent render scale, is a valid frame.
+// A frame is any positive size whose pixels match it. A native target above 2048 by 2048, such as
+// 1440p or a 200 percent render scale, is a valid frame.
 static void test_frame_has_no_fixed_size_cap() {
     std::vector<uint32_t> big(size_t(2560) * 1440);
     assert((Frame{big, {2560, 1440}}.valid()));
@@ -114,10 +116,14 @@ int main() {
     assert(layout(source, {800, 600}, extreme).brightness == 0);
     auto minimized = layout(source, {-10, 0}, extreme);
     assert(minimized.destination.w == 0 && minimized.destination.h == 0);
-    assert(overlay(true, true, true) == Overlay::Menu && overlay(true, false, true) == Overlay::Menu);
-    assert(overlay(true, true, false) == Overlay::Menu && overlay(true, false, false) == Overlay::Menu);
-    assert(overlay(false, true, true) == Overlay::Fps && overlay(false, false, true) == Overlay::None);
-    assert(overlay(false, true, false) == Overlay::None && overlay(false, false, false) == Overlay::None);
+    assert(overlay(true, true, true) == Overlay::Menu &&
+           overlay(true, false, true) == Overlay::Menu);
+    assert(overlay(true, true, false) == Overlay::Menu &&
+           overlay(true, false, false) == Overlay::Menu);
+    assert(overlay(false, true, true) == Overlay::Fps &&
+           overlay(false, false, true) == Overlay::None);
+    assert(overlay(false, true, false) == Overlay::None &&
+           overlay(false, false, false) == Overlay::None);
 
     // Canonical TimeSplitters font loader (Q8 QPM + P4CK + ELF Font/FontChar table).
     std::string qpm_hdr = "Q8\n8 8\n255 v 256\n";
@@ -136,10 +142,14 @@ int main() {
     const std::string entry_name = "textures/misc/font07.qpm";
     std::memcpy(rec.data(), entry_name.data(), entry_name.size());
     auto put32 = [](uint8_t *p, uint32_t v) {
-        p[0] = v & 255u; p[1] = (v >> 8) & 255u; p[2] = (v >> 16) & 255u; p[3] = (v >> 24) & 255u;
+        p[0] = v & 255u;
+        p[1] = (v >> 8) & 255u;
+        p[2] = (v >> 16) & 255u;
+        p[3] = (v >> 24) & 255u;
     };
     auto put16 = [](uint8_t *p, uint16_t v) {
-        p[0] = v & 255u; p[1] = (v >> 8) & 255u;
+        p[0] = v & 255u;
+        p[1] = (v >> 8) & 255u;
     };
     put32(rec.data() + 48, entry_off);
     put32(rec.data() + 52, uint32_t(qpm.size()));
@@ -149,11 +159,13 @@ int main() {
     put32(pak.data() + 8, 60);
     std::vector<uint8_t> extracted;
     auto pak_read = [&](uint64_t off, void *dst, size_t len) {
-        if (off + len > pak.size()) return false;
+        if (off + len > pak.size())
+            return false;
         std::memcpy(dst, pak.data() + off, len);
         return true;
     };
-    assert(dfs::ui::extract_p4ck_entry(pak_read, pak.size(), entry_name, extracted) && extracted == qpm);
+    assert(dfs::ui::extract_p4ck_entry(pak_read, pak.size(), entry_name, extracted) &&
+           extracted == qpm);
 
     std::vector<uint8_t> ram(0x2000, 0);
     const uint32_t fonts_va = 0x100, entries_va = 0x400;
@@ -161,12 +173,17 @@ int main() {
     put32(ram.data() + fonts_va + 24 + 12, 12);
     for (int i = 0; i < 96; ++i) {
         uint8_t *g = ram.data() + entries_va + i * 10;
-        put16(g + 0, 1); put16(g + 2, 1); put16(g + 4, 6); put16(g + 6, 6);
+        put16(g + 0, 1);
+        put16(g + 2, 1);
+        put16(g + 4, 6);
+        put16(g + 6, 6);
         g[8] = 1;
     }
     dfs::ui::GameFont loaded;
-    assert(dfs::ui::load_game_font_from_ram(ram.data(), ram.size(), fonts_va, 1, extracted, loaded));
-    assert(loaded.width == 8 && loaded.height == 8 && loaded.glyphs['0' - 32].w == 6 && loaded.glyphs['0' - 32].h == 6);
+    assert(
+        dfs::ui::load_game_font_from_ram(ram.data(), ram.size(), fonts_va, 1, extracted, loaded));
+    assert(loaded.width == 8 && loaded.height == 8 && loaded.glyphs['0' - 32].w == 6 &&
+           loaded.glyphs['0' - 32].h == 6);
     dfs::ui::set_game_font(std::move(loaded));
     assert(dfs::ui::game_font() != nullptr);
     {
@@ -181,18 +198,23 @@ int main() {
         assert(composite_soft(overlay, hud_fb.data(), {320, 240}) > 0);
         bool drew_hud = false;
         for (uint32_t px : hud_fb)
-            if (px != 0xff101010u) { drew_hud = true; break; }
+            if (px != 0xff101010u) {
+                drew_hud = true;
+                break;
+            }
         assert(drew_hud);
         registry_clear();
     }
     dfs::ui::clear_game_font();
 
-    // Smoothed FPS counter averages across a 500 ms window and ignores single-frame spikes and pauses.
+    // Smoothed FPS counter averages across a 500 ms window and ignores single-frame spikes and
+    // pauses.
     FpsCounter counter;
     constexpr uint64_t tick60 = 16666667ULL;
     assert(counter.sample(1000000000ULL) == 0);
     uint32_t rate = 0;
-    for (uint64_t i = 1; i <= 30; ++i) rate = counter.sample(1000000000ULL + i * tick60);
+    for (uint64_t i = 1; i <= 30; ++i)
+        rate = counter.sample(1000000000ULL + i * tick60);
     assert(rate == 60);
     // A single 2 ms burst followed by 33 ms frames must not spike to 450 FPS.
     uint64_t t = 1000000000ULL + 30 * tick60;

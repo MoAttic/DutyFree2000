@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "ps2_runtime.h"
 #include "g_rng.h"
+#include "ps2_runtime.h"
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -69,9 +69,10 @@ static void vectors(unsigned index, bool native) {
         for (uint32_t value : {a, b, c})
             ctx.r[reg++] = _mm_cvtsi64_si128(static_cast<int32_t>(value));
         reg = 12;
-        for (float value : floats) ctx.f[reg++] = value;
+        for (float value : floats)
+            ctx.f[reg++] = value;
         assert(runtime.dispatchGuestBranch(ram.data(), &ctx, target | 0x80000000, 0, 0,
-                                          PS2Runtime::GuestBranchKind::DirectCall, "util"));
+                                           PS2Runtime::GuestBranchKind::DirectCall, "util"));
         assert(ctx.pc == 0x1234);
         ++calls;
         return _mm_cvtsi128_si64(ctx.r[2]);
@@ -114,7 +115,8 @@ static void vectors(unsigned index, bool native) {
     run(newrndseed, 4);
     assert(word(version.seed) == 5 && !word(version.seed + 8));
 
-    // A pinned seed controls the draws the promoted dispatch makes, so a seeded rerun replays the guest generator.
+    // A pinned seed controls the draws the promoted dispatch makes, so a seeded rerun replays the
+    // guest generator.
     game_rng_pin(7);
     run(newrndseed, 123456);
     assert(word(version.seed) == 8 && !word(version.seed + 8));
@@ -131,23 +133,23 @@ static void vectors(unsigned index, bool native) {
     run(matrixOrtho, m, 0, 0, {-1, 0, -1, 8, 2, 6});
     assert(word(m) == 0x7fffffff && word(m + 48) == UINT32_MAX);
     run(matrixOrtho, m, 0, 0, {0, 0, 4, 8, 2, 6});
-    expect(m, {.5f,0,0,0, 0,.25f,0,0, 0,0,-.5f,0, -1,-1,-2,1});
+    expect(m, {.5f, 0, 0, 0, 0, .25f, 0, 0, 0, 0, -.5f, 0, -1, -1, -2, 1});
     run(matrixSetTrans, m | 0x80000000, 0, 0, {3, 4, 5});
-    expect(m + 48, {3,4,5,1});
+    expect(m + 48, {3, 4, 5, 1});
     run(matrixDoScaleX, m, 0, 0, {2});
-    expect(m, {1,0,0,0, 0,.25f,0,0, 0,0,-.5f,0, 6,4,5,1});
-    put(v, {1,8,6,7});
+    expect(m, {1, 0, 0, 0, 0, .25f, 0, 0, 0, 0, -.5f, 0, 6, 4, 5, 1});
+    put(v, {1, 8, 6, 7});
     run(matrixVec3Mul4, m, v, out);
-    expect(out, {7,6,2,1});
+    expect(out, {7, 6, 2, 1});
     run(matrixVecMul, m, v);
-    expect(v, {7,6,2,7});
+    expect(v, {7, 6, 2, 7});
     run(matrixVecRot, m, v);
-    expect(v, {7,1.5f,-1,7});
+    expect(v, {7, 1.5f, -1, 7});
     run(matrixVecTrans, m, v);
-    expect(v, {13,5.5f,4,7});
-    put(v, {0,0,1,0});
+    expect(v, {13, 5.5f, 4, 7});
+    put(v, {0, 0, 1, 0});
     run(quaternionToMatrix, out, v);
-    expect(out, {-1,0,0,0, 0,-1,0,0, 0,0,1,0, 0,0,0,1});
+    expect(out, {-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
     if (native) {
         // Tomb passes scratch memory to quaternionToMatrix. Exercise both
         // ends of the window through EE stores, promoted code and EE loads.
@@ -159,23 +161,23 @@ static void vectors(unsigned index, bool native) {
             assert(runtime.Load32(ram.data(), &ctx, output + i) == word(out + i));
     }
     run(matrixLerp, m, out, v, {.5f});
-    expect(v, {0,0,0,0, 0,-.375f,0,0, 0,0,.25f,0, 3,2,2.5f,1});
-    put(m, {1,2,3,4});
-    put(v, {5,6,7,8});
+    expect(v, {0, 0, 0, 0, 0, -.375f, 0, 0, 0, 0, .25f, 0, 3, 2, 2.5f, 1});
+    put(m, {1, 2, 3, 4});
+    put(v, {5, 6, 7, 8});
     run(quaternionLerp, m, v, out, {.25f});
-    expect(out, {2,3,4,5});
+    expect(out, {2, 3, 4, 5});
     run(quaternionMul, out, m, v);
-    expect(out, {24,48,48,-6});
+    expect(out, {24, 48, 48, -6});
     run(quaternionInvert, out, m);
-    expect(out, {-1,-2,-3,4});
-    put(v, {0,0,0,-2});
+    expect(out, {-1, -2, -3, 4});
+    put(v, {0, 0, 0, -2});
     run(quaternionNormalise, v);
-    expect(v, {0,0,0,-1});
-    put(v, {0,0,0,0});
+    expect(v, {0, 0, 0, -1});
+    put(v, {0, 0, 0, 0});
     run(quaternionNormalise, v);
-    expect(v, {0,0,0,0});
+    expect(v, {0, 0, 0, 0});
     run(quaternionToMatrix, out, v);
-    expect(out, {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1});
+    expect(out, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
     std::printf("%s native=%d vectors=%u\n", version.name, native, calls);
 }
 
@@ -204,7 +206,8 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < std::size(versions); ++i) {
         auto name = versions[i].name;
 #ifdef WITH_GENERATED_TABLE
-        if (std::string_view(name) != TS_VERSION) continue;
+        if (std::string_view(name) != TS_VERSION)
+            continue;
 #endif
         unsetenv("TS_NATIVE_PROMOTE");
         assert(game_register_native_promotions(name));

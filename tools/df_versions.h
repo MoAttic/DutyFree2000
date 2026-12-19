@@ -34,8 +34,10 @@ std::string to_upper_ascii(std::string_view s);
 std::string to_lower_ascii(std::string_view s);
 
 std::vector<VersionInfo> load_versions(const std::filesystem::path &path);
-const VersionInfo *find_version_by_id(const std::vector<VersionInfo> &versions, std::string_view id);
-const VersionInfo *detect_version_by_sha256(const std::vector<VersionInfo> &versions, std::string_view digest);
+const VersionInfo *find_version_by_id(const std::vector<VersionInfo> &versions,
+                                      std::string_view id);
+const VersionInfo *detect_version_by_sha256(const std::vector<VersionInfo> &versions,
+                                            std::string_view digest);
 std::map<std::string, std::string> parse_system_cnf(std::string_view text);
 std::vector<std::string> candidate_disc_ids(const std::vector<VersionInfo> &versions);
 std::filesystem::path resolve_cue_bin(const std::filesystem::path &cue_path);
@@ -48,17 +50,20 @@ struct IsoFile {
 };
 
 class IsoReader {
-public:
+  public:
     explicit IsoReader(const std::filesystem::path &image_path);
     explicit IsoReader(chd::Image &image);
 
-    const std::vector<IsoFile> &files() const { return files_; }
+    const std::vector<IsoFile> &files() const {
+        return files_;
+    }
     std::vector<uint8_t> read_extent(uint32_t lba, uint32_t size);
 
-private:
+  private:
     void init();
     std::vector<uint8_t> read_sector(uint32_t lba);
-    void walk(uint32_t lba, uint32_t size, const std::string &prefix, int depth, std::vector<uint32_t> &visited);
+    void walk(uint32_t lba, uint32_t size, const std::string &prefix, int depth,
+              std::vector<uint32_t> &visited);
 
     chd::Image *chd_ = nullptr;
     std::ifstream file_;

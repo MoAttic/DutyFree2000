@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "g_r5900_interp.h"
 #include "boot/standalone.h"
+#include "g_r5900_interp.h"
 #include "shim.h"
-#include <fstream>
 #include <algorithm>
 #include <cassert>
+#include <fstream>
 #include <stdexcept>
 #include <vector>
 
 using U = uint32_t;
 constexpr U base = 0x200000;
-constexpr U i(U op, U s, U t, U imm) { return op << 26 | s << 21 | t << 16 | (imm & 65535); }
-constexpr U r(U op, U s, U t, U d, U h, U fn) { return i(op, s, t, d << 11 | h << 6 | fn); }
+constexpr U i(U op, U s, U t, U imm) {
+    return op << 26 | s << 21 | t << 16 | (imm & 65535);
+}
+constexpr U r(U op, U s, U t, U d, U h, U fn) {
+    return i(op, s, t, d << 11 | h << 6 | fn);
+}
 constexpr U ret = r(0, 31, 0, 0, 0, 8);
 constexpr U callee = base + 0x400;
 static void nested(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     ctx->pc = callee;
-    rt->dispatchGuestBranch(ram, ctx, callee, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "nested");
+    rt->dispatchGuestBranch(ram, ctx, callee, 0, 0, PS2Runtime::GuestBranchKind::DirectCall,
+                            "nested");
 }
 static void test_edition_launch() {
     namespace fs = std::filesystem;
@@ -47,7 +52,8 @@ static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
     constexpr U descriptor = 0x800;
     U fields[] = {0, callee, 0x10000, 0x4000, 0, 0, 0, 0};
     std::memcpy(ram + descriptor, fields, sizeof fields);
-    g_ps2RecompiledFunctionTable[(callee - base) / 4] = [](uint8_t *bytes, R5900Context *ctx, PS2Runtime *) {
+    g_ps2RecompiledFunctionTable[(callee - base) / 4] = [](uint8_t *bytes, R5900Context *ctx,
+                                                           PS2Runtime *) {
         bytes[descriptor] = uint8_t(getRegU32(ctx, 4));
     };
     main.r[4] = _mm_cvtsi32_si128(descriptor);
@@ -64,12 +70,10 @@ static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
     constexpr U alarm_fn = base + 0x440;
     ram[descriptor] = 0;
     ram[descriptor + 1] = 0;
-    g_ps2RecompiledFunctionTable[(dmac_fn - base) / 4] = [](uint8_t *bytes, R5900Context *, PS2Runtime *) {
-        bytes[descriptor] = 1;
-    };
-    g_ps2RecompiledFunctionTable[(alarm_fn - base) / 4] = [](uint8_t *bytes, R5900Context *, PS2Runtime *) {
-        bytes[descriptor + 1] = 1;
-    };
+    g_ps2RecompiledFunctionTable[(dmac_fn - base) / 4] =
+        [](uint8_t *bytes, R5900Context *, PS2Runtime *) { bytes[descriptor] = 1; };
+    g_ps2RecompiledFunctionTable[(alarm_fn - base) / 4] =
+        [](uint8_t *bytes, R5900Context *, PS2Runtime *) { bytes[descriptor + 1] = 1; };
     main.r[4] = _mm_cvtsi32_si128(1);
     main.r[5] = _mm_cvtsi32_si128(dmac_fn);
     main.r[6] = _mm_cvtsi32_si128(0);
@@ -104,7 +108,8 @@ int main() {
     rt.rdram = ram.data();
     test_guest_threads(ram.data(), rt);
     R5900Context c;
-    std::fill_n(g_ps2RecompiledFunctionTable, g_ps2RecompiledFunctionTableSlotCount, r5900_interpret);
+    std::fill_n(g_ps2RecompiledFunctionTable, g_ps2RecompiledFunctionTableSlotCount,
+                r5900_interpret);
     auto run = [&](std::initializer_list<U> ops) {
         std::memcpy(ram.data() + base, ops.begin(), ops.size() * 4);
         c.pc = base;
@@ -123,8 +128,8 @@ int main() {
         assert(_mm_cvtsi128_si64(c.r[11]) == -7);
         assert(!std::memcmp(ram.data() + PS2_RAM_SIZE - 4, &c.r[10], 4));
     }
-    run({i(9, 0, 1, 3), i(9, 1, 1, -1), i(5, 1, 0, -2), i(9, 2, 2, 2), i(21, 0, 0, 1), i(9, 2, 2, 99), ret,
-         r(0, 2, 2, 3, 0, 33)});
+    run({i(9, 0, 1, 3), i(9, 1, 1, -1), i(5, 1, 0, -2), i(9, 2, 2, 2), i(21, 0, 0, 1),
+         i(9, 2, 2, 99), ret, r(0, 2, 2, 3, 0, 33)});
     assert(reg(2) == 6 && reg(3) == 12);
     run({i(9, 0, 3, 7), 12, ret, 0});
     assert(rt.syscalls == 1 && reg(2) == 42);
@@ -145,12 +150,13 @@ int main() {
     c.f[1] = 2;
     c.f[2] = 3;
     c.f_acc = 4;
-    run({r(17, 16, 2, 1, 3, 0), r(17, 16, 2, 1, 4, 2), r(17, 16, 2, 1, 5, 28), r(17, 16, 2, 1, 0, 52),
-         i(17, 8, 1, 2), i(9, 0, 8, 1), i(9, 0, 8, 2), ret, 0});
+    run({r(17, 16, 2, 1, 3, 0), r(17, 16, 2, 1, 4, 2), r(17, 16, 2, 1, 5, 28),
+         r(17, 16, 2, 1, 0, 52), i(17, 8, 1, 2), i(9, 0, 8, 1), i(9, 0, 8, 2), ret, 0});
     assert(c.f[3] == 5 && c.f[4] == 6 && c.f[5] == 10 && reg(8) == 1);
     c.r[1] = _mm_set_epi32(4, 3, 2, 1);
     c.r[2] = _mm_set_epi32(8, 7, 6, 5);
-    run({r(28, 1, 2, 3, 0, 8), r(28, 1, 2, 4, 12, 9), r(28, 1, 2, 5, 14, 9), r(28, 1, 2, 6, 18, 41), ret, 0});
+    run({r(28, 1, 2, 3, 0, 8), r(28, 1, 2, 4, 12, 9), r(28, 1, 2, 5, 14, 9), r(28, 1, 2, 6, 18, 41),
+         ret, 0});
     assert(reg(3) == 6 && _mm_extract_epi32(c.r[3], 3) == 12);
     assert(reg(4) == 5 && c.lo == 5 && c.lo1 == 21 && _mm_extract_epi64(c.r[4], 1) == 21);
     assert(reg(5) == 5 && _mm_extract_epi32(c.r[5], 2) == 1 && _mm_extract_epi32(c.r[6], 2) == 7);

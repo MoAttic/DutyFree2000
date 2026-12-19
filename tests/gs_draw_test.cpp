@@ -17,10 +17,18 @@ void shim_missing(const std::string &name) {
     std::exit(1);
 }
 void k_intc_raise(int) {}
-uint64_t k_vblank_count() { return 0; }
+uint64_t k_vblank_count() {
+    return 0;
+}
 
 static int failures;
-#define CHECK(expr) do { if (!(expr)) { ++failures; std::fprintf(stderr, "Line %d failed: %s\n", __LINE__, #expr); } } while (0)
+#define CHECK(expr)                                                                                \
+    do {                                                                                           \
+        if (!(expr)) {                                                                             \
+            ++failures;                                                                            \
+            std::fprintf(stderr, "Line %d failed: %s\n", __LINE__, #expr);                         \
+        }                                                                                          \
+    } while (0)
 
 static void reg(int id, uint64_t value) {
     const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
@@ -35,20 +43,17 @@ static void layouts() {
     // Reference fingerprints calculated from the independent PCSX2 GSTables.cpp
     // page/block/column tables. Walk two pages on each axis with a six-unit
     // stride and an unaligned base near the end of VRAM.
-    struct Layout { int psm, width, height; uint32_t hash; };
+    struct Layout {
+        int psm, width, height;
+        uint32_t hash;
+    };
     constexpr Layout cases[] = {
-        {PSMCT32, 64, 32, 0x9f56bdc5u},
-        {PSMCT24, 64, 32, 0x3656bdc5u},
-        {PSMCT16, 64, 64, 0x11f6d7e8u},
-        {PSMCT16S, 64, 64, 0xeb4f0974u},
-        {PSMT8, 128, 64, 0x3f65085au},
-        {PSMT8H, 64, 32, 0xc3e2c292u},
-        {PSMT4, 128, 128, 0xc7bd8b4cu},
-        {PSMT4HL, 64, 32, 0xf285ab82u},
-        {PSMT4HH, 64, 32, 0x810e2bdcu},
-        {PSMZ32, 64, 32, 0x25777dc5u},
-        {PSMZ24, 64, 32, 0x1a777dc5u},
-        {PSMZ16, 64, 64, 0x2386db70u},
+        {PSMCT32, 64, 32, 0x9f56bdc5u}, {PSMCT24, 64, 32, 0x3656bdc5u},
+        {PSMCT16, 64, 64, 0x11f6d7e8u}, {PSMCT16S, 64, 64, 0xeb4f0974u},
+        {PSMT8, 128, 64, 0x3f65085au},  {PSMT8H, 64, 32, 0xc3e2c292u},
+        {PSMT4, 128, 128, 0xc7bd8b4cu}, {PSMT4HL, 64, 32, 0xf285ab82u},
+        {PSMT4HH, 64, 32, 0x810e2bdcu}, {PSMZ32, 64, 32, 0x25777dc5u},
+        {PSMZ24, 64, 32, 0x1a777dc5u},  {PSMZ16, 64, 64, 0x2386db70u},
         {PSMZ16S, 64, 64, 0x1e5340acu},
     };
     for (uint32_t i = 0; i < (1u << 20); ++i)
@@ -58,7 +63,8 @@ static void layouts() {
         for (int y = 0; y < 2 * layout.height; ++y)
             for (int x = 0; x < 2 * layout.width; ++x)
                 hash = hash_pixel(hash, gs_px_read(layout.psm, 16371, 6, x, y));
-        if (hash != layout.hash) std::fprintf(stderr, "PSM %02x hash %08x\n", layout.psm, hash);
+        if (hash != layout.hash)
+            std::fprintf(stderr, "PSM %02x hash %08x\n", layout.psm, hash);
         CHECK(hash == layout.hash);
     }
 
@@ -101,8 +107,8 @@ static void sprite(int x, int y, int w, int h, int u, int v, int opts) {
 }
 
 static uint64_t tex0(int bp, int psm, int tw, int th) {
-    return uint64_t(bp) | 2ull << 14 | uint64_t(psm) << 20 |
-           uint64_t(tw) << 26 | uint64_t(th) << 30 | 1ull << 34 | 1ull << 35;
+    return uint64_t(bp) | 2ull << 14 | uint64_t(psm) << 20 | uint64_t(tw) << 26 |
+           uint64_t(th) << 30 | 1ull << 34 | 1ull << 35;
 }
 
 static void transfer_and_sample() {
@@ -153,8 +159,9 @@ static void transfer_and_sample() {
         reg(R_TRXREG, 1 | 1ull << 32);
         reg(R_TRXDIR, 0);
         reg(R_HWREG, 0x3b);
-        const uint32_t expected = psm == PSMT8H ? 0x3b123456 :
-                                  psm == PSMT4HL ? 0x5b123456 : 0xb6123456;
+        const uint32_t expected = psm == PSMT8H    ? 0x3b123456
+                                  : psm == PSMT4HL ? 0x5b123456
+                                                   : 0xb6123456;
         CHECK(gs_px_read(PSMCT32, texture, 1, 0, 0) == expected);
         reg(R_BITBLTBUF, texture | 1ull << 16 | uint64_t(psm) << 24);
         reg(R_TRXDIR, 1);
@@ -204,7 +211,7 @@ static void dither() {
     }
     target(PSMCT16);
     reg(R_DTHE, 1);
-    reg(R_DIMX, 4);                            // -4 at the first pixel
+    reg(R_DIMX, 4); // -4 at the first pixel
     reg(R_RGBAQ, 0x80000001);
     sprite(0, 0, 1, 1, 0, 0, 0);
     CHECK(gs_px_read(PSMCT16, 0, 2, 0, 0) == 0x8000);
@@ -231,16 +238,16 @@ static void mipmaps() {
         CHECK(gs_px_read(PSMCT32, 0, 2, 0, 0) == (0x80000000u | expected));
     };
     constexpr uint64_t nearest = 1 | 6 << 2 | 2 << 6;
-    draw(nearest | 24ull << 32, 32);                 // K = 1.5, rounded to 2
-    draw(nearest | 64ull << 32, 64);                 // Level 4 from MIPTBP2
-    draw(nearest | 0x7ffull << 32, 96);              // Cap at MXL
-    draw(nearest | 0xff0ull << 32, 0);               // K = -1
-    draw(nearest | 1 << 6 | 24ull << 32, 24);        // Trilinear level blend
-    draw(nearest | 3 << 6 | 96ull << 32, 96);        // Last level with interpolation enabled
+    draw(nearest | 24ull << 32, 32);          // K = 1.5, rounded to 2
+    draw(nearest | 64ull << 32, 64);          // Level 4 from MIPTBP2
+    draw(nearest | 0x7ffull << 32, 96);       // Cap at MXL
+    draw(nearest | 0xff0ull << 32, 0);        // K = -1
+    draw(nearest | 1 << 6 | 24ull << 32, 24); // Trilinear level blend
+    draw(nearest | 3 << 6 | 96ull << 32, 96); // Last level with interpolation enabled
     reg(R_TEX1_1, (nearest & ~1ull) | 1 << 19);
     reg(R_RGBAQ, uint64_t(std::bit_cast<uint32_t>(0.25f)) << 32);
     reg(R_ST, 0);
-    sprite(0, 0, 1, 1, 0, 0, 1 << 4);             // LOD = -2 * log2(Q) = 4
+    sprite(0, 0, 1, 1, 0, 0, 1 << 4); // LOD = -2 * log2(Q) = 4
     CHECK(gs_px_read(PSMCT32, 0, 2, 0, 0) == 0x80000040);
     reg(R_TEX1_1, 1 << 9);
     reg(R_TEX0_1, tex0(texture, PSMCT32, 5, 2));
@@ -284,7 +291,7 @@ static void pixel_pipeline() {
 
     target(PSMCT16);
     gs_px_write(PSMCT16, 0, 2, 0, 0, 0x8000);
-    reg(R_TEST_1, 1 | 3 << 12);               // Alpha rejects, write RGB only
+    reg(R_TEST_1, 1 | 3 << 12); // Alpha rejects, write RGB only
     reg(R_RGBAQ, 0x000000ff);
     sprite(0, 0, 1, 1, 0, 0, 0);
     CHECK(gs_px_read(PSMCT16, 0, 2, 0, 0) == 0x801f);
@@ -302,7 +309,8 @@ static void indexed_sprite() {
             gs_px_write(PSMT8, texture, 4, x, y, (x * 37 + y * 13) & 255);
 
     // Each output pixel samples the center of four texels, across page and column swaps.
-    reg(R_TEX0_1, (tex0(texture, PSMT8, 8, 8) & ~(63ull << 14)) | 4ull << 14 | palette << 37 | 1ull << 61);
+    reg(R_TEX0_1,
+        (tex0(texture, PSMT8, 8, 8) & ~(63ull << 14)) | 4ull << 14 | palette << 37 | 1ull << 61);
     reg(R_TEX1_1, 1 << 5 | 1 << 6);
     sprite(0, 0, 128, 128, 256, 256, 1 << 8 | 1 << 4);
     for (int y = 0; y < 128; ++y)
@@ -316,8 +324,8 @@ static void indexed_sprite() {
     // Compare both observed blend equations with the general pipeline. An
     // always-passing alpha test forces the latter without changing the output.
     reg(R_FRAME_1, 2ull << 16 | uint64_t(PSMCT16) << 24);
-    reg(R_TEX0_1, texture | 4ull << 14 | uint64_t(PSMT8) << 20 | 8ull << 26 |
-        8ull << 30 | 1ull << 34 | palette << 37 | 1ull << 61);
+    reg(R_TEX0_1, texture | 4ull << 14 | uint64_t(PSMT8) << 20 | 8ull << 26 | 8ull << 30 |
+                      1ull << 34 | palette << 37 | 1ull << 61);
     reg(R_RGBAQ, 0xa0c180ff);
     reg(R_DIMX, 0x1234567012345670ull);
     for (int mode : {0x44, 0x48}) {
@@ -333,7 +341,7 @@ static void indexed_sprite() {
                 reg(R_TEST_1, test);
                 sprite(0, 0, 128, 128, 256, 256, 0x150);
             };
-                draw(0x31003);
+            draw(0x31003);
             std::vector<uint32_t> reference(gs_vram, gs_vram + 128 * 128 / 2);
             draw(0x30000);
             CHECK(std::equal(reference.begin(), reference.end(), gs_vram));
@@ -370,7 +378,8 @@ static void sprite_equivalence() {
     };
     for (auto c : cases) {
         target(c.frame);
-        for (unsigned i = 0; i < (1u << 20); ++i) gs_vram[i] = i * 0x9e3779b9u;
+        for (unsigned i = 0; i < (1u << 20); ++i)
+            gs_vram[i] = i * 0x9e3779b9u;
         reg(R_SCISSOR_1, 5 | 121ull << 16 | 3ull << 32 | 76ull << 48);
         reg(R_DIMX, 0x4765231047652310ull);
         reg(R_DTHE, c.linear);
@@ -382,8 +391,10 @@ static void sprite_equivalence() {
         reg(R_ZBUF_1, 0x40 | 2ull << 24 | uint64_t(c.texture < 0 && !c.test) << 32);
         if (c.texture >= 0) {
             auto tex = tex0(c.overlap ? 0 : 0x1ffd, c.texture, 7, 7);
-            if (!c.decal) tex &= ~(1ull << 35);
-            if (c.wrap == 3) tex &= ~(1ull << 34);
+            if (!c.decal)
+                tex &= ~(1ull << 35);
+            if (c.wrap == 3)
+                tex &= ~(1ull << 34);
             reg(R_TEXA, 0x3full | 0xd1ull << 32);
             reg(R_TEX0_1, tex | 0x1800ull << 37 | 1ull << 61);
             reg(R_TEX1_1, c.linear ? 0x60 : 0);
@@ -408,17 +419,19 @@ static void sprite_equivalence() {
         auto mismatch = std::mismatch(expected.begin(), expected.end(), gs_vram);
         if (mismatch.first != expected.end())
             std::fprintf(stderr, "Texture %d frame %d wrap %d word %td expected %08x got %08x\n",
-                         c.texture, c.frame, c.wrap, mismatch.first - expected.begin(), *mismatch.first, *mismatch.second);
+                         c.texture, c.frame, c.wrap, mismatch.first - expected.begin(),
+                         *mismatch.first, *mismatch.second);
         CHECK(mismatch.first == expected.end());
     }
 }
 
 static void modulated_strip(int palette_format, int frame, bool blend) {
     target(frame);
-    for (unsigned i = 0; i < (1u << 20); ++i) gs_vram[i] = i * 0x9e3779b9u;
+    for (unsigned i = 0; i < (1u << 20); ++i)
+        gs_vram[i] = i * 0x9e3779b9u;
     reg(R_TEXA, 0x40ull | 0xbfull << 32);
     reg(R_TEX0_1, (tex0(0x1000, PSMT8, 7, 7) & ~(1ull << 35)) | 0x1800ull << 37 |
-                  uint64_t(palette_format) << 51 | 1ull << 61);
+                      uint64_t(palette_format) << 51 | 1ull << 61);
     reg(R_TEX1_1, 0x60);
     reg(R_CLAMP_1, 5);
     reg(R_ZBUF_1, 0x40 | 2ull << 24);
@@ -494,9 +507,13 @@ static void raster_workload() {
     constexpr int textured_uv = (1 << 8) | (1 << 4);
     const auto tiles = [](int flags) {
         reg(R_PRIM, 3 | textured_uv | flags);
-        vertex(0, 0); vertex(128, 0); vertex(0, 128);
+        vertex(0, 0);
+        vertex(128, 0);
+        vertex(0, 128);
         reg(R_PRIM, 3 | textured_uv | flags);
-        vertex(128, 128); vertex(0, 128); vertex(128, 0);
+        vertex(128, 128);
+        vertex(0, 128);
+        vertex(128, 0);
     };
     const auto check_frame = [] {
         for (int y = 0; y < 128; ++y)
@@ -519,15 +536,16 @@ static void raster_workload() {
     check_frame();
 }
 
-static void modulated_stq_strip(int palette, int frame, bool blend, bool mipmapped, int alpha_mode = 0x44,
-                                bool zmask = false, int ztest = 2) {
+static void modulated_stq_strip(int palette, int frame, bool blend, bool mipmapped,
+                                int alpha_mode = 0x44, bool zmask = false, int ztest = 2) {
     target(frame);
     constexpr uint64_t texture = 0x1000, mip = 0x1400, clut = 0x1800;
     for (int i = 0; i < 256; ++i)
         gs_px_write(palette, clut, 1, i & 15, i >> 4,
-                    palette == PSMCT32 ? (0x20u + (i * 3 & 0x7f)) << 24 | uint32_t(i * 37 & 255) << 16 |
-                                             uint32_t(i * 19 & 255) << 8 | uint32_t(i * 7 & 255)
-                                       : uint32_t(i * 137 & 0xffff));
+                    palette == PSMCT32
+                        ? (0x20u + (i * 3 & 0x7f)) << 24 | uint32_t(i * 37 & 255) << 16 |
+                              uint32_t(i * 19 & 255) << 8 | uint32_t(i * 7 & 255)
+                        : uint32_t(i * 137 & 0xffff));
     for (int y = 0; y < 64; ++y)
         for (int x = 0; x < 64; ++x) {
             gs_px_write(PSMT8, texture, 2, x, y, (x * 7 + y * 13) & 255);
@@ -548,7 +566,9 @@ static void modulated_stq_strip(int palette, int frame, bool blend, bool mipmapp
     reg(R_DIMX, 0x0123456701234567ull);
     auto stq_vtx = [](int x, int y, float s, float t, float q, uint32_t rgba, uint32_t z) {
         uint32_t sb, tb, qb;
-        std::memcpy(&sb, &s, 4); std::memcpy(&tb, &t, 4); std::memcpy(&qb, &q, 4);
+        std::memcpy(&sb, &s, 4);
+        std::memcpy(&tb, &t, 4);
+        std::memcpy(&qb, &q, 4);
         reg(R_RGBAQ, uint64_t(rgba) | uint64_t(qb) << 32);
         reg(R_ST, uint64_t(sb) | uint64_t(tb) << 32);
         reg(R_XYZ2, uint64_t(x * 16) | uint64_t(y * 16) << 16 | uint64_t(z) << 32);
@@ -580,20 +600,24 @@ static void modulated_stq_large(int tw, int th, uint64_t tbw, int alpha_mode) {
                         uint32_t(i * 19 & 255) << 8 | uint32_t(i * 7 & 255));
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x)
-            gs_px_write(PSMT8, texture, tbw, x, y, (x * 7 + y * 13 + (x >> 6) * 19 + (y >> 6) * 29) & 255);
+            gs_px_write(PSMT8, texture, tbw, x, y,
+                        (x * 7 + y * 13 + (x >> 6) * 19 + (y >> 6) * 29) & 255);
     for (int y = 0; y < 128; ++y)
         for (int x = 0; x < 128; ++x) {
             gs_px_write(PSMCT16, 0, 2, x, y, (x * 29 + y * 41) & 0xffff);
             gs_px_write(PSMZ16, 0x800, 2, x, y, 0x8000);
         }
-    reg(R_TEX0_1, texture | tbw << 14 | uint64_t(PSMT8) << 20 | uint64_t(tw) << 26 | uint64_t(th) << 30 |
-                      1ull << 34 | clut << 37 | uint64_t(PSMCT32) << 51 | 1ull << 61);
+    reg(R_TEX0_1, texture | tbw << 14 | uint64_t(PSMT8) << 20 | uint64_t(tw) << 26 |
+                      uint64_t(th) << 30 | 1ull << 34 | clut << 37 | uint64_t(PSMCT32) << 51 |
+                      1ull << 61);
     reg(R_TEX1_1, (1ull << 5) | (1ull << 6));
     reg(R_ZBUF_1, 0x40 | 2ull << 24);
     reg(R_ALPHA_1, alpha_mode);
     auto stq_vtx = [](int x, int y, float s, float t, float q, uint32_t rgba, uint32_t z) {
         uint32_t sb, tb, qb;
-        std::memcpy(&sb, &s, 4); std::memcpy(&tb, &t, 4); std::memcpy(&qb, &q, 4);
+        std::memcpy(&sb, &s, 4);
+        std::memcpy(&tb, &t, 4);
+        std::memcpy(&qb, &q, 4);
         reg(R_RGBAQ, uint64_t(rgba) | uint64_t(qb) << 32);
         reg(R_ST, uint64_t(sb) | uint64_t(tb) << 32);
         reg(R_XYZ2, uint64_t(x * 16) | uint64_t(y * 16) << 16 | uint64_t(z) << 32);
@@ -621,8 +645,8 @@ static void modulated_stq_alpha128() {
         constexpr uint64_t texture = 0x1000, clut = 0x1800;
         for (int i = 0; i < 256; ++i)
             gs_px_write(PSMCT32, clut, 1, i & 15, i >> 4,
-                        0x80000000u | uint32_t(i * 37 & 255) << 16 |
-                            uint32_t(i * 19 & 255) << 8 | uint32_t(i * 7 & 255));
+                        0x80000000u | uint32_t(i * 37 & 255) << 16 | uint32_t(i * 19 & 255) << 8 |
+                            uint32_t(i * 7 & 255));
         for (int y = 0; y < 64; ++y)
             for (int x = 0; x < 64; ++x)
                 gs_px_write(PSMT8, texture, 2, x, y, (x * 7 + y * 13) & 255);
@@ -641,7 +665,9 @@ static void modulated_stq_alpha128() {
         reg(R_FBA_1, 0);
         auto stq_vtx = [](int x, int y, float s, float t, float q, uint32_t rgba, uint32_t z) {
             uint32_t sb, tb, qb;
-            std::memcpy(&sb, &s, 4); std::memcpy(&tb, &t, 4); std::memcpy(&qb, &q, 4);
+            std::memcpy(&sb, &s, 4);
+            std::memcpy(&tb, &t, 4);
+            std::memcpy(&qb, &q, 4);
             reg(R_RGBAQ, uint64_t(rgba) | uint64_t(qb) << 32);
             reg(R_ST, uint64_t(sb) | uint64_t(tb) << 32);
             reg(R_XYZ2, uint64_t(x * 16) | uint64_t(y * 16) << 16 | uint64_t(z) << 32);

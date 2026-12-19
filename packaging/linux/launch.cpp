@@ -20,17 +20,19 @@ namespace {
 fs::path expand_home(const std::string &raw) {
     if (!raw.empty() && raw[0] == '~' && (raw.size() == 1 || raw[1] == '/')) {
         const char *home = std::getenv("HOME");
-        if (home && *home) return fs::path(home) / raw.substr(raw.size() > 1 ? 2 : 1);
+        if (home && *home)
+            return fs::path(home) / raw.substr(raw.size() > 1 ? 2 : 1);
     }
     return fs::path(raw);
 }
 
 void print_help() {
-    std::cout << "usage: " << DF_PACKAGE_SLUG << " [--help] [directory] [disc]\n\n"
-              << "Launch DutyFree2000 from an installed system package or a local build directory.\n\n"
-              << "positional arguments:\n"
-              << "  directory  version directory from df_tool build\n"
-              << "  disc       disc image (defaults to user/disc.bin)\n";
+    std::cout
+        << "usage: " << DF_PACKAGE_SLUG << " [--help] [directory] [disc]\n\n"
+        << "Launch DutyFree2000 from an installed system package or a local build directory.\n\n"
+        << "positional arguments:\n"
+        << "  directory  version directory from df_tool build\n"
+        << "  disc       disc image (defaults to user/disc.bin)\n";
 }
 
 [[noreturn]] void usage_error(const std::string &msg) {
@@ -67,7 +69,8 @@ fs::path resolve_system_binary() {
     std::vector<char *> exec_argv;
     exec_argv.reserve(static_cast<size_t>(argc) + 1);
     exec_argv.push_back(target.data());
-    for (int i = 1; i < argc; ++i) exec_argv.push_back(argv[i]);
+    for (int i = 1; i < argc; ++i)
+        exec_argv.push_back(argv[i]);
     exec_argv.push_back(nullptr);
     execv(target.c_str(), exec_argv.data());
     usage_error("Failed to launch " + target);
@@ -79,10 +82,10 @@ int main(int argc, char **argv) {
     if (const char *override_bin = std::getenv("DUTYFREE2000_BIN"); override_bin && *override_bin) {
         exec_system_binary(fs::path(override_bin), argc, argv);
     }
-    if (argc == 1 || (argc > 1 && argv[1] &&
-                      (std::string_view(argv[1]) == "--no-dialog" ||
-                       std::string_view(argv[1]) == "--disc" ||
-                       std::string_view(argv[1]).starts_with("--disc=")))) {
+    if (argc == 1 ||
+        (argc > 1 && argv[1] &&
+         (std::string_view(argv[1]) == "--no-dialog" || std::string_view(argv[1]) == "--disc" ||
+          std::string_view(argv[1]).starts_with("--disc=")))) {
         if (fs::path system_bin = resolve_system_binary(); !system_bin.empty()) {
             exec_system_binary(system_bin, argc, argv);
         }
@@ -95,10 +98,12 @@ int main(int argc, char **argv) {
             print_help();
             return 0;
         }
-        if (!a.empty() && a[0] == '-') usage_error("unrecognized option " + a);
+        if (!a.empty() && a[0] == '-')
+            usage_error("unrecognized option " + a);
         pos.push_back(a);
     }
-    if (pos.size() > 2) usage_error("too many arguments");
+    if (pos.size() > 2)
+        usage_error("too many arguments");
 
     try {
         std::string dir_arg;
@@ -115,7 +120,9 @@ int main(int argc, char **argv) {
         fs::path build = root / "build";
 
         std::ifstream vf(user / "version.json");
-        if (!vf) usage_error("Missing " + (user / "version.json").string() + ". Check the version directory.");
+        if (!vf)
+            usage_error("Missing " + (user / "version.json").string() +
+                        ". Check the version directory.");
         nlohmann::json vjson = nlohmann::json::parse(vf);
         std::string disc_id = vjson.at("disc_id").get<std::string>();
         fs::path elf = user / disc_id;
@@ -135,7 +142,8 @@ int main(int argc, char **argv) {
         fs::path table = build / "syscalls.tsv";
         for (const auto &p : {program, elf, table, disc}) {
             if (!fs::is_regular_file(p)) {
-                usage_error("Missing " + p.string() + ". Check the version directory and disc image.");
+                usage_error("Missing " + p.string() +
+                            ". Check the version directory and disc image.");
             }
         }
         if (chdir((root / "run").c_str()) != 0) {

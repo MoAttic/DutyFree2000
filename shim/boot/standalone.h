@@ -9,7 +9,9 @@
 #include <shimmy/shimmy.h>
 #endif
 
-namespace df { class Elf; }
+namespace df {
+class Elf;
+}
 
 struct StandaloneArgs {
     bool use_standalone = false;

@@ -35,32 +35,39 @@ double tick_alpha(uint64_t elapsed_ns, bool pal) {
 }
 
 double alpha_within(uint64_t now_ns, uint64_t start_ns, uint64_t length_ns) {
-    if (length_ns == 0 || now_ns >= start_ns + length_ns) return 1.0;
+    if (length_ns == 0 || now_ns >= start_ns + length_ns)
+        return 1.0;
     return now_ns <= start_ns ? 0.0 : double(now_ns - start_ns) / double(length_ns);
 }
 
 int unlocked_present_hz(bool unlock, int cap_policy, int cap_hz) {
-    if (!unlock) return 0;
+    if (!unlock)
+        return 0;
     if (cap_policy == static_cast<int>(CapPolicy::Fixed) && cap_hz > 0) {
-        if (cap_hz <= 60) return 0;
+        if (cap_hz <= 60)
+            return 0;
         return cap_hz < kUnlockedMaxHz ? cap_hz : kUnlockedMaxHz;
     }
     return kUnlockedHz;
 }
 
-uint64_t next_extra_present_ns(uint64_t tick_start, uint64_t tick_ns, uint64_t last_present_ns, int present_hz,
-                               uint64_t guard_ns) {
-    if (present_hz <= 0 || tick_ns == 0) return 0;
+uint64_t next_extra_present_ns(uint64_t tick_start, uint64_t tick_ns, uint64_t last_present_ns,
+                               int present_hz, uint64_t guard_ns) {
+    if (present_hz <= 0 || tick_ns == 0)
+        return 0;
     const uint64_t period = 1000000000ull / uint64_t(present_hz);
     const uint64_t next = (last_present_ns < tick_start ? tick_start : last_present_ns) + period;
     const uint64_t end = tick_start + tick_ns;
     return end > guard_ns && next < end - guard_ns ? next : 0;
 }
 
-int menu_event_wait_ms() { return static_cast<int>((kNtscFieldNs + 999999) / 1000000); }
+int menu_event_wait_ms() {
+    return static_cast<int>((kNtscFieldNs + 999999) / 1000000);
+}
 
 uint64_t menu_wait_ns(uint64_t frame_start_ns, uint64_t now_ns, uint64_t period_ns) {
-    if (now_ns <= frame_start_ns) return period_ns;
+    if (now_ns <= frame_start_ns)
+        return period_ns;
     const uint64_t spent = now_ns - frame_start_ns;
     return spent >= period_ns ? 0 : period_ns - spent;
 }
@@ -77,10 +84,11 @@ bool Pacer::due(uint64_t now_ns, int cap_hz) {
         every = 0;
     }
     const uint64_t period = 1000000000ULL / hz;
-    // Learn the field interval from the calls themselves. A cap that is a whole number of fields, such as 30 on
-    // a 59.94 Hz game, shows every Nth field. A time grid would drift against the fields and slip a field now and
-    // then, which is a visible hitch.
-    if (last_ns && now_ns > last_ns && now_ns - last_ns >= period / 8 && now_ns - last_ns <= 2 * period) {
+    // Learn the field interval from the calls themselves. A cap that is a whole number of fields,
+    // such as 30 on a 59.94 Hz game, shows every Nth field. A time grid would drift against the
+    // fields and slip a field now and then, which is a visible hitch.
+    if (last_ns && now_ns > last_ns && now_ns - last_ns >= period / 8 &&
+        now_ns - last_ns <= 2 * period) {
         const uint64_t gap = now_ns - last_ns;
         field_ns = field_ns ? (field_ns * 7 + gap) / 8 : gap;
     }
@@ -94,7 +102,8 @@ bool Pacer::due(uint64_t now_ns, int cap_hz) {
             counted = fields - 1;
         }
         if (fields) {
-            if (++counted < fields) return false;
+            if (++counted < fields)
+                return false;
             counted = 0;
             next_ns = now_ns + period;
             return true;
@@ -103,7 +112,8 @@ bool Pacer::due(uint64_t now_ns, int cap_hz) {
     // A field that arrives a little early still takes its slot, so host wakeup jitter cannot push a
     // frame to the following field and make the cadence stutter.
     const uint64_t slot_ns = now_ns + period / 8;
-    if (slot_ns < next_ns) return false;
+    if (slot_ns < next_ns)
+        return false;
     // Keep the original cadence across late uploads. Consume missed slots at once.
     next_ns += (1 + (slot_ns - next_ns) / period) * period;
     return true;
@@ -111,16 +121,20 @@ bool Pacer::due(uint64_t now_ns, int cap_hz) {
 
 static IdleHook g_idle_hook = nullptr;
 
-void set_idle_hook(IdleHook hook) { g_idle_hook = hook; }
+void set_idle_hook(IdleHook hook) {
+    g_idle_hook = hook;
+}
 
 void idle_until(uint64_t deadline_ns) {
-    if (g_idle_hook) g_idle_hook(deadline_ns);
+    if (g_idle_hook)
+        g_idle_hook(deadline_ns);
     sleep_until(deadline_ns);
 }
 
 void sleep_until(uint64_t deadline_ns) {
     const uint64_t now = monotonic_ns();
-    if (now >= deadline_ns) return;
+    if (now >= deadline_ns)
+        return;
     if (const uint64_t coarse = coarse_sleep_ns(deadline_ns - now)) {
 #ifdef _WIN32
         Sleep(static_cast<DWORD>(coarse / 1000000ull));
@@ -139,5 +153,7 @@ void sleep_until(uint64_t deadline_ns) {
     }
 }
 
-void sleep_for(uint64_t ns) { sleep_until(monotonic_ns() + ns); }
+void sleep_for(uint64_t ns) {
+    sleep_until(monotonic_ns() + ns);
 }
+} // namespace dfs::sys

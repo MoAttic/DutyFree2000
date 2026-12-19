@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The tick grid, the tick alpha and the state interpolation that presentation above the tick rate stands on.
+// The tick grid, the tick alpha and the state interpolation that presentation above the tick rate
+// stands on.
 #include "sys/sys_interp.h"
 #include "sys/sys_time.h"
 #include <cassert>
@@ -9,7 +10,9 @@
 
 using namespace dfs::sys;
 
-static bool near(float a, float b, float eps = 1e-5f) { return std::fabs(a - b) <= eps; }
+static bool near(float a, float b, float eps = 1e-5f) {
+    return std::fabs(a - b) <= eps;
+}
 
 static Pose pose(float x, float y, float z, float angle = 0.0f) {
     Pose p;
@@ -24,14 +27,16 @@ static Pose pose(float x, float y, float z, float angle = 0.0f) {
 }
 
 static void tick_grid() {
-    // NTSC is exactly 60000/1001 Hz: 60000 ticks last 1001 seconds, with no drift from a rounded period.
+    // NTSC is exactly 60000/1001 Hz: 60000 ticks last 1001 seconds, with no drift from a rounded
+    // period.
     assert(tick_start_ns(0, false) == 0);
     assert(tick_start_ns(60000, false) == 1001ull * 1000000000ull);
     assert(tick_start_ns(6000000, false) == 100100ull * 1000000000ull);
     // PAL is 50 Hz.
     assert(tick_start_ns(50, true) == 1000000000ull);
     assert(tick_start_ns(3, true) == 3 * kPalFieldNs);
-    // The grid is monotonic and a tick is never shorter or longer than one rounding unit of the period.
+    // The grid is monotonic and a tick is never shorter or longer than one rounding unit of the
+    // period.
     for (uint64_t t = 0; t < 5000; ++t) {
         const uint64_t len = tick_start_ns(t + 1, false) - tick_start_ns(t, false);
         assert(len == 16683333 || len == 16683334);
@@ -79,27 +84,34 @@ static void interpolation() {
     const Pose a = pose(0, 10, 0), b = pose(4, 10, -8, 1.0f);
     // The ends are the two states.
     Pose at0 = interpolate(a, b, 0.0f), at1 = interpolate(a, b, 1.0f);
-    for (int i = 0; i < 3; ++i) assert(near(at0.pos[i], a.pos[i]) && near(at1.pos[i], b.pos[i]));
-    for (int i = 0; i < 4; ++i) assert(near(at0.rot[i], a.rot[i]) && near(at1.rot[i], b.rot[i]));
+    for (int i = 0; i < 3; ++i)
+        assert(near(at0.pos[i], a.pos[i]) && near(at1.pos[i], b.pos[i]));
+    for (int i = 0; i < 4; ++i)
+        assert(near(at0.rot[i], a.rot[i]) && near(at1.rot[i], b.rot[i]));
     // The middle is half way, and the rotation stays a unit quaternion.
     Pose mid = interpolate(a, b, 0.5f);
     assert(near(mid.pos[0], 2) && near(mid.pos[1], 10) && near(mid.pos[2], -4));
     float length = 0;
-    for (float q : mid.rot) length += q * q;
+    for (float q : mid.rot)
+        length += q * q;
     assert(near(length, 1.0f));
     assert(near(mid.rot[1], std::sin(0.25f), 1e-3f));
     // An alpha outside [0, 1] never extrapolates.
     assert(near(interpolate(a, b, 3.0f).pos[0], 4) && near(interpolate(a, b, -3.0f).pos[0], 0));
-    // The shorter arc: a quaternion and its negation are one rotation, and the blend does not spin the long way.
+    // The shorter arc: a quaternion and its negation are one rotation, and the blend does not spin
+    // the long way.
     Pose flipped = b;
-    for (float &q : flipped.rot) q = -q;
+    for (float &q : flipped.rot)
+        q = -q;
     Pose via = interpolate(a, flipped, 0.5f);
     assert(near(via.rot[1], mid.rot[1], 1e-5f) && near(via.rot[3], mid.rot[3], 1e-5f));
     // A zero quaternion falls back to the current rotation.
     Pose broken = a;
-    for (float &q : broken.rot) q = 0;
+    for (float &q : broken.rot)
+        q = 0;
     Pose zero = b;
-    for (float &q : zero.rot) q = 0;
+    for (float &q : zero.rot)
+        q = 0;
     assert(near(interpolate(broken, zero, 0.5f).rot[3], 0.0f));
 
     // Angles take the short way around.
@@ -107,8 +119,10 @@ static void interpolation() {
     assert(near(lerp_angle(0.0f, 1.0f, 0.5f), 0.5f));
     assert(near(lerp_angle(kPi - 0.1f, -kPi + 0.1f, 0.5f), kPi, 1e-4f) ||
            near(lerp_angle(kPi - 0.1f, -kPi + 0.1f, 0.5f), -kPi, 1e-4f));
-    assert(near(lerp_angle(-3.0f, 3.0f, 0.0f), -3.0f) && near(lerp_angle(0.1f, 6.2831853f - 0.1f, 1.0f), -0.1f, 1e-4f));
-    assert(near(interpolate_scalar(60, 90, 0.5f), 75) && interpolate_scalar(60, 90, 0.5f, true) == 90);
+    assert(near(lerp_angle(-3.0f, 3.0f, 0.0f), -3.0f) &&
+           near(lerp_angle(0.1f, 6.2831853f - 0.1f, 1.0f), -0.1f, 1e-4f));
+    assert(near(interpolate_scalar(60, 90, 0.5f), 75) &&
+           interpolate_scalar(60, 90, 0.5f, true) == 90);
 }
 
 static void teleport() {
@@ -135,15 +149,18 @@ static void teleport() {
 static void unlocked_pacing() {
     // The rate between ticks: off without Unlock, the cap above 60 Hz, a default otherwise.
     assert(unlocked_present_hz(false, 2, 0) == 0 && unlocked_present_hz(false, 1, 240) == 0);
-    assert(unlocked_present_hz(true, 0, 0) == kUnlockedHz && unlocked_present_hz(true, 2, 0) == kUnlockedHz);
-    assert(unlocked_present_hz(true, 1, 240) == 240 && unlocked_present_hz(true, 1, 5000) == kUnlockedMaxHz);
+    assert(unlocked_present_hz(true, 0, 0) == kUnlockedHz &&
+           unlocked_present_hz(true, 2, 0) == kUnlockedHz);
+    assert(unlocked_present_hz(true, 1, 240) == 240 &&
+           unlocked_present_hz(true, 1, 5000) == kUnlockedMaxHz);
     assert(unlocked_present_hz(true, 1, 60) == 0 && unlocked_present_hz(true, 1, 30) == 0);
     assert(unlocked_present_hz(true, 1, 0) == kUnlockedHz);
     // Unlock lifts the gameplay cap.
     assert(frame_policy(int(CapPolicy::Fixed), 30, 1, true).cap_hz == 0);
     assert(frame_policy(int(CapPolicy::Fixed), 30, 1, false).cap_hz == 30);
 
-    // One tick on a fake clock: the presents land one period apart, end before the guard, and never pass the tick.
+    // One tick on a fake clock: the presents land one period apart, end before the guard, and never
+    // pass the tick.
     for (int hz : {75, 120, 144, 240}) {
         for (bool pal : {false, true}) {
             const uint64_t tick = pal ? kPalFieldNs : kNtscFieldNs, start = 1000000000;
@@ -155,7 +172,8 @@ static void unlocked_pacing() {
                 last = next;
                 ++extra;
             }
-            // The tick holds as many extra presents as fit before the guard, so 144 Hz gives an NTSC tick two.
+            // The tick holds as many extra presents as fit before the guard, so 144 Hz gives an
+            // NTSC tick two.
             const int expected = int((tick - guard - 1) / period);
             assert(extra == expected);
         }
@@ -174,8 +192,10 @@ static void unlocked_pacing() {
     assert(next_extra_present_ns(0, kNtscFieldNs, kNtscFieldNs - 1000, 144, 500000) == 0);
     assert(next_extra_present_ns(0, 400000, 0, 144, 500000) == 0);
     // A late present is measured from itself, a present from before the tick from the tick start.
-    assert(next_extra_present_ns(1000, kNtscFieldNs, 5000000, 144, 0) == 5000000 + 1000000000ull / 144);
-    assert(next_extra_present_ns(10000000, kNtscFieldNs, 0, 144, 0) == 10000000 + 1000000000ull / 144);
+    assert(next_extra_present_ns(1000, kNtscFieldNs, 5000000, 144, 0) ==
+           5000000 + 1000000000ull / 144);
+    assert(next_extra_present_ns(10000000, kNtscFieldNs, 0, 144, 0) ==
+           10000000 + 1000000000ull / 144);
 }
 
 // A view matrix as the guest look at writes it, for an eye and a yaw about the up axis.
@@ -183,10 +203,12 @@ static void look(float *m, float x, float y, float z, float yaw) {
     const float c = std::cos(yaw), s = std::sin(yaw);
     const float r[3][3] = {{c, 0, s}, {0, 1, 0}, {-s, 0, c}};
     for (int row = 0; row < 3; ++row) {
-        for (int col = 0; col < 3; ++col) m[row * 4 + col] = r[row][col];
+        for (int col = 0; col < 3; ++col)
+            m[row * 4 + col] = r[row][col];
         m[row * 4 + 3] = 0;
     }
-    for (int col = 0; col < 3; ++col) m[12 + col] = -(x * r[0][col] + y * r[1][col] + z * r[2][col]);
+    for (int col = 0; col < 3; ++col)
+        m[12 + col] = -(x * r[0][col] + y * r[1][col] + z * r[2][col]);
     m[15] = 1;
 }
 
@@ -196,13 +218,18 @@ static void live_camera_track() {
     for (float yaw : {0.0f, 0.7f, 2.0f, 3.0f, -2.5f}) {
         look(a, 10, 20, -30, yaw);
         view_from_pose(pose_from_view(a), out);
-        for (int i = 0; i < 16; ++i) assert(near(out[i], a[i], 1e-3f));
+        for (int i = 0; i < 16; ++i)
+            assert(near(out[i], a[i], 1e-3f));
     }
-    const float axes[3][9] = {{1, 0, 0, 0, -1, 0, 0, 0, -1}, {-1, 0, 0, 0, 1, 0, 0, 0, -1}, {-1, 0, 0, 0, -1, 0, 0, 0, 1}};
+    const float axes[3][9] = {{1, 0, 0, 0, -1, 0, 0, 0, -1},
+                              {-1, 0, 0, 0, 1, 0, 0, 0, -1},
+                              {-1, 0, 0, 0, -1, 0, 0, 0, 1}};
     for (const auto &r : axes) {
-        float flip[16] = {r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1};
+        float flip[16] = {r[0], r[1], r[2], 0, r[3], r[4], r[5], 0,
+                          r[6], r[7], r[8], 0, 0,    0,    0,    1};
         view_from_pose(pose_from_view(flip), out);
-        for (int i = 0; i < 16; ++i) assert(near(out[i], flip[i], 1e-5f));
+        for (int i = 0; i < 16; ++i)
+            assert(near(out[i], flip[i], 1e-5f));
     }
 
     LiveCamera camera;
@@ -213,7 +240,8 @@ static void live_camera_track() {
     camera.tick();
     assert(camera.view_at(0.0f, out) && near(out[12], 0, 1e-4f));
     assert(camera.view_at(1.0f, out) && near(out[15], 1));
-    // A tick moves the eye 10 units and turns it 0.4 radians. Presenting across unlocked frames walks between them.
+    // A tick moves the eye 10 units and turns it 0.4 radians. Presenting across unlocked frames
+    // walks between them.
     look(b, 10, 0, 0, 0.4f);
     camera.capture(b);
     camera.tick();
@@ -226,21 +254,26 @@ static void live_camera_track() {
         assert(pose.pos[0] >= last_x);
         last_x = pose.pos[0];
         // The rotation is the shorter blend and stays unit length.
-        assert(near(pose.rot[0] * pose.rot[0] + pose.rot[1] * pose.rot[1] + pose.rot[2] * pose.rot[2] +
-                    pose.rot[3] * pose.rot[3], 1.0f, 1e-4f));
+        assert(near(pose.rot[0] * pose.rot[0] + pose.rot[1] * pose.rot[1] +
+                        pose.rot[2] * pose.rot[2] + pose.rot[3] * pose.rot[3],
+                    1.0f, 1e-4f));
         assert(camera.view_at(alpha, out));
         float expected[16];
         look(expected, 10.0f * alpha, 0, 0, 0.4f * alpha);
-        for (int i = 0; i < 16; ++i) assert(near(out[i], expected[i], 2e-2f));
+        for (int i = 0; i < 16; ++i)
+            assert(near(out[i], expected[i], 2e-2f));
     }
     assert(camera.view_at(0.0f, out));
-    for (int i = 0; i < 16; ++i) assert(near(out[i], a[i], 1e-4f));
+    for (int i = 0; i < 16; ++i)
+        assert(near(out[i], a[i], 1e-4f));
     assert(camera.view_at(1.0f, out));
-    for (int i = 0; i < 16; ++i) assert(near(out[i], b[i], 1e-4f));
+    for (int i = 0; i < 16; ++i)
+        assert(near(out[i], b[i], 1e-4f));
     // A second commit with no new look at never advances the track.
     camera.tick();
     assert(camera.view_at(0.0f, out));
-    for (int i = 0; i < 16; ++i) assert(near(out[i], a[i], 1e-4f));
+    for (int i = 0; i < 16; ++i)
+        assert(near(out[i], a[i], 1e-4f));
     // The next tick moves previous to current.
     look(a, 15, 0, 0, 0.6f);
     camera.capture(a);
@@ -253,7 +286,8 @@ static void live_camera_track() {
     assert(camera.pose_at(1.0f, pose) && near(pose.pos[0], 15.0f, 1e-3f));
     // A step past the teleport distance snaps to the new pose at every alpha.
     camera.tick();
-    for (float alpha : {0.0f, 0.5f, 1.0f}) assert(camera.pose_at(alpha, pose) && near(pose.pos[0], 1100.0f, 1e-2f));
+    for (float alpha : {0.0f, 0.5f, 1.0f})
+        assert(camera.pose_at(alpha, pose) && near(pose.pos[0], 1100.0f, 1e-2f));
     look(a, 1105, 0, 0, 0.0f);
     camera.capture(a);
     camera.tick();

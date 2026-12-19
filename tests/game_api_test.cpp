@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "ps2_syscalls.h"
 #include "gs/gs_state.h"
+#include "ps2_syscalls.h"
 #include "shim.h"
 #include <cassert>
 
@@ -45,8 +45,8 @@ int main() {
         assert(number == 0);
         ctx->pc = 17;
     };
-    host.sif_call = [](uint32_t id, uint32_t fn, uint32_t, uint32_t, uint32_t, uint32_t,
-                       uint32_t, uint32_t arg) {
+    host.sif_call = [](uint32_t id, uint32_t fn, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                       uint32_t arg) {
         assert(id == 0 && fn == 0 && arg == 0);
         return true;
     };

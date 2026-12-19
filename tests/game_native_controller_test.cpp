@@ -91,7 +91,8 @@ static void vectors(unsigned index) {
             auto ctx = start;
             runtime.rdram = mem.data();
             assert(runtime.dispatchGuestBranch(mem.data(), &ctx, target | 0x80000000, 0, 0,
-                                               PS2Runtime::GuestBranchKind::DirectCall, "controller"));
+                                               PS2Runtime::GuestBranchKind::DirectCall,
+                                               "controller"));
             assert(ctx.pc == 0x1234);
             for (int reg : {16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31})
                 assert(!std::memcmp(&ctx.r[reg], &start.r[reg], 8));
@@ -191,8 +192,7 @@ static void vectors(unsigned index) {
         run(BuffAddu16, None, {cursor, 0x1fedc});
         run(BuffAddu32, None, {cursor, 0x89abcdef});
         run(BuffAddfloat, None, {cursor}, {-0.0f});
-        assert(read(cursor) == data + 11 && ram[data - 1] == 0x55 &&
-               ram[data + 11] == 0x55);
+        assert(read(cursor) == data + 11 && ram[data - 1] == 0x55 && ram[data + 11] == 0x55);
         assert(ram[data] == 0xfe && ram[data + 1] == 0xdc && ram[data + 2] == 0xfe);
         word(cursor, data);
         assert(run(BuffRemoveu8, Integer, {cursor}) == 0xfe);

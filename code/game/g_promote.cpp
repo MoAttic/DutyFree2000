@@ -5,14 +5,14 @@
 #include <vector>
 
 namespace {
-template<void (Call::*method)()>
-void invoke(uint8_t *, R5900Context *, PS2Runtime *);
+template <void (Call::*method)()> void invoke(uint8_t *, R5900Context *, PS2Runtime *);
 
 #include "promoted.inc"
 
 size_t version_index(const char *name) {
     for (size_t i = 0; name && i < std::size(versions); ++i)
-        if (versions[i] == name) return i;
+        if (versions[i] == name)
+            return i;
     return std::size(versions);
 }
 
@@ -20,7 +20,8 @@ std::array<std::vector<game_native_fn>, std::size(versions)> handlers;
 size_t active = version_index(TS_VERSION);
 
 inline uint32_t promote_slot_count() {
-    if (g_ps2RecompiledFunctionTableEnd <= g_ps2RecompiledFunctionTableBase) return 0;
+    if (g_ps2RecompiledFunctionTableEnd <= g_ps2RecompiledFunctionTableBase)
+        return 0;
     return (g_ps2RecompiledFunctionTableEnd - g_ps2RecompiledFunctionTableBase) >> 2;
 }
 
@@ -571,25 +572,28 @@ constexpr UtilGlobals globals[] = {
 static_assert(std::size(globals) == std::size(versions) && versions[0] == "us-2.0" &&
               versions[1] == "us-1.1" && versions[2] == "eu");
 
-template<void (Call::*method)()>
+template <void (Call::*method)()>
 void invoke(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime) {
     Call call{ram, ctx, runtime, globals[active]};
     (call.*method)();
     ctx->pc = getRegU32(ctx, 31);
 }
-}
+} // namespace
 
 const char *game_version() {
     return active < handlers.size() ? versions[active].data() : "unknown";
 }
 
 void game_view_after_multiply(uint8_t *ram, uint32_t destination) {
-    if (active >= std::size(globals)) return;
+    if (active >= std::size(globals))
+        return;
     Call call{ram, nullptr, nullptr, globals[active]};
     call.viewWiden(destination);
 }
 
-uint32_t game_view_player_pointer() { return active < std::size(globals) ? globals[active].currentplayer : 0; }
+uint32_t game_view_player_pointer() {
+    return active < std::size(globals) ? globals[active].currentplayer : 0;
+}
 
 bool game_promote_select(const char *version) {
     active = version_index(version);
@@ -597,69 +601,85 @@ bool game_promote_select(const char *version) {
 }
 
 bool game_register_native_promotions(const char *version) {
-    if (!game_promote_select(version)) return false;
+    if (!game_promote_select(version))
+        return false;
     auto &table = handlers[active];
     const char *toggle = std::getenv("TS_NATIVE_PROMOTE");
     bool enabled = !toggle || std::strcmp(toggle, "0") != 0;
     for (const auto &entry : symbols) {
-        if (!entry.handler) continue;
+        if (!entry.handler)
+            continue;
         uint32_t slot = 0;
-        if (enabled && !promote_slot(entry.address[active], slot)) return false;
-        if (promote_slot(entry.address[active], slot) && slot < table.size() &&
-            table[slot] && table[slot] != entry.handler)
+        if (enabled && !promote_slot(entry.address[active], slot))
+            return false;
+        if (promote_slot(entry.address[active], slot) && slot < table.size() && table[slot] &&
+            table[slot] != entry.handler)
             return false;
     }
     const uint32_t slot_count = promote_slot_count();
     if (enabled && table.size() < slot_count)
         table.resize(slot_count, nullptr);
     for (const auto &entry : symbols) {
-        if (!entry.handler) continue;
+        if (!entry.handler)
+            continue;
         uint32_t slot = 0;
-        if (!promote_slot(entry.address[active], slot)) continue;
-        if (enabled) table[slot] = entry.handler;
-        else if (slot < table.size()) table[slot] = nullptr;
+        if (!promote_slot(entry.address[active], slot))
+            continue;
+        if (enabled)
+            table[slot] = entry.handler;
+        else if (slot < table.size())
+            table[slot] = nullptr;
     }
     return true;
 }
 
 bool game_promote_address(uint32_t address, game_native_fn handler) {
     uint32_t slot = 0;
-    if (!handler || active >= handlers.size() || !promote_slot(address, slot)) return false;
+    if (!handler || active >= handlers.size() || !promote_slot(address, slot))
+        return false;
     auto &table = handlers[active];
     const uint32_t slot_count = promote_slot_count();
     if (table.size() < slot_count)
         table.resize(slot_count, nullptr);
-    if (table[slot]) return false;
+    if (table[slot])
+        return false;
     table[slot] = handler;
     return true;
 }
 
 bool game_promote_symbol(const char *symbol, game_native_fn handler) {
-    if (!symbol || active >= handlers.size()) return false;
+    if (!symbol || active >= handlers.size())
+        return false;
     for (const auto &entry : symbols)
-        if (entry.name == symbol) return game_promote_address(entry.address[active], handler);
+        if (entry.name == symbol)
+            return game_promote_address(entry.address[active], handler);
     return false;
 }
 
 game_native_fn game_promote_lookup(uint32_t address) {
-    if (active >= handlers.size()) return nullptr;
+    if (active >= handlers.size())
+        return nullptr;
     const auto &table = handlers[active];
     uint32_t slot = 0;
-    if (table.empty() || !promote_slot(address, slot) || slot >= table.size()) return nullptr;
+    if (table.empty() || !promote_slot(address, slot) || slot >= table.size())
+        return nullptr;
     return table[slot];
 }
 
 const game_native_fn *game_promote_table(uint32_t *slot_count) {
     if (active >= handlers.size()) {
-        if (slot_count) *slot_count = 0;
+        if (slot_count)
+            *slot_count = 0;
         return nullptr;
     }
     const auto &table = handlers[active];
-    if (slot_count) *slot_count = static_cast<uint32_t>(table.size());
+    if (slot_count)
+        *slot_count = static_cast<uint32_t>(table.size());
     return table.empty() ? nullptr : table.data();
 }
 
 void game_promote_clear() {
-    for (auto &table : handlers) table.clear();
+    for (auto &table : handlers)
+        table.clear();
     active = version_index(TS_VERSION);
 }

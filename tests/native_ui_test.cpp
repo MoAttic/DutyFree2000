@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The options menu and the frame counter as native quads: emission through the registry, one canonical font texture,
-// layout parity with what the menu code draws, and GPU overlay submission with no CPU framebuffer in the path.
+// The options menu and the frame counter as native quads: emission through the registry, one
+// canonical font texture, layout parity with what the menu code draws, and GPU overlay submission
+// with no CPU framebuffer in the path.
 #include "renderer/r_native.h"
 #include "renderer/r_ui.h"
 #include "sys/sys_overlay.h"
@@ -19,7 +20,7 @@ namespace sys = dfs::sys;
 
 namespace {
 struct Event {
-    char kind;  // f fill, g glyph, i icon
+    char kind; // f fill, g glyph, i icon
     sys::Rect source, dest;
     uint32_t rgba;
     std::optional<sys::Rect> cut;
@@ -30,20 +31,34 @@ struct Recorder final : dfs::ui::QuadSink {
     std::vector<Event> events;
     std::optional<sys::Rect> cut;
     bool icons = false;
-    bool use_font(const dfs::ui::GameFont &) override { return true; }
-    bool use_icons(std::span<const uint32_t>, sys::Size) override { return icons = true; }
-    bool icons_ready() const override { return icons; }
-    void clip(const sys::Rect *rect) override { cut = rect ? std::optional<sys::Rect>(*rect) : std::nullopt; }
-    void fill(sys::Rect rect, uint32_t rgba) override { events.push_back({'f', {}, rect, rgba, cut}); }
+    bool use_font(const dfs::ui::GameFont &) override {
+        return true;
+    }
+    bool use_icons(std::span<const uint32_t>, sys::Size) override {
+        return icons = true;
+    }
+    bool icons_ready() const override {
+        return icons;
+    }
+    void clip(const sys::Rect *rect) override {
+        cut = rect ? std::optional<sys::Rect>(*rect) : std::nullopt;
+    }
+    void fill(sys::Rect rect, uint32_t rgba) override {
+        events.push_back({'f', {}, rect, rgba, cut});
+    }
     void glyph(sys::Rect source, sys::Rect dest, uint32_t rgba) override {
         events.push_back({'g', source, dest, rgba, cut});
     }
-    void icon(sys::Rect source, sys::Rect dest) override { events.push_back({'i', source, dest, 0xffffffffu, cut}); }
+    void icon(sys::Rect source, sys::Rect dest) override {
+        events.push_back({'i', source, dest, 0xffffffffu, cut});
+    }
 };
 
 struct Fake : OptionsSettings {
     TsOptions value;
-    const TsOptions &effective() const override { return value; }
+    const TsOptions &effective() const override {
+        return value;
+    }
     std::string request(const TsOptions &next) override {
         value = next;
         return {};
@@ -57,9 +72,12 @@ struct FakeGpu final : sys::OverlayDevice {
     size_t vertices = 0;
     bool refuse = false;
     std::vector<sys::OverlayVertex> last;
-    bool has(uint64_t key) const override { return textures.count(key) != 0; }
+    bool has(uint64_t key) const override {
+        return textures.count(key) != 0;
+    }
     bool upload(uint64_t key, sys::Size size, const uint32_t *texels, bool) override {
-        if (refuse || !texels) return false;
+        if (refuse || !texels)
+            return false;
         ++uploads;
         textures[key] = size;
         return true;
@@ -75,7 +93,8 @@ dfs::ui::GameFont test_font() {
     dfs::ui::GameFont font;
     font.width = font.height = 8;
     font.line_height = 12;
-    for (auto &glyph : font.glyphs) glyph = {1, 1, 6, 6, 1};
+    for (auto &glyph : font.glyphs)
+        glyph = {1, 1, 6, 6, 1};
     font.pixels.assign(64, 0xffffffffu);
     return font;
 }
@@ -95,20 +114,24 @@ bool inside(const Quad &q, sys::Rect r) {
            q.y + q.height <= float(r.y + r.h);
 }
 
-// Every request that lands in its cut becomes exactly one quad, in order, at the requested place and source.
+// Every request that lands in its cut becomes exactly one quad, in order, at the requested place
+// and source.
 void check_parity(const Recorder &recorded, const std::vector<Quad> &quads) {
     size_t next = 0;
     for (const auto &e : recorded.events) {
-        if (e.dest.w <= 0 || e.dest.h <= 0) continue;
+        if (e.dest.w <= 0 || e.dest.h <= 0)
+            continue;
         if (e.cut) {
             const int x0 = std::max(e.dest.x, e.cut->x), y0 = std::max(e.dest.y, e.cut->y);
             const int x1 = std::min(e.dest.x + e.dest.w, e.cut->x + e.cut->w);
             const int y1 = std::min(e.dest.y + e.dest.h, e.cut->y + e.cut->h);
-            if (x0 >= x1 || y0 >= y1) continue;
+            if (x0 >= x1 || y0 >= y1)
+                continue;
         }
         assert(next < quads.size());
         const Quad &q = quads[next++];
-        if (e.cut) assert(inside(q, *e.cut));
+        if (e.cut)
+            assert(inside(q, *e.cut));
         const bool whole = !e.cut || (e.dest.x >= e.cut->x && e.dest.y >= e.cut->y &&
                                       e.dest.x + e.dest.w <= e.cut->x + e.cut->w &&
                                       e.dest.y + e.dest.h <= e.cut->y + e.cut->h);
@@ -121,12 +144,13 @@ void check_parity(const Recorder &recorded, const std::vector<Quad> &quads) {
             }
         }
         if (e.kind == 'f' || e.kind == 'g') {
-            assert(q.color[0] == float(e.rgba >> 24) / 255.f && q.color[3] == float(e.rgba & 255u) / 255.f);
+            assert(q.color[0] == float(e.rgba >> 24) / 255.f &&
+                   q.color[3] == float(e.rgba & 255u) / 255.f);
         }
     }
     assert(next == quads.size());
 }
-}  // namespace
+} // namespace
 
 static void fps_counter_emits_native_quads() {
     registry_clear();
@@ -145,14 +169,17 @@ static void fps_counter_emits_native_quads() {
     const NativeDraw *d = draw(ids[0]);
     assert(d && d->ref_width == 320.f && d->ref_height == 240.f && d->quads.size() == 30);
     const MaterialDef *def = material(d->material);
-    assert(def && def->texture != kNoTexture && def->blend == Blend::Alpha && def->filter == Filter::Linear);
+    assert(def && def->texture != kNoTexture && def->blend == Blend::Alpha &&
+           def->filter == Filter::Linear);
     check_parity(recorded, flatten(ids));
 
-    // The face is the last pass: the first glyph sits at the margin, shifted down by its y offset in font scale.
+    // The face is the last pass: the first glyph sits at the margin, shifted down by its y offset
+    // in font scale.
     const float sy = 14.f / 12.f, sx = sy * 0.5f;
     const Quad &face = d->quads[25];
     assert(face.x == 12.f && face.y == float(10 + std::lround(1.f * sy)));
-    assert(face.width == float(std::lround(6.f * sx)) && face.height == float(std::lround(6.f * sy)));
+    assert(face.width == float(std::lround(6.f * sx)) &&
+           face.height == float(std::lround(6.f * sy)));
     assert(face.src_x == 1.f && face.src_width == 6.f);
     dfs::ui::clear_game_font();
     registry_clear();
@@ -165,7 +192,8 @@ static void canonical_font_registers_once() {
     MenuRenderer{first}.fps_hud({320, 240}, 60);
     const auto a = first.submit();
     assert(texture_count() == 1 && material_count() == 1);
-    // A second sink, then a reload of the same font from the disc, land on the same texture and material.
+    // A second sink, then a reload of the same font from the disc, land on the same texture and
+    // material.
     NativeQuadSink second({640, 480});
     MenuRenderer{second}.fps_hud({640, 480}, 144);
     const auto b = second.submit();
@@ -174,7 +202,8 @@ static void canonical_font_registers_once() {
     MenuRenderer{third}.fps_hud({320, 240}, 60);
     const auto c = third.submit();
     assert(texture_count() == 1 && material_count() == 1);
-    assert(draw(a[0])->material == draw(b[0])->material && draw(a[0])->material == draw(c[0])->material);
+    assert(draw(a[0])->material == draw(b[0])->material &&
+           draw(a[0])->material == draw(c[0])->material);
     // Different texels are a different texture.
     auto other = test_font();
     other.pixels[0] = 0x80ffffffu;
@@ -200,7 +229,8 @@ static void menu_layout_parity_and_clip() {
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
     const sys::Size view{640, 480};
-    const auto layout = menu_layout(menu.page(), menu.style().full_screen, menu.selected(), view.w, view.h);
+    const auto layout =
+        menu_layout(menu.page(), menu.style().full_screen, menu.selected(), view.w, view.h);
 
     Recorder recorded;
     MenuRenderer{recorded}.draw(menu, layout, InputFamily::KBM, std::nullopt);
@@ -213,11 +243,14 @@ static void menu_layout_parity_and_clip() {
     assert(ids.size() >= 3);
     check_parity(recorded, quads);
     const sys::Rect panel = recorded.events[0].dest;
-    assert(quads[0].x == float(panel.x) && quads[0].width == float(panel.w) && quads[0].height == float(panel.h));
-    // Runs alternate between the untextured fill and the font and icon textures, in the drawn order.
+    assert(quads[0].x == float(panel.x) && quads[0].width == float(panel.w) &&
+           quads[0].height == float(panel.h));
+    // Runs alternate between the untextured fill and the font and icon textures, in the drawn
+    // order.
     assert(material(draw(ids[0])->material)->texture == kNoTexture);
     bool textured = false;
-    for (auto id : ids) textured |= material(draw(id)->material)->texture != kNoTexture;
+    for (auto id : ids)
+        textured |= material(draw(id)->material)->texture != kNoTexture;
     assert(textured);
     // A glyph cut by the panel edge keeps its texels in place.
     NativeQuadSink cut({100, 100});
@@ -265,17 +298,21 @@ static void gpu_overlay_submission() {
     sys::OverlayPainter painter(gpu);
     assert(painter.draw(frame, {0, 0, 640, 480}) == 1);
     assert(gpu.uploads == 1 && gpu.draws == 1 && gpu.vertices == quads * 6);
-    // The design space is placed over the target: a 320 wide quad column lands twice as far on a 640 output.
+    // The design space is placed over the target: a 320 wide quad column lands twice as far on a
+    // 640 output.
     const auto &first = frame.runs[0].quads[0];
     assert(gpu.last[0].x == first.x * 2.f && gpu.last[0].y == first.y * 2.f);
-    assert(gpu.last[2].x == (first.x + first.width) * 2.f && gpu.last[2].y == (first.y + first.height) * 2.f);
+    assert(gpu.last[2].x == (first.x + first.width) * 2.f &&
+           gpu.last[2].y == (first.y + first.height) * 2.f);
     // The next frames reuse the cached texture and upload nothing.
-    for (int i = 0; i < 5; ++i) painter.draw(frame, {0, 0, 640, 480});
+    for (int i = 0; i < 5; ++i)
+        painter.draw(frame, {0, 0, 640, 480});
     assert(gpu.uploads == 1 && gpu.draws == 6);
     // A letterboxed target offsets and scales the same quads.
     painter.draw(frame, {0, 30, 320, 180});
     assert(gpu.last[0].y == 30.f + first.y * 0.75f);
-    // A device that lost its context uploads again. One that cannot upload skips the run and draws no pixels.
+    // A device that lost its context uploads again. One that cannot upload skips the run and draws
+    // no pixels.
     FakeGpu fresh;
     sys::OverlayPainter again(fresh);
     again.draw(frame, {0, 0, 320, 240});
@@ -292,7 +329,8 @@ static void gpu_overlay_submission() {
     assert(!sys::draw_overlay(frame));
 #endif
 
-    // The software fallback rasterizes the same frame for a host with no GPU. Pixels outside the quads stay put.
+    // The software fallback rasterizes the same frame for a host with no GPU. Pixels outside the
+    // quads stay put.
     std::vector<uint32_t> soft(view.w * view.h, 0xff123456u);
     assert(composite_soft(frame, soft.data(), view) > 0);
     assert(soft[0] == 0xff123456u && soft != cpu_frame);
@@ -306,14 +344,16 @@ static void build_overlay_follows_the_screen() {
     dfs::ui::set_game_font(test_font());
     Fake settings;
     OptionsMenu menu(settings);
-    // Nothing is shown outside gameplay or without the counter, and the registry keeps no draws for it.
+    // Nothing is shown outside gameplay or without the counter, and the registry keeps no draws for
+    // it.
     assert(build_overlay(&menu, false, true, {320, 240}, InputFamily::KBM, std::nullopt).empty());
     assert(build_overlay(nullptr, true, false, {320, 240}, InputFamily::KBM, std::nullopt).empty());
     menu.open(OptionsContext::Main);
     const auto shown = build_overlay(&menu, true, true, {640, 480}, InputFamily::KBM, std::nullopt);
     assert(!shown.empty() && shown.design.w == 640 && shown.design.h == 480);
     // Draws from earlier calls are released, so storage follows what is on screen.
-    for (int i = 0; i < 40; ++i) build_overlay(&menu, true, true, {640, 480}, InputFamily::KBM, std::nullopt);
+    for (int i = 0; i < 40; ++i)
+        build_overlay(&menu, true, true, {640, 480}, InputFamily::KBM, std::nullopt);
     assert(draw_count() < 3 * shown.runs.size() + 3);
     menu.close();
     dfs::ui::clear_game_font();

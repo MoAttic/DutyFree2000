@@ -16,5 +16,5 @@ PS2_SIF(sceSifBindRpc)
 PS2_SIF(sceSifAllocIopHeap)
 PS2_SIF(sceSifAddCmdHandler)
 #undef PS2_SIF
-}
+} // namespace ps2_stubs
 #endif

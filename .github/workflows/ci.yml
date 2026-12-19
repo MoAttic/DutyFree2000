@@ -23,23 +23,15 @@ permissions:
   contents: read
 
 jobs:
-  commits:
+  format:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Install dependencies
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y g++
-      - name: Hygiene and commit checks
-        env:
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: tools/ci/ci.sh
+      - name: Install clang-format
+        run: pipx install clang-format==19.1.7
+      - name: Check formatting
+        run: tools/ci/format.sh
 
   test:
     runs-on: ubuntu-24.04
@@ -50,8 +42,6 @@ jobs:
         preset: [default, headless]
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - name: Cache ccache
         uses: actions/cache@v4
         with:
@@ -65,9 +55,6 @@ jobs:
           sudo apt-get update
           DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxss-dev libegl-dev libgl-dev libgles-dev libxrender-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ pkg-config nlohmann-json3-dev zlib1g-dev ccache
       - name: Gate (${{ matrix.preset }})
-        env:
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: tools/ci/ci.sh "${{ matrix.preset }}"
 
   installers:

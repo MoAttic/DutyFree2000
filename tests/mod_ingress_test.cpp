@@ -9,8 +9,12 @@ namespace fs = std::filesystem;
 using dfs::ModPack;
 
 uint8_t *g_ram = nullptr;
-[[noreturn]] void shim_missing(const std::string &what) { throw std::runtime_error(what); }
-void k_call_guest(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { std::abort(); }
+[[noreturn]] void shim_missing(const std::string &what) {
+    throw std::runtime_error(what);
+}
+void k_call_guest(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {
+    std::abort();
+}
 
 static void write_file(const fs::path &file, std::string_view bytes) {
     assert(dfs::sys::write_atomic(file, bytes));
@@ -18,14 +22,16 @@ static void write_file(const fs::path &file, std::string_view bytes) {
 
 static void manifests(const fs::path &root) {
     assert(ModPack::discover(root).empty());
-    for (auto name : {"", ".", "..", "/absolute", "../x", "a/b", "x\\y", "-flag", "a.b", "a b", "c:x"})
+    for (auto name :
+         {"", ".", "..", "/absolute", "../x", "a/b", "x\\y", "-flag", "a.b", "a b", "c:x"})
         assert(!ModPack::load(root, name) && !dfs::valid_mod_name(name));
     assert(dfs::valid_mod_name(std::string(64, 'a')));
     assert(!dfs::valid_mod_name(std::string(65, 'a')));
     assert(!dfs::valid_mod_name(std::string("abc\0def", 7)));
-    for (auto text : {"", "{", "null", "[]", "{}", R"({"name":2})", R"({"name":"other"})",
-                      R"({"name":"../bad"})", R"({"name":"bad","name":"bad"})",
-                      R"({"name":"bad","root":".."})", R"({"name":"bad"}junk)", R"({"name":[{}]})"}) {
+    for (auto text :
+         {"", "{", "null", "[]", "{}", R"({"name":2})", R"({"name":"other"})",
+          R"({"name":"../bad"})", R"({"name":"bad","name":"bad"})", R"({"name":"bad","root":".."})",
+          R"({"name":"bad"}junk)", R"({"name":[{}]})"}) {
         write_file(root / "bad/mod.json", text);
         assert(!ModPack::load(root, "bad"));
     }
@@ -44,7 +50,8 @@ static void manifests(const fs::path &root) {
     try {
         OptionsStore::select_mod(root, "bad");
         assert(false);
-    } catch (const std::invalid_argument &) {}
+    } catch (const std::invalid_argument &) {
+    }
 }
 
 static ModPack selection(const fs::path &root) {
@@ -76,7 +83,8 @@ static void traversal(const fs::path &dir, const ModPack &pack) {
             pack.lookup(path);
             assert(false);
         } catch (const std::invalid_argument &) {
-        } catch (const std::system_error &) {}
+        } catch (const std::system_error &) {
+        }
     }
     assert(!dfs::valid_asset_path(std::string("a\0b", 3)));
     assert(!pack.lookup("absent"));
@@ -103,7 +111,8 @@ static void assets(const fs::path &dir, const ModPack &pack) {
     assert(cd_read_sectors(sector, 1, data) == 1 && data[0] == 'a');
     assert(cd_read_sectors(again, 1, data) == 1 && !std::memcmp(data, "original", 8));
     assert(cd_find_file("empty", &size, nullptr, nullptr) && size == 0);
-    for (auto path : {"missing", "link", "redirect/base", "cdrom0:\\..\\base", "dir/../base", "//base"})
+    for (auto path :
+         {"missing", "link", "redirect/base", "cdrom0:\\..\\base", "dir/../base", "//base"})
         assert(!cd_find_file(path, nullptr, nullptr, nullptr));
     assert(cd_open(base.c_str()));
     assert(cd_find_file("dir/item", &size, &sector, nullptr) && size == 3);

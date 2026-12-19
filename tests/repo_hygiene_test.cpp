@@ -22,20 +22,25 @@ bool shellAllowed(const std::string &path) {
 }
 
 bool forbidden(const std::string &original) {
-    if (shellAllowed(original)) return false;
+    if (shellAllowed(original))
+        return false;
     std::string path = lower(original);
-    for (std::string_view suffix : {".py", ".pyw", ".pyc", ".pyo", ".pyz", ".pyi", ".ipynb",
-                                    ".sh", ".bash", ".zsh", ".fish", ".bat", ".cmd", ".ps1",
-                                    ".psm1", ".nsi", ".nsh", ".pl", ".rb", ".js", ".mjs", ".cjs"}) {
-        if (path.ends_with(suffix)) return true;
+    for (std::string_view suffix :
+         {".py",   ".pyw", ".pyc",  ".pyo", ".pyz", ".pyi", ".ipynb", ".sh",
+          ".bash", ".zsh", ".fish", ".bat", ".cmd", ".ps1", ".psm1",  ".nsi",
+          ".nsh",  ".pl",  ".rb",   ".js",  ".mjs", ".cjs"}) {
+        if (path.ends_with(suffix))
+            return true;
     }
     return path.ends_with(".java");
 }
 
 // A shebang line is only accepted on an allowed shell script, and only for a POSIX shell.
 bool shebangAllowed(const std::string &path, const std::string &firstLine) {
-    if (!firstLine.starts_with("#!")) return true;
-    if (!shellAllowed(path)) return false;
+    if (!firstLine.starts_with("#!"))
+        return true;
+    if (!shellAllowed(path))
+        return false;
     static const std::regex shell(R"(^#!\s*(/usr/bin/env\s+)?(/usr/bin/|/bin/)?(ba)?sh(\s.*)?$)");
     return std::regex_match(firstLine, shell);
 }
@@ -51,34 +56,20 @@ int selfTest() {
         bool rejected;
     };
     const PathCase paths[] = {
-        {"tools/ci/ci.sh", false},
-        {"tools/ci/lib/step.sh", false},
-        {"tools/ci/CI.SH", false},
-        {"tools/ci/run.bash", true},
-        {"tools/ci/run.zsh", true},
-        {"tools/ci/run.fish", true},
-        {"tools/ci/run.py", true},
-        {"tools/ci/Run.java", true},
-        {"tools/ci/run.ps1", true},
-        {"tools/ci/Run.PS1", true},
-        {"tools/ci/run.sh.py", true},
-        {"tools/ci/run.bat", true},
-        {"tools/ci/run.cmd", true},
-        {"tools/ci/run.rb", true},
-        {"tools/ci/run.pl", true},
-        {"tools/ci/run.js", true},
-        {"tools/ci/run.nsi", true},
-        {"tools/run.sh", true},
-        {"tools/ci.sh", true},
-        {"tools/cix/run.sh", true},
-        {"code/run.sh", true},
-        {"run.sh", true},
-        {"packaging/build.sh", true},
-        {".github/workflows/run.sh", true},
-        {"packaging/build.py", true},
-        {"packaging/Build.PY", true},
-        {"app/Main.java", true},
-        {"tools/df_tool.cpp", false},
+        {"tools/ci/ci.sh", false},    {"tools/ci/lib/step.sh", false},
+        {"tools/ci/CI.SH", false},    {"tools/ci/run.bash", true},
+        {"tools/ci/run.zsh", true},   {"tools/ci/run.fish", true},
+        {"tools/ci/run.py", true},    {"tools/ci/Run.java", true},
+        {"tools/ci/run.ps1", true},   {"tools/ci/Run.PS1", true},
+        {"tools/ci/run.sh.py", true}, {"tools/ci/run.bat", true},
+        {"tools/ci/run.cmd", true},   {"tools/ci/run.rb", true},
+        {"tools/ci/run.pl", true},    {"tools/ci/run.js", true},
+        {"tools/ci/run.nsi", true},   {"tools/run.sh", true},
+        {"tools/ci.sh", true},        {"tools/cix/run.sh", true},
+        {"code/run.sh", true},        {"run.sh", true},
+        {"packaging/build.sh", true}, {".github/workflows/run.sh", true},
+        {"packaging/build.py", true}, {"packaging/Build.PY", true},
+        {"app/Main.java", true},      {"tools/df_tool.cpp", false},
         {"CMakeLists.txt", false},
     };
     int failures = 0;
@@ -140,7 +131,8 @@ bool check(const std::string &path) {
     }
     std::string first;
     std::getline(file, first);
-    if (!first.empty() && first.back() == '\r') first.pop_back();
+    if (!first.empty() && first.back() == '\r')
+        first.pop_back();
     if (!shebangAllowed(path, first)) {
         std::cerr << path << ": remove executable script\n";
         return false;
@@ -184,7 +176,8 @@ int main() {
             path += static_cast<char>(c);
             continue;
         }
-        if (!check(path)) clean = false;
+        if (!check(path))
+            clean = false;
         ++count;
         path.clear();
     }

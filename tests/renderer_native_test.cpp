@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The native renderer seam: content keyed textures, equal materials once, owned quad draws by id, no fixed counts.
+// The native renderer seam: content keyed textures, equal materials once, owned quad draws by id,
+// no fixed counts.
 #include "renderer/r_native.h"
 #include <cassert>
 #include <cstdio>
@@ -21,7 +22,8 @@ int main() {
     assert(t && t->width == 4 && t->height == 2 && t->texels == red);
     assert(!texture(12345));
 
-    // No fixed count: far more textures than any old table size, each pointer stable as storage grows.
+    // No fixed count: far more textures than any old table size, each pointer stable as storage
+    // grows.
     const Texture *first = texture(a);
     for (uint32_t i = 0; i < 5000; ++i) {
         const uint32_t texel = i;
@@ -51,7 +53,8 @@ int main() {
     assert(draw(d1)->quads.size() == 3 && draw(d2)->material == m2 && draw(d1)->ref_width == 320);
     assert(submit_quads({}, m, 320, 240) == 0 && submit_quads(quads, 777777, 320, 240) == 0);
     assert(submit_quads(quads, m, 0, 240) == 0);
-    for (int i = 0; i < 10000; ++i) assert(submit_quads(quads, m, 320, 240));
+    for (int i = 0; i < 10000; ++i)
+        assert(submit_quads(quads, m, 320, 240));
     assert(draw_count() == 10002);
     release_draws_before(d2);
     assert(!draw(d1) && draw(d2) && draw_count() == 10001);

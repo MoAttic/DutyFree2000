@@ -161,9 +161,9 @@ struct NativeVectors {
         auto native = scratchpad();
         for (unsigned j = 0; j < generated.size(); ++j)
             if (generated[j] != native[j]) {
-                std::fprintf(stderr, "%s pc=%x scratchpad %x generated=%llx native=%llx\n",
-                             v.name, target, 0x70000000 + 8 * j,
-                             (unsigned long long)generated[j], (unsigned long long)native[j]);
+                std::fprintf(stderr, "%s pc=%x scratchpad %x generated=%llx native=%llx\n", v.name,
+                             target, 0x70000000 + 8 * j, (unsigned long long)generated[j],
+                             (unsigned long long)native[j]);
                 std::abort();
             }
         if (expected != result || std::memcmp(ram.data(), reference.data(), sp - 4096) ||

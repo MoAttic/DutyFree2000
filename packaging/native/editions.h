@@ -10,4 +10,4 @@ struct Version {
 inline constexpr Version versions[] = {
 #include "versions.inc"
 };
-}
+} // namespace installer

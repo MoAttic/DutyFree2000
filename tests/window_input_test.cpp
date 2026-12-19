@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include <shimmy/runtime.h>
-#include <cstdint>
-#include <algorithm>
-#include <fstream>
+#include "client/in_public.h"
 #include "sys/sys_overlay.h"
 #include "sys/sys_public.h"
+#include "ui/options_store.h"
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <map>
+#include <shimmy/runtime.h>
 #include <string>
 #include <vector>
-#include "ui/options_store.h"
-#include "client/in_public.h"
 
 #include "renderer/r_public.h"
 using namespace dfs::renderer;
@@ -20,14 +20,24 @@ static bool waited;
 static OptionsContext page = OptionsContext::Unavailable;
 static int returns;
 static ReturnToParent options_page(OptionsContext context) {
-    if (context != page || context == OptionsContext::Unavailable) return {};
-    return [] { page = OptionsContext::Unavailable; ++returns; };
+    if (context != page || context == OptionsContext::Unavailable)
+        return {};
+    return [] {
+        page = OptionsContext::Unavailable;
+        ++returns;
+    };
 }
-bool mc_set_slots(bool, bool) { return true; }
+bool mc_set_slots(bool, bool) {
+    return true;
+}
 
 static void key(SDL_EventType type, SDL_Scancode code) {
-    SDL_Event e{}; e.type = type; e.key.type = type; e.key.scancode = code;
-    if (!SDL_PushEvent(&e)) std::fprintf(stderr, "SDL_PushEvent: %s\n", SDL_GetError());
+    SDL_Event e{};
+    e.type = type;
+    e.key.type = type;
+    e.key.scancode = code;
+    if (!SDL_PushEvent(&e))
+        std::fprintf(stderr, "SDL_PushEvent: %s\n", SDL_GetError());
 }
 
 static void mouse_button(Uint32 type, Uint8 button, int x, int y) {
@@ -52,7 +62,13 @@ static void motion(int x, int y) {
     SDL_PushEvent(&event);
 }
 
-#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "FAIL %d %s\n", __LINE__, #expr); return 1; } } while (0)
+#define CHECK(expr)                                                                                \
+    do {                                                                                           \
+        if (!(expr)) {                                                                             \
+            std::fprintf(stderr, "FAIL %d %s\n", __LINE__, #expr);                                 \
+            return 1;                                                                              \
+        }                                                                                          \
+    } while (0)
 
 static bool relative_mouse_active() {
     int count = 0;
@@ -79,7 +95,8 @@ static int gameplay_input() {
     pump_input();
     CHECK(relative_mouse_active());
     static OptionsContext current;
-    for (auto context : {OptionsContext::Unavailable, OptionsContext::Main, OptionsContext::Pause}) {
+    for (auto context :
+         {OptionsContext::Unavailable, OptionsContext::Main, OptionsContext::Pause}) {
         current = context;
         configure({[] { return current; }, nullptr, 0, mc_set_slots, nullptr});
         key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_F1);
@@ -103,7 +120,8 @@ static int gameplay_input() {
     SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 1);
     pump_input();
     CHECK(pad_held(0) == 0x0900);
-    CHECK(pad_input(0).axes[0] == 0 && pad_input(0).axes[1] == 255 && pad_input(0).axes[2] == 255 && pad_input(0).axes[3] == 0);
+    CHECK(pad_input(0).axes[0] == 0 && pad_input(0).axes[1] == 255 && pad_input(0).axes[2] == 255 &&
+          pad_input(0).axes[3] == 0);
     SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
     SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32767);
     SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0);
@@ -124,7 +142,8 @@ static int gameplay_input() {
     SDL_PushEvent(&look);
     pump_input();
     CHECK(pad_held(0) == 0xc800);
-    CHECK(pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 0 && pad_input(0).axes[2] == 0 && pad_input(0).axes[3] == 255);
+    CHECK(pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 0 && pad_input(0).axes[2] == 0 &&
+          pad_input(0).axes[3] == 255);
     SDL_CloseJoystick(stick);
     CHECK(SDL_DetachVirtualJoystick(device));
     key(SDL_EVENT_KEY_UP, SDL_SCANCODE_R);
@@ -157,12 +176,16 @@ static int gameplay_input() {
 int main() {
     // The menu saves remapped controls. Never load them into a later test.
     auto path = (std::filesystem::current_path() / "window-input-XXXXXX").string();
-    if (!mkdtemp(path.data())) return 2;
+    if (!mkdtemp(path.data()))
+        return 2;
     struct Profile {
         std::filesystem::path root;
-        ~Profile() { std::filesystem::remove_all(root); }
+        ~Profile() {
+            std::filesystem::remove_all(root);
+        }
     } profile_dir{path};
-    if (SDL_setenv_unsafe("XDG_DATA_HOME", path.c_str(), 1) != 0) return 2;
+    if (SDL_setenv_unsafe("XDG_DATA_HOME", path.c_str(), 1) != 0)
+        return 2;
 
     auto config = dfs::sys::preferences() / "video.cfg";
     std::ofstream(config) << "renderer=software\n";
@@ -173,29 +196,46 @@ int main() {
 
     // The dummy video driver has no OS focus for virtual joystick events.
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    if (!SDL_Init(SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) return 2;
-    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W); key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_SPACE);
+    if (!SDL_Init(SDL_INIT_EVENTS | SDL_INIT_GAMEPAD))
+        return 2;
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_SPACE);
     pump_input();
-    int fail = !(pad_input(0).axes[3] == 0 && pad_input(0).axes[2] == 128 && (pad_held(0) & (1u << 14)));
-    key(SDL_EVENT_KEY_UP, SDL_SCANCODE_SPACE); key(SDL_EVENT_KEY_UP, SDL_SCANCODE_W); key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_D);
-    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_I); key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_L); key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_UP);
+    int fail =
+        !(pad_input(0).axes[3] == 0 && pad_input(0).axes[2] == 128 && (pad_held(0) & (1u << 14)));
+    key(SDL_EVENT_KEY_UP, SDL_SCANCODE_SPACE);
+    key(SDL_EVENT_KEY_UP, SDL_SCANCODE_W);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_D);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_I);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_L);
+    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_UP);
     pump_input();
-    fail |= !(pad_input(0).axes[2] == 255 && pad_input(0).axes[3] == 128 && pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 0 && !(pad_held(0) & (1u << 14)) && (pad_held(0) & (1u << 4)));
-    SDL_Event focus{}; focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    fail |= !(pad_input(0).axes[2] == 255 && pad_input(0).axes[3] == 128 &&
+              pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 0 &&
+              !(pad_held(0) & (1u << 14)) && (pad_held(0) & (1u << 4)));
+    SDL_Event focus{};
+    focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     SDL_PushEvent(&focus);
     pump_input();
-    fail |= !(pad_input(0).axes[0] == 128 && pad_input(0).axes[1] == 128 && pad_input(0).axes[2] == 128 && pad_input(0).axes[3] == 128 && pad_held(0) == 0);
-    configure({[] { return OptionsContext::Main; }, [](uint64_t) { waited = true; }, 0, mc_set_slots, nullptr});
+    fail |= !(pad_input(0).axes[0] == 128 && pad_input(0).axes[1] == 128 &&
+              pad_input(0).axes[2] == 128 && pad_input(0).axes[3] == 128 && pad_held(0) == 0);
+    configure({[] { return OptionsContext::Main; }, [](uint64_t) { waited = true; }, 0,
+               mc_set_slots, nullptr});
     const std::vector<uint32_t> frame(640 * 480, 0x00ffffff);
     present({frame, {640, 480}});
     CHECK(gameplay_input() == 0);
-    configure({[] { return OptionsContext::Main; }, [](uint64_t) { waited = true; }, 0, mc_set_slots, nullptr, options_page});
-    const struct { SDL_Scancode key; unsigned bit; } bindings[] = {
-        {SDL_SCANCODE_TAB, 0}, {SDL_SCANCODE_ESCAPE, 3}, {SDL_SCANCODE_P, 3},
-        {SDL_SCANCODE_UP, 4}, {SDL_SCANCODE_RIGHT, 5}, {SDL_SCANCODE_DOWN, 6}, {SDL_SCANCODE_LEFT, 7},
-        {SDL_SCANCODE_Q, 8}, {SDL_SCANCODE_E, 9}, {SDL_SCANCODE_RSHIFT, 10}, {SDL_SCANCODE_RCTRL, 11},
-        {SDL_SCANCODE_V, 12}, {SDL_SCANCODE_C, 13}, {SDL_SCANCODE_BACKSPACE, 13},
-        {SDL_SCANCODE_RETURN, 14}, {SDL_SCANCODE_KP_ENTER, 14}, {SDL_SCANCODE_SPACE, 14}, {SDL_SCANCODE_F, 15}};
+    configure({[] { return OptionsContext::Main; }, [](uint64_t) { waited = true; }, 0,
+               mc_set_slots, nullptr, options_page});
+    const struct {
+        SDL_Scancode key;
+        unsigned bit;
+    } bindings[] = {
+        {SDL_SCANCODE_TAB, 0},       {SDL_SCANCODE_ESCAPE, 3},     {SDL_SCANCODE_P, 3},
+        {SDL_SCANCODE_UP, 4},        {SDL_SCANCODE_RIGHT, 5},      {SDL_SCANCODE_DOWN, 6},
+        {SDL_SCANCODE_LEFT, 7},      {SDL_SCANCODE_Q, 8},          {SDL_SCANCODE_E, 9},
+        {SDL_SCANCODE_RSHIFT, 10},   {SDL_SCANCODE_RCTRL, 11},     {SDL_SCANCODE_V, 12},
+        {SDL_SCANCODE_C, 13},        {SDL_SCANCODE_BACKSPACE, 13}, {SDL_SCANCODE_RETURN, 14},
+        {SDL_SCANCODE_KP_ENTER, 14}, {SDL_SCANCODE_SPACE, 14},     {SDL_SCANCODE_F, 15}};
     for (auto binding : bindings) {
         key(SDL_EVENT_KEY_DOWN, binding.key);
         pump_input();
@@ -203,7 +243,8 @@ int main() {
         key(SDL_EVENT_KEY_UP, binding.key);
     }
     char *profile = SDL_GetPrefPath("TimeSplitters", "Recomp");
-    if (!profile) return 3;
+    if (!profile)
+        return 3;
     const std::filesystem::path directory(profile);
     SDL_free(profile);
     page = OptionsContext::Main;
@@ -223,12 +264,14 @@ int main() {
     present({frame, {640, 480}});
     CHECK(returns == 1 && page == OptionsContext::Unavailable);
     OptionsStore settings(directory);
-    fail |= !settings.load().empty() || settings.effective().master != 95 || !pad_suppressed() || !waited;
+    fail |= !settings.load().empty() || settings.effective().master != 95 || !pad_suppressed() ||
+            !waited;
 
     // Start the pause scenario with a fresh SDL event batch.
     SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
     waited = false;
-    configure({[] { return OptionsContext::Pause; }, [](uint64_t) { waited = true; }, 0, mc_set_slots, nullptr, options_page});
+    configure({[] { return OptionsContext::Pause; }, [](uint64_t) { waited = true; }, 0,
+               mc_set_slots, nullptr, options_page});
     focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
     SDL_PushEvent(&focus);
     page = OptionsContext::Pause;
@@ -258,15 +301,18 @@ int main() {
     click(SDL_BUTTON_RIGHT, 96, 117);
     present({frame, {640, 480}});
     CHECK(returns == 2 && page == OptionsContext::Unavailable);
-    if (!settings.load().empty() || !waited ||
-        settings.effective().master != 90 || settings.effective().music != 100) {
-        std::fprintf(stderr, "Pause pointer scenario: menu ran %d, master %d, music %d\n",
-                     waited, settings.effective().master, settings.effective().music);
+    if (!settings.load().empty() || !waited || settings.effective().master != 90 ||
+        settings.effective().music != 100) {
+        std::fprintf(stderr, "Pause pointer scenario: menu ran %d, master %d, music %d\n", waited,
+                     settings.effective().master, settings.effective().music);
         fail = 1;
     }
     // Capture through the live menu and sample the saved bindings without reopening the window.
     SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
-    auto press = [](SDL_Scancode scan) { key(SDL_EVENT_KEY_DOWN, scan); key(SDL_EVENT_KEY_UP, scan); };
+    auto press = [](SDL_Scancode scan) {
+        key(SDL_EVENT_KEY_DOWN, scan);
+        key(SDL_EVENT_KEY_UP, scan);
+    };
     page = OptionsContext::Pause;
     for (int page = 0; page < 2; ++page) {
         press(SDL_SCANCODE_DOWN);
@@ -289,7 +335,8 @@ int main() {
     scroll.type = SDL_EVENT_MOUSE_WHEEL;
     scroll.wheel.y = -1;
     SDL_PushEvent(&scroll);
-    for (int i = 0; i < 3; ++i) press(SDL_SCANCODE_UP);
+    for (int i = 0; i < 3; ++i)
+        press(SDL_SCANCODE_UP);
     press(SDL_SCANCODE_RIGHT);
     press(SDL_SCANCODE_DOWN);
     capture();
@@ -304,7 +351,8 @@ int main() {
     // Escape on the dirty Bindings panel opens APPLY CHANGES? and Return confirms YES.
     press(SDL_SCANCODE_ESCAPE);
     press(SDL_SCANCODE_RETURN);
-    for (int i = 0; i < 2; ++i) press(SDL_SCANCODE_ESCAPE);
+    for (int i = 0; i < 2; ++i)
+        press(SDL_SCANCODE_ESCAPE);
     present({frame, {640, 480}});
     CHECK(returns == 3 && page == OptionsContext::Unavailable);
     CHECK(settings.load().empty());
@@ -320,7 +368,8 @@ int main() {
     pump_input();
     CHECK(pad_held(0) == 0x0203);
 
-    // Duplicate SDL_EVENT_GAMEPAD_ADDED must not duplicate controller entries, and out-of-range pad_info is safe.
+    // Duplicate SDL_EVENT_GAMEPAD_ADDED must not duplicate controller entries, and out-of-range
+    // pad_info is safe.
     {
         CHECK(dfs::sys::pad_info(0).name.empty());
         CHECK(dfs::sys::pad_info(99).name.empty());
@@ -347,7 +396,8 @@ int main() {
     CHECK(!dfs::sys::audio_open(0, nullptr));
     CHECK(!dfs::sys::audio_open(48000, nullptr));
     const uint32_t px4[4] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
-    // A textured overlay drawn twice uploads once, reports the same result both times and never fails the frame.
+    // A textured overlay drawn twice uploads once, reports the same result both times and never
+    // fails the frame.
     {
         dfs::sys::OverlayFrame overlay;
         overlay.design = {2, 2};

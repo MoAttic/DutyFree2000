@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "qcommon/com_sha256.h"
 #include "chd.h"
-#include "install.h"
 #include "editions.h"
+#include "install.h"
+#include "qcommon/com_sha256.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -17,7 +17,8 @@
 namespace installer {
 
 inline void require(bool valid) {
-    if (!valid) throw std::runtime_error("Invalid disc. Select a complete TimeSplitters ISO, BIN or CHD.");
+    if (!valid)
+        throw std::runtime_error("Invalid disc. Select a complete TimeSplitters ISO, BIN or CHD.");
 }
 
 inline unsigned word(const char *p) {
@@ -50,8 +51,10 @@ class Disc {
         std::string data(file.size, '\0');
         input.seekg(static_cast<std::streamoff>(uint64_t(file.sector) * stride + offset));
         for (size_t pos = 0; pos < file.size; pos += 2048) {
-            if (pos && stride != 2048) input.ignore(stride - 2048);
-            input.read(data.data() + pos, static_cast<std::streamsize>(std::min<size_t>(2048, file.size - pos)));
+            if (pos && stride != 2048)
+                input.ignore(stride - 2048);
+            input.read(data.data() + pos,
+                       static_cast<std::streamsize>(std::min<size_t>(2048, file.size - pos)));
         }
         return data;
     }
@@ -71,17 +74,19 @@ class Disc {
             pos += len;
             unsigned count = static_cast<unsigned char>(p[32]);
             require(count && count <= len - 33);
-            if (count == 1 && (p[33] == 0 || p[33] == 1)) continue;
+            if (count == 1 && (p[33] == 0 || p[33] == 1))
+                continue;
             std::string name(p + 33, count);
             name = name.substr(0, name.find(';'));
             for (char &c : name)
-                if (c >= 'a' && c <= 'z') c = static_cast<char>(c - ('a' - 'A'));
+                if (c >= 'a' && c <= 'z')
+                    c = static_cast<char>(c - ('a' - 'A'));
             require(entries.emplace(name, Entry{word(p + 2), word(p + 10)}).second);
         }
         return entries;
     }
 
-public:
+  public:
     explicit Disc(const fs::path &path) {
         input.exceptions(std::ios::badbit | std::ios::failbit);
         input.open(path, std::ios::binary);
@@ -108,11 +113,13 @@ public:
         auto files = directory({word(&pvd[158]), word(&pvd[166])});
         for (const auto &v : versions) {
             auto match = files.find(v.boot);
-            if (match == files.end() || match->second.size != v.size) continue;
+            if (match == files.end() || match->second.size != v.size)
+                continue;
             auto elf = read(match->second);
             char hash[65]{};
             Com_SHA256(elf.data(), elf.size(), hash);
-            if (std::strcmp(hash, v.digest)) continue;
+            if (std::strcmp(hash, v.digest))
+                continue;
             require(files.count("PAK") != 0);
             auto packs = directory(files.at("PAK"));
             require(packs.count("MISC.PAK") != 0);
@@ -121,17 +128,19 @@ public:
         throw std::runtime_error("Unsupported program. Choose USA v2.00, USA v1.10 or Europe.");
     }
 
-    template<class Report>
-    std::string extract(const fs::path &stage, Report report) {
+    template <class Report> std::string extract(const fs::path &stage, Report report) {
         auto [v, elf, packs] = identify();
         fs::create_directory(stage / "PAK");
         uint64_t bytes = 0;
         for (const auto &[name, e] : packs)
-            if (name.ends_with(".PAK")) bytes += e.size;
+            if (name.ends_with(".PAK"))
+                bytes += e.size;
         uint64_t total = 0;
         for (auto [name, e] : packs) {
-            if (name.size() < 5 || name.substr(name.size() - 4) != ".PAK") continue;
-            require(name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") == std::string::npos);
+            if (name.size() < 5 || name.substr(name.size() - 4) != ".PAK")
+                continue;
+            require(name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") ==
+                    std::string::npos);
             total += e.size;
             require(e.size && total <= sectors * 2048);
             // Prefix avoids reserved device names on Windows.

@@ -6,8 +6,8 @@
 #include <fstream>
 #include <unistd.h>
 #ifdef _WIN32
-#include <windows.h>
 #include <io.h>
+#include <windows.h>
 #endif
 
 namespace dfs::sys {
@@ -17,40 +17,53 @@ Read read_file(const std::filesystem::path &path, std::string &out) {
         return ec == std::errc::no_such_file_or_directory ? Read::missing : Read::error;
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     auto size = input.tellg();
-    if (size < 0 || !input.seekg(0)) return Read::error;
+    if (size < 0 || !input.seekg(0))
+        return Read::error;
     std::string data(static_cast<size_t>(size), '\0');
-    if (!input.read(data.data(), size)) return Read::error;
+    if (!input.read(data.data(), size))
+        return Read::error;
     out.swap(data);
     return Read::ok;
 }
 
 bool write_atomic(const std::filesystem::path &path, std::string_view bytes) {
     std::error_code ec;
-    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
-    if (ec) return false;
+    if (path.has_parent_path())
+        std::filesystem::create_directories(path.parent_path(), ec);
+    if (ec)
+        return false;
 #ifdef _WIN32
     wchar_t temp[MAX_PATH];
     auto parent = path.has_parent_path() ? path.parent_path() : std::filesystem::path(L".");
-    if (!GetTempFileNameW(parent.c_str(), L"dfs", 0, temp)) return false;
+    if (!GetTempFileNameW(parent.c_str(), L"dfs", 0, temp))
+        return false;
     std::ofstream file(std::filesystem::path(temp), std::ios::binary);
     file.write(bytes.data(), bytes.size());
     file.close();
-    if (file && MoveFileExW(temp, path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    if (file && MoveFileExW(temp, path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return true;
     DeleteFileW(temp);
     return false;
 #else
     auto temp = path.string() + ".XXXXXX";
     int fd = mkstemp(temp.data());
-    if (fd < 0) return false;
+    if (fd < 0)
+        return false;
     bool ok = true;
     while (!bytes.empty()) {
         auto n = write(fd, bytes.data(), bytes.size());
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) { ok = false; break; }
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            ok = false;
+            break;
+        }
         bytes.remove_prefix(n);
     }
-    if (ok) ok = fsync(fd) == 0;
-    if (close(fd) == 0 && ok && std::rename(temp.c_str(), path.c_str()) == 0) return true;
+    if (ok)
+        ok = fsync(fd) == 0;
+    if (close(fd) == 0 && ok && std::rename(temp.c_str(), path.c_str()) == 0)
+        return true;
     std::remove(temp.c_str());
     return false;
 #endif
@@ -60,7 +73,8 @@ std::filesystem::path executable_dir() {
 #ifdef _WIN32
     std::wstring path(32768, 0);
     auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (!length || length == path.size()) return {};
+    if (!length || length == path.size())
+        return {};
     path.resize(length);
     return std::filesystem::path(path).parent_path();
 #elif defined(__ANDROID__)
@@ -73,9 +87,11 @@ std::filesystem::path executable_dir() {
 }
 
 std::filesystem::path resolve_portable_dir(const std::filesystem::path &base_dir) {
-    if (base_dir.empty()) return {};
+    if (base_dir.empty())
+        return {};
     std::error_code ec;
-    if (std::filesystem::is_regular_file(base_dir / "portable.txt", ec)) return base_dir;
+    if (std::filesystem::is_regular_file(base_dir / "portable.txt", ec))
+        return base_dir;
     // Shimmy marks the selected folder. Each edition runs one level below it.
     if (std::filesystem::is_regular_file(base_dir / "version.json", ec) &&
         std::filesystem::is_regular_file(base_dir.parent_path() / "portable.txt", ec))
@@ -85,7 +101,8 @@ std::filesystem::path resolve_portable_dir(const std::filesystem::path &base_dir
 
 std::filesystem::path resolve_preferences_dir(const std::filesystem::path &exe_dir,
                                               const std::filesystem::path &system_dir) {
-    if (auto portable = resolve_portable_dir(exe_dir); !portable.empty()) return portable;
+    if (auto portable = resolve_portable_dir(exe_dir); !portable.empty())
+        return portable;
     return system_dir;
 }
-}
+} // namespace dfs::sys

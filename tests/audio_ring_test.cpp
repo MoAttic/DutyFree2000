@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The host audio ring under a guest field clock that pushes one field of frames with wakeup jitter and a device that
-// pulls small blocks on its own clock. Once playback has started the device never plays a gap of silence.
+// The host audio ring under a guest field clock that pushes one field of frames with wakeup jitter
+// and a device that pulls small blocks on its own clock. Once playback has started the device never
+// plays a gap of silence.
 #include "client/snd_ring.h"
 #include <algorithm>
 #include <cassert>
@@ -19,11 +20,14 @@ struct Result {
     uint64_t played = 0;
 };
 
-uint32_t next_random(uint32_t &state) { return state = state * 1664525u + 1013904223u; }
+uint32_t next_random(uint32_t &state) {
+    return state = state * 1664525u + 1013904223u;
+}
 
-// Runs seconds of host time. The field clock wakes up to jitter_ns late and owes at most two fields, like the
-// kernel. A stall of stall_ns at stall_at_ns delays the producer only.
-Result run(uint64_t seconds, uint64_t jitter_ns, size_t block, uint64_t stall_at_ns = 0, uint64_t stall_ns = 0) {
+// Runs seconds of host time. The field clock wakes up to jitter_ns late and owes at most two
+// fields, like the kernel. A stall of stall_ns at stall_at_ns delays the producer only.
+Result run(uint64_t seconds, uint64_t jitter_ns, size_t block, uint64_t stall_at_ns = 0,
+           uint64_t stall_ns = 0) {
     AudioRing ring(32768);
     Result result;
     uint32_t seed = 7;
@@ -63,22 +67,25 @@ Result run(uint64_t seconds, uint64_t jitter_ns, size_t block, uint64_t stall_at
     result.underruns = ring.underruns();
     return result;
 }
-}  // namespace
+} // namespace
 
 int main() {
-    // A low latency device (AAudio, 240 frames every 5 ms) against fields that wake up to 4 ms late.
+    // A low latency device (AAudio, 240 frames every 5 ms) against fields that wake up to 4 ms
+    // late.
     const Result mobile = run(20, 4000000, 240);
-    std::printf("audio ring mobile underruns=%llu most_queued=%zu\n", (unsigned long long)mobile.underruns,
-                mobile.most_queued);
+    std::printf("audio ring mobile underruns=%llu most_queued=%zu\n",
+                (unsigned long long)mobile.underruns, mobile.most_queued);
     assert(mobile.underruns == 0);
     // A desktop device that pulls 1024 frames at a time.
     const Result desktop = run(20, 2000000, 1024);
-    std::printf("audio ring desktop underruns=%llu most_queued=%zu\n", (unsigned long long)desktop.underruns,
-                desktop.most_queued);
+    std::printf("audio ring desktop underruns=%llu most_queued=%zu\n",
+                (unsigned long long)desktop.underruns, desktop.most_queued);
     assert(desktop.underruns == 0);
-    // The ring holds a small jitter buffer, never a growing backlog: at most four fields of latency.
+    // The ring holds a small jitter buffer, never a growing backlog: at most four fields of
+    // latency.
     assert(mobile.most_queued <= 4 * 801 && desktop.most_queued <= 4 * 801 + 1024);
-    // A 200 ms producer stall underruns once, then the ring builds its buffer again before it plays on.
+    // A 200 ms producer stall underruns once, then the ring builds its buffer again before it plays
+    // on.
     const Result stall = run(20, 4000000, 240, 5000000000ull, 200000000ull);
     std::printf("audio ring stall underruns=%llu\n", (unsigned long long)stall.underruns);
     assert(stall.underruns == 1);

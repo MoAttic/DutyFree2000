@@ -6,4 +6,4 @@ namespace dfs {
 uint64_t work_ns(uint64_t checkpoints, uint64_t calls, uint64_t pairs) {
     return checkpoints * 30 + calls * 25 + pairs * 3;
 }
-}
+} // namespace dfs

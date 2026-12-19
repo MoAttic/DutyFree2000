@@ -2,13 +2,14 @@
 #include "sys_public.h"
 #include "sys_time.h"
 #ifdef TS_WITH_SDL
-#include <shimmy/runtime.h>
 #include <algorithm>
+#include <shimmy/runtime.h>
 #include <vector>
 
 namespace dfs::sys {
 std::string key_name(int code) {
-    if (code <= 0 || code >= SDL_SCANCODE_COUNT) return {};
+    if (code <= 0 || code >= SDL_SCANCODE_COUNT)
+        return {};
     return SDL_GetScancodeName(static_cast<SDL_Scancode>(code));
 }
 
@@ -20,33 +21,45 @@ static SDL_Gamepad *controller(int index) {
 static PadType pad_type(SDL_Gamepad *pad) {
     switch (SDL_GetGamepadType(pad)) {
     case SDL_GAMEPAD_TYPE_XBOX360:
-    case SDL_GAMEPAD_TYPE_XBOXONE: return PadType::Xbox;
+    case SDL_GAMEPAD_TYPE_XBOXONE:
+        return PadType::Xbox;
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
         return PadType::Switch;
-    case SDL_GAMEPAD_TYPE_PS4: return PadType::PS4;
-    case SDL_GAMEPAD_TYPE_PS5: return PadType::PS5;
-    case SDL_GAMEPAD_TYPE_PS3: return PadType::PS3;
-    default: return PadType::Unknown;
+    case SDL_GAMEPAD_TYPE_PS4:
+        return PadType::PS4;
+    case SDL_GAMEPAD_TYPE_PS5:
+        return PadType::PS5;
+    case SDL_GAMEPAD_TYPE_PS3:
+        return PadType::PS3;
+    default:
+        return PadType::Unknown;
     }
 }
 
 static void connect(int device) {
-    if (!SDL_IsGamepad(device)) return;
+    if (!SDL_IsGamepad(device))
+        return;
     for (SDL_Gamepad *existing : g_controllers)
-        if (SDL_GetGamepadID(existing) == static_cast<SDL_JoystickID>(device)) return;
-    if (auto *pad = SDL_OpenGamepad(device)) g_controllers.push_back(pad);
+        if (SDL_GetGamepadID(existing) == static_cast<SDL_JoystickID>(device))
+            return;
+    if (auto *pad = SDL_OpenGamepad(device))
+        g_controllers.push_back(pad);
 }
 
-int pad_count() { return int(g_controllers.size()); }
+int pad_count() {
+    return int(g_controllers.size());
+}
 
 PadInfo pad_info(int index) {
     auto *pad = controller(index);
-    if (!pad) return {};
+    if (!pad)
+        return {};
     auto *joystick = SDL_GetGamepadJoystick(pad);
-    if (!joystick) return {};
+    if (!joystick)
+        return {};
     char guid[33];
     SDL_GUIDToString(SDL_GetJoystickGUID(joystick), guid, sizeof guid);
     const auto *name = SDL_GetGamepadName(pad);
@@ -78,7 +91,8 @@ bool next_event(Event &out, bool wait) {
     SDL_Event event;
     if (!(wait ? SDL_WaitEventTimeout(&event, menu_event_wait_ms()) : SDL_PollEvent(&event))) {
         out = {};
-        if (wait) out.type = EventType::Timeout;
+        if (wait)
+            out.type = EventType::Timeout;
         return wait;
     }
     shimmy_input_event(&input, &event);
@@ -90,21 +104,37 @@ bool next_event(Event &out, bool wait) {
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
         out.type = Quit;
         break;
-    case SDL_EVENT_WINDOW_FOCUS_GAINED: out.type = Focus; break;
-    case SDL_EVENT_WINDOW_FOCUS_LOST: out.type = Blur; break;
-    case SDL_EVENT_WINDOW_MOUSE_LEAVE: out.type = Leave; break;
-    case SDL_EVENT_WINDOW_RESIZED: out.type = Resize; break;
-    case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        out.type = Focus;
+        break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        out.type = Blur;
+        break;
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        out.type = Leave;
+        break;
+    case SDL_EVENT_WINDOW_RESIZED:
+        out.type = Resize;
+        break;
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
         out.type = event.type == SDL_EVENT_KEY_DOWN ? KeyDown : KeyUp;
         out.code = event.key.scancode;
         out.repeat = event.key.repeat;
         break;
     case SDL_EVENT_MOUSE_MOTION:
-        out = {Motion, 0, 0, int(input.x), int(input.y), int(event.motion.xrel), int(event.motion.yrel)};
+        out = {Motion,
+               0,
+               0,
+               int(input.x),
+               int(input.y),
+               int(event.motion.xrel),
+               int(event.motion.yrel)};
         break;
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
-        out = {event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? MouseDown : MouseUp,
-               event.button.button, 0, int(event.button.x), int(event.button.y)};
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        out = {event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? MouseDown : MouseUp, event.button.button,
+               0, int(event.button.x), int(event.button.y)};
         break;
     case SDL_EVENT_MOUSE_WHEEL: {
         const int direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
@@ -120,9 +150,7 @@ bool next_event(Event &out, bool wait) {
         out.type = Devices;
         break;
     case SDL_EVENT_GAMEPAD_REMOVED: {
-        auto match = [&](SDL_Gamepad *pad) {
-            return SDL_GetGamepadID(pad) == event.gdevice.which;
-        };
+        auto match = [&](SDL_Gamepad *pad) { return SDL_GetGamepadID(pad) == event.gdevice.which; };
         auto it = std::find_if(g_controllers.begin(), g_controllers.end(), match);
         if (it != g_controllers.end()) {
             SDL_CloseGamepad(*it);
@@ -131,13 +159,21 @@ bool next_event(Event &out, bool wait) {
         out.type = Devices;
         break;
     }
-    case SDL_EVENT_GAMEPAD_REMAPPED: out.type = Remap; break;
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: out = {Button, event.gbutton.button}; break;
-    case SDL_EVENT_GAMEPAD_AXIS_MOTION: out = {Axis, event.gaxis.axis, event.gaxis.value}; break;
+    case SDL_EVENT_GAMEPAD_REMAPPED:
+        out.type = Remap;
+        break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        out = {Button, event.gbutton.button};
+        break;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        out = {Axis, event.gaxis.axis, event.gaxis.value};
+        break;
     }
     return true;
 }
-}
+} // namespace dfs::sys
 #else
-std::string dfs::sys::key_name(int) { return {}; }
+std::string dfs::sys::key_name(int) {
+    return {};
+}
 #endif

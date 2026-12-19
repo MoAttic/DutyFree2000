@@ -35,7 +35,8 @@ constexpr uint32_t hittestBoxBox[] = {0x002095B8, 0x00209360, 0x002095B8};
 constexpr uint32_t HitTestLineSphere[] = {0x0020A8D8, 0x0020A680, 0x0020A8D8};
 constexpr uint32_t HitTestLineBox[] = {0x0020AA80, 0x0020A828, 0x0020AA80};
 constexpr uint32_t HitTestDistancePointToLineSquared[] = {0x0020ACF0, 0x0020AA98, 0x0020ACF0};
-constexpr uint32_t HitTestDistancePointToLineSegmentSquared[] = {0x0020ADD0, 0x0020AB78, 0x0020ADD0};
+constexpr uint32_t HitTestDistancePointToLineSegmentSquared[] = {0x0020ADD0, 0x0020AB78,
+                                                                 0x0020ADD0};
 constexpr uint32_t HitTestDistanceLineSegmentToPlane[] = {0x0020AF20, 0x0020ACC8, 0x0020AF20};
 
 static std::vector<uint8_t> vectors(unsigned index, bool native) {
@@ -59,11 +60,14 @@ static std::vector<uint8_t> vectors(unsigned index, bool native) {
         ctx.r[29] = _mm_cvtsi32_si128(0x100000);
         ctx.r[31] = _mm_cvtsi32_si128(0x1234);
         int reg = 4;
-        for (auto p : pointers) ctx.r[reg++] = _mm_cvtsi64_si128(static_cast<int32_t>(p));
+        for (auto p : pointers)
+            ctx.r[reg++] = _mm_cvtsi64_si128(static_cast<int32_t>(p));
         reg = 12;
-        for (float f : floats) ctx.f[reg++] = f;
+        for (float f : floats)
+            ctx.f[reg++] = f;
         assert(runtime.dispatchGuestBranch(ram.data(), &ctx, target | 0x80000000, 0, 0,
-                                           PS2Runtime::GuestBranchKind::DirectCall, "matrix_transforms"));
+                                           PS2Runtime::GuestBranchKind::DirectCall,
+                                           "matrix_transforms"));
         assert(ctx.pc == 0x1234 && getRegU32(&ctx, 29) == 0x100000);
         // Compare the entire argument area after every call, including
         // untouched inputs and padding. Guest stack scratch is private.
@@ -76,7 +80,8 @@ static std::vector<uint8_t> vectors(unsigned index, bool native) {
     };
     auto expect = [&](unsigned addr, std::initializer_list<float> values) {
         if (std::memcmp(&ram[addr], values.begin(), values.size() * sizeof(float))) {
-            std::fprintf(stderr, "%s native=%d vector=%u address=%x\n", version.name, native, calls, addr);
+            std::fprintf(stderr, "%s native=%d vector=%u address=%x\n", version.name, native, calls,
+                         addr);
             std::abort();
         }
     };
@@ -85,118 +90,118 @@ static std::vector<uint8_t> vectors(unsigned index, bool native) {
     };
 
     run(matrixScale, {a}, {-2});
-    expect(a, {-2,0,0,0, 0,-2,0,0, 0,0,-2,0, 0,0,0,1});
-    run(matrixScaleSet, {a}, {2,0,-4});
-    expect(a, {2,0,0,0, 0,0,0,0, 0,0,-4,0, 0,0,0,1});
-    run(matrixTrans, {a | 0x80000000}, {1,2,3});
-    expect(a, {1,0,0,0, 0,1,0,0, 0,0,1,0, 1,2,3,1});
-    run(calInbetweenMatrix, {b,a,c}, {0});
-    expect(c, {1,0,0,0, 0,1,0,0, 0,0,1,0, 1,2,3,1});
-    put(a, {1,2,3,4, 2,3,4,5, 3,4,5,6, 4,5,6,7});
-    put(b, {1,2,3,-7});
-    run(matrixVecMulAligned, {a,b});
-    expect(b, {18,25,32,-7});
-    put(b, {1,2,3,-7});
-    run(matrixVecRotAligned, {a,b});
-    expect(b, {14,20,26,-7});
-    put(b, {1,2,3,-7});
-    run(matrixVec3Mul4Aligned, {a,b,b});
-    expect(b, {18,25,32,39});
-    put(b, {0.5f,-1,2,8});
-    run(matrixVec3Mul4Aligned, {a,b,c});
-    expect(b, {0.5f,-1,2,8});
-    expect(c, {8.5f,11,13.5f,16});
+    expect(a, {-2, 0, 0, 0, 0, -2, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1});
+    run(matrixScaleSet, {a}, {2, 0, -4});
+    expect(a, {2, 0, 0, 0, 0, 0, 0, 0, 0, 0, -4, 0, 0, 0, 0, 1});
+    run(matrixTrans, {a | 0x80000000}, {1, 2, 3});
+    expect(a, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1});
+    run(calInbetweenMatrix, {b, a, c}, {0});
+    expect(c, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1});
+    put(a, {1, 2, 3, 4, 2, 3, 4, 5, 3, 4, 5, 6, 4, 5, 6, 7});
+    put(b, {1, 2, 3, -7});
+    run(matrixVecMulAligned, {a, b});
+    expect(b, {18, 25, 32, -7});
+    put(b, {1, 2, 3, -7});
+    run(matrixVecRotAligned, {a, b});
+    expect(b, {14, 20, 26, -7});
+    put(b, {1, 2, 3, -7});
+    run(matrixVec3Mul4Aligned, {a, b, b});
+    expect(b, {18, 25, 32, 39});
+    put(b, {0.5f, -1, 2, 8});
+    run(matrixVec3Mul4Aligned, {a, b, c});
+    expect(b, {0.5f, -1, 2, 8});
+    expect(c, {8.5f, 11, 13.5f, 16});
     for (auto convert : {matrixToQuaternion, matrixToQuaternionNew}) {
-        put(a, {1,2,0,0, -2,1,0,0, 0,0,1,0});
-        run(convert, {b,a});
-        expect(b, {0,0,1,1});
+        put(a, {1, 2, 0, 0, -2, 1, 0, 0, 0, 0, 1, 0});
+        run(convert, {b, a});
+        expect(b, {0, 0, 1, 1});
         for (unsigned axis = 0; axis < 3; ++axis) {
-            put(a, {-1,0,0,0, 0,-1,0,0, 0,0,-1,0});
+            put(a, {-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0});
             put(a + 20 * axis, {1});
-            run(convert, {b,a});
-            expect(b, {float(axis == 0),float(axis == 1),float(axis == 2),0});
+            run(convert, {b, a});
+            expect(b, {float(axis == 0), float(axis == 1), float(axis == 2), 0});
         }
     }
 
-    put(a, {-1,-1,-1});
-    put(b, {1,1,1});
-    put(c, {1,1,1});
-    put(d, {3,3,3});
-    assert(run(hittestBoxBox, {a,b,c,d}) == 1);
-    put(c, {1,1,2});
-    assert(run(hittestBoxBox, {a,b,c,d}) == 0);
-    put(c, {-3,0,0});
-    put(d, {1,0,0});
-    put(hit, {8,8,8,9});
-    put(norm, {8,8,8,9});
-    assert(run(HitTestLineBox, {c,d,a,b,hit,norm}) == 1);
-    expect(hit, {-1,0,0,9});
-    expect(norm, {-1,0,0,9});
-    put(c, {0,0,0});
-    assert(run(HitTestLineBox, {c,d,a,b,hit,norm}) == 1);
-    expect(hit, {0,0,0,9});
-    expect(norm, {-1,0,0,9});
-    put(c, {-3,2,0});
-    assert(run(HitTestLineBox, {c,d,a,b,hit,0}) == 0);
-    expect(hit, {-1,2,0,9});
-    put(d, {0,0,0});
-    assert(run(HitTestLineBox, {c,d,a,b,0,0}) == 0);
-    put(c, {0,0,3});
-    put(d, {0,0,-2});
-    assert(run(HitTestLineBox, {c,d,a,b,0,norm}) == 1);
-    expect(norm, {0,0,1,9});
+    put(a, {-1, -1, -1});
+    put(b, {1, 1, 1});
+    put(c, {1, 1, 1});
+    put(d, {3, 3, 3});
+    assert(run(hittestBoxBox, {a, b, c, d}) == 1);
+    put(c, {1, 1, 2});
+    assert(run(hittestBoxBox, {a, b, c, d}) == 0);
+    put(c, {-3, 0, 0});
+    put(d, {1, 0, 0});
+    put(hit, {8, 8, 8, 9});
+    put(norm, {8, 8, 8, 9});
+    assert(run(HitTestLineBox, {c, d, a, b, hit, norm}) == 1);
+    expect(hit, {-1, 0, 0, 9});
+    expect(norm, {-1, 0, 0, 9});
+    put(c, {0, 0, 0});
+    assert(run(HitTestLineBox, {c, d, a, b, hit, norm}) == 1);
+    expect(hit, {0, 0, 0, 9});
+    expect(norm, {-1, 0, 0, 9});
+    put(c, {-3, 2, 0});
+    assert(run(HitTestLineBox, {c, d, a, b, hit, 0}) == 0);
+    expect(hit, {-1, 2, 0, 9});
+    put(d, {0, 0, 0});
+    assert(run(HitTestLineBox, {c, d, a, b, 0, 0}) == 0);
+    put(c, {0, 0, 3});
+    put(d, {0, 0, -2});
+    assert(run(HitTestLineBox, {c, d, a, b, 0, norm}) == 1);
+    expect(norm, {0, 0, 1, 9});
 
-    put(a, {-3,0,0});
-    put(b, {1,0,0});
-    put(c, {0,0,0});
-    assert(run(HitTestLineSphere, {a,b,c,hit,norm}, {4}) == 1);
-    expect(hit, {-2,0,0,9});
-    expect(norm, {-2,0,0,9});
-    put(a, {-3,2,0});
-    assert(run(HitTestLineSphere, {a,b,c,0,norm}, {4}) == 1);
-    expect(norm, {0,2,0,9});
-    assert(run(HitTestLineSphere, {a,b,c,0,0}, {4}) == 1);
-    assert(run(HitTestLineSphere, {a,b,c,hit,norm}, {1}) == 0);
-    expect(hit, {-2,0,0,9});
+    put(a, {-3, 0, 0});
+    put(b, {1, 0, 0});
+    put(c, {0, 0, 0});
+    assert(run(HitTestLineSphere, {a, b, c, hit, norm}, {4}) == 1);
+    expect(hit, {-2, 0, 0, 9});
+    expect(norm, {-2, 0, 0, 9});
+    put(a, {-3, 2, 0});
+    assert(run(HitTestLineSphere, {a, b, c, 0, norm}, {4}) == 1);
+    expect(norm, {0, 2, 0, 9});
+    assert(run(HitTestLineSphere, {a, b, c, 0, 0}, {4}) == 1);
+    assert(run(HitTestLineSphere, {a, b, c, hit, norm}, {1}) == 0);
+    expect(hit, {-2, 0, 0, 9});
 
-    run(HitTestDistancePointToLineSquared, {a,c,b,hit});
+    run(HitTestDistancePointToLineSquared, {a, c, b, hit});
     distance(4);
-    expect(hit, {-3,0,0,9});
-    run(HitTestDistancePointToLineSquared, {a,c,b,0});
+    expect(hit, {-3, 0, 0, 9});
+    run(HitTestDistancePointToLineSquared, {a, c, b, 0});
     distance(4);
-    run(HitTestDistancePointToLineSegmentSquared, {a,c,b,hit});
+    run(HitTestDistancePointToLineSegmentSquared, {a, c, b, hit});
     distance(13);
-    expect(hit, {0,0,0,9});
-    run(HitTestDistancePointToLineSegmentSquared, {a,c,c,0});
+    expect(hit, {0, 0, 0, 9});
+    run(HitTestDistancePointToLineSegmentSquared, {a, c, c, 0});
     distance(13);
-    put(a, {3,4,0});
-    run(HitTestDistancePointToLineSegmentSquared, {a,c,b,hit});
+    put(a, {3, 4, 0});
+    run(HitTestDistancePointToLineSegmentSquared, {a, c, b, hit});
     distance(20);
-    expect(hit, {1,0,0,9});
-    put(b, {6,0,0});
-    run(HitTestDistancePointToLineSegmentSquared, {a,c,b,hit});
+    expect(hit, {1, 0, 0, 9});
+    put(b, {6, 0, 0});
+    run(HitTestDistancePointToLineSegmentSquared, {a, c, b, hit});
     distance(16);
-    expect(hit, {3,0,0,9});
+    expect(hit, {3, 0, 0, 9});
 
-    put(d, {0,1,0});
-    put(b, {1,-4,0});
-    run(HitTestDistanceLineSegmentToPlane, {a,b,c,d,hit,norm});
+    put(d, {0, 1, 0});
+    put(b, {1, -4, 0});
+    run(HitTestDistanceLineSegmentToPlane, {a, b, c, d, hit, norm});
     distance(0);
-    expect(hit, {2,0,0,9});
-    expect(norm, {2,0,0,9});
-    run(HitTestDistanceLineSegmentToPlane, {a,b,c,d,0,0});
+    expect(hit, {2, 0, 0, 9});
+    expect(norm, {2, 0, 0, 9});
+    run(HitTestDistanceLineSegmentToPlane, {a, b, c, d, 0, 0});
     distance(0);
-    put(a, {3,-2,0});
-    run(HitTestDistanceLineSegmentToPlane, {a,b,c,d,hit,norm});
+    put(a, {3, -2, 0});
+    run(HitTestDistanceLineSegmentToPlane, {a, b, c, d, hit, norm});
     distance(-2);
-    expect(hit, {3,-2,0,9});
-    expect(norm, {3,0,0,9});
-    put(a, {3,2,0});
-    put(b, {1,2,0});
-    run(HitTestDistanceLineSegmentToPlane, {a,b,c,d,hit,norm});
+    expect(hit, {3, -2, 0, 9});
+    expect(norm, {3, 0, 0, 9});
+    put(a, {3, 2, 0});
+    put(b, {1, 2, 0});
+    run(HitTestDistanceLineSegmentToPlane, {a, b, c, d, hit, norm});
     distance(2);
-    expect(hit, {1,2,0,9});
-    expect(norm, {1,0,0,9});
+    expect(hit, {1, 2, 0, 9});
+    expect(norm, {1, 0, 0, 9});
     std::printf("%s matrix_transforms native=%d vectors=%u\n", version.name, native, calls);
     return writes;
 }
@@ -206,7 +211,8 @@ int main() {
     for (unsigned i = 0; i < std::size(versions); ++i) {
         auto name = versions[i].name;
 #ifdef WITH_GENERATED_TABLE
-        if (std::string_view(name) != TS_VERSION) continue;
+        if (std::string_view(name) != TS_VERSION)
+            continue;
         setenv("TS_NATIVE_PROMOTE", "0", 1);
         assert(game_register_native_promotions(name));
         auto generated = vectors(i, false);

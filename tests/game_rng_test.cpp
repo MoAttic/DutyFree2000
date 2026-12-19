@@ -11,13 +11,15 @@ static std::vector<uint32_t> run(uint32_t value, int n) {
     uint32_t count;
     game_rng_seed(&seed, &count, value);
     std::vector<uint32_t> out;
-    for (int i = 0; i < n; ++i) out.push_back(util_newrnd(&seed, &count));
+    for (int i = 0; i < n; ++i)
+        out.push_back(util_newrnd(&seed, &count));
     assert(count == uint32_t(n));
     return out;
 }
 
 int main() {
-    // The first draw of seed 0 is the matched value, and the util entry points are the same generator.
+    // The first draw of seed 0 is the matched value, and the util entry points are the same
+    // generator.
     uint64_t seed;
     uint32_t count = 7;
     game_rng_seed(&seed, &count, 0);
@@ -31,7 +33,8 @@ int main() {
     assert(run(1234, 500) == first);
     assert(run(1235, 500) != first);
 
-    // A pinned seed replaces whatever the guest asks for, so a problem spot replays whatever the clock said.
+    // A pinned seed replaces whatever the guest asks for, so a problem spot replays whatever the
+    // clock said.
     uint32_t pinned = 0;
     assert(!game_rng_pinned(&pinned));
     game_rng_pin(1234);

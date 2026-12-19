@@ -29,7 +29,9 @@ struct Cpu {
         if (i)
             std::memcpy(&c.r[i], &v, sizeof v);
     }
-    void word(unsigned i, u32 v) { put(i, i32(v)); }
+    void word(unsigned i, u32 v) {
+        put(i, i32(v));
+    }
     [[noreturn]] void unsupported() {
         char msg[100];
         std::snprintf(msg, sizeof msg, "Unsupported R5900 instruction 0x%08x at 0x%08x", w, c.pc);
@@ -42,7 +44,8 @@ struct Cpu {
             std::memcpy(&v, ram + p, sizeof v);
             return v;
         }
-        if (p < PS2_RAM_SIZE) rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
+        if (p < PS2_RAM_SIZE)
+            rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
         if constexpr (sizeof(T) == 1)
             return rt.Load8(ram, &c, a);
         if constexpr (sizeof(T) == 2)
@@ -60,7 +63,8 @@ struct Cpu {
             std::memcpy(ram + p, &v, sizeof v);
             return;
         }
-        if (p < PS2_RAM_SIZE) rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
+        if (p < PS2_RAM_SIZE)
+            rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
         if constexpr (sizeof(T) == 1)
             rt.Store8(ram, &c, a, v);
         if constexpr (sizeof(T) == 2)
@@ -82,7 +86,8 @@ struct Cpu {
             store<T>(a, left ? (mem & ~(ones >> shift)) | (r >> shift)
                              : (mem & ~(ones << shift)) | (r << shift));
         else {
-            T v = left ? (r & ~(ones << shift)) | (mem << shift) : (r & ~(ones >> shift)) | (mem >> shift);
+            T v = left ? (r & ~(ones << shift)) | (mem << shift)
+                       : (r & ~(ones >> shift)) | (mem >> shift);
             if constexpr (sizeof(T) == 4)
                 word(t, v);
             else
@@ -262,13 +267,14 @@ struct Cpu {
         }
     }
     void cop0() {
-        u32 *regs[] = {&c.cop0_index,    &c.cop0_random,  &c.cop0_entrylo0, &c.cop0_entrylo1, &c.cop0_context,
-                       &c.cop0_pagemask, &c.cop0_wired,   nullptr,          &c.cop0_badvaddr, &c.cop0_count,
-                       &c.cop0_entryhi,  &c.cop0_compare, &c.cop0_status,   &c.cop0_cause,    &c.cop0_epc,
-                       &c.cop0_prid,     &c.cop0_config,  nullptr,          nullptr,          nullptr,
-                       nullptr,          nullptr,         nullptr,          &c.cop0_badpaddr, &c.cop0_debug,
-                       &c.cop0_perf,     nullptr,         nullptr,          &c.cop0_taglo,    &c.cop0_taghi,
-                       &c.cop0_errorepc, nullptr};
+        u32 *regs[] = {&c.cop0_index,    &c.cop0_random,   &c.cop0_entrylo0, &c.cop0_entrylo1,
+                       &c.cop0_context,  &c.cop0_pagemask, &c.cop0_wired,    nullptr,
+                       &c.cop0_badvaddr, &c.cop0_count,    &c.cop0_entryhi,  &c.cop0_compare,
+                       &c.cop0_status,   &c.cop0_cause,    &c.cop0_epc,      &c.cop0_prid,
+                       &c.cop0_config,   nullptr,          nullptr,          nullptr,
+                       nullptr,          nullptr,          nullptr,          &c.cop0_badpaddr,
+                       &c.cop0_debug,    &c.cop0_perf,     nullptr,          nullptr,
+                       &c.cop0_taglo,    &c.cop0_taghi,    &c.cop0_errorepc, nullptr};
         if (s == 0 && regs[d])
             word(t, *regs[d]);
         else if (s == 4 && regs[d])
@@ -440,7 +446,9 @@ struct Cpu {
         case 49: { // PMTHL.LW leaves odd words intact.
             if (h != 0)
                 unsupported();
-            auto replace = [](u64 &lane, u32 value) { lane = (lane & 0xffffffff00000000ULL) | value; };
+            auto replace = [](u64 &lane, u32 value) {
+                lane = (lane & 0xffffffff00000000ULL) | value;
+            };
             replace(c.lo, _mm_extract_epi32(a, 0));
             replace(c.hi, _mm_extract_epi32(a, 1));
             replace(c.lo1, _mm_extract_epi32(a, 2));
@@ -628,7 +636,8 @@ struct Cpu {
             c.hi = _mm_extract_epi64(first, 1);
             c.lo1 = _mm_cvtsi128_si64(second);
             c.hi1 = _mm_extract_epi64(second, 1);
-            z = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(first), _mm_castsi128_ps(second), 0x88));
+            z = _mm_castps_si128(
+                _mm_shuffle_ps(_mm_castsi128_ps(first), _mm_castsi128_ps(second), 0x88));
             break;
         }
         case 104:
@@ -774,7 +783,8 @@ struct Cpu {
                 _mm_store_ps(yf, y);
                 vb = _mm_set1_ps(yf[op & 3]);
             } else if (op < 40) {
-                vb = _mm_set1_ps((op == 28 || op == 32 || op == 33 || op == 36 || op == 37) ? c.vu0_q : c.vu0_i);
+                vb = _mm_set1_ps(
+                    (op == 28 || op == 32 || op == 33 || op == 36 || op == 37) ? c.vu0_q : c.vu0_i);
             } else {
                 vb = y;
             }
@@ -794,15 +804,24 @@ struct Cpu {
             else
                 vres = _mm_mul_ps(x, vb);
             alignas(16) static constexpr uint32_t kMask[16][4] = {
-                {0u, 0u, 0u, 0u},       {0u, 0u, 0u, ~0u},      {0u, 0u, ~0u, 0u},      {0u, 0u, ~0u, ~0u},
-                {0u, ~0u, 0u, 0u},      {0u, ~0u, 0u, ~0u},     {0u, ~0u, ~0u, 0u},     {0u, ~0u, ~0u, ~0u},
-                {~0u, 0u, 0u, 0u},      {~0u, 0u, 0u, ~0u},     {~0u, 0u, ~0u, 0u},     {~0u, 0u, ~0u, ~0u},
-                {~0u, ~0u, 0u, 0u},     {~0u, ~0u, 0u, ~0u},    {~0u, ~0u, ~0u, 0u},    {~0u, ~0u, ~0u, ~0u},
+                {0u, 0u, 0u, 0u},   {0u, 0u, 0u, ~0u},   {0u, 0u, ~0u, 0u},   {0u, 0u, ~0u, ~0u},
+                {0u, ~0u, 0u, 0u},  {0u, ~0u, 0u, ~0u},  {0u, ~0u, ~0u, 0u},  {0u, ~0u, ~0u, ~0u},
+                {~0u, 0u, 0u, 0u},  {~0u, 0u, 0u, ~0u},  {~0u, 0u, ~0u, 0u},  {~0u, 0u, ~0u, ~0u},
+                {~0u, ~0u, 0u, 0u}, {~0u, ~0u, 0u, ~0u}, {~0u, ~0u, ~0u, 0u}, {~0u, ~0u, ~0u, ~0u},
             };
             if (acc) {
-                c.vu0_acc = mask == 15u ? vres : _mm_blendv_ps(c.vu0_acc, vres, _mm_castsi128_ps(_mm_load_si128(reinterpret_cast<const __m128i *>(kMask[mask]))));
+                c.vu0_acc =
+                    mask == 15u
+                        ? vres
+                        : _mm_blendv_ps(c.vu0_acc, vres,
+                                        _mm_castsi128_ps(_mm_load_si128(
+                                            reinterpret_cast<const __m128i *>(kMask[mask]))));
             } else if (dest) {
-                v[dest] = mask == 15u ? vres : _mm_blendv_ps(v[dest], vres, _mm_castsi128_ps(_mm_load_si128(reinterpret_cast<const __m128i *>(kMask[mask]))));
+                v[dest] = mask == 15u
+                              ? vres
+                              : _mm_blendv_ps(v[dest], vres,
+                                              _mm_castsi128_ps(_mm_load_si128(
+                                                  reinterpret_cast<const __m128i *>(kMask[mask]))));
             }
             return;
         }
@@ -1038,8 +1057,8 @@ struct Cpu {
                     }
                 }
                 if (fn && fn != r5900_interpret) {
-                    rt.dispatchGuestBranch(ram, &c, pc, pc, reg(31), PS2Runtime::GuestBranchKind::DirectCall,
-                                           "interpreter");
+                    rt.dispatchGuestBranch(ram, &c, pc, pc, reg(31),
+                                           PS2Runtime::GuestBranchKind::DirectCall, "interpreter");
                     if (c.pc == resume)
                         return;
                     c.r[0] = _mm_setzero_si128();
@@ -1076,4 +1095,6 @@ struct Cpu {
 };
 } // namespace
 
-void r5900_interpret(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) { Cpu{ram, *ctx, *rt}.run(); }
+void r5900_interpret(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
+    Cpu{ram, *ctx, *rt}.run();
+}

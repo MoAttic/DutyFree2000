@@ -36,7 +36,12 @@ struct ElfSection {
     uint32_t entsize = 0;
 };
 
-struct Syscall { bool has_num; int num; std::string name; uint32_t addr; };
+struct Syscall {
+    bool has_num;
+    int num;
+    std::string name;
+    uint32_t addr;
+};
 
 struct ElfSymbol {
     std::string name;
@@ -48,14 +53,22 @@ struct ElfSymbol {
 };
 
 class Elf {
-public:
+  public:
     static Elf from_file(const std::filesystem::path &path);
     explicit Elf(std::vector<uint8_t> bytes);
 
-    uint32_t entry() const { return entry_; }
-    const std::vector<uint8_t> &bytes() const { return data_; }
-    const std::vector<ElfSegment> &segments() const { return segments_; }
-    const std::vector<ElfSection> &sections() const { return sections_; }
+    uint32_t entry() const {
+        return entry_;
+    }
+    const std::vector<uint8_t> &bytes() const {
+        return data_;
+    }
+    const std::vector<ElfSegment> &segments() const {
+        return segments_;
+    }
+    const std::vector<ElfSection> &sections() const {
+        return sections_;
+    }
 
     const ElfSection *section(std::string_view name) const;
     std::vector<ElfSymbol> symbols() const;
@@ -64,10 +77,11 @@ public:
     std::vector<std::pair<uint32_t, uint32_t>> words(uint32_t start, uint32_t end) const;
     std::optional<std::pair<uint32_t, uint32_t>> mdebug_unit_range(std::string_view suffix) const;
 
-    std::span<const uint8_t> view(uint32_t address, std::optional<size_t> size = std::nullopt) const;
+    std::span<const uint8_t> view(uint32_t address,
+                                  std::optional<size_t> size = std::nullopt) const;
     std::string string_at(uint32_t address) const;
 
-private:
+  private:
     std::string cstr_at(size_t offset) const;
 
     std::vector<uint8_t> data_;

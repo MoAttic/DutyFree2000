@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "vu/vu0_lib.h"
 #include "g_promote.h"
 #include "g_public.h"
+#include "vu/vu0_lib.h"
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -51,10 +51,8 @@ void test_vu0_matrices_and_vectors(uint8_t *ram, PS2Runtime &rt) {
 
     // 90 deg rotation around Z + translation
     float rot[16] = {
-        0.0f, 1.0f, 0.0f, 0.0f,
-        -1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f,
-        2.0f, 3.0f, 4.0f, 1.0f,
+        0.0f, 1.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f, 2.0f,  3.0f, 4.0f, 1.0f,
     };
     std::memcpy(ram + m_a, rot, 64);
     set_arg(ctx, 0, m_b);
@@ -80,7 +78,8 @@ void test_vu0_matrices_and_vectors(uint8_t *ram, PS2Runtime &rt) {
     vu0_lib::sceVu0ApplyMatrix(ram, &ctx, &rt);
     auto *vout = reinterpret_cast<float *>(PS2Runtime::scratchpad() + 0x100);
     // m_a * [1,2,3,1] = [-2+2, 1+3, 3+4, 1] = [0, 4, 7, 1]
-    assert(nearf(vout[0], 0.0f) && nearf(vout[1], 4.0f) && nearf(vout[2], 7.0f) && nearf(vout[3], 1.0f));
+    assert(nearf(vout[0], 0.0f) && nearf(vout[1], 4.0f) && nearf(vout[2], 7.0f) &&
+           nearf(vout[3], 1.0f));
 
     // OuterProduct, InnerProduct, Normalize
     const uint32_t va = 0x10100, vb = 0x10110, vc = 0x10120;
@@ -233,23 +232,25 @@ void test_cal_global_matrices(uint8_t *ram, PS2Runtime &rt) {
     std::memset(ram + parts, 0, 2 * 80);
     auto *p0 = reinterpret_cast<int8_t *>(ram + parts);
     auto *p1 = reinterpret_cast<int8_t *>(ram + parts + 80);
-    p0[0] = 0; p0[1] = 0; p0[3] = 1; p0[4] = -1;
-    p1[0] = 0; p1[1] = 1; p1[3] = -1; p1[4] = -1;
+    p0[0] = 0;
+    p0[1] = 0;
+    p0[3] = 1;
+    p0[4] = -1;
+    p1[0] = 0;
+    p1[1] = 1;
+    p1[3] = -1;
+    p1[4] = -1;
     uint32_t numparts = 2;
     std::memcpy(ram + model, &numparts, 4);
     std::memcpy(ram + ob, &model, 4);
 
     float m0[16] = {
-        1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f,
-        10.0f, 20.0f, 30.0f, 1.0f,
+        1.0f, 0.0f, 0.0f, 0.0f, 0.0f,  1.0f,  0.0f,  0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f, 10.0f, 20.0f, 30.0f, 1.0f,
     };
     float m1[16] = {
-        1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f,
-        1.0f, 2.0f, 3.0f, 1.0f,
+        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 2.0f, 3.0f, 1.0f,
     };
     std::memcpy(ram + mtx, m0, 64);
     std::memcpy(ram + mtx + 64, m1, 64);
@@ -262,7 +263,8 @@ void test_cal_global_matrices(uint8_t *ram, PS2Runtime &rt) {
     fn(ram, &ctx, &rt);
 
     auto *out1 = reinterpret_cast<float *>(ram + mtx + 64);
-    assert(nearf(out1[12], 11.0f) && nearf(out1[13], 22.0f) && nearf(out1[14], 33.0f) && nearf(out1[15], 1.0f));
+    assert(nearf(out1[12], 11.0f) && nearf(out1[13], 22.0f) && nearf(out1[14], 33.0f) &&
+           nearf(out1[15], 1.0f));
     game_promote_clear();
 }
 

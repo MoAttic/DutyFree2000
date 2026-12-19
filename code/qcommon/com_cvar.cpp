@@ -7,8 +7,9 @@ bool Cvar::accepts(int candidate) const {
            (int64_t(candidate) - min) % step == 0;
 }
 bool Cvar::set(int &value, int candidate) const {
-    if (!accepts(candidate)) return false;
+    if (!accepts(candidate))
+        return false;
     value = candidate;
     return true;
 }
-}
+} // namespace dfs

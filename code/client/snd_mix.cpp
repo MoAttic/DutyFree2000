@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PS2 SPU2 ADPCM voice mixer, STREAM .MSC decoder, WAV dump, and host audio ring.
+#include "snd_clock.h"
+#include "snd_public.h"
+#include "snd_ring.h"
+#include "sys/sys_public.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -8,10 +12,6 @@
 #include <cstring>
 #include <mutex>
 #include <string>
-#include "sys/sys_public.h"
-#include "snd_public.h"
-#include "snd_clock.h"
-#include "snd_ring.h"
 
 namespace {
 AudioDisc disc{};
@@ -69,7 +69,8 @@ struct AudioState {
     uint64_t seg_mixed_nz = 0;
     int32_t seg_spu2_peak = 0;
     int32_t seg_stream_peak = 0;
-    dfs::client::TickCadence cadence = dfs::client::TickCadence::for_period_ns(kSampleRate, kVblankNs);
+    dfs::client::TickCadence cadence =
+        dfs::client::TickCadence::for_period_ns(kSampleRate, kVblankNs);
     uint64_t vblank_count = 0;
     uint64_t vblank_ns = kVblankNs;
     bool inited = false;
@@ -82,7 +83,8 @@ struct AudioState {
 } g_audio;
 
 float s15_gain(uint16_t v) {
-    if (v & 0x8000u) return static_cast<float>(v & 0x7fu) / 127.0f;
+    if (v & 0x8000u)
+        return static_cast<float>(v & 0x7fu) / 127.0f;
     int16_t sv = static_cast<int16_t>(static_cast<int16_t>(v << 1) >> 1);
     return static_cast<float>(sv) / 16384.0f;
 }
@@ -112,7 +114,8 @@ void write_wav_header(FILE *f, uint32_t data_bytes) {
 }
 
 void close_wav() {
-    if (!g_audio.wav_file) return;
+    if (!g_audio.wav_file)
+        return;
     write_wav_header(g_audio.wav_file, g_audio.wav_data_bytes);
     std::fclose(g_audio.wav_file);
     g_audio.wav_file = nullptr;
@@ -120,9 +123,11 @@ void close_wav() {
 }
 
 void maybe_open_wav() {
-    if (g_audio.wav_file) return;
+    if (g_audio.wav_file)
+        return;
     const char *path = std::getenv("TS_AUDIO_DUMP");
-    if (!path || !path[0]) return;
+    if (!path || !path[0])
+        return;
     g_audio.wav_file = std::fopen(path, "wb");
     if (g_audio.wav_file) {
         g_audio.wav_data_bytes = 0;
@@ -144,7 +149,8 @@ void pull_audio(int16_t *dst, size_t want_frames) {
 }
 
 void push_host_frames(const int16_t *stereo, size_t frames) {
-    if (!g_audio.stats.host_open || !frames) return;
+    if (!g_audio.stats.host_open || !frames)
+        return;
     std::lock_guard<std::mutex> lk(g_audio.ring_mtx);
     g_audio.ring.push(stereo, frames);
     g_audio.stats.host_frames_queued += frames;
@@ -153,7 +159,8 @@ void push_host_frames(const int16_t *stereo, size_t frames) {
 void decode_voice_block(VoiceRuntime &rt, const uint8_t *spu_ram) {
     uint32_t addr = rt.cur_addr & 0x1ffff0u;
     uint8_t flags = audio_decode_adpcm_block(spu_ram + addr, rt.decoded.data(), rt.hist1, rt.hist2);
-    if (flags & 4u) rt.lsa = addr;
+    if (flags & 4u)
+        rt.lsa = addr;
     if (flags & 1u) {
         if (flags & 2u) {
             rt.next_addr = rt.lsa & 0x1ffff0u;
@@ -170,7 +177,8 @@ void decode_voice_block(VoiceRuntime &rt, const uint8_t *spu_ram) {
 }
 
 bool load_stream_pair(StreamRuntime &st) {
-    if (st.file_size < 32u) return false;
+    if (st.file_size < 32u)
+        return false;
     if (st.pair_off >= st.file_size) {
         st.pair_off = 0;
         st.hist1_l = st.hist2_l = st.hist1_r = st.hist2_r = 0;
@@ -182,12 +190,14 @@ bool load_stream_pair(StreamRuntime &st) {
         st.hist1_l = st.hist2_l = st.hist1_r = st.hist2_r = 0;
         avail = std::min<uint32_t>(kStreamChunkPair, st.file_size);
         st.pair_half = (avail / 2u) & ~15u;
-        if (st.pair_half < 16u) return false;
+        if (st.pair_half < 16u)
+            return false;
     }
     uint32_t sector_off = st.pair_off / 2048u;
     uint32_t need_sectors = (st.pair_half * 2u + 2047u) / 2048u;
     const auto count = std::min(need_sectors, kStreamSectorsPerPair);
-    if (!disc.read || disc.read(st.disc_lsn + sector_off, count, st.pair_buf.data()) != count) return false;
+    if (!disc.read || disc.read(st.disc_lsn + sector_off, count, st.pair_buf.data()) != count)
+        return false;
     st.block_in_half = 0;
     st.pair_loaded = true;
     return true;
@@ -196,13 +206,17 @@ bool load_stream_pair(StreamRuntime &st) {
 bool stream_next_44k_frame(StreamRuntime &st, int16_t &out_l, int16_t &out_r) {
     if (st.sample_idx >= 28u) {
         if (!st.pair_loaded || st.block_in_half * 16u >= st.pair_half) {
-            if (st.pair_loaded) st.pair_off += st.pair_half * 2u;
-            if (!load_stream_pair(st)) return false;
+            if (st.pair_loaded)
+                st.pair_off += st.pair_half * 2u;
+            if (!load_stream_pair(st))
+                return false;
         }
         uint32_t off_l = st.block_in_half * 16u;
         uint32_t off_r = st.pair_half + st.block_in_half * 16u;
-        audio_decode_adpcm_block(st.pair_buf.data() + off_l, st.dec_l.data(), st.hist1_l, st.hist2_l);
-        audio_decode_adpcm_block(st.pair_buf.data() + off_r, st.dec_r.data(), st.hist1_r, st.hist2_r);
+        audio_decode_adpcm_block(st.pair_buf.data() + off_l, st.dec_l.data(), st.hist1_l,
+                                 st.hist2_l);
+        audio_decode_adpcm_block(st.pair_buf.data() + off_r, st.dec_r.data(), st.hist1_r,
+                                 st.hist2_r);
         ++st.block_in_half;
         st.sample_idx = 0;
     }
@@ -215,7 +229,8 @@ bool stream_next_44k_frame(StreamRuntime &st, int16_t &out_l, int16_t &out_r) {
 void sync_stream_source() {
     StreamRuntime &st = g_audio.stream;
     uint64_t epoch = sound_stream_epoch();
-    if (epoch == st.seen_epoch) return;
+    if (epoch == st.seen_epoch)
+        return;
     if (g_audio.stats_env && !st.active_track.empty()) {
         audio_log_stats("track-switch");
     }
@@ -248,20 +263,25 @@ void sync_stream_source() {
 }
 } // namespace
 
-uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &hist1, int32_t &hist2) {
+uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &hist1,
+                                 int32_t &hist2) {
     static constexpr int32_t kF0[5] = {0, 60, 115, 98, 122};
     static constexpr int32_t kF1[5] = {0, 0, -52, -55, -60};
     uint8_t shift = blk[0] & 0x0fu;
     uint8_t filter = (blk[0] >> 4) & 0x0fu;
-    if (shift > 12u) shift = 9u;
-    if (filter > 4u) filter = 0u;
+    if (shift > 12u)
+        shift = 9u;
+    if (filter > 4u)
+        filter = 0u;
     int32_t f0 = kF0[filter], f1 = kF1[filter];
     int32_t scale = 1 << (12u - shift);
     for (unsigned i = 0; i < 14u; ++i) {
         uint8_t byte = blk[2u + i];
-        uint8_t nibs[2] = {static_cast<uint8_t>(byte & 0x0fu), static_cast<uint8_t>((byte >> 4) & 0x0fu)};
+        uint8_t nibs[2] = {static_cast<uint8_t>(byte & 0x0fu),
+                           static_cast<uint8_t>((byte >> 4) & 0x0fu)};
         for (unsigned k = 0; k < 2u; ++k) {
-            int32_t s = (nibs[k] & 8u) ? (static_cast<int32_t>(nibs[k]) - 16) : static_cast<int32_t>(nibs[k]);
+            int32_t s = (nibs[k] & 8u) ? (static_cast<int32_t>(nibs[k]) - 16)
+                                       : static_cast<int32_t>(nibs[k]);
             int32_t pred = (hist1 * f0 + hist2 * f1) >> 6;
             int32_t sample = s * scale + pred;
             sample = std::clamp(sample, -32768, 32767);
@@ -282,7 +302,9 @@ void audio_init(AudioDisc source) {
 
 void audio_reset() {
     close_wav();
-    for (auto &core : g_audio.voices) for (auto &v : core) v = VoiceRuntime{};
+    for (auto &core : g_audio.voices)
+        for (auto &v : core)
+            v = VoiceRuntime{};
     g_audio.stream = StreamRuntime{};
     g_audio.cadence = dfs::client::TickCadence::for_period_ns(kSampleRate, kVblankNs);
     g_audio.vblank_count = 0;
@@ -295,20 +317,26 @@ void audio_reset() {
 }
 
 bool audio_host_open() {
-    if (!std::getenv("TS_WINDOW")) return false;
-    if (g_audio.stats.host_open) return true;
-    if (!g_audio.inited) audio_init();
+    if (!std::getenv("TS_WINDOW"))
+        return false;
+    if (g_audio.stats.host_open)
+        return true;
+    if (!g_audio.inited)
+        audio_init();
     g_audio.stats.host_open = dfs::sys::audio_open(kSampleRate, pull_audio);
     return g_audio.stats.host_open;
 }
 
-bool audio_host_is_open() { return g_audio.stats.host_open; }
+bool audio_host_is_open() {
+    return g_audio.stats.host_open;
+}
 
 void audio_shutdown() {
     if (g_audio.stats_env && g_audio.stats.frames > 0) {
         audio_log_stats("shutdown");
     }
-    if (g_audio.stats.host_open) dfs::sys::audio_close();
+    if (g_audio.stats.host_open)
+        dfs::sys::audio_close();
     g_audio.stats.host_open = false;
     close_wav();
 }
@@ -320,14 +348,17 @@ void audio_host_volume(int master, int music, int sfx) {
 }
 
 void audio_render_frames(int16_t *out_stereo, size_t frames) {
-    if (!g_audio.inited) audio_init();
+    if (!g_audio.inited)
+        audio_init();
     sync_stream_source();
     const uint8_t *spu_ram = sound_spu_ram();
     int16_t mvol_l_raw[2]{}, mvol_r_raw[2]{};
     sound_core_master_volume(0, mvol_l_raw[0], mvol_r_raw[0]);
     sound_core_master_volume(1, mvol_l_raw[1], mvol_r_raw[1]);
-    float mvol_l[2] = {static_cast<float>(mvol_l_raw[0]) / 16384.0f, static_cast<float>(mvol_l_raw[1]) / 16384.0f};
-    float mvol_r[2] = {static_cast<float>(mvol_r_raw[0]) / 16384.0f, static_cast<float>(mvol_r_raw[1]) / 16384.0f};
+    float mvol_l[2] = {static_cast<float>(mvol_l_raw[0]) / 16384.0f,
+                       static_cast<float>(mvol_l_raw[1]) / 16384.0f};
+    float mvol_r[2] = {static_cast<float>(mvol_r_raw[0]) / 16384.0f,
+                       static_cast<float>(mvol_r_raw[1]) / 16384.0f};
 
     for (unsigned c = 0; c < 2u; ++c) {
         for (unsigned v = 0; v < 24u; ++v) {
@@ -350,7 +381,8 @@ void audio_render_frames(int16_t *out_stereo, size_t frames) {
                 rt.env = (ar == 0u) ? 1.0f : 0.0f;
             } else if (vs.key_off_seq != rt.seen_off_seq) {
                 rt.seen_off_seq = vs.key_off_seq;
-                if (rt.playing) rt.releasing = true;
+                if (rt.playing)
+                    rt.releasing = true;
             }
         }
     }
@@ -366,7 +398,8 @@ void audio_render_frames(int16_t *out_stereo, size_t frames) {
         for (unsigned c = 0; c < 2u; ++c) {
             for (unsigned v = 0; v < 24u; ++v) {
                 VoiceRuntime &rt = g_audio.voices[c][v];
-                if (!rt.playing) continue;
+                if (!rt.playing)
+                    continue;
                 const SoundVoiceState &vs = sound_voice(c, v);
                 if (rt.releasing) {
                     uint8_t rr = vs.adsr2 & 0x1fu;
@@ -383,11 +416,14 @@ void audio_render_frames(int16_t *out_stereo, size_t frames) {
                     float atk_samples = std::max(1.0f, static_cast<float>(ar) * 4.0f);
                     rt.env = std::min(1.0f, rt.env + 1.0f / atk_samples);
                 }
-                if (vs.pitch == 0u) continue;
-                if (rt.sample_idx >= 28u) decode_voice_block(rt, spu_ram);
+                if (vs.pitch == 0u)
+                    continue;
+                if (rt.sample_idx >= 28u)
+                    decode_voice_block(rt, spu_ram);
                 int16_t s1 = rt.decoded[rt.sample_idx];
                 float frac = static_cast<float>(rt.phase) / 4096.0f;
-                float s = static_cast<float>(rt.prev_sample) + (static_cast<float>(s1) - static_cast<float>(rt.prev_sample)) * frac;
+                float s = static_cast<float>(rt.prev_sample) +
+                          (static_cast<float>(s1) - static_cast<float>(rt.prev_sample)) * frac;
                 float gl = s15_gain(vs.voll) * mvol_l[c] * rt.env;
                 float gr = s15_gain(vs.volr) * mvol_r[c] * rt.env;
                 spu_l += s * gl;
@@ -406,7 +442,8 @@ void audio_render_frames(int16_t *out_stereo, size_t frames) {
                             break;
                         }
                         rt.cur_addr = rt.next_addr;
-                        if (rt.phase >= 4096u) decode_voice_block(rt, spu_ram);
+                        if (rt.phase >= 4096u)
+                            decode_voice_block(rt, spu_ram);
                     }
                 }
             }
@@ -423,8 +460,10 @@ void audio_render_frames(int16_t *out_stereo, size_t frames) {
             }
             if (st.have_cur) {
                 float frac = static_cast<float>(st.resamp_num) / 160.0f;
-                float il = static_cast<float>(st.prev_l) + (static_cast<float>(st.cur_l) - static_cast<float>(st.prev_l)) * frac;
-                float ir = static_cast<float>(st.prev_r) + (static_cast<float>(st.cur_r) - static_cast<float>(st.prev_r)) * frac;
+                float il = static_cast<float>(st.prev_l) +
+                           (static_cast<float>(st.cur_l) - static_cast<float>(st.prev_l)) * frac;
+                float ir = static_cast<float>(st.prev_r) +
+                           (static_cast<float>(st.cur_r) - static_cast<float>(st.prev_r)) * frac;
                 str_l = il * st_gain_l;
                 str_r = ir * st_gain_r;
 
@@ -442,51 +481,83 @@ void audio_render_frames(int16_t *out_stereo, size_t frames) {
             }
         }
 
-        int32_t mix_l = std::clamp<int32_t>(static_cast<int32_t>(std::lround(host_master * (host_sfx * spu_l + host_music * str_l))), -32768, 32767);
-        int32_t mix_r = std::clamp<int32_t>(static_cast<int32_t>(std::lround(host_master * (host_sfx * spu_r + host_music * str_r))), -32768, 32767);
+        int32_t mix_l =
+            std::clamp<int32_t>(static_cast<int32_t>(std::lround(
+                                    host_master * (host_sfx * spu_l + host_music * str_l))),
+                                -32768, 32767);
+        int32_t mix_r =
+            std::clamp<int32_t>(static_cast<int32_t>(std::lround(
+                                    host_master * (host_sfx * spu_r + host_music * str_r))),
+                                -32768, 32767);
         if (out_stereo) {
             out_stereo[f * 2] = static_cast<int16_t>(mix_l);
             out_stereo[f * 2 + 1] = static_cast<int16_t>(mix_r);
         }
 
-        int32_t spu_i = std::max(std::abs(static_cast<int32_t>(std::lround(spu_l))), std::abs(static_cast<int32_t>(std::lround(spu_r))));
-        int32_t str_i = std::max(std::abs(static_cast<int32_t>(std::lround(str_l))), std::abs(static_cast<int32_t>(std::lround(str_r))));
+        int32_t spu_i = std::max(std::abs(static_cast<int32_t>(std::lround(spu_l))),
+                                 std::abs(static_cast<int32_t>(std::lround(spu_r))));
+        int32_t str_i = std::max(std::abs(static_cast<int32_t>(std::lround(str_l))),
+                                 std::abs(static_cast<int32_t>(std::lround(str_r))));
         int32_t mix_i = std::max(std::abs(mix_l), std::abs(mix_r));
         ++g_audio.stats.frames;
         ++g_audio.seg_frames;
-        if (spu_i > 0) { ++g_audio.stats.spu2_nonzero_frames; ++g_audio.seg_spu2_nz; }
-        if (str_i > 0) { ++g_audio.stats.stream_nonzero_frames; ++g_audio.seg_stream_nz; }
-        if (mix_i > 0) { ++g_audio.stats.mixed_nonzero_frames; ++g_audio.seg_mixed_nz; }
-        if (spu_i > g_audio.stats.spu2_peak) g_audio.stats.spu2_peak = spu_i;
-        if (spu_i > g_audio.seg_spu2_peak) g_audio.seg_spu2_peak = spu_i;
-        if (str_i > g_audio.stats.stream_peak) g_audio.stats.stream_peak = str_i;
-        if (str_i > g_audio.seg_stream_peak) g_audio.seg_stream_peak = str_i;
-        if (mix_i > g_audio.stats.mixed_peak) g_audio.stats.mixed_peak = mix_i;
-        g_audio.stats.spu2_sum_sq += 0.5 * (static_cast<double>(spu_l) * spu_l + static_cast<double>(spu_r) * spu_r);
-        g_audio.stats.stream_sum_sq += 0.5 * (static_cast<double>(str_l) * str_l + static_cast<double>(str_r) * str_r);
-        g_audio.stats.mixed_sum_sq += 0.5 * (static_cast<double>(mix_l) * mix_l + static_cast<double>(mix_r) * mix_r);
+        if (spu_i > 0) {
+            ++g_audio.stats.spu2_nonzero_frames;
+            ++g_audio.seg_spu2_nz;
+        }
+        if (str_i > 0) {
+            ++g_audio.stats.stream_nonzero_frames;
+            ++g_audio.seg_stream_nz;
+        }
+        if (mix_i > 0) {
+            ++g_audio.stats.mixed_nonzero_frames;
+            ++g_audio.seg_mixed_nz;
+        }
+        if (spu_i > g_audio.stats.spu2_peak)
+            g_audio.stats.spu2_peak = spu_i;
+        if (spu_i > g_audio.seg_spu2_peak)
+            g_audio.seg_spu2_peak = spu_i;
+        if (str_i > g_audio.stats.stream_peak)
+            g_audio.stats.stream_peak = str_i;
+        if (str_i > g_audio.seg_stream_peak)
+            g_audio.seg_stream_peak = str_i;
+        if (mix_i > g_audio.stats.mixed_peak)
+            g_audio.stats.mixed_peak = mix_i;
+        g_audio.stats.spu2_sum_sq +=
+            0.5 * (static_cast<double>(spu_l) * spu_l + static_cast<double>(spu_r) * spu_r);
+        g_audio.stats.stream_sum_sq +=
+            0.5 * (static_cast<double>(str_l) * str_l + static_cast<double>(str_r) * str_r);
+        g_audio.stats.mixed_sum_sq +=
+            0.5 * (static_cast<double>(mix_l) * mix_l + static_cast<double>(mix_r) * mix_r);
     }
 }
 
 void audio_set_vblank_ns(uint64_t ns) {
-    if (!ns) return;
+    if (!ns)
+        return;
     g_audio.vblank_ns = ns;
     g_audio.cadence = dfs::client::TickCadence::for_period_ns(kSampleRate, ns);
 }
 
-uint64_t audio_vblank_ns() { return g_audio.vblank_ns; }
+uint64_t audio_vblank_ns() {
+    return g_audio.vblank_ns;
+}
 
 void audio_vblank() {
-    if (!g_audio.inited) audio_init();
-    // The frames this tick owes come from the exact rational cadence, never from a device or wall clock.
+    if (!g_audio.inited)
+        audio_init();
+    // The frames this tick owes come from the exact rational cadence, never from a device or wall
+    // clock.
     size_t frames = g_audio.cadence.next();
-    if (!frames) return;
+    if (!frames)
+        return;
     std::array<int16_t, 1024 * 2> buf{};
     size_t left = frames;
     while (left > 0) {
         size_t chunk = std::min<size_t>(left, 1024u);
         audio_render_frames(buf.data(), chunk);
-        if (g_audio.stats.host_open) push_host_frames(buf.data(), chunk);
+        if (g_audio.stats.host_open)
+            push_host_frames(buf.data(), chunk);
         maybe_open_wav();
         if (g_audio.wav_file) {
             std::fwrite(buf.data(), 4, chunk, g_audio.wav_file);
@@ -506,23 +577,24 @@ void audio_log_stats(const char *tag) {
     double spu_rms = std::sqrt(s.spu2_sum_sq / n);
     double str_rms = std::sqrt(s.stream_sum_sq / n);
     double mix_rms = std::sqrt(s.mixed_sum_sq / n);
-    const char *trk = !g_audio.stream.active_track.empty() ? g_audio.stream.active_track.c_str() : sound_stream_track();
-    std::fprintf(stderr,
-                 "audio: tag=%s track=%s state=%u frames=%llu spu2_nz=%llu spu2_peak=%d spu2_rms=%.1f "
-                 "stream_nz=%llu stream_peak=%d stream_rms=%.1f mixed_nz=%llu mixed_peak=%d mixed_rms=%.1f "
-                 "seg_frames=%llu seg_spu2_nz=%llu seg_spu2_peak=%d seg_stream_nz=%llu seg_stream_peak=%d "
-                 "host_open=%d host_queued=%llu host_played=%llu\n",
-                 tag ? tag : "stats", trk, sound_stream_state(),
-                 (unsigned long long)s.frames,
-                 (unsigned long long)s.spu2_nonzero_frames, s.spu2_peak, spu_rms,
-                 (unsigned long long)s.stream_nonzero_frames, s.stream_peak, str_rms,
-                 (unsigned long long)s.mixed_nonzero_frames, s.mixed_peak, mix_rms,
-                 (unsigned long long)g_audio.seg_frames,
-                 (unsigned long long)g_audio.seg_spu2_nz, g_audio.seg_spu2_peak,
-                 (unsigned long long)g_audio.seg_stream_nz, g_audio.seg_stream_peak,
-                 s.host_open ? 1 : 0,
-                 (unsigned long long)s.host_frames_queued,
-                 (unsigned long long)s.host_frames_played);
+    const char *trk = !g_audio.stream.active_track.empty() ? g_audio.stream.active_track.c_str()
+                                                           : sound_stream_track();
+    std::fprintf(
+        stderr,
+        "audio: tag=%s track=%s state=%u frames=%llu spu2_nz=%llu spu2_peak=%d spu2_rms=%.1f "
+        "stream_nz=%llu stream_peak=%d stream_rms=%.1f mixed_nz=%llu mixed_peak=%d mixed_rms=%.1f "
+        "seg_frames=%llu seg_spu2_nz=%llu seg_spu2_peak=%d seg_stream_nz=%llu seg_stream_peak=%d "
+        "host_open=%d host_queued=%llu host_played=%llu\n",
+        tag ? tag : "stats", trk, sound_stream_state(), (unsigned long long)s.frames,
+        (unsigned long long)s.spu2_nonzero_frames, s.spu2_peak, spu_rms,
+        (unsigned long long)s.stream_nonzero_frames, s.stream_peak, str_rms,
+        (unsigned long long)s.mixed_nonzero_frames, s.mixed_peak, mix_rms,
+        (unsigned long long)g_audio.seg_frames, (unsigned long long)g_audio.seg_spu2_nz,
+        g_audio.seg_spu2_peak, (unsigned long long)g_audio.seg_stream_nz, g_audio.seg_stream_peak,
+        s.host_open ? 1 : 0, (unsigned long long)s.host_frames_queued,
+        (unsigned long long)s.host_frames_played);
 }
 
-const AudioStats &audio_stats() { return g_audio.stats; }
+const AudioStats &audio_stats() {
+    return g_audio.stats;
+}

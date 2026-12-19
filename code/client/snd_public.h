@@ -28,11 +28,11 @@ struct SoundCommand {
 };
 
 // Drain the producer in order before RPC completion. No second queue or allocation.
-template<class Read>
-void sound_batch(uint32_t count, Read read) {
+template <class Read> void sound_batch(uint32_t count, Read read) {
     for (uint32_t i = 0; i < count; ++i) {
         SoundCommand entry{};
-        if (read(i, entry)) sound_command(entry.type, entry.reg, entry.value);
+        if (read(i, entry))
+            sound_command(entry.type, entry.reg, entry.value);
     }
 }
 uint32_t sound_switch(uint16_t reg);
@@ -87,8 +87,10 @@ struct AudioStats {
     bool host_open = false;
 };
 
-// Decodes one 16-byte PS2 SPU2 ADPCM block into 28 signed 16-bit samples. Returns the block's flag byte.
-uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &hist1, int32_t &hist2);
+// Decodes one 16-byte PS2 SPU2 ADPCM block into 28 signed 16-bit samples. Returns the block's flag
+// byte.
+uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &hist1,
+                                 int32_t &hist2);
 
 void audio_reset();
 void audio_shutdown();

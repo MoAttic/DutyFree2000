@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* The house's own header under the name the generated code includes. It holds the register context and the small
- * set of members the generated functions and the generator's macros header call. The machine behind them is the
- * shim (RECOMP.md, group three). Nothing here is copied from the third party runtime: the member names are the
- * ones the generator writes into its output. */
+/* The house's own header under the name the generated code includes. It holds the register context
+ * and the small set of members the generated functions and the generator's macros header call. The
+ * machine behind them is the shim (RECOMP.md, group three). Nothing here is copied from the third
+ * party runtime: the member names are the ones the generator writes into its output. */
 #ifndef PS2_RUNTIME_H
 #define PS2_RUNTIME_H
 #include <cstdint>
@@ -35,9 +35,12 @@ struct alignas(16) R5900Context {
     uint32_t vu0_tpc, vu0_tpc2, vu0_fbrst, vu0_fbrst2, vu0_fbrst3, vu0_fbrst4;
     uint32_t vu0_itop, vu0_top, vu0_info, vu0_xitop, vu0_pc;
     float vu0_cf[4];
-    uint32_t cop0_index, cop0_random, cop0_entrylo0, cop0_entrylo1, cop0_context, cop0_pagemask, cop0_wired;
-    uint32_t cop0_badvaddr, cop0_count, cop0_entryhi, cop0_compare, cop0_status, cop0_cause, cop0_epc, cop0_prid;
-    uint32_t cop0_config, cop0_badpaddr, cop0_debug, cop0_perf, cop0_taglo, cop0_taghi, cop0_errorepc;
+    uint32_t cop0_index, cop0_random, cop0_entrylo0, cop0_entrylo1, cop0_context, cop0_pagemask,
+        cop0_wired;
+    uint32_t cop0_badvaddr, cop0_count, cop0_entryhi, cop0_compare, cop0_status, cop0_cause,
+        cop0_epc, cop0_prid;
+    uint32_t cop0_config, cop0_badpaddr, cop0_debug, cop0_perf, cop0_taglo, cop0_taghi,
+        cop0_errorepc;
     uint32_t llbit, lladdr;
     bool in_delay_slot;
     uint32_t branch_pc;
@@ -54,16 +57,25 @@ struct alignas(16) R5900Context {
     }
 };
 
-inline uint32_t getRegU32(const R5900Context *ctx, int reg) { return (uint32_t)_mm_cvtsi128_si32(ctx->r[reg]); }
+inline uint32_t getRegU32(const R5900Context *ctx, int reg) {
+    return (uint32_t)_mm_cvtsi128_si32(ctx->r[reg]);
+}
 
-enum PS2Exception { EXCEPTION_INTEGER_OVERFLOW, EXCEPTION_BREAK, EXCEPTION_SYSCALL, EXCEPTION_TRAP, EXCEPTION_ADDRESS_ERROR };
+enum PS2Exception {
+    EXCEPTION_INTEGER_OVERFLOW,
+    EXCEPTION_BREAK,
+    EXCEPTION_SYSCALL,
+    EXCEPTION_TRAP,
+    EXCEPTION_ADDRESS_ERROR
+};
 
 class PS2Runtime {
-public:
+  public:
     using RecompiledFunction = game_native_fn;
     enum class GuestBranchKind { DirectJump, DirectCall, IndirectJump, IndirectCall, Return };
 
-    /* Group three: the windows. A load or store whose address is not plain main memory comes here. */
+    /* Group three: the windows. A load or store whose address is not plain main memory comes here.
+     */
     static constexpr uint32_t scratchpadSize = 0x4000;
     static uint8_t *scratchpad();
     static inline bool isSpecialAddress(uint32_t a) {
@@ -81,9 +93,10 @@ public:
     void Store64(uint8_t *rdram, R5900Context *ctx, uint32_t addr, uint64_t v);
     void Store128(uint8_t *rdram, R5900Context *ctx, uint32_t addr, __m128i v);
 
-    /* Branches between generated functions go through the table of the generated register_functions.cpp. */
-    bool dispatchGuestBranch(uint8_t *rdram, R5900Context *ctx, uint32_t target, uint32_t source, uint32_t fall,
-                             GuestBranchKind kind, const char *name);
+    /* Branches between generated functions go through the table of the generated
+     * register_functions.cpp. */
+    bool dispatchGuestBranch(uint8_t *rdram, R5900Context *ctx, uint32_t target, uint32_t source,
+                             uint32_t fall, GuestBranchKind kind, const char *name);
     /* Group one: the trap instruction. */
     void handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encoded);
     void handleBreak(uint8_t *rdram, R5900Context *ctx);

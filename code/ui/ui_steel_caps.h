@@ -16,4 +16,5 @@ struct PromptImage {
 uint32_t prompt_glyph(unsigned char c);
 PromptImage steel_cap(std::string_view label);
 // Blit to a tightly packed RGBA8 surface, clipping against every edge.
-bool blit_prompt(const PromptImage &image, std::span<Rgba8> pixels, int width, int height, int x, int y);
+bool blit_prompt(const PromptImage &image, std::span<Rgba8> pixels, int width, int height, int x,
+                 int y);

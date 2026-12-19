@@ -24,7 +24,9 @@ struct Harness {
         pointer.target(layout, menu.page(), menu.selected(), !menu.open() || menu.capturing());
     }
 
-    MenuPoint row(int index) const { return {16, 29.0 + (index - layout.first) * 11}; }
+    MenuPoint row(int index) const {
+        return {16, 29.0 + (index - layout.first) * 11};
+    }
 
     void button(PointerButton which, bool down, std::optional<MenuPoint> point) {
         pointer.button(menu, which, down, point, layout);
@@ -120,11 +122,13 @@ static void dispatch(Harness &h) {
     assert(h.menu.page() == Page::Root);
     h.button(PointerButton::Left, false, h.row(1));
     assert(h.menu.page() == Page::Sound);
-    const MenuPoint left_arrow{double(h.layout.value_left() - h.layout.margin) / h.layout.view.zoom, h.row(0).y};
+    const MenuPoint left_arrow{double(h.layout.value_left() - h.layout.margin) / h.layout.view.zoom,
+                               h.row(0).y};
     h.click(PointerButton::Left, left_arrow);
     assert(h.menu.staged().master == 95 && h.store.effective().master == 100);
     assert(h.menu.rows()[3].label == "Go Back*");
-    const MenuPoint right_arrow{double(h.layout.value_right() - h.layout.margin) / h.layout.view.zoom, h.row(0).y};
+    const MenuPoint right_arrow{
+        double(h.layout.value_right() - h.layout.margin) / h.layout.view.zoom, h.row(0).y};
     h.click(PointerButton::Left, right_arrow);
     assert(h.menu.staged().master == 100 && h.menu.rows()[3].label == "Go Back" && !h.menu.dirty());
     h.wheel(-1, 0, h.row(0));

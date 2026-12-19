@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_recomp.h"
-#include <shimmy/crash.h>
-#include <shimmy/desktop.h>
-#include <shimmy/paths.h>
-#include <shimmy/uninstall.h>
-#include <shimmy/wizard.h>
-#include <map>
 #include <algorithm>
 #include <cassert>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <set>
+#include <shimmy/crash.h>
+#include <shimmy/desktop.h>
+#include <shimmy/paths.h>
+#include <shimmy/uninstall.h>
+#include <shimmy/wizard.h>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -27,9 +27,8 @@ static std::string read_str(const fs::path &p) {
 
 static void assert_png_600x900(const std::string &bytes) {
     static constexpr unsigned char kHeader[24] = {
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-        0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-        0x00, 0x00, 0x02, 0x58, 0x00, 0x00, 0x03, 0x84,
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x02, 0x58, 0x00, 0x00, 0x03, 0x84,
     };
     assert(bytes.size() >= sizeof(kHeader));
     for (size_t i = 0; i < sizeof(kHeader); ++i) {
@@ -56,8 +55,8 @@ static void assert_streaming_json(const std::string &raw, const std::string &slu
     assert(art.at("Portrait").get<std::string>() == "/usr/share/pixmaps/" + slug + "-cover.png");
 }
 
-static void verify_deb_variant(const fs::path &root, const fs::path &stage,
-                               const std::string &slug, const std::string &streaming_apps_dir,
+static void verify_deb_variant(const fs::path &root, const fs::path &stage, const std::string &slug,
+                               const std::string &streaming_apps_dir,
                                const std::string &expected_desktop_name) {
     fs::path var_root = stage / ("variant-" + slug);
     fs::path src = var_root / "src";
@@ -73,8 +72,10 @@ static void verify_deb_variant(const fs::path &root, const fs::path &stage,
         << "#include <cstdio>\n#include <cstdlib>\n"
         << "int main(int argc, char **argv) {\n"
         << "  std::printf(\"%s\\n%s\\n%s\\n\", \"" << slug << "\","
-        << "              std::getenv(\"XDG_CONFIG_HOME\") ? std::getenv(\"XDG_CONFIG_HOME\") : \"\","
-        << "              std::getenv(\"XDG_DATA_HOME\") ? std::getenv(\"XDG_DATA_HOME\") : \"\");\n"
+        << "              std::getenv(\"XDG_CONFIG_HOME\") ? std::getenv(\"XDG_CONFIG_HOME\") : "
+           "\"\","
+        << "              std::getenv(\"XDG_DATA_HOME\") ? std::getenv(\"XDG_DATA_HOME\") : "
+           "\"\");\n"
         << "  for (int i = 1; i < argc; ++i) std::printf(\"%s\\n\", argv[i]);\n"
         << "  return 0;\n}\n";
 
@@ -94,7 +95,11 @@ static void verify_deb_variant(const fs::path &root, const fs::path &stage,
         << "include(\"" << (root / "cmake/package.cmake").string() << "\")\n";
 
     std::vector<std::string> cfg = {
-        "cmake", "-S", src.string(), "-B", bld.string(),
+        "cmake",
+        "-S",
+        src.string(),
+        "-B",
+        bld.string(),
         "-DDF_PACKAGE_SLUG=" + slug,
         "-DDF_STREAMING_APPS_DIR=" + streaming_apps_dir,
     };
@@ -121,7 +126,8 @@ static void verify_deb_variant(const fs::path &root, const fs::path &stage,
     assert(ctrl.stdout_data.find("Section: games\n") != std::string::npos);
     assert(ctrl.stdout_data.find("Shimmy") == std::string::npos);
 
-    assert(df::run_process({"dpkg-deb", "-x", deb_path.string(), extracted.string()}).exit_code == 0);
+    assert(df::run_process({"dpkg-deb", "-x", deb_path.string(), extracted.string()}).exit_code ==
+           0);
 
     fs::path prog_dir = extracted / "usr/lib/games" / slug;
     fs::path launcher = prog_dir / "launch";
@@ -167,19 +173,27 @@ static void verify_deb_variant(const fs::path &root, const fs::path &stage,
     fs::path fake_home = var_root / "home";
     fs::create_directories(fake_home);
     const std::string saved_home = std::getenv("HOME") ? std::getenv("HOME") : "";
-    const std::string saved_cfg = std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : "";
+    const std::string saved_cfg =
+        std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : "";
     const std::string saved_data = std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "";
     unsetenv("DUTYFREE2000_BIN");
     assert(setenv("HOME", fake_home.c_str(), 1) == 0);
     assert(setenv("XDG_CONFIG_HOME", (var_root / "iso-cfg").c_str(), 1) == 0);
     assert(setenv("XDG_DATA_HOME", (var_root / "iso-data").c_str(), 1) == 0);
     auto launch_res = df::run_process({launcher.string()});
-    if (!saved_home.empty()) setenv("HOME", saved_home.c_str(), 1);
-    if (!saved_cfg.empty()) setenv("XDG_CONFIG_HOME", saved_cfg.c_str(), 1); else unsetenv("XDG_CONFIG_HOME");
-    if (!saved_data.empty()) setenv("XDG_DATA_HOME", saved_data.c_str(), 1); else unsetenv("XDG_DATA_HOME");
+    if (!saved_home.empty())
+        setenv("HOME", saved_home.c_str(), 1);
+    if (!saved_cfg.empty())
+        setenv("XDG_CONFIG_HOME", saved_cfg.c_str(), 1);
+    else
+        unsetenv("XDG_CONFIG_HOME");
+    if (!saved_data.empty())
+        setenv("XDG_DATA_HOME", saved_data.c_str(), 1);
+    else
+        unsetenv("XDG_DATA_HOME");
     assert(launch_res.exit_code == 0);
-    assert(launch_res.stdout_data ==
-           slug + "\n" + (fake_home / ".config").string() + "\n" + (fake_home / ".local/share").string() + "\n");
+    assert(launch_res.stdout_data == slug + "\n" + (fake_home / ".config").string() + "\n" +
+                                         (fake_home / ".local/share").string() + "\n");
 }
 
 static void test_wizard(const fs::path &folder) {
@@ -194,7 +208,7 @@ static void test_wizard(const fs::path &folder) {
     // The five steps: Welcome, Parsing with its log, Options, Install, Complete.
     assert(state.step == SHIMMY_STEP_WELCOME && SHIMMY_STEP_COUNT == 5);
     assert(shimmy_wizard_go_next(&state) && state.step == SHIMMY_STEP_PARSING);
-    assert(!shimmy_wizard_go_next(&state));  // Parsing must finish first
+    assert(!shimmy_wizard_go_next(&state)); // Parsing must finish first
     assert(shimmy_wizard_parse_run(&state, nullptr, nullptr) && state.parse_complete);
     assert(shimmy_wizard_parse_percent(&state) == 100 && shimmy_wizard_rom_count(&state) == 1);
     assert(shimmy_wizard_rom_log_count(&state, 0) == SHIMMY_PARSE_PHASES);
@@ -217,7 +231,8 @@ static void test_wizard(const fs::path &folder) {
     fs::remove(target);
     shimmy_wizard_destroy(&state);
     char formatted[256]{}, err[128]{};
-    assert(shimmy_desktop_format_exec("/opt/My Games/dutyfree2000", formatted, sizeof formatted, err, sizeof err));
+    assert(shimmy_desktop_format_exec("/opt/My Games/dutyfree2000", formatted, sizeof formatted,
+                                      err, sizeof err));
     assert(shimmy_desktop_validate_clean_exec(formatted, err, sizeof err));
     assert(!shimmy_desktop_validate_clean_exec("/opt/dutyfree2000 --flag", err, sizeof err));
 }
@@ -230,9 +245,11 @@ int main(int argc, char **argv) {
     test_wizard(build);
     const auto readme = read_str(root / "README.md");
     assert(readme.find("<img src=\"assets/dutyfree2000-title.png\"") != std::string::npos);
-    assert(readme.find("<sup>Free font by <a href=\"https://chequered.ink/\">Chequered Ink</a></sup>") !=
+    assert(readme.find(
+               "<sup>Free font by <a href=\"https://chequered.ink/\">Chequered Ink</a></sup>") !=
            std::string::npos);
-    assert(readme.find("restored from the [*TimeSplitters* decompilation effort](https://github.com/MoAttic/TimeSplittersDecomp)") !=
+    assert(readme.find("restored from the [*TimeSplitters* decompilation "
+                       "effort](https://github.com/MoAttic/TimeSplittersDecomp)") !=
            std::string::npos);
     assert(readme.find("> [!TIP]") == std::string::npos);
     assert(readme.find("Install portable mode") == std::string::npos);
@@ -242,7 +259,8 @@ int main(int argc, char **argv) {
             continue;
         }
         auto ext = it->path().extension().string();
-        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return std::tolower(c); });
         assert(ext != ".otf" && ext != ".ttf");
     }
 
@@ -254,9 +272,10 @@ int main(int argc, char **argv) {
     auto create = activitySource.find("void ANativeActivity_onCreate(");
     assert(create != std::string::npos);
     auto registration = activitySource.substr(create, activitySource.find("\n}", create) - create);
-    for (auto binding : {"onPause = on_suspend;", "onStop = on_suspend;",
-                         "onResume = on_resume;", "onDestroy = on_destroy;"})
-        assert(registration.find(std::string("activity->callbacks->") + binding) != std::string::npos);
+    for (auto binding : {"onPause = on_suspend;", "onStop = on_suspend;", "onResume = on_resume;",
+                         "onDestroy = on_destroy;"})
+        assert(registration.find(std::string("activity->callbacks->") + binding) !=
+               std::string::npos);
     for (auto handler : {"on_suspend", "on_resume", "on_destroy"}) {
         auto start = activitySource.find(std::string("void ") + handler + "(ANativeActivity");
         assert(start < create);
@@ -279,9 +298,9 @@ int main(int argc, char **argv) {
     nlohmann::json port = nlohmann::json::parse(read_str(root / "port.json"));
     std::string name = DF_PACKAGE_SLUG;
     std::string streaming_apps_dir = DF_STREAMING_APPS_DIR;
-    std::string expected_desktop_name =
-        (name == "timesplitters") ? port.at("install").at("title").get<std::string>()
-                                  : port.at("install").at("product").get<std::string>();
+    std::string expected_desktop_name = (name == "timesplitters")
+                                            ? port.at("install").at("title").get<std::string>()
+                                            : port.at("install").at("product").get<std::string>();
 
     assert_png_600x900(read_str(root / "assets/dutyfree2000-cover.png"));
 
@@ -289,8 +308,9 @@ int main(int argc, char **argv) {
     fs::remove_all(stage);
     fs::create_directories(stage);
 
-    assert(df::run_process({"cmake", "--install", build.string(), "--component", "deb",
-                            "--prefix", stage.string()}).exit_code == 0);
+    assert(df::run_process({"cmake", "--install", build.string(), "--component", "deb", "--prefix",
+                            stage.string()})
+               .exit_code == 0);
 
     fs::path prog_dir = stage / "lib/games" / name;
     fs::path launcher = prog_dir / "launch";
@@ -301,9 +321,17 @@ int main(int argc, char **argv) {
     fs::path docs = stage / "share/doc" / name;
 
     std::set<fs::path> expected = {
-        launcher, prog_dir / "VERSION", prog_dir / "LICENSE", prog_dir / "README.md",
-        desktop, icon_hicolor, icon_pixmap, cover_pixmap,
-        docs / "copyright", docs / "README.md", docs / "LICENSE",
+        launcher,
+        prog_dir / "VERSION",
+        prog_dir / "LICENSE",
+        prog_dir / "README.md",
+        desktop,
+        icon_hicolor,
+        icon_pixmap,
+        cover_pixmap,
+        docs / "copyright",
+        docs / "README.md",
+        docs / "LICENSE",
     };
     if (!streaming_apps_dir.empty()) {
         expected.insert(stage / "share" / streaming_apps_dir / (name + ".json"));
@@ -316,7 +344,8 @@ int main(int argc, char **argv) {
 #endif
     std::set<fs::path> actual;
     for (const auto &ent : fs::recursive_directory_iterator(stage)) {
-        if (!ent.is_directory() || ent.is_symlink()) actual.insert(ent.path());
+        if (!ent.is_directory() || ent.is_symlink())
+            actual.insert(ent.path());
     }
     assert(actual == expected);
 
@@ -332,7 +361,8 @@ int main(int argc, char **argv) {
     assert(read_str(cover_pixmap) == read_str(root / "assets/dutyfree2000-cover.png"));
     assert_png_600x900(read_str(cover_pixmap));
     if (!streaming_apps_dir.empty()) {
-        assert_streaming_json(read_str(stage / "share" / streaming_apps_dir / (name + ".json")), name);
+        assert_streaming_json(read_str(stage / "share" / streaming_apps_dir / (name + ".json")),
+                              name);
     }
     for (const char *f : {"LICENSE", "README.md"}) {
         assert(read_str(docs / f) == read_str(root / f));
@@ -341,7 +371,9 @@ int main(int argc, char **argv) {
     assert(!read_str(prog_dir / "VERSION").empty());
 
     std::string copyright_txt = read_str(docs / "copyright");
-    assert(copyright_txt.find("Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/") != std::string::npos);
+    assert(copyright_txt.find(
+               "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/") !=
+           std::string::npos);
     assert(copyright_txt.find("License: GPL-3.0-or-later") != std::string::npos);
 
     std::string lic = read_str(docs / "LICENSE");
@@ -361,30 +393,34 @@ int main(int argc, char **argv) {
     assert(df::run_process({launcher.string(), stage.string()}).exit_code == 2);
 
     // Exercise actual launcher execv using tiny compiled helpers (zero shell!).
-    for (const char *d : {"build/rt", "user", "run"}) fs::create_directories(stage / d);
+    for (const char *d : {"build/rt", "user", "run"})
+        fs::create_directories(stage / d);
     fs::path stub_src = stage / "echo_args.cpp";
     fs::path program = stage / "build/rt/dutyfree2000";
-    std::ofstream(stub_src)
-        << "#include <cstdio>\n#include <cstdlib>\n#include <unistd.h>\n"
-        << "int main(int argc, char **argv) {\n"
-        << "  char cwd[4096]; if (!getcwd(cwd, sizeof cwd)) return 1;\n"
-        << "  std::printf(\"%s\\n%s\\n\", cwd, std::getenv(\"TS_WINDOW\") ? std::getenv(\"TS_WINDOW\") : \"\");\n"
-        << "  for (int i = 1; i < argc; ++i) std::printf(\"%s\\n\", argv[i]);\n"
-        << "  return 0;\n}\n";
-    assert(df::run_process({"g++", "-std=c++20", stub_src.string(), "-o", program.string()}).exit_code == 0);
+    std::ofstream(stub_src) << "#include <cstdio>\n#include <cstdlib>\n#include <unistd.h>\n"
+                            << "int main(int argc, char **argv) {\n"
+                            << "  char cwd[4096]; if (!getcwd(cwd, sizeof cwd)) return 1;\n"
+                            << "  std::printf(\"%s\\n%s\\n\", cwd, std::getenv(\"TS_WINDOW\") ? "
+                               "std::getenv(\"TS_WINDOW\") : \"\");\n"
+                            << "  for (int i = 1; i < argc; ++i) std::printf(\"%s\\n\", argv[i]);\n"
+                            << "  return 0;\n}\n";
+    assert(df::run_process({"g++", "-std=c++20", stub_src.string(), "-o", program.string()})
+               .exit_code == 0);
     std::ofstream(stage / "user/version.json") << "{\"disc_id\":\"test.elf\"}";
     fs::path f_elf = stage / "user/test.elf";
     fs::path f_tab = stage / "build/syscalls.tsv";
     fs::path f_disc = stage / "user/disc.bin";
-    for (const auto &p : {f_elf, f_tab, f_disc}) std::ofstream(p) << "x";
+    for (const auto &p : {f_elf, f_tab, f_disc})
+        std::ofstream(p) << "x";
 
     auto res = df::run_process({launcher.string(), stage.string()});
     assert(res.exit_code == 0);
-    std::string expected_out = (stage / "run").string() + "\n1\n" +
-                               f_elf.string() + "\n" + f_tab.string() + "\n" + f_disc.string() + "\n";
+    std::string expected_out = (stage / "run").string() + "\n1\n" + f_elf.string() + "\n" +
+                               f_tab.string() + "\n" + f_disc.string() + "\n";
     assert(res.stdout_data == expected_out);
 
-    // Exercise installed desktop launcher mode: normalizes XDG dirs to $HOME and forwards args to DUTYFREE2000_BIN.
+    // Exercise installed desktop launcher mode: normalizes XDG dirs to $HOME and forwards args to
+    // DUTYFREE2000_BIN.
     {
         fs::path xdg_src = stage / "echo_xdg.cpp";
         fs::path xdg_bin = stage / "echo_xdg";
@@ -393,26 +429,39 @@ int main(int argc, char **argv) {
         std::ofstream(xdg_src)
             << "#include <cstdio>\n#include <cstdlib>\n"
             << "int main(int argc, char **argv) {\n"
-            << "  std::printf(\"%s\\n%s\\n\", std::getenv(\"XDG_CONFIG_HOME\") ? std::getenv(\"XDG_CONFIG_HOME\") : \"\","
-            << "              std::getenv(\"XDG_DATA_HOME\") ? std::getenv(\"XDG_DATA_HOME\") : \"\");\n"
+            << "  std::printf(\"%s\\n%s\\n\", std::getenv(\"XDG_CONFIG_HOME\") ? "
+               "std::getenv(\"XDG_CONFIG_HOME\") : \"\","
+            << "              std::getenv(\"XDG_DATA_HOME\") ? std::getenv(\"XDG_DATA_HOME\") : "
+               "\"\");\n"
             << "  for (int i = 1; i < argc; ++i) std::printf(\"%s\\n\", argv[i]);\n"
             << "  return 0;\n}\n";
-        assert(df::run_process({"g++", "-std=c++20", xdg_src.string(), "-o", xdg_bin.string()}).exit_code == 0);
+        assert(df::run_process({"g++", "-std=c++20", xdg_src.string(), "-o", xdg_bin.string()})
+                   .exit_code == 0);
         const std::string saved_home = std::getenv("HOME") ? std::getenv("HOME") : "";
-        const std::string saved_cfg = std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : "";
-        const std::string saved_data = std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "";
+        const std::string saved_cfg =
+            std::getenv("XDG_CONFIG_HOME") ? std::getenv("XDG_CONFIG_HOME") : "";
+        const std::string saved_data =
+            std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "";
         assert(setenv("HOME", fake_home.c_str(), 1) == 0);
         assert(setenv("XDG_CONFIG_HOME", (stage / "isolated-cfg").c_str(), 1) == 0);
         assert(setenv("XDG_DATA_HOME", (stage / "isolated-data").c_str(), 1) == 0);
         assert(setenv("DUTYFREE2000_BIN", xdg_bin.c_str(), 1) == 0);
         auto xdg_res = df::run_process({launcher.string(), "--probe-arg"});
         unsetenv("DUTYFREE2000_BIN");
-        if (!saved_home.empty()) setenv("HOME", saved_home.c_str(), 1);
-        if (!saved_cfg.empty()) setenv("XDG_CONFIG_HOME", saved_cfg.c_str(), 1); else unsetenv("XDG_CONFIG_HOME");
-        if (!saved_data.empty()) setenv("XDG_DATA_HOME", saved_data.c_str(), 1); else unsetenv("XDG_DATA_HOME");
+        if (!saved_home.empty())
+            setenv("HOME", saved_home.c_str(), 1);
+        if (!saved_cfg.empty())
+            setenv("XDG_CONFIG_HOME", saved_cfg.c_str(), 1);
+        else
+            unsetenv("XDG_CONFIG_HOME");
+        if (!saved_data.empty())
+            setenv("XDG_DATA_HOME", saved_data.c_str(), 1);
+        else
+            unsetenv("XDG_DATA_HOME");
         assert(xdg_res.exit_code == 0);
-        assert(xdg_res.stdout_data ==
-               (fake_home / ".config").string() + "\n" + (fake_home / ".local/share").string() + "\n--probe-arg\n");
+        assert(xdg_res.stdout_data == (fake_home / ".config").string() + "\n" +
+                                          (fake_home / ".local/share").string() +
+                                          "\n--probe-arg\n");
     }
 
     // Verify monotonic Debian version ordering in cmake/package_version.cmake.
@@ -422,13 +471,14 @@ int main(int argc, char **argv) {
         assert(df::run_process({"git", "init", "-q", "-b", "main", vrepo.string()}).exit_code == 0);
         auto git_commit = [&](const std::string &content) {
             std::ofstream(vrepo / "file.txt", std::ios::app) << content << "\n";
-            assert(df::run_process({"git", "-C", vrepo.string(), "add", "file.txt"}).exit_code == 0);
-            assert(df::run_process({"git", "-C", vrepo.string(),
-                                    "-c", "user.name=test", "-c", "user.email=test@example.invalid",
-                                    "commit", "-qm", "change"}).exit_code == 0);
+            assert(df::run_process({"git", "-C", vrepo.string(), "add", "file.txt"}).exit_code ==
+                   0);
+            assert(df::run_process({"git", "-C", vrepo.string(), "-c", "user.name=test", "-c",
+                                    "user.email=test@example.invalid", "commit", "-qm", "change"})
+                       .exit_code == 0);
         };
-        auto eval_ver = [&](const fs::path &repo, const std::string &base, const std::string &override_ver,
-                            bool require_git = false) {
+        auto eval_ver = [&](const fs::path &repo, const std::string &base,
+                            const std::string &override_ver, bool require_git = false) {
             fs::path out = stage / "ver.out";
             fs::remove(out);
             std::vector<std::string> cmd = {
@@ -438,18 +488,22 @@ int main(int argc, char **argv) {
                 "-DOVERRIDE=" + override_ver,
                 "-DOUT=" + out.string(),
             };
-            if (require_git) cmd.push_back("-DDF_REQUIRE_GIT_VERSION=ON");
+            if (require_git)
+                cmd.push_back("-DDF_REQUIRE_GIT_VERSION=ON");
             cmd.push_back("-P");
             cmd.push_back((root / "cmake/package_version.cmake").string());
             auto r = df::run_process(cmd);
-            return std::pair<int, std::string>{r.exit_code, r.exit_code == 0 ? read_str(out) : r.stderr_data};
+            return std::pair<int, std::string>{r.exit_code,
+                                               r.exit_code == 0 ? read_str(out) : r.stderr_data};
         };
         auto field = [](const std::string &text, const std::string &key) {
             std::string prefix = key + "=";
             auto pos = text.find(prefix);
             assert(pos != std::string::npos);
             auto end = text.find('\n', pos);
-            return text.substr(pos + prefix.size(), end == std::string::npos ? std::string::npos : end - pos - prefix.size());
+            return text.substr(pos + prefix.size(), end == std::string::npos
+                                                        ? std::string::npos
+                                                        : end - pos - prefix.size());
         };
 
         git_commit("one");
@@ -465,22 +519,28 @@ int main(int argc, char **argv) {
         assert(deb2.rfind("0.1.0~unstable+2.g", 0) == 0);
 
         auto [rc_ov, out_ov] = eval_ver(vrepo, "0.1.0-unstable", "1.0.0-rc.1");
-        assert(rc_ov == 0 && field(out_ov, "version") == "1.0.0-rc.1" && field(out_ov, "deb") == "1.0.0~rc.1");
+        assert(rc_ov == 0 && field(out_ov, "version") == "1.0.0-rc.1" &&
+               field(out_ov, "deb") == "1.0.0~rc.1");
 
         assert(df::run_process({"git", "-C", vrepo.string(), "tag", "v0.1.0"}).exit_code == 0);
         auto [rc_tag, out_tag] = eval_ver(vrepo, "0.1.0-unstable", "");
-        assert(rc_tag == 0 && field(out_tag, "version") == "0.1.0" && field(out_tag, "deb") == "0.1.0");
+        assert(rc_tag == 0 && field(out_tag, "version") == "0.1.0" &&
+               field(out_tag, "deb") == "0.1.0");
 
         fs::path shallow = stage / "ver-shallow";
-        assert(df::run_process({"git", "clone", "-q", "--depth", "1", "file://" + vrepo.string(), shallow.string()}).exit_code == 0);
+        assert(df::run_process({"git", "clone", "-q", "--depth", "1", "file://" + vrepo.string(),
+                                shallow.string()})
+                   .exit_code == 0);
         auto [rc_sh_strict, err_sh] = eval_ver(shallow, "0.1.0-unstable", "", true);
         assert(rc_sh_strict != 0 && err_sh.find("shallow clone") != std::string::npos);
         auto [rc_sh_soft, out_sh] = eval_ver(shallow, "0.1.0-unstable", "", false);
         assert(rc_sh_soft == 0 && field(out_sh, "deb") == "0.1.0~unstable");
 
         if (df::run_process({"dpkg", "--version"}).exit_code == 0) {
-            assert(df::run_process({"dpkg", "--compare-versions", deb1, "lt", deb2}).exit_code == 0);
-            assert(df::run_process({"dpkg", "--compare-versions", deb2, "lt", "0.1.0"}).exit_code == 0);
+            assert(df::run_process({"dpkg", "--compare-versions", deb1, "lt", deb2}).exit_code ==
+                   0);
+            assert(df::run_process({"dpkg", "--compare-versions", deb2, "lt", "0.1.0"}).exit_code ==
+                   0);
         }
     }
 
@@ -490,8 +550,9 @@ int main(int argc, char **argv) {
         df::run_process({"dpkg-deb", "--version"}).exit_code == 0) {
         fs::path cpack_out = stage / "cpack-out";
         fs::create_directories(cpack_out);
-        auto pack = df::run_process({"cpack", "-G", "DEB", "--config",
-                                     (build / "CPackConfig.cmake").string(), "-B", cpack_out.string()});
+        auto pack =
+            df::run_process({"cpack", "-G", "DEB", "--config",
+                             (build / "CPackConfig.cmake").string(), "-B", cpack_out.string()});
         assert(pack.exit_code == 0);
         fs::path deb_path;
         for (const auto &ent : fs::directory_iterator(cpack_out)) {
@@ -506,35 +567,45 @@ int main(int argc, char **argv) {
         assert(ctrl.stdout_data.find("Package: " + name + "\n") != std::string::npos);
         assert(ctrl.stdout_data.find("Section: games\n") != std::string::npos);
         assert(ctrl.stdout_data.find("Priority: optional\n") != std::string::npos);
-        assert(ctrl.stdout_data.find("Homepage: https://github.com/MoAttic/DutyFree2000\n") != std::string::npos);
+        assert(ctrl.stdout_data.find("Homepage: https://github.com/MoAttic/DutyFree2000\n") !=
+               std::string::npos);
         assert(ctrl.stdout_data.find("Recommends:") != std::string::npos);
         assert(ctrl.stdout_data.find("libwayland-client0") != std::string::npos);
         assert(ctrl.stdout_data.find("Shimmy") == std::string::npos);
 
         auto contents = df::run_process({"dpkg-deb", "-c", deb_path.string()});
         assert(contents.exit_code == 0);
-        assert(contents.stdout_data.find("./usr/lib/games/" + name + "/launch") != std::string::npos);
-        assert(contents.stdout_data.find("./usr/share/applications/" + name + ".desktop") != std::string::npos);
-        assert(contents.stdout_data.find("./usr/share/icons/hicolor/1024x1024/apps/" + name + ".png") != std::string::npos);
-        assert(contents.stdout_data.find("./usr/share/pixmaps/" + name + ".png") != std::string::npos);
-        assert(contents.stdout_data.find("./usr/share/pixmaps/" + name + "-cover.png") != std::string::npos);
+        assert(contents.stdout_data.find("./usr/lib/games/" + name + "/launch") !=
+               std::string::npos);
+        assert(contents.stdout_data.find("./usr/share/applications/" + name + ".desktop") !=
+               std::string::npos);
+        assert(contents.stdout_data.find("./usr/share/icons/hicolor/1024x1024/apps/" + name +
+                                         ".png") != std::string::npos);
+        assert(contents.stdout_data.find("./usr/share/pixmaps/" + name + ".png") !=
+               std::string::npos);
+        assert(contents.stdout_data.find("./usr/share/pixmaps/" + name + "-cover.png") !=
+               std::string::npos);
         if (!streaming_apps_dir.empty()) {
-            assert(contents.stdout_data.find("./usr/share/" + streaming_apps_dir + "/" + name + ".json") != std::string::npos);
+            assert(contents.stdout_data.find("./usr/share/" + streaming_apps_dir + "/" + name +
+                                             ".json") != std::string::npos);
         }
-        assert(contents.stdout_data.find("./usr/share/doc/" + name + "/copyright") != std::string::npos);
+        assert(contents.stdout_data.find("./usr/share/doc/" + name + "/copyright") !=
+               std::string::npos);
         assert(contents.stdout_data.find("disc.bin") == std::string::npos);
         assert(contents.stdout_data.find("SLUS_") == std::string::npos);
         assert(contents.stdout_data.find("SLES_") == std::string::npos);
 #ifdef DF_HAS_STANDALONE_DEB
-        assert(contents.stdout_data.find("./usr/lib/games/" + name + "/" + name) != std::string::npos);
-        assert(contents.stdout_data.find("./usr/games/" + name + " -> ../lib/games/" + name + "/" + name) != std::string::npos);
+        assert(contents.stdout_data.find("./usr/lib/games/" + name + "/" + name) !=
+               std::string::npos);
+        assert(contents.stdout_data.find("./usr/games/" + name + " -> ../lib/games/" + name + "/" +
+                                         name) != std::string::npos);
 #endif
 
-        // Verify both default dutyfree2000 (empty DF_STREAMING_APPS_DIR) and timesplitters Arcade door DEB builds.
+        // Verify both default dutyfree2000 (empty DF_STREAMING_APPS_DIR) and timesplitters Arcade
+        // door DEB builds.
         verify_deb_variant(root, stage, "dutyfree2000", "", "DutyFree2000");
         verify_deb_variant(root, stage, "timesplitters", "streaming-apps/apps", "TimeSplitters");
     }
-
 
     // Verify Shimmy shared paths, uninstaller plan, and crash report helpers for DutyFree2000.
     {
@@ -563,38 +634,40 @@ int main(int argc, char **argv) {
         env.home = home.c_str();
         ShimmyPaths std_paths{}, port_paths{};
         char err[256]{};
-        assert(shimmy_paths_resolve_with(&desc, std_dir.c_str(), &env, &std_paths, err, sizeof(err)));
+        assert(
+            shimmy_paths_resolve_with(&desc, std_dir.c_str(), &env, &std_paths, err, sizeof(err)));
         assert(std_paths.mode == SHIMMY_INSTALL_STANDARD);
-        assert(shimmy_paths_resolve_with(&desc, port_dir.c_str(), &env, &port_paths, err, sizeof(err)));
+        assert(shimmy_paths_resolve_with(&desc, port_dir.c_str(), &env, &port_paths, err,
+                                         sizeof(err)));
         assert(port_paths.mode == SHIMMY_INSTALL_PORTABLE);
         assert(std::string(port_paths.user_dir) == (port_dir / "user").string());
 
         ShimmyUninstallEnv uenv{};
         uenv.path_env = env;
         ShimmyUninstallPlan plan{};
-        assert(shimmy_uninstall_plan(&desc, &port_paths, SHIMMY_UNINSTALL_KEEP_USER_DATA, &uenv, &plan, err, sizeof(err)));
+        assert(shimmy_uninstall_plan(&desc, &port_paths, SHIMMY_UNINSTALL_KEEP_USER_DATA, &uenv,
+                                     &plan, err, sizeof(err)));
         assert(plan.item_count > 0 && plan.preserved_count >= 1);
 
-        const char *raw_crash =
-            "format=shimmy-crash-1\n"
-            "game_id=dutyfree2000\n"
-            "title=DutyFree2000\n"
-            "version=0.1.0-unstable.1\n"
-            "build_commit=6c759367\n"
-            "platform=linux\n"
-            "arch=x86_64\n"
-            "signal=11\n"
-            "signal_name=SIGSEGV\n"
-            "program_counter=0x0000000000000000\n"
-            "stack_pointer=0x00007fff00001000\n"
-            "module_base=0x0000555500000000\n"
-            "reg=RIP=0x0000000000000000\n"
-            "reg=RSP=0x00007fff00001000\n"
-            "stack_word=0x0000555500001234 dutyfree2000+0x1234\n"
-            "backtrace=0x0000000000000000\n"
-            "backtrace=0x0000555500001234 dutyfree2000+0x1234\n"
-            "module=0x0000555500000000 0x100000 dutyfree2000\n"
-            "end=1\n";
+        const char *raw_crash = "format=shimmy-crash-1\n"
+                                "game_id=dutyfree2000\n"
+                                "title=DutyFree2000\n"
+                                "version=0.1.0-unstable.1\n"
+                                "build_commit=6c759367\n"
+                                "platform=linux\n"
+                                "arch=x86_64\n"
+                                "signal=11\n"
+                                "signal_name=SIGSEGV\n"
+                                "program_counter=0x0000000000000000\n"
+                                "stack_pointer=0x00007fff00001000\n"
+                                "module_base=0x0000555500000000\n"
+                                "reg=RIP=0x0000000000000000\n"
+                                "reg=RSP=0x00007fff00001000\n"
+                                "stack_word=0x0000555500001234 dutyfree2000+0x1234\n"
+                                "backtrace=0x0000000000000000\n"
+                                "backtrace=0x0000555500001234 dutyfree2000+0x1234\n"
+                                "module=0x0000555500000000 0x100000 dutyfree2000\n"
+                                "end=1\n";
         ShimmyCrashRecord rec{};
         assert(shimmy_crash_parse_record(raw_crash, &rec));
         assert(std::string(rec.build_commit) == "6c759367");
@@ -622,10 +695,12 @@ int main(int argc, char **argv) {
         assert(std::string(link).find("https://github.com/MoAttic/DutyFree2000/issues/new?") == 0);
 
         ShimmyCrashModule live_mods[SHIMMY_CRASH_MAX_MODULES]{};
-        const size_t live_mod_count = shimmy_crash_collect_modules(live_mods, SHIMMY_CRASH_MAX_MODULES);
+        const size_t live_mod_count =
+            shimmy_crash_collect_modules(live_mods, SHIMMY_CRASH_MAX_MODULES);
         assert(live_mod_count > 0);
         uint64_t live_bt[SHIMMY_CRASH_MAX_BACKTRACE]{};
-        const size_t live_bt_count = shimmy_crash_capture_backtrace(live_bt, SHIMMY_CRASH_MAX_BACKTRACE);
+        const size_t live_bt_count =
+            shimmy_crash_capture_backtrace(live_bt, SHIMMY_CRASH_MAX_BACKTRACE);
         assert(live_bt_count >= 1);
         bool resolved_live_frame = false;
         for (size_t i = 0; i < live_bt_count; ++i) {

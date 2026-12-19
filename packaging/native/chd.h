@@ -318,7 +318,9 @@ class Image {
         input.open(path, std::ios::binary);
     }
 
-    unsigned sector_count() const { return data.count; }
+    unsigned sector_count() const {
+        return data.count;
+    }
 
     bool prepare() {
         if (be(read(0, 8), 0, 8) != 0x4d436f6d70724844ULL)
@@ -349,8 +351,7 @@ class Image {
     }
 
     // Both preview and expansion decode only hunks intersecting the requested data.
-    template<class Emit>
-    void sectors(unsigned first, unsigned bytes, Emit emit) {
+    template <class Emit> void sectors(unsigned first, unsigned bytes, Emit emit) {
         check(uint64_t(first) * 2048 + bytes <= uint64_t(data.count) * 2048);
         Bytes buffer;
         unsigned pos = data.first + first;
@@ -358,7 +359,9 @@ class Image {
             unsigned stride = unpack(map[pos / frames], buffer);
             do {
                 unsigned count = std::min(2048u, bytes);
-                emit(reinterpret_cast<const char *>(buffer.data() + pos % frames * stride + data.offset), count);
+                emit(reinterpret_cast<const char *>(buffer.data() + pos % frames * stride +
+                                                    data.offset),
+                     count);
                 ++pos;
                 bytes -= count;
             } while (bytes && pos % frames);
@@ -367,7 +370,8 @@ class Image {
 
     bool expand(const std::filesystem::path &dest,
                 const std::function<void(unsigned, unsigned)> &progress = {}) {
-        if (!prepare()) return false;
+        if (!prepare())
+            return false;
         std::ofstream iso;
         iso.exceptions(std::ios::badbit | std::ios::failbit);
         iso.open(dest, std::ios::binary);
@@ -375,7 +379,8 @@ class Image {
         sectors(0, data.count * 2048, [&](const char *block, unsigned count) {
             iso.write(block, count);
             ++done;
-            if (progress && (done % frames == 0 || done == data.count)) progress(done, data.count);
+            if (progress && (done % frames == 0 || done == data.count))
+                progress(done, data.count);
         });
         iso.close();
         return true;

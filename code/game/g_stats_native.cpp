@@ -96,9 +96,7 @@ void Call::StatsCalcMedals() {
         seed(),
         count(),
         this,
-        [](void *self, int g) -> int {
-            return static_cast<Call *>(self)->comboField(g, 0);
-        },
+        [](void *self, int g) -> int { return static_cast<Call *>(self)->comboField(g, 0); },
         [](void *self, int i) -> int {
             auto &c = *static_cast<Call *>(self);
             auto team = c.word(c.word(c.globals.chrinfo) + 4624 * i + 24);

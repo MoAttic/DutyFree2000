@@ -6,7 +6,9 @@ namespace dfs {
 int run(int argc, char **argv, size_t stack_bytes, int (*boot)(const Launch &)) {
     auto args = argc > 1 ? parse_command({argv + 1, static_cast<size_t>(argc - 1)}) : std::nullopt;
     if (!args) {
-        std::fputs("usage: dutyfree2000 [--mod name] <program ELF> [syscalls.tsv] [disc image or directory]\n", stderr);
+        std::fputs("usage: dutyfree2000 [--mod name] <program ELF> [syscalls.tsv] [disc image or "
+                   "directory]\n",
+                   stderr);
         return 2;
     }
     try {
@@ -16,4 +18,4 @@ int run(int argc, char **argv, size_t stack_bytes, int (*boot)(const Launch &)) 
         return 1;
     }
 }
-}
+} // namespace dfs

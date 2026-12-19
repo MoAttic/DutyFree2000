@@ -36,8 +36,10 @@ struct EnvGuard {
     }
 
     ~EnvGuard() {
-        if (had) setenv(name.c_str(), old_value.c_str(), 1);
-        else unsetenv(name.c_str());
+        if (had)
+            setenv(name.c_str(), old_value.c_str(), 1);
+        else
+            unsetenv(name.c_str());
     }
 };
 
@@ -63,12 +65,14 @@ void test_parse_args() {
     {
         char *argv[] = {p, f_disc, v_disc, f_nodlg};
         auto a = standalone_parse_args(4, argv);
-        assert(a.use_standalone && !a.error && a.no_dialog && a.disc_path == fs::path("/tmp/game.chd"));
+        assert(a.use_standalone && !a.error && a.no_dialog &&
+               a.disc_path == fs::path("/tmp/game.chd"));
     }
     {
         char *argv[] = {p, f_disc_eq};
         auto a = standalone_parse_args(2, argv);
-        assert(a.use_standalone && !a.error && !a.no_dialog && a.disc_path == fs::path("/tmp/other.iso"));
+        assert(a.use_standalone && !a.error && !a.no_dialog &&
+               a.disc_path == fs::path("/tmp/other.iso"));
     }
     {
         char *argv[] = {p, f_disc};
@@ -113,12 +117,9 @@ void test_search_order() {
            index_of("/usr/local/share/dutyfree2000"));
     assert(index_of("/usr/local/share/dutyfree2000/eu") <
            index_of("/usr/local/share/timesplitters"));
-    assert(index_of("/usr/local/share/timesplitters/eu") <
-           index_of("/usr/share/dutyfree2000"));
-    assert(index_of("/usr/share/dutyfree2000/eu") <
-           index_of("/usr/share/timesplitters"));
-    assert(index_of("/usr/share/timesplitters") <
-           index_of("/usr/share/timesplitters/us-2.0"));
+    assert(index_of("/usr/local/share/timesplitters/eu") < index_of("/usr/share/dutyfree2000"));
+    assert(index_of("/usr/share/dutyfree2000/eu") < index_of("/usr/share/timesplitters"));
+    assert(index_of("/usr/share/timesplitters") < index_of("/usr/share/timesplitters/us-2.0"));
 
     // Explicit directory takes precedence and stays isolated.
     opts.explicit_dir = "/custom/disc";
@@ -126,8 +127,8 @@ void test_search_order() {
     assert(explicit_dirs.front() == fs::path("/custom/disc"));
     assert(std::find(explicit_dirs.begin(), explicit_dirs.end(), fs::path("/custom/disc/us-2.0")) !=
            explicit_dirs.end());
-    assert(std::find(explicit_dirs.begin(), explicit_dirs.end(), fs::path("/usr/share/timesplitters")) ==
-           explicit_dirs.end());
+    assert(std::find(explicit_dirs.begin(), explicit_dirs.end(),
+                     fs::path("/usr/share/timesplitters")) == explicit_dirs.end());
 }
 
 void test_readonly_xdg_data_dirs_and_memcards(const fs::path &root) {
@@ -141,8 +142,10 @@ void test_readonly_xdg_data_dirs_and_memcards(const fs::path &root) {
     std::ofstream(ro_edition / "disc.bin") << "disc";
     std::ofstream(ro_edition / "SLUS_200.90") << "elf";
 
-    fs::permissions(ro_edition, fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);
-    fs::permissions(sys_share / "timesplitters", fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);
+    fs::permissions(ro_edition, fs::perms::owner_read | fs::perms::owner_exec,
+                    fs::perm_options::replace);
+    fs::permissions(sys_share / "timesplitters", fs::perms::owner_read | fs::perms::owner_exec,
+                    fs::perm_options::replace);
 
     EnvGuard guard_xdg("XDG_DATA_HOME");
     EnvGuard guard_mc("TS_MCDIR");
@@ -163,16 +166,19 @@ void test_readonly_xdg_data_dirs_and_memcards(const fs::path &root) {
     opts.no_dialog = true;
 
     char prog[] = "timesplitters";
-    int rc = standalone_launch(prog, [](const dfs::Launch &args) {
-        assert(fs::current_path() == expected_ro);
-        assert(std::string_view(args.elf) == "SLUS_200.90");
-        assert(std::string_view(args.disc) == "disc.bin");
-        assert(mc_set_dir(nullptr));
-        assert(fs::is_regular_file(expected_xdg / "dutyfree2000" / "memcards" / "mc0.ps2"));
-        assert(!fs::exists(expected_ro / "memcards"));
-        mc_reset_state();
-        return 42;
-    }, opts);
+    int rc = standalone_launch(
+        prog,
+        [](const dfs::Launch &args) {
+            assert(fs::current_path() == expected_ro);
+            assert(std::string_view(args.elf) == "SLUS_200.90");
+            assert(std::string_view(args.disc) == "disc.bin");
+            assert(mc_set_dir(nullptr));
+            assert(fs::is_regular_file(expected_xdg / "dutyfree2000" / "memcards" / "mc0.ps2"));
+            assert(!fs::exists(expected_ro / "memcards"));
+            mc_reset_state();
+            return 42;
+        },
+        opts);
     fs::current_path(saved_cwd);
     fs::permissions(sys_share / "timesplitters", fs::perms::owner_all, fs::perm_options::replace);
     fs::permissions(ro_edition, fs::perms::owner_all, fs::perm_options::replace);
@@ -242,19 +248,24 @@ void test_first_run_gui_wiring(const fs::path &root) {
         std::ofstream(edition_dir / "disc.bin") << "extracted-disc";
         std::ofstream(edition_dir / "SLES_500.78") << "extracted-elf";
         char err[256]{};
-        assert(desc->install_binary(desc, gui_expected_root.c_str(), "eu", err, sizeof err, desc->userdata));
-        assert(desc->register_shortcuts(desc, gui_expected_root.c_str(), "", "", true, true,
-                                        err, sizeof err, desc->userdata));
-        assert(desc->launch_game(desc, gui_expected_root.c_str(), "", err, sizeof err, desc->userdata));
+        assert(desc->install_binary(desc, gui_expected_root.c_str(), "eu", err, sizeof err,
+                                    desc->userdata));
+        assert(desc->register_shortcuts(desc, gui_expected_root.c_str(), "", "", true, true, err,
+                                        sizeof err, desc->userdata));
+        assert(desc->launch_game(desc, gui_expected_root.c_str(), "", err, sizeof err,
+                                 desc->userdata));
         return 0;
     };
 
-    int boot_rc = standalone_launch(prog, [](const dfs::Launch &args) {
-        assert(fs::current_path() == gui_expected_root / "eu");
-        assert(std::string_view(args.elf) == "SLES_500.78");
-        assert(std::string_view(args.disc) == "disc.bin");
-        return 73;
-    }, opts);
+    int boot_rc = standalone_launch(
+        prog,
+        [](const dfs::Launch &args) {
+            assert(fs::current_path() == gui_expected_root / "eu");
+            assert(std::string_view(args.elf) == "SLES_500.78");
+            assert(std::string_view(args.disc) == "disc.bin");
+            return 73;
+        },
+        opts);
     fs::current_path(saved_cwd);
     assert(boot_rc == 73);
     // Verify no system binary was copied into XDG_DATA_HOME/dutyfree2000.

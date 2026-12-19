@@ -3,7 +3,10 @@
 #include "in_bindings.h"
 #include "in_pointer.h"
 
-struct PadInput { uint16_t buttons = 0; uint8_t axes[4] = {128,128,128,128}; };
+struct PadInput {
+    uint16_t buttons = 0;
+    uint8_t axes[4] = {128, 128, 128, 128};
+};
 int pad_script(const char *list, const char *window = nullptr);
 void pad_clear();
 bool pad_connected(unsigned player);

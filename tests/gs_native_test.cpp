@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The GS packet id seam: native draws placed in the GIF stream by id draw in order with guest draws, replay cleanly
-// and take no fixed count.
+// The GS packet id seam: native draws placed in the GIF stream by id draw in order with guest
+// draws, replay cleanly and take no fixed count.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,12 +18,20 @@ void shim_missing(const std::string &name) {
     std::exit(1);
 }
 void k_intc_raise(int) {}
-uint64_t k_vblank_count() { return 0; }
+uint64_t k_vblank_count() {
+    return 0;
+}
 
 using namespace dfs::renderer;
 
 static int failures;
-#define CHECK(expr) do { if (!(expr)) { ++failures; std::fprintf(stderr, "Line %d failed: %s\n", __LINE__, #expr); } } while (0)
+#define CHECK(expr)                                                                                \
+    do {                                                                                           \
+        if (!(expr)) {                                                                             \
+            ++failures;                                                                            \
+            std::fprintf(stderr, "Line %d failed: %s\n", __LINE__, #expr);                         \
+        }                                                                                          \
+    } while (0)
 
 static void reg(int id, uint64_t value) {
     const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
@@ -31,7 +39,11 @@ static void reg(int id, uint64_t value) {
 }
 
 // One recorded packet of the stream: a register write, or the id of a native draw.
-struct Step { bool native; int reg; uint64_t value; };
+struct Step {
+    bool native;
+    int reg;
+    uint64_t value;
+};
 
 static void play(const std::vector<Step> &steps) {
     for (const Step &s : steps) {
@@ -61,12 +73,15 @@ static void guest_sprite(std::vector<Step> &steps, int x, int y, int w, int h, u
     steps.push_back({false, R_XYZ2, uint64_t(x + w) * 16 | uint64_t(y + h) * 16 << 16});
 }
 
-static uint32_t pixel(int x, int y) { return gs_px_read(PSMCT32, 0, 2, x, y) & 0xFFFFFFu; }
+static uint32_t pixel(int x, int y) {
+    return gs_px_read(PSMCT32, 0, 2, x, y) & 0xFFFFFFu;
+}
 
 static uint32_t frame_hash() {
     uint32_t hash = 2166136261u;
     for (int y = 0; y < 128; ++y)
-        for (int x = 0; x < 128; ++x) hash = (hash ^ gs_px_read(PSMCT32, 0, 2, x, y)) * 16777619u;
+        for (int x = 0; x < 128; ++x)
+            hash = (hash ^ gs_px_read(PSMCT32, 0, 2, x, y)) * 16777619u;
     return hash;
 }
 
@@ -76,11 +91,17 @@ static MaterialHandle flat(Blend blend = Blend::Opaque) {
     return register_material(def);
 }
 
-static uint64_t rect(MaterialHandle material, float x, float y, float w, float h, float r, float g, float b,
-                     float a = 1) {
+static uint64_t rect(MaterialHandle material, float x, float y, float w, float h, float r, float g,
+                     float b, float a = 1) {
     Quad q;
-    q.x = x; q.y = y; q.width = w; q.height = h;
-    q.color[0] = r; q.color[1] = g; q.color[2] = b; q.color[3] = a;
+    q.x = x;
+    q.y = y;
+    q.width = w;
+    q.height = h;
+    q.color[0] = r;
+    q.color[1] = g;
+    q.color[2] = b;
+    q.color[3] = a;
     return submit_quads({&q, 1}, material, 128, 128);
 }
 
@@ -103,11 +124,11 @@ static void ordering() {
     guest_sprite(over, 24, 24, 8, 8, 0x00FF00);
     target();
     play(over);
-    CHECK(pixel(4, 4) == 0x0000FF);        // guest only
-    CHECK(pixel(20, 20) == 0xFF0000);      // native over guest
-    CHECK(pixel(28, 28) == 0x00FF00);      // guest after native
-    CHECK(pixel(40, 40) == 0xFF0000);      // native only
-    CHECK(pixel(60, 60) == 0);             // untouched
+    CHECK(pixel(4, 4) == 0x0000FF);   // guest only
+    CHECK(pixel(20, 20) == 0xFF0000); // native over guest
+    CHECK(pixel(28, 28) == 0x00FF00); // guest after native
+    CHECK(pixel(40, 40) == 0xFF0000); // native only
+    CHECK(pixel(60, 60) == 0);        // untouched
     // The same draws with the native one first put guest red on top of it.
     under.push_back({true, 0, blue});
     guest_sprite(under, 0, 0, 32, 32, 0x0000FF);
@@ -137,7 +158,7 @@ static void replay() {
     CHECK(frame_hash() != first);
     const uint64_t draws = gs_native_draws;
     play(steps);
-    CHECK(frame_hash() == first);          // a replayed frame draws the native draws again
+    CHECK(frame_hash() == first); // a replayed frame draws the native draws again
     CHECK(gs_native_draws == draws + 2);
     // Blending read what was under it: half white over the guest grey.
     CHECK(pixel(90, 90) == 0xA0A0A0 || pixel(90, 90) == 0x9F9F9F || pixel(90, 90) == 0xA1A1A1);
@@ -189,7 +210,8 @@ static void no_fixed_count() {
     const auto m = flat();
     std::vector<Step> steps;
     constexpr int kDraws = 6000;
-    for (int i = 0; i < kDraws; ++i) steps.push_back({true, 0, rect(m, float(i % 100), float(i % 100), 4, 4, 1, 1, 1)});
+    for (int i = 0; i < kDraws; ++i)
+        steps.push_back({true, 0, rect(m, float(i % 100), float(i % 100), 4, 4, 1, 1, 1)});
     target();
     const uint64_t draws = gs_native_draws;
     play(steps);
@@ -209,7 +231,8 @@ int main() {
     replay();
     textured_and_clipped();
     no_fixed_count();
-    if (failures) return 1;
+    if (failures)
+        return 1;
     std::printf("gs native ok\n");
     return 0;
 }

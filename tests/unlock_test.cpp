@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Widescreen, field of view and frame rate unlock are accepted on every host, and unlock decouples presentation from
-// the simulation tick.
+// Widescreen, field of view and frame rate unlock are accepted on every host, and unlock decouples
+// presentation from the simulation tick.
 #include "renderer/r_public.h"
 #include "sys/sys_interp.h"
 #include "ui/ui_options.h"
@@ -13,7 +13,8 @@ using namespace dfs;
 
 static const OptionsField &field(int TsOptions::*member) {
     for (const auto &f : options_fields())
-        if (f.member == member) return f;
+        if (f.member == member)
+            return f;
     assert(false);
     return options_fields().front();
 }
@@ -22,7 +23,8 @@ static void acceptance() {
     const TsOptions base;
     for (bool native : {false, true}) {
         for (int version : {0, 1, 2}) {
-            // Each of the three options changes alone to every value the menu offers, with no error.
+            // Each of the three options changes alone to every value the menu offers, with no
+            // error.
             for (auto member : {&TsOptions::widescreen, &TsOptions::fov, &TsOptions::unlock}) {
                 const auto &f = field(member);
                 for (int value = f.min; value <= f.max; value += f.step ? f.step : 1) {
@@ -42,8 +44,8 @@ static void acceptance() {
             // An option the host cannot apply still names itself.
             TsOptions bad = base;
             bad.msaa = 4;
-            assert(renderer::unavailable_option(bad, base, version, native) == std::string(field(&TsOptions::msaa).label) +
-                                                                                 " is unavailable");
+            assert(renderer::unavailable_option(bad, base, version, native) ==
+                   std::string(field(&TsOptions::msaa).label) + " is unavailable");
             // An unchanged option never errors.
             assert(renderer::unavailable_option(base, base, version, native).empty());
         }
@@ -107,7 +109,8 @@ static void pacing() {
             }
             total += presents;
         }
-        // Per second of game time: more than 60 presents on NTSC and more than 50 on PAL, and ticks unchanged.
+        // Per second of game time: more than 60 presents on NTSC and more than 50 on PAL, and ticks
+        // unchanged.
         assert(total > 600u * 2);
         assert(sys::tick_start_ns(600, pal) == (pal ? 600ull * 20000000 : 600ull * 50050000 / 3));
     }
@@ -115,7 +118,8 @@ static void pacing() {
     options.unlock = 0;
     assert(sys::unlocked_present_hz(options.unlock, options.cap_policy, options.cap_hz) == 0);
     assert(renderer::interpolation_alpha() == 1.0);
-    // The native renderer reads the camera view at that alpha: the current tick when idle, none before a tick.
+    // The native renderer reads the camera view at that alpha: the current tick when idle, none
+    // before a tick.
     float view[16];
     sys::live_camera().reset();
     assert(!renderer::interpolated_view(view));

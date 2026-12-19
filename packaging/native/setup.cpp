@@ -12,9 +12,11 @@ int main(int argc, char **argv) {
         args.push_back(nullptr);
         return installer::run_setup(argc + 1, args.data());
     }
-    if (argc != 3 || argv[1][0] == '-') return installer::run_setup(argc, argv);
+    if (argc != 3 || argv[1][0] == '-')
+        return installer::run_setup(argc, argv);
 #endif
-    if (argc != 3) return 2;
+    if (argc != 3)
+        return 2;
     try {
         auto version = installer::install(argv[1], argv[2]);
 #ifdef DF_GUI_INSTALLER

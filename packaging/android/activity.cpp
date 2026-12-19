@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "boot/standalone.h"
 #include "sys/sys_public.h"
-#include <shimmy/crash.h>
-#include <exception>
+#include <algorithm>
 #include <android/input.h>
+#include <android/keycodes.h>
 #include <android/looper.h>
 #include <android/native_activity.h>
 #include <android/native_window.h>
-#include <android/keycodes.h>
 #include <cmath>
-#include <mutex>
-#include <thread>
-#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
+#include <mutex>
+#include <shimmy/crash.h>
 #include <stdexcept>
+#include <thread>
 
 namespace fs = std::filesystem;
 
@@ -59,7 +59,8 @@ struct AndroidApp {
 
 void on_window_created(ANativeActivity *act, ANativeWindow *win) {
     auto *app = static_cast<AndroidApp *>(act->instance);
-    if (!app) return;
+    if (!app)
+        return;
     bool launch = false;
     {
         std::lock_guard lock(app->mu);
@@ -73,7 +74,8 @@ void on_window_created(ANativeActivity *act, ANativeWindow *win) {
         }
     }
     dfs::sys::android_surface(win);
-    if (!launch) return;
+    if (!launch)
+        return;
     std::thread([app] {
         if (android_boot(app->root / "edition"))
             throw std::runtime_error("DutyFree2000 boot failed");
@@ -84,7 +86,8 @@ void on_window_created(ANativeActivity *act, ANativeWindow *win) {
 
 void on_window_destroyed(ANativeActivity *act, ANativeWindow *window) {
     auto *app = static_cast<AndroidApp *>(act->instance);
-    if (!app) return;
+    if (!app)
+        return;
     bool clear = false;
     {
         std::lock_guard lock(app->mu);
@@ -93,27 +96,40 @@ void on_window_destroyed(ANativeActivity *act, ANativeWindow *window) {
             clear = true;
         }
     }
-    if (clear) dfs::sys::android_surface(nullptr);
+    if (clear)
+        dfs::sys::android_surface(nullptr);
 }
 
 bool handle_input(AndroidApp *app, AInputEvent *event) {
     std::lock_guard lock(app->mu);
-    if (!app->window) return false;
+    if (!app->window)
+        return false;
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) {
         const int code = AKeyEvent_getKeyCode(event);
         int bit = -1;
-        if (code == AKEYCODE_BACK) bit = 13;
-        else if (code == AKEYCODE_DPAD_CENTER || code == AKEYCODE_ENTER) bit = 14;
+        if (code == AKEYCODE_BACK)
+            bit = 13;
+        else if (code == AKEYCODE_DPAD_CENTER || code == AKEYCODE_ENTER)
+            bit = 14;
         else {
-            constexpr int keys[]{AKEYCODE_BUTTON_SELECT, AKEYCODE_BUTTON_THUMBL, AKEYCODE_BUTTON_THUMBR,
-                AKEYCODE_BUTTON_START, AKEYCODE_DPAD_UP, AKEYCODE_DPAD_RIGHT, AKEYCODE_DPAD_DOWN, AKEYCODE_DPAD_LEFT,
-                AKEYCODE_BUTTON_L2, AKEYCODE_BUTTON_R2, AKEYCODE_BUTTON_L1, AKEYCODE_BUTTON_R1,
-                AKEYCODE_BUTTON_Y, AKEYCODE_BUTTON_B, AKEYCODE_BUTTON_A, AKEYCODE_BUTTON_X};
-            for (int i = 0; i < 16; ++i) if (code == keys[i]) { bit = i; break; }
+            constexpr int keys[]{
+                AKEYCODE_BUTTON_SELECT, AKEYCODE_BUTTON_THUMBL, AKEYCODE_BUTTON_THUMBR,
+                AKEYCODE_BUTTON_START,  AKEYCODE_DPAD_UP,       AKEYCODE_DPAD_RIGHT,
+                AKEYCODE_DPAD_DOWN,     AKEYCODE_DPAD_LEFT,     AKEYCODE_BUTTON_L2,
+                AKEYCODE_BUTTON_R2,     AKEYCODE_BUTTON_L1,     AKEYCODE_BUTTON_R1,
+                AKEYCODE_BUTTON_Y,      AKEYCODE_BUTTON_B,      AKEYCODE_BUTTON_A,
+                AKEYCODE_BUTTON_X};
+            for (int i = 0; i < 16; ++i)
+                if (code == keys[i]) {
+                    bit = i;
+                    break;
+                }
         }
         if (bit >= 0) {
-            if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN) app->key_buttons |= 1u << bit;
-            else app->key_buttons &= ~(1u << bit);
+            if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN)
+                app->key_buttons |= 1u << bit;
+            else
+                app->key_buttons &= ~(1u << bit);
             app->input.buttons = app->key_buttons | app->axis_buttons;
             dfs::sys::android_input(app->input);
             return true;
@@ -123,18 +139,24 @@ bool handle_input(AndroidApp *app, AInputEvent *event) {
         AMotionEvent_getPointerCount(event) == 0)
         return false;
     if (AInputEvent_getSource(event) & AINPUT_SOURCE_CLASS_JOYSTICK) {
-        constexpr int axes[]{AMOTION_EVENT_AXIS_Z, AMOTION_EVENT_AXIS_RZ, AMOTION_EVENT_AXIS_X, AMOTION_EVENT_AXIS_Y};
+        constexpr int axes[]{AMOTION_EVENT_AXIS_Z, AMOTION_EVENT_AXIS_RZ, AMOTION_EVENT_AXIS_X,
+                             AMOTION_EVENT_AXIS_Y};
         for (int i = 0; i < 4; ++i) {
             float value = AMotionEvent_getAxisValue(event, axes[i], 0);
-            app->input.axes[i] = std::abs(value) < 0.15f ? 128 : std::clamp(int(128 + value * 127), 0, 255);
+            app->input.axes[i] =
+                std::abs(value) < 0.15f ? 128 : std::clamp(int(128 + value * 127), 0, 255);
         }
         uint16_t axis_mask = 0;
         const float hat_x = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_X, 0);
         const float hat_y = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_Y, 0);
-        if (hat_y < -0.5f) axis_mask |= 1u << 4;
-        if (hat_x > 0.5f) axis_mask |= 1u << 5;
-        if (hat_y > 0.5f) axis_mask |= 1u << 6;
-        if (hat_x < -0.5f) axis_mask |= 1u << 7;
+        if (hat_y < -0.5f)
+            axis_mask |= 1u << 4;
+        if (hat_x > 0.5f)
+            axis_mask |= 1u << 5;
+        if (hat_y > 0.5f)
+            axis_mask |= 1u << 6;
+        if (hat_x < -0.5f)
+            axis_mask |= 1u << 7;
         if (AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_LTRIGGER, 0) > 0.5f ||
             AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_BRAKE, 0) > 0.5f)
             axis_mask |= 1u << 8;
@@ -151,10 +173,12 @@ bool handle_input(AndroidApp *app, AInputEvent *event) {
 
 int on_input_events(int, int, void *data) {
     auto *app = static_cast<AndroidApp *>(data);
-    if (!app) return 1;
+    if (!app)
+        return 1;
     AInputEvent *event = nullptr;
     while (app->queue && AInputQueue_getEvent(app->queue, &event) >= 0) {
-        if (AInputQueue_preDispatchEvent(app->queue, event)) continue;
+        if (AInputQueue_preDispatchEvent(app->queue, event))
+            continue;
         AInputQueue_finishEvent(app->queue, event, handle_input(app, event));
     }
     return 1;
@@ -162,16 +186,20 @@ int on_input_events(int, int, void *data) {
 
 void on_input_created(ANativeActivity *act, AInputQueue *queue) {
     auto *app = static_cast<AndroidApp *>(act->instance);
-    if (!app) return;
+    if (!app)
+        return;
     app->queue = queue;
-    AInputQueue_attachLooper(queue, ALooper_forThread(), ALOOPER_POLL_CALLBACK, on_input_events, app);
+    AInputQueue_attachLooper(queue, ALooper_forThread(), ALOOPER_POLL_CALLBACK, on_input_events,
+                             app);
 }
 
 void on_input_destroyed(ANativeActivity *act, AInputQueue *queue) {
     auto *app = static_cast<AndroidApp *>(act->instance);
-    if (!app) return;
+    if (!app)
+        return;
     AInputQueue_detachLooper(queue);
-    if (app->queue == queue) app->queue = nullptr;
+    if (app->queue == queue)
+        app->queue = nullptr;
 }
 
 void on_suspend(ANativeActivity *) {
@@ -200,7 +228,8 @@ void on_destroy(ANativeActivity *act) {
                 clear = true;
             }
         }
-        if (clear) dfs::sys::android_surface(nullptr);
+        if (clear)
+            dfs::sys::android_surface(nullptr);
     }
     act->instance = nullptr;
 }

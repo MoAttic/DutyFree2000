@@ -1,24 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Unit tests for multi-version region handling (ROMVER, SYSTEM.CNF detection) and PAL/NTSC audio vblank timing.
+// Unit tests for multi-version region handling (ROMVER, SYSTEM.CNF detection) and PAL/NTSC audio
+// vblank timing.
+#include "client/snd_public.h"
+#include "iop/cd.h"
+#include "iop/sound.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "client/snd_public.h"
-#include "iop/cd.h"
-#include "iop/sound.h"
 
 uint8_t *g_ram;
-struct Missing : std::runtime_error { using std::runtime_error::runtime_error; };
-[[noreturn]] void shim_missing(const std::string &what) { throw Missing(what); }
+struct Missing : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+[[noreturn]] void shim_missing(const std::string &what) {
+    throw Missing(what);
+}
 void k_call_guest(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
 
 static int g_ok, g_fail;
-#define CHECK(c) do { if (c) ++g_ok; else { ++g_fail; std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
+#define CHECK(c)                                                                                   \
+    do {                                                                                           \
+        if (c)                                                                                     \
+            ++g_ok;                                                                                \
+        else {                                                                                     \
+            ++g_fail;                                                                              \
+            std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c);                       \
+        }                                                                                          \
+    } while (0)
 
-static void dirrec(std::vector<uint8_t> &d, uint32_t lba, uint32_t size, uint8_t flags, const std::string &name) {
+static void dirrec(std::vector<uint8_t> &d, uint32_t lba, uint32_t size, uint8_t flags,
+                   const std::string &name) {
     size_t at = d.size();
     uint8_t len = (uint8_t)(33 + name.size() + ((name.size() & 1) ? 0 : 1));
     d.resize(at + len, 0);
@@ -52,8 +66,14 @@ static std::string make_cnf_iso(const std::string &path, const std::string &cnf_
     return path;
 }
 
-static uint32_t rd32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + a, 4); return v; }
-static void wr32(uint32_t a, uint32_t v) { std::memcpy(g_ram + a, &v, 4); }
+static uint32_t rd32(uint32_t a) {
+    uint32_t v;
+    std::memcpy(&v, g_ram + a, 4);
+    return v;
+}
+static void wr32(uint32_t a, uint32_t v) {
+    std::memcpy(g_ram + a, &v, 4);
+}
 
 static void read_romver(char out[15]) {
     const char *rom = "rom0:ROMVER";
@@ -92,14 +112,16 @@ int main(int argc, char **argv) {
     CHECK(std::strcmp(rv, "0200AC20040614") == 0);
 
     // Disc SYSTEM.CNF auto-detection when region is unset.
-    std::string eu_iso = make_cnf_iso(work + "/ver_eu.iso", "BOOT2 = cdrom0:\\SLES_500.78;1\nVER = 1.00\nVMODE = PAL\n");
+    std::string eu_iso = make_cnf_iso(work + "/ver_eu.iso",
+                                      "BOOT2 = cdrom0:\\SLES_500.78;1\nVER = 1.00\nVMODE = PAL\n");
     cd_reset_state();
     CHECK(cd_open(eu_iso.c_str()));
     CHECK(std::strcmp(cd_romver(), "0200EC20040614") == 0);
     read_romver(rv);
     CHECK(std::strcmp(rv, "0200EC20040614") == 0);
 
-    std::string us_iso = make_cnf_iso(work + "/ver_us.iso", "BOOT2 = cdrom0:\\SLUS_200.90;1\nVER = 1.10\nVMODE = NTSC\n");
+    std::string us_iso = make_cnf_iso(work + "/ver_us.iso",
+                                      "BOOT2 = cdrom0:\\SLUS_200.90;1\nVER = 1.10\nVMODE = NTSC\n");
     cd_reset_state();
     CHECK(cd_open(us_iso.c_str()));
     CHECK(std::strcmp(cd_romver(), "0200AC20040614") == 0);
@@ -114,7 +136,8 @@ int main(int argc, char **argv) {
     CHECK(audio_vblank_ns() == 16683333ull);
     audio_set_vblank_ns(20000000ull);
     CHECK(audio_vblank_ns() == 20000000ull);
-    for (int i = 0; i < 50; ++i) audio_vblank();
+    for (int i = 0; i < 50; ++i)
+        audio_vblank();
     CHECK(audio_stats().frames == 48000ull);
 
     audio_reset();

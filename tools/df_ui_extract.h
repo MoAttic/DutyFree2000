@@ -20,7 +20,8 @@ struct UiRecord {
 std::vector<uint8_t> decode_qpm_texture(std::span<const uint8_t> data);
 
 using PackReader = std::function<std::vector<uint8_t>(size_t offset, size_t size)>;
-std::vector<std::pair<std::string, std::vector<uint8_t>>> extract_pack_textures(const PackReader &read, size_t size);
+std::vector<std::pair<std::string, std::vector<uint8_t>>>
+extract_pack_textures(const PackReader &read, size_t size);
 
 size_t write_ui_archive(const std::filesystem::path &disc_path,
                         const std::filesystem::path &output_path,

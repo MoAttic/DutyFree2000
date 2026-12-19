@@ -36,16 +36,20 @@ struct EnvGuard {
     }
 
     ~EnvGuard() {
-        if (had) setenv(name.c_str(), old_value.c_str(), 1);
-        else unsetenv(name.c_str());
+        if (had)
+            setenv(name.c_str(), old_value.c_str(), 1);
+        else
+            unsetenv(name.c_str());
     }
 };
 
 void put_u32(std::vector<uint8_t> &b, size_t off, uint32_t v) {
-    for (int i = 0; i < 4; ++i) b[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu);
+    for (int i = 0; i < 4; ++i)
+        b[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu);
 }
 
-std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string &program, int mode) {
+std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string &program,
+                                     int mode) {
     auto entry = [](const std::string &name, uint32_t sector, uint32_t size) {
         std::vector<uint8_t> d(33 + name.size(), 0);
         d[0] = static_cast<uint8_t>(d.size());
@@ -85,7 +89,8 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
             out.insert(out.end(), raw.begin(), raw.end());
         }
     } else {
-        for (const auto &b : blocks) out.insert(out.end(), b.begin(), b.end());
+        for (const auto &b : blocks)
+            out.insert(out.end(), b.begin(), b.end());
     }
     return out;
 }
@@ -97,7 +102,8 @@ std::string read_str(const fs::path &p) {
 
 void write_bytes(const fs::path &p, const std::vector<uint8_t> &bytes) {
     std::ofstream out(p, std::ios::binary);
-    out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    out.write(reinterpret_cast<const char *>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
     assert(out.good());
 }
 
@@ -149,12 +155,15 @@ int main(int argc, char **argv) {
         opts.xdg_data_dirs = empty_sys.string();
         opts.no_dialog = true;
 
-        int rc = standalone_launch(prog, [](const dfs::Launch &args) {
-            assert(fs::current_path() == expected_dir);
-            assert(std::string_view(args.elf) == "SLUS_200.90");
-            assert(std::string_view(args.disc) == "disc.bin");
-            return 11;
-        }, opts);
+        int rc = standalone_launch(
+            prog,
+            [](const dfs::Launch &args) {
+                assert(fs::current_path() == expected_dir);
+                assert(std::string_view(args.elf) == "SLUS_200.90");
+                assert(std::string_view(args.disc) == "disc.bin");
+                return 11;
+            },
+            opts);
         fs::current_path(saved_cwd);
         assert(rc == 11);
         assert(read_str(expected_dir / "SLUS_200.90") == "us-2.0");
@@ -187,19 +196,23 @@ int main(int argc, char **argv) {
         opts.disc_env = iso_path.string();
         opts.no_dialog = true;
 
-        int rc = standalone_launch(prog, [](const dfs::Launch &args) {
-            assert(fs::current_path() == expected_dir);
-            assert(std::string_view(args.elf) == "SLES_500.78");
-            assert(std::string_view(args.disc) == "disc.bin");
-            return 22;
-        }, opts);
+        int rc = standalone_launch(
+            prog,
+            [](const dfs::Launch &args) {
+                assert(fs::current_path() == expected_dir);
+                assert(std::string_view(args.elf) == "SLES_500.78");
+                assert(std::string_view(args.disc) == "disc.bin");
+                return 22;
+            },
+            opts);
         fs::current_path(saved_cwd);
         assert(rc == 22);
         assert(read_str(expected_dir / "SLES_500.78") == "eu");
         assert_no_staging_leftovers(xdg / "dutyfree2000");
     }
 
-    // 3) Valid CHD placed in XDG_DATA_HOME/dutyfree2000 (alongside an invalid .bin) auto-extracts and boots.
+    // 3) Valid CHD placed in XDG_DATA_HOME/dutyfree2000 (alongside an invalid .bin) auto-extracts
+    // and boots.
     {
         fs::path xdg = root / "case-auto-xdg";
         fs::path data_root = xdg / "dutyfree2000";
@@ -216,12 +229,15 @@ int main(int argc, char **argv) {
         opts.disc_env = "";
         opts.no_dialog = true;
 
-        int rc = standalone_launch(prog, [](const dfs::Launch &args) {
-            assert(fs::current_path() == expected_dir);
-            assert(std::string_view(args.elf) == "SLUS_200.90");
-            assert(std::string_view(args.disc) == "disc.bin");
-            return 33;
-        }, opts);
+        int rc = standalone_launch(
+            prog,
+            [](const dfs::Launch &args) {
+                assert(fs::current_path() == expected_dir);
+                assert(std::string_view(args.elf) == "SLUS_200.90");
+                assert(std::string_view(args.disc) == "disc.bin");
+                return 33;
+            },
+            opts);
         fs::current_path(saved_cwd);
         assert(rc == 33);
         assert(read_str(expected_dir / "SLUS_200.90") == "us-2.0");
@@ -229,7 +245,8 @@ int main(int argc, char **argv) {
         assert_no_staging_leftovers(data_root);
     }
 
-    // 4) Full Shimmy wizard first-run setup extracts CHD into XDG_DATA_HOME/dutyfree2000/us-2.0 without binary copy and boots.
+    // 4) Full Shimmy wizard first-run setup extracts CHD into XDG_DATA_HOME/dutyfree2000/us-2.0
+    // without binary copy and boots.
     {
         fs::path xdg = root / "case-wizard";
         fs::create_directories(xdg);
@@ -263,12 +280,15 @@ int main(int argc, char **argv) {
             return 0;
         };
 
-        int rc = standalone_launch(prog, [](const dfs::Launch &args) {
-            assert(fs::current_path() == expected_root / "us-2.0");
-            assert(std::string_view(args.elf) == "SLUS_200.90");
-            assert(std::string_view(args.disc) == "disc.bin");
-            return 44;
-        }, opts);
+        int rc = standalone_launch(
+            prog,
+            [](const dfs::Launch &args) {
+                assert(fs::current_path() == expected_root / "us-2.0");
+                assert(std::string_view(args.elf) == "SLUS_200.90");
+                assert(std::string_view(args.disc) == "disc.bin");
+                return 44;
+            },
+            opts);
         fs::current_path(saved_cwd);
         assert(rc == 44);
         assert(read_str(expected_root / "us-2.0" / "SLUS_200.90") == "us-2.0");

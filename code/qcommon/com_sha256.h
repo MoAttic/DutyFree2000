@@ -6,5 +6,6 @@
 #ifdef __cplusplus
 extern "C"
 #endif
-void Com_SHA256(const void *data, size_t size, char output[65]);
+    void
+    Com_SHA256(const void *data, size_t size, char output[65]);
 #endif

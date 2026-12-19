@@ -26,14 +26,17 @@ std::pair<uint32_t, std::vector<uint8_t>> vu1_unpack_upload(std::span<const uint
     while (offset + 4 <= data.size()) {
         uint32_t word = read_u32_le(&data[offset]);
         offset += 4;
-        if (word == 0) continue;
+        if (word == 0)
+            continue;
         if ((word >> 24) != 0x4Au) {
-            if (has_start && data.size() - offset < 16) break;
+            if (has_start && data.size() - offset < 16)
+                break;
             throw std::runtime_error("Expected VU1 MPG command");
         }
         uint32_t entry = word & 0xFFFFu;
         uint32_t count = (word >> 16) & 0xFFu;
-        if (count == 0) count = 256;
+        if (count == 0)
+            count = 256;
         uint32_t size = count * 8u;
         if (offset + size > data.size()) {
             throw std::runtime_error("Truncated VU1 upload");
@@ -49,7 +52,8 @@ std::pair<uint32_t, std::vector<uint8_t>> vu1_unpack_upload(std::span<const uint
                        data.begin() + static_cast<std::ptrdiff_t>(offset + size));
         offset += size;
     }
-    if (!has_start) throw std::runtime_error("Missing VU1 MPG command");
+    if (!has_start)
+        throw std::runtime_error("Missing VU1 MPG command");
     return {start, std::move(payload)};
 }
 
@@ -65,10 +69,12 @@ std::vector<Vu1Program> vu1_extract(const Elf &elf, const fs::path &units_path) 
     };
     std::vector<Row> rows;
     std::ifstream in(units_path);
-    if (!in) throw std::runtime_error("cannot open units file: " + units_path.string());
+    if (!in)
+        throw std::runtime_error("cannot open units file: " + units_path.string());
     std::string line;
     while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
         std::vector<std::string> fields;
         size_t pos = 0;
         while (true) {
@@ -87,7 +93,8 @@ std::vector<Vu1Program> vu1_extract(const Elf &elf, const fs::path &units_path) 
             rows.push_back(Row{fs::path(fields[1]).stem().string(), start, end});
         }
     }
-    if (rows.size() != 16) throw std::runtime_error("Expected sixteen VU1 dig ranges");
+    if (rows.size() != 16)
+        throw std::runtime_error("Expected sixteen VU1 dig ranges");
     auto it_start = sym_map.find("ucode_loadstart");
     auto it_end = sym_map.find("ucode_loadend");
     if (it_start == sym_map.end() || it_end == sym_map.end()) {
@@ -135,7 +142,8 @@ std::array<uint32_t, 4> vu1_decode_pair(uint32_t lo, uint32_t hi) {
 }
 
 std::string vu1_generate(const std::vector<Vu1Program> &programs) {
-    if (programs.empty()) throw std::runtime_error("Missing VU1 programs");
+    if (programs.empty())
+        throw std::runtime_error("Missing VU1 programs");
     std::ostringstream out;
     out << "// Generated from VU1 uploads. Do not commit.\nnamespace {\n";
     std::vector<std::string> entries;
@@ -154,8 +162,9 @@ std::string vu1_generate(const std::vector<Vu1Program> &programs) {
             uint32_t lo = read_u32_le(&prog.data[i * 8]);
             uint32_t hi = read_u32_le(&prog.data[i * 8 + 4]);
             pairs.emplace_back(lo, hi);
-            out << "    0x" << std::hex << std::setfill('0') << std::setw(8) << hi
-                << std::setw(8) << lo << "ull,\n" << std::dec;
+            out << "    0x" << std::hex << std::setfill('0') << std::setw(8) << hi << std::setw(8)
+                << lo << "ull,\n"
+                << std::dec;
         }
         out << "};\nvoid step_" << index << "(Ctx &c, uint32_t pc) {\n    switch (pc) {\n";
 
@@ -178,21 +187,23 @@ std::string vu1_generate(const std::vector<Vu1Program> &programs) {
             for (size_t i = 0; i + 1 < addrs.size(); ++i) {
                 out << "        case " << addrs[i] << ":\n";
             }
-            out << "        case " << addrs.back() << ": return pair<true, 0x"
-                << std::hex << std::setfill('0') << std::setw(8) << key.first
-                << ", 0x" << std::setw(8) << key.second << ", 0x" << ops[0]
-                << ", 0x" << ops[1] << ", 0x" << ops[2] << ", 0x" << ops[3]
-                << ">(c, pc);\n" << std::dec;
+            out << "        case " << addrs.back() << ": return pair<true, 0x" << std::hex
+                << std::setfill('0') << std::setw(8) << key.first << ", 0x" << std::setw(8)
+                << key.second << ", 0x" << ops[0] << ", 0x" << ops[1] << ", 0x" << ops[2] << ", 0x"
+                << ops[3] << ">(c, pc);\n"
+                << std::dec;
         }
         out << "    }\n}\n\n";
 
         std::ostringstream ent;
         ent << "    {" << prog.entry << ", 0x" << std::hex << std::setfill('0') << std::setw(16)
-            << vu1_micro_hash(prog.data) << "ull, words_" << std::dec << index << ", step_" << index << "},";
+            << vu1_micro_hash(prog.data) << "ull, words_" << std::dec << index << ", step_" << index
+            << "},";
         entries.push_back(ent.str());
     }
     out << "constexpr VU1CompiledProgram programs[] = {\n";
-    for (const auto &e : entries) out << e << "\n";
+    for (const auto &e : entries)
+        out << e << "\n";
     out << "};\n}\nconst std::span<const VU1CompiledProgram> vu1_compiled_programs = programs;\n";
     return out.str();
 }

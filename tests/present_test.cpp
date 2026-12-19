@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The hardware present seam: placement, filter and brightness are GPU parameters, an overlay is the only case that
-// still composes pixels on the CPU, and desktop and Android fit the output the same way.
+// The hardware present seam: placement, filter and brightness are GPU parameters, an overlay is the
+// only case that still composes pixels on the CPU, and desktop and Android fit the output the same
+// way.
 #include "renderer/r_public.h"
 #include "ui/ui_options.h"
 #include <cassert>
@@ -8,7 +9,9 @@
 
 using namespace dfs;
 
-static bool same(sys::Rect a, sys::Rect b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
+static bool same(sys::Rect a, sys::Rect b) {
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
 
 int main() {
     // The fit is the whole output, or the largest 16 by 9 area centered in it.
@@ -18,21 +21,27 @@ int main() {
     assert(same(sys::fit_output({2560, 1080}, true), {0, 0, 2560, 1080}));
     assert(same(sys::fit_output({1920, 1080}, true), {0, 0, 1920, 1080}));
     assert(same(sys::fit_output({-10, 0}, true), {0, 0, 0, 0}));
-    // Past 32 by 9 the area pillarboxes. No upper size: a very large output still fits without a fixed table.
+    // Past 32 by 9 the area pillarboxes. No upper size: a very large output still fits without a
+    // fixed table.
     assert(same(sys::fit_output({16384, 4096}, true), {(16384 - 14563) / 2, 0, 14563, 4096}));
 
-    // The game widens its view by the placed area over 4 by 3: none with Widescreen off, 4/3 at 16 by 9, more above.
+    // The game widens its view by the placed area over 4 by 3: none with Widescreen off, 4/3 at 16
+    // by 9, more above.
     assert(sys::view_aspect_scale({1920, 1080}, false) == 1.0f);
-    assert(sys::view_aspect_scale({800, 600}, true) > 1.33f && sys::view_aspect_scale({800, 600}, true) < 1.34f);
-    assert(sys::view_aspect_scale({2560, 1080}, true) > 1.77f && sys::view_aspect_scale({2560, 1080}, true) < 1.78f);
-    assert(sys::view_aspect_scale({1080, 2400}, true) > 1.33f && sys::view_aspect_scale({1080, 2400}, true) < 1.34f);
+    assert(sys::view_aspect_scale({800, 600}, true) > 1.33f &&
+           sys::view_aspect_scale({800, 600}, true) < 1.34f);
+    assert(sys::view_aspect_scale({2560, 1080}, true) > 1.77f &&
+           sys::view_aspect_scale({2560, 1080}, true) < 1.78f);
+    assert(sys::view_aspect_scale({1080, 2400}, true) > 1.33f &&
+           sys::view_aspect_scale({1080, 2400}, true) < 1.34f);
 
     // The desktop layout and the Android presentation place a frame the same way.
     TsOptions options;
     for (bool wide : {false, true}) {
         options.widescreen = wide;
         for (sys::Size out : {sys::Size{640, 480}, {1280, 720}, {3440, 1440}, {1080, 2400}})
-            assert(same(renderer::layout({640, 448}, out, options).destination, sys::fit_output(out, wide)));
+            assert(same(renderer::layout({640, 448}, out, options).destination,
+                        sys::fit_output(out, wide)));
     }
 
     // Presentation holds only what the GPU needs.
@@ -53,7 +62,8 @@ int main() {
     options.filter = 0;
     assert(!renderer::presentation(options).linear);
     options.brightness = 80;
-    assert(renderer::presentation(options).brightness == renderer::layout({640, 448}, {800, 600}, options).brightness);
+    assert(renderer::presentation(options).brightness ==
+           renderer::layout({640, 448}, {800, 600}, options).brightness);
     assert((sys::Presentation{} == sys::Presentation{false, false, 255}));
 
     // Only a menu or the frame counter in gameplay needs pixels composed on the CPU.

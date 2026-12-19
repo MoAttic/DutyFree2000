@@ -153,9 +153,12 @@ void Call::calGlobalMatricesNode(uint32_t parts, uint32_t matrices, int32_t idx,
             for (int i = 0; i < 4; ++i) {
                 const __m128 row = _mm_loadu_ps(dst + i * 4);
                 __m128 acc = _mm_mul_ps(m0, _mm_shuffle_ps(row, row, _MM_SHUFFLE(0, 0, 0, 0)));
-                acc = _mm_add_ps(acc, _mm_mul_ps(m1, _mm_shuffle_ps(row, row, _MM_SHUFFLE(1, 1, 1, 1))));
-                acc = _mm_add_ps(acc, _mm_mul_ps(m2, _mm_shuffle_ps(row, row, _MM_SHUFFLE(2, 2, 2, 2))));
-                acc = _mm_add_ps(acc, _mm_mul_ps(m3, _mm_shuffle_ps(row, row, _MM_SHUFFLE(3, 3, 3, 3))));
+                acc = _mm_add_ps(acc,
+                                 _mm_mul_ps(m1, _mm_shuffle_ps(row, row, _MM_SHUFFLE(1, 1, 1, 1))));
+                acc = _mm_add_ps(acc,
+                                 _mm_mul_ps(m2, _mm_shuffle_ps(row, row, _MM_SHUFFLE(2, 2, 2, 2))));
+                acc = _mm_add_ps(acc,
+                                 _mm_mul_ps(m3, _mm_shuffle_ps(row, row, _MM_SHUFFLE(3, 3, 3, 3))));
                 _mm_storeu_ps(dst + i * 4, acc);
             }
         }
@@ -169,7 +172,8 @@ void Call::calGlobalMatricesNode(uint32_t parts, uint32_t matrices, int32_t idx,
 void Call::calGlobalMatrices() {
     auto model = word(arg(0));
     auto parts = model - 80u * word(model);
-    calGlobalMatricesNode(parts, arg(1), static_cast<int32_t>(arg(2)), static_cast<int32_t>(arg(3)));
+    calGlobalMatricesNode(parts, arg(1), static_cast<int32_t>(arg(2)),
+                          static_cast<int32_t>(arg(3)));
 }
 void Call::calDoubleFillets() {
     fillets(arg(1), false);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "iop/mc.h"
-#include "iop/ps2_mc_fs.h"
 #include "ee/guest.h"
+#include "iop/ps2_mc_fs.h"
 #include "sys/sys_public.h"
 #include <algorithm>
 #include <cstdlib>
@@ -10,9 +10,9 @@
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0601
 #endif
-#include <windows.h>
 #include <knownfolders.h>
 #include <shlobj.h>
+#include <windows.h>
 #endif
 
 namespace {
@@ -32,8 +32,8 @@ std::string packet_string(uint32_t a, size_t cap = 1024) {
 
 } // namespace
 
-std::filesystem::path mc_resolve_dir(const char *explicit_dir, const char *local_app_data, bool is_windows,
-                                     const std::filesystem::path &portable_dir,
+std::filesystem::path mc_resolve_dir(const char *explicit_dir, const char *local_app_data,
+                                     bool is_windows, const std::filesystem::path &portable_dir,
                                      const char *xdg_data_home, const char *home) {
     if (explicit_dir && *explicit_dir)
         return explicit_dir;
@@ -63,7 +63,8 @@ bool mc_set_dir(const char *d) {
         directory = std::filesystem::path(lad) / L"DutyFree2000" / L"memcards";
     } else {
         PWSTR known = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &known)) && known && *known) {
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &known)) && known &&
+            *known) {
             directory = std::filesystem::path(known) / L"DutyFree2000" / L"memcards";
             CoTaskMemFree(known);
         } else {
@@ -75,7 +76,8 @@ bool mc_set_dir(const char *d) {
 #elif defined(__ANDROID__)
     directory = mc_resolve_dir(d, nullptr, false, portable);
 #else
-    directory = mc_resolve_dir(d, nullptr, false, portable, std::getenv("XDG_DATA_HOME"), std::getenv("HOME"));
+    directory = mc_resolve_dir(d, nullptr, false, portable, std::getenv("XDG_DATA_HOME"),
+                               std::getenv("HOME"));
 #endif
     for (unsigned i = 0; i < 2; ++i) {
         cards[i] = {};
@@ -91,14 +93,16 @@ bool mc_set_slots(bool first, bool second) {
         if (wanted[i] && !inserted[i]) {
             if (!cards[i].mount(directory / (i ? "mc1.ps2" : "mc0.ps2"))) {
                 for (unsigned j = 0; j < i; ++j)
-                    if (mounted[j]) cards[j] = {};
+                    if (mounted[j])
+                        cards[j] = {};
                 return false;
             }
             mounted[i] = true;
         }
         if (!wanted[i] && inserted[i] && cards[i].flush() < 0) {
             for (unsigned j = 0; j < i; ++j)
-                if (mounted[j]) cards[j] = {};
+                if (mounted[j])
+                    cards[j] = {};
             return false;
         }
     }
@@ -141,7 +145,8 @@ bool mc_serve(uint32_t id, uint32_t fn, uint32_t send, uint32_t ssize, uint32_t 
         return finish(0);
     if ((fn >= 3 && fn <= 6) || fn == 0xa) {
         int fd = arg(0);
-        if (fd < 0) return finish(missing);
+        if (fd < 0)
+            return finish(missing);
         auto &card = cards[fd & 1];
         switch (fn) {
         case 3:

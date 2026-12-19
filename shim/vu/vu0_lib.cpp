@@ -33,7 +33,8 @@ inline uint64_t arg_u64(const R5900Context *ctx, int i) {
 inline double arg_f64(const R5900Context *ctx, int i) {
     uint64_t bits = arg_u64(ctx, i);
     // Match EE libgcc __unpack_d: flush denormal doubles to signed zero.
-    if ((bits & 0x7ff0000000000000ull) == 0) bits &= 0x8000000000000000ull;
+    if ((bits & 0x7ff0000000000000ull) == 0)
+        bits &= 0x8000000000000000ull;
     double d;
     std::memcpy(&d, &bits, sizeof d);
     return d;
@@ -54,14 +55,16 @@ inline void ret_f64(R5900Context *ctx, double d) {
     ret_u64(ctx, bits);
 }
 
-inline uint8_t *byte_ptr(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt, uint32_t addr, uint32_t len, uint32_t *avail = nullptr) {
+inline uint8_t *byte_ptr(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt, uint32_t addr,
+                         uint32_t len, uint32_t *avail = nullptr) {
     if ((addr >> 28) == 7u) {
         const uint32_t off = addr - 0x70000000u;
         if (off > PS2Runtime::scratchpadSize || len > PS2Runtime::scratchpadSize - off) {
             rt->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
             std::abort();
         }
-        if (avail) *avail = PS2Runtime::scratchpadSize - off;
+        if (avail)
+            *avail = PS2Runtime::scratchpadSize - off;
         return PS2Runtime::scratchpad() + off;
     }
     const uint32_t off = addr & 0x1fffffffu;
@@ -69,11 +72,13 @@ inline uint8_t *byte_ptr(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt, uint32
         rt->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
         std::abort();
     }
-    if (avail) *avail = PS2_RAM_SIZE - off;
+    if (avail)
+        *avail = PS2_RAM_SIZE - off;
     return ram + off;
 }
 
-inline float *qword_ptr(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt, uint32_t addr, uint32_t bytes) {
+inline float *qword_ptr(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt, uint32_t addr,
+                        uint32_t bytes) {
     return reinterpret_cast<float *>(byte_ptr(ram, ctx, rt, addr & ~15u, bytes));
 }
 
@@ -299,10 +304,8 @@ void sceVu0CopyMatrix(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
 void sceVu0UnitMatrix(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     float *out = qword_ptr(ram, ctx, rt, arg_u32(ctx, 0), 64);
     alignas(16) static constexpr float kIdentity[16] = {
-        1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f,
-        0.0f, 0.0f, 0.0f, 1.0f,
+        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
     };
     std::memcpy(out, kIdentity, 64);
 }
@@ -365,7 +368,8 @@ void libc_strcmp(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     const uint32_t limit = av < bv ? av : bv;
     for (uint32_t i = 0; i < limit; ++i) {
         if (a[i] != b[i] || a[i] == 0) {
-            ret_u32(ctx, static_cast<uint32_t>(static_cast<int32_t>(a[i]) - static_cast<int32_t>(b[i])));
+            ret_u32(ctx,
+                    static_cast<uint32_t>(static_cast<int32_t>(a[i]) - static_cast<int32_t>(b[i])));
             return;
         }
     }
@@ -386,7 +390,8 @@ void libc_strncmp(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     const uint32_t bound = n < limit ? n : limit;
     for (uint32_t i = 0; i < bound; ++i) {
         if (a[i] != b[i] || a[i] == 0) {
-            ret_u32(ctx, static_cast<uint32_t>(static_cast<int32_t>(a[i]) - static_cast<int32_t>(b[i])));
+            ret_u32(ctx,
+                    static_cast<uint32_t>(static_cast<int32_t>(a[i]) - static_cast<int32_t>(b[i])));
             return;
         }
     }
@@ -424,12 +429,14 @@ void libc_strncpy(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
         const uint8_t *src = byte_ptr(ram, ctx, rt, arg_u32(ctx, 1), 1, &sv);
         uint32_t i = 0;
         const uint32_t bound = n < sv ? n : sv;
-        for (; i < bound && src[i] != 0; ++i) dst[i] = src[i];
+        for (; i < bound && src[i] != 0; ++i)
+            dst[i] = src[i];
         if (i < n && i == sv) {
             rt->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
             std::abort();
         }
-        if (i < n) std::memset(dst + i, 0, n - i);
+        if (i < n)
+            std::memset(dst + i, 0, n - i);
     }
     ret_u32(ctx, dst_addr);
 }
@@ -464,28 +471,61 @@ void libc_strchr(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     std::abort();
 }
 
-void libm_sinf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::sin(ctx->f[12]); }
-void libm_cosf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::cos(ctx->f[12]); }
-void libm_tanf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::tan(ctx->f[12]); }
-void libm_sqrtf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::sqrt(ctx->f[12]); }
-void libm_acosf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::acos(ctx->f[12]); }
-void libm_asinf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::asin(ctx->f[12]); }
-void libm_atan2f(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::atan2(ctx->f[12], ctx->f[13]); }
-void libm_atanf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::atan(ctx->f[12]); }
-void libm_floorf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::floor(ctx->f[12]); }
-void libm_fabsf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::fabs(ctx->f[12]); }
-void libm_powf(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = std::pow(ctx->f[12], ctx->f[13]); }
+void libm_sinf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = std::sin(ctx->f[12]);
+}
+void libm_cosf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = std::cos(ctx->f[12]);
+}
+void libm_tanf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = std::tan(ctx->f[12]);
+}
+void libm_sqrtf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = std::sqrt(ctx->f[12]);
+}
+void libm_acosf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = std::acos(ctx->f[12]);
+}
+void libm_asinf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = std::asin(ctx->f[12]);
+}
+void libm_atan2f(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = std::atan2(ctx->f[12], ctx->f[13]);
+}
+void libm_atanf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = std::atan(ctx->f[12]);
+}
+void libm_floorf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = std::floor(ctx->f[12]);
+}
+void libm_fabsf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = std::fabs(ctx->f[12]);
+}
+void libm_powf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = std::pow(ctx->f[12], ctx->f[13]);
+}
 
-void libgcc_dpadd(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_f64(ctx, arg_f64(ctx, 0) + arg_f64(ctx, 1)); }
-void libgcc_dpsub(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_f64(ctx, arg_f64(ctx, 0) - arg_f64(ctx, 1)); }
-void libgcc_dpmul(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_f64(ctx, arg_f64(ctx, 0) * arg_f64(ctx, 1)); }
-void libgcc_dpdiv(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_f64(ctx, arg_f64(ctx, 0) / arg_f64(ctx, 1)); }
+void libgcc_dpadd(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ret_f64(ctx, arg_f64(ctx, 0) + arg_f64(ctx, 1));
+}
+void libgcc_dpsub(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ret_f64(ctx, arg_f64(ctx, 0) - arg_f64(ctx, 1));
+}
+void libgcc_dpmul(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ret_f64(ctx, arg_f64(ctx, 0) * arg_f64(ctx, 1));
+}
+void libgcc_dpdiv(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ret_f64(ctx, arg_f64(ctx, 0) / arg_f64(ctx, 1));
+}
 void libgcc_dpcmp(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     const double a = arg_f64(ctx, 0), b = arg_f64(ctx, 1);
     int32_t res = 1;
-    if (std::isnan(a) || std::isnan(b)) res = 1;
-    else if (a < b) res = -1;
-    else if (a == b) res = 0;
+    if (std::isnan(a) || std::isnan(b))
+        res = 1;
+    else if (a < b)
+        res = -1;
+    else if (a == b)
+        res = 0;
     ret_u32(ctx, static_cast<uint32_t>(res));
 }
 void libgcc_litodp(uint8_t *, R5900Context *ctx, PS2Runtime *) {
@@ -494,41 +534,61 @@ void libgcc_litodp(uint8_t *, R5900Context *ctx, PS2Runtime *) {
 void libgcc_dptoli(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     const double a = arg_f64(ctx, 0);
     int32_t res;
-    if (std::isnan(a)) res = 0;
-    else if (a >= 2147483648.0) res = 2147483647;
-    else if (a <= -2147483648.0) res = -2147483647 - 1;
-    else res = static_cast<int32_t>(a);
+    if (std::isnan(a))
+        res = 0;
+    else if (a >= 2147483648.0)
+        res = 2147483647;
+    else if (a <= -2147483648.0)
+        res = -2147483647 - 1;
+    else
+        res = static_cast<int32_t>(a);
     ret_u32(ctx, static_cast<uint32_t>(res));
 }
 void libgcc_dptoul(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     const double a = arg_f64(ctx, 0);
     uint32_t res;
-    if (std::isnan(a) || a < 0.0) res = 0;
-    else if (a >= 4294967296.0) res = ~0u;
-    else res = static_cast<uint32_t>(a);
+    if (std::isnan(a) || a < 0.0)
+        res = 0;
+    else if (a >= 4294967296.0)
+        res = ~0u;
+    else
+        res = static_cast<uint32_t>(a);
     ret_u32(ctx, res);
 }
-void libgcc_dptofp(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[0] = static_cast<float>(arg_f64(ctx, 0)); }
-void libgcc_fptodp(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_f64(ctx, static_cast<double>(ctx->f[12])); }
-void libgcc_negdf2(uint8_t *, R5900Context *ctx, PS2Runtime *) { ret_u64(ctx, arg_u64(ctx, 0) ^ 0x8000000000000000ull); }
+void libgcc_dptofp(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->f[0] = static_cast<float>(arg_f64(ctx, 0));
+}
+void libgcc_fptodp(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ret_f64(ctx, static_cast<double>(ctx->f[12]));
+}
+void libgcc_negdf2(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ret_u64(ctx, arg_u64(ctx, 0) ^ 0x8000000000000000ull);
+}
 void libgcc_floatdidf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     ret_f64(ctx, static_cast<double>(static_cast<int64_t>(arg_u64(ctx, 0))));
 }
 void libgcc_fixdfdi(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     const double a = arg_f64(ctx, 0);
     int64_t res;
-    if (std::isnan(a)) res = 0;
-    else if (a >= 9223372036854775808.0) res = INT64_MAX;
-    else if (a <= -9223372036854775808.0) res = INT64_MIN;
-    else res = static_cast<int64_t>(a);
+    if (std::isnan(a))
+        res = 0;
+    else if (a >= 9223372036854775808.0)
+        res = INT64_MAX;
+    else if (a <= -9223372036854775808.0)
+        res = INT64_MIN;
+    else
+        res = static_cast<int64_t>(a);
     ret_u64(ctx, static_cast<uint64_t>(res));
 }
 void libgcc_fixunsdfdi(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     const double a = arg_f64(ctx, 0);
     uint64_t res;
-    if (std::isnan(a) || a < 0.0) res = 0;
-    else if (a >= 18446744073709551616.0) res = UINT64_MAX;
-    else res = static_cast<uint64_t>(a);
+    if (std::isnan(a) || a < 0.0)
+        res = 0;
+    else if (a >= 18446744073709551616.0)
+        res = UINT64_MAX;
+    else
+        res = static_cast<uint64_t>(a);
     ret_u64(ctx, res);
 }
 
