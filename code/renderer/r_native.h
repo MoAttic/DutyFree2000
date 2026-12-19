@@ -43,7 +43,7 @@ MaterialHandle register_material(const MaterialDef &def);
 const MaterialDef *material(MaterialHandle handle);
 size_t texture_count();
 size_t material_count();
-// Drops every texture, material and draw. Handles from before are dead.
+// Drops every texture, material, mesh and draw. Handles from before are dead.
 void registry_clear();
 // Starts at 1 and grows by one at each registry_clear. A cache of what a handle drew keys on epoch
 // and handle, so a handle from before a clear never matches a new texture.
@@ -57,17 +57,62 @@ struct Quad {
     float color[4] = {1, 1, 1, 1};
 };
 
+// A world vertex: position, texture coordinate in 0 to 1 of the material's texture, and color.
+struct Vertex {
+    float x = 0, y = 0, z = 0;
+    float u = 0, v = 0;
+    float r = 1, g = 1, b = 1, a = 1;
+};
+static_assert(sizeof(Vertex) == 9 * sizeof(float), "Vertex is compared as bytes");
+
+using MeshHandle = uint32_t;
+inline constexpr MeshHandle kNoMesh = UINT32_MAX;
+
+struct Mesh {
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices; // empty: the vertices are a plain triangle list
+};
+
+// Triangles of vertices with an optional index list. Equal vertices and indices register once: a 64
+// bit content hash finds the first handle and a byte compare confirms it. kNoMesh for no vertices,
+// a count that is not a multiple of 3, or an index past the vertices.
+MeshHandle register_mesh(std::span<const Vertex> vertices, std::span<const uint32_t> indices = {});
+const Mesh *mesh(MeshHandle handle);
+size_t mesh_count();
+
+// Which faces are dropped. Front faces wind counter clockwise in clip space seen with y up.
+enum class Cull : uint8_t { None, Back, Front };
+
+// Matrices are 16 floats, row major, for row vectors: clip = [x y z 1] * model * view_projection,
+// the layout `sys::view_from_pose` writes. Clip depth runs 0 at the near plane to w at the far
+// plane. The draw uses the material's texture, blend and depth flags. Depth is tested and written
+// the way the guest does: a nearer pixel has the larger Z.
+struct MeshDraw {
+    MeshHandle mesh = kNoMesh;
+    MaterialHandle material = kNoMaterial;
+    float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float view_projection[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    Cull cull = Cull::Back;
+};
+
+enum class DrawKind : uint8_t { Quads, Mesh };
+
 struct NativeDraw {
     uint64_t id = 0;
+    DrawKind kind = DrawKind::Quads;
     MaterialHandle material = kNoMaterial;
     float ref_width = 0, ref_height = 0;
     std::vector<Quad> quads;
+    MeshDraw mesh; // set when kind is Mesh
 };
 
 // Copies the quads into an owned draw and returns its id, which grows by one per draw and is never
 // 0. Returns 0 for an unknown material, no quads, or a design space with no area.
 uint64_t submit_quads(std::span<const Quad> quads, MaterialHandle material, float ref_width,
                       float ref_height);
+// Same id counter as submit_quads, so the two interleave and release_draws_before frees both.
+// Returns 0 for an unregistered mesh or material.
+uint64_t submit_mesh(const MeshDraw &draw);
 const NativeDraw *draw(uint64_t id);
 // The id the next draw will take. A caller keeps it as a mark and releases older draws a frame or
 // two later.

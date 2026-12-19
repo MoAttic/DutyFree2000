@@ -16,6 +16,8 @@ struct Registry {
     std::deque<Texture> textures;
     std::unordered_multimap<uint64_t, TextureHandle> by_content;
     std::deque<MaterialDef> materials;
+    std::deque<Mesh> meshes;
+    std::unordered_multimap<uint64_t, MeshHandle> mesh_by_content;
     std::deque<std::unique_ptr<NativeDraw>> draws; // ordered by id, front is the oldest kept
     uint64_t first_id = 1, next_id = 1;
     uint64_t epoch = 1;
@@ -40,7 +42,86 @@ uint64_t content_hash(uint32_t width, uint32_t height, std::span<const uint32_t>
         mix(t);
     return h;
 }
+
+uint64_t mesh_hash(std::span<const Vertex> vertices, std::span<const uint32_t> indices) {
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&h](const void *data, size_t size) {
+        const auto *p = static_cast<const uint8_t *>(data);
+        for (size_t i = 0; i < size; ++i) {
+            h ^= p[i];
+            h *= 1099511628211ull;
+        }
+    };
+    const uint64_t counts[2] = {vertices.size(), indices.size()};
+    mix(counts, sizeof counts);
+    mix(vertices.data(), vertices.size_bytes());
+    mix(indices.data(), indices.size_bytes());
+    return h;
+}
+
+// Appends under the lock and returns the new id.
+uint64_t push_draw(Registry &r, std::unique_ptr<NativeDraw> d) {
+    d->id = r.next_id++;
+    if (r.draws.empty())
+        r.first_id = d->id;
+    const uint64_t id = d->id;
+    r.draws.push_back(std::move(d));
+    return id;
+}
 } // namespace
+
+MeshHandle register_mesh(std::span<const Vertex> vertices, std::span<const uint32_t> indices) {
+    if (vertices.empty())
+        return kNoMesh;
+    const size_t count = indices.empty() ? vertices.size() : indices.size();
+    if (count % 3)
+        return kNoMesh;
+    for (uint32_t i : indices)
+        if (i >= vertices.size())
+            return kNoMesh;
+    auto &r = registry();
+    const uint64_t hash = mesh_hash(vertices, indices);
+    std::lock_guard guard(r.lock);
+    auto [first, last] = r.mesh_by_content.equal_range(hash);
+    for (auto it = first; it != last; ++it) {
+        const Mesh &m = r.meshes[it->second];
+        if (m.vertices.size() == vertices.size() && m.indices.size() == indices.size() &&
+            !std::memcmp(m.vertices.data(), vertices.data(), vertices.size_bytes()) &&
+            (indices.empty() ||
+             !std::memcmp(m.indices.data(), indices.data(), indices.size_bytes())))
+            return it->second;
+    }
+    if (r.meshes.size() >= kNoMesh)
+        return kNoMesh;
+    const auto handle = MeshHandle(r.meshes.size());
+    r.meshes.push_back({{vertices.begin(), vertices.end()}, {indices.begin(), indices.end()}});
+    r.mesh_by_content.emplace(hash, handle);
+    return handle;
+}
+
+const Mesh *mesh(MeshHandle handle) {
+    auto &r = registry();
+    std::lock_guard guard(r.lock);
+    return handle < r.meshes.size() ? &r.meshes[handle] : nullptr;
+}
+
+size_t mesh_count() {
+    auto &r = registry();
+    std::lock_guard guard(r.lock);
+    return r.meshes.size();
+}
+
+uint64_t submit_mesh(const MeshDraw &draw) {
+    auto &r = registry();
+    std::lock_guard guard(r.lock);
+    if (draw.mesh >= r.meshes.size() || draw.material >= r.materials.size())
+        return 0;
+    auto d = std::make_unique<NativeDraw>();
+    d->kind = DrawKind::Mesh;
+    d->material = draw.material;
+    d->mesh = draw;
+    return push_draw(r, std::move(d));
+}
 
 TextureHandle register_texture(uint32_t width, uint32_t height, std::span<const uint32_t> texels) {
     if (!width || !height || uint64_t(width) * height != texels.size())
@@ -107,6 +188,8 @@ void registry_clear() {
     r.textures.clear();
     r.by_content.clear();
     r.materials.clear();
+    r.meshes.clear();
+    r.mesh_by_content.clear();
     r.draws.clear();
     r.first_id = r.next_id;
     ++r.epoch;
@@ -127,16 +210,11 @@ uint64_t submit_quads(std::span<const Quad> quads, MaterialHandle material, floa
     if (material >= r.materials.size())
         return 0;
     auto d = std::make_unique<NativeDraw>();
-    d->id = r.next_id++;
     d->material = material;
     d->ref_width = ref_width;
     d->ref_height = ref_height;
     d->quads.assign(quads.begin(), quads.end());
-    if (r.draws.empty())
-        r.first_id = d->id;
-    const uint64_t id = d->id;
-    r.draws.push_back(std::move(d));
-    return id;
+    return push_draw(r, std::move(d));
 }
 
 const NativeDraw *draw(uint64_t id) {
