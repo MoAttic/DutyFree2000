@@ -2166,8 +2166,13 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
     const auto &level = tex.levels[0];
     const bool linear = tex.single_filter || lod <= 0 ? tex.mag_linear : tex.min_filter == 1;
     const bool indexed = tex.psm == PSMT8 || tex.psm == PSMT4;
-    bool cached = tme && !tex.lifted && (indexed || tex.psm == PSMCT32 || tex.psm == PSMCT16) &&
-                  (tex.single_filter || lod <= 0 || tex.min_filter < 2);
+    // A lifted texture reads its linear texels, so the row and column taps are plain offsets into
+    // the lift and the swizzle is never walked.
+    const bool lifted_fast = tme && tex.lifted && level.lift && tex.wms <= 1 && tex.wmt <= 1;
+    bool cached =
+        tme &&
+        (lifted_fast || (!tex.lifted && (indexed || tex.psm == PSMCT32 || tex.psm == PSMCT16))) &&
+        (tex.single_filter || lod <= 0 || tex.min_filter < 2);
     const bool simple = simple_sprite(T);
     const uint32_t z = std::min(b.z, T.zmax);
     const bool source_only =
@@ -2327,7 +2332,8 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
     }
     const auto modulation = _mm_mul_ps(color, _mm_set1_ps(1.f / 128));
     uint32_t expanded[256];
-    const uint32_t *palette = cached && indexed ? sprite_palette(tex, expanded) : nullptr;
+    const uint32_t *palette =
+        cached && indexed && !lifted_fast ? sprite_palette(tex, expanded) : nullptr;
     FilterAxis taps[kGsCoordSpan];
     if (tme) {
         for (int x = x0; x <= x1; ++x) {
@@ -2338,6 +2344,8 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
             if (cached) {
                 taps[x] = filter_axis(columns[x], linear, [&](int u) {
                     u = wrap1(u, tex.wms, level.w, level.minu, level.maxu);
+                    if (lifted_fast)
+                        return static_cast<uint32_t>(u);
                     return texture_offset(gs_locate(tex.psm, 0, 0, u, 0));
                 });
             }
@@ -2359,9 +2367,13 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
         }
         const auto row = filter_axis(v, linear, [&](int ytex) {
             ytex = wrap1(ytex, tex.wmt, level.h, level.minv, level.maxv);
+            if (lifted_fast)
+                return static_cast<uint32_t>(ytex) * static_cast<uint32_t>(level.w);
             return texture_offset(gs_locate(tex.psm, level.tbp, level.tbw, 0, ytex));
         });
         const auto read = [&](uint32_t col, uint32_t base) {
+            if (lifted_fast)
+                return level.lift[col + base];
             // Indexed column swaps toggle word bit 3, the only shared bit.
             if (tex.psm == PSMT8)
                 return index8(palette, col, base);
@@ -2375,8 +2387,8 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
             return tex.psm == PSMCT32 ? word : texture_color(tex, (word >> ((n & 4) * 4)) & 65535);
         };
         g_texture_samples += (linear ? 4 : 1) * (x1 - x0 + 1);
-        if (simple && tex.psm == PSMT8 && T.fpsm == PSMCT16 && abe && !T.ate && tex.tfx == 0 &&
-            tex.tcc && T.zmsk) {
+        if (simple && !lifted_fast && tex.psm == PSMT8 && T.fpsm == PSMCT16 && abe && !T.ate &&
+            tex.tfx == 0 && tex.tcc && T.zmsk) {
             gs_pixels_drawn += x1 - x0 + 1;
             g_blended += x1 - x0 + 1;
             for (int x = x0; x <= x1; ++x) {
