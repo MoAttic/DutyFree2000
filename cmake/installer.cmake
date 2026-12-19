@@ -32,14 +32,33 @@ endif()
 
 include(cmake/embedded.cmake)
 df_embed_icons(dutyfree2000-setup "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+
+# The game binary is stripped before it is packed, so no symbol table travels in an installer or a
+# .run, whatever build type produced it.
+function(df_stripped_copy out source name)
+  set(copy "${CMAKE_CURRENT_BINARY_DIR}/stripped/${name}")
+  if(CMAKE_STRIP)
+    add_custom_command(OUTPUT "${copy}"
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/stripped"
+      COMMAND "${CMAKE_COMMAND}" -E copy "${source}" "${copy}"
+      COMMAND "${CMAKE_STRIP}" -s "${copy}"
+      DEPENDS "${source}" VERBATIM)
+    set(${out} "${copy}" PARENT_SCOPE)
+  else()
+    set(${out} "${source}" PARENT_SCOPE)
+  endif()
+endfunction()
+
 if(WIN32)
-  df_embed(dutyfree2000-setup "${DF_WORK_DIR}/runtime/dutyfree2000.exe" dutyfree2000.exe .payload)
+  # The installer carries the game as a compressed stream and unpacks it with plain C at install time.
+  df_stripped_copy(df_game_exe "${DF_WORK_DIR}/runtime/dutyfree2000.exe" dutyfree2000.exe)
+  shimmy_embed_payload(TARGET dutyfree2000-setup INPUT "${df_game_exe}" NAME dutyfree2000.exe
+    SECTION .payload FORMAT ${format})
   add_custom_target(bundle DEPENDS dutyfree2000-setup
     COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:dutyfree2000-setup>" "${DF_OUTPUT}" VERBATIM)
 else()
   include("${DF_SHIMMY_DIR}/cmake/ShimmyRunBundle.cmake")
-  add_executable(game_binary IMPORTED)
-  set_target_properties(game_binary PROPERTIES IMPORTED_LOCATION "${DF_WORK_DIR}/runtime/dutyfree2000")
+  df_stripped_copy(df_game_bin "${DF_WORK_DIR}/runtime/dutyfree2000" dutyfree2000)
   shimmy_add_run_bundle(TARGET bundle OUTPUT "${DF_OUTPUT}" INSTALLER dutyfree2000-setup
-    GAME_BINARY game_binary GAME_ID dutyfree2000 VERSION "${DF_APP_VERSION}")
+    GAME_BINARY "${df_game_bin}" GAME_ID dutyfree2000 VERSION "${DF_APP_VERSION}")
 endif()

@@ -94,6 +94,9 @@ else()
     shimmy_add_win32_manifest_and_icon(TARGET dutyfree2000 TITLE DutyFree2000
       VERSION "${DF_APP_VERSION}" ICON_ICO assets/dutyfree2000-game.ico)
     target_link_options(dutyfree2000 PRIVATE -static -s)
+  else()
+    # A release game binary carries no symbol table, before it reaches an installer or a .run.
+    shimmy_strip_on_link(dutyfree2000)
   endif()
 endif()
 target_compile_definitions(dutyfree2000 PRIVATE DFS_STANDALONE)

@@ -345,9 +345,15 @@ int main(int argc, char **argv) {
         assert(setup_dyn.exit_code == 0 && setup_dyn.stdout_data.find("libX11") == std::string::npos);
         assert(setup_dyn.stdout_data.find("libSDL") == std::string::npos);
         assert(setup_dyn.stdout_data.find("libwayland-client") != std::string::npos);
+        // The section holds the game as a gzip stream. It is much smaller than the game it carries.
         assert(df::run_process({"x86_64-w64-mingw32-objcopy", "-O", "binary", "-j", ".payload",
-                                pe.string(), "game.exe"}, work).exit_code == 0);
+                                pe.string(), "game.exe.gz"}, work).exit_code == 0);
+        const auto packed = read_str(work / "game.exe.gz");
+        assert(packed.starts_with("\x1f\x8b\x08"));
+        assert(df::run_process({"gzip", "-t", "game.exe.gz"}, work).exit_code == 0);
+        assert(df::run_process({"gzip", "-df", "game.exe.gz"}, work).exit_code == 0);
         payload = read_str(work / "game.exe");
+        assert(packed.size() < payload.size());
         for (auto &image : {read_str(pe), payload}) {
             assert(image.find("asInvoker") != std::string::npos);
             assert(image.find("PerMonitorV2") != std::string::npos);
