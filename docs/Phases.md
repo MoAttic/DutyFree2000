@@ -1,7 +1,6 @@
 # Hardware shim removal plan
 
-Phases 3 and 4 move the game off the PS2 hardware shims in small vertical slices. Each slice keeps the guest path
-working beside it and is proven by the frame telemetry harness before the guest path for that slice is removed.
+Phases 3 and 4 move off PS2 hardware shims in vertical slices, each proven by telemetry before removing its guest path.
 
 ## Where the time goes today
 
@@ -45,15 +44,12 @@ it on the disc in `DF_DISC_PATH`, with `DF_FRAMESTATS_FIELDS` for the length and
     frame and depth pages first, so a write or render to texture lifts again. A draw never samples its own target.
   - Lifted sampling skips the swizzled fast paths. `gs_lift_enabled` false restores the guest path.
   - `tests/gs_texel_lift_test.cpp` proves parity, reuse, invalidation, growth.
-- UI: menus, fonts and the HUD submit native quads in a design space with the origin at the top left. Built for the
-  Options Menu and the FPS counter:
-  - `MenuRenderer` draws through `ui::QuadSink`. `renderer::NativeQuadSink` (`code/renderer/r_ui.h`) registers the
-    font and prompt atlases once, cuts quads to the panel, and submits each ordered run with `submit_quads`.
-  - `renderer::build_overlay` returns a `sys::OverlayFrame` (`code/sys/sys_overlay.h`) and frees old draws.
-    `sys::OverlayPainter` feeds an `OverlayDevice` that uploads each texture once.
-  - Desktop draws it with SDL3 `RenderGeometry` (`sys::draw_overlay`) and Android through `native_frame` into
-    `sys_gles.cpp`, both with cached textures. Without a GPU device `SoftCanvas` rasterizes the same quads.
-  - `tests/native_ui_test.cpp` proves emission, one font texture, layout parity, the panel cut and submission.
+- UI: menus, fonts and HUD submit native quads in top left design space. Built for Options Menu and FPS counter:
+  - `MenuRenderer` draws via `ui::QuadSink`. `renderer::NativeQuadSink` (`code/renderer/r_ui.h`) registers font and
+    prompt atlases once, clips quads to the panel, and submits ordered runs with `submit_quads`.
+  - `renderer::build_overlay` returns `sys::OverlayFrame` (`code/sys/sys_overlay.h`). Desktop draws via SDL3
+    `RenderGeometry` (`sys::draw_overlay`) and Android via `sys_gles.cpp`, both caching textures. Headless uses
+    `SoftCanvas`. `tests/native_ui_test.cpp` proves parity and panel clipping.
 
 ## Phase 4: native simulation tick and audio
 
@@ -89,9 +85,11 @@ These stand under the Phase 4 tick clock and every replay. Widescreen and frame 
     poses with a teleport snap guard. `tests/interp_test.cpp` and `tests/unlock_test.cpp` prove the math and pacing.
   - Unlock: the gameplay cap is gone and the host presents the held frame again above 60 Hz while the guest idles,
     ending before the next tick, so the step never moves.
-  - Open: guest records still draw the guest way, so extra presents repeat the picture until each record type feeds
-    `submit_mesh` from interpolated poses.
+  - Open: guest records still draw the guest way until each record type feeds `submit_mesh` from interpolated poses.
 
+- First light sits in Phase 1: the disc boots over PS2 shims, draws the first picture, and takes input.
+- Stable first light (current priority) comes strictly after Milestone C and stabilized FPS (tick clock, audio
+  pacing, interpolation), proven by checked in frame time floors.
 - Milestone D (near 75% decomp), in game console and deterministic dynamic loader. Add a Source style console mode
   paired with a deterministic dynamic level and mode loader tied into standard demo replay, built for later plugins.
 
