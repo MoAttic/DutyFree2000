@@ -26,10 +26,8 @@ endif()
 if(NOT DF_SHIMMY_DIR)
   include(FetchContent)
   set(shimmy_repo https://github.com/MoAttic/Shimmy.git)
-  # The pin below must hold cmake/ShimmyLean.cmake, cmake/ShimmyPayload.cmake and the payload API.
-  # It still names the commit before them. Bump it to the Shimmy lean commit once that lands.
   FetchContent_Declare(shimmy GIT_REPOSITORY "${shimmy_repo}"
-    GIT_TAG 7d07bdcb61d6b4313bd84c887290d4e598f1caca)
+    GIT_TAG 9ce67cd704259696b93edee402e6628d069d34e3)
   if(POLICY CMP0169)
     cmake_policy(SET CMP0169 OLD)
   endif()
