@@ -10,6 +10,7 @@
 #include <string>
 #include "sys/sys_public.h"
 #include "snd_public.h"
+#include "snd_clock.h"
 #include "snd_ring.h"
 
 namespace {
@@ -68,7 +69,7 @@ struct AudioState {
     uint64_t seg_mixed_nz = 0;
     int32_t seg_spu2_peak = 0;
     int32_t seg_stream_peak = 0;
-    uint64_t vblank_acc = 0;
+    dfs::client::TickCadence cadence = dfs::client::TickCadence::for_period_ns(kSampleRate, kVblankNs);
     uint64_t vblank_count = 0;
     uint64_t vblank_ns = kVblankNs;
     bool inited = false;
@@ -283,7 +284,7 @@ void audio_reset() {
     close_wav();
     for (auto &core : g_audio.voices) for (auto &v : core) v = VoiceRuntime{};
     g_audio.stream = StreamRuntime{};
-    g_audio.vblank_acc = 0;
+    g_audio.cadence = dfs::client::TickCadence::for_period_ns(kSampleRate, kVblankNs);
     g_audio.vblank_count = 0;
     g_audio.vblank_ns = kVblankNs;
     std::lock_guard<std::mutex> lk(g_audio.ring_mtx);
@@ -468,16 +469,17 @@ void audio_render_frames(int16_t *out_stereo, size_t frames) {
 }
 
 void audio_set_vblank_ns(uint64_t ns) {
-    if (ns) g_audio.vblank_ns = ns;
+    if (!ns) return;
+    g_audio.vblank_ns = ns;
+    g_audio.cadence = dfs::client::TickCadence::for_period_ns(kSampleRate, ns);
 }
 
 uint64_t audio_vblank_ns() { return g_audio.vblank_ns; }
 
 void audio_vblank() {
     if (!g_audio.inited) audio_init();
-    g_audio.vblank_acc += static_cast<uint64_t>(kSampleRate) * g_audio.vblank_ns;
-    size_t frames = static_cast<size_t>(g_audio.vblank_acc / 1000000000ull);
-    g_audio.vblank_acc %= 1000000000ull;
+    // The frames this tick owes come from the exact rational cadence, never from a device or wall clock.
+    size_t frames = g_audio.cadence.next();
     if (!frames) return;
     std::array<int16_t, 1024 * 2> buf{};
     size_t left = frames;

@@ -54,8 +54,10 @@ with `DF_FRAMESTATS_FIELDS` for the length and `DF_TELEMETRY_OUT` to keep the li
 - Tick clock: one rational clock (60000/1001 for NTSC, 50 for PAL) as pure integer arithmetic shared by the frame
   loop and the native simulation. A stall drops wall time, never a tick, and the step never sees wall time.
 - Presentation interpolates between the previous and current tick, so the display rate is free of the tick rate.
-- Audio mixes against the tick clock with a nominal resample ratio and a slow device trim, instead of one block per
-  guest field.
+- Audio mixes against the tick clock with a nominal resample ratio and a slow device trim. Built: `snd_clock.h`
+  owes exact frames per tick (4004 per five NTSC ticks, 960 PAL, zero drift). `AudioRing` reads through a linear
+  resampler trimmed up to 0.5 percent by smoothed fill against target, so a fast or slow device never underruns or
+  drops, and the ring grows with no fixed cap. Priming stays for startup, pause and a dry ring. `audio_clock_test`.
 - Harness floors: a checked in table of the worst frame and p99 ceilings per scenario. Ceilings only move down.
 
 ## RNG and interpolation milestones
@@ -92,9 +94,8 @@ frame rate unlock are part of this milestone, not a later add on.
   console mode paired with a deterministic dynamic level and mode loader tied into standardized demo replay code,
   designed cleanly for eventual in game console plugin support.
 
-Audit of waits in this tree: the idle wait in `shim/ee/kernel.cpp`, the menu wait and gameplay cap in
-`code/renderer/r_main.cpp` and `code/sys/sys_input.cpp`, and the vsync switch in `code/sys/sys_video.cpp`. All read
-their numbers from `sys_time`. The vsync switch itself stays a host call and takes the policy value.
+Every wait (idle in `shim/ee/kernel.cpp`, menu and cap in `code/renderer/r_main.cpp`, vsync in
+`code/sys/sys_video.cpp`) reads its numbers from `sys_time`.
 
 ## Android
 
