@@ -13,6 +13,8 @@
 #include <stdexcept>
 
 #ifndef _WIN32
+#include <cerrno>
+#include <poll.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -139,15 +141,61 @@ ProcessResult run_process(const std::vector<std::string> &args, const std::optio
     if (!inherit_stdio) {
         close(out_p[1]);
         close(err_p[1]);
-        auto drain = [](int fd, std::string &dst) {
-            char buf[4096];
-            ssize_t n = 0;
-            while ((n = read(fd, buf, sizeof buf)) > 0)
-                dst.append(buf, static_cast<size_t>(n));
-            close(fd);
+        struct Chan {
+            int fd;
+            std::string *dst;
         };
-        drain(out_p[0], result.stdout_data);
-        drain(err_p[0], result.stderr_data);
+        Chan chans[2] = {{out_p[0], &result.stdout_data}, {err_p[0], &result.stderr_data}};
+        int open_count = 2;
+        while (open_count > 0) {
+            struct pollfd pfds[2];
+            int map[2];
+            nfds_t n = 0;
+            for (int i = 0; i < 2; ++i) {
+                if (chans[i].fd < 0)
+                    continue;
+                pfds[n].fd = chans[i].fd;
+                pfds[n].events = POLLIN;
+                pfds[n].revents = 0;
+                map[n] = i;
+                ++n;
+            }
+            int pr = poll(pfds, n, -1);
+            if (pr < 0) {
+                if (errno == EINTR)
+                    continue;
+                for (int i = 0; i < 2; ++i) {
+                    if (chans[i].fd >= 0) {
+                        close(chans[i].fd);
+                        chans[i].fd = -1;
+                    }
+                }
+                break;
+            }
+            for (nfds_t k = 0; k < n; ++k) {
+                Chan &c = chans[map[k]];
+                short re = pfds[k].revents;
+                if (re == 0)
+                    continue;
+                bool done = false;
+                if (re & (POLLIN | POLLHUP)) {
+                    char buf[4096];
+                    ssize_t r = read(c.fd, buf, sizeof buf);
+                    if (r > 0)
+                        c.dst->append(buf, static_cast<size_t>(r));
+                    else if (r == 0 || (errno != EINTR && errno != EAGAIN))
+                        done = true;
+                } else if (re & (POLLERR | POLLNVAL)) {
+                    done = true;
+                }
+                if (done) {
+                    if (!(re & POLLNVAL))
+                        close(c.fd);
+                    c.fd = -1;
+                    --open_count;
+                }
+            }
+        }
     }
     int status = 0;
     waitpid(pid, &status, 0);

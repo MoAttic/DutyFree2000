@@ -643,6 +643,19 @@ int main(int argc, char **argv) {
         assert(fs::is_empty(reject_root));
     }
 
+#ifndef _WIN32
+    {
+        // A child that fills both pipes well past the 64 KiB pipe buffer must not deadlock.
+        const size_t want = 200 * 1024;
+        const std::string script = "head -c " + std::to_string(want) + " /dev/zero >&2; head -c " +
+                                   std::to_string(want) + " /dev/zero; exit 0";
+        auto r = df::run_process({"sh", "-c", script});
+        assert(r.exit_code == 0);
+        assert(r.stderr_data.size() == want);
+        assert(r.stdout_data.size() == want);
+    }
+#endif
+
     fs::remove_all(tmp);
     return 0;
 }
