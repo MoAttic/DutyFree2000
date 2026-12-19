@@ -76,6 +76,10 @@ frame rate unlock are part of this milestone, not a later add on.
   - Still open: a frame drawn from interpolated state needs the native world renderer from Phase 3. Until then
     the extra presents show the same picture.
 
+- Milestone D (near 75% decomp), in game console and deterministic dynamic loader. Add a Source style in game
+  console mode paired with a deterministic dynamic level and mode loader tied into standardized demo replay code,
+  designed cleanly for eventual in game console plugin support.
+
 Audit of waits in this tree: the idle wait in `shim/ee/kernel.cpp`, the menu wait and gameplay cap in
 `code/renderer/r_main.cpp` and `code/sys/sys_input.cpp`, and the vsync switch in `code/sys/sys_video.cpp`. All read
 their numbers from `sys_time`. The vsync switch itself stays a host call and takes the policy value.
