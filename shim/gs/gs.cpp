@@ -17,6 +17,69 @@
 uint64_t gs_reg[0x80];
 uint32_t *gs_vram;
 uint64_t gs_vram_gen = 1;
+uint64_t gs_page_stamp[kGsPages];
+uint64_t gs_write_clock = 1;
+
+// The pages a rectangle of a buffer can touch, from the first page of its first row to the last
+// page of its last row, so an unaligned or sparse span is only ever too wide, never too narrow.
+GsPageSpan gs_rect_pages(int psm, uint32_t bp, uint32_t bw, int x, int y, int w, int h) {
+    if (w <= 0 || h <= 0)
+        return {};
+    uint32_t pw = 64, ph = 32, pbw = bw;
+    switch (psm) {
+    case PSMCT16:
+    case PSMCT16S:
+    case PSMZ16:
+    case PSMZ16S:
+        ph = 64;
+        break;
+    case PSMT8:
+        pw = 128;
+        ph = 64;
+        pbw = bw >> 1;
+        break;
+    case PSMCT32:
+    case PSMCT24:
+    case PSMZ32:
+    case PSMZ24:
+    case PSMT8H:
+    case PSMT4HL:
+    case PSMT4HH:
+        break;
+    default:
+        pw = 128;
+        ph = 128;
+        pbw = bw >> 1;
+        break;
+    }
+    const uint64_t first = uint64_t(y) / ph * pbw + uint64_t(x) / pw;
+    const uint64_t last = uint64_t(y + h - 1) / ph * pbw + uint64_t(x + w - 1) / pw;
+    const uint64_t lo = (uint64_t(bp) + first * 32) >> 5, hi = (uint64_t(bp) + last * 32 + 31) >> 5;
+    if (hi - lo + 1 >= kGsPages)
+        return {0, kGsPages};
+    return {uint32_t(lo & (kGsPages - 1)), uint32_t(hi - lo + 1)};
+}
+
+void gs_vram_stamp(const GsPageSpan &span) {
+    const uint64_t stamp = ++gs_write_clock;
+    for (uint32_t i = 0; i < span.count; ++i)
+        gs_page_stamp[(span.first + i) & (kGsPages - 1)] = stamp;
+}
+
+void gs_vram_mark_rect(int psm, uint32_t bp, uint32_t bw, int x, int y, int w, int h) {
+    gs_vram_stamp(gs_rect_pages(psm, bp, bw, x, y, w, h));
+}
+
+void gs_vram_mark_all() {
+    gs_vram_stamp({0, kGsPages});
+}
+
+uint64_t gs_span_stamp(const GsPageSpan &span) {
+    uint64_t stamp = 0;
+    for (uint32_t i = 0; i < span.count; ++i)
+        stamp = std::max(stamp, gs_page_stamp[(span.first + i) & (kGsPages - 1)]);
+    return stamp;
+}
 uint64_t gs_csr, gs_imr = 0xFF00, gs_pmode, gs_smode1, gs_smode2, gs_dispfb[2], gs_display[2],
                  gs_bgcolor, gs_extbuf;
 uint64_t gs_prims_drawn, gs_prim_kinds[8], gs_vertices;
@@ -475,6 +538,7 @@ uint32_t gif_stat() {
 void gs_init() {
     gs_vram = (uint32_t *)std::calloc(1u << 20, 4);
     ++gs_vram_gen;
+    gs_vram_mark_all();
     const char *l = std::getenv("TS_GS_LOG");
     if (l) {
         g_logf = std::fopen(l, "w");

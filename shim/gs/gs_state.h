@@ -3,6 +3,7 @@
 // backend (gs_draw.cpp).
 #pragma once
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <vector>
@@ -82,6 +83,25 @@ enum Psm {
 extern uint64_t gs_reg[0x80]; // by register number
 extern uint32_t *gs_vram;     // 1M words, 4 MB
 extern uint64_t gs_vram_gen;
+// Write stamps per 8 KB page, the write generation of the lifted texel cache. Each write to a page
+// takes the next value of gs_write_clock, so a texture is stale when the largest stamp over its
+// pages is not the one it was lifted at. gs_px_write stamps its page, and the transfer and draw
+// code stamp the pages a rectangle can touch.
+inline constexpr uint32_t kGsPages = 512;
+extern uint64_t gs_page_stamp[kGsPages];
+extern uint64_t gs_write_clock;
+struct GsPageSpan {
+    uint32_t first = 0, count = 0; // pages first, first + 1 and on, modulo kGsPages
+};
+GsPageSpan gs_rect_pages(int psm, uint32_t bp, uint32_t bw, int x, int y, int w, int h);
+void gs_vram_stamp(const GsPageSpan &span);
+void gs_vram_mark_rect(int psm, uint32_t bp, uint32_t bw, int x, int y, int w, int h);
+void gs_vram_mark_all();
+uint64_t gs_span_stamp(const GsPageSpan &span);
+inline void gs_stamp_word(uint32_t word) {
+    ++gs_vram_gen;
+    gs_page_stamp[(word >> 11) & (kGsPages - 1)] = ++gs_write_clock;
+}
 extern uint64_t gs_csr, gs_imr, gs_pmode, gs_smode1, gs_smode2, gs_dispfb[2], gs_display[2],
     gs_bgcolor, gs_extbuf;
 
@@ -250,17 +270,22 @@ inline uint32_t gs_px_read(int psm, uint32_t bp, uint32_t bw, int x, int y) {
 
 inline void gs_px_write(int psm, uint32_t bp, uint32_t bw, int x, int y, uint32_t val) {
     if (psm == PSMCT32) {
-        gs_vram[gs_word32(bp, bw, x, y)] = val;
+        const uint32_t word = gs_word32(bp, bw, x, y);
+        gs_vram[word] = val;
+        gs_stamp_word(word);
         return;
     }
     if (psm == PSMZ32) {
         const uint32_t page = (y >> 5) * bw + (x >> 6);
         const uint32_t blk = (kGsBt32[(y & 31) >> 3][(x & 63) >> 3] + bp + (page << 5)) ^ 24u;
         const uint32_t inblk = (((y & 7) >> 1) << 4) + gs_w32(x & 7, y & 1);
-        gs_vram[((blk << 6) + inblk) & 0xFFFFFu] = val;
+        const uint32_t zword = ((blk << 6) + inblk) & 0xFFFFFu;
+        gs_vram[zword] = val;
+        gs_stamp_word(zword);
         return;
     }
     const GsPixelLocation loc = gs_locate(psm, bp, bw, x, y);
+    gs_stamp_word(loc.word);
     uint32_t &word = gs_vram[loc.word];
     word = (word & ~(loc.mask << loc.shift)) | ((val & loc.mask) << loc.shift);
 }
@@ -278,6 +303,17 @@ inline void gs_native_packet(uint64_t id, uint64_t (&packet)[4]) {
     packet[3] = R_NATIVE_DRAW;
 }
 void draw_native_id(uint64_t id);
+
+// The texel lift: a guest texture and its CLUT decoded once from GS memory into a linear native
+// record, registered by content, and found again by descriptor while its pages are not written.
+// gs_lift_enabled false samples the guest way, the reference of the parity tests.
+extern bool gs_lift_enabled;
+extern uint64_t gs_lift_lifts, gs_lift_hits;
+size_t gs_lift_entries();
+// The handle of the TEX0 of a context at a mip level, or UINT32_MAX when it cannot lift.
+// gs_guest_texel is the texel the guest decoder gives at x and y, as 0xAABBGGRR.
+uint32_t gs_lift_handle(int ctx, int level);
+uint32_t gs_guest_texel(int ctx, int level, int x, int y);
 extern uint64_t gs_native_draws, gs_native_missed, gs_native_pixels;
 
 // the drawing backend: called by the register writes of gs.cpp

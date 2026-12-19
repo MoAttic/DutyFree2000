@@ -89,6 +89,7 @@ static void layouts() {
 static void target(int psm = PSMCT32) {
     std::memset(gs_reg, 0, sizeof gs_reg);
     std::memset(gs_vram, 0, 4 * 1024 * 1024);
+    gs_vram_mark_all();
     reg(R_FRAME_1, 2ull << 16 | uint64_t(psm) << 24);
     reg(R_ZBUF_1, 0x40 | 1ull << 32);
     reg(R_COLCLAMP, 1);
@@ -380,6 +381,7 @@ static void sprite_equivalence() {
         target(c.frame);
         for (unsigned i = 0; i < (1u << 20); ++i)
             gs_vram[i] = i * 0x9e3779b9u;
+        gs_vram_mark_all();
         reg(R_SCISSOR_1, 5 | 121ull << 16 | 3ull << 32 | 76ull << 48);
         reg(R_DIMX, 0x4765231047652310ull);
         reg(R_DTHE, c.linear);
@@ -429,6 +431,7 @@ static void modulated_strip(int palette_format, int frame, bool blend) {
     target(frame);
     for (unsigned i = 0; i < (1u << 20); ++i)
         gs_vram[i] = i * 0x9e3779b9u;
+    gs_vram_mark_all();
     reg(R_TEXA, 0x40ull | 0xbfull << 32);
     reg(R_TEX0_1, (tex0(0x1000, PSMT8, 7, 7) & ~(1ull << 35)) | 0x1800ull << 37 |
                       uint64_t(palette_format) << 51 | 1ull << 61);

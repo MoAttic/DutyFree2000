@@ -5,20 +5,25 @@
 // triangles, fans and sprites, with gouraud shading, perspective correct texture, the CLUT formats,
 // alpha test, depth test, alpha blending, fog, scissor and the frame mask.
 #include "gs/gs_state.h"
+#include "renderer/r_native.h"
 #include "renderer/r_public.h"
 #include "shim.h"
 #include "sys/sys_frame.h"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
 uint64_t gs_pixels_drawn;
+bool gs_lift_enabled = true;
+uint64_t gs_lift_lifts, gs_lift_hits;
 static uint64_t g_texture_samples, g_kinds[8], g_blended, g_atest_fail, g_ztest_fail;
 
 namespace {
@@ -38,6 +43,7 @@ bool g_clut_alpha128[2];
 bool g_clut_valid[2];
 uint64_t g_clut_key[2];
 uint64_t g_clut_gen[2];
+uint64_t g_clut_hash[2]; // of the loaded entries, part of the key of a lifted indexed texture
 uint32_t g_clut_cbp[2];
 // Last XYOFFSET vertical half-pixel parity rendered into each 512-page framebuffer slot (-1 =
 // unknown).
@@ -61,10 +67,10 @@ inline void record_fbp_field(const Ctx &c) {
     const int ofy_frac = static_cast<int>((c.xyoffset >> 32) & 0xFu);
     g_fbp_field[fbp_page] = (ofy_frac >= 8) ? 1 : 0;
 }
-inline Ctx context() {
+inline Ctx context_of(int ctx) {
     Ctx x;
     x.prim = REG(R_PRIM);
-    x.c = (x.prim >> 9) & 1;
+    x.c = ctx;
     x.tex0 = REG(x.c ? R_TEX0_2 : R_TEX0_1);
     x.tex1 = REG(x.c ? R_TEX1_2 : R_TEX1_1);
     x.clamp = REG(x.c ? R_CLAMP_2 : R_CLAMP_1);
@@ -76,6 +82,9 @@ inline Ctx context() {
     x.zbuf = REG(x.c ? R_ZBUF_2 : R_ZBUF_1);
     x.fba = REG(x.c ? R_FBA_2 : R_FBA_1);
     return x;
+}
+inline Ctx context() {
+    return context_of(static_cast<int>((REG(R_PRIM) >> 9) & 1));
 }
 
 inline uint32_t expand5(uint32_t v) {
@@ -189,6 +198,10 @@ void load_clut(int c, uint64_t tex0) {
         }
     }
     g_clut_alpha128[c] = (alpha_diff == 0u);
+    uint64_t hash = 1469598103934665603ull;
+    for (int i = 0; i < n; ++i)
+        hash = (hash ^ g_clut[c][i]) * 1099511628211ull;
+    g_clut_hash[c] = hash;
     g_clut_key[c] = key;
     g_clut_gen[c] = gs_vram_gen;
     g_clut_cbp[c] = cbp;
@@ -205,6 +218,7 @@ struct TexLevel {
     const uint16_t *col_lut;
     const uint16_t *row_hi_lut;
     bool fast_repeat;
+    const uint32_t *lift; // linear 0xAABBGGRR texels of w by h when lifted, else null
 };
 
 struct Tex {
@@ -213,6 +227,8 @@ struct Tex {
     const uint32_t *palette;
     const __m128 *palette_f;
     bool palette_alpha128;
+    bool lifted; // every level reads its lift, so the swizzled fast paths stay off
+    uint64_t palette_hash;
     bool tcc, mag_linear, fixed_lod, single_filter;
     int min_filter, max_level, lod_scale;
     float lod_bias;
@@ -251,6 +267,9 @@ inline uint32_t texel(const Tex &t, const TexLevel &level, int u, int v) {
     u = wrap1(u, t.wms, level.w, level.minu, level.maxu);
     v = wrap1(v, t.wmt, level.h, level.minv, level.maxv);
     ++g_texture_samples;
+    if (level.lift && static_cast<unsigned>(u) < static_cast<unsigned>(level.w) &&
+        static_cast<unsigned>(v) < static_cast<unsigned>(level.h))
+        return level.lift[static_cast<size_t>(v) * level.w + u];
     return texture_color(t, gs_px_read(t.psm, level.tbp, level.tbw, u, v));
 }
 
@@ -510,7 +529,7 @@ inline void sample_level(const Tex &t, int index, bool linear, float u, float v,
         a = c >> 24;
         return;
     }
-    if (t.psm == PSMT8 && t.cps == PSMCT32) {
+    if (t.psm == PSMT8 && t.cps == PSMCT32 && !t.lifted) {
         float rgba[4];
         _mm_storeu_ps(rgba, linear8_level(t, level, t.palette_f, u, v, g_texture_samples));
         r = rgba[0];
@@ -538,7 +557,7 @@ inline void sample_level(const Tex &t, int index, bool linear, float u, float v,
     }
     // Wrap each axis once per pair of taps.
     uint32_t c00, c10, c01, c11;
-    if (t.psm == PSMCT32) {
+    if (t.psm == PSMCT32 && !t.lifted) {
         const int x0 = wrap1(u0, t.wms, level.w, level.minu, level.maxu);
         const int x1 = wrap1(u0 + 1, t.wms, level.w, level.minu, level.maxu);
         const int y0 = wrap1(v0, t.wmt, level.h, level.minv, level.maxv);
@@ -994,6 +1013,133 @@ inline void put_vertex_pixel(const Target &T, const Scanline &line, int x, int y
     });
 }
 
+// ---- the texel lift ----
+// A texture level and its CLUT, decoded once from the swizzled pages by the guest decoder itself
+// (texture_color over gs_px_read), so a lifted texel is the texel the guest path returns. The key
+// holds everything the decode reads besides the pages: format, base, width, size, the alpha rules
+// and the CLUT entries. The pages are watched by their write stamps. An entry whose pages were
+// written is lifted again, and register_texture gives the same handle when the content is equal.
+// The cache has no fixed count: one entry per descriptor ever seen.
+struct LiftEntry {
+    dfs::renderer::TextureHandle handle;
+    uint64_t epoch, stamp, checked;
+};
+std::map<std::array<uint64_t, 3>, LiftEntry> g_lift;
+GsPageSpan g_dirty[2]; // the pages the draw in flight writes, never lifted from
+int g_dirty_n;
+
+inline bool spans_overlap(const GsPageSpan &a, const GsPageSpan &b) {
+    if (!a.count || !b.count)
+        return false;
+    return ((b.first - a.first) & (kGsPages - 1)) < a.count ||
+           ((a.first - b.first) & (kGsPages - 1)) < b.count;
+}
+
+dfs::renderer::TextureHandle lift_level(const Tex &t, const TexLevel &l, const uint32_t *&texels) {
+    namespace renderer = dfs::renderer;
+    texels = nullptr;
+    if (!gs_lift_enabled || l.w > 1024 || l.h > 1024)
+        return renderer::kNoTexture;
+    const GsPageSpan span = gs_rect_pages(t.psm, l.tbp, l.tbw, 0, 0, l.w, l.h);
+    for (int i = 0; i < g_dirty_n; ++i)
+        if (spans_overlap(span, g_dirty[i]))
+            return renderer::kNoTexture;
+    const std::array<uint64_t, 3> key = {
+        static_cast<uint64_t>(t.psm) | static_cast<uint64_t>(t.cps) << 8 |
+            static_cast<uint64_t>(t.aem) << 12 | static_cast<uint64_t>(t.ta0) << 16 |
+            static_cast<uint64_t>(t.ta1) << 24 | static_cast<uint64_t>(l.tbp) << 32 |
+            static_cast<uint64_t>(l.tbw) << 48,
+        static_cast<uint64_t>(l.w) | static_cast<uint64_t>(l.h) << 16, t.palette_hash};
+    const uint64_t epoch = renderer::registry_epoch();
+    const auto found = g_lift.find(key);
+    if (found != g_lift.end() && found->second.epoch == epoch) {
+        LiftEntry &e = found->second;
+        if (e.checked == gs_write_clock || gs_span_stamp(span) == e.stamp) {
+            if (const renderer::Texture *tx = renderer::texture(e.handle)) {
+                e.checked = gs_write_clock;
+                ++gs_lift_hits;
+                texels = tx->texels.data();
+                return e.handle;
+            }
+        }
+    }
+    std::vector<uint32_t> px(static_cast<size_t>(l.w) * static_cast<size_t>(l.h));
+    for (int y = 0; y < l.h; ++y)
+        for (int x = 0; x < l.w; ++x)
+            px[static_cast<size_t>(y) * l.w + x] =
+                texture_color(t, gs_px_read(t.psm, l.tbp, l.tbw, x, y));
+    const renderer::TextureHandle handle = renderer::register_texture(l.w, l.h, px);
+    const renderer::Texture *tx = renderer::texture(handle);
+    if (!tx)
+        return renderer::kNoTexture;
+    ++gs_lift_lifts;
+    g_lift[key] = {handle, epoch, gs_span_stamp(span), gs_write_clock};
+    texels = tx->texels.data();
+    return handle;
+}
+
+// Points every level at its lift. One level that cannot lift leaves the whole texture on the guest
+// path, so a draw never mixes the two across mip levels.
+void lift_tex(Tex &t) {
+    t.lifted = false;
+    for (TexLevel &l : t.levels)
+        l.lift = nullptr;
+    if (!gs_lift_enabled)
+        return;
+    for (int i = 0; i <= t.max_level; ++i) {
+        const uint32_t *texels = nullptr;
+        if (lift_level(t, t.levels[i], texels) == dfs::renderer::kNoTexture) {
+            for (TexLevel &l : t.levels)
+                l.lift = nullptr;
+            return;
+        }
+        t.levels[i].lift = texels;
+    }
+    for (int i = 0; i <= t.max_level; ++i)
+        t.levels[i].fast_repeat = false;
+    t.lifted = true;
+}
+
+// Stamps the pages a draw can write, the frame and depth buffers under the primitive and the
+// scissor, before the draw runs. A texture on those pages is stale from here, and a draw never
+// samples a lift of its own target.
+void note_draw_writes(const Ctx &c) {
+    g_dirty_n = 0;
+    const int sx0 = static_cast<int>(c.scissor & 0x7FF),
+              sx1 = static_cast<int>((c.scissor >> 16) & 0x7FF),
+              sy0 = static_cast<int>((c.scissor >> 32) & 0x7FF),
+              sy1 = static_cast<int>((c.scissor >> 48) & 0x7FF);
+    float lo_x = 1e9f, hi_x = -1e9f, lo_y = 1e9f, hi_y = -1e9f;
+    for (int i = 0; i < g_n; ++i) {
+        const float x = std::clamp(g_q[i].x, -4096.0f, 4096.0f);
+        const float y = std::clamp(g_q[i].y, -4096.0f, 4096.0f);
+        lo_x = std::min(lo_x, x);
+        hi_x = std::max(hi_x, x);
+        lo_y = std::min(lo_y, y);
+        hi_y = std::max(hi_y, y);
+    }
+    const int x0 = std::max(static_cast<int>(std::floor(lo_x)) - 1, sx0),
+              x1 = std::min(static_cast<int>(std::ceil(hi_x)) + 1, sx1),
+              y0 = std::max(static_cast<int>(std::floor(lo_y)) - 1, sy0),
+              y1 = std::min(static_cast<int>(std::ceil(hi_y)) + 1, sy1);
+    if (x1 < x0 || y1 < y0)
+        return;
+    int fpsm = static_cast<int>((c.frame >> 24) & 63);
+    if (fpsm == 0x1B)
+        fpsm = PSMCT32;
+    const uint32_t fbw = std::max<uint32_t>(1, static_cast<uint32_t>((c.frame >> 16) & 63));
+    g_dirty[g_dirty_n++] = gs_rect_pages(fpsm, static_cast<uint32_t>(c.frame & 0x1FF) * 32, fbw, x0,
+                                         y0, x1 - x0 + 1, y1 - y0 + 1);
+    if (!((c.zbuf >> 32) & 1))
+        g_dirty[g_dirty_n++] = gs_rect_pages(static_cast<int>(((c.zbuf >> 24) & 15) | 0x30),
+                                             static_cast<uint32_t>(c.zbuf & 0x1FF) * 32, fbw, x0,
+                                             y0, x1 - x0 + 1, y1 - y0 + 1);
+    for (int i = 0; i < g_dirty_n; ++i)
+        gs_vram_stamp(g_dirty[i]);
+}
+
+void setup_tex(Tex &t, const Ctx &c);
+
 Target make_target(const Ctx &c, bool tme, bool abe, bool fge) {
     Target T{};
     T.fpsm = (c.frame >> 24) & 63;
@@ -1050,9 +1196,17 @@ Target make_target(const Ctx &c, bool tme, bool abe, bool fge) {
     T.fogcol = (uint32_t)REG(R_FOGCOL) & 0xFFFFFF;
     T.fba = c.fba & 1;
     if (tme) {
-        Tex &t = T.tex;
+        setup_tex(T.tex, c);
+        lift_tex(T.tex);
+    }
+    return T;
+}
+
+void setup_tex(Tex &t, const Ctx &c) {
+    {
         t.psm = (c.tex0 >> 20) & 63;
         t.palette = gs_psm_bits(t.psm) <= 8 ? g_clut[c.c] : nullptr;
+        t.palette_hash = t.palette ? g_clut_hash[c.c] : 0;
         t.palette_f = t.palette ? g_clut_f[c.c] : nullptr;
         t.palette_alpha128 = t.palette ? g_clut_alpha128[c.c] : false;
         t.cps = t.palette ? (c.tex0 >> 51) & 15 : t.psm;
@@ -1107,7 +1261,6 @@ Target make_target(const Ctx &c, bool tme, bool abe, bool fge) {
                 level.col_lut && level.row_hi_lut && (level.tbp_bytes + span_bytes <= 0x400000u);
         }
     }
-    return T;
 }
 
 template <bool Blend16 = false, bool MaskDepth = false>
@@ -1689,8 +1842,8 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
     const bool dst_blend =
         abe && !T.pabe && T.ab_a == 0 && (T.ab_b == 1 || T.ab_b == 2) && T.ab_c == 0 && T.ab_d == 1;
     const bool modulated =
-        tme && linear_mips && T.tex.psm == PSMT8 && T.tex.tfx == 0 && T.tex.tcc && !fge && !T.ate &&
-        !T.date && !T.fbmask && (T.fpsm == PSMCT16 || T.fpsm == PSMCT32) &&
+        tme && !T.tex.lifted && linear_mips && T.tex.psm == PSMT8 && T.tex.tfx == 0 && T.tex.tcc &&
+        !fge && !T.ate && !T.date && !T.fbmask && (T.fpsm == PSMCT16 || T.fpsm == PSMCT32) &&
         (!abe || source_only || dst_blend) && (!T.zte || T.ztst == 2 || T.ztst == 1);
     const bool check_gequal = T.zte && T.ztst == 2;
     const bool write_z = !T.zmsk;
@@ -2013,7 +2166,7 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
     const auto &level = tex.levels[0];
     const bool linear = tex.single_filter || lod <= 0 ? tex.mag_linear : tex.min_filter == 1;
     const bool indexed = tex.psm == PSMT8 || tex.psm == PSMT4;
-    bool cached = tme && (indexed || tex.psm == PSMCT32 || tex.psm == PSMCT16) &&
+    bool cached = tme && !tex.lifted && (indexed || tex.psm == PSMCT32 || tex.psm == PSMCT16) &&
                   (tex.single_filter || lod <= 0 || tex.min_filter < 2);
     const bool simple = simple_sprite(T);
     const uint32_t z = std::min(b.z, T.zmax);
@@ -2285,6 +2438,27 @@ void draw_prim_changed() {
     g_n = 0;
 }
 
+size_t gs_lift_entries() {
+    return g_lift.size();
+}
+
+uint32_t gs_lift_handle(int ctx, int level) {
+    Tex t{};
+    setup_tex(t, context_of(ctx));
+    g_dirty_n = 0;
+    const uint32_t *texels = nullptr;
+    if (level < 0 || level > t.max_level)
+        return dfs::renderer::kNoTexture;
+    return lift_level(t, t.levels[level], texels);
+}
+
+uint32_t gs_guest_texel(int ctx, int level, int x, int y) {
+    Tex t{};
+    setup_tex(t, context_of(ctx));
+    const TexLevel &l = t.levels[level];
+    return texture_color(t, gs_px_read(t.psm, l.tbp, l.tbw, x, y));
+}
+
 void draw_vertex_kick(int reg, bool kick) {
     Ctx c = context();
     uint64_t xyz = REG(reg);
@@ -2341,6 +2515,7 @@ void draw_vertex_kick(int reg, bool kick) {
     if (g_n < need || !kick)
         return;
     record_fbp_field(c);
+    note_draw_writes(c);
     ++gs_prims_drawn;
     ++g_kinds[type];
     gs_prim_kinds[type & 7]++;

@@ -60,6 +60,7 @@ static void play(const std::vector<Step> &steps) {
 static void target(int psm = PSMCT32) {
     std::memset(gs_reg, 0, sizeof gs_reg);
     std::memset(gs_vram, 0, 4 * 1024 * 1024);
+    gs_vram_mark_all();
     reg(R_FRAME_1, 2ull << 16 | uint64_t(psm) << 24);
     reg(R_ZBUF_1, 0x40 | 1ull << 32);
     reg(R_COLCLAMP, 1);

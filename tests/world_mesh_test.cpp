@@ -65,6 +65,7 @@ static void play(const std::vector<Step> &steps) {
 static void target() {
     std::memset(gs_reg, 0, sizeof gs_reg);
     std::memset(gs_vram, 0, 4 * 1024 * 1024);
+    gs_vram_mark_all();
     reg(R_FRAME_1, 2ull << 16);
     reg(R_ZBUF_1, 0x40);
     reg(R_COLCLAMP, 1);
