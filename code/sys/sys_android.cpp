@@ -2,6 +2,7 @@
 #include "sys_public.h"
 #include "sys_audio_lifecycle.h"
 #include "sys_gles.h"
+#include "sys_overlay.h"
 #include <aaudio/AAudio.h>
 #include <android/log.h>
 #include <android/native_window.h>
@@ -75,6 +76,7 @@ static NativeInput input;
 static std::vector<uint32_t> pending_pixels;
 static Size pending_size{};
 static Presentation pending_presentation{};
+static OverlayFrame pending_overlay;
 static uint64_t pending_seq = 0;
 static bool presenter_started = false;
 static std::atomic<bool> paused_flag{false};
@@ -98,6 +100,7 @@ static void android_presenter_loop() {
     std::vector<uint32_t> local;
     Size local_size{};
     Presentation local_presentation{};
+    OverlayFrame local_overlay;
     uint64_t presented = 0;
     GlesPresenter gles;
     for (;;) {
@@ -119,12 +122,15 @@ static void android_presenter_loop() {
             local.swap(pending_pixels);
             local_size = pending_size;
             local_presentation = pending_presentation;
+            local_overlay.design = pending_overlay.design;
+            local_overlay.runs.swap(pending_overlay.runs);
+            pending_overlay.runs.clear();
             presented = pending_seq;
         }
         // The frame is uploaded straight from the handed over pixels as a texture. Nothing is written into a locked
         // window buffer. A failed present drops the context and the next frame builds a new one.
         if (win && local_size.w > 0 && local_size.h > 0 && local.size() == size_t(local_size.w) * local_size.h)
-            gles.present(win, local.data(), local_size, local_presentation);
+            gles.present(win, local.data(), local_size, local_presentation, local_overlay.empty() ? nullptr : &local_overlay);
         if (win) ANativeWindow_release(win);
     }
 }
@@ -167,7 +173,7 @@ void android_input(NativeInput value) {
     input = value;
 }
 
-NativeInput native_frame(const uint32_t *pixels, Size size, Presentation presentation) {
+NativeInput native_frame(const uint32_t *pixels, Size size, Presentation presentation, const OverlayFrame *overlay) {
     std::unique_lock lock(surface_mutex);
     if (surface == nullptr || paused_flag.load(std::memory_order_acquire)) {
         const uint64_t start = monotonic_ns();
@@ -185,6 +191,9 @@ NativeInput native_frame(const uint32_t *pixels, Size size, Presentation present
     std::memcpy(pending_pixels.data(), pixels, count * sizeof(uint32_t));
     pending_size = size;
     pending_presentation = presentation;
+    // The quads are copied. The texels stay with the registry, which keeps them until it is cleared.
+    if (overlay) pending_overlay = *overlay;
+    else pending_overlay.runs.clear();
     ++pending_seq;
     ready.notify_one();
     NativeInput result = input;

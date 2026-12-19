@@ -28,6 +28,7 @@ std::string key_name(int code);
 
 struct Size { int w, h; };
 struct Rect { int x, y, w, h; };
+struct OverlayFrame;
 // Where the displayed frame goes in an output: the whole output, or the largest 16 by 9 area centered in it.
 inline Rect fit_output(Size output, bool widescreen) {
     const int width = output.w > 0 ? output.w : 0, height = output.h > 0 ? output.h : 0;
@@ -62,8 +63,10 @@ struct NativeInput {
     std::array<int, 4> axes{128, 128, 128, 128};
     Size output{0, 0};  // the window in pixels, zero when not known yet
 };
-// Hands the frame to the presenter thread, which uploads it as a GLES texture. Returns the latest input.
-NativeInput native_frame(const uint32_t *pixels, Size size, Presentation presentation);
+// Hands the frame to the presenter thread, which uploads it as a GLES texture. A menu or counter overlay goes with it
+// as native quads, drawn by the presenter over the placed frame with cached GL textures. Returns the latest input.
+NativeInput native_frame(const uint32_t *pixels, Size size, Presentation presentation,
+                         const OverlayFrame *overlay = nullptr);
 std::filesystem::path preferences();
 void audio_suspend();
 void audio_resume();
@@ -75,19 +78,12 @@ void android_input(NativeInput input);
 #endif
 struct Display { Size size; int mode; bool vsync; };
 enum class PadType { Unknown, Xbox, Switch, PS4, PS5, PS3 };
-void fill(Rect rect, uint32_t rgba);
-void clip(const Rect *rect);
-bool atlas_ready();
-bool upload_atlas(const void *pixels, Size size);
-void draw_icon(Rect source, Rect dest);
-bool font_ready();
-bool upload_font(const void *pixels, Size size);
-void draw_glyph(Rect source, Rect dest, uint32_t rgba);
-bool button_labels();
-#ifndef TS_WITH_SDL
-void soft_bind(uint32_t *pixels, Size size);
-#endif
+inline bool button_labels() { return true; }
 #ifdef TS_WITH_SDL
+// Draws the native UI overlay over the displayed frame on the GPU, quads in the design space of the frame placed over
+// the whole output. Textures upload once per key and stay cached. False when no GPU device is open, and then no
+// pixels are touched.
+bool draw_overlay(const OverlayFrame &frame);
 void open_window(Size size);
 bool window_open();
 Size window_size();

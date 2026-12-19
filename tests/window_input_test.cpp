@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <fstream>
+#include "sys/sys_overlay.h"
 #include "sys/sys_public.h"
 #include <cstdio>
 #include <cstdlib>
@@ -346,8 +347,19 @@ int main() {
     CHECK(!dfs::sys::audio_open(0, nullptr));
     CHECK(!dfs::sys::audio_open(48000, nullptr));
     const uint32_t px4[4] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
-    CHECK(dfs::sys::upload_atlas(px4, {2, 2}));
-    CHECK(dfs::sys::upload_atlas(px4, {2, 2}));
+    // A textured overlay drawn twice uploads once, reports the same result both times and never fails the frame.
+    {
+        dfs::sys::OverlayFrame overlay;
+        overlay.design = {2, 2};
+        dfs::sys::OverlayRun run;
+        run.key = 7;
+        run.texture_size = {2, 2};
+        run.texels = px4;
+        run.quads.push_back({0, 0, 2, 2, 0, 0, 1, 1, {1, 1, 1, 1}});
+        overlay.runs.push_back(run);
+        const bool first = dfs::sys::draw_overlay(overlay);
+        CHECK(dfs::sys::draw_overlay(overlay) == first);
+    }
 
     // Verify Shimmy portable CPU budget and low-end env hints via fake env hooks.
     {

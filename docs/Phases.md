@@ -31,11 +31,23 @@ with `DF_FRAMESTATS_FIELDS` for the length and `DF_TELEMETRY_OUT` to keep the li
 - Presentation: the displayed frame becomes a texture on a hardware path (SDL GPU on desktop, GLES on Android)
   instead of a CPU copy into a locked window buffer. Scaling, brightness, the options menu and the HUD draw there.
   Built: desktop presents through an SDL texture and Android through `code/sys/sys_gles.cpp` (EGL and GLES 2), both
-  placed by `sys::fit_output`. Filter and brightness are GPU parameters (`sys::Presentation`). Only a menu or the
-  frame counter still composes pixels on the CPU, until those draw as native quads.
+  placed by `sys::fit_output`. Filter and brightness are GPU parameters (`sys::Presentation`). The menu and the
+  frame counter no longer compose pixels on the CPU: they draw as native quads over that frame (see UI below).
 - World: level geometry, sky, effects and texels are read from guest records once into native records, then drawn
   as native meshes. Each record type moves alone and is checked against the guest picture.
-- UI: menus, fonts and the HUD submit native quads in a design space with the origin at the top left.
+- UI: menus, fonts and the HUD submit native quads in a design space with the origin at the top left. Built for the
+  Options Menu and the FPS counter:
+  - `MenuRenderer` draws through `ui::QuadSink`. `renderer::NativeQuadSink` (`code/renderer/r_ui.h`) registers the
+    canonical font atlas and the prompt atlas once with `register_texture` and `register_material`, cuts quads to the
+    panel, and submits each ordered run with `submit_quads`. No count is fixed.
+  - `renderer::build_overlay` returns a `sys::OverlayFrame` (`code/sys/sys_overlay.h`) and frees old draws.
+    `sys::OverlayPainter` places it and feeds an `OverlayDevice` that uploads each texture once.
+  - Desktop draws it with SDL3 `RenderGeometry` and cached textures (`sys::draw_overlay`). Android hands it through
+    `native_frame` to `sys_gles.cpp`, one GLES 2 textured program with cached GL textures. Frame pixels go up
+    untouched, so the CPU scratch copy and blend are gone.
+  - Without a GPU device `sys::draw_overlay` returns false and touches nothing. `SoftCanvas` rasterizes the same
+    quads for headless use (`renderer::composite_soft`).
+  - `tests/native_ui_test.cpp` proves emission, one font texture, layout parity, the panel cut and GPU submission.
 
 ## Phase 4: native simulation tick and audio
 

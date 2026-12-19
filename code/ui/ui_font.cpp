@@ -181,7 +181,12 @@ bool load_game_font_from_ram(const uint8_t *ram, size_t ram_size, uint32_t fonts
     return out.valid();
 }
 
+static uint64_t g_generation = 0;
+
+uint64_t game_font_generation() { return g_generation; }
+
 void set_game_font(GameFont font) {
+    ++g_generation;
     if (font.valid()) g_game_font = std::move(font);
     else g_game_font.reset();
 }
@@ -191,6 +196,7 @@ const GameFont *game_font() {
 }
 
 void clear_game_font() {
+    ++g_generation;
     g_game_font.reset();
 }
 

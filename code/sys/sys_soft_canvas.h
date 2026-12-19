@@ -1,37 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "sys_overlay.h"
 #include "sys_public.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
-#include <cstring>
-#include <vector>
 
 namespace dfs::sys {
 
-// Software 2D overlay canvas over 0xAABBGGRR framebuffers for non-SDL platforms.
+// The software fallback for the native overlay where no GPU device exists, such as headless tests. It rasterizes the
+// same quads the GPU devices draw into a 0xAABBGGRR framebuffer. A GPU host never uses it.
 struct SoftCanvas {
     uint32_t *pixels = nullptr;
     Size size{};
-    bool has_clip = false;
-    Rect clip_rect{};
-    std::vector<uint32_t> atlas;
-    Size atlas_size{};
-    std::vector<uint32_t> font_atlas;
-    Size font_size{};
 
     void bind(uint32_t *buffer, Size s) {
         pixels = buffer;
         size = s;
-        has_clip = false;
-    }
-
-    void clip(const Rect *rect) {
-        if (!rect) {
-            has_clip = false;
-            return;
-        }
-        has_clip = true;
-        clip_rect = *rect;
     }
 
     static uint32_t blend_pixel(uint32_t dst, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
@@ -47,119 +32,50 @@ struct SoftCanvas {
         return 0xff000000u | (ob << 16) | (og << 8) | or_;
     }
 
-    void fill(Rect rect, uint32_t rrggbbaa) {
-        if (!pixels || size.w <= 0 || size.h <= 0 || rect.w <= 0 || rect.h <= 0) return;
-        int x0 = std::max(0, rect.x);
-        int y0 = std::max(0, rect.y);
-        int x1 = std::min(size.w, rect.x + rect.w);
-        int y1 = std::min(size.h, rect.y + rect.h);
-        if (has_clip) {
-            x0 = std::max(x0, clip_rect.x);
-            y0 = std::max(y0, clip_rect.y);
-            x1 = std::min(x1, clip_rect.x + clip_rect.w);
-            y1 = std::min(y1, clip_rect.y + clip_rect.h);
-        }
-        if (x0 >= x1 || y0 >= y1) return;
-        const uint32_t r = rrggbbaa >> 24;
-        const uint32_t g = (rrggbbaa >> 16) & 255u;
-        const uint32_t b = (rrggbbaa >> 8) & 255u;
-        const uint32_t a = rrggbbaa & 255u;
-        if (a == 0) return;
-        if (a == 255) {
-            const uint32_t solid = 0xff000000u | (b << 16) | (g << 8) | r;
-            for (int y = y0; y < y1; ++y)
-                std::fill(pixels + y * size.w + x0, pixels + y * size.w + x1, solid);
-            return;
-        }
-        for (int y = y0; y < y1; ++y) {
-            uint32_t *row = pixels + y * size.w;
-            for (int x = x0; x < x1; ++x) row[x] = blend_pixel(row[x], r, g, b, a);
-        }
-    }
-
-    bool atlas_ready() const { return !atlas.empty(); }
-
-    bool upload_atlas(const void *rgba32, Size s) {
-        if (!rgba32 || s.w <= 0 || s.h <= 0) return false;
-        atlas_size = s;
-        atlas.resize(size_t(s.w) * s.h);
-        std::memcpy(atlas.data(), rgba32, atlas.size() * sizeof(uint32_t));
-        return true;
-    }
-
-    void draw_icon(Rect src, Rect dst) {
-        if (!pixels || atlas.empty() || size.w <= 0 || size.h <= 0 ||
-            src.w <= 0 || src.h <= 0 || dst.w <= 0 || dst.h <= 0)
-            return;
-        int x0 = std::max(0, dst.x);
-        int y0 = std::max(0, dst.y);
-        int x1 = std::min(size.w, dst.x + dst.w);
-        int y1 = std::min(size.h, dst.y + dst.h);
-        if (has_clip) {
-            x0 = std::max(x0, clip_rect.x);
-            y0 = std::max(y0, clip_rect.y);
-            x1 = std::min(x1, clip_rect.x + clip_rect.w);
-            y1 = std::min(y1, clip_rect.y + clip_rect.h);
-        }
-        if (x0 >= x1 || y0 >= y1) return;
-        for (int y = y0; y < y1; ++y) {
-            const int sy = std::clamp(src.y + (y - dst.y) * src.h / dst.h, 0, atlas_size.h - 1);
-            uint32_t *out = pixels + y * size.w;
-            const uint32_t *in = atlas.data() + sy * atlas_size.w;
-            for (int x = x0; x < x1; ++x) {
-                const int sx = std::clamp(src.x + (x - dst.x) * src.w / dst.w, 0, atlas_size.w - 1);
-                const uint32_t px = in[sx];
-                out[x] = blend_pixel(out[x], px & 255u, (px >> 8) & 255u, (px >> 16) & 255u, px >> 24);
+    // Draws the frame with the design space placed over the whole bound buffer. Textured quads sample nearest and are
+    // tinted by the vertex color. Returns the number of quads that reached a pixel row.
+    size_t draw_overlay(const OverlayFrame &frame) {
+        if (!pixels || size.w <= 0 || size.h <= 0 || frame.design.w <= 0 || frame.design.h <= 0) return 0;
+        const float sx = float(size.w) / float(frame.design.w), sy = float(size.h) / float(frame.design.h);
+        size_t drawn = 0;
+        for (const auto &run : frame.runs) {
+            const bool textured = run.key != 0;
+            if (textured && (!run.texels || run.texture_size.w <= 0 || run.texture_size.h <= 0)) continue;
+            for (const auto &q : run.quads) {
+                const float fx0 = q.x * sx, fy0 = q.y * sy, fx1 = (q.x + q.width) * sx, fy1 = (q.y + q.height) * sy;
+                if (!(fx1 > fx0) || !(fy1 > fy0)) continue;
+                const int x0 = std::max(0, int(std::lround(fx0))), y0 = std::max(0, int(std::lround(fy0)));
+                const int x1 = std::min(size.w, int(std::lround(fx1))), y1 = std::min(size.h, int(std::lround(fy1)));
+                if (x0 >= x1 || y0 >= y1) continue;
+                ++drawn;
+                const uint32_t tr = tint(q.color[0]), tg = tint(q.color[1]), tb = tint(q.color[2]), ta = tint(q.color[3]);
+                for (int y = y0; y < y1; ++y) {
+                    uint32_t *out = pixels + size_t(y) * size.w;
+                    int ty = 0;
+                    if (textured) {
+                        const float v = q.v0 + (q.v1 - q.v0) * ((float(y) + 0.5f - fy0) / (fy1 - fy0));
+                        ty = std::clamp(int(v * float(run.texture_size.h)), 0, run.texture_size.h - 1);
+                    }
+                    for (int x = x0; x < x1; ++x) {
+                        uint32_t r = tr, g = tg, b = tb, a = ta;
+                        if (textured) {
+                            const float u = q.u0 + (q.u1 - q.u0) * ((float(x) + 0.5f - fx0) / (fx1 - fx0));
+                            const int tx = std::clamp(int(u * float(run.texture_size.w)), 0, run.texture_size.w - 1);
+                            const uint32_t px = run.texels[size_t(ty) * run.texture_size.w + tx];
+                            r = (px & 255u) * tr / 255u;
+                            g = ((px >> 8) & 255u) * tg / 255u;
+                            b = ((px >> 16) & 255u) * tb / 255u;
+                            a = (px >> 24) * ta / 255u;
+                        }
+                        out[x] = blend_pixel(out[x], r, g, b, a);
+                    }
+                }
             }
         }
+        return drawn;
     }
 
-    bool font_ready() const { return !font_atlas.empty(); }
-
-    bool upload_font(const void *rgba32, Size s) {
-        if (!rgba32 || s.w <= 0 || s.h <= 0) return false;
-        font_size = s;
-        font_atlas.resize(size_t(s.w) * size_t(s.h));
-        std::memcpy(font_atlas.data(), rgba32, font_atlas.size() * sizeof(uint32_t));
-        return true;
-    }
-
-    void draw_glyph(Rect src, Rect dst, uint32_t rrggbbaa) {
-        if (!pixels || font_atlas.empty() || size.w <= 0 || size.h <= 0 ||
-            src.w <= 0 || src.h <= 0 || dst.w <= 0 || dst.h <= 0)
-            return;
-        const uint32_t ta = rrggbbaa & 255u;
-        if (ta == 0) return;
-        int x0 = std::max(0, dst.x);
-        int y0 = std::max(0, dst.y);
-        int x1 = std::min(size.w, dst.x + dst.w);
-        int y1 = std::min(size.h, dst.y + dst.h);
-        if (has_clip) {
-            x0 = std::max(x0, clip_rect.x);
-            y0 = std::max(y0, clip_rect.y);
-            x1 = std::min(x1, clip_rect.x + clip_rect.w);
-            y1 = std::min(y1, clip_rect.y + clip_rect.h);
-        }
-        if (x0 >= x1 || y0 >= y1) return;
-        const uint32_t tr = rrggbbaa >> 24;
-        const uint32_t tg = (rrggbbaa >> 16) & 255u;
-        const uint32_t tb = (rrggbbaa >> 8) & 255u;
-        for (int y = y0; y < y1; ++y) {
-            const int sy = std::clamp(src.y + (y - dst.y) * src.h / dst.h, 0, font_size.h - 1);
-            uint32_t *out = pixels + y * size.w;
-            const uint32_t *in = font_atlas.data() + sy * font_size.w;
-            for (int x = x0; x < x1; ++x) {
-                const int sx = std::clamp(src.x + (x - dst.x) * src.w / dst.w, 0, font_size.w - 1);
-                const uint32_t px = in[sx];
-                const uint32_t a = ((px >> 24) * ta) / 255u;
-                if (a == 0) continue;
-                const uint32_t r = ((px & 255u) * tr) / 255u;
-                const uint32_t g = (((px >> 8) & 255u) * tg) / 255u;
-                const uint32_t b = (((px >> 16) & 255u) * tb) / 255u;
-                out[x] = blend_pixel(out[x], r, g, b, a);
-            }
-        }
-    }
+    static uint32_t tint(float channel) { return uint32_t(std::clamp(channel, 0.f, 1.f) * 255.f + 0.5f); }
 
     static void apply_brightness(uint32_t *buffer, size_t count, int brightness) {
         if (!buffer || brightness >= 100) return;

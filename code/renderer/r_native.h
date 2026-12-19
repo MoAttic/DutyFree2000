@@ -44,6 +44,9 @@ size_t texture_count();
 size_t material_count();
 // Drops every texture, material and draw. Handles from before are dead.
 void registry_clear();
+// Starts at 1 and grows by one at each registry_clear. A cache of what a handle drew keys on epoch and handle, so a
+// handle from before a clear never matches a new texture.
+uint64_t registry_epoch();
 
 // A 2D quad for UI and fonts in a design space with the origin at the top left. Source is in texels of the
 // material's texture and ignored when it has none.

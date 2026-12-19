@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "renderer/r_public.h"
+#include "renderer/r_ui.h"
 #include "sys/sys_soft_canvas.h"
 #include "ui/ui_public.h"
 #include <cassert>
+#include <cstring>
 #include <fstream>
 #include <vector>
 
@@ -12,30 +14,36 @@ static void test_soft_canvas_and_native_menu_keys() {
     std::vector<uint32_t> fb(16 * 16, 0xff204060u);
     dfs::sys::SoftCanvas canvas;
     canvas.bind(fb.data(), {16, 16});
-    const dfs::sys::Rect clip{2, 2, 6, 6};
-    canvas.clip(&clip);
-    canvas.fill({0, 0, 16, 16}, 0xff0000ffu); // opaque red in RRGGBBAA -> 0xff0000ff in AABBGGRR
+    // The software fallback rasterizes the same native quads the GPU draws. An untextured opaque red quad:
+    dfs::sys::OverlayFrame frame;
+    frame.design = {16, 16};
+    dfs::sys::OverlayRun fills;
+    dfs::sys::OverlayQuad red;
+    red.x = 2, red.y = 2, red.width = 6, red.height = 6;
+    red.color[0] = 1, red.color[1] = 0, red.color[2] = 0, red.color[3] = 1;
+    fills.quads.push_back(red);
+    frame.runs.push_back(fills);
+    assert(canvas.draw_overlay(frame) == 1);
     assert(fb[0] == 0xff204060u);
-    assert(fb[2 * 16 + 2] == 0xff0000ffu);
+    assert(fb[2 * 16 + 2] == 0xff0000ffu && fb[7 * 16 + 7] == 0xff0000ffu);
     assert(fb[8 * 16 + 8] == 0xff204060u);
-    canvas.clip(nullptr);
 
     // Alpha blend 50% green onto opaque red.
-    canvas.fill({2, 2, 1, 1}, 0x00ff0080u);
+    frame.runs[0].quads = {{2, 2, 1, 1, 0, 0, 0, 0, {0, 1, 0, 0.5f}}};
+    canvas.draw_overlay(frame);
     const uint32_t blended = fb[2 * 16 + 2];
     assert((blended & 255u) < 140 && ((blended >> 8) & 255u) > 120);
 
-    // Atlas upload and icon draw.
-    const uint32_t icon_pixels[4] = {0xff00ff00u, 0xff00ff00u, 0xff00ff00u, 0xff00ff00u};
-    assert(!canvas.atlas_ready() && canvas.upload_atlas(icon_pixels, {2, 2}) && canvas.atlas_ready());
-    canvas.draw_icon({0, 0, 2, 2}, {10, 10, 4, 4});
-    assert(fb[10 * 16 + 10] == 0xff00ff00u && fb[13 * 16 + 13] == 0xff00ff00u);
-
-    // Font atlas upload and tinted glyph draw.
+    // A textured quad samples its texels and a tint multiplies them. The texel with no alpha leaves the pixel.
     const uint32_t font_pixels[4] = {0xffffffffu, 0x00ffffffu, 0xffffffffu, 0xffffffffu};
-    assert(!canvas.font_ready() && canvas.upload_font(font_pixels, {2, 2}) && canvas.font_ready());
-    canvas.draw_glyph({0, 0, 2, 2}, {0, 0, 2, 2}, 0x804020ffu);
-    assert(fb[0] == 0xff204080u && fb[1] == 0xff204060u);
+    dfs::sys::OverlayRun glyphs;
+    glyphs.key = 1;
+    glyphs.texture_size = {2, 2};
+    glyphs.texels = font_pixels;
+    glyphs.quads = {{0, 0, 2, 2, 0, 0, 1, 1, {0.5f, 0.25f, 1.f, 1.f}}};
+    frame.runs = {glyphs};
+    canvas.draw_overlay(frame);
+    assert(fb[0] == 0xffff4080u && fb[1] == 0xff204060u);
 
     // Brightness scaling.
     uint32_t px = 0xff6432c8u;
@@ -161,15 +169,22 @@ int main() {
     assert(loaded.width == 8 && loaded.height == 8 && loaded.glyphs['0' - 32].w == 6 && loaded.glyphs['0' - 32].h == 6);
     dfs::ui::set_game_font(std::move(loaded));
     assert(dfs::ui::game_font() != nullptr);
-#ifndef TS_WITH_SDL
-    std::vector<uint32_t> hud_fb(320 * 240, 0xff101010u);
-    dfs::sys::soft_bind(hud_fb.data(), {320, 240});
-    MenuRenderer{}.fps_hud({320, 240}, 60);
-    bool drew_hud = false;
-    for (uint32_t px : hud_fb)
-        if (px != 0xff101010u) { drew_hud = true; break; }
-    assert(drew_hud);
-#endif
+    {
+        // The counter draws as native quads, and the software fallback puts them into a frame.
+        registry_clear();
+        NativeQuadSink sink({320, 240});
+        MenuRenderer{sink}.fps_hud({320, 240}, 60);
+        const auto ids = sink.submit();
+        assert(!ids.empty());
+        const auto overlay = overlay_frame(ids, {320, 240});
+        std::vector<uint32_t> hud_fb(320 * 240, 0xff101010u);
+        assert(composite_soft(overlay, hud_fb.data(), {320, 240}) > 0);
+        bool drew_hud = false;
+        for (uint32_t px : hud_fb)
+            if (px != 0xff101010u) { drew_hud = true; break; }
+        assert(drew_hud);
+        registry_clear();
+    }
     dfs::ui::clear_game_font();
 
     // Smoothed FPS counter averages across a 500 ms window and ignores single-frame spikes and pauses.

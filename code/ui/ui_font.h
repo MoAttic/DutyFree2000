@@ -43,6 +43,8 @@ bool load_game_font_from_ram(const uint8_t *ram, size_t ram_size, uint32_t fonts
 
 void set_game_font(GameFont font);
 const GameFont *game_font();
+// Grows by one at every set_game_font and clear_game_font, so a cache of the font atlas knows when it is stale.
+uint64_t game_font_generation();
 void clear_game_font();
 
 } // namespace dfs::ui

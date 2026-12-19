@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_public.h"
+#include "r_ui.h"
 #include "client/in_public.h"
 #include "client/snd_public.h"
 #include "sys/sys_interp.h"
-#include "sys/sys_soft_canvas.h"
 #include "ui/options_store.h"
 #include "ui/ui_public.h"
 #include <algorithm>
@@ -101,8 +101,6 @@ static int present_between(uint64_t deadline_ns, uint64_t tick_ns, int present_h
 }
 #endif
 
-void composite(OptionsMenu *menu, bool fps, bool in_gameplay, sys::Size size, InputFamily family, std::optional<MenuPoint> cursor);
-
 #ifdef TS_WITH_SDL
 
 static Host host{};
@@ -197,7 +195,9 @@ static void render(sys::Size source, const TsOptions &options) {
     const auto cursor = g_menu && g_menu->open()
         ? ui::cursor(menu_layout(g_menu->page(), g_menu->style().full_screen, g_menu->selected(), size.w, size.h))
         : std::optional<MenuPoint>{};
-    composite(g_menu.get(), options.fps, in_gameplay(), size, ui::family(), cursor);
+    // The menu and the counter are native quads drawn by the GPU over the frame. Without a device nothing is drawn.
+    const auto overlay_quads = build_overlay(g_menu.get(), options.fps, in_gameplay(), size, ui::family(), cursor);
+    if (!overlay_quads.empty()) sys::draw_overlay(overlay_quads);
     sys::present();
 }
 
@@ -299,8 +299,9 @@ static void init_native_options() {
 
 static sys::Size g_output{};  // the window as the last frame reported it
 
-static sys::NativeInput present_native(const uint32_t *pixels, sys::Size size, Presentation placement) {
-    auto input = sys::native_frame(pixels, size, placement);
+static sys::NativeInput present_native(const uint32_t *pixels, sys::Size size, Presentation placement,
+                                       const sys::OverlayFrame *overlay = nullptr) {
+    auto input = sys::native_frame(pixels, size, placement, overlay);
     if (input.output.w > 0 && input.output.h > 0) g_output = input.output;
     return input;
 }
@@ -314,17 +315,13 @@ static sys::NativeInput render_native(Frame frame, const TsOptions &options, Opt
         const auto view = view_request(g_output.w > 0 ? g_output : sys::Size{1920, 1080}, options);
         host.view(view.aspect_scale, view.fov);
     }
-    // Without an overlay the frame goes to the GPU as it is and brightness is a shader factor. An overlay is drawn
-    // by the software canvas over a scratch frame, which then holds the brightness itself.
+    // The frame goes to the GPU as it is and brightness is a shader factor. A menu or counter rides along as native
+    // quads, which the presenter draws over the placed frame, so no pixel is composed on the CPU.
     if (overlay(draw_menu, options.fps, gameplay) == Overlay::None)
         return present_native(frame.pixels.data(), frame.size, placement);
-    static std::vector<uint32_t> scratch;
-    scratch.assign(frame.pixels.begin(), frame.pixels.end());
-    sys::SoftCanvas::apply_brightness(scratch.data(), scratch.size(), options.brightness);
-    sys::soft_bind(scratch.data(), frame.size);
-    composite(draw_menu ? menu : nullptr, options.fps, gameplay, frame.size, InputFamily::PS2, std::nullopt);
-    placement.brightness = 255;
-    return present_native(scratch.data(), frame.size, placement);
+    const auto quads = build_overlay(draw_menu ? menu : nullptr, options.fps, gameplay, frame.size, InputFamily::PS2,
+                                     std::nullopt);
+    return present_native(frame.pixels.data(), frame.size, placement, &quads);
 }
 
 static std::vector<uint32_t> g_held_pixels;

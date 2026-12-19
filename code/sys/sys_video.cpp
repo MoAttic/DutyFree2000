@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "sys_overlay.h"
 #include "sys_public.h"
 #include <shimmy/runtime.h>
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace dfs::sys {
 static SDL_Window *g_win;
 static SDL_Renderer *g_ren;
 static SDL_Texture *g_tex, *g_scaled;
-static SDL_Texture *g_prompt_atlas;
-static SDL_Texture *g_font_atlas;
 struct DisplaySnapshot {
     Uint32 fullscreen;
     SDL_DisplayMode mode;
@@ -163,72 +163,56 @@ void draw_frame(Rect dest, Size target, bool linear, uint8_t brightness) {
     require(SDL_RenderTexture(g_ren, frame, nullptr, &rect));
 }
 
-void fill(Rect rect, uint32_t rgba) {
-    auto r = native(rect);
-    SDL_SetRenderDrawColor(g_ren, rgba >> 24, rgba >> 16, rgba >> 8, rgba);
-    require(SDL_RenderFillRect(g_ren, &r));
-}
-
-void clip(const Rect *rect) {
-    SDL_Rect r{};
-    if (rect) r = {rect->x, rect->y, rect->w, rect->h};
-    require(SDL_SetRenderClipRect(g_ren, rect ? &r : nullptr));
-}
-
-bool atlas_ready() { return g_prompt_atlas != nullptr; }
-
-bool upload_atlas(const void *pixels, Size size) {
-    if (!g_ren || !pixels || size.w <= 0 || size.h <= 0) return false;
-    if (g_prompt_atlas) {
-        SDL_DestroyTexture(g_prompt_atlas);
-        g_prompt_atlas = nullptr;
+namespace {
+// The SDL end of the overlay: textures are created once per key and cached, and each run is one RenderGeometry call.
+class SdlOverlayDevice final : public OverlayDevice {
+public:
+    ~SdlOverlayDevice() override { clear(); }
+    bool has(uint64_t key) const override { return textures_.count(key) != 0; }
+    bool upload(uint64_t key, Size size, const uint32_t *texels, bool linear) override {
+        if (!g_ren || !texels || size.w <= 0 || size.h <= 0) return false;
+        SDL_Texture *tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, size.w, size.h);
+        if (!tex || !SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND) ||
+            !SDL_SetTextureScaleMode(tex, linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST) ||
+            !SDL_UpdateTexture(tex, nullptr, texels, size.w * 4)) {
+            SDL_DestroyTexture(tex);
+            return false;
+        }
+        textures_[key] = tex;
+        return true;
     }
-    auto &atlas = g_prompt_atlas;
-    atlas = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, size.w, size.h);
-    if (!atlas || !SDL_SetTextureBlendMode(atlas, SDL_BLENDMODE_BLEND) ||
-        !SDL_SetTextureScaleMode(atlas, SDL_SCALEMODE_NEAREST) ||
-        !SDL_UpdateTexture(atlas, nullptr, pixels, size.w * 4)) {
-        SDL_DestroyTexture(atlas);
-        atlas = nullptr;
-        return false;
+    void draw(uint64_t key, std::span<const OverlayVertex> vertices) override {
+        SDL_Texture *tex = nullptr;
+        if (key != 0) {
+            auto it = textures_.find(key);
+            if (it == textures_.end()) return;
+            tex = it->second;
+        }
+        vertices_.clear();
+        for (const auto &v : vertices)
+            vertices_.push_back({{v.x, v.y}, {v.r, v.g, v.b, v.a}, {v.u, v.v}});
+        require(SDL_RenderGeometry(g_ren, tex, vertices_.data(), int(vertices_.size()), nullptr, 0));
     }
+    void clear() {
+        for (auto &[key, tex] : textures_) SDL_DestroyTexture(tex);
+        textures_.clear();
+    }
+
+private:
+    std::unordered_map<uint64_t, SDL_Texture *> textures_;
+    std::vector<SDL_Vertex> vertices_;
+};
+}  // namespace
+
+bool draw_overlay(const OverlayFrame &frame) {
+    if (!g_ren) return false;
+    int width = 0, height = 0;
+    if (!SDL_GetRenderOutputSize(g_ren, &width, &height) || width <= 0 || height <= 0) return false;
+    // Kept for the life of the process: SDL tears the renderer down after static destructors would run.
+    static auto *device = new SdlOverlayDevice;
+    OverlayPainter{*device}.draw(frame, {0, 0, width, height});
     return true;
 }
 
-void draw_icon(Rect source, Rect dest) {
-    if (!g_prompt_atlas || !g_ren) return;
-    auto from = native(source), to = native(dest);
-    require(SDL_RenderTexture(g_ren, g_prompt_atlas, &from, &to));
-}
-
-bool font_ready() { return g_font_atlas != nullptr; }
-
-bool upload_font(const void *pixels, Size size) {
-    if (!g_ren || !pixels || size.w <= 0 || size.h <= 0) return false;
-    if (g_font_atlas) {
-        SDL_DestroyTexture(g_font_atlas);
-        g_font_atlas = nullptr;
-    }
-    auto &atlas = g_font_atlas;
-    atlas = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, size.w, size.h);
-    if (!atlas || !SDL_SetTextureBlendMode(atlas, SDL_BLENDMODE_BLEND) ||
-        !SDL_SetTextureScaleMode(atlas, SDL_SCALEMODE_LINEAR) ||
-        !SDL_UpdateTexture(atlas, nullptr, pixels, size.w * 4)) {
-        SDL_DestroyTexture(atlas);
-        atlas = nullptr;
-        return false;
-    }
-    return true;
-}
-
-void draw_glyph(Rect source, Rect dest, uint32_t rgba) {
-    if (!g_font_atlas || !g_ren) return;
-    auto from = native(source), to = native(dest);
-    SDL_SetTextureColorMod(g_font_atlas, uint8_t(rgba >> 24), uint8_t((rgba >> 16) & 255u), uint8_t((rgba >> 8) & 255u));
-    SDL_SetTextureAlphaMod(g_font_atlas, uint8_t(rgba & 255u));
-    require(SDL_RenderTexture(g_ren, g_font_atlas, &from, &to));
-}
-
-bool button_labels() { return true; }
 void present() { if (g_ren) SDL_RenderPresent(g_ren); }
 }

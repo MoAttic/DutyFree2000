@@ -17,6 +17,7 @@ struct Registry {
     std::deque<MaterialDef> materials;
     std::deque<std::unique_ptr<NativeDraw>> draws;  // ordered by id, front is the oldest kept
     uint64_t first_id = 1, next_id = 1;
+    uint64_t epoch = 1;
 };
 
 Registry &registry() {
@@ -101,6 +102,13 @@ void registry_clear() {
     r.materials.clear();
     r.draws.clear();
     r.first_id = r.next_id;
+    ++r.epoch;
+}
+
+uint64_t registry_epoch() {
+    auto &r = registry();
+    std::lock_guard guard(r.lock);
+    return r.epoch;
 }
 
 uint64_t submit_quads(std::span<const Quad> quads, MaterialHandle material, float ref_width, float ref_height) {
