@@ -211,6 +211,42 @@ static void draw_parity() {
         }
 }
 
+// A modulated sprite blended over a 16 bit frame with the depth mask on takes its own span for a
+// lifted texture. It leaves the same frame the guest decoder does, for both blend sources, both
+// filters and with the dither on or off.
+static void blended_sprite_parity() {
+    for (int psm : {PSMT8, PSMCT32, PSMCT16})
+        for (int blend_b : {1, 2})
+            for (int linear = 0; linear < 2; ++linear)
+                for (int dither = 0; dither < 2; ++dither) {
+                    std::vector<uint32_t> out[2];
+                    for (int lifted = 0; lifted < 2; ++lifted) {
+                        const Format f = {psm, PSMCT32, false, "blend"};
+                        rng_state = 777;
+                        const uint64_t t0 = setup_case(f, 0, false);
+                        reg(R_FRAME_1, 2ull << 16 | uint64_t(PSMCT16) << 24);
+                        fill(PSMCT16, 0, 2, 64, 32);
+                        reg(R_TEX0_1, t0 & ~(1ull << 35));
+                        reg(R_TEX1_1, linear ? (1ull << 5 | 1ull << 6) : 0);
+                        reg(R_ALPHA_1, uint64_t(blend_b) << 2 | 1ull << 6);
+                        reg(R_DTHE, dither);
+                        reg(R_DIMX, 0x6A5C17B3D2E94F80ull);
+                        reg(R_RGBAQ, 0x80708090);
+                        gs_lift_enabled = lifted;
+                        reg(R_PRIM, 6 | kTextured | 1 << 6);
+                        vertex(2, 1);
+                        vertex(61, 30, 32, 16);
+                        std::vector<uint32_t> px;
+                        for (int y = 0; y < 32; ++y)
+                            for (int x = 0; x < 64; ++x)
+                                px.push_back(gs_px_read(PSMCT16, 0, 2, x, y));
+                        out[lifted] = px;
+                    }
+                    gs_lift_enabled = true;
+                    CHECK(out[0] == out[1]);
+                }
+}
+
 // Mip levels lift one handle each and match the guest decoder.
 static void mip_levels() {
     target();
@@ -426,6 +462,7 @@ int main() {
     gs_init();
     texel_parity();
     draw_parity();
+    blended_sprite_parity();
     mip_levels();
     cache_reuse();
     invalidation();

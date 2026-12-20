@@ -2442,17 +2442,22 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
             return tex.psm == PSMCT32 ? word : texture_color(tex, (word >> ((n & 4) * 4)) & 65535);
         };
         g_texture_samples += (linear ? 4 : 1) * (x1 - x0 + 1);
-        if (simple && !lifted_fast && tex.psm == PSMT8 && T.fpsm == PSMCT16 && abe && !T.ate &&
+        if (simple && (lifted_fast || tex.psm == PSMT8) && T.fpsm == PSMCT16 && abe && !T.ate &&
             tex.tfx == 0 && tex.tcc && T.zmsk) {
             gs_pixels_drawn += x1 - x0 + 1;
             g_blended += x1 - x0 + 1;
-            for (int x = x0; x <= x1; ++x) {
-                const auto sample = filtered(taps[x], row, [&](uint32_t col, uint32_t base) {
-                    return index8(palette, col, base);
-                });
-                write_color<true, true>(
-                    T, line, x, y, z, _mm_min_ps(_mm_mul_ps(sample, modulation), _mm_set1_ps(255)));
-            }
+            const auto blend_row = [&](auto fetch) {
+                for (int x = x0; x <= x1; ++x) {
+                    const auto sample = filtered(taps[x], row, fetch);
+                    write_color<true, true>(
+                        T, line, x, y, z,
+                        _mm_min_ps(_mm_mul_ps(sample, modulation), _mm_set1_ps(255)));
+                }
+            };
+            if (lifted_fast)
+                blend_row([&](uint32_t col, uint32_t base) { return level.lift[col + base]; });
+            else
+                blend_row([&](uint32_t col, uint32_t base) { return index8(palette, col, base); });
             continue;
         }
         for (int x = x0; x <= x1; ++x) {
