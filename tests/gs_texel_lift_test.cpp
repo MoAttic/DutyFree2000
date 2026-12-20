@@ -238,36 +238,38 @@ static void blended_sprite_parity() {
         for (int blend_b : {1, 2})
             for (int linear = 0; linear < 2; ++linear)
                 for (int dither = 0; dither < 2; ++dither)
-                    for (const Mode &m : modes) {
-                        std::vector<uint32_t> out[2];
-                        for (int lifted = 0; lifted < 2; ++lifted) {
-                            const Format f = {psm, PSMCT32, false, "blend"};
-                            rng_state = 777;
-                            const uint64_t t0 = setup_case(f, 0, false);
-                            reg(R_FRAME_1, 2ull << 16 | uint64_t(PSMCT16) << 24);
-                            fill(PSMCT16, 0, 2, 64, 32);
-                            reg(R_TEXA, m.ta0 | 1 << 15 | 0x70ull << 32);
-                            reg(R_TEX0_1, t0 & ~(1ull << 35));
-                            reg(R_TEX1_1, linear ? (1ull << 5 | 1ull << 6) : 0);
-                            reg(R_ALPHA_1, uint64_t(blend_b) << 2 | 1ull << 6);
-                            reg(R_COLCLAMP, m.colclamp);
-                            reg(R_FBA_1, m.fba);
-                            reg(R_DTHE, dither);
-                            reg(R_DIMX, 0x6A5C17B3D2E94F80ull);
-                            reg(R_RGBAQ, m.rgba);
-                            gs_lift_enabled = lifted;
-                            reg(R_PRIM, 6 | kTextured | 1 << 6);
-                            vertex(2, 1);
-                            vertex(61, 30, 32, 16);
-                            std::vector<uint32_t> px;
-                            for (int y = 0; y < 32; ++y)
-                                for (int x = 0; x < 64; ++x)
-                                    px.push_back(gs_px_read(PSMCT16, 0, 2, x, y));
-                            out[lifted] = px;
+                    for (const Mode &m : modes)
+                        // Origins that start the four pixel groups on every alignment, with tails.
+                        for (int origin : {2, 3, 5}) {
+                            std::vector<uint32_t> out[2];
+                            for (int lifted = 0; lifted < 2; ++lifted) {
+                                const Format f = {psm, PSMCT32, false, "blend"};
+                                rng_state = 777;
+                                const uint64_t t0 = setup_case(f, 0, false);
+                                reg(R_FRAME_1, 2ull << 16 | uint64_t(PSMCT16) << 24);
+                                fill(PSMCT16, 0, 2, 64, 32);
+                                reg(R_TEXA, m.ta0 | 1 << 15 | 0x70ull << 32);
+                                reg(R_TEX0_1, t0 & ~(1ull << 35));
+                                reg(R_TEX1_1, linear ? (1ull << 5 | 1ull << 6) : 0);
+                                reg(R_ALPHA_1, uint64_t(blend_b) << 2 | 1ull << 6);
+                                reg(R_COLCLAMP, m.colclamp);
+                                reg(R_FBA_1, m.fba);
+                                reg(R_DTHE, dither);
+                                reg(R_DIMX, 0x6A5C17B3D2E94F80ull);
+                                reg(R_RGBAQ, m.rgba);
+                                gs_lift_enabled = lifted;
+                                reg(R_PRIM, 6 | kTextured | 1 << 6);
+                                vertex(origin, 1);
+                                vertex(origin + 55 + origin % 3, 30, 32, 16);
+                                std::vector<uint32_t> px;
+                                for (int y = 0; y < 32; ++y)
+                                    for (int x = 0; x < 64; ++x)
+                                        px.push_back(gs_px_read(PSMCT16, 0, 2, x, y));
+                                out[lifted] = px;
+                            }
+                            gs_lift_enabled = true;
+                            CHECK(out[0] == out[1]);
                         }
-                        gs_lift_enabled = true;
-                        CHECK(out[0] == out[1]);
-                    }
 }
 
 static void stq_vertex(int x, int y, float s, float t, float q) {

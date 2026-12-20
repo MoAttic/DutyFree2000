@@ -2293,7 +2293,75 @@ void blend16_row(const Target &T, const PixelRow &frame, int x0, int x1, int y,
     const __m128 v255 = _mm_set1_ps(255.f);
     const __m128 vweight = _mm_set1_ps(1.f / 128);
     const __m128i vmask = _mm_set1_epi32(255);
-    for (int x = x0; x <= x1; ++x) {
+    const __m128 mod_r = _mm_shuffle_ps(modulation, modulation, 0x00);
+    const __m128 mod_g = _mm_shuffle_ps(modulation, modulation, 0x55);
+    const __m128 mod_b = _mm_shuffle_ps(modulation, modulation, 0xaa);
+    const __m128 mod_a = _mm_shuffle_ps(modulation, modulation, 0xff);
+    const __m128i vzero_i = _mm_setzero_si128();
+    const __m128i v255_i = _mm_set1_epi32(255);
+    // Four pixels at a time with each channel in its own register. Every lane runs the same
+    // operations in the same order as the scalar pixel below, so each halfword is identical.
+    // A lane whose alpha truncates to zero blends with a weight of zero and stores the
+    // destination color with a clear alpha bit, which is also what the scalar shortcut stores.
+    int x = x0;
+    for (; x + 3 <= x1; x += 4) {
+        uint32_t fh[4], dst[4];
+        __m128 px[4];
+        for (int k = 0; k < 4; ++k) {
+            const FilterAxis col = taps[x + k];
+            fh[k] = (f_hbase + (((x + k) >> 6) << 12) + f_hoff[(x + k) & 63]) & 0x1fffffu;
+            dst[k] = vram16[fh[k]];
+            px[k] = (row_nearest && !col.fraction) ? channels(fetch(col.lo, row.lo))
+                                                   : filtered(col, row, fetch);
+        }
+        _MM_TRANSPOSE4_PS(px[0], px[1], px[2], px[3]);
+        const __m128 src_r = _mm_min_ps(_mm_mul_ps(px[0], mod_r), v255);
+        const __m128 src_g = _mm_min_ps(_mm_mul_ps(px[1], mod_g), v255);
+        const __m128 src_b = _mm_min_ps(_mm_mul_ps(px[2], mod_b), v255);
+        const __m128 src_a = _mm_min_ps(_mm_mul_ps(px[3], mod_a), v255);
+        const __m128i alpha = _mm_cvttps_epi32(src_a);
+        if (!dither && _mm_movemask_epi8(_mm_cmpeq_epi32(alpha, vzero_i)) == 0xffff) {
+            for (int k = 0; k < 4; ++k)
+                vram16[fh[k]] = static_cast<uint16_t>((dst[k] & 0x7fffu) | fba_bit);
+            continue;
+        }
+        const __m128 dst_r =
+            _mm_cvtepi32_ps(_mm_setr_epi32(kExpand5[dst[0] & 31], kExpand5[dst[1] & 31],
+                                           kExpand5[dst[2] & 31], kExpand5[dst[3] & 31]));
+        const __m128 dst_g = _mm_cvtepi32_ps(
+            _mm_setr_epi32(kExpand5[(dst[0] >> 5) & 31], kExpand5[(dst[1] >> 5) & 31],
+                           kExpand5[(dst[2] >> 5) & 31], kExpand5[(dst[3] >> 5) & 31]));
+        const __m128 dst_b = _mm_cvtepi32_ps(
+            _mm_setr_epi32(kExpand5[(dst[0] >> 10) & 31], kExpand5[(dst[1] >> 10) & 31],
+                           kExpand5[(dst[2] >> 10) & 31], kExpand5[(dst[3] >> 10) & 31]));
+        const __m128 weight = _mm_mul_ps(_mm_cvtepi32_ps(alpha), vweight);
+        const int *const dm = T.dither_matrix[y & 3];
+        const __m128i dv =
+            dither ? _mm_setr_epi32(dm[x & 3], dm[(x + 1) & 3], dm[(x + 2) & 3], dm[(x + 3) & 3])
+                   : vzero_i;
+        const auto blend = [&](__m128 source, __m128 color) {
+            const __m128 delta = Sub ? _mm_sub_ps(source, color) : source;
+            __m128i result = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(delta, weight), color));
+            result = _mm_add_epi32(result, dv);
+            if constexpr (Clamp)
+                return _mm_min_epi32(_mm_max_epi32(result, vzero_i), v255_i);
+            else
+                return _mm_and_si128(result, vmask);
+        };
+        const __m128i r = blend(src_r, dst_r);
+        const __m128i g = blend(src_g, dst_g);
+        const __m128i b = blend(src_b, dst_b);
+        const __m128i a = _mm_min_epi32(_mm_max_epi32(alpha, vzero_i), v255_i);
+        __m128i packed = _mm_and_si128(_mm_srli_epi32(r, 3), _mm_set1_epi32(0x1f));
+        packed = _mm_or_si128(packed, _mm_slli_epi32(_mm_srli_epi32(g, 3), 5));
+        packed = _mm_or_si128(packed, _mm_slli_epi32(_mm_srli_epi32(b, 3), 10));
+        packed = _mm_or_si128(packed, _mm_slli_epi32(_mm_srli_epi32(a, 7), 15));
+        alignas(16) uint32_t out[4];
+        _mm_store_si128(reinterpret_cast<__m128i *>(out), packed);
+        for (int k = 0; k < 4; ++k)
+            vram16[fh[k]] = static_cast<uint16_t>(out[k] | fba_bit);
+    }
+    for (; x <= x1; ++x) {
         const FilterAxis col = taps[x];
         const uint32_t fhalf = (f_hbase + ((x >> 6) << 12) + f_hoff[x & 63]) & 0x1fffffu;
         const uint32_t d = vram16[fhalf];
