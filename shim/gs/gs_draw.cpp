@@ -2194,6 +2194,65 @@ inline void write_color(const Target &t, const Scanline &line, int x, int y, uin
     ++gs_pixels_drawn;
 }
 
+// One blended modulated sprite row onto a 16-bit frame for the Cs*As+Cd and (Cs-Cd)*As+Cd
+// equations. Every state flag is hoisted out of the pixel loop and the math matches
+// write_color<true, true> operation for operation, so the stored halfword is identical.
+template <bool Sub, bool Clamp, class Fetch>
+void blend16_row(const Target &T, const PixelRow &frame, int x0, int x1, int y,
+                 const FilterAxis *DFS_RESTRICT taps, FilterAxis row, __m128 modulation,
+                 Fetch fetch) {
+    static constexpr auto kExpand5 = [] {
+        std::array<uint32_t, 32> table{};
+        for (uint32_t i = 0; i < 32; ++i)
+            table[i] = (i << 3) | (i >> 2);
+        return table;
+    }();
+    uint16_t *DFS_RESTRICT const vram16 = vram16_ptr();
+    const uint32_t f_hbase = frame.half_base;
+    const uint16_t *DFS_RESTRICT const f_hoff = frame.half_offsets;
+    const uint32_t fba_bit = T.fba ? 0x8000u : 0u;
+    const bool dither = T.dither;
+    const bool row_nearest = !row.fraction;
+    alignas(16) __m128i dither_vec[4];
+    for (int i = 0; i < 4; ++i)
+        dither_vec[i] = _mm_set1_epi32(dither ? T.dither_matrix[y & 3][i] : 0);
+    const __m128 v255 = _mm_set1_ps(255.f);
+    const __m128 vweight = _mm_set1_ps(1.f / 128);
+    const __m128i vmask = _mm_set1_epi32(255);
+    for (int x = x0; x <= x1; ++x) {
+        const FilterAxis col = taps[x];
+        const uint32_t fhalf = (f_hbase + ((x >> 6) << 12) + f_hoff[x & 63]) & 0x1fffffu;
+        const uint32_t d = vram16[fhalf];
+        __m128 sample;
+        if (row_nearest && !col.fraction) {
+            const uint32_t texel = fetch(col.lo, row.lo);
+            // Zero alpha weighs the destination fully, so only the alpha bit can change.
+            if (!dither && (texel >> 24) == 0) {
+                vram16[fhalf] = static_cast<uint16_t>((d & 0x7fffu) | fba_bit);
+                continue;
+            }
+            sample = channels(texel);
+        } else {
+            sample = filtered(col, row, fetch);
+        }
+        const __m128 source = _mm_min_ps(_mm_mul_ps(sample, modulation), v255);
+        const __m128i alpha = _mm_cvttps_epi32(source);
+        const uint32_t dst_rgba =
+            kExpand5[d & 31] | kExpand5[(d >> 5) & 31] << 8 | kExpand5[(d >> 10) & 31] << 16;
+        const __m128 color = channels(dst_rgba);
+        const __m128 weight = _mm_mul_ps(_mm_cvtepi32_ps(_mm_shuffle_epi32(alpha, 0xff)), vweight);
+        const __m128 delta = Sub ? _mm_sub_ps(source, color) : source;
+        __m128i result = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(delta, weight), color));
+        result = _mm_add_epi32(result, dither_vec[x & 3]);
+        if constexpr (!Clamp)
+            result = _mm_and_si128(result, vmask);
+        result = _mm_blend_epi16(result, alpha, 0xc0);
+        const __m128i halves = _mm_packs_epi32(result, result);
+        const uint32_t rgba = _mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
+        vram16[fhalf] = static_cast<uint16_t>(pack_rgba16(rgba) | fba_bit);
+    }
+}
+
 // A complete 16-bit block row owns both halves of eight words. Only
 // combine the writes when neither texture nor depth can observe their order.
 void fill_row(const PixelRow &row, int x, int last, uint32_t pixel) {
@@ -2464,11 +2523,19 @@ void draw_sprite(const Ctx &c, const Vtx &a, const Vtx &b, bool tme, bool abe, b
             gs_pixels_drawn += x1 - x0 + 1;
             g_blended += x1 - x0 + 1;
             const auto blend_row = [&](auto fetch) {
-                for (int x = x0; x <= x1; ++x) {
-                    const auto sample = filtered(taps[x], row, fetch);
-                    write_color<true, true>(
-                        T, line, x, y, z,
-                        _mm_min_ps(_mm_mul_ps(sample, modulation), _mm_set1_ps(255)));
+                if (T.ab_b == 1) {
+                    if (T.colclamp)
+                        blend16_row<true, true>(T, line.frame, x0, x1, y, taps, row, modulation,
+                                                fetch);
+                    else
+                        blend16_row<true, false>(T, line.frame, x0, x1, y, taps, row, modulation,
+                                                 fetch);
+                } else if (T.colclamp) {
+                    blend16_row<false, true>(T, line.frame, x0, x1, y, taps, row, modulation,
+                                             fetch);
+                } else {
+                    blend16_row<false, false>(T, line.frame, x0, x1, y, taps, row, modulation,
+                                              fetch);
                 }
             };
             if (lifted_fast)
