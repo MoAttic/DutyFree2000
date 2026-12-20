@@ -15,6 +15,7 @@
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <shimmy/release.h>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -116,19 +117,21 @@ int main(int argc, char **argv) {
     }
 
     auto names = df::release_names(tag);
-    assert(names.size() == 3);
+    assert(names.size() == 5);
     assert(names["windows"] == "DutyFree2000-1.2.3-rc.1-windows-x86_64-installer.exe");
+    assert(names["windows-portable"] == "DutyFree2000-1.2.3-rc.1-windows-x86_64-portable.zip");
     assert(names["linux"] == "DutyFree2000-1.2.3-rc.1-linux-x86_64-installer.run");
+    assert(names["linux-portable"] == "DutyFree2000-1.2.3-rc.1-linux-x86_64-portable.tar.gz");
     assert(names["android"] == "DutyFree2000-1.2.3-rc.1-android-universal-installer.apk");
-    // Every name reads back through Shimmy's parser as an installer, and no portable launcher glob
-    // matches it.
+    // Every name reads back through Shimmy's parser with its own kind. No portable launcher glob
+    // matches an installer and every portable name matches its own glob.
     for (const auto &[plat, fname] : names) {
-        (void)plat;
+        const bool portable = plat.ends_with("-portable");
         ShimmyReleaseName parsed;
         assert(shimmy_release_parse(fname.c_str(), &parsed) == SHIMMY_REL_OK &&
-               parsed.kind == SHIMMY_REL_INSTALLER);
-        assert(!shimmy_release_glob_match("*-Portable.*", fname.c_str()) &&
-               !shimmy_release_glob_match("*-portable.*", fname.c_str()));
+               parsed.kind == (portable ? SHIMMY_REL_PORTABLE : SHIMMY_REL_INSTALLER));
+        assert(shimmy_release_glob_match("*-portable.*", fname.c_str()) == portable);
+        assert(!shimmy_release_glob_match("*-Portable.*", fname.c_str()));
     }
     assert(shimmy_release_is_checksums("SHA256SUMS"));
     // Nightly tags have no leading digit, so the file name takes a zero base version.
@@ -157,6 +160,23 @@ int main(int argc, char **argv) {
     fs::remove_all(tmp);
     fs::path rel_dir = tmp / "dist";
     fs::create_directories(rel_dir);
+    // The Portable archive Shimmy's script packs carries the very name df_tool expects, so a build
+    // and a release agree on the file set.
+    for (const char *platform : {"windows", "linux"}) {
+        fs::path game = tmp / (std::string("game-") + platform);
+        fs::path packed = tmp / (std::string("packed-") + platform);
+        std::ofstream(game) << "clean game binary";
+        auto pack = df::run_process(
+            {"cmake", "-DPRODUCT=DutyFree2000", "-DTITLE=DutyFree2000", "-DVERSION=1.2.3-rc.1",
+             std::string("-DPLATFORM=") + platform, "-DBINARY=" + game.string(),
+             "-DLICENSE=" + (root / "LICENSE").string(),
+             "-DREADME=" + (root / "packaging/PORTABLE.txt").string(), "-DNAME_CASE=lower",
+             "-DOUTPUT_DIR=" + packed.string(), "-P",
+             std::string(DF_SHIMMY_DIR) + "/cmake/ShimmyPortableArchive.cmake"},
+            tmp);
+        assert(pack.exit_code == 0);
+        assert(fs::is_regular_file(packed / names.at(std::string(platform) + "-portable")));
+    }
     for (const auto &[plat, fname] : names) {
         (void)plat;
         std::ofstream(rel_dir / fname) << fname;
@@ -173,7 +193,7 @@ int main(int argc, char **argv) {
         return df::ProcessResult{0, "", ""};
     };
     std::string receipt = df::release_scan(rel_dir, tag, rules, clean_yr);
-    assert(scans == 4 && receipt.rfind("Scanner: YARA-X\nRuleset: ", 0) == 0);
+    assert(scans == 6 && receipt.rfind("Scanner: YARA-X\nRuleset: ", 0) == 0);
     assert(receipt.find("  SHA256SUMS  clean\n") != std::string::npos &&
            receipt.find("\nMatches: 0\nErrors: 0\n") != std::string::npos);
     df::release_verify_yarax(rel_dir, tag, receipt);
@@ -187,7 +207,7 @@ int main(int argc, char **argv) {
     };
     std::string attestation =
         df::release_attest(rel_dir, tag, "MoAttic/DutyFree2000", "12345", good_gh);
-    assert(attests == 4 && attestation.rfind("Provider: GitHub Artifact Attestations\n", 0) == 0);
+    assert(attests == 6 && attestation.rfind("Provider: GitHub Artifact Attestations\n", 0) == 0);
     assert(attestation.find("  SHA256SUMS  verified\n") != std::string::npos &&
            attestation.find("\nAttestation: 12345\n") != std::string::npos);
     df::release_verify_attestation(rel_dir, tag, attestation);
@@ -218,7 +238,7 @@ int main(int argc, char **argv) {
     }
     for (size_t at = notes.find("!["); at != std::string::npos; at = notes.find("![", at + 1))
         ++images;
-    assert(targets == images && images == 4);
+    assert(targets == images && images == 6);
     assert(notes.find("[![") == std::string::npos && notes.find("<a ") == std::string::npos &&
            notes.find("href") == std::string::npos);
     assert(notes.find("github.com") == std::string::npos);
@@ -367,6 +387,28 @@ int main(int argc, char **argv) {
         auto pe = dist / packages.at("windows");
         auto run_bundle = dist / packages.at("linux");
         auto apk = dist / packages.at("android");
+        // Each Portable archive holds the game binary, portable.txt, README.txt and LICENSE.
+        auto entries = [&](const std::vector<std::string> &list_cmd) {
+            auto listing = df::run_process(list_cmd, work);
+            assert(listing.exit_code == 0);
+            std::vector<std::string> out;
+            std::istringstream lines(listing.stdout_data);
+            for (std::string line; std::getline(lines, line);) {
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+                    line.pop_back();
+                if (!line.empty())
+                    out.push_back(line);
+            }
+            std::sort(out.begin(), out.end());
+            return out;
+        };
+        const auto zip_path = (dist / packages.at("windows-portable")).string();
+        const auto tgz_path = (dist / packages.at("linux-portable")).string();
+        assert((
+            entries({"unzip", "-Z1", zip_path}) ==
+            std::vector<std::string>{"LICENSE", "README.txt", "dutyfree2000.exe", "portable.txt"}));
+        assert((entries({"tar", "-tzf", tgz_path}) ==
+                std::vector<std::string>{"LICENSE", "README.txt", "dutyfree2000", "portable.txt"}));
         fs::permissions(run_bundle,
                         fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
                         fs::perm_options::add);

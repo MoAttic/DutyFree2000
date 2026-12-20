@@ -104,7 +104,7 @@ jobs:
               fi
               ;;
           esac
-      - name: Build ${{ matrix.platform }} installer
+      - name: Build ${{ matrix.platform }} installer and portable archive
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release_tag || 'v0.0.0' }}
@@ -128,12 +128,14 @@ jobs:
             windows)
               out="dist/DutyFree2000-${file_ver}-windows-x86_64-installer.exe"
               cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=windows -DDF_OUTPUT="$PWD/$out" \
+                -DDF_PORTABLE_DIR="$PWD/dist" -DDF_FILE_VERSION="$file_ver" \
                 -DDF_WORK_DIR="$PWD/.scratch/pkg-windows" \
                 -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
               ;;
             linux)
               out="dist/DutyFree2000-${file_ver}-linux-x86_64-installer.run"
               cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=linux -DDF_OUTPUT="$PWD/$out" \
+                -DDF_PORTABLE_DIR="$PWD/dist" -DDF_FILE_VERSION="$file_ver" \
                 -DDF_WORK_DIR="$PWD/.scratch/pkg-linux" \
                 -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
               ;;
@@ -205,7 +207,9 @@ jobs:
           esac
           mkdir -p verify-dist
           cp "dist/DutyFree2000-${file_ver}-windows-x86_64-installer.exe" verify-dist/DutyFree2000-0.0.0-windows-x86_64-installer.exe
+          cp "dist/DutyFree2000-${file_ver}-windows-x86_64-portable.zip" verify-dist/DutyFree2000-0.0.0-windows-x86_64-portable.zip
           cp "dist/DutyFree2000-${file_ver}-linux-x86_64-installer.run" verify-dist/DutyFree2000-0.0.0-linux-x86_64-installer.run
+          cp "dist/DutyFree2000-${file_ver}-linux-x86_64-portable.tar.gz" verify-dist/DutyFree2000-0.0.0-linux-x86_64-portable.tar.gz
           chmod +x verify-dist/DutyFree2000-0.0.0-linux-x86_64-installer.run
           cp "dist/DutyFree2000-${file_ver}-android-universal-installer.apk" verify-dist/DutyFree2000-0.0.0-android-universal-installer.apk
           cmake --preset headless -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache

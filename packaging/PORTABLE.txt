@@ -1,0 +1,14 @@
+DutyFree2000 Portable
+
+Keep this folder together. The portable.txt file beside the game makes it extract, save and write
+crash reports in this folder instead of your user profile.
+
+First run: put your own TimeSplitters disc image (.iso, .bin or .chd) in this folder and start the
+game. It finds the disc and extracts it beside the game. You can also start the game and choose the
+disc image in the setup window, or pass it with --disc <path>.
+
+Supported editions: USA v2.00, USA v1.10, and Europe.
+To update, unpack the new archive over this folder. Your saves stay.
+Delete portable.txt to use the per-user folders instead.
+Project home: https://github.com/MoAttic/DutyFree2000
+No game content is distributed. Never distribute your extracted game data.

@@ -288,6 +288,21 @@ int main(int argc, char **argv) {
     auto targets = read_str(root / "cmake/installer.cmake");
     assert(targets.find("shimmy_add_win32_manifest_and_icon(") != std::string::npos);
     assert(targets.find("shimmy_add_run_bundle(") != std::string::npos);
+    // The Portable archive: build.cmake packs it with Shimmy and both workflows publish it.
+    const auto build_cmake = read_str(root / "packaging/build.cmake");
+    for (const char *needle : {"ShimmyPortableArchive.cmake", "shimmy_portable_archive_build()",
+                               "DF_PORTABLE_DIR", "NAME_CASE lower", "packaging/PORTABLE.txt"})
+        assert(build_cmake.find(needle) != std::string::npos);
+    const auto ci = read_str(root / ".github/workflows/ci.yml");
+    for (const char *needle :
+         {"-DDF_PORTABLE_DIR=", "windows-x86_64-portable.zip", "linux-x86_64-portable.tar.gz"})
+        assert(ci.find(needle) != std::string::npos);
+    const auto release = read_str(root / ".github/workflows/release.yml");
+    for (const char *needle :
+         {"windows-x86_64-portable.zip", "linux-x86_64-portable.tar.gz", "dist/*.zip",
+          "dist/*.tar.gz", "attest-build-provenance", "SHA256SUMS"})
+        assert(release.find(needle) != std::string::npos);
+    assert(release.find("release scan") != std::string::npos);
     auto shimmy_cmake = read_str(root / "cmake/shimmy.cmake");
     assert(shimmy_cmake.find("shimmy_patch_sdl3_wayland(") != std::string::npos);
     for (const auto &file : fs::directory_iterator(root / "packaging/windows")) {

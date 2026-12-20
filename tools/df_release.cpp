@@ -130,7 +130,11 @@ std::map<std::string, std::string> release_names(std::string_view tag) {
     return {
         {"windows",
          shimmy_file_name(ver, SHIMMY_REL_WINDOWS, SHIMMY_REL_INSTALLER, SHIMMY_REL_EXE)},
+        {"windows-portable",
+         shimmy_file_name(ver, SHIMMY_REL_WINDOWS, SHIMMY_REL_PORTABLE, SHIMMY_REL_ZIP)},
         {"linux", shimmy_file_name(ver, SHIMMY_REL_LINUX, SHIMMY_REL_INSTALLER, SHIMMY_REL_RUN)},
+        {"linux-portable",
+         shimmy_file_name(ver, SHIMMY_REL_LINUX, SHIMMY_REL_PORTABLE, SHIMMY_REL_TAR_GZ)},
         {"android",
          shimmy_file_name(ver, SHIMMY_REL_ANDROID, SHIMMY_REL_INSTALLER, SHIMMY_REL_APK)},
     };
@@ -167,7 +171,7 @@ std::vector<fs::path> release_assets(const fs::path &root, std::string_view tag)
     }
     std::sort(actual.begin(), actual.end());
     if (actual != expected) {
-        throw std::runtime_error("Release file set differs from the installer list");
+        throw std::runtime_error("Release file set differs from the installer and portable list");
     }
 
     std::vector<fs::path> paths;
@@ -183,7 +187,7 @@ std::vector<fs::path> release_assets(const fs::path &root, std::string_view tag)
     std::ifstream in(root / "SHA256SUMS", std::ios::binary);
     std::string have((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (have != release_checksums(root, tag)) {
-        throw std::runtime_error("Installer checksum mismatch");
+        throw std::runtime_error("Release checksum mismatch");
     }
     return paths;
 }
@@ -304,7 +308,8 @@ std::string release_notes(const fs::path &root, std::string_view tag,
     out << "### Changelog\n\n" << trimmed_log << "\n\n";
     out << top_badge << "\n\n";
 
-    static constexpr const char *keys[] = {"windows", "linux", "android"};
+    static constexpr const char *keys[] = {"windows", "windows-portable", "linux", "linux-portable",
+                                           "android"};
     std::vector<ShimmyScanFile> rows;
     for (const char *key : keys) {
         const std::string &fn = names.at(key);

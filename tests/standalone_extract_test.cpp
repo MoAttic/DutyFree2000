@@ -110,8 +110,8 @@ void write_bytes(const fs::path &p, const std::vector<uint8_t> &bytes) {
 void assert_no_staging_leftovers(const fs::path &dir) {
     for (const auto &ent : fs::directory_iterator(dir)) {
         auto name = ent.path().filename().string();
-        assert(name.rfind(".extracting", 0) != 0);
-        assert(name.rfind(".previous", 0) != 0);
+        assert(name.rfind(".shimmy-stage", 0) != 0);
+        assert(name.rfind(".shimmy-previous", 0) != 0);
     }
 }
 
@@ -294,6 +294,72 @@ int main(int argc, char **argv) {
         assert(read_str(expected_root / "us-2.0" / "SLUS_200.90") == "us-2.0");
         assert(!fs::exists(expected_root / "dutyfree2000"));
         assert(!fs::exists(expected_root / "us-2.0" / "dutyfree2000"));
+    }
+
+    // 5) portable.txt beside the binary makes the executable folder the root. A disc dropped there
+    // extracts beside the binary and the per-user data folder stays untouched.
+    {
+        fs::path xdg = root / "case-portable-xdg";
+        fs::path exe = root / "case-portable-exe";
+        fs::create_directories(xdg);
+        fs::create_directories(exe);
+        std::ofstream(exe / "portable.txt") << "portable\n";
+        fs::copy_file(iso_path, exe / "TimeSplitters.iso");
+        static fs::path expected_dir;
+        expected_dir = exe / "eu";
+
+        StandaloneOptions opts{};
+        opts.exe_dir = exe;
+        opts.xdg_data_home = xdg.string();
+        opts.xdg_data_dirs = empty_sys.string();
+        opts.disc_env = "";
+        opts.no_dialog = true;
+
+        int rc = standalone_launch(
+            prog,
+            [](const dfs::Launch &args) {
+                assert(fs::current_path() == expected_dir);
+                assert(std::string_view(args.elf) == "SLES_500.78");
+                return 55;
+            },
+            opts);
+        fs::current_path(saved_cwd);
+        assert(rc == 55);
+        assert(read_str(expected_dir / "SLES_500.78") == "eu");
+        assert(fs::is_regular_file(exe / "TimeSplitters.iso"));
+        assert(!fs::exists(xdg / "dutyfree2000"));
+        assert_no_staging_leftovers(exe);
+    }
+
+    // 6) A first run wizard in a portable folder runs in place: the target is the folder holding
+    // portable.txt and the wizard skips the install options. A closed window exits 0.
+    {
+        fs::path xdg = root / "case-portable-wizard-xdg";
+        fs::path exe = root / "case-portable-wizard-exe";
+        fs::create_directories(xdg);
+        fs::create_directories(exe);
+        std::ofstream(exe / "portable.txt") << "portable\n";
+        static fs::path wizard_exe;
+        wizard_exe = exe;
+
+        StandaloneOptions opts{};
+        opts.exe_dir = exe;
+        opts.xdg_data_home = xdg.string();
+        opts.xdg_data_dirs = empty_sys.string();
+        opts.disc_env = "";
+        opts.has_display = true;
+        opts.gui_runner = [](const ShimmyGameDescriptor *desc) -> int {
+            assert(fs::path(desc->first_run_dir) == wizard_exe);
+            ShimmyWizardState state{};
+            shimmy_wizard_init(&state, desc);
+            assert(state.in_place && state.portable_mode);
+            assert(fs::path(state.install_dir) == wizard_exe);
+            shimmy_wizard_destroy(&state);
+            return 0;
+        };
+        int rc = standalone_launch(prog, [](const dfs::Launch &) { return 66; }, opts);
+        assert(rc == 0);
+        assert(!fs::exists(xdg / "dutyfree2000"));
     }
 
     fs::remove_all(root);

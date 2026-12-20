@@ -220,12 +220,12 @@ void test_first_run_gui_wiring(const fs::path &root) {
         assert(desc->installer_icon_png && desc->installer_icon_png_size > 0);
         assert(desc->game_icon_png && desc->game_icon_png_size > 0);
         assert(desc->title_banner_png && desc->title_banner_png_size > 0);
-        assert(desc->validate_media && desc->extract_media && desc->install_binary);
-        assert(desc->register_shortcuts && desc->launch_game);
+        assert(desc->validate_media && desc->extract_media && desc->launch_game);
+        assert(desc->first_run_dir && fs::path(desc->first_run_dir) == gui_expected_root);
 
         ShimmyWizardState state{};
         shimmy_wizard_init(&state, desc);
-        assert(fs::path(state.install_dir) == gui_expected_root);
+        assert(state.in_place && fs::path(state.install_dir) == gui_expected_root);
         shimmy_wizard_destroy(&state);
 
         // Invalid media must fail validation cleanly.
@@ -251,10 +251,6 @@ void test_first_run_gui_wiring(const fs::path &root) {
         std::ofstream(edition_dir / "SLES_500.78") << "extracted-elf";
         dfs::write_pack(edition_dir, "eu", "d");
         char err[256]{};
-        assert(desc->install_binary(desc, gui_expected_root.c_str(), "eu", err, sizeof err,
-                                    desc->userdata));
-        assert(desc->register_shortcuts(desc, gui_expected_root.c_str(), "", "", true, true, err,
-                                        sizeof err, desc->userdata));
         assert(desc->launch_game(desc, gui_expected_root.c_str(), "", err, sizeof err,
                                  desc->userdata));
         return 0;

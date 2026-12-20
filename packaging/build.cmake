@@ -3,6 +3,10 @@
 # Usage:
 #   cmake -DDF_ROOT=<repo> -DDF_PLATFORM=<windows|linux|android> -DDF_OUTPUT=<path> \
 #         -DDF_VERSION=<ver> [-DDF_CODE=<num>] -P packaging/build.cmake
+#
+# windows and linux also build the Portable archive when DF_PORTABLE_DIR names the folder for it.
+# DF_FILE_VERSION is the version its file name carries, DF_VERSION when not set. The archive holds
+# the clean game binary, portable.txt, README.txt and LICENSE, in Shimmy's Portable naming.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -55,6 +59,25 @@ function(df_run)
   if(NOT rc EQUAL 0)
     message(FATAL_ERROR "Command failed (${rc}): ${ARGN}")
   endif()
+endfunction()
+
+# The Portable archive beside the installer: the runtime build's clean game binary, portable.txt,
+# README.txt and LICENSE. Shimmy names and packs it.
+function(df_package_portable game_binary)
+  include("${shimmy}/cmake/ShimmyPortableArchive.cmake")
+  get_filename_component(OUTPUT_DIR "${DF_PORTABLE_DIR}" ABSOLUTE)
+  set(PRODUCT DutyFree2000)
+  set(TITLE DutyFree2000)
+  set(VERSION "${DF_VERSION}")
+  if(DF_FILE_VERSION)
+    set(VERSION "${DF_FILE_VERSION}")
+  endif()
+  set(PLATFORM "${DF_PLATFORM}")
+  set(BINARY "${game_binary}")
+  set(LICENSE "${DF_ROOT}/LICENSE")
+  set(README "${DF_ROOT}/packaging/PORTABLE.txt")
+  set(NAME_CASE lower)
+  shimmy_portable_archive_build()
 endfunction()
 
 get_filename_component(abs_out "${DF_OUTPUT}" ABSOLUTE)
@@ -167,6 +190,13 @@ else()
   df_run("${CMAKE_COMMAND}" --build "${work_dir}/setup" --target bundle --parallel "${jobs}")
   if(DF_PLATFORM STREQUAL "linux")
     df_run("${abs_out}" --check)
+  endif()
+  if(DF_PORTABLE_DIR)
+    if(DF_PLATFORM STREQUAL "windows")
+      df_package_portable("${work_dir}/runtime/dutyfree2000.exe")
+    else()
+      df_package_portable("${work_dir}/runtime/dutyfree2000")
+    endif()
   endif()
 endif()
 file(REMOVE_RECURSE "${work_dir}")

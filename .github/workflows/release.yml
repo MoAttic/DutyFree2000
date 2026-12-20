@@ -154,7 +154,9 @@ jobs:
           esac
           mkdir -p dist
           cp "dist-in/DutyFree2000-${file_ver}-windows-x86_64-installer.exe" dist/
+          cp "dist-in/DutyFree2000-${file_ver}-windows-x86_64-portable.zip" dist/
           cp "dist-in/DutyFree2000-${file_ver}-linux-x86_64-installer.run" dist/
+          cp "dist-in/DutyFree2000-${file_ver}-linux-x86_64-portable.tar.gz" dist/
           KEYSTORE="$RUNNER_TEMP/signing.jks"
           export KEYSTORE
           trap 'rm -f "$KEYSTORE"' EXIT
@@ -172,7 +174,9 @@ jobs:
           (cd dist && LC_ALL=C sha256sum \
             "DutyFree2000-${file_ver}-android-universal-installer.apk" \
             "DutyFree2000-${file_ver}-linux-x86_64-installer.run" \
-            "DutyFree2000-${file_ver}-windows-x86_64-installer.exe" > SHA256SUMS)
+            "DutyFree2000-${file_ver}-linux-x86_64-portable.tar.gz" \
+            "DutyFree2000-${file_ver}-windows-x86_64-installer.exe" \
+            "DutyFree2000-${file_ver}-windows-x86_64-portable.zip" > SHA256SUMS)
       - name: Install YARA-X and the YARA-Forge Core rules
         env:
           YARAX_VERSION: v1.25.0
@@ -208,7 +212,9 @@ jobs:
         with:
           subject-path: |
             dist/*.exe
+            dist/*.zip
             dist/*.run
+            dist/*.tar.gz
             dist/*.apk
             dist/SHA256SUMS
       - name: Build the attestation receipt
@@ -259,4 +265,4 @@ jobs:
           gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" "${flags[@]}" \
             --title "$title" \
             --notes-file release-notes.md \
-            dist/*.exe dist/*.run dist/*.apk dist/SHA256SUMS
+            dist/*.exe dist/*.zip dist/*.run dist/*.tar.gz dist/*.apk dist/SHA256SUMS
