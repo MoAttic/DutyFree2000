@@ -66,16 +66,19 @@ void FrameTelemetry::field(const FieldCost &cost) {
         last_at_ = cost.at_ns;
         return;
     }
-    const uint64_t interval = cost.at_ns - last_at_;
+    const uint64_t excluded = std::min(cost.excluded_ns, cost.at_ns - last_at_);
+    const uint64_t interval = cost.at_ns - last_at_ - excluded;
     last_at_ = cost.at_ns;
-    const uint64_t render = cost.gs_ns + cost.present_ns;
+    FieldCost kept = cost;
+    kept.present_ns -= std::min(cost.excluded_ns, cost.present_ns);
+    const uint64_t render = kept.gs_ns + kept.present_ns;
     // The guest share is the interval less the measured render and idle time. Audio is part of the
     // CPU share.
-    const uint64_t taken = render + cost.idle_ns;
+    const uint64_t taken = render + kept.idle_ns;
     const uint64_t cpu = interval > taken ? interval - taken : 0;
-    const uint64_t readout = std::min(cost.readout_ns, cost.present_ns);
+    const uint64_t readout = std::min(kept.readout_ns, kept.present_ns);
     samples_.push_back(
-        {interval, cpu, render, cost.gs_ns, readout, cost.present_ns - readout, cost.owed});
+        {interval, cpu, render, kept.gs_ns, readout, kept.present_ns - readout, kept.owed});
 }
 
 FrameTelemetry::Window FrameTelemetry::window(size_t first, size_t last) const {

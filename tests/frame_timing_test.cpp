@@ -208,6 +208,16 @@ void telemetry() {
         {kSecond + 2 * kVblank, 2 * ms, 5 * ms, 0, 0, 1, 9 * ms}); // readout never above present
     assert(split.startup().readout.max == 3 * ms && split.startup().host.max == 2 * ms);
     assert(split.steady().readout.max == 5 * ms && split.steady().host.max == 0);
+    // Host work the clock skipped, such as opening the window, leaves neither the interval nor the
+    // present cost, and a skip larger than either only empties it.
+    dfs::sys::FrameTelemetry skipped(kVblank, 2);
+    skipped.field({kSecond, 0, 0, 0, 0, 1});
+    skipped.field({kSecond + kVblank + 200 * ms, 2 * ms, 205 * ms, 0, 0, 1, 0, 200 * ms});
+    skipped.field({kSecond + 2 * kVblank + 200 * ms, 2 * ms, 3 * ms, 0, 0, 1, 0, 500 * ms});
+    assert(skipped.startup().interval.max == kVblank);
+    assert(skipped.startup().host.max == 5 * ms);
+    assert(skipped.startup().hitches == 0);
+    assert(skipped.steady().interval.max == 0 && skipped.steady().host.max == 0);
     // A boundary that does not move forward only re-anchors.
     t.field({at, 0, 0, 0, 0, 1});
     assert(t.fields() == 5);

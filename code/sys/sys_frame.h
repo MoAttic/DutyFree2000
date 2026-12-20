@@ -89,6 +89,9 @@ struct FieldCost {
     uint32_t owed = 1; // fields the clock owed at this boundary, above one is a catch up burst
     uint64_t readout_ns =
         0; // the part of present_ns that read and deinterlaced the frame out of GS memory
+    // One time host work the guest clock was told to skip, such as opening the window. It is
+    // removed from the interval and from present_ns, so it is neither a hitch nor a present cost.
+    uint64_t excluded_ns = 0;
 };
 
 // Running totals the GS, the scheduler and the field boundary add to while a telemetry run is on.
@@ -96,10 +99,11 @@ struct FieldCost {
 // them.
 struct TelemetryCounters {
     bool on = false;
-    uint64_t gs_ns = 0, present_ns = 0, audio_ns = 0, idle_ns = 0, readout_ns = 0;
+    uint64_t gs_ns = 0, present_ns = 0, audio_ns = 0, idle_ns = 0, readout_ns = 0, excluded_ns = 0;
     FieldCost take(uint64_t at_ns, uint32_t owed) {
-        const FieldCost cost{at_ns, gs_ns, present_ns, audio_ns, idle_ns, owed, readout_ns};
-        gs_ns = present_ns = audio_ns = idle_ns = readout_ns = 0;
+        const FieldCost cost{at_ns,   gs_ns, present_ns, audio_ns,
+                             idle_ns, owed,  readout_ns, excluded_ns};
+        gs_ns = present_ns = audio_ns = idle_ns = readout_ns = excluded_ns = 0;
         return cost;
     }
 };

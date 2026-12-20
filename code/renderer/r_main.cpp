@@ -255,12 +255,17 @@ void present(Frame frame) {
     if (!frame.valid())
         return;
     if (!sys::window_open()) {
+        // Creating the window, the renderer and the options happens once. The guest clock and the
+        // frame telemetry skip it, as they skip the menu, so it owes no fields and is no hitch.
+        const auto opened_at = sys::monotonic_ns();
         automatic = {std::min(1280, frame.size.w * 2), std::min(896, frame.size.h * 2)};
         sys::open_window(automatic);
         init_options();
         sys::set_idle_hook(idle_present);
         if (host.on_open)
             host.on_open();
+        if (host.exclude_time)
+            host.exclude_time(sys::monotonic_ns() - opened_at);
     }
     g_held = frame.size;
     const auto current = context();

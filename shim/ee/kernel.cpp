@@ -131,6 +131,8 @@ const uint64_t ALARM_TICK_NS = 63552; // one tick is one horizontal line, 15734 
 void (*k_vblank_hook)() = nullptr;
 void k_exclude_host_menu_time(uint64_t ns) {
     g_host_menu_ns += ns;
+    if (dfs::sys::telemetry_counters().on)
+        dfs::sys::telemetry_counters().excluded_ns += ns;
 }
 void k_set_vblank_ns(uint64_t ns) {
     if (ns) {

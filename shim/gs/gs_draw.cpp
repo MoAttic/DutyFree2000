@@ -1607,6 +1607,9 @@ inline void draw_modulated_span(const Target &T, const Scanline &line,
                         }
                     }
                 } else {
+                    const bool lifted_single = T.tex.lifted && T.tex.single_filter;
+                    const __m128 vneg_lim = _mm_set1_ps(-1073741824.0f);
+                    const __m128 vpos_lim = _mm_set1_ps(1073741824.0f);
                     for (; x + 3 <= x_end; x += 4) {
                         const __m128 vc0 = vc;
                         const __m128 vc1 = _mm_add_ps(vc0, vdc);
@@ -1661,11 +1664,25 @@ inline void draw_modulated_span(const Target &T, const Scanline &line,
                         const float q_4[4] = {q0, q1, q2, q3};
                         _mm_store_ps(u_4, vu4);
                         _mm_store_ps(v_4, vv4);
+                        // A lifted single level texture with all four coordinates finite and
+                        // inside the clamp range reads its taps with no per pixel checks. The
+                        // clamp is the identity there, so the texel is the one the generic
+                        // sampler returns.
+                        const bool lifted_direct =
+                            lifted_single &&
+                            _mm_movemask_ps(_mm_and_ps(_mm_and_ps(_mm_cmpge_ps(vu4, vneg_lim),
+                                                                  _mm_cmple_ps(vu4, vpos_lim)),
+                                                       _mm_and_ps(_mm_cmpge_ps(vv4, vneg_lim),
+                                                                  _mm_cmple_ps(vv4, vpos_lim)))) ==
+                                0xF;
                         for (int k = 0; k < 4; ++k) {
                             if (!(pass_mask & (1 << k)))
                                 continue;
-                            const __m128 tex = sample_linear8_uv(T.tex, palette_f, u_4[k], v_4[k],
-                                                                 q_4[k], false, samples);
+                            const __m128 tex =
+                                lifted_direct ? sample_lifted_level(T.tex, T.tex.levels[0], u_4[k],
+                                                                    v_4[k], samples)
+                                              : sample_linear8_uv(T.tex, palette_f, u_4[k], v_4[k],
+                                                                  q_4[k], false, samples);
                             const auto scaled = _mm_mul_ps(tex, vcs[k]);
                             const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
                             const int xk = x + k;
