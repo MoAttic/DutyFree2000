@@ -6,7 +6,8 @@
 # Optional environment:
 #   JOBS                      build width (default: all cores)
 #   DF_SHIMMY_DIR             local Shimmy checkout for offline builds
-#   DF_SDL3_DIR               local SDL3 checkout for offline builds
+#   DF_SDL3_DIR               local SDL3 checkout for offline builds (with DF_SHIMMY_DIR the configure is offline)
+#   CUF_THINLTO_CACHE_DIR     shared lld ThinLTO cache (default: the build dir)
 # ccache is used when installed.
 set -euo pipefail
 
@@ -46,12 +47,13 @@ run_hygiene() {
 run_preset() {
     local preset=$1 n
     n=$(jobs)
-    local args=(${CCACHE_ARGS[@]+"${CCACHE_ARGS[@]}"})
+    export JOBS="$n"
+    local args=(${CCACHE_ARGS[@]+"${CCACHE_ARGS[@]}"} "-DCUF_JOBS=$n")
     [ -z "${DF_SHIMMY_DIR:-}" ] || args+=("-DDF_SHIMMY_DIR=$DF_SHIMMY_DIR")
     [ -z "${DF_SDL3_DIR:-}" ] || args+=("-DDF_SDL3_DIR=$DF_SDL3_DIR")
     cmake --preset "$preset" "${args[@]}"
     cmake --build --preset "$preset" --parallel "$n"
-    ctest --preset "$preset" --output-on-failure --parallel "$n"
+    JOBS="$n" "$ROOT/tools/ci/cache.sh" "$ROOT/.scratch/$preset"
     if command -v ccache >/dev/null 2>&1; then ccache -s; fi
 }
 

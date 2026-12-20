@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install clang-format
-        run: pipx install clang-format==19.1.7
+        run: pipx install clang-format==23.1.8
       - name: Check formatting
         run: tools/ci/format.sh
 
@@ -81,8 +81,8 @@ jobs:
           path: |
             /usr/local/lib/android/sdk/platforms/android-35
             /usr/local/lib/android/sdk/build-tools/35.0.0
-            /usr/local/lib/android/sdk/ndk/27.2.12479018
-          key: android-sdk-35-35.0.0-ndk-27.2.12479018-v1
+            /usr/local/lib/android/sdk/ndk/29.0.14206865
+          key: android-sdk-35-35.0.0-ndk-29.0.14206865-v2
       - name: Install platform toolchain
         shell: bash
         run: |
@@ -97,10 +97,10 @@ jobs:
               ;;
             android)
               DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ libsimde-dev binutils nlohmann-json3-dev zlib1g-dev ccache
-              if [ ! -d "$ANDROID_HOME/ndk/27.2.12479018" ] || [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+              if [ ! -d "$ANDROID_HOME/ndk/29.0.14206865" ] || [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
                 SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
                 yes | head -n 100 | "$SDKM" --licenses >/dev/null || true
-                "$SDKM" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+                "$SDKM" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865"
               fi
               ;;
           esac

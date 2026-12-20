@@ -63,16 +63,36 @@ if(NOT DF_BUILD_INSTALLER)
   # Static SDL3 with only what the game uses: no camera, sensor, tray, dialog, power, GPU API,
   # test library, tests, install rules, OSS, SNDIO, JACK or OpenVR.
   shimmy_configure_lean_sdl3()
+  # The pin is the commit of tag release-3.2.28. A git checkout has no REVISION.txt, so SDL would run git describe
+  # at configure time and bake its answer into SDL_revision.h, and that differs between worktrees. The revision is
+  # fixed from the tag, written as git describe writes it on the tagged commit (SDL-<version>-<tag>).
+  set(DF_SDL3_TAG release-3.2.28)
+  cuf_revision_from_tag(_df_sdl_revision SDL "${DF_SDL3_TAG}")
+  set(SDL_REVISION "${_df_sdl_revision}" CACHE STRING "" FORCE)
+  # SDL3 builds its ~275 sources through a precompiled header, which ccache cannot cache.
   if(DF_SDL3_DIR)
+    set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
     add_subdirectory("${DF_SDL3_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/sdl3-build" EXCLUDE_FROM_ALL)
+    unset(CMAKE_DISABLE_PRECOMPILE_HEADERS)
     set(_df_sdl3_source_dir "${DF_SDL3_DIR}")
   else()
     include(FetchContent)
     FetchContent_Declare(SDL3
       GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
       GIT_TAG 7f3ae3d57459e59943a4ecfefc8f6277ec6bf540)
-    FetchContent_MakeAvailable(SDL3)
+    cuf_fetch_third_party(SDL3)
     set(_df_sdl3_source_dir "${sdl3_SOURCE_DIR}")
+  endif()
+  # SDL3 stays out of ThinLTO bitcode so ccache shares its objects with non LTO builds and no test binary
+  # runs codegen over every SDL3 unit at link time.
+  cuf_third_party_no_lto(SDL3-static SDL3-shared SDL_uclibc)
+  file(STRINGS "${_df_sdl3_source_dir}/include/SDL3/SDL_version.h" _df_sdl3_parts
+    REGEX "^#define SDL_(MAJOR|MINOR|MICRO)_VERSION +[0-9]+$")
+  string(REGEX REPLACE "[^0-9;]" "" _df_sdl3_parts "${_df_sdl3_parts}")
+  list(JOIN _df_sdl3_parts "." _df_sdl3_source_version)
+  string(REGEX REPLACE "^release-" "" _df_sdl3_tag_version "${DF_SDL3_TAG}")
+  if(NOT _df_sdl3_source_version STREQUAL _df_sdl3_tag_version)
+    message(FATAL_ERROR "SDL3 sources are ${_df_sdl3_source_version} but DF_SDL3_TAG is ${DF_SDL3_TAG}")
   endif()
 endif()
 add_subdirectory("${DF_SHIMMY_DIR}" "${_df_shimmy_binary_dir}" EXCLUDE_FROM_ALL)

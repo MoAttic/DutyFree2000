@@ -90,7 +90,7 @@ uint32_t g_busdir = 0;
 std::map<uint32_t, uint64_t> g_priv_other;
 std::array<uint64_t, std::size(gs_reg)> g_reg_writes{};
 std::map<uint32_t, uint64_t> g_priv_log; // privileged offset to write count
-uint64_t g_gif_tags[4], g_transfers_in, g_transfers_out, g_signals, g_finishes, g_packed_q;
+uint64_t g_gif_tags[4], g_transfers_in, g_transfers_out, g_signals, g_finishes;
 bool g_log_regs = false;
 FILE *g_logf = nullptr;
 
@@ -415,7 +415,6 @@ static void gif_packed(int desc, const uint8_t *q) {
     uint64_t lo, hi;
     std::memcpy(&lo, q, 8);
     std::memcpy(&hi, q + 8, 8);
-    ++g_packed_q;
     switch (desc) {
     case 0:
         gs_reg_write(R_PRIM, lo & 0x7FF);

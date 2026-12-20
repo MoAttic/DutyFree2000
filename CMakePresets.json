@@ -30,6 +30,34 @@
         "CMAKE_BUILD_TYPE": "Release",
         "BUILD_TESTING": "ON"
       }
+    },
+    {
+      "name": "llvm",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/.scratch/${presetName}",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "DF_LINKER": "lld",
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {
+      "name": "llvm-debug",
+      "inherits": "llvm",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "llvm-thinlto",
+      "inherits": "llvm",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "DF_THIN_LTO": "ON",
+        "DF_REQUIRE_LLD": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -44,6 +72,14 @@
     {
       "name": "release",
       "configurePreset": "release"
+    },
+    {
+      "name": "llvm-debug",
+      "configurePreset": "llvm-debug"
+    },
+    {
+      "name": "llvm-thinlto",
+      "configurePreset": "llvm-thinlto"
     }
   ],
   "testPresets": [
@@ -58,6 +94,14 @@
     {
       "name": "release",
       "configurePreset": "release"
+    },
+    {
+      "name": "llvm-debug",
+      "configurePreset": "llvm-debug"
+    },
+    {
+      "name": "llvm-thinlto",
+      "configurePreset": "llvm-thinlto"
     }
   ]
 }
