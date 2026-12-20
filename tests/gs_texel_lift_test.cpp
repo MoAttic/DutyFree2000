@@ -189,7 +189,7 @@ static void draw_parity() {
             reg(R_TEX0_1, modulate ? t0 & ~(1ull << 35) : t0);
             reg(R_TEX1_1, linear ? (1ull << 5 | 1ull << 6) : 0);
             reg(R_RGBAQ, 0x80808080);
-            for (int shape = 0; shape < 2; ++shape) {
+            for (int shape = 0; shape < 3; ++shape) {
                 std::vector<uint32_t> out[2];
                 for (int lifted = 0; lifted < 2; ++lifted) {
                     gs_lift_enabled = lifted;
@@ -197,8 +197,10 @@ static void draw_parity() {
                     const uint64_t lifts = gs_lift_lifts, hits = gs_lift_hits;
                     if (shape == 0)
                         sprite(64, 32, 32, 16);
-                    else
+                    else if (shape == 1)
                         triangle(64, 32, 32, 16);
+                    else // coordinates past the texture edge, so the lift wraps like the guest
+                        triangle(64, 32, 80, 40);
                     out[lifted] = frame();
                     CHECK((gs_lift_lifts + gs_lift_hits != lifts + hits) == (lifted != 0));
                 }

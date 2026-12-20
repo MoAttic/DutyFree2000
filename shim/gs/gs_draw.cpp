@@ -1302,12 +1302,64 @@ DFS_FORCE_INLINE __m128 sample_linear8_level(const Tex &tex, int idx,
     return linear8_level(tex, l, palette_f, u, v, samples);
 }
 
+// One bilinear tap set read straight from the linear texels of a lifted level. The wrap modes are
+// repeat and clamp, so every tap lands inside the lift and no swizzle address is built.
+DFS_FORCE_INLINE __m128 sample_lifted_level(const Tex &tex, const TexLevel &l, float u, float v,
+                                            uint64_t &samples) {
+    const float uu = u - 0.5f, vv = v - 0.5f;
+    const int u0 = fast_floor(uu), v0 = fast_floor(vv);
+    const float fu = uu - u0, fv = vv - v0;
+    const int x0 = wrap1(u0, tex.wms, l.w, l.minu, l.maxu);
+    const int y0 = wrap1(v0, tex.wmt, l.h, l.minv, l.maxv);
+    const uint32_t *DFS_RESTRICT const texels = l.lift;
+    if (fu == 0 || fv == 0) [[unlikely]] {
+        const float fraction = fu + fv;
+        const uint32_t first = texels[static_cast<size_t>(y0) * l.w + x0];
+        samples += fraction ? 2 : 3;
+        if (!fraction)
+            return channels(first);
+        const int x1 = fu != 0 ? wrap1(u0 + 1, tex.wms, l.w, l.minu, l.maxu) : x0;
+        const int y1 = fv != 0 ? wrap1(v0 + 1, tex.wmt, l.h, l.minv, l.maxv) : y0;
+        return linear2(first, texels[static_cast<size_t>(y1) * l.w + x1], fraction);
+    }
+    const int x1 = wrap1(u0 + 1, tex.wms, l.w, l.minu, l.maxu);
+    const int y1 = wrap1(v0 + 1, tex.wmt, l.h, l.minv, l.maxv);
+    const size_t row0 = static_cast<size_t>(y0) * l.w, row1 = static_cast<size_t>(y1) * l.w;
+    samples += 4;
+    return bilinear(texels[row0 + x0], texels[row0 + x1], texels[row1 + x0], texels[row1 + x1], fu,
+                    fv);
+}
+
+DFS_FORCE_INLINE __m128 sample_lifted_uv(const Tex &tex, float u, float v, float q, bool uv,
+                                         uint64_t &samples) {
+    if (tex.single_filter)
+        return sample_lifted_level(tex, tex.levels[0], u, v, samples);
+    const float lod = texture_lod(tex, q, uv);
+    if (lod <= 0)
+        return sample_lifted_level(tex, tex.levels[0], u, v, samples);
+    const float clod = std::min(lod, static_cast<float>(tex.max_level));
+    const bool interpolate = tex.min_filter & 1;
+    const int level = static_cast<int>(clod + (interpolate ? 0.0f : 0.5f));
+    const float scale = kMipScale[level];
+    auto rgba = sample_lifted_level(tex, tex.levels[level], u * scale, v * scale, samples);
+    const float fraction = clod - level;
+    if (interpolate && fraction > 0) {
+        const float next_scale = kMipScale[level + 1];
+        const auto next = sample_lifted_level(tex, tex.levels[level + 1], u * next_scale,
+                                              v * next_scale, samples);
+        rgba = _mm_add_ps(rgba, _mm_mul_ps(_mm_set1_ps(fraction), _mm_sub_ps(next, rgba)));
+    }
+    return rgba;
+}
+
 DFS_FORCE_INLINE __m128 sample_linear8_uv(const Tex &tex, const __m128 *DFS_RESTRICT palette_f,
                                           float u, float v, float q, bool uv, uint64_t &samples) {
     if (!std::isfinite(u) || !std::isfinite(v)) [[unlikely]]
         return _mm_setzero_ps();
     u = std::clamp(u, -1073741824.0f, 1073741824.0f);
     v = std::clamp(v, -1073741824.0f, 1073741824.0f);
+    if (tex.lifted)
+        return sample_lifted_uv(tex, u, v, q, uv, samples);
     if (tex.single_filter)
         return sample_linear8_level(tex, 0, palette_f, u, v, samples);
     const float lod = texture_lod(tex, q, uv);
@@ -1841,10 +1893,13 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
         abe && !T.pabe && T.ab_a == 0 && T.ab_b == 2 && T.ab_c == 0 && T.ab_d == 2;
     const bool dst_blend =
         abe && !T.pabe && T.ab_a == 0 && (T.ab_b == 1 || T.ab_b == 2) && T.ab_c == 0 && T.ab_d == 1;
-    const bool modulated =
-        tme && !T.tex.lifted && linear_mips && T.tex.psm == PSMT8 && T.tex.tfx == 0 && T.tex.tcc &&
-        !fge && !T.ate && !T.date && !T.fbmask && (T.fpsm == PSMCT16 || T.fpsm == PSMCT32) &&
-        (!abe || source_only || dst_blend) && (!T.zte || T.ztst == 2 || T.ztst == 1);
+    // A lifted texture reads its linear texels in the same span, repeat and clamp wraps only.
+    const bool lifted_span = T.tex.lifted && T.tex.wms <= 1 && T.tex.wmt <= 1;
+    const bool modulated = tme && (lifted_span || (!T.tex.lifted && T.tex.psm == PSMT8)) &&
+                           linear_mips && T.tex.tfx == 0 && T.tex.tcc && !fge && !T.ate &&
+                           !T.date && !T.fbmask && (T.fpsm == PSMCT16 || T.fpsm == PSMCT32) &&
+                           (!abe || source_only || dst_blend) &&
+                           (!T.zte || T.ztst == 2 || T.ztst == 1);
     const bool check_gequal = T.zte && T.ztst == 2;
     const bool write_z = !T.zmsk;
     const bool frame16 = T.fpsm == PSMCT16;
@@ -1854,7 +1909,7 @@ void draw_triangle(const Ctx &c, const Vtx &v0, const Vtx &v1, const Vtx &v2, bo
     alignas(16) __m128 expanded[256];
     bool palette_alpha128 = false;
     const __m128 *palette =
-        modulated ? sprite_palette_f(T.tex, expanded, &palette_alpha128) : nullptr;
+        modulated && !T.tex.lifted ? sprite_palette_f(T.tex, expanded, &palette_alpha128) : nullptr;
     const bool tri_unit_alpha = palette_alpha128 && !gouraud && flat->a == 128.0f;
     const bool check_gouraud_unit = palette_alpha128 && gouraud;
     for (int y = y0; y <= y1; ++y) {
