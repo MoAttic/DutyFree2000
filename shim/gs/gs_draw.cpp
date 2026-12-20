@@ -1610,6 +1610,13 @@ inline void draw_modulated_span(const Target &T, const Scanline &line,
                     const bool lifted_single = T.tex.lifted && T.tex.single_filter;
                     const __m128 vneg_lim = _mm_set1_ps(-1073741824.0f);
                     const __m128 vpos_lim = _mm_set1_ps(1073741824.0f);
+                    const TexLevel &lift0 = T.tex.levels[0];
+                    const bool lifted_axes = lifted_single && T.tex.wms <= 1 && T.tex.wmt <= 1;
+                    const bool lifted_clamp_u = T.tex.wms == 1, lifted_clamp_v = T.tex.wmt == 1;
+                    const uint32_t *DFS_RESTRICT const lift_texels = lift0.lift;
+                    const size_t lift_w = static_cast<size_t>(lift0.w);
+                    const __m128i vlift_wm1 = _mm_set1_epi32(lift0.w - 1);
+                    const __m128i vlift_hm1 = _mm_set1_epi32(lift0.h - 1);
                     for (; x + 3 <= x_end; x += 4) {
                         const __m128 vc0 = vc;
                         const __m128 vc1 = _mm_add_ps(vc0, vdc);
@@ -1675,14 +1682,81 @@ inline void draw_modulated_span(const Target &T, const Scanline &line,
                                                        _mm_and_ps(_mm_cmpge_ps(vv4, vneg_lim),
                                                                   _mm_cmple_ps(vv4, vpos_lim)))) ==
                                 0xF;
+                        // The floor, the wrap and the four tap indices of the whole group come out
+                        // of vector math, and each lane then reads its taps from the lift.
+                        alignas(16) int lx0[4], lx1[4], ly0[4], ly1[4];
+                        alignas(16) float lfu[4], lfv[4];
+                        if (lifted_direct && lifted_axes) {
+                            const __m128 vu_s = _mm_sub_ps(vu4, _mm_set1_ps(0.5f));
+                            const __m128 vv_s = _mm_sub_ps(vv4, _mm_set1_ps(0.5f));
+                            const __m128 vfx = _mm_floor_ps(vu_s);
+                            const __m128 vfy = _mm_floor_ps(vv_s);
+                            _mm_store_ps(lfu, _mm_sub_ps(vu_s, vfx));
+                            _mm_store_ps(lfv, _mm_sub_ps(vv_s, vfy));
+                            const __m128i vix = _mm_cvttps_epi32(vfx);
+                            const __m128i viy = _mm_cvttps_epi32(vfy);
+                            const __m128i vone_i = _mm_set1_epi32(1);
+                            const __m128i vix1 = _mm_add_epi32(vix, vone_i);
+                            const __m128i viy1 = _mm_add_epi32(viy, vone_i);
+                            __m128i wx0, wx1, wy0, wy1;
+                            if (lifted_clamp_u) {
+                                wx0 = _mm_min_epi32(_mm_max_epi32(vix, _mm_setzero_si128()),
+                                                    vlift_wm1);
+                                wx1 = _mm_min_epi32(_mm_max_epi32(vix1, _mm_setzero_si128()),
+                                                    vlift_wm1);
+                            } else {
+                                wx0 = _mm_and_si128(vix, vlift_wm1);
+                                wx1 = _mm_and_si128(vix1, vlift_wm1);
+                            }
+                            if (lifted_clamp_v) {
+                                wy0 = _mm_min_epi32(_mm_max_epi32(viy, _mm_setzero_si128()),
+                                                    vlift_hm1);
+                                wy1 = _mm_min_epi32(_mm_max_epi32(viy1, _mm_setzero_si128()),
+                                                    vlift_hm1);
+                            } else {
+                                wy0 = _mm_and_si128(viy, vlift_hm1);
+                                wy1 = _mm_and_si128(viy1, vlift_hm1);
+                            }
+                            _mm_store_si128(reinterpret_cast<__m128i *>(lx0), wx0);
+                            _mm_store_si128(reinterpret_cast<__m128i *>(lx1), wx1);
+                            _mm_store_si128(reinterpret_cast<__m128i *>(ly0), wy0);
+                            _mm_store_si128(reinterpret_cast<__m128i *>(ly1), wy1);
+                        }
                         for (int k = 0; k < 4; ++k) {
                             if (!(pass_mask & (1 << k)))
                                 continue;
-                            const __m128 tex =
-                                lifted_direct ? sample_lifted_level(T.tex, T.tex.levels[0], u_4[k],
-                                                                    v_4[k], samples)
-                                              : sample_linear8_uv(T.tex, palette_f, u_4[k], v_4[k],
-                                                                  q_4[k], false, samples);
+                            __m128 tex;
+                            if (lifted_direct && lifted_axes) {
+                                const float fu = lfu[k], fv = lfv[k];
+                                const size_t row0 = static_cast<size_t>(ly0[k]) * lift_w;
+                                const uint32_t first = lift_texels[row0 + lx0[k]];
+                                if (fu == 0 || fv == 0) [[unlikely]] {
+                                    const float fraction = fu + fv;
+                                    samples += fraction ? 2 : 3;
+                                    if (!fraction) {
+                                        tex = channels(first);
+                                    } else {
+                                        const int x1 = fu != 0 ? lx1[k] : lx0[k];
+                                        const int y1 = fv != 0 ? ly1[k] : ly0[k];
+                                        tex = linear2(
+                                            first,
+                                            lift_texels[static_cast<size_t>(y1) * lift_w + x1],
+                                            fraction);
+                                    }
+                                } else {
+                                    const size_t row1 = static_cast<size_t>(ly1[k]) * lift_w;
+                                    samples += 4;
+                                    tex = bilinear(first, lift_texels[row0 + lx1[k]],
+                                                   lift_texels[row1 + lx0[k]],
+                                                   lift_texels[row1 + lx1[k]], fu, fv);
+                                }
+                            } else if (lifted_direct) {
+                                tex = sample_lifted_level(T.tex, T.tex.levels[0], u_4[k], v_4[k],
+                                                          samples);
+                            } else {
+                                tex = sample_linear8_uv(T.tex, palette_f, u_4[k], v_4[k], q_4[k],
+                                                        false, samples);
+                            }
                             const auto scaled = _mm_mul_ps(tex, vcs[k]);
                             const auto color = _mm_min_ps(_mm_max_ps(scaled, vzero), v255);
                             const int xk = x + k;
