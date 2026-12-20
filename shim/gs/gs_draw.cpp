@@ -2311,6 +2311,12 @@ void blend16_row(const Target &T, const PixelRow &frame, int x0, int x1, int y,
         }
         const __m128 source = _mm_min_ps(_mm_mul_ps(sample, modulation), v255);
         const __m128i alpha = _mm_cvttps_epi32(source);
+        // A source alpha that truncates to zero weighs the destination fully, so the stored
+        // halfword keeps its color and only the alpha bit changes, for filtered texels too.
+        if (!dither && _mm_extract_epi32(alpha, 3) == 0) {
+            vram16[fhalf] = static_cast<uint16_t>((d & 0x7fffu) | fba_bit);
+            continue;
+        }
         const uint32_t dst_rgba =
             kExpand5[d & 31] | kExpand5[(d >> 5) & 31] << 8 | kExpand5[(d >> 10) & 31] << 16;
         const __m128 color = channels(dst_rgba);

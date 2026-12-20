@@ -222,9 +222,18 @@ static void blended_sprite_parity() {
     };
     // Clamped and wrapped, frame alpha forced, no alpha, partial alpha, full alpha and a
     // modulation above one, with texels of zero alpha and of the TA0 alpha.
-    const Mode modes[] = {{1, 0, 0x80708090, 0x20}, {0, 0, 0x80708090, 0x20}, {1, 1, 0x80708090, 0},
-                          {0, 1, 0xFFFFFFFF, 0x20}, {1, 0, 0x00FFFFFF, 0},    {0, 0, 0x30F0A060, 0},
-                          {1, 1, 0xC0FF80FF, 0x20}, {1, 0, 0x80FFFFFF, 0}};
+    const Mode modes[] = {
+        {1, 0, 0x80708090, 0x20},
+        {0, 0, 0x80708090, 0x20},
+        {1, 1, 0x80708090, 0},
+        {0, 1, 0xFFFFFFFF, 0x20},
+        {1, 0, 0x00FFFFFF, 0},
+        {0, 0, 0x30F0A060, 0},
+        {1, 1, 0xC0FF80FF, 0x20},
+        {1, 0, 0x80FFFFFF, 0},
+        // Modulation so small that filtered texels with alpha still truncate to zero.
+        {1, 0, 0x02FFFFFF, 0x20},
+        {0, 1, 0x01F0A060, 0x20}};
     for (int psm : {PSMT8, PSMCT32, PSMCT16})
         for (int blend_b : {1, 2})
             for (int linear = 0; linear < 2; ++linear)
