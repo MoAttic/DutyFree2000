@@ -146,7 +146,7 @@ int main(int argc, char **argv) {
         fs::path xdg = root / "case-cli-disc";
         fs::create_directories(xdg);
         static fs::path expected_dir;
-        expected_dir = xdg / "dutyfree2000" / "us-2.0";
+        expected_dir = xdg / "dutyfree2000" / "packs" / "us-2.0";
 
         StandaloneOptions opts{};
         opts.disc_path = chd_path;
@@ -172,14 +172,51 @@ int main(int argc, char **argv) {
         assert(read_str(expected_dir / "PAK" / "asset-MISC.PAK") == std::string(2048, 'a') + "bc");
         assert_no_staging_leftovers(xdg / "dutyfree2000");
 
-        // Re-extracting preserves user saves.
-        fs::create_directories(expected_dir / "memcards");
-        std::ofstream(expected_dir / "memcards" / "keep.ps2") << "savedata";
+        // The pack is recorded in install-manifest.json at the schema the build ships.
+        fs::path data_root = xdg / "dutyfree2000";
+        std::string manifest = read_str(data_root / "install-manifest.json");
+        assert(manifest.find("\"pack_schema_version\": 1") != std::string::npos);
+        assert(manifest.find("\"edition_key\": \"us-2.0\"") != std::string::npos);
+
+        // Re-extracting (a repeat reinstall) keeps saves, user/, settings and mods, and writes
+        // the same manifest bytes.
+        fs::create_directories(data_root / "memcards");
+        std::ofstream(data_root / "memcards" / "keep.ps2") << "savedata";
+        fs::create_directories(data_root / "user");
+        std::ofstream(data_root / "user" / "profile.sav") << "profile";
         int rc2 = standalone_launch(prog, [](const dfs::Launch &) { return 12; }, opts);
         fs::current_path(saved_cwd);
         assert(rc2 == 12);
-        assert(read_str(expected_dir / "memcards" / "keep.ps2") == "savedata");
-        assert_no_staging_leftovers(xdg / "dutyfree2000");
+        assert(read_str(data_root / "memcards" / "keep.ps2") == "savedata");
+        assert(read_str(data_root / "user" / "profile.sav") == "profile");
+        assert(read_str(data_root / "install-manifest.json") == manifest);
+
+        // Settings and mods live only in user/, and a repeat extract leaves them there and never
+        // writes them into the pack folder.
+        fs::create_directories(data_root / "user" / "mods" / "m");
+        std::ofstream(data_root / "user" / "mods" / "m" / "a.txt") << "mod";
+        std::ofstream(data_root / "user" / "settings.json") << "{}";
+        int rc4 = standalone_launch(prog, [](const dfs::Launch &) { return 14; }, opts);
+        fs::current_path(saved_cwd);
+        assert(rc4 == 14);
+        assert(read_str(data_root / "user" / "mods" / "m" / "a.txt") == "mod");
+        assert(read_str(data_root / "user" / "settings.json") == "{}");
+        assert(!fs::exists(expected_dir / "mods") && !fs::exists(expected_dir / "settings.json"));
+        assert(read_str(data_root / "memcards" / "keep.ps2") == "savedata");
+        assert(read_str(data_root / "user" / "profile.sav") == "profile");
+        assert_no_staging_leftovers(data_root);
+
+        // A pack in the bare edition folder, without packs/<edition_key>, is not found.
+        fs::path bare = xdg / "bare" / "dutyfree2000";
+        fs::create_directories(bare / "us-2.0");
+        fs::copy(expected_dir, bare / "us-2.0", fs::copy_options::recursive);
+        StandaloneOptions bare_opts = opts;
+        bare_opts.disc_path.clear();
+        bare_opts.xdg_data_home = (xdg / "bare").string();
+        int rc3 = standalone_launch(
+            prog, [](const dfs::Launch &) { return 13; }, bare_opts);
+        fs::current_path(saved_cwd);
+        assert(rc3 != 13);
     }
 
     // 2) DUTYFREE2000_DISC env extracts ISO into XDG_DATA_HOME/dutyfree2000/eu and boots.
@@ -187,7 +224,7 @@ int main(int argc, char **argv) {
         fs::path xdg = root / "case-env-disc";
         fs::create_directories(xdg);
         static fs::path expected_dir;
-        expected_dir = xdg / "dutyfree2000" / "eu";
+        expected_dir = xdg / "dutyfree2000" / "packs" / "eu";
 
         StandaloneOptions opts{};
         opts.exe_dir = empty_exe;
@@ -220,7 +257,7 @@ int main(int argc, char **argv) {
         std::ofstream(data_root / "00-not-a-disc.bin") << "decoy";
         fs::copy_file(chd_path, data_root / "TimeSplitters.chd");
         static fs::path expected_dir;
-        expected_dir = data_root / "us-2.0";
+        expected_dir = data_root / "packs" / "us-2.0";
 
         StandaloneOptions opts{};
         opts.exe_dir = empty_exe;
@@ -283,7 +320,7 @@ int main(int argc, char **argv) {
         int rc = standalone_launch(
             prog,
             [](const dfs::Launch &args) {
-                assert(fs::current_path() == expected_root / "us-2.0");
+                assert(fs::current_path() == expected_root / "packs" / "us-2.0");
                 assert(std::string_view(args.elf) == "SLUS_200.90");
                 assert(std::string_view(args.disc) == "disc.bin");
                 return 44;
@@ -291,9 +328,10 @@ int main(int argc, char **argv) {
             opts);
         fs::current_path(saved_cwd);
         assert(rc == 44);
-        assert(read_str(expected_root / "us-2.0" / "SLUS_200.90") == "us-2.0");
+        assert(read_str(expected_root / "packs" / "us-2.0" / "SLUS_200.90") == "us-2.0");
+        assert(fs::is_regular_file(expected_root / "install-manifest.json"));
         assert(!fs::exists(expected_root / "dutyfree2000"));
-        assert(!fs::exists(expected_root / "us-2.0" / "dutyfree2000"));
+        assert(!fs::exists(expected_root / "packs" / "us-2.0" / "dutyfree2000"));
     }
 
     // 5) portable.txt beside the binary makes the executable folder the root. A disc dropped there
@@ -306,7 +344,7 @@ int main(int argc, char **argv) {
         std::ofstream(exe / "portable.txt") << "portable\n";
         fs::copy_file(iso_path, exe / "TimeSplitters.iso");
         static fs::path expected_dir;
-        expected_dir = exe / "eu";
+        expected_dir = exe / "packs" / "eu";
 
         StandaloneOptions opts{};
         opts.exe_dir = exe;

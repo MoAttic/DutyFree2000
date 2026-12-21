@@ -8,6 +8,7 @@ bool options_from_json(const std::string &text, TsOptions &options);
 
 class OptionsStore : public OptionsSettings {
   public:
+    // root is the user mods directory, <root>/user/mods.
     static std::optional<dfs::ModPack> select_mod(const std::filesystem::path &root,
                                                   const char *name);
     using Apply = std::function<std::string(const TsOptions &, const TsOptions &)>;
@@ -16,7 +17,8 @@ class OptionsStore : public OptionsSettings {
         int width, height, mode;
         bool vsync;
     };
-    explicit OptionsStore(std::filesystem::path user_dir, Apply apply = {}, Restore restore = {});
+    // root holds the user bucket. Settings are written to <root>/user/settings.json.
+    explicit OptionsStore(std::filesystem::path root, Apply apply = {}, Restore restore = {});
     std::string load(TsOptions defaults = {});
     std::string request(const TsOptions &requested) override;
     void observe(Observed observed) {

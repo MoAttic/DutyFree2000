@@ -587,7 +587,7 @@ int main(int argc, char **argv) {
         return df::run_process({gui.string()}, dialog);
     };
     auto target_gui = work / "data/dutyfree2000";
-    auto version_gui = target_gui / synthetic.back().id;
+    auto version_gui = target_gui;
     auto link = "dutyfree2000.desktop";
     auto menu_link = work / "data/applications" / link;
     auto desktop_link = dialog / "Desktop" / link;
@@ -596,6 +596,12 @@ int main(int argc, char **argv) {
     assert(read_str(dialog / "progress").find("Copying disc image") != std::string::npos);
     assert(read_str(menu_link).find((version_gui / "dutyfree2000").string()) != std::string::npos);
     assert(read_str(desktop_link) == read_str(menu_link));
+    // The wizard records the pack in install-manifest.json at pack_schema_version 1.
+    auto manifest_gui = read_str(target_gui / "install-manifest.json");
+    assert(manifest_gui.find("\"pack_schema_version\": 1") != std::string::npos);
+    assert(fs::is_directory(target_gui / "packs" / synthetic.back().id));
+    fs::create_directories(version_gui / "user");
+    std::ofstream(version_gui / "user" / "profile.sav") << "profile";
     std::ofstream(dialog / "upgrade") << "yes";
     std::ofstream(version_gui / "version.txt") << "0.1.0-beta.1";
     std::ofstream(version_gui / "options.cfg") << "options";
@@ -614,6 +620,9 @@ int main(int argc, char **argv) {
     assert(read_str(version_gui / "options.cfg") == "options");
     for (auto dir : {"mods", "memcards", "settings"})
         assert(read_str(version_gui / dir / "keep") == "user");
+    assert(read_str(version_gui / "user" / "profile.sav") == "profile");
+    assert(read_str(target_gui / "install-manifest.json").find("\"pack_schema_version\": 1") !=
+           std::string::npos);
     auto progress = read_str(dialog / "progress");
     for (auto stage : {"Extracting CHD", "Extracting game files",
                        "Installing standalone game binary", "Registering shortcuts", "100\n"})

@@ -109,32 +109,37 @@ void test_search_order() {
     assert(index_of("/opt/game/bin") < index_of("/opt/game/bin/data"));
     assert(index_of("/opt/game/bin/data") < index_of("/home/user/.local/share/dutyfree2000"));
     assert(index_of("/home/user/.local/share/dutyfree2000") <
-           index_of("/home/user/.local/share/dutyfree2000/us-2.0"));
-    assert(index_of("/home/user/.local/share/dutyfree2000/eu") <
+           index_of("/home/user/.local/share/dutyfree2000/packs/us-2.0"));
+    assert(index_of("/home/user/.local/share/dutyfree2000/packs/eu") <
            index_of("/home/user/.local/share/timesplitters"));
     assert(index_of("/home/user/.local/share/timesplitters") <
-           index_of("/home/user/.local/share/timesplitters/us-2.0"));
-    assert(index_of("/home/user/.local/share/timesplitters/eu") <
+           index_of("/home/user/.local/share/timesplitters/packs/us-2.0"));
+    assert(index_of("/home/user/.local/share/timesplitters/packs/eu") <
            index_of("/usr/local/share/dutyfree2000"));
-    assert(index_of("/usr/local/share/dutyfree2000/eu") <
+    assert(index_of("/usr/local/share/dutyfree2000/packs/eu") <
            index_of("/usr/local/share/timesplitters"));
-    assert(index_of("/usr/local/share/timesplitters/eu") < index_of("/usr/share/dutyfree2000"));
-    assert(index_of("/usr/share/dutyfree2000/eu") < index_of("/usr/share/timesplitters"));
-    assert(index_of("/usr/share/timesplitters") < index_of("/usr/share/timesplitters/us-2.0"));
+    assert(index_of("/usr/local/share/timesplitters/packs/eu") <
+           index_of("/usr/share/dutyfree2000"));
+    assert(index_of("/usr/share/dutyfree2000/packs/eu") < index_of("/usr/share/timesplitters"));
+    assert(index_of("/usr/share/timesplitters") <
+           index_of("/usr/share/timesplitters/packs/us-2.0"));
+    // The bare edition folder is not searched.
+    assert(std::find(dirs.begin(), dirs.end(), fs::path("/usr/share/timesplitters/us-2.0")) ==
+           dirs.end());
 
     // Explicit directory takes precedence and stays isolated.
     opts.explicit_dir = "/custom/disc";
     auto explicit_dirs = standalone_search_dirs(opts);
     assert(explicit_dirs.front() == fs::path("/custom/disc"));
-    assert(std::find(explicit_dirs.begin(), explicit_dirs.end(), fs::path("/custom/disc/us-2.0")) !=
-           explicit_dirs.end());
+    assert(std::find(explicit_dirs.begin(), explicit_dirs.end(),
+                     fs::path("/custom/disc/packs/us-2.0")) != explicit_dirs.end());
     assert(std::find(explicit_dirs.begin(), explicit_dirs.end(),
                      fs::path("/usr/share/timesplitters")) == explicit_dirs.end());
 }
 
 void test_readonly_xdg_data_dirs_and_memcards(const fs::path &root) {
     fs::path sys_share = root / "sys-share";
-    fs::path ro_edition = sys_share / "timesplitters" / "us-2.0";
+    fs::path ro_edition = sys_share / "timesplitters" / "packs" / "us-2.0";
     fs::path xdg_home = root / "xdg-home";
     fs::path exe_dir = root / "empty-exe";
     fs::create_directories(ro_edition);
@@ -146,6 +151,8 @@ void test_readonly_xdg_data_dirs_and_memcards(const fs::path &root) {
 
     fs::permissions(ro_edition, fs::perms::owner_read | fs::perms::owner_exec,
                     fs::perm_options::replace);
+    fs::permissions(sys_share / "timesplitters" / "packs",
+                    fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);
     fs::permissions(sys_share / "timesplitters", fs::perms::owner_read | fs::perms::owner_exec,
                     fs::perm_options::replace);
 
@@ -183,6 +190,8 @@ void test_readonly_xdg_data_dirs_and_memcards(const fs::path &root) {
         opts);
     fs::current_path(saved_cwd);
     fs::permissions(sys_share / "timesplitters", fs::perms::owner_all, fs::perm_options::replace);
+    fs::permissions(sys_share / "timesplitters" / "packs", fs::perms::owner_all,
+                    fs::perm_options::replace);
     fs::permissions(ro_edition, fs::perms::owner_all, fs::perm_options::replace);
     assert(rc == 42);
 }
@@ -245,7 +254,7 @@ void test_first_run_gui_wiring(const fs::path &root) {
     // 2) Setup succeeds without copying system binary -> boots immediately.
     auto saved_cwd = fs::current_path();
     opts.gui_runner = [](const ShimmyGameDescriptor *desc) -> int {
-        fs::path edition_dir = gui_expected_root / "eu";
+        fs::path edition_dir = gui_expected_root / "packs" / "eu";
         fs::create_directories(edition_dir);
         std::ofstream(edition_dir / "disc.bin") << "extracted-disc";
         std::ofstream(edition_dir / "SLES_500.78") << "extracted-elf";
@@ -259,7 +268,7 @@ void test_first_run_gui_wiring(const fs::path &root) {
     int boot_rc = standalone_launch(
         prog,
         [](const dfs::Launch &args) {
-            assert(fs::current_path() == gui_expected_root / "eu");
+            assert(fs::current_path() == gui_expected_root / "packs" / "eu");
             assert(std::string_view(args.elf) == "SLES_500.78");
             assert(std::string_view(args.disc) == "disc.bin");
             return 73;
@@ -270,8 +279,8 @@ void test_first_run_gui_wiring(const fs::path &root) {
     // Verify no system binary was copied into XDG_DATA_HOME/dutyfree2000.
     assert(!fs::exists(gui_expected_root / "dutyfree2000"));
     assert(!fs::exists(gui_expected_root / "timesplitters"));
-    assert(!fs::exists(gui_expected_root / "eu" / "dutyfree2000"));
-    assert(!fs::exists(gui_expected_root / "eu" / "timesplitters"));
+    assert(!fs::exists(gui_expected_root / "packs" / "eu" / "dutyfree2000"));
+    assert(!fs::exists(gui_expected_root / "packs" / "eu" / "timesplitters"));
 }
 
 void test_real_binary_no_dialog_exit_3(const fs::path &binary, const fs::path &root) {

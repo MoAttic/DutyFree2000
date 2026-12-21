@@ -384,7 +384,7 @@ int main(int argc, char **argv) {
     const fs::path root = fresh;
     const auto directory = root / "profile";
     const auto displaced = root / "prior";
-    const auto file = directory / "settings.json";
+    const auto file = directory / "user" / "settings.json";
 
     TsOptions runtime;
     const TsOptions defaults;

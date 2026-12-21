@@ -139,8 +139,9 @@ void push_with_editions(std::vector<fs::path> &out, const fs::path &root) {
     if (root.empty())
         return;
     push_unique(out, root);
+    // packs/<edition_key> is the only place install-manifest.json keeps a pack.
     for (const auto &edition : editions)
-        push_unique(out, root / edition.id);
+        push_unique(out, root / "packs" / edition.id);
 }
 
 std::string env_or_empty(const char *name) {
@@ -301,6 +302,7 @@ struct Game {
 #endif
         desc.editions = gui_editions.data();
         desc.edition_count = gui_editions.size();
+        desc.pack_schema_version = 1;
         desc.preserved_user_paths = keep.data();
         desc.preserved_user_path_count = keep.size();
         desc.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
@@ -538,7 +540,7 @@ std::vector<fs::path> standalone_search_dirs(const StandaloneOptions &options) {
 
     fs::path exe_dir = resolve_exe_dir(options);
     if (!exe_dir.empty()) {
-        push_unique(candidates, exe_dir);
+        push_with_editions(candidates, exe_dir);
         push_with_editions(candidates, exe_dir / "data");
     }
 

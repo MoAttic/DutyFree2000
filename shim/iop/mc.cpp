@@ -39,7 +39,7 @@ std::filesystem::path mc_resolve_dir(const char *explicit_dir, const char *local
     if (explicit_dir && *explicit_dir)
         return explicit_dir;
     if (!portable_dir.empty())
-        return portable_dir / "memcards";
+        return portable_dir / "user" / "memcards";
     if (is_windows) {
         if (local_app_data && *local_app_data)
             return std::filesystem::path(local_app_data) / "DutyFree2000" / "memcards";
@@ -59,7 +59,7 @@ bool mc_set_dir(const char *d) {
     if (d && *d) {
         directory = d;
     } else if (!portable.empty()) {
-        directory = portable / "memcards";
+        directory = portable / "user" / "memcards";
     } else if (const wchar_t *lad = _wgetenv(L"LOCALAPPDATA"); lad && *lad) {
         directory = std::filesystem::path(lad) / L"DutyFree2000" / L"memcards";
     } else {

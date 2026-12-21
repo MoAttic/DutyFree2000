@@ -58,6 +58,8 @@ inline int run_setup(int argc, char **argv) {
     game.title_banner_png_size = bytes(game.title_banner_png, _binary_dutyfree2000_title_png_end);
     game.editions = editions.data();
     game.edition_count = editions.size();
+    // Raise this when a release changes what extract writes. A code only release keeps it.
+    game.pack_schema_version = 1;
     // Staging uses paths relative to an edition. Removal uses the whole install root.
     std::vector<std::string> paths;
     for (auto name : saves) {
@@ -109,7 +111,8 @@ inline int run_setup(int argc, char **argv) {
                              char *error, size_t cap, void *data) {
         return attempt(error, cap, [&] {
             auto &dir = *static_cast<fs::path *>(data);
-            dir = fs::path(root) / edition;
+            // The binary sits at the install root. Packs live under packs/<edition_key>.
+            dir = edition && *edition ? fs::path(root) / edition : fs::path(root);
             install_runtime(dir, dir);
             write_bundled_files(root);
         });

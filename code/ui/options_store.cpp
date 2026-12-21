@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "options_store.h"
+#include "qcommon/com_pack.h"
 #include <limits>
 #include <nlohmann/json.hpp>
 
 using nlohmann::json;
 
-std::optional<dfs::ModPack> OptionsStore::select_mod(const std::filesystem::path &root,
-                                                     const char *name) {
+std::optional<dfs::ModPack>
+OptionsStore::select_mod(const std::filesystem::path &root, const char *name) {
     if (!name)
         return {};
     auto pack = dfs::ModPack::load(root, name);
@@ -90,8 +91,8 @@ bool options_from_json(const std::string &text, TsOptions &options) {
     }
 }
 
-OptionsStore::OptionsStore(std::filesystem::path dir, Apply apply, Restore restore)
-    : files_(std::move(dir)), apply_(std::move(apply)), restore_(std::move(restore)) {
+OptionsStore::OptionsStore(std::filesystem::path root, Apply apply, Restore restore)
+    : files_(root / dfs::user_dir_name), apply_(std::move(apply)), restore_(std::move(restore)) {
     if (bool(apply_) != bool(restore_))
         throw std::invalid_argument("Options apply requires restore");
 }

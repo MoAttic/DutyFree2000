@@ -73,10 +73,11 @@ static void add_layers(std::vector<fs::path> &out, const fs::path &parent) {
     out.insert(out.end(), found.begin(), found.end());
 }
 
-PackLayers::PackLayers(const fs::path &root) {
+PackLayers::PackLayers(const fs::path &root, const fs::path &user_root) {
     layers_.push_back(root);
     add_layers(layers_, root / "expansions");
-    add_layers(layers_, root / "mods");
+    if (!user_root.empty())
+        add_layers(layers_, user_root / "mods");
 }
 
 std::optional<fs::path> PackLayers::resolve(std::string_view path) const {

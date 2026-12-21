@@ -9,6 +9,7 @@
 #include "iop/mc.h"
 #include "iop/pad.h"
 #include "ps2_runtime.h"
+#include "qcommon/com_pack.h"
 #include "qcommon/com_public.h"
 #include "renderer/r_public.h"
 #include "shim.h"
@@ -197,7 +198,8 @@ void k_exclude_host_menu_time(uint64_t ns);
 #endif
 
 static int boot(const dfs::Launch &args) {
-    auto mod = OptionsStore::select_mod("mods", args.mod);
+    auto mod = OptionsStore::select_mod(dfs::sys::preferences() / dfs::user_dir_name / "mods",
+                                        args.mod);
     std::string image;
     if (dfs::sys::read_file(args.elf, image) != dfs::sys::Read::ok) {
         std::fprintf(stderr, "cannot read %s\n", args.elf);

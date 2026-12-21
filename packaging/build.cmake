@@ -182,7 +182,7 @@ if(DF_PLATFORM STREQUAL "android")
     EXTRACTOR_LIBRARY dfinstaller EXTRACTOR_NATIVE_LIBS ${extractor_libs}
     GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY dutyfree2000
     GAME_NATIVE_LIBS ${game_libs}
-    DATA_DIR edition DATA_MARKER_FILE disc.bin
+    DATA_DIR edition DATA_MARKER_FILE disc.bin PACK_SCHEMA_VERSION 1
     GAME_ASSETS "LICENSE=${DF_ROOT}/LICENSE" "README.txt=${DF_ROOT}/packaging/README.txt")
 else()
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/setup" ${common}

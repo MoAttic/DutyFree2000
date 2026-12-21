@@ -284,12 +284,12 @@ int main(int argc, char **argv) {
     TsOptions next;
     next.music = 65;
     assert(options.request(next).empty());
-    auto settings = load(profile / "settings.json");
+    auto settings = load(profile / "user" / "settings.json");
     lifecycle(cards);
     assert(open_file(0, "/settings.json", 1) < 0);
     assert(load(cards / "mc0.ps2").find("settings.json") == std::string::npos);
     raw_and_corruption(cards);
-    assert(load(profile / "settings.json") == settings);
+    assert(load(profile / "user" / "settings.json") == settings);
     auto before = load(cards / "mc0.ps2");
     next.music = 50;
     assert(options.request(next).empty() && load(cards / "mc0.ps2") == before);
@@ -317,14 +317,14 @@ int main(int argc, char **argv) {
     assert(dfs::sys::write_atomic(edition / "version.json", "{}"));
     assert(dfs::sys::resolve_preferences_dir(edition, profile) == edition);
     assert(mc_resolve_dir(nullptr, nullptr, false, dfs::sys::resolve_portable_dir(edition)) ==
-           edition / "memcards");
+           edition / "user" / "memcards");
     auto detected_portable = dfs::sys::resolve_portable_dir(portable_root);
     assert(detected_portable == portable_root);
     assert(dfs::sys::resolve_preferences_dir(portable_root, profile) == portable_root);
     assert(mc_resolve_dir(nullptr, fake_lad.c_str(), true, detected_portable) ==
-           portable_root / "memcards");
+           portable_root / "user" / "memcards");
     assert(mc_resolve_dir(nullptr, nullptr, false, detected_portable) ==
-           portable_root / "memcards");
+           portable_root / "user" / "memcards");
     assert(mc_resolve_dir("/custom/mc", fake_lad.c_str(), true, detected_portable) ==
            fs::path("/custom/mc"));
 
@@ -339,7 +339,7 @@ int main(int argc, char **argv) {
     assert(mc_resolve_dir("/custom/linux/mc", nullptr, false, {}, fake_xdg.c_str(),
                           fake_home.c_str()) == fs::path("/custom/linux/mc"));
     assert(mc_resolve_dir(nullptr, nullptr, false, detected_portable, fake_xdg.c_str(),
-                          fake_home.c_str()) == portable_root / "memcards");
+                          fake_home.c_str()) == portable_root / "user" / "memcards");
 
     fs::path readonly_install = root / "program_files_ro";
     fs::create_directories(readonly_install);

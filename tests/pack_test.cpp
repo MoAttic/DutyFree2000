@@ -43,7 +43,7 @@ static void manifest_checks(const fs::path &root) {
 }
 
 static void layer_checks(const fs::path &root) {
-    const auto pack = root / "layers";
+    const auto pack = root / "layers", user = root / "layers-user";
     dfs::write_pack(pack, "eu", "d");
     put(pack / "textures/a.png", "base");
     put(pack / "textures/only-base.png", "base");
@@ -51,13 +51,13 @@ static void layer_checks(const fs::path &root) {
     put(pack / "expansions/b-two/textures/a.png", "b-two");
     put(pack / "expansions/a-one/textures/a.png", "a-one");
     put(pack / "expansions/a-one/textures/exp.png", "a-one");
-    put(pack / "mods/zed/textures/a.png", "zed");
-    put(pack / "mods/alpha/textures/a.png", "alpha");
-    put(pack / "mods/alpha/textures/mod-only.png", "alpha");
-    fs::create_directories(pack / "mods/not a name");
-    put(pack / "mods/not a name/textures/a.png", "bad");
+    put(user / "mods/zed/textures/a.png", "zed");
+    put(user / "mods/alpha/textures/a.png", "alpha");
+    put(user / "mods/alpha/textures/mod-only.png", "alpha");
+    fs::create_directories(user / "mods/not a name");
+    put(user / "mods/not a name/textures/a.png", "bad");
 
-    dfs::PackLayers layers(pack);
+    dfs::PackLayers layers(pack, user);
     assert(layers.layers().size() == 5 && layers.layers()[0] == pack);
     auto text = [&](std::string_view path) {
         auto found = layers.resolve(path);
@@ -70,11 +70,11 @@ static void layer_checks(const fs::path &root) {
     assert(text("textures/missing.png") == "none");
     assert(text("../escape") == "none" && text("/etc/passwd") == "none");
     // The same tree resolves the same way every time.
-    dfs::PackLayers again(pack);
+    dfs::PackLayers again(pack, user);
     assert(again.layers() == layers.layers());
 
     // No cap: many layers and many files all resolve, and the last layer wins.
-    const auto many = root / "many";
+    const auto many = root / "many", many_user = root / "many-user";
     dfs::write_pack(many, "us-2.0", "d");
     constexpr int count = 300;
     for (int i = 0; i < count; ++i) {
@@ -83,10 +83,10 @@ static void layer_checks(const fs::path &root) {
                                        : i < 100 ? "0"
                                                  : "") +
                            std::to_string(i);
-        put(many / "mods" / name / "defs/shared.json", name);
-        put(many / "mods" / name / ("defs/f" + std::to_string(i) + ".json"), name);
+        put(many_user / "mods" / name / "defs/shared.json", name);
+        put(many_user / "mods" / name / ("defs/f" + std::to_string(i) + ".json"), name);
     }
-    dfs::PackLayers big(many);
+    dfs::PackLayers big(many, many_user);
     assert(big.layers().size() == count + 1);
     auto shared = big.resolve("defs/shared.json");
     assert(shared && get(*shared) == "m299");
@@ -118,8 +118,8 @@ static void state_checks(const fs::path &root) {
     assert(check.state == dfs::PackState::MissingAssets);
     assert(check.missing == std::vector<std::string>{"audio/sfx/shot.wav"});
     assert(dfs::pack_prompt(check.state).find("disc") != std::string::npos);
-    // A mod layer can satisfy it.
-    put(good / "mods/sound/audio/sfx/shot.wav", "wav");
+    // An expansion layer can satisfy it.
+    put(good / "expansions/sound/audio/sfx/shot.wav", "wav");
     assert(dfs::check_pack(good, {"audio/sfx/shot.wav"}).state == dfs::PackState::Ready);
 
     // A removed standard directory is missing assets, and saves in the tree are not touched.

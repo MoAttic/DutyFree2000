@@ -8,7 +8,9 @@
 //   audio/sfx/  audio/music/    WAV sound effects and OGG music
 //   ui/strings/                 JSON strings
 //   defs/                       JSON registries
-// Layers resolve in a fixed order: base, then expansions/<name> by name, then mods/<name> by name.
+// Layers resolve in a fixed order: base, then expansions/<name> by name, then user/mods/<name> by
+// name from the user bucket. A later layer overrides an earlier one.
+// Settings, mods and saves live only under <root>/user. A pack folder never holds them.
 // A later layer overrides an earlier one. No layer count or path count has a cap.
 #include <filesystem>
 #include <fstream>
@@ -22,6 +24,8 @@ inline constexpr const char *pack_game = "dutyfree2000";
 inline constexpr const char *pack_manifest_name = "pack.json";
 inline constexpr const char *pack_dirs[] = {"textures",    "models",     "levels", "audio/sfx",
                                             "audio/music", "ui/strings", "defs"};
+
+inline constexpr const char *user_dir_name = "user";
 
 struct PackManifest {
     std::string game, edition, sha256;
@@ -66,7 +70,9 @@ std::string pack_prompt(PackState state);
 
 class PackLayers {
   public:
-    explicit PackLayers(const std::filesystem::path &root);
+    // user_root is the user bucket. Leave it empty for a pack with no user bucket.
+    explicit PackLayers(const std::filesystem::path &root,
+                        const std::filesystem::path &user_root = {});
     // Layer roots from lowest to highest priority. The first is the base.
     const std::vector<std::filesystem::path> &layers() const {
         return layers_;
