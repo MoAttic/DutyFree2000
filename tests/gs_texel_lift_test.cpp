@@ -272,13 +272,13 @@ static void blended_sprite_parity() {
                         }
 }
 
-static void stq_vertex(int x, int y, float s, float t, float q) {
+static void stq_vertex(int x, int y, float s, float t, float q, uint32_t rgba = 0x80A0C0E0u) {
     uint32_t sb, tb, qb;
     std::memcpy(&sb, &s, 4);
     std::memcpy(&tb, &t, 4);
     std::memcpy(&qb, &q, 4);
     reg(R_ST, uint64_t(sb) | uint64_t(tb) << 32);
-    reg(R_RGBAQ, 0x80A0C0E0ull | uint64_t(qb) << 32);
+    reg(R_RGBAQ, uint64_t(rgba) | uint64_t(qb) << 32);
     reg(R_XYZ2, uint64_t(x * 16) | uint64_t(y * 16) << 16);
 }
 
@@ -286,7 +286,7 @@ static void stq_vertex(int x, int y, float s, float t, float q) {
 // It leaves the frame the guest decoder does for repeat and clamp on each axis, for coordinates
 // that land on texel centers, magnify, shrink, go negative, run past the edge and divide by a
 // changing Q, over both frame depths.
-static void lifted_triangle_parity() {
+static void lifted_triangle_parity(bool gouraud) {
     struct Shape {
         float s0, t0, s1, t1, s2, t2, q0, q1, q2;
     };
@@ -299,6 +299,10 @@ static void lifted_triangle_parity() {
         {0.1f, 0.2f, 3, 0.2f, 0.1f, 3, 0.5f, 1.5f, 2.5f},  // perspective and wrapped
         {-40, -30, 40, -30, -40, 30, 1, 1, 1},             // far outside the clamp
     };
+    const uint32_t ca = gouraud ? 0x20F0A010u : 0x80A0C0E0u;
+    const uint32_t cb = gouraud ? 0xF040E0C0u : 0x80A0C0E0u;
+    const uint32_t cc = gouraud ? 0x90FF3070u : 0x80A0C0E0u;
+    const uint64_t prim = 3 | 1 << 4 | 1 << 6 | (gouraud ? 1 << 3 : 0);
     int engaged = 0;
     for (int psm : {PSMCT32, PSMCT16, PSMT8})
         for (int fpsm : {PSMCT16, PSMCT32})
@@ -320,14 +324,15 @@ static void lifted_triangle_parity() {
                             reg(R_COLCLAMP, 1);
                             gs_lift_enabled = lifted;
                             const uint64_t before = gs_lift_lifts + gs_lift_hits;
-                            reg(R_PRIM, 3 | 1 << 4 | 1 << 6);
-                            stq_vertex(0, 0, sh.s0, sh.t0, sh.q0);
-                            stq_vertex(64, 0, sh.s1, sh.t1, sh.q1);
-                            stq_vertex(0, 32, sh.s2, sh.t2, sh.q2);
-                            reg(R_PRIM, 3 | 1 << 4 | 1 << 6);
-                            stq_vertex(64, 0, sh.s1, sh.t1, sh.q1);
-                            stq_vertex(64, 32, sh.s1 + sh.s2 - sh.s0, sh.t1 + sh.t2 - sh.t0, sh.q1);
-                            stq_vertex(0, 32, sh.s2, sh.t2, sh.q2);
+                            reg(R_PRIM, prim);
+                            stq_vertex(0, 0, sh.s0, sh.t0, sh.q0, ca);
+                            stq_vertex(64, 0, sh.s1, sh.t1, sh.q1, cb);
+                            stq_vertex(0, 32, sh.s2, sh.t2, sh.q2, cc);
+                            reg(R_PRIM, prim);
+                            stq_vertex(64, 0, sh.s1, sh.t1, sh.q1, cb);
+                            stq_vertex(64, 32, sh.s1 + sh.s2 - sh.s0, sh.t1 + sh.t2 - sh.t0, sh.q1,
+                                       ca);
+                            stq_vertex(0, 32, sh.s2, sh.t2, sh.q2, cc);
                             engaged += (gs_lift_lifts + gs_lift_hits != before) == (lifted != 0);
                             std::vector<uint32_t> px;
                             for (int y = 0; y < 32; ++y)
@@ -557,7 +562,8 @@ int main() {
     texel_parity();
     draw_parity();
     blended_sprite_parity();
-    lifted_triangle_parity();
+    lifted_triangle_parity(false);
+    lifted_triangle_parity(true);
     mip_levels();
     cache_reuse();
     invalidation();

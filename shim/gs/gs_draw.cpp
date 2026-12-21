@@ -1721,6 +1721,87 @@ inline void draw_modulated_span(const Target &T, const Scanline &line,
                             _mm_store_si128(reinterpret_cast<__m128i *>(lx1), wx1);
                             _mm_store_si128(reinterpret_cast<__m128i *>(ly0), wy0);
                             _mm_store_si128(reinterpret_cast<__m128i *>(ly1), wy1);
+                            // Four pixels with a fractional u and v on every lane and no Z fail
+                            // take the channel major path. Its float steps are the ones bilinear_f
+                            // and the scalar modulate, clamp and pack take, so the 16 bit result is
+                            // the same. A lane with fu or fv of 0 keeps the scalar two tap form.
+                            const __m128 vfu_l = _mm_load_ps(lfu);
+                            const __m128 vfv_l = _mm_load_ps(lfv);
+                            if (pass_mask == 0xF &&
+                                _mm_movemask_ps(_mm_or_ps(_mm_cmpeq_ps(vfu_l, vzero),
+                                                          _mm_cmpeq_ps(vfv_l, vzero))) == 0) {
+                                const auto tap = [&](const int *xs, const int *ys) {
+                                    return _mm_set_epi32(
+                                        static_cast<int>(
+                                            lift_texels[static_cast<size_t>(ys[3]) * lift_w +
+                                                        xs[3]]),
+                                        static_cast<int>(
+                                            lift_texels[static_cast<size_t>(ys[2]) * lift_w +
+                                                        xs[2]]),
+                                        static_cast<int>(
+                                            lift_texels[static_cast<size_t>(ys[1]) * lift_w +
+                                                        xs[1]]),
+                                        static_cast<int>(
+                                            lift_texels[static_cast<size_t>(ys[0]) * lift_w +
+                                                        xs[0]]));
+                                };
+                                const __m128i t00 = tap(lx0, ly0), t10 = tap(lx1, ly0);
+                                const __m128i t01 = tap(lx0, ly1), t11 = tap(lx1, ly1);
+                                const __m128i vff = _mm_set1_epi32(255);
+                                __m128 c4[4];
+                                for (int ch = 0; ch < 4; ++ch) {
+                                    const __m128 p00 = _mm_cvtepi32_ps(
+                                        _mm_and_si128(_mm_srli_epi32(t00, ch * 8), vff));
+                                    const __m128 p10 = _mm_cvtepi32_ps(
+                                        _mm_and_si128(_mm_srli_epi32(t10, ch * 8), vff));
+                                    const __m128 p01 = _mm_cvtepi32_ps(
+                                        _mm_and_si128(_mm_srli_epi32(t01, ch * 8), vff));
+                                    const __m128 p11 = _mm_cvtepi32_ps(
+                                        _mm_and_si128(_mm_srli_epi32(t11, ch * 8), vff));
+                                    const __m128 top =
+                                        _mm_add_ps(p00, _mm_mul_ps(_mm_sub_ps(p10, p00), vfu_l));
+                                    const __m128 bot =
+                                        _mm_add_ps(p01, _mm_mul_ps(_mm_sub_ps(p11, p01), vfu_l));
+                                    c4[ch] =
+                                        _mm_add_ps(top, _mm_mul_ps(_mm_sub_ps(bot, top), vfv_l));
+                                }
+                                __m128 m0 = vc0, m1 = vc1, m2 = vc2, m3 = vc3;
+                                _MM_TRANSPOSE4_PS(m0, m1, m2, m3);
+                                const __m128 mods[4] = {m0, m1, m2, m3};
+                                __m128i ci[4];
+                                for (int ch = 0; ch < 4; ++ch)
+                                    c4[ch] = _mm_min_ps(
+                                        _mm_max_ps(_mm_mul_ps(c4[ch], mods[ch]), vzero), v255);
+                                const __m128i ai = _mm_cvttps_epi32(c4[3]);
+                                if (unit_alpha) {
+                                    for (int ch = 0; ch < 3; ++ch)
+                                        ci[ch] = _mm_cvttps_epi32(c4[ch]);
+                                } else {
+                                    const __m128 weight =
+                                        _mm_mul_ps(_mm_cvtepi32_ps(ai), _mm_set1_ps(1.f / 128));
+                                    for (int ch = 0; ch < 3; ++ch)
+                                        ci[ch] = _mm_cvttps_epi32(_mm_mul_ps(c4[ch], weight));
+                                }
+                                for (int ch = 0; ch < 3; ++ch)
+                                    ci[ch] = _mm_min_epi32(ci[ch], vff);
+                                const __m128i rgba4 =
+                                    _mm_or_si128(_mm_or_si128(ci[0], _mm_slli_epi32(ci[1], 8)),
+                                                 _mm_or_si128(_mm_slli_epi32(ci[2], 16),
+                                                              _mm_slli_epi32(ai, 24)));
+                                alignas(16) uint32_t px4[4];
+                                _mm_store_si128(reinterpret_cast<__m128i *>(px4), rgba4);
+                                for (int k = 0; k < 4; ++k) {
+                                    const int xk = x + k;
+                                    const uint32_t fhalf =
+                                        (f_hbase + ((xk >> 6) << 12) + f_hoff[xk & 63]) & 0x1fffffu;
+                                    vram16[fhalf] = static_cast<uint16_t>(pack_rgba16(px4[k]));
+                                    if constexpr (WriteZ)
+                                        vram16[dhalf4[k]] = static_cast<uint16_t>(z4[k]);
+                                }
+                                samples += 16;
+                                drawn += 4;
+                                continue;
+                            }
                         }
                         for (int k = 0; k < 4; ++k) {
                             if (!(pass_mask & (1 << k)))
