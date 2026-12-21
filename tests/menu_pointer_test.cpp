@@ -77,7 +77,7 @@ static void mapping() {
     assert(menu_layout(Page::Root, true, 0, 800, 600).view.map({0, 0}, 800, 600));
 }
 
-// Ruling 2120: APPLY CHANGES? is a compact centred dialog, never the full options panel.
+// APPLY CHANGES? is a compact centred dialog, never the full options panel.
 static void apply_dialog() {
     for (const bool full_screen : {false, true}) {
         const auto panel = menu_layout(Page::Sound, full_screen, 0, 800, 600);

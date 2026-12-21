@@ -6,7 +6,7 @@
 # The ThinLTO cache lives under the build dir. CUF_THINLTO_CACHE_DIR (cache variable or environment) points
 # every worktree at one shared cache. The cache policy is 2g. ThinLTO backend jobs follow CUF_JOBS, which
 # falls back to the JOBS environment variable.
-# Ruling 2525: host Clang and lld are LLVM 23.1.8, Android builds use NDK r29 (29.0.14206865).
+# Host Clang and lld are LLVM 23.1.8, Android builds use NDK r29 (29.0.14206865).
 include_guard(GLOBAL)
 set(DF_LINKER "" CACHE STRING "Linker the compiler driver uses (-fuse-ld=NAME), empty for the toolchain default")
 option(DF_THIN_LTO "Build Release with Clang ThinLTO linked by lld" OFF)

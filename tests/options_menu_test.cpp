@@ -274,7 +274,7 @@ static void staging_checks() {
     menu.close();
 }
 
-// Ruling 2121: on APPLY CHANGES? NO discards and exits to the parent, Back cancels to the panel,
+// On APPLY CHANGES? NO discards and exits to the parent, Back cancels to the panel,
 // and YES applies and exits to the parent.
 static void apply_exit_checks() {
     Fake settings;
@@ -335,7 +335,7 @@ static void apply_exit_checks() {
     menu.close();
 }
 
-// Ruling 2120: mobile builds hide the Windowed and Fullscreen display modes with the Display Mode
+// Mobile builds hide the Windowed and Fullscreen display modes with the Display Mode
 // row.
 static void mobile_display_checks() {
     static_assert(host_options_platform() == OptionsPlatform::Desktop);
