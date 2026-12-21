@@ -1750,14 +1750,17 @@ inline void draw_modulated_span(const Target &T, const Scanline &line,
                                 const __m128i vff = _mm_set1_epi32(255);
                                 __m128 c4[4];
                                 for (int ch = 0; ch < 4; ++ch) {
-                                    const __m128 p00 = _mm_cvtepi32_ps(
-                                        _mm_and_si128(_mm_srli_epi32(t00, ch * 8), vff));
-                                    const __m128 p10 = _mm_cvtepi32_ps(
-                                        _mm_and_si128(_mm_srli_epi32(t10, ch * 8), vff));
-                                    const __m128 p01 = _mm_cvtepi32_ps(
-                                        _mm_and_si128(_mm_srli_epi32(t01, ch * 8), vff));
-                                    const __m128 p11 = _mm_cvtepi32_ps(
-                                        _mm_and_si128(_mm_srli_epi32(t11, ch * 8), vff));
+                                    // The count sits in a register because NEON wants an immediate
+                                    // for the constant form and ch is a loop variable.
+                                    const __m128i sh = _mm_cvtsi32_si128(ch * 8);
+                                    const __m128 p00 =
+                                        _mm_cvtepi32_ps(_mm_and_si128(_mm_srl_epi32(t00, sh), vff));
+                                    const __m128 p10 =
+                                        _mm_cvtepi32_ps(_mm_and_si128(_mm_srl_epi32(t10, sh), vff));
+                                    const __m128 p01 =
+                                        _mm_cvtepi32_ps(_mm_and_si128(_mm_srl_epi32(t01, sh), vff));
+                                    const __m128 p11 =
+                                        _mm_cvtepi32_ps(_mm_and_si128(_mm_srl_epi32(t11, sh), vff));
                                     const __m128 top =
                                         _mm_add_ps(p00, _mm_mul_ps(_mm_sub_ps(p10, p00), vfu_l));
                                     const __m128 bot =
