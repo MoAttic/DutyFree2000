@@ -283,7 +283,7 @@ static uint64_t timer_count(int i) {
     uint32_t clk = t.mode & 3;
     uint64_t ns = k_now_ns() - t.start;
     uint64_t busclk = 147456000ull;
-    uint64_t ticks = (uint64_t)((__uint128_t)ns * busclk / 1000000000ull);
+    uint64_t ticks = (ns / 1000000000ull) * busclk + (ns % 1000000000ull) * busclk / 1000000000ull;
     if (clk == 1)
         ticks >>= 4;
     else if (clk == 2)

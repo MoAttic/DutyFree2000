@@ -63,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [windows, linux, android]
+        platform: [windows, windows-x86, linux, android]
     steps:
       - uses: actions/checkout@v4
       - name: Cache ccache
@@ -91,6 +91,9 @@ jobs:
           case "${{ matrix.platform }}" in
             windows)
               DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
+              ;;
+            windows-x86)
+              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-i686 binutils nlohmann-json3-dev zlib1g-dev ccache
               ;;
             linux)
               DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxss-dev libegl-dev libgl-dev libgles-dev libxrender-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ binutils pkg-config nlohmann-json3-dev zlib1g-dev ccache
@@ -127,9 +130,16 @@ jobs:
           case "${{ matrix.platform }}" in
             windows)
               out="dist/DutyFree2000-${file_ver}-windows-x86_64-installer.exe"
-              cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=windows -DDF_OUTPUT="$PWD/$out" \
+              cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=windows -DDF_ARCH=x86_64 -DDF_OUTPUT="$PWD/$out" \
                 -DDF_PORTABLE_DIR="$PWD/dist" -DDF_FILE_VERSION="$file_ver" \
                 -DDF_WORK_DIR="$PWD/.scratch/pkg-windows" \
+                -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
+              ;;
+            windows-x86)
+              out="dist/DutyFree2000-${file_ver}-windows-x86-installer.exe"
+              cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=windows -DDF_ARCH=x86 -DDF_OUTPUT="$PWD/$out" \
+                -DDF_PORTABLE_DIR="$PWD/dist" -DDF_FILE_VERSION="$file_ver" \
+                -DDF_WORK_DIR="$PWD/.scratch/pkg-windows-x86" \
                 -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
               ;;
             linux)

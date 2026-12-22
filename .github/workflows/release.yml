@@ -155,6 +155,8 @@ jobs:
           mkdir -p dist
           cp "dist-in/DutyFree2000-${file_ver}-windows-x86_64-installer.exe" dist/
           cp "dist-in/DutyFree2000-${file_ver}-windows-x86_64-portable.zip" dist/
+          cp "dist-in/DutyFree2000-${file_ver}-windows-x86-installer.exe" dist/
+          cp "dist-in/DutyFree2000-${file_ver}-windows-x86-portable.zip" dist/
           cp "dist-in/DutyFree2000-${file_ver}-linux-x86_64-installer.run" dist/
           cp "dist-in/DutyFree2000-${file_ver}-linux-x86_64-portable.tar.gz" dist/
           KEYSTORE="$RUNNER_TEMP/signing.jks"
@@ -176,7 +178,9 @@ jobs:
             "DutyFree2000-${file_ver}-linux-x86_64-installer.run" \
             "DutyFree2000-${file_ver}-linux-x86_64-portable.tar.gz" \
             "DutyFree2000-${file_ver}-windows-x86_64-installer.exe" \
-            "DutyFree2000-${file_ver}-windows-x86_64-portable.zip" > SHA256SUMS)
+            "DutyFree2000-${file_ver}-windows-x86_64-portable.zip" \
+            "DutyFree2000-${file_ver}-windows-x86-installer.exe" \
+            "DutyFree2000-${file_ver}-windows-x86-portable.zip" > SHA256SUMS)
       - name: Install YARA-X and the YARA-Forge Core rules
         env:
           YARAX_VERSION: v1.25.0
