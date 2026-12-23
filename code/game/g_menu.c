@@ -25,7 +25,7 @@ void dfs_frontRestart(FrontState *players) {
 /** Links the route nodes in a chain that ends with a terminator. */
 void dfs_initRoutes(HallRoute *routes) {
     for (int i = 0; i < RouteCount - 1; ++i)
-        routes[i].next = i + 1;
+        routes[i].next = (int16_t)(i + 1);
     routes[RouteCount - 1].next = -1;
 }
 

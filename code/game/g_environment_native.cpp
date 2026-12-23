@@ -52,6 +52,8 @@ constexpr int kSoundHeaderBytes = 64;
 constexpr int kSoundSizeOffset = 32;
 constexpr int kSoundSpuAddressOffset = 24;
 constexpr uint32_t kSpawnEntryBytes = 8u;
+constexpr uint32_t kSoundBufferBytes = sizeof(SoundBuffer);
+constexpr uint32_t kSoundCommandBytes = sizeof(SoundCommand);
 constexpr int kTwoWordBytes = 8;
 constexpr int kWeaponSpawnLimit = 35;
 constexpr int kZbValCount = 3;
@@ -74,8 +76,8 @@ void rotate(Call &c, unsigned offset, float speed, bool wrapZero = false) {
 /** Appends a spawn point to a pickup table up to its limit. */
 void spawn(Call &c, uint32_t table, uint32_t size, int limit) {
     auto count = c.memory<int32_t>(size);
-    dfs_addSpawn(c.memory<uint32_t>(table + kSpawnEntryBytes * *count, 2), count, limit, c.arg(0),
-                 c.arg(1));
+    dfs_addSpawn(c.memory<uint32_t>(table + kSpawnEntryBytes * static_cast<uint32_t>(*count), 2),
+                 count, limit, c.arg(0), c.arg(1));
 }
 /** Returns a reference to the flag half word of a level portal. */
 uint16_t &portalFlags(Call &c) {
@@ -92,7 +94,7 @@ void option(Call &c, uint16_t mask, bool inverted = false) {
 }
 /** Returns the guest address of the sound buffer the call selects. */
 uint32_t buffer(Call &c) {
-    return c.globals.env.soundbuffers + sizeof(SoundBuffer) * c.arg(0);
+    return c.globals.env.soundbuffers + kSoundBufferBytes * c.arg(0);
 }
 /** Resets the glow, flare and torch counters. */
 void clearEffects(Call &c) {
@@ -117,7 +119,7 @@ void Call::propDoCollisionsCanPush() {
 }
 /** Returns the draw flags of the props for the local player count. */
 void Call::getPropViewportDrawFlags() {
-    result(dfs_viewportFlags(localPlayers()));
+    result(dfs_viewportFlags(static_cast<unsigned>(localPlayers())));
 }
 /** Sets the activation bit of a door. */
 void Call::doorActivate() {
@@ -221,7 +223,7 @@ void Call::bgPortalDisable() {
 }
 /** Clears the disabled bit of a level portal. */
 void Call::bgPortalEnable() {
-    portalFlags(*this) &= ~1;
+    portalFlags(*this) &= static_cast<uint16_t>(~1u);
 }
 
 /** Applies the aim mode option to the controls. */
@@ -285,7 +287,7 @@ void Call::soundSetChannel() {
 void Call::soundBatchAdd() {
     auto &count = slot(globals.env.soundbatchlen);
     if (static_cast<int32_t>(count) < kSoundBatchLimit) {
-        auto entry = memory<SoundCommand>(globals.env.soundbatch + count * sizeof(SoundCommand));
+        auto entry = memory<SoundCommand>(globals.env.soundbatch + count * kSoundCommandBytes);
         *entry = {static_cast<uint16_t>(arg(0)), static_cast<uint16_t>(arg(1)), arg(2)};
         ++count;
     }

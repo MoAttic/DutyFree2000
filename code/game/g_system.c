@@ -65,26 +65,26 @@ int dfs_check(const uint8_t *p, int early) {
 void dfs_windowReset(GameWindow *w) {
     w->x = w->sx;
     w->y = w->sy;
-    w->scaleX = util_ratio(w->x.size, w->sx.size);
-    w->scaleY = util_ratio(w->y.size, w->sy.size);
+    w->scaleX = util_ratio((float)w->x.size, (float)w->sx.size);
+    w->scaleY = util_ratio((float)w->y.size, (float)w->sy.size);
     w->wideX = w->wideY = 0;
 }
 /** Builds an axis from its bounds. */
-static Axis axis(uint32_t lo, uint32_t hi) {
-    int32_t size = hi - lo + 1;
-    return (Axis){(int32_t)lo, (int32_t)hi, (int32_t)(lo + hi + 1) >> 1, size, size >> 1};
+static Axis axis(int32_t lo, int32_t hi) {
+    int32_t size = (int32_t)((uint32_t)hi - (uint32_t)lo + 1u);
+    return (Axis){lo, hi, (int32_t)((uint32_t)lo + (uint32_t)hi + 1u) >> 1, size, size >> 1};
 }
 /** Sets the window to the edges given for a number of local players. */
 void dfs_windowSet(GameWindow *w, const WindowEdges *edges, int players) {
     w->x = axis(edges->x, edges->right);
     w->y = axis(edges->y, edges->bottom);
-    w->scaleX = util_ratio(w->x.size, w->sx.size);
-    w->scaleY = util_ratio(w->y.size, w->sy.size);
+    w->scaleX = util_ratio((float)w->x.size, (float)w->sx.size);
+    w->scaleY = util_ratio((float)w->y.size, (float)w->sy.size);
     w->wideX = w->wideY = players >= 2;
 }
 /** Sets the height of a zoom from its width. */
 void dfs_zoom(Zoom *z, int height) {
-    z->height = (int32_t)((uint32_t)z->width * height) / kScreenWidth;
+    z->height = (int32_t)((uint32_t)z->width * (uint32_t)height) / kScreenWidth;
 }
 /** Moves a zoom a step toward its destination. */
 void dfs_zoomTick(Zoom *z, const int32_t *dest, int height) {

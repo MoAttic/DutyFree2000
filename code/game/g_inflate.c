@@ -170,8 +170,8 @@ static void linkTable(HuffBuild *b, uint32_t header, uint32_t start) {
 static void parentEntry(HuffBuild *b, unsigned width, uint32_t start, unsigned consumed) {
     Inflate *in = b->in;
     b->prefix[b->depth] = b->code;
-    b->item.op = kOpTableBase + width;
-    b->item.width = b->step;
+    b->item.op = (uint8_t)(kOpTableBase + width);
+    b->item.width = (uint8_t)b->step;
     b->item.value = start;
     in->store(in->user,
               b->table[b->depth - 1] + kHuffEntryBytes * (b->code >> (consumed - b->step)),
@@ -197,14 +197,14 @@ static int openTable(HuffBuild *b, unsigned len, unsigned left) {
 /** Fills the entry of the next symbol in canonical order. */
 static void assignItem(HuffBuild *b, unsigned len, unsigned shift) {
     const HuffSource *s = b->source;
-    b->item.width = len - shift;
+    b->item.width = (uint8_t)(len - shift);
     if (b->index >= s->count) {
         b->item.op = kOpInvalid;
         return;
     }
     unsigned symbol = b->symbols[b->index++];
     unsigned op = symbol < kLiteralSymbolLimit ? kOpLiteral : kOpEndOfBlock;
-    b->item.op = symbol < s->simple ? op : s->extra[symbol - s->simple];
+    b->item.op = (uint8_t)(symbol < s->simple ? op : s->extra[symbol - s->simple]);
     b->item.value = (b->item.value & kEntryKeepMask) |
                     (symbol < s->simple ? symbol : s->base[symbol - s->simple]);
 }
@@ -266,7 +266,7 @@ int dfs_huffman(Inflate *in, const HuffSource *source, uint32_t *root, uint32_t 
     status = codeSlack(&b, &unused);
     if (status)
         return status;
-    b.counts[b.max] += unused;
+    b.counts[b.max] += (unsigned)unused;
     sortSymbols(&b);
     status = buildLevels(&b);
     if (status)
@@ -339,7 +339,7 @@ int dfs_stored(Inflate *in) {
     }
     uint32_t pos = s->count;
     while (n--)
-        emit(in, &pos, take(in, &r, kByteBits));
+        emit(in, &pos, (uint8_t)take(in, &r, kByteBits));
     s->count = pos;
     commit(in, r);
     return 0;
@@ -379,7 +379,7 @@ int dfs_codes(Inflate *in, uint32_t literals, uint32_t distances, unsigned bl, u
         if (e.op == kOpEndOfBlock)
             break;
         if (e.op == kOpLiteral) {
-            emit(in, &pos, e.value);
+            emit(in, &pos, (uint8_t)e.value);
             continue;
         }
         unsigned length = extraValue(in, &r, e);

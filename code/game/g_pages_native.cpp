@@ -63,7 +63,7 @@ void changeCursor(Call &c, int delta) {
     auto mouse = c.memory<int32_t>(c.word(c.globals.front) + kFrontMouseOffset, 2);
     auto &type = *c.memory<int32_t>(c.sys().mmcursor);
     *c.memory<Cursor>(c.sys().cursorstack + kCursorBytes * pos) = {type, mouse[0], mouse[1]};
-    pos += delta;
+    pos += static_cast<uint32_t>(delta);
     if (pos < kCursorStackLimit) {
         auto saved = c.memory<Cursor>(c.sys().cursorstack + kCursorBytes * pos);
         type = saved->type;
@@ -96,12 +96,12 @@ void Call::gvGetStringValue() {
     // The EE passes the promoted double in one 64-bit argument register.
     auto nested = *ctx;
     nested.pc = globals.vafmt;
-    nested.r[kStackPointerRegister] =
-        _mm_cvtsi32_si128(getRegU32(ctx, kStackPointerRegister) - kVafmtFrameBytes);
-    nested.r[kFirstArgRegister] = _mm_cvtsi32_si128(format);
+    nested.r[kStackPointerRegister] = _mm_cvtsi32_si128(
+        static_cast<int32_t>(getRegU32(ctx, kStackPointerRegister) - kVafmtFrameBytes));
+    nested.r[kFirstArgRegister] = _mm_cvtsi32_si128(static_cast<int32_t>(format));
     nested.r[kSecondArgRegister] =
         _mm_cvtsi64_si128(std::bit_cast<int64_t>(double(float(v.value) / kFixedPointOne)));
-    nested.r[kThirdArgRegister] = _mm_cvtsi32_si128(v.name);
+    nested.r[kThirdArgRegister] = _mm_cvtsi32_si128(static_cast<int32_t>(v.name));
     runtime->dispatchGuestBranch(ram, &nested,
                                  {nested.pc, ctx->pc, getRegU32(ctx, kReturnAddressRegister),
                                   PS2Runtime::GuestBranchKind::DirectCall, "vafmt"});
@@ -111,21 +111,23 @@ void Call::gvGetStringValue() {
 void Call::gvSetValue() {
     auto v = memory<GameVariable>(arg(0));
     auto old = v->value;
-    dfs_setVariable(v, arg(1));
+    dfs_setVariable(v, sarg(1));
     if (v->change)
-        guestCall(v->change, arg(0), old);
+        guestCall(v->change, arg(0), static_cast<uint32_t>(old));
 }
 /** Computes the bounds of every box of a front end page. */
 void Call::frontGetPageSize() {
-    int count = word(arg(0) + kFrontPageCountOffset);
-    dfs_bounds(count > 0 ? memory<PageBox>(word(arg(0) + kFrontPageBoxesOffset), count) : nullptr,
+    const int count = sword(arg(0) + kFrontPageCountOffset);
+    dfs_bounds(count > 0 ? memory<PageBox>(word(arg(0) + kFrontPageBoxesOffset),
+                                           static_cast<uint32_t>(count))
+                         : nullptr,
                count, memory<int>(arg(1), kBoundsFloatCount));
 }
 /** Finds the box with a given id on a front end page. */
 void Call::frontGetBox() {
     auto p = word(arg(0) + kFrontPageBoxesOffset);
-    int n = word(arg(0) + kFrontPageCountOffset);
-    for (int i = 0; i < n; i++, p += sizeof(PageBox))
+    const uint32_t n = word(arg(0) + kFrontPageCountOffset);
+    for (uint32_t i = 0; i < n; i++, p += sizeof(PageBox))
         if (memory<PageBox>(p)->id == uint16_t(arg(1)))
             return result(p);
     result(0);
@@ -138,7 +140,7 @@ void Call::frontPageSet() {
 }
 /** Fills the menu tree state bytes with one value. */
 void Call::setStates() {
-    std::memset(memory<uint8_t>(sys().mtreepos - kWordBytes, kWordBytes), arg(0), kWordBytes);
+    std::memset(memory<uint8_t>(sys().mtreepos - kWordBytes, kWordBytes), sarg(0), kWordBytes);
 }
 /** Moves the menu tree back to its root. */
 void Call::pageRoot() {
@@ -185,7 +187,7 @@ void Call::pageSet() {
 /** Resets the cursor stack to the centre of the screen. */
 void Call::mmResetCursorPos() {
     auto mouse = memory<int32_t>(word(globals.front) + kFrontMouseOffset, 2);
-    for (int i = 0; i < 2; i++)
+    for (uint32_t i = 0; i < 2; i++)
         mouse[i] = int32_t(word(sys().w_w + i * kWordBytes) << kHalfWordBits) >> 1;
     std::fill_n(memory<Cursor>(sys().cursorstack, kCursorStackLimit), kCursorStackLimit,
                 Cursor{kDefaultCursorType, mouse[0], mouse[1]});
@@ -202,18 +204,19 @@ void Call::mmPopCursorPos() {
 void Call::zoomtileWindow() {
     auto z = memory<Zoom>(sys().zoomtilewcx);
     *z = {int(arg(0)), int(arg(1)), int(arg(2)), 0, 0};
-    dfs_zoom(z, sys().screenHeight);
+    dfs_zoom(z, static_cast<int>(sys().screenHeight));
 }
 /** Stores the destination of the tile zoom window. */
 void Call::zoomtileWindowDest() {
     slot(globals.zoomdestframes) = arg(kArg3);
     for (int i = 0; i < kZoomDestCount; i++)
-        slot(sys().zoomtiledest + kWordBytes * i) = arg(i);
+        slot(sys().zoomtiledest + kWordBytes * static_cast<uint32_t>(i)) = arg(i);
 }
 /** Advances the tile zoom window by one frame. */
 void Call::zoomtileWindowTick() {
     dfs_zoomTick(memory<Zoom>(sys().zoomtilewcx),
-                 memory<int32_t>(sys().zoomtiledest, kZoomDestCount), sys().screenHeight);
+                 memory<int32_t>(sys().zoomtiledest, kZoomDestCount),
+                 static_cast<int>(sys().screenHeight));
 }
 /** Returns the distance that matches the size of a tile. */
 void Call::zoomtileSizeToDist() {
@@ -286,5 +289,5 @@ void Call::musicSetFrontEndVolume() {
                   : 0;
     if (word(globals.level) == kFrontEndLevel)
         vol >>= 1;
-    volume(*this, vol, false);
+    volume(*this, static_cast<uint32_t>(vol), false);
 }

@@ -6,6 +6,8 @@
 
 /** Named numbers of the system routines: arena sizes, header magic words and screen sizes. */
 namespace {
+constexpr uint32_t kNavLinkBytes = sizeof(NavLink);
+constexpr uint32_t kNavPadStride = sizeof(NavPad);
 constexpr int kAlign64Mask = 63;
 constexpr int kEditHeldButtonMask = 8;
 constexpr int kEditStepCount = 6;
@@ -99,20 +101,22 @@ uint32_t editButtons(Call &c) {
 uint32_t freeLink(Call &c) {
     auto &count = c.slot(c.globals.numlinks);
     auto base = c.word(c.globals.levellinks);
-    for (int i = 0; i < int32_t(count); i++) {
-        uint32_t p = base + i * sizeof(NavLink);
+    for (int32_t i = 0; i < static_cast<int32_t>(count); i++) {
+        uint32_t p = base + static_cast<uint32_t>(i) * kNavLinkBytes;
         if (!c.word(p))
             return p;
     }
-    return base + count++ * sizeof(NavLink);
+    return base + count++ * kNavLinkBytes;
 }
 /** Adjusts the active link count of the hall or the interior a link joins. */
 void countLink(Call &c, NavLink &link, int delta) {
     auto base = c.word(c.globals.levelpads);
-    auto hall = [&](int n) { return c.memory<NavPad>(base + n * sizeof(NavPad))->hall; };
+    auto hall = [&](int n) {
+        return c.memory<NavPad>(base + static_cast<uint32_t>(n) * kNavPadStride)->hall;
+    };
     auto p =
         hall(link.from) == hall(link.to) ? c.sys().numactiveintlinks : c.globals.numactivehalllinks;
-    c.slot(p) += delta;
+    c.slot(p) += static_cast<uint32_t>(delta);
 }
 /** Disables a navigation link and drops it from the active counts. */
 void removeLink(Call &c, NavLink &link) {
@@ -196,7 +200,7 @@ void Call::memFree() {
 /** Builds the window split table for the current screen height. */
 void Call::windowMake() {
     auto &w = windowState(*this);
-    int h = sys().screenHeight;
+    const auto h = static_cast<int>(sys().screenHeight);
     w.sx = {0, kScreenLastX, kScreenHalfWidth, kScreenWidth, kScreenHalfWidth};
     w.sy = {0, h - 1, h / 2, h, h / 2};
 }
@@ -211,7 +215,7 @@ void Call::windowReset() {
 /** Sets the window layout for the local players. */
 void Call::windowSet() {
     const WindowEdges edges = {(int)arg(0), (int)arg(1), (int)arg(2), (int)arg(kArg3)};
-    dfs_windowSet(&windowState(*this), &edges, word(globals.local_count));
+    dfs_windowSet(&windowState(*this), &edges, sword(globals.local_count));
 }
 /** Saves the window state for a later switch. */
 void Call::windowSave() {
@@ -255,9 +259,9 @@ void Call::deletelink() {
 /** Deletes a pad and every link that uses it. */
 void Call::deletepad() {
     auto idx = int32_t(arg(0) - word(globals.levelpads)) / int(sizeof(NavPad));
-    int count = word(globals.numlinks);
-    for (int i = 0; i < count; ++i) {
-        auto &link = *memory<NavLink>(word(globals.levellinks) + i * sizeof(NavLink));
+    const uint32_t count = word(globals.numlinks);
+    for (uint32_t i = 0; i < count; ++i) {
+        auto &link = *memory<NavLink>(word(globals.levellinks) + i * kNavLinkBytes);
         if ((link.flags & 1) && (link.from == idx || link.to == idx))
             removeLink(*this, link);
     }
@@ -276,15 +280,15 @@ void Call::createlink() {
     if (!valid(arg(0)) || !valid(arg(1)) || arg(0) == arg(1))
         return;
     auto base = word(globals.levelpads);
-    int n = word(globals.numlinks);
-    if (n > 0 && dfs_linkIndex(memory<NavLink>(word(globals.levellinks), n), n,
-                               int32_t(arg(0) - base) / kNavPadBytes,
+    const auto n = static_cast<int>(word(globals.numlinks));
+    if (n > 0 && dfs_linkIndex(memory<NavLink>(word(globals.levellinks), static_cast<uint32_t>(n)),
+                               n, int32_t(arg(0) - base) / kNavPadBytes,
                                int32_t(arg(1) - base) / kNavPadBytes, 1) >= 0)
         return;
     auto &l = *memory<NavLink>(freeLink(*this));
     auto mode = word(sys().linkmode);
     l.flags = mode == 1 ? kLinkFlagsModeOne : mode == 2 ? kLinkFlagsModeTwo : 1;
-    l.from = word(sys().lastpadnum);
-    l.to = word(sys().curpadnum);
+    l.from = sword(sys().lastpadnum);
+    l.to = sword(sys().curpadnum);
     countLink(*this, l, 1);
 }

@@ -14,6 +14,9 @@ constexpr int kGunAmmoTypeOffset = 16;
 constexpr int kGunRecordBytes = 400;
 constexpr int kGvEntryBytes = 8;
 constexpr int kLightColorMask = 15;
+constexpr uint32_t kFrontStateBytes = sizeof(FrontState);
+constexpr uint32_t kHallRouteBytes = sizeof(HallRoute);
+constexpr uint32_t kNavPadStride = sizeof(NavPad);
 constexpr int kSectorBase = 16;
 constexpr int kSectorBytes = 2048;
 constexpr int kSectorCount = 12;
@@ -179,11 +182,11 @@ void Call::toggleturtlegs() {
 
 /** Selects the front end state the call names. */
 void Call::frontSet() {
-    *memory<uint32_t>(globals.front) = globals.frontdefs + sizeof(FrontState) * arg(0);
+    *memory<uint32_t>(globals.front) = globals.frontdefs + kFrontStateBytes * arg(0);
 }
 /** Returns the guest address of one front end state. */
 void Call::frontGet() {
-    result(globals.frontdefs + sizeof(FrontState) * arg(0));
+    result(globals.frontdefs + kFrontStateBytes * arg(0));
 }
 /** Restarts every front end state. */
 void Call::frontRestart() {
@@ -227,12 +230,14 @@ void Call::hr_initroutes() {
 }
 /** Walks the hall route list for a destination or a hall number. */
 void Call::routeSearch(bool byHall) {
-    int32_t index = word(arg(0));
-    int32_t target = arg(1);
+    int32_t index = sword(arg(0));
+    int32_t target = sarg(1);
     while (index >= 0) {
-        auto route = memory<HallRoute>(globals.hr_routes + index * sizeof(HallRoute));
+        auto route =
+            memory<HallRoute>(globals.hr_routes + static_cast<uint32_t>(index) * kHallRouteBytes);
         if (byHall) {
-            auto pad = memory<NavPad>(word(globals.levelpads) + route->pad * sizeof(NavPad));
+            auto pad = memory<NavPad>(word(globals.levelpads) +
+                                      static_cast<uint32_t>(route->pad) * kNavPadStride);
             if (pad->hall == target)
                 return result(route->dest);
         } else if (route->dest == target) {
@@ -259,7 +264,7 @@ int32_t Call::comboField(uint32_t combo, unsigned field) const {
 /** Fills the ammunition of both hand guns of a combo to its maximum. */
 void Call::gunSetAmmoToMax() {
     for (unsigned hand : {1u, 2u}) {
-        uint32_t gun = comboField(arg(1), hand);
+        const auto gun = static_cast<uint32_t>(comboField(arg(1), hand));
         if (gun < kAmmoGunLimit) {
             auto type = word(globals.guns + kGunRecordBytes * gun + kGunAmmoTypeOffset);
             *memory<uint32_t>(arg(0) + kAmmoCountsOffset + kWordBytes * type) =

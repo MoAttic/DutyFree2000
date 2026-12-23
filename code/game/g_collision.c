@@ -10,7 +10,7 @@
 static const float kContactEpsilon = 1e-5f;
 
 /** Smallest determinant for which two segments are treated as not parallel. */
-static const double kParallelEpsilon = 1e-05;
+static const float kParallelEpsilon = 1e-05f;
 
 /** The time value the circle queries return when the circle never reaches the wall. */
 static const float kNoContactTime = 2.0f;
@@ -358,7 +358,7 @@ static void cylinderEntryExit(const CylinderSetup *c, const float *n, float inv,
     inv = 1.0f / sqrtf(dot(o, o));
     for (int i = 0; i < GeomAxes; i++)
         o[i] *= inv;
-    float s = fabs(sqrt(c->rs - dd) / dot(dir, o));
+    float s = fabsf(sqrtf(c->rs - dd) / dot(dir, o));
     for (int i = 0; i < GeomAxes; i++) {
         pin[i] = c->ray->origin[i] + (t - s) * dir[i];
         pout[i] = c->ray->origin[i] + (t + s) * dir[i];
@@ -430,27 +430,27 @@ static float magnitude(float x) {
 static void fitSOne(SegmentFit *f) {
     f->s = 1.0f;
     float tmp = f->a01 + f->b1;
-    if (tmp >= 0.0) {
+    if (tmp >= 0.0f) {
         f->t = 0.0f;
-        f->sqr = f->a00 + 2.0 * f->b0 + f->c;
+        f->sqr = f->a00 + 2.0f * f->b0 + f->c;
     } else if (-tmp >= f->a11) {
         f->t = 1.0f;
-        f->sqr = f->a00 + f->a11 + f->c + 2.0 * (f->b0 + tmp);
+        f->sqr = f->a00 + f->a11 + f->c + 2.0f * (f->b0 + tmp);
     } else {
         f->t = -tmp / f->a11;
-        f->sqr = tmp * f->t + f->a00 + 2.0 * f->b0 + f->c;
+        f->sqr = tmp * f->t + f->a00 + 2.0f * f->b0 + f->c;
     }
 }
 
 /** Fits the start of the first segment and picks the best point of the second. */
 static void fitSZero(SegmentFit *f) {
     f->s = 0.0f;
-    if (f->b1 >= 0.0) {
+    if (f->b1 >= 0.0f) {
         f->t = 0.0f;
         f->sqr = f->c;
     } else if (-f->b1 >= f->a11) {
         f->t = 1.0f;
-        f->sqr = f->a11 + 2.0 * f->b1 + f->c;
+        f->sqr = f->a11 + 2.0f * f->b1 + f->c;
     } else {
         f->t = -f->b1 / f->a11;
         f->sqr = f->b1 * f->t + f->c;
@@ -460,12 +460,12 @@ static void fitSZero(SegmentFit *f) {
 /** Fits the start of the second segment and picks the best point of the first. */
 static void fitTZero(SegmentFit *f) {
     f->t = 0.0f;
-    if (f->b0 >= 0.0) {
+    if (f->b0 >= 0.0f) {
         f->s = 0.0f;
         f->sqr = f->c;
     } else if (-f->b0 >= f->a00) {
         f->s = 1.0f;
-        f->sqr = f->a00 + 2.0 * f->b0 + f->c;
+        f->sqr = f->a00 + 2.0f * f->b0 + f->c;
     } else {
         f->s = -f->b0 / f->a00;
         f->sqr = f->b0 * f->s + f->c;
@@ -476,27 +476,27 @@ static void fitTZero(SegmentFit *f) {
 static void fitTOne(SegmentFit *f) {
     f->t = 1.0f;
     float tmp = f->a01 + f->b0;
-    if (tmp >= 0.0) {
+    if (tmp >= 0.0f) {
         f->s = 0.0f;
-        f->sqr = f->a11 + 2.0 * f->b1 + f->c;
+        f->sqr = f->a11 + 2.0f * f->b1 + f->c;
     } else if (-tmp >= f->a00) {
         f->s = 1.0f;
-        f->sqr = f->a00 + f->a11 + f->c + 2.0 * (f->b1 + tmp);
+        f->sqr = f->a00 + f->a11 + f->c + 2.0f * (f->b1 + tmp);
     } else {
         f->s = -tmp / f->a00;
-        f->sqr = tmp * f->s + f->a11 + 2.0 * f->b1 + f->c;
+        f->sqr = tmp * f->s + f->a11 + 2.0f * f->b1 + f->c;
     }
 }
 
 /** Fits the far end of the second segment when the first segment cannot reach past its end. */
 static void fitTOneWithin(SegmentFit *f, float tmp) {
     f->t = 1.0f;
-    if (tmp >= 0.0) {
+    if (tmp >= 0.0f) {
         f->s = 0.0f;
-        f->sqr = f->a11 + 2.0 * f->b1 + f->c;
+        f->sqr = f->a11 + 2.0f * f->b1 + f->c;
     } else {
         f->s = -tmp / f->a00;
-        f->sqr = tmp * f->s + f->a11 + 2.0 * f->b1 + f->c;
+        f->sqr = tmp * f->s + f->a11 + 2.0f * f->b1 + f->c;
     }
 }
 
@@ -520,7 +520,7 @@ static void fitRegion8(SegmentFit *f) {
 /** Fits the region where the first parameter is before its start and the second is past its end. */
 static void fitRegion4(SegmentFit *f) {
     float tmp = f->a01 + f->b0;
-    if (tmp < 0.0)
+    if (tmp < 0.0f)
         fitTOne(f);
     else
         fitSZero(f);
@@ -528,7 +528,7 @@ static void fitRegion4(SegmentFit *f) {
 
 /** Fits the region where both parameters are before their start. */
 static void fitRegion6(SegmentFit *f) {
-    if (f->b0 < 0.0)
+    if (f->b0 < 0.0f)
         fitTZero(f);
     else
         fitSZero(f);
@@ -536,7 +536,7 @@ static void fitRegion6(SegmentFit *f) {
 
 /** Fits the region where the first parameter lies inside its segment. */
 static void fitMiddle(SegmentFit *f, float det) {
-    if (!(f->t >= 0.0)) {
+    if (!(f->t >= 0.0f)) {
         fitTZero(f);
         return;
     }
@@ -544,16 +544,16 @@ static void fitMiddle(SegmentFit *f, float det) {
         fitTOne(f);
         return;
     }
-    float inv = 1.0 / det;
+    float inv = 1.0f / det;
     f->s *= inv;
     f->t *= inv;
-    f->sqr = f->s * (f->a00 * f->s + f->a01 * f->t + 2.0 * f->b0) +
-             f->t * (f->a01 * f->s + f->a11 * f->t + 2.0 * f->b1) + f->c;
+    f->sqr = f->s * (f->a00 * f->s + f->a01 * f->t + 2.0f * f->b0) +
+             f->t * (f->a01 * f->s + f->a11 * f->t + 2.0f * f->b1) + f->c;
 }
 
 /** Fits the regions where the first parameter is past the end of its segment. */
 static void fitHigh(SegmentFit *f, float det) {
-    if (!(f->t >= 0.0))
+    if (!(f->t >= 0.0f))
         fitRegion8(f);
     else if (f->t <= det)
         fitSOne(f);
@@ -563,7 +563,7 @@ static void fitHigh(SegmentFit *f, float det) {
 
 /** Fits the regions where the first parameter is before the start of its segment. */
 static void fitLow(SegmentFit *f, float det) {
-    if (!(f->t >= 0.0))
+    if (!(f->t >= 0.0f))
         fitRegion6(f);
     else if (f->t <= det)
         fitSZero(f);
@@ -575,7 +575,7 @@ static void fitLow(SegmentFit *f, float det) {
 static void fitSkew(SegmentFit *f, float det) {
     f->s = f->a01 * f->b1 - f->a11 * f->b0;
     f->t = f->a01 * f->b0 - f->a00 * f->b1;
-    if (!(f->s >= 0.0))
+    if (!(f->s >= 0.0f))
         fitLow(f, det);
     else if (f->s <= det)
         fitMiddle(f, det);
@@ -585,7 +585,7 @@ static void fitSkew(SegmentFit *f, float det) {
 
 /** Fits two parallel segments when the second runs against the first. */
 static void fitParallelAgainst(SegmentFit *f) {
-    if (f->b0 >= 0.0) {
+    if (f->b0 >= 0.0f) {
         f->t = 0.0f;
         f->s = 0.0f;
         f->sqr = f->c;
@@ -598,10 +598,11 @@ static void fitParallelAgainst(SegmentFit *f) {
         f->s = 1.0f;
         if (-tmp >= f->a01) {
             f->t = 1.0f;
-            f->sqr = f->a00 + f->a11 + f->c + 2.0 * (f->a01 + f->b0 + f->b1);
+            f->sqr = f->a00 + f->a11 + f->c + 2.0f * (f->a01 + f->b0 + f->b1);
         } else {
             f->t = -tmp / f->a01;
-            f->sqr = f->a00 + 2.0 * f->b0 + f->c + f->t * (f->a11 * f->t + 2.0 * (f->a01 + f->b1));
+            f->sqr =
+                f->a00 + 2.0f * f->b0 + f->c + f->t * (f->a11 * f->t + 2.0f * (f->a01 + f->b1));
         }
     }
 }
@@ -611,8 +612,8 @@ static void fitParallelAlong(SegmentFit *f) {
     if (-f->b0 >= f->a00) {
         f->t = 0.0f;
         f->s = 1.0f;
-        f->sqr = f->a00 + 2.0 * f->b0 + f->c;
-    } else if (f->b0 <= 0.0) {
+        f->sqr = f->a00 + 2.0f * f->b0 + f->c;
+    } else if (f->b0 <= 0.0f) {
         f->s = -f->b0 / f->a00;
         f->t = 0.0f;
         f->sqr = f->b0 * f->s + f->c;
@@ -620,10 +621,10 @@ static void fitParallelAlong(SegmentFit *f) {
         f->s = 0.0f;
         if (f->b0 >= -f->a01) {
             f->t = 1.0f;
-            f->sqr = f->a11 + 2.0 * f->b1 + f->c;
+            f->sqr = f->a11 + 2.0f * f->b1 + f->c;
         } else {
             f->t = -f->b0 / f->a01;
-            f->sqr = f->c + f->t * (2.0 * f->b1 + f->a11 * f->t);
+            f->sqr = f->c + f->t * (2.0f * f->b1 + f->a11 * f->t);
         }
     }
 }
@@ -652,7 +653,7 @@ float dfs_HitTestDistanceLineSegmentToLineSegmentSquared(const LineSegment3 *p,
     float det = segmentSetup(p, q, &f);
     if (det >= kParallelEpsilon)
         fitSkew(&f, det);
-    else if (f.a01 > 0.0)
+    else if (f.a01 > 0.0f)
         fitParallelAgainst(&f);
     else
         fitParallelAlong(&f);

@@ -44,7 +44,7 @@ uint32_t dfs_levelNumber(LevelTable table, uint32_t name) {
         if (!table.compare(table.context, name, candidate))
             return row->id;
     }
-    return table.number(table.context, name);
+    return (uint32_t)table.number(table.context, name);
 }
 
 /** Reads the setup number of a level in arcade or story play. */

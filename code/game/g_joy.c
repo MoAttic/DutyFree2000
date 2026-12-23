@@ -41,7 +41,7 @@ uint32_t joy_player(uint32_t player, int level, int local_count) {
 
 /** Turns a raw stick byte into a value from minus one to one with the dead zone removed. */
 float joy_fix(int value, float centre) {
-    float delta = (int32_t)((uint32_t)value - (unsigned)kJoyCentreByte);
+    float delta = (float)(int32_t)((uint32_t)value - (unsigned)kJoyCentreByte);
     float f = value < kJoyCentreByte ? delta * kJoyLowerScale : delta / kJoyUpperRange;
     if (centre > 0.0f) {
         if (f < -centre)
@@ -82,8 +82,8 @@ void joy_clear_all(JoyController *pad) {
 
 /** Stores the rumble strengths of both actuators, capped to the byte range. */
 void joy_shock(JoyController *pad, int left, int right) {
-    pad->right = right < kJoyCentreByte ? right : kJoyShockLimit;
-    pad->left = left < kJoyCentreByte ? left : kJoyShockLimit;
+    pad->right = (uint8_t)(right < kJoyCentreByte ? right : kJoyShockLimit);
+    pad->left = (uint8_t)(left < kJoyCentreByte ? left : kJoyShockLimit);
 }
 
 /** Writes the low bytes of a value into a replay payload. Float bit patterns stay intact. */

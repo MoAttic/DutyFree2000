@@ -36,7 +36,7 @@ void dfs_lifeReset(LifeStats *life) {
 
 /** Adds three signed words with the guest wraparound. */
 static int32_t sum(int32_t a, int32_t b, int32_t c) {
-    return (int32_t)((uint32_t)a + b + c);
+    return (int32_t)((uint32_t)a + (uint32_t)b + (uint32_t)c);
 }
 
 /** Combines the life statistics of three lives into one. */
@@ -125,7 +125,7 @@ void dfs_calculateStats(PlayerStats *row, float seconds) {
         index = StatGunSlots;
         value = util_cvtWS(v[StatLastSlotUses]);
     }
-    v[StatFavoriteGun] = index;
+    v[StatFavoriteGun] = (float)index;
     v[StatFavoriteGunUses] = util_cvtSW(value);
     v[StatFavoriteGunShare] = v[StatShots] > 0 ? v[StatFavoriteGunUses] / v[StatShots] : 0;
     v[StatRatePerSecond] = total / (seconds ? seconds : kMinMatchSeconds);
@@ -149,7 +149,7 @@ static void streak(PlayerStats *p, float time) {
     if (util_cvtSW(p->streak) > p->values[StatBestStreak])
         p->values[StatBestStreak] = util_cvtSW(p->streak);
     if (recent > p->values[StatBestRecent])
-        p->values[StatBestRecent] = recent;
+        p->values[StatBestRecent] = (float)recent;
     if (util_cvtSW(p->chain) > p->values[StatBestChain])
         p->values[StatBestChain] = util_cvtSW(p->chain);
 }

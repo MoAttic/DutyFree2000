@@ -93,17 +93,19 @@ void Call::bgRoombbTransform() {
 }
 /** Transforms the points and the normal of a level portal. */
 void Call::bgPortalTransform() {
-    int n = *memory<int16_t>(arg(0) + kPortalCountOffset);
-    if (n > 0)
-        dfs_transformPoints(memory<float>(arg(0) + kPortalPointsOffset, kVec3Count * n), n,
+    const int n = *memory<int16_t>(arg(0) + kPortalCountOffset);
+    if (n > 0) {
+        const auto count = static_cast<uint32_t>(n);
+        dfs_transformPoints(memory<float>(arg(0) + kPortalPointsOffset, kVec3Count * count), count,
                             kVec3Count, matrix(1));
+    }
     util_matrixVecRot(matrix(1), memory<float>(arg(0) + kPortalNormalOffset, kVec3Count));
 }
 /** Builds the floor and wall bounding boxes of every room. */
 void Call::bgRoomInitBB() {
-    int n = word(globals.bgNumRooms);
-    for (int i = 1; i <= n; i++) {
-        auto room = memory<WorldRoom>(word(globals.levelrooms) + i * sizeof(WorldRoom));
+    const uint32_t n = word(globals.bgNumRooms);
+    for (uint32_t i = 1; i <= n; i++) {
+        auto room = memory<WorldRoom>(word(globals.levelrooms) + i * kWorldRoomBytes);
         auto boxes = memory<SceneBounds>(word(globals.roombb) + i * kRoomBoxBytes, 2);
         dfs_initBounds(boxes, FLT_MAX);
         dfs_initBounds(boxes + 1, FLT_MAX);
@@ -119,27 +121,30 @@ void Call::bgRoomInitBB() {
 }
 /** Builds the bounding box of every portal. */
 void Call::bgPortalInitBB() {
-    int n = word(globals.bgNumPortals);
-    for (int i = 1; i <= n; i++) {
+    const uint32_t n = word(globals.bgNumPortals);
+    for (uint32_t i = 1; i <= n; i++) {
         auto portal = word(word(globals.levelportals) + i * kWordBytes);
         auto box = memory<SceneBounds>(word(globals.portaldata) + i * kPortalBoxBytes);
         dfs_initBounds(box, FLT_MAX);
-        int count = *memory<int16_t>(portal + kPortalCountOffset);
-        if (count > 0)
-            dfs_extendBounds(box, memory<float>(portal + kPortalPointsOffset, kVec3Count * count),
-                             count);
+        const int count = *memory<int16_t>(portal + kPortalCountOffset);
+        if (count > 0) {
+            const auto points = static_cast<uint32_t>(count);
+            dfs_extendBounds(box, memory<float>(portal + kPortalPointsOffset, kVec3Count * points),
+                             points);
+        }
     }
 }
 /** Offsets the portal numbers of a tile by the tile base. */
 void Call::bgTileSetPortalNums() {
-    int n = word(arg(0) + kTileRoomCountOffset);
-    for (int i = 1; i <= n; i++) {
-        auto p = word(word(arg(0)) + i * sizeof(WorldRoom) + kWordBytes);
-        int count = word(p);
-        if (count <= 0)
+    const uint32_t n = word(arg(0) + kTileRoomCountOffset);
+    for (uint32_t i = 1; i <= n; i++) {
+        auto p = word(word(arg(0)) + i * kWorldRoomBytes + kWordBytes);
+        const int32_t signedCount = sword(p);
+        if (signedCount <= 0)
             continue;
+        const auto count = static_cast<uint32_t>(signedCount);
         auto list = memory<uint32_t>(p + kWordBytes, count);
-        for (int j = 0; j < count; j++)
+        for (uint32_t j = 0; j < count; j++)
             list[j] += word(arg(0) + kTilePortalBaseOffset);
     }
 }
@@ -158,7 +163,9 @@ void Call::bglightAdd() {
          part += kPartBytes) {
         int n = *memory<int8_t>(part + kPartLightCountOffset);
         if (n > 0)
-            dfs_addLights(memory<uint32_t>(globals.bglights + count * kWordBytesUnsigned, n),
+            dfs_addLights(memory<uint32_t>(globals.bglights +
+                                               static_cast<uint32_t>(count) * kWordBytesUnsigned,
+                                           static_cast<uint32_t>(n)),
                           &count, word(part + kPartLightListOffset), n);
     }
 }
@@ -190,10 +197,11 @@ void Call::texinfoRelocate() {
 /** Finds the key frames around the current frame of an animation. */
 void Call::getKeyFrames() {
     auto a = word(globals.pAnimations + kWordBytes * word(arg(1)));
-    int n = word(a + kWordBytes);
+    const int n = static_cast<int>(word(a + kWordBytes));
     float frame = *memory<float>(arg(1) + kWordBytes), end = *memory<float>(a + kAnimEndOffset);
-    auto keys = frame && frame != end && n > 1 ? memory<int32_t>(word(a + kAnimKeysOffset), n - 1)
-                                               : nullptr;
+    auto keys = frame && frame != end && n > 1
+                    ? memory<int32_t>(word(a + kAnimKeysOffset), static_cast<uint32_t>(n - 1))
+                    : nullptr;
     const KeyFrameQuery query = {frame, end, keys, n};
     dfs_keyFrames(&query, memory<int>(arg(2)), memory<int>(arg(kArg3)));
 }
@@ -204,18 +212,20 @@ void Call::fillets(uint32_t index, bool translation) {
     auto part = memory<int8_t>(parts + kPartBytes * index, kPartHeaderBytes);
     if (part[0] == 2) {
         auto matrices = word(arg(0) + kWordBytes);
-        auto child = *memory<int8_t>(parts + kPartBytes * part[kPartLeftChild] + 1);
-        auto dst = memory<Row>(matrices + kMatrixBytes * part[1], kVec4Count);
-        auto src = memory<Row>(matrices + kMatrixBytes * child, kVec4Count);
+        auto child =
+            *memory<int8_t>(parts + kPartBytes * static_cast<uint32_t>(part[kPartLeftChild]) + 1);
+        auto dst =
+            memory<Row>(matrices + kMatrixBytes * static_cast<uint32_t>(part[1]), kVec4Count);
+        auto src = memory<Row>(matrices + kMatrixBytes * static_cast<uint32_t>(child), kVec4Count);
         if (translation)
             std::memmove(dst[kTranslationRow], src[kTranslationRow], kVec3Count * sizeof(float));
         else
             util_calInbetweenMatrix(src, dst);
     }
     if (part[kPartLeftChild] >= 0 && part[0] != kPartLeafKind)
-        fillets(part[kPartLeftChild], translation);
+        fillets(static_cast<uint32_t>(part[kPartLeftChild]), translation);
     if (part[kPartRightChild] >= 0)
-        fillets(part[kPartRightChild], translation);
+        fillets(static_cast<uint32_t>(part[kPartRightChild]), translation);
 }
 /** Multiplies one part matrix by its parent and walks the child parts. */
 void Call::calGlobalMatricesNode(uint32_t parts, uint32_t matrices, int32_t idx, int32_t parent) {

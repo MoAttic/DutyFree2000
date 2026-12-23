@@ -234,7 +234,7 @@ static void rates(const MedalMatch *m) {
     for (int j = 0; j < n; j++) {
         float value = 0.0f;
         if (total != 0.0f)
-            value = weighted[j] / (total / n);
+            value = weighted[j] / (total / (float)n);
         rows[j].values[kStat42] = value;
     }
     for (int i = 0; i < n; i++)
@@ -330,7 +330,7 @@ static void scorePace(const MedalMatch *m, MedalScores *scores) {
     float avgAll = avg46;
     for (int i = 0; i < n; i++)
         avgAll += rows[i].values[kStat46];
-    avgAll /= n;
+    avgAll /= (float)n;
     for (int i = 0; i < n; i++) {
         float value = rows[i].values[kStat46];
         float score = 0.0f;
@@ -398,7 +398,7 @@ static void scoreModes(const MedalMatch *m, MedalScores *scores) {
     int bestScore = -1, winner = -1;
     for (int i = 0; i < n; i++) {
         if (rows[i].values[kStat39] >= bestScore) {
-            bestScore = rows[i].values[kStat39];
+            bestScore = (int)rows[i].values[kStat39];
             winner = i;
         }
     }
@@ -407,7 +407,7 @@ static void scoreModes(const MedalMatch *m, MedalScores *scores) {
     int low = kLowSentinel, j = -1;
     for (int i = 0; i < n; i++) {
         if (rows[i].values[kStat39] <= low) {
-            low = rows[i].values[kStat39];
+            low = (int)rows[i].values[kStat39];
             j = i;
         }
     }
@@ -421,8 +421,8 @@ static void scoreSpread(const MedalMatch *m, MedalScores *scores, int i) {
     int n = m->participants;
     int count = 0;
     for (int j = 0; j < n; j++)
-        count += rows[i].characters[j][kCharacterPairs];
-    float average = count / n;
+        count = (int)((float)count + rows[i].characters[j][kCharacterPairs]);
+    float average = (float)(count / n);
     if (!(average > 0.0f))
         return;
     for (int j = 0; j < n; j++) {
@@ -494,7 +494,7 @@ static void drawMedal(const MedalMatch *m, MedalScores *scores, int slot, int i)
     row[slot] = -1;
     if (m->elapsed > kDrawAfterSeconds) {
         for (int tries = 0; row[slot] == -1 && tries < kDrawTries; tries++) {
-            int candidate = util_newrnd(m->seed, m->count) % kMedalCount;
+            int candidate = (int)(util_newrnd(m->seed, m->count) % kMedalCount);
             if (scores[i][candidate] >= 1 && !used(m, slot, i, candidate) &&
                 (!slot || row[slot - 1] != -1))
                 row[slot] = candidate;

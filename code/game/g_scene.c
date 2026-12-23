@@ -74,7 +74,7 @@ void dfs_transformPoints(float *points, unsigned count, unsigned stride,
 /** Adds lights from a base address while the light table has room. */
 void dfs_addLights(uint32_t *lights, int32_t *count, uint32_t base, int number) {
     for (int i = 0; i < number && *count < kMaxLights; i++) {
-        lights[i] = base + kLightBytes * i;
+        lights[i] = base + kLightBytes * (uint32_t)i;
         ++*count;
     }
 }

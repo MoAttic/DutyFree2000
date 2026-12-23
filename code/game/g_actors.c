@@ -75,7 +75,7 @@ int dfs_teamScore(ScoreBoard board, int team) {
     uint32_t score = 0;
     for (int i = 0; i < board.count; ++i)
         if (board.rows[i].team == team)
-            score += dfs_score(board, board.rows + i);
+            score += (uint32_t)dfs_score(board, board.rows + i);
     return (int32_t)score;
 }
 
@@ -84,7 +84,7 @@ int dfs_headProp(unsigned body) {
     if (body == kBodyGapFirst || body == kBodyGapSecond || body == kBodyGapThird ||
         (body >= kBodyHiddenFirst && body <= kBodyHiddenLast) || body > kBodyLimit)
         return -1;
-    return kHeadPropBase + body - (body > kBodyGapFirst) - (body > kBodyGapSecond) -
+    return kHeadPropBase + (int)body - (body > kBodyGapFirst) - (body > kBodyGapSecond) -
            (body > kBodyGapThird) - kHiddenBodyRun * (body > kBodyHiddenLast);
 }
 
@@ -119,7 +119,7 @@ int dfs_hallCount(const NavPad *pads, int n, int hall) {
     int count = 0;
     for (int i = 0; i < n; ++i)
         if (pads[i].hall == hall)
-            count += pads[i].flags & 1;
+            count += (int)(pads[i].flags & 1u);
     return count;
 }
 

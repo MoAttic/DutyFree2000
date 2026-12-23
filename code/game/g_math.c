@@ -113,7 +113,7 @@ void dfs_v3NormalizeFaster(float *dst, const float *src) {
 void dfs_bubbleSort(const int32_t *items, uint32_t *out, int n, uint32_t base) {
     if (n <= 0)
         return;
-    unsigned char *used = calloc(n, 1);
+    unsigned char *used = calloc((size_t)n, 1);
     if (!used)
         abort();
     for (int i = 0; i < n; i++) {
@@ -124,7 +124,7 @@ void dfs_bubbleSort(const int32_t *items, uint32_t *out, int n, uint32_t base) {
                 best = j;
             }
         }
-        out[i] = base + (unsigned)kSortItemBytes * best;
+        out[i] = base + (unsigned)kSortItemBytes * (unsigned)best;
         used[best] = 1;
     }
     free(used);

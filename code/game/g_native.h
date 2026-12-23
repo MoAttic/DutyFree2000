@@ -131,6 +131,9 @@ struct UtilGlobals {
         hr_closedlist, hr_freelist, guns, ammoinfo, loadbuf, comboFieldBytes;
 };
 
+constexpr uint32_t kWorldRoomBytes = sizeof(WorldRoom);
+constexpr uint32_t kRoomViewBytes = sizeof(RoomView);
+
 /** One native call: the guest memory, register context and runtime, with the promoted routines as
  * members. */
 struct Call {
@@ -141,6 +144,12 @@ struct Call {
 
     uint32_t arg(int i) const {
         return getRegU32(ctx, kFirstArgRegister + i);
+    }
+    int32_t sarg(int i) const {
+        return static_cast<int32_t>(arg(i));
+    }
+    void result(int32_t value) {
+        result(static_cast<uint32_t>(value));
     }
     void result(uint32_t value) {
         int64_t extended = static_cast<int32_t>(value);
@@ -169,7 +178,8 @@ struct Call {
             player = joy_player(player, *memory<int32_t>(globals.level),
                                 *memory<int32_t>(globals.local_count));
         auto index = *memory<uint32_t>(globals.playercontrollers + player * kWordBytes);
-        return memory<JoyController>(globals.controllers + index * sizeof(JoyController));
+        return memory<JoyController>(globals.controllers +
+                                     index * static_cast<uint32_t>(sizeof(JoyController)));
     }
     PlayerStats *row(int32_t index);
     float matchTime();
@@ -542,8 +552,14 @@ struct Call {
     void StatsGetAward();
     void StatsGetNumAwards();
     uint32_t word(uint32_t address) const;
+    int32_t sword(uint32_t address) const {
+        return static_cast<int32_t>(word(address));
+    }
     uint32_t cheats() const;
     uint32_t param(unsigned i) const;
+    int32_t sparam(unsigned i) const {
+        return static_cast<int32_t>(param(i));
+    }
     uint32_t challenge() const;
     void gameModeDisplayRank();
     void lvGetTuneNum();
@@ -560,7 +576,7 @@ struct Call {
     void isroomvisible();
     void isRoomVisibleByAnyPlayer();
     void bgIsAnyRoomsVisibleByPlayer();
-    WorldRoom *rooms(int n);
+    WorldRoom *rooms(uint32_t n);
     void bgRoomBBIntersectionNumRooms();
     void bgCalcRoomArray();
     void UnlockCombo() {
@@ -897,7 +913,7 @@ struct Call {
         uint32_t sp = getRegU32(ctx, kStackPointerRegister) - kSlerpFrameBytes;
         auto frame = memory<float>(sp, kVec4Count);
         R5900Context nested = *ctx;
-        nested.r[kStackPointerRegister] = _mm_cvtsi32_si128(sp);
+        nested.r[kStackPointerRegister] = _mm_cvtsi32_si128(static_cast<int32_t>(sp));
         Call local{ram, &nested, runtime, globals};
         const QuaternionBlend blend{vec(0), vec(1), vec(2), t, frame};
         dfs_quaternionSlerp2(local.trig(), &blend);
@@ -907,8 +923,8 @@ struct Call {
         auto nested = *ctx;
         nested.pc = target;
         if (frame)
-            nested.r[kStackPointerRegister] =
-                _mm_cvtsi32_si128(getRegU32(ctx, kStackPointerRegister) - frame);
+            nested.r[kStackPointerRegister] = _mm_cvtsi32_si128(
+                static_cast<int32_t>(getRegU32(ctx, kStackPointerRegister) - frame));
         unsigned i = kFirstArgRegister;
         for (auto value : args)
             nested.r[i++] = _mm_cvtsi64_si128(static_cast<int32_t>(value));
@@ -930,7 +946,7 @@ struct Call {
                     auto &c = *static_cast<Call *>(self);
                     if (!c.globals.languages)
                         return key;
-                    return c.languageText(static_cast<int16_t>(key));
+                    return c.languageText(static_cast<uint32_t>(static_cast<int16_t>(key)));
                 },
                 [](void *self, uint32_t a, uint32_t b) {
                     auto &c = *static_cast<Call *>(self);
@@ -977,7 +993,7 @@ struct Call {
         ctx->f[0] = dfs_particleScale(localPlayers());
     }
     void particleGetNum() {
-        result(dfs_particleCount(localPlayers(), arg(0)));
+        result(dfs_particleCount(localPlayers(), sarg(0)));
     }
     void particleSetViewmask() {
         if (arg(0))
@@ -1000,7 +1016,7 @@ struct Call {
     }
     void GSBufferWidth() {
         auto tex = memory<uint32_t>(arg(0), kTextureWordCount);
-        result(dfs_bufferWidth(tex[1], tex[kTextureFormatWordIndex]));
+        result(dfs_bufferWidth(tex[1], static_cast<uint8_t>(tex[kTextureFormatWordIndex])));
     }
     void emGetNextPos() {
         auto buffer = memory<TextureBuffer>(*memory<uint32_t>(globals.textureBuffer));
@@ -1010,7 +1026,7 @@ struct Call {
         }
         result(dfs_nextPosition(buffer, memory<TextureSize>(globals.sizes, kTextureSizeCount),
                                 globals.sizes, memory<uint32_t>(arg(0), kTextureWordCount),
-                                arg(1)));
+                                sarg(1)));
     }
 
     int32_t playerLimit() const {
@@ -1026,13 +1042,14 @@ struct Call {
     }
     float *gunStat() const {
         return static_cast<int32_t>(arg(2)) < kGunCount
-                   ? stat(offsetof(PlayerStats, guns) + arg(2) * sizeof(PlayerStats::guns[0]))
+                   ? stat(static_cast<uint32_t>(offsetof(PlayerStats, guns) +
+                                                arg(2) * sizeof(PlayerStats::guns[0])))
                    : nullptr;
     }
     float *charStat() const {
         return static_cast<int32_t>(arg(2)) < playerLimit()
-                   ? stat(offsetof(PlayerStats, characters) +
-                          arg(2) * sizeof(PlayerStats::characters[0]))
+                   ? stat(static_cast<uint32_t>(offsetof(PlayerStats, characters) +
+                                                arg(2) * sizeof(PlayerStats::characters[0])))
                    : nullptr;
     }
     void StatsGetGun() {
@@ -1077,7 +1094,7 @@ struct Call {
         if (rows <= 0)
             return {nullptr, 0};
         return {memory<float>(globals.stats + arg(0) * kWordBytes,
-                              (rows - 1) * (StatsStride / kWordBytes) + 1),
+                              static_cast<uint32_t>((rows - 1) * (StatsStride / kWordBytes) + 1)),
                 rows};
     }
     void StatsSet() {
@@ -1093,13 +1110,13 @@ struct Call {
         ctx->f[0] = value ? *value : 0.0f;
     }
     void StatsGetMax() {
-        result(dfs_statExtreme(column(), arg(1), -1.0f, true));
+        result(dfs_statExtreme(column(), sarg(1), -1.0f, true));
     }
     void StatsGetMin() {
-        result(dfs_statExtreme(column(), arg(1), *memory<float>(globals.stat_limit), false));
+        result(dfs_statExtreme(column(), sarg(1), *memory<float>(globals.stat_limit), false));
     }
     void StatsGetAverage() {
-        ctx->f[0] = dfs_statAverage(column(), arg(1));
+        ctx->f[0] = dfs_statAverage(column(), sarg(1));
     }
     void camSetMode() {
         *memory<uint32_t>(globals.camera) = arg(0);
@@ -1108,23 +1125,23 @@ struct Call {
         result(*memory<uint32_t>(globals.camera));
     }
     void timePause() {
-        dfs_timePause(memory<int32_t>(globals.paused), arg(0));
+        dfs_timePause(memory<int32_t>(globals.paused), sarg(0));
     }
     void timeGetPause() {
         result(*memory<int32_t>(globals.paused) != 0);
     }
     void bulletGetGroupType() {
-        result(dfs_bulletGetGroupType(arg(0)));
+        result(dfs_bulletGetGroupType(sarg(0)));
     }
     void bulletTypeExplosive() {
-        result(dfs_bulletTypeExplosive(arg(0)));
+        result(dfs_bulletTypeExplosive(sarg(0)));
     }
     void insertBullet(bool head) {
         auto end = memory<int32_t>((head ? globals.head : globals.tail) + arg(1) * kWordBytes);
         auto links = *memory<uint32_t>(globals.bullets) + kWordBytes;
         auto node = memory<BulletLinks>(links + arg(0) * BulletStride);
         auto neighbor = memory<BulletLinks>(links + static_cast<uint32_t>(*end) * BulletStride);
-        dfs_insertBullet(node, neighbor, end, arg(0), head);
+        dfs_insertBullet(node, neighbor, end, sarg(0), head);
     }
     void addhead() {
         insertBullet(true);
@@ -1154,10 +1171,10 @@ struct Call {
         dfs_v3NormalizeFaster(point(0), point(1));
     }
     void bcd2int() {
-        result(dfs_bcd2int(arg(0)));
+        result(dfs_bcd2int(sarg(0)));
     }
     void int2bcd() {
-        result(dfs_int2bcd(arg(0)));
+        result(dfs_int2bcd(sarg(0)));
     }
     void clock2u32() {
         result(dfs_clock2u32(memory<uint8_t>(arg(0), kClockBytes)));
@@ -1169,8 +1186,9 @@ struct Call {
         int n = static_cast<int32_t>(arg(2));
         if (n <= 0)
             return;
-        auto out = memory<uint32_t>(arg(1), n);
-        dfs_bubbleSort(memory<int32_t>(arg(0), 2 * n), out, n, arg(0));
+        const auto count = static_cast<uint32_t>(n);
+        auto out = memory<uint32_t>(arg(1), count);
+        dfs_bubbleSort(memory<int32_t>(arg(0), 2 * count), out, n, arg(0));
     }
     float *circleNormal() const {
         return arg(0) ? vec(0, 2) : nullptr;

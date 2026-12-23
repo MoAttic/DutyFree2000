@@ -33,7 +33,7 @@ void dfs_resetStats(PlayerStats *rows, float limit) {
 
 /** Reads one entry of a statistics column, zero past its limit. */
 static float statValue(StatColumn column, int i) {
-    return i < column.limit ? column.first[i * (StatsStride / sizeof(float))] : 0.0f;
+    return i < column.limit ? column.first[(size_t)i * (StatsStride / sizeof(float))] : 0.0f;
 }
 
 /** Finds the player with the highest or lowest value, or gives -1 when none beats the start. */
@@ -61,7 +61,7 @@ float dfs_statAverage(StatColumn column, int count) {
 int32_t dfs_playerLimit(int32_t mode, uint32_t flags, int32_t players, int32_t active) {
     if (mode == kFixedModeFirst || mode == kFixedModeSecond || (flags & kFixedFlag))
         return kFixedPlayerLimit;
-    int32_t count = (int32_t)((uint32_t)players + active);
+    int32_t count = (int32_t)((uint32_t)players + (uint32_t)active);
     return count < StatPlayers ? count : StatPlayers;
 }
 

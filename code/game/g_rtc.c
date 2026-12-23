@@ -33,27 +33,35 @@ int dfs_bcd2int(int n) {
 }
 /** Converts a number to a packed decimal byte. */
 int dfs_int2bcd(int n) {
-    return (int)((unsigned)(n / kDecimalBase) * kPackedBase + n % kDecimalBase);
+    return (int)((unsigned)(n / kDecimalBase) * kPackedBase + (unsigned)(n % kDecimalBase));
+}
+/** Reads one packed decimal clock byte as an unsigned number. */
+static unsigned int digits(unsigned char byte) {
+    return (unsigned int)dfs_bcd2int(byte);
+}
+/** Packs an unsigned number into one decimal clock byte. */
+static unsigned char packed(unsigned int value) {
+    return (unsigned char)dfs_int2bcd((int)value);
 }
 /** Converts the clock bytes to a count of seconds on the game calendar. */
 unsigned int dfs_clock2u32(const unsigned char *c) {
-    unsigned int t = dfs_bcd2int(c[kClockYear]);
-    t = t * kMonthsPerYear + dfs_bcd2int(c[kClockMonth]);
-    t = t * kDaysPerMonth + dfs_bcd2int(c[kClockDay]);
-    t = t * kHoursPerDay + dfs_bcd2int(c[kClockHour]);
-    t = t * kMinutesPerHour + dfs_bcd2int(c[kClockMinute]);
-    return t * kSecondsPerMinute + dfs_bcd2int(c[kClockSecond]);
+    unsigned int t = digits(c[kClockYear]);
+    t = t * kMonthsPerYear + digits(c[kClockMonth]);
+    t = t * kDaysPerMonth + digits(c[kClockDay]);
+    t = t * kHoursPerDay + digits(c[kClockHour]);
+    t = t * kMinutesPerHour + digits(c[kClockMinute]);
+    return t * kSecondsPerMinute + digits(c[kClockSecond]);
 }
 /** Converts a count of seconds on the game calendar to the clock bytes. */
 void dfs_u322clock(unsigned char *c, unsigned int t) {
-    c[kClockSecond] = dfs_int2bcd(t % kSecondsPerMinute);
+    c[kClockSecond] = packed(t % kSecondsPerMinute);
     t /= kSecondsPerMinute;
-    c[kClockMinute] = dfs_int2bcd(t % kMinutesPerHour);
+    c[kClockMinute] = packed(t % kMinutesPerHour);
     t /= kMinutesPerHour;
-    c[kClockHour] = dfs_int2bcd(t % kHoursPerDay);
+    c[kClockHour] = packed(t % kHoursPerDay);
     t /= kHoursPerDay;
-    c[kClockDay] = dfs_int2bcd(t % kDaysPerMonth);
+    c[kClockDay] = packed(t % kDaysPerMonth);
     t /= kDaysPerMonth;
-    c[kClockMonth] = dfs_int2bcd(t % kMonthsPerYear);
-    c[kClockYear] = dfs_int2bcd(t / kMonthsPerYear);
+    c[kClockMonth] = packed(t % kMonthsPerYear);
+    c[kClockYear] = packed(t / kMonthsPerYear);
 }

@@ -102,7 +102,7 @@ void Call::gameGetTeamName() {
     if (globals.languages)
         result(nestedCall(globals.vafmt, kVafmtFrameBytes,
                           {globals.teamFormat, languageText(kTeamNameFormatKey),
-                           languageText(*memory<int16_t>(entry))}));
+                           languageText(static_cast<uint32_t>(*memory<int16_t>(entry)))}));
     else
         result(nestedCall(globals.vafmt, kVafmtFrameBytes, {globals.teamFormat, word(entry)}));
 }
@@ -111,7 +111,7 @@ void Call::gameFormatBagTagTime() {
     if (!arg(0))
         return result(globals.languages ? languageText(kNoTimeTextKey)
                                         : globals.teamFormat + kNoTimeFormatOffset);
-    auto t = dfs_gameTime(arg(0), globals.frameRate);
+    auto t = dfs_gameTime(sarg(0), static_cast<int>(globals.frameRate));
     result(nestedCall(globals.vafmt, kVafmtFrameBytes,
                       {globals.bagFormat,
                        uint32_t(t.minutes >= kMinuteDisplayLimit ? kMinuteDisplayMax : t.minutes),
@@ -122,7 +122,7 @@ void Call::gameFormatTime() {
     if (!arg(0))
         return result(globals.languages ? languageText(kNoTimeTextKey)
                                         : globals.teamFormat + kNoTimeFormatOffset);
-    auto t = dfs_gameTime(arg(0), globals.frameRate);
+    auto t = dfs_gameTime(sarg(0), static_cast<int>(globals.frameRate));
     auto out = globals.timeString;
     *memory<char>(out) = 0;
     auto append = [&](std::initializer_list<uint32_t> args) {

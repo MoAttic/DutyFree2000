@@ -38,6 +38,8 @@ constexpr int kMemdbStaticBytes = 10240;
 constexpr int kMineGun = 19;
 constexpr int kMineSlotCount = 20;
 constexpr uint32_t kMuzzleFlashClearMask = 3u;
+constexpr uint32_t kSignonBytes = sizeof(Signon);
+constexpr uint32_t kSignonSettingsOffset = offsetof(Signon, settings);
 constexpr int kNestedFrameBytes = 32;
 constexpr int kNoAutoAimGunA = 6;
 constexpr int kNoAutoAimGunB = 17;
@@ -115,7 +117,7 @@ void Call::gunChrMuzzleOff() {
     auto chr = word(arg(0) + kActorBodyOffset);
     auto info = word(chr + kBodyGunSlotsOffset + (arg(1) ? 0 : kGunSlotBytes) + kGunInfoOffset);
     if (info)
-        flashFlags(*this, info) &= ~kMuzzleFlashClearMask;
+        flashFlags(*this, info) &= static_cast<uint16_t>(~kMuzzleFlashClearMask);
 }
 /** Tells whether a gun stays selected with no ammunition left. */
 void Call::gunShouldKeepWithNoAmmo() {
@@ -163,8 +165,8 @@ void Call::statsGet() {
 /** Returns the settings record of the current signon. */
 void Call::settingsGet() {
     result(word(session().signonarray) +
-           nestedCall(session().signonGet, kSmallFrameBytes, {0}) * sizeof(Signon) +
-           offsetof(Signon, settings));
+           nestedCall(session().signonGet, kSmallFrameBytes, {0}) * kSignonBytes +
+           kSignonSettingsOffset);
 }
 /** Clears a new settings pointer. */
 void Call::settingsNew() {
@@ -410,11 +412,11 @@ void Call::timeTickRetrace() {
 
 /** Starts a zoom box on a rectangle. */
 void Call::zoomboxInit() {
-    dfs_zoomboxInit(box(*this), memory<BoxRect>(arg(1)), arg(2));
+    dfs_zoomboxInit(box(*this), memory<BoxRect>(arg(1)), sarg(2));
 }
 /** Moves a zoom box to a rectangle. */
 void Call::zoomboxSet() {
-    dfs_zoomboxSet(box(*this), memory<BoxRect>(arg(1)), arg(2));
+    dfs_zoomboxSet(box(*this), memory<BoxRect>(arg(1)), sarg(2));
 }
 /** Advances a zoom box by one frame. */
 void Call::zoomboxTick() {

@@ -117,9 +117,9 @@ int dfs_roomIntersections(const WorldRoom *rooms, int count, const float *min, c
 
 /** Reads the sine table at a phase and frequency, moved by an offset. */
 static float sample(const float *sine, double phase, float freq, int offset) {
-    double index = phase * freq * kPhaseToIndex + 0.5;
+    double index = phase * (double)freq * (double)kPhaseToIndex + 0.5;
     int32_t i = index >= -kInt32Limit && index < kInt32Limit ? (int32_t)index : INT32_MIN;
-    return sine[((uint32_t)i + offset) & kSineMask];
+    return sine[((uint32_t)i + (uint32_t)offset) & kSineMask];
 }
 
 /** Computes the wind at a position from the weather and the sine table. */
@@ -132,7 +132,7 @@ void dfs_wind(float *wind, const float *pos, const float *weather, const float *
     float t = util_ratio(pos[0], weather[kWeatherScaleX]) +
               util_ratio(pos[1], weather[kWeatherScaleY]) +
               util_ratio(pos[2], weather[kWeatherScaleZ]);
-    double phase = (weather[kWeatherPhase] + t) * kPi * 2.0;
+    double phase = (double)(weather[kWeatherPhase] + t) * kPi * 2.0;
     wind[0] = sample(sine, phase, kWindFrequency, 0) * kWindStrength;
     wind[1] = 0;
     wind[2] = sample(sine, phase, kWindFrequency, kSineQuarter) * kWindStrength;
