@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Frame timing: the display cap never changes the simulation rate, presents stay smooth, spikes are
 // caught, and a real realtime boot of a dump keeps its frame time inside bounds when one is given.
+#include "fakes/parity.h"
 #include "renderer/r_public.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_floors.h"
@@ -329,6 +330,44 @@ void telemetry_file() {
     fs::remove_all(dir);
 }
 
+// Reads back the line of the steady window that a telemetry report wrote.
+std::string steady_line(const dfs::sys::FrameTelemetry &t) {
+    std::FILE *sink = std::tmpfile();
+    assert(sink);
+    t.report(sink);
+    std::rewind(sink);
+    char line[1024];
+    std::string found;
+    while (std::fgets(line, sizeof line, sink))
+        if (std::strstr(line, "window=steady"))
+            found = line;
+    std::fclose(sink);
+    return found;
+}
+
+// The GPU time of a field rides in its cost. The report holds its 99th percentile when the device
+// has a timer and says the time is unavailable when it has none, never a zero.
+void gpu_time() {
+    constexpr uint64_t kFields = 100;
+    constexpr uint64_t kTypicalNs = 1'000'000, kSlowNs = 3'000'000;
+    dfs::sys::FrameTelemetry timed(kVblank, 1), untimed(kVblank, 1);
+    for (dfs::sys::FrameTelemetry *t : {&timed, &untimed}) {
+        t->field({kSecond, 0, 0, 0, 0, 1});
+        for (uint64_t i = 1; i <= kFields; ++i) {
+            dfs::sys::FieldCost cost;
+            cost.at_ns = kSecond + i * kVblank;
+            cost.gpu_ns = i == kFields ? kSlowNs : kTypicalNs;
+            cost.gpu_timer = t == &timed;
+            t->field(cost);
+        }
+    }
+    const dfs::test::GpuP99 with_timer = dfs::test::parse_gpu_p99(steady_line(timed).c_str());
+    assert(with_timer.reading == dfs::test::GpuReading::Value);
+    assert(std::fabs(with_timer.ms - double(kSlowNs) / 1e6) < 1e-3);
+    const dfs::test::GpuP99 without = dfs::test::parse_gpu_p99(steady_line(untimed).c_str());
+    assert(without.reading == dfs::test::GpuReading::Unavailable);
+}
+
 // One rational clock, no drift: every tick of 100000 starts exactly where floor(n * per / ticks)
 // says, and a wall clock walked in uneven steps ends with exactly the ticks that time holds.
 void tick_clock_zero_drift() {
@@ -520,6 +559,7 @@ void floors() {
 struct Window {
     bool found = false;
     uint64_t worst_ns = 0, p99_ns = 0, hitches = 0;
+    dfs::test::GpuP99 gpu;
 };
 Window parse_window(const char *line, const char *name) {
     Window w;
@@ -530,6 +570,7 @@ Window parse_window(const char *line, const char *name) {
     if (!std::strstr(line, tag.c_str()) || !worst || !p99 || !hitches)
         return w;
     w.found = true;
+    w.gpu = dfs::test::parse_gpu_p99(line);
     w.worst_ns = uint64_t(std::llround(std::strtod(worst + 15, nullptr) * 1e6));
     w.p99_ns = uint64_t(std::llround(std::strtod(p99 + 14, nullptr) * 1e6));
     w.hitches = std::strtoull(hitches + 9, nullptr, 10);
@@ -620,6 +661,9 @@ bool real_profile(const char *exe) {
     // held to the two windows' ceilings together.
     const dfs::sys::ScenarioFloors *limits = dfs::sys::find_floors("boot_realtime");
     assert(limits && startup.found && steady.found);
+    // The headless run draws on the soft device, which has no timer, so both windows say so.
+    assert(startup.gpu.reading == dfs::test::GpuReading::Unavailable);
+    assert(steady.gpu.reading == dfs::test::GpuReading::Unavailable);
     const uint32_t startup_breach = dfs::sys::check_floor(limits->startup, startup.worst_ns,
                                                           startup.p99_ns, startup.hitches, 0);
     const uint32_t steady_breach =
@@ -647,6 +691,7 @@ int main(int argc, char **argv) {
     telemetry();
     telemetry_report();
     telemetry_file();
+    gpu_time();
     tick_clock_zero_drift();
     tick_clock_stall();
     tick_alpha_exact();

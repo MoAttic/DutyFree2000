@@ -213,6 +213,10 @@ set(dfs_case_groups gs_draw=58 world_mesh=3)
 # The long cases of those tests run whole in a harness test, with no CPU budget.
 set(dfs_heavy_cases gs_draw gs_texel_lift world_mesh)
 foreach(name IN ITEMS display gs_draw gs_native gs_texel_lift world_mesh world_interp)
+  # The software raster test leaves with the raster it tested.
+  if(name STREQUAL "gs_draw" AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/gs_draw_test.cpp")
+    continue()
+  endif()
   dfs_adapter_test(${name} dfs_shim)
   set(groups 1)
   foreach(spec IN LISTS dfs_case_groups)
@@ -248,6 +252,55 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/gs_queue_test.cpp")
   add_test(NAME gs_queue COMMAND gs_queue_test)
 endif()
 dfs_tool_test(capture $<TARGET_FILE:display_test>)
+
+# The GPU path. Each test registers once the header or source it needs exists, so the tree builds
+# at every step of the cutover.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/code/sys/sys_gpu.h")
+  foreach(name IN ITEMS gpu_parity gpu_sizes_rates)
+    if(name STREQUAL "gpu_sizes_rates"
+       AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/code/renderer/r_gs_gpu.h")
+      continue()
+    endif()
+    add_executable(${name}_test tests/${name}_test.cpp)
+    dfs_house(${name}_test)
+    target_compile_options(${name}_test PRIVATE -UNDEBUG)
+    target_link_libraries(${name}_test PRIVATE dfs_renderer dfs_sys)
+    add_test(NAME ${name} COMMAND ${name}_test)
+  endforeach()
+  if(TARGET gpu_sizes_rates_test)
+    add_test(NAME gpu_sizes_rates_heavy COMMAND gpu_sizes_rates_test heavy)
+  endif()
+  set(dfs_gpu_module_tests gpu_soft=dfs_sys gs_gpu_bridge=dfs_renderer gs_emit=dfs_shim)
+  foreach(spec IN LISTS dfs_gpu_module_tests)
+    string(REPLACE "=" ";" spec_parts "${spec}")
+    list(GET spec_parts 0 name)
+    list(GET spec_parts 1 library)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/${name}_test.cpp")
+      dfs_adapter_test(${name} ${library})
+      add_test(NAME ${name} COMMAND ${name}_test)
+    endif()
+  endforeach()
+  if(NOT WIN32)
+    add_executable(gpu_cost_test tests/gpu_cost_test.cpp)
+    dfs_house(gpu_cost_test)
+    target_compile_options(gpu_cost_test PRIVATE -UNDEBUG)
+    target_link_libraries(gpu_cost_test PRIVATE dfs_renderer dfs_sys)
+    if(TARGET dutyfree2000)
+      add_dependencies(gpu_cost_test dutyfree2000)
+      add_test(NAME gpu_cost COMMAND gpu_cost_test $<TARGET_FILE:dutyfree2000>)
+    else()
+      add_test(NAME gpu_cost COMMAND gpu_cost_test)
+    endif()
+    set_tests_properties(gpu_cost PROPERTIES SKIP_RETURN_CODE 77
+      ENVIRONMENT "DF_SCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/gpu-cost")
+  endif()
+  if(NOT ANDROID AND NOT WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/code/sys/sys_gpu_gl.h")
+    dfs_adapter_test(gpu_gl_parity dfs_sys)
+    target_link_libraries(gpu_gl_parity_test PRIVATE shimmy_runtime)
+    add_test(NAME gpu_gl_parity COMMAND gpu_gl_parity_test)
+    set_tests_properties(gpu_gl_parity PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
+endif()
 
 if(TARGET dfs_standalone)
   foreach(name IN ITEMS r5900_interp vu0_lib)
@@ -302,13 +355,13 @@ set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
   installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
   core_files audio_skew mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
-  window_input r5900_interp)
+  window_input r5900_interp gpu_cost gpu_gl_parity)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
 set(dfs_without_fake_diagnostics
   diagnostics frame_timing repo_hygiene check_promoted port promoted_manifest recomp ui_extract
-  vu1_gen setup_version installer packaging capture boot_runner standalone_launch)
+  vu1_gen setup_version installer packaging capture boot_runner standalone_launch gpu_cost)
 set(dfs_faked_targets)
 foreach(test IN LISTS dfs_all_tests)
   set(target ${test}_test)
