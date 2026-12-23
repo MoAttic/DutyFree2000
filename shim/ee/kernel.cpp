@@ -552,7 +552,7 @@ void kern::wake(Thread *t) {
 
 /** Runs a guest thread entry on its host stack. The pointer arrives in two halves. */
 void kern::thread_main(unsigned lo, unsigned hi) {
-    Thread *t = (Thread *)(((uintptr_t)hi << kHalfPointerBits) | lo);
+    Thread *t = static_cast<Thread *>(pointer_from_halves(lo, hi));
     uint32_t a = t->entry & kPhysicalMask;
     t->ctx->pc = t->entry;
     auto fn = guest_handler(a);

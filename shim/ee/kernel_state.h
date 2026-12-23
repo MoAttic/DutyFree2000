@@ -34,6 +34,15 @@ inline constexpr size_t kHostStackMebibytes = 8;
 inline constexpr size_t kHostStackBytes = kHostStackMebibytes * kBytesPerMebibyte;
 /** Bits in the half of a thread pointer that is passed to a thread entry. */
 inline constexpr unsigned kHalfPointerBits = 32;
+/** Packs a pointer into 64 bits, which hold it on 32 bit and on 64 bit hosts alike. */
+inline uint64_t pointer_token(const void *p) {
+    return reinterpret_cast<uintptr_t>(p);
+}
+/** Unpacks the pointer that pointer_token packed from the two halves makecontext passes. */
+inline void *pointer_from_halves(unsigned lo, unsigned hi) {
+    const uint64_t token = (static_cast<uint64_t>(hi) << kHalfPointerBits) | lo;
+    return reinterpret_cast<void *>(static_cast<uintptr_t>(token));
+}
 /** How long one alarm tick lasts in nanoseconds, one horizontal line of the video signal. */
 inline constexpr uint64_t kAlarmTickNs = 63552;
 /** Count of interrupt cause and DMA channel slots. */

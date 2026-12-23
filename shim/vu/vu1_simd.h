@@ -7,7 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#ifdef __aarch64__
+#if defined(__aarch64__) || defined(__arm__) || defined(__i386__) || defined(_M_IX86)
 #ifndef SIMDE_ENABLE_NATIVE_ALIASES
 #define SIMDE_ENABLE_NATIVE_ALIASES
 #endif

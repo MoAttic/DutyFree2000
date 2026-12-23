@@ -152,7 +152,7 @@ bool create_host_context(Thread *t) {
     t->fiber = CreateFiberEx(
         0, kHostStackBytes, FIBER_FLAG_FLOAT_SWITCH,
         [](void *data) {
-            uintptr_t p = reinterpret_cast<uintptr_t>(data);
+            const uint64_t p = pointer_token(data);
             try {
                 thread_main(unsigned(p), unsigned(p >> kHalfPointerBits));
             } catch (...) {
@@ -166,7 +166,7 @@ bool create_host_context(Thread *t) {
     t->worker = std::thread([t] {
         try {
             t->wait();
-            uintptr_t p = reinterpret_cast<uintptr_t>(t);
+            const uint64_t p = pointer_token(t);
             thread_main(unsigned(p), unsigned(p >> kHalfPointerBits));
         } catch (Thread::Stopped &) {
             return;
@@ -184,7 +184,7 @@ bool create_host_context(Thread *t) {
     t->uc.uc_stack.ss_sp = t->host_stack;
     t->uc.uc_stack.ss_size = kHostStackBytes;
     t->uc.uc_link = nullptr;
-    uintptr_t p = (uintptr_t)t;
+    const uint64_t p = pointer_token(t);
     makecontext(&t->uc, (void (*)())thread_main, 2, (unsigned)(p & kLowWordMask),
                 (unsigned)(p >> kHalfPointerBits));
     return true;
