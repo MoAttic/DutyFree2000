@@ -138,10 +138,14 @@ elseif(DF_PLATFORM STREQUAL "android")
   list(APPEND common "-DCMAKE_TOOLCHAIN_FILE=${ndk}/build/cmake/android.toolchain.cmake"
     -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static)
   list(APPEND targets dfinstaller)
-  find_path(simde_dir simde/x86/sse4.1.h PATHS /usr/include REQUIRED)
-  file(COPY "${simde_dir}/simde" DESTINATION "${work_dir}")
 else()
   message(FATAL_ERROR "Unknown DF_PLATFORM: ${DF_PLATFORM}")
+endif()
+
+# The Android ABIs and the 32 bit Windows build take the vector intrinsics from simde.
+if(DF_PLATFORM STREQUAL "android" OR (DF_PLATFORM STREQUAL "windows" AND df_arch STREQUAL "x86"))
+  find_path(simde_dir simde/x86/sse4.1.h PATHS /usr/include REQUIRED)
+  file(COPY "${simde_dir}/simde" DESTINATION "${work_dir}")
 endif()
 
 if(NOT DF_PLATFORM STREQUAL "linux")

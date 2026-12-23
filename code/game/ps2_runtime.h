@@ -7,7 +7,9 @@
 #define PS2_RUNTIME_H
 #include <cstdint>
 #include <cstring>
-#ifdef __aarch64__
+/* The 64 bit lane intrinsics the context uses exist only on 64 bit x86, so every other target takes
+ * them from simde. */
+#if defined(__aarch64__) || defined(__arm__) || defined(__i386__) || defined(_M_IX86)
 #define SIMDE_ENABLE_NATIVE_ALIASES
 #include <simde/x86/sse4.1.h>
 #else

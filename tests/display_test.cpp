@@ -8,6 +8,7 @@
 #include "shim.h"
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,25 +72,23 @@ static void odd_display_sizes() {
     CHECK(!gs_display_rgba(px, w, h));
 }
 
-static int test_main(int argc, char **argv) {
-    configure_capture(argc, argv);
-    gs_init();
-    if (argc == 2 && std::string_view(argv[1]) == "sizes") {
-        odd_display_sizes();
-        return 0;
-    }
-    // the values of the game: circuit 2, 640 wide through MAGH 3, 448 high, 16 bit, FBW 10,
-    // interlaced
+// The values of the game: circuit 2, 640 wide through MAGH 3, 448 high, 16 bit, FBW 10, interlaced.
+static void interlaced_setup() {
     gs_pmode = 0x66;
     gs_smode2 = 3;
     gs_display[1] = 0x001bf9ff018322a4ull;
     gs_reg[R_SCISSOR_1] = 0x00df0000027f0000ull; // 640 by 224
-    // mode one: two field buffers at FBP 0 and 0x28, the display base flips in turn
-    for (int y = 0; y < 224; ++y)
+}
+
+// Mode one: two field buffers at FBP 0 and 0x28, and the display base flips in turn.
+static void weave() {
+    interlaced_setup();
+    for (int y = 0; y < 224; ++y) {
         for (int x = 0; x < 640; ++x) {
             gs_px_write(PSMCT16, 0, 10, x, y, c16(31, 0, 0));         // buffer A is red
             gs_px_write(PSMCT16, 0x28 * 32, 10, x, y, c16(0, 31, 0)); // buffer B is green
         }
+    }
     std::vector<uint32_t> px;
     int w, h;
     gs_dispfb[1] = 0x11400;
@@ -101,7 +100,14 @@ static int test_main(int argc, char **argv) {
     CHECK((px[0] & 0xFF) == 0xFF && ((px[0] >> 8) & 0xFF) == 0);
     CHECK((px[640] & 0xFF) == 0 && ((px[640] >> 8) & 0xFF) == 0xFF);
     CHECK((px[2 * 640 + 5] & 0xFF) == 0xFF && (px[447 * 640 + 7] >> 8 & 0xFF) == 0xFF);
-    // mode two: a frame of 448 lines, no weave
+}
+
+// Modes two and three: a frame of 448 lines with no weave, the scanout of one row and the 32 bit
+// frame fast path.
+static void frame() {
+    interlaced_setup();
+    std::vector<uint32_t> px;
+    int w, h;
     gs_reg[R_SCISSOR_1] = 0x01bf0000027f0000ull;
     gs_reg[R_SCISSOR_2] = 0;
     for (int y = 0; y < 448; ++y)
@@ -138,11 +144,20 @@ static int test_main(int argc, char **argv) {
     gs_dispfb[1] = 0x01400 | 0x80;
     CHECK(gs_display_rgba(px, w, h));
     CHECK(px[42 * 640 + 17] == 0xFF112233u);
-    // mode four: XYOFFSET half-pixel parity tracks inverted buffer order and motion-adaptive bob
-    gs_pmode = 0x66;
-    gs_smode2 = 3;
-    gs_display[1] = 0x001bf9ff018322a4ull;
-    gs_reg[R_SCISSOR_1] = 0x00df0000027f0000ull; // 640 by 224
+}
+
+// Mode four: XYOFFSET half-pixel parity tracks inverted buffer order and motion-adaptive bob. The
+// readout reads the first lines of the two field buffers, so only those carry the colours.
+static void bob() {
+    interlaced_setup();
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 640; ++x) {
+            gs_px_write(PSMCT16, 0, 10, x, y, c16(31, 0, 0));         // buffer A is red
+            gs_px_write(PSMCT16, 0x28 * 32, 10, x, y, c16(0, 31, 0)); // buffer B is green
+        }
+    }
+    std::vector<uint32_t> px;
+    int w, h;
     gs_reg[R_SCISSOR_2] = 0;
     gs_reg[R_COLCLAMP] = 1;
     auto reg_write = [](int id, uint64_t val) {
@@ -180,6 +195,27 @@ static int test_main(int argc, char **argv) {
     CHECK(((px[3 * 640 + 4] >> 16) & 0xFF) == 0xFF && (px[3 * 640 + 4] & 0xFF) == 0);
     gs_pmode = 0;
     CHECK(!gs_display_rgba(px, w, h));
+}
+
+// Each mode takes a good part of the CPU budget, so CTest runs them as tests of their own with the
+// mode on the command line. Without a mode, which is how the capture test runs it, every mode runs.
+static int test_main(int argc, char **argv) {
+    configure_capture(argc, argv);
+    gs_init();
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    if (mode == "sizes") {
+        odd_display_sizes();
+    } else if (mode == "weave") {
+        weave();
+    } else if (mode == "frame") {
+        frame();
+    } else if (mode == "bob") {
+        bob();
+    } else {
+        weave();
+        frame();
+        bob();
+    }
     return 0;
 }
 

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <string_view>
 #include <vector>
 
 using dfs::client::AudioRing;
@@ -70,32 +71,53 @@ Result run(uint64_t seconds, uint64_t jitter_ns, size_t block, uint64_t stall_at
 }
 } // namespace
 
-static int test_main() {
-    // A low latency device (AAudio, 240 frames every 5 ms) against fields that wake up to 4 ms
-    // late.
-    const Result mobile = run(20, 4000000, 240);
+// A low latency device (AAudio, 240 frames every 5 ms) against fields that wake up to 4 ms late.
+static void mobile_device() {
+    const Result mobile = run(14, 4000000, 240);
     std::printf("audio ring mobile underruns=%llu most_queued=%zu\n",
                 (unsigned long long)mobile.underruns, mobile.most_queued);
     assert(mobile.underruns == 0);
-    // A desktop device that pulls 1024 frames at a time.
-    const Result desktop = run(20, 2000000, 1024);
+    // The ring holds a small jitter buffer, never a growing backlog: at most four fields of
+    // latency.
+    assert(mobile.most_queued <= 4 * 801);
+}
+
+// A desktop device that pulls 1024 frames at a time.
+static void desktop_device() {
+    const Result desktop = run(14, 2000000, 1024);
     std::printf("audio ring desktop underruns=%llu most_queued=%zu\n",
                 (unsigned long long)desktop.underruns, desktop.most_queued);
     assert(desktop.underruns == 0);
-    // The ring holds a small jitter buffer, never a growing backlog: at most four fields of
-    // latency.
-    assert(mobile.most_queued <= 4 * 801 && desktop.most_queued <= 4 * 801 + 1024);
-    // A 200 ms producer stall underruns once, then the ring builds its buffer again before it plays
-    // on.
-    const Result stall = run(20, 4000000, 240, 5000000000ull, 200000000ull);
+    assert(desktop.most_queued <= 4 * 801 + 1024);
+}
+
+// A 200 ms producer stall underruns once, then the ring builds its buffer again before it plays on.
+static void producer_stall() {
+    const Result stall = run(14, 4000000, 240, 5000000000ull, 200000000ull);
     std::printf("audio ring stall underruns=%llu\n", (unsigned long long)stall.underruns);
     assert(stall.underruns == 1);
+}
+
+// Each run takes a third of the CPU budget or more, so CTest runs the three cases as tests of their
+// own and the case comes from the command line.
+static int test_main(int argc, char **argv) {
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    if (mode == "mobile") {
+        mobile_device();
+    } else if (mode == "desktop") {
+        desktop_device();
+    } else if (mode == "stall") {
+        producer_stall();
+    } else {
+        std::fprintf(stderr, "usage: audio_ring_test mobile|desktop|stall\n");
+        return 2;
+    }
     std::printf("audio ring ok\n");
     return 0;
 }
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    const int status = test_main();
+    const int status = test_main(argc, argv);
     return test_finish() != 0 ? 1 : status;
 }

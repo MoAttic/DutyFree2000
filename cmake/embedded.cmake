@@ -2,7 +2,7 @@
 function(df_embed target source name section)
   add_custom_command(OUTPUT "${name}.o"
     COMMAND "${CMAKE_COMMAND}" -E copy "${source}" "${name}"
-    COMMAND "${CMAKE_OBJCOPY}" -I binary -O "${format}" -B i386:x86-64
+    COMMAND "${CMAKE_OBJCOPY}" -I binary -O "${format}" -B "${bfd_arch}"
       --rename-section ".data=${section},alloc,load,readonly,data,contents" "${name}" "${name}.o"
     DEPENDS "${source}" VERBATIM)
   target_sources(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/${name}.o")

@@ -10,14 +10,16 @@ std::optional<Diagnostics> g_diagnostics;
 } // namespace
 
 const Diagnostics &diagnostics() {
-    if (!g_diagnostics)
+    if (!g_diagnostics) {
         throw std::logic_error("Diagnostics read before the options loaded");
+    }
     return *g_diagnostics;
 }
 
 void set_diagnostics(Diagnostics value) {
-    if (g_diagnostics)
+    if (g_diagnostics) {
         throw std::logic_error("Diagnostics were already installed");
+    }
     g_diagnostics = std::move(value);
 }
 

@@ -31,15 +31,16 @@ constexpr OptionsPlatform host_options_platform() {
 OptionsKey options_action(int code);
 /** Every player setting and developer switch, stored in settings.json. */
 struct TsOptions : InputOptions {
-    int display_mode, resolution, render_scale, unlock, cap_policy, cap_hz, vsync;
-    int brightness, filter, msaa, fov, lighting, widescreen, hud, fps, cursor;
-    int master, music, sfx;
-    int skip_intro, base_version, language, mod_pack, memory_card_1, memory_card_2, enhanced_menus,
-        cheats, unlocks;
-    int diag_realtime, diag_headless, diag_telemetry_fields, diag_capture_every, diag_capture_max;
-    int diag_gs_display_log, diag_cd_log, diag_rpc_log, diag_sound_log, diag_pad_debug;
-    int diag_audio_stats, diag_vu1_interpret_only, diag_rng_seed, diag_rng_pinned;
-    int diag_checkpoint_limit, diag_native_promote;
+    int display_mode{}, resolution{}, render_scale{}, unlock{}, cap_policy{}, cap_hz{}, vsync{};
+    int brightness{}, filter{}, msaa{}, fov{}, lighting{}, widescreen{}, hud{}, fps{}, cursor{};
+    int master{}, music{}, sfx{};
+    int skip_intro{}, base_version{}, language{}, mod_pack{}, memory_card_1{}, memory_card_2{},
+        enhanced_menus{}, cheats{}, unlocks{};
+    int diag_realtime{}, diag_headless{}, diag_telemetry_fields{}, diag_capture_every{},
+        diag_capture_max{};
+    int diag_gs_display_log{}, diag_cd_log{}, diag_rpc_log{}, diag_sound_log{}, diag_pad_debug{};
+    int diag_audio_stats{}, diag_vu1_interpret_only{}, diag_rng_seed{}, diag_rng_pinned{};
+    int diag_checkpoint_limit{}, diag_native_promote{};
     std::string diag_capture_dir, diag_gs_log, diag_call_trace, diag_audio_dump;
     std::string diag_vu1_capture_dir, diag_region, diag_pad_profile, diag_memory_card_dir;
     TsOptions();
@@ -138,6 +139,8 @@ class OptionsMenu : public PointerMenu {
         std::function<void(int)> action;
     };
     std::vector<Row> build_rows();
+    void step_back();
+    void activate(OptionsKey key, const Row &entry);
     /** How a row behaves: whether it answers input and whether the left and right keys adjust it.
      */
     struct RowFlags {

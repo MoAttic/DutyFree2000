@@ -295,10 +295,14 @@ uint64_t submit_quads(std::span<const Quad> quads, MaterialHandle material, floa
 const NativeDraw *draw(uint64_t id) {
     auto &r = registry();
     std::lock_guard guard(r.lock);
-    if (r.draws.empty() || id < r.first_id || id - r.first_id >= r.draws.size()) {
+    if (r.draws.empty() || id < r.first_id) {
         return nullptr;
     }
-    return r.draws[id - r.first_id].get();
+    const uint64_t offset = id - r.first_id;
+    if (offset >= r.draws.size()) {
+        return nullptr;
+    }
+    return r.draws[static_cast<size_t>(offset)].get();
 }
 
 /** Reads the id the next draw will take. */

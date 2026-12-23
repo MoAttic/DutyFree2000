@@ -51,13 +51,16 @@ role_build() {
         libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxss-dev \
         libegl-dev libgl-dev libgles-dev libxrender-dev libwayland-dev wayland-protocols \
         libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev
+    # Tools the installer, setup version and packaging tests run: the raw LZMA encoder, the archive
+    # tools and dpkg-shlibdeps with dpkg-deb for the cpack DEB.
+    install_packages xz-utils zstd zip unzip gzip tar git binutils dpkg-dev file
 }
 
 # Clang, lld and clang-tidy for the sanitize and tidy presets.
 role_llvm() {
     add_llvm_archive
     install_packages "clang-${LLVM_VERSION}" "clang-tidy-${LLVM_VERSION}" "lld-${LLVM_VERSION}" \
-        "clang-format-${LLVM_VERSION}"
+        "clang-format-${LLVM_VERSION}" "libclang-rt-${LLVM_VERSION}-dev"
     link_llvm_tools clang clang++ clang-tidy clang-format ld.lld
 }
 
@@ -68,7 +71,7 @@ role_mingw64() {
 
 role_mingw32() {
     install_packages cmake ninja-build g++ g++-mingw-w64-i686 binutils nlohmann-json3-dev \
-        zlib1g-dev ccache
+        zlib1g-dev ccache libsimde-dev
 }
 
 role_linux() {

@@ -251,6 +251,9 @@ std::filesystem::path preferences() {
     char *pref = SDL_GetPrefPath("TimeSplitters", "Recomp");
     const auto directory = pref ? std::filesystem::path(pref) : std::filesystem::path{};
     SDL_free(pref);
+    // The environment read behind the pref path keeps its string in this thread's TLS, which SDL
+    // frees only at SDL_Quit, and the boot reads the preferences before SDL starts.
+    SDL_CleanupTLS();
     return resolve_preferences_dir(executable_dir(), directory);
 }
 

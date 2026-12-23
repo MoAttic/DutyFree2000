@@ -155,11 +155,14 @@ const std::array<const char *, 16> &options_actions() {
 
 /** Starts every setting at the initial value its table row names. */
 TsOptions::TsOptions() {
-    for (const auto &field : options_fields())
+    for (const auto &field : options_fields()) {
         this->*field.member = field.initial;
-    for (auto &scheme : bindings)
-        for (auto &action : scheme)
+    }
+    for (auto &scheme : bindings) {
+        for (auto &action : scheme) {
             action[0] = default_binding;
+        }
+    }
 }
 
 /** Gives the title a page shows, indexed by the page value. */
@@ -191,32 +194,35 @@ static const char *page_name(Page page) {
 
 /** Picks the full screen blue panel for the main menu and the dark overlay for the pause menu. */
 OptionsStyle OptionsMenu::style() const {
-    if (context_ == OptionsContext::Main)
+    if (context_ == OptionsContext::Main) {
         return {0x122036ff, 0x49cdefff, true};
+    }
     return {0x161a20e8, 0xe6ad58ff, false};
 }
 
 /** Names the current page, with the context on the root page. */
 std::string OptionsMenu::title() const {
-    if (page() != Page::Root)
+    if (page() != Page::Root) {
         return page_name(page());
+    }
     return context_ == OptionsContext::Pause ? "Pause Options" : "Main Options";
 }
 
 /** Keeps an edited copy until the player confirms it, and drops it when it equals the store. */
 void OptionsMenu::stage(const TsOptions &options) {
-    if (options == store_.effective())
+    if (options == store_.effective()) {
         staged_.reset();
-    else
+    } else {
         staged_ = options;
+    }
 }
 
 /** Goes up one page, or asks to apply first when edits are staged. */
 void OptionsMenu::leave() {
     confirm_ = false;
-    if (dirty())
+    if (dirty()) {
         path_.push_back({Page::Apply});
-    else {
+    } else {
         staged_.reset();
         path_.pop_back();
     }
@@ -225,10 +231,11 @@ void OptionsMenu::leave() {
 /** Closes the apply dialog and sends the staged edits to the store when the player said yes. */
 void OptionsMenu::resolve(bool apply) {
     path_.pop_back();
-    if (apply && dirty()) {
+    if (apply && staged_ && dirty()) {
         error_ = store_.request(*staged_);
-        if (!error_.empty())
+        if (!error_.empty()) {
             return;
+        }
     }
     staged_.reset();
     path_.pop_back();
@@ -241,10 +248,12 @@ void OptionsMenu::add(std::vector<Row> &rows, std::string label, std::string val
 }
 
 int OptionsMenu::assigned_device(const TsOptions &options, int player) const {
-    if (!options.automatic)
+    if (!options.automatic) {
         return options.devices[ix(player)];
-    if (player == 0 && devices_.size() == 1)
+    }
+    if (player == 0 && devices_.size() == 1) {
         return 0;
+    }
     return player + 1;
 }
 
@@ -254,17 +263,19 @@ std::string OptionsMenu::device_name(int device) const {
 
 void OptionsMenu::add_navigation(std::vector<Row> &rows) {
     auto pages = [&](std::initializer_list<Page> children) {
-        for (Page child : children)
+        for (Page child : children) {
             add(rows, page_name(child), "", [this, child](int) { path_.push_back({child}); });
+        }
     };
     switch (page()) {
     case Page::Root:
         pages({Page::Video, Page::Sound, Page::Control, Page::Game, Page::Enhanced, Page::Cheats});
-        if (context_ == OptionsContext::Main)
+        if (context_ == OptionsContext::Main) {
             add(rows, "QUIT GAME", confirm_ ? "Confirm again" : "", [this](int) {
                 quit_ = confirm_;
                 confirm_ = !confirm_;
             });
+        }
         break;
     case Page::Video:
         pages({Page::Display, Page::Graphics, Page::Interface});
@@ -313,17 +324,20 @@ void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &fiel
     auto value = field.choices.empty() ? std::to_string(current)
                                        : field.choices[static_cast<size_t>(std::clamp(
                                              current, 0, int(field.choices.size()) - 1))];
-    if (field.member == &TsOptions::fov && current == 0)
+    if (field.member == &TsOptions::fov && current == 0) {
         value = "Original";
+    }
     add(rows, field.label, value,
         [this, field = &field](int direction) {
             auto next = staged();
             int &number = next.*field->member;
             number += direction * field->step;
-            if (number > field->max)
+            if (number > field->max) {
                 number = field->min;
-            if (number < field->min)
+            }
+            if (number < field->min) {
                 number = field->max;
+            }
             stage(next);
         },
         {field_enabled(field, options), true});
@@ -342,10 +356,12 @@ static bool listed_on(Page current, const OptionsField &field) {
 
 void OptionsMenu::add_field_rows(std::vector<Row> &rows, const TsOptions &options) {
     for (const auto &field : options_fields()) {
-        if (platform_ == OptionsPlatform::Mobile && field.member == &TsOptions::display_mode)
+        if (platform_ == OptionsPlatform::Mobile && field.member == &TsOptions::display_mode) {
             continue;
-        if (listed_on(page(), field))
+        }
+        if (listed_on(page(), field)) {
             add_field_row(rows, field, options);
+        }
     }
 }
 
@@ -378,9 +394,11 @@ void OptionsMenu::add_assign_rows(std::vector<Row> &rows, const TsOptions &optio
                 int count = static_cast<int>(devices_.size());
                 device =
                     (std::clamp(device + 1, 0, count) + direction + count + 1) % (count + 1) - 1;
-                for (int other = 0; other < 4; ++other)
-                    if (other != player && next.devices[ix(other)] == device)
+                for (int other = 0; other < 4; ++other) {
+                    if (other != player && next.devices[ix(other)] == device) {
                         next.devices[ix(other)] = -1;
+                    }
+                }
                 stage(next);
             },
             {assignable && !options.automatic, true});
@@ -427,14 +445,17 @@ static std::string binding_text(int code, int scheme, int action) {
     if (code == TsOptions::default_binding) {
         for (int input :
              binding::defaults(static_cast<unsigned>(scheme), static_cast<unsigned>(action))) {
-            if (!input)
+            if (!input) {
                 continue;
-            if (!value.empty())
+            }
+            if (!value.empty()) {
                 value += ", ";
+            }
             value += binding::name(input);
         }
-    } else
+    } else {
         value = binding::name(code);
+    }
     return value.empty() ? "Empty" : value;
 }
 
@@ -484,16 +505,21 @@ std::vector<OptionsMenu::Row> OptionsMenu::build_rows() {
     }
     add_navigation(rows);
     add_field_rows(rows, options);
-    if (page() == Page::Enhanced)
+    if (page() == Page::Enhanced) {
         add_enhanced_reset(rows);
-    if (page() == Page::Assign)
+    }
+    if (page() == Page::Assign) {
         add_assign_rows(rows, options);
-    if (page() == Page::Gamepad)
+    }
+    if (page() == Page::Gamepad) {
         add_gamepad_rows(rows, options);
-    if (page() == Page::Bindings)
+    }
+    if (page() == Page::Bindings) {
         add_binding_rows(rows, options);
-    if (page() != Page::Root)
+    }
+    if (page() != Page::Root) {
         add(rows, dirty() ? "Go Back*" : "Go Back", "", [this](int) { leave(); });
+    }
     return rows;
 }
 
@@ -505,8 +531,9 @@ std::vector<OptionsRow> OptionsMenu::rows() {
 
 /** Stores the pressed input in the selected binding slot while a capture is waiting. */
 void OptionsMenu::capture(int code) {
-    if (!capture_)
+    if (!capture_) {
         return;
+    }
     capture_ = false;
     auto next = staged();
     next.bindings[ix(scheme_)][ix(action_)][ix(slot_)] = code;
@@ -549,8 +576,9 @@ OptionsKey options_action(int key) {
 
 /** Opens the menu at its root page, unless it is open or the context is unavailable. */
 void OptionsMenu::open(OptionsContext context) {
-    if (open_ || context == OptionsContext::Unavailable)
+    if (open_ || context == OptionsContext::Unavailable) {
         return;
+    }
     open_ = true;
     context_ = context;
     path_ = {{Page::Root}};
@@ -564,50 +592,67 @@ void OptionsMenu::close() {
     capture_ = confirm_ = false;
 }
 
+/** Steps back out of a confirmation, the apply page, a sub page or the menu itself. */
+void OptionsMenu::step_back() {
+    if (confirm_) {
+        confirm_ = false;
+    } else if (page() == Page::Apply) {
+        path_.pop_back();
+    } else if (path_.size() > 1) {
+        leave();
+    } else {
+        close();
+    }
+}
+
+/** Runs the action of the selected row and keeps the selection inside the rebuilt rows. */
+void OptionsMenu::activate(OptionsKey key, const Row &entry) {
+    if (key != OptionsKey::Confirm) {
+        confirm_ = false;
+    }
+    if (key == OptionsKey::Confirm || !entry.value.empty()) {
+        entry.action(key == OptionsKey::Left ? -1 : 1);
+    }
+    if (!open_ || path_.empty()) {
+        return;
+    }
+    const auto after = build_rows();
+    if (!after.empty() && path_.back().selection >= after.size()) {
+        path_.back().selection = after.size() - 1;
+    }
+}
+
 /** Applies one menu key to the selected row, the page path or the pending confirmation. */
 void OptionsMenu::step(OptionsKey key) {
-    if (!open_ || key == OptionsKey::None)
+    if (!open_ || key == OptionsKey::None) {
         return;
+    }
     error_.clear();
     if (capture_) {
-        if (key == OptionsKey::Back)
+        if (key == OptionsKey::Back) {
             capture_ = false;
+        }
         return;
     }
     if (key == OptionsKey::Back) {
-        if (confirm_)
-            confirm_ = false;
-        else if (page() == Page::Apply)
-            path_.pop_back();
-        else if (path_.size() > 1)
-            leave();
-        else
-            close();
+        step_back();
         return;
     }
     if (confirm_ && (key == OptionsKey::Left || key == OptionsKey::Right)) {
         confirm_ = false;
         return;
     }
-    auto entries = build_rows();
-    if (entries.empty())
+    const auto entries = build_rows();
+    if (entries.empty()) {
         return;
+    }
     auto &selection = path_.back().selection;
-    if (selection >= entries.size())
-        selection = entries.size() - 1;
+    selection = std::min(selection, entries.size() - 1);
     if (key == OptionsKey::Up || key == OptionsKey::Down) {
         selection = (selection + (key == OptionsKey::Up ? entries.size() - 1 : 1)) % entries.size();
         confirm_ = false;
     } else if (entries[selection].enabled) {
-        if (key != OptionsKey::Confirm)
-            confirm_ = false;
-        if (key == OptionsKey::Confirm || !entries[selection].value.empty())
-            entries[selection].action(key == OptionsKey::Left ? -1 : 1);
-        if (open_ && !path_.empty()) {
-            const auto after = build_rows();
-            if (!after.empty() && path_.back().selection >= after.size())
-                path_.back().selection = after.size() - 1;
-        }
+        activate(key, entries[selection]);
     }
 }
 

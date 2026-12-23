@@ -42,7 +42,7 @@ clean.function-complexity code/game/g_world.c 1
 clean.function-complexity code/ui/ui_button_icons.cpp 1
 clean.function-complexity code/ui/ui_draw.cpp 1
 clean.function-complexity code/ui/ui_font.cpp 1
-clean.function-complexity code/ui/ui_options.cpp 2
+clean.function-complexity code/ui/ui_options.cpp 1
 clean.function-complexity shim/boot/main.cpp 2
 clean.function-complexity shim/boot/standalone.cpp 2
 clean.function-complexity shim/ee/ee.cpp 5

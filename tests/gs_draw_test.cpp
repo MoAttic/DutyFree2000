@@ -293,16 +293,23 @@ static void pixel_pipeline() {
     CHECK(gs_px_read(PSMCT16, 0, 2, 0, 0) == 0x801f);
 }
 
-static void indexed_sprite() {
+constexpr uint64_t kIndexedTexture = 0x1007, kIndexedPalette = 0x1800;
+
+// Fills the palette and the 8-bit texture the indexed sprite cases sample.
+static void indexed_sprite_setup() {
     target();
-    constexpr uint64_t texture = 0x1007, palette = 0x1800;
     for (int i = 0; i < 256; ++i) {
         const int j = (i & 0xe7) | ((i & 0x10) >> 1) | ((i & 8) << 1);
-        gs_px_write(PSMCT32, palette, 1, j % 16, j / 16, 0x80000000u | i);
+        gs_px_write(PSMCT32, kIndexedPalette, 1, j % 16, j / 16, 0x80000000u | i);
     }
     for (int y = 0; y < 256; ++y)
         for (int x = 0; x < 256; ++x)
-            gs_px_write(PSMT8, texture, 4, x, y, (x * 37 + y * 13) & 255);
+            gs_px_write(PSMT8, kIndexedTexture, 4, x, y, (x * 37 + y * 13) & 255);
+}
+
+static void indexed_sprite_sample() {
+    constexpr uint64_t texture = kIndexedTexture, palette = kIndexedPalette;
+    indexed_sprite_setup();
 
     // Each output pixel samples the center of four texels, across page and column swaps.
     reg(R_TEX0_1,
@@ -316,32 +323,35 @@ static void indexed_sprite() {
                 sum += gs_px_read(PSMT8, texture, 4, 2 * x + i % 2, 2 * y + i / 2);
             CHECK(gs_px_read(PSMCT32, 0, 2, x, y) == (0x80000000u | sum / 4));
         }
+}
 
-    // Compare both observed blend equations with the general pipeline. An
-    // always-passing alpha test forces the latter without changing the output.
+// Compares one observed blend equation with the general pipeline. An always-passing alpha test
+// forces the latter without changing the output.
+static void indexed_sprite_blend(int mode) {
+    constexpr uint64_t texture = kIndexedTexture, palette = kIndexedPalette;
+    indexed_sprite_setup();
+    reg(R_TEX1_1, 1 << 5 | 1 << 6);
     reg(R_FRAME_1, 2ull << 16 | uint64_t(PSMCT16) << 24);
     reg(R_TEX0_1, texture | 4ull << 14 | uint64_t(PSMT8) << 20 | 8ull << 26 | 8ull << 30 |
                       1ull << 34 | palette << 37 | 1ull << 61);
     reg(R_RGBAQ, 0xa0c180ff);
     reg(R_DIMX, 0x1234567012345670ull);
-    for (int mode : {0x44, 0x48}) {
-        reg(R_ALPHA_1, mode);
-        for (int clamp : {0, 1}) {
-            reg(R_COLCLAMP, clamp);
-            reg(R_DTHE, clamp);
-            reg(R_FBA_1, clamp);
-            auto draw = [](uint64_t test) {
-                for (int y = 0; y < 128; ++y)
-                    for (int x = 0; x < 128; ++x)
-                        gs_px_write(PSMCT16, 0, 2, x, y, 137 * x + 379 * y);
-                reg(R_TEST_1, test);
-                sprite(0, 0, 128, 128, 256, 256, 0x150);
-            };
-            draw(0x31003);
-            std::vector<uint32_t> reference(gs_vram, gs_vram + 128 * 128 / 2);
-            draw(0x30000);
-            CHECK(std::equal(reference.begin(), reference.end(), gs_vram));
-        }
+    reg(R_ALPHA_1, mode);
+    for (int clamp : {0, 1}) {
+        reg(R_COLCLAMP, clamp);
+        reg(R_DTHE, clamp);
+        reg(R_FBA_1, clamp);
+        auto draw = [](uint64_t test) {
+            for (int y = 0; y < 128; ++y)
+                for (int x = 0; x < 128; ++x)
+                    gs_px_write(PSMCT16, 0, 2, x, y, 137 * x + 379 * y);
+            reg(R_TEST_1, test);
+            sprite(0, 0, 128, 128, 256, 256, 0x150);
+        };
+        draw(0x31003);
+        std::vector<uint32_t> reference(gs_vram, gs_vram + 128 * 128 / 2);
+        draw(0x30000);
+        CHECK(std::equal(reference.begin(), reference.end(), gs_vram));
     }
 }
 
@@ -637,55 +647,53 @@ static void modulated_stq_large(int tw, int th, uint64_t tbw, int alpha_mode) {
     CHECK(std::equal(expected.begin(), expected.end(), gs_vram));
 }
 
-static void modulated_stq_alpha128() {
-    for (int prim : {0x54, 0x5c}) {
-        target(PSMCT16);
-        constexpr uint64_t texture = 0x1000, clut = 0x1800;
-        for (int i = 0; i < 256; ++i)
-            gs_px_write(PSMCT32, clut, 1, i & 15, i >> 4,
-                        0x80000000u | uint32_t(i * 37 & 255) << 16 | uint32_t(i * 19 & 255) << 8 |
-                            uint32_t(i * 7 & 255));
-        for (int y = 0; y < 64; ++y)
-            for (int x = 0; x < 64; ++x)
-                gs_px_write(PSMT8, texture, 2, x, y, (x * 7 + y * 13) & 255);
-        for (int y = 0; y < 128; ++y)
-            for (int x = 0; x < 128; ++x) {
-                gs_px_write(PSMCT16, 0, 2, x, y, (x * 29 + y * 41) & 0xffff);
-                gs_px_write(PSMZ16, 0x800, 2, x, y, 0x8000);
-            }
-        reg(R_TEX0_1, texture | 2ull << 14 | uint64_t(PSMT8) << 20 | 6ull << 26 | 6ull << 30 |
-                          1ull << 34 | clut << 37 | uint64_t(PSMCT32) << 51 | 1ull << 61);
-        reg(R_TEX1_1, (1ull << 5) | (1ull << 6));
-        reg(R_ZBUF_1, 0x40 | 2ull << 24);
-        reg(R_ALPHA_1, 0x88);
-        reg(R_DTHE, 0);
-        reg(R_COLCLAMP, 1);
-        reg(R_FBA_1, 0);
-        auto stq_vtx = [](int x, int y, float s, float t, float q, uint32_t rgba, uint32_t z) {
-            uint32_t sb, tb, qb;
-            std::memcpy(&sb, &s, 4);
-            std::memcpy(&tb, &t, 4);
-            std::memcpy(&qb, &q, 4);
-            reg(R_RGBAQ, uint64_t(rgba) | uint64_t(qb) << 32);
-            reg(R_ST, uint64_t(sb) | uint64_t(tb) << 32);
-            reg(R_XYZ2, uint64_t(x * 16) | uint64_t(y * 16) << 16 | uint64_t(z) << 32);
-        };
-        auto draw = [prim, stq_vtx](int test) {
-            reg(R_TEST_1, test);
-            reg(R_PRIM, prim);
-            stq_vtx(0, 0, -0.25f, -0.15f, 1.0f, 0x80908742, 0x8000);
-            stq_vtx(128, 0, 1.75f, 0.35f, 0.6f, 0x80a06050, 0x7000);
-            stq_vtx(0, 128, 0.25f, 1.85f, 0.5f, 0x807283ff, 0x9000);
-            stq_vtx(128, 128, 2.1f, 2.2f, 0.35f, 0x8090a0c0, 0x9500);
-        };
-        const int base_test = (1 << 16) | (2 << 17);
-        std::vector<uint32_t> initial(gs_vram, gs_vram + (1u << 20));
-        draw(base_test | 3);
-        std::vector<uint32_t> expected(gs_vram, gs_vram + initial.size());
-        std::copy(initial.begin(), initial.end(), gs_vram);
-        draw(base_test);
-        CHECK(std::equal(expected.begin(), expected.end(), gs_vram));
-    }
+static void modulated_stq_alpha128(int prim) {
+    target(PSMCT16);
+    constexpr uint64_t texture = 0x1000, clut = 0x1800;
+    for (int i = 0; i < 256; ++i)
+        gs_px_write(PSMCT32, clut, 1, i & 15, i >> 4,
+                    0x80000000u | uint32_t(i * 37 & 255) << 16 | uint32_t(i * 19 & 255) << 8 |
+                        uint32_t(i * 7 & 255));
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x)
+            gs_px_write(PSMT8, texture, 2, x, y, (x * 7 + y * 13) & 255);
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 128; ++x) {
+            gs_px_write(PSMCT16, 0, 2, x, y, (x * 29 + y * 41) & 0xffff);
+            gs_px_write(PSMZ16, 0x800, 2, x, y, 0x8000);
+        }
+    reg(R_TEX0_1, texture | 2ull << 14 | uint64_t(PSMT8) << 20 | 6ull << 26 | 6ull << 30 |
+                      1ull << 34 | clut << 37 | uint64_t(PSMCT32) << 51 | 1ull << 61);
+    reg(R_TEX1_1, (1ull << 5) | (1ull << 6));
+    reg(R_ZBUF_1, 0x40 | 2ull << 24);
+    reg(R_ALPHA_1, 0x88);
+    reg(R_DTHE, 0);
+    reg(R_COLCLAMP, 1);
+    reg(R_FBA_1, 0);
+    auto stq_vtx = [](int x, int y, float s, float t, float q, uint32_t rgba, uint32_t z) {
+        uint32_t sb, tb, qb;
+        std::memcpy(&sb, &s, 4);
+        std::memcpy(&tb, &t, 4);
+        std::memcpy(&qb, &q, 4);
+        reg(R_RGBAQ, uint64_t(rgba) | uint64_t(qb) << 32);
+        reg(R_ST, uint64_t(sb) | uint64_t(tb) << 32);
+        reg(R_XYZ2, uint64_t(x * 16) | uint64_t(y * 16) << 16 | uint64_t(z) << 32);
+    };
+    auto draw = [prim, stq_vtx](int test) {
+        reg(R_TEST_1, test);
+        reg(R_PRIM, prim);
+        stq_vtx(0, 0, -0.25f, -0.15f, 1.0f, 0x80908742, 0x8000);
+        stq_vtx(128, 0, 1.75f, 0.35f, 0.6f, 0x80a06050, 0x7000);
+        stq_vtx(0, 128, 0.25f, 1.85f, 0.5f, 0x807283ff, 0x9000);
+        stq_vtx(128, 128, 2.1f, 2.2f, 0.35f, 0x8090a0c0, 0x9500);
+    };
+    const int base_test = (1 << 16) | (2 << 17);
+    std::vector<uint32_t> initial(gs_vram, gs_vram + (1u << 20));
+    draw(base_test | 3);
+    std::vector<uint32_t> expected(gs_vram, gs_vram + initial.size());
+    std::copy(initial.begin(), initial.end(), gs_vram);
+    draw(base_test);
+    CHECK(std::equal(expected.begin(), expected.end(), gs_vram));
 }
 
 static int test_main(int argc, char **argv) {
@@ -697,7 +705,9 @@ static int test_main(int argc, char **argv) {
     cases.run("dither", dither);
     cases.run("mipmaps", mipmaps);
     cases.run("pixel_pipeline", pixel_pipeline);
-    cases.run("indexed_sprite", indexed_sprite);
+    cases.run("indexed_sprite_sample", indexed_sprite_sample);
+    cases.run("indexed_sprite_blend_44", [] { indexed_sprite_blend(0x44); });
+    cases.run("indexed_sprite_blend_48", [] { indexed_sprite_blend(0x48); });
     cases.run_heavy("sprite_equivalence", sprite_equivalence);
     cases.run("triangle_depth", triangle_depth);
     for (int frame : {PSMCT16, PSMCT32})
@@ -721,7 +731,8 @@ static int test_main(int argc, char **argv) {
     cases.run("large_7_44", [] { modulated_stq_large(7, 7, 2, 0x44); });
     cases.run("large_8_88", [] { modulated_stq_large(8, 8, 4, 0x88); });
     cases.run("large_8_44", [] { modulated_stq_large(8, 8, 4, 0x44); });
-    cases.run("alpha128", modulated_stq_alpha128);
+    cases.run("alpha128_triangle_strip", [] { modulated_stq_alpha128(0x54); });
+    cases.run("alpha128_strip", [] { modulated_stq_alpha128(0x5c); });
     cases.run("fractional_triangle", fractional_triangle);
     cases.run("raster_workload", raster_workload);
     return 0;

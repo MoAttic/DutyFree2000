@@ -347,8 +347,17 @@ static void wake(Thread *t) {
     t->seq = ++g_seq;
 }
 
+/**
+ * Packs the thread pointer into 64 bits, which hold a pointer on 32 bit and on 64 bit hosts. The
+ * halves travel through the two unsigned arguments of makecontext.
+ */
+static uint64_t thread_token(const Thread *t) {
+    return reinterpret_cast<uintptr_t>(t);
+}
+
 static void thread_main(unsigned lo, unsigned hi) {
-    Thread *t = (Thread *)(((uintptr_t)hi << 32) | lo);
+    const uint64_t token = (static_cast<uint64_t>(hi) << 32) | lo;
+    Thread *t = reinterpret_cast<Thread *>(static_cast<uintptr_t>(token));
     uint32_t a = t->entry & 0x1FFFFFFFu;
     t->ctx->pc = t->entry;
     auto fn = guest_handler(a);
@@ -358,6 +367,19 @@ static void thread_main(unsigned lo, unsigned hi) {
     block_cur();
     shim_missing("a dormant thread was resumed");
 }
+
+#if defined(_WIN32)
+/** The entry of a guest thread fiber, which Windows calls with the stdcall convention. */
+static VOID WINAPI fiber_main(void *data) {
+    const uint64_t token = thread_token(static_cast<const Thread *>(data));
+    try {
+        thread_main(static_cast<unsigned>(token), static_cast<unsigned>(token >> 32));
+    } catch (...) {
+        worker_error = std::current_exception();
+        SwitchToFiber(g_main.fiber);
+    }
+}
+#endif
 
 // ---- interrupts and time ----
 static void run_handlers(std::vector<Handler> &v, int cause, uint32_t addr) {
@@ -633,26 +655,15 @@ bool k_syscall(const std::string &raw, R5900Context *c) {
         setr(t->ctx, 4, a1);
         setr(t->ctx, 31, 0);
 #if defined(_WIN32)
-        t->fiber = CreateFiberEx(
-            0, 8u << 20, FIBER_FLAG_FLOAT_SWITCH,
-            [](void *data) {
-                uintptr_t p = reinterpret_cast<uintptr_t>(data);
-                try {
-                    thread_main(unsigned(p), unsigned(p >> 32));
-                } catch (...) {
-                    worker_error = std::current_exception();
-                    SwitchToFiber(g_main.fiber);
-                }
-            },
-            t);
+        t->fiber = CreateFiberEx(0, 8u << 20, FIBER_FLAG_FLOAT_SWITCH, fiber_main, t);
         if (!t->fiber)
             return ret(uint32_t(-1));
 #elif defined(__ANDROID__)
         t->worker = std::thread([t] {
             try {
                 t->wait();
-                uintptr_t p = reinterpret_cast<uintptr_t>(t);
-                thread_main(unsigned(p), unsigned(p >> 32));
+                const uint64_t p = thread_token(t);
+                thread_main(static_cast<unsigned>(p), static_cast<unsigned>(p >> 32));
             } catch (Thread::Stopped &) {
                 return;
             } catch (...) {
@@ -668,9 +679,9 @@ bool k_syscall(const std::string &raw, R5900Context *c) {
         t->uc.uc_stack.ss_sp = t->host_stack;
         t->uc.uc_stack.ss_size = 8u << 20;
         t->uc.uc_link = nullptr;
-        uintptr_t p = (uintptr_t)t;
-        makecontext(&t->uc, (void (*)())thread_main, 2, (unsigned)(p & 0xFFFFFFFFu),
-                    (unsigned)(p >> 32));
+        const uint64_t p = thread_token(t);
+        makecontext(&t->uc, (void (*)())thread_main, 2, static_cast<unsigned>(p & 0xFFFFFFFFu),
+                    static_cast<unsigned>(p >> 32));
 #endif
         t->wakeups = 0;
         wake(t);

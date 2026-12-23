@@ -7,13 +7,13 @@
 
 /** The input settings of the options menu: sensitivities, dead zones, devices and key bindings. */
 struct InputOptions {
-    int automatic;
+    int automatic{};
     static constexpr int default_binding = 65535;
-    int look_sensitivity, invert_look, curve, stick_layout, move_deadzone, look_deadzone, rumble,
-        rumble_power;
-    int mouse_sensitivity, invert_y, raw_input, acceleration, accel_strength, smoothing,
-        vertical_ratio;
-    int walk_mode, weapon_wheel, number_keys;
+    int look_sensitivity{}, invert_look{}, curve{}, stick_layout{}, move_deadzone{},
+        look_deadzone{}, rumble{}, rumble_power{};
+    int mouse_sensitivity{}, invert_y{}, raw_input{}, acceleration{}, accel_strength{}, smoothing{},
+        vertical_ratio{};
+    int walk_mode{}, weapon_wheel{}, number_keys{};
     std::array<int, 4> devices{-1, -1, -1, -1};
     std::array<bool, 4> plugged{true, true, true, true};
     std::array<std::array<std::array<int, 2>, 16>, 2> bindings{};

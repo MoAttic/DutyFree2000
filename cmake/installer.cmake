@@ -18,13 +18,20 @@ target_compile_definitions(dutyfree2000-setup PRIVATE DF_GUI_INSTALLER DF_INSTAL
 target_link_libraries(dutyfree2000-setup PRIVATE shimmy)
 
 if(WIN32)
-  set(format pe-x86-64)
+  if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    set(format pe-i386)
+    set(bfd_arch i386)
+  else()
+    set(format pe-x86-64)
+    set(bfd_arch i386:x86-64)
+  endif()
   target_sources(dutyfree2000-setup PRIVATE packaging/windows/runtime.cpp)
   target_link_options(dutyfree2000-setup PRIVATE -static -s)
   shimmy_add_win32_manifest_and_icon(TARGET dutyfree2000-setup TITLE "DutyFree2000 Setup"
     VERSION "${DF_APP_VERSION}" ICON_ICO assets/dutyfree2000-installer.ico)
 else()
   set(format elf64-x86-64)
+  set(bfd_arch i386:x86-64)
   target_sources(dutyfree2000-setup PRIVATE packaging/linux/runtime.cpp)
   target_compile_definitions(dutyfree2000-setup PRIVATE DF_SHIMMY_BUNDLE)
   target_link_options(dutyfree2000-setup PRIVATE -static-libstdc++ -static-libgcc -s -Wl,-z,noexecstack)
@@ -53,7 +60,7 @@ if(WIN32)
   # The installer carries the game as a compressed stream and unpacks it with plain C at install time.
   df_stripped_copy(df_game_exe "${DF_WORK_DIR}/runtime/dutyfree2000.exe" dutyfree2000.exe)
   shimmy_embed_payload(TARGET dutyfree2000-setup INPUT "${df_game_exe}" NAME dutyfree2000.exe
-    SECTION .payload FORMAT ${format})
+    SECTION .payload FORMAT ${format} ARCH ${bfd_arch})
   add_custom_target(bundle DEPENDS dutyfree2000-setup
     COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:dutyfree2000-setup>" "${DF_OUTPUT}" VERBATIM)
 else()

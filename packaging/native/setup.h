@@ -9,10 +9,16 @@
 #include <shimmy/desktop.h>
 #include <vector>
 
+// The assembler names are spelled out because 32 bit Windows adds an underscore to a C name, and
+// objcopy defines these without it.
 extern "C" {
-extern const uint8_t _binary_dutyfree2000_title_png_start[], _binary_dutyfree2000_title_png_end[];
-extern const uint8_t _binary_installer_png_start[], _binary_installer_png_end[];
-extern const uint8_t _binary_game_png_start[], _binary_game_png_end[];
+extern const uint8_t
+    _binary_dutyfree2000_title_png_start[] asm("_binary_dutyfree2000_title_png_start");
+extern const uint8_t _binary_dutyfree2000_title_png_end[] asm("_binary_dutyfree2000_title_png_end");
+extern const uint8_t _binary_installer_png_start[] asm("_binary_installer_png_start");
+extern const uint8_t _binary_installer_png_end[] asm("_binary_installer_png_end");
+extern const uint8_t _binary_game_png_start[] asm("_binary_game_png_start");
+extern const uint8_t _binary_game_png_end[] asm("_binary_game_png_end");
 }
 
 namespace installer {
