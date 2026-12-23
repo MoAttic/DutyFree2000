@@ -10,7 +10,7 @@ endfunction()
 set(DFS_VU1_SOURCES
   shim/vu/vu1.cpp shim/vu/vu1_compiled.cpp shim/vu/vu1_decode.cpp
   shim/vu/vu1_exec.cpp shim/vu/vu1_upper.cpp)
-add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sys/sys_input.cpp code/sys/sys_core.cpp code/sys/sys_diagnostics.cpp code/sys/sys_file.cpp code/sys/sys_frame.cpp code/sys/sys_time.cpp)
+add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sys/sys_input.cpp code/sys/sys_core.cpp code/sys/sys_diagnostics.cpp code/sys/sys_file.cpp code/sys/sys_frame.cpp code/sys/sys_telemetry.cpp code/sys/sys_time.cpp)
 target_include_directories(dfs_sys PUBLIC code)
 target_link_libraries(dfs_sys PUBLIC Threads::Threads PRIVATE shimmy_runtime)
 dfs_house(dfs_sys)

@@ -149,8 +149,6 @@ int main(int argc, char **argv) {
         if (chdir((root / "run").c_str()) != 0) {
             usage_error("Cannot open run directory " + (root / "run").string());
         }
-        setenv("TS_WINDOW", "1", 1);
-        setenv("TS_REALTIME", "1", 1);
 
         std::string s_prog = program.string();
         std::string s_elf = elf.string();

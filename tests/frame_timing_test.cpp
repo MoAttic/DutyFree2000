@@ -2,8 +2,10 @@
 // Frame timing: the display cap never changes the simulation rate, presents stay smooth, spikes are
 // caught, and a real realtime boot of a dump keeps its frame time inside bounds when one is given.
 #include "renderer/r_public.h"
+#include "sys/sys_diagnostics.h"
 #include "sys/sys_floors.h"
 #include "sys/sys_frame.h"
+#include "sys/sys_telemetry.h"
 #include "sys/sys_time.h"
 #include "ui/options_store.h"
 #include <algorithm>
@@ -14,6 +16,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -233,6 +237,96 @@ void telemetry() {
     assert(std::fgets(line, sizeof line, sink) &&
            std::strstr(line, "telemetry: window=steady fields=2"));
     std::fclose(sink);
+}
+
+// A run of four fields at one field period, two in the startup window. The first startup field
+// spends a quarter of the period rasterizing, the second owes two fields and takes two periods.
+dfs::sys::FrameTelemetry run_at_period(uint64_t period) {
+    dfs::sys::FrameTelemetry t(period, 2);
+    uint64_t at = kSecond;
+    t.field({at, 0, 0, 0, 0, 1});
+    at += period;
+    t.field({at, period / 4, 0, 0, 0, 1});
+    at += 2 * period;
+    t.field({at, period / 4, 0, 0, 0, 2});
+    at += period;
+    t.field({at, period / 8, 0, 0, 0, 1});
+    at += period;
+    t.field({at, period / 8, 0, 0, 0, 1});
+    return t;
+}
+
+// Counts the lines of a report that hold a given text.
+int lines_with(const std::string &text, const char *needle) {
+    int count = 0;
+    for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1))
+        ++count;
+    return count;
+}
+
+// The telemetry report holds raster busy, the field interval p99 and the bursts, whatever dynamic
+// rate the run held, and it fails fast when it has nothing true to say.
+void telemetry_report() {
+    using dfs::sys::telemetry_report_text;
+    constexpr uint64_t kOddRates[] = {984, 37, 60};
+    for (const uint64_t rate : kOddRates) {
+        const uint64_t period = kSecond / rate;
+        const std::string text = telemetry_report_text(run_at_period(period), period);
+        char rate_text[48];
+        std::snprintf(rate_text, sizeof rate_text, "period_ns=%llu rate_hz=%.2f fields=4",
+                      static_cast<unsigned long long>(period), double(kSecond) / double(period));
+        assert(text.find(rate_text) != std::string::npos);
+        assert(lines_with(text, "window=startup fields=2") == 1);
+        assert(lines_with(text, "window=steady fields=2") == 1);
+        // Startup: the busiest field raster took a quarter of the period, one field owed a burst.
+        assert(text.find("raster_busy_p99_percent=25.0") != std::string::npos);
+        assert(text.find("field_interval_p99_periods=2.000 hitches=1 bursts=1") !=
+               std::string::npos);
+        // Steady: a clean run at one period with an eighth of it rasterizing.
+        assert(text.find("raster_busy_p99_percent=12.5") != std::string::npos);
+        assert(text.find("field_interval_p99_periods=1.000 hitches=0 bursts=0") !=
+               std::string::npos);
+    }
+    // Nothing true to say is an error, never an empty or guessed report.
+    bool threw_zero_period = false, threw_empty_run = false, threw_empty_dir = false;
+    try {
+        (void)telemetry_report_text(run_at_period(kVblank), 0);
+    } catch (const std::invalid_argument &) {
+        threw_zero_period = true;
+    }
+    try {
+        (void)telemetry_report_text(dfs::sys::FrameTelemetry(kVblank), kVblank);
+    } catch (const std::logic_error &) {
+        threw_empty_run = true;
+    }
+    try {
+        (void)dfs::sys::telemetry_path({});
+    } catch (const std::invalid_argument &) {
+        threw_empty_dir = true;
+    }
+    assert(threw_zero_period && threw_empty_run && threw_empty_dir);
+}
+
+// The report lands whole in telemetry.txt of the user folder when the option is on, and nothing is
+// written when it is off.
+void telemetry_file() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "dfs_telemetry_file_test";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const dfs::sys::FrameTelemetry run = run_at_period(kVblank);
+    assert(dfs::sys::write_telemetry_report(run, kVblank, dir));
+    const fs::path file = dir / "telemetry.txt";
+    assert(dfs::sys::telemetry_path(dir) == file);
+    std::ifstream in(file);
+    const std::string written((std::istreambuf_iterator<char>(in)), {});
+    assert(written == dfs::sys::telemetry_report_text(run, kVblank));
+    fs::remove(file);
+    dfs::sys::Diagnostics off;
+    dfs::sys::set_diagnostics(off);
+    assert(!dfs::sys::write_telemetry_if_enabled(run, kVblank, dir));
+    assert(!fs::exists(file));
+    fs::remove_all(dir);
 }
 
 // One rational clock, no drift: every tick of 100000 starts exactly where floor(n * per / ticks)
@@ -551,6 +645,8 @@ int main(int argc, char **argv) {
     smoothness();
     spikes();
     telemetry();
+    telemetry_report();
+    telemetry_file();
     tick_clock_zero_drift();
     tick_clock_stall();
     tick_alpha_exact();

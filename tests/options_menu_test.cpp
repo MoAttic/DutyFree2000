@@ -105,6 +105,28 @@ static void enhanced_navigation() {
     assert(!menu.open() && settings.requests == 0);
 }
 
+// The Diagnostics page carries the telemetry switch, which stays off until the player sets it, and
+// stepping it stages a field count that the next apply hands to the diagnostics.
+static void telemetry_switch() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    menu.focus(3);
+    menu.step(OptionsKey::Confirm);
+    assert(menu.page() == Page::Game);
+    menu.focus(2);
+    menu.step(OptionsKey::Confirm);
+    assert(menu.page() == Page::Diagnostics);
+    size_t row = 0;
+    while (row < menu.rows().size() && menu.rows()[row].label != "Telemetry Fields")
+        ++row;
+    assert(row < menu.rows().size());
+    assert(menu.staged().diag_telemetry_fields == 0);
+    menu.focus(row);
+    menu.step(OptionsKey::Right);
+    assert(menu.staged().diag_telemetry_fields > 0 && menu.dirty());
+}
+
 static void staging_checks() {
     Fake settings;
     OptionsMenu menu(settings);
@@ -447,6 +469,7 @@ int main(int argc, char **argv) {
     assert(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);
 
     enhanced_navigation();
+    telemetry_switch();
     staging_checks();
     apply_exit_checks();
     mobile_display_checks();

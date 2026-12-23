@@ -412,11 +412,15 @@ int main(int argc, char **argv) {
         fs::create_directories(stage / d);
     fs::path stub_src = stage / "echo_args.cpp";
     fs::path program = stage / "build/rt/dutyfree2000";
-    std::ofstream(stub_src) << "#include <cstdio>\n#include <cstdlib>\n#include <unistd.h>\n"
+    // The stub prints the working folder and how many TS_ variables the launcher handed down.
+    std::ofstream(stub_src) << "#include <cstdio>\n#include <cstring>\n#include <unistd.h>\n"
+                            << "extern char **environ;\n"
                             << "int main(int argc, char **argv) {\n"
                             << "  char cwd[4096]; if (!getcwd(cwd, sizeof cwd)) return 1;\n"
-                            << "  std::printf(\"%s\\n%s\\n\", cwd, std::getenv(\"TS_WINDOW\") ? "
-                               "std::getenv(\"TS_WINDOW\") : \"\");\n"
+                            << "  int ts_vars = 0;\n"
+                            << "  for (char **e = environ; *e; ++e)\n"
+                            << "    if (!std::strncmp(*e, \"TS_\", 3)) ++ts_vars;\n"
+                            << "  std::printf(\"%s\\n%d\\n\", cwd, ts_vars);\n"
                             << "  for (int i = 1; i < argc; ++i) std::printf(\"%s\\n\", argv[i]);\n"
                             << "  return 0;\n}\n";
     assert(df::run_process({"g++", "-std=c++20", stub_src.string(), "-o", program.string()})
@@ -430,7 +434,7 @@ int main(int argc, char **argv) {
 
     auto res = df::run_process({launcher.string(), stage.string()});
     assert(res.exit_code == 0);
-    std::string expected_out = (stage / "run").string() + "\n1\n" + f_elf.string() + "\n" +
+    std::string expected_out = (stage / "run").string() + "\n0\n" + f_elf.string() + "\n" +
                                f_tab.string() + "\n" + f_disc.string() + "\n";
     assert(res.stdout_data == expected_out);
 
