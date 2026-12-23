@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "gs/gs_queue.h"
 #include "gs/gs_state.h"
 #include "renderer/r_native.h"
 #include "shim.h"
@@ -42,6 +43,7 @@ static int failures, checks;
 static void reg(int id, uint64_t value) {
     const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
     gif_write(reinterpret_cast<const uint8_t *>(packet), 2, 3);
+    dfs::gs::drain();
 }
 
 static uint32_t rng_state = 12345;
@@ -403,6 +405,7 @@ static void upload_block(uint32_t base_word) {
     for (int i = 0; i < 64; ++i)
         packet[4 + i] = base_word + i;
     gif_write(reinterpret_cast<const uint8_t *>(packet.data()), 17, 3);
+    dfs::gs::drain();
 }
 
 // Every kind of write to the pages or the CLUT moves the lift to the new content.

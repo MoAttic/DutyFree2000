@@ -7,6 +7,7 @@
 #include <cstring>
 #include <string>
 
+#include "gs/gs_queue.h"
 #include "gs/gs_state.h"
 #include "shim.h"
 
@@ -33,6 +34,7 @@ static int failures;
 static void reg(int id, uint64_t value) {
     const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
     gif_write(reinterpret_cast<const uint8_t *>(packet), 2, 3);
+    dfs::gs::drain();
 }
 
 static uint32_t hash_pixel(uint32_t hash, uint32_t pixel) {
@@ -128,6 +130,7 @@ static void transfer_and_sample() {
         for (int x = 0; x < 8; ++x)
             packet[4 + y * 8 + x] = 0x76543210u + 0x01010101u * (x + y);
     gif_write(reinterpret_cast<const uint8_t *>(packet.data()), 17, 3);
+    dfs::gs::drain();
     CHECK(gs_px_read(PSMCT16, texture, 1, 0, 0) == 0x3210);
     CHECK(gs_px_read(PSMCT16S, texture, 1, 8, 0) == 0x7654);
     CHECK(gs_px_read(PSMCT24, texture, 1, 0, 0) == 0x543210);

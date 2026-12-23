@@ -33,7 +33,7 @@ inline constexpr uint64_t kMs = 1'000'000;
 // drive the fake clock of frame_timing_test, so their ceilings sit just over the modelled wake
 // jitter and present cost.
 inline constexpr ScenarioFloors kHarnessFloors[] = {
-    {"boot_realtime", {70 * kMs, 48 * kMs, 180, 30}, {80 * kMs, 40 * kMs, 100, 30}},
+    {"boot_realtime", {40 * kMs, 20 * kMs, 20, 10}, {40 * kMs, 20 * kMs, 20, 10}},
     {"synthetic_cap60", {22 * kMs, 22 * kMs, 0, 0}, {22 * kMs, 22 * kMs, 0, 0}},
     {"synthetic_stall250", {300 * kMs, 22 * kMs, 2, 0}, {22 * kMs, 22 * kMs, 0, 0}},
 };

@@ -6,8 +6,9 @@ Phases 3 and 4 move off PS2 hardware shims in vertical slices, each proven by te
 
 - The EE program runs through the R5900 interpreter (`code/game/g_r5900_interp.cpp`), with promoted native functions
   taking over one at a time.
-- The GS is a software rasterizer (`shim/gs/gs_draw.cpp`) that runs inline on the guest thread.
-- Each displayed field is read back from GS memory, deinterlaced and handed to the host as a CPU image.
+- The GS is a software rasterizer (`shim/gs/gs_draw.cpp`) on its own raster thread, fed by the bounded queue of
+  `shim/gs/gs_queue.h`. A full queue, one field, blocks the guest. FINISH and SIGNAL reach it as INTC 0.
+- The raster thread reads each field out of GS memory and deinterlaces it. The next field hands it to the host.
 - Audio is mixed per guest field and pulled through a jitter buffer.
 
 ## Telemetry

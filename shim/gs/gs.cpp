@@ -3,12 +3,15 @@
 // with the page, block and column layout, the image moves in both directions, SIGNAL, FINISH and
 // the vsync flags, and the GIF tag state machine. The drawing is in gs_draw.cpp behind the same
 // register file.
+#include "gs/gs_queue.h"
 #include "gs/gs_state.h"
+#include "renderer/r_public.h"
 #include "shim.h"
-#include "sys/sys_frame.h"
-#include "sys/sys_public.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <span>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -80,19 +83,26 @@ uint64_t gs_span_stamp(const GsPageSpan &span) {
         stamp = std::max(stamp, gs_page_stamp[(span.first + i) & (kGsPages - 1)]);
     return stamp;
 }
-uint64_t gs_csr, gs_imr = 0xFF00, gs_pmode, gs_smode1, gs_smode2, gs_dispfb[2], gs_display[2],
-                 gs_bgcolor, gs_extbuf;
+std::atomic<uint64_t> gs_csr{0};
+uint64_t gs_imr = 0xFF00, gs_pmode, gs_smode1, gs_smode2, gs_dispfb[2], gs_display[2], gs_bgcolor,
+         gs_extbuf;
 uint64_t gs_prims_drawn, gs_prim_kinds[8], gs_vertices;
 
 namespace {
-uint64_t g_siglblid = 0;
-uint32_t g_busdir = 0;
-std::map<uint32_t, uint64_t> g_priv_other;
+// What the guest thread sees of the privileged registers. Reads answer from here without waiting
+// for the raster thread, which gets each write in packet order through the queue.
+struct GuestShadow {
+    uint64_t pmode = 0, smode1 = 0, smode2 = 0, dispfb[2] = {}, display[2] = {}, bgcolor = 0;
+    uint64_t imr = 0xFF00;
+    uint32_t busdir = 0;
+    std::map<uint32_t, uint64_t> other; // registers nothing else models
+    std::map<uint32_t, uint64_t> writes; // privileged offset to write count
+} g_guest;
+uint32_t g_field = 0; // fields shown, guest thread
+std::atomic<uint64_t> g_siglblid{0};
 std::array<uint64_t, std::size(gs_reg)> g_reg_writes{};
-std::map<uint32_t, uint64_t> g_priv_log; // privileged offset to write count
 uint64_t g_gif_tags[4], g_transfers_in, g_transfers_out, g_signals, g_finishes;
-bool g_log_regs = false;
-FILE *g_logf = nullptr;
+uint64_t g_xfer_ns = 0, g_xfer_bytes = 0; // image moves of 256 bytes or more, raster thread
 
 // ---- GIF state ----
 struct Gif {
@@ -144,6 +154,12 @@ static void xfer_begin() {
         g_x.dy = (int)((pos >> 48) & 0x7FF);
         g_x.active = true;
         ++g_transfers_in;
+        // One stamp for the pages the whole move can touch, instead of one per pixel.
+        if (g_x.dx + g_x.rrw > kGsCoordSpan || g_x.dy + g_x.rrh > kGsCoordSpan)
+            gs_vram_mark_all();
+        else
+            gs_vram_mark_rect(g_x.psm, g_x.bp, static_cast<uint32_t>(g_x.bw), g_x.dx, g_x.dy,
+                              g_x.rrw, g_x.rrh);
     } else if (dir == 1) {
         g_x.bp = (uint32_t)(bb & 0x3FFF);
         g_x.bw = (int)((bb >> 16) & 63);
@@ -169,15 +185,29 @@ static void xfer_begin() {
 static inline void xfer_put(uint32_t v) { // one pixel of the incoming stream
     if (g_x.py >= g_x.rrh)
         return;
-    gs_px_write(g_x.psm, g_x.bp, g_x.bw, (g_x.dx + g_x.px) & 2047, (g_x.dy + g_x.py) & 2047, v);
+    gs_px_store(g_x.psm, g_x.bp, g_x.bw, (g_x.dx + g_x.px) & 2047, (g_x.dy + g_x.py) & 2047, v);
     if (++g_x.px >= g_x.rrw) {
         g_x.px = 0;
         ++g_x.py;
     }
 }
+static void xfer_data_body(const uint8_t *p, uint32_t n);
+// Raster thread: image data into local memory. The time of the large moves is kept for the report.
 static void xfer_data(const uint8_t *p, uint32_t n) {
     if (!g_x.active || g_x.dir != 0)
         return;
+    if (n < 256) {
+        xfer_data_body(p, n);
+        return;
+    }
+    const auto began = std::chrono::steady_clock::now();
+    xfer_data_body(p, n);
+    g_xfer_ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                           std::chrono::steady_clock::now() - began)
+                                           .count());
+    g_xfer_bytes += n;
+}
+static void xfer_data_body(const uint8_t *p, uint32_t n) {
     ++gs_vram_gen;
     uint32_t bits = gs_psm_bits(g_x.psm);
     uint32_t i = 0;
@@ -211,6 +241,7 @@ static void xfer_data(const uint8_t *p, uint32_t n) {
 
 // Reads of the local to host move, in the order the pixels were asked for.
 uint32_t gs_read_fifo(uint8_t *dst, uint32_t n) {
+    dfs::gs::drain(); // the raster thread has finished every draw the read depends on
     if (!g_x.active || g_x.dir != 1) {
         std::memset(dst, 0, n);
         return 0;
@@ -338,8 +369,6 @@ uint32_t gs_read_fifo(uint8_t *dst, uint32_t n) {
 static void gs_reg_write(int r, uint64_t v) {
     if (r < 0 || r >= 0x80)
         return;
-    if (g_log_regs && g_logf)
-        std::fprintf(g_logf, "gs %02x %016llx\n", r, (unsigned long long)v);
     ++g_reg_writes[r];
     switch (r) {
     case R_XYZF2:
@@ -368,29 +397,32 @@ static void gs_reg_write(int r, uint64_t v) {
         return;
     }
     case R_SIGNAL: {
-        uint64_t idmsk = gs_reg[R_SIGNAL] ? 0 : 0; // the mask is the high half of this write
-        (void)idmsk;
+        // the mask is the high half of this write
+        const uint64_t old = g_siglblid.load(std::memory_order_relaxed);
         uint32_t id = (uint32_t)v, msk = (uint32_t)(v >> 32);
-        g_siglblid = (g_siglblid & ~(uint64_t)msk & 0xFFFFFFFFu) | (id & msk) |
-                     (g_siglblid & 0xFFFFFFFF00000000ull);
+        g_siglblid.store((old & ~(uint64_t)msk & 0xFFFFFFFFu) | (id & msk) |
+                             (old & 0xFFFFFFFF00000000ull),
+                         std::memory_order_relaxed);
         gs_reg[r] = v;
         ++g_signals;
-        gs_csr |= 1;
+        gs_csr.fetch_or(1);
         if (!(gs_imr & 0x100))
-            k_intc_raise(0);
+            dfs::gs::raise_interrupts(1);
         return;
     }
     case R_FINISH:
         gs_reg[r] = v;
         ++g_finishes;
-        gs_csr |= 2;
+        gs_csr.fetch_or(2);
         if (!(gs_imr & 0x200))
-            k_intc_raise(0);
+            dfs::gs::raise_interrupts(2);
         return;
     case R_LABEL: {
+        const uint64_t old = g_siglblid.load(std::memory_order_relaxed);
         uint32_t id = (uint32_t)v, msk = (uint32_t)(v >> 32);
-        g_siglblid = (g_siglblid & 0xFFFFFFFFull) |
-                     ((uint64_t)(((g_siglblid >> 32) & ~(uint64_t)msk) | (id & msk)) << 32);
+        g_siglblid.store((old & 0xFFFFFFFFull) |
+                             ((uint64_t)(((old >> 32) & ~(uint64_t)msk) | (id & msk)) << 32),
+                         std::memory_order_relaxed);
         gs_reg[r] = v;
         return;
     }
@@ -466,16 +498,8 @@ static void gif_packed(int desc, const uint8_t *q) {
     }
 }
 
-void gif_write(const uint8_t *p, uint32_t nqw, int) {
-    auto &telemetry = dfs::sys::telemetry_counters();
-    struct GsTime {
-        dfs::sys::TelemetryCounters &counters;
-        uint64_t start;
-        ~GsTime() {
-            if (start)
-                counters.gs_ns += dfs::sys::monotonic_ns() - start;
-        }
-    } timed{telemetry, telemetry.on ? dfs::sys::monotonic_ns() : 0};
+// Raster thread: decodes the GIF stream and runs its register writes.
+static void raster_gif(const uint8_t *p, uint32_t nqw, int) {
     for (uint32_t i = 0; i < nqw; ++i, p += 16) {
         if (!g_gif.active) {
             uint64_t lo, hi;
@@ -529,58 +553,17 @@ void gif_write(const uint8_t *p, uint32_t nqw, int) {
         }
     }
 }
+
+void gif_write(const uint8_t *p, uint32_t nqw, int path) {
+    dfs::gs::push_gif({p, static_cast<size_t>(nqw) * 16}, path);
+}
 uint32_t gif_stat() {
-    return (g_busdir ? 0x1000u : 0u);
+    return (g_guest.busdir ? 0x1000u : 0u);
 }
 
 // ---- the privileged window ----
-void gs_init() {
-    gs_vram = (uint32_t *)std::calloc(1u << 20, 4);
-    ++gs_vram_gen;
-    gs_vram_mark_all();
-    const char *l = std::getenv("TS_GS_LOG");
-    if (l) {
-        g_logf = std::fopen(l, "w");
-        g_log_regs = g_logf != nullptr;
-    }
-}
-uint64_t gs_priv_read(uint32_t off) {
-    switch (off) {
-    case 0x0000:
-        return gs_pmode;
-    case 0x0010:
-        return gs_smode1;
-    case 0x0020:
-        return gs_smode2;
-    case 0x0070:
-        return gs_dispfb[0];
-    case 0x0080:
-        return gs_display[0];
-    case 0x0090:
-        return gs_dispfb[1];
-    case 0x00a0:
-        return gs_display[1];
-    case 0x00e0:
-        return gs_bgcolor;
-    case 0x1000: {
-        static uint32_t field = 0;
-        (void)field;
-        uint64_t v = (gs_csr & 0x1F) | (((k_vblank_count() & 1) ? 1ull : 0ull) << 13) |
-                     (2ull << 14) | (0x1Bull << 16) | (0x55ull << 24);
-        return v;
-    }
-    case 0x1010:
-        return gs_imr;
-    case 0x1040:
-        return g_busdir;
-    case 0x1080:
-        return g_siglblid;
-    }
-    auto it = g_priv_other.find(off);
-    return it == g_priv_other.end() ? 0 : it->second;
-}
-void gs_priv_write(uint32_t off, uint64_t v) {
-    ++g_priv_log[off];
+// Raster thread: a privileged write in packet order.
+static void raster_priv(uint32_t off, uint64_t v) {
     switch (off) {
     case 0x0000:
         gs_pmode = v;
@@ -608,34 +591,136 @@ void gs_priv_write(uint32_t off, uint64_t v) {
         return;
     case 0x1000:
         if (v & 0x100) {
-            gs_csr = 0;
+            gs_csr.store(0);
             std::memset(gs_reg, 0, sizeof gs_reg);
             g_gif = Gif();
             g_x = Xfer();
         }
-        gs_csr &= ~(v & 0x1F);
+        gs_csr.fetch_and(~(v & 0x1F));
         return;
     case 0x1010:
         gs_imr = v;
         return;
-    case 0x1040:
-        g_busdir = (uint32_t)v & 1;
-        return;
     case 0x1080:
-        g_siglblid = v;
+        g_siglblid.store(v, std::memory_order_relaxed);
         return;
     }
-    g_priv_other[off] = v;
+}
+
+// Raster thread: reads the displayed field out of GS memory and publishes it.
+static void raster_present(uint64_t) {
+    static std::vector<uint32_t> pixels;
+    int w = 0, h = 0;
+    if (gs_display_rgba(pixels, w, h))
+        dfs::gs::publish_frame(pixels, w, h);
+}
+
+void gs_init() {
+    if (gs_vram) {
+        dfs::gs::stop();
+        std::free(gs_vram);
+    }
+    gs_vram = (uint32_t *)std::calloc(1u << 20, 4);
+    ++gs_vram_gen;
+    gs_vram_mark_all();
+    dfs::gs::set_sink({raster_gif, raster_priv, raster_present});
+    dfs::gs::start();
+}
+uint64_t gs_priv_read(uint32_t off) {
+    switch (off) {
+    case 0x0000:
+        return g_guest.pmode;
+    case 0x0010:
+        return g_guest.smode1;
+    case 0x0020:
+        return g_guest.smode2;
+    case 0x0070:
+        return g_guest.dispfb[0];
+    case 0x0080:
+        return g_guest.display[0];
+    case 0x0090:
+        return g_guest.dispfb[1];
+    case 0x00a0:
+        return g_guest.display[1];
+    case 0x00e0:
+        return g_guest.bgcolor;
+    case 0x1000: {
+        uint64_t v = (gs_csr.load() & 0x1F) | (((k_vblank_count() & 1) ? 1ull : 0ull) << 13) |
+                     (2ull << 14) | (0x1Bull << 16) | (0x55ull << 24);
+        return v;
+    }
+    case 0x1010:
+        return g_guest.imr;
+    case 0x1040:
+        return g_guest.busdir;
+    case 0x1080:
+        return g_siglblid.load(std::memory_order_relaxed);
+    }
+    auto it = g_guest.other.find(off);
+    return it == g_guest.other.end() ? 0 : it->second;
+}
+void gs_priv_write(uint32_t off, uint64_t v) {
+    ++g_guest.writes[off];
+    switch (off) {
+    case 0x0000:
+        g_guest.pmode = v;
+        break;
+    case 0x0010:
+        g_guest.smode1 = v;
+        break;
+    case 0x0020:
+        g_guest.smode2 = v;
+        break;
+    case 0x0070:
+        g_guest.dispfb[0] = v;
+        break;
+    case 0x0080:
+        g_guest.display[0] = v;
+        break;
+    case 0x0090:
+        g_guest.dispfb[1] = v;
+        break;
+    case 0x00a0:
+        g_guest.display[1] = v;
+        break;
+    case 0x00e0:
+        g_guest.bgcolor = v;
+        break;
+    case 0x1010:
+        g_guest.imr = v;
+        break;
+    case 0x1040:
+        g_guest.busdir = (uint32_t)v & 1;
+        return;
+    case 0x1000:
+    case 0x1080:
+        break;
+    default:
+        g_guest.other[off] = v;
+        return;
+    }
+    dfs::gs::push_priv(off, v);
 }
 void gs_vblank(bool display) {
-    gs_csr |= 8;
-    if (!(gs_imr & 0x800))
+    gs_csr.fetch_or(8);
+    if (!(g_guest.imr & 0x800))
         k_intc_raise(0);
-    if (display)
-        draw_frame_present();
+    if (!display)
+        return;
+    // The frame the raster thread finished since the last field goes to the host, then this
+    // field's readout is queued behind its packets.
+    ++g_field;
+    dfs::gs::take_frame([](std::span<const uint32_t> pixels, int w, int h) {
+        dfs::renderer::submit(k_vblank_count(), {pixels, {w, h}});
+    });
+    dfs::gs::push_present(g_field);
 }
 
 void gs_stats(FILE *f) {
+    dfs::gs::drain();
+    dfs::gs::write_stats(f);
+    std::fprintf(f, "gs raster: image moves %llu bytes in %llu ms\n",
+                 (unsigned long long)g_xfer_bytes, (unsigned long long)(g_xfer_ns / 1000000));
     draw_report(f);
     std::fprintf(f,
                  "gs: tags packed %llu reglist %llu image %llu, vertices %llu, prims drawn %llu, "
@@ -653,7 +738,7 @@ void gs_stats(FILE *f) {
                  (unsigned long long)gs_dispfb[1], (unsigned long long)gs_display[1],
                  (unsigned long long)gs_bgcolor);
     std::fprintf(f, "gs: privileged writes:");
-    for (auto &kv : g_priv_log)
+    for (auto &kv : g_guest.writes)
         std::fprintf(f, " %04x x%llu", kv.first, (unsigned long long)kv.second);
     std::fprintf(f, "\ngs: register writes:");
     for (unsigned r = 0; r < g_reg_writes.size(); ++r)

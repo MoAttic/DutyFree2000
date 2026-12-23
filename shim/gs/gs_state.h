@@ -3,6 +3,7 @@
 // backend (gs_draw.cpp).
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -102,8 +103,12 @@ inline void gs_stamp_word(uint32_t word) {
     ++gs_vram_gen;
     gs_page_stamp[(word >> 11) & (kGsPages - 1)] = ++gs_write_clock;
 }
-extern uint64_t gs_csr, gs_imr, gs_pmode, gs_smode1, gs_smode2, gs_dispfb[2], gs_display[2],
-    gs_bgcolor, gs_extbuf;
+// The register file, local memory, texel lift cache and these display registers belong to the
+// raster thread. The guest thread reads them only after dfs::gs::drain. The CSR is atomic because
+// the guest polls it while the raster thread sets its bits.
+extern std::atomic<uint64_t> gs_csr;
+extern uint64_t gs_imr, gs_pmode, gs_smode1, gs_smode2, gs_dispfb[2], gs_display[2], gs_bgcolor,
+    gs_extbuf;
 
 // The GS addresses its local memory with 11 bit coordinates, so no buffer, scissor or display read
 // can pass 2048. This is the hardware's address space, not a limit on what the host may show.
@@ -268,12 +273,13 @@ inline uint32_t gs_px_read(int psm, uint32_t bp, uint32_t bw, int x, int y) {
     return (gs_vram[loc.word] >> loc.shift) & loc.mask;
 }
 
-inline void gs_px_write(int psm, uint32_t bp, uint32_t bw, int x, int y, uint32_t val) {
+// Stores a pixel without stamping its page and returns the word it landed in. A caller that writes
+// many pixels stamps the pages of the whole rectangle once instead.
+inline uint32_t gs_px_store(int psm, uint32_t bp, uint32_t bw, int x, int y, uint32_t val) {
     if (psm == PSMCT32) {
         const uint32_t word = gs_word32(bp, bw, x, y);
         gs_vram[word] = val;
-        gs_stamp_word(word);
-        return;
+        return word;
     }
     if (psm == PSMZ32) {
         const uint32_t page = (y >> 5) * bw + (x >> 6);
@@ -281,13 +287,16 @@ inline void gs_px_write(int psm, uint32_t bp, uint32_t bw, int x, int y, uint32_
         const uint32_t inblk = (((y & 7) >> 1) << 4) + gs_w32(x & 7, y & 1);
         const uint32_t zword = ((blk << 6) + inblk) & 0xFFFFFu;
         gs_vram[zword] = val;
-        gs_stamp_word(zword);
-        return;
+        return zword;
     }
     const GsPixelLocation loc = gs_locate(psm, bp, bw, x, y);
-    gs_stamp_word(loc.word);
     uint32_t &word = gs_vram[loc.word];
     word = (word & ~(loc.mask << loc.shift)) | ((val & loc.mask) << loc.shift);
+    return loc.word;
+}
+
+inline void gs_px_write(int psm, uint32_t bp, uint32_t bw, int x, int y, uint32_t val) {
+    gs_stamp_word(gs_px_store(psm, bp, bw, x, y, val));
 }
 
 // The packet id seam. The GS has no register at this number, so a GIF A+D write of a native draw id
@@ -319,7 +328,6 @@ extern uint64_t gs_native_draws, gs_native_missed, gs_native_pixels;
 // the drawing backend: called by the register writes of gs.cpp
 void draw_vertex_kick(int reg, bool kick); // XYZ2, XYZF2 kick, XYZ3 and XYZF3 do not
 void draw_prim_changed();
-void draw_frame_present(); // at a vsync
 void draw_tex0_written(int ctx, uint64_t tex0);
 bool gs_display_rgba(std::vector<uint32_t> &px, int &w, int &h);
 extern uint64_t gs_pixels_drawn;

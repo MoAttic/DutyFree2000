@@ -20,7 +20,9 @@
 #include <ucontext.h>
 #endif
 #include "client/snd_public.h"
+#include "gs/gs_queue.h"
 #include "shim.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
@@ -266,6 +268,9 @@ static inline void wait_if_paused() {
 #endif
 }
 
+// How long an idle wait sleeps before it looks for a GS interrupt, in nanoseconds.
+static constexpr uint64_t kIdleSliceNs = 1'000'000;
+
 // The current thread has blocked: run another one, idling the clock when none is ready.
 static void block_cur() {
     for (int spin = 0;; ++spin) {
@@ -298,7 +303,17 @@ static void block_cur() {
                 } idle{telemetry, idle_start};
                 // The guest clock here is the host clock plus offsets that do not move during the
                 // wait.
-                dfs::sys::idle_until(dfs::sys::monotonic_ns() + (next - now));
+                // Sleep in slices so a GS interrupt from the raster thread wakes the guest within
+                // a millisecond instead of at the next field.
+                const uint64_t until = dfs::sys::monotonic_ns() + (next - now);
+                for (uint64_t at = dfs::sys::monotonic_ns(); at < until;
+                     at = dfs::sys::monotonic_ns()) {
+                    dfs::sys::idle_until(std::min(until, at + kIdleSliceNs));
+                    if (dfs::gs::take_interrupts()) {
+                        k_intc_raise(0);
+                        break;
+                    }
+                }
             } else {
                 g_skip += next - now;
             }
@@ -356,10 +371,16 @@ static void run_handlers(std::vector<Handler> &v, int cause, uint32_t addr) {
     }
     g_in_irq = false;
 }
+// The GS interrupts the raster thread raised since the last look reach the guest as INTC 0.
+static void raise_gs_interrupts() {
+    if (dfs::gs::take_interrupts())
+        k_intc_raise(0);
+}
 static void deliver() {
     if (g_in_irq)
         return;
     wait_if_paused();
+    raise_gs_interrupts();
     if (g_pending_dmac) {
         bool ran = false;
         while (g_pending_dmac) {
@@ -390,8 +411,10 @@ static void deliver() {
         const uint32_t owed = g_vclock.due(now);
         g_next_vblank = g_vclock.next();
         auto &telemetry = dfs::sys::telemetry_counters();
-        if (owed && telemetry.on)
+        if (owed && telemetry.on) {
+            telemetry.gs_ns += dfs::gs::take_busy_ns();
             g_telemetry.field(telemetry.take(dfs::sys::monotonic_ns(), owed));
+        }
         for (uint32_t i = 0; i < owed; ++i) {
             ++g_vblanks;
             const uint64_t host_start = dfs::sys::monotonic_ns();
@@ -411,6 +434,7 @@ static void deliver() {
                 // timing test.
                 if (g_frame_stats_limit > 1 && g_vblanks == g_frame_stats_limit) {
                     report_frames();
+                    gs_stats(stderr);
                     std::fflush(stderr);
                     std::_Exit(0);
                 }
@@ -478,6 +502,8 @@ static void deliver() {
 }
 void k_checkpoint() {
     wait_if_paused();
+    if ((g_ck & 0xFF) == 0xFF)
+        raise_gs_interrupts();
     if ((++g_ck & 0xFF) == 0 || g_pending_intc || g_pending_dmac) {
         deliver();
         preempt();
@@ -485,6 +511,8 @@ void k_checkpoint() {
 }
 
 void k_shutdown() {
+    if (dfs::gs::running())
+        dfs::gs::stop();
     for (auto [id, thread] : g_threads)
         if (thread != &g_main)
             delete thread;
