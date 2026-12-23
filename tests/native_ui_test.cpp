@@ -356,11 +356,6 @@ static void gpu_overlay_submission() {
     assert(sys::OverlayPainter(gpu).draw(sys::OverlayFrame{}, {0, 0, 320, 240}) == 0);
     assert(sys::OverlayPainter(gpu).draw(frame, {0, 0, 0, 0}) == 0);
     assert(cpu_frame == cpu_copy);
-#ifdef TS_WITH_SDL
-    // Headless, with no GPU device open, the presentation call reports it and touches nothing.
-    assert(!sys::draw_overlay(frame));
-#endif
-
     // The software fallback rasterizes the same frame for a host with no GPU. Pixels outside the
     // quads stay put.
     std::vector<uint32_t> soft(view.w * view.h, 0xff123456u);

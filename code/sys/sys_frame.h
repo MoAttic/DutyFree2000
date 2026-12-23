@@ -112,6 +112,8 @@ struct FieldCost {
     // One time host work the guest clock was told to skip, such as opening the window. It is
     // removed from the interval and from present_ns, so it is neither a hitch nor a present cost.
     uint64_t excluded_ns = 0;
+    uint64_t gpu_ns = 0;    // GPU time of the present, read from the device timer
+    bool gpu_timer = false; // whether the device had a timer, so zero is not mistaken for none
 };
 
 /** Running totals the GS, the scheduler and the field boundary add to while a telemetry run is on.
@@ -120,11 +122,14 @@ struct FieldCost {
 struct TelemetryCounters {
     bool on = false;
     uint64_t gs_ns = 0, present_ns = 0, audio_ns = 0, idle_ns = 0, readout_ns = 0, excluded_ns = 0;
+    uint64_t gpu_ns = 0;
+    bool gpu_timer = false;
     /** Hands out the totals as one field cost and clears them for the next field. */
     FieldCost take(uint64_t at_ns, uint32_t owed) {
-        const FieldCost cost{at_ns,   gs_ns, present_ns, audio_ns,
-                             idle_ns, owed,  readout_ns, excluded_ns};
-        gs_ns = present_ns = audio_ns = idle_ns = readout_ns = excluded_ns = 0;
+        const FieldCost cost{at_ns, gs_ns,      present_ns,  audio_ns, idle_ns,
+                             owed,  readout_ns, excluded_ns, gpu_ns,   gpu_timer};
+        gs_ns = present_ns = audio_ns = idle_ns = readout_ns = excluded_ns = gpu_ns = 0;
+        gpu_timer = false;
         return cost;
     }
 };
@@ -158,6 +163,8 @@ class FrameTelemetry {
         FrameStats gs, readout, host; // render split: rasterizing, GS memory readout, host present
         uint64_t hitches = 0;         // intervals longer than one and a half field periods
         uint64_t bursts = 0;          // boundaries that owed more than one field
+        FrameStats gpu;               // GPU time of the present per field
+        bool gpu_timer = false;       // whether any field had a device timer
     };
     /** Summarizes the startup window. */
     Window startup() const {
@@ -179,6 +186,8 @@ class FrameTelemetry {
     struct Sample {
         uint64_t interval, cpu, render, gs, readout, host;
         uint32_t owed;
+        uint64_t gpu;
+        bool gpu_timer;
     };
     /** Summarizes the samples from first up to but not including last. */
     Window window(size_t first, size_t last) const;

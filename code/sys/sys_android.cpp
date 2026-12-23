@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_audio_lifecycle.h"
-#include "sys_gles.h"
+#include "sys_gpu.h"
+#include "sys_gpu_gl.h"
 #include "sys_overlay.h"
 #include "sys_presenter.h"
 #include "sys_public.h"
@@ -75,16 +76,18 @@ std::atomic<bool> paused_flag{false};
 std::atomic<uint64_t> paused_ns{0};
 std::filesystem::path prefs_dir;
 
-/** The newest frame the guest handed over, waiting for the presenter thread. */
+/** The newest display the guest handed over, waiting for the presenter thread. */
 struct PendingFrame {
-    std::vector<uint32_t> pixels;
-    Size size{};
+    GpuDisplay display;
     Presentation presentation{};
     OverlayFrame overlay;
 };
 PendingFrame pending;
 uint64_t pending_seq = 0;
 bool presenter_started = false;
+/** The GPU time of the last present in nanoseconds, and whether the device had a timer. */
+std::atomic<uint64_t> gpu_ns{0};
+std::atomic<bool> gpu_timer{false};
 
 /** Says whether the window is missing or the activity paused, so presenting has to wait. The
  *  caller holds the surface lock. */
@@ -92,50 +95,78 @@ bool must_wait() {
     return surface == nullptr || paused_flag.load(std::memory_order_acquire);
 }
 
+/** Wakes the presenter thread after a list was queued. The lock closes the window between the
+ *  presenter checking for work and going to sleep. */
+void wake_presenter() {
+    {
+        const std::lock_guard lock(surface_mutex);
+    }
+    ready.notify_all();
+}
+
+/** What the presenter thread found to do after a wake. */
+struct Work {
+    ANativeWindow *window = nullptr;
+    bool show = false;
+    PendingFrame frame;
+};
+
 /** Moves the pending frame into local and leaves the pending overlay runs empty. The caller holds
  *  the surface lock. */
 void take_pending(PendingFrame &local) {
-    local.pixels.swap(pending.pixels);
-    local.size = pending.size;
+    local.display = pending.display;
     local.presentation = pending.presentation;
     local.overlay.design = pending.overlay.design;
     local.overlay.runs.swap(pending.overlay.runs);
     pending.overlay.runs.clear();
 }
 
-/** Waits for a new frame while a window is up and the activity runs, giving the EGL objects back
- *  while there is nothing to show. Returns the window with a reference taken. */
-ANativeWindow *wait_for_frame(GlesPresenter &gles, PendingFrame &local, uint64_t &presented) {
+/** Sleeps until lists are queued, the window changed, or a new display can be shown. */
+Work wait_for_work(const ANativeWindow *attached, uint64_t &presented) {
     std::unique_lock lock(surface_mutex);
-    if (must_wait()) {
-        // Nothing to show, so give the EGL surface and context back until the window returns.
-        lock.unlock();
-        gles.release();
-        lock.lock();
+    ready.wait(lock, [&] {
+        return gpu_pending() > 0 || surface != attached ||
+               (!must_wait() && pending_seq != presented);
+    });
+    Work work;
+    work.window = surface;
+    if (work.window) {
+        // The activity may drop the window while the thread draws, so the thread holds its own
+        // reference until the work is done.
+        ANativeWindow_acquire(work.window);
     }
-    ready.wait(lock, [&] { return !must_wait() && pending_seq != presented; });
-    ANativeWindow *win = surface;
-    ANativeWindow_acquire(win);
-    take_pending(local);
-    presented = pending_seq;
-    return win;
+    if (!must_wait() && pending_seq != presented) {
+        take_pending(work.frame);
+        presented = pending_seq;
+        work.show = true;
+    }
+    return work;
 }
 
-/** Runs on the presenter thread: waits for each frame and draws it through GLES. The frame is
- *  uploaded straight from the handed over pixels as a texture. Nothing is written into a locked
- *  window buffer. A failed present drops the context and the next frame builds a new one. */
+/** Runs on the presenter thread: it owns the EGL context for the life of the process, replays the
+ *  queued lists on every wake and shows each new display in the window. Targets and textures
+ *  survive a pause, because the context outlives the window surface. */
 void presenter_loop() {
-    PendingFrame local;
+    EglHost egl;
+    GlHost host{[&egl] { return egl.output(); }, [&egl] { egl.swap(); }};
+    GlDevice device(egl.api(), std::move(host));
     uint64_t presented = 0;
-    GlesPresenter gles;
     for (;;) {
-        ANativeWindow *win = wait_for_frame(gles, local, presented);
-        const size_t count = size_t(local.size.w) * size_t(local.size.h);
-        if (local.size.w > 0 && local.size.h > 0 && local.pixels.size() == count) {
-            (void)gles.present(win, local.pixels.data(), local.size, local.presentation,
-                               local.overlay.empty() ? nullptr : &local.overlay);
+        Work work = wait_for_work(egl.window(), presented);
+        egl.attach(work.window);
+        (void)gpu_service(device);
+        if (work.show && work.window) {
+            const Size out = egl.output();
+            device.show(work.frame.display, fit_output(out, work.frame.presentation.widescreen),
+                        work.frame.presentation,
+                        work.frame.overlay.empty() ? nullptr : &work.frame.overlay);
+            const auto time = device.last_gpu_ns();
+            gpu_timer.store(time.has_value(), std::memory_order_release);
+            gpu_ns.store(time.value_or(0), std::memory_order_release);
         }
-        ANativeWindow_release(win);
+        if (work.window) {
+            ANativeWindow_release(work.window);
+        }
     }
 }
 
@@ -150,12 +181,10 @@ void wait_until_visible(std::unique_lock<std::mutex> &lock) {
     paused_ns.fetch_add(monotonic_ns() - start, std::memory_order_acq_rel);
 }
 
-/** Copies the guest frame and overlay into the pending slot for the presenter thread. The caller
- *  holds the surface lock. */
-void store_pending(std::span<const uint32_t> pixels, Size size, Presentation placement,
-                   const OverlayFrame *overlay) {
-    pending.pixels.assign(pixels.begin(), pixels.end());
-    pending.size = size;
+/** Copies the display and overlay into the pending slot for the presenter thread. The caller holds
+ *  the surface lock. */
+void store_pending(const GpuDisplay &display, Presentation placement, const OverlayFrame *overlay) {
+    pending.display = display;
     pending.presentation = placement;
     // The quads are copied. The texels stay with the registry, which keeps them until it is
     // cleared.
@@ -167,24 +196,23 @@ void store_pending(std::span<const uint32_t> pixels, Size size, Presentation pla
     ++pending_seq;
 }
 
-/** The Android presenter: it hands each frame to the presenter thread and returns the pad state. */
+/** The Android presenter: it hands each display to the presenter thread and returns the pad state.
+ */
 class AndroidPresenter final : public Presenter {
   public:
-    /** Waits for a visible window, hands over the frame and reports the pad and window size. */
-    NativeInput present(std::span<const uint32_t> pixels, Size size, Presentation placement,
+    /** Waits for a visible window, hands over the display and reports the pad and window size. */
+    NativeInput present(const GpuDisplay &display, Presentation placement,
                         const OverlayFrame *overlay) override {
-        if (size.w <= 0 || size.h <= 0 || pixels.size() != size_t(size.w) * size_t(size.h)) {
-            throw std::invalid_argument("Frame size does not match its pixels");
-        }
         const uint64_t start = monotonic_ns();
         std::unique_lock lock(surface_mutex);
         wait_until_visible(lock);
         if (!presenter_started) {
             presenter_started = true;
+            set_gpu_enqueue_hook(wake_presenter);
             std::thread(presenter_loop).detach();
         }
-        store_pending(pixels, size, placement, overlay);
-        ready.notify_one();
+        store_pending(display, placement, overlay);
+        ready.notify_all();
         NativeInput result = input;
         result.output = {ANativeWindow_getWidth(surface), ANativeWindow_getHeight(surface)};
         output_ = result.output;
@@ -195,9 +223,16 @@ class AndroidPresenter final : public Presenter {
     Size output() const override {
         return output_;
     }
-    /** Reports what handing over the last frame cost. */
+    /** Reports what handing over the last display cost. */
     uint64_t last_present_ns() const override {
         return last_present_ns_;
+    }
+    /** Reports the GPU time of the last display the presenter thread showed. */
+    std::optional<uint64_t> last_gpu_ns() const override {
+        if (!gpu_timer.load(std::memory_order_acquire)) {
+            return std::nullopt;
+        }
+        return gpu_ns.load(std::memory_order_acquire);
     }
 
   private:

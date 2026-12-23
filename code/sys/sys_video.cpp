@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_display_modes.h"
+#include "sys_gl_api.h"
+#include "sys_gpu.h"
+#include "sys_gpu_gl.h"
 #include "sys_overlay.h"
 #include "sys_presenter.h"
 #include "sys_public.h"
@@ -8,21 +11,21 @@
 #include <optional>
 #include <shimmy/runtime.h>
 #include <stdexcept>
-#include <unordered_map>
+#include <string>
 
 namespace dfs::sys {
 namespace {
 /** The fullscreen mode values of the Display Mode option. */
 constexpr int kModeFullscreenDesktop = 1;
 constexpr int kModeFullscreenExclusive = 2;
-/** Each pixel of the frame texture takes this many bytes. */
-constexpr int kBytesPerPixel = 4;
-/** The alpha of an opaque pixel. */
-constexpr Uint8 kOpaque = 255;
+/** The context versions of the two profiles the device runs on. */
+constexpr int kEsMajor = 3, kEsMinor = 0, kCoreMajor = 3, kCoreMinor = 3;
+/** The title of the window. */
+constexpr const char *kWindowTitle = "DutyFree2000";
 
 SDL_Window *g_win;
-SDL_Renderer *g_ren;
-SDL_Texture *g_tex, *g_scaled;
+SDL_GLContext g_context;
+GlDevice *g_device;
 
 /** The window state saved before a mode change, so a failed change can be undone. */
 struct DisplaySnapshot {
@@ -32,45 +35,6 @@ struct DisplaySnapshot {
     bool vsync;
 };
 std::optional<DisplaySnapshot> g_prior_display;
-
-/** Fails fast with the SDL error text when a call reported failure. */
-void require(bool result) {
-    if (!result) {
-        throw std::runtime_error(SDL_GetError());
-    }
-}
-
-/** Makes sure a texture exists at the size and access, replacing one of another size. */
-void texture(SDL_Texture *&tex, SDL_TextureAccess access, Size size) {
-    if (tex && tex->w == size.w && tex->h == size.h) {
-        return;
-    }
-    SDL_DestroyTexture(tex);
-    tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ABGR8888, access, size.w, size.h);
-    if (!tex) {
-        throw std::runtime_error(SDL_GetError());
-    }
-}
-
-/** Converts a pixel rectangle to the float rectangle SDL draws with. */
-SDL_FRect native(Rect r) {
-    return {float(r.x), float(r.y), float(r.w), float(r.h)};
-}
-
-/** Reads the renderer name from video.cfg in the preferences folder, empty to let SDL choose. */
-std::string configured_driver() {
-    const auto root = preferences().string();
-    ShimmyFiles files{root.c_str(), nullptr, nullptr, 0};
-    ShimmySetting driver{"renderer", SHIMMY_STRING, {.string = {}}};
-    if (auto *file = shimmy_files_open(&files, "video.cfg")) {
-        const bool ok = shimmy_config_load(file, &driver, 1);
-        (void)std::fclose(file);
-        if (!ok) {
-            throw std::runtime_error("Invalid video.cfg");
-        }
-    }
-    return driver.value.string;
-}
 
 /** Finds the fullscreen mode nearest to size and returns error text when none fits. */
 std::string closest_mode(Size size, bool exact, SDL_DisplayMode &closest) {
@@ -82,113 +46,97 @@ std::string closest_mode(Size size, bool exact, SDL_DisplayMode &closest) {
     return {};
 }
 
-/** Fills the output with black when the placed frame leaves borders. */
-void clear_borders(Rect dest, int width, int height) {
-    // The opaque frame replaces the full output unless there are borders.
-    if (!dest.x && !dest.y && dest.w == width && dest.h == height) {
-        return;
-    }
-    SDL_SetRenderDrawColor(g_ren, 0, 0, 0, kOpaque);
-    require(SDL_RenderClear(g_ren));
+/** Creates a window that can hold a context of the profile. */
+SDL_Window *create_window(Size size, GlProfile profile) {
+    const bool es = profile == GlProfile::Es30;
+    SDL_GL_ResetAttributes();
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,
+                        es ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, es ? kEsMajor : kCoreMajor);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, es ? kEsMinor : kCoreMinor);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, kWindowTitle);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, size.w);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, size.h);
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
+    SDL_Window *window = SDL_CreateWindowWithProperties(props);
+    SDL_DestroyProperties(props);
+    return window;
 }
 
-/** Draws the uploaded frame through an intermediate target and returns the texture to place. */
-SDL_Texture *render_scaled(Size target, SDL_ScaleMode filter) {
-    texture(g_scaled, SDL_TEXTUREACCESS_TARGET, target);
-    require(SDL_SetRenderTarget(g_ren, g_scaled));
-    require(SDL_RenderTexture(g_ren, g_tex, nullptr, nullptr));
-    require(SDL_SetRenderTarget(g_ren, nullptr));
-    require(SDL_SetTextureScaleMode(g_scaled, filter));
-    return g_scaled;
-}
-
-/** The SDL end of the overlay: textures are created once per key and cached, and each run is one
- *  RenderGeometry call. */
-class SdlOverlayDevice final : public OverlayDevice {
-  public:
-    /** Destroys every cached texture. */
-    ~SdlOverlayDevice() override {
-        clear();
+/** Opens a window and a context of the profile, leaving both open on success. */
+bool open_profile(Size size, GlProfile profile, std::string &error) {
+    g_win = create_window(size, profile);
+    if (g_win) {
+        g_context = SDL_GL_CreateContext(g_win);
     }
-    /** Says whether a texture is cached under the key. */
-    bool has(uint64_t key) const override {
-        return textures_.count(key) != 0;
-    }
-    /** Creates a blended texture from texels and caches it under the key. */
-    bool upload(uint64_t key, Size size, const uint32_t *texels, bool linear) override {
-        if (!g_ren || !texels || size.w <= 0 || size.h <= 0) {
-            return false;
-        }
-        SDL_Texture *tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_RGBA32,
-                                             SDL_TEXTUREACCESS_STATIC, size.w, size.h);
-        if (!tex || !SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND) ||
-            !SDL_SetTextureScaleMode(tex, linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST) ||
-            !SDL_UpdateTexture(tex, nullptr, texels, size.w * kBytesPerPixel)) {
-            SDL_DestroyTexture(tex);
-            return false;
-        }
-        textures_[key] = tex;
+    if (g_win && g_context) {
         return true;
     }
-    /** Draws the triangles with the texture of the key, or untextured for key 0. */
-    void draw(uint64_t key, std::span<const OverlayVertex> vertices) override {
-        SDL_Texture *tex = nullptr;
-        if (key != 0) {
-            auto it = textures_.find(key);
-            if (it == textures_.end()) {
-                return;
-            }
-            tex = it->second;
-        }
-        vertices_.clear();
-        for (const auto &v : vertices) {
-            vertices_.push_back({{v.x, v.y}, {v.r, v.g, v.b, v.a}, {v.u, v.v}});
-        }
-        require(
-            SDL_RenderGeometry(g_ren, tex, vertices_.data(), int(vertices_.size()), nullptr, 0));
+    error += std::string(error.empty() ? "" : "; ") + SDL_GetError();
+    if (g_win) {
+        SDL_DestroyWindow(g_win);
     }
-    /** Destroys every cached texture. */
-    void clear() {
-        for (auto &[key, tex] : textures_) {
-            SDL_DestroyTexture(tex);
-        }
-        textures_.clear();
+    g_win = nullptr;
+    g_context = nullptr;
+    return false;
+}
+
+/** Says whether the window holds the mouse for look input. */
+bool mouse_captured() {
+    return SDL_GetWindowRelativeMouseMode(g_win);
+}
+
+/** Hands a GL function name to SDL and returns its address. */
+void *load_gl(const char *name) {
+    return reinterpret_cast<void *>(SDL_GL_GetProcAddress(name));
+}
+
+/** Reads the drawable size of the window in pixels. */
+Size drawable_size() {
+    Size size{};
+    SDL_GetWindowSizeInPixels(g_win, &size.w, &size.h);
+    return size;
+}
+
+/** Runs the queued lists when the guest thread waits on the raster thread, so a readback served
+ *  on this thread cannot deadlock the queue. */
+void service_from_wait() {
+    if (g_device) {
+        (void)gpu_service(*g_device);
     }
+}
 
-  private:
-    std::unordered_map<uint64_t, SDL_Texture *> textures_;
-    std::vector<SDL_Vertex> vertices_;
-};
-
-/** The SDL presenter: it uploads the frame, places it, draws the overlay and presents. */
+/** The SDL presenter: it replays the queued lists, shows the display and swaps. */
 class SdlPresenter final : public Presenter {
   public:
-    /** Draws one frame with its overlay and reports the output. SDL input arrives through the
+    /** Replays the lists and draws one display with its overlay. SDL input arrives through the
      *  event pump of the pad layer, so the report carries neutral sticks and no buttons. */
-    NativeInput present(std::span<const uint32_t> pixels, Size size, Presentation placement,
+    NativeInput present(const GpuDisplay &display, Presentation placement,
                         const OverlayFrame *overlay) override {
         const uint64_t start = monotonic_ns();
-        upload(pixels.data(), size);
-        const Size out = display().size;
-        draw_frame(fit_output(out, placement.widescreen),
-                   scaled_target(size, placement.render_scale), placement.linear,
-                   placement.brightness);
-        if (overlay && !overlay->empty()) {
-            (void)draw_overlay(*overlay);
-        }
-        dfs::sys::present();
+        (void)gpu_service(*g_device);
+        const Size out = drawable_size();
+        g_device->show(display, fit_output(out, placement.widescreen), placement, overlay);
         last_present_ns_ = monotonic_ns() - start;
         NativeInput input;
         input.output = out;
         return input;
     }
-    /** Reads the render output of the window, zero before it opens. */
+    /** Reads the drawable size of the window, zero before it opens. */
     Size output() const override {
-        return window_open() ? display().size : Size{0, 0};
+        return window_open() ? drawable_size() : Size{0, 0};
     }
     /** Reports what the last present cost. */
     uint64_t last_present_ns() const override {
         return last_present_ns_;
+    }
+    /** Reports the GPU time of the last finished present. */
+    std::optional<uint64_t> last_gpu_ns() const override {
+        return g_device ? g_device->last_gpu_ns() : std::nullopt;
     }
 
   private:
@@ -201,9 +149,9 @@ void cursor(bool visible) {
     visible ? SDL_ShowCursor() : SDL_HideCursor();
 }
 
-/** Captures the mouse for look input, or releases it. */
+/** Captures the mouse for look input, or releases it, when the capture is not already so. */
 void relative_mouse(bool enabled) {
-    if (g_win && SDL_GetWindowRelativeMouseMode(g_win) != enabled) {
+    if (g_win && mouse_captured() != enabled) {
         SDL_SetWindowRelativeMouseMode(g_win, enabled);
     }
 }
@@ -213,22 +161,25 @@ bool window_open() {
     return g_win != nullptr;
 }
 
-/** Creates the window and the renderer and hides the cursor. */
+/** Creates the window and the GL context, then the device that draws into it. */
 void open_window(Size size) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         throw std::runtime_error(SDL_GetError());
     }
-    g_win = shimmy_video_open("DutyFree2000", size.w, size.h);
-    if (!g_win) {
-        throw std::runtime_error(SDL_GetError());
+    std::string error;
+    GlProfile profile = GlProfile::Es30;
+    if (!open_profile(size, profile, error)) {
+        profile = GlProfile::Core33;
+        if (!open_profile(size, profile, error)) {
+            throw std::runtime_error("No OpenGL ES 3.0 or OpenGL 3.3 context: " + error);
+        }
     }
-    // Optional host renderer selection, separate from the game's JSON settings.
-    const std::string driver = configured_driver();
-    g_ren = SDL_CreateRenderer(g_win, driver.empty() ? nullptr : driver.c_str());
-    if (!g_ren) {
-        throw std::runtime_error(SDL_GetError());
-    }
-    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+    const GlApi api = GlApi::load(load_gl, profile);
+    GlHost host{[] { return drawable_size(); }, [] { SDL_GL_SwapWindow(g_win); }};
+    // Kept for the life of the process: SDL tears the context down after static destructors would
+    // run.
+    g_device = new GlDevice(api, std::move(host));
+    set_gpu_wait_hook(service_from_wait);
     cursor(false);
 }
 
@@ -257,28 +208,22 @@ std::filesystem::path preferences() {
     return resolve_preferences_dir(executable_dir(), directory);
 }
 
-/** Reads the render output, the fullscreen mode and VSync from the live window. */
+/** Reads the drawable size, the fullscreen mode and VSync from the live window. */
 Display display() {
-    int w = 0, h = 0;
-    SDL_GetRenderOutputSize(g_ren, &w, &h);
-    int vsync = 0;
-    SDL_GetRenderVSync(g_ren, &vsync);
+    const Size size = drawable_size();
+    int interval = 0;
+    SDL_GL_GetSwapInterval(&interval);
     int mode = 0;
     if (SDL_GetWindowFlags(g_win) & SDL_WINDOW_FULLSCREEN) {
         mode =
             SDL_GetWindowFullscreenMode(g_win) ? kModeFullscreenExclusive : kModeFullscreenDesktop;
     }
-    return {{w, h}, mode, vsync != 0};
-}
-
-/** Says whether a renderer exists to draw intermediate targets. */
-bool supports_targets() {
-    return g_ren != nullptr;
+    return {size, mode, interval != 0};
 }
 
 /** Turns VSync on or off. */
 bool set_vsync(bool enabled) {
-    return SDL_SetRenderVSync(g_ren, enabled);
+    return SDL_GL_SetSwapInterval(enabled ? 1 : 0);
 }
 
 /** Applies a size and fullscreen mode, windowed first so the resize takes. */
@@ -332,61 +277,12 @@ void restore_display() {
     g_prior_display.reset();
 }
 
-/** Copies a finished frame into the streaming texture. */
-void upload(const uint32_t *pixels, Size size) {
-    texture(g_tex, SDL_TEXTUREACCESS_STREAMING, size);
-    require(SDL_UpdateTexture(g_tex, nullptr, pixels, size.w * kBytesPerPixel));
-}
-
-/** Draws the uploaded frame into dest with the filter and brightness, scaled through a target when
- *  one is asked for. */
-void draw_frame(Rect dest, Size target, bool linear, uint8_t brightness) {
-    if (!g_ren || !g_tex) {
-        return;
-    }
-    int width = 0, height = 0;
-    require(SDL_GetRenderOutputSize(g_ren, &width, &height));
-    if (width <= 0 || height <= 0) {
-        return;
-    }
-    clear_borders(dest, width, height);
-    const auto filter = linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
-    require(SDL_SetTextureScaleMode(g_tex, filter));
-    require(SDL_SetTextureColorMod(g_tex, brightness, brightness, brightness));
-    SDL_Texture *frame = target.w && target.h ? render_scaled(target, filter) : g_tex;
-    const auto rect = native(dest);
-    require(SDL_RenderTexture(g_ren, frame, nullptr, &rect));
-}
-
-/** Draws the overlay over the whole output, and false when there is no renderer to draw with. */
-bool draw_overlay(const OverlayFrame &frame) {
-    if (!g_ren) {
-        return false;
-    }
-    int width = 0, height = 0;
-    if (!SDL_GetRenderOutputSize(g_ren, &width, &height) || width <= 0 || height <= 0) {
-        return false;
-    }
-    // Kept for the life of the process: SDL tears the renderer down after static destructors would
-    // run.
-    static auto *device = new SdlOverlayDevice;
-    OverlayPainter{*device}.draw(frame, {0, 0, width, height});
-    return true;
-}
-
-/** Shows what was drawn. */
-void present() {
-    if (g_ren) {
-        SDL_RenderPresent(g_ren);
-    }
-}
-
 /** Returns the SDL presenter, or the one a test installed. Fails fast before the window opens. */
 Presenter &presenter() {
     if (auto *replacement = replacement_presenter()) {
         return *replacement;
     }
-    if (!window_open()) {
+    if (!window_open() || !g_device) {
         throw std::logic_error("The display is not open");
     }
     static SdlPresenter instance;

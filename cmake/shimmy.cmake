@@ -60,6 +60,11 @@ if(NOT DF_BUILD_INSTALLER)
     set(SDL_X11 OFF)
     set(SDL_WAYLAND OFF)
   endif()
+  # The game draws through OpenGL ES 3.0 or OpenGL 3.3 contexts that SDL creates, so both stay on.
+  if(NOT ANDROID)
+    set(SDL_OPENGL ON CACHE BOOL "OpenGL contexts for the GPU device" FORCE)
+    set(SDL_OPENGLES ON CACHE BOOL "OpenGL ES contexts for the GPU device" FORCE)
+  endif()
   # Static SDL3 with only what the game uses: no camera, sensor, tray, dialog, power, GPU API,
   # test library, tests, install rules, OSS, SNDIO, JACK or OpenVR.
   shimmy_configure_lean_sdl3()
@@ -86,6 +91,9 @@ if(NOT DF_BUILD_INSTALLER)
   # SDL3 stays out of ThinLTO bitcode so ccache shares its objects with non LTO builds and no test binary
   # runs codegen over every SDL3 unit at link time.
   cuf_third_party_no_lto(SDL3-static SDL3-shared SDL_uclibc)
+  if(NOT ANDROID AND (NOT SDL_OPENGL OR NOT SDL_OPENGLES))
+    message(FATAL_ERROR "SDL3 was configured without OpenGL or OpenGL ES, which the GPU device needs")
+  endif()
   file(STRINGS "${_df_sdl3_source_dir}/include/SDL3/SDL_version.h" _df_sdl3_parts
     REGEX "^#define SDL_(MAJOR|MINOR|MICRO)_VERSION +[0-9]+$")
   string(REGEX REPLACE "[^0-9;]" "" _df_sdl3_parts "${_df_sdl3_parts}")

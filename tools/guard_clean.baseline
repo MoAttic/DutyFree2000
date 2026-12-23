@@ -155,7 +155,6 @@ clean.magic-number code/renderer/r_ui.cpp 18
 clean.magic-number code/renderer/r_ui.h 1
 clean.magic-number code/renderer/r_world.cpp 33
 clean.magic-number code/renderer/r_world.h 5
-clean.magic-number code/sys/sys_gles.cpp 11
 clean.magic-number code/sys/sys_interp.h 27
 clean.magic-number code/sys/sys_overlay.h 5
 clean.magic-number code/sys/sys_public.h 17
@@ -223,7 +222,6 @@ clean.parameters shim/iop/cd.cpp 3
 clean.parameters shim/iop/mc.cpp 2
 clean.parameters shim/iop/pad.cpp 1
 clean.parameters shim/iop/sound.cpp 3
-clean.repeated-literal code/sys/sys_gles.cpp 1
 clean.repeated-literal code/ui/options_store.cpp 3
 clean.repeated-literal code/ui/ui_button_icons.cpp 1
 clean.repeated-literal shim/boot/main.cpp 2

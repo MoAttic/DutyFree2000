@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_frame.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace dfs::sys {
 namespace {
+/** The bytes of the GPU part of a report line. */
+constexpr size_t kGpuTextBytes = 96;
 /** Converts nanoseconds to microseconds and to milliseconds for the report lines. */
 constexpr uint64_t kNsPerMicrosecond = 1000;
 constexpr double kNsPerMillisecondF = 1e6;
@@ -111,8 +114,8 @@ void FrameTelemetry::field(const FieldCost &cost) {
     const uint64_t taken = render + kept.idle_ns;
     const uint64_t cpu = interval > taken ? interval - taken : 0;
     const uint64_t readout = std::min(kept.readout_ns, kept.present_ns);
-    samples_.push_back(
-        {interval, cpu, render, kept.gs_ns, readout, kept.present_ns - readout, kept.owed});
+    samples_.push_back({interval, cpu, render, kept.gs_ns, readout, kept.present_ns - readout,
+                        kept.owed, kept.gpu_ns, kept.gpu_timer});
 }
 
 /** See the header: statistics of the samples in a half open range. */
@@ -121,8 +124,8 @@ FrameTelemetry::Window FrameTelemetry::window(size_t first, size_t last) const {
     if (first >= last) {
         return out;
     }
-    std::vector<uint64_t> interval, cpu, render, gs, readout, host;
-    for (auto *v : {&interval, &cpu, &render, &gs, &readout, &host}) {
+    std::vector<uint64_t> interval, cpu, render, gs, readout, host, gpu;
+    for (auto *v : {&interval, &cpu, &render, &gs, &readout, &host, &gpu}) {
         v->reserve(last - first);
     }
     for (size_t i = first; i < last; ++i) {
@@ -133,6 +136,8 @@ FrameTelemetry::Window FrameTelemetry::window(size_t first, size_t last) const {
         gs.push_back(s.gs);
         readout.push_back(s.readout);
         host.push_back(s.host);
+        gpu.push_back(s.gpu);
+        out.gpu_timer = out.gpu_timer || s.gpu_timer;
         out.hitches += s.interval * kHitchDenominator > period_ * kHitchNumerator;
         out.bursts += s.owed > 1;
     }
@@ -143,6 +148,7 @@ FrameTelemetry::Window FrameTelemetry::window(size_t first, size_t last) const {
     out.gs = frame_stats(std::move(gs));
     out.readout = frame_stats(std::move(readout));
     out.host = frame_stats(std::move(host));
+    out.gpu = frame_stats(std::move(gpu));
     return out;
 }
 
@@ -153,17 +159,25 @@ void FrameTelemetry::report(std::FILE *out) const {
         Window w;
     } windows[] = {{"startup", startup()}, {"steady", steady()}};
     for (const auto &[name, w] : windows) {
+        // A device with no timer reports the word unavailable, never a zero.
+        std::array<char, kGpuTextBytes> gpu{"gpu_ms unavailable"};
+        if (w.gpu_timer) {
+            (void)std::snprintf(gpu.data(), gpu.size(), "gpu_ms p50=%.3f p99=%.3f max=%.3f",
+                                to_ms(w.gpu.p50), to_ms(w.gpu.p99), to_ms(w.gpu.max));
+        }
         (void)std::fprintf(
             out,
             "telemetry: window=%s fields=%zu worst_cpu_ms=%.3f p99_cpu_ms=%.3f p50_cpu_ms=%.3f "
             "worst_render_ms=%.3f p99_render_ms=%.3f p50_render_ms=%.3f worst_frame_ms=%.3f "
             "p99_frame_ms=%.3f hitches=%llu bursts=%llu gs_ms p50=%.3f p99=%.3f max=%.3f "
-            "readout_ms p50=%.3f p99=%.3f max=%.3f host_present_ms p50=%.3f p99=%.3f max=%.3f\n",
+            "readout_ms p50=%.3f p99=%.3f max=%.3f host_present_ms p50=%.3f p99=%.3f max=%.3f "
+            "%s\n",
             name, w.fields, to_ms(w.cpu.max), to_ms(w.cpu.p99), to_ms(w.cpu.p50),
             to_ms(w.render.max), to_ms(w.render.p99), to_ms(w.render.p50), to_ms(w.interval.max),
             to_ms(w.interval.p99), wide(w.hitches), wide(w.bursts), to_ms(w.gs.p50),
             to_ms(w.gs.p99), to_ms(w.gs.max), to_ms(w.readout.p50), to_ms(w.readout.p99),
-            to_ms(w.readout.max), to_ms(w.host.p50), to_ms(w.host.p99), to_ms(w.host.max));
+            to_ms(w.readout.max), to_ms(w.host.p50), to_ms(w.host.p99), to_ms(w.host.max),
+            gpu.data());
     }
 }
 } // namespace dfs::sys

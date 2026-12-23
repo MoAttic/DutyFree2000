@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/** The software fallback for the native overlay where no GPU device exists, such as headless tests.
- *  It rasterizes the same quads the GPU devices draw into a 0xAABBGGRR framebuffer. A GPU host
- * never uses it. */
+/** The software overlay and the headless presenter. The canvas rasterizes the same quads the GPU
+ *  devices draw into a 0xAABBGGRR framebuffer, and the presenter wraps the soft GPU device for the
+ *  headless run. A GPU host never uses either. */
 #pragma once
+#include "sys_gpu_soft.h"
 #include "sys_overlay.h"
 #include "sys_presenter.h"
 #include "sys_public.h"
@@ -189,37 +190,53 @@ struct SoftCanvas {
     }
 };
 
-/** The headless presenter: it keeps the last frame in memory with the overlay composited over it,
- *  so tests read the picture without a window. It reports no input. */
+/** The headless presenter: it owns a soft GPU device, replays the queued lists on it and keeps the
+ *  shown picture in memory with the overlay composited over it, so tests read the picture without
+ *  a window. It reports no input. */
 class SoftCanvasPresenter final : public Presenter {
   public:
-    /** Copies the frame, applies brightness, composites the overlay and counts the present. */
-    NativeInput present(std::span<const uint32_t> pixels, Size size, Presentation placement,
+    /** Sets the output size. Without it the first display names the size of the canvas. */
+    void set_output(Size output) {
+        output_ = output;
+    }
+    /** Replays the queued lists, shows the display and counts the present. */
+    NativeInput present(const GpuDisplay &display, Presentation placement,
                         const OverlayFrame *overlay) override {
-        frame_.assign(pixels.begin(), pixels.end());
-        size_ = size;
-        SoftCanvas::apply_brightness_byte(frame_.data(), frame_.size(), placement.brightness);
-        if (overlay && !overlay->empty()) {
-            SoftCanvas canvas;
-            canvas.bind(frame_.data(), size);
-            canvas.draw_overlay(*overlay);
+        if (output_.w <= 0 || output_.h <= 0) {
+            // A display names the size, else the design space of the overlay does.
+            output_ = display.target != kNoGpuName || !overlay
+                          ? Size{display.source.w, display.source.h}
+                          : overlay->design;
         }
+        if (device_.output().w != output_.w || device_.output().h != output_.h) {
+            device_.set_output(output_);
+        }
+        (void)gpu_service(device_);
+        device_.show(display, fit_output(output_, placement.widescreen), placement, overlay);
         ++presents_;
         NativeInput input;
-        input.output = size;
+        input.output = output_;
         return input;
     }
-    /** The size of the canvas, which is the size of the last frame. */
+    /** The size of the canvas, zero before the first present. */
     Size output() const override {
-        return size_;
+        return output_;
     }
     /** Software presents cost nothing the telemetry should count. */
     uint64_t last_present_ns() const override {
         return 0;
     }
+    /** The soft device has no timer. */
+    std::optional<uint64_t> last_gpu_ns() const override {
+        return std::nullopt;
+    }
     /** The last presented frame with brightness and overlay applied. */
     const std::vector<uint32_t> &frame() const {
-        return frame_;
+        return device_.canvas();
+    }
+    /** The device the lists replay on, for tests that read its targets. */
+    SoftGpuDevice &device() {
+        return device_;
     }
     /** How many frames reached the canvas. */
     uint64_t presents() const {
@@ -227,8 +244,8 @@ class SoftCanvasPresenter final : public Presenter {
     }
 
   private:
-    std::vector<uint32_t> frame_;
-    Size size_{0, 0};
+    SoftGpuDevice device_;
+    Size output_{0, 0};
     uint64_t presents_ = 0;
 };
 

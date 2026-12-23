@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <map>
 #include <shimmy/runtime.h>
 #include <string>
@@ -187,8 +186,6 @@ int main() {
     if (SDL_setenv_unsafe("XDG_DATA_HOME", path.c_str(), 1) != 0)
         return 2;
 
-    auto config = dfs::sys::preferences() / "video.cfg";
-    std::ofstream(config) << "renderer=software\n";
     CHECK(dfs::sys::audio_open(48000, [](int16_t *samples, size_t frames) {
         std::fill_n(samples, frames * 2, int16_t{});
     }));
@@ -392,24 +389,9 @@ int main() {
         pump_input();
     }
 
-    // Audio open validates inputs and re-uploading prompt atlas replaces cleanly.
+    // Audio open validates its inputs.
     CHECK(!dfs::sys::audio_open(0, nullptr));
     CHECK(!dfs::sys::audio_open(48000, nullptr));
-    const uint32_t px4[4] = {0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
-    // A textured overlay drawn twice uploads once, reports the same result both times and never
-    // fails the frame.
-    {
-        dfs::sys::OverlayFrame overlay;
-        overlay.design = {2, 2};
-        dfs::sys::OverlayRun run;
-        run.key = 7;
-        run.texture_size = {2, 2};
-        run.texels = px4;
-        run.quads.push_back({0, 0, 2, 2, 0, 0, 1, 1, {1, 1, 1, 1}});
-        overlay.runs.push_back(run);
-        const bool first = dfs::sys::draw_overlay(overlay);
-        CHECK(dfs::sys::draw_overlay(overlay) == first);
-    }
 
     // Verify Shimmy portable CPU budget and low-end env hints via fake env hooks.
     {

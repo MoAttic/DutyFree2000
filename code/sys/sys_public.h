@@ -80,26 +80,13 @@ inline constexpr int kRenderScaleMinPercent = 50;
 inline constexpr int kRenderScaleMaxPercent = 200;
 /** The Render Scale that draws the frame at its own size. */
 inline constexpr int kRenderScaleNativePercent = 100;
-/** Sizes the intermediate target for a Render Scale, with a zero size meaning no target is needed.
- */
-inline Size scaled_target(Size source, int percent) {
-    if (percent == kRenderScaleNativePercent) {
-        return {0, 0};
-    }
-    const int scale = percent < kRenderScaleMinPercent   ? kRenderScaleMinPercent
-                      : percent > kRenderScaleMaxPercent ? kRenderScaleMaxPercent
-                                                         : percent;
-    const int w = source.w * scale / kRenderScaleNativePercent;
-    const int h = source.h * scale / kRenderScaleNativePercent;
-    return {w > 1 ? w : 1, h > 1 ? h : 1};
-}
 /** How the host puts a frame on screen. Scaling, filtering and brightness happen on the GPU, not in
  *  the pixels. */
 struct Presentation {
     bool widescreen = false;                      /**< Fit the frame to a 16 by 9 area. */
     bool linear = false;                          /**< Filter the frame instead of sampling. */
     uint8_t brightness = 255;                     /**< Shader factor, 255 leaves it as is. */
-    int render_scale = kRenderScaleNativePercent; /**< Intermediate target size in percent. */
+    int render_scale = kRenderScaleNativePercent; /**< Render Scale in percent of the GS targets. */
     bool operator==(const Presentation &) const = default;
 };
 /** What a presenter reports back after each frame: the pad as the game reads it and the window. */
@@ -141,34 +128,22 @@ inline bool button_labels() {
     return true;
 }
 #ifdef TS_WITH_SDL
-/** Draws the native UI overlay over the displayed frame on the GPU, quads in the design space of
- * the frame placed over the whole output. Textures upload once per key and stay cached. False when
- * no GPU device is open, and then no pixels are touched. */
-bool draw_overlay(const OverlayFrame &frame);
-/** Creates the window and its renderer, and fails fast when the host refuses either. */
+/** Creates the window and its GL context, and fails fast when the host refuses either. */
 void open_window(Size size);
 /** Says whether the window exists yet. */
 bool window_open();
 /** Reads the window size in screen units, which can differ from the render output. */
 Size window_size();
-/** Reads the render output size, the fullscreen mode and VSync as the window has them now. */
+/** Reads the drawable size, the fullscreen mode and VSync as the window has them now. */
 Display display();
-/** Says whether the renderer can draw to an intermediate target for Render Scale. */
-bool supports_targets();
 /** Remembers the window state so restore_display can undo a mode change. */
 void save_display();
 /** Puts the window back to the state save_display remembered, if it remembered one. */
 void restore_display();
 /** Applies a size and fullscreen mode and returns the error text, empty when it worked. */
 std::string set_mode(Size size, int mode, bool exact);
-/** Turns VSync on or off and returns false when the renderer refuses. */
+/** Turns VSync on or off and returns false when the driver refuses. */
 [[nodiscard]] bool set_vsync(bool enabled);
-/** Copies a finished frame into the streaming texture, growing it when the size changed. */
-void upload(const uint32_t *pixels, Size size);
-/** Draws the uploaded frame into dest, through a scaled target when target has an area. */
-void draw_frame(Rect dest, Size target, bool linear, uint8_t brightness);
-/** Shows what was drawn since the last present. */
-void present();
 
 /** The window and device events the menus and the pad layer consume. */
 enum class EventType {
