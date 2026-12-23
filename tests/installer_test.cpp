@@ -80,6 +80,29 @@ std::string read_str(const fs::path &p) {
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
+// The quoted file names of the workflow's SHA256SUMS command, in order, with the version filled in.
+std::vector<std::string> workflow_checksum_names(const std::string &workflow,
+                                                 const std::string &file_ver) {
+    const std::string start = "sha256sum \\\n";
+    const size_t begin = workflow.find(start);
+    const size_t end = workflow.find("> SHA256SUMS", begin);
+    assert(begin != std::string::npos && end != std::string::npos);
+    const std::string placeholder = "${file_ver}";
+    std::vector<std::string> out;
+    std::istringstream lines(workflow.substr(begin + start.size(), end - begin - start.size()));
+    for (std::string line; std::getline(lines, line);) {
+        const size_t open = line.find('"');
+        const size_t close = line.rfind('"');
+        assert(open != std::string::npos && close > open);
+        std::string name = line.substr(open + 1, close - open - 1);
+        const size_t at = name.find(placeholder);
+        assert(at != std::string::npos);
+        name.replace(at, placeholder.size(), file_ver);
+        out.push_back(name);
+    }
+    return out;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -117,9 +140,11 @@ int main(int argc, char **argv) {
     }
 
     auto names = df::release_names(tag);
-    assert(names.size() == 5);
+    assert(names.size() == 7);
     assert(names["windows"] == "DutyFree2000-1.2.3-rc.1-windows-x86_64-installer.exe");
     assert(names["windows-portable"] == "DutyFree2000-1.2.3-rc.1-windows-x86_64-portable.zip");
+    assert(names["windows-x86"] == "DutyFree2000-1.2.3-rc.1-windows-x86-installer.exe");
+    assert(names["windows-x86-portable"] == "DutyFree2000-1.2.3-rc.1-windows-x86-portable.zip");
     assert(names["linux"] == "DutyFree2000-1.2.3-rc.1-linux-x86_64-installer.run");
     assert(names["linux-portable"] == "DutyFree2000-1.2.3-rc.1-linux-x86_64-portable.tar.gz");
     assert(names["android"] == "DutyFree2000-1.2.3-rc.1-android-universal-installer.apk");
@@ -134,6 +159,16 @@ int main(int argc, char **argv) {
         assert(!shimmy_release_glob_match("*-Portable.*", fname.c_str()));
     }
     assert(shimmy_release_is_checksums("SHA256SUMS"));
+    // The workflow's SHA256SUMS command lists exactly these files in the sorted order the release
+    // check reads.
+    const std::string workflow = read_str(root / ".github/workflows/release.yml");
+    std::vector<std::string> sorted_names;
+    for (const auto &[plat, fname] : names) {
+        (void)plat;
+        sorted_names.push_back(fname);
+    }
+    std::sort(sorted_names.begin(), sorted_names.end());
+    assert(workflow_checksum_names(workflow, "1.2.3-rc.1") == sorted_names);
     // Nightly tags have no leading digit, so the file name takes a zero base version.
     assert(df::release_names("nightly")["linux"] ==
            "DutyFree2000-0.0.0-nightly-linux-x86_64-installer.run");
@@ -193,7 +228,7 @@ int main(int argc, char **argv) {
         return df::ProcessResult{0, "", ""};
     };
     std::string receipt = df::release_scan(rel_dir, tag, rules, clean_yr);
-    assert(scans == 6 && receipt.rfind("Scanner: YARA-X\nRuleset: ", 0) == 0);
+    assert(scans == 8 && receipt.rfind("Scanner: YARA-X\nRuleset: ", 0) == 0);
     assert(receipt.find("  SHA256SUMS  clean\n") != std::string::npos &&
            receipt.find("\nMatches: 0\nErrors: 0\n") != std::string::npos);
     df::release_verify_yarax(rel_dir, tag, receipt);
@@ -207,7 +242,7 @@ int main(int argc, char **argv) {
     };
     std::string attestation =
         df::release_attest(rel_dir, tag, "MoAttic/DutyFree2000", "12345", good_gh);
-    assert(attests == 6 && attestation.rfind("Provider: GitHub Artifact Attestations\n", 0) == 0);
+    assert(attests == 8 && attestation.rfind("Provider: GitHub Artifact Attestations\n", 0) == 0);
     assert(attestation.find("  SHA256SUMS  verified\n") != std::string::npos &&
            attestation.find("\nAttestation: 12345\n") != std::string::npos);
     df::release_verify_attestation(rel_dir, tag, attestation);
@@ -238,7 +273,7 @@ int main(int argc, char **argv) {
     }
     for (size_t at = notes.find("!["); at != std::string::npos; at = notes.find("![", at + 1))
         ++images;
-    assert(targets == images && images == 6);
+    assert(targets == images && images == 8);
     assert(notes.find("[![") == std::string::npos && notes.find("<a ") == std::string::npos &&
            notes.find("href") == std::string::npos);
     assert(notes.find("github.com") == std::string::npos);
@@ -322,6 +357,13 @@ int main(int argc, char **argv) {
     expect_bad_yarax(receipt);
     expect_bad_attestation(attestation);
     fs::remove(rel_dir / "debug.zip");
+
+    // The set is exactly the seven packages and SHA256SUMS. A missing 32-bit Windows file fails.
+    assert(df::release_assets(rel_dir, tag).size() == 8);
+    fs::rename(rel_dir / names["windows-x86-portable"], tmp / "held.zip");
+    expect_bad_yarax(receipt);
+    expect_bad_attestation(attestation);
+    fs::rename(tmp / "held.zip", rel_dir / names["windows-x86-portable"]);
 
     std::ofstream(rel_dir / names["android"]) << "changed";
     expect_bad_yarax(receipt);

@@ -182,10 +182,10 @@ jobs:
             "DutyFree2000-${file_ver}-android-universal-installer.apk" \
             "DutyFree2000-${file_ver}-linux-x86_64-installer.run" \
             "DutyFree2000-${file_ver}-linux-x86_64-portable.tar.gz" \
-            "DutyFree2000-${file_ver}-windows-x86_64-installer.exe" \
-            "DutyFree2000-${file_ver}-windows-x86_64-portable.zip" \
             "DutyFree2000-${file_ver}-windows-x86-installer.exe" \
-            "DutyFree2000-${file_ver}-windows-x86-portable.zip" > SHA256SUMS)
+            "DutyFree2000-${file_ver}-windows-x86-portable.zip" \
+            "DutyFree2000-${file_ver}-windows-x86_64-installer.exe" \
+            "DutyFree2000-${file_ver}-windows-x86_64-portable.zip" > SHA256SUMS)
       - name: Install YARA-X and the YARA-Forge Core rules
         env:
           YARAX_VERSION: v1.25.0

@@ -102,23 +102,24 @@ std::string file_version(std::string_view tag) {
 // lower case. The result is read back through Shimmy's parser, so a name the module would refuse
 // never ships.
 std::string shimmy_file_name(std::string_view ver, ShimmyReleasePlatform platform,
-                             ShimmyReleaseKind kind, ShimmyReleaseExt ext) {
+                             ShimmyReleaseArch arch, ShimmyReleaseKind kind, ShimmyReleaseExt ext) {
     const std::string version(ver);
     ShimmyReleaseError error = SHIMMY_REL_OK;
-    size_t need = shimmy_release_make(kProductName, version.c_str(), platform, SHIMMY_REL_X86_64,
-                                      kind, ext, nullptr, 0, &error);
+    size_t need = shimmy_release_make(kProductName, version.c_str(), platform, arch, kind, ext,
+                                      nullptr, 0, &error);
     if (need == 0)
         throw std::runtime_error(std::string("Bad release name: ") +
                                  shimmy_release_error_text(error));
     std::string name(need, '\0');
-    shimmy_release_make(kProductName, version.c_str(), platform, SHIMMY_REL_X86_64, kind, ext,
-                        name.data(), need + 1, &error);
+    shimmy_release_make(kProductName, version.c_str(), platform, arch, kind, ext, name.data(),
+                        need + 1, &error);
     const size_t prefix = std::string_view(kProductName).size() + 1 + version.size() + 1;
     for (size_t i = prefix; i < name.size(); ++i)
         name[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[i])));
     ShimmyReleaseName parsed;
     if (shimmy_release_parse(name.c_str(), &parsed) != SHIMMY_REL_OK ||
-        parsed.platform != platform || parsed.kind != kind || parsed.ext != ext)
+        parsed.platform != platform || parsed.arch != arch || parsed.kind != kind ||
+        parsed.ext != ext)
         throw std::runtime_error("Release name fails Shimmy parsing");
     return name;
 }
@@ -128,15 +129,20 @@ std::string shimmy_file_name(std::string_view ver, ShimmyReleasePlatform platfor
 std::map<std::string, std::string> release_names(std::string_view tag) {
     std::string ver = file_version(tag);
     return {
-        {"windows",
-         shimmy_file_name(ver, SHIMMY_REL_WINDOWS, SHIMMY_REL_INSTALLER, SHIMMY_REL_EXE)},
-        {"windows-portable",
-         shimmy_file_name(ver, SHIMMY_REL_WINDOWS, SHIMMY_REL_PORTABLE, SHIMMY_REL_ZIP)},
-        {"linux", shimmy_file_name(ver, SHIMMY_REL_LINUX, SHIMMY_REL_INSTALLER, SHIMMY_REL_RUN)},
-        {"linux-portable",
-         shimmy_file_name(ver, SHIMMY_REL_LINUX, SHIMMY_REL_PORTABLE, SHIMMY_REL_TAR_GZ)},
-        {"android",
-         shimmy_file_name(ver, SHIMMY_REL_ANDROID, SHIMMY_REL_INSTALLER, SHIMMY_REL_APK)},
+        {"windows", shimmy_file_name(ver, SHIMMY_REL_WINDOWS, SHIMMY_REL_X86_64,
+                                     SHIMMY_REL_INSTALLER, SHIMMY_REL_EXE)},
+        {"windows-portable", shimmy_file_name(ver, SHIMMY_REL_WINDOWS, SHIMMY_REL_X86_64,
+                                              SHIMMY_REL_PORTABLE, SHIMMY_REL_ZIP)},
+        {"windows-x86", shimmy_file_name(ver, SHIMMY_REL_WINDOWS, SHIMMY_REL_X86,
+                                         SHIMMY_REL_INSTALLER, SHIMMY_REL_EXE)},
+        {"windows-x86-portable", shimmy_file_name(ver, SHIMMY_REL_WINDOWS, SHIMMY_REL_X86,
+                                                  SHIMMY_REL_PORTABLE, SHIMMY_REL_ZIP)},
+        {"linux", shimmy_file_name(ver, SHIMMY_REL_LINUX, SHIMMY_REL_X86_64, SHIMMY_REL_INSTALLER,
+                                   SHIMMY_REL_RUN)},
+        {"linux-portable", shimmy_file_name(ver, SHIMMY_REL_LINUX, SHIMMY_REL_X86_64,
+                                            SHIMMY_REL_PORTABLE, SHIMMY_REL_TAR_GZ)},
+        {"android", shimmy_file_name(ver, SHIMMY_REL_ANDROID, SHIMMY_REL_UNIVERSAL,
+                                     SHIMMY_REL_INSTALLER, SHIMMY_REL_APK)},
     };
 }
 
@@ -308,8 +314,9 @@ std::string release_notes(const fs::path &root, std::string_view tag,
     out << "### Changelog\n\n" << trimmed_log << "\n\n";
     out << top_badge << "\n\n";
 
-    static constexpr const char *keys[] = {"windows", "windows-portable", "linux", "linux-portable",
-                                           "android"};
+    static constexpr const char *keys[] = {
+        "windows", "windows-portable", "windows-x86", "windows-x86-portable",
+        "linux",   "linux-portable",   "android"};
     std::vector<ShimmyScanFile> rows;
     for (const char *key : keys) {
         const std::string &fn = names.at(key);
