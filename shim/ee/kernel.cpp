@@ -407,7 +407,6 @@ uint64_t k_now_ns() {
     if (g_realtime) {
         return dfs::sys::monotonic_ns() + g_skip - g_host_menu_ns;
     }
-    extern uint64_t shim_work_ns();
     return shim_work_ns() + g_skip;
 }
 

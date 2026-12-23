@@ -10,7 +10,7 @@ option(DF_TIDY "Run clang-tidy on the strict targets" OFF)
 set(DF_TIDY_COMMAND "clang-tidy" CACHE STRING "The clang-tidy program")
 
 # Every target below links dfs_flags_strict. A new target joins this list and never the baseline.
-set(DFS_STRICT_TARGETS dfs_sys dfs_renderer dfs_client dfs_ui dfs_qcommon)
+set(DFS_STRICT_TARGETS dfs_sys dfs_renderer dfs_client dfs_ui dfs_qcommon dfs_shim dfs_standalone)
 
 add_library(dfs_flags_strict INTERFACE)
 set(_dfs_strict_common

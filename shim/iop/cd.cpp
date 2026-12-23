@@ -456,10 +456,10 @@ uint32_t cd_callback_fn() {
 }
 
 /** Prints a CD trace line for the first calls, or for all of them when the switch is set. */
-static void logn(const char *fmt, uint32_t a, uint32_t b, uint32_t c) {
+static void log_read(uint32_t lsn, uint32_t sectors, uint32_t buf) {
     static int n = 0;
     if (n++ < kLogLines || dfs::sys::diagnostics().cd_log)
-        std::fprintf(stderr, fmt, a, b, c);
+        std::fprintf(stderr, "cd: read lsn %u sectors %u to 0x%08x\n", lsn, sectors, buf);
 }
 
 /** Server ids of the CD, file I/O and STREAM services. */
@@ -516,7 +516,7 @@ static bool ncmd_read(const CdCall &c) {
     uint32_t lsn = guest::rd32(c.send), n = guest::rd32(c.send + kWordBytes);
     uint32_t buf = guest::rd32(c.send + kNBufferOffsetBytes);
     uint32_t blk = guest::rd32(c.send + kNBlockOffsetBytes);
-    logn("cd: read lsn %u sectors %u to 0x%08x\n", lsn, n, buf);
+    log_read(lsn, n, buf);
     cd_read_sectors(lsn, n, ram_ptr(buf));
     if (blk) {
         guest::wr32(blk, 0);

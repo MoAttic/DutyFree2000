@@ -71,8 +71,8 @@ renderer::GsVertex read_vertex(const Ctx &c, int reg) {
     const uint64_t xyz = REG(reg);
     const int ofx = static_cast<int>(field_of(c.xyoffset, kOffsetX)),
               ofy = static_cast<int>(field_of(c.xyoffset, kOffsetY));
-    v.x = (static_cast<int>(field_of(xyz, kVertexX)) - ofx) / kXyUnit;
-    v.y = (static_cast<int>(field_of(xyz, kVertexY)) - ofy) / kXyUnit;
+    v.x = static_cast<float>(static_cast<int>(field_of(xyz, kVertexX)) - ofx) / kXyUnit;
+    v.y = static_cast<float>(static_cast<int>(field_of(xyz, kVertexY)) - ofy) / kXyUnit;
     const bool zf = (reg == R_XYZF2 || reg == R_XYZF3);
     v.z = static_cast<uint32_t>(field_of(xyz, zf ? kVertexZf : kVertexZ));
     v.f = zf ? static_cast<float>(xyz >> kFogShift) : static_cast<float>(REG(R_FOG) >> kFogShift);
@@ -206,15 +206,17 @@ void draw_tex0_written(int ctx, uint64_t tex0) {
     const int tw = static_cast<int>(field_of(tex0, kTex0Tw));
     // MTBA writes the first three mip descriptors on a TEX0 write.
     // The GS uses the base texture width for both axes of the allocation.
-    const int storage_bits =
-        (psm == PSMT8H || psm == PSMT4HL || psm == PSMT4HH) ? kWordBits : gs_psm_bits(psm);
+    const int storage_bits = (psm == PSMT8H || psm == PSMT4HL || psm == PSMT4HH)
+                                 ? kWordBits
+                                 : static_cast<int>(gs_psm_bits(psm));
     if (field_of(REG(ctx ? R_TEX1_2 : R_TEX1_1), kTex1Mtba) &&
         (psm & kPsmDepthBits) != kPsmDepthBits && tw >= kMipMinLog2 &&
         tw <= (storage_bits == kWordBits ? kMipMaxLog2Wide : kMipMaxLog2Narrow)) {
         const uint32_t width = 1u << tw;
         uint32_t bp = static_cast<uint32_t>(field_of(tex0, kTex0Tbp)),
                  bw = std::max(1u, width >> kTbwUnitShift);
-        uint32_t blocks = width * width * storage_bits / (kBitsPerByte * kBlockBytes);
+        uint32_t blocks =
+            width * width * static_cast<uint32_t>(storage_bits) / (kBitsPerByte * kBlockBytes);
         uint64_t mip = 0;
         for (int level = 0; level < kMipDescriptors; ++level) {
             bp = (bp + blocks) & kTbpMask;

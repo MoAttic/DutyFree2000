@@ -12,6 +12,14 @@
 extern PS2Runtime *g_rt;
 void shim_syscall(int, const std::string &);
 
+// ee.cpp: the syscall names, the run limits and the end of run report
+void shim_load_names(const char *path);
+void shim_dump_trace(const char *path);
+void shim_report(FILE *f);
+void shim_set_calltrace(const char *path, unsigned long long calls);
+void shim_set_limit(unsigned long long checkpoints);
+uint64_t shim_work_ns(); // the nanoseconds of guest work done so far
+
 // kernel.cpp: threads, semaphores, alarms, interrupts, the clock
 uint64_t k_now_ns();
 void k_set_vblank_ns(uint64_t ns);

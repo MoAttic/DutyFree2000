@@ -227,7 +227,7 @@ bool serve_sound_registers(SoundCall &c, uint32_t a, uint32_t b) {
     switch (c.fn) {
     case kFnWriteA:
     case kFnWriteB:
-        sound_command(0, a, b);
+        sound_command(0, static_cast<uint16_t>(a), b);
         ret(c, b);
         return true;
     case kFnReadA:
@@ -235,19 +235,19 @@ bool serve_sound_registers(SoundCall &c, uint32_t a, uint32_t b) {
         ret(c, sound_register(a & 1, a & kRegisterMask));
         return true;
     case kFnGlobalWrite:
-        sound_command(2, a, b);
+        sound_command(2, static_cast<uint16_t>(a), b);
         c.changed = (a & kEvenMask) == kRegChangeA || (a & kEvenMask) == kRegChangeB;
         ret(c, b);
         return true;
     case kFnSwitch:
-        ret(c, sound_switch(a));
+        ret(c, sound_switch(static_cast<uint16_t>(a)));
         return true;
     case kFnSetAttr:
-        sound_set_attr(a, b);
+        sound_set_attr(static_cast<uint16_t>(a), b);
         ret(c, b);
         return true;
     case kFnGetAttr:
-        ret(c, sound_attr(a));
+        ret(c, sound_attr(static_cast<uint16_t>(a)));
         return true;
     default:
         return false;

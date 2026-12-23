@@ -35,12 +35,6 @@
 #include "standalone.h"
 #endif
 
-void shim_load_names(const char *);
-void shim_dump_trace(const char *);
-void shim_report(FILE *);
-void shim_set_calltrace(const char *, unsigned long long);
-void shim_set_limit(unsigned long long);
-
 namespace {
 /** The id, title and executable name of the program. */
 constexpr const char *kGameId = "dutyfree2000";

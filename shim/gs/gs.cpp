@@ -548,7 +548,7 @@ static void gs_reg_write_vertex(int r, uint64_t v) {
 static void gs_reg_write(int r, uint64_t v) {
     if (r < 0 || r >= kGsRegCount)
         return;
-    ++g_reg_writes[r];
+    ++g_reg_writes[static_cast<size_t>(r)];
     switch (r) {
     case R_PRIM:
         gs_reg[r] = v;
@@ -981,8 +981,8 @@ void gs_vblank(bool display) {
     // The frame the raster thread finished since the last field goes to the host, then this
     // field's readout is queued behind its packets.
     ++g_field;
-    dfs::gs::take_frame([](const dfs::sys::GpuDisplay &display, int w, int h) {
-        dfs::renderer::submit(k_vblank_count(), {display, {w, h}});
+    dfs::gs::take_frame([](const dfs::sys::GpuDisplay &shown, int w, int h) {
+        dfs::renderer::submit(k_vblank_count(), {shown, {w, h}});
     });
     dfs::gs::push_present(g_field);
 }

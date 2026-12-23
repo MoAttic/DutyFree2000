@@ -13,6 +13,16 @@ using i32 = int32_t;
 using i64 = int64_t;
 using Quad = __m128i;
 
+/** The low word of a HI or LO lane as the signed lane of an SSE integer vector. */
+constexpr int lane(u64 v) {
+    return static_cast<int>(static_cast<u32>(v));
+}
+
+/** A HI or LO lane as the signed 64 bit lane of an SSE integer vector. */
+constexpr long long lane64(u64 v) {
+    return static_cast<long long>(v);
+}
+
 /** The byte widths of the guest memory accesses. */
 enum Width : size_t {
     kByteWidth = 1,
@@ -400,7 +410,11 @@ struct Cpu {
             std::memcpy(&c.r[i], &v, sizeof v);
     }
     void word(unsigned i, u32 v) {
-        put(i, i32(v));
+        put(i, u64(i32(v)));
+    }
+    /** The guest address of the base register plus the signed immediate of the instruction. */
+    u32 addr() const {
+        return u32(reg(s)) + u32(i32(int16_t(w)));
     }
     [[noreturn]] void unsupported() {
         char msg[kMessageBytes];
@@ -451,7 +465,7 @@ struct Cpu {
         constexpr unsigned mask = sizeof(T) - 1;
         unsigned shift = kByteBits * (left ? mask - (a & mask) : a & mask);
         a &= ~mask;
-        T mem = load<T>(a), r = reg(t), ones = ~T(0);
+        T mem = load<T>(a), r = T(reg(t)), ones = ~T(0);
         if (write)
             store<T>(a, left ? (mem & ~(ones >> shift)) | (r >> shift)
                              : (mem & ~(ones << shift)) | (r << shift));
@@ -470,7 +484,7 @@ struct Cpu {
             return;
         }
         delay = true;
-        next = take ? c.pc + kInsnBytes + kInsnBytes * int16_t(w) : c.pc + kPairBytes;
+        next = take ? c.pc + kInsnBytes + u32(i32(kInsnBytes) * int16_t(w)) : c.pc + kPairBytes;
     }
     void jump(u32 target, unsigned link) {
         if (link)
@@ -481,25 +495,25 @@ struct Cpu {
     void product(bool bank, bool uns, bool add, bool divide) {
         auto &lo = bank ? c.lo1 : c.lo;
         auto &hi = bank ? c.hi1 : c.hi;
-        u32 a = reg(s), b = reg(t);
+        u32 a = u32(reg(s)), b = u32(reg(t));
         if (divide) {
             if (!b) {
                 lo = !uns && i32(a) < 0 ? 1 : ~u64(0);
-                hi = i32(a);
+                hi = u64(i32(a));
             } else if (uns) {
-                lo = i32(a / b);
-                hi = i32(a % b);
+                lo = u64(i32(a / b));
+                hi = u64(i32(a % b));
             } else {
-                lo = i32(i64(i32(a)) / i32(b));
-                hi = i32(i64(i32(a)) % i32(b));
+                lo = u64(i32(i64(i32(a)) / i32(b)));
+                hi = u64(i32(i64(i32(a)) % i32(b)));
             }
             return;
         }
         u64 p = uns ? u64(a) * b : u64(i64(i32(a)) * i32(b));
         if (add)
             p += (hi << kWordBits) | u32(lo);
-        hi = i32(p >> kWordBits);
-        lo = i32(p);
+        hi = u64(i32(p >> kWordBits));
+        lo = u64(i32(p));
         put(d, lo);
     }
     void special(u64 a, u64 b) {
@@ -511,7 +525,7 @@ struct Cpu {
             word(d, u32(b) >> h);
             break;
         case kFnSra:
-            word(d, i32(b) >> h);
+            word(d, u32(i32(b) >> h));
             break;
         case kFnSllv:
             word(d, u32(b) << (a & kShift32Mask));
@@ -520,11 +534,11 @@ struct Cpu {
             word(d, u32(b) >> (a & kShift32Mask));
             break;
         case kFnSrav:
-            word(d, i32(b) >> (a & kShift32Mask));
+            word(d, u32(i32(b) >> (a & kShift32Mask)));
             break;
         case kFnJr:
         case kFnJalr:
-            jump(a, f == kFnJalr ? d : 0);
+            jump(u32(a), f == kFnJalr ? d : 0);
             break;
         case kFnMovz:
         case kFnMovn:
@@ -558,7 +572,7 @@ struct Cpu {
             put(d, b >> (a & kShift64Mask));
             break;
         case kFnDsrav:
-            put(d, i64(b) >> (a & kShift64Mask));
+            put(d, u64(i64(b) >> (a & kShift64Mask)));
             break;
         case kFnMult:
         case kFnMultu:
@@ -568,11 +582,11 @@ struct Cpu {
             break;
         case kFnAdd:
         case kFnAddu:
-            word(d, a + b);
+            word(d, u32(a + b));
             break;
         case kFnSub:
         case kFnSubu:
-            word(d, a - b);
+            word(d, u32(a - b));
             break;
         case kFnAnd:
             put(d, a & b);
@@ -590,7 +604,7 @@ struct Cpu {
             put(d, c.sa);
             break;
         case kFnMtsa:
-            c.sa = a;
+            c.sa = u32(a);
             break;
         case kFnSlt:
             put(d, i64(a) < i64(b));
@@ -630,7 +644,7 @@ struct Cpu {
             break;
         case kFnDsra:
         case kFnDsra32:
-            put(d, i64(b) >> (h + (f == kFnDsra32 ? kWordBits : 0)));
+            put(d, u64(i64(b) >> (h + (f == kFnDsra32 ? kWordBits : 0))));
             break;
         default:
             unsupported();
@@ -648,7 +662,7 @@ struct Cpu {
         if (s == kCop0Mfc0 && regs[d])
             word(t, *regs[d]);
         else if (s == kCop0Mtc0 && regs[d])
-            *regs[d] = reg(t);
+            *regs[d] = u32(reg(t));
         else if (s == kCop0Co && f == kCop0Ei)
             c.cop0_status |= kStatusEie;
         else if (s == kCop0Co && f == kCop0Di)
@@ -685,7 +699,7 @@ struct Cpu {
             return;
         case kCop1Ctc1:
             if (d == kFcr31Reg)
-                c.fcr31 = reg(t);
+                c.fcr31 = u32(reg(t));
             return;
         case kCop1Bc1:
             branch(bool(c.fcr31 & condition) == bool(t & 1), t & 2);
@@ -783,7 +797,7 @@ struct Cpu {
             product(f & kMmiBankBit, f & 1, true, false);
             return;
         case kMmiPlzcw:
-            for (int i = 0; i < 2; i++) {
+            for (u32 i = 0; i < 2; i++) {
                 u32 v = u32(reg(s) >> (kWordBits * i));
                 auto n = std::countl_zero(i32(v) < 0 ? ~v : v) - 1;
                 z = i ? _mm_insert_epi32(z, n, 1) : _mm_insert_epi32(z, n, 0);
@@ -809,10 +823,10 @@ struct Cpu {
             return;
         case kMmiPmfhl:
             if (h == 0)
-                z = _mm_set_epi32(c.hi1, c.lo1, c.hi, c.lo);
+                z = _mm_set_epi32(lane(c.hi1), lane(c.lo1), lane(c.hi), lane(c.lo));
             else if (h == 1)
-                z = _mm_set_epi32(c.hi1 >> kWordBits, c.lo1 >> kWordBits, c.hi >> kWordBits,
-                                  c.lo >> kWordBits);
+                z = _mm_set_epi32(lane(c.hi1 >> kWordBits), lane(c.lo1 >> kWordBits),
+                                  lane(c.hi >> kWordBits), lane(c.lo >> kWordBits));
             else
                 unsupported();
             return;
@@ -820,29 +834,29 @@ struct Cpu {
             if (h != 0)
                 unsupported();
             auto replace = [](u64 &lane, u32 value) { lane = (lane & kHighWordMask) | value; };
-            replace(c.lo, _mm_extract_epi32(a, 0));
-            replace(c.hi, _mm_extract_epi32(a, 1));
-            replace(c.lo1, _mm_extract_epi32(a, 2));
-            replace(c.hi1, _mm_extract_epi32(a, kMmiLaneHi1));
+            replace(c.lo, u32(_mm_extract_epi32(a, 0)));
+            replace(c.hi, u32(_mm_extract_epi32(a, 1)));
+            replace(c.lo1, u32(_mm_extract_epi32(a, 2)));
+            replace(c.hi1, u32(_mm_extract_epi32(a, kMmiLaneHi1)));
             return;
         }
         case kMmiPsllh:
-            z = _mm_sll_epi16(b, _mm_cvtsi32_si128(h));
+            z = _mm_sll_epi16(b, _mm_cvtsi32_si128(int(h)));
             return;
         case kMmiPsrlh:
-            z = _mm_srl_epi16(b, _mm_cvtsi32_si128(h));
+            z = _mm_srl_epi16(b, _mm_cvtsi32_si128(int(h)));
             return;
         case kMmiPsrah:
-            z = _mm_sra_epi16(b, _mm_cvtsi32_si128(h));
+            z = _mm_sra_epi16(b, _mm_cvtsi32_si128(int(h)));
             return;
         case kMmiPsllw:
-            z = _mm_sll_epi32(b, _mm_cvtsi32_si128(h));
+            z = _mm_sll_epi32(b, _mm_cvtsi32_si128(int(h)));
             return;
         case kMmiPsrlw:
-            z = _mm_srl_epi32(b, _mm_cvtsi32_si128(h));
+            z = _mm_srl_epi32(b, _mm_cvtsi32_si128(int(h)));
             return;
         case kMmiPsraw:
-            z = _mm_sra_epi32(b, _mm_cvtsi32_si128(h));
+            z = _mm_sra_epi32(b, _mm_cvtsi32_si128(int(h)));
             return;
         case kMmi0:
         case kMmi1:
@@ -977,20 +991,20 @@ struct Cpu {
             bool uns = f == kMmi3;
             z = uns ? _mm_mul_epu32(a, b) : _mm_mul_epi32(a, b);
             if (h != kMmiSaPmult) {
-                auto acc = _mm_set_epi32(c.hi1, c.lo1, c.hi, c.lo);
+                auto acc = _mm_set_epi32(lane(c.hi1), lane(c.lo1), lane(c.hi), lane(c.lo));
                 z = h == kMmiSaPmsub ? _mm_sub_epi64(acc, z) : _mm_add_epi64(acc, z);
             }
-            c.lo = i32(_mm_extract_epi32(z, 0));
-            c.hi = i32(_mm_extract_epi32(z, 1));
-            c.lo1 = i32(_mm_extract_epi32(z, 2));
-            c.hi1 = i32(_mm_extract_epi32(z, kMmiLaneHi1));
+            c.lo = u64(i32(_mm_extract_epi32(z, 0)));
+            c.hi = u64(i32(_mm_extract_epi32(z, 1)));
+            c.lo1 = u64(i32(_mm_extract_epi32(z, 2)));
+            c.hi1 = u64(i32(_mm_extract_epi32(z, kMmiLaneHi1)));
             break;
         }
         case kPmfhi:
-            z = _mm_set_epi64x(c.hi1, c.hi);
+            z = _mm_set_epi64x(lane64(c.hi1), lane64(c.hi));
             break;
         case kPmflo:
-            z = _mm_set_epi64x(c.lo1, c.lo);
+            z = _mm_set_epi64x(lane64(c.lo1), lane64(c.lo));
             break;
         case kPcpyld:
             z = _mm_unpacklo_epi64(b, a);
@@ -1004,21 +1018,21 @@ struct Cpu {
         case kPmulth: { // PMULTH stores all eight signed products across LO and HI.
             auto low = _mm_mullo_epi16(a, b), high = _mm_mulhi_epi16(a, b);
             auto first = _mm_unpacklo_epi16(low, high), second = _mm_unpackhi_epi16(low, high);
-            c.lo = _mm_cvtsi128_si64(first);
-            c.hi = _mm_extract_epi64(first, 1);
-            c.lo1 = _mm_cvtsi128_si64(second);
-            c.hi1 = _mm_extract_epi64(second, 1);
+            c.lo = u64(_mm_cvtsi128_si64(first));
+            c.hi = u64(_mm_extract_epi64(first, 1));
+            c.lo1 = u64(_mm_cvtsi128_si64(second));
+            c.hi1 = u64(_mm_extract_epi64(second, 1));
             z = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(first), _mm_castsi128_ps(second),
                                                 kShuffleEvenLanes));
             break;
         }
         case kPmthi:
             c.hi = reg(s);
-            c.hi1 = _mm_extract_epi64(a, 1);
+            c.hi1 = u64(_mm_extract_epi64(a, 1));
             break;
         case kPmtlo:
             c.lo = reg(s);
-            c.lo1 = _mm_extract_epi64(a, 1);
+            c.lo1 = u64(_mm_extract_epi64(a, 1));
             break;
         case kPcpyud:
             z = _mm_unpackhi_epi64(a, b);
@@ -1057,13 +1071,13 @@ struct Cpu {
             return;
         case kCop2Ctc2:
             if (d && d < kViControlBase)
-                c.vi[d] = reg(t);
+                c.vi[d] = uint16_t(reg(t));
             else if (d >= kViControlBase) {
-                c.cop2_ccr[d] = reg(t);
+                c.cop2_ccr[d] = u32(reg(t));
                 if (d == kViStatus)
-                    c.vu0_status = reg(t);
+                    c.vu0_status = uint16_t(reg(t));
                 if (d == kViClip)
-                    c.vu0_clip_flags = reg(t);
+                    c.vu0_clip_flags = u32(reg(t));
                 if (d == kViI)
                     c.vu0_i = std::bit_cast<float>(u32(reg(t)));
                 if (d == kViQ)
@@ -1094,7 +1108,7 @@ struct Cpu {
                 out = a - b;
                 break;
             case kCop2Iaddi:
-                out = a + int(h) - (h & kImm5Sign ? kImm5Range : 0);
+                out = uint16_t(a + int(h) - (h & kImm5Sign ? kImm5Range : 0));
                 break;
             case kCop2Iand:
                 out = a & b;
@@ -1124,18 +1138,18 @@ struct Cpu {
         }
         if (acc && op == kSopMtir) {
             if (t & kViMask)
-                c.vi[t & kViMask] = std::bit_cast<u32>(x[s & kBcMask]);
+                c.vi[t & kViMask] = uint16_t(std::bit_cast<u32>(x[s & kBcMask]));
             return;
         }
         if (acc && op == kSopNop)
             return;
         if (acc && op == kSopClip) {
             unsigned clip = 0;
-            for (int i = 0; i < kXyzLanes; i++) {
+            for (u32 i = 0; i < kXyzLanes; i++) {
                 if (x[i] > std::abs(y[kLaneW]))
-                    clip |= 1 << (2 * i);
+                    clip |= 1u << (2 * i);
                 if (x[i] < -std::abs(y[kLaneW]))
-                    clip |= 2 << (2 * i);
+                    clip |= 2u << (2 * i);
             }
             c.vu0_clip_flags = ((c.vu0_clip_flags << kClipShift) | clip) & kClipMask;
             return;
@@ -1243,15 +1257,15 @@ struct Cpu {
         s = (w >> kRsShift) & kRegMask;
         t = (w >> kRtShift) & kRegMask;
         if (op == kOpAddiu) {
-            word(t, u32(reg(s)) + i32(int16_t(w)));
+            word(t, addr());
             return;
         }
         if (op == kOpLw) {
-            word(t, load<u32>(u32(reg(s)) + i32(int16_t(w))));
+            word(t, load<u32>(addr()));
             return;
         }
         if (op == kOpSw) {
-            store(u32(reg(s)) + i32(int16_t(w)), u32(reg(t)));
+            store(addr(), u32(reg(t)));
             return;
         }
         d = (w >> kRdShift) & kRegMask;
@@ -1262,7 +1276,7 @@ struct Cpu {
             special(reg(s), reg(t));
             break;
         case kOpRegimm: {
-            const u64 a = reg(s), imm = i64(int16_t(w));
+            const u64 a = reg(s), imm = u64(i64(int16_t(w)));
             if (t == kRegimmMtsab)
                 c.sa = (a ^ imm) & kSaByteMask;
             else if (t == kRegimmMtsah)
@@ -1299,7 +1313,7 @@ struct Cpu {
             branch(i64(reg(s)) > 0, op & kLikelyBit);
             break;
         case kOpAddi:
-            word(t, u32(reg(s)) + i32(int16_t(w)));
+            word(t, addr());
             break;
         case kOpSlti:
             put(t, i64(reg(s)) < i64(int16_t(w)));
@@ -1330,11 +1344,11 @@ struct Cpu {
             break;
         case kOpDaddi:
         case kOpDaddiu:
-            put(t, reg(s) + i64(int16_t(w)));
+            put(t, reg(s) + u64(i64(int16_t(w))));
             break;
         case kOpLdl:
         case kOpLdr:
-            merge<u64>(u32(reg(s)) + i32(int16_t(w)), op == kOpLdl, false);
+            merge<u64>(addr(), op == kOpLdl, false);
             break;
         case kOpMmi:
             mmi();
@@ -1342,72 +1356,70 @@ struct Cpu {
                 c.r[0] = _mm_setzero_si128();
             break;
         case kOpLq: {
-            const u32 addr = u32(reg(s)) + i32(int16_t(w));
-            const auto q = load<Quad>(addr & ~kQuadOffsetMask);
+            const auto q = load<Quad>(addr() & ~kQuadOffsetMask);
             if (t)
                 c.r[t] = q;
             break;
         }
         case kOpSq:
-            store((u32(reg(s)) + i32(int16_t(w))) & ~kQuadOffsetMask, c.r[t]);
+            store(addr() & ~kQuadOffsetMask, c.r[t]);
             break;
         case kOpLb:
-            put(t, int8_t(load<uint8_t>(u32(reg(s)) + i32(int16_t(w)))));
+            put(t, u64(i64(int8_t(load<uint8_t>(addr())))));
             break;
         case kOpLh:
-            put(t, int16_t(load<uint16_t>(u32(reg(s)) + i32(int16_t(w)))));
+            put(t, u64(i64(int16_t(load<uint16_t>(addr())))));
             break;
         case kOpLwl:
         case kOpLwr:
-            merge<u32>(u32(reg(s)) + i32(int16_t(w)), op == kOpLwl, false);
+            merge<u32>(addr(), op == kOpLwl, false);
             break;
         case kOpLbu:
-            put(t, load<uint8_t>(u32(reg(s)) + i32(int16_t(w))));
+            put(t, load<uint8_t>(addr()));
             break;
         case kOpLhu:
-            put(t, load<uint16_t>(u32(reg(s)) + i32(int16_t(w))));
+            put(t, load<uint16_t>(addr()));
             break;
         case kOpLwu:
-            put(t, load<u32>(u32(reg(s)) + i32(int16_t(w))));
+            put(t, load<u32>(addr()));
             break;
         case kOpSb:
-            store(u32(reg(s)) + i32(int16_t(w)), uint8_t(reg(t)));
+            store(addr(), uint8_t(reg(t)));
             break;
         case kOpSh:
-            store(u32(reg(s)) + i32(int16_t(w)), uint16_t(reg(t)));
+            store(addr(), uint16_t(reg(t)));
             break;
         case kOpSwl:
         case kOpSwr:
-            merge<u32>(u32(reg(s)) + i32(int16_t(w)), op == kOpSwl, true);
+            merge<u32>(addr(), op == kOpSwl, true);
             break;
         case kOpSdl:
         case kOpSdr:
-            merge<u64>(u32(reg(s)) + i32(int16_t(w)), op == kOpSdl, true);
+            merge<u64>(addr(), op == kOpSdl, true);
             break;
         case kOpCache:
         case kOpPref:
             break; // cache and prefetch
         case kOpLwc1:
-            c.f[t] = std::bit_cast<float>(load<u32>(u32(reg(s)) + i32(int16_t(w))));
+            c.f[t] = std::bit_cast<float>(load<u32>(addr()));
             break;
         case kOpLqc2: {
-            auto q = load<Quad>((u32(reg(s)) + i32(int16_t(w))) & ~kQuadOffsetMask);
+            auto q = load<Quad>(addr() & ~kQuadOffsetMask);
             if (t)
                 c.vu0_vf[t] = _mm_castsi128_ps(q);
             break;
         }
         case kOpLd:
-            put(t, load<u64>(u32(reg(s)) + i32(int16_t(w))));
+            put(t, load<u64>(addr()));
             break;
         case kOpSwc1:
-            store(u32(reg(s)) + i32(int16_t(w)), std::bit_cast<u32>(c.f[t]));
+            store(addr(), std::bit_cast<u32>(c.f[t]));
             break;
         case kOpSqc2:
-            store((u32(reg(s)) + i32(int16_t(w))) & ~kQuadOffsetMask,
-                  _mm_castps_si128(c.vu0_vf[t]));
+            store(addr() & ~kQuadOffsetMask, _mm_castps_si128(c.vu0_vf[t]));
             break;
         case kOpSd:
-            store(u32(reg(s)) + i32(int16_t(w)), reg(t));
+            store(addr(), reg(t));
             break;
         default:
             unsupported();
@@ -1415,7 +1427,7 @@ struct Cpu {
     }
     void run() {
         c.r[0] = _mm_setzero_si128();
-        const u32 resume = reg(kRaReg);
+        const u32 resume = u32(reg(kRaReg));
         u32 promote_count = 0;
         const game_native_fn *promote = game_promote_table(&promote_count);
         bool lookup = true;

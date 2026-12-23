@@ -135,7 +135,7 @@ constexpr auto columns = [] {
     for (unsigned i = 0; i < 256; ++i)
         for (unsigned bit = 0; bit < 8; ++bit)
             if (i & (1u << bit))
-                codes[i] ^= 0x80 | (bit << 4) | (7 - bit);
+                codes[i] ^= static_cast<uint8_t>(0x80 | (bit << 4) | (7 - bit));
     return codes;
 }();
 /** Bytes of a page that one error correction group covers. */

@@ -193,7 +193,8 @@ template <int Width, int Bits> constexpr auto gs_indexed_columns() {
     constexpr int kLaneMask = 7;
     constexpr int kSwapLanes = 4;
     constexpr int kGroupShift = 3;
-    std::array<std::array<GsColumnLane, Width>, kRows> table{};
+    std::array<std::array<GsColumnLane, static_cast<size_t>(Width)>, static_cast<size_t>(kRows)>
+        table{};
     for (int y = 0; y < kRows; ++y) {
         const int column = y >> 2;
         const int swap = ((y >> 1) ^ column) & 1;
@@ -201,7 +202,8 @@ template <int Width, int Bits> constexpr auto gs_indexed_columns() {
             const int word =
                 column * kColumnWords + gs_w32((x & kLaneMask) ^ (swap * kSwapLanes), y & 1);
             const int shift = (((x >> kGroupShift) * 2) + ((y >> 1) & 1)) * Bits;
-            table[y][x] = {static_cast<uint8_t>(word), static_cast<uint8_t>(shift)};
+            table[static_cast<size_t>(y)][static_cast<size_t>(x)] = {static_cast<uint8_t>(word),
+                                                                     static_cast<uint8_t>(shift)};
         }
     }
     return table;
@@ -282,6 +284,7 @@ inline constexpr const GsPageShape &gs_shape(GsLayout layout) {
         return kGsShape16;
     case GsLayout::Index8:
         return kGsShape8;
+    case GsLayout::Index4:
     default:
         return kGsShape4;
     }
@@ -289,7 +292,7 @@ inline constexpr const GsPageShape &gs_shape(GsLayout layout) {
 
 /** Returns the pages that lie above the scanline y, counted in pages across the buffer. */
 inline constexpr uint32_t gs_row_page(const GsPageShape &shape, uint32_t bw, int y) {
-    return (y >> shape.page_y) * (bw >> shape.width_shift);
+    return static_cast<uint32_t>(y >> shape.page_y) * (bw >> shape.width_shift);
 }
 
 /** Returns the row of a block order table that holds the scanline y. */
@@ -308,6 +311,7 @@ inline constexpr const uint8_t *gs_order_row(GsLayout layout, int psm, int y) {
         return gs_block_row((psm & kGsSwizzledBit) ? kGsBt16s : kGsBt16, kGsShape16, y);
     case GsLayout::Index8:
         return gs_block_row(kGsBt32, kGsShape8, y);
+    case GsLayout::Index4:
     default:
         return gs_block_row(kGsBt16, kGsShape4, y);
     }
@@ -317,7 +321,7 @@ inline constexpr const uint8_t *gs_order_row(GsLayout layout, int psm, int y) {
 inline constexpr uint32_t gs_row_block(const GsPageShape &shape, const uint8_t *block_row,
                                        uint32_t row_page, uint32_t bp, int x) {
     return block_row[(x & ((1 << shape.page_x) - 1)) >> shape.block_x] + bp +
-           ((row_page + (x >> shape.page_x)) << kGsPageBlockShift);
+           ((row_page + static_cast<uint32_t>(x >> shape.page_x)) << kGsPageBlockShift);
 }
 
 /** Returns the word of local memory at a word of a block, wrapped to the 4 MB of the memory. */
@@ -387,6 +391,7 @@ inline constexpr GsLane gs_lane(GsLayout layout, int psm, int x, int y) {
         const GsColumnLane lane = kGsColumns8[y & kGsColumnRowMask][x & kGsColumn8Mask];
         return {lane.word, kGsMask8, lane.shift};
     }
+    case GsLayout::Index4:
     default: {
         const GsColumnLane lane = kGsColumns4[y & kGsColumnRowMask][x & kGsColumn4Mask];
         return {lane.word, kGsMask4, lane.shift};
