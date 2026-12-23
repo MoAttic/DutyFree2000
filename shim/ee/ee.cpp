@@ -213,10 +213,11 @@ bool at_resume_label(const R5900Context *ctx, uint32_t entry_ra,
 } // namespace
 
 /** Runs a guest call target, promoted natively or recompiled, and resumes self recursion. */
-bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, uint32_t target, uint32_t,
-                                     uint32_t, GuestBranchKind kind, const char *) {
+bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const GuestBranch &branch) {
+    const GuestBranchKind kind = branch.kind;
     if (kind == GuestBranchKind::Return)
         return true;
+    const uint32_t target = branch.target;
     uint32_t t = phys(target);
     if (!in_function_table(t))
         missing(ctx, "call target outside the program 0x" + std::to_string(t));
@@ -569,8 +570,15 @@ void sceSifCallRpc(uint8_t *ram, R5900Context *c, PS2Runtime *rt) {
             "rpc: call id 0x%08x fn %u mode %u send 0x%x/%u recv 0x%x/%u end 0x%x arg 0x%x\n", id,
             gpr(c, kRegA1), gpr(c, kRegA2), gpr(c, kRegA3), gpr(c, kRegT0), gpr(c, kRegT1),
             gpr(c, kRegT2), gpr(c, kRegT3), endarg);
-    if (!rt->host.sif_call(id, gpr(c, kRegA1), gpr(c, kRegA3), gpr(c, kRegT0), gpr(c, kRegT1),
-                           gpr(c, kRegT2), gpr(c, kRegT3), endarg))
+    const IopCall call{id,
+                       gpr(c, kRegA1),
+                       gpr(c, kRegA3),
+                       gpr(c, kRegT0),
+                       gpr(c, kRegT1),
+                       gpr(c, kRegT2),
+                       gpr(c, kRegT3),
+                       endarg};
+    if (!rt->host.sif_call(call))
         missing(c, "unserved SIF call");
     setv0(c, 0);
 }

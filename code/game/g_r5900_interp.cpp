@@ -1057,8 +1057,10 @@ struct Cpu {
                     }
                 }
                 if (fn && fn != r5900_interpret) {
-                    rt.dispatchGuestBranch(ram, &c, pc, pc, reg(31),
-                                           PS2Runtime::GuestBranchKind::DirectCall, "interpreter");
+                    rt.dispatchGuestBranch(ram, &c,
+                                           {pc, pc, uint32_t(reg(31)),
+                                            PS2Runtime::GuestBranchKind::DirectCall,
+                                            "interpreter"});
                     if (c.pc == resume)
                         return;
                     c.r[0] = _mm_setzero_si128();

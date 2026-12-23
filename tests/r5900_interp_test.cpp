@@ -21,8 +21,8 @@ constexpr U ret = r(0, 31, 0, 0, 0, 8);
 constexpr U callee = base + 0x400;
 static void nested(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     ctx->pc = callee;
-    rt->dispatchGuestBranch(ram, ctx, callee, 0, 0, PS2Runtime::GuestBranchKind::DirectCall,
-                            "nested");
+    rt->dispatchGuestBranch(ram, ctx,
+                            {callee, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "nested"});
 }
 static void test_edition_launch() {
     namespace fs = std::filesystem;

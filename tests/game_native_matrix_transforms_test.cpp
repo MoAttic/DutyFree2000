@@ -67,9 +67,10 @@ static std::vector<uint8_t> vectors(unsigned index, bool native) {
         reg = 12;
         for (float f : floats)
             ctx.f[reg++] = f;
-        assert(runtime.dispatchGuestBranch(ram.data(), &ctx, target | 0x80000000, 0, 0,
-                                           PS2Runtime::GuestBranchKind::DirectCall,
-                                           "matrix_transforms"));
+        assert(runtime.dispatchGuestBranch(ram.data(), &ctx,
+                                           {target | 0x80000000, 0, 0,
+                                            PS2Runtime::GuestBranchKind::DirectCall,
+                                            "matrix_transforms"}));
         assert(ctx.pc == 0x1234 && getRegU32(&ctx, 29) == 0x100000);
         // Compare the entire argument area after every call, including
         // untouched inputs and padding. Guest stack scratch is private.

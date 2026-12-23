@@ -75,6 +75,15 @@ class PS2Runtime {
   public:
     using RecompiledFunction = game_native_fn;
     enum class GuestBranchKind { DirectJump, DirectCall, IndirectJump, IndirectCall, Return };
+    /* One branch between generated functions: the target address, the address of the branching
+     * instruction, the address it falls through to, its kind and a name for the trace. */
+    struct GuestBranch {
+        uint32_t target;
+        uint32_t source;
+        uint32_t fall;
+        GuestBranchKind kind;
+        const char *name;
+    };
 
     /* Group three: the windows. A load or store whose address is not plain main memory comes here.
      */
@@ -97,8 +106,7 @@ class PS2Runtime {
 
     /* Branches between generated functions go through the table of the generated
      * register_functions.cpp. */
-    bool dispatchGuestBranch(uint8_t *rdram, R5900Context *ctx, uint32_t target, uint32_t source,
-                             uint32_t fall, GuestBranchKind kind, const char *name);
+    bool dispatchGuestBranch(uint8_t *rdram, R5900Context *ctx, const GuestBranch &branch);
     /* Group one: the trap instruction. */
     void handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encoded);
     void handleBreak(uint8_t *rdram, R5900Context *ctx);

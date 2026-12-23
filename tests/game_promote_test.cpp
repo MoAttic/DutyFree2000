@@ -30,8 +30,8 @@ static int test_main() {
     R5900Context ctx;
     uint8_t ram[2]{};
     auto call = [&](uint32_t target) {
-        return runtime.dispatchGuestBranch(ram, &ctx, target, 0, 0,
-                                           PS2Runtime::GuestBranchKind::DirectCall, "test");
+        return runtime.dispatchGuestBranch(
+            ram, &ctx, {target, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "test"});
     };
 
     assert(game_promote_select("us-2.0"));

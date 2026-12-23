@@ -3,6 +3,7 @@
 #include "fakes/fake_diagnostics.h"
 #include "gs/gs_queue.h"
 #include "gs/gs_state.h"
+#include "iop/iop_call.h"
 #include "ps2_syscalls.h"
 #include "shim.h"
 #include <cassert>
@@ -51,9 +52,8 @@ static int test_main() {
         assert(number == 0);
         ctx->pc = 17;
     };
-    host.sif_call = [](uint32_t id, uint32_t fn, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
-                       uint32_t arg) {
-        assert(id == 0 && fn == 0 && arg == 0);
+    host.sif_call = [](const IopCall &call) {
+        assert(call.id == 0 && call.fn == 0 && call.endarg == 0);
         return true;
     };
     auto game = GetGameAPI(host);

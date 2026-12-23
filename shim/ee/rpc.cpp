@@ -11,21 +11,20 @@ constexpr int kMaxZeroAnswerLogs = 60;
 } // namespace
 
 /** Routes one SIF RPC call to the IOP server that owns the id and completes it. */
-bool iop_rpc(uint32_t id, uint32_t fn, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize,
-             uint32_t endfn, uint32_t endarg) {
-    const IopCall call{id, fn, send, ssize, recv, rsize, endfn, endarg};
+bool iop_rpc(const IopCall &call) {
     if (sound_serve(call))
         return true;
     if (cd_serve(call))
         return true;
     if (mc_serve(call))
         return true;
-    if (!pad_serve(call) && recv && rsize) {
-        std::memset(ram_ptr(recv), 0, rsize); // an answer of zeros to every call not served yet
+    if (!pad_serve(call) && call.recv && call.rsize) {
+        // an answer of zeros to every call not served yet
+        std::memset(ram_ptr(call.recv), 0, call.rsize);
         static int logged = 0;
         if (logged++ < kMaxZeroAnswerLogs)
-            std::fprintf(stderr, "rpc: id 0x%08x fn %u answered with zeros\n", id, fn);
+            std::fprintf(stderr, "rpc: id 0x%08x fn %u answered with zeros\n", call.id, call.fn);
     }
-    guest::complete_rpc(endfn, endarg);
+    guest::complete_rpc(call.endfn, call.endarg);
     return true;
 }

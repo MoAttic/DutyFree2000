@@ -46,8 +46,9 @@ void Call::gvGetStringValue() {
     nested.r[4] = _mm_cvtsi32_si128(format);
     nested.r[5] = _mm_cvtsi64_si128(std::bit_cast<int64_t>(double(float(v.value) / 65536.0f)));
     nested.r[6] = _mm_cvtsi32_si128(v.name);
-    runtime->dispatchGuestBranch(ram, &nested, nested.pc, ctx->pc, getRegU32(ctx, 31),
-                                 PS2Runtime::GuestBranchKind::DirectCall, "vafmt");
+    runtime->dispatchGuestBranch(
+        ram, &nested,
+        {nested.pc, ctx->pc, getRegU32(ctx, 31), PS2Runtime::GuestBranchKind::DirectCall, "vafmt"});
     result(getRegU32(&nested, 2));
 }
 void Call::gvSetValue() {

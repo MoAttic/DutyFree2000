@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+#include "iop/iop_call.h"
 #include "native_vectors.h"
 #include "shim.h"
 namespace {
@@ -125,9 +126,8 @@ struct MemoryWindows : NativeVectors {
     static constexpr uint32_t data = 0x600000, player = 0x602000, page = 0x604000, boxes = 0x605000,
                               pads = 0x606000, links = 0x607000;
     void dependencies() {
-        imports.sif_call = [](uint32_t, uint32_t command, uint32_t, uint32_t, uint32_t, uint32_t,
-                              uint32_t, uint32_t) {
-            rpc = command;
+        imports.sif_call = [](const IopCall &call) {
+            rpc = call.fn;
             return true;
         };
         word(gv_playsound[index], 0);

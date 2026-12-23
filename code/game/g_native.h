@@ -737,8 +737,9 @@ struct Call {
         R5900Context nested = *ctx;
         nested.pc = target;
         nested.f[12] = angle;
-        runtime->dispatchGuestBranch(ram, &nested, target, ctx->pc, getRegU32(ctx, 31),
-                                     PS2Runtime::GuestBranchKind::DirectCall, "guestTrig");
+        runtime->dispatchGuestBranch(ram, &nested,
+                                     {target, ctx->pc, getRegU32(ctx, 31),
+                                      PS2Runtime::GuestBranchKind::DirectCall, "guestTrig"});
         return nested.f[0];
     }
     GuestTrig trig() {
@@ -851,8 +852,9 @@ struct Call {
         unsigned i = 4;
         for (auto value : args)
             nested.r[i++] = _mm_cvtsi64_si128(static_cast<int32_t>(value));
-        runtime->dispatchGuestBranch(ram, &nested, target, ctx->pc, getRegU32(ctx, 31),
-                                     PS2Runtime::GuestBranchKind::DirectCall, "nestedCall");
+        runtime->dispatchGuestBranch(ram, &nested,
+                                     {target, ctx->pc, getRegU32(ctx, 31),
+                                      PS2Runtime::GuestBranchKind::DirectCall, "nestedCall"});
         return getRegU32(&nested, 2);
     }
     int guestCall(uint32_t target, uint32_t first, uint32_t second = 0) {

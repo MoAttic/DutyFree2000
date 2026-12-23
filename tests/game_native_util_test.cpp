@@ -73,8 +73,9 @@ static void vectors(unsigned index, bool native) {
         reg = 12;
         for (float value : floats)
             ctx.f[reg++] = value;
-        assert(runtime.dispatchGuestBranch(ram.data(), &ctx, target | 0x80000000, 0, 0,
-                                           PS2Runtime::GuestBranchKind::DirectCall, "util"));
+        assert(runtime.dispatchGuestBranch(
+            ram.data(), &ctx,
+            {target | 0x80000000, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "util"}));
         assert(ctx.pc == 0x1234);
         ++calls;
         return _mm_cvtsi128_si64(ctx.r[2]);
@@ -200,8 +201,8 @@ static int test_main(int argc, char **argv) {
             ctx.r[4] = _mm_cvtsi32_si128(address);
             ctx.r[5] = _mm_cvtsi32_si128(0x1000);
         }
-        runtime.dispatchGuestBranch(ram.data(), &ctx, target, 0, 0,
-                                    PS2Runtime::GuestBranchKind::DirectCall, "overrun");
+        runtime.dispatchGuestBranch(
+            ram.data(), &ctx, {target, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "overrun"});
         return 1;
     }
     assert(!game_register_native_promotions("unknown"));
@@ -225,8 +226,8 @@ static int test_main(int argc, char **argv) {
         R5900Context ctx;
         uint8_t ram[1]{};
         PS2Runtime runtime(shim_imports());
-        assert(runtime.dispatchGuestBranch(ram, &ctx, target, 0, 0,
-                                           PS2Runtime::GuestBranchKind::DirectCall, "fallback"));
+        assert(runtime.dispatchGuestBranch(
+            ram, &ctx, {target, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "fallback"}));
         assert(getRegU32(&ctx, 2) == 42);
 #endif
         dfs::sys::fake_diagnostics().native_promote = true;

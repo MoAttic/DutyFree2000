@@ -6,11 +6,12 @@
 
 struct R5900Context;
 
+struct IopCall;
+
 // Addresses in a SIF call are guest addresses, including the completion callback.
 struct game_import_t {
     void (*kernel_trap)(int number, R5900Context *ctx);
-    bool (*sif_call)(uint32_t server, uint32_t fn, uint32_t send, uint32_t ssize, uint32_t recv,
-                     uint32_t rsize, uint32_t endfn, uint32_t endarg);
+    bool (*sif_call)(const IopCall &call);
     uint64_t (*mmio_read)(uint32_t addr, int width, R5900Context *ctx);
     void (*mmio_write)(uint32_t addr, int width, uint64_t value, R5900Context *ctx);
     void (*mmio_write128)(uint32_t addr, const uint8_t *data);

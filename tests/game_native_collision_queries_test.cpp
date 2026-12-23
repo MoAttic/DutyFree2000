@@ -115,9 +115,10 @@ static void vectors(unsigned index) {
             assert(bool(game_promote_lookup(target)) == native);
             auto ctx = start;
             runtime.rdram = mem.data();
-            assert(runtime.dispatchGuestBranch(mem.data(), &ctx, target | 0x80000000, 0, 0,
-                                               PS2Runtime::GuestBranchKind::DirectCall,
-                                               "collision_queries"));
+            assert(runtime.dispatchGuestBranch(mem.data(), &ctx,
+                                               {target | 0x80000000, 0, 0,
+                                                PS2Runtime::GuestBranchKind::DirectCall,
+                                                "collision_queries"}));
             assert(ctx.pc == 0x1234);
             for (int reg : {16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31})
                 assert(!std::memcmp(&ctx.r[reg], &start.r[reg], 8));

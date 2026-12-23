@@ -8,8 +8,6 @@ clean.cognitive-complexity code/game/g_promote.cpp 1
 clean.cognitive-complexity code/game/g_queries_native.cpp 1
 clean.cognitive-complexity code/game/g_stats.c 1
 clean.cognitive-complexity code/game/g_world_native.cpp 1
-clean.cognitive-complexity shim/boot/main.cpp 3
-clean.cognitive-complexity shim/boot/standalone.cpp 4
 clean.cognitive-complexity shim/gs/gs.cpp 3
 clean.cognitive-complexity shim/gs/gs_draw_state.cpp 1
 clean.cognitive-complexity tools/df_check_promoted.cpp 1
@@ -28,8 +26,6 @@ clean.function-complexity code/game/g_inflate.c 2
 clean.function-complexity code/game/g_medals.c 3
 clean.function-complexity code/game/g_promote.cpp 1
 clean.function-complexity code/game/g_world.c 1
-clean.function-complexity shim/boot/main.cpp 2
-clean.function-complexity shim/boot/standalone.cpp 2
 clean.function-complexity shim/gs/gs.cpp 4
 clean.function-complexity shim/gs/gs_draw_state.cpp 1
 clean.function-complexity shim/gs/gs_state.h 1
@@ -44,8 +40,6 @@ clean.function-complexity tools/df_vu1.cpp 1
 clean.function-size code/game/g_collision.c 3
 clean.function-size code/game/g_inflate.c 1
 clean.function-size code/game/g_medals.c 1
-clean.function-size shim/boot/main.cpp 2
-clean.function-size shim/boot/standalone.cpp 1
 clean.function-size shim/gs/gs.cpp 2
 clean.function-size shim/gs/gs_draw_state.cpp 2
 clean.function-size shim/gs/gs_state.h 1
@@ -108,8 +102,6 @@ clean.magic-number code/game/g_world.c 78
 clean.magic-number code/game/g_world.h 3
 clean.magic-number code/game/g_world_native.cpp 72
 clean.magic-number code/game/ps2_runtime.h 10
-clean.magic-number shim/boot/main.cpp 32
-clean.magic-number shim/boot/standalone.cpp 12
 clean.magic-number shim/gs/gs.cpp 243
 clean.magic-number shim/gs/gs_draw.cpp 42
 clean.magic-number shim/gs/gs_draw_state.cpp 142
@@ -137,12 +129,8 @@ clean.parameters code/game/g_stats.c 1
 clean.parameters code/game/g_system.c 1
 clean.parameters code/game/g_util.c 1
 clean.parameters code/game/g_world.c 1
-clean.parameters shim/ee/ee.cpp 1
-clean.parameters shim/ee/rpc.cpp 1
 clean.parameters shim/gs/gs.cpp 2
 clean.parameters shim/gs/gs_state.h 1
-clean.repeated-literal shim/boot/main.cpp 2
-clean.repeated-literal shim/boot/standalone.cpp 1
 clean.repeated-literal tools/df_recomp.cpp 8
 clean.repeated-literal tools/df_tool.cpp 1
 clean.repeated-literal tools/df_ui_extract.cpp 2
@@ -202,9 +190,6 @@ clean.undocumented code/game/g_world.c 11
 clean.undocumented code/game/g_world.h 2
 clean.undocumented code/game/g_world_native.cpp 22
 clean.undocumented code/game/ps2_runtime.h 4
-clean.undocumented shim/boot/main.cpp 13
-clean.undocumented shim/boot/standalone.cpp 24
-clean.undocumented shim/boot/standalone.h 3
 clean.undocumented shim/gs/gs.cpp 16
 clean.undocumented shim/gs/gs_state.h 13
 clean.undocumented tools/df_check_promoted.cpp 6

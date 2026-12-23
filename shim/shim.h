@@ -29,8 +29,7 @@ uint32_t k_intc_mask();
 void k_intc_mask_write(uint32_t v);
 
 // rpc.cpp: the IOP servers by id. The CD ones are in cd.cpp.
-bool iop_rpc(uint32_t server_id, uint32_t fn, uint32_t send, uint32_t ssize, uint32_t recv,
-             uint32_t rsize, uint32_t endfn, uint32_t endarg);
+bool iop_rpc(const IopCall &call);
 
 // ee.cpp: the register windows and the DMA
 uint64_t mmio_read(uint32_t addr, int width, R5900Context *c);
