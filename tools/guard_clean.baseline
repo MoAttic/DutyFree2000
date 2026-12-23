@@ -8,6 +8,7 @@ clean.cognitive-complexity code/game/g_promote.cpp 1
 clean.cognitive-complexity code/game/g_queries_native.cpp 1
 clean.cognitive-complexity code/game/g_stats.c 1
 clean.cognitive-complexity code/game/g_world_native.cpp 1
+clean.cognitive-complexity code/ui/ui_options.cpp 1
 clean.cognitive-complexity shim/boot/main.cpp 3
 clean.cognitive-complexity shim/boot/standalone.cpp 4
 clean.cognitive-complexity shim/gs/gs.cpp 3

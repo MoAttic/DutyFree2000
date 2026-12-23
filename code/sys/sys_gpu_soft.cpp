@@ -24,6 +24,9 @@ constexpr float kMinQ = 1e-12f;
 /** The black opaque pixel that borders and a cleared canvas hold. */
 constexpr uint32_t kBlackPixel = kOpaqueAlphaMask;
 
+/** The color channels a blend weighs: red, green and blue. */
+constexpr uint32_t kRgbChannelCount = 3;
+
 /** The corners of a triangle. */
 constexpr size_t kCorners = 3;
 
@@ -306,7 +309,7 @@ struct DrawContext {
     /** Set when a constant fragment blends with factors that do not read the pixel's alpha, so each
      *  channel is the source term plus the pixel scaled by one weight. */
     bool blends_fast;
-    std::array<float, 3> source_term;
+    std::array<float, kRgbChannelCount> source_term;
     float dest_weight;
     uint32_t alpha_bits;
 };
@@ -351,7 +354,7 @@ void blend_constant(const DrawContext &ctx, size_t index) {
     const uint32_t old = ctx.color->color[index];
     uint32_t out = 0;
     const bool write[4] = {p.mask.r, p.mask.g, p.mask.b, p.mask.a};
-    for (uint32_t c = 0; c < 3; ++c) {
+    for (uint32_t c = 0; c < kRgbChannelCount; ++c) {
         const uint32_t shift = c * kGreenShiftBits;
         if (!write[c]) {
             out |= old & (kChannelMax << shift);
@@ -365,6 +368,51 @@ void blend_constant(const DrawContext &ctx, size_t index) {
     ctx.color->color[index] = out;
 }
 
+/** Stores a depth the pixel earned when the pipeline writes depth. */
+void commit_depth(const DrawContext &ctx, size_t index, float depth) {
+    if (ctx.pipeline->depth.write) {
+        ctx.depth->depth[index] = depth;
+    }
+}
+
+/** Blends a shaded fragment over the stored pixel and writes the channels the mask lets through. */
+void store_blended(const DrawContext &ctx, size_t index, const Color &src) {
+    const Color old = unpack(ctx.color->color[index]);
+    ctx.color->color[index] =
+        pack(masked(ctx.pipeline->mask, blend_pixel(ctx.pipeline->blend, src, old), old));
+}
+
+/** Writes a pixel of a triangle whose corners carry one value, which was shaded once. */
+void write_constant(const DrawContext &ctx, size_t index, float depth) {
+    if (!ctx.visible) {
+        return;
+    }
+    if (ctx.replaces) {
+        ctx.color->color[index] = ctx.packed;
+    } else if (ctx.blends_fast) {
+        blend_constant(ctx, index);
+    } else {
+        store_blended(ctx, index, ctx.fragment);
+    }
+    commit_depth(ctx, index, depth);
+}
+
+/** Shades and writes a pixel whose attributes vary over the triangle. */
+void write_varying(const DrawContext &ctx, size_t index, const Weights &l, float depth) {
+    Color src{};
+    const Attributes in = interpolate(ctx.tri, l);
+    if (!shade(*ctx.pipeline, ctx.texture, ctx.limits, in, src)) {
+        return;
+    }
+    if (ctx.pipeline->blend.enabled) {
+        src.r *= ctx.pipeline->blend.source_scale;
+        src.g *= ctx.pipeline->blend.source_scale;
+        src.b *= ctx.pipeline->blend.source_scale;
+    }
+    store_blended(ctx, index, src);
+    commit_depth(ctx, index, depth);
+}
+
 /** Shades, tests and writes one covered pixel. */
 void write_pixel(const DrawContext &ctx, int x, int y, const Weights &l) {
     const size_t index = size_t(y) * size_t(ctx.color->size.w) + size_t(x);
@@ -372,43 +420,10 @@ void write_pixel(const DrawContext &ctx, int x, int y, const Weights &l) {
     if (depth < 0.0f || depth > 1.0f || !depth_passes(ctx, index, depth)) {
         return;
     }
-    if (ctx.constant && ctx.replaces) {
-        if (ctx.visible) {
-            ctx.color->color[index] = ctx.packed;
-            if (ctx.pipeline->depth.write) {
-                ctx.depth->depth[index] = depth;
-            }
-        }
-        return;
-    }
-    if (ctx.constant && ctx.blends_fast) {
-        if (ctx.visible) {
-            blend_constant(ctx, index);
-            if (ctx.pipeline->depth.write) {
-                ctx.depth->depth[index] = depth;
-            }
-        }
-        return;
-    }
-    Color src = ctx.fragment;
-    if (!ctx.constant) {
-        const Attributes in = interpolate(ctx.tri, l);
-        if (!shade(*ctx.pipeline, ctx.texture, ctx.limits, in, src)) {
-            return;
-        }
-        if (ctx.pipeline->blend.enabled) {
-            src.r *= ctx.pipeline->blend.source_scale;
-            src.g *= ctx.pipeline->blend.source_scale;
-            src.b *= ctx.pipeline->blend.source_scale;
-        }
-    } else if (!ctx.visible) {
-        return;
-    }
-    const Color old = unpack(ctx.color->color[index]);
-    ctx.color->color[index] =
-        pack(masked(ctx.pipeline->mask, blend_pixel(ctx.pipeline->blend, src, old), old));
-    if (ctx.pipeline->depth.write) {
-        ctx.depth->depth[index] = depth;
+    if (ctx.constant) {
+        write_constant(ctx, index, depth);
+    } else {
+        write_varying(ctx, index, l, depth);
     }
 }
 
