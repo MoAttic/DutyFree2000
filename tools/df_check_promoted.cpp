@@ -19,6 +19,39 @@ namespace df {
 
 namespace {
 
+constexpr size_t kUnitMinColumns = 5;
+constexpr size_t kUnitNameColumn = 1;
+constexpr size_t kUnitStartColumn = 2;
+constexpr size_t kUnitEndColumn = 3;
+constexpr size_t kUnitKindColumn = 4;
+constexpr size_t kFirstVersionColumn = 2;
+constexpr int kHexBase = 16;
+
+constexpr size_t kAddressChars = 10;
+constexpr size_t kAddressDigitsStart = 2;
+constexpr uint32_t kNibbleBits = 4;
+constexpr uint32_t kHexLetterBase = 10;
+constexpr uint32_t kInstructionAlign = 4;
+constexpr uint32_t kMaxAddress = 33554432;
+
+constexpr const char *kStatusMapped = "mapped";
+constexpr const char *kStatusPromoted = "promoted";
+constexpr const char *kRangeVersion = "us-2.0";
+
+/** One checked manifest row: the symbol, its address text per version and its status. */
+struct Entry {
+    std::string name;
+    std::vector<std::string> addrs;
+    std::string status;
+};
+
+/** The address range of one game unit. */
+struct UnitRange {
+    uint32_t start;
+    uint32_t end;
+};
+
+/** Splits a line at its tab characters, keeping empty fields. */
 std::vector<std::string> split_tabs(const std::string &line) {
     std::vector<std::string> fields;
     size_t pos = 0;
@@ -34,6 +67,7 @@ std::vector<std::string> split_tabs(const std::string &line) {
     return fields;
 }
 
+/** Reads a tab separated file into rows and skips the blank lines and the comment lines. */
 std::vector<std::vector<std::string>> read_tsv(const fs::path &path) {
     std::ifstream in(path);
     if (!in)
@@ -50,45 +84,53 @@ std::vector<std::vector<std::string>> read_tsv(const fs::path &path) {
     return rows;
 }
 
+/** True when the character may sit in a C identifier, and a digit only after the first place. */
+bool is_identifier_char(char c, bool allow_digit) {
+    unsigned char u = static_cast<unsigned char>(c);
+    return u == '_' || std::isalpha(u) || (allow_digit && std::isdigit(u));
+}
+
+/** True when the text is a C identifier. */
 bool valid_symbol_name(const std::string &s) {
-    if (s.empty())
-        return false;
-    auto is_alpha_us = [](unsigned char c) { return std::isalpha(c) || c == '_'; };
-    auto is_alnum_us = [](unsigned char c) { return std::isalnum(c) || c == '_'; };
-    if (!is_alpha_us(static_cast<unsigned char>(s[0])))
+    if (s.empty() || !is_identifier_char(s[0], false))
         return false;
     for (size_t i = 1; i < s.size(); ++i) {
-        if (!is_alnum_us(static_cast<unsigned char>(s[i])))
+        if (!is_identifier_char(s[i], true))
             return false;
     }
     return true;
 }
 
+/** Reads one hex digit. Returns false when the character is not one. */
+bool hex_nibble(char c, uint32_t &nib) {
+    if (c >= '0' && c <= '9')
+        nib = static_cast<uint32_t>(c - '0');
+    else if (c >= 'a' && c <= 'f')
+        nib = static_cast<uint32_t>(kHexLetterBase + c - 'a');
+    else if (c >= 'A' && c <= 'F')
+        nib = static_cast<uint32_t>(kHexLetterBase + c - 'A');
+    else
+        return false;
+    return true;
+}
+
+/** Reads an address written as 0x and eight hex digits. Returns false when it is not one. */
 bool parse_hex_addr(const std::string &raw, uint32_t &out) {
-    if (raw.size() != 10 || raw[0] != '0' || raw[1] != 'x')
+    if (raw.size() != kAddressChars || raw[0] != '0' || raw[1] != 'x')
         return false;
     uint32_t val = 0;
-    for (size_t i = 2; i < 10; ++i) {
-        char c = raw[i];
+    for (size_t i = kAddressDigitsStart; i < raw.size(); ++i) {
         uint32_t nib = 0;
-        if (c >= '0' && c <= '9')
-            nib = static_cast<uint32_t>(c - '0');
-        else if (c >= 'a' && c <= 'f')
-            nib = static_cast<uint32_t>(10 + c - 'a');
-        else if (c >= 'A' && c <= 'F')
-            nib = static_cast<uint32_t>(10 + c - 'A');
-        else
+        if (!hex_nibble(raw[i], nib))
             return false;
-        val = (val << 4) | nib;
+        val = (val << kNibbleBits) | nib;
     }
     out = val;
     return true;
 }
 
-} // namespace
-
-PromotedSummary check_and_emit_promoted(const fs::path &manifest_path, const fs::path &data_dir,
-                                        const std::optional<fs::path> &emit_path) {
+/** The version ids of the versions registry in file order. */
+std::vector<std::string> load_version_ids(const fs::path &data_dir) {
     std::ifstream vstream(data_dir / "versions.json");
     if (!vstream)
         throw std::runtime_error("cannot open versions.json");
@@ -97,117 +139,157 @@ PromotedSummary check_and_emit_promoted(const fs::path &manifest_path, const fs:
     for (auto it = vjson.at("versions").begin(); it != vjson.at("versions").end(); ++it) {
         versions.push_back(it.key());
     }
+    return versions;
+}
 
+/** The address range of every game unit of the units file by unit name. */
+std::map<std::string, UnitRange> load_game_ranges(const fs::path &data_dir) {
     auto unit_rows = read_tsv(data_dir / "units.tsv");
-    std::map<std::string, std::pair<uint32_t, uint32_t>> ranges;
+    std::map<std::string, UnitRange> ranges;
     for (size_t i = 1; i < unit_rows.size(); ++i) {
         const auto &r = unit_rows[i];
-        if (r.size() >= 5 && r[4] == "game" && !r[2].empty() && !r[3].empty()) {
-            uint32_t start = static_cast<uint32_t>(std::stoul(r[2], nullptr, 16));
-            uint32_t end = static_cast<uint32_t>(std::stoul(r[3], nullptr, 16));
-            ranges[r[1]] = {start, end};
+        if (r.size() >= kUnitMinColumns && r[kUnitKindColumn] == "game" &&
+            !r[kUnitStartColumn].empty() && !r[kUnitEndColumn].empty()) {
+            uint32_t start =
+                static_cast<uint32_t>(std::stoul(r[kUnitStartColumn], nullptr, kHexBase));
+            uint32_t end = static_cast<uint32_t>(std::stoul(r[kUnitEndColumn], nullptr, kHexBase));
+            ranges[r[kUnitNameColumn]] = UnitRange{start, end};
         }
     }
+    return ranges;
+}
 
-    auto manifest_rows = read_tsv(manifest_path);
+/** Throws unless the manifest starts with the header of the symbol, unit, versions and status. */
+void check_header(const std::vector<std::vector<std::string>> &manifest_rows,
+                  const std::vector<std::string> &versions) {
     std::vector<std::string> expected_header;
     expected_header.push_back("symbol");
     expected_header.push_back("unit");
     for (const auto &v : versions)
         expected_header.push_back(v);
     expected_header.push_back("status");
-    if (manifest_rows.empty() || manifest_rows[0] != expected_header) {
-        std::ostringstream os;
-        os << "expected header ";
-        for (size_t i = 0; i < expected_header.size(); ++i) {
-            if (i)
-                os << '\t';
-            os << expected_header[i];
-        }
-        throw std::runtime_error(os.str());
+    if (!manifest_rows.empty() && manifest_rows[0] == expected_header)
+        return;
+    std::ostringstream os;
+    os << "expected header ";
+    for (size_t i = 0; i < expected_header.size(); ++i) {
+        if (i)
+            os << '\t';
+        os << expected_header[i];
     }
+    throw std::runtime_error(os.str());
+}
 
-    std::vector<std::set<uint32_t>> seen(versions.size());
-    std::set<std::string> seen_symbols;
-    struct Entry {
-        std::string name;
-        std::vector<std::string> addrs;
-        std::string status;
-    };
-    std::vector<Entry> entries;
+/** Checks the rows of the manifest against the registry and keeps what it has seen so far. */
+class RowChecker {
+  public:
+    /** Starts a check over the versions and the game unit ranges. */
+    RowChecker(const std::vector<std::string> &versions,
+               const std::map<std::string, UnitRange> &ranges)
+        : versions_(versions), ranges_(ranges), seen_(versions.size()) {}
 
-    for (size_t ri = 1; ri < manifest_rows.size(); ++ri) {
-        const auto &row = manifest_rows[ri];
-        if (row.size() != expected_header.size())
+    /** Validates one manifest row and returns its entry. Throws on the first defect. */
+    Entry check(const std::vector<std::string> &row) {
+        if (row.size() != versions_.size() + kFirstVersionColumn + 1)
             throw std::runtime_error("unexpected field count");
         const std::string &symbol = row[0];
-        const std::string &unit = row[1];
         const std::string &status = row.back();
-
         if (!valid_symbol_name(symbol))
             throw std::runtime_error("invalid symbol " + symbol);
-        if (!seen_symbols.insert(symbol).second)
+        if (!seen_symbols_.insert(symbol).second)
             throw std::runtime_error("duplicate symbol " + symbol);
-        auto uit = ranges.find(unit);
-        if (uit == ranges.end())
-            throw std::runtime_error("invalid game unit " + unit);
-        if (status != "mapped" && status != "promoted")
+        auto uit = ranges_.find(row[1]);
+        if (uit == ranges_.end())
+            throw std::runtime_error("invalid game unit " + row[1]);
+        if (status != kStatusMapped && status != kStatusPromoted)
             throw std::runtime_error(symbol + ": invalid status " + status);
-
-        auto [start, end] = uit->second;
         std::vector<std::string> addrs;
-        addrs.reserve(versions.size());
-        for (size_t vi = 0; vi < versions.size(); ++vi) {
-            const std::string &raw = row[2 + vi];
-            uint32_t addr = 0;
-            if (!parse_hex_addr(raw, addr))
-                throw std::runtime_error(symbol + ": invalid address " + raw);
-            if (addr % 4 != 0)
-                throw std::runtime_error(symbol + ": unaligned address " + raw);
-            if (addr == 0 || addr >= 32u * 1024u * 1024u ||
-                (versions[vi] == "us-2.0" && (addr < start || addr >= end))) {
-                throw std::runtime_error(symbol + ": address out of range for " + versions[vi]);
-            }
-            if (!seen[vi].insert(addr).second) {
-                throw std::runtime_error(symbol + ": duplicate address for " + versions[vi]);
-            }
+        addrs.reserve(versions_.size());
+        for (size_t vi = 0; vi < versions_.size(); ++vi) {
+            const std::string &raw = row[kFirstVersionColumn + vi];
+            check_address(symbol, vi, raw, uit->second);
             addrs.push_back(raw);
         }
-        entries.push_back(Entry{symbol, std::move(addrs), status});
+        return Entry{symbol, std::move(addrs), status};
     }
 
-    if (emit_path) {
-        std::ofstream out(*emit_path);
-        if (!out)
-            throw std::runtime_error("cannot write " + emit_path->string());
-        out << "constexpr std::string_view versions[] = {";
-        for (size_t i = 0; i < versions.size(); ++i) {
+  private:
+    /** Validates the address of a symbol in one version and records it as seen. */
+    void check_address(const std::string &symbol, size_t vi, const std::string &raw,
+                       const UnitRange &range) {
+        uint32_t addr = 0;
+        if (!parse_hex_addr(raw, addr))
+            throw std::runtime_error(symbol + ": invalid address " + raw);
+        if (addr % kInstructionAlign != 0)
+            throw std::runtime_error(symbol + ": unaligned address " + raw);
+        if (addr == 0 || addr >= kMaxAddress ||
+            (versions_[vi] == kRangeVersion && (addr < range.start || addr >= range.end))) {
+            throw std::runtime_error(symbol + ": address out of range for " + versions_[vi]);
+        }
+        if (!seen_[vi].insert(addr).second) {
+            throw std::runtime_error(symbol + ": duplicate address for " + versions_[vi]);
+        }
+    }
+
+    const std::vector<std::string> &versions_;
+    const std::map<std::string, UnitRange> &ranges_;
+    std::vector<std::set<uint32_t>> seen_;
+    std::set<std::string> seen_symbols_;
+};
+
+/** Writes the versions list and the symbol table of the checked entries as source text. */
+void write_symbols(const fs::path &path, const std::vector<std::string> &versions,
+                   const std::vector<Entry> &entries) {
+    std::ofstream out(path);
+    if (!out)
+        throw std::runtime_error("cannot write " + path.string());
+    out << "constexpr std::string_view versions[] = {";
+    for (size_t i = 0; i < versions.size(); ++i) {
+        if (i)
+            out << ", ";
+        out << nlohmann::json(versions[i]).dump();
+    }
+    out << "};\n";
+    out << "struct Symbol { std::string_view name; uint32_t address[std::size(versions)]; "
+           "game_native_fn handler; };\n";
+    out << "constexpr std::array<Symbol, " << entries.size() << "> symbols = {{\n";
+    for (const auto &e : entries) {
+        out << "    {\"" << e.name << "\", {";
+        for (size_t i = 0; i < e.addrs.size(); ++i) {
             if (i)
                 out << ", ";
-            out << nlohmann::json(versions[i]).dump();
+            out << e.addrs[i];
         }
-        out << "};\n";
-        out << "struct Symbol { std::string_view name; uint32_t address[std::size(versions)]; "
-               "game_native_fn handler; };\n";
-        out << "constexpr std::array<Symbol, " << entries.size() << "> symbols = {{\n";
-        for (const auto &e : entries) {
-            out << "    {\"" << e.name << "\", {";
-            for (size_t i = 0; i < e.addrs.size(); ++i) {
-                if (i)
-                    out << ", ";
-                out << e.addrs[i];
-            }
-            out << "}, " << (e.status == "promoted" ? ("invoke<&Call::" + e.name + ">") : "nullptr")
-                << "},\n";
-        }
-        out << "}};\n";
+        out << "}, "
+            << (e.status == kStatusPromoted ? ("invoke<&Call::" + e.name + ">") : "nullptr")
+            << "},\n";
     }
+    out << "}};\n";
+}
+
+} // namespace
+
+PromotedSummary check_and_emit_promoted(const fs::path &manifest_path, const fs::path &data_dir,
+                                        const std::optional<fs::path> &emit_path) {
+    std::vector<std::string> versions = load_version_ids(data_dir);
+    auto ranges = load_game_ranges(data_dir);
+    auto manifest_rows = read_tsv(manifest_path);
+    check_header(manifest_rows, versions);
+
+    RowChecker checker(versions, ranges);
+    std::vector<Entry> entries;
+    for (size_t ri = 1; ri < manifest_rows.size(); ++ri) {
+        entries.push_back(checker.check(manifest_rows[ri]));
+    }
+    if (emit_path)
+        write_symbols(*emit_path, versions, entries);
     return PromotedSummary{entries.size(), versions.size()};
 }
 
 } // namespace df
 
 #ifdef DF_CHECK_PROMOTED_MAIN
+/** Checks the promoted manifest and writes the symbol table when asked. Exits 1 on a defect. */
 int main(int argc, char **argv) {
     fs::path manifest;
     fs::path data_dir;

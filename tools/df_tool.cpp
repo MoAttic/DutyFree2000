@@ -5,124 +5,182 @@
 #include "df_ui_extract.h"
 #include "df_versions.h"
 #include "df_vu1.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
 
 namespace {
 
+constexpr int kExitFailure = 1;
+constexpr int kExitUsage = 2;
+
+constexpr const char *kVersionFlag = "--version";
+constexpr const char *kDataDirFlag = "--data-dir";
+constexpr const char *kDiscOutFlag = "--disc-out";
+constexpr const char *kElfFlag = "--elf";
+constexpr const char *kImageFlag = "--image";
+constexpr const char *kUnitsFlag = "--units";
+constexpr const char *kRootFlag = "--root";
+
+constexpr const char *kChangelogFileFlag = "--changelog-file";
+constexpr const char *kRulesFlag = "--rules";
+constexpr const char *kRepoFlag = "--repo";
+constexpr const char *kAttestationIdFlag = "--attestation-id";
+constexpr const char *kYaraxReceiptFlag = "--yarax-receipt";
+constexpr const char *kAttestationReceiptFlag = "--attestation-receipt";
+constexpr std::string_view kReleaseFlags[] = {kChangelogFileFlag, kRulesFlag,
+                                              kRepoFlag,          kAttestationIdFlag,
+                                              kYaraxReceiptFlag,  kAttestationReceiptFlag};
+
+constexpr size_t kReleaseActionArg = 0;
+constexpr size_t kReleaseTagArg = 1;
+constexpr size_t kReleaseDirArg = 2;
+constexpr size_t kReleaseHeadArgs = 3;
+
+/** A command line split into the flags that take a value and the positional arguments. */
+struct ParsedArgs {
+    std::vector<std::pair<std::string, std::string>> flags;
+    std::vector<std::string> pos;
+
+    /** The value of the last occurrence of a flag, or nothing when the flag is absent. */
+    std::optional<std::string> last(std::string_view name) const {
+        std::optional<std::string> value;
+        for (const auto &[flag, text] : flags) {
+            if (flag == name)
+                value = text;
+        }
+        return value;
+    }
+
+    /** Every value of a flag in command line order. */
+    std::vector<std::string> all(std::string_view name) const {
+        std::vector<std::string> values;
+        for (const auto &[flag, text] : flags) {
+            if (flag == name)
+                values.push_back(text);
+        }
+        return values;
+    }
+};
+
+/** Splits the arguments. A known flag with a value after it is a flag, anything else is positional.
+ */
+ParsedArgs parse_args(const std::vector<std::string> &args,
+                      std::initializer_list<std::string_view> known) {
+    ParsedArgs parsed;
+    for (size_t i = 0; i < args.size(); ++i) {
+        bool is_flag =
+            i + 1 < args.size() && std::find(known.begin(), known.end(), args[i]) != known.end();
+        if (is_flag) {
+            parsed.flags.emplace_back(args[i], args[i + 1]);
+            ++i;
+        } else {
+            parsed.pos.push_back(args[i]);
+        }
+    }
+    return parsed;
+}
+
+/** The repository folder that the build recorded. */
 fs::path default_repo_root() {
     return fs::path(DF_SOURCE_DIR);
 }
 
+/** The path that a flag names, or the fallback when the flag is absent. */
+fs::path path_flag(const ParsedArgs &parsed, std::string_view name, const fs::path &fallback) {
+    auto value = parsed.last(name);
+    return value ? fs::path(*value) : fallback;
+}
+
+/** Runs the setup command: unpacks a disc or ELF into a folder. Returns the exit code. */
 int cmd_setup(const std::vector<std::string> &args) {
-    std::optional<std::string> want_ver;
-    std::optional<fs::path> disc_out;
-    fs::path data_dir = default_repo_root() / "data";
-    std::vector<std::string> pos;
-    for (size_t i = 0; i < args.size(); ++i) {
-        if (args[i] == "--version" && i + 1 < args.size())
-            want_ver = args[++i];
-        else if (args[i] == "--disc-out" && i + 1 < args.size())
-            disc_out = args[++i];
-        else if (args[i] == "--data-dir" && i + 1 < args.size())
-            data_dir = args[++i];
-        else
-            pos.push_back(args[i]);
-    }
-    if (pos.size() != 2) {
+    ParsedArgs parsed = parse_args(args, {kVersionFlag, kDiscOutFlag, kDataDirFlag});
+    if (parsed.pos.size() != 2) {
         std::cerr << "usage: df_tool setup [--version V] [--disc-out P] <input> <out_dir>\n";
-        return 2;
+        return kExitUsage;
     }
-    df::run_setup(pos[0], pos[1], want_ver, disc_out, data_dir);
+    std::optional<fs::path> disc_out;
+    if (auto value = parsed.last(kDiscOutFlag))
+        disc_out = fs::path(*value);
+    fs::path data_dir = path_flag(parsed, kDataDirFlag, default_repo_root() / "data");
+    df::run_setup(parsed.pos[0], parsed.pos[1], parsed.last(kVersionFlag), disc_out, data_dir);
     return 0;
 }
 
-int cmd_vu1_recomp(const std::vector<std::string> &args) {
-    std::optional<fs::path> elf_path;
-    std::vector<fs::path> images;
-    fs::path units_path = default_repo_root() / "data/units.tsv";
-    std::vector<std::string> pos;
-    for (size_t i = 0; i < args.size(); ++i) {
-        if (args[i] == "--elf" && i + 1 < args.size())
-            elf_path = args[++i];
-        else if (args[i] == "--image" && i + 1 < args.size())
-            images.emplace_back(args[++i]);
-        else if (args[i] == "--units" && i + 1 < args.size())
-            units_path = args[++i];
-        else
-            pos.push_back(args[i]);
+/** Reads each image file into a VU1 program named after the file. */
+std::vector<df::Vu1Program> read_image_programs(const std::vector<std::string> &images) {
+    std::vector<df::Vu1Program> progs;
+    for (const auto &name : images) {
+        fs::path p(name);
+        std::ifstream in(p, std::ios::binary);
+        if (!in)
+            throw std::runtime_error("cannot open image " + p.string());
+        std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)),
+                                 std::istreambuf_iterator<char>());
+        progs.push_back(df::Vu1Program{p.stem().string(), 0, std::move(buf)});
     }
-    if (pos.size() != 1 || (elf_path.has_value() == !images.empty())) {
+    return progs;
+}
+
+/** Runs the vu1-recomp command: writes the generated VU1 source. Returns the exit code. */
+int cmd_vu1_recomp(const std::vector<std::string> &args) {
+    ParsedArgs parsed = parse_args(args, {kElfFlag, kImageFlag, kUnitsFlag});
+    std::optional<std::string> elf_path = parsed.last(kElfFlag);
+    std::vector<std::string> images = parsed.all(kImageFlag);
+    if (parsed.pos.size() != 1 || (elf_path.has_value() == !images.empty())) {
         std::cerr << "usage: df_tool vu1-recomp (--elf <elf> | --image <img>...) <output>\n";
-        return 2;
+        return kExitUsage;
     }
     std::vector<df::Vu1Program> progs;
     if (elf_path) {
+        fs::path units_path = path_flag(parsed, kUnitsFlag, default_repo_root() / "data/units.tsv");
         progs = df::vu1_extract(df::Elf::from_file(*elf_path), units_path);
     } else {
-        for (const auto &p : images) {
-            std::ifstream in(p, std::ios::binary);
-            if (!in)
-                throw std::runtime_error("cannot open image " + p.string());
-            std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)),
-                                     std::istreambuf_iterator<char>());
-            progs.push_back(df::Vu1Program{p.stem().string(), 0, std::move(buf)});
-        }
+        progs = read_image_programs(images);
     }
-    std::ofstream out(pos[0]);
+    std::ofstream out(parsed.pos[0]);
     if (!out)
-        throw std::runtime_error("cannot write " + pos[0]);
+        throw std::runtime_error("cannot write " + parsed.pos[0]);
     out << df::vu1_generate(progs);
     return 0;
 }
 
+/** Runs the extract-ui command: writes the UI archive of a disc. Returns the exit code. */
 int cmd_extract_ui(const std::vector<std::string> &args) {
-    std::optional<std::string> want_ver;
-    fs::path data_dir = default_repo_root() / "data";
-    std::vector<std::string> pos;
-    for (size_t i = 0; i < args.size(); ++i) {
-        if (args[i] == "--version" && i + 1 < args.size())
-            want_ver = args[++i];
-        else if (args[i] == "--data-dir" && i + 1 < args.size())
-            data_dir = args[++i];
-        else
-            pos.push_back(args[i]);
-    }
-    if (pos.size() != 2) {
+    ParsedArgs parsed = parse_args(args, {kVersionFlag, kDataDirFlag});
+    if (parsed.pos.size() != 2) {
         std::cerr << "usage: df_tool extract-ui [--version V] <disc> <archive.tsui>\n";
-        return 2;
+        return kExitUsage;
     }
-    size_t count = df::write_ui_archive(pos[0], pos[1], want_ver, data_dir);
+    fs::path data_dir = path_flag(parsed, kDataDirFlag, default_repo_root() / "data");
+    size_t count =
+        df::write_ui_archive(parsed.pos[0], parsed.pos[1], parsed.last(kVersionFlag), data_dir);
     std::cout << "Extracted " << count << " UI archive records\n";
     return 0;
 }
 
+/** Runs the build command: builds the game from a disc or ELF. Returns the exit code. */
 int cmd_build(const std::vector<std::string> &args) {
-    std::optional<std::string> want_ver;
-    fs::path repo_root = default_repo_root();
-    std::vector<std::string> pos;
-    for (size_t i = 0; i < args.size(); ++i) {
-        if (args[i] == "--version" && i + 1 < args.size())
-            want_ver = args[++i];
-        else if (args[i] == "--root" && i + 1 < args.size())
-            repo_root = args[++i];
-        else
-            pos.push_back(args[i]);
-    }
-    if (pos.size() != 2) {
+    ParsedArgs parsed = parse_args(args, {kVersionFlag, kRootFlag});
+    if (parsed.pos.size() != 2) {
         std::cerr << "usage: df_tool build [--version V] <disc_or_elf> <work_dir>\n";
-        return 2;
+        return kExitUsage;
     }
-    return df::run_full_build(repo_root, pos[0], pos[1], want_ver);
+    fs::path repo_root = path_flag(parsed, kRootFlag, default_repo_root());
+    return df::run_full_build(repo_root, parsed.pos[0], parsed.pos[1], parsed.last(kVersionFlag));
 }
 
+/** Reads a whole file as text. Throws when it cannot be opened. */
 std::string read_file(const fs::path &path) {
     std::ifstream in(path, std::ios::binary);
     if (!in)
@@ -130,77 +188,96 @@ std::string read_file(const fs::path &path) {
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
+/** Reads the flags after the release action, tag and folder. Throws on an unknown or open flag. */
+std::map<std::string, std::string> parse_release_options(const std::vector<std::string> &args) {
+    std::map<std::string, std::string> options;
+    for (size_t i = kReleaseHeadArgs; i < args.size(); ++i) {
+        bool known = std::find(std::begin(kReleaseFlags), std::end(kReleaseFlags), args[i]) !=
+                     std::end(kReleaseFlags);
+        if (!known || i + 1 >= args.size())
+            throw std::runtime_error("Unknown or incomplete release option " + args[i]);
+        options[args[i]] = args[i + 1];
+        ++i;
+    }
+    return options;
+}
+
+/** The value of a release flag, or empty text when the flag is absent. */
+std::string release_option(const std::map<std::string, std::string> &options, const char *flag) {
+    auto it = options.find(flag);
+    return it == options.end() ? std::string() : it->second;
+}
+
+/** Prints the release notes. Throws unless both receipt flags are present. */
+void print_release_notes(const fs::path &dir, const std::string &tag,
+                         const std::map<std::string, std::string> &options) {
+    std::string yarax = release_option(options, kYaraxReceiptFlag);
+    std::string attestation = release_option(options, kAttestationReceiptFlag);
+    if (yarax.empty() || attestation.empty()) {
+        throw std::runtime_error("release notes needs --yarax-receipt and --attestation-receipt");
+    }
+    std::string changelog;
+    std::string changelog_path = release_option(options, kChangelogFileFlag);
+    if (!changelog_path.empty())
+        changelog = read_file(changelog_path);
+    std::cout << df::release_notes(dir, tag, read_file(yarax), read_file(attestation), changelog);
+}
+
+/** Runs the scan, attest or notes action of the release command. Returns the exit code. */
+int run_release_action(const std::vector<std::string> &args) {
+    const std::string &action = args[kReleaseActionArg];
+    const std::string &tag = args[kReleaseTagArg];
+    fs::path dir = args[kReleaseDirArg];
+    auto options = parse_release_options(args);
+    if (action == "scan") {
+        std::string rules = release_option(options, kRulesFlag);
+        if (rules.empty())
+            throw std::runtime_error("release scan needs --rules");
+        std::cout << df::release_scan(dir, tag, rules);
+        return 0;
+    }
+    if (action == "attest") {
+        std::cout << df::release_attest(dir, tag, release_option(options, kRepoFlag),
+                                        release_option(options, kAttestationIdFlag));
+        return 0;
+    }
+    if (action == "notes") {
+        print_release_notes(dir, tag, options);
+        return 0;
+    }
+    std::cerr << "unknown release action: " << action << "\n";
+    return kExitUsage;
+}
+
+/** Runs the release command: the changelog, scan, attest and notes actions. Returns the exit code.
+ */
 int cmd_release(const std::vector<std::string> &args) {
-    if (!args.empty() && args[0] == "changelog") {
+    if (!args.empty() && args[kReleaseActionArg] == "changelog") {
         // Reads commit subjects on stdin and writes bullet entries.
         std::string subjects((std::istreambuf_iterator<char>(std::cin)),
                              std::istreambuf_iterator<char>());
         std::cout << df::release_changelog(subjects);
         return 0;
     }
-    if (args.size() < 3) {
+    if (args.size() < kReleaseHeadArgs) {
         std::cerr
             << "usage: df_tool release scan <tag> <dir> --rules F\n"
                "       df_tool release attest <tag> <dir> --repo OWNER/NAME --attestation-id ID\n"
                "       df_tool release notes <tag> <dir> --yarax-receipt F --attestation-receipt F"
                " [--changelog-file F]\n"
                "       df_tool release changelog < subjects\n";
-        return 2;
+        return kExitUsage;
     }
-    std::string action = args[0];
-    std::string tag = args[1];
-    fs::path dir = args[2];
-    fs::path changelog_path, rules_path, yarax_path, attestation_path;
-    std::string repo, attestation_id;
-    for (size_t i = 3; i < args.size(); ++i) {
-        bool more = i + 1 < args.size();
-        if (args[i] == "--changelog-file" && more)
-            changelog_path = args[++i];
-        else if (args[i] == "--rules" && more)
-            rules_path = args[++i];
-        else if (args[i] == "--repo" && more)
-            repo = args[++i];
-        else if (args[i] == "--attestation-id" && more)
-            attestation_id = args[++i];
-        else if (args[i] == "--yarax-receipt" && more)
-            yarax_path = args[++i];
-        else if (args[i] == "--attestation-receipt" && more)
-            attestation_path = args[++i];
-        else
-            throw std::runtime_error("Unknown or incomplete release option " + args[i]);
-    }
-    if (action == "scan") {
-        if (rules_path.empty())
-            throw std::runtime_error("release scan needs --rules");
-        std::cout << df::release_scan(dir, tag, rules_path);
-        return 0;
-    }
-    if (action == "attest") {
-        std::cout << df::release_attest(dir, tag, repo, attestation_id);
-        return 0;
-    }
-    if (action == "notes") {
-        if (yarax_path.empty() || attestation_path.empty()) {
-            throw std::runtime_error(
-                "release notes needs --yarax-receipt and --attestation-receipt");
-        }
-        std::string changelog;
-        if (!changelog_path.empty())
-            changelog = read_file(changelog_path);
-        std::cout << df::release_notes(dir, tag, read_file(yarax_path), read_file(attestation_path),
-                                       changelog);
-        return 0;
-    }
-    std::cerr << "unknown release action: " << action << "\n";
-    return 2;
+    return run_release_action(args);
 }
 
 } // namespace
 
+/** Runs the df_tool command that the first argument names. Returns the exit code. */
 int main(int argc, char **argv) {
     if (argc < 2) {
         std::cerr << "usage: df_tool <setup|vu1-recomp|extract-ui|build|release> ...\n";
-        return 2;
+        return kExitUsage;
     }
     std::string sub = argv[1];
     std::vector<std::string> args(argv + 2, argv + argc);
@@ -216,9 +293,9 @@ int main(int argc, char **argv) {
         if (sub == "release")
             return cmd_release(args);
         std::cerr << "unknown command: " << sub << "\n";
-        return 2;
+        return kExitUsage;
     } catch (const std::exception &e) {
         std::cerr << sub << ": " << e.what() << "\n";
-        return 1;
+        return kExitFailure;
     }
 }
