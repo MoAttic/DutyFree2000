@@ -12,6 +12,8 @@
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_time.h"
+#include <cctype>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -36,6 +38,33 @@ void shim_syscall(int n, const std::string &name) {
     g_sysnames[n] = name;
 }
 
+/** The radix of the syscall numbers in the name file. */
+static constexpr int kDecimalBase = 10;
+
+/** Reads a syscall number, white space and a name of at most kNameBytes - 1 characters from a line
+ * of the name file. Tells whether the line holds both. */
+static bool parse_syscall_line(const char *line, int &number, std::string &name) {
+    char *end = nullptr;
+    const long value = std::strtol(line, &end, kDecimalBase);
+    if (end == line || value < INT_MIN || value > INT_MAX) {
+        return false;
+    }
+    while (std::isspace(static_cast<unsigned char>(*end))) {
+        ++end;
+    }
+    size_t length = 0;
+    while (end[length] && !std::isspace(static_cast<unsigned char>(end[length])) &&
+           length < kNameBytes - 1) {
+        ++length;
+    }
+    if (length == 0) {
+        return false;
+    }
+    number = static_cast<int>(value);
+    name.assign(end, length);
+    return true;
+}
+
 /** Loads the number to name table of the syscalls from a tab separated file. */
 void shim_load_names(const char *path) {
     FILE *f = std::fopen(path, "r");
@@ -44,13 +73,13 @@ void shim_load_names(const char *path) {
     }
     char line[kLineBytes];
     while (std::fgets(line, sizeof line, f)) {
-        int n;
-        char name[kNameBytes];
-        if (std::sscanf(line, "%d\t%127s", &n, name) == 2) {
+        int n = 0;
+        std::string name;
+        if (parse_syscall_line(line, n, name)) {
             g_sysnames[n] = name;
         }
     }
-    std::fclose(f);
+    (void)std::fclose(f);
 }
 
 /** Writes the table of register window accesses to a tab separated file. */
@@ -59,13 +88,13 @@ void shim_dump_trace(const char *path) {
     if (!f) {
         return;
     }
-    std::fprintf(f, "address\twidth\taccess\tcount\tfirst_pc\n");
+    (void)std::fprintf(f, "address\twidth\taccess\tcount\tfirst_pc\n");
     for (auto &kv : g_win) {
-        std::fprintf(f, "0x%08x\t%d\t%s\t%llu\t0x%08x\n", kv.first.first, kv.first.second >> 1,
-                     (kv.first.second & 1) ? "w" : "r", (unsigned long long)kv.second.n,
-                     kv.second.first_pc);
+        (void)std::fprintf(f, "0x%08x\t%d\t%s\t%llu\t0x%08x\n", kv.first.first,
+                           kv.first.second >> 1, (kv.first.second & 1) ? "w" : "r",
+                           (unsigned long long)kv.second.n, kv.second.first_pc);
     }
-    std::fclose(f);
+    (void)std::fclose(f);
 }
 
 /** Sets how many checkpoints a run may take before it stops. */
@@ -82,20 +111,20 @@ void shim_set_calltrace(const char *p, unsigned long long n) {
 /** Prints the state of the run: recent calls, trap counts and the device counters. */
 void shim_report(FILE *f) {
     if (g_rt && g_rt->interpretedPC) {
-        std::fprintf(f, "interpreter: branch 0x%08x, %llu promoted calls\n", g_rt->interpretedPC,
-                     (unsigned long long)g_rt->nativeCalls);
+        (void)std::fprintf(f, "interpreter: branch 0x%08x, %llu promoted calls\n",
+                           g_rt->interpretedPC, (unsigned long long)g_rt->nativeCalls);
     }
     sound_log_state("report");
-    std::fprintf(f, "recent calls:");
+    (void)std::fprintf(f, "recent calls:");
     for (int i = 0; i < kRingSlots; ++i) {
-        std::fprintf(f, " %x", g_ring[(g_ringi + (uint32_t)i) & kRingMask]);
+        (void)std::fprintf(f, " %x", g_ring[(g_ringi + (uint32_t)i) & kRingMask]);
     }
-    std::fprintf(f, "\n");
-    std::fprintf(f, "traps:");
+    (void)std::fprintf(f, "\n");
+    (void)std::fprintf(f, "traps:");
     for (auto &kv : g_trapcount) {
-        std::fprintf(f, " %s x%llu", kv.first.c_str(), (unsigned long long)kv.second);
+        (void)std::fprintf(f, " %s x%llu", kv.first.c_str(), (unsigned long long)kv.second);
     }
-    std::fprintf(f, "\n");
+    (void)std::fprintf(f, "\n");
     gs_stats(f);
     vif_stats(f);
     vu1_report(f);
@@ -103,9 +132,9 @@ void shim_report(FILE *f) {
 
 /** Stops the run with the boot-missing line, the access table and the state report. */
 [[noreturn]] void shim_missing(const std::string &what) {
-    std::fprintf(stderr, "boot-missing: %s (pc 0x%08x, %llu guest calls, %llu traps)\n",
-                 what.c_str(), g_lastpc, g_rt ? (unsigned long long)g_rt->guestCalls : 0ull,
-                 g_rt ? (unsigned long long)g_rt->syscalls : 0ull);
+    (void)std::fprintf(stderr, "boot-missing: %s (pc 0x%08x, %llu guest calls, %llu traps)\n",
+                       what.c_str(), g_lastpc, g_rt ? (unsigned long long)g_rt->guestCalls : 0ull,
+                       g_rt ? (unsigned long long)g_rt->syscalls : 0ull);
     shim_dump_trace(kTraceFile);
     shim_report(stderr);
     std::exit(kExitBootMissing);
@@ -176,11 +205,12 @@ uint64_t shim_work_ns() {
 /** Counts one checkpoint and stops the run when the limit is passed. */
 bool PS2Runtime::eeCheckpointDue() {
     if (++g_checkpoints > g_limit) {
-        std::fprintf(stderr,
-                     "boot-limit: %llu checkpoints, %llu guest calls, %llu traps, last pc 0x%08x, "
-                     "%llu vsyncs\n",
-                     (unsigned long long)g_checkpoints, (unsigned long long)guestCalls,
-                     (unsigned long long)syscalls, g_lastpc, (unsigned long long)k_vblank_count());
+        (void)std::fprintf(
+            stderr,
+            "boot-limit: %llu checkpoints, %llu guest calls, %llu traps, last pc 0x%08x, "
+            "%llu vsyncs\n",
+            (unsigned long long)g_checkpoints, (unsigned long long)guestCalls,
+            (unsigned long long)syscalls, g_lastpc, (unsigned long long)k_vblank_count());
         shim_dump_trace(kTraceFile);
         shim_report(stderr);
         std::exit(0);
@@ -206,9 +236,10 @@ void trace_call(uint32_t target) {
     g_lastpc = target;
     g_ring[g_ringi++ & kRingMask] = target;
     if (g_calltrace && g_calltrace_n) {
-        std::fprintf(g_calltrace, "%llu %08x\n", (unsigned long long)k_vblank_count(), target);
+        (void)std::fprintf(g_calltrace, "%llu %08x\n", (unsigned long long)k_vblank_count(),
+                           target);
         if (--g_calltrace_n == 0) {
-            std::fflush(g_calltrace);
+            (void)std::fflush(g_calltrace);
         }
     }
 }
@@ -235,7 +266,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const Gues
     auto fn = native ? native : table_function(t);
     if (!fn) {
         char b[kShortMessageBytes];
-        std::snprintf(b, sizeof b, "no function at 0x%08x", t);
+        (void)std::snprintf(b, sizeof b, "no function at 0x%08x", t);
         missing(ctx, b);
     }
     if (native) {
@@ -253,9 +284,9 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const Gues
     while (!native && at_resume_label(ctx, entry_ra, fn)) {
         static int nr = 0;
         if (nr++ < 1) {
-            std::fprintf(stderr,
-                         "run: a self recursive call of function 0x%08x resumed at 0x%08x\n", t,
-                         ctx->pc);
+            (void)std::fprintf(stderr,
+                               "run: a self recursive call of function 0x%08x resumed at 0x%08x\n",
+                               t, ctx->pc);
         }
         fn(ram, ctx, this);
     }
@@ -275,7 +306,7 @@ void PS2Runtime::SignalException(R5900Context *c, PS2Exception e) {
 /** Stops the run on a VU0 microprogram, which the shim does not run. */
 void PS2Runtime::executeVU0Microprogram(uint8_t *, R5900Context *c, uint32_t a) {
     char b[kShortMessageBytes];
-    std::snprintf(b, sizeof b, "vu0 microprogram 0x%x", a);
+    (void)std::snprintf(b, sizeof b, "vu0 microprogram 0x%x", a);
     missing(c, b);
 }
 
@@ -316,7 +347,7 @@ void trap_set_gs_crt(R5900Context *c) {
 /** Reads word i of the DECI2 argument block that a0 points at. */
 uint32_t deci2_arg(uint32_t block, uint32_t i) {
     uint32_t v;
-    std::memcpy(&v, g_ram + block + kWordBytes * i, kWordBytes);
+    std::memcpy(&v, g_ram + block + static_cast<size_t>(kWordBytes) * i, kWordBytes);
     return v;
 }
 
@@ -325,10 +356,10 @@ void deci2_send(R5900Context *c, uint32_t block) {
     uint32_t len = deci2_arg(block, 2);
     const char *t = (const char *)(g_ram + (deci2_arg(block, 1) & kGuestPhysMask));
     if (len > kDeci2HeaderBytes) {
-        std::fprintf(stderr, "tty: ");
-        std::fwrite(t + kDeci2HeaderBytes, 1, len - kDeci2HeaderBytes, stderr);
+        (void)std::fprintf(stderr, "tty: ");
+        (void)std::fwrite(t + kDeci2HeaderBytes, 1, len - kDeci2HeaderBytes, stderr);
         if (t[len - 1] != '\n') {
-            std::fputc('\n', stderr);
+            (void)std::fputc('\n', stderr);
         }
     }
     setv0(c, len);
@@ -349,8 +380,8 @@ void trap_deci2(R5900Context *c) {
     } else if (fn == kDeci2Send) {
         deci2_send(c, block);
     } else if (fn == kDeci2Print) {
-        std::fprintf(stderr, "tty: %s\n",
-                     (const char *)(g_ram + (deci2_arg(block, 0) & kGuestPhysMask)));
+        (void)std::fprintf(stderr, "tty: %s\n",
+                           (const char *)(g_ram + (deci2_arg(block, 0) & kGuestPhysMask)));
         setv0(c, 0);
     } else {
         setv0(c, 0);
@@ -400,7 +431,7 @@ void trap_setup_heap(R5900Context *c) {
 
 /** Ends the run cleanly when the program calls Exit. */
 void trap_exit(R5900Context *) {
-    std::fprintf(stderr, "boot: the program called Exit\n");
+    (void)std::fprintf(stderr, "boot: the program called Exit\n");
     shim_dump_trace(kTraceFile);
     shim_report(stderr);
     std::exit(0);
@@ -464,7 +495,7 @@ static void kernel_trap(int n, R5900Context *c) {
         return;
     }
     char b[kMessageBytes];
-    std::snprintf(b, sizeof b, "syscall %d %s", n, name.c_str());
+    (void)std::snprintf(b, sizeof b, "syscall %d %s", n, name.c_str());
     missing(c, b);
 }
 
@@ -544,7 +575,7 @@ void sceSifBindRpc(uint8_t *ram, R5900Context *c, PS2Runtime *) {
     }
     uint32_t server = kRpcServerBase + (uint32_t)idx;
     std::memcpy(ram + client + kRpcServerOffset, &server, kWordBytes);
-    std::fprintf(stderr, "rpc: bind id 0x%08x\n", id);
+    (void)std::fprintf(stderr, "rpc: bind id 0x%08x\n", id);
     setv0(c, 0);
 }
 
@@ -567,8 +598,8 @@ void sceSifSendCmd(uint8_t *, R5900Context *c, PS2Runtime *) {
  *  the shim (RECOMP.md, group two). */
 void sceSifLoadModule(uint8_t *ram, R5900Context *c, PS2Runtime *) {
     static uint32_t id = 1;
-    std::fprintf(stderr, "iop: load module %s\n",
-                 (const char *)(ram + (gpr(c, kRegA0) & kGuestPhysMask)));
+    (void)std::fprintf(stderr, "iop: load module %s\n",
+                       (const char *)(ram + (gpr(c, kRegA0) & kGuestPhysMask)));
     setv0(c, id++);
 }
 
@@ -583,7 +614,7 @@ void sceSifCallRpc(uint8_t *ram, R5900Context *c, PS2Runtime *rt) {
     std::memcpy(&endarg, ram + (gpr(c, kRegSp) & kGuestPhysMask), kWordBytes);
     setv0(c, 0);
     if (dfs::sys::diagnostics().rpc_log) {
-        std::fprintf(
+        (void)std::fprintf(
             stderr,
             "rpc: call id 0x%08x fn %u mode %u send 0x%x/%u recv 0x%x/%u end 0x%x arg 0x%x\n", id,
             gpr(c, kRegA1), gpr(c, kRegA2), gpr(c, kRegA3), gpr(c, kRegT0), gpr(c, kRegT1),
@@ -642,8 +673,9 @@ int game_export_t::boot(uint8_t *rdram, uint32_t entry) const {
     ctx.pc = entry;
     uint32_t t = phys(entry);
     if (!in_function_table(t)) {
-        std::fprintf(stderr, "boot-missing: entry 0x%08x outside function table [0x%08x, 0x%08x)\n",
-                     entry, g_ps2RecompiledFunctionTableBase, g_ps2RecompiledFunctionTableEnd);
+        (void)std::fprintf(
+            stderr, "boot-missing: entry 0x%08x outside function table [0x%08x, 0x%08x)\n", entry,
+            g_ps2RecompiledFunctionTableBase, g_ps2RecompiledFunctionTableEnd);
         return 1;
     }
     auto fn = game_promote_lookup(t);
@@ -651,7 +683,7 @@ int game_export_t::boot(uint8_t *rdram, uint32_t entry) const {
         fn = table_function(t);
     }
     if (!fn) {
-        std::fprintf(stderr, "boot-missing: no function at entry 0x%08x\n", entry);
+        (void)std::fprintf(stderr, "boot-missing: no function at entry 0x%08x\n", entry);
         return 1;
     }
     PS2Runtime rt(host);

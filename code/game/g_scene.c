@@ -2,6 +2,7 @@
 // motech:cartridge-boundary the recompiled game owns its rates and sizes
 #include "g_scene.h"
 #include "g_util.h"
+#include <stddef.h>
 
 /** The most quarter turns a bounds rotation accepts, the light table limit and the byte size of
  * one light. */
@@ -72,7 +73,7 @@ void dfs_wallBounds(SceneBounds *box, const SceneWall *wall) {
 void dfs_transformPoints(float *points, unsigned count, unsigned stride,
                          float matrix[MathMatrixSize][MathMatrixSize]) {
     for (unsigned i = 0; i < count; i++) {
-        util_matrixVecMul(matrix, points + i * stride);
+        util_matrixVecMul(matrix, points + (size_t)i * stride);
     }
 }
 

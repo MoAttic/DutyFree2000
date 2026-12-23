@@ -343,6 +343,8 @@ void Call::enemyGetTargetPad() {
         return result(word(word(target + kActorBodyOffset) + kBodyGoalPadOffset));
     case kTargetKind256:
         return result(word(word(target + kActorBodyOffset) + kBodyFallbackPadOffset));
+    default:
+        break;
     }
     result(-1);
 }

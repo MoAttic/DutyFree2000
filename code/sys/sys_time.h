@@ -55,7 +55,7 @@ inline constexpr TickRate tick_rate(bool pal) {
 }
 /** Finds the rate whose field is period_ns: the two guest rates by their rounded field, else one
  *  tick per period_ns. */
-TickRate tick_rate_for_period(uint64_t period_ns);
+TickRate tick_rate_for_period(uint64_t period_ns) noexcept;
 /** Gives the start time of a tick on the rate grid, in nanoseconds from the origin. */
 uint64_t tick_start_ns(uint64_t tick, TickRate rate);
 /** Gives the start time of a tick on the grid of a video standard. */
@@ -83,7 +83,8 @@ struct TickAlpha {
 class TickClock {
   public:
     /** Starts an unanchored clock at a rate with a catch up limit in ticks. */
-    TickClock(TickRate rate, uint32_t max_catch_up) : rate_(rate), max_catch_up_(max_catch_up) {}
+    TickClock(TickRate rate, uint32_t max_catch_up) noexcept
+        : rate_(rate), max_catch_up_(max_catch_up) {}
     /** Changes the rate and re-anchors at the next advance. */
     void set_rate(TickRate rate) {
         if (!(rate == rate_)) {

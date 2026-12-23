@@ -243,10 +243,10 @@ void draw_tex0_written(int ctx, uint64_t tex0) {
 
 /** Prints the drawing counters and the counters of the renderer bridge. */
 void draw_report(FILE *f) {
-    std::fprintf(f, "draw: prims by type");
+    (void)std::fprintf(f, "draw: prims by type");
     for (int kind = kPoint; kind <= kSprite; ++kind) {
-        std::fprintf(f, " %s %llu", kKindNames[kind], (unsigned long long)g_kinds[kind]);
+        (void)std::fprintf(f, " %s %llu", kKindNames[kind], (unsigned long long)g_kinds[kind]);
     }
-    std::fprintf(f, ", frames captured %llu\n", (unsigned long long)renderer::captured());
+    (void)std::fprintf(f, ", frames captured %llu\n", (unsigned long long)renderer::captured());
     renderer::gs_gpu_report(f);
 }

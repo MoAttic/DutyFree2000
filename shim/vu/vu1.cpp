@@ -93,19 +93,19 @@ void write_capture_file(const std::string &path, const uint8_t *first, std::size
     if (!f) {
         return;
     }
-    std::fwrite(first, 1, first_size, f);
+    (void)std::fwrite(first, 1, first_size, f);
     if (second_size) {
-        std::fwrite(second, 1, second_size, f);
+        (void)std::fwrite(second, 1, second_size, f);
     }
-    std::fclose(f);
+    (void)std::fclose(f);
 }
 
 /** Write the capture files of the run that just ended: the inputs and then the outputs. */
 void capture_end(const VU1 *v, uint32_t pc, const char *capdir) {
     g_kick_logging = false;
     char path[kCapturePathBytes];
-    std::snprintf(path, sizeof path, "%s/vu1_%016llx_%u", capdir,
-                  static_cast<unsigned long long>(g_micro_hash), pc);
+    (void)std::snprintf(path, sizeof path, "%s/vu1_%016llx_%u", capdir,
+                        static_cast<unsigned long long>(g_micro_hash), pc);
     write_capture_file(std::string(path) + ".in", g_capture_pre.data(), g_capture_pre.size(),
                        nullptr, 0);
     write_capture_file(std::string(path) + ".out", v->data, sizeof v->data, g_kick_log.data(),
@@ -116,7 +116,7 @@ void capture_end(const VU1 *v, uint32_t pc, const char *capdir) {
 void report_limit_hit(uint32_t pc) {
     static int reports = 0;
     if (reports++ < kLimitReports) {
-        std::fprintf(stderr, "vu1: program at %u ran past the pair limit\n", pc);
+        (void)std::fprintf(stderr, "vu1: program at %u ran past the pair limit\n", pc);
     }
 }
 
@@ -126,7 +126,8 @@ uint32_t packet_quad_words(const uint8_t *data, uint32_t qa) {
     uint32_t n = 0;
     for (int guard = 0; guard < kTagGuard; ++guard) {
         uint64_t lo;
-        std::memcpy(&lo, data + ((a + n) & kQuadWordMask) * kQuadWordBytes, sizeof lo);
+        std::memcpy(&lo, data + static_cast<size_t>((a + n) & kQuadWordMask) * kQuadWordBytes,
+                    sizeof lo);
         const uint32_t nloop = lo & kTagNloopMask, flg = (lo >> kTagFlgShift) & kTagFlgMask;
         uint32_t nreg = static_cast<uint32_t>(lo >> kTagNregShift);
         if (!nreg) {
@@ -145,7 +146,7 @@ uint32_t packet_quad_words(const uint8_t *data, uint32_t qa) {
 /** Send quad words to the GIF, and keep them in the kick log while a capture is recording. */
 void send_to_gif(const uint8_t *p, uint32_t count) {
     if (g_kick_logging) {
-        g_kick_log.insert(g_kick_log.end(), p, p + count * kQuadWordBytes);
+        g_kick_log.insert(g_kick_log.end(), p, p + static_cast<size_t>(count) * kQuadWordBytes);
     }
     gif_write(p, count, 1);
 }
@@ -182,21 +183,21 @@ void vu1_xgkick(const uint8_t *data, uint32_t qa) {
     const uint32_t n = packet_quad_words(data, qa);
     // GIF keeps packet state across writes. Split only at the VU memory boundary.
     const uint32_t tail = std::min(n, kQuadWordCount - a);
-    send_to_gif(data + a * kQuadWordBytes, tail);
+    send_to_gif(data + static_cast<size_t>(a) * kQuadWordBytes, tail);
     if (tail < n) {
         send_to_gif(data, n - tail);
     }
 }
 
 void vu1_report(FILE *f) {
-    std::fprintf(f, "vu1: pairs %llu xgkicks %llu, programs run (hash entry count):",
-                 static_cast<unsigned long long>(g_vu.instructions),
-                 static_cast<unsigned long long>(g_vu.kicks));
+    (void)std::fprintf(f, "vu1: pairs %llu xgkicks %llu, programs run (hash entry count):",
+                       static_cast<unsigned long long>(g_vu.instructions),
+                       static_cast<unsigned long long>(g_vu.kicks));
     for (const auto &kv : g_programs) {
-        std::fprintf(f, " %016llx@%u x%llu", static_cast<unsigned long long>(kv.first.first),
-                     kv.first.second, static_cast<unsigned long long>(kv.second));
+        (void)std::fprintf(f, " %016llx@%u x%llu", static_cast<unsigned long long>(kv.first.first),
+                           kv.first.second, static_cast<unsigned long long>(kv.second));
     }
-    std::fprintf(f, "\n");
+    (void)std::fprintf(f, "\n");
 }
 #endif
 
@@ -223,7 +224,7 @@ namespace {
  */
 void run_reference_pair(Ctx &c, uint32_t pc) {
     uint64_t raw;
-    std::memcpy(&raw, c.v->micro + pc * vu1x::kPairBytes, sizeof raw);
+    std::memcpy(&raw, c.v->micro + static_cast<size_t>(pc) * vu1x::kPairBytes, sizeof raw);
     const uint32_t lo = static_cast<uint32_t>(raw),
                    hi = static_cast<uint32_t>(raw >> kHighWordShift);
     ref_snapshot(c, lo, hi);

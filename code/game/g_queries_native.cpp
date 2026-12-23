@@ -214,7 +214,11 @@ void Call::bgTileSetTextureNums() {
         auto room = memory<WorldRoom>(word(tile) + i * kWorldRoomBytes);
         setTextureList(*this, room->resources[0], word(globals.leveltextures), offset);
         if (room->resources[kGlassResource]) {
-            for (auto p = room->resources[kGlassResource]; auto glass = word(p); p += kWordBytes) {
+            for (auto p = room->resources[kGlassResource];; p += kWordBytes) {
+                const auto glass = word(p);
+                if (!glass) {
+                    break;
+                }
                 *memory<uint32_t>(glass + kWordBytes) += offset;
             }
         }
@@ -314,7 +318,11 @@ void Call::moveFindFloorHeight() {
     float best = *memory<float>(globals.lastfloorheight - kWordBytes);
     uint32_t selected = 0;
     auto pos = point(2);
-    for (auto p = arg(0); auto floor = word(p); p += kWordBytes) {
+    for (auto p = arg(0);; p += kWordBytes) {
+        const auto floor = word(p);
+        if (!floor) {
+            break;
+        }
         const auto y = floorHeightUnder(*this, floor, arg(1), pos);
         if (y && best < *y && *y < pos[1]) {
             selected = floor;

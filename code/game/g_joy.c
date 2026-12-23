@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_joy.h"
+#include "g_bytes.h"
 #include "g_util.h"
 #include <stddef.h>
 #include <string.h>
@@ -95,14 +96,14 @@ void joy_shock(JoyController *pad, int left, int right) {
 /** Writes the low bytes of a value into a replay payload. Float bit patterns stay intact. */
 void joy_write(uint32_t *cursor, uint8_t *dst, uint32_t bits, unsigned width) {
     // Replay payloads can start at any byte.
-    memcpy(dst, &bits, width);
+    bytes_copy(dst, &bits, width);
     *cursor += width;
 }
 
 /** Reads the low bytes of a value from a replay payload. */
 uint32_t joy_read(uint32_t *cursor, const uint8_t *src, unsigned width) {
     uint32_t bits = 0;
-    memcpy(&bits, src, width);
+    bytes_copy(&bits, src, width);
     *cursor += width;
     return bits;
 }

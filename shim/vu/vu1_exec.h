@@ -68,22 +68,22 @@ class Sequencer {
 
 /** The state of one interpreter run, and the environment the lower handlers work in. */
 struct InterpState {
+    __m128 pending_vres;
+    alignas(kQuadBytes) uint32_t saved_vf[kLanes] = {};
     VU1 *v;
     uint32_t pc = 0;
     uint32_t vf_clean = 1u;
     uint32_t acc_clean = 0u;
+    uint32_t pending_dest = 0;
+    uint32_t snap_mac = 0, snap_status = 0, snap_clip = 0;
+    uint32_t target = 0;
     bool sticky_zs;
     bool flags_pending = false;
-    __m128 pending_vres;
-    uint32_t pending_dest = 0;
-    alignas(kQuadBytes) uint32_t saved_vf[kLanes] = {};
-    uint32_t snap_mac = 0, snap_status = 0, snap_clip = 0;
     bool branch = false, absolute = false;
-    uint32_t target = 0;
 
     /** Start a run on machine vu with the sticky flag state it holds. */
     explicit InterpState(VU1 *vu)
-        : v(vu), sticky_zs((vu->status & kStickyZs) == kStickyZs), pending_vres(_mm_setzero_ps()) {}
+        : pending_vres(_mm_setzero_ps()), v(vu), sticky_zs((vu->status & kStickyZs) == kStickyZs) {}
 
     /** Return the machine the handlers write to. */
     VU1 &vu() const {
@@ -135,7 +135,7 @@ struct InterpState {
     /** Read the lower word of the current pair from micro memory. */
     uint32_t lo() const {
         uint32_t word;
-        std::memcpy(&word, v->micro + pc * kPairBytes, sizeof word);
+        std::memcpy(&word, v->micro + static_cast<size_t>(pc) * kPairBytes, sizeof word);
         return word;
     }
 
@@ -153,7 +153,8 @@ struct InterpState {
 
     /** Return the quad word of VU1 data memory at the address, wrapped to the memory. */
     uint32_t *mem(uint32_t qa) const {
-        return reinterpret_cast<uint32_t *>(v->data + ((qa & kDataQuadMask) * kQuadBytes));
+        return reinterpret_cast<uint32_t *>(v->data +
+                                            static_cast<size_t>(qa & kDataQuadMask) * kQuadBytes);
     }
 
     /** Return the lanes of fs as the lower half sees them, from before the upper half wrote. */

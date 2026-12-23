@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_stats.h"
+#include "g_bytes.h"
 #include "g_util.h"
 #include <stddef.h>
 #include <string.h>
@@ -30,8 +31,8 @@ _Static_assert(offsetof(LifeStats, medals) == kLifeMedalsOffset, "Unexpected lif
 /** Clears the life statistics and keeps the durations, as the guest does. */
 void dfs_lifeReset(LifeStats *life) {
     // The guest retains all 34 floating point durations.
-    memset(life, 0, offsetof(LifeStats, duration));
-    memset(&life->special, 0, sizeof *life - offsetof(LifeStats, special));
+    bytes_zero(life, offsetof(LifeStats, duration));
+    bytes_zero(&life->special, sizeof *life - offsetof(LifeStats, special));
 }
 
 /** Adds three signed words with the guest wraparound. */
@@ -62,7 +63,7 @@ void dfs_lifeCombine(LifeStats *out, const LifeStats *a, const LifeStats *b, con
     }
     out->distance = a->distance + b->distance + c->distance;
     out->special = out->reserved = -1;
-    memmove(out->medals, b->medals, sizeof out->medals);
+    bytes_move(out->medals, b->medals, sizeof out->medals);
 }
 
 /** Gives the match time in seconds from a frame count. */

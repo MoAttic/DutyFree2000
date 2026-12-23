@@ -162,8 +162,41 @@ void Call::decalGetBulletTexScaleCol() {
     const DecalOutput out = {memory<uint32_t>(arg(1)), memory<float>(arg(2)),
                              memory<uint32_t>(arg(kArg3))};
     const DecalRandom rng = {seed(), count()};
-    dfs_decalStyle(arg(0), cheats() & kCheatDecalMask, &out, &rng);
+    dfs_decalStyle(arg(0), static_cast<int>(cheats() & kCheatDecalMask), &out, &rng);
 }
+
+namespace {
+/** Clears a bullet from the attached bullet list of its owner. */
+void detachFromOwner(Call &c, uint32_t address, int32_t owner) {
+    auto attached = c.memory<uint32_t>(c.word(c.globals.chrinfo) +
+                                           static_cast<uint32_t>(owner) * kActorStrideBytes +
+                                           kActorAttachedOffset,
+                                       kAttachedBulletCount);
+    for (int i = 0; i < kAttachedBulletCount; i++) {
+        if (attached[i] == address) {
+            attached[i] = 0;
+        }
+    }
+}
+
+/** Releases the effect a bullet holds in one slot and clears the slot. */
+void releaseBulletSlot(Call &c, uint32_t address, uint32_t offset) {
+    auto slot = c.memory<uint32_t>(address + offset);
+    if (!*slot) {
+        return;
+    }
+    if (offset == kBulletGlowOffset || offset == kBulletFlareOffset) {
+        *c.memory<int32_t>(*slot + kParticleRateOffset) = dfs_particleRate(c.localPlayers(), 0);
+        *c.memory<uint32_t>(*slot + kParticleActiveOffset) = 0;
+    } else {
+        c.guestCall(offset == kBulletPropOffset || offset == kBulletPropAltOffset
+                        ? c.globals.particleFree
+                        : c.globals.propDelete,
+                    *slot);
+    }
+    *slot = 0;
+}
+} // namespace
 
 /** Detaches a bullet from its owner, its effects and the bullet lists. */
 void Call::disconnect() {
@@ -171,33 +204,12 @@ void Call::disconnect() {
     auto node = memory<BulletLinks>(address + kWordBytes);
     const int32_t owner = sword(address + kBulletOwnerOffset);
     if (owner >= 0) {
-        auto attached = memory<uint32_t>(word(globals.chrinfo) +
-                                             static_cast<uint32_t>(owner) * kActorStrideBytes +
-                                             kActorAttachedOffset,
-                                         kAttachedBulletCount);
-        for (int i = 0; i < kAttachedBulletCount; i++) {
-            if (attached[i] == address) {
-                attached[i] = 0;
-            }
-        }
+        detachFromOwner(*this, address, owner);
     }
     for (uint32_t offset : std::initializer_list<uint32_t>{
              kBulletTrailOffset, kBulletSmokeOffset, kBulletSparkOffset, kBulletGlowOffset,
              kBulletFlareOffset, kBulletPropOffset, kBulletPropAltOffset}) {
-        auto slot = memory<uint32_t>(address + offset);
-        if (!*slot) {
-            continue;
-        }
-        if (offset == kBulletGlowOffset || offset == kBulletFlareOffset) {
-            *memory<int32_t>(*slot + kParticleRateOffset) = dfs_particleRate(localPlayers(), 0);
-            *memory<uint32_t>(*slot + kParticleActiveOffset) = 0;
-        } else {
-            guestCall(offset == kBulletPropOffset || offset == kBulletPropAltOffset
-                          ? globals.particleFree
-                          : globals.propDelete,
-                      *slot);
-        }
-        *slot = 0;
+        releaseBulletSlot(*this, address, offset);
     }
     auto links = [&](int32_t i) {
         return i < 0 ? nullptr

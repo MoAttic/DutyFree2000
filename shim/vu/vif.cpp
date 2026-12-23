@@ -250,7 +250,7 @@ void do_unpack(uint32_t cmd, uint32_t imm, uint32_t num, const uint8_t *src) {
             read_quad(spec, in, d);
         }
         uint32_t *dst = reinterpret_cast<uint32_t *>(
-            dm + (((spec.addr + cs.ofs) & kDataQuadMask) * kQuadBytes));
+            dm + static_cast<size_t>((spec.addr + cs.ofs) & kDataQuadMask) * kQuadBytes);
         const uint32_t jj = cs.slot < kLastColumn ? cs.slot : kLastColumn;
         for (uint32_t k = 0; k < kLanes; ++k) {
             write_component(spec, dst, d, k, jj);
@@ -395,7 +395,7 @@ size_t cmd_mpg(const Packet &k, size_t avail) {
     for (uint32_t i = 0; i < n * kMpgPairBytes; ++i) {
         micro[(at + i) & kMicroMask] = g_vif.buf[g_vif.pos + kHeaderBytes + i];
     }
-    g_vif.mpg_bytes += n * kMpgPairBytes;
+    g_vif.mpg_bytes += static_cast<uint64_t>(n) * kMpgPairBytes;
     vu1_micro_touched();
     return kHeaderBytes + static_cast<size_t>(n) * kMpgPairBytes;
 }
@@ -414,7 +414,7 @@ size_t cmd_direct(const Packet &k, size_t avail) {
 
 /** Count and report a code the decoder does not serve, and skip its word. */
 size_t cmd_unserved(const Packet &k, size_t) {
-    std::fprintf(stderr, "vif1: code 0x%08x not served\n", k.code);
+    (void)std::fprintf(stderr, "vif1: code 0x%08x not served\n", k.code);
     ++g_vif.dropped;
     return kHeaderBytes;
 }
@@ -541,15 +541,15 @@ void vif1_write(const uint8_t *p, uint32_t nbytes) {
 
 /** Print the command counts of the VIF1 to f. */
 void vif_stats(FILE *f) {
-    std::fprintf(f,
-                 "vif1: mscal %llu unpacks %llu mpg bytes %llu directs %llu dropped %llu, codes:",
-                 static_cast<unsigned long long>(g_vif.mscal),
-                 static_cast<unsigned long long>(g_vif.unpacks),
-                 static_cast<unsigned long long>(g_vif.mpg_bytes),
-                 static_cast<unsigned long long>(g_vif.directs),
-                 static_cast<unsigned long long>(g_vif.dropped));
+    (void)std::fprintf(
+        f, "vif1: mscal %llu unpacks %llu mpg bytes %llu directs %llu dropped %llu, codes:",
+        static_cast<unsigned long long>(g_vif.mscal),
+        static_cast<unsigned long long>(g_vif.unpacks),
+        static_cast<unsigned long long>(g_vif.mpg_bytes),
+        static_cast<unsigned long long>(g_vif.directs),
+        static_cast<unsigned long long>(g_vif.dropped));
     for (const auto &kv : g_vif.cmd_count) {
-        std::fprintf(f, " %02x x%llu", kv.first, static_cast<unsigned long long>(kv.second));
+        (void)std::fprintf(f, " %02x x%llu", kv.first, static_cast<unsigned long long>(kv.second));
     }
-    std::fprintf(f, "\n");
+    (void)std::fprintf(f, "\n");
 }

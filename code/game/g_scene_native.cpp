@@ -9,6 +9,8 @@ namespace {
 constexpr int kAnimEndOffset = 16;
 constexpr int kAnimKeysOffset = 20;
 constexpr int kBgLightLimit = 300;
+constexpr int kByteRange = 256;
+constexpr int kByteSignLimit = 128;
 constexpr float kBoundsInfinity = 1e30f;
 constexpr int kChunkVertexIndexOffset = 12;
 constexpr int kFloorVertexOffset = 8;
@@ -112,14 +114,22 @@ void Call::bgRoomInitBB() {
         auto boxes = memory<SceneBounds>(word(globals.roombb) + i * kRoomBoxBytes, 2);
         dfs_initBounds(boxes, FLT_MAX);
         dfs_initBounds(boxes + 1, FLT_MAX);
-        for (auto p = room->resources[2]; auto floor = word(p); p += kWordBytes) {
+        for (auto p = room->resources[2];; p += kWordBytes) {
+            const auto floor = word(p);
+            if (!floor) {
+                break;
+            }
             auto count = word(floor);
             auto vertices = memory<float[kVec3Count]>(floor + kFloorVertexOffset, count);
             if (count) {
                 dfs_extendBounds(boxes, *vertices, count);
             }
         }
-        for (auto p = room->resources[kWallsResource]; auto wall = word(p); p += kWordBytes) {
+        for (auto p = room->resources[kWallsResource];; p += kWordBytes) {
+            const auto wall = word(p);
+            if (!wall) {
+                break;
+            }
             dfs_wallBounds(boxes + 1, memory<SceneWall>(wall + kWordBytes));
         }
     }
@@ -168,7 +178,9 @@ void Call::bglightAdd() {
     auto &count = *memory<int32_t>(globals.numbglights);
     for (auto part = model - word(model) * kPartBytes; part < model && count < kBgLightLimit;
          part += kPartBytes) {
-        int n = *memory<int8_t>(part + kPartLightCountOffset);
+        // The light count is a signed byte. Widen it from its unsigned bit pattern.
+        const int raw = *memory<uint8_t>(part + kPartLightCountOffset);
+        const int n = raw >= kByteSignLimit ? raw - kByteRange : raw;
         if (n > 0) {
             dfs_addLights(memory<uint32_t>(globals.bglights +
                                                static_cast<uint32_t>(count) * kWordBytesUnsigned,
@@ -262,7 +274,8 @@ void Call::calGlobalMatricesNode(uint32_t parts, uint32_t matrices, int32_t idx,
             const __m128 m2 = _mm_loadu_ps(m + kMatrixRow2Offset);
             const __m128 m3 = _mm_loadu_ps(m + kMatrixRow3Offset);
             for (int i = 0; i < kVec4Count; ++i) {
-                const __m128 row = _mm_loadu_ps(dst + i * kVec4Count);
+                float *const rowAt = dst + static_cast<ptrdiff_t>(i) * kVec4Count;
+                const __m128 row = _mm_loadu_ps(rowAt);
                 __m128 acc = _mm_mul_ps(m0, _mm_shuffle_ps(row, row, _MM_SHUFFLE(0, 0, 0, 0)));
                 acc = _mm_add_ps(acc,
                                  _mm_mul_ps(m1, _mm_shuffle_ps(row, row, _MM_SHUFFLE(1, 1, 1, 1))));
@@ -272,7 +285,7 @@ void Call::calGlobalMatricesNode(uint32_t parts, uint32_t matrices, int32_t idx,
                     acc, _mm_mul_ps(m3, _mm_shuffle_ps(row, row,
                                                        _MM_SHUFFLE(kLaneW, kVec3Count, kVec3Count,
                                                                    kVec3Count))));
-                _mm_storeu_ps(dst + i * kVec4Count, acc);
+                _mm_storeu_ps(rowAt, acc);
             }
         }
         parent = idx;

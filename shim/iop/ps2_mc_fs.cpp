@@ -86,7 +86,7 @@ constexpr unsigned kTableNameOffset = 32;
 /** Offsets in the info block of setinfo. */
 constexpr unsigned kInfoModeOffset = 20, kInfoModifiedOffset = 8;
 /** Offset of the time zone of the console from UTC, in seconds. */
-constexpr long kConsoleZoneSeconds = 9 * 3600;
+constexpr long kConsoleZoneSeconds = 9L * 3600;
 constexpr int kEpochYear = 1900;
 /** Offsets of the time stamp fields, in bytes. */
 constexpr unsigned kStampMinute = 2, kStampHour = 3, kStampDay = 4, kStampMonth = 5, kStampYear = 6;
@@ -192,7 +192,7 @@ void init(uint8_t *p, unsigned mode, const std::string &leaf, unsigned cluster, 
     stamp(p + kEntryCreatedOffset);
     put(p + kEntryClusterOffset, cluster);
     std::memcpy(p + kEntryModifiedOffset, p + kEntryCreatedOffset, kStampBytes);
-    std::memcpy(p + kEntryNameOffset, leaf.data(), leaf.size());
+    std::copy(leaf.begin(), leaf.end(), p + kEntryNameOffset);
 }
 /** Matches a name against a pattern with star and question mark wildcards. */
 bool matches(std::string_view pattern, std::string_view value) {
@@ -238,19 +238,19 @@ bool access_denied(const uint8_t *e, unsigned flags) {
 } // namespace
 
 const uint8_t *Card::page(unsigned n) const {
-    return reinterpret_cast<const uint8_t *>(image.data()) + n * stride;
+    return reinterpret_cast<const uint8_t *>(image.data()) + static_cast<size_t>(n) * stride;
 }
 uint8_t *Card::edit(unsigned n) {
     dirty.set(n);
-    return reinterpret_cast<uint8_t *>(image.data()) + n * stride;
+    return reinterpret_cast<uint8_t *>(image.data()) + static_cast<size_t>(n) * stride;
 }
 unsigned Card::fat(unsigned c) const {
     auto table_page = tables[c / kFatEntriesPerTable] * 2 + c / kFatEntriesPerPage % 2;
-    return word(page(table_page) + kWordBytes * (c % kFatEntriesPerPage));
+    return word(page(table_page) + static_cast<size_t>(kWordBytes) * (c % kFatEntriesPerPage));
 }
 void Card::link(unsigned c, unsigned v) {
     auto table_page = tables[c / kFatEntriesPerTable] * 2 + c / kFatEntriesPerPage % 2;
-    put(edit(table_page) + kWordBytes * (c % kFatEntriesPerPage), v);
+    put(edit(table_page) + static_cast<size_t>(kWordBytes) * (c % kFatEntriesPerPage), v);
 }
 unsigned Card::slot(unsigned dir, unsigned i) const {
     return root + chains.at(dir)[i / 2] * 2 + i % 2;
@@ -279,7 +279,8 @@ bool Card::mount(std::filesystem::path path) {
     if (ec == std::errc::no_such_file_or_directory) {
         return format(true) == 0;
     }
-    if (ec || (size != pages * kRawPageBytes && size != pages * kPageDataBytes)) {
+    if (ec ||
+        (size != uintmax_t{pages} * kRawPageBytes && size != uintmax_t{pages} * kPageDataBytes)) {
         return false;
     }
     stride = static_cast<unsigned>(size / pages);
@@ -309,7 +310,7 @@ bool Card::load_tables(const uint8_t *s) {
     }
     std::set<unsigned> metadata{indirect};
     for (unsigned i = 0; i < tables.size(); ++i) {
-        unsigned n = word(page(2 * indirect) + kWordBytes * i);
+        unsigned n = word(page(2 * indirect) + static_cast<size_t>(kWordBytes) * i);
         if (n < kIndirectCluster || n >= base || !metadata.insert(n).second) {
             return false;
         }
@@ -442,7 +443,7 @@ void Card::write_super_block() {
 void Card::write_tables() {
     for (unsigned i = 0; i < tables.size(); ++i) {
         tables[i] = kFirstTableCluster + i;
-        put(edit(kIndirectPage) + kWordBytes * i, tables[i]);
+        put(edit(kIndirectPage) + static_cast<size_t>(kWordBytes) * i, tables[i]);
     }
     for (unsigned c = 0; c < capacity; ++c) {
         link(c, c ? vacant : end);
@@ -455,7 +456,7 @@ int Card::format(bool formatted) {
     reset();
     chains.clear();
     ready = formatted;
-    image.assign(pages * stride, '\xff');
+    image.assign(static_cast<size_t>(pages) * stride, '\xff');
     dirty.set();
     if (formatted) {
         write_super_block();

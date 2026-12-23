@@ -34,7 +34,8 @@ struct RefEnv {
 
     /** Return the quad word of VU1 data memory at the address, wrapped to the memory. */
     uint32_t *mem(uint32_t qa) const {
-        return reinterpret_cast<uint32_t *>(c.v->data + ((qa & kDataQuadMask) * kQuadBytes));
+        return reinterpret_cast<uint32_t *>(c.v->data +
+                                            static_cast<size_t>(qa & kDataQuadMask) * kQuadBytes);
     }
 
     /** Return the snapshot of fs taken before the pair. */

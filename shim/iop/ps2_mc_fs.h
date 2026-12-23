@@ -27,6 +27,9 @@ using TableEntry = std::array<uint8_t, kTableEntryBytes>;
 /** A PS2 memory card image held in memory with the file system calls the guest library makes. */
 class Card {
   public:
+    /** Starts an empty card. The one character working directory fits the string buffer, so the
+     *  constructor never allocates. */
+    Card() noexcept = default;
     /** Loads the image at a path, creating a formatted one when the file is missing. */
     bool mount(std::filesystem::path path);
     /** Erases the card and writes a new file system when formatted is true. */

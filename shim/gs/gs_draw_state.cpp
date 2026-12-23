@@ -364,7 +364,7 @@ dfs::renderer::TextureHandle lift_level(const Tex &t, const TexLevel &l) {
     std::vector<uint32_t> px(static_cast<size_t>(l.w) * static_cast<size_t>(l.h));
     for (int y = 0; y < l.h; ++y) {
         for (int x = 0; x < l.w; ++x) {
-            px[static_cast<size_t>(y * l.w + x)] =
+            px[static_cast<size_t>(y) * static_cast<size_t>(l.w) + static_cast<size_t>(x)] =
                 texture_color(t, gs_px_read(t.psm, l.tbp, l.tbw, x, y));
         }
     }
@@ -472,7 +472,8 @@ void gs_target_read(const GsBuffer &buffer, int x, int y, int w, int h) {
     for (int row = 0; row < h; ++row) {
         for (int col = 0; col < w; ++col) {
             gs_px_store({psm, bp, bw}, x + col, y + row,
-                        from_rgba(psm, px[static_cast<size_t>(row * w + col)]));
+                        from_rgba(psm, px[static_cast<size_t>(row) * static_cast<size_t>(w) +
+                                          static_cast<size_t>(col)]));
         }
     }
     gs_vram_mark_rect(buffer, {x, y, w, h});
@@ -491,7 +492,7 @@ void gs_target_write(const GsBuffer &buffer, int x, int y, int w, int h) {
     std::vector<uint32_t> px(static_cast<size_t>(w) * static_cast<size_t>(h));
     for (int row = 0; row < h; ++row) {
         for (int col = 0; col < w; ++col) {
-            px[static_cast<size_t>(row * w + col)] =
+            px[static_cast<size_t>(row) * static_cast<size_t>(w) + static_cast<size_t>(col)] =
                 to_rgba(psm, gs_px_read(psm, bp, bw, x + col, y + row));
         }
     }

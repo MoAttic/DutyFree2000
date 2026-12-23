@@ -1,5 +1,7 @@
 ---
 # The lint gate for the strict targets. Every enabled check is an error.
+# portability-simd-intrinsics is off on purpose. Every SSE site reaches SIMDe on ARM and 32 bit x86
+# through ps2_runtime.h, vu1_simd.h or vu0_lib.cpp, so the intrinsics are portable here.
 Checks: >-
   -*,
   bugprone-*,
@@ -9,6 +11,7 @@ Checks: >-
   cert-*,
   portability-*,
   -portability-avoid-pragma-once,
+  -portability-simd-intrinsics,
   misc-redundant-expression,
   misc-unused-parameters,
   readability-braces-around-statements,

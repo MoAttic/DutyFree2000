@@ -26,7 +26,8 @@ bool iop_rpc(const IopCall &call) {
         std::memset(ram_ptr(call.recv), 0, call.rsize);
         static int logged = 0;
         if (logged++ < kMaxZeroAnswerLogs) {
-            std::fprintf(stderr, "rpc: id 0x%08x fn %u answered with zeros\n", call.id, call.fn);
+            (void)std::fprintf(stderr, "rpc: id 0x%08x fn %u answered with zeros\n", call.id,
+                               call.fn);
         }
     }
     guest::complete_rpc(call.endfn, call.endarg);

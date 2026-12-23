@@ -18,7 +18,7 @@ template <bool Trusted> const DecodedPair &fetch_pair(const VU1 *v, uint32_t pc)
     }
 #endif
     uint64_t raw;
-    std::memcpy(&raw, v->micro + pc * kPairBytes, sizeof raw);
+    std::memcpy(&raw, v->micro + static_cast<size_t>(pc) * kPairBytes, sizeof raw);
     if (__builtin_expect(!g_decode_valid[pc] || g_decode_raw[pc] != raw, 0)) {
         g_decode_cache[pc] = decode_pair(raw);
         g_decode_raw[pc] = raw;

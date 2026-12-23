@@ -80,7 +80,7 @@ Queue &queue() {
 
 /** Stops the process on a misuse of the queue, because a wrong order would corrupt the frame. */
 [[noreturn]] void fatal(const char *message) {
-    std::fprintf(stderr, "gs queue: %s\n", message);
+    (void)std::fprintf(stderr, "gs queue: %s\n", message);
     std::abort();
 }
 
@@ -276,15 +276,15 @@ void write_stats(std::FILE *out) {
     Queue &q = queue();
     static const char *const names[kKindCount] = {"gif", "priv", "present", "barrier"};
     constexpr uint64_t ms = dfs::sys::kNsPerMillisecond;
-    std::fprintf(out, "gs raster: gif bytes %llu, producer waited %llu ms in %llu stalls\n",
-                 static_cast<unsigned long long>(q.gif_bytes.load()),
-                 static_cast<unsigned long long>(q.blocked_ns.load() / ms),
-                 static_cast<unsigned long long>(q.blocked_count.load()));
+    (void)std::fprintf(out, "gs raster: gif bytes %llu, producer waited %llu ms in %llu stalls\n",
+                       static_cast<unsigned long long>(q.gif_bytes.load()),
+                       static_cast<unsigned long long>(q.blocked_ns.load() / ms),
+                       static_cast<unsigned long long>(q.blocked_count.load()));
     for (size_t k = 0; k < kReportedKinds; ++k) {
-        std::fprintf(out, "gs raster: %s items %llu total %llu ms max %llu ms\n", names[k],
-                     static_cast<unsigned long long>(q.kind_items[k].load()),
-                     static_cast<unsigned long long>(q.kind_ns[k].load() / ms),
-                     static_cast<unsigned long long>(q.kind_max_ns[k].load() / ms));
+        (void)std::fprintf(out, "gs raster: %s items %llu total %llu ms max %llu ms\n", names[k],
+                           static_cast<unsigned long long>(q.kind_items[k].load()),
+                           static_cast<unsigned long long>(q.kind_ns[k].load() / ms),
+                           static_cast<unsigned long long>(q.kind_max_ns[k].load() / ms));
     }
 }
 

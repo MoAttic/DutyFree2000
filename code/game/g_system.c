@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // motech:cartridge-boundary the recompiled game owns its rates and sizes
 #include "g_system.h"
+#include "g_bytes.h"
 #include "g_util.h"
 #include <string.h>
 
@@ -54,7 +55,7 @@ static const char *marker(int early) {
 }
 /** Writes the memory marker. */
 void dfs_mark(uint8_t *p, int early) {
-    memcpy(p, marker(early), kMarkerBytes);
+    bytes_copy(p, marker(early), kMarkerBytes);
 }
 /** Tells whether the memory marker is in place. */
 int dfs_check(const uint8_t *p, int early) {

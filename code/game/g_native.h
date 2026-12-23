@@ -164,7 +164,9 @@ struct Call {
         const uint32_t size = scratch ? PS2Runtime::scratchpadSize : PS2_RAM_SIZE;
         if ((!scratch && !ram) || offset >= size || offset % alignof(T) ||
             count > (size - offset) / sizeof(T)) {
-            runtime->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
+            if (runtime) {
+                runtime->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
+            }
             std::abort();
         }
         return reinterpret_cast<T *>((scratch ? PS2Runtime::scratchpad() : ram) + offset);
@@ -791,7 +793,7 @@ struct Call {
         return vec(i, kVec3Count);
     }
     float spill(unsigned i) const {
-        return memory<float>(getRegU32(ctx, kStackPointerRegister), 2 * i + 1)[2 * i];
+        return memory<float>(getRegU32(ctx, kStackPointerRegister), 2 * i + 1)[size_t{2} * i];
     }
     void matrixLook() {
         auto f = ctx->f + kFpArg0;

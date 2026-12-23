@@ -105,10 +105,10 @@ void report_frames() {
     g_profile.report(stderr, "vblank");
     g_telemetry.report(stderr);
     const AudioStats &audio = audio_stats();
-    std::fprintf(stderr, "telemetry: audio host_open=%d underruns=%llu queued=%llu played=%llu\n",
-                 audio.host_open, (unsigned long long)audio.host_underruns,
-                 (unsigned long long)audio.host_frames_queued,
-                 (unsigned long long)audio.host_frames_played);
+    (void)std::fprintf(
+        stderr, "telemetry: audio host_open=%d underruns=%llu queued=%llu played=%llu\n",
+        audio.host_open, (unsigned long long)audio.host_underruns,
+        (unsigned long long)audio.host_frames_queued, (unsigned long long)audio.host_frames_played);
 }
 
 /** Runs a guest function on a fresh context with its stack below the running thread. */
@@ -218,16 +218,16 @@ void skip_to_next_event() {
 [[noreturn]] void report_deadlock() {
     for (auto &kv : g_threads) {
         Thread *t = kv.second;
-        std::fprintf(stderr,
-                     "thread %d entry 0x%08x prio %d state %d sema %d wakeups %d pc 0x%08x "
-                     "ra 0x%08x sp 0x%08x\n",
-                     t->id, t->entry, t->prio, t->state, t->wait_sema, t->wakeups,
-                     t->ctx ? t->ctx->pc : 0, t->ctx ? gpr(t->ctx, kRegRa) : 0,
-                     t->ctx ? gpr(t->ctx, kRegSp) : 0);
+        (void)std::fprintf(stderr,
+                           "thread %d entry 0x%08x prio %d state %d sema %d wakeups %d pc 0x%08x "
+                           "ra 0x%08x sp 0x%08x\n",
+                           t->id, t->entry, t->prio, t->state, t->wait_sema, t->wakeups,
+                           t->ctx ? t->ctx->pc : 0, t->ctx ? gpr(t->ctx, kRegRa) : 0,
+                           t->ctx ? gpr(t->ctx, kRegSp) : 0);
     }
     for (auto &kv : g_semas) {
-        std::fprintf(stderr, "sema %d count %d max %d waiters %zu\n", kv.first, kv.second.count,
-                     kv.second.max, kv.second.waiters.size());
+        (void)std::fprintf(stderr, "sema %d count %d max %d waiters %zu\n", kv.first,
+                           kv.second.count, kv.second.max, kv.second.waiters.size());
     }
     shim_missing("deadlock: every thread waits and no event comes");
 }
@@ -280,7 +280,7 @@ void record_field_stats(uint64_t host_start, uint64_t audio_start) {
     if (g_frame_stats_limit > 1 && g_vblanks == g_frame_stats_limit) {
         report_frames();
         gs_stats(stderr);
-        std::fflush(stderr);
+        (void)std::fflush(stderr);
         std::_Exit(0);
     }
 }

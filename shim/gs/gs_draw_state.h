@@ -87,6 +87,8 @@ inline uint32_t to_rgba(int psm, uint32_t v) {
                expand5((v >> kNarrowGreenShift) & kNarrowMask) << kGreenShift |
                expand5((v >> kNarrowBlueShift) & kNarrowMask) << kBlueShift |
                ((v >> kNarrowAlphaShift) & 1 ? kOpaqueAlpha : 0);
+    default:
+        break;
     }
     return v;
 }
@@ -103,6 +105,8 @@ inline uint32_t from_rgba(int psm, uint32_t c) {
                (((c >> kGreenShift) & kByteMask) >> kExpandShift) << kNarrowGreenShift |
                (((c >> kBlueShift) & kByteMask) >> kExpandShift) << kNarrowBlueShift |
                ((c >> kAlphaTopBit) & 1) << kNarrowAlphaShift;
+    default:
+        break;
     }
     return c;
 }

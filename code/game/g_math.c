@@ -2,6 +2,7 @@
 // motech:cartridge-boundary the recompiled game owns its rates and sizes
 // Portable forms of matched Decomp utility and object helpers.
 #include "g_math.h"
+#include "g_bytes.h"
 #include "g_util.h"
 #include <float.h>
 #include <math.h>
@@ -124,8 +125,9 @@ void dfs_bubbleSort(const int32_t *items, uint32_t *out, int n, uint32_t base) {
     for (int i = 0; i < n; i++) {
         int best = 0, max = INT32_MIN;
         for (int j = 0; j < n; j++) {
-            if (!used[j] && items[2 * j] > max) {
-                max = items[2 * j];
+            const int32_t key = items[(size_t)2 * (size_t)j];
+            if (!used[j] && key > max) {
+                max = key;
                 best = j;
             }
         }
@@ -304,7 +306,7 @@ void dfs_matrixroll(GuestTrig trig, float m[MathMatrixSize][MathMatrixSize], con
  * for that bit pattern. */
 static float eulerScale(float value) {
     uint32_t bits;
-    memcpy(&bits, &value, sizeof bits);
+    bytes_copy(&bits, &value, sizeof bits);
     uint32_t exponent = (bits >> kFloatExponentShift) & kFloatExponentMask;
     if (!exponent) {
         bits &= kFloatSignBit;
@@ -313,7 +315,7 @@ static float eulerScale(float value) {
     } else {
         bits += kEulerExponentBoost << kFloatExponentShift;
     }
-    memcpy(&value, &bits, sizeof value);
+    bytes_copy(&value, &bits, sizeof value);
     return value;
 }
 
@@ -365,10 +367,10 @@ static void slerpTarget(const QuaternionBlend *blend, float *qt) {
             qt[i] = 0.0f - q2[i];
         }
     } else {
-        memmove(qt, q2, sizeof(float) * kQuatSize);
+        bytes_move(qt, q2, sizeof(float) * kQuatSize);
     }
     if (blend->frame) {
-        memcpy(blend->frame, qt, sizeof(float) * kQuatSize);
+        bytes_copy(blend->frame, qt, sizeof(float) * kQuatSize);
     }
 }
 
@@ -403,11 +405,11 @@ static void slerp(GuestTrig trig, const QuaternionBlend *blend) {
     float qt[kQuatSize];
     const float *q1 = blend->q1;
     if (blend->t == 0.0f) {
-        memmove(blend->out, q1, sizeof qt);
+        bytes_move(blend->out, q1, sizeof qt);
         return;
     }
     if (blend->t == 1.0f) {
-        memmove(blend->out, blend->frame ? blend->frame : blend->q2, sizeof qt);
+        bytes_move(blend->out, blend->frame ? blend->frame : blend->q2, sizeof qt);
         return;
     }
     slerpTarget(blend, qt);

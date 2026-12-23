@@ -157,8 +157,8 @@ template <class E> inline void lower_unknown(E &e, const DecodedPair &) {
     static int reported = 0;
     const uint32_t lo = e.lo();
     if (reported++ < kReportLimit) {
-        std::fprintf(stderr, "vu1: lower opcode 0x%02x not served (word 0x%08x)\n", lo >> kOpcShift,
-                     lo);
+        (void)std::fprintf(stderr, "vu1: lower opcode 0x%02x not served (word 0x%08x)\n",
+                           lo >> kOpcShift, lo);
     }
 }
 

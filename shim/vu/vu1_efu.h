@@ -90,7 +90,7 @@ inline void efu_trans(VU1 *v, uint32_t sel, float f) {
 inline void efu_unserved(uint32_t op11) {
     static int reported = 0;
     if (reported++ < kEfuReportLimit) {
-        std::fprintf(stderr, "vu1: lower special 0x%03x not served\n", op11);
+        (void)std::fprintf(stderr, "vu1: lower special 0x%03x not served\n", op11);
     }
 }
 

@@ -17,7 +17,7 @@ constexpr uint32_t kSlotShiftBits = 2;
 constexpr uint32_t kSlotAlignMask = 3u;
 
 /** Finds the index of a version name in the version list, or the list size when unknown. */
-size_t version_index(const char *name) {
+size_t version_index(const char *name) noexcept {
     for (size_t i = 0; name && i < std::size(versions); ++i) {
         if (versions[i] == name) {
             return i;
@@ -596,14 +596,17 @@ void invoke(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime) {
 /** Tells whether every promoted symbol maps to a valid slot and none replaces another handler. */
 bool promotions_fit(const std::vector<game_native_fn> &table, bool enabled) {
     for (const auto &entry : symbols) {
-        if (!entry.handler)
+        if (!entry.handler) {
             continue;
+        }
         uint32_t slot = 0;
         const bool mapped = promote_slot(entry.address[active], slot);
-        if (enabled && !mapped)
+        if (enabled && !mapped) {
             return false;
-        if (mapped && slot < table.size() && table[slot] && table[slot] != entry.handler)
+        }
+        if (mapped && slot < table.size() && table[slot] && table[slot] != entry.handler) {
             return false;
+        }
     }
     return true;
 }
@@ -611,15 +614,18 @@ bool promotions_fit(const std::vector<game_native_fn> &table, bool enabled) {
 /** Installs every promoted handler into the table, or clears its slot when promotion is off. */
 void apply_promotions(std::vector<game_native_fn> &table, bool enabled) {
     for (const auto &entry : symbols) {
-        if (!entry.handler)
+        if (!entry.handler) {
             continue;
+        }
         uint32_t slot = 0;
-        if (!promote_slot(entry.address[active], slot))
+        if (!promote_slot(entry.address[active], slot)) {
             continue;
-        if (enabled)
+        }
+        if (enabled) {
             table[slot] = entry.handler;
-        else if (slot < table.size())
+        } else if (slot < table.size()) {
             table[slot] = nullptr;
+        }
     }
 }
 } // namespace
@@ -690,9 +696,11 @@ bool game_promote_symbol(const char *symbol, game_native_fn handler) {
     if (!symbol || active >= handlers.size()) {
         return false;
     }
-    for (const auto &entry : symbols)
-        if (entry.name == symbol)
+    for (const auto &entry : symbols) {
+        if (entry.name == symbol) {
             return game_promote_address(entry.address[active], handler);
+        }
+    }
     return false;
 }
 
@@ -726,7 +734,8 @@ const game_native_fn *game_promote_table(uint32_t *slot_count) {
 
 /** Drops every promoted handler and resets the active version to the build default. */
 void game_promote_clear() {
-    for (auto &table : handlers)
+    for (auto &table : handlers) {
         table.clear();
+    }
     active = version_index(TS_VERSION);
 }

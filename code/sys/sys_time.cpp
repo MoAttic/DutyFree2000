@@ -35,7 +35,7 @@ FramePolicy frame_policy(int cap_policy, int cap_hz, int vsync, bool unlock) {
 }
 
 /** See the header: the two guest fields map to their exact rates. */
-TickRate tick_rate_for_period(uint64_t period_ns) {
+TickRate tick_rate_for_period(uint64_t period_ns) noexcept {
     if (period_ns == kPalFieldNs) {
         return kPalRate;
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_inflate.h"
+#include "g_bytes.h"
 #include <string.h>
 
 /** Sizes of the guest records that the inflater reads and writes. */
@@ -330,8 +331,8 @@ void dfs_flush(Inflate *in) {
     if (!s->count) {
         return;
     }
-    memcpy(in->bytes(in->user, s->output + s->written, s->count),
-           in->bytes(in->user, s->slide, s->count), s->count);
+    bytes_copy(in->bytes(in->user, s->output + s->written, s->count),
+               in->bytes(in->user, s->slide, s->count), s->count);
     s->written += s->count;
     s->count = 0;
 }

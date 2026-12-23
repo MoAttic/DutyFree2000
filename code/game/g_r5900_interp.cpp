@@ -419,7 +419,8 @@ struct Cpu {
     }
     [[noreturn]] void unsupported() {
         char msg[kMessageBytes];
-        std::snprintf(msg, sizeof msg, "Unsupported R5900 instruction 0x%08x at 0x%08x", w, c.pc);
+        (void)std::snprintf(msg, sizeof msg, "Unsupported R5900 instruction 0x%08x at 0x%08x", w,
+                            c.pc);
         throw std::runtime_error(msg);
     }
     template <class T> T load(u32 a) {
@@ -643,30 +644,52 @@ struct Cpu {
         case kFnTltu:
         case kFnTeq:
         case kFnTne:
-            if (f == kFnTge    ? i64(a) >= i64(b)
-                : f == kFnTgeu ? a >= b
-                : f == kFnTlt  ? i64(a) < i64(b)
-                : f == kFnTltu ? a < b
-                : f == kFnTeq  ? a == b
-                               : a != b) {
+            if (trapTaken(a, b)) {
                 rt.SignalException(&c, EXCEPTION_TRAP);
             }
             break;
         case kFnDsll:
         case kFnDsll32:
-            put(d, b << (h + (f == kFnDsll32 ? kWordBits : 0)));
+            put(d, b << shift64());
             break;
         case kFnDsrl:
         case kFnDsrl32:
-            put(d, b >> (h + (f == kFnDsrl32 ? kWordBits : 0)));
+            put(d, b >> shift64());
             break;
         case kFnDsra:
         case kFnDsra32:
-            put(d, u64(i64(b) >> (h + (f == kFnDsra32 ? kWordBits : 0))));
+            put(d, u64(i64(b) >> shift64()));
             break;
         default:
             unsupported();
         }
+    }
+    /** Tells whether the conditional trap of the current instruction fires. */
+    bool trapTaken(u64 a, u64 b) const {
+        switch (f) {
+        case kFnTge:
+            return i64(a) >= i64(b);
+        case kFnTgeu:
+            return a >= b;
+        case kFnTlt:
+            return i64(a) < i64(b);
+        case kFnTltu:
+            return a < b;
+        case kFnTeq:
+            return a == b;
+        default:
+            return a != b;
+        }
+    }
+    /** The doubleword shift amount, with the 32 variants adding a word. */
+    u32 shift64() const {
+        return h + (f >= kFnDsll32 ? kWordBits : 0);
+    }
+    /** Returns from an exception, to the error or the normal exception program counter. */
+    void eret() {
+        bool err = c.cop0_status & kStatusErl;
+        next = err ? c.cop0_errorepc : c.cop0_epc;
+        c.cop0_status &= ~(err ? kStatusErl : kStatusExl);
     }
     void cop0() {
         u32 *regs[] = {&c.cop0_index,    &c.cop0_random,   &c.cop0_entrylo0, &c.cop0_entrylo1,
@@ -686,9 +709,7 @@ struct Cpu {
         } else if (s == kCop0Co && f == kCop0Di) {
             c.cop0_status &= ~kStatusEie;
         } else if (s == kCop0Co && f == kCop0Eret) {
-            bool err = c.cop0_status & kStatusErl;
-            next = err ? c.cop0_errorepc : c.cop0_epc;
-            c.cop0_status &= ~(err ? kStatusErl : kStatusExl);
+            eret();
         } else if (s == kCop0Bc0) {
             branch(!(t & 1), t & 2);
         } else {
@@ -799,15 +820,73 @@ struct Cpu {
         case kCop1CompareEq:
         case kCop1CompareLt:
         case kCop1CompareLe: {
-            bool value = f == kCop1CompareEq   ? x == y
-                         : f == kCop1CompareLt ? x < y
-                                               : f == kCop1CompareLe && x <= y;
-            c.fcr31 = (c.fcr31 & ~condition) | (value ? condition : 0);
+            c.fcr31 = (c.fcr31 & ~condition) | (fpCompare(x, y) ? condition : 0);
             break;
         }
         default:
             unsupported();
         }
+    }
+    /** Evaluates the compare of the current COP1 instruction. The false compare never holds. */
+    bool fpCompare(float x, float y) const {
+        switch (f) {
+        case kCop1CompareEq:
+            return x == y;
+        case kCop1CompareLt:
+            return x < y;
+        case kCop1CompareLe:
+            return x <= y;
+        default:
+            return false;
+        }
+    }
+    /** Counts the leading sign bits of both words of the source into the destination words. */
+    void plzcw() {
+        auto &z = c.r[d];
+        for (u32 i = 0; i < 2; i++) {
+            u32 v = u32(reg(s) >> (kWordBits * i));
+            auto n = std::countl_zero(i32(v) < 0 ? ~v : v) - 1;
+            z = i ? _mm_insert_epi32(z, n, 1) : _mm_insert_epi32(z, n, 0);
+        }
+    }
+    /** Moves the HI and LO pairs into the destination, as words or as their high words. */
+    void pmfhl() {
+        auto &z = c.r[d];
+        if (h == 0) {
+            z = _mm_set_epi32(lane(c.hi1), lane(c.lo1), lane(c.hi), lane(c.lo));
+        } else if (h == 1) {
+            z = _mm_set_epi32(lane(c.hi1 >> kWordBits), lane(c.lo1 >> kWordBits),
+                              lane(c.hi >> kWordBits), lane(c.lo >> kWordBits));
+        } else {
+            unsupported();
+        }
+    }
+    /** Moves the source words into the HI and LO pairs. PMTHL.LW leaves odd words intact. */
+    void pmthl() {
+        auto a = c.r[s];
+        if (h != 0) {
+            unsupported();
+        }
+        auto replace = [](u64 &lane, u32 value) { lane = (lane & kHighWordMask) | value; };
+        replace(c.lo, u32(_mm_extract_epi32(a, 0)));
+        replace(c.hi, u32(_mm_extract_epi32(a, 1)));
+        replace(c.lo1, u32(_mm_extract_epi32(a, 2)));
+        replace(c.hi1, u32(_mm_extract_epi32(a, kMmiLaneHi1)));
+    }
+    /** Multiplies the words of two quads, optionally adds or subtracts HI and LO, and stores them.
+     */
+    void pmultw(Quad a, Quad b) {
+        auto &z = c.r[d];
+        bool uns = f == kMmi3;
+        z = uns ? _mm_mul_epu32(a, b) : _mm_mul_epi32(a, b);
+        if (h != kMmiSaPmult) {
+            auto acc = _mm_set_epi32(lane(c.hi1), lane(c.lo1), lane(c.hi), lane(c.lo));
+            z = h == kMmiSaPmsub ? _mm_sub_epi64(acc, z) : _mm_add_epi64(acc, z);
+        }
+        c.lo = u64(i32(_mm_extract_epi32(z, 0)));
+        c.hi = u64(i32(_mm_extract_epi32(z, 1)));
+        c.lo1 = u64(i32(_mm_extract_epi32(z, 2)));
+        c.hi1 = u64(i32(_mm_extract_epi32(z, kMmiLaneHi1)));
     }
     void mmi() {
         auto a = c.r[s], b = c.r[t];
@@ -820,11 +899,7 @@ struct Cpu {
             product(f & kMmiBankBit, f & 1, true, false);
             return;
         case kMmiPlzcw:
-            for (u32 i = 0; i < 2; i++) {
-                u32 v = u32(reg(s) >> (kWordBits * i));
-                auto n = std::countl_zero(i32(v) < 0 ? ~v : v) - 1;
-                z = i ? _mm_insert_epi32(z, n, 1) : _mm_insert_epi32(z, n, 0);
-            }
+            plzcw();
             return;
         case kMmiMfhi1:
             put(d, c.hi1);
@@ -845,26 +920,11 @@ struct Cpu {
             product(true, f & 1, false, f & 2);
             return;
         case kMmiPmfhl:
-            if (h == 0) {
-                z = _mm_set_epi32(lane(c.hi1), lane(c.lo1), lane(c.hi), lane(c.lo));
-            } else if (h == 1) {
-                z = _mm_set_epi32(lane(c.hi1 >> kWordBits), lane(c.lo1 >> kWordBits),
-                                  lane(c.hi >> kWordBits), lane(c.lo >> kWordBits));
-            } else {
-                unsupported();
-            }
+            pmfhl();
             return;
-        case kMmiPmthl: { // PMTHL.LW leaves odd words intact.
-            if (h != 0) {
-                unsupported();
-            }
-            auto replace = [](u64 &lane, u32 value) { lane = (lane & kHighWordMask) | value; };
-            replace(c.lo, u32(_mm_extract_epi32(a, 0)));
-            replace(c.hi, u32(_mm_extract_epi32(a, 1)));
-            replace(c.lo1, u32(_mm_extract_epi32(a, 2)));
-            replace(c.hi1, u32(_mm_extract_epi32(a, kMmiLaneHi1)));
+        case kMmiPmthl:
+            pmthl();
             return;
-        }
         case kMmiPsllh:
             z = _mm_sll_epi16(b, _mm_cvtsi32_si128(int(h)));
             return;
@@ -1012,19 +1072,9 @@ struct Cpu {
         case kPmsubw:
         case kPmultw:
         case kPmadduw:
-        case kPmultuw: {
-            bool uns = f == kMmi3;
-            z = uns ? _mm_mul_epu32(a, b) : _mm_mul_epi32(a, b);
-            if (h != kMmiSaPmult) {
-                auto acc = _mm_set_epi32(lane(c.hi1), lane(c.lo1), lane(c.hi), lane(c.lo));
-                z = h == kMmiSaPmsub ? _mm_sub_epi64(acc, z) : _mm_add_epi64(acc, z);
-            }
-            c.lo = u64(i32(_mm_extract_epi32(z, 0)));
-            c.hi = u64(i32(_mm_extract_epi32(z, 1)));
-            c.lo1 = u64(i32(_mm_extract_epi32(z, 2)));
-            c.hi1 = u64(i32(_mm_extract_epi32(z, kMmiLaneHi1)));
+        case kPmultuw:
+            pmultw(a, b);
             break;
-        }
         case kPmfhi:
             z = _mm_set_epi64x(lane64(c.hi1), lane64(c.hi));
             break;
@@ -1075,7 +1125,59 @@ struct Cpu {
             unsupported();
         }
     }
-    void cop2() {
+    /** One COP2 macro or special instruction with its decoded operands. */
+    struct VuOp {
+        bool acc, special;
+        unsigned op, dest, mask;
+        __m128 x, y;
+    };
+    /** Reads a COP2 control register for CFC2. */
+    u32 cop2ControlRead() const {
+        if (d < kViControlBase) {
+            return c.vi[d];
+        }
+        switch (d) {
+        case kViStatus:
+            return c.vu0_status;
+        case kViMac:
+            return c.vu0_mac_flags;
+        case kViClip:
+            return c.vu0_clip_flags;
+        case kViQ:
+            return std::bit_cast<u32>(c.vu0_q);
+        default:
+            return c.cop2_ccr[d];
+        }
+    }
+    /** Writes a COP2 control register for CTC2, mirroring the registers the unit reads. */
+    void cop2ControlWrite() {
+        if (d && d < kViControlBase) {
+            c.vi[d] = uint16_t(reg(t));
+            return;
+        }
+        if (d < kViControlBase) {
+            return;
+        }
+        c.cop2_ccr[d] = u32(reg(t));
+        switch (d) {
+        case kViStatus:
+            c.vu0_status = uint16_t(reg(t));
+            break;
+        case kViClip:
+            c.vu0_clip_flags = u32(reg(t));
+            break;
+        case kViI:
+            c.vu0_i = std::bit_cast<float>(u32(reg(t)));
+            break;
+        case kViQ:
+            c.vu0_q = std::bit_cast<float>(u32(reg(t)));
+            break;
+        default:
+            break;
+        }
+    }
+    /** Runs the register moves and the branch of COP2. */
+    void cop2Transfer() {
         auto &v = c.vu0_vf;
         switch (s) {
         case kCop2Qmfc2:
@@ -1084,12 +1186,7 @@ struct Cpu {
             }
             return;
         case kCop2Cfc2:
-            word(t, d < kViControlBase ? c.vi[d]
-                    : d == kViStatus   ? c.vu0_status
-                    : d == kViMac      ? c.vu0_mac_flags
-                    : d == kViClip     ? c.vu0_clip_flags
-                    : d == kViQ        ? std::bit_cast<u32>(c.vu0_q)
-                                       : c.cop2_ccr[d]);
+            word(t, cop2ControlRead());
             return;
         case kCop2Qmtc2:
             if (d) {
@@ -1097,31 +1194,221 @@ struct Cpu {
             }
             return;
         case kCop2Ctc2:
-            if (d && d < kViControlBase) {
-                c.vi[d] = uint16_t(reg(t));
-            } else if (d >= kViControlBase) {
-                c.cop2_ccr[d] = u32(reg(t));
-                if (d == kViStatus) {
-                    c.vu0_status = uint16_t(reg(t));
-                }
-                if (d == kViClip) {
-                    c.vu0_clip_flags = u32(reg(t));
-                }
-                if (d == kViI) {
-                    c.vu0_i = std::bit_cast<float>(u32(reg(t)));
-                }
-                if (d == kViQ) {
-                    c.vu0_q = std::bit_cast<float>(u32(reg(t)));
-                }
-            }
+            cop2ControlWrite();
             return;
         case kCop2Bc2:
             branch(!(t & 1), t & 2);
             return;
         default:
-            if (s < kCop2CoMin) {
-                unsupported();
+            unsupported();
+        }
+    }
+    /** Runs the integer register arithmetic of COP2. */
+    void cop2Integer() {
+        auto a = c.vi[d & kViMask], b = c.vi[t & kViMask];
+        auto &out = c.vi[(f == kCop2Iaddi ? t : h) & kViMask];
+        switch (f) {
+        case kCop2Iadd:
+            out = a + b;
+            break;
+        case kCop2Isub:
+            out = a - b;
+            break;
+        case kCop2Iaddi:
+            out = uint16_t(a + int(h) - (h & kImm5Sign ? kImm5Range : 0));
+            break;
+        case kCop2Iand:
+            out = a & b;
+            break;
+        case kCop2Ior:
+            out = a | b;
+            break;
+        default:
+            unsupported();
+        }
+        c.vi[0] = 0;
+    }
+    /** Decodes the macro or special form of a COP2 arithmetic instruction. */
+    VuOp cop2Decode() const {
+        VuOp o;
+        o.acc = f >= kCop2Special;
+        o.special = o.acc;
+        o.op = o.acc ? kSpecial2Step * h + (f & kBcMask) : f;
+        o.x = c.vu0_vf[d];
+        o.y = c.vu0_vf[t];
+        o.dest = h;
+        o.mask = s & kDestMask;
+        return o;
+    }
+    /** Runs the divide unit operations of the special group. */
+    void cop2Divide(const VuOp &o) {
+        auto a = o.x[s & kBcMask], b = o.y[(s >> 2) & kBcMask];
+        switch (o.op) {
+        case kSopDiv:
+            c.vu0_q = a / b;
+            break;
+        case kSopSqrt:
+            c.vu0_q = std::sqrt(std::abs(b));
+            break;
+        case kSopRsqrt:
+            c.vu0_q = a / std::sqrt(std::abs(b));
+            break;
+        default:
+            break;
+        }
+    }
+    /** Builds the clipping flags of a point against the guard band and shifts them in. */
+    void cop2Clip(const VuOp &o) {
+        unsigned clip = 0;
+        for (u32 i = 0; i < kXyzLanes; i++) {
+            if (o.x[i] > std::abs(o.y[kLaneW])) {
+                clip |= 1u << (2 * i);
             }
+            if (o.x[i] < -std::abs(o.y[kLaneW])) {
+                clip |= 2u << (2 * i);
+            }
+        }
+        c.vu0_clip_flags = ((c.vu0_clip_flags << kClipShift) | clip) & kClipMask;
+    }
+    /** Runs the special operations that touch no vector register. Tells whether it ran one. */
+    bool cop2Scalar(const VuOp &o) {
+        if (o.op >= kSopDiv && o.op <= kSopWaitq) {
+            cop2Divide(o);
+            return true;
+        }
+        if (o.op == kSopMtir) {
+            if (t & kViMask) {
+                c.vi[t & kViMask] = uint16_t(std::bit_cast<u32>(o.x[s & kBcMask]));
+            }
+            return true;
+        }
+        if (o.op == kSopNop) {
+            return true;
+        }
+        if (o.op == kSopClip) {
+            cop2Clip(o);
+            return true;
+        }
+        return false;
+    }
+    /** Tells whether a special operation stores into the register named by rt. */
+    static bool cop2WritesRt(unsigned op) {
+        return (op >= kSopItof0 && op <= kSopFtoi15) || op == kSopAbs || op == kSopMove ||
+               op == kSopMr32 || op == kSopMfir;
+    }
+    /** Tells whether the operation is a vector add, subtract, multiply, maximum or minimum. */
+    static bool cop2IsArithmetic(const VuOp &o) {
+        if (!o.special) {
+            return o.op <= kVopMini && o.op != kVopOpmsub;
+        }
+        return o.op < kVopMaxBc || (o.op >= kVopMulBc && o.op < kVopOpmsub && o.op != kSopAbs);
+    }
+    /** Tells whether the operation takes the Q register as its second operand. */
+    static bool cop2UsesQ(unsigned op) {
+        return op == kVopMulq || op == kVopAddq || op == kVopMaddq || op == kVopSubq ||
+               op == kVopMsubq;
+    }
+    /** Picks the second operand of a vector operation: a broadcast lane, Q, I or the register. */
+    __m128 cop2Operand(const VuOp &o) const {
+        if (o.op < kVopMulq) {
+            alignas(kQuadWidth) float yf[kVecLanes];
+            _mm_store_ps(yf, o.y);
+            return _mm_set1_ps(yf[o.op & kBcMask]);
+        }
+        if (o.op < kVopAdd) {
+            return _mm_set1_ps(cop2UsesQ(o.op) ? c.vu0_q : c.vu0_i);
+        }
+        return o.y;
+    }
+    /** Applies the arithmetic of a vector operation to its operands. */
+    __m128 cop2Arithmetic(const VuOp &o, __m128 vb) const {
+        const unsigned op = o.op;
+        const __m128 x = o.x;
+        if (op < kVopSubBc || op == kVopAddq || op == kVopAddi || op == kVopAdd) {
+            return _mm_add_ps(x, vb);
+        }
+        if (op < kVopMaddBc || op == kVopSubq || op == kVopSubi || op == kVopSub) {
+            return _mm_sub_ps(x, vb);
+        }
+        if (op < kVopMsubBc || op == kVopMaddq || op == kVopMaddi || op == kVopMadd) {
+            return _mm_add_ps(c.vu0_acc, _mm_mul_ps(x, vb));
+        }
+        if (op < kVopMaxBc || op == kVopMsubq || op == kVopMsubi || op == kVopMsub) {
+            return _mm_sub_ps(c.vu0_acc, _mm_mul_ps(x, vb));
+        }
+        if (op < kVopMinBc || op == kVopMaxi || op == kVopMax) {
+            return _mm_blendv_ps(x, vb, _mm_cmplt_ps(x, vb));
+        }
+        if (op < kVopMulBc || op == kVopMinii || op == kVopMini) {
+            return _mm_blendv_ps(x, vb, _mm_cmplt_ps(vb, x));
+        }
+        return _mm_mul_ps(x, vb);
+    }
+    /** Merges a result into the old register value on the lanes the destination mask selects. */
+    static __m128 cop2Merge(__m128 old, __m128 vres, unsigned mask) {
+        alignas(16) static constexpr uint32_t kMask[16][4] = {
+            {0u, 0u, 0u, 0u},   {0u, 0u, 0u, ~0u},   {0u, 0u, ~0u, 0u},   {0u, 0u, ~0u, ~0u},
+            {0u, ~0u, 0u, 0u},  {0u, ~0u, 0u, ~0u},  {0u, ~0u, ~0u, 0u},  {0u, ~0u, ~0u, ~0u},
+            {~0u, 0u, 0u, 0u},  {~0u, 0u, 0u, ~0u},  {~0u, 0u, ~0u, 0u},  {~0u, 0u, ~0u, ~0u},
+            {~0u, ~0u, 0u, 0u}, {~0u, ~0u, 0u, ~0u}, {~0u, ~0u, ~0u, 0u}, {~0u, ~0u, ~0u, ~0u},
+        };
+        return mask == kDestMask
+                   ? vres
+                   : _mm_blendv_ps(old, vres,
+                                   _mm_castsi128_ps(_mm_load_si128(
+                                       reinterpret_cast<const __m128i *>(kMask[mask]))));
+    }
+    /** Runs a vector arithmetic operation into the accumulator or the destination register. */
+    void cop2Vector(const VuOp &o) {
+        const __m128 vres = cop2Arithmetic(o, cop2Operand(o));
+        if (o.acc) {
+            c.vu0_acc = cop2Merge(c.vu0_acc, vres, o.mask);
+        } else if (o.dest) {
+            c.vu0_vf[o.dest] = cop2Merge(c.vu0_vf[o.dest], vres, o.mask);
+        }
+    }
+    /** Computes one lane of a conversion, move or outer product operation. */
+    float cop2Lane(const VuOp &o, unsigned i) {
+        const float a = o.x[i];
+        if (o.special && o.op >= kSopItof0 && o.op <= kSopFtoi15) {
+            constexpr int bits[] = {0, 4, 12, 15};
+            float scale = float(1 << bits[o.op & kBcMask]);
+            return o.op < kSopFtoi0 ? float(std::bit_cast<i32>(a)) / scale
+                                    : std::bit_cast<float>(truncate(a * scale));
+        }
+        if (o.special && o.op == kSopAbs) {
+            return std::abs(a);
+        }
+        if (o.op == kSopMove || o.op == kSopMr32) {
+            return o.x[(i + (o.op == kSopMr32)) & kBcMask];
+        }
+        if (o.op == kSopMfir) {
+            return std::bit_cast<float>(i32(int16_t(c.vi[d & kViMask])));
+        }
+        if (o.op == kSopOpmula) {
+            float p = o.x[(i + 1) % kXyzLanes] * o.y[(i + 2) % kXyzLanes];
+            return o.acc ? p : c.vu0_acc[i] - p;
+        }
+        unsupported();
+    }
+    /** Runs a conversion, move or outer product operation on the selected lanes. */
+    void cop2Lanes(const VuOp &o) {
+        for (unsigned i = 0; i < kVecLanes; i++) {
+            if (!(s & (kDestXBit >> i))) {
+                continue;
+            }
+            const float value = cop2Lane(o, i);
+            if (o.acc) {
+                c.vu0_acc[i] = value;
+            } else if (o.dest) {
+                c.vu0_vf[o.dest][i] = value;
+            }
+        }
+    }
+    void cop2() {
+        if (s < kCop2CoMin) {
+            cop2Transfer();
+            return;
         }
         if (f == kCop2Callms || f == kCop2Callmsr) {
             rt.executeVU0Microprogram(ram, &c,
@@ -1130,166 +1417,55 @@ struct Cpu {
             return;
         }
         if (f >= kCop2IntFirst && f < kCop2IntEnd) {
-            auto a = c.vi[d & kViMask], b = c.vi[t & kViMask];
-            auto &out = c.vi[(f == kCop2Iaddi ? t : h) & kViMask];
-            switch (f) {
-            case kCop2Iadd:
-                out = a + b;
-                break;
-            case kCop2Isub:
-                out = a - b;
-                break;
-            case kCop2Iaddi:
-                out = uint16_t(a + int(h) - (h & kImm5Sign ? kImm5Range : 0));
-                break;
-            case kCop2Iand:
-                out = a & b;
-                break;
-            case kCop2Ior:
-                out = a | b;
-                break;
-            default:
-                unsupported();
-            }
-            c.vi[0] = 0;
+            cop2Integer();
             return;
         }
-        bool acc = f >= kCop2Special;
-        unsigned op = acc ? kSpecial2Step * h + (f & kBcMask) : f;
-        auto x = v[d], y = v[t], z = c.vu0_acc;
-        unsigned dest = h;
-        if (acc && op >= kSopDiv && op <= kSopWaitq) {
-            auto a = x[s & kBcMask], b = y[(s >> 2) & kBcMask];
-            if (op == kSopDiv) {
-                c.vu0_q = a / b;
-            }
-            if (op == kSopSqrt) {
-                c.vu0_q = std::sqrt(std::abs(b));
-            }
-            if (op == kSopRsqrt) {
-                c.vu0_q = a / std::sqrt(std::abs(b));
-            }
+        VuOp o = cop2Decode();
+        if (o.acc && cop2Scalar(o)) {
             return;
         }
-        if (acc && op == kSopMtir) {
-            if (t & kViMask) {
-                c.vi[t & kViMask] = uint16_t(std::bit_cast<u32>(x[s & kBcMask]));
-            }
+        if (o.acc && cop2WritesRt(o.op)) {
+            o.dest = t;
+            o.acc = false;
+        }
+        if (!o.mask) {
             return;
         }
-        if (acc && op == kSopNop) {
+        if (cop2IsArithmetic(o)) {
+            cop2Vector(o);
             return;
         }
-        if (acc && op == kSopClip) {
-            unsigned clip = 0;
-            for (u32 i = 0; i < kXyzLanes; i++) {
-                if (x[i] > std::abs(y[kLaneW])) {
-                    clip |= 1u << (2 * i);
-                }
-                if (x[i] < -std::abs(y[kLaneW])) {
-                    clip |= 2u << (2 * i);
-                }
+        cop2Lanes(o);
+    }
+    /** Runs a REGIMM instruction: the shift amount moves and the conditional branches. */
+    void regimm() {
+        const u64 a = reg(s), imm = u64(i64(int16_t(w)));
+        if (t == kRegimmMtsab) {
+            c.sa = (a ^ imm) & kSaByteMask;
+        } else if (t == kRegimmMtsah) {
+            c.sa = ((a ^ imm) & kSaHalfMask) * 2;
+        } else if ((t & kRegimmKindMask) == 0) {
+            if (t & kRegimmLinkBit) {
+                word(kRaReg, c.pc + kPairBytes);
+                transfer = true;
             }
-            c.vu0_clip_flags = ((c.vu0_clip_flags << kClipShift) | clip) & kClipMask;
-            return;
+            branch((i64(a) >= 0) == bool(t & 1), t & 2);
+        } else {
+            unsupported();
         }
-        if (acc && ((op >= kSopItof0 && op <= kSopFtoi15) || op == kSopAbs || op == kSopMove ||
-                    op == kSopMr32 || op == kSopMfir)) {
-            dest = t;
-            acc = false;
-        } else if (acc) {
-            z = c.vu0_acc;
+    }
+    /** Loads an aligned quadword into a general register. */
+    void lq() {
+        const auto q = load<Quad>(addr() & ~kQuadOffsetMask);
+        if (t) {
+            c.r[t] = q;
         }
-        bool special = f >= kCop2Special;
-        const unsigned mask = s & kDestMask;
-        if (!mask) {
-            return;
-        }
-        if ((!special && op <= kVopMini && op != kVopOpmsub) ||
-            (special &&
-             (op < kVopMaxBc || (op >= kVopMulBc && op < kVopOpmsub && op != kSopAbs)))) {
-            __m128 vb;
-            if (op < kVopMulq) {
-                alignas(kQuadWidth) float yf[kVecLanes];
-                _mm_store_ps(yf, y);
-                vb = _mm_set1_ps(yf[op & kBcMask]);
-            } else if (op < kVopAdd) {
-                vb = _mm_set1_ps((op == kVopMulq || op == kVopAddq || op == kVopMaddq ||
-                                  op == kVopSubq || op == kVopMsubq)
-                                     ? c.vu0_q
-                                     : c.vu0_i);
-            } else {
-                vb = y;
-            }
-            __m128 vres;
-            if (op < kVopSubBc || op == kVopAddq || op == kVopAddi || op == kVopAdd) {
-                vres = _mm_add_ps(x, vb);
-            } else if (op < kVopMaddBc || op == kVopSubq || op == kVopSubi || op == kVopSub) {
-                vres = _mm_sub_ps(x, vb);
-            } else if (op < kVopMsubBc || op == kVopMaddq || op == kVopMaddi || op == kVopMadd) {
-                vres = _mm_add_ps(c.vu0_acc, _mm_mul_ps(x, vb));
-            } else if (op < kVopMaxBc || op == kVopMsubq || op == kVopMsubi || op == kVopMsub) {
-                vres = _mm_sub_ps(c.vu0_acc, _mm_mul_ps(x, vb));
-            } else if (op < kVopMinBc || op == kVopMaxi || op == kVopMax) {
-                vres = _mm_blendv_ps(x, vb, _mm_cmplt_ps(x, vb));
-            } else if (op < kVopMulBc || op == kVopMinii || op == kVopMini) {
-                vres = _mm_blendv_ps(x, vb, _mm_cmplt_ps(vb, x));
-            } else {
-                vres = _mm_mul_ps(x, vb);
-            }
-            alignas(16) static constexpr uint32_t kMask[16][4] = {
-                {0u, 0u, 0u, 0u},   {0u, 0u, 0u, ~0u},   {0u, 0u, ~0u, 0u},   {0u, 0u, ~0u, ~0u},
-                {0u, ~0u, 0u, 0u},  {0u, ~0u, 0u, ~0u},  {0u, ~0u, ~0u, 0u},  {0u, ~0u, ~0u, ~0u},
-                {~0u, 0u, 0u, 0u},  {~0u, 0u, 0u, ~0u},  {~0u, 0u, ~0u, 0u},  {~0u, 0u, ~0u, ~0u},
-                {~0u, ~0u, 0u, 0u}, {~0u, ~0u, 0u, ~0u}, {~0u, ~0u, ~0u, 0u}, {~0u, ~0u, ~0u, ~0u},
-            };
-            if (acc) {
-                c.vu0_acc =
-                    mask == kDestMask
-                        ? vres
-                        : _mm_blendv_ps(c.vu0_acc, vres,
-                                        _mm_castsi128_ps(_mm_load_si128(
-                                            reinterpret_cast<const __m128i *>(kMask[mask]))));
-            } else if (dest) {
-                v[dest] = mask == kDestMask
-                              ? vres
-                              : _mm_blendv_ps(v[dest], vres,
-                                              _mm_castsi128_ps(_mm_load_si128(
-                                                  reinterpret_cast<const __m128i *>(kMask[mask]))));
-            }
-            return;
-        }
-        for (unsigned i = 0; i < kVecLanes; i++) {
-            if (!(s & (kDestXBit >> i))) {
-                continue;
-            }
-            float a = x[i];
-            if (special && op >= kSopItof0 && op <= kSopFtoi15) {
-                constexpr int bits[] = {0, 4, 12, 15};
-                float scale = float(1 << bits[op & kBcMask]);
-                z[i] = op < kSopFtoi0 ? float(std::bit_cast<i32>(a)) / scale
-                                      : std::bit_cast<float>(truncate(a * scale));
-            } else if (special && op == kSopAbs) {
-                z[i] = std::abs(a);
-            } else if (op == kSopMove || op == kSopMr32) {
-                z[i] = x[(i + (op == kSopMr32)) & kBcMask];
-            } else if (op == kSopMfir) {
-                z[i] = std::bit_cast<float>(i32(int16_t(c.vi[d & kViMask])));
-            } else if (op == kSopOpmula) {
-                float p = x[(i + 1) % kXyzLanes] * y[(i + 2) % kXyzLanes];
-                z[i] = acc ? p : c.vu0_acc[i] - p;
-            } else {
-                unsupported();
-            }
-        }
-        for (unsigned i = 0; i < kVecLanes; i++) {
-            if (s & (kDestXBit >> i)) {
-                if (acc) {
-                    c.vu0_acc[i] = z[i];
-                } else if (dest) {
-                    v[dest][i] = z[i];
-                }
-            }
+    }
+    /** Loads an aligned quadword into a COP2 vector register. */
+    void lqc2() {
+        auto q = load<Quad>(addr() & ~kQuadOffsetMask);
+        if (t) {
+            c.vu0_vf[t] = _mm_castsi128_ps(q);
         }
     }
     void execute(u32 instruction) {
@@ -1322,23 +1498,9 @@ struct Cpu {
         case kOpSpecial:
             special(reg(s), reg(t));
             break;
-        case kOpRegimm: {
-            const u64 a = reg(s), imm = u64(i64(int16_t(w)));
-            if (t == kRegimmMtsab) {
-                c.sa = (a ^ imm) & kSaByteMask;
-            } else if (t == kRegimmMtsah) {
-                c.sa = ((a ^ imm) & kSaHalfMask) * 2;
-            } else if ((t & kRegimmKindMask) == 0) {
-                if (t & kRegimmLinkBit) {
-                    word(kRaReg, c.pc + kPairBytes);
-                    transfer = true;
-                }
-                branch((i64(a) >= 0) == bool(t & 1), t & 2);
-            } else {
-                unsupported();
-            }
+        case kOpRegimm:
+            regimm();
             break;
-        }
         case kOpJ:
         case kOpJal:
             jump(((c.pc + kInsnBytes) & kJumpRegionMask) | ((w & kJumpTargetMask) << 2),
@@ -1404,13 +1566,9 @@ struct Cpu {
                 c.r[0] = _mm_setzero_si128();
             }
             break;
-        case kOpLq: {
-            const auto q = load<Quad>(addr() & ~kQuadOffsetMask);
-            if (t) {
-                c.r[t] = q;
-            }
+        case kOpLq:
+            lq();
             break;
-        }
         case kOpSq:
             store(addr() & ~kQuadOffsetMask, c.r[t]);
             break;
@@ -1453,13 +1611,9 @@ struct Cpu {
         case kOpLwc1:
             c.f[t] = std::bit_cast<float>(load<u32>(addr()));
             break;
-        case kOpLqc2: {
-            auto q = load<Quad>(addr() & ~kQuadOffsetMask);
-            if (t) {
-                c.vu0_vf[t] = _mm_castsi128_ps(q);
-            }
+        case kOpLqc2:
+            lqc2();
             break;
-        }
         case kOpLd:
             put(t, load<u64>(addr()));
             break;
@@ -1476,6 +1630,61 @@ struct Cpu {
             unsupported();
         }
     }
+    /** What the run loop does after it looks for a native routine at the program counter. */
+    enum class Step { Execute, Again, Done };
+    /** Finds the native routine for a physical address: a promoted one first, then the recompiled
+     * one. A mapped address with neither raises an address error. */
+    game_native_fn findNative(u32 physical, const game_native_fn *promote, u32 promote_count) {
+        game_native_fn fn = nullptr;
+        const u32 base = g_ps2RecompiledFunctionTableBase;
+        if (physical >= base && physical < g_ps2RecompiledFunctionTableEnd) {
+            const u32 slot = (physical - base) >> 2;
+            if (slot < promote_count) {
+                fn = promote[slot];
+            }
+            if (!fn) {
+                fn = g_ps2RecompiledFunctionTable[slot];
+                if (!fn) {
+                    rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
+                }
+            }
+        }
+        return fn;
+    }
+    /** Hands the program counter to its native routine when there is one. */
+    Step callNative(u32 pc, u32 physical, u32 resume, const game_native_fn *&promote,
+                    u32 &promote_count) {
+        const game_native_fn fn = findNative(physical, promote, promote_count);
+        if (!fn || fn == r5900_interpret) {
+            return Step::Execute;
+        }
+        rt.dispatchGuestBranch(ram, &c,
+                               {pc, pc, uint32_t(reg(kRaReg)),
+                                PS2Runtime::GuestBranchKind::DirectCall, "interpreter"});
+        if (c.pc == resume) {
+            return Step::Done;
+        }
+        c.r[0] = _mm_setzero_si128();
+        promote = game_promote_table(&promote_count);
+        return Step::Again;
+    }
+    /** Runs the delay slot of a branch. Tells whether the guest returned to its caller. */
+    bool runDelaySlot(u32 pc, u32 resume) {
+        c.branch_pc = pc;
+        c.in_delay_slot = true;
+        c.pc = pc + kInsnBytes;
+        execute(load<u32>(c.pc));
+        c.in_delay_slot = false;
+        if (transfer && next == resume) {
+            c.pc = next;
+            return true;
+        }
+        if (next <= pc) {
+            rt.interpretedPC = pc;
+            rt.eeCheckpointDue();
+        }
+        return false;
+    }
     void run() {
         c.r[0] = _mm_setzero_si128();
         const u32 resume = u32(reg(kRaReg));
@@ -1488,30 +1697,11 @@ struct Cpu {
                 rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
             }
             if (lookup) {
-                game_native_fn fn = nullptr;
-                const u32 base = g_ps2RecompiledFunctionTableBase;
-                if (physical >= base && physical < g_ps2RecompiledFunctionTableEnd) {
-                    const u32 slot = (physical - base) >> 2;
-                    if (slot < promote_count) {
-                        fn = promote[slot];
-                    }
-                    if (!fn) {
-                        fn = g_ps2RecompiledFunctionTable[slot];
-                        if (!fn) {
-                            rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
-                        }
-                    }
+                const Step step = callNative(pc, physical, resume, promote, promote_count);
+                if (step == Step::Done) {
+                    return;
                 }
-                if (fn && fn != r5900_interpret) {
-                    rt.dispatchGuestBranch(ram, &c,
-                                           {pc, pc, uint32_t(reg(kRaReg)),
-                                            PS2Runtime::GuestBranchKind::DirectCall,
-                                            "interpreter"});
-                    if (c.pc == resume) {
-                        return;
-                    }
-                    c.r[0] = _mm_setzero_si128();
-                    promote = game_promote_table(&promote_count);
+                if (step == Step::Again) {
                     continue;
                 }
             }
@@ -1523,20 +1713,8 @@ struct Cpu {
             std::memcpy(&instruction, ram + physical, sizeof instruction);
             execute(instruction);
             lookup = transfer;
-            if (delay) {
-                c.branch_pc = pc;
-                c.in_delay_slot = true;
-                c.pc = pc + kInsnBytes;
-                execute(load<u32>(c.pc));
-                c.in_delay_slot = false;
-                if (transfer && next == resume) {
-                    c.pc = next;
-                    return;
-                }
-                if (next <= pc) {
-                    rt.interpretedPC = pc;
-                    rt.eeCheckpointDue();
-                }
+            if (delay && runDelaySlot(pc, resume)) {
+                return;
             }
             c.pc = next;
         }

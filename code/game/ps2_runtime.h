@@ -17,7 +17,7 @@
 #endif
 #include "g_public.h"
 
-#define PS2_RAM_SIZE (32u * 1024u * 1024u)
+#define PS2_RAM_SIZE (32u << 20)
 #define PS2_RAM_MASK (PS2_RAM_SIZE - 1u)
 
 /** Register file sizes and reset values of the R5900 context. */

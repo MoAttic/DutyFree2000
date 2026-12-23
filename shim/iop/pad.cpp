@@ -473,8 +473,8 @@ void pad_tick() {
     uint64_t v = k_vblank_count();
     PadInput input = pad_input(v);
     if (dfs::sys::diagnostics().pad_debug && v % kPadDebugFields == 0) {
-        std::fprintf(stderr, "pad: debug vsync %llu buttons 0x%x\n", (unsigned long long)v,
-                     input.buttons);
+        (void)std::fprintf(stderr, "pad: debug vsync %llu buttons 0x%x\n", (unsigned long long)v,
+                           input.buttons);
     }
     for (const auto &p : g_ports) {
         if (p.open) {

@@ -228,7 +228,7 @@ static void detect_region_from_disc() {
 
 bool cd_open(const char *path, CdModLookup mod) {
     if (g_disc) {
-        std::fclose(g_disc);
+        (void)std::fclose(g_disc);
     }
     g_disc = nullptr;
     loose = {};
@@ -514,7 +514,7 @@ uint32_t cd_callback_fn() {
 static void log_read(uint32_t lsn, uint32_t sectors, uint32_t buf) {
     static int n = 0;
     if (n++ < kLogLines || dfs::sys::diagnostics().cd_log) {
-        std::fprintf(stderr, "cd: read lsn %u sectors %u to 0x%08x\n", lsn, sectors, buf);
+        (void)std::fprintf(stderr, "cd: read lsn %u sectors %u to 0x%08x\n", lsn, sectors, buf);
     }
 }
 
@@ -702,7 +702,7 @@ static void write_search_block(uint32_t send, const char *path, uint32_t size, u
     std::memcpy(ram_ptr(send + kSearchDateOffsetBytes), date, kDateBytes);
     const char *nm = base_name(path);
     char name[kSearchNameBytes] = {};
-    std::memcpy(name, nm, std::min(std::strlen(nm), sizeof name - 1));
+    (void)std::snprintf(name, sizeof name, "%s", nm);
     std::memcpy(ram_ptr(send + kSearchNameOffsetBytes), name, sizeof name);
 }
 
@@ -749,7 +749,7 @@ static bool fio_open(const CdCall &c) {
     // Only ROMVER belongs here. Card storage belongs to the memory card RPC server.
     if (c.ssize < kFioNameEndOffsetBytes ||
         std::memcmp(ram_ptr(c.send + kFioNameOffsetBytes), kFioRomverPath,
-                    sizeof kFioRomverPath - 1) ||
+                    sizeof kFioRomverPath - 1) != 0 ||
         (c.ssize > kFioNameEndOffsetBytes && *ram_ptr(c.send + kFioNameEndOffsetBytes))) {
         c.reply(static_cast<uint32_t>(kFioNotFound));
         return true;
@@ -873,7 +873,7 @@ bool cd_serve(const IopCall &rpc) {
         return true;
     }
     char message[kMissingMessageBytes];
-    std::snprintf(message, sizeof message, "cd server 0x%08x function %u (0x%x) not served", id,
-                  rpc.fn, rpc.fn);
+    (void)std::snprintf(message, sizeof message, "cd server 0x%08x function %u (0x%x) not served",
+                        id, rpc.fn, rpc.fn);
     shim_missing(message);
 }

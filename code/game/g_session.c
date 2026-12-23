@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_session.h"
+#include <stddef.h>
 
 /** The guest byte sizes of a profile, a zoom box and a room light. */
 enum { kSignonBytes = 2936, kZoomBoxBytes = 40, kRoomLightBytes = 28 };
@@ -57,7 +58,7 @@ int dfs_memoryProfiles(GuestLoop loop, const Signon *profiles, const uint32_t *i
         if (i) {
             loop.advance(loop.runtime);
         }
-        count += info[2 * i] == kProfileUsedMarker;
+        count += info[(size_t)2 * (size_t)i] == kProfileUsedMarker;
     }
     return count;
 }

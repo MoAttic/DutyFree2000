@@ -17,7 +17,7 @@ DecodedPair g_trusted_cache[kPairCount]{};
 void decode_trusted(const uint8_t *micro) {
     for (uint32_t i = 0; i < kPairCount; ++i) {
         uint64_t raw;
-        std::memcpy(&raw, micro + i * kPairBytes, sizeof raw);
+        std::memcpy(&raw, micro + static_cast<size_t>(i) * kPairBytes, sizeof raw);
         g_trusted_cache[i] = decode_pair(raw);
     }
 }

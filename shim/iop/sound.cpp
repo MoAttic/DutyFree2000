@@ -469,7 +469,8 @@ bool sound_serve(const IopCall &rpc) {
     const bool ok = id == kSoundServerId ? serve_sound(call) : serve_stream(call);
     if (!ok) {
         char b[kMissingMessageBytes];
-        std::snprintf(b, sizeof b, "sound server 0x%08x function 0x%x not served", id, rpc.fn);
+        (void)std::snprintf(b, sizeof b, "sound server 0x%08x function 0x%x not served", id,
+                            rpc.fn);
         shim_missing(b);
     }
     if (logging() && call.changed) {

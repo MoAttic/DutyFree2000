@@ -33,7 +33,7 @@ FrameStats frame_stats(std::vector<uint64_t> frame_ns, double spike_factor = kSp
 class VblankClock {
   public:
     /** Starts a clock of one field period that owes at most max_catch_up fields at once. */
-    VblankClock(uint64_t period_ns, uint32_t max_catch_up)
+    VblankClock(uint64_t period_ns, uint32_t max_catch_up) noexcept
         : period_(period_ns), clock_(tick_rate_for_period(period_ns), max_catch_up) {}
     /** Changes the field period, ignoring zero. */
     void set_period(uint64_t period_ns) {
@@ -146,7 +146,7 @@ class FrameTelemetry {
   public:
     /** Starts a recording of fields of period_ns, with the first startup_fields as the startup
      *  window. */
-    explicit FrameTelemetry(uint64_t period_ns, size_t startup_fields = kStartupFields)
+    explicit FrameTelemetry(uint64_t period_ns, size_t startup_fields = kStartupFields) noexcept
         : period_(period_ns), startup_fields_(startup_fields) {}
     /** Changes the field period the hitch test uses, ignoring zero. */
     void set_period(uint64_t period_ns) {

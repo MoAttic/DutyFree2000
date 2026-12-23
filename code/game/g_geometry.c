@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Portable forms of the matched hittest queries.
 #include "g_geometry.h"
+#include "g_bytes.h"
 #include <math.h>
 #include <string.h>
 
@@ -25,7 +26,7 @@ static float dot(const float *a, const float *b) {
 /** Copies a point to an output that the caller may have left out. */
 static void store(float *out, const float *v) {
     if (out) {
-        memmove(out, v, GeomAxes * sizeof(float));
+        bytes_move(out, v, GeomAxes * sizeof(float));
     }
 }
 
@@ -68,6 +69,7 @@ static int boxApproach(const Ray3 *ray, const Box3 *box, BoxApproach *approach) 
     int inside = 1;
     for (int i = 0; i < GeomAxes; ++i) {
         approach->t[i] = -1;
+        approach->plane[i] = 0;
         if (ray->origin[i] < box->lo[i]) {
             approach->plane[i] = box->lo[i];
         } else if (ray->origin[i] > box->hi[i]) {

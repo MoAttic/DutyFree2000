@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Portable forms of matched Decomp util functions.
 #include "g_util.h"
+#include "g_bytes.h"
 #include "g_rng.h"
 #include <math.h>
 #include <string.h>
@@ -77,7 +78,7 @@ void util_newrndseed(uint64_t *seed, uint32_t *count, uint32_t value) {
 
 /** Builds a scale matrix from three factors. */
 void util_matrixScaleSet(float m[MathMatrixSize][MathMatrixSize], float x, float y, float z) {
-    memset(m, 0, kMatrixBytes);
+    bytes_zero(m, kMatrixBytes);
     m[0][0] = x;
     m[1][1] = y;
     m[2][2] = z;
@@ -94,7 +95,7 @@ void util_matrixTrans(float m[MathMatrixSize][MathMatrixSize], float x, float y,
 /** Copies the source matrix to the destination. */
 void util_calInbetweenMatrix(float src[MathMatrixSize][MathMatrixSize],
                              float dst[MathMatrixSize][MathMatrixSize]) {
-    memmove(dst, src, kMatrixBytes);
+    bytes_move(dst, src, kMatrixBytes);
 }
 
 /** Converts the rotation of a matrix to a quaternion. */
@@ -119,7 +120,7 @@ void util_matrixToQuaternion(float q[MathQuatSize], float m[MathMatrixSize][Math
         xyz[i] = root * 0.5f;
         xyz[j] = (m[i][j] + m[j][i]) * scale;
         xyz[k] = (m[i][k] + m[k][i]) * scale;
-        memcpy(q, xyz, sizeof xyz);
+        bytes_copy(q, xyz, sizeof xyz);
         q[kQuatW] = (m[j][k] - m[k][j]) * scale;
     }
 }
@@ -148,7 +149,7 @@ float util_ratio(float numerator, float denominator) {
     uint32_t bits =
         signbit(numerator) == signbit(denominator) ? kSaturatedPositive : kSaturatedNegative;
     float value;
-    memcpy(&value, &bits, sizeof value);
+    bytes_copy(&value, &bits, sizeof value);
     return value;
 }
 

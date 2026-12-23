@@ -195,8 +195,9 @@ void sceVu0MulMatrix(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     const __m128 m2 = _mm_loadu_ps(a + kRow2);
     const __m128 m3 = _mm_loadu_ps(a + kRow3);
     for (int i = 0; i < kRowFloats; ++i) {
-        const __m128 row = _mm_loadu_ps(b + i * kRowFloats);
-        _mm_storeu_ps(out + i * kRowFloats, transform_vec(m0, m1, m2, m3, row));
+        const ptrdiff_t at = static_cast<ptrdiff_t>(i) * kRowFloats;
+        const __m128 row = _mm_loadu_ps(b + at);
+        _mm_storeu_ps(out + at, transform_vec(m0, m1, m2, m3, row));
     }
     game_view_after_multiply(ram, arg_u32(ctx, 0));
 }

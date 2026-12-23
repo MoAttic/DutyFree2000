@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_state.h"
+#include "g_bytes.h"
 #include "g_util.h"
 #include <string.h>
 
@@ -16,10 +17,10 @@ _Static_assert(sizeof(PlayerStats) == StatsStride, "Unexpected stats layout");
 
 /** Clears the values, guns and characters of one row and sets its lowest life value. */
 void dfs_resetStatsRow(PlayerStats *row, float limit) {
-    memset(row->values, 0, sizeof row->values);
+    bytes_zero(row->values, sizeof row->values);
     row->values[StatLifeMin] = limit;
-    memset(row->guns, 0, sizeof row->guns);
-    memset(row->characters, 0, sizeof row->characters);
+    bytes_zero(row->guns, sizeof row->guns);
+    bytes_zero(row->characters, sizeof row->characters);
 }
 
 /** Resets the statistics row of every player. */

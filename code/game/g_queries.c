@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_queries.h"
+#include "g_bytes.h"
 #include <string.h>
 
 /** The address words of a part that move with its base, the one word that does not, and the
@@ -54,7 +55,7 @@ void dfs_modelview(float out[MathMatrixSize][MathMatrixSize],
                             left[2][j] * right[i][2] + left[kMatrixW][j] * right[i][kMatrixW];
         }
     }
-    memcpy(out, product, sizeof product);
+    bytes_copy(out, product, sizeof product);
 }
 
 /** Moves the address words of every part by a base and clears the last word. */

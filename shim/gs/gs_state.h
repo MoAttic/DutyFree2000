@@ -232,6 +232,8 @@ inline uint32_t gs_psm_bits(int psm) {
     case PSMT4HL:
     case PSMT4HH:
         return kGsBits4;
+    default:
+        break;
     }
     return kGsBits32;
 }

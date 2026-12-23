@@ -217,7 +217,7 @@ static void dma_start(int ch) {
     // IPU, SIF and the rest: the transfer is taken as done
     static int logged = 0;
     if (logged++ < kMaxUnservedDmaLogs) {
-        std::fprintf(stderr, "dma: channel %d started, taken as done (not served)\n", ch);
+        (void)std::fprintf(stderr, "dma: channel %d started, taken as done (not served)\n", ch);
     }
     g_ch[ch].qwc = 0;
     dma_done(ch);
@@ -415,7 +415,7 @@ void write_serial(uint64_t v) {
     static std::string line;
     char ch = (char)(v & kByteMask);
     if (ch == '\n') {
-        std::fprintf(stderr, "serial: %s\n", line.c_str());
+        (void)std::fprintf(stderr, "serial: %s\n", line.c_str());
         line.clear();
     } else if (ch != '\r') {
         line += ch;

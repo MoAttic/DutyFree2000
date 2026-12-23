@@ -454,7 +454,8 @@ static void scoreSpread(const MedalMatch *m, MedalScores *scores, int i) {
     for (int j = 0; j < n; j++) {
         count = (int)((float)count + rows[i].characters[j][kCharacterPairs]);
     }
-    float average = (float)(count / n);
+    const int perPlayer = count / n;
+    float average = (float)perPlayer;
     if (!(average > 0.0f)) {
         return;
     }
