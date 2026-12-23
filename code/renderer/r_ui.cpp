@@ -4,70 +4,43 @@
 #include <algorithm>
 
 namespace dfs::renderer {
-Overlay overlay(bool menu, bool fps, bool in_gameplay) {
-    if (menu)
-        return Overlay::Menu;
-    return (fps && in_gameplay) ? Overlay::Fps : Overlay::None;
-}
-
-OptionsKey menu_key_from_native(uint16_t pressed, int prev_lx, int prev_ly, int lx, int ly) {
-    if ((pressed & (1u << 4)) || (ly < 64 && prev_ly >= 64))
-        return OptionsKey::Up;
-    if ((pressed & (1u << 6)) || (ly > 192 && prev_ly <= 192))
-        return OptionsKey::Down;
-    if ((pressed & (1u << 7)) || (lx < 64 && prev_lx >= 64))
-        return OptionsKey::Left;
-    if ((pressed & (1u << 5)) || (lx > 192 && prev_lx <= 192))
-        return OptionsKey::Right;
-    if (pressed & ((1u << 14) | (1u << 3)))
-        return OptionsKey::Confirm;
-    if (pressed & ((1u << 13) | (1u << 0)))
-        return OptionsKey::Back;
-    return OptionsKey::None;
-}
-
-uint32_t FpsCounter::sample(uint64_t now_ns) {
-    constexpr uint64_t kWindowNs = 500000000ULL;
-    constexpr uint64_t kWarmupNs = 100000000ULL;
-    constexpr uint64_t kPauseResetNs = 1000000000ULL;
-    if (window_start_ns == 0) {
-        window_start_ns = now_ns;
-        last_ns = now_ns;
-        frames = 0;
-        return displayed;
-    }
-    if (now_ns <= last_ns)
-        return displayed;
-    if (now_ns - last_ns > kPauseResetNs) {
-        window_start_ns = now_ns;
-        last_ns = now_ns;
-        frames = 0;
-        return displayed;
-    }
-    last_ns = now_ns;
-    ++frames;
-    const uint64_t elapsed = now_ns - window_start_ns;
-    if (elapsed >= kWindowNs) {
-        displayed =
-            static_cast<uint32_t>((uint64_t(frames) * 1000000000ULL + elapsed / 2) / elapsed);
-        window_start_ns = now_ns;
-        frames = 0;
-    } else if (displayed == 0 && elapsed >= kWarmupNs) {
-        return static_cast<uint32_t>((uint64_t(frames) * 1000000000ULL + elapsed / 2) / elapsed);
-    }
-    return displayed;
-}
-
-void FpsCounter::reset() {
-    window_start_ns = 0;
-    last_ns = 0;
-    frames = 0;
-    displayed = 0;
-}
-
 namespace {
-// What the sinks registered, kept so a frame does not hash an atlas again. Valid for one registry
-// epoch and one font.
+/** The PS2 pad button bits the options menu reads. */
+constexpr unsigned kPadSelect = 1u << 0u;
+constexpr unsigned kPadStart = 1u << 3u;
+constexpr unsigned kPadUp = 1u << 4u;
+constexpr unsigned kPadRight = 1u << 5u;
+constexpr unsigned kPadDown = 1u << 6u;
+constexpr unsigned kPadLeft = 1u << 7u;
+constexpr unsigned kPadCircle = 1u << 13u;
+constexpr unsigned kPadCross = 1u << 14u;
+/** A stick below the low mark or above the high mark counts as a push. */
+constexpr int kStickLow = 64;
+constexpr int kStickHigh = 192;
+
+/** The frame counter windows, in nanoseconds. */
+constexpr uint64_t kFpsWindowNs = 500000000ULL;
+constexpr uint64_t kFpsWarmupNs = 100000000ULL;
+constexpr uint64_t kFpsPauseResetNs = 1000000000ULL;
+constexpr uint64_t kNsPerSecond = 1000000000ULL;
+
+/** Tells whether a stick moved from at or above the mark to below it. */
+bool crossed_below(int previous, int now, int mark) {
+    return now < mark && previous >= mark;
+}
+
+/** Tells whether a stick moved from at or below the mark to above it. */
+bool crossed_above(int previous, int now, int mark) {
+    return now > mark && previous <= mark;
+}
+
+/** Computes the rounded frames per second over an elapsed time. */
+uint32_t rate_over(uint32_t frames, uint64_t elapsed_ns) {
+    return static_cast<uint32_t>((uint64_t(frames) * kNsPerSecond + elapsed_ns / 2) / elapsed_ns);
+}
+
+/** What the sinks registered, kept so a frame does not hash an atlas again. Valid for one registry
+ *  epoch and one font. */
 struct UiTextures {
     uint64_t epoch = 0;
     uint64_t font_generation = 0;
@@ -77,196 +50,338 @@ struct UiTextures {
     sys::Size icons_size{};
 };
 
+/** Returns the texture cache, cleared when the registry was cleared since it was filled. */
 UiTextures &textures() {
     static UiTextures cache;
     const uint64_t epoch = registry_epoch();
-    if (cache.epoch != epoch)
+    if (cache.epoch != epoch) {
         cache = {epoch, 0, kNoMaterial, kNoMaterial, kNoMaterial, {}};
+    }
     return cache;
 }
 
+/** Keys a registry texture for the device cache by epoch and handle. */
 uint64_t texture_key(TextureHandle handle) {
-    return (registry_epoch() << 32) | uint64_t(handle) + 1;
+    return (registry_epoch() << 32u) | (uint64_t(handle) + 1);
 }
 
+/** Splits a 0xRRGGBBAA color into four channels of 0 to 1. */
 void color_of(uint32_t rgba, float out[4]) {
-    out[0] = float(rgba >> 24) / 255.f;
-    out[1] = float((rgba >> 16) & 255u) / 255.f;
-    out[2] = float((rgba >> 8) & 255u) / 255.f;
+    out[0] = float(rgba >> 24u) / 255.f;
+    out[1] = float((rgba >> 16u) & 255u) / 255.f;
+    out[2] = float((rgba >> 8u) & 255u) / 255.f;
     out[3] = float(rgba & 255u) / 255.f;
+}
+
+/** A quad placed by its edges with the texel rectangle it samples. */
+struct Box {
+    float x0, y0, x1, y1;
+    float sx, sy, sw, sh;
+};
+
+/** Cuts a box to a clip rectangle, moving the source edges by the same share so the texels stay
+ *  where they were. False when nothing is left. */
+bool cut_to_clip(Box &box, const sys::Rect &clip) {
+    const float fx = box.sw / (box.x1 - box.x0), fy = box.sh / (box.y1 - box.y0);
+    const float cx0 = std::max(box.x0, float(clip.x)), cy0 = std::max(box.y0, float(clip.y));
+    const float cx1 = std::min(box.x1, float(clip.x + clip.w));
+    const float cy1 = std::min(box.y1, float(clip.y + clip.h));
+    if (cx0 >= cx1 || cy0 >= cy1) {
+        return false;
+    }
+    box.sx += (cx0 - box.x0) * fx;
+    box.sy += (cy0 - box.y0) * fy;
+    box.sw -= (cx0 - box.x0 + box.x1 - cx1) * fx;
+    box.sh -= (cy0 - box.y0 + box.y1 - cy1) * fy;
+    box.x0 = cx0, box.y0 = cy0, box.x1 = cx1, box.y1 = cy1;
+    return true;
+}
+
+/** Converts one registry quad into an overlay quad, with texture coordinates when it has a
+ *  texture. */
+sys::OverlayQuad overlay_quad(const Quad &q, const Texture *tex) {
+    sys::OverlayQuad out;
+    out.x = q.x, out.y = q.y, out.width = q.width, out.height = q.height;
+    if (tex) {
+        out.u0 = q.src_x / float(tex->width), out.v0 = q.src_y / float(tex->height);
+        out.u1 = (q.src_x + q.src_width) / float(tex->width);
+        out.v1 = (q.src_y + q.src_height) / float(tex->height);
+    }
+    std::copy(q.color, q.color + 4, out.color);
+    return out;
+}
+
+/** Builds the overlay run of one submitted draw. */
+sys::OverlayRun overlay_run(const NativeDraw &native, const MaterialDef &def) {
+    const Texture *tex = def.texture == kNoTexture ? nullptr : texture(def.texture);
+    sys::OverlayRun run;
+    if (tex) {
+        run.key = texture_key(def.texture);
+        run.texture_size = {int(tex->width), int(tex->height)};
+        run.texels = tex->texels.data();
+        run.linear = def.filter == Filter::Linear;
+    }
+    run.quads.reserve(native.quads.size());
+    for (const Quad &q : native.quads) {
+        run.quads.push_back(overlay_quad(q, tex));
+    }
+    return run;
+}
+
+FpsCounter g_counter;
+uint64_t g_marks[2] = {0, 0};
+
+/** Draws the options menu into the sink and restarts the frame counter. */
+void draw_menu_overlay(OptionsMenu &menu, NativeQuadSink &sink, sys::Size size, InputFamily family,
+                       const std::optional<MenuPoint> &cursor) {
+    g_counter.reset();
+    const auto layout =
+        menu_layout(menu.page(), menu.style().full_screen, menu.selected(), size.w, size.h);
+    MenuRenderer{sink}.draw(menu, layout, family, cursor);
+}
+
+/** Draws the frame counter into the sink once it has a rate to show. */
+void draw_fps_overlay(NativeQuadSink &sink, sys::Size size) {
+    const uint32_t rate = g_counter.sample(sys::monotonic_ns());
+    if (rate > 0) {
+        MenuRenderer{sink}.fps_hud(size, rate);
+    }
 }
 } // namespace
 
+/** Decides the overlay: the menu wins, the counter shows only in gameplay. */
+Overlay overlay(bool menu, bool fps, bool in_gameplay) {
+    if (menu) {
+        return Overlay::Menu;
+    }
+    return (fps && in_gameplay) ? Overlay::Fps : Overlay::None;
+}
+
+/** Maps a pad press or a stick push to the menu key it stands for. */
+OptionsKey menu_key_from_native(uint16_t pressed, int prev_lx, int prev_ly, int lx, int ly) {
+    if ((pressed & kPadUp) || crossed_below(prev_ly, ly, kStickLow)) {
+        return OptionsKey::Up;
+    }
+    if ((pressed & kPadDown) || crossed_above(prev_ly, ly, kStickHigh)) {
+        return OptionsKey::Down;
+    }
+    if ((pressed & kPadLeft) || crossed_below(prev_lx, lx, kStickLow)) {
+        return OptionsKey::Left;
+    }
+    if ((pressed & kPadRight) || crossed_above(prev_lx, lx, kStickHigh)) {
+        return OptionsKey::Right;
+    }
+    if (pressed & (kPadCross | kPadStart)) {
+        return OptionsKey::Confirm;
+    }
+    if (pressed & (kPadCircle | kPadSelect)) {
+        return OptionsKey::Back;
+    }
+    return OptionsKey::None;
+}
+
+/** Starts a counting window at now_ns with no frames in it. */
+void FpsCounter::restart_window(uint64_t now_ns) {
+    window_start_ns = now_ns;
+    last_ns = now_ns;
+    frames = 0;
+}
+
+/** Counts a frame and returns the rate to show: the last full window, or the warm up estimate
+ *  before the first window completes. */
+uint32_t FpsCounter::sample(uint64_t now_ns) {
+    if (window_start_ns == 0) {
+        restart_window(now_ns);
+        return displayed;
+    }
+    if (now_ns <= last_ns) {
+        return displayed;
+    }
+    if (now_ns - last_ns > kFpsPauseResetNs) {
+        restart_window(now_ns);
+        return displayed;
+    }
+    last_ns = now_ns;
+    ++frames;
+    const uint64_t elapsed = now_ns - window_start_ns;
+    if (elapsed >= kFpsWindowNs) {
+        displayed = rate_over(frames, elapsed);
+        window_start_ns = now_ns;
+        frames = 0;
+    } else if (displayed == 0 && elapsed >= kFpsWarmupNs) {
+        return rate_over(frames, elapsed);
+    }
+    return displayed;
+}
+
+/** Forgets the window and the shown rate. */
+void FpsCounter::reset() {
+    window_start_ns = 0;
+    last_ns = 0;
+    frames = 0;
+    displayed = 0;
+}
+
+/** Registers the canonical font once per font generation and keeps its material. */
 bool NativeQuadSink::use_font(const ui::GameFont &font) {
     auto &cache = textures();
     const uint64_t generation = ui::game_font_generation();
-    if (cache.font != kNoMaterial && cache.font_generation == generation)
+    if (cache.font != kNoMaterial && cache.font_generation == generation) {
         return true;
+    }
     // Equal content registers once, so a reloaded canonical font lands on the same texture and
     // material.
     const auto texture = register_texture(uint32_t(font.width), uint32_t(font.height), font.pixels);
-    if (texture == kNoTexture)
+    if (texture == kNoTexture) {
         return false;
+    }
     cache.font =
         register_material({texture, Blend::Alpha, Filter::Linear, Wrap::Clamp, false, false});
     cache.font_generation = generation;
     return cache.font != kNoMaterial;
 }
 
+/** Registers the prompt atlas and keeps its material and size. */
 bool NativeQuadSink::use_icons(std::span<const uint32_t> texels, sys::Size size) {
-    if (size.w <= 0 || size.h <= 0)
+    if (size.w <= 0 || size.h <= 0) {
         return false;
+    }
     auto &cache = textures();
     const auto texture = register_texture(uint32_t(size.w), uint32_t(size.h), texels);
-    if (texture == kNoTexture)
+    if (texture == kNoTexture) {
         return false;
+    }
     cache.icons =
         register_material({texture, Blend::Alpha, Filter::Nearest, Wrap::Clamp, false, false});
     cache.icons_size = size;
     return cache.icons != kNoMaterial;
 }
 
+/** Says whether the prompt atlas is registered. */
 bool NativeQuadSink::icons_ready() const {
     return textures().icons != kNoMaterial;
 }
 
+/** Sets or removes the clip rectangle. */
 void NativeQuadSink::clip(const sys::Rect *rect) {
     clipped_ = rect != nullptr;
-    if (rect)
+    if (rect) {
         clip_ = *rect;
+    }
 }
 
-void NativeQuadSink::add(MaterialHandle material, sys::Rect dest, float sx, float sy, float sw,
-                         float sh, const float color[4]) {
-    if (material == kNoMaterial || dest.w <= 0 || dest.h <= 0)
+/** Adds one quad to the current run, or starts a new run when the material changes. */
+void NativeQuadSink::add(MaterialHandle material, sys::Rect dest, const Source &source,
+                         const float color[4]) {
+    if (material == kNoMaterial || dest.w <= 0 || dest.h <= 0) {
         return;
-    float x0 = float(dest.x), y0 = float(dest.y), x1 = float(dest.x + dest.w),
-          y1 = float(dest.y + dest.h);
-    const float fx = sw / float(dest.w), fy = sh / float(dest.h);
-    if (clipped_) {
-        // The cut moves the source edge by the same share, so the texels stay where they were.
-        const float cx0 = std::max(x0, float(clip_.x)), cy0 = std::max(y0, float(clip_.y));
-        const float cx1 = std::min(x1, float(clip_.x + clip_.w)),
-                    cy1 = std::min(y1, float(clip_.y + clip_.h));
-        if (cx0 >= cx1 || cy0 >= cy1)
-            return;
-        sx += (cx0 - x0) * fx;
-        sy += (cy0 - y0) * fy;
-        sw -= (cx0 - x0 + x1 - cx1) * fx;
-        sh -= (cy0 - y0 + y1 - cy1) * fy;
-        x0 = cx0, y0 = cy0, x1 = cx1, y1 = cy1;
+    }
+    Box box{float(dest.x),
+            float(dest.y),
+            float(dest.x + dest.w),
+            float(dest.y + dest.h),
+            source.x,
+            source.y,
+            source.w,
+            source.h};
+    if (clipped_ && !cut_to_clip(box, clip_)) {
+        return;
     }
     Quad quad;
-    quad.x = x0, quad.y = y0, quad.width = x1 - x0, quad.height = y1 - y0;
-    quad.src_x = sx, quad.src_y = sy, quad.src_width = sw, quad.src_height = sh;
+    quad.x = box.x0, quad.y = box.y0, quad.width = box.x1 - box.x0, quad.height = box.y1 - box.y0;
+    quad.src_x = box.sx, quad.src_y = box.sy, quad.src_width = box.sw, quad.src_height = box.sh;
     std::copy(color, color + 4, quad.color);
-    if (runs_.empty() || runs_.back().material != material)
+    if (runs_.empty() || runs_.back().material != material) {
         runs_.push_back({material, {}});
+    }
     runs_.back().quads.push_back(quad);
 }
 
+/** Adds a solid rectangle using the untextured fill material. */
 void NativeQuadSink::fill(sys::Rect rect, uint32_t rgba) {
     auto &cache = textures();
-    if (cache.fill == kNoMaterial)
+    if (cache.fill == kNoMaterial) {
         cache.fill = register_material({kNoTexture, Blend::Alpha, Filter::Nearest});
+    }
     float color[4];
     color_of(rgba, color);
-    add(cache.fill, rect, 0, 0, 0, 0, color);
+    add(cache.fill, rect, {0, 0, 0, 0}, color);
 }
 
+/** Adds a glyph quad sampled from the font atlas. */
 void NativeQuadSink::glyph(sys::Rect source, sys::Rect dest, uint32_t rgba) {
     float color[4];
     color_of(rgba, color);
-    add(textures().font, dest, float(source.x), float(source.y), float(source.w), float(source.h),
+    add(textures().font, dest, {float(source.x), float(source.y), float(source.w), float(source.h)},
         color);
 }
 
+/** Adds a prompt icon quad sampled from the icon atlas. */
 void NativeQuadSink::icon(sys::Rect source, sys::Rect dest) {
     const float white[4] = {1, 1, 1, 1};
-    add(textures().icons, dest, float(source.x), float(source.y), float(source.w), float(source.h),
-        white);
+    add(textures().icons, dest,
+        {float(source.x), float(source.y), float(source.w), float(source.h)}, white);
 }
 
+/** Counts the quads in every run. */
 size_t NativeQuadSink::quad_count() const {
     size_t count = 0;
-    for (const auto &run : runs_)
+    for (const auto &run : runs_) {
         count += run.quads.size();
+    }
     return count;
 }
 
+/** Submits each run to the registry and empties the sink. */
 std::vector<uint64_t> NativeQuadSink::submit() {
     std::vector<uint64_t> ids;
-    for (const auto &run : runs_)
+    for (const auto &run : runs_) {
         if (const uint64_t id =
-                submit_quads(run.quads, run.material, float(design_.w), float(design_.h)))
+                submit_quads(run.quads, run.material, float(design_.w), float(design_.h))) {
             ids.push_back(id);
+        }
+    }
     runs_.clear();
     return ids;
 }
 
+/** Turns draws into overlay runs, skipping a draw whose material is gone. */
 sys::OverlayFrame overlay_frame(std::span<const uint64_t> ids, sys::Size design) {
     sys::OverlayFrame frame;
     frame.design = design;
     for (const uint64_t id : ids) {
         const NativeDraw *native = draw(id);
         const MaterialDef *def = native ? material(native->material) : nullptr;
-        if (!def)
-            continue;
-        const Texture *tex = def->texture == kNoTexture ? nullptr : texture(def->texture);
-        sys::OverlayRun run;
-        if (tex) {
-            run.key = texture_key(def->texture);
-            run.texture_size = {int(tex->width), int(tex->height)};
-            run.texels = tex->texels.data();
-            run.linear = def->filter == Filter::Linear;
+        if (def) {
+            frame.runs.push_back(overlay_run(*native, *def));
         }
-        run.quads.reserve(native->quads.size());
-        for (const Quad &q : native->quads) {
-            sys::OverlayQuad out;
-            out.x = q.x, out.y = q.y, out.width = q.width, out.height = q.height;
-            if (tex) {
-                out.u0 = q.src_x / float(tex->width), out.v0 = q.src_y / float(tex->height);
-                out.u1 = (q.src_x + q.src_width) / float(tex->width);
-                out.v1 = (q.src_y + q.src_height) / float(tex->height);
-            }
-            std::copy(q.color, q.color + 4, out.color);
-            run.quads.push_back(out);
-        }
-        frame.runs.push_back(std::move(run));
     }
     return frame;
 }
 
+/** Builds the menu or counter overlay and releases the draws of two calls ago. */
 sys::OverlayFrame build_overlay(OptionsMenu *menu, bool fps, bool in_gameplay, sys::Size size,
                                 InputFamily family, std::optional<MenuPoint> cursor) {
-    static FpsCounter counter;
-    static uint64_t marks[2] = {0, 0};
     // This call's draws live until the call after next, then the registry frees them.
-    release_draws_before(marks[0]);
-    marks[0] = marks[1];
-    marks[1] = next_draw_id();
+    release_draws_before(g_marks[0]);
+    g_marks[0] = g_marks[1];
+    g_marks[1] = next_draw_id();
     NativeQuadSink sink(size);
     switch (overlay(menu && menu->open(), fps, in_gameplay)) {
-    case Overlay::Menu: {
-        counter.reset();
-        const auto layout =
-            menu_layout(menu->page(), menu->style().full_screen, menu->selected(), size.w, size.h);
-        MenuRenderer{sink}.draw(*menu, layout, family, cursor);
+    case Overlay::Menu:
+        draw_menu_overlay(*menu, sink, size, family, cursor);
         break;
-    }
-    case Overlay::Fps: {
-        const uint32_t rate = counter.sample(sys::monotonic_ns());
-        if (rate > 0)
-            MenuRenderer{sink}.fps_hud(size, rate);
+    case Overlay::Fps:
+        draw_fps_overlay(sink, size);
         break;
-    }
     case Overlay::None:
-        counter.reset();
+        g_counter.reset();
         break;
     }
     return overlay_frame(sink.submit(), size);
 }
 
+/** Draws the overlay into a frame on the CPU for a host without a GPU device. */
 size_t composite_soft(const sys::OverlayFrame &frame, uint32_t *pixels, sys::Size size) {
     sys::SoftCanvas canvas;
     canvas.bind(pixels, size);

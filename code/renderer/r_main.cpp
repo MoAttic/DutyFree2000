@@ -4,472 +4,635 @@
 #include "r_public.h"
 #include "r_ui.h"
 #include "r_world.h"
+#include "sys/sys_display_modes.h"
 #include "sys/sys_interp.h"
+#include "sys/sys_presenter.h"
 #include "ui/options_store.h"
 #include "ui/ui_public.h"
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <memory>
-#include <thread>
 #include <vector>
 
 namespace dfs::renderer {
-Layout layout(sys::Size source, sys::Size output, const TsOptions &options) {
-    const sys::Rect dest = sys::fit_output(output, options.widescreen);
-    sys::Size target{};
-    if (options.render_scale != 100) {
-        const int scale = std::clamp(options.render_scale, 50, 200);
-        target.w = std::max(1, source.w * scale / 100);
-        target.h = std::max(1, source.h * scale / 100);
+namespace {
+/** The brightness option runs from 0 to this value, and the shader factor from 0 to 255. */
+constexpr int kBrightnessMax = 100;
+constexpr int kByteMax = 255;
+/** The base game version that runs on the PAL field. */
+constexpr int kPalVersion = 2;
+/** The time left clear of the next tick when an extra present is scheduled, in nanoseconds. */
+constexpr uint64_t kIdleGuardNs = 500000;
+/** The resting value of a stick axis. */
+constexpr int kStickCenter = 128;
+/** The filter option value that asks for linear sampling. */
+constexpr int kFilterLinear = 1;
+
+/** The pad state the native menu keeps between frames to find edges. */
+struct PadMemory {
+    uint16_t prev_buttons = 0;
+    uint16_t suppress_buttons = 0;
+    int prev_lx = kStickCenter;
+    int prev_ly = kStickCenter;
+};
+
+/** Everything the present loop keeps between frames, in one place. */
+struct Session {
+    Host host{};
+    std::unique_ptr<OptionsStore> store;
+    std::unique_ptr<OptionsMenu> menu;
+    TsOptions defaults;
+    FramePacer pacer;
+    bool opened = false;
+    bool display_changed = false;
+    sys::Size automatic{};
+    sys::Size held_size{};
+    std::vector<uint32_t> held_pixels;
+    PadMemory pad;
+};
+
+/** The one session of the process. */
+Session &session() {
+    static Session instance;
+    return instance;
+}
+
+/** Says which options menu the guest allows now. */
+OptionsContext menu_context(const Session &s) {
+    return s.host.context ? s.host.context() : OptionsContext::Main;
+}
+
+/** Says whether the guest is in a level. */
+bool in_gameplay(const Session &s) {
+    return s.host.in_gameplay ? s.host.in_gameplay() : false;
+}
+
+/** Says whether the options menu is showing. */
+bool menu_open(const Session &s) {
+    return s.menu && s.menu->open();
+}
+
+/** Reads the options in force, or the defaults before the store exists. */
+const TsOptions &effective(const Session &s) {
+    return s.store ? s.store->effective() : s.defaults;
+}
+
+/** Turns the brightness option into the shader factor. */
+uint8_t brightness_byte(const TsOptions &options) {
+    const int brightness = std::clamp(options.brightness, 0, kBrightnessMax);
+    return static_cast<uint8_t>(kByteMax * brightness / kBrightnessMax);
+}
+
+/** Tells whether an option works on every host. */
+bool works_everywhere(int TsOptions::*member) {
+    return member == &TsOptions::widescreen || member == &TsOptions::fov ||
+           member == &TsOptions::unlock || member == &TsOptions::brightness;
+}
+
+/** Tells whether an option belongs to a page that both host kinds share. */
+bool is_shared_option(const OptionsField &field, const TsOptions &next, int version) {
+    const auto member = field.member;
+    const bool shared_page = field.page == Page::Sound || field.page == Page::Assign ||
+                             field.page == Page::Gamepad || field.page == Page::Mouse ||
+                             field.page == Page::Hardware;
+    return shared_page || member == &TsOptions::walk_mode ||
+           (field.page == Page::Interface && member != &TsOptions::hud) ||
+           (member == &TsOptions::base_version && next.base_version == version);
+}
+
+/** Tells whether a desktop host can apply an option. */
+bool desktop_applies(const OptionsField &field, const TsOptions &next) {
+    return field.page == Page::Display || (field.member == &TsOptions::filter && next.filter != 0);
+}
+
+/** Tells whether a native host can apply an option. */
+bool native_applies(int TsOptions::*member) {
+    return member == &TsOptions::cap_policy || member == &TsOptions::cap_hz ||
+           member == &TsOptions::filter;
+}
+
+/** Tells whether a host of the given kind can apply a changed option. */
+bool option_available(const OptionsField &field, const TsOptions &next, int version, bool native) {
+    if (works_everywhere(field.member) || is_shared_option(field, next, version)) {
+        return true;
     }
-    const int brightness = std::clamp(options.brightness, 0, 100);
-    return {dest, target, options.filter == 1, uint8_t(255 * brightness / 100)};
+    return native ? native_applies(field.member) : desktop_applies(field, next);
 }
 
-sys::Presentation presentation(const TsOptions &options) {
-    const int brightness = std::clamp(options.brightness, 0, 100);
-    return {bool(options.widescreen), options.filter == 1, uint8_t(255 * brightness / 100)};
-}
+/** The interpolation alpha of the picture being presented, held for the world callback and the
+ *  tests. */
+std::atomic<double> g_alpha{1.0};
 
-std::string unavailable_option(const TsOptions &next, const TsOptions &previous, int version,
-                               bool native) {
-    for (const auto &field : options_fields()) {
-        if (next.*field.member == previous.*field.member)
-            continue;
-        const auto member = field.member;
-        // Widescreen, field of view and frame rate unlock work on every host.
-        const bool everywhere = member == &TsOptions::widescreen || member == &TsOptions::fov ||
-                                member == &TsOptions::unlock || member == &TsOptions::brightness;
-        const bool shared = field.page == Page::Sound || field.page == Page::Assign ||
-                            field.page == Page::Gamepad || field.page == Page::Mouse ||
-                            field.page == Page::Hardware || member == &TsOptions::walk_mode ||
-                            (field.page == Page::Interface && member != &TsOptions::hud) ||
-                            (member == &TsOptions::base_version && next.base_version == version);
-        const bool desktop =
-            field.page == Page::Display || (member == &TsOptions::filter && next.filter != 0);
-        const bool mobile = member == &TsOptions::cap_policy || member == &TsOptions::cap_hz ||
-                            member == &TsOptions::filter;
-        if (everywhere || shared || (native ? mobile : desktop))
-            continue;
-        return std::string(field.label) + " is unavailable";
-    }
-    return {};
-}
+/** The plan of the extra presents inside one guest tick. */
+struct IdleSchedule {
+    uint64_t deadline_ns;
+    uint64_t tick_ns;
+    int present_hz;
+    uint64_t guard_ns;
+};
 
-ViewRequest view_request(sys::Size output, const TsOptions &options) {
-    return {sys::view_aspect_scale(output, options.widescreen != 0), std::max(options.fov, 0)};
-}
-
-sys::Display display_request(sys::Size automatic, const TsOptions &options) {
-    const sys::Size sizes[] = {automatic, {640, 480}, {1280, 720}, {1920, 1080}};
-    const auto policy =
-        sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync, options.unlock != 0);
-    return {sizes[std::clamp(options.resolution, 0, 3)], options.display_mode, policy.vsync};
-}
-
-bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
-    return pacer.due(now_ns, sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync,
-                                               options.unlock != 0)
-                                 .cap_hz);
-}
-
-// Presenting above the tick rate. The guest idles until its next field, and that time shows the
-// held frame again at the unlocked rate. The step never moves: the idle ends at the same deadline
-// either way.
-static std::atomic<double> g_alpha{1.0};
-
-double interpolation_alpha() {
-    return g_alpha.load(std::memory_order_relaxed);
-}
-
-bool interpolated_view(float out[16]) {
-    return sys::live_camera().view_at(static_cast<float>(interpolation_alpha()), out);
-}
-
-#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
-static constexpr uint64_t kIdleGuardNs = 500000;
-// Calls draw until the deadline with the tick alpha, as often as present_hz allows. Returns the
-// count of presents.
-static int present_between(uint64_t deadline_ns, uint64_t tick_ns, int present_hz, uint64_t now_ns,
-                           uint64_t guard_ns, const std::function<uint64_t()> &draw) {
+/** Presents again until the deadline with the tick alpha, as often as present_hz allows. Draw
+ *  returns the time after it presented. Returns the count of presents. */
+int present_between(const IdleSchedule &plan, uint64_t now_ns,
+                    const std::function<uint64_t()> &draw) {
     int count = 0;
-    const uint64_t tick_start = deadline_ns > tick_ns ? deadline_ns - tick_ns : 0;
+    const uint64_t tick_start =
+        plan.deadline_ns > plan.tick_ns ? plan.deadline_ns - plan.tick_ns : 0;
     uint64_t last = now_ns;
-    while (const uint64_t next =
-               sys::next_extra_present_ns(tick_start, tick_ns, last, present_hz, guard_ns)) {
+    while (const uint64_t next = sys::next_extra_present_ns(tick_start, plan.tick_ns, last,
+                                                            plan.present_hz, plan.guard_ns)) {
         sys::sleep_until(next);
         const uint64_t at = sys::monotonic_ns();
-        g_alpha.store(sys::alpha_within(at, tick_start, tick_ns), std::memory_order_relaxed);
-        if (world_callback_active())
+        g_alpha.store(sys::alpha_within(at, tick_start, plan.tick_ns), std::memory_order_relaxed);
+        if (world_callback_active()) {
             run_world_callback(g_alpha.load(std::memory_order_relaxed));
+        }
         last = draw();
         ++count;
-        if (last >= deadline_ns)
+        if (last >= plan.deadline_ns) {
             break;
+        }
     }
     g_alpha.store(1.0, std::memory_order_relaxed);
     return count;
 }
-#endif
+} // namespace
 
-#ifdef TS_WITH_SDL
-
-static Host host{};
-static sys::Size automatic;
-static bool display_changed;
-static std::unique_ptr<OptionsStore> g_store;
-static std::unique_ptr<OptionsMenu> g_menu;
-static TsOptions g_defaults;
-
-void configure(Host callbacks) {
-    host = callbacks;
+/** Places a frame in an output: the fit, the Render Scale target, the filter and the brightness. */
+Layout layout(sys::Size source, sys::Size output, const TsOptions &options) {
+    return {sys::fit_output(output, options.widescreen != 0),
+            sys::scaled_target(source, options.render_scale), options.filter == kFilterLinear,
+            brightness_byte(options)};
 }
 
-static OptionsContext context() {
-    return host.context ? host.context() : OptionsContext::Main;
+/** Reduces the options to what the GPU needs to put a frame on screen. */
+sys::Presentation presentation(const TsOptions &options) {
+    return {
+        options.widescreen != 0, options.filter == kFilterLinear, brightness_byte(options),
+        std::clamp(options.render_scale, sys::kRenderScaleMinPercent, sys::kRenderScaleMaxPercent)};
 }
 
-static bool in_gameplay() {
-    return host.in_gameplay ? host.in_gameplay() : false;
-}
-
-void pump_input() {
-    ui::pump(context());
-}
-
-static void observe() {
-    auto [size, mode, vsync] = sys::display();
-    g_store->observe({size.w, size.h, mode, vsync});
-}
-
-static std::string apply_display(const TsOptions &next, const TsOptions &previous) {
-    const auto request = display_request(automatic, next);
-    if (next.resolution != previous.resolution || next.display_mode != previous.display_mode) {
-        auto error = sys::set_mode(request.size, request.mode, next.resolution != 0);
-        if (!error.empty())
-            return error;
+/** Walks the changed options and names the first one the host kind cannot apply. */
+std::string unavailable_option(const TsOptions &next, const TsOptions &previous, int version,
+                               bool native) {
+    for (const auto &field : options_fields()) {
+        if (next.*field.member == previous.*field.member) {
+            continue;
+        }
+        if (!option_available(field, next, version, native)) {
+            return std::string(field.label) + " is unavailable";
+        }
     }
-    if (next.vsync != previous.vsync && !sys::set_vsync(request.vsync))
-        return "VSync is unavailable";
     return {};
 }
 
-static std::string apply_options(const TsOptions &next, const TsOptions &previous) {
-    display_changed = false;
-    if (auto error = unavailable_option(next, previous, host.version, false); !error.empty())
-        return error;
-    if (next.render_scale != 100 && !sys::supports_targets())
+/** Works out the widening and field of view the game is asked for in an output. */
+ViewRequest view_request(sys::Size output, const TsOptions &options) {
+    return {sys::view_aspect_scale(output, options.widescreen != 0), std::max(options.fov, 0)};
+}
+
+/** Turns the display options into a window request from the Resolution row table. */
+sys::Display display_request(sys::Size automatic, const TsOptions &options) {
+    const auto policy =
+        sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync, options.unlock != 0);
+    return {sys::display_mode_size(options.resolution, automatic), options.display_mode,
+            policy.vsync};
+}
+
+/** Asks the pacer whether this field is shown under the cap the options give. */
+bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
+    const auto policy =
+        sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync, options.unlock != 0);
+    return pacer.due(now_ns, policy.cap_hz);
+}
+
+/** Reads the interpolation alpha of the picture being presented. */
+double interpolation_alpha() {
+    return g_alpha.load(std::memory_order_relaxed);
+}
+
+/** Blends the live camera at the interpolation alpha. */
+bool interpolated_view(float out[16]) {
+    return sys::live_camera().view_at(static_cast<float>(interpolation_alpha()), out);
+}
+
+namespace {
+/** Reads the output of the presenter, with a 16 by 9 stand in until a frame has shown. */
+sys::Size known_output() {
+    const sys::Size output = sys::presenter().output();
+    return output.w > 0 && output.h > 0 ? output : sys::kAssumedOutput;
+}
+
+/** Hands the game the view the options and output ask for. */
+void apply_view(const Session &s, sys::Size output, const TsOptions &options) {
+    if (!s.host.view) {
+        return;
+    }
+    const auto view = view_request(output, options);
+    s.host.view(view.aspect_scale, view.fov);
+}
+
+/** How the overlay is sized and styled for a host: its design space, prompt family and cursor. */
+struct OverlayView {
+    sys::Size design;
+    InputFamily family;
+    std::optional<MenuPoint> cursor;
+};
+
+#ifdef TS_WITH_SDL
+/** True on a host that sizes its own window and reads input through the event pump. */
+constexpr bool kNativeHost = false;
+
+/** Tells the store what the window looks like now so the options reflect it. */
+void observe(Session &s) {
+    if (!s.store) {
+        return;
+    }
+    auto [size, mode, vsync] = sys::display();
+    s.store->observe({size.w, size.h, mode, vsync});
+}
+
+/** Says whether the window is already open. */
+bool host_display_open(const Session &) {
+    return sys::window_open();
+}
+
+/** Opens the window sized from the first frame. */
+void host_open_display(Session &s, Frame frame) {
+    s.automatic = sys::automatic_window_size(frame.size);
+    sys::open_window(s.automatic);
+}
+
+/** Applies the resolution, display mode and VSync changes to the window. */
+std::string apply_display(const Session &s, const TsOptions &next, const TsOptions &previous) {
+    const auto request = display_request(s.automatic, next);
+    if (next.resolution != previous.resolution || next.display_mode != previous.display_mode) {
+        auto error = sys::set_mode(request.size, request.mode, next.resolution != 0);
+        if (!error.empty()) {
+            return error;
+        }
+    }
+    if (next.vsync != previous.vsync && !sys::set_vsync(request.vsync)) {
+        return "VSync is unavailable";
+    }
+    return {};
+}
+
+/** Checks and applies the display options of a change, saving the window so it can be undone. */
+std::string host_apply_display(Session &s, const TsOptions &next, const TsOptions &previous) {
+    if (next.render_scale != sys::kRenderScaleNativePercent && !sys::supports_targets()) {
         return "Render Scale is unavailable";
+    }
     if (next.display_mode != previous.display_mode || next.resolution != previous.resolution ||
         next.vsync != previous.vsync) {
         sys::save_display();
-        display_changed = true;
+        s.display_changed = true;
     }
-    auto error = apply_display(next, previous);
-    observe();
-    if (!error.empty())
-        return error;
-    if ((next.memory_card_1 != previous.memory_card_1 ||
-         next.memory_card_2 != previous.memory_card_2) &&
-        (!host.slots || !host.slots(next.memory_card_1, next.memory_card_2)))
-        return "Cannot open memory card slot 2";
-    audio_host_volume(next.master, next.music, next.sfx);
+    auto error = apply_display(s, next, previous);
+    observe(s);
     return error;
 }
 
-static void restore_options(const TsOptions &previous) {
-    if (display_changed)
+/** Puts the window back after a refused change. */
+void host_restore_display(Session &s) {
+    if (s.display_changed) {
         sys::restore_display();
-    audio_host_volume(previous.master, previous.music, previous.sfx);
-    if (host.slots)
-        host.slots(previous.memory_card_1, previous.memory_card_2);
-    observe();
-}
-
-static void init_options() {
-    auto directory = sys::preferences();
-    if (directory.empty()) {
-        std::fprintf(stderr, "Settings directory is unavailable\n");
-        return;
     }
-    g_store = std::make_unique<OptionsStore>(directory, apply_options, restore_options);
-    g_menu = std::make_unique<OptionsMenu>(*g_store);
-    TsOptions defaults;
-    defaults.base_version = host.version;
-    g_menu->error(g_store->load(defaults));
-    ui::attach(*g_menu, *g_store);
-    observe();
 }
 
-static void apply_view(sys::Size output, const TsOptions &options) {
-    if (!host.view)
-        return;
-    const auto view = view_request(output, options);
-    host.view(view.aspect_scale, view.fov);
+/** Ties the options menu to the event pump and shows the window state in the options. */
+void host_options_ready(Session &s) {
+    ui::attach(*s.menu, *s.store);
+    observe(s);
 }
 
-static sys::Size g_held{};
-
-static void render(sys::Size source, const TsOptions &options) {
-    auto size = sys::display().size;
-    apply_view(size, options);
-    auto plan = layout(source, size, options);
-    sys::draw_frame(plan.destination, plan.target, plan.linear, plan.brightness);
-    const auto cursor = g_menu && g_menu->open()
-                            ? ui::cursor(menu_layout(g_menu->page(), g_menu->style().full_screen,
-                                                     g_menu->selected(), size.w, size.h))
-                            : std::optional<MenuPoint>{};
-    // The menu and the counter are native quads drawn by the GPU over the frame. Without a device
-    // nothing is drawn.
-    const auto overlay_quads =
-        build_overlay(g_menu.get(), options.fps, in_gameplay(), size, ui::family(), cursor);
-    if (!overlay_quads.empty())
-        sys::draw_overlay(overlay_quads);
-    sys::present();
+/** Tells the options about the window after a restore. */
+void host_options_restored(Session &s) {
+    observe(s);
 }
 
-// The guest idle: show the uploaded frame again at the unlocked rate until the next field.
-static void idle_present(uint64_t deadline_ns) {
-    if (!g_store || (g_menu && g_menu->open()) || g_held.w <= 0)
-        return;
-    const auto &options = g_store->effective();
-    const int hz =
-        sys::unlocked_present_hz(options.unlock != 0, options.cap_policy, options.cap_hz);
-    if (hz <= 0)
-        return;
-    const uint64_t tick = host.version == 2 ? sys::kPalFieldNs : sys::kNtscFieldNs;
-    // With VSync a present blocks until the next refresh, so one more period is kept clear of the
-    // next tick.
-    const uint64_t guard = options.vsync ? 1000000000ull / uint64_t(hz) : kIdleGuardNs;
-    present_between(deadline_ns, tick, hz, sys::monotonic_ns(), guard, [&] {
-        render(g_held, options);
-        return sys::monotonic_ns();
-    });
+/** Pumps the window events so the pad and the menus stay current. */
+void host_pump_input(OptionsContext context) {
+    ui::pump(context);
 }
 
-void present(Frame frame) {
-    if (!frame.valid())
-        return;
-    if (!sys::window_open()) {
-        // Creating the window, the renderer and the options happens once. The guest clock and the
-        // frame telemetry skip it, as they skip the menu, so it owes no fields and is no hitch.
-        const auto opened_at = sys::monotonic_ns();
-        automatic = {std::min(1280, frame.size.w * 2), std::min(896, frame.size.h * 2)};
-        sys::open_window(automatic);
-        init_options();
-        sys::set_idle_hook(idle_present);
-        if (host.on_open)
-            host.on_open();
-        if (host.exclude_time)
-            host.exclude_time(sys::monotonic_ns() - opened_at);
+/** Starts a menu session with nothing to reset. */
+void host_menu_begin(Session &) {}
+
+/** Waits for one menu event, which also paces the loop. */
+void host_menu_step(Session &, OptionsContext context, const sys::NativeInput &) {
+    ui::wait(context);
+}
+
+/** Needs no pause because the event wait paces the loop. */
+void host_menu_pace(uint64_t) {}
+
+/** Keeps the keys that closed the menu from reaching the game. */
+void host_menu_end(Session &s) {
+    ui::suppress();
+    observe(s);
+}
+
+/** Takes no pad from the report because the pad layer read the events itself. */
+void host_gameplay_input(Session &, const sys::NativeInput &) {}
+
+/** Picks the overlay design for the window, which covers the whole output, with the mouse cursor
+ *  while a menu shows. */
+OverlayView host_overlay_view(const Session &, sys::Size, sys::Size output, OptionsMenu *menu) {
+    std::optional<MenuPoint> cursor;
+    if (menu && menu->open()) {
+        cursor = ui::cursor(menu_layout(menu->page(), menu->style().full_screen, menu->selected(),
+                                        output.w, output.h));
     }
-    g_held = frame.size;
-    const auto current = context();
-    auto back = g_menu && host.options_page ? host.options_page(current) : ReturnToParent{};
-    if (back)
-        g_menu->open(current);
-    else
-        ui::pump(current);
-    const auto &options = g_store ? g_store->effective() : g_defaults;
-    static FramePacer pacer;
-    const bool menu = g_menu && g_menu->open();
-    if (!menu && !pacer.due(sys::monotonic_ns(), options))
-        return;
-    sys::upload(frame.pixels.data(), frame.size);
-    if (menu) {
-        auto start = sys::monotonic_ns();
-        while (g_menu->open()) {
-            render(frame.size, options);
-            ui::wait(current);
-        }
-        back();
-        if (host.exclude_time)
-            host.exclude_time(sys::monotonic_ns() - start);
-        ui::suppress();
-        observe();
-        pacer = {};
-    }
-    render(frame.size, options);
-}
-#elif defined(_WIN32) || defined(__ANDROID__)
-static Host host{};
-static std::unique_ptr<OptionsStore> g_store;
-static std::unique_ptr<OptionsMenu> g_menu;
-static TsOptions g_defaults;
-static bool g_initialized = false;
-
-void configure(Host callbacks) {
-    host = callbacks;
+    return {output, ui::family(), cursor};
 }
 
-static OptionsContext context() {
-    return host.context ? host.context() : OptionsContext::Main;
+/** Keeps a whole present period clear of the next tick when VSync holds the present. */
+uint64_t host_idle_guard(const TsOptions &options, int hz) {
+    return options.vsync ? sys::kNsPerSecond / uint64_t(hz) : kIdleGuardNs;
+}
+#else
+/** True on a host that takes a fixed output and reads the pad from the presenter. */
+constexpr bool kNativeHost = true;
+/** The pad buttons and axes the guest reads. */
+constexpr unsigned kPadButtons = 16;
+constexpr unsigned kPadAxes = 4;
+/** The positions of the left stick in the axes of a native input report. */
+constexpr size_t kLeftStickX = 2;
+constexpr size_t kLeftStickY = 3;
+
+/** Native hosts have the display from the start. */
+bool host_display_open(const Session &s) {
+    return s.opened;
 }
 
-static bool in_gameplay() {
-    return host.in_gameplay ? host.in_gameplay() : false;
+/** The native window comes from the activity, so there is nothing to open. */
+void host_open_display(Session &, Frame) {}
+
+/** The native window has no display options to apply. */
+std::string host_apply_display(Session &, const TsOptions &, const TsOptions &) {
+    return {};
 }
 
-static std::string apply_native_options(const TsOptions &next, const TsOptions &previous) {
-    if (auto error = unavailable_option(next, previous, host.version, true); !error.empty())
-        return error;
-    if ((next.memory_card_1 != previous.memory_card_1 ||
-         next.memory_card_2 != previous.memory_card_2) &&
-        (!host.slots || !host.slots(next.memory_card_1, next.memory_card_2)))
+/** The native window is never changed, so there is nothing to restore. */
+void host_restore_display(Session &) {}
+
+/** Applies the saved volume and memory cards, as the native host has no pad layer to do it. */
+void host_options_ready(Session &s) {
+    const auto &active = s.store->effective();
+    audio_host_volume(active.master, active.music, active.sfx);
+    if (s.host.slots)
+        s.host.slots(active.memory_card_1, active.memory_card_2);
+}
+
+/** Has nothing to tell the options after a restore. */
+void host_options_restored(Session &) {}
+
+/** Native hosts have no event pump to run before a frame. */
+void host_pump_input(OptionsContext) {}
+
+/** Releases every pad button and stick so a held game input cannot leak into the menu. */
+void host_menu_begin(Session &) {
+    for (unsigned i = 0; i < kPadButtons; ++i)
+        pad_host_button(i, false);
+    for (unsigned i = 0; i < kPadAxes; ++i)
+        pad_host_axis(i, kStickCenter);
+}
+
+/** Turns the pad report of the last frame into a menu key and steps the menu. */
+void host_menu_step(Session &s, OptionsContext, const sys::NativeInput &input) {
+    PadMemory &pad = s.pad;
+    const uint16_t pressed = static_cast<uint16_t>(input.buttons & ~pad.prev_buttons);
+    const auto key = menu_key_from_native(pressed, pad.prev_lx, pad.prev_ly,
+                                          input.axes[kLeftStickX], input.axes[kLeftStickY]);
+    pad.prev_buttons = input.buttons;
+    pad.prev_lx = input.axes[kLeftStickX];
+    pad.prev_ly = input.axes[kLeftStickY];
+    if (key != OptionsKey::None)
+        s.menu->step(key);
+    if (s.menu->take_quit())
+        std::exit(0);
+}
+
+/** Holds the menu to one guest field per frame. */
+void host_menu_pace(uint64_t frame_start_ns) {
+    sys::sleep_for(sys::menu_wait_ns(frame_start_ns, sys::monotonic_ns(), sys::kNtscFieldNs));
+}
+
+/** Keeps the buttons held at close from reaching the game until they are released. */
+void host_menu_end(Session &s) {
+    s.pad.suppress_buttons = s.pad.prev_buttons;
+}
+
+/** Feeds the pad report of a frame to the guest, hiding buttons held since the menu closed. */
+void host_gameplay_input(Session &s, const sys::NativeInput &input) {
+    PadMemory &pad = s.pad;
+    pad.prev_buttons = input.buttons;
+    pad.prev_lx = input.axes[kLeftStickX];
+    pad.prev_ly = input.axes[kLeftStickY];
+    pad.suppress_buttons = static_cast<uint16_t>(pad.suppress_buttons & input.buttons);
+    const auto effective_buttons = static_cast<uint16_t>(input.buttons & ~pad.suppress_buttons);
+    for (unsigned i = 0; i < kPadButtons; ++i)
+        pad_host_button(i, (effective_buttons & (1u << i)) != 0);
+    for (unsigned i = 0; i < kPadAxes; ++i)
+        pad_host_axis(i, input.axes[i]);
+}
+
+/** Picks the overlay design for the frame, which rides over the placed frame, with PlayStation
+ *  prompts and no cursor. */
+OverlayView host_overlay_view(const Session &, sys::Size frame_size, sys::Size, OptionsMenu *) {
+    return {frame_size, InputFamily::PS2, std::nullopt};
+}
+
+/** Keeps a fixed margin clear of the next tick, because the swap does not block the guest. */
+uint64_t host_idle_guard(const TsOptions &, int) {
+    return kIdleGuardNs;
+}
+#endif
+
+/** Mounts the memory cards and sets the volume a change asks for, and the error text when a slot
+ *  will not open. */
+std::string apply_shared_options(const Session &s, const TsOptions &next,
+                                 const TsOptions &previous) {
+    const bool cards_changed = next.memory_card_1 != previous.memory_card_1 ||
+                               next.memory_card_2 != previous.memory_card_2;
+    if (cards_changed && (!s.host.slots || !s.host.slots(next.memory_card_1, next.memory_card_2))) {
         return "Cannot open memory card slot 2";
+    }
     audio_host_volume(next.master, next.music, next.sfx);
     return {};
 }
 
-static void restore_native_options(const TsOptions &previous) {
+/** The apply callback of the options store: checks the change against the host and applies it. */
+std::string apply_options(const TsOptions &next, const TsOptions &previous) {
+    Session &s = session();
+    s.display_changed = false;
+    if (auto error = unavailable_option(next, previous, s.host.version, kNativeHost);
+        !error.empty()) {
+        return error;
+    }
+    if (auto error = host_apply_display(s, next, previous); !error.empty()) {
+        return error;
+    }
+    return apply_shared_options(s, next, previous);
+}
+
+/** The restore callback of the options store: undoes a refused change. */
+void restore_options(const TsOptions &previous) {
+    Session &s = session();
+    host_restore_display(s);
     audio_host_volume(previous.master, previous.music, previous.sfx);
-    if (host.slots)
-        host.slots(previous.memory_card_1, previous.memory_card_2);
-}
-
-static void idle_present_native(uint64_t deadline_ns);
-
-static void init_native_options() {
-    g_initialized = true;
-    sys::set_idle_hook(idle_present_native);
-    auto directory = sys::preferences();
-    if (!directory.empty()) {
-        g_store =
-            std::make_unique<OptionsStore>(directory, apply_native_options, restore_native_options);
-        g_menu = std::make_unique<OptionsMenu>(*g_store);
-        TsOptions defaults;
-        defaults.base_version = host.version;
-        g_menu->error(g_store->load(defaults));
-        const auto &active = g_store->effective();
-        audio_host_volume(active.master, active.music, active.sfx);
-        if (host.slots)
-            host.slots(active.memory_card_1, active.memory_card_2);
+    if (s.host.slots) {
+        s.host.slots(previous.memory_card_1, previous.memory_card_2);
     }
-    if (host.on_open)
-        host.on_open();
+    host_options_restored(s);
 }
 
-static sys::Size g_output{}; // the window as the last frame reported it
-
-static sys::NativeInput present_native(const uint32_t *pixels, sys::Size size,
-                                       sys::Presentation placement,
-                                       const sys::OverlayFrame *overlay = nullptr) {
-    auto input = sys::native_frame(pixels, size, placement, overlay);
-    if (input.output.w > 0 && input.output.h > 0)
-        g_output = input.output;
-    return input;
-}
-
-static sys::NativeInput render_native(Frame frame, const TsOptions &options, OptionsMenu *menu) {
-    const bool draw_menu = menu && menu->open();
-    const bool gameplay = in_gameplay();
-    auto placement = presentation(options);
-    if (host.view) {
-        // Until the window size is known, widescreen assumes 16 by 9.
-        const auto view = view_request(g_output.w > 0 ? g_output : sys::Size{1920, 1080}, options);
-        host.view(view.aspect_scale, view.fov);
-    }
-    // The frame goes to the GPU as it is and brightness is a shader factor. A menu or counter rides
-    // along as native quads, which the presenter draws over the placed frame, so no pixel is
-    // composed on the CPU.
-    if (overlay(draw_menu, options.fps, gameplay) == Overlay::None)
-        return present_native(frame.pixels.data(), frame.size, placement);
-    const auto quads = build_overlay(draw_menu ? menu : nullptr, options.fps, gameplay, frame.size,
-                                     InputFamily::PS2, std::nullopt);
-    return present_native(frame.pixels.data(), frame.size, placement, &quads);
-}
-
-static std::vector<uint32_t> g_held_pixels;
-static sys::Size g_held_size{};
-
-// The guest idle: hand the held frame to the presenter again at the unlocked rate until the next
-// field.
-static void idle_present_native(uint64_t deadline_ns) {
-    if (!g_store || (g_menu && g_menu->open()) || g_held_size.w <= 0)
+/** Loads the options from the preferences folder and builds the menu over them. */
+void init_options(Session &s) {
+    const auto directory = sys::preferences();
+    if (directory.empty()) {
+        (void)std::fprintf(stderr, "Settings directory is unavailable\n");
         return;
-    const auto &options = g_store->effective();
+    }
+    s.store = std::make_unique<OptionsStore>(directory, apply_options, restore_options);
+    s.menu = std::make_unique<OptionsMenu>(*s.store);
+    TsOptions defaults;
+    defaults.base_version = s.host.version;
+    s.menu->error(s.store->load(defaults));
+    host_options_ready(s);
+}
+
+/** Draws one frame through the presenter with the overlay the screen needs, and returns what the
+ *  host reported. */
+sys::NativeInput render_frame(Session &s, std::span<const uint32_t> pixels, sys::Size size,
+                              const TsOptions &options, OptionsMenu *menu) {
+    const sys::Size output = known_output();
+    apply_view(s, output, options);
+    const bool draw_menu = menu && menu->open();
+    const bool gameplay = in_gameplay(s);
+    const auto placement = presentation(options);
+    // The frame goes to the GPU as it is and brightness is a shader factor. A menu or counter
+    // rides along as native quads, which the presenter draws over the placed frame, so no pixel is
+    // composed on the CPU.
+    if (overlay(draw_menu, options.fps, gameplay) == Overlay::None) {
+        return sys::presenter().present(pixels, size, placement, nullptr);
+    }
+    OptionsMenu *shown = draw_menu ? menu : nullptr;
+    const auto view = host_overlay_view(s, size, output, shown);
+    const auto quads =
+        build_overlay(shown, options.fps, gameplay, view.design, view.family, view.cursor);
+    return sys::presenter().present(pixels, size, placement, &quads);
+}
+
+/** Runs the options menu until it closes, drawing the held frame behind it. */
+void run_menu(Session &s, Frame frame, OptionsContext current, const ReturnToParent &back) {
+    const uint64_t start = sys::monotonic_ns();
+    host_menu_begin(s);
+    while (s.menu->open()) {
+        const uint64_t frame_start = sys::monotonic_ns();
+        const auto input = render_frame(s, frame.pixels, frame.size, effective(s), s.menu.get());
+        host_menu_step(s, current, input);
+        if (s.menu->open()) {
+            host_menu_pace(frame_start);
+        }
+    }
+    back();
+    if (s.host.exclude_time) {
+        s.host.exclude_time(sys::monotonic_ns() - start);
+    }
+    host_menu_end(s);
+    s.pacer = {};
+}
+
+/** Keeps a copy of the frame for the idle presents when unlock is on, and forgets it otherwise. */
+void remember_held(Session &s, Frame frame, const TsOptions &options) {
+    if (options.unlock) {
+        s.held_pixels.assign(frame.pixels.begin(), frame.pixels.end());
+        s.held_size = frame.size;
+    } else {
+        s.held_size = {};
+    }
+}
+
+/** The guest idle: shows the held frame again at the unlocked rate until the next field. */
+void idle_present(uint64_t deadline_ns) {
+    Session &s = session();
+    if (!s.store || menu_open(s) || s.held_size.w <= 0) {
+        return;
+    }
+    const auto &options = s.store->effective();
     const int hz =
         sys::unlocked_present_hz(options.unlock != 0, options.cap_policy, options.cap_hz);
-    if (hz <= 0)
+    if (hz <= 0) {
         return;
-    const uint64_t tick = host.version == 2 ? sys::kPalFieldNs : sys::kNtscFieldNs;
-    present_between(deadline_ns, tick, hz, sys::monotonic_ns(), kIdleGuardNs, [&] {
-        render_native({g_held_pixels, g_held_size}, options, nullptr);
+    }
+    const uint64_t tick = s.host.version == kPalVersion ? sys::kPalFieldNs : sys::kNtscFieldNs;
+    const IdleSchedule plan{deadline_ns, tick, hz, host_idle_guard(options, hz)};
+    present_between(plan, sys::monotonic_ns(), [&] {
+        (void)render_frame(s, s.held_pixels, s.held_size, options, nullptr);
         return sys::monotonic_ns();
     });
 }
 
+/** Opens the display and the options once. The guest clock and the frame telemetry skip this, as
+ *  they skip the menu, so it owes no fields and is no hitch. */
+void open_session(Session &s, Frame frame) {
+    const uint64_t opened_at = sys::monotonic_ns();
+    s.opened = true;
+    host_open_display(s, frame);
+    init_options(s);
+    sys::set_idle_hook(idle_present);
+    if (s.host.on_open) {
+        s.host.on_open();
+    }
+    if (s.host.exclude_time) {
+        s.host.exclude_time(sys::monotonic_ns() - opened_at);
+    }
+}
+} // namespace
+
+/** Installs the host callbacks. */
+void configure(Host callbacks) {
+    session().host = callbacks;
+}
+
+/** Shows a frame: the one loop of every host. It opens the display, opens or runs the menu, holds
+ *  the frame cap and presents. */
 void present(Frame frame) {
-    if (!frame.valid())
-        return;
-    if (!g_initialized)
-        init_native_options();
-    static FramePacer pacer;
-    static uint16_t prev_buttons = 0;
-    static uint16_t suppress_buttons = 0;
-    static int prev_lx = 128, prev_ly = 128;
-
-    const auto current = context();
-    auto back = g_menu && host.options_page ? host.options_page(current) : ReturnToParent{};
-    if (back)
-        g_menu->open(current);
-    const auto &options = g_store ? g_store->effective() : g_defaults;
-    const bool menu = g_menu && g_menu->open();
-    if (!menu && !pacer.due(sys::monotonic_ns(), options))
-        return;
-
-    if (menu) {
-        const auto start = sys::monotonic_ns();
-        for (unsigned i = 0; i < 16; ++i)
-            pad_host_button(i, false);
-        for (unsigned i = 0; i < 4; ++i)
-            pad_host_axis(i, 128);
-        while (g_menu->open()) {
-            const uint64_t frame_start = sys::monotonic_ns();
-            const auto &live = g_store ? g_store->effective() : g_defaults;
-            auto input = render_native(frame, live, g_menu.get());
-            const uint16_t pressed = uint16_t(input.buttons & ~prev_buttons);
-            const auto key =
-                menu_key_from_native(pressed, prev_lx, prev_ly, input.axes[2], input.axes[3]);
-            prev_buttons = input.buttons;
-            prev_lx = input.axes[2];
-            prev_ly = input.axes[3];
-            if (key != OptionsKey::None)
-                g_menu->step(key);
-            if (g_menu->take_quit())
-                std::exit(0);
-            if (g_menu->open())
-                sys::sleep_for(
-                    sys::menu_wait_ns(frame_start, sys::monotonic_ns(), sys::kNtscFieldNs));
-        }
-        back();
-        if (host.exclude_time)
-            host.exclude_time(sys::monotonic_ns() - start);
-        suppress_buttons = prev_buttons;
-        pacer = {};
+    if (!frame.valid()) {
         return;
     }
-
-    if (options.unlock) {
-        g_held_pixels.assign(frame.pixels.begin(), frame.pixels.end());
-        g_held_size = frame.size;
+    Session &s = session();
+    if (!host_display_open(s)) {
+        open_session(s, frame);
+    }
+    const auto current = menu_context(s);
+    auto back = s.menu && s.host.options_page ? s.host.options_page(current) : ReturnToParent{};
+    if (back) {
+        s.menu->open(current);
     } else {
-        g_held_size = {};
+        host_pump_input(current);
     }
-    auto input = render_native(frame, options, nullptr);
-    prev_buttons = input.buttons;
-    prev_lx = input.axes[2];
-    prev_ly = input.axes[3];
-    suppress_buttons &= input.buttons;
-    const uint16_t effective = uint16_t(input.buttons & ~suppress_buttons);
-    for (unsigned i = 0; i < 16; ++i)
-        pad_host_button(i, effective & (1u << i));
-    for (unsigned i = 0; i < 4; ++i)
-        pad_host_axis(i, input.axes[i]);
+    const auto &options = effective(s);
+    if (menu_open(s)) {
+        run_menu(s, frame, current, back);
+        return;
+    }
+    if (!s.pacer.due(sys::monotonic_ns(), options)) {
+        return;
+    }
+    remember_held(s, frame, options);
+    host_gameplay_input(s, render_frame(s, frame.pixels, frame.size, options, nullptr));
+}
+
+#ifdef TS_WITH_SDL
+/** Pumps the window events once. */
+void pump_input() {
+    ui::pump(menu_context(session()));
 }
 #endif
 } // namespace dfs::renderer

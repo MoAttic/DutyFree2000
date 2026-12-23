@@ -7,45 +7,65 @@
 #include <system_error>
 
 namespace dfs::sys {
+namespace {
+/** The work handed to the guest thread and what it brings back. */
+struct Job {
+    const std::function<int()> &entry;
+    int result;
+    std::exception_ptr error;
+};
+
+/** Runs the job entry on the new thread and keeps any exception for the caller to rethrow. */
+void *run_job(void *arg) {
+    auto &job = *static_cast<Job *>(arg);
+    try {
+        job.result = job.entry();
+    } catch (...) {
+        job.error = std::current_exception();
+    }
+    return nullptr;
+}
+
+/** Starts a thread with the stack size on the job, failing fast with the system error. */
+pthread_t start_thread(size_t stack_bytes, Job &job) {
+    pthread_attr_t attr;
+    int err = pthread_attr_init(&attr);
+    if (err) {
+        throw std::system_error(err, std::generic_category(), "pthread_attr_init");
+    }
+    pthread_t thread;
+    err = pthread_attr_setstacksize(&attr, stack_bytes);
+    if (!err) {
+        err = pthread_create(&thread, &attr, run_job, &job);
+    }
+    pthread_attr_destroy(&attr);
+    if (err) {
+        throw std::system_error(err, std::generic_category(), "start guest thread");
+    }
+    return thread;
+}
+} // namespace
+
+/** Reads the shimmy clock. */
 uint64_t monotonic_ns() {
     return shimmy_clock_now();
 }
 
+/** Lets shimmy apply its hints for slow devices. */
 int apply_low_end_env_hints() {
     return shimmy_runtime_apply_low_end_env_hints(nullptr);
 }
 
+/** Runs entry on a big stack thread and waits for it, rethrowing what it threw. */
 int run(size_t stack_bytes, const std::function<int()> &entry) {
-    struct Job {
-        const std::function<int()> &entry;
-        int result;
-        std::exception_ptr error;
-    } job{entry, 1, {}};
-    auto start = [](void *arg) -> void * {
-        auto &job = *static_cast<Job *>(arg);
-        try {
-            job.result = job.entry();
-        } catch (...) {
-            job.error = std::current_exception();
-        }
-        return nullptr;
-    };
-
-    pthread_attr_t attr;
-    int err = pthread_attr_init(&attr);
-    if (err)
-        throw std::system_error(err, std::generic_category(), "pthread_attr_init");
-    pthread_t thread;
-    err = pthread_attr_setstacksize(&attr, stack_bytes);
-    if (!err)
-        err = pthread_create(&thread, &attr, start, &job);
-    pthread_attr_destroy(&attr);
-    if (err)
-        throw std::system_error(err, std::generic_category(), "start guest thread");
-    if (pthread_join(thread, nullptr))
+    Job job{entry, 1, {}};
+    const pthread_t thread = start_thread(stack_bytes, job);
+    if (pthread_join(thread, nullptr)) {
         std::terminate(); // The thread borrows job.
-    if (job.error)
+    }
+    if (job.error) {
         std::rethrow_exception(job.error);
+    }
     return job.result;
 }
 } // namespace dfs::sys

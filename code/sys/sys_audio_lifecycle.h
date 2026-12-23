@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+/** The open, suspend, resume and close rules of a host audio stream, apart from any device. */
 #pragma once
 #include <cstddef>
 #include <cstdint>
 
 namespace dfs::sys {
+/** The function a host audio callback calls to fetch stereo 16 bit frames. */
 using AudioPull = void (*)(int16_t *, size_t);
 
-// The caller serializes control operations. The backend borrows consume
-// from start until stop has drained the stream's callbacks.
+/** Tracks one audio stream across open, suspend, resume and close. The caller serializes control
+ *  operations. The backend borrows consume from start until stop has drained the stream's
+ *  callbacks. */
 template <class Backend> class AudioLifecycle {
     typename Backend::Stream *stream = nullptr;
     AudioPull consume = nullptr;
@@ -15,6 +18,7 @@ template <class Backend> class AudioLifecycle {
     bool active = false;
     bool suspended = false;
 
+    /** Stops the stream if there is one. */
     void release() {
         if (stream)
             Backend::stop(stream);
@@ -22,6 +26,7 @@ template <class Backend> class AudioLifecycle {
     }
 
   public:
+    /** Starts audio at a rate fed by pull, and false when it is already open or cannot start. */
     bool open(int rate, AudioPull pull) {
         if (!pull || active)
             return false;
@@ -34,11 +39,13 @@ template <class Backend> class AudioLifecycle {
         return false;
     }
 
+    /** Stops the stream but keeps the open request so resume can start it again. */
     void suspend() {
         suspended = true;
         release();
     }
 
+    /** Starts the stream again after a suspend, and false when the device would not start. */
     bool resume() {
         suspended = false;
         if (!active || stream || !consume)
@@ -47,6 +54,7 @@ template <class Backend> class AudioLifecycle {
         return stream != nullptr;
     }
 
+    /** Stops the stream and forgets the open request. */
     void close() {
         release();
         active = suspended = false;

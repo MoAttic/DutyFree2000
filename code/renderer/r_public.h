@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+/** The public face of the renderer: frame submission, the present loop, layout from the options and
+ *  the interpolation clock. One present loop serves every host through the sys Presenter. */
 #pragma once
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
@@ -12,85 +14,109 @@ enum class OptionsContext;
 enum class OptionsKey;
 
 namespace dfs::renderer {
-// Borrowed for the duration of submit. Each word is 0xAABBGGRR.
+/** A finished guest frame, borrowed for the duration of submit. Each word is 0xAABBGGRR. */
 struct Frame {
     std::span<const uint32_t> pixels;
     sys::Size size;
+    /** Says whether the size is positive and the pixel count matches it exactly. */
     bool valid() const;
 };
+/** Where a frame lands in an output: the placed area, the Render Scale target, the filter and the
+ *  brightness byte. */
 struct Layout {
     sys::Rect destination;
     sys::Size target;
     bool linear;
     uint8_t brightness;
 };
+/** Works out the placement of a source frame in an output from the options. */
 Layout layout(sys::Size source, sys::Size output, const TsOptions &options);
-// The GPU side of a frame for a host that sizes its own output: fit, filter and brightness from the
-// options.
+/** Gives the GPU side of a frame for a host that sizes its own output: fit, filter, brightness and
+ *  Render Scale from the options. */
 sys::Presentation presentation(const TsOptions &options);
-// What the game is asked to draw: how much wider than 4 by 3 the horizontal view is and the
-// vertical field of view in degrees, zero for the original. Hor plus, so a wider output shows more
-// to the sides at the same height.
+/** What the game is asked to draw: how much wider than 4 by 3 the horizontal view is and the
+ *  vertical field of view in degrees, zero for the original. Hor plus, so a wider output shows more
+ *  to the sides at the same height. */
 struct ViewRequest {
     float aspect_scale;
     int fov;
     bool operator==(const ViewRequest &) const = default;
 };
-// The label of the first changed option the host cannot apply, as "<label> is unavailable", empty
-// when all apply. Widescreen, field of view and frame rate unlock apply on desktop and native hosts
-// alike.
+/** Finds the label of the first changed option the host cannot apply, as "<label> is unavailable",
+ *  empty when all apply. Widescreen, field of view and frame rate unlock apply on desktop and
+ * native hosts alike. */
 std::string unavailable_option(const TsOptions &next, const TsOptions &previous, int version,
                                bool native);
+/** Works out the view the game is asked to draw for an output. */
 ViewRequest view_request(sys::Size output, const TsOptions &options);
-// How far the picture being presented sits between the current and the next tick, in [0, 1]. One
-// outside an unlocked idle present. A host that draws interpolated state reads it for each present.
+/** Tells how far the picture being presented sits between the current and the next tick, in [0, 1].
+ *  One outside an unlocked idle present. A host that draws interpolated state reads it for each
+ *  present. */
 double interpolation_alpha();
-// The camera view matrix (16 floats, row major, the layout the guest look at writes) blended
-// between the last two guest ticks at interpolation_alpha. A teleport or camera cut draws the
-// current view. False before the first tick.
+/** Writes the camera view matrix (16 floats, row major, the layout the guest look at writes)
+ *  blended between the last two guest ticks at interpolation_alpha. A teleport or camera cut draws
+ *  the current view. False before the first tick. */
 bool interpolated_view(float out[16]);
+/** Turns the Resolution, Display Mode and VSync options into a window request. */
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
-// The gameplay frame cap from the options, over the timing module's pacer.
+/** The gameplay frame cap from the options, over the timing module's pacer. */
 class FramePacer {
     sys::Pacer pacer;
 
   public:
+    /** Tells whether the field at now_ns is shown under the cap the options ask for. */
     bool due(uint64_t now_ns, const TsOptions &options);
 };
+/** Counts presented frames per second over half second windows for the frame counter. */
 class FpsCounter {
     uint64_t window_start_ns = 0;
     uint64_t last_ns = 0;
     uint32_t frames = 0;
     uint32_t displayed = 0;
 
+    /** Starts a new counting window at now_ns. */
+    void restart_window(uint64_t now_ns);
+
   public:
+    /** Records a frame at now_ns and returns the rate to show, zero while there is none yet. */
     uint32_t sample(uint64_t now_ns);
+    /** Forgets the counting window and the shown rate. */
     void reset();
 };
+/** What the overlay layer draws over a frame. */
 enum class Overlay { None, Menu, Fps };
+/** Decides the overlay: the menu when it is open, else the frame counter in gameplay. */
 Overlay overlay(bool menu, bool fps, bool in_gameplay = true);
+/** Turns a pad edge into a menu key: pressed buttons and sticks that crossed a threshold. */
 OptionsKey menu_key_from_native(uint16_t pressed_buttons, int prev_lx, int prev_ly, int lx, int ly);
+/** Writes a frame as a PNG file and returns false when it cannot. */
 bool capture(const char *path, Frame frame);
+/** Counts the frames capture has written. */
 uint64_t captured();
+/** Takes a finished guest frame at a vsync for capture and for the window. */
 void submit(uint64_t vsync, Frame frame);
 
-#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
+/** The function the options menu runs when it closes to hand control back to its parent. */
 using ReturnToParent = std::function<void()>;
+/** The callbacks the present loop needs from the program that owns the guest. */
 struct Host {
-    OptionsContext (*context)();
-    void (*exclude_time)(uint64_t);
-    int version;
-    bool (*slots)(bool, bool);
-    void (*on_open)();
-    ReturnToParent (*options_page)(OptionsContext) = nullptr;
-    bool (*in_gameplay)() = nullptr;
-    // Hands the game its view: the horizontal widening and the field of view of ViewRequest.
+    OptionsContext (*context)();    /**< Which options menu the guest allows now. */
+    void (*exclude_time)(uint64_t); /**< Tells the guest clock to skip host work. */
+    int version;                    /**< The base game version, 2 for PAL. */
+    bool (*slots)(bool, bool);      /**< Mounts the two memory card slots. */
+    void (*on_open)();              /**< Runs once after the display and options exist. */
+    ReturnToParent (*options_page)(OptionsContext) = nullptr; /**< Opens the menu page asked for. */
+    bool (*in_gameplay)() = nullptr; /**< Says whether the guest is in a level. */
+    /** Hands the game its view: the horizontal widening and the field of view of ViewRequest. */
     void (*view)(float aspect_scale, int fov) = nullptr;
 };
+/** Installs the host callbacks. Call before the first present. */
 void configure(Host host);
+/** Shows one guest frame: opens the display on the first call, runs the options menu when it is
+ *  open, paces the gameplay frame cap and hands the frame to the presenter. */
 void present(Frame frame);
-#endif
 #ifdef TS_WITH_SDL
+/** Pumps the window events once so the pad and the menus stay current. */
 void pump_input();
 #endif
 } // namespace dfs::renderer

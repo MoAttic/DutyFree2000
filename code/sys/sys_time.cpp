@@ -1,39 +1,63 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_time.h"
 #include "sys_public.h"
+#include <cmath>
 #include <time.h>
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
 namespace dfs::sys {
+namespace {
+/** The share of a period a field may arrive early and still take its slot, as a divisor. */
+constexpr uint64_t kEarlySlotDivisor = 8;
+/** The weight of the old field estimate against the new gap, as a numerator over the divisor. */
+constexpr uint64_t kFieldKeepWeight = 7;
+constexpr uint64_t kFieldBlendDivisor = 8;
+/** The window a cap period must sit in around a whole number of fields to count as that many. */
+constexpr double kFieldRatioLow = 0.97;
+constexpr double kFieldRatioHigh = 1.03;
+/** The longest gap in periods that still teaches the field interval. */
+constexpr uint64_t kFieldLearnMaxPeriods = 2;
+/** The fewest fields per cap period that make a stride of fields. */
+constexpr int kMinStrideFields = 2;
+} // namespace
+
+/** See the header: a wait that is long enough sleeps coarsely and ends early. */
 uint64_t coarse_sleep_ns(uint64_t wait_ns) {
     return wait_ns > kSleepMinNs ? wait_ns - kSleepMarginNs : 0;
 }
 
+/** See the header: only a fixed cap without unlock holds a cap. */
 FramePolicy frame_policy(int cap_policy, int cap_hz, int vsync, bool unlock) {
     const bool fixed = cap_policy == static_cast<int>(CapPolicy::Fixed) && cap_hz > 0 && !unlock;
     return {fixed ? cap_hz : 0, vsync != 0};
 }
 
+/** See the header: the two guest fields map to their exact rates. */
 TickRate tick_rate_for_period(uint64_t period_ns) {
-    if (period_ns == kPalFieldNs)
+    if (period_ns == kPalFieldNs) {
         return kPalRate;
-    if (period_ns == kNtscFieldNs)
+    }
+    if (period_ns == kNtscFieldNs) {
         return kNtscRate;
+    }
     return {1, period_ns ? period_ns : 1};
 }
 
 // floor(tick * per_ns / ticks) split by whole multiples of ticks so nothing overflows: the
 // remainder is under ticks and per_ns is at most 1.001e12.
+/** See the header: the start of a tick on the exact grid. */
 uint64_t tick_start_ns(uint64_t tick, TickRate rate) {
     return tick / rate.ticks * rate.per_ns + tick % rate.ticks * rate.per_ns / rate.ticks;
 }
 
+/** See the header: the grid of a video standard. */
 uint64_t tick_start_ns(uint64_t tick, bool pal) {
     return tick_start_ns(tick, tick_rate(pal));
 }
 
+/** See the header: the tick that holds a time. */
 uint64_t tick_at(uint64_t elapsed_ns, TickRate rate) {
     // The largest tick whose start, rounded down, is at or before elapsed_ns, that is
     // floor(((elapsed_ns + 1) * ticks - 1) / per_ns).
@@ -42,10 +66,12 @@ uint64_t tick_at(uint64_t elapsed_ns, TickRate rate) {
     return whole * rate.ticks + (part ? (part * rate.ticks - 1) / rate.per_ns : -1ull);
 }
 
+/** See the header: the tick of a time on a video standard. */
 uint64_t tick_at(uint64_t elapsed_ns, bool pal) {
     return tick_at(elapsed_ns, tick_rate(pal));
 }
 
+/** See the header: owes whole ticks and drops wall time past the catch up limit. */
 uint32_t TickClock::advance(uint64_t now_ns) {
     if (!anchored_) {
         anchored_ = true;
@@ -53,11 +79,13 @@ uint32_t TickClock::advance(uint64_t now_ns) {
         grid_ = delivered_ = 0;
         return 0;
     }
-    if (now_ns <= origin_ns_)
+    if (now_ns <= origin_ns_) {
         return 0;
+    }
     const uint64_t reached = tick_at(now_ns - origin_ns_, rate_);
-    if (reached <= grid_)
+    if (reached <= grid_) {
         return 0;
+    }
     const uint64_t owed = reached - grid_;
     const uint32_t run = owed > max_catch_up_ ? max_catch_up_ : static_cast<uint32_t>(owed);
     delivered_ += run;
@@ -65,15 +93,18 @@ uint32_t TickClock::advance(uint64_t now_ns) {
     return run;
 }
 
+/** See the header: the position of a time inside the current tick. */
 TickAlpha TickClock::alpha(uint64_t now_ns) const {
-    if (!anchored_)
+    if (!anchored_) {
         return {0, 1};
+    }
     const uint64_t start = tick_start_ns(grid_, rate_);
     const uint64_t len = tick_start_ns(grid_ + 1, rate_) - start;
     const uint64_t at = now_ns > origin_ns_ ? now_ns - origin_ns_ : 0;
     return {at <= start ? 0 : at - start < len ? at - start : len, len};
 }
 
+/** See the header: the clamped position inside the tick that holds elapsed_ns. */
 double tick_alpha(uint64_t elapsed_ns, bool pal) {
     const uint64_t tick = tick_at(elapsed_ns, pal);
     const uint64_t start = tick_start_ns(tick, pal);
@@ -82,125 +113,181 @@ double tick_alpha(uint64_t elapsed_ns, bool pal) {
     return alpha < 0.0 ? 0.0 : alpha > 1.0 ? 1.0 : alpha;
 }
 
+/** See the header: the clamped position inside a tick known by start and length. */
 double alpha_within(uint64_t now_ns, uint64_t start_ns, uint64_t length_ns) {
-    if (length_ns == 0 || now_ns >= start_ns + length_ns)
+    if (length_ns == 0 || now_ns >= start_ns + length_ns) {
         return 1.0;
+    }
     return now_ns <= start_ns ? 0.0 : double(now_ns - start_ns) / double(length_ns);
 }
 
+/** See the header: zero unless unlock asks for extra presents. */
 int unlocked_present_hz(bool unlock, int cap_policy, int cap_hz) {
-    if (!unlock)
+    if (!unlock) {
         return 0;
+    }
     if (cap_policy == static_cast<int>(CapPolicy::Fixed) && cap_hz > 0) {
-        if (cap_hz <= 60)
+        if (cap_hz <= kTickRateHz) {
             return 0;
+        }
         return cap_hz < kUnlockedMaxHz ? cap_hz : kUnlockedMaxHz;
     }
     return kUnlockedHz;
 }
 
+/** See the header: the next extra present time, or zero when the tick is full. */
 uint64_t next_extra_present_ns(uint64_t tick_start, uint64_t tick_ns, uint64_t last_present_ns,
                                int present_hz, uint64_t guard_ns) {
-    if (present_hz <= 0 || tick_ns == 0)
+    if (present_hz <= 0 || tick_ns == 0) {
         return 0;
-    const uint64_t period = 1000000000ull / uint64_t(present_hz);
+    }
+    const uint64_t period = kNsPerSecond / uint64_t(present_hz);
     const uint64_t next = (last_present_ns < tick_start ? tick_start : last_present_ns) + period;
     const uint64_t end = tick_start + tick_ns;
     return end > guard_ns && next < end - guard_ns ? next : 0;
 }
 
+/** See the header: one NTSC field rounded up to a whole millisecond. */
 int menu_event_wait_ms() {
-    return static_cast<int>((kNtscFieldNs + 999999) / 1000000);
+    return static_cast<int>((kNtscFieldNs + kNsPerMillisecond - 1) / kNsPerMillisecond);
 }
 
+/** See the header: the rest of the menu frame period. */
 uint64_t menu_wait_ns(uint64_t frame_start_ns, uint64_t now_ns, uint64_t period_ns) {
-    if (now_ns <= frame_start_ns)
+    if (now_ns <= frame_start_ns) {
         return period_ns;
+    }
     const uint64_t spent = now_ns - frame_start_ns;
     return spent >= period_ns ? 0 : period_ns - spent;
 }
 
+/** Starts the cadence over for a new cap so the first field is shown at once. */
+void Pacer::retarget(uint64_t now_ns, int cap_hz) {
+    hz = cap_hz;
+    next_ns = now_ns;
+    last_ns = 0;
+    every = 0;
+}
+
+/** Keeps a running estimate of the field interval from calls that look like consecutive fields. */
+void Pacer::learn_field(uint64_t now_ns, uint64_t period) {
+    if (last_ns && now_ns > last_ns && now_ns - last_ns >= period / kEarlySlotDivisor &&
+        now_ns - last_ns <= kFieldLearnMaxPeriods * period) {
+        const uint64_t gap = now_ns - last_ns;
+        field_ns = field_ns ? (field_ns * kFieldKeepWeight + gap) / kFieldBlendDivisor : gap;
+    }
+    last_ns = now_ns;
+}
+
+/** Counts the fields in one cap period when it is within a few percent of a whole number. */
+int Pacer::whole_fields(uint64_t period) const {
+    const double ratio = double(period) / double(field_ns);
+    const int whole = static_cast<int>(std::lround(ratio));
+    const bool exact = ratio > whole * kFieldRatioLow && ratio < whole * kFieldRatioHigh;
+    return whole >= kMinStrideFields && exact ? whole : 0;
+}
+
+/** Counts fields so a cap that is a whole number of fields, such as 30 on a 59.94 Hz game, shows
+ *  every Nth field. A time grid would drift against the fields and slip a field now and then, which
+ *  is a visible hitch. */
+bool Pacer::step_fields(uint64_t now_ns, uint64_t period, int fields) {
+    if (++counted < fields) {
+        return false;
+    }
+    counted = 0;
+    next_ns = now_ns + period;
+    return true;
+}
+
+/** Follows the time grid. A field that arrives a little early still takes its slot, so host wakeup
+ *  jitter cannot push a frame to the following field and make the cadence stutter. */
+bool Pacer::step_grid(uint64_t now_ns, uint64_t period) {
+    const uint64_t slot_ns = now_ns + period / kEarlySlotDivisor;
+    if (slot_ns < next_ns) {
+        return false;
+    }
+    // Keep the original cadence across late uploads. Consume missed slots at once.
+    next_ns += (1 + (slot_ns - next_ns) / period) * period;
+    return true;
+}
+
+/** See the header: decides per field whether it is shown under a cap. */
 bool Pacer::due(uint64_t now_ns, int cap_hz) {
     if (cap_hz <= 0) {
         hz = 0;
         return true;
     }
     if (hz != cap_hz) {
-        hz = cap_hz;
-        next_ns = now_ns;
-        last_ns = 0;
-        every = 0;
+        retarget(now_ns, cap_hz);
     }
-    const uint64_t period = 1000000000ULL / hz;
-    // Learn the field interval from the calls themselves. A cap that is a whole number of fields,
-    // such as 30 on a 59.94 Hz game, shows every Nth field. A time grid would drift against the
-    // fields and slip a field now and then, which is a visible hitch.
-    if (last_ns && now_ns > last_ns && now_ns - last_ns >= period / 8 &&
-        now_ns - last_ns <= 2 * period) {
-        const uint64_t gap = now_ns - last_ns;
-        field_ns = field_ns ? (field_ns * 7 + gap) / 8 : gap;
-    }
-    last_ns = now_ns;
+    const uint64_t period = kNsPerSecond / uint64_t(hz);
+    learn_field(now_ns, period);
     if (field_ns) {
-        const double ratio = double(period) / double(field_ns);
-        const int whole = int(ratio + 0.5);
-        const int fields = whole >= 2 && ratio > whole * 0.97 && ratio < whole * 1.03 ? whole : 0;
+        const int fields = whole_fields(period);
         if (fields != every) {
             every = fields;
             counted = fields - 1;
         }
         if (fields) {
-            if (++counted < fields)
-                return false;
-            counted = 0;
-            next_ns = now_ns + period;
-            return true;
+            return step_fields(now_ns, period, fields);
         }
     }
-    // A field that arrives a little early still takes its slot, so host wakeup jitter cannot push a
-    // frame to the following field and make the cadence stutter.
-    const uint64_t slot_ns = now_ns + period / 8;
-    if (slot_ns < next_ns)
-        return false;
-    // Keep the original cadence across late uploads. Consume missed slots at once.
-    next_ns += (1 + (slot_ns - next_ns) / period) * period;
-    return true;
+    return step_grid(now_ns, period);
 }
 
-static IdleHook g_idle_hook = nullptr;
+namespace {
+IdleHook g_idle_hook = nullptr;
+}
 
+/** See the header: stores the hook the idle wait runs. */
 void set_idle_hook(IdleHook hook) {
     g_idle_hook = hook;
 }
 
+/** See the header: runs the hook, then finishes the wait. */
 void idle_until(uint64_t deadline_ns) {
-    if (g_idle_hook)
+    if (g_idle_hook) {
         g_idle_hook(deadline_ns);
+    }
     sleep_until(deadline_ns);
 }
 
+/** Sleeps the coarse part of a wait on the host. */
+static void coarse_sleep(uint64_t coarse) {
+#ifdef _WIN32
+    Sleep(static_cast<DWORD>(coarse / kNsPerMillisecond));
+#else
+    timespec ts{static_cast<time_t>(coarse / kNsPerSecond),
+                static_cast<long>(coarse % kNsPerSecond)};
+    nanosleep(&ts, nullptr);
+#endif
+}
+
+/** Takes one short nap, or yields on a host that cannot nap that briefly. */
+static void nap() {
+#ifdef _WIN32
+    YieldProcessor();
+#else
+    timespec tiny{0, static_cast<long>(kNapNs)};
+    nanosleep(&tiny, nullptr);
+#endif
+}
+
+/** See the header: a coarse sleep then naps up to the deadline. */
 void sleep_until(uint64_t deadline_ns) {
     const uint64_t now = monotonic_ns();
-    if (now >= deadline_ns)
+    if (now >= deadline_ns) {
         return;
+    }
     if (const uint64_t coarse = coarse_sleep_ns(deadline_ns - now)) {
-#ifdef _WIN32
-        Sleep(static_cast<DWORD>(coarse / 1000000ull));
-#else
-        timespec ts{(time_t)(coarse / 1000000000ull), (long)(coarse % 1000000000ull)};
-        nanosleep(&ts, nullptr);
-#endif
+        coarse_sleep(coarse);
     }
     while (monotonic_ns() < deadline_ns) {
-#ifdef _WIN32
-        YieldProcessor();
-#else
-        timespec tiny{0, (long)kNapNs};
-        nanosleep(&tiny, nullptr);
-#endif
+        nap();
     }
 }
 
+/** See the header: a wait relative to now. */
 void sleep_for(uint64_t ns) {
     sleep_until(monotonic_ns() + ns);
 }

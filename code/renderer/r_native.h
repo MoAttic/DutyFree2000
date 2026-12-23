@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The native renderer seam, Quake 3 style. Textures and materials register once, draws are
-// submitted every frame and drawn in order with what the guest draws. Nothing here has a fixed
-// count: storage grows with use. Handles stay valid until registry_clear. Thread safe.
+/** The native renderer seam, Quake 3 style. Textures and materials register once, draws are
+ *  submitted every frame and drawn in order with what the guest draws. Nothing here has a fixed
+ *  count: storage grows with use. Handles stay valid until registry_clear. Thread safe. */
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -9,20 +9,27 @@
 #include <vector>
 
 namespace dfs::renderer {
+/** Names a registered texture. */
 using TextureHandle = uint32_t;
+/** Names a registered material. */
 using MaterialHandle = uint32_t;
 inline constexpr TextureHandle kNoTexture = UINT32_MAX;
 inline constexpr MaterialHandle kNoMaterial = UINT32_MAX;
 
+/** An image the registry owns: 0xAABBGGRR texels with row 0 on top. */
 struct Texture {
     uint32_t width = 0, height = 0;
     std::vector<uint32_t> texels; // 0xAABBGGRR, row 0 on top
 };
 
+/** How a draw combines with what is already on screen. */
 enum class Blend : uint8_t { Opaque, Alpha, Add };
+/** How a texture is sampled between texels. */
 enum class Filter : uint8_t { Nearest, Linear };
+/** How a texture is sampled outside its edges. */
 enum class Wrap : uint8_t { Clamp, Repeat };
 
+/** Everything a draw needs besides its geometry: texture, blend, filter, wrap and depth use. */
 struct MaterialDef {
     TextureHandle texture = kNoTexture; // kNoTexture draws untextured
     Blend blend = Blend::Opaque;
@@ -30,34 +37,40 @@ struct MaterialDef {
     Wrap wrap = Wrap::Clamp;
     bool depth_test = false;
     bool depth_write = false;
+    /** Compares every field. */
     bool operator==(const MaterialDef &) const = default;
 };
 
-// Copies the texels. Equal size and content register once: a 64 bit content hash finds the first
-// handle and a byte compare confirms it. kNoTexture for an empty size or a texel count that does
-// not match.
+/** Copies the texels. Equal size and content register once: a 64 bit content hash finds the first
+ *  handle and a byte compare confirms it. kNoTexture for an empty size or a texel count that does
+ *  not match. */
 TextureHandle register_texture(uint32_t width, uint32_t height, std::span<const uint32_t> texels);
+/** Looks up a texture by handle, null for a handle that is not registered. */
 const Texture *texture(TextureHandle handle);
-// Equal definitions register once. kNoMaterial when the texture handle is not registered.
+/** Equal definitions register once. kNoMaterial when the texture handle is not registered. */
 MaterialHandle register_material(const MaterialDef &def);
+/** Looks up a material by handle, null for a handle that is not registered. */
 const MaterialDef *material(MaterialHandle handle);
+/** Counts the registered textures. */
 size_t texture_count();
+/** Counts the registered materials. */
 size_t material_count();
-// Drops every texture, material, mesh and draw. Handles from before are dead.
+/** Drops every texture, material, mesh and draw. Handles from before are dead. */
 void registry_clear();
-// Starts at 1 and grows by one at each registry_clear. A cache of what a handle drew keys on epoch
-// and handle, so a handle from before a clear never matches a new texture.
+/** Reads the epoch, which starts at 1 and grows by one at each registry_clear. A cache of what a
+ *  handle drew keys on epoch and handle, so a handle from before a clear never matches a new
+ *  texture. */
 uint64_t registry_epoch();
 
-// A 2D quad for UI and fonts in a design space with the origin at the top left. Source is in texels
-// of the material's texture and ignored when it has none.
+/** A 2D quad for UI and fonts in a design space with the origin at the top left. Source is in
+ *  texels of the material's texture and ignored when it has none. */
 struct Quad {
     float x = 0, y = 0, width = 0, height = 0;
     float src_x = 0, src_y = 0, src_width = 0, src_height = 0;
     float color[4] = {1, 1, 1, 1};
 };
 
-// A world vertex: position, texture coordinate in 0 to 1 of the material's texture, and color.
+/** A world vertex: position, texture coordinate in 0 to 1 of the material's texture, and color. */
 struct Vertex {
     float x = 0, y = 0, z = 0;
     float u = 0, v = 0;
@@ -65,28 +78,32 @@ struct Vertex {
 };
 static_assert(sizeof(Vertex) == 9 * sizeof(float), "Vertex is compared as bytes");
 
+/** Names a registered mesh. */
 using MeshHandle = uint32_t;
 inline constexpr MeshHandle kNoMesh = UINT32_MAX;
 
+/** Triangle geometry the registry owns. */
 struct Mesh {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices; // empty: the vertices are a plain triangle list
 };
 
-// Triangles of vertices with an optional index list. Equal vertices and indices register once: a 64
-// bit content hash finds the first handle and a byte compare confirms it. kNoMesh for no vertices,
-// a count that is not a multiple of 3, or an index past the vertices.
+/** Triangles of vertices with an optional index list. Equal vertices and indices register once: a
+ *  64 bit content hash finds the first handle and a byte compare confirms it. kNoMesh for no
+ *  vertices, a count that is not a multiple of 3, or an index past the vertices. */
 MeshHandle register_mesh(std::span<const Vertex> vertices, std::span<const uint32_t> indices = {});
+/** Looks up a mesh by handle, null for a handle that is not registered. */
 const Mesh *mesh(MeshHandle handle);
+/** Counts the registered meshes. */
 size_t mesh_count();
 
-// Which faces are dropped. Front faces wind counter clockwise in clip space seen with y up.
+/** Which faces are dropped. Front faces wind counter clockwise in clip space seen with y up. */
 enum class Cull : uint8_t { None, Back, Front };
 
-// Matrices are 16 floats, row major, for row vectors: clip = [x y z 1] * model * view_projection,
-// the layout `sys::view_from_pose` writes. Clip depth runs 0 at the near plane to w at the far
-// plane. The draw uses the material's texture, blend and depth flags. Depth is tested and written
-// the way the guest does: a nearer pixel has the larger Z.
+/** One mesh draw. Matrices are 16 floats, row major, for row vectors: clip = [x y z 1] * model *
+ *  view_projection, the layout `sys::view_from_pose` writes. Clip depth runs 0 at the near plane to
+ *  w at the far plane. The draw uses the material's texture, blend and depth flags. Depth is tested
+ *  and written the way the guest does: a nearer pixel has the larger Z. */
 struct MeshDraw {
     MeshHandle mesh = kNoMesh;
     MaterialHandle material = kNoMaterial;
@@ -95,8 +112,10 @@ struct MeshDraw {
     Cull cull = Cull::Back;
 };
 
+/** What a submitted draw holds. */
 enum class DrawKind : uint8_t { Quads, Mesh };
 
+/** One submitted draw: its id, material and either its quads or its mesh draw. */
 struct NativeDraw {
     uint64_t id = 0;
     DrawKind kind = DrawKind::Quads;
@@ -106,18 +125,20 @@ struct NativeDraw {
     MeshDraw mesh; // set when kind is Mesh
 };
 
-// Copies the quads into an owned draw and returns its id, which grows by one per draw and is never
-// 0. Returns 0 for an unknown material, no quads, or a design space with no area.
+/** Copies the quads into an owned draw and returns its id, which grows by one per draw and is never
+ *  0. Returns 0 for an unknown material, no quads, or a design space with no area. */
 uint64_t submit_quads(std::span<const Quad> quads, MaterialHandle material, float ref_width,
                       float ref_height);
-// Same id counter as submit_quads, so the two interleave and release_draws_before frees both.
-// Returns 0 for an unregistered mesh or material.
+/** Records a mesh draw with the same id counter as submit_quads, so the two interleave and
+ *  release_draws_before frees both. Returns 0 for an unregistered mesh or material. */
 uint64_t submit_mesh(const MeshDraw &draw);
+/** Looks up a kept draw by id, null for a released or unknown id. */
 const NativeDraw *draw(uint64_t id);
-// The id the next draw will take. A caller keeps it as a mark and releases older draws a frame or
-// two later.
+/** Reads the id the next draw will take. A caller keeps it as a mark and releases older draws a
+ *  frame or two later. */
 uint64_t next_draw_id();
-// Frees every draw with an id below mark. A replay that names a released id draws nothing.
+/** Frees every draw with an id below mark. A replay that names a released id draws nothing. */
 void release_draws_before(uint64_t mark);
+/** Counts the draws still kept. */
 size_t draw_count();
 } // namespace dfs::renderer

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "sys_internal.h"
 #include "sys_public.h"
 #include "sys_time.h"
 #ifdef TS_WITH_SDL
@@ -7,172 +8,242 @@
 #include <vector>
 
 namespace dfs::sys {
-std::string key_name(int code) {
-    if (code <= 0 || code >= SDL_SCANCODE_COUNT)
-        return {};
-    return SDL_GetScancodeName(static_cast<SDL_Scancode>(code));
+namespace {
+/** The most gamepad buttons the pad mask can hold, one bit each. */
+constexpr int kMaxMaskButtons = 30;
+/** How long a rumble pulse lasts, in milliseconds. */
+constexpr uint32_t kRumbleMs = 250;
+/** The longest GUID string SDL writes, with its end byte. */
+constexpr size_t kGuidChars = 33;
+
+std::vector<SDL_Gamepad *> g_controllers;
+ShimmyInput g_input{};
+
+/** Finds the open gamepad at a one based index, or null when there is none. */
+SDL_Gamepad *controller(int index) {
+    return index > 0 && size_t(index) <= g_controllers.size() ? g_controllers[size_t(index) - 1]
+                                                              : nullptr;
 }
 
-static std::vector<SDL_Gamepad *> g_controllers;
-static SDL_Gamepad *controller(int index) {
-    return index > 0 && size_t(index) <= g_controllers.size() ? g_controllers[index - 1] : nullptr;
-}
-
-static PadType pad_type(SDL_Gamepad *pad) {
-    switch (SDL_GetGamepadType(pad)) {
-    case SDL_GAMEPAD_TYPE_XBOX360:
-    case SDL_GAMEPAD_TYPE_XBOXONE:
+/** Sorts a gamepad into the family its button prompts follow. */
+PadType pad_type(SDL_Gamepad *pad) {
+    const SDL_GamepadType type = SDL_GetGamepadType(pad);
+    if (type == SDL_GAMEPAD_TYPE_XBOX360 || type == SDL_GAMEPAD_TYPE_XBOXONE) {
         return PadType::Xbox;
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+    }
+    if (type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO ||
+        type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT ||
+        type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT ||
+        type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR) {
         return PadType::Switch;
-    case SDL_GAMEPAD_TYPE_PS4:
+    }
+    if (type == SDL_GAMEPAD_TYPE_PS4) {
         return PadType::PS4;
-    case SDL_GAMEPAD_TYPE_PS5:
+    }
+    if (type == SDL_GAMEPAD_TYPE_PS5) {
         return PadType::PS5;
-    case SDL_GAMEPAD_TYPE_PS3:
+    }
+    if (type == SDL_GAMEPAD_TYPE_PS3) {
         return PadType::PS3;
-    default:
-        return PadType::Unknown;
+    }
+    return PadType::Unknown;
+}
+
+/** Opens a newly added device when it is a gamepad that is not open yet. */
+void connect(int device) {
+    if (!SDL_IsGamepad(static_cast<SDL_JoystickID>(device))) {
+        return;
+    }
+    for (SDL_Gamepad *existing : g_controllers) {
+        if (SDL_GetGamepadID(existing) == static_cast<SDL_JoystickID>(device)) {
+            return;
+        }
+    }
+    if (auto *pad = SDL_OpenGamepad(static_cast<SDL_JoystickID>(device))) {
+        g_controllers.push_back(pad);
     }
 }
 
-static void connect(int device) {
-    if (!SDL_IsGamepad(device))
-        return;
-    for (SDL_Gamepad *existing : g_controllers)
-        if (SDL_GetGamepadID(existing) == static_cast<SDL_JoystickID>(device))
-            return;
-    if (auto *pad = SDL_OpenGamepad(device))
-        g_controllers.push_back(pad);
+/** Closes and forgets the gamepad whose device was removed. */
+void disconnect(SDL_JoystickID device) {
+    auto match = [&](SDL_Gamepad *pad) { return SDL_GetGamepadID(pad) == device; };
+    auto it = std::find_if(g_controllers.begin(), g_controllers.end(), match);
+    if (it != g_controllers.end()) {
+        SDL_CloseGamepad(*it);
+        g_controllers.erase(it);
+    }
 }
 
+/** Maps the window events, and false when the event is not one of them. */
+bool translate_window(const SDL_Event &event, Event &out) {
+    switch (event.type) {
+    case SDL_EVENT_QUIT:
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        out.type = EventType::Quit;
+        return true;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        out.type = EventType::Focus;
+        return true;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        out.type = EventType::Blur;
+        return true;
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        out.type = EventType::Leave;
+        return true;
+    case SDL_EVENT_WINDOW_RESIZED:
+        out.type = EventType::Resize;
+        return true;
+    default:
+        return false;
+    }
+}
+
+/** Maps the keyboard events, and false when the event is not one of them. */
+bool translate_keyboard(const SDL_Event &event, Event &out) {
+    if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP) {
+        return false;
+    }
+    out.type = event.type == SDL_EVENT_KEY_DOWN ? EventType::KeyDown : EventType::KeyUp;
+    out.code = static_cast<int>(event.key.scancode);
+    out.repeat = event.key.repeat;
+    return true;
+}
+
+/** Maps the mouse events, and false when the event is not one of them. */
+bool translate_mouse(const SDL_Event &event, Event &out) {
+    using enum EventType;
+    switch (event.type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        out = {Motion,
+               0,
+               0,
+               int(g_input.x),
+               int(g_input.y),
+               int(event.motion.xrel),
+               int(event.motion.yrel)};
+        return true;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        out = {event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? MouseDown : MouseUp, event.button.button,
+               0, int(event.button.x), int(event.button.y)};
+        return true;
+    case SDL_EVENT_MOUSE_WHEEL: {
+        const int direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
+        out.type = Wheel;
+        out.dx = direction * static_cast<int>(event.wheel.x);
+        out.dy = direction * static_cast<int>(event.wheel.y);
+        out.x = int(event.wheel.mouse_x);
+        out.y = int(event.wheel.mouse_y);
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+/** Maps the gamepad events and keeps the open pad list current, and false when the event is not
+ *  one of them. */
+bool translate_gamepad(const SDL_Event &event, Event &out) {
+    using enum EventType;
+    switch (event.type) {
+    case SDL_EVENT_GAMEPAD_ADDED:
+        connect(static_cast<int>(event.gdevice.which));
+        out.type = Devices;
+        return true;
+    case SDL_EVENT_GAMEPAD_REMOVED:
+        disconnect(event.gdevice.which);
+        out.type = Devices;
+        return true;
+    case SDL_EVENT_GAMEPAD_REMAPPED:
+        out.type = Remap;
+        return true;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        out = {Button, event.gbutton.button};
+        return true;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        out = {Axis, event.gaxis.axis, event.gaxis.value};
+        return true;
+    default:
+        return false;
+    }
+}
+} // namespace
+
+/** Names a scan code through SDL, empty for a code outside the table. */
+std::string key_name(int code) {
+    if (code <= 0 || code >= SDL_SCANCODE_COUNT) {
+        return {};
+    }
+    return SDL_GetScancodeName(static_cast<SDL_Scancode>(code));
+}
+
+/** Counts the open gamepads. */
 int pad_count() {
     return int(g_controllers.size());
 }
 
+/** Describes a gamepad, with empty fields when the index or the joystick is missing. */
 PadInfo pad_info(int index) {
     auto *pad = controller(index);
-    if (!pad)
+    if (!pad) {
         return {};
+    }
     auto *joystick = SDL_GetGamepadJoystick(pad);
-    if (!joystick)
+    if (!joystick) {
         return {};
-    char guid[33];
+    }
+    char guid[kGuidChars];
     SDL_GUIDToString(SDL_GetJoystickGUID(joystick), guid, sizeof guid);
     const auto *name = SDL_GetGamepadName(pad);
     return {int(SDL_GetJoystickID(joystick)), pad_type(pad), guid, name ? name : "Gamepad"};
 }
 
+/** Reads every button and axis of a gamepad, all zero when the index is missing. */
 PadState pad_state(int index) {
     PadState state{};
-    if (auto *pad = controller(index)) {
-        static_assert(SDL_GAMEPAD_BUTTON_COUNT <= 30);
-        for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; ++i)
-            if (SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(i)))
-                state.buttons |= 1u << i;
-        for (int i = 0; i < SDL_GAMEPAD_AXIS_COUNT; ++i)
-            state.axes[i] = SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(i));
+    auto *pad = controller(index);
+    if (!pad) {
+        return state;
+    }
+    static_assert(SDL_GAMEPAD_BUTTON_COUNT <= kMaxMaskButtons);
+    for (unsigned i = 0; i < static_cast<unsigned>(SDL_GAMEPAD_BUTTON_COUNT); ++i) {
+        if (SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(i))) {
+            state.buttons |= 1u << i;
+        }
+    }
+    for (int i = 0; i < SDL_GAMEPAD_AXIS_COUNT; ++i) {
+        state.axes[size_t(i)] = SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(i));
     }
     return state;
 }
 
+/** Pulses a gamepad motor pair for a quarter second. */
 bool rumble(int index, uint16_t low, uint16_t high) {
     auto *pad = controller(index);
-    return pad && SDL_RumbleGamepad(pad, low, high, 250);
+    return pad && SDL_RumbleGamepad(pad, low, high, kRumbleMs);
 }
 
-static ShimmyInput input{};
-void audio_event(const SDL_Event &event);
-
+/** Takes one event from SDL, feeds the shared input and audio layers, and maps it. */
 bool next_event(Event &out, bool wait) {
     SDL_Event event;
     if (!(wait ? SDL_WaitEventTimeout(&event, menu_event_wait_ms()) : SDL_PollEvent(&event))) {
         out = {};
-        if (wait)
+        if (wait) {
             out.type = EventType::Timeout;
+        }
         return wait;
     }
-    shimmy_input_event(&input, &event);
+    shimmy_input_event(&g_input, &event);
     audio_event(event);
-    using enum EventType;
     out = {};
-    switch (event.type) {
-    case SDL_EVENT_QUIT:
-    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-        out.type = Quit;
-        break;
-    case SDL_EVENT_WINDOW_FOCUS_GAINED:
-        out.type = Focus;
-        break;
-    case SDL_EVENT_WINDOW_FOCUS_LOST:
-        out.type = Blur;
-        break;
-    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-        out.type = Leave;
-        break;
-    case SDL_EVENT_WINDOW_RESIZED:
-        out.type = Resize;
-        break;
-    case SDL_EVENT_KEY_DOWN:
-    case SDL_EVENT_KEY_UP:
-        out.type = event.type == SDL_EVENT_KEY_DOWN ? KeyDown : KeyUp;
-        out.code = event.key.scancode;
-        out.repeat = event.key.repeat;
-        break;
-    case SDL_EVENT_MOUSE_MOTION:
-        out = {Motion,
-               0,
-               0,
-               int(input.x),
-               int(input.y),
-               int(event.motion.xrel),
-               int(event.motion.yrel)};
-        break;
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-        out = {event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? MouseDown : MouseUp, event.button.button,
-               0, int(event.button.x), int(event.button.y)};
-        break;
-    case SDL_EVENT_MOUSE_WHEEL: {
-        const int direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
-        out.type = Wheel;
-        out.dx = direction * event.wheel.x;
-        out.dy = direction * event.wheel.y;
-        out.x = int(event.wheel.mouse_x);
-        out.y = int(event.wheel.mouse_y);
-        break;
-    }
-    case SDL_EVENT_GAMEPAD_ADDED:
-        connect(event.gdevice.which);
-        out.type = Devices;
-        break;
-    case SDL_EVENT_GAMEPAD_REMOVED: {
-        auto match = [&](SDL_Gamepad *pad) { return SDL_GetGamepadID(pad) == event.gdevice.which; };
-        auto it = std::find_if(g_controllers.begin(), g_controllers.end(), match);
-        if (it != g_controllers.end()) {
-            SDL_CloseGamepad(*it);
-            g_controllers.erase(it);
-        }
-        out.type = Devices;
-        break;
-    }
-    case SDL_EVENT_GAMEPAD_REMAPPED:
-        out.type = Remap;
-        break;
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        out = {Button, event.gbutton.button};
-        break;
-    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        out = {Axis, event.gaxis.axis, event.gaxis.value};
-        break;
-    }
+    // An event no table knows stays EventType::Other.
+    (void)(translate_window(event, out) || translate_keyboard(event, out) ||
+           translate_mouse(event, out) || translate_gamepad(event, out));
     return true;
 }
 } // namespace dfs::sys
 #else
+/** Names no key on a host without a keyboard layer. */
 std::string dfs::sys::key_name(int) {
     return {};
 }

@@ -1,14 +1,170 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_world.h"
+#include "sys/sys_display_modes.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <unordered_set>
 
 namespace dfs::renderer {
-static bool same_pose(const sys::Pose &a, const sys::Pose &b) {
-    return std::memcmp(&a, &b, sizeof a) == 0;
+namespace {
+/** The bytes of one packet record and of one x, y, z vertex in an ob chunk. */
+constexpr uint64_t kPacketBytes = 16;
+constexpr uint64_t kVertexBytes = 12;
+/** The low 15 bits of a packet's first word count its vertices and bit 15 ends the chunk. */
+constexpr uint32_t kCountMask = 0x7fff;
+constexpr uint32_t kEndFlag = 0x8000;
+/** A strip needs this many vertices to make a triangle. */
+constexpr uint32_t kMinStripVertices = 3;
+/** The widest vertical field of view accepted, in degrees. */
+constexpr float kMaxFovDegrees = 179.0f;
+constexpr float kPi = 3.14159265358979f;
+/** The 4 by 3 aspect that an aspect scale of one stands for. */
+constexpr float kBaseAspect = 4.0f / 3.0f;
+
+/** Says whether two poses hold the same position and rotation. */
+bool same_pose(const sys::Pose &a, const sys::Pose &b) {
+    return std::equal(std::begin(a.pos), std::end(a.pos), std::begin(b.pos)) &&
+           std::equal(std::begin(a.rot), std::end(a.rot), std::begin(b.rot));
 }
 
+/** Reads a 32 bit word at a byte offset, and false when it does not fit inside the span. */
+bool read_u32(std::span<const uint8_t> bytes, uint64_t at, uint32_t &out) {
+    if (at > bytes.size() || bytes.size() - at < sizeof out) {
+        return false;
+    }
+    std::memcpy(&out, bytes.data() + at, sizeof out);
+    return true;
+}
+
+/** The state of one ob chunk lift: the chunk so far, whether bounds have a first point and which
+ *  meshes were already listed. */
+struct LiftState {
+    ObChunk chunk;
+    bool any = false;
+    std::unordered_set<MeshHandle> seen;
+};
+
+/** Reads count vertices of a strip, and false when any coordinate is not finite. */
+bool read_strip(std::span<const uint8_t> vertices, uint64_t vertex, uint32_t count,
+                std::vector<Vertex> &strip) {
+    bool finite = true;
+    for (uint32_t i = 0; i < count; ++i) {
+        float p[3];
+        std::memcpy(p, vertices.data() + vertex + kVertexBytes * i, sizeof p);
+        for (float f : p) {
+            finite = finite && std::isfinite(f);
+        }
+        strip[i].x = p[0], strip[i].y = p[1], strip[i].z = p[2];
+    }
+    return finite;
+}
+
+/** Turns a strip of count vertices into a triangle list with alternating winding. */
+std::vector<uint32_t> strip_indices(uint32_t count) {
+    std::vector<uint32_t> indices;
+    indices.reserve(3ull * (count - 2));
+    for (uint32_t i = 0; i + 2 < count; ++i) {
+        if (i & 1u) {
+            indices.insert(indices.end(), {i + 1, i, i + 2});
+        } else {
+            indices.insert(indices.end(), {i, i + 1, i + 2});
+        }
+    }
+    return indices;
+}
+
+/** Grows the chunk bounds to hold every vertex of a strip. */
+void grow_bounds(LiftState &lift, const std::vector<Vertex> &strip) {
+    for (const Vertex &v : strip) {
+        const float p[3] = {v.x, v.y, v.z};
+        for (int k = 0; k < 3; ++k) {
+            lift.chunk.bounds_min[k] = lift.any ? std::fmin(lift.chunk.bounds_min[k], p[k]) : p[k];
+            lift.chunk.bounds_max[k] = lift.any ? std::fmax(lift.chunk.bounds_max[k], p[k]) : p[k];
+        }
+        lift.any = true;
+    }
+}
+
+/** Registers one good strip as a mesh and counts it as lifted, skipped or already seen. */
+void register_strip(LiftState &lift, const std::vector<Vertex> &strip, uint32_t count) {
+    grow_bounds(lift, strip);
+    const MeshHandle handle = register_mesh(strip, strip_indices(count));
+    if (handle == kNoMesh) {
+        ++lift.chunk.skipped;
+    } else if (lift.seen.insert(handle).second) {
+        lift.chunk.meshes.push_back(handle);
+    }
+}
+
+/** Lifts the strip of one packet, skipping it when it is too short or has a bad coordinate. */
+void lift_strip(LiftState &lift, std::span<const uint8_t> vertices, uint64_t vertex,
+                uint32_t count) {
+    std::vector<Vertex> strip(count);
+    const bool finite = read_strip(vertices, vertex, count, strip);
+    if (count < kMinStripVertices || !finite) {
+        ++lift.chunk.skipped;
+        return;
+    }
+    register_strip(lift, strip, count);
+}
+
+/** Tells whether a view or any entity moved between the last two ticks. */
+bool scene_changed(const sys::Pose &start, const sys::Pose &end,
+                   const std::vector<WorldScene::Entity> &entities) {
+    bool changed = !same_pose(start, end);
+    for (const auto &e : entities) {
+        changed = changed || e.moved;
+    }
+    return changed;
+}
+
+/** Multiplies a view by a projection, both 4 by 4 row major. */
+void multiply_matrices(const float view[16], const float proj[16], float out[16]) {
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            float s = 0;
+            for (int k = 0; k < 4; ++k) {
+                s += view[row * 4 + k] * proj[k * 4 + col];
+            }
+            out[row * 4 + col] = s;
+        }
+    }
+}
+
+/** Submits one mesh draw per bound entity and records how many were taken. */
+void submit_entities(const std::vector<WorldScene::Entity> &entities,
+                     const float view_projection[16], WorldRender &result) {
+    MaterialDef fallback;
+    fallback.depth_test = fallback.depth_write = true;
+    const MaterialHandle default_material = register_material(fallback);
+    for (const auto &e : entities) {
+        if (e.mesh == kNoMesh) {
+            continue;
+        }
+        MeshDraw d;
+        d.mesh = e.mesh;
+        d.material = e.material != kNoMaterial ? e.material : default_material;
+        d.cull = e.cull;
+        model_from_pose(e.pose, d.model);
+        std::memcpy(d.view_projection, view_projection, sizeof d.view_projection);
+        const uint64_t id = submit_mesh(d);
+        if (!id) {
+            continue;
+        }
+        if (!result.first_id) {
+            result.first_id = id;
+        }
+        ++result.draws;
+    }
+}
+
+std::mutex g_callback_mutex;
+WorldCallback g_callback;
+} // namespace
+
+/** Records a new tick pose for an entity, snapping a first commit or a cut. */
 void WorldScene::commit(uint64_t id, const sys::Pose &pose, bool cut) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto [it, fresh] = slots_.try_emplace(id);
@@ -24,6 +180,7 @@ void WorldScene::commit(uint64_t id, const sys::Pose &pose, bool cut) {
     slot.active = true;
 }
 
+/** Sets what an entity draws. */
 void WorldScene::bind(uint64_t id, MeshHandle mesh, MaterialHandle material, Cull cull) {
     std::lock_guard<std::mutex> lock(mutex_);
     Slot &slot = slots_[id];
@@ -32,49 +189,59 @@ void WorldScene::bind(uint64_t id, MeshHandle mesh, MaterialHandle material, Cul
     slot.cull = cull;
 }
 
+/** Shows or hides an entity that exists. */
 void WorldScene::set_active(uint64_t id, bool active) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (auto it = slots_.find(id); it != slots_.end())
+    if (auto it = slots_.find(id); it != slots_.end()) {
         it->second.active = active;
+    }
 }
 
+/** Forgets an entity and says whether it existed. */
 bool WorldScene::remove(uint64_t id) {
     std::lock_guard<std::mutex> lock(mutex_);
     return slots_.erase(id) != 0;
 }
 
+/** Forgets every entity. */
 void WorldScene::clear() {
     std::lock_guard<std::mutex> lock(mutex_);
     slots_.clear();
 }
 
+/** Counts the entities. */
 size_t WorldScene::size() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return slots_.size();
 }
 
+/** Blends one entity's pose, and false when it is unknown. */
 bool WorldScene::pose_at(uint64_t id, float alpha, sys::Pose &out) const {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto it = slots_.find(id);
-    if (it == slots_.end())
+    if (it == slots_.end()) {
         return false;
+    }
     out = sys::interpolate(it->second.previous, it->second.current, alpha, it->second.cut);
     return true;
 }
 
+/** Says whether an entity changed pose between the last two ticks. */
 bool WorldScene::moved(uint64_t id) const {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto it = slots_.find(id);
     return it != slots_.end() && !same_pose(it->second.previous, it->second.current);
 }
 
+/** Blends every active entity at alpha. */
 std::vector<WorldScene::Entity> WorldScene::blend(float alpha) const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<Entity> out;
     out.reserve(slots_.size());
     for (const auto &[id, slot] : slots_) {
-        if (!slot.active)
+        if (!slot.active) {
             continue;
+        }
         Entity e;
         e.id = id;
         e.pose = sys::interpolate(slot.previous, slot.current, alpha, slot.cut);
@@ -87,11 +254,13 @@ std::vector<WorldScene::Entity> WorldScene::blend(float alpha) const {
     return out;
 }
 
+/** Returns the scene of the process. */
 WorldScene &world_scene() {
     static WorldScene scene;
     return scene;
 }
 
+/** Writes the model matrix of a pose: the transposed rotation, then the position in row 3. */
 void model_from_pose(const sys::Pose &p, float out[16]) {
     const float x = p.rot[0], y = p.rot[1], z = p.rot[2], w = p.rot[3];
     const float r[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
@@ -99,159 +268,102 @@ void model_from_pose(const sys::Pose &p, float out[16]) {
                            {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)}};
     // A row vector times the transpose of the rotation, then the position in row 3.
     for (int row = 0; row < 3; ++row) {
-        for (int col = 0; col < 3; ++col)
+        for (int col = 0; col < 3; ++col) {
             out[row * 4 + col] = r[col][row];
+        }
         out[row * 4 + 3] = 0.0f;
     }
-    for (int col = 0; col < 3; ++col)
+    for (int col = 0; col < 3; ++col) {
         out[12 + col] = p.pos[col];
+    }
     out[15] = 1.0f;
 }
 
+/** Writes a hor plus projection for row vectors, with the vertical field of view fixed. */
 void hor_plus_projection(float aspect_scale, float fov_degrees, float near_plane, float far_plane,
                          float out[16]) {
-    constexpr float kPi = 3.14159265358979f;
-    const float fov = fov_degrees > 0.0f && fov_degrees < 179.0f ? fov_degrees : 60.0f;
+    const float fov =
+        fov_degrees > 0.0f && fov_degrees < kMaxFovDegrees ? fov_degrees : sys::kDefaultFovDegrees;
     const float scale = aspect_scale >= 1.0f ? aspect_scale : 1.0f;
     const float focal_y = 1.0f / std::tan(fov * kPi / 360.0f);
     const float range = far_plane - near_plane;
     std::memset(out, 0, 16 * sizeof(float));
-    out[0] = focal_y / (scale * 4.0f / 3.0f);
+    out[0] = focal_y / (scale * kBaseAspect);
     out[5] = focal_y;
     out[10] = far_plane / range;
     out[11] = 1.0f;
     out[14] = -near_plane * far_plane / range;
 }
 
-static bool read_u32(std::span<const uint8_t> bytes, uint64_t at, uint32_t &out) {
-    if (at > bytes.size() || bytes.size() - at < 4)
-        return false;
-    std::memcpy(&out, bytes.data() + at, 4);
-    return true;
-}
-
+/** Lifts the strip packets of an ob chunk into registered meshes, stopping at the first packet
+ *  that does not fit the buffers. */
 ObChunk lift_ob_chunk(std::span<const uint8_t> packets, std::span<const uint8_t> vertices,
                       uint32_t packet_index, uint32_t vertex_index) {
-    ObChunk chunk;
-    bool any = false;
-    std::unordered_set<MeshHandle> seen;
-    uint64_t packet = 16ull * packet_index, vertex = 12ull * vertex_index;
-    for (;; packet += 16) {
+    LiftState lift;
+    uint64_t packet = kPacketBytes * packet_index, vertex = kVertexBytes * vertex_index;
+    for (;; packet += kPacketBytes) {
         uint32_t flags;
-        if (!read_u32(packets, packet, flags) || packets.size() - packet < 16)
-            return chunk;
-        ++chunk.packets;
-        const uint32_t count = flags & 0x7fff;
-        const uint64_t bytes = 12ull * count;
-        if (vertex > vertices.size() || vertices.size() - vertex < bytes)
-            return chunk;
-        std::vector<Vertex> strip(count);
-        bool finite = true;
-        for (uint32_t i = 0; i < count; ++i) {
-            float p[3];
-            std::memcpy(p, vertices.data() + vertex + 12ull * i, sizeof p);
-            for (float f : p)
-                finite = finite && std::isfinite(f);
-            strip[i].x = p[0], strip[i].y = p[1], strip[i].z = p[2];
+        if (!read_u32(packets, packet, flags) || packets.size() - packet < kPacketBytes) {
+            return lift.chunk;
         }
+        ++lift.chunk.packets;
+        const uint32_t count = flags & kCountMask;
+        const uint64_t bytes = kVertexBytes * count;
+        if (vertex > vertices.size() || vertices.size() - vertex < bytes) {
+            return lift.chunk;
+        }
+        lift_strip(lift, vertices, vertex, count);
         vertex += bytes;
-        if (count < 3 || !finite) {
-            ++chunk.skipped;
-        } else {
-            std::vector<uint32_t> indices;
-            indices.reserve(3ull * (count - 2));
-            for (uint32_t i = 0; i + 2 < count; ++i) {
-                if (i & 1)
-                    indices.insert(indices.end(), {i + 1, i, i + 2});
-                else
-                    indices.insert(indices.end(), {i, i + 1, i + 2});
-            }
-            for (const Vertex &v : strip) {
-                const float p[3] = {v.x, v.y, v.z};
-                for (int k = 0; k < 3; ++k) {
-                    chunk.bounds_min[k] = any ? std::fmin(chunk.bounds_min[k], p[k]) : p[k];
-                    chunk.bounds_max[k] = any ? std::fmax(chunk.bounds_max[k], p[k]) : p[k];
-                }
-                any = true;
-            }
-            const MeshHandle handle = register_mesh(strip, indices);
-            if (handle == kNoMesh)
-                ++chunk.skipped;
-            else if (seen.insert(handle).second)
-                chunk.meshes.push_back(handle);
-        }
-        if (flags & 0x8000) {
-            chunk.complete = true;
-            return chunk;
+        if (flags & kEndFlag) {
+            lift.chunk.complete = true;
+            return lift.chunk;
         }
     }
 }
 
+/** Submits the camera and entities blended at alpha, when anything moved between the ticks. */
 WorldRender render_interpolated_world(float alpha, const float proj[16], WorldScene &scene) {
     WorldRender result;
     auto &camera = sys::live_camera();
     sys::Pose start, end;
-    if (!camera.pose_at(0.0f, start) || !camera.pose_at(1.0f, end))
+    if (!camera.pose_at(0.0f, start) || !camera.pose_at(1.0f, end)) {
         return result;
-    const std::vector<WorldScene::Entity> entities = scene.blend(alpha);
-    bool changed = !same_pose(start, end);
-    for (const auto &e : entities)
-        changed = changed || e.moved;
-    if (!changed)
-        return result;
-    float view[16];
-    if (!camera.view_at(alpha, view))
-        return result;
-    float view_projection[16];
-    for (int row = 0; row < 4; ++row)
-        for (int col = 0; col < 4; ++col) {
-            float s = 0;
-            for (int k = 0; k < 4; ++k)
-                s += view[row * 4 + k] * proj[k * 4 + col];
-            view_projection[row * 4 + col] = s;
-        }
-    MaterialDef fallback;
-    fallback.depth_test = fallback.depth_write = true;
-    const MaterialHandle default_material = register_material(fallback);
-    for (const auto &e : entities) {
-        if (e.mesh == kNoMesh)
-            continue;
-        MeshDraw d;
-        d.mesh = e.mesh;
-        d.material = e.material != kNoMaterial ? e.material : default_material;
-        d.cull = e.cull;
-        model_from_pose(e.pose, d.model);
-        std::memcpy(d.view_projection, view_projection, sizeof view_projection);
-        const uint64_t id = submit_mesh(d);
-        if (!id)
-            continue;
-        if (!result.first_id)
-            result.first_id = id;
-        ++result.draws;
     }
+    const std::vector<WorldScene::Entity> entities = scene.blend(alpha);
+    if (!scene_changed(start, end, entities)) {
+        return result;
+    }
+    float view[16];
+    if (!camera.view_at(alpha, view)) {
+        return result;
+    }
+    float view_projection[16];
+    multiply_matrices(view, proj, view_projection);
+    submit_entities(entities, view_projection, result);
     return result;
 }
 
-static std::mutex g_callback_mutex;
-static WorldCallback g_callback;
-
+/** Installs the callback the present loop runs for each extra present, or clears it. */
 void set_world_callback(WorldCallback callback) {
     std::lock_guard<std::mutex> lock(g_callback_mutex);
     g_callback = std::move(callback);
 }
 
+/** Says whether a callback is installed. */
 bool world_callback_active() {
     std::lock_guard<std::mutex> lock(g_callback_mutex);
     return static_cast<bool>(g_callback);
 }
 
+/** Runs the installed callback outside the lock, doing nothing when there is none. */
 void run_world_callback(double alpha) {
     WorldCallback callback;
     {
         std::lock_guard<std::mutex> lock(g_callback_mutex);
         callback = g_callback;
     }
-    if (callback)
+    if (callback) {
         callback(alpha);
+    }
 }
 } // namespace dfs::renderer
