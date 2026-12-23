@@ -13,8 +13,9 @@ namespace {
 /** Fetch the decoded pair at pc from the trusted cache. */
 template <bool Trusted> const DecodedPair &fetch_pair(const VU1 *v, uint32_t pc) {
 #ifndef VU1_NO_SHIM
-    if constexpr (Trusted)
+    if constexpr (Trusted) {
         return g_trusted_cache[pc];
+    }
 #endif
     uint64_t raw;
     std::memcpy(&raw, v->micro + pc * kPairBytes, sizeof raw);
@@ -38,8 +39,9 @@ PairExit exit_of(const InterpState &s, const DecodedPair &p) {
     x.absolute = s.absolute;
     x.target = s.target;
     x.ebit = (p.pflags & PF_EBIT) != 0;
-    if (p.l_op == L_BAL || p.l_op == L_JALR)
+    if (p.l_op == L_BAL || p.l_op == L_JALR) {
         x.link_reg = reg_it(p);
+    }
     return x;
 }
 
@@ -51,10 +53,12 @@ template <bool Trusted> void interp_loop(VU1 *v, uint32_t pc, uint64_t max_pairs
         pc &= kPairIndexMask;
         const DecodedPair &p = fetch_pair<Trusted>(v, pc);
         s.begin_pair(p, pc);
-        if (p.u_op)
+        if (p.u_op) {
             interp_upper(s, p);
-        if (p.l_op)
+        }
+        if (p.l_op) {
             run_lower(s, p);
+        }
         if (__builtin_expect(is_straight_line(p, seq), 1)) {
             ++pc;
             continue;
@@ -81,10 +85,11 @@ void interp_execute(VU1 *v, uint32_t pc, uint64_t max_pairs, bool trusted) {
         return;
     }
     reset_constant_registers(v);
-    if (trusted)
+    if (trusted) {
         interp_loop<true>(v, pc, max_pairs);
-    else
+    } else {
         interp_loop<false>(v, pc, max_pairs);
+    }
 }
 
 } // namespace vu1x

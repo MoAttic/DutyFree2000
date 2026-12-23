@@ -132,10 +132,13 @@ void stamp(uint8_t *p) {
 // parity contributes the same pair for the row within the 128-byte quarter.
 constexpr auto columns = [] {
     std::array<uint8_t, 256> codes{};
-    for (unsigned i = 0; i < 256; ++i)
-        for (unsigned bit = 0; bit < 8; ++bit)
-            if (i & (1u << bit))
+    for (unsigned i = 0; i < 256; ++i) {
+        for (unsigned bit = 0; bit < 8; ++bit) {
+            if (i & (1u << bit)) {
                 codes[i] ^= static_cast<uint8_t>(0x80 | (bit << 4) | (7 - bit));
+            }
+        }
+    }
     return codes;
 }();
 /** Bytes of a page that one error correction group covers. */
@@ -204,8 +207,9 @@ bool matches(std::string_view pattern, std::string_view value) {
         } else if (star != std::string_view::npos) {
             p = star + 1;
             v = ++retry;
-        } else
+        } else {
             return false;
+        }
     }
     return pattern.find_first_not_of('*', p) == std::string_view::npos;
 }
@@ -225,8 +229,9 @@ bool header_valid(const uint8_t *s) {
 }
 /** Tells whether an open call asks for access that the entry mode forbids. */
 bool access_denied(const uint8_t *e, unsigned flags) {
-    if (directory(e))
+    if (directory(e)) {
         return true;
+    }
     return ((flags & kModeWritable) && !(half(e) & kModeWritable)) ||
            ((flags & kModeReadable) && !(half(e) & kModeReadable));
 }
@@ -254,12 +259,14 @@ unsigned Card::slot(unsigned dir, unsigned i) const {
 bool Card::check_ecc(bool &blank) const {
     for (unsigned i = 0; i < pages; ++i) {
         auto p = page(i);
-        if (erased(p, kRawPageBytes))
+        if (erased(p, kRawPageBytes)) {
             continue;
+        }
         blank = blank && erased(p, kPageDataBytes);
         auto code = ecc(p);
-        if (!std::equal(code.begin(), code.end(), p + kPageDataBytes))
+        if (!std::equal(code.begin(), code.end(), p + kPageDataBytes)) {
             return false;
+        }
     }
     return true;
 }
@@ -269,21 +276,27 @@ bool Card::mount(std::filesystem::path path) {
     location = std::move(path);
     std::error_code ec;
     auto size = std::filesystem::file_size(location, ec);
-    if (ec == std::errc::no_such_file_or_directory)
+    if (ec == std::errc::no_such_file_or_directory) {
         return format(true) == 0;
-    if (ec || (size != pages * kRawPageBytes && size != pages * kPageDataBytes))
+    }
+    if (ec || (size != pages * kRawPageBytes && size != pages * kPageDataBytes)) {
         return false;
+    }
     stride = static_cast<unsigned>(size / pages);
-    if (dfs::sys::read_file(location, image) != dfs::sys::Read::ok || image.size() != size)
+    if (dfs::sys::read_file(location, image) != dfs::sys::Read::ok || image.size() != size) {
         return false;
-    if (erased(page(0), size))
+    }
+    if (erased(page(0), size)) {
         return true;
+    }
     if (stride == kRawPageBytes) {
         bool blank = true;
-        if (!check_ecc(blank))
+        if (!check_ecc(blank)) {
             return false;
-        if (blank)
+        }
+        if (blank) {
             return true;
+        }
     }
     ready = validate();
     return ready;
@@ -291,13 +304,15 @@ bool Card::mount(std::filesystem::path path) {
 
 bool Card::load_tables(const uint8_t *s) {
     unsigned indirect = word(s + kSbIndirect);
-    if (indirect < kIndirectCluster || indirect >= base)
+    if (indirect < kIndirectCluster || indirect >= base) {
         return false;
+    }
     std::set<unsigned> metadata{indirect};
     for (unsigned i = 0; i < tables.size(); ++i) {
         unsigned n = word(page(2 * indirect) + kWordBytes * i);
-        if (n < kIndirectCluster || n >= base || !metadata.insert(n).second)
+        if (n < kIndirectCluster || n >= base || !metadata.insert(n).second) {
             return false;
+        }
         tables[i] = n;
     }
     return true;
@@ -307,13 +322,15 @@ bool Card::read_chain(unsigned entry, bool dir, unsigned length, unsigned c, Clu
     auto &chain = chains[entry];
     unsigned count = dir ? (length + 1) / 2 : (length + kClusterBytes - 1) / kClusterBytes;
     for (unsigned i = 0; i < count; ++i) {
-        if (c >= capacity || seen[c])
+        if (c >= capacity || seen[c]) {
             return false;
+        }
         seen.set(c);
         chain.push_back(c);
         unsigned next = fat(c);
-        if (!(next & used))
+        if (!(next & used)) {
             return false;
+        }
         c = next == end ? end : next & vacant;
     }
     return c == end;
@@ -332,12 +349,14 @@ bool Card::queue_children(unsigned entry, unsigned length, std::vector<Item> &pe
     std::set<std::string> names;
     for (unsigned i = 2; i < length; ++i) {
         unsigned child = slot(entry, i);
-        if (!exists(page(child)))
+        if (!exists(page(child))) {
             continue;
+        }
         auto leaf = name(page(child));
         if (leaf.empty() || leaf == "." || leaf == ".." ||
-            leaf.find_first_of("/\\:") != std::string::npos || !names.insert(leaf).second)
+            leaf.find_first_of("/\\:") != std::string::npos || !names.insert(leaf).second) {
             return false;
+        }
         pending.push_back({child, entry, i});
     }
     return true;
@@ -348,30 +367,37 @@ bool Card::validate_entry(const Item &item, ClusterSet &seen, std::vector<Item> 
     unsigned length = length_of(e);
     bool dir = directory(e);
     if (!exists(e) || dir == bool(half(e) & kModeFile) || length > capacity * kClusterBytes ||
-        (dir && length < 2))
+        (dir && length < 2)) {
         return false;
-    if (!read_chain(item.entry, dir, length, word(e + kEntryClusterOffset), seen))
+    }
+    if (!read_chain(item.entry, dir, length, word(e + kEntryClusterOffset), seen)) {
         return false;
-    if (!dir)
+    }
+    if (!dir) {
         return true;
+    }
     return check_dots(item) && queue_children(item.entry, length, pending);
 }
 
 bool Card::validate() {
     auto s = page(0);
-    if (!header_valid(s) || !load_tables(s))
+    if (!header_valid(s) || !load_tables(s)) {
         return false;
+    }
     ClusterSet seen;
     std::vector<Item> pending{{root, root, 0}};
     while (!pending.empty()) {
         Item item = pending.back();
         pending.pop_back();
-        if (!validate_entry(item, seen, pending))
+        if (!validate_entry(item, seen, pending)) {
             return false;
+        }
     }
-    for (unsigned i = 0; i < capacity; ++i)
-        if (!seen[i] && (fat(i) & used) && fat(i) != kFatReserved)
+    for (unsigned i = 0; i < capacity; ++i) {
+        if (!seen[i] && (fat(i) & used) && fat(i) != kFatReserved) {
             return false;
+        }
+    }
     return true;
 }
 
@@ -418,8 +444,9 @@ void Card::write_tables() {
         tables[i] = kFirstTableCluster + i;
         put(edit(kIndirectPage) + kWordBytes * i, tables[i]);
     }
-    for (unsigned c = 0; c < capacity; ++c)
+    for (unsigned c = 0; c < capacity; ++c) {
         link(c, c ? vacant : end);
+    }
     chains[root] = {0};
     dots(root, root, 0);
 }
@@ -441,16 +468,18 @@ int Card::flush(int fd) {
     return files.contains(fd) ? flush() : missing;
 }
 int Card::flush() {
-    if (dirty.none())
+    if (dirty.none()) {
         return 0;
+    }
     if (ready && stride == kRawPageBytes) {
-        for (unsigned i = 0; i < pages; ++i)
+        for (unsigned i = 0; i < pages; ++i) {
             if (dirty[i]) {
                 auto p = edit(i);
                 auto code = ecc(p);
                 std::copy(code.begin(), code.end(), p + kPageDataBytes);
                 std::memset(p + kPagePadOffsetBytes, 0, kWordBytes);
             }
+        }
     }
     if (!dfs::sys::write_atomic(location, image)) {
         // A later close must never publish a change which already failed.
@@ -464,12 +493,15 @@ int Card::flush() {
 }
 
 int Card::free_clusters() const {
-    if (!ready)
+    if (!ready) {
         return 0;
+    }
     int count = 0;
-    for (unsigned i = 0; i < usable; ++i)
-        if (!(fat(i) & used))
+    for (unsigned i = 0; i < usable; ++i) {
+        if (!(fat(i) & used)) {
             ++count;
+        }
+    }
     return count;
 }
 
@@ -481,17 +513,21 @@ void Card::resize(unsigned entry, unsigned count) {
         chain.pop_back();
     }
     for (unsigned i = 1; chain.size() < count; ++i) {
-        if (fat(i) & used)
+        if (fat(i) & used) {
             continue;
-        if (!chain.empty())
+        }
+        if (!chain.empty()) {
             link(chain.back(), used | i);
+        }
         link(i, end);
         chain.push_back(i);
-        for (unsigned j = 0; j < 2; ++j)
+        for (unsigned j = 0; j < 2; ++j) {
             std::memset(edit(root + 2 * i + j), 0, kPageDataBytes);
+        }
     }
-    if (!chain.empty())
+    if (!chain.empty()) {
         link(chain.back(), end);
+    }
     put(edit(entry) + kEntryClusterOffset, chain.empty() ? end : chain.front());
 }
 
@@ -500,10 +536,12 @@ static bool apply_part(std::string &out, const std::string &part) {
     if (part == "..") {
         out = parent_path(out);
     } else if (!part.empty() && part != ".") {
-        if (part.size() > kNameBytes)
+        if (part.size() > kNameBytes) {
             return false;
-        if (out != "/")
+        }
+        if (out != "/") {
             out += '/';
+        }
         out += part;
     }
     return true;
@@ -511,26 +549,31 @@ static bool apply_part(std::string &out, const std::string &part) {
 
 std::string Card::absolute(const std::string &path) const {
     if (!ready || path.empty() || path.find_first_of("\\:") != std::string::npos ||
-        path.find('\0') != std::string::npos)
+        path.find('\0') != std::string::npos) {
         return {};
+    }
     std::string out = path.front() == '/' ? "/" : current;
     for (size_t pos = 0; pos < path.size();) {
         auto slash = path.find('/', pos);
-        if (!apply_part(out, path.substr(pos, slash - pos)))
+        if (!apply_part(out, path.substr(pos, slash - pos))) {
             return {};
-        if (slash == std::string::npos)
+        }
+        if (slash == std::string::npos) {
             break;
+        }
         pos = slash + 1;
     }
     return out.size() < kPathLimitBytes ? out : std::string{};
 }
 unsigned Card::lookup(const std::string &path) const {
-    if (path.empty())
+    if (path.empty()) {
         return 0;
+    }
     unsigned dir = root;
     for (size_t pos = 1; pos < path.size();) {
-        if (!directory(page(dir)))
+        if (!directory(page(dir))) {
             return 0;
+        }
         auto slash = path.find('/', pos);
         auto part = path.substr(pos, slash - pos);
         unsigned found = 0;
@@ -541,38 +584,49 @@ unsigned Card::lookup(const std::string &path) const {
                 break;
             }
         }
-        if (!found)
+        if (!found) {
             return 0;
+        }
         dir = found;
-        if (slash == std::string::npos)
+        if (slash == std::string::npos) {
             break;
+        }
         pos = slash + 1;
     }
     return dir;
 }
 int Card::free_entries(const std::string &path) {
     auto dir = lookup(absolute(path));
-    if (!dir || !directory(page(dir)))
+    if (!dir || !directory(page(dir))) {
         return missing;
+    }
     int count = free_clusters() * 2;
-    for (unsigned i = 2; i < chains.at(dir).size() * 2; ++i)
-        if (i >= length_of(page(dir)) || !exists(page(slot(dir, i))))
+    for (unsigned i = 2; i < chains.at(dir).size() * 2; ++i) {
+        if (i >= length_of(page(dir)) || !exists(page(slot(dir, i)))) {
             ++count;
+        }
+    }
     return count;
 }
 int Card::insert(unsigned parent, const std::string &leaf, bool dir) {
-    if (!parent || !directory(page(parent)) || leaf.find_first_of(kWildcards) != std::string::npos)
+    if (!parent || !directory(page(parent)) ||
+        leaf.find_first_of(kWildcards) != std::string::npos) {
         return missing;
+    }
     unsigned length = length_of(page(parent)), i = 2;
-    while (i < length && exists(page(slot(parent, i))))
+    while (i < length && exists(page(slot(parent, i)))) {
         ++i;
+    }
     bool grow = i == chains.at(parent).size() * 2;
-    if (free_clusters() < int(grow) + int(dir))
+    if (free_clusters() < int(grow) + int(dir)) {
         return full;
-    if (grow)
+    }
+    if (grow) {
         resize(parent, i / 2 + 1);
-    if (i == length)
+    }
+    if (i == length) {
         put(edit(parent) + kEntryLengthOffset, length + 1);
+    }
     stamp(edit(parent) + kEntryModifiedOffset);
     unsigned n = slot(parent, i);
     init(edit(n), dir ? kModeDirEntry : kModeFileEntry, leaf, end, dir ? 2 : 0);
@@ -587,8 +641,9 @@ void Card::detach(unsigned parent, unsigned entry) {
     chains.erase(entry);
     std::memset(edit(entry), 0, kPageDataBytes);
     unsigned n = length_of(page(parent));
-    while (n > 2 && !exists(page(slot(parent, n - 1))))
+    while (n > 2 && !exists(page(slot(parent, n - 1)))) {
         --n;
+    }
     put(edit(parent) + kEntryLengthOffset, n);
     stamp(edit(parent) + kEntryModifiedOffset);
     resize(parent, (n + 1) / 2);
@@ -601,14 +656,18 @@ bool Card::busy(unsigned n) const {
 int Card::remove(const std::string &path) {
     auto s = absolute(path);
     auto n = lookup(s);
-    if (!n || n == root || busy(n))
+    if (!n || n == root || busy(n)) {
         return missing;
+    }
     if (directory(page(n))) {
-        for (unsigned i = 2; i < length_of(page(n)); ++i)
-            if (exists(page(slot(n, i))))
+        for (unsigned i = 2; i < length_of(page(n)); ++i) {
+            if (exists(page(slot(n, i)))) {
                 return kNotEmpty;
-        if (current == s)
+            }
+        }
+        if (current == s) {
             current = "/";
+        }
     }
     resize(n, 0);
     detach(lookup(parent_path(s)), n);
@@ -617,49 +676,58 @@ int Card::remove(const std::string &path) {
 
 void Card::repair_dots(unsigned n, unsigned dest) {
     unsigned i = 2;
-    while (slot(dest, i) != n)
+    while (slot(dest, i) != n) {
         ++i;
+    }
     dots(n, dest, i);
     for (unsigned j = 2; j < length_of(page(n)); ++j) {
         auto child = slot(n, j);
-        if (exists(page(child)) && directory(page(child)))
+        if (exists(page(child)) && directory(page(child))) {
             std::memcpy(edit(slot(child, 1)) + kEntryClusterOffset,
                         page(slot(n, 0)) + kEntryClusterOffset, kStampBytes);
+        }
     }
 }
 
 int Card::relocate(unsigned n, unsigned parent, unsigned dest, const std::string &leaf) {
     int target = insert(dest, leaf, false);
-    if (target < 0)
+    if (target < 0) {
         return target;
+    }
     std::memcpy(edit(static_cast<unsigned>(target)), page(n), kPageDataBytes);
     chains[static_cast<unsigned>(target)] = std::move(chains.at(n));
     detach(parent, n);
-    if (directory(page(static_cast<unsigned>(target))))
+    if (directory(page(static_cast<unsigned>(target)))) {
         repair_dots(static_cast<unsigned>(target), dest);
+    }
     return target;
 }
 
 int Card::move(const std::string &from, const std::string &to) {
     auto a = absolute(from), b = absolute(to);
     unsigned n = lookup(a);
-    if (!n || n == root || b.empty() || lookup(b) || busy(n) || b.starts_with(a + "/"))
+    if (!n || n == root || b.empty() || lookup(b) || busy(n) || b.starts_with(a + "/")) {
         return missing;
+    }
     bool moving_cwd = current == a || current.starts_with(a + "/");
-    if (moving_cwd && current.size() - a.size() + b.size() >= kPathLimitBytes)
+    if (moving_cwd && current.size() - a.size() + b.size() >= kPathLimitBytes) {
         return missing;
+    }
     unsigned parent = lookup(parent_path(a)), dest = lookup(parent_path(b));
     auto leaf = b.substr(b.rfind('/') + 1);
-    if (leaf.find_first_of(kWildcards) != std::string::npos)
+    if (leaf.find_first_of(kWildcards) != std::string::npos) {
         return missing;
+    }
     if (parent != dest) {
         int target = relocate(n, parent, dest, leaf);
-        if (target < 0)
+        if (target < 0) {
             return target;
+        }
         n = static_cast<unsigned>(target);
     }
-    if (moving_cwd)
+    if (moving_cwd) {
         current.replace(0, a.size(), b);
+    }
     std::memset(edit(n) + kEntryNameOffset, 0, kNameBytes);
     std::memcpy(edit(n) + kEntryNameOffset, leaf.data(), leaf.size());
     return flush();
@@ -667,31 +735,38 @@ int Card::move(const std::string &from, const std::string &to) {
 
 int Card::create_for_open(const std::string &s, unsigned flags) {
     bool dir = flags & kOpenDirectory;
-    if (!dir && !(flags & kOpenCreate))
+    if (!dir && !(flags & kOpenCreate)) {
         return missing;
+    }
     return insert(lookup(parent_path(s)), s.substr(s.rfind('/') + 1), dir);
 }
 
 int Card::open(const std::string &path, unsigned flags, int fd) {
-    if (!ready)
+    if (!ready) {
         return invalid;
+    }
     bool dir = flags & kOpenDirectory;
-    if (!dir && (!(flags & kOpenReadWrite) || fd < 0 || files.contains(fd)))
+    if (!dir && (!(flags & kOpenReadWrite) || fd < 0 || files.contains(fd))) {
         return missing;
+    }
     auto s = absolute(path);
-    if (s.empty())
+    if (s.empty()) {
         return missing;
+    }
     unsigned n = lookup(s);
     if (!n) {
         int index = create_for_open(s, flags);
-        if (index < 0)
+        if (index < 0) {
             return index;
+        }
         n = static_cast<unsigned>(index);
     }
-    if (dir)
+    if (dir) {
         return directory(page(n)) ? flush() : missing;
-    if (access_denied(page(n), flags))
+    }
+    if (access_denied(page(n), flags)) {
         return missing;
+    }
     if ((flags & kOpenTruncate) && (flags & kModeWritable)) {
         resize(n, 0);
         put(edit(n) + kEntryLengthOffset, 0);
@@ -701,33 +776,39 @@ int Card::open(const std::string &path, unsigned flags, int fd) {
     return fd;
 }
 int Card::close(int fd) {
-    if (!files.erase(fd))
+    if (!files.erase(fd)) {
         return missing;
+    }
     return flush();
 }
 int Card::seek(int fd, int32_t delta, unsigned origin) {
     auto it = files.find(fd);
-    if (it == files.end() || origin > kSeekEnd)
+    if (it == files.end() || origin > kSeekEnd) {
         return missing;
+    }
     auto &f = it->second;
     int64_t pos = delta;
-    if (origin == kSeekCurrent)
+    if (origin == kSeekCurrent) {
         pos += f.pos;
-    else if (origin == kSeekEnd)
+    } else if (origin == kSeekEnd) {
         pos += length_of(page(f.entry));
-    if (pos < 0 || pos > static_cast<int64_t>(capacity) * kClusterBytes)
+    }
+    if (pos < 0 || pos > static_cast<int64_t>(capacity) * kClusterBytes) {
         return missing;
+    }
     f.pos = static_cast<unsigned>(pos);
     return static_cast<int>(f.pos);
 }
 int Card::read(int fd, std::span<uint8_t> out) {
     auto it = files.find(fd);
-    if (it == files.end() || !(it->second.flags & kModeReadable))
+    if (it == files.end() || !(it->second.flags & kModeReadable)) {
         return missing;
+    }
     auto &f = it->second;
     unsigned length = length_of(page(f.entry));
-    if (f.pos >= length)
+    if (f.pos >= length) {
         return 0;
+    }
     unsigned count = static_cast<unsigned>(std::min<size_t>(out.size(), length - f.pos));
     for (unsigned i = 0; i < count;) {
         unsigned bytes = std::min(count - i, kPageDataBytes - f.pos % kPageDataBytes);
@@ -741,8 +822,9 @@ int Card::read(int fd, std::span<uint8_t> out) {
 
 int Card::grow_for_write(const File &f, unsigned length, unsigned next) {
     unsigned count = (next + kClusterBytes - 1) / kClusterBytes;
-    if (count > chains.at(f.entry).size() + static_cast<size_t>(free_clusters()))
+    if (count > chains.at(f.entry).size() + static_cast<size_t>(free_clusters())) {
         return full;
+    }
     resize(f.entry, count);
     // Imported files can have nonzero padding in their last cluster.
     for (unsigned i = length; i < f.pos;) {
@@ -756,20 +838,24 @@ int Card::grow_for_write(const File &f, unsigned length, unsigned next) {
 
 int Card::write(int fd, std::span<const uint8_t> head, std::span<const uint8_t> data) {
     auto it = files.find(fd);
-    if (it == files.end() || !(it->second.flags & kModeWritable))
+    if (it == files.end() || !(it->second.flags & kModeWritable)) {
         return missing;
+    }
     auto &f = it->second;
-    if (head.empty() && data.empty())
+    if (head.empty() && data.empty()) {
         return 0;
+    }
     if (head.size() > capacity * kClusterBytes - f.pos ||
-        data.size() > capacity * kClusterBytes - f.pos - head.size())
+        data.size() > capacity * kClusterBytes - f.pos - head.size()) {
         return full;
+    }
     unsigned length = length_of(page(f.entry));
     unsigned next = static_cast<unsigned>(f.pos + head.size() + data.size());
     if (next > length) {
         int grown = grow_for_write(f, length, next);
-        if (grown)
+        if (grown) {
             return grown;
+        }
     }
     for (auto part : {head, data}) {
         while (!part.empty()) {
@@ -787,18 +873,21 @@ int Card::write(int fd, std::span<const uint8_t> head, std::span<const uint8_t> 
 int Card::chdir(const std::string &path) {
     auto s = absolute(path);
     auto n = lookup(s);
-    if (!n || !directory(page(n)))
+    if (!n || !directory(page(n))) {
         return missing;
+    }
     current = s;
     return 0;
 }
 int Card::getdir(const std::string &path, bool more, std::vector<TableEntry> &out, unsigned limit) {
     auto s = absolute(path);
-    if (s.empty())
+    if (s.empty()) {
         return missing;
+    }
     auto dir = lookup(parent_path(s));
-    if (!dir || !directory(page(dir)))
+    if (!dir || !directory(page(dir))) {
         return missing;
+    }
     if (!more || s != query) {
         cursor = 2;
         query = s;
@@ -807,13 +896,15 @@ int Card::getdir(const std::string &path, bool more, std::vector<TableEntry> &ou
     out.clear();
     while (cursor < length_of(page(dir)) && out.size() < limit) {
         auto e = page(slot(dir, cursor++));
-        if (!exists(e) || !matches(pattern, name(e)))
+        if (!exists(e) || !matches(pattern, name(e))) {
             continue;
+        }
         auto &item = out.emplace_back();
         std::memcpy(item.data(), e + kEntryCreatedOffset, kStampBytes);
         std::memcpy(item.data() + kTableModifiedOffset, e + kEntryModifiedOffset, kStampBytes);
-        if (!directory(e))
+        if (!directory(e)) {
             put(item.data() + kTableSizeOffset, length_of(e));
+        }
         put16(item.data() + kTableModeOffset, half(e));
         std::memcpy(item.data() + kTableNameOffset, e + kEntryNameOffset, kNameBytes);
     }
@@ -821,15 +912,19 @@ int Card::getdir(const std::string &path, bool more, std::vector<TableEntry> &ou
 }
 int Card::setinfo(const std::string &path, unsigned fields, const uint8_t *info) {
     auto n = lookup(absolute(path));
-    if (!n || !info)
+    if (!n || !info) {
         return missing;
-    if (fields & kSetMode)
+    }
+    if (fields & kSetMode) {
         put16(edit(n),
               (half(page(n)) & kModeKeepMask) | (half(info + kInfoModeOffset) & kModeSetMask));
-    if (fields & kSetCreated)
+    }
+    if (fields & kSetCreated) {
         std::memcpy(edit(n) + kEntryCreatedOffset, info, kStampBytes);
-    if (fields & kSetModified)
+    }
+    if (fields & kSetModified) {
         std::memcpy(edit(n) + kEntryModifiedOffset, info + kInfoModifiedOffset, kStampBytes);
+    }
     return flush();
 }
 } // namespace ps2_mc

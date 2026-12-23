@@ -116,8 +116,9 @@ void Call::chrMuzzleFlash() {
 void Call::gunChrMuzzleOff() {
     auto chr = word(arg(0) + kActorBodyOffset);
     auto info = word(chr + kBodyGunSlotsOffset + (arg(1) ? 0 : kGunSlotBytes) + kGunInfoOffset);
-    if (info)
+    if (info) {
         flashFlags(*this, info) &= static_cast<uint16_t>(~kMuzzleFlashClearMask);
+    }
 }
 /** Tells whether a gun stays selected with no ammunition left. */
 void Call::gunShouldKeepWithNoAmmo() {
@@ -235,8 +236,9 @@ void Call::demoEnd() {
 /** Closes the memory card window if it is open. */
 void Call::mcseqWindowClose() {
     auto &opened = *memory<uint8_t>(session().mcseq_windowopened);
-    if (opened)
+    if (opened) {
         --slot(word(globals.front) + kFrontWindowCountOffset);
+    }
     opened = 0;
 }
 /** Returns the clusters a save needs. */
@@ -274,8 +276,9 @@ void Call::mcseqUnvalidateCards() {
     auto cards = memory<uint32_t>(session().mcseq_cards, kCardCount);
     for (int i = kCardLast; i >= 0; --i) {
         cards[i] = 1;
-        if (i && runtime->eeCheckpointDue())
+        if (i && runtime->eeCheckpointDue()) {
             return;
+        }
     }
     slot(session().mcseq_curcard) = UINT32_MAX;
     slot(session().mcseq_flags) &= ~kCardFlagsMask;
@@ -406,8 +409,9 @@ void Call::timeMake() {
 }
 /** Resets the hardware timer once every retrace interval. */
 void Call::timeTickRetrace() {
-    if (!(++slot(session().framenum) & kRetraceIntervalMask))
+    if (!(++slot(session().framenum) & kRetraceIntervalMask)) {
         resetCounter(*this, kRetraceModeOffset, kRetraceCountOffset);
+    }
 }
 
 /** Starts a zoom box on a rectangle. */
@@ -426,8 +430,9 @@ void Call::zoomboxTick() {
 void Call::frontredReset() {
     auto &count = slot(session().numlevels);
     for (count = 0; word(session().levels + kLevelEntryBytes * count); ++count) {
-        if (count && runtime->eeCheckpointDue())
+        if (count && runtime->eeCheckpointDue()) {
             return;
+        }
     }
 }
 /** Tells whether the fisheye effect is on for the current player. */
@@ -438,16 +443,19 @@ void Call::ipIsFisheyeOn() {
 void Call::ipTick() {
     auto &s = session();
     for (unsigned i = 0; i < kLocalPlayerMax; ++i) {
-        for (auto p : {s.ipdefocus, s.ipinvert, s.ipblur, s.ipfisheye, s.ipviewzb})
+        for (auto p : {s.ipdefocus, s.ipinvert, s.ipblur, s.ipfisheye, s.ipviewzb}) {
             slot(p + kWordBytes * i) = 0;
-        if (i < kLocalPlayerLast && runtime->eeCheckpointDue())
+        }
+        if (i < kLocalPlayerLast && runtime->eeCheckpointDue()) {
             return;
+        }
     }
 }
 /** Clears the room light list unless the level restarts. */
 void Call::roomlightEnd() {
-    if (!word(sys().restart))
+    if (!word(sys().restart)) {
         slot(session().roomlights) = 0;
+    }
 }
 /** Reads the initial colour and the current intensity of a room light. */
 void Call::roomlightGetRoomColourIntensity() {

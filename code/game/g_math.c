@@ -90,32 +90,37 @@ void dfs_matrixLookAt(float m[MathMatrixSize][MathMatrixSize], float eye[MathVec
 /** Builds the quaternion of a rotation about one axis from its cosine and sine. */
 void dfs_axisQuaternion(float *q, unsigned axis, float cosine, float sine) {
     q[0] = cosine;
-    for (unsigned i = 1; i <= kQuatLast; i++)
+    for (unsigned i = 1; i <= kQuatLast; i++) {
         q[i] = axis == i ? sine : 0.0f;
+    }
 }
 
 /** Scales a vector to unit length by dividing with a guarded ratio. */
 void dfs_v3Normalize(float *dst, const float *src) {
     float length = sqrtf(src[0] * src[0] + src[1] * src[1] + src[2] * src[2]);
-    for (int i = 0; i < MathVectorSize; i++)
+    for (int i = 0; i < MathVectorSize; i++) {
         dst[i] = util_ratio(src[i], length);
+    }
 }
 
 /** Scales a vector to unit length by multiplying with a guarded reciprocal. */
 void dfs_v3NormalizeFaster(float *dst, const float *src) {
     float inv = util_normalScale(sqrtf(src[0] * src[0] + src[1] * src[1] + src[2] * src[2]));
-    for (int i = 0; i < MathVectorSize; i++)
+    for (int i = 0; i < MathVectorSize; i++) {
         dst[i] = src[i] * inv;
+    }
 }
 
 /** Writes the guest addresses of the sort items in descending key order. SortItem is a signed key
  * and a padding word. Preserve guest pointer aliases. */
 void dfs_bubbleSort(const int32_t *items, uint32_t *out, int n, uint32_t base) {
-    if (n <= 0)
+    if (n <= 0) {
         return;
+    }
     unsigned char *used = calloc((size_t)n, 1);
-    if (!used)
+    if (!used) {
         abort();
+    }
     for (int i = 0; i < n; i++) {
         int best = 0, max = INT32_MIN;
         for (int j = 0; j < n; j++) {
@@ -176,15 +181,19 @@ static _Atomic int view_fov = 0;
 
 /** Sets the widescreen aspect scale and the field of view override within their bounds. */
 void dfs_viewSet(float aspect_scale, int fov_degrees) {
-    if (!(aspect_scale >= 1.0f))
+    if (!(aspect_scale >= 1.0f)) {
         aspect_scale = 1.0f;
-    if (aspect_scale > DFS_VIEW_MAX_SCALE)
+    }
+    if (aspect_scale > DFS_VIEW_MAX_SCALE) {
         aspect_scale = DFS_VIEW_MAX_SCALE;
+    }
     if (fov_degrees > 0) {
-        if (fov_degrees < DFS_VIEW_MIN_FOV)
+        if (fov_degrees < DFS_VIEW_MIN_FOV) {
             fov_degrees = DFS_VIEW_MIN_FOV;
-        if (fov_degrees > DFS_VIEW_MAX_FOV)
+        }
+        if (fov_degrees > DFS_VIEW_MAX_FOV) {
             fov_degrees = DFS_VIEW_MAX_FOV;
+        }
     } else {
         fov_degrees = 0;
     }
@@ -205,25 +214,30 @@ int dfs_viewFovOverride(void) {
 /** Gives the field of view in degrees for what the game asked for under the override. */
 float dfs_viewFov(float guest_degrees) {
     int fov = view_fov;
-    if (fov <= 0)
+    if (fov <= 0) {
         return guest_degrees;
-    if (!(guest_degrees > 0.0f))
+    }
+    if (!(guest_degrees > 0.0f)) {
         return (float)fov;
+    }
     // Proportional to the 60 degrees of the normal view, so a sniper scope or weapon zoom keeps its
     // ratio.
     float scaled = guest_degrees * (float)fov / kGuestFovDegrees;
-    if (scaled < (float)DFS_VIEW_MIN_FOV)
+    if (scaled < (float)DFS_VIEW_MIN_FOV) {
         scaled = (float)DFS_VIEW_MIN_FOV;
-    if (scaled > (float)DFS_VIEW_MAX_FOV)
+    }
+    if (scaled > (float)DFS_VIEW_MAX_FOV) {
         scaled = (float)DFS_VIEW_MAX_FOV;
+    }
     return scaled;
 }
 
 /** Widens a horizontal tangent once for the current aspect scale. */
 float dfs_viewTanX(float tan_x, float last[2]) {
     const float scale = view_scale;
-    if (tan_x == last[0] && scale == last[1])
+    if (tan_x == last[0] && scale == last[1]) {
         return tan_x;
+    }
     last[0] = tan_x * scale;
     last[1] = scale;
     return last[0];
@@ -235,8 +249,9 @@ void dfs_matrixPerspective(GuestTrig trig, float m[MathMatrixSize][MathMatrixSiz
     float aspect = spec->aspect * view_scale;
     float fovy = spec->fovy;
     float near = spec->near, far = spec->far;
-    if (view_fov > 0)
+    if (view_fov > 0) {
         fovy = dfs_viewFov(fovy * kHalfTurnDegrees / kGuestPi) * kGuestPi / kHalfTurnDegrees;
+    }
     float half = fovy * 0.5f;
     float df = far - near;
     float cot = util_ratio(trig.call(trig.context, trig.cosine, half),
@@ -291,12 +306,13 @@ static float eulerScale(float value) {
     uint32_t bits;
     memcpy(&bits, &value, sizeof bits);
     uint32_t exponent = (bits >> kFloatExponentShift) & kFloatExponentMask;
-    if (!exponent)
+    if (!exponent) {
         bits &= kFloatSignBit;
-    else if (exponent > kFloatExponentBias)
+    } else if (exponent > kFloatExponentBias) {
         bits |= kFloatMagnitudeBits;
-    else
+    } else {
         bits += kEulerExponentBoost << kFloatExponentShift;
+    }
     memcpy(&value, &bits, sizeof value);
     return value;
 }
@@ -345,13 +361,15 @@ static void slerpTarget(const QuaternionBlend *blend, float *qt) {
     }
     float d = a[0] + a[1] + a[2] + a[kQuatLast], s = b[0] + b[1] + b[2] + b[kQuatLast];
     if (blend->frame ? d < s : d > s) {
-        for (int i = 0; i < kQuatSize; ++i)
+        for (int i = 0; i < kQuatSize; ++i) {
             qt[i] = 0.0f - q2[i];
+        }
     } else {
         memmove(qt, q2, sizeof(float) * kQuatSize);
     }
-    if (blend->frame)
+    if (blend->frame) {
         memcpy(blend->frame, qt, sizeof(float) * kQuatSize);
+    }
 }
 
 /** Blends two quaternions with the guest sine weights for a given cosine of their angle. */
@@ -368,13 +386,15 @@ static void slerpBlend(GuestTrig trig, const QuaternionBlend *blend, const float
             s1 = 1.0f - t;
             s2 = t;
         }
-        for (int i = 0; i < kQuatSize; ++i)
+        for (int i = 0; i < kQuatSize; ++i) {
             blend->out[i] = s1 * q1[i] + s2 * qt[i];
+        }
     } else {
         s1 = trig.call(trig.context, trig.sine, (1.0f - t) * kQuarterTurnRadians);
         s2 = trig.call(trig.context, trig.sine, t * kQuarterTurnRadians);
-        for (int i = 0; i < kQuatSize; ++i)
+        for (int i = 0; i < kQuatSize; ++i) {
             blend->out[i] = s1 * q1[i] - s2 * qt[i];
+        }
     }
 }
 

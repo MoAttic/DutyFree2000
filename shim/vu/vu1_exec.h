@@ -34,20 +34,23 @@ class Sequencer {
         uint32_t new_tgt = 0;
         if (new_branch) {
             new_tgt = x.absolute ? (x.target & kPairIndexMask) : relative_target(pc, x.target);
-            if (x.link_reg)
+            if (x.link_reg) {
                 v->vi[x.link_reg] = static_cast<uint16_t>(pc + 2);
+            }
         }
         if (end_in_ == 0) {
             v->tpc = pending_ ? pend_tgt_ : pc + 1;
             return true;
         }
-        if (end_in_ > 0)
+        if (end_in_ > 0) {
             --end_in_;
+        }
         pc = pending_ ? pend_tgt_ : pc + 1;
         pending_ = new_branch;
         pend_tgt_ = new_branch ? new_tgt : pend_tgt_;
-        if (x.ebit && end_in_ < 0)
+        if (x.ebit && end_in_ < 0) {
             end_in_ = 0;
+        }
         return false;
     }
 
@@ -95,8 +98,9 @@ struct InterpState {
 
     /** Settle the deferred flags only when some are waiting. */
     void flags_sync() {
-        if (flags_pending)
+        if (flags_pending) {
             flush_flags();
+        }
     }
 
     /** Note that the status register changed, so the sticky bit shortcut is recomputed. */
@@ -107,15 +111,17 @@ struct InterpState {
     /** Read a float register as an operand, skipping the denormal flush when it is known clean. */
     __m128 load_vf(uint32_t r) {
         const uint32_t bit = 1u << r;
-        if (__builtin_expect((vf_clean & bit) != 0, 1))
+        if (__builtin_expect((vf_clean & bit) != 0, 1)) {
             return _mm_load_ps(reinterpret_cast<const float *>(v->vf[r]));
+        }
         return vin4_clean_or_mark(v->vf[r], vf_clean, bit);
     }
 
     /** Read the accumulator as an operand, skipping the denormal flush when it is known clean. */
     __m128 load_acc() {
-        if (__builtin_expect(acc_clean != 0, 1))
+        if (__builtin_expect(acc_clean != 0, 1)) {
             return _mm_load_ps(reinterpret_cast<const float *>(v->acc));
+        }
         return vin4_clean_or_mark(v->acc, acc_clean, 1u);
     }
 
@@ -140,8 +146,9 @@ struct InterpState {
 
     /** Write an integer register, except vi00 which stays zero. */
     void set_vi(uint32_t r, uint32_t val) {
-        if (r)
+        if (r) {
             v->vi[r] = static_cast<uint16_t>(val);
+        }
     }
 
     /** Return the quad word of VU1 data memory at the address, wrapped to the memory. */
@@ -178,8 +185,9 @@ struct InterpState {
     void take_branch(uint32_t to, bool is_absolute) {
         branch = true;
         target = to;
-        if (is_absolute)
+        if (is_absolute) {
             absolute = true;
+        }
     }
 
     /** Note that a lower op wrote arbitrary lanes into ft. */
@@ -192,8 +200,9 @@ struct InterpState {
     void vf_moved(const DecodedPair &p) {
         const uint32_t ft_bit = 1u << p.l_ft;
         if (!(p.pflags & PF_SNAP_FS) && (vf_clean & (1u << p.l_fs))) {
-            if (p.l_dest == kDestAll)
+            if (p.l_dest == kDestAll) {
                 vf_clean |= ft_bit;
+            }
         } else {
             vf_clean &= ~ft_bit;
         }
@@ -201,8 +210,9 @@ struct InterpState {
 
     /** Note that a lower op wrote the R register into ft, which is a clean float. */
     void vf_random(uint32_t ft, uint32_t dest) {
-        if (dest == kDestAll)
+        if (dest == kDestAll) {
             vf_clean |= 1u << ft;
+        }
     }
 
     /** Prepare the state for one pair: take the snapshots its lower half needs. */
@@ -221,8 +231,9 @@ struct InterpState {
             snap_status = v->status;
             snap_clip = v->clip;
         }
-        if (__builtin_expect(pf & PF_IBIT, 0))
+        if (__builtin_expect(pf & PF_IBIT, 0)) {
             v->i_reg = vin(lo());
+        }
         branch = absolute = false;
         target = 0;
     }

@@ -61,8 +61,9 @@ std::vector<uint8_t> g_capture_pre;
 
 /** Hash micro memory and decode it again when the program changed since the last run. */
 void refresh_micro(VU1 *v) {
-    if (!g_micro_dirty)
+    if (!g_micro_dirty) {
         return;
+    }
     g_micro_hash = vu1_micro_hash(v->micro);
     vu1x::decode_trusted(v->micro);
     g_micro_dirty = false;
@@ -71,8 +72,9 @@ void refresh_micro(VU1 *v) {
 /** Record the inputs of a run for the capture folder, and report whether this run is captured. */
 bool capture_begin(const VU1 *v, uint32_t pc, const char *capdir) {
     const ProgramKey key{g_micro_hash, pc};
-    if (!capdir || g_captured.size() >= kCaptureLimit || g_captured.count(key))
+    if (!capdir || g_captured.size() >= kCaptureLimit || g_captured.count(key)) {
         return false;
+    }
     g_captured.insert(key);
     g_capture_pre.assign(v->micro, v->micro + kMicroBytes);
     g_capture_pre.insert(g_capture_pre.end(), v->data, v->data + sizeof v->data);
@@ -88,11 +90,13 @@ bool capture_begin(const VU1 *v, uint32_t pc, const char *capdir) {
 void write_capture_file(const std::string &path, const uint8_t *first, std::size_t first_size,
                         const uint8_t *second, std::size_t second_size) {
     FILE *f = std::fopen(path.c_str(), "wb");
-    if (!f)
+    if (!f) {
         return;
+    }
     std::fwrite(first, 1, first_size, f);
-    if (second_size)
+    if (second_size) {
         std::fwrite(second, 1, second_size, f);
+    }
     std::fclose(f);
 }
 
@@ -111,8 +115,9 @@ void capture_end(const VU1 *v, uint32_t pc, const char *capdir) {
 /** Say so on the first few runs that ended on the pair limit rather than on an E bit. */
 void report_limit_hit(uint32_t pc) {
     static int reports = 0;
-    if (reports++ < kLimitReports)
+    if (reports++ < kLimitReports) {
         std::fprintf(stderr, "vu1: program at %u ran past the pair limit\n", pc);
+    }
 }
 
 /** Count the quad words of the GIF packet at qa, following the tags up to the one with EOP. */
@@ -124,21 +129,24 @@ uint32_t packet_quad_words(const uint8_t *data, uint32_t qa) {
         std::memcpy(&lo, data + ((a + n) & kQuadWordMask) * kQuadWordBytes, sizeof lo);
         const uint32_t nloop = lo & kTagNloopMask, flg = (lo >> kTagFlgShift) & kTagFlgMask;
         uint32_t nreg = static_cast<uint32_t>(lo >> kTagNregShift);
-        if (!nreg)
+        if (!nreg) {
             nreg = kTagNregZero;
+        }
         const bool eop = ((lo >> kTagEopShift) & 1u) != 0;
         const uint32_t body = flg == 0 ? nloop * nreg : flg == 1 ? (nloop * nreg + 1) / 2 : nloop;
         n += 1 + body;
-        if (eop || n >= kQuadWordCount)
+        if (eop || n >= kQuadWordCount) {
             break;
+        }
     }
     return std::min(n, kQuadWordCount);
 }
 
 /** Send quad words to the GIF, and keep them in the kick log while a capture is recording. */
 void send_to_gif(const uint8_t *p, uint32_t count) {
-    if (g_kick_logging)
+    if (g_kick_logging) {
         g_kick_log.insert(g_kick_log.end(), p, p + count * kQuadWordBytes);
+    }
     gif_write(p, count, 1);
 }
 } // namespace
@@ -159,10 +167,12 @@ void vu1_run(uint32_t pc) {
     const char *capdir = diag.vu1_capture_dir.empty() ? nullptr : diag.vu1_capture_dir.c_str();
     const bool captured = capture_begin(v, pc, capdir);
     vu1x::run_trusted(v, pc, kRunPairLimit, diag.vu1_interpret_only);
-    if (captured)
+    if (captured) {
         capture_end(v, pc, capdir);
-    if (v->hit_limit)
+    }
+    if (v->hit_limit) {
         report_limit_hit(pc);
+    }
     vif1_set_tpc(v->tpc);
 }
 
@@ -173,17 +183,19 @@ void vu1_xgkick(const uint8_t *data, uint32_t qa) {
     // GIF keeps packet state across writes. Split only at the VU memory boundary.
     const uint32_t tail = std::min(n, kQuadWordCount - a);
     send_to_gif(data + a * kQuadWordBytes, tail);
-    if (tail < n)
+    if (tail < n) {
         send_to_gif(data, n - tail);
+    }
 }
 
 void vu1_report(FILE *f) {
     std::fprintf(f, "vu1: pairs %llu xgkicks %llu, programs run (hash entry count):",
                  static_cast<unsigned long long>(g_vu.instructions),
                  static_cast<unsigned long long>(g_vu.kicks));
-    for (const auto &kv : g_programs)
+    for (const auto &kv : g_programs) {
         std::fprintf(f, " %016llx@%u x%llu", static_cast<unsigned long long>(kv.first.first),
                      kv.first.second, static_cast<unsigned long long>(kv.second));
+    }
     std::fprintf(f, "\n");
 }
 #endif
@@ -193,8 +205,9 @@ void vu1_reset(VU1 *v) {
     v->vf[0][vu1x::kLastLane] = vu1x::kOneBits;
     v->q = 1.0f;
 #ifndef VU1_NO_SHIM
-    if (v == &g_vu)
+    if (v == &g_vu) {
         g_micro_dirty = true;
+    }
 #endif
 }
 
@@ -243,8 +256,9 @@ void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1Compiled
         }
         reset_constant_registers(v);
         ++v->instructions;
-        if (seq.step(v, pc, ref_exit(c)))
+        if (seq.step(v, pc, ref_exit(c))) {
             return;
+        }
     }
     v->hit_limit = true;
     v->tpc = pc;
@@ -254,10 +268,11 @@ void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1Compiled
 void run_trusted(VU1 *v, uint32_t pc, uint64_t max_pairs, bool force_interp) {
     const VU1CompiledProgram *program =
         (!force_interp && max_pairs) ? vu1_lookup_compiled(*v, pc) : nullptr;
-    if (program)
+    if (program) {
         execute_compiled(v, pc, max_pairs, program, true);
-    else
+    } else {
         interp_execute(v, pc, max_pairs, true);
+    }
 }
 #endif
 } // namespace vu1x
@@ -268,9 +283,10 @@ void vu1_execute(VU1 *v, uint32_t pc, uint64_t max_pairs) {
 
 bool vu1_execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs) {
     const auto *program = max_pairs ? vu1_lookup_compiled(*v, pc) : nullptr;
-    if (program)
+    if (program) {
         vu1x::execute_compiled(v, pc, max_pairs, program, false);
-    else
+    } else {
         vu1x::interp_execute(v, pc, max_pairs, false);
+    }
     return program != nullptr;
 }

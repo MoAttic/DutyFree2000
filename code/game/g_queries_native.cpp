@@ -91,8 +91,9 @@ uint32_t intersections(const Call &c, QueryBox kind) {
                                (kind == WallBox ? uint32_t{kWallBoxOffset} : 0u);
         if (dfs_intersects(c.memory<SceneBounds>(p), query, kind)) {
             *c.memory<int32_t>(c.arg(1) + kWordBytes * count++) = static_cast<int32_t>(i);
-            if (count == c.arg(2))
+            if (count == c.arg(2)) {
                 break;
+            }
         }
     }
     return count;
@@ -105,15 +106,17 @@ void modelview(Call &c, uint32_t source, unsigned mode) {
     auto base = c.globals.animMTX + pos * kMatrixBytes;
     auto out = c.memory<Call::Row>(base + ((mode & kModeAnyMask) ? kMatrixBytes : 0), kVec4Count);
     auto in = c.memory<Call::Row>(source, kVec4Count);
-    if (mode & 2)
+    if (mode & 2) {
         dfs_modelview(out, c.memory<Call::Row>(base, kVec4Count), in);
-    else
+    } else {
         std::memmove(out, in, kMatrixBytes);
+    }
     if (mode & 1) {
         ++pos;
         offset = 0;
-    } else if (mode & 2)
+    } else if (mode & 2) {
         offset = 1;
+    }
 }
 
 /** Tells whether the current animation of a character matches an id in a slot. */
@@ -121,11 +124,13 @@ int matches(const Call &c, int slot) {
     auto chr = c.arg(0), id = c.arg(1), sub = c.word(chr + kChrBodyOffset),
          cur = c.word(chr + kChrAnimOffset);
     if ((slot || sub) && !c.word(sub + kSubTargetOffset) &&
-        (id - kAnimRangeStartA < kAnimRangeLength || id - kAnimRangeStartB < kAnimRangeLength))
+        (id - kAnimRangeStartA < kAnimRangeLength || id - kAnimRangeStartB < kAnimRangeLength)) {
         id += c.word(chr + kChrVariantOffset) * kAnimRangeLength;
+    }
     if (id - kAnimRangeStartC < kAnimRangeLengthC &&
-        c.word(c.word(cur + kAnimStateOffset) + kAnimStateFlagOffset) == 1)
+        c.word(c.word(cur + kAnimStateOffset) + kAnimStateFlagOffset) == 1) {
         id += kAnimShiftC;
+    }
     return (slot != 2 && c.word(cur + kAnimSlot1Offset) == id) ||
            (slot != 1 && c.word(cur + kAnimSlot2Offset) == id);
 }
@@ -137,15 +142,18 @@ void textures(Call &c, uint32_t base, uint32_t index, uint32_t offset) {
         auto p = c.word(part + static_cast<uint32_t>(field));
         for (; p && int32_t(c.word(p + kTextureEntryFlagsOffset)) >= 0; p += kTextureEntryBytes) {
             auto &value = *c.memory<uint32_t>(p);
-            if (int32_t(value) >= 0)
+            if (int32_t(value) >= 0) {
                 value += offset;
+            }
         }
     }
     auto header = c.memory<int8_t>(part, kPartHeaderBytes);
-    if (header[kPartLeftChild] >= 0 && header[0] != kPartLeafKind)
+    if (header[kPartLeftChild] >= 0 && header[0] != kPartLeafKind) {
         textures(c, base, static_cast<uint32_t>(header[kPartLeftChild]), offset);
-    if (header[kPartRightChild] >= 0)
+    }
+    if (header[kPartRightChild] >= 0) {
         textures(c, base, static_cast<uint32_t>(header[kPartRightChild]), offset);
+    }
 }
 /** Offsets the textures of a model and stores its texture list. */
 void setTextureList(Call &c, uint32_t model, uint32_t list, uint32_t offset) {
@@ -157,15 +165,18 @@ void setTextureList(Call &c, uint32_t model, uint32_t list, uint32_t offset) {
 std::optional<float> floorHeightUnder(const Call &c, uint32_t floor, uint32_t mask,
                                       const float *pos) {
     const auto allowed = *c.memory<uint16_t>(floor + kFloorMaskOffset);
-    if (allowed && !(allowed & mask))
+    if (allowed && !(allowed & mask)) {
         return std::nullopt;
+    }
     const bool flat = c.word(floor + kFloorMaskOffset) & kFloorFlatFlag;
     const auto n = c.word(floor);
     auto verts = c.memory<float[kVec3Count]>(floor + kFloorVertexOffset, n);
-    if (!n || (flat && !(verts[0][1] < pos[1])) || !dfs_insideFloor(verts, n, pos))
+    if (!n || (flat && !(verts[0][1] < pos[1])) || !dfs_insideFloor(verts, n, pos)) {
         return std::nullopt;
-    if (!flat && n < kVec3Count)
+    }
+    if (!flat && n < kVec3Count) {
         verts = c.memory<float[kVec3Count]>(floor + kFloorVertexOffset, kVec3Count);
+    }
     return flat ? verts[0][1] : move_floor_height(verts[0], verts[1], verts[2], pos[0], pos[2]);
 }
 } // namespace
@@ -178,12 +189,15 @@ void Call::bgTileSetRoomNums() {
                    rooms = word(tile + kTileRoomCountOffset);
     for (uint32_t i = 1; i <= portals; ++i) {
         auto pair = memory<uint32_t>(word(word(tile + kWordBytes) + kWordBytes * i), 2);
-        for (int j = 0; j < 2; ++j)
-            if (int32_t(pair[j]) >= 0)
+        for (int j = 0; j < 2; ++j) {
+            if (int32_t(pair[j]) >= 0) {
                 pair[j] += base;
+            }
+        }
     }
-    for (uint32_t i = 0; i < volumes; ++i)
+    for (uint32_t i = 0; i < volumes; ++i) {
         *memory<uint32_t>(word(tile + kTileVolumesOffset) + kVolumeBytes * i + kWordBytes) += base;
+    }
     for (uint32_t i = 0; i < rooms; ++i) {
         auto model = word(word(tile) + (i + 1) * kWorldRoomBytes);
         *memory<uint32_t>(globals.proptable + (kFirstRoomProp + base + i) * kPropEntryBytes +
@@ -199,9 +213,11 @@ void Call::bgTileSetTextureNums() {
     for (uint32_t i = 1; i <= n; ++i) {
         auto room = memory<WorldRoom>(word(tile) + i * kWorldRoomBytes);
         setTextureList(*this, room->resources[0], word(globals.leveltextures), offset);
-        if (room->resources[kGlassResource])
-            for (auto p = room->resources[kGlassResource]; auto glass = word(p); p += kWordBytes)
+        if (room->resources[kGlassResource]) {
+            for (auto p = room->resources[kGlassResource]; auto glass = word(p); p += kWordBytes) {
                 *memory<uint32_t>(glass + kWordBytes) += offset;
+            }
+        }
     }
 }
 
@@ -241,9 +257,11 @@ void Call::bgWallBBIntersection() {
 void Call::bgGetVolume() {
     const uint32_t n = word(globals.bgNumVolumes);
     auto p = word(globals.levelvolumes);
-    for (uint32_t i = 0; i < n; ++i, p += kVolumeBytes)
-        if (word(p) == arg(0))
+    for (uint32_t i = 0; i < n; ++i, p += kVolumeBytes) {
+        if (word(p) == arg(0)) {
             return result(p);
+        }
+    }
     result(0);
 }
 
@@ -254,16 +272,19 @@ void Call::bgPortalBBIntersection() {
     auto query = memory<SceneBounds>(arg(0));
     for (uint32_t i = 1; i <= n && count < limit; ++i) {
         if (!dfs_intersects(memory<SceneBounds>(word(globals.portaldata) + i * kPortalBoxBytes),
-                            query, RoomBox))
+                            query, RoomBox)) {
             continue;
+        }
         auto pair = memory<uint32_t>(word(word(globals.levelportals) + i * kWordBytes), 2);
         const uint32_t previous = count;
         for (int k = 0; k < 2 && count < limit; ++k) {
             uint32_t j = 0;
-            while (j < previous && word(arg(1) + kWordBytes * j) != pair[k])
+            while (j < previous && word(arg(1) + kWordBytes * j) != pair[k]) {
                 ++j;
-            if (j == previous)
+            }
+            if (j == previous) {
                 *memory<uint32_t>(arg(1) + kWordBytes * count++) = pair[k];
+            }
         }
     }
     result(count);
@@ -278,10 +299,12 @@ void Call::bgGetNeighbours() {
                            word(list + kWordBytes + kWordBytes * i) * kWordBytes);
         auto other = word(portal) == arg(0) ? word(portal + kWordBytes) : word(portal);
         uint32_t j = 0;
-        while (j < count && word(arg(1) + j * kWordBytes) != other)
+        while (j < count && word(arg(1) + j * kWordBytes) != other) {
             ++j;
-        if (j == count)
+        }
+        if (j == count) {
             *memory<uint32_t>(arg(1) + count++ * kWordBytes) = other;
+        }
     }
     result(count);
 }
@@ -298,8 +321,9 @@ void Call::moveFindFloorHeight() {
             best = *y;
         }
     }
-    if (arg(kArg3))
+    if (arg(kArg3)) {
         *memory<uint32_t>(arg(kArg3)) = selected;
+    }
     ctx->f[0] = best;
 }
 
@@ -391,9 +415,11 @@ uint32_t Call::scoreCondition(uint32_t index) const {
     auto def = globals.challengedefs + kChallengeDefBytes * index;
     const uint32_t n = word(def + kChallengeConditionCountOffset);
     auto p = word(def + kChallengeConditionsOffset);
-    for (uint32_t i = 0; i < n; ++i, p += kChallengeConditionBytes)
-        if (word(p) & kConditionScoreFlag)
+    for (uint32_t i = 0; i < n; ++i, p += kChallengeConditionBytes) {
+        if (word(p) & kConditionScoreFlag) {
             return p;
+        }
+    }
     return 0;
 }
 /** Returns the score condition of a challenge. */
@@ -405,9 +431,11 @@ void Call::GetChallengeTimeLeft() {
     auto def = challenge();
     const uint32_t n = word(def + kChallengeConditionCountOffset);
     auto p = word(def + kChallengeConditionsOffset);
-    for (uint32_t i = 0; i < n; ++i, p += kChallengeConditionBytes)
-        if (!word(p + kWordBytes))
+    for (uint32_t i = 0; i < n; ++i, p += kChallengeConditionBytes) {
+        if (!word(p + kWordBytes)) {
             return result(word(p + kConditionTimeOffset) - word(globals.gameframe));
+        }
+    }
     result(0);
 }
 /** Recomputes the allowed cheats from the unlocked set and the game mode. */

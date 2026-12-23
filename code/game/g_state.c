@@ -52,25 +52,28 @@ int dfs_statExtreme(StatColumn column, int count, float best, int maximum) {
 /** Gives the average of a statistics column over a number of players. */
 float dfs_statAverage(StatColumn column, int count) {
     float sum = 0;
-    for (int i = 0; i < count; ++i)
+    for (int i = 0; i < count; ++i) {
         sum += statValue(column, i);
+    }
     return util_ratio(sum, (float)count);
 }
 
 /** Gives how many players the match counts for a mode. */
 int32_t dfs_playerLimit(int32_t mode, uint32_t flags, int32_t players, int32_t active) {
-    if (mode == kFixedModeFirst || mode == kFixedModeSecond || (flags & kFixedFlag))
+    if (mode == kFixedModeFirst || mode == kFixedModeSecond || (flags & kFixedFlag)) {
         return kFixedPlayerLimit;
+    }
     int32_t count = (int32_t)((uint32_t)players + (uint32_t)active);
     return count < StatPlayers ? count : StatPlayers;
 }
 
 /** Moves the pause state to paused or to resumed when the request differs. */
 void dfs_timePause(int32_t *paused, int pause) {
-    if (!*paused && pause)
+    if (!*paused && pause) {
         *paused = 1;
-    else if (*paused && !pause)
+    } else if (*paused && !pause) {
         *paused = -1;
+    }
 }
 
 /** Tells whether a bullet type belongs to the group range. */

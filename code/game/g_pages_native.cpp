@@ -58,8 +58,9 @@ uint32_t treeEntry(Call &c) {
 /** Saves the cursor of the current page and restores the one of the page it moves to. */
 void changeCursor(Call &c, int delta) {
     auto &pos = c.slot(c.sys().cursorstackpos);
-    if ((delta > 0 && int32_t(pos) >= kCursorStackLimit) || (delta < 0 && int32_t(pos) <= 0))
+    if ((delta > 0 && int32_t(pos) >= kCursorStackLimit) || (delta < 0 && int32_t(pos) <= 0)) {
         return;
+    }
     auto mouse = c.memory<int32_t>(c.word(c.globals.front) + kFrontMouseOffset, 2);
     auto &type = *c.memory<int32_t>(c.sys().mmcursor);
     *c.memory<Cursor>(c.sys().cursorstack + kCursorBytes * pos) = {type, mouse[0], mouse[1]};
@@ -82,17 +83,19 @@ void Call::gvGetStringValue() {
     auto &v = *memory<GameVariable>(arg(0));
     if (v.display) {
         for (auto p = v.display; word(p + kWordBytes); p += kDisplayEntryBytes) {
-            if (int32_t(word(p)) != v.value)
+            if (int32_t(word(p)) != v.value) {
                 continue;
+            }
             auto key = word(p + kWordBytes);
             return result(!sys().earlyUS && int32_t(key) < kLanguageKeyLimit ? languageText(key)
                                                                              : key);
         }
     }
     auto format = sys().gvFormat + (v.name ? 0 : kGvFormatNamelessOffset);
-    if (!(v.flags & 2))
+    if (!(v.flags & 2)) {
         return result(nestedCall(globals.vafmt, kVafmtFrameBytes,
                                  {format + kGvFormatValueOffset, uint32_t(v.value), v.name}));
+    }
     // The EE passes the promoted double in one 64-bit argument register.
     auto nested = *ctx;
     nested.pc = globals.vafmt;
@@ -112,8 +115,9 @@ void Call::gvSetValue() {
     auto v = memory<GameVariable>(arg(0));
     auto old = v->value;
     dfs_setVariable(v, sarg(1));
-    if (v->change)
+    if (v->change) {
         guestCall(v->change, arg(0), static_cast<uint32_t>(old));
+    }
 }
 /** Computes the bounds of every box of a front end page. */
 void Call::frontGetPageSize() {
@@ -127,9 +131,11 @@ void Call::frontGetPageSize() {
 void Call::frontGetBox() {
     auto p = word(arg(0) + kFrontPageBoxesOffset);
     const uint32_t n = word(arg(0) + kFrontPageCountOffset);
-    for (uint32_t i = 0; i < n; i++, p += sizeof(PageBox))
-        if (memory<PageBox>(p)->id == uint16_t(arg(1)))
+    for (uint32_t i = 0; i < n; i++, p += sizeof(PageBox)) {
+        if (memory<PageBox>(p)->id == uint16_t(arg(1))) {
             return result(p);
+        }
+    }
     result(0);
 }
 /** Selects the page and value of the front end. */
@@ -148,15 +154,17 @@ void Call::pageRoot() {
 }
 /** Leaves the current menu page and plays the back sound. */
 void Call::pageOut() {
-    for (unsigned i = 0; i < kActingSoundCount; i++)
+    for (unsigned i = 0; i < kActingSoundCount; i++) {
         nestedCall(sys().actingsoundStop, kSoundStopFrameBytes, {i});
+    }
     auto &pos = slot(sys().mtreepos);
     if (int32_t(--pos) >= 0) {
         auto front = word(globals.front);
         slot(front + kFrontPageValueOffset) = word(treeEntry(*this) + kWordBytes);
         slot(front + kFrontPageSelectOffset) = 0;
-    } else
+    } else {
         pos = UINT32_MAX;
+    }
     guestCall(sys().soundStart, kSoundBack);
 }
 /** Enters a menu page and plays the forward sound. */
@@ -170,8 +178,9 @@ void Call::pageIn() {
 void Call::makemtreeTitle() {
     auto title = word(treeEntry(*this));
     *memory<uint8_t>(sys().mtreetitle) = 0;
-    if (title)
+    if (title) {
         nestedCall(globals.concat, kConcatFrameBytes, {sys().mtreetitle, title});
+    }
 }
 /** Sets the title of the current menu tree entry. */
 void Call::pageSetTitle() {
@@ -187,8 +196,9 @@ void Call::pageSet() {
 /** Resets the cursor stack to the centre of the screen. */
 void Call::mmResetCursorPos() {
     auto mouse = memory<int32_t>(word(globals.front) + kFrontMouseOffset, 2);
-    for (uint32_t i = 0; i < 2; i++)
+    for (uint32_t i = 0; i < 2; i++) {
         mouse[i] = int32_t(word(sys().w_w + i * kWordBytes) << kHalfWordBits) >> 1;
+    }
     std::fill_n(memory<Cursor>(sys().cursorstack, kCursorStackLimit), kCursorStackLimit,
                 Cursor{kDefaultCursorType, mouse[0], mouse[1]});
 }
@@ -209,8 +219,9 @@ void Call::zoomtileWindow() {
 /** Stores the destination of the tile zoom window. */
 void Call::zoomtileWindowDest() {
     slot(globals.zoomdestframes) = arg(kArg3);
-    for (int i = 0; i < kZoomDestCount; i++)
+    for (int i = 0; i < kZoomDestCount; i++) {
         slot(sys().zoomtiledest + kWordBytes * static_cast<uint32_t>(i)) = arg(i);
+    }
 }
 /** Advances the tile zoom window by one frame. */
 void Call::zoomtileWindowTick() {
@@ -254,8 +265,9 @@ void Call::cyclepropview() {
 }
 /** Returns the menu text that names the current prop view. */
 void Call::getpropview() {
-    if (!word(word(globals.currentplayer) + kPlayerPropViewOffset))
+    if (!word(word(globals.currentplayer) + kPlayerPropViewOffset)) {
         return menuText(false);
+    }
     auto mode = word(globals.camera);
     bool prop = mode == kCameraPropMode || mode == kCameraPropModeAlt;
     auto label = prop ? sys().propLabel
@@ -287,7 +299,8 @@ void Call::musicSetFrontEndVolume() {
     int vol = word(sys().gv_playmusic)
                   ? int32_t(word(sys().gv_musicvolume) * kMusicVolumeScale) >> kMusicVolumeShiftBits
                   : 0;
-    if (word(globals.level) == kFrontEndLevel)
+    if (word(globals.level) == kFrontEndLevel) {
         vol >>= 1;
+    }
     volume(*this, static_cast<uint32_t>(vol), false);
 }

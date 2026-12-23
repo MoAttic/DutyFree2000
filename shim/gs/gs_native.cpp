@@ -14,8 +14,9 @@ uint64_t gs_native_draws;
 void draw_native_id(uint64_t id) {
     const dfs::gs_draw::Target target =
         dfs::gs_draw::make_target(dfs::gs_draw::context(), false, false, false);
-    if (target.frame.sx1 < target.frame.sx0 || target.frame.sy1 < target.frame.sy0)
+    if (target.frame.sx1 < target.frame.sx0 || target.frame.sy1 < target.frame.sy0) {
         return;
+    }
     ++gs_native_draws;
     dfs::renderer::gs_gpu_native_draw(id, target.frame, target.state);
 }

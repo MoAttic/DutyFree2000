@@ -174,9 +174,10 @@ struct Call {
         return controllerFor(arg(0), local);
     }
     JoyController *controllerFor(uint32_t player, bool local) const {
-        if (!local)
+        if (!local) {
             player = joy_player(player, *memory<int32_t>(globals.level),
                                 *memory<int32_t>(globals.local_count));
+        }
         auto index = *memory<uint32_t>(globals.playercontrollers + player * kWordBytes);
         return memory<JoyController>(globals.controllers +
                                      index * static_cast<uint32_t>(sizeof(JoyController)));
@@ -850,13 +851,15 @@ struct Call {
                               kPlayerSize = 0x6f0;
     // Zero when there is no player yet or the pointer is not inside RAM.
     uint32_t viewPlayer() const {
-        if (!ram || !globals.currentplayer)
+        if (!ram || !globals.currentplayer) {
             return 0;
+        }
         const uint32_t player = word(globals.currentplayer);
         const uint32_t offset = player & kPhysicalAddressMask;
         if (player < kMinPlayerAddressBytes || (player & kWordAlignMask) ||
-            (player >> kRegionShiftBits) == kScratchRegion || offset > PS2_RAM_SIZE - kPlayerSize)
+            (player >> kRegionShiftBits) == kScratchRegion || offset > PS2_RAM_SIZE - kPlayerSize) {
             return 0;
+        }
         return player;
     }
     void matrixPerspective() {
@@ -867,24 +870,27 @@ struct Call {
         // there too. The scope or weapon zoom field the game asked for is scaled by the override
         // over 60, never flattened to it.
         const uint32_t player = viewPlayer();
-        if (dfs_viewFovOverride() > 0 && player && word(player + kPlayerProjection) == arg(0))
+        if (dfs_viewFovOverride() > 0 && player && word(player + kPlayerProjection) == arg(0)) {
             *memory<float>(player + kPlayerFov) =
                 dfs_viewFov(ctx->f[kFpArg1] * kDegreesPerHalfTurn / kPiRadians);
+        }
     }
     // Called after every guest matrix multiply. camTick ends by writing the combined matrix of the
     // current player, after it has set tanX, so that multiply is where the horizontal tangent gets
     // widened with the projection.
     void viewWiden(uint32_t destination) {
         const uint32_t player = viewPlayer();
-        if (!player || word(player + kPlayerCombined) != destination)
+        if (!player || word(player + kPlayerCombined) != destination) {
             return;
+        }
         static struct {
             uint32_t player;
             float last[2];
         } slots[kViewSlotCount];
         for (auto &slot : slots) {
-            if (slot.player != player && slot.player)
+            if (slot.player != player && slot.player) {
                 continue;
+            }
             slot.player = player;
             float *tan_x = memory<float>(player + kPlayerTanX);
             *tan_x = dfs_viewTanX(*tan_x, slot.last);
@@ -922,12 +928,14 @@ struct Call {
     uint32_t nestedCall(uint32_t target, uint32_t frame, std::initializer_list<uint32_t> args) {
         auto nested = *ctx;
         nested.pc = target;
-        if (frame)
+        if (frame) {
             nested.r[kStackPointerRegister] = _mm_cvtsi32_si128(
                 static_cast<int32_t>(getRegU32(ctx, kStackPointerRegister) - frame));
+        }
         unsigned i = kFirstArgRegister;
-        for (auto value : args)
+        for (auto value : args) {
             nested.r[i++] = _mm_cvtsi64_si128(static_cast<int32_t>(value));
+        }
         runtime->dispatchGuestBranch(ram, &nested,
                                      {target, ctx->pc, getRegU32(ctx, kReturnAddressRegister),
                                       PS2Runtime::GuestBranchKind::DirectCall, "nestedCall"});
@@ -944,8 +952,9 @@ struct Call {
         return {this, memory<LevelEntry>(globals.levels, kLevelCount),
                 [](void *self, uint32_t key) {
                     auto &c = *static_cast<Call *>(self);
-                    if (!c.globals.languages)
+                    if (!c.globals.languages) {
                         return key;
+                    }
                     return c.languageText(static_cast<uint32_t>(static_cast<int16_t>(key)));
                 },
                 [](void *self, uint32_t a, uint32_t b) {
@@ -996,20 +1005,23 @@ struct Call {
         result(dfs_particleCount(localPlayers(), sarg(0)));
     }
     void particleSetViewmask() {
-        if (arg(0))
+        if (arg(0)) {
             *memory<uint32_t>(arg(0) + kParticleViewmaskOffset) = arg(1);
+        }
     }
     void particleUpdateRate() {
-        if (arg(0))
+        if (arg(0)) {
             *memory<int32_t>(arg(0) + kParticleRateOffset) =
                 dfs_particleRate(localPlayers(), ctx->f[kFpArg0]);
+        }
     }
     void getlastinusedlist() {
         auto node = *memory<uint32_t>(globals.groups + arg(0) * kWordBytes);
         while (node) {
             auto next = *memory<uint32_t>(node + kListNextOffset);
-            if (!next)
+            if (!next) {
                 break;
+            }
             node = next;
         }
         result(node);
@@ -1036,8 +1048,9 @@ struct Call {
                                *memory<int32_t>(globals.active_chars));
     }
     float *stat(uint32_t offset = 0) const {
-        if (static_cast<int32_t>(arg(1)) >= playerLimit())
+        if (static_cast<int32_t>(arg(1)) >= playerLimit()) {
             return nullptr;
+        }
         return memory<float>(globals.stats + arg(1) * StatsStride + offset + arg(0) * 4);
     }
     float *gunStat() const {
@@ -1061,20 +1074,24 @@ struct Call {
         ctx->f[0] = p ? *p : 0;
     }
     void StatsSetGun() {
-        if (auto p = gunStat())
+        if (auto p = gunStat()) {
             *p = ctx->f[kFpArg0];
+        }
     }
     void StatsSetChar() {
-        if (auto p = charStat())
+        if (auto p = charStat()) {
             *p = ctx->f[kFpArg0];
+        }
     }
     void StatsAddGun() {
-        if (auto p = gunStat())
+        if (auto p = gunStat()) {
             *p += ctx->f[kFpArg0];
+        }
     }
     void StatsAddChar() {
-        if (auto p = charStat())
+        if (auto p = charStat()) {
             *p += ctx->f[kFpArg0];
+        }
     }
     void StatsResetStruct() {
         dfs_resetStatsRow(memory<PlayerStats>(arg(0)),
@@ -1091,19 +1108,22 @@ struct Call {
         int limit = playerLimit();
         int count = static_cast<int32_t>(arg(1));
         int rows = limit < count ? limit : count;
-        if (rows <= 0)
+        if (rows <= 0) {
             return {nullptr, 0};
+        }
         return {memory<float>(globals.stats + arg(0) * kWordBytes,
                               static_cast<uint32_t>((rows - 1) * (StatsStride / kWordBytes) + 1)),
                 rows};
     }
     void StatsSet() {
-        if (auto value = stat())
+        if (auto value = stat()) {
             *value = ctx->f[kFpArg0];
+        }
     }
     void StatsAdd() {
-        if (auto value = stat())
+        if (auto value = stat()) {
             *value += ctx->f[kFpArg0];
+        }
     }
     void StatsGet() {
         auto value = stat();
@@ -1184,8 +1204,9 @@ struct Call {
     }
     void bubbleSort() {
         int n = static_cast<int32_t>(arg(2));
-        if (n <= 0)
+        if (n <= 0) {
             return;
+        }
         const auto count = static_cast<uint32_t>(n);
         auto out = memory<uint32_t>(arg(1), count);
         dfs_bubbleSort(memory<int32_t>(arg(0), 2 * count), out, n, arg(0));
@@ -1228,9 +1249,11 @@ struct Call {
         }
         auto indices = memory<uint8_t>(arg(kArg3), n);
         unsigned last = 0;
-        for (unsigned i = 0; i < n; ++i)
-            if (indices[i] > last)
+        for (unsigned i = 0; i < n; ++i) {
+            if (indices[i] > last) {
                 last = indices[i];
+            }
+        }
         const Ray3 ray{point(0), point(1)};
         const Polygon3 poly{memory<float[kVec3Count]>(arg(2), last + 1), indices,
                             static_cast<int>(n), point(kArg5)};

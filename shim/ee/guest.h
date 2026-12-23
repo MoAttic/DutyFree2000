@@ -36,7 +36,8 @@ inline void wr32(uint32_t address, uint32_t value) {
 
 /** Calls the end function of an RPC with its argument when the caller gave one. */
 inline void complete_rpc(uint32_t callback, uint32_t argument) {
-    if (callback)
+    if (callback) {
         k_call_guest(callback, argument);
+    }
 }
 } // namespace guest

@@ -20,21 +20,24 @@ template <class Backend> class AudioLifecycle {
 
     /** Stops the stream if there is one. */
     void release() {
-        if (stream)
+        if (stream) {
             Backend::stop(stream);
+        }
         stream = nullptr;
     }
 
   public:
     /** Starts audio at a rate fed by pull, and false when it is already open or cannot start. */
     bool open(int rate, AudioPull pull) {
-        if (!pull || active)
+        if (!pull || active) {
             return false;
+        }
         audio_rate = rate;
         consume = pull;
         active = true;
-        if (suspended || resume())
+        if (suspended || resume()) {
             return true;
+        }
         close();
         return false;
     }
@@ -48,8 +51,9 @@ template <class Backend> class AudioLifecycle {
     /** Starts the stream again after a suspend, and false when the device would not start. */
     bool resume() {
         suspended = false;
-        if (!active || stream || !consume)
+        if (!active || stream || !consume) {
             return true;
+        }
         stream = Backend::start(audio_rate, &consume);
         return stream != nullptr;
     }

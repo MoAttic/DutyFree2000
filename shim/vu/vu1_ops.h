@@ -35,9 +35,10 @@ constexpr int kClipBitsPerAxis = 2;
 
 /** Split a flat upper op into its arithmetic kind and its second operand source. */
 constexpr FlatDesc flat_desc(uint8_t u_op) {
-    if (u_op <= U_MSUB_Q)
+    if (u_op <= U_MSUB_Q) {
         return {static_cast<uint8_t>((u_op - 1) / kOpsPerFamily),
                 static_cast<uint8_t>((u_op - 1) % kOpsPerFamily)};
+    }
     const uint32_t k = static_cast<uint32_t>(u_op - U_MAX_FT);
     return {static_cast<uint8_t>(FOP_MAX + k / kMinMaxSources),
             static_cast<uint8_t>(k % kMinMaxSources)};
@@ -73,12 +74,13 @@ inline void fop_flat_reference(VU1 *v, const DecodedPair &p) {
     const FlatDesc d = flat_desc(p.u_op);
     const __m128 va = vin4(v->vf[p.u_fs]);
     __m128 vb;
-    if (d.src == SRC_FT)
+    if (d.src == SRC_FT) {
         vb = vin4(v->vf[p.u_ft]);
-    else if (d.src == SRC_BC)
+    } else if (d.src == SRC_BC) {
         vb = _mm_set1_ps(vin(v->vf[p.u_ft][p.u_bc]));
-    else
+    } else {
         vb = _mm_set1_ps(d.src == SRC_I ? v->i_reg : v->q);
+    }
     const __m128 acc = fop_uses_acc(d.op) ? vin4(v->acc) : _mm_setzero_ps();
     const bool to_acc = (p.pflags & PF_U_ACC) != 0;
     const Store st{p.u_dest, to_acc ? v->acc : v->vf[p.u_fd], to_acc || p.u_fd != 0};
@@ -87,14 +89,16 @@ inline void fop_flat_reference(VU1 *v, const DecodedPair &p) {
 
 /** Convert integer lanes to float, scaled down by the fixed point group, into the ft register. */
 inline void do_itof(VU1 *v, const DecodedPair &p) {
-    if (!p.u_ft || !p.u_dest)
+    if (!p.u_ft || !p.u_dest) {
         return;
+    }
     static constexpr float kInvScale[kFixedShiftCount] = {1.0f, 1.0f / 16.0f, 1.0f / 4096.0f,
                                                           1.0f / 32768.0f};
     const __m128i raw = _mm_loadu_si128(reinterpret_cast<const __m128i *>(v->vf[p.u_fs]));
     __m128 f = _mm_cvtepi32_ps(raw);
-    if (p.u_bc)
+    if (p.u_bc) {
         f = _mm_mul_ps(f, _mm_set1_ps(kInvScale[p.u_bc]));
+    }
     const __m128i out = _mm_castps_si128(f);
     const __m128i old = _mm_loadu_si128(reinterpret_cast<const __m128i *>(v->vf[p.u_ft]));
     const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[p.u_dest]));
@@ -105,17 +109,20 @@ inline void do_itof(VU1 *v, const DecodedPair &p) {
 /** Convert one float to a saturated fixed point integer with the given shift. */
 inline uint32_t fto_int(float f, int shift) {
     const double x = static_cast<double>(f) * static_cast<double>(1 << shift);
-    if (x >= kInt32Max)
+    if (x >= kInt32Max) {
         return kInt32MaxBits;
-    if (x <= kInt32Min)
+    }
+    if (x <= kInt32Min) {
         return kInt32MinBits;
+    }
     return static_cast<uint32_t>(static_cast<int32_t>(x));
 }
 
 /** Convert the float lanes in vf to fixed point integers into ft, with the saturation of the VU. */
 inline void do_ftoi_v(VU1 *v, const DecodedPair &p, __m128 vf) {
-    if (!p.u_ft || !p.u_dest)
+    if (!p.u_ft || !p.u_dest) {
         return;
+    }
     static constexpr int kShift[kFixedShiftCount] = {0, 4, 12, 15};
     static constexpr float kScale[kFixedShiftCount] = {1.0f, 16.0f, 4096.0f, 32768.0f};
     const __m128 scaled = p.u_bc ? _mm_mul_ps(vf, _mm_set1_ps(kScale[p.u_bc])) : vf;
@@ -130,15 +137,18 @@ inline void do_ftoi_v(VU1 *v, const DecodedPair &p, __m128 vf) {
                          p.u_dest == kDestAll ? iv : _mm_blendv_epi8(old, iv, dmask));
         return;
     }
-    for (int i = 0; i < kLanes; ++i)
-        if (lane_on(p.u_dest, i))
+    for (int i = 0; i < kLanes; ++i) {
+        if (lane_on(p.u_dest, i)) {
             v->vf[p.u_ft][i] = fto_int(vin(v->vf[p.u_fs][i]), kShift[p.u_bc]);
+        }
+    }
 }
 
 /** Convert fs to fixed point into ft, reading fs through the denormal flush. */
 inline void do_ftoi(VU1 *v, const DecodedPair &p) {
-    if (!p.u_ft || !p.u_dest)
+    if (!p.u_ft || !p.u_dest) {
         return;
+    }
     do_ftoi_v(v, p, vin4(v->vf[p.u_fs]));
 }
 
@@ -148,10 +158,12 @@ inline void clip_update(VU1 *v, const float xyz[kOuterTerms], float w) {
     const float limit = std::fabs(w);
     uint32_t b = 0;
     for (int axis = 0; axis < kOuterTerms; ++axis) {
-        if (xyz[axis] > limit)
+        if (xyz[axis] > limit) {
             b |= kClipPosBit << (kClipBitsPerAxis * axis);
-        if (xyz[axis] < -limit)
+        }
+        if (xyz[axis] < -limit) {
             b |= kClipNegBit << (kClipBitsPerAxis * axis);
+        }
     }
     v->clip = ((v->clip << kClipHistoryShift) | b) & kClipMaskBits;
 }
@@ -164,9 +176,11 @@ inline void clip_reference(VU1 *v, uint32_t fs, uint32_t ft) {
 
 /** Clear the sign of each written lane of fs into ft, as ABS does. */
 inline void do_abs(VU1 *v, uint32_t dest, uint32_t fs, uint32_t ft) {
-    for (int i = 0; i < kLanes; ++i)
-        if (lane_on(dest, i) && ft)
+    for (int i = 0; i < kLanes; ++i) {
+        if (lane_on(dest, i) && ft) {
             v->vf[ft][i] = v->vf[fs][i] & kAbsMask;
+        }
+    }
 }
 
 /** Compute the outer product terms of fs and ft that OPMSUB and OPMULA use. */
@@ -185,11 +199,14 @@ inline void do_opmsub(VU1 *v, uint32_t fs, uint32_t ft, uint32_t fd) {
     float a[kOuterTerms], b[kOuterTerms];
     outer_terms(v, fs, ft, a, b);
     uint32_t mac = 0, out[kOuterTerms];
-    for (int i = 0; i < kOuterTerms; ++i)
+    for (int i = 0; i < kOuterTerms; ++i) {
         out[i] = norm(vin(v->acc[i]) - a[i] * b[i], i, mac);
-    if (fd)
-        for (int i = 0; i < kOuterTerms; ++i)
+    }
+    if (fd) {
+        for (int i = 0; i < kOuterTerms; ++i) {
             v->vf[fd][i] = out[i];
+        }
+    }
     flags_after(v, mac);
 }
 
@@ -198,8 +215,9 @@ inline void do_opmula(VU1 *v, uint32_t fs, uint32_t ft) {
     float a[kOuterTerms], b[kOuterTerms];
     outer_terms(v, fs, ft, a, b);
     uint32_t mac = 0;
-    for (int i = 0; i < kOuterTerms; ++i)
+    for (int i = 0; i < kOuterTerms; ++i) {
         v->acc[i] = norm(a[i] * b[i], i, mac);
+    }
     flags_after(v, mac);
 }
 

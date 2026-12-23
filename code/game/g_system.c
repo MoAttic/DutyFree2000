@@ -88,8 +88,9 @@ void dfs_zoom(Zoom *z, int height) {
 }
 /** Moves a zoom a step toward its destination. */
 void dfs_zoomTick(Zoom *z, const int32_t *dest, int height) {
-    if (z->frames <= 0)
+    if (z->frames <= 0) {
         return;
+    }
     z->x += (dest[0] - z->x) / z->frames;
     z->y += (dest[1] - z->y) / z->frames;
     z->width += (dest[2] - z->width) / z->frames;
@@ -110,50 +111,65 @@ void dfs_bounds(const PageBox *boxes, int count, int *rect) {
     rect[kRectRight] = rect[kRectBottom] = -1;
     for (int i = 0; i < count; i++) {
         const PageBox *b = boxes + i;
-        if (b->x < rect[0])
+        if (b->x < rect[0]) {
             rect[0] = b->x;
-        if (b->y < rect[1])
+        }
+        if (b->y < rect[1]) {
             rect[1] = b->y;
-        if (b->x + b->w > rect[kRectRight])
+        }
+        if (b->x + b->w > rect[kRectRight]) {
             rect[kRectRight] = b->x + b->w;
-        if (b->y + b->h > rect[kRectBottom])
+        }
+        if (b->y + b->h > rect[kRectBottom]) {
             rect[kRectBottom] = b->y + b->h;
+        }
     }
 }
 /** Sets a game variable, wrapping or clamping at its range by its flag. */
 void dfs_setVariable(GameVariable *v, int value) {
-    if (value > v->max)
+    if (value > v->max) {
         value = v->flags & 1 ? v->max : v->min;
-    else if (value < v->min)
+    } else if (value < v->min) {
         value = v->flags & 1 ? v->min : v->max;
+    }
     v->value = value;
 }
 /** Moves a position by the steps of the pad buttons that are held. */
 void dfs_translate(float *v, uint32_t buttons, const float *steps) {
     if (buttons & kPadModifier) {
-        if (buttons & kPadUp)
+        if (buttons & kPadUp) {
             v[1] += steps[kStepIncreaseY];
-        if (buttons & kPadDown)
+        }
+        if (buttons & kPadDown) {
             v[1] -= steps[kStepDecreaseY];
+        }
     } else {
-        if (buttons & kPadUp)
+        if (buttons & kPadUp) {
             v[0] -= steps[kStepDecreaseX];
-        if (buttons & kPadDown)
+        }
+        if (buttons & kPadDown) {
             v[0] += steps[kStepIncreaseX];
+        }
     }
-    if (buttons & kPadRight)
+    if (buttons & kPadRight) {
         v[2] += steps[kStepIncreaseZ];
-    if (buttons & kPadLeft)
+    }
+    if (buttons & kPadLeft) {
         v[2] -= steps[kStepDecreaseZ];
+    }
 }
 /** Turns an angle in degrees by the pad buttons that are held and wraps it to a full turn. */
 void dfs_rotate(float *v, uint32_t buttons) {
-    if (buttons & kPadRight)
+    if (buttons & kPadRight) {
         *v += 1;
-    if (buttons & kPadLeft)
+    }
+    if (buttons & kPadLeft) {
         *v -= 1;
-    if (*v < 0)
+    }
+    if (*v < 0) {
         *v += kFullTurnDegrees;
-    if (*v >= kFullTurnDegrees)
+    }
+    if (*v >= kFullTurnDegrees) {
         *v -= kFullTurnDegrees;
+    }
 }

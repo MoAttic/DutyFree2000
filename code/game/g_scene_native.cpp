@@ -63,22 +63,25 @@ void Call::bgVolumeTransform() {
     util_matrixVecRot(m, memory<float>(arg(0) + kVolumeRotationOffset, kVec3Count));
     auto &angle = *memory<float>(arg(0) + kVolumeAngleOffset);
     angle += *memory<float>(globals.tilerotang + kWordBytes * word(arg(1) + kRoomRotationOffset));
-    if (angle >= kFullTurnDegrees)
+    if (angle >= kFullTurnDegrees) {
         angle -= kFullTurnDegrees;
+    }
 }
 /** Transforms the points of a level floor by a matrix. */
 void Call::bgFloorTransform() {
     auto n = word(arg(0));
-    if (n)
+    if (n) {
         dfs_transformPoints(*memory<float[kVec3Count]>(arg(0) + kFloorVertexOffset, n), n,
                             kVec3Count, matrix(1));
+    }
 }
 /** Transforms the vertices of a level glass pane by a matrix. */
 void Call::bgGlassTransform() {
     auto n = word(arg(0) + kGlassCountOffset);
-    if (n)
+    if (n) {
         dfs_transformPoints(*memory<float[kGlassVertexFloats]>(arg(0) + kGlassVertexOffset, n), n,
                             kGlassVertexFloats, matrix(1));
+    }
 }
 /** Transforms a level wall by a matrix and a height. */
 void Call::bgWallTransform() {
@@ -112,11 +115,13 @@ void Call::bgRoomInitBB() {
         for (auto p = room->resources[2]; auto floor = word(p); p += kWordBytes) {
             auto count = word(floor);
             auto vertices = memory<float[kVec3Count]>(floor + kFloorVertexOffset, count);
-            if (count)
+            if (count) {
                 dfs_extendBounds(boxes, *vertices, count);
+            }
         }
-        for (auto p = room->resources[kWallsResource]; auto wall = word(p); p += kWordBytes)
+        for (auto p = room->resources[kWallsResource]; auto wall = word(p); p += kWordBytes) {
             dfs_wallBounds(boxes + 1, memory<SceneWall>(wall + kWordBytes));
+        }
     }
 }
 /** Builds the bounding box of every portal. */
@@ -140,12 +145,14 @@ void Call::bgTileSetPortalNums() {
     for (uint32_t i = 1; i <= n; i++) {
         auto p = word(word(arg(0)) + i * kWorldRoomBytes + kWordBytes);
         const int32_t signedCount = sword(p);
-        if (signedCount <= 0)
+        if (signedCount <= 0) {
             continue;
+        }
         const auto count = static_cast<uint32_t>(signedCount);
         auto list = memory<uint32_t>(p + kWordBytes, count);
-        for (uint32_t j = 0; j < count; j++)
+        for (uint32_t j = 0; j < count; j++) {
             list[j] += word(arg(0) + kTilePortalBaseOffset);
+        }
     }
 }
 
@@ -162,11 +169,12 @@ void Call::bglightAdd() {
     for (auto part = model - word(model) * kPartBytes; part < model && count < kBgLightLimit;
          part += kPartBytes) {
         int n = *memory<int8_t>(part + kPartLightCountOffset);
-        if (n > 0)
+        if (n > 0) {
             dfs_addLights(memory<uint32_t>(globals.bglights +
                                                static_cast<uint32_t>(count) * kWordBytesUnsigned,
                                            static_cast<uint32_t>(n)),
                           &count, word(part + kPartLightListOffset), n);
+        }
     }
 }
 /** Computes the bounding box of one chunk of an object from its vertex packets. */
@@ -179,19 +187,23 @@ void Call::obCalcChunkBounds() {
     for (;; packet += kPacketBytes) {
         auto flags = word(packet);
         auto count = flags & kPacketCountMask;
-        if (count)
+        if (count) {
             dfs_extendBounds(&box, memory<float>(vertices, kVec3Count * count), count);
+        }
         vertices += kVertexBytes * count;
-        if (flags & kPacketLastFlag)
+        if (flags & kPacketLastFlag) {
             break;
+        }
     }
     *memory<SceneBounds>(arg(2)) = box;
 }
 /** Relocates the texture info entries that carry the relocation flag. */
 void Call::texinfoRelocate() {
-    for (auto p = arg(0); word(p) != UINT32_MAX; p += kTexinfoBytes)
-        if (word(p + kTexinfoFlagsOffset) & kTexinfoRelocateFlag)
+    for (auto p = arg(0); word(p) != UINT32_MAX; p += kTexinfoBytes) {
+        if (word(p + kTexinfoFlagsOffset) & kTexinfoRelocateFlag) {
             *memory<uint32_t>(p) += arg(1);
+        }
+    }
 }
 
 /** Finds the key frames around the current frame of an animation. */
@@ -217,15 +229,18 @@ void Call::fillets(uint32_t index, bool translation) {
         auto dst =
             memory<Row>(matrices + kMatrixBytes * static_cast<uint32_t>(part[1]), kVec4Count);
         auto src = memory<Row>(matrices + kMatrixBytes * static_cast<uint32_t>(child), kVec4Count);
-        if (translation)
+        if (translation) {
             std::memmove(dst[kTranslationRow], src[kTranslationRow], kVec3Count * sizeof(float));
-        else
+        } else {
             util_calInbetweenMatrix(src, dst);
+        }
     }
-    if (part[kPartLeftChild] >= 0 && part[0] != kPartLeafKind)
+    if (part[kPartLeftChild] >= 0 && part[0] != kPartLeafKind) {
         fillets(static_cast<uint32_t>(part[kPartLeftChild]), translation);
-    if (part[kPartRightChild] >= 0)
+    }
+    if (part[kPartRightChild] >= 0) {
         fillets(static_cast<uint32_t>(part[kPartRightChild]), translation);
+    }
 }
 /** Multiplies one part matrix by its parent and walks the child parts. */
 void Call::calGlobalMatricesNode(uint32_t parts, uint32_t matrices, int32_t idx, int32_t parent) {
@@ -262,10 +277,12 @@ void Call::calGlobalMatricesNode(uint32_t parts, uint32_t matrices, int32_t idx,
         }
         parent = idx;
     }
-    if (part[kPartLeftChild] >= 0 && part[0] != kPartLeafKind)
+    if (part[kPartLeftChild] >= 0 && part[0] != kPartLeafKind) {
         calGlobalMatricesNode(parts, matrices, part[kPartLeftChild], parent);
-    if (part[kPartRightChild] >= 0)
+    }
+    if (part[kPartRightChild] >= 0) {
         calGlobalMatricesNode(parts, matrices, part[kPartRightChild], origparent);
+    }
 }
 /** Computes the global matrices of a model from its part tree. */
 void Call::calGlobalMatrices() {

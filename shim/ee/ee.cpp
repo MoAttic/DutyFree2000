@@ -39,14 +39,16 @@ void shim_syscall(int n, const std::string &name) {
 /** Loads the number to name table of the syscalls from a tab separated file. */
 void shim_load_names(const char *path) {
     FILE *f = std::fopen(path, "r");
-    if (!f)
+    if (!f) {
         return;
+    }
     char line[kLineBytes];
     while (std::fgets(line, sizeof line, f)) {
         int n;
         char name[kNameBytes];
-        if (std::sscanf(line, "%d\t%127s", &n, name) == 2)
+        if (std::sscanf(line, "%d\t%127s", &n, name) == 2) {
             g_sysnames[n] = name;
+        }
     }
     std::fclose(f);
 }
@@ -54,13 +56,15 @@ void shim_load_names(const char *path) {
 /** Writes the table of register window accesses to a tab separated file. */
 void shim_dump_trace(const char *path) {
     FILE *f = std::fopen(path, "w");
-    if (!f)
+    if (!f) {
         return;
+    }
     std::fprintf(f, "address\twidth\taccess\tcount\tfirst_pc\n");
-    for (auto &kv : g_win)
+    for (auto &kv : g_win) {
         std::fprintf(f, "0x%08x\t%d\t%s\t%llu\t0x%08x\n", kv.first.first, kv.first.second >> 1,
                      (kv.first.second & 1) ? "w" : "r", (unsigned long long)kv.second.n,
                      kv.second.first_pc);
+    }
     std::fclose(f);
 }
 
@@ -77,17 +81,20 @@ void shim_set_calltrace(const char *p, unsigned long long n) {
 
 /** Prints the state of the run: recent calls, trap counts and the device counters. */
 void shim_report(FILE *f) {
-    if (g_rt && g_rt->interpretedPC)
+    if (g_rt && g_rt->interpretedPC) {
         std::fprintf(f, "interpreter: branch 0x%08x, %llu promoted calls\n", g_rt->interpretedPC,
                      (unsigned long long)g_rt->nativeCalls);
+    }
     sound_log_state("report");
     std::fprintf(f, "recent calls:");
-    for (int i = 0; i < kRingSlots; ++i)
+    for (int i = 0; i < kRingSlots; ++i) {
         std::fprintf(f, " %x", g_ring[(g_ringi + (uint32_t)i) & kRingMask]);
+    }
     std::fprintf(f, "\n");
     std::fprintf(f, "traps:");
-    for (auto &kv : g_trapcount)
+    for (auto &kv : g_trapcount) {
         std::fprintf(f, " %s x%llu", kv.first.c_str(), (unsigned long long)kv.second);
+    }
     std::fprintf(f, "\n");
     gs_stats(f);
     vif_stats(f);
@@ -127,8 +134,9 @@ uint64_t PS2Runtime::Load64(uint8_t *, R5900Context *c, uint32_t a) {
 /** Loads a quad word of guest memory, taking the upper half from the scratchpad when there. */
 __m128i PS2Runtime::Load128(uint8_t *, R5900Context *c, uint32_t a) {
     uint64_t v[2] = {host.mmio_read(a, kMaxAccessBytes, c), 0};
-    if (is_spr(a))
+    if (is_spr(a)) {
         std::memcpy(&v[1], g_spr + ((a & kSprMask) | kHalfQuadBytes), kHalfQuadBytes);
+    }
     return _mm_set_epi64x((long long)v[1], (long long)v[0]);
 }
 
@@ -215,12 +223,14 @@ bool at_resume_label(const R5900Context *ctx, uint32_t entry_ra,
 /** Runs a guest call target, promoted natively or recompiled, and resumes self recursion. */
 bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const GuestBranch &branch) {
     const GuestBranchKind kind = branch.kind;
-    if (kind == GuestBranchKind::Return)
+    if (kind == GuestBranchKind::Return) {
         return true;
+    }
     const uint32_t target = branch.target;
     uint32_t t = phys(target);
-    if (!in_function_table(t))
+    if (!in_function_table(t)) {
         missing(ctx, "call target outside the program 0x" + std::to_string(t));
+    }
     auto native = game_promote_lookup(t);
     auto fn = native ? native : table_function(t);
     if (!fn) {
@@ -228,8 +238,9 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const Gues
         std::snprintf(b, sizeof b, "no function at 0x%08x", t);
         missing(ctx, b);
     }
-    if (native)
+    if (native) {
         ++nativeCalls;
+    }
     ++guestCalls;
     trace_call(target);
     // A self recursive call is made by the generator as a goto inside the function, with $ra set to
@@ -241,10 +252,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const Gues
     // The table lists the resume labels of a function as entries that point at the function itself.
     while (!native && at_resume_label(ctx, entry_ra, fn)) {
         static int nr = 0;
-        if (nr++ < 1)
+        if (nr++ < 1) {
             std::fprintf(stderr,
                          "run: a self recursive call of function 0x%08x resumed at 0x%08x\n", t,
                          ctx->pc);
+        }
         fn(ram, ctx, this);
     }
     return kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall;
@@ -315,8 +327,9 @@ void deci2_send(R5900Context *c, uint32_t block) {
     if (len > kDeci2HeaderBytes) {
         std::fprintf(stderr, "tty: ");
         std::fwrite(t + kDeci2HeaderBytes, 1, len - kDeci2HeaderBytes, stderr);
-        if (t[len - 1] != '\n')
+        if (t[len - 1] != '\n') {
             std::fputc('\n', stderr);
+        }
     }
     setv0(c, len);
 }
@@ -447,8 +460,9 @@ static void kernel_trap(int n, R5900Context *c) {
     auto it = g_sysnames.find(n);
     std::string name = it == g_sysnames.end() ? "?" : it->second;
     ++g_trapcount[name];
-    if (k_syscall(name, c) || serve_trap(name, c))
+    if (k_syscall(name, c) || serve_trap(name, c)) {
         return;
+    }
     char b[kMessageBytes];
     std::snprintf(b, sizeof b, "syscall %d %s", n, name.c_str());
     missing(c, b);
@@ -493,14 +507,16 @@ void sceSifSetDma(uint8_t *ram, R5900Context *c, PS2Runtime *) {
     for (uint32_t i = 0; i < n; ++i) {
         uint32_t src = 0, dst = 0, sz = 0;
         uint32_t entry = tbl + i * kSifDmatEntryBytes;
-        if (entry + kSifDmatEndOffset > PS2_RAM_SIZE)
+        if (entry + kSifDmatEndOffset > PS2_RAM_SIZE) {
             break;
+        }
         std::memcpy(&src, ram + entry, kWordBytes);
         std::memcpy(&dst, ram + entry + kSifDmatDstOffset, kWordBytes);
         std::memcpy(&sz, ram + entry + kSifDmatSizeOffset, kWordBytes);
         uint32_t s = src & kGuestPhysMask;
-        if (sz && s + sz <= PS2_RAM_SIZE)
+        if (sz && s + sz <= PS2_RAM_SIZE) {
             sound_iop_write(dst, ram + s, sz);
+        }
     }
     setv0(c, 1);
 }
@@ -520,10 +536,12 @@ void sceSifRebootIop(uint8_t *, R5900Context *c, PS2Runtime *) {
 void sceSifBindRpc(uint8_t *ram, R5900Context *c, PS2Runtime *) {
     uint32_t client = gpr(c, kRegA0) & kGuestPhysMask, id = gpr(c, kRegA1);
     size_t idx = 0;
-    while (idx < g_rpc_ids.size() && g_rpc_ids[idx] != id)
+    while (idx < g_rpc_ids.size() && g_rpc_ids[idx] != id) {
         ++idx;
-    if (idx == g_rpc_ids.size())
+    }
+    if (idx == g_rpc_ids.size()) {
         g_rpc_ids.push_back(id);
+    }
     uint32_t server = kRpcServerBase + (uint32_t)idx;
     std::memcpy(ram + client + kRpcServerOffset, &server, kWordBytes);
     std::fprintf(stderr, "rpc: bind id 0x%08x\n", id);
@@ -564,12 +582,13 @@ void sceSifCallRpc(uint8_t *ram, R5900Context *c, PS2Runtime *rt) {
     uint32_t endarg;
     std::memcpy(&endarg, ram + (gpr(c, kRegSp) & kGuestPhysMask), kWordBytes);
     setv0(c, 0);
-    if (dfs::sys::diagnostics().rpc_log)
+    if (dfs::sys::diagnostics().rpc_log) {
         std::fprintf(
             stderr,
             "rpc: call id 0x%08x fn %u mode %u send 0x%x/%u recv 0x%x/%u end 0x%x arg 0x%x\n", id,
             gpr(c, kRegA1), gpr(c, kRegA2), gpr(c, kRegA3), gpr(c, kRegT0), gpr(c, kRegT1),
             gpr(c, kRegT2), gpr(c, kRegT3), endarg);
+    }
     const IopCall call{id,
                        gpr(c, kRegA1),
                        gpr(c, kRegA3),
@@ -578,8 +597,9 @@ void sceSifCallRpc(uint8_t *ram, R5900Context *c, PS2Runtime *rt) {
                        gpr(c, kRegT2),
                        gpr(c, kRegT3),
                        endarg};
-    if (!rt->host.sif_call(call))
+    if (!rt->host.sif_call(call)) {
         missing(c, "unserved SIF call");
+    }
     setv0(c, 0);
 }
 } // namespace ps2_syscalls
@@ -592,11 +612,13 @@ game_import_t shim_imports() {
 /** Builds the game library API when every import is present and the version promotes. */
 std::optional<game_export_t> GetGameAPI(game_import_t imports) {
     if (!imports.kernel_trap || !imports.sif_call || !imports.mmio_read || !imports.mmio_write ||
-        !imports.mmio_write128)
+        !imports.mmio_write128) {
         return std::nullopt;
+    }
     if (std::strcmp(game_version(), "unknown") != 0 &&
-        !game_register_native_promotions(game_version()))
+        !game_register_native_promotions(game_version())) {
         return std::nullopt;
+    }
     return game_export_t(imports);
 }
 
@@ -613,8 +635,9 @@ struct BootBinding {
 
 /** Runs the program from its entry function until it returns and gives its exit code. */
 int game_export_t::boot(uint8_t *rdram, uint32_t entry) const {
-    if (!rdram)
+    if (!rdram) {
         return 1;
+    }
     R5900Context ctx;
     ctx.pc = entry;
     uint32_t t = phys(entry);
@@ -624,8 +647,9 @@ int game_export_t::boot(uint8_t *rdram, uint32_t entry) const {
         return 1;
     }
     auto fn = game_promote_lookup(t);
-    if (!fn)
+    if (!fn) {
         fn = table_function(t);
+    }
     if (!fn) {
         std::fprintf(stderr, "boot-missing: no function at entry 0x%08x\n", entry);
         return 1;

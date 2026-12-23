@@ -170,8 +170,9 @@ bool logging() {
 
 /** Copies bytes from a recorded IOP block, or from guest RAM when no block holds them. */
 bool iop_read(uint32_t addr, void *dst, uint32_t size) {
-    if (!size)
+    if (!size) {
         return true;
+    }
     for (const auto &b : iop_blocks) {
         if (addr >= b.addr && (uint64_t)addr + size <= (uint64_t)b.addr + b.data.size()) {
             std::memcpy(dst, b.data.data() + (addr - b.addr), size);
@@ -187,14 +188,16 @@ bool iop_read(uint32_t addr, void *dst, uint32_t size) {
 
 /** Streams a span of IOP memory into SPU memory chunk by chunk, zero filling unreadable bytes. */
 void spu_transfer_from_iop(uint32_t iop_addr, uint32_t spu_addr, uint32_t size) {
-    if (!size)
+    if (!size) {
         return;
+    }
     std::array<uint8_t, kChunkBytes> tmp{};
     uint32_t off = 0;
     while (off < size) {
         uint32_t chunk = std::min<uint32_t>(static_cast<uint32_t>(tmp.size()), size - off);
-        if (!iop_read(iop_addr + off, tmp.data(), chunk))
+        if (!iop_read(iop_addr + off, tmp.data(), chunk)) {
             std::fill_n(tmp.data(), chunk, 0);
+        }
         sound_spu_write(spu_addr + off, tmp.data(), chunk);
         off += chunk;
     }
@@ -203,8 +206,9 @@ void spu_transfer_from_iop(uint32_t iop_addr, uint32_t spu_addr, uint32_t size) 
 /** Decodes one packed command from IOP memory. */
 bool read_command(uint32_t addr, SoundCommand &entry) {
     uint8_t bytes[kCommandBytes];
-    if (!iop_read(addr, bytes, sizeof bytes))
+    if (!iop_read(addr, bytes, sizeof bytes)) {
         return false;
+    }
     std::memcpy(&entry.type, bytes, kCommandRegOffset);
     std::memcpy(&entry.reg, bytes + kCommandRegOffset, kCommandRegOffset);
     std::memcpy(&entry.value, bytes + kCommandValueOffset, kWordBytes);
@@ -213,8 +217,9 @@ bool read_command(uint32_t addr, SoundCommand &entry) {
 
 /** Writes the call result word when the receive buffer can hold it. */
 void ret(const SoundCall &c, uint32_t value) {
-    if (c.recv && c.rsize >= kWordBytes)
+    if (c.recv && c.rsize >= kWordBytes) {
         guest::wr32(c.recv, value);
+    }
 }
 
 /** Tells whether a function is one of the calls that answer zero and do nothing. */
@@ -266,14 +271,16 @@ bool serve_sound_transfers(SoundCall &c) {
         sound_batch(count, [a](uint32_t index, SoundCommand &entry) {
             return read_command(a + index * kCommandBytes, entry);
         });
-        if (count > 0)
+        if (count > 0) {
             c.changed = true;
+        }
         ret(c, 0);
         return true;
     }
     case kFnTransfer:
-        if ((b & kModeMask) == 0u && e > 0u)
+        if ((b & kModeMask) == 0u && e > 0u) {
             spu_transfer_from_iop(cc, d, e);
+        }
         sound_transfer(d, e);
         c.changed = true;
         ret(c, e);
@@ -297,9 +304,10 @@ bool serve_sound_effects(const SoundCall &c, const std::array<uint8_t, kEffectBy
         return true;
     case kFnEffectGet0:
     case kFnEffectGet1:
-        if (c.recv && c.rsize)
+        if (c.recv && c.rsize) {
             std::memcpy(ram_ptr(c.recv), sound_effect(c.fn & 1).data(),
                         std::min<size_t>(kEffectBytes, c.rsize));
+        }
         return true;
     default:
         return false;
@@ -326,14 +334,18 @@ bool serve_sound_trivial(SoundCall &c) {
 /** Serves one call of the sound library remote. */
 bool serve_sound(SoundCall &c) {
     std::array<uint8_t, kEffectBytes> eff_in{};
-    if ((c.fn == kFnEffectSet0 || c.fn == kFnEffectSet1) && c.send && c.ssize)
+    if ((c.fn == kFnEffectSet0 || c.fn == kFnEffectSet1) && c.send && c.ssize) {
         std::memcpy(eff_in.data(), ram_ptr(c.send), std::min<size_t>(kEffectBytes, c.ssize));
-    for (size_t i = 0; i < c.args.size(); ++i)
+    }
+    for (size_t i = 0; i < c.args.size(); ++i) {
         c.args[i] = sd_arg(c.send, c.ssize, static_cast<unsigned>(i));
-    if (c.recv && c.rsize)
+    }
+    if (c.recv && c.rsize) {
         std::memset(ram_ptr(c.recv), 0, c.rsize);
-    if (serve_sound_trivial(c))
+    }
+    if (serve_sound_trivial(c)) {
         return true;
+    }
     return serve_sound_registers(c, c.args[kArgFirst], c.args[kArgSecond]) ||
            serve_sound_transfers(c) || serve_sound_effects(c, eff_in);
 }
@@ -389,13 +401,15 @@ bool serve_stream(SoundCall &c) {
     uint32_t value = 0;
     const bool opens = (c.fn & kStreamFamilyMask) == kStreamOpenFamily;
     if (opens) {
-        if (c.send && c.ssize)
+        if (c.send && c.ssize) {
             std::memcpy(path.data(), ram_ptr(c.send), std::min<size_t>(kPathBytes, c.ssize));
+        }
     } else {
         value = stream_arg(c.send, c.ssize, 0);
     }
-    if (c.recv && c.rsize)
+    if (c.recv && c.rsize) {
         std::memset(ram_ptr(c.recv), 0, c.rsize);
+    }
     uint32_t result = 0;
     if (opens) {
         sound_track(path.data());
@@ -415,8 +429,9 @@ bool is_sound_id(uint32_t id) {
 } // namespace
 
 void sound_iop_write(uint32_t iop_addr, const void *src, uint32_t size) {
-    if (!src || !size)
+    if (!src || !size) {
         return;
+    }
     for (auto &b : iop_blocks) {
         if (iop_addr >= b.addr && (uint64_t)iop_addr + size <= (uint64_t)b.addr + b.data.size()) {
             std::memcpy(b.data.data() + (iop_addr - b.addr), src, size);
@@ -447,8 +462,9 @@ void sound_reset_state() {
 
 bool sound_serve(const IopCall &rpc) {
     const uint32_t id = rpc.id;
-    if (!is_sound_id(id))
+    if (!is_sound_id(id)) {
         return false;
+    }
     SoundCall call{rpc.fn, rpc.send, rpc.ssize, rpc.recv, rpc.rsize, false};
     const bool ok = id == kSoundServerId ? serve_sound(call) : serve_stream(call);
     if (!ok) {
@@ -456,8 +472,9 @@ bool sound_serve(const IopCall &rpc) {
         std::snprintf(b, sizeof b, "sound server 0x%08x function 0x%x not served", id, rpc.fn);
         shim_missing(b);
     }
-    if (logging() && call.changed)
+    if (logging() && call.changed) {
         sound_log_state(id == kSoundServerId ? "rpc" : "stream");
+    }
     guest::complete_rpc(rpc.endfn, rpc.endarg);
     return true;
 }

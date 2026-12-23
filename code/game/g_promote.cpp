@@ -18,9 +18,11 @@ constexpr uint32_t kSlotAlignMask = 3u;
 
 /** Finds the index of a version name in the version list, or the list size when unknown. */
 size_t version_index(const char *name) {
-    for (size_t i = 0; name && i < std::size(versions); ++i)
-        if (versions[i] == name)
+    for (size_t i = 0; name && i < std::size(versions); ++i) {
+        if (versions[i] == name) {
             return i;
+        }
+    }
     return std::size(versions);
 }
 
@@ -29,16 +31,18 @@ size_t active = version_index(TS_VERSION);
 
 /** Counts the function slots the generated table holds. */
 inline uint32_t promote_slot_count() {
-    if (g_ps2RecompiledFunctionTableEnd <= g_ps2RecompiledFunctionTableBase)
+    if (g_ps2RecompiledFunctionTableEnd <= g_ps2RecompiledFunctionTableBase) {
         return 0;
+    }
     return (g_ps2RecompiledFunctionTableEnd - g_ps2RecompiledFunctionTableBase) >> kSlotShiftBits;
 }
 
 /** Maps a guest address to its table slot and tells whether the address names a valid slot. */
 inline bool promote_slot(uint32_t address, uint32_t &slot) {
     if ((address & kSlotAlignMask) || address < g_ps2RecompiledFunctionTableBase ||
-        address >= g_ps2RecompiledFunctionTableEnd)
+        address >= g_ps2RecompiledFunctionTableEnd) {
         return false;
+    }
     slot = (address - g_ps2RecompiledFunctionTableBase) >> kSlotShiftBits;
     return slot < promote_slot_count();
 }
@@ -627,8 +631,9 @@ const char *game_version() {
 
 /** Widens the view of the current player after a guest matrix multiply writes its result. */
 void game_view_after_multiply(uint8_t *ram, uint32_t destination) {
-    if (active >= std::size(globals))
+    if (active >= std::size(globals)) {
         return;
+    }
     Call call{ram, nullptr, nullptr, globals[active]};
     call.viewWiden(destination);
 }
@@ -646,15 +651,18 @@ bool game_promote_select(const char *version) {
 
 /** Installs the native handlers of one version into the function table when it fits. */
 bool game_register_native_promotions(const char *version) {
-    if (!game_promote_select(version))
+    if (!game_promote_select(version)) {
         return false;
+    }
     auto &table = handlers[active];
     const bool enabled = dfs::sys::diagnostics().native_promote;
-    if (!promotions_fit(table, enabled))
+    if (!promotions_fit(table, enabled)) {
         return false;
+    }
     const uint32_t slot_count = promote_slot_count();
-    if (enabled && table.size() < slot_count)
+    if (enabled && table.size() < slot_count) {
         table.resize(slot_count, nullptr);
+    }
     apply_promotions(table, enabled);
     return true;
 }
@@ -662,22 +670,26 @@ bool game_register_native_promotions(const char *version) {
 /** Promotes one guest address to a native handler unless the slot is invalid or taken. */
 bool game_promote_address(uint32_t address, game_native_fn handler) {
     uint32_t slot = 0;
-    if (!handler || active >= handlers.size() || !promote_slot(address, slot))
+    if (!handler || active >= handlers.size() || !promote_slot(address, slot)) {
         return false;
+    }
     auto &table = handlers[active];
     const uint32_t slot_count = promote_slot_count();
-    if (table.size() < slot_count)
+    if (table.size() < slot_count) {
         table.resize(slot_count, nullptr);
-    if (table[slot])
+    }
+    if (table[slot]) {
         return false;
+    }
     table[slot] = handler;
     return true;
 }
 
 /** Promotes a named guest symbol of the active version to a native handler. */
 bool game_promote_symbol(const char *symbol, game_native_fn handler) {
-    if (!symbol || active >= handlers.size())
+    if (!symbol || active >= handlers.size()) {
         return false;
+    }
     for (const auto &entry : symbols)
         if (entry.name == symbol)
             return game_promote_address(entry.address[active], handler);
@@ -686,25 +698,29 @@ bool game_promote_symbol(const char *symbol, game_native_fn handler) {
 
 /** Returns the native handler promoted at a guest address, or null when there is none. */
 game_native_fn game_promote_lookup(uint32_t address) {
-    if (active >= handlers.size())
+    if (active >= handlers.size()) {
         return nullptr;
+    }
     const auto &table = handlers[active];
     uint32_t slot = 0;
-    if (table.empty() || !promote_slot(address, slot) || slot >= table.size())
+    if (table.empty() || !promote_slot(address, slot) || slot >= table.size()) {
         return nullptr;
+    }
     return table[slot];
 }
 
 /** Returns the handler table of the active version and writes its slot count. */
 const game_native_fn *game_promote_table(uint32_t *slot_count) {
     if (active >= handlers.size()) {
-        if (slot_count)
+        if (slot_count) {
             *slot_count = 0;
+        }
         return nullptr;
     }
     const auto &table = handlers[active];
-    if (slot_count)
+    if (slot_count) {
         *slot_count = static_cast<uint32_t>(table.size());
+    }
     return table.empty() ? nullptr : table.data();
 }
 

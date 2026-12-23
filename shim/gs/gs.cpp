@@ -37,8 +37,9 @@ uint64_t gs_write_clock = 1;
  *  last page of its last row, so an unaligned or sparse span is only ever too wide, never too
  *  narrow. */
 GsPageSpan gs_rect_pages(const GsBuffer &buffer, const GsRect &rect) {
-    if (rect.w <= 0 || rect.h <= 0)
+    if (rect.w <= 0 || rect.h <= 0) {
         return {};
+    }
     const GsPageShape &shape = gs_shape(gs_layout_of(buffer.psm));
     const uint64_t pages_wide = buffer.bw >> shape.width_shift;
     const auto page_of = [&](int x, int y) {
@@ -49,16 +50,18 @@ GsPageSpan gs_rect_pages(const GsBuffer &buffer, const GsRect &rect) {
     const uint64_t lo = (uint64_t(buffer.bp) + first * kGsPageBlocks) >> kGsPageBlockShift;
     const uint64_t hi =
         (uint64_t(buffer.bp) + last * kGsPageBlocks + (kGsPageBlocks - 1)) >> kGsPageBlockShift;
-    if (hi - lo + 1 >= kGsPages)
+    if (hi - lo + 1 >= kGsPages) {
         return {0, kGsPages};
+    }
     return {uint32_t(lo & (kGsPages - 1)), uint32_t(hi - lo + 1)};
 }
 
 /** Stamps every page of a span with the next write clock value. */
 void gs_vram_stamp(const GsPageSpan &span) {
     const uint64_t stamp = ++gs_write_clock;
-    for (uint32_t i = 0; i < span.count; ++i)
+    for (uint32_t i = 0; i < span.count; ++i) {
         gs_page_stamp[(span.first + i) & (kGsPages - 1)] = stamp;
+    }
 }
 
 /** Stamps the pages a rectangle of a buffer can touch. */
@@ -74,8 +77,9 @@ void gs_vram_mark_all() {
 /** Returns the newest write stamp over the pages of a span. */
 uint64_t gs_span_stamp(const GsPageSpan &span) {
     uint64_t stamp = 0;
-    for (uint32_t i = 0; i < span.count; ++i)
+    for (uint32_t i = 0; i < span.count; ++i) {
         stamp = std::max(stamp, gs_page_stamp[(span.first + i) & (kGsPages - 1)]);
+    }
     return stamp;
 }
 std::atomic<uint64_t> gs_csr{0};
@@ -201,10 +205,11 @@ static void xfer_begin_in(uint64_t bb, uint64_t pos) {
     g_x.active = true;
     ++g_transfers_in;
     // One stamp for the pages the whole move can touch, instead of one per pixel.
-    if (g_x.dx + g_x.rrw > kGsCoordSpan || g_x.dy + g_x.rrh > kGsCoordSpan)
+    if (g_x.dx + g_x.rrw > kGsCoordSpan || g_x.dy + g_x.rrh > kGsCoordSpan) {
         gs_vram_mark_all();
-    else
+    } else {
         gs_vram_mark_rect(dst, {g_x.dx, g_x.dy, g_x.rrw, g_x.rrh});
+    }
 }
 
 /** Raster thread: starts a move of image data from local memory to the host. */
@@ -229,11 +234,13 @@ static void xfer_copy(uint64_t bb, uint64_t pos) {
     const Corner from = corner_of(pos, kPosSource);
     const Corner to = corner_of(pos, kPosDest);
     gs_target_read(src, from.x, from.y, g_x.rrw, g_x.rrh);
-    for (int y = 0; y < g_x.rrh; ++y)
-        for (int x = 0; x < g_x.rrw; ++x)
+    for (int y = 0; y < g_x.rrh; ++y) {
+        for (int x = 0; x < g_x.rrw; ++x) {
             gs_px_write(dst, (to.x + x) & kCoordMask, (to.y + y) & kCoordMask,
                         gs_px_read(src.psm, src.bp, src.bw, (from.x + x) & kCoordMask,
                                    (from.y + y) & kCoordMask));
+        }
+    }
     gs_target_write(dst, to.x, to.y, g_x.rrw, g_x.rrh);
 }
 
@@ -245,27 +252,32 @@ static void xfer_begin() {
     g_x.dir = static_cast<int>(dir);
     g_x.rrw = static_cast<int>(field_of(rg, kRegWidth));
     g_x.rrh = static_cast<int>(field_of(rg, kRegHeight));
-    if (!g_x.rrw)
+    if (!g_x.rrw) {
         g_x.rrw = kTrxSpanMax;
-    if (!g_x.rrh)
+    }
+    if (!g_x.rrh) {
         g_x.rrh = kTrxSpanMax;
-    if (dir == kDirHostToLocal)
+    }
+    if (dir == kDirHostToLocal) {
         xfer_begin_in(bb, pos);
-    else if (dir == kDirLocalToHost)
+    } else if (dir == kDirLocalToHost) {
         xfer_begin_out(bb, pos);
-    else if (dir == kDirLocalToLocal)
+    } else if (dir == kDirLocalToLocal) {
         xfer_copy(bb, pos);
+    }
 }
 
 /** Raster thread: stores one pixel of the incoming stream and ends the move at its last pixel. */
 static inline void xfer_put(uint32_t v) {
-    if (g_x.py >= g_x.rrh)
+    if (g_x.py >= g_x.rrh) {
         return;
+    }
     gs_px_store(xfer_buffer(), (g_x.dx + g_x.px) & kCoordMask, (g_x.dy + g_x.py) & kCoordMask, v);
     if (++g_x.px >= g_x.rrw) {
         g_x.px = 0;
-        if (++g_x.py >= g_x.rrh)
+        if (++g_x.py >= g_x.rrh) {
             gs_target_write(xfer_buffer(), g_x.dx, g_x.dy, g_x.rrw, g_x.rrh);
+        }
     }
 }
 
@@ -293,14 +305,16 @@ static void xfer_put_packed24(const uint8_t *p, uint32_t n) {
 
 /** Raster thread: feeds a stream of 16 bit pixels. */
 static void xfer_put_halves(const uint8_t *p, uint32_t n) {
-    for (uint32_t i = 0; i + kHalfBytes <= n; i += kHalfBytes)
+    for (uint32_t i = 0; i + kHalfBytes <= n; i += kHalfBytes) {
         xfer_put(static_cast<uint32_t>(p[i]) | static_cast<uint32_t>(p[i + 1]) << kByteBits);
+    }
 }
 
 /** Raster thread: feeds a stream of 8 bit pixels. */
 static void xfer_put_bytes(const uint8_t *p, uint32_t n) {
-    for (uint32_t i = 0; i < n; ++i)
+    for (uint32_t i = 0; i < n; ++i) {
         xfer_put(p[i]);
+    }
 }
 
 /** Raster thread: feeds a stream of 4 bit pixels, the low nibble of each byte first. */
@@ -337,8 +351,9 @@ static void xfer_data_body(const uint8_t *p, uint32_t n) {
 /** Raster thread: image data into local memory. The time of the large moves is kept for the
  *  report. */
 static void xfer_data(const uint8_t *p, uint32_t n) {
-    if (!g_x.active || g_x.dir != kDirHostToLocal)
+    if (!g_x.active || g_x.dir != kDirHostToLocal) {
         return;
+    }
     if (n < kTimedMoveBytes) {
         xfer_data_body(p, n);
         return;
@@ -414,8 +429,9 @@ static uint32_t fifo_read_rows(uint8_t *dst, uint32_t n, uint32_t unit) {
 
 /** Raster thread: reads the next pixel of the local to host move, or 0 once its rectangle ended. */
 static uint32_t fifo_next_pixel() {
-    if (g_x.py >= g_x.rrh)
+    if (g_x.py >= g_x.rrh) {
         return 0;
+    }
     const uint32_t v =
         gs_px_read(g_x.psm, g_x.bp, static_cast<uint32_t>(g_x.bw), fifo_column(0), fifo_line());
     xfer_advance(1);
@@ -424,8 +440,9 @@ static uint32_t fifo_next_pixel() {
 
 /** Returns the bytes one pixel adds to the stream, where a 4 bit pair shares one byte. */
 static uint32_t fifo_pixel_bytes(int psm) {
-    if (psm == PSMCT24 || psm == PSMZ24)
+    if (psm == PSMCT24 || psm == PSMZ24) {
         return kPackedPixelBytes;
+    }
     return std::max(gs_psm_bits(psm) / kByteBits, 1u);
 }
 
@@ -433,19 +450,22 @@ static uint32_t fifo_pixel_bytes(int psm) {
  * o, never writing past n. */
 static uint32_t fifo_store_pixel(uint8_t *dst, uint32_t n, uint32_t o) {
     uint32_t v = fifo_next_pixel();
-    if (gs_psm_bits(g_x.psm) == kGsBits4)
+    if (gs_psm_bits(g_x.psm) == kGsBits4) {
         v |= fifo_next_pixel() << kNibbleBits;
+    }
     const uint32_t bytes = fifo_pixel_bytes(g_x.psm);
-    for (uint32_t k = 0; k < bytes && o < n; ++k)
+    for (uint32_t k = 0; k < bytes && o < n; ++k) {
         dst[o++] = static_cast<uint8_t>(v >> (kByteBits * k));
+    }
     return o;
 }
 
 /** Raster thread: reads the rest of a move into dst one pixel at a time, from o, and returns the
  * new o. */
 static uint32_t fifo_read_pixels(uint8_t *dst, uint32_t n, uint32_t o) {
-    while (o < n && g_x.py < g_x.rrh)
+    while (o < n && g_x.py < g_x.rrh) {
         o = fifo_store_pixel(dst, n, o);
+    }
     return o;
 }
 
@@ -459,12 +479,15 @@ uint32_t gs_read_fifo(uint8_t *dst, uint32_t n) {
     }
     const uint32_t unit = fifo_unit(g_x.psm);
     uint32_t o = unit ? fifo_read_rows(dst, n, unit) : 0;
-    if (o < n && g_x.py < g_x.rrh)
+    if (o < n && g_x.py < g_x.rrh) {
         o = fifo_read_pixels(dst, n, o);
-    if (o < n)
+    }
+    if (o < n) {
         std::memset(dst + o, 0, n - o);
-    if (g_x.py >= g_x.rrh)
+    }
+    if (g_x.py >= g_x.rrh) {
         g_x.active = false;
+    }
     return o;
 }
 
@@ -509,14 +532,16 @@ static void gs_reg_write_event(int r, uint64_t v) {
         write_signal_id(v);
         ++g_signals;
         gs_csr.fetch_or(kCsrSignalBit);
-        if (!(gs_imr & kImrSignalMask))
+        if (!(gs_imr & kImrSignalMask)) {
             dfs::gs::raise_interrupts(kCsrSignalBit);
+        }
         return;
     case R_FINISH:
         ++g_finishes;
         gs_csr.fetch_or(kCsrFinishBit);
-        if (!(gs_imr & kImrFinishMask))
+        if (!(gs_imr & kImrFinishMask)) {
             dfs::gs::raise_interrupts(kCsrFinishBit);
+        }
         return;
     case R_LABEL:
         write_label_id(v);
@@ -548,8 +573,9 @@ static void gs_reg_write_vertex(int r, uint64_t v) {
 
 /** Raster thread: counts and applies one write of a GS register. */
 static void gs_reg_write(int r, uint64_t v) {
-    if (r < 0 || r >= kGsRegCount)
+    if (r < 0 || r >= kGsRegCount) {
         return;
+    }
     ++g_reg_writes[static_cast<size_t>(r)];
     switch (r) {
     case R_PRIM:
@@ -712,8 +738,9 @@ static void gif_packed(int desc, const uint8_t *q) {
 static void gif_advance() {
     if (++g_gif.ri >= g_gif.nreg) {
         g_gif.ri = 0;
-        if (--g_gif.left == 0)
+        if (--g_gif.left == 0) {
             g_gif.active = false;
+        }
     }
 }
 
@@ -728,17 +755,20 @@ static void gif_begin_tag(const uint8_t *p) {
     const uint32_t prim = static_cast<uint32_t>(field_of(lo, kTagPrim));
     g_gif.flg = static_cast<uint32_t>(field_of(lo, kTagFlg));
     g_gif.nreg = static_cast<uint32_t>(field_of(lo, kTagNreg));
-    if (!g_gif.nreg)
+    if (!g_gif.nreg) {
         g_gif.nreg = kGifRegSlots;
-    for (int k = 0; k < kGifRegSlots; ++k)
+    }
+    for (int k = 0; k < kGifRegSlots; ++k) {
         g_gif.regs[k] = static_cast<uint8_t>(field_of(hi, {k * kGifRegBits, kGifRegBits}));
+    }
     ++g_gif.tag_count;
     ++g_gif_tags[g_gif.flg & (kGifFlagCount - 1)];
     g_gif.ri = 0;
     g_gif.left = g_gif.nloop;
     g_gif.reglist_half = 0;
-    if (pre && g_gif.flg == kGifFlagPacked)
+    if (pre && g_gif.flg == kGifFlagPacked) {
         gs_reg_write(R_PRIM, prim);
+    }
     g_gif.active = g_gif.nloop > 0;
 }
 
@@ -868,8 +898,9 @@ static void raster_priv(uint32_t off, uint64_t v) {
 static void raster_present(uint64_t) {
     dfs::renderer::GsDisplay shown;
     dfs::sys::GpuDisplay display;
-    if (!gs_display_decode(shown) || !dfs::renderer::gs_gpu_present(shown, display))
+    if (!gs_display_decode(shown) || !dfs::renderer::gs_gpu_present(shown, display)) {
         return;
+    }
     dfs::gs::publish_frame(display, shown.width, shown.fields ? shown.height * 2 : shown.height);
 }
 
@@ -976,10 +1007,12 @@ void gs_priv_write(uint32_t off, uint64_t v) {
  *  host and queues the readout of this field. */
 void gs_vblank(bool display) {
     gs_csr.fetch_or(kCsrVsyncBit);
-    if (!(g_guest.imr & kImrVsyncMask))
+    if (!(g_guest.imr & kImrVsyncMask)) {
         k_intc_raise(0);
-    if (!display)
+    }
+    if (!display) {
         return;
+    }
     // The frame the raster thread finished since the last field goes to the host, then this
     // field's readout is queued behind its packets.
     ++g_field;
@@ -992,20 +1025,24 @@ void gs_vblank(bool display) {
 /** Writes the privileged write counts and the register write counts of the report. */
 static void stats_registers(FILE *f) {
     std::fprintf(f, "gs: privileged writes:");
-    for (auto &kv : g_guest.writes)
+    for (auto &kv : g_guest.writes) {
         std::fprintf(f, " %04x x%llu", kv.first, (unsigned long long)kv.second);
+    }
     std::fprintf(f, "\ngs: register writes:");
-    for (unsigned r = 0; r < g_reg_writes.size(); ++r)
-        if (g_reg_writes[r])
+    for (unsigned r = 0; r < g_reg_writes.size(); ++r) {
+        if (g_reg_writes[r]) {
             std::fprintf(f, " %02x x%llu", r, (unsigned long long)g_reg_writes[r]);
+        }
+    }
     std::fprintf(f, "\n");
 }
 
 /** Writes the report of the GS counters, the display registers and the register write counts. */
 void gs_stats(FILE *f) {
     // A failure report can run before the raster thread ever started, so it has nothing to wait on.
-    if (dfs::gs::running())
+    if (dfs::gs::running()) {
         dfs::gs::drain();
+    }
     dfs::gs::write_stats(f);
     std::fprintf(f, "gs raster: image moves %llu bytes in %llu ms\n",
                  (unsigned long long)g_xfer_bytes,

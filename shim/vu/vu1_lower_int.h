@@ -60,8 +60,9 @@ template <class E> inline void lower_jump(E &e, const DecodedPair &p) {
 
 /** Branch relative when the condition holds. */
 template <class E> inline void branch_if(E &e, const DecodedPair &p, bool cond) {
-    if (cond)
+    if (cond) {
         e.take_branch(offset11(p), false);
+    }
 }
 
 /** Run IBEQ: branch when is equals it. */

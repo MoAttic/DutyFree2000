@@ -85,8 +85,9 @@ void Call::StatsKillMade() {
 void Call::StatsCalc() {
     int n = playerLimit();
     float seconds = matchTime();
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         dfs_calculateStats(row(i), seconds);
+    }
 }
 
 /** Resets the life stats record. */
@@ -125,8 +126,9 @@ void Call::StatsGetNumAwards() {
 
 /** Calculates the medals and awards of every player at the end of a match. */
 void Call::StatsCalcMedals() {
-    if (param(kParamModeIndex) - kMedalModeBase < 2 || (param(kParamFlagsIndex) & kNoMedalsFlag))
+    if (param(kParamModeIndex) - kMedalModeBase < 2 || (param(kParamFlagsIndex) & kNoMedalsFlag)) {
         return;
+    }
     int n = playerLimit(), players = localPlayers();
     if (players < 0 || players > kMaxLocalPlayers || players > n ||
         word(globals.active_chars) > uint32_t(kMedalActorLimit - players)) {
@@ -159,9 +161,10 @@ void Call::StatsCalcMedals() {
         [](void *self, int medal) -> uint32_t {
             auto &c = *static_cast<Call *>(self);
             auto table = c.globals.medaltext;
-            if (!c.globals.languages)
+            if (!c.globals.languages) {
                 return medal < 0 ? c.globals.stat_limit + kWordBytes
                                  : c.word(table + kWordBytes * static_cast<uint32_t>(medal));
+            }
             return c.languageText(static_cast<uint32_t>(
                 medal < 0 ? kMedalMissingTextKey
                           : *c.memory<int16_t>(table + 2 * static_cast<uint32_t>(medal))));

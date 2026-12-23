@@ -49,12 +49,13 @@ inline void efu_length(VU1 *v, uint32_t sel, const uint32_t *fs) {
 /** Run the arc tangent and sum family: EATANxy, EATANxz and ESUM, chosen by sel. */
 inline void efu_atan_sum(VU1 *v, uint32_t sel, const uint32_t *fs) {
     const float x = vin(fs[0]), y = vin(fs[1]), z = vin(fs[2]);
-    if (sel == 0)
+    if (sel == 0) {
         v->p = std::atan2(y, x) * 0.0f + std::atan(x == 0 ? 0.0f : y / x);
-    else if (sel == 1)
+    } else if (sel == 1) {
         v->p = std::atan(x == 0 ? 0.0f : z / x);
-    else
+    } else {
         v->p = x + y + z + vin(fs[kLastLane]);
+    }
 }
 
 /** Run the root family: ESQRT, ERSQRT, ERCPR and the wait, chosen by sel. */
@@ -76,35 +77,38 @@ inline void efu_root(VU1 *v, uint32_t sel, float f) {
 
 /** Run the transcendental family: ESIN, EATAN and EEXP, chosen by sel. */
 inline void efu_trans(VU1 *v, uint32_t sel, float f) {
-    if (sel == 0)
+    if (sel == 0) {
         v->p = std::sin(f);
-    else if (sel == 1)
+    } else if (sel == 1) {
         v->p = std::atan(f);
-    else
+    } else {
         v->p = std::exp(-f);
+    }
 }
 
 /** Say that an op11 value is not one the unit serves, for the first few times only. */
 inline void efu_unserved(uint32_t op11) {
     static int reported = 0;
-    if (reported++ < kEfuReportLimit)
+    if (reported++ < kEfuReportLimit) {
         std::fprintf(stderr, "vu1: lower special 0x%03x not served\n", op11);
+    }
 }
 
 /** Run one elementary function op, chosen by op11, on the source register lanes in fs. */
 inline void do_efu(VU1 *v, uint32_t op11, const uint32_t *fs, uint32_t fsf) {
     const uint32_t sel = op11 & kLaneSelMask;
     const float one = vin(fs[fsf & kLaneSelMask]);
-    if (op11 >= kEsaddOp && op11 <= kErlengOp)
+    if (op11 >= kEsaddOp && op11 <= kErlengOp) {
         efu_length(v, sel, fs);
-    else if (op11 >= kEatanXyOp && op11 <= kEsumOp)
+    } else if (op11 >= kEatanXyOp && op11 <= kEsumOp) {
         efu_atan_sum(v, sel, fs);
-    else if (op11 >= kEsqrtOp && op11 <= kEwaitOp)
+    } else if (op11 >= kEsqrtOp && op11 <= kEwaitOp) {
         efu_root(v, sel, one);
-    else if (op11 >= kEsinOp && op11 <= kEexpOp)
+    } else if (op11 >= kEsinOp && op11 <= kEexpOp) {
         efu_trans(v, sel, one);
-    else
+    } else {
         efu_unserved(op11);
+    }
 }
 
 /** Divide a by b into Q and set the invalid and divide by zero flags the way the VU does. */
@@ -122,8 +126,9 @@ inline void q_divide(VU1 *v, float a, float b) {
 /** Take the square root of the magnitude of b into Q, flagging a negative operand as invalid. */
 inline void q_sqrt(VU1 *v, float b) {
     v->status &= ~kDivStatusMask;
-    if (b < 0.0f)
+    if (b < 0.0f) {
         v->status |= kInvalidFlags;
+    }
     v->q = std::sqrt(std::fabs(b));
 }
 
@@ -135,8 +140,9 @@ inline void q_rsqrt(VU1 *v, float a, float b) {
         v->q = bf(((fb(a) ^ fb(b)) & kSignBit) | kMaxFloatBits);
         return;
     }
-    if (b < 0.0f)
+    if (b < 0.0f) {
         v->status |= kInvalidFlags;
+    }
     uint32_t mac = 0;
     v->q = bf(norm(a / std::sqrt(std::fabs(b)), 0, mac));
 }

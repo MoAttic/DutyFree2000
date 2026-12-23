@@ -191,8 +191,9 @@ static int passes(float value, float min, int inclusive) {
 
 /** Fills the per second rates of one row. */
 static void rateRow(PlayerStats *row, int n, float seconds) {
-    for (int j = 0; j < n; j++)
+    for (int j = 0; j < n; j++) {
         row->characters[j][kCharacterRate] = row->characters[j][kCharacterKills] / seconds;
+    }
     if (row->values[kStat47] != 0.0f) {
         row->values[kStat49] = row->values[kStat48] / row->values[kStat47];
         row->values[kStat51] = row->values[kStat50] / row->values[kStat47];
@@ -225,20 +226,24 @@ static void rates(const MedalMatch *m) {
     PlayerStats *rows = m->rows;
     int n = m->participants, players = m->players;
     float seconds = m->elapsed, weighted[kMedalRows];
-    if (seconds == 0.0f)
+    if (seconds == 0.0f) {
         seconds = kMinSeconds;
+    }
 
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         rateRow(&rows[i], n, seconds);
+    }
     float total = gunTotals(m, seconds, weighted);
     for (int j = 0; j < n; j++) {
         float value = 0.0f;
-        if (total != 0.0f)
+        if (total != 0.0f) {
             value = weighted[j] / (total / (float)n);
+        }
         rows[j].values[kStat42] = value;
     }
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         rows[i].values[kStat58] = 0.0f;
+    }
     for (int i = 0; i < players; i++) {
         for (int j = 0; j < players; j++) {
             rows[i].values[kStat58] += rows[j].characters[i][kCharacterRate];
@@ -252,14 +257,16 @@ static void scoreLeaders(const MedalMatch *m, MedalScores *scores) {
     for (size_t k = 0; k < sizeof kLeaderRules / sizeof kLeaderRules[0]; k++) {
         const LeaderRule *r = &kLeaderRules[k];
         int i = maximum(rows, r->pick, scopeRows(m, r->scope));
-        if (i >= 0 && passes(rows[i].values[r->check], r->min, r->inclusive))
+        if (i >= 0 && passes(rows[i].values[r->check], r->min, r->inclusive)) {
             scores[i][r->medal] = 1.0f;
+        }
     }
     for (size_t k = 0; k < sizeof kGatedLeaderRules / sizeof kGatedLeaderRules[0]; k++) {
         const GatedLeaderRule *r = &kGatedLeaderRules[k];
         int i = maximum(rows, r->pick, m->players);
-        if (i >= 0 && rows[i].values[kStat8] > r->gateMin && rows[i].values[r->check] > r->min)
+        if (i >= 0 && rows[i].values[kStat8] > r->gateMin && rows[i].values[r->check] > r->min) {
             scores[i][r->medal] = 1.0f;
+        }
     }
 }
 
@@ -268,13 +275,17 @@ static void scoreThresholds(const MedalMatch *m, MedalScores *scores) {
     PlayerStats *rows = m->rows;
     for (size_t k = 0; k < sizeof kThresholdRules / sizeof kThresholdRules[0]; k++) {
         const ThresholdRule *r = &kThresholdRules[k];
-        for (int i = 0; i < scopeRows(m, r->scope); i++)
-            if (passes(rows[i].values[r->stat], r->min, r->inclusive))
+        for (int i = 0; i < scopeRows(m, r->scope); i++) {
+            if (passes(rows[i].values[r->stat], r->min, r->inclusive)) {
                 scores[i][r->medal] = 1.0f;
+            }
+        }
     }
-    for (int i = 0; i < m->participants; i++)
-        if (rows[i].values[0] == 0.0f)
+    for (int i = 0; i < m->participants; i++) {
+        if (rows[i].values[0] == 0.0f) {
             scores[i][kMedal40] = 1.0f;
+        }
+    }
 }
 
 /** Awards the medals that need the field average of a stat to be positive. */
@@ -283,14 +294,16 @@ static void scoreAverages(const MedalMatch *m, MedalScores *scores) {
     int n = m->participants;
     float avg25 = mean(rows, kStat25, n);
     for (int i = 0; i < n; i++) {
-        if (avg25 > 0.0f && rows[i].values[kStat25] >= kAverageGateMin)
+        if (avg25 > 0.0f && rows[i].values[kStat25] >= kAverageGateMin) {
             scores[i][kMedal14] = 1.0f;
+        }
     }
     float avg32 = mean(rows, kStat32, n);
     for (int i = 0; i < n; i++) {
         if (avg32 > 0.0f && rows[i].values[kStat32] >= kAverageGateMin &&
-            util_ratio(rows[i].values[kStat32], rows[i].values[kStat8]) >= kFightRatioMin)
+            util_ratio(rows[i].values[kStat32], rows[i].values[kStat8]) >= kFightRatioMin) {
             scores[i][kMedal15] = 1.0f;
+        }
     }
 }
 
@@ -300,12 +313,14 @@ static void scoreStreaks(const MedalMatch *m, MedalScores *scores) {
     for (size_t k = 0; k < sizeof kStreakRules / sizeof kStreakRules[0]; k++) {
         const StreakRule *r = &kStreakRules[k];
         int i = maximum(rows, r->stat, m->participants);
-        if (i < 0 || !(rows[i].values[r->stat] > r->min))
+        if (i < 0 || !(rows[i].values[r->stat] > r->min)) {
             continue;
+        }
         scores[i][r->leader] = 1.0f;
         for (i = 0; i < m->players; i++) {
-            if (m->elapsed > kLaggardAfterSeconds && rows[i].values[r->stat] < 1.0f)
+            if (m->elapsed > kLaggardAfterSeconds && rows[i].values[r->stat] < 1.0f) {
                 scores[i][r->laggard] = 1.0f;
+            }
         }
     }
 }
@@ -318,24 +333,28 @@ static void scorePace(const MedalMatch *m, MedalScores *scores) {
     for (int i = 0; i < n; i++) {
         float value = rows[i].values[kStat46];
         float ratio = 0.0f;
-        if (avg46 > 0.0f)
+        if (avg46 > 0.0f) {
             ratio = value / avg46;
+        }
         if (ratio > 0.0f) {
             scores[i][kMedal21] = (1.0f / ratio) * 0.5f;
-            if (i < players)
+            if (i < players) {
                 scores[i][kMedal20] = (1.0f / ratio) * kPaceScale * rows[i].values[kStat59];
+            }
         }
     }
     // The guest starts the second sum with the first average.
     float avgAll = avg46;
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         avgAll += rows[i].values[kStat46];
+    }
     avgAll /= (float)n;
     for (int i = 0; i < n; i++) {
         float value = rows[i].values[kStat46];
         float score = 0.0f;
-        if (avgAll > 0.0f)
+        if (avgAll > 0.0f) {
             score = value / avgAll;
+        }
         scores[i][kMedal42] = scores[i][kMedal22] = score * kShareScale;
     }
 }
@@ -345,33 +364,40 @@ static void scoreRates(const MedalMatch *m, MedalScores *scores) {
     PlayerStats *rows = m->rows;
     int n = m->participants, players = m->players;
     float avgKills = mean(rows, 0, n);
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         scores[i][kMedal23] = rows[i].values[kStat49] * kKillRateScale;
-    for (int i = 0; i < players; i++)
+    }
+    for (int i = 0; i < players; i++) {
         scores[i][kMedal24] = rows[i].values[kStat51] * kHitRateScale;
+    }
     if (players >= 2) {
-        for (int i = 0; i < players; i++)
+        for (int i = 0; i < players; i++) {
             scores[i][kMedal27] = (1.0f - rows[i].values[kStat58]) * kHitRateScale;
+        }
     }
     for (int i = 0; i < players; i++) {
         if (scores[i][kMedal27] >= 1.0f && rows[i].values[0] > avgKills) {
             scores[i][kMedal41] = scores[i][kMedal26] = 1.0f;
         }
     }
-    for (int i = 0; i < players; i++)
+    for (int i = 0; i < players; i++) {
         scores[i][kMedal28] = rows[i].values[kStat55] * kStreakScale;
-    for (int i = 0; i < n; i++)
+    }
+    for (int i = 0; i < n; i++) {
         scores[i][kMedal37] = scores[i][kMedal29] =
             util_ratio(1.0f, rows[i].values[kStat42]) - 1.0f + kShareOffset;
-    for (int i = 0; i < n; i++)
+    }
+    for (int i = 0; i < n; i++) {
         scores[i][kMedal30] = (rows[i].values[kStat42] - 1.0f) * 0.5f + kShareOffset;
+    }
 }
 
 /** Awards the rank medal to the row with the highest rank stat when the flags allow it. */
 static void scoreRank(const MedalMatch *m, MedalScores *scores) {
     PlayerStats *rows = m->rows;
-    if (m->flags & kFlagNoRank)
+    if (m->flags & kFlagNoRank) {
         return;
+    }
     float high = 0.0f;
     int j = -1;
     for (int i = 0; i < m->participants; i++) {
@@ -380,8 +406,9 @@ static void scoreRank(const MedalMatch *m, MedalScores *scores) {
             j = i;
         }
     }
-    if (j >= 0 && m->rank(m->guest, j))
+    if (j >= 0 && m->rank(m->guest, j)) {
         scores[j][kMedal31] = 1.0f;
+    }
 }
 
 /** Awards the medals that only two match modes unlock. */
@@ -390,11 +417,13 @@ static void scoreModes(const MedalMatch *m, MedalScores *scores) {
     int n = m->participants;
     if (m->mode == kModeLastStand) {
         int i = maximum(rows, kStat38, n);
-        if (i >= 0 && rows[i].values[kStat38] >= kModeLeaderMin)
+        if (i >= 0 && rows[i].values[kStat38] >= kModeLeaderMin) {
             scores[i][kMedal33] = 1.0f;
+        }
     }
-    if (m->mode != kModeSpecial && m->mode != kModeLastStand)
+    if (m->mode != kModeSpecial && m->mode != kModeLastStand) {
         return;
+    }
     int bestScore = -1, winner = -1;
     for (int i = 0; i < n; i++) {
         if (rows[i].values[kStat39] >= (float)bestScore) {
@@ -402,8 +431,9 @@ static void scoreModes(const MedalMatch *m, MedalScores *scores) {
             winner = i;
         }
     }
-    if (bestScore >= kModeWinMin)
+    if (bestScore >= kModeWinMin) {
         scores[winner][kMedal34] = 1.0f;
+    }
     int low = kLowSentinel, j = -1;
     for (int i = 0; i < n; i++) {
         if (rows[i].values[kStat39] <= (float)low) {
@@ -411,8 +441,9 @@ static void scoreModes(const MedalMatch *m, MedalScores *scores) {
             j = i;
         }
     }
-    if (j >= 0 && rows[j].values[0] < mean(rows, 0, n))
+    if (j >= 0 && rows[j].values[0] < mean(rows, 0, n)) {
         scores[j][kMedal35] = 1.0f;
+    }
 }
 
 /** Awards the spread medal to a row whose kills fall on one victim and the victim medal. */
@@ -420,16 +451,19 @@ static void scoreSpread(const MedalMatch *m, MedalScores *scores, int i) {
     PlayerStats *rows = m->rows;
     int n = m->participants;
     int count = 0;
-    for (int j = 0; j < n; j++)
+    for (int j = 0; j < n; j++) {
         count = (int)((float)count + rows[i].characters[j][kCharacterPairs]);
+    }
     float average = (float)(count / n);
-    if (!(average > 0.0f))
+    if (!(average > 0.0f)) {
         return;
+    }
     for (int j = 0; j < n; j++) {
         if (rows[i].characters[j][kCharacterPairs] / average > kSpreadRatioMin) {
             scores[i][kMedal39] = 1.0f;
-            if (rows[j].values[1] > kSpreadVictimMin && i < m->players)
+            if (rows[j].values[1] > kSpreadVictimMin && i < m->players) {
                 scores[j][kMedal38] = 1.0f;
+            }
         }
     }
 }
@@ -439,12 +473,15 @@ static void scoreRivals(const MedalMatch *m, MedalScores *scores) {
     PlayerStats *rows = m->rows;
     int n = m->participants;
     for (int i = 0; i < n; i++) {
-        if (rows[i].values[0] >= kSpreadKillsMin && n >= kMinPlayersForSpread)
+        if (rows[i].values[0] >= kSpreadKillsMin && n >= kMinPlayersForSpread) {
             scoreSpread(m, scores, i);
+        }
     }
-    for (int i = 0; i < n; i++)
-        if (scores[i][kMedal39] != 0.0f)
+    for (int i = 0; i < n; i++) {
+        if (scores[i][kMedal39] != 0.0f) {
             scores[i][kMedal38] = 0.0f;
+        }
+    }
 }
 
 /** Awards the medals for the fastest times and the headshot leader. */
@@ -452,15 +489,18 @@ static void scoreTimed(const MedalMatch *m, MedalScores *scores) {
     PlayerStats *rows = m->rows;
     int n = m->participants, players = m->players;
     int fastest = dfs_statExtreme(column(rows, kStat66, n), n, m->limit, 0);
-    if (fastest >= 0 && n >= kMinPlayersForTimes)
+    if (fastest >= 0 && n >= kMinPlayersForTimes) {
         scores[fastest][kMedal44] = 1.0f;
+    }
     int i = maximum(rows, kStat67, n);
-    if (i >= 0 && n >= kMinPlayersForTimes && rows[i].values[kStat67] > kTimeLeaderMin)
+    if (i >= 0 && n >= kMinPlayersForTimes && rows[i].values[kStat67] > kTimeLeaderMin) {
         scores[i][kMedal46] = scores[i][kMedal45] = 1.0f;
+    }
     i = maximum(rows, kStat68, players);
     if (i >= 0 && rows[i].values[kStat68] > kHeadshotMin &&
-        util_ratio(rows[i].values[kStat68], rows[i].values[0]) > kHeadshotRatioMin)
+        util_ratio(rows[i].values[kStat68], rows[i].values[0]) > kHeadshotRatioMin) {
         scores[i][kMedal47] = 1.0f;
+    }
 }
 
 /** Scores every medal for every row of the match. */
@@ -481,9 +521,11 @@ static void score(const MedalMatch *m, MedalScores *scores) {
 static int used(const MedalMatch *m, int slot, int player, int candidate) {
     for (int k = 0; k <= slot; k++) {
         int end = k == slot ? player : m->players;
-        for (int i = 0; i < end; i++)
-            if (m->medals[i][k] == candidate)
+        for (int i = 0; i < end; i++) {
+            if (m->medals[i][k] == candidate) {
                 return 1;
+            }
+        }
     }
     return 0;
 }
@@ -496,12 +538,14 @@ static void drawMedal(const MedalMatch *m, MedalScores *scores, int slot, int i)
         for (int tries = 0; row[slot] == -1 && tries < kDrawTries; tries++) {
             int candidate = (int)(util_newrnd(m->seed, m->count) % kMedalCount);
             if (scores[i][candidate] >= 1 && !used(m, slot, i, candidate) &&
-                (!slot || row[slot - 1] != -1))
+                (!slot || row[slot - 1] != -1)) {
                 row[slot] = candidate;
+            }
         }
     }
-    if (m->participants == 1)
+    if (m->participants == 1) {
         row[slot] = util_newrnd(m->seed, m->count) % kSoloOdds == 0 && !slot ? kSoloMedal : -1;
+    }
     m->awards[i][slot] = row[slot] < 0 && slot ? 0 : m->name(m->guest, row[slot]);
 }
 
@@ -509,23 +553,28 @@ static void drawMedal(const MedalMatch *m, MedalScores *scores, int slot, int i)
 static void dedupeAwards(const MedalMatch *m) {
     for (int i = 0; i < m->players; i++) {
         uint32_t *a = m->awards[i];
-        if (a[0] == a[1])
+        if (a[0] == a[1]) {
             a[1] = 0;
-        if (a[1] == a[2] || a[0] == a[2])
+        }
+        if (a[1] == a[2] || a[0] == a[2]) {
             a[2] = 0;
+        }
     }
 }
 
 /** Scores the medals of a match and draws up to three of them for every player. */
 void dfs_calcMedals(const MedalMatch *m) {
-    if (m->participants <= 0)
+    if (m->participants <= 0) {
         return;
+    }
     rates(m);
     MedalScores scores[kMedalRows] = {0};
     score(m, scores);
     // Draw slot by slot. Failed later slots still advance the guest RNG.
-    for (int slot = 0; slot < kMedalSlots; slot++)
-        for (int i = 0; i < m->players; i++)
+    for (int slot = 0; slot < kMedalSlots; slot++) {
+        for (int i = 0; i < m->players; i++) {
             drawMedal(m, scores, slot, i);
+        }
+    }
     dedupeAwards(m);
 }

@@ -39,10 +39,12 @@ enum { kReserveNone = -1, kReserveDenied = 0, kReservePlaced = 1 };
 
 /** Scales a particle count by the split screen the players share. */
 float dfs_particleScale(int players) {
-    if (players == kTwoPlayers)
+    if (players == kTwoPlayers) {
         return 0.5f;
-    if (players == kThreePlayers || players == kFourPlayers)
+    }
+    if (players == kThreePlayers || players == kFourPlayers) {
         return kQuarterParticleScale;
+    }
     return 1.0f;
 }
 
@@ -70,11 +72,13 @@ static int palettePosition(TextureBuffer *buffer, uint32_t *position) {
             freePage = i;
             break;
         }
-        if (freePage < 0 && !(p->flags & kPageFlagsTaken))
+        if (freePage < 0 && !(p->flags & kPageFlagsTaken)) {
             freePage = i;
+        }
     }
-    if (freePage < 0)
+    if (freePage < 0) {
         return 0;
+    }
     TexturePage *p = buffer->pages + freePage;
     p->flags |= 1;
     *position = (buffer->start + (uint32_t)freePage) * kSlotsPerPage + p->used * kPaletteRowSlots;
@@ -92,13 +96,15 @@ static int pageSpan(const TextureSize *size) {
 /** Finds the first free slot of a page that already holds the layout, or minus one. */
 static int sharedOffset(const TexturePage *p, const TextureSize *size, uint32_t layout,
                         uint32_t *bits) {
-    if (!(p->flags & 2) || p->layout != layout || p->used == UINT32_MAX)
+    if (!(p->flags & 2) || p->layout != layout || p->used == UINT32_MAX) {
         return -1;
+    }
     for (int j = 0; j < TextureOrderSlots; ++j) {
         unsigned offset = size->order[j];
         *bits = size->mask >> (offset & kSlotShiftMask);
-        if (!(p->used & *bits))
+        if (!(p->used & *bits)) {
             return (int)offset;
+        }
     }
     return -1;
 }
@@ -110,10 +116,12 @@ static int reserveShared(TextureBuffer *buffer, const TextureSize *size, uint32_
         TexturePage *p = buffer->pages + i;
         uint32_t bits = 0;
         int offset = sharedOffset(p, size, layout, &bits);
-        if (offset < 0)
+        if (offset < 0) {
             continue;
-        if (span > TexturePageCount - i)
+        }
+        if (span > TexturePageCount - i) {
             return kReserveDenied;
+        }
         *position = (buffer->start + (uint32_t)i) * kSlotsPerPage + (unsigned)offset;
         for (int k = 0; k < span; ++k) {
             p[k].used |= bits;
@@ -127,9 +135,11 @@ static int reserveShared(TextureBuffer *buffer, const TextureSize *size, uint32_
 
 /** Finds the first page that is neither used nor claimed by a palette, or minus one. */
 static int firstFreePage(const TextureBuffer *buffer) {
-    for (int i = 0; i < buffer->count; ++i)
-        if (!(buffer->pages[i].flags & kPageFlagsTaken))
+    for (int i = 0; i < buffer->count; ++i) {
+        if (!(buffer->pages[i].flags & kPageFlagsTaken)) {
             return i;
+        }
+    }
     return -1;
 }
 
@@ -138,35 +148,43 @@ static int reserve(TextureBuffer *buffer, const TextureSize *size, uint32_t layo
                    uint32_t *position) {
     int span = pageSpan(size);
     int shared = reserveShared(buffer, size, layout, span, position);
-    if (shared != kReserveNone)
+    if (shared != kReserveNone) {
         return shared == kReservePlaced;
+    }
     int first = firstFreePage(buffer);
-    if (first < 0 || span > TexturePageCount - first)
+    if (first < 0 || span > TexturePageCount - first) {
         return 0;
+    }
     *position = (buffer->start + (uint32_t)first) * kSlotsPerPage;
-    for (int k = 0; k < span; ++k)
+    for (int k = 0; k < span; ++k) {
         buffer->pages[first + k] = (TexturePage){size->mask, 2, layout};
+    }
     return 1;
 }
 
 /** Chooses where the next texture goes in the buffer and records the size class it used. */
 int dfs_nextPosition(TextureBuffer *buffer, const TextureSize *sizes, uint32_t base,
                      uint32_t *texture, int palette) {
-    if (palette)
+    if (palette) {
         return palettePosition(buffer, texture + kTexturePaletteWord);
+    }
     unsigned shift = !(texture[kTextureFormatWord] & 1);
     int32_t width = (int32_t)(texture[kTextureWidthWord] << shift);
     int32_t height =
         (int32_t)((1u << shift) << (util_PowerOf2(texture[kTextureSizeWord] >> kTextureSizeShift) &
                                     kSlotShiftMask));
-    if (width < kTextureMinEdge)
+    if (width < kTextureMinEdge) {
         width = kTextureMinEdge;
-    if (height < kTextureMinEdge)
+    }
+    if (height < kTextureMinEdge) {
         height = kTextureMinEdge;
-    for (int i = 0; i < kTextureSizeClasses; ++i)
-        if (sizes[i].width == width && sizes[i].height == height)
+    }
+    for (int i = 0; i < kTextureSizeClasses; ++i) {
+        if (sizes[i].width == width && sizes[i].height == height) {
             return reserve(buffer, sizes + i, base + (uint32_t)i * (uint32_t)sizeof(TextureSize),
                            texture + kTextureReserveWord);
+        }
+    }
     texture[kTextureReserveWord] = 0;
     return 1;
 }

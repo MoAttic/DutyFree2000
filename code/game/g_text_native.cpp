@@ -52,15 +52,17 @@ void Call::textSelect() {
 void Call::GetXOffset() {
     auto glyph = [&](uint32_t p) -> uint32_t {
         uint8_t c = *memory<uint8_t>(p);
-        if (globals.ascii8to7 && (c & kAsciiHighBit))
+        if (globals.ascii8to7 && (c & kAsciiHighBit)) {
             c = *memory<uint8_t>(globals.ascii8to7 + (c & kAsciiMask));
+        }
         return c - kFirstGlyphCode;
     };
     auto font = word(globals.curfont);
     auto extra = word(font + kFontExtraOffset), grid = word(font + kFontGridOffset);
     auto first = glyph(arg(0));
-    if (first >= kGlyphCount || !extra)
+    if (first >= kGlyphCount || !extra) {
         return result(0);
+    }
     auto offset = word(extra + first * kGlyphEntryBytes + kGlyphWidthOffset);
     if (grid) {
         auto next = glyph(arg(0) + 1);
@@ -68,8 +70,9 @@ void Call::GetXOffset() {
             auto index =
                 word(extra + first * kGlyphEntryBytes + kGlyphKernOffset) * kGlyphGridColumns +
                 word(extra + next * kGlyphEntryBytes);
-            if (!globals.ascii8to7 || index < kGlyphGridEntries)
+            if (!globals.ascii8to7 || index < kGlyphGridEntries) {
                 offset += word(grid + index * kWordBytes);
+            }
         }
     }
     result(offset);
@@ -99,18 +102,20 @@ void Call::gameGetTeamName() {
         return;
     }
     auto entry = globals.teamdata - kTeamEntryBytes + kTeamEntryBytes * team;
-    if (globals.languages)
+    if (globals.languages) {
         result(nestedCall(globals.vafmt, kVafmtFrameBytes,
                           {globals.teamFormat, languageText(kTeamNameFormatKey),
                            languageText(static_cast<uint32_t>(*memory<int16_t>(entry)))}));
-    else
+    } else {
         result(nestedCall(globals.vafmt, kVafmtFrameBytes, {globals.teamFormat, word(entry)}));
+    }
 }
 /** Formats a time for the bag tag display. */
 void Call::gameFormatBagTagTime() {
-    if (!arg(0))
+    if (!arg(0)) {
         return result(globals.languages ? languageText(kNoTimeTextKey)
                                         : globals.teamFormat + kNoTimeFormatOffset);
+    }
     auto t = dfs_gameTime(sarg(0), static_cast<int>(globals.frameRate));
     result(nestedCall(globals.vafmt, kVafmtFrameBytes,
                       {globals.bagFormat,
@@ -119,9 +124,10 @@ void Call::gameFormatBagTagTime() {
 }
 /** Formats a game time as hours, minutes and seconds into the shared time string. */
 void Call::gameFormatTime() {
-    if (!arg(0))
+    if (!arg(0)) {
         return result(globals.languages ? languageText(kNoTimeTextKey)
                                         : globals.teamFormat + kNoTimeFormatOffset);
+    }
     auto t = dfs_gameTime(sarg(0), static_cast<int>(globals.frameRate));
     auto out = globals.timeString;
     *memory<char>(out) = 0;
@@ -131,14 +137,17 @@ void Call::gameFormatTime() {
     };
     auto hours =
         globals.teamFormat + (globals.languages ? kHoursOffsetLocalized : kHoursOffsetPlain);
-    if (t.hours > 0)
+    if (t.hours > 0) {
         append({hours, uint32_t(t.hours)});
-    if (t.hours || t.minutes > 0)
+    }
+    if (t.hours || t.minutes > 0) {
         append({hours + kFormatMinutesOffset, uint32_t(t.minutes % kMinutesPerHour)});
-    if (globals.languages)
+    }
+    if (globals.languages) {
         append({hours + kFormatSecondsOffset, uint32_t(t.seconds), uint32_t(t.tenths),
                 languageText(kSecondsTextKey)});
-    else
+    } else {
         append({globals.bagFormat + kFormatSecondsOffset, uint32_t(t.seconds), uint32_t(t.tenths)});
+    }
     result(out);
 }

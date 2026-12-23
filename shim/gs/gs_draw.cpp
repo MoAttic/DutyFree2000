@@ -42,10 +42,12 @@ constexpr int kBitsPerByte = 8;
 
 /** Gives how many vertices a primitive type needs before it can draw. */
 int vertices_needed(int type) {
-    if (type == kPoint)
+    if (type == kPoint) {
         return 1;
-    if (type == kLine || type == kLineStrip || type == kSprite)
+    }
+    if (type == kLine || type == kLineStrip || type == kSprite) {
         return 2;
+    }
     return kMaxVertices;
 }
 
@@ -126,8 +128,9 @@ void queue_vertex(int type, const renderer::GsVertex &v) {
 renderer::GsTexture texture_of(const Target &T) {
     renderer::GsTexture x{};
     x.enabled = T.tme;
-    if (!T.tme)
+    if (!T.tme) {
         return x;
+    }
     const Tex &t = T.tex;
     const TexLevel &base = t.levels[0];
     x.psm = t.psm;
@@ -143,10 +146,12 @@ renderer::GsTexture texture_of(const Target &T) {
     x.tcc = t.tcc;
     x.mag_linear = t.mag_linear;
     x.lod_bias = t.lod_bias;
-    for (int i = 0; i <= t.max_level; ++i)
+    for (int i = 0; i <= t.max_level; ++i) {
         x.levels[i] = t.levels[i].handle;
-    for (int i = t.max_level + 1; i < kMipLevels; ++i)
+    }
+    for (int i = t.max_level + 1; i < kMipLevels; ++i) {
         x.levels[i] = renderer::kNoTexture;
+    }
     x.tbp = base.tbp;
     x.tbw = base.tbw;
     x.width = base.w;
@@ -158,8 +163,9 @@ renderer::GsTexture texture_of(const Target &T) {
 void emit_primitive(const Ctx &c, int type) {
     const bool tme = (c.prim >> kPrimTexture) & 1, abe = (c.prim >> kPrimBlend) & 1,
                fge = (c.prim >> kPrimFog) & 1;
-    if (tme && !g_clut_valid[c.c])
+    if (tme && !g_clut_valid[c.c]) {
         load_clut(c.c, c.tex0);
+    }
     const Target T = make_target(c, tme, abe, fge);
     renderer::GsDraw draw{};
     draw.kind = primitive_of(type);
@@ -184,8 +190,9 @@ void draw_vertex_kick(int reg, bool kick) {
     const Ctx c = context();
     const int type = static_cast<int>(field_of(c.prim, kPrimType));
     queue_vertex(type, read_vertex(c, reg));
-    if (g_n < vertices_needed(type) || !kick)
+    if (g_n < vertices_needed(type) || !kick) {
         return;
+    }
     record_fbp_field(c);
     ++gs_prims_drawn;
     ++g_kinds[type];
@@ -196,8 +203,9 @@ void draw_vertex_kick(int reg, bool kick) {
     }
     emit_primitive(c, type);
     const bool strip = type == kLineStrip || type == kTriangleStrip || type == kTriangleFan;
-    if (!strip)
+    if (!strip) {
         g_n = 0;
+    }
 }
 
 /** Derives the mip descriptors and loads the CLUT when TEX0 is written with a load mode. */
@@ -227,16 +235,18 @@ void draw_tex0_written(int ctx, uint64_t tex0) {
         gs_reg[ctx ? R_MIPTBP1_2 : R_MIPTBP1_1] = mip;
     }
     int cld = static_cast<int>(field_of(tex0, kTex0Cld));
-    if (cld == 0)
+    if (cld == 0) {
         return;
+    }
     load_clut(ctx, tex0);
 }
 
 /** Prints the drawing counters and the counters of the renderer bridge. */
 void draw_report(FILE *f) {
     std::fprintf(f, "draw: prims by type");
-    for (int kind = kPoint; kind <= kSprite; ++kind)
+    for (int kind = kPoint; kind <= kSprite; ++kind) {
         std::fprintf(f, " %s %llu", kKindNames[kind], (unsigned long long)g_kinds[kind]);
+    }
     std::fprintf(f, ", frames captured %llu\n", (unsigned long long)renderer::captured());
     renderer::gs_gpu_report(f);
 }

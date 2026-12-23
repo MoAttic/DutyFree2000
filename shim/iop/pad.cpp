@@ -215,8 +215,9 @@ bool multitap(unsigned port) {
 
 /** Maps a port and slot pair to the player index that drives it. */
 unsigned port_player(unsigned port, unsigned slot) {
-    if (multitap(0))
+    if (multitap(0)) {
         return port == 0 ? slot : kNoPlayer;
+    }
     return slot == 0 ? port : kNoPlayer;
 }
 
@@ -254,12 +255,14 @@ void fill_half(uint32_t half, bool connected, uint32_t frame, const PadInput &in
     uint16_t buttons = (uint16_t)~input.buttons;
     h[kButtonOffset] = (uint8_t)buttons;
     h[kButtonOffset + 1] = (uint8_t)(buttons >> kByteBits);
-    for (uint32_t i = 0; i < kAxisCount; ++i)
+    for (uint32_t i = 0; i < kAxisCount; ++i) {
         h[kAxisOffset + i] = input.axes[i];
+    }
     // Pressure bytes follow the eight-byte digital/analog prefix in DualShock mode.
-    for (uint32_t i = 0; i < kPressureCount; ++i)
+    for (uint32_t i = 0; i < kPressureCount; ++i) {
         h[kPressureOffset + i] =
             (input.buttons & (1u << (i + kPressureButtonShift))) ? kPressureFull : 0;
+    }
     fill_layout(h);
     guest::wr32(half + kFrameOffset, frame);
     guest::wr32(half + kLengthOffset, kDataLength);
@@ -298,10 +301,12 @@ uint32_t multitap_value(uint32_t id, uint32_t send) {
 
 /** Answers a multitap call and always reports it served. */
 bool serve_multitap(const IopCall &rpc) {
-    if (rpc.fn != kMtapFunction)
+    if (rpc.fn != kMtapFunction) {
         shim_missing("multitap function " + std::to_string(rpc.fn) + " is unsupported");
-    if (!rpc.send || !rpc.recv || rpc.ssize < kMtapSendMin || rpc.rsize < kMtapReceiveMin)
+    }
+    if (!rpc.send || !rpc.recv || rpc.ssize < kMtapSendMin || rpc.rsize < kMtapReceiveMin) {
         return true;
+    }
     guest::wr32(rpc.recv + kMtapReplyOffset, multitap_value(rpc.id, rpc.send));
     return true;
 }
@@ -313,32 +318,38 @@ struct PadCall {
 
 /** Writes a result word at an offset when the receive buffer can hold it. */
 void reply_at(const PadCall &c, uint32_t offset, uint32_t value) {
-    if (c.recv && c.rsize >= offset + kCommandBytes)
+    if (c.recv && c.rsize >= offset + kCommandBytes) {
         guest::wr32(c.recv + offset, value);
+    }
 }
 
 /** Writes the head result word. */
 void reply_head(const PadCall &c, uint32_t value) {
-    if (c.recv && c.rsize >= kHeadReplyBytes)
+    if (c.recv && c.rsize >= kHeadReplyBytes) {
         guest::wr32(c.recv + kHeadResultOffset, value);
+    }
 }
 
 /** Writes the tail result word. */
 void reply_tail(const PadCall &c, uint32_t value) {
-    if (c.recv && c.rsize >= kTailReplyBytes)
+    if (c.recv && c.rsize >= kTailReplyBytes) {
         guest::wr32(c.recv + kTailResultOffset, value);
+    }
 }
 
 /** Opens the port named by the call and primes both halves of its buffer. */
 void cmd_port_open(const PadCall &c) {
-    if (c.ssize < kOpenSendMin || c.rsize < kTailReplyBytes)
+    if (c.ssize < kOpenSendMin || c.rsize < kTailReplyBytes) {
         return;
+    }
     uint32_t port = guest::rd32(c.send + kPortArg), slot = guest::rd32(c.send + kSlotArg),
              buf = guest::rd32(c.send + kBufferArg);
-    if (c.id == kPadServerB)
+    if (c.id == kPadServerB) {
         port = 1;
-    if (port >= kPortCount || slot >= kSlotCount || !buf)
+    }
+    if (port >= kPortCount || slot >= kSlotCount || !buf) {
         return;
+    }
     Port &p = g_ports[port_index(port, slot)];
     p = {true, buf, port, slot};
     std::memset(ram_ptr(buf), 0, kBufferBytes);
@@ -357,9 +368,10 @@ void cmd_set_act_direct(const PadCall &c) {
     if (c.ssize >= kActuatorSendMin) {
         const unsigned port = c.id == kPadServerB ? 1 : guest::rd32(c.send + kPortArg);
         const unsigned player = port_player(port, guest::rd32(c.send + kSlotArg));
-        if (port < kPortCount && pad_connected(player))
+        if (port < kPortCount && pad_connected(player)) {
             pad_rumble(player, ram_ptr(c.send)[kSmallMotorOffset],
                        ram_ptr(c.send)[kLargeMotorOffset]);
+        }
     }
     reply_tail(c, 1);
 }
@@ -369,16 +381,18 @@ void call_port_slot(const PadCall &c, uint32_t port_min, uint32_t slot_min, uint
                     uint32_t *slot) {
     *port = c.ssize >= port_min ? guest::rd32(c.send + kPortArg) : kPortCount;
     *slot = c.ssize >= slot_min ? guest::rd32(c.send + kSlotArg) : kSlotCount;
-    if (c.id == kPadServerB)
+    if (c.id == kPadServerB) {
         *port = 1;
+    }
 }
 
 /** Closes the port named by the call. */
 void cmd_port_close(const PadCall &c) {
     uint32_t port, slot;
     call_port_slot(c, kCloseSendMin, kCloseSendMin, &port, &slot);
-    if (port < kPortCount && slot < kSlotCount)
+    if (port < kPortCount && slot < kSlotCount) {
         g_ports[port_index(port, slot)].open = false;
+    }
     reply_head(c, 1);
 }
 
@@ -458,22 +472,28 @@ int pad_init(const char *list, const char *window) {
 void pad_tick() {
     uint64_t v = k_vblank_count();
     PadInput input = pad_input(v);
-    if (dfs::sys::diagnostics().pad_debug && v % kPadDebugFields == 0)
+    if (dfs::sys::diagnostics().pad_debug && v % kPadDebugFields == 0) {
         std::fprintf(stderr, "pad: debug vsync %llu buttons 0x%x\n", (unsigned long long)v,
                      input.buttons);
-    for (const auto &p : g_ports)
-        if (p.open)
+    }
+    for (const auto &p : g_ports) {
+        if (p.open) {
             refresh_port(p, v, input);
+        }
+    }
 }
 
 bool pad_serve(const IopCall &rpc) {
-    if (is_multitap_id(rpc.id))
+    if (is_multitap_id(rpc.id)) {
         return serve_multitap(rpc);
-    if (rpc.id != kPadServerA && rpc.id != kPadServerB)
+    }
+    if (rpc.id != kPadServerA && rpc.id != kPadServerB) {
         return false;
+    }
     const PadCall call{rpc.id, rpc.send, rpc.ssize, rpc.recv, rpc.rsize};
     const uint32_t cmd = rpc.ssize >= kCommandBytes ? guest::rd32(rpc.send) : kNoCommand;
-    if (serve_ports(call, cmd) || serve_fixed(call, cmd))
+    if (serve_ports(call, cmd) || serve_fixed(call, cmd)) {
         return true;
+    }
     shim_missing("pad command " + std::to_string(cmd) + " is unsupported");
 }

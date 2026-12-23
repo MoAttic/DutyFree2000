@@ -40,8 +40,9 @@ uint32_t g_min_fbp = kNoFbpSeen;
 int field_parity(uint32_t fbp) {
     const int recorded =
         g_fbp_field_init ? g_fbp_field[(fbp / kBlocksPerPage) & kDispfbBaseMask] : -1;
-    if (recorded >= 0)
+    if (recorded >= 0) {
         return recorded;
+    }
     g_min_fbp = std::min(g_min_fbp, fbp);
     return fbp == g_min_fbp ? 0 : 1;
 }
@@ -53,8 +54,9 @@ int field_parity(uint32_t fbp) {
 bool gs_display_decode(dfs::renderer::GsDisplay &out) {
     const bool en1 = gs_pmode & 1, en2 = (gs_pmode >> 1) & 1;
     const int ci = en2 ? 1 : (en1 ? 0 : -1);
-    if (ci < 0)
+    if (ci < 0) {
         return false;
+    }
     const uint64_t fb = gs_dispfb[ci], dp = gs_display[ci];
     const uint32_t fbp = static_cast<uint32_t>(fb & kDispfbBaseMask) * kBlocksPerPage;
     const uint32_t fbw = static_cast<uint32_t>((fb >> kDispfbWidthShift) & kDispfbWidthMask);
@@ -66,8 +68,9 @@ bool gs_display_decode(dfs::renderer::GsDisplay &out) {
               dw = static_cast<int>((dp >> kDisplayWidthShift) & kDisplayWidthMask),
               dh = static_cast<int>((dp >> kDisplayHeightShift) & kDisplayHeightMask);
     const int w = (dw + 1) / (magh + 1), h = (dh + 1) / (magv + 1);
-    if (w <= 0 || h <= 0 || w > kGsCoordSpan || h > kGsCoordSpan || !fbw)
+    if (w <= 0 || h <= 0 || w > kGsCoordSpan || h > kGsCoordSpan || !fbw) {
         return false;
+    }
     const int scissor_rows =
         std::max(static_cast<int>((REG(R_SCISSOR_1) >> kScissorYMaxShift) & kScissorMask),
                  static_cast<int>((REG(R_SCISSOR_2) >> kScissorYMaxShift) & kScissorMask)) +

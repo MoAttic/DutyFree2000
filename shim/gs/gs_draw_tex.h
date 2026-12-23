@@ -36,12 +36,14 @@ inline uint32_t texture_color(const Tex &t, uint32_t px) {
     int cps = t.cps;
     if (cps == PSMCT24 || cps == PSMCT16 || cps == PSMCT16S) {
         uint32_t a8;
-        if (cps == PSMCT24)
+        if (cps == PSMCT24) {
             a8 = t.ta0;
-        else
+        } else {
             a8 = (c >> kAlphaTopBit) ? t.ta1 : t.ta0;
-        if (t.aem && (cps == PSMCT24 ? (c & kRgbMask) == 0 : c == 0))
+        }
+        if (t.aem && (cps == PSMCT24 ? (c & kRgbMask) == 0 : c == 0)) {
             a8 = 0;
+        }
         c = (c & kRgbMask) | a8 << kAlphaShift;
     }
     return c;

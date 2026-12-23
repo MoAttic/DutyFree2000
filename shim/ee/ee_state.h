@@ -258,13 +258,16 @@ inline uint32_t phys(uint32_t a) {
 inline void note(uint32_t a, int width, bool w, uint32_t pc) {
     uint32_t pp = phys(a);
     if (in_range(pp, kVuBase, kGsPrivBase) || is_spr(a) ||
-        in_range(pp, kFifoWindowBase, kFifoWindowEnd))
+        in_range(pp, kFifoWindowBase, kFifoWindowEnd)) {
         return; // memories and FIFOs, not registers
-    if (g_win.size() > kMaxTraceWindows)
+    }
+    if (g_win.size() > kMaxTraceWindows) {
         return;
+    }
     Win &x = g_win[{a, width * 2 + (w ? 1 : 0)}];
-    if (!x.n++)
+    if (!x.n++) {
         x.first_pc = pc;
+    }
 }
 
 /** Remembers where the guest stood and stops the run for a call the shim does not serve. */

@@ -110,8 +110,9 @@ inline uint32_t fb(float f) {
 
 /** Read one lane as an input operand: a denormal reads as a signed zero. */
 inline float vin(uint32_t b) {
-    if (!(b & kExpMask))
+    if (!(b & kExpMask)) {
         b &= kSignBit;
+    }
     return bf(b);
 }
 
@@ -155,14 +156,17 @@ inline uint32_t norm(float r, int lane, uint32_t &mac) {
         b = (b & kSignBit) | kMaxFloatBits;
         mac |= 1u << (kMacOverflowBase - lane);
     } else if (e == 0u) {
-        if (b & kMantissaMask)
+        if (b & kMantissaMask) {
             mac |= 1u << (kMacUnderflowBase - lane);
+        }
         b &= kSignBit;
     }
-    if (!(b & kAbsMask))
+    if (!(b & kAbsMask)) {
         mac |= 1u << (kMacZeroBase - lane);
-    if (b >> kSignShift)
+    }
+    if (b >> kSignShift) {
         mac |= 1u << (kMacSignBase - lane);
+    }
     return b;
 }
 
@@ -182,14 +186,17 @@ inline void norm4_store_slow(VU1 *v, __m128 vres, const Store &st, bool flags) {
     _mm_store_ps(tmp, vres);
     uint32_t mac = 0;
     for (int i = 0; i < kLanes; ++i) {
-        if (!lane_on(st.dest, i))
+        if (!lane_on(st.dest, i)) {
             continue;
+        }
         const uint32_t value = norm(tmp[i], i, mac);
-        if (st.write_dst)
+        if (st.write_dst) {
             st.d[i] = value;
+        }
     }
-    if (flags)
+    if (flags) {
         flags_after(v, mac);
+    }
 }
 
 /** Mark the lanes of a result that are neither zero nor a normal float. */
@@ -227,10 +234,12 @@ inline void fast_flags(VU1 *v, __m128 vres, uint32_t dest) {
 inline bool norm4_store_noflags(__m128 vres, const Store &st) {
     const __m128i bi = _mm_castps_si128(vres);
     const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[st.dest]));
-    if (__builtin_expect(!_mm_testz_si128(special_lanes(bi), dmask), 0))
+    if (__builtin_expect(!_mm_testz_si128(special_lanes(bi), dmask), 0)) {
         return false;
-    if (st.write_dst)
+    }
+    if (st.write_dst) {
         store_dest(st, bi, dmask);
+    }
     return true;
 }
 
@@ -239,10 +248,12 @@ inline void norm4_store(VU1 *v, __m128 vres, const Store &st, bool flags) {
     const __m128i bi = _mm_castps_si128(vres);
     const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[st.dest]));
     if (__builtin_expect(_mm_testz_si128(special_lanes(bi), dmask), 1)) {
-        if (st.write_dst)
+        if (st.write_dst) {
             store_dest(st, bi, dmask);
-        if (flags)
+        }
+        if (flags) {
             fast_flags(v, vres, st.dest);
+        }
         return;
     }
     norm4_store_slow(v, vres, st, flags);

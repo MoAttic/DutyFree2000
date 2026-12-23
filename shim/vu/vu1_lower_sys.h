@@ -104,8 +104,9 @@ template <class E> inline void lower_rsqrt(E &e, const DecodedPair &p) {
 
 /** Write the R register into the written lanes of ft. */
 template <class E> inline void write_r_lanes(E &e, const DecodedPair &p) {
-    if (!p.l_ft || !p.l_dest)
+    if (!p.l_ft || !p.l_dest) {
         return;
+    }
     const uint32_t r = e.vu().r;
     const uint32_t t[kLanes] = {r, r, r, r};
     copy_dest_lanes(e.vu().vf[p.l_ft], t, p.l_dest);
@@ -137,8 +138,9 @@ template <class E> inline void lower_rxor(E &e, const DecodedPair &p) {
 
 /** Run MFP: write the P register to the written lanes of ft. */
 template <class E> inline void lower_mfp(E &e, const DecodedPair &p) {
-    if (!p.l_ft || !p.l_dest)
+    if (!p.l_ft || !p.l_dest) {
         return;
+    }
     const uint32_t pb = fb(e.vu().p);
     const uint32_t t[kLanes] = {pb, pb, pb, pb};
     copy_dest_lanes(e.vu().vf[p.l_ft], t, p.l_dest);
@@ -154,9 +156,10 @@ template <class E> inline void lower_efu(E &e, const DecodedPair &p) {
 template <class E> inline void lower_unknown(E &e, const DecodedPair &) {
     static int reported = 0;
     const uint32_t lo = e.lo();
-    if (reported++ < kReportLimit)
+    if (reported++ < kReportLimit) {
         std::fprintf(stderr, "vu1: lower opcode 0x%02x not served (word 0x%08x)\n", lo >> kOpcShift,
                      lo);
+    }
 }
 
 /** Do nothing, for the empty lower half and the wait ops. */

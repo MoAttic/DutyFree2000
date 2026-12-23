@@ -72,17 +72,20 @@ bool ret(TrapCall &t, uint32_t v) {
 /** Strips the interrupt and underscore decoration that the library adds to a trap name. */
 std::string base_name(const std::string &n) {
     std::string s = n;
-    if (!s.empty() && s[0] == '_')
+    if (!s.empty() && s[0] == '_') {
         s = s.substr(1);
-    if (s.size() > 1 && s[0] == 'i' && isupper((unsigned char)s[1]))
+    }
+    if (s.size() > 1 && s[0] == 'i' && isupper((unsigned char)s[1])) {
         s = s.substr(1);
+    }
     return s;
 }
 
 /** Finds a thread by id, where zero means the running thread. Null when the id is unknown. */
 Thread *find_thread(uint32_t id) {
-    if (!id)
+    if (!id) {
         return g_cur;
+    }
     auto it = g_threads.find((int)id);
     return it == g_threads.end() ? nullptr : it->second;
 }
@@ -197,15 +200,18 @@ bool create_host_context(Thread *t) {
 /** Starts a dormant thread with its argument and lets a better priority thread run first. */
 bool trap_start_thread(TrapCall &t) {
     auto it = g_threads.find((int)t.a0);
-    if (it == g_threads.end())
+    if (it == g_threads.end()) {
         return ret(t, kTrapError);
+    }
     Thread *th = it->second;
-    if (th->state != T_DORMANT || th == &g_main)
+    if (th->state != T_DORMANT || th == &g_main) {
         return ret(t, kTrapError);
+    }
     release_host_context(th);
     build_guest_context(th, t.a1);
-    if (!create_host_context(th))
+    if (!create_host_context(th)) {
         return ret(t, kTrapError);
+    }
     th->wakeups = 0;
     wake(th);
     setr(t.c, 2, (uint32_t)th->id);
@@ -223,8 +229,9 @@ bool trap_exit_thread(TrapCall &) {
 /** Forces another thread dormant. */
 bool trap_terminate_thread(TrapCall &t) {
     auto it = g_threads.find((int)t.a0);
-    if (it != g_threads.end() && it->second != g_cur)
+    if (it != g_threads.end() && it->second != g_cur) {
         it->second->state = T_DORMANT;
+    }
     return ret(t, 0);
 }
 
@@ -236,8 +243,9 @@ bool trap_ignored(TrapCall &t) {
 /** Changes a thread priority and returns the old one. */
 bool trap_change_priority(TrapCall &t) {
     Thread *th = find_thread(t.a0);
-    if (!th)
+    if (!th) {
         return ret(t, kTrapError);
+    }
     uint32_t old = (uint32_t)th->prio;
     th->prio = (int)t.a1;
     setr(t.c, 2, old);
@@ -249,24 +257,30 @@ bool trap_change_priority(TrapCall &t) {
 bool trap_rotate_ready_queue(TrapCall &t) {
     int prio = (int)t.a0;
     std::vector<Thread *> q;
-    for (auto &kv : g_threads)
-        if ((kv.second->state == T_READY || kv.second->state == T_RUN) && kv.second->prio == prio)
+    for (auto &kv : g_threads) {
+        if ((kv.second->state == T_READY || kv.second->state == T_RUN) && kv.second->prio == prio) {
             q.push_back(kv.second);
-    if (q.empty())
+        }
+    }
+    if (q.empty()) {
         return ret(t, 0);
+    }
     if (std::find(q.begin(), q.end(), g_cur) != q.end()) {
         g_cur->state = T_READY;
         g_cur->seq = ++g_seq;
     }
-    for (auto *th : q)
-        if (th != g_cur && th->state == T_READY)
+    for (auto *th : q) {
+        if (th != g_cur && th->state == T_READY) {
             th->seq = ++g_seq;
+        }
+    }
     setr(t.c, 2, 0);
     Thread *b = best_ready(true);
-    if (b != g_cur)
+    if (b != g_cur) {
         switch_to(b);
-    else
+    } else {
         g_cur->state = T_RUN;
+    }
     return true;
 }
 
@@ -279,8 +293,9 @@ bool trap_get_thread_id(TrapCall &t) {
 bool trap_refer_thread_status(TrapCall &t) {
     Thread *th = find_thread(t.a0);
     if (t.a1 && th) {
-        for (uint32_t i = 0; i < kStatusWords; ++i)
+        for (uint32_t i = 0; i < kStatusWords; ++i) {
             guest::wr32(t.a1 + i * kWordBytes, 0);
+        }
         guest::wr32(t.a1, (uint32_t)kStatusCodes[th->state]);
         guest::wr32(t.a1 + kStatusPrioOffset, (uint32_t)th->prio);
         guest::wr32(t.a1 + kStatusInitPrioOffset, (uint32_t)th->prio);
@@ -304,13 +319,15 @@ bool trap_sleep_thread(TrapCall &t) {
 /** Wakes a sleeping thread, or stores the wakeup for its next sleep. */
 bool trap_wakeup_thread(TrapCall &t) {
     auto it = g_threads.find((int)t.a0);
-    if (it == g_threads.end())
+    if (it == g_threads.end()) {
         return ret(t, kTrapError);
+    }
     Thread *th = it->second;
-    if (th->state == T_SLEEP)
+    if (th->state == T_SLEEP) {
         wake(th);
-    else
+    } else {
         ++th->wakeups;
+    }
     setr(t.c, 2, 0);
     preempt();
     return true;
@@ -357,8 +374,9 @@ bool trap_delete_sema(TrapCall &t) {
 /** Adds one count to a semaphore and wakes the threads that wait. */
 bool trap_signal_sema(TrapCall &t) {
     auto it = g_semas.find((int)t.a0);
-    if (it == g_semas.end())
+    if (it == g_semas.end()) {
         return ret(t, kTrapError);
+    }
     Sema &s = it->second;
     ++s.count;
     sema_wake_one(s, (int)t.a0);
@@ -370,8 +388,9 @@ bool trap_signal_sema(TrapCall &t) {
 /** Takes one count of a semaphore without waiting. */
 bool trap_poll_sema(TrapCall &t) {
     auto it = g_semas.find((int)t.a0);
-    if (it == g_semas.end() || it->second.count <= 0)
+    if (it == g_semas.end() || it->second.count <= 0) {
         return ret(t, kTrapError);
+    }
     --it->second.count;
     return ret(t, t.a0);
 }
@@ -379,8 +398,9 @@ bool trap_poll_sema(TrapCall &t) {
 /** Takes one count of a semaphore, blocking the running thread when none is free. */
 bool trap_wait_sema(TrapCall &t) {
     auto it = g_semas.find((int)t.a0);
-    if (it == g_semas.end())
+    if (it == g_semas.end()) {
         return ret(t, kTrapError);
+    }
     Sema &s = it->second;
     if (s.count > 0 && s.waiters.empty()) {
         --s.count;
@@ -396,8 +416,9 @@ bool trap_wait_sema(TrapCall &t) {
 /** Fills the status block of a semaphore. */
 bool trap_refer_sema_status(TrapCall &t) {
     auto it = g_semas.find((int)t.a0);
-    if (it == g_semas.end())
+    if (it == g_semas.end()) {
         return ret(t, kTrapError);
+    }
     if (t.a1) {
         guest::wr32(t.a1, (uint32_t)it->second.count);
         guest::wr32(t.a1 + kSemaStatMaxOffset, (uint32_t)it->second.max);
@@ -423,8 +444,9 @@ bool trap_set_alarm(TrapCall &t) {
 bool trap_release_alarm(TrapCall &t) {
     auto it = std::find_if(g_alarms.begin(), g_alarms.end(),
                            [&](const Alarm &a) { return (uint32_t)a.id == t.a0; });
-    if (it == g_alarms.end())
+    if (it == g_alarms.end()) {
         return ret(t, kTrapError);
+    }
     g_alarms.erase(it);
     return ret(t, t.a0);
 }
@@ -432,8 +454,9 @@ bool trap_release_alarm(TrapCall &t) {
 /** Registers an interrupt handler for a cause. */
 bool trap_add_intc_handler(TrapCall &t) {
     Handler h{g_next_handler++, t.a1, t.a3, gpr(t.c, kRegGp)};
-    if (t.a0 < kHandlerSlots)
+    if (t.a0 < kHandlerSlots) {
         g_intc[t.a0].push_back(h);
+    }
     g_handler_cause[h.id] = (int)t.a0;
     return ret(t, (uint32_t)h.id);
 }
@@ -441,8 +464,9 @@ bool trap_add_intc_handler(TrapCall &t) {
 /** Registers a DMA handler for a channel. */
 bool trap_add_dmac_handler(TrapCall &t) {
     Handler h{g_next_handler++, t.a1, t.a3, gpr(t.c, kRegGp)};
-    if (t.a0 < kHandlerSlots)
+    if (t.a0 < kHandlerSlots) {
         g_dmac[t.a0].push_back(h);
+    }
     g_handler_cause[h.id] = kDmacCauseBase + (int)t.a0;
     return ret(t, (uint32_t)h.id);
 }
@@ -566,11 +590,13 @@ std::unordered_map<std::string, TrapFn> make_trap_table() {
 /** Serves a kernel trap by name. Returns false for a name that the kernel does not know. */
 bool k_syscall(const std::string &raw, R5900Context *c) {
     static const std::unordered_map<std::string, TrapFn> table = make_trap_table();
-    if (!g_main.ctx)
+    if (!g_main.ctx) {
         g_main.ctx = c;
+    }
     auto it = table.find(base_name(raw));
-    if (it == table.end())
+    if (it == table.end()) {
         return false;
+    }
     TrapCall call{c, gpr(c, kRegA0), gpr(c, kRegA1), gpr(c, kRegA2), gpr(c, kRegA3)};
     return it->second(call);
 }

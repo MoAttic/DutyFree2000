@@ -165,20 +165,24 @@ constexpr Override overrides[] = {
 
 /** Adds a path to a list unless it is empty or already there. */
 void push_unique(std::vector<fs::path> &out, const fs::path &path) {
-    if (path.empty())
+    if (path.empty()) {
         return;
-    if (std::find(out.begin(), out.end(), path) == out.end())
+    }
+    if (std::find(out.begin(), out.end(), path) == out.end()) {
         out.push_back(path);
+    }
 }
 
 /** Adds a root and the folder of every edition under its packs folder. */
 void push_with_editions(std::vector<fs::path> &out, const fs::path &root) {
-    if (root.empty())
+    if (root.empty()) {
         return;
+    }
     push_unique(out, root);
     // packs/<edition_key> is the only place install-manifest.json keeps a pack.
-    for (const auto &edition : editions)
+    for (const auto &edition : editions) {
         push_unique(out, root / "packs" / edition.id);
+    }
 }
 
 /** Reads an environment variable, or an empty string when it is unset or empty. */
@@ -189,8 +193,9 @@ std::string env_or_empty(const char *name) {
 
 /** Finds the folder of the executable, which the options may name instead. */
 fs::path resolve_exe_dir(const StandaloneOptions &options) {
-    if (options.exe_dir.has_value())
+    if (options.exe_dir.has_value()) {
         return *options.exe_dir;
+    }
 #ifdef __ANDROID__
     return {};
 #else
@@ -201,8 +206,9 @@ fs::path resolve_exe_dir(const StandaloneOptions &options) {
 
 /** Finds the package slug, which the options may name instead. */
 std::string resolve_slug(const StandaloneOptions &options) {
-    if (options.slug.has_value())
+    if (options.slug.has_value()) {
         return *options.slug;
+    }
     return kPackageSlug;
 }
 
@@ -229,8 +235,9 @@ DataRoot resolve_data_root(const StandaloneOptions &options, const ShimmyPathEnv
     ShimmyPaths paths{};
     char error[kErrorBytes]{};
     if (install.empty() || !shimmy_paths_resolve_user_with(&game, install.c_str(), nullptr, &env,
-                                                           &paths, error, sizeof error))
+                                                           &paths, error, sizeof error)) {
         return {};
+    }
     return {fs::path(shimmy_firstrun_root(&paths)), paths.source == SHIMMY_USER_ROOT_STANDARD};
 }
 
@@ -242,10 +249,12 @@ ShimmyPathEnv path_env(const StandaloneOptions &options) {
     if (options.xdg_data_home.has_value())
         env.local_app_data = options.xdg_data_home->c_str();
 #else
-    if (options.xdg_data_home.has_value())
+    if (options.xdg_data_home.has_value()) {
         env.xdg_data_home = options.xdg_data_home->c_str();
-    if (options.home.has_value())
+    }
+    if (options.home.has_value()) {
         env.home = options.home->c_str();
+    }
 #endif
     return env;
 }
@@ -254,11 +263,13 @@ ShimmyPathEnv path_env(const StandaloneOptions &options) {
 /** Adds the game folders under one entry of the XDG data directory list when it is absolute. */
 void push_xdg_base(std::vector<fs::path> &out, const std::string &entry, const std::string &slug) {
     const fs::path base(entry);
-    if (!base.is_absolute())
+    if (!base.is_absolute()) {
         return;
+    }
     push_with_editions(out, base / kGameId);
-    if (is_own_slug(slug))
+    if (is_own_slug(slug)) {
         push_with_editions(out, base / slug);
+    }
 }
 
 /** Adds the game folders under every entry of a colon separated XDG data directory list. */
@@ -268,10 +279,12 @@ void push_xdg_dirs(std::vector<fs::path> &out, const std::string &data_dirs,
     while (start <= data_dirs.size()) {
         const size_t colon = data_dirs.find(':', start);
         const size_t end = colon == std::string::npos ? data_dirs.size() : colon;
-        if (end > start)
+        if (end > start) {
             push_xdg_base(out, data_dirs.substr(start, end - start), slug);
-        if (colon == std::string::npos)
+        }
+        if (colon == std::string::npos) {
             break;
+        }
         start = colon + 1;
     }
 }
@@ -280,12 +293,14 @@ void push_xdg_dirs(std::vector<fs::path> &out, const std::string &data_dirs,
 void push_system_dirs(std::vector<fs::path> &out, const StandaloneOptions &options,
                       const DataRoot &data) {
     const std::string slug = resolve_slug(options);
-    if (data.standard && is_own_slug(slug))
+    if (data.standard && is_own_slug(slug)) {
         push_with_editions(out, data.path.parent_path() / slug);
+    }
     std::string data_dirs =
         options.xdg_data_dirs.has_value() ? *options.xdg_data_dirs : env_or_empty("XDG_DATA_DIRS");
-    if (data_dirs.empty())
+    if (data_dirs.empty()) {
         data_dirs = "/usr/local/share:/usr/share";
+    }
     push_xdg_dirs(out, data_dirs, slug);
 }
 #endif
@@ -294,12 +309,14 @@ void push_system_dirs(std::vector<fs::path> &out, const StandaloneOptions &optio
 /** Finds the edition a folder holds a complete install of, or none. */
 const Edition *find_bootable(const fs::path &candidate) {
     std::error_code error;
-    if (!fs::is_regular_file(candidate / "disc.bin", error) || error)
+    if (!fs::is_regular_file(candidate / "disc.bin", error) || error) {
         return nullptr;
+    }
     for (const auto &edition : editions) {
         error.clear();
-        if (!fs::is_regular_file(candidate / edition.boot, error) || error)
+        if (!fs::is_regular_file(candidate / edition.boot, error) || error) {
             continue;
+        }
         // An older or incomplete install never boots. The search moves on and the player is asked
         // to supply the disc again. Saves and settings stay where they are.
         if (auto check = dfs::check_pack(candidate); check.state != dfs::PackState::Ready) {
@@ -316,12 +333,14 @@ const Edition *find_bootable(const fs::path &candidate) {
 std::optional<int> boot_candidate(char *program, int (*boot)(const dfs::Launch &),
                                   const fs::path &candidate) {
     const Edition *edition = find_bootable(candidate);
-    if (!edition)
+    if (!edition) {
         return std::nullopt;
+    }
     std::error_code error;
     fs::current_path(candidate, error);
-    if (error)
+    if (error) {
         return 1;
+    }
     std::string elf = edition->boot, names = "-", disc = "disc.bin";
     char *args[] = {program, elf.data(), names.data(), disc.data()};
     return dfs::run(int(std::size(args)), args, kStackBytes, boot);
@@ -346,8 +365,9 @@ template <class Action> bool attempt_cb(char *error, size_t cap, Action action) 
         action();
         return true;
     } catch (const std::exception &e) {
-        if (error && cap > 0)
+        if (error && cap > 0) {
             std::snprintf(error, cap, "%s", e.what());
+        }
         return false;
     }
 }
@@ -363,16 +383,19 @@ struct Game {
     ShimmyGameDescriptor desc{};
 
     Game() {
-        for (size_t i = 0; i < gui_editions.size(); ++i)
+        for (size_t i = 0; i < gui_editions.size(); ++i) {
             gui_editions[i] = {installer::versions[i].key, installer::versions[i].name};
+        }
         for (auto name : installer::saves) {
             keep_storage.emplace_back(name);
-            for (const auto &edition : installer::versions)
+            for (const auto &edition : installer::versions) {
                 keep_storage.emplace_back(std::string(edition.key) + "/" + name);
+            }
         }
         keep.reserve(keep_storage.size());
-        for (const auto &p : keep_storage)
+        for (const auto &p : keep_storage) {
             keep.push_back(p.c_str());
+        }
 
         desc.id = kGameId;
         desc.title = "DutyFree2000";
@@ -402,10 +425,12 @@ struct Game {
                 auto id = installer::validate_disc(path ? path : "");
                 for (const auto &edition : installer::versions) {
                     if (id == edition.key) {
-                        if (key && n > 0)
+                        if (key && n > 0) {
                             std::snprintf(key, n, "%s", edition.key);
-                        if (label && m > 0)
+                        }
+                        if (label && m > 0) {
                             std::snprintf(label, m, "%s", edition.name);
+                        }
                         return;
                     }
                 }
@@ -418,19 +443,22 @@ struct Game {
                                 void *) {
             return attempt_cb(error, cap, [&] {
                 fs::path root = fs::path(stage).parent_path();
-                if (!edition || !*edition || !root.is_absolute() || root == root.root_path())
+                if (!edition || !*edition || !root.is_absolute() || root == root.root_path()) {
                     throw std::runtime_error(
                         "Invalid destination. Choose a folder under your user profile.");
+                }
                 fs::path target = root / edition;
-                if (fs::exists(target) && !installer::directory(target))
+                if (fs::exists(target) && !installer::directory(target)) {
                     throw std::runtime_error("Invalid edition folder. Choose another location.");
+                }
                 std::fprintf(stderr, "DutyFree2000: extracting %s into %s...\n",
                              fs::path(source).filename().string().c_str(), target.string().c_str());
                 installer::extract(
                     source, stage,
                     [&](int value, const std::string &step) {
-                        if (report)
+                        if (report) {
                             report(value, step.c_str(), data);
+                        }
                     },
                     edition);
             });
@@ -455,8 +483,9 @@ bool assets_ready(const char *, char *ready_dir, size_t cap, void *userdata) {
  * used when nothing is ready.
  */
 std::string requested_media(const StandaloneOptions &options) {
-    if (!options.disc_path.empty())
+    if (!options.disc_path.empty()) {
         return options.disc_path.string();
+    }
     return options.disc_env.has_value() ? *options.disc_env : env_or_empty("DUTYFREE2000_DISC");
 }
 
@@ -466,26 +495,30 @@ std::vector<std::string> package_data_dirs([[maybe_unused]] const StandaloneOpti
     std::vector<std::string> dirs;
 #ifndef _WIN32
     const std::string slug = resolve_slug(options);
-    if (data.standard && is_own_slug(slug))
+    if (data.standard && is_own_slug(slug)) {
         dirs.push_back((data.path.parent_path() / slug).string());
+    }
 #endif
     return dirs;
 }
 
 /** Tells whether the first run may show its window. */
 bool first_run_display(const StandaloneOptions &options) {
-    if (options.no_dialog)
+    if (options.no_dialog) {
         return false;
+    }
     return options.has_display.has_value() ? *options.has_display : standalone_has_display();
 }
 
 /** Boots the edition the first run left ready, or says it has no boot image. */
 int boot_ready(char *program, int (*boot)(const dfs::Launch &),
                const ShimmyFirstRunResult &result) {
-    if (!result.launch)
+    if (!result.launch) {
         return 0;
-    if (auto rc = boot_candidate(program, boot, result.ready_dir))
+    }
+    if (auto rc = boot_candidate(program, boot, result.ready_dir)) {
         return *rc;
+    }
     std::fprintf(stderr, "DutyFree2000: the disc data in %s has no boot image.\n",
                  result.ready_dir);
     return 1;
@@ -493,8 +526,9 @@ int boot_ready(char *program, int (*boot)(const dfs::Launch &),
 
 /** Reports a failed first run, or tells that no disc data exists when it names no root. */
 int first_run_error(const ShimmyFirstRunResult &result, const DataRoot &data) {
-    if (!result.root[0])
+    if (!result.root[0]) {
         return no_data_exit(data.path);
+    }
     std::fprintf(stderr, "DutyFree2000: %s\n", result.err);
     return 1;
 }
@@ -509,8 +543,9 @@ int first_run_launch(char *program, int (*boot)(const dfs::Launch &),
     const std::string media = requested_media(options);
     const std::vector<std::string> extra = package_data_dirs(options, data);
     std::vector<const char *> extra_dirs;
-    for (const auto &dir : extra)
+    for (const auto &dir : extra) {
         extra_dirs.push_back(dir.c_str());
+    }
 
     ShimmyFirstRunOptions run{};
     run.install_dir = install.empty() ? nullptr : install.c_str();
@@ -548,9 +583,11 @@ const char *edition_of(const df::Elf &elf) {
     char hash[kSha256HexBytes];
     Com_SHA256(image.data(), image.size(), hash);
     const char *version = TS_VERSION;
-    for (const auto &edition : editions)
-        if (!std::strcmp(hash, edition.digest))
+    for (const auto &edition : editions) {
+        if (!std::strcmp(hash, edition.digest)) {
             version = edition.id;
+        }
+    }
     return version;
 }
 
@@ -558,8 +595,10 @@ const char *edition_of(const df::Elf &elf) {
 const df::ElfSection &executable_section(const df::Elf &elf) {
     const auto *text = elf.section(".text");
     if (!text || text->addr != g_ps2RecompiledFunctionTableBase ||
-        text->size > g_ps2RecompiledFunctionTableEnd - text->addr || text->size % kInstructionBytes)
+        text->size > g_ps2RecompiledFunctionTableEnd - text->addr ||
+        text->size % kInstructionBytes) {
         throw std::runtime_error("Invalid executable section");
+    }
     return *text;
 }
 
@@ -569,12 +608,15 @@ void fill_function_table(const df::ElfSection &text, const std::vector<df::ElfSy
     std::fill_n(g_ps2RecompiledFunctionTable, text.size / kInstructionBytes, r5900_interpret);
     for (const auto &symbol : symbols) {
         if (symbol.type != kFunctionSymbol || symbol.value < text.addr ||
-            symbol.value >= text.addr + text.size)
+            symbol.value >= text.addr + text.size) {
             continue;
-        for (const auto &entry : overrides)
-            if (symbol.name == entry.name)
+        }
+        for (const auto &entry : overrides) {
+            if (symbol.name == entry.name) {
                 g_ps2RecompiledFunctionTable[(symbol.value - text.addr) / kInstructionBytes] =
                     entry.fn;
+            }
+        }
     }
 }
 
@@ -614,28 +656,34 @@ Option parse_option(std::string_view arg, int argc, char **argv, int &i, Standal
         result.no_dialog = true;
         return Option::Standalone;
     }
-    if (arg == "--disc")
+    if (arg == "--disc") {
         return take_disc_argument(argc, argv, i, result) ? Option::Standalone : Option::Invalid;
-    if (arg.starts_with(kDiscEquals))
+    }
+    if (arg.starts_with(kDiscEquals)) {
         return take_disc_value(arg.substr(kDiscEquals.size()), result) ? Option::Standalone
                                                                        : Option::Invalid;
+    }
     return Option::Foreign;
 }
 } // namespace
 
 /** Binds the function table to the program: the edition, the executable section and syscalls. */
 void standalone_bind(const df::Elf &elf) {
-    if (!game_promote_select(edition_of(elf)))
+    if (!game_promote_select(edition_of(elf))) {
         throw std::runtime_error("Unknown ELF digest. Select a supported disc.");
+    }
     const auto &text = executable_section(elf);
     const auto symbols = elf.symbols();
     fill_function_table(text, symbols);
     auto range = elf.mdebug_unit_range("klib.s");
-    if (!range)
+    if (!range) {
         throw std::runtime_error("Missing kernel symbols");
-    for (auto &row : elf.syscalls(*range, symbols))
-        if (row.has_num)
+    }
+    for (auto &row : elf.syscalls(*range, symbols)) {
+        if (row.has_num) {
             shim_syscall(row.num, row.name);
+        }
+    }
 }
 
 /** Reads the standalone options of the command line. The first foreign option ends the read. */
@@ -655,8 +703,9 @@ StandaloneArgs standalone_parse_args(int argc, char **argv) {
         case Option::Invalid:
             return result;
         case Option::Foreign:
-            if (saw_standalone)
+            if (saw_standalone) {
                 fail_args(result, "DutyFree2000: unrecognized option " + std::string(arg));
+            }
             return result;
         }
     }
@@ -672,14 +721,16 @@ bool standalone_has_display() {
     return true;
 #else
     auto headless_driver = [](const char *v) {
-        if (!v || !*v)
+        if (!v || !*v) {
             return false;
+        }
         std::string_view sv(v);
         return sv == "dummy" || sv == "offscreen";
     };
     if (headless_driver(dfs::sys::host_env("SDL_VIDEO_DRIVER")) ||
-        headless_driver(dfs::sys::host_env("SDL_VIDEODRIVER")))
+        headless_driver(dfs::sys::host_env("SDL_VIDEODRIVER"))) {
         return false;
+    }
     const char *wayland = dfs::sys::host_env("WAYLAND_DISPLAY");
     const char *x11 = dfs::sys::host_env("DISPLAY");
     return (wayland && *wayland) || (x11 && *x11);
@@ -723,12 +774,14 @@ int standalone_launch(char *program, int (*boot)(const dfs::Launch &), fs::path 
 int standalone_launch(char *program, int (*boot)(const dfs::Launch &),
                       const StandaloneOptions &options) {
 #ifndef __ANDROID__
-    if (options.explicit_dir.empty())
+    if (options.explicit_dir.empty()) {
         return first_run_launch(program, boot, options);
+    }
 #endif
     for (const auto &candidate : standalone_search_dirs(options)) {
-        if (auto rc = boot_candidate(program, boot, candidate))
+        if (auto rc = boot_candidate(program, boot, candidate)) {
             return *rc;
+        }
     }
     return no_data_exit({});
 }

@@ -91,9 +91,11 @@ int dfs_visible(const RoomView *view) {
 
 /** Tells whether any masked room view lies on screen. */
 int dfs_anyVisible(const RoomView *views, const int32_t *mask, int count) {
-    for (int i = 0; i < count; i++)
-        if (mask[i] && dfs_visible(views + i))
+    for (int i = 0; i < count; i++) {
+        if (mask[i] && dfs_visible(views + i)) {
             return 1;
+        }
+    }
     return 0;
 }
 
@@ -103,13 +105,15 @@ int dfs_roomIntersections(const WorldRoom *rooms, int count, const float *min, c
     int total = 0;
     for (int i = 0; i < count; i++) {
         int hit = 1;
-        for (int j = 0; j < MathVectorSize; j++)
+        for (int j = 0; j < MathVectorSize; j++) {
             if (max[j] < rooms[i].min[j] || rooms[i].max[j] < min[j]) {
                 hit = 0;
                 break;
             }
-        if (mask)
+        }
+        if (mask) {
             mask[i] = hit;
+        }
         total += hit;
     }
     return total;
@@ -125,8 +129,9 @@ static float sample(const float *sine, double phase, float freq, int offset) {
 /** Computes the wind at a position from the weather and the sine table. */
 void dfs_wind(float *wind, const float *pos, const float *weather, const float *sine) {
     if (!sine) {
-        for (int i = 0; i < MathVectorSize; i++)
+        for (int i = 0; i < MathVectorSize; i++) {
             wind[i] = weather[kWeatherWind + i];
+        }
         return;
     }
     float t = util_ratio(pos[0], weather[kWeatherScaleX]) +
@@ -158,8 +163,9 @@ static uint32_t decalTexture(uint32_t type, uint32_t draw) {
 
 /** Gives the scale of a decal type, with the larger one for painted decals of the large types. */
 static float decalScale(uint32_t type, int paint) {
-    if (paint)
+    if (paint) {
         return type >= kDecalLargeFirst && type <= kDecalSplashLast ? kDecalLargeScale : 1.0f;
+    }
     return type >= kDecalSplashFirst && type <= kDecalSmallLast ? kDecalSmallScale : 1.0f;
 }
 
@@ -190,42 +196,52 @@ void dfs_unlinkBullet(BulletLinks *node, BulletLinks *prev, BulletLinks *next, i
     if (next) {
         next->prev = a;
         node->prev = -1;
-    } else
+    } else {
         *tail = a;
+    }
     if (prev) {
         prev->next = b;
         node->next = -1;
-    } else
+    } else {
         *head = b;
+    }
 }
 
 /** Gives the rank rule of a challenge, or -1 when the guest setup decides. */
 int dfs_rank(int mode, int challenge, int active) {
-    if (!active)
+    if (!active) {
         return mode != kUnrankedMode;
-    if (challenge == 0 || challenge == 1 || challenge == kChallengeRankLow)
+    }
+    if (challenge == 0 || challenge == 1 || challenge == kChallengeRankLow) {
         return 0;
-    if (challenge == 2 || challenge == kChallengeRankHigh)
+    }
+    if (challenge == 2 || challenge == kChallengeRankHigh) {
         return 1;
+    }
     return -1; // Read the second character from the guest setup.
 }
 /** Gives the preset of a story level. */
 int dfs_storyPreset(int level) {
-    for (size_t i = 0; i < sizeof kStoryPresets / sizeof kStoryPresets[0]; i++)
-        if (kStoryPresets[i].level == level)
+    for (size_t i = 0; i < sizeof kStoryPresets / sizeof kStoryPresets[0]; i++) {
+        if (kStoryPresets[i].level == level) {
             return kStoryPresets[i].preset;
+        }
+    }
     return kStoryPresetDefault;
 }
 /** Tells whether a combo is among the combo slots. */
 int dfs_hasCombo(const int32_t *combos, int32_t combo) {
-    for (int i = 0; i < kComboSlots; i++)
-        if (combos[i] == combo)
+    for (int i = 0; i < kComboSlots; i++) {
+        if (combos[i] == combo) {
             return 1;
+        }
+    }
     return 0;
 }
 /** Gives the mapped tune, or the lock when one is set. */
 int dfs_mapTune(uint16_t tune, uint16_t lock) {
-    if (lock)
+    if (lock) {
         return lock;
+    }
     return tune < sizeof kTuneMap / sizeof kTuneMap[0] ? kTuneMap[tune] : 0;
 }

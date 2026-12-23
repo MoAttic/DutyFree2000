@@ -42,9 +42,11 @@ inline constexpr ScenarioFloors kHarnessFloors[] = {
 
 /** Looks up the ceilings of a scenario by name, or null when the table holds none. */
 inline const ScenarioFloors *find_floors(const char *scenario) {
-    for (const auto &f : kHarnessFloors)
-        if (!std::strcmp(f.scenario, scenario))
+    for (const auto &f : kHarnessFloors) {
+        if (!std::strcmp(f.scenario, scenario)) {
             return &f;
+        }
+    }
     return nullptr;
 }
 

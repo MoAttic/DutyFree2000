@@ -26,16 +26,18 @@ _Static_assert(offsetof(JoyController, cleared) == kJoyClearOffset, "clear mask 
 /** Counts the controller ports that report a connected pad. */
 int joy_count(const JoyController *ports) {
     int count = 0;
-    for (int i = 0; i < kJoyPortCount; ++i)
+    for (int i = 0; i < kJoyPortCount; ++i) {
         count += ports[i].state == kJoyConnectedState;
+    }
     return count;
 }
 
 /** Maps a local player number to its controller slot. */
 uint32_t joy_player(uint32_t player, int level, int local_count) {
     // Remote slots start at four. Level 102 uses the player table directly.
-    if (level != kJoyPlayerTableLevel && (int32_t)player >= local_count)
+    if (level != kJoyPlayerTableLevel && (int32_t)player >= local_count) {
         return player + (unsigned)kJoyRemoteBase - (uint32_t)local_count;
+    }
     return player;
 }
 
@@ -44,10 +46,12 @@ float joy_fix(int value, float centre) {
     float delta = (float)(int32_t)((uint32_t)value - (unsigned)kJoyCentreByte);
     float f = value < kJoyCentreByte ? delta * kJoyLowerScale : delta / kJoyUpperRange;
     if (centre > 0.0f) {
-        if (f < -centre)
+        if (f < -centre) {
             return util_ratio(f + centre, 1.0f - centre);
-        if (f > centre)
+        }
+        if (f > centre) {
             return util_ratio(f - centre, 1.0f - centre);
+        }
         return 0.0f;
     }
     return f;
@@ -56,8 +60,9 @@ float joy_fix(int value, float centre) {
 /** Reads one stick axis in the order the game expects, flipping the odd ones. */
 float joy_axis(const JoyController *pad, unsigned axis) {
     static const unsigned channel[] = {0, 2, 1, 3};
-    if (axis >= JoyAxisCount)
+    if (axis >= JoyAxisCount) {
         return 0.0f;
+    }
     float f = joy_fix(pad->axes[channel[axis]], pad->centre);
     return axis & 1 ? -f : f;
 }
@@ -76,8 +81,9 @@ void joy_clear(JoyController *pad, uint32_t mask) {
 /** Clears every button and recentres every axis. */
 void joy_clear_all(JoyController *pad) {
     joy_clear(pad, kJoyAllButtons);
-    for (int i = 0; i < JoyAxisCount; ++i)
+    for (int i = 0; i < JoyAxisCount; ++i) {
         pad->axes[i] = kJoyCentreByte;
+    }
 }
 
 /** Stores the rumble strengths of both actuators, capped to the byte range. */

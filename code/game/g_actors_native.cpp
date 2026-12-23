@@ -83,8 +83,9 @@ void checkLossIndex(Call &c, uint32_t id) {
 ScoreBoard scores(Call &c) {
     const auto count =
         static_cast<int32_t>(c.word(c.globals.local_count) + c.word(c.globals.active_chars));
-    if (count > 0)
+    if (count > 0) {
         checkLossIndex(c, static_cast<uint32_t>(count - 1));
+    }
     return {c.memory<ActorScore>(c.word(c.globals.chrinfo),
                                  count > 0 ? static_cast<uint32_t>(count) : 0u),
             count, c.param(kParamModeIndex), c.param(kParamFlagsIndex)};
@@ -165,8 +166,9 @@ void Call::chrSetLastHitPart() {
 void Call::chrCountKills() {
     auto board = scores(*this);
     auto actor = memory<ActorScore>(arg(0));
-    if (board.flags & kScoreFlagTrackLosses)
+    if (board.flags & kScoreFlagTrackLosses) {
         checkLossIndex(*this, static_cast<uint32_t>(actor->id));
+    }
     result(dfs_kills(board, actor));
 }
 /** Counts the losses of one actor on the score board. */
@@ -178,20 +180,25 @@ void Call::chrCountLosses() {
 /** Returns the score of one team from the score board. */
 void Call::teamGetScore() {
     auto board = scores(*this);
-    if (board.mode == kScoreModeTeams && (board.flags & kScoreFlagTrackLosses))
-        for (int i = 0; i < board.count; ++i)
-            if (board.rows[i].team == int32_t(arg(0)))
+    if (board.mode == kScoreModeTeams && (board.flags & kScoreFlagTrackLosses)) {
+        for (int i = 0; i < board.count; ++i) {
+            if (board.rows[i].team == int32_t(arg(0))) {
                 checkLossIndex(*this, static_cast<uint32_t>(board.rows[i].id));
+            }
+        }
+    }
     result(dfs_teamScore(board, sarg(0)));
 }
 /** Returns the score of one character for the current game mode. */
 void Call::chrGetScore() {
     auto board = scores(*this);
-    if (board.mode < 1 || board.mode > kScoreModeMax)
+    if (board.mode < 1 || board.mode > kScoreModeMax) {
         return result(0);
+    }
     auto actor = memory<ActorScore>(word(globals.chrinfo) + arg(0) * kActorScoreBytes);
-    if (board.mode == kScoreModeTeams && (board.flags & kScoreFlagTrackLosses))
+    if (board.mode == kScoreModeTeams && (board.flags & kScoreFlagTrackLosses)) {
         checkLossIndex(*this, static_cast<uint32_t>(actor->id));
+    }
     result(dfs_score(board, actor));
 }
 /** Reads the scale of one character from the character table. */
@@ -232,14 +239,17 @@ void Call::findpadslinked2pad() {
     for (uint32_t i = 0; i < n; ++i) {
         auto l = linkAt(*this, i);
         if (l->flags & 1) {
-            if (l->from == int32_t(arg(0)))
+            if (l->from == int32_t(arg(0))) {
                 append(l->to);
-            if (l->to == int32_t(arg(0)) && !(l->flags & 2))
+            }
+            if (l->to == int32_t(arg(0)) && !(l->flags & 2)) {
                 append(l->from);
+            }
         }
         // A bidirectional self link appends both ends before testing the limit.
-        if (static_cast<int32_t>(count) >= sarg(2))
+        if (static_cast<int32_t>(count) >= sarg(2)) {
             break;
+        }
     }
     result(count);
 }
@@ -284,12 +294,14 @@ void Call::padLinkTileSetPads() {
     Navigation nav{*this};
     for (int i = 0; i < nav.count; ++i) {
         auto &p = nav.pads[i];
-        if (!(p.flags & kPadSideFlagsMask) || (p.flags & kPadLinkedFlag))
+        if (!(p.flags & kPadSideFlagsMask) || (p.flags & kPadLinkedFlag)) {
             continue;
+        }
         auto opposite = ((p.flags & kPadHighFlagsMask) >> 2) | ((p.flags & kPadLowFlagsMask) << 2);
         int j = nav.twin(p.pos, opposite, p.hall);
-        if (j < 0)
+        if (j < 0) {
             continue;
+        }
         auto &count = *memory<uint32_t>(globals.numlinks);
         *linkAt(*this, count++) = {1, i, j, 0, 0};
         nav.pads[j].flags |= kPadLinkedFlag;
@@ -302,26 +314,30 @@ void Call::padLinkTileSetPads() {
 void Call::enemyOnPad() {
     const uint32_t n = word(globals.active_chars);
     auto self = word(word(arg(0) + kActorBodyOffset));
-    for (uint32_t i = 0; i < n; ++i)
+    for (uint32_t i = 0; i < n; ++i) {
         if (i != self &&
-            word(word(globals.chrinfo) + i * kActorScoreBytes + kActorPadOffset) == arg(1))
+            word(word(globals.chrinfo) + i * kActorScoreBytes + kActorPadOffset) == arg(1)) {
             return result(i);
+        }
+    }
     result(0);
 }
 /** Returns the pad an enemy is heading for from its target. */
 void Call::enemyGetTargetPad() {
     auto actor = word(arg(0) + kActorBodyOffset);
     bool moving = word(actor + kActorMovingOffset);
-    if (param(kParamModeIndex) == 1 && moving)
+    if (param(kParamModeIndex) == 1 && moving) {
         return result(word(actor + kActorPadOffset));
+    }
     auto target = word(actor + kActorTargetOffset);
     switch (word(target + kTargetKindOffset)) {
     case kTargetKind64:
         return result(moving ? word(actor + kActorPadOffset)
                              : word(word(target + kActorBodyOffset) + kBodyHomePadOffset));
     case 1:
-        if (param(kParamModeIndex) == kModeWithBases)
+        if (param(kParamModeIndex) == kModeWithBases) {
             return result(word(globals.bases + kBaseEntryBytes * word(globals.currentbase)));
+        }
         break;
     case kTargetKind8:
         return result(word(word(target + kActorBodyOffset) + kBodyGoalPadOffset));
@@ -393,9 +409,9 @@ void Call::propNeedsWallsFloorsCalculating() {
 /** Formats a clock value into the shared time buffer, or the invalid text. */
 void Call::rtcFormatTime() {
     auto out = word(globals.rtcBuffer);
-    if (arg(0) == UINT32_MAX)
+    if (arg(0) == UINT32_MAX) {
         nestedCall(globals.printString, kRtcPrintFrameBytes, {out, globals.rtcInvalid});
-    else {
+    } else {
         unsigned char c[kClockBytes];
         dfs_u322clock(c, arg(0));
         nestedCall(globals.printString, kRtcPrintFrameBytes,
@@ -407,11 +423,13 @@ void Call::rtcFormatTime() {
 /** Tells whether the challenge score beats the stored best of the player. */
 void Call::challengeIsBestScore() {
     auto player = nestedCall(globals.statsGetPlayer, kStatsFrameBytes, {0});
-    if (!(param(kParamFlagsIndex) & kChallengeBestFlag))
+    if (!(param(kParamFlagsIndex) & kChallengeBestFlag)) {
         return result(0);
+    }
     auto record = player + kPlayerRecordsOffset + kRecordBytes * param(kParamChallengeIndex);
-    if (!word(record))
+    if (!word(record)) {
         return result(1);
+    }
     result(dfs_bestScore(word(scoreCondition(param(kParamChallengeIndex)) + kConditionScoreOffset),
                          sword(globals.challengescore), sword(record + kWordBytes)));
 }

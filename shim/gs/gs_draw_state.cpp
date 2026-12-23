@@ -149,8 +149,9 @@ void load_csm1_wide(int c, const ClutDesc &d) {
         return table;
     }();
     const uint32_t base = d.cbp << kCbpShift;
-    for (int i = 0; i < kClutEntries; ++i)
+    for (int i = 0; i < kClutEntries; ++i) {
         g_clut[c][i] = gs_vram[(base + csm1_32_off[static_cast<size_t>(i)]) & kVramWordMask];
+    }
 }
 
 /** Loads a 16 entry CSM1 palette of 32 bit colors, which sits in one row of a page. */
@@ -166,8 +167,9 @@ void load_csm1_narrow(int c, const ClutDesc &d) {
         return table;
     }();
     const uint32_t base = d.cbp << kCbpShift;
-    for (int i = 0; i < kClut4Entries; ++i)
+    for (int i = 0; i < kClut4Entries; ++i) {
         g_clut[c][i] = gs_vram[(base + csm1_4_off[static_cast<size_t>(i)]) & kVramWordMask];
+    }
 }
 
 /** Reads one palette entry through the pixel path of the format the palette is stored in. */
@@ -192,15 +194,17 @@ uint32_t read_clut_entry(const ClutDesc &d, int i) {
 /** Loads a palette entry by entry through the pixel path, for the layouts the tables do not cover.
  */
 void load_clut_general(int c, const ClutDesc &d) {
-    for (int i = 0; i < d.n; ++i)
+    for (int i = 0; i < d.n; ++i) {
         g_clut[c][i] = to_rgba(d.cp, read_clut_entry(d, i));
+    }
 }
 
 /** Hashes the loaded entries of a context, which is part of the key of a lifted indexed texture. */
 uint64_t hash_clut(int c, int n) {
     uint64_t hash = kFnvOffset;
-    for (int i = 0; i < n; ++i)
+    for (int i = 0; i < n; ++i) {
         hash = (hash ^ g_clut[c][i]) * kFnvPrime;
+    }
     return hash;
 }
 } // namespace
@@ -209,19 +213,22 @@ uint64_t hash_clut(int c, int n) {
  * load is skipped when the key and the memory generation match the cached ones. */
 void load_clut(int c, uint64_t tex0) {
     const int bits = static_cast<int>(gs_psm_bits(static_cast<int>(field_of(tex0, kTex0Psm))));
-    if (bits > kIndexedBitsMax)
+    if (bits > kIndexedBitsMax) {
         return;
+    }
     const ClutDesc d = decode_clut(bits, tex0);
     const uint64_t key = clut_key(d);
-    if (g_clut_valid[c] && g_clut_gen[c] == gs_vram_gen && g_clut_key[c] == key)
+    if (g_clut_valid[c] && g_clut_gen[c] == gs_vram_gen && g_clut_key[c] == key) {
         return;
+    }
     sync_clut_pages(d);
-    if (!d.csm2 && d.n == kClutEntries && d.cp == PSMCT32 && d.csa == 0)
+    if (!d.csm2 && d.n == kClutEntries && d.cp == PSMCT32 && d.csa == 0) {
         load_csm1_wide(c, d);
-    else if (!d.csm2 && d.n == kClut4Entries && d.cp == PSMCT32)
+    } else if (!d.csm2 && d.n == kClut4Entries && d.cp == PSMCT32) {
         load_csm1_narrow(c, d);
-    else
+    } else {
         load_clut_general(c, d);
+    }
     g_clut_hash[c] = hash_clut(c, d.n);
     g_clut_key[c] = key;
     g_clut_gen[c] = gs_vram_gen;
@@ -255,20 +262,23 @@ LiftKey lift_key(const Tex &t, const TexLevel &l) {
 /** Marks the CLUT cache of each context stale when a frame buffer write lands on its palette. */
 void drop_clut_under(uint32_t fbp) {
     for (int k = 0; k < 2; ++k) {
-        if (g_clut_valid[k] && (((g_clut_cbp[k] - fbp) & kTbpMask) < kClutOverlapWords))
+        if (g_clut_valid[k] && (((g_clut_cbp[k] - fbp) & kTbpMask) < kClutOverlapWords)) {
             g_clut_valid[k] = false;
+        }
     }
 }
 
 /** Decodes the FRAME, ZBUF and SCISSOR registers of a context into the buffers of a draw. */
 void decode_buffers(const Ctx &c, dfs::renderer::GsTarget &f) {
     f.fpsm = static_cast<int>(field_of(c.frame, kFramePsm));
-    if (f.fpsm == kAltPsmct32)
+    if (f.fpsm == kAltPsmct32) {
         f.fpsm = PSMCT32;
+    }
     f.fbp = static_cast<uint32_t>(field_of(c.frame, kFrameFbp)) * kBaseUnitWords;
     f.fbw = static_cast<uint32_t>(field_of(c.frame, kFrameFbw));
-    if (!f.fbw)
+    if (!f.fbw) {
         f.fbw = 1;
+    }
     drop_clut_under(f.fbp);
     f.fbmask = from_rgba(f.fpsm, static_cast<uint32_t>(field_of(c.frame, kFrameMask)));
     f.zpsm = static_cast<int>(field_of(c.zbuf, kZbufPsm) | kPsmDepthBits);
@@ -331,10 +341,12 @@ void setup_levels(Tex &t, const Ctx &c) {
  * its pages are unchanged. */
 dfs::renderer::TextureHandle lift_level(const Tex &t, const TexLevel &l) {
     namespace renderer = dfs::renderer;
-    if (l.w > kLiftLimit || l.h > kLiftLimit)
+    if (l.w > kLiftLimit || l.h > kLiftLimit) {
         return renderer::kNoTexture;
-    if (renderer::gs_gpu_target_covers(t.psm, l.tbp, l.tbw, {l.w, l.h}))
+    }
+    if (renderer::gs_gpu_target_covers(t.psm, l.tbp, l.tbw, {l.w, l.h})) {
         return renderer::kNoTexture;
+    }
     const GsPageSpan span = gs_rect_pages({t.psm, l.tbp, l.tbw}, {0, 0, l.w, l.h});
     const LiftKey key = lift_key(t, l);
     const uint64_t epoch = renderer::registry_epoch();
@@ -350,14 +362,17 @@ dfs::renderer::TextureHandle lift_level(const Tex &t, const TexLevel &l) {
         }
     }
     std::vector<uint32_t> px(static_cast<size_t>(l.w) * static_cast<size_t>(l.h));
-    for (int y = 0; y < l.h; ++y)
-        for (int x = 0; x < l.w; ++x)
+    for (int y = 0; y < l.h; ++y) {
+        for (int x = 0; x < l.w; ++x) {
             px[static_cast<size_t>(y * l.w + x)] =
                 texture_color(t, gs_px_read(t.psm, l.tbp, l.tbw, x, y));
+        }
+    }
     const renderer::TextureHandle handle =
         renderer::register_texture(static_cast<uint32_t>(l.w), static_cast<uint32_t>(l.h), px);
-    if (!renderer::texture(handle))
+    if (!renderer::texture(handle)) {
         return renderer::kNoTexture;
+    }
     ++gs_lift_lifts;
     g_lift[key] = {handle, epoch, gs_span_stamp(span), gs_write_clock};
     return handle;
@@ -367,12 +382,14 @@ dfs::renderer::TextureHandle lift_level(const Tex &t, const TexLevel &l) {
  * lift. A texture whose level zero cannot lift is sampled by the bridge from the target that owns
  * its pages. */
 void lift_tex(Tex &t) {
-    for (TexLevel &l : t.levels)
+    for (TexLevel &l : t.levels) {
         l.handle = dfs::renderer::kNoTexture;
+    }
     for (int i = 0; i <= t.max_level; ++i) {
         t.levels[i].handle = lift_level(t, t.levels[i]);
-        if (t.levels[i].handle == dfs::renderer::kNoTexture)
+        if (t.levels[i].handle == dfs::renderer::kNoTexture) {
             return;
+        }
     }
 }
 
@@ -425,8 +442,9 @@ size_t gs_lift_entries() {
 uint32_t gs_lift_handle(int ctx, int level) {
     Tex t{};
     setup_tex(t, context_of(ctx));
-    if (level < 0 || level > t.max_level)
+    if (level < 0 || level > t.max_level) {
         return dfs::renderer::kNoTexture;
+    }
     return lift_level(t, t.levels[level]);
 }
 
@@ -441,17 +459,22 @@ uint32_t gs_guest_texel(int ctx, int level, int x, int y) {
 /** Pulls the pixels of a rectangle that a live GPU target owns into local memory. */
 void gs_target_read(const GsBuffer &buffer, int x, int y, int w, int h) {
     const auto [psm, bp, bw] = buffer;
-    if (!mirrors_target(psm) || !in_span(x, y, w, h))
+    if (!mirrors_target(psm) || !in_span(x, y, w, h)) {
         return;
-    if (!dfs::renderer::gs_gpu_target_covers(psm, bp, bw, {x + w, y + h}))
+    }
+    if (!dfs::renderer::gs_gpu_target_covers(psm, bp, bw, {x + w, y + h})) {
         return;
+    }
     const std::vector<uint32_t> px = dfs::renderer::gs_gpu_vram_needed(psm, bp, bw, {x, y, w, h});
-    if (px.size() < static_cast<size_t>(w) * static_cast<size_t>(h))
+    if (px.size() < static_cast<size_t>(w) * static_cast<size_t>(h)) {
         return;
-    for (int row = 0; row < h; ++row)
-        for (int col = 0; col < w; ++col)
+    }
+    for (int row = 0; row < h; ++row) {
+        for (int col = 0; col < w; ++col) {
             gs_px_store({psm, bp, bw}, x + col, y + row,
                         from_rgba(psm, px[static_cast<size_t>(row * w + col)]));
+        }
+    }
     gs_vram_mark_rect(buffer, {x, y, w, h});
     ++gs_vram_gen;
 }
@@ -459,14 +482,18 @@ void gs_target_read(const GsBuffer &buffer, int x, int y, int w, int h) {
 /** Pushes the pixels of a rectangle of local memory into the live GPU target that owns it. */
 void gs_target_write(const GsBuffer &buffer, int x, int y, int w, int h) {
     const auto [psm, bp, bw] = buffer;
-    if (!mirrors_target(psm) || !in_span(x, y, w, h))
+    if (!mirrors_target(psm) || !in_span(x, y, w, h)) {
         return;
-    if (!dfs::renderer::gs_gpu_target_covers(psm, bp, bw, {x + w, y + h}))
+    }
+    if (!dfs::renderer::gs_gpu_target_covers(psm, bp, bw, {x + w, y + h})) {
         return;
+    }
     std::vector<uint32_t> px(static_cast<size_t>(w) * static_cast<size_t>(h));
-    for (int row = 0; row < h; ++row)
-        for (int col = 0; col < w; ++col)
+    for (int row = 0; row < h; ++row) {
+        for (int col = 0; col < w; ++col) {
             px[static_cast<size_t>(row * w + col)] =
                 to_rgba(psm, gs_px_read(psm, bp, bw, x + col, y + row));
+        }
+    }
     dfs::renderer::gs_gpu_vram_written(psm, bp, bw, {x, y, w, h}, px);
 }

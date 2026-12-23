@@ -46,13 +46,16 @@ void dfs_lifeCombine(LifeStats *out, const LifeStats *a, const LifeStats *b, con
         if (i >= kCountBestFirst && i <= kCountBestLast) {
             int32_t best = x > y ? x : y;
             out->counts[i] = best > z ? best : z;
-        } else
+        } else {
             out->counts[i] = sum(x, y, z);
+        }
     }
-    for (int i = 0; i < LifeHits; ++i)
+    for (int i = 0; i < LifeHits; ++i) {
         out->hits[i] = a->hits[i] + b->hits[i] + c->hits[i];
-    for (int i = 0; i < LifeScores; ++i)
+    }
+    for (int i = 0; i < LifeScores; ++i) {
         out->scores[i] = sum(a->scores[i], b->scores[i], c->scores[i]);
+    }
     for (int i = 0; i < LifeWeapons; ++i) {
         out->uses[i] = sum(a->uses[i], b->uses[i], c->uses[i]);
         out->duration[i] = a->duration[i] + b->duration[i] + c->duration[i];
@@ -78,14 +81,17 @@ void dfs_lifeAdd(LifeStats *life, const PlayerStats *row, int32_t frames, const 
     life->counts[kCountFrames] = sum(life->counts[kCountFrames], frames, 0);
     add(&life->counts[kCountKills], v[StatKills]);
     add(&life->counts[kCountDeaths], v[StatDeaths]);
-    for (int i = kCountBestFirst; i <= kCountBestLast; i++)
-        if (v[i + 1] > util_cvtSW(life->counts[i]))
+    for (int i = kCountBestFirst; i <= kCountBestLast; i++) {
+        if (v[i + 1] > util_cvtSW(life->counts[i])) {
             life->counts[i] = util_cvtWS(v[i + 1]);
+        }
+    }
     add(&life->counts[kCountShots], v[StatShots]);
     add(&life->counts[kCountHits], v[StatHitsLanded]);
     life->hits[0] += v[StatHeadHits];
-    for (int i = 1; i < LifeHits; i++)
+    for (int i = 1; i < LifeHits; i++) {
         life->hits[i] += v[StatHeadHits + 1 + i];
+    }
     add(&life->scores[0], v[StatScoreFirst] - v[StatScoreSecond]);
     add(&life->scores[1], v[StatScoreSecond]);
     add(&life->scores[2], v[StatScoreThird]);
@@ -97,10 +103,13 @@ void dfs_lifeAdd(LifeStats *life, const PlayerStats *row, int32_t frames, const 
     life->duration[StatGunSlots] += v[StatLastSlotTime];
     add(&life->special, v[StatSpecialKills]);
     life->distance += v[StatDistance];
-    if (medals)
-        for (int j = 0; j < MedalSlots; j++)
-            if ((uint32_t)medals[j] < LifeMedals)
+    if (medals) {
+        for (int j = 0; j < MedalSlots; j++) {
+            if ((uint32_t)medals[j] < LifeMedals) {
                 life->medals[medals[j]] = 1;
+            }
+        }
+    }
 }
 
 /** Derives the ratios, the favorite gun and the rate of a player row. */
@@ -109,8 +118,9 @@ void dfs_calculateStats(PlayerStats *row, float seconds) {
     v[StatAccuracy] = v[StatShots] != 0.0f ? v[StatHitsLanded] / v[StatShots] : 0;
     v[StatMissRatio] = v[StatShots] != 0.0f ? (v[StatShots] - v[StatHitsLanded]) / v[StatShots] : 1;
     const int parts[] = {StatHeadHits, StatHitsLow, StatHitsMid, StatHitsHigh, StatHitsOther};
-    for (size_t i = 0; i < sizeof parts / sizeof parts[0]; i++)
+    for (size_t i = 0; i < sizeof parts / sizeof parts[0]; i++) {
         v[StatPartRatioFirst + i] = v[StatHitsLanded] != 0.0f ? v[parts[i]] / v[StatHitsLanded] : 0;
+    }
     float best = 0, total = 0;
     int index = 0, value = 0;
     for (int i = 0; i < StatGunSlots; i++) {
@@ -133,66 +143,81 @@ void dfs_calculateStats(PlayerStats *row, float seconds) {
 
 /** Extends the kill streak of a player and updates the best streak, burst and chain. */
 static void streak(PlayerStats *p, float time) {
-    if (p->streak)
+    if (p->streak) {
         p->cursor = (p->cursor + 1) % StatStreakTimes;
+    }
     p->times[p->cursor] = time;
     p->streak = sum(p->streak, 1, 0);
     int recent = 0;
-    for (int i = 0; i < StatStreakTimes && i < p->streak; i++)
+    for (int i = 0; i < StatStreakTimes && i < p->streak; i++) {
         recent +=
             p->times[(p->cursor + StatStreakTimes - i) % StatStreakTimes] > time - kRecentSeconds;
-    if (!p->chain)
+    }
+    if (!p->chain) {
         p->chain = 1;
-    if (time < p->last + 2)
+    }
+    if (time < p->last + 2) {
         p->chain = sum(p->chain, 1, 0);
+    }
     p->last = time;
-    if (util_cvtSW(p->streak) > p->values[StatBestStreak])
+    if (util_cvtSW(p->streak) > p->values[StatBestStreak]) {
         p->values[StatBestStreak] = util_cvtSW(p->streak);
-    if ((float)recent > p->values[StatBestRecent])
+    }
+    if ((float)recent > p->values[StatBestRecent]) {
         p->values[StatBestRecent] = (float)recent;
-    if (util_cvtSW(p->chain) > p->values[StatBestChain])
+    }
+    if (util_cvtSW(p->chain) > p->values[StatBestChain]) {
         p->values[StatBestChain] = util_cvtSW(p->chain);
+    }
 }
 
 /** Credits the killer with the kill, the pair tallies, the gun and the special kill. */
 static void creditKiller(const KillEvent *kill) {
-    if (!kill->from)
+    if (!kill->from) {
         return;
+    }
     kill->from->values[StatKills]++;
     if (kill->to) {
         (*kill->deaths)++;
         (*kill->kills)++;
     }
-    if (kill->gun)
+    if (kill->gun) {
         (*kill->gun)++;
-    if (kill->special)
+    }
+    if (kill->special) {
         kill->from->values[StatSpecialKills]++;
+    }
 }
 
 /** Ends the streak of the victim and counts how it died. */
 static void resetVictim(const KillEvent *kill) {
-    if (!kill->to)
+    if (!kill->to) {
         return;
+    }
     kill->to->streak = kill->to->chain = kill->to->cursor = 0;
     kill->to->values[kill->suicide ? StatSuicides : StatKilledByOthers]++;
 }
 
 /** Records the length of the life the victim just ended as its smallest or largest. */
 static void closeLife(PlayerStats *to) {
-    if (!to)
+    if (!to) {
         return;
+    }
     float *v = to->values;
-    if (v[StatLifeNow] < v[StatLifeMin])
+    if (v[StatLifeNow] < v[StatLifeMin]) {
         v[StatLifeMin] = v[StatLifeNow];
-    if (v[StatLifeNow] > v[StatLifeMax])
+    }
+    if (v[StatLifeNow] > v[StatLifeMax]) {
         v[StatLifeMax] = v[StatLifeNow];
+    }
     v[StatLifeNow] = 0;
 }
 
 /** Records one kill in the statistics of the killer and the victim. */
 void dfs_kill(const KillEvent *kill) {
-    if (kill->to)
+    if (kill->to) {
         kill->to->values[StatDeaths]++;
+    }
     creditKiller(kill);
     resetVictim(kill);
     if (kill->from && !kill->suicide) {
@@ -204,13 +229,15 @@ void dfs_kill(const KillEvent *kill) {
 
 /** Counts a hit on a body part for the shooter and, for the head, for the victim. */
 void dfs_bodyHit(PlayerStats *from, PlayerStats *to, uint32_t part) {
-    if (from && part < kBodyParts)
+    if (from && part < kBodyParts) {
         from->values[part < kBodyLowEnd   ? StatHitsLow
                      : part < kBodyMidEnd ? StatHitsMid
                      : part == kBodyHead  ? StatHeadHits
                                           : StatHitsHigh]++;
-    if (to && part == kBodyHead)
+    }
+    if (to && part == kBodyHead) {
         to->values[StatHeadTaken]++;
+    }
 }
 
 /** Counts how many of the three award slots are filled. */

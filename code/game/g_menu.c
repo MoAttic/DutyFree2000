@@ -9,8 +9,9 @@ _Static_assert(sizeof(HallRoute) == kHallRouteBytes, "Hall route layout");
 
 /** Flips a flag and clears the exclusive flag when there is one. */
 void dfs_toggle(uint32_t *flag, uint32_t *exclusive) {
-    if (exclusive)
+    if (exclusive) {
         *exclusive = 0;
+    }
     *flag = 1u - *flag;
 }
 
@@ -24,15 +25,17 @@ void dfs_frontRestart(FrontState *players) {
 
 /** Links the route nodes in a chain that ends with a terminator. */
 void dfs_initRoutes(HallRoute *routes) {
-    for (int i = 0; i < RouteCount - 1; ++i)
+    for (int i = 0; i < RouteCount - 1; ++i) {
         routes[i].next = (int16_t)(i + 1);
+    }
     routes[RouteCount - 1].next = -1;
 }
 
 /** Reads a little endian word from four bytes of a sector. */
 uint32_t dfs_sectorWord(const uint8_t *bytes) {
     uint32_t word = 0;
-    for (unsigned i = 0; i < kSectorWordBytes; ++i)
+    for (unsigned i = 0; i < kSectorWordBytes; ++i) {
         word |= (uint32_t)bytes[i] << (i * kByteBits);
+    }
     return word;
 }

@@ -196,10 +196,12 @@ void Call::frontRestart() {
 void Call::gvDispIndex() {
     for (uint32_t i = 0;; ++i) {
         auto entry = memory<uint32_t>(arg(0) + i * kGvEntryBytes, 2);
-        if (!entry[1])
+        if (!entry[1]) {
             return result(-1);
-        if (entry[0] == arg(1))
+        }
+        if (entry[0] == arg(1)) {
             return result(i);
+        }
     }
 }
 /** Clears one split screen message slot. */
@@ -238,8 +240,9 @@ void Call::routeSearch(bool byHall) {
         if (byHall) {
             auto pad = memory<NavPad>(word(globals.levelpads) +
                                       static_cast<uint32_t>(route->pad) * kNavPadStride);
-            if (pad->hall == target)
+            if (pad->hall == target) {
                 return result(route->dest);
+            }
         } else if (route->dest == target) {
             return result(index);
         }
@@ -275,8 +278,9 @@ void Call::gunSetAmmoToMax() {
 /** Reads one big endian word from the load buffer sector. */
 void Call::makeInt() {
     auto sector = arg(0) - kSectorBase;
-    if (sector >= kSectorCount)
+    if (sector >= kSectorCount) {
         return result(-1);
+    }
     result(dfs_sectorWord(
         memory<uint8_t>(globals.loadbuf + kSectorBytes * sector + arg(1), kWordBytes)));
 }

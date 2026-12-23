@@ -137,15 +137,17 @@ uint32_t read_word(size_t at) {
 
 /** Return the source bits per component of an UNPACK format, where V4-5 packs 16 bit pixels. */
 uint32_t component_bits(uint32_t vl) {
-    if (vl == 0)
+    if (vl == 0) {
         return kBits32;
+    }
     return vl == 2 ? kBits8 : kBits16;
 }
 
 /** Return the number of source groups an UNPACK of num quad words reads under the cycle rule. */
 uint32_t source_groups(uint32_t num) {
-    if (g_vif.cl >= g_vif.wl)
+    if (g_vif.cl >= g_vif.wl) {
         return num;
+    }
     const uint32_t rest = num % g_vif.wl;
     return (num / g_vif.wl) * g_vif.cl + (rest < g_vif.cl ? rest : g_vif.cl);
 }
@@ -161,12 +163,15 @@ uint32_t unpack_bytes(uint32_t cmd, uint32_t num) {
 
 /** Sign extend a narrow component unless the unsigned bit is set. */
 uint32_t extend_component(uint32_t v, uint32_t bits, bool usn) {
-    if (usn)
+    if (usn) {
         return v;
-    if (bits == kBits16)
+    }
+    if (bits == kBits16) {
         return static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(v)));
-    if (bits == kBits8)
+    }
+    if (bits == kBits8) {
         return static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(v)));
+    }
     return v;
 }
 
@@ -174,16 +179,19 @@ uint32_t extend_component(uint32_t v, uint32_t bits, bool usn) {
 void read_quad(const UnpackSpec &spec, BitReader &in, uint32_t d[kLanes]) {
     if (spec.vl == kFormatV45) {
         const uint32_t v = in.take(kV5PixelBits);
-        for (uint32_t k = 0; k < kLastColumn; ++k)
+        for (uint32_t k = 0; k < kLastColumn; ++k) {
             d[k] = ((v >> (k * kV5ChannelBits)) & kV5ChannelMask) << kV5ColorShift;
+        }
         d[kLastColumn] = (v >> kV5AlphaBit) << kV5AlphaShift;
         return;
     }
     const uint32_t bits = component_bits(spec.vl);
-    for (uint32_t k = 0; k <= spec.vn; ++k)
+    for (uint32_t k = 0; k <= spec.vn; ++k) {
         d[k] = extend_component(in.take(bits), bits, spec.usn);
-    if (spec.vn == 0)
+    }
+    if (spec.vn == 0) {
         d[1] = d[2] = d[kLastColumn] = d[0];
+    }
 }
 
 /** Write one component of a quad word, applying the mask, the row, the column and the mode rules.
@@ -192,8 +200,9 @@ void write_component(const UnpackSpec &spec, uint32_t *dst, const uint32_t d[kLa
                      uint32_t slot) {
     const uint32_t m =
         spec.masked ? (g_vif.mask >> (slot * kMaskSlotBits + k * kMaskLaneBits)) & kFieldMask : 0;
-    if (m == kMaskWrite)
+    if (m == kMaskWrite) {
         return;
+    }
     if (m == kMaskCopyRow) {
         dst[k] = g_vif.row[k];
     } else if (m == kMaskCopyCol) {
@@ -237,13 +246,15 @@ void do_unpack(uint32_t cmd, uint32_t imm, uint32_t num, const uint8_t *src) {
     for (uint32_t i = 0; i < num; ++i) {
         const CycleSlot cs = place_in_cycle(i, cl, wl);
         uint32_t d[kLanes] = {0, 0, 0, 0};
-        if (!cs.fill)
+        if (!cs.fill) {
             read_quad(spec, in, d);
+        }
         uint32_t *dst = reinterpret_cast<uint32_t *>(
             dm + (((spec.addr + cs.ofs) & kDataQuadMask) * kQuadBytes));
         const uint32_t jj = cs.slot < kLastColumn ? cs.slot : kLastColumn;
-        for (uint32_t k = 0; k < kLanes; ++k)
+        for (uint32_t k = 0; k < kLanes; ++k) {
             write_component(spec, dst, d, k, jj);
+        }
     }
     ++g_vif.unpacks;
 }
@@ -262,8 +273,9 @@ void run_vu(uint32_t pc) {
 size_t run_unpack(const Packet &k, size_t avail) {
     const uint32_t n = k.num ? k.num : kDefaultNumber;
     const uint32_t sz = unpack_bytes(k.cmd, n);
-    if (avail < kHeaderBytes + sz)
+    if (avail < kHeaderBytes + sz) {
         return 0;
+    }
     do_unpack(k.cmd, k.imm, n, &g_vif.buf[g_vif.pos + kHeaderBytes]);
     return kHeaderBytes + sz;
 }
@@ -333,8 +345,9 @@ constexpr RegisterCommand kRegisterCommands[] = {
 /** Run a command that has no data after its word, and report whether the command was one. */
 bool run_register_command(const Packet &k) {
     for (const RegisterCommand &c : kRegisterCommands) {
-        if (c.cmd != k.cmd)
+        if (c.cmd != k.cmd) {
             continue;
+        }
         c.fn(k.imm);
         return true;
     }
@@ -343,18 +356,21 @@ bool run_register_command(const Packet &k) {
 
 /** Run STMASK: read the write mask word that follows. */
 size_t cmd_stmask(const Packet &, size_t avail) {
-    if (avail < kMaskRegisterBytes)
+    if (avail < kMaskRegisterBytes) {
         return 0;
+    }
     g_vif.mask = read_word(g_vif.pos + kWordBytes);
     return kMaskRegisterBytes;
 }
 
 /** Read the four words that follow into dst, or report that they have not all arrived. */
 size_t read_quad_register(uint32_t *dst, size_t avail) {
-    if (avail < kQuadRegisterBytes)
+    if (avail < kQuadRegisterBytes) {
         return 0;
-    for (uint32_t i = 0; i < kLanes; ++i)
+    }
+    for (uint32_t i = 0; i < kLanes; ++i) {
         dst[i] = read_word(g_vif.pos + kWordBytes + kWordBytes * static_cast<size_t>(i));
+    }
     return kQuadRegisterBytes;
 }
 
@@ -371,12 +387,14 @@ size_t cmd_stcol(const Packet &, size_t avail) {
 /** Run MPG: load micro memory from the pairs that follow. */
 size_t cmd_mpg(const Packet &k, size_t avail) {
     const uint32_t n = k.num ? k.num : kDefaultNumber;
-    if (avail < kHeaderBytes + static_cast<size_t>(n) * kMpgPairBytes)
+    if (avail < kHeaderBytes + static_cast<size_t>(n) * kMpgPairBytes) {
         return 0;
+    }
     const uint32_t at = (k.imm & kMicroEntryMask) * kMpgPairBytes;
     uint8_t *micro = vu1_get()->micro;
-    for (uint32_t i = 0; i < n * kMpgPairBytes; ++i)
+    for (uint32_t i = 0; i < n * kMpgPairBytes; ++i) {
         micro[(at + i) & kMicroMask] = g_vif.buf[g_vif.pos + kHeaderBytes + i];
+    }
     g_vif.mpg_bytes += n * kMpgPairBytes;
     vu1_micro_touched();
     return kHeaderBytes + static_cast<size_t>(n) * kMpgPairBytes;
@@ -386,8 +404,9 @@ size_t cmd_mpg(const Packet &k, size_t avail) {
 size_t cmd_direct(const Packet &k, size_t avail) {
     const uint32_t n = k.imm ? k.imm : kDirectDefault;
     const size_t bytes = kHeaderBytes + static_cast<size_t>(n) * kQuadBytes;
-    if (avail < bytes)
+    if (avail < bytes) {
         return 0;
+    }
     gif_write(&g_vif.buf[g_vif.pos + kHeaderBytes], n, 2);
     ++g_vif.directs;
     return bytes;
@@ -416,18 +435,22 @@ constexpr DataCommand kDataCommands[] = {
 
 /** Run a command that takes data, or count it as unserved. Return the bytes used, or 0 for more. */
 size_t run_data_command(const Packet &k, size_t avail) {
-    for (const DataCommand &c : kDataCommands)
-        if (c.cmd == k.cmd)
+    for (const DataCommand &c : kDataCommands) {
+        if (c.cmd == k.cmd) {
             return c.fn(k, avail);
+        }
+    }
     return cmd_unserved(k, avail);
 }
 
 /** Run one command and return the bytes of the stream it used, or 0 when more data is needed. */
 size_t run_command(const Packet &k, size_t avail) {
-    if (k.cmd >= kUnpackBase)
+    if (k.cmd >= kUnpackBase) {
         return run_unpack(k, avail);
-    if (run_register_command(k))
+    }
+    if (run_register_command(k)) {
         return kHeaderBytes;
+    }
     return run_data_command(k, avail);
 }
 
@@ -501,8 +524,9 @@ void vif1_write(const uint8_t *p, uint32_t nbytes) {
     g_vif.buf.insert(g_vif.buf.end(), p, p + nbytes);
     for (;;) {
         const size_t avail = g_vif.buf.size() - g_vif.pos;
-        if (avail < kHeaderBytes)
+        if (avail < kHeaderBytes) {
             break;
+        }
         const Packet k = next_packet();
         ++g_vif.cmd_count[k.cmd];
         const size_t used = run_command(k, avail);
@@ -524,7 +548,8 @@ void vif_stats(FILE *f) {
                  static_cast<unsigned long long>(g_vif.mpg_bytes),
                  static_cast<unsigned long long>(g_vif.directs),
                  static_cast<unsigned long long>(g_vif.dropped));
-    for (const auto &kv : g_vif.cmd_count)
+    for (const auto &kv : g_vif.cmd_count) {
         std::fprintf(f, " %02x x%llu", kv.first, static_cast<unsigned long long>(kv.second));
+    }
     std::fprintf(f, "\n");
 }

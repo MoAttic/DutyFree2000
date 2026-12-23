@@ -89,11 +89,13 @@ uint64_t g_vblank_ns = dfs::sys::kNtscFieldNs;
 game_native_fn guest_handler(uint32_t t) {
     if (!(t & kInstructionAlignMask) && t >= g_ps2RecompiledFunctionTableBase &&
         t < g_ps2RecompiledFunctionTableEnd) {
-        if (auto fn = game_promote_lookup(t))
+        if (auto fn = game_promote_lookup(t)) {
             return fn;
-        if (auto fn =
-                g_ps2RecompiledFunctionTable[(t - g_ps2RecompiledFunctionTableBase) >> kWordShift])
+        }
+        if (auto fn = g_ps2RecompiledFunctionTable[(t - g_ps2RecompiledFunctionTableBase) >>
+                                                   kWordShift]) {
             return fn;
+        }
     }
     shim_missing("Invalid guest callback " + std::to_string(t));
 }
@@ -127,16 +129,18 @@ void call_handler(uint32_t fn, uint32_t gp, uint32_t a0, uint32_t a1, uint32_t a
 void run_handlers(std::vector<Handler> &v, int cause, uint32_t addr) {
     std::vector<Handler> copy = v;
     g_in_irq = true;
-    for (auto &h : copy)
+    for (auto &h : copy) {
         call_handler(h.fn, h.gp, (uint32_t)cause, h.arg, addr);
+    }
     g_in_irq = false;
 }
 
 /** Lets the GS interrupts the raster thread raised since the last look reach the guest as INTC 0.
  */
 void raise_gs_interrupts() {
-    if (dfs::gs::take_interrupts())
+    if (dfs::gs::take_interrupts()) {
         k_intc_raise(kCauseGs);
+    }
 }
 
 /** Lets the host pause hook run, which on Android blocks while the app is in the background. */
@@ -167,19 +171,23 @@ struct IdleTime {
     uint64_t start;
     /** Books the idle time of the scope into the counters when the counters are on. */
     ~IdleTime() {
-        if (start)
+        if (start) {
             counters.idle_ns += dfs::sys::monotonic_ns() - start;
+        }
     }
 };
 
 /** Finds the time of the nearest event that the idle clock can skip to. */
 uint64_t next_event_ns() {
     uint64_t next = g_next_vblank;
-    if (g_next_vbloff && g_next_vbloff < next)
+    if (g_next_vbloff && g_next_vbloff < next) {
         next = g_next_vbloff;
-    for (auto &a : g_alarms)
-        if (a.at < next)
+    }
+    for (auto &a : g_alarms) {
+        if (a.at < next) {
             next = a.at;
+        }
+    }
     return next;
 }
 
@@ -196,12 +204,14 @@ void idle_realtime(uint64_t span_ns) {
 void skip_to_next_event() {
     const uint64_t next = next_event_ns();
     const uint64_t now = k_now_ns();
-    if (next <= now)
+    if (next <= now) {
         return;
-    if (g_realtime)
+    }
+    if (g_realtime) {
         idle_realtime(next - now);
-    else
+    } else {
         g_skip += next - now;
+    }
 }
 
 /** Prints every thread and semaphore, then stops the run because nothing can ever wake. */
@@ -215,9 +225,10 @@ void skip_to_next_event() {
                      t->ctx ? t->ctx->pc : 0, t->ctx ? gpr(t->ctx, kRegRa) : 0,
                      t->ctx ? gpr(t->ctx, kRegSp) : 0);
     }
-    for (auto &kv : g_semas)
+    for (auto &kv : g_semas) {
         std::fprintf(stderr, "sema %d count %d max %d waiters %zu\n", kv.first, kv.second.count,
                      kv.second.max, kv.second.waiters.size());
+    }
     shim_missing("deadlock: every thread waits and no event comes");
 }
 
@@ -234,8 +245,9 @@ void drain_pending_intc() {
     while (g_pending_intc) {
         int cause = __builtin_ctz(g_pending_intc);
         g_pending_intc &= ~(1u << cause);
-        if (g_mask & (1u << cause))
+        if (g_mask & (1u << cause)) {
             run_handlers(g_intc[cause], cause, 0);
+        }
     }
 }
 
@@ -260,8 +272,9 @@ void record_field_stats(uint64_t host_start, uint64_t audio_start) {
     telemetry.present_ns += audio_start - host_start;
     telemetry.audio_ns += host_end - audio_start;
     g_profile.frame(host_start, host_end - host_start);
-    if (g_vblanks % kReportEveryFields == 0)
+    if (g_vblanks % kReportEveryFields == 0) {
         report_frames();
+    }
     // A frame statistics limit above one ends the run after that many fields, for the frame
     // timing test.
     if (g_frame_stats_limit > 1 && g_vblanks == g_frame_stats_limit) {
@@ -278,17 +291,20 @@ void deliver_field(uint32_t index, uint32_t owed) {
     ++g_vblanks;
     const uint64_t host_start = dfs::sys::monotonic_ns();
     gs_vblank(index + 1 == owed);
-    if (k_vblank_hook)
+    if (k_vblank_hook) {
         k_vblank_hook();
+    }
     const uint64_t audio_start = telemetry.on ? dfs::sys::monotonic_ns() : 0;
     audio_vblank();
-    if (g_frame_stats)
+    if (g_frame_stats) {
         record_field_stats(host_start, audio_start);
+    }
     k_intc_raise(kCauseVblankOn);
     g_next_vbloff = k_now_ns() + kVblankOffDelayNs;
     // Each owed field reaches the guest as its own interrupt.
-    if (index + 1 < owed)
+    if (index + 1 < owed) {
         drain_pending_intc();
+    }
 }
 
 /**
@@ -297,8 +313,9 @@ void deliver_field(uint32_t index, uint32_t owed) {
  * its speed whatever the display costs. Only the last owed field is converted and shown.
  */
 void deliver_realtime_fields(uint64_t now) {
-    if (g_vclock.next() == 0)
+    if (g_vclock.next() == 0) {
         g_vclock.due(now);
+    }
     const uint32_t owed = g_vclock.due(now);
     g_next_vblank = g_vclock.next();
     auto &telemetry = dfs::sys::telemetry_counters();
@@ -306,8 +323,9 @@ void deliver_realtime_fields(uint64_t now) {
         telemetry.gs_ns += dfs::gs::take_busy_ns();
         g_telemetry.field(telemetry.take(dfs::sys::monotonic_ns(), owed));
     }
-    for (uint32_t i = 0; i < owed; ++i)
+    for (uint32_t i = 0; i < owed; ++i) {
         deliver_field(i, owed);
+    }
 }
 
 /** Delivers the fields of the work clock, one per field period that the guest has used. */
@@ -317,8 +335,9 @@ void deliver_stepped_fields(uint64_t now) {
         ++g_vblanks;
         g_next_vbloff = now + kVblankOffDelayNs;
         gs_vblank();
-        if (k_vblank_hook)
+        if (k_vblank_hook) {
             k_vblank_hook();
+        }
         audio_vblank();
         k_intc_raise(kCauseVblankOn);
     }
@@ -341,21 +360,25 @@ void run_due_alarms(uint64_t now) {
 
 /** Runs the interrupts, DMA handlers, alarms and field events that are due. */
 void deliver() {
-    if (g_in_irq)
+    if (g_in_irq) {
         return;
+    }
     wait_if_paused();
     raise_gs_interrupts();
     // Let a completed DMA wake its waiter and cancel any timeout alarm first.
-    if (g_pending_dmac && drain_pending_dmac())
+    if (g_pending_dmac && drain_pending_dmac()) {
         return;
+    }
     uint64_t now = k_now_ns();
-    if (g_next_vblank == 0)
+    if (g_next_vblank == 0) {
         g_next_vblank = now + g_vblank_ns;
+    }
     raise_vblank_off(now);
-    if (g_realtime)
+    if (g_realtime) {
         deliver_realtime_fields(now);
-    else
+    } else {
         deliver_stepped_fields(now);
+    }
     raise_vblank_off(now);
     run_due_alarms(now);
     drain_pending_intc();
@@ -366,16 +389,18 @@ void deliver() {
 
 /** Frees the host context of a thread and its guest register block. */
 kern::Thread::~Thread() {
-    if (id == 1)
+    if (id == 1) {
         return; // The entry thread borrows its context.
+    }
 #if defined(_WIN32)
     if (fiber)
         DeleteFiber(fiber);
 #elif defined(__ANDROID__)
     retire();
 #else
-    if (host_stack && host_stack != MAP_FAILED)
+    if (host_stack && host_stack != MAP_FAILED) {
         munmap(host_stack, kHostStackBytes);
+    }
 #endif
     delete ctx;
 }
@@ -385,8 +410,9 @@ void (*k_vblank_hook)() = nullptr;
 /** Removes host menu time from the guest clock so a paused menu does not advance it. */
 void k_exclude_host_menu_time(uint64_t ns) {
     g_host_menu_ns += ns;
-    if (dfs::sys::telemetry_counters().on)
+    if (dfs::sys::telemetry_counters().on) {
         dfs::sys::telemetry_counters().excluded_ns += ns;
+    }
 }
 
 /** Switches the field period of the clock, for example from NTSC to PAL. */
@@ -477,10 +503,12 @@ Thread *kern::best_ready(bool include_cur) {
     Thread *b = nullptr;
     for (auto &kv : g_threads) {
         Thread *t = kv.second;
-        if (t->state != T_READY && !(include_cur && t == g_cur && t->state == T_RUN))
+        if (t->state != T_READY && !(include_cur && t == g_cur && t->state == T_RUN)) {
             continue;
-        if (!b || t->prio < b->prio || (t->prio == b->prio && t->seq < b->seq))
+        }
+        if (!b || t->prio < b->prio || (t->prio == b->prio && t->seq < b->seq)) {
             b = t;
+        }
     }
     return b;
 }
@@ -516,8 +544,9 @@ void kern::switch_to(Thread *t) {
 
 /** Keeps the cpu with the current thread unless a thread of a better priority is ready. */
 void kern::preempt() {
-    if (g_in_irq)
+    if (g_in_irq) {
         return;
+    }
     Thread *b = best_ready(true);
     if (b && b != g_cur && b->prio < g_cur->prio) {
         static int64_t front = 0;
@@ -538,8 +567,9 @@ void kern::block_cur() {
             return;
         }
         skip_to_next_event();
-        if (spin > kDeadlockSpins)
+        if (spin > kDeadlockSpins) {
             report_deadlock();
+        }
     }
 }
 
@@ -565,8 +595,9 @@ void kern::thread_main(unsigned lo, unsigned hi) {
 /** Runs due interrupts and gives way to a better thread at a backward branch. */
 void k_checkpoint() {
     wait_if_paused();
-    if ((g_ck & kGsPollMask) == kGsPollMask)
+    if ((g_ck & kGsPollMask) == kGsPollMask) {
         raise_gs_interrupts();
+    }
     if ((++g_ck & kDeliverMask) == 0 || g_pending_intc || g_pending_dmac) {
         deliver();
         preempt();
@@ -575,11 +606,14 @@ void k_checkpoint() {
 
 /** Stops the raster thread and frees every guest thread. */
 void k_shutdown() {
-    if (dfs::gs::running())
+    if (dfs::gs::running()) {
         dfs::gs::stop();
-    for (auto [id, thread] : g_threads)
-        if (thread != &g_main)
+    }
+    for (auto [id, thread] : g_threads) {
+        if (thread != &g_main) {
             delete thread;
+        }
+    }
     g_threads.clear();
 #ifdef _WIN32
     timeEndPeriod(1);

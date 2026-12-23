@@ -93,8 +93,9 @@ struct McCall {
 
     /** Writes the result word, completes the RPC and reports the call as served. */
     bool finish(int value) const {
-        if (recv && rsize >= kWordBytes)
+        if (recv && rsize >= kWordBytes) {
             guest::wr32(recv, static_cast<uint32_t>(value));
+        }
         guest::complete_rpc(endfn, endarg);
         return true;
     }
@@ -104,8 +105,9 @@ struct McCall {
 std::string packet_string(uint32_t a, size_t cap = kPathCapBytes) {
     const char *p = reinterpret_cast<const char *>(ram_ptr(a));
     size_t n = 0;
-    while (n < cap && p[n])
+    while (n < cap && p[n]) {
         ++n;
+    }
     return std::string(p, n);
 }
 
@@ -130,8 +132,9 @@ int read_file(const McCall &c, ps2_mc::Card &card, int fd) {
 /** Serves the write call of an open file with its header taken from the request packet. */
 int write_file(const McCall &c, ps2_mc::Card &card, int fd) {
     uint32_t head = c.arg(kArgHeadSizeOffsetBytes);
-    if (head && (c.ssize < kWriteHeaderBytes || head > c.ssize - kWriteHeaderBytes))
+    if (head && (c.ssize < kWriteHeaderBytes || head > c.ssize - kWriteHeaderBytes)) {
         return kMissing;
+    }
     return card.write(fd, {ram_ptr(c.send + kWriteHeaderBytes), head},
                       {ram_ptr(c.arg(kArgBufferOffsetBytes)), c.arg(kArgLengthOffsetBytes)});
 }
@@ -139,8 +142,9 @@ int write_file(const McCall &c, ps2_mc::Card &card, int fd) {
 /** Serves the calls that act on an open file handle. */
 bool serve_handle_call(const McCall &c, uint32_t fn) {
     int fd = static_cast<int>(c.arg(0));
-    if (fd < 0)
+    if (fd < 0) {
         return c.finish(kMissing);
+    }
     auto &card = cards[fd & 1];
     switch (fn) {
     case kFnClose:
@@ -183,8 +187,9 @@ bool serve_open(const McCall &c, ps2_mc::Card &card, unsigned port) {
     int fd = static_cast<int>(next_fd * 2 + port);
     uint32_t flags = c.arg(kArgFlagsOffsetBytes);
     int result = card.open(call_path(c), flags, fd);
-    if (result >= 0 && !(flags & kOpenNoAdvanceFlag))
+    if (result >= 0 && !(flags & kOpenNoAdvanceFlag)) {
         ++next_fd;
+    }
     return c.finish(result);
 }
 
@@ -206,16 +211,18 @@ bool serve_getdir(const McCall &c, ps2_mc::Card &card) {
     int count = card.getdir(call_path(c), c.arg(kArgFlagsOffsetBytes) != 0, entries,
                             c.arg(kArgLengthOffsetBytes));
     uint32_t out = c.arg(kArgOutputOffsetBytes);
-    if (count > 0 && out)
+    if (count > 0 && out) {
         std::memcpy(ram_ptr(out), entries.data(), entries.size() * sizeof(ps2_mc::TableEntry));
+    }
     return c.finish(count);
 }
 
 /** Counts the free entries of a directory and returns the count in the reply as well. */
 bool serve_free_entries(const McCall &c, ps2_mc::Card &card) {
     int count = card.free_entries(call_path(c));
-    if (c.recv && c.rsize >= kFreeEntriesReplyBytes)
+    if (c.recv && c.rsize >= kFreeEntriesReplyBytes) {
         guest::wr32(c.recv + kWordBytes, static_cast<uint32_t>(count));
+    }
     return c.finish(count);
 }
 
@@ -264,8 +271,9 @@ bool is_handle_call(uint32_t fn) {
 /** Mounts or flushes one slot toward the wanted state and tells whether that worked. */
 bool apply_slot(unsigned slot, bool wanted, bool &mounted) {
     if (wanted && !inserted[slot]) {
-        if (!cards[slot].mount(directory / kSlotImages[slot]))
+        if (!cards[slot].mount(directory / kSlotImages[slot])) {
             return false;
+        }
         mounted = true;
     }
     return !(!wanted && inserted[slot] && cards[slot].flush() < 0);
@@ -273,9 +281,11 @@ bool apply_slot(unsigned slot, bool wanted, bool &mounted) {
 
 /** Drops the cards that this call mounted below a slot after a later slot failed. */
 void unmount_new(const bool (&mounted)[kSlotCount], unsigned upto) {
-    for (unsigned j = 0; j < upto; ++j)
-        if (mounted[j])
+    for (unsigned j = 0; j < upto; ++j) {
+        if (mounted[j]) {
             cards[j] = {};
+        }
+    }
 }
 
 #ifdef _WIN32
@@ -304,20 +314,25 @@ std::filesystem::path mc_resolve_dir(const McDirInputs &in) {
     const char *xdg_data_home = in.xdg_data_home, *home = in.home;
     const bool is_windows = in.is_windows;
     const std::filesystem::path &portable_dir = in.portable_dir;
-    if (explicit_dir && *explicit_dir)
+    if (explicit_dir && *explicit_dir) {
         return explicit_dir;
-    if (!portable_dir.empty())
+    }
+    if (!portable_dir.empty()) {
         return portable_dir / kPortableUserDir / kFallbackDir;
+    }
     if (is_windows) {
-        if (local_app_data && *local_app_data)
+        if (local_app_data && *local_app_data) {
             return std::filesystem::path(local_app_data) / kWindowsAppDir / kFallbackDir;
+        }
         return kFallbackDir;
     }
-    if (xdg_data_home && *xdg_data_home)
+    if (xdg_data_home && *xdg_data_home) {
         return std::filesystem::path(xdg_data_home) / kUnixAppDir / kFallbackDir;
-    if (home && *home)
+    }
+    if (home && *home) {
         return std::filesystem::path(home) / kUnixLocalDir / kUnixShareDir / kUnixAppDir /
                kFallbackDir;
+    }
     return kFallbackDir;
 }
 
@@ -349,8 +364,9 @@ bool mc_set_slots(bool first, bool second) {
         }
     }
     for (unsigned i = 0; i < kSlotCount; ++i) {
-        if (!wanted[i])
+        if (!wanted[i]) {
             cards[i] = {};
+        }
         inserted[i] = wanted[i];
     }
     return true;
@@ -358,8 +374,9 @@ bool mc_set_slots(bool first, bool second) {
 
 void mc_reset_state() {
     for (auto &card : cards) {
-        if (card.flush() < 0)
+        if (card.flush() < 0) {
             shim_missing("Memory card write failed");
+        }
         card.reset();
     }
     next_fd = 0;
@@ -367,20 +384,26 @@ void mc_reset_state() {
 
 bool mc_serve(const IopCall &rpc) {
     const uint32_t fn = rpc.fn;
-    if (rpc.id != kMcServerId)
+    if (rpc.id != kMcServerId) {
         return false;
+    }
     const McCall call{rpc.send, rpc.ssize, rpc.recv, rpc.rsize, rpc.endfn, rpc.endarg};
-    if (fn == kFnProbe)
+    if (fn == kFnProbe) {
         return serve_probe(call);
-    if (fn == kFnSync)
+    }
+    if (fn == kFnSync) {
         return call.finish(0);
-    if (is_handle_call(fn))
+    }
+    if (is_handle_call(fn)) {
         return serve_handle_call(call, fn);
-    if (!is_port_call(fn))
+    }
+    if (!is_port_call(fn)) {
         shim_missing("Unsupported memory card function " + std::to_string(fn));
+    }
     uint32_t offset = fn == kFnInfo ? kInfoPortShiftBytes : 0;
     unsigned port = call.arg(offset);
-    if (port >= kSlotCount || call.arg(offset + kWordBytes) != 0 || !inserted[port])
+    if (port >= kSlotCount || call.arg(offset + kWordBytes) != 0 || !inserted[port]) {
         return call.finish(kNoCard);
+    }
     return serve_port_call(call, fn, cards[port], port);
 }

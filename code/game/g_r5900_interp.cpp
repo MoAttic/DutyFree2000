@@ -406,8 +406,9 @@ struct Cpu {
         return v;
     }
     void put(unsigned i, u64 v) {
-        if (i)
+        if (i) {
             std::memcpy(&c.r[i], &v, sizeof v);
+        }
     }
     void word(unsigned i, u32 v) {
         put(i, u64(i32(v)));
@@ -428,18 +429,24 @@ struct Cpu {
             std::memcpy(&v, ram + p, sizeof v);
             return v;
         }
-        if (p < PS2_RAM_SIZE)
+        if (p < PS2_RAM_SIZE) {
             rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
-        if constexpr (sizeof(T) == kByteWidth)
+        }
+        if constexpr (sizeof(T) == kByteWidth) {
             return rt.Load8(ram, &c, a);
-        if constexpr (sizeof(T) == kHalfWidth)
+        }
+        if constexpr (sizeof(T) == kHalfWidth) {
             return rt.Load16(ram, &c, a);
-        if constexpr (sizeof(T) == kWordWidth)
+        }
+        if constexpr (sizeof(T) == kWordWidth) {
             return rt.Load32(ram, &c, a);
-        if constexpr (sizeof(T) == kDoubleWidth)
+        }
+        if constexpr (sizeof(T) == kDoubleWidth) {
             return rt.Load64(ram, &c, a);
-        if constexpr (sizeof(T) == kQuadWidth)
+        }
+        if constexpr (sizeof(T) == kQuadWidth) {
             return rt.Load128(ram, &c, a);
+        }
     }
     template <class T> void store(u32 a, T v) {
         const auto p = a & kPhysMask;
@@ -447,18 +454,24 @@ struct Cpu {
             std::memcpy(ram + p, &v, sizeof v);
             return;
         }
-        if (p < PS2_RAM_SIZE)
+        if (p < PS2_RAM_SIZE) {
             rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
-        if constexpr (sizeof(T) == kByteWidth)
+        }
+        if constexpr (sizeof(T) == kByteWidth) {
             rt.Store8(ram, &c, a, v);
-        if constexpr (sizeof(T) == kHalfWidth)
+        }
+        if constexpr (sizeof(T) == kHalfWidth) {
             rt.Store16(ram, &c, a, v);
-        if constexpr (sizeof(T) == kWordWidth)
+        }
+        if constexpr (sizeof(T) == kWordWidth) {
             rt.Store32(ram, &c, a, v);
-        if constexpr (sizeof(T) == kDoubleWidth)
+        }
+        if constexpr (sizeof(T) == kDoubleWidth) {
             rt.Store64(ram, &c, a, v);
-        if constexpr (sizeof(T) == kQuadWidth)
+        }
+        if constexpr (sizeof(T) == kQuadWidth) {
             rt.Store128(ram, &c, a, v);
+        }
     }
     // Left transfers the high part of the register to the low part of the aligned word.
     template <class T> void merge(u32 a, bool left, bool write) {
@@ -466,16 +479,17 @@ struct Cpu {
         unsigned shift = kByteBits * (left ? mask - (a & mask) : a & mask);
         a &= ~mask;
         T mem = load<T>(a), r = T(reg(t)), ones = ~T(0);
-        if (write)
+        if (write) {
             store<T>(a, left ? (mem & ~(ones >> shift)) | (r >> shift)
                              : (mem & ~(ones << shift)) | (r << shift));
-        else {
+        } else {
             T v = left ? (r & ~(ones << shift)) | (mem << shift)
                        : (r & ~(ones >> shift)) | (mem >> shift);
-            if constexpr (sizeof(T) == kWordWidth)
+            if constexpr (sizeof(T) == kWordWidth) {
                 word(t, v);
-            else
+            } else {
                 put(t, v);
+            }
         }
     }
     void branch(bool take, bool likely = false) {
@@ -487,8 +501,9 @@ struct Cpu {
         next = take ? c.pc + kInsnBytes + u32(i32(kInsnBytes) * int16_t(w)) : c.pc + kPairBytes;
     }
     void jump(u32 target, unsigned link) {
-        if (link)
+        if (link) {
             word(link, c.pc + kPairBytes);
+        }
         delay = transfer = true;
         next = target;
     }
@@ -510,8 +525,9 @@ struct Cpu {
             return;
         }
         u64 p = uns ? u64(a) * b : u64(i64(i32(a)) * i32(b));
-        if (add)
+        if (add) {
             p += (hi << kWordBits) | u32(lo);
+        }
         hi = u64(i32(p >> kWordBits));
         lo = u64(i32(p));
         put(d, lo);
@@ -542,8 +558,9 @@ struct Cpu {
             break;
         case kFnMovz:
         case kFnMovn:
-            if (bool(b) == (f == kFnMovn))
+            if (bool(b) == (f == kFnMovn)) {
                 put(d, a);
+            }
             break;
         case kFnSyscall:
             rt.handleSyscall(ram, &c, (w >> kSaShift) & kSyscallMask);
@@ -631,8 +648,9 @@ struct Cpu {
                 : f == kFnTlt  ? i64(a) < i64(b)
                 : f == kFnTltu ? a < b
                 : f == kFnTeq  ? a == b
-                               : a != b)
+                               : a != b) {
                 rt.SignalException(&c, EXCEPTION_TRAP);
+            }
             break;
         case kFnDsll:
         case kFnDsll32:
@@ -659,28 +677,31 @@ struct Cpu {
                        nullptr,          nullptr,          nullptr,          &c.cop0_badpaddr,
                        &c.cop0_debug,    &c.cop0_perf,     nullptr,          nullptr,
                        &c.cop0_taglo,    &c.cop0_taghi,    &c.cop0_errorepc, nullptr};
-        if (s == kCop0Mfc0 && regs[d])
+        if (s == kCop0Mfc0 && regs[d]) {
             word(t, *regs[d]);
-        else if (s == kCop0Mtc0 && regs[d])
+        } else if (s == kCop0Mtc0 && regs[d]) {
             *regs[d] = u32(reg(t));
-        else if (s == kCop0Co && f == kCop0Ei)
+        } else if (s == kCop0Co && f == kCop0Ei) {
             c.cop0_status |= kStatusEie;
-        else if (s == kCop0Co && f == kCop0Di)
+        } else if (s == kCop0Co && f == kCop0Di) {
             c.cop0_status &= ~kStatusEie;
-        else if (s == kCop0Co && f == kCop0Eret) {
+        } else if (s == kCop0Co && f == kCop0Eret) {
             bool err = c.cop0_status & kStatusErl;
             next = err ? c.cop0_errorepc : c.cop0_epc;
             c.cop0_status &= ~(err ? kStatusErl : kStatusExl);
-        } else if (s == kCop0Bc0)
+        } else if (s == kCop0Bc0) {
             branch(!(t & 1), t & 2);
-        else
+        } else {
             unsupported();
+        }
     }
     static i32 truncate(float x) {
-        if (x >= kInt32LimitF)
+        if (x >= kInt32LimitF) {
             return INT32_MAX;
-        if (!(x > -kInt32LimitF))
+        }
+        if (!(x > -kInt32LimitF)) {
             return INT32_MIN;
+        }
         return i32(x);
     }
     void cop1() {
@@ -698,15 +719,17 @@ struct Cpu {
             c.f[d] = std::bit_cast<float>(u32(reg(t)));
             return;
         case kCop1Ctc1:
-            if (d == kFcr31Reg)
+            if (d == kFcr31Reg) {
                 c.fcr31 = u32(reg(t));
+            }
             return;
         case kCop1Bc1:
             branch(bool(c.fcr31 & condition) == bool(t & 1), t & 2);
             return;
         case kCop1Word:
-            if (f != kCop1CvtS)
+            if (f != kCop1CvtS) {
                 unsupported();
+            }
             z = float(std::bit_cast<i32>(x));
             return;
         case kCop1Single:
@@ -822,17 +845,19 @@ struct Cpu {
             product(true, f & 1, false, f & 2);
             return;
         case kMmiPmfhl:
-            if (h == 0)
+            if (h == 0) {
                 z = _mm_set_epi32(lane(c.hi1), lane(c.lo1), lane(c.hi), lane(c.lo));
-            else if (h == 1)
+            } else if (h == 1) {
                 z = _mm_set_epi32(lane(c.hi1 >> kWordBits), lane(c.lo1 >> kWordBits),
                                   lane(c.hi >> kWordBits), lane(c.lo >> kWordBits));
-            else
+            } else {
                 unsupported();
+            }
             return;
         case kMmiPmthl: { // PMTHL.LW leaves odd words intact.
-            if (h != 0)
+            if (h != 0) {
                 unsupported();
+            }
             auto replace = [](u64 &lane, u32 value) { lane = (lane & kHighWordMask) | value; };
             replace(c.lo, u32(_mm_extract_epi32(a, 0)));
             replace(c.hi, u32(_mm_extract_epi32(a, 1)));
@@ -1054,8 +1079,9 @@ struct Cpu {
         auto &v = c.vu0_vf;
         switch (s) {
         case kCop2Qmfc2:
-            if (t)
+            if (t) {
                 c.r[t] = _mm_castps_si128(v[d]);
+            }
             return;
         case kCop2Cfc2:
             word(t, d < kViControlBase ? c.vi[d]
@@ -1066,30 +1092,36 @@ struct Cpu {
                                        : c.cop2_ccr[d]);
             return;
         case kCop2Qmtc2:
-            if (d)
+            if (d) {
                 v[d] = _mm_castsi128_ps(c.r[t]);
+            }
             return;
         case kCop2Ctc2:
-            if (d && d < kViControlBase)
+            if (d && d < kViControlBase) {
                 c.vi[d] = uint16_t(reg(t));
-            else if (d >= kViControlBase) {
+            } else if (d >= kViControlBase) {
                 c.cop2_ccr[d] = u32(reg(t));
-                if (d == kViStatus)
+                if (d == kViStatus) {
                     c.vu0_status = uint16_t(reg(t));
-                if (d == kViClip)
+                }
+                if (d == kViClip) {
                     c.vu0_clip_flags = u32(reg(t));
-                if (d == kViI)
+                }
+                if (d == kViI) {
                     c.vu0_i = std::bit_cast<float>(u32(reg(t)));
-                if (d == kViQ)
+                }
+                if (d == kViQ) {
                     c.vu0_q = std::bit_cast<float>(u32(reg(t)));
+                }
             }
             return;
         case kCop2Bc2:
             branch(!(t & 1), t & 2);
             return;
         default:
-            if (s < kCop2CoMin)
+            if (s < kCop2CoMin) {
                 unsupported();
+            }
         }
         if (f == kCop2Callms || f == kCop2Callmsr) {
             rt.executeVU0Microprogram(ram, &c,
@@ -1128,28 +1160,35 @@ struct Cpu {
         unsigned dest = h;
         if (acc && op >= kSopDiv && op <= kSopWaitq) {
             auto a = x[s & kBcMask], b = y[(s >> 2) & kBcMask];
-            if (op == kSopDiv)
+            if (op == kSopDiv) {
                 c.vu0_q = a / b;
-            if (op == kSopSqrt)
+            }
+            if (op == kSopSqrt) {
                 c.vu0_q = std::sqrt(std::abs(b));
-            if (op == kSopRsqrt)
+            }
+            if (op == kSopRsqrt) {
                 c.vu0_q = a / std::sqrt(std::abs(b));
+            }
             return;
         }
         if (acc && op == kSopMtir) {
-            if (t & kViMask)
+            if (t & kViMask) {
                 c.vi[t & kViMask] = uint16_t(std::bit_cast<u32>(x[s & kBcMask]));
+            }
             return;
         }
-        if (acc && op == kSopNop)
+        if (acc && op == kSopNop) {
             return;
+        }
         if (acc && op == kSopClip) {
             unsigned clip = 0;
             for (u32 i = 0; i < kXyzLanes; i++) {
-                if (x[i] > std::abs(y[kLaneW]))
+                if (x[i] > std::abs(y[kLaneW])) {
                     clip |= 1u << (2 * i);
-                if (x[i] < -std::abs(y[kLaneW]))
+                }
+                if (x[i] < -std::abs(y[kLaneW])) {
                     clip |= 2u << (2 * i);
+                }
             }
             c.vu0_clip_flags = ((c.vu0_clip_flags << kClipShift) | clip) & kClipMask;
             return;
@@ -1158,12 +1197,14 @@ struct Cpu {
                     op == kSopMr32 || op == kSopMfir)) {
             dest = t;
             acc = false;
-        } else if (acc)
+        } else if (acc) {
             z = c.vu0_acc;
+        }
         bool special = f >= kCop2Special;
         const unsigned mask = s & kDestMask;
-        if (!mask)
+        if (!mask) {
             return;
+        }
         if ((!special && op <= kVopMini && op != kVopOpmsub) ||
             (special &&
              (op < kVopMaxBc || (op >= kVopMulBc && op < kVopOpmsub && op != kSopAbs)))) {
@@ -1181,20 +1222,21 @@ struct Cpu {
                 vb = y;
             }
             __m128 vres;
-            if (op < kVopSubBc || op == kVopAddq || op == kVopAddi || op == kVopAdd)
+            if (op < kVopSubBc || op == kVopAddq || op == kVopAddi || op == kVopAdd) {
                 vres = _mm_add_ps(x, vb);
-            else if (op < kVopMaddBc || op == kVopSubq || op == kVopSubi || op == kVopSub)
+            } else if (op < kVopMaddBc || op == kVopSubq || op == kVopSubi || op == kVopSub) {
                 vres = _mm_sub_ps(x, vb);
-            else if (op < kVopMsubBc || op == kVopMaddq || op == kVopMaddi || op == kVopMadd)
+            } else if (op < kVopMsubBc || op == kVopMaddq || op == kVopMaddi || op == kVopMadd) {
                 vres = _mm_add_ps(c.vu0_acc, _mm_mul_ps(x, vb));
-            else if (op < kVopMaxBc || op == kVopMsubq || op == kVopMsubi || op == kVopMsub)
+            } else if (op < kVopMaxBc || op == kVopMsubq || op == kVopMsubi || op == kVopMsub) {
                 vres = _mm_sub_ps(c.vu0_acc, _mm_mul_ps(x, vb));
-            else if (op < kVopMinBc || op == kVopMaxi || op == kVopMax)
+            } else if (op < kVopMinBc || op == kVopMaxi || op == kVopMax) {
                 vres = _mm_blendv_ps(x, vb, _mm_cmplt_ps(x, vb));
-            else if (op < kVopMulBc || op == kVopMinii || op == kVopMini)
+            } else if (op < kVopMulBc || op == kVopMinii || op == kVopMini) {
                 vres = _mm_blendv_ps(x, vb, _mm_cmplt_ps(vb, x));
-            else
+            } else {
                 vres = _mm_mul_ps(x, vb);
+            }
             alignas(16) static constexpr uint32_t kMask[16][4] = {
                 {0u, 0u, 0u, 0u},   {0u, 0u, 0u, ~0u},   {0u, 0u, ~0u, 0u},   {0u, 0u, ~0u, ~0u},
                 {0u, ~0u, 0u, 0u},  {0u, ~0u, 0u, ~0u},  {0u, ~0u, ~0u, 0u},  {0u, ~0u, ~0u, ~0u},
@@ -1218,41 +1260,46 @@ struct Cpu {
             return;
         }
         for (unsigned i = 0; i < kVecLanes; i++) {
-            if (!(s & (kDestXBit >> i)))
+            if (!(s & (kDestXBit >> i))) {
                 continue;
+            }
             float a = x[i];
             if (special && op >= kSopItof0 && op <= kSopFtoi15) {
                 constexpr int bits[] = {0, 4, 12, 15};
                 float scale = float(1 << bits[op & kBcMask]);
                 z[i] = op < kSopFtoi0 ? float(std::bit_cast<i32>(a)) / scale
                                       : std::bit_cast<float>(truncate(a * scale));
-            } else if (special && op == kSopAbs)
+            } else if (special && op == kSopAbs) {
                 z[i] = std::abs(a);
-            else if (op == kSopMove || op == kSopMr32)
+            } else if (op == kSopMove || op == kSopMr32) {
                 z[i] = x[(i + (op == kSopMr32)) & kBcMask];
-            else if (op == kSopMfir)
+            } else if (op == kSopMfir) {
                 z[i] = std::bit_cast<float>(i32(int16_t(c.vi[d & kViMask])));
-            else if (op == kSopOpmula) {
+            } else if (op == kSopOpmula) {
                 float p = x[(i + 1) % kXyzLanes] * y[(i + 2) % kXyzLanes];
                 z[i] = acc ? p : c.vu0_acc[i] - p;
-            } else
+            } else {
                 unsupported();
-        }
-        for (unsigned i = 0; i < kVecLanes; i++)
-            if (s & (kDestXBit >> i)) {
-                if (acc)
-                    c.vu0_acc[i] = z[i];
-                else if (dest)
-                    v[dest][i] = z[i];
             }
+        }
+        for (unsigned i = 0; i < kVecLanes; i++) {
+            if (s & (kDestXBit >> i)) {
+                if (acc) {
+                    c.vu0_acc[i] = z[i];
+                } else if (dest) {
+                    v[dest][i] = z[i];
+                }
+            }
+        }
     }
     void execute(u32 instruction) {
         w = instruction;
         ++c.insn_count;
         ++c.cop0_count;
         // SLL zero, zero, 0 is the architectural NOP, including in delay slots.
-        if (!w)
+        if (!w) {
             return;
+        }
         const u32 op = w >> kOpShift;
         s = (w >> kRsShift) & kRegMask;
         t = (w >> kRtShift) & kRegMask;
@@ -1277,18 +1324,19 @@ struct Cpu {
             break;
         case kOpRegimm: {
             const u64 a = reg(s), imm = u64(i64(int16_t(w)));
-            if (t == kRegimmMtsab)
+            if (t == kRegimmMtsab) {
                 c.sa = (a ^ imm) & kSaByteMask;
-            else if (t == kRegimmMtsah)
+            } else if (t == kRegimmMtsah) {
                 c.sa = ((a ^ imm) & kSaHalfMask) * 2;
-            else if ((t & kRegimmKindMask) == 0) {
+            } else if ((t & kRegimmKindMask) == 0) {
                 if (t & kRegimmLinkBit) {
                     word(kRaReg, c.pc + kPairBytes);
                     transfer = true;
                 }
                 branch((i64(a) >= 0) == bool(t & 1), t & 2);
-            } else
+            } else {
                 unsupported();
+            }
             break;
         }
         case kOpJ:
@@ -1352,13 +1400,15 @@ struct Cpu {
             break;
         case kOpMmi:
             mmi();
-            if (!d)
+            if (!d) {
                 c.r[0] = _mm_setzero_si128();
+            }
             break;
         case kOpLq: {
             const auto q = load<Quad>(addr() & ~kQuadOffsetMask);
-            if (t)
+            if (t) {
                 c.r[t] = q;
+            }
             break;
         }
         case kOpSq:
@@ -1405,8 +1455,9 @@ struct Cpu {
             break;
         case kOpLqc2: {
             auto q = load<Quad>(addr() & ~kQuadOffsetMask);
-            if (t)
+            if (t) {
                 c.vu0_vf[t] = _mm_castsi128_ps(q);
+            }
             break;
         }
         case kOpLd:
@@ -1433,19 +1484,22 @@ struct Cpu {
         bool lookup = true;
         while (!rt.stopRequested) {
             u32 pc = c.pc, physical = pc & kPhysMask;
-            if ((pc & kInsnAlignMask) || physical >= PS2_RAM_SIZE)
+            if ((pc & kInsnAlignMask) || physical >= PS2_RAM_SIZE) {
                 rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
+            }
             if (lookup) {
                 game_native_fn fn = nullptr;
                 const u32 base = g_ps2RecompiledFunctionTableBase;
                 if (physical >= base && physical < g_ps2RecompiledFunctionTableEnd) {
                     const u32 slot = (physical - base) >> 2;
-                    if (slot < promote_count)
+                    if (slot < promote_count) {
                         fn = promote[slot];
+                    }
                     if (!fn) {
                         fn = g_ps2RecompiledFunctionTable[slot];
-                        if (!fn)
+                        if (!fn) {
                             rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
+                        }
                     }
                 }
                 if (fn && fn != r5900_interpret) {
@@ -1453,8 +1507,9 @@ struct Cpu {
                                            {pc, pc, uint32_t(reg(kRaReg)),
                                             PS2Runtime::GuestBranchKind::DirectCall,
                                             "interpreter"});
-                    if (c.pc == resume)
+                    if (c.pc == resume) {
                         return;
+                    }
                     c.r[0] = _mm_setzero_si128();
                     promote = game_promote_table(&promote_count);
                     continue;

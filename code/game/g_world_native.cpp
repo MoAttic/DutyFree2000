@@ -72,10 +72,12 @@ void Call::gameModeDisplayRank() {
 
 /** Returns the music tune number of the current level. */
 void Call::lvGetTuneNum() {
-    if (guestCall(globals.bossCheckParm, globals.soundOption))
+    if (guestCall(globals.bossCheckParm, globals.soundOption)) {
         return result(0);
-    if (word(globals.level) != kBossLevel)
+    }
+    if (word(globals.level) != kBossLevel) {
         return levelField(LevelTune);
+    }
     const auto info =
         static_cast<uint32_t>(guestCall(globals.mmfileGetInfo, word(globals.mmtempbuffer)));
     auto tune = memory<uint16_t>(info + kMmfileTuneOffset, 2);
@@ -91,9 +93,10 @@ uint32_t presetAddress(const Call &c, uint32_t index) {
 /** Fills the temporary combo slots with the fixed gun or the front end picks and returns them. */
 uint32_t fillComboSlots(Call &c, bool fixedLoadout) {
     auto slots = c.memory<int32_t>(c.globals.temporary, kComboSlotCount);
-    for (uint32_t i = 0; i < kComboSlotCount; i++)
+    for (uint32_t i = 0; i < kComboSlotCount; i++) {
         slots[i] =
             fixedLoadout ? kFixedLoadoutGun : c.guestCall(c.globals.frontmpgGetGunComboNum, i);
+    }
     return c.globals.temporary;
 }
 } // namespace
@@ -102,12 +105,15 @@ uint32_t fillComboSlots(Call &c, bool fixedLoadout) {
 uint32_t Call::combos() {
     const uint32_t mode = param(kParamModeIndex), level = word(globals.level);
     if (mode == kGameModeSetup) {
-        if (cheats() & kCheatFixedLoadout)
+        if (cheats() & kCheatFixedLoadout) {
             return fillComboSlots(*this, true);
-        if (cheats() & kCheatPresetLoadout)
+        }
+        if (cheats() & kCheatPresetLoadout) {
             return presetAddress(*this, kPresetCheatIndex);
-        if (auto setup = dfs_levelSetup(&globals.setups, level, static_cast<int>(mode)))
+        }
+        if (auto setup = dfs_levelSetup(&globals.setups, level, static_cast<int>(mode))) {
             return presetAddress(*this, word(setup + kWordBytes));
+        }
     } else if (mode == kGameModeStory) {
         return presetAddress(*this,
                              static_cast<uint32_t>(dfs_storyPreset(static_cast<int>(level))));
@@ -169,24 +175,28 @@ void Call::disconnect() {
                                              static_cast<uint32_t>(owner) * kActorStrideBytes +
                                              kActorAttachedOffset,
                                          kAttachedBulletCount);
-        for (int i = 0; i < kAttachedBulletCount; i++)
-            if (attached[i] == address)
+        for (int i = 0; i < kAttachedBulletCount; i++) {
+            if (attached[i] == address) {
                 attached[i] = 0;
+            }
+        }
     }
     for (uint32_t offset : std::initializer_list<uint32_t>{
              kBulletTrailOffset, kBulletSmokeOffset, kBulletSparkOffset, kBulletGlowOffset,
              kBulletFlareOffset, kBulletPropOffset, kBulletPropAltOffset}) {
         auto slot = memory<uint32_t>(address + offset);
-        if (!*slot)
+        if (!*slot) {
             continue;
+        }
         if (offset == kBulletGlowOffset || offset == kBulletFlareOffset) {
             *memory<int32_t>(*slot + kParticleRateOffset) = dfs_particleRate(localPlayers(), 0);
             *memory<uint32_t>(*slot + kParticleActiveOffset) = 0;
-        } else
+        } else {
             guestCall(offset == kBulletPropOffset || offset == kBulletPropAltOffset
                           ? globals.particleFree
                           : globals.propDelete,
                       *slot);
+        }
         *slot = 0;
     }
     auto links = [&](int32_t i) {
@@ -211,9 +221,11 @@ void Call::isroomvisible() {
 /** Tells whether any local player can see a room. */
 void Call::isRoomVisibleByAnyPlayer() {
     const uint32_t players = word(globals.local_count);
-    for (uint32_t i = 0; i < players; i++)
-        if (dfs_visible(views(i, arg(0), 1)))
+    for (uint32_t i = 0; i < players; i++) {
+        if (dfs_visible(views(i, arg(0), 1))) {
             return result(1);
+        }
+    }
     result(0);
 }
 /** Marks which rooms a player sees and tells whether any is visible. */
@@ -229,8 +241,9 @@ WorldRoom *Call::rooms(uint32_t n) {
 /** Counts the rooms whose bounds overlap a box. */
 void Call::bgRoomBBIntersectionNumRooms() {
     const int32_t n = sword(globals.bgNumRooms);
-    if (n <= 0)
+    if (n <= 0) {
         return result(0);
+    }
     auto box = memory<float>(arg(0), kBoxFloatCount);
     result(
         dfs_roomIntersections(rooms(static_cast<uint32_t>(n)), n, box, box + kVec3Count, nullptr));
@@ -238,8 +251,9 @@ void Call::bgRoomBBIntersectionNumRooms() {
 /** Fills the room array from the bounds in the float registers. */
 void Call::bgCalcRoomArray() {
     const int32_t n = sword(globals.bgNumRooms);
-    if (n <= 0)
+    if (n <= 0) {
         return;
+    }
     float min[] = {ctx->f[kFpArg0], ctx->f[kFpArg2], ctx->f[kFpArg4]},
           max[] = {ctx->f[kFpArg1], ctx->f[kFpArg3], ctx->f[kFpArg5]};
     const auto count = static_cast<uint32_t>(n);

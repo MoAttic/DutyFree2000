@@ -18,8 +18,9 @@ enum {
 
 /** Turns the bounds by quarter turns about the vertical axis and moves them by an offset. */
 void dfs_rotateBounds(SceneBounds *box, const float *offset, unsigned rotation) {
-    if (rotation > kMaxRotation)
+    if (rotation > kMaxRotation) {
         return;
+    }
     while (rotation--) {
         float x = box->min[0], right = box->max[0];
         box->min[0] = -box->max[2];
@@ -45,17 +46,20 @@ void dfs_initBounds(SceneBounds *box, float limit) {
 static void extend(SceneBounds *box, const float *point, float height) {
     for (int i = 0; i < MathVectorSize; i++) {
         float high = i == 1 ? height : point[i];
-        if (point[i] < box->min[i])
+        if (point[i] < box->min[i]) {
             box->min[i] = point[i];
-        if (high > box->max[i])
+        }
+        if (high > box->max[i]) {
             box->max[i] = high;
+        }
     }
 }
 
 /** Grows a box to hold a list of points. */
 void dfs_extendBounds(SceneBounds *box, const float *points, unsigned count) {
-    for (unsigned i = 0; i < count; i++, points += MathVectorSize)
+    for (unsigned i = 0; i < count; i++, points += MathVectorSize) {
         extend(box, points, points[1]);
+    }
 }
 
 /** Grows a box to hold both ends of a wall. */
@@ -67,8 +71,9 @@ void dfs_wallBounds(SceneBounds *box, const SceneWall *wall) {
 /** Transforms a strided list of points by a matrix. */
 void dfs_transformPoints(float *points, unsigned count, unsigned stride,
                          float matrix[MathMatrixSize][MathMatrixSize]) {
-    for (unsigned i = 0; i < count; i++)
+    for (unsigned i = 0; i < count; i++) {
         util_matrixVecMul(matrix, points + i * stride);
+    }
 }
 
 /** Adds lights from a base address while the light table has room. */
@@ -93,8 +98,9 @@ void dfs_keyFrames(const KeyFrameQuery *query, int *lo, int *hi) {
     const float frame = query->frame;
     const int count = query->count;
     *lo = *hi = 0;
-    if (frame == 0 || count == 1)
+    if (frame == 0 || count == 1) {
         return;
+    }
     if (frame == query->end) {
         *lo = *hi = count - 1;
         return;

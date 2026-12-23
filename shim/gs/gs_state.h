@@ -433,10 +433,12 @@ inline constexpr GsPixelLocation gs_locate(int psm, uint32_t bp, uint32_t bw, in
 
 /** Reads the pixel at x and y of a buffer from local memory. */
 inline uint32_t gs_px_read(int psm, uint32_t bp, uint32_t bw, int x, int y) {
-    if (psm == PSMCT32)
+    if (psm == PSMCT32) {
         return gs_vram[gs_word32(bp, bw, x, y)];
-    if (psm == PSMZ32)
+    }
+    if (psm == PSMZ32) {
         return gs_vram[gs_word32z(bp, bw, x, y)];
+    }
     const GsPixelLocation loc = gs_locate(psm, bp, bw, x, y);
     return (gs_vram[loc.word] >> loc.shift) & loc.mask;
 }

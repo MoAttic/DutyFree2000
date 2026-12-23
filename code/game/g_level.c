@@ -12,10 +12,12 @@ uint32_t dfs_levelField(LevelTable table, uint32_t id, enum LevelField field) {
     for (int i = 0; i < kLevelTableEntries; ++i) {
         const LevelEntry *row = table.entries + i;
         uint32_t name = table.name(table.context, row->name);
-        if (!name)
+        if (!name) {
             break;
-        if (row->id != id)
+        }
+        if (row->id != id) {
             continue;
+        }
         switch (field) {
         case LevelTune:
             return row->tune;
@@ -29,8 +31,9 @@ uint32_t dfs_levelField(LevelTable table, uint32_t id, enum LevelField field) {
             return row->background;
         }
     }
-    if (field == LevelName || field == LevelTune)
+    if (field == LevelName || field == LevelTune) {
         return 0;
+    }
     return field == LevelBackground ? kDefaultBackground : UINT32_MAX;
 }
 
@@ -39,20 +42,24 @@ uint32_t dfs_levelNumber(LevelTable table, uint32_t name) {
     for (int i = 0; i < kLevelTableEntries; ++i) {
         const LevelEntry *row = table.entries + i;
         uint32_t candidate = table.name(table.context, row->name);
-        if (!candidate)
+        if (!candidate) {
             break;
-        if (!table.compare(table.context, name, candidate))
+        }
+        if (!table.compare(table.context, name, candidate)) {
             return row->id;
+        }
     }
     return (uint32_t)table.number(table.context, name);
 }
 
 /** Reads the setup number of a level in arcade or story play. */
 uint32_t dfs_setup(const LevelSetups *setups, uint32_t level, int story) {
-    if (level == kTilesetLevel && !story)
+    if (level == kTilesetLevel && !story) {
         return setups->tileset;
-    if (level >= LevelSetupCount)
+    }
+    if (level >= LevelSetupCount) {
         return 0;
+    }
     return story ? setups->story[level] : setups->arcade[level];
 }
 

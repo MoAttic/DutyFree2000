@@ -27,8 +27,9 @@ struct RefEnv {
 
     /** Write an integer register, except vi00 which stays zero. */
     void set_vi(uint32_t r, uint32_t val) const {
-        if (r)
+        if (r) {
             c.v->vi[r & kIntRegMask] = static_cast<uint16_t>(val);
+        }
     }
 
     /** Return the quad word of VU1 data memory at the address, wrapped to the memory. */
@@ -70,8 +71,9 @@ struct RefEnv {
     void take_branch(uint32_t to, bool is_absolute) const {
         c.branch = true;
         c.target = to;
-        if (is_absolute)
+        if (is_absolute) {
             c.absolute = true;
+        }
     }
 
     /** Settle deferred flags. The reference defers nothing. */
@@ -127,8 +129,9 @@ inline void ref_snapshot(VU1PairContext &c, uint32_t lo, uint32_t hi) {
     if (!(hi & kIBit) && (opc == 1 || opc == kSpecialOpcode)) {
         const uint32_t fs = (lo >> kFsShift) & kRegMask, ft = (lo >> kFtShift) & kRegMask;
         std::memcpy(c.snap_vf[fs], v->vf[fs], sizeof v->vf[fs]);
-        if (ft != fs && opc == kSpecialOpcode)
+        if (ft != fs && opc == kSpecialOpcode) {
             std::memcpy(c.snap_vf[ft], v->vf[ft], sizeof v->vf[ft]);
+        }
     }
     c.snap_mac = v->mac;
     c.snap_status = v->status;
@@ -142,8 +145,9 @@ inline void ref_snapshot(VU1PairContext &c, uint32_t lo, uint32_t hi) {
 /** Run both halves of an already decoded pair, after the snapshots were taken. */
 inline void ref_execute(VU1PairContext &c, const DecodedPair &p) {
     const uint32_t lo = c.lower_word, hi = c.upper_word;
-    if (hi & kIBit)
+    if (hi & kIBit) {
         c.v->i_reg = vin(lo);
+    }
     ref_upper(c.v, p);
     if (!(hi & kIBit) && lo != kLowerNopWord) {
         RefEnv env{c, lo};
@@ -159,8 +163,9 @@ inline PairExit ref_exit(const VU1PairContext &c) {
     x.target = c.target;
     x.ebit = (c.upper_word & kEBit) != 0;
     const uint32_t opc = c.lower_word >> kOpcShift;
-    if (opc == kBalOpcode || opc == kJalrOpcode)
+    if (opc == kBalOpcode || opc == kJalrOpcode) {
         x.link_reg = (c.lower_word >> kFtShift) & kIntRegMask;
+    }
     return x;
 }
 

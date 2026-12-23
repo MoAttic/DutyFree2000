@@ -25,8 +25,9 @@ float move_wall_distance_sq(const float *pos, const float *wall, float *normal, 
                             float backface) {
     float ex = wall[kWallEndX] - wall[kWallStartX], ez = wall[kWallEndZ] - wall[kWallStartZ];
     float dx = pos[0] - wall[kWallStartX], dz = pos[2] - wall[kWallStartZ];
-    if (ez * dx + -ex * dz < 0.0f)
+    if (ez * dx + -ex * dz < 0.0f) {
         return backface;
+    }
 
     float dot = dx * ex + dz * ez;
     float length_sq = ex * ex + ez * ez;

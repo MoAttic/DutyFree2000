@@ -71,8 +71,9 @@ inline uint64_t arg_u64(const R5900Context *ctx, int i) {
 /** Read the i th double argument, flushing a denormal to a signed zero like the EE libgcc. */
 inline double arg_f64(const R5900Context *ctx, int i) {
     uint64_t bits = arg_u64(ctx, i);
-    if ((bits & kDoubleExpMask) == 0)
+    if ((bits & kDoubleExpMask) == 0) {
         bits &= kDoubleSignMask;
+    }
     double d;
     std::memcpy(&d, &bits, sizeof d);
     return d;
@@ -111,8 +112,9 @@ inline uint8_t *map_window(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt, cons
             rt->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
             std::abort();
         }
-        if (w.avail)
+        if (w.avail) {
             *w.avail = PS2Runtime::scratchpadSize - off;
+        }
         return PS2Runtime::scratchpad() + off;
     }
     const uint32_t off = w.addr & kPhysicalMask;
@@ -120,8 +122,9 @@ inline uint8_t *map_window(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt, cons
         rt->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
         std::abort();
     }
-    if (w.avail)
+    if (w.avail) {
         *w.avail = PS2_RAM_SIZE - off;
+    }
     return ram + off;
 }
 
@@ -536,14 +539,16 @@ void libc_strncpy(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
         const uint8_t *src = byte_room(ram, ctx, rt, arg_u32(ctx, 1), sv);
         uint32_t i = 0;
         const uint32_t bound = n < sv ? n : sv;
-        for (; i < bound && src[i] != 0; ++i)
+        for (; i < bound && src[i] != 0; ++i) {
             dst[i] = src[i];
+        }
         if (i < n && i == sv) {
             rt->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
             std::abort();
         }
-        if (i < n)
+        if (i < n) {
             std::memset(dst + i, 0, n - i);
+        }
     }
     ret_u32(ctx, dst_addr);
 }
@@ -659,12 +664,13 @@ void libgcc_dpdiv(uint8_t *, R5900Context *ctx, PS2Runtime *) {
 void libgcc_dpcmp(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     const double a = arg_f64(ctx, 0), b = arg_f64(ctx, 1);
     int32_t res = 1;
-    if (std::isnan(a) || std::isnan(b))
+    if (std::isnan(a) || std::isnan(b)) {
         res = 1;
-    else if (a < b)
+    } else if (a < b) {
         res = -1;
-    else if (a == b)
+    } else if (a == b) {
         res = 0;
+    }
     ret_u32(ctx, static_cast<uint32_t>(res));
 }
 
@@ -677,14 +683,15 @@ void libgcc_litodp(uint8_t *, R5900Context *ctx, PS2Runtime *) {
 void libgcc_dptoli(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     const double a = arg_f64(ctx, 0);
     int32_t res;
-    if (std::isnan(a))
+    if (std::isnan(a)) {
         res = 0;
-    else if (a >= kInt32Over)
+    } else if (a >= kInt32Over) {
         res = kInt32Top;
-    else if (a <= -kInt32Over)
+    } else if (a <= -kInt32Over) {
         res = -kInt32Top - 1;
-    else
+    } else {
         res = static_cast<int32_t>(a);
+    }
     ret_u32(ctx, static_cast<uint32_t>(res));
 }
 
@@ -692,12 +699,13 @@ void libgcc_dptoli(uint8_t *, R5900Context *ctx, PS2Runtime *) {
 void libgcc_dptoul(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     const double a = arg_f64(ctx, 0);
     uint32_t res;
-    if (std::isnan(a) || a < 0.0)
+    if (std::isnan(a) || a < 0.0) {
         res = 0;
-    else if (a >= kUint32Over)
+    } else if (a >= kUint32Over) {
         res = ~0u;
-    else
+    } else {
         res = static_cast<uint32_t>(a);
+    }
     ret_u32(ctx, res);
 }
 
@@ -725,14 +733,15 @@ void libgcc_floatdidf(uint8_t *, R5900Context *ctx, PS2Runtime *) {
 void libgcc_fixdfdi(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     const double a = arg_f64(ctx, 0);
     int64_t res;
-    if (std::isnan(a))
+    if (std::isnan(a)) {
         res = 0;
-    else if (a >= kInt64Over)
+    } else if (a >= kInt64Over) {
         res = INT64_MAX;
-    else if (a <= -kInt64Over)
+    } else if (a <= -kInt64Over) {
         res = INT64_MIN;
-    else
+    } else {
         res = static_cast<int64_t>(a);
+    }
     ret_u64(ctx, static_cast<uint64_t>(res));
 }
 
@@ -740,12 +749,13 @@ void libgcc_fixdfdi(uint8_t *, R5900Context *ctx, PS2Runtime *) {
 void libgcc_fixunsdfdi(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     const double a = arg_f64(ctx, 0);
     uint64_t res;
-    if (std::isnan(a) || a < 0.0)
+    if (std::isnan(a) || a < 0.0) {
         res = 0;
-    else if (a >= kUint64Over)
+    } else if (a >= kUint64Over) {
         res = UINT64_MAX;
-    else
+    } else {
         res = static_cast<uint64_t>(a);
+    }
     ret_u64(ctx, res);
 }
 

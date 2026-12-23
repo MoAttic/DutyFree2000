@@ -117,8 +117,9 @@ void raster_main() {
         {
             std::unique_lock<std::mutex> guard(q.lock);
             q.wake_raster.wait(guard, [&] { return !q.pending.empty() || q.stopping; });
-            if (q.pending.empty())
+            if (q.pending.empty()) {
                 return;
+            }
             work.swap(q.pending);
         }
         const uint64_t start = now_ns();
@@ -130,8 +131,9 @@ void raster_main() {
             const size_t k = static_cast<size_t>(item.kind);
             q.kind_ns[k].fetch_add(took, std::memory_order_relaxed);
             q.kind_items[k].fetch_add(1, std::memory_order_relaxed);
-            if (took > q.kind_max_ns[k].load(std::memory_order_relaxed))
+            if (took > q.kind_max_ns[k].load(std::memory_order_relaxed)) {
                 q.kind_max_ns[k].store(took, std::memory_order_relaxed);
+            }
             bytes += item.data.size();
         }
         q.gif_bytes.fetch_add(bytes, std::memory_order_relaxed);
@@ -140,9 +142,11 @@ void raster_main() {
             std::lock_guard<std::mutex> guard(q.lock);
             q.done += work.size();
             q.in_flight_bytes -= bytes;
-            for (Item &item : work)
-                if (q.spare.size() < kSpareBuffers && item.data.capacity())
+            for (Item &item : work) {
+                if (q.spare.size() < kSpareBuffers && item.data.capacity()) {
                     q.spare.push_back(std::move(item));
+                }
+            }
         }
         work.clear();
         q.wake_producer.notify_all();
@@ -155,8 +159,9 @@ uint64_t enqueue(Kind kind, int path, uint32_t offset, uint64_t value,
                  std::span<const uint8_t> payload) {
     Queue &q = queue();
     std::unique_lock<std::mutex> guard(q.lock);
-    if (!q.running)
+    if (!q.running) {
         fatal("a push before start");
+    }
     auto room = [&] {
         return q.in_flight_bytes == 0 || q.in_flight_bytes + payload.size() <= kRingBytes;
     };
@@ -187,20 +192,24 @@ uint64_t enqueue(Kind kind, int path, uint32_t offset, uint64_t value,
 void set_sink(const Sink &sink) {
     Queue &q = queue();
     std::lock_guard<std::mutex> guard(q.lock);
-    if (q.running)
+    if (q.running) {
         fatal("set_sink while the raster thread runs");
-    if (!sink.gif || !sink.priv || !sink.present)
+    }
+    if (!sink.gif || !sink.priv || !sink.present) {
         fatal("set_sink with a missing member");
+    }
     q.sink = sink;
 }
 
 void start() {
     Queue &q = queue();
     std::lock_guard<std::mutex> guard(q.lock);
-    if (q.running)
+    if (q.running) {
         fatal("start while the raster thread runs");
-    if (!q.sink.gif)
+    }
+    if (!q.sink.gif) {
         fatal("start before set_sink");
+    }
     q.stopping = false;
     q.pushed = q.done = 0;
     q.in_flight_bytes = 0;
@@ -237,8 +246,9 @@ void stop() {
 }
 
 void push_gif(std::span<const uint8_t> quadwords, int path) {
-    if (quadwords.size() % kQuadwordBytes)
+    if (quadwords.size() % kQuadwordBytes) {
         fatal("a GIF push that is not whole quadwords");
+    }
     enqueue(Kind::Gif, path, 0, 0, quadwords);
 }
 
@@ -252,8 +262,9 @@ void push_present(uint64_t field) {
 
 uint32_t take_interrupts() {
     Queue &q = queue();
-    if (!q.interrupts.load(std::memory_order_relaxed))
+    if (!q.interrupts.load(std::memory_order_relaxed)) {
         return 0;
+    }
     return q.interrupts.exchange(0, std::memory_order_acq_rel);
 }
 
@@ -269,11 +280,12 @@ void write_stats(std::FILE *out) {
                  static_cast<unsigned long long>(q.gif_bytes.load()),
                  static_cast<unsigned long long>(q.blocked_ns.load() / ms),
                  static_cast<unsigned long long>(q.blocked_count.load()));
-    for (size_t k = 0; k < kReportedKinds; ++k)
+    for (size_t k = 0; k < kReportedKinds; ++k) {
         std::fprintf(out, "gs raster: %s items %llu total %llu ms max %llu ms\n", names[k],
                      static_cast<unsigned long long>(q.kind_items[k].load()),
                      static_cast<unsigned long long>(q.kind_ns[k].load() / ms),
                      static_cast<unsigned long long>(q.kind_max_ns[k].load() / ms));
+    }
 }
 
 uint64_t take_busy_ns() {
@@ -295,8 +307,9 @@ bool take_frame(const std::function<void(const sys::GpuDisplay &, int, int)> &si
     int width = 0, height = 0;
     {
         std::lock_guard<std::mutex> guard(q.frame_lock);
-        if (!q.frame_fresh)
+        if (!q.frame_fresh) {
             return false;
+        }
         display = q.frame;
         width = q.frame_w;
         height = q.frame_h;

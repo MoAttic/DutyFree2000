@@ -23,10 +23,12 @@ _Static_assert(sizeof(Signon) == kSignonBytes && sizeof(ZoomBox) == kZoomBoxByte
 /** Tells whether any mine slot is used, advancing the loop between the slots. */
 int dfs_hasMines(GuestLoop loop, const uint32_t *mines) {
     for (int i = 0; i < kMineSlots; i++) {
-        if (i)
+        if (i) {
             loop.advance(loop.runtime);
-        if (mines[i])
+        }
+        if (mines[i]) {
             return 1;
+        }
     }
     return 0;
 }
@@ -36,12 +38,15 @@ int dfs_signonCount(GuestLoop loop, const Signon *profiles, int limit, int findF
     // The free-slot search branches before reading the next name.
     // The count branches only after finding a nonempty name.
     for (int i = 0; i < limit; ++i) {
-        if (i && findFree)
+        if (i && findFree) {
             loop.advance(loop.runtime);
-        if (!profiles[i].name[0])
+        }
+        if (!profiles[i].name[0]) {
             return i;
-        if (i && !findFree)
+        }
+        if (i && !findFree) {
             loop.advance(loop.runtime);
+        }
     }
     return findFree ? -1 : limit;
 }
@@ -49,8 +54,9 @@ int dfs_signonCount(GuestLoop loop, const Signon *profiles, int limit, int findF
 int dfs_memoryProfiles(GuestLoop loop, const Signon *profiles, const uint32_t *info) {
     int count = 0;
     for (int i = 0; i < kProfileLimit && profiles[i].name[0]; i++) {
-        if (i)
+        if (i) {
             loop.advance(loop.runtime);
+        }
         count += info[2 * i] == kProfileUsedMarker;
     }
     return count;
@@ -59,8 +65,9 @@ int dfs_memoryProfiles(GuestLoop loop, const Signon *profiles, const uint32_t *i
 int dfs_cardCount(GuestLoop loop, const int32_t *cards) {
     int count = 0;
     for (int i = 0; i < kCardSlots; i++) {
-        if (i)
+        if (i) {
             loop.advance(loop.runtime);
+        }
         count += cards[i] >= kCardMinimum;
     }
     return count;

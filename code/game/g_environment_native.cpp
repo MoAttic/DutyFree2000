@@ -149,8 +149,9 @@ void Call::corpsePropTick() {
 
 /** Clears the level special pointer unless the level restarts. */
 void Call::specialEnd() {
-    if (!word(sys().restart))
+    if (!word(sys().restart)) {
         slot(globals.env.levelspecials) = 0;
+    }
 }
 /** Spins a scanner prop and resets its state word. */
 void Call::scannerPropTick() {
@@ -214,8 +215,9 @@ void Call::enemyGetBase() {
 void Call::enemyAddToEscortList() {
     auto &count = slot(globals.env.numEscorts);
     slot(globals.env.escort + kWordBytes * count) = arg(0);
-    if (static_cast<int32_t>(count) < kEscortLimit)
+    if (static_cast<int32_t>(count) < kEscortLimit) {
         ++count;
+    }
 }
 /** Sets the disabled bit of a level portal. */
 void Call::bgPortalDisable() {
@@ -300,14 +302,16 @@ void Call::soundBatchReset() {
 void Call::soundLoad() {
     const auto &e = globals.env;
     const uint32_t entry = e.sounds + arg(0) * kSoundEntryBytes;
-    if (word(entry + kSoundSpuAddressOffset))
+    if (word(entry + kSoundSpuAddressOffset)) {
         return;
+    }
     const uint32_t file = word(entry + kSoundFileOffset);
     const int32_t size = static_cast<int32_t>(nestedCall(e.fileSize, 32, {file}));
     nestedCall(e.fileLoadTo, kSdFrameBytes, {file, e.scratchbuffer, static_cast<uint32_t>(size)});
     int32_t len = size - kSoundHeaderBytes;
-    if (len < 0)
+    if (len < 0) {
         len = 0;
+    }
     const uint32_t data = e.scratchbuffer + kSoundHeaderBytes;
     if (len >= kAdpcmBlockBytes) {
         while (len & kAdpcmPadMask) {
@@ -367,14 +371,16 @@ void Call::debugitems() {
 void Call::mmAllocItem() {
     auto &head = slot(globals.env.freeitems);
     auto item = head;
-    if (item)
+    if (item) {
         dfs_claimItem(memory<uint32_t>(item, 2), &head, &slot(globals.env.numfreeitems));
+    }
     result(item);
 }
 /** Frees an effect spawn slot by marking it empty. */
 void Call::specialfxFreeSpawn() {
-    if (arg(0))
+    if (arg(0)) {
         slot(arg(0)) = UINT32_MAX;
+    }
 }
 /** Resets the depth test pointers and counters. */
 void Call::zbtestRestart() {

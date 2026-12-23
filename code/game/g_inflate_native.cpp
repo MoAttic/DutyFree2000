@@ -34,16 +34,18 @@ Inflate inflater(Call &c) {
             },
             [](void *user, uint32_t p) {
                 auto &call = *static_cast<Call *>(user);
-                if ((p >> kRegionShiftBits) == kScratchRegion)
+                if ((p >> kRegionShiftBits) == kScratchRegion) {
                     return std::bit_cast<HuffEntry>(call.runtime->Load64(call.ram, call.ctx, p));
+                }
                 return *call.memory<HuffEntry>(p);
             },
             [](void *user, uint32_t p, HuffEntry e) {
                 auto &call = *static_cast<Call *>(user);
-                if ((p >> kRegionShiftBits) == kScratchRegion)
+                if ((p >> kRegionShiftBits) == kScratchRegion) {
                     call.runtime->Store64(call.ram, call.ctx, p, std::bit_cast<uint64_t>(e));
-                else
+                } else {
                     *call.memory<HuffEntry>(p) = e;
+                }
             },
             [](void *user) {
                 auto &call = *static_cast<Call *>(user);

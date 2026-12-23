@@ -33,8 +33,9 @@ uint32_t dfs_corpseFlags(uint32_t flags) {
 /** Advances a prop rotation by its speed and wraps it into one turn. */
 float dfs_rotateProp(float angle, float frames, float speed, int wrapZero) {
     angle += frames * speed;
-    if (speed > 0)
+    if (speed > 0) {
         return angle >= kFullTurnDegrees ? angle - kFullTurnDegrees : angle;
+    }
     return (wrapZero ? angle <= 0 : angle < 0) ? angle + kFullTurnDegrees : angle;
 }
 
@@ -43,8 +44,9 @@ void dfs_addSpawn(uint32_t *entry, int32_t *count, int limit, uint32_t prop, uin
     // The guest writes the pair before testing the count.
     entry[0] = pad;
     entry[1] = prop;
-    if (*count < limit)
+    if (*count < limit) {
         ++*count;
+    }
 }
 
 /** Sets or clears the bits of a mask in a flag word. */

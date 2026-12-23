@@ -112,10 +112,12 @@ static constexpr MenuSymbols menus[] = {
 
 /** The index of the edition in the menu symbols. */
 static int options_version() {
-    if (std::strcmp(game_version(), "eu") == 0)
+    if (std::strcmp(game_version(), "eu") == 0) {
         return 2;
-    if (std::strcmp(game_version(), "us-1.1") == 0)
+    }
+    if (std::strcmp(game_version(), "us-1.1") == 0) {
         return 1;
+    }
     return 0;
 }
 
@@ -133,21 +135,25 @@ template <class T = uint32_t> static T menu_read(uint32_t address) {
 
 /** Tells which options menu the guest shows, if any. */
 static OptionsContext guest_options_context() {
-    if (!options_supported())
+    if (!options_supported()) {
         return OptionsContext::Unavailable;
+    }
     const auto &v = menus[options_version()];
     // lv.c: 102 is the frontend main menu (frontmpgPreload); 104 is the loading screen.
-    if (menu_read(v.level) == kFrontendLevel)
+    if (menu_read(v.level) == kFrontendLevel) {
         return OptionsContext::Main;
-    if (menu_read(v.state) == kRunningState && menu_read(v.pause_player) < kPlayerCount)
+    }
+    if (menu_read(v.state) == kRunningState && menu_read(v.pause_player) < kPlayerCount) {
         return OptionsContext::Pause;
+    }
     return OptionsContext::Unavailable;
 }
 
 /** Tells whether the guest runs a level that is not paused. */
 static bool guest_in_gameplay() {
-    if (!options_supported())
+    if (!options_supported()) {
         return false;
+    }
     const auto &v = menus[options_version()];
     const uint32_t level = menu_read(v.level);
     const uint32_t state = menu_read(v.state);
@@ -160,8 +166,9 @@ static bool guest_in_gameplay() {
 
 /** Reads len bytes at a byte offset of a disc file whose first sector is lsn. */
 static bool read_disc_bytes(uint32_t lsn, uint32_t size, uint64_t offset, void *dst, size_t len) {
-    if (offset + len > size)
+    if (offset + len > size) {
         return false;
+    }
     uint8_t *out = static_cast<uint8_t *>(dst);
     std::vector<uint8_t> sector(kSectorBytes);
     while (len > 0) {
@@ -169,8 +176,9 @@ static bool read_disc_bytes(uint32_t lsn, uint32_t size, uint64_t offset, void *
         const size_t skip = size_t(offset % kSectorBytes);
         if (skip == 0 && len >= kSectorBytes) {
             const uint32_t count = uint32_t(len / kSectorBytes);
-            if (cd_read_sectors(sec, count, out) != count)
+            if (cd_read_sectors(sec, count, out) != count) {
                 return false;
+            }
             const size_t done = size_t(count) * kSectorBytes;
             out += done;
             offset += done;
@@ -178,8 +186,9 @@ static bool read_disc_bytes(uint32_t lsn, uint32_t size, uint64_t offset, void *
             continue;
         }
         const size_t chunk = std::min(len, kSectorBytes - skip);
-        if (cd_read_sectors(sec, 1, sector.data()) != 1)
+        if (cd_read_sectors(sec, 1, sector.data()) != 1) {
             return false;
+        }
         std::memcpy(out, sector.data() + skip, chunk);
         out += chunk;
         offset += chunk;
@@ -190,22 +199,26 @@ static bool read_disc_bytes(uint32_t lsn, uint32_t size, uint64_t offset, void *
 
 /** Loads the canonical menu font from the disc pack into the user interface. */
 static void load_canonical_font(const uint8_t *ram, size_t ram_size) {
-    if (!options_supported())
+    if (!options_supported()) {
         return;
+    }
     uint32_t size = 0, lsn = 0;
     if (!cd_find_file("PAK/MISC.PAK", &size, &lsn, nullptr) &&
-        !cd_find_file("\\PAK\\MISC.PAK;1", &size, &lsn, nullptr))
+        !cd_find_file("\\PAK\\MISC.PAK;1", &size, &lsn, nullptr)) {
         return;
+    }
     auto reader = [lsn, size](uint64_t offset, void *dst, size_t len) {
         return read_disc_bytes(lsn, size, offset, dst, len);
     };
     std::vector<uint8_t> qpm;
-    if (!dfs::ui::extract_p4ck_entry(reader, size, "textures/misc/font07.qpm", qpm))
+    if (!dfs::ui::extract_p4ck_entry(reader, size, "textures/misc/font07.qpm", qpm)) {
         return;
+    }
     dfs::ui::GameFont font;
     const dfs::ui::GuestFontTables tables{ram, ram_size, menus[options_version()].fonts};
-    if (dfs::ui::load_game_font_from_ram(tables, 1, qpm, font))
+    if (dfs::ui::load_game_font_from_ram(tables, 1, qpm, font)) {
         dfs::ui::set_game_font(std::move(font));
+    }
 }
 
 /** The tab set that menu/ingame.c keeps per player, with a pending replacement per tab. */
@@ -219,21 +232,24 @@ static_assert(sizeof(PauseTabs) == kPauseTabsBytes);
 static dfs::renderer::ReturnToParent main_options_page(const MenuSymbols &v) {
     // front.c: only the active base page, with no dialog or scheduled replacement.
     if (menu_read(v.front) != v.frontdefs || menu_read(v.frontdefs + kPageActiveOffset) != 1 ||
-        menu_read(v.frontdefs + kPageScheduledOffset) || menu_read(v.pages) != v.audio_video)
+        menu_read(v.frontdefs + kPageScheduledOffset) || menu_read(v.pages) != v.audio_video) {
         return {};
+    }
     // pageSet writes the current definition. pageOut decrements before reading its parent.
     const auto pos = menu_read(v.position);
     if (!pos || pos >= kPageTreeEntries ||
-        menu_read(v.tree + pos * kPageTreeEntryBytes + kPageTreeParentOffset) != v.audio_video)
+        menu_read(v.tree + pos * kPageTreeEntryBytes + kPageTreeParentOffset) != v.audio_video) {
         return {};
+    }
     return [address = v.page_out] { k_call_guest(address, 0); };
 }
 
 /** Picks the previous enabled tab as the parent of a root tab, or the tab itself if none is. */
 static uint16_t pause_parent_tab(const PauseTabs &tabs, uint16_t tab) {
     uint16_t parent = tabs.previous;
-    if (parent < kPauseTabCount && parent != tab && !(tabs.disabled & (1u << parent)))
+    if (parent < kPauseTabCount && parent != tab && !(tabs.disabled & (1u << parent))) {
         return parent;
+    }
     parent = tab;
     do {
         parent = uint16_t((parent + kPauseTabCount - 1) % kPauseTabCount);
@@ -244,23 +260,27 @@ static uint16_t pause_parent_tab(const PauseTabs &tabs, uint16_t tab) {
 /** Builds the return from the setup page of the pause menu, or nothing. */
 static dfs::renderer::ReturnToParent pause_options_page(const MenuSymbols &v) {
     const auto player = menu_read(v.pause_player);
-    if (player >= kPlayerCount)
+    if (player >= kPlayerCount) {
         return {};
+    }
     const auto address = v.igmparms + player * sizeof(PauseTabs);
     auto tabs = menu_read<PauseTabs>(address);
     const auto tab = tabs.current;
     if ((tabs.flags & kPauseModeMask) != kPauseRootMode || tab >= kPauseTabCount ||
-        tabs.pending[tab])
+        tabs.pending[tab]) {
         return {};
+    }
     const auto page = tabs.items[tab];
-    if (page != v.main_setup && page != v.prefs && page != v.setup)
+    if (page != v.main_setup && page != v.prefs && page != v.setup) {
         return {};
+    }
 
     // Setup is a root tab. Restore its root and select the previous enabled tab.
     // A pause with no other selectable tab uses the game's normal exit.
     const auto parent = pause_parent_tab(tabs, tab);
-    if (parent == tab)
+    if (parent == tab) {
         return [exit = v.exit_menu, player] { k_call_guest(exit, player); };
+    }
     tabs.items[tab] = v.main_setup;
     tabs.depth = 0;
     tabs.current = parent;
@@ -272,10 +292,12 @@ static dfs::renderer::ReturnToParent pause_options_page(const MenuSymbols &v) {
 /** Builds the return from the options page the guest shows in a context, or nothing. */
 static dfs::renderer::ReturnToParent guest_options_page(OptionsContext context) {
     const auto &v = menus[options_version()];
-    if (context == OptionsContext::Main)
+    if (context == OptionsContext::Main) {
         return main_options_page(v);
-    if (context == OptionsContext::Pause)
+    }
+    if (context == OptionsContext::Pause) {
         return pause_options_page(v);
+    }
     return {};
 }
 #endif
@@ -301,8 +323,9 @@ static bool install_diagnostics() {
 static CdModLookup selected_mod(const dfs::Launch &args) {
     const auto mods_root = dfs::sys::preferences() / dfs::user_dir_name / "mods";
     auto pack = OptionsStore::select_mod(mods_root, args.mod);
-    if (!pack)
+    if (!pack) {
         return {};
+    }
     return [mounted = std::move(*pack)](std::string_view path) { return mounted.lookup(path); };
 }
 
@@ -315,11 +338,13 @@ static std::optional<df::Elf> load_program(const char *path, std::vector<uint8_t
     }
     df::Elf elf(std::vector<uint8_t>(image.begin(), image.end()));
     for (const auto &segment : elf.segments()) {
-        if (segment.type != 1)
+        if (segment.type != 1) {
             continue;
+        }
         uint32_t va = segment.vaddr & kSegmentPhysMask;
-        if (va > ram.size() || segment.filesz > ram.size() - va)
+        if (va > ram.size() || segment.filesz > ram.size() - va) {
             throw std::runtime_error("Invalid ELF segment");
+        }
         std::memcpy(ram.data() + va, image.data() + segment.offset, segment.filesz);
     }
     return elf;
@@ -329,9 +354,10 @@ static std::optional<df::Elf> load_program(const char *path, std::vector<uint8_t
 static void start_devices(const dfs::sys::Diagnostics &diag) {
     pad_init(diag.pad_profile.empty() ? nullptr : diag.pad_profile.c_str(),
              diag.headless ? nullptr : "1");
-    if (!mc_set_dir(diag.memory_card_dir.empty() ? nullptr : diag.memory_card_dir.c_str()))
+    if (!mc_set_dir(diag.memory_card_dir.empty() ? nullptr : diag.memory_card_dir.c_str())) {
         throw std::runtime_error(
             "Cannot mount mc0.ps2. Check the image and directory permissions.");
+    }
     gs_init();
     vu1_reset(vu1_get());
 }
@@ -339,8 +365,9 @@ static void start_devices(const dfs::sys::Diagnostics &diag) {
 /** Hands the renderer the guest hooks of the options menu and opens it headless on request. */
 static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &diag) {
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
-    if (diag.headless)
+    if (diag.headless) {
         dfs::renderer::open_headless();
+    }
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
                               mc_set_slots, [] { audio_host_open(); }, guest_options_page,
                               guest_in_gameplay, dfs_viewSet});
@@ -354,15 +381,17 @@ static void select_region(const dfs::sys::Diagnostics &diag, const char *program
         return;
     }
     if (std::strcmp(game_version(), "eu") == 0 ||
-        (program && std::strstr(program, "SLES_") != nullptr))
+        (program && std::strstr(program, "SLES_") != nullptr)) {
         cd_set_region("eu");
+    }
 }
 
 /** Opens the disc image and loads the canonical font from it. False when the disc will not open. */
 static bool open_disc([[maybe_unused]] const std::vector<uint8_t> &ram, const dfs::Launch &args,
                       CdModLookup mod) {
-    if (!args.disc)
+    if (!args.disc) {
         return true;
+    }
     if (!cd_open(args.disc, std::move(mod))) {
         std::fprintf(stderr, "cannot open the disc %s\n", args.disc);
         return false;
@@ -376,30 +405,36 @@ static bool open_disc([[maybe_unused]] const std::vector<uint8_t> &ram, const df
 /** Applies the pinned seed, the call trace and the checkpoint limit of the diagnostics. */
 static void apply_run_limits(const dfs::sys::Diagnostics &diag) {
     // A pinned seed fixes every reseed of the game generator so a run replays the same draws.
-    if (diag.rng_pinned)
+    if (diag.rng_pinned) {
         game_rng_pin(diag.rng_seed);
-    if (!diag.call_trace.empty())
+    }
+    if (!diag.call_trace.empty()) {
         shim_set_calltrace(diag.call_trace.c_str(), kCallTraceCalls);
+    }
     shim_set_limit(diag.checkpoint_limit ? diag.checkpoint_limit : UINT64_MAX);
 }
 
 /** Boots the program the launch names and returns the exit status. */
 static int boot(const dfs::Launch &args) {
-    if (!install_diagnostics())
+    if (!install_diagnostics()) {
         return 1;
+    }
     CdModLookup mod = selected_mod(args);
     std::vector<uint8_t> ram(PS2_RAM_SIZE);
     const auto elf = load_program(args.elf, ram);
-    if (!elf)
+    if (!elf) {
         return 1;
+    }
 #ifdef DFS_STANDALONE
     standalone_bind(*elf);
 #endif
     auto game = GetGameAPI(shim_imports());
-    if (!game)
+    if (!game) {
         throw std::runtime_error("Cannot register guest handlers");
-    if (args.names && std::strcmp(args.names, "-"))
+    }
+    if (args.names && std::strcmp(args.names, "-")) {
         shim_load_names(args.names);
+    }
     k_init();
     struct KernelSession {
         ~KernelSession() {
@@ -416,14 +451,16 @@ static int boot(const dfs::Launch &args) {
     } audio;
     configure_renderer(diag);
     select_region(diag, args.elf);
-    if (!open_disc(ram, args, std::move(mod)))
+    if (!open_disc(ram, args, std::move(mod))) {
         return 1;
+    }
     apply_run_limits(diag);
     std::fprintf(stderr, "boot: entry 0x%08x version %s romver %s\n", elf->entry(), game_version(),
                  cd_romver());
     int result = game->boot(ram.data(), elf->entry());
-    if (result)
+    if (result) {
         return result;
+    }
     std::fprintf(stderr, "boot: the program returned from its entry\n");
     sound_log_state("run-end");
     shim_dump_trace("trace-mmio.tsv");
@@ -473,9 +510,11 @@ static const ShimmyGameDescriptor &dutyfree2000_descriptor() {
 
 /** Tells whether the command line asks this process to be the crash report helper. */
 static bool is_crash_helper_invocation(int argc, char **argv) {
-    for (int i = 1; i < argc; ++i)
-        if (argv[i] && std::strcmp(argv[i], SHIMMY_CRASH_HELPER_FLAG) == 0)
+    for (int i = 1; i < argc; ++i) {
+        if (argv[i] && std::strcmp(argv[i], SHIMMY_CRASH_HELPER_FLAG) == 0) {
             return true;
+        }
+    }
     return false;
 }
 
@@ -496,8 +535,9 @@ static int launch_standalone(const StandaloneArgs &args, char *program) {
 /** Starts the crash reporter, then the standalone launch or the command line boot. */
 int main(int argc, char **argv) {
     const auto &game = dutyfree2000_descriptor();
-    if (int rc = shimmy_uninstall_main(&game, argc, argv); rc >= 0)
+    if (int rc = shimmy_uninstall_main(&game, argc, argv); rc >= 0) {
         return rc;
+    }
 
     ShimmyPaths paths{};
     char err[kErrorBytes]{};
@@ -526,16 +566,18 @@ int main(int argc, char **argv) {
         crash.log_path = nullptr;
         crash.present = headless ? SHIMMY_CRASH_PRESENT_NEXT_START : SHIMMY_CRASH_PRESENT_HELPER;
         crash.headless = headless;
-        if (int rc = shimmy_crash_helper_main(argc, argv, &crash); rc >= 0)
+        if (int rc = shimmy_crash_helper_main(argc, argv, &crash); rc >= 0) {
             return rc;
+        }
         shimmy_crash_check_pending(&crash);
         crash_installed = shimmy_crash_install(&crash, err, sizeof(err));
     }
     struct CrashGuard {
         bool active;
         ~CrashGuard() {
-            if (active)
+            if (active) {
                 shimmy_crash_uninstall();
+            }
         }
     } crash_guard{crash_installed};
     dfs::sys::apply_low_end_env_hints();
@@ -543,8 +585,9 @@ int main(int argc, char **argv) {
     signal(SIGUSR1, on_usr1);
 #endif
 #ifdef DFS_STANDALONE
-    if (standalone_args.use_standalone)
+    if (standalone_args.use_standalone) {
         return launch_standalone(standalone_args, argv[0]);
+    }
 #endif
     return dfs::run(argc, argv, kStackBytes, boot);
 }

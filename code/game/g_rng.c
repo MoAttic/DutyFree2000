@@ -40,8 +40,9 @@ void game_rng_unpin(void) {
 
 /** Tells whether a seed is pinned and writes the pinned value when it is. */
 int game_rng_pinned(uint32_t *value) {
-    if (g_pinned && value)
+    if (g_pinned && value) {
         *value = g_pin_value;
+    }
     return g_pinned;
 }
 

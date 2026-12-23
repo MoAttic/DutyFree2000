@@ -85,19 +85,22 @@ typedef struct {
 uint32_t dfs_scratchAlloc(Inflate *in, uint32_t size) {
     uint32_t p = in->state->next;
     in->state->next += (size + kAlignMask) & ~(unsigned)kAlignMask;
-    if ((int32_t)in->state->next > kScratchLimit)
+    if ((int32_t)in->state->next > kScratchLimit) {
         in->fail(in->user);
+    }
     return p;
 }
 
 /** Counts how many symbols use each code width. */
 static int countWidths(HuffBuild *b) {
     const HuffSource *s = b->source;
-    if (s->count > HuffMaxSymbols)
+    if (s->count > HuffMaxSymbols) {
         return kHuffStatusOver;
+    }
     for (unsigned i = 0; i < s->count; i++) {
-        if (s->widths[i] > HuffMaxBits)
+        if (s->widths[i] > HuffMaxBits) {
             return kHuffStatusOver;
+        }
         ++b->counts[s->widths[i]];
     }
     return 0;
@@ -107,10 +110,12 @@ static int countWidths(HuffBuild *b) {
 static void widthRange(HuffBuild *b) {
     b->min = 1;
     b->max = HuffMaxBits;
-    while (!b->counts[b->min])
+    while (!b->counts[b->min]) {
         ++b->min;
-    while (!b->counts[b->max])
+    }
+    while (!b->counts[b->max]) {
         --b->max;
+    }
 }
 
 /** Checks that the code widths do not oversubscribe the code space and reports the slack. */
@@ -118,8 +123,9 @@ static int codeSlack(const HuffBuild *b, int *unused) {
     *unused = 1;
     for (unsigned i = 1; i <= b->max; i++) {
         *unused = 2 * *unused - (int)b->counts[i];
-        if (*unused < 0)
+        if (*unused < 0) {
             return kHuffStatusOver;
+        }
     }
     return 0;
 }
@@ -127,11 +133,14 @@ static int codeSlack(const HuffBuild *b, int *unused) {
 /** Orders the symbols by code width, which is the canonical order of the codes. */
 static void sortSymbols(HuffBuild *b) {
     unsigned offset[HuffMaxBits + 1] = {0};
-    for (unsigned i = 2; i <= b->max; ++i)
+    for (unsigned i = 2; i <= b->max; ++i) {
         offset[i] = offset[i - 1] + b->counts[i - 1];
-    for (unsigned i = 0; i < b->source->count; ++i)
-        if (b->source->widths[i])
+    }
+    for (unsigned i = 0; i < b->source->count; ++i) {
+        if (b->source->widths[i]) {
             b->symbols[offset[b->source->widths[i]]++] = i;
+        }
+    }
 }
 
 /** Chooses how many index bits the next subtable resolves. */
@@ -142,8 +151,9 @@ static unsigned tableWidth(const HuffBuild *b, unsigned len, unsigned left, unsi
         unsigned remaining = capacity - left;
         while (++width < limit) {
             remaining *= 2;
-            if (remaining <= b->counts[consumed + width])
+            if (remaining <= b->counts[consumed + width]) {
                 break;
+            }
             remaining -= b->counts[consumed + width];
         }
     }
@@ -184,12 +194,14 @@ static int openTable(HuffBuild *b, unsigned len, unsigned left) {
     unsigned width = tableWidth(b, len, left, consumed);
     b->entries = 1u << width;
     uint32_t header = dfs_scratchAlloc(b->in, (b->entries + 1) * kHuffEntryBytes);
-    if (!header)
+    if (!header) {
         return kHuffStatusNoMemory;
+    }
     uint32_t start = header + kHuffEntryBytes;
     linkTable(b, header, start);
-    if (b->depth)
+    if (b->depth) {
         parentEntry(b, width, start, consumed);
+    }
     b->table[b->depth++] = start;
     return 0;
 }
@@ -219,8 +231,9 @@ static void advanceCode(HuffBuild *b, unsigned len) {
     }
     b->code ^= bit;
     while (b->depth > 1 &&
-           (b->code & ((1u << ((b->depth - 1) * b->step)) - 1)) != b->prefix[b->depth - 1])
+           (b->code & ((1u << ((b->depth - 1) * b->step)) - 1)) != b->prefix[b->depth - 1]) {
         --b->depth;
+    }
 }
 
 /** Writes one code of a given length into every table slot that shares its prefix. */
@@ -228,8 +241,9 @@ static void placeCode(HuffBuild *b, unsigned len) {
     Inflate *in = b->in;
     unsigned shift = (b->depth - 1) * b->step;
     assignItem(b, len, shift);
-    for (unsigned i = b->code >> shift; i < b->entries; i += 1u << b->item.width)
+    for (unsigned i = b->code >> shift; i < b->entries; i += 1u << b->item.width) {
         in->store(in->user, b->table[b->depth - 1] + kHuffEntryBytes * i, b->item);
+    }
     advanceCode(b, len);
 }
 
@@ -239,8 +253,9 @@ static int buildLevels(HuffBuild *b) {
         for (unsigned left = b->counts[len]; left; --left) {
             while (len > b->depth * b->step) {
                 int status = openTable(b, len, left);
-                if (status)
+                if (status) {
                     return status;
+                }
             }
             placeCode(b, len);
         }
@@ -253,8 +268,9 @@ static int buildLevels(HuffBuild *b) {
 int dfs_huffman(Inflate *in, const HuffSource *source, uint32_t *root, uint32_t *bits) {
     HuffBuild b = {.in = in, .source = source, .root = root, .item = in->item};
     int status = countWidths(&b);
-    if (status)
+    if (status) {
         return status;
+    }
     if (b.counts[0] == source->count) {
         *root = *bits = 0;
         return 0;
@@ -264,13 +280,15 @@ int dfs_huffman(Inflate *in, const HuffSource *source, uint32_t *root, uint32_t 
     *bits = b.step;
     int unused;
     status = codeSlack(&b, &unused);
-    if (status)
+    if (status) {
         return status;
+    }
     b.counts[b.max] += (unsigned)unused;
     sortSymbols(&b);
     status = buildLevels(&b);
-    if (status)
+    if (status) {
         return status;
+    }
     in->item = b.item;
     return unused != 0 && b.max != 1;
 }
@@ -309,8 +327,9 @@ static void commit(Inflate *in, Reader r) {
 /** Copies the pending window bytes to the output buffer. */
 void dfs_flush(Inflate *in) {
     InflateState *s = in->state;
-    if (!s->count)
+    if (!s->count) {
         return;
+    }
     memcpy(in->bytes(in->user, s->output + s->written, s->count),
            in->bytes(in->user, s->slide, s->count), s->count);
     s->written += s->count;
@@ -338,8 +357,9 @@ int dfs_stored(Inflate *in) {
         return 1;
     }
     uint32_t pos = s->count;
-    while (n--)
+    while (n--) {
         emit(in, &pos, (uint8_t)take(in, &r, kByteBits));
+    }
     s->count = pos;
     commit(in, r);
     return 0;
@@ -350,11 +370,13 @@ static HuffEntry decode(Inflate *in, Reader *r, uint32_t table, unsigned width) 
     for (;;) {
         unsigned i = peek(in, r, width) & in->mask[width];
         HuffEntry e = in->load(in->user, table + kHuffEntryBytes * i);
-        if (e.op == kOpInvalid)
+        if (e.op == kOpInvalid) {
             return e;
+        }
         take(in, r, e.width);
-        if (e.op <= kOpLiteral)
+        if (e.op <= kOpLiteral) {
             return e;
+        }
         table = e.value;
         width = e.op - kOpTableBase;
     }
@@ -374,18 +396,21 @@ int dfs_codes(Inflate *in, uint32_t literals, uint32_t distances, unsigned bl, u
     uint32_t pos = s->count;
     for (;;) {
         HuffEntry e = decode(in, &r, literals, bl);
-        if (e.op == kOpInvalid)
+        if (e.op == kOpInvalid) {
             return 1;
-        if (e.op == kOpEndOfBlock)
+        }
+        if (e.op == kOpEndOfBlock) {
             break;
+        }
         if (e.op == kOpLiteral) {
             emit(in, &pos, (uint8_t)e.value);
             continue;
         }
         unsigned length = extraValue(in, &r, e);
         e = decode(in, &r, distances, bd);
-        if (e.op == kOpInvalid)
+        if (e.op == kOpInvalid) {
             return 1;
+        }
         unsigned distance = extraValue(in, &r, e);
         while (length--) {
             uint8_t byte = *in->bytes(in->user, s->slide + ((pos - distance) & kWindowMask), 1);
@@ -406,38 +431,45 @@ static int tables(Inflate *in, uint32_t *widths, unsigned nl, unsigned nd, int f
     if (!status) {
         HuffSource distanceSource = {widths + nl, nd, 0, in->distances, in->distanceExtra};
         status = dfs_huffman(in, &distanceSource, &dt, &bd);
-        if (fixed && status == 1)
+        if (fixed && status == 1) {
             status = 0;
+        }
     }
-    if (!fixed && status == 1)
+    if (!fixed && status == 1) {
         in->fail(in->user);
+    }
     return status ? status : dfs_codes(in, lt, dt, bl, bd) != 0;
 }
 
 /** Gives the code width of one symbol of the fixed literal alphabet. */
 static uint32_t fixedWidth(int symbol) {
-    if (symbol < kFixedLiteralsEnd)
+    if (symbol < kFixedLiteralsEnd) {
         return kFixedEightWidth;
-    if (symbol < kFixedNineBitEnd)
+    }
+    if (symbol < kFixedNineBitEnd) {
         return kFixedNineWidth;
+    }
     return symbol < kFixedSevenBitEnd ? kFixedSevenWidth : kFixedEightWidth;
 }
 
 /** Inflates one block that uses the fixed Huffman tables. */
 int dfs_fixed(Inflate *in) {
     uint32_t widths[kFixedTotal];
-    for (int i = 0; i < kFixedLiterals; i++)
+    for (int i = 0; i < kFixedLiterals; i++) {
         widths[i] = fixedWidth(i);
-    for (int i = kFixedLiterals; i < kFixedTotal; i++)
+    }
+    for (int i = kFixedLiterals; i < kFixedTotal; i++) {
         widths[i] = kFixedDistanceWidth;
+    }
     return tables(in, widths, kFixedLiterals, kFixedDistances, 1);
 }
 
 /** Reads the code length code widths in their scrambled order. */
 static int readCodeLengths(Inflate *in, Reader *r, uint32_t *widths, unsigned count) {
     for (unsigned i = 0; i < count; i++) {
-        if (in->order[i] >= kCodeLengthSymbols)
+        if (in->order[i] >= kCodeLengthSymbols) {
             return 1;
+        }
         widths[in->order[i]] = take(in, r, kCodeLengthBits);
     }
     return 0;
@@ -449,8 +481,9 @@ static unsigned repeatRun(Inflate *in, Reader *r, unsigned sym, unsigned *last) 
         *last = sym;
         return 1;
     }
-    if (sym != kRepeatPrevious)
+    if (sym != kRepeatPrevious) {
         *last = 0;
+    }
     unsigned bits = sym == kRepeatPrevious    ? 2
                     : sym == kRepeatShortZero ? kRepeatShortBits
                                               : kRepeatLongBits;
@@ -471,10 +504,12 @@ static int readWidths(Inflate *in, Reader *r, uint32_t *widths, unsigned total,
         HuffEntry e = in->load(in->user, lengths->root + kHuffEntryBytes * idx);
         take(in, r, e.width);
         unsigned repeat = repeatRun(in, r, (uint16_t)e.value, &last);
-        if (i + repeat > total)
+        if (i + repeat > total) {
             return 1;
-        while (repeat--)
+        }
+        while (repeat--) {
             widths[i++] = last;
+        }
     }
     return 0;
 }
@@ -485,18 +520,22 @@ int dfs_dynamic(Inflate *in) {
     unsigned nl = kLengthCodeBase + take(in, &r, kLiteralCountBits);
     unsigned nd = 1 + take(in, &r, kDistanceCountBits);
     unsigned nb = kCodeLengthBase + take(in, &r, kCodeLengthCountBits);
-    if (nl > kMaxLiteralCodes || nd > kMaxDistanceCodes)
+    if (nl > kMaxLiteralCodes || nd > kMaxDistanceCodes) {
         return 1;
+    }
     uint32_t widths[kDynamicWidthSlots] = {0}, root = 0, bits = kCodeLengthLookupBits;
-    if (readCodeLengths(in, &r, widths, nb))
+    if (readCodeLengths(in, &r, widths, nb)) {
         return 1;
+    }
     HuffSource lengthSource = {widths, kCodeLengthSymbols, kCodeLengthSymbols, NULL, NULL};
     int status = dfs_huffman(in, &lengthSource, &root, &bits);
-    if (status)
+    if (status) {
         return status;
+    }
     const CodeTable lengths = {root, bits};
-    if (readWidths(in, &r, widths, nl + nd, &lengths))
+    if (readWidths(in, &r, widths, nl + nd, &lengths)) {
         return 1;
+    }
     commit(in, r);
     return tables(in, widths, nl, nd, 0);
 }

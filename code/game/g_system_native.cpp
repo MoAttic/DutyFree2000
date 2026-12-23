@@ -49,8 +49,9 @@ void mark(Call &c, uint32_t from, uint32_t to) {
         // Each taken back edge advances the EE scheduler.
         for (uint32_t i = 0; i < bytes; i += kMarkStrideBytes) {
             dfs_mark(p + i, c.sys().earlyUS);
-            if (i + kMarkStrideBytes < bytes && c.runtime->eeCheckpointDue())
+            if (i + kMarkStrideBytes < bytes && c.runtime->eeCheckpointDue()) {
                 return;
+            }
         }
     }
 }
@@ -58,8 +59,9 @@ void mark(Call &c, uint32_t from, uint32_t to) {
 void allocate(Call &c, bool align) {
     auto &m = arenas(c);
     auto size = c.arg(0), type = c.arg(1);
-    if (type > 2)
+    if (type > 2) {
         return c.result(0);
+    }
     auto &a = type == 2 ? m.eternal : m.level;
     if (align && type) {
         auto delta = (-a.at) & kAlign64Mask;
@@ -72,9 +74,9 @@ void allocate(Call &c, bool align) {
         return;
     }
     uint32_t p = a.at;
-    if (type)
+    if (type) {
         a.at += size;
-    else {
+    } else {
         auto base = m.local - total;
         auto h = c.memory<uint32_t>(base, kLocalHeaderWordCount);
         h[0] = kLocalMagicFirst;
@@ -103,8 +105,9 @@ uint32_t freeLink(Call &c) {
     auto base = c.word(c.globals.levellinks);
     for (int32_t i = 0; i < static_cast<int32_t>(count); i++) {
         uint32_t p = base + static_cast<uint32_t>(i) * kNavLinkBytes;
-        if (!c.word(p))
+        if (!c.word(p)) {
             return p;
+        }
     }
     return base + count++ * kNavLinkBytes;
 }
@@ -262,8 +265,9 @@ void Call::deletepad() {
     const uint32_t count = word(globals.numlinks);
     for (uint32_t i = 0; i < count; ++i) {
         auto &link = *memory<NavLink>(word(globals.levellinks) + i * kNavLinkBytes);
-        if ((link.flags & 1) && (link.from == idx || link.to == idx))
+        if ((link.flags & 1) && (link.from == idx || link.to == idx)) {
             removeLink(*this, link);
+        }
     }
     memory<NavPad>(arg(0))->flags &= ~1u;
     --slot(sys().numactivepads);
@@ -277,14 +281,16 @@ void Call::createlink() {
     auto valid = [&](uint32_t p) {
         return p && (word(p + kWordBytes) & 1) && word(p) != UINT32_MAX;
     };
-    if (!valid(arg(0)) || !valid(arg(1)) || arg(0) == arg(1))
+    if (!valid(arg(0)) || !valid(arg(1)) || arg(0) == arg(1)) {
         return;
+    }
     auto base = word(globals.levelpads);
     const auto n = static_cast<int>(word(globals.numlinks));
     if (n > 0 && dfs_linkIndex(memory<NavLink>(word(globals.levellinks), static_cast<uint32_t>(n)),
                                n, int32_t(arg(0) - base) / kNavPadBytes,
-                               int32_t(arg(1) - base) / kNavPadBytes, 1) >= 0)
+                               int32_t(arg(1) - base) / kNavPadBytes, 1) >= 0) {
         return;
+    }
     auto &l = *memory<NavLink>(freeLink(*this));
     auto mode = word(sys().linkmode);
     l.flags = mode == 1 ? kLinkFlagsModeOne : mode == 2 ? kLinkFlagsModeTwo : 1;

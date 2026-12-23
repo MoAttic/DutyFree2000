@@ -38,8 +38,9 @@ int32_t util_cvtWS(float x) {
 /** Computes the checksum of a byte range with a lookup table. */
 uint32_t util_crcCalc(const uint8_t *data, uint32_t len, const uint32_t *table) {
     uint32_t crc = UINT32_MAX;
-    for (uint32_t i = 0; i < len; ++i)
+    for (uint32_t i = 0; i < len; ++i) {
         crc = table[(crc ^ data[i]) & kByteMask] ^ (crc >> kByteBits);
+    }
     return ~crc;
 }
 
@@ -51,8 +52,9 @@ int util_crcCheck(const uint8_t *data, uint32_t len, const uint32_t *table, uint
 /** Gives the exponent of the smallest power of two that holds the number. */
 unsigned util_PowerOf2(unsigned n) {
     unsigned r = 0;
-    for (--n; n; n >>= 1)
+    for (--n; n; n >>= 1) {
         ++r;
+    }
     return r;
 }
 
@@ -107,8 +109,9 @@ void util_matrixToQuaternion(float q[MathQuatSize], float m[MathMatrixSize][Math
         q[2] = (m[0][1] - m[1][0]) * scale;
     } else {
         int i = m[1][1] > m[0][0] ? 1 : 0;
-        if (m[2][2] > m[i][i])
+        if (m[2][2] > m[i][i]) {
             i = 2;
+        }
         int j = (i + 1) % MathVectorSize, k = (j + 1) % MathVectorSize;
         float root = sqrtf((m[i][i] - (m[j][j] + m[k][k])) + 1);
         float scale = 0.5f / root;
@@ -139,8 +142,9 @@ void util_matrixDoScaleX(float m[MathMatrixSize][MathMatrixSize], float s) {
 // EE division by zero saturates to the signed maximum guest bit pattern.
 /** Divides two numbers, giving the saturated guest value for a zero divisor. */
 float util_ratio(float numerator, float denominator) {
-    if (denominator != 0.0f)
+    if (denominator != 0.0f) {
         return numerator / denominator;
+    }
     uint32_t bits =
         signbit(numerator) == signbit(denominator) ? kSaturatedPositive : kSaturatedNegative;
     float value;
@@ -227,9 +231,11 @@ void util_matrixLerp(float m1[MathMatrixSize][MathMatrixSize],
                      float m2[MathMatrixSize][MathMatrixSize],
                      float out[MathMatrixSize][MathMatrixSize], float t) {
     float s = 1.0f - t;
-    for (int i = 0; i < MathMatrixSize; ++i)
-        for (int j = 0; j < MathMatrixSize; ++j)
+    for (int i = 0; i < MathMatrixSize; ++i) {
+        for (int j = 0; j < MathMatrixSize; ++j) {
             out[i][j] = s * m1[i][j] + t * m2[i][j];
+        }
+    }
 }
 
 /** Converts a quaternion to a rotation matrix. */
@@ -292,8 +298,9 @@ void util_quaternionInvert(float *out, float *in) {
 /** Scales a quaternion to unit length, leaving a zero quaternion as it is. */
 void util_quaternionNormalise(float *q) {
     float length = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[kQuatW] * q[kQuatW]);
-    if (length == 0.0f)
+    if (length == 0.0f) {
         return;
+    }
     float inv = 1.0f / length;
     q[0] *= inv;
     q[1] *= inv;

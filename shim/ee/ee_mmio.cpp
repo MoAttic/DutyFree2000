@@ -17,35 +17,39 @@ using namespace ee_state;
 
 /** Returns the host pointer of a DMA address, in the scratchpad when the flag bit is set. */
 static uint8_t *dma_ptr(uint32_t a) {
-    if (a & kSprFlag)
+    if (a & kSprFlag) {
         return g_spr + (a & kSprQuadMask);
+    }
     return ram_ptr(a);
 }
 
 /** Hands the bytes of one DMA packet to the device behind the channel. */
 static void dma_push(int ch, const uint8_t *p, uint32_t nbytes) {
-    if (ch == kDmaVif1)
+    if (ch == kDmaVif1) {
         vif1_write(p, nbytes);
-    else if (ch == kDmaGif)
+    } else if (ch == kDmaGif) {
         gif_write(p, nbytes / kQuadBytes, kGifPath3);
-    else if (ch == kDmaVif0) { /* VIF0: nothing listens */
-    } else
+    } else if (ch == kDmaVif0) { /* VIF0: nothing listens */
+    } else {
         shim_missing("dma channel " + std::to_string(ch) + " to a device not served");
+    }
 }
 
 /** Marks a channel finished and raises its interrupt when the status mask asks for it. */
 static void dma_done(int ch) {
     g_ch[ch].chcr &= ~kChcrStart;
     g_dstat |= 1u << ch;
-    if (g_dstat & (1u << (kDstatMaskShift + (unsigned)ch)))
+    if (g_dstat & (1u << (kDstatMaskShift + (unsigned)ch))) {
         k_dmac_raise(ch);
+    }
 }
 
 /** Moves a channel to memory from the GS FIFO. */
 static void dma_from_device(int ch) {
     Chan &c = g_ch[ch];
-    if (ch != kDmaVif1)
+    if (ch != kDmaVif1) {
         shim_missing("dma channel to memory on channel " + std::to_string(ch));
+    }
     uint32_t nb = c.qwc * kQuadBytes;
     uint32_t got = gs_read_fifo(dma_ptr(c.madr), nb);
     (void)got;
@@ -91,8 +95,9 @@ static ChainStep dma_step_stack(const DmaTag &tag, uint32_t tadr, AsrStack &stac
     ChainStep s;
     s.data = tadr + kQuadBytes;
     if (tag.id == kTagCall) {
-        if (stack.depth < kAsrDepth)
+        if (stack.depth < kAsrDepth) {
             stack.asr[stack.depth++] = tadr + kQuadBytes + tag.qwc * kQuadBytes;
+        }
         s.next = tag.addr;
     } else if (stack.depth > 0) {
         s.next = stack.asr[--stack.depth];
@@ -144,17 +149,20 @@ static void dma_chain(int ch) {
         uint64_t lo;
         DmaTag tag = dma_read_tag(tadr, &lo);
         c.chcr = (c.chcr & kHalfWordMask) | ((uint32_t)(lo >> kHalfWordShift) << kHalfWordShift);
-        if (c.chcr & kChcrTte)
+        if (c.chcr & kChcrTte) {
             dma_push(ch, dma_ptr(tadr) + kHalfQuadBytes, kHalfQuadBytes); // the upper tag half
+        }
         ChainStep s = dma_step(tag, tadr, stack);
-        if (tag.qwc)
+        if (tag.qwc) {
             dma_push(ch, dma_ptr(s.data), tag.qwc * kQuadBytes);
+        }
         c.madr = s.data + tag.qwc * kQuadBytes;
         c.tadr = s.end ? tadr + kQuadBytes : s.next;
         c.qwc = 0;
         tadr = s.next;
-        if (s.end || (tag.irq && (c.chcr & kChcrTie)))
+        if (s.end || (tag.irq && (c.chcr & kChcrTie))) {
             break;
+        }
     }
     dma_done(ch);
 }
@@ -182,12 +190,14 @@ static void dma_start_device(int ch) {
 static void dma_start_spr(int ch) {
     Chan &c = g_ch[ch];
     uint32_t nb = c.qwc * kQuadBytes;
-    if (((c.chcr >> kChcrModeShift) & kChcrModeMask) != kModeNormal)
+    if (((c.chcr >> kChcrModeShift) & kChcrModeMask) != kModeNormal) {
         shim_missing("spr dma in chain mode on channel " + std::to_string(ch));
-    if (ch == kDmaToSpr)
+    }
+    if (ch == kDmaToSpr) {
         std::memcpy(g_spr + (c.sadr & kSprQuadMask), dma_ptr(c.madr), nb);
-    else
+    } else {
         std::memcpy(dma_ptr(c.madr), g_spr + (c.sadr & kSprQuadMask), nb);
+    }
     c.madr += nb;
     c.sadr += nb;
     c.qwc = 0;
@@ -206,8 +216,9 @@ static void dma_start(int ch) {
     }
     // IPU, SIF and the rest: the transfer is taken as done
     static int logged = 0;
-    if (logged++ < kMaxUnservedDmaLogs)
+    if (logged++ < kMaxUnservedDmaLogs) {
         std::fprintf(stderr, "dma: channel %d started, taken as done (not served)\n", ch);
+    }
     g_ch[ch].qwc = 0;
     dma_done(ch);
 }
@@ -221,12 +232,13 @@ static uint64_t timer_count(int i) {
     uint64_t ns = k_now_ns() - t.start;
     uint64_t ticks = (ns / dfs::sys::kNsPerSecond) * kBusClockHz +
                      (ns % dfs::sys::kNsPerSecond) * kBusClockHz / dfs::sys::kNsPerSecond;
-    if (clk == kTimerClock16)
+    if (clk == kTimerClock16) {
         ticks >>= kClockShift16;
-    else if (clk == kTimerClock256)
+    } else if (clk == kTimerClock256) {
         ticks >>= kClockShift256;
-    else if (clk == kTimerClockHblank)
+    } else if (clk == kTimerClockHblank) {
         ticks = ns / kHblankNs;
+    }
     return ticks & kTimerCountMask;
 }
 
@@ -248,20 +260,24 @@ uint64_t read_timer_reg(uint32_t p) {
 
 /** Reads a register of the GIF window. */
 uint64_t read_gif_reg(uint32_t p) {
-    if (p == kGifStatAddr)
+    if (p == kGifStatAddr) {
         return gif_stat();
-    if (p == kGifCtrlAddr)
+    }
+    if (p == kGifCtrlAddr) {
         return g_gif_ctrl;
-    if (p == kGifModeAddr)
+    }
+    if (p == kGifModeAddr) {
         return g_gif_mode;
+    }
     return 0;
 }
 
 /** Finds the channel and the register offset that an address of the DMA window names. */
 bool dma_locate(uint32_t p, int &idx, uint32_t &offset) {
     size_t b = kDmaBankCount;
-    while (b > 1 && p < kDmaBanks[b - 1].base)
+    while (b > 1 && p < kDmaBanks[b - 1].base) {
         --b;
+    }
     const DmaBank &bank = kDmaBanks[b - 1];
     idx = bank.first + (int)((p - bank.base) >> bank.shift);
     uint32_t base = bank.base + ((uint32_t)(idx - bank.first) << bank.shift);
@@ -273,8 +289,9 @@ bool dma_locate(uint32_t p, int &idx, uint32_t &offset) {
 uint64_t read_dma_channel(uint32_t p) {
     int idx;
     uint32_t offset;
-    if (!dma_locate(p, idx, offset))
+    if (!dma_locate(p, idx, offset)) {
         return 0;
+    }
     const Chan &ch = g_ch[idx];
     switch (offset) {
     case kRegFirst:
@@ -323,15 +340,19 @@ uint32_t *dma_global_reg(uint32_t p) {
 /** Reads a global DMA or INTC register, telling through found whether the address is one. */
 uint64_t read_global_reg(uint32_t p, bool &found) {
     found = true;
-    if (p == kIntcStatAddr)
+    if (p == kIntcStatAddr) {
         return k_intc_stat();
-    if (p == kIntcMaskAddr)
+    }
+    if (p == kIntcMaskAddr) {
         return k_intc_mask();
-    if (p == kDenablewAltAddr)
+    }
+    if (p == kDenablewAltAddr) {
         return g_denablew;
+    }
     const uint32_t *reg = dma_global_reg(p);
-    if (reg)
+    if (reg) {
         return *reg;
+    }
     found = false;
     return 0;
 }
@@ -345,14 +366,18 @@ uint64_t read_vu_memory(const uint8_t *base, uint32_t offset, int width) {
 
 /** Reads a register of the VU or GS windows, or the plain value a register keeps. */
 uint64_t read_far_reg(uint32_t p, int width) {
-    if (in_range(p, kVuBase, kVu0End))
+    if (in_range(p, kVuBase, kVu0End)) {
         return 0; // VU0 micro and data memory
-    if (in_range(p, kVu1MicroBase, kVu1DataBase))
+    }
+    if (in_range(p, kVu1MicroBase, kVu1DataBase)) {
         return read_vu_memory(vu1_get()->micro, p - kVu1MicroBase, width);
-    if (in_range(p, kVu1DataBase, kVuEnd))
+    }
+    if (in_range(p, kVu1DataBase, kVuEnd)) {
         return read_vu_memory(vu1_get()->data, p - kVu1DataBase, width);
-    if (in_range(p, kGsPrivBase, kGsPrivEnd))
+    }
+    if (in_range(p, kGsPrivBase, kGsPrivEnd)) {
         return gs_priv_read(p - kGsPrivBase);
+    }
     auto it = g_regs.find(p);
     return it == g_regs.end() ? 0 : it->second;
 }
@@ -367,14 +392,18 @@ uint64_t mmio_read(uint32_t a, int width, R5900Context *c) {
         return v;
     }
     uint32_t p = phys(a);
-    if (in_range(p, kTimerBase, kTimerEnd))
+    if (in_range(p, kTimerBase, kTimerEnd)) {
         return read_timer_reg(p);
-    if (in_range(p, kGifBase, kGifEnd))
+    }
+    if (in_range(p, kGifBase, kGifEnd)) {
         return read_gif_reg(p);
-    if (in_range(p, kVif0Base, kVifEnd))
+    }
+    if (in_range(p, kVif0Base, kVifEnd)) {
         return 0; // VIF0 and VIF1 registers read as zero
-    if (in_range(p, kDmaBase, kDmaEnd))
+    }
+    if (in_range(p, kDmaBase, kDmaEnd)) {
         return read_dma_channel(p);
+    }
     bool found;
     uint64_t v = read_global_reg(p, found);
     return found ? v : read_far_reg(p, width);
@@ -388,8 +417,9 @@ void write_serial(uint64_t v) {
     if (ch == '\n') {
         std::fprintf(stderr, "serial: %s\n", line.c_str());
         line.clear();
-    } else if (ch != '\r')
+    } else if (ch != '\r') {
         line += ch;
+    }
 }
 
 /** Writes a register of the timer window. */
@@ -414,15 +444,17 @@ void write_timer_reg(uint32_t p, uint64_t v) {
 void write_dma_channel(uint32_t p, uint64_t v) {
     int idx;
     uint32_t offset;
-    if (!dma_locate(p, idx, offset))
+    if (!dma_locate(p, idx, offset)) {
         return;
+    }
     Chan &ch = g_ch[idx];
     uint32_t w = (uint32_t)v;
     switch (offset) {
     case kRegFirst:
         ch.chcr = w;
-        if (ch.chcr & kChcrStart)
+        if (ch.chcr & kChcrStart) {
             dma_start(idx);
+        }
         break;
     case kRegSecond:
         ch.madr = w;
@@ -464,8 +496,9 @@ bool write_global_reg(uint32_t p, uint64_t v) {
         return true;
     }
     uint32_t *reg = dma_global_reg(p);
-    if (reg)
+    if (reg) {
         *reg = w;
+    }
     return reg != nullptr;
 }
 
@@ -485,10 +518,11 @@ void write_gif_fifo(uint64_t v, int width) {
 /** Writes a register of the GIF, VIF or FIFO windows, telling whether the address is one. */
 bool write_pipe_reg(uint32_t p, uint64_t v, int width) {
     if (in_range(p, kGifBase, kGifEnd)) {
-        if (p == kGifCtrlAddr)
+        if (p == kGifCtrlAddr) {
             g_gif_ctrl = (uint32_t)v;
-        else if (p == kGifModeAddr)
+        } else if (p == kGifModeAddr) {
             g_gif_mode = (uint32_t)v;
+        }
     } else if (in_range(p, kVif0Base, kVif1Base)) {
         return true;
     } else if (in_range(p, kVif1Base, kVifEnd)) {

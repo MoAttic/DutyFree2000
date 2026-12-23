@@ -47,16 +47,19 @@ inline void copy_dest_lanes(uint32_t *dst, const uint32_t *src, uint32_t dest) {
         std::memcpy(dst, src, kLanes * sizeof(uint32_t));
         return;
     }
-    for (int i = 0; i < kLanes; ++i)
-        if (lane_on(dest, i))
+    for (int i = 0; i < kLanes; ++i) {
+        if (lane_on(dest, i)) {
             dst[i] = src[i];
+        }
+    }
 }
 
 /** Load the lanes of a quad word from memory into the ft register, unless ft is zero or dest empty.
  */
 template <class E> inline void load_quad(E &e, const DecodedPair &p, const uint32_t *src) {
-    if (!p.l_ft || !p.l_dest)
+    if (!p.l_ft || !p.l_dest) {
         return;
+    }
     copy_dest_lanes(e.vu().vf[p.l_ft], src, p.l_dest);
     e.vf_loaded(p.l_ft);
 }
@@ -101,16 +104,20 @@ template <class E> inline void lower_sqd(E &e, const DecodedPair &p) {
 
 /** Load the integer register it from each written lane of m, so the last written lane wins. */
 template <class E> inline void load_int_lanes(E &e, const DecodedPair &p, const uint32_t *m) {
-    for (int i = 0; i < kLanes; ++i)
-        if (lane_on(p.l_dest, i))
+    for (int i = 0; i < kLanes; ++i) {
+        if (lane_on(p.l_dest, i)) {
             e.set_vi(reg_it(p), m[i]);
+        }
+    }
 }
 
 /** Store the integer register it into each written lane of m. */
 template <class E> inline void store_int_lanes(E &e, const DecodedPair &p, uint32_t *m) {
-    for (int i = 0; i < kLanes; ++i)
-        if (lane_on(p.l_dest, i))
+    for (int i = 0; i < kLanes; ++i) {
+        if (lane_on(p.l_dest, i)) {
             m[i] = e.vi(reg_it(p));
+        }
+    }
 }
 
 /** Run ILW: load an integer from the lane of the quad word at is plus the immediate. */
@@ -135,16 +142,18 @@ template <class E> inline void lower_iswr(E &e, const DecodedPair &p) {
 
 /** Run MOVE: copy the written lanes of fs into ft. */
 template <class E> inline void lower_move(E &e, const DecodedPair &p) {
-    if (!p.l_ft || !p.l_dest)
+    if (!p.l_ft || !p.l_dest) {
         return;
+    }
     copy_dest_lanes(e.vu().vf[p.l_ft], e.fs_vec(p), p.l_dest);
     e.vf_moved(p);
 }
 
 /** Run MR32: rotate the lanes of fs by one and copy the written lanes into ft. */
 template <class E> inline void lower_mr32(E &e, const DecodedPair &p) {
-    if (!p.l_ft || !p.l_dest)
+    if (!p.l_ft || !p.l_dest) {
         return;
+    }
     const uint32_t *fs = e.fs_vec(p);
     const uint32_t t[kLanes] = {fs[1], fs[2], fs[kLastLane], fs[0]};
     copy_dest_lanes(e.vu().vf[p.l_ft], t, p.l_dest);
@@ -153,8 +162,9 @@ template <class E> inline void lower_mr32(E &e, const DecodedPair &p) {
 
 /** Run MFIR: sign extend the integer register is into the written lanes of ft. */
 template <class E> inline void lower_mfir(E &e, const DecodedPair &p) {
-    if (!p.l_ft || !p.l_dest)
+    if (!p.l_ft || !p.l_dest) {
         return;
+    }
     const uint32_t val =
         static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(e.vi(reg_is(p)))));
     const uint32_t t[kLanes] = {val, val, val, val};
