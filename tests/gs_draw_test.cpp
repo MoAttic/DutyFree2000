@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 
 #include "gs/gs_queue.h"
 #include "gs/gs_state.h"
@@ -503,6 +504,43 @@ static void fractional_triangle() {
         }
 }
 
+/** Draws a flat sprite larger than the scissor and a thin triangle in the far corner of a 16 bit
+ *  frame of the given size, then checks the covered pixels, the untouched border and the counts. */
+static void sized_frame(int width, int height) {
+    target(PSMCT16);
+    const uint64_t pages = static_cast<uint64_t>((width + 63) / 64);
+    reg(R_FRAME_1, pages << 16 | uint64_t(PSMCT16) << 24);
+    reg(R_SCISSOR_1, uint64_t(width - 1) << 16 | uint64_t(height - 1) << 48);
+    reg(R_RGBAQ, 0x80c08040);
+    const uint32_t flat = (0x40u >> 3) | (0x80u >> 3) << 5 | (0xc0u >> 3) << 10 | 1u << 15;
+    const auto pixel = [&](int x, int y) {
+        return gs_px_read(PSMCT16, 0, static_cast<uint32_t>(pages), x, y);
+    };
+    const uint64_t before = gs_pixels_drawn;
+    sprite(0, 0, width + 5, height + 5, 0, 0, 0);
+    CHECK(gs_pixels_drawn - before == static_cast<uint64_t>(width) * static_cast<uint64_t>(height));
+    const std::pair<int, int> probes[] = {
+        {0, 0}, {width - 1, 0}, {0, height - 1}, {width - 1, height - 1}, {width / 2, height / 2}};
+    for (const auto &probe : probes)
+        CHECK(pixel(probe.first, probe.second) == flat);
+    CHECK(pixel(width, 0) == 0 && pixel(width + 1, height - 1) == 0);
+
+    // A right angle triangle of up to 40 columns at the bottom right corner draws another color.
+    const int strip = std::min(40, width / 2);
+    reg(R_RGBAQ, 0x80ffffff);
+    const uint64_t drawn = gs_pixels_drawn;
+    reg(R_PRIM, 3);
+    vertex(width - strip, height);
+    vertex(width, 0);
+    vertex(width, height);
+    const uint64_t covered = gs_pixels_drawn - drawn;
+    const uint64_t area = static_cast<uint64_t>(strip) * static_cast<uint64_t>(height) / 2;
+    const uint64_t slack = static_cast<uint64_t>(height + strip);
+    CHECK(covered + slack >= area && covered <= area + slack);
+    CHECK(pixel(width - 1, height - 1) == 0xffffu);
+    CHECK(pixel(0, 0) == flat && pixel(width - strip - 1, height - 1) == flat);
+}
+
 static void raster_workload() {
     target();
     reg(R_ALPHA_1, 0x88);
@@ -735,6 +773,12 @@ static int test_main(int argc, char **argv) {
     cases.run("alpha128_strip", [] { modulated_stq_alpha128(0x5c); });
     cases.run("fractional_triangle", fractional_triangle);
     cases.run("raster_workload", raster_workload);
+    // Frame sizes the GS can address: the scissor holds 11 bits and the frame width 6 bits of
+    // pages.
+    constexpr std::pair<int, int> kSizes[] = {
+        {1337, 777}, {419, 1999}, {984, 37}, {37, 984}, {2000, 3}};
+    for (const auto &size : kSizes)
+        cases.run("sized_frame", [&] { sized_frame(size.first, size.second); });
     return 0;
 }
 

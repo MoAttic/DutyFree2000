@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cstdio>
 #include <map>
+#include <utility>
 #include <vector>
 
 using namespace dfs::renderer;
@@ -115,6 +116,26 @@ static int test_main() {
     }
     // A clear is a new epoch, so a cache keyed on epoch and handle never matches an old handle.
     const uint64_t epoch = registry_epoch();
+    // Odd sizes: a texture registers at any size that matches its texel count, and the design
+    // space of a draw is any size with area. A size that does not match registers nothing.
+    const std::vector<uint32_t> wide(1337u * 777u, 0xff804020u);
+    const auto big = register_texture(1337, 777, wide);
+    assert(big != kNoTexture && texture(big)->width == 1337 && texture(big)->height == 777);
+    assert(register_texture(1337, 777, wide) == big && register_texture(777, 1337, wide) != big);
+    assert(register_texture(419, 1999, wide) == kNoTexture);
+    assert(register_texture(20000, 10984, wide) == kNoTexture);
+    MaterialDef sized;
+    sized.texture = big;
+    const auto sized_material = register_material(sized);
+    assert(sized_material != kNoMaterial);
+    const std::pair<float, float> spaces[] = {{1337, 777}, {419, 1999}, {20000, 10984}, {984, 37}};
+    for (const auto &space : spaces) {
+        const uint64_t id = submit_quads(quads, sized_material, space.first, space.second);
+        assert(id != 0 && draw(id)->ref_width == space.first &&
+               draw(id)->ref_height == space.second);
+    }
+    assert(submit_quads(quads, sized_material, 20000, 0) == 0);
+
     registry_clear();
     assert(registry_epoch() == epoch + 1);
     assert(texture_count() == 0 && material_count() == 0 && draw_count() == 0 && !texture(a));
