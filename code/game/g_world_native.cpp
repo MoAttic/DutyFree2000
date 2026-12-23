@@ -151,8 +151,10 @@ void Call::decalGetRoomFromProp() {
 }
 /** Chooses the texture, scale and colour of a bullet decal. */
 void Call::decalGetBulletTexScaleCol() {
-    dfs_decalStyle(arg(0), memory<uint32_t>(arg(1)), memory<float>(arg(2)),
-                   memory<uint32_t>(arg(kArg3)), cheats() & kCheatDecalMask, seed(), count());
+    const DecalOutput out = {memory<uint32_t>(arg(1)), memory<float>(arg(2)),
+                             memory<uint32_t>(arg(kArg3))};
+    const DecalRandom rng = {seed(), count()};
+    dfs_decalStyle(arg(0), cheats() & kCheatDecalMask, &out, &rng);
 }
 
 /** Detaches a bullet from its owner, its effects and the bullet lists. */

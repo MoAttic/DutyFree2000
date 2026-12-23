@@ -194,7 +194,8 @@ void Call::getKeyFrames() {
     float frame = *memory<float>(arg(1) + kWordBytes), end = *memory<float>(a + kAnimEndOffset);
     auto keys = frame && frame != end && n > 1 ? memory<int32_t>(word(a + kAnimKeysOffset), n - 1)
                                                : nullptr;
-    dfs_keyFrames(frame, end, keys, n, memory<int>(arg(2)), memory<int>(arg(kArg3)));
+    const KeyFrameQuery query = {frame, end, keys, n};
+    dfs_keyFrames(&query, memory<int>(arg(2)), memory<int>(arg(kArg3)));
 }
 /** Fills in the matrices of the parts that join two animated parts. */
 void Call::fillets(uint32_t index, bool translation) {

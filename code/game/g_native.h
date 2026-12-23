@@ -713,7 +713,8 @@ struct Call {
     }
     void matrixOrtho() {
         auto f = ctx->f + kFpArg0;
-        util_matrixOrtho(matrix(0), f[0], f[1], f[2], f[kArg3], f[kArg4], f[kArg5]);
+        const OrthoSpec spec = {f[0], f[1], f[2], f[kArg3], f[kArg4], f[kArg5]};
+        util_matrixOrtho(matrix(0), &spec);
     }
     void matrixVecMul() {
         util_matrixVecMul(matrix(0), vec(1, kVec3Count));

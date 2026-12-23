@@ -65,9 +65,15 @@ void Call::StatsKillMade() {
                                        offsetof(PlayerStats, guns) +
                                        (uint32_t)gun * sizeof(PlayerStats::guns[0]) + kWordBytes)
                        : nullptr;
-    dfs_kill(from, to, from && to ? pairStat(victim, killer, 1) : nullptr,
-             from && to ? pairStat(killer, victim, 0) : nullptr, gunStat,
-             from && word(arg(1) + kActorModeOffset) == 2, arg(0) == arg(1), matchTime());
+    const KillEvent kill = {from,
+                            to,
+                            from && to ? pairStat(victim, killer, 1) : nullptr,
+                            from && to ? pairStat(killer, victim, 0) : nullptr,
+                            gunStat,
+                            from && word(arg(1) + kActorModeOffset) == 2,
+                            arg(0) == arg(1),
+                            matchTime()};
+    dfs_kill(&kill);
 }
 
 /** Recalculates the derived stats of every player. */

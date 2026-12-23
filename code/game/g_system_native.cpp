@@ -210,8 +210,8 @@ void Call::windowReset() {
 }
 /** Sets the window layout for the local players. */
 void Call::windowSet() {
-    dfs_windowSet(&windowState(*this), arg(0), arg(1), arg(2), arg(kArg3),
-                  word(globals.local_count));
+    const WindowEdges edges = {(int)arg(0), (int)arg(1), (int)arg(2), (int)arg(kArg3)};
+    dfs_windowSet(&windowState(*this), &edges, word(globals.local_count));
 }
 /** Saves the window state for a later switch. */
 void Call::windowSave() {

@@ -5,8 +5,8 @@
 extern "C" {
 #endif
 
-/** The side of the guest matrices and the number of components of a vector. */
-enum { MathMatrixSize = 4, MathVectorSize = 3 };
+/** The side of the guest matrices, the number of components of a vector and of a quaternion. */
+enum { MathMatrixSize = 4, MathVectorSize = 3, MathQuatSize = 4 };
 
 /** The guest trigonometry routines and the context they run in. */
 typedef struct {
