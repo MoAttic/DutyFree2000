@@ -13,6 +13,376 @@ using i32 = int32_t;
 using i64 = int64_t;
 using Quad = __m128i;
 
+/** The byte widths of the guest memory accesses. */
+enum Width : size_t {
+    kByteWidth = 1,
+    kHalfWidth = 2,
+    kWordWidth = 4,
+    kDoubleWidth = 8,
+    kQuadWidth = 16
+};
+
+/** The primary opcode field of an instruction word. */
+enum Opcode : u32 {
+    kOpSpecial = 0,
+    kOpRegimm = 1,
+    kOpJ = 2,
+    kOpJal = 3,
+    kOpBeq = 4,
+    kOpBne = 5,
+    kOpBlez = 6,
+    kOpBgtz = 7,
+    kOpAddi = 8,
+    kOpAddiu = 9,
+    kOpSlti = 10,
+    kOpSltiu = 11,
+    kOpAndi = 12,
+    kOpOri = 13,
+    kOpXori = 14,
+    kOpLui = 15,
+    kOpCop0 = 16,
+    kOpCop1 = 17,
+    kOpCop2 = 18,
+    kOpBeql = 20,
+    kOpBnel = 21,
+    kOpBlezl = 22,
+    kOpBgtzl = 23,
+    kOpDaddi = 24,
+    kOpDaddiu = 25,
+    kOpLdl = 26,
+    kOpLdr = 27,
+    kOpMmi = 28,
+    kOpLq = 30,
+    kOpSq = 31,
+    kOpLb = 32,
+    kOpLh = 33,
+    kOpLwl = 34,
+    kOpLw = 35,
+    kOpLbu = 36,
+    kOpLhu = 37,
+    kOpLwr = 38,
+    kOpLwu = 39,
+    kOpSb = 40,
+    kOpSh = 41,
+    kOpSwl = 42,
+    kOpSw = 43,
+    kOpSdl = 44,
+    kOpSdr = 45,
+    kOpSwr = 46,
+    kOpCache = 47,
+    kOpLwc1 = 49,
+    kOpPref = 51,
+    kOpLqc2 = 54,
+    kOpLd = 55,
+    kOpSwc1 = 57,
+    kOpSqc2 = 62,
+    kOpSd = 63
+};
+
+/** The function field of a SPECIAL instruction. */
+enum SpecialFn : u32 {
+    kFnSll = 0,
+    kFnSrl = 2,
+    kFnSra = 3,
+    kFnSllv = 4,
+    kFnSrlv = 6,
+    kFnSrav = 7,
+    kFnJr = 8,
+    kFnJalr = 9,
+    kFnMovz = 10,
+    kFnMovn = 11,
+    kFnSyscall = 12,
+    kFnBreak = 13,
+    kFnSync = 15,
+    kFnMfhi = 16,
+    kFnMthi = 17,
+    kFnMflo = 18,
+    kFnMtlo = 19,
+    kFnDsllv = 20,
+    kFnDsrlv = 22,
+    kFnDsrav = 23,
+    kFnMult = 24,
+    kFnMultu = 25,
+    kFnDiv = 26,
+    kFnDivu = 27,
+    kFnAdd = 32,
+    kFnAddu = 33,
+    kFnSub = 34,
+    kFnSubu = 35,
+    kFnAnd = 36,
+    kFnOr = 37,
+    kFnXor = 38,
+    kFnNor = 39,
+    kFnMfsa = 40,
+    kFnMtsa = 41,
+    kFnSlt = 42,
+    kFnSltu = 43,
+    kFnDadd = 44,
+    kFnDaddu = 45,
+    kFnDsub = 46,
+    kFnDsubu = 47,
+    kFnTge = 48,
+    kFnTgeu = 49,
+    kFnTlt = 50,
+    kFnTltu = 51,
+    kFnTeq = 52,
+    kFnTne = 54,
+    kFnDsll = 56,
+    kFnDsrl = 58,
+    kFnDsra = 59,
+    kFnDsll32 = 60,
+    kFnDsrl32 = 62,
+    kFnDsra32 = 63
+};
+
+/** The register and function fields that select a coprocessor 0 operation. */
+enum Cop0Field : u32 {
+    kCop0Mfc0 = 0,
+    kCop0Mtc0 = 4,
+    kCop0Bc0 = 8,
+    kCop0Co = 16,
+    kCop0Eret = 24,
+    kCop0Ei = 56,
+    kCop0Di = 57
+};
+
+/** The format field of a coprocessor 1 instruction. */
+enum Cop1Format : u32 {
+    kCop1Mfc1 = 0,
+    kCop1Cfc1 = 2,
+    kCop1Mtc1 = 4,
+    kCop1Ctc1 = 6,
+    kCop1Bc1 = 8,
+    kCop1Single = 16,
+    kCop1Word = 20
+};
+
+/** The function field of a single precision coprocessor 1 instruction. */
+enum Cop1Fn : u32 {
+    kCop1Add = 0,
+    kCop1Sub = 1,
+    kCop1Mul = 2,
+    kCop1Div = 3,
+    kCop1Sqrt = 4,
+    kCop1Abs = 5,
+    kCop1Mov = 6,
+    kCop1Neg = 7,
+    kCop1Rsqrt = 22,
+    kCop1Adda = 24,
+    kCop1Suba = 25,
+    kCop1Mula = 26,
+    kCop1Madd = 28,
+    kCop1Msub = 29,
+    kCop1Madda = 30,
+    kCop1Msuba = 31,
+    kCop1CvtS = 32,
+    kCop1CvtW = 36,
+    kCop1Max = 40,
+    kCop1Min = 41,
+    kCop1CompareFalse = 48,
+    kCop1CompareEq = 50,
+    kCop1CompareLt = 52,
+    kCop1CompareLe = 54
+};
+
+/** The function field of an MMI instruction, which names a family when it is MMI0 to MMI3. */
+enum MmiFn : u32 {
+    kMmiMadd = 0,
+    kMmiMaddu = 1,
+    kMmiPlzcw = 4,
+    kMmi0 = 8,
+    kMmi2 = 9,
+    kMmiMfhi1 = 16,
+    kMmiMthi1 = 17,
+    kMmiMflo1 = 18,
+    kMmiMtlo1 = 19,
+    kMmiMult1 = 24,
+    kMmiMultu1 = 25,
+    kMmiDiv1 = 26,
+    kMmiDivu1 = 27,
+    kMmiMadd1 = 32,
+    kMmiMaddu1 = 33,
+    kMmi1 = 40,
+    kMmi3 = 41,
+    kMmiPmfhl = 48,
+    kMmiPmthl = 49,
+    kMmiPsllh = 52,
+    kMmiPsrlh = 54,
+    kMmiPsrah = 55,
+    kMmiPsllw = 60,
+    kMmiPsrlw = 62,
+    kMmiPsraw = 63
+};
+
+/** The secondary opcode of an MMI0 to MMI3 instruction, which is its family times 32 plus its shift
+ * field. */
+enum MmiSub : u32 {
+    kPaddw = 0,
+    kPsubw = 1,
+    kPcgtw = 2,
+    kPmaxw = 3,
+    kPaddh = 4,
+    kPsubh = 5,
+    kPcgth = 6,
+    kPmaxh = 7,
+    kPaddb = 8,
+    kPsubb = 9,
+    kPcgtb = 10,
+    kPextlw = 18,
+    kPpacw = 19,
+    kPaddsh = 20,
+    kPsubsh = 21,
+    kPextlh = 22,
+    kPpach = 23,
+    kPaddsb = 24,
+    kPsubsb = 25,
+    kPextlb = 26,
+    kPpacb = 27,
+    kPabsw = 33,
+    kPceqw = 34,
+    kPminw = 35,
+    kPabsh = 37,
+    kPceqh = 38,
+    kPminh = 39,
+    kPceqb = 42,
+    kPextuw = 50,
+    kPadduh = 52,
+    kPsubuh = 53,
+    kPextuh = 54,
+    kPaddub = 56,
+    kPsubub = 57,
+    kPextub = 58,
+    kQfsrv = 59,
+    kPmaddw = 64,
+    kPmsubw = 68,
+    kPmfhi = 72,
+    kPmflo = 73,
+    kPmultw = 76,
+    kPcpyld = 78,
+    kPand = 82,
+    kPxor = 83,
+    kPmulth = 92,
+    kPmadduw = 96,
+    kPmthi = 104,
+    kPmtlo = 105,
+    kPmultuw = 108,
+    kPcpyud = 110,
+    kPor = 114,
+    kPnor = 115,
+    kPcpyh = 123
+};
+
+/** The register field of a coprocessor 2 move or branch instruction. */
+enum Cop2Move : u32 { kCop2Qmfc2 = 1, kCop2Cfc2 = 2, kCop2Qmtc2 = 5, kCop2Ctc2 = 6, kCop2Bc2 = 8 };
+
+/** The function field of a coprocessor 2 instruction that is not an arithmetic one. */
+enum Cop2Fn : u32 {
+    kCop2IntFirst = 48,
+    kCop2Iadd = 48,
+    kCop2Isub = 49,
+    kCop2Iaddi = 50,
+    kCop2Iand = 52,
+    kCop2Ior = 53,
+    kCop2IntEnd = 56,
+    kCop2Callms = 56,
+    kCop2Callmsr = 57,
+    kCop2Special = 60
+};
+
+/** The arithmetic operations of a coprocessor 2 instruction by their function number. */
+enum VuOp : u32 {
+    kVopSubBc = 4,
+    kVopMaddBc = 8,
+    kVopMsubBc = 12,
+    kVopMaxBc = 16,
+    kVopMinBc = 20,
+    kVopMulBc = 24,
+    kVopMulq = 28,
+    kVopMaxi = 29,
+    kVopMuli = 30,
+    kVopMinii = 31,
+    kVopAddq = 32,
+    kVopMaddq = 33,
+    kVopAddi = 34,
+    kVopMaddi = 35,
+    kVopSubq = 36,
+    kVopMsubq = 37,
+    kVopSubi = 38,
+    kVopMsubi = 39,
+    kVopAdd = 40,
+    kVopMadd = 41,
+    kVopMul = 42,
+    kVopMax = 43,
+    kVopSub = 44,
+    kVopMsub = 45,
+    kVopOpmsub = 46,
+    kVopMini = 47
+};
+
+/** The coprocessor 2 operations that take the special numbering of the accumulator group. */
+enum VuSpecialOp : u32 {
+    kSopItof0 = 16,
+    kSopFtoi0 = 20,
+    kSopFtoi15 = 23,
+    kSopAbs = 29,
+    kSopClip = 31,
+    kSopOpmula = 46,
+    kSopNop = 47,
+    kSopMove = 48,
+    kSopMr32 = 49,
+    kSopDiv = 56,
+    kSopSqrt = 57,
+    kSopRsqrt = 58,
+    kSopWaitq = 59,
+    kSopMtir = 60,
+    kSopMfir = 61
+};
+
+// Instruction word layout, in bits.
+constexpr u32 kOpShift = 26, kRsShift = 21, kRtShift = 16, kRdShift = 11, kSaShift = 6;
+constexpr u32 kImmBits = 16, kWordBits = 32, kByteBits = 8;
+constexpr u32 kRegMask = 31, kFuncMask = 63, kShift32Mask = 31, kShift64Mask = 63;
+constexpr u32 kSyscallMask = 0xfffff, kJumpTargetMask = 0x3ffffff, kJumpRegionMask = 0xf0000000u;
+constexpr u32 kVuCallMask = 32767;
+
+// Addresses and program counter steps, in bytes.
+constexpr u32 kPhysMask = 0x1fffffffu, kQuadOffsetMask = 15u;
+constexpr u32 kInsnBytes = 4, kPairBytes = 8, kInsnAlignMask = 3;
+constexpr u32 kRaReg = 31;
+constexpr size_t kMessageBytes = 100;
+
+// Wide register parts.
+constexpr u64 kHighWordMask = 0xffffffff00000000ULL;
+constexpr int kShuffleEvenLanes = 0x88;
+constexpr int kMmiLaneHi1 = 3;
+
+// REGIMM and the likely branch bit.
+constexpr u32 kRegimmMtsab = 24, kRegimmMtsah = 25, kRegimmKindMask = 12, kRegimmLinkBit = 16;
+constexpr u32 kLikelyBit = 16, kSaByteMask = 15, kSaHalfMask = 7;
+
+// Coprocessor 0.
+constexpr u32 kStatusEie = 0x10000u, kStatusErl = 4u, kStatusExl = 2u;
+
+// Coprocessor 1.
+constexpr u32 kFcr31Reg = 31, kFcr0Revision = 0x2e00;
+constexpr float kInt32LimitF = 2147483648.f;
+
+// MMI shapes.
+constexpr u32 kMmiBankBit = 32, kMmiGroupShift = 5, kMmiGroupStride = 32;
+constexpr u32 kMmiSaPmsub = 4, kMmiSaPmult = 12;
+constexpr int kMmiLowHalfMask32 = 65535, kMmiLowByteMask16 = 255;
+constexpr size_t kQfsrvBytes = 32;
+
+// Coprocessor 2 registers and fields.
+constexpr u32 kViMask = 15, kViControlBase = 16, kViStatus = 16, kViMac = 17, kViClip = 18;
+constexpr u32 kViI = 21, kViQ = 22, kViCmsar0 = 27;
+constexpr u32 kCop2CoMin = 16, kSpecial2Step = 4, kBcMask = 3, kXyzLanes = 3, kLaneW = 3;
+constexpr u32 kDestMask = 15u, kDestXBit = 8, kVecLanes = 4;
+constexpr u32 kClipShift = 6, kClipMask = 0xffffff;
+constexpr int kImm5Sign = 16, kImm5Range = 32;
+
+/** The interpreter state of one guest call: its context, the fields of the current instruction and
+ * the pending jump. */
 struct Cpu {
     uint8_t *ram;
     R5900Context &c;
@@ -33,53 +403,53 @@ struct Cpu {
         put(i, i32(v));
     }
     [[noreturn]] void unsupported() {
-        char msg[100];
+        char msg[kMessageBytes];
         std::snprintf(msg, sizeof msg, "Unsupported R5900 instruction 0x%08x at 0x%08x", w, c.pc);
         throw std::runtime_error(msg);
     }
     template <class T> T load(u32 a) {
         T v;
-        const auto p = a & 0x1fffffffu;
+        const auto p = a & kPhysMask;
         if (p <= PS2_RAM_SIZE - sizeof(T)) [[likely]] {
             std::memcpy(&v, ram + p, sizeof v);
             return v;
         }
         if (p < PS2_RAM_SIZE)
             rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
-        if constexpr (sizeof(T) == 1)
+        if constexpr (sizeof(T) == kByteWidth)
             return rt.Load8(ram, &c, a);
-        if constexpr (sizeof(T) == 2)
+        if constexpr (sizeof(T) == kHalfWidth)
             return rt.Load16(ram, &c, a);
-        if constexpr (sizeof(T) == 4)
+        if constexpr (sizeof(T) == kWordWidth)
             return rt.Load32(ram, &c, a);
-        if constexpr (sizeof(T) == 8)
+        if constexpr (sizeof(T) == kDoubleWidth)
             return rt.Load64(ram, &c, a);
-        if constexpr (sizeof(T) == 16)
+        if constexpr (sizeof(T) == kQuadWidth)
             return rt.Load128(ram, &c, a);
     }
     template <class T> void store(u32 a, T v) {
-        const auto p = a & 0x1fffffffu;
+        const auto p = a & kPhysMask;
         if (p <= PS2_RAM_SIZE - sizeof(T)) [[likely]] {
             std::memcpy(ram + p, &v, sizeof v);
             return;
         }
         if (p < PS2_RAM_SIZE)
             rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
-        if constexpr (sizeof(T) == 1)
+        if constexpr (sizeof(T) == kByteWidth)
             rt.Store8(ram, &c, a, v);
-        if constexpr (sizeof(T) == 2)
+        if constexpr (sizeof(T) == kHalfWidth)
             rt.Store16(ram, &c, a, v);
-        if constexpr (sizeof(T) == 4)
+        if constexpr (sizeof(T) == kWordWidth)
             rt.Store32(ram, &c, a, v);
-        if constexpr (sizeof(T) == 8)
+        if constexpr (sizeof(T) == kDoubleWidth)
             rt.Store64(ram, &c, a, v);
-        if constexpr (sizeof(T) == 16)
+        if constexpr (sizeof(T) == kQuadWidth)
             rt.Store128(ram, &c, a, v);
     }
     // Left transfers the high part of the register to the low part of the aligned word.
     template <class T> void merge(u32 a, bool left, bool write) {
         constexpr unsigned mask = sizeof(T) - 1;
-        unsigned shift = 8 * (left ? mask - (a & mask) : a & mask);
+        unsigned shift = kByteBits * (left ? mask - (a & mask) : a & mask);
         a &= ~mask;
         T mem = load<T>(a), r = reg(t), ones = ~T(0);
         if (write)
@@ -88,7 +458,7 @@ struct Cpu {
         else {
             T v = left ? (r & ~(ones << shift)) | (mem << shift)
                        : (r & ~(ones >> shift)) | (mem >> shift);
-            if constexpr (sizeof(T) == 4)
+            if constexpr (sizeof(T) == kWordWidth)
                 word(t, v);
             else
                 put(t, v);
@@ -96,15 +466,15 @@ struct Cpu {
     }
     void branch(bool take, bool likely = false) {
         if (!take && likely) {
-            next = c.pc + 8;
+            next = c.pc + kPairBytes;
             return;
         }
         delay = true;
-        next = take ? c.pc + 4 + 4 * int16_t(w) : c.pc + 8;
+        next = take ? c.pc + kInsnBytes + kInsnBytes * int16_t(w) : c.pc + kPairBytes;
     }
     void jump(u32 target, unsigned link) {
         if (link)
-            word(link, c.pc + 8);
+            word(link, c.pc + kPairBytes);
         delay = transfer = true;
         next = target;
     }
@@ -127,140 +497,140 @@ struct Cpu {
         }
         u64 p = uns ? u64(a) * b : u64(i64(i32(a)) * i32(b));
         if (add)
-            p += (hi << 32) | u32(lo);
-        hi = i32(p >> 32);
+            p += (hi << kWordBits) | u32(lo);
+        hi = i32(p >> kWordBits);
         lo = i32(p);
         put(d, lo);
     }
     void special(u64 a, u64 b) {
         switch (f) {
-        case 0:
+        case kFnSll:
             word(d, u32(b) << h);
             break;
-        case 2:
+        case kFnSrl:
             word(d, u32(b) >> h);
             break;
-        case 3:
+        case kFnSra:
             word(d, i32(b) >> h);
             break;
-        case 4:
-            word(d, u32(b) << (a & 31));
+        case kFnSllv:
+            word(d, u32(b) << (a & kShift32Mask));
             break;
-        case 6:
-            word(d, u32(b) >> (a & 31));
+        case kFnSrlv:
+            word(d, u32(b) >> (a & kShift32Mask));
             break;
-        case 7:
-            word(d, i32(b) >> (a & 31));
+        case kFnSrav:
+            word(d, i32(b) >> (a & kShift32Mask));
             break;
-        case 8:
-        case 9:
-            jump(a, f == 9 ? d : 0);
+        case kFnJr:
+        case kFnJalr:
+            jump(a, f == kFnJalr ? d : 0);
             break;
-        case 10:
-        case 11:
-            if (bool(b) == (f == 11))
+        case kFnMovz:
+        case kFnMovn:
+            if (bool(b) == (f == kFnMovn))
                 put(d, a);
             break;
-        case 12:
-            rt.handleSyscall(ram, &c, (w >> 6) & 0xfffff);
+        case kFnSyscall:
+            rt.handleSyscall(ram, &c, (w >> kSaShift) & kSyscallMask);
             break;
-        case 13:
+        case kFnBreak:
             rt.handleBreak(ram, &c);
             break;
-        case 15:
+        case kFnSync:
             break; // sync on a single EE
-        case 16:
+        case kFnMfhi:
             put(d, c.hi);
             break;
-        case 17:
+        case kFnMthi:
             c.hi = a;
             break;
-        case 18:
+        case kFnMflo:
             put(d, c.lo);
             break;
-        case 19:
+        case kFnMtlo:
             c.lo = a;
             break;
-        case 20:
-            put(d, b << (a & 63));
+        case kFnDsllv:
+            put(d, b << (a & kShift64Mask));
             break;
-        case 22:
-            put(d, b >> (a & 63));
+        case kFnDsrlv:
+            put(d, b >> (a & kShift64Mask));
             break;
-        case 23:
-            put(d, i64(b) >> (a & 63));
+        case kFnDsrav:
+            put(d, i64(b) >> (a & kShift64Mask));
             break;
-        case 24:
-        case 25:
-        case 26:
-        case 27:
+        case kFnMult:
+        case kFnMultu:
+        case kFnDiv:
+        case kFnDivu:
             product(false, f & 1, false, f & 2);
             break;
-        case 32:
-        case 33:
+        case kFnAdd:
+        case kFnAddu:
             word(d, a + b);
             break;
-        case 34:
-        case 35:
+        case kFnSub:
+        case kFnSubu:
             word(d, a - b);
             break;
-        case 36:
+        case kFnAnd:
             put(d, a & b);
             break;
-        case 37:
+        case kFnOr:
             put(d, a | b);
             break;
-        case 38:
+        case kFnXor:
             put(d, a ^ b);
             break;
-        case 39:
+        case kFnNor:
             put(d, ~(a | b));
             break;
-        case 40:
+        case kFnMfsa:
             put(d, c.sa);
             break;
-        case 41:
+        case kFnMtsa:
             c.sa = a;
             break;
-        case 42:
+        case kFnSlt:
             put(d, i64(a) < i64(b));
             break;
-        case 43:
+        case kFnSltu:
             put(d, a < b);
             break;
-        case 44:
-        case 45:
+        case kFnDadd:
+        case kFnDaddu:
             put(d, a + b);
             break;
-        case 46:
-        case 47:
+        case kFnDsub:
+        case kFnDsubu:
             put(d, a - b);
             break;
-        case 48:
-        case 49:
-        case 50:
-        case 51:
-        case 52:
-        case 54:
-            if (f == 48   ? i64(a) >= i64(b)
-                : f == 49 ? a >= b
-                : f == 50 ? i64(a) < i64(b)
-                : f == 51 ? a < b
-                : f == 52 ? a == b
-                          : a != b)
+        case kFnTge:
+        case kFnTgeu:
+        case kFnTlt:
+        case kFnTltu:
+        case kFnTeq:
+        case kFnTne:
+            if (f == kFnTge    ? i64(a) >= i64(b)
+                : f == kFnTgeu ? a >= b
+                : f == kFnTlt  ? i64(a) < i64(b)
+                : f == kFnTltu ? a < b
+                : f == kFnTeq  ? a == b
+                               : a != b)
                 rt.SignalException(&c, EXCEPTION_TRAP);
             break;
-        case 56:
-        case 60:
-            put(d, b << (h + (f == 60 ? 32 : 0)));
+        case kFnDsll:
+        case kFnDsll32:
+            put(d, b << (h + (f == kFnDsll32 ? kWordBits : 0)));
             break;
-        case 58:
-        case 62:
-            put(d, b >> (h + (f == 62 ? 32 : 0)));
+        case kFnDsrl:
+        case kFnDsrl32:
+            put(d, b >> (h + (f == kFnDsrl32 ? kWordBits : 0)));
             break;
-        case 59:
-        case 63:
-            put(d, i64(b) >> (h + (f == 63 ? 32 : 0)));
+        case kFnDsra:
+        case kFnDsra32:
+            put(d, i64(b) >> (h + (f == kFnDsra32 ? kWordBits : 0)));
             break;
         default:
             unsupported();
@@ -275,27 +645,27 @@ struct Cpu {
                        nullptr,          nullptr,          nullptr,          &c.cop0_badpaddr,
                        &c.cop0_debug,    &c.cop0_perf,     nullptr,          nullptr,
                        &c.cop0_taglo,    &c.cop0_taghi,    &c.cop0_errorepc, nullptr};
-        if (s == 0 && regs[d])
+        if (s == kCop0Mfc0 && regs[d])
             word(t, *regs[d]);
-        else if (s == 4 && regs[d])
+        else if (s == kCop0Mtc0 && regs[d])
             *regs[d] = reg(t);
-        else if (s == 16 && f == 56)
-            c.cop0_status |= 0x10000;
-        else if (s == 16 && f == 57)
-            c.cop0_status &= ~0x10000u;
-        else if (s == 16 && f == 24) {
-            bool err = c.cop0_status & 4;
+        else if (s == kCop0Co && f == kCop0Ei)
+            c.cop0_status |= kStatusEie;
+        else if (s == kCop0Co && f == kCop0Di)
+            c.cop0_status &= ~kStatusEie;
+        else if (s == kCop0Co && f == kCop0Eret) {
+            bool err = c.cop0_status & kStatusErl;
             next = err ? c.cop0_errorepc : c.cop0_epc;
-            c.cop0_status &= ~(err ? 4u : 2u);
-        } else if (s == 8)
+            c.cop0_status &= ~(err ? kStatusErl : kStatusExl);
+        } else if (s == kCop0Bc0)
             branch(!(t & 1), t & 2);
         else
             unsupported();
     }
     static i32 truncate(float x) {
-        if (x >= 2147483648.f)
+        if (x >= kInt32LimitF)
             return INT32_MAX;
-        if (!(x > -2147483648.f))
+        if (!(x > -kInt32LimitF))
             return INT32_MIN;
         return i32(x);
     }
@@ -304,95 +674,97 @@ struct Cpu {
         float x = c.f[d], y = c.f[t];
         auto &z = c.f[h];
         switch (s) {
-        case 0:
+        case kCop1Mfc1:
             word(t, std::bit_cast<u32>(x));
             return;
-        case 2:
-            word(t, d == 31 ? c.fcr31 : 0x2e00);
+        case kCop1Cfc1:
+            word(t, d == kFcr31Reg ? c.fcr31 : kFcr0Revision);
             return;
-        case 4:
+        case kCop1Mtc1:
             c.f[d] = std::bit_cast<float>(u32(reg(t)));
             return;
-        case 6:
-            if (d == 31)
+        case kCop1Ctc1:
+            if (d == kFcr31Reg)
                 c.fcr31 = reg(t);
             return;
-        case 8:
+        case kCop1Bc1:
             branch(bool(c.fcr31 & condition) == bool(t & 1), t & 2);
             return;
-        case 20:
-            if (f != 32)
+        case kCop1Word:
+            if (f != kCop1CvtS)
                 unsupported();
             z = float(std::bit_cast<i32>(x));
             return;
-        case 16:
+        case kCop1Single:
             break;
         default:
             unsupported();
         }
         switch (f) {
-        case 0:
+        case kCop1Add:
             z = x + y;
             break;
-        case 1:
+        case kCop1Sub:
             z = x - y;
             break;
-        case 2:
+        case kCop1Mul:
             z = x * y;
             break;
-        case 3:
+        case kCop1Div:
             z = x / y;
             break;
-        case 4:
+        case kCop1Sqrt:
             z = std::sqrt(std::abs(y));
             break;
-        case 5:
+        case kCop1Abs:
             z = std::abs(x);
             break;
-        case 6:
+        case kCop1Mov:
             z = x;
             break;
-        case 7:
+        case kCop1Neg:
             z = -x;
             break;
-        case 22:
+        case kCop1Rsqrt:
             z = x / std::sqrt(std::abs(y));
             break;
-        case 24:
+        case kCop1Adda:
             c.f_acc = x + y;
             break;
-        case 25:
+        case kCop1Suba:
             c.f_acc = x - y;
             break;
-        case 26:
+        case kCop1Mula:
             c.f_acc = x * y;
             break;
-        case 28:
+        case kCop1Madd:
             z = c.f_acc + x * y;
             break;
-        case 29:
+        case kCop1Msub:
             z = c.f_acc - x * y;
             break;
-        case 30:
+        case kCop1Madda:
             c.f_acc += x * y;
             break;
-        case 31:
+        case kCop1Msuba:
             c.f_acc -= x * y;
             break;
-        case 36:
+        case kCop1CvtW:
             z = std::bit_cast<float>(truncate(x));
             break;
-        case 40:
+        case kCop1Max:
             z = std::max(x, y);
             break;
-        case 41:
+        case kCop1Min:
             z = std::min(x, y);
             break;
-        case 48:
-        case 50:
-        case 52:
-        case 54: {
-            bool value = f == 50 ? x == y : f == 52 ? x < y : f == 54 && x <= y;
+        case kCop1CompareFalse:
+        case kCop1CompareEq:
+        case kCop1CompareLt:
+        case kCop1CompareLe: {
+            bool value = f == kCop1CompareEq   ? x == y
+                         : f == kCop1CompareLt ? x < y
+                                               : f == kCop1CompareLe && x <= y;
             c.fcr31 = (c.fcr31 & ~condition) | (value ? condition : 0);
             break;
         }
@@ -404,260 +776,260 @@ struct Cpu {
         auto a = c.r[s], b = c.r[t];
         auto &z = c.r[d];
         switch (f) {
-        case 0:
-        case 1:
-        case 32:
-        case 33:
-            product(f & 32, f & 1, true, false);
+        case kMmiMadd:
+        case kMmiMaddu:
+        case kMmiMadd1:
+        case kMmiMaddu1:
+            product(f & kMmiBankBit, f & 1, true, false);
             return;
-        case 4:
+        case kMmiPlzcw:
             for (int i = 0; i < 2; i++) {
-                u32 v = u32(reg(s) >> (32 * i));
+                u32 v = u32(reg(s) >> (kWordBits * i));
                 auto n = std::countl_zero(i32(v) < 0 ? ~v : v) - 1;
                 z = i ? _mm_insert_epi32(z, n, 1) : _mm_insert_epi32(z, n, 0);
             }
             return;
-        case 16:
+        case kMmiMfhi1:
             put(d, c.hi1);
             return;
-        case 17:
+        case kMmiMthi1:
             c.hi1 = reg(s);
             return;
-        case 18:
+        case kMmiMflo1:
             put(d, c.lo1);
             return;
-        case 19:
+        case kMmiMtlo1:
             c.lo1 = reg(s);
             return;
-        case 24:
-        case 25:
-        case 26:
-        case 27:
+        case kMmiMult1:
+        case kMmiMultu1:
+        case kMmiDiv1:
+        case kMmiDivu1:
             product(true, f & 1, false, f & 2);
             return;
-        case 48: // PMFHL
+        case kMmiPmfhl:
             if (h == 0)
                 z = _mm_set_epi32(c.hi1, c.lo1, c.hi, c.lo);
             else if (h == 1)
-                z = _mm_set_epi32(c.hi1 >> 32, c.lo1 >> 32, c.hi >> 32, c.lo >> 32);
+                z = _mm_set_epi32(c.hi1 >> kWordBits, c.lo1 >> kWordBits, c.hi >> kWordBits,
+                                  c.lo >> kWordBits);
             else
                 unsupported();
             return;
-        case 49: { // PMTHL.LW leaves odd words intact.
+        case kMmiPmthl: { // PMTHL.LW leaves odd words intact.
             if (h != 0)
                 unsupported();
-            auto replace = [](u64 &lane, u32 value) {
-                lane = (lane & 0xffffffff00000000ULL) | value;
-            };
+            auto replace = [](u64 &lane, u32 value) { lane = (lane & kHighWordMask) | value; };
             replace(c.lo, _mm_extract_epi32(a, 0));
             replace(c.hi, _mm_extract_epi32(a, 1));
             replace(c.lo1, _mm_extract_epi32(a, 2));
-            replace(c.hi1, _mm_extract_epi32(a, 3));
+            replace(c.hi1, _mm_extract_epi32(a, kMmiLaneHi1));
             return;
         }
-        case 52:
+        case kMmiPsllh:
             z = _mm_sll_epi16(b, _mm_cvtsi32_si128(h));
             return;
-        case 54:
+        case kMmiPsrlh:
             z = _mm_srl_epi16(b, _mm_cvtsi32_si128(h));
             return;
-        case 55:
+        case kMmiPsrah:
             z = _mm_sra_epi16(b, _mm_cvtsi32_si128(h));
             return;
-        case 60:
+        case kMmiPsllw:
             z = _mm_sll_epi32(b, _mm_cvtsi32_si128(h));
             return;
-        case 62:
+        case kMmiPsrlw:
             z = _mm_srl_epi32(b, _mm_cvtsi32_si128(h));
             return;
-        case 63:
+        case kMmiPsraw:
             z = _mm_sra_epi32(b, _mm_cvtsi32_si128(h));
             return;
-        case 8:
-        case 40:
-        case 9:
-        case 41:
+        case kMmi0:
+        case kMmi1:
+        case kMmi2:
+        case kMmi3:
             break;
         default:
             unsupported();
         }
         // MMI0 through MMI3 share the shift field as a secondary opcode.
-        switch (((f & 1) * 2 + (f >> 5)) * 32 + h) {
-        case 0:
+        switch (((f & 1) * 2 + (f >> kMmiGroupShift)) * kMmiGroupStride + h) {
+        case kPaddw:
             z = _mm_add_epi32(a, b);
             break;
-        case 1:
+        case kPsubw:
             z = _mm_sub_epi32(a, b);
             break;
-        case 2:
+        case kPcgtw:
             z = _mm_cmpgt_epi32(a, b);
             break;
-        case 3:
+        case kPmaxw:
             z = _mm_max_epi32(a, b);
             break;
-        case 4:
+        case kPaddh:
             z = _mm_add_epi16(a, b);
             break;
-        case 5:
+        case kPsubh:
             z = _mm_sub_epi16(a, b);
             break;
-        case 6:
+        case kPcgth:
             z = _mm_cmpgt_epi16(a, b);
             break;
-        case 7:
+        case kPmaxh:
             z = _mm_max_epi16(a, b);
             break;
-        case 8:
+        case kPaddb:
             z = _mm_add_epi8(a, b);
             break;
-        case 9:
+        case kPsubb:
             z = _mm_sub_epi8(a, b);
             break;
-        case 10:
+        case kPcgtb:
             z = _mm_cmpgt_epi8(a, b);
             break;
-        case 18:
+        case kPextlw:
             z = _mm_unpacklo_epi32(b, a);
             break;
-        case 19:
-            z = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(b), _mm_castsi128_ps(a), 0x88));
+        case kPpacw:
+            z = _mm_castps_si128(
+                _mm_shuffle_ps(_mm_castsi128_ps(b), _mm_castsi128_ps(a), kShuffleEvenLanes));
             break;
-        case 20:
+        case kPaddsh:
             z = _mm_adds_epi16(a, b);
             break;
-        case 21:
+        case kPsubsh:
             z = _mm_subs_epi16(a, b);
             break;
-        case 22:
+        case kPextlh:
             z = _mm_unpacklo_epi16(b, a);
             break;
-        case 23:
-            z = _mm_packus_epi32(_mm_and_si128(b, _mm_set1_epi32(65535)),
-                                 _mm_and_si128(a, _mm_set1_epi32(65535)));
+        case kPpach:
+            z = _mm_packus_epi32(_mm_and_si128(b, _mm_set1_epi32(kMmiLowHalfMask32)),
+                                 _mm_and_si128(a, _mm_set1_epi32(kMmiLowHalfMask32)));
             break;
-        case 24:
+        case kPaddsb:
             z = _mm_adds_epi8(a, b);
             break;
-        case 25:
+        case kPsubsb:
             z = _mm_subs_epi8(a, b);
             break;
-        case 26:
+        case kPextlb:
             z = _mm_unpacklo_epi8(b, a);
             break;
-        case 27:
-            z = _mm_packus_epi16(_mm_and_si128(b, _mm_set1_epi16(255)),
-                                 _mm_and_si128(a, _mm_set1_epi16(255)));
+        case kPpacb:
+            z = _mm_packus_epi16(_mm_and_si128(b, _mm_set1_epi16(kMmiLowByteMask16)),
+                                 _mm_and_si128(a, _mm_set1_epi16(kMmiLowByteMask16)));
             break;
-        case 33:
+        case kPabsw:
             z = _mm_abs_epi32(b);
             break;
-        case 34:
+        case kPceqw:
             z = _mm_cmpeq_epi32(a, b);
             break;
-        case 35:
+        case kPminw:
             z = _mm_min_epi32(a, b);
             break;
-        case 37:
+        case kPabsh:
             z = _mm_abs_epi16(b);
             break;
-        case 38:
+        case kPceqh:
             z = _mm_cmpeq_epi16(a, b);
             break;
-        case 39:
+        case kPminh:
             z = _mm_min_epi16(a, b);
             break;
-        case 42:
+        case kPceqb:
             z = _mm_cmpeq_epi8(a, b);
             break;
-        case 50:
+        case kPextuw:
             z = _mm_unpackhi_epi32(b, a);
             break;
-        case 52:
+        case kPadduh:
             z = _mm_adds_epu16(a, b);
             break;
-        case 53:
+        case kPsubuh:
             z = _mm_subs_epu16(a, b);
             break;
-        case 54:
+        case kPextuh:
             z = _mm_unpackhi_epi16(b, a);
             break;
-        case 56:
+        case kPaddub:
             z = _mm_adds_epu8(a, b);
             break;
-        case 57:
+        case kPsubub:
             z = _mm_subs_epu8(a, b);
             break;
-        case 58:
+        case kPextub:
             z = _mm_unpackhi_epi8(b, a);
             break;
-        case 59: {
-            uint8_t bytes[32];
-            std::memcpy(bytes, &b, 16);
-            std::memcpy(bytes + 16, &a, 16);
-            std::memcpy(&z, bytes + (c.sa & 15), 16);
+        case kQfsrv: {
+            uint8_t bytes[kQfsrvBytes];
+            std::memcpy(bytes, &b, kQuadWidth);
+            std::memcpy(bytes + kQuadWidth, &a, kQuadWidth);
+            std::memcpy(&z, bytes + (c.sa & kQuadOffsetMask), kQuadWidth);
             break;
         }
-        case 64:
-        case 68:
-        case 76:
-        case 96:
-        case 108: {
-            bool uns = f == 41;
+        case kPmaddw:
+        case kPmsubw:
+        case kPmultw:
+        case kPmadduw:
+        case kPmultuw: {
+            bool uns = f == kMmi3;
             z = uns ? _mm_mul_epu32(a, b) : _mm_mul_epi32(a, b);
-            if (h != 12) {
+            if (h != kMmiSaPmult) {
                 auto acc = _mm_set_epi32(c.hi1, c.lo1, c.hi, c.lo);
-                z = h == 4 ? _mm_sub_epi64(acc, z) : _mm_add_epi64(acc, z);
+                z = h == kMmiSaPmsub ? _mm_sub_epi64(acc, z) : _mm_add_epi64(acc, z);
             }
             c.lo = i32(_mm_extract_epi32(z, 0));
             c.hi = i32(_mm_extract_epi32(z, 1));
             c.lo1 = i32(_mm_extract_epi32(z, 2));
-            c.hi1 = i32(_mm_extract_epi32(z, 3));
+            c.hi1 = i32(_mm_extract_epi32(z, kMmiLaneHi1));
             break;
         }
-        case 72:
+        case kPmfhi:
             z = _mm_set_epi64x(c.hi1, c.hi);
             break;
-        case 73:
+        case kPmflo:
             z = _mm_set_epi64x(c.lo1, c.lo);
             break;
-        case 78:
+        case kPcpyld:
             z = _mm_unpacklo_epi64(b, a);
             break;
-        case 82:
+        case kPand:
             z = _mm_and_si128(a, b);
             break;
-        case 83:
+        case kPxor:
             z = _mm_xor_si128(a, b);
             break;
-        case 92: { // PMULTH stores all eight signed products across LO and HI.
+        case kPmulth: { // PMULTH stores all eight signed products across LO and HI.
             auto low = _mm_mullo_epi16(a, b), high = _mm_mulhi_epi16(a, b);
             auto first = _mm_unpacklo_epi16(low, high), second = _mm_unpackhi_epi16(low, high);
             c.lo = _mm_cvtsi128_si64(first);
             c.hi = _mm_extract_epi64(first, 1);
             c.lo1 = _mm_cvtsi128_si64(second);
             c.hi1 = _mm_extract_epi64(second, 1);
-            z = _mm_castps_si128(
-                _mm_shuffle_ps(_mm_castsi128_ps(first), _mm_castsi128_ps(second), 0x88));
+            z = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(first), _mm_castsi128_ps(second),
+                                                kShuffleEvenLanes));
             break;
         }
-        case 104:
+        case kPmthi:
             c.hi = reg(s);
             c.hi1 = _mm_extract_epi64(a, 1);
             break;
-        case 105:
+        case kPmtlo:
             c.lo = reg(s);
             c.lo1 = _mm_extract_epi64(a, 1);
             break;
-        case 110:
+        case kPcpyud:
             z = _mm_unpackhi_epi64(a, b);
             break;
-        case 114:
+        case kPor:
             z = _mm_or_si128(a, b);
             break;
-        case 115:
+        case kPnor:
             z = _mm_xor_si128(_mm_or_si128(a, b), _mm_set1_epi32(-1));
             break;
-        case 123:
+        case kPcpyh:
             z = _mm_shufflehi_epi16(_mm_shufflelo_epi16(b, 0), 0);
             break;
         default:
@@ -667,65 +1039,67 @@ struct Cpu {
     void cop2() {
         auto &v = c.vu0_vf;
         switch (s) {
-        case 1:
+        case kCop2Qmfc2:
             if (t)
                 c.r[t] = _mm_castps_si128(v[d]);
             return;
-        case 2:
-            word(t, d < 16    ? c.vi[d]
-                    : d == 16 ? c.vu0_status
-                    : d == 17 ? c.vu0_mac_flags
-                    : d == 18 ? c.vu0_clip_flags
-                    : d == 22 ? std::bit_cast<u32>(c.vu0_q)
-                              : c.cop2_ccr[d]);
+        case kCop2Cfc2:
+            word(t, d < kViControlBase ? c.vi[d]
+                    : d == kViStatus   ? c.vu0_status
+                    : d == kViMac      ? c.vu0_mac_flags
+                    : d == kViClip     ? c.vu0_clip_flags
+                    : d == kViQ        ? std::bit_cast<u32>(c.vu0_q)
+                                       : c.cop2_ccr[d]);
             return;
-        case 5:
+        case kCop2Qmtc2:
             if (d)
                 v[d] = _mm_castsi128_ps(c.r[t]);
             return;
-        case 6:
-            if (d && d < 16)
+        case kCop2Ctc2:
+            if (d && d < kViControlBase)
                 c.vi[d] = reg(t);
-            else if (d >= 16) {
+            else if (d >= kViControlBase) {
                 c.cop2_ccr[d] = reg(t);
-                if (d == 16)
+                if (d == kViStatus)
                     c.vu0_status = reg(t);
-                if (d == 18)
+                if (d == kViClip)
                     c.vu0_clip_flags = reg(t);
-                if (d == 21)
+                if (d == kViI)
                     c.vu0_i = std::bit_cast<float>(u32(reg(t)));
-                if (d == 22)
+                if (d == kViQ)
                     c.vu0_q = std::bit_cast<float>(u32(reg(t)));
             }
             return;
-        case 8:
+        case kCop2Bc2:
             branch(!(t & 1), t & 2);
             return;
         default:
-            if (s < 16)
+            if (s < kCop2CoMin)
                 unsupported();
         }
-        if (f == 56 || f == 57) {
-            rt.executeVU0Microprogram(ram, &c, f == 56 ? ((w >> 6) & 32767) : c.cop2_ccr[27]);
+        if (f == kCop2Callms || f == kCop2Callmsr) {
+            rt.executeVU0Microprogram(ram, &c,
+                                      f == kCop2Callms ? ((w >> kSaShift) & kVuCallMask)
+                                                       : c.cop2_ccr[kViCmsar0]);
             return;
         }
-        if (f >= 48 && f < 56) {
-            auto a = c.vi[d & 15], b = c.vi[t & 15];
-            auto &out = c.vi[(f == 50 ? t : h) & 15];
+        if (f >= kCop2IntFirst && f < kCop2IntEnd) {
+            auto a = c.vi[d & kViMask], b = c.vi[t & kViMask];
+            auto &out = c.vi[(f == kCop2Iaddi ? t : h) & kViMask];
             switch (f) {
-            case 48:
+            case kCop2Iadd:
                 out = a + b;
                 break;
-            case 49:
+            case kCop2Isub:
                 out = a - b;
                 break;
-            case 50:
-                out = a + int(h) - (h & 16 ? 32 : 0);
+            case kCop2Iaddi:
+                out = a + int(h) - (h & kImm5Sign ? kImm5Range : 0);
                 break;
-            case 52:
+            case kCop2Iand:
                 out = a & b;
                 break;
-            case 53:
+            case kCop2Ior:
                 out = a | b;
                 break;
             default:
@@ -734,72 +1108,76 @@ struct Cpu {
             c.vi[0] = 0;
             return;
         }
-        bool acc = f >= 60;
-        unsigned op = acc ? 4 * h + (f & 3) : f;
+        bool acc = f >= kCop2Special;
+        unsigned op = acc ? kSpecial2Step * h + (f & kBcMask) : f;
         auto x = v[d], y = v[t], z = c.vu0_acc;
         unsigned dest = h;
-        if (acc && op >= 56 && op <= 59) {
-            auto a = x[s & 3], b = y[(s >> 2) & 3];
-            if (op == 56)
+        if (acc && op >= kSopDiv && op <= kSopWaitq) {
+            auto a = x[s & kBcMask], b = y[(s >> 2) & kBcMask];
+            if (op == kSopDiv)
                 c.vu0_q = a / b;
-            if (op == 57)
+            if (op == kSopSqrt)
                 c.vu0_q = std::sqrt(std::abs(b));
-            if (op == 58)
+            if (op == kSopRsqrt)
                 c.vu0_q = a / std::sqrt(std::abs(b));
             return;
         }
-        if (acc && op == 60) { // VMTIR
-            if (t & 15)
-                c.vi[t & 15] = std::bit_cast<u32>(x[s & 3]);
+        if (acc && op == kSopMtir) {
+            if (t & kViMask)
+                c.vi[t & kViMask] = std::bit_cast<u32>(x[s & kBcMask]);
             return;
         }
-        if (acc && op == 47)
+        if (acc && op == kSopNop)
             return;
-        if (acc && op == 31) {
+        if (acc && op == kSopClip) {
             unsigned clip = 0;
-            for (int i = 0; i < 3; i++) {
-                if (x[i] > std::abs(y[3]))
+            for (int i = 0; i < kXyzLanes; i++) {
+                if (x[i] > std::abs(y[kLaneW]))
                     clip |= 1 << (2 * i);
-                if (x[i] < -std::abs(y[3]))
+                if (x[i] < -std::abs(y[kLaneW]))
                     clip |= 2 << (2 * i);
             }
-            c.vu0_clip_flags = ((c.vu0_clip_flags << 6) | clip) & 0xffffff;
+            c.vu0_clip_flags = ((c.vu0_clip_flags << kClipShift) | clip) & kClipMask;
             return;
         }
-        if (acc && ((op >= 16 && op <= 23) || op == 29 || op == 48 || op == 49 || op == 61)) {
+        if (acc && ((op >= kSopItof0 && op <= kSopFtoi15) || op == kSopAbs || op == kSopMove ||
+                    op == kSopMr32 || op == kSopMfir)) {
             dest = t;
             acc = false;
         } else if (acc)
             z = c.vu0_acc;
-        bool special = f >= 60;
-        const unsigned mask = s & 15u;
+        bool special = f >= kCop2Special;
+        const unsigned mask = s & kDestMask;
         if (!mask)
             return;
-        if ((!special && op <= 47 && op != 46) ||
-            (special && (op < 16 || (op >= 24 && op < 46 && op != 29)))) {
+        if ((!special && op <= kVopMini && op != kVopOpmsub) ||
+            (special &&
+             (op < kVopMaxBc || (op >= kVopMulBc && op < kVopOpmsub && op != kSopAbs)))) {
             __m128 vb;
-            if (op < 28) {
-                alignas(16) float yf[4];
+            if (op < kVopMulq) {
+                alignas(kQuadWidth) float yf[kVecLanes];
                 _mm_store_ps(yf, y);
-                vb = _mm_set1_ps(yf[op & 3]);
-            } else if (op < 40) {
-                vb = _mm_set1_ps(
-                    (op == 28 || op == 32 || op == 33 || op == 36 || op == 37) ? c.vu0_q : c.vu0_i);
+                vb = _mm_set1_ps(yf[op & kBcMask]);
+            } else if (op < kVopAdd) {
+                vb = _mm_set1_ps((op == kVopMulq || op == kVopAddq || op == kVopMaddq ||
+                                  op == kVopSubq || op == kVopMsubq)
+                                     ? c.vu0_q
+                                     : c.vu0_i);
             } else {
                 vb = y;
             }
             __m128 vres;
-            if (op < 4 || op == 32 || op == 34 || op == 40)
+            if (op < kVopSubBc || op == kVopAddq || op == kVopAddi || op == kVopAdd)
                 vres = _mm_add_ps(x, vb);
-            else if (op < 8 || op == 36 || op == 38 || op == 44)
+            else if (op < kVopMaddBc || op == kVopSubq || op == kVopSubi || op == kVopSub)
                 vres = _mm_sub_ps(x, vb);
-            else if (op < 12 || op == 33 || op == 35 || op == 41)
+            else if (op < kVopMsubBc || op == kVopMaddq || op == kVopMaddi || op == kVopMadd)
                 vres = _mm_add_ps(c.vu0_acc, _mm_mul_ps(x, vb));
-            else if (op < 16 || op == 37 || op == 39 || op == 45)
+            else if (op < kVopMaxBc || op == kVopMsubq || op == kVopMsubi || op == kVopMsub)
                 vres = _mm_sub_ps(c.vu0_acc, _mm_mul_ps(x, vb));
-            else if (op < 20 || op == 29 || op == 43)
+            else if (op < kVopMinBc || op == kVopMaxi || op == kVopMax)
                 vres = _mm_blendv_ps(x, vb, _mm_cmplt_ps(x, vb));
-            else if (op < 24 || op == 31 || op == 47)
+            else if (op < kVopMulBc || op == kVopMinii || op == kVopMini)
                 vres = _mm_blendv_ps(x, vb, _mm_cmplt_ps(vb, x));
             else
                 vres = _mm_mul_ps(x, vb);
@@ -811,13 +1189,13 @@ struct Cpu {
             };
             if (acc) {
                 c.vu0_acc =
-                    mask == 15u
+                    mask == kDestMask
                         ? vres
                         : _mm_blendv_ps(c.vu0_acc, vres,
                                         _mm_castsi128_ps(_mm_load_si128(
                                             reinterpret_cast<const __m128i *>(kMask[mask]))));
             } else if (dest) {
-                v[dest] = mask == 15u
+                v[dest] = mask == kDestMask
                               ? vres
                               : _mm_blendv_ps(v[dest], vres,
                                               _mm_castsi128_ps(_mm_load_si128(
@@ -825,29 +1203,29 @@ struct Cpu {
             }
             return;
         }
-        for (unsigned i = 0; i < 4; i++) {
-            if (!(s & (8 >> i)))
+        for (unsigned i = 0; i < kVecLanes; i++) {
+            if (!(s & (kDestXBit >> i)))
                 continue;
             float a = x[i];
-            if (special && op >= 16 && op <= 23) {
+            if (special && op >= kSopItof0 && op <= kSopFtoi15) {
                 constexpr int bits[] = {0, 4, 12, 15};
-                float scale = float(1 << bits[op & 3]);
-                z[i] = op < 20 ? float(std::bit_cast<i32>(a)) / scale
-                               : std::bit_cast<float>(truncate(a * scale));
-            } else if (special && op == 29)
+                float scale = float(1 << bits[op & kBcMask]);
+                z[i] = op < kSopFtoi0 ? float(std::bit_cast<i32>(a)) / scale
+                                      : std::bit_cast<float>(truncate(a * scale));
+            } else if (special && op == kSopAbs)
                 z[i] = std::abs(a);
-            else if (op == 48 || op == 49)
-                z[i] = x[(i + (op == 49)) & 3];
-            else if (op == 61)
-                z[i] = std::bit_cast<float>(i32(int16_t(c.vi[d & 15])));
-            else if (op == 46) {
-                float p = x[(i + 1) % 3] * y[(i + 2) % 3];
+            else if (op == kSopMove || op == kSopMr32)
+                z[i] = x[(i + (op == kSopMr32)) & kBcMask];
+            else if (op == kSopMfir)
+                z[i] = std::bit_cast<float>(i32(int16_t(c.vi[d & kViMask])));
+            else if (op == kSopOpmula) {
+                float p = x[(i + 1) % kXyzLanes] * y[(i + 2) % kXyzLanes];
                 z[i] = acc ? p : c.vu0_acc[i] - p;
             } else
                 unsupported();
         }
-        for (unsigned i = 0; i < 4; i++)
-            if (s & (8 >> i)) {
+        for (unsigned i = 0; i < kVecLanes; i++)
+            if (s & (kDestXBit >> i)) {
                 if (acc)
                     c.vu0_acc[i] = z[i];
                 else if (dest)
@@ -861,37 +1239,37 @@ struct Cpu {
         // SLL zero, zero, 0 is the architectural NOP, including in delay slots.
         if (!w)
             return;
-        const u32 op = w >> 26;
-        s = (w >> 21) & 31;
-        t = (w >> 16) & 31;
-        if (op == 9) {
+        const u32 op = w >> kOpShift;
+        s = (w >> kRsShift) & kRegMask;
+        t = (w >> kRtShift) & kRegMask;
+        if (op == kOpAddiu) {
             word(t, u32(reg(s)) + i32(int16_t(w)));
             return;
         }
-        if (op == 35) {
+        if (op == kOpLw) {
             word(t, load<u32>(u32(reg(s)) + i32(int16_t(w))));
             return;
         }
-        if (op == 43) {
+        if (op == kOpSw) {
             store(u32(reg(s)) + i32(int16_t(w)), u32(reg(t)));
             return;
         }
-        d = (w >> 11) & 31;
-        h = (w >> 6) & 31;
-        f = w & 63;
+        d = (w >> kRdShift) & kRegMask;
+        h = (w >> kSaShift) & kRegMask;
+        f = w & kFuncMask;
         switch (op) {
-        case 0:
+        case kOpSpecial:
             special(reg(s), reg(t));
             break;
-        case 1: {
+        case kOpRegimm: {
             const u64 a = reg(s), imm = i64(int16_t(w));
-            if (t == 24)
-                c.sa = (a ^ imm) & 15;
-            else if (t == 25)
-                c.sa = ((a ^ imm) & 7) * 2;
-            else if ((t & 12) == 0) {
-                if (t & 16) {
-                    word(31, c.pc + 8);
+            if (t == kRegimmMtsab)
+                c.sa = (a ^ imm) & kSaByteMask;
+            else if (t == kRegimmMtsah)
+                c.sa = ((a ^ imm) & kSaHalfMask) * 2;
+            else if ((t & kRegimmKindMask) == 0) {
+                if (t & kRegimmLinkBit) {
+                    word(kRaReg, c.pc + kPairBytes);
                     transfer = true;
                 }
                 branch((i64(a) >= 0) == bool(t & 1), t & 2);
@@ -899,134 +1277,136 @@ struct Cpu {
                 unsupported();
             break;
         }
-        case 2:
-        case 3:
-            jump(((c.pc + 4) & 0xf0000000) | ((w & 0x3ffffff) << 2), op == 3 ? 31 : 0);
+        case kOpJ:
+        case kOpJal:
+            jump(((c.pc + kInsnBytes) & kJumpRegionMask) | ((w & kJumpTargetMask) << 2),
+                 op == kOpJal ? kRaReg : 0);
             break;
-        case 4:
-        case 20:
-            branch(reg(s) == reg(t), op & 16);
+        case kOpBeq:
+        case kOpBeql:
+            branch(reg(s) == reg(t), op & kLikelyBit);
             break;
-        case 5:
-        case 21:
-            branch(reg(s) != reg(t), op & 16);
+        case kOpBne:
+        case kOpBnel:
+            branch(reg(s) != reg(t), op & kLikelyBit);
             break;
-        case 6:
-        case 22:
-            branch(i64(reg(s)) <= 0, op & 16);
+        case kOpBlez:
+        case kOpBlezl:
+            branch(i64(reg(s)) <= 0, op & kLikelyBit);
             break;
-        case 7:
-        case 23:
-            branch(i64(reg(s)) > 0, op & 16);
+        case kOpBgtz:
+        case kOpBgtzl:
+            branch(i64(reg(s)) > 0, op & kLikelyBit);
             break;
-        case 8:
+        case kOpAddi:
             word(t, u32(reg(s)) + i32(int16_t(w)));
             break;
-        case 10:
+        case kOpSlti:
             put(t, i64(reg(s)) < i64(int16_t(w)));
             break;
-        case 11:
+        case kOpSltiu:
             put(t, reg(s) < u64(i64(int16_t(w))));
             break;
-        case 12:
+        case kOpAndi:
             put(t, reg(s) & uint16_t(w));
             break;
-        case 13:
+        case kOpOri:
             put(t, reg(s) | uint16_t(w));
             break;
-        case 14:
+        case kOpXori:
             put(t, reg(s) ^ uint16_t(w));
             break;
-        case 15:
-            word(t, w << 16);
+        case kOpLui:
+            word(t, w << kImmBits);
             break;
-        case 16:
+        case kOpCop0:
             cop0();
             break;
-        case 17:
+        case kOpCop1:
             cop1();
             break;
-        case 18:
+        case kOpCop2:
             cop2();
             break;
-        case 24:
-        case 25:
+        case kOpDaddi:
+        case kOpDaddiu:
             put(t, reg(s) + i64(int16_t(w)));
             break;
-        case 26:
-        case 27:
-            merge<u64>(u32(reg(s)) + i32(int16_t(w)), op == 26, false);
+        case kOpLdl:
+        case kOpLdr:
+            merge<u64>(u32(reg(s)) + i32(int16_t(w)), op == kOpLdl, false);
             break;
-        case 28:
+        case kOpMmi:
             mmi();
             if (!d)
                 c.r[0] = _mm_setzero_si128();
             break;
-        case 30: {
+        case kOpLq: {
             const u32 addr = u32(reg(s)) + i32(int16_t(w));
-            const auto q = load<Quad>(addr & ~15u);
+            const auto q = load<Quad>(addr & ~kQuadOffsetMask);
             if (t)
                 c.r[t] = q;
             break;
         }
-        case 31:
-            store((u32(reg(s)) + i32(int16_t(w))) & ~15u, c.r[t]);
+        case kOpSq:
+            store((u32(reg(s)) + i32(int16_t(w))) & ~kQuadOffsetMask, c.r[t]);
             break;
-        case 32:
+        case kOpLb:
             put(t, int8_t(load<uint8_t>(u32(reg(s)) + i32(int16_t(w)))));
             break;
-        case 33:
+        case kOpLh:
             put(t, int16_t(load<uint16_t>(u32(reg(s)) + i32(int16_t(w)))));
             break;
-        case 34:
-        case 38:
-            merge<u32>(u32(reg(s)) + i32(int16_t(w)), op == 34, false);
+        case kOpLwl:
+        case kOpLwr:
+            merge<u32>(u32(reg(s)) + i32(int16_t(w)), op == kOpLwl, false);
             break;
-        case 36:
+        case kOpLbu:
             put(t, load<uint8_t>(u32(reg(s)) + i32(int16_t(w))));
             break;
-        case 37:
+        case kOpLhu:
             put(t, load<uint16_t>(u32(reg(s)) + i32(int16_t(w))));
             break;
-        case 39:
+        case kOpLwu:
             put(t, load<u32>(u32(reg(s)) + i32(int16_t(w))));
             break;
-        case 40:
+        case kOpSb:
             store(u32(reg(s)) + i32(int16_t(w)), uint8_t(reg(t)));
             break;
-        case 41:
+        case kOpSh:
             store(u32(reg(s)) + i32(int16_t(w)), uint16_t(reg(t)));
             break;
-        case 42:
-        case 46:
-            merge<u32>(u32(reg(s)) + i32(int16_t(w)), op == 42, true);
+        case kOpSwl:
+        case kOpSwr:
+            merge<u32>(u32(reg(s)) + i32(int16_t(w)), op == kOpSwl, true);
             break;
-        case 44:
-        case 45:
-            merge<u64>(u32(reg(s)) + i32(int16_t(w)), op == 44, true);
+        case kOpSdl:
+        case kOpSdr:
+            merge<u64>(u32(reg(s)) + i32(int16_t(w)), op == kOpSdl, true);
             break;
-        case 47:
-        case 51:
+        case kOpCache:
+        case kOpPref:
             break; // cache and prefetch
-        case 49:
+        case kOpLwc1:
             c.f[t] = std::bit_cast<float>(load<u32>(u32(reg(s)) + i32(int16_t(w))));
             break;
-        case 54: {
-            auto q = load<Quad>((u32(reg(s)) + i32(int16_t(w))) & ~15u);
+        case kOpLqc2: {
+            auto q = load<Quad>((u32(reg(s)) + i32(int16_t(w))) & ~kQuadOffsetMask);
             if (t)
                 c.vu0_vf[t] = _mm_castsi128_ps(q);
             break;
         }
-        case 55:
+        case kOpLd:
             put(t, load<u64>(u32(reg(s)) + i32(int16_t(w))));
             break;
-        case 57:
+        case kOpSwc1:
             store(u32(reg(s)) + i32(int16_t(w)), std::bit_cast<u32>(c.f[t]));
             break;
-        case 62:
-            store((u32(reg(s)) + i32(int16_t(w))) & ~15u, _mm_castps_si128(c.vu0_vf[t]));
+        case kOpSqc2:
+            store((u32(reg(s)) + i32(int16_t(w))) & ~kQuadOffsetMask,
+                  _mm_castps_si128(c.vu0_vf[t]));
             break;
-        case 63:
+        case kOpSd:
             store(u32(reg(s)) + i32(int16_t(w)), reg(t));
             break;
         default:
@@ -1035,13 +1415,13 @@ struct Cpu {
     }
     void run() {
         c.r[0] = _mm_setzero_si128();
-        const u32 resume = reg(31);
+        const u32 resume = reg(kRaReg);
         u32 promote_count = 0;
         const game_native_fn *promote = game_promote_table(&promote_count);
         bool lookup = true;
         while (!rt.stopRequested) {
-            u32 pc = c.pc, physical = pc & 0x1fffffff;
-            if ((pc & 3) || physical >= PS2_RAM_SIZE)
+            u32 pc = c.pc, physical = pc & kPhysMask;
+            if ((pc & kInsnAlignMask) || physical >= PS2_RAM_SIZE)
                 rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
             if (lookup) {
                 game_native_fn fn = nullptr;
@@ -1058,7 +1438,7 @@ struct Cpu {
                 }
                 if (fn && fn != r5900_interpret) {
                     rt.dispatchGuestBranch(ram, &c,
-                                           {pc, pc, uint32_t(reg(31)),
+                                           {pc, pc, uint32_t(reg(kRaReg)),
                                             PS2Runtime::GuestBranchKind::DirectCall,
                                             "interpreter"});
                     if (c.pc == resume)
@@ -1068,7 +1448,7 @@ struct Cpu {
                     continue;
                 }
             }
-            next = pc + 4;
+            next = pc + kInsnBytes;
             delay = transfer = false;
             // The aligned main instruction is already checked above. A delay
             // slot can cross the end of RAM and still needs a mapped load.
@@ -1079,7 +1459,7 @@ struct Cpu {
             if (delay) {
                 c.branch_pc = pc;
                 c.in_delay_slot = true;
-                c.pc = pc + 4;
+                c.pc = pc + kInsnBytes;
                 execute(load<u32>(c.pc));
                 c.in_delay_slot = false;
                 if (transfer && next == resume) {
@@ -1097,6 +1477,8 @@ struct Cpu {
 };
 } // namespace
 
+/** Runs the guest code at the context program counter until it returns to its caller or the runtime
+ * stops. */
 void r5900_interpret(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     Cpu{ram, *ctx, *rt}.run();
 }

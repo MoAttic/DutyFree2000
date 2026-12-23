@@ -1,3 +1,1 @@
 clean.env-forbidden tools/df_recomp.cpp 7
-clean.magic-number code/game/g_r5900_interp.cpp 440
-clean.undocumented code/game/g_r5900_interp.cpp 2
