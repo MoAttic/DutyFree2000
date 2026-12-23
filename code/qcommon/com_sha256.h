@@ -2,9 +2,12 @@
 #ifndef COM_SHA256_H
 #define COM_SHA256_H
 #include <stddef.h>
-/* SHA-256, lowercase hex including the terminator (65 bytes). */
 #ifdef __cplusplus
-extern "C"
+extern "C" {
 #endif
-    void Com_SHA256(const void *data, size_t size, char output[65]);
+/** Hashes size bytes with SHA-256 and writes lowercase hex including the terminator (65 bytes). */
+void Com_SHA256(const void *data, size_t size, char output[65]);
+#ifdef __cplusplus
+}
+#endif
 #endif

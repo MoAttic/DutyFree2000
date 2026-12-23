@@ -3,6 +3,7 @@
 #include "snd_clock.h"
 #include "snd_public.h"
 #include "snd_ring.h"
+#include "sys/sys_diagnostics.h"
 #include "sys/sys_public.h"
 #include <algorithm>
 #include <array>
@@ -14,14 +15,44 @@
 #include <string>
 
 namespace {
-AudioDisc disc{};
-float host_master = 1.0f, host_music = 1.0f, host_sfx = 1.0f;
-constexpr uint32_t kSampleRate = 48000;
-constexpr uint64_t kVblankNs = 16683333ull;
-constexpr uint32_t kStreamChunkPair = 0x10000u;
-constexpr uint32_t kStreamSectorsPerPair = kStreamChunkPair / 2048u; // 32 sectors
-constexpr size_t kRingCapacityFrames = 32768;
+/** The host mix levels the options menu sets, as gains from zero to one. */
+struct HostLevels {
+    float master = 1.0f;
+    float music = 1.0f;
+    float sfx = 1.0f;
+};
 
+AudioDisc disc{};
+HostLevels host_levels;
+
+constexpr uint32_t kSampleRateHz = 48000;
+constexpr uint64_t kVblankNs = 16683333ull;
+constexpr uint32_t kStreamChunkPairBytes = 0x10000u;
+constexpr uint32_t kDiscSectorBytes = 2048u;
+constexpr uint32_t kStreamSectorsPerPair = kStreamChunkPairBytes / kDiscSectorBytes; // 32 sectors
+constexpr size_t kRingCapacityFrames = 32768;
+constexpr unsigned kCores = 2;
+constexpr unsigned kVoicesPerCore = 24;
+constexpr uint8_t kAdpcmSamples = 28;
+constexpr uint32_t kAdpcmBlockBytes = 16;
+constexpr uint32_t kSpuAddrMask = 0x1ffff0u;
+constexpr uint32_t kPhaseOne = 4096u;
+constexpr float kPhaseOneF = 4096.0f;
+constexpr float kVolumeUnit = 16384.0f;
+constexpr float kReleaseBaseSamples = 64.0f;
+constexpr float kReleaseStepSamples = 256.0f;
+constexpr float kAttackStepSamples = 4.0f;
+constexpr uint32_t kStreamResampleNum = 147u; // 44100 over 48000 reduced
+constexpr uint32_t kStreamResampleDen = 160u;
+constexpr uint32_t kStreamMinBytes = 32u;
+constexpr uint32_t kStatsTickInterval = 300u;
+constexpr size_t kRenderChunkFrames = 1024;
+constexpr size_t kBytesPerFrame = 4;
+constexpr int32_t kSampleMax = 32767;
+constexpr int32_t kSampleMin = -32768;
+constexpr int kVolumePercentMax = 100;
+
+/** The playback state of one SPU2 voice that the mixer tracks between frames. */
 struct VoiceRuntime {
     bool playing = false;
     bool releasing = false;
@@ -33,12 +64,13 @@ struct VoiceRuntime {
     uint32_t lsa = 0;
     int32_t hist1 = 0, hist2 = 0;
     int16_t prev_sample = 0;
-    std::array<int16_t, 28> decoded{};
-    uint8_t sample_idx = 28;
+    std::array<int16_t, kAdpcmSamples> decoded{};
+    uint8_t sample_idx = kAdpcmSamples;
     uint32_t phase = 0;
     float env = 0.0f;
 };
 
+/** The decode and resample state of the streamed music track. */
 struct StreamRuntime {
     uint64_t seen_epoch = 0;
     std::string active_track;
@@ -47,20 +79,21 @@ struct StreamRuntime {
     uint32_t pair_off = 0;
     uint32_t pair_half = 0;
     uint32_t block_in_half = 0;
-    std::array<uint8_t, kStreamChunkPair> pair_buf{};
+    std::array<uint8_t, kStreamChunkPairBytes> pair_buf{};
     bool pair_loaded = false;
     int32_t hist1_l = 0, hist2_l = 0;
     int32_t hist1_r = 0, hist2_r = 0;
-    std::array<int16_t, 28> dec_l{}, dec_r{};
-    uint8_t sample_idx = 28;
+    std::array<int16_t, kAdpcmSamples> dec_l{}, dec_r{};
+    uint8_t sample_idx = kAdpcmSamples;
     int16_t prev_l = 0, prev_r = 0;
     int16_t cur_l = 0, cur_r = 0;
-    uint32_t resamp_num = 0; // 147/160 = 44100/48000
+    uint32_t resamp_num = 0;
     bool have_cur = false;
 };
 
+/** Everything the mixer owns: voices, stream, counters, WAV dump and the host ring. */
 struct AudioState {
-    std::array<std::array<VoiceRuntime, 24>, 2> voices{};
+    std::array<std::array<VoiceRuntime, kVoicesPerCore>, kCores> voices{};
     StreamRuntime stream{};
     AudioStats stats{};
     uint64_t seg_frames = 0;
@@ -70,155 +103,225 @@ struct AudioState {
     int32_t seg_spu2_peak = 0;
     int32_t seg_stream_peak = 0;
     dfs::client::TickCadence cadence =
-        dfs::client::TickCadence::for_period_ns(kSampleRate, kVblankNs);
+        dfs::client::TickCadence::for_period_ns(kSampleRateHz, kVblankNs);
     uint64_t vblank_count = 0;
     uint64_t vblank_ns = kVblankNs;
     bool inited = false;
     bool atexit_registered = false;
-    bool stats_env = false;
+    bool stats_logging = false;
     FILE *wav_file = nullptr;
     uint32_t wav_data_bytes = 0;
     std::mutex ring_mtx;
     dfs::client::AudioRing ring{kRingCapacityFrames};
-} g_audio;
+};
 
+/** The one mixer state, built on first use so its construction cannot throw during start up. */
+AudioState &audio() {
+    static AudioState state;
+    return state;
+}
+
+/** One stereo pair of float levels in the units of 16 bit samples. */
+struct StereoLevel {
+    float left = 0.0f;
+    float right = 0.0f;
+};
+
+/** The two cores' master volumes as gains, left then right per core. */
+struct MasterGain {
+    std::array<float, kCores> left{};
+    std::array<float, kCores> right{};
+};
+
+/** Converts a 15 bit SPU2 volume register to a gain, honoring the sweep flag as a plain level. */
 float s15_gain(uint16_t v) {
-    if (v & 0x8000u)
+    if ((v & 0x8000u) != 0u) {
         return static_cast<float>(v & 0x7fu) / 127.0f;
-    int16_t sv = static_cast<int16_t>(static_cast<int16_t>(v << 1) >> 1);
-    return static_cast<float>(sv) / 16384.0f;
+    }
+    const auto sv = static_cast<int16_t>(static_cast<int16_t>(v << 1) >> 1);
+    return static_cast<float>(sv) / kVolumeUnit;
 }
 
+/** Writes bytes to the dump file and ignores a short write, since a dump is a debugging aid. */
+void put_bytes(FILE *f, const void *data, size_t size) {
+    (void)std::fwrite(data, 1, size, f);
+}
+
+/** Rewrites the 44 byte RIFF header of the dump for the data size so far. */
 void write_wav_header(FILE *f, uint32_t data_bytes) {
-    uint32_t riff_size = 36u + data_bytes;
-    uint32_t byte_rate = kSampleRate * 4u;
-    uint16_t block_align = 4u;
-    uint16_t bits = 16u;
-    uint16_t channels = 2u;
-    uint16_t pcm = 1u;
-    uint32_t fmt_size = 16u;
-    uint32_t sr = kSampleRate;
-    std::fseek(f, 0, SEEK_SET);
-    std::fwrite("RIFF", 1, 4, f);
-    std::fwrite(&riff_size, 4, 1, f);
-    std::fwrite("WAVEfmt ", 1, 8, f);
-    std::fwrite(&fmt_size, 4, 1, f);
-    std::fwrite(&pcm, 2, 1, f);
-    std::fwrite(&channels, 2, 1, f);
-    std::fwrite(&sr, 4, 1, f);
-    std::fwrite(&byte_rate, 4, 1, f);
-    std::fwrite(&block_align, 2, 1, f);
-    std::fwrite(&bits, 2, 1, f);
-    std::fwrite("data", 1, 4, f);
-    std::fwrite(&data_bytes, 4, 1, f);
+    constexpr uint32_t riff_overhead = 36u;
+    constexpr uint16_t channels = 2u;
+    constexpr uint16_t bits = 16u;
+    constexpr uint16_t block_align = channels * bits / 8u;
+    constexpr uint16_t pcm = 1u;
+    constexpr uint32_t fmt_size = 16u;
+    constexpr uint32_t sample_rate = kSampleRateHz;
+    constexpr uint32_t byte_rate = kSampleRateHz * block_align;
+    const uint32_t riff_size = riff_overhead + data_bytes;
+    (void)std::fseek(f, 0, SEEK_SET);
+    put_bytes(f, "RIFF", 4);
+    put_bytes(f, &riff_size, 4);
+    put_bytes(f, "WAVEfmt ", 8);
+    put_bytes(f, &fmt_size, 4);
+    put_bytes(f, &pcm, 2);
+    put_bytes(f, &channels, 2);
+    put_bytes(f, &sample_rate, 4);
+    put_bytes(f, &byte_rate, 4);
+    put_bytes(f, &block_align, 2);
+    put_bytes(f, &bits, 2);
+    put_bytes(f, "data", 4);
+    put_bytes(f, &data_bytes, 4);
 }
 
+/** Finishes the dump file with its final header and closes it. */
 void close_wav() {
-    if (!g_audio.wav_file)
+    AudioState &a = audio();
+    if (a.wav_file == nullptr) {
         return;
-    write_wav_header(g_audio.wav_file, g_audio.wav_data_bytes);
-    std::fclose(g_audio.wav_file);
-    g_audio.wav_file = nullptr;
-    g_audio.wav_data_bytes = 0;
+    }
+    write_wav_header(a.wav_file, a.wav_data_bytes);
+    (void)std::fclose(a.wav_file);
+    a.wav_file = nullptr;
+    a.wav_data_bytes = 0;
 }
 
+/** Opens the dump file named by the diagnostics once, when one is named. */
 void maybe_open_wav() {
-    if (g_audio.wav_file)
+    AudioState &a = audio();
+    if (a.wav_file != nullptr) {
         return;
-    const char *path = std::getenv("TS_AUDIO_DUMP");
-    if (!path || !path[0])
+    }
+    const std::string &path = dfs::sys::diagnostics().audio_dump;
+    if (path.empty()) {
         return;
-    g_audio.wav_file = std::fopen(path, "wb");
-    if (g_audio.wav_file) {
-        g_audio.wav_data_bytes = 0;
-        write_wav_header(g_audio.wav_file, 0);
+    }
+    a.wav_file = std::fopen(path.c_str(), "wb");
+    if (a.wav_file != nullptr) {
+        a.wav_data_bytes = 0;
+        write_wav_header(a.wav_file, 0);
     }
 }
 
+/** Arranges for the host audio to close at process exit, once. Fails fast when it cannot. */
 void register_atexit() {
-    if (!g_audio.atexit_registered) {
-        std::atexit(audio_shutdown);
-        g_audio.atexit_registered = true;
-    }
-}
-
-void pull_audio(int16_t *dst, size_t want_frames) {
-    std::lock_guard<std::mutex> lk(g_audio.ring_mtx);
-    g_audio.stats.host_frames_played += g_audio.ring.pull(dst, want_frames);
-    g_audio.stats.host_underruns = g_audio.ring.underruns();
-}
-
-void push_host_frames(const int16_t *stereo, size_t frames) {
-    if (!g_audio.stats.host_open || !frames)
+    AudioState &a = audio();
+    if (a.atexit_registered) {
         return;
-    std::lock_guard<std::mutex> lk(g_audio.ring_mtx);
-    g_audio.ring.push(stereo, frames);
-    g_audio.stats.host_frames_queued += frames;
+    }
+    if (std::atexit(audio_shutdown) != 0) {
+        std::abort();
+    }
+    a.atexit_registered = true;
 }
 
+/** The device callback: fills the block from the ring and records the counters. */
+void pull_audio(int16_t *dst, size_t want_frames) {
+    AudioState &a = audio();
+    const std::lock_guard<std::mutex> lock(a.ring_mtx);
+    a.stats.host_frames_played += a.ring.pull(dst, want_frames);
+    a.stats.host_underruns = a.ring.underruns();
+}
+
+/** Queues rendered stereo frames for the device while it is open. */
+void push_host_frames(const int16_t *stereo, size_t frames) {
+    AudioState &a = audio();
+    if (!a.stats.host_open || frames == 0) {
+        return;
+    }
+    const std::lock_guard<std::mutex> lock(a.ring_mtx);
+    a.ring.push(stereo, frames);
+    a.stats.host_frames_queued += frames;
+}
+
+/** Decodes the ADPCM block a voice points at and moves it to the next block or the loop point. */
 void decode_voice_block(VoiceRuntime &rt, const uint8_t *spu_ram) {
-    uint32_t addr = rt.cur_addr & 0x1ffff0u;
-    uint8_t flags = audio_decode_adpcm_block(spu_ram + addr, rt.decoded.data(), rt.hist1, rt.hist2);
-    if (flags & 4u)
+    constexpr uint8_t flag_loop_start = 4u;
+    constexpr uint8_t flag_end = 1u;
+    constexpr uint8_t flag_repeat = 2u;
+    const uint32_t addr = rt.cur_addr & kSpuAddrMask;
+    const uint8_t flags =
+        audio_decode_adpcm_block(spu_ram + addr, rt.decoded.data(), rt.hist1, rt.hist2);
+    if ((flags & flag_loop_start) != 0u) {
         rt.lsa = addr;
-    if (flags & 1u) {
-        if (flags & 2u) {
-            rt.next_addr = rt.lsa & 0x1ffff0u;
-            rt.end_after_block = false;
+    }
+    rt.next_addr = (addr + kAdpcmBlockBytes) & kSpuAddrMask;
+    rt.end_after_block = false;
+    if ((flags & flag_end) != 0u) {
+        if ((flags & flag_repeat) != 0u) {
+            rt.next_addr = rt.lsa & kSpuAddrMask;
         } else {
-            rt.next_addr = (addr + 16u) & 0x1ffff0u;
             rt.end_after_block = true;
         }
-    } else {
-        rt.next_addr = (addr + 16u) & 0x1ffff0u;
-        rt.end_after_block = false;
     }
     rt.sample_idx = 0;
 }
 
-bool load_stream_pair(StreamRuntime &st) {
-    if (st.file_size < 32u)
-        return false;
+/** Zeroes the decoder history of the stream, as a rewind or a new track needs. */
+void reset_stream_history(StreamRuntime &st) {
+    st.hist1_l = st.hist2_l = st.hist1_r = st.hist2_r = 0;
+}
+
+/** Sizes the next half pair of the stream from the bytes left, wrapping to the start when empty. */
+bool size_stream_pair(StreamRuntime &st) {
+    constexpr uint32_t min_half_bytes = 16u;
+    constexpr uint32_t block_mask = ~15u;
     if (st.pair_off >= st.file_size) {
         st.pair_off = 0;
-        st.hist1_l = st.hist2_l = st.hist1_r = st.hist2_r = 0;
+        reset_stream_history(st);
     }
-    uint32_t avail = std::min<uint32_t>(kStreamChunkPair, st.file_size - st.pair_off);
-    st.pair_half = (avail / 2u) & ~15u;
-    if (st.pair_half < 16u) {
+    uint32_t avail = std::min<uint32_t>(kStreamChunkPairBytes, st.file_size - st.pair_off);
+    st.pair_half = (avail / 2u) & block_mask;
+    if (st.pair_half < min_half_bytes) {
         st.pair_off = 0;
-        st.hist1_l = st.hist2_l = st.hist1_r = st.hist2_r = 0;
-        avail = std::min<uint32_t>(kStreamChunkPair, st.file_size);
-        st.pair_half = (avail / 2u) & ~15u;
-        if (st.pair_half < 16u)
+        reset_stream_history(st);
+        avail = std::min<uint32_t>(kStreamChunkPairBytes, st.file_size);
+        st.pair_half = (avail / 2u) & block_mask;
+        if (st.pair_half < min_half_bytes) {
             return false;
+        }
     }
-    uint32_t sector_off = st.pair_off / 2048u;
-    uint32_t need_sectors = (st.pair_half * 2u + 2047u) / 2048u;
-    const auto count = std::min(need_sectors, kStreamSectorsPerPair);
-    if (!disc.read || disc.read(st.disc_lsn + sector_off, count, st.pair_buf.data()) != count)
+    return true;
+}
+
+/** Reads the next left and right pair of stream sectors from the disc into the pair buffer. */
+bool load_stream_pair(StreamRuntime &st) {
+    if (st.file_size < kStreamMinBytes || !size_stream_pair(st)) {
         return false;
+    }
+    const uint32_t sector_off = st.pair_off / kDiscSectorBytes;
+    const uint32_t need_sectors = (st.pair_half * 2u + kDiscSectorBytes - 1u) / kDiscSectorBytes;
+    const auto count = std::min(need_sectors, kStreamSectorsPerPair);
+    if (disc.read == nullptr ||
+        disc.read(st.disc_lsn + sector_off, count, st.pair_buf.data()) != count) {
+        return false;
+    }
     st.block_in_half = 0;
     st.pair_loaded = true;
     return true;
 }
 
+/** Decodes the next left and right ADPCM block of the stream into its sample buffers. */
+void decode_stream_blocks(StreamRuntime &st) {
+    const uint32_t off_l = st.block_in_half * kAdpcmBlockBytes;
+    const uint32_t off_r = st.pair_half + off_l;
+    audio_decode_adpcm_block(st.pair_buf.data() + off_l, st.dec_l.data(), st.hist1_l, st.hist2_l);
+    audio_decode_adpcm_block(st.pair_buf.data() + off_r, st.dec_r.data(), st.hist1_r, st.hist2_r);
+    ++st.block_in_half;
+    st.sample_idx = 0;
+}
+
+/** Produces the next 44.1 kHz stereo sample of the stream. False when the track cannot continue. */
 bool stream_next_44k_frame(StreamRuntime &st, int16_t &out_l, int16_t &out_r) {
-    if (st.sample_idx >= 28u) {
-        if (!st.pair_loaded || st.block_in_half * 16u >= st.pair_half) {
-            if (st.pair_loaded)
+    if (st.sample_idx >= kAdpcmSamples) {
+        if (!st.pair_loaded || st.block_in_half * kAdpcmBlockBytes >= st.pair_half) {
+            if (st.pair_loaded) {
                 st.pair_off += st.pair_half * 2u;
-            if (!load_stream_pair(st))
+            }
+            if (!load_stream_pair(st)) {
                 return false;
+            }
         }
-        uint32_t off_l = st.block_in_half * 16u;
-        uint32_t off_r = st.pair_half + st.block_in_half * 16u;
-        audio_decode_adpcm_block(st.pair_buf.data() + off_l, st.dec_l.data(), st.hist1_l,
-                                 st.hist2_l);
-        audio_decode_adpcm_block(st.pair_buf.data() + off_r, st.dec_r.data(), st.hist1_r,
-                                 st.hist2_r);
-        ++st.block_in_half;
-        st.sample_idx = 0;
+        decode_stream_blocks(st);
     }
     out_l = st.dec_l[st.sample_idx];
     out_r = st.dec_r[st.sample_idx];
@@ -226,65 +329,337 @@ bool stream_next_44k_frame(StreamRuntime &st, int16_t &out_l, int16_t &out_r) {
     return true;
 }
 
-void sync_stream_source() {
-    StreamRuntime &st = g_audio.stream;
-    uint64_t epoch = sound_stream_epoch();
-    if (epoch == st.seen_epoch)
-        return;
-    if (g_audio.stats_env && !st.active_track.empty()) {
-        audio_log_stats("track-switch");
-    }
-    g_audio.seg_frames = 0;
-    g_audio.seg_spu2_nz = 0;
-    g_audio.seg_stream_nz = 0;
-    g_audio.seg_mixed_nz = 0;
-    g_audio.seg_spu2_peak = 0;
-    g_audio.seg_stream_peak = 0;
-    st.seen_epoch = epoch;
-    st.active_track = sound_stream_track();
+/** Clears the per segment counters that a track change restarts. */
+void reset_segment_counters(AudioState &a) {
+    a.seg_frames = 0;
+    a.seg_spu2_nz = 0;
+    a.seg_stream_nz = 0;
+    a.seg_mixed_nz = 0;
+    a.seg_spu2_peak = 0;
+    a.seg_stream_peak = 0;
+}
+
+/** Returns the stream to its start with no file selected. */
+void reset_stream_position(StreamRuntime &st) {
     st.disc_lsn = 0;
     st.file_size = 0;
     st.pair_off = 0;
     st.pair_half = 0;
     st.block_in_half = 0;
     st.pair_loaded = false;
-    st.hist1_l = st.hist2_l = st.hist1_r = st.hist2_r = 0;
-    st.sample_idx = 28;
+    reset_stream_history(st);
+    st.sample_idx = kAdpcmSamples;
     st.prev_l = st.prev_r = st.cur_l = st.cur_r = 0;
     st.resamp_num = 0;
     st.have_cur = false;
-    if (!st.active_track.empty()) {
-        uint32_t size = 0, lsn = 0;
-        if (disc.find && disc.find(st.active_track.c_str(), &size, &lsn)) {
-            st.disc_lsn = lsn;
-            st.file_size = size;
+}
+
+/** Follows the guest's track selection: when the epoch moved, restart on the new track. */
+void sync_stream_source() {
+    AudioState &a = audio();
+    StreamRuntime &st = a.stream;
+    const uint64_t epoch = sound_stream_epoch();
+    if (epoch == st.seen_epoch) {
+        return;
+    }
+    if (a.stats_logging && !st.active_track.empty()) {
+        audio_log_stats("track-switch");
+    }
+    reset_segment_counters(a);
+    st.seen_epoch = epoch;
+    st.active_track = sound_stream_track();
+    reset_stream_position(st);
+    if (st.active_track.empty()) {
+        return;
+    }
+    uint32_t size = 0;
+    uint32_t lsn = 0;
+    if (disc.find != nullptr && disc.find(st.active_track.c_str(), &size, &lsn)) {
+        st.disc_lsn = lsn;
+        st.file_size = size;
+    }
+}
+
+/** The attack rate field of a voice's first ADSR register. */
+uint8_t attack_rate(const SoundVoiceState &vs) {
+    return static_cast<uint8_t>((vs.adsr1 >> 8) & 0x7fu);
+}
+
+/** Starts a voice over on a new key on: the address, the history and the envelope reset. */
+void key_on_voice(VoiceRuntime &rt, const SoundVoiceState &vs) {
+    rt.seen_on_seq = vs.key_on_seq;
+    rt.seen_off_seq = vs.key_off_seq;
+    rt.cur_addr = vs.ssa & kSpuAddrMask;
+    rt.lsa = vs.lsa_set ? (vs.lsa & kSpuAddrMask) : rt.cur_addr;
+    rt.hist1 = 0;
+    rt.hist2 = 0;
+    rt.prev_sample = 0;
+    rt.sample_idx = kAdpcmSamples;
+    rt.phase = 0;
+    rt.end_after_block = false;
+    rt.playing = true;
+    rt.releasing = false;
+    rt.env = (attack_rate(vs) == 0u) ? 1.0f : 0.0f;
+}
+
+/** Picks up the guest's key on and key off requests for every voice before a block renders. */
+void sync_voices() {
+    for (unsigned c = 0; c < kCores; ++c) {
+        for (unsigned v = 0; v < kVoicesPerCore; ++v) {
+            const SoundVoiceState &vs = sound_voice(c, v);
+            VoiceRuntime &rt = audio().voices[c][v];
+            if (vs.key_on_seq != rt.seen_on_seq) {
+                key_on_voice(rt, vs);
+            } else if (vs.key_off_seq != rt.seen_off_seq) {
+                rt.seen_off_seq = vs.key_off_seq;
+                if (rt.playing) {
+                    rt.releasing = true;
+                }
+            }
         }
     }
+}
+
+/** Moves a voice's envelope one sample. False when the release finished and the voice stopped. */
+bool step_envelope(VoiceRuntime &rt, const SoundVoiceState &vs) {
+    if (rt.releasing) {
+        const auto rate = static_cast<float>(vs.adsr2 & 0x1fu);
+        rt.env -= 1.0f / (kReleaseBaseSamples + rate * kReleaseStepSamples);
+        if (rt.env <= 0.0f) {
+            rt.env = 0.0f;
+            rt.playing = false;
+            rt.releasing = false;
+            return false;
+        }
+    } else if (rt.env < 1.0f) {
+        const float attack =
+            std::max(1.0f, static_cast<float>(attack_rate(vs)) * kAttackStepSamples);
+        rt.env = std::min(1.0f, rt.env + 1.0f / attack);
+    }
+    return true;
+}
+
+/** Advances a voice's sample position by its pitch, decoding the next block when one runs out. */
+void advance_voice_position(VoiceRuntime &rt, unsigned core, unsigned voice,
+                            const uint8_t *spu_ram) {
+    rt.phase += sound_voice(core, voice).pitch;
+    while (rt.phase >= kPhaseOne) {
+        rt.phase -= kPhaseOne;
+        rt.prev_sample = rt.decoded[rt.sample_idx];
+        ++rt.sample_idx;
+        if (rt.sample_idx < kAdpcmSamples) {
+            continue;
+        }
+        if (rt.end_after_block) {
+            rt.playing = false;
+            rt.releasing = false;
+            sound_voice_ended(core, voice);
+            return;
+        }
+        rt.cur_addr = rt.next_addr;
+        if (rt.phase >= kPhaseOne) {
+            decode_voice_block(rt, spu_ram);
+        }
+    }
+}
+
+/** Renders one output frame of one voice at the master gains. Silence for a stopped voice. */
+StereoLevel mix_voice(unsigned core, unsigned voice, const uint8_t *spu_ram,
+                      const MasterGain &master) {
+    VoiceRuntime &rt = audio().voices[core][voice];
+    const SoundVoiceState &vs = sound_voice(core, voice);
+    if (!rt.playing || !step_envelope(rt, vs) || vs.pitch == 0u) {
+        return {};
+    }
+    if (rt.sample_idx >= kAdpcmSamples) {
+        decode_voice_block(rt, spu_ram);
+    }
+    const auto next = static_cast<float>(rt.decoded[rt.sample_idx]);
+    const auto prev = static_cast<float>(rt.prev_sample);
+    const float s = prev + (next - prev) * (static_cast<float>(rt.phase) / kPhaseOneF);
+    const StereoLevel out{s * s15_gain(vs.voll) * master.left[core] * rt.env,
+                          s * s15_gain(vs.volr) * master.right[core] * rt.env};
+    advance_voice_position(rt, core, voice, spu_ram);
+    return out;
+}
+
+/** Sums every SPU2 voice for one output frame. */
+StereoLevel mix_spu(const uint8_t *spu_ram, const MasterGain &master) {
+    StereoLevel sum;
+    for (unsigned c = 0; c < kCores; ++c) {
+        for (unsigned v = 0; v < kVoicesPerCore; ++v) {
+            const StereoLevel one = mix_voice(c, v, spu_ram, master);
+            sum.left += one.left;
+            sum.right += one.right;
+        }
+    }
+    return sum;
+}
+
+/** Reads the cores' master volume registers as gains. */
+MasterGain read_master_gain() {
+    MasterGain gain;
+    for (unsigned c = 0; c < kCores; ++c) {
+        int16_t left = 0;
+        int16_t right = 0;
+        sound_core_master_volume(c, left, right);
+        gain.left[c] = static_cast<float>(left) / kVolumeUnit;
+        gain.right[c] = static_cast<float>(right) / kVolumeUnit;
+    }
+    return gain;
+}
+
+/** Fetches the first sample of the stream after a start or an underrun. */
+void prime_stream(StreamRuntime &st) {
+    if (st.have_cur || !stream_next_44k_frame(st, st.cur_l, st.cur_r)) {
+        return;
+    }
+    st.prev_l = st.cur_l;
+    st.prev_r = st.cur_r;
+    st.have_cur = true;
+}
+
+/** Linear blend of two stream samples at a fraction of the way from prev to cur. */
+float blend(int16_t prev, int16_t cur, float frac) {
+    const auto p = static_cast<float>(prev);
+    return p + (static_cast<float>(cur) - p) * frac;
+}
+
+/** Moves the 44.1 kHz resampler on one output frame, pulling source samples as it crosses them. */
+void advance_stream_resampler(StreamRuntime &st) {
+    st.resamp_num += kStreamResampleNum;
+    while (st.resamp_num >= kStreamResampleDen) {
+        st.resamp_num -= kStreamResampleDen;
+        st.prev_l = st.cur_l;
+        st.prev_r = st.cur_r;
+        if (!stream_next_44k_frame(st, st.cur_l, st.cur_r)) {
+            st.cur_l = 0;
+            st.cur_r = 0;
+            return;
+        }
+    }
+}
+
+/** Renders one output frame of the stream music at its gains. Silence when it is not playing. */
+StereoLevel mix_stream(StreamRuntime &st, const StereoLevel &gain) {
+    prime_stream(st);
+    if (!st.have_cur) {
+        return {};
+    }
+    const float frac = static_cast<float>(st.resamp_num) / static_cast<float>(kStreamResampleDen);
+    const StereoLevel out{blend(st.prev_l, st.cur_l, frac) * gain.left,
+                          blend(st.prev_r, st.cur_r, frac) * gain.right};
+    advance_stream_resampler(st);
+    return out;
+}
+
+/** Rounds a level to the nearest whole sample. */
+int32_t rounded(float level) {
+    return static_cast<int32_t>(std::lround(level));
+}
+
+/** The louder of two channels in whole samples. */
+int32_t peak_of(float left, float right) {
+    return std::max(std::abs(rounded(left)), std::abs(rounded(right)));
+}
+
+/** Half the sum of the squares of two channels, the power the RMS report averages. */
+double power_of(double left, double right) {
+    return 0.5 * (left * left + right * right);
+}
+
+/** Mixes the SPU2 and stream levels into one clamped host stereo frame. */
+std::array<int32_t, 2> host_mix(const StereoLevel &spu, const StereoLevel &str) {
+    const auto side = [](float s, float m) {
+        const float level = host_levels.master * (host_levels.sfx * s + host_levels.music * m);
+        return std::clamp<int32_t>(rounded(level), kSampleMin, kSampleMax);
+    };
+    return {side(spu.left, str.left), side(spu.right, str.right)};
+}
+
+/** Counts one rendered frame into the totals and the segment counters of the stats report. */
+void account_frame(const StereoLevel &spu, const StereoLevel &str,
+                   const std::array<int32_t, 2> &mix) {
+    AudioState &a = audio();
+    AudioStats &s = a.stats;
+    const int32_t spu_i = peak_of(spu.left, spu.right);
+    const int32_t str_i = peak_of(str.left, str.right);
+    const int32_t mix_i = std::max(std::abs(mix[0]), std::abs(mix[1]));
+    ++s.frames;
+    ++a.seg_frames;
+    if (spu_i > 0) {
+        ++s.spu2_nonzero_frames;
+        ++a.seg_spu2_nz;
+    }
+    if (str_i > 0) {
+        ++s.stream_nonzero_frames;
+        ++a.seg_stream_nz;
+    }
+    if (mix_i > 0) {
+        ++s.mixed_nonzero_frames;
+        ++a.seg_mixed_nz;
+    }
+    s.spu2_peak = std::max(s.spu2_peak, spu_i);
+    a.seg_spu2_peak = std::max(a.seg_spu2_peak, spu_i);
+    s.stream_peak = std::max(s.stream_peak, str_i);
+    a.seg_stream_peak = std::max(a.seg_stream_peak, str_i);
+    s.mixed_peak = std::max(s.mixed_peak, mix_i);
+    s.spu2_sum_sq += power_of(static_cast<double>(spu.left), static_cast<double>(spu.right));
+    s.stream_sum_sq += power_of(static_cast<double>(str.left), static_cast<double>(str.right));
+    s.mixed_sum_sq += power_of(static_cast<double>(mix[0]), static_cast<double>(mix[1]));
+}
+
+/** The gains the stream volume register sets for the left and right channels. */
+StereoLevel stream_gain() {
+    constexpr unsigned half_bits = 16;
+    const uint32_t volume = sound_stream_volume();
+    return {s15_gain(static_cast<uint16_t>(volume & 0xffffu)),
+            s15_gain(static_cast<uint16_t>((volume >> half_bits) & 0xffffu))};
+}
+
+/** Appends a rendered block to the dump file, opening the file on first use. */
+void dump_block(const int16_t *stereo, size_t frames) {
+    AudioState &a = audio();
+    maybe_open_wav();
+    if (a.wav_file == nullptr) {
+        return;
+    }
+    (void)std::fwrite(stereo, kBytesPerFrame, frames, a.wav_file);
+    a.wav_data_bytes += static_cast<uint32_t>(frames * kBytesPerFrame);
 }
 } // namespace
 
 uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &hist1,
                                  int32_t &hist2) {
-    static constexpr int32_t kF0[5] = {0, 60, 115, 98, 122};
-    static constexpr int32_t kF1[5] = {0, 0, -52, -55, -60};
+    static constexpr std::array<int32_t, 5> kF0 = {0, 60, 115, 98, 122};
+    static constexpr std::array<int32_t, 5> kF1 = {0, 0, -52, -55, -60};
+    constexpr uint8_t max_shift = 12u;
+    constexpr uint8_t default_shift = 9u;
+    constexpr size_t header_bytes = 2u;
+    constexpr unsigned data_bytes = 14u;
+    constexpr int32_t nibble_range = 16;
+    constexpr unsigned pred_shift = 6u;
     uint8_t shift = blk[0] & 0x0fu;
     uint8_t filter = (blk[0] >> 4) & 0x0fu;
-    if (shift > 12u)
-        shift = 9u;
-    if (filter > 4u)
+    if (shift > max_shift) {
+        shift = default_shift;
+    }
+    if (filter >= kF0.size()) {
         filter = 0u;
-    int32_t f0 = kF0[filter], f1 = kF1[filter];
-    int32_t scale = 1 << (12u - shift);
-    for (unsigned i = 0; i < 14u; ++i) {
-        uint8_t byte = blk[2u + i];
-        uint8_t nibs[2] = {static_cast<uint8_t>(byte & 0x0fu),
-                           static_cast<uint8_t>((byte >> 4) & 0x0fu)};
+    }
+    const int32_t f0 = kF0[filter];
+    const int32_t f1 = kF1[filter];
+    const int32_t scale = 1 << (max_shift - shift);
+    for (unsigned i = 0; i < data_bytes; ++i) {
+        const uint8_t byte = blk[header_bytes + i];
+        const std::array<uint8_t, 2> nibs = {static_cast<uint8_t>(byte & 0x0fu),
+                                             static_cast<uint8_t>((byte >> 4) & 0x0fu)};
         for (unsigned k = 0; k < 2u; ++k) {
-            int32_t s = (nibs[k] & 8u) ? (static_cast<int32_t>(nibs[k]) - 16)
-                                       : static_cast<int32_t>(nibs[k]);
-            int32_t pred = (hist1 * f0 + hist2 * f1) >> 6;
-            int32_t sample = s * scale + pred;
-            sample = std::clamp(sample, -32768, 32767);
+            const int32_t raw = (nibs[k] & 8u) != 0u
+                                    ? (static_cast<int32_t>(nibs[k]) - nibble_range)
+                                    : static_cast<int32_t>(nibs[k]);
+            const int32_t pred = (hist1 * f0 + hist2 * f1) >> pred_shift;
+            const int32_t sample = std::clamp(raw * scale + pred, kSampleMin, kSampleMax);
             hist2 = hist1;
             hist1 = sample;
             out[i * 2u + k] = static_cast<int16_t>(sample);
@@ -295,306 +670,156 @@ uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &h
 
 void audio_init(AudioDisc source) {
     disc = source;
-    g_audio.inited = true;
-    g_audio.stats_env = std::getenv("TS_AUDIO_STATS") != nullptr;
+    AudioState &a = audio();
+    a.inited = true;
+    a.stats_logging = dfs::sys::diagnostics().audio_stats;
     register_atexit();
 }
 
 void audio_reset() {
     close_wav();
-    for (auto &core : g_audio.voices)
-        for (auto &v : core)
+    AudioState &a = audio();
+    for (auto &core : a.voices) {
+        for (auto &v : core) {
             v = VoiceRuntime{};
-    g_audio.stream = StreamRuntime{};
-    g_audio.cadence = dfs::client::TickCadence::for_period_ns(kSampleRate, kVblankNs);
-    g_audio.vblank_count = 0;
-    g_audio.vblank_ns = kVblankNs;
-    std::lock_guard<std::mutex> lk(g_audio.ring_mtx);
-    bool host_open = g_audio.stats.host_open;
-    g_audio.stats = AudioStats{};
-    g_audio.stats.host_open = host_open;
-    g_audio.ring.clear();
+        }
+    }
+    a.stream = StreamRuntime{};
+    a.cadence = dfs::client::TickCadence::for_period_ns(kSampleRateHz, kVblankNs);
+    a.vblank_count = 0;
+    a.vblank_ns = kVblankNs;
+    const std::lock_guard<std::mutex> lock(a.ring_mtx);
+    const bool host_open = a.stats.host_open;
+    a.stats = AudioStats{};
+    a.stats.host_open = host_open;
+    a.ring.clear();
 }
 
 bool audio_host_open() {
-    if (!std::getenv("TS_WINDOW"))
+    if (dfs::sys::diagnostics().headless) {
         return false;
-    if (g_audio.stats.host_open)
+    }
+    AudioState &a = audio();
+    if (a.stats.host_open) {
         return true;
-    if (!g_audio.inited)
+    }
+    if (!a.inited) {
         audio_init();
-    g_audio.stats.host_open = dfs::sys::audio_open(kSampleRate, pull_audio);
-    return g_audio.stats.host_open;
+    }
+    a.stats.host_open = dfs::sys::audio_open(kSampleRateHz, pull_audio);
+    return a.stats.host_open;
 }
 
 bool audio_host_is_open() {
-    return g_audio.stats.host_open;
+    return audio().stats.host_open;
 }
 
 void audio_shutdown() {
-    if (g_audio.stats_env && g_audio.stats.frames > 0) {
+    AudioState &a = audio();
+    if (a.stats_logging && a.stats.frames > 0) {
         audio_log_stats("shutdown");
     }
-    if (g_audio.stats.host_open)
+    if (a.stats.host_open) {
         dfs::sys::audio_close();
-    g_audio.stats.host_open = false;
+    }
+    a.stats.host_open = false;
     close_wav();
 }
 
 void audio_host_volume(int master, int music, int sfx) {
-    host_master = std::clamp(master, 0, 100) / 100.0f;
-    host_music = std::clamp(music, 0, 100) / 100.0f;
-    host_sfx = std::clamp(sfx, 0, 100) / 100.0f;
+    const auto gain = [](int percent) {
+        return static_cast<float>(std::clamp(percent, 0, kVolumePercentMax)) /
+               static_cast<float>(kVolumePercentMax);
+    };
+    host_levels = {gain(master), gain(music), gain(sfx)};
 }
 
 void audio_render_frames(int16_t *out_stereo, size_t frames) {
-    if (!g_audio.inited)
+    if (!audio().inited) {
         audio_init();
-    sync_stream_source();
-    const uint8_t *spu_ram = sound_spu_ram();
-    int16_t mvol_l_raw[2]{}, mvol_r_raw[2]{};
-    sound_core_master_volume(0, mvol_l_raw[0], mvol_r_raw[0]);
-    sound_core_master_volume(1, mvol_l_raw[1], mvol_r_raw[1]);
-    float mvol_l[2] = {static_cast<float>(mvol_l_raw[0]) / 16384.0f,
-                       static_cast<float>(mvol_l_raw[1]) / 16384.0f};
-    float mvol_r[2] = {static_cast<float>(mvol_r_raw[0]) / 16384.0f,
-                       static_cast<float>(mvol_r_raw[1]) / 16384.0f};
-
-    for (unsigned c = 0; c < 2u; ++c) {
-        for (unsigned v = 0; v < 24u; ++v) {
-            const SoundVoiceState &vs = sound_voice(c, v);
-            VoiceRuntime &rt = g_audio.voices[c][v];
-            if (vs.key_on_seq != rt.seen_on_seq) {
-                rt.seen_on_seq = vs.key_on_seq;
-                rt.seen_off_seq = vs.key_off_seq;
-                rt.cur_addr = vs.ssa & 0x1ffff0u;
-                rt.lsa = vs.lsa_set ? (vs.lsa & 0x1ffff0u) : rt.cur_addr;
-                rt.hist1 = 0;
-                rt.hist2 = 0;
-                rt.prev_sample = 0;
-                rt.sample_idx = 28;
-                rt.phase = 0;
-                rt.end_after_block = false;
-                rt.playing = true;
-                rt.releasing = false;
-                uint8_t ar = (vs.adsr1 >> 8) & 0x7fu;
-                rt.env = (ar == 0u) ? 1.0f : 0.0f;
-            } else if (vs.key_off_seq != rt.seen_off_seq) {
-                rt.seen_off_seq = vs.key_off_seq;
-                if (rt.playing)
-                    rt.releasing = true;
-            }
-        }
     }
-
-    StreamRuntime &st = g_audio.stream;
-    bool stream_play = sound_stream_playing() && st.file_size >= 32u;
-    uint32_t st_vol = sound_stream_volume();
-    float st_gain_l = s15_gain(static_cast<uint16_t>(st_vol & 0xffffu));
-    float st_gain_r = s15_gain(static_cast<uint16_t>((st_vol >> 16) & 0xffffu));
-
+    sync_stream_source();
+    sync_voices();
+    const uint8_t *spu_ram = sound_spu_ram();
+    const MasterGain master = read_master_gain();
+    StreamRuntime &st = audio().stream;
+    const bool stream_play = sound_stream_playing() && st.file_size >= kStreamMinBytes;
+    const StereoLevel str_gain = stream_gain();
     for (size_t f = 0; f < frames; ++f) {
-        float spu_l = 0.0f, spu_r = 0.0f;
-        for (unsigned c = 0; c < 2u; ++c) {
-            for (unsigned v = 0; v < 24u; ++v) {
-                VoiceRuntime &rt = g_audio.voices[c][v];
-                if (!rt.playing)
-                    continue;
-                const SoundVoiceState &vs = sound_voice(c, v);
-                if (rt.releasing) {
-                    uint8_t rr = vs.adsr2 & 0x1fu;
-                    float rel_samples = 64.0f + static_cast<float>(rr) * 256.0f;
-                    rt.env -= 1.0f / rel_samples;
-                    if (rt.env <= 0.0f) {
-                        rt.env = 0.0f;
-                        rt.playing = false;
-                        rt.releasing = false;
-                        continue;
-                    }
-                } else if (rt.env < 1.0f) {
-                    uint8_t ar = (vs.adsr1 >> 8) & 0x7fu;
-                    float atk_samples = std::max(1.0f, static_cast<float>(ar) * 4.0f);
-                    rt.env = std::min(1.0f, rt.env + 1.0f / atk_samples);
-                }
-                if (vs.pitch == 0u)
-                    continue;
-                if (rt.sample_idx >= 28u)
-                    decode_voice_block(rt, spu_ram);
-                int16_t s1 = rt.decoded[rt.sample_idx];
-                float frac = static_cast<float>(rt.phase) / 4096.0f;
-                float s = static_cast<float>(rt.prev_sample) +
-                          (static_cast<float>(s1) - static_cast<float>(rt.prev_sample)) * frac;
-                float gl = s15_gain(vs.voll) * mvol_l[c] * rt.env;
-                float gr = s15_gain(vs.volr) * mvol_r[c] * rt.env;
-                spu_l += s * gl;
-                spu_r += s * gr;
-
-                rt.phase += vs.pitch;
-                while (rt.phase >= 4096u) {
-                    rt.phase -= 4096u;
-                    rt.prev_sample = rt.decoded[rt.sample_idx];
-                    ++rt.sample_idx;
-                    if (rt.sample_idx >= 28u) {
-                        if (rt.end_after_block) {
-                            rt.playing = false;
-                            rt.releasing = false;
-                            sound_voice_ended(c, v);
-                            break;
-                        }
-                        rt.cur_addr = rt.next_addr;
-                        if (rt.phase >= 4096u)
-                            decode_voice_block(rt, spu_ram);
-                    }
-                }
-            }
+        const StereoLevel spu = mix_spu(spu_ram, master);
+        const StereoLevel str = stream_play ? mix_stream(st, str_gain) : StereoLevel{};
+        const std::array<int32_t, 2> mix = host_mix(spu, str);
+        if (out_stereo != nullptr) {
+            out_stereo[f * 2] = static_cast<int16_t>(mix[0]);
+            out_stereo[f * 2 + 1] = static_cast<int16_t>(mix[1]);
         }
-
-        float str_l = 0.0f, str_r = 0.0f;
-        if (stream_play) {
-            if (!st.have_cur) {
-                if (stream_next_44k_frame(st, st.cur_l, st.cur_r)) {
-                    st.prev_l = st.cur_l;
-                    st.prev_r = st.cur_r;
-                    st.have_cur = true;
-                }
-            }
-            if (st.have_cur) {
-                float frac = static_cast<float>(st.resamp_num) / 160.0f;
-                float il = static_cast<float>(st.prev_l) +
-                           (static_cast<float>(st.cur_l) - static_cast<float>(st.prev_l)) * frac;
-                float ir = static_cast<float>(st.prev_r) +
-                           (static_cast<float>(st.cur_r) - static_cast<float>(st.prev_r)) * frac;
-                str_l = il * st_gain_l;
-                str_r = ir * st_gain_r;
-
-                st.resamp_num += 147u;
-                while (st.resamp_num >= 160u) {
-                    st.resamp_num -= 160u;
-                    st.prev_l = st.cur_l;
-                    st.prev_r = st.cur_r;
-                    if (!stream_next_44k_frame(st, st.cur_l, st.cur_r)) {
-                        st.cur_l = 0;
-                        st.cur_r = 0;
-                        break;
-                    }
-                }
-            }
-        }
-
-        int32_t mix_l =
-            std::clamp<int32_t>(static_cast<int32_t>(std::lround(
-                                    host_master * (host_sfx * spu_l + host_music * str_l))),
-                                -32768, 32767);
-        int32_t mix_r =
-            std::clamp<int32_t>(static_cast<int32_t>(std::lround(
-                                    host_master * (host_sfx * spu_r + host_music * str_r))),
-                                -32768, 32767);
-        if (out_stereo) {
-            out_stereo[f * 2] = static_cast<int16_t>(mix_l);
-            out_stereo[f * 2 + 1] = static_cast<int16_t>(mix_r);
-        }
-
-        int32_t spu_i = std::max(std::abs(static_cast<int32_t>(std::lround(spu_l))),
-                                 std::abs(static_cast<int32_t>(std::lround(spu_r))));
-        int32_t str_i = std::max(std::abs(static_cast<int32_t>(std::lround(str_l))),
-                                 std::abs(static_cast<int32_t>(std::lround(str_r))));
-        int32_t mix_i = std::max(std::abs(mix_l), std::abs(mix_r));
-        ++g_audio.stats.frames;
-        ++g_audio.seg_frames;
-        if (spu_i > 0) {
-            ++g_audio.stats.spu2_nonzero_frames;
-            ++g_audio.seg_spu2_nz;
-        }
-        if (str_i > 0) {
-            ++g_audio.stats.stream_nonzero_frames;
-            ++g_audio.seg_stream_nz;
-        }
-        if (mix_i > 0) {
-            ++g_audio.stats.mixed_nonzero_frames;
-            ++g_audio.seg_mixed_nz;
-        }
-        if (spu_i > g_audio.stats.spu2_peak)
-            g_audio.stats.spu2_peak = spu_i;
-        if (spu_i > g_audio.seg_spu2_peak)
-            g_audio.seg_spu2_peak = spu_i;
-        if (str_i > g_audio.stats.stream_peak)
-            g_audio.stats.stream_peak = str_i;
-        if (str_i > g_audio.seg_stream_peak)
-            g_audio.seg_stream_peak = str_i;
-        if (mix_i > g_audio.stats.mixed_peak)
-            g_audio.stats.mixed_peak = mix_i;
-        g_audio.stats.spu2_sum_sq +=
-            0.5 * (static_cast<double>(spu_l) * spu_l + static_cast<double>(spu_r) * spu_r);
-        g_audio.stats.stream_sum_sq +=
-            0.5 * (static_cast<double>(str_l) * str_l + static_cast<double>(str_r) * str_r);
-        g_audio.stats.mixed_sum_sq +=
-            0.5 * (static_cast<double>(mix_l) * mix_l + static_cast<double>(mix_r) * mix_r);
+        account_frame(spu, str, mix);
     }
 }
 
 void audio_set_vblank_ns(uint64_t ns) {
-    if (!ns)
+    if (ns == 0) {
         return;
-    g_audio.vblank_ns = ns;
-    g_audio.cadence = dfs::client::TickCadence::for_period_ns(kSampleRate, ns);
+    }
+    audio().vblank_ns = ns;
+    audio().cadence = dfs::client::TickCadence::for_period_ns(kSampleRateHz, ns);
 }
 
 uint64_t audio_vblank_ns() {
-    return g_audio.vblank_ns;
+    return audio().vblank_ns;
 }
 
 void audio_vblank() {
-    if (!g_audio.inited)
+    AudioState &a = audio();
+    if (!a.inited) {
         audio_init();
+    }
     // The frames this tick owes come from the exact rational cadence, never from a device or wall
     // clock.
-    size_t frames = g_audio.cadence.next();
-    if (!frames)
+    const size_t frames = a.cadence.next();
+    if (frames == 0) {
         return;
-    std::array<int16_t, 1024 * 2> buf{};
+    }
+    std::array<int16_t, kRenderChunkFrames * 2> buf{};
     size_t left = frames;
     while (left > 0) {
-        size_t chunk = std::min<size_t>(left, 1024u);
+        const size_t chunk = std::min<size_t>(left, kRenderChunkFrames);
         audio_render_frames(buf.data(), chunk);
-        if (g_audio.stats.host_open)
-            push_host_frames(buf.data(), chunk);
-        maybe_open_wav();
-        if (g_audio.wav_file) {
-            std::fwrite(buf.data(), 4, chunk, g_audio.wav_file);
-            g_audio.wav_data_bytes += static_cast<uint32_t>(chunk * 4u);
-        }
+        push_host_frames(buf.data(), chunk);
+        dump_block(buf.data(), chunk);
         left -= chunk;
     }
-    ++g_audio.vblank_count;
-    if (g_audio.stats_env && (g_audio.vblank_count % 300u) == 0u) {
+    ++a.vblank_count;
+    if (a.stats_logging && (a.vblank_count % kStatsTickInterval) == 0u) {
         audio_log_stats("tick");
     }
 }
 
 void audio_log_stats(const char *tag) {
-    const AudioStats &s = g_audio.stats;
-    double n = s.frames > 0 ? static_cast<double>(s.frames) : 1.0;
-    double spu_rms = std::sqrt(s.spu2_sum_sq / n);
-    double str_rms = std::sqrt(s.stream_sum_sq / n);
-    double mix_rms = std::sqrt(s.mixed_sum_sq / n);
-    const char *trk = !g_audio.stream.active_track.empty() ? g_audio.stream.active_track.c_str()
-                                                           : sound_stream_track();
-    std::fprintf(
+    using ull = unsigned long long;
+    const AudioState &a = audio();
+    const AudioStats &s = a.stats;
+    const double n = s.frames > 0 ? static_cast<double>(s.frames) : 1.0;
+    const double spu_rms = std::sqrt(s.spu2_sum_sq / n);
+    const double str_rms = std::sqrt(s.stream_sum_sq / n);
+    const double mix_rms = std::sqrt(s.mixed_sum_sq / n);
+    const char *trk =
+        !a.stream.active_track.empty() ? a.stream.active_track.c_str() : sound_stream_track();
+    (void)std::fprintf(
         stderr,
         "audio: tag=%s track=%s state=%u frames=%llu spu2_nz=%llu spu2_peak=%d spu2_rms=%.1f "
         "stream_nz=%llu stream_peak=%d stream_rms=%.1f mixed_nz=%llu mixed_peak=%d mixed_rms=%.1f "
         "seg_frames=%llu seg_spu2_nz=%llu seg_spu2_peak=%d seg_stream_nz=%llu seg_stream_peak=%d "
         "host_open=%d host_queued=%llu host_played=%llu\n",
-        tag ? tag : "stats", trk, sound_stream_state(), (unsigned long long)s.frames,
-        (unsigned long long)s.spu2_nonzero_frames, s.spu2_peak, spu_rms,
-        (unsigned long long)s.stream_nonzero_frames, s.stream_peak, str_rms,
-        (unsigned long long)s.mixed_nonzero_frames, s.mixed_peak, mix_rms,
-        (unsigned long long)g_audio.seg_frames, (unsigned long long)g_audio.seg_spu2_nz,
-        g_audio.seg_spu2_peak, (unsigned long long)g_audio.seg_stream_nz, g_audio.seg_stream_peak,
-        s.host_open ? 1 : 0, (unsigned long long)s.host_frames_queued,
-        (unsigned long long)s.host_frames_played);
+        tag != nullptr ? tag : "stats", trk, sound_stream_state(), static_cast<ull>(s.frames),
+        static_cast<ull>(s.spu2_nonzero_frames), s.spu2_peak, spu_rms,
+        static_cast<ull>(s.stream_nonzero_frames), s.stream_peak, str_rms,
+        static_cast<ull>(s.mixed_nonzero_frames), s.mixed_peak, mix_rms,
+        static_cast<ull>(a.seg_frames), static_cast<ull>(a.seg_spu2_nz), a.seg_spu2_peak,
+        static_cast<ull>(a.seg_stream_nz), a.seg_stream_peak, s.host_open ? 1 : 0,
+        static_cast<ull>(s.host_frames_queued), static_cast<ull>(s.host_frames_played));
 }
 
 const AudioStats &audio_stats() {
-    return g_audio.stats;
+    return audio().stats;
 }

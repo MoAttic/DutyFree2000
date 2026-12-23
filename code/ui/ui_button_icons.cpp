@@ -1,9 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Which pad family a controller is, and the prompt icons each family shows.
 #include "ui_button_icons.h"
 #include <algorithm>
 #include <string>
 
-InputFamily input_family(PadType type, std::string_view guid, std::string_view name) {
+namespace {
+constexpr size_t kGuidLength = 32;
+constexpr size_t kVendorAt = 8;
+constexpr size_t kProductAt = 16;
+constexpr size_t kIdDigits = 4;
+constexpr int kIconCenter = 6;
+constexpr int kIconOuterRadiusSquared = 40;
+constexpr int kIconInnerRadiusSquared = 25;
+constexpr int kLetterFirst = 4;
+constexpr int kLetterLast = 8;
+constexpr int kLetterSide = 5;
+constexpr Rgba8 kIconRim = {96, 107, 116, 255};
+constexpr Rgba8 kIconFace = {32, 37, 42, 255};
+
+/** What the name, vendor and product of a pad say about its family. Vendor words are little endian.
+ */
+struct PadIdentity {
+    std::string lower;
+    std::string_view vendor;
+    std::string_view product;
+
+    /** True when the lowercase name holds the term. */
+    bool has(std::string_view term) const {
+        return lower.find(term) != std::string::npos;
+    }
+    /** True when the product is one of the two named. */
+    bool product_is(std::string_view first, std::string_view second) const {
+        return product == first || product == second;
+    }
+};
+
+/** The family a known pad type names, or nothing for an unknown type. */
+std::optional<InputFamily> family_of_type(PadType type) {
     switch (type) {
     case PadType::Xbox:
         return InputFamily::XBOX;
@@ -18,61 +51,99 @@ InputFamily input_family(PadType type, std::string_view guid, std::string_view n
     case PadType::Unknown:
         break;
     }
-    std::string lower(name);
-    std::transform(lower.begin(), lower.end(), lower.begin(),
-                   [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; });
-    const auto has = [&](std::string_view term) { return lower.find(term) != std::string::npos; };
+    return std::nullopt;
+}
+
+/** Reads the lowercase name and the vendor and product words of an SDL GUID. */
+PadIdentity identify(std::string_view guid, std::string_view name) {
+    PadIdentity id;
+    id.lower = std::string(name);
+    std::transform(id.lower.begin(), id.lower.end(), id.lower.begin(), [](unsigned char c) {
+        return static_cast<char>(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+    });
     // SDL's USB GUID stores vendor and product as little-endian words.
-    const auto vendor = guid.size() == 32 ? guid.substr(8, 4) : std::string_view{};
-    const auto product = guid.size() == 32 ? guid.substr(16, 4) : std::string_view{};
-    if (has("dualshock 2") || has("playstation 2") || has("ps2"))
+    if (guid.size() == kGuidLength) {
+        id.vendor = guid.substr(kVendorAt, kIdDigits);
+        id.product = guid.substr(kProductAt, kIdDigits);
+    }
+    return id;
+}
+
+/** Guesses the family of a pad of unknown type from its name and USB ids. Defaults to Xbox. */
+InputFamily family_of_identity(const PadIdentity &id) {
+    constexpr std::string_view sony = "4c05";
+    if (id.has("dualshock 2") || id.has("playstation 2") || id.has("ps2")) {
         return InputFamily::PS2;
-    if (has("dualsense") || has("ps5") ||
-        (vendor == "4c05" && (product == "e60c" || product == "f20d")))
+    }
+    if (id.has("dualsense") || id.has("ps5") ||
+        (id.vendor == sony && id.product_is("e60c", "f20d"))) {
         return InputFamily::PS5;
-    if (has("dualshock 4") || has("ps4") ||
-        (vendor == "4c05" && (product == "c405" || product == "cc09")))
+    }
+    if (id.has("dualshock 4") || id.has("ps4") ||
+        (id.vendor == sony && id.product_is("c405", "cc09"))) {
         return InputFamily::PS4;
-    if (has("switch") || has("joy-con") || vendor == "7e05")
+    }
+    if (id.has("switch") || id.has("joy-con") || id.vendor == "7e05") {
         return InputFamily::SWITCH;
-    if (has("xbox") || has("xinput") || vendor == "5e04")
+    }
+    if (id.has("xbox") || id.has("xinput") || id.vendor == "5e04") {
         return InputFamily::XBOX;
-    if (vendor == "4c05")
-        return InputFamily::PS2;
-    return InputFamily::XBOX;
+    }
+    return id.vendor == sony ? InputFamily::PS2 : InputFamily::XBOX;
 }
 
-void MenuDevices::assign(unsigned port, std::optional<MenuPad> pad) {
-    if (port >= ports_.size() || ports_[port] == pad)
-        return;
-    ports_[port] = pad;
-    if (port == 0)
-        use_pad_ = pad.has_value();
-}
-
-InputFamily MenuDevices::port_family(unsigned port) const {
-    return port < ports_.size() && ports_[port] ? ports_[port]->family : InputFamily::KBM;
-}
-
-namespace {
+/** Draws a round pad button with a letter inside it in the given ink. */
 PromptImage pad_icon(char letter, Rgba8 ink) {
     PromptImage image;
     image.width = image.height;
-    const auto glyph = prompt_glyph(letter);
-    for (int y = 0; y < image.height; ++y)
+    const auto glyph = prompt_glyph(static_cast<unsigned char>(letter));
+    for (int y = 0; y < image.height; ++y) {
         for (int x = 0; x < image.width; ++x) {
-            const int radius = (x - 6) * (x - 6) + (y - 6) * (y - 6);
-            if (radius > 40)
+            const int radius =
+                (x - kIconCenter) * (x - kIconCenter) + (y - kIconCenter) * (y - kIconCenter);
+            if (radius > kIconOuterRadiusSquared) {
                 continue;
-            auto &pixel = image.pixels[y * image.width + x];
-            pixel = radius > 25 ? Rgba8{96, 107, 116, 255} : Rgba8{32, 37, 42, 255};
-            if (x >= 4 && x <= 8 && y >= 4 && y <= 8 &&
-                (glyph & (1u << (24 - (y - 4) * 5 - (x - 4)))))
+            }
+            auto &pixel = image.pixels[static_cast<size_t>(y) * static_cast<size_t>(image.width) +
+                                       static_cast<size_t>(x)];
+            pixel = radius > kIconInnerRadiusSquared ? kIconRim : kIconFace;
+            const bool in_letter =
+                x >= kLetterFirst && x <= kLetterLast && y >= kLetterFirst && y <= kLetterLast;
+            const int bit = kLetterSide * kLetterSide - 1 -
+                            ((y - kLetterFirst) * kLetterSide + (x - kLetterFirst));
+            if (in_letter && (glyph & (1u << bit)) != 0u) {
                 pixel = ink;
+            }
         }
+    }
     return image;
 }
 } // namespace
+
+InputFamily input_family(PadType type, std::string_view guid, std::string_view name) {
+    if (const auto known = family_of_type(type)) {
+        return *known;
+    }
+    return family_of_identity(identify(guid, name));
+}
+
+void MenuDevices::assign(unsigned port, std::optional<MenuPad> pad) {
+    if (port >= ports_.size() || ports_[port] == pad) {
+        return;
+    }
+    ports_[port] = pad;
+    if (port == 0) {
+        use_pad_ = pad.has_value();
+    }
+}
+
+InputFamily MenuDevices::port_family(unsigned port) const {
+    if (port >= ports_.size()) {
+        return InputFamily::KBM;
+    }
+    const std::optional<MenuPad> &pad = ports_[port];
+    return pad.has_value() ? pad->family : InputFamily::KBM;
+}
 
 const PromptImage &button_icon(InputFamily family, MenuPrompt prompt) {
     static const std::array atlas{

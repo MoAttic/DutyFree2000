@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 
+/** The input settings of the options menu: sensitivities, dead zones, devices and key bindings. */
 struct InputOptions {
     int automatic;
     static constexpr int default_binding = 65535;
@@ -24,32 +25,41 @@ namespace binding {
 constexpr int mouse = 512, wheel_up = 768, wheel_down = 769;
 constexpr int pad = 1024, lt = 1280, rt = 1281, trigger_threshold = 10000;
 constexpr int walk = 226;
+/** The keyboard scancodes the menu and the default bindings name. */
 enum Key {
     Enter = 40,
-    Esc,
-    Backspace,
-    Tab,
-    Space,
+    Esc = 41,
+    Backspace = 42,
+    Tab = 43,
+    Space = 44,
     Right = 79,
-    Left,
-    Down,
-    Up,
+    Left = 80,
+    Down = 81,
+    Up = 82,
     KeypadEnter = 88,
     LeftCtrl = 224,
-    LeftShift,
+    LeftShift = 225,
     RightCtrl = 228,
-    RightShift
+    RightShift = 229
 };
+/** The gamepad buttons in the order SDL numbers them, offset into the pad code range. */
 enum Button { A = pad, B, X, Y, Back, Guide, Start, L3, R3, LB, RB, DUp, DDown, DLeft, DRight };
+/** The two keys and the pad axis that drive one stick axis. */
 struct StickAxis {
     int negative, positive, source;
 };
+/** The four stick axes in guest order: right x, right y, left x, left y. */
 extern const std::array<StickAxis, 4> sticks;
+/** The default codes of one action. Unused slots are zero. */
 using Codes = std::array<int, 3>;
+/** The default codes of an action for the keyboard scheme zero or the gamepad scheme one. */
 const Codes &defaults(unsigned scheme, unsigned action);
+/** The label the menu shows for a binding code. */
 std::string name(int code);
 
+/** The pad button bits that stand for the two analog triggers in a held mask. */
 constexpr int left_trigger = 30, right_trigger = 31;
+/** One poll of the host devices for a player: keys, mouse, pad buttons and axes. */
 struct Sample {
     std::span<const bool> keys, mouse_buttons;
     std::span<const float, 2> mouse_look;
@@ -57,8 +67,11 @@ struct Sample {
     uint32_t held;
     int16_t axes[4]{};
 };
+/** Turns a sample into the guest's pad buttons and axes through the player's options. */
 void apply(const InputOptions &options, const Sample &sample);
+/** Scales a raw axis to minus one through one with the dead zone in percent removed. */
 float axis(int16_t raw, int deadzone);
+/** Turns relative mouse motion into the smoothed look vector the right stick presents. */
 void mouse_motion(const InputOptions &options, const int (&motion)[2], bool use_mouse,
                   float (&look)[2]);
 } // namespace binding

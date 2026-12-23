@@ -8,55 +8,70 @@
 #include <cstdint>
 
 namespace dfs::client {
+/** Counts the whole mix frames each guest tick owes, carrying the remainder so none is lost. */
 class TickCadence {
   public:
-    // A tick rate of num/den Hz. NTSC is 60000/1001 and PAL is 50/1.
+    /** The NTSC tick rate as a fraction of hertz. */
     static constexpr uint64_t kNtscNum = 60000, kNtscDen = 1001;
+    /** The PAL tick rate as a fraction of hertz. */
     static constexpr uint64_t kPalNum = 50, kPalDen = 1;
-    // The two field periods the guest reports, in whole nanoseconds.
+    /** The two field periods the guest reports, in whole nanoseconds. */
     static constexpr uint64_t kNtscFieldNs = 16683333, kPalFieldNs = 20000000;
+    /** Nanoseconds in a second, for a period that is neither guest field. */
+    static constexpr uint64_t kNsPerSecond = 1000000000ull;
+    /** The mix rate when none is named. */
+    static constexpr uint64_t kDefaultRateHz = 48000;
 
-    constexpr TickCadence(uint64_t rate_hz = 48000, uint64_t num = kNtscNum,
+    /** A tick rate of num/den hertz at a mix rate. NTSC is 60000/1001 and PAL is 50/1. */
+    constexpr TickCadence(uint64_t rate_hz = kDefaultRateHz, uint64_t num = kNtscNum,
                           uint64_t den = kNtscDen)
-        : rate_(rate_hz), num_(num ? num : 1), den_(den) {}
+        : rate_(rate_hz), num_(num != 0 ? num : 1), den_(den) {}
 
-    // The cadence for a field period in nanoseconds. The two guest periods map to their exact
-    // rational rates. Any other period is a rate of 1e9 over the period.
+    /**
+     * Builds the cadence for a field period in nanoseconds. The two guest periods map to their
+     * exact rational rates. Any other period is a rate of 1e9 over the period.
+     */
     static constexpr TickCadence for_period_ns(uint64_t rate_hz, uint64_t period_ns) {
-        if (period_ns == kPalFieldNs)
+        if (period_ns == kPalFieldNs) {
             return TickCadence(rate_hz, kPalNum, kPalDen);
-        if (period_ns == kNtscFieldNs)
+        }
+        if (period_ns == kNtscFieldNs) {
             return TickCadence(rate_hz, kNtscNum, kNtscDen);
-        return TickCadence(rate_hz, 1000000000ull, period_ns);
+        }
+        return TickCadence(rate_hz, kNsPerSecond, period_ns);
     }
 
-    // The frames the next tick owes. The remainder carries to the following tick, so nothing is
-    // rounded away.
+    /** Returns the frames the next tick owes. The remainder carries to the following tick. */
     size_t next() {
         acc_ += rate_ * den_;
-        const size_t frames = size_t(acc_ / num_);
+        const auto frames = static_cast<size_t>(acc_ / num_);
         acc_ %= num_;
         ++ticks_;
         frames_ += frames;
         return frames;
     }
+    /** Forgets the ticks, the frames and the remainder. */
     void reset() {
         acc_ = ticks_ = frames_ = 0;
     }
 
+    /** The ticks counted. */
     uint64_t ticks() const {
         return ticks_;
     }
+    /** The frames handed out. */
     uint64_t frames() const {
         return frames_;
     }
-    // The carried remainder in units of 1/num frame, always under num.
+    /** The carried remainder in units of 1/num frame, always under num. */
     uint64_t remainder() const {
         return acc_;
     }
+    /** The numerator of the tick rate. */
     uint64_t num() const {
         return num_;
     }
+    /** The denominator of the tick rate. */
     uint64_t den() const {
         return den_;
     }

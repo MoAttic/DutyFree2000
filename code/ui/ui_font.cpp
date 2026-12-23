@@ -1,45 +1,202 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The canonical game font: kerning, text measure, the QPM atlas decoder and the loader that reads
+// the font tables out of the guest's RAM.
 #include "ui_font.h"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 
 namespace dfs::ui {
 namespace {
+constexpr unsigned kFirstChar = 32;
+constexpr size_t kHeaderLimit = 128;
+constexpr int kHeaderLines = 3;
+constexpr int kMaxImageSide = 1024;
+constexpr size_t kBytesPerTexel = 4;
+constexpr int kMaxPaletteColors = 256;
+constexpr size_t kPackHeaderBytes = 12;
+constexpr size_t kPackRecordBytes = 60;
+constexpr size_t kPackNameBytes = 48;
+constexpr uint32_t kPackDirectoryMax = 8u * 1024u * 1024u;
+constexpr uint32_t kPackEntryMax = 4u * 1024u * 1024u;
+constexpr int kMaxFontIndex = 5;
+constexpr size_t kFontRecordBytes = 24;
+constexpr size_t kGlyphRecordBytes = 10;
+constexpr int kMaxLineHeight = 64;
+constexpr uint32_t kRamMask = 0x1FFFFFFFu;
 
+/** Reads a little endian 16 bit value. */
 uint16_t rd16(const uint8_t *p) {
-    return uint16_t(p[0]) | (uint16_t(p[1]) << 8);
+    return static_cast<uint16_t>(uint16_t(p[0]) | (uint16_t(p[1]) << 8));
 }
 
+/** Reads a little endian 32 bit value. */
 uint32_t rd32(const uint8_t *p) {
     return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
 }
 
+/** Maps a guest address to a RAM offset and checks that len bytes fit there. */
 bool ram_range(size_t ram_size, uint32_t addr, size_t len, uint32_t &off) {
-    off = addr & 0x1FFFFFFFu;
+    off = addr & kRamMask;
     return off <= ram_size && len <= ram_size - off;
 }
 
-std::optional<GameFont> g_game_font;
+/** The font installed for the menu, empty until one loads. */
+std::optional<GameFont> &installed_font() {
+    static std::optional<GameFont> font;
+    return font;
+}
 
+/** The count of installs and removals of the font. */
+uint64_t &generation_counter() {
+    static uint64_t generation = 0;
+    return generation;
+}
+
+/** The three text lines at the top of a QPM image and the offset where the pixels start. */
+struct QpmHeader {
+    std::array<std::string, kHeaderLines> lines;
+    size_t pixel_offset = 0;
+};
+
+/** Reads the three header lines of a QPM image. False when a line is cut off. */
+bool read_qpm_header(std::span<const uint8_t> raw, QpmHeader &header) {
+    const size_t limit = std::min<size_t>(raw.size(), kHeaderLimit);
+    size_t pos = 0;
+    for (std::string &line : header.lines) {
+        size_t nl = pos;
+        while (nl < limit && raw[nl] != '\n') {
+            ++nl;
+        }
+        if (nl >= limit) {
+            return false;
+        }
+        line.assign(reinterpret_cast<const char *>(raw.data() + pos), nl - pos);
+        pos = nl + 1;
+    }
+    header.pixel_offset = pos;
+    return true;
+}
+
+/** Copies direct RGBA texels out of a Q6 image. False when the bytes run short. */
+bool decode_direct(std::span<const uint8_t> raw, size_t pos, std::vector<uint32_t> &rgba) {
+    if (raw.size() - pos < rgba.size() * kBytesPerTexel) {
+        return false;
+    }
+    for (size_t i = 0; i < rgba.size(); ++i) {
+        rgba[i] = rd32(raw.data() + pos + i * kBytesPerTexel);
+    }
+    return true;
+}
+
+/** Reads the palette size a Q8 or M8 image names on its third line, 256 when it names none. */
+std::optional<int> palette_colors(const std::string &line) {
+    std::istringstream cs(line);
+    int maxval = 255;
+    int colors = kMaxPaletteColors;
+    char kind = 'v';
+    if (cs >> maxval >> kind >> colors) {
+        if (colors <= 0 || colors > kMaxPaletteColors) {
+            return std::nullopt;
+        }
+        return colors;
+    }
+    return kMaxPaletteColors;
+}
+
+/** Expands the palette and index bytes of a Q8 or M8 image. False when the bytes run short. */
+bool decode_indexed(std::span<const uint8_t> raw, size_t pos, int colors,
+                    std::vector<uint32_t> &rgba) {
+    const size_t pal_bytes = static_cast<size_t>(colors) * kBytesPerTexel;
+    if (raw.size() - pos < pal_bytes + rgba.size()) {
+        return false;
+    }
+    std::array<uint32_t, kMaxPaletteColors> palette{};
+    const uint8_t *pal = raw.data() + pos;
+    for (size_t i = 0; i < static_cast<size_t>(colors); ++i) {
+        palette[i] = rd32(pal + i * kBytesPerTexel);
+    }
+    const uint8_t *idx = pal + pal_bytes;
+    for (size_t i = 0; i < rgba.size(); ++i) {
+        rgba[i] = palette[idx[i]];
+    }
+    return true;
+}
+
+/** Reads one pack directory record and returns the entry's offset and size when its name matches.
+ */
+std::optional<std::array<uint32_t, 3>> match_pack_record(const uint8_t *rec,
+                                                         std::string_view name) {
+    const void *nul = std::memchr(rec, 0, kPackNameBytes);
+    const size_t nlen = nul != nullptr
+                            ? static_cast<size_t>(static_cast<const uint8_t *>(nul) - rec)
+                            : kPackNameBytes;
+    if (std::string_view(reinterpret_cast<const char *>(rec), nlen) != name) {
+        return std::nullopt;
+    }
+    return std::array<uint32_t, 3>{rd32(rec + kPackNameBytes), rd32(rec + kPackNameBytes + 4),
+                                   rd32(rec + kPackNameBytes + 8)};
+}
+
+/** Reads the glyph rectangles of the font from the 96 entry table in RAM. */
+void read_glyphs(const uint8_t *entries, GameFont &font) {
+    for (size_t i = 0; i < GameFont::kGlyphCount; ++i) {
+        const uint8_t *g = entries + i * kGlyphRecordBytes;
+        const uint16_t x1 = rd16(g + 0);
+        const uint16_t y1 = rd16(g + 2);
+        const uint16_t x2 = rd16(g + 4);
+        const uint16_t y2 = rd16(g + 6);
+        const auto yoff = static_cast<int8_t>(g[8]);
+        // Match textReset() in text/text.c: raw ELF FontChar stores inclusive (x1, y1, x2, y2).
+        const auto gw = static_cast<uint16_t>((x2 >= x1 && x2 < font.width) ? x2 - x1 + 1 : 0);
+        const auto gh = static_cast<uint16_t>((y2 >= y1 && y2 < font.height) ? y2 - y1 + 1 : 0);
+        if (gw > 0 && gh > 0 && x1 + gw <= font.width && y1 + gh <= font.height) {
+            font.glyphs[i] = {x1, y1, gw, gh, yoff};
+        }
+    }
+}
+
+/** Reads the kerning tables when both are present in RAM. */
+void read_kerning(const uint8_t *ram, size_t ram_size, uint32_t extra_addr, uint32_t grid_addr,
+                  GameFont &font) {
+    uint32_t extra_off = 0;
+    uint32_t grid_off = 0;
+    if (extra_addr == 0 || grid_addr == 0 ||
+        !ram_range(ram_size, extra_addr, font.extra.size() * 4, extra_off) ||
+        !ram_range(ram_size, grid_addr, font.grid.size() * 4, grid_off)) {
+        return;
+    }
+    for (size_t i = 0; i < font.extra.size(); ++i) {
+        font.extra[i] = static_cast<int32_t>(rd32(ram + extra_off + i * 4));
+    }
+    for (size_t i = 0; i < font.grid.size(); ++i) {
+        font.grid[i] = static_cast<int32_t>(rd32(ram + grid_off + i * 4));
+    }
+    font.has_kerning = true;
+}
 } // namespace
 
 int GameFont::kerning(char first, char next) const {
-    if (!has_kerning)
+    if (!has_kerning) {
         return 0;
-    const unsigned f = static_cast<unsigned char>(first) - 32u;
-    if (f >= 96u)
+    }
+    const unsigned f = static_cast<unsigned char>(first) - kFirstChar;
+    if (f >= kGlyphCount) {
         return 0;
+    }
     int offset = extra[f * 3 + 2];
-    const unsigned n = static_cast<unsigned char>(next) - 32u;
-    if (n < 96u) {
+    const unsigned n = static_cast<unsigned char>(next) - kFirstChar;
+    if (n < kGlyphCount) {
         const int row = extra[f * 3 + 1];
         const int col = extra[n * 3 + 0];
-        const int idx = row * 11 + col;
-        if (idx >= 0 && idx < 121)
-            offset += grid[size_t(idx)];
+        const int idx = row * static_cast<int>(kKerningClasses) + col;
+        if (idx >= 0 && static_cast<size_t>(idx) < grid.size()) {
+            offset += grid[static_cast<size_t>(idx)];
+        }
     }
     return offset;
 }
@@ -47,13 +204,14 @@ int GameFont::kerning(char first, char next) const {
 int GameFont::measure_width(std::string_view text) const {
     int total = 0;
     for (size_t i = 0; i < text.size(); ++i) {
-        const unsigned idx = static_cast<unsigned char>(text[i]) - 32u;
-        if (idx >= 96u)
+        const unsigned idx = static_cast<unsigned char>(text[i]) - kFirstChar;
+        if (idx >= kGlyphCount) {
             continue;
-        const auto &g = glyphs[idx];
-        int adv = g.w;
-        if (text[i] != ' ' && i + 1 < text.size())
+        }
+        int adv = glyphs[idx].w;
+        if (text[i] != ' ' && i + 1 < text.size()) {
             adv += kerning(text[i], text[i + 1]);
+        }
         total += std::max(1, adv);
     }
     return total;
@@ -61,60 +219,30 @@ int GameFont::measure_width(std::string_view text) const {
 
 bool decode_qpm_rgba(std::span<const uint8_t> raw, int &width, int &height,
                      std::vector<uint32_t> &rgba) {
-    const size_t limit = std::min<size_t>(raw.size(), 128);
-    std::string lines[3];
-    size_t pos = 0;
-    for (int k = 0; k < 3; ++k) {
-        size_t nl = pos;
-        while (nl < limit && raw[nl] != '\n')
-            ++nl;
-        if (nl >= limit)
-            return false;
-        lines[k].assign(reinterpret_cast<const char *>(raw.data() + pos), nl - pos);
-        pos = nl + 1;
+    QpmHeader header;
+    if (!read_qpm_header(raw, header)) {
+        return false;
     }
-    if (lines[0] != "Q8" && lines[0] != "M8" && lines[0] != "Q6")
+    const std::string &kind = header.lines[0];
+    if (kind != "Q8" && kind != "M8" && kind != "Q6") {
         return false;
-    std::istringstream ds(lines[1]);
-    int w = 0, h = 0;
-    if (!(ds >> w >> h) || w <= 0 || h <= 0 || w > 1024 || h > 1024)
+    }
+    std::istringstream ds(header.lines[1]);
+    int w = 0;
+    int h = 0;
+    if (!(ds >> w >> h) || w <= 0 || h <= 0 || w > kMaxImageSide || h > kMaxImageSide) {
         return false;
-
-    const size_t pixel_count = size_t(w) * size_t(h);
-    rgba.resize(pixel_count);
-    if (lines[0] == "Q6") {
-        if (raw.size() - pos < pixel_count * 4)
+    }
+    rgba.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
+    if (kind == "Q6") {
+        if (!decode_direct(raw, header.pixel_offset, rgba)) {
             return false;
-        for (size_t i = 0; i < pixel_count; ++i) {
-            const uint8_t *p = raw.data() + pos + i * 4;
-            rgba[i] = uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) |
-                      (uint32_t(p[3]) << 24);
         }
     } else {
-        int maxval = 255, colors = 256;
-        char kind = 'v';
-        {
-            std::istringstream cs(lines[2]);
-            if (cs >> maxval >> kind >> colors) {
-                if (colors <= 0 || colors > 256)
-                    return false;
-            } else {
-                colors = 256;
-            }
-        }
-        const size_t pal_bytes = size_t(colors) * 4u;
-        if (raw.size() - pos < pal_bytes + pixel_count)
+        const auto colors = palette_colors(header.lines[2]);
+        if (!colors || !decode_indexed(raw, header.pixel_offset, *colors, rgba)) {
             return false;
-        uint32_t palette[256]{};
-        const uint8_t *pal = raw.data() + pos;
-        for (int i = 0; i < colors; ++i) {
-            const uint8_t *p = pal + i * 4;
-            palette[i] = uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) |
-                         (uint32_t(p[3]) << 24);
         }
-        const uint8_t *idx = pal + pal_bytes;
-        for (size_t i = 0; i < pixel_count; ++i)
-            rgba[i] = palette[idx[i]];
     }
     width = w;
     height = h;
@@ -123,31 +251,35 @@ bool decode_qpm_rgba(std::span<const uint8_t> raw, int &width, int &height,
 
 bool extract_p4ck_entry(const PakReader &read, uint64_t pak_size, std::string_view name,
                         std::vector<uint8_t> &out) {
-    if (!read || pak_size < 12)
+    if (!read || pak_size < kPackHeaderBytes) {
         return false;
-    uint8_t hdr[12];
-    if (!read(0, hdr, sizeof(hdr)) || std::memcmp(hdr, "P4CK", 4) != 0)
+    }
+    std::array<uint8_t, kPackHeaderBytes> hdr{};
+    if (!read(0, hdr.data(), hdr.size()) || std::memcmp(hdr.data(), "P4CK", 4) != 0) {
         return false;
-    const uint32_t start = rd32(hdr + 4);
-    const uint32_t length = rd32(hdr + 8);
-    if (start < 12 || uint64_t(start) + length > pak_size || length == 0 ||
-        length > 8u * 1024u * 1024u || (length % 60) != 0)
+    }
+    const uint32_t start = rd32(hdr.data() + 4);
+    const uint32_t length = rd32(hdr.data() + 8);
+    if (start < kPackHeaderBytes || uint64_t(start) + length > pak_size || length == 0 ||
+        length > kPackDirectoryMax || (length % kPackRecordBytes) != 0) {
         return false;
+    }
     std::vector<uint8_t> dir(length);
-    if (!read(start, dir.data(), dir.size()))
+    if (!read(start, dir.data(), dir.size())) {
         return false;
-    for (size_t off = 0; off < dir.size(); off += 60) {
-        const uint8_t *rec = dir.data() + off;
-        const void *nul = std::memchr(rec, 0, 48);
-        const size_t nlen = nul ? size_t(static_cast<const uint8_t *>(nul) - rec) : 48;
-        if (std::string_view(reinterpret_cast<const char *>(rec), nlen) != name)
+    }
+    for (size_t off = 0; off < dir.size(); off += kPackRecordBytes) {
+        const auto entry = match_pack_record(dir.data() + off, name);
+        if (!entry) {
             continue;
-        const uint32_t eoff = rd32(rec + 48);
-        const uint32_t unpacked = rd32(rec + 52);
-        const uint32_t compressed = rd32(rec + 56);
-        if (compressed != 0 || unpacked == 0 || unpacked > 4u * 1024u * 1024u || eoff < 12 ||
-            uint64_t(eoff) + unpacked > start)
+        }
+        const uint32_t eoff = (*entry)[0];
+        const uint32_t unpacked = (*entry)[1];
+        const uint32_t compressed = (*entry)[2];
+        if (compressed != 0 || unpacked == 0 || unpacked > kPackEntryMax ||
+            eoff < kPackHeaderBytes || uint64_t(eoff) + unpacked > start) {
             return false;
+        }
         out.resize(unpacked);
         return read(eoff, out.data(), out.size());
     }
@@ -156,79 +288,57 @@ bool extract_p4ck_entry(const PakReader &read, uint64_t pak_size, std::string_vi
 
 bool load_game_font_from_ram(const uint8_t *ram, size_t ram_size, uint32_t fonts_addr,
                              int font_index, std::span<const uint8_t> qpm_raw, GameFont &out) {
-    if (!ram || font_index < 0 || font_index >= 5)
+    if (ram == nullptr || font_index < 0 || font_index >= kMaxFontIndex) {
         return false;
+    }
     uint32_t font_off = 0;
-    if (!ram_range(ram_size, fonts_addr + uint32_t(font_index) * 24u, 24, font_off))
+    if (!ram_range(ram_size, fonts_addr + uint32_t(font_index) * kFontRecordBytes, kFontRecordBytes,
+                   font_off)) {
         return false;
+    }
     const uint8_t *f = ram + font_off;
     const uint32_t entries_addr = rd32(f + 0);
     const uint32_t extra_addr = rd32(f + 4);
     const uint32_t grid_addr = rd32(f + 8);
-    const int32_t height = static_cast<int32_t>(rd32(f + 12));
-    if (height <= 0 || height > 64)
-        return false;
-
+    const auto height = static_cast<int32_t>(rd32(f + 12));
     uint32_t entries_off = 0;
-    if (!ram_range(ram_size, entries_addr, 96u * 10u, entries_off))
+    if (height <= 0 || height > kMaxLineHeight ||
+        !ram_range(ram_size, entries_addr, GameFont::kGlyphCount * kGlyphRecordBytes,
+                   entries_off)) {
         return false;
-
+    }
     GameFont loaded;
     loaded.line_height = height;
-    if (!decode_qpm_rgba(qpm_raw, loaded.width, loaded.height, loaded.pixels))
+    if (!decode_qpm_rgba(qpm_raw, loaded.width, loaded.height, loaded.pixels)) {
         return false;
-
-    for (size_t i = 0; i < 96; ++i) {
-        const uint8_t *g = ram + entries_off + i * 10;
-        const uint16_t x1 = rd16(g + 0);
-        const uint16_t y1 = rd16(g + 2);
-        const uint16_t x2 = rd16(g + 4);
-        const uint16_t y2 = rd16(g + 6);
-        const int8_t yoff = static_cast<int8_t>(g[8]);
-        // Match textReset() in text/text.c: raw ELF FontChar stores inclusive (x1, y1, x2, y2).
-        const uint16_t gw = (x2 >= x1 && x2 < loaded.width) ? uint16_t(x2 - x1 + 1) : 0;
-        const uint16_t gh = (y2 >= y1 && y2 < loaded.height) ? uint16_t(y2 - y1 + 1) : 0;
-        if (gw > 0 && gh > 0 && x1 + gw <= loaded.width && y1 + gh <= loaded.height) {
-            loaded.glyphs[i] = {x1, y1, gw, gh, yoff};
-        }
     }
-
-    uint32_t extra_off = 0, grid_off = 0;
-    if (extra_addr && grid_addr &&
-        ram_range(ram_size, extra_addr, loaded.extra.size() * 4, extra_off) &&
-        ram_range(ram_size, grid_addr, loaded.grid.size() * 4, grid_off)) {
-        for (size_t i = 0; i < loaded.extra.size(); ++i)
-            loaded.extra[i] = static_cast<int32_t>(rd32(ram + extra_off + i * 4));
-        for (size_t i = 0; i < loaded.grid.size(); ++i)
-            loaded.grid[i] = static_cast<int32_t>(rd32(ram + grid_off + i * 4));
-        loaded.has_kerning = true;
-    }
-
+    read_glyphs(ram + entries_off, loaded);
+    read_kerning(ram, ram_size, extra_addr, grid_addr, loaded);
     out = std::move(loaded);
     return out.valid();
 }
 
-static uint64_t g_generation = 0;
-
 uint64_t game_font_generation() {
-    return g_generation;
+    return generation_counter();
 }
 
 void set_game_font(GameFont font) {
-    ++g_generation;
-    if (font.valid())
-        g_game_font = std::move(font);
-    else
-        g_game_font.reset();
+    ++generation_counter();
+    if (font.valid()) {
+        installed_font() = std::move(font);
+    } else {
+        installed_font().reset();
+    }
 }
 
 const GameFont *game_font() {
-    return g_game_font && g_game_font->valid() ? &*g_game_font : nullptr;
+    const auto &font = installed_font();
+    return font && font->valid() ? &*font : nullptr;
 }
 
 void clear_game_font() {
-    ++g_generation;
-    g_game_font.reset();
+    ++generation_counter();
+    installed_font().reset();
 }
 
 } // namespace dfs::ui

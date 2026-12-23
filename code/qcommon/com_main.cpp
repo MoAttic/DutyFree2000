@@ -1,21 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The process entry: parse the launch, then run the boot callback on a big stack.
 #include "com_public.h"
 #include <cstdio>
 
 namespace dfs {
+namespace {
+constexpr int kExitUsage = 2;
+constexpr int kExitBootFailed = 1;
+} // namespace
+
 int run(int argc, char **argv, size_t stack_bytes, int (*boot)(const Launch &)) {
-    auto args = argc > 1 ? parse_command({argv + 1, static_cast<size_t>(argc - 1)}) : std::nullopt;
+    const auto args =
+        argc > 1 ? parse_command({argv + 1, static_cast<size_t>(argc - 1)}) : std::nullopt;
     if (!args) {
-        std::fputs("usage: dutyfree2000 [--mod name] <program ELF> [syscalls.tsv] [disc image or "
-                   "directory]\n",
-                   stderr);
-        return 2;
+        (void)std::fputs(
+            "usage: dutyfree2000 [--mod name] <program ELF> [syscalls.tsv] [disc image "
+            "or directory]\n",
+            stderr);
+        return kExitUsage;
     }
     try {
         return sys::run(stack_bytes, [&] { return boot(*args); });
     } catch (const std::exception &error) {
-        std::fprintf(stderr, "boot: %s\n", error.what());
-        return 1;
+        (void)std::fprintf(stderr, "boot: %s\n", error.what());
+        return kExitBootFailed;
     }
 }
 } // namespace dfs

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The SPU2 register file, voice table, SPU RAM and stream track state the guest drives.
 #include "snd_public.h"
 #include <algorithm>
 #include <array>
@@ -12,43 +13,65 @@
 namespace {
 constexpr size_t kSpuRamSize = 2u << 20;
 constexpr uint32_t kSpuRamMask = static_cast<uint32_t>(kSpuRamSize - 1);
+constexpr unsigned kCores = 2;
+constexpr unsigned kVoices = 24;
+constexpr size_t kRegisterSlots = 0x2000;
+constexpr uint32_t kRegisterMask = 0x3ffe;
+constexpr uint32_t kRegisterLimit = 0x4000;
+constexpr uint32_t kSpuAddrMask = 0x1ffff0u;
+constexpr uint16_t kCommandSwitch = 2;
+constexpr uint16_t kRegKeyOn = 0x1500;
+constexpr uint16_t kRegKeyOff = 0x1600;
+constexpr uint16_t kRegEndx = 0x1700;
+constexpr uint16_t kRegSwitchMask = 0xfffe;
+constexpr uint32_t kRegMasterLeft = 0x0980u;
+constexpr uint32_t kRegMasterRight = 0x0a80u;
+constexpr unsigned kStreamStopped = 0;
+constexpr unsigned kStreamPaused = 1;
+constexpr unsigned kStreamPlaying = 2;
+constexpr uint32_t kStreamStepTicks = 20480;
+constexpr uint32_t kStreamVolumeDefault = 0x3fff3fffu;
+constexpr uint32_t kRegisterRecordMask = 0xf8c0;
+constexpr uint32_t kAddressRecordMask = 0xf0c0;
+constexpr uint32_t kAddressRecordBase = 0x2040;
+constexpr unsigned kVoiceMask = 31;
+constexpr unsigned kEffectBytes = 64;
 
+/** Everything the SPU2 model remembers between guest commands. */
 struct State {
-    std::array<std::array<uint32_t, 0x2000>, 2> regs{};
-    std::array<std::array<uint32_t, 0x2000>, 2> core_attr{};
-    std::array<std::array<uint8_t, 64>, 2> eff_attr{};
-    std::array<std::array<SoundVoiceState, 24>, 2> voices{};
-    std::array<uint32_t, 2> key_on{}, key_off{}, endx{};
+    std::array<std::array<uint32_t, kRegisterSlots>, kCores> regs{};
+    std::array<std::array<uint32_t, kRegisterSlots>, kCores> core_attr{};
+    std::array<std::array<uint8_t, kEffectBytes>, kCores> eff_attr{};
+    std::array<std::array<SoundVoiceState, kVoices>, kCores> voices{};
+    std::array<uint32_t, kCores> key_on{}, key_off{}, endx{};
     std::vector<uint8_t> spu_ram = std::vector<uint8_t>(kSpuRamSize, 0);
     uint32_t spu_addr = 0, transfer_size = 0;
-    uint32_t stream_volume = 0x3fff3fffu;
+    uint32_t stream_volume = kStreamVolumeDefault;
     uint32_t stream_position = 0;
     uint64_t stream_epoch = 1;
     std::string stream_track;
-    unsigned stream_state = 0; // 0 stopped, 1 paused, 2 playing
-} g;
+    unsigned stream_state = kStreamStopped;
+};
 
-void log_state(const char *scene) {
-    if (g.stream_track.find("1027.MSC") != std::string::npos)
-        scene = "front-end";
-    else if (g.stream_track.find("1015.MSC") != std::string::npos)
-        scene = "1935-tomb";
-    std::fprintf(stderr,
-                 "sound: scene=%s voices=%u spu_addr=0x%x transfer=%u stream=%s state=%u "
-                 "volume=0x%x position=%u\n",
-                 scene,
-                 (unsigned)__builtin_popcount(g.key_on[0]) +
-                     (unsigned)__builtin_popcount(g.key_on[1]),
-                 g.spu_addr, g.transfer_size, g.stream_track.c_str(), g.stream_state,
-                 g.stream_volume, g.stream_position);
+/** The one sound state, built on first use so its construction cannot throw during start up. */
+State &state() {
+    static State instance;
+    return instance;
 }
 
+/** The slot of a register in the per core register table. */
+size_t register_slot(uint32_t reg) {
+    return (reg & kRegisterMask) >> 1;
+}
+
+/** Starts the voices in the mask: marks them active and counts a key on for the mixer. */
 void set_key_on(unsigned core, uint32_t mask) {
+    State &g = state();
     g.key_on[core] |= mask;
     g.key_off[core] &= ~mask;
     g.endx[core] &= ~mask;
-    for (unsigned v = 0; v < 24; ++v) {
-        if (mask & (1u << v)) {
+    for (unsigned v = 0; v < kVoices; ++v) {
+        if ((mask & (1u << v)) != 0u) {
             SoundVoiceState &vs = g.voices[core][v];
             vs.active = true;
             ++vs.key_on_seq;
@@ -56,11 +79,13 @@ void set_key_on(unsigned core, uint32_t mask) {
     }
 }
 
+/** Releases the voices in the mask: marks them idle and counts a key off for the mixer. */
 void set_key_off(unsigned core, uint32_t mask) {
+    State &g = state();
     g.key_off[core] |= mask;
     g.key_on[core] &= ~mask;
-    for (unsigned v = 0; v < 24; ++v) {
-        if (mask & (1u << v)) {
+    for (unsigned v = 0; v < kVoices; ++v) {
+        if ((mask & (1u << v)) != 0u) {
             SoundVoiceState &vs = g.voices[core][v];
             vs.active = false;
             ++vs.key_off_seq;
@@ -68,51 +93,70 @@ void set_key_off(unsigned core, uint32_t mask) {
     }
 }
 
-void apply_reg_write(uint32_t reg, uint32_t value) {
-    unsigned core = reg & 1;
-    g.regs[core][(reg & 0x3ffe) >> 1] = value;
-    unsigned voice = (reg >> 1) & 31;
-    if (voice >= 24)
-        return;
-    SoundVoiceState &vs = g.voices[core][voice];
-    if ((reg & 0xf8c0) == 0x0000) {
-        switch ((reg >> 8) & 7) {
-        case 0:
-            vs.voll = static_cast<uint16_t>(value);
-            break;
-        case 1:
-            vs.volr = static_cast<uint16_t>(value);
-            break;
-        case 2:
-            vs.pitch = static_cast<uint16_t>(value);
-            break;
-        case 3:
-            vs.adsr1 = static_cast<uint16_t>(value);
-            break;
-        case 4:
-            vs.adsr2 = static_cast<uint16_t>(value);
-            break;
-        default:
-            break;
-        }
-    } else if ((reg & 0xf0c0) == 0x2040) {
-        switch ((reg >> 8) & 15) {
-        case 0:
-            vs.ssa = value & 0x1ffff0u;
-            break;
-        case 1:
-            vs.lsa = value & 0x1ffff0u;
-            vs.lsa_set = true;
-            break;
-        default:
-            break;
-        }
+/** Stores a write to the volume, pitch or envelope register that a record offset names. */
+void write_voice_register(SoundVoiceState &vs, uint32_t reg, uint32_t value) {
+    const auto half = static_cast<uint16_t>(value);
+    switch ((reg >> 8) & 7u) {
+    case 0:
+        vs.voll = half;
+        break;
+    case 1:
+        vs.volr = half;
+        break;
+    case 2:
+        vs.pitch = half;
+        break;
+    case 3:
+        vs.adsr1 = half;
+        break;
+    case 4:
+        vs.adsr2 = half;
+        break;
+    default:
+        break;
     }
 }
 
+/** Stores a write to the start or loop address of a voice. */
+void write_voice_address(SoundVoiceState &vs, uint32_t reg, uint32_t value) {
+    switch ((reg >> 8) & 15u) {
+    case 0:
+        vs.ssa = value & kSpuAddrMask;
+        break;
+    case 1:
+        vs.lsa = value & kSpuAddrMask;
+        vs.lsa_set = true;
+        break;
+    default:
+        break;
+    }
+}
+
+/** Stores a register write, and routes it to the voice it addresses when it is a voice register. */
+void apply_reg_write(uint32_t reg, uint32_t value) {
+    State &g = state();
+    const unsigned core = reg & 1u;
+    g.regs[core][register_slot(reg)] = value;
+    const unsigned voice = (reg >> 1) & kVoiceMask;
+    if (voice >= kVoices) {
+        return;
+    }
+    SoundVoiceState &vs = g.voices[core][voice];
+    if ((reg & kRegisterRecordMask) == 0x0000u) {
+        write_voice_register(vs, reg, value);
+    } else if ((reg & kAddressRecordMask) == kAddressRecordBase) {
+        write_voice_address(vs, reg, value);
+    }
+}
+
+/** Sign extends the 15 bit master volume of a register to 16 bits. */
+int16_t master_volume_value(uint32_t reg_value) {
+    return static_cast<int16_t>(static_cast<int16_t>((reg_value & 0x7fffu) << 1) >> 1);
+}
 } // namespace
 
 void sound_spu_reset() {
+    State &g = state();
     g.regs = {};
     g.core_attr = {};
     g.eff_attr = {};
@@ -126,83 +170,101 @@ void sound_spu_reset() {
 }
 
 void sound_command(uint16_t command, uint16_t reg, uint32_t value) {
-    if (command != 2) {
+    if (command != kCommandSwitch) {
         apply_reg_write(reg, value);
         return;
     }
-    const unsigned core = reg & 1;
-    g.regs[core][(reg & 0x3ffe) >> 1] = value;
-    if ((reg & 0xfffe) == 0x1500)
+    const unsigned core = reg & 1u;
+    state().regs[core][register_slot(reg)] = value;
+    if ((reg & kRegSwitchMask) == kRegKeyOn) {
         set_key_on(core, value);
-    if ((reg & 0xfffe) == 0x1600)
+    }
+    if ((reg & kRegSwitchMask) == kRegKeyOff) {
         set_key_off(core, value);
+    }
 }
 
 uint32_t sound_switch(uint16_t reg) {
-    const unsigned core = reg & 1;
-    switch (reg & 0xfffe) {
-    case 0x1500:
+    const State &g = state();
+    const unsigned core = reg & 1u;
+    switch (reg & kRegSwitchMask) {
+    case kRegKeyOn:
         return g.key_on[core];
-    case 0x1600:
+    case kRegKeyOff:
         return g.key_off[core];
-    case 0x1700:
+    case kRegEndx:
         return g.endx[core];
     default:
-        return sound_register(core, reg & 0x3ffe);
+        return sound_register(core, reg & kRegisterMask);
     }
 }
 
 void sound_set_attr(uint16_t reg, uint32_t value) {
-    g.core_attr[reg & 1][(reg & 0x3ffe) >> 1] = value;
+    state().core_attr[reg & 1u][register_slot(reg)] = value;
 }
+
 uint32_t sound_attr(uint16_t reg) {
-    return g.core_attr[reg & 1][(reg & 0x3ffe) >> 1];
+    return state().core_attr[reg & 1u][register_slot(reg)];
 }
+
 void sound_set_effect(unsigned core, const SoundEffect &effect) {
-    g.eff_attr.at(core) = effect;
+    state().eff_attr.at(core) = effect;
 }
+
 const SoundEffect &sound_effect(unsigned core) {
-    return g.eff_attr.at(core);
+    return state().eff_attr.at(core);
 }
+
 void sound_transfer(uint32_t address, uint32_t size) {
-    g.spu_addr = address + size;
-    g.transfer_size = size;
+    state().spu_addr = address + size;
+    state().transfer_size = size;
 }
+
 void sound_transfer_size(uint32_t size) {
-    g.transfer_size = size;
+    state().transfer_size = size;
 }
 
 void sound_track(const char *track) {
-    if (track)
+    State &g = state();
+    if (track != nullptr) {
         g.stream_track = track;
+    }
     g.stream_position = 0;
-    g.stream_state = 0;
+    g.stream_state = kStreamStopped;
     ++g.stream_epoch;
 }
+
 void sound_play(bool playing) {
-    g.stream_state = playing ? 2 : 1;
+    state().stream_state = playing ? kStreamPlaying : kStreamPaused;
 }
+
 bool sound_volume(uint32_t value) {
-    if (g.stream_volume == value)
+    State &g = state();
+    if (g.stream_volume == value) {
         return false;
+    }
     g.stream_volume = value;
     return true;
 }
+
 uint32_t sound_advance() {
-    if (!sound_stream_playing())
+    if (!sound_stream_playing()) {
         return 0;
-    ++g.stream_position;
-    return 20480;
+    }
+    ++state().stream_position;
+    return kStreamStepTicks;
 }
 
 void sound_spu_write(uint32_t spu_addr, const void *src, uint32_t size) {
-    if (!src || !size)
+    if (src == nullptr || size == 0) {
         return;
-    const uint8_t *p = static_cast<const uint8_t *>(src);
+    }
+    State &g = state();
+    const auto *p = static_cast<const uint8_t *>(src);
     uint32_t addr = spu_addr & kSpuRamMask;
     uint32_t left = size;
     while (left > 0) {
-        uint32_t chunk = std::min<uint32_t>(left, static_cast<uint32_t>(kSpuRamSize - addr));
+        const uint32_t chunk = std::min<uint32_t>(left, static_cast<uint32_t>(kSpuRamSize - addr));
         std::memcpy(g.spu_ram.data() + addr, p, chunk);
         p += chunk;
         left -= chunk;
@@ -211,65 +273,90 @@ void sound_spu_write(uint32_t spu_addr, const void *src, uint32_t size) {
 }
 
 void sound_reset() {
-    g = State{};
+    state() = State{};
 }
-uint32_t sound_voice_keys(unsigned c) {
-    return c < 2 ? g.key_on[c] : 0;
+
+uint32_t sound_voice_keys(unsigned core) {
+    return core < kCores ? state().key_on[core] : 0;
 }
-uint32_t sound_voice_endx(unsigned c) {
-    return c < 2 ? g.endx[c] : 0;
+
+uint32_t sound_voice_endx(unsigned core) {
+    return core < kCores ? state().endx[core] : 0;
 }
-uint32_t sound_register(unsigned c, unsigned r) {
-    return c < 2 && r < 0x4000 ? g.regs[c][(r & 0x3ffe) >> 1] : 0;
+
+uint32_t sound_register(unsigned core, unsigned reg) {
+    return core < kCores && reg < kRegisterLimit ? state().regs[core][register_slot(reg)] : 0;
 }
+
 uint32_t sound_spu_address() {
-    return g.spu_addr;
+    return state().spu_addr;
 }
+
 bool sound_stream_playing() {
-    return g.stream_state == 2;
+    return state().stream_state == kStreamPlaying;
 }
+
 unsigned sound_stream_state() {
-    return g.stream_state;
+    return state().stream_state;
 }
+
 uint32_t sound_stream_volume() {
-    return g.stream_volume;
+    return state().stream_volume;
 }
+
 const char *sound_stream_track() {
-    return g.stream_track.c_str();
+    return state().stream_track.c_str();
 }
+
 uint64_t sound_stream_epoch() {
-    return g.stream_epoch;
+    return state().stream_epoch;
 }
+
 const uint8_t *sound_spu_ram() {
-    return g.spu_ram.data();
+    return state().spu_ram.data();
 }
 
-const SoundVoiceState &sound_voice(unsigned c, unsigned v) {
+const SoundVoiceState &sound_voice(unsigned core, unsigned voice) {
     static const SoundVoiceState kEmpty{};
-    return (c < 2 && v < 24) ? g.voices[c][v] : kEmpty;
+    return (core < kCores && voice < kVoices) ? state().voices[core][voice] : kEmpty;
 }
 
-void sound_voice_ended(unsigned c, unsigned v) {
-    if (c >= 2 || v >= 24)
+void sound_voice_ended(unsigned core, unsigned voice) {
+    if (core >= kCores || voice >= kVoices) {
         return;
-    g.endx[c] |= (1u << v);
-    g.key_on[c] &= ~(1u << v);
-    g.voices[c][v].active = false;
+    }
+    State &g = state();
+    g.endx[core] |= (1u << voice);
+    g.key_on[core] &= ~(1u << voice);
+    g.voices[core][voice].active = false;
 }
 
-void sound_core_master_volume(unsigned c, int16_t &left, int16_t &right) {
-    if (c >= 2) {
+void sound_core_master_volume(unsigned core, int16_t &left, int16_t &right) {
+    if (core >= kCores) {
         left = 0;
         right = 0;
         return;
     }
-    auto s15 = [](uint32_t v) -> int16_t {
-        return static_cast<int16_t>(static_cast<int16_t>((v & 0x7fffu) << 1) >> 1);
-    };
-    left = s15(g.regs[c][(0x0980u & 0x3ffeu) >> 1]);
-    right = s15(g.regs[c][(0x0a80u & 0x3ffeu) >> 1]);
+    const State &g = state();
+    left = master_volume_value(g.regs[core][register_slot(kRegMasterLeft)]);
+    right = master_volume_value(g.regs[core][register_slot(kRegMasterRight)]);
 }
 
 void sound_log_state(const char *scene) {
-    log_state(scene ? scene : "unknown");
+    const State &g = state();
+    if (scene == nullptr) {
+        scene = "unknown";
+    }
+    if (g.stream_track.find("1027.MSC") != std::string::npos) {
+        scene = "front-end";
+    } else if (g.stream_track.find("1015.MSC") != std::string::npos) {
+        scene = "1935-tomb";
+    }
+    const unsigned voices = static_cast<unsigned>(__builtin_popcount(g.key_on[0])) +
+                            static_cast<unsigned>(__builtin_popcount(g.key_on[1]));
+    (void)std::fprintf(stderr,
+                       "sound: scene=%s voices=%u spu_addr=0x%x transfer=%u stream=%s state=%u "
+                       "volume=0x%x position=%u\n",
+                       scene, voices, g.spu_addr, g.transfer_size, g.stream_track.c_str(),
+                       g.stream_state, g.stream_volume, g.stream_position);
 }
