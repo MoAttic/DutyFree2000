@@ -3,6 +3,8 @@
  *  submitted every frame and drawn in order with what the guest draws. Nothing here has a fixed
  *  count: storage grows with use. Handles stay valid until registry_clear. Thread safe. */
 #pragma once
+#include "sys/sys_interp.h"
+#include "sys/sys_overlay.h"
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -67,7 +69,7 @@ uint64_t registry_epoch();
 struct Quad {
     float x = 0, y = 0, width = 0, height = 0;
     float src_x = 0, src_y = 0, src_width = 0, src_height = 0;
-    float color[4] = {1, 1, 1, 1};
+    float color[sys::kColorChannels] = {1, 1, 1, 1};
 };
 
 /** A world vertex: position, texture coordinate in 0 to 1 of the material's texture, and color. */
@@ -76,7 +78,9 @@ struct Vertex {
     float u = 0, v = 0;
     float r = 1, g = 1, b = 1, a = 1;
 };
-static_assert(sizeof(Vertex) == 9 * sizeof(float), "Vertex is compared as bytes");
+/** How many floats one world vertex holds: position, texture coordinate and color. */
+inline constexpr size_t kVertexFloats = 9;
+static_assert(sizeof(Vertex) == kVertexFloats * sizeof(float), "Vertex is compared as bytes");
 
 /** Names a registered mesh. */
 using MeshHandle = uint32_t;
@@ -107,8 +111,8 @@ enum class Cull : uint8_t { None, Back, Front };
 struct MeshDraw {
     MeshHandle mesh = kNoMesh;
     MaterialHandle material = kNoMaterial;
-    float model[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    float view_projection[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float model[sys::kMatrixFloats] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float view_projection[sys::kMatrixFloats] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     Cull cull = Cull::Back;
 };
 

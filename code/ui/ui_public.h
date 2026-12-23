@@ -46,8 +46,15 @@ struct MenuRenderer {
               std::optional<MenuPoint> cursor);
 
   private:
-    /** Draws a string with the canonical font at a horizontal and vertical glyph scale. */
-    void draw_canonical(int x, int y, float sx, float sy, std::string_view text, uint32_t color);
+    /** Where a canonical string starts and the horizontal and vertical scale of its glyphs. */
+    struct GlyphPlace {
+        int x;
+        int y;
+        float sx;
+        float sy;
+    };
+    /** Draws a string with the canonical font at a place and a glyph scale. */
+    void draw_canonical(GlyphPlace place, std::string_view text, uint32_t color);
     /** Draws the move, confirm and back prompts for an input family. */
     void prompts(InputFamily family, int x, int y, int scale, uint32_t color);
 };

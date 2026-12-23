@@ -8,12 +8,19 @@
 #include <variant>
 #include <vector>
 
+/** How many channels one palette entry or direct pixel has: red, green, blue and alpha. */
+inline constexpr size_t kTextureChannels = 4;
+/** How many neighbor links one widget has: up, down, left and right. */
+inline constexpr size_t kWidgetLinks = 4;
+/** How many header words a layout page leads with. */
+inline constexpr size_t kLayoutHeaderWords = 4;
+
 /** One UI texture with its mip levels, either direct RGBA or indexed through a palette. */
 struct UiTexture {
     uint32_t width, height, levels;
     // Palette entries and direct pixels use the disc's RGBA channel order and GS alpha.
     // Indexed levels contain one byte per pixel and follow one another, largest first.
-    std::vector<std::array<uint8_t, 4>> palette;
+    std::vector<std::array<uint8_t, kTextureChannels>> palette;
     std::vector<uint8_t> pixels;
 };
 
@@ -39,13 +46,13 @@ struct UiWidget {
     uint32_t text;
     uint16_t flags, id, item_flags;
     uint32_t data_ref;
-    std::array<uint16_t, 4> direction;
+    std::array<uint16_t, kWidgetLinks> direction;
 };
 
 /** A UI page: its header words and its widgets. */
 struct UiLayout {
     // Static page or menu header and inline widgets. Addresses are identifiers.
-    std::array<uint32_t, 4> header;
+    std::array<uint32_t, kLayoutHeaderWords> header;
     std::vector<UiWidget> items;
 };
 

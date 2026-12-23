@@ -14,6 +14,12 @@ constexpr int kCapPadding = 8;
 constexpr size_t kMaxLabelChars = 5;
 constexpr int kRimRow = 1;
 constexpr int kSteelBottomRows = 10;
+constexpr int kSteelGrayTop = 111;
+constexpr int kSteelGrayStep = 5;
+constexpr int kSteelGreenLift = 10;
+constexpr int kSteelBlueLift = 17;
+constexpr uint8_t kOpaqueAlpha = 255;
+constexpr size_t kAlphaIndex = kPixelChannels - 1;
 constexpr Rgba8 kCapOutline = {25, 29, 33, 255};
 constexpr Rgba8 kCapHighlight = {169, 183, 193, 255};
 constexpr Rgba8 kCapLowerBody = {41, 48, 54, 255};
@@ -48,8 +54,9 @@ constexpr Rgba8 steel_pixel(int y, bool rim) {
     if (y >= kSteelBottomRows) {
         return kCapLowerBody;
     }
-    const auto gray = static_cast<uint8_t>(111 - 5 * y);
-    return {gray, static_cast<uint8_t>(gray + 10), static_cast<uint8_t>(gray + 17), 255};
+    const auto gray = static_cast<uint8_t>(kSteelGrayTop - kSteelGrayStep * y);
+    return {gray, static_cast<uint8_t>(gray + kSteelGreenLift),
+            static_cast<uint8_t>(gray + kSteelBlueLift), kOpaqueAlpha};
 }
 
 /** Builds the pixels of a cap slice of a width with the rim at the outside column. */
@@ -128,8 +135,8 @@ PromptImage steel_cap(std::string_view label) {
     return image;
 }
 
-bool blit_prompt(const PromptImage &image, std::span<Rgba8> pixels, int width, int height, int x,
-                 int y) {
+bool blit_prompt(const PromptImage &image, const PromptSurface &surface, int x, int y) {
+    const auto [pixels, width, height] = surface;
     if (width <= 0 || height <= 0 ||
         static_cast<size_t>(height) > pixels.size() / static_cast<size_t>(width) ||
         image.width <= 0 || image.width > image.max_width) {
@@ -145,7 +152,7 @@ bool blit_prompt(const PromptImage &image, std::span<Rgba8> pixels, int width, i
             const auto pixel =
                 image.pixels[static_cast<size_t>(sy) * static_cast<size_t>(image.width) +
                              static_cast<size_t>(sx)];
-            if (dx >= 0 && dx < width && pixel[3] != 0) {
+            if (dx >= 0 && dx < width && pixel[kAlphaIndex] != 0) {
                 pixels[static_cast<size_t>(dy) * static_cast<size_t>(width) +
                        static_cast<size_t>(dx)] = pixel;
             }

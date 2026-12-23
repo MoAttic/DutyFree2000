@@ -47,8 +47,8 @@ struct TickRate {
         return ticks == o.ticks && per_ns == o.per_ns;
     }
 };
-inline constexpr TickRate kNtscRate{60000, 1001000000000ull};
-inline constexpr TickRate kPalRate{50, 1000000000ull};
+inline constexpr TickRate kNtscRate = {60000, 1001000000000ull};
+inline constexpr TickRate kPalRate = {50, 1000000000ull};
 /** Picks the guest rate of a video standard. */
 inline constexpr TickRate tick_rate(bool pal) {
     return pal ? kPalRate : kNtscRate;

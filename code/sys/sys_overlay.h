@@ -11,12 +11,17 @@
 #include <vector>
 
 namespace dfs::sys {
+/** How many channels a vertex color has: red, green, blue and alpha. */
+inline constexpr int kColorChannels = 4;
+/** The index of the alpha channel in a color. */
+inline constexpr int kAlphaChannel = 3;
+
 /** One textured rectangle. Position and size are in the design space of the frame. Source
  *  coordinates are normalized to the texture. */
 struct OverlayQuad {
     float x = 0, y = 0, width = 0, height = 0;
     float u0 = 0, v0 = 0, u1 = 0, v1 = 0;
-    float color[4] = {1, 1, 1, 1};
+    float color[kColorChannels] = {1, 1, 1, 1};
 };
 
 /** Quads drawn in order with one texture and blend. Key 0 draws untextured with the vertex color
@@ -99,10 +104,11 @@ class OverlayPainter {
     void append_quad(const OverlayQuad &q, Rect target, Scale scale) {
         const float x0 = float(target.x) + q.x * scale.x, y0 = float(target.y) + q.y * scale.y;
         const float x1 = x0 + q.width * scale.x, y1 = y0 + q.height * scale.y;
-        const OverlayVertex a{x0, y0, q.u0, q.v0, q.color[0], q.color[1], q.color[2], q.color[3]};
-        const OverlayVertex b{x1, y0, q.u1, q.v0, q.color[0], q.color[1], q.color[2], q.color[3]};
-        const OverlayVertex c{x1, y1, q.u1, q.v1, q.color[0], q.color[1], q.color[2], q.color[3]};
-        const OverlayVertex d{x0, y1, q.u0, q.v1, q.color[0], q.color[1], q.color[2], q.color[3]};
+        const float alpha = q.color[kAlphaChannel];
+        const OverlayVertex a{x0, y0, q.u0, q.v0, q.color[0], q.color[1], q.color[2], alpha};
+        const OverlayVertex b{x1, y0, q.u1, q.v0, q.color[0], q.color[1], q.color[2], alpha};
+        const OverlayVertex c{x1, y1, q.u1, q.v1, q.color[0], q.color[1], q.color[2], alpha};
+        const OverlayVertex d{x0, y1, q.u0, q.v1, q.color[0], q.color[1], q.color[2], alpha};
         vertices_.insert(vertices_.end(), {a, b, c, a, c, d});
     }
     /** Draws one run and returns false when it was empty or its texture could not upload. */

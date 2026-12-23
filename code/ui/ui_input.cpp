@@ -9,6 +9,7 @@ namespace dfs::ui {
 using enum sys::EventType;
 namespace {
 constexpr unsigned kPlayers = 4;
+constexpr size_t kMouseButtonSlots = 256;
 constexpr int kLeftButton = 1;
 constexpr int kRightButton = 3;
 constexpr int kLeftTriggerAxis = 4;
@@ -26,7 +27,7 @@ OptionsSettings *g_store = nullptr;
 std::array<uint32_t, kPlayers> g_menu_buttons{};
 std::array<bool, binding::mouse> g_keys{};
 int g_mouse_x = 0, g_mouse_y = 0;
-std::array<bool, 256> g_mouse_buttons{};
+std::array<bool, kMouseButtonSlots> g_mouse_buttons{};
 bool g_wheel_up = false, g_wheel_down = false;
 std::array<float, 2> g_mouse_look{};
 bool g_walk = false;
@@ -43,8 +44,8 @@ struct Translated {
 
 /** The device lists a menu step may change, kept to see whether the prompts need a new look. */
 struct DeviceSnapshot {
-    std::array<int, 4> devices;
-    std::array<bool, 4> plugged;
+    std::array<int, kInputPlayers> devices;
+    std::array<bool, kInputPlayers> plugged;
     int automatic;
 
     /** Captures the lists from the options. */
@@ -369,7 +370,7 @@ void sample_player(const TsOptions &options, unsigned player) {
     binding::Sample sample{g_keys,          g_mouse_buttons, g_mouse_look,
                            g_wheel_up,      g_wheel_down,    g_walk,
                            keyboard_active, pad != 0,        held & ~g_menu_buttons[player]};
-    std::copy_n(state.axes.begin(), 4, sample.axes);
+    std::copy_n(state.axes.begin(), kStickAxisCount, sample.axes);
     binding::apply(options, sample);
 }
 

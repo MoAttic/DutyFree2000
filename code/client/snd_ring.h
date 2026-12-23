@@ -123,6 +123,8 @@ class AudioRing {
 
   private:
     static constexpr unsigned kFractionBits = 32;
+    /** The mask that keeps the fraction of the read position and drops the whole frames. */
+    static constexpr uint64_t kFractionMask = 0xffffffffull;
     static constexpr unsigned kFillBits = 16;
     static constexpr size_t kBytesPerFrame = 4;
     static constexpr int64_t kMillion = 1000000;
@@ -170,7 +172,7 @@ class AudioRing {
             ++made;
             frac_ += step_;
             used += size_t(frac_ >> kFractionBits);
-            frac_ &= 0xffffffffull;
+            frac_ &= kFractionMask;
         }
         return made;
     }

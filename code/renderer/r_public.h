@@ -3,6 +3,7 @@
  *  the interpolation clock. One present loop serves every host through the sys Presenter. */
 #pragma once
 #include "sys/sys_gpu.h"
+#include "sys/sys_interp.h"
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
 #include <cstdint>
@@ -56,7 +57,7 @@ double interpolation_alpha();
 /** Writes the camera view matrix (16 floats, row major, the layout the guest look at writes)
  *  blended between the last two guest ticks at interpolation_alpha. A teleport or camera cut draws
  *  the current view. False before the first tick. */
-bool interpolated_view(float out[16]);
+bool interpolated_view(float out[sys::kMatrixFloats]);
 /** Turns the Resolution, Display Mode and VSync options into a window request. */
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
 /** The gameplay frame cap from the options, over the timing module's pacer. */

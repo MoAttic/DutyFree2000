@@ -26,6 +26,7 @@ constexpr uint32_t kKindLayout = 4;
 constexpr unsigned kWordBytes = 4;
 constexpr unsigned kHalfBytes = 2;
 constexpr unsigned kBitsPerByte = 8;
+constexpr size_t kMagicBytes = 4;
 
 /** Thrown inside the parser when the bytes are not a valid archive. */
 struct Invalid : std::exception {};
@@ -119,7 +120,7 @@ UiTexture read_texture(Reader &r) {
     check_texture_header(tex, colors);
     for (uint32_t i = 0; i < colors; ++i) {
         const auto p = r.take(kPaletteEntryBytes);
-        tex.palette.push_back({p[0], p[1], p[2], p[3]});
+        tex.palette.push_back({p[0], p[1], p[2], p[kTextureChannels - 1]});
     }
     const auto pixels = r.take(mip_chain_bytes(tex, colors));
     if (colors != 0 && colors < kMaxPaletteColors &&
@@ -230,7 +231,7 @@ std::optional<std::vector<UiAsset>> read_assets(Reader &reader, uint32_t count) 
 std::optional<std::vector<UiAsset>> parse_ui_archive(std::span<const uint8_t> bytes) {
     try {
         Reader reader(bytes);
-        if (reader.string(4) != "TSUI") {
+        if (reader.string(kMagicBytes) != "TSUI") {
             return std::nullopt;
         }
         const auto count = reader.count(kAssetRecordBytes);

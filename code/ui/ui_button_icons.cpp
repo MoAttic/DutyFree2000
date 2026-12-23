@@ -17,6 +17,15 @@ constexpr int kLetterLast = 8;
 constexpr int kLetterSide = 5;
 constexpr Rgba8 kIconRim = {96, 107, 116, 255};
 constexpr Rgba8 kIconFace = {32, 37, 42, 255};
+constexpr const char *kDpadLabel = "DPAD";
+constexpr Rgba8 kInkXboxA = {141, 233, 135, 255};
+constexpr Rgba8 kInkXboxB = {255, 126, 115, 255};
+constexpr Rgba8 kInkSwitch = {250, 249, 244, 255};
+constexpr Rgba8 kInkPs4Cross = {145, 203, 255, 255};
+constexpr Rgba8 kInkPs4Circle = {255, 149, 151, 255};
+constexpr Rgba8 kInkPs5 = {0xF0, 0xF2, 0xF6, 0xFF};
+constexpr Rgba8 kInkPs2Cross = {155, 161, 255, 255};
+constexpr Rgba8 kInkPs2Circle = {255, 122, 145, 255};
 
 /** What the name, vendor and product of a pad say about its family. Vendor words are little endian.
  */
@@ -69,27 +78,49 @@ PadIdentity identify(std::string_view guid, std::string_view name) {
     return id;
 }
 
+/** The vendor word of Sony pads, little endian. */
+constexpr std::string_view kSonyVendor = "4c05";
+
+/** True when the name or the Sony ids say a PS5 pad. */
+bool is_ps5(const PadIdentity &id) {
+    return id.has("dualsense") || id.has("ps5") ||
+           (id.vendor == kSonyVendor && id.product_is("e60c", "f20d"));
+}
+
+/** True when the name or the Sony ids say a PS4 pad. */
+bool is_ps4(const PadIdentity &id) {
+    return id.has("dualshock 4") || id.has("ps4") ||
+           (id.vendor == kSonyVendor && id.product_is("c405", "cc09"));
+}
+
+/** True when the name or the vendor says a Switch pad. */
+bool is_switch(const PadIdentity &id) {
+    return id.has("switch") || id.has("joy-con") || id.vendor == "7e05";
+}
+
+/** True when the name or the vendor says an Xbox pad. */
+bool is_xbox(const PadIdentity &id) {
+    return id.has("xbox") || id.has("xinput") || id.vendor == "5e04";
+}
+
 /** Guesses the family of a pad of unknown type from its name and USB ids. Defaults to Xbox. */
 InputFamily family_of_identity(const PadIdentity &id) {
-    constexpr std::string_view sony = "4c05";
     if (id.has("dualshock 2") || id.has("playstation 2") || id.has("ps2")) {
         return InputFamily::PS2;
     }
-    if (id.has("dualsense") || id.has("ps5") ||
-        (id.vendor == sony && id.product_is("e60c", "f20d"))) {
+    if (is_ps5(id)) {
         return InputFamily::PS5;
     }
-    if (id.has("dualshock 4") || id.has("ps4") ||
-        (id.vendor == sony && id.product_is("c405", "cc09"))) {
+    if (is_ps4(id)) {
         return InputFamily::PS4;
     }
-    if (id.has("switch") || id.has("joy-con") || id.vendor == "7e05") {
+    if (is_switch(id)) {
         return InputFamily::SWITCH;
     }
-    if (id.has("xbox") || id.has("xinput") || id.vendor == "5e04") {
+    if (is_xbox(id)) {
         return InputFamily::XBOX;
     }
-    return id.vendor == sony ? InputFamily::PS2 : InputFamily::XBOX;
+    return id.vendor == kSonyVendor ? InputFamily::PS2 : InputFamily::XBOX;
 }
 
 /** Draws a round pad button with a letter inside it in the given ink. */
@@ -148,16 +179,13 @@ InputFamily MenuDevices::port_family(unsigned port) const {
 const PromptImage &button_icon(InputFamily family, MenuPrompt prompt) {
     static const std::array atlas{
         std::array{steel_cap("ARROW"), steel_cap("ENTER"), steel_cap("ESC")},
-        std::array{steel_cap("DPAD"), pad_icon('A', {141, 233, 135, 255}),
-                   pad_icon('B', {255, 126, 115, 255})},
-        std::array{steel_cap("DPAD"), pad_icon('A', {250, 249, 244, 255}),
-                   pad_icon('B', {250, 249, 244, 255})},
-        std::array{steel_cap("DPAD"), pad_icon('X', {145, 203, 255, 255}),
-                   pad_icon('O', {255, 149, 151, 255})},
-        std::array{steel_cap("DPAD"), pad_icon('X', {0xF0, 0xF2, 0xF6, 0xFF}),
-                   pad_icon('O', {0xF0, 0xF2, 0xF6, 0xFF})},
-        std::array{steel_cap("DPAD"), pad_icon('X', {155, 161, 255, 255}),
-                   pad_icon('O', {255, 122, 145, 255})},
+        std::array{steel_cap(kDpadLabel), pad_icon('A', kInkXboxA), pad_icon('B', kInkXboxB)},
+        std::array{steel_cap(kDpadLabel), pad_icon('A', kInkSwitch), pad_icon('B', kInkSwitch)},
+        std::array{steel_cap(kDpadLabel), pad_icon('X', kInkPs4Cross),
+                   pad_icon('O', kInkPs4Circle)},
+        std::array{steel_cap(kDpadLabel), pad_icon('X', kInkPs5), pad_icon('O', kInkPs5)},
+        std::array{steel_cap(kDpadLabel), pad_icon('X', kInkPs2Cross),
+                   pad_icon('O', kInkPs2Circle)},
     };
     return atlas[static_cast<unsigned>(family)][static_cast<unsigned>(prompt)];
 }

@@ -50,6 +50,24 @@ struct Rect {
     int x, y, w, h;
 };
 struct OverlayFrame;
+/** The width of a 16 by 9 picture in aspect units. */
+inline constexpr int kWideAspectWidth = 16;
+/** The height of a 16 by 9 picture in aspect units. */
+inline constexpr int kWideAspectHeight = 9;
+/** The width of the widest picture that is still centered, 32 by 9, in aspect units. */
+inline constexpr int kUltrawideAspectWidth = 32;
+/** The width of the original 4 by 3 picture in aspect units. */
+inline constexpr float kBaseAspectWidth = 4.0f;
+/** The height of the original 4 by 3 picture in aspect units. */
+inline constexpr float kBaseAspectHeight = 3.0f;
+/** The brightness factor that leaves the picture as it is. */
+inline constexpr uint8_t kBrightnessFull = 255;
+/** How many stick axes a presenter reports back. */
+inline constexpr size_t kNativeStickAxes = 4;
+/** The value a stick axis reports at rest, halfway through its byte range. */
+inline constexpr int kNativeStickCenter = 128;
+/** How many axes one gamepad reports. */
+inline constexpr size_t kPadAxisCount = 6;
 /** Places the displayed frame in an output: the whole output, or the largest 16 by 9 area centered
  *  in it. */
 inline Rect fit_output(Size output, bool widescreen) {
@@ -58,8 +76,12 @@ inline Rect fit_output(Size output, bool widescreen) {
     if (widescreen) {
         // Narrower than 16 by 9 letterboxes to 16 by 9. Wider fills the output up to 32 by 9, then
         // pillarboxes.
-        dest.w = width < height * 32 / 9 ? width : height * 32 / 9;
-        dest.h = height < width * 9 / 16 ? height : width * 9 / 16;
+        dest.w = width < height * kUltrawideAspectWidth / kWideAspectHeight
+                     ? width
+                     : height * kUltrawideAspectWidth / kWideAspectHeight;
+        dest.h = height < width * kWideAspectHeight / kWideAspectWidth
+                     ? height
+                     : width * kWideAspectHeight / kWideAspectWidth;
         dest.x = (width - dest.w) / 2;
         dest.y = (height - dest.h) / 2;
     }
@@ -72,7 +94,7 @@ inline float view_aspect_scale(Size output, bool widescreen) {
     if (!widescreen || dest.w <= 0 || dest.h <= 0) {
         return 1.0f;
     }
-    const float scale = float(dest.w) * 3.0f / (float(dest.h) * 4.0f);
+    const float scale = float(dest.w) * kBaseAspectHeight / (float(dest.h) * kBaseAspectWidth);
     return scale > 1.0f ? scale : 1.0f;
 }
 /** The lowest and highest Render Scale in percent. */
@@ -85,15 +107,17 @@ inline constexpr int kRenderScaleNativePercent = 100;
 struct Presentation {
     bool widescreen = false;                      /**< Fit the frame to a 16 by 9 area. */
     bool linear = false;                          /**< Filter the frame instead of sampling. */
-    uint8_t brightness = 255;                     /**< Shader factor, 255 leaves it as is. */
+    uint8_t brightness = kBrightnessFull;         /**< Shader factor, full leaves it as is. */
     int render_scale = kRenderScaleNativePercent; /**< Render Scale in percent of the GS targets. */
     bool operator==(const Presentation &) const = default;
 };
 /** What a presenter reports back after each frame: the pad as the game reads it and the window. */
 struct NativeInput {
-    uint16_t buttons{};                          /**< PS2 pad buttons held, one bit each. */
-    std::array<int, 4> axes{128, 128, 128, 128}; /**< Stick axes, 128 is centered. */
-    Size output{0, 0};                           /**< The window in pixels, zero when not known. */
+    uint16_t buttons{}; /**< PS2 pad buttons held, one bit each. */
+    std::array<int, kNativeStickAxes> axes{
+        kNativeStickCenter, kNativeStickCenter, kNativeStickCenter,
+        kNativeStickCenter}; /**< Stick axes, centered at rest. */
+    Size output{0, 0};       /**< The window in pixels, zero when not known. */
 };
 #ifdef __ANDROID__
 /** Gives the host the folder that holds settings, since the activity knows it and the process does
@@ -187,7 +211,7 @@ struct PadInfo {
 /** The buttons held and the six axes of one gamepad. */
 struct PadState {
     uint32_t buttons;
-    std::array<int16_t, 6> axes;
+    std::array<int16_t, kPadAxisCount> axes;
 };
 /** Counts the gamepads that are open. */
 int pad_count();

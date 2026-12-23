@@ -150,7 +150,7 @@ struct SoftCanvas {
             }
             ++drawn;
             const Tint color{tint(q.color[0]), tint(q.color[1]), tint(q.color[2]),
-                             tint(q.color[3])};
+                             tint(q.color[kAlphaChannel])};
             for (int y = placed.y0; y < placed.y1; ++y) {
                 draw_row(run, q, placed, y, color);
             }

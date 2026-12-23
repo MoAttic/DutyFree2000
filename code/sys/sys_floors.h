@@ -10,16 +10,18 @@
 
 namespace dfs::sys {
 
+/** The highest frame times and counts a window of frames may reach and still pass. */
 struct FloorCeilings {
     uint64_t worst_frame_ns, p99_frame_ns, hitches, underruns;
 };
 
+/** The ceilings of one named scenario for its startup window and its steady state. */
 struct ScenarioFloors {
     const char *scenario;
     FloorCeilings startup, steady;
 };
 
-// Bits of what a run broke.
+/** Bits that mark which ceilings a measured run broke. */
 enum FloorBreach : uint32_t {
     kBreachWorstFrame = 1,
     kBreachP99Frame = 2,
@@ -38,6 +40,7 @@ inline constexpr ScenarioFloors kHarnessFloors[] = {
     {"synthetic_stall250", {300 * kMs, 22 * kMs, 2, 0}, {22 * kMs, 22 * kMs, 0, 0}},
 };
 
+/** Looks up the ceilings of a scenario by name, or null when the table holds none. */
 inline const ScenarioFloors *find_floors(const char *scenario) {
     for (const auto &f : kHarnessFloors)
         if (!std::strcmp(f.scenario, scenario))
@@ -45,7 +48,7 @@ inline const ScenarioFloors *find_floors(const char *scenario) {
     return nullptr;
 }
 
-// The ceilings a measured window breaks, as FloorBreach bits, zero when it holds.
+/** Names the ceilings a measured window breaks as FloorBreach bits, zero when every one holds. */
 inline uint32_t check_floor(const FloorCeilings &ceiling, uint64_t worst_frame_ns,
                             uint64_t p99_frame_ns, uint64_t hitches, uint64_t underruns) {
     return (worst_frame_ns > ceiling.worst_frame_ns ? kBreachWorstFrame : 0u) |
@@ -53,13 +56,14 @@ inline uint32_t check_floor(const FloorCeilings &ceiling, uint64_t worst_frame_n
            (hitches > ceiling.hitches ? kBreachHitches : 0u) |
            (underruns > ceiling.underruns ? kBreachUnderruns : 0u);
 }
+/** Checks a telemetry window against a ceiling, taking its worst interval, p99 and hitches. */
 inline uint32_t check_floor(const FloorCeilings &ceiling, const FrameTelemetry::Window &window,
                             uint64_t underruns) {
     return check_floor(ceiling, window.interval.max, window.interval.p99, window.hitches,
                        underruns);
 }
 
-// True when next never sits above old in any ceiling: the only way a ceiling may change.
+/** True when next never sits above old in any ceiling, the only way a ceiling may change. */
 inline bool ceilings_only_move_down(const FloorCeilings &old, const FloorCeilings &next) {
     return next.worst_frame_ns <= old.worst_frame_ns && next.p99_frame_ns <= old.p99_frame_ns &&
            next.hitches <= old.hitches && next.underruns <= old.underruns;

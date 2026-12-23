@@ -35,7 +35,14 @@ constexpr uint32_t kRegisterRecordMask = 0xf8c0;
 constexpr uint32_t kAddressRecordMask = 0xf0c0;
 constexpr uint32_t kAddressRecordBase = 0x2040;
 constexpr unsigned kVoiceMask = 31;
-constexpr unsigned kEffectBytes = 64;
+constexpr unsigned kEffectBytes = kEffectBlockBytes;
+constexpr uint32_t kRecordFieldShift = 8;
+constexpr uint32_t kVoiceFieldMask = 7u;
+constexpr uint32_t kAddressFieldMask = 15u;
+constexpr uint32_t kFieldAdsr1 = 3;
+constexpr uint32_t kFieldAdsr2 = 4;
+constexpr uint32_t kVoiceRegisterBase = 0x0000u;
+constexpr uint32_t kMasterVolumeMask = 0x7fffu;
 
 /** Everything the SPU2 model remembers between guest commands. */
 struct State {
@@ -96,7 +103,7 @@ void set_key_off(unsigned core, uint32_t mask) {
 /** Stores a write to the volume, pitch or envelope register that a record offset names. */
 void write_voice_register(SoundVoiceState &vs, uint32_t reg, uint32_t value) {
     const auto half = static_cast<uint16_t>(value);
-    switch ((reg >> 8) & 7u) {
+    switch ((reg >> kRecordFieldShift) & kVoiceFieldMask) {
     case 0:
         vs.voll = half;
         break;
@@ -106,10 +113,10 @@ void write_voice_register(SoundVoiceState &vs, uint32_t reg, uint32_t value) {
     case 2:
         vs.pitch = half;
         break;
-    case 3:
+    case kFieldAdsr1:
         vs.adsr1 = half;
         break;
-    case 4:
+    case kFieldAdsr2:
         vs.adsr2 = half;
         break;
     default:
@@ -119,7 +126,7 @@ void write_voice_register(SoundVoiceState &vs, uint32_t reg, uint32_t value) {
 
 /** Stores a write to the start or loop address of a voice. */
 void write_voice_address(SoundVoiceState &vs, uint32_t reg, uint32_t value) {
-    switch ((reg >> 8) & 15u) {
+    switch ((reg >> kRecordFieldShift) & kAddressFieldMask) {
     case 0:
         vs.ssa = value & kSpuAddrMask;
         break;
@@ -142,7 +149,7 @@ void apply_reg_write(uint32_t reg, uint32_t value) {
         return;
     }
     SoundVoiceState &vs = g.voices[core][voice];
-    if ((reg & kRegisterRecordMask) == 0x0000u) {
+    if ((reg & kRegisterRecordMask) == kVoiceRegisterBase) {
         write_voice_register(vs, reg, value);
     } else if ((reg & kAddressRecordMask) == kAddressRecordBase) {
         write_voice_address(vs, reg, value);
@@ -151,7 +158,7 @@ void apply_reg_write(uint32_t reg, uint32_t value) {
 
 /** Sign extends the 15 bit master volume of a register to 16 bits. */
 int16_t master_volume_value(uint32_t reg_value) {
-    return static_cast<int16_t>(static_cast<int16_t>((reg_value & 0x7fffu) << 1) >> 1);
+    return static_cast<int16_t>(static_cast<int16_t>((reg_value & kMasterVolumeMask) << 1) >> 1);
 }
 } // namespace
 

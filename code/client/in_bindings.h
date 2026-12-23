@@ -5,6 +5,15 @@
 #include <span>
 #include <string>
 
+/** How many players keep a device assignment and a plug state. */
+inline constexpr size_t kInputPlayers = 4;
+/** How many actions each binding scheme lists. */
+inline constexpr size_t kBindableActions = 16;
+/** How many stick axes the guest pad has: right x, right y, left x and left y. */
+inline constexpr size_t kStickAxisCount = 4;
+/** How many default codes one action lists. */
+inline constexpr size_t kDefaultCodeSlots = 3;
+
 /** The input settings of the options menu: sensitivities, dead zones, devices and key bindings. */
 struct InputOptions {
     int automatic{};
@@ -14,9 +23,9 @@ struct InputOptions {
     int mouse_sensitivity{}, invert_y{}, raw_input{}, acceleration{}, accel_strength{}, smoothing{},
         vertical_ratio{};
     int walk_mode{}, weapon_wheel{}, number_keys{};
-    std::array<int, 4> devices{-1, -1, -1, -1};
-    std::array<bool, 4> plugged{true, true, true, true};
-    std::array<std::array<std::array<int, 2>, 16>, 2> bindings{};
+    std::array<int, kInputPlayers> devices{-1, -1, -1, -1};
+    std::array<bool, kInputPlayers> plugged{true, true, true, true};
+    std::array<std::array<std::array<int, 2>, kBindableActions>, 2> bindings{};
     bool operator==(const InputOptions &) const = default;
 };
 
@@ -49,9 +58,9 @@ struct StickAxis {
     int negative, positive, source;
 };
 /** The four stick axes in guest order: right x, right y, left x, left y. */
-extern const std::array<StickAxis, 4> sticks;
+extern const std::array<StickAxis, kStickAxisCount> sticks;
 /** The default codes of one action. Unused slots are zero. */
-using Codes = std::array<int, 3>;
+using Codes = std::array<int, kDefaultCodeSlots>;
 /** The default codes of an action for the keyboard scheme zero or the gamepad scheme one. */
 const Codes &defaults(unsigned scheme, unsigned action);
 /** The label the menu shows for a binding code. */
@@ -65,7 +74,7 @@ struct Sample {
     std::span<const float, 2> mouse_look;
     bool wheel_up, wheel_down, walk, keyboard_active, gamepad;
     uint32_t held;
-    int16_t axes[4]{};
+    int16_t axes[kStickAxisCount]{};
 };
 /** Turns a sample into the guest's pad buttons and axes through the player's options. */
 void apply(const InputOptions &options, const Sample &sample);

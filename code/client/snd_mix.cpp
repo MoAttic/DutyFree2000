@@ -51,6 +51,18 @@ constexpr size_t kBytesPerFrame = 4;
 constexpr int32_t kSampleMax = 32767;
 constexpr int32_t kSampleMin = -32768;
 constexpr int kVolumePercentMax = 100;
+constexpr uint16_t kSweepFlag = 0x8000u;
+constexpr uint16_t kLevelMask = 0x7fu;
+constexpr float kLevelMax = 127.0f;
+constexpr uint16_t kReleaseRateMask = 0x1fu;
+constexpr uint32_t kHalfWordMask = 0xffffu;
+constexpr unsigned kHalfWordBits = 16;
+constexpr unsigned kBitsPerByte = 8;
+constexpr size_t kWavWordBytes = 4;
+constexpr size_t kWavTagBytes = 8;
+constexpr uint8_t kNibbleMask = 0x0fu;
+constexpr unsigned kNibbleBits = 4;
+constexpr unsigned kNibbleSignBit = 8u;
 
 /** The playback state of one SPU2 voice that the mixer tracks between frames. */
 struct VoiceRuntime {
@@ -135,8 +147,8 @@ struct MasterGain {
 
 /** Converts a 15 bit SPU2 volume register to a gain, honoring the sweep flag as a plain level. */
 float s15_gain(uint16_t v) {
-    if ((v & 0x8000u) != 0u) {
-        return static_cast<float>(v & 0x7fu) / 127.0f;
+    if ((v & kSweepFlag) != 0u) {
+        return static_cast<float>(v & kLevelMask) / kLevelMax;
     }
     const auto sv = static_cast<int16_t>(static_cast<int16_t>(v << 1) >> 1);
     return static_cast<float>(sv) / kVolumeUnit;
@@ -159,18 +171,18 @@ void write_wav_header(FILE *f, uint32_t data_bytes) {
     constexpr uint32_t byte_rate = kSampleRateHz * block_align;
     const uint32_t riff_size = riff_overhead + data_bytes;
     (void)std::fseek(f, 0, SEEK_SET);
-    put_bytes(f, "RIFF", 4);
-    put_bytes(f, &riff_size, 4);
-    put_bytes(f, "WAVEfmt ", 8);
-    put_bytes(f, &fmt_size, 4);
+    put_bytes(f, "RIFF", kWavWordBytes);
+    put_bytes(f, &riff_size, kWavWordBytes);
+    put_bytes(f, "WAVEfmt ", kWavTagBytes);
+    put_bytes(f, &fmt_size, kWavWordBytes);
     put_bytes(f, &pcm, 2);
     put_bytes(f, &channels, 2);
-    put_bytes(f, &sample_rate, 4);
-    put_bytes(f, &byte_rate, 4);
+    put_bytes(f, &sample_rate, kWavWordBytes);
+    put_bytes(f, &byte_rate, kWavWordBytes);
     put_bytes(f, &block_align, 2);
     put_bytes(f, &bits, 2);
-    put_bytes(f, "data", 4);
-    put_bytes(f, &data_bytes, 4);
+    put_bytes(f, "data", kWavWordBytes);
+    put_bytes(f, &data_bytes, kWavWordBytes);
 }
 
 /** Finishes the dump file with its final header and closes it. */
@@ -382,7 +394,7 @@ void sync_stream_source() {
 
 /** The attack rate field of a voice's first ADSR register. */
 uint8_t attack_rate(const SoundVoiceState &vs) {
-    return static_cast<uint8_t>((vs.adsr1 >> 8) & 0x7fu);
+    return static_cast<uint8_t>((vs.adsr1 >> kBitsPerByte) & kLevelMask);
 }
 
 /** Starts a voice over on a new key on: the address, the history and the envelope reset. */
@@ -423,7 +435,7 @@ void sync_voices() {
 /** Moves a voice's envelope one sample. False when the release finished and the voice stopped. */
 bool step_envelope(VoiceRuntime &rt, const SoundVoiceState &vs) {
     if (rt.releasing) {
-        const auto rate = static_cast<float>(vs.adsr2 & 0x1fu);
+        const auto rate = static_cast<float>(vs.adsr2 & kReleaseRateMask);
         rt.env -= 1.0f / (kReleaseBaseSamples + rate * kReleaseStepSamples);
         if (rt.env <= 0.0f) {
             rt.env = 0.0f;
@@ -611,10 +623,9 @@ void account_frame(const StereoLevel &spu, const StereoLevel &str,
 
 /** The gains the stream volume register sets for the left and right channels. */
 StereoLevel stream_gain() {
-    constexpr unsigned half_bits = 16;
     const uint32_t volume = sound_stream_volume();
-    return {s15_gain(static_cast<uint16_t>(volume & 0xffffu)),
-            s15_gain(static_cast<uint16_t>((volume >> half_bits) & 0xffffu))};
+    return {s15_gain(static_cast<uint16_t>(volume & kHalfWordMask)),
+            s15_gain(static_cast<uint16_t>((volume >> kHalfWordBits) & kHalfWordMask))};
 }
 
 /** Appends a rendered block to the dump file, opening the file on first use. */
@@ -639,8 +650,8 @@ uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &h
     constexpr unsigned data_bytes = 14u;
     constexpr int32_t nibble_range = 16;
     constexpr unsigned pred_shift = 6u;
-    uint8_t shift = blk[0] & 0x0fu;
-    uint8_t filter = (blk[0] >> 4) & 0x0fu;
+    uint8_t shift = blk[0] & kNibbleMask;
+    uint8_t filter = (blk[0] >> kNibbleBits) & kNibbleMask;
     if (shift > max_shift) {
         shift = default_shift;
     }
@@ -652,10 +663,11 @@ uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &h
     const int32_t scale = 1 << (max_shift - shift);
     for (unsigned i = 0; i < data_bytes; ++i) {
         const uint8_t byte = blk[header_bytes + i];
-        const std::array<uint8_t, 2> nibs = {static_cast<uint8_t>(byte & 0x0fu),
-                                             static_cast<uint8_t>((byte >> 4) & 0x0fu)};
+        const std::array<uint8_t, 2> nibs = {
+            static_cast<uint8_t>(byte & kNibbleMask),
+            static_cast<uint8_t>((byte >> kNibbleBits) & kNibbleMask)};
         for (unsigned k = 0; k < 2u; ++k) {
-            const int32_t raw = (nibs[k] & 8u) != 0u
+            const int32_t raw = (nibs[k] & kNibbleSignBit) != 0u
                                     ? (static_cast<int32_t>(nibs[k]) - nibble_range)
                                     : static_cast<int32_t>(nibs[k]);
             const int32_t pred = (hist1 * f0 + hist2 * f1) >> pred_shift;

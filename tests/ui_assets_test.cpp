@@ -125,12 +125,12 @@ static void blit_checks() {
     assert(xbox.pixels != button_icon(InputFamily::PS5, MenuPrompt::Confirm).pixels);
     std::array<Rgba8, 16> pixels;
     pixels.fill({1, 2, 3, 4});
-    assert(blit_prompt(cap, pixels, 4, 4, 0, 0));
+    assert(blit_prompt(cap, {pixels, 4, 4}, 0, 0));
     assert(pixels[0] == (Rgba8{1, 2, 3, 4}));
     assert(pixels[1] == cap.pixels[1]);
-    assert(blit_prompt(xbox, pixels, 4, 4, -5, -5));
+    assert(blit_prompt(xbox, {pixels, 4, 4}, -5, -5));
     assert(pixels[5] == xbox.pixels[6 * xbox.width + 6]);
-    assert(!blit_prompt(xbox, pixels, 5, 4, 0, 0));
+    assert(!blit_prompt(xbox, {pixels, 5, 4}, 0, 0));
 }
 
 static void menu_checks() {

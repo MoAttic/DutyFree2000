@@ -373,14 +373,16 @@ static void build_overlay_follows_the_screen() {
     OptionsMenu menu(settings);
     // Nothing is shown outside gameplay or without the counter, and the registry keeps no draws for
     // it.
-    assert(build_overlay(&menu, false, true, {320, 240}, InputFamily::KBM, std::nullopt).empty());
-    assert(build_overlay(nullptr, true, false, {320, 240}, InputFamily::KBM, std::nullopt).empty());
+    assert(build_overlay(&menu, {false, true, {320, 240}, InputFamily::KBM, std::nullopt}).empty());
+    assert(
+        build_overlay(nullptr, {true, false, {320, 240}, InputFamily::KBM, std::nullopt}).empty());
     menu.open(OptionsContext::Main);
-    const auto shown = build_overlay(&menu, true, true, {640, 480}, InputFamily::KBM, std::nullopt);
+    const auto shown =
+        build_overlay(&menu, {true, true, {640, 480}, InputFamily::KBM, std::nullopt});
     assert(!shown.empty() && shown.design.w == 640 && shown.design.h == 480);
     // Draws from earlier calls are released, so storage follows what is on screen.
     for (int i = 0; i < 40; ++i)
-        build_overlay(&menu, true, true, {640, 480}, InputFamily::KBM, std::nullopt);
+        build_overlay(&menu, {true, true, {640, 480}, InputFamily::KBM, std::nullopt});
     assert(draw_count() < 3 * shown.runs.size() + 3);
     menu.close();
     dfs::ui::clear_game_font();

@@ -6,6 +6,11 @@
 
 using nlohmann::json;
 
+/** The settings.json keys of the three list settings that are not table fields. */
+static constexpr const char *kDevicesKey = "devices";
+static constexpr const char *kPluggedKey = "plugged";
+static constexpr const char *kBindingsKey = "bindings";
+
 /** Loads the named mod pack, or none when no name is given. Fails fast on a bad pack. */
 std::optional<dfs::ModPack> OptionsStore::select_mod(const std::filesystem::path &root,
                                                      const char *name) {
@@ -41,15 +46,16 @@ static bool valid(const TsOptions &value) {
     for (const auto &scheme : value.bindings)
         for (const auto &action : scheme)
             for (int code : action)
-                if (code < 0 || code > 65535)
+                if (code < 0 || code > TsOptions::default_binding)
                     return false;
     return true;
 }
 
 /** Writes every option as one settings.json document. */
 std::string options_to_json(const TsOptions &options) {
-    json value = {
-        {"devices", options.devices}, {"plugged", options.plugged}, {"bindings", options.bindings}};
+    json value = {{kDevicesKey, options.devices},
+                  {kPluggedKey, options.plugged},
+                  {kBindingsKey, options.bindings}};
     for (const auto &field : options_fields())
         value[field.key] = options.*field.member;
     for (const auto &text : options_texts())
@@ -57,6 +63,7 @@ std::string options_to_json(const TsOptions &options) {
     return value.dump(2) + '\n';
 }
 
+/** Reads a whole number that fits an int, or throws out_of_range. */
 static void decode(const json &value, int &out) {
     if (!value.is_number_integer() ||
         (value.is_number_unsigned() && value.get<uint64_t>() > std::numeric_limits<int>::max()))
@@ -66,14 +73,17 @@ static void decode(const json &value, int &out) {
         throw std::out_of_range("Invalid settings integer");
     out = static_cast<int>(number);
 }
+/** Reads a text value, or throws out_of_range when the value is not a string. */
 static void decode(const json &value, std::string &out) {
     if (!value.is_string())
         throw std::out_of_range("Invalid settings text");
     out = value.get<std::string>();
 }
+/** Reads a true or false value, and json throws when the value is not a boolean. */
 static void decode(const json &value, bool &out) {
     out = value.get<bool>();
 }
+/** Reads a list of exactly N items, or throws out_of_range for any other length. */
 template <class T, size_t N> static void decode(const json &value, std::array<T, N> &out) {
     if (!value.is_array() || value.size() != N)
         throw std::out_of_range("Invalid settings array");
@@ -98,12 +108,12 @@ bool options_from_json(const std::string &text, TsOptions &options) {
         for (const auto &entry : options_texts())
             if (value.contains(entry.key))
                 decode(value.at(entry.key), parsed.*entry.member);
-        if (value.contains("devices"))
-            decode(value.at("devices"), parsed.devices);
-        if (value.contains("plugged"))
-            decode(value.at("plugged"), parsed.plugged);
-        if (value.contains("bindings"))
-            decode(value.at("bindings"), parsed.bindings);
+        if (value.contains(kDevicesKey))
+            decode(value.at(kDevicesKey), parsed.devices);
+        if (value.contains(kPluggedKey))
+            decode(value.at(kPluggedKey), parsed.plugged);
+        if (value.contains(kBindingsKey))
+            decode(value.at(kBindingsKey), parsed.bindings);
         if (!valid(parsed))
             return false;
         options = parsed;

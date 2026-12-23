@@ -218,7 +218,7 @@ double interpolation_alpha() {
 }
 
 /** Blends the live camera at the interpolation alpha. */
-bool interpolated_view(float out[16]) {
+bool interpolated_view(float out[sys::kMatrixFloats]) {
     return sys::live_camera().view_at(static_cast<float>(interpolation_alpha()), out);
 }
 
@@ -541,7 +541,7 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     OptionsMenu *shown = draw_menu ? menu : nullptr;
     const auto view = host_overlay_view(s, size, output, shown);
     const auto quads =
-        build_overlay(shown, options.fps, gameplay, view.design, view.family, view.cursor);
+        build_overlay(shown, {options.fps != 0, gameplay, view.design, view.family, view.cursor});
     return show(display, placement, &quads);
 }
 

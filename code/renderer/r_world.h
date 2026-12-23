@@ -65,13 +65,13 @@ class WorldScene {
 WorldScene &world_scene();
 
 /** Writes a model matrix for row vectors from a pose: rotation then translation, local to world. */
-void model_from_pose(const sys::Pose &pose, float out[16]);
+void model_from_pose(const sys::Pose &pose, float out[sys::kMatrixFloats]);
 /** Writes a hor plus projection for row vectors, depth 0 at near to w at far. The vertical field
  *  of view in degrees stays put (zero or less is 60) and the horizontal one grows with
  *  aspect_scale, the widening over 4 by 3 that `sys::view_aspect_scale` gives: 1 for 4 by 3, 4/3
  *  for 16 by 9, 7/4 for 21 by 9. */
 void hor_plus_projection(float aspect_scale, float fov_degrees, float near_plane, float far_plane,
-                         float out[16]);
+                         float out[sys::kMatrixFloats]);
 
 /** The ob chunk layout of the native scene code: packets are 16 byte records starting at
  *  16 * packet_index, each led by a word whose low 15 bits count vertices and whose bit 15 ends the
@@ -79,7 +79,7 @@ void hor_plus_projection(float aspect_scale, float fov_degrees, float near_plane
  *  Each packet is a triangle strip and registers as one mesh. Equal packets share one handle. */
 struct ObChunk {
     std::vector<MeshHandle> meshes; // unique handles in first seen order
-    float bounds_min[3]{}, bounds_max[3]{};
+    float bounds_min[sys::kPositionComponents]{}, bounds_max[sys::kPositionComponents]{};
     uint32_t packets = 0;  // packets read, lifted or not
     uint32_t skipped = 0;  // under 3 vertices, non finite, or outside the buffers
     bool complete = false; // the end flag was reached inside both buffers
@@ -99,7 +99,7 @@ struct WorldRender {
  *  floats from hor_plus_projection). Submits nothing when there is no live camera or when nothing
  *  in the scene changed between the last two ticks, since the guest frame is already right. Draws
  *  are white, depth tested and written. */
-WorldRender render_interpolated_world(float alpha, const float proj[16],
+WorldRender render_interpolated_world(float alpha, const float proj[sys::kMatrixFloats],
                                       WorldScene &scene = world_scene());
 
 /** The callback a native world registers to refresh its draws at each extra present. */

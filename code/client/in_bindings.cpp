@@ -33,29 +33,29 @@ struct CodeLabel {
 };
 
 /** The labels of the codes that have a fixed name. */
-constexpr std::array<CodeLabel, 23> kCodeLabels{{{0, "Empty"},
-                                                 {Enter, "Enter"},
-                                                 {Esc, "Esc"},
-                                                 {Backspace, "Backspace"},
-                                                 {Tab, "Tab"},
-                                                 {Space, "Space"},
-                                                 {Right, "Right"},
-                                                 {Left, "Left"},
-                                                 {Down, "Down"},
-                                                 {Up, "Up"},
-                                                 {KeypadEnter, "KP Enter"},
-                                                 {LeftCtrl, "LCtrl"},
-                                                 {LeftShift, "LShift"},
-                                                 {RightCtrl, "RCtrl"},
-                                                 {RightShift, "RShift"},
-                                                 {walk, "LAlt"},
-                                                 {mouse + 1, "LMB"},
-                                                 {mouse + 2, "MMB"},
-                                                 {mouse + 3, "RMB"},
-                                                 {wheel_up, "Wheel Up"},
-                                                 {wheel_down, "Wheel Down"},
-                                                 {lt, "LT"},
-                                                 {rt, "RT"}}};
+constexpr std::array<CodeLabel, 23> kCodeLabels = {{{0, "Empty"},
+                                                    {Enter, "Enter"},
+                                                    {Esc, "Esc"},
+                                                    {Backspace, "Backspace"},
+                                                    {Tab, "Tab"},
+                                                    {Space, "Space"},
+                                                    {Right, "Right"},
+                                                    {Left, "Left"},
+                                                    {Down, "Down"},
+                                                    {Up, "Up"},
+                                                    {KeypadEnter, "KP Enter"},
+                                                    {LeftCtrl, "LCtrl"},
+                                                    {LeftShift, "LShift"},
+                                                    {RightCtrl, "RCtrl"},
+                                                    {RightShift, "RShift"},
+                                                    {walk, "LAlt"},
+                                                    {mouse + 1, "LMB"},
+                                                    {mouse + 2, "MMB"},
+                                                    {mouse + 3, "RMB"},
+                                                    {wheel_up, "Wheel Up"},
+                                                    {wheel_down, "Wheel Down"},
+                                                    {lt, "LT"},
+                                                    {rt, "RT"}}};
 
 /** The USB scancode of a letter key. SDL uses HID usages even when the keyboard layout changes. */
 constexpr int letter(char key) noexcept {
@@ -186,10 +186,10 @@ float stick_value(const InputOptions &options, const Sample &s, const Probe &pro
 } // namespace
 
 /** The right x, right y, left x and left y sticks with their keys and pad sources. */
-const std::array<StickAxis, 4> sticks{{{letter('J'), letter('L'), 2},
-                                       {letter('I'), letter('K'), 3},
-                                       {letter('A'), letter('D'), 0},
-                                       {letter('W'), letter('S'), 1}}};
+const std::array<StickAxis, kStickAxisCount> sticks = {{{letter('J'), letter('L'), 2},
+                                                        {letter('I'), letter('K'), 3},
+                                                        {letter('A'), letter('D'), 0},
+                                                        {letter('W'), letter('S'), 1}}};
 
 const Codes &defaults(unsigned scheme, unsigned action) {
     // Rows follow options_actions. Gamepad offsets follow SDL_GameControllerButton.

@@ -16,8 +16,8 @@
 
 /** Where the menu was opened from, which decides its style and which rows are editable. */
 enum class OptionsContext { Unavailable, Main, Pause };
-// Mobile builds run full screen always, so the Display Mode row with Windowed and Fullscreen stays
-// hidden.
+/** The kind of host the menu runs on. Mobile builds run full screen always, so the Display Mode row
+ *  with Windowed and Fullscreen stays hidden. */
 enum class OptionsPlatform { Desktop, Mobile };
 /** The platform this binary was built for. */
 constexpr OptionsPlatform host_options_platform() {
@@ -64,8 +64,8 @@ struct OptionsText {
 const std::vector<OptionsField> &options_fields();
 /** The table of text settings, which hold paths and profile names for the developer switches. */
 const std::vector<OptionsText> &options_texts();
-/** The names of the 16 bindable actions in binding order. */
-const std::array<const char *, 16> &options_actions();
+/** The names of the bindable actions in binding order. */
+const std::array<const char *, kBindableActions> &options_actions();
 /** Converts the staged developer switches into the diagnostics the kernel and shims read. */
 dfs::sys::Diagnostics diagnostics_of(const TsOptions &options);
 

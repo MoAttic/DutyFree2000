@@ -137,8 +137,8 @@ static void load_canonical_font(const uint8_t *ram, size_t ram_size) {
     if (!dfs::ui::extract_p4ck_entry(reader, size, "textures/misc/font07.qpm", qpm))
         return;
     dfs::ui::GameFont font;
-    if (dfs::ui::load_game_font_from_ram(ram, ram_size, menus[options_version()].fonts, 1, qpm,
-                                         font))
+    const dfs::ui::GuestFontTables tables{ram, ram_size, menus[options_version()].fonts};
+    if (dfs::ui::load_game_font_from_ram(tables, 1, qpm, font))
         dfs::ui::set_game_font(std::move(font));
 }
 

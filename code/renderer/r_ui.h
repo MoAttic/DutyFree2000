@@ -52,7 +52,8 @@ class NativeQuadSink final : public ui::QuadSink {
         float x, y, w, h;
     };
     /** Adds one quad of a material, cut to the clip when one is set. */
-    void add(MaterialHandle material, sys::Rect dest, const Source &source, const float color[4]);
+    void add(MaterialHandle material, sys::Rect dest, const Source &source,
+             const float color[sys::kColorChannels]);
 
     sys::Size design_;
     bool clipped_ = false;
@@ -64,11 +65,19 @@ class NativeQuadSink final : public ui::QuadSink {
  *  epoch and handle, so a device uploads each once. The texels stay owned by the registry. */
 sys::OverlayFrame overlay_frame(std::span<const uint64_t> ids, sys::Size design);
 
+/** What the overlay of one frame shows besides the menu: the counter, the screen and the pad. */
+struct OverlayRequest {
+    bool fps;
+    bool in_gameplay;
+    sys::Size size;
+    InputFamily family;
+    std::optional<MenuPoint> cursor;
+};
+
 /** Builds the overlay for this frame: the options menu when it is open, else the frame counter
  *  during gameplay, else an empty frame. Draws older than two calls are released, so storage
  * follows what is on screen. */
-sys::OverlayFrame build_overlay(OptionsMenu *menu, bool fps, bool in_gameplay, sys::Size size,
-                                InputFamily family, std::optional<MenuPoint> cursor);
+sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request);
 
 /** Composites the overlay into a 0xAABBGGRR frame for a host with no GPU device. Returns the quads
  *  that reached a pixel. */

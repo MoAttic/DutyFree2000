@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_world.h"
 #include "sys/sys_display_modes.h"
+#include "sys/sys_public.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -21,7 +22,16 @@ constexpr uint32_t kMinStripVertices = 3;
 constexpr float kMaxFovDegrees = 179.0f;
 constexpr float kPi = 3.14159265358979f;
 /** The 4 by 3 aspect that an aspect scale of one stands for. */
-constexpr float kBaseAspect = 4.0f / 3.0f;
+constexpr float kBaseAspect = sys::kBaseAspectWidth / sys::kBaseAspectHeight;
+/** The indices a triangle takes in a list. */
+constexpr size_t kIndicesPerTriangle = 3;
+/** The degrees of a full turn, which turns a full field of view into a half angle in radians. */
+constexpr float kFullTurnDegrees = 360.0f;
+
+/** The float offset of a row and column in a row major 4 by 4 matrix. */
+constexpr int at(int row, int col) {
+    return row * sys::kMatrixSide + col;
+}
 
 /** Says whether two poses hold the same position and rotation. */
 bool same_pose(const sys::Pose &a, const sys::Pose &b) {
@@ -30,11 +40,11 @@ bool same_pose(const sys::Pose &a, const sys::Pose &b) {
 }
 
 /** Reads a 32 bit word at a byte offset, and false when it does not fit inside the span. */
-bool read_u32(std::span<const uint8_t> bytes, uint64_t at, uint32_t &out) {
-    if (at > bytes.size() || bytes.size() - at < sizeof out) {
+bool read_u32(std::span<const uint8_t> bytes, uint64_t offset, uint32_t &out) {
+    if (offset > bytes.size() || bytes.size() - offset < sizeof out) {
         return false;
     }
-    std::memcpy(&out, bytes.data() + at, sizeof out);
+    std::memcpy(&out, bytes.data() + offset, sizeof out);
     return true;
 }
 
@@ -51,7 +61,7 @@ bool read_strip(std::span<const uint8_t> vertices, uint64_t vertex, uint32_t cou
                 std::vector<Vertex> &strip) {
     bool finite = true;
     for (uint32_t i = 0; i < count; ++i) {
-        float p[3];
+        float p[sys::kPositionComponents];
         std::memcpy(p, vertices.data() + vertex + kVertexBytes * i, sizeof p);
         for (float f : p) {
             finite = finite && std::isfinite(f);
@@ -64,7 +74,7 @@ bool read_strip(std::span<const uint8_t> vertices, uint64_t vertex, uint32_t cou
 /** Turns a strip of count vertices into a triangle list with alternating winding. */
 std::vector<uint32_t> strip_indices(uint32_t count) {
     std::vector<uint32_t> indices;
-    indices.reserve(3ull * (count - 2));
+    indices.reserve(kIndicesPerTriangle * (count - 2));
     for (uint32_t i = 0; i + 2 < count; ++i) {
         if (i & 1u) {
             indices.insert(indices.end(), {i + 1, i, i + 2});
@@ -78,8 +88,8 @@ std::vector<uint32_t> strip_indices(uint32_t count) {
 /** Grows the chunk bounds to hold every vertex of a strip. */
 void grow_bounds(LiftState &lift, const std::vector<Vertex> &strip) {
     for (const Vertex &v : strip) {
-        const float p[3] = {v.x, v.y, v.z};
-        for (int k = 0; k < 3; ++k) {
+        const float p[sys::kPositionComponents] = {v.x, v.y, v.z};
+        for (int k = 0; k < sys::kPositionComponents; ++k) {
             lift.chunk.bounds_min[k] = lift.any ? std::fmin(lift.chunk.bounds_min[k], p[k]) : p[k];
             lift.chunk.bounds_max[k] = lift.any ? std::fmax(lift.chunk.bounds_max[k], p[k]) : p[k];
         }
@@ -121,21 +131,22 @@ bool scene_changed(const sys::Pose &start, const sys::Pose &end,
 }
 
 /** Multiplies a view by a projection, both 4 by 4 row major. */
-void multiply_matrices(const float view[16], const float proj[16], float out[16]) {
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
+void multiply_matrices(const float view[sys::kMatrixFloats], const float proj[sys::kMatrixFloats],
+                       float out[sys::kMatrixFloats]) {
+    for (int row = 0; row < sys::kMatrixSide; ++row) {
+        for (int col = 0; col < sys::kMatrixSide; ++col) {
             float s = 0;
-            for (int k = 0; k < 4; ++k) {
-                s += view[row * 4 + k] * proj[k * 4 + col];
+            for (int k = 0; k < sys::kMatrixSide; ++k) {
+                s += view[at(row, k)] * proj[at(k, col)];
             }
-            out[row * 4 + col] = s;
+            out[at(row, col)] = s;
         }
     }
 }
 
 /** Submits one mesh draw per bound entity and records how many were taken. */
 void submit_entities(const std::vector<WorldScene::Entity> &entities,
-                     const float view_projection[16], WorldRender &result) {
+                     const float view_projection[sys::kMatrixFloats], WorldRender &result) {
     MaterialDef fallback;
     fallback.depth_test = fallback.depth_write = true;
     const MaterialHandle default_material = register_material(fallback);
@@ -261,38 +272,39 @@ WorldScene &world_scene() {
 }
 
 /** Writes the model matrix of a pose: the transposed rotation, then the position in row 3. */
-void model_from_pose(const sys::Pose &p, float out[16]) {
-    const float x = p.rot[0], y = p.rot[1], z = p.rot[2], w = p.rot[3];
-    const float r[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
-                           {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
-                           {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)}};
+void model_from_pose(const sys::Pose &p, float out[sys::kMatrixFloats]) {
+    const float x = p.rot[0], y = p.rot[1], z = p.rot[2], w = p.rot[sys::kQuaternionW];
+    const float r[sys::kPositionComponents][sys::kPositionComponents] = {
+        {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
+        {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
+        {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)}};
     // A row vector times the transpose of the rotation, then the position in row 3.
-    for (int row = 0; row < 3; ++row) {
-        for (int col = 0; col < 3; ++col) {
-            out[row * 4 + col] = r[col][row];
+    for (int row = 0; row < sys::kPositionComponents; ++row) {
+        for (int col = 0; col < sys::kPositionComponents; ++col) {
+            out[at(row, col)] = r[col][row];
         }
-        out[row * 4 + 3] = 0.0f;
+        out[at(row, sys::kPositionComponents)] = 0.0f;
     }
-    for (int col = 0; col < 3; ++col) {
-        out[12 + col] = p.pos[col];
+    for (int col = 0; col < sys::kPositionComponents; ++col) {
+        out[sys::kTranslationOffset + col] = p.pos[col];
     }
-    out[15] = 1.0f;
+    out[sys::kMatrixFloats - 1] = 1.0f;
 }
 
 /** Writes a hor plus projection for row vectors, with the vertical field of view fixed. */
 void hor_plus_projection(float aspect_scale, float fov_degrees, float near_plane, float far_plane,
-                         float out[16]) {
+                         float out[sys::kMatrixFloats]) {
     const float fov =
         fov_degrees > 0.0f && fov_degrees < kMaxFovDegrees ? fov_degrees : sys::kDefaultFovDegrees;
     const float scale = aspect_scale >= 1.0f ? aspect_scale : 1.0f;
-    const float focal_y = 1.0f / std::tan(fov * kPi / 360.0f);
+    const float focal_y = 1.0f / std::tan(fov * kPi / kFullTurnDegrees);
     const float range = far_plane - near_plane;
-    std::memset(out, 0, 16 * sizeof(float));
-    out[0] = focal_y / (scale * kBaseAspect);
-    out[5] = focal_y;
-    out[10] = far_plane / range;
-    out[11] = 1.0f;
-    out[14] = -near_plane * far_plane / range;
+    std::memset(out, 0, sys::kMatrixFloats * sizeof(float));
+    out[at(0, 0)] = focal_y / (scale * kBaseAspect);
+    out[at(1, 1)] = focal_y;
+    out[at(2, 2)] = far_plane / range;
+    out[at(2, sys::kPositionComponents)] = 1.0f;
+    out[at(sys::kPositionComponents, 2)] = -near_plane * far_plane / range;
 }
 
 /** Lifts the strip packets of an ob chunk into registered meshes, stopping at the first packet
@@ -322,7 +334,8 @@ ObChunk lift_ob_chunk(std::span<const uint8_t> packets, std::span<const uint8_t>
 }
 
 /** Submits the camera and entities blended at alpha, when anything moved between the ticks. */
-WorldRender render_interpolated_world(float alpha, const float proj[16], WorldScene &scene) {
+WorldRender render_interpolated_world(float alpha, const float proj[sys::kMatrixFloats],
+                                      WorldScene &scene) {
     WorldRender result;
     auto &camera = sys::live_camera();
     sys::Pose start, end;
@@ -333,11 +346,11 @@ WorldRender render_interpolated_world(float alpha, const float proj[16], WorldSc
     if (!scene_changed(start, end, entities)) {
         return result;
     }
-    float view[16];
+    float view[sys::kMatrixFloats];
     if (!camera.view_at(alpha, view)) {
         return result;
     }
-    float view_projection[16];
+    float view_projection[sys::kMatrixFloats];
     multiply_matrices(view, proj, view_projection);
     submit_entities(entities, view_projection, result);
     return result;

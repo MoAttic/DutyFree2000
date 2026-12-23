@@ -3,10 +3,14 @@
 #include "in_bindings.h"
 #include "in_pointer.h"
 
-/** The buttons and sticks of one PS2 pad: a button mask and four axes with 128 at center. */
+/** The byte a stick axis reads at rest, halfway through its range. */
+inline constexpr uint8_t kStickCenterByte = 128;
+
+/** The buttons and sticks of one PS2 pad: a button mask and four axes centered at rest. */
 struct PadInput {
     uint16_t buttons = 0;
-    uint8_t axes[4] = {128, 128, 128, 128};
+    uint8_t axes[kStickAxisCount] = {kStickCenterByte, kStickCenterByte, kStickCenterByte,
+                                     kStickCenterByte};
 };
 /** Loads the scripted press list and returns its press count. Null uses the built in list. */
 int pad_script(const char *list, const char *window = nullptr);

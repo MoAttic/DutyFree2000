@@ -231,8 +231,8 @@ static int test_main() {
         g[8] = 1;
     }
     dfs::ui::GameFont loaded;
-    assert(
-        dfs::ui::load_game_font_from_ram(ram.data(), ram.size(), fonts_va, 1, extracted, loaded));
+    const dfs::ui::GuestFontTables tables{ram.data(), ram.size(), fonts_va};
+    assert(dfs::ui::load_game_font_from_ram(tables, 1, extracted, loaded));
     assert(loaded.width == 8 && loaded.height == 8 && loaded.glyphs['0' - 32].w == 6 &&
            loaded.glyphs['0' - 32].h == 6);
     dfs::ui::set_game_font(std::move(loaded));

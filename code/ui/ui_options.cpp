@@ -3,6 +3,7 @@
 #include "sys/sys_time.h"
 #include <algorithm>
 #include <limits>
+#include <span>
 #include <utility>
 
 /** Largest value of a whole number setting. */
@@ -13,6 +14,14 @@ static constexpr int kMaxFields = 1000000;
 static constexpr size_t ix(int index) {
     return static_cast<size_t>(index);
 }
+/** How many players the assignment rows cover. */
+static constexpr int kPlayerCount = static_cast<int>(kInputPlayers);
+/** How many bindable actions the action row cycles through. */
+static constexpr int kActionCount = static_cast<int>(kBindableActions);
+/** The rumble strength the identify row uses to show which device is which. */
+static constexpr int kIdentifyRumblePercent = 100;
+/** The message when a vibration test has no device to run on. */
+static constexpr const char *kNoVibration = "Vibration is unavailable";
 #define RANGE(page, name, label, initial, min, max, step)                                          \
     {                                                                                              \
         Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}                    \
@@ -26,9 +35,9 @@ static constexpr size_t ix(int index) {
     }
 #define TOGGLE(page, name, label, initial) CHOICE(page, name, label, initial, "Off", "On")
 
-/** Lists every numeric and choice setting once, so the menu and settings.json cannot drift. */
-const std::vector<OptionsField> &options_fields() {
-    static const std::vector<OptionsField> fields = {
+/** Lists the settings of the Display, Graphics and Interface pages. */
+static const std::vector<OptionsField> &video_fields() {
+    static const std::vector<OptionsField> rows = {
         CHOICE(Display, display_mode, "Display Mode", 0, "Windowed", "Borderless", "Fullscreen"),
         CHOICE(Display, resolution, "Resolution", 0, "Auto", "640x480", "1280x720", "1920x1080"),
         RANGE(Display, render_scale, "Render Scale", 100, 50, 200, 25),
@@ -45,6 +54,13 @@ const std::vector<OptionsField> &options_fields() {
         CHOICE(Interface, hud, "HUD Layout", 0, "Corners", "Centre"),
         TOGGLE(Interface, fps, "FPS Counter", 0),
         TOGGLE(Interface, cursor, "Menu Cursor", 0),
+    };
+    return rows;
+}
+
+/** Lists the settings of the Sound, Assign, Gamepad, Mouse and Keyboard pages. */
+static const std::vector<OptionsField> &control_fields() {
+    static const std::vector<OptionsField> rows = {
         RANGE(Sound, master, "Master Volume", 100, 0, 100, 5),
         RANGE(Sound, music, "Music Volume", 100, 0, 100, 5),
         RANGE(Sound, sfx, "SFX Volume", 100, 0, 100, 5),
@@ -67,6 +83,13 @@ const std::vector<OptionsField> &options_fields() {
         CHOICE(Keyboard, walk_mode, "Walk Mode", 0, "Hold", "Toggle"),
         CHOICE(Keyboard, weapon_wheel, "Weapon Wheel", 0, "Off", "Hold", "Toggle"),
         TOGGLE(Keyboard, number_keys, "Number Keys", 0),
+    };
+    return rows;
+}
+
+/** Lists the settings of the General, Hardware, Enhanced Interface and Cheats pages. */
+static const std::vector<OptionsField> &game_fields() {
+    static const std::vector<OptionsField> rows = {
         TOGGLE(General, skip_intro, "Skip Intro", 0),
         CHOICE(General, base_version, "Base Version", 0, "us-2.0", "us-1.1", "eu"),
         CHOICE(General, language, "Language", 0, "English", "French", "German", "Spanish",
@@ -77,6 +100,13 @@ const std::vector<OptionsField> &options_fields() {
         TOGGLE(EnhancedInterface, enhanced_menus, "Enhanced Menus", 0),
         TOGGLE(Cheats, cheats, "Enable Cheats", 0),
         TOGGLE(Cheats, unlocks, "Enable Unlocks", 0),
+    };
+    return rows;
+}
+
+/** Lists the settings of the Diagnostics page. */
+static const std::vector<OptionsField> &diagnostics_fields() {
+    static const std::vector<OptionsField> rows = {
         TOGGLE(Diagnostics, diag_realtime, "Realtime Clock", 1),
         TOGGLE(Diagnostics, diag_headless, "Headless", 0),
         RANGE(Diagnostics, diag_telemetry_fields, "Telemetry Fields", 0, 0, kMaxFields, 100),
@@ -94,11 +124,24 @@ const std::vector<OptionsField> &options_fields() {
         RANGE(Diagnostics, diag_checkpoint_limit, "Checkpoint Limit", 0, 0, kMaxInt, 1000000),
         TOGGLE(Diagnostics, diag_native_promote, "Native Promotion", 1),
     };
-    return fields;
+    return rows;
 }
 #undef TOGGLE
 #undef CHOICE
 #undef RANGE
+
+/** Lists every numeric and choice setting once, so the menu and settings.json cannot drift. */
+const std::vector<OptionsField> &options_fields() {
+    static const std::vector<OptionsField> fields = [] {
+        std::vector<OptionsField> all;
+        for (const auto *group :
+             {&video_fields(), &control_fields(), &game_fields(), &diagnostics_fields()}) {
+            all.insert(all.end(), group->begin(), group->end());
+        }
+        return all;
+    }();
+    return fields;
+}
 
 /** Lists the text settings that only settings.json can change. */
 const std::vector<OptionsText> &options_texts() {
@@ -145,9 +188,9 @@ dfs::sys::Diagnostics diagnostics_of(const TsOptions &options) {
     return out;
 }
 
-/** Names the 16 bindable actions in the order the binding table stores them. */
-const std::array<const char *, 16> &options_actions() {
-    static const std::array<const char *, 16> names{
+/** Names the bindable actions in the order the binding table stores them. */
+const std::array<const char *, kBindableActions> &options_actions() {
+    static const std::array<const char *, kBindableActions> names = {
         "Select", "L3", "R3", "Start", "Up",       "Right",  "Down",  "Left",
         "L2",     "R2", "L1", "R1",    "Triangle", "Circle", "Cross", "Square"};
     return names;
@@ -194,10 +237,9 @@ static const char *page_name(Page page) {
 
 /** Picks the full screen blue panel for the main menu and the dark overlay for the pause menu. */
 OptionsStyle OptionsMenu::style() const {
-    if (context_ == OptionsContext::Main) {
-        return {0x122036ff, 0x49cdefff, true};
-    }
-    return {0x161a20e8, 0xe6ad58ff, false};
+    static constexpr OptionsStyle main_style = {0x122036ff, 0x49cdefff, true};
+    static constexpr OptionsStyle pause_style = {0x161a20e8, 0xe6ad58ff, false};
+    return context_ == OptionsContext::Main ? main_style : pause_style;
 }
 
 /** Names the current page, with the context on the root page. */
@@ -241,12 +283,14 @@ void OptionsMenu::resolve(bool apply) {
     path_.pop_back();
 }
 
+/** Appends one row with its label, its value text, its action and its flags. */
 void OptionsMenu::add(std::vector<Row> &rows, std::string label, std::string value,
                       std::function<void(int)> action, RowFlags flags) {
     rows.push_back(
         {{std::move(label), std::move(value), flags.enabled, flags.adjustable}, std::move(action)});
 }
 
+/** Finds the device a player uses: the chosen one, or the automatic pick in player order. */
 int OptionsMenu::assigned_device(const TsOptions &options, int player) const {
     if (!options.automatic) {
         return options.devices[ix(player)];
@@ -257,67 +301,58 @@ int OptionsMenu::assigned_device(const TsOptions &options, int player) const {
     return player + 1;
 }
 
+/** Names the device at an index of the plugged list, or Unassigned when there is none. */
 std::string OptionsMenu::device_name(int device) const {
     return device >= 0 && size_t(device) < devices_.size() ? devices_[ix(device)] : "Unassigned";
 }
 
+namespace {
+/** The pages a parent page lists as rows, in menu order. */
+struct PageChildren {
+    Page parent;
+    std::span<const Page> children;
+};
+constexpr std::array<Page, 6> kRootChildren = {Page::Video, Page::Sound,    Page::Control,
+                                               Page::Game,  Page::Enhanced, Page::Cheats};
+constexpr std::array<Page, 3> kVideoChildren = {Page::Display, Page::Graphics, Page::Interface};
+constexpr std::array<Page, 3> kControlChildren = {Page::Assign, Page::Configure, Page::Bindings};
+constexpr std::array<Page, 3> kConfigureChildren = {Page::Gamepad, Page::Mouse, Page::Keyboard};
+constexpr std::array<Page, 3> kGameChildren = {Page::General, Page::Hardware, Page::Diagnostics};
+constexpr std::array<Page, 2> kEnhancedChildren = {Page::EnhancedVideo, Page::EnhancedInterface};
+constexpr std::array<PageChildren, 6> kPageTree = {{{Page::Root, kRootChildren},
+                                                    {Page::Video, kVideoChildren},
+                                                    {Page::Control, kControlChildren},
+                                                    {Page::Configure, kConfigureChildren},
+                                                    {Page::Game, kGameChildren},
+                                                    {Page::Enhanced, kEnhancedChildren}}};
+} // namespace
+
+/** Lists the child pages of the current page as rows, and the quit row on the main root page. */
 void OptionsMenu::add_navigation(std::vector<Row> &rows) {
-    auto pages = [&](std::initializer_list<Page> children) {
-        for (Page child : children) {
+    for (const PageChildren &node : kPageTree) {
+        if (node.parent != page()) {
+            continue;
+        }
+        for (Page child : node.children) {
             add(rows, page_name(child), "", [this, child](int) { path_.push_back({child}); });
         }
-    };
-    switch (page()) {
-    case Page::Root:
-        pages({Page::Video, Page::Sound, Page::Control, Page::Game, Page::Enhanced, Page::Cheats});
-        if (context_ == OptionsContext::Main) {
-            add(rows, "QUIT GAME", confirm_ ? "Confirm again" : "", [this](int) {
-                quit_ = confirm_;
-                confirm_ = !confirm_;
-            });
-        }
-        break;
-    case Page::Video:
-        pages({Page::Display, Page::Graphics, Page::Interface});
-        break;
-    case Page::Control:
-        pages({Page::Assign, Page::Configure, Page::Bindings});
-        break;
-    case Page::Configure:
-        pages({Page::Gamepad, Page::Mouse, Page::Keyboard});
-        break;
-    case Page::Game:
-        pages({Page::General, Page::Hardware, Page::Diagnostics});
-        break;
-    case Page::Enhanced:
-        pages({Page::EnhancedVideo, Page::EnhancedInterface});
-        break;
-    case Page::Display:
-    case Page::Graphics:
-    case Page::Interface:
-    case Page::Sound:
-    case Page::Assign:
-    case Page::Gamepad:
-    case Page::Mouse:
-    case Page::Keyboard:
-    case Page::Bindings:
-    case Page::General:
-    case Page::Hardware:
-    case Page::Cheats:
-    case Page::EnhancedVideo:
-    case Page::EnhancedInterface:
-    case Page::Diagnostics:
-    case Page::Apply:
-        break;
+    }
+    if (page() == Page::Root && context_ == OptionsContext::Main) {
+        add(rows, "QUIT GAME", confirm_ ? "Confirm again" : "", [this](int) {
+            quit_ = confirm_;
+            confirm_ = !confirm_;
+        });
     }
 }
 
+/** Tells whether a field row answers input on the current page and under the other settings. */
 bool OptionsMenu::field_enabled(const OptionsField &field, const TsOptions &options) const {
     const bool assignable = context_ == OptionsContext::Main;
     return (page() != Page::Assign || assignable) && field.min != field.max &&
            (field.member != &TsOptions::cap_hz || options.cap_policy == 1);
 }
 
+/** Appends the row of a table field: its value text and the action that steps the value. */
 void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &field,
                                 const TsOptions &options) {
     const int current = options.*field.member;
@@ -343,7 +378,8 @@ void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &fiel
         {field_enabled(field, options), true});
 }
 
-// Enhanced Video and Enhanced Interface also list the options that live on other pages.
+/** Tells whether a field shows on a page. Enhanced Video and Enhanced Interface also list the
+ *  options that live on other pages. */
 static bool listed_on(Page current, const OptionsField &field) {
     const auto member = field.member;
     const bool enhanced_video =
@@ -354,6 +390,7 @@ static bool listed_on(Page current, const OptionsField &field) {
     return field.page == current || enhanced_video || enhanced_interface;
 }
 
+/** Appends a row for every table field the current page lists. */
 void OptionsMenu::add_field_rows(std::vector<Row> &rows, const TsOptions &options) {
     for (const auto &field : options_fields()) {
         if (platform_ == OptionsPlatform::Mobile && field.member == &TsOptions::display_mode) {
@@ -365,6 +402,7 @@ void OptionsMenu::add_field_rows(std::vector<Row> &rows, const TsOptions &option
     }
 }
 
+/** Appends the row that resets every enhanced setting to the original console fidelity. */
 void OptionsMenu::add_enhanced_reset(std::vector<Row> &rows) {
     add(rows, "Reset to PS2 Fidelity", confirm_ ? "Confirm again" : "", [this](int) {
         if (confirm_) {
@@ -383,9 +421,10 @@ void OptionsMenu::add_enhanced_reset(std::vector<Row> &rows) {
     });
 }
 
+/** Appends the rows that assign a device and a plug state to each player. */
 void OptionsMenu::add_assign_rows(std::vector<Row> &rows, const TsOptions &options) {
     const bool assignable = context_ == OptionsContext::Main;
-    for (int player = 0; player < 4; ++player) {
+    for (int player = 0; player < kPlayerCount; ++player) {
         const std::string number = std::to_string(player + 1);
         add(rows, "Player " + number, device_name(assigned_device(options, player)),
             [this, player](int direction) {
@@ -394,7 +433,7 @@ void OptionsMenu::add_assign_rows(std::vector<Row> &rows, const TsOptions &optio
                 int count = static_cast<int>(devices_.size());
                 device =
                     (std::clamp(device + 1, 0, count) + direction + count + 1) % (count + 1) - 1;
-                for (int other = 0; other < 4; ++other) {
+                for (int other = 0; other < kPlayerCount; ++other) {
                     if (other != player && next.devices[ix(other)] == device) {
                         next.devices[ix(other)] = -1;
                     }
@@ -411,11 +450,12 @@ void OptionsMenu::add_assign_rows(std::vector<Row> &rows, const TsOptions &optio
             {assignable, true});
     }
     add(rows, "Identify Player", std::to_string(player_ + 1),
-        [this](int direction) { player_ = (player_ + direction + 4) % 4; }, {assignable, true});
+        [this](int direction) { player_ = (player_ + direction + kPlayerCount) % kPlayerCount; },
+        {assignable, true});
     add(
         rows, "Identify Device", device_name(assigned_device(options, player_)),
         [this, device = assigned_device(options, player_)](int) {
-            error_ = vibrate ? vibrate(device, 100) : "Vibration is unavailable";
+            error_ = vibrate ? vibrate(device, kIdentifyRumblePercent) : kNoVibration;
         },
         assignable);
     add(
@@ -430,16 +470,18 @@ void OptionsMenu::add_assign_rows(std::vector<Row> &rows, const TsOptions &optio
         assignable);
 }
 
+/** Appends the gamepad rows that are not table fields: the vibration test. */
 void OptionsMenu::add_gamepad_rows(std::vector<Row> &rows, const TsOptions &options) {
     add(
         rows, "Test Vibration", "",
         [this, device = assigned_device(options, 0), options](int) {
-            error_ = vibrate ? vibrate(device, options.rumble_power) : "Vibration is unavailable";
+            error_ = vibrate ? vibrate(device, options.rumble_power) : kNoVibration;
         },
         options.rumble);
 }
 
-// The text a binding slot shows. A default slot lists the inputs the game binds by default.
+/** Gives the text a binding slot shows. A default slot lists the inputs the game binds by
+ *  default. */
 static std::string binding_text(int code, int scheme, int action) {
     std::string value;
     if (code == TsOptions::default_binding) {
@@ -459,18 +501,20 @@ static std::string binding_text(int code, int scheme, int action) {
     return value.empty() ? "Empty" : value;
 }
 
-// The four keys of one movement or look group, in the order up, left, down, right.
+/** Lists the four keys of one movement or look group, in the order up, left, down, right. */
 static std::string stick_keys(int horizontal) {
     const auto &x = binding::sticks[ix(horizontal)], &y = binding::sticks[ix(horizontal + 1)];
     return binding::name(y.negative) + binding::name(x.negative) + binding::name(y.positive) +
            binding::name(x.positive);
 }
 
+/** Appends the rows that pick a scheme, action and slot and then change or clear its binding. */
 void OptionsMenu::add_binding_rows(std::vector<Row> &rows, const TsOptions &options) {
     add(rows, "Scheme", scheme_ == 0 ? "Keyboard and Mouse" : "Gamepad",
         [this](int) { scheme_ = 1 - scheme_; }, {true, true});
     add(rows, "Action", options_actions()[ix(action_)],
-        [this](int direction) { action_ = (action_ + direction + 16) % 16; }, {true, true});
+        [this](int direction) { action_ = (action_ + direction + kActionCount) % kActionCount; },
+        {true, true});
     add(rows, "Slot", std::to_string(slot_ + 1), [this](int) { slot_ = 1 - slot_; }, {true, true});
     const auto value =
         binding_text(options.bindings[ix(scheme_)][ix(action_)][ix(slot_)], scheme_, action_);
@@ -495,6 +539,7 @@ void OptionsMenu::add_binding_rows(std::vector<Row> &rows, const TsOptions &opti
     }
 }
 
+/** Builds the rows of the current page from the staged options. */
 std::vector<OptionsMenu::Row> OptionsMenu::build_rows() {
     const auto options = staged();
     std::vector<Row> rows;

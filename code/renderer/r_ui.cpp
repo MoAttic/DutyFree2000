@@ -24,6 +24,16 @@ constexpr uint64_t kFpsWarmupNs = 100000000ULL;
 constexpr uint64_t kFpsPauseResetNs = 1000000000ULL;
 constexpr uint64_t kNsPerSecond = 1000000000ULL;
 
+/** The shift that lifts a registry epoch above the texture handle in a device cache key. */
+constexpr unsigned kEpochShiftBits = 32;
+/** The shifts that bring each channel of a 0xRRGGBBAA color down to the low byte. */
+constexpr unsigned kRedShiftBits = 24;
+constexpr unsigned kGreenShiftBits = 16;
+constexpr unsigned kBlueShiftBits = 8;
+/** The mask of one color channel and the value of its brightest level. */
+constexpr uint32_t kChannelMask = 255u;
+constexpr float kChannelLevels = 255.0f;
+
 /** Tells whether a stick moved from at or above the mark to below it. */
 bool crossed_below(int previous, int now, int mark) {
     return now < mark && previous >= mark;
@@ -62,15 +72,15 @@ UiTextures &textures() {
 
 /** Keys a registry texture for the device cache by epoch and handle. */
 uint64_t texture_key(TextureHandle handle) {
-    return (registry_epoch() << 32u) | (uint64_t(handle) + 1);
+    return (registry_epoch() << kEpochShiftBits) | (uint64_t(handle) + 1);
 }
 
 /** Splits a 0xRRGGBBAA color into four channels of 0 to 1. */
-void color_of(uint32_t rgba, float out[4]) {
-    out[0] = float(rgba >> 24u) / 255.f;
-    out[1] = float((rgba >> 16u) & 255u) / 255.f;
-    out[2] = float((rgba >> 8u) & 255u) / 255.f;
-    out[3] = float(rgba & 255u) / 255.f;
+void color_of(uint32_t rgba, float out[sys::kColorChannels]) {
+    out[0] = float(rgba >> kRedShiftBits) / kChannelLevels;
+    out[1] = float((rgba >> kGreenShiftBits) & kChannelMask) / kChannelLevels;
+    out[2] = float((rgba >> kBlueShiftBits) & kChannelMask) / kChannelLevels;
+    out[sys::kAlphaChannel] = float(rgba & kChannelMask) / kChannelLevels;
 }
 
 /** A quad placed by its edges with the texel rectangle it samples. */
@@ -107,7 +117,7 @@ sys::OverlayQuad overlay_quad(const Quad &q, const Texture *tex) {
         out.u1 = (q.src_x + q.src_width) / float(tex->width);
         out.v1 = (q.src_y + q.src_height) / float(tex->height);
     }
-    std::copy(q.color, q.color + 4, out.color);
+    std::copy(q.color, q.color + sys::kColorChannels, out.color);
     return out;
 }
 
@@ -272,7 +282,7 @@ void NativeQuadSink::clip(const sys::Rect *rect) {
 
 /** Adds one quad to the current run, or starts a new run when the material changes. */
 void NativeQuadSink::add(MaterialHandle material, sys::Rect dest, const Source &source,
-                         const float color[4]) {
+                         const float color[sys::kColorChannels]) {
     if (material == kNoMaterial || dest.w <= 0 || dest.h <= 0) {
         return;
     }
@@ -290,7 +300,7 @@ void NativeQuadSink::add(MaterialHandle material, sys::Rect dest, const Source &
     Quad quad;
     quad.x = box.x0, quad.y = box.y0, quad.width = box.x1 - box.x0, quad.height = box.y1 - box.y0;
     quad.src_x = box.sx, quad.src_y = box.sy, quad.src_width = box.sw, quad.src_height = box.sh;
-    std::copy(color, color + 4, quad.color);
+    std::copy(color, color + sys::kColorChannels, quad.color);
     if (runs_.empty() || runs_.back().material != material) {
         runs_.push_back({material, {}});
     }
@@ -303,14 +313,14 @@ void NativeQuadSink::fill(sys::Rect rect, uint32_t rgba) {
     if (cache.fill == kNoMaterial) {
         cache.fill = register_material({kNoTexture, Blend::Alpha, Filter::Nearest});
     }
-    float color[4];
+    float color[sys::kColorChannels];
     color_of(rgba, color);
     add(cache.fill, rect, {0, 0, 0, 0}, color);
 }
 
 /** Adds a glyph quad sampled from the font atlas. */
 void NativeQuadSink::glyph(sys::Rect source, sys::Rect dest, uint32_t rgba) {
-    float color[4];
+    float color[sys::kColorChannels];
     color_of(rgba, color);
     add(textures().font, dest, {float(source.x), float(source.y), float(source.w), float(source.h)},
         color);
@@ -318,7 +328,7 @@ void NativeQuadSink::glyph(sys::Rect source, sys::Rect dest, uint32_t rgba) {
 
 /** Adds a prompt icon quad sampled from the icon atlas. */
 void NativeQuadSink::icon(sys::Rect source, sys::Rect dest) {
-    const float white[4] = {1, 1, 1, 1};
+    const float white[sys::kColorChannels] = {1, 1, 1, 1};
     add(textures().icons, dest,
         {float(source.x), float(source.y), float(source.w), float(source.h)}, white);
 }
@@ -360,25 +370,24 @@ sys::OverlayFrame overlay_frame(std::span<const uint64_t> ids, sys::Size design)
 }
 
 /** Builds the menu or counter overlay and releases the draws of two calls ago. */
-sys::OverlayFrame build_overlay(OptionsMenu *menu, bool fps, bool in_gameplay, sys::Size size,
-                                InputFamily family, std::optional<MenuPoint> cursor) {
+sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request) {
     // This call's draws live until the call after next, then the registry frees them.
     release_draws_before(g_marks[0]);
     g_marks[0] = g_marks[1];
     g_marks[1] = next_draw_id();
-    NativeQuadSink sink(size);
-    switch (overlay(menu && menu->open(), fps, in_gameplay)) {
+    NativeQuadSink sink(request.size);
+    switch (overlay(menu && menu->open(), request.fps, request.in_gameplay)) {
     case Overlay::Menu:
-        draw_menu_overlay(*menu, sink, size, family, cursor);
+        draw_menu_overlay(*menu, sink, request.size, request.family, request.cursor);
         break;
     case Overlay::Fps:
-        draw_fps_overlay(sink, size);
+        draw_fps_overlay(sink, request.size);
         break;
     case Overlay::None:
         g_counter.reset();
         break;
     }
-    return overlay_frame(sink.submit(), size);
+    return overlay_frame(sink.submit(), request.size);
 }
 
 /** Draws the overlay into a frame on the CPU for a host without a GPU device. */

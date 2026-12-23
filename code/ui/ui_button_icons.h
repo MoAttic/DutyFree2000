@@ -4,6 +4,8 @@
 #include "ui_steel_caps.h"
 #include <optional>
 
+/** How many ports the prompts track a pad for. */
+inline constexpr size_t kPromptPorts = 4;
 /** The input device families whose button prompts differ. */
 enum class InputFamily { KBM, XBOX, SWITCH, PS4, PS5, PS2 };
 using dfs::sys::PadType;
@@ -38,7 +40,7 @@ class MenuDevices {
     }
 
   private:
-    std::array<std::optional<MenuPad>, 4> ports_{};
+    std::array<std::optional<MenuPad>, kPromptPorts> ports_{};
     bool use_pad_ = false;
 };
 

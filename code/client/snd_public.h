@@ -46,8 +46,10 @@ uint32_t sound_switch(uint16_t reg);
 void sound_set_attr(uint16_t reg, uint32_t value);
 /** Reads a core attribute register. */
 uint32_t sound_attr(uint16_t reg);
-/** The 64 byte effect block of one core. */
-using SoundEffect = std::array<uint8_t, 64>;
+/** How many bytes one core's effect block holds. */
+inline constexpr size_t kEffectBlockBytes = 64;
+/** The effect block of one core. */
+using SoundEffect = std::array<uint8_t, kEffectBlockBytes>;
 /** Stores the effect block of a core. Fails fast on a core that does not exist. */
 void sound_set_effect(unsigned core, const SoundEffect &effect);
 /** Reads the effect block of a core. Fails fast on a core that does not exist. */

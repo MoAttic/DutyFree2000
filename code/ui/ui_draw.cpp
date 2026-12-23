@@ -80,23 +80,27 @@ struct Corner {
     int y;
 };
 
-/** Draws the host fallback glyphs: five rows of five pixels, each a native quad. */
-void draw_fallback_text(dfs::ui::QuadSink &sink, Corner corner, int scale, std::string_view str,
-                        uint32_t color) {
-    int x = corner.x;
-    const int y = corner.y;
-    for (const char ch : str) {
-        const auto glyph = prompt_glyph(static_cast<unsigned char>(ch));
-        for (int row = 0; row < kFallbackGlyphSize; ++row) {
-            for (int col = 0; col < kFallbackGlyphSize; ++col) {
-                const int bit =
-                    kFallbackGlyphSize * kFallbackGlyphSize - 1 - (row * kFallbackGlyphSize + col);
-                if ((glyph & (1u << bit)) != 0u) {
-                    sink.fill({x + col * scale, y + row * scale, scale, scale}, color);
-                }
+/** Draws one host fallback glyph: five rows of five pixels, each a native quad. */
+void draw_fallback_glyph(dfs::ui::QuadSink &sink, Corner corner, int scale, uint32_t glyph,
+                         uint32_t color) {
+    for (int row = 0; row < kFallbackGlyphSize; ++row) {
+        for (int col = 0; col < kFallbackGlyphSize; ++col) {
+            const int bit =
+                kFallbackGlyphSize * kFallbackGlyphSize - 1 - (row * kFallbackGlyphSize + col);
+            if ((glyph & (1u << bit)) != 0u) {
+                sink.fill({corner.x + col * scale, corner.y + row * scale, scale, scale}, color);
             }
         }
-        x += kFallbackGlyphAdvance * scale;
+    }
+}
+
+/** Draws the host fallback glyphs of a string, one after the other. */
+void draw_fallback_text(dfs::ui::QuadSink &sink, Corner corner, int scale, std::string_view str,
+                        uint32_t color) {
+    for (const char ch : str) {
+        const auto glyph = prompt_glyph(static_cast<unsigned char>(ch));
+        draw_fallback_glyph(sink, corner, scale, glyph, color);
+        corner.x += kFallbackGlyphAdvance * scale;
     }
 }
 
@@ -111,7 +115,7 @@ bool upload_icon_atlas(dfs::ui::QuadSink &sink) {
     for (int row = 0; row < rows; ++row) {
         for (int col = 0; col < columns; ++col) {
             blit_prompt(button_icon(static_cast<InputFamily>(row), static_cast<MenuPrompt>(col)),
-                        pixels, width, height, col * cell_width, row * cell_height);
+                        {pixels, width, height}, col * cell_width, row * cell_height);
         }
     }
     // Rgba8 is R, G, B, A in memory, which reads as 0xAABBGGRR.
@@ -160,12 +164,12 @@ void draw_row(MenuRenderer &r, const OptionsRow &row, const MenuLayout &layout,
 }
 } // namespace
 
-void MenuRenderer::draw_canonical(int x, int y, float sx, float sy, std::string_view str,
-                                  uint32_t color) {
+void MenuRenderer::draw_canonical(GlyphPlace place, std::string_view str, uint32_t color) {
     const auto *font = ready_font(sink);
     if (font == nullptr) {
         return;
     }
+    const auto [x, y, sx, sy] = place;
     float cx = static_cast<float>(x);
     for (size_t i = 0; i < str.size(); ++i) {
         const unsigned idx =
@@ -206,7 +210,7 @@ int MenuRenderer::measure_text(int scale, std::string_view str) {
 void MenuRenderer::text(int x, int y, int scale, std::string_view str, uint32_t color) {
     if (const auto *font = ready_font(sink)) {
         const auto [sx, sy] = glyph_scales(*font, kMenuLineHeightUnits * scale);
-        draw_canonical(x, y, sx, sy, str, color);
+        draw_canonical({x, y, sx, sy}, str, color);
         return;
     }
     // Fallback host glyphs for headless tests without a disc image.
@@ -227,12 +231,12 @@ void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate) {
         const auto [sx, sy] = glyph_scales(*font, target_h);
         const int outline = std::max(1, target_h / kHudOutlineDivisor);
         const int shadow = std::max(1, target_h / kHudShadowDivisor);
-        draw_canonical(x + shadow, y + shadow, sx, sy, label, kHudShadowColor);
-        draw_canonical(x - outline, y, sx, sy, label, kHudOutlineColor);
-        draw_canonical(x + outline, y, sx, sy, label, kHudOutlineColor);
-        draw_canonical(x, y - outline, sx, sy, label, kHudOutlineColor);
-        draw_canonical(x, y + outline, sx, sy, label, kHudOutlineColor);
-        draw_canonical(x, y, sx, sy, label, kHudInkColor);
+        draw_canonical({x + shadow, y + shadow, sx, sy}, label, kHudShadowColor);
+        draw_canonical({x - outline, y, sx, sy}, label, kHudOutlineColor);
+        draw_canonical({x + outline, y, sx, sy}, label, kHudOutlineColor);
+        draw_canonical({x, y - outline, sx, sy}, label, kHudOutlineColor);
+        draw_canonical({x, y + outline, sx, sy}, label, kHudOutlineColor);
+        draw_canonical({x, y, sx, sy}, label, kHudInkColor);
         return;
     }
     const int scale = std::max(1, viewport.h / sys::kHudReferenceHeightPixels);
