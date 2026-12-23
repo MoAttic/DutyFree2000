@@ -622,6 +622,14 @@ void OptionsMenu::activate(OptionsKey key, const Row &entry) {
     }
 }
 
+namespace {
+/** Moves a selection one row up or down and wraps it around the count of rows. */
+size_t stepped_selection(size_t selection, OptionsKey key, size_t count) {
+    const size_t before = count - 1;
+    return (selection + (key == OptionsKey::Up ? before : 1)) % count;
+}
+} // namespace
+
 /** Applies one menu key to the selected row, the page path or the pending confirmation. */
 void OptionsMenu::step(OptionsKey key) {
     if (!open_ || key == OptionsKey::None) {
@@ -629,9 +637,7 @@ void OptionsMenu::step(OptionsKey key) {
     }
     error_.clear();
     if (capture_) {
-        if (key == OptionsKey::Back) {
-            capture_ = false;
-        }
+        capture_ = key != OptionsKey::Back;
         return;
     }
     if (key == OptionsKey::Back) {
@@ -649,7 +655,7 @@ void OptionsMenu::step(OptionsKey key) {
     auto &selection = path_.back().selection;
     selection = std::min(selection, entries.size() - 1);
     if (key == OptionsKey::Up || key == OptionsKey::Down) {
-        selection = (selection + (key == OptionsKey::Up ? entries.size() - 1 : 1)) % entries.size();
+        selection = stepped_selection(selection, key, entries.size());
         confirm_ = false;
     } else if (entries[selection].enabled) {
         activate(key, entries[selection]);
