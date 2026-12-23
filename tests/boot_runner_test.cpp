@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_recomp.h"
+#include "ui/options_store.h"
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -59,6 +60,21 @@ int main(int argc, char **argv) {
     fs::create_directories(work);
     fs::path prog = work / "program.elf";
 
+    // The boot reads its diagnostics from the settings.json of its scratch preferences. The
+    // fixtures run headless and keep the small synthetic tables, so promotion is off.
+    TsOptions options;
+    options.diag_headless = 1;
+    options.diag_native_promote = 0;
+    const fs::path user = work / "xdg" / "TimeSplitters" / "Recomp" / "user";
+    fs::create_directories(user);
+    {
+        std::ofstream settings(user / "settings.json", std::ios::trunc);
+        settings << options_to_json(options);
+        assert(settings);
+    }
+    const std::string data_home = "XDG_DATA_HOME=" + (work / "xdg").string();
+    const std::string home = "HOME=" + (work / "home").string();
+
     std::vector<std::pair<std::vector<uint8_t>, int>> cases = {
         {concat(header, segment, "*"), 0},
         {concat(header, segment, "?"), 3},
@@ -71,10 +87,10 @@ int main(int argc, char **argv) {
         out.write(reinterpret_cast<const char *>(data.data()),
                   static_cast<std::streamsize>(data.size()));
         out.close();
-        auto r = df::run_process({exe, prog.filename().string()}, work);
+        auto r = df::run_process({"env", data_home, home, exe, prog.filename().string()}, work);
         assert(r.exit_code == expected_code);
     }
-    assert(df::run_process({exe}, work).exit_code == 2);
+    assert(df::run_process({"env", data_home, home, exe}, work).exit_code == 2);
     fs::remove_all(work);
     return 0;
 }

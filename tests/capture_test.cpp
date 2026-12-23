@@ -18,12 +18,8 @@ int main(int argc, char **argv) {
     fs::remove_all(work);
     fs::create_directories(work);
 
-    setenv("TS_CAPTURE", work.c_str(), 1);
-    setenv("TS_CAPTURE_EVERY", "2", 1);
-    setenv("TS_CAPTURE_MAX", "1", 1);
-    unsetenv("TS_WINDOW");
-
-    auto res = df::run_process({argv[1]});
+    // The display test takes the capture folder, the interval and the count on its command line.
+    auto res = df::run_process({argv[1], work.string(), "2", "1"});
     assert(res.exit_code == 0);
 
     std::vector<fs::path> entries;

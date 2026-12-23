@@ -566,23 +566,24 @@ static void interpolated_pose() {
     camera.reset();
 }
 
-static int test_main() {
+static int test_main(int argc, char **argv) {
+    CaseGroup cases(argc, argv);
     gs_init();
-    dedup();
-    unlimited_growth();
-    clipping();
-    culling();
-    depth_against_guest();
-    order_with_guest();
-    textures_and_scissor();
-    perspective_interpolation();
-    blend_modes();
-    interpolated_pose();
+    cases.run("dedup", dedup);
+    cases.run_heavy("unlimited_growth", unlimited_growth);
+    cases.run("clipping", clipping);
+    cases.run("culling", culling);
+    cases.run("depth_against_guest", depth_against_guest);
+    cases.run("order_with_guest", order_with_guest);
+    cases.run("textures_and_scissor", textures_and_scissor);
+    cases.run("perspective_interpolation", perspective_interpolation);
+    cases.run("blend_modes", blend_modes);
+    cases.run("interpolated_pose", interpolated_pose);
     return 0;
 }
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    const int status = test_main();
+    const int status = test_main(argc, argv);
     return test_finish() != 0 ? 1 : status;
 }

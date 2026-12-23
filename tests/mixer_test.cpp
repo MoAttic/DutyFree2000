@@ -268,8 +268,6 @@ static void test_stream_msc_and_saturation(const std::string &scratch_dir) {
 }
 
 static void test_headless_silence() {
-    unsetenv("TS_WINDOW");
-    unsetenv("TS_AUDIO_DUMP");
     sound_reset_state();
     audio_reset();
     CHECK(!audio_host_open());

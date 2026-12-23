@@ -157,9 +157,7 @@ void test_readonly_xdg_data_dirs_and_memcards(const fs::path &root) {
                     fs::perm_options::replace);
 
     EnvGuard guard_xdg("XDG_DATA_HOME");
-    EnvGuard guard_mc("TS_MCDIR");
     guard_xdg.set(xdg_home.string());
-    guard_mc.clear();
 
     auto saved_cwd = fs::current_path();
     static fs::path expected_ro;

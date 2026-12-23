@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The diagnostics come from the canonical options in settings.json and from nowhere else. This
 // test is pure. It reads no disk and no environment.
+#include "dfs_check.h"
 #include "sys/sys_diagnostics.h"
 #include "ui/options_store.h"
 #include <cassert>
@@ -86,7 +87,7 @@ void install_once() {
 }
 } // namespace
 
-int main() {
+static int test_main() {
     rows_are_plain();
     defaults_match_the_contract();
     json_carries_every_switch();
@@ -94,4 +95,10 @@ int main() {
     install_once();
     std::cout << "diagnostics_test: passed\n";
     return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

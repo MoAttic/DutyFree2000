@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+#include "fakes/fake_diagnostics.h"
 #include "ps2_runtime.h"
 #include <bit>
 #include <cassert>
@@ -86,7 +87,7 @@ static void vectors(unsigned index) {
         for (float x : floats)
             start.f[i++] = x;
         auto dispatch = [&](bool native, std::vector<uint8_t> &mem) {
-            setenv("TS_NATIVE_PROMOTE", native ? "1" : "0", 1);
+            dfs::sys::fake_diagnostics().native_promote = native;
             assert(game_register_native_promotions(v.name));
             assert(bool(game_promote_lookup(target)) == native);
             auto ctx = start;
@@ -232,22 +233,23 @@ static void vectors(unsigned index) {
     run(DistFromWallSq, Float, {a, b, normal}, {0, 10});
     std::printf("%s controller vectors=%u\n", v.name, calls);
 }
-static int test_main() {
+static int test_main(int argc, char **argv) {
+    CaseGroup cases(argc, argv);
     unsigned tested = 0;
     for (unsigned i = 0; i < std::size(versions); ++i) {
 #ifdef WITH_GENERATED_TABLE
         if (std::string_view(versions[i].name) != TS_VERSION)
             continue;
 #endif
-        vectors(i);
+        cases.run(versions[i].name, [&] { vectors(i); });
         ++tested;
     }
     assert(tested);
     return 0;
 }
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    const int status = test_main();
+    const int status = test_main(argc, argv);
     return test_finish() != 0 ? 1 : status;
 }

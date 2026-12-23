@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <string_view>
 #if !defined(_WIN32)
 #include <signal.h>
 #include <sys/time.h>
@@ -20,6 +21,60 @@ inline int g_test_failures = 0;
             ++g_test_failures;                                                                     \
         }                                                                                          \
     } while (0)
+/** Lifts the CPU budget for a run that a harness test drives, such as one that saves images. */
+inline void test_disarm() {
+#if !defined(_WIN32)
+    itimerval off{{0, 0}, {0, 0}};
+    setitimer(ITIMER_PROF, &off, nullptr);
+#endif
+}
+/**
+ * Runs a heavy test as numbered cases, and this process runs one share of them. The command line
+ * picks the share as an index and a count. A case runs when its position modulo the count equals
+ * the index, so CTest runs the shares as separate unit tests that each fit the budget.
+ */
+class CaseGroup {
+  public:
+    /**
+     * Reads the share from the command line. A third word, heavy, picks the long cases instead,
+     * which run whole in a harness test with no CPU budget.
+     */
+    CaseGroup(int argc, char **argv) {
+        if (argc >= 3) {
+            index_ = std::atoi(argv[1]);
+            count_ = std::atoi(argv[2]);
+        }
+        heavy_ = argc >= 4 && std::string_view(argv[3]) == "heavy";
+        if (count_ < 1 || index_ < 0 || index_ >= count_) {
+            std::fprintf(stderr, "case group %d of %d is not valid\n", index_, count_);
+            std::exit(2);
+        }
+        if (heavy_)
+            test_disarm();
+    }
+    /** Runs a case of the unit share and reports the CPU time it took. */
+    template <class Case> void run(const char *name, Case &&body) {
+        step(name, false, body);
+    }
+    /** Runs a long case, which only the harness share runs. */
+    template <class Case> void run_heavy(const char *name, Case &&body) {
+        step(name, true, body);
+    }
+
+  private:
+    template <class Case> void step(const char *name, bool heavy, Case &body) {
+        if (heavy != heavy_ || position_++ % count_ != index_)
+            return;
+        const std::clock_t start = std::clock();
+        body();
+        std::fprintf(stderr, "case %s %ld ms\n", name,
+                     static_cast<long>(std::clock() - start) * 1000 /
+                         static_cast<long>(CLOCKS_PER_SEC));
+    }
+
+    int index_ = 0, count_ = 1, position_ = 0;
+    bool heavy_ = false;
+};
 /** Arms the CPU budget. Call first in main. A test past the budget exits with status 3. */
 inline void test_begin() {
 #if !defined(_WIN32)

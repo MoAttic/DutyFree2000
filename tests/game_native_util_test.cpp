@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+#include "fakes/fake_diagnostics.h"
 #include "g_rng.h"
 #include "ps2_runtime.h"
 #include <cassert>
@@ -184,7 +185,7 @@ static void vectors(unsigned index, bool native) {
 
 static int test_main(int argc, char **argv) {
     if (argc > 1) {
-        setenv("TS_NATIVE_PROMOTE", "1", 1);
+        dfs::sys::fake_diagnostics().native_promote = true;
         assert(game_register_native_promotions("us-2.0"));
         const auto imports = shim_imports();
         PS2Runtime runtime(imports);
@@ -210,10 +211,10 @@ static int test_main(int argc, char **argv) {
         if (std::string_view(name) != TS_VERSION)
             continue;
 #endif
-        unsetenv("TS_NATIVE_PROMOTE");
+        dfs::sys::fake_diagnostics().native_promote = true;
         assert(game_register_native_promotions(name));
         assert(game_promote_lookup(PowerOf2[i]));
-        setenv("TS_NATIVE_PROMOTE", "0", 1);
+        dfs::sys::fake_diagnostics().native_promote = false;
         assert(game_register_native_promotions(name));
         assert(!game_promote_lookup(PowerOf2[i]));
 #ifdef WITH_GENERATED_TABLE
@@ -228,7 +229,7 @@ static int test_main(int argc, char **argv) {
                                            PS2Runtime::GuestBranchKind::DirectCall, "fallback"));
         assert(getRegU32(&ctx, 2) == 42);
 #endif
-        setenv("TS_NATIVE_PROMOTE", "1", 1);
+        dfs::sys::fake_diagnostics().native_promote = true;
         assert(game_register_native_promotions(name));
         vectors(i, true);
     }

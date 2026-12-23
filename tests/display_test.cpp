@@ -2,11 +2,14 @@
 // Tests of the display read of the GS for the two modes the game uses, with the register values the
 // game writes.
 #include "dfs_check.h"
+#include "fakes/fake_diagnostics.h"
 #include "gs/gs_state.h"
 #include "shim.h"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <string_view>
+#include <vector>
 
 // the parts of the machine the GS code calls
 PS2Runtime *g_rt;
@@ -24,8 +27,55 @@ static uint32_t c16(uint32_t r5, uint32_t g5, uint32_t b5) {
     return r5 | g5 << 5 | b5 << 10 | 1u << 15;
 }
 
-static int test_main() {
+// With a capture folder, a capture interval and a capture count on the command line the run saves
+// frames the way the real binary does, and the capture test reads them back.
+static void configure_capture(int argc, char **argv) {
+    if (argc != 4)
+        return;
+    test_disarm(); // saving the frames costs more than the unit budget, so the capture test owns it
+    auto &diag = dfs::sys::fake_diagnostics();
+    diag.capture_dir = argv[1];
+    diag.capture_every = static_cast<uint32_t>(std::strtoul(argv[2], nullptr, 10));
+    diag.capture_max = static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 10));
+}
+
+// Display sizes of any shape. Each one fills a million pixels, so the run mode sizes keeps them
+// out of the main run and CTest runs them as a test of their own.
+static void odd_display_sizes() {
+    std::vector<uint32_t> px;
+    int w, h;
+    auto expand = [](unsigned v) { return (v << 3) | (v >> 2); };
+    // Arbitrary display sizes come out of the display registers, with no table of modes. The size
+    // is DW plus one over MAGH plus one by DH plus one over MAGV plus one, and the last pixel of
+    // the last line lands at the end of the frame.
+    gs_pmode = 0x02;
+    gs_smode2 = 0;
+    struct Shape {
+        int width, height, fbw;
+    };
+    for (const Shape shape : {Shape{1337, 777, 21}, Shape{419, 1999, 7}}) {
+        gs_dispfb[1] = (uint64_t(PSMCT16) << 15) | (uint64_t(shape.fbw) << 9);
+        gs_display[1] = (uint64_t(shape.width - 1) << 32) | (uint64_t(shape.height - 1) << 44);
+        gs_px_write(PSMCT16, 0, shape.fbw, shape.width - 1, shape.height - 1, c16(5, 17, 29));
+        CHECK(gs_display_rgba(px, w, h));
+        CHECK(w == shape.width && h == shape.height);
+        CHECK(px.size() == size_t(shape.width) * size_t(shape.height));
+        CHECK(px.back() == (0xff000000u | expand(5) | expand(17) << 8 | expand(29) << 16));
+    }
+    // A width past the display span is refused, not wrapped.
+    gs_display[1] = uint64_t(4095) << 32 | uint64_t(776) << 44;
+    CHECK(!gs_display_rgba(px, w, h));
+    gs_pmode = 0;
+    CHECK(!gs_display_rgba(px, w, h));
+}
+
+static int test_main(int argc, char **argv) {
+    configure_capture(argc, argv);
     gs_init();
+    if (argc == 2 && std::string_view(argv[1]) == "sizes") {
+        odd_display_sizes();
+        return 0;
+    }
     // the values of the game: circuit 2, 640 wide through MAGH 3, 448 high, 16 bit, FBW 10,
     // interlaced
     gs_pmode = 0x66;
@@ -120,33 +170,13 @@ static int test_main() {
     CHECK(gs_display_rgba(px, w, h));
     CHECK(((px[2 * 640 + 4] >> 16) & 0xFF) == 0xFF && (px[2 * 640 + 4] & 0xFF) == 0);
     CHECK(((px[3 * 640 + 4] >> 16) & 0xFF) == 0xFF && (px[3 * 640 + 4] & 0xFF) == 0);
-    // Arbitrary display sizes come out of the display registers, with no table of modes. The size
-    // is DW plus one over MAGH plus one by DH plus one over MAGV plus one, and the last pixel of
-    // the last line lands at the end of the frame.
-    gs_pmode = 0x02;
-    gs_smode2 = 0;
-    struct Shape {
-        int width, height, fbw;
-    };
-    for (const Shape shape : {Shape{1337, 777, 21}, Shape{419, 1999, 7}}) {
-        gs_dispfb[1] = (uint64_t(PSMCT16) << 15) | (uint64_t(shape.fbw) << 9);
-        gs_display[1] = (uint64_t(shape.width - 1) << 32) | (uint64_t(shape.height - 1) << 44);
-        gs_px_write(PSMCT16, 0, shape.fbw, shape.width - 1, shape.height - 1, c16(5, 17, 29));
-        CHECK(gs_display_rgba(px, w, h));
-        CHECK(w == shape.width && h == shape.height);
-        CHECK(px.size() == size_t(shape.width) * size_t(shape.height));
-        CHECK(px.back() == (0xff000000u | expand(5) | expand(17) << 8 | expand(29) << 16));
-    }
-    // A width past the display span is refused, not wrapped.
-    gs_display[1] = uint64_t(4095) << 32 | uint64_t(776) << 44;
-    CHECK(!gs_display_rgba(px, w, h));
     gs_pmode = 0;
     CHECK(!gs_display_rgba(px, w, h));
     return 0;
 }
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    const int status = test_main();
+    const int status = test_main(argc, argv);
     return test_finish() != 0 ? 1 : status;
 }

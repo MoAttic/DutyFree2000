@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+#include "fakes/fake_diagnostics.h"
 #include "ps2_runtime.h"
 #include <cassert>
 
@@ -18,6 +19,8 @@ static void fallback(uint8_t *ram, R5900Context *ctx, PS2Runtime *) {
 }
 
 static int test_main() {
+    // The fixture supplies a small synthetic table, so the versioned promotions stay off.
+    dfs::sys::fake_diagnostics().native_promote = false;
     g_ps2RecompiledFunctionTable[0] = fallback;
     g_ps2RecompiledFunctionTable[slots - 1] = fallback;
     auto host = shim_imports();

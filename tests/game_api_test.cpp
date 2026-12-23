@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+#include "fakes/fake_diagnostics.h"
 #include "gs/gs_state.h"
 #include "ps2_syscalls.h"
 #include "shim.h"
@@ -38,6 +39,8 @@ static void wrapped_upload() {
 }
 
 static int test_main() {
+    // The fixture supplies a small synthetic table, so the versioned promotions stay off.
+    dfs::sys::fake_diagnostics().native_promote = false;
     wrapped_upload();
     static_assert(PS2_RAM_SIZE == 33554432);
     assert(!GetGameAPI({}));

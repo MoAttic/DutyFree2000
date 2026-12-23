@@ -688,41 +688,47 @@ static void modulated_stq_alpha128() {
     }
 }
 
-static int test_main() {
+static int test_main(int argc, char **argv) {
+    CaseGroup cases(argc, argv);
     gs_init();
-    layouts();
-    transfer_and_sample();
-    clut_16bit();
-    dither();
-    mipmaps();
-    pixel_pipeline();
-    indexed_sprite();
-    sprite_equivalence();
-    triangle_depth();
+    cases.run("layouts", layouts);
+    cases.run("transfer_and_sample", transfer_and_sample);
+    cases.run("clut_16bit", clut_16bit);
+    cases.run("dither", dither);
+    cases.run("mipmaps", mipmaps);
+    cases.run("pixel_pipeline", pixel_pipeline);
+    cases.run("indexed_sprite", indexed_sprite);
+    cases.run_heavy("sprite_equivalence", sprite_equivalence);
+    cases.run("triangle_depth", triangle_depth);
     for (int frame : {PSMCT16, PSMCT32})
         for (bool blend : {false, true})
             for (int palette : {PSMCT32, PSMCT16}) {
-                modulated_strip(palette, frame, blend);
+                cases.run("modulated_strip", [&] { modulated_strip(palette, frame, blend); });
                 for (bool mipmapped : {false, true}) {
-                    modulated_stq_strip(palette, frame, blend, mipmapped);
+                    cases.run("modulated_stq_strip",
+                              [&] { modulated_stq_strip(palette, frame, blend, mipmapped); });
                     if (blend) {
-                        modulated_stq_strip(palette, frame, true, mipmapped, 0x88, false, 2);
-                        modulated_stq_strip(palette, frame, true, mipmapped, 0x88, true, 1);
+                        cases.run("modulated_stq_blend", [&] {
+                            modulated_stq_strip(palette, frame, true, mipmapped, 0x88, false, 2);
+                        });
+                        cases.run("modulated_stq_blend_flat", [&] {
+                            modulated_stq_strip(palette, frame, true, mipmapped, 0x88, true, 1);
+                        });
                     }
                 }
             }
-    modulated_stq_large(7, 7, 2, 0x88);
-    modulated_stq_large(7, 7, 2, 0x44);
-    modulated_stq_large(8, 8, 4, 0x88);
-    modulated_stq_large(8, 8, 4, 0x44);
-    modulated_stq_alpha128();
-    fractional_triangle();
-    raster_workload();
+    cases.run("large_7_88", [] { modulated_stq_large(7, 7, 2, 0x88); });
+    cases.run("large_7_44", [] { modulated_stq_large(7, 7, 2, 0x44); });
+    cases.run("large_8_88", [] { modulated_stq_large(8, 8, 4, 0x88); });
+    cases.run("large_8_44", [] { modulated_stq_large(8, 8, 4, 0x44); });
+    cases.run("alpha128", modulated_stq_alpha128);
+    cases.run("fractional_triangle", fractional_triangle);
+    cases.run("raster_workload", raster_workload);
     return 0;
 }
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    const int status = test_main();
+    const int status = test_main(argc, argv);
     return test_finish() != 0 ? 1 : status;
 }

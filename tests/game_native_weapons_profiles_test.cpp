@@ -395,12 +395,12 @@ struct WeaponsProfiles : NativeVectors {
     }
 };
 } // namespace
-static int test_main() {
-    return runVectors<WeaponsProfiles>();
+static int test_main(int argc, char **argv) {
+    return runVectors<WeaponsProfiles>(argc, argv);
 }
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    const int status = test_main();
+    const int status = test_main(argc, argv);
     return test_finish() != 0 ? 1 : status;
 }

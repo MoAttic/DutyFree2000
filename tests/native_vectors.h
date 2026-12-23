@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "dfs_check.h"
 #include "ps2_runtime.h"
 #include <bit>
 #include <cassert>
@@ -186,14 +187,16 @@ struct NativeVectors {
     }
 };
 
-template <class Suite> int runVectors() {
+// Runs the vectors of each game version as one case, so the unit tests can take a version each.
+template <class Suite> int runVectors(int argc, char **argv) {
+    CaseGroup cases(argc, argv);
     unsigned tested = 0;
     for (unsigned i = 0; i < std::size(versions); ++i) {
 #ifdef WITH_GENERATED_TABLE
         if (std::string_view(versions[i].name) != TS_VERSION)
             continue;
 #endif
-        Suite(i).vectors();
+        cases.run(versions[i].name, [&] { Suite(i).vectors(); });
         ++tested;
     }
     assert(tested);

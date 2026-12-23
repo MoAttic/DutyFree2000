@@ -551,23 +551,24 @@ static void unlimited_growth() {
     CHECK(renderer::texture_count() == size_t(count));
 }
 
-static int test_main() {
+static int test_main(int argc, char **argv) {
+    CaseGroup cases(argc, argv);
     gs_init();
-    texel_parity();
-    draw_parity();
-    blended_sprite_parity();
-    lifted_triangle_parity(false);
-    lifted_triangle_parity(true);
-    mip_levels();
-    cache_reuse();
-    invalidation();
-    render_to_texture();
-    unlimited_growth();
+    cases.run("texel_parity", texel_parity);
+    cases.run_heavy("draw_parity", draw_parity);
+    cases.run_heavy("blended_sprite_parity", blended_sprite_parity);
+    cases.run_heavy("lifted_triangle_flat", [] { lifted_triangle_parity(false); });
+    cases.run_heavy("lifted_triangle_textured", [] { lifted_triangle_parity(true); });
+    cases.run("mip_levels", mip_levels);
+    cases.run("cache_reuse", cache_reuse);
+    cases.run("invalidation", invalidation);
+    cases.run("render_to_texture", render_to_texture);
+    cases.run("unlimited_growth", unlimited_growth);
     return 0;
 }
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    const int status = test_main();
+    const int status = test_main(argc, argv);
     return test_finish() != 0 ? 1 : status;
 }
