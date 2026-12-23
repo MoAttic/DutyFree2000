@@ -34,6 +34,8 @@ inline constexpr float kUnitByte = 128.0f;
 inline constexpr float kMaxByte = 255.0f;
 /** The bytes of texels the cache keeps before it drops the least recently used. */
 inline constexpr uint64_t kTextureBudgetBytes = 256ull * 1024 * 1024;
+/** The 64 word blocks of the 4 MiB of GS local memory, the span a BITBLTBUF or TEX0 base reaches. */
+inline constexpr uint64_t kVramBlocks = 16384;
 /** The mip levels a GS texture can name. */
 inline constexpr size_t kMaxLevels = kGsMaxLevels;
 
@@ -71,6 +73,23 @@ struct TextureKey {
 struct TextureRec {
     sys::GpuTexture name = sys::kNoGpuName;
     uint64_t bytes = 0, used = 0;
+};
+
+/** A wipe of all of local memory through one buffer, before anything else drew into it. It waits
+ *  until something else draws, reads or shows the buffer, so a wipe alone never makes a target
+ *  that claims every page. */
+struct PendingClear {
+    std::optional<uint32_t> color;
+    std::optional<float> depth;
+};
+
+/** The fields a target shown before a reset stays on the device, for a frame still on its way. */
+inline constexpr int kRetiredPresents = 2;
+
+/** A target a reset dropped from the table that the device keeps for a few more fields. */
+struct RetiredTarget {
+    sys::GpuTarget name;
+    int presents;
 };
 
 /** The view of a target the device holds as a texture, until the target is written again. */
@@ -151,7 +170,7 @@ class Bridge {
     /** Brings the texture cache to the registry epoch and the targets to the scale. */
     void sync();
     /** Finds or makes the target of a draw and grows it to the rows of its scissor. */
-    TargetRec &target(const GsTarget &gt);
+    TargetRec &target(const GsTarget &gt, int columns, int rows);
     /** Opens a pass on the target, or keeps the open one when it is the same. */
     void begin_pass(TargetRec &rec);
     /** Appends vertices to the list and returns the index of the first. */
@@ -169,6 +188,8 @@ class Bridge {
     sys::GpuCommandList list_;
     sys::GpuPass pass_;
     std::map<TargetKey, TargetRec> targets_;
+    std::map<TargetKey, PendingClear> pending_;
+    std::vector<RetiredTarget> retired_;
     std::map<sys::GpuTarget, CopyRec> copies_;
     std::map<TextureKey, TextureRec> textures_;
     uint32_t next_name_ = 1; /**< One counter for targets and textures, so no two share a name. */
@@ -182,9 +203,12 @@ class Bridge {
     void flush_list();
     void clear(TargetRec &rec, std::optional<uint32_t> color, std::optional<float> depth);
     void drop_textures();
+    void destroy_target(sys::GpuTarget name);
+    void age_retired();
     void evict_for(uint64_t bytes);
     bool alias_draw(const GsDraw &draw);
-    bool flat_clear(const GsDraw &draw, TargetRec &rec);
+    std::optional<PendingClear> clear_of(const GsDraw &draw) const;
+    bool flat_clear(const GsDraw &draw);
     bool resolve_texture(const GsDraw &draw, sys::GpuSampler &sampler);
     sys::GpuTexture copy_of(TargetRec &source, sys::Size region, float &uv_scale);
     TargetRec *owner(uint32_t bp, int &row_offset);

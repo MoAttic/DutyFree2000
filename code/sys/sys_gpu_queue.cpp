@@ -9,6 +9,7 @@ namespace {
 /** The lists waiting for the device thread, and the two hooks the host installed. */
 struct GpuQueue {
     std::mutex lock;
+    std::mutex service; /**< Held from taking the lists to the end of their replay. */
     std::deque<GpuCommandList> lists;
     std::atomic<size_t> pending{0};
     std::atomic<void (*)()> wait_hook{nullptr};
@@ -35,9 +36,12 @@ void gpu_enqueue(GpuCommandList list) {
     }
 }
 
-/** Takes every queued list and replays them in order on the device. */
+/** Takes every queued list and replays them in order on the device. The presenter and the wait hook
+ *  of a producer both serve the queue, so one servicer at a time takes and replays, and no list
+ *  runs before the lists ahead of it. */
 size_t gpu_service(GpuDevice &device) {
     auto &q = queue();
+    const std::lock_guard serving(q.service);
     std::deque<GpuCommandList> work;
     {
         const std::lock_guard guard(q.lock);

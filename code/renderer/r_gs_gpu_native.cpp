@@ -333,7 +333,7 @@ void Bridge::native(uint64_t id, const GsTarget &gt) {
     if (scissor.w <= 0 || scissor.h <= 0) {
         return;
     }
-    TargetRec &rec = target(gt);
+    TargetRec &rec = target(gt, gt.sx1 + 1, gt.sy1 + 1);
     ++counters.native_draws;
     ++rec.version;
     sys::GpuSampler sampler;

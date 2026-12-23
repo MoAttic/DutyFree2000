@@ -24,6 +24,8 @@ using namespace dfs;
 namespace {
 /** The status ctest reads as a skipped test. */
 constexpr int kSkipStatus = 77;
+/** The seconds a disc run may take before it is killed, so a hung run frees its slot. */
+constexpr int kRunBoundSeconds = 900;
 /** The length of the title screen run in fields. */
 constexpr size_t kTitleFields = 1800;
 /** The bar of the GPU time of one field at the 99th percentile, in milliseconds. */
@@ -89,7 +91,9 @@ struct Run {
 /** Runs the binary under the scratch folder and keeps what it printed. */
 Run run_title(const char *exe, const char *disc, const std::filesystem::path &scratch) {
     const std::string command = "XDG_DATA_HOME=\"" + scratch.string() + "/xdg\" HOME=\"" +
-                                scratch.string() + "/home\" \"" + exe + "\" --no-dialog --disc \"" +
+                                scratch.string() + "/home\" timeout -s KILL " +
+                                std::to_string(kRunBoundSeconds) + " \"" + exe +
+                                "\" --no-dialog --disc \"" +
                                 disc + "\" 2>&1";
     std::filesystem::create_directories(scratch / "home");
     Run run;

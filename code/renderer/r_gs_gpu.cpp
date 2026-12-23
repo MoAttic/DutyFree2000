@@ -22,12 +22,33 @@ bool flat_shape(const GsDraw &draw) {
            (!s.zte || s.ztst == kZtstAlways);
 }
 
-/** Says whether the sprite covers the whole scissor. */
-bool sprite_covers_scissor(const GsDraw &draw) {
+/** Says whether the sprite starts at or before the corner of the scissor. */
+bool sprite_from_corner(const GsDraw &draw) {
     const GsVertex &a = draw.vertices[0], &b = draw.vertices[1];
     const GsTarget &t = draw.target;
-    return std::min(a.x, b.x) <= float(t.sx0) && std::max(a.x, b.x) >= float(t.sx1 + 1) &&
-           std::min(a.y, b.y) <= float(t.sy0) && std::max(a.y, b.y) >= float(t.sy1 + 1);
+    return t.sx0 == 0 && t.sy0 == 0 && std::min(a.x, b.x) <= float(t.sx0) &&
+           std::min(a.y, b.y) <= float(t.sy0);
+}
+
+/** The columns and rows a draw reaches from the corner, which the scissor clips. A target grows to
+ *  this and no further, so a scissor wider than the pixels drawn never claims the pages around. */
+struct Extent {
+    int columns, rows;
+};
+
+/** Reads the extent of a draw: the far edge of its vertices inside the scissor, at least one. */
+Extent drawn_extent(const GsDraw &draw) {
+    float far_x = 0, far_y = 0;
+    for (int i = 0; i < draw.vertex_count; ++i) {
+        far_x = std::max(far_x, draw.vertices[i].x);
+        far_y = std::max(far_y, draw.vertices[i].y);
+    }
+    const bool stroke = draw.kind == GsPrimitive::Point || draw.kind == GsPrimitive::Line;
+    const int pad = stroke ? 1 : 0;
+    const float limit = float(kGsSpanPixels);
+    const GsTarget &t = draw.target;
+    return {std::clamp(int(std::ceil(std::min(far_x, limit))) + pad, 1, t.sx1 + 1),
+            std::clamp(int(std::ceil(std::min(far_y, limit))) + pad, 1, t.sy1 + 1)};
 }
 
 /** Reads the texture format as a storage class, false for formats a target cannot hold. */
@@ -182,8 +203,9 @@ void Bridge::ensure_rows(TargetRec &rec, int rows) {
     push(std::move(command));
 }
 
-/** Finds the target the context draws into, creating it on first use. */
-TargetRec &Bridge::target(const GsTarget &gt) {
+/** Finds the target the context draws into, creating it on first use and growing it to the columns
+ *  and rows a draw, a read or a display reaches. */
+TargetRec &Bridge::target(const GsTarget &gt, int columns, int rows) {
     if (gt.fbw == 0) {
         throw std::invalid_argument("FRAME names a buffer with no width");
     }
@@ -194,8 +216,14 @@ TargetRec &Bridge::target(const GsTarget &gt) {
         rec.key = key;
         rec.psm = gt.fpsm;
     }
-    rec.columns = std::max(rec.columns, gt.sx1 + 1);
-    ensure_rows(rec, std::max(gt.sy1 + 1, 1));
+    rec.columns = std::max(rec.columns, columns);
+    ensure_rows(rec, std::max(rows, 1));
+    if (inserted) {
+        if (const auto waiting = pending_.find(key); waiting != pending_.end()) {
+            clear(rec, waiting->second.color, waiting->second.depth);
+            pending_.erase(waiting);
+        }
+    }
     return rec;
 }
 
@@ -378,6 +406,8 @@ bool Bridge::resolve_texture(const GsDraw &draw, sys::GpuSampler &sampler) {
         ++counters.unsupported_texture;
         return false;
     }
+    // The texture may reach below the rows drawn so far. Those rows hold what the guest never drew.
+    ensure_rows(*source, t.height);
     float uv_scale = 1.0f;
     const sys::GpuTexture name = copy_of(*source, {t.width, t.height}, uv_scale);
     sampler = make_sampler(t, name, uv_scale);
@@ -393,36 +423,65 @@ bool Bridge::alias_draw(const GsDraw &draw) {
             rec.key.base == draw.target.fbp) {
             continue;
         }
-        const GsTarget &t = draw.target;
+        const Extent reach = drawn_extent(draw);
         const bool whole =
-            t.sx0 == 0 && t.sy0 == 0 && t.sx1 + 1 >= rec.columns && t.sy1 + 1 >= rec.rows;
-        if (flat_shape(draw) && whole && sprite_covers_scissor(draw)) {
+            sprite_from_corner(draw) && reach.columns >= rec.columns && reach.rows >= rec.rows;
+        if (flat_shape(draw) && whole) {
             const float depth =
                 float(pack_color(draw.vertices[1])) / float(depth_max(rec.depth_psm));
             clear(rec, std::nullopt, std::min(depth, 1.0f));
-        } else {
-            ++counters.unsupported_alias;
+            return true;
         }
-        return true;
+        // Any other draw reuses the depth pages as a color buffer. That ends the depth, which the
+        // guest could not read back through the depth test, so the owner forgets it and the draw
+        // goes on into a target of its own.
+        rec.depth_base.reset();
     }
     return false;
 }
 
 /** Turns a full flat sprite into a clear of the target, and of its depth when it writes depth. */
-bool Bridge::flat_clear(const GsDraw &draw, TargetRec &rec) {
-    const GsTarget &t = draw.target;
-    const bool whole =
-        t.sx0 == 0 && t.sy0 == 0 && t.sx1 + 1 >= rec.columns && t.sy1 + 1 >= rec.rows;
-    if (!flat_shape(draw) || t.fbmask != 0 || !whole || !sprite_covers_scissor(draw)) {
+bool Bridge::flat_clear(const GsDraw &draw) {
+    const std::optional<PendingClear> value = clear_of(draw);
+    if (!value) {
         return false;
     }
-    std::optional<float> depth;
-    if (!t.zmsk) {
-        const float value = float(draw.vertices[1].z) / float(depth_max(t.zpsm));
-        depth = std::min(value, 1.0f);
+    const GsTarget &t = draw.target;
+    const TargetKey key{t.fbp, t.fbw, storage_of(t.fpsm)};
+    const auto found = targets_.find(key);
+    const Extent reach = drawn_extent(draw);
+    if (found == targets_.end()) {
+        const uint64_t blocks = uint64_t(row_blocks(key.storage, key.width)) * uint64_t(reach.rows);
+        if (blocks >= kVramBlocks) {
+            // A clear of all of local memory is a wipe, not a picture. A target of that size would
+            // claim every page, so the wipe waits for the first draw, read or display of the
+            // buffer and then runs over the rows that one needs.
+            PendingClear &waiting = pending_[key];
+            waiting.color = value->color ? value->color : waiting.color;
+            waiting.depth = value->depth ? value->depth : waiting.depth;
+            return true;
+        }
+    } else if (reach.columns < found->second.columns || reach.rows < found->second.rows) {
+        return false;
     }
-    clear(rec, pack_color(draw.vertices[1]), depth);
+    TargetRec &rec = target(t, reach.columns, reach.rows);
+    clear(rec, value->color, value->depth);
     return true;
+}
+
+/** Reads the clear a flat sprite makes of the pixels from the corner to its far edge: the color,
+ *  and the depth when it writes depth. Empty for any other draw. */
+std::optional<PendingClear> Bridge::clear_of(const GsDraw &draw) const {
+    const GsTarget &t = draw.target;
+    if (!flat_shape(draw) || t.fbmask != 0 || !sprite_from_corner(draw)) {
+        return std::nullopt;
+    }
+    PendingClear value;
+    value.color = pack_color(draw.vertices[1]);
+    if (!t.zmsk) {
+        value.depth = std::min(float(draw.vertices[1].z) / float(depth_max(t.zpsm)), 1.0f);
+    }
+    return value;
 }
 
 /** Records one primitive. */
@@ -438,10 +497,11 @@ void Bridge::draw(const GsDraw &draw) {
     if (alias_draw(draw)) {
         return;
     }
-    TargetRec &rec = target(draw.target);
-    if (flat_clear(draw, rec)) {
+    if (flat_clear(draw)) {
         return;
     }
+    const Extent reach = drawn_extent(draw);
+    TargetRec &rec = target(draw.target, reach.columns, reach.rows);
     sys::GpuSampler sampler;
     const bool textured = resolve_texture(draw, sampler);
     Unsupported lost;
@@ -554,7 +614,7 @@ bool Bridge::present(const GsDisplay &display, sys::GpuDisplay &out) {
                          display.x + display.width - 1,
                          0,
                          display.y + display.height - 1};
-    TargetRec &rec = target(shown);
+    TargetRec &rec = target(shown, shown.sx1 + 1, shown.sy1 + 1);
     out = {};
     out.target = rec.name;
     out.source = display_source(display, applied_percent_);
@@ -563,6 +623,7 @@ bool Bridge::present(const GsDisplay &display, sys::GpuDisplay &out) {
     const sys::GpuTarget other = shown_[size_t((display.parity & kParityMask) ^ 1)];
     out.other_field = display.fields && other != rec.name ? other : sys::kNoGpuName;
     shown_[size_t(display.parity & kParityMask)] = rec.name;
+    age_retired();
     flush_list();
     return true;
 }
@@ -578,15 +639,39 @@ void Bridge::reset() {
     }
     copies_.clear();
     for (const auto &entry : targets_) {
-        sys::GpuCommand command;
-        command.kind = sys::GpuCommand::Kind::DestroyTarget;
-        command.target = entry.second.name;
-        push(std::move(command));
+        const sys::GpuTarget name = entry.second.name;
+        if (name == shown_[0] || name == shown_[1]) {
+            // A field named this target and may still wait for the host to show it, so the target
+            // outlives the reset by a few fields.
+            retired_.push_back({name, kRetiredPresents});
+            continue;
+        }
+        destroy_target(name);
     }
     targets_.clear();
+    pending_.clear();
     flush_list();
     counters = {};
     shown_ = {};
+}
+
+/** Queues the destruction of a target on the device. */
+void Bridge::destroy_target(sys::GpuTarget name) {
+    sys::GpuCommand command;
+    command.kind = sys::GpuCommand::Kind::DestroyTarget;
+    command.target = name;
+    push(std::move(command));
+}
+
+/** Counts one field against every target a reset retired and destroys the ones that are due. */
+void Bridge::age_retired() {
+    for (RetiredTarget &retired : retired_) {
+        --retired.presents;
+        if (retired.presents == 0) {
+            destroy_target(retired.name);
+        }
+    }
+    std::erase_if(retired_, [](const RetiredTarget &r) { return r.presents == 0; });
 }
 } // namespace bridge
 

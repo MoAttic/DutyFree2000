@@ -299,7 +299,10 @@ void target_sizes() {
         (void)show_field(t, 640, 448);
         const auto created = commands_of(GpuCommand::Kind::CreateTarget);
         CHECK(created.size() == 1 && created[0].with_depth);
-        CHECK(created[0].size.w == 640 * percent / 100 && created[0].size.h == 448 * percent / 100);
+        // The target is made as tall as the draw reaches, and the display grows it to its rows.
+        CHECK(created[0].size.w == 640 * percent / 100 && created[0].size.h == 20 * percent / 100);
+        const auto shown = commands_of(GpuCommand::Kind::ResizeTarget);
+        CHECK(shown.size() == 1 && shown[0].size.h == 448 * percent / 100);
         const auto draws = g_record.draws();
         CHECK(draws.size() == 1 && draws[0].pipeline.scissor.w == 640 * percent / 100);
         CHECK(draws[0].vertices.size() == 6 &&
@@ -314,7 +317,8 @@ void target_sizes() {
     gs_gpu_draw(sprite(t, 0, 0, 8, 8, plain()));
     (void)show_field(t, 640, 448);
     const auto resized = commands_of(GpuCommand::Kind::ResizeTarget);
-    CHECK(resized.size() == 1 && resized[0].size.w == 1280 && resized[0].size.h == 896);
+    // One resize for the scale, one for the rows the display shows.
+    CHECK(resized.size() == 2 && resized[0].size.w == 1280 && resized[1].size.h == 896);
     CHECK(commands_of(GpuCommand::Kind::CreateTarget).size() == 1);
 }
 
@@ -545,19 +549,43 @@ void depth_alias() {
     GsTarget alias = make_target(640, 448, 0x3000);
     gs_gpu_draw(sprite(alias, 0, 0, 640, 448, plain()));
     CHECK(gs_gpu_counters().clears == 1 && gs_gpu_counters().unsupported_alias == 0);
-    // Anything else drawn into those pages is counted, dropped, and makes no target.
+    // Anything else drawn into those pages reuses them as a color buffer. That ends the depth, and
+    // the draw goes into a target of its own.
     GsPixelState blend = plain();
     blend.abe = true;
     blend.ab_a = kCs;
     blend.ab_b = kCd;
     blend.ab_d = kCd;
     gs_gpu_draw(sprite(alias, 0, 0, 16, 16, blend));
-    CHECK(gs_gpu_counters().unsupported_alias == 1);
+    CHECK(gs_gpu_counters().unsupported_alias == 0);
     (void)show_field(color, 640, 448);
-    CHECK(commands_of(GpuCommand::Kind::CreateTarget).size() == 1);
+    CHECK(commands_of(GpuCommand::Kind::CreateTarget).size() == 2);
     const auto passes = commands_of(GpuCommand::Kind::Pass);
-    CHECK(passes.size() == 2 && !passes[1].pass.clear_color && passes[1].pass.clear_depth);
-    CHECK(passes[1].pass.color == passes[0].pass.color);
+    CHECK(passes.size() == 3 && !passes[1].pass.clear_color && passes[1].pass.clear_depth);
+    CHECK(passes[1].pass.color == passes[0].pass.color &&
+          passes[2].pass.color != passes[0].pass.color);
+    // The depth is gone, so a flat sprite over those pages no longer clears the first target.
+    gs_gpu_draw(sprite(alias, 0, 0, 640, 448, plain()));
+    CHECK(gs_gpu_counters().unsupported_alias == 0);
+}
+
+/** A clear of a buffer nothing else touched makes no target. It runs over the rows the first draw
+ *  of the buffer reaches, and a scissor wider than the pixels drawn claims no pages. */
+void pending_clear() {
+    fresh();
+    const GsTarget wide = make_target(1025, 1025, 0, 16);
+    gs_gpu_draw(sprite(wide, 0, 0, 1024, 1024, plain()));
+    CHECK(!gs_gpu_target_covers(0, 0, 16, {64, 64}) && gs_gpu_counters().clears == 0);
+    GsPixelState s = plain();
+    s.abe = true;
+    s.ab_a = kCs;
+    s.ab_b = kCd;
+    s.ab_d = kCd;
+    gs_gpu_draw(sprite(wide, 0, 0, 32, 16, s));
+    (void)show_field(wide, 32, 16);
+    const auto created = commands_of(GpuCommand::Kind::CreateTarget);
+    CHECK(created.size() == 1 && created[0].size.h == 16 && gs_gpu_counters().clears == 1);
+    CHECK(!gs_gpu_target_covers(0, 0x2000, 10, {64, 64}));
 }
 
 /** One list per tick whatever the present rate, and the shows follow the rate. */
@@ -606,6 +634,7 @@ int test_main() {
     target_pages();
     state_paths();
     depth_alias();
+    pending_clear();
     rates();
     g_device = nullptr;
     sys::set_gpu_enqueue_hook(nullptr);

@@ -598,6 +598,8 @@ void write_scratch_settings(const std::filesystem::path &scratch, size_t fields)
 // the telemetry lines to a file for before and after comparisons. The run is configured only by
 // the settings.json written into the scratch preferences directory.
 bool real_profile(const char *exe) {
+    // A hung run is killed after this many seconds, so it frees its slot and the test fails.
+    constexpr int kRunBoundSeconds = 900;
     const char *disc = std::getenv("DF_DISC_PATH");
     const char *scratch = std::getenv("DF_SCRATCH_DIR");
     if (!exe || !disc || !scratch || !std::filesystem::is_regular_file(disc)) {
@@ -611,8 +613,9 @@ bool real_profile(const char *exe) {
     const std::string command = std::string("XDG_DATA_HOME=\"") + scratch + "/xdg\" HOME=\"" +
                                 scratch +
                                 "/home\" SDL_VIDEO_DRIVER=\"${SDL_VIDEO_DRIVER:-offscreen}\" "
-                                "SDL_AUDIO_DRIVER=dummy \"" +
-                                exe + "\" --no-dialog --disc \"" + disc + "\" 2>&1";
+                                "SDL_AUDIO_DRIVER=dummy timeout -s KILL " +
+                                std::to_string(kRunBoundSeconds) + " \"" + exe +
+                                "\" --no-dialog --disc \"" + disc + "\" 2>&1";
     const char *telemetry_out = std::getenv("DF_TELEMETRY_OUT");
     FILE *record = telemetry_out ? std::fopen(telemetry_out, "a") : nullptr;
     size_t telemetry_lines = 0;

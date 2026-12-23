@@ -387,8 +387,67 @@ void queue_order_and_hooks() {
 } // namespace
 
 /** Runs every case. */
+/** A device that records the lists it replays in order and notes any two replays that overlap. */
+class OrderDevice final : public GpuDevice {
+  public:
+    std::vector<uint32_t> seen;
+    std::atomic<int> inside{0};
+    std::atomic<bool> overlapped{false};
+    void replay(GpuCommandList &list) override {
+        if (inside.fetch_add(1) != 0) {
+            overlapped = true;
+        }
+        std::this_thread::yield();
+        seen.push_back(list.commands[0].texture);
+        inside.fetch_sub(1);
+    }
+    void show(const GpuDisplay &, Rect, Presentation, const OverlayFrame *) override {}
+    int max_size() const override {
+        return 1;
+    }
+    std::optional<uint64_t> last_gpu_ns() const override {
+        return std::nullopt;
+    }
+};
+
+/** The presenter and the wait hook of a producer both serve the queue. Served at once, the lists
+ *  still replay one servicer at a time and in the order they were queued. */
+void concurrent_servicers_keep_order() {
+    constexpr uint32_t kLists = 400;
+    OrderDevice device;
+    std::atomic<bool> done{false};
+    std::vector<std::thread> servicers;
+    for (int i = 0; i < 3; ++i) {
+        servicers.emplace_back([&] {
+            while (!done) {
+                (void)gpu_service(device);
+            }
+        });
+    }
+    for (uint32_t i = 0; i < kLists; ++i) {
+        GpuCommandList list;
+        GpuCommand c;
+        c.kind = GpuCommand::Kind::DestroyTexture;
+        c.texture = i;
+        list.commands.push_back(c);
+        gpu_enqueue(std::move(list));
+    }
+    while (gpu_pending() != 0) {
+        std::this_thread::yield();
+    }
+    done = true;
+    for (auto &t : servicers) {
+        t.join();
+    }
+    CHECK(!device.overlapped && device.seen.size() == kLists);
+    for (uint32_t i = 0; i < device.seen.size(); ++i) {
+        CHECK(device.seen[i] == i);
+    }
+}
+
 int main() {
     test_begin();
+    concurrent_servicers_keep_order();
     flat_quad();
     textured_modulate();
     alpha_blend_row();

@@ -125,12 +125,21 @@ Limits scaled_limits(int lo, int hi, GpuWrap mode, float scale) {
     return {int(float(lo) * scale), int(float(hi + 1) * scale) - 1};
 }
 
+/** The region limits of both axes of a sampler, scaled once for the draw. */
+struct SampleLimits {
+    Limits u, v;
+};
+
+/** Reads the limits of a sampler for the texels it reads. */
+SampleLimits limits_of(const GpuSampler &s) {
+    return {scaled_limits(s.min_u, s.max_u, s.wrap_u, s.uv_scale),
+            scaled_limits(s.min_v, s.max_v, s.wrap_v, s.uv_scale)};
+}
+
 /** Reads one texel with the wrap of the sampler. */
-Color fetch(const SoftTexture &tex, const GpuSampler &s, int x, int y) {
-    const Limits ux = scaled_limits(s.min_u, s.max_u, s.wrap_u, s.uv_scale);
-    const Limits uy = scaled_limits(s.min_v, s.max_v, s.wrap_v, s.uv_scale);
-    const int wx = wrap_index(x, tex.size.w, s.wrap_u, ux);
-    const int wy = wrap_index(y, tex.size.h, s.wrap_v, uy);
+Color fetch(const SoftTexture &tex, const GpuSampler &s, const SampleLimits &lim, int x, int y) {
+    const int wx = wrap_index(x, tex.size.w, s.wrap_u, lim.u);
+    const int wy = wrap_index(y, tex.size.h, s.wrap_v, lim.v);
     return unpack(tex.levels[0][size_t(wy) * size_t(tex.size.w) + size_t(wx)]);
 }
 
@@ -141,25 +150,28 @@ Color mix(const Color &x, const Color &y, float a) {
 }
 
 /** Samples the texture at u and v of 0 to 1, nearest or bilinear. */
-Color sample(const SoftTexture &tex, const GpuSampler &s, float u, float v) {
+Color sample(const SoftTexture &tex, const GpuSampler &s, const SampleLimits &lim, float u,
+             float v) {
     const float fx = std::clamp(u * float(tex.size.w), -kCoordLimit, kCoordLimit);
     const float fy = std::clamp(v * float(tex.size.h), -kCoordLimit, kCoordLimit);
     if (!s.linear) {
-        return fetch(tex, s, int(std::floor(fx)), int(std::floor(fy)));
+        return fetch(tex, s, lim, int(std::floor(fx)), int(std::floor(fy)));
     }
     const float bx = fx - kHalf, by = fy - kHalf;
     const int x0 = int(std::floor(bx)), y0 = int(std::floor(by));
     const float ax = bx - float(x0), ay = by - float(y0);
-    const Color top = mix(fetch(tex, s, x0, y0), fetch(tex, s, x0 + 1, y0), ax);
-    const Color bottom = mix(fetch(tex, s, x0, y0 + 1), fetch(tex, s, x0 + 1, y0 + 1), ax);
+    const Color top = mix(fetch(tex, s, lim, x0, y0), fetch(tex, s, lim, x0 + 1, y0), ax);
+    const Color bottom =
+        mix(fetch(tex, s, lim, x0, y0 + 1), fetch(tex, s, lim, x0 + 1, y0 + 1), ax);
     return mix(top, bottom, ay);
 }
 
 /** Combines the texel with the fragment color as the texture function says. Alpha is in guest
  *  units, where 128 is one. */
-Color apply_texture(const GpuSampler &s, const SoftTexture &tex, const Attributes &in) {
+Color apply_texture(const GpuSampler &s, const SoftTexture &tex, const SampleLimits &lim,
+                    const Attributes &in) {
     const float q = std::fabs(in[kQ]) > kMinQ ? in[kQ] : 1.0f;
-    const Color t = sample(tex, s, in[kS] / q, in[kT] / q);
+    const Color t = sample(tex, s, lim, in[kS] / q, in[kT] / q);
     const float ta = t.a / kGuestToStored;
     const float fa = in[kA];
     const bool tcc = s.alpha_from_texture;
@@ -180,10 +192,11 @@ Color apply_texture(const GpuSampler &s, const SoftTexture &tex, const Attribute
 
 /** Runs the fragment stage: texture, fog, alpha test and the forced alpha bit. A discarded
  *  fragment returns false. The color leaves with alpha in guest units. */
-bool shade(const GpuPipeline &p, const SoftTexture *tex, const Attributes &in, Color &out) {
+bool shade(const GpuPipeline &p, const SoftTexture *tex, const SampleLimits &lim,
+           const Attributes &in, Color &out) {
     out = {in[kR] * kGuestToStored, in[kG] * kGuestToStored, in[kB] * kGuestToStored, in[kA]};
     if (p.textured && tex) {
-        out = apply_texture(p.sampler, *tex, in);
+        out = apply_texture(p.sampler, *tex, lim, in);
     }
     if (p.fog) {
         const float f = std::clamp(in[kFog] / kChannelMaxFloat, 0.0f, 1.0f);
@@ -276,8 +289,25 @@ struct DrawContext {
     SoftSurface *depth;
     const GpuPipeline *pipeline;
     const SoftTexture *texture;
+    SampleLimits limits;
     Triangle tri;
     float area;
+    float inv_area;
+    /** Set when every corner carries the same attributes, so the fragment color is one value. */
+    bool constant;
+    /** The shaded fragment of a constant triangle, and whether its alpha test lets it through. */
+    Color fragment;
+    bool visible;
+    /** Set when a constant fragment replaces the pixel outright: no blend and every channel written.
+     */
+    bool replaces;
+    uint32_t packed;
+    /** Set when a constant fragment blends with factors that do not read the pixel's alpha, so each
+     *  channel is the source term plus the pixel scaled by one weight. */
+    bool blends_fast;
+    std::array<float, 3> source_term;
+    float dest_weight;
+    uint32_t alpha_bits;
 };
 
 /** Interpolates the attributes at the barycentric weights with perspective correction. */
@@ -308,6 +338,32 @@ bool depth_passes(const DrawContext &ctx, size_t index, float depth) {
     return passes(mode, depth, ctx.depth->depth[index]);
 }
 
+/** Reads one channel of a stored pixel as 0 to 1. */
+float channel_of(uint32_t px, uint32_t shift) {
+    return float((px >> shift) & kChannelMax) / kChannelMaxFloat;
+}
+
+/** Blends the constant fragment of a triangle over one stored pixel and writes the channels the
+ *  mask lets through. It does what blend_pixel and masked do, with the weights worked out once. */
+void blend_constant(const DrawContext &ctx, size_t index) {
+    const GpuPipeline &p = *ctx.pipeline;
+    const uint32_t old = ctx.color->color[index];
+    uint32_t out = 0;
+    const bool write[4] = {p.mask.r, p.mask.g, p.mask.b, p.mask.a};
+    for (uint32_t c = 0; c < 3; ++c) {
+        const uint32_t shift = c * kGreenShiftBits;
+        if (!write[c]) {
+            out |= old & (kChannelMax << shift);
+            continue;
+        }
+        const float weighted = channel_of(old, shift) * ctx.dest_weight;
+        const float v = blend_channel(p.blend.equation, ctx.source_term[c], weighted);
+        out |= to_byte(v) << shift;
+    }
+    out |= write[3] ? ctx.alpha_bits : (old & kOpaqueAlphaMask);
+    ctx.color->color[index] = out;
+}
+
 /** Shades, tests and writes one covered pixel. */
 void write_pixel(const DrawContext &ctx, int x, int y, const Weights &l) {
     const size_t index = size_t(y) * size_t(ctx.color->size.w) + size_t(x);
@@ -315,15 +371,37 @@ void write_pixel(const DrawContext &ctx, int x, int y, const Weights &l) {
     if (depth < 0.0f || depth > 1.0f || !depth_passes(ctx, index, depth)) {
         return;
     }
-    Color src{};
-    const Attributes in = interpolate(ctx.tri, l);
-    if (!shade(*ctx.pipeline, ctx.texture, in, src)) {
+    if (ctx.constant && ctx.replaces) {
+        if (ctx.visible) {
+            ctx.color->color[index] = ctx.packed;
+            if (ctx.pipeline->depth.write) {
+                ctx.depth->depth[index] = depth;
+            }
+        }
         return;
     }
-    if (ctx.pipeline->blend.enabled) {
-        src.r *= ctx.pipeline->blend.source_scale;
-        src.g *= ctx.pipeline->blend.source_scale;
-        src.b *= ctx.pipeline->blend.source_scale;
+    if (ctx.constant && ctx.blends_fast) {
+        if (ctx.visible) {
+            blend_constant(ctx, index);
+            if (ctx.pipeline->depth.write) {
+                ctx.depth->depth[index] = depth;
+            }
+        }
+        return;
+    }
+    Color src = ctx.fragment;
+    if (!ctx.constant) {
+        const Attributes in = interpolate(ctx.tri, l);
+        if (!shade(*ctx.pipeline, ctx.texture, ctx.limits, in, src)) {
+            return;
+        }
+        if (ctx.pipeline->blend.enabled) {
+            src.r *= ctx.pipeline->blend.source_scale;
+            src.g *= ctx.pipeline->blend.source_scale;
+            src.b *= ctx.pipeline->blend.source_scale;
+        }
+    } else if (!ctx.visible) {
+        return;
     }
     const Color old = unpack(ctx.color->color[index]);
     ctx.color->color[index] =
@@ -360,6 +438,67 @@ PixelRange bounds(const Triangle &t, Size size, Rect scissor) {
             std::min(clip.y + clip.h, int(std::ceil(std::clamp(hiy, -limit, limit))) + 1)};
 }
 
+/** Tells whether two attribute sets are the same value. */
+bool same_attributes(const RasterVertex &a, const RasterVertex &b) {
+    return a.inv_w == b.inv_w && a.attr == b.attr;
+}
+
+/** Tells whether a blend weight reads the alpha of the pixel under the fragment. */
+bool depends_on_pixel(GpuBlendFactor f) {
+    return f == GpuBlendFactor::DestinationAlpha || f == GpuBlendFactor::OneMinusDestinationAlpha;
+}
+
+/** Works out the weights a constant fragment blends with, the way blend_pixel would per pixel. */
+void prepare_blend(DrawContext &ctx) {
+    const GpuBlend &b = ctx.pipeline->blend;
+    Color src = ctx.fragment;
+    src.r = std::clamp(src.r, 0.0f, 1.0f);
+    src.g = std::clamp(src.g, 0.0f, 1.0f);
+    src.b = std::clamp(src.b, 0.0f, 1.0f);
+    src.a = std::clamp(src.a, 0.0f, 1.0f);
+    const float constant = std::clamp(b.constant, 0.0f, 1.0f);
+    const float fs = blend_factor(b.source, src, {}, constant);
+    ctx.dest_weight = blend_factor(b.destination, src, {}, constant);
+    ctx.source_term = {src.r * fs, src.g * fs, src.b * fs};
+    ctx.alpha_bits = to_byte(src.a) << kAlphaShiftBits;
+}
+
+/** Works out once what a triangle of one value shades to, so its pixels skip the interpolation, the
+ *  texture sampling and the blend math that only depend on that value. */
+void prepare_fragment(DrawContext &ctx) {
+    const Triangle &t = ctx.tri;
+    ctx.limits = limits_of(ctx.pipeline->sampler);
+    ctx.inv_area = 1.0f / ctx.area;
+    ctx.constant = same_attributes(t[0], t[1]) && same_attributes(t[0], t[2]);
+    ctx.visible = false;
+    ctx.replaces = false;
+    ctx.fragment = {};
+    if (!ctx.constant) {
+        return;
+    }
+    Attributes raw{};
+    for (size_t k = 0; k < kAttributeCount; ++k) {
+        raw[k] = t[0].attr[k] / t[0].inv_w;
+    }
+    ctx.visible = shade(*ctx.pipeline, ctx.texture, ctx.limits, raw, ctx.fragment);
+    const GpuPipeline &p = *ctx.pipeline;
+    if (p.blend.enabled) {
+        ctx.fragment.r *= p.blend.source_scale;
+        ctx.fragment.g *= p.blend.source_scale;
+        ctx.fragment.b *= p.blend.source_scale;
+    }
+    const GpuColorMask &m = p.mask;
+    ctx.replaces = !p.blend.enabled && m.r && m.g && m.b && m.a;
+    if (ctx.replaces) {
+        ctx.packed = pack(blend_pixel(p.blend, ctx.fragment, {}));
+    }
+    ctx.blends_fast = p.blend.enabled && ctx.visible && !depends_on_pixel(p.blend.source) &&
+                      !depends_on_pixel(p.blend.destination);
+    if (ctx.blends_fast) {
+        prepare_blend(ctx);
+    }
+}
+
 /** Rasterizes one triangle at pixel centers with the top left rule. */
 void rasterize(DrawContext &ctx) {
     Triangle &t = ctx.tri;
@@ -371,6 +510,7 @@ void rasterize(DrawContext &ctx) {
         std::swap(t[1], t[2]);
         ctx.area = -ctx.area;
     }
+    prepare_fragment(ctx);
     const bool own0 = top_left(t[1], t[2]), own1 = top_left(t[2], t[0]),
                own2 = top_left(t[0], t[1]);
     const PixelRange r = bounds(t, ctx.color->size, ctx.pipeline->scissor);
@@ -380,7 +520,7 @@ void rasterize(DrawContext &ctx) {
             const float e0 = edge(t[1], t[2], px, py), e1 = edge(t[2], t[0], px, py),
                         e2 = edge(t[0], t[1], px, py);
             if (covers(e0, own0) && covers(e1, own1) && covers(e2, own2)) {
-                write_pixel(ctx, x, y, {e0 / ctx.area, e1 / ctx.area, e2 / ctx.area});
+                write_pixel(ctx, x, y, {e0 * ctx.inv_area, e1 * ctx.inv_area, e2 * ctx.inv_area});
             }
         }
     }
@@ -653,7 +793,10 @@ void SoftGpuDevice::run_pass(const GpuCommand &c, const std::vector<GpuVertex> &
         if ((d.test || d.write) && !depth) {
             throw std::invalid_argument("Depth draw has no depth target");
         }
-        DrawContext ctx{&color, depth, &draw.pipeline, nullptr, {}, 0.0f};
+        DrawContext ctx{};
+        ctx.color = &color;
+        ctx.depth = depth;
+        ctx.pipeline = &draw.pipeline;
         if (draw.pipeline.textured) {
             ctx.texture = &texture(draw.pipeline.sampler.texture);
         }
@@ -749,6 +892,23 @@ void SoftGpuDevice::draw_display(const GpuDisplay &display, Rect dest,
     const SoftSurface *other =
         display.other_field != kNoGpuName ? &surface(display.other_field) : nullptr;
     require_inside(display.source, shown.size, "Display source");
+    if (dest.w == display.source.w && dest.h == display.source.h &&
+        placement.brightness == kChannelMax && dest.x >= 0 && dest.y >= 0 &&
+        dest.x + dest.w <= output_.w && dest.y + dest.h <= output_.h) {
+        // One to one at full brightness: every sample falls on a texel center, so a row is a copy.
+        for (int row = 0; row < dest.h; ++row) {
+            const SoftSurface &field =
+                field_for_row(&shown, other, display.source.y + row, display.parity);
+            const uint32_t *from = field.color.data() +
+                                   size_t(display.source.y + row) * size_t(field.size.w) +
+                                   size_t(display.source.x);
+            uint32_t *to = canvas_.data() + size_t(dest.y + row) * size_t(output_.w) + size_t(dest.x);
+            for (int col = 0; col < dest.w; ++col) {
+                to[col] = from[col] | kOpaqueAlphaMask;
+            }
+        }
+        return;
+    }
     for (int y = std::max(0, dest.y); y < std::min(output_.h, dest.y + dest.h); ++y) {
         const float fy = float(display.source.y) +
                          (float(y - dest.y) + kHalf) * float(display.source.h) / float(dest.h);
