@@ -1,103 +1,110 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Native 3D meshes through the GS packet id seam: content deduplication, growth with no fixed
-// count, perspective clipping, culling, depth against guest draws, texture and blend modes and
-// interpolated poses from sys_interp.h.
+// Native 3D meshes through the GPU bridge, against a recording device: content deduplication,
+// growth with no fixed count, perspective clipping, culling, the depth state and ordering against
+// guest draws, texture and blend state, and interpolated poses from sys_interp.h. The recorded
+// triangles are probed for the pixel centers they cover. No pixel is stored.
 #include "dfs_check.h"
+#include "gpu_recorder.h"
+#include "renderer/r_gs_gpu.h"
+#include "renderer/r_native.h"
+#include "sys/sys_interp.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <string>
 #include <vector>
 
-#include "gs/gs_queue.h"
-#include "gs/gs_state.h"
-#include "renderer/r_native.h"
-#include "shim.h"
-#include "sys/sys_interp.h"
-
-PS2Runtime *g_rt;
-uint8_t *g_ram;
-void shim_missing(const std::string &name) {
-    std::fprintf(stderr, "Missing shim call %s\n", name.c_str());
-    std::exit(1);
-}
-void k_intc_raise(int) {}
-uint64_t k_vblank_count() {
-    return 0;
-}
-
-extern uint64_t gs_native_draws, gs_native_missed, gs_native_pixels;
-
+using namespace dfs;
 using namespace dfs::renderer;
+using test::RecordedDraw;
 
-static void reg(int id, uint64_t value) {
-    const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
-    gif_write(reinterpret_cast<const uint8_t *>(packet), 2, 3);
-    dfs::gs::drain();
+namespace {
+test::RecordingGpu g_gpu;
+/** The frame is 128 by 128 pixels and the scene probes are in those pixels. */
+constexpr int kSide = 128;
+
+/** Replays every list at once, as the device thread does. */
+void serve() {
+    (void)sys::gpu_service(g_gpu);
 }
 
+/** One step of a scene: a native draw by id or a guest sprite. */
 struct Step {
-    bool native;
-    int reg;
-    uint64_t value;
+    uint64_t native_id = 0;
+    GsDraw guest{};
+    bool is_native = false;
 };
 
-static void play(const std::vector<Step> &steps) {
-    for (const Step &s : steps) {
-        if (s.native) {
-            uint64_t packet[4];
-            gs_native_packet(s.value, packet);
-            gif_write(reinterpret_cast<const uint8_t *>(packet), 2, 3);
-            dfs::gs::drain();
+/** A native draw step. */
+Step native_step(uint64_t id) {
+    Step step;
+    step.native_id = id;
+    step.is_native = true;
+    return step;
+}
+
+/** FRAME with fbw 2 and the scissor box the scene asks for. */
+GsTarget frame_target(int x0 = 0, int y0 = 0, int x1 = kSide - 1, int y1 = kSide - 1) {
+    GsTarget t{};
+    t.zpsm = 0x30;
+    t.fbw = 2;
+    t.zbp = 0x1000;
+    t.sx0 = x0;
+    t.sy0 = y0;
+    t.sx1 = x1;
+    t.sy1 = y1;
+    return t;
+}
+
+/** A guest sprite that is not a clear, because the alpha test is on. */
+Step guest_sprite(const GsTarget &t, float x0, float y0, float x1, float y1) {
+    Step step;
+    step.guest.kind = GsPrimitive::Sprite;
+    step.guest.vertex_count = 2;
+    step.guest.vertices[0] = {x0, y0, 0, 128, 128, 128, 128, 0, 0, 1, 0, false};
+    step.guest.vertices[1] = {x1, y1, 0, 128, 128, 128, 128, 0, 0, 1, 0, false};
+    step.guest.target = t;
+    step.guest.state.ate = true;
+    step.guest.state.atst = 1;
+    step.guest.state.colclamp = true;
+    return step;
+}
+
+/** Plays the steps into a fresh bridge and returns what the device replayed, draw by draw. */
+std::vector<RecordedDraw> play(const std::vector<Step> &steps, const GsTarget &t = frame_target()) {
+    gs_gpu_reset();
+    // The display makes the target the whole frame high, whatever the scissor of the scene.
+    sys::GpuDisplay shown;
+    const GsDisplay display{t.fbp, t.fbw, 0, 0, 0, kSide, kSide, false, 0};
+    CHECK(gs_gpu_present(display, shown));
+    g_gpu.clear();
+    for (const Step &step : steps) {
+        if (step.is_native) {
+            gs_gpu_native_draw(step.native_id, t, GsPixelState{});
         } else {
-            reg(s.reg, s.value);
+            gs_gpu_draw(step.guest);
         }
     }
+    CHECK(gs_gpu_present(display, shown));
+    return g_gpu.draws();
 }
 
-// A 128 by 128 frame and a 32 bit depth buffer the guest and the native draws share.
-static void target() {
-    std::memset(gs_reg, 0, sizeof gs_reg);
-    std::memset(gs_vram, 0, 4 * 1024 * 1024);
-    gs_vram_mark_all();
-    reg(R_FRAME_1, 2ull << 16);
-    reg(R_ZBUF_1, 0x40);
-    reg(R_COLCLAMP, 1);
-    reg(R_SCISSOR_1, 127ull << 16 | 127ull << 48);
+/** Plays one native draw. */
+std::vector<RecordedDraw> play(uint64_t id, const GsTarget &t = frame_target()) {
+    return play(std::vector<Step>{native_step(id)}, t);
 }
 
-static void guest_sprite(std::vector<Step> &steps, int x, int y, int w, int h, uint32_t rgba,
-                         uint32_t z = 0) {
-    steps.push_back({false, R_PRIM, 6});
-    steps.push_back({false, R_RGBAQ, rgba | 0x80000000u});
-    steps.push_back({false, R_XYZ2, uint64_t(x * 16) | uint64_t(y * 16) << 16 | uint64_t(z) << 32});
-    steps.push_back(
-        {false, R_XYZ2, uint64_t(x + w) * 16 | uint64_t(y + h) * 16 << 16 | uint64_t(z) << 32});
+/** Says whether any draw covers the pixel of the 128 by 128 frame. */
+bool lit(const std::vector<RecordedDraw> &draws, int x, int y) {
+    return test::any_covers(draws, kSide, kSide, x, y);
 }
 
-// Guest depth test: 1 always passes and writes, 2 passes when Z is greater or equal.
-static void guest_ztest(std::vector<Step> &steps, int mode) {
-    steps.push_back({false, R_TEST_1, 1ull << 16 | uint64_t(mode) << 17});
+/** The depth the device stores for a vertex of a clip space draw, nearer is larger. */
+double stored_depth(const sys::GpuVertex &v) {
+    return 1.0 - double(v.z) / double(v.w);
 }
 
-static uint32_t pixel(int x, int y) {
-    return gs_px_read(PSMCT32, 0, 2, x, y) & 0xFFFFFFu;
-}
-
-static uint32_t frame_hash() {
-    uint32_t hash = 2166136261u;
-    for (int y = 0; y < 128; ++y)
-        for (int x = 0; x < 128; ++x)
-            hash = (hash ^ gs_px_read(PSMCT32, 0, 2, x, y)) * 16777619u;
-    return hash;
-}
-
-static bool near_channel(uint32_t px, int shift, int expect, int tolerance) {
-    return std::abs(int((px >> shift) & 255) - expect) <= tolerance;
-}
-
-static void multiply(const float *a, const float *b, float *out) {
+void multiply(const float *a, const float *b, float *out) {
     for (int row = 0; row < 4; ++row)
         for (int col = 0; col < 4; ++col) {
             float s = 0;
@@ -108,7 +115,7 @@ static void multiply(const float *a, const float *b, float *out) {
 }
 
 // Row vector perspective looking down +z, with clip depth from 0 at near to w at far.
-static void perspective(float focal, float near_plane, float far_plane, float *out) {
+void perspective(float focal, float near_plane, float far_plane, float *out) {
     std::memset(out, 0, 16 * sizeof(float));
     out[0] = out[5] = focal;
     out[10] = far_plane / (far_plane - near_plane);
@@ -116,10 +123,10 @@ static void perspective(float focal, float near_plane, float far_plane, float *o
     out[14] = -near_plane * far_plane / (far_plane - near_plane);
 }
 
-static const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
-static MeshDraw make_draw(MeshHandle mesh, MaterialHandle material, Cull cull = Cull::Back,
-                          float far_plane = 100, const float *view = kIdentity) {
+MeshDraw make_draw(MeshHandle mesh, MaterialHandle material, Cull cull = Cull::Back,
+                   float far_plane = 100, const float *view = kIdentity) {
     float proj[16];
     perspective(1, 1, far_plane, proj);
     MeshDraw d;
@@ -130,9 +137,9 @@ static MeshDraw make_draw(MeshHandle mesh, MaterialHandle material, Cull cull = 
     return d;
 }
 
-static MaterialHandle material_of(Blend blend = Blend::Opaque, bool depth_test = false,
-                                  bool depth_write = false, TextureHandle texture = kNoTexture,
-                                  Wrap wrap = Wrap::Clamp) {
+MaterialHandle material_of(Blend blend = Blend::Opaque, bool depth_test = false,
+                           bool depth_write = false, TextureHandle texture = kNoTexture,
+                           Wrap wrap = Wrap::Clamp) {
     MaterialDef def;
     def.texture = texture;
     def.blend = blend;
@@ -144,8 +151,8 @@ static MaterialHandle material_of(Blend blend = Blend::Opaque, bool depth_test =
 
 // An indexed quad facing the camera at depth z. Its half size in world units equals z, so it fills
 // the frame exactly when half == z. u runs u0 to u1 across and v 0 to 1 down.
-static MeshHandle quad_mesh(float z, float half, float r, float g, float b, float a, float u0 = 0,
-                            float u1 = 1) {
+MeshHandle quad_mesh(float z, float half, float r, float g, float b, float a, float u0 = 0,
+                     float u1 = 1) {
     const Vertex v[4] = {{-half, -half, z, u0, 1, r, g, b, a},
                          {half, -half, z, u1, 1, r, g, b, a},
                          {half, half, z, u1, 0, r, g, b, a},
@@ -154,7 +161,7 @@ static MeshHandle quad_mesh(float z, float half, float r, float g, float b, floa
     return register_mesh(v, i);
 }
 
-static void dedup() {
+void dedup() {
     registry_clear();
     std::vector<Vertex> tri = {
         {0, 0, 5, 0, 0, 1, 0, 0, 1}, {1, 0, 5, 1, 0, 0, 1, 0, 1}, {0, 1, 5, 0, 1, 0, 0, 1, 1}};
@@ -194,7 +201,7 @@ static void dedup() {
     CHECK(mesh_count() == 0 && mesh(a) == nullptr && draw(id) == nullptr);
 }
 
-static void unlimited_growth() {
+void unlimited_growth() {
     registry_clear();
     const MaterialHandle mat = material_of();
     constexpr int kMeshes = 20000;
@@ -240,7 +247,7 @@ static void unlimited_growth() {
     CHECK(draw_count() == 0 && mesh_count() == kMeshes + 1);
 }
 
-static void clipping() {
+void clipping() {
     registry_clear();
     const MaterialHandle mat = material_of();
     // A floor from 5 behind the camera to 20 ahead, one unit below the eye.
@@ -252,39 +259,33 @@ static void clipping() {
     const MeshHandle h = register_mesh(ground, idx);
     // The far plane at 15 puts the far edge on row 68. The near plane at 1 puts the floor edge on
     // the bottom row: without clipping the part behind the eye would smear across the frame.
-    const uint64_t id = submit_mesh(make_draw(h, mat, Cull::None, 15));
-    target();
-    play({{true, 0, id}});
-    CHECK(pixel(0, 127) == 0xFFFFFF && pixel(127, 127) == 0xFFFFFF && pixel(64, 100) == 0xFFFFFF);
-    CHECK(pixel(0, 70) == 0xFFFFFF && pixel(127, 70) == 0xFFFFFF);
-    CHECK(pixel(64, 66) == 0 && pixel(64, 40) == 0 && pixel(64, 0) == 0);
-    // A triangle wholly behind the eye draws nothing and is not a miss.
+    auto drawn = play(submit_mesh(make_draw(h, mat, Cull::None, 15)));
+    CHECK(lit(drawn, 0, 127) && lit(drawn, 127, 127) && lit(drawn, 64, 100));
+    CHECK(lit(drawn, 0, 70) && lit(drawn, 127, 70));
+    CHECK(!lit(drawn, 64, 66) && !lit(drawn, 64, 40) && !lit(drawn, 64, 0));
+    // No vertex that reaches the device sits behind the near plane or has no positive w.
+    for (const auto &d : drawn) {
+        for (const auto &v : d.vertices)
+            CHECK(v.w > 0 && v.z >= 0);
+    }
+    // A triangle wholly behind the eye records nothing and is no miss.
     const Vertex behind[3] = {{-5, -5, -5}, {5, -5, -5}, {0, 5, -3}};
     const uint64_t behind_id = submit_mesh(make_draw(register_mesh(behind), mat, Cull::None));
-    target();
-    const uint32_t blank = frame_hash();
-    const uint64_t pixels = gs_native_pixels, missed = gs_native_missed;
-    play({{true, 0, behind_id}});
-    CHECK(gs_native_pixels == pixels && gs_native_missed == missed && frame_hash() == blank);
+    CHECK(play(behind_id).empty());
+    CHECK(gs_gpu_counters().native_draws == 1);
     // A triangle with its apex behind the eye still draws the part in front. The base sits at depth
     // 10 on row 96 and the wedge above it runs to the top of the frame along the middle.
     const Vertex wedge[3] = {{-5, -5, 10}, {5, -5, 10}, {0, 5, -1}};
-    const uint64_t wedge_id = submit_mesh(make_draw(register_mesh(wedge), mat, Cull::None));
-    target();
-    play({{true, 0, wedge_id}});
-    CHECK(gs_native_pixels > pixels);
-    CHECK(pixel(64, 80) == 0xFFFFFF && pixel(64, 2) == 0xFFFFFF && pixel(40, 80) == 0xFFFFFF);
-    CHECK(pixel(2, 80) == 0 && pixel(64, 110) == 0);
+    drawn = play(submit_mesh(make_draw(register_mesh(wedge), mat, Cull::None)));
+    CHECK(lit(drawn, 64, 80) && lit(drawn, 64, 2) && lit(drawn, 40, 80));
+    CHECK(!lit(drawn, 2, 80) && !lit(drawn, 64, 110));
     // A non finite matrix draws nothing.
     MeshDraw broken = make_draw(h, mat, Cull::None);
     broken.model[0] = std::nanf("");
-    const uint64_t broken_id = submit_mesh(broken);
-    target();
-    play({{true, 0, broken_id}});
-    CHECK(pixel(64, 100) == 0);
+    CHECK(play(submit_mesh(broken)).empty());
 }
 
-static void culling() {
+void culling() {
     registry_clear();
     const MaterialHandle mat = material_of();
     // Counter clockwise with y up is the front face.
@@ -294,10 +295,7 @@ static void culling() {
     const Vertex back[3] = {front[0], front[2], front[1]};
     const MeshHandle f = register_mesh(front), b = register_mesh(back);
     auto drawn = [&](MeshHandle m, Cull cull) {
-        const uint64_t id = submit_mesh(make_draw(m, mat, cull));
-        target();
-        play({{true, 0, id}});
-        return pixel(64, 70) == 0xFFFFFF;
+        return lit(play(submit_mesh(make_draw(m, mat, cull))), 64, 70);
     };
     CHECK(drawn(f, Cull::Back) && !drawn(b, Cull::Back));
     CHECK(!drawn(f, Cull::Front) && drawn(b, Cull::Front));
@@ -305,133 +303,109 @@ static void culling() {
     // A mirrored model matrix turns the front into a back.
     MeshDraw mirrored = make_draw(f, mat, Cull::Back);
     mirrored.model[0] = -1;
-    const uint64_t id = submit_mesh(mirrored);
-    target();
-    play({{true, 0, id}});
-    CHECK(pixel(64, 70) == 0);
+    CHECK(!lit(play(submit_mesh(mirrored)), 64, 70));
 }
 
-static void depth_against_guest() {
+void depth_against_guest() {
     registry_clear();
     const MaterialHandle solid = material_of(Blend::Opaque, true, true);
     const MaterialHandle always = material_of();
-    // At depth 10 with the planes at 1 and 100 the Z is about 0x1745D174. Guest Z of 0x10000000 is
-    // farther than that and 0x30000000 is nearer.
+    // The depth state of the material reaches the pipeline: tested and written, or neither.
     const MeshHandle blue = quad_mesh(10, 10, 0, 0, 1, 1);
-    const uint64_t mesh_id = submit_mesh(make_draw(blue, solid, Cull::Back));
-    const uint64_t over_id = submit_mesh(make_draw(blue, always, Cull::Back));
-    std::vector<Step> steps;
-    guest_ztest(steps, 1);
-    guest_sprite(steps, 0, 0, 32, 32, 0x0000FF, 0x10000000);  // far behind the mesh
-    guest_sprite(steps, 64, 0, 32, 32, 0x00FF00, 0x30000000); // in front of the mesh
-    steps.push_back({true, 0, mesh_id});
-    guest_ztest(steps, 2);
-    guest_sprite(steps, 96, 96, 24, 24, 0xFFFFFF, 0x10000000); // behind what the mesh wrote
-    guest_sprite(steps, 8, 96, 24, 24, 0x00FFFF, 0x50000000);  // in front of it
-    target();
-    play(steps);
-    CHECK(pixel(10, 10) == 0xFF0000);   // the mesh is nearer than the guest sprite
-    CHECK(pixel(80, 10) == 0x00FF00);   // the guest sprite is nearer than the mesh
-    CHECK(pixel(50, 50) == 0xFF0000);   // plain mesh
-    CHECK(pixel(110, 110) == 0xFF0000); // the mesh wrote depth, so the guest loses
-    CHECK(pixel(20, 110) == 0x00FFFF);  // and wins when it is nearer
-    const uint32_t z = gs_px_read(PSMZ32, 0x40 * 32, 2, 50, 50);
-    CHECK(z > 0x1745D174u - 0x10000 && z < 0x1745D174u + 0x10000);
-    // Without the depth test the mesh covers the nearer guest sprite as well.
-    steps.clear();
-    guest_ztest(steps, 1);
-    guest_sprite(steps, 64, 0, 32, 32, 0x00FF00, 0x30000000);
-    steps.push_back({true, 0, over_id});
-    target();
-    play(steps);
-    CHECK(pixel(80, 10) == 0xFF0000);
-    CHECK(gs_px_read(PSMZ32, 0x40 * 32, 2, 50, 50) == 0); // and wrote no depth
-
-    // Meshes order against each other by depth, not by submission: near first, then far.
+    auto drawn = play(submit_mesh(make_draw(blue, solid, Cull::Back)));
+    CHECK(drawn.size() == 1 && drawn[0].pipeline.space == sys::GpuSpace::Clip);
+    CHECK(drawn[0].pipeline.depth.test && drawn[0].pipeline.depth.write);
+    CHECK(drawn[0].pipeline.depth.compare == sys::GpuCompare::GreaterEqual);
+    // At depth 10 with the planes at 1 and 100 the stored depth is about 0x1745D174 of the range.
+    for (const auto &v : drawn[0].vertices)
+        CHECK(std::fabs(stored_depth(v) - double(0x1745D174u) / 4294967295.0) < 1e-4);
+    drawn = play(submit_mesh(make_draw(blue, always, Cull::Back)));
+    CHECK(!drawn[0].pipeline.depth.test && !drawn[0].pipeline.depth.write);
+    // A masked depth buffer holds: the material asks to write and the context says no.
+    GsTarget masked = frame_target();
+    masked.zmsk = true;
+    drawn = play(submit_mesh(make_draw(blue, solid, Cull::Back)), masked);
+    CHECK(drawn[0].pipeline.depth.test && !drawn[0].pipeline.depth.write);
+    // Meshes order against each other by depth, not by submission: the nearer stores a larger
+    // value.
     const MeshHandle near_red = quad_mesh(5, 2, 1, 0, 0, 1),
                      far_green = quad_mesh(20, 20, 0, 1, 0, 1);
     const uint64_t near_id = submit_mesh(make_draw(near_red, solid));
     const uint64_t far_id = submit_mesh(make_draw(far_green, solid));
-    target();
-    play({{true, 0, near_id}, {true, 0, far_id}});
-    CHECK(pixel(64, 64) == 0x0000FF && pixel(10, 10) == 0x00FF00);
-    target();
-    play({{true, 0, far_id}, {true, 0, near_id}});
-    CHECK(pixel(64, 64) == 0x0000FF && pixel(10, 10) == 0x00FF00);
-    // The frame mask and a masked depth buffer both hold.
-    target();
-    reg(R_ZBUF_1, 0x40 | 1ull << 32);
-    play({{true, 0, near_id}});
-    CHECK(pixel(64, 64) == 0x0000FF && gs_px_read(PSMZ32, 0x40 * 32, 2, 64, 64) == 0);
+    for (bool near_first : {true, false}) {
+        drawn = play(std::vector<Step>{native_step(near_first ? near_id : far_id),
+                                       native_step(near_first ? far_id : near_id)});
+        CHECK(drawn.size() == 2);
+        const auto &near_draw = drawn[near_first ? 0 : 1], &far_draw = drawn[near_first ? 1 : 0];
+        CHECK(stored_depth(near_draw.vertices[0]) > stored_depth(far_draw.vertices[0]));
+        CHECK(lit({near_draw}, 64, 64) && !lit({near_draw}, 10, 10) && lit({far_draw}, 10, 10));
+    }
 }
 
-static void order_with_guest() {
+void order_with_guest() {
     registry_clear();
     const MaterialHandle flat = material_of();
     const MeshHandle tri = quad_mesh(10, 5, 0, 0, 1, 1); // blue, pixels 32 to 96
     const uint64_t blue = submit_mesh(make_draw(tri, flat));
     const Quad q{16, 16, 64, 64, 0, 0, 0, 0, {0, 1, 0, 1}};
     const uint64_t green = submit_quads({&q, 1}, flat, 128, 128);
-    std::vector<Step> steps;
-    guest_sprite(steps, 0, 0, 128, 128, 0x0000FF);
-    steps.push_back({true, 0, blue});
-    guest_sprite(steps, 60, 60, 8, 8, 0xFFFFFF);
-    steps.push_back({true, 0, green});
-    steps.push_back({true, 0, blue});
-    target();
-    play(steps);
-    CHECK(pixel(2, 2) == 0x0000FF);   // guest red
-    CHECK(pixel(30, 30) == 0x00FF00); // the quad, later than the first mesh
-    CHECK(pixel(64, 64) == 0xFF0000); // the second mesh, after the guest sprite
-    CHECK(pixel(100, 100) == 0x0000FF);
-    const uint32_t first = frame_hash();
-    // A replay draws the same pixels, and released ids draw nothing.
-    target();
-    play(steps);
-    CHECK(frame_hash() == first);
+    const GsTarget t = frame_target();
+    const std::vector<Step> steps = {guest_sprite(t, 0, 0, 128, 128), native_step(blue),
+                                     guest_sprite(t, 60, 60, 68, 68), native_step(green),
+                                     native_step(blue)};
+    // Everything lands in one pass on one target in packet order, native draws between guest ones.
+    auto drawn = play(steps);
+    CHECK(drawn.size() == 5);
+    const sys::GpuSpace expect[5] = {sys::GpuSpace::Target, sys::GpuSpace::Clip,
+                                     sys::GpuSpace::Target, sys::GpuSpace::Target,
+                                     sys::GpuSpace::Clip};
+    for (size_t i = 0; i < drawn.size() && i < 5; ++i)
+        CHECK(drawn[i].pipeline.space == expect[i] && drawn[i].target == drawn[0].target);
+    CHECK(gs_gpu_counters().passes == 1 && gs_gpu_counters().native_draws == 3);
+    CHECK(lit({drawn[1]}, 64, 64) && !lit({drawn[1]}, 10, 10));
+    CHECK(lit({drawn[3]}, 30, 30) && !lit({drawn[3]}, 100, 100));
+    const uint32_t first = test::hash_draws(drawn);
+    // A replay records the same triangles, and released ids record nothing.
+    CHECK(test::hash_draws(play(steps)) == first);
     release_draws_before(next_draw_id());
-    target();
-    const uint64_t missed = gs_native_missed;
-    play(steps);
-    CHECK(gs_native_missed == missed + 3 && pixel(30, 30) == 0x0000FF && pixel(64, 64) == 0xFFFFFF);
-    // A mesh the registry lost is a miss too.
+    drawn = play(steps);
+    CHECK(drawn.size() == 2 && gs_gpu_counters().native_draws == 0);
+    // A mesh the registry lost records nothing either.
     const uint64_t id = submit_mesh(make_draw(tri, flat));
     registry_clear();
-    target();
-    play({{true, 0, id}});
-    CHECK(gs_native_missed == missed + 4);
+    CHECK(play(id).empty() && gs_gpu_counters().native_draws == 0);
 }
 
-static void textures_and_scissor() {
+void textures_and_scissor() {
     registry_clear();
     const std::vector<uint32_t> texels = {0xFF0000FFu, 0xFF00FF00u, 0xFFFF0000u, 0xFFFFFFFFu};
     const TextureHandle tex = register_texture(2, 2, texels);
     const MeshHandle full = quad_mesh(10, 10, 1, 1, 1, 1);
     const uint64_t id = submit_mesh(make_draw(full, material_of(Blend::Opaque, false, false, tex)));
-    target();
-    play({{true, 0, id}});
-    CHECK(pixel(10, 10) == 0x0000FF && pixel(100, 10) == 0x00FF00);
-    CHECK(pixel(10, 100) == 0xFF0000 && pixel(100, 100) == 0xFFFFFF);
-    // The vertex color tints the texel.
+    auto drawn = play(std::vector<Step>{native_step(id), native_step(id)});
+    CHECK(drawn.size() == 2 && drawn[0].pipeline.textured);
+    CHECK(drawn[0].pipeline.sampler.texture != sys::kNoGpuName);
+    CHECK(drawn[0].pipeline.sampler.texture == drawn[1].pipeline.sampler.texture);
+    CHECK(!drawn[0].pipeline.sampler.linear &&
+          drawn[0].pipeline.sampler.wrap_u == sys::GpuWrap::Clamp);
+    CHECK(drawn[0].pipeline.sampler.function == sys::GpuTexFunction::Modulate);
+    CHECK(gs_gpu_counters().texture_uploads == 1 && gs_gpu_counters().texture_bytes == 16);
+    CHECK(lit(drawn, 10, 10) && lit(drawn, 100, 100));
+    // The vertex color tints the texel and the alpha is brought to the unit of a texel byte.
     const MeshHandle tinted = quad_mesh(10, 10, 0.5f, 1, 1, 1);
-    const uint64_t tint =
-        submit_mesh(make_draw(tinted, material_of(Blend::Opaque, false, false, tex)));
-    target();
-    play({{true, 0, tint}});
-    CHECK(near_channel(pixel(10, 10), 0, 128, 1) && pixel(100, 10) == 0x00FF00);
+    drawn = play(submit_mesh(make_draw(tinted, material_of(Blend::Opaque, false, false, tex))));
+    CHECK(drawn[0].vertices[0].r == 0.5f && drawn[0].vertices[0].g == 1.0f);
+    CHECK(std::fabs(drawn[0].vertices[0].a - 128.0f / 255.0f) < 1e-6f);
     // The frame is the scissor box, and nothing draws outside it.
-    target();
-    reg(R_SCISSOR_1, 63ull << 16 | 63ull << 48);
-    play({{true, 0, id}});
-    CHECK(pixel(10, 10) == 0x0000FF && pixel(60, 10) == 0x00FF00);
-    CHECK(pixel(10, 60) == 0xFF0000 && pixel(60, 60) == 0xFFFFFF);
-    CHECK(pixel(80, 80) == 0 && pixel(80, 10) == 0 && pixel(10, 80) == 0);
+    drawn = play(id, frame_target(0, 0, 63, 63));
+    CHECK(drawn[0].pipeline.scissor.x == 0 && drawn[0].pipeline.scissor.w == 64 &&
+          drawn[0].pipeline.scissor.h == 64);
+    CHECK(lit(drawn, 10, 10) && lit(drawn, 60, 10) && lit(drawn, 10, 60) && lit(drawn, 60, 60));
+    CHECK(!lit(drawn, 80, 80) && !lit(drawn, 80, 10) && !lit(drawn, 10, 80));
     // A box that does not start at the origin.
-    target();
-    reg(R_SCISSOR_1, 95ull << 16 | 32ull << 0 | 95ull << 48 | 32ull << 32);
-    play({{true, 0, id}});
-    CHECK(pixel(40, 40) == 0x0000FF && pixel(90, 90) == 0xFFFFFF && pixel(20, 20) == 0);
-    CHECK(pixel(100, 100) == 0);
+    drawn = play(id, frame_target(32, 32, 95, 95));
+    CHECK(drawn[0].pipeline.scissor.x == 32 && drawn[0].pipeline.scissor.y == 32);
+    CHECK(lit(drawn, 40, 40) && lit(drawn, 90, 90) && !lit(drawn, 20, 20) && !lit(drawn, 100, 100));
 
     // Wrap: two texels across a quad whose u runs 0 to 2.
     const TextureHandle strip =
@@ -441,20 +415,18 @@ static void textures_and_scissor() {
         submit_mesh(make_draw(wide, material_of(Blend::Opaque, false, false, strip, Wrap::Repeat)));
     const uint64_t clamp =
         submit_mesh(make_draw(wide, material_of(Blend::Opaque, false, false, strip, Wrap::Clamp)));
-    target();
-    play({{true, 0, repeat}});
-    CHECK(pixel(16, 64) == 0x0000FF && pixel(48, 64) == 0x00FF00);
-    CHECK(pixel(80, 64) == 0x0000FF && pixel(112, 64) == 0x00FF00);
-    target();
-    play({{true, 0, clamp}});
-    CHECK(pixel(16, 64) == 0x0000FF && pixel(80, 64) == 0x00FF00 && pixel(112, 64) == 0x00FF00);
+    drawn = play(repeat);
+    CHECK(drawn[0].pipeline.sampler.wrap_u == sys::GpuWrap::Repeat &&
+          drawn[0].pipeline.sampler.wrap_v == sys::GpuWrap::Repeat);
+    CHECK(drawn[0].vertices[0].s == 0.0f && drawn[0].vertices[1].s == 2.0f);
+    drawn = play(clamp);
+    CHECK(drawn[0].pipeline.sampler.wrap_u == sys::GpuWrap::Clamp);
 }
 
-static void perspective_interpolation() {
+void perspective_interpolation() {
     registry_clear();
-    // A floor strip with u 0 at depth 2 and 1 at depth 10 over a red and green texture. The seam at
-    // u one half is at depth 6, row 74.7. Interpolating u linearly on screen would put it at
-    // row 83.
+    // A floor strip with u 0 at depth 2 and 1 at depth 10. The device interpolates u over w, which
+    // is the perspective correct value, so the vertices keep their depth in w and u as authored.
     const TextureHandle strip =
         register_texture(2, 1, std::vector<uint32_t>{0xFF0000FFu, 0xFF00FF00u});
     const Vertex v[4] = {{-20, -1, 2, 0, 0, 1, 1, 1, 1},
@@ -462,54 +434,62 @@ static void perspective_interpolation() {
                          {20, -1, 10, 1, 0, 1, 1, 1, 1},
                          {-20, -1, 10, 1, 0, 1, 1, 1, 1}};
     const uint32_t idx[6] = {0, 1, 2, 0, 2, 3};
-    const uint64_t id = submit_mesh(make_draw(
-        register_mesh(v, idx), material_of(Blend::Opaque, false, false, strip), Cull::None));
-    target();
-    play({{true, 0, id}});
-    CHECK(pixel(64, 90) == 0x0000FF && pixel(64, 82) == 0x0000FF && pixel(64, 78) == 0x0000FF);
-    CHECK(pixel(64, 72) == 0x00FF00 && pixel(64, 71) == 0x00FF00);
-    CHECK(pixel(64, 69) == 0 && pixel(64, 97) == 0); // the strip ends at depth 10 and depth 2
+    auto drawn = play(submit_mesh(make_draw(
+        register_mesh(v, idx), material_of(Blend::Opaque, false, false, strip), Cull::None)));
+    CHECK(drawn.size() == 1 && drawn[0].vertices.size() == 6);
+    float near_w = 1e9f, far_w = 0;
+    for (const auto &vertex : drawn[0].vertices) {
+        near_w = std::min(near_w, vertex.w);
+        far_w = std::max(far_w, vertex.w);
+        CHECK(vertex.s == (vertex.w == 2.0f ? 0.0f : 1.0f));
+    }
+    CHECK(near_w == 2.0f && far_w == 10.0f);
+    CHECK(lit(drawn, 64, 90) && lit(drawn, 64, 78) && lit(drawn, 64, 72) && lit(drawn, 64, 71));
+    CHECK(!lit(drawn, 64, 69) && !lit(drawn, 64, 97)); // the strip ends at depth 10 and depth 2
 
-    // Vertex color interpolates across the face: red grows left to right.
+    // Vertex color rides on the vertices: red grows left to right, in the unit of untextured bytes.
     const Vertex g[4] = {{-10, -10, 10, 0, 1, 0, 0, 0, 1},
                          {10, -10, 10, 0, 1, 1, 0, 0, 1},
                          {10, 10, 10, 0, 0, 1, 0, 0, 1},
                          {-10, 10, 10, 0, 0, 0, 0, 0, 1}};
-    const uint64_t grad = submit_mesh(make_draw(register_mesh(g, idx), material_of()));
-    target();
-    play({{true, 0, grad}});
-    CHECK(near_channel(pixel(1, 64), 0, 2, 2) && near_channel(pixel(126, 64), 0, 253, 2));
-    CHECK(near_channel(pixel(63, 64), 0, 127, 3) && near_channel(pixel(95, 64), 0, 191, 3));
-    CHECK(near_channel(pixel(63, 10), 0, 127, 3) && near_channel(pixel(63, 64), 8, 0, 0));
+    drawn = play(submit_mesh(make_draw(register_mesh(g, idx), material_of())));
+    float lo = 1e9f, hi = -1e9f;
+    for (const auto &vertex : drawn[0].vertices) {
+        lo = std::min(lo, vertex.r);
+        hi = std::max(hi, vertex.r);
+    }
+    CHECK(lo == 0.0f && std::fabs(hi - 255.0f / 128.0f) < 1e-6f);
 }
 
-static void blend_modes() {
+void blend_modes() {
     registry_clear();
     const MeshHandle white_half = quad_mesh(10, 10, 1, 1, 1, 0.5f);
     const MeshHandle red_half = quad_mesh(10, 10, 1, 0, 0, 0.5f);
     const MeshHandle clear = quad_mesh(10, 10, 1, 1, 1, 0);
-    const uint64_t opaque = submit_mesh(make_draw(red_half, material_of(Blend::Opaque)));
-    const uint64_t alpha = submit_mesh(make_draw(white_half, material_of(Blend::Alpha)));
-    const uint64_t add = submit_mesh(make_draw(red_half, material_of(Blend::Add)));
-    const uint64_t none = submit_mesh(make_draw(clear, material_of(Blend::Alpha)));
-    std::vector<Step> base;
-    guest_sprite(base, 0, 0, 128, 128, 0x404040);
-    auto run = [&](uint64_t id) {
-        std::vector<Step> steps = base;
-        steps.push_back({true, 0, id});
-        target();
-        play(steps);
-        return pixel(64, 64);
-    };
-    CHECK(run(opaque) == 0x0000FF); // opaque ignores alpha
-    const uint32_t a = run(alpha);  // half white over grey 64 is 160
-    CHECK(near_channel(a, 0, 160, 1) && near_channel(a, 8, 160, 1) && near_channel(a, 16, 160, 1));
-    const uint32_t d = run(add); // half red adds 128 to the red channel of 64
-    CHECK(near_channel(d, 0, 192, 1) && near_channel(d, 8, 64, 0) && near_channel(d, 16, 64, 0));
-    CHECK(run(none) == 0x404040); // zero alpha leaves the frame
+    using F = sys::GpuBlendFactor;
+    // Opaque ignores alpha and writes it as a byte: no blend, no alpha test, every channel.
+    auto drawn = play(submit_mesh(make_draw(red_half, material_of(Blend::Opaque))));
+    CHECK(!drawn[0].pipeline.blend.enabled && !drawn[0].pipeline.alpha_test.enabled);
+    CHECK(drawn[0].pipeline.mask.a);
+    // Alpha blends by the source alpha and leaves the alpha of the frame alone.
+    drawn = play(submit_mesh(make_draw(white_half, material_of(Blend::Alpha))));
+    const auto &alpha = drawn[0].pipeline;
+    CHECK(alpha.blend.enabled && alpha.blend.equation == sys::GpuBlendEquation::Add);
+    CHECK(alpha.blend.source == F::SourceAlpha &&
+          alpha.blend.destination == F::OneMinusSourceAlpha);
+    CHECK(!alpha.mask.a && alpha.mask.r && alpha.alpha_test.enabled);
+    CHECK(alpha.alpha_test.compare == sys::GpuCompare::Greater && alpha.alpha_test.reference == 0);
+    CHECK(drawn[0].vertices[0].a == 0.5f);
+    // Add adds the color scaled by its alpha.
+    drawn = play(submit_mesh(make_draw(red_half, material_of(Blend::Add))));
+    CHECK(drawn[0].pipeline.blend.source == F::SourceAlpha &&
+          drawn[0].pipeline.blend.destination == F::One);
+    // Zero alpha still records the triangles, and the alpha test throws every fragment away.
+    drawn = play(submit_mesh(make_draw(clear, material_of(Blend::Alpha))));
+    CHECK(drawn.size() == 1 && drawn[0].pipeline.alpha_test.enabled && drawn[0].vertices[0].a == 0);
 }
 
-static void interpolated_pose() {
+void interpolated_pose() {
     registry_clear();
     const MeshHandle wall = quad_mesh(10, 5, 0, 0, 1, 1); // 32 to 96 at the origin pose
     const MaterialHandle mat = material_of();
@@ -525,12 +505,10 @@ static void interpolated_pose() {
     for (int i = 0; i < 3; ++i) {
         float view[16];
         dfs::sys::view_from_pose(dfs::sys::interpolate(previous, current, alphas[i]), view);
-        const uint64_t id = submit_mesh(make_draw(wall, mat, Cull::Back, 100, view));
-        target();
-        play({{true, 0, id}});
-        hashes[i] = frame_hash();
+        const auto drawn = play(submit_mesh(make_draw(wall, mat, Cull::Back, 100, view)));
+        hashes[i] = test::hash_draws(drawn);
         for (int p = 0; p < 4; ++p)
-            CHECK((pixel(probes[p], 64) != 0) == expect[i][p]);
+            CHECK(lit(drawn, probes[p], 64) == expect[i][p]);
     }
     CHECK(hashes[0] != hashes[1] && hashes[1] != hashes[2]);
 
@@ -545,10 +523,8 @@ static void interpolated_pose() {
     camera.capture(view);
     camera.tick();
     CHECK(camera.view_at(0.5f, half) && std::fabs(half[12] + 1.f) < 1e-5f);
-    const uint64_t live = submit_mesh(make_draw(wall, mat, Cull::Back, 100, half));
-    target();
-    play({{true, 0, live}});
-    CHECK(frame_hash() == hashes[1]);
+    CHECK(test::hash_draws(play(submit_mesh(make_draw(wall, mat, Cull::Back, 100, half)))) ==
+          hashes[1]);
 
     // A teleport draws the current pose with no streak, whatever the alpha.
     dfs::sys::Pose far_away = current;
@@ -560,18 +536,15 @@ static void interpolated_pose() {
         const dfs::sys::Pose pose = dfs::sys::interpolate(current, far_away, teleports[i]);
         CHECK(pose.pos[0] == 5000);
         dfs::sys::view_from_pose(pose, v);
-        const uint64_t id = submit_mesh(make_draw(wall, mat, Cull::Back, 100, v));
-        target();
-        play({{true, 0, id}});
-        cut[i] = frame_hash();
+        cut[i] = test::hash_draws(play(submit_mesh(make_draw(wall, mat, Cull::Back, 100, v))));
     }
     CHECK(cut[0] == cut[1]);
     camera.reset();
 }
 
-static int test_main(int argc, char **argv) {
+int test_main(int argc, char **argv) {
     CaseGroup cases(argc, argv);
-    gs_init();
+    sys::set_gpu_enqueue_hook(serve);
     cases.run("dedup", dedup);
     cases.run_heavy("unlimited_growth", unlimited_growth);
     cases.run("clipping", clipping);
@@ -582,8 +555,10 @@ static int test_main(int argc, char **argv) {
     cases.run("perspective_interpolation", perspective_interpolation);
     cases.run("blend_modes", blend_modes);
     cases.run("interpolated_pose", interpolated_pose);
+    sys::set_gpu_enqueue_hook(nullptr);
     return 0;
 }
+} // namespace
 
 int main(int argc, char **argv) {
     test_begin();

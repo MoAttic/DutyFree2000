@@ -67,6 +67,33 @@ static int test_main() {
            renderer::layout({640, 448}, {800, 600}, options).brightness);
     assert((sys::Presentation{} == sys::Presentation{false, false, 255}));
 
+    // Render Scale is the internal resolution of the GS targets and stays inside its range.
+    options = {};
+    assert(renderer::presentation(options).render_scale == sys::kRenderScaleNativePercent);
+    for (int percent : {50, 100, 150, 200})
+        assert((options.render_scale = percent, renderer::presentation(options).render_scale) ==
+               percent);
+    options.render_scale = 10;
+    assert(renderer::presentation(options).render_scale == sys::kRenderScaleMinPercent);
+    options.render_scale = 900;
+    assert(renderer::presentation(options).render_scale == sys::kRenderScaleMaxPercent);
+
+    // A frame is a named target with pixels in its source and its size, and nothing else.
+    renderer::Frame frame{};
+    assert(!frame.valid());
+    frame.display.target = 3;
+    frame.display.source = {0, 0, 640, 448};
+    frame.size = {640, 448};
+    assert(frame.valid());
+    frame.size = {0, 448};
+    assert(!frame.valid());
+    frame.size = {640, 448};
+    frame.display.source.h = 0;
+    assert(!frame.valid());
+    frame.display.source.h = 448;
+    frame.display.target = sys::kNoGpuName;
+    assert(!frame.valid());
+
     // Only a menu or the frame counter in gameplay needs pixels composed on the CPU.
     using renderer::Overlay;
     assert(renderer::overlay(false, false, true) == Overlay::None);

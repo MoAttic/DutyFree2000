@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The native world seam: ob chunk lifting with deduplication and bounds safety, interpolated
-// entity and camera poses drawn through submit_mesh and gs_native_packet into GS pixels, teleport
-// snap on a cut, and the Hor plus widening at 16 by 9 and 21 by 9.
+// entity and camera poses recorded through submit_mesh and gs_gpu_native_draw onto a recording
+// device, teleport snap on a cut, and the Hor plus widening at 16 by 9 and 21 by 9. The recorded
+// triangles are probed for the pixel centers they cover. No pixel is stored.
 #include "dfs_check.h"
+#include "gpu_recorder.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -10,60 +12,69 @@
 #include <string>
 #include <vector>
 
-#include "gs/gs_queue.h"
-#include "gs/gs_state.h"
+#include "renderer/r_gs_gpu.h"
 #include "renderer/r_native.h"
 #include "renderer/r_world.h"
-#include "shim.h"
 #include "sys/sys_interp.h"
 #include "sys/sys_public.h"
 
-PS2Runtime *g_rt;
-uint8_t *g_ram;
-void shim_missing(const std::string &name) {
-    std::fprintf(stderr, "Missing shim call %s\n", name.c_str());
-    std::exit(1);
-}
-void k_intc_raise(int) {}
-uint64_t k_vblank_count() {
-    return 0;
-}
-
 using namespace dfs::renderer;
 
-static void reg(int id, uint64_t value) {
-    const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
-    gif_write(reinterpret_cast<const uint8_t *>(packet), 2, 3);
-    dfs::gs::drain();
+namespace {
+dfs::test::RecordingGpu g_gpu;
+/** What the scene has recorded since target(), probed by pixel() and hashed by frame_hash(). */
+std::vector<dfs::test::RecordedDraw> g_drawn;
+/** The frame is 128 by 128 pixels and the probes are in those pixels. */
+constexpr int kSide = 128;
+
+/** Replays every list at once, as the device thread does. */
+void serve() {
+    (void)dfs::sys::gpu_service(g_gpu);
 }
 
+/** The scissor box of the frame. */
+GsTarget frame_target() {
+    GsTarget t{};
+    t.zpsm = 0x30;
+    t.fbw = 2;
+    t.zbp = 0x1000;
+    t.sx1 = kSide - 1;
+    t.sy1 = kSide - 1;
+    return t;
+}
+
+/** The display of the frame, which also makes the target the whole frame high. */
+GsDisplay frame_display() {
+    const GsTarget t = frame_target();
+    return GsDisplay{t.fbp, t.fbw, 0, 0, 0, kSide, kSide, false, 0};
+}
+} // namespace
+
+/** Starts a scene: a fresh bridge with the frame target made and nothing recorded. */
 static void target() {
-    std::memset(gs_reg, 0, sizeof gs_reg);
-    std::memset(gs_vram, 0, 4 * 1024 * 1024);
-    gs_vram_mark_all();
-    reg(R_FRAME_1, 2ull << 16);
-    reg(R_ZBUF_1, 0x40);
-    reg(R_COLCLAMP, 1);
-    reg(R_SCISSOR_1, 127ull << 16 | 127ull << 48);
+    gs_gpu_reset();
+    dfs::sys::GpuDisplay shown;
+    CHECK(gs_gpu_present(frame_display(), shown));
+    g_gpu.clear();
+    g_drawn.clear();
 }
 
+/** Records the native draw into the frame and reads back what the device replayed. */
 static void play(uint64_t id) {
-    uint64_t packet[4];
-    gs_native_packet(id, packet);
-    gif_write(reinterpret_cast<const uint8_t *>(packet), 2, 3);
-    dfs::gs::drain();
+    gs_gpu_native_draw(id, frame_target(), GsPixelState{});
+    dfs::sys::GpuDisplay shown;
+    CHECK(gs_gpu_present(frame_display(), shown));
+    g_drawn = g_gpu.draws();
 }
 
+/** Says whether the recorded triangles cover the center of the pixel, as 0 or 1. */
 static uint32_t pixel(int x, int y) {
-    return gs_px_read(PSMCT32, 0, 2, x, y) & 0xFFFFFFu;
+    return dfs::test::any_covers(g_drawn, kSide, kSide, x, y) ? 1u : 0u;
 }
 
+/** Hashes the recorded triangles, so two scenes compare equal or not. */
 static uint32_t frame_hash() {
-    uint32_t hash = 2166136261u;
-    for (int y = 0; y < 128; ++y)
-        for (int x = 0; x < 128; ++x)
-            hash = (hash ^ gs_px_read(PSMCT32, 0, 2, x, y)) * 16777619u;
-    return hash;
+    return dfs::test::hash_draws(g_drawn);
 }
 
 // The first and last lit column on one row, or -1 for none.
@@ -414,13 +425,14 @@ static void matrices_and_callback() {
 }
 
 static int test_main() {
-    gs_init();
+    dfs::sys::set_gpu_enqueue_hook(serve);
     ob_lift();
     frames_at_alphas();
     teleport_snap();
     widening();
     odd_output_widening();
     matrices_and_callback();
+    dfs::sys::set_gpu_enqueue_hook(nullptr);
     return 0;
 }
 

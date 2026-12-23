@@ -2,6 +2,7 @@
 /** The public face of the renderer: frame submission, the present loop, layout from the options and
  *  the interpolation clock. One present loop serves every host through the sys Presenter. */
 #pragma once
+#include "sys/sys_gpu.h"
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
 #include <cstdint>
@@ -14,11 +15,12 @@ enum class OptionsContext;
 enum class OptionsKey;
 
 namespace dfs::renderer {
-/** A finished guest frame, borrowed for the duration of submit. Each word is 0xAABBGGRR. */
+/** A finished guest frame: the display the GS bridge named on the GPU and the size the guest drew
+ *  it at, in guest pixels before the Render Scale. */
 struct Frame {
-    std::span<const uint32_t> pixels;
+    sys::GpuDisplay display;
     sys::Size size;
-    /** Says whether the size is positive and the pixel count matches it exactly. */
+    /** Says whether the display names a target and its source and the size hold pixels. */
     bool valid() const;
 };
 /** Where a frame lands in an output: the placed area, the Render Scale target, the filter and the
@@ -89,7 +91,8 @@ enum class Overlay { None, Menu, Fps };
 Overlay overlay(bool menu, bool fps, bool in_gameplay = true);
 /** Turns a pad edge into a menu key: pressed buttons and sticks that crossed a threshold. */
 OptionsKey menu_key_from_native(uint16_t pressed_buttons, int prev_lx, int prev_ly, int lx, int ly);
-/** Writes a frame as a PNG file and returns false when it cannot. */
+/** Reads the display of a frame back from the GPU and writes it as a PNG file. Returns false when
+ *  it cannot. */
 bool capture(const char *path, Frame frame);
 /** Counts the frames capture has written. */
 uint64_t captured();

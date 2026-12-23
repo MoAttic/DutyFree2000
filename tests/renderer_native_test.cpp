@@ -2,12 +2,25 @@
 // The native renderer seam: content keyed textures, equal materials once, owned quad draws by id,
 // no fixed counts.
 #include "dfs_check.h"
+#include "fakes/fake_gpu.h"
+#include "renderer/r_gs_gpu.h"
 #include "renderer/r_native.h"
 #include <cassert>
 #include <cstdio>
+#include <map>
 #include <vector>
 
 using namespace dfs::renderer;
+
+namespace {
+/** The device every enqueue serves at once, as the device thread would. */
+dfs::sys::GpuDevice *g_device = nullptr;
+void serve() {
+    if (g_device) {
+        (void)dfs::sys::gpu_service(*g_device);
+    }
+}
+} // namespace
 
 static int test_main() {
     registry_clear();
@@ -64,7 +77,46 @@ static int test_main() {
     const uint64_t later = submit_quads(quads, m, 320, 240);
     assert(later > d2 && draw(later));
 
+    // A native draw lands on the GPU as two triangles per quad, in a pass of the target it draws
+    // into, with its texture uploaded once.
+    {
+        dfs::test::FakeGpuDevice fake(4096);
+        g_device = &fake;
+        dfs::sys::set_gpu_enqueue_hook(serve);
+        gs_gpu_reset();
+        GsTarget screen{};
+        screen.zpsm = 0x30;
+        screen.fbw = 5;
+        screen.sx1 = 319;
+        screen.sy1 = 239;
+        gs_gpu_native_draw(later, screen, GsPixelState{});
+        assert(gs_gpu_counters().native_draws == 1);
+        dfs::sys::GpuDisplay shown;
+        assert(gs_gpu_present(GsDisplay{0, 5, 0, 0, 0, 320, 240, false, 0}, shown));
+        std::map<dfs::sys::GpuCommand::Kind, int> kinds;
+        const dfs::sys::GpuCommand *pass = nullptr;
+        for (const auto &c : fake.commands()) {
+            ++kinds[c.kind];
+            pass = c.kind == dfs::sys::GpuCommand::Kind::Pass ? &c : pass;
+        }
+        using Kind = dfs::sys::GpuCommand::Kind;
+        assert(kinds[Kind::CreateTarget] == 1 && kinds[Kind::CreateTexture] == 1);
+        assert(kinds[Kind::UploadTexture] == 1 && kinds[Kind::Pass] == 1);
+        assert(pass && pass->pass.draws.size() == 1 && pass->pass.draws[0].vertex_count == 18);
+        assert(pass->pass.draws[0].pipeline.textured && pass->pass.color == shown.target);
+        assert(fake.size_of(shown.target).w == 320 && fake.size_of(shown.target).h == 240);
+        // A released id records nothing.
+        release_draws_before(next_draw_id());
+        gs_gpu_native_draw(later, screen, GsPixelState{});
+        assert(gs_gpu_counters().native_draws == 1);
+        gs_gpu_reset();
+        dfs::sys::set_gpu_enqueue_hook(nullptr);
+        g_device = nullptr;
+    }
+    // A clear is a new epoch, so a cache keyed on epoch and handle never matches an old handle.
+    const uint64_t epoch = registry_epoch();
     registry_clear();
+    assert(registry_epoch() == epoch + 1);
     assert(texture_count() == 0 && material_count() == 0 && draw_count() == 0 && !texture(a));
     assert(submit_quads(quads, m, 320, 240) == 0);
     std::printf("renderer native ok\n");

@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/** The renderer bridge between the GS decode and the GPU. The shim fills one GsDraw per kicked
+ *  primitive and hands it here. The bridge owns the targets, the texture cache and the recording of
+ *  GpuCommandList items, and the renderer never includes a shim header. Every base pointer in this
+ *  header is in GS blocks of 64 words, the unit of BITBLTBUF and TEX0, so a FRAME or ZBUF page
+ *  number is multiplied by 32 before it reaches the bridge. */
+#pragma once
+#include "r_native.h"
+#include "sys/sys_gpu.h"
+#include <cstdint>
+#include <cstdio>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace dfs::renderer {
+/** The width of the GS address space in pixels, which no display or target passes. */
+inline constexpr int kGsSpanPixels = 2048;
+
+/** A GS vertex after the draw offset, in GS pixels. Colors are the guest bytes, 128 is one. */
+struct GsVertex {
+    float x, y;
+    uint32_t z;
+    float r, g, b, a;
+    float s, t, q;
+    float f;
+    bool uv;
+};
+/** The kinds of primitive the bridge turns into triangles. */
+enum class GsPrimitive : uint8_t { Point, Line, Triangle, Sprite };
+/** FRAME, ZBUF and SCISSOR of the context, decoded. The scissor is inclusive. */
+struct GsTarget {
+    int fpsm, zpsm;
+    uint32_t fbp, fbw, zbp, fbmask;
+    bool zmsk;
+    int sx0, sx1, sy0, sy1;
+};
+/** TEST, ALPHA, PABE, COLCLAMP, FBA and FOGCOL as the guest set them, plus the PRIM flags. */
+struct GsPixelState {
+    bool ate, zte, date, datm, abe, pabe, fge, colclamp, fba;
+    int atst, aref, afail, ztst, ab_a, ab_b, ab_c, ab_d, fix;
+    uint32_t fogcol;
+};
+/** The texture of a draw: one registered lift per mip level, or none when the texture pages sit
+ *  on a live target, which the bridge then samples through a target copy. */
+struct GsTexture {
+    bool enabled = false;
+    int psm, wms, wmt, tfx, min_filter, max_level, minu, maxu, minv, maxv;
+    bool tcc, mag_linear;
+    float lod_bias;
+    TextureHandle levels[7];
+    uint32_t tbp, tbw;
+    int width, height;
+};
+/** One primitive as the shim decoded it. */
+struct GsDraw {
+    GsPrimitive kind;
+    int vertex_count;
+    GsVertex vertices[3];
+    bool gouraud;
+    GsTarget target;
+    GsPixelState state;
+    GsTexture texture;
+};
+/** PMODE, DISPFB, DISPLAY and SMODE2 decoded: the shown buffer, its rectangle in GS pixels, and
+ *  whether the guest draws fields with the parity of this one. */
+struct GsDisplay {
+    uint32_t fbp, fbw;
+    int psm;
+    int x, y, width, height;
+    bool fields;
+    int parity;
+};
+/** Counts the GS report prints. Every unsupported count names a feature the GPU path skipped. */
+struct GsGpuCounters {
+    uint64_t draws, sprites, triangles, points_lines, native_draws, clears, passes, lists;
+    uint64_t texture_uploads, texture_bytes, target_uploads, target_copies, readbacks;
+    uint64_t unsupported_blend, unsupported_mask, unsupported_date, unsupported_pabe,
+        unsupported_colclamp, unsupported_alias, unsupported_texture;
+};
+
+/** Sets the internal resolution of the targets in percent of GS pixels. Fails fast outside the
+ *  Render Scale range. Any thread. */
+void gs_gpu_set_scale_percent(int percent);
+/** Records one primitive. Raster thread. */
+void gs_gpu_draw(const GsDraw &draw);
+/** Records the quads or mesh of a native draw id into the current target. Raster thread. */
+void gs_gpu_native_draw(uint64_t id, const GsTarget &target, const GsPixelState &state);
+/** Says whether a texture descriptor reads pages a live target owns. Raster thread. */
+[[nodiscard]] bool gs_gpu_target_covers(int psm, uint32_t bp, uint32_t bw, sys::Size size);
+/** Uploads guest pixels written into target pages, as 0xAABBGGRR of rect. Raster thread. */
+void gs_gpu_vram_written(int psm, uint32_t bp, uint32_t bw, sys::Rect rect,
+                         std::span<const uint32_t> rgba);
+/** Reads target pages back as 0xAABBGGRR of rect before the guest reads them. Blocks. Empty when
+ *  no live target owns the pages. */
+std::vector<uint32_t> gs_gpu_vram_needed(int psm, uint32_t bp, uint32_t bw, sys::Rect rect);
+/** Ends the field: names the display target and flushes the open pass. False with no display. */
+[[nodiscard]] bool gs_gpu_present(const GsDisplay &display, sys::GpuDisplay &out);
+/** Drops every target and cached texture and zeroes the counters, for a GS reset and the tests. */
+void gs_gpu_reset();
+/** Reads the counters of the bridge. */
+const GsGpuCounters &gs_gpu_counters();
+/** Prints the counters as the GS report lines. */
+void gs_gpu_report(std::FILE *out);
+
+/** Folds ALPHA and PABE into one blend. An empty result is a combination the GPU cannot express. */
+std::optional<sys::GpuBlend> gs_blend(const GsPixelState &state);
+/** Maps TEST ATST to the alpha test compare. */
+sys::GpuCompare gs_alpha_compare(int atst);
+/** Maps TEST ZTST to the depth compare. */
+sys::GpuCompare gs_depth_compare(int ztst);
+/** Sizes a target: fbw times 64 wide and rows high, each times the percent, each at least one. */
+sys::Size gs_target_size(uint32_t fbw, int rows, int scale_percent);
+/** Places the display rectangle in target pixels at a scale percent. */
+sys::Rect display_source(const GsDisplay &display, int scale_percent);
+} // namespace dfs::renderer

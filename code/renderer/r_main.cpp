@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client/in_public.h"
 #include "client/snd_public.h"
+#include "r_gs_gpu.h"
 #include "r_public.h"
 #include "r_ui.h"
 #include "r_world.h"
 #include "sys/sys_display_modes.h"
+#include "sys/sys_frame.h"
 #include "sys/sys_interp.h"
 #include "sys/sys_presenter.h"
 #include "ui/options_store.h"
@@ -50,7 +52,7 @@ struct Session {
     bool display_changed = false;
     sys::Size automatic{};
     sys::Size held_size{};
-    std::vector<uint32_t> held_pixels;
+    sys::GpuDisplay held_display{};
     PadMemory pad;
 };
 
@@ -89,7 +91,8 @@ uint8_t brightness_byte(const TsOptions &options) {
 /** Tells whether an option works on every host. */
 bool works_everywhere(int TsOptions::*member) {
     return member == &TsOptions::widescreen || member == &TsOptions::fov ||
-           member == &TsOptions::unlock || member == &TsOptions::brightness;
+           member == &TsOptions::unlock || member == &TsOptions::brightness ||
+           member == &TsOptions::render_scale;
 }
 
 /** Tells whether an option belongs to a page that both host kinds share. */
@@ -283,9 +286,6 @@ std::string apply_display(const Session &s, const TsOptions &next, const TsOptio
 
 /** Checks and applies the display options of a change, saving the window so it can be undone. */
 std::string host_apply_display(Session &s, const TsOptions &next, const TsOptions &previous) {
-    if (next.render_scale != sys::kRenderScaleNativePercent && !sys::supports_targets()) {
-        return "Render Scale is unavailable";
-    }
     if (next.display_mode != previous.display_mode || next.resolution != previous.resolution ||
         next.vsync != previous.vsync) {
         sys::save_display();
@@ -463,6 +463,7 @@ std::string apply_shared_options(const Session &s, const TsOptions &next,
         return "Cannot open memory card slot 2";
     }
     audio_host_volume(next.master, next.music, next.sfx);
+    gs_gpu_set_scale_percent(presentation(next).render_scale);
     return {};
 }
 
@@ -484,6 +485,7 @@ std::string apply_options(const TsOptions &next, const TsOptions &previous) {
 void restore_options(const TsOptions &previous) {
     Session &s = session();
     host_restore_display(s);
+    gs_gpu_set_scale_percent(presentation(previous).render_scale);
     audio_host_volume(previous.master, previous.music, previous.sfx);
     if (s.host.slots) {
         s.host.slots(previous.memory_card_1, previous.memory_card_2);
@@ -503,29 +505,44 @@ void init_options(Session &s) {
     TsOptions defaults;
     defaults.base_version = s.host.version;
     s.menu->error(s.store->load(defaults));
+    gs_gpu_set_scale_percent(presentation(s.store->effective()).render_scale);
     host_options_ready(s);
+}
+
+/** Hands the display to the presenter and adds the GPU time of the present to the field
+ *  telemetry, which stays unmarked when the device has no timer. */
+sys::NativeInput show(const sys::GpuDisplay &display, const sys::Presentation &placement,
+                      const sys::OverlayFrame *overlay_frame) {
+    sys::Presenter &host = sys::presenter();
+    const sys::NativeInput input = host.present(display, placement, overlay_frame);
+    auto &telemetry = sys::telemetry_counters();
+    if (const auto gpu_ns = host.last_gpu_ns(); telemetry.on && gpu_ns) {
+        telemetry.gpu_ns += *gpu_ns;
+        telemetry.gpu_timer = true;
+    }
+    return input;
 }
 
 /** Draws one frame through the presenter with the overlay the screen needs, and returns what the
  *  host reported. */
-sys::NativeInput render_frame(Session &s, std::span<const uint32_t> pixels, sys::Size size,
+sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::Size size,
                               const TsOptions &options, OptionsMenu *menu) {
     const sys::Size output = known_output();
     apply_view(s, output, options);
     const bool draw_menu = menu && menu->open();
     const bool gameplay = in_gameplay(s);
     const auto placement = presentation(options);
-    // The frame goes to the GPU as it is and brightness is a shader factor. A menu or counter
-    // rides along as native quads, which the presenter draws over the placed frame, so no pixel is
+    // The display stays on the GPU and brightness is a shader factor. A menu or counter rides
+    // along as native quads, which the presenter draws over the placed display, so no pixel is
     // composed on the CPU.
     if (overlay(draw_menu, options.fps, gameplay) == Overlay::None) {
-        return sys::presenter().present(pixels, size, placement, nullptr);
+        return show(display, placement, nullptr);
     }
     OptionsMenu *shown = draw_menu ? menu : nullptr;
     const auto view = host_overlay_view(s, size, output, shown);
     const auto quads =
         build_overlay(shown, options.fps, gameplay, view.design, view.family, view.cursor);
-    return sys::presenter().present(pixels, size, placement, &quads);
+    return show(display, placement, &quads);
 }
 
 /** Runs the options menu until it closes, drawing the held frame behind it. */
@@ -534,7 +551,7 @@ void run_menu(Session &s, Frame frame, OptionsContext current, const ReturnToPar
     host_menu_begin(s);
     while (s.menu->open()) {
         const uint64_t frame_start = sys::monotonic_ns();
-        const auto input = render_frame(s, frame.pixels, frame.size, effective(s), s.menu.get());
+        const auto input = render_frame(s, frame.display, frame.size, effective(s), s.menu.get());
         host_menu_step(s, current, input);
         if (s.menu->open()) {
             host_menu_pace(frame_start);
@@ -548,10 +565,10 @@ void run_menu(Session &s, Frame frame, OptionsContext current, const ReturnToPar
     s.pacer = {};
 }
 
-/** Keeps a copy of the frame for the idle presents when unlock is on, and forgets it otherwise. */
+/** Keeps the display for the idle presents when unlock is on, and forgets it otherwise. */
 void remember_held(Session &s, Frame frame, const TsOptions &options) {
     if (options.unlock) {
-        s.held_pixels.assign(frame.pixels.begin(), frame.pixels.end());
+        s.held_display = frame.display;
         s.held_size = frame.size;
     } else {
         s.held_size = {};
@@ -573,7 +590,7 @@ void idle_present(uint64_t deadline_ns) {
     const uint64_t tick = s.host.version == kPalVersion ? sys::kPalFieldNs : sys::kNtscFieldNs;
     const IdleSchedule plan{deadline_ns, tick, hz, host_idle_guard(options, hz)};
     present_between(plan, sys::monotonic_ns(), [&] {
-        (void)render_frame(s, s.held_pixels, s.held_size, options, nullptr);
+        (void)render_frame(s, s.held_display, s.held_size, options, nullptr);
         return sys::monotonic_ns();
     });
 }
@@ -626,7 +643,7 @@ void present(Frame frame) {
         return;
     }
     remember_held(s, frame, options);
-    host_gameplay_input(s, render_frame(s, frame.pixels, frame.size, options, nullptr));
+    host_gameplay_input(s, render_frame(s, frame.display, frame.size, options, nullptr));
 }
 
 #ifdef TS_WITH_SDL

@@ -1,0 +1,673 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The GS GPU bridge: the target table, the texture cache and the recorder that turns decoded GS
+// primitives into GpuCommandList items for the device thread. Raster thread only, except the scale.
+#include "r_gs_gpu_bridge.h"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <utility>
+
+namespace dfs::renderer {
+namespace bridge {
+namespace {
+/** The value of ZTST that always passes. */
+constexpr int kZtstAlways = 1;
+/** The two fields of a frame, the parity bit that picks one. */
+constexpr int kParityMask = 1;
+
+/** Reads whether a draw is a flat sprite that passes everything, the shape of a buffer clear. */
+bool flat_shape(const GsDraw &draw) {
+    const GsPixelState &s = draw.state;
+    return draw.kind == GsPrimitive::Sprite && !draw.texture.enabled && !s.abe && !s.ate &&
+           (!s.zte || s.ztst == kZtstAlways);
+}
+
+/** Says whether the sprite covers the whole scissor. */
+bool sprite_covers_scissor(const GsDraw &draw) {
+    const GsVertex &a = draw.vertices[0], &b = draw.vertices[1];
+    const GsTarget &t = draw.target;
+    return std::min(a.x, b.x) <= float(t.sx0) && std::max(a.x, b.x) >= float(t.sx1 + 1) &&
+           std::min(a.y, b.y) <= float(t.sy0) && std::max(a.y, b.y) >= float(t.sy1 + 1);
+}
+
+/** Reads the texture format as a storage class, false for formats a target cannot hold. */
+bool storage_of_texture(int psm, Storage &out) {
+    if (psm == kPsmCt32 || psm == kPsmCt24) {
+        out = Storage::Full;
+        return true;
+    }
+    if (psm == kPsmCt16 || psm == kPsmCt16S) {
+        out = Storage::Half;
+        return true;
+    }
+    return false;
+}
+
+/** Counts the unsupported features of one draw. */
+void count_lost(GsGpuCounters &counters, const Unsupported &lost) {
+    counters.unsupported_blend += lost.blend ? 1 : 0;
+    counters.unsupported_mask += lost.mask ? 1 : 0;
+    counters.unsupported_date += lost.date ? 1 : 0;
+    counters.unsupported_pabe += lost.pabe ? 1 : 0;
+    counters.unsupported_colclamp += lost.colclamp ? 1 : 0;
+}
+
+/** Counts the primitive kinds. */
+void count_kind(GsGpuCounters &counters, GsPrimitive kind) {
+    ++counters.draws;
+    switch (kind) {
+    case GsPrimitive::Sprite:
+        ++counters.sprites;
+        break;
+    case GsPrimitive::Triangle:
+        ++counters.triangles;
+        break;
+    case GsPrimitive::Point:
+    case GsPrimitive::Line:
+        ++counters.points_lines;
+        break;
+    }
+}
+
+/** Picks nearest pixels of a scaled readback for a rectangle of guest pixels. */
+std::vector<uint32_t> to_guest_pixels(const std::vector<uint32_t> &pixels, sys::Size from,
+                                      sys::Size to) {
+    std::vector<uint32_t> out(size_t(to.w) * size_t(to.h));
+    for (int y = 0; y < to.h; ++y) {
+        const size_t sy = size_t(y) * size_t(from.h) / size_t(to.h);
+        for (int x = 0; x < to.w; ++x) {
+            const size_t sx = size_t(x) * size_t(from.w) / size_t(to.w);
+            out[size_t(y) * size_t(to.w) + size_t(x)] = pixels[sy * size_t(from.w) + sx];
+        }
+    }
+    return out;
+}
+} // namespace
+
+/** The one bridge of the process. */
+Bridge &instance() {
+    static Bridge bridge;
+    return bridge;
+}
+
+/** Appends one command to the list in order. */
+void Bridge::push(sys::GpuCommand command) {
+    list_.commands.push_back(std::move(command));
+}
+
+/** Closes the open pass into the list. A pass that does nothing is dropped. */
+void Bridge::flush_pass() {
+    if (pass_.color != sys::kNoGpuName &&
+        (!pass_.draws.empty() || pass_.clear_color || pass_.clear_depth)) {
+        sys::GpuCommand command;
+        command.kind = sys::GpuCommand::Kind::Pass;
+        command.pass = std::move(pass_);
+        push(std::move(command));
+        ++counters.passes;
+    }
+    pass_ = {};
+}
+
+/** Closes the open pass and hands the recorded list to the device queue. */
+void Bridge::flush_list() {
+    flush_pass();
+    if (list_.commands.empty()) {
+        return;
+    }
+    sys::gpu_enqueue(std::move(list_));
+    list_ = {};
+    ++counters.lists;
+}
+
+/** Opens a pass on the target when another one or none is open. */
+void Bridge::begin_pass(TargetRec &rec) {
+    if (pass_.color == rec.name) {
+        return;
+    }
+    flush_pass();
+    pass_.color = rec.name;
+    pass_.depth = rec.name;
+}
+
+/** Clears the color, the depth or both at the start of a pass on the target. */
+void Bridge::clear(TargetRec &rec, std::optional<uint32_t> color, std::optional<float> depth) {
+    begin_pass(rec);
+    const bool late =
+        !pass_.draws.empty() || (color && pass_.clear_color) || (depth && pass_.clear_depth);
+    if (late) {
+        flush_pass();
+        begin_pass(rec);
+    }
+    if (color) {
+        pass_.clear_color = color;
+    }
+    if (depth) {
+        pass_.clear_depth = depth;
+    }
+    ++counters.clears;
+    ++rec.version;
+}
+
+/** Appends vertices to the list. */
+uint32_t Bridge::add_vertices(std::span<const sys::GpuVertex> vertices) {
+    const auto first = uint32_t(list_.vertices.size());
+    list_.vertices.insert(list_.vertices.end(), vertices.begin(), vertices.end());
+    return first;
+}
+
+/** Adds a draw of recorded vertices to the open pass. */
+void Bridge::add_draw(const sys::GpuPipeline &pipeline, uint32_t first, uint32_t count) {
+    pass_.draws.push_back({pipeline, first, count});
+}
+
+/** Gives the target the rows it needs, creating it or growing it. */
+void Bridge::ensure_rows(TargetRec &rec, int rows) {
+    rows = std::min(rows, kGsSpanPixels);
+    if (rows <= rec.rows) {
+        return;
+    }
+    const bool created = rec.name == sys::kNoGpuName;
+    rec.rows = rows;
+    rec.size = gs_target_size(rec.key.width, rows, applied_percent_);
+    flush_pass();
+    sys::GpuCommand command;
+    command.kind =
+        created ? sys::GpuCommand::Kind::CreateTarget : sys::GpuCommand::Kind::ResizeTarget;
+    if (created) {
+        rec.name = next_name_++;
+    }
+    command.target = rec.name;
+    command.size = rec.size;
+    command.with_depth = true;
+    push(std::move(command));
+}
+
+/** Finds the target the context draws into, creating it on first use. */
+TargetRec &Bridge::target(const GsTarget &gt) {
+    if (gt.fbw == 0) {
+        throw std::invalid_argument("FRAME names a buffer with no width");
+    }
+    const TargetKey key{gt.fbp, gt.fbw, storage_of(gt.fpsm)};
+    auto [it, inserted] = targets_.try_emplace(key);
+    TargetRec &rec = it->second;
+    if (inserted) {
+        rec.key = key;
+        rec.psm = gt.fpsm;
+    }
+    rec.columns = std::max(rec.columns, gt.sx1 + 1);
+    ensure_rows(rec, std::max(gt.sy1 + 1, 1));
+    return rec;
+}
+
+/** Brings the cache to the registry epoch and every target to the scale. */
+void Bridge::sync() {
+    if (const uint64_t epoch = registry_epoch(); epoch != epoch_) {
+        drop_textures();
+        epoch_ = epoch;
+    }
+    const int wanted = scale_percent.load(std::memory_order_acquire);
+    if (wanted == applied_percent_) {
+        return;
+    }
+    flush_pass();
+    applied_percent_ = wanted;
+    for (auto &entry : targets_) {
+        TargetRec &rec = entry.second;
+        rec.size = gs_target_size(rec.key.width, rec.rows, wanted);
+        sys::GpuCommand command;
+        command.kind = sys::GpuCommand::Kind::ResizeTarget;
+        command.target = rec.name;
+        command.size = rec.size;
+        command.with_depth = true;
+        push(std::move(command));
+    }
+}
+
+/** Destroys every cached texture on the device. */
+void Bridge::drop_textures() {
+    flush_pass();
+    for (const auto &entry : textures_) {
+        sys::GpuCommand command;
+        command.kind = sys::GpuCommand::Kind::DestroyTexture;
+        command.texture = entry.second.name;
+        push(std::move(command));
+    }
+    textures_.clear();
+    texture_total_ = 0;
+}
+
+/** Drops the least recently used textures until the new bytes fit the budget. */
+void Bridge::evict_for(uint64_t bytes) {
+    while (!textures_.empty() && texture_total_ + bytes > kTextureBudgetBytes) {
+        auto oldest =
+            std::min_element(textures_.begin(), textures_.end(), [](const auto &a, const auto &b) {
+                return a.second.used < b.second.used;
+            });
+        flush_pass();
+        sys::GpuCommand command;
+        command.kind = sys::GpuCommand::Kind::DestroyTexture;
+        command.texture = oldest->second.name;
+        push(std::move(command));
+        texture_total_ -= oldest->second.bytes;
+        textures_.erase(oldest);
+    }
+}
+
+/** Uploads the levels of a registered texture the first time a draw names them. */
+sys::GpuTexture Bridge::texture_of(const std::array<TextureHandle, kMaxLevels> &levels,
+                                   size_t count) {
+    const TextureKey key{epoch_, levels};
+    if (auto it = textures_.find(key); it != textures_.end()) {
+        it->second.used = ++texture_tick_;
+        return it->second.name;
+    }
+    std::vector<const Texture *> found;
+    uint64_t bytes = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const Texture *level = texture(levels[i]);
+        if (!level) {
+            throw std::invalid_argument("A draw names a texture the registry does not hold");
+        }
+        found.push_back(level);
+        bytes += uint64_t(level->texels.size()) * sizeof(uint32_t);
+    }
+    evict_for(bytes);
+    TextureRec rec;
+    rec.name = next_name_++;
+    rec.bytes = bytes;
+    rec.used = ++texture_tick_;
+    sys::GpuCommand create;
+    create.kind = sys::GpuCommand::Kind::CreateTexture;
+    create.texture = rec.name;
+    create.size = {int(found[0]->width), int(found[0]->height)};
+    create.levels = uint32_t(count);
+    push(std::move(create));
+    for (size_t i = 0; i < count; ++i) {
+        sys::GpuCommand upload;
+        upload.kind = sys::GpuCommand::Kind::UploadTexture;
+        upload.texture = rec.name;
+        upload.level = uint32_t(i);
+        upload.size = {int(found[i]->width), int(found[i]->height)};
+        upload.rect = {0, 0, upload.size.w, upload.size.h};
+        upload.texels = found[i]->texels;
+        push(std::move(upload));
+    }
+    ++counters.texture_uploads;
+    counters.texture_bytes += bytes;
+    texture_total_ += bytes;
+    textures_.emplace(key, rec);
+    return rec.name;
+}
+
+/** Finds the target whose pages hold the block, with the rows between its base and the block. */
+TargetRec *Bridge::owner(uint32_t bp, int &row_offset) {
+    for (auto &entry : targets_) {
+        TargetRec &rec = entry.second;
+        const uint32_t blocks = row_blocks(rec.key.storage, rec.key.width);
+        if (bp >= rec.key.base && bp < rec.key.base + blocks * uint32_t(rec.rows)) {
+            row_offset = int((bp - rec.key.base) / blocks);
+            return &rec;
+        }
+    }
+    return nullptr;
+}
+
+/** Gives a draw a texture view of a target region, copying only when the target changed. */
+sys::GpuTexture Bridge::copy_of(TargetRec &source, sys::Size region, float &uv_scale) {
+    const int pct = applied_percent_;
+    const sys::Size wanted{std::clamp(region.w * pct / kPercent, 1, source.size.w),
+                           std::clamp(region.h * pct / kPercent, 1, source.size.h)};
+    CopyRec &copy = copies_[source.name];
+    if (copy.name != sys::kNoGpuName && (copy.size.w != wanted.w || copy.size.h != wanted.h)) {
+        flush_pass();
+        sys::GpuCommand destroy;
+        destroy.kind = sys::GpuCommand::Kind::DestroyTexture;
+        destroy.texture = copy.name;
+        push(std::move(destroy));
+        copy = {};
+    }
+    if (copy.name == sys::kNoGpuName) {
+        copy.name = next_name_++;
+        copy.size = wanted;
+        sys::GpuCommand create;
+        create.kind = sys::GpuCommand::Kind::CreateTexture;
+        create.texture = copy.name;
+        create.size = wanted;
+        push(std::move(create));
+    }
+    if (!copy.fresh || copy.version != source.version) {
+        flush_pass();
+        sys::GpuCommand command;
+        command.kind = sys::GpuCommand::Kind::CopyTargetToTexture;
+        command.target = source.name;
+        command.texture = copy.name;
+        command.rect = {0, 0, wanted.w, wanted.h};
+        push(std::move(command));
+        copy.version = source.version;
+        copy.fresh = true;
+        ++counters.target_copies;
+    }
+    uv_scale = float(pct) / float(kPercent);
+    return copy.name;
+}
+
+/** Names the texture of a draw for the device: a cached lift, or a copy of the target the pages
+ *  belong to. False when the draw goes untextured. */
+bool Bridge::resolve_texture(const GsDraw &draw, sys::GpuSampler &sampler) {
+    const GsTexture &t = draw.texture;
+    if (!t.enabled) {
+        return false;
+    }
+    if (t.levels[0] != kNoTexture) {
+        std::array<TextureHandle, kMaxLevels> levels;
+        levels.fill(kNoTexture);
+        size_t count = 0;
+        const size_t wanted = std::min(size_t(std::max(t.max_level, 0)) + 1, kMaxLevels);
+        while (count < wanted && t.levels[count] != kNoTexture) {
+            levels[count] = t.levels[count];
+            ++count;
+        }
+        sampler = make_sampler(t, texture_of(levels, count), 1.0f);
+        return true;
+    }
+    int offset = 0;
+    TargetRec *source = owner(t.tbp, offset);
+    Storage storage = Storage::Full;
+    if (!source || offset != 0 || source->key.base != t.tbp || source->key.width != t.tbw ||
+        !storage_of_texture(t.psm, storage) || storage != source->key.storage) {
+        ++counters.unsupported_texture;
+        return false;
+    }
+    float uv_scale = 1.0f;
+    const sys::GpuTexture name = copy_of(*source, {t.width, t.height}, uv_scale);
+    sampler = make_sampler(t, name, uv_scale);
+    return true;
+}
+
+/** Handles a draw into pages a tracked depth buffer owns: a full flat sprite clears the depth,
+ *  anything else is counted and dropped. */
+bool Bridge::alias_draw(const GsDraw &draw) {
+    for (auto &entry : targets_) {
+        TargetRec &rec = entry.second;
+        if (!rec.depth_base || *rec.depth_base != draw.target.fbp ||
+            rec.key.base == draw.target.fbp) {
+            continue;
+        }
+        const GsTarget &t = draw.target;
+        const bool whole =
+            t.sx0 == 0 && t.sy0 == 0 && t.sx1 + 1 >= rec.columns && t.sy1 + 1 >= rec.rows;
+        if (flat_shape(draw) && whole && sprite_covers_scissor(draw)) {
+            const float depth =
+                float(pack_color(draw.vertices[1])) / float(depth_max(rec.depth_psm));
+            clear(rec, std::nullopt, std::min(depth, 1.0f));
+        } else {
+            ++counters.unsupported_alias;
+        }
+        return true;
+    }
+    return false;
+}
+
+/** Turns a full flat sprite into a clear of the target, and of its depth when it writes depth. */
+bool Bridge::flat_clear(const GsDraw &draw, TargetRec &rec) {
+    const GsTarget &t = draw.target;
+    const bool whole =
+        t.sx0 == 0 && t.sy0 == 0 && t.sx1 + 1 >= rec.columns && t.sy1 + 1 >= rec.rows;
+    if (!flat_shape(draw) || t.fbmask != 0 || !whole || !sprite_covers_scissor(draw)) {
+        return false;
+    }
+    std::optional<float> depth;
+    if (!t.zmsk) {
+        const float value = float(draw.vertices[1].z) / float(depth_max(t.zpsm));
+        depth = std::min(value, 1.0f);
+    }
+    clear(rec, pack_color(draw.vertices[1]), depth);
+    return true;
+}
+
+/** Records one primitive. */
+void Bridge::draw(const GsDraw &draw) {
+    sync();
+    std::vector<sys::GpuVertex> vertices;
+    append_vertices(draw, applied_percent_, vertices);
+    const sys::Rect scissor = scissor_rect(draw.target, applied_percent_);
+    if (scissor.w <= 0 || scissor.h <= 0) {
+        return;
+    }
+    count_kind(counters, draw.kind);
+    if (alias_draw(draw)) {
+        return;
+    }
+    TargetRec &rec = target(draw.target);
+    if (flat_clear(draw, rec)) {
+        return;
+    }
+    sys::GpuSampler sampler;
+    const bool textured = resolve_texture(draw, sampler);
+    Unsupported lost;
+    const PipelinePlan plan = plan_pipeline(draw, scissor, textured ? &sampler : nullptr, lost);
+    count_lost(counters, lost);
+    const uint32_t first = add_vertices(vertices);
+    begin_pass(rec);
+    add_draw(plan.main, first, uint32_t(vertices.size()));
+    if (plan.failing) {
+        add_draw(*plan.failing, first, uint32_t(vertices.size()));
+    }
+    ++rec.version;
+    if (draw.state.zte) {
+        rec.depth_base = draw.target.zbp;
+        rec.depth_psm = draw.target.zpsm;
+    }
+}
+
+/** Says whether a live target owns pages the range touches. */
+bool Bridge::covers(int psm, uint32_t bp, uint32_t bw, sys::Size size) const {
+    Storage storage = Storage::Full;
+    (void)storage_of_texture(psm, storage);
+    const uint64_t end = uint64_t(bp) + uint64_t(row_blocks(storage, bw)) * uint64_t(size.h);
+    for (const auto &entry : targets_) {
+        const TargetRec &rec = entry.second;
+        const uint64_t blocks = row_blocks(rec.key.storage, rec.key.width);
+        const uint64_t last = uint64_t(rec.key.base) + blocks * uint64_t(rec.rows);
+        if (uint64_t(bp) < last && end > rec.key.base) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Uploads guest pixels that a transfer wrote into target pages. */
+void Bridge::written(int, uint32_t bp, uint32_t bw, sys::Rect rect,
+                     std::span<const uint32_t> rgba) {
+    int offset = 0;
+    TargetRec *rec = owner(bp, offset);
+    if (!rec) {
+        return;
+    }
+    if (rect.w <= 0 || rect.h <= 0 || rgba.size() < size_t(rect.w) * size_t(rect.h)) {
+        throw std::invalid_argument("A target upload names no pixels");
+    }
+    if (bw != rec->key.width) {
+        ++counters.unsupported_alias;
+        return;
+    }
+    const sys::Rect placed{rect.x, rect.y + offset, rect.w, rect.h};
+    ensure_rows(*rec, placed.y + placed.h);
+    flush_pass();
+    sys::GpuCommand command;
+    command.kind = sys::GpuCommand::Kind::UploadTarget;
+    command.target = rec->name;
+    command.rect = placed;
+    command.texels.assign(rgba.begin(), rgba.begin() + std::ptrdiff_t(rect.w) * rect.h);
+    push(std::move(command));
+    ++rec->version;
+    ++counters.target_uploads;
+}
+
+/** Reads target pages back for the guest, blocking until the device thread served the command. */
+std::vector<uint32_t> Bridge::needed(int, uint32_t bp, uint32_t, sys::Rect rect) {
+    int offset = 0;
+    TargetRec *rec = owner(bp, offset);
+    if (!rec) {
+        return {};
+    }
+    if (rect.w <= 0 || rect.h <= 0) {
+        throw std::invalid_argument("A target readback names no pixels");
+    }
+    flush_list();
+    const int pct = applied_percent_;
+    const sys::Rect scaled{rect.x * pct / kPercent, (rect.y + offset) * pct / kPercent,
+                           std::max(rect.w * pct / kPercent, 1),
+                           std::max(rect.h * pct / kPercent, 1)};
+    if (scaled.x + scaled.w > rec->size.w || scaled.y + scaled.h > rec->size.h) {
+        throw std::out_of_range("A target readback reaches past the target");
+    }
+    std::vector<uint32_t> pixels = sys::gpu_readback(rec->name, scaled);
+    ++counters.readbacks;
+    if (scaled.w == rect.w && scaled.h == rect.h) {
+        return pixels;
+    }
+    return to_guest_pixels(pixels, {scaled.w, scaled.h}, {rect.w, rect.h});
+}
+
+/** Ends the field: names the display target and hands the recorded list to the device queue. */
+bool Bridge::present(const GsDisplay &display, sys::GpuDisplay &out) {
+    const bool in_span = display.x >= 0 && display.y >= 0 && display.width > 0 &&
+                         display.height > 0 && display.width <= kGsSpanPixels &&
+                         display.height <= kGsSpanPixels && display.fbw > 0;
+    if (!in_span) {
+        return false;
+    }
+    sync();
+    const GsTarget shown{display.psm,
+                         kPsmZ32,
+                         display.fbp,
+                         display.fbw,
+                         0,
+                         0,
+                         true,
+                         0,
+                         display.x + display.width - 1,
+                         0,
+                         display.y + display.height - 1};
+    TargetRec &rec = target(shown);
+    out = {};
+    out.target = rec.name;
+    out.source = display_source(display, applied_percent_);
+    out.parity = display.parity & kParityMask;
+    out.field = ++field_;
+    const sys::GpuTarget other = shown_[size_t((display.parity & kParityMask) ^ 1)];
+    out.other_field = display.fields && other != rec.name ? other : sys::kNoGpuName;
+    shown_[size_t(display.parity & kParityMask)] = rec.name;
+    flush_list();
+    return true;
+}
+
+/** Destroys every object on the device and forgets the counters. */
+void Bridge::reset() {
+    drop_textures();
+    for (const auto &entry : copies_) {
+        sys::GpuCommand command;
+        command.kind = sys::GpuCommand::Kind::DestroyTexture;
+        command.texture = entry.second.name;
+        push(std::move(command));
+    }
+    copies_.clear();
+    for (const auto &entry : targets_) {
+        sys::GpuCommand command;
+        command.kind = sys::GpuCommand::Kind::DestroyTarget;
+        command.target = entry.second.name;
+        push(std::move(command));
+    }
+    targets_.clear();
+    flush_list();
+    counters = {};
+    shown_ = {};
+}
+} // namespace bridge
+
+/** Sets the Render Scale of the targets. */
+void gs_gpu_set_scale_percent(int percent) {
+    if (percent < sys::kRenderScaleMinPercent || percent > sys::kRenderScaleMaxPercent) {
+        throw std::out_of_range("The scale percent is outside the Render Scale range");
+    }
+    bridge::instance().scale_percent.store(percent, std::memory_order_release);
+}
+
+/** Records one primitive. */
+void gs_gpu_draw(const GsDraw &draw) {
+    auto &b = bridge::instance();
+    const std::lock_guard guard(b.lock);
+    b.draw(draw);
+}
+
+/** Records a native draw. */
+void gs_gpu_native_draw(uint64_t id, const GsTarget &target, const GsPixelState &) {
+    auto &b = bridge::instance();
+    const std::lock_guard guard(b.lock);
+    b.native(id, target);
+}
+
+/** Says whether a live target owns the pages. */
+bool gs_gpu_target_covers(int psm, uint32_t bp, uint32_t bw, sys::Size size) {
+    auto &b = bridge::instance();
+    const std::lock_guard guard(b.lock);
+    return b.covers(psm, bp, bw, size);
+}
+
+/** Uploads pixels the guest wrote into target pages. */
+void gs_gpu_vram_written(int psm, uint32_t bp, uint32_t bw, sys::Rect rect,
+                         std::span<const uint32_t> rgba) {
+    auto &b = bridge::instance();
+    const std::lock_guard guard(b.lock);
+    b.written(psm, bp, bw, rect, rgba);
+}
+
+/** Reads target pages back for the guest. */
+std::vector<uint32_t> gs_gpu_vram_needed(int psm, uint32_t bp, uint32_t bw, sys::Rect rect) {
+    auto &b = bridge::instance();
+    const std::lock_guard guard(b.lock);
+    return b.needed(psm, bp, bw, rect);
+}
+
+/** Ends the field. */
+bool gs_gpu_present(const GsDisplay &display, sys::GpuDisplay &out) {
+    auto &b = bridge::instance();
+    const std::lock_guard guard(b.lock);
+    return b.present(display, out);
+}
+
+/** Drops every target and texture. */
+void gs_gpu_reset() {
+    auto &b = bridge::instance();
+    const std::lock_guard guard(b.lock);
+    b.reset();
+}
+
+/** Reads the counters. */
+const GsGpuCounters &gs_gpu_counters() {
+    return bridge::instance().counters;
+}
+
+/** Prints the counters in the lines of the GS report. */
+void gs_gpu_report(std::FILE *out) {
+    const GsGpuCounters &c = bridge::instance().counters;
+    using U = unsigned long long;
+    (void)std::fprintf(out,
+                       "gs gpu: draws %llu (sprites %llu, triangles %llu, lines %llu) native %llu "
+                       "clears %llu passes %llu lists %llu\n",
+                       U(c.draws), U(c.sprites), U(c.triangles), U(c.points_lines),
+                       U(c.native_draws), U(c.clears), U(c.passes), U(c.lists));
+    (void)std::fprintf(out,
+                       "gs gpu: uploads %llu (%llu bytes) target uploads %llu copies %llu "
+                       "readbacks %llu\n",
+                       U(c.texture_uploads), U(c.texture_bytes), U(c.target_uploads),
+                       U(c.target_copies), U(c.readbacks));
+    (void)std::fprintf(out,
+                       "gs gpu: unsupported blend %llu mask %llu date %llu pabe %llu colclamp %llu "
+                       "alias %llu texture %llu\n",
+                       U(c.unsupported_blend), U(c.unsupported_mask), U(c.unsupported_date),
+                       U(c.unsupported_pabe), U(c.unsupported_colclamp), U(c.unsupported_alias),
+                       U(c.unsupported_texture));
+}
+} // namespace dfs::renderer

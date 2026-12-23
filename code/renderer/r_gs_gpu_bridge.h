@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/** The private parts of the GS GPU bridge shared by its three sources: the target table and the
+ *  recorder in r_gs_gpu.cpp, the pure tables in r_gs_gpu_tables.cpp and the native draws in
+ *  r_gs_gpu_native.cpp. Nothing outside code/renderer includes this header. */
+#pragma once
+#include "r_gs_gpu.h"
+#include <array>
+#include <atomic>
+#include <compare>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace dfs::renderer::bridge {
+/** The pixel storage formats of a color target that the bridge tells apart. */
+inline constexpr int kPsmCt32 = 0;
+inline constexpr int kPsmCt24 = 1;
+inline constexpr int kPsmCt16 = 2;
+inline constexpr int kPsmCt16S = 10;
+/** The depth formats of ZBUF. */
+inline constexpr int kPsmZ32 = 0x30;
+inline constexpr int kPsmZ24 = 0x31;
+inline constexpr int kPsmZ16 = 0x32;
+inline constexpr int kPsmZ16S = 0x3A;
+/** The width of a GS buffer row in pixels per unit of FBW. */
+inline constexpr int kPixelsPerFbw = 64;
+/** The percent that draws a target at its own size. */
+inline constexpr int kPercent = 100;
+/** The guest byte that stands for one in a color or an alpha factor. */
+inline constexpr float kUnitByte = 128.0f;
+/** The largest guest byte of a color channel. */
+inline constexpr float kMaxByte = 255.0f;
+/** The bytes of texels the cache keeps before it drops the least recently used. */
+inline constexpr uint64_t kTextureBudgetBytes = 256ull * 1024 * 1024;
+/** The mip levels a GS texture can name. */
+inline constexpr size_t kMaxLevels = 7;
+
+/** How a frame buffer stores a pixel, as the share of a block row it takes. */
+enum class Storage : uint8_t { Full, Half };
+
+/** Names a target: its base, its row width and the storage class of its pixels. */
+struct TargetKey {
+    uint32_t base = 0, width = 0;
+    Storage storage = Storage::Full;
+    auto operator<=>(const TargetKey &) const = default;
+};
+
+/** One live color target and the depth attachment that comes with it. */
+struct TargetRec {
+    sys::GpuTarget name = sys::kNoGpuName;
+    TargetKey key;
+    int psm = kPsmCt32;
+    int rows = 0;         /**< GS rows the target holds, grown by the scissors seen. */
+    int columns = 0;      /**< The widest scissor seen, in GS pixels. */
+    sys::Size size{0, 0}; /**< The device size in target pixels. */
+    uint64_t version = 0; /**< Grows with every write, so a copy knows it went stale. */
+    std::optional<uint32_t> depth_base; /**< The ZBUF base a depth testing draw named. */
+    int depth_psm = kPsmZ32;
+};
+
+/** Names a cached texture: the registry epoch and the handle of every mip level. */
+struct TextureKey {
+    uint64_t epoch = 0;
+    std::array<TextureHandle, kMaxLevels> levels{};
+    auto operator<=>(const TextureKey &) const = default;
+};
+
+/** One texture the device holds for the registry. */
+struct TextureRec {
+    sys::GpuTexture name = sys::kNoGpuName;
+    uint64_t bytes = 0, used = 0;
+};
+
+/** The view of a target the device holds as a texture, until the target is written again. */
+struct CopyRec {
+    sys::GpuTexture name = sys::kNoGpuName;
+    sys::Size size{0, 0};
+    uint64_t version = 0;
+    bool fresh = false;
+};
+
+/** The features of one draw the pipeline could not express, counted by the caller. */
+struct Unsupported {
+    bool blend = false, mask = false, date = false, pabe = false, colclamp = false;
+};
+
+/** The pipelines one GS draw becomes: the main one and, for an alpha test fail mode, the one that
+ *  draws the failing fragments. */
+struct PipelinePlan {
+    sys::GpuPipeline main;
+    std::optional<sys::GpuPipeline> failing;
+};
+
+/** Picks the storage class of a frame buffer format, failing fast on a format that cannot be one.
+ */
+Storage storage_of(int psm);
+/** Blocks one pixel row of a buffer takes in the address space, for the overlap tests. */
+uint32_t row_blocks(Storage storage, uint32_t width);
+/** The largest depth value of a ZBUF format. */
+uint32_t depth_max(int zpsm);
+/** Converts a scissor in GS pixels into target pixels at a scale, empty when it holds no pixel. */
+sys::Rect scissor_rect(const GsTarget &target, int percent);
+/** Builds the sampler of a draw for a texture the device holds. */
+sys::GpuSampler make_sampler(const GsTexture &texture, sys::GpuTexture name, float uv_scale);
+/** Folds the TEST, ALPHA, mask and fog state of a draw into pipelines and flags what is lost. */
+PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const sys::GpuSampler *sampler,
+                           Unsupported &lost);
+/** Appends the vertices of the triangles a primitive covers, in target pixels. */
+void append_vertices(const GsDraw &draw, int percent, std::vector<sys::GpuVertex> &out);
+/** Turns FBMASK into the channels a draw writes, flagging a mask that is not whole channels. */
+sys::GpuColorMask color_mask(const GsTarget &target, Unsupported &lost);
+/** Turns a guest byte of color or alpha into the unit of a vertex. */
+float unit_of(float byte);
+/** Packs the color of a flat vertex into 0xAABBGGRR. */
+uint32_t pack_color(const GsVertex &vertex);
+
+/** The state of the bridge: one recorder, the target table and the texture cache. Every method
+ *  runs with the lock held by the free function that called it. */
+class Bridge {
+  public:
+    std::mutex lock;
+    std::atomic<int> scale_percent{kPercent};
+    GsGpuCounters counters{};
+
+    /** Records a draw of a primitive. */
+    void draw(const GsDraw &draw);
+    /** Records a native quad or mesh draw. */
+    void native(uint64_t id, const GsTarget &target);
+    /** Tells whether a live target owns pages that the range touches. */
+    bool covers(int psm, uint32_t bp, uint32_t bw, sys::Size size) const;
+    /** Uploads guest pixels into the target that owns the pages. */
+    void written(int psm, uint32_t bp, uint32_t bw, sys::Rect rect, std::span<const uint32_t> rgba);
+    /** Reads pages of a target back as guest pixels, empty with no owner. */
+    std::vector<uint32_t> needed(int psm, uint32_t bp, uint32_t bw, sys::Rect rect);
+    /** Ends the field and names the display. */
+    bool present(const GsDisplay &display, sys::GpuDisplay &out);
+    /** Drops every object and zeroes the counters. */
+    void reset();
+
+    /** Brings the texture cache to the registry epoch and the targets to the scale. */
+    void sync();
+    /** Finds or makes the target of a draw and grows it to the rows of its scissor. */
+    TargetRec &target(const GsTarget &gt);
+    /** Opens a pass on the target, or keeps the open one when it is the same. */
+    void begin_pass(TargetRec &rec);
+    /** Appends vertices to the list and returns the index of the first. */
+    uint32_t add_vertices(std::span<const sys::GpuVertex> vertices);
+    /** Adds a draw of recorded vertices to the open pass. */
+    void add_draw(const sys::GpuPipeline &pipeline, uint32_t first, uint32_t count);
+    /** Names the device texture of registered levels, uploading it once per epoch. */
+    sys::GpuTexture texture_of(const std::array<TextureHandle, kMaxLevels> &levels, size_t count);
+    /** The scale percent the targets have now. */
+    int percent() const {
+        return applied_percent_;
+    }
+
+  private:
+    sys::GpuCommandList list_;
+    sys::GpuPass pass_;
+    std::map<TargetKey, TargetRec> targets_;
+    std::map<sys::GpuTarget, CopyRec> copies_;
+    std::map<TextureKey, TextureRec> textures_;
+    uint32_t next_name_ = 1; /**< One counter for targets and textures, so no two share a name. */
+    uint64_t texture_tick_ = 0, texture_total_ = 0, epoch_ = 0, field_ = 0;
+    int applied_percent_ = kPercent;
+    std::array<sys::GpuTarget, 2> shown_{};
+
+    void push(sys::GpuCommand command);
+    void ensure_rows(TargetRec &rec, int rows);
+    void flush_pass();
+    void flush_list();
+    void clear(TargetRec &rec, std::optional<uint32_t> color, std::optional<float> depth);
+    void drop_textures();
+    void evict_for(uint64_t bytes);
+    bool alias_draw(const GsDraw &draw);
+    bool flat_clear(const GsDraw &draw, TargetRec &rec);
+    bool resolve_texture(const GsDraw &draw, sys::GpuSampler &sampler);
+    sys::GpuTexture copy_of(TargetRec &source, sys::Size region, float &uv_scale);
+    TargetRec *owner(uint32_t bp, int &row_offset);
+    void native_quads(TargetRec &rec, const GsTarget &gt, const NativeDraw &native,
+                      const MaterialDef &material, const sys::GpuSampler *sampler);
+    void native_mesh(TargetRec &rec, const GsTarget &gt, const NativeDraw &native,
+                     const MaterialDef &material, const Mesh &mesh, const sys::GpuSampler *sampler);
+};
+
+/** The one bridge of the process. */
+Bridge &instance();
+} // namespace dfs::renderer::bridge
