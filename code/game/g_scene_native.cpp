@@ -199,7 +199,7 @@ void Call::getKeyFrames() {
     auto a = word(globals.pAnimations + kWordBytes * word(arg(1)));
     const int n = static_cast<int>(word(a + kWordBytes));
     float frame = *memory<float>(arg(1) + kWordBytes), end = *memory<float>(a + kAnimEndOffset);
-    auto keys = frame && frame != end && n > 1
+    auto keys = frame != 0.0f && frame != end && n > 1
                     ? memory<int32_t>(word(a + kAnimKeysOffset), static_cast<uint32_t>(n - 1))
                     : nullptr;
     const KeyFrameQuery query = {frame, end, keys, n};

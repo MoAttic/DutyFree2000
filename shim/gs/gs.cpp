@@ -283,7 +283,9 @@ static void xfer_put_packed24(const uint8_t *p, uint32_t n) {
     for (uint32_t i = 0; i < n; ++i) {
         g_x.carry[g_x.ncarry++] = p[i];
         if (g_x.ncarry == static_cast<int>(kPackedPixelBytes)) {
-            xfer_put(g_x.carry[0] | g_x.carry[1] << kByteBits | g_x.carry[2] << (2 * kByteBits));
+            xfer_put(static_cast<uint32_t>(g_x.carry[0]) |
+                     static_cast<uint32_t>(g_x.carry[1]) << kByteBits |
+                     static_cast<uint32_t>(g_x.carry[2]) << (2 * kByteBits));
             g_x.ncarry = 0;
         }
     }
@@ -292,7 +294,7 @@ static void xfer_put_packed24(const uint8_t *p, uint32_t n) {
 /** Raster thread: feeds a stream of 16 bit pixels. */
 static void xfer_put_halves(const uint8_t *p, uint32_t n) {
     for (uint32_t i = 0; i + kHalfBytes <= n; i += kHalfBytes)
-        xfer_put(p[i] | p[i + 1] << kByteBits);
+        xfer_put(static_cast<uint32_t>(p[i]) | static_cast<uint32_t>(p[i + 1]) << kByteBits);
 }
 
 /** Raster thread: feeds a stream of 8 bit pixels. */

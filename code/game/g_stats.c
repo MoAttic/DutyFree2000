@@ -106,11 +106,11 @@ void dfs_lifeAdd(LifeStats *life, const PlayerStats *row, int32_t frames, const 
 /** Derives the ratios, the favorite gun and the rate of a player row. */
 void dfs_calculateStats(PlayerStats *row, float seconds) {
     float *v = row->values;
-    v[StatAccuracy] = v[StatShots] ? v[StatHitsLanded] / v[StatShots] : 0;
-    v[StatMissRatio] = v[StatShots] ? (v[StatShots] - v[StatHitsLanded]) / v[StatShots] : 1;
+    v[StatAccuracy] = v[StatShots] != 0.0f ? v[StatHitsLanded] / v[StatShots] : 0;
+    v[StatMissRatio] = v[StatShots] != 0.0f ? (v[StatShots] - v[StatHitsLanded]) / v[StatShots] : 1;
     const int parts[] = {StatHeadHits, StatHitsLow, StatHitsMid, StatHitsHigh, StatHitsOther};
     for (size_t i = 0; i < sizeof parts / sizeof parts[0]; i++)
-        v[StatPartRatioFirst + i] = v[StatHitsLanded] ? v[parts[i]] / v[StatHitsLanded] : 0;
+        v[StatPartRatioFirst + i] = v[StatHitsLanded] != 0.0f ? v[parts[i]] / v[StatHitsLanded] : 0;
     float best = 0, total = 0;
     int index = 0, value = 0;
     for (int i = 0; i < StatGunSlots; i++) {
@@ -128,7 +128,7 @@ void dfs_calculateStats(PlayerStats *row, float seconds) {
     v[StatFavoriteGun] = (float)index;
     v[StatFavoriteGunUses] = util_cvtSW(value);
     v[StatFavoriteGunShare] = v[StatShots] > 0 ? v[StatFavoriteGunUses] / v[StatShots] : 0;
-    v[StatRatePerSecond] = total / (seconds ? seconds : kMinMatchSeconds);
+    v[StatRatePerSecond] = total / (seconds != 0.0f ? seconds : kMinMatchSeconds);
 }
 
 /** Extends the kill streak of a player and updates the best streak, burst and chain. */
@@ -148,7 +148,7 @@ static void streak(PlayerStats *p, float time) {
     p->last = time;
     if (util_cvtSW(p->streak) > p->values[StatBestStreak])
         p->values[StatBestStreak] = util_cvtSW(p->streak);
-    if (recent > p->values[StatBestRecent])
+    if ((float)recent > p->values[StatBestRecent])
         p->values[StatBestRecent] = (float)recent;
     if (util_cvtSW(p->chain) > p->values[StatBestChain])
         p->values[StatBestChain] = util_cvtSW(p->chain);

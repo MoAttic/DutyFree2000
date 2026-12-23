@@ -193,7 +193,7 @@ static int passes(float value, float min, int inclusive) {
 static void rateRow(PlayerStats *row, int n, float seconds) {
     for (int j = 0; j < n; j++)
         row->characters[j][kCharacterRate] = row->characters[j][kCharacterKills] / seconds;
-    if (row->values[kStat47]) {
+    if (row->values[kStat47] != 0.0f) {
         row->values[kStat49] = row->values[kStat48] / row->values[kStat47];
         row->values[kStat51] = row->values[kStat50] / row->values[kStat47];
     } else {
@@ -225,7 +225,7 @@ static void rates(const MedalMatch *m) {
     PlayerStats *rows = m->rows;
     int n = m->participants, players = m->players;
     float seconds = m->elapsed, weighted[kMedalRows];
-    if (!seconds)
+    if (seconds == 0.0f)
         seconds = kMinSeconds;
 
     for (int i = 0; i < n; i++)
@@ -273,7 +273,7 @@ static void scoreThresholds(const MedalMatch *m, MedalScores *scores) {
                 scores[i][r->medal] = 1.0f;
     }
     for (int i = 0; i < m->participants; i++)
-        if (!rows[i].values[0])
+        if (rows[i].values[0] == 0.0f)
             scores[i][kMedal40] = 1.0f;
 }
 
@@ -397,7 +397,7 @@ static void scoreModes(const MedalMatch *m, MedalScores *scores) {
         return;
     int bestScore = -1, winner = -1;
     for (int i = 0; i < n; i++) {
-        if (rows[i].values[kStat39] >= bestScore) {
+        if (rows[i].values[kStat39] >= (float)bestScore) {
             bestScore = (int)rows[i].values[kStat39];
             winner = i;
         }
@@ -406,7 +406,7 @@ static void scoreModes(const MedalMatch *m, MedalScores *scores) {
         scores[winner][kMedal34] = 1.0f;
     int low = kLowSentinel, j = -1;
     for (int i = 0; i < n; i++) {
-        if (rows[i].values[kStat39] <= low) {
+        if (rows[i].values[kStat39] <= (float)low) {
             low = (int)rows[i].values[kStat39];
             j = i;
         }
@@ -443,7 +443,7 @@ static void scoreRivals(const MedalMatch *m, MedalScores *scores) {
             scoreSpread(m, scores, i);
     }
     for (int i = 0; i < n; i++)
-        if (scores[i][kMedal39])
+        if (scores[i][kMedal39] != 0.0f)
             scores[i][kMedal38] = 0.0f;
 }
 
