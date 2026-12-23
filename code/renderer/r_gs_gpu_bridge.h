@@ -35,7 +35,7 @@ inline constexpr float kMaxByte = 255.0f;
 /** The bytes of texels the cache keeps before it drops the least recently used. */
 inline constexpr uint64_t kTextureBudgetBytes = 256ull * 1024 * 1024;
 /** The mip levels a GS texture can name. */
-inline constexpr size_t kMaxLevels = 7;
+inline constexpr size_t kMaxLevels = kGsMaxLevels;
 
 /** How a frame buffer stores a pixel, as the share of a block row it takes. */
 enum class Storage : uint8_t { Full, Half };
@@ -91,6 +91,15 @@ struct Unsupported {
 struct PipelinePlan {
     sys::GpuPipeline main;
     std::optional<sys::GpuPipeline> failing;
+};
+
+/** What a native draw records besides the target record: the GS target it draws into, the draw, its
+ *  material and the sampler of its texture, null for an untextured one. */
+struct NativeJob {
+    const GsTarget &target;
+    const NativeDraw &draw;
+    const MaterialDef &material;
+    const sys::GpuSampler *sampler;
 };
 
 /** Picks the storage class of a frame buffer format, failing fast on a format that cannot be one.
@@ -179,10 +188,8 @@ class Bridge {
     bool resolve_texture(const GsDraw &draw, sys::GpuSampler &sampler);
     sys::GpuTexture copy_of(TargetRec &source, sys::Size region, float &uv_scale);
     TargetRec *owner(uint32_t bp, int &row_offset);
-    void native_quads(TargetRec &rec, const GsTarget &gt, const NativeDraw &native,
-                      const MaterialDef &material, const sys::GpuSampler *sampler);
-    void native_mesh(TargetRec &rec, const GsTarget &gt, const NativeDraw &native,
-                     const MaterialDef &material, const Mesh &mesh, const sys::GpuSampler *sampler);
+    void native_quads(TargetRec &rec, const NativeJob &job);
+    void native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &mesh);
 };
 
 /** The one bridge of the process. */

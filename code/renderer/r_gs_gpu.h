@@ -16,6 +16,10 @@
 namespace dfs::renderer {
 /** The width of the GS address space in pixels, which no display or target passes. */
 inline constexpr int kGsSpanPixels = 2048;
+/** The mip levels a GS texture can name. */
+inline constexpr size_t kGsMaxLevels = 7;
+/** The vertices of the largest primitive the bridge takes, a triangle. */
+inline constexpr int kGsMaxVertices = 3;
 
 /** A GS vertex after the draw offset, in GS pixels. Colors are the guest bytes, 128 is one. */
 struct GsVertex {
@@ -48,7 +52,7 @@ struct GsTexture {
     int psm, wms, wmt, tfx, min_filter, max_level, minu, maxu, minv, maxv;
     bool tcc, mag_linear;
     float lod_bias;
-    TextureHandle levels[7];
+    TextureHandle levels[kGsMaxLevels];
     uint32_t tbp, tbw;
     int width, height;
 };
@@ -56,7 +60,7 @@ struct GsTexture {
 struct GsDraw {
     GsPrimitive kind;
     int vertex_count;
-    GsVertex vertices[3];
+    GsVertex vertices[kGsMaxVertices];
     bool gouraud;
     GsTarget target;
     GsPixelState state;

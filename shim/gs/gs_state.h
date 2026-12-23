@@ -344,10 +344,10 @@ struct GsDisplay;
 bool gs_display_decode(dfs::renderer::GsDisplay &out);
 // Pulls the pixels of a rectangle that a live GPU target owns into local memory, before the guest
 // or the CLUT load reads them. A rectangle no target owns is left alone. Raster thread only.
-void gs_target_read(int psm, uint32_t bp, uint32_t bw, int x, int y, int w, int h);
+void gs_target_read(const GsBuffer &buffer, int x, int y, int w, int h);
 // Pushes the pixels of a rectangle of local memory into the live GPU target that owns it, after the
 // guest wrote them. A rectangle no target owns is left alone. Raster thread only.
-void gs_target_write(int psm, uint32_t bp, uint32_t bw, int x, int y, int w, int h);
+void gs_target_write(const GsBuffer &buffer, int x, int y, int w, int h);
 
 // the drawing backend: called by the register writes of gs.cpp
 void draw_vertex_kick(int reg, bool kick); // XYZ2, XYZF2 kick, XYZ3 and XYZF3 do not

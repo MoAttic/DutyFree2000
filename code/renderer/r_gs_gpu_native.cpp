@@ -20,6 +20,27 @@ struct Units {
 constexpr size_t kQuadVertices = 6;
 /** The smallest clip w a vertex keeps, so the divide stays finite. */
 constexpr float kMinClipW = 1e-6f;
+/** The side of a matrix, and the length of a clip position and of an RGBA color. */
+constexpr int kDim = 4;
+/** The index of the w of a clip position and of the alpha of a color. */
+constexpr int kLast = kDim - 1;
+/** The corners of a triangle. */
+constexpr int kCorners = 3;
+/** The cells of a matrix. */
+constexpr int kMatrixCells = kDim * kDim;
+/** The first cell of the z row of a row major matrix, and of its translation row. */
+constexpr int kZRow = 2 * kDim;
+constexpr int kTranslationRow = (kDim - 1) * kDim;
+/** The vertices a triangle holds while the near plane and the w plane clip it. */
+constexpr int kClipCapacity = 2 * kDim;
+/** The planes a mesh triangle is clipped against, the near plane first and the w plane second. */
+constexpr int kNearPlane = 0, kWPlane = 1;
+
+/** Where a device vertex sits, where it samples, and the color it takes. */
+struct VertexSpec {
+    float x, y, z, w, s, t;
+    const float *color;
+};
 
 /** Picks the units of a draw. */
 Units units_for(bool textured, Blend blend) {
@@ -30,20 +51,19 @@ Units units_for(bool textured, Blend blend) {
 }
 
 /** Builds one device vertex from a position, a texture coordinate and a quad or mesh color. */
-sys::GpuVertex make_vertex(float x, float y, float z, float w, float s, float t, const float *color,
-                           const Units &units) {
+sys::GpuVertex make_vertex(const VertexSpec &spec, const Units &units) {
     sys::GpuVertex v{};
-    v.x = x;
-    v.y = y;
-    v.z = z;
-    v.w = w;
-    v.s = s;
-    v.t = t;
+    v.x = spec.x;
+    v.y = spec.y;
+    v.z = spec.z;
+    v.w = spec.w;
+    v.s = spec.s;
+    v.t = spec.t;
     v.q = 1.0f;
-    v.r = color[0] * units.rgb;
-    v.g = color[1] * units.rgb;
-    v.b = color[2] * units.rgb;
-    v.a = color[3] * units.alpha;
+    v.r = spec.color[0] * units.rgb;
+    v.g = spec.color[1] * units.rgb;
+    v.b = spec.color[2] * units.rgb;
+    v.a = spec.color[kLast] * units.alpha;
     return v;
 }
 
@@ -77,42 +97,42 @@ sys::GpuPipeline native_pipeline(const MaterialDef &material, const GsTarget &gt
 
 /** Multiplies two row major matrices of row vectors. */
 void multiply(const float *a, const float *b, float *out) {
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
+    for (int row = 0; row < kDim; ++row) {
+        for (int col = 0; col < kDim; ++col) {
             float sum = 0;
-            for (int k = 0; k < 4; ++k) {
-                sum += a[row * 4 + k] * b[k * 4 + col];
+            for (int k = 0; k < kDim; ++k) {
+                sum += a[row * kDim + k] * b[k * kDim + col];
             }
-            out[row * 4 + col] = sum;
+            out[row * kDim + col] = sum;
         }
     }
 }
 
 /** A mesh vertex after the matrices: clip position and its attributes. */
 struct ClipVertex {
-    float p[4];
-    float u, v, color[4];
+    float p[kDim];
+    float u, v, color[kDim];
 };
 
 /** Moves a vertex into clip space. */
 ClipVertex to_clip(const float *m, const Vertex &v) {
     ClipVertex c{};
-    for (int j = 0; j < 4; ++j) {
-        c.p[j] = v.x * m[j] + v.y * m[4 + j] + v.z * m[8 + j] + m[12 + j];
+    for (int j = 0; j < kDim; ++j) {
+        c.p[j] = v.x * m[j] + v.y * m[kDim + j] + v.z * m[kZRow + j] + m[kTranslationRow + j];
     }
     c.u = v.u;
     c.v = v.v;
     c.color[0] = v.r;
     c.color[1] = v.g;
     c.color[2] = v.b;
-    c.color[3] = v.a;
+    c.color[kLast] = v.a;
     return c;
 }
 
 /** Blends two clip vertices at a fraction along the edge. */
 ClipVertex mix_clip(const ClipVertex &a, const ClipVertex &b, float t) {
     ClipVertex c{};
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kDim; ++i) {
         c.p[i] = a.p[i] + (b.p[i] - a.p[i]) * t;
         c.color[i] = a.color[i] + (b.color[i] - a.color[i]) * t;
     }
@@ -124,7 +144,7 @@ ClipVertex mix_clip(const ClipVertex &a, const ClipVertex &b, float t) {
 /** Reads how far a vertex is inside a plane. Plane zero is the near plane and one keeps w
  *  positive. */
 float plane_distance(int plane, const ClipVertex &c) {
-    return plane == 0 ? c.p[2] : c.p[3] - kMinClipW;
+    return plane == kNearPlane ? c.p[2] : c.p[kLast] - kMinClipW;
 }
 
 /** Clips a polygon against one plane, Sutherland Hodgman. The output holds at most n plus one. */
@@ -145,9 +165,9 @@ int clip_plane(int plane, const ClipVertex *in, int n, ClipVertex *out) {
 
 /** Says whether a triangle in clip space faces the viewer, counter clockwise with y up. */
 bool faces_front(const ClipVertex &a, const ClipVertex &b, const ClipVertex &c, bool &degenerate) {
-    const float ax = a.p[0] / a.p[3], ay = a.p[1] / a.p[3];
-    const float area = (b.p[0] / b.p[3] - ax) * (c.p[1] / c.p[3] - ay) -
-                       (c.p[0] / c.p[3] - ax) * (b.p[1] / b.p[3] - ay);
+    const float ax = a.p[0] / a.p[kLast], ay = a.p[1] / a.p[kLast];
+    const float area = (b.p[0] / b.p[kLast] - ax) * (c.p[1] / c.p[kLast] - ay) -
+                       (c.p[0] / c.p[kLast] - ax) * (b.p[1] / b.p[kLast] - ay);
     degenerate = !std::isfinite(area) || area == 0;
     return area > 0;
 }
@@ -164,20 +184,35 @@ SpanMap span_map(const GsTarget &gt, float target_w, float target_h) {
             1.0f - (2.0f * float(gt.sy0) + span_h) / target_h};
 }
 
-/** Appends the triangles of a clipped polygon, culled by the material. */
-void emit_polygon(const ClipVertex *poly, int n, Cull cull, const SpanMap &map, const Units &units,
+/** How a clipped polygon becomes triangles: the culling, the span map and the color units. */
+struct PolygonFrame {
+    Cull cull;
+    SpanMap map;
+    Units units;
+};
+
+/** Appends the triangles of a clipped polygon of n corners, culled by the material. */
+void emit_polygon(const ClipVertex *poly, int n, const PolygonFrame &frame,
                   std::vector<sys::GpuVertex> &out) {
+    const SpanMap &map = frame.map;
     for (int k = 1; k + 1 < n; ++k) {
-        const ClipVertex *tri[3] = {&poly[0], &poly[k], &poly[k + 1]};
+        const ClipVertex *tri[kCorners] = {&poly[0], &poly[k], &poly[k + 1]};
         bool degenerate = false;
         const bool front = faces_front(*tri[0], *tri[1], *tri[2], degenerate);
-        if (degenerate || (cull == Cull::Back && !front) || (cull == Cull::Front && front)) {
+        const bool culled =
+            (frame.cull == Cull::Back && !front) || (frame.cull == Cull::Front && front);
+        if (degenerate || culled) {
             continue;
         }
         for (const ClipVertex *c : tri) {
-            out.push_back(make_vertex(map.ax * c->p[0] + map.bx * c->p[3],
-                                      map.ay * c->p[1] + map.by * c->p[3], c->p[2], c->p[3], c->u,
-                                      c->v, c->color, units));
+            const VertexSpec spec{map.ax * c->p[0] + map.bx * c->p[kLast],
+                                  map.ay * c->p[1] + map.by * c->p[kLast],
+                                  c->p[2],
+                                  c->p[kLast],
+                                  c->u,
+                                  c->v,
+                                  c->color};
+            out.push_back(make_vertex(spec, frame.units));
         }
     }
 }
@@ -213,7 +248,8 @@ void append_quad(const Quad &q, const QuadFrame &f, std::vector<sys::GpuVertex> 
     const float iw = tex ? 1.0f / float(tex->width) : 0.0f;
     const float ih = tex ? 1.0f / float(tex->height) : 0.0f;
     auto at = [&](float x, float y, float u, float v) {
-        return make_vertex(x * f.scale, y * f.scale, 1.0f, 1.0f, u * iw, v * ih, q.color, f.units);
+        const VertexSpec spec{x * f.scale, y * f.scale, 1.0f, 1.0f, u * iw, v * ih, q.color};
+        return make_vertex(spec, f.units);
     };
     const sys::GpuVertex tl = at(lo_x, lo_y, u0, v0), tr = at(hi_x, lo_y, u1, v0);
     const sys::GpuVertex bl = at(lo_x, hi_y, u0, v1), br = at(hi_x, hi_y, u1, v1);
@@ -222,14 +258,16 @@ void append_quad(const Quad &q, const QuadFrame &f, std::vector<sys::GpuVertex> 
 } // namespace
 
 /** Records the quads of a native draw as triangles in target space. */
-void Bridge::native_quads(TargetRec &rec, const GsTarget &gt, const NativeDraw &nd,
-                          const MaterialDef &material, const sys::GpuSampler *sampler) {
+void Bridge::native_quads(TargetRec &rec, const NativeJob &job) {
+    const GsTarget &gt = job.target;
+    const MaterialDef &material = job.material;
+    const sys::GpuSampler *sampler = job.sampler;
     const Texture *tex = sampler ? texture(material.texture) : nullptr;
-    const QuadFrame frame{nd, gt, tex, float(applied_percent_) / float(kPercent),
+    const QuadFrame frame{job.draw, gt, tex, float(applied_percent_) / float(kPercent),
                           units_for(tex != nullptr, material.blend)};
     std::vector<sys::GpuVertex> vertices;
-    vertices.reserve(nd.quads.size() * kQuadVertices);
-    for (const Quad &q : nd.quads) {
+    vertices.reserve(job.draw.quads.size() * kQuadVertices);
+    for (const Quad &q : job.draw.quads) {
         append_quad(q, frame, vertices);
     }
     if (vertices.empty()) {
@@ -243,29 +281,32 @@ void Bridge::native_quads(TargetRec &rec, const GsTarget &gt, const NativeDraw &
 }
 
 /** Records a native mesh in clip space, clipped at the near plane and culled by the material. */
-void Bridge::native_mesh(TargetRec &rec, const GsTarget &gt, const NativeDraw &nd,
-                         const MaterialDef &material, const Mesh &geometry,
-                         const sys::GpuSampler *sampler) {
-    float matrix[16];
+void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &geometry) {
+    const GsTarget &gt = job.target;
+    const MaterialDef &material = job.material;
+    const sys::GpuSampler *sampler = job.sampler;
+    const NativeDraw &nd = job.draw;
+    float matrix[kMatrixCells];
     multiply(nd.mesh.model, nd.mesh.view_projection, matrix);
-    const Units units = units_for(sampler != nullptr, material.blend);
-    const SpanMap map = span_map(gt, float(rec.key.width) * float(kPixelsPerFbw), float(rec.rows));
+    const PolygonFrame frame{
+        nd.mesh.cull, span_map(gt, float(rec.key.width) * float(kPixelsPerFbw), float(rec.rows)),
+        units_for(sampler != nullptr, material.blend)};
     const size_t count =
         geometry.indices.empty() ? geometry.vertices.size() : geometry.indices.size();
     auto vertex = [&](size_t i) -> const Vertex & {
         return geometry.vertices[geometry.indices.empty() ? i : geometry.indices[i]];
     };
     std::vector<sys::GpuVertex> vertices;
-    for (size_t i = 0; i + 2 < count; i += 3) {
-        ClipVertex a[8] = {to_clip(matrix, vertex(i)), to_clip(matrix, vertex(i + 1)),
-                           to_clip(matrix, vertex(i + 2))};
-        ClipVertex b[8];
-        int n = clip_plane(0, a, 3, b);
-        if (n >= 3) {
-            n = clip_plane(1, b, n, a);
+    for (size_t i = 0; i + kCorners - 1 < count; i += kCorners) {
+        ClipVertex a[kClipCapacity] = {to_clip(matrix, vertex(i)), to_clip(matrix, vertex(i + 1)),
+                                       to_clip(matrix, vertex(i + 2))};
+        ClipVertex b[kClipCapacity];
+        int n = clip_plane(kNearPlane, a, kCorners, b);
+        if (n >= kCorners) {
+            n = clip_plane(kWPlane, b, n, a);
         }
-        if (n >= 3) {
-            emit_polygon(a, n, nd.mesh.cull, map, units, vertices);
+        if (n >= kCorners) {
+            emit_polygon(a, n, frame, vertices);
         }
     }
     if (vertices.empty()) {
@@ -308,10 +349,11 @@ void Bridge::native(uint64_t id, const GsTarget &gt) {
         sampler.function = sys::GpuTexFunction::Modulate;
         use = &sampler;
     }
+    const NativeJob job{gt, *nd, *material, use};
     if (is_mesh) {
-        native_mesh(rec, gt, *nd, *material, *geometry, use);
+        native_mesh(rec, job, *geometry);
     } else {
-        native_quads(rec, gt, *nd, *material, use);
+        native_quads(rec, job);
     }
 }
 } // namespace dfs::renderer::bridge

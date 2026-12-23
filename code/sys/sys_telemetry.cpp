@@ -27,8 +27,9 @@ unsigned long long wide(uint64_t value) {
 /** Appends the first length characters of a formatted line to text, and fails when the line was cut
  *  or did not format. */
 void append_formatted(std::string &text, const std::array<char, kLineBytes> &line, int length) {
-    if (length < 0 || static_cast<size_t>(length) >= line.size())
+    if (length < 0 || static_cast<size_t>(length) >= line.size()) {
         throw std::logic_error("A telemetry line did not fit its buffer");
+    }
     text.append(line.data(), static_cast<size_t>(length));
 }
 
@@ -50,10 +51,12 @@ void append_window(std::string &text, const char *name, const FrameTelemetry::Wi
 } // namespace
 
 std::string telemetry_report_text(const FrameTelemetry &telemetry, uint64_t period_ns) {
-    if (period_ns == 0)
+    if (period_ns == 0) {
         throw std::invalid_argument("The telemetry field period is zero");
-    if (telemetry.fields() == 0)
+    }
+    if (telemetry.fields() == 0) {
         throw std::logic_error("The telemetry run recorded no field");
+    }
     std::string text;
     std::array<char, kLineBytes> head{};
     const int length = std::snprintf(
@@ -66,8 +69,9 @@ std::string telemetry_report_text(const FrameTelemetry &telemetry, uint64_t peri
 }
 
 std::filesystem::path telemetry_path(const std::filesystem::path &user_dir) {
-    if (user_dir.empty())
+    if (user_dir.empty()) {
         throw std::invalid_argument("The host has no user folder for the telemetry file");
+    }
     return user_dir / kTelemetryFileName;
 }
 
@@ -79,8 +83,9 @@ bool write_telemetry_report(const FrameTelemetry &telemetry, uint64_t period_ns,
 
 bool write_telemetry_if_enabled(const FrameTelemetry &telemetry, uint64_t period_ns,
                                 const std::filesystem::path &user_dir) {
-    if (diagnostics().telemetry_fields == 0)
+    if (diagnostics().telemetry_fields == 0) {
         return false;
+    }
     return write_telemetry_report(telemetry, period_ns, user_dir);
 }
 } // namespace dfs::sys

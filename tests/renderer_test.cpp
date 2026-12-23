@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+#include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
 #include "renderer/r_ui.h"
 #include "sys/sys_soft_canvas.h"
@@ -7,6 +8,7 @@
 #include <cassert>
 #include <cstring>
 #include <fstream>
+#include <utility>
 #include <vector>
 
 using namespace dfs::renderer;
@@ -64,19 +66,65 @@ static void test_soft_canvas_and_native_menu_keys() {
     assert(menu_key_from_native(0, 128, 30, 128, 20) == OptionsKey::None);
 }
 
-// A frame is any positive size whose pixels match it. A native target above 2048 by 2048, such as
-// 1440p or a 200 percent render scale, is a valid frame.
-static void test_frame_has_no_fixed_size_cap() {
-    std::vector<uint32_t> big(size_t(2560) * 1440);
-    assert((Frame{big, {2560, 1440}}.valid()));
-    std::vector<uint32_t> tall(size_t(16) * 4096);
-    assert((Frame{tall, {16, 4096}}.valid()));
-    assert(!(Frame{big, {2560, 1441}}.valid()));
-    assert(!(Frame{big, {-2560, -1440}}.valid()));
-    assert(!(Frame{big, {0, 1440}}.valid()));
-    // A size whose pixel count overflows is refused, never wrapped to a small count.
-    assert(!(Frame{big, {1 << 30, 1 << 30}}.valid()));
+/** A frame that shows the rectangle of a target at a guest size. */
+static Frame frame_of(dfs::sys::GpuTarget target, dfs::sys::Rect source, dfs::sys::Size size) {
+    Frame frame{};
+    frame.display.target = target;
+    frame.display.source = source;
+    frame.size = size;
+    return frame;
 }
+
+// A frame is a named target with a positive source and a positive guest size. A native target above
+// 2048 by 2048, such as 1440p or a 200 percent render scale, is a valid frame.
+static void test_frame_has_no_fixed_size_cap() {
+    assert(frame_of(1, {0, 0, 2560, 1440}, {2560, 1440}).valid());
+    assert(frame_of(1, {0, 0, 16, 4096}, {16, 4096}).valid());
+    assert(frame_of(1, {0, 0, 1 << 30, 1 << 30}, {1 << 30, 1 << 30}).valid());
+    assert(!frame_of(dfs::sys::kNoGpuName, {0, 0, 2560, 1440}, {2560, 1440}).valid());
+    assert(!frame_of(1, {0, 0, -2560, -1440}, {2560, 1440}).valid());
+    assert(!frame_of(1, {0, 0, 0, 1440}, {2560, 1440}).valid());
+    assert(!frame_of(1, {0, 0, 2560, 1440}, {-2560, -1440}).valid());
+    assert(!frame_of(1, {0, 0, 2560, 1440}, {0, 1440}).valid());
+}
+
+namespace {
+/** A device that answers every readback with the pixels it holds, as the device thread would. */
+class PixelDevice final : public dfs::sys::GpuDevice {
+  public:
+    explicit PixelDevice(std::vector<uint32_t> pixels) : pixels_(std::move(pixels)) {}
+    void replay(dfs::sys::GpuCommandList &list) override {
+        for (const auto &command : list.commands) {
+            if (command.kind != dfs::sys::GpuCommand::Kind::Readback || !command.readback) {
+                continue;
+            }
+            std::lock_guard lock(command.readback->lock);
+            command.readback->pixels = pixels_;
+            command.readback->done = true;
+            command.readback->ready.notify_all();
+        }
+    }
+    void show(const dfs::sys::GpuDisplay &, dfs::sys::Rect, dfs::sys::Presentation,
+              const dfs::sys::OverlayFrame *) override {}
+    int max_size() const override {
+        return 4096;
+    }
+    std::optional<uint64_t> last_gpu_ns() const override {
+        return std::nullopt;
+    }
+
+  private:
+    std::vector<uint32_t> pixels_;
+};
+
+PixelDevice *g_pixel_device = nullptr;
+/** Serves a queued list at once, as the device thread would. */
+void serve_pixels() {
+    if (g_pixel_device) {
+        (void)dfs::sys::gpu_service(*g_pixel_device);
+    }
+}
+} // namespace
 
 static int test_main() {
     test_soft_canvas_and_native_menu_keys();
@@ -87,7 +135,7 @@ static int test_main() {
     assert(display.size.w == 640 && display.size.h == 448 && !display.vsync);
     auto plan = layout(source, {800, 600}, options);
     assert(plan.destination.w == 800 && plan.destination.h == 600);
-    assert(!plan.target.w && !plan.target.h && !plan.linear && plan.brightness == 255);
+    assert(!plan.linear && plan.brightness == 255);
     options.resolution = 3;
     options.display_mode = 2;
     options.vsync = 1;
@@ -99,7 +147,9 @@ static int test_main() {
     options.filter = 1;
     plan = layout(source, {800, 600}, options);
     assert(plan.destination.y == 75 && plan.destination.h == 450 && plan.destination.w == 800);
-    assert(plan.target.w == 960 && plan.target.h == 672 && plan.linear && plan.brightness == 127);
+    assert(plan.linear && plan.brightness == 127);
+    // The Render Scale sizes the GPU targets: 150 percent of a 640 by 448 frame.
+    assert(gs_target_size(10, 448, 150).w == 960 && gs_target_size(10, 448, 150).h == 672);
     auto wide = layout(source, {2560, 1080}, options).destination;
     assert(wide.x == 0 && wide.y == 0 && wide.w == 2560 && wide.h == 1080);
     auto beyond = layout(source, {16384, 4096}, options).destination;
@@ -232,11 +282,16 @@ static int test_main() {
     counter.reset();
     assert(counter.sample(t + tick60) == 0);
 
-    const uint32_t pixels[] = {0xff0000ff, 0xffff0000};
+    // A capture reads the display back from the device, so the device here holds the two pixels.
+    PixelDevice device({0xff0000ff, 0xffff0000});
+    g_pixel_device = &device;
+    dfs::sys::set_gpu_enqueue_hook(serve_pixels);
     const char *path = "renderer-test.png";
-    assert(!capture(path, {pixels, {1, 1}}));
-    assert(!capture(path, {pixels, {0, 2}}));
-    assert(captured() == 0 && capture(path, {pixels, {2, 1}}) && captured() == 1);
+    assert(!capture(path, frame_of(dfs::sys::kNoGpuName, {0, 0, 2, 1}, {2, 1})));
+    assert(!capture(path, frame_of(1, {0, 0, 0, 2}, {2, 1})));
+    assert(captured() == 0 && capture(path, frame_of(1, {0, 0, 2, 1}, {2, 1})) && captured() == 1);
+    dfs::sys::set_gpu_enqueue_hook(nullptr);
+    g_pixel_device = nullptr;
     std::ifstream file(path, std::ios::binary);
     std::vector<unsigned char> bytes(std::istreambuf_iterator<char>{file}, {});
     assert(bytes.size() > 54 && bytes[0] == 137 && bytes[19] == 2 && bytes[23] == 1);

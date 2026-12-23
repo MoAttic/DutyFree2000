@@ -15,11 +15,11 @@ namespace {
 constexpr int kLiftLimit = 1024;
 // The pixels of a CSM1 palette in one rectangle: 16 by 16 entries.
 constexpr int kClutSide = 16;
-// The pixel formats a GPU target can hold and local memory can mirror.
+/** Tells whether a pixel format is one a GPU target can hold and local memory can mirror. */
 bool mirrors_target(int psm) {
     return psm == PSMCT32 || psm == PSMCT24 || psm == PSMCT16 || psm == PSMCT16S;
 }
-// Tells whether a rectangle stays inside the address span of the GS.
+/** Tells whether a rectangle stays inside the address span of the GS. */
 bool in_span(int x, int y, int w, int h) {
     return x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= kGsCoordSpan && y + h <= kGsCoordSpan;
 }
@@ -46,10 +46,10 @@ static void sync_clut_pages(int cp, uint32_t cbp, bool csm2, uint64_t texclut, i
         const uint32_t cbw = texclut & 63;
         const int cou = static_cast<int>(((texclut >> 6) & 63) * 16);
         const int cov = static_cast<int>((texclut >> 12) & 1023);
-        gs_target_read(cp, cbp, cbw, cou, cov, entries, 1);
+        gs_target_read({cp, cbp, cbw}, cou, cov, entries, 1);
         return;
     }
-    gs_target_read(cp, cbp, 1, 0, 0, kClutSide, kClutSide);
+    gs_target_read({cp, cbp, 1}, 0, 0, kClutSide, kClutSide);
 }
 
 /** Loads the palette of an indexed texture from local memory into the CLUT cache of a context. The
@@ -307,7 +307,8 @@ uint32_t gs_guest_texel(int ctx, int level, int x, int y) {
 }
 
 /** Pulls the pixels of a rectangle that a live GPU target owns into local memory. */
-void gs_target_read(int psm, uint32_t bp, uint32_t bw, int x, int y, int w, int h) {
+void gs_target_read(const GsBuffer &buffer, int x, int y, int w, int h) {
+    const auto [psm, bp, bw] = buffer;
     if (!mirrors_target(psm) || !in_span(x, y, w, h))
         return;
     if (!dfs::renderer::gs_gpu_target_covers(psm, bp, bw, {x + w, y + h}))
@@ -324,7 +325,8 @@ void gs_target_read(int psm, uint32_t bp, uint32_t bw, int x, int y, int w, int 
 }
 
 /** Pushes the pixels of a rectangle of local memory into the live GPU target that owns it. */
-void gs_target_write(int psm, uint32_t bp, uint32_t bw, int x, int y, int w, int h) {
+void gs_target_write(const GsBuffer &buffer, int x, int y, int w, int h) {
+    const auto [psm, bp, bw] = buffer;
     if (!mirrors_target(psm) || !in_span(x, y, w, h))
         return;
     if (!dfs::renderer::gs_gpu_target_covers(psm, bp, bw, {x + w, y + h}))

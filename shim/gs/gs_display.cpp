@@ -29,8 +29,11 @@ constexpr int kFieldMinScissor = 64, kFieldScissorSlack = 2;
 // The blocks of local memory one FRAME or DISPFB page number stands for.
 constexpr uint32_t kBlocksPerPage = 32;
 
+// No frame buffer base seen yet, which every real base is below.
+constexpr uint32_t kNoFbpSeen = 0xFFFFFFFFu;
+
 // The lowest frame buffer base seen while the parity of a buffer was unknown.
-uint32_t g_min_fbp = 0xFFFFFFFFu;
+uint32_t g_min_fbp = kNoFbpSeen;
 
 /** Picks the parity of the field that a buffer holds: the half pixel parity its draws recorded, or
  * the order of the buffer bases when no draw said. */

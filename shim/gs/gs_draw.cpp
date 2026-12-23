@@ -14,7 +14,7 @@ using namespace dfs::gs_draw;
 namespace renderer = dfs::renderer;
 
 namespace {
-// The PRIM types, in the order of the PRIM register.
+/** The PRIM types, in the order of the PRIM register. */
 enum PrimType { kPoint, kLine, kLineStrip, kTriangle, kTriangleStrip, kTriangleFan, kSprite };
 
 // Bit positions of the PRIM flags.

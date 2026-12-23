@@ -164,10 +164,10 @@ int present_between(const IdleSchedule &plan, uint64_t now_ns,
 }
 } // namespace
 
-/** Places a frame in an output: the fit, the Render Scale target, the filter and the brightness. */
-Layout layout(sys::Size source, sys::Size output, const TsOptions &options) {
-    return {sys::fit_output(output, options.widescreen != 0),
-            sys::scaled_target(source, options.render_scale), options.filter == kFilterLinear,
+/** Places a frame in an output: the fit, the filter and the brightness. The Render Scale sizes the
+ *  GPU targets of the bridge and never the placement, so the source size plays no part. */
+Layout layout(sys::Size, sys::Size output, const TsOptions &options) {
+    return {sys::fit_output(output, options.widescreen != 0), options.filter == kFilterLinear,
             brightness_byte(options)};
 }
 

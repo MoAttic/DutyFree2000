@@ -19,6 +19,17 @@ constexpr int kTermSource = 0, kTermDestination = 1, kTermZero = 2;
 constexpr int kFactorSourceAlpha = 0, kFactorDestinationAlpha = 1, kFactorFixed = 2;
 /** The number of values a blend term takes, which packs a term triple into one index. */
 constexpr int kTerms = 3;
+/** The corners of a triangle. */
+constexpr int kTriangleCorners = 3;
+/** The ZTST mode that passes a fragment strictly nearer. */
+constexpr int kZtstGreater = 3;
+/** The largest depth value of the 32, 24 and 16 bit depth formats. */
+constexpr uint32_t kDepthMax32 = 0xFFFFFFFFu, kDepthMax24 = 0xFFFFFFu, kDepthMax16 = 0xFFFFu;
+
+/** Packs the terms A, B and D into one code, base three. */
+constexpr int term_code(int a, int b, int d) {
+    return (a * kTerms + b) * kTerms + d;
+}
 /** The most an alpha test fail mode can name, and the modes in order. */
 constexpr int kAfailKeep = 0, kAfailFrameOnly = 1, kAfailDepthOnly = 2, kAfailRgbOnly = 3;
 /** The TEX1 minification filters that blend between mip levels. */
@@ -92,33 +103,34 @@ std::optional<GpuBlend> table_row(int a, int b, int d, int c, float constant) {
     const GpuBlendFactor f = factor_of(c, false), n = factor_of(c, true);
     using E = GpuBlendEquation;
     using F = GpuBlendFactor;
-    switch ((a * kTerms + b) * kTerms + d) {
-    case 4:
+    constexpr int S = kTermSource, D = kTermDestination, Z = kTermZero;
+    switch (term_code(a, b, d)) {
+    case term_code(S, D, D):
         return row(E::Add, f, n, constant);
-    case 7:
+    case term_code(S, Z, D):
         return row(E::Add, f, F::One, constant);
-    case 22:
+    case term_code(Z, D, D):
         return row(E::Add, F::Zero, n, constant);
-    case 5:
+    case term_code(S, D, Z):
         return row(E::Subtract, f, f, constant);
-    case 11:
+    case term_code(D, S, Z):
         return row(E::ReverseSubtract, f, f, constant);
-    case 19:
+    case term_code(Z, S, D):
         return row(E::ReverseSubtract, f, F::One, constant);
-    case 21:
+    case term_code(Z, D, S):
         return row(E::Subtract, F::One, f, constant);
-    case 15:
+    case term_code(D, Z, S):
         return row(E::Add, F::One, f, constant);
-    case 9:
+    case term_code(D, S, S):
         return row(E::Add, n, f, constant);
-    case 18:
+    case term_code(Z, S, S):
         return row(E::Add, n, F::Zero, constant);
-    case 17:
+    case term_code(D, Z, Z):
         return row(E::Add, F::Zero, f, constant);
-    case 8:
+    case term_code(S, Z, Z):
         return row(E::Add, f, F::Zero, constant);
-    case 20:
-    case 23:
+    case term_code(Z, S, Z):
+    case term_code(Z, D, Z):
         return row(E::Add, F::Zero, F::Zero, 0);
     default:
         return std::nullopt;
@@ -216,7 +228,7 @@ int expected_vertices(GsPrimitive kind) {
     case GsPrimitive::Sprite:
         return 2;
     case GsPrimitive::Triangle:
-        return 3;
+        return kTriangleCorners;
     }
     throw std::invalid_argument("Primitive names no kind");
 }
@@ -285,7 +297,7 @@ void append_sprite(const GsDraw &draw, float scale, float depth_scale,
 void append_triangle(const GsDraw &draw, float scale, float depth_scale,
                      std::vector<sys::GpuVertex> &out) {
     const GsVertex &flat = draw.vertices[2];
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kTriangleCorners; ++i) {
         const GsVertex &v = draw.vertices[i];
         const Corner corner{v.x, v.y, &v, &v};
         out.push_back(place(draw, corner, scale, depth_scale, draw.gouraud ? v : flat));
@@ -341,12 +353,12 @@ uint32_t row_blocks(Storage storage, uint32_t width) {
 uint32_t depth_max(int zpsm) {
     switch (zpsm) {
     case kPsmZ32:
-        return 0xFFFFFFFFu;
+        return kDepthMax32;
     case kPsmZ24:
-        return 0xFFFFFFu;
+        return kDepthMax24;
     case kPsmZ16:
     case kPsmZ16S:
-        return 0xFFFFu;
+        return kDepthMax16;
     default:
         throw std::invalid_argument("ZBUF names a format that is no depth format");
     }
@@ -507,7 +519,7 @@ sys::GpuCompare gs_depth_compare(int ztst) {
         return GpuCompare::Always;
     case 2:
         return GpuCompare::GreaterEqual;
-    case 3:
+    case kZtstGreater:
         return GpuCompare::Greater;
     default:
         throw std::invalid_argument("TEST ZTST names no mode");

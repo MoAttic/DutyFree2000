@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client/in_public.h"
+#include "sys/sys_gpu.h"
 #include "sys/sys_overlay.h"
 #include "sys/sys_public.h"
 #include "ui/options_store.h"
@@ -75,6 +76,29 @@ static bool relative_mouse_active() {
     bool active = count == 1 && SDL_GetWindowRelativeMouseMode(windows[0]);
     SDL_free(windows);
     return active;
+}
+
+/** A frame of 640 by 480 on a target the host device creates when the first present replays its
+ *  queue. The target is queued once and every later present shows it again. */
+static Frame test_frame() {
+    constexpr int kWidth = 640, kHeight = 480;
+    constexpr dfs::sys::GpuTarget kTarget = 1;
+    static bool queued = false;
+    if (!queued) {
+        dfs::sys::GpuCommand create;
+        create.kind = dfs::sys::GpuCommand::Kind::CreateTarget;
+        create.target = kTarget;
+        create.size = {kWidth, kHeight};
+        dfs::sys::GpuCommandList list;
+        list.commands.push_back(create);
+        dfs::sys::gpu_enqueue(std::move(list));
+        queued = true;
+    }
+    Frame frame{};
+    frame.display.target = kTarget;
+    frame.display.source = {0, 0, kWidth, kHeight};
+    frame.size = {kWidth, kHeight};
+    return frame;
 }
 
 static int gameplay_input() {
@@ -218,8 +242,7 @@ int main() {
               pad_input(0).axes[2] == 128 && pad_input(0).axes[3] == 128 && pad_held(0) == 0);
     configure({[] { return OptionsContext::Main; }, [](uint64_t) { waited = true; }, 0,
                mc_set_slots, nullptr});
-    const std::vector<uint32_t> frame(640 * 480, 0x00ffffff);
-    present({frame, {640, 480}});
+    present(test_frame());
     CHECK(gameplay_input() == 0);
     configure({[] { return OptionsContext::Main; }, [](uint64_t) { waited = true; }, 0,
                mc_set_slots, nullptr, options_page});
@@ -258,7 +281,7 @@ int main() {
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_DOWN);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
-    present({frame, {640, 480}});
+    present(test_frame());
     CHECK(returns == 1 && page == OptionsContext::Unavailable);
     OptionsStore settings(directory);
     fail |= !settings.load().empty() || settings.effective().master != 95 || !pad_suppressed() ||
@@ -296,7 +319,7 @@ int main() {
     click(SDL_BUTTON_LEFT, 96, 117);
     click(SDL_BUTTON_LEFT, 400, 448);
     click(SDL_BUTTON_RIGHT, 96, 117);
-    present({frame, {640, 480}});
+    present(test_frame());
     CHECK(returns == 2 && page == OptionsContext::Unavailable);
     if (!settings.load().empty() || !waited || settings.effective().master != 90 ||
         settings.effective().music != 100) {
@@ -350,7 +373,7 @@ int main() {
     press(SDL_SCANCODE_RETURN);
     for (int i = 0; i < 2; ++i)
         press(SDL_SCANCODE_ESCAPE);
-    present({frame, {640, 480}});
+    present(test_frame());
     CHECK(returns == 3 && page == OptionsContext::Unavailable);
     CHECK(settings.load().empty());
     CHECK(settings.effective().bindings[0][0][0] == binding::mouse + SDL_BUTTON_MIDDLE);

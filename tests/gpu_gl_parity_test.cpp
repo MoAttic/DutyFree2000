@@ -12,6 +12,7 @@
 #include <SDL3/SDL.h>
 #include <cstdio>
 #include <memory>
+#include <utility>
 
 using namespace dfs;
 
@@ -102,12 +103,17 @@ int main() {
         std::printf("gl parity skipped: no GL context (%s)\n", SDL_GetError());
         return kSkipStatus;
     }
-    sys::GlApi api;
-    api.load(load_symbol);
-    sys::GlDevice device(api, gl.profile);
-    std::printf("gl parity profile %s max_size %d\n",
-                gl.profile == sys::GlProfile::Es30 ? "ES 3.0" : "GL 3.3 core", device.max_size());
-    scenes_agree(device);
+    const sys::GlApi api = sys::GlApi::load(load_symbol, gl.profile);
+    sys::GlHost host{[] { return sys::Size{kWindowSide, kWindowSide}; },
+                     [&gl] { SDL_GL_SwapWindow(gl.window); }};
+    {
+        // The device deletes its GL objects while the context is still current.
+        sys::GlDevice device(api, std::move(host));
+        std::printf("gl parity profile %s max_size %d\n",
+                    gl.profile == sys::GlProfile::Es30 ? "ES 3.0" : "GL 3.3 core",
+                    device.max_size());
+        scenes_agree(device);
+    }
     SDL_GL_DestroyContext(gl.context);
     SDL_DestroyWindow(gl.window);
     SDL_Quit();

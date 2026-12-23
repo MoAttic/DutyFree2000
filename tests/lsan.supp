@@ -1,0 +1,2 @@
+# The environment strings SDL caches until SDL_Quit.
+leak:SDL_GetPersistentString

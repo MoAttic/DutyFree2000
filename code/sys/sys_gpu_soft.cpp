@@ -714,9 +714,9 @@ void SoftGpuDevice::replay(GpuCommandList &list) {
 namespace {
 /** Picks the field a source row belongs to: the shown target on its parity, the other field else.
  */
-const SoftSurface &field_for_row(const SoftSurface &shown, const SoftSurface *other, int row,
+const SoftSurface &field_for_row(const SoftSurface *shown, const SoftSurface *other, int row,
                                  int parity) {
-    return other && ((row & 1) != (parity & 1)) ? *other : shown;
+    return other && ((row & 1) != (parity & 1)) ? *other : *shown;
 }
 
 /** Writes one output pixel of the displayed picture with brightness applied. */
@@ -752,7 +752,8 @@ void SoftGpuDevice::draw_display(const GpuDisplay &display, Rect dest,
     for (int y = std::max(0, dest.y); y < std::min(output_.h, dest.y + dest.h); ++y) {
         const float fy = float(display.source.y) +
                          (float(y - dest.y) + kHalf) * float(display.source.h) / float(dest.h);
-        const SoftSurface &field = field_for_row(shown, other, int(std::floor(fy)), display.parity);
+        const SoftSurface &field =
+            field_for_row(&shown, other, int(std::floor(fy)), display.parity);
         for (int x = std::max(0, dest.x); x < std::min(output_.w, dest.x + dest.w); ++x) {
             const float fx = float(display.source.x) +
                              (float(x - dest.x) + kHalf) * float(display.source.w) / float(dest.w);

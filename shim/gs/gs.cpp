@@ -171,7 +171,7 @@ static void xfer_begin() {
         g_x.sy = (int)((pos >> 16) & 0x7FF);
         g_x.active = true;
         ++g_transfers_out;
-        gs_target_read(g_x.psm, g_x.bp, static_cast<uint32_t>(g_x.bw), g_x.sx, g_x.sy, g_x.rrw,
+        gs_target_read({g_x.psm, g_x.bp, static_cast<uint32_t>(g_x.bw)}, g_x.sx, g_x.sy, g_x.rrw,
                        g_x.rrh);
     } else if (dir == 2) {
         ++gs_vram_gen;
@@ -180,12 +180,12 @@ static void xfer_begin() {
             spsm = (int)((bb >> 24) & 63), dpsm = (int)((bb >> 56) & 63);
         int sx = (int)(pos & 0x7FF), sy = (int)((pos >> 16) & 0x7FF),
             dx = (int)((pos >> 32) & 0x7FF), dy = (int)((pos >> 48) & 0x7FF);
-        gs_target_read(spsm, sbp, static_cast<uint32_t>(sbw), sx, sy, g_x.rrw, g_x.rrh);
+        gs_target_read({spsm, sbp, static_cast<uint32_t>(sbw)}, sx, sy, g_x.rrw, g_x.rrh);
         for (int y = 0; y < g_x.rrh; ++y)
             for (int x = 0; x < g_x.rrw; ++x)
                 gs_px_write(dpsm, dbp, dbw, (dx + x) & 2047, (dy + y) & 2047,
                             gs_px_read(spsm, sbp, sbw, (sx + x) & 2047, (sy + y) & 2047));
-        gs_target_write(dpsm, dbp, static_cast<uint32_t>(dbw), dx, dy, g_x.rrw, g_x.rrh);
+        gs_target_write({dpsm, dbp, static_cast<uint32_t>(dbw)}, dx, dy, g_x.rrw, g_x.rrh);
     }
 }
 
@@ -197,8 +197,8 @@ static inline void xfer_put(uint32_t v) { // one pixel of the incoming stream
     if (++g_x.px >= g_x.rrw) {
         g_x.px = 0;
         if (++g_x.py >= g_x.rrh)
-            gs_target_write(g_x.psm, g_x.bp, static_cast<uint32_t>(g_x.bw), g_x.dx, g_x.dy, g_x.rrw,
-                            g_x.rrh);
+            gs_target_write({g_x.psm, g_x.bp, static_cast<uint32_t>(g_x.bw)}, g_x.dx, g_x.dy,
+                            g_x.rrw, g_x.rrh);
     }
 }
 static void xfer_data_body(const uint8_t *p, uint32_t n);

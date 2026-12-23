@@ -609,7 +609,9 @@ bool real_profile(const char *exe) {
         fields_env ? std::max<size_t>(1800, std::strtoull(fields_env, nullptr, 10)) : 1800;
     write_scratch_settings(scratch, fields);
     const std::string command = std::string("XDG_DATA_HOME=\"") + scratch + "/xdg\" HOME=\"" +
-                                scratch + "/home\" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \"" +
+                                scratch +
+                                "/home\" SDL_VIDEO_DRIVER=\"${SDL_VIDEO_DRIVER:-offscreen}\" "
+                                "SDL_AUDIO_DRIVER=dummy \"" +
                                 exe + "\" --no-dialog --disc \"" + disc + "\" 2>&1";
     const char *telemetry_out = std::getenv("DF_TELEMETRY_OUT");
     FILE *record = telemetry_out ? std::fopen(telemetry_out, "a") : nullptr;

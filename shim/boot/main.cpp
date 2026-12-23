@@ -270,6 +270,8 @@ static int boot(const dfs::Launch &args) {
         }
     } audio;
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
+    if (diag.headless)
+        dfs::renderer::open_headless();
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
                               mc_set_slots, [] { audio_host_open(); }, guest_options_page,
                               guest_in_gameplay, dfs_viewSet});

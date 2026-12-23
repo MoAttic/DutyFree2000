@@ -505,7 +505,7 @@ void Bridge::written(int, uint32_t bp, uint32_t bw, sys::Rect rect,
 }
 
 /** Reads target pages back for the guest, blocking until the device thread served the command. */
-std::vector<uint32_t> Bridge::needed(int, uint32_t bp, uint32_t, sys::Rect rect) {
+std::vector<uint32_t> Bridge::needed(int, uint32_t bp, uint32_t bw, sys::Rect rect) {
     int offset = 0;
     TargetRec *rec = owner(bp, offset);
     if (!rec) {
@@ -514,14 +514,18 @@ std::vector<uint32_t> Bridge::needed(int, uint32_t bp, uint32_t, sys::Rect rect)
     if (rect.w <= 0 || rect.h <= 0) {
         throw std::invalid_argument("A target readback names no pixels");
     }
-    flush_list();
     const int pct = applied_percent_;
     const sys::Rect scaled{rect.x * pct / kPercent, (rect.y + offset) * pct / kPercent,
                            std::max(rect.w * pct / kPercent, 1),
                            std::max(rect.h * pct / kPercent, 1)};
-    if (scaled.x + scaled.w > rec->size.w || scaled.y + scaled.h > rec->size.h) {
-        throw std::out_of_range("A target readback reaches past the target");
+    // A guest read at another width or past the rows the GPU holds is an alias the target cannot
+    // answer. It is counted, and local memory keeps what it has.
+    if (bw != rec->key.width || scaled.x + scaled.w > rec->size.w ||
+        scaled.y + scaled.h > rec->size.h) {
+        ++counters.unsupported_alias;
+        return {};
     }
+    flush_list();
     std::vector<uint32_t> pixels = sys::gpu_readback(rec->name, scaled);
     ++counters.readbacks;
     if (scaled.w == rect.w && scaled.h == rect.h) {

@@ -92,25 +92,45 @@ enum class GlProfile : uint8_t { Es30, Core33 };
     X(void, GetQueryObjectiv, (uint32_t, uint32_t, int32_t *))                                     \
     X(void, GetQueryObjectui64v, (uint32_t, uint32_t, uint64_t *))
 
+/** The host loader: a GL function name to its address, null when the context has none. */
+using GlLoader = void *(*)(const char *);
+
+/** Points a slot at a function the loader must have and fails fast naming the function. */
+template <class Fn> void bind_required(Fn &slot, GlLoader loader, const std::string &name) {
+    slot = reinterpret_cast<Fn>(loader(("gl" + name).c_str()));
+    if (!slot) {
+        throw std::runtime_error("Missing GL function gl" + name);
+    }
+}
+
+/** Points a slot at a function by its core name, else by its EXT name, and tells if it was found.
+ */
+template <class Fn> bool bind_optional(Fn &slot, GlLoader loader, const std::string &name) {
+    slot = reinterpret_cast<Fn>(loader(("gl" + name).c_str()));
+    if (!slot) {
+        slot = reinterpret_cast<Fn>(loader(("gl" + name + "EXT").c_str()));
+    }
+    return slot != nullptr;
+}
+
 /** Function pointers of one GL context, filled by the host loader. */
 struct GlApi {
+    // The rows of the function lists hold types and parameter lists, which no parenthesis can wrap.
+    // NOLINTBEGIN(bugprone-macro-parentheses)
 #define DFS_GL_DECLARE(ret, name, params) ret(*name) params = nullptr;
     DFS_GL_FUNCTIONS(DFS_GL_DECLARE)
     DFS_GL_TIMER_FUNCTIONS(DFS_GL_DECLARE)
 #undef DFS_GL_DECLARE
+    // NOLINTEND(bugprone-macro-parentheses)
     GlProfile profile = GlProfile::Es30;
     bool has_timer = false; /**< Every timer function loaded and the driver offers the query. */
 
     /** Fills the table from a loader and fails fast naming the first missing function. The timer
      *  functions are optional and leave has_timer false when any is missing. */
-    static GlApi load(void *(*loader)(const char *), GlProfile profile) {
+    static GlApi load(GlLoader loader, GlProfile profile) {
         GlApi api;
         api.profile = profile;
-#define DFS_GL_LOAD(ret, name, params)                                                             \
-    api.name = reinterpret_cast<ret(*) params>(loader("gl" #name));                                \
-    if (!api.name) {                                                                               \
-        throw std::runtime_error(std::string("Missing GL function gl") + #name);                   \
-    }
+#define DFS_GL_LOAD(ret, name, params) bind_required(api.name, loader, #name);
         DFS_GL_FUNCTIONS(DFS_GL_LOAD)
 #undef DFS_GL_LOAD
         api.load_timer(loader);
@@ -119,14 +139,9 @@ struct GlApi {
 
   private:
     /** Loads the timer functions by their core name, else by the EXT name, and sets has_timer. */
-    void load_timer(void *(*loader)(const char *)) {
+    void load_timer(GlLoader loader) {
         bool all = true;
-#define DFS_GL_LOAD_TIMER(ret, name, params)                                                       \
-    name = reinterpret_cast<ret(*) params>(loader("gl" #name));                                    \
-    if (!name) {                                                                                   \
-        name = reinterpret_cast<ret(*) params>(loader("gl" #name "EXT"));                          \
-    }                                                                                              \
-    all = all && name != nullptr;
+#define DFS_GL_LOAD_TIMER(ret, name, params) all = bind_optional(name, loader, #name) && all;
         DFS_GL_TIMER_FUNCTIONS(DFS_GL_LOAD_TIMER)
 #undef DFS_GL_LOAD_TIMER
         has_timer = all;
