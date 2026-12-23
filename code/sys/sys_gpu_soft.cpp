@@ -298,7 +298,8 @@ struct DrawContext {
     /** The shaded fragment of a constant triangle, and whether its alpha test lets it through. */
     Color fragment;
     bool visible;
-    /** Set when a constant fragment replaces the pixel outright: no blend and every channel written.
+    /** Set when a constant fragment replaces the pixel outright: no blend and every channel
+     * written.
      */
     bool replaces;
     uint32_t packed;
@@ -902,7 +903,8 @@ void SoftGpuDevice::draw_display(const GpuDisplay &display, Rect dest,
             const uint32_t *from = field.color.data() +
                                    size_t(display.source.y + row) * size_t(field.size.w) +
                                    size_t(display.source.x);
-            uint32_t *to = canvas_.data() + size_t(dest.y + row) * size_t(output_.w) + size_t(dest.x);
+            uint32_t *to =
+                canvas_.data() + size_t(dest.y + row) * size_t(output_.w) + size_t(dest.x);
             for (int col = 0; col < dest.w; ++col) {
                 to[col] = from[col] | kOpaqueAlphaMask;
             }

@@ -753,8 +753,9 @@ void gs_gpu_report(std::FILE *out) {
                        U(c.texture_uploads), U(c.texture_bytes), U(c.target_uploads),
                        U(c.target_copies), U(c.readbacks));
     (void)std::fprintf(out,
-                       "gs gpu: unsupported blend %llu mask %llu date %llu pabe %llu colclamp %llu "
-                       "alias %llu texture %llu\n",
+                       "gs gpu: unsupported_blend=%llu unsupported_mask=%llu unsupported_date=%llu "
+                       "unsupported_pabe=%llu unsupported_colclamp=%llu unsupported_alias=%llu "
+                       "unsupported_texture=%llu\n",
                        U(c.unsupported_blend), U(c.unsupported_mask), U(c.unsupported_date),
                        U(c.unsupported_pabe), U(c.unsupported_colclamp), U(c.unsupported_alias),
                        U(c.unsupported_texture));

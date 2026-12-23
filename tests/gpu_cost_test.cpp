@@ -2,8 +2,8 @@
 // The GPU cost harness. It boots the disc on the real binary in a GL window, lets the title screen
 // run for 1800 fields at the guest rate, and holds the cost of the GPU path to its bar: the GPU
 // time of a field under 4 ms at the 99th percentile, the field interval within 1.2 field periods,
-// and no blend or alias the GPU path had to skip. Every other unsupported counter is printed for
-// the record. A run with no disc is reported as skipped.
+// and no blend, alias or texture the GPU path had to skip. Every other unsupported counter is
+// printed for the record. A run with no disc is reported as skipped.
 #include "fakes/parity.h"
 #include "sys/sys_time.h"
 #include "ui/options_store.h"
@@ -37,10 +37,10 @@ constexpr double kMinFieldRateHz = 55.0;
 /** Nanoseconds in a microsecond, for the interval the frames line reports. */
 constexpr double kNsPerMicrosecond = 1000.0;
 /** The counters that must read zero, and the ones the run prints for the record. */
-constexpr const char *kZeroCounters[] = {"unsupported_blend", "unsupported_alias"};
+constexpr const char *kZeroCounters[] = {"unsupported_blend", "unsupported_alias",
+                                         "unsupported_texture"};
 constexpr const char *kRecordedCounters[] = {"unsupported_mask", "unsupported_date",
-                                             "unsupported_pabe", "unsupported_colclamp",
-                                             "unsupported_texture"};
+                                             "unsupported_pabe", "unsupported_colclamp"};
 
 /** The numbers of the frames line the run prints. */
 struct Frames {
@@ -93,8 +93,7 @@ Run run_title(const char *exe, const char *disc, const std::filesystem::path &sc
     const std::string command = "XDG_DATA_HOME=\"" + scratch.string() + "/xdg\" HOME=\"" +
                                 scratch.string() + "/home\" timeout -s KILL " +
                                 std::to_string(kRunBoundSeconds) + " \"" + exe +
-                                "\" --no-dialog --disc \"" +
-                                disc + "\" 2>&1";
+                                "\" --no-dialog --disc \"" + disc + "\" 2>&1";
     std::filesystem::create_directories(scratch / "home");
     Run run;
     FILE *pipe = popen(command.c_str(), "r");

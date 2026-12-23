@@ -34,7 +34,8 @@ inline constexpr float kUnitByte = 128.0f;
 inline constexpr float kMaxByte = 255.0f;
 /** The bytes of texels the cache keeps before it drops the least recently used. */
 inline constexpr uint64_t kTextureBudgetBytes = 256ull * 1024 * 1024;
-/** The 64 word blocks of the 4 MiB of GS local memory, the span a BITBLTBUF or TEX0 base reaches. */
+/** The 64 word blocks of the 4 MiB of GS local memory, the span a BITBLTBUF or TEX0 base reaches.
+ */
 inline constexpr uint64_t kVramBlocks = 16384;
 /** The mip levels a GS texture can name. */
 inline constexpr size_t kMaxLevels = kGsMaxLevels;
