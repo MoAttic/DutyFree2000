@@ -15,6 +15,52 @@ namespace {
 constexpr int kLiftLimit = 1024;
 // The pixels of a CSM1 palette in one rectangle: 16 by 16 entries.
 constexpr int kClutSide = 16;
+// The texels one step of the CSM2 palette offset covers.
+constexpr int kTexclutUnit = 16;
+// The bits of a nibble, the mask of one and the mask of the low bits of a palette index row.
+constexpr int kNibbleBits = 4;
+constexpr int kNibbleMask = 15;
+// The layout of a CSM1 palette: the swizzle masks of an entry and the bits of a 16 entry page.
+constexpr int kCsm1KeepMask = 0xE7;
+constexpr int kCsm1BitA = 0x10;
+constexpr int kCsm1BitB = 8;
+constexpr int kCsm1ColMask = 7;
+constexpr int kCsm1HalfBit = 16;
+constexpr int kCsm1RowShift = 3;
+constexpr int kCsm1PairShift = 5;
+// The unit of a CLUT base pointer in words, as a shift.
+constexpr int kCbpShift = 6;
+// The shifts that place the fields of a palette load in its cache key.
+constexpr int kKeyCbp = 8;
+constexpr int kKeyCpsm = 24;
+constexpr int kKeyCsm2 = 28;
+constexpr int kKeyCsa = 29;
+constexpr int kKeyTexclut = 33;
+// The offset basis and prime of the 64 bit FNV hash of the palette entries.
+constexpr uint64_t kFnvOffset = 1469598103934665603ull;
+constexpr uint64_t kFnvPrime = 1099511628211ull;
+// The words of a frame buffer or depth buffer base pointer unit.
+constexpr uint32_t kBaseUnitWords = 32;
+// The span in words after a frame base that a cached palette must not overlap.
+constexpr uint32_t kClutOverlapWords = 1024;
+// The format a frame register names for 32 bit color with the alternate encoding.
+constexpr int kAltPsmct32 = 0x1B;
+// The shifts that place the fields of a texture lift in its cache key.
+constexpr int kLiftKeyWords = 3;
+constexpr int kLiftCps = 8;
+constexpr int kLiftAem = 12;
+constexpr int kLiftTa0 = 16;
+constexpr int kLiftTa1 = 24;
+constexpr int kLiftTbp = 32;
+constexpr int kLiftTbw = 48;
+constexpr int kLiftHeight = 16;
+// The mip levels one MIPTBP register holds, and the shift between two of them.
+constexpr int kMipsPerReg = 3;
+constexpr int kMipStride = 20;
+// The sign bit of the 12 bit LOD bias and the fixed point scale of its fraction.
+constexpr int kLodSignBit = 0x800;
+constexpr float kLodUnit = 16.0f;
+
 /** Tells whether a pixel format is one a GPU target can hold and local memory can mirror. */
 bool mirrors_target(int psm) {
     return psm == PSMCT32 || psm == PSMCT24 || psm == PSMCT16 || psm == PSMCT16S;
@@ -28,102 +74,157 @@ bool in_span(int x, int y, int w, int h) {
 uint64_t gs_lift_lifts, gs_lift_hits;
 
 namespace dfs::gs_draw {
-uint64_t g_kinds[8];
-dfs::renderer::GsVertex g_q[3];
+uint64_t g_kinds[kPrimTypes];
+dfs::renderer::GsVertex g_q[kMaxVertices];
 int g_n = 0;
-uint32_t g_clut[2][256]; // per context, as RGBA8888 with R in the low byte, A in the high byte
+uint32_t g_clut[2][kClutEntries]; // per context, as RGBA8888 with R in the low byte, A in the high
+                                  // byte
 bool g_clut_valid[2];
 uint64_t g_clut_key[2];
 uint64_t g_clut_gen[2];
 uint64_t g_clut_hash[2]; // of the loaded entries, part of the key of a lifted indexed texture
 uint32_t g_clut_cbp[2];
-int8_t g_fbp_field[512];
+int8_t g_fbp_field[kFbpPages];
 bool g_fbp_field_init = false;
 
+namespace {
+/** The decoded CLUT fields of a TEX0 write: the entry count, the palette format and where it sits.
+ */
+struct ClutDesc {
+    int bits, n, cp, cpsm, csa;
+    uint32_t cbp;
+    bool csm2, clut16;
+    uint64_t texclut;
+};
+
+/** Reorders a CSM1 palette entry index the way the GS stores the entries of a page. */
+constexpr int csm1_swizzle(int entry) {
+    return (entry & kCsm1KeepMask) | ((entry & kCsm1BitA) >> 1) | ((entry & kCsm1BitB) << 1);
+}
+
+/** Decodes the CLUT fields of TEX0 for an indexed texture of the given index width. */
+ClutDesc decode_clut(int bits, uint64_t tex0) {
+    ClutDesc d{};
+    d.bits = bits;
+    d.n = 1 << bits;
+    d.cbp = static_cast<uint32_t>(field_of(tex0, kTex0Cbp));
+    d.cpsm = static_cast<int>(field_of(tex0, kTex0Cpsm));
+    d.csm2 = field_of(tex0, kTex0Csm);
+    d.csa = static_cast<int>(field_of(tex0, kTex0Csa));
+    d.clut16 = d.cpsm == PSMCT16 || d.cpsm == PSMCT16S;
+    d.cp = d.clut16 || d.cpsm == PSMCT24 ? d.cpsm : PSMCT32;
+    d.texclut = d.csm2 ? field_of(REG(R_TEXCLUT), kTexclutAll) : 0ull;
+    return d;
+}
+
+/** Packs everything a palette load reads besides the pages into the key of the cache. */
+uint64_t clut_key(const ClutDesc &d) {
+    return static_cast<uint64_t>(d.bits) | (static_cast<uint64_t>(d.cbp) << kKeyCbp) |
+           (static_cast<uint64_t>(d.cpsm) << kKeyCpsm) |
+           (static_cast<uint64_t>(d.csm2) << kKeyCsm2) | (static_cast<uint64_t>(d.csa) << kKeyCsa) |
+           (d.texclut << kKeyTexclut);
+}
+
 /** Pulls the palette rectangle a live target owns into local memory before the CLUT reads it. */
-static void sync_clut_pages(int cp, uint32_t cbp, bool csm2, uint64_t texclut, int entries) {
-    if (csm2) {
-        const uint32_t cbw = texclut & 63;
-        const int cou = static_cast<int>(((texclut >> 6) & 63) * 16);
-        const int cov = static_cast<int>((texclut >> 12) & 1023);
-        gs_target_read({cp, cbp, cbw}, cou, cov, entries, 1);
+void sync_clut_pages(const ClutDesc &d) {
+    if (d.csm2) {
+        const uint32_t cbw = static_cast<uint32_t>(field_of(d.texclut, kTexclutCbw));
+        const int cou = static_cast<int>(field_of(d.texclut, kTexclutCou) * kTexclutUnit);
+        const int cov = static_cast<int>(field_of(d.texclut, kTexclutCov));
+        gs_target_read({d.cp, d.cbp, cbw}, cou, cov, d.n, 1);
         return;
     }
-    gs_target_read({cp, cbp, 1}, 0, 0, kClutSide, kClutSide);
+    gs_target_read({d.cp, d.cbp, 1}, 0, 0, kClutSide, kClutSide);
 }
+
+/** Loads a 256 entry CSM1 palette of 32 bit colors, which the GS stores swizzled by page. */
+void load_csm1_wide(int c, const ClutDesc &d) {
+    static constexpr auto csm1_32_off = [] {
+        std::array<uint16_t, kClutEntries> table{};
+        for (int i = 0; i < kClutEntries; ++i) {
+            const int j = csm1_swizzle(i);
+            table[i] = static_cast<uint16_t>(
+                gs_locate(PSMCT32, 0, 1, j & kNibbleMask, j >> kNibbleBits).word);
+        }
+        return table;
+    }();
+    const uint32_t base = d.cbp << kCbpShift;
+    for (int i = 0; i < kClutEntries; ++i)
+        g_clut[c][i] = gs_vram[(base + csm1_32_off[i]) & kVramWordMask];
+}
+
+/** Loads a 16 entry CSM1 palette of 32 bit colors, which sits in one row of a page. */
+void load_csm1_narrow(int c, const ClutDesc &d) {
+    static constexpr auto csm1_4_off = [] {
+        std::array<uint16_t, kClut4Entries> table{};
+        for (int i = 0; i < kClut4Entries; ++i) {
+            const int x = i & kCsm1ColMask;
+            const int y = (i & kCsm1BitB) >> kCsm1RowShift;
+            table[i] = static_cast<uint16_t>(gs_locate(PSMCT32, 0, 1, x, y).word);
+        }
+        return table;
+    }();
+    const uint32_t base = d.cbp << kCbpShift;
+    for (int i = 0; i < kClut4Entries; ++i)
+        g_clut[c][i] = gs_vram[(base + csm1_4_off[i]) & kVramWordMask];
+}
+
+/** Reads one palette entry through the pixel path of the format the palette is stored in. */
+uint32_t read_clut_entry(const ClutDesc &d, int i) {
+    if (d.csm2) {
+        const int cbw = static_cast<int>(field_of(d.texclut, kTexclutCbw));
+        const int cou = static_cast<int>(field_of(d.texclut, kTexclutCou) * kTexclutUnit);
+        const int cov = static_cast<int>(field_of(d.texclut, kTexclutCov));
+        return gs_px_read(d.cp, d.cbp, cbw, cou + i, cov);
+    }
+    if (d.n == kClut4Entries || d.clut16) {
+        const int x = (i & kCsm1ColMask) + ((i & kCsm1HalfBit) >> 1);
+        const int y = ((i & kCsm1BitB) >> kCsm1RowShift) + ((i >> kCsm1PairShift) * 2);
+        return gs_px_read(d.cp, d.cbp, 1, x, y);
+    }
+    const int entry =
+        std::min((i >> kNibbleBits) + d.csa, kNibbleMask) * kClutSide + (i & kNibbleMask);
+    const int j = csm1_swizzle(entry);
+    return gs_px_read(d.cp, d.cbp, 1, j & kNibbleMask, j >> kNibbleBits);
+}
+
+/** Loads a palette entry by entry through the pixel path, for the layouts the tables do not cover.
+ */
+void load_clut_general(int c, const ClutDesc &d) {
+    for (int i = 0; i < d.n; ++i)
+        g_clut[c][i] = to_rgba(d.cp, read_clut_entry(d, i));
+}
+
+/** Hashes the loaded entries of a context, which is part of the key of a lifted indexed texture. */
+uint64_t hash_clut(int c, int n) {
+    uint64_t hash = kFnvOffset;
+    for (int i = 0; i < n; ++i)
+        hash = (hash ^ g_clut[c][i]) * kFnvPrime;
+    return hash;
+}
+} // namespace
 
 /** Loads the palette of an indexed texture from local memory into the CLUT cache of a context. The
  * load is skipped when the key and the memory generation match the cached ones. */
 void load_clut(int c, uint64_t tex0) {
-    int psm = (tex0 >> 20) & 63;
-    const int bits = gs_psm_bits(psm);
-    if (bits > 8)
+    const int bits = gs_psm_bits(static_cast<int>(field_of(tex0, kTex0Psm)));
+    if (bits > kIndexedBitsMax)
         return;
-    const uint32_t cbp = (tex0 >> 37) & 0x3FFF;
-    const int cpsm = (tex0 >> 51) & 15;
-    const bool csm2 = (tex0 >> 55) & 1;
-    const int csa = (tex0 >> 56) & 15;
-    const int n = 1 << bits;
-    const bool clut16 = cpsm == PSMCT16 || cpsm == PSMCT16S;
-    const int cp = clut16 || cpsm == PSMCT24 ? cpsm : PSMCT32;
-    const uint64_t texclut = csm2 ? (REG(R_TEXCLUT) & 0x3FFFFFull) : 0ull;
-    const uint64_t key = static_cast<uint64_t>(bits) | (static_cast<uint64_t>(cbp) << 8) |
-                         (static_cast<uint64_t>(cpsm) << 24) | (static_cast<uint64_t>(csm2) << 28) |
-                         (static_cast<uint64_t>(csa) << 29) | (texclut << 33);
+    const ClutDesc d = decode_clut(bits, tex0);
+    const uint64_t key = clut_key(d);
     if (g_clut_valid[c] && g_clut_gen[c] == gs_vram_gen && g_clut_key[c] == key)
         return;
-    sync_clut_pages(cp, cbp, csm2, texclut, n);
-    static constexpr auto csm1_32_off = [] {
-        std::array<uint16_t, 256> table{};
-        for (int i = 0; i < 256; ++i) {
-            const int j = (i & 0xE7) | ((i & 0x10) >> 1) | ((i & 8) << 1);
-            table[i] = static_cast<uint16_t>(gs_locate(PSMCT32, 0, 1, j & 15, j >> 4).word);
-        }
-        return table;
-    }();
-    if (!csm2 && n == 256 && cp == PSMCT32 && csa == 0) {
-        const uint32_t base = cbp << 6;
-        for (int i = 0; i < 256; ++i)
-            g_clut[c][i] = gs_vram[(base + csm1_32_off[i]) & 0xFFFFFu];
-    } else if (!csm2 && n == 16 && cp == PSMCT32) {
-        static constexpr auto csm1_4_off = [] {
-            std::array<uint16_t, 16> table{};
-            for (int i = 0; i < 16; ++i) {
-                const int x = i & 7;
-                const int y = (i & 8) >> 3;
-                table[i] = static_cast<uint16_t>(gs_locate(PSMCT32, 0, 1, x, y).word);
-            }
-            return table;
-        }();
-        const uint32_t base = cbp << 6;
-        for (int i = 0; i < 16; ++i)
-            g_clut[c][i] = gs_vram[(base + csm1_4_off[i]) & 0xFFFFFu];
-    } else {
-        const int cbw = texclut & 63, cou = ((texclut >> 6) & 63) * 16,
-                  cov = (texclut >> 12) & 1023;
-        for (int i = 0; i < n; ++i) {
-            uint32_t v;
-            if (csm2) {
-                v = gs_px_read(cp, cbp, cbw, cou + i, cov);
-            } else if (n == 16 || clut16) {
-                const int x = (i & 7) + ((i & 16) >> 1);
-                const int y = ((i & 8) >> 3) + ((i >> 5) * 2);
-                v = gs_px_read(cp, cbp, 1, x, y);
-            } else {
-                const int entry = std::min((i >> 4) + csa, 15) * 16 + (i & 15);
-                const int j = (entry & 0xE7) | ((entry & 0x10) >> 1) | ((entry & 8) << 1);
-                v = gs_px_read(cp, cbp, 1, j & 15, j >> 4);
-            }
-            g_clut[c][i] = to_rgba(cp, v);
-        }
-    }
-    uint64_t hash = 1469598103934665603ull;
-    for (int i = 0; i < n; ++i)
-        hash = (hash ^ g_clut[c][i]) * 1099511628211ull;
-    g_clut_hash[c] = hash;
+    sync_clut_pages(d);
+    if (!d.csm2 && d.n == kClutEntries && d.cp == PSMCT32 && d.csa == 0)
+        load_csm1_wide(c, d);
+    else if (!d.csm2 && d.n == kClut4Entries && d.cp == PSMCT32)
+        load_csm1_narrow(c, d);
+    else
+        load_clut_general(c, d);
+    g_clut_hash[c] = hash_clut(c, d.n);
     g_clut_key[c] = key;
     g_clut_gen[c] = gs_vram_gen;
-    g_clut_cbp[c] = cbp;
+    g_clut_cbp[c] = d.cbp;
     g_clut_valid[c] = true;
 }
 
@@ -137,7 +238,92 @@ struct LiftEntry {
     dfs::renderer::TextureHandle handle;
     uint64_t epoch, stamp, checked;
 };
-std::map<std::array<uint64_t, 3>, LiftEntry> g_lift;
+using LiftKey = std::array<uint64_t, kLiftKeyWords>;
+std::map<LiftKey, LiftEntry> g_lift;
+
+/** Builds the cache key of one level of a texture from the descriptor words the decode reads. */
+LiftKey lift_key(const Tex &t, const TexLevel &l) {
+    return {static_cast<uint64_t>(t.psm) | static_cast<uint64_t>(t.cps) << kLiftCps |
+                static_cast<uint64_t>(t.aem) << kLiftAem |
+                static_cast<uint64_t>(t.ta0) << kLiftTa0 |
+                static_cast<uint64_t>(t.ta1) << kLiftTa1 |
+                static_cast<uint64_t>(l.tbp) << kLiftTbp | static_cast<uint64_t>(l.tbw) << kLiftTbw,
+            static_cast<uint64_t>(l.w) | static_cast<uint64_t>(l.h) << kLiftHeight, t.palette_hash};
+}
+
+/** Marks the CLUT cache of each context stale when a frame buffer write lands on its palette. */
+void drop_clut_under(uint32_t fbp) {
+    for (int k = 0; k < 2; ++k) {
+        if (g_clut_valid[k] && (((g_clut_cbp[k] - fbp) & kTbpMask) < kClutOverlapWords))
+            g_clut_valid[k] = false;
+    }
+}
+
+/** Decodes the FRAME, ZBUF and SCISSOR registers of a context into the buffers of a draw. */
+void decode_buffers(const Ctx &c, dfs::renderer::GsTarget &f) {
+    f.fpsm = field_of(c.frame, kFramePsm);
+    if (f.fpsm == kAltPsmct32)
+        f.fpsm = PSMCT32;
+    f.fbp = static_cast<uint32_t>(field_of(c.frame, kFrameFbp)) * kBaseUnitWords;
+    f.fbw = static_cast<uint32_t>(field_of(c.frame, kFrameFbw));
+    if (!f.fbw)
+        f.fbw = 1;
+    drop_clut_under(f.fbp);
+    f.fbmask = from_rgba(f.fpsm, static_cast<uint32_t>(field_of(c.frame, kFrameMask)));
+    f.zpsm = static_cast<int>(field_of(c.zbuf, kZbufPsm) | kPsmDepthBits);
+    f.zbp = static_cast<uint32_t>(field_of(c.zbuf, kZbufZbp)) * kBaseUnitWords;
+    f.zmsk = field_of(c.zbuf, kZbufMask);
+    f.sx0 = static_cast<int>(field_of(c.scissor, kScissorX0));
+    f.sx1 = static_cast<int>(field_of(c.scissor, kScissorX1));
+    f.sy0 = static_cast<int>(field_of(c.scissor, kScissorY0));
+    f.sy1 = static_cast<int>(field_of(c.scissor, kScissorY1));
+}
+
+/** Decodes the TEST, ALPHA, PABE, COLCLAMP, FBA and FOGCOL registers into the pixel state. */
+void decode_pixel_state(const Ctx &c, bool abe, bool fge, dfs::renderer::GsPixelState &s) {
+    s.ate = field_of(c.test, kTestAte);
+    s.atst = static_cast<int>(field_of(c.test, kTestAtst));
+    s.aref = static_cast<int>(field_of(c.test, kTestAref));
+    s.afail = static_cast<int>(field_of(c.test, kTestAfail));
+    s.date = field_of(c.test, kTestDate);
+    s.datm = field_of(c.test, kTestDatm);
+    s.zte = field_of(c.test, kTestZte);
+    s.ztst = static_cast<int>(field_of(c.test, kTestZtst));
+    s.abe = abe;
+    s.pabe = REG(R_PABE) & 1;
+    s.fge = fge;
+    s.colclamp = REG(R_COLCLAMP) & 1;
+    s.ab_a = static_cast<int>(field_of(c.alpha, kAlphaA));
+    s.ab_b = static_cast<int>(field_of(c.alpha, kAlphaB));
+    s.ab_c = static_cast<int>(field_of(c.alpha, kAlphaC));
+    s.ab_d = static_cast<int>(field_of(c.alpha, kAlphaD));
+    s.fix = static_cast<int>(field_of(c.alpha, kAlphaFix));
+    s.fogcol = static_cast<uint32_t>(field_of(REG(R_FOGCOL), kFogColor));
+    s.fba = c.fba & 1;
+}
+
+/** Decodes the mip levels of a texture from TEX0, CLAMP and the two MIPTBP registers. */
+void setup_levels(Tex &t, const Ctx &c) {
+    const int tw = static_cast<int>(field_of(c.tex0, kTex0Tw));
+    const int th = static_cast<int>(field_of(c.tex0, kTex0Th));
+    const uint64_t mip1 = REG(c.c ? R_MIPTBP1_2 : R_MIPTBP1_1);
+    const uint64_t mip2 = REG(c.c ? R_MIPTBP2_2 : R_MIPTBP2_1);
+    for (int i = 0; i <= t.max_level; ++i) {
+        const uint64_t bp =
+            i == 0 ? c.tex0
+                   : (i <= kMipsPerReg ? mip1 : mip2) >> (((i - 1) % kMipsPerReg) * kMipStride);
+        TexLevel &level = t.levels[i];
+        level.tbp = static_cast<uint32_t>(field_of(bp, kTex0Tbp));
+        level.tbw = std::max<uint32_t>(static_cast<uint32_t>(field_of(bp, kTex0Tbw)), 1);
+        level.w = 1 << std::max(0, tw - i);
+        level.h = 1 << std::max(0, th - i);
+        level.minu = static_cast<int>(field_of(c.clamp, kClampMinU) >> i);
+        level.maxu = static_cast<int>(field_of(c.clamp, kClampMaxU) >> i);
+        level.minv = static_cast<int>(field_of(c.clamp, kClampMinV) >> i);
+        level.maxv = static_cast<int>(field_of(c.clamp, kClampMaxV) >> i);
+        level.handle = dfs::renderer::kNoTexture;
+    }
+}
 } // namespace
 
 /** Decodes one texture level into linear texels and registers them, or reuses the cached lift while
@@ -149,12 +335,7 @@ dfs::renderer::TextureHandle lift_level(const Tex &t, const TexLevel &l) {
     if (renderer::gs_gpu_target_covers(t.psm, l.tbp, l.tbw, {l.w, l.h}))
         return renderer::kNoTexture;
     const GsPageSpan span = gs_rect_pages(t.psm, l.tbp, l.tbw, 0, 0, l.w, l.h);
-    const std::array<uint64_t, 3> key = {
-        static_cast<uint64_t>(t.psm) | static_cast<uint64_t>(t.cps) << 8 |
-            static_cast<uint64_t>(t.aem) << 12 | static_cast<uint64_t>(t.ta0) << 16 |
-            static_cast<uint64_t>(t.ta1) << 24 | static_cast<uint64_t>(l.tbp) << 32 |
-            static_cast<uint64_t>(l.tbw) << 48,
-        static_cast<uint64_t>(l.w) | static_cast<uint64_t>(l.h) << 16, t.palette_hash};
+    const LiftKey key = lift_key(t, l);
     const uint64_t epoch = renderer::registry_epoch();
     const auto found = g_lift.find(key);
     if (found != g_lift.end() && found->second.epoch == epoch) {
@@ -197,46 +378,8 @@ void lift_tex(Tex &t) {
  * the draw is textured. */
 Target make_target(const Ctx &c, bool tme, bool abe, bool fge) {
     Target T{};
-    dfs::renderer::GsTarget &f = T.frame;
-    f.fpsm = (c.frame >> 24) & 63;
-    if (f.fpsm == 0x1B)
-        f.fpsm = PSMCT32;
-    f.fbp = (uint32_t)(c.frame & 0x1FF) * 32;
-    f.fbw = (uint32_t)((c.frame >> 16) & 63);
-    if (!f.fbw)
-        f.fbw = 1;
-    for (int k = 0; k < 2; ++k) {
-        if (g_clut_valid[k] && (((g_clut_cbp[k] - f.fbp) & 0x3FFFu) < 1024u))
-            g_clut_valid[k] = false;
-    }
-    f.fbmask = from_rgba(f.fpsm, static_cast<uint32_t>(c.frame >> 32));
-    f.zpsm = (int)(((c.zbuf >> 24) & 15) | 0x30);
-    f.zbp = (uint32_t)(c.zbuf & 0x1FF) * 32;
-    f.zmsk = (c.zbuf >> 32) & 1;
-    f.sx0 = (int)(c.scissor & 0x7FF);
-    f.sx1 = (int)((c.scissor >> 16) & 0x7FF);
-    f.sy0 = (int)((c.scissor >> 32) & 0x7FF);
-    f.sy1 = (int)((c.scissor >> 48) & 0x7FF);
-    dfs::renderer::GsPixelState &s = T.state;
-    s.ate = c.test & 1;
-    s.atst = (c.test >> 1) & 7;
-    s.aref = (c.test >> 4) & 255;
-    s.afail = (c.test >> 12) & 3;
-    s.date = (c.test >> 14) & 1;
-    s.datm = (c.test >> 15) & 1;
-    s.zte = (c.test >> 16) & 1;
-    s.ztst = (c.test >> 17) & 3;
-    s.abe = abe;
-    s.pabe = REG(R_PABE) & 1;
-    s.fge = fge;
-    s.colclamp = REG(R_COLCLAMP) & 1;
-    s.ab_a = c.alpha & 3;
-    s.ab_b = (c.alpha >> 2) & 3;
-    s.ab_c = (c.alpha >> 4) & 3;
-    s.ab_d = (c.alpha >> 6) & 3;
-    s.fix = (int)((c.alpha >> 32) & 255);
-    s.fogcol = (uint32_t)REG(R_FOGCOL) & 0xFFFFFF;
-    s.fba = c.fba & 1;
+    decode_buffers(c, T.frame);
+    decode_pixel_state(c, abe, fge, T.state);
     T.tme = tme;
     if (tme) {
         setup_tex(T.tex, c);
@@ -247,38 +390,24 @@ Target make_target(const Ctx &c, bool tme, bool abe, bool fge) {
 
 /** Decodes TEX0, TEX1, CLAMP, MIPTBP and TEXA into the texture state of a draw. */
 void setup_tex(Tex &t, const Ctx &c) {
-    t.psm = (c.tex0 >> 20) & 63;
-    t.palette = gs_psm_bits(t.psm) <= 8 ? g_clut[c.c] : nullptr;
+    t.psm = static_cast<int>(field_of(c.tex0, kTex0Psm));
+    t.palette = gs_psm_bits(t.psm) <= kIndexedBitsMax ? g_clut[c.c] : nullptr;
     t.palette_hash = t.palette ? g_clut_hash[c.c] : 0;
-    t.cps = t.palette ? (c.tex0 >> 51) & 15 : t.psm;
-    t.tcc = (c.tex0 >> 34) & 1;
-    t.tfx = (c.tex0 >> 35) & 3;
-    t.wms = c.clamp & 3;
-    t.wmt = (c.clamp >> 2) & 3;
-    t.mag_linear = (c.tex1 >> 5) & 1;
-    t.min_filter = (c.tex1 >> 6) & 7;
-    t.max_level = std::min<int>((c.tex1 >> 2) & 7, 6);
-    t.lod_bias = (static_cast<int>(((c.tex1 >> 32) & 0xFFF) ^ 0x800) - 0x800) / 16.0f;
+    t.cps = t.palette ? static_cast<int>(field_of(c.tex0, kTex0Cpsm)) : t.psm;
+    t.tcc = field_of(c.tex0, kTex0Tcc);
+    t.tfx = static_cast<int>(field_of(c.tex0, kTex0Tfx));
+    t.wms = static_cast<int>(field_of(c.clamp, kClampWms));
+    t.wmt = static_cast<int>(field_of(c.clamp, kClampWmt));
+    t.mag_linear = field_of(c.tex1, kTex1MagLinear);
+    t.min_filter = static_cast<int>(field_of(c.tex1, kTex1MinFilter));
+    t.max_level = std::min<int>(static_cast<int>(field_of(c.tex1, kTex1MaxLevel)), kMipLevels - 1);
+    t.lod_bias =
+        (static_cast<int>(field_of(c.tex1, kTex1LodBias) ^ kLodSignBit) - kLodSignBit) / kLodUnit;
     const uint64_t ta = REG(R_TEXA);
-    t.ta0 = ta & 255;
-    t.aem = (ta >> 15) & 1;
-    t.ta1 = (ta >> 32) & 255;
-    const int tw = (c.tex0 >> 26) & 15, th = (c.tex0 >> 30) & 15;
-    const uint64_t mip1 = REG(c.c ? R_MIPTBP1_2 : R_MIPTBP1_1);
-    const uint64_t mip2 = REG(c.c ? R_MIPTBP2_2 : R_MIPTBP2_1);
-    for (int i = 0; i <= t.max_level; ++i) {
-        uint64_t bp = i == 0 ? c.tex0 : (i <= 3 ? mip1 : mip2) >> (((i - 1) % 3) * 20);
-        TexLevel &level = t.levels[i];
-        level.tbp = bp & 0x3FFF;
-        level.tbw = std::max<uint32_t>((bp >> 14) & 63, 1);
-        level.w = 1 << std::max(0, tw - i);
-        level.h = 1 << std::max(0, th - i);
-        level.minu = ((c.clamp >> 4) & 0x3FF) >> i;
-        level.maxu = ((c.clamp >> 14) & 0x3FF) >> i;
-        level.minv = ((c.clamp >> 24) & 0x3FF) >> i;
-        level.maxv = ((c.clamp >> 34) & 0x3FF) >> i;
-        level.handle = dfs::renderer::kNoTexture;
-    }
+    t.ta0 = static_cast<uint32_t>(field_of(ta, kTexaTa0));
+    t.aem = field_of(ta, kTexaAem);
+    t.ta1 = static_cast<uint32_t>(field_of(ta, kTexaTa1));
+    setup_levels(t, c);
 }
 } // namespace dfs::gs_draw
 

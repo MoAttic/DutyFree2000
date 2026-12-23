@@ -9,7 +9,6 @@ clean.cognitive-complexity code/game/g_queries_native.cpp 1
 clean.cognitive-complexity code/game/g_stats.c 1
 clean.cognitive-complexity code/game/g_world_native.cpp 1
 clean.cognitive-complexity shim/gs/gs.cpp 3
-clean.cognitive-complexity shim/gs/gs_draw_state.cpp 1
 clean.cognitive-complexity tools/df_check_promoted.cpp 1
 clean.cognitive-complexity tools/df_elf.cpp 3
 clean.cognitive-complexity tools/df_recomp.cpp 5
@@ -27,7 +26,6 @@ clean.function-complexity code/game/g_medals.c 3
 clean.function-complexity code/game/g_promote.cpp 1
 clean.function-complexity code/game/g_world.c 1
 clean.function-complexity shim/gs/gs.cpp 4
-clean.function-complexity shim/gs/gs_draw_state.cpp 1
 clean.function-complexity shim/gs/gs_state.h 1
 clean.function-complexity tools/df_check_promoted.cpp 1
 clean.function-complexity tools/df_elf.cpp 2
@@ -41,7 +39,6 @@ clean.function-size code/game/g_collision.c 3
 clean.function-size code/game/g_inflate.c 1
 clean.function-size code/game/g_medals.c 1
 clean.function-size shim/gs/gs.cpp 2
-clean.function-size shim/gs/gs_draw_state.cpp 2
 clean.function-size shim/gs/gs_state.h 1
 clean.function-size tools/df_check_promoted.cpp 1
 clean.function-size tools/df_elf.cpp 1
@@ -103,10 +100,6 @@ clean.magic-number code/game/g_world.h 3
 clean.magic-number code/game/g_world_native.cpp 72
 clean.magic-number code/game/ps2_runtime.h 10
 clean.magic-number shim/gs/gs.cpp 243
-clean.magic-number shim/gs/gs_draw.cpp 42
-clean.magic-number shim/gs/gs_draw_state.cpp 142
-clean.magic-number shim/gs/gs_draw_state.h 34
-clean.magic-number shim/gs/gs_draw_tex.h 5
 clean.magic-number shim/gs/gs_state.h 110
 clean.magic-number tools/df_check_promoted.cpp 15
 clean.magic-number tools/df_elf.cpp 79

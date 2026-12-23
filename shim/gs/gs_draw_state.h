@@ -2,6 +2,7 @@
 // The state every part of the GS decode shares: the vertex queue, the CLUT cache, the counters and
 // the register and color helpers. Internal to shim/gs.
 #pragma once
+#include "gs/gs_draw_fields.h"
 #include "gs/gs_state.h"
 #include "renderer/r_gs_gpu.h"
 #include "shim.h"
@@ -11,20 +12,20 @@
 
 namespace dfs::gs_draw {
 // The queue of the primitive being built and the number of vertices in it.
-extern dfs::renderer::GsVertex g_q[3];
+extern dfs::renderer::GsVertex g_q[kMaxVertices];
 extern int g_n;
 // The CLUT of each context as 0xAABBGGRR words, with the key that says what was loaded.
-extern uint32_t g_clut[2][256];
+extern uint32_t g_clut[2][kClutEntries];
 extern bool g_clut_valid[2];
 extern uint64_t g_clut_key[2];
 extern uint64_t g_clut_gen[2];
 extern uint64_t g_clut_hash[2];
 extern uint32_t g_clut_cbp[2];
 // The half pixel parity last drawn into each 512 page frame buffer slot, -1 when unknown.
-extern int8_t g_fbp_field[512];
+extern int8_t g_fbp_field[kFbpPages];
 extern bool g_fbp_field_init;
 // The count of primitives of each PRIM type, which the drawing report prints.
-extern uint64_t g_kinds[8];
+extern uint64_t g_kinds[kPrimTypes];
 
 /** Reads one GS register from the register file. */
 inline uint64_t REG(int r) {
@@ -43,9 +44,9 @@ inline void record_fbp_field(const Ctx &c) {
         std::memset(g_fbp_field, -1, sizeof g_fbp_field);
         g_fbp_field_init = true;
     }
-    const uint32_t fbp_page = static_cast<uint32_t>(c.frame & 0x1FFu);
-    const int ofy_frac = static_cast<int>((c.xyoffset >> 32) & 0xFu);
-    g_fbp_field[fbp_page] = (ofy_frac >= 8) ? 1 : 0;
+    const uint32_t fbp_page = static_cast<uint32_t>(field_of(c.frame, kFrameFbp));
+    const int ofy_frac = static_cast<int>(field_of(c.xyoffset, kOffsetYFrac));
+    g_fbp_field[fbp_page] = (ofy_frac >= kHalfPixelFrac) ? 1 : 0;
 }
 /** Gathers the registers of the given drawing context, 0 or 1. */
 inline Ctx context_of(int ctx) {
@@ -66,12 +67,12 @@ inline Ctx context_of(int ctx) {
 }
 /** Gathers the registers of the context the current PRIM selects. */
 inline Ctx context() {
-    return context_of(static_cast<int>((REG(R_PRIM) >> 9) & 1));
+    return context_of(static_cast<int>(field_of(REG(R_PRIM), kPrimContext)));
 }
 
 /** Widens a 5 bit channel to 8 bits by repeating its top bits. */
 inline uint32_t expand5(uint32_t v) {
-    return (v << 3) | (v >> 2);
+    return (v << kExpandShift) | (v >> 2);
 }
 /** Converts a pixel of a memory format to RGBA with red in the low byte. */
 inline uint32_t to_rgba(int psm, uint32_t v) {
@@ -79,11 +80,13 @@ inline uint32_t to_rgba(int psm, uint32_t v) {
     case PSMCT32:
         return v;
     case PSMCT24:
-        return (v & 0xFFFFFF) | 0x80000000u;
+        return (v & kRgbMask) | kOpaqueAlpha;
     case PSMCT16:
     case PSMCT16S:
-        return expand5(v & 31) | expand5((v >> 5) & 31) << 8 | expand5((v >> 10) & 31) << 16 |
-               ((v >> 15) & 1 ? 0x80000000u : 0);
+        return expand5(v & kNarrowMask) |
+               expand5((v >> kNarrowGreenShift) & kNarrowMask) << kGreenShift |
+               expand5((v >> kNarrowBlueShift) & kNarrowMask) << kBlueShift |
+               ((v >> kNarrowAlphaShift) & 1 ? kOpaqueAlpha : 0);
     }
     return v;
 }
@@ -93,11 +96,13 @@ inline uint32_t from_rgba(int psm, uint32_t c) {
     case PSMCT32:
         return c;
     case PSMCT24:
-        return c & 0xFFFFFF;
+        return c & kRgbMask;
     case PSMCT16:
     case PSMCT16S:
-        return ((c & 0xFF) >> 3) | (((c >> 8) & 0xFF) >> 3) << 5 | (((c >> 16) & 0xFF) >> 3) << 10 |
-               ((c >> 31) & 1) << 15;
+        return ((c & kByteMask) >> kExpandShift) |
+               (((c >> kGreenShift) & kByteMask) >> kExpandShift) << kNarrowGreenShift |
+               (((c >> kBlueShift) & kByteMask) >> kExpandShift) << kNarrowBlueShift |
+               ((c >> kAlphaTopBit) & 1) << kNarrowAlphaShift;
     }
     return c;
 }

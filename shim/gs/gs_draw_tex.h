@@ -17,7 +17,7 @@ struct TexLevel {
 /** The decoded TEX0, TEX1, CLAMP and TEXA state of the context a textured draw reads, with up to
  * seven mip levels. */
 struct Tex {
-    TexLevel levels[7];
+    TexLevel levels[kMipLevels];
     int psm, cps, wms, wmt, tfx;
     const uint32_t *palette;
     uint64_t palette_hash;
@@ -39,10 +39,10 @@ inline uint32_t texture_color(const Tex &t, uint32_t px) {
         if (cps == PSMCT24)
             a8 = t.ta0;
         else
-            a8 = (c >> 31) ? t.ta1 : t.ta0;
-        if (t.aem && (cps == PSMCT24 ? (c & 0xFFFFFF) == 0 : c == 0))
+            a8 = (c >> kAlphaTopBit) ? t.ta1 : t.ta0;
+        if (t.aem && (cps == PSMCT24 ? (c & kRgbMask) == 0 : c == 0))
             a8 = 0;
-        c = (c & 0xFFFFFF) | a8 << 24;
+        c = (c & kRgbMask) | a8 << kAlphaShift;
     }
     return c;
 }

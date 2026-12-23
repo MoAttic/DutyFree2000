@@ -19,17 +19,26 @@ enum PrimType { kPoint, kLine, kLineStrip, kTriangle, kTriangleStrip, kTriangleF
 
 // Bit positions of the PRIM flags.
 constexpr int kPrimGouraud = 3, kPrimTexture = 4, kPrimFog = 5, kPrimBlend = 6, kPrimFst = 8;
-// The mask of the PRIM type field.
-constexpr uint64_t kPrimTypeMask = 7;
-// The bits of a UV coordinate and the fixed point scale of its fraction.
-constexpr uint64_t kUvMask = 0x3FFF;
+// The fixed point scale of the fraction of a UV coordinate.
 constexpr float kUvUnit = 16.0f;
-// The bits of a vertex coordinate in XYZ and the fixed point scale of its fraction.
-constexpr int kXyMask = 0xFFFF;
+// The fixed point scale of the fraction of a vertex coordinate in XYZ.
 constexpr float kXyUnit = 16.0f;
-// The width of the Z field of XYZF and its shift to the fog field.
-constexpr uint64_t kZfMask = 0xFFFFFF;
+// The shift of the fog field of XYZF and FOG.
 constexpr int kFogShift = 56;
+// The primitive types that have a counter, with the names the report prints.
+constexpr const char *kKindNames[kSprite + 1] = {"point",    "line", "strip", "tri",
+                                                 "tristrip", "fan",  "sprite"};
+// The width of a MTBA mip descriptor in TEX0 write and the count of descriptors it derives.
+constexpr int kMipDescriptors = 3;
+constexpr int kMipStride = 20;
+// The log2 of the smallest texture width MTBA derives for, and of the largest by storage width.
+constexpr int kMipMinLog2 = 5;
+constexpr int kMipMaxLog2Wide = 9;
+constexpr int kMipMaxLog2Narrow = 10;
+// The width of the texture a block row covers, as a shift, and the bytes of a block.
+constexpr int kTbwUnitShift = 6;
+constexpr int kBlockBytes = 256;
+constexpr int kBitsPerByte = 8;
 
 /** Gives how many vertices a primitive type needs before it can draw. */
 int vertices_needed(int type) {
@@ -37,7 +46,7 @@ int vertices_needed(int type) {
         return 1;
     if (type == kLine || type == kLineStrip || type == kSprite)
         return 2;
-    return 3;
+    return kMaxVertices;
 }
 
 /** Maps a PRIM type to the primitive the bridge turns into triangles. */
@@ -60,29 +69,30 @@ renderer::GsPrimitive primitive_of(int type) {
 renderer::GsVertex read_vertex(const Ctx &c, int reg) {
     renderer::GsVertex v;
     const uint64_t xyz = REG(reg);
-    const int ofx = static_cast<int>(c.xyoffset & kXyMask),
-              ofy = static_cast<int>((c.xyoffset >> 32) & kXyMask);
-    v.x = (static_cast<int>(xyz & kXyMask) - ofx) / kXyUnit;
-    v.y = (static_cast<int>((xyz >> 16) & kXyMask) - ofy) / kXyUnit;
+    const int ofx = static_cast<int>(field_of(c.xyoffset, kOffsetX)),
+              ofy = static_cast<int>(field_of(c.xyoffset, kOffsetY));
+    v.x = (static_cast<int>(field_of(xyz, kVertexX)) - ofx) / kXyUnit;
+    v.y = (static_cast<int>(field_of(xyz, kVertexY)) - ofy) / kXyUnit;
     const bool zf = (reg == R_XYZF2 || reg == R_XYZF3);
-    v.z = zf ? static_cast<uint32_t>((xyz >> 32) & kZfMask) : static_cast<uint32_t>(xyz >> 32);
+    v.z = static_cast<uint32_t>(field_of(xyz, zf ? kVertexZf : kVertexZ));
     v.f = zf ? static_cast<float>(xyz >> kFogShift) : static_cast<float>(REG(R_FOG) >> kFogShift);
     const uint64_t rg = REG(R_RGBAQ);
-    v.r = static_cast<float>(rg & 255);
-    v.g = static_cast<float>((rg >> 8) & 255);
-    v.b = static_cast<float>((rg >> 16) & 255);
-    v.a = static_cast<float>((rg >> 24) & 255);
-    const uint32_t qb = static_cast<uint32_t>(rg >> 32);
+    v.r = static_cast<float>(field_of(rg, kColorR));
+    v.g = static_cast<float>(field_of(rg, kColorG));
+    v.b = static_cast<float>(field_of(rg, kColorB));
+    v.a = static_cast<float>(field_of(rg, kColorA));
+    const uint32_t qb = static_cast<uint32_t>(field_of(rg, kColorQ));
     std::memcpy(&v.q, &qb, sizeof qb);
     v.uv = (c.prim >> kPrimFst) & 1;
     if (v.uv) {
         const uint64_t uv = REG(R_UV);
-        v.s = static_cast<float>(uv & kUvMask) / kUvUnit;
-        v.t = static_cast<float>((uv >> 16) & kUvMask) / kUvUnit;
+        v.s = static_cast<float>(field_of(uv, kUvU)) / kUvUnit;
+        v.t = static_cast<float>(field_of(uv, kUvV)) / kUvUnit;
         v.q = 1.0f;
     } else {
         const uint64_t st = REG(R_ST);
-        const uint32_t sb = static_cast<uint32_t>(st), tb = static_cast<uint32_t>(st >> 32);
+        const uint32_t sb = static_cast<uint32_t>(field_of(st, kStS)),
+                       tb = static_cast<uint32_t>(field_of(st, kStT));
         std::memcpy(&v.s, &sb, sizeof sb);
         std::memcpy(&v.t, &tb, sizeof tb);
     }
@@ -135,7 +145,7 @@ renderer::GsTexture texture_of(const Target &T) {
     x.lod_bias = t.lod_bias;
     for (int i = 0; i <= t.max_level; ++i)
         x.levels[i] = t.levels[i].handle;
-    for (int i = t.max_level + 1; i < 7; ++i)
+    for (int i = t.max_level + 1; i < kMipLevels; ++i)
         x.levels[i] = renderer::kNoTexture;
     x.tbp = base.tbp;
     x.tbw = base.tbw;
@@ -172,14 +182,14 @@ void draw_prim_changed() {
  * and the write kicks. */
 void draw_vertex_kick(int reg, bool kick) {
     const Ctx c = context();
-    const int type = static_cast<int>(c.prim & kPrimTypeMask);
+    const int type = static_cast<int>(field_of(c.prim, kPrimType));
     queue_vertex(type, read_vertex(c, reg));
     if (g_n < vertices_needed(type) || !kick)
         return;
     record_fbp_field(c);
     ++gs_prims_drawn;
     ++g_kinds[type];
-    gs_prim_kinds[type & 7]++;
+    gs_prim_kinds[type]++;
     if (type > kSprite) { // the reserved type draws nothing
         g_n = 0;
         return;
@@ -192,27 +202,29 @@ void draw_vertex_kick(int reg, bool kick) {
 
 /** Derives the mip descriptors and loads the CLUT when TEX0 is written with a load mode. */
 void draw_tex0_written(int ctx, uint64_t tex0) {
-    const int psm = (tex0 >> 20) & 63;
-    const int tw = (tex0 >> 26) & 15;
+    const int psm = static_cast<int>(field_of(tex0, kTex0Psm));
+    const int tw = static_cast<int>(field_of(tex0, kTex0Tw));
     // MTBA writes the first three mip descriptors on a TEX0 write.
     // The GS uses the base texture width for both axes of the allocation.
     const int storage_bits =
-        (psm == PSMT8H || psm == PSMT4HL || psm == PSMT4HH) ? 32 : gs_psm_bits(psm);
-    if ((REG(ctx ? R_TEX1_2 : R_TEX1_1) & (1 << 9)) && (psm & 0x30) != 0x30 && tw >= 5 &&
-        tw <= (storage_bits == 32 ? 9 : 10)) {
+        (psm == PSMT8H || psm == PSMT4HL || psm == PSMT4HH) ? kWordBits : gs_psm_bits(psm);
+    if (field_of(REG(ctx ? R_TEX1_2 : R_TEX1_1), kTex1Mtba) &&
+        (psm & kPsmDepthBits) != kPsmDepthBits && tw >= kMipMinLog2 &&
+        tw <= (storage_bits == kWordBits ? kMipMaxLog2Wide : kMipMaxLog2Narrow)) {
         const uint32_t width = 1u << tw;
-        uint32_t bp = tex0 & 0x3FFF, bw = std::max(1u, width >> 6);
-        uint32_t blocks = width * width * storage_bits / (8 * 256);
+        uint32_t bp = static_cast<uint32_t>(field_of(tex0, kTex0Tbp)),
+                 bw = std::max(1u, width >> kTbwUnitShift);
+        uint32_t blocks = width * width * storage_bits / (kBitsPerByte * kBlockBytes);
         uint64_t mip = 0;
-        for (int shift = 0; shift < 60; shift += 20) {
-            bp = (bp + blocks) & 0x3FFF;
+        for (int level = 0; level < kMipDescriptors; ++level) {
+            bp = (bp + blocks) & kTbpMask;
             bw = std::max(1u, bw >> 1);
-            mip |= uint64_t(bp | (bw << 14)) << shift;
+            mip |= uint64_t(bp | (bw << kTex0Tbw.shift)) << (level * kMipStride);
             blocks = std::max(1u, blocks >> 2);
         }
         gs_reg[ctx ? R_MIPTBP1_2 : R_MIPTBP1_1] = mip;
     }
-    int cld = (int)(tex0 >> 61);
+    int cld = static_cast<int>(field_of(tex0, kTex0Cld));
     if (cld == 0)
         return;
     load_clut(ctx, tex0);
@@ -220,12 +232,9 @@ void draw_tex0_written(int ctx, uint64_t tex0) {
 
 /** Prints the drawing counters and the counters of the renderer bridge. */
 void draw_report(FILE *f) {
-    std::fprintf(f,
-                 "draw: prims by type point %llu line %llu strip %llu tri %llu tristrip %llu fan "
-                 "%llu sprite %llu, frames captured %llu\n",
-                 (unsigned long long)g_kinds[0], (unsigned long long)g_kinds[1],
-                 (unsigned long long)g_kinds[2], (unsigned long long)g_kinds[3],
-                 (unsigned long long)g_kinds[4], (unsigned long long)g_kinds[5],
-                 (unsigned long long)g_kinds[6], (unsigned long long)renderer::captured());
+    std::fprintf(f, "draw: prims by type");
+    for (int kind = kPoint; kind <= kSprite; ++kind)
+        std::fprintf(f, " %s %llu", kKindNames[kind], (unsigned long long)g_kinds[kind]);
+    std::fprintf(f, ", frames captured %llu\n", (unsigned long long)renderer::captured());
     renderer::gs_gpu_report(f);
 }
