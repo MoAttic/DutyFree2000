@@ -21,8 +21,6 @@ clean.cognitive-complexity shim/iop/mc.cpp 3
 clean.cognitive-complexity shim/iop/pad.cpp 1
 clean.cognitive-complexity shim/iop/ps2_mc_fs.cpp 5
 clean.cognitive-complexity shim/iop/sound.cpp 1
-clean.cognitive-complexity shim/vu/vif.cpp 2
-clean.cognitive-complexity shim/vu/vu1.cpp 5
 clean.cognitive-complexity tools/df_check_promoted.cpp 1
 clean.cognitive-complexity tools/df_elf.cpp 3
 clean.cognitive-complexity tools/df_recomp.cpp 5
@@ -56,8 +54,6 @@ clean.function-complexity shim/iop/mc.cpp 1
 clean.function-complexity shim/iop/pad.cpp 1
 clean.function-complexity shim/iop/ps2_mc_fs.cpp 3
 clean.function-complexity shim/iop/sound.cpp 2
-clean.function-complexity shim/vu/vif.cpp 3
-clean.function-complexity shim/vu/vu1.cpp 7
 clean.function-complexity tools/df_check_promoted.cpp 1
 clean.function-complexity tools/df_elf.cpp 2
 clean.function-complexity tools/df_recomp.cpp 4
@@ -84,8 +80,6 @@ clean.function-size shim/iop/mc.cpp 1
 clean.function-size shim/iop/pad.cpp 1
 clean.function-size shim/iop/ps2_mc_fs.cpp 1
 clean.function-size shim/iop/sound.cpp 1
-clean.function-size shim/vu/vif.cpp 2
-clean.function-size shim/vu/vu1.cpp 6
 clean.function-size tools/df_check_promoted.cpp 1
 clean.function-size tools/df_elf.cpp 1
 clean.function-size tools/df_recomp.cpp 3
@@ -194,11 +188,6 @@ clean.magic-number shim/iop/pad.cpp 118
 clean.magic-number shim/iop/ps2_mc_fs.cpp 200
 clean.magic-number shim/iop/ps2_mc_fs.h 4
 clean.magic-number shim/iop/sound.cpp 79
-clean.magic-number shim/vu/vif.cpp 134
-clean.magic-number shim/vu/vu0_lib.cpp 147
-clean.magic-number shim/vu/vu1.cpp 630
-clean.magic-number shim/vu/vu1.h 9
-clean.magic-number shim/vu/vu1_compiled.cpp 4
 clean.magic-number tools/df_check_promoted.cpp 15
 clean.magic-number tools/df_elf.cpp 79
 clean.magic-number tools/df_recomp.cpp 16
@@ -234,8 +223,6 @@ clean.parameters shim/iop/cd.cpp 3
 clean.parameters shim/iop/mc.cpp 2
 clean.parameters shim/iop/pad.cpp 1
 clean.parameters shim/iop/sound.cpp 3
-clean.parameters shim/vu/vu0_lib.cpp 1
-clean.parameters shim/vu/vu1.cpp 4
 clean.repeated-literal code/sys/sys_gles.cpp 1
 clean.repeated-literal code/ui/options_store.cpp 3
 clean.repeated-literal code/ui/ui_button_icons.cpp 1
@@ -328,12 +315,6 @@ clean.undocumented shim/iop/pad.cpp 7
 clean.undocumented shim/iop/ps2_mc_fs.cpp 37
 clean.undocumented shim/iop/ps2_mc_fs.h 1
 clean.undocumented shim/iop/sound.cpp 12
-clean.undocumented shim/vu/vif.cpp 11
-clean.undocumented shim/vu/vu0_lib.cpp 71
-clean.undocumented shim/vu/vu1.cpp 43
-clean.undocumented shim/vu/vu1.h 1
-clean.undocumented shim/vu/vu1_compiled.cpp 2
-clean.undocumented shim/vu/vu1_compiled.h 1
 clean.undocumented tools/df_check_promoted.cpp 6
 clean.undocumented tools/df_check_promoted.h 1
 clean.undocumented tools/df_elf.cpp 14

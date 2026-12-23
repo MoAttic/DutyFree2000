@@ -160,7 +160,7 @@ if(NOT ANDROID AND NOT WIN32)
   set_tests_properties(window_input PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy")
 endif()
 
-add_executable(vu1_test tests/vu1_test.cpp shim/vu/vu1.cpp shim/vu/vu1_compiled.cpp)
+add_executable(vu1_test tests/vu1_test.cpp ${DFS_VU1_SOURCES})
 dfs_house(vu1_test)
 target_compile_options(vu1_test PRIVATE -UNDEBUG -msse4.1)
 target_compile_definitions(vu1_test PRIVATE VU1_NO_SHIM)
@@ -178,7 +178,7 @@ add_custom_command(
           "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic_generated.inc"
   DEPENDS df_tool "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic.bin"
   VERBATIM)
-add_executable(vu1_recomp_test tests/vu1_recomp_test.cpp shim/vu/vu1.cpp shim/vu/vu1_compiled.cpp
+add_executable(vu1_recomp_test tests/vu1_recomp_test.cpp ${DFS_VU1_SOURCES}
                "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic_generated.inc")
 dfs_house(vu1_recomp_test)
 target_compile_options(vu1_recomp_test PRIVATE -UNDEBUG -msse4.1 -fno-strict-aliasing)

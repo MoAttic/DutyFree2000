@@ -6,7 +6,7 @@ add_library(dfs_shim STATIC
   shim/gs/gs.cpp shim/gs/gs_draw.cpp shim/gs/gs_native.cpp shim/gs/gs_queue.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
-  shim/vu/vif.cpp shim/vu/vu0_lib.cpp shim/vu/vu1.cpp shim/vu/vu1_compiled.cpp)
+  shim/vu/vif.cpp shim/vu/vu0_lib.cpp ${DFS_VU1_SOURCES})
 target_include_directories(dfs_shim PUBLIC shim)
 if(TS_VU1)
   if(NOT EXISTS "${TS_VU1}")
