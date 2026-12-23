@@ -40,6 +40,7 @@ VU1 *vu1_get() {
 
 #ifndef VU1_NO_SHIM
 #include "shim.h"
+#include "sys/sys_diagnostics.h"
 static std::map<std::pair<uint64_t, uint32_t>, uint64_t>
     g_programs; // (hash of micro memory, entry) to count
 static uint64_t g_micro_hash = 0;
@@ -61,9 +62,10 @@ void vu1_run(uint32_t pc) {
     ++g_programs[{g_micro_hash, pc}];
     v->top = (int)vif1_top();
     v->itop = (int)vif1_itop();
-    // TS_VU1_CAPTURE=<dir>: keep the inputs and the outputs of the first run of each program and
-    // entry, for tests/vu1_replay
-    static const char *capdir = std::getenv("TS_VU1_CAPTURE");
+    // A capture folder in the diagnostics keeps the inputs and the outputs of the first run of each
+    // program and entry, for tests/vu1_replay
+    const auto &diag = dfs::sys::diagnostics();
+    const char *capdir = diag.vu1_capture_dir.empty() ? nullptr : diag.vu1_capture_dir.c_str();
     static std::set<std::pair<uint64_t, uint32_t>> captured;
     static std::vector<uint8_t> pre;
     bool cap = capdir && captured.size() < 64 && !captured.count({g_micro_hash, pc});
@@ -77,8 +79,7 @@ void vu1_run(uint32_t pc) {
         g_kick_log.clear();
         g_kick_logging = true;
     }
-    static const char *interp = std::getenv("TS_VU1_INTERP");
-    vu1_run_trusted(v, pc, 2000000, interp && std::strcmp(interp, "1") == 0);
+    vu1_run_trusted(v, pc, 2000000, diag.vu1_interpret_only);
     if (cap) {
         g_kick_logging = false;
         char path[600];

@@ -2,6 +2,7 @@
 #include "iop/mc.h"
 #include "ee/guest.h"
 #include "iop/ps2_mc_fs.h"
+#include "sys/sys_diagnostics.h"
 #include "sys/sys_public.h"
 #include <algorithm>
 #include <cstdlib>
@@ -60,7 +61,7 @@ bool mc_set_dir(const char *d) {
         directory = d;
     } else if (!portable.empty()) {
         directory = portable / "user" / "memcards";
-    } else if (const wchar_t *lad = _wgetenv(L"LOCALAPPDATA"); lad && *lad) {
+    } else if (const wchar_t *lad = dfs::sys::host_env_wide(L"LOCALAPPDATA"); lad && *lad) {
         directory = std::filesystem::path(lad) / L"DutyFree2000" / L"memcards";
     } else {
         PWSTR known = nullptr;
@@ -77,8 +78,8 @@ bool mc_set_dir(const char *d) {
 #elif defined(__ANDROID__)
     directory = mc_resolve_dir(d, nullptr, false, portable);
 #else
-    directory = mc_resolve_dir(d, nullptr, false, portable, std::getenv("XDG_DATA_HOME"),
-                               std::getenv("HOME"));
+    directory = mc_resolve_dir(d, nullptr, false, portable, dfs::sys::host_env("XDG_DATA_HOME"),
+                               dfs::sys::host_env("HOME"));
 #endif
     for (unsigned i = 0; i < 2; ++i) {
         cards[i] = {};

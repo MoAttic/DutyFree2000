@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_native.h"
+#include "sys/sys_diagnostics.h"
 #include <array>
 #include <string_view>
 #include <vector>
@@ -604,8 +605,7 @@ bool game_register_native_promotions(const char *version) {
     if (!game_promote_select(version))
         return false;
     auto &table = handlers[active];
-    const char *toggle = std::getenv("TS_NATIVE_PROMOTE");
-    bool enabled = !toggle || std::strcmp(toggle, "0") != 0;
+    const bool enabled = dfs::sys::diagnostics().native_promote;
     for (const auto &entry : symbols) {
         if (!entry.handler)
             continue;

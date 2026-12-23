@@ -13,6 +13,7 @@
 #include "qcommon/com_public.h"
 #include "renderer/r_public.h"
 #include "shim.h"
+#include "sys/sys_diagnostics.h"
 #include "ui/options_store.h"
 #include "ui/ui_public.h"
 #include <cstdio>
@@ -197,7 +198,28 @@ static dfs::renderer::ReturnToParent guest_options_page(OptionsContext context) 
 void k_exclude_host_menu_time(uint64_t ns);
 #endif
 
+/** Calls the call trace records before it stops. */
+static constexpr unsigned long long kCallTraceCalls = 3000000;
+
+/** Loads settings.json once and installs the diagnostics every shim reads. Fails fast on a bad file. */
+static bool install_diagnostics() {
+    const auto root = dfs::sys::preferences();
+    if (root.empty()) {
+        std::fprintf(stderr, "Settings directory is unavailable\n");
+        return false;
+    }
+    OptionsStore store(root);
+    if (const auto error = store.load(); !error.empty()) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return false;
+    }
+    dfs::sys::set_diagnostics(diagnostics_of(store.effective()));
+    return true;
+}
+
 static int boot(const dfs::Launch &args) {
+    if (!install_diagnostics())
+        return 1;
     auto mod = OptionsStore::select_mod(dfs::sys::preferences() / dfs::user_dir_name / "mods",
                                         args.mod);
     std::string image;
@@ -229,9 +251,10 @@ static int boot(const dfs::Launch &args) {
             k_shutdown();
         }
     } kernel;
-    pad_init(std::getenv("TS_PAD"), std::getenv("TS_WINDOW"));
-    const char *card_dir = std::getenv("TS_MCDIR");
-    if (!mc_set_dir(card_dir))
+    const auto &diag = dfs::sys::diagnostics();
+    pad_init(diag.pad_profile.empty() ? nullptr : diag.pad_profile.c_str(),
+             diag.headless ? nullptr : "1");
+    if (!mc_set_dir(diag.memory_card_dir.empty() ? nullptr : diag.memory_card_dir.c_str()))
         throw std::runtime_error(
             "Cannot mount mc0.ps2. Check the image and directory permissions.");
     gs_init();
@@ -247,8 +270,8 @@ static int boot(const dfs::Launch &args) {
                               mc_set_slots, [] { audio_host_open(); }, guest_options_page,
                               guest_in_gameplay, dfs_viewSet});
 #endif
-    if (const char *reg = std::getenv("TS_REGION")) {
-        cd_set_region(reg);
+    if (!diag.region.empty()) {
+        cd_set_region(diag.region.c_str());
     } else if (std::strcmp(game_version(), "eu") == 0 ||
                (args.elf && std::strstr(args.elf, "SLES_") != nullptr)) {
         cd_set_region("eu");
@@ -261,18 +284,15 @@ static int boot(const dfs::Launch &args) {
     if (args.disc)
         load_canonical_font(ram.data(), ram.size());
 #endif
-    // TS_RNG_SEED pins every reseed of the game generator so a run replays the same draws.
-    if (const char *seed = std::getenv("TS_RNG_SEED"))
-        game_rng_pin(static_cast<uint32_t>(std::strtoull(seed, nullptr, 0)));
-    if (const char *l = std::getenv("TS_CALLTRACE")) {
+    // A pinned seed fixes every reseed of the game generator so a run replays the same draws.
+    if (diag.rng_pinned)
+        game_rng_pin(diag.rng_seed);
+    if (!diag.call_trace.empty()) {
         extern void shim_set_calltrace(const char *, unsigned long long);
-        shim_set_calltrace(l, 3000000);
+        shim_set_calltrace(diag.call_trace.c_str(), kCallTraceCalls);
     }
     extern void shim_set_limit(unsigned long long);
-    if (const char *l = std::getenv("TS_LIMIT"))
-        shim_set_limit(std::strtoull(l, nullptr, 10));
-    else if (std::getenv("TS_WINDOW"))
-        shim_set_limit(UINT64_MAX);
+    shim_set_limit(diag.checkpoint_limit ? diag.checkpoint_limit : UINT64_MAX);
     std::fprintf(stderr, "boot: entry 0x%08x version %s romver %s\n", elf.entry(), game_version(),
                  cd_romver());
     int result = game->boot(ram.data(), elf.entry());
@@ -347,10 +367,9 @@ int main(int argc, char **argv) {
     const bool headless =
         !is_crash_helper_invocation(argc, argv) &&
         (standalone_args.use_standalone ? (standalone_args.no_dialog || !standalone_has_display())
-                                        : (argc > 1 && std::getenv("TS_WINDOW") == nullptr));
+                                        : argc > 1);
 #else
-    const bool headless =
-        !is_crash_helper_invocation(argc, argv) && argc > 1 && std::getenv("TS_WINDOW") == nullptr;
+    const bool headless = !is_crash_helper_invocation(argc, argv) && argc > 1;
 #endif
 #else
     const bool headless = true;

@@ -6,6 +6,7 @@
 
 using nlohmann::json;
 
+/** Loads the named mod pack, or none when no name is given. Fails fast on a bad pack. */
 std::optional<dfs::ModPack>
 OptionsStore::select_mod(const std::filesystem::path &root, const char *name) {
     if (!name)
@@ -16,11 +17,20 @@ OptionsStore::select_mod(const std::filesystem::path &root, const char *name) {
     return pack;
 }
 
+/** Describes one table field as a ranged cvar so one rule checks every write. */
 static dfs::Cvar cvar(const OptionsField &field) {
     return {field.key, field.min, field.max, field.step};
 }
 
+/** Accepts only the regions the disc layer knows, or none. */
+static bool valid_region(const std::string &region) {
+    return region.empty() || region == "us" || region == "eu";
+}
+
+/** Checks every field against its range, the device ids, the binding codes and the region. */
 static bool valid(const TsOptions &value) {
+    if (!valid_region(value.diag_region))
+        return false;
     for (const auto &field : options_fields()) {
         if (!cvar(field).accepts(value.*field.member))
             return false;
@@ -36,11 +46,14 @@ static bool valid(const TsOptions &value) {
     return true;
 }
 
+/** Writes every option as one settings.json document. */
 std::string options_to_json(const TsOptions &options) {
     json value = {
         {"devices", options.devices}, {"plugged", options.plugged}, {"bindings", options.bindings}};
     for (const auto &field : options_fields())
         value[field.key] = options.*field.member;
+    for (const auto &text : options_texts())
+        value[text.key] = options.*text.member;
     return value.dump(2) + '\n';
 }
 
@@ -53,6 +66,11 @@ static void decode(const json &value, int &out) {
         throw std::out_of_range("Invalid settings integer");
     out = static_cast<int>(number);
 }
+static void decode(const json &value, std::string &out) {
+    if (!value.is_string())
+        throw std::out_of_range("Invalid settings text");
+    out = value.get<std::string>();
+}
 static void decode(const json &value, bool &out) {
     out = value.get<bool>();
 }
@@ -63,6 +81,7 @@ template <class T, size_t N> static void decode(const json &value, std::array<T,
         decode(value.at(i), out[i]);
 }
 
+/** Reads settings.json text over the given options. Returns false and keeps them on any error. */
 bool options_from_json(const std::string &text, TsOptions &options) {
     try {
         const auto value = json::parse(text);
@@ -76,6 +95,9 @@ bool options_from_json(const std::string &text, TsOptions &options) {
                 if (!cvar(field).set(parsed.*field.member, number))
                     return false;
             }
+        for (const auto &entry : options_texts())
+            if (value.contains(entry.key))
+                decode(value.at(entry.key), parsed.*entry.member);
         if (value.contains("devices"))
             decode(value.at("devices"), parsed.devices);
         if (value.contains("plugged"))
@@ -91,12 +113,14 @@ bool options_from_json(const std::string &text, TsOptions &options) {
     }
 }
 
+/** Opens the store over the user folder. Apply and restore come as a pair or not at all. */
 OptionsStore::OptionsStore(std::filesystem::path root, Apply apply, Restore restore)
     : files_(root / dfs::user_dir_name), apply_(std::move(apply)), restore_(std::move(restore)) {
     if (bool(apply_) != bool(restore_))
         throw std::invalid_argument("Options apply requires restore");
 }
 
+/** Loads settings.json over the defaults and applies it. Returns the refusal, empty on success. */
 std::string OptionsStore::load(TsOptions defaults) {
     std::string text;
     auto result = files_.load("settings.json", text);
@@ -115,6 +139,7 @@ std::string OptionsStore::load(TsOptions defaults) {
     return {};
 }
 
+/** Applies and saves a requested change, restoring the old state when either step fails. */
 std::string OptionsStore::request(const TsOptions &requested) {
     if (!valid(requested))
         return "Invalid settings value";

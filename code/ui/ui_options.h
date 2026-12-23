@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+/**
+ * The options menu model. It stages edits of the canonical options, builds the rows of each page
+ * and asks the settings store to apply what the player confirms. The field table below is the one
+ * list of every runtime switch, so the menu, settings.json and the diagnostics all read it.
+ */
 #include "client/in_public.h"
+#include "sys/sys_diagnostics.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -8,10 +14,12 @@
 #include <string>
 #include <vector>
 
+/** Where the menu was opened from, which decides its style and which rows are editable. */
 enum class OptionsContext { Unavailable, Main, Pause };
 // Mobile builds run full screen always, so the Display Mode row with Windowed and Fullscreen stays
 // hidden.
 enum class OptionsPlatform { Desktop, Mobile };
+/** The platform this binary was built for. */
 constexpr OptionsPlatform host_options_platform() {
 #ifdef __ANDROID__
     return OptionsPlatform::Mobile;
@@ -19,17 +27,26 @@ constexpr OptionsPlatform host_options_platform() {
     return OptionsPlatform::Desktop;
 #endif
 }
+/** Maps a bound key or button code to the menu action it triggers. */
 OptionsKey options_action(int code);
+/** Every player setting and developer switch, stored in settings.json. */
 struct TsOptions : InputOptions {
     int display_mode, resolution, render_scale, unlock, cap_policy, cap_hz, vsync;
     int brightness, filter, msaa, fov, lighting, widescreen, hud, fps, cursor;
     int master, music, sfx;
     int skip_intro, base_version, language, mod_pack, memory_card_1, memory_card_2, enhanced_menus,
         cheats, unlocks;
+    int diag_realtime, diag_headless, diag_telemetry_fields, diag_capture_every, diag_capture_max;
+    int diag_gs_display_log, diag_cd_log, diag_rpc_log, diag_sound_log, diag_pad_debug;
+    int diag_audio_stats, diag_vu1_interpret_only, diag_rng_seed, diag_rng_pinned;
+    int diag_checkpoint_limit, diag_native_promote;
+    std::string diag_capture_dir, diag_gs_log, diag_call_trace, diag_audio_dump;
+    std::string diag_vu1_capture_dir, diag_region, diag_pad_profile, diag_memory_card_dir;
     TsOptions();
     bool operator==(const TsOptions &) const = default;
 };
 
+/** One numeric or choice setting with its page, key, label and legal range. */
 struct OptionsField {
     Page page;
     const char *key, *label;
@@ -37,19 +54,33 @@ struct OptionsField {
     int initial, min, max, step;
     std::vector<const char *> choices;
 };
+/** One text setting kept in settings.json that the menu cannot edit. */
+struct OptionsText {
+    const char *key;
+    std::string TsOptions::*member;
+};
+/** The table of numeric and choice settings, in menu order. */
 const std::vector<OptionsField> &options_fields();
+/** The table of text settings, which hold paths and profile names for the developer switches. */
+const std::vector<OptionsText> &options_texts();
+/** The names of the 16 bindable actions in binding order. */
 const std::array<const char *, 16> &options_actions();
+/** Converts the staged developer switches into the diagnostics the kernel and shims read. */
+dfs::sys::Diagnostics diagnostics_of(const TsOptions &options);
 
+/** The colours and layout of the panel for one context. */
 struct OptionsStyle {
     uint32_t panel, accent;
     bool full_screen;
 };
+/** The store the menu reads the effective options from and sends confirmed changes to. */
 struct OptionsSettings {
     virtual const TsOptions &effective() const = 0;
     virtual std::string request(const TsOptions &) = 0;
     virtual ~OptionsSettings() = default;
 };
 
+/** The staged options menu with its page path, selection and binding capture. */
 class OptionsMenu : public PointerMenu {
   public:
     explicit OptionsMenu(OptionsSettings &store, OptionsPlatform platform = host_options_platform())
@@ -107,6 +138,19 @@ class OptionsMenu : public PointerMenu {
         std::function<void(int)> action;
     };
     std::vector<Row> build_rows();
+    static void add(std::vector<Row> &rows, std::string label, std::string value,
+                    std::function<void(int)> action, bool enabled = true, bool adjustable = false);
+    bool field_enabled(const OptionsField &field, const TsOptions &options) const;
+    void add_navigation(std::vector<Row> &rows);
+    void add_field_rows(std::vector<Row> &rows, const TsOptions &options);
+    void add_field_row(std::vector<Row> &rows, const OptionsField &field,
+                       const TsOptions &options);
+    void add_enhanced_reset(std::vector<Row> &rows);
+    void add_assign_rows(std::vector<Row> &rows, const TsOptions &options);
+    void add_gamepad_rows(std::vector<Row> &rows, const TsOptions &options);
+    void add_binding_rows(std::vector<Row> &rows, const TsOptions &options);
+    int assigned_device(const TsOptions &options, int player) const;
+    std::string device_name(int device) const;
     void stage(const TsOptions &options);
     void leave();
     void resolve(bool apply);

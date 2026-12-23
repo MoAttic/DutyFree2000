@@ -27,6 +27,7 @@ enum class Page {
     Cheats,
     EnhancedVideo,
     EnhancedInterface,
+    Diagnostics,
     Apply
 };
 enum class OptionsKey { None, Up, Down, Left, Right, Confirm, Back };

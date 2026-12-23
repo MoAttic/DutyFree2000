@@ -2,6 +2,7 @@
 // Disc and file services for the IOP.
 #include "iop/cd.h"
 #include "ee/guest.h"
+#include "sys/sys_diagnostics.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -104,9 +105,6 @@ void cd_set_region(const char *region) {
 const char *cd_romver() {
     if (!g_region.empty())
         return g_region == "eu" ? "0200EC20040614" : "0200AC20040614";
-    const char *env = std::getenv("TS_REGION");
-    if (env && is_eu_region(env))
-        return "0200EC20040614";
     return "0200AC20040614";
 }
 
@@ -316,7 +314,7 @@ uint32_t cd_callback_fn() {
 
 static void logn(const char *fmt, uint32_t a, uint32_t b, uint32_t c) {
     static int n = 0;
-    if (n++ < 80 || std::getenv("TS_CDLOG"))
+    if (n++ < 80 || dfs::sys::diagnostics().cd_log)
         std::fprintf(stderr, fmt, a, b, c);
 }
 

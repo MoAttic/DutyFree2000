@@ -98,7 +98,8 @@ static void enhanced_navigation() {
     // The Game category no longer carries Enhanced.
     menu.open(OptionsContext::Main);
     enter(3);
-    assert(menu.page() == Page::Game && menu.rows().size() == 3);
+    assert(menu.page() == Page::Game && menu.rows().size() == 4 &&
+           menu.rows()[2].label == "Diagnostics");
     key(OptionsKey::Back);
     key(OptionsKey::Back);
     assert(!menu.open() && settings.requests == 0);

@@ -7,6 +7,7 @@
 #include "qcommon/com_pack.h"
 #include "qcommon/com_sha256.h"
 #include "shim.h"
+#include "sys/sys_diagnostics.h"
 #include "vu/vu0_lib.h"
 #include <algorithm>
 #include <array>
@@ -145,7 +146,7 @@ void push_with_editions(std::vector<fs::path> &out, const fs::path &root) {
 }
 
 std::string env_or_empty(const char *name) {
-    const char *v = std::getenv(name);
+    const char *v = dfs::sys::host_env(name);
     return (v && *v) ? std::string(v) : std::string{};
 }
 
@@ -230,13 +231,8 @@ std::optional<int> boot_candidate(char *program, int (*boot)(const dfs::Launch &
         return std::nullopt;
     std::error_code error;
     fs::current_path(candidate, error);
-#ifdef _WIN32
-    if (error || _putenv_s("TS_WINDOW", "1") || _putenv_s("TS_REALTIME", "1"))
+    if (error)
         return 1;
-#else
-    if (error || setenv("TS_WINDOW", "1", 1) || setenv("TS_REALTIME", "1", 1))
-        return 1;
-#endif
     std::string elf = edition->boot, names = "-", disc = "disc.bin";
     char *args[] = {program, elf.data(), names.data(), disc.data()};
     return dfs::run(4, args, 512u << 20, boot);
@@ -522,11 +518,11 @@ bool standalone_has_display() {
         std::string_view sv(v);
         return sv == "dummy" || sv == "offscreen";
     };
-    if (headless_driver(std::getenv("SDL_VIDEO_DRIVER")) ||
-        headless_driver(std::getenv("SDL_VIDEODRIVER")))
+    if (headless_driver(dfs::sys::host_env("SDL_VIDEO_DRIVER")) ||
+        headless_driver(dfs::sys::host_env("SDL_VIDEODRIVER")))
         return false;
-    const char *wayland = std::getenv("WAYLAND_DISPLAY");
-    const char *x11 = std::getenv("DISPLAY");
+    const char *wayland = dfs::sys::host_env("WAYLAND_DISPLAY");
+    const char *x11 = dfs::sys::host_env("DISPLAY");
     return (wayland && *wayland) || (x11 && *x11);
 #endif
 }

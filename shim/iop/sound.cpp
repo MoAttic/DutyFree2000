@@ -2,6 +2,7 @@
 // IOP sound (0x80000701) and STREAM (0x534a4521) RPC adapters.
 #include "iop/sound.h"
 #include "ee/guest.h"
+#include "sys/sys_diagnostics.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -26,7 +27,7 @@ uint32_t stream_arg(uint32_t send, uint32_t ssize, unsigned i) {
     return ssize >= (i + 1) * 4 ? guest::rd32(send + i * 4) : 0;
 }
 bool logging() {
-    return std::getenv("TS_SOUNDLOG") != nullptr;
+    return dfs::sys::diagnostics().sound_log;
 }
 
 bool iop_read(uint32_t addr, void *dst, uint32_t size) {

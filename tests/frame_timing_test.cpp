@@ -5,7 +5,7 @@
 #include "sys/sys_floors.h"
 #include "sys/sys_frame.h"
 #include "sys/sys_time.h"
-#include "ui/ui_options.h"
+#include "ui/options_store.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -441,9 +442,26 @@ Window parse_window(const char *line, const char *name) {
     return w;
 }
 
-// A real realtime boot of the dump, windowless video, reporting its own frame times. Skipped with a
-// message when no dump is given. DF_FRAMESTATS_FIELDS sets the run length in fields and
-// DF_TELEMETRY_OUT appends the telemetry lines to a file for before and after comparisons.
+// Writes the canonical settings.json the real binary reads from its scratch preferences directory.
+// The run is realtime and headless and the telemetry report ends it after the given fields.
+// SDL keeps the preferences of the app under <data home>/TimeSplitters/Recomp.
+void write_scratch_settings(const std::filesystem::path &scratch, size_t fields) {
+    TsOptions options;
+    options.diag_realtime = 1;
+    options.diag_headless = 1;
+    options.diag_telemetry_fields = static_cast<int>(fields);
+    const auto user = scratch / "xdg" / "TimeSplitters" / "Recomp" / "user";
+    std::filesystem::create_directories(user);
+    std::ofstream file(user / "settings.json", std::ios::trunc);
+    file << options_to_json(options);
+    file.close();
+    assert(file);
+}
+
+// A real realtime boot of the dump, reporting its own frame times. Skipped with a message when no
+// dump is given. DF_FRAMESTATS_FIELDS sets the run length in fields and DF_TELEMETRY_OUT appends
+// the telemetry lines to a file for before and after comparisons. The run is configured only by
+// the settings.json written into the scratch preferences directory.
 bool real_profile(const char *exe) {
     const char *disc = std::getenv("DF_DISC_PATH");
     const char *scratch = std::getenv("DF_SCRATCH_DIR");
@@ -454,10 +472,10 @@ bool real_profile(const char *exe) {
     const char *fields_env = std::getenv("DF_FRAMESTATS_FIELDS");
     const size_t fields =
         fields_env ? std::max<size_t>(1800, std::strtoull(fields_env, nullptr, 10)) : 1800;
-    const std::string command =
-        std::string("XDG_DATA_HOME=\"") + scratch + "/xdg\" HOME=\"" + scratch +
-        "/home\" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy TS_FRAMESTATS=" +
-        std::to_string(fields) + " \"" + exe + "\" --no-dialog --disc \"" + disc + "\" 2>&1";
+    write_scratch_settings(scratch, fields);
+    const std::string command = std::string("XDG_DATA_HOME=\"") + scratch + "/xdg\" HOME=\"" +
+                                scratch + "/home\" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \"" +
+                                exe + "\" --no-dialog --disc \"" + disc + "\" 2>&1";
     const char *telemetry_out = std::getenv("DF_TELEMETRY_OUT");
     FILE *record = telemetry_out ? std::fopen(telemetry_out, "a") : nullptr;
     size_t telemetry_lines = 0;

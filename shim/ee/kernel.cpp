@@ -4,6 +4,7 @@
 // checkpoints, which the generated code reaches on each backward branch. The clock is the host
 // clock plus the time skipped while every thread waited, so a headless run never sleeps unless
 // TS_REALTIME is set.
+#include "sys/sys_diagnostics.h"
 #include "sys/sys_frame.h"
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
@@ -528,15 +529,14 @@ void k_init() {
     worker_error = nullptr;
 #endif
     g_host_menu_ns = 0;
-    g_frame_stats = std::getenv("TS_FRAMESTATS") != nullptr;
-    g_frame_stats_limit =
-        g_frame_stats ? std::strtoull(std::getenv("TS_FRAMESTATS"), nullptr, 10) : 0;
+    const auto &diag = dfs::sys::diagnostics();
+    g_frame_stats = diag.telemetry_fields > 0;
+    g_frame_stats_limit = diag.telemetry_fields;
     dfs::sys::telemetry_counters() = {};
     dfs::sys::telemetry_counters().on = g_frame_stats;
     g_telemetry = dfs::sys::FrameTelemetry(g_vblank_ns);
     g_vclock.restart();
-    g_realtime = std::getenv("TS_REALTIME") != nullptr ||
-                 (std::getenv("TS_WINDOW") != nullptr && std::getenv("TS_NO_REALTIME") == nullptr);
+    g_realtime = diag.realtime;
 #ifdef _WIN32
     timeBeginPeriod(1);
     g_main.fiber = ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH);

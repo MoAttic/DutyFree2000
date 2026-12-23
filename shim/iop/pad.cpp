@@ -8,12 +8,16 @@
 // at +0x72.
 #include "iop/pad.h"
 #include "ee/guest.h"
+#include "sys/sys_diagnostics.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+
+/** Fields between two pad debug lines. */
+static constexpr uint64_t kPadDebugFields = 120;
 
 struct Port {
     bool open = false;
@@ -71,21 +75,9 @@ static void fill_half(uint32_t half, bool connected, uint32_t frame, const PadIn
 void pad_tick() {
     uint64_t v = k_vblank_count();
     PadInput input = pad_input(v);
-    if (const char *dbg = std::getenv("TS_PADDEBUG")) {
-        if (v % 120 == 0) {
-            uint32_t c = (uint32_t)std::strtoul(dbg, nullptr, 16);
-            if (c >= 0x100000u && c + 0x130u < 0x02000000u) {
-                std::fprintf(
-                    stderr,
-                    "pad: debug vsync %llu padstate %u state %u id %u buttons 0x%x new 0x%x\n",
-                    (unsigned long long)v, guest::rd32(c + 0x108), guest::rd32(c + 0x110),
-                    guest::rd32(c + 0x114), guest::rd32(c + 0x120), guest::rd32(c + 0x124));
-            } else {
-                std::fprintf(stderr, "pad: debug vsync %llu buttons 0x%x\n", (unsigned long long)v,
-                             input.buttons);
-            }
-        }
-    }
+    if (dfs::sys::diagnostics().pad_debug && v % kPadDebugFields == 0)
+        std::fprintf(stderr, "pad: debug vsync %llu buttons 0x%x\n", (unsigned long long)v,
+                     input.buttons);
     for (auto &p : g_ports)
         if (p.open) {
             const auto player = port_player(p.port, p.slot);

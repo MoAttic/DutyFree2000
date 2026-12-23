@@ -10,6 +10,7 @@
 #include "ps2_syscalls.h"
 #include "qcommon/com_public.h"
 #include "shim.h"
+#include "sys/sys_diagnostics.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -682,10 +683,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, uint32_t t
     ++guestCalls;
     g_lastpc = target;
     g_ring[g_ringi++ & 63] = target;
-    static uint64_t from = std::getenv("TS_CALLTRACE_FROM")
-                               ? std::strtoull(std::getenv("TS_CALLTRACE_FROM"), nullptr, 10)
-                               : 0;
-    if (g_calltrace && g_calltrace_n && k_vblank_count() >= from) {
+    if (g_calltrace && g_calltrace_n) {
         std::fprintf(g_calltrace, "%llu %08x\n", (unsigned long long)k_vblank_count(), target);
         if (--g_calltrace_n == 0) {
             std::fflush(g_calltrace);
@@ -923,7 +921,7 @@ void sceSifCallRpc(uint8_t *ram, R5900Context *c, PS2Runtime *rt) {
     uint32_t endarg;
     std::memcpy(&endarg, ram + (gpr(c, 29) & 0x1FFFFFFF), 4);
     setv0(c, 0);
-    if (std::getenv("TS_RPCLOG"))
+    if (dfs::sys::diagnostics().rpc_log)
         std::fprintf(
             stderr,
             "rpc: call id 0x%08x fn %u mode %u send 0x%x/%u recv 0x%x/%u end 0x%x arg 0x%x\n", id,

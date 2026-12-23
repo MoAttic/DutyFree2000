@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_public.h"
+#include "sys/sys_diagnostics.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -118,12 +119,11 @@ bool capture(const char *path, Frame frame) {
 void submit(uint64_t vsync, Frame frame) {
     if (!frame.valid())
         return;
-    static const char *dir = std::getenv("TS_CAPTURE");
-    static int every =
-        std::getenv("TS_CAPTURE_EVERY") ? std::atoi(std::getenv("TS_CAPTURE_EVERY")) : 60;
-    static int maxn = std::getenv("TS_CAPTURE_MAX") ? std::atoi(std::getenv("TS_CAPTURE_MAX")) : 40;
-    static int saved;
-    if (dir && every > 0 && vsync % every == 0 && saved < maxn) {
+    const auto &diag = dfs::sys::diagnostics();
+    static uint32_t saved;
+    if (!diag.capture_dir.empty() && diag.capture_every > 0 && vsync % diag.capture_every == 0 &&
+        saved < diag.capture_max) {
+        const char *dir = diag.capture_dir.c_str();
         char name[40];
         std::snprintf(name, sizeof name, "frame_%06llu.png", (unsigned long long)vsync);
         const auto path = std::filesystem::path(dir) / name;
@@ -133,8 +133,7 @@ void submit(uint64_t vsync, Frame frame) {
             std::fprintf(stderr, "Cannot capture %s\n", path.string().c_str());
     }
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
-    static const bool window = std::getenv("TS_WINDOW") != nullptr;
-    if (window)
+    if (!diag.headless)
         present(frame);
 #endif
 }
