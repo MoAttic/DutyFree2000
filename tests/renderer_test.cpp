@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "renderer/r_public.h"
 #include "renderer/r_ui.h"
 #include "sys/sys_soft_canvas.h"
@@ -77,7 +78,7 @@ static void test_frame_has_no_fixed_size_cap() {
     assert(!(Frame{big, {1 << 30, 1 << 30}}.valid()));
 }
 
-int main() {
+static int test_main() {
     test_soft_canvas_and_native_menu_keys();
     test_frame_has_no_fixed_size_cap();
     TsOptions options;
@@ -243,4 +244,11 @@ int main() {
     assert(bytes[48] == 0 && bytes[49] == 255 && !bytes[50] && !bytes[51]);
     assert(!bytes[52] && !bytes[53] && bytes[54] == 255);
     std::filesystem::remove(path);
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "ps2_runtime.h"
 #include <bit>
 #include <cassert>
@@ -261,7 +262,7 @@ static void vectors(unsigned index) {
     expect(a, {0, -0.0f, 0});
     std::printf("%s collision_queries vectors=%u\n", v.name, calls);
 }
-int main() {
+static int test_main() {
     unsigned tested = 0;
     for (unsigned i = 0; i < std::size(versions); ++i) {
 #ifdef WITH_GENERATED_TABLE
@@ -272,4 +273,11 @@ int main() {
         ++tested;
     }
     assert(tested);
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "qcommon/com_public.h"
 #include <cassert>
 #include <cstdlib>
 #include <stdexcept>
 
-int main() {
+static int test_main() {
     using namespace dfs;
     int value = 0;
     Cvar volume{"volume", 0, 100, 5};
@@ -32,20 +33,6 @@ int main() {
     } catch (const std::runtime_error &) {
     }
 
-    char dir[] = "profile.XXXXXX";
-    assert(mkdtemp(dir));
-    Files files(std::filesystem::path(dir) / "user");
-    std::string out = "prior";
-    assert(files.load("file", out) == sys::Read::missing && out == "prior");
-    assert(!files.save("../outside", "x") && !files.save("", "x"));
-    assert(files.load(".", out) == sys::Read::error);
-    assert(files.save("file", std::string_view("a\0b", 3)));
-    assert(files.load("file", out) == sys::Read::ok && out == std::string("a\0b", 3));
-    assert(files.save("file", "") && files.load("file", out) == sys::Read::ok && out.empty());
-    assert(!Files(dir).save("user", "cannot replace directory"));
-    assert(!Files(std::filesystem::path(dir) / "user/file").save("nested", "x"));
-    assert(std::filesystem::remove_all(dir) == 3);
-
     char digest[65];
     Com_SHA256(nullptr, 0, digest);
     assert(std::string_view(digest) ==
@@ -57,4 +44,11 @@ int main() {
     Com_SHA256(message.data(), message.size(), digest);
     assert(std::string_view(digest) ==
            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

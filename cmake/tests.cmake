@@ -39,7 +39,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   endif()
 endif()
 
-foreach(test IN ITEMS audio_lifecycle audio_ring audio_clock core game_api game_promote client ui_assets renderer renderer_native native_ui frame_pacing present time game_rng view interp unlock)
+foreach(test IN ITEMS audio_lifecycle audio_ring audio_clock core core_files game_api game_promote client ui_assets renderer renderer_native native_ui frame_pacing present time game_rng view interp unlock)
   add_executable(${test}_test tests/${test}_test.cpp)
   dfs_house(${test}_test)
   target_compile_options(${test}_test PRIVATE -UNDEBUG)
@@ -49,6 +49,7 @@ target_include_directories(audio_lifecycle_test PRIVATE code)
 target_include_directories(audio_ring_test PRIVATE code)
 target_include_directories(audio_clock_test PRIVATE code)
 target_link_libraries(core_test PRIVATE dfs_qcommon)
+target_link_libraries(core_files_test PRIVATE dfs_qcommon)
 target_link_libraries(game_api_test PRIVATE dfs_shim)
 target_sources(game_promote_test PRIVATE tests/game_native.c)
 target_link_libraries(game_promote_test PRIVATE dfs_shim)
@@ -195,6 +196,16 @@ foreach(name IN ITEMS display gs_draw gs_native gs_texel_lift world_mesh world_i
   dfs_adapter_test(${name} dfs_shim)
   add_test(NAME ${name} COMMAND ${name}_test)
 endforeach()
+# The raster queue test arrives with the raster thread slice. Registered once its source exists.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/gs_queue_test.cpp")
+  add_executable(gs_queue_test tests/gs_queue_test.cpp shim/gs/gs_queue.cpp)
+  dfs_house(gs_queue_test)
+  target_compile_options(gs_queue_test PRIVATE -UNDEBUG)
+  target_include_directories(gs_queue_test PRIVATE shim)
+  find_package(Threads REQUIRED)
+  target_link_libraries(gs_queue_test PRIVATE Threads::Threads)
+  add_test(NAME gs_queue COMMAND gs_queue_test)
+endif()
 dfs_tool_test(capture $<TARGET_FILE:display_test>)
 
 if(TARGET dfs_standalone)
@@ -242,3 +253,20 @@ if(TARGET dfs_standalone)
     add_test(NAME standalone_extract COMMAND standalone_extract_test "${CMAKE_CURRENT_BINARY_DIR}")
   endif()
 endif()
+
+# Test layers. A unit test is pure and mocked, carries the label unit and a 5 second ceiling, and
+# arms its own 100 ms CPU budget inside the test. A harness test touches the disk, the disc, a
+# child process or the real binary, carries the label harness and stays out of the unit gate.
+set(dfs_harness_tests
+  repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
+  installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
+  core_files mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
+  window_input r5900_interp)
+get_directory_property(dfs_all_tests TESTS)
+foreach(test IN LISTS dfs_all_tests)
+  if(test IN_LIST dfs_harness_tests OR test MATCHES "_parity$")
+    set_tests_properties(${test} PROPERTIES LABELS harness)
+  else()
+    set_tests_properties(${test} PROPERTIES LABELS unit TIMEOUT 5)
+  endif()
+endforeach()

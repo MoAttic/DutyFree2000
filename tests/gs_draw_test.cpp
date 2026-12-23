@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -21,15 +22,6 @@ void k_intc_raise(int) {}
 uint64_t k_vblank_count() {
     return 0;
 }
-
-static int failures;
-#define CHECK(expr)                                                                                \
-    do {                                                                                           \
-        if (!(expr)) {                                                                             \
-            ++failures;                                                                            \
-            std::fprintf(stderr, "Line %d failed: %s\n", __LINE__, #expr);                         \
-        }                                                                                          \
-    } while (0)
 
 static void reg(int id, uint64_t value) {
     const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
@@ -696,7 +688,7 @@ static void modulated_stq_alpha128() {
     }
 }
 
-int main() {
+static int test_main() {
     gs_init();
     layouts();
     transfer_and_sample();
@@ -726,6 +718,11 @@ int main() {
     modulated_stq_alpha128();
     fractional_triangle();
     raster_workload();
-    std::printf("GS draw tests: %d failures\n", failures);
-    return failures != 0;
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

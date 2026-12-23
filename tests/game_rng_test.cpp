@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The game generator seam: one seedable, replayable source of draws.
+#include "dfs_check.h"
 #include "g_rng.h"
 #include "g_util.h"
 #include <cassert>
@@ -17,7 +18,7 @@ static std::vector<uint32_t> run(uint32_t value, int n) {
     return out;
 }
 
-int main() {
+static int test_main() {
     // The first draw of seed 0 is the matched value, and the util entry points are the same
     // generator.
     uint64_t seed;
@@ -51,4 +52,10 @@ int main() {
     assert(game_rng_draws() == before + 10);
     std::printf("game rng ok\n");
     return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

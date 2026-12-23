@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Hor plus widescreen, the field of view override and the frustum widening of the current player.
+#include "dfs_check.h"
 #include "g_math.h"
 #include "g_public.h"
 #include "ps2_runtime.h"
@@ -73,6 +74,26 @@ void widescreen_projection() {
     assert(dfs_viewAspectScale() == 1.0f);
     dfs_viewSet(100.0f, 0);
     assert(dfs_viewAspectScale() == DFS_VIEW_MAX_SCALE);
+    dfs_viewSet(1.0f, 0);
+}
+
+// Outputs of arbitrary shape follow the same arithmetic as the stock ones. The expected widening is
+// the output aspect held between 16 by 9 and 32 by 9, over 4 by 3, with no table of sizes.
+void odd_output_sizes() {
+    float original[4][4], m[4][4];
+    dfs_viewSet(1.0f, 0);
+    projection(original, 1.0f, 60.0f);
+    for (auto [w, h] : std::vector<std::pair<int, int>>{{20000, 10984}, {1337, 777}, {419, 1999}}) {
+        const float shape = float(w) / float(h);
+        const float held =
+            shape < 16.0f / 9.0f ? 16.0f / 9.0f : (shape > 32.0f / 9.0f ? 32.0f / 9.0f : shape);
+        const float scale = dfs::sys::view_aspect_scale({w, h}, true);
+        assert(near(scale, held * 0.75f, 1e-2f));
+        assert(dfs::sys::view_aspect_scale({w, h}, false) == 1.0f);
+        dfs_viewSet(scale, 0);
+        projection(m, 1.0f, 60.0f);
+        assert(near(m[1][1], original[1][1]) && near(m[0][0] * scale, original[0][0]));
+    }
     dfs_viewSet(1.0f, 0);
 }
 
@@ -212,11 +233,19 @@ void guest_player() {
 }
 } // namespace
 
-int main() {
+static int test_main() {
     widescreen_projection();
+    odd_output_sizes();
     fov_override();
     zoom_fov();
     tan_x_widening();
     guest_player();
     std::puts("view ok");
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

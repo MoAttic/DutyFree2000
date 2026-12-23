@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "native_vectors.h"
 namespace {
 constexpr uint32_t chrConfirmLastHitPart[] = {0x00285050, 0x00281FE8, 0x00285378};
@@ -303,6 +304,12 @@ struct CharactersPaths : NativeVectors {
     }
 };
 } // namespace
-int main() {
+static int test_main() {
     return runVectors<CharactersPaths>();
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

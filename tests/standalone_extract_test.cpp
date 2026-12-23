@@ -213,8 +213,7 @@ int main(int argc, char **argv) {
         StandaloneOptions bare_opts = opts;
         bare_opts.disc_path.clear();
         bare_opts.xdg_data_home = (xdg / "bare").string();
-        int rc3 = standalone_launch(
-            prog, [](const dfs::Launch &) { return 13; }, bare_opts);
+        int rc3 = standalone_launch(prog, [](const dfs::Launch &) { return 13; }, bare_opts);
         fs::current_path(saved_cwd);
         assert(rc3 != 13);
     }

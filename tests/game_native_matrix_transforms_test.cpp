@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "ps2_runtime.h"
 #include <bit>
 #include <cassert>
@@ -206,7 +207,7 @@ static std::vector<uint8_t> vectors(unsigned index, bool native) {
     return writes;
 }
 
-int main() {
+static int test_main() {
     unsigned tested = 0;
     for (unsigned i = 0; i < std::size(versions); ++i) {
         auto name = versions[i].name;
@@ -226,4 +227,11 @@ int main() {
         ++tested;
     }
     assert(tested != 0);
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

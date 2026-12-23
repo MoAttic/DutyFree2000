@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "native_vectors.h"
 namespace {
 constexpr uint32_t StatsTick[] = {0x00220BA8, 0x0021FE08, 0x00220B98};
@@ -291,6 +292,12 @@ struct MatchAwards : NativeVectors {
     }
 };
 } // namespace
-int main() {
+static int test_main() {
     return runVectors<MatchAwards>();
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

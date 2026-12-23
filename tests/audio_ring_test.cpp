@@ -3,6 +3,7 @@
 // and a device that pulls small blocks on its own clock. Once playback has started the device never
 // plays a gap of silence.
 #include "client/snd_ring.h"
+#include "dfs_check.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -69,7 +70,7 @@ Result run(uint64_t seconds, uint64_t jitter_ns, size_t block, uint64_t stall_at
 }
 } // namespace
 
-int main() {
+static int test_main() {
     // A low latency device (AAudio, 240 frames every 5 ms) against fields that wake up to 4 ms
     // late.
     const Result mobile = run(20, 4000000, 240);
@@ -91,4 +92,10 @@ int main() {
     assert(stall.underruns == 1);
     std::printf("audio ring ok\n");
     return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

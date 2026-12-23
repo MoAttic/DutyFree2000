@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The native renderer seam: content keyed textures, equal materials once, owned quad draws by id,
 // no fixed counts.
+#include "dfs_check.h"
 #include "renderer/r_native.h"
 #include <cassert>
 #include <cstdio>
@@ -8,7 +9,7 @@
 
 using namespace dfs::renderer;
 
-int main() {
+static int test_main() {
     registry_clear();
     std::vector<uint32_t> red(4 * 2, 0xff0000ffu), blue(4 * 2, 0xffff0000u);
     const auto a = register_texture(4, 2, red);
@@ -68,4 +69,10 @@ int main() {
     assert(submit_quads(quads, m, 320, 240) == 0);
     std::printf("renderer native ok\n");
     return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

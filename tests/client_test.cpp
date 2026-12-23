@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client/in_public.h"
 #include "client/snd_public.h"
+#include "dfs_check.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 
-int main() {
+static int test_main() {
     pad_clear();
     assert(pad_script("3:2:start+lx=255") == 1);
     pad_host_button(14, true);
@@ -67,4 +68,11 @@ int main() {
     for (int16_t s : muted)
         assert(s == 0);
     audio_host_volume(100, 100, 100);
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

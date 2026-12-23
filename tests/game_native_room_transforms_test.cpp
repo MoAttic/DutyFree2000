@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "native_vectors.h"
 namespace {
 constexpr uint32_t StatsCalcMedals[] = {0x00221910, 0x00220B70, 0x00221900};
@@ -309,6 +310,12 @@ struct RoomTransforms : NativeVectors {
     }
 };
 } // namespace
-int main() {
+static int test_main() {
     return runVectors<RoomTransforms>();
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Tests of the display read of the GS for the two modes the game uses, with the register values the
 // game writes.
+#include "dfs_check.h"
 #include "gs/gs_state.h"
 #include "shim.h"
 #include <cstdio>
@@ -19,21 +20,11 @@ uint64_t k_vblank_count() {
     return 0;
 }
 
-static int g_fail = 0, g_run = 0;
-#define CHECK(c)                                                                                   \
-    do {                                                                                           \
-        ++g_run;                                                                                   \
-        if (!(c)) {                                                                                \
-            ++g_fail;                                                                              \
-            std::printf("FAIL line %d: %s\n", __LINE__, #c);                                       \
-        }                                                                                          \
-    } while (0)
-
 static uint32_t c16(uint32_t r5, uint32_t g5, uint32_t b5) {
     return r5 | g5 << 5 | b5 << 10 | 1u << 15;
 }
 
-int main() {
+static int test_main() {
     gs_init();
     // the values of the game: circuit 2, 640 wide through MAGH 3, 448 high, 16 bit, FBW 10,
     // interlaced
@@ -129,8 +120,33 @@ int main() {
     CHECK(gs_display_rgba(px, w, h));
     CHECK(((px[2 * 640 + 4] >> 16) & 0xFF) == 0xFF && (px[2 * 640 + 4] & 0xFF) == 0);
     CHECK(((px[3 * 640 + 4] >> 16) & 0xFF) == 0xFF && (px[3 * 640 + 4] & 0xFF) == 0);
+    // Arbitrary display sizes come out of the display registers, with no table of modes. The size
+    // is DW plus one over MAGH plus one by DH plus one over MAGV plus one, and the last pixel of
+    // the last line lands at the end of the frame.
+    gs_pmode = 0x02;
+    gs_smode2 = 0;
+    struct Shape {
+        int width, height, fbw;
+    };
+    for (const Shape shape : {Shape{1337, 777, 21}, Shape{419, 1999, 7}}) {
+        gs_dispfb[1] = (uint64_t(PSMCT16) << 15) | (uint64_t(shape.fbw) << 9);
+        gs_display[1] = (uint64_t(shape.width - 1) << 32) | (uint64_t(shape.height - 1) << 44);
+        gs_px_write(PSMCT16, 0, shape.fbw, shape.width - 1, shape.height - 1, c16(5, 17, 29));
+        CHECK(gs_display_rgba(px, w, h));
+        CHECK(w == shape.width && h == shape.height);
+        CHECK(px.size() == size_t(shape.width) * size_t(shape.height));
+        CHECK(px.back() == (0xff000000u | expand(5) | expand(17) << 8 | expand(29) << 16));
+    }
+    // A width past the display span is refused, not wrapped.
+    gs_display[1] = uint64_t(4095) << 32 | uint64_t(776) << 44;
+    CHECK(!gs_display_rgba(px, w, h));
     gs_pmode = 0;
     CHECK(!gs_display_rgba(px, w, h));
-    std::printf("display tests: %d checks, %d failed\n", g_run, g_fail);
-    return g_fail ? 1 : 0;
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

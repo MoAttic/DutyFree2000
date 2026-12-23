@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "vu/vu1_compiled.h"
 #include <bit>
 #include <cstdlib>
@@ -78,7 +79,7 @@ static bool replay(const char *path) {
     return compare(v, header[0], 2000000, true);
 }
 
-int main(int argc, char **argv) {
+static int test_main(int argc, char **argv) {
     if (argc < 2)
         return 2;
     const bool synthetic = std::strcmp(argv[1], "synthetic") == 0;
@@ -119,4 +120,11 @@ int main(int argc, char **argv) {
             return 1;
     std::printf("VU1 Stage C %s: %u equivalent runs and %d equivalent captures\n", argv[1],
                 compared, argc - 2);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    test_begin();
+    const int status = test_main(argc, argv);
+    return test_finish() != 0 ? 1 : status;
 }

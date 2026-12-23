@@ -2,6 +2,7 @@
 // Unit tests of the pad server (shim/iop/pad.cpp). The guest memory is a stub. The layout checked
 // here is the one the program's own pad library reads: two halves of 0x80 bytes, newest half by the
 // higher frame counter at +0x58.
+#include "dfs_check.h"
 #include "iop/pad.h"
 #include <algorithm>
 #include <cstdint>
@@ -20,16 +21,6 @@ static std::string g_missing;
     g_missing = what;
     throw 1;
 }
-static int g_fail, g_ok;
-#define CHECK(c)                                                                                   \
-    do {                                                                                           \
-        if (c)                                                                                     \
-            ++g_ok;                                                                                \
-        else {                                                                                     \
-            ++g_fail;                                                                              \
-            std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c);                       \
-        }                                                                                          \
-    } while (0)
 static uint32_t R(uint32_t a) {
     uint32_t v;
     std::memcpy(&v, g_ram + a, 4);
@@ -50,7 +41,7 @@ static uint32_t newest(uint32_t buf) {
     return buf + (R(buf + 0x58) < R(buf + 0xd8) ? 0x80 : 0);
 }
 
-int main() {
+static int test_main() {
     static uint8_t ram[0x100000];
     g_ram = ram;
     CHECK(pad_init("10:5:start,12:20:cross+up,100:1:l1") == 3);
@@ -229,6 +220,11 @@ int main() {
     uint32_t keep = std::max(R(0x4058), R(0x40d8));
     pad_tick();
     CHECK(std::max(R(0x4058), R(0x40d8)) == keep);
-    std::printf("pad_test: %d checks passed, %d failed\n", g_ok, g_fail);
-    return g_fail ? 1 : 0;
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

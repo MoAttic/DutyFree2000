@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "native_vectors.h"
 
 constexpr uint32_t matrixRotX[] = {0x002B49F8, 0x002B1070, 0x002B4D60};
@@ -128,6 +129,12 @@ struct StatsVectors : NativeVectors {
     }
 };
 
-int main() {
+static int test_main() {
     return runVectors<StatsVectors>();
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

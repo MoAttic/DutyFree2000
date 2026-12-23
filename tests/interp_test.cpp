@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The tick grid, the tick alpha and the state interpolation that presentation above the tick rate
 // stands on.
+#include "dfs_check.h"
 #include "sys/sys_interp.h"
 #include "sys/sys_time.h"
 #include <cassert>
@@ -309,12 +310,48 @@ static void live_camera_track() {
     assert(&live_camera() == &live_camera());
 }
 
-int main() {
+// Rates the game never used run on the same grid: one second holds exactly that many ticks, no
+// tick is off by more than a rounding unit, and the clock delivers every one of them.
+static void odd_tick_rates() {
+    constexpr uint64_t kSecondNs = 1000000000ull;
+    for (uint64_t hz : {984ull, 37ull}) {
+        const TickRate rate{hz, kSecondNs};
+        assert(tick_start_ns(hz, rate) == kSecondNs &&
+               tick_start_ns(hz * 3600, rate) == 3600 * kSecondNs);
+        const uint64_t period = kSecondNs / hz;
+        for (uint64_t t = 0; t < 2000; ++t) {
+            const uint64_t start = tick_start_ns(t, rate);
+            const uint64_t len = tick_start_ns(t + 1, rate) - start;
+            assert(len == period || len == period + 1);
+            assert(tick_at(start, rate) == t);
+            if (t > 0)
+                assert(tick_at(start - 1, rate) == t - 1);
+            // Half way through the tick the alpha sits near one half.
+            const double half = alpha_within(start + len / 2, start, len);
+            assert(half > 0.49 && half < 0.51);
+        }
+        TickClock clock(rate, 4);
+        clock.advance(0);
+        for (uint64_t t = 1; t <= hz; ++t)
+            assert(clock.advance(tick_start_ns(t, rate)) == 1);
+        assert(clock.delivered() == hz && clock.dropped() == 0);
+    }
+}
+
+static int test_main() {
     live_camera_track();
     tick_grid();
+    odd_tick_rates();
     alpha();
     interpolation();
     teleport();
     unlocked_pacing();
     std::puts("interp ok");
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

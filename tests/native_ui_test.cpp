@@ -2,6 +2,7 @@
 // The options menu and the frame counter as native quads: emission through the registry, one
 // canonical font texture, layout parity with what the menu code draws, and GPU overlay submission
 // with no CPU framebuffer in the path.
+#include "dfs_check.h"
 #include "renderer/r_native.h"
 #include "renderer/r_ui.h"
 #include "sys/sys_overlay.h"
@@ -185,6 +186,37 @@ static void fps_counter_emits_native_quads() {
     registry_clear();
 }
 
+// A counter at an arbitrary rate on a view of arbitrary size emits the same quads the recorder
+// sees, and the draw keeps its reference size, with no table of sizes or rates.
+static void odd_views_and_rates() {
+    registry_clear();
+    dfs::ui::set_game_font(test_font());
+    const sys::Size views[3] = {{20000, 10984}, {1337, 777}, {419, 1999}};
+    const int rates[3] = {984, 37, 984};
+    for (int i = 0; i < 3; ++i) {
+        const sys::Size view = views[i];
+        Recorder recorded;
+        MenuRenderer{recorded}.fps_hud(view, rates[i]);
+        NativeQuadSink sink(view);
+        MenuRenderer{sink}.fps_hud(view, rates[i]);
+        assert(sink.quad_count() == recorded.events.size());
+        const auto ids = sink.submit();
+        if (recorded.events.empty()) {
+            assert(ids.empty());
+            continue;
+        }
+        assert(ids.size() == 1);
+        const NativeDraw *d = draw(ids[0]);
+        assert(d && d->ref_width == float(view.w) && d->ref_height == float(view.h) &&
+               d->quads.size() == recorded.events.size());
+        check_parity(recorded, flatten(ids));
+        registry_clear();
+        dfs::ui::set_game_font(test_font());
+    }
+    dfs::ui::clear_game_font();
+    registry_clear();
+}
+
 static void canonical_font_registers_once() {
     registry_clear();
     dfs::ui::set_game_font(test_font());
@@ -360,11 +392,19 @@ static void build_overlay_follows_the_screen() {
     registry_clear();
 }
 
-int main() {
+static int test_main() {
     fps_counter_emits_native_quads();
+    odd_views_and_rates();
     canonical_font_registers_once();
     menu_layout_parity_and_clip();
     gpu_overlay_submission();
     build_overlay_follows_the_screen();
     std::puts("native_ui_test: passed");
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

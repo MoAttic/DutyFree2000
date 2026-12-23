@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "ps2_runtime.h"
 #include <cassert>
 
@@ -16,7 +17,7 @@ static void fallback(uint8_t *ram, R5900Context *ctx, PS2Runtime *) {
     ctx->pc = 0;
 }
 
-int main() {
+static int test_main() {
     g_ps2RecompiledFunctionTable[0] = fallback;
     g_ps2RecompiledFunctionTable[slots - 1] = fallback;
     auto host = shim_imports();
@@ -66,4 +67,11 @@ int main() {
     assert(game_promote_select("us-1.1") && game_promote_lookup(first) == native_entry);
     game_promote_clear();
     assert(game_promote_select("eu") && !game_promote_lookup(last));
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

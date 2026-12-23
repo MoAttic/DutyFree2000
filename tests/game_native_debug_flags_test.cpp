@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "native_vectors.h"
 namespace {
 constexpr uint32_t getdisplaypos[] = {0x0020D6F8, 0x0020D448, 0x0020D6F8};
@@ -232,6 +233,12 @@ struct DebugFlags : NativeVectors {
     }
 };
 } // namespace
-int main() {
+static int test_main() {
     return runVectors<DebugFlags>();
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

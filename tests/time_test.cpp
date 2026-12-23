@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The one timing module: menu periods, gameplay caps and idle waits share it, so they agree.
+#include "dfs_check.h"
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
 #include <cassert>
 #include <cstdio>
+#include <utility>
 
 using namespace dfs::sys;
 
-int main() {
+static int test_main() {
     // Waits: short ones nap only, long ones sleep all but the margin.
     assert(coarse_sleep_ns(0) == 0 && coarse_sleep_ns(kSleepMinNs) == 0);
     assert(coarse_sleep_ns(kSleepMinNs + 1) == kSleepMinNs + 1 - kSleepMarginNs);
@@ -55,6 +57,24 @@ int main() {
         held += fixed.due(i * kNtscFieldNs, frame_policy(int(CapPolicy::Fixed), 30, 0).cap_hz);
     }
     assert(all == 600 && held >= 297 && held <= 303);
+    // Rates the game never used follow the same arithmetic. Fields arriving at 984 Hz held to 37 Hz
+    // show about 37 of them in one second, and fields at 37 Hz held to 984 Hz all show.
+    for (auto [field_hz, cap_hz] : {std::pair{984, 37}, std::pair{37, 984}, std::pair{984, 984}}) {
+        const uint64_t period = 1000000000ull / uint64_t(field_hz);
+        Pacer odd;
+        int shown_odd = 0;
+        for (int i = 0; i < field_hz; ++i)
+            shown_odd += odd.due(uint64_t(i) * period, cap_hz);
+        const int expected = cap_hz < field_hz ? cap_hz : field_hz;
+        assert(shown_odd >= expected - 2 && shown_odd <= expected + 2);
+        // A menu frame keeps to the odd period exactly.
+        assert(menu_wait_ns(1000, 1000, period) == period);
+        assert(menu_wait_ns(1000, 1000 + period / 2, period) == period - period / 2);
+        assert(menu_wait_ns(1000, 1000 + period, period) == 0);
+        // The policy holds an odd fixed cap and drops it for Auto and Max.
+        assert(frame_policy(int(CapPolicy::Fixed), cap_hz, 0).cap_hz == cap_hz);
+        assert(frame_policy(int(CapPolicy::Max), cap_hz, 0).cap_hz == 0);
+    }
     // An idle menu redraws once a field: the event wait is the field rounded up to whole
     // milliseconds.
     assert(menu_event_wait_ms() == 17);
@@ -67,4 +87,10 @@ int main() {
     sleep_until(0); // a deadline in the past returns at once
     std::printf("time ok\n");
     return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

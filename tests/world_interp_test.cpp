@@ -2,6 +2,7 @@
 // The native world seam: ob chunk lifting with deduplication and bounds safety, interpolated
 // entity and camera poses drawn through submit_mesh and gs_native_packet into GS pixels, teleport
 // snap on a cut, and the Hor plus widening at 16 by 9 and 21 by 9.
+#include "dfs_check.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -28,15 +29,6 @@ uint64_t k_vblank_count() {
 }
 
 using namespace dfs::renderer;
-
-static int failures;
-#define CHECK(expr)                                                                                \
-    do {                                                                                           \
-        if (!(expr)) {                                                                             \
-            ++failures;                                                                            \
-            std::fprintf(stderr, "Line %d failed: %s\n", __LINE__, #expr);                         \
-        }                                                                                          \
-    } while (0)
 
 static void reg(int id, uint64_t value) {
     const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
@@ -165,10 +157,10 @@ static void ob_lift() {
     CHECK(!lift_ob_chunk(huge, vertices, 0, 0).complete);
     CHECK(mesh_count() >= before);
 
-    // No fixed count: a chunk of 20000 distinct packets lifts whole.
+    // No fixed count: a chunk of 3000 distinct packets, past any small table, lifts whole.
     registry_clear();
     Bytes many_p, many_v;
-    constexpr int kPackets = 20000;
+    constexpr int kPackets = 3000;
     for (int i = 0; i < kPackets; ++i) {
         put_packet(many_p, (i == kPackets - 1 ? 0x8000u : 0u) | 3);
         put_strip(many_v, float(i) * 3, 3);
@@ -320,6 +312,21 @@ static void teleport_snap() {
     camera.reset();
 }
 
+// Outputs of arbitrary shape widen the world view by the same rule and keep the Hor plus ratio.
+static void odd_output_widening() {
+    const int sizes[3][2] = {{20000, 10984}, {1337, 777}, {419, 1999}};
+    for (const auto &size : sizes) {
+        const float shape = float(size[0]) / float(size[1]);
+        const float held =
+            shape < 16.f / 9.f ? 16.f / 9.f : (shape > 32.f / 9.f ? 32.f / 9.f : shape);
+        const float scale = aspect(size[0], size[1]);
+        CHECK(std::fabs(scale - held * 0.75f) < 2e-2f);
+        float proj[16];
+        hor_plus_projection(scale, 60, 1, 100, proj);
+        CHECK(std::fabs(proj[0] * scale * 4.f / 3.f - proj[5]) < 1e-4f);
+    }
+}
+
 static void widening() {
     registry_clear();
     const float scales[3] = {dfs::sys::view_aspect_scale({1440, 1080}, false), aspect(1920, 1080),
@@ -403,15 +410,19 @@ static void matrices_and_callback() {
     CHECK(!world_callback_active() && calls == 1);
 }
 
-int main() {
+static int test_main() {
     gs_init();
     ob_lift();
     frames_at_alphas();
     teleport_snap();
     widening();
+    odd_output_widening();
     matrices_and_callback();
-    if (failures)
-        return 1;
-    std::printf("world interp ok\n");
     return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -19,15 +20,6 @@ void k_call_guest(uint32_t a, uint32_t, uint32_t, uint32_t, uint32_t) {
 }
 #include "iop/sound.h"
 
-static unsigned checks, failures;
-#define CHECK(x)                                                                                   \
-    do {                                                                                           \
-        ++checks;                                                                                  \
-        if (!(x)) {                                                                                \
-            ++failures;                                                                            \
-            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x);                      \
-        }                                                                                          \
-    } while (0)
 static uint32_t rd(uint32_t a) {
     uint32_t v;
     std::memcpy(&v, g_ram + a, 4);
@@ -53,7 +45,7 @@ static bool stream_call(uint32_t fn, uint32_t send = 0x1000, uint32_t ssize = 16
     return sound_serve(0x534a4521, fn, send, ssize, recv, rsize, 0, 0);
 }
 
-int main() {
+static int test_main() {
     std::vector<uint8_t> ram(1 << 20);
     g_ram = ram.data();
     sound_reset_state();
@@ -167,6 +159,11 @@ int main() {
     }
     CHECK(missing);
     CHECK(!sound_serve(0x12345678, 1, 0, 0, 0, 0, 0, 0));
-    std::printf("sound_test: %u checks passed, %u failed\n", checks, failures);
-    return failures ? 1 : 0;
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

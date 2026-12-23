@@ -2,6 +2,7 @@
 // Unit tests of the VU1 interpreter, one group for each class of instruction. Each test writes a
 // small program into micro memory with the encoders below, runs it and compares registers or
 // memory. No game byte is used.
+#include "dfs_check.h"
 #include "vu/vu1.h"
 #include <cmath>
 #include <cstdio>
@@ -26,16 +27,6 @@ uint32_t vif1_top() {
 uint32_t vif1_itop() {
     return 0x20;
 }
-
-static int g_fail = 0, g_run = 0;
-#define CHECK(c)                                                                                   \
-    do {                                                                                           \
-        ++g_run;                                                                                   \
-        if (!(c)) {                                                                                \
-            ++g_fail;                                                                              \
-            std::printf("FAIL line %d: %s\n", __LINE__, #c);                                       \
-        }                                                                                          \
-    } while (0)
 
 static uint32_t fb(float f) {
     uint32_t b;
@@ -592,7 +583,7 @@ static void test_deferred_flags_and_clean() {
     CHECK(vf(v, 6, 0) == 1.0f && vf(v, 6, 1) == 1.0f && vf(v, 6, 2) == 1.0f && vf(v, 6, 3) == 1.0f);
 }
 
-int main() {
+static int test_main() {
     test_fmac();
     test_q_i();
     test_acc();
@@ -606,6 +597,11 @@ int main() {
     test_mtir_mfir_mr32();
     test_pair_reads_old();
     test_deferred_flags_and_clean();
-    std::printf("vu1 tests: %d checks, %d failed\n", g_run, g_fail);
-    return g_fail ? 1 : 0;
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

@@ -2,6 +2,7 @@
 // The hardware present seam: placement, filter and brightness are GPU parameters, an overlay is the
 // only case that still composes pixels on the CPU, and desktop and Android fit the output the same
 // way.
+#include "dfs_check.h"
 #include "renderer/r_public.h"
 #include "ui/ui_options.h"
 #include <cassert>
@@ -13,7 +14,7 @@ static bool same(sys::Rect a, sys::Rect b) {
     return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
 }
 
-int main() {
+static int test_main() {
     // The fit is the whole output, or the largest 16 by 9 area centered in it.
     assert(same(sys::fit_output({800, 600}, false), {0, 0, 800, 600}));
     assert(same(sys::fit_output({800, 600}, true), {0, 75, 800, 450}));
@@ -74,4 +75,10 @@ int main() {
     assert(renderer::overlay(true, false, false) == Overlay::Menu);
     std::printf("present ok\n");
     return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

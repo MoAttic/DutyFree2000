@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Widescreen, field of view and frame rate unlock are accepted on every host, and unlock decouples
 // presentation from the simulation tick.
+#include "dfs_check.h"
 #include "renderer/r_public.h"
 #include "sys/sys_interp.h"
+#include "sys/sys_public.h"
+#include "sys/sys_time.h"
 #include "ui/ui_options.h"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
 #include <string>
+#include <utility>
 
 using namespace dfs;
 
@@ -133,9 +137,46 @@ static void pacing() {
     sys::live_camera().reset();
 }
 
-int main() {
+// Arbitrary rates and output sizes go through the same arithmetic as the stock ones.
+static void odd_rates_and_sizes() {
+    const int fixed = static_cast<int>(sys::CapPolicy::Fixed);
+    // A fixed cap above 60 Hz is honoured to the ceiling. One at or under 60 Hz shows a picture per
+    // tick.
+    assert(sys::unlocked_present_hz(true, fixed, 984) == 984);
+    assert(sys::unlocked_present_hz(true, fixed, 37) == 0);
+    assert(sys::unlocked_present_hz(true, fixed, 20000) == sys::kUnlockedMaxHz);
+    assert(sys::unlocked_present_hz(false, fixed, 984) == 0);
+    // The extra presents of one tick at 984 Hz stay inside the tick and keep their guard.
+    constexpr uint64_t kTickNs = 1000000000ull / 37, kGuardNs = 500000;
+    uint64_t last = 0;
+    int presents = 1;
+    while (uint64_t next = sys::next_extra_present_ns(0, kTickNs, last, 984, kGuardNs)) {
+        assert(next > last && next < kTickNs);
+        last = next;
+        ++presents;
+    }
+    assert(presents > 10 && presents <= 984 / 37 + 2);
+    // A view of any shape is accepted with no error, widescreen included.
+    TsOptions wide;
+    wide.widescreen = 1;
+    for (auto [w, h] : {std::pair{20000, 10984}, std::pair{1337, 777}, std::pair{419, 1999}}) {
+        const float scale = sys::view_aspect_scale({w, h}, true);
+        assert(scale >= 1.0f && scale <= 32.0f / 9.0f * 0.75f + 1e-3f);
+        assert(renderer::unavailable_option(wide, TsOptions{}, 2, true).empty());
+    }
+}
+
+static int test_main() {
+    odd_rates_and_sizes();
     acceptance();
     view_request();
     pacing();
     std::puts("unlock ok");
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

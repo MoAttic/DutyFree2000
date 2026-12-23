@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "g_rng.h"
 #include "ps2_runtime.h"
 #include <cassert>
@@ -181,7 +182,7 @@ static void vectors(unsigned index, bool native) {
     std::printf("%s native=%d vectors=%u\n", version.name, native, calls);
 }
 
-int main(int argc, char **argv) {
+static int test_main(int argc, char **argv) {
     if (argc > 1) {
         setenv("TS_NATIVE_PROMOTE", "1", 1);
         assert(game_register_native_promotions("us-2.0"));
@@ -231,4 +232,11 @@ int main(int argc, char **argv) {
         assert(game_register_native_promotions(name));
         vectors(i, true);
     }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    test_begin();
+    const int status = test_main(argc, argv);
+    return test_finish() != 0 ? 1 : status;
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "g_promote.h"
 #include "g_public.h"
 #include "vu/vu0_lib.h"
@@ -270,7 +271,7 @@ void test_cal_global_matrices(uint8_t *ram, PS2Runtime &rt) {
 
 } // namespace
 
-int main() {
+static int test_main() {
     std::vector<uint8_t> ram(PS2_RAM_SIZE, 0);
     game_import_t imports{};
     PS2Runtime rt{imports};
@@ -278,4 +279,10 @@ int main() {
     test_libc_and_libm(ram.data(), rt);
     test_cal_global_matrices(ram.data(), rt);
     return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

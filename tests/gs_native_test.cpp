@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The GS packet id seam: native draws placed in the GIF stream by id draw in order with guest
 // draws, replay cleanly and take no fixed count.
+#include "dfs_check.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -24,15 +25,6 @@ uint64_t k_vblank_count() {
 }
 
 using namespace dfs::renderer;
-
-static int failures;
-#define CHECK(expr)                                                                                \
-    do {                                                                                           \
-        if (!(expr)) {                                                                             \
-            ++failures;                                                                            \
-            std::fprintf(stderr, "Line %d failed: %s\n", __LINE__, #expr);                         \
-        }                                                                                          \
-    } while (0)
 
 static void reg(int id, uint64_t value) {
     const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
@@ -228,15 +220,18 @@ static void no_fixed_count() {
     CHECK(pixel(99, 99) == 0xFFFFFF);
 }
 
-int main() {
+static int test_main() {
     gs_init();
     packet_shape();
     ordering();
     replay();
     textured_and_clipped();
     no_fixed_count();
-    if (failures)
-        return 1;
-    std::printf("gs native ok\n");
     return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

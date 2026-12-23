@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "native_vectors.h"
 
 #include <strings.h>
@@ -217,6 +218,12 @@ struct LevelSetup : NativeVectors {
     }
 };
 
-int main() {
+static int test_main() {
     return runVectors<LevelSetup>();
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

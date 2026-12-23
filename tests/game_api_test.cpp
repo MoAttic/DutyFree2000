@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "gs/gs_state.h"
 #include "ps2_syscalls.h"
 #include "shim.h"
@@ -36,7 +37,7 @@ static void wrapped_upload() {
         assert(gs_px_read(PSMCT32, 0, 1, x, 0) == x + 1);
 }
 
-int main() {
+static int test_main() {
     wrapped_upload();
     static_assert(PS2_RAM_SIZE == 33554432);
     assert(!GetGameAPI({}));
@@ -58,4 +59,11 @@ int main() {
     assert(game->boot(nullptr, 4) && game->boot(ram, 0) && game->boot(ram, 5));
     assert(game->boot(ram, 8) && game->boot(ram, 12));
     assert(game->boot(ram, 4) == 0 && ram[0] == 17);
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

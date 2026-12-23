@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "sys/sys_audio_lifecycle.h"
 #include <cassert>
 
@@ -34,7 +35,7 @@ struct FakeAudio {
     }
 };
 
-int main() {
+static int test_main() {
     AudioLifecycle<FakeAudio> audio;
     assert(audio.resume() && FakeAudio::starts == 0);
     assert(!audio.open(48000, nullptr));
@@ -76,4 +77,11 @@ int main() {
     assert(audio.resume() && FakeAudio::starts == 7);
     audio.close();
     assert(FakeAudio::stops == 5 && pulls == 5);
+    return 0;
+}
+
+int main() {
+    test_begin();
+    const int status = test_main();
+    return test_finish() != 0 ? 1 : status;
 }

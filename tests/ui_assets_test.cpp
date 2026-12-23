@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
 #include "ui/ui_public.h"
 #include <algorithm>
 #include <cassert>
@@ -164,7 +165,7 @@ static void menu_checks() {
     assert(menu.page() == Page::Root && settings.requests == 1);
 }
 
-int main(int argc, char **argv) {
+static int test_main(int argc, char **argv) {
     menu_checks();
     archive_checks();
     device_checks();
@@ -185,4 +186,11 @@ int main(int argc, char **argv) {
                     totals[0], totals[1], totals[2], totals[3]);
     }
     std::puts("UI assets tests passed");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    test_begin();
+    const int status = test_main(argc, argv);
+    return test_finish() != 0 ? 1 : status;
 }
