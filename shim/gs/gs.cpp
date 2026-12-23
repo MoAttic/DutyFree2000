@@ -2,9 +2,12 @@
 // The GS, stage A: the privileged registers, the register file of the packets, 4 MB of local memory
 // with the page, block and column layout, the image moves in both directions, SIGNAL, FINISH and
 // the vsync flags, and the GIF tag state machine. The drawing is in gs_draw.cpp behind the same
-// register file.
+// register file and runs on the GPU through the renderer bridge. Local memory keeps the textures
+// and the transfers, and a transfer that reads or writes pages a GPU target owns goes through
+// gs_target_read and gs_target_write.
 #include "gs/gs_queue.h"
 #include "gs/gs_state.h"
+#include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
 #include "shim.h"
 #include <algorithm>
@@ -168,6 +171,8 @@ static void xfer_begin() {
         g_x.sy = (int)((pos >> 16) & 0x7FF);
         g_x.active = true;
         ++g_transfers_out;
+        gs_target_read(g_x.psm, g_x.bp, static_cast<uint32_t>(g_x.bw), g_x.sx, g_x.sy, g_x.rrw,
+                       g_x.rrh);
     } else if (dir == 2) {
         ++gs_vram_gen;
         uint32_t sbp = (uint32_t)(bb & 0x3FFF), dbp = (uint32_t)((bb >> 32) & 0x3FFF);
@@ -175,10 +180,12 @@ static void xfer_begin() {
             spsm = (int)((bb >> 24) & 63), dpsm = (int)((bb >> 56) & 63);
         int sx = (int)(pos & 0x7FF), sy = (int)((pos >> 16) & 0x7FF),
             dx = (int)((pos >> 32) & 0x7FF), dy = (int)((pos >> 48) & 0x7FF);
+        gs_target_read(spsm, sbp, static_cast<uint32_t>(sbw), sx, sy, g_x.rrw, g_x.rrh);
         for (int y = 0; y < g_x.rrh; ++y)
             for (int x = 0; x < g_x.rrw; ++x)
                 gs_px_write(dpsm, dbp, dbw, (dx + x) & 2047, (dy + y) & 2047,
                             gs_px_read(spsm, sbp, sbw, (sx + x) & 2047, (sy + y) & 2047));
+        gs_target_write(dpsm, dbp, static_cast<uint32_t>(dbw), dx, dy, g_x.rrw, g_x.rrh);
     }
 }
 
@@ -189,7 +196,9 @@ static inline void xfer_put(uint32_t v) { // one pixel of the incoming stream
                 (g_x.dy + g_x.py) & 2047, v);
     if (++g_x.px >= g_x.rrw) {
         g_x.px = 0;
-        ++g_x.py;
+        if (++g_x.py >= g_x.rrh)
+            gs_target_write(g_x.psm, g_x.bp, static_cast<uint32_t>(g_x.bw), g_x.dx, g_x.dy, g_x.rrw,
+                            g_x.rrh);
     }
 }
 static void xfer_data_body(const uint8_t *p, uint32_t n);
@@ -606,6 +615,7 @@ static void raster_priv(uint32_t off, uint64_t v) {
             std::memset(gs_reg, 0, sizeof gs_reg);
             g_gif = Gif();
             g_x = Xfer();
+            dfs::renderer::gs_gpu_reset();
         }
         gs_csr.fetch_and(~(v & kCsrEventBits));
         return;
@@ -620,12 +630,14 @@ static void raster_priv(uint32_t off, uint64_t v) {
     }
 }
 
-/** Raster thread: reads the displayed field out of GS memory and publishes it. */
+/** Raster thread: names the displayed field to the bridge, which ends the field on the GPU, and
+ * publishes the display with the size the guest drew it at. */
 static void raster_present(uint64_t) {
-    static std::vector<uint32_t> pixels;
-    int w = 0, h = 0;
-    if (gs_display_rgba(pixels, w, h))
-        dfs::gs::publish_frame(pixels, w, h);
+    dfs::renderer::GsDisplay shown;
+    dfs::sys::GpuDisplay display;
+    if (!gs_display_decode(shown) || !dfs::renderer::gs_gpu_present(shown, display))
+        return;
+    dfs::gs::publish_frame(display, shown.width, shown.fields ? shown.height * 2 : shown.height);
 }
 
 /** Allocates local memory and starts the raster thread that owns it. */
@@ -637,6 +649,7 @@ void gs_init() {
     gs_vram = (uint32_t *)std::calloc(1u << 20, 4);
     ++gs_vram_gen;
     gs_vram_mark_all();
+    dfs::renderer::gs_gpu_reset();
     dfs::gs::set_sink({raster_gif, raster_priv, raster_present});
     dfs::gs::start();
 }
@@ -729,8 +742,8 @@ void gs_vblank(bool display) {
     // The frame the raster thread finished since the last field goes to the host, then this
     // field's readout is queued behind its packets.
     ++g_field;
-    dfs::gs::take_frame([](std::span<const uint32_t> pixels, int w, int h) {
-        dfs::renderer::submit(k_vblank_count(), {pixels, {w, h}});
+    dfs::gs::take_frame([](const dfs::sys::GpuDisplay &display, int w, int h) {
+        dfs::renderer::submit(k_vblank_count(), {display, {w, h}});
     });
     dfs::gs::push_present(g_field);
 }

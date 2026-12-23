@@ -1,43 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The state every part of the GS drawing backend shares: the vertex queue, the CLUT cache,
-// the counters and the register and color helpers. Internal to shim/gs.
+// The state every part of the GS decode shares: the vertex queue, the CLUT cache, the counters and
+// the register and color helpers. Internal to shim/gs.
 #pragma once
 #include "gs/gs_state.h"
+#include "renderer/r_gs_gpu.h"
 #include "shim.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
 
-#if defined(__GNUC__) || defined(__clang__)
-#define DFS_FORCE_INLINE __attribute__((always_inline)) inline
-#define DFS_RESTRICT __restrict__
-#elif defined(_MSC_VER)
-#define DFS_FORCE_INLINE __forceinline
-#define DFS_RESTRICT __restrict
-#else
-#define DFS_FORCE_INLINE inline
-#define DFS_RESTRICT
-#endif
-
 namespace dfs::gs_draw {
-/** A vertex as the primitive queue holds it, with the position in pixels after the draw offset is
- * removed and the texture coordinates as ST with Q, or as UV in texels with Q of 1. */
-struct Vtx {
-    float x, y; // in pixels, offset removed
-    uint32_t z;
-    float r, g, b, a;
-    float s, t, q; // ST and Q, or U and V in texels with q = 1
-    float f;
-    bool uv;
-};
 // The queue of the primitive being built and the number of vertices in it.
-extern Vtx g_q[3];
+extern dfs::renderer::GsVertex g_q[3];
 extern int g_n;
-// The CLUT of each context as 0xAABBGGRR words and as float vectors, with the key that says
-// what was loaded.
+// The CLUT of each context as 0xAABBGGRR words, with the key that says what was loaded.
 extern uint32_t g_clut[2][256];
-extern __m128 g_clut_f[2][256];
-extern bool g_clut_alpha128[2];
 extern bool g_clut_valid[2];
 extern uint64_t g_clut_key[2];
 extern uint64_t g_clut_gen[2];
@@ -46,8 +23,8 @@ extern uint32_t g_clut_cbp[2];
 // The half pixel parity last drawn into each 512 page frame buffer slot, -1 when unknown.
 extern int8_t g_fbp_field[512];
 extern bool g_fbp_field_init;
-// The counters the drawing report prints.
-extern uint64_t g_texture_samples, g_kinds[8], g_blended, g_atest_fail, g_ztest_fail;
+// The count of primitives of each PRIM type, which the drawing report prints.
+extern uint64_t g_kinds[8];
 
 /** Reads one GS register from the register file. */
 inline uint64_t REG(int r) {
@@ -60,7 +37,7 @@ struct Ctx {
     int c;
 };
 /** Remembers the vertical half pixel parity of the draw offset for the frame buffer page, which the
- * display read uses to place a field. */
+ * display decode uses to place a field. */
 inline void record_fbp_field(const Ctx &c) {
     if (!g_fbp_field_init) {
         std::memset(g_fbp_field, -1, sizeof g_fbp_field);
@@ -123,11 +100,6 @@ inline uint32_t from_rgba(int psm, uint32_t c) {
                ((c >> 31) & 1) << 15;
     }
     return c;
-}
-
-/** Splits a packed RGBA pixel into four float channels in one vector. */
-inline __m128 channels(uint32_t rgba) {
-    return _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(rgba)));
 }
 
 /** Loads the palette of an indexed texture from local memory into the CLUT cache of a context. The

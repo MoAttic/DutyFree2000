@@ -3,11 +3,21 @@
 // back pressure. No GS state is touched.
 #include "dfs_check.h"
 #include "gs/gs_queue.h"
+#include "sys/sys_gpu.h"
 #include <atomic>
 #include <chrono>
 #include <string>
 #include <thread>
 #include <vector>
+
+// The queue test builds the queue source alone, so it stands in for the sys GPU queue and counts
+// the times a waiting producer ran the wait hook.
+namespace dfs::sys {
+std::atomic<int> g_hook_runs{0};
+void gpu_run_wait_hook() {
+    g_hook_runs.fetch_add(1);
+}
+} // namespace dfs::sys
 
 namespace {
 std::vector<std::string> g_seen;
@@ -28,8 +38,11 @@ void sink_priv(uint32_t offset, uint64_t value) {
 }
 void sink_present(uint64_t field) {
     g_seen.push_back("present" + std::to_string(field));
-    const uint32_t pixels[4] = {1, 2, 3, static_cast<uint32_t>(field)};
-    dfs::gs::publish_frame(pixels, 2, 2);
+    dfs::sys::GpuDisplay display;
+    display.target = 7;
+    display.source = {0, 0, 2, 2};
+    display.field = field;
+    dfs::gs::publish_frame(display, 2, 2);
 }
 
 void order_and_drain() {
@@ -46,20 +59,20 @@ void order_and_drain() {
 }
 
 void frames() {
-    std::vector<uint32_t> got;
+    dfs::sys::GpuDisplay got;
     int w = 0, h = 0;
-    auto sink = [&](std::span<const uint32_t> pixels, int width, int height) {
-        got.assign(pixels.begin(), pixels.end());
+    auto sink = [&](const dfs::sys::GpuDisplay &display, int width, int height) {
+        got = display;
         w = width;
         h = height;
     };
     CHECK(dfs::gs::take_frame(sink)); // the field of the order test
-    CHECK(w == 2 && h == 2 && got.size() == 4 && got[3] == 4);
+    CHECK(w == 2 && h == 2 && got.target == 7 && got.source.w == 2 && got.field == 4);
     CHECK(!dfs::gs::take_frame(sink));
     dfs::gs::push_present(5);
     dfs::gs::push_present(6);
     dfs::gs::drain();
-    CHECK(dfs::gs::take_frame(sink) && got[3] == 6); // only the newest frame is kept
+    CHECK(dfs::gs::take_frame(sink) && got.field == 6); // only the newest display is kept
     CHECK(!dfs::gs::take_frame(sink));
 }
 
@@ -91,10 +104,30 @@ void back_pressure() {
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     CHECK(pushed.load() == 2);
     CHECK(g_gifs_run.load() == 0);
+    // The producer that waits on the full ring runs the GPU wait hook while it waits.
+    CHECK(dfs::sys::g_hook_runs.load() > 0);
     g_gate_closed = false;
     producer.join();
     dfs::gs::drain();
     CHECK(pushed.load() == 3 && g_gifs_run.load() == 3);
+}
+
+// A drain waits the same way: with the gate closed the hook runs until the raster catches up.
+void drain_serves_the_device() {
+    std::vector<uint8_t> one(16, 4);
+    g_gate_closed = true;
+    dfs::gs::push_gif(one, 2);
+    dfs::sys::g_hook_runs = 0;
+    std::thread opener([] {
+        const auto began = std::chrono::steady_clock::now();
+        while (dfs::sys::g_hook_runs.load() == 0 &&
+               std::chrono::steady_clock::now() - began < std::chrono::seconds(2))
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        g_gate_closed = false;
+    });
+    dfs::gs::drain();
+    opener.join();
+    CHECK(dfs::sys::g_hook_runs.load() > 0);
 }
 
 void restart() {
@@ -118,6 +151,7 @@ int main() {
     frames();
     interrupts();
     back_pressure();
+    drain_serves_the_device();
     restart();
     dfs::gs::stop();
     return test_finish();

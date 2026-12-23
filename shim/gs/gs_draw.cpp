@@ -1,42 +1,165 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The drawing backend of the GS, stage B. A software rasteriser behind the register file of
-// gs.cpp. It draws into the local memory itself, through the page, block and column layout, so
-// that image moves, the display read and the read back of the program see what it drew. This file
-// builds the vertex queue and dispatches points, lines, strips, triangles, fans and sprites to the
-// rasterizers, with gouraud shading, perspective correct texture, the CLUT formats, alpha test,
-// depth test, alpha blending, fog, scissor and the frame mask.
+// The drawing front end of the GS. It decodes the vertex registers into a vertex queue, forms the
+// point, line, triangle and sprite primitives the way the GS kicks them, and hands each one to the
+// renderer bridge as a GsDraw with the decoded target, pixel state and texture. The bridge records
+// the GPU work. Nothing here writes a pixel.
 #include "gs/gs_draw_setup.h"
-#include "gs/gs_draw_shade.h"
+#include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 
 using namespace dfs::gs_draw;
+namespace renderer = dfs::renderer;
 
 namespace {
-/** Draws one line by stepping along its longer axis and shading each pixel. */
-void draw_line(const Ctx &c, const Vtx &a, const Vtx &b, bool gouraud, bool tme, bool abe,
-               bool fge) {
-    Target T = make_target(c, tme, abe, fge);
-    float dx = b.x - a.x, dy = b.y - a.y;
-    int n = (int)std::ceil(std::max(std::fabs(dx), std::fabs(dy)));
-    if (n < 1)
-        n = 1;
-    for (int i = 0; i <= n; ++i) {
-        float k = (float)i / n;
-        int x = (int)std::floor(a.x + dx * k), y = (int)std::floor(a.y + dy * k);
-        if (!in_scissor(T, x, y))
-            continue;
-        float r = gouraud ? a.r + (b.r - a.r) * k : b.r, g = gouraud ? a.g + (b.g - a.g) * k : b.g,
-              bl = gouraud ? a.b + (b.b - a.b) * k : b.b,
-              al = gouraud ? a.a + (b.a - a.a) * k : b.a;
-        double zf = (double)a.z + ((double)b.z - (double)a.z) * k;
-        put_vertex_pixel(T, Scanline(T, y), x, y, zf < 0 ? 0 : (uint32_t)zf, r, g, bl, al,
-                         a.f + (b.f - a.f) * k, a.s + (b.s - a.s) * k, a.t + (b.t - a.t) * k,
-                         a.q + (b.q - a.q) * k, b.uv);
+// The PRIM types, in the order of the PRIM register.
+enum PrimType { kPoint, kLine, kLineStrip, kTriangle, kTriangleStrip, kTriangleFan, kSprite };
+
+// Bit positions of the PRIM flags.
+constexpr int kPrimGouraud = 3, kPrimTexture = 4, kPrimFog = 5, kPrimBlend = 6, kPrimFst = 8;
+// The mask of the PRIM type field.
+constexpr uint64_t kPrimTypeMask = 7;
+// The bits of a UV coordinate and the fixed point scale of its fraction.
+constexpr uint64_t kUvMask = 0x3FFF;
+constexpr float kUvUnit = 16.0f;
+// The bits of a vertex coordinate in XYZ and the fixed point scale of its fraction.
+constexpr int kXyMask = 0xFFFF;
+constexpr float kXyUnit = 16.0f;
+// The width of the Z field of XYZF and its shift to the fog field.
+constexpr uint64_t kZfMask = 0xFFFFFF;
+constexpr int kFogShift = 56;
+
+/** Gives how many vertices a primitive type needs before it can draw. */
+int vertices_needed(int type) {
+    if (type == kPoint)
+        return 1;
+    if (type == kLine || type == kLineStrip || type == kSprite)
+        return 2;
+    return 3;
+}
+
+/** Maps a PRIM type to the primitive the bridge turns into triangles. */
+renderer::GsPrimitive primitive_of(int type) {
+    switch (type) {
+    case kPoint:
+        return renderer::GsPrimitive::Point;
+    case kLine:
+    case kLineStrip:
+        return renderer::GsPrimitive::Line;
+    case kSprite:
+        return renderer::GsPrimitive::Sprite;
+    default:
+        return renderer::GsPrimitive::Triangle;
     }
+}
+
+/** Reads the vertex a write of XYZ or XYZF kicks, from the position, color and texture registers
+ * and the draw offset of the context. */
+renderer::GsVertex read_vertex(const Ctx &c, int reg) {
+    renderer::GsVertex v;
+    const uint64_t xyz = REG(reg);
+    const int ofx = static_cast<int>(c.xyoffset & kXyMask),
+              ofy = static_cast<int>((c.xyoffset >> 32) & kXyMask);
+    v.x = (static_cast<int>(xyz & kXyMask) - ofx) / kXyUnit;
+    v.y = (static_cast<int>((xyz >> 16) & kXyMask) - ofy) / kXyUnit;
+    const bool zf = (reg == R_XYZF2 || reg == R_XYZF3);
+    v.z = zf ? static_cast<uint32_t>((xyz >> 32) & kZfMask) : static_cast<uint32_t>(xyz >> 32);
+    v.f = zf ? static_cast<float>(xyz >> kFogShift) : static_cast<float>(REG(R_FOG) >> kFogShift);
+    const uint64_t rg = REG(R_RGBAQ);
+    v.r = static_cast<float>(rg & 255);
+    v.g = static_cast<float>((rg >> 8) & 255);
+    v.b = static_cast<float>((rg >> 16) & 255);
+    v.a = static_cast<float>((rg >> 24) & 255);
+    const uint32_t qb = static_cast<uint32_t>(rg >> 32);
+    std::memcpy(&v.q, &qb, sizeof qb);
+    v.uv = (c.prim >> kPrimFst) & 1;
+    if (v.uv) {
+        const uint64_t uv = REG(R_UV);
+        v.s = static_cast<float>(uv & kUvMask) / kUvUnit;
+        v.t = static_cast<float>((uv >> 16) & kUvMask) / kUvUnit;
+        v.q = 1.0f;
+    } else {
+        const uint64_t st = REG(R_ST);
+        const uint32_t sb = static_cast<uint32_t>(st), tb = static_cast<uint32_t>(st >> 32);
+        std::memcpy(&v.s, &sb, sizeof sb);
+        std::memcpy(&v.t, &tb, sizeof tb);
+    }
+    return v;
+}
+
+/** Pushes a vertex into the queue of the primitive being built. A full queue of a strip or a fan
+ * shifts, and a full queue of any other type starts over. */
+void queue_vertex(int type, const renderer::GsVertex &v) {
+    if (g_n < vertices_needed(type)) {
+        g_q[g_n++] = v;
+        return;
+    }
+    if (type == kLineStrip) {
+        g_q[0] = g_q[1];
+        g_q[1] = v;
+    } else if (type == kTriangleStrip) {
+        g_q[0] = g_q[1];
+        g_q[1] = g_q[2];
+        g_q[2] = v;
+    } else if (type == kTriangleFan) {
+        g_q[1] = g_q[2];
+        g_q[2] = v;
+    } else {
+        g_n = 0;
+        g_q[g_n++] = v;
+    }
+}
+
+/** Copies the lifted texture of a draw into the form the bridge takes. */
+renderer::GsTexture texture_of(const Target &T) {
+    renderer::GsTexture x{};
+    x.enabled = T.tme;
+    if (!T.tme)
+        return x;
+    const Tex &t = T.tex;
+    const TexLevel &base = t.levels[0];
+    x.psm = t.psm;
+    x.wms = t.wms;
+    x.wmt = t.wmt;
+    x.tfx = t.tfx;
+    x.min_filter = t.min_filter;
+    x.max_level = t.max_level;
+    x.minu = base.minu;
+    x.maxu = base.maxu;
+    x.minv = base.minv;
+    x.maxv = base.maxv;
+    x.tcc = t.tcc;
+    x.mag_linear = t.mag_linear;
+    x.lod_bias = t.lod_bias;
+    for (int i = 0; i <= t.max_level; ++i)
+        x.levels[i] = t.levels[i].handle;
+    for (int i = t.max_level + 1; i < 7; ++i)
+        x.levels[i] = renderer::kNoTexture;
+    x.tbp = base.tbp;
+    x.tbw = base.tbw;
+    x.width = base.w;
+    x.height = base.h;
+    return x;
+}
+
+/** Hands the primitive in the queue to the bridge with the target and texture of its context. */
+void emit_primitive(const Ctx &c, int type) {
+    const bool tme = (c.prim >> kPrimTexture) & 1, abe = (c.prim >> kPrimBlend) & 1,
+               fge = (c.prim >> kPrimFog) & 1;
+    if (tme && !g_clut_valid[c.c])
+        load_clut(c.c, c.tex0);
+    const Target T = make_target(c, tme, abe, fge);
+    renderer::GsDraw draw{};
+    draw.kind = primitive_of(type);
+    draw.vertex_count = vertices_needed(type);
+    std::copy_n(g_q, draw.vertex_count, draw.vertices);
+    draw.gouraud = (c.prim >> kPrimGouraud) & 1;
+    draw.target = T.frame;
+    draw.state = T.state;
+    draw.texture = texture_of(T);
+    renderer::gs_gpu_draw(draw);
 }
 } // namespace
 
@@ -45,104 +168,26 @@ void draw_prim_changed() {
     g_n = 0;
 }
 
-/** Queues a vertex built from the current registers and draws the primitive when the queue is full
+/** Queues a vertex built from the current registers and emits the primitive when the queue is full
  * and the write kicks. */
 void draw_vertex_kick(int reg, bool kick) {
-    Ctx c = context();
-    uint64_t xyz = REG(reg);
-    Vtx v;
-    int ofx = (int)(c.xyoffset & 0xFFFF), ofy = (int)((c.xyoffset >> 32) & 0xFFFF);
-    v.x = ((int)(xyz & 0xFFFF) - ofx) / 16.0f;
-    v.y = ((int)((xyz >> 16) & 0xFFFF) - ofy) / 16.0f;
-    bool zf = (reg == R_XYZF2 || reg == R_XYZF3);
-    v.z = zf ? (uint32_t)((xyz >> 32) & 0xFFFFFF) : (uint32_t)(xyz >> 32);
-    v.f = zf ? (float)(xyz >> 56) : (float)(REG(R_FOG) >> 56);
-    uint64_t rg = REG(R_RGBAQ);
-    v.r = (float)(rg & 255);
-    v.g = (float)((rg >> 8) & 255);
-    v.b = (float)((rg >> 16) & 255);
-    v.a = (float)((rg >> 24) & 255);
-    uint32_t qb = (uint32_t)(rg >> 32);
-    std::memcpy(&v.q, &qb, 4);
-    bool fst = (c.prim >> 8) & 1;
-    v.uv = fst;
-    if (fst) {
-        uint64_t uv = REG(R_UV);
-        v.s = (float)(uv & 0x3FFF) / 16.0f;
-        v.t = (float)((uv >> 16) & 0x3FFF) / 16.0f;
-        v.q = 1.0f;
-    } else {
-        uint64_t st = REG(R_ST);
-        uint32_t sb = (uint32_t)st, tb = (uint32_t)(st >> 32);
-        std::memcpy(&v.s, &sb, 4);
-        std::memcpy(&v.t, &tb, 4);
-    }
-    int type = (int)(c.prim & 7);
-    bool gouraud = (c.prim >> 3) & 1, tme = (c.prim >> 4) & 1, fge = (c.prim >> 5) & 1,
-         abe = (c.prim >> 6) & 1;
-    // the queue
-    int need = (type == 0) ? 1 : (type == 1 || type == 2 || type == 6) ? 2 : 3;
-    if (g_n < need)
-        g_q[g_n++] = v;
-    else { // strips and fans shift
-        if (type == 2) {
-            g_q[0] = g_q[1];
-            g_q[1] = v;
-        } else if (type == 4) {
-            g_q[0] = g_q[1];
-            g_q[1] = g_q[2];
-            g_q[2] = v;
-        } else if (type == 5) {
-            g_q[1] = g_q[2];
-            g_q[2] = v;
-        } else {
-            g_n = 0;
-            g_q[g_n++] = v;
-        }
-    }
-    if (g_n < need || !kick)
+    const Ctx c = context();
+    const int type = static_cast<int>(c.prim & kPrimTypeMask);
+    queue_vertex(type, read_vertex(c, reg));
+    if (g_n < vertices_needed(type) || !kick)
         return;
     record_fbp_field(c);
-    note_draw_writes(c);
     ++gs_prims_drawn;
     ++g_kinds[type];
     gs_prim_kinds[type & 7]++;
-    if (tme && g_clut_valid[c.c] == false)
-        load_clut(c.c, c.tex0);
-    switch (type) {
-    case 0: {
-        const Target T = make_target(c, tme, abe, fge);
-        const Vtx &point = g_q[0];
-        int x = (int)std::floor(point.x), y = (int)std::floor(point.y);
-        if (in_scissor(T, x, y))
-            put_vertex_pixel(T, Scanline(T, y), x, y, point.z, point.r, point.g, point.b, point.a,
-                             point.f, point.s, point.t, point.q, point.uv);
+    if (type > kSprite) { // the reserved type draws nothing
         g_n = 0;
-        break;
+        return;
     }
-    case 1:
-        draw_line(c, g_q[0], g_q[1], gouraud, tme, abe, fge);
+    emit_primitive(c, type);
+    const bool strip = type == kLineStrip || type == kTriangleStrip || type == kTriangleFan;
+    if (!strip)
         g_n = 0;
-        break;
-    case 2:
-        draw_line(c, g_q[0], g_q[1], gouraud, tme, abe, fge);
-        break;
-    case 3:
-        draw_triangle(c, g_q[0], g_q[1], g_q[2], gouraud, tme, abe, fge);
-        g_n = 0;
-        break;
-    case 4:
-    case 5:
-        draw_triangle(c, g_q[0], g_q[1], g_q[2], gouraud, tme, abe, fge);
-        break;
-    case 6:
-        draw_sprite(c, g_q[0], g_q[1], tme, abe, fge);
-        g_n = 0;
-        break;
-    default:
-        g_n = 0;
-        break;
-    }
 }
 
 /** Derives the mip descriptors and loads the CLUT when TEX0 is written with a load mode. */
@@ -173,17 +218,14 @@ void draw_tex0_written(int ctx, uint64_t tex0) {
     load_clut(ctx, tex0);
 }
 
-/** Prints the drawing counters. */
+/** Prints the drawing counters and the counters of the renderer bridge. */
 void draw_report(FILE *f) {
     std::fprintf(f,
                  "draw: prims by type point %llu line %llu strip %llu tri %llu tristrip %llu fan "
-                 "%llu sprite %llu, pixels %llu, texture samples %llu, blended %llu, alpha test "
-                 "fails %llu, depth fails %llu, frames captured %llu\n",
+                 "%llu sprite %llu, frames captured %llu\n",
                  (unsigned long long)g_kinds[0], (unsigned long long)g_kinds[1],
                  (unsigned long long)g_kinds[2], (unsigned long long)g_kinds[3],
                  (unsigned long long)g_kinds[4], (unsigned long long)g_kinds[5],
-                 (unsigned long long)g_kinds[6], (unsigned long long)gs_pixels_drawn,
-                 (unsigned long long)g_texture_samples, (unsigned long long)g_blended,
-                 (unsigned long long)g_atest_fail, (unsigned long long)g_ztest_fail,
-                 (unsigned long long)dfs::renderer::captured());
+                 (unsigned long long)g_kinds[6], (unsigned long long)renderer::captured());
+    renderer::gs_gpu_report(f);
 }

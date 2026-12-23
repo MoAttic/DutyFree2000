@@ -3,12 +3,14 @@ add_library(dfs_shim STATIC
   shim/shim.h
   shim/ee/guest.h
   shim/ee/ee.cpp shim/ee/ee_mmio.cpp shim/ee/ee_state.h shim/ee/kernel.cpp shim/ee/kernel_trap.cpp shim/ee/kernel_state.h shim/ee/rpc.cpp
-  shim/gs/gs.cpp shim/gs/gs_draw.cpp shim/gs/gs_draw_display.cpp shim/gs/gs_draw_sprite.cpp
-  shim/gs/gs_draw_state.cpp shim/gs/gs_draw_tri.cpp shim/gs/gs_native.cpp shim/gs/gs_queue.cpp
+  shim/gs/gs.cpp shim/gs/gs_display.cpp shim/gs/gs_draw.cpp shim/gs/gs_draw_state.cpp
+  shim/gs/gs_native.cpp shim/gs/gs_queue.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
   shim/vu/vif.cpp shim/vu/vu0_lib.cpp ${DFS_VU1_SOURCES})
 target_include_directories(dfs_shim PUBLIC shim)
+# The GS queue test builds the queue source alone, and the queue names the sys GPU types.
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}/code")
 if(TS_VU1)
   if(NOT EXISTS "${TS_VU1}")
     message(FATAL_ERROR "TS_VU1 source is missing. Run df_tool setup.")

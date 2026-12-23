@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The GS raster queue. The guest thread produces GIF data, privileged register writes and present
 // markers. One raster thread consumes them in order. The ring holds one field of data, so a slow
-// raster blocks the producer instead of growing memory.
+// raster blocks the producer instead of growing memory. While the producer waits it runs the sys
+// GPU wait hook, so a host whose guest thread owns the GPU keeps serving the device and a readback
+// of the raster thread can never deadlock against a full ring or a drain.
 #pragma once
+#include "sys/sys_gpu.h"
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -22,8 +25,9 @@ void push_present(uint64_t field);
 void drain();
 /** Interrupt causes the raster thread raised since the last take, as GS CSR bits. */
 uint32_t take_interrupts();
-/** Hands the newest finished frame to the sink and returns false when none is new. */
-bool take_frame(const std::function<void(std::span<const uint32_t>, int, int)> &sink);
+/** Hands the newest finished display and the size the guest drew it at to the sink, and returns
+ *  false when none is new. */
+bool take_frame(const std::function<void(const sys::GpuDisplay &, int, int)> &sink);
 /** Raster thread busy time since the last take, for the field telemetry. */
 uint64_t take_busy_ns();
 
@@ -41,6 +45,7 @@ void write_stats(std::FILE *out);
 bool running();
 /** Raster thread only. Records interrupt causes as GS CSR bits for take_interrupts. */
 void raise_interrupts(uint32_t csr_bits);
-/** Raster thread only. Stores a finished frame as the newest one for take_frame. */
-void publish_frame(std::span<const uint32_t> pixels, int width, int height);
+/** Raster thread only. Stores the display of a finished field as the newest one for take_frame,
+ *  with the size the guest drew it at. */
+void publish_frame(const sys::GpuDisplay &display, int width, int height);
 } // namespace dfs::gs

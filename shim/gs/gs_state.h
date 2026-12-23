@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The GS register file and local memory, shared by the transfer code (gs.cpp) and the drawing
-// backend (gs_draw.cpp).
+// backend (gs_draw.cpp). Local memory holds the textures, the CLUTs and the transfers. The frame
+// and depth buffers live on the GPU, owned by the renderer bridge.
 #pragma once
 #include <array>
 #include <atomic>
@@ -325,21 +326,32 @@ void draw_native_id(uint64_t id);
 
 // The texel lift: a guest texture and its CLUT decoded once from GS memory into a linear native
 // record, registered by content, and found again by descriptor while its pages are not written.
-// gs_lift_enabled false samples the guest way, the reference of the parity tests.
-extern bool gs_lift_enabled;
+// Pages a live GPU target owns never lift, the bridge samples a copy of the target instead.
 extern uint64_t gs_lift_lifts, gs_lift_hits;
 size_t gs_lift_entries();
-// The handle of the TEX0 of a context at a mip level, or UINT32_MAX when it cannot lift.
-// gs_guest_texel is the texel the guest decoder gives at x and y, as 0xAABBGGRR.
+// The handle of the TEX0 of a context at a mip level, or the registry's no texture handle when it
+// cannot lift. gs_guest_texel is the texel the guest decoder gives at x and y, as 0xAABBGGRR.
 uint32_t gs_lift_handle(int ctx, int level);
 uint32_t gs_guest_texel(int ctx, int level, int x, int y);
-extern uint64_t gs_native_draws, gs_native_missed, gs_native_pixels;
+// The native draws the packet id seam handed to the renderer bridge.
+extern uint64_t gs_native_draws;
+
+namespace dfs::renderer {
+struct GsDisplay;
+}
+// The display registers decoded into the buffer the guest shows, or false when no display circuit
+// is on or the size is not one the GS can address. Raster thread only.
+bool gs_display_decode(dfs::renderer::GsDisplay &out);
+// Pulls the pixels of a rectangle that a live GPU target owns into local memory, before the guest
+// or the CLUT load reads them. A rectangle no target owns is left alone. Raster thread only.
+void gs_target_read(int psm, uint32_t bp, uint32_t bw, int x, int y, int w, int h);
+// Pushes the pixels of a rectangle of local memory into the live GPU target that owns it, after the
+// guest wrote them. A rectangle no target owns is left alone. Raster thread only.
+void gs_target_write(int psm, uint32_t bp, uint32_t bw, int x, int y, int w, int h);
 
 // the drawing backend: called by the register writes of gs.cpp
 void draw_vertex_kick(int reg, bool kick); // XYZ2, XYZF2 kick, XYZ3 and XYZF3 do not
 void draw_prim_changed();
 void draw_tex0_written(int ctx, uint64_t tex0);
-bool gs_display_rgba(std::vector<uint32_t> &px, int &w, int &h);
-extern uint64_t gs_pixels_drawn;
 void draw_report(FILE *f);
 extern uint64_t gs_prims_drawn, gs_prim_kinds[8], gs_vertices;

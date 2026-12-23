@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Tests of the display read of the GS for the two modes the game uses, with the register values the
-// game writes.
+// Tests of the display decode of the GS for the modes the game uses, with the register values the
+// game writes, and of the field the bridge shows for them. With a capture folder on the command
+// line the run saves frames the way the real binary does, and the capture test reads them back.
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
+#include "fakes/fake_gpu.h"
 #include "gs/gs_queue.h"
 #include "gs/gs_state.h"
+#include "renderer/r_gs_gpu.h"
 #include "shim.h"
+#include "sys/sys_gpu.h"
+#include "sys/sys_presenter.h"
+#include "sys/sys_soft_canvas.h"
 #include <cstdio>
 #include <cstdlib>
-#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,8 +31,44 @@ uint64_t k_vblank_count() {
     return g_fields;
 }
 
-static uint32_t c16(uint32_t r5, uint32_t g5, uint32_t b5) {
-    return r5 | g5 << 5 | b5 << 10 | 1u << 15;
+namespace renderer = dfs::renderer;
+namespace sys = dfs::sys;
+
+// The values of the game: circuit 2, 640 wide through MAGH 3, 448 high, 16 bit, FBW 10, interlaced.
+static constexpr uint64_t kGameDisplay = 0x001bf9ff018322a4ull;
+// The scissors of one field of 640 by 224 and of a whole frame of 640 by 448.
+static constexpr uint64_t kFieldScissor = 0x00df0000027f0000ull;
+static constexpr uint64_t kFrameScissor = 0x01bf0000027f0000ull;
+// DISPFB of the 16 bit frame buffers of the game: FBW 10 and PSM 16, with the base page in the low
+// bits.
+static constexpr uint64_t kDispfb16 = 0x11400;
+// The base pages of the two field buffers and of the frame buffer of the gradient.
+static constexpr uint64_t kLowPage = 0x00, kHighPage = 0x28, kGradientPage = 0x60;
+// The rows of the frame the gradient fills, and the width of the game frame.
+static constexpr int kGameWidth = 640, kGameRows = 448;
+// The rows of the gradient a unit run draws. A run that saves frames draws every row.
+static constexpr int kGradientUnitRows = 16;
+static int g_gradient_rows = kGradientUnitRows;
+
+// The device that serves the lists the bridge queues. The fake keeps the unit run free of pixels
+// and the soft device draws them when the run saves frames.
+static dfs::test::FakeGpuDevice g_fake(16384);
+static sys::SoftCanvasPresenter g_canvas;
+static sys::GpuDevice *g_device = &g_fake;
+
+/** The wait hook of the producer: replays whatever the bridge queued on the device of the run. */
+static void serve_device() {
+    sys::gpu_service(*g_device);
+}
+
+static void reg(int id, uint64_t val) {
+    const uint64_t pkt[] = {(1ull << 60) | 0x8001ull, 0xEull, val, static_cast<uint64_t>(id)};
+    gif_write(reinterpret_cast<const uint8_t *>(pkt), 2, 3);
+    dfs::gs::drain();
+}
+
+static uint32_t expand5(uint32_t v) {
+    return (v << 3) | (v >> 2);
 }
 
 // With a capture folder, a capture interval and a capture count on the command line the run saves
@@ -40,17 +81,41 @@ static void configure_capture(int argc, char **argv) {
     diag.capture_dir = argv[1];
     diag.capture_every = static_cast<uint32_t>(std::strtoul(argv[2], nullptr, 10));
     diag.capture_max = static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 10));
+    g_gradient_rows = kGameRows;
 }
 
-// Display sizes of any shape. Each one fills a million pixels, so the run mode sizes keeps them
-// out of the main run and CTest runs them as a test of their own.
+// Fills one frame buffer with a flat color through one sprite, the way the game clears a field.
+static void draw_solid(uint64_t frame, uint64_t scissor, uint64_t offset, uint32_t rgba, int rows) {
+    reg(R_FRAME_1, frame);
+    reg(R_SCISSOR_1, scissor);
+    reg(R_XYOFFSET_1, offset);
+    reg(R_PRIM, 6);
+    reg(R_RGBAQ, rgba);
+    reg(R_XYZ2, (1728ull << 4) | ((1936ull << 4) << 16));
+    reg(R_XYZ2, ((1728ull + 16) << 4) | (((1936ull + uint64_t(rows)) << 4) << 16));
+}
+
+// The game frame buffer of 16 bit with a blue gradient of one row per step, drawn row by row.
+static void draw_gradient() {
+    reg(R_FRAME_1, kGradientPage | (10ull << 16) | (uint64_t(PSMCT16) << 24));
+    reg(R_SCISSOR_1, kFrameScissor);
+    reg(R_ZBUF_1, 1ull << 32);
+    reg(R_XYOFFSET_1, 0);
+    reg(R_PRIM, 6);
+    for (int y = 0; y < g_gradient_rows; ++y) {
+        reg(R_RGBAQ, 0x80000000u | (expand5(uint32_t(y) & 31) << 16));
+        reg(R_XYZ2, uint64_t(y) << 20);
+        reg(R_XYZ2, (uint64_t(kGameWidth) << 4) | (uint64_t(y + 1) << 20));
+    }
+}
+
+// Display sizes of any shape. Each one is a target of a million pixels or more, so the run mode
+// sizes keeps them out of the main run and CTest runs them as a test of their own.
 static void odd_display_sizes() {
-    std::vector<uint32_t> px;
-    int w, h;
-    auto expand = [](unsigned v) { return (v << 3) | (v >> 2); };
+    renderer::GsDisplay d;
     // Arbitrary display sizes come out of the display registers, with no table of modes. The size
-    // is DW plus one over MAGH plus one by DH plus one over MAGV plus one, and the last pixel of
-    // the last line lands at the end of the frame.
+    // is DW plus one over MAGH plus one by DH plus one over MAGV plus one, and the bridge shows
+    // that rectangle of a target as wide as its pages.
     gs_pmode = 0x02;
     gs_smode2 = 0;
     struct Shape {
@@ -59,163 +124,97 @@ static void odd_display_sizes() {
     for (const Shape shape : {Shape{1337, 777, 21}, Shape{419, 1999, 7}}) {
         gs_dispfb[1] = (uint64_t(PSMCT16) << 15) | (uint64_t(shape.fbw) << 9);
         gs_display[1] = (uint64_t(shape.width - 1) << 32) | (uint64_t(shape.height - 1) << 44);
-        gs_px_write(PSMCT16, 0, shape.fbw, shape.width - 1, shape.height - 1, c16(5, 17, 29));
-        CHECK(gs_display_rgba(px, w, h));
-        CHECK(w == shape.width && h == shape.height);
-        CHECK(px.size() == size_t(shape.width) * size_t(shape.height));
-        CHECK(px.back() == (0xff000000u | expand(5) | expand(17) << 8 | expand(29) << 16));
+        CHECK(gs_display_decode(d));
+        CHECK(d.width == shape.width && d.height == shape.height && d.fbw == uint32_t(shape.fbw));
+        CHECK(!d.fields && d.x == 0 && d.y == 0 && d.psm == PSMCT16);
+        for (const int percent : {100, 200}) {
+            const sys::Rect source = renderer::display_source(d, percent);
+            CHECK(source.w == shape.width * percent / 100 &&
+                  source.h == shape.height * percent / 100);
+        }
+        renderer::gs_gpu_reset();
+        sys::gpu_service(g_fake);
+        sys::GpuDisplay shown;
+        dfs::gs::drain();
+        CHECK(renderer::gs_gpu_present(d, shown));
+        sys::gpu_service(g_fake);
+        const sys::Size target = g_fake.size_of(shown.target);
+        CHECK(target.w == shape.fbw * 64 && target.h >= shape.height);
+        CHECK(shown.source.w == shape.width && shown.source.h == shape.height);
     }
     // A width past the display span is refused, not wrapped.
     gs_display[1] = uint64_t(4095) << 32 | uint64_t(776) << 44;
-    CHECK(!gs_display_rgba(px, w, h));
+    CHECK(!gs_display_decode(d));
     gs_pmode = 0;
-    CHECK(!gs_display_rgba(px, w, h));
+    CHECK(!gs_display_decode(d));
 }
 
-// The values of the game: circuit 2, 640 wide through MAGH 3, 448 high, 16 bit, FBW 10, interlaced.
-static void interlaced_setup() {
+// The fields of the game: two buffers shown in turn, each half the frame, with the parity of the
+// field they hold from the base order or from the offset the draws recorded.
+static void game_fields() {
+    renderer::GsDisplay d;
     gs_pmode = 0x66;
     gs_smode2 = 3;
-    gs_display[1] = 0x001bf9ff018322a4ull;
-    gs_reg[R_SCISSOR_1] = 0x00df0000027f0000ull; // 640 by 224
+    gs_display[1] = kGameDisplay;
+    reg(R_SCISSOR_1, kFieldScissor);
+    gs_dispfb[1] = kDispfb16 | kLowPage;
+    CHECK(gs_display_decode(d));
+    CHECK(d.fields && d.width == kGameWidth && d.height == kGameRows / 2 && d.parity == 0);
+    CHECK(d.fbw == 10 && d.psm == PSMCT16 && d.fbp == kLowPage * 32);
+    gs_dispfb[1] = kDispfb16 | kHighPage;
+    CHECK(gs_display_decode(d));
+    CHECK(d.fields && d.parity == 1 && d.fbp == kHighPage * 32);
+    // A draw offset with a half pixel in Y names the field a buffer holds, whatever the base order.
+    draw_solid(kHighPage | (10ull << 16) | (uint64_t(PSMCT16) << 24), kFieldScissor,
+               (1728ull << 4) | ((1936ull << 4) << 32), 0x800000FFu, 16);
+    draw_solid(kLowPage | (10ull << 16) | (uint64_t(PSMCT16) << 24), kFieldScissor,
+               (1728ull << 4) | (((1936ull << 4) + 8) << 32), 0x8000FF00u, 16);
+    gs_dispfb[1] = kDispfb16 | kHighPage;
+    CHECK(gs_display_decode(d) && d.parity == 0);
+    gs_dispfb[1] = kDispfb16 | kLowPage;
+    CHECK(gs_display_decode(d) && d.parity == 1);
+    // The frame of a whole 448 lines is not a field.
+    reg(R_SCISSOR_1, kFrameScissor);
+    reg(R_SCISSOR_2, 0);
+    gs_dispfb[1] = kDispfb16 | kGradientPage;
+    CHECK(gs_display_decode(d));
+    CHECK(!d.fields && d.height == kGameRows && d.parity == 0);
+    // A 32 bit buffer is read as 32 bit.
+    gs_dispfb[1] = 0x01400 | 0x80;
+    CHECK(gs_display_decode(d) && d.psm == PSMCT32);
 }
 
-// Mode one: two field buffers at FBP 0 and 0x28, and the display base flips in turn.
-static void weave() {
-    interlaced_setup();
-    for (int y = 0; y < 224; ++y) {
-        for (int x = 0; x < 640; ++x) {
-            gs_px_write(PSMCT16, 0, 10, x, y, c16(31, 0, 0));         // buffer A is red
-            gs_px_write(PSMCT16, 0x28 * 32, 10, x, y, c16(0, 31, 0)); // buffer B is green
-        }
+static int test_main(int argc, char **argv) {
+    configure_capture(argc, argv);
+    sys::set_gpu_wait_hook(serve_device);
+    gs_init();
+    if (argc == 2 && std::string_view(argv[1]) == "sizes") {
+        odd_display_sizes();
+        return 0;
     }
-    std::vector<uint32_t> px;
-    int w, h;
-    gs_dispfb[1] = 0x11400;
-    CHECK(gs_display_rgba(px, w, h));
-    gs_dispfb[1] = 0x11428;
-    CHECK(gs_display_rgba(px, w, h));
-    CHECK(w == 640 && h == 448);
-    // the lower buffer on the even lines, the other on the odd lines
-    CHECK((px[0] & 0xFF) == 0xFF && ((px[0] >> 8) & 0xFF) == 0);
-    CHECK((px[640] & 0xFF) == 0 && ((px[640] >> 8) & 0xFF) == 0xFF);
-    CHECK((px[2 * 640 + 5] & 0xFF) == 0xFF && (px[447 * 640 + 7] >> 8 & 0xFF) == 0xFF);
-}
-
-// Modes two and three: a frame of 448 lines with no weave, the scanout of one row and the 32 bit
-// frame fast path.
-static void frame() {
-    interlaced_setup();
-    std::vector<uint32_t> px;
-    int w, h;
-    gs_reg[R_SCISSOR_1] = 0x01bf0000027f0000ull;
-    gs_reg[R_SCISSOR_2] = 0;
-    for (int y = 0; y < 448; ++y)
-        for (int x = 0; x < 640; ++x)
-            gs_px_write(PSMCT16, 0x60 * 32, 10, x, y, c16(0, 0, y & 31));
-    gs_dispfb[1] = 0x11000 | 0x60;
-    CHECK(gs_display_rgba(px, w, h));
-    CHECK(w == 640 && h == 448);
-    CHECK(((px[3 * 640] >> 16) & 0xFF) == ((3 & 31) << 3 | (3 & 31) >> 2));
-    CHECK(((px[300 * 640 + 9] >> 16) & 0xFF) == (((300 & 31) << 3) | ((300 & 31) >> 2)));
-    // Capture the blue gradient from the other circuit before modifying it.
+    // The renderer presents each field on the headless canvas, which replays the lists on its soft
+    // device, and a capture reads the display back from the same device.
+    g_device = &g_canvas.device();
+    sys::install_presenter(&g_canvas);
+    game_fields();
+    // The frame of the game with a gradient goes through the bridge: each field queues its present
+    // marker and the next one hands the finished display to the renderer, so the raster thread
+    // drains between fields.
     gs_pmode = 0x01;
-    gs_dispfb[0] = gs_dispfb[1];
-    gs_display[0] = gs_display[1];
-    CHECK(gs_display_rgba(px, w, h) && h == 448);
-    // Each field queues its readout and the next one hands the finished frame to the renderer, so
-    // the raster thread drains between fields.
-    for (int frame = 0; frame < 4; ++frame) {
+    gs_smode2 = 3;
+    gs_display[0] = kGameDisplay;
+    gs_dispfb[0] = kDispfb16 | kGradientPage;
+    draw_gradient();
+    const uint64_t lists = renderer::gs_gpu_counters().lists;
+    for (int frame = 0; frame < 3; ++frame) {
         ++g_fields;
         gs_vblank();
         dfs::gs::drain();
     }
-    // Distinct channels and halfwords catch a swapped row or lane during scanout.
-    for (int x = 0; x < 640; ++x)
-        gs_px_write(PSMCT16, 0x60 * 32, 10, x, 7, c16(x & 31, (x >> 1) & 31, (x >> 3) & 31));
-    CHECK(gs_display_rgba(px, w, h));
-    auto expand = [](unsigned v) { return (v << 3) | (v >> 2); };
-    for (int x = 0; x < 640; ++x)
-        CHECK(px[7 * 640 + x] == (0xff000000u | expand(x & 31) | expand((x >> 1) & 31) << 8 |
-                                  expand((x >> 3) & 31) << 16));
-    // mode three: 32-bit frame readback fast path
-    gs_px_write(PSMCT32, 0x80 * 32, 10, 17, 42, 0x80112233u);
-    gs_pmode = 0x66;
-    gs_dispfb[1] = 0x01400 | 0x80;
-    CHECK(gs_display_rgba(px, w, h));
-    CHECK(px[42 * 640 + 17] == 0xFF112233u);
-}
-
-// Mode four: XYOFFSET half-pixel parity tracks inverted buffer order and motion-adaptive bob. The
-// readout reads the first lines of the two field buffers, so only those carry the colours.
-static void bob() {
-    interlaced_setup();
-    for (int y = 0; y < 8; ++y) {
-        for (int x = 0; x < 640; ++x) {
-            gs_px_write(PSMCT16, 0, 10, x, y, c16(31, 0, 0));         // buffer A is red
-            gs_px_write(PSMCT16, 0x28 * 32, 10, x, y, c16(0, 31, 0)); // buffer B is green
-        }
-    }
-    std::vector<uint32_t> px;
-    int w, h;
-    gs_reg[R_SCISSOR_2] = 0;
-    gs_reg[R_COLCLAMP] = 1;
-    auto reg_write = [](int id, uint64_t val) {
-        const uint64_t pkt[] = {(1ull << 60) | 0x8001ull, 0xEull, val, static_cast<uint64_t>(id)};
-        gif_write(reinterpret_cast<const uint8_t *>(pkt), 2, 3);
-        dfs::gs::drain();
-    };
-    auto draw_field_solid = [&](uint64_t fbp_page, uint64_t ofy_frac, uint32_t rgba) {
-        reg_write(R_FRAME_1, fbp_page | (10ull << 16) | (uint64_t(PSMCT16) << 24));
-        reg_write(R_XYOFFSET_1, (1728ull << 4) | (((1936ull << 4) + ofy_frac) << 32));
-        reg_write(R_PRIM, 6);
-        reg_write(R_RGBAQ, rgba);
-        reg_write(R_XYZ2, (1728ull << 4) | ((1936ull << 4) << 16));
-        reg_write(R_XYZ2, ((1728ull + 16) << 4) | (((1936ull + 16) << 4) << 16));
-    };
-    // Lower FBP (0) gets odd half-offset (+8 = green), upper FBP (0x28) gets even half-offset (+0 =
-    // red).
-    draw_field_solid(0x28, 0, 0x800000FFu);
-    draw_field_solid(0x00, 8, 0x8000FF00u);
-    gs_dispfb[1] = 0x11428;
-    CHECK(gs_display_rgba(px, w, h));
-    gs_dispfb[1] = 0x11400;
-    CHECK(gs_display_rgba(px, w, h));
-    gs_dispfb[1] = 0x11428;
-    CHECK(gs_display_rgba(px, w, h));
-    gs_dispfb[1] = 0x11400;
-    CHECK(gs_display_rgba(px, w, h));
-    CHECK((px[2 * 640 + 4] & 0xFF) == 0xFF && ((px[2 * 640 + 4] >> 8) & 0xFF) == 0);
-    CHECK((px[3 * 640 + 4] & 0xFF) == 0 && ((px[3 * 640 + 4] >> 8) & 0xFF) == 0xFF);
-    // Moving odd field to blue triggers vertical bob on interpolated even line with zero red comb.
-    draw_field_solid(0x00, 8, 0x80FF0000u);
-    gs_dispfb[1] = 0x11400;
-    CHECK(gs_display_rgba(px, w, h));
-    CHECK(((px[2 * 640 + 4] >> 16) & 0xFF) == 0xFF && (px[2 * 640 + 4] & 0xFF) == 0);
-    CHECK(((px[3 * 640 + 4] >> 16) & 0xFF) == 0xFF && (px[3 * 640 + 4] & 0xFF) == 0);
+    CHECK(renderer::gs_gpu_counters().lists > lists);
     gs_pmode = 0;
-    CHECK(!gs_display_rgba(px, w, h));
-}
-
-// Each mode takes a good part of the CPU budget, so CTest runs them as tests of their own with the
-// mode on the command line. Without a mode, which is how the capture test runs it, every mode runs.
-static int test_main(int argc, char **argv) {
-    configure_capture(argc, argv);
-    gs_init();
-    const std::string_view mode = argc == 2 ? argv[1] : "";
-    if (mode == "sizes") {
-        odd_display_sizes();
-    } else if (mode == "weave") {
-        weave();
-    } else if (mode == "frame") {
-        frame();
-    } else if (mode == "bob") {
-        bob();
-    } else {
-        weave();
-        frame();
-        bob();
-    }
+    renderer::GsDisplay d;
+    CHECK(!gs_display_decode(d));
     return 0;
 }
 

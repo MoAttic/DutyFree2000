@@ -25,6 +25,8 @@ constexpr size_t kQuadwordBytes = 16;
 constexpr size_t kKindCount = 4;
 // The kinds the stats report. The barrier kind does no work, so it is left out.
 constexpr size_t kReportedKinds = kKindCount - 1;
+// How long a waiting producer sleeps before it runs the GPU wait hook again.
+constexpr auto kHookPoll = std::chrono::milliseconds(1);
 
 /** The kinds of work the guest thread hands to the raster thread. */
 enum class Kind : uint8_t { Gif, Priv, Present, Barrier };
@@ -53,10 +55,21 @@ struct Queue {
     std::atomic<uint64_t> kind_ns[kKindCount]{}, kind_items[kKindCount]{},
         kind_max_ns[kKindCount]{}, blocked_ns{0}, blocked_count{0}, gif_bytes{0};
     std::mutex frame_lock;
-    std::vector<uint32_t> frame;
+    sys::GpuDisplay frame;
     int frame_w = 0, frame_h = 0;
     bool frame_fresh = false;
 };
+
+/** Waits for a condition of the producer side in short steps. Between the steps it lets go of the
+ *  queue and runs the sys GPU wait hook, so a host whose guest thread owns the GPU serves the
+ *  device while it waits and the raster thread can finish a readback it blocks on. */
+template <class Done> void wait_serving(Queue &q, std::unique_lock<std::mutex> &guard, Done done) {
+    while (!q.wake_producer.wait_for(guard, kHookPoll, done)) {
+        guard.unlock();
+        sys::gpu_run_wait_hook();
+        guard.lock();
+    }
+}
 
 /** Returns the one queue. It is never destroyed, so a thread still blocked at process exit finds
  *  its state intact. */
@@ -149,7 +162,7 @@ uint64_t enqueue(Kind kind, int path, uint32_t offset, uint64_t value,
     };
     if (!room()) {
         const uint64_t waited_from = now_ns();
-        q.wake_producer.wait(guard, room);
+        wait_serving(q, guard, room);
         q.blocked_ns.fetch_add(now_ns() - waited_from, std::memory_order_relaxed);
         q.blocked_count.fetch_add(1, std::memory_order_relaxed);
     }
@@ -205,7 +218,7 @@ void drain() {
     Queue &q = queue();
     const uint64_t sequence = enqueue(Kind::Barrier, 0, 0, 0, {});
     std::unique_lock<std::mutex> guard(q.lock);
-    q.wake_producer.wait(guard, [&] { return q.done >= sequence; });
+    wait_serving(q, guard, [&] { return q.done >= sequence; });
 }
 
 void stop() {
@@ -267,32 +280,29 @@ uint64_t take_busy_ns() {
     return queue().busy_ns.exchange(0, std::memory_order_relaxed);
 }
 
-void publish_frame(std::span<const uint32_t> pixels, int width, int height) {
+void publish_frame(const sys::GpuDisplay &display, int width, int height) {
     Queue &q = queue();
     std::lock_guard<std::mutex> guard(q.frame_lock);
-    q.frame.assign(pixels.begin(), pixels.end());
+    q.frame = display;
     q.frame_w = width;
     q.frame_h = height;
     q.frame_fresh = true;
 }
 
-bool take_frame(const std::function<void(std::span<const uint32_t>, int, int)> &sink) {
+bool take_frame(const std::function<void(const sys::GpuDisplay &, int, int)> &sink) {
     Queue &q = queue();
-    std::vector<uint32_t> local;
+    sys::GpuDisplay display;
     int width = 0, height = 0;
     {
         std::lock_guard<std::mutex> guard(q.frame_lock);
         if (!q.frame_fresh)
             return false;
-        local.swap(q.frame);
+        display = q.frame;
         width = q.frame_w;
         height = q.frame_h;
         q.frame_fresh = false;
     }
-    sink(local, width, height);
-    std::lock_guard<std::mutex> guard(q.frame_lock);
-    if (q.frame.empty())
-        q.frame.swap(local);
+    sink(display, width, height);
     return true;
 }
 } // namespace dfs::gs
