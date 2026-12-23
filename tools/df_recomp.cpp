@@ -2,6 +2,7 @@
 #include "df_recomp.h"
 #include "chd.h"
 #include "df_vu1.h"
+#include "sys/sys_diagnostics.h"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -477,13 +478,13 @@ std::string env_text(const char *value) {
 
 /** Reads the build overrides from the process environment. */
 BuildEnv read_build_env() {
-    const char *env_no_run = std::getenv("TS_NO_RUN");
-    const char *env_keep = std::getenv("TS_KEEP_DISC");
-    const char *env_recomp = std::getenv("PS2_RECOMP");
-    const char *env_inc = std::getenv("TS_INC");
-    const char *env_jobs = std::getenv("JOBS");
-    const char *env_dir = std::getenv("PS2RECOMP_DIR");
-    const char *env_repo = std::getenv("PS2RECOMP_REPO");
+    const char *env_no_run = dfs::sys::host_env("TS_NO_RUN");
+    const char *env_keep = dfs::sys::host_env("TS_KEEP_DISC");
+    const char *env_recomp = dfs::sys::host_env("PS2_RECOMP");
+    const char *env_inc = dfs::sys::host_env("TS_INC");
+    const char *env_jobs = dfs::sys::host_env("JOBS");
+    const char *env_dir = dfs::sys::host_env("PS2RECOMP_DIR");
+    const char *env_repo = dfs::sys::host_env("PS2RECOMP_REPO");
     BuildEnv env;
     env.no_run = env_no_run && std::string_view(env_no_run) == "1";
     env.keep_disc = env_keep && std::string_view(env_keep) == "1";

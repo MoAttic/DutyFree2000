@@ -191,13 +191,12 @@ std::string read_file(const fs::path &path) {
 /** Reads the flags after the release action, tag and folder. Throws on an unknown or open flag. */
 std::map<std::string, std::string> parse_release_options(const std::vector<std::string> &args) {
     std::map<std::string, std::string> options;
-    for (size_t i = kReleaseHeadArgs; i < args.size(); ++i) {
+    for (size_t i = kReleaseHeadArgs; i < args.size(); i += 2) {
         bool known = std::find(std::begin(kReleaseFlags), std::end(kReleaseFlags), args[i]) !=
                      std::end(kReleaseFlags);
         if (!known || i + 1 >= args.size())
             throw std::runtime_error("Unknown or incomplete release option " + args[i]);
         options[args[i]] = args[i + 1];
-        ++i;
     }
     return options;
 }
