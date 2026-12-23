@@ -47,7 +47,7 @@ static void W(uint32_t a, uint32_t v) {
 }
 static bool missing(uint32_t id, uint32_t fn) {
     try {
-        cd_serve(id, fn, 0x1000, 0x20, 0x2000, 0x20, 0, 0);
+        cd_serve({id, fn, 0x1000, 0x20, 0x2000, 0x20, 0, 0});
     } catch (Missing &) {
         return true;
     }
@@ -118,37 +118,37 @@ int main(int argc, char **argv) {
 
     // init, answer all zero
     std::memset(ram + 0x2000, 0xAA, 16);
-    CHECK(cd_serve(0x80000592, 0, 0x1000, 4, 0x2000, 16, 0, 0));
+    CHECK(cd_serve({0x80000592, 0, 0x1000, 4, 0x2000, 16, 0, 0}));
     CHECK(R(0x2000) == 0 && R(0x200c) == 0);
     CHECK(missing(0x80000592, 1));
     // the callback thread stays open and fires nothing
     g_calls.clear();
-    CHECK(cd_serve(0x80000596, 1, 0, 0, 0, 0, 0x2dde80, 0x1ff3ec8));
+    CHECK(cd_serve({0x80000596, 1, 0, 0, 0, 0, 0x2dde80, 0x1ff3ec8}));
     CHECK(g_calls.empty() && cd_callback_fn() == 0x2dde80);
     CHECK(missing(0x80000596, 2));
     // disk ready 2, ncmd disk ready 2
-    CHECK(cd_serve(0x8000059a, 0, 0x1000, 4, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x8000059a, 0, 0x1000, 4, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 2);
-    CHECK(cd_serve(0x80000595, 0xe, 0, 0, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000595, 0xe, 0, 0, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 2);
     // S commands
-    CHECK(cd_serve(0x80000593, 3, 0, 0, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000593, 3, 0, 0, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 0x12);
-    CHECK(cd_serve(0x80000593, 4, 0, 0, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000593, 4, 0, 0, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 0);
-    CHECK(cd_serve(0x80000593, 0xc, 0, 0, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000593, 0xc, 0, 0, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 0x0a);
-    CHECK(cd_serve(0x80000593, 0x22, 0x1000, 4, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000593, 0x22, 0x1000, 4, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 1);
-    CHECK(cd_serve(0x80000593, 5, 0x1000, 4, 0x2000, 8, 0, 0));
+    CHECK(cd_serve({0x80000593, 5, 0x1000, 4, 0x2000, 8, 0, 0}));
     CHECK(R(0x2000) == 1 && R(0x2004) == 0);
-    CHECK(cd_serve(0x80000593, 0x16, 0, 0, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000593, 0x16, 0, 0, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 1);
-    CHECK(cd_serve(0x80000593, 6, 0, 0, 0x2000, 16, 0, 0));
+    CHECK(cd_serve({0x80000593, 6, 0, 0, 0x2000, 16, 0, 0}));
     CHECK(R(0x2000) == 1);
-    CHECK(cd_serve(0x80000593, 0x1a, 0, 0, 0x2000, 24, 0, 0));
+    CHECK(cd_serve({0x80000593, 0x1a, 0, 0, 0x2000, 24, 0, 0}));
     CHECK(R(0x2000) == 1);
-    CHECK(cd_serve(0x80000593, 1, 0, 0, 0x2000, 16, 0, 0));
+    CHECK(cd_serve({0x80000593, 1, 0, 0, 0x2000, 16, 0, 0}));
     CHECK(R(0x2000) == 1 && ram[0x2005] == 0x30 && ram[0x2006] == 0x15 && ram[0x2007] == 0x12 &&
           ram[0x2009] == 1 && ram[0x200b] == 0x04);
     CHECK(missing(0x80000593, 0x40));
@@ -161,7 +161,7 @@ int main(int argc, char **argv) {
     W(0x1010, 0x3000);
     W(0x3000, 77);
     W(0x3004, 88);
-    CHECK(cd_serve(0x80000595, 1, 0x1000, 0x18, 0, 0, 0x2de0e8, 0x1ff4140));
+    CHECK(cd_serve({0x80000595, 1, 0x1000, 0x18, 0, 0, 0x2de0e8, 0x1ff4140}));
     CHECK(ram[0x100003] == 21 && ram[0x100003 + 2048] == 22 && ram[0x100003 + 3 * 2048 - 1] == 23);
     CHECK(R(0x3000) == 0 && R(0x3004) == 0);
     CHECK(g_calls.size() == 1 && g_calls[0].addr == 0x2de0e8 && g_calls[0].a0 == 0x1ff4140);
@@ -170,12 +170,12 @@ int main(int argc, char **argv) {
     W(0x1004, 1);
     W(0x1008, 0x200000);
     std::memset(ram + 0x200000, 0x55, 2048);
-    CHECK(cd_serve(0x80000595, 1, 0x1000, 0x18, 0, 0, 0, 0));
+    CHECK(cd_serve({0x80000595, 1, 0x1000, 0x18, 0, 0, 0, 0}));
     CHECK(ram[0x200000] == 0 && ram[0x2007ff] == 0);
     // short send block
     bool thrown = false;
     try {
-        cd_serve(0x80000595, 1, 0x1000, 4, 0, 0, 0, 0);
+        cd_serve({0x80000595, 1, 0x1000, 4, 0, 0, 0, 0});
     } catch (Missing &) {
         thrown = true;
     }
@@ -191,31 +191,31 @@ int main(int argc, char **argv) {
     W(0x101c, 0);
     W(0x1020, 0xFFFFFFFFu);
     g_calls.clear();
-    CHECK(cd_serve(0x80000595, 0xf, 0x1000, 0x314, 0, 0, 0x2de0e8, 0x1));
+    CHECK(cd_serve({0x80000595, 0xf, 0x1000, 0x314, 0, 0, 0x2de0e8, 0x1}));
     CHECK(ram[0x300000] == 20 && ram[0x301000] == 25 && g_calls.size() == 1);
     // seek, standby, stop, pause finish with the end function
     for (uint32_t fn : {5u, 6u, 7u, 8u}) {
         g_calls.clear();
-        CHECK(cd_serve(0x80000595, fn, 0, 0, 0, 0, 0x2de0e8, 5));
+        CHECK(cd_serve({0x80000595, fn, 0, 0, 0, 0, 0x2de0e8, 5}));
         CHECK(g_calls.size() == 1);
     }
-    CHECK(cd_serve(0x80000595, 4, 0, 12, 0x2000, 8, 0, 0));
-    CHECK(cd_serve(0x80000595, 9, 0, 0x14, 0x2000, 4, 0, 0));
-    CHECK(cd_serve(0x80000595, 0xd, 0, 0x18, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000595, 4, 0, 12, 0x2000, 8, 0, 0}));
+    CHECK(cd_serve({0x80000595, 9, 0, 0x14, 0x2000, 4, 0, 0}));
+    CHECK(cd_serve({0x80000595, 0xd, 0, 0x18, 0x2000, 4, 0, 0}));
     CHECK(missing(0x80000595, 0x30));
     // search file by the library's own call: the game block at 0, the path at 0x20
     std::memset(ram + 0x4000, 0, 0x124);
     std::strcpy((char *)ram + 0x4020, "\\PAK\\MISC.PAK;1");
     W(0x4120, 0x4000);
-    CHECK(cd_serve(0x80000597, 0, 0x4000, 0x124, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000597, 0, 0x4000, 0x124, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 1 && R(0x4000) == 4096 && R(0x4004) == 20);
     CHECK(std::memcmp(ram + 0x4010, "MISC.PAK;1", 10) == 0);
     std::strcpy((char *)ram + 0x4020, "LONGFILENAME.PAK;1");
-    CHECK(cd_serve(0x80000597, 0, 0x4000, 0x124, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000597, 0, 0x4000, 0x124, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 1 && std::memcmp(ram + 0x4010, "LONGFILENAME.PA", 16) == 0);
     std::memset(ram + 0x4000, 0, 0x124);
     std::strcpy((char *)ram + 0x4020, "\\PAK\\NONE.PAK;1");
-    CHECK(cd_serve(0x80000597, 0, 0x4000, 0x124, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000597, 0, 0x4000, 0x124, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 0);
     uint32_t sz = 0, lsn = 0;
     CHECK(cd_find_file("cdrom0:\\SYSTEM.CNF;1", &sz, &lsn, nullptr) && sz == 5 && lsn == 22);
@@ -226,7 +226,8 @@ int main(int argc, char **argv) {
     const char *rom = "rom0:ROMVER";
     W(0x5000, 1);
     std::strcpy((char *)ram + 0x5004, rom);
-    CHECK(cd_serve(0x80000001, 0, 0x5000, 4 + std::strlen(rom) + 1, 0x2000, 4, 0, 0));
+    CHECK(cd_serve(
+        {0x80000001, 0, 0x5000, static_cast<uint32_t>(4 + std::strlen(rom) + 1), 0x2000, 4, 0, 0}));
     int fd = (int)R(0x2000);
     CHECK(fd >= 3);
     W(0x5000, (uint32_t)fd);
@@ -234,32 +235,32 @@ int main(int argc, char **argv) {
     W(0x5008, 32);
     W(0x500c, 0x7000);
     g_calls.clear();
-    CHECK(cd_serve(0x80000001, 2, 0x5000, 0x10, 0x2000, 4, 0x2d3800, 0x1ff05c0));
+    CHECK(cd_serve({0x80000001, 2, 0x5000, 0x10, 0x2000, 4, 0x2d3800, 0x1ff05c0}));
     CHECK(R(0x2000) == 14 && std::memcmp(ram + 0x6000, "0200", 4) == 0 && g_calls.size() == 1);
-    CHECK(cd_serve(0x80000001, 2, 0x5000, 0x10, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000001, 2, 0x5000, 0x10, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 0);
     W(0x5000, (uint32_t)fd);
     W(0x5004, 0);
     W(0x5008, 2);
-    CHECK(cd_serve(0x80000001, 4, 0x5000, 12, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000001, 4, 0x5000, 12, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 14);
     W(0x5000, (uint32_t)fd);
-    CHECK(cd_serve(0x80000001, 1, 0x5000, 4, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000001, 1, 0x5000, 4, 0x2000, 4, 0, 0}));
     CHECK(R(0x2000) == 0);
-    CHECK(cd_serve(0x80000001, 1, 0x5000, 4, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000001, 1, 0x5000, 4, 0x2000, 4, 0, 0}));
     CHECK((int)R(0x2000) < 0);
     // File I/O cannot create loose memory card saves.
     W(0x5000, 0x602);
     std::strcpy((char *)ram + 0x5004, "mc0:SAVE1");
-    CHECK(cd_serve(0x80000001, 0, 0x5000, 20, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000001, 0, 0x5000, 20, 0x2000, 4, 0, 0}));
     CHECK((int)R(0x2000) == -2);
     CHECK(missing(0x80000001, 9));
 
     // STREAM is routed by the sound server, not this CD server.
-    CHECK(!cd_serve(0x534a4521, 0x8020, 0, 0, 0, 0, 0, 0));
+    CHECK(!cd_serve({0x534a4521, 0x8020, 0, 0, 0, 0, 0, 0}));
     // a server that is not the CD's is left to the caller
-    CHECK(!cd_serve(0x80000100, 1, 0, 0, 0, 0, 0, 0));
-    CHECK(!cd_serve(0x80000701, 1, 0, 0, 0, 0, 0, 0));
+    CHECK(!cd_serve({0x80000100, 1, 0, 0, 0, 0, 0, 0}));
+    CHECK(!cd_serve({0x80000701, 1, 0, 0, 0, 0, 0, 0}));
 
     // A contiguous load is one read of the image, not one seek and read per sector.
     {

@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "client/in_public.h"
+#include "iop/iop_call.h"
 
-// Script entries are frame based: `from:hold:input`, with `+` for buttons.
-// Axes are `lx=0..255`, `ly=0..255`, `rx=0..255`, `ry=0..255`.
+/**
+ * Starts the pad server and hooks its refresh to the vertical blank. The list is a script of frame
+ * based entries `from:hold:input`, with `+` for buttons and axes `lx=0..255`, `ly=0..255`,
+ * `rx=0..255` and `ry=0..255`. It returns the number of entries.
+ */
 int pad_init(const char *list, const char *window = nullptr);
-bool pad_serve(uint32_t id, uint32_t fn, uint32_t send, uint32_t ssize, uint32_t recv,
-               uint32_t rsize);
+/** Serves a call of a pad or multitap server and tells whether the id belongs to them. */
+bool pad_serve(const IopCall &call);
+/** Refreshes the pad buffers of every open port for the new field. */
 void pad_tick();

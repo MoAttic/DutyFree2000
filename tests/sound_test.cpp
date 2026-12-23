@@ -38,11 +38,11 @@ static bool sd_call(uint32_t fn, uint32_t a0 = 0, uint32_t a1 = 0, uint32_t a2 =
     wr(0x100c, a2);
     wr(0x1010, a3);
     wr(0x1014, a4);
-    return sound_serve(0x80000701, fn, 0x1000, 64, 0x1000, 16, 0, 0);
+    return sound_serve({0x80000701, fn, 0x1000, 64, 0x1000, 16, 0, 0});
 }
 static bool stream_call(uint32_t fn, uint32_t send = 0x1000, uint32_t ssize = 16,
                         uint32_t recv = 0x1000, uint32_t rsize = 64) {
-    return sound_serve(0x534a4521, fn, send, ssize, recv, rsize, 0, 0);
+    return sound_serve({0x534a4521, fn, send, ssize, recv, rsize, 0, 0});
 }
 
 static int test_main() {
@@ -106,8 +106,8 @@ static int test_main() {
     CHECK(sd_call(0x80f0, 1, 1));
     CHECK(rd(0x1000) == 0);
     std::memset(g_ram + 0x2000, 0x33, 64);
-    CHECK(sound_serve(0x80000701, 0x8130, 0x2000, 64, 0x1000, 64, 0, 0));
-    CHECK(sound_serve(0x80000701, 0x8140, 0x2000, 64, 0x3000, 64, 0, 0));
+    CHECK(sound_serve({0x80000701, 0x8130, 0x2000, 64, 0x1000, 64, 0, 0}));
+    CHECK(sound_serve({0x80000701, 0x8140, 0x2000, 64, 0x3000, 64, 0, 0}));
     CHECK(g_ram[0x3000] == 0x33);
     CHECK(sd_call(0xe620, 0));
 
@@ -158,7 +158,7 @@ static int test_main() {
         missing = true;
     }
     CHECK(missing);
-    CHECK(!sound_serve(0x12345678, 1, 0, 0, 0, 0, 0, 0));
+    CHECK(!sound_serve({0x12345678, 1, 0, 0, 0, 0, 0, 0}));
     return 0;
 }
 

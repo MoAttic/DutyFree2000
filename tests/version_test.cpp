@@ -79,19 +79,19 @@ static void read_romver(char out[15]) {
     const char *rom = "rom0:ROMVER";
     wr32(0x5000, 1);
     std::strcpy((char *)g_ram + 0x5004, rom);
-    CHECK(cd_serve(0x80000001, 0, 0x5000, (uint32_t)(4 + std::strlen(rom) + 1), 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000001, 0, 0x5000, (uint32_t)(4 + std::strlen(rom) + 1), 0x2000, 4, 0, 0}));
     int fd = (int)rd32(0x2000);
     CHECK(fd >= 3);
     wr32(0x5000, (uint32_t)fd);
     wr32(0x5004, 0x6000);
     wr32(0x5008, 14);
     wr32(0x500c, 0);
-    CHECK(cd_serve(0x80000001, 2, 0x5000, 0x10, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000001, 2, 0x5000, 0x10, 0x2000, 4, 0, 0}));
     CHECK(rd32(0x2000) == 14);
     std::memcpy(out, g_ram + 0x6000, 14);
     out[14] = 0;
     wr32(0x5000, (uint32_t)fd);
-    CHECK(cd_serve(0x80000001, 1, 0x5000, 4, 0x2000, 4, 0, 0));
+    CHECK(cd_serve({0x80000001, 1, 0x5000, 4, 0x2000, 4, 0, 0}));
 }
 
 int main(int argc, char **argv) {

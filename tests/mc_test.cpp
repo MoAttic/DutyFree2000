@@ -41,7 +41,7 @@ static void W(uint32_t a, uint32_t v) {
 static const uint32_t S = 0x1000, RV = 0x2000;
 static int32_t call(uint32_t fn, uint32_t endfn = 0) {
     W(RV, 0xdeadbeef);
-    mc_serve(0x80000400, fn, S, 0x500, RV, 0x100, endfn, 0x77);
+    mc_serve({0x80000400, fn, S, 0x500, RV, 0x100, endfn, 0x77});
     return (int32_t)R(RV);
 }
 static void name(const char *n) {
@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
     CHECK(mkdtemp(card.data()));
     CHECK(mc_set_dir(card.c_str()));
     mc_reset_state();
-    CHECK(!mc_serve(0x80000100, 1, S, 4, RV, 4, 0, 0));
+    CHECK(!mc_serve({0x80000100, 1, S, 4, RV, 4, 0, 0}));
     // init: result 0 and versions above the 0x205 and 0x206 the program wants
     call(0xfe);
     CHECK(R(RV) == 0 && R(RV + 4) > 0x205 && R(RV + 8) > 0x206);

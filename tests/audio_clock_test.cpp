@@ -55,6 +55,35 @@ void cadence_has_zero_drift() {
                 (unsigned long long)pal.frames());
 }
 
+constexpr uint64_t kOddRateFastHz = 984;
+constexpr uint64_t kOddRateSlowHz = 37;
+constexpr uint64_t kOddRateSeconds = 10;
+
+// A dynamic tick rate that is neither NTSC nor PAL still owes exact frames: the running total
+// after every tick is the floor of the ideal total, and a whole number of seconds is exact.
+void cadence_follows_arbitrary_rates() {
+    for (uint64_t hz : {kOddRateFastHz, kOddRateSlowHz}) {
+        TickCadence cadence(kRate, hz, 1);
+        const uint64_t ticks = hz * kOddRateSeconds;
+        for (uint64_t tick = 1; tick <= ticks; ++tick) {
+            const size_t frames = cadence.next();
+            assert(frames == kRate / hz || frames == kRate / hz + 1);
+            assert(cadence.frames() == tick * kRate / hz);
+        }
+        assert(cadence.frames() == kOddRateSeconds * kRate && cadence.remainder() == 0);
+    }
+    // The same rates given as a period in nanoseconds use the rate of one over the period.
+    for (uint64_t hz : {kOddRateFastHz, kOddRateSlowHz}) {
+        const uint64_t period_ns = TickCadence::kNsPerSecond / hz;
+        TickCadence cadence = TickCadence::for_period_ns(kRate, period_ns);
+        const uint64_t ticks = hz * kOddRateSeconds;
+        for (uint64_t tick = 1; tick <= ticks; ++tick) {
+            cadence.next();
+            assert(cadence.frames() == tick * kRate * period_ns / TickCadence::kNsPerSecond);
+        }
+    }
+}
+
 void resamples_by_the_nominal_ratio() {
     std::vector<int16_t> ramp(2 * 64), out(2 * 4);
     for (int i = 0; i < 64; ++i)
@@ -118,6 +147,7 @@ void resets_on_pause_and_clear() {
 
 static int test_main() {
     cadence_has_zero_drift();
+    cadence_follows_arbitrary_rates();
     resamples_by_the_nominal_ratio();
     resets_on_pause_and_clear();
     std::printf("audio clock ok\n");

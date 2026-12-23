@@ -46,11 +46,11 @@ static bool sd_call(uint32_t fn, uint32_t a0 = 0, uint32_t a1 = 0, uint32_t a2 =
     wr32(0x100c, a2);
     wr32(0x1010, a3);
     wr32(0x1014, a4);
-    return sound_serve(0x80000701, fn, 0x1000, 64, 0x1000, 16, 0, 0);
+    return sound_serve({0x80000701, fn, 0x1000, 64, 0x1000, 16, 0, 0});
 }
 static bool stream_call(uint32_t fn, uint32_t send = 0x1000, uint32_t ssize = 16,
                         uint32_t recv = 0x1000, uint32_t rsize = 64) {
-    return sound_serve(0x534a4521, fn, send, ssize, recv, rsize, 0, 0);
+    return sound_serve({0x534a4521, fn, send, ssize, recv, rsize, 0, 0});
 }
 
 static void make_adpcm_block(uint8_t blk[16], uint8_t filter, uint8_t shift, uint8_t flags,

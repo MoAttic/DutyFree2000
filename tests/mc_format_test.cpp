@@ -36,7 +36,7 @@ void start(unsigned port = 0, const char *name = "") {
     std::strcpy(reinterpret_cast<char *>(memory + packet + 20), name);
 }
 int call(unsigned fn) {
-    assert(mc_serve(0x80000400, fn, packet, 1280, result, 16, 0, 0));
+    assert(mc_serve({0x80000400, fn, packet, 1280, result, 16, 0, 0}));
     return int32_t(word(memory + result));
 }
 unsigned info(unsigned port, bool formatted = true) {
@@ -297,13 +297,13 @@ int main(int argc, char **argv) {
     // Windows defaults memcards under LOCALAPPDATA/DutyFree2000/memcards so read-only Program Files
     // boots cleanly.
     fs::path fake_lad = root / "local_app_data";
-    assert(mc_resolve_dir(nullptr, fake_lad.c_str(), true) ==
+    assert(mc_resolve_dir({nullptr, fake_lad.c_str(), true}) ==
            fake_lad / "DutyFree2000" / "memcards");
-    assert(mc_resolve_dir("", fake_lad.c_str(), true) == fake_lad / "DutyFree2000" / "memcards");
-    assert(mc_resolve_dir("/custom/mc", fake_lad.c_str(), true) == fs::path("/custom/mc"));
-    assert(mc_resolve_dir(nullptr, nullptr, true) == fs::path("memcards"));
-    assert(mc_resolve_dir(nullptr, "", true) == fs::path("memcards"));
-    assert(mc_resolve_dir(nullptr, fake_lad.c_str(), false) == fs::path("memcards"));
+    assert(mc_resolve_dir({"", fake_lad.c_str(), true}) == fake_lad / "DutyFree2000" / "memcards");
+    assert(mc_resolve_dir({"/custom/mc", fake_lad.c_str(), true}) == fs::path("/custom/mc"));
+    assert(mc_resolve_dir({nullptr, nullptr, true}) == fs::path("memcards"));
+    assert(mc_resolve_dir({nullptr, "", true}) == fs::path("memcards"));
+    assert(mc_resolve_dir({nullptr, fake_lad.c_str(), false}) == fs::path("memcards"));
 
     // Portable mode keeps settings and memcards beside the executable whenever portable.txt exists.
     fs::path portable_root = root / "portable_dir";
@@ -316,30 +316,31 @@ int main(int argc, char **argv) {
     assert(dfs::sys::resolve_portable_dir(edition).empty());
     assert(dfs::sys::write_atomic(edition / "version.json", "{}"));
     assert(dfs::sys::resolve_preferences_dir(edition, profile) == edition);
-    assert(mc_resolve_dir(nullptr, nullptr, false, dfs::sys::resolve_portable_dir(edition)) ==
+    assert(mc_resolve_dir({nullptr, nullptr, false, dfs::sys::resolve_portable_dir(edition)}) ==
            edition / "user" / "memcards");
     auto detected_portable = dfs::sys::resolve_portable_dir(portable_root);
     assert(detected_portable == portable_root);
     assert(dfs::sys::resolve_preferences_dir(portable_root, profile) == portable_root);
-    assert(mc_resolve_dir(nullptr, fake_lad.c_str(), true, detected_portable) ==
+    assert(mc_resolve_dir({nullptr, fake_lad.c_str(), true, detected_portable}) ==
            portable_root / "user" / "memcards");
-    assert(mc_resolve_dir(nullptr, nullptr, false, detected_portable) ==
+    assert(mc_resolve_dir({nullptr, nullptr, false, detected_portable}) ==
            portable_root / "user" / "memcards");
-    assert(mc_resolve_dir("/custom/mc", fake_lad.c_str(), true, detected_portable) ==
+    assert(mc_resolve_dir({"/custom/mc", fake_lad.c_str(), true, detected_portable}) ==
            fs::path("/custom/mc"));
 
     // Linux non-portable installs default memcards under writable
     // XDG_DATA_HOME/dutyfree2000/memcards.
     fs::path fake_xdg = root / "xdg_data_home";
     fs::path fake_home = root / "fake_home";
-    assert(mc_resolve_dir(nullptr, nullptr, false, {}, fake_xdg.c_str(), fake_home.c_str()) ==
+    assert(mc_resolve_dir({nullptr, nullptr, false, {}, fake_xdg.c_str(), fake_home.c_str()}) ==
            fake_xdg / "dutyfree2000" / "memcards");
-    assert(mc_resolve_dir("", nullptr, false, {}, "", fake_home.c_str()) ==
+    assert(mc_resolve_dir({"", nullptr, false, {}, "", fake_home.c_str()}) ==
            fake_home / ".local" / "share" / "dutyfree2000" / "memcards");
-    assert(mc_resolve_dir("/custom/linux/mc", nullptr, false, {}, fake_xdg.c_str(),
-                          fake_home.c_str()) == fs::path("/custom/linux/mc"));
-    assert(mc_resolve_dir(nullptr, nullptr, false, detected_portable, fake_xdg.c_str(),
-                          fake_home.c_str()) == portable_root / "user" / "memcards");
+    assert(mc_resolve_dir(
+               {"/custom/linux/mc", nullptr, false, {}, fake_xdg.c_str(), fake_home.c_str()}) ==
+           fs::path("/custom/linux/mc"));
+    assert(mc_resolve_dir({nullptr, nullptr, false, detected_portable, fake_xdg.c_str(),
+                           fake_home.c_str()}) == portable_root / "user" / "memcards");
 
     fs::path readonly_install = root / "program_files_ro";
     fs::create_directories(readonly_install);
@@ -347,7 +348,7 @@ int main(int argc, char **argv) {
                     fs::perm_options::replace);
     auto saved_cwd = fs::current_path();
     fs::current_path(readonly_install);
-    auto win_cards = mc_resolve_dir(nullptr, fake_lad.c_str(), true);
+    auto win_cards = mc_resolve_dir({nullptr, fake_lad.c_str(), true});
     assert(mc_set_dir(win_cards.c_str()));
     assert(fs::is_regular_file(fake_lad / "DutyFree2000" / "memcards" / "mc0.ps2"));
     assert(!fs::exists(readonly_install / "memcards"));

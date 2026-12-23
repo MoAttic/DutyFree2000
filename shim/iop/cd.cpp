@@ -12,88 +12,144 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
+/** Sector and frame sizes of the disc formats, in bytes. */
+static constexpr uint32_t kSectorBytes = 2048;
+static constexpr uint32_t kRawFrameBytes = 2352;
+static constexpr uint32_t kMode1UserOffsetBytes = 16;
+static constexpr uint32_t kMode2UserOffsetBytes = 24;
+/** Bytes read from the start of an image to tell a raw dump from a plain one. */
+static constexpr size_t kRawProbeBytes = 32;
+static constexpr size_t kRawSyncEndIndex = 11;
+static constexpr size_t kRawModeIndex = 15;
+static constexpr uint8_t kRawSyncByte = 0xFF;
+static constexpr uint8_t kRawMode1 = 1;
+/** Bytes of a record date in the file lookup. */
+static constexpr size_t kDateBytes = 8;
+/** Bytes of a date inside an ISO 9660 directory record. */
+static constexpr size_t kIsoDateBytes = 7;
+/** Layout of the ISO 9660 volume descriptor and directory records, in bytes. */
+static constexpr uint32_t kIsoDescriptorLsn = 16;
+static constexpr char kIsoMagic[] = "CD001";
+static constexpr size_t kIsoMagicOffsetBytes = 1;
+static constexpr size_t kIsoRootRecordOffsetBytes = 156;
+static constexpr size_t kIsoLbaOffsetBytes = 2;
+static constexpr size_t kIsoSizeOffsetBytes = 10;
+static constexpr size_t kIsoDateOffsetBytes = 18;
+static constexpr size_t kIsoFlagsOffsetBytes = 25;
+static constexpr size_t kIsoNameLenOffsetBytes = 32;
+static constexpr size_t kIsoNameOffsetBytes = 33;
+static constexpr uint8_t kIsoDirFlag = 2;
+/** Prefixes and suffixes that a disc path may carry. */
+static constexpr std::string_view kCdromPrefix = "cdrom0:";
+static constexpr std::string_view kVersionSuffix = ";1";
+/** Region names kept by the shim. */
+static constexpr const char *kRegionEu = "eu";
+static constexpr const char *kRegionUs = "us";
+/** ROMVER strings of the European and the American console. */
+static constexpr const char *kRomverEu = "0200EC20040614";
+static constexpr const char *kRomverUs = "0200AC20040614";
+static constexpr uint32_t kRomverBytes = 14;
+/** Lines the CD log prints before it needs the diagnostics switch. */
+static constexpr int kLogLines = 80;
+
 static FILE *g_disc;
 
-// Loose files have stable sector addresses beyond the image for the life of a mount.
+/** One file of the loose disc with its path, size and origin. */
+struct LooseExtent {
+    std::string path;
+    uint32_t size;
+    bool override_file;
+};
+
+/** Loose files have stable sector addresses beyond the image for the life of a mount. */
 struct LooseDisc {
     CdModLookup mod;
     std::filesystem::path base;
-    struct Extent {
-        std::string path;
-        uint32_t size;
-        bool override_file;
-    };
-    std::map<uint32_t, Extent> extents;
+    std::map<uint32_t, LooseExtent> extents;
     std::map<std::string, uint32_t> addresses;
     uint32_t next = 1;
     // Keep only the current stream open, even for a fully extracted disc.
     dfs::sys::Asset stream{nullptr, std::fclose};
     uint32_t current = 0;
 
-    uint32_t read(uint32_t start, const Extent &asset, uint32_t lsn, uint32_t n, uint8_t *dst) {
-        uint64_t offset = uint64_t(lsn - start) * 2048;
-        std::memset(dst, 0, size_t(n) * 2048);
+    /** Reads sectors of one loose file into dst and returns the count that came from the file. */
+    uint32_t read(uint32_t start, const LooseExtent &asset, uint32_t lsn, uint32_t n,
+                  uint8_t *dst) {
+        uint64_t offset = uint64_t(lsn - start) * kSectorBytes;
+        std::memset(dst, 0, size_t(n) * kSectorBytes);
         if (offset >= asset.size)
             return 0;
         if (current != start) {
             stream = asset.override_file ? mod(asset.path) : dfs::sys::open_asset(base, asset.path);
             current = start;
         }
-        if (!stream || fseeko64(stream.get(), offset, SEEK_SET))
+        if (!stream || fseeko64(stream.get(), static_cast<int64_t>(offset), SEEK_SET))
             return 0;
-        auto bytes = std::min<uint64_t>(uint64_t(n) * 2048, asset.size - offset);
+        auto bytes = std::min<uint64_t>(uint64_t(n) * kSectorBytes, asset.size - offset);
         auto count = std::fread(dst, 1, bytes, stream.get());
-        return count == bytes ? (count + 2047) / 2048 : count / 2048;
+        return static_cast<uint32_t>(count == bytes ? (count + kSectorBytes - 1) / kSectorBytes
+                                                    : count / kSectorBytes);
     }
 
+    /** Opens a path and gives it a sector range, or returns the end iterator when it is absent. */
+    std::map<std::string, uint32_t>::iterator add(const std::string &path) {
+        auto file = mod ? mod(path) : dfs::sys::Asset(nullptr, std::fclose);
+        bool override_file = bool(file);
+        if (!file && !base.empty())
+            file = dfs::sys::open_asset(base, path);
+        if (!file)
+            return addresses.end();
+        if (fseeko64(file.get(), 0, SEEK_END))
+            throw std::runtime_error("Cannot seek disc asset");
+        auto length = ftello64(file.get());
+        if (length < 0 || length > UINT32_MAX)
+            throw std::runtime_error("Invalid disc asset size");
+        auto sectors = std::max<int64_t>(1, (length + kSectorBytes - 1) / kSectorBytes);
+        if (sectors >= UINT32_MAX - next)
+            throw std::runtime_error("Disc address space exhausted");
+        auto at = addresses.emplace(path, next).first;
+        extents.emplace(next, LooseExtent{path, static_cast<uint32_t>(length), override_file});
+        stream = std::move(file);
+        current = next;
+        next += static_cast<uint32_t>(sectors);
+        return at;
+    }
+
+    /** Looks a path up and fills its size, start sector and date when the caller wants them. */
     bool find(const std::string &path, uint32_t *size, uint32_t *lsn, uint8_t *date) {
         auto address = addresses.find(path);
-        if (address == addresses.end()) {
-            auto file = mod ? mod(path) : dfs::sys::Asset(nullptr, std::fclose);
-            bool override_file = bool(file);
-            if (!file && !base.empty())
-                file = dfs::sys::open_asset(base, path);
-            if (!file)
-                return false;
-            if (fseeko64(file.get(), 0, SEEK_END))
-                throw std::runtime_error("Cannot seek disc asset");
-            auto length = ftello64(file.get());
-            if (length < 0 || length > UINT32_MAX)
-                throw std::runtime_error("Invalid disc asset size");
-            auto sectors = std::max<int64_t>(1, (length + 2047) / 2048);
-            if (sectors >= UINT32_MAX - next)
-                throw std::runtime_error("Disc address space exhausted");
-            address = addresses.emplace(path, next).first;
-            extents.emplace(next, Extent{path, static_cast<uint32_t>(length), override_file});
-            stream = std::move(file);
-            current = next;
-            next += sectors;
-        }
+        if (address == addresses.end())
+            address = add(path);
+        if (address == addresses.end())
+            return false;
         if (lsn)
             *lsn = address->second;
         if (size)
             *size = extents.at(address->second).size;
         if (date)
-            std::memset(date, 0, 8);
+            std::memset(date, 0, kDateBytes);
         return true;
     }
 };
 static LooseDisc loose;
-static long g_sector = 2048,
-            g_user = 0; // a raw dump of 2352 byte sectors is read through its user data
+// A raw dump of 2352 byte sectors is read through its user data.
+static uint32_t g_sector = kSectorBytes;
+static uint32_t g_user = 0;
 static uint64_t g_file_reads = 0;
 static std::string g_region;
 
+/** Tells whether a region word names the European console. */
 static bool is_eu_region(const char *r) {
     if (!r || !*r)
         return false;
     std::string s(r);
     for (auto &c : s)
         c = (char)std::tolower((unsigned char)c);
-    return s == "eu" || s == "pal" || s == "ec";
+    return s == kRegionEu || s == "pal" || s == "ec";
 }
 
 void cd_set_region(const char *region) {
@@ -101,13 +157,53 @@ void cd_set_region(const char *region) {
         g_region.clear();
         return;
     }
-    g_region = is_eu_region(region) ? "eu" : "us";
+    g_region = is_eu_region(region) ? kRegionEu : kRegionUs;
 }
 
 const char *cd_romver() {
-    if (!g_region.empty())
-        return g_region == "eu" ? "0200EC20040614" : "0200AC20040614";
-    return "0200AC20040614";
+    if (!g_region.empty() && g_region == kRegionEu)
+        return kRomverEu;
+    return kRomverUs;
+}
+
+/** Switches to raw frame reads when the image starts like a raw 2352 byte dump. */
+static void probe_raw_image() {
+    uint8_t h[kRawProbeBytes] = {0};
+    if (std::fread(h, 1, sizeof h, g_disc) == sizeof h && h[0] == 0 && h[kRawSyncEndIndex] == 0 &&
+        h[1] == kRawSyncByte) {
+        g_sector = kRawFrameBytes;
+        g_user = h[kRawModeIndex] == kRawMode1 ? kMode1UserOffsetBytes : kMode2UserOffsetBytes;
+    }
+}
+
+/** Opens an image file and reserves loose sector addresses behind it. */
+static bool open_image(const char *path) {
+    g_disc = std::fopen(path, "rb");
+    if (!g_disc)
+        return false;
+    probe_raw_image();
+    if (loose.mod) {
+        auto bytes = std::filesystem::file_size(path);
+        if (bytes / g_sector >= UINT32_MAX - 1)
+            return false;
+        loose.next = static_cast<uint32_t>(bytes / g_sector + 1);
+    }
+    return true;
+}
+
+/** Reads the region from the boot file of the disc when no region was set. */
+static void detect_region_from_disc() {
+    uint32_t sz = 0, lsn = 0;
+    if (!cd_find_file("SYSTEM.CNF", &sz, &lsn, nullptr) || sz == 0)
+        return;
+    uint8_t buf[kSectorBytes]{};
+    if (cd_read_sectors(lsn, 1, buf) != 1)
+        return;
+    std::string cnf((const char *)buf, sz < sizeof buf ? sz : sizeof buf);
+    if (cnf.find("SLES_") != std::string::npos || cnf.find("PAL") != std::string::npos)
+        g_region = kRegionEu;
+    else if (cnf.find("SLUS_") != std::string::npos || cnf.find("NTSC") != std::string::npos)
+        g_region = kRegionUs;
 }
 
 bool cd_open(const char *path, CdModLookup mod) {
@@ -116,50 +212,40 @@ bool cd_open(const char *path, CdModLookup mod) {
     g_disc = nullptr;
     loose = {};
     loose.mod = std::move(mod);
-    g_sector = 2048;
+    g_sector = kSectorBytes;
     g_user = 0;
     if (std::filesystem::is_directory(path)) {
         loose.base = path;
-    } else {
-        g_disc = std::fopen(path, "rb");
-        if (!g_disc)
-            return false;
-        uint8_t h[32] = {0};
-        if (std::fread(h, 1, 32, g_disc) == 32 && h[0] == 0 && h[11] == 0 && h[1] == 0xFF) {
-            g_sector = 2352;
-            g_user = h[15] == 1 ? 16 : 24;
-        }
-        if (loose.mod) {
-            auto bytes = std::filesystem::file_size(path);
-            if (bytes / g_sector >= UINT32_MAX - 1)
-                return false;
-            loose.next = static_cast<uint32_t>(bytes / g_sector + 1);
-        }
+    } else if (!open_image(path)) {
+        return false;
     }
-    if (g_region.empty()) {
-        uint32_t sz = 0, lsn = 0;
-        if (cd_find_file("SYSTEM.CNF", &sz, &lsn, nullptr) && sz > 0) {
-            uint8_t buf[2048]{};
-            if (cd_read_sectors(lsn, 1, buf) == 1) {
-                std::string cnf((const char *)buf, sz < sizeof buf ? sz : sizeof buf);
-                if (cnf.find("SLES_") != std::string::npos || cnf.find("PAL") != std::string::npos)
-                    g_region = "eu";
-                else if (cnf.find("SLUS_") != std::string::npos ||
-                         cnf.find("NTSC") != std::string::npos)
-                    g_region = "us";
-            }
-        }
-    }
+    if (g_region.empty())
+        detect_region_from_disc();
     return true;
 }
 
+/** Clears a span of guest memory when both the address and the size are set. */
 static void zero(uint32_t a, uint32_t n) {
     if (a && n)
         std::memset(ram_ptr(a), 0, n);
 }
 
-// Reads n sectors from lsn into dst. A sector past the end of the disc is zeros. Returns the count
-// read from the file.
+/** Reads a run of sectors from the open image and returns how many were read. */
+static uint32_t read_image_run(uint32_t lsn, uint32_t n, uint8_t *dst) {
+    if (fseeko64(g_disc, static_cast<int64_t>(uint64_t(lsn) * g_sector), SEEK_SET))
+        return 0;
+    if (g_sector == kSectorBytes)
+        return uint32_t(std::fread(dst, kSectorBytes, n, g_disc));
+    static std::vector<uint8_t> frames;
+    frames.resize(size_t(n) * size_t(g_sector));
+    uint32_t got = uint32_t(std::fread(frames.data(), size_t(g_sector), n, g_disc));
+    for (uint32_t i = 0; i < got; ++i)
+        std::memcpy(dst + size_t(i) * kSectorBytes,
+                    frames.data() + size_t(i) * size_t(g_sector) + size_t(g_user), kSectorBytes);
+    return got;
+}
+
+/** Reads n sectors from lsn into dst, with zeros past the end, and returns the file count. */
 uint32_t cd_read_sectors(uint32_t lsn, uint32_t n, uint8_t *dst) {
     if (!g_disc && loose.base.empty())
         shim_missing("cd read with no disc open");
@@ -169,7 +255,7 @@ uint32_t cd_read_sectors(uint32_t lsn, uint32_t n, uint8_t *dst) {
         return loose.read(start, asset, lsn, n, dst);
     }
     if (!g_disc) {
-        std::memset(dst, 0, size_t(n) * 2048);
+        std::memset(dst, 0, size_t(n) * kSectorBytes);
         return 0;
     }
     if (!n)
@@ -177,21 +263,9 @@ uint32_t cd_read_sectors(uint32_t lsn, uint32_t n, uint8_t *dst) {
     // One seek and one read for the whole run. A raw image reads its frames into a scratch buffer
     // and keeps the user data of each. Sectors past the end of the image are zeros.
     ++g_file_reads;
-    uint32_t got = 0;
-    if (!fseeko64(g_disc, int64_t(lsn) * g_sector, SEEK_SET)) {
-        if (g_sector == 2048) {
-            got = uint32_t(std::fread(dst, 2048, n, g_disc));
-        } else {
-            static std::vector<uint8_t> frames;
-            frames.resize(size_t(n) * size_t(g_sector));
-            got = uint32_t(std::fread(frames.data(), size_t(g_sector), n, g_disc));
-            for (uint32_t i = 0; i < got; ++i)
-                std::memcpy(dst + size_t(i) * 2048,
-                            frames.data() + size_t(i) * size_t(g_sector) + size_t(g_user), 2048);
-        }
-    }
+    uint32_t got = read_image_run(lsn, n, dst);
     if (got < n)
-        std::memset(dst + size_t(got) * 2048, 0, size_t(n - got) * 2048);
+        std::memset(dst + size_t(got) * kSectorBytes, 0, size_t(n - got) * kSectorBytes);
     return got;
 }
 
@@ -199,33 +273,23 @@ uint64_t cd_file_reads() {
     return g_file_reads;
 }
 
-// ISO 9660 search of a path like "\\DIR\\NAME.EXT;1" or "DIR/NAME.EXT". Fills size and lsn. False
-// when absent.
-bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date8) {
-    if (!path || (!g_disc && loose.base.empty()))
-        return false;
+/** Turns a disc path into a plain relative path with forward slashes and no version suffix. */
+static std::string normalize_disc_path(const char *path) {
     std::string p = path;
-    if (p.compare(0, 7, "cdrom0:") == 0)
-        p = p.substr(7);
+    if (p.compare(0, kCdromPrefix.size(), kCdromPrefix) == 0)
+        p = p.substr(kCdromPrefix.size());
     for (auto &c : p)
         if (c == '\\')
             c = '/';
     if (p.starts_with('/'))
         p.erase(0, 1);
-    if (p.ends_with(";1"))
-        p.resize(p.size() - 2);
-    if (!dfs::sys::valid_asset_path(p) || p.find(';') != p.npos)
-        return false;
-    if (loose.mod || !loose.base.empty()) {
-        try {
-            if (loose.find(p, size, lsn, date8))
-                return true;
-        } catch (const std::system_error &) {
-            return false;
-        }
-        if (!g_disc)
-            return false;
-    }
+    if (p.ends_with(kVersionSuffix))
+        p.resize(p.size() - kVersionSuffix.size());
+    return p;
+}
+
+/** Splits a path on slashes and drops the empty parts. */
+static std::vector<std::string> split_path(const std::string &p) {
     std::vector<std::string> parts;
     size_t s = 0;
     while (s <= p.size()) {
@@ -236,73 +300,150 @@ bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date
             parts.push_back(p.substr(s, e - s));
         s = e + 1;
     }
-    if (parts.empty())
+    return parts;
+}
+
+/** Removes one trailing dot from a name. */
+static std::string drop_trailing_dot(std::string name) {
+    if (!name.empty() && name.back() == '.')
+        name.pop_back();
+    return name;
+}
+
+/** Tells whether two names are equal when the case is ignored. */
+static bool names_match(const std::string &a, const std::string &b) {
+    if (a.size() != b.size())
         return false;
-    uint8_t sec[2048];
-    if (cd_read_sectors(16, 1, sec) != 1 || std::memcmp(sec + 1, "CD001", 5) != 0)
-        return false;
-    uint32_t dlba, dlen;
-    std::memcpy(&dlba, sec + 156 + 2, 4);
-    std::memcpy(&dlen, sec + 156 + 10, 4);
-    for (size_t pi = 0; pi < parts.size(); ++pi) {
-        bool found = false;
-        uint32_t nl = 0, nn = 0;
-        uint8_t flags = 0, dt[8] = {0};
-        for (uint32_t off = 0; off < dlen && !found; off += 2048) {
-            uint8_t buf[2048];
-            cd_read_sectors(dlba + off / 2048, 1, buf);
-            for (uint32_t i = 0; i < 2048;) {
-                uint8_t len = buf[i];
-                if (!len)
-                    break;
-                uint8_t nlen = buf[i + 32];
-                std::string nm((const char *)buf + i + 33, nlen);
-                size_t sc = nm.find(';');
-                if (sc != std::string::npos)
-                    nm.resize(sc);
-                if (nm.size() && nm.back() == '.')
-                    nm.pop_back();
-                std::string want = parts[pi];
-                if (want.size() && want.back() == '.')
-                    want.pop_back();
-                bool eq = nm.size() == want.size();
-                for (size_t k = 0; eq && k < nm.size(); ++k)
-                    eq = std::toupper((unsigned char)nm[k]) == std::toupper((unsigned char)want[k]);
-                if (eq) {
-                    std::memcpy(&nl, buf + i + 2, 4);
-                    std::memcpy(&nn, buf + i + 10, 4);
-                    flags = buf[i + 25];
-                    std::memcpy(dt, buf + i + 18, 7);
-                    found = true;
-                    break;
-                }
-                i += len;
-            }
-        }
-        if (!found)
+    for (size_t k = 0; k < a.size(); ++k)
+        if (std::toupper((unsigned char)a[k]) != std::toupper((unsigned char)b[k]))
             return false;
-        if (pi + 1 == parts.size()) {
-            if (size)
-                *size = nn;
-            if (lsn)
-                *lsn = nl;
-            if (date8)
-                std::memcpy(date8, dt, 8);
+    return true;
+}
+
+/** The fields of one ISO 9660 directory record that the lookup returns. */
+struct IsoHit {
+    uint32_t lba = 0;
+    uint32_t size = 0;
+    uint8_t flags = 0;
+    uint8_t date[kDateBytes] = {0};
+};
+
+/** Searches the records of one directory sector for a name and fills the hit when found. */
+static bool scan_sector(const uint8_t *buf, const std::string &want, IsoHit &hit) {
+    for (uint32_t i = 0; i < kSectorBytes;) {
+        uint8_t len = buf[i];
+        if (!len)
+            break;
+        std::string name((const char *)buf + i + kIsoNameOffsetBytes,
+                         buf[i + kIsoNameLenOffsetBytes]);
+        size_t sc = name.find(';');
+        if (sc != std::string::npos)
+            name.resize(sc);
+        if (names_match(drop_trailing_dot(name), want)) {
+            std::memcpy(&hit.lba, buf + i + kIsoLbaOffsetBytes, sizeof hit.lba);
+            std::memcpy(&hit.size, buf + i + kIsoSizeOffsetBytes, sizeof hit.size);
+            hit.flags = buf[i + kIsoFlagsOffsetBytes];
+            std::memcpy(hit.date, buf + i + kIsoDateOffsetBytes, kIsoDateBytes);
             return true;
         }
-        if (!(flags & 2))
-            return false;
-        dlba = nl;
-        dlen = nn;
+        i += len;
     }
     return false;
 }
 
-// The state the servers keep. A test resets it.
+/** Searches every sector of a directory extent for a name. */
+static bool scan_directory(uint32_t lba, uint32_t len, const std::string &want, IsoHit &hit) {
+    for (uint32_t off = 0; off < len; off += kSectorBytes) {
+        uint8_t buf[kSectorBytes];
+        cd_read_sectors(lba + off / kSectorBytes, 1, buf);
+        if (scan_sector(buf, want, hit))
+            return true;
+    }
+    return false;
+}
+
+/** Reads the root directory extent of the ISO 9660 image and tells whether the image is valid. */
+static bool read_iso_root(uint32_t *lba, uint32_t *len) {
+    uint8_t sec[kSectorBytes];
+    if (cd_read_sectors(kIsoDescriptorLsn, 1, sec) != 1 ||
+        std::memcmp(sec + kIsoMagicOffsetBytes, kIsoMagic, sizeof kIsoMagic - 1) != 0)
+        return false;
+    std::memcpy(lba, sec + kIsoRootRecordOffsetBytes + kIsoLbaOffsetBytes, sizeof *lba);
+    std::memcpy(len, sec + kIsoRootRecordOffsetBytes + kIsoSizeOffsetBytes, sizeof *len);
+    return true;
+}
+
+/** Copies the fields of a found directory record to the optional outputs of the caller. */
+static void report_hit(const IsoHit &hit, uint32_t *size, uint32_t *lsn, uint8_t *date8) {
+    if (size)
+        *size = hit.size;
+    if (lsn)
+        *lsn = hit.lba;
+    if (date8)
+        std::memcpy(date8, hit.date, kDateBytes);
+}
+
+/** Walks the parts of a path down the directory tree of the ISO 9660 image. */
+static bool find_in_iso(const std::vector<std::string> &parts, uint32_t *size, uint32_t *lsn,
+                        uint8_t *date8) {
+    uint32_t dlba, dlen;
+    if (!read_iso_root(&dlba, &dlen))
+        return false;
+    for (size_t pi = 0; pi < parts.size(); ++pi) {
+        IsoHit hit;
+        if (!scan_directory(dlba, dlen, drop_trailing_dot(parts[pi]), hit))
+            return false;
+        if (pi + 1 == parts.size()) {
+            report_hit(hit, size, lsn, date8);
+            return true;
+        }
+        if (!(hit.flags & kIsoDirFlag))
+            return false;
+        dlba = hit.lba;
+        dlen = hit.size;
+    }
+    return false;
+}
+
+/** Looks a path up among the loose files and tells with stop whether the search must end. */
+static bool find_loose(const std::string &p, uint32_t *size, uint32_t *lsn, uint8_t *date8,
+                       bool &stop) {
+    try {
+        return loose.find(p, size, lsn, date8);
+    } catch (const std::system_error &) {
+        stop = true;
+        return false;
+    }
+}
+
+/** Searches a path like "DIR/NAME.EXT;1" on the disc and fills size and lsn, or returns false. */
+bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date8) {
+    if (!path || (!g_disc && loose.base.empty()))
+        return false;
+    std::string p = normalize_disc_path(path);
+    if (!dfs::sys::valid_asset_path(p) || p.find(';') != p.npos)
+        return false;
+    if (loose.mod || !loose.base.empty()) {
+        bool stop = false;
+        if (find_loose(p, size, lsn, date8, stop))
+            return true;
+        if (stop || !g_disc)
+            return false;
+    }
+    auto parts = split_path(p);
+    if (parts.empty())
+        return false;
+    return find_in_iso(parts, size, lsn, date8);
+}
+
+/** First handle number given to an opened file. */
+static constexpr int kFirstFioHandle = 3;
+
+/** The state the servers keep. A test resets it. */
 static struct CdState {
-    uint32_t cb_fn = 0, cb_arg = 0; // the open call on server 0x80000596
+    uint32_t cb_fn = 0, cb_arg = 0; // the open call on the callback server
     bool inited = false;
-    int fio_next = 3;
+    int fio_next = kFirstFioHandle;
     std::map<int, uint32_t> rom_positions;
 } g_cd;
 
@@ -314,234 +455,352 @@ uint32_t cd_callback_fn() {
     return g_cd.cb_fn;
 }
 
+/** Prints a CD trace line for the first calls, or for all of them when the switch is set. */
 static void logn(const char *fmt, uint32_t a, uint32_t b, uint32_t c) {
     static int n = 0;
-    if (n++ < 80 || dfs::sys::diagnostics().cd_log)
+    if (n++ < kLogLines || dfs::sys::diagnostics().cd_log)
         std::fprintf(stderr, fmt, a, b, c);
 }
 
-// 0x80000595, the N commands
-static bool serve_ncmd(uint32_t fn, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize,
-                       uint32_t endfn, uint32_t endarg) {
-    switch (fn) {
-    case 1: { // read: lsn, sectors, buffer, three mode bytes, head and tail block pointers
-        if (ssize < 0x18)
-            shim_missing("cd N read with a short send block");
-        uint32_t lsn = guest::rd32(send), n = guest::rd32(send + 4), buf = guest::rd32(send + 8),
-                 blk = guest::rd32(send + 0x10);
-        logn("cd: read lsn %u sectors %u to 0x%08x\n", lsn, n, buf);
-        cd_read_sectors(lsn, n, ram_ptr(buf));
-        if (blk) {
-            guest::wr32(blk, 0);
-            guest::wr32(blk + 4, 0);
-        } // the host moved every byte, the end function has no head or tail to copy
-        guest::complete_rpc(endfn, endarg);
-        return true;
-    }
-    case 0xf: { // read chain: entries of lsn, sectors, buffer, mode, ending at lsn 0xffffffff.
-                // 0x314 bytes of send.
-        uint32_t p = send, end = send + (ssize < 0x300 ? ssize : 0x300);
-        while (p + 16 <= end && guest::rd32(p) != 0xFFFFFFFFu) {
-            cd_read_sectors(guest::rd32(p), guest::rd32(p + 4), ram_ptr(guest::rd32(p + 8)));
-            p += 16;
-        }
-        guest::complete_rpc(endfn, endarg);
-        return true;
-    }
-    case 0xe:
-        if (recv && rsize >= 4)
-            guest::wr32(recv, 2);
-        return true; // NcmdDiskReady, 2 is ready
-    case 4:
-        zero(recv, rsize);
-        if (recv && rsize >= 4)
-            guest::wr32(recv, 1);
-        return true; // GetToc
-    case 5:
-    case 6:
-    case 7:
-    case 8:
-        guest::complete_rpc(endfn, endarg);
-        return true; // seek, standby, stop, pause
-    case 9:
-    case 0xd:
-        if (recv && rsize >= 4)
-            guest::wr32(recv, 1);
-        guest::complete_rpc(endfn, endarg);
-        return true; // stream, read to IOP memory
-    }
-    return false;
-}
+/** Server ids of the CD, file I/O and STREAM services. */
+static constexpr uint32_t kServerInit = 0x80000592;
+static constexpr uint32_t kServerScmd = 0x80000593;
+static constexpr uint32_t kServerNcmd = 0x80000595;
+static constexpr uint32_t kServerCallback = 0x80000596;
+static constexpr uint32_t kServerSearch = 0x80000597;
+static constexpr uint32_t kServerQuery = 0x8000059a;
+static constexpr uint32_t kServerFio = 0x80000001;
+/** Bytes of the message buffer of a call that no server lists. */
+static constexpr size_t kMissingMessageBytes = 96;
+/** Bytes of a word in a guest packet. */
+static constexpr uint32_t kWordBytes = 4;
 
-// 0x80000593, the S commands
-static bool serve_scmd(uint32_t fn, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
-    (void)send;
-    (void)ssize;
-    if (!recv || rsize < 4)
-        return fn == 1 || fn == 3 || fn == 4 || fn == 5 || fn == 6 || fn == 0xc || fn == 0x16 ||
-               fn == 0x1a || fn == 0x22;
-    zero(recv, rsize);
-    switch (fn) {
-    case 1: { // ReadClock: a result word, then status, second, minute, hour, pad, day, month, year
-              // as BCD. A fixed time.
-        static const uint8_t t[] = {1, 0, 0, 0, 0, 0x30, 0x15, 0x12, 0, 0x01, 0x03, 0x04};
-        std::memcpy(ram_ptr(recv), t, rsize < sizeof t ? rsize : sizeof t);
-        return true;
-    }
-    case 3:
-        guest::wr32(recv, 0x12);
-        return true; // GetDiskType: a PS2 CD
-    case 4:
-        guest::wr32(recv, 0);
-        return true; // GetError: none
-    case 5:
-        guest::wr32(recv, 1);
-        return true; // TrayReq: done, tray state 0 follows
-    case 6:
-    case 0x1a:
-        guest::wr32(recv, 1);
-        return true; // the library's _sceCdRI and _sceCdRM
-    case 0xc:
-        guest::wr32(recv, 0x0a);
-        return true; // Status
-    case 0x16:
-        guest::wr32(recv, 1);
-        return true; // Break
-    case 0x22:
-        guest::wr32(recv, 1);
-        return true; // Mmode
-    }
-    return false;
-}
+/** One RPC call of a CD service with the guest addresses it carries. */
+struct CdCall {
+    uint32_t send, ssize, recv, rsize, endfn, endarg;
 
-// 0x80000597, SearchFile. Send 0x124: file block of 0x20 at 0, path at 0x20.
-static bool serve_search(uint32_t fn, uint32_t send, uint32_t ssize, uint32_t recv,
-                         uint32_t rsize) {
-    if (fn != 0 || ssize < 0x124)
-        return false;
-    char path[0x101];
-    std::memcpy(path, ram_ptr(send + 0x20), 0x100);
-    path[0x100] = 0;
-    uint32_t size = 0, lsn = 0;
-    uint8_t date[8] = {0};
-    bool ok = cd_find_file(path, &size, &lsn, date);
-    if (ok) {
-        std::memcpy(ram_ptr(send), &size, 4);
-        std::memcpy(ram_ptr(send + 4), &lsn, 4);
-        std::memcpy(ram_ptr(send + 8), date, 8);
-        const char *nm = std::strrchr(path, '\\');
-        nm = nm ? nm + 1 : (std::strrchr(path, '/') ? std::strrchr(path, '/') + 1 : path);
-        char n16[16] = {};
-        std::memcpy(n16, nm, std::min(std::strlen(nm), sizeof n16 - 1));
-        std::memcpy(ram_ptr(send + 0x10), n16, sizeof n16);
+    /** Writes a result word into the reply when the caller left room for it. */
+    void reply(uint32_t value) const {
+        if (recv && rsize >= kWordBytes)
+            guest::wr32(recv, value);
     }
-    if (recv && rsize >= 4)
-        guest::wr32(recv, ok ? 1 : 0);
+
+    /** Fires the end function of the call. */
+    void complete() const {
+        guest::complete_rpc(endfn, endarg);
+    }
+};
+
+/** Function numbers of the N command server. */
+static constexpr uint32_t kNRead = 1;
+static constexpr uint32_t kNGetToc = 4;
+static constexpr uint32_t kNSeek = 5;
+static constexpr uint32_t kNPause = 8;
+static constexpr uint32_t kNStream = 9;
+static constexpr uint32_t kNReadIop = 0xd;
+static constexpr uint32_t kNDiskReady = 0xe;
+static constexpr uint32_t kNReadChain = 0xf;
+/** Layout of the N command packets, in bytes. */
+static constexpr uint32_t kNReadMinSendBytes = 0x18;
+static constexpr uint32_t kNBufferOffsetBytes = 8;
+static constexpr uint32_t kNBlockOffsetBytes = 0x10;
+static constexpr uint32_t kNChainEntryBytes = 16;
+static constexpr uint32_t kNChainMaxSendBytes = 0x300;
+static constexpr uint32_t kNChainEndLsn = 0xFFFFFFFFu;
+static constexpr uint32_t kNDiskReadyValue = 2;
+
+/** Serves the N read call and clears the head and tail block pointers. */
+static bool ncmd_read(const CdCall &c) {
+    if (c.ssize < kNReadMinSendBytes)
+        shim_missing("cd N read with a short send block");
+    uint32_t lsn = guest::rd32(c.send), n = guest::rd32(c.send + kWordBytes);
+    uint32_t buf = guest::rd32(c.send + kNBufferOffsetBytes);
+    uint32_t blk = guest::rd32(c.send + kNBlockOffsetBytes);
+    logn("cd: read lsn %u sectors %u to 0x%08x\n", lsn, n, buf);
+    cd_read_sectors(lsn, n, ram_ptr(buf));
+    if (blk) {
+        guest::wr32(blk, 0);
+        guest::wr32(blk + kWordBytes, 0);
+    } // the host moved every byte, the end function has no head or tail to copy
+    c.complete();
     return true;
 }
 
-// 0x80000001, the file I/O server. The layouts follow the client in the program.
-static bool serve_fio(uint32_t fn, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize,
-                      uint32_t endfn, uint32_t endarg) {
-    auto ret = [&](int32_t v) {
-        if (recv && rsize >= 4)
-            guest::wr32(recv, (uint32_t)v);
-    };
-    switch (fn) {
-    case 0: {
-        // Only ROMVER belongs here. Card storage belongs to the memory card RPC server.
-        if (ssize < 15 || std::memcmp(ram_ptr(send + 4), "rom0:ROMVER", 11) ||
-            (ssize > 15 && *ram_ptr(send + 15))) {
-            ret(-2);
-            return true;
-        }
-        int id = g_cd.fio_next++;
-        g_cd.rom_positions[id] = 0;
-        ret(id);
+/** Serves the read chain: entries of lsn, sectors, buffer and mode that end at lsn 0xffffffff. */
+static bool ncmd_read_chain(const CdCall &c) {
+    uint32_t p = c.send, end = c.send + std::min(c.ssize, kNChainMaxSendBytes);
+    while (p + kNChainEntryBytes <= end && guest::rd32(p) != kNChainEndLsn) {
+        cd_read_sectors(guest::rd32(p), guest::rd32(p + kWordBytes),
+                        ram_ptr(guest::rd32(p + kNBufferOffsetBytes)));
+        p += kNChainEntryBytes;
+    }
+    c.complete();
+    return true;
+}
+
+/** Serves the N commands of the server 0x80000595. */
+static bool serve_ncmd(uint32_t fn, const CdCall &c) {
+    if (fn == kNRead)
+        return ncmd_read(c);
+    if (fn == kNReadChain)
+        return ncmd_read_chain(c);
+    if (fn == kNDiskReady) {
+        c.reply(kNDiskReadyValue);
         return true;
     }
-    case 1:
-        ret(g_cd.rom_positions.erase(guest::rd32(send)) ? 0 : -9);
-        return true;
-    case 2: {
-        auto it = g_cd.rom_positions.find(guest::rd32(send));
-        if (it == g_cd.rom_positions.end())
-            ret(-9);
-        else {
-            uint32_t got = std::min(guest::rd32(send + 8), 14u - it->second);
-            uint32_t block = guest::rd32(send + 12);
-            std::memcpy(ram_ptr(guest::rd32(send + 4)), cd_romver() + it->second, got);
-            it->second += got;
-            if (block) {
-                guest::wr32(block, 0);
-                guest::wr32(block + 4, 0);
-            }
-            ret(got);
-        }
-        guest::complete_rpc(endfn, endarg);
+    if (fn == kNGetToc) {
+        zero(c.recv, c.rsize);
+        c.reply(1);
         return true;
     }
-    case 3:
-        ret(-9);
-        return true;
-    case 4: {
-        auto it = g_cd.rom_positions.find(guest::rd32(send));
-        if (it == g_cd.rom_positions.end()) {
-            ret(-9);
-            return true;
-        }
-        uint32_t origin = guest::rd32(send + 8);
-        int64_t pos = origin == 0 ? 0 : origin == 1 ? it->second : 14;
-        pos += int32_t(guest::rd32(send + 4));
-        it->second = std::clamp<int64_t>(pos, 0, 14);
-        ret(it->second);
+    if (fn >= kNSeek && fn <= kNPause) { // seek, standby, stop, pause
+        c.complete();
         return true;
     }
+    if (fn == kNStream || fn == kNReadIop) {
+        c.reply(1);
+        c.complete();
+        return true;
     }
     return false;
 }
 
-bool cd_serve(uint32_t id, uint32_t fn, uint32_t send, uint32_t ssize, uint32_t recv,
-              uint32_t rsize, uint32_t endfn, uint32_t endarg) {
-    bool ok;
+/** Function number and fixed result word of one S command. */
+struct ScmdReply {
+    uint32_t fn;
+    uint32_t value;
+};
+
+/** The S commands answered with one fixed word. */
+static constexpr ScmdReply kScmdReplies[] = {
+    {3, 0x12},   // GetDiskType: a PS2 CD
+    {4, 0},      // GetError: none
+    {5, 1},      // TrayReq: done, tray state 0 follows
+    {6, 1},      // the library's _sceCdRI
+    {0x1a, 1},   // the library's _sceCdRM
+    {0xc, 0x0a}, // Status
+    {0x16, 1},   // Break
+    {0x22, 1},   // Mmode
+};
+/** Function number of the clock read. */
+static constexpr uint32_t kScmdReadClock = 1;
+/** A fixed clock: a result word, status, second, minute, hour, pad, day, month, year as BCD. */
+static constexpr uint8_t kScmdClock[] = {1, 0, 0, 0, 0, 0x30, 0x15, 0x12, 0, 0x01, 0x03, 0x04};
+
+/** Finds the fixed answer of an S command, or returns null. */
+static const ScmdReply *find_scmd_reply(uint32_t fn) {
+    for (const auto &entry : kScmdReplies)
+        if (entry.fn == fn)
+            return &entry;
+    return nullptr;
+}
+
+/** Serves the S commands of the server 0x80000593. */
+static bool serve_scmd(uint32_t fn, const CdCall &c) {
+    const ScmdReply *fixed = find_scmd_reply(fn);
+    if (!c.recv || c.rsize < kWordBytes)
+        return fn == kScmdReadClock || fixed != nullptr;
+    zero(c.recv, c.rsize);
+    if (fn == kScmdReadClock) {
+        std::memcpy(ram_ptr(c.recv), kScmdClock, std::min<size_t>(c.rsize, sizeof kScmdClock));
+        return true;
+    }
+    if (!fixed)
+        return false;
+    guest::wr32(c.recv, fixed->value);
+    return true;
+}
+
+/** Layout of the SearchFile packet, in bytes. */
+static constexpr uint32_t kSearchSendBytes = 0x124;
+static constexpr uint32_t kSearchPathOffsetBytes = 0x20;
+static constexpr size_t kSearchPathBytes = 0x100;
+static constexpr uint32_t kSearchLsnOffsetBytes = 4;
+static constexpr uint32_t kSearchDateOffsetBytes = 8;
+static constexpr uint32_t kSearchNameOffsetBytes = 0x10;
+static constexpr size_t kSearchNameBytes = 16;
+
+/** Returns the part of a path after its last slash of either kind. */
+static const char *base_name(const char *path) {
+    const char *back = std::strrchr(path, '\\');
+    if (back)
+        return back + 1;
+    const char *fwd = std::strrchr(path, '/');
+    return fwd ? fwd + 1 : path;
+}
+
+/** Writes the found file block into the request packet of the search call. */
+static void write_search_block(uint32_t send, const char *path, uint32_t size, uint32_t lsn,
+                               const uint8_t *date) {
+    std::memcpy(ram_ptr(send), &size, sizeof size);
+    std::memcpy(ram_ptr(send + kSearchLsnOffsetBytes), &lsn, sizeof lsn);
+    std::memcpy(ram_ptr(send + kSearchDateOffsetBytes), date, kDateBytes);
+    const char *nm = base_name(path);
+    char name[kSearchNameBytes] = {};
+    std::memcpy(name, nm, std::min(std::strlen(nm), sizeof name - 1));
+    std::memcpy(ram_ptr(send + kSearchNameOffsetBytes), name, sizeof name);
+}
+
+/** Serves SearchFile of the server 0x80000597. */
+static bool serve_search(uint32_t fn, const CdCall &c) {
+    if (fn != 0 || c.ssize < kSearchSendBytes)
+        return false;
+    char path[kSearchPathBytes + 1];
+    std::memcpy(path, ram_ptr(c.send + kSearchPathOffsetBytes), kSearchPathBytes);
+    path[kSearchPathBytes] = 0;
+    uint32_t size = 0, lsn = 0;
+    uint8_t date[kDateBytes] = {0};
+    bool ok = cd_find_file(path, &size, &lsn, date);
+    if (ok)
+        write_search_block(c.send, path, size, lsn, date);
+    c.reply(ok ? 1 : 0);
+    return true;
+}
+
+/** Function numbers of the file I/O server. */
+static constexpr uint32_t kFioOpen = 0;
+static constexpr uint32_t kFioClose = 1;
+static constexpr uint32_t kFioRead = 2;
+static constexpr uint32_t kFioWrite = 3;
+static constexpr uint32_t kFioSeek = 4;
+/** Results and layout of the file I/O packets. */
+static constexpr int32_t kFioNotFound = -2;
+static constexpr int32_t kFioBadHandle = -9;
+static constexpr const char kFioRomverPath[] = "rom0:ROMVER";
+static constexpr uint32_t kFioNameOffsetBytes = 4;
+static constexpr uint32_t kFioNameEndOffsetBytes = 15;
+static constexpr uint32_t kFioDataOffsetBytes = 4;
+static constexpr uint32_t kFioCountOffsetBytes = 8;
+static constexpr uint32_t kFioBlockOffsetBytes = 12;
+static constexpr uint32_t kFioDeltaOffsetBytes = 4;
+static constexpr uint32_t kFioOriginOffsetBytes = 8;
+static constexpr uint32_t kFioOriginStart = 0;
+static constexpr uint32_t kFioOriginCurrent = 1;
+
+/** Opens the ROMVER file of the console, the only file this server owns. */
+static bool fio_open(const CdCall &c) {
+    // Only ROMVER belongs here. Card storage belongs to the memory card RPC server.
+    if (c.ssize < kFioNameEndOffsetBytes ||
+        std::memcmp(ram_ptr(c.send + kFioNameOffsetBytes), kFioRomverPath,
+                    sizeof kFioRomverPath - 1) ||
+        (c.ssize > kFioNameEndOffsetBytes && *ram_ptr(c.send + kFioNameEndOffsetBytes))) {
+        c.reply(static_cast<uint32_t>(kFioNotFound));
+        return true;
+    }
+    int id = g_cd.fio_next++;
+    g_cd.rom_positions[id] = 0;
+    c.reply(static_cast<uint32_t>(id));
+    return true;
+}
+
+/** Reads from the ROMVER file at its position and clears the optional block counters. */
+static bool fio_read(const CdCall &c) {
+    auto it = g_cd.rom_positions.find(static_cast<int>(guest::rd32(c.send)));
+    if (it == g_cd.rom_positions.end()) {
+        c.reply(static_cast<uint32_t>(kFioBadHandle));
+    } else {
+        uint32_t want = guest::rd32(c.send + kFioCountOffsetBytes);
+        uint32_t got = std::min(want, kRomverBytes - it->second);
+        uint32_t block = guest::rd32(c.send + kFioBlockOffsetBytes);
+        std::memcpy(ram_ptr(guest::rd32(c.send + kFioDataOffsetBytes)), cd_romver() + it->second,
+                    got);
+        it->second += got;
+        if (block) {
+            guest::wr32(block, 0);
+            guest::wr32(block + kWordBytes, 0);
+        }
+        c.reply(got);
+    }
+    c.complete();
+    return true;
+}
+
+/** Moves the position of the ROMVER file and answers with the new position. */
+static bool fio_seek(const CdCall &c) {
+    auto it = g_cd.rom_positions.find(static_cast<int>(guest::rd32(c.send)));
+    if (it == g_cd.rom_positions.end()) {
+        c.reply(static_cast<uint32_t>(kFioBadHandle));
+        return true;
+    }
+    uint32_t origin = guest::rd32(c.send + kFioOriginOffsetBytes);
+    int64_t pos = kRomverBytes;
+    if (origin == kFioOriginStart)
+        pos = 0;
+    else if (origin == kFioOriginCurrent)
+        pos = it->second;
+    pos += int32_t(guest::rd32(c.send + kFioDeltaOffsetBytes));
+    it->second = static_cast<uint32_t>(std::clamp<int64_t>(pos, 0, kRomverBytes));
+    c.reply(it->second);
+    return true;
+}
+
+/** Serves the file I/O server 0x80000001. The layouts follow the client in the program. */
+static bool serve_fio(uint32_t fn, const CdCall &c) {
+    switch (fn) {
+    case kFioOpen:
+        return fio_open(c);
+    case kFioClose:
+        c.reply(static_cast<uint32_t>(
+            g_cd.rom_positions.erase(static_cast<int>(guest::rd32(c.send))) ? 0 : kFioBadHandle));
+        return true;
+    case kFioRead:
+        return fio_read(c);
+    case kFioWrite:
+        c.reply(static_cast<uint32_t>(kFioBadHandle));
+        return true;
+    case kFioSeek:
+        return fio_seek(c);
+    default:
+        return false;
+    }
+}
+
+/** Serves a call of a known server, or returns false when the function is not listed. */
+static bool serve_known(uint32_t id, uint32_t fn, const CdCall &c) {
     switch (id) {
-    case 0x80000592: // init: all zero, no debug module
+    case kServerInit: // all zero, no debug module
         if (fn != 0)
-            goto missing;
-        zero(recv, rsize);
+            return false;
+        zero(c.recv, c.rsize);
         g_cd.inited = true;
         return true;
-    case 0x80000596: // the callback thread: keep the call open, never fire it
+    case kServerCallback: // keep the call open, never fire it
         if (fn != 1)
-            goto missing;
-        g_cd.cb_fn = endfn;
-        g_cd.cb_arg = endarg;
+            return false;
+        g_cd.cb_fn = c.endfn;
+        g_cd.cb_arg = c.endarg;
         return true;
-    case 0x80000593:
-        ok = serve_scmd(fn, send, ssize, recv, rsize);
-        break;
-    case 0x8000059a:
+    case kServerQuery:
         if (fn != 0)
-            goto missing;
-        if (recv && rsize >= 4)
-            guest::wr32(recv, 2);
+            return false;
+        c.reply(2);
         return true;
-    case 0x80000595:
-        ok = serve_ncmd(fn, send, ssize, recv, rsize, endfn, endarg);
-        break;
-    case 0x80000597:
-        ok = serve_search(fn, send, ssize, recv, rsize);
-        break;
-    case 0x80000001:
-        ok = serve_fio(fn, send, ssize, recv, rsize, endfn, endarg);
-        break;
+    case kServerScmd:
+        return serve_scmd(fn, c);
+    case kServerNcmd:
+        return serve_ncmd(fn, c);
+    case kServerSearch:
+        return serve_search(fn, c);
     default:
-        return false; // not a CD or file server, the caller decides
+        return serve_fio(fn, c);
     }
-    if (ok)
+}
+
+/** Tells whether an id belongs to a CD, file I/O or STREAM server. */
+static bool is_cd_server(uint32_t id) {
+    return id == kServerInit || id == kServerScmd || id == kServerNcmd || id == kServerCallback ||
+           id == kServerSearch || id == kServerQuery || id == kServerFio;
+}
+
+bool cd_serve(const IopCall &rpc) {
+    const uint32_t id = rpc.id;
+    if (!is_cd_server(id))
+        return false; // not a CD or file server, the caller decides
+    const CdCall call{rpc.send, rpc.ssize, rpc.recv, rpc.rsize, rpc.endfn, rpc.endarg};
+    if (serve_known(id, rpc.fn, call))
         return true;
-missing:
-    char b[96];
-    std::snprintf(b, sizeof b, "cd server 0x%08x function %u (0x%x) not served", id, fn, fn);
-    shim_missing(b);
+    char message[kMissingMessageBytes];
+    std::snprintf(message, sizeof message, "cd server 0x%08x function %u (0x%x) not served", id,
+                  rpc.fn, rpc.fn);
+    shim_missing(message);
 }
