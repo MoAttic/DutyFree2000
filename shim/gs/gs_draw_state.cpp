@@ -334,7 +334,7 @@ dfs::renderer::TextureHandle lift_level(const Tex &t, const TexLevel &l) {
         return renderer::kNoTexture;
     if (renderer::gs_gpu_target_covers(t.psm, l.tbp, l.tbw, {l.w, l.h}))
         return renderer::kNoTexture;
-    const GsPageSpan span = gs_rect_pages(t.psm, l.tbp, l.tbw, 0, 0, l.w, l.h);
+    const GsPageSpan span = gs_rect_pages({t.psm, l.tbp, l.tbw}, {0, 0, l.w, l.h});
     const LiftKey key = lift_key(t, l);
     const uint64_t epoch = renderer::registry_epoch();
     const auto found = g_lift.find(key);
@@ -449,7 +449,7 @@ void gs_target_read(const GsBuffer &buffer, int x, int y, int w, int h) {
         for (int col = 0; col < w; ++col)
             gs_px_store({psm, bp, bw}, x + col, y + row,
                         from_rgba(psm, px[static_cast<size_t>(row) * w + col]));
-    gs_vram_mark_rect(psm, bp, bw, x, y, w, h);
+    gs_vram_mark_rect(buffer, {x, y, w, h});
     ++gs_vram_gen;
 }
 

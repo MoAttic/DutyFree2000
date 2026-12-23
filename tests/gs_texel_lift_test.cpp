@@ -93,7 +93,7 @@ void sprite(int w, int h, int tw, int th) {
 void fill(int psm, int bp, int bw, int w, int h) {
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x)
-            gs_px_write(psm, bp, bw, x, y, rnd());
+            gs_px_write({psm, uint32_t(bp), uint32_t(bw)}, x, y, rnd());
 }
 
 struct Format {
@@ -208,7 +208,7 @@ void cache_reuse() {
     // The same texels under another base register once.
     for (int y = 0; y < 16; ++y)
         for (int x = 0; x < 32; ++x)
-            gs_px_write(PSMT8, 0x2000, 2, x, y, gs_px_read(PSMT8, kTexture, 2, x, y));
+            gs_px_write({PSMT8, 0x2000, 2}, x, y, gs_px_read(PSMT8, kTexture, 2, x, y));
     uint64_t t0 = tex0(0x2000, 2, PSMT8, 5, 4) | uint64_t(kPalette) << 37 | 1ull << 61;
     reg(R_TEX0_1, t0);
     CHECK(gs_lift_handle(0, 0) == first);
@@ -227,7 +227,7 @@ void draws_share_one_upload() {
     CHECK(renderer::gs_gpu_counters().unsupported_texture == 0);
     const uint32_t index = gs_px_read(PSMT8, kTexture, 2, 0, 0);
     const int j = (index & 0xE7) | ((index & 0x10) >> 1) | ((index & 8) << 1);
-    gs_px_write(PSMCT32, kPalette, 1, j & 15, j >> 4,
+    gs_px_write({PSMCT32, kPalette, 1}, j & 15, j >> 4,
                 ~gs_px_read(PSMCT32, kPalette, 1, j & 15, j >> 4));
     reg(R_TEX0_1, t0);
     sprite(64, 32, 32, 16);
@@ -263,7 +263,7 @@ void invalidation() {
     CHECK(uploaded != original && uploaded != renderer::kNoTexture);
     CHECK(renderer::texture(uploaded)->texels[0] == gs_px_read(PSMCT32, kTexture, 1, 0, 0));
     // a single pixel write
-    gs_px_write(PSMCT32, kTexture, 1, 2, 2, 0x12345678);
+    gs_px_write({PSMCT32, kTexture, 1}, 2, 2, 0x12345678);
     const uint32_t patched = gs_lift_handle(0, 0);
     CHECK(patched != uploaded);
     CHECK(renderer::texture(patched)->texels[2 * 8 + 2] == 0x12345678);
@@ -287,7 +287,7 @@ void invalidation() {
     const uint32_t before = gs_lift_handle(0, 0);
     const uint32_t index = gs_px_read(PSMT8, kTexture, 2, 0, 0);
     const int j = (index & 0xE7) | ((index & 0x10) >> 1) | ((index & 8) << 1);
-    gs_px_write(PSMCT32, kPalette, 1, j & 15, j >> 4,
+    gs_px_write({PSMCT32, kPalette, 1}, j & 15, j >> 4,
                 ~gs_px_read(PSMCT32, kPalette, 1, j & 15, j >> 4));
     reg(R_TEX0_1, t0);
     const uint32_t after = gs_lift_handle(0, 0);
@@ -374,7 +374,7 @@ void unlimited_growth() {
     std::set<uint32_t> handles;
     // Blocks of one page share a stamp, so write every texel before lifting any.
     for (int i = 0; i < count; ++i)
-        gs_px_write(PSMCT32, i, 1, 0, 0, 0x01000000u | uint32_t(i));
+        gs_px_write({PSMCT32, uint32_t(i), 1}, 0, 0, 0x01000000u | uint32_t(i));
     for (int i = 0; i < count; ++i) {
         reg(R_TEX0_1, tex0(i, 1, PSMCT32, 0, 0));
         const uint32_t handle = gs_lift_handle(0, 0);

@@ -289,7 +289,7 @@ void texture_coordinates() {
     renderer::registry_clear();
     for (int y = 0; y < (1 << kTextureLog2Height); ++y)
         for (int x = 0; x < (1 << kTextureLog2Width); ++x)
-            gs_px_write(PSMCT32, kTextureBlock, 1, x, y, 0xFF000000u | uint32_t(x * 8 + y));
+            gs_px_write({PSMCT32, kTextureBlock, 1}, x, y, 0xFF000000u | uint32_t(x * 8 + y));
     const uint64_t tex0 = uint64_t(kTextureBlock) | 1ull << 14 | uint64_t(PSMCT32) << 20 |
                           uint64_t(kTextureLog2Width) << 26 | uint64_t(kTextureLog2Height) << 30 |
                           1ull << 34;

@@ -8,7 +8,6 @@ clean.cognitive-complexity code/game/g_promote.cpp 1
 clean.cognitive-complexity code/game/g_queries_native.cpp 1
 clean.cognitive-complexity code/game/g_stats.c 1
 clean.cognitive-complexity code/game/g_world_native.cpp 1
-clean.cognitive-complexity shim/gs/gs.cpp 3
 clean.cognitive-complexity tools/df_check_promoted.cpp 1
 clean.cognitive-complexity tools/df_elf.cpp 3
 clean.cognitive-complexity tools/df_recomp.cpp 5
@@ -25,8 +24,6 @@ clean.function-complexity code/game/g_inflate.c 2
 clean.function-complexity code/game/g_medals.c 3
 clean.function-complexity code/game/g_promote.cpp 1
 clean.function-complexity code/game/g_world.c 1
-clean.function-complexity shim/gs/gs.cpp 4
-clean.function-complexity shim/gs/gs_state.h 1
 clean.function-complexity tools/df_check_promoted.cpp 1
 clean.function-complexity tools/df_elf.cpp 2
 clean.function-complexity tools/df_recomp.cpp 4
@@ -38,8 +35,6 @@ clean.function-complexity tools/df_vu1.cpp 1
 clean.function-size code/game/g_collision.c 3
 clean.function-size code/game/g_inflate.c 1
 clean.function-size code/game/g_medals.c 1
-clean.function-size shim/gs/gs.cpp 2
-clean.function-size shim/gs/gs_state.h 1
 clean.function-size tools/df_check_promoted.cpp 1
 clean.function-size tools/df_elf.cpp 1
 clean.function-size tools/df_recomp.cpp 3
@@ -99,8 +94,6 @@ clean.magic-number code/game/g_world.c 78
 clean.magic-number code/game/g_world.h 3
 clean.magic-number code/game/g_world_native.cpp 72
 clean.magic-number code/game/ps2_runtime.h 10
-clean.magic-number shim/gs/gs.cpp 243
-clean.magic-number shim/gs/gs_state.h 110
 clean.magic-number tools/df_check_promoted.cpp 15
 clean.magic-number tools/df_elf.cpp 79
 clean.magic-number tools/df_recomp.cpp 16
@@ -122,8 +115,6 @@ clean.parameters code/game/g_stats.c 1
 clean.parameters code/game/g_system.c 1
 clean.parameters code/game/g_util.c 1
 clean.parameters code/game/g_world.c 1
-clean.parameters shim/gs/gs.cpp 2
-clean.parameters shim/gs/gs_state.h 1
 clean.repeated-literal tools/df_recomp.cpp 8
 clean.repeated-literal tools/df_tool.cpp 1
 clean.repeated-literal tools/df_ui_extract.cpp 2
@@ -183,8 +174,6 @@ clean.undocumented code/game/g_world.c 11
 clean.undocumented code/game/g_world.h 2
 clean.undocumented code/game/g_world_native.cpp 22
 clean.undocumented code/game/ps2_runtime.h 4
-clean.undocumented shim/gs/gs.cpp 16
-clean.undocumented shim/gs/gs_state.h 13
 clean.undocumented tools/df_check_promoted.cpp 6
 clean.undocumented tools/df_check_promoted.h 1
 clean.undocumented tools/df_elf.cpp 14
