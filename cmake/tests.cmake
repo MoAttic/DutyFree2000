@@ -228,7 +228,7 @@ foreach(name IN ITEMS display gs_draw gs_native gs_texel_lift world_mesh world_i
     add_test(NAME ${name}_heavy COMMAND ${name}_test 0 1 heavy)
   endif()
 endforeach()
-# The raster queue test arrives with the raster thread slice. Registered once its source exists.
+# The raster queue test is registered once its source exists.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/gs_queue_test.cpp")
   add_executable(gs_queue_test tests/gs_queue_test.cpp shim/gs/gs_queue.cpp)
   dfs_house(gs_queue_test)
