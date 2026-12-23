@@ -2,9 +2,50 @@
 #include "g_actors.h"
 #include <math.h>
 
-_Static_assert(sizeof(ActorScore) == 4624, "character stride");
-_Static_assert(sizeof(NavPad) == 28 && sizeof(NavLink) == 20, "navigation strides");
+/** Byte sizes the guest uses for its score and navigation records. */
+enum { kActorScoreBytes = 4624, kNavPadBytes = 28, kNavLinkBytes = 20 };
 
+/** Score modes and the flag bit that change how a row is counted. */
+enum {
+    kScoreFlagSubtractSelf = 16,
+    kScoreModeKills = 3,
+    kScoreModeFirstStored = 1,
+    kScoreModeLastStored = 7
+};
+
+/** Body numbers that open a gap in the prop numbering, and the head prop numbering base. */
+enum {
+    kBodyGapFirst = 25,
+    kBodyGapSecond = 39,
+    kBodyGapThird = 59,
+    kBodyHiddenFirst = 65,
+    kBodyHiddenLast = 68,
+    kBodyLimit = 72,
+    kHeadPropBase = 431,
+    kHiddenBodyRun = 4
+};
+
+/** The cheat bit and head numbers that keep a head on screen. */
+enum {
+    kCheatShowHeads = 0x4000,
+    kHeadRangeFirst = 40,
+    kHeadRangeLast = 49,
+    kHeadSingleA = 60,
+    kHeadSingleB = 61,
+    kHeadSingleC = 64
+};
+
+/** Highest condition number that compares for greater than. */
+enum { kLastGreaterCondition = 4 };
+
+/** Widest distance at which a pad counts as the twin of another. */
+static const float kTwinMaxDistance = 3.5f;
+
+_Static_assert(sizeof(ActorScore) == kActorScoreBytes, "character stride");
+_Static_assert(sizeof(NavPad) == kNavPadBytes && sizeof(NavLink) == kNavLinkBytes,
+               "navigation strides");
+
+/** Sums the losses every row has recorded against one character id. */
 int dfs_losses(ScoreBoard board, int id) {
     int sum = 0;
     for (int i = 0; i < board.count; ++i)
@@ -12,20 +53,24 @@ int dfs_losses(ScoreBoard board, int id) {
     return sum;
 }
 
+/** Counts the kills of a character against the other teams, minus self losses when flagged. */
 int dfs_kills(ScoreBoard board, const ActorScore *actor) {
     int sum = 0;
     for (int i = 0; i < board.count; ++i)
         if (board.rows[i].team != actor->team)
             sum += actor->losses[i];
-    return board.flags & 16 ? sum - dfs_losses(board, actor->id) : sum;
+    return board.flags & kScoreFlagSubtractSelf ? sum - dfs_losses(board, actor->id) : sum;
 }
 
+/** Gives the score a character shows under the current match mode. */
 int dfs_score(ScoreBoard board, const ActorScore *actor) {
-    if (board.mode == 3)
+    if (board.mode == kScoreModeKills)
         return dfs_kills(board, actor);
-    return board.mode >= 1 && board.mode <= 7 ? actor->score : 0;
+    return board.mode >= kScoreModeFirstStored && board.mode <= kScoreModeLastStored ? actor->score
+                                                                                     : 0;
 }
 
+/** Adds up the scores of every row on one team. */
 int dfs_teamScore(ScoreBoard board, int team) {
     uint32_t score = 0;
     for (int i = 0; i < board.count; ++i)
@@ -34,18 +79,22 @@ int dfs_teamScore(ScoreBoard board, int team) {
     return (int32_t)score;
 }
 
-// The prop numbers are consecutive. The body numbers skip unused slots.
+/** Maps a body number to its head prop number. The body numbers skip unused slots. */
 int dfs_headProp(unsigned body) {
-    if (body == 25 || body == 39 || body == 59 || (body >= 65 && body <= 68) || body > 72)
+    if (body == kBodyGapFirst || body == kBodyGapSecond || body == kBodyGapThird ||
+        (body >= kBodyHiddenFirst && body <= kBodyHiddenLast) || body > kBodyLimit)
         return -1;
-    return 431 + body - (body > 25) - (body > 39) - (body > 59) - 4 * (body > 68);
+    return kHeadPropBase + body - (body > kBodyGapFirst) - (body > kBodyGapSecond) -
+           (body > kBodyGapThird) - kHiddenBodyRun * (body > kBodyHiddenLast);
 }
 
+/** Tells whether a head stays visible given the cheat bits. */
 int dfs_headVisible(unsigned head, unsigned cheats) {
-    return (cheats & 0x4000) || (head >= 40 && head <= 49) || head == 60 || head == 61 ||
-           head == 64;
+    return (cheats & kCheatShowHeads) || (head >= kHeadRangeFirst && head <= kHeadRangeLast) ||
+           head == kHeadSingleA || head == kHeadSingleB || head == kHeadSingleC;
 }
 
+/** Finds the table index of the pad with one external reference, or minus one. */
 int dfs_padIndex(const NavPad *pads, int n, int ref) {
     for (int i = 0; i < n; ++i)
         if (pads[i].ref == ref)
@@ -53,6 +102,7 @@ int dfs_padIndex(const NavPad *pads, int n, int ref) {
     return -1;
 }
 
+/** Finds the table index of the link between two pads, or minus one. */
 int dfs_linkIndex(const NavLink *links, int n, int a, int b, int enabled) {
     for (int i = 0; i < n; ++i) {
         const NavLink *link = links + i;
@@ -64,6 +114,7 @@ int dfs_linkIndex(const NavLink *links, int n, int a, int b, int enabled) {
     return -1;
 }
 
+/** Counts the enabled pads of one hall. */
 int dfs_hallCount(const NavPad *pads, int n, int hall) {
     int count = 0;
     for (int i = 0; i < n; ++i)
@@ -72,24 +123,28 @@ int dfs_hallCount(const NavPad *pads, int n, int hall) {
     return count;
 }
 
+/** Takes the dot product of two three component vectors. */
 float dfs_direction(const float *a, const float *b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
+/** Gives the length of a three component vector. */
 static float distance3(const float *d) {
     return sqrtf(dfs_direction(d, d));
 }
 
-int dfs_twin(const NavPad *pads, int n, const float *pos, unsigned flags, int hall, float limit) {
+/** Finds the nearest pad outside one hall that carries the flags and lies within the limit. */
+int dfs_twin(const NavPad *pads, int n, const NavTwinQuery *query) {
     int best = -1;
+    float limit = query->limit;
     for (int i = 0; i < n; ++i) {
-        if (!(pads[i].flags & flags) || pads[i].hall == hall)
+        if (!(pads[i].flags & query->flags) || pads[i].hall == query->hall)
             continue;
-        float d[3];
-        for (int j = 0; j < 3; ++j)
-            d[j] = pads[i].pos[j] - pos[j];
+        float d[NavPositionAxes];
+        for (int j = 0; j < NavPositionAxes; ++j)
+            d[j] = pads[i].pos[j] - query->pos[j];
         float distance = distance3(d);
-        if (distance < limit && distance < 3.5f) {
+        if (distance < limit && distance < kTwinMaxDistance) {
             best = i;
             limit = distance;
         }
@@ -97,23 +152,25 @@ int dfs_twin(const NavPad *pads, int n, const float *pos, unsigned flags, int ha
     return best;
 }
 
+/** Tells whether the direction between two points lies inside a cone around an axis. */
 int dfs_inCone(const float *from, const float *to, const float *axis, float threshold,
                int normalize) {
-    float d[3];
-    for (int i = 0; i < 3; ++i)
+    float d[NavPositionAxes];
+    for (int i = 0; i < NavPositionAxes; ++i)
         d[i] = to[i] - from[i];
     if (normalize) {
         float inv = 1.0f / distance3(d);
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < NavPositionAxes; ++i)
             d[i] *= inv;
     }
     return dfs_direction(d, axis) > threshold;
 }
 
+/** Compares a new score with the previous best under one of the guest condition codes. */
 int dfs_bestScore(unsigned condition, int score, int previous) {
     if (condition < 2)
         return score < previous;
     if (condition == 2)
         return score == previous;
-    return condition <= 4 && score > previous;
+    return condition <= kLastGreaterCondition && score > previous;
 }

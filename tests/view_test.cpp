@@ -33,7 +33,8 @@ bool near(float a, float b, float eps = 1e-5f) {
 
 // m[0][0] is cot(fov / 2) over the aspect, m[1][1] is cot(fov / 2).
 void projection(float m[4][4], float aspect, float fov_degrees) {
-    dfs_matrixPerspective(trig(), m, aspect, fov_degrees * kPi / 180.0f, 1.0f, 100.0f);
+    const PerspectiveSpec spec{aspect, fov_degrees * kPi / 180.0f, 1.0f, 100.0f};
+    dfs_matrixPerspective(trig(), m, &spec);
 }
 
 void widescreen_projection() {

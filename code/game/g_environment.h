@@ -5,9 +5,11 @@
 extern "C" {
 #endif
 
+/** One guest sound ring buffer with its cursor and the bytes left to play. */
 typedef struct {
     uint32_t start, size, current, remaining;
 } SoundBuffer;
+/** One sound hardware command word pair with its register. */
 typedef struct {
     uint16_t command, reg;
     uint32_t value;

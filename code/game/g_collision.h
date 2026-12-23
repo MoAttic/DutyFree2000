@@ -1,27 +1,64 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "g_geometry.h"
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
-float dfs_hittestMoveCircleToPoint(float x, float y, float r, float dx, float dy, float px,
-                                   float py, float *norm);
-float dfs_hittestMoveCircleToLine(float x, float y, float r, float dx, float dy, float ax, float ay,
-                                  float bx, float by, float *norm);
-float dfs_hittestMoveCircleToCircle(float x, float y, float radius, float dx, float dy,
-                                    float otherX, float otherY, float otherRadius, float *normal);
+
+/** A point on the floor plane of the circle queries. */
+typedef struct {
+    float x, y;
+} Point2;
+
+/** A circle on the floor plane with its radius. */
+typedef struct {
+    float x, y, radius;
+} Circle2;
+
+/** A circle that moves by one step: its start, its radius and the step it takes. */
+typedef struct {
+    float x, y, radius, dx, dy;
+} CircleSweep;
+
+/** A triangle given by its three corners. */
+typedef struct {
+    const float *v0, *v1, *v2;
+} Triangle3;
+
+/** A convex polygon given by its corner table, its corner order and its plane normal. */
+typedef struct {
+    const float (*verts)[GeomAxes];
+    const unsigned char *indices;
+    int count;
+    const float *n;
+} Polygon3;
+
+/** An upright cylinder given by its base centre, radius and height. */
+typedef struct {
+    float cx, cy, cz, radius, height;
+} Cylinder3;
+
+/** A point moving along a direction, tested against an upright cylinder. */
+typedef struct {
+    float dx, dy, dz, px, py, pz;
+} CylinderSweep;
+
+float dfs_hittestMoveCircleToPoint(const CircleSweep *sweep, const Point2 *point, float *norm);
+float dfs_hittestMoveCircleToLine(const CircleSweep *sweep, const Point2 *a, const Point2 *b,
+                                  float *norm);
+float dfs_hittestMoveCircleToCircle(const CircleSweep *sweep, const Circle2 *other, float *normal);
 int dfs_hittestLineBox(float *origin, float *direction, float *min, float *max);
-int dfs_hittestLineTri(float *origin, float *dir, float *v0, float *v1, float *v2, float *hit,
-                       float *normal);
-int dfs_hittestLinePoly(float *origin, float *dir, float verts[][3], unsigned char *indices,
-                        int count, float *n, float *hit, float *normal);
-int dfs_hittestLineCyl(float *hit, float *normal, float cx, float cy, float cz, float r, float h,
-                       float dx, float dy, float dz, float px, float py, float pz);
-int dfs_HitTestLineCylinder(const float *origin, const float *dir, const float *p0, const float *p1,
-                            float rs, float *intersection, float *normal);
-float dfs_HitTestDistanceLineSegmentToLineSegmentSquared(const float p0[3], const float p1[3],
-                                                         const float q0[3], const float q1[3],
-                                                         float segP0[3], float segP1[3]);
+int dfs_hittestLineTri(const Ray3 *ray, const Triangle3 *tri, float *hit, float *normal);
+int dfs_hittestLinePoly(const Ray3 *ray, const Polygon3 *poly, float *hit, float *normal);
+int dfs_hittestLineCyl(float *hit, float *normal, const Cylinder3 *cylinder,
+                       const CylinderSweep *sweep);
+int dfs_HitTestLineCylinder(const Ray3 *ray, const LineSegment3 *axis, float rs,
+                            float *intersection, float *normal);
+float dfs_HitTestDistanceLineSegmentToLineSegmentSquared(const LineSegment3 *p,
+                                                         const LineSegment3 *q,
+                                                         float segP0[GeomAxes],
+                                                         float segP1[GeomAxes]);
 #ifdef __cplusplus
 }
 #endif

@@ -4,23 +4,71 @@
 #include "g_util.h"
 #include <float.h>
 #include <math.h>
+#include <stddef.h>
 
-float dfs_hittestMoveCircleToPoint(float x, float y, float r, float dx, float dy, float px,
-                                   float py, float *norm) {
-    float ex = px - x, ey = py - y;
+/** Smallest gap that still counts as a touch between a moving circle and a point. */
+static const float kContactEpsilon = 1e-5f;
+
+/** Smallest determinant for which two segments are treated as not parallel. */
+static const double kParallelEpsilon = 1e-05;
+
+/** The time value the circle queries return when the circle never reaches the wall. */
+static const float kNoContactTime = 2.0f;
+
+/** One wall of a circle sweep with the values every step of the test shares. */
+typedef struct {
+    const CircleSweep *sweep;
+    const Point2 *a, *b;
+    float len, inv, lx, ly, l2;
+    float *norm;
+} WallSweep;
+
+/** The outcome of a wall step: a final answer for the caller or a time that needs clamping. */
+typedef struct {
+    int final;
+    float value;
+} WallTime;
+
+/** The inputs of the polygon and triangle face tests. */
+typedef struct {
+    const Ray3 *ray;
+    const float *n;
+    const Triangle3 *tri;
+    const Polygon3 *poly;
+} FaceQuery;
+
+/** The terms of the least squares fit between two segments and the fitted parameters. */
+typedef struct {
+    float a00, a01, a11, b0, b1, c;
+    float s, t, sqr;
+    float d0[GeomAxes], d1[GeomAxes];
+} SegmentFit;
+
+/** The setup of a cylinder test that both the parallel and the skew case read. */
+typedef struct {
+    const Ray3 *ray;
+    const LineSegment3 *ends;
+    float rs;
+    float axis[GeomAxes], rc[GeomAxes];
+} CylinderSetup;
+
+/** Moves a circle toward a point and reports the time of contact and the contact normal. */
+float dfs_hittestMoveCircleToPoint(const CircleSweep *sweep, const Point2 *point, float *norm) {
+    float x = sweep->x, y = sweep->y, r = sweep->radius, dx = sweep->dx, dy = sweep->dy;
+    float ex = point->x - x, ey = point->y - y;
     float cross = ey * dx - ex * dy;
     if (r < cross || r < -cross)
         return FLT_MAX;
     float s = sqrtf((r + cross) * (r - cross));
     float t = ex * dx + ey * dy - s;
-    if (t > -1e-5f && t < 0)
+    if (t > -kContactEpsilon && t < 0)
         t = 0;
     if (t < 0) {
         if (norm) {
             norm[0] = -dx;
             norm[1] = -dy;
         }
-        return t * t + cross * cross < r * r - 1e-5f ? 0 : FLT_MAX;
+        return t * t + cross * cross < r * r - kContactEpsilon ? 0 : FLT_MAX;
     }
     if (norm) {
         float nx = -(s * dx) + cross * dy, ny = -(s * dy) + cross * (-dx);
@@ -30,78 +78,88 @@ float dfs_hittestMoveCircleToPoint(float x, float y, float r, float dx, float dy
     }
     return t;
 }
-float dfs_hittestMoveCircleToLine(float x, float y, float r, float dx, float dy, float ax, float ay,
-                                  float bx, float by, float *norm) {
-    float len = sqrtf(dx * dx + dy * dy);
-    float lx, ly, inv, l2, qx, qy, proj, il, nx, ny, d0, d1, t;
 
-    if (len == 0.0f) {
-        return 2.0f;
-    }
-    lx = bx - ax;
-    ly = by - ay;
-    inv = 1.0f / len;
-    l2 = lx * lx + ly * ly;
-    if (l2 > 0.0f) {
-        if (ly * dx - lx * dy >= 0.0f) {
-            return 2.0f;
-        }
-        qx = x - ax;
-        qy = y - ay;
-        if (ly * qx - lx * qy < 0.0f) {
-            return 1.0f;
-        }
-        proj = qx * lx + qy * ly;
-        if (proj < 0.0f) {
-            t = dfs_hittestMoveCircleToPoint(x, y, r, dx * inv, dy * inv, ax, ay, norm);
-        } else if (l2 < proj) {
-            t = dfs_hittestMoveCircleToPoint(x, y, r, dx * inv, dy * inv, bx, by, norm);
-        } else {
-            il = 1.0f / sqrtf(l2);
-            nx = ly * il;
-            ny = -lx * il;
-            if (norm) {
-                norm[0] = nx;
-                norm[1] = ny;
-            }
-            d0 = nx * qx + ny * qy;
-            d1 = nx * (x + dx - ax) + ny * (y + dy - ay);
-            if (d0 == d1)
-                return 2.0f;
-            if (d0 < d1) {
-                if (r <= d0 || d1 <= -r) {
-                    t = len;
-                } else if (d0 <= -r) {
-                    t = -d0 - r;
-                } else {
-                    return 2.0f;
-                }
-            } else {
-                if (r <= d1 || d0 <= -r) {
-                    t = len;
-                } else if (r <= d0) {
-                    t = d0 - r;
-                } else {
-                    return 2.0f;
-                }
-            }
-        }
-    } else {
-        t = dfs_hittestMoveCircleToPoint(x, y, r, dx * inv, dy * inv, bx, by, norm);
-    }
-    if (len <= t) {
-        return 1.0f;
-    }
-    if (t <= 0.0f) {
-        return 0.0f;
-    }
-    return t * inv;
+/** Moves a circle toward a point with the step already scaled to unit length. */
+static float sweepToPoint(const WallSweep *w, const Point2 *point) {
+    CircleSweep unit = *w->sweep;
+    unit.dx = w->sweep->dx * w->inv;
+    unit.dy = w->sweep->dy * w->inv;
+    return dfs_hittestMoveCircleToPoint(&unit, point, w->norm);
 }
-float dfs_hittestMoveCircleToCircle(float x, float y, float radius, float dx, float dy,
-                                    float otherX, float otherY, float otherRadius, float *normal) {
-    float inverseLength = util_normalScale(sqrtf(dx * dx + dy * dy));
-    float distance = dfs_hittestMoveCircleToPoint(x, y, radius + otherRadius, dx * inverseLength,
-                                                  dy * inverseLength, otherX, otherY, normal);
+
+/** Decides the contact time of a circle that moves along the face of a wall. */
+static WallTime sweepAlongFace(const WallSweep *w, float qx, float qy) {
+    const CircleSweep *s = w->sweep;
+    float il = 1.0f / sqrtf(w->l2);
+    float nx = w->ly * il;
+    float ny = -w->lx * il;
+    if (w->norm) {
+        w->norm[0] = nx;
+        w->norm[1] = ny;
+    }
+    float d0 = nx * qx + ny * qy;
+    float d1 = nx * (s->x + s->dx - w->a->x) + ny * (s->y + s->dy - w->a->y);
+    float r = s->radius;
+    if (d0 == d1)
+        return (WallTime){1, kNoContactTime};
+    if (d0 < d1) {
+        if (r <= d0 || d1 <= -r)
+            return (WallTime){0, w->len};
+        if (d0 <= -r)
+            return (WallTime){0, -d0 - r};
+        return (WallTime){1, kNoContactTime};
+    }
+    if (r <= d1 || d0 <= -r)
+        return (WallTime){0, w->len};
+    if (r <= d0)
+        return (WallTime){0, d0 - r};
+    return (WallTime){1, kNoContactTime};
+}
+
+/** Decides the contact time of a circle against a wall of positive length. */
+static WallTime sweepAgainstWall(const WallSweep *w) {
+    const CircleSweep *s = w->sweep;
+    if (w->ly * s->dx - w->lx * s->dy >= 0.0f)
+        return (WallTime){1, kNoContactTime};
+    float qx = s->x - w->a->x;
+    float qy = s->y - w->a->y;
+    if (w->ly * qx - w->lx * qy < 0.0f)
+        return (WallTime){1, 1.0f};
+    float proj = qx * w->lx + qy * w->ly;
+    if (proj < 0.0f)
+        return (WallTime){0, sweepToPoint(w, w->a)};
+    if (w->l2 < proj)
+        return (WallTime){0, sweepToPoint(w, w->b)};
+    return sweepAlongFace(w, qx, qy);
+}
+
+/** Moves a circle toward a wall segment and reports the share of the step before contact. */
+float dfs_hittestMoveCircleToLine(const CircleSweep *sweep, const Point2 *a, const Point2 *b,
+                                  float *norm) {
+    float len = sqrtf(sweep->dx * sweep->dx + sweep->dy * sweep->dy);
+    if (len == 0.0f)
+        return kNoContactTime;
+    WallSweep w = {.sweep = sweep, .a = a, .b = b, .len = len, .inv = 1.0f / len, .norm = norm};
+    w.lx = b->x - a->x;
+    w.ly = b->y - a->y;
+    w.l2 = w.lx * w.lx + w.ly * w.ly;
+    WallTime hit = w.l2 > 0.0f ? sweepAgainstWall(&w) : (WallTime){0, sweepToPoint(&w, b)};
+    if (hit.final)
+        return hit.value;
+    if (len <= hit.value)
+        return 1.0f;
+    if (hit.value <= 0.0f)
+        return 0.0f;
+    return hit.value * w.inv;
+}
+
+/** Moves a circle toward another circle and reports the share of the step before contact. */
+float dfs_hittestMoveCircleToCircle(const CircleSweep *sweep, const Circle2 *other, float *normal) {
+    float inverseLength = util_normalScale(sqrtf(sweep->dx * sweep->dx + sweep->dy * sweep->dy));
+    CircleSweep unit = {sweep->x, sweep->y, sweep->radius + other->radius,
+                        sweep->dx * inverseLength, sweep->dy * inverseLength};
+    Point2 centre = {other->x, other->y};
+    float distance = dfs_hittestMoveCircleToPoint(&unit, &centre, normal);
 
     if (distance >= 1.0f) {
         return 1.0f;
@@ -113,9 +171,10 @@ float dfs_hittestMoveCircleToCircle(float x, float y, float radius, float dx, fl
 }
 
 // Compare slab intervals as ratios so zero directions need no division.
+/** Tells whether a ray reaches a box by comparing slab intervals as ratios. */
 int dfs_hittestLineBox(float *origin, float *direction, float *min, float *max) {
-    float lo[3], hi[3], d[3];
-    for (int i = 0; i < 3; i++) {
+    float lo[GeomAxes], hi[GeomAxes], d[GeomAxes];
+    for (int i = 0; i < GeomAxes; i++) {
         d[i] = direction[i];
         lo[i] = min[i] - origin[i];
         hi[i] = max[i] - origin[i];
@@ -141,76 +200,110 @@ int dfs_hittestLineBox(float *origin, float *direction, float *min, float *max) 
         return !(hi[far] * d[2] < lo[2] * d[far]);
     return !(hi[2] * d[near] < t);
 }
+
+/** Takes the dot product of two three component vectors. */
 static float dot(const float *a, const float *b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
+
+/** Takes the cross product of two three component vectors. */
 static void cross(float *c, const float *a, const float *b) {
-    for (int i = 0; i < 3; i++) {
-        int j = (i + 1) % 3, k = (i + 2) % 3;
+    for (int i = 0; i < GeomAxes; i++) {
+        int j = (i + 1) % GeomAxes, k = (i + 2) % GeomAxes;
         c[i] = a[j] * b[k] - a[k] * b[j];
     }
 }
+
+/** Subtracts one three component vector from another. */
 static void sub(float *out, const float *a, const float *b) {
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < GeomAxes; i++)
         out[i] = a[i] - b[i];
 }
+
+/** Copies a three component vector. */
+static void copy3(float *out, const float *in) {
+    for (int i = 0; i < GeomAxes; i++)
+        out[i] = in[i];
+}
+
+/** Takes the cross product of one edge with the vector from its end to the hit point. */
 static void edge(float *out, const float *a, const float *b, const float *hit) {
-    float e[3], w[3];
+    float e[GeomAxes], w[GeomAxes];
     sub(e, b, a);
     sub(w, b, hit);
     cross(out, e, w);
 }
-static int face(float *origin, float *dir, float *v0, float *v1, float *v2, float verts[][3],
-                unsigned char *indices, int count, float *n, float *hitOut, float *normalOut) {
-    float denom = dot(n, dir);
-    if (indices ? denom >= 0 : denom == 0)
-        return 0;
-    float t = (dot(n, v0) - dot(n, origin)) / denom;
-    if (t < 0)
-        return 0;
-    float hit[3], c0[3], c1[3];
-    for (int i = 0; i < 3; i++)
-        hit[i] = origin[i] + t * dir[i];
-    if (indices) {
-        edge(c0, verts[indices[count - 1]], v0, hit);
-        for (int i = 1; i < count; i++) {
-            edge(c1, verts[indices[i - 1]], verts[indices[i]], hit);
-            if (dot(c0, c1) < 0)
-                return 0;
-            for (int j = 0; j < 3; j++)
-                c0[j] = c1[j];
-        }
-    } else {
-        edge(c0, v0, v1, hit);
-        edge(c1, v1, v2, hit);
+
+/** Tells whether a hit point lies inside the polygon of a face query. */
+static int insidePolygon(const FaceQuery *q, const float *hit) {
+    const Polygon3 *poly = q->poly;
+    float c0[GeomAxes], c1[GeomAxes];
+    edge(c0, poly->verts[poly->indices[poly->count - 1]], poly->verts[poly->indices[0]], hit);
+    for (int i = 1; i < poly->count; i++) {
+        edge(c1, poly->verts[poly->indices[i - 1]], poly->verts[poly->indices[i]], hit);
         if (dot(c0, c1) < 0)
             return 0;
-        edge(c1, v2, v0, hit);
-        if (dot(c0, c1) < 0)
-            return 0;
+        copy3(c0, c1);
     }
-    if (hitOut)
-        for (int i = 0; i < 3; i++)
-            hitOut[i] = hit[i];
-    if (normalOut)
-        for (int i = 0; i < 3; i++)
-            normalOut[i] = n[i];
     return 1;
 }
-int dfs_hittestLineTri(float *origin, float *dir, float *v0, float *v1, float *v2, float *hit,
-                       float *normal) {
-    float e[3], w[3], n[3];
-    sub(e, v1, v0);
-    sub(w, v2, v0);
+
+/** Tells whether a hit point lies inside the triangle of a face query. */
+static int insideTriangle(const FaceQuery *q, const float *hit) {
+    const Triangle3 *tri = q->tri;
+    float c0[GeomAxes], c1[GeomAxes];
+    edge(c0, tri->v0, tri->v1, hit);
+    edge(c1, tri->v1, tri->v2, hit);
+    if (dot(c0, c1) < 0)
+        return 0;
+    edge(c1, tri->v2, tri->v0, hit);
+    return !(dot(c0, c1) < 0);
+}
+
+/** Intersects the ray of a face query with its plane and tests the hit against the face. */
+static int face(const FaceQuery *q, float *hitOut, float *normalOut) {
+    const float *v0 = q->poly ? q->poly->verts[q->poly->indices[0]] : q->tri->v0;
+    float denom = dot(q->n, q->ray->dir);
+    if (q->poly ? denom >= 0 : denom == 0)
+        return 0;
+    float t = (dot(q->n, v0) - dot(q->n, q->ray->origin)) / denom;
+    if (t < 0)
+        return 0;
+    float hit[GeomAxes];
+    for (int i = 0; i < GeomAxes; i++)
+        hit[i] = q->ray->origin[i] + t * q->ray->dir[i];
+    if (!(q->poly ? insidePolygon(q, hit) : insideTriangle(q, hit)))
+        return 0;
+    if (hitOut)
+        copy3(hitOut, hit);
+    if (normalOut)
+        copy3(normalOut, q->n);
+    return 1;
+}
+
+/** Intersects a ray with a triangle and reports the hit point and the plane normal. */
+int dfs_hittestLineTri(const Ray3 *ray, const Triangle3 *tri, float *hit, float *normal) {
+    float e[GeomAxes], w[GeomAxes], n[GeomAxes];
+    sub(e, tri->v1, tri->v0);
+    sub(w, tri->v2, tri->v0);
     cross(n, e, w);
-    return face(origin, dir, v0, v1, v2, 0, 0, 3, n, hit, normal);
+    FaceQuery query = {.ray = ray, .n = n, .tri = tri, .poly = NULL};
+    return face(&query, hit, normal);
 }
-int dfs_hittestLinePoly(float *origin, float *dir, float verts[][3], unsigned char *indices,
-                        int count, float *n, float *hit, float *normal) {
-    return face(origin, dir, verts[indices[0]], 0, 0, verts, indices, count, n, hit, normal);
+
+/** Intersects a ray with a convex polygon and reports the hit point and the plane normal. */
+int dfs_hittestLinePoly(const Ray3 *ray, const Polygon3 *poly, float *hit, float *normal) {
+    FaceQuery query = {.ray = ray, .n = poly->n, .tri = NULL, .poly = poly};
+    return face(&query, hit, normal);
 }
-int dfs_hittestLineCyl(float *hit, float *normal, float cx, float cy, float cz, float r, float h,
-                       float dx, float dy, float dz, float px, float py, float pz) {
+
+/** Intersects a moving point with an upright cylinder and reports the hit and its normal. */
+int dfs_hittestLineCyl(float *hit, float *normal, const Cylinder3 *cylinder,
+                       const CylinderSweep *sweep) {
+    float cx = cylinder->cx, cy = cylinder->cy, cz = cylinder->cz;
+    float r = cylinder->radius, h = cylinder->height;
+    float dx = sweep->dx, dy = sweep->dy, dz = sweep->dz;
+    float px = sweep->px, py = sweep->py, pz = sweep->pz;
     float ex = px - cx, ez = pz - cz, inv = util_normalScale(sqrtf(dx * dx + dz * dz));
     float offset = (ez * dx - ex * dz) * inv;
     if (r < offset || r < -offset)
@@ -230,337 +323,344 @@ int dfs_hittestLineCyl(float *hit, float *normal, float cx, float cy, float cz, 
     normal[2] = -dz;
     return 1;
 }
-int dfs_HitTestLineCylinder(const float *origin, const float *dir, const float *p0, const float *p1,
-                            float rs, float *intersection, float *normal) {
-    float axis[3], n[3], rc[3], v[3];
-    sub(axis, p1, p0);
-    float inv = util_normalScale(sqrtf(dot(axis, axis)));
-    for (int i = 0; i < 3; i++)
-        axis[i] *= inv;
-    cross(n, dir, axis);
-    sub(rc, origin, p0);
-    float len = sqrtf(dot(n, n));
-    if (len == 0) {
-        float d = dot(rc, axis), m[3];
-        for (int i = 0; i < 3; i++) {
-            v[i] = rc[i] - d * axis[i];
-            m[i] = -axis[i];
-        }
-        if (rs < dot(v, v))
-            return 0;
-        sub(rc, origin, p1);
-        float t = dot(rc, m);
-        int first = fabsf(d) < fabsf(t);
-        if (intersection)
-            for (int i = 0; i < 3; i++)
-                intersection[i] = origin[i] - (first ? d * axis[i] : t * m[i]);
-        if (normal)
-            for (int i = 0; i < 3; i++)
-                normal[i] = first ? m[i] : axis[i];
-        return 1;
+
+/** Handles a ray that runs parallel to the cylinder axis and hits one of its caps. */
+static int cylinderParallel(const CylinderSetup *c, float *intersection, float *normal) {
+    const float *origin = c->ray->origin;
+    float d = dot(c->rc, c->axis), m[GeomAxes], v[GeomAxes], rc[GeomAxes];
+    for (int i = 0; i < GeomAxes; i++) {
+        v[i] = c->rc[i] - d * c->axis[i];
+        m[i] = -c->axis[i];
     }
-    inv = 1.0f / len;
-    for (int i = 0; i < 3; i++)
-        n[i] *= inv;
-    float d = fabsf(dot(rc, n)), dd = d * d;
-    if (rs < dd)
+    if (c->rs < dot(v, v))
         return 0;
-    if (!intersection && !normal)
-        return 1;
-    float o[3], pin[3], pout[3], w[3];
-    cross(o, n, axis);
-    cross(v, rc, axis);
-    float t = -dot(v, n) * inv;
-    inv = 1.0f / sqrtf(dot(o, o));
-    for (int i = 0; i < 3; i++)
-        o[i] *= inv;
-    float s = fabs(sqrt(rs - dd) / dot(dir, o));
-    for (int i = 0; i < 3; i++) {
-        pin[i] = origin[i] + (t - s) * dir[i];
-        pout[i] = origin[i] + (t + s) * dir[i];
-    }
-    sub(v, pin, p1);
-    sub(w, pout, p1);
-    if (dot(v, axis) > 0 && dot(w, axis) > 0)
-        return 0;
-    sub(v, pin, p0);
-    sub(w, pout, p0);
-    float din = dot(v, axis);
-    if (din < 0 && dot(w, axis) < 0)
-        return 0;
+    sub(rc, origin, c->ends->end);
+    float t = dot(rc, m);
+    int first = fabsf(d) < fabsf(t);
     if (intersection)
-        for (int i = 0; i < 3; i++)
-            intersection[i] = pin[i];
-    // Preserve the matched routine's subtraction order and unscaled normal.
+        for (int i = 0; i < GeomAxes; i++)
+            intersection[i] = origin[i] - (first ? d * c->axis[i] : t * m[i]);
     if (normal)
-        for (int i = 0; i < 3; i++)
-            normal[i] = pin[i] - (p0[i] - din * axis[i]);
+        for (int i = 0; i < GeomAxes; i++)
+            normal[i] = first ? m[i] : c->axis[i];
     return 1;
 }
 
+/** Finds the points where a skew ray enters and leaves the infinite cylinder. */
+static void cylinderEntryExit(const CylinderSetup *c, const float *n, float inv, float dd,
+                              float points[2][GeomAxes]) {
+    float *pin = points[0], *pout = points[1];
+    float o[GeomAxes], v[GeomAxes];
+    const float *dir = c->ray->dir;
+    cross(o, n, c->axis);
+    cross(v, c->rc, c->axis);
+    float t = -dot(v, n) * inv;
+    inv = 1.0f / sqrtf(dot(o, o));
+    for (int i = 0; i < GeomAxes; i++)
+        o[i] *= inv;
+    float s = fabs(sqrt(c->rs - dd) / dot(dir, o));
+    for (int i = 0; i < GeomAxes; i++) {
+        pin[i] = c->ray->origin[i] + (t - s) * dir[i];
+        pout[i] = c->ray->origin[i] + (t + s) * dir[i];
+    }
+}
+
+/** Tells whether the entry and exit points both lie beyond one end cap of the cylinder. */
+static int beyondEnd(const CylinderSetup *c, const float *end, float points[2][GeomAxes],
+                     float *along, int positive) {
+    float v[GeomAxes], w[GeomAxes];
+    sub(v, points[0], end);
+    sub(w, points[1], end);
+    *along = dot(v, c->axis);
+    return positive ? *along > 0 && dot(w, c->axis) > 0 : *along < 0 && dot(w, c->axis) < 0;
+}
+
+/** Handles a skew ray: it must cut the infinite cylinder between the two caps. */
+static int cylinderSkew(const CylinderSetup *c, const float *crossAxis, float len,
+                        float *intersection, float *normal) {
+    float n[GeomAxes];
+    float inv = 1.0f / len;
+    for (int i = 0; i < GeomAxes; i++)
+        n[i] = crossAxis[i] * inv;
+    float d = fabsf(dot(c->rc, n)), dd = d * d;
+    if (c->rs < dd)
+        return 0;
+    if (!intersection && !normal)
+        return 1;
+    float points[2][GeomAxes], along;
+    float *pin = points[0];
+    cylinderEntryExit(c, n, inv, dd, points);
+    if (beyondEnd(c, c->ends->end, points, &along, 1))
+        return 0;
+    if (beyondEnd(c, c->ends->start, points, &along, 0))
+        return 0;
+    if (intersection)
+        copy3(intersection, pin);
+    // Preserve the matched routine's subtraction order and unscaled normal.
+    if (normal)
+        for (int i = 0; i < GeomAxes; i++)
+            normal[i] = pin[i] - (c->ends->start[i] - along * c->axis[i]);
+    return 1;
+}
+
+/** Intersects a ray with a capped cylinder given by its axis ends and squared radius. */
+int dfs_HitTestLineCylinder(const Ray3 *ray, const LineSegment3 *axis, float rs,
+                            float *intersection, float *normal) {
+    CylinderSetup c = {.ray = ray, .ends = axis, .rs = rs};
+    float n[GeomAxes];
+    sub(c.axis, axis->end, axis->start);
+    float inv = util_normalScale(sqrtf(dot(c.axis, c.axis)));
+    for (int i = 0; i < GeomAxes; i++)
+        c.axis[i] *= inv;
+    cross(n, ray->dir, c.axis);
+    sub(c.rc, ray->origin, axis->start);
+    float len = sqrtf(dot(n, n));
+    if (len == 0)
+        return cylinderParallel(&c, intersection, normal);
+    return cylinderSkew(&c, n, len, intersection, normal);
+}
+
 // Keep double intermediates for the original segment region tests and quadratic.
+/** Gives the absolute value of a float. */
 static float magnitude(float x) {
     return x >= 0 ? x : -x;
 }
-float dfs_HitTestDistanceLineSegmentToLineSegmentSquared(const float p0[3], const float p1[3],
-                                                         const float q0[3], const float q1[3],
-                                                         float segP0[3], float segP1[3]) {
-    float diff[3];
-    float d0[3];
-    float d1[3];
-    float a00, a01, a11, b0, b1, c, det, s, t, sqr, tmp;
 
-    diff[0] = p0[0] - q0[0];
-    diff[1] = p0[1] - q0[1];
-    diff[2] = p0[2] - q0[2];
-    d0[0] = p1[0] - p0[0];
-    d0[1] = p1[1] - p0[1];
-    d0[2] = p1[2] - p0[2];
-    d1[0] = q1[0] - q0[0];
-    d1[1] = q1[1] - q0[1];
-    d1[2] = q1[2] - q0[2];
-    a00 = d0[0] * d0[0] + d0[1] * d0[1] + d0[2] * d0[2];
-    a01 = -(d0[0] * d1[0] + d0[1] * d1[1] + d0[2] * d1[2]);
-    a11 = d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2];
-    b0 = diff[0] * d0[0] + diff[1] * d0[1] + diff[2] * d0[2];
-    c = diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2];
-    det = magnitude(a00 * a11 - a01 * a01);
-
-    if (det >= 1e-05) {
-        b1 = -(diff[0] * d1[0] + diff[1] * d1[1] + diff[2] * d1[2]);
-        s = a01 * b1 - a11 * b0;
-        t = a01 * b0 - a00 * b1;
-        if (s >= 0.0) {
-            if (s <= det) {
-                if (t >= 0.0) {
-                    if (t <= det) {
-                        /* region 0 */
-                        float inv = 1.0 / det;
-
-                        s *= inv;
-                        t *= inv;
-                        sqr = s * (a00 * s + a01 * t + 2.0 * b0) +
-                              t * (a01 * s + a11 * t + 2.0 * b1) + c;
-                    } else {
-                        /* region 3 */
-                        t = 1.0f;
-                        tmp = a01 + b0;
-                        if (tmp >= 0.0) {
-                            s = 0.0f;
-                            sqr = a11 + 2.0 * b1 + c;
-                        } else if (-tmp >= a00) {
-                            s = 1.0f;
-                            sqr = a00 + a11 + c + 2.0 * (b1 + tmp);
-                        } else {
-                            s = -tmp / a00;
-                            sqr = tmp * s + a11 + 2.0 * b1 + c;
-                        }
-                    }
-                } else {
-                    /* region 7 */
-                    t = 0.0f;
-                    if (b0 >= 0.0) {
-                        s = 0.0f;
-                        sqr = c;
-                    } else if (-b0 >= a00) {
-                        s = 1.0f;
-                        sqr = a00 + 2.0 * b0 + c;
-                    } else {
-                        s = -b0 / a00;
-                        sqr = b0 * s + c;
-                    }
-                }
-            } else {
-                if (t >= 0.0) {
-                    if (t <= det) {
-                        /* region 1 */
-                        s = 1.0f;
-                        tmp = a01 + b1;
-                        if (tmp >= 0.0) {
-                            t = 0.0f;
-                            sqr = a00 + 2.0 * b0 + c;
-                        } else if (-tmp >= a11) {
-                            t = 1.0f;
-                            sqr = a00 + a11 + c + 2.0 * (b0 + tmp);
-                        } else {
-                            t = -tmp / a11;
-                            sqr = tmp * t + a00 + 2.0 * b0 + c;
-                        }
-                    } else {
-                        /* region 2 */
-                        tmp = a01 + b0;
-                        if (-tmp <= a00) {
-                            t = 1.0f;
-                            if (tmp >= 0.0) {
-                                s = 0.0f;
-                                sqr = a11 + 2.0 * b1 + c;
-                            } else {
-                                s = -tmp / a00;
-                                sqr = tmp * s + a11 + 2.0 * b1 + c;
-                            }
-                        } else {
-                            s = 1.0f;
-                            tmp = a01 + b1;
-                            if (tmp >= 0.0) {
-                                t = 0.0f;
-                                sqr = a00 + 2.0 * b0 + c;
-                            } else if (-tmp >= a11) {
-                                t = 1.0f;
-                                sqr = a00 + a11 + c + 2.0 * (b0 + tmp);
-                            } else {
-                                t = -tmp / a11;
-                                sqr = tmp * t + a00 + 2.0 * b0 + c;
-                            }
-                        }
-                    }
-                } else {
-                    /* region 8 */
-                    if (-b0 < a00) {
-                        t = 0.0f;
-                        if (b0 >= 0.0) {
-                            s = 0.0f;
-                            sqr = c;
-                        } else {
-                            s = -b0 / a00;
-                            sqr = b0 * s + c;
-                        }
-                    } else {
-                        s = 1.0f;
-                        tmp = a01 + b1;
-                        if (tmp >= 0.0) {
-                            t = 0.0f;
-                            sqr = a00 + 2.0 * b0 + c;
-                        } else if (-tmp >= a11) {
-                            t = 1.0f;
-                            sqr = a00 + a11 + c + 2.0 * (b0 + tmp);
-                        } else {
-                            t = -tmp / a11;
-                            sqr = tmp * t + a00 + 2.0 * b0 + c;
-                        }
-                    }
-                }
-            }
-        } else {
-            if (t >= 0.0) {
-                if (t <= det) {
-                    /* region 5 */
-                    s = 0.0f;
-                    if (b1 >= 0.0) {
-                        t = 0.0f;
-                        sqr = c;
-                    } else if (-b1 >= a11) {
-                        t = 1.0f;
-                        sqr = a11 + 2.0 * b1 + c;
-                    } else {
-                        t = -b1 / a11;
-                        sqr = b1 * t + c;
-                    }
-                } else {
-                    /* region 4 */
-                    tmp = a01 + b0;
-                    if (tmp < 0.0) {
-                        t = 1.0f;
-                        if (-tmp >= a00) {
-                            s = 1.0f;
-                            sqr = a00 + a11 + c + 2.0 * (b1 + tmp);
-                        } else {
-                            s = -tmp / a00;
-                            sqr = tmp * s + a11 + 2.0 * b1 + c;
-                        }
-                    } else {
-                        s = 0.0f;
-                        if (b1 >= 0.0) {
-                            t = 0.0f;
-                            sqr = c;
-                        } else if (-b1 >= a11) {
-                            t = 1.0f;
-                            sqr = a11 + 2.0 * b1 + c;
-                        } else {
-                            t = -b1 / a11;
-                            sqr = b1 * t + c;
-                        }
-                    }
-                }
-            } else {
-                /* region 6 */
-                if (b0 < 0.0) {
-                    t = 0.0f;
-                    if (-b0 >= a00) {
-                        s = 1.0f;
-                        sqr = a00 + 2.0 * b0 + c;
-                    } else {
-                        s = -b0 / a00;
-                        sqr = b0 * s + c;
-                    }
-                } else {
-                    s = 0.0f;
-                    if (b1 >= 0.0) {
-                        t = 0.0f;
-                        sqr = c;
-                    } else if (-b1 >= a11) {
-                        t = 1.0f;
-                        sqr = a11 + 2.0 * b1 + c;
-                    } else {
-                        t = -b1 / a11;
-                        sqr = b1 * t + c;
-                    }
-                }
-            }
-        }
+/** Fits the end of the first segment at its far end and picks the best point of the second. */
+static void fitSOne(SegmentFit *f) {
+    f->s = 1.0f;
+    float tmp = f->a01 + f->b1;
+    if (tmp >= 0.0) {
+        f->t = 0.0f;
+        f->sqr = f->a00 + 2.0 * f->b0 + f->c;
+    } else if (-tmp >= f->a11) {
+        f->t = 1.0f;
+        f->sqr = f->a00 + f->a11 + f->c + 2.0 * (f->b0 + tmp);
     } else {
-        /* parallel segments */
-        if (a01 > 0.0) {
-            if (b0 >= 0.0) {
-                t = 0.0f;
-                s = 0.0f;
-                sqr = c;
-            } else if (-b0 <= a00) {
-                t = 0.0f;
-                s = -b0 / a00;
-                sqr = b0 * s + c;
-            } else {
-                b1 = -(diff[0] * d1[0] + diff[1] * d1[1] + diff[2] * d1[2]);
-                tmp = a00 + b0;
-                s = 1.0f;
-                if (-tmp >= a01) {
-                    t = 1.0f;
-                    sqr = a00 + a11 + c + 2.0 * (a01 + b0 + b1);
-                } else {
-                    t = -tmp / a01;
-                    sqr = a00 + 2.0 * b0 + c + t * (a11 * t + 2.0 * (a01 + b1));
-                }
-            }
+        f->t = -tmp / f->a11;
+        f->sqr = tmp * f->t + f->a00 + 2.0 * f->b0 + f->c;
+    }
+}
+
+/** Fits the start of the first segment and picks the best point of the second. */
+static void fitSZero(SegmentFit *f) {
+    f->s = 0.0f;
+    if (f->b1 >= 0.0) {
+        f->t = 0.0f;
+        f->sqr = f->c;
+    } else if (-f->b1 >= f->a11) {
+        f->t = 1.0f;
+        f->sqr = f->a11 + 2.0 * f->b1 + f->c;
+    } else {
+        f->t = -f->b1 / f->a11;
+        f->sqr = f->b1 * f->t + f->c;
+    }
+}
+
+/** Fits the start of the second segment and picks the best point of the first. */
+static void fitTZero(SegmentFit *f) {
+    f->t = 0.0f;
+    if (f->b0 >= 0.0) {
+        f->s = 0.0f;
+        f->sqr = f->c;
+    } else if (-f->b0 >= f->a00) {
+        f->s = 1.0f;
+        f->sqr = f->a00 + 2.0 * f->b0 + f->c;
+    } else {
+        f->s = -f->b0 / f->a00;
+        f->sqr = f->b0 * f->s + f->c;
+    }
+}
+
+/** Fits the far end of the second segment and picks the best point of the first. */
+static void fitTOne(SegmentFit *f) {
+    f->t = 1.0f;
+    float tmp = f->a01 + f->b0;
+    if (tmp >= 0.0) {
+        f->s = 0.0f;
+        f->sqr = f->a11 + 2.0 * f->b1 + f->c;
+    } else if (-tmp >= f->a00) {
+        f->s = 1.0f;
+        f->sqr = f->a00 + f->a11 + f->c + 2.0 * (f->b1 + tmp);
+    } else {
+        f->s = -tmp / f->a00;
+        f->sqr = tmp * f->s + f->a11 + 2.0 * f->b1 + f->c;
+    }
+}
+
+/** Fits the far end of the second segment when the first segment cannot reach past its end. */
+static void fitTOneWithin(SegmentFit *f, float tmp) {
+    f->t = 1.0f;
+    if (tmp >= 0.0) {
+        f->s = 0.0f;
+        f->sqr = f->a11 + 2.0 * f->b1 + f->c;
+    } else {
+        f->s = -tmp / f->a00;
+        f->sqr = tmp * f->s + f->a11 + 2.0 * f->b1 + f->c;
+    }
+}
+
+/** Fits the region where the first parameter is past its end and the second is past its end. */
+static void fitRegion2(SegmentFit *f) {
+    float tmp = f->a01 + f->b0;
+    if (-tmp <= f->a00)
+        fitTOneWithin(f, tmp);
+    else
+        fitSOne(f);
+}
+
+/** Fits the region where the first parameter is past its end and the second is before its start. */
+static void fitRegion8(SegmentFit *f) {
+    if (-f->b0 < f->a00)
+        fitTZero(f);
+    else
+        fitSOne(f);
+}
+
+/** Fits the region where the first parameter is before its start and the second is past its end. */
+static void fitRegion4(SegmentFit *f) {
+    float tmp = f->a01 + f->b0;
+    if (tmp < 0.0)
+        fitTOne(f);
+    else
+        fitSZero(f);
+}
+
+/** Fits the region where both parameters are before their start. */
+static void fitRegion6(SegmentFit *f) {
+    if (f->b0 < 0.0)
+        fitTZero(f);
+    else
+        fitSZero(f);
+}
+
+/** Fits the region where the first parameter lies inside its segment. */
+static void fitMiddle(SegmentFit *f, float det) {
+    if (!(f->t >= 0.0)) {
+        fitTZero(f);
+        return;
+    }
+    if (!(f->t <= det)) {
+        fitTOne(f);
+        return;
+    }
+    float inv = 1.0 / det;
+    f->s *= inv;
+    f->t *= inv;
+    f->sqr = f->s * (f->a00 * f->s + f->a01 * f->t + 2.0 * f->b0) +
+             f->t * (f->a01 * f->s + f->a11 * f->t + 2.0 * f->b1) + f->c;
+}
+
+/** Fits the regions where the first parameter is past the end of its segment. */
+static void fitHigh(SegmentFit *f, float det) {
+    if (!(f->t >= 0.0))
+        fitRegion8(f);
+    else if (f->t <= det)
+        fitSOne(f);
+    else
+        fitRegion2(f);
+}
+
+/** Fits the regions where the first parameter is before the start of its segment. */
+static void fitLow(SegmentFit *f, float det) {
+    if (!(f->t >= 0.0))
+        fitRegion6(f);
+    else if (f->t <= det)
+        fitSZero(f);
+    else
+        fitRegion4(f);
+}
+
+/** Fits two segments that are not parallel by sorting the unclamped solution into a region. */
+static void fitSkew(SegmentFit *f, float det) {
+    f->s = f->a01 * f->b1 - f->a11 * f->b0;
+    f->t = f->a01 * f->b0 - f->a00 * f->b1;
+    if (!(f->s >= 0.0))
+        fitLow(f, det);
+    else if (f->s <= det)
+        fitMiddle(f, det);
+    else
+        fitHigh(f, det);
+}
+
+/** Fits two parallel segments when the second runs against the first. */
+static void fitParallelAgainst(SegmentFit *f) {
+    if (f->b0 >= 0.0) {
+        f->t = 0.0f;
+        f->s = 0.0f;
+        f->sqr = f->c;
+    } else if (-f->b0 <= f->a00) {
+        f->t = 0.0f;
+        f->s = -f->b0 / f->a00;
+        f->sqr = f->b0 * f->s + f->c;
+    } else {
+        float tmp = f->a00 + f->b0;
+        f->s = 1.0f;
+        if (-tmp >= f->a01) {
+            f->t = 1.0f;
+            f->sqr = f->a00 + f->a11 + f->c + 2.0 * (f->a01 + f->b0 + f->b1);
         } else {
-            if (-b0 >= a00) {
-                t = 0.0f;
-                s = 1.0f;
-                sqr = a00 + 2.0 * b0 + c;
-            } else if (b0 <= 0.0) {
-                s = -b0 / a00;
-                t = 0.0f;
-                sqr = b0 * s + c;
-            } else {
-                b1 = -(diff[0] * d1[0] + diff[1] * d1[1] + diff[2] * d1[2]);
-                s = 0.0f;
-                if (b0 >= -a01) {
-                    t = 1.0f;
-                    sqr = a11 + 2.0 * b1 + c;
-                } else {
-                    t = -b0 / a01;
-                    sqr = c + t * (2.0 * b1 + a11 * t);
-                }
-            }
+            f->t = -tmp / f->a01;
+            f->sqr = f->a00 + 2.0 * f->b0 + f->c + f->t * (f->a11 * f->t + 2.0 * (f->a01 + f->b1));
         }
     }
-    if (segP0) {
-        segP0[0] = p0[0] + s * d0[0];
-        segP0[1] = p0[1] + s * d0[1];
-        segP0[2] = p0[2] + s * d0[2];
+}
+
+/** Fits two parallel segments when the second runs along the first. */
+static void fitParallelAlong(SegmentFit *f) {
+    if (-f->b0 >= f->a00) {
+        f->t = 0.0f;
+        f->s = 1.0f;
+        f->sqr = f->a00 + 2.0 * f->b0 + f->c;
+    } else if (f->b0 <= 0.0) {
+        f->s = -f->b0 / f->a00;
+        f->t = 0.0f;
+        f->sqr = f->b0 * f->s + f->c;
+    } else {
+        f->s = 0.0f;
+        if (f->b0 >= -f->a01) {
+            f->t = 1.0f;
+            f->sqr = f->a11 + 2.0 * f->b1 + f->c;
+        } else {
+            f->t = -f->b0 / f->a01;
+            f->sqr = f->c + f->t * (2.0 * f->b1 + f->a11 * f->t);
+        }
     }
-    if (segP1) {
-        segP1[0] = q0[0] + t * d1[0];
-        segP1[1] = q0[1] + t * d1[1];
-        segP1[2] = q0[2] + t * d1[2];
-    }
-    return magnitude(sqr);
+}
+
+/** Builds the fit terms of two segments and returns the determinant of the fit. */
+static float segmentSetup(const LineSegment3 *p, const LineSegment3 *q, SegmentFit *f) {
+    float diff[GeomAxes];
+    sub(diff, p->start, q->start);
+    sub(f->d0, p->end, p->start);
+    sub(f->d1, q->end, q->start);
+    f->a00 = dot(f->d0, f->d0);
+    f->a01 = -dot(f->d0, f->d1);
+    f->a11 = dot(f->d1, f->d1);
+    f->b0 = dot(diff, f->d0);
+    f->b1 = -dot(diff, f->d1);
+    f->c = dot(diff, diff);
+    return magnitude(f->a00 * f->a11 - f->a01 * f->a01);
+}
+
+/** Finds the squared distance between two segments and the closest point on each. */
+float dfs_HitTestDistanceLineSegmentToLineSegmentSquared(const LineSegment3 *p,
+                                                         const LineSegment3 *q,
+                                                         float segP0[GeomAxes],
+                                                         float segP1[GeomAxes]) {
+    SegmentFit f;
+    float det = segmentSetup(p, q, &f);
+    if (det >= kParallelEpsilon)
+        fitSkew(&f, det);
+    else if (f.a01 > 0.0)
+        fitParallelAgainst(&f);
+    else
+        fitParallelAlong(&f);
+    if (segP0)
+        for (int i = 0; i < GeomAxes; i++)
+            segP0[i] = p->start[i] + f.s * f.d0[i];
+    if (segP1)
+        for (int i = 0; i < GeomAxes; i++)
+            segP1[i] = q->start[i] + f.t * f.d1[i];
+    return magnitude(f.sqr);
 }

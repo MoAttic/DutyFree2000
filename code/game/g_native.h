@@ -777,8 +777,9 @@ struct Call {
     }
     void matrixLook() {
         auto f = ctx->f + kFpArg0;
-        dfs_matrixLook(matrix(0), f[0], f[1], f[2], f[kArg3], f[kArg4], f[kArg5], f[kArg6],
-                       f[kArg7], spill(0));
+        const LookSpec look{
+            {f[0], f[1], f[2]}, {f[kArg3], f[kArg4], f[kArg5]}, {f[kArg6], f[kArg7], spill(0)}};
+        dfs_matrixLook(matrix(0), &look);
     }
     void matrixLookAt() {
         dfs_matrixLookAt(matrix(0), point(1), point(2), point(kArg3));
@@ -842,8 +843,9 @@ struct Call {
         return player;
     }
     void matrixPerspective() {
-        dfs_matrixPerspective(trig(), matrix(0), ctx->f[kFpArg0], ctx->f[kFpArg1], ctx->f[kFpArg2],
-                              ctx->f[kFpArg3]);
+        const PerspectiveSpec spec{ctx->f[kFpArg0], ctx->f[kFpArg1], ctx->f[kFpArg2],
+                                   ctx->f[kFpArg3]};
+        dfs_matrixPerspective(trig(), matrix(0), &spec);
         // The guest takes tanY from the player fov right after this call, so a fov override goes
         // there too. The scope or weapon zoom field the game asked for is scaled by the override
         // over 60, never flattened to it.
@@ -896,7 +898,8 @@ struct Call {
         R5900Context nested = *ctx;
         nested.r[kStackPointerRegister] = _mm_cvtsi32_si128(sp);
         Call local{ram, &nested, runtime, globals};
-        dfs_quaternionSlerp2(local.trig(), vec(0), vec(1), vec(2), t, frame);
+        const QuaternionBlend blend{vec(0), vec(1), vec(2), t, frame};
+        dfs_quaternionSlerp2(local.trig(), &blend);
     }
 
     uint32_t nestedCall(uint32_t target, uint32_t frame, std::initializer_list<uint32_t> args) {
@@ -1173,25 +1176,30 @@ struct Call {
     }
     void hittestMoveCircleToPoint() {
         auto f = ctx->f + kFpArg0;
-        ctx->f[0] = dfs_hittestMoveCircleToPoint(f[0], f[1], f[2], f[kArg3], f[kArg4], f[kArg5],
-                                                 f[kArg6], circleNormal());
+        const CircleSweep sweep{f[0], f[1], f[2], f[kArg3], f[kArg4]};
+        const Point2 point{f[kArg5], f[kArg6]};
+        ctx->f[0] = dfs_hittestMoveCircleToPoint(&sweep, &point, circleNormal());
     }
     void hittestMoveCircleToLine() {
         auto f = ctx->f + kFpArg0;
-        ctx->f[0] = dfs_hittestMoveCircleToLine(f[0], f[1], f[2], f[kArg3], f[kArg4], f[kArg5],
-                                                f[kArg6], f[kArg7], spill(0), circleNormal());
+        const CircleSweep sweep{f[0], f[1], f[2], f[kArg3], f[kArg4]};
+        const Point2 a{f[kArg5], f[kArg6]};
+        const Point2 b{f[kArg7], spill(0)};
+        ctx->f[0] = dfs_hittestMoveCircleToLine(&sweep, &a, &b, circleNormal());
     }
     void hittestMoveCircleToCircle() {
         auto f = ctx->f + kFpArg0;
-        ctx->f[0] = dfs_hittestMoveCircleToCircle(f[0], f[1], f[2], f[kArg3], f[kArg4], f[kArg5],
-                                                  f[kArg6], f[kArg7], circleNormal());
+        const CircleSweep sweep{f[0], f[1], f[2], f[kArg3], f[kArg4]};
+        const Circle2 other{f[kArg5], f[kArg6], f[kArg7]};
+        ctx->f[0] = dfs_hittestMoveCircleToCircle(&sweep, &other, circleNormal());
     }
     void hittestLineBox() {
         result(dfs_hittestLineBox(point(0), point(1), point(2), point(kArg3)));
     }
     void hittestLineTri() {
-        result(dfs_hittestLineTri(point(0), point(1), point(2), point(kArg3), point(kArg4),
-                                  optionalPoint(kArg5), optionalPoint(kArg6)));
+        const Ray3 ray{point(0), point(1)};
+        const Triangle3 tri{point(2), point(kArg3), point(kArg4)};
+        result(dfs_hittestLineTri(&ray, &tri, optionalPoint(kArg5), optionalPoint(kArg6)));
     }
     void hittestLinePoly() {
         auto n = arg(kArg4);
@@ -1204,22 +1212,28 @@ struct Call {
         for (unsigned i = 0; i < n; ++i)
             if (indices[i] > last)
                 last = indices[i];
-        result(dfs_hittestLinePoly(point(0), point(1), memory<float[kVec3Count]>(arg(2), last + 1),
-                                   indices, n, point(kArg5), optionalPoint(kArg6),
-                                   optionalPoint(kArg7)));
+        const Ray3 ray{point(0), point(1)};
+        const Polygon3 poly{memory<float[kVec3Count]>(arg(2), last + 1), indices,
+                            static_cast<int>(n), point(kArg5)};
+        result(dfs_hittestLinePoly(&ray, &poly, optionalPoint(kArg6), optionalPoint(kArg7)));
     }
     void hittestLineCyl() {
         auto f = ctx->f + kFpArg0;
-        result(dfs_hittestLineCyl(point(0), point(1), f[0], f[1], f[2], f[kArg3], f[kArg4],
-                                  f[kArg5], f[kArg6], f[kArg7], spill(0), spill(1), spill(2)));
+        const Cylinder3 cylinder{f[0], f[1], f[2], f[kArg3], f[kArg4]};
+        const CylinderSweep sweep{f[kArg5], f[kArg6], f[kArg7], spill(0), spill(1), spill(2)};
+        result(dfs_hittestLineCyl(point(0), point(1), &cylinder, &sweep));
     }
     void HitTestLineCylinder() {
-        result(dfs_HitTestLineCylinder(point(0), point(1), point(2), point(kArg3), ctx->f[kFpArg0],
-                                       optionalPoint(kArg4), optionalPoint(kArg5)));
+        const Ray3 ray{point(0), point(1)};
+        const LineSegment3 axis{point(2), point(kArg3)};
+        result(dfs_HitTestLineCylinder(&ray, &axis, ctx->f[kFpArg0], optionalPoint(kArg4),
+                                       optionalPoint(kArg5)));
     }
     void HitTestDistanceLineSegmentToLineSegmentSquared() {
+        const LineSegment3 first{point(0), point(1)};
+        const LineSegment3 second{point(2), point(kArg3)};
         ctx->f[0] = dfs_HitTestDistanceLineSegmentToLineSegmentSquared(
-            point(0), point(1), point(2), point(kArg3), optionalPoint(kArg4), optionalPoint(kArg5));
+            &first, &second, optionalPoint(kArg4), optionalPoint(kArg5));
     }
     float *optionalPoint(int i) const {
         return arg(i) ? point(i) : nullptr;
@@ -1228,12 +1242,14 @@ struct Call {
         result(geom_boxBox(point(0), point(1), point(2), point(kArg3)));
     }
     void HitTestLineSphere() {
-        result(geom_lineSphere(point(0), point(1), point(2), ctx->f[kFpArg0], optionalPoint(kArg3),
+        const Ray3 ray{point(0), point(1)};
+        result(geom_lineSphere(&ray, point(2), ctx->f[kFpArg0], optionalPoint(kArg3),
                                optionalPoint(kArg4)));
     }
     void HitTestLineBox() {
-        result(geom_lineBox(point(0), point(1), point(2), point(kArg3), optionalPoint(kArg4),
-                            optionalPoint(kArg5)));
+        const Ray3 ray{point(0), point(1)};
+        const Box3 box{point(2), point(kArg3)};
+        result(geom_lineBox(&ray, &box, optionalPoint(kArg4), optionalPoint(kArg5)));
     }
     void HitTestDistancePointToLineSquared() {
         ctx->f[0] = geom_pointLine(point(0), point(1), point(2), optionalPoint(kArg3));
@@ -1242,7 +1258,8 @@ struct Call {
         ctx->f[0] = geom_pointSegment(point(0), point(1), point(2), optionalPoint(kArg3));
     }
     void HitTestDistanceLineSegmentToPlane() {
-        ctx->f[0] = geom_segmentPlane(point(0), point(1), point(2), point(kArg3),
-                                      optionalPoint(kArg4), optionalPoint(kArg5));
+        const LineSegment3 segment{point(0), point(1)};
+        ctx->f[0] = geom_segmentPlane(&segment, point(2), point(kArg3), optionalPoint(kArg4),
+                                      optionalPoint(kArg5));
     }
 };

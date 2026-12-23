@@ -2,95 +2,171 @@
 #include "g_fx.h"
 #include "g_util.h"
 
+/** Particle scale of the three and four player split screens. */
+static const float kQuarterParticleScale = 0.25f;
+
+/** Player counts that change the particle scale. */
+enum { kTwoPlayers = 2, kThreePlayers = 3, kFourPlayers = 4 };
+
+/** Texture buffer geometry: page grid, slots per page and the palette rows that fit a page. */
+enum {
+    kPageWidthTexels = 128,
+    kPageHeightTexels = 64,
+    kSlotsPerPage = 32,
+    kPaletteRowsPerPage = 8,
+    kPaletteRowSlots = 4,
+    kPageFlagsTaken = 3,
+    kSlotShiftMask = 31
+};
+
+/** Buffer width rule: the width above which the width is counted in units of the shift. */
+enum { kBufferWidthLimit = 64, kBufferWidthShift = 6 };
+
+/** Guest texture record words and the size class table the lookup walks. */
+enum {
+    kTextureSizeWord = 0,
+    kTextureWidthWord = 1,
+    kTextureReserveWord = 4,
+    kTexturePaletteWord = 6,
+    kTextureFormatWord = 9,
+    kTextureSizeShift = 16,
+    kTextureSizeClasses = 28,
+    kTextureMinEdge = 16
+};
+
+/** Results of looking for a page that already holds the same layout. */
+enum { kReserveNone = -1, kReserveDenied = 0, kReservePlaced = 1 };
+
+/** Scales a particle count by the split screen the players share. */
 float dfs_particleScale(int players) {
-    if (players == 2)
+    if (players == kTwoPlayers)
         return 0.5f;
-    if (players == 3 || players == 4)
-        return 0.25f;
+    if (players == kThreePlayers || players == kFourPlayers)
+        return kQuarterParticleScale;
     return 1.0f;
 }
 
+/** Applies the split screen particle scale to a count. */
 int32_t dfs_particleCount(int players, int32_t count) {
     return util_cvtWS(dfs_particleScale(players) * util_cvtSW(count));
 }
 
+/** Applies the split screen particle scale to an emission rate. */
 int32_t dfs_particleRate(int players, float rate) {
     return dfs_particleCount(players, util_cvtWS(rate));
 }
 
+/** Gives the width of a buffer entry in its page units. */
 uint32_t dfs_bufferWidth(uint32_t width, uint8_t flags) {
-    return width > 64 ? width >> 6 : 1 + (flags & 1u);
+    return width > kBufferWidthLimit ? width >> kBufferWidthShift : 1 + (flags & 1u);
 }
 
+/** Claims the next palette row of a page that is free for palettes. */
 static int palettePosition(TextureBuffer *buffer, uint32_t *position) {
     int freePage = -1;
     for (int i = buffer->count - 1; i >= 0; --i) {
         TexturePage *p = buffer->pages + i;
-        if ((p->flags & 1) && p->used < 8) {
+        if ((p->flags & 1) && p->used < kPaletteRowsPerPage) {
             freePage = i;
             break;
         }
-        if (freePage < 0 && !(p->flags & 3))
+        if (freePage < 0 && !(p->flags & kPageFlagsTaken))
             freePage = i;
     }
     if (freePage < 0)
         return 0;
     TexturePage *p = buffer->pages + freePage;
     p->flags |= 1;
-    *position = (buffer->start + freePage) * 32 + p->used * 4;
+    *position = (buffer->start + freePage) * kSlotsPerPage + p->used * kPaletteRowSlots;
     ++p->used;
     return 1;
 }
 
-static int reserve(TextureBuffer *buffer, const TextureSize *size, uint32_t layout,
-                   uint32_t *position) {
-    int span =
-        (size->width > 128 ? size->width / 128 : 1) * (size->height > 64 ? size->height / 64 : 1);
-    int first = -1;
+/** Counts the pages a texture of one size class spans. */
+static int pageSpan(const TextureSize *size) {
+    int across = size->width > kPageWidthTexels ? size->width / kPageWidthTexels : 1;
+    int down = size->height > kPageHeightTexels ? size->height / kPageHeightTexels : 1;
+    return across * down;
+}
+
+/** Finds the first free slot of a page that already holds the layout, or minus one. */
+static int sharedOffset(const TexturePage *p, const TextureSize *size, uint32_t layout,
+                        uint32_t *bits) {
+    if (!(p->flags & 2) || p->layout != layout || p->used == UINT32_MAX)
+        return -1;
+    for (int j = 0; j < TextureOrderSlots; ++j) {
+        unsigned offset = size->order[j];
+        *bits = size->mask >> (offset & kSlotShiftMask);
+        if (!(p->used & *bits))
+            return (int)offset;
+    }
+    return -1;
+}
+
+/** Places a texture into a page that already holds its layout when one has room. */
+static int reserveShared(TextureBuffer *buffer, const TextureSize *size, uint32_t layout, int span,
+                         uint32_t *position) {
     for (int i = 0; i < buffer->count; ++i) {
         TexturePage *p = buffer->pages + i;
-        if (first < 0 && !(p->flags & 3))
-            first = i;
-        if (!(p->flags & 2) || p->layout != layout || p->used == UINT32_MAX)
+        uint32_t bits = 0;
+        int offset = sharedOffset(p, size, layout, &bits);
+        if (offset < 0)
             continue;
-        for (int j = 0; j < 32; ++j) {
-            unsigned offset = size->order[j];
-            uint32_t bits = size->mask >> (offset & 31);
-            if (p->used & bits)
-                continue;
-            if (span > 512 - i)
-                return 0;
-            *position = (buffer->start + i) * 32 + offset;
-            for (int k = 0; k < span; ++k) {
-                p[k].used |= bits;
-                p[k].flags |= 2;
-                p[k].layout = layout;
-            }
-            return 1;
+        if (span > TexturePageCount - i)
+            return kReserveDenied;
+        *position = (buffer->start + i) * kSlotsPerPage + (unsigned)offset;
+        for (int k = 0; k < span; ++k) {
+            p[k].used |= bits;
+            p[k].flags |= 2;
+            p[k].layout = layout;
         }
+        return kReservePlaced;
     }
-    if (first < 0 || span > 512 - first)
+    return kReserveNone;
+}
+
+/** Finds the first page that is neither used nor claimed by a palette, or minus one. */
+static int firstFreePage(const TextureBuffer *buffer) {
+    for (int i = 0; i < buffer->count; ++i)
+        if (!(buffer->pages[i].flags & kPageFlagsTaken))
+            return i;
+    return -1;
+}
+
+/** Reserves the pages of a texture, sharing a page of the same layout when possible. */
+static int reserve(TextureBuffer *buffer, const TextureSize *size, uint32_t layout,
+                   uint32_t *position) {
+    int span = pageSpan(size);
+    int shared = reserveShared(buffer, size, layout, span, position);
+    if (shared != kReserveNone)
+        return shared == kReservePlaced;
+    int first = firstFreePage(buffer);
+    if (first < 0 || span > TexturePageCount - first)
         return 0;
-    *position = (buffer->start + first) * 32;
+    *position = (buffer->start + first) * kSlotsPerPage;
     for (int k = 0; k < span; ++k)
         buffer->pages[first + k] = (TexturePage){size->mask, 2, layout};
     return 1;
 }
 
+/** Chooses where the next texture goes in the buffer and records the size class it used. */
 int dfs_nextPosition(TextureBuffer *buffer, const TextureSize *sizes, uint32_t base,
                      uint32_t *texture, int palette) {
     if (palette)
-        return palettePosition(buffer, texture + 6);
-    unsigned shift = !(texture[9] & 1);
-    int32_t width = (int32_t)(texture[1] << shift);
-    int32_t height = (int32_t)((1u << shift) << (util_PowerOf2(texture[0] >> 16) & 31));
-    if (width < 16)
-        width = 16;
-    if (height < 16)
-        height = 16;
-    for (int i = 0; i < 28; ++i)
+        return palettePosition(buffer, texture + kTexturePaletteWord);
+    unsigned shift = !(texture[kTextureFormatWord] & 1);
+    int32_t width = (int32_t)(texture[kTextureWidthWord] << shift);
+    int32_t height =
+        (int32_t)((1u << shift) << (util_PowerOf2(texture[kTextureSizeWord] >> kTextureSizeShift) &
+                                    kSlotShiftMask));
+    if (width < kTextureMinEdge)
+        width = kTextureMinEdge;
+    if (height < kTextureMinEdge)
+        height = kTextureMinEdge;
+    for (int i = 0; i < kTextureSizeClasses; ++i)
         if (sizes[i].width == width && sizes[i].height == height)
-            return reserve(buffer, sizes + i, base + i * sizeof(TextureSize), texture + 4);
-    texture[4] = 0;
+            return reserve(buffer, sizes + i, base + i * sizeof(TextureSize),
+                           texture + kTextureReserveWord);
+    texture[kTextureReserveWord] = 0;
     return 1;
 }

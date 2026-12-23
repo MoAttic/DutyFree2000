@@ -78,9 +78,9 @@ void Call::huft_build() {
     in.item = initialEntry(*this, 0);
     auto n = arg(1), simple = arg(2);
     auto size = n > simple ? n - simple : 0;
-    result(dfs_huffman(&in, memory<uint32_t>(arg(0), n), n, simple,
-                       memory<uint16_t>(arg(kArg3), size), memory<uint16_t>(arg(kArg4), size),
-                       memory<uint32_t>(arg(kArg5)), memory<uint32_t>(arg(kArg6))));
+    const HuffSource source{memory<uint32_t>(arg(0), n), n, simple,
+                            memory<uint16_t>(arg(kArg3), size), memory<uint16_t>(arg(kArg4), size)};
+    result(dfs_huffman(&in, &source, memory<uint32_t>(arg(kArg5)), memory<uint32_t>(arg(kArg6))));
 }
 /** Decodes literal and length codes of one compressed block. */
 void Call::inflate_codes() {

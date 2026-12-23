@@ -6,17 +6,26 @@
 extern "C" {
 #endif
 
-// Guest record stride and fields used by the controller queries.
+/** Byte widths and axis count of the guest controller record. */
+enum {
+    JoyLeadBytes = 272,
+    JoyReservedBytes = 12,
+    JoyAxisCount = 4,
+    JoyActuatorBytes = 18,
+    JoyTailBytes = 40
+};
+
+/** Guest record stride and fields used by the controller queries. */
 typedef struct {
-    uint8_t pad[272];
+    uint8_t pad[JoyLeadBytes];
     int32_t state;
-    uint8_t reserved[12];
+    uint8_t reserved[JoyReservedBytes];
     uint32_t buttons, pressed, released;
-    int32_t axes[4];
+    int32_t axes[JoyAxisCount];
     float centre;
-    uint8_t right, left, actuator[18];
+    uint8_t right, left, actuator[JoyActuatorBytes];
     uint32_t cleared;
-    uint8_t tail[40];
+    uint8_t tail[JoyTailBytes];
 } JoyController;
 
 int joy_count(const JoyController *ports);

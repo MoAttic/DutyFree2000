@@ -94,8 +94,9 @@ struct Navigation {
         return dfs_padIndex(pads, count, ref);
     }
     int twin(const float *pos, unsigned flags, int hall) const {
-        return dfs_twin(pads, count, pos, flags, hall,
-                        *c.memory<float>(c.globals.padOne + kPadOneRadiusOffset));
+        const NavTwinQuery query{pos, flags, hall,
+                                 *c.memory<float>(c.globals.padOne + kPadOneRadiusOffset)};
+        return dfs_twin(pads, count, &query);
     }
 };
 

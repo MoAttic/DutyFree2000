@@ -4,14 +4,39 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/** The side of the guest matrices and the number of components of a vector. */
+enum { MathMatrixSize = 4, MathVectorSize = 3 };
+
+/** The guest trigonometry routines and the context they run in. */
 typedef struct {
     void *context;
     float (*call)(void *, uint32_t, float);
     uint32_t sine, cosine, arcsine, arccosine;
 } GuestTrig;
 
-void dfs_matrixAxis(GuestTrig trig, float m[4][4], unsigned axis, float angle);
-void dfs_matrixRotZXY(GuestTrig trig, float m[4][4], float rx, float ry, float rz);
+/** The eye position, the view direction and the up vector of a look matrix. */
+typedef struct {
+    float position[MathVectorSize], direction[MathVectorSize], up[MathVectorSize];
+} LookSpec;
+
+/** The aspect ratio, the vertical field of view in radians and the clip planes. */
+typedef struct {
+    float aspect, fovy, near, far;
+} PerspectiveSpec;
+
+/** The two end rotations, the output and the interpolation weight of a slerp. */
+typedef struct {
+    const float *q1, *q2;
+    float *out;
+    float t;
+    float *frame;
+} QuaternionBlend;
+
+void dfs_matrixAxis(GuestTrig trig, float m[MathMatrixSize][MathMatrixSize], unsigned axis,
+                    float angle);
+void dfs_matrixRotZXY(GuestTrig trig, float m[MathMatrixSize][MathMatrixSize], float rx, float ry,
+                      float rz);
 // The host view. aspect_scale is how much wider than 4 by 3 the picture is shown (one is the
 // original) and fov_degrees is the vertical field of view, zero for the one the game asks for. Call
 // from the guest thread.
@@ -32,17 +57,18 @@ int dfs_viewFovOverride(void);
 float dfs_viewTanX(float tan_x, float last[2]);
 // Hor plus: a wider aspect_scale only narrows the horizontal axis of the projection, the vertical
 // field stays.
-void dfs_matrixPerspective(GuestTrig trig, float m[4][4], float aspect, float fovy, float near,
-                           float far);
-void dfs_matrixroll(GuestTrig trig, float m[4][4], const float *axis, float angle);
-void dfs_matrix2Euler(GuestTrig trig, float m[4][4], float euler[3]);
+void dfs_matrixPerspective(GuestTrig trig, float m[MathMatrixSize][MathMatrixSize],
+                           const PerspectiveSpec *spec);
+void dfs_matrixroll(GuestTrig trig, float m[MathMatrixSize][MathMatrixSize], const float *axis,
+                    float angle);
+void dfs_matrix2Euler(GuestTrig trig, float m[MathMatrixSize][MathMatrixSize],
+                      float euler[MathVectorSize]);
 void dfs_rot2fquat(GuestTrig trig, const float *rot, float *q);
 void dfs_quaternionSlerp(GuestTrig trig, const float *q1, const float *q2, float *out, float t);
-void dfs_quaternionSlerp2(GuestTrig trig, const float *q1, const float *q2, float *out, float t,
-                          float *frame);
-void dfs_matrixLook(float m[4][4], float px, float py, float pz, float dx, float dy, float dz,
-                    float ux, float uy, float uz);
-void dfs_matrixLookAt(float m[4][4], float eye[3], float target[3], float up[3]);
+void dfs_quaternionSlerp2(GuestTrig trig, const QuaternionBlend *blend);
+void dfs_matrixLook(float m[MathMatrixSize][MathMatrixSize], const LookSpec *look);
+void dfs_matrixLookAt(float m[MathMatrixSize][MathMatrixSize], float eye[MathVectorSize],
+                      float target[MathVectorSize], float up[MathVectorSize]);
 void dfs_axisQuaternion(float *q, unsigned axis, float cosine, float sine);
 void dfs_v3Normalize(float *dst, const float *src);
 void dfs_v3NormalizeFaster(float *dst, const float *src);
