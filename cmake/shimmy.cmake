@@ -72,12 +72,12 @@ if(NOT DF_BUILD_INSTALLER)
   # SDL3 builds its ~275 sources through a precompiled header, which ccache cannot cache.
   if(DF_SDL3_DIR)
     set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
-    add_subdirectory("${DF_SDL3_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/sdl3-build" EXCLUDE_FROM_ALL)
+    add_subdirectory("${DF_SDL3_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/sdl3-build" SYSTEM EXCLUDE_FROM_ALL)
     unset(CMAKE_DISABLE_PRECOMPILE_HEADERS)
     set(_df_sdl3_source_dir "${DF_SDL3_DIR}")
   else()
     include(FetchContent)
-    FetchContent_Declare(SDL3
+    FetchContent_Declare(SDL3 SYSTEM
       GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
       GIT_TAG 7f3ae3d57459e59943a4ecfefc8f6277ec6bf540)
     cuf_fetch_third_party(SDL3)

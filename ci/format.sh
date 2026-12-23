@@ -9,7 +9,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-mapfile -t files < <(git ls-files -- code shim tools tests packaging \
+mapfile -t files < <(git -c safe.directory="$ROOT" ls-files -- code shim tools tests packaging \
     ':!packaging/native/codecs' | grep -E '\.(c|cc|cpp|cxx|h|hh|hpp)$')
 
 if [ "${1:-}" = "--fix" ]; then

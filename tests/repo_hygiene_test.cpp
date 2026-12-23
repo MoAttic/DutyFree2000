@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -258,6 +259,12 @@ std::vector<std::string> strictBaselineGrowth(const std::string &older, const st
     return growth;
 }
 
+// The git command line with the working tree trusted, so a container user that differs from the
+// checkout owner still reads the index.
+std::string gitCommand() {
+    return "git -c safe.directory='" + std::filesystem::current_path().string() + "'";
+}
+
 std::optional<std::string> readPipe(const std::string &command) {
     auto *pipe = popen(command.c_str(), "r");
     if (!pipe)
@@ -291,7 +298,8 @@ bool baselineShrinks(const std::string &path,
     }
     bool ok = true;
     for (const char *ref : {":", "HEAD:", "HEAD~1:"}) {
-        const auto old = readPipe("git show '" + std::string(ref) + path + "' 2>/dev/null");
+        const auto old =
+            readPipe(gitCommand() + " show '" + std::string(ref) + path + "' 2>/dev/null");
         if (!old)
             continue;
         for (const std::string &message : growth(*old, *now)) {
@@ -583,7 +591,7 @@ int main() {
         return 1;
     }
     // Use the index so ignored build trees cannot affect the verdict.
-    auto *files = popen("git ls-files -z", "r");
+    auto *files = popen((gitCommand() + " ls-files -z").c_str(), "r");
     if (!files) {
         std::cerr << "Cannot start git ls-files\n";
         return 1;

@@ -31,6 +31,8 @@ jobs:
       - name: Install checkout tools
         run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
       - uses: actions/checkout@v4
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install clang-format
         run: ci/deps.sh format
       - name: Check formatting
@@ -48,6 +50,8 @@ jobs:
       - name: Install checkout tools
         run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
       - uses: actions/checkout@v4
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Cache ccache
         uses: actions/cache@v4
         with:
@@ -68,6 +72,8 @@ jobs:
       - name: Install checkout tools
         run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
       - uses: actions/checkout@v4
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install dependencies
         run: ci/deps.sh build
       - name: Gate (MoTech guard)
@@ -87,6 +93,8 @@ jobs:
       - name: Install checkout tools
         run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
       - uses: actions/checkout@v4
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Cache ccache
         uses: actions/cache@v4
         with:
@@ -182,6 +190,8 @@ jobs:
       - name: Install checkout tools
         run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
       - uses: actions/checkout@v4
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Cache ccache
         uses: actions/cache@v4
         with:

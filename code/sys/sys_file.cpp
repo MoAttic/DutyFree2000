@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <unistd.h>
 #ifdef _WIN32
 #include <io.h>
@@ -78,8 +79,13 @@ Read read_file(const std::filesystem::path &path, std::string &out) {
     if (size < 0 || !input.seekg(0)) {
         return Read::error;
     }
-    std::string data(static_cast<size_t>(size), '\0');
-    if (!input.read(data.data(), size)) {
+    const auto length = static_cast<std::streamoff>(size);
+    if (length > std::numeric_limits<std::streamsize>::max()) {
+        return Read::error;
+    }
+    const auto count = static_cast<std::streamsize>(length);
+    std::string data(static_cast<size_t>(count), '\0');
+    if (!input.read(data.data(), count)) {
         return Read::error;
     }
     out.swap(data);

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)
 project(DutyFree2000 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(TS_GEN "" CACHE PATH "generated code")
