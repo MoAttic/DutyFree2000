@@ -3,14 +3,17 @@
 #include "chd.h"
 #include "df_vu1.h"
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 #ifndef _WIN32
 #include <cerrno>
@@ -31,6 +34,43 @@ const std::vector<std::string> kSifOverrides = {
 #undef SIF
 };
 
+constexpr int kHexBase = 16;
+constexpr size_t kUnitFieldCount = 5;
+constexpr size_t kUnitPathField = 1;
+constexpr size_t kUnitStartField = 2;
+constexpr size_t kUnitEndField = 3;
+constexpr std::string_view kKlibSuffix = "klib.s";
+constexpr int kAddressHexDigits = 8;
+constexpr std::array<uint8_t, 4> kElfMagic = {0x7f, 'E', 'L', 'F'};
+
+constexpr const char *kCannotWrite = "cannot write ";
+constexpr const char *kFreshDirectoryHint = ". Use a fresh work directory.";
+constexpr const char *kCmake = "cmake";
+constexpr const char *kBuildDir = "build";
+constexpr const char *kUserDir = "user";
+constexpr const char *kVersionFile = "version.json";
+constexpr const char *kDiscBinFile = "disc.bin";
+constexpr const char *kFilesTsv = "files.tsv";
+constexpr const char *kVu1Include = "vu1_generated.inc";
+constexpr const char *kRecompTarget = "ps2_recomp";
+constexpr const char *kReleaseFlag = "-DCMAKE_BUILD_TYPE=Release";
+constexpr const char *kRuntimeMacros = "ps2_runtime_macros.h";
+constexpr const char *kDefaultRecompRepo = "https://github.com/ran-j/PS2Recomp.git";
+constexpr const char *kStubSelector = "return ps2_runtime_calls::isStubName(function.name);";
+constexpr const char *kPatchedSelector = "return false;";
+constexpr const char *kBootFileKey = "boot_file";
+constexpr const char *kDiscIdKey = "disc_id";
+
+#ifndef _WIN32
+constexpr size_t kPipeEnds = 2;
+constexpr size_t kChannelCount = 2;
+constexpr int kExitCannotChdir = 126;
+constexpr int kExitCannotExec = 127;
+constexpr int kSignalExitBase = 128;
+constexpr size_t kReadChunkBytes = 4096;
+#endif
+
+/** Quotes a text as a TOML basic string. */
 std::string toml_quote(const std::string &s) {
     std::string out = "\"";
     for (char c : s) {
@@ -42,6 +82,22 @@ std::string toml_quote(const std::string &s) {
     return out;
 }
 
+/** Reads the unit range of a units row that names klib.s, or returns none for other rows. */
+std::optional<std::pair<uint32_t, uint32_t>> klib_range_of_row(const std::vector<std::string> &f) {
+    if (f.size() < kUnitFieldCount || f[kUnitStartField].empty())
+        return std::nullopt;
+    if (!std::string_view(f[kUnitPathField]).ends_with(kKlibSuffix))
+        return std::nullopt;
+    return std::make_pair(static_cast<uint32_t>(std::stoul(f[kUnitStartField], nullptr, kHexBase)),
+                          static_cast<uint32_t>(std::stoul(f[kUnitEndField], nullptr, kHexBase)));
+}
+
+/** True when a units line holds no row, because it is blank, a comment or the header. */
+bool is_units_filler(const std::string &line) {
+    return line.empty() || line[0] == '#' || line.rfind("order", 0) == 0;
+}
+
+/** Finds the address range of klib.s in the units file, or returns none when it has no row. */
 std::optional<std::pair<uint32_t, uint32_t>> klib_range_from_units(const fs::path &units_path) {
     std::ifstream in(units_path);
     if (!in)
@@ -50,28 +106,15 @@ std::optional<std::pair<uint32_t, uint32_t>> klib_range_from_units(const fs::pat
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
-        if (line.empty() || line[0] == '#' || line.rfind("order", 0) == 0)
+        if (is_units_filler(line))
             continue;
-        std::vector<std::string> f;
-        size_t pos = 0;
-        while (true) {
-            size_t t = line.find('\t', pos);
-            if (t == std::string::npos) {
-                f.push_back(line.substr(pos));
-                break;
-            }
-            f.push_back(line.substr(pos, t - pos));
-            pos = t + 1;
-        }
-        if (f.size() >= 5 && !f[2].empty() && f[1].size() >= 6 &&
-            f[1].compare(f[1].size() - 6, 6, "klib.s") == 0) {
-            return std::make_pair(static_cast<uint32_t>(std::stoul(f[2], nullptr, 16)),
-                                  static_cast<uint32_t>(std::stoul(f[3], nullptr, 16)));
-        }
+        if (auto range = klib_range_of_row(split_tab_fields(line)))
+            return range;
     }
     return std::nullopt;
 }
 
+/** Runs git in a folder and returns what it prints. Throws when git fails. */
 std::string default_git_runner(const fs::path &root, const std::vector<std::string> &args) {
     std::vector<std::string> cmd = {"git", "-C", root.string()};
     cmd.insert(cmd.end(), args.begin(), args.end());
@@ -82,130 +125,579 @@ std::string default_git_runner(const fs::path &root, const std::vector<std::stri
     return res.stdout_data;
 }
 
+/** Copies the text without its trailing line end characters. */
 std::string trim_newline(std::string s) {
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r'))
         s.pop_back();
     return s;
 }
 
+#ifndef _WIN32
+
+/** The read end and the write end of one pipe. */
+using PipeEnds = std::array<int, kPipeEnds>;
+
+/** The pipes that carry the output and the error text of a child back to its parent. */
+struct ChildPipes {
+    PipeEnds out{-1, -1};
+    PipeEnds err{-1, -1};
+};
+
+/** One pipe read end that the parent drains into a string. */
+struct Channel {
+    int fd;
+    std::string *dst;
+};
+
+/** The poll entries of the channels that are still open. */
+struct PollSet {
+    std::array<pollfd, kChannelCount> fds;
+    std::array<size_t, kChannelCount> channel;
+    nfds_t count;
+};
+
+/** Closes both ends of a pipe. */
+void close_ends(const PipeEnds &ends) {
+    close(ends[0]);
+    close(ends[1]);
+}
+
+/** Opens the output pipe and the error pipe. Throws and closes what it opened on failure. */
+void open_pipes(ChildPipes &pipes) {
+    if (pipe(pipes.out.data()) != 0)
+        throw std::runtime_error("pipe failed");
+    if (pipe(pipes.err.data()) != 0) {
+        close_ends(pipes.out);
+        throw std::runtime_error("pipe failed");
+    }
+}
+
+/** Runs in the forked child. Moves into the folder, wires the pipes and replaces the process. */
+[[noreturn]] void run_child(const std::vector<std::string> &args,
+                            const std::optional<fs::path> &cwd, const ChildPipes *pipes) {
+    if (cwd && chdir(cwd->c_str()) != 0)
+        _exit(kExitCannotChdir);
+    if (pipes) {
+        dup2(pipes->out[1], STDOUT_FILENO);
+        dup2(pipes->err[1], STDERR_FILENO);
+        close_ends(pipes->out);
+        close_ends(pipes->err);
+    }
+    std::vector<char *> argv;
+    argv.reserve(args.size() + 1);
+    for (const auto &a : args)
+        argv.push_back(const_cast<char *>(a.c_str()));
+    argv.push_back(nullptr);
+    execvp(argv[0], argv.data());
+    _exit(kExitCannotExec);
+}
+
+/** Lists the poll entries of the channels that are still open. */
+PollSet open_channels(const std::array<Channel, kChannelCount> &chans) {
+    PollSet set{};
+    for (size_t i = 0; i < chans.size(); ++i) {
+        if (chans[i].fd < 0)
+            continue;
+        set.fds[set.count] = pollfd{chans[i].fd, POLLIN, 0};
+        set.channel[set.count] = i;
+        ++set.count;
+    }
+    return set;
+}
+
+/** Reads what a channel offers and returns true when the channel is finished. */
+bool pump_channel(Channel &c, short revents) {
+    if (revents & (POLLIN | POLLHUP)) {
+        char buf[kReadChunkBytes];
+        ssize_t r = read(c.fd, buf, sizeof buf);
+        if (r > 0) {
+            c.dst->append(buf, static_cast<size_t>(r));
+            return false;
+        }
+        return r == 0 || (errno != EINTR && errno != EAGAIN);
+    }
+    return (revents & (POLLERR | POLLNVAL)) != 0;
+}
+
+/** Closes the channels that are still open. */
+void close_channels(std::array<Channel, kChannelCount> &chans) {
+    for (Channel &c : chans) {
+        if (c.fd >= 0) {
+            close(c.fd);
+            c.fd = -1;
+        }
+    }
+}
+
+/** Serves the channels that polled ready and returns how many of them finished. */
+int serve_ready(std::array<Channel, kChannelCount> &chans, const PollSet &set) {
+    int finished = 0;
+    for (nfds_t k = 0; k < set.count; ++k) {
+        Channel &c = chans[set.channel[k]];
+        short revents = set.fds[k].revents;
+        if (revents == 0 || !pump_channel(c, revents))
+            continue;
+        if (!(revents & POLLNVAL))
+            close(c.fd);
+        c.fd = -1;
+        ++finished;
+    }
+    return finished;
+}
+
+/** Reads both channels until each one ends. */
+void drain_channels(std::array<Channel, kChannelCount> &chans) {
+    int open_count = static_cast<int>(kChannelCount);
+    while (open_count > 0) {
+        PollSet set = open_channels(chans);
+        if (poll(set.fds.data(), set.count, -1) < 0) {
+            if (errno == EINTR)
+                continue;
+            close_channels(chans);
+            return;
+        }
+        open_count -= serve_ready(chans, set);
+    }
+}
+
+/** The exit code that a wait status stands for, counting a signal as 128 plus its number. */
+int exit_code_of(int status) {
+    if (WIFEXITED(status))
+        return WEXITSTATUS(status);
+    if (WIFSIGNALED(status))
+        return kSignalExitBase + WTERMSIG(status);
+    return 1;
+}
+
+/** Forks the child, collects its output when asked and waits for it. */
+ProcessResult run_posix(const std::vector<std::string> &args, const std::optional<fs::path> &cwd,
+                        bool inherit_stdio) {
+    ChildPipes pipes;
+    if (!inherit_stdio)
+        open_pipes(pipes);
+    pid_t pid = fork();
+    if (pid < 0) {
+        if (!inherit_stdio) {
+            close_ends(pipes.out);
+            close_ends(pipes.err);
+        }
+        throw std::runtime_error("fork failed");
+    }
+    if (pid == 0)
+        run_child(args, cwd, inherit_stdio ? nullptr : &pipes);
+    ProcessResult result;
+    if (!inherit_stdio) {
+        close(pipes.out[1]);
+        close(pipes.err[1]);
+        std::array<Channel, kChannelCount> chans = {
+            {{pipes.out[0], &result.stdout_data}, {pipes.err[0], &result.stderr_data}}};
+        drain_channels(chans);
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    result.exit_code = exit_code_of(status);
+    return result;
+}
+
+#endif
+
+/** Runs a child on the console and throws when it does not exit with zero. */
+void run_checked(const std::vector<std::string> &args, const char *what) {
+    if (run_process(args, std::nullopt, true).exit_code != 0)
+        throw std::runtime_error(std::string(what) + " failed");
+}
+
+/** Lists the symbol names that the PS2Recomp config stubs out, in override order. */
+std::vector<std::string> stub_names(const std::set<std::string> &names) {
+    std::vector<std::string> over;
+    for (const auto &n : kSifOverrides) {
+        if (names.count(n))
+            over.push_back(n);
+    }
+    return over;
+}
+
+/** Writes the PS2Recomp config text. */
+void write_config(std::ostream &out, const std::string &elf_path, const std::string &outdir,
+                  const std::vector<std::string> &stubs) {
+    out << "[general]\n";
+    out << "input = " << toml_quote(elf_path) << "\n";
+    out << "output = " << toml_quote(outdir) << "\n";
+    out << "single_file_output = false\nlow_memory_mode = true\n";
+    out << "output_worker_threads = 2\npatch_syscalls = false\npatch_cop0 = false\npatch_cache = "
+           "false\nskip = []\n";
+    out << "stubs = [";
+    for (size_t i = 0; i < stubs.size(); ++i) {
+        if (i)
+            out << ", ";
+        out << "\"" << stubs[i] << "\"";
+    }
+    out << "]\n";
+}
+
+/** Writes one syscall row as the number or None, the name and the hex address. */
+void write_syscall_row(std::ostream &out, const Syscall &r) {
+    if (r.has_num)
+        out << r.num;
+    else
+        out << "None";
+    out << "\t" << r.name << "\t0x" << std::hex << std::setfill('0') << std::setw(kAddressHexDigits)
+        << r.addr << std::dec << "\n";
+}
+
+/** The upper case boot file ids that a disc may carry, with the likeliest first. */
+using BootCandidates = std::vector<std::string>;
+
+/** Adds the upper case form of an id unless the list already has it. */
+void push_unique(BootCandidates &candidates, const std::string &id) {
+    std::string up = to_upper_ascii(id);
+    if (std::find(candidates.begin(), candidates.end(), up) == candidates.end())
+        candidates.push_back(up);
+}
+
+/** Reads the boot file that SYSTEM.CNF names, or returns none when the disc has no such file. */
+std::optional<std::string> system_cnf_boot_file(IsoReader &iso,
+                                                const std::map<std::string, IsoFile> &by_upper) {
+    auto it = by_upper.find("SYSTEM.CNF");
+    if (it == by_upper.end())
+        return std::nullopt;
+    auto bytes = iso.read_extent(it->second.lba, it->second.size);
+    auto cnf =
+        parse_system_cnf(std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+    auto boot = cnf.find(kBootFileKey);
+    if (boot == cnf.end() || boot->second.empty())
+        return std::nullopt;
+    return boot->second;
+}
+
+/** Lists the boot ids to try: the SYSTEM.CNF file, the wanted version, then every known id. */
+BootCandidates boot_candidates(IsoReader &iso, const std::map<std::string, IsoFile> &by_upper,
+                               const std::vector<VersionInfo> &versions,
+                               const std::optional<std::string> &want_version) {
+    BootCandidates candidates;
+    if (auto boot = system_cnf_boot_file(iso, by_upper))
+        push_unique(candidates, *boot);
+    const VersionInfo *wanted =
+        want_version ? find_version_by_id(versions, *want_version) : nullptr;
+    if (wanted) {
+        std::string up = to_upper_ascii(wanted->disc_id);
+        if (std::find(candidates.begin(), candidates.end(), up) == candidates.end())
+            candidates.insert(candidates.begin(), up);
+    }
+    for (const auto &did : candidate_disc_ids(versions))
+        push_unique(candidates, did);
+    return candidates;
+}
+
+/** A disc image opened for reading, with the CHD image that backs the reader when there is one. */
+struct OpenDisc {
+    std::unique_ptr<chd::Image> chd;
+    std::unique_ptr<IsoReader> iso;
+    fs::path bin;
+};
+
+/** Opens a CHD image, expanding it to the output file when one is given. */
+OpenDisc open_chd(const fs::path &input_path, const std::optional<fs::path> &disc_out) {
+    OpenDisc disc;
+    disc.bin = input_path;
+    disc.chd = std::make_unique<chd::Image>(input_path);
+    if (disc_out) {
+        disc.bin = fs::absolute(*disc_out);
+        fs::create_directories(disc.bin.parent_path());
+        if (!disc.chd->expand(disc.bin))
+            throw std::runtime_error("Invalid CHD image: " + input_path.string());
+        disc.iso = std::make_unique<IsoReader>(disc.bin);
+        return disc;
+    }
+    if (!disc.chd->prepare())
+        throw std::runtime_error("Invalid CHD image: " + input_path.string());
+    disc.iso = std::make_unique<IsoReader>(*disc.chd);
+    return disc;
+}
+
+/** Opens a CHD, cue or raw disc image. */
+OpenDisc open_disc(const fs::path &input_path, const std::optional<fs::path> &disc_out) {
+    std::string ext = to_lower_ascii(input_path.extension().string());
+    if (ext == ".chd")
+        return open_chd(input_path, disc_out);
+    OpenDisc disc;
+    disc.bin = (ext == ".cue") ? resolve_cue_bin(input_path) : input_path;
+    disc.iso = std::make_unique<IsoReader>(disc.bin);
+    return disc;
+}
+
+/** Reads a whole file into memory. */
+std::vector<uint8_t> read_file_bytes(const fs::path &path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)),
+                                std::istreambuf_iterator<char>());
+}
+
+/** True when the file starts with the ELF magic. */
+bool starts_with_elf_magic(const fs::path &path) {
+    std::array<uint8_t, kElfMagic.size()> head{};
+    std::ifstream f(path, std::ios::binary);
+    f.read(reinterpret_cast<char *>(head.data()), static_cast<std::streamsize>(head.size()));
+    return head == kElfMagic;
+}
+
+/** Generates the VU1 source include from the program ELF and writes it to the output folder. */
+void compile_vu1(const fs::path &elf_path, const fs::path &out_dir, const fs::path &data_dir) {
+    Elf elf = Elf::from_file(elf_path);
+    std::string source = vu1_generate(vu1_extract(elf, data_dir / "units.tsv"));
+    std::ofstream vf(out_dir / kVu1Include);
+    vf << source;
+}
+
+/** Finds the disc file of the first boot id that the disc holds. Throws when none is present. */
+IsoFile find_boot_file(const std::map<std::string, IsoFile> &by_upper,
+                       const BootCandidates &candidates, const fs::path &disc_bin) {
+    for (const auto &cand : candidates) {
+        if (auto it = by_upper.find(cand); it != by_upper.end())
+            return it->second;
+    }
+    throw std::runtime_error("no known boot ELF found on disc " + disc_bin.string());
+}
+
+/** The environment overrides that steer the full build. */
+struct BuildEnv {
+    bool no_run = false;
+    bool keep_disc = false;
+    std::string recomp_bin;
+    std::string runtime_inc;
+    std::string jobs;
+    std::string recomp_dir;
+    std::string recomp_repo;
+};
+
+/** Copies a C string from the environment, or an empty text when it is unset. */
+std::string env_text(const char *value) {
+    return value ? value : "";
+}
+
+/** Reads the build overrides from the process environment. */
+BuildEnv read_build_env() {
+    const char *env_no_run = std::getenv("TS_NO_RUN");
+    const char *env_keep = std::getenv("TS_KEEP_DISC");
+    const char *env_recomp = std::getenv("PS2_RECOMP");
+    const char *env_inc = std::getenv("TS_INC");
+    const char *env_jobs = std::getenv("JOBS");
+    const char *env_dir = std::getenv("PS2RECOMP_DIR");
+    const char *env_repo = std::getenv("PS2RECOMP_REPO");
+    BuildEnv env;
+    env.no_run = env_no_run && std::string_view(env_no_run) == "1";
+    env.keep_disc = env_keep && std::string_view(env_keep) == "1";
+    env.recomp_bin = env_text(env_recomp);
+    env.runtime_inc = env_text(env_inc);
+    env.jobs = env_text(env_jobs);
+    env.recomp_dir = env_text(env_dir);
+    env.recomp_repo = env_text(env_repo);
+    return env;
+}
+
+/** The folders and files of one version under the work folder. */
+struct Layout {
+    fs::path user;
+    fs::path build;
+    fs::path gen;
+    fs::path inc;
+    fs::path rt;
+    fs::path run;
+    fs::path gen_toml;
+    fs::path syscalls;
+    fs::path vu1_inc;
+};
+
+/** Builds the layout of the version folder. */
+Layout make_layout(const fs::path &vw) {
+    Layout lay;
+    lay.user = vw / kUserDir;
+    lay.build = vw / kBuildDir;
+    lay.gen = lay.build / "gen";
+    lay.inc = lay.build / "inc";
+    lay.rt = lay.build / "rt";
+    lay.run = vw / "run";
+    lay.gen_toml = lay.build / "gen.toml";
+    lay.syscalls = lay.build / "syscalls.tsv";
+    lay.vu1_inc = lay.build / kVu1Include;
+    return lay;
+}
+
+/** The setup files moved into their version folder. */
+struct Staged {
+    Layout layout;
+    std::string version;
+    std::string elf_name;
+    fs::path run_disc;
+};
+
+/** Moves the setup files out of the temporary folder into the folder of their version. */
+Staged stage_setup_files(const fs::path &tmp_setup, const fs::path &work_dir,
+                         const fs::path &disc) {
+    nlohmann::json vjson;
+    {
+        std::ifstream vf(tmp_setup / kVersionFile);
+        vf >> vjson;
+    }
+    Staged staged;
+    staged.version = vjson.at("version").get<std::string>();
+    staged.elf_name = vjson.at(kDiscIdKey).get<std::string>();
+    staged.layout = make_layout(work_dir / staged.version);
+    const Layout &lay = staged.layout;
+    fs::create_directories(lay.user);
+    fs::create_directories(lay.gen);
+    fs::create_directories(lay.inc);
+    fs::create_directories(lay.run);
+    fs::rename(tmp_setup / kVu1Include, lay.vu1_inc);
+    fs::rename(tmp_setup / staged.elf_name, lay.user / staged.elf_name);
+    fs::rename(tmp_setup / kVersionFile, lay.user / kVersionFile);
+    if (fs::exists(tmp_setup / kFilesTsv))
+        fs::rename(tmp_setup / kFilesTsv, lay.user / kFilesTsv);
+    staged.run_disc = disc;
+    if (fs::exists(tmp_setup / kDiscBinFile)) {
+        fs::rename(tmp_setup / kDiscBinFile, lay.user / kDiscBinFile);
+        staged.run_disc = lay.user / kDiscBinFile;
+    }
+    std::error_code ec;
+    fs::remove_all(tmp_setup, ec);
+    return staged;
+}
+
+/** The PS2Recomp program and the runtime headers that match it. */
+struct RecompTools {
+    fs::path binary;
+    fs::path runtime_headers;
+};
+
+/** The job count of the build, from the environment or the fallback text. */
+std::string jobs_or(const BuildEnv &env, const char *fallback) {
+    return env.jobs.empty() ? fallback : env.jobs;
+}
+
+/** Takes the PS2Recomp program and headers that the environment names. */
+RecompTools recomp_tools_from_env(const BuildEnv &env) {
+    if (env.runtime_inc.empty())
+        throw std::runtime_error("Set TS_INC to the matching PS2Recomp runtime headers");
+    return RecompTools{env.recomp_bin, env.runtime_inc};
+}
+
+/** The git source of PS2Recomp: the directory override, the repo override or the upstream. */
+std::string recomp_source_repo(const BuildEnv &env) {
+    if (!env.recomp_dir.empty())
+        return env.recomp_dir;
+    if (!env.recomp_repo.empty())
+        return env.recomp_repo;
+    return kDefaultRecompRepo;
+}
+
+/** Fetches, patches and builds PS2Recomp in the work folder. */
+RecompTools build_recomp_tools(const fs::path &work_dir, const BuildEnv &env) {
+    fs::path src = work_dir / "third/PS2Recomp";
+    fs::path gen_tool = work_dir / kBuildDir / "gen-tool";
+    prepare_recomp(src, recomp_source_repo(env));
+    run_checked({kCmake, "-S", src.string(), "-B", gen_tool.string(), "-G", "Ninja", kReleaseFlag,
+                 "-DPS2X_ENABLE_LTO=OFF", "-DPS2X_BUILD_RUNTIME=OFF", "-DPS2X_BUILD_ANALYZER=OFF",
+                 "-DPS2X_BUILD_TEST=OFF", "-DPS2X_BUILD_STUDIO=OFF"},
+                "cmake configure PS2Recomp");
+    run_checked({kCmake, "--build", gen_tool.string(), "--target", kRecompTarget, "--parallel",
+                 jobs_or(env, "4")},
+                "cmake build ps2_recomp");
+    fs::path headers =
+        env.runtime_inc.empty() ? fs::path(src / "ps2xRuntime/include") : fs::path(env.runtime_inc);
+    return RecompTools{gen_tool / "ps2xRecomp" / kRecompTarget, headers};
+}
+
+/** Runs PS2Recomp on the program and writes the config, the headers and the syscall table. */
+void generate_sources(const Staged &staged, const RecompTools &tools, const fs::path &units) {
+    const Layout &lay = staged.layout;
+    fs::path elf = lay.user / staged.elf_name;
+    generate_config(elf, lay.gen, lay.gen_toml);
+    run_checked({tools.binary.string(), lay.gen_toml.string()}, kRecompTarget);
+    fs::copy_file(tools.runtime_headers / kRuntimeMacros, lay.inc / kRuntimeMacros,
+                  fs::copy_options::overwrite_existing);
+    extract_syscalls(elf, lay.syscalls, units);
+}
+
+/** Configures and builds the runtime for the generated sources. */
+void build_runtime(const fs::path &repo_root, const Staged &staged, const BuildEnv &env) {
+    const Layout &lay = staged.layout;
+    run_checked({kCmake, "-S", repo_root.string(), "-B", lay.rt.string(), "-G", "Ninja",
+                 "-DBUILD_TESTING=OFF", kReleaseFlag, "-DTS_GEN=" + lay.gen.string(),
+                 "-DTS_INC=" + lay.inc.string(), "-DTS_VERSION=" + staged.version,
+                 "-DTS_VU1=" + lay.vu1_inc.string()},
+                "cmake configure runtime");
+    run_checked({kCmake, "--build", lay.rt.string(), "--parallel", jobs_or(env, "8")},
+                "cmake build runtime");
+}
+
+/** Throws unless the digest names a supported program and, when asked, the wanted version. */
+const VersionInfo &detect_program(const std::vector<VersionInfo> &versions,
+                                  const std::string &digest,
+                                  const std::optional<std::string> &want_version) {
+    const VersionInfo *info = detect_version_by_sha256(versions, digest);
+    if (!info) {
+        std::vector<std::string> ids;
+        for (const auto &v : versions)
+            ids.push_back(v.id);
+        std::sort(ids.begin(), ids.end());
+        std::ostringstream os;
+        os << "unknown program sha256 " << digest << " (supported: ";
+        for (size_t i = 0; i < ids.size(); ++i)
+            os << (i ? ", " : "") << ids[i];
+        os << ")";
+        throw std::runtime_error(os.str());
+    }
+    if (want_version && *want_version != info->id) {
+        const VersionInfo *want = find_version_by_id(versions, *want_version);
+        std::string want_sha = want ? want->sha256 : "";
+        throw std::runtime_error("program is " + info->id + " (" + info->disc_id + ", sha256 " +
+                                 digest + "), expected " + *want_version + " (" + want_sha + ")");
+    }
+    return *info;
+}
+
+/** Writes the disc file list, the program file and its metadata. Returns the metadata. */
+nlohmann::ordered_json write_program_files(const std::vector<uint8_t> &data,
+                                           const fs::path &out_dir, const VersionInfo &info,
+                                           const std::optional<std::vector<IsoFile>> &disc_files) {
+    fs::create_directories(out_dir);
+    if (disc_files) {
+        std::ofstream t(out_dir / kFilesTsv);
+        for (const auto &f : *disc_files)
+            t << f.path << "\t" << f.lba << "\t" << f.size << "\n";
+    }
+    std::ofstream ef(out_dir / info.disc_id, std::ios::binary);
+    ef.write(reinterpret_cast<const char *>(data.data()),
+             static_cast<std::streamsize>(data.size()));
+    nlohmann::ordered_json meta = info.raw;
+    meta["version"] = info.id;
+    std::ofstream mf(out_dir / kVersionFile);
+    mf << meta.dump(2) << "\n";
+    return meta;
+}
+
 } // namespace
+
+std::vector<std::string> split_tab_fields(const std::string &line) {
+    std::vector<std::string> fields;
+    size_t pos = 0;
+    while (true) {
+        size_t tab = line.find('\t', pos);
+        if (tab == std::string::npos) {
+            fields.push_back(line.substr(pos));
+            return fields;
+        }
+        fields.push_back(line.substr(pos, tab - pos));
+        pos = tab + 1;
+    }
+}
 
 ProcessResult run_process(const std::vector<std::string> &args, const std::optional<fs::path> &cwd,
                           bool inherit_stdio) {
     if (args.empty())
         throw std::runtime_error("empty command");
 #ifndef _WIN32
-    int out_p[2] = {-1, -1};
-    int err_p[2] = {-1, -1};
-    if (!inherit_stdio) {
-        if (pipe(out_p) != 0)
-            throw std::runtime_error("pipe failed");
-        if (pipe(err_p) != 0) {
-            close(out_p[0]);
-            close(out_p[1]);
-            throw std::runtime_error("pipe failed");
-        }
-    }
-    pid_t pid = fork();
-    if (pid < 0) {
-        if (!inherit_stdio) {
-            close(out_p[0]);
-            close(out_p[1]);
-            close(err_p[0]);
-            close(err_p[1]);
-        }
-        throw std::runtime_error("fork failed");
-    }
-    if (pid == 0) {
-        if (cwd) {
-            if (chdir(cwd->c_str()) != 0)
-                _exit(126);
-        }
-        if (!inherit_stdio) {
-            dup2(out_p[1], STDOUT_FILENO);
-            dup2(err_p[1], STDERR_FILENO);
-            close(out_p[0]);
-            close(out_p[1]);
-            close(err_p[0]);
-            close(err_p[1]);
-        }
-        std::vector<char *> argv;
-        argv.reserve(args.size() + 1);
-        for (const auto &a : args)
-            argv.push_back(const_cast<char *>(a.c_str()));
-        argv.push_back(nullptr);
-        execvp(argv[0], argv.data());
-        _exit(127);
-    }
-    ProcessResult result;
-    if (!inherit_stdio) {
-        close(out_p[1]);
-        close(err_p[1]);
-        struct Chan {
-            int fd;
-            std::string *dst;
-        };
-        Chan chans[2] = {{out_p[0], &result.stdout_data}, {err_p[0], &result.stderr_data}};
-        int open_count = 2;
-        while (open_count > 0) {
-            struct pollfd pfds[2];
-            int map[2];
-            nfds_t n = 0;
-            for (int i = 0; i < 2; ++i) {
-                if (chans[i].fd < 0)
-                    continue;
-                pfds[n].fd = chans[i].fd;
-                pfds[n].events = POLLIN;
-                pfds[n].revents = 0;
-                map[n] = i;
-                ++n;
-            }
-            int pr = poll(pfds, n, -1);
-            if (pr < 0) {
-                if (errno == EINTR)
-                    continue;
-                for (int i = 0; i < 2; ++i) {
-                    if (chans[i].fd >= 0) {
-                        close(chans[i].fd);
-                        chans[i].fd = -1;
-                    }
-                }
-                break;
-            }
-            for (nfds_t k = 0; k < n; ++k) {
-                Chan &c = chans[map[k]];
-                short re = pfds[k].revents;
-                if (re == 0)
-                    continue;
-                bool done = false;
-                if (re & (POLLIN | POLLHUP)) {
-                    char buf[4096];
-                    ssize_t r = read(c.fd, buf, sizeof buf);
-                    if (r > 0)
-                        c.dst->append(buf, static_cast<size_t>(r));
-                    else if (r == 0 || (errno != EINTR && errno != EAGAIN))
-                        done = true;
-                } else if (re & (POLLERR | POLLNVAL)) {
-                    done = true;
-                }
-                if (done) {
-                    if (!(re & POLLNVAL))
-                        close(c.fd);
-                    c.fd = -1;
-                    --open_count;
-                }
-            }
-        }
-    }
-    int status = 0;
-    waitpid(pid, &status, 0);
-    if (WIFEXITED(status))
-        result.exit_code = WEXITSTATUS(status);
-    else if (WIFSIGNALED(status))
-        result.exit_code = 128 + WTERMSIG(status);
-    else
-        result.exit_code = 1;
-    return result;
+    return run_posix(args, cwd, inherit_stdio);
 #else
     (void)cwd;
     (void)inherit_stdio;
@@ -221,28 +713,12 @@ generate_config_from_symbols(const std::vector<ElfSymbol> &symbols, const std::s
         if (s.type == 2 && !s.name.empty())
             names.insert(s.name);
     }
-    std::vector<std::string> over;
-    for (const auto &n : kSifOverrides) {
-        if (names.count(n))
-            over.push_back(n);
-    }
+    std::vector<std::string> over = stub_names(names);
     fs::create_directories(fs::absolute(toml_path).parent_path());
     std::ofstream out(toml_path);
     if (!out)
-        throw std::runtime_error("cannot write " + toml_path.string());
-    out << "[general]\n";
-    out << "input = " << toml_quote(elf_path) << "\n";
-    out << "output = " << toml_quote(outdir) << "\n";
-    out << "single_file_output = false\nlow_memory_mode = true\n";
-    out << "output_worker_threads = 2\npatch_syscalls = false\npatch_cop0 = false\npatch_cache = "
-           "false\nskip = []\n";
-    out << "stubs = [";
-    for (size_t i = 0; i < over.size(); ++i) {
-        if (i)
-            out << ", ";
-        out << "\"" << over[i] << "\"";
-    }
-    out << "]\n";
+        throw std::runtime_error(kCannotWrite + toml_path.string());
+    write_config(out, elf_path, outdir, over);
     return {names.size(), over.size(), names.size() - over.size()};
 }
 
@@ -256,7 +732,7 @@ std::tuple<size_t, size_t, size_t> generate_config(const fs::path &elf_path, con
 size_t extract_syscalls(const fs::path &elf_path, const fs::path &out_path,
                         const std::optional<fs::path> &units_path) {
     Elf elf = Elf::from_file(elf_path);
-    auto rng = elf.mdebug_unit_range("klib.s");
+    auto rng = elf.mdebug_unit_range(kKlibSuffix);
     if (!rng && units_path && units_path->string() != "-") {
         rng = klib_range_from_units(*units_path);
     }
@@ -268,16 +744,10 @@ size_t extract_syscalls(const fs::path &elf_path, const fs::path &out_path,
     fs::create_directories(fs::absolute(out_path).parent_path());
     std::ofstream out(out_path);
     if (!out)
-        throw std::runtime_error("cannot write " + out_path.string());
+        throw std::runtime_error(kCannotWrite + out_path.string());
     out << "number\tname\taddress\n";
-    for (const auto &r : rows) {
-        if (r.has_num)
-            out << r.num;
-        else
-            out << "None";
-        out << "\t" << r.name << "\t0x" << std::hex << std::setfill('0') << std::setw(8) << r.addr
-            << std::dec << "\n";
-    }
+    for (const auto &r : rows)
+        write_syscall_row(out, r);
     return rows.size();
 }
 
@@ -292,17 +762,17 @@ void prepare_recomp(const fs::path &root, const std::string &repo, const GitRunn
     std::string head = trim_newline(git(root, {"rev-parse", "HEAD"}));
     if (head != kPs2RecompRef) {
         throw std::runtime_error("Wrong PS2Recomp revision in " + root.string() +
-                                 ". Use a fresh work directory.");
+                                 kFreshDirectoryHint);
     }
     std::string original = git(root, {"show", std::string("HEAD:") + kPs2RecompSource});
-    const std::string fallback = "return ps2_runtime_calls::isStubName(function.name);";
-    size_t pos = original.find(fallback);
+    const std::string selector = kStubSelector;
+    size_t pos = original.find(selector);
     if (pos == std::string::npos ||
-        original.find(fallback, pos + fallback.size()) != std::string::npos) {
+        original.find(selector, pos + selector.size()) != std::string::npos) {
         throw std::runtime_error("PS2Recomp stub selector changed. Review the pinned source.");
     }
     std::string patched = original;
-    patched.replace(pos, fallback.size(), "return false;");
+    patched.replace(pos, selector.size(), kPatchedSelector);
 
     fs::path path = root / kPs2RecompSource;
     std::ifstream in(path, std::ios::binary);
@@ -310,12 +780,11 @@ void prepare_recomp(const fs::path &root, const std::string &repo, const GitRunn
     if (current == patched)
         return;
     if (current != original) {
-        throw std::runtime_error("Unexpected edits in " + path.string() +
-                                 ". Use a fresh work directory.");
+        throw std::runtime_error("Unexpected edits in " + path.string() + kFreshDirectoryHint);
     }
     std::ofstream out(path, std::ios::binary);
     if (!out)
-        throw std::runtime_error("cannot write " + path.string());
+        throw std::runtime_error(kCannotWrite + path.string());
     out.write(patched.data(), static_cast<std::streamsize>(patched.size()));
 }
 
@@ -325,50 +794,12 @@ verify_and_write_program(const std::vector<uint8_t> &data, const fs::path &out_d
                          const std::vector<VersionInfo> &versions,
                          const std::optional<std::vector<IsoFile>> &disc_files) {
     std::string digest = sha256_hex(data.data(), data.size());
-    const VersionInfo *info = detect_version_by_sha256(versions, digest);
-    if (!info) {
-        std::ostringstream os;
-        os << "unknown program sha256 " << digest << " (supported: ";
-        std::vector<std::string> ids;
-        for (const auto &v : versions)
-            ids.push_back(v.id);
-        std::sort(ids.begin(), ids.end());
-        for (size_t i = 0; i < ids.size(); ++i) {
-            if (i)
-                os << ", ";
-            os << ids[i];
-        }
-        os << ")";
-        throw std::runtime_error(os.str());
-    }
-    if (want_version && *want_version != info->id) {
-        const VersionInfo *want = find_version_by_id(versions, *want_version);
-        std::string want_sha = want ? want->sha256 : "";
-        throw std::runtime_error("program is " + info->id + " (" + info->disc_id + ", sha256 " +
-                                 digest + "), expected " + *want_version + " (" + want_sha + ")");
-    }
-    fs::create_directories(out_dir);
-    if (disc_files) {
-        std::ofstream t(out_dir / "files.tsv");
-        for (const auto &f : *disc_files) {
-            t << f.path << "\t" << f.lba << "\t" << f.size << "\n";
-        }
-    }
-    {
-        std::ofstream ef(out_dir / info->disc_id, std::ios::binary);
-        ef.write(reinterpret_cast<const char *>(data.data()),
-                 static_cast<std::streamsize>(data.size()));
-    }
-    nlohmann::ordered_json meta = info->raw;
-    meta["version"] = info->id;
-    {
-        std::ofstream mf(out_dir / "version.json");
-        mf << meta.dump(2) << "\n";
-    }
+    const VersionInfo &info = detect_program(versions, digest, want_version);
+    nlohmann::ordered_json meta = write_program_files(data, out_dir, info, disc_files);
     size_t nfiles = disc_files ? disc_files->size() : 0;
-    std::cout << "program ok [" << info->id << "] " << info->disc_id << " (" << data.size()
+    std::cout << "program ok [" << info.id << "] " << info.disc_id << " (" << data.size()
               << " bytes, " << nfiles << " disc files)\n";
-    return {info->id, std::move(meta)};
+    return {info.id, std::move(meta)};
 }
 
 void run_setup(const fs::path &input_path, const fs::path &out_dir,
@@ -378,221 +809,56 @@ void run_setup(const fs::path &input_path, const fs::path &out_dir,
     if (!fs::is_regular_file(input_path)) {
         throw std::runtime_error("input file does not exist: " + input_path.string());
     }
-    uint8_t head[4]{};
-    {
-        std::ifstream f(input_path, std::ios::binary);
-        f.read(reinterpret_cast<char *>(head), 4);
-    }
-    auto compile_vu1 = [&](const fs::path &elf_path) {
-        Elf elf = Elf::from_file(elf_path);
-        std::string source = vu1_generate(vu1_extract(elf, data_dir / "units.tsv"));
-        std::ofstream vf(out_dir / "vu1_generated.inc");
-        vf << source;
-    };
-
-    if (head[0] == 0x7f && head[1] == 'E' && head[2] == 'L' && head[3] == 'F') {
-        std::ifstream f(input_path, std::ios::binary);
-        std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)),
-                                  std::istreambuf_iterator<char>());
+    if (starts_with_elf_magic(input_path)) {
+        auto data = read_file_bytes(input_path);
         auto [vid, meta] =
             verify_and_write_program(data, out_dir, want_version, versions, std::nullopt);
-        (void)vid;
-        compile_vu1(out_dir / meta.at("disc_id").get<std::string>());
+        compile_vu1(out_dir / meta.at(kDiscIdKey).get<std::string>(), out_dir, data_dir);
         return;
     }
 
-    std::unique_ptr<chd::Image> chd_img;
-    std::unique_ptr<IsoReader> iso_ptr;
-    fs::path disc_bin = input_path;
-    std::string low_ext = to_lower_ascii(input_path.extension().string());
-    if (low_ext == ".chd") {
-        chd_img = std::make_unique<chd::Image>(input_path);
-        if (disc_out) {
-            disc_bin = fs::absolute(*disc_out);
-            fs::create_directories(disc_bin.parent_path());
-            if (!chd_img->expand(disc_bin)) {
-                throw std::runtime_error("Invalid CHD image: " + input_path.string());
-            }
-            iso_ptr = std::make_unique<IsoReader>(disc_bin);
-        } else {
-            if (!chd_img->prepare()) {
-                throw std::runtime_error("Invalid CHD image: " + input_path.string());
-            }
-            iso_ptr = std::make_unique<IsoReader>(*chd_img);
-        }
-    } else {
-        if (low_ext == ".cue") {
-            disc_bin = resolve_cue_bin(input_path);
-        }
-        iso_ptr = std::make_unique<IsoReader>(disc_bin);
-    }
-
-    IsoReader &iso = *iso_ptr;
+    OpenDisc disc = open_disc(input_path, disc_out);
+    IsoReader &iso = *disc.iso;
     std::map<std::string, IsoFile> by_upper;
     for (const auto &f : iso.files())
         by_upper[to_upper_ascii(f.path)] = f;
 
-    std::vector<std::string> boot_candidates;
-    auto push_unique = [&](const std::string &id) {
-        std::string up = to_upper_ascii(id);
-        if (std::find(boot_candidates.begin(), boot_candidates.end(), up) ==
-            boot_candidates.end()) {
-            boot_candidates.push_back(up);
-        }
-    };
-    if (auto it = by_upper.find("SYSTEM.CNF"); it != by_upper.end()) {
-        auto cnf_bytes = iso.read_extent(it->second.lba, it->second.size);
-        std::string cnf_text(reinterpret_cast<const char *>(cnf_bytes.data()), cnf_bytes.size());
-        auto cnf = parse_system_cnf(cnf_text);
-        if (auto bit = cnf.find("boot_file"); bit != cnf.end() && !bit->second.empty()) {
-            push_unique(bit->second);
-        }
-    }
-    if (want_version) {
-        if (const auto *v = find_version_by_id(versions, *want_version)) {
-            std::string up = to_upper_ascii(v->disc_id);
-            if (std::find(boot_candidates.begin(), boot_candidates.end(), up) ==
-                boot_candidates.end()) {
-                boot_candidates.insert(boot_candidates.begin(), up);
-            }
-        }
-    }
-    for (const auto &did : candidate_disc_ids(versions))
-        push_unique(did);
-
-    std::optional<IsoFile> hit;
-    for (const auto &cand : boot_candidates) {
-        if (auto it = by_upper.find(cand); it != by_upper.end()) {
-            hit = it->second;
-            break;
-        }
-    }
-    if (!hit)
-        throw std::runtime_error("no known boot ELF found on disc " + disc_bin.string());
-
-    auto elf_data = iso.read_extent(hit->lba, hit->size);
+    IsoFile hit =
+        find_boot_file(by_upper, boot_candidates(iso, by_upper, versions, want_version), disc.bin);
+    auto elf_data = iso.read_extent(hit.lba, hit.size);
     auto [vid, meta] =
         verify_and_write_program(elf_data, out_dir, want_version, versions, iso.files());
-    (void)vid;
-    compile_vu1(out_dir / meta.at("disc_id").get<std::string>());
+    compile_vu1(out_dir / meta.at(kDiscIdKey).get<std::string>(), out_dir, data_dir);
 }
 
 int run_full_build(const fs::path &repo_root, const fs::path &disc_or_elf, const fs::path &work_dir,
                    const std::optional<std::string> &want_version) {
-    fs::path disc = fs::is_directory(disc_or_elf) ? (disc_or_elf / "disc.bin") : disc_or_elf;
+    fs::path disc = fs::is_directory(disc_or_elf) ? (disc_or_elf / kDiscBinFile) : disc_or_elf;
     fs::path tmp_setup = work_dir / "tmp-setup";
     fs::create_directories(tmp_setup);
     fs::create_directories(work_dir / "third");
-    fs::create_directories(work_dir / "build");
+    fs::create_directories(work_dir / kBuildDir);
 
-    const char *env_no_run = std::getenv("TS_NO_RUN");
-    const char *env_keep = std::getenv("TS_KEEP_DISC");
-    bool no_run = env_no_run && std::string_view(env_no_run) == "1";
-    bool keep_disc = env_keep && std::string_view(env_keep) == "1";
-
+    const BuildEnv env = read_build_env();
     std::optional<fs::path> disc_out;
-    if (to_lower_ascii(disc.extension().string()) == ".chd" && (!no_run || keep_disc)) {
-        disc_out = tmp_setup / "disc.bin";
+    if (to_lower_ascii(disc.extension().string()) == ".chd" && (!env.no_run || env.keep_disc)) {
+        disc_out = tmp_setup / kDiscBinFile;
     }
     run_setup(disc, tmp_setup, want_version, disc_out, repo_root / "data");
 
-    nlohmann::json vjson;
-    {
-        std::ifstream vf(tmp_setup / "version.json");
-        vf >> vjson;
-    }
-    std::string ver = vjson.at("version").get<std::string>();
-    std::string elf_name = vjson.at("disc_id").get<std::string>();
+    const Staged staged = stage_setup_files(tmp_setup, work_dir, disc);
+    const RecompTools tools =
+        env.recomp_bin.empty() ? build_recomp_tools(work_dir, env) : recomp_tools_from_env(env);
+    generate_sources(staged, tools, repo_root / "data/units.tsv");
+    build_runtime(repo_root, staged, env);
 
-    fs::path vw = work_dir / ver;
-    fs::create_directories(vw / "user");
-    fs::create_directories(vw / "build/gen");
-    fs::create_directories(vw / "build/inc");
-    fs::create_directories(vw / "run");
-    fs::rename(tmp_setup / "vu1_generated.inc", vw / "build/vu1_generated.inc");
-    fs::rename(tmp_setup / elf_name, vw / "user" / elf_name);
-    fs::rename(tmp_setup / "version.json", vw / "user/version.json");
-    if (fs::exists(tmp_setup / "files.tsv"))
-        fs::rename(tmp_setup / "files.tsv", vw / "user/files.tsv");
-    fs::path run_disc = disc;
-    if (fs::exists(tmp_setup / "disc.bin")) {
-        fs::rename(tmp_setup / "disc.bin", vw / "user/disc.bin");
-        run_disc = vw / "user/disc.bin";
-    }
-    {
-        std::error_code ec;
-        fs::remove_all(tmp_setup, ec);
-    }
-
-    auto require_ok = [](const ProcessResult &r, const char *what) {
-        if (r.exit_code != 0)
-            throw std::runtime_error(std::string(what) + " failed");
-    };
-
-    const char *env_recomp = std::getenv("PS2_RECOMP");
-    const char *env_inc = std::getenv("TS_INC");
-    const char *env_jobs = std::getenv("JOBS");
-    std::string jobs = (env_jobs && *env_jobs) ? env_jobs : "4";
-    fs::path recomp_bin;
-    fs::path inc_src;
-    if (env_recomp && *env_recomp) {
-        recomp_bin = env_recomp;
-        if (!env_inc || !*env_inc)
-            throw std::runtime_error("Set TS_INC to the matching PS2Recomp runtime headers");
-        inc_src = env_inc;
-    } else {
-        fs::path ps2recomp_src = work_dir / "third/PS2Recomp";
-        const char *env_dir = std::getenv("PS2RECOMP_DIR");
-        const char *env_repo = std::getenv("PS2RECOMP_REPO");
-        std::string repo = (env_dir && *env_dir)     ? env_dir
-                           : (env_repo && *env_repo) ? env_repo
-                                                     : "https://github.com/ran-j/PS2Recomp.git";
-        prepare_recomp(ps2recomp_src, repo);
-        require_ok(run_process({"cmake", "-S", ps2recomp_src.string(), "-B",
-                                (work_dir / "build/gen-tool").string(), "-G", "Ninja",
-                                "-DCMAKE_BUILD_TYPE=Release", "-DPS2X_ENABLE_LTO=OFF",
-                                "-DPS2X_BUILD_RUNTIME=OFF", "-DPS2X_BUILD_ANALYZER=OFF",
-                                "-DPS2X_BUILD_TEST=OFF", "-DPS2X_BUILD_STUDIO=OFF"},
-                               std::nullopt, true),
-                   "cmake configure PS2Recomp");
-        require_ok(run_process({"cmake", "--build", (work_dir / "build/gen-tool").string(),
-                                "--target", "ps2_recomp", "--parallel", jobs},
-                               std::nullopt, true),
-                   "cmake build ps2_recomp");
-        recomp_bin = work_dir / "build/gen-tool/ps2xRecomp/ps2_recomp";
-        inc_src =
-            (env_inc && *env_inc) ? fs::path(env_inc) : (ps2recomp_src / "ps2xRuntime/include");
-    }
-
-    generate_config(vw / "user" / elf_name, vw / "build/gen", vw / "build/gen.toml");
-    require_ok(
-        run_process({recomp_bin.string(), (vw / "build/gen.toml").string()}, std::nullopt, true),
-        "ps2_recomp");
-    fs::copy_file(inc_src / "ps2_runtime_macros.h", vw / "build/inc/ps2_runtime_macros.h",
-                  fs::copy_options::overwrite_existing);
-    extract_syscalls(vw / "user" / elf_name, vw / "build/syscalls.tsv",
-                     repo_root / "data/units.tsv");
-
-    std::string rt_jobs = (env_jobs && *env_jobs) ? env_jobs : "8";
-    require_ok(run_process({"cmake", "-S", repo_root.string(), "-B", (vw / "build/rt").string(),
-                            "-G", "Ninja", "-DBUILD_TESTING=OFF", "-DCMAKE_BUILD_TYPE=Release",
-                            "-DTS_GEN=" + (vw / "build/gen").string(),
-                            "-DTS_INC=" + (vw / "build/inc").string(), "-DTS_VERSION=" + ver,
-                            "-DTS_VU1=" + (vw / "build/vu1_generated.inc").string()},
-                           std::nullopt, true),
-               "cmake configure runtime");
-    require_ok(run_process({"cmake", "--build", (vw / "build/rt").string(), "--parallel", rt_jobs},
-                           std::nullopt, true),
-               "cmake build runtime");
-
-    if (!no_run) {
-        auto r =
-            run_process({(vw / "build/rt/dutyfree2000").string(), (vw / "user" / elf_name).string(),
-                         (vw / "build/syscalls.tsv").string(), run_disc.string()},
-                        vw / "run", true);
-        return r.exit_code;
-    }
-    return 0;
+    if (env.no_run)
+        return 0;
+    const Layout &lay = staged.layout;
+    return run_process({(lay.rt / "dutyfree2000").string(), (lay.user / staged.elf_name).string(),
+                        lay.syscalls.string(), staged.run_disc.string()},
+                       lay.run, true)
+        .exit_code;
 }
 
 } // namespace df
