@@ -8,7 +8,8 @@ struct R5900Context;
 
 struct IopCall;
 
-// Addresses in a SIF call are guest addresses, including the completion callback.
+/** The host services the game calls. Addresses in a SIF call are guest addresses, including the
+ * completion callback. */
 struct game_import_t {
     void (*kernel_trap)(int number, R5900Context *ctx);
     bool (*sif_call)(const IopCall &call);
@@ -17,6 +18,7 @@ struct game_import_t {
     void (*mmio_write128)(uint32_t addr, const uint8_t *data);
 };
 
+/** The game entry the host receives from GetGameAPI and uses to boot the guest. */
 class game_export_t {
     game_import_t host;
     explicit game_export_t(game_import_t imports) : host(imports) {}

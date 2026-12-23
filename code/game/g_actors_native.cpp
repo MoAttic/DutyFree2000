@@ -4,7 +4,71 @@
 #include "g_native.h"
 #include "g_queries.h"
 
+/** Named numbers of the actor routines: record offsets, strides, flags and parameter slots. */
 namespace {
+constexpr int kActorAimAngleOffset = 2972;
+constexpr int kActorAngleOffset = 80;
+constexpr int kActorBodyOffset = 352;
+constexpr int kActorMovingOffset = 484;
+constexpr int kActorPadOffset = 684;
+constexpr int kActorPositionOffset = 48;
+constexpr int kActorTargetOffset = 2788;
+constexpr int kBaseEntryBytes = 8;
+constexpr int kBitIndexMask = 31;
+constexpr int kBodyFallbackPadOffset = 100;
+constexpr int kBodyGoalPadOffset = 680;
+constexpr int kBodyHomePadOffset = 36;
+constexpr int kChallengeBestFlag = 0x10000000;
+constexpr int kCheatDefCount = 15;
+constexpr int kCheatDefWordCount = 3;
+constexpr int kChrSelectCheatFlags = 8199;
+constexpr int kClockDayIndex = 5;
+constexpr int kClockHourIndex = 3;
+constexpr int kClockMonthIndex = 6;
+constexpr int kClockYearIndex = 7;
+constexpr int kConditionScoreOffset = 12;
+constexpr int kFloorsColumnOffset = 8;
+constexpr int kMatrixDim = 4;
+constexpr int kModeWithBases = 6;
+constexpr int kNavPadAngleOffset = 24;
+constexpr int kNavPadBytes = 28;
+constexpr int kNavPadPositionOffset = 12;
+constexpr int kPadHighFlagsMask = 0x180;
+constexpr int kPadLinkedFlag = 0x200;
+constexpr int kPadLowFlagsMask = 0x60;
+constexpr uint32_t kPadOneNoTextOffset = 8u;
+constexpr int kPadOneRadiusOffset = 12;
+constexpr int kPadPrintFrameBytes = 112;
+constexpr int kPadSideFlagsMask = 0x1e0;
+constexpr int kParamChallengeIndex = 17;
+constexpr int kParamFlagsIndex = 20;
+constexpr int kParamModeIndex = 18;
+constexpr int kPlayerRecordsOffset = 1400;
+constexpr int kPropEntryBytes = 28;
+constexpr int kPropFlagsOffset = 24;
+constexpr int kPropHandlerBytes = 12;
+constexpr int kPropHandlerSlotOffset = 8;
+constexpr int kPropHandlerTableOffset = 360;
+constexpr int kPropNameOffset = 8;
+constexpr int kPropObOffset = 4;
+constexpr int kPropWallsFloorsMask = 6;
+constexpr int kRecordBytes = 8;
+constexpr int kRtcPrintFrameBytes = 32;
+constexpr int kScoreFlagTrackLosses = 16;
+constexpr int kScoreModeMax = 7;
+constexpr int kScoreModeTeams = 3;
+constexpr int kSideVectorOffsetBytes = 304;
+constexpr int kStatsFrameBytes = 64;
+constexpr int kStoryCheatClass = 7;
+constexpr int kTargetKind256 = 256;
+constexpr int kTargetKind64 = 64;
+constexpr int kTargetKind8 = 8;
+constexpr int kTargetKindOffset = 8;
+constexpr int kWallsFloorsRowBytes = 16;
+} // namespace
+
+namespace {
+/** Aborts with an address error when an actor id is outside the loss table. */
 void checkLossIndex(Call &c, uint32_t id) {
     if (id >= sizeof(ActorScore::losses) / sizeof(int16_t)) {
         c.runtime->SignalException(c.ctx, EXCEPTION_ADDRESS_ERROR);
@@ -12,14 +76,16 @@ void checkLossIndex(Call &c, uint32_t id) {
     }
 }
 
+/** Builds the score board over the local and active characters of the running match. */
 ScoreBoard scores(Call &c) {
     int count = c.word(c.globals.local_count) + c.word(c.globals.active_chars);
     if (count > 0)
         checkLossIndex(c, count - 1);
     return {c.memory<ActorScore>(c.word(c.globals.chrinfo), count > 0 ? count : 0), count,
-            c.param(18), c.param(20)};
+            c.param(kParamModeIndex), c.param(kParamFlagsIndex)};
 }
 
+/** A view of the level pad table with lookups by external reference and by twin search. */
 struct Navigation {
     Call &c;
     int count = c.word(c.globals.numpads);
@@ -28,13 +94,16 @@ struct Navigation {
         return dfs_padIndex(pads, count, ref);
     }
     int twin(const float *pos, unsigned flags, int hall) const {
-        return dfs_twin(pads, count, pos, flags, hall, *c.memory<float>(c.globals.padOne + 12));
+        return dfs_twin(pads, count, pos, flags, hall,
+                        *c.memory<float>(c.globals.padOne + kPadOneRadiusOffset));
     }
 };
 
+/** Returns the navigation link record at an index of the level link table. */
 NavLink *linkAt(Call &c, uint32_t i) {
     return c.memory<NavLink>(c.word(c.globals.levellinks) + i * sizeof(NavLink));
 }
+/** Finds the link joining two pads, or minus one when no such link exists. */
 int linkIndex(Call &c, int a, int b, bool enabled) {
     int n = c.word(c.globals.numlinks);
     return n > 0
@@ -42,92 +111,114 @@ int linkIndex(Call &c, int a, int b, bool enabled) {
                : -1;
 }
 
+/** The four facing tests: front of an actor, a pad, an aim target and the side. */
 enum Facing { Front, Pad, Aim, Side };
+/** Writes whether a target lies inside the forward cone of an actor for one facing kind. */
 void facing(Call &c, uint32_t origin, uint32_t target, uint32_t angle, Facing kind) {
-    float axis[3], matrix[4][4];
+    float axis[kVec3Count], matrix[kMatrixDim][kMatrixDim];
     // Side uses the second vector. Each entry loads its own radians constant.
-    std::memcpy(axis, c.memory<float>(c.globals.enemyForward + (kind == Side ? 304 : 0), 3),
-                sizeof axis);
-    float pi = *c.memory<float>(c.globals.enemyPi + 4 * kind);
-    dfs_matrixAxis(c.trig(), matrix, 1, *c.memory<float>(angle) * pi / 180.0f);
+    std::memcpy(
+        axis,
+        c.memory<float>(c.globals.enemyForward + (kind == Side ? kSideVectorOffsetBytes : 0),
+                        kVec3Count),
+        sizeof axis);
+    float pi = *c.memory<float>(c.globals.enemyPi + kWordBytes * kind);
+    dfs_matrixAxis(c.trig(), matrix, 1, *c.memory<float>(angle) * pi / kDegreesPerHalfTurn);
     util_matrixVecRot(matrix, axis);
-    c.result(dfs_inCone(c.memory<float>(origin, 3), c.memory<float>(target, 3), axis, c.ctx->f[12],
-                        kind != Side));
+    c.result(dfs_inCone(c.memory<float>(origin, kVec3Count), c.memory<float>(target, kVec3Count),
+                        axis, c.ctx->f[kFpArg0], kind != Side));
 }
 
+/** Copies the original walls or floors geometry and parts words to the output pointers. */
 void original(Call &c, bool floors) {
-    auto row = c.globals.PropWallsFloors + 16 * c.arg(0) + (floors ? 8 : 0);
-    auto geometry = c.word(row), parts = c.word(row + 4);
+    auto row = c.globals.PropWallsFloors + kWallsFloorsRowBytes * c.arg(0) +
+               (floors ? kFloorsColumnOffset : 0);
+    auto geometry = c.word(row), parts = c.word(row + kWordBytes);
     // Floors and walls have opposite store order for aliased output pointers.
     *c.memory<uint32_t>(c.arg(floors ? 2 : 1)) = floors ? parts : geometry;
     *c.memory<uint32_t>(c.arg(floors ? 1 : 2)) = floors ? geometry : parts;
 }
 } // namespace
 
+/** Commits the possible hit part as the last hit part. */
 void Call::chrConfirmLastHitPart() {
     *memory<uint32_t>(globals.lastHit) = word(globals.possibleHit);
 }
+/** Returns the last hit part of the character. */
 void Call::chrGetLastHitPart() {
     result(word(globals.lastHit));
 }
+/** Stores the argument as the last hit part of the character. */
 void Call::chrSetLastHitPart() {
     *memory<uint32_t>(globals.lastHit) = arg(0);
 }
+/** Counts the kills of one actor on the score board. */
 void Call::chrCountKills() {
     auto board = scores(*this);
     auto actor = memory<ActorScore>(arg(0));
-    if (board.flags & 16)
+    if (board.flags & kScoreFlagTrackLosses)
         checkLossIndex(*this, actor->id);
     result(dfs_kills(board, actor));
 }
+/** Counts the losses of one actor on the score board. */
 void Call::chrCountLosses() {
     auto id = word(arg(0));
     checkLossIndex(*this, id);
     result(dfs_losses(scores(*this), id));
 }
+/** Returns the score of one team from the score board. */
 void Call::teamGetScore() {
     auto board = scores(*this);
-    if (board.mode == 3 && (board.flags & 16))
+    if (board.mode == kScoreModeTeams && (board.flags & kScoreFlagTrackLosses))
         for (int i = 0; i < board.count; ++i)
             if (board.rows[i].team == int32_t(arg(0)))
                 checkLossIndex(*this, board.rows[i].id);
     result(dfs_teamScore(board, arg(0)));
 }
+/** Returns the score of one character for the current game mode. */
 void Call::chrGetScore() {
     auto board = scores(*this);
-    if (board.mode < 1 || board.mode > 7)
+    if (board.mode < 1 || board.mode > kScoreModeMax)
         return result(0);
     auto actor = memory<ActorScore>(word(globals.chrinfo) + arg(0) * sizeof(ActorScore));
-    if (board.mode == 3 && (board.flags & 16))
+    if (board.mode == kScoreModeTeams && (board.flags & kScoreFlagTrackLosses))
         checkLossIndex(*this, actor->id);
     result(dfs_score(board, actor));
 }
+/** Reads the scale of one character from the character table. */
 void Call::chrGetScale() {
-    ctx->f[0] = *memory<float>(globals.chrs + globals.scaleStride * (arg(0) + 1) - 4);
+    ctx->f[0] = *memory<float>(globals.chrs + globals.scaleStride * (arg(0) + 1) - kWordBytes);
 }
+/** Returns the head prop a character type uses. */
 void Call::chrGetChrHeadPropUse() {
     result(dfs_headProp(arg(0)));
 }
+/** Returns the head prop of a character type when the cheats make it visible. */
 void Call::chrGetChrHeadProp() {
     result(dfs_headVisible(arg(1), cheats()) ? dfs_headProp(arg(0)) : -1);
 }
 
+/** Finds the link joining two pads and returns its guest address. */
 void Call::findlink() {
     auto base = word(globals.levelpads);
-    int i = linkIndex(*this, int32_t(arg(0) - base) / 28, int32_t(arg(1) - base) / 28, true);
+    int i = linkIndex(*this, int32_t(arg(0) - base) / kNavPadBytes,
+                      int32_t(arg(1) - base) / kNavPadBytes, true);
     result(i < 0 ? 0 : word(globals.levellinks) + i * sizeof(NavLink));
 }
+/** Returns the pad index for an external pad reference. */
 void Call::padNumFromExtref() {
     result(Navigation{*this}.lookup(arg(0)));
 }
+/** Returns the index of the link joining two pads. */
 void Call::padGetLinkNum() {
     Navigation nav{*this};
     int i = linkIndex(*this, nav.lookup(arg(0)), nav.lookup(arg(1)), false);
     result(i < 0 ? 0 : i);
 }
+/** Lists every pad linked to one pad into a guest output array up to a limit. */
 void Call::findpadslinked2pad() {
     int count = 0, n = word(globals.numlinks);
-    auto append = [&](int pad) { *memory<int32_t>(arg(1) + 4 * count++) = pad; };
+    auto append = [&](int pad) { *memory<int32_t>(arg(1) + kWordBytes * count++) = pad; };
     for (int i = 0; i < n; ++i) {
         auto l = linkAt(*this, i);
         if (l->flags & 1) {
@@ -142,156 +233,191 @@ void Call::findpadslinked2pad() {
     }
     result(count);
 }
+/** Tells whether a pad pointer refers to a live pad record. */
 void Call::padvalid() {
-    result(arg(0) && (word(arg(0) + 4) & 1) && word(arg(0)) != UINT32_MAX);
+    result(arg(0) && (word(arg(0) + kWordBytes) & 1) && word(arg(0)) != UINT32_MAX);
 }
+/** Counts the pads that belong to one hall. */
 void Call::counthallpads() {
     Navigation nav{*this};
     result(dfs_hallCount(nav.pads, nav.count, arg(0)));
 }
+/** Prints the pad flag bits as text through the guest print routine. */
 void Call::padFlagsToString() {
     auto p = arg(2);
     for (int n = arg(1); n > 0; --n) {
-        bool bit = (arg(0) >> ((n - 1) & 31)) & 1;
-        nestedCall(globals.printString, 112, {p++, globals.padOne + (bit ? 0u : 8u)});
+        bool bit = (arg(0) >> ((n - 1) & kBitIndexMask)) & 1;
+        nestedCall(globals.printString, kPadPrintFrameBytes,
+                   {p++, globals.padOne + (bit ? 0u : kPadOneNoTextOffset)});
     }
     result(arg(2));
 }
+/** Toggles one flag of a pad. */
 void Call::padTogglePadFlag() {
-    auto &flags = *memory<uint32_t>(arg(0) + 4);
+    auto &flags = *memory<uint32_t>(arg(0) + kWordBytes);
     flags = flags & arg(1) ? flags & ~arg(1) : flags | arg(1);
 }
+/** Sets the enabled flag of a navigation link. */
 void Call::linkEnable() {
     linkAt(*this, arg(0))->flags |= 1;
 }
+/** Clears the enabled flag of a navigation link. */
 void Call::linkDisable() {
     linkAt(*this, arg(0))->flags &= ~1u;
 }
+/** Finds the pad that pairs with a position and flag set. */
 void Call::findTwinPlugPad() {
     result(Navigation{*this}.twin(point(0), arg(1), arg(2)));
 }
+/** Links every tile pad to its opposite twin and counts the new links. */
 void Call::padLinkTileSetPads() {
     Navigation nav{*this};
     for (int i = 0; i < nav.count; ++i) {
         auto &p = nav.pads[i];
-        if (!(p.flags & 0x1e0) || (p.flags & 0x200))
+        if (!(p.flags & kPadSideFlagsMask) || (p.flags & kPadLinkedFlag))
             continue;
-        auto opposite = ((p.flags & 0x180) >> 2) | ((p.flags & 0x60) << 2);
+        auto opposite = ((p.flags & kPadHighFlagsMask) >> 2) | ((p.flags & kPadLowFlagsMask) << 2);
         int j = nav.twin(p.pos, opposite, p.hall);
         if (j < 0)
             continue;
         auto &count = *memory<uint32_t>(globals.numlinks);
         *linkAt(*this, count++) = {1, i, j, 0, 0};
-        nav.pads[j].flags |= 0x200;
-        p.flags |= 0x200;
+        nav.pads[j].flags |= kPadLinkedFlag;
+        p.flags |= kPadLinkedFlag;
         ++*memory<uint32_t>(globals.numactivehalllinks);
     }
 }
 
+/** Returns the index of another enemy standing on a pad. */
 void Call::enemyOnPad() {
     int n = word(globals.active_chars);
-    auto self = word(word(arg(0) + 352));
+    auto self = word(word(arg(0) + kActorBodyOffset));
     for (int i = 0; i < n; ++i)
         if (unsigned(i) != self &&
-            word(word(globals.chrinfo) + i * sizeof(ActorScore) + 684) == arg(1))
+            word(word(globals.chrinfo) + i * sizeof(ActorScore) + kActorPadOffset) == arg(1))
             return result(i);
     result(0);
 }
+/** Returns the pad an enemy is heading for from its target. */
 void Call::enemyGetTargetPad() {
-    auto actor = word(arg(0) + 352);
-    bool moving = word(actor + 484);
-    if (param(18) == 1 && moving)
-        return result(word(actor + 684));
-    auto target = word(actor + 2788);
-    switch (word(target + 8)) {
-    case 64:
-        return result(moving ? word(actor + 684) : word(word(target + 352) + 36));
+    auto actor = word(arg(0) + kActorBodyOffset);
+    bool moving = word(actor + kActorMovingOffset);
+    if (param(kParamModeIndex) == 1 && moving)
+        return result(word(actor + kActorPadOffset));
+    auto target = word(actor + kActorTargetOffset);
+    switch (word(target + kTargetKindOffset)) {
+    case kTargetKind64:
+        return result(moving ? word(actor + kActorPadOffset)
+                             : word(word(target + kActorBodyOffset) + kBodyHomePadOffset));
     case 1:
-        if (param(18) == 6)
-            return result(word(globals.bases + 8 * word(globals.currentbase)));
+        if (param(kParamModeIndex) == kModeWithBases)
+            return result(word(globals.bases + kBaseEntryBytes * word(globals.currentbase)));
         break;
-    case 8:
-        return result(word(word(target + 352) + 680));
-    case 256:
-        return result(word(word(target + 352) + 100));
+    case kTargetKind8:
+        return result(word(word(target + kActorBodyOffset) + kBodyGoalPadOffset));
+    case kTargetKind256:
+        return result(word(word(target + kActorBodyOffset) + kBodyFallbackPadOffset));
     }
     result(-1);
 }
+/** Tests whether a target is in front of an actor. */
 void Call::checkInFront() {
-    facing(*this, arg(0) + 48, arg(1), arg(0) + 80, Front);
+    facing(*this, arg(0) + kActorPositionOffset, arg(1), arg(0) + kActorAngleOffset, Front);
 }
+/** Tests whether a target is in front of a pad. */
 void Call::checkInFrontOfPad() {
     auto pad = word(globals.levelpads) + arg(0) * sizeof(NavPad);
-    facing(*this, pad + 12, arg(1), pad + 24, Pad);
+    facing(*this, pad + kNavPadPositionOffset, arg(1), pad + kNavPadAngleOffset, Pad);
 }
+/** Compares the direction between two points with a limit and returns it. */
 void Call::checkInFrontOfDir() {
     float d = dfs_direction(point(0), point(1));
-    ctx->f[0] = d > ctx->f[12] ? d : -1.0f;
+    ctx->f[0] = d > ctx->f[kFpArg0] ? d : -1.0f;
 }
+/** Tests whether a target is in front of the aim of an actor. */
 void Call::checkAimingFront() {
-    facing(*this, arg(1) + 48, arg(0) + 48, word(arg(1) + 352) + 2972, Aim);
+    facing(*this, arg(1) + kActorPositionOffset, arg(0) + kActorPositionOffset,
+           word(arg(1) + kActorBodyOffset) + kActorAimAngleOffset, Aim);
 }
+/** Tests whether a target is to the side of an actor. */
 void Call::checkSide() {
-    facing(*this, arg(0) + 48, arg(1), arg(0) + 80, Side);
+    facing(*this, arg(0) + kActorPositionOffset, arg(1), arg(0) + kActorAngleOffset, Side);
 }
 
+/** Returns whether the control panel prop is activated. */
 void Call::propControlPanelActivated() {
     result(word(globals.controlPanelActivated));
 }
+/** Returns the original walls geometry of a prop. */
 void Call::propGetOriginalWalls() {
     original(*this, false);
 }
+/** Returns the original floors geometry of a prop. */
 void Call::propGetOriginalFloors() {
     original(*this, true);
 }
+/** Returns the name word of a prop table entry. */
 void Call::propGetName() {
-    result(word(globals.proptable + 28 * arg(0) + 8));
+    result(word(globals.proptable + kPropEntryBytes * arg(0) + kPropNameOffset));
 }
+/** Stores the object word of a prop table entry. */
 void Call::propSetOb() {
-    *memory<uint32_t>(globals.proptable + 28 * arg(0) + 4) = arg(1);
+    *memory<uint32_t>(globals.proptable + kPropEntryBytes * arg(0) + kPropObOffset) = arg(1);
 }
+/** Stores a handler and its argument into a prop handler slot. */
 void Call::propSetHandler() {
-    auto handler = arg(0) + 360 + 12 * arg(1);
-    *memory<uint32_t>(handler + 8) = arg(3);
+    auto handler = arg(0) + kPropHandlerTableOffset + kPropHandlerBytes * arg(1);
+    *memory<uint32_t>(handler + kPropHandlerSlotOffset) = arg(kArg3);
     *memory<uint32_t>(handler) = arg(2);
 }
+/** Returns the type word of a prop table entry. */
 void Call::getPropType() {
-    result(word(globals.proptable + 28 * arg(0)));
+    result(word(globals.proptable + kPropEntryBytes * arg(0)));
 }
+/** Returns the walls and floors recalculation bits of a prop. */
 void Call::propNeedsWallsFloorsCalculating() {
-    result(word(globals.proptable + 28 * arg(0) + 24) & 6);
+    result(word(globals.proptable + kPropEntryBytes * arg(0) + kPropFlagsOffset) &
+           kPropWallsFloorsMask);
 }
 
+/** Formats a clock value into the shared time buffer, or the invalid text. */
 void Call::rtcFormatTime() {
     auto out = word(globals.rtcBuffer);
     if (arg(0) == UINT32_MAX)
-        nestedCall(globals.printString, 32, {out, globals.rtcInvalid});
+        nestedCall(globals.printString, kRtcPrintFrameBytes, {out, globals.rtcInvalid});
     else {
-        unsigned char c[8];
+        unsigned char c[kClockBytes];
         dfs_u322clock(c, arg(0));
-        nestedCall(globals.printString, 32,
-                   {out, globals.rtcFormat, c[5], c[6], c[7], c[3], c[2], c[1]});
+        nestedCall(globals.printString, kRtcPrintFrameBytes,
+                   {out, globals.rtcFormat, c[kClockDayIndex], c[kClockMonthIndex],
+                    c[kClockYearIndex], c[kClockHourIndex], c[2], c[1]});
     }
     result(word(globals.rtcBuffer));
 }
+/** Tells whether the challenge score beats the stored best of the player. */
 void Call::challengeIsBestScore() {
-    auto player = nestedCall(globals.statsGetPlayer, 64, {0});
-    if (!(param(20) & 0x10000000))
+    auto player = nestedCall(globals.statsGetPlayer, kStatsFrameBytes, {0});
+    if (!(param(kParamFlagsIndex) & kChallengeBestFlag))
         return result(0);
-    auto record = player + 1400 + 8 * param(17);
+    auto record = player + kPlayerRecordsOffset + kRecordBytes * param(kParamChallengeIndex);
     if (!word(record))
         return result(1);
-    result(dfs_bestScore(word(scoreCondition(param(17)) + 12), word(globals.challengescore),
-                         word(record + 4)));
+    result(dfs_bestScore(word(scoreCondition(param(kParamChallengeIndex)) + kConditionScoreOffset),
+                         word(globals.challengescore), word(record + kWordBytes)));
 }
+/** Returns the cheat flags that unlock character selection. */
 void Call::cheatsChrSelect() {
-    result(8199);
+    result(kChrSelectCheatFlags);
 }
+/** Returns the arcade cheats the unlocked set allows. */
 void Call::cheatsArcade() {
-    result(dfs_allowedCheats(memory<uint32_t[3]>(globals.cheatdefs, 15),
-                             word(globals.unlockedcheats), 0));
+    result(
+        dfs_allowedCheats(memory<uint32_t[kCheatDefWordCount]>(globals.cheatdefs, kCheatDefCount),
+                          word(globals.unlockedcheats), 0));
 }
+/** Returns the story cheats the unlocked set allows. */
 void Call::cheatsStory() {
-    result(dfs_allowedCheats(memory<uint32_t[3]>(globals.cheatdefs, 15),
-                             word(globals.unlockedcheats), 7));
+    result(
+        dfs_allowedCheats(memory<uint32_t[kCheatDefWordCount]>(globals.cheatdefs, kCheatDefCount),
+                          word(globals.unlockedcheats), kStoryCheatClass));
 }

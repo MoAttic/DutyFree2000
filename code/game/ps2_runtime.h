@@ -20,14 +20,28 @@
 #define PS2_RAM_SIZE (32u * 1024u * 1024u)
 #define PS2_RAM_MASK (PS2_RAM_SIZE - 1u)
 
-struct alignas(16) R5900Context {
-    __m128i r[32];
+/** Register file sizes and reset values of the R5900 context. */
+constexpr int kGprCount = 32;
+constexpr int kVu0VfCount = 32;
+constexpr int kVu0ViCount = 16;
+constexpr int kVu0ClipFlagCount = 4;
+constexpr int kCop2CcrCount = 32;
+constexpr int kFprCount = 32;
+constexpr int kContextAlignBytes = 16;
+constexpr uint32_t kCop0RandomResetValue = 47;
+constexpr uint32_t kCop0StatusResetValue = 0x00010001;
+constexpr uint32_t kPhysicalAddressMask = 0x1FFFFFFFu;
+constexpr uint32_t kScratchpadSizeBytes = 0x4000;
+
+/** The architectural register state of one emulated R5900 core and its VU0 and COP0 units. */
+struct alignas(kContextAlignBytes) R5900Context {
+    __m128i r[kGprCount];
     uint32_t pc;
     uint64_t insn_count;
     uint64_t hi, lo, hi1, lo1;
     uint32_t sa;
-    __m128 vu0_vf[32];
-    uint16_t vi[16];
+    __m128 vu0_vf[kVu0VfCount];
+    uint16_t vi[kVu0ViCount];
     float vu0_q, vu0_p, vu0_i;
     __m128 vu0_r, vu0_acc;
     uint16_t vu0_status;
@@ -36,7 +50,7 @@ struct alignas(16) R5900Context {
     uint32_t vu0_vpu_stat, vu0_vpu_stat2, vu0_vpu_stat3, vu0_vpu_stat4;
     uint32_t vu0_tpc, vu0_tpc2, vu0_fbrst, vu0_fbrst2, vu0_fbrst3, vu0_fbrst4;
     uint32_t vu0_itop, vu0_top, vu0_info, vu0_xitop, vu0_pc;
-    float vu0_cf[4];
+    float vu0_cf[kVu0ClipFlagCount];
     uint32_t cop0_index, cop0_random, cop0_entrylo0, cop0_entrylo1, cop0_context, cop0_pagemask,
         cop0_wired;
     uint32_t cop0_badvaddr, cop0_count, cop0_entryhi, cop0_compare, cop0_status, cop0_cause,
@@ -46,23 +60,25 @@ struct alignas(16) R5900Context {
     uint32_t llbit, lladdr;
     bool in_delay_slot;
     uint32_t branch_pc;
-    uint32_t cop2_ccr[32];
-    float f[32];
+    uint32_t cop2_ccr[kCop2CcrCount];
+    float f[kFprCount];
     float f_acc;
     uint32_t fcr31;
     R5900Context() {
         std::memset(this, 0, sizeof(*this));
         vu0_vf[0] = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
         vu0_q = 1.0f;
-        cop0_random = 47;
-        cop0_status = 0x00010001;
+        cop0_random = kCop0RandomResetValue;
+        cop0_status = kCop0StatusResetValue;
     }
 };
 
+/** Returns the low 32 bits of one general purpose register of the context. */
 inline uint32_t getRegU32(const R5900Context *ctx, int reg) {
     return (uint32_t)_mm_cvtsi128_si32(ctx->r[reg]);
 }
 
+/** The exception kinds the generated code can raise through the runtime. */
 enum PS2Exception {
     EXCEPTION_INTEGER_OVERFLOW,
     EXCEPTION_BREAK,
@@ -71,6 +87,7 @@ enum PS2Exception {
     EXCEPTION_ADDRESS_ERROR
 };
 
+/** The services the generated functions call: memory windows, branches, traps and counters. */
 class PS2Runtime {
   public:
     using RecompiledFunction = game_native_fn;
@@ -87,10 +104,10 @@ class PS2Runtime {
 
     /* Group three: the windows. A load or store whose address is not plain main memory comes here.
      */
-    static constexpr uint32_t scratchpadSize = 0x4000;
+    static constexpr uint32_t scratchpadSize = kScratchpadSizeBytes;
     static uint8_t *scratchpad();
     static inline bool isSpecialAddress(uint32_t a) {
-        uint32_t p = a & 0x1FFFFFFFu; /* kuseg, kseg0 and kseg1 share one physical map */
+        uint32_t p = a & kPhysicalAddressMask; /* kuseg, kseg0 and kseg1 share one physical map */
         return p >= PS2_RAM_SIZE;
     }
     uint8_t Load8(uint8_t *rdram, R5900Context *ctx, uint32_t addr);
@@ -125,7 +142,7 @@ class PS2Runtime {
     uint64_t syscalls = 0;
 };
 
-/* The generator writes this call into every store. The shim may trace stores here. */
+/** The generator writes this call into every store, and the shim may trace stores here. */
 template <typename... A> static inline void ps2TraceGuestWrite(A &&...) {}
 
 /* The table the generated code fills. */

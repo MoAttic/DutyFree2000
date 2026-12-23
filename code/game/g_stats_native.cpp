@@ -1,26 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_native.h"
 
+/** Named numbers of the stats routines: parameter slots, record offsets and table sizes. */
+namespace {
+constexpr int kActorBytes = 4624;
+constexpr int kActorGunOffset = 260;
+constexpr int kActorModeOffset = 8;
+constexpr int kActorTeamOffset = 24;
+constexpr int kAwardColumnCount = 3;
+constexpr int kAwardRowBytes = 12;
+constexpr int kAwardRowCount = 4;
+constexpr int kBodyPartHead = 11;
+constexpr int kBodyPartLimit = 18;
+constexpr int kMaxLocalPlayers = 4;
+constexpr int kMedalActorLimit = 14;
+constexpr int kMedalColumnCount = 3;
+constexpr int kMedalMissingTextKey = 770;
+constexpr int kMedalModeBase = 6;
+constexpr int kMedalRowBytes = 12;
+constexpr int kNoMedalsFlag = 32;
+constexpr int kParamFlagsIndex = 20;
+constexpr int kParamModeIndex = 18;
+} // namespace
+
+/** Returns the stats row of a player, or null when the index is beyond the player limit. */
 PlayerStats *Call::row(int32_t index) {
     return index < playerLimit()
                ? memory<PlayerStats>(globals.stats + (uint32_t)index * StatsStride)
                : nullptr;
 }
 
+/** Returns the elapsed match time in seconds. */
 float Call::matchTime() {
     return dfs_matchTime(word(globals.gameframe), *memory<float>(globals.frameSeconds));
 }
 
+/** Returns the buttons of the first controller for the stats tick. */
 void Call::StatsTick() {
     result(joy_buttons(controllerFor(0, false)));
 }
 
+/** Records a hit on a body part for the shooter and the target. */
 void Call::StatsBodyPartHit() {
-    auto from = arg(0) && arg(2) < 18 ? row(word(arg(0))) : nullptr;
-    auto to = arg(2) == 11 ? row(word(arg(1))) : nullptr;
+    auto from = arg(0) && arg(2) < kBodyPartLimit ? row(word(arg(0))) : nullptr;
+    auto to = arg(2) == kBodyPartHead ? row(word(arg(1))) : nullptr;
     dfs_bodyHit(from, to, arg(2));
 }
 
+/** Records a kill for the killer, the victim and the gun used. */
 void Call::StatsKillMade() {
     int32_t killer = arg(0) ? word(arg(0)) : 0;
     int32_t victim = word(arg(1));
@@ -30,18 +57,20 @@ void Call::StatsKillMade() {
     auto pairStat = [&](uint32_t player, uint32_t other, uint32_t stat) {
         return memory<float>(globals.stats + player * StatsStride +
                              offsetof(PlayerStats, characters) +
-                             other * sizeof(PlayerStats::characters[0]) + stat * 4);
+                             other * sizeof(PlayerStats::characters[0]) + stat * kWordBytes);
     };
-    int32_t gun = from ? word(arg(0) + 260) : 33;
-    auto gunStat = gun < 33 ? memory<float>(globals.stats + (uint32_t)killer * StatsStride +
-                                            offsetof(PlayerStats, guns) +
-                                            (uint32_t)gun * sizeof(PlayerStats::guns[0]) + 4)
-                            : nullptr;
+    int32_t gun = from ? word(arg(0) + kActorGunOffset) : kGunCount;
+    auto gunStat = gun < kGunCount
+                       ? memory<float>(globals.stats + (uint32_t)killer * StatsStride +
+                                       offsetof(PlayerStats, guns) +
+                                       (uint32_t)gun * sizeof(PlayerStats::guns[0]) + kWordBytes)
+                       : nullptr;
     dfs_kill(from, to, from && to ? pairStat(victim, killer, 1) : nullptr,
              from && to ? pairStat(killer, victim, 0) : nullptr, gunStat,
-             from && word(arg(1) + 8) == 2, arg(0) == arg(1), matchTime());
+             from && word(arg(1) + kActorModeOffset) == 2, arg(0) == arg(1), matchTime());
 }
 
+/** Recalculates the derived stats of every player. */
 void Call::StatsCalc() {
     int n = playerLimit();
     float seconds = matchTime();
@@ -49,37 +78,46 @@ void Call::StatsCalc() {
         dfs_calculateStats(row(i), seconds);
 }
 
+/** Resets the life stats record. */
 void Call::StatsLifeReset() {
     dfs_lifeReset(memory<LifeStats>(arg(0)));
 }
+/** Adds the stats of a player to a life stats record. */
 void Call::StatsAddToLife() {
     auto stats = row(arg(1));
     static constexpr PlayerStats empty{};
-    auto medals = param(18) - 6 >= 2 && !(param(20) & 32)
-                      ? memory<int32_t>(globals.medals + arg(1) * 12, 3)
-                      : nullptr;
+    auto medals =
+        param(kParamModeIndex) - kMedalModeBase >= 2 && !(param(kParamFlagsIndex) & kNoMedalsFlag)
+            ? memory<int32_t>(globals.medals + arg(1) * kMedalRowBytes, kMedalColumnCount)
+            : nullptr;
     dfs_lifeAdd(memory<LifeStats>(arg(0)), stats ? stats : &empty, word(globals.gameframe), medals);
 }
+/** Combines four life stats records into the overall stats. */
 void Call::StatsGetOverallLifestats() {
     dfs_lifeCombine(memory<LifeStats>(arg(0)), memory<LifeStats>(arg(1)), memory<LifeStats>(arg(2)),
-                    memory<LifeStats>(arg(3)));
+                    memory<LifeStats>(arg(kArg3)));
 }
+/** Returns one award of a player, or zero when the index is out of range. */
 void Call::StatsGetAward() {
-    result((int32_t)arg(0) < 4 && (int32_t)arg(1) < 3
-               ? word(globals.awards + arg(0) * 12 + arg(1) * 4)
+    result((int32_t)arg(0) < kAwardRowCount && (int32_t)arg(1) < kAwardColumnCount
+               ? word(globals.awards + arg(0) * kAwardRowBytes + arg(1) * kWordBytes)
                : 0);
 }
+/** Counts the awards of a player. */
 void Call::StatsGetNumAwards() {
-    result((int32_t)arg(0) < 4 ? dfs_awardCount(memory<int32_t>(globals.awards + arg(0) * 12, 3))
-                               : 0);
+    result((int32_t)arg(0) < kAwardRowCount
+               ? dfs_awardCount(
+                     memory<int32_t>(globals.awards + arg(0) * kAwardRowBytes, kAwardColumnCount))
+               : 0);
 }
 
+/** Calculates the medals and awards of every player at the end of a match. */
 void Call::StatsCalcMedals() {
-    if (param(18) - 6 < 2 || (param(20) & 32))
+    if (param(kParamModeIndex) - kMedalModeBase < 2 || (param(kParamFlagsIndex) & kNoMedalsFlag))
         return;
     int n = playerLimit(), players = localPlayers();
-    if (players < 0 || players > 4 || players > n ||
-        word(globals.active_chars) > uint32_t(14 - players)) {
+    if (players < 0 || players > kMaxLocalPlayers || players > n ||
+        word(globals.active_chars) > uint32_t(kMedalActorLimit - players)) {
         runtime->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
         std::abort();
     }
@@ -87,27 +125,29 @@ void Call::StatsCalcMedals() {
         memory<PlayerStats>(globals.stats, n),
         players,
         n,
-        int(param(18)),
-        param(20),
+        int(param(kParamModeIndex)),
+        param(kParamFlagsIndex),
         matchTime(),
         *memory<float>(globals.stat_limit),
-        memory<int32_t[3]>(globals.medals, players),
-        memory<uint32_t[3]>(globals.awards, players),
+        memory<int32_t[kMedalColumnCount]>(globals.medals, players),
+        memory<uint32_t[kAwardColumnCount]>(globals.awards, players),
         seed(),
         count(),
         this,
         [](void *self, int g) -> int { return static_cast<Call *>(self)->comboField(g, 0); },
         [](void *self, int i) -> int {
             auto &c = *static_cast<Call *>(self);
-            auto team = c.word(c.word(c.globals.chrinfo) + 4624 * i + 24);
+            auto team = c.word(c.word(c.globals.chrinfo) + kActorBytes * i + kActorTeamOffset);
             return c.guestCall(c.globals.gameGetRankTeam, team);
         },
         [](void *self, int medal) -> uint32_t {
             auto &c = *static_cast<Call *>(self);
             auto table = c.globals.medaltext;
             if (!c.globals.languages)
-                return medal < 0 ? c.globals.stat_limit + 4 : c.word(table + 4 * medal);
-            return c.languageText(medal < 0 ? 770 : *c.memory<int16_t>(table + 2 * medal));
+                return medal < 0 ? c.globals.stat_limit + kWordBytes
+                                 : c.word(table + kWordBytes * medal);
+            return c.languageText(medal < 0 ? kMedalMissingTextKey
+                                            : *c.memory<int16_t>(table + 2 * medal));
         }};
     dfs_calcMedals(&match);
 }

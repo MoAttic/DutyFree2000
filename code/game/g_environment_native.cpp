@@ -2,34 +2,99 @@
 #include "g_environment.h"
 #include "g_native.h"
 
+/** Named numbers of the environment routines: record offsets, limits, masks and frame sizes. */
 namespace {
+constexpr int kAdpcmBlockBytes = 16;
+constexpr int kAdpcmPadMask = 0x3f;
+constexpr int kBagSpawnLimit = 6;
+constexpr int kBaseEntryBytes = 8;
+constexpr int kChineseFanSpeed = 7;
+constexpr int kControlsWeaponChangeOffset = 88;
+constexpr int kCorpseFlagsOffset = 16;
+constexpr int kDoorActivateOffset = 28;
+constexpr int kDoorBodyOffset = 352;
+constexpr int kDoorLockedOffset = 20;
+constexpr int kDoorOpenOffset = 24;
+constexpr int kDropSpawnLimit = 20;
+constexpr int kEscortLimit = 5;
+constexpr int kFanSpeed = 5;
+constexpr int kHealthSpawnLimit = 25;
+constexpr int kInstanceWordCount = 8;
+constexpr int kMallFan2Speed = 10;
+constexpr int kMallFanSpeed = 4;
+constexpr int kOptionMaskAutoAim = 128;
+constexpr int kOptionMaskCrouch = 4;
+constexpr int kOptionMaskLookAhead = 8;
+constexpr int kOptionMaskVibration = 16;
+constexpr int kOverrideFlagsIndex = 3;
+constexpr int kOverrideStateCount = 4;
+constexpr int kOverrideStatesOffset = 296;
+constexpr int kPlayerControlsOffset = 24;
+constexpr float kPoleSpeed = 1.5f;
+constexpr int kPortalFlagsOffset = 22;
+constexpr int kPropAngleAOffset = 72;
+constexpr int kPropAngleBOffset = 76;
+constexpr int kPropAngleCOffset = 88;
+constexpr int kPropEntryBytes = 28;
+constexpr int kPropFlagCanNotPush = 16;
+constexpr int kPropFlagCanPush = 8;
+constexpr int kPropFlagsOffset = 24;
+constexpr int kScannerStateOffset = 140;
+constexpr float kSciFiFanSpeed = 2.5f;
+constexpr int kSdCommandSync = 0x80f0;
+constexpr int kSdCommandTransfer = 0x80d0;
+constexpr int kSdFrameBytes = 32;
+constexpr int kSdRemoteFrameBytes = 48;
+constexpr int kSoundBatchLimit = 200;
+constexpr uint32_t kSoundEntryBytes = 36u;
+constexpr int kSoundFileOffset = 4;
+constexpr int kSoundHeaderBytes = 64;
+constexpr int kSoundSizeOffset = 32;
+constexpr int kSoundSpuAddressOffset = 24;
+constexpr uint32_t kSpawnEntryBytes = 8u;
+constexpr int kTwoWordBytes = 8;
+constexpr int kWeaponSpawnLimit = 35;
+constexpr int kZbValCount = 3;
+} // namespace
+
+namespace {
+/** Reads the flag word of a prop table entry. */
 uint32_t propFlags(Call &c) {
-    return c.word(c.globals.env.proptable + 28 * c.arg(0) + 24);
+    return c.word(c.globals.env.proptable + kPropEntryBytes * c.arg(0) + kPropFlagsOffset);
 }
+/** Returns the door body address of the door the call names. */
 uint32_t door(Call &c) {
-    return c.word(c.word(c.globals.env.doors + 4 * c.arg(0)) + 352);
+    return c.word(c.word(c.globals.env.doors + kWordBytes * c.arg(0)) + kDoorBodyOffset);
 }
+/** Advances one prop angle by a speed scaled to the frame time. */
 void rotate(Call &c, unsigned offset, float speed, bool wrapZero = false) {
     auto angle = c.memory<float>(c.arg(0) + offset);
     *angle = dfs_rotateProp(*angle, *c.memory<float>(c.globals.env.updateframesf), speed, wrapZero);
 }
+/** Appends a spawn point to a pickup table up to its limit. */
 void spawn(Call &c, uint32_t table, uint32_t size, int limit) {
     auto count = c.memory<int32_t>(size);
-    dfs_addSpawn(c.memory<uint32_t>(table + 8u * *count, 2), count, limit, c.arg(0), c.arg(1));
+    dfs_addSpawn(c.memory<uint32_t>(table + kSpawnEntryBytes * *count, 2), count, limit, c.arg(0),
+                 c.arg(1));
 }
+/** Returns a reference to the flag half word of a level portal. */
 uint16_t &portalFlags(Call &c) {
     auto portals = c.word(c.globals.env.levelportals);
-    return *c.memory<uint16_t>(c.word(portals + 4 * c.arg(0)) + 22);
+    return *c.memory<uint16_t>(c.word(portals + kWordBytes * c.arg(0)) + kPortalFlagsOffset);
 }
+/** Returns the control settings address of the current player. */
 uint32_t controls(Call &c) {
-    return c.word(c.word(c.globals.env.currentplayer) + 24);
+    return c.word(c.word(c.globals.env.currentplayer) + kPlayerControlsOffset);
 }
+/** Sets or clears one control option bit from the value the call names. */
 void option(Call &c, uint16_t mask, bool inverted = false) {
     dfs_controlFlag(c.memory<uint16_t>(controls(c) + 2), mask, (c.word(c.arg(0)) != 0) != inverted);
 }
+/** Returns the guest address of the sound buffer the call selects. */
 uint32_t buffer(Call &c) {
     return c.globals.env.soundbuffers + sizeof(SoundBuffer) * c.arg(0);
 }
+/** Resets the glow, flare and torch counters. */
 void clearEffects(Call &c) {
     const auto &e = c.globals.env;
     c.slot(e.numglows) = 0;
@@ -38,133 +103,172 @@ void clearEffects(Call &c) {
 }
 } // namespace
 
+/** Returns the bounds recalculation bit of a prop. */
 void Call::propNeedsBoundsCalculating() {
     result(propFlags(*this) & 1);
 }
+/** Returns the bit that stops a prop from pushing others. */
 void Call::propDoCollisionsCanNotPush() {
-    result(propFlags(*this) & 16);
+    result(propFlags(*this) & kPropFlagCanNotPush);
 }
+/** Returns the bit that lets a prop push others. */
 void Call::propDoCollisionsCanPush() {
-    result(propFlags(*this) & 8);
+    result(propFlags(*this) & kPropFlagCanPush);
 }
+/** Returns the draw flags of the props for the local player count. */
 void Call::getPropViewportDrawFlags() {
     result(dfs_viewportFlags(localPlayers()));
 }
+/** Sets the activation bit of a door. */
 void Call::doorActivate() {
-    slot(arg(0) + 28) |= 1;
+    slot(arg(0) + kDoorActivateOffset) |= 1;
 }
+/** Locks a door. */
 void Call::doorLock() {
-    slot(door(*this) + 20) = 1;
+    slot(door(*this) + kDoorLockedOffset) = 1;
 }
+/** Unlocks a door. */
 void Call::doorUnlock() {
-    slot(door(*this) + 20) = 0;
+    slot(door(*this) + kDoorLockedOffset) = 0;
 }
+/** Marks a door as opening. */
 void Call::doorOpen() {
-    slot(door(*this) + 24) = 1;
+    slot(door(*this) + kDoorOpenOffset) = 1;
 }
+/** Marks a door as closing. */
 void Call::doorClose() {
-    slot(door(*this) + 24) = 0;
+    slot(door(*this) + kDoorOpenOffset) = 0;
 }
+/** Updates the flags of a corpse prop for one frame. */
 void Call::corpsePropTick() {
-    auto &flags = slot(arg(0) + 16);
+    auto &flags = slot(arg(0) + kCorpseFlagsOffset);
     flags = dfs_corpseFlags(flags);
 }
 
+/** Clears the level special pointer unless the level restarts. */
 void Call::specialEnd() {
     if (!word(sys().restart))
         slot(globals.env.levelspecials) = 0;
 }
+/** Spins a scanner prop and resets its state word. */
 void Call::scannerPropTick() {
-    slot(arg(0) + 140) = 2;
-    rotate(*this, 72, 0.5f);
+    slot(arg(0) + kScannerStateOffset) = 2;
+    rotate(*this, kPropAngleAOffset, 0.5f);
 }
+/** Spins a ceiling fan prop. */
 void Call::fanPropTick() {
-    rotate(*this, 76, 5);
+    rotate(*this, kPropAngleBOffset, kFanSpeed);
 }
+/** Spins the shadow of a fan prop. */
 void Call::fanshadowPropTick() {
-    rotate(*this, 76, 5);
+    rotate(*this, kPropAngleBOffset, kFanSpeed);
 }
+/** Spins a science fiction fan prop. */
 void Call::fanscifiPropTick() {
-    rotate(*this, 72, -2.5f);
+    rotate(*this, kPropAngleAOffset, -kSciFiFanSpeed);
 }
+/** Spins a Chinese level fan prop with wrapping. */
 void Call::fanChinesePropTick() {
-    rotate(*this, 76, -7, true);
+    rotate(*this, kPropAngleBOffset, -kChineseFanSpeed, true);
 }
+/** Spins the first mall fan prop with wrapping. */
 void Call::mallfan1PropTick() {
-    rotate(*this, 88, -4, true);
+    rotate(*this, kPropAngleCOffset, -kMallFanSpeed, true);
 }
+/** Spins the second mall fan prop with wrapping. */
 void Call::mallfan2PropTick() {
-    rotate(*this, 88, -10, true);
+    rotate(*this, kPropAngleCOffset, -kMallFan2Speed, true);
 }
+/** Spins a pole prop. */
 void Call::polePropTick() {
-    rotate(*this, 76, 1.5f);
+    rotate(*this, kPropAngleBOffset, kPoleSpeed);
 }
 
+/** Adds a spawn point to the weapon pickup list. */
 void Call::enemyAddToWeaponList() {
-    spawn(*this, globals.env.weaponspawn, globals.env.numPickupWeapons, 35);
+    spawn(*this, globals.env.weaponspawn, globals.env.numPickupWeapons, kWeaponSpawnLimit);
 }
+/** Adds a spawn point to the bag pickup list. */
 void Call::enemyAddToBagList() {
-    spawn(*this, globals.env.bagspawn, globals.env.numPickupBags, 6);
+    spawn(*this, globals.env.bagspawn, globals.env.numPickupBags, kBagSpawnLimit);
 }
+/** Adds a spawn point to the health pickup list. */
 void Call::enemyAddToHealthList() {
-    spawn(*this, globals.env.healthspawn, globals.env.numPickupHealth, 25);
+    spawn(*this, globals.env.healthspawn, globals.env.numPickupHealth, kHealthSpawnLimit);
 }
+/** Adds a spawn point to the drop pickup list. */
 void Call::enemyAddToDropList() {
-    spawn(*this, globals.env.dropspawn, globals.env.numPickupDrops, 20);
+    spawn(*this, globals.env.dropspawn, globals.env.numPickupDrops, kDropSpawnLimit);
 }
+/** Returns the number of enemy bases. */
 void Call::enemyGetNumBases() {
     result(word(globals.env.numBases));
 }
+/** Returns the entry of one enemy base. */
 void Call::enemyGetBase() {
-    result(word(globals.env.bases + arg(0) * 8 + 4));
+    result(word(globals.env.bases + arg(0) * kBaseEntryBytes + kWordBytes));
 }
+/** Appends an escort to the escort list up to its limit. */
 void Call::enemyAddToEscortList() {
     auto &count = slot(globals.env.numEscorts);
-    slot(globals.env.escort + 4 * count) = arg(0);
-    if (static_cast<int32_t>(count) < 5)
+    slot(globals.env.escort + kWordBytes * count) = arg(0);
+    if (static_cast<int32_t>(count) < kEscortLimit)
         ++count;
 }
+/** Sets the disabled bit of a level portal. */
 void Call::bgPortalDisable() {
     portalFlags(*this) |= 1;
 }
+/** Clears the disabled bit of a level portal. */
 void Call::bgPortalEnable() {
     portalFlags(*this) &= ~1;
 }
 
+/** Applies the aim mode option to the controls. */
 void Call::aimmode_onchange() {
     option(*this, 2, true);
 }
+/** Applies the crouch mode option to the controls. */
 void Call::crouchmode_onchange() {
-    option(*this, 4, true);
+    option(*this, kOptionMaskCrouch, true);
 }
+/** Applies the look ahead option to the controls. */
 void Call::lookahead_onchange() {
-    option(*this, 8);
+    option(*this, kOptionMaskLookAhead);
 }
+/** Applies the inverted look option to the controls. */
 void Call::invlook_onchange() {
     option(*this, 1);
 }
+/** Applies the auto aim option to the controls. */
 void Call::autoaim_onchange() {
-    option(*this, 128);
+    option(*this, kOptionMaskAutoAim);
 }
+/** Applies the vibration option to the controls. */
 void Call::vibration_onchange() {
-    option(*this, 16);
+    option(*this, kOptionMaskVibration);
 }
+/** Applies the weapon change option to the controls. */
 void Call::wpchange_onchange() {
-    slot(controls(*this) + 88) = word(arg(0));
+    slot(controls(*this) + kControlsWeaponChangeOffset) = word(arg(0));
 }
 
+/** Clears the level pad and link pointers unless the level restarts. */
 void Call::padEnd() {
     if (!word(sys().restart)) {
         slot(globals.env.levelpads) = 0;
         slot(globals.env.levellinks) = 0;
     }
 }
+/** Makes the selected sound buffer the current one. */
 void Call::soundSelectBuffer() {
     slot(globals.env.thissoundbuf) = buffer(*this);
 }
+/** Resets the selected sound buffer to empty. */
 void Call::soundResetBuffer() {
     dfs_resetBuffer(memory<SoundBuffer>(buffer(*this)));
 }
+/** Sets the range of a sound buffer and resets it. */
 void Call::soundCreateBuffer() {
     auto b = memory<SoundBuffer>(buffer(*this));
     b->start = arg(1);
@@ -172,77 +276,92 @@ void Call::soundCreateBuffer() {
     // The generated tail jump enters the reset body without another dispatch.
     dfs_resetBuffer(b);
 }
+/** Stores the sound core and voice numbers. */
 void Call::soundSetChannel() {
     slot(globals.env.sound_core) = arg(0);
     slot(globals.env.sound_voice) = arg(1);
 }
+/** Adds a sound command to the batch while it has room. */
 void Call::soundBatchAdd() {
     auto &count = slot(globals.env.soundbatchlen);
-    if (static_cast<int32_t>(count) < 200) {
+    if (static_cast<int32_t>(count) < kSoundBatchLimit) {
         auto entry = memory<SoundCommand>(globals.env.soundbatch + count * sizeof(SoundCommand));
         *entry = {static_cast<uint16_t>(arg(0)), static_cast<uint16_t>(arg(1)), arg(2)};
         ++count;
     }
 }
+/** Empties the sound command batch. */
 void Call::soundBatchReset() {
     slot(globals.env.soundbatchlen) = 0;
 }
+/** Loads one sound file into the sound buffer through the host transfer. */
 void Call::soundLoad() {
     const auto &e = globals.env;
-    const uint32_t entry = e.sounds + arg(0) * 36u;
-    if (word(entry + 24))
+    const uint32_t entry = e.sounds + arg(0) * kSoundEntryBytes;
+    if (word(entry + kSoundSpuAddressOffset))
         return;
-    const uint32_t file = word(entry + 4);
+    const uint32_t file = word(entry + kSoundFileOffset);
     const int32_t size = static_cast<int32_t>(nestedCall(e.fileSize, 32, {file}));
-    nestedCall(e.fileLoadTo, 32, {file, e.scratchbuffer, static_cast<uint32_t>(size)});
-    int32_t len = size - 64;
+    nestedCall(e.fileLoadTo, kSdFrameBytes, {file, e.scratchbuffer, static_cast<uint32_t>(size)});
+    int32_t len = size - kSoundHeaderBytes;
     if (len < 0)
         len = 0;
-    const uint32_t data = e.scratchbuffer + 64;
-    if (len >= 16) {
-        while (len & 0x3f) {
-            std::memcpy(memory<uint8_t>(data + static_cast<uint32_t>(len), 16),
-                        memory<uint8_t>(data + static_cast<uint32_t>(len - 16), 16), 16);
-            len += 16;
+    const uint32_t data = e.scratchbuffer + kSoundHeaderBytes;
+    if (len >= kAdpcmBlockBytes) {
+        while (len & kAdpcmPadMask) {
+            std::memcpy(memory<uint8_t>(data + static_cast<uint32_t>(len), kAdpcmBlockBytes),
+                        memory<uint8_t>(data + static_cast<uint32_t>(len - kAdpcmBlockBytes),
+                                        kAdpcmBlockBytes),
+                        kAdpcmBlockBytes);
+            len += kAdpcmBlockBytes;
         }
     }
     const uint32_t iop_buf = word(e.ioploadbuf);
-    nestedCall(e.sceSdTransToIOP, 32, {data, iop_buf, static_cast<uint32_t>(len), 1});
+    nestedCall(e.sceSdTransToIOP, kSdFrameBytes, {data, iop_buf, static_cast<uint32_t>(len), 1});
     auto *buf = memory<SoundBuffer>(word(e.thissoundbuf));
     const uint32_t spu_addr = buf->current;
-    slot(entry + 24) = spu_addr;
-    slot(entry + 32) = static_cast<uint32_t>(len);
+    slot(entry + kSoundSpuAddressOffset) = spu_addr;
+    slot(entry + kSoundSizeOffset) = static_cast<uint32_t>(len);
     buf->current += static_cast<uint32_t>(len);
     buf->remaining -= static_cast<uint32_t>(len);
     // Synchronous host SPU transfer completes immediately; skip the PS2 hardware busy loop.
-    nestedCall(e.sceSdRemote, 48, {1, 0x80d0, 1, 0, iop_buf, spu_addr, static_cast<uint32_t>(len)});
-    nestedCall(e.sceSdRemote, 32, {1, 0x80f0, 1, 1});
+    nestedCall(e.sceSdRemote, kSdRemoteFrameBytes,
+               {1, kSdCommandTransfer, 1, 0, iop_buf, spu_addr, static_cast<uint32_t>(len)});
+    nestedCall(e.sceSdRemote, kSdFrameBytes, {1, kSdCommandSync, 1, 1});
 }
 
+/** Resets the object instance counters. */
 void Call::obRestart() {
     slot(globals.env.num_instances) = 0;
     slot(globals.env.num_deleted_instances) = 0;
 }
+/** Stores the clip setting of the object loader. */
 void Call::obLoadSetClip() {
     slot(globals.env.doclip) = arg(0);
 }
+/** Deletes an object instance and counts it as deleted. */
 void Call::obInstDelete() {
-    dfs_deleteInstance(memory<uint32_t>(arg(0), 8), &slot(globals.env.num_deleted_instances));
+    dfs_deleteInstance(memory<uint32_t>(arg(0), kInstanceWordCount),
+                       &slot(globals.env.num_deleted_instances));
 }
+/** Stores the four override state words of an object instance. */
 void Call::obInstSetOverrideStates() {
-    auto states = memory<uint32_t>(arg(0) + 296, 4);
+    auto states = memory<uint32_t>(arg(0) + kOverrideStatesOffset, kOverrideStateCount);
     states[0] = arg(1);
     states[1] = arg(2);
-    states[2] = arg(3);
-    states[3] = static_cast<uint8_t>(arg(4));
+    states[2] = arg(kArg3);
+    states[kOverrideFlagsIndex] = static_cast<uint8_t>(arg(kArg4));
 }
 
+/** Returns the tune number the display table maps the current tune to. */
 void Call::mmGetTuneNum() {
     result(*memory<uint8_t>(globals.env.disptunenums + word(globals.env.gv_tune)));
 }
+/** Returns the number of free debug menu items. */
 void Call::debugitems() {
     result(word(globals.env.numfreeitems));
 }
+/** Takes one item from the free menu item list. */
 void Call::mmAllocItem() {
     auto &head = slot(globals.env.freeitems);
     auto item = head;
@@ -250,33 +369,39 @@ void Call::mmAllocItem() {
         dfs_claimItem(memory<uint32_t>(item, 2), &head, &slot(globals.env.numfreeitems));
     result(item);
 }
+/** Frees an effect spawn slot by marking it empty. */
 void Call::specialfxFreeSpawn() {
     if (arg(0))
         slot(arg(0)) = UINT32_MAX;
 }
+/** Resets the depth test pointers and counters. */
 void Call::zbtestRestart() {
     const auto &e = globals.env;
     slot(e.addptr) = slot(e.testptr) = 2;
     slot(e.drawptr) = 0;
-    slot(e.numzbvals) = slot(e.numzbvals + 4) = slot(e.numzbvals + 8) = 0;
+    slot(e.numzbvals) = slot(e.numzbvals + kWordBytes) = slot(e.numzbvals + kTwoWordBytes) = 0;
     clearEffects(*this);
 }
+/** Clears the depth buffer pointers unless the level restarts. */
 void Call::zbtestEnd() {
     if (!word(sys().restart)) {
         slot(globals.env.zbuffer) = 0;
-        auto values = memory<uint32_t>(globals.env.zbval, 3);
+        auto values = memory<uint32_t>(globals.env.zbval, kZbValCount);
         values[0] = values[1] = values[2] = 0;
     }
 }
+/** Advances the depth test add pointer. */
 void Call::zbtestAdvanceAddPtr() {
     dfs_advanceDepth(memory<int32_t>(globals.env.addptr));
 }
+/** Advances the depth test test pointer. */
 void Call::zbtestAdvanceTestPtr() {
     dfs_advanceDepth(memory<int32_t>(globals.env.testptr));
 }
+/** Advances the depth test draw pointer and clears its counter. */
 void Call::zbtestAdvanceDrawPtr() {
     const auto &e = globals.env;
     clearEffects(*this);
-    slot(e.numzbvals + 4 * word(e.drawptr)) = 0;
+    slot(e.numzbvals + kWordBytes * word(e.drawptr)) = 0;
     dfs_advanceDepth(memory<int32_t>(e.drawptr));
 }
