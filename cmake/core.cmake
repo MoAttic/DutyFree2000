@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 find_package(Threads REQUIRED)
+include(${CMAKE_CURRENT_LIST_DIR}/lint.cmake)
+# The house flags, for the targets listed in cmake/strict_baseline.cmake and for tests and tools.
 function(dfs_house target)
   target_compile_options(${target} PRIVATE -Wall -Wextra)
 endfunction()

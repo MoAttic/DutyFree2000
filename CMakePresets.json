@@ -58,6 +58,25 @@
         "DF_THIN_LTO": "ON",
         "DF_REQUIRE_LLD": "ON"
       }
+    },
+    {
+      "name": "sanitize",
+      "inherits": "llvm",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_FLAGS": "-fsanitize=address,undefined,leak -fno-omit-frame-pointer -fno-sanitize-recover=all",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined,leak -fno-omit-frame-pointer -fno-sanitize-recover=all",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined,leak",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined,leak"
+      }
+    },
+    {
+      "name": "tidy",
+      "inherits": "llvm",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "DF_TIDY": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -80,6 +99,14 @@
     {
       "name": "llvm-thinlto",
       "configurePreset": "llvm-thinlto"
+    },
+    {
+      "name": "sanitize",
+      "configurePreset": "sanitize"
+    },
+    {
+      "name": "tidy",
+      "configurePreset": "tidy"
     }
   ],
   "testPresets": [
@@ -102,6 +129,14 @@
     {
       "name": "llvm-thinlto",
       "configurePreset": "llvm-thinlto"
+    },
+    {
+      "name": "sanitize",
+      "configurePreset": "sanitize"
+    },
+    {
+      "name": "tidy",
+      "configurePreset": "tidy"
     }
   ]
 }

@@ -34,6 +34,7 @@ env:
 jobs:
   tag:
     runs-on: ubuntu-24.04
+    container: debian:trixie
     timeout-minutes: 5
     outputs:
       release_tag: ${{ steps.resolve.outputs.release_tag }}
@@ -41,6 +42,8 @@ jobs:
       single_release: ${{ steps.resolve.outputs.single_release }}
       should_release: ${{ steps.resolve.outputs.should_release }}
     steps:
+      - name: Install checkout tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git gh
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -101,12 +104,17 @@ jobs:
     needs: [tag, ci]
     if: needs.tag.outputs.should_release == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    container: debian:trixie
+    timeout-minutes: 30
+    env:
+      ANDROID_HOME: /opt/android-sdk
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
+      - name: Install checkout tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git gh unzip
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -121,8 +129,8 @@ jobs:
       - name: Cache Android build-tools
         uses: actions/cache@v4
         with:
-          path: /usr/local/lib/android/sdk/build-tools/35.0.0
-          key: android-build-tools-35.0.0-v1
+          path: /opt/android-sdk/build-tools/35.0.0
+          key: android-build-tools-35.0.0-debian-v1
       - name: Download built installers from CI
         uses: actions/download-artifact@v4
         with:
@@ -137,14 +145,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ nlohmann-json3-dev zlib1g-dev ccache
-          if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
-            SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
-            yes | head -n 100 | "$SDKM" --licenses >/dev/null || true
-            "$SDKM" "build-tools;35.0.0"
-          fi
+          ci/deps.sh release
           ver="${RELEASE_TAG#v}"
           # Release file names carry a version that starts with a digit, so nightly tags take a zero base.
           file_ver="$ver"
@@ -195,7 +196,7 @@ jobs:
             "https://github.com/VirusTotal/yara-x/releases/download/${YARAX_VERSION}/yara-x-${YARAX_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
           echo "${YARAX_SHA256}  $RUNNER_TEMP/yarax.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/yarax.tar.gz" -C "$RUNNER_TEMP/yarax"
-          sudo install -m 0755 "$RUNNER_TEMP/yarax/yr" /usr/local/bin/yr
+          install -m 0755 "$RUNNER_TEMP/yarax/yr" /usr/local/bin/yr
           curl -fsSL -o "$RUNNER_TEMP/forge.zip" \
             "https://github.com/YARAHQ/yara-forge/releases/download/${FORGE_TAG}/yara-forge-rules-core.zip"
           echo "${FORGE_SHA256}  $RUNNER_TEMP/forge.zip" | sha256sum -c -

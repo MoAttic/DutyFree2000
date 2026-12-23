@@ -25,22 +25,28 @@ permissions:
 jobs:
   format:
     runs-on: ubuntu-24.04
+    container: debian:trixie
     timeout-minutes: 5
     steps:
+      - name: Install checkout tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
       - uses: actions/checkout@v4
       - name: Install clang-format
-        run: pipx install clang-format==23.1.8
+        run: ci/deps.sh format
       - name: Check formatting
-        run: tools/ci/format.sh
+        run: ci/format.sh
 
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    container: debian:trixie
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        preset: [default, headless]
+        preset: [default, headless, sanitize, tidy]
     steps:
+      - name: Install checkout tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
       - uses: actions/checkout@v4
       - name: Cache ccache
         uses: actions/cache@v4
@@ -50,21 +56,36 @@ jobs:
           restore-keys: |
             ccache-test-${{ matrix.preset }}-
       - name: Install dependencies
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxss-dev libegl-dev libgl-dev libgles-dev libxrender-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ pkg-config nlohmann-json3-dev zlib1g-dev ccache
+        run: ci/deps.sh build llvm
       - name: Gate (${{ matrix.preset }})
-        run: tools/ci/ci.sh "${{ matrix.preset }}"
+        run: ci/ci.sh "${{ matrix.preset }}"
+
+  guard:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 15
+    steps:
+      - name: Install checkout tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: ci/deps.sh build
+      - name: Gate (MoTech guard)
+        run: ci/ci.sh guard
 
   installers:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    container: debian:trixie
+    timeout-minutes: 30
+    env:
+      ANDROID_HOME: /opt/android-sdk
     strategy:
       fail-fast: false
       matrix:
         platform: [windows, windows-x86, linux, android]
     steps:
+      - name: Install checkout tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
       - uses: actions/checkout@v4
       - name: Cache ccache
         uses: actions/cache@v4
@@ -79,33 +100,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            /usr/local/lib/android/sdk/platforms/android-35
-            /usr/local/lib/android/sdk/build-tools/35.0.0
-            /usr/local/lib/android/sdk/ndk/29.0.14206865
-          key: android-sdk-35-35.0.0-ndk-29.0.14206865-v2
+            /opt/android-sdk/platforms/android-35
+            /opt/android-sdk/build-tools/35.0.0
+            /opt/android-sdk/ndk/29.0.14206865
+          key: android-sdk-35-35.0.0-ndk-29.0.14206865-debian-v1
       - name: Install platform toolchain
         shell: bash
         run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
           case "${{ matrix.platform }}" in
-            windows)
-              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
-              ;;
-            windows-x86)
-              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-i686 binutils nlohmann-json3-dev zlib1g-dev ccache
-              ;;
-            linux)
-              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxss-dev libegl-dev libgl-dev libgles-dev libxrender-dev libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev g++ binutils pkg-config nlohmann-json3-dev zlib1g-dev ccache
-              ;;
-            android)
-              DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ libsimde-dev binutils nlohmann-json3-dev zlib1g-dev ccache
-              if [ ! -d "$ANDROID_HOME/ndk/29.0.14206865" ] || [ ! -d "$ANDROID_HOME/platforms/android-35" ] || [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
-                SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
-                yes | head -n 100 | "$SDKM" --licenses >/dev/null || true
-                "$SDKM" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865"
-              fi
-              ;;
+            windows) ci/deps.sh mingw64 ;;
+            windows-x86) ci/deps.sh mingw32 ;;
+            linux) ci/deps.sh linux ;;
+            android) ci/deps.sh android ;;
           esac
       - name: Build ${{ matrix.platform }} installer and portable archive
         shell: bash
@@ -168,8 +174,13 @@ jobs:
   installers-verify:
     needs: installers
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    container: debian:trixie
+    timeout-minutes: 20
+    env:
+      ANDROID_HOME: /opt/android-sdk
     steps:
+      - name: Install checkout tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
       - uses: actions/checkout@v4
       - name: Cache ccache
         uses: actions/cache@v4
@@ -181,19 +192,11 @@ jobs:
       - name: Cache Android build-tools
         uses: actions/cache@v4
         with:
-          path: /usr/local/lib/android/sdk/build-tools/35.0.0
-          key: android-build-tools-35.0.0-v1
+          path: /opt/android-sdk/build-tools/35.0.0
+          key: android-build-tools-35.0.0-debian-v1
       - name: Install verification tools
         shell: bash
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
-          sudo apt-get update
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev zlib1g-dev ccache
-          if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
-            SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
-            yes | head -n 100 | "$SDKM" --licenses >/dev/null || true
-            "$SDKM" "build-tools;35.0.0"
-          fi
+        run: ci/deps.sh mingw64 release
       - uses: actions/download-artifact@v4
         with:
           pattern: installer-*

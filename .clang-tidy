@@ -1,0 +1,22 @@
+---
+# The lint gate for the strict targets. Every enabled check is an error.
+Checks: >-
+  -*,
+  bugprone-*,
+  -bugprone-signed-bitwise,
+  -bugprone-easily-swappable-parameters,
+  clang-analyzer-*,
+  cert-*,
+  portability-*,
+  -portability-avoid-pragma-once,
+  misc-redundant-expression,
+  misc-unused-parameters,
+  readability-braces-around-statements,
+  readability-const-return-type,
+  readability-function-cognitive-complexity
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/(code|shim)/.*'
+CheckOptions:
+  - key: readability-function-cognitive-complexity.Threshold
+    value: '15'
+...

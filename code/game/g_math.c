@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// motech:cartridge-boundary the recompiled game owns its rates and sizes
 // Portable forms of matched Decomp utility and object helpers.
 #include "g_math.h"
 #include "g_util.h"

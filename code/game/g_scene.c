@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// motech:cartridge-boundary the recompiled game owns its rates and sizes
 #include "g_scene.h"
 #include "g_util.h"
 

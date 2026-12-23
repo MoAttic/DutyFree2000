@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// motech:cartridge-boundary the recompiled game owns its rates and sizes
 // Portable scoring and draw order from matched game/stats.c.
 #include "g_stats.h"
 #include "g_util.h"
