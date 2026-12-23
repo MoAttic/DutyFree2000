@@ -38,6 +38,4 @@ class Files {
     /** Writes a file of the directory atomically. False for a bad name or a failed write. */
     bool save(const std::filesystem::path &name, std::string_view bytes) const;
 };
-/** The guest nanoseconds that a count of checkpoints, calls and instruction pairs stands for. */
-uint64_t work_ns(uint64_t checkpoints, uint64_t calls, uint64_t pairs);
 } // namespace dfs

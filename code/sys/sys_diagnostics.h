@@ -5,8 +5,8 @@
 namespace dfs::sys {
 /** Diagnostics settings read once at boot from the canonical options. */
 struct Diagnostics {
-    bool realtime = true;          /**< Guest clock follows the wall clock. False runs the work clock. */
-    bool headless = false;         /**< No window and no host audio. */
+    bool realtime = true;  /**< Guest clock follows the wall clock. False runs the work clock. */
+    bool headless = false; /**< No window and no host audio. */
     uint32_t telemetry_fields = 0; /**< Fields to run before the telemetry report ends the run. */
     std::string capture_dir;       /**< Frame capture folder, empty for none. */
     uint32_t capture_every = 0;    /**< Fields between captures. */

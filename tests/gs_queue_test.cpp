@@ -84,6 +84,10 @@ void back_pressure() {
             pushed.fetch_add(1);
         }
     });
+    // A loaded host may start the producer late, so wait for the two pushes the ring takes before
+    // it looks for the third that must block.
+    for (int wait = 0; wait < 2000 && pushed.load() < 2; ++wait)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     CHECK(pushed.load() == 2);
     CHECK(g_gifs_run.load() == 0);

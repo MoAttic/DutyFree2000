@@ -271,6 +271,22 @@ static inline void wait_if_paused() {
 
 // How long an idle wait sleeps before it looks for a GS interrupt, in nanoseconds.
 static constexpr uint64_t kIdleSliceNs = 1'000'000;
+// How many checkpoints pass between looks for a GS interrupt, as a mask of the low bits.
+static constexpr uint64_t kGsPollMask = 0xFF;
+
+/**
+ * Sleeps until the deadline in slices, so a GS interrupt from the raster thread wakes the guest
+ * within a millisecond instead of at the next field.
+ */
+static void idle_with_gs_wake(uint64_t until) {
+    for (uint64_t at = dfs::sys::monotonic_ns(); at < until; at = dfs::sys::monotonic_ns()) {
+        dfs::sys::idle_until(std::min(until, at + kIdleSliceNs));
+        if (dfs::gs::take_interrupts()) {
+            k_intc_raise(0);
+            break;
+        }
+    }
+}
 
 // The current thread has blocked: run another one, idling the clock when none is ready.
 static void block_cur() {
@@ -304,17 +320,7 @@ static void block_cur() {
                 } idle{telemetry, idle_start};
                 // The guest clock here is the host clock plus offsets that do not move during the
                 // wait.
-                // Sleep in slices so a GS interrupt from the raster thread wakes the guest within
-                // a millisecond instead of at the next field.
-                const uint64_t until = dfs::sys::monotonic_ns() + (next - now);
-                for (uint64_t at = dfs::sys::monotonic_ns(); at < until;
-                     at = dfs::sys::monotonic_ns()) {
-                    dfs::sys::idle_until(std::min(until, at + kIdleSliceNs));
-                    if (dfs::gs::take_interrupts()) {
-                        k_intc_raise(0);
-                        break;
-                    }
-                }
+                idle_with_gs_wake(dfs::sys::monotonic_ns() + (next - now));
             } else {
                 g_skip += next - now;
             }
@@ -372,7 +378,8 @@ static void run_handlers(std::vector<Handler> &v, int cause, uint32_t addr) {
     }
     g_in_irq = false;
 }
-// The GS interrupts the raster thread raised since the last look reach the guest as INTC 0.
+/** Lets the GS interrupts the raster thread raised since the last look reach the guest as INTC 0.
+ */
 static void raise_gs_interrupts() {
     if (dfs::gs::take_interrupts())
         k_intc_raise(0);
@@ -503,7 +510,7 @@ static void deliver() {
 }
 void k_checkpoint() {
     wait_if_paused();
-    if ((g_ck & 0xFF) == 0xFF)
+    if ((g_ck & kGsPollMask) == kGsPollMask)
         raise_gs_interrupts();
     if ((++g_ck & 0xFF) == 0 || g_pending_intc || g_pending_dmac) {
         deliver();

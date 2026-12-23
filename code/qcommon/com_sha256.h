@@ -5,8 +5,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/** Hashes size bytes with SHA-256 and writes lowercase hex including the terminator (65 bytes). */
-void Com_SHA256(const void *data, size_t size, char output[65]);
+/** The bytes of a lowercase hex SHA-256 digest including its terminator. */
+enum { COM_SHA256_HEX_BYTES = 65 };
+/** Hashes size bytes with SHA-256 and writes lowercase hex including the terminator. */
+void Com_SHA256(const void *data, size_t size, char output[COM_SHA256_HEX_BYTES]);
 #ifdef __cplusplus
 }
 #endif

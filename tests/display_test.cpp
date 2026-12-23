@@ -3,6 +3,7 @@
 // game writes.
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
+#include "gs/gs_queue.h"
 #include "gs/gs_state.h"
 #include "shim.h"
 #include <cstdio>
@@ -19,8 +20,9 @@ void shim_missing(const std::string &w) {
     std::exit(1);
 }
 void k_intc_raise(int) {}
+static uint64_t g_fields; // the fields the test has shown, which the kernel counts in the machine
 uint64_t k_vblank_count() {
-    return 0;
+    return g_fields;
 }
 
 static uint32_t c16(uint32_t r5, uint32_t g5, uint32_t b5) {
@@ -115,8 +117,13 @@ static int test_main(int argc, char **argv) {
     gs_dispfb[0] = gs_dispfb[1];
     gs_display[0] = gs_display[1];
     CHECK(gs_display_rgba(px, w, h) && h == 448);
-    for (int frame = 0; frame < 4; ++frame)
+    // Each field queues its readout and the next one hands the finished frame to the renderer, so
+    // the raster thread drains between fields.
+    for (int frame = 0; frame < 4; ++frame) {
+        ++g_fields;
         gs_vblank();
+        dfs::gs::drain();
+    }
     // Distinct channels and halfwords catch a swapped row or lane during scanout.
     for (int x = 0; x < 640; ++x)
         gs_px_write(PSMCT16, 0x60 * 32, 10, x, 7, c16(x & 31, (x >> 1) & 31, (x >> 3) & 31));
@@ -141,6 +148,7 @@ static int test_main(int argc, char **argv) {
     auto reg_write = [](int id, uint64_t val) {
         const uint64_t pkt[] = {(1ull << 60) | 0x8001ull, 0xEull, val, static_cast<uint64_t>(id)};
         gif_write(reinterpret_cast<const uint8_t *>(pkt), 2, 3);
+        dfs::gs::drain();
     };
     auto draw_field_solid = [&](uint64_t fbp_page, uint64_t ofy_frac, uint32_t rgba) {
         reg_write(R_FRAME_1, fbp_page | (10ull << 16) | (uint64_t(PSMCT16) << 24));

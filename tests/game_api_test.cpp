@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
+#include "gs/gs_queue.h"
 #include "gs/gs_state.h"
 #include "ps2_syscalls.h"
 #include "shim.h"
@@ -34,6 +35,7 @@ static void wrapped_upload() {
     packet[0] = 5 | (6ull << 32);
     packet[1] = 7 | (8ull << 32);
     vu1_xgkick(reinterpret_cast<const uint8_t *>(packet), 1020);
+    dfs::gs::drain();
     for (unsigned x = 0; x < 8; ++x)
         assert(gs_px_read(PSMCT32, 0, 1, x, 0) == x + 1);
 }

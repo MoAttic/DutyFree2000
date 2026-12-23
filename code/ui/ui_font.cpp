@@ -292,8 +292,8 @@ bool load_game_font_from_ram(const uint8_t *ram, size_t ram_size, uint32_t fonts
         return false;
     }
     uint32_t font_off = 0;
-    if (!ram_range(ram_size, fonts_addr + uint32_t(font_index) * kFontRecordBytes, kFontRecordBytes,
-                   font_off)) {
+    if (!ram_range(ram_size, fonts_addr + uint32_t(font_index) * uint32_t(kFontRecordBytes),
+                   kFontRecordBytes, font_off)) {
         return false;
     }
     const uint8_t *f = ram + font_off;

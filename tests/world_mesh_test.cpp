@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "gs/gs_queue.h"
 #include "gs/gs_state.h"
 #include "renderer/r_native.h"
 #include "shim.h"
@@ -33,6 +34,7 @@ using namespace dfs::renderer;
 static void reg(int id, uint64_t value) {
     const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
     gif_write(reinterpret_cast<const uint8_t *>(packet), 2, 3);
+    dfs::gs::drain();
 }
 
 struct Step {
@@ -47,6 +49,7 @@ static void play(const std::vector<Step> &steps) {
             uint64_t packet[4];
             gs_native_packet(s.value, packet);
             gif_write(reinterpret_cast<const uint8_t *>(packet), 2, 3);
+            dfs::gs::drain();
         } else {
             reg(s.reg, s.value);
         }

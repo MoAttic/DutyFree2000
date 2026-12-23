@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The CD, file I/O and STREAM servers of the shim (cd.cpp) and the test hooks of them.
 #pragma once
-#include "qcommon/com_mod.h"
+#include "sys/sys_asset.h"
 #include <cstdint>
-bool cd_open(const char *path, std::optional<dfs::ModPack> mod = {});
+#include <functional>
+#include <string_view>
+/** Opens a loose file of the mounted mod pack by disc path. Null means the pack lacks the file. */
+using CdModLookup = std::function<dfs::sys::Asset(std::string_view)>;
+bool cd_open(const char *path, CdModLookup mod = {});
 // True when the id is a CD, file I/O or STREAM server and the call was served. False for any other
 // server. A call of those servers that is not listed stops the run through shim_missing.
 bool cd_serve(uint32_t server_id, uint32_t fn, uint32_t send, uint32_t ssize, uint32_t recv,

@@ -563,7 +563,7 @@ static int test_main(int argc, char **argv) {
     cases.run("cache_reuse", cache_reuse);
     cases.run("invalidation", invalidation);
     cases.run("render_to_texture", render_to_texture);
-    cases.run("unlimited_growth", unlimited_growth);
+    cases.run_heavy("unlimited_growth", unlimited_growth);
     return 0;
 }
 

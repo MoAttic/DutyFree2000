@@ -11,11 +11,11 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <span>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <span>
 
 uint64_t gs_reg[0x80];
 uint32_t *gs_vram;
@@ -89,13 +89,13 @@ uint64_t gs_imr = 0xFF00, gs_pmode, gs_smode1, gs_smode2, gs_dispfb[2], gs_displ
 uint64_t gs_prims_drawn, gs_prim_kinds[8], gs_vertices;
 
 namespace {
-// What the guest thread sees of the privileged registers. Reads answer from here without waiting
-// for the raster thread, which gets each write in packet order through the queue.
+/** What the guest thread sees of the privileged registers. Reads answer from here without waiting
+ *  for the raster thread, which gets each write in packet order through the queue. */
 struct GuestShadow {
     uint64_t pmode = 0, smode1 = 0, smode2 = 0, dispfb[2] = {}, display[2] = {}, bgcolor = 0;
     uint64_t imr = 0xFF00;
     uint32_t busdir = 0;
-    std::map<uint32_t, uint64_t> other; // registers nothing else models
+    std::map<uint32_t, uint64_t> other;  // registers nothing else models
     std::map<uint32_t, uint64_t> writes; // privileged offset to write count
 } g_guest;
 uint32_t g_field = 0; // fields shown, guest thread
@@ -185,7 +185,8 @@ static void xfer_begin() {
 static inline void xfer_put(uint32_t v) { // one pixel of the incoming stream
     if (g_x.py >= g_x.rrh)
         return;
-    gs_px_store(g_x.psm, g_x.bp, g_x.bw, (g_x.dx + g_x.px) & 2047, (g_x.dy + g_x.py) & 2047, v);
+    gs_px_store({g_x.psm, g_x.bp, static_cast<uint32_t>(g_x.bw)}, (g_x.dx + g_x.px) & 2047,
+                (g_x.dy + g_x.py) & 2047, v);
     if (++g_x.px >= g_x.rrw) {
         g_x.px = 0;
         ++g_x.py;
@@ -207,6 +208,7 @@ static void xfer_data(const uint8_t *p, uint32_t n) {
                                            .count());
     g_xfer_bytes += n;
 }
+/** Raster thread: moves the image words into local memory with no timing around them. */
 static void xfer_data_body(const uint8_t *p, uint32_t n) {
     ++gs_vram_gen;
     uint32_t bits = gs_psm_bits(g_x.psm);
@@ -498,7 +500,7 @@ static void gif_packed(int desc, const uint8_t *q) {
     }
 }
 
-// Raster thread: decodes the GIF stream and runs its register writes.
+/** Raster thread: decodes the GIF stream and runs its register writes. */
 static void raster_gif(const uint8_t *p, uint32_t nqw, int) {
     for (uint32_t i = 0; i < nqw; ++i, p += 16) {
         if (!g_gif.active) {
@@ -554,6 +556,7 @@ static void raster_gif(const uint8_t *p, uint32_t nqw, int) {
     }
 }
 
+/** Guest thread: queues a GIF packet stream for the raster thread to decode in order. */
 void gif_write(const uint8_t *p, uint32_t nqw, int path) {
     dfs::gs::push_gif({p, static_cast<size_t>(nqw) * 16}, path);
 }
@@ -562,52 +565,62 @@ uint32_t gif_stat() {
 }
 
 // ---- the privileged window ----
-// Raster thread: a privileged write in packet order.
+// The offsets of the privileged registers in their window.
+static constexpr uint32_t kPrivPmode = 0x0000, kPrivSmode1 = 0x0010, kPrivSmode2 = 0x0020,
+                          kPrivDispfb1 = 0x0070, kPrivDisplay1 = 0x0080, kPrivDispfb2 = 0x0090,
+                          kPrivDisplay2 = 0x00a0, kPrivBgcolor = 0x00e0, kPrivCsr = 0x1000,
+                          kPrivImr = 0x1010, kPrivBusdir = 0x1040, kPrivSiglblid = 0x1080;
+// The event bits of the CSR, which a write of one clears.
+static constexpr uint64_t kCsrEventBits = 0x1F;
+
+/** Raster thread: applies a privileged write in packet order. */
 static void raster_priv(uint32_t off, uint64_t v) {
     switch (off) {
-    case 0x0000:
+    case kPrivPmode:
         gs_pmode = v;
         return;
-    case 0x0010:
+    case kPrivSmode1:
         gs_smode1 = v;
         return;
-    case 0x0020:
+    case kPrivSmode2:
         gs_smode2 = v;
         return;
-    case 0x0070:
+    case kPrivDispfb1:
         gs_dispfb[0] = v;
         return;
-    case 0x0080:
+    case kPrivDisplay1:
         gs_display[0] = v;
         return;
-    case 0x0090:
+    case kPrivDispfb2:
         gs_dispfb[1] = v;
         return;
-    case 0x00a0:
+    case kPrivDisplay2:
         gs_display[1] = v;
         return;
-    case 0x00e0:
+    case kPrivBgcolor:
         gs_bgcolor = v;
         return;
-    case 0x1000:
+    case kPrivCsr:
         if (v & 0x100) {
             gs_csr.store(0);
             std::memset(gs_reg, 0, sizeof gs_reg);
             g_gif = Gif();
             g_x = Xfer();
         }
-        gs_csr.fetch_and(~(v & 0x1F));
+        gs_csr.fetch_and(~(v & kCsrEventBits));
         return;
-    case 0x1010:
+    case kPrivImr:
         gs_imr = v;
         return;
-    case 0x1080:
+    case kPrivSiglblid:
         g_siglblid.store(v, std::memory_order_relaxed);
+        return;
+    default:
         return;
     }
 }
 
-// Raster thread: reads the displayed field out of GS memory and publishes it.
+/** Raster thread: reads the displayed field out of GS memory and publishes it. */
 static void raster_present(uint64_t) {
     static std::vector<uint32_t> pixels;
     int w = 0, h = 0;
@@ -615,6 +628,7 @@ static void raster_present(uint64_t) {
         dfs::gs::publish_frame(pixels, w, h);
 }
 
+/** Allocates local memory and starts the raster thread that owns it. */
 void gs_init() {
     if (gs_vram) {
         dfs::gs::stop();
@@ -626,74 +640,79 @@ void gs_init() {
     dfs::gs::set_sink({raster_gif, raster_priv, raster_present});
     dfs::gs::start();
 }
+/** Answers a read of a privileged register from the guest shadow without waiting on the raster. */
 uint64_t gs_priv_read(uint32_t off) {
     switch (off) {
-    case 0x0000:
+    case kPrivPmode:
         return g_guest.pmode;
-    case 0x0010:
+    case kPrivSmode1:
         return g_guest.smode1;
-    case 0x0020:
+    case kPrivSmode2:
         return g_guest.smode2;
-    case 0x0070:
+    case kPrivDispfb1:
         return g_guest.dispfb[0];
-    case 0x0080:
+    case kPrivDisplay1:
         return g_guest.display[0];
-    case 0x0090:
+    case kPrivDispfb2:
         return g_guest.dispfb[1];
-    case 0x00a0:
+    case kPrivDisplay2:
         return g_guest.display[1];
-    case 0x00e0:
+    case kPrivBgcolor:
         return g_guest.bgcolor;
-    case 0x1000: {
-        uint64_t v = (gs_csr.load() & 0x1F) | (((k_vblank_count() & 1) ? 1ull : 0ull) << 13) |
-                     (2ull << 14) | (0x1Bull << 16) | (0x55ull << 24);
+    case kPrivCsr: {
+        uint64_t v = (gs_csr.load() & kCsrEventBits) |
+                     (((k_vblank_count() & 1) ? 1ull : 0ull) << 13) | (2ull << 14) |
+                     (0x1Bull << 16) | (0x55ull << 24);
         return v;
     }
-    case 0x1010:
+    case kPrivImr:
         return g_guest.imr;
-    case 0x1040:
+    case kPrivBusdir:
         return g_guest.busdir;
-    case 0x1080:
+    case kPrivSiglblid:
         return g_siglblid.load(std::memory_order_relaxed);
+    default:
+        break;
     }
     auto it = g_guest.other.find(off);
     return it == g_guest.other.end() ? 0 : it->second;
 }
+/** Updates the guest shadow of a privileged register and queues the write for the raster thread. */
 void gs_priv_write(uint32_t off, uint64_t v) {
     ++g_guest.writes[off];
     switch (off) {
-    case 0x0000:
+    case kPrivPmode:
         g_guest.pmode = v;
         break;
-    case 0x0010:
+    case kPrivSmode1:
         g_guest.smode1 = v;
         break;
-    case 0x0020:
+    case kPrivSmode2:
         g_guest.smode2 = v;
         break;
-    case 0x0070:
+    case kPrivDispfb1:
         g_guest.dispfb[0] = v;
         break;
-    case 0x0080:
+    case kPrivDisplay1:
         g_guest.display[0] = v;
         break;
-    case 0x0090:
+    case kPrivDispfb2:
         g_guest.dispfb[1] = v;
         break;
-    case 0x00a0:
+    case kPrivDisplay2:
         g_guest.display[1] = v;
         break;
-    case 0x00e0:
+    case kPrivBgcolor:
         g_guest.bgcolor = v;
         break;
-    case 0x1010:
+    case kPrivImr:
         g_guest.imr = v;
         break;
-    case 0x1040:
+    case kPrivBusdir:
         g_guest.busdir = (uint32_t)v & 1;
         return;
-    case 0x1000:
-    case 0x1080:
+    case kPrivCsr:
+    case kPrivSiglblid:
         break;
     default:
         g_guest.other[off] = v;
@@ -717,7 +736,9 @@ void gs_vblank(bool display) {
 }
 
 void gs_stats(FILE *f) {
-    dfs::gs::drain();
+    // A failure report can run before the raster thread ever started, so it has nothing to wait on.
+    if (dfs::gs::running())
+        dfs::gs::drain();
     dfs::gs::write_stats(f);
     std::fprintf(f, "gs raster: image moves %llu bytes in %llu ms\n",
                  (unsigned long long)g_xfer_bytes, (unsigned long long)(g_xfer_ns / 1000000));

@@ -138,13 +138,20 @@ class OptionsMenu : public PointerMenu {
         std::function<void(int)> action;
     };
     std::vector<Row> build_rows();
+    /** How a row behaves: whether it answers input and whether the left and right keys adjust it.
+     */
+    struct RowFlags {
+        RowFlags(bool enabled_ = true, bool adjustable_ = false)
+            : enabled(enabled_), adjustable(adjustable_) {}
+        bool enabled;
+        bool adjustable;
+    };
     static void add(std::vector<Row> &rows, std::string label, std::string value,
-                    std::function<void(int)> action, bool enabled = true, bool adjustable = false);
+                    std::function<void(int)> action, RowFlags flags = {});
     bool field_enabled(const OptionsField &field, const TsOptions &options) const;
     void add_navigation(std::vector<Row> &rows);
     void add_field_rows(std::vector<Row> &rows, const TsOptions &options);
-    void add_field_row(std::vector<Row> &rows, const OptionsField &field,
-                       const TsOptions &options);
+    void add_field_row(std::vector<Row> &rows, const OptionsField &field, const TsOptions &options);
     void add_enhanced_reset(std::vector<Row> &rows);
     void add_assign_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_gamepad_rows(std::vector<Row> &rows, const TsOptions &options);

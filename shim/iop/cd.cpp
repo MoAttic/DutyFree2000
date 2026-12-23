@@ -8,15 +8,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 static FILE *g_disc;
 
 // Loose files have stable sector addresses beyond the image for the life of a mount.
 struct LooseDisc {
-    std::optional<dfs::ModPack> mod;
+    CdModLookup mod;
     std::filesystem::path base;
     struct Extent {
         std::string path;
@@ -27,7 +30,7 @@ struct LooseDisc {
     std::map<std::string, uint32_t> addresses;
     uint32_t next = 1;
     // Keep only the current stream open, even for a fully extracted disc.
-    dfs::Asset stream{nullptr, std::fclose};
+    dfs::sys::Asset stream{nullptr, std::fclose};
     uint32_t current = 0;
 
     uint32_t read(uint32_t start, const Extent &asset, uint32_t lsn, uint32_t n, uint8_t *dst) {
@@ -36,8 +39,7 @@ struct LooseDisc {
         if (offset >= asset.size)
             return 0;
         if (current != start) {
-            stream =
-                asset.override_file ? mod->lookup(asset.path) : dfs::open_asset(base, asset.path);
+            stream = asset.override_file ? mod(asset.path) : dfs::sys::open_asset(base, asset.path);
             current = start;
         }
         if (!stream || fseeko64(stream.get(), offset, SEEK_SET))
@@ -50,10 +52,10 @@ struct LooseDisc {
     bool find(const std::string &path, uint32_t *size, uint32_t *lsn, uint8_t *date) {
         auto address = addresses.find(path);
         if (address == addresses.end()) {
-            auto file = mod ? mod->lookup(path) : dfs::Asset(nullptr, std::fclose);
+            auto file = mod ? mod(path) : dfs::sys::Asset(nullptr, std::fclose);
             bool override_file = bool(file);
             if (!file && !base.empty())
-                file = dfs::open_asset(base, path);
+                file = dfs::sys::open_asset(base, path);
             if (!file)
                 return false;
             if (fseeko64(file.get(), 0, SEEK_END))
@@ -108,7 +110,7 @@ const char *cd_romver() {
     return "0200AC20040614";
 }
 
-bool cd_open(const char *path, std::optional<dfs::ModPack> mod) {
+bool cd_open(const char *path, CdModLookup mod) {
     if (g_disc)
         std::fclose(g_disc);
     g_disc = nullptr;
@@ -212,7 +214,7 @@ bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date
         p.erase(0, 1);
     if (p.ends_with(";1"))
         p.resize(p.size() - 2);
-    if (!dfs::valid_asset_path(p) || p.find(';') != p.npos)
+    if (!dfs::sys::valid_asset_path(p) || p.find(';') != p.npos)
         return false;
     if (loose.mod || !loose.base.empty()) {
         try {

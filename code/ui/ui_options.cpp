@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui_options.h"
+#include "sys/sys_time.h"
 #include <algorithm>
 #include <limits>
 #include <utility>
@@ -8,6 +9,10 @@
 static constexpr int kMaxInt = std::numeric_limits<int>::max();
 /** Largest count of fields or captures a diagnostics row may ask for. */
 static constexpr int kMaxFields = 1000000;
+/** Turns a menu index that is never negative into an array subscript. */
+static constexpr size_t ix(int index) {
+    return static_cast<size_t>(index);
+}
 #define RANGE(page, name, label, initial, min, max, step)                                          \
     {                                                                                              \
         Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}                    \
@@ -29,7 +34,7 @@ const std::vector<OptionsField> &options_fields() {
         RANGE(Display, render_scale, "Render Scale", 100, 50, 200, 25),
         TOGGLE(Display, unlock, "Frame Rate Unlock", 0),
         CHOICE(Display, cap_policy, "Frame Cap", 0, "Auto", "Fixed", "Max"),
-        RANGE(Display, cap_hz, "Fixed Cap Hz", 60, 30, 240, 15),
+        RANGE(Display, cap_hz, "Fixed Cap Hz", 60, 30, dfs::sys::kFixedCapMenuMaxHz, 15),
         TOGGLE(Display, vsync, "VSync", 0),
         RANGE(Graphics, brightness, "Brightness", 100, 0, 100, 5),
         CHOICE(Graphics, filter, "Texture Filter", 2, "Three Point", "Bilinear", "Nearest"),
@@ -230,20 +235,21 @@ void OptionsMenu::resolve(bool apply) {
 }
 
 void OptionsMenu::add(std::vector<Row> &rows, std::string label, std::string value,
-                      std::function<void(int)> action, bool enabled, bool adjustable) {
-    rows.push_back({{std::move(label), std::move(value), enabled, adjustable}, std::move(action)});
+                      std::function<void(int)> action, RowFlags flags) {
+    rows.push_back(
+        {{std::move(label), std::move(value), flags.enabled, flags.adjustable}, std::move(action)});
 }
 
 int OptionsMenu::assigned_device(const TsOptions &options, int player) const {
     if (!options.automatic)
-        return options.devices[player];
+        return options.devices[ix(player)];
     if (player == 0 && devices_.size() == 1)
         return 0;
     return player + 1;
 }
 
 std::string OptionsMenu::device_name(int device) const {
-    return device >= 0 && size_t(device) < devices_.size() ? devices_[device] : "Unassigned";
+    return device >= 0 && size_t(device) < devices_.size() ? devices_[ix(device)] : "Unassigned";
 }
 
 void OptionsMenu::add_navigation(std::vector<Row> &rows) {
@@ -275,7 +281,22 @@ void OptionsMenu::add_navigation(std::vector<Row> &rows) {
     case Page::Enhanced:
         pages({Page::EnhancedVideo, Page::EnhancedInterface});
         break;
-    default:
+    case Page::Display:
+    case Page::Graphics:
+    case Page::Interface:
+    case Page::Sound:
+    case Page::Assign:
+    case Page::Gamepad:
+    case Page::Mouse:
+    case Page::Keyboard:
+    case Page::Bindings:
+    case Page::General:
+    case Page::Hardware:
+    case Page::Cheats:
+    case Page::EnhancedVideo:
+    case Page::EnhancedInterface:
+    case Page::Diagnostics:
+    case Page::Apply:
         break;
     }
 }
@@ -294,8 +315,7 @@ void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &fiel
                                              current, 0, int(field.choices.size()) - 1))];
     if (field.member == &TsOptions::fov && current == 0)
         value = "Original";
-    add(
-        rows, field.label, value,
+    add(rows, field.label, value,
         [this, field = &field](int direction) {
             auto next = staged();
             int &number = next.*field->member;
@@ -306,7 +326,7 @@ void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &fiel
                 number = field->max;
             stage(next);
         },
-        field_enabled(field, options), true);
+        {field_enabled(field, options), true});
 }
 
 // Enhanced Video and Enhanced Interface also list the options that live on other pages.
@@ -351,32 +371,29 @@ void OptionsMenu::add_assign_rows(std::vector<Row> &rows, const TsOptions &optio
     const bool assignable = context_ == OptionsContext::Main;
     for (int player = 0; player < 4; ++player) {
         const std::string number = std::to_string(player + 1);
-        add(
-            rows, "Player " + number, device_name(assigned_device(options, player)),
+        add(rows, "Player " + number, device_name(assigned_device(options, player)),
             [this, player](int direction) {
                 auto next = staged();
-                int &device = next.devices[player];
+                int &device = next.devices[ix(player)];
                 int count = static_cast<int>(devices_.size());
                 device =
                     (std::clamp(device + 1, 0, count) + direction + count + 1) % (count + 1) - 1;
                 for (int other = 0; other < 4; ++other)
-                    if (other != player && next.devices[other] == device)
-                        next.devices[other] = -1;
+                    if (other != player && next.devices[ix(other)] == device)
+                        next.devices[ix(other)] = -1;
                 stage(next);
             },
-            assignable && !options.automatic, true);
-        add(
-            rows, "Player " + number + " Plug", options.plugged[player] ? "On" : "Off",
+            {assignable && !options.automatic, true});
+        add(rows, "Player " + number + " Plug", options.plugged[ix(player)] ? "On" : "Off",
             [this, player](int) {
                 auto next = staged();
-                next.plugged[player] = !next.plugged[player];
+                next.plugged[ix(player)] = !next.plugged[ix(player)];
                 stage(next);
             },
-            assignable, true);
+            {assignable, true});
     }
-    add(
-        rows, "Identify Player", std::to_string(player_ + 1),
-        [this](int direction) { player_ = (player_ + direction + 4) % 4; }, assignable, true);
+    add(rows, "Identify Player", std::to_string(player_ + 1),
+        [this](int direction) { player_ = (player_ + direction + 4) % 4; }, {assignable, true});
     add(
         rows, "Identify Device", device_name(assigned_device(options, player_)),
         [this, device = assigned_device(options, player_)](int) {
@@ -408,7 +425,8 @@ void OptionsMenu::add_gamepad_rows(std::vector<Row> &rows, const TsOptions &opti
 static std::string binding_text(int code, int scheme, int action) {
     std::string value;
     if (code == TsOptions::default_binding) {
-        for (int input : binding::defaults(scheme, action)) {
+        for (int input :
+             binding::defaults(static_cast<unsigned>(scheme), static_cast<unsigned>(action))) {
             if (!input)
                 continue;
             if (!value.empty())
@@ -422,20 +440,19 @@ static std::string binding_text(int code, int scheme, int action) {
 
 // The four keys of one movement or look group, in the order up, left, down, right.
 static std::string stick_keys(int horizontal) {
-    const auto &x = binding::sticks[horizontal], &y = binding::sticks[horizontal + 1];
+    const auto &x = binding::sticks[ix(horizontal)], &y = binding::sticks[ix(horizontal + 1)];
     return binding::name(y.negative) + binding::name(x.negative) + binding::name(y.positive) +
            binding::name(x.positive);
 }
 
 void OptionsMenu::add_binding_rows(std::vector<Row> &rows, const TsOptions &options) {
-    add(
-        rows, "Scheme", scheme_ == 0 ? "Keyboard and Mouse" : "Gamepad",
-        [this](int) { scheme_ = 1 - scheme_; }, true, true);
-    add(
-        rows, "Action", options_actions()[action_],
-        [this](int direction) { action_ = (action_ + direction + 16) % 16; }, true, true);
-    add(rows, "Slot", std::to_string(slot_ + 1), [this](int) { slot_ = 1 - slot_; }, true, true);
-    const auto value = binding_text(options.bindings[scheme_][action_][slot_], scheme_, action_);
+    add(rows, "Scheme", scheme_ == 0 ? "Keyboard and Mouse" : "Gamepad",
+        [this](int) { scheme_ = 1 - scheme_; }, {true, true});
+    add(rows, "Action", options_actions()[ix(action_)],
+        [this](int direction) { action_ = (action_ + direction + 16) % 16; }, {true, true});
+    add(rows, "Slot", std::to_string(slot_ + 1), [this](int) { slot_ = 1 - slot_; }, {true, true});
+    const auto value =
+        binding_text(options.bindings[ix(scheme_)][ix(action_)][ix(slot_)], scheme_, action_);
     add(rows, "Change Binding", capture_ ? "Press an input" : value,
         [this](int) { capture_ = true; });
     add(rows, "Clear Binding", "", [this](int) {
@@ -444,7 +461,7 @@ void OptionsMenu::add_binding_rows(std::vector<Row> &rows, const TsOptions &opti
     });
     add(rows, "Reset Bindings", "", [this](int) {
         auto next = staged();
-        next.bindings[scheme_] = TsOptions{}.bindings[scheme_];
+        next.bindings[ix(scheme_)] = TsOptions{}.bindings[ix(scheme_)];
         stage(next);
     });
     if (scheme_ == 0) {
@@ -492,7 +509,7 @@ void OptionsMenu::capture(int code) {
         return;
     capture_ = false;
     auto next = staged();
-    next.bindings[scheme_][action_][slot_] = code;
+    next.bindings[ix(scheme_)][ix(action_)][ix(slot_)] = code;
     stage(next);
 }
 
@@ -579,8 +596,7 @@ void OptionsMenu::step(OptionsKey key) {
     if (selection >= entries.size())
         selection = entries.size() - 1;
     if (key == OptionsKey::Up || key == OptionsKey::Down) {
-        selection =
-            (selection + entries.size() + (key == OptionsKey::Up ? -1 : 1)) % entries.size();
+        selection = (selection + (key == OptionsKey::Up ? entries.size() - 1 : 1)) % entries.size();
         confirm_ = false;
     } else if (entries[selection].enabled) {
         if (key != OptionsKey::Confirm)

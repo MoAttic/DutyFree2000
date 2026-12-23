@@ -291,4 +291,9 @@ void sleep_until(uint64_t deadline_ns) {
 void sleep_for(uint64_t ns) {
     sleep_until(monotonic_ns() + ns);
 }
+
+/** See the header: the three kinds of work priced at the original deterministic timing. */
+uint64_t work_ns(uint64_t checkpoints, uint64_t calls, uint64_t pairs) {
+    return checkpoints * kNsPerCheckpoint + calls * kNsPerCall + pairs * kNsPerPair;
+}
 } // namespace dfs::sys

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "gs/gs_queue.h"
 #include "gs/gs_state.h"
 #include "renderer/r_native.h"
 #include "renderer/r_world.h"
@@ -33,6 +34,7 @@ using namespace dfs::renderer;
 static void reg(int id, uint64_t value) {
     const uint64_t packet[] = {1ull << 60 | 0x8001, 0xE, value, static_cast<uint64_t>(id)};
     gif_write(reinterpret_cast<const uint8_t *>(packet), 2, 3);
+    dfs::gs::drain();
 }
 
 static void target() {
@@ -49,6 +51,7 @@ static void play(uint64_t id) {
     uint64_t packet[4];
     gs_native_packet(id, packet);
     gif_write(reinterpret_cast<const uint8_t *>(packet), 2, 3);
+    dfs::gs::drain();
 }
 
 static uint32_t pixel(int x, int y) {

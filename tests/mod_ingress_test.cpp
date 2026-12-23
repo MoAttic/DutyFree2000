@@ -86,8 +86,13 @@ static void traversal(const fs::path &dir, const ModPack &pack) {
         } catch (const std::system_error &) {
         }
     }
-    assert(!dfs::valid_asset_path(std::string("a\0b", 3)));
+    assert(!dfs::sys::valid_asset_path(std::string("a\0b", 3)));
     assert(!pack.lookup("absent"));
+}
+
+/** Wraps a pack as the lookup the CD server takes. */
+static CdModLookup lookup_of(const ModPack &pack) {
+    return [pack](std::string_view path) { return pack.lookup(path); };
 }
 
 static void assets(const fs::path &dir, const ModPack &pack) {
@@ -99,7 +104,7 @@ static void assets(const fs::path &dir, const ModPack &pack) {
     write_file(root / "dir/item", std::string(2048, 'a') + "tail");
     write_file(root / "empty", "");
     traversal(dir, pack);
-    assert(cd_open(base.c_str(), pack));
+    assert(cd_open(base.c_str(), lookup_of(pack)));
     uint32_t size, sector, again;
     uint8_t data[4096], date[8];
     assert(cd_find_file("cdrom0:\\dir\\item;1", &size, &sector, date) && size == 2052);
@@ -140,7 +145,7 @@ static void image(const fs::path &dir, const ModPack &pack) {
     bytes.replace(18 * 2048, 4, "disc");
     write_file(dir / "base.iso", bytes);
     write_file(dir / "mods" / pack.name() / "ITEM", "loose");
-    assert(cd_open((dir / "base.iso").c_str(), pack));
+    assert(cd_open((dir / "base.iso").c_str(), lookup_of(pack)));
     uint32_t size, sector;
     uint8_t data[2048];
     assert(cd_find_file("ITEM;1", &size, &sector, nullptr) && size == 5 && sector >= 19);

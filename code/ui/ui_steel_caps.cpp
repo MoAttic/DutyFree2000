@@ -18,7 +18,7 @@ constexpr Rgba8 kCapOutline = {25, 29, 33, 255};
 constexpr Rgba8 kCapHighlight = {169, 183, 193, 255};
 constexpr Rgba8 kCapLowerBody = {41, 48, 54, 255};
 constexpr Rgba8 kLabelShadow = {30, 34, 37, 255};
-constexpr Rgba8 kLabelInk = {239, 240, 229, 255};
+constexpr Rgba8 kLabelInk = {0xEF, 0xF0, 0xE5, 0xFF};
 
 /** A character bitmap: five rows of five bits, the top left pixel in the highest bit. */
 struct GlyphEntry {

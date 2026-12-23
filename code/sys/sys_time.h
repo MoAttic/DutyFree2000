@@ -144,6 +144,17 @@ double alpha_within(uint64_t now_ns, uint64_t start_ns, uint64_t length_ns);
 inline constexpr int kUnlockedHz = 144;
 /** The highest rate a fixed cap above 60 Hz is honoured at, in Hz. */
 inline constexpr int kUnlockedMaxHz = 1000;
+/** Guest nanoseconds one checkpoint stands for. */
+inline constexpr uint64_t kNsPerCheckpoint = 30;
+/** Guest nanoseconds one guest call stands for. */
+inline constexpr uint64_t kNsPerCall = 25;
+/** Guest nanoseconds one VU instruction pair stands for. */
+inline constexpr uint64_t kNsPerPair = 3;
+/** The guest nanoseconds that a count of checkpoints, calls and instruction pairs stands for. The
+ *  work clock runs on these when the guest clock does not follow the wall clock. */
+uint64_t work_ns(uint64_t checkpoints, uint64_t calls, uint64_t pairs);
+/** The highest fixed cap the options menu offers, in Hz. */
+inline constexpr int kFixedCapMenuMaxHz = 240;
 /** The cap at or under which a fixed cap shows one picture per tick, in Hz. */
 inline constexpr int kTickRateHz = 60;
 /** Gives the unlocked presentation rate, zero when the host shows one picture per tick: unlock off,

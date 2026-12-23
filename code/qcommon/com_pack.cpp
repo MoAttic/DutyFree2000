@@ -97,7 +97,7 @@ PackLayers::PackLayers(const fs::path &root, const fs::path &user_root) {
 }
 
 std::optional<fs::path> PackLayers::resolve(std::string_view path) const {
-    if (!valid_asset_path(path)) {
+    if (!sys::valid_asset_path(path)) {
         return {};
     }
     for (auto layer = layers_.rbegin(); layer != layers_.rend(); ++layer) {

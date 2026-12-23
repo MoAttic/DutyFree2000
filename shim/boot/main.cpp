@@ -201,7 +201,8 @@ void k_exclude_host_menu_time(uint64_t ns);
 /** Calls the call trace records before it stops. */
 static constexpr unsigned long long kCallTraceCalls = 3000000;
 
-/** Loads settings.json once and installs the diagnostics every shim reads. Fails fast on a bad file. */
+/** Loads settings.json once and installs the diagnostics every shim reads. Fails fast on a bad
+ *  file. */
 static bool install_diagnostics() {
     const auto root = dfs::sys::preferences();
     if (root.empty()) {
@@ -220,8 +221,11 @@ static bool install_diagnostics() {
 static int boot(const dfs::Launch &args) {
     if (!install_diagnostics())
         return 1;
-    auto mod = OptionsStore::select_mod(dfs::sys::preferences() / dfs::user_dir_name / "mods",
-                                        args.mod);
+    const auto mods_root = dfs::sys::preferences() / dfs::user_dir_name / "mods";
+    auto pack = OptionsStore::select_mod(mods_root, args.mod);
+    CdModLookup mod;
+    if (pack)
+        mod = [mounted = std::move(*pack)](std::string_view path) { return mounted.lookup(path); };
     std::string image;
     if (dfs::sys::read_file(args.elf, image) != dfs::sys::Read::ok) {
         std::fprintf(stderr, "cannot read %s\n", args.elf);

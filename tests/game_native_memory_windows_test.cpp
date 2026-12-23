@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
 #include "native_vectors.h"
+#include "shim.h"
 namespace {
 constexpr uint32_t memGetFreeLevel[] = {0x00201E70, 0x00201EC0, 0x00201E70};
 constexpr uint32_t memGetFreeEter[] = {0x00201E80, 0x00201ED0, 0x00201E80};
@@ -445,6 +446,7 @@ struct MemoryWindows : NativeVectors {
 };
 } // namespace
 static int test_main(int argc, char **argv) {
+    gs_init(); // the guest field loop queues its readout, so the raster thread has to run
     return runVectors<MemoryWindows>(argc, argv);
 }
 

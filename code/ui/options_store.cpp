@@ -7,8 +7,8 @@
 using nlohmann::json;
 
 /** Loads the named mod pack, or none when no name is given. Fails fast on a bad pack. */
-std::optional<dfs::ModPack>
-OptionsStore::select_mod(const std::filesystem::path &root, const char *name) {
+std::optional<dfs::ModPack> OptionsStore::select_mod(const std::filesystem::path &root,
+                                                     const char *name) {
     if (!name)
         return {};
     auto pack = dfs::ModPack::load(root, name);

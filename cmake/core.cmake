@@ -5,7 +5,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/lint.cmake)
 function(dfs_house target)
   target_compile_options(${target} PRIVATE -Wall -Wextra)
 endfunction()
-add_library(dfs_sys STATIC code/sys/sys_audio.cpp code/sys/sys_input.cpp code/sys/sys_core.cpp code/sys/sys_diagnostics.cpp code/sys/sys_file.cpp code/sys/sys_frame.cpp code/sys/sys_time.cpp)
+add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sys/sys_input.cpp code/sys/sys_core.cpp code/sys/sys_diagnostics.cpp code/sys/sys_file.cpp code/sys/sys_frame.cpp code/sys/sys_time.cpp)
 target_include_directories(dfs_sys PUBLIC code)
 target_link_libraries(dfs_sys PUBLIC Threads::Threads PRIVATE shimmy_runtime)
 dfs_house(dfs_sys)
@@ -25,7 +25,7 @@ else()
 endif()
 add_library(dfs_qcommon STATIC code/qcommon/com_mod.cpp
   code/qcommon/com_main.cpp code/qcommon/com_cmd.cpp code/qcommon/com_cvar.cpp
-  code/qcommon/com_fs.cpp code/qcommon/com_tick.cpp code/qcommon/com_sha256.c
+  code/qcommon/com_fs.cpp code/qcommon/com_sha256.c
   code/qcommon/com_pack.cpp)
 target_link_libraries(dfs_qcommon PUBLIC dfs_sys PRIVATE nlohmann_json::nlohmann_json)
 dfs_house(dfs_qcommon)

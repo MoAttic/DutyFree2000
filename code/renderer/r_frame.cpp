@@ -38,7 +38,7 @@ uint32_t crc32_update(uint32_t crc, std::span<const uint8_t> data) {
 
 void put32(std::vector<uint8_t> &out, uint32_t value) {
     for (int shift = 24; shift >= 0; shift -= 8)
-        out.push_back(value >> shift);
+        out.push_back(static_cast<uint8_t>(value >> shift));
 }
 
 void chunk(FILE *file, const char (&type)[5], const std::vector<uint8_t> &data) {
@@ -71,20 +71,20 @@ bool capture(const char *path, Frame frame) {
     static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
     std::fwrite(sig, 1, 8, f);
     std::vector<uint8_t> ihdr;
-    put32(ihdr, w);
-    put32(ihdr, h);
+    put32(ihdr, static_cast<uint32_t>(w));
+    put32(ihdr, static_cast<uint32_t>(h));
     ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0});
     chunk(f, "IHDR", ihdr);
 
     // RGB scanlines with filter zero, stored in deflate blocks of at most 65535 bytes.
     std::vector<uint8_t> raw;
-    raw.reserve(size_t(w * 3 + 1) * h);
+    raw.reserve(size_t(w * 3 + 1) * size_t(h));
     for (int y = 0; y < h; ++y) {
         raw.push_back(0);
-        for (uint32_t c : px.subspan(size_t(y) * w, w)) {
-            raw.push_back(c);
-            raw.push_back(c >> 8);
-            raw.push_back(c >> 16);
+        for (uint32_t c : px.subspan(size_t(y) * size_t(w), size_t(w))) {
+            raw.push_back(static_cast<uint8_t>(c));
+            raw.push_back(static_cast<uint8_t>(c >> 8));
+            raw.push_back(static_cast<uint8_t>(c >> 16));
         }
     }
     std::vector<uint8_t> z{0x78, 0x01};
@@ -99,11 +99,12 @@ bool capture(const char *path, Frame frame) {
         size_t n = std::min<size_t>(65535, raw.size() - pos);
         bool last = pos + n >= raw.size();
         z.push_back(last ? 1 : 0);
-        z.push_back(n & 255);
-        z.push_back(n >> 8);
-        z.push_back(~n & 255);
-        z.push_back((~n >> 8) & 255);
-        z.insert(z.end(), raw.begin() + pos, raw.begin() + pos + n);
+        z.push_back(static_cast<uint8_t>(n & 255));
+        z.push_back(static_cast<uint8_t>(n >> 8));
+        z.push_back(static_cast<uint8_t>(~n & 255));
+        z.push_back(static_cast<uint8_t>((~n >> 8) & 255));
+        z.insert(z.end(), raw.begin() + static_cast<std::ptrdiff_t>(pos),
+                 raw.begin() + static_cast<std::ptrdiff_t>(pos + n));
         pos += n;
     }
     put32(z, (b << 16) | a);

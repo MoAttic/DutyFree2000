@@ -490,7 +490,7 @@ int main(int argc, char **argv) {
         assert(symbols.exit_code == 0);
         for (auto symbol :
              {" T ANativeActivity_onCreate", " T android_boot(", " T standalone_bind(",
-              " T r5900_interpret(", " T dfs::sys::native_frame("})
+              " T r5900_interpret(", " T dfs::sys::presenter("})
             assert(symbols.stdout_data.find(symbol) != std::string::npos);
     }
     fs::create_directory(work / "payload");

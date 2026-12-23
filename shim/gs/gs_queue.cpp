@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The GS raster queue: one producer, one raster thread, a bounded ring of one field of data.
 #include "gs/gs_queue.h"
+#include "sys/sys_time.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -18,8 +19,17 @@ constexpr size_t kRingBytes = 4u << 20;
 // Spare payload buffers kept for reuse so a steady stream allocates nothing.
 constexpr size_t kSpareBuffers = 256;
 
+// The bytes of one quadword, the unit of a GIF packet.
+constexpr size_t kQuadwordBytes = 16;
+// How many kinds of queue item there are, for the per kind counters.
+constexpr size_t kKindCount = 4;
+// The kinds the stats report. The barrier kind does no work, so it is left out.
+constexpr size_t kReportedKinds = kKindCount - 1;
+
+/** The kinds of work the guest thread hands to the raster thread. */
 enum class Kind : uint8_t { Gif, Priv, Present, Barrier };
 
+/** One queued unit of work: a GIF packet, a privileged write, a present marker or a barrier. */
 struct Item {
     Kind kind = Kind::Gif;
     int path = 0;
@@ -28,6 +38,7 @@ struct Item {
     std::vector<uint8_t> data;
 };
 
+/** The shared state of the queue: the pending items, the raster thread and the counters. */
 struct Queue {
     std::mutex lock;
     std::condition_variable wake_raster, wake_producer;
@@ -39,35 +50,40 @@ struct Queue {
     Sink sink{};
     std::atomic<uint32_t> interrupts{0};
     std::atomic<uint64_t> busy_ns{0};
-    std::atomic<uint64_t> kind_ns[4]{}, kind_items[4]{}, kind_max_ns[4]{}, blocked_ns{0},
-        blocked_count{0}, gif_bytes{0};
+    std::atomic<uint64_t> kind_ns[kKindCount]{}, kind_items[kKindCount]{},
+        kind_max_ns[kKindCount]{}, blocked_ns{0}, blocked_count{0}, gif_bytes{0};
     std::mutex frame_lock;
     std::vector<uint32_t> frame;
     int frame_w = 0, frame_h = 0;
     bool frame_fresh = false;
 };
 
-// Never destroyed, so a thread that is still blocked at process exit finds its state intact.
+/** Returns the one queue. It is never destroyed, so a thread still blocked at process exit finds
+ *  its state intact. */
 Queue &queue() {
     static Queue *q = new Queue();
     return *q;
 }
 
+/** Stops the process on a misuse of the queue, because a wrong order would corrupt the frame. */
 [[noreturn]] void fatal(const char *message) {
     std::fprintf(stderr, "gs queue: %s\n", message);
     std::abort();
 }
 
+/** Reads the steady clock in nanoseconds, for the busy time counters. */
 uint64_t now_ns() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                      std::chrono::steady_clock::now().time_since_epoch())
                                      .count());
 }
 
+/** Hands one item to the sink the way its kind says. */
 void run_item(const Sink &sink, const Item &item) {
     switch (item.kind) {
     case Kind::Gif:
-        sink.gif(item.data.data(), static_cast<uint32_t>(item.data.size() / 16), item.path);
+        sink.gif(item.data.data(), static_cast<uint32_t>(item.data.size() / kQuadwordBytes),
+                 item.path);
         break;
     case Kind::Priv:
         sink.priv(item.offset, item.value);
@@ -80,6 +96,7 @@ void run_item(const Sink &sink, const Item &item) {
     }
 }
 
+/** Runs the raster thread: takes every pending item in order and counts the time it took. */
 void raster_main() {
     Queue &q = queue();
     std::vector<Item> work;
@@ -119,8 +136,8 @@ void raster_main() {
     }
 }
 
-// Appends one item, waiting while the ring is full. A single item larger than the ring is taken
-// when the ring is empty, so it can never wait forever.
+/** Appends one item, waiting while the ring is full. A single item larger than the ring is taken
+ *  when the ring is empty, so it can never wait forever. */
 uint64_t enqueue(Kind kind, int path, uint32_t offset, uint64_t value,
                  std::span<const uint8_t> payload) {
     Queue &q = queue();
@@ -207,7 +224,7 @@ void stop() {
 }
 
 void push_gif(std::span<const uint8_t> quadwords, int path) {
-    if (quadwords.size() % 16)
+    if (quadwords.size() % kQuadwordBytes)
         fatal("a GIF push that is not whole quadwords");
     enqueue(Kind::Gif, path, 0, 0, quadwords);
 }
@@ -233,16 +250,17 @@ void raise_interrupts(uint32_t csr_bits) {
 
 void write_stats(std::FILE *out) {
     Queue &q = queue();
-    static const char *const names[4] = {"gif", "priv", "present", "barrier"};
+    static const char *const names[kKindCount] = {"gif", "priv", "present", "barrier"};
+    constexpr uint64_t ms = dfs::sys::kNsPerMillisecond;
     std::fprintf(out, "gs raster: gif bytes %llu, producer waited %llu ms in %llu stalls\n",
                  static_cast<unsigned long long>(q.gif_bytes.load()),
-                 static_cast<unsigned long long>(q.blocked_ns.load() / 1000000),
+                 static_cast<unsigned long long>(q.blocked_ns.load() / ms),
                  static_cast<unsigned long long>(q.blocked_count.load()));
-    for (size_t k = 0; k < 3; ++k)
+    for (size_t k = 0; k < kReportedKinds; ++k)
         std::fprintf(out, "gs raster: %s items %llu total %llu ms max %llu ms\n", names[k],
                      static_cast<unsigned long long>(q.kind_items[k].load()),
-                     static_cast<unsigned long long>(q.kind_ns[k].load() / 1000000),
-                     static_cast<unsigned long long>(q.kind_max_ns[k].load() / 1000000));
+                     static_cast<unsigned long long>(q.kind_ns[k].load() / ms),
+                     static_cast<unsigned long long>(q.kind_max_ns[k].load() / ms));
 }
 
 uint64_t take_busy_ns() {

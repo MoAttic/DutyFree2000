@@ -71,7 +71,7 @@ std::optional<ModPack> ModPack::load(const fs::path &root, std::string_view name
         return {};
     }
     ModPack pack(root, std::string(name));
-    auto file = open_asset(root, pack.name_ + "/mod.json");
+    auto file = sys::open_asset(root, pack.name_ + "/mod.json");
     std::string text;
     if (!file || !read_manifest(file.get(), text) || !manifest_names(text, pack.name_)) {
         return {};
@@ -97,13 +97,13 @@ std::vector<std::string> ModPack::discover(const fs::path &root) {
     return names;
 }
 
-Asset ModPack::lookup(std::string_view path) const {
-    if (!valid_asset_path(path)) {
+sys::Asset ModPack::lookup(std::string_view path) const {
+    if (!sys::valid_asset_path(path)) {
         throw std::invalid_argument("Invalid mod asset path");
     }
     if (path == "mod.json") {
         return {nullptr, std::fclose};
     }
-    return open_asset(root_, name_ + "/" + std::string(path));
+    return sys::open_asset(root_, name_ + "/" + std::string(path));
 }
 } // namespace dfs

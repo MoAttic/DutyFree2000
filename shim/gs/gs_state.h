@@ -273,9 +273,18 @@ inline uint32_t gs_px_read(int psm, uint32_t bp, uint32_t bw, int x, int y) {
     return (gs_vram[loc.word] >> loc.shift) & loc.mask;
 }
 
-// Stores a pixel without stamping its page and returns the word it landed in. A caller that writes
-// many pixels stamps the pages of the whole rectangle once instead.
-inline uint32_t gs_px_store(int psm, uint32_t bp, uint32_t bw, int x, int y, uint32_t val) {
+/** The buffer a pixel store addresses: its pixel format, base block pointer and width in pages. */
+struct GsBuffer {
+    int psm;
+    uint32_t bp;
+    uint32_t bw;
+};
+/** Stores a pixel without stamping its page and returns the word it landed in. A caller that
+ *  writes many pixels stamps the pages of the whole rectangle once instead. */
+inline uint32_t gs_px_store(const GsBuffer &buffer, int x, int y, uint32_t val) {
+    const int psm = buffer.psm;
+    const uint32_t bp = buffer.bp;
+    const uint32_t bw = buffer.bw;
     if (psm == PSMCT32) {
         const uint32_t word = gs_word32(bp, bw, x, y);
         gs_vram[word] = val;
@@ -295,8 +304,9 @@ inline uint32_t gs_px_store(int psm, uint32_t bp, uint32_t bw, int x, int y, uin
     return loc.word;
 }
 
+/** Stores a pixel and stamps the page it landed in, so the texel lift sees the write. */
 inline void gs_px_write(int psm, uint32_t bp, uint32_t bw, int x, int y, uint32_t val) {
-    gs_stamp_word(gs_px_store(psm, bp, bw, x, y, val));
+    gs_stamp_word(gs_px_store({psm, bp, bw}, x, y, val));
 }
 
 // The packet id seam. The GS has no register at this number, so a GIF A+D write of a native draw id

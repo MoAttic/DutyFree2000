@@ -13,6 +13,21 @@
 
 namespace dfs::sys {
 
+/** The largest value of one color channel or of alpha, as a byte. */
+inline constexpr uint32_t kChannelMax = 255u;
+/** The same largest channel value as a float, for scaling a 0 to 1 vertex color. */
+inline constexpr float kChannelMaxFloat = 255.0f;
+/** The bit offset of the green channel in a packed pixel. */
+inline constexpr uint32_t kGreenShiftBits = 8u;
+/** The bit offset of the blue channel in a packed pixel. */
+inline constexpr uint32_t kBlueShiftBits = 16u;
+/** The bit offset of the alpha channel in a packed pixel. */
+inline constexpr uint32_t kAlphaShiftBits = 24u;
+/** The alpha bits of a packed pixel when it is fully opaque. */
+inline constexpr uint32_t kOpaqueAlphaMask = 0xff000000u;
+/** The brightness percent that leaves a pixel unchanged. */
+inline constexpr int kFullBrightnessPercent = 100;
+
 /** A quad placed in output pixels: the float edges it was placed at and the clipped pixel span. */
 struct PlacedQuad {
     float fx0, fy0, fx1, fy1;
@@ -39,17 +54,17 @@ struct SoftCanvas {
         if (a == 0) {
             return dst;
         }
-        if (a >= 255) {
-            return 0xff000000u | (b << 16u) | (g << 8u) | r;
+        if (a >= kChannelMax) {
+            return kOpaqueAlphaMask | (b << kBlueShiftBits) | (g << kGreenShiftBits) | r;
         }
-        const uint32_t inv = 255u - a;
-        const uint32_t dr = dst & 255u;
-        const uint32_t dg = (dst >> 8u) & 255u;
-        const uint32_t db = (dst >> 16u) & 255u;
-        const uint32_t or_ = (r * a + dr * inv) / 255u;
-        const uint32_t og = (g * a + dg * inv) / 255u;
-        const uint32_t ob = (b * a + db * inv) / 255u;
-        return 0xff000000u | (ob << 16u) | (og << 8u) | or_;
+        const uint32_t inv = kChannelMax - a;
+        const uint32_t dr = dst & kChannelMax;
+        const uint32_t dg = (dst >> kGreenShiftBits) & kChannelMax;
+        const uint32_t db = (dst >> kBlueShiftBits) & kChannelMax;
+        const uint32_t or_ = (r * a + dr * inv) / kChannelMax;
+        const uint32_t og = (g * a + dg * inv) / kChannelMax;
+        const uint32_t ob = (b * a + db * inv) / kChannelMax;
+        return kOpaqueAlphaMask | (ob << kBlueShiftBits) | (og << kGreenShiftBits) | or_;
     }
 
     /** Draws the frame with the design space placed over the whole bound buffer. Textured quads
@@ -70,35 +85,38 @@ struct SoftCanvas {
 
     /** Turns a vertex color channel in 0 to 1 into a byte, clamped. */
     static uint32_t tint(float channel) {
-        return uint32_t(std::lround(std::clamp(channel, 0.f, 1.f) * 255.f));
+        return uint32_t(std::lround(std::clamp(channel, 0.0f, 1.0f) * kChannelMaxFloat));
     }
 
     /** Scales every pixel by a brightness percent, leaving alpha alone. */
     static void apply_brightness(uint32_t *buffer, size_t count, int brightness) {
-        if (!buffer || brightness >= 100) {
+        if (!buffer || brightness >= kFullBrightnessPercent) {
             return;
         }
-        const uint32_t scale = uint32_t(std::clamp(brightness, 0, 100));
+        const uint32_t scale = uint32_t(std::clamp(brightness, 0, kFullBrightnessPercent));
+        constexpr uint32_t percent = uint32_t(kFullBrightnessPercent);
         for (size_t i = 0; i < count; ++i) {
             const uint32_t px = buffer[i];
-            const uint32_t r = (px & 255u) * scale / 100u;
-            const uint32_t g = ((px >> 8u) & 255u) * scale / 100u;
-            const uint32_t b = ((px >> 16u) & 255u) * scale / 100u;
-            buffer[i] = (px & 0xff000000u) | (b << 16u) | (g << 8u) | r;
+            const uint32_t r = (px & kChannelMax) * scale / percent;
+            const uint32_t g = ((px >> kGreenShiftBits) & kChannelMax) * scale / percent;
+            const uint32_t b = ((px >> kBlueShiftBits) & kChannelMax) * scale / percent;
+            buffer[i] =
+                (px & kOpaqueAlphaMask) | (b << kBlueShiftBits) | (g << kGreenShiftBits) | r;
         }
     }
 
     /** Scales every pixel by a shader brightness factor of 0 to 255, leaving alpha alone. */
     static void apply_brightness_byte(uint32_t *buffer, size_t count, uint8_t factor) {
-        if (!buffer || factor == 255) {
+        if (!buffer || factor == kChannelMax) {
             return;
         }
         for (size_t i = 0; i < count; ++i) {
             const uint32_t px = buffer[i];
-            const uint32_t r = (px & 255u) * factor / 255u;
-            const uint32_t g = ((px >> 8u) & 255u) * factor / 255u;
-            const uint32_t b = ((px >> 16u) & 255u) * factor / 255u;
-            buffer[i] = (px & 0xff000000u) | (b << 16u) | (g << 8u) | r;
+            const uint32_t r = (px & kChannelMax) * factor / kChannelMax;
+            const uint32_t g = ((px >> kGreenShiftBits) & kChannelMax) * factor / kChannelMax;
+            const uint32_t b = ((px >> kBlueShiftBits) & kChannelMax) * factor / kChannelMax;
+            buffer[i] =
+                (px & kOpaqueAlphaMask) | (b << kBlueShiftBits) | (g << kGreenShiftBits) | r;
         }
     }
 
@@ -164,8 +182,10 @@ struct SoftCanvas {
         const float u = q.u0 + (q.u1 - q.u0) * ((float(at.w) + 0.5f - p.fx0) / (p.fx1 - p.fx0));
         const int tx = std::clamp(int(u * float(run.texture_size.w)), 0, run.texture_size.w - 1);
         const uint32_t px = run.texels[size_t(at.h) * size_t(run.texture_size.w) + size_t(tx)];
-        return {(px & 255u) * color.r / 255u, ((px >> 8u) & 255u) * color.g / 255u,
-                ((px >> 16u) & 255u) * color.b / 255u, (px >> 24u) * color.a / 255u};
+        return {(px & kChannelMax) * color.r / kChannelMax,
+                ((px >> kGreenShiftBits) & kChannelMax) * color.g / kChannelMax,
+                ((px >> kBlueShiftBits) & kChannelMax) * color.b / kChannelMax,
+                (px >> kAlphaShiftBits) * color.a / kChannelMax};
     }
 };
 

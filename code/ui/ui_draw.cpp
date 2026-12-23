@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Draws the options menu, the button prompts and the frame rate counter as ordered quads.
+#include "sys/sys_display_modes.h"
 #include "sys/sys_public.h"
 #include "ui_public.h"
 #include <algorithm>
@@ -18,7 +19,6 @@ constexpr int kMenuLineHeightUnits = 9;
 constexpr float kGlyphAspect = 0.5f;
 constexpr int kFallbackGlyphAdvance = 6;
 constexpr int kFallbackGlyphSize = 5;
-constexpr int kHudReferenceHeight = 240;
 constexpr int kHudLeftDivisor = 40;
 constexpr int kHudTopDivisor = 36;
 constexpr int kHudTextDivisor = 24;
@@ -74,9 +74,17 @@ std::pair<float, float> glyph_scales(const dfs::ui::GameFont &font, int line_hei
     return {sy * kGlyphAspect, sy};
 }
 
+/** A top left corner in pixels. */
+struct Corner {
+    int x;
+    int y;
+};
+
 /** Draws the host fallback glyphs: five rows of five pixels, each a native quad. */
-void draw_fallback_text(dfs::ui::QuadSink &sink, int x, int y, int scale, std::string_view str,
+void draw_fallback_text(dfs::ui::QuadSink &sink, Corner corner, int scale, std::string_view str,
                         uint32_t color) {
+    int x = corner.x;
+    const int y = corner.y;
     for (const char ch : str) {
         const auto glyph = prompt_glyph(static_cast<unsigned char>(ch));
         for (int row = 0; row < kFallbackGlyphSize; ++row) {
@@ -202,7 +210,7 @@ void MenuRenderer::text(int x, int y, int scale, std::string_view str, uint32_t 
         return;
     }
     // Fallback host glyphs for headless tests without a disc image.
-    draw_fallback_text(sink, x, y, scale, str, color);
+    draw_fallback_text(sink, {x, y}, scale, str, color);
 }
 
 void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate) {
@@ -227,7 +235,7 @@ void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate) {
         draw_canonical(x, y, sx, sy, label, kHudInkColor);
         return;
     }
-    const int scale = std::max(1, viewport.h / kHudReferenceHeight);
+    const int scale = std::max(1, viewport.h / sys::kHudReferenceHeightPixels);
     text(x + scale, y + scale, scale, label, kHudFallbackShadow);
     text(x, y, scale, label, kHudInkColor);
 }

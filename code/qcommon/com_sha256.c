@@ -99,7 +99,7 @@ static void finish(uint32_t h[STATE_WORDS], const uint8_t *rest, size_t rest_siz
     }
 }
 
-void Com_SHA256(const void *data, size_t size, char output[65]) {
+void Com_SHA256(const void *data, size_t size, char output[COM_SHA256_HEX_BYTES]) {
     static const char hex[] = "0123456789abcdef";
     const uint8_t *bytes = data;
     uint32_t h[STATE_WORDS] = {1779033703u, 3144134277u, 1013904242u, 2773480762u,

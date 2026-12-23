@@ -8,9 +8,9 @@
 #include "iop/sound.h"
 #include "ps2_stubs.h"
 #include "ps2_syscalls.h"
-#include "qcommon/com_public.h"
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_time.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -645,7 +645,7 @@ void PS2Runtime::Store128(uint8_t *, R5900Context *c, uint32_t a, __m128i v) {
 }
 
 uint64_t shim_work_ns() {
-    return dfs::work_ns(g_checkpoints, g_rt ? g_rt->guestCalls : 0, vu1_get()->instructions);
+    return dfs::sys::work_ns(g_checkpoints, g_rt ? g_rt->guestCalls : 0, vu1_get()->instructions);
 }
 
 bool PS2Runtime::eeCheckpointDue() {

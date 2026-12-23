@@ -154,8 +154,8 @@ const PromptImage &button_icon(InputFamily family, MenuPrompt prompt) {
                    pad_icon('B', {250, 249, 244, 255})},
         std::array{steel_cap("DPAD"), pad_icon('X', {145, 203, 255, 255}),
                    pad_icon('O', {255, 149, 151, 255})},
-        std::array{steel_cap("DPAD"), pad_icon('X', {240, 242, 246, 255}),
-                   pad_icon('O', {240, 242, 246, 255})},
+        std::array{steel_cap("DPAD"), pad_icon('X', {0xF0, 0xF2, 0xF6, 0xFF}),
+                   pad_icon('O', {0xF0, 0xF2, 0xF6, 0xFF})},
         std::array{steel_cap("DPAD"), pad_icon('X', {155, 161, 255, 255}),
                    pad_icon('O', {255, 122, 145, 255})},
     };
