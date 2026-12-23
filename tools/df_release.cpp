@@ -57,20 +57,23 @@ bool is_leap_year(int year) {
 
 /** The days of a month of a year, counting the leap day. */
 int days_in_month(int year, int month) {
-    if (month == kFebruary && is_leap_year(year))
+    if (month == kFebruary && is_leap_year(year)) {
         return kFebruaryLeapDays;
+    }
     return kDaysInMonth[month - 1];
 }
 
 /** True when the text is a real calendar date written as eight digits. */
 bool valid_yyyymmdd(std::string_view s) {
-    if (s.size() != kDateDigits || !all_digits(s))
+    if (s.size() != kDateDigits || !all_digits(s)) {
         return false;
+    }
     int year = std::stoi(std::string(s.substr(0, kYearDigits)));
     int month = std::stoi(std::string(s.substr(kYearDigits, kMonthDigits)));
     int day = std::stoi(std::string(s.substr(kDayOffset, kMonthDigits)));
-    if (month < 1 || month > kMonthsPerYear || day < 1)
+    if (month < 1 || month > kMonthsPerYear || day < 1) {
         return false;
+    }
     return day <= days_in_month(year, month);
 }
 
@@ -101,18 +104,21 @@ struct ReleaseFiles {
             names.push_back(p.filename().string());
             hashes.push_back(sha256_file(p));
         }
-        for (size_t i = 0; i < paths.size(); ++i)
+        for (size_t i = 0; i < paths.size(); ++i) {
             files.push_back({names[i].c_str(), hashes[i].c_str()});
+        }
     }
 };
 
 /** The version a file name carries. Nightly tags get a zero base, as Shimmy needs a digit. */
 std::string file_version(std::string_view tag) {
     std::string ver = release_version(tag);
-    if (ver == kNightlyTag)
+    if (ver == kNightlyTag) {
         return kNightlyFileVersion;
-    if (ver.starts_with(kNightlyPrefix))
+    }
+    if (ver.starts_with(kNightlyPrefix)) {
         return std::string(kNightlyFileVersion) + "." + ver.substr(kNightlyPrefix.size());
+    }
     return ver;
 }
 
@@ -127,27 +133,31 @@ std::string shimmy_file_name(std::string_view ver, ShimmyReleasePlatform platfor
     ShimmyReleaseError error = SHIMMY_REL_OK;
     size_t need = shimmy_release_make(kProductName, version.c_str(), platform, arch, kind, ext,
                                       nullptr, 0, &error);
-    if (need == 0)
+    if (need == 0) {
         throw std::runtime_error(std::string("Bad release name: ") +
                                  shimmy_release_error_text(error));
+    }
     std::string name(need, '\0');
     shimmy_release_make(kProductName, version.c_str(), platform, arch, kind, ext, name.data(),
                         need + 1, &error);
     const size_t prefix = std::string_view(kProductName).size() + 1 + version.size() + 1;
-    for (size_t i = prefix; i < name.size(); ++i)
+    for (size_t i = prefix; i < name.size(); ++i) {
         name[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[i])));
+    }
     ShimmyReleaseName parsed;
     if (shimmy_release_parse(name.c_str(), &parsed) != SHIMMY_REL_OK ||
         parsed.platform != platform || parsed.arch != arch || parsed.kind != kind ||
-        parsed.ext != ext)
+        parsed.ext != ext) {
         throw std::runtime_error("Release name fails Shimmy parsing");
+    }
     return name;
 }
 
 /** Cuts the carriage returns and spaces off the end of the line. */
 void trim_line_end(std::string &line) {
-    while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
         line.pop_back();
+    }
 }
 
 /** True when commits of this scope stay out of the changelog. */
@@ -161,13 +171,16 @@ std::string changelog_entry(std::string line) {
     static const std::regex subject_re(R"(^(feat|fix)\(([^)\s]+)\)!?:\s*(.+)$)");
     trim_line_end(line);
     std::smatch m;
-    if (!std::regex_match(line, m, subject_re) || is_skipped_scope(m[kChangelogScopeGroup]))
+    if (!std::regex_match(line, m, subject_re) || is_skipped_scope(m[kChangelogScopeGroup])) {
         return std::string();
+    }
     std::string desc = m[kChangelogDescGroup];
-    while (!desc.empty() && (desc.back() == '.' || desc.back() == ' '))
+    while (!desc.empty() && (desc.back() == '.' || desc.back() == ' ')) {
         desc.pop_back();
-    if (desc.empty())
+    }
+    if (desc.empty()) {
         return desc;
+    }
     desc[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(desc[0])));
     return desc;
 }
@@ -179,14 +192,17 @@ std::string normalize_bullets(std::string_view changelog) {
     std::string line;
     while (std::getline(in, line)) {
         size_t b = line.find_first_not_of(" \t\r");
-        if (b == std::string::npos)
+        if (b == std::string::npos) {
             continue;
+        }
         line.erase(0, b);
-        if (line.rfind("- ", 0) == 0 || line.rfind("* ", 0) == 0)
+        if (line.rfind("- ", 0) == 0 || line.rfind("* ", 0) == 0) {
             line.erase(0, 2);
+        }
         trim_line_end(line);
-        if (line.empty())
+        if (line.empty()) {
             continue;
+        }
         out += "- " + line + "\n";
     }
     return out;
@@ -203,9 +219,10 @@ std::string scan_table_text(const std::map<std::string, std::string> &names,
     ShimmyScanError error = SHIMMY_SCAN_OK;
     size_t bad = 0;
     size_t need = shimmy_scan_table(rows.data(), rows.size(), kRowBadge, nullptr, 0, &error, &bad);
-    if (need == 0)
+    if (need == 0) {
         throw std::runtime_error(std::string("Scan table refused: ") +
                                  shimmy_scan_error_text(error));
+    }
     std::string table(need, '\0');
     shimmy_scan_table(rows.data(), rows.size(), kRowBadge, table.data(), need + 1, &error, &bad);
     return table;
@@ -215,8 +232,9 @@ std::string scan_table_text(const std::map<std::string, std::string> &names,
 
 std::string release_version(std::string_view tag) {
     std::string t(tag);
-    if (t == kNightlyTag)
+    if (t == kNightlyTag) {
         return t;
+    }
     if (t.starts_with(kNightlyPrefix)) {
         if (!valid_yyyymmdd(std::string_view(t).substr(kNightlyPrefix.size()))) {
             throw std::runtime_error("Invalid release tag");
@@ -344,8 +362,9 @@ std::string release_changelog(std::string_view subjects, size_t max_entries) {
     std::string line;
     while (seen.size() < max_entries && std::getline(in, line)) {
         std::string desc = changelog_entry(line);
-        if (desc.empty() || std::find(seen.begin(), seen.end(), desc) != seen.end())
+        if (desc.empty() || std::find(seen.begin(), seen.end(), desc) != seen.end()) {
             continue;
+        }
         seen.push_back(desc);
         out += "- " + desc + "\n";
     }
@@ -365,8 +384,9 @@ std::string release_notes(const fs::path &root, std::string_view tag,
     }
 
     std::string trimmed_log = normalize_bullets(changelog);
-    while (!trimmed_log.empty() && trimmed_log.back() == '\n')
+    while (!trimmed_log.empty() && trimmed_log.back() == '\n') {
         trimmed_log.pop_back();
+    }
     if (trimmed_log.empty()) {
         trimmed_log = kInitialChangelog;
     }

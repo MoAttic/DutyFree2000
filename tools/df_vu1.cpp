@@ -85,8 +85,9 @@ size_t append_mpg_block(std::span<const uint8_t> data, size_t offset, uint32_t w
                         UploadState &up) {
     uint32_t entry = word & kMpgEntryMask;
     uint32_t count = (word >> kMpgCountShift) & kByteMask;
-    if (count == 0)
+    if (count == 0) {
         count = kMpgCountZeroMeans;
+    }
     uint32_t size = count * static_cast<uint32_t>(kPairBytes);
     if (offset + size > data.size()) {
         throw std::runtime_error("Truncated VU1 upload");
@@ -108,24 +109,28 @@ size_t append_mpg_block(std::span<const uint8_t> data, size_t offset, uint32_t w
 std::vector<UnitRow> read_unit_rows(const fs::path &units_path) {
     std::vector<UnitRow> rows;
     std::ifstream in(units_path);
-    if (!in)
+    if (!in) {
         throw std::runtime_error("cannot open units file: " + units_path.string());
+    }
     std::string line;
     while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r')
+        if (!line.empty() && line.back() == '\r') {
             line.pop_back();
+        }
         std::vector<std::string> fields = split_tabs(line);
         if (fields.size() != kUnitFieldCount || !fields[kUnitPathField].ends_with(".vsm") ||
-            fields[kUnitKindField] != "vu")
+            fields[kUnitKindField] != "vu") {
             continue;
+        }
         uint32_t start =
             static_cast<uint32_t>(std::stoul(fields[kUnitStartField], nullptr, kHexBase)) -
             kUnitStartBias;
         uint32_t end = static_cast<uint32_t>(std::stoul(fields[kUnitEndField], nullptr, kHexBase));
         rows.push_back(UnitRow{fs::path(fields[kUnitPathField]).stem().string(), start, end});
     }
-    if (rows.size() != kProgramCount)
+    if (rows.size() != kProgramCount) {
         throw std::runtime_error("Expected sixteen VU1 dig ranges");
+    }
     return rows;
 }
 
@@ -241,17 +246,20 @@ std::pair<uint32_t, std::vector<uint8_t>> vu1_unpack_upload(std::span<const uint
     while (offset + kWordBytes <= data.size()) {
         uint32_t word = read_u32_le(&data[offset]);
         offset += kWordBytes;
-        if (word == 0)
+        if (word == 0) {
             continue;
+        }
         if ((word >> kMpgOpcodeShift) != kMpgOpcode) {
-            if (up.has_start && data.size() - offset < kUploadTrailerBytes)
+            if (up.has_start && data.size() - offset < kUploadTrailerBytes) {
                 break;
+            }
             throw std::runtime_error("Expected VU1 MPG command");
         }
         offset = append_mpg_block(data, offset, word, up);
     }
-    if (!up.has_start)
+    if (!up.has_start) {
         throw std::runtime_error("Missing VU1 MPG command");
+    }
     return {up.start, std::move(up.payload)};
 }
 
@@ -285,8 +293,9 @@ std::array<uint32_t, kVu1DecodedFields> vu1_decode_pair(uint32_t lo, uint32_t hi
 }
 
 std::string vu1_generate(const std::vector<Vu1Program> &programs) {
-    if (programs.empty())
+    if (programs.empty()) {
         throw std::runtime_error("Missing VU1 programs");
+    }
     std::ostringstream out;
     out << "// Generated from VU1 uploads. Do not commit.\nnamespace {\n";
     std::vector<std::string> entries;
@@ -300,8 +309,9 @@ std::string vu1_generate(const std::vector<Vu1Program> &programs) {
         entries.push_back(table_entry(prog, index));
     }
     out << "constexpr VU1CompiledProgram programs[] = {\n";
-    for (const auto &e : entries)
+    for (const auto &e : entries) {
         out << e << "\n";
+    }
     out << "};\n}\nconst std::span<const VU1CompiledProgram> vu1_compiled_programs = programs;\n";
     return out.str();
 }

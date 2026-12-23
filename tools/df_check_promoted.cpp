@@ -70,15 +70,18 @@ std::vector<std::string> split_tabs(const std::string &line) {
 /** Reads a tab separated file into rows and skips the blank lines and the comment lines. */
 std::vector<std::vector<std::string>> read_tsv(const fs::path &path) {
     std::ifstream in(path);
-    if (!in)
+    if (!in) {
         throw std::runtime_error("cannot open " + path.string());
+    }
     std::vector<std::vector<std::string>> rows;
     std::string line;
     while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r')
+        if (!line.empty() && line.back() == '\r') {
             line.pop_back();
-        if (line.empty() || line[0] == '#')
+        }
+        if (line.empty() || line[0] == '#') {
             continue;
+        }
         rows.push_back(split_tabs(line));
     }
     return rows;
@@ -92,37 +95,42 @@ bool is_identifier_char(char c, bool allow_digit) {
 
 /** True when the text is a C identifier. */
 bool valid_symbol_name(const std::string &s) {
-    if (s.empty() || !is_identifier_char(s[0], false))
+    if (s.empty() || !is_identifier_char(s[0], false)) {
         return false;
+    }
     for (size_t i = 1; i < s.size(); ++i) {
-        if (!is_identifier_char(s[i], true))
+        if (!is_identifier_char(s[i], true)) {
             return false;
+        }
     }
     return true;
 }
 
 /** Reads one hex digit. Returns false when the character is not one. */
 bool hex_nibble(char c, uint32_t &nib) {
-    if (c >= '0' && c <= '9')
+    if (c >= '0' && c <= '9') {
         nib = static_cast<uint32_t>(c - '0');
-    else if (c >= 'a' && c <= 'f')
-        nib = static_cast<uint32_t>(kHexLetterBase + c - 'a');
-    else if (c >= 'A' && c <= 'F')
-        nib = static_cast<uint32_t>(kHexLetterBase + c - 'A');
-    else
+    } else if (c >= 'a' && c <= 'f') {
+        nib = kHexLetterBase + static_cast<uint32_t>(c - 'a');
+    } else if (c >= 'A' && c <= 'F') {
+        nib = kHexLetterBase + static_cast<uint32_t>(c - 'A');
+    } else {
         return false;
+    }
     return true;
 }
 
 /** Reads an address written as 0x and eight hex digits. Returns false when it is not one. */
 bool parse_hex_addr(const std::string &raw, uint32_t &out) {
-    if (raw.size() != kAddressChars || raw[0] != '0' || raw[1] != 'x')
+    if (raw.size() != kAddressChars || raw[0] != '0' || raw[1] != 'x') {
         return false;
+    }
     uint32_t val = 0;
     for (size_t i = kAddressDigitsStart; i < raw.size(); ++i) {
         uint32_t nib = 0;
-        if (!hex_nibble(raw[i], nib))
+        if (!hex_nibble(raw[i], nib)) {
             return false;
+        }
         val = (val << kNibbleBits) | nib;
     }
     out = val;
@@ -132,8 +140,9 @@ bool parse_hex_addr(const std::string &raw, uint32_t &out) {
 /** The version ids of the versions registry in file order. */
 std::vector<std::string> load_version_ids(const fs::path &data_dir) {
     std::ifstream vstream(data_dir / "versions.json");
-    if (!vstream)
+    if (!vstream) {
         throw std::runtime_error("cannot open versions.json");
+    }
     nlohmann::ordered_json vjson = nlohmann::ordered_json::parse(vstream);
     std::vector<std::string> versions;
     for (auto it = vjson.at("versions").begin(); it != vjson.at("versions").end(); ++it) {
@@ -165,16 +174,19 @@ void check_header(const std::vector<std::vector<std::string>> &manifest_rows,
     std::vector<std::string> expected_header;
     expected_header.push_back("symbol");
     expected_header.push_back("unit");
-    for (const auto &v : versions)
+    for (const auto &v : versions) {
         expected_header.push_back(v);
+    }
     expected_header.push_back("status");
-    if (!manifest_rows.empty() && manifest_rows[0] == expected_header)
+    if (!manifest_rows.empty() && manifest_rows[0] == expected_header) {
         return;
+    }
     std::ostringstream os;
     os << "expected header ";
     for (size_t i = 0; i < expected_header.size(); ++i) {
-        if (i)
+        if (i) {
             os << '\t';
+        }
         os << expected_header[i];
     }
     throw std::runtime_error(os.str());
@@ -190,19 +202,24 @@ class RowChecker {
 
     /** Validates one manifest row and returns its entry. Throws on the first defect. */
     Entry check(const std::vector<std::string> &row) {
-        if (row.size() != versions_.size() + kFirstVersionColumn + 1)
+        if (row.size() != versions_.size() + kFirstVersionColumn + 1) {
             throw std::runtime_error("unexpected field count");
+        }
         const std::string &symbol = row[0];
         const std::string &status = row.back();
-        if (!valid_symbol_name(symbol))
+        if (!valid_symbol_name(symbol)) {
             throw std::runtime_error("invalid symbol " + symbol);
-        if (!seen_symbols_.insert(symbol).second)
+        }
+        if (!seen_symbols_.insert(symbol).second) {
             throw std::runtime_error("duplicate symbol " + symbol);
+        }
         auto uit = ranges_.find(row[1]);
-        if (uit == ranges_.end())
+        if (uit == ranges_.end()) {
             throw std::runtime_error("invalid game unit " + row[1]);
-        if (status != kStatusMapped && status != kStatusPromoted)
+        }
+        if (status != kStatusMapped && status != kStatusPromoted) {
             throw std::runtime_error(symbol + ": invalid status " + status);
+        }
         std::vector<std::string> addrs;
         addrs.reserve(versions_.size());
         for (size_t vi = 0; vi < versions_.size(); ++vi) {
@@ -218,10 +235,12 @@ class RowChecker {
     void check_address(const std::string &symbol, size_t vi, const std::string &raw,
                        const UnitRange &range) {
         uint32_t addr = 0;
-        if (!parse_hex_addr(raw, addr))
+        if (!parse_hex_addr(raw, addr)) {
             throw std::runtime_error(symbol + ": invalid address " + raw);
-        if (addr % kInstructionAlign != 0)
+        }
+        if (addr % kInstructionAlign != 0) {
             throw std::runtime_error(symbol + ": unaligned address " + raw);
+        }
         if (addr == 0 || addr >= kMaxAddress ||
             (versions_[vi] == kRangeVersion && (addr < range.start || addr >= range.end))) {
             throw std::runtime_error(symbol + ": address out of range for " + versions_[vi]);
@@ -241,12 +260,14 @@ class RowChecker {
 void write_symbols(const fs::path &path, const std::vector<std::string> &versions,
                    const std::vector<Entry> &entries) {
     std::ofstream out(path);
-    if (!out)
+    if (!out) {
         throw std::runtime_error("cannot write " + path.string());
+    }
     out << "constexpr std::string_view versions[] = {";
     for (size_t i = 0; i < versions.size(); ++i) {
-        if (i)
+        if (i) {
             out << ", ";
+        }
         out << nlohmann::json(versions[i]).dump();
     }
     out << "};\n";
@@ -256,8 +277,9 @@ void write_symbols(const fs::path &path, const std::vector<std::string> &version
     for (const auto &e : entries) {
         out << "    {\"" << e.name << "\", {";
         for (size_t i = 0; i < e.addrs.size(); ++i) {
-            if (i)
+            if (i) {
                 out << ", ";
+            }
             out << e.addrs[i];
         }
         out << "}, "
@@ -281,8 +303,9 @@ PromotedSummary check_and_emit_promoted(const fs::path &manifest_path, const fs:
     for (size_t ri = 1; ri < manifest_rows.size(); ++ri) {
         entries.push_back(checker.check(manifest_rows[ri]));
     }
-    if (emit_path)
+    if (emit_path) {
         write_symbols(*emit_path, versions, entries);
+    }
     return PromotedSummary{entries.size(), versions.size()};
 }
 
@@ -310,8 +333,9 @@ int main(int argc, char **argv) {
     if (data_dir.empty()) {
         data_dir = manifest.empty() ? fs::path("data") : manifest.parent_path();
     }
-    if (manifest.empty())
+    if (manifest.empty()) {
         manifest = data_dir / "promoted.tsv";
+    }
     try {
         auto summary = df::check_and_emit_promoted(manifest, data_dir, emit);
         std::cout << "check_promoted: " << summary.symbol_count << " symbols across "

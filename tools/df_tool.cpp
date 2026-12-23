@@ -56,8 +56,9 @@ struct ParsedArgs {
     std::optional<std::string> last(std::string_view name) const {
         std::optional<std::string> value;
         for (const auto &[flag, text] : flags) {
-            if (flag == name)
+            if (flag == name) {
                 value = text;
+            }
         }
         return value;
     }
@@ -66,8 +67,9 @@ struct ParsedArgs {
     std::vector<std::string> all(std::string_view name) const {
         std::vector<std::string> values;
         for (const auto &[flag, text] : flags) {
-            if (flag == name)
+            if (flag == name) {
                 values.push_back(text);
+            }
         }
         return values;
     }
@@ -110,8 +112,9 @@ int cmd_setup(const std::vector<std::string> &args) {
         return kExitUsage;
     }
     std::optional<fs::path> disc_out;
-    if (auto value = parsed.last(kDiscOutFlag))
+    if (auto value = parsed.last(kDiscOutFlag)) {
         disc_out = fs::path(*value);
+    }
     fs::path data_dir = path_flag(parsed, kDataDirFlag, default_repo_root() / "data");
     df::run_setup(parsed.pos[0], parsed.pos[1], parsed.last(kVersionFlag), disc_out, data_dir);
     return 0;
@@ -123,8 +126,9 @@ std::vector<df::Vu1Program> read_image_programs(const std::vector<std::string> &
     for (const auto &name : images) {
         fs::path p(name);
         std::ifstream in(p, std::ios::binary);
-        if (!in)
+        if (!in) {
             throw std::runtime_error("cannot open image " + p.string());
+        }
         std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)),
                                  std::istreambuf_iterator<char>());
         progs.push_back(df::Vu1Program{p.stem().string(), 0, std::move(buf)});
@@ -149,8 +153,9 @@ int cmd_vu1_recomp(const std::vector<std::string> &args) {
         progs = read_image_programs(images);
     }
     std::ofstream out(parsed.pos[0]);
-    if (!out)
+    if (!out) {
         throw std::runtime_error("cannot write " + parsed.pos[0]);
+    }
     out << df::vu1_generate(progs);
     return 0;
 }
@@ -183,8 +188,9 @@ int cmd_build(const std::vector<std::string> &args) {
 /** Reads a whole file as text. Throws when it cannot be opened. */
 std::string read_file(const fs::path &path) {
     std::ifstream in(path, std::ios::binary);
-    if (!in)
+    if (!in) {
         throw std::runtime_error("Cannot read " + path.string());
+    }
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
@@ -194,8 +200,9 @@ std::map<std::string, std::string> parse_release_options(const std::vector<std::
     for (size_t i = kReleaseHeadArgs; i < args.size(); i += 2) {
         bool known = std::find(std::begin(kReleaseFlags), std::end(kReleaseFlags), args[i]) !=
                      std::end(kReleaseFlags);
-        if (!known || i + 1 >= args.size())
+        if (!known || i + 1 >= args.size()) {
             throw std::runtime_error("Unknown or incomplete release option " + args[i]);
+        }
         options[args[i]] = args[i + 1];
     }
     return options;
@@ -217,8 +224,9 @@ void print_release_notes(const fs::path &dir, const std::string &tag,
     }
     std::string changelog;
     std::string changelog_path = release_option(options, kChangelogFileFlag);
-    if (!changelog_path.empty())
+    if (!changelog_path.empty()) {
         changelog = read_file(changelog_path);
+    }
     std::cout << df::release_notes(dir, tag, read_file(yarax), read_file(attestation), changelog);
 }
 
@@ -230,8 +238,9 @@ int run_release_action(const std::vector<std::string> &args) {
     auto options = parse_release_options(args);
     if (action == "scan") {
         std::string rules = release_option(options, kRulesFlag);
-        if (rules.empty())
+        if (rules.empty()) {
             throw std::runtime_error("release scan needs --rules");
+        }
         std::cout << df::release_scan(dir, tag, rules);
         return 0;
     }
@@ -281,16 +290,21 @@ int main(int argc, char **argv) {
     std::string sub = argv[1];
     std::vector<std::string> args(argv + 2, argv + argc);
     try {
-        if (sub == "setup")
+        if (sub == "setup") {
             return cmd_setup(args);
-        if (sub == "vu1-recomp")
+        }
+        if (sub == "vu1-recomp") {
             return cmd_vu1_recomp(args);
-        if (sub == "extract-ui")
+        }
+        if (sub == "extract-ui") {
             return cmd_extract_ui(args);
-        if (sub == "build")
+        }
+        if (sub == "build") {
             return cmd_build(args);
-        if (sub == "release")
+        }
+        if (sub == "release") {
             return cmd_release(args);
+        }
         std::cerr << "unknown command: " << sub << "\n";
         return kExitUsage;
     } catch (const std::exception &e) {

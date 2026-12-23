@@ -112,7 +112,7 @@ inline void compressedMap(std::vector<Hunk> &map, View header, View stream, unsi
     unsigned crc = 0xffff;
     auto field = [&](uint64_t value, unsigned bytes) {
         while (bytes) {
-            crc ^= ((value >> (8 * --bytes)) & 255) << 8;
+            crc ^= static_cast<unsigned>((value >> (8 * --bytes)) & 255) << 8;
             for (int j = 0; j < 8; ++j)
                 crc = ((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0)) & 0xffff;
         }
@@ -182,7 +182,7 @@ class Image {
     Bytes read(uint64_t at, unsigned n) {
         check(at <= length && n <= length - at);
         Bytes bytes(n);
-        input.seekg(at);
+        input.seekg(static_cast<std::streamoff>(at));
         input.read(reinterpret_cast<char *>(bytes.data()), n);
         return bytes;
     }
@@ -196,10 +196,10 @@ class Image {
             auto tag = be(meta, 0, 4);
             if (tag != 0x43485452 && tag != 0x43485432)
                 continue; // CHTR, CHT2
-            unsigned n = be(meta, 5, 3);
+            auto n = static_cast<unsigned>(be(meta, 5, 3));
             check(n && n <= 4096);
-            auto data = read(atOfRecord + 16, n);
-            std::string_view text(reinterpret_cast<const char *>(data.data()), n);
+            auto payload = read(atOfRecord + 16, n);
+            std::string_view text(reinterpret_cast<const char *>(payload.data()), n);
             auto field = [&](std::string_view key) {
                 auto pos = text.find(key);
                 check(pos != text.npos);
@@ -239,26 +239,26 @@ class Image {
         throw std::runtime_error("No CHD data track. Select a CD with ISO9660 data.");
     }
 
-    void v4Map(std::vector<Hunk> &map) {
-        auto entries = read(108, map.size() * 16);
-        for (size_t i = 0; i < map.size(); ++i) {
+    void v4Map(std::vector<Hunk> &hunks) {
+        auto entries = read(108, static_cast<unsigned>(hunks.size() * 16));
+        for (size_t i = 0; i < hunks.size(); ++i) {
             View entry = View(entries).subspan(i * 16, 16);
             auto off = be(entry, 0, 8);
-            unsigned bytes = be(entry, 12, 2) | (unsigned(entry[14]) << 16);
+            unsigned bytes = static_cast<unsigned>(be(entry, 12, 2)) | (unsigned(entry[14]) << 16);
             switch (entry[15] & 15) {
             case 1:
                 check(bytes && bytes <= size);
-                map[i] = {off, bytes, 0};
+                hunks[i] = {off, bytes, 0};
                 break;
             case 2:
-                map[i] = {off, size, raw};
+                hunks[i] = {off, size, raw};
                 break;
             case 3:
-                map[i] = {off, 0, mini};
+                hunks[i] = {off, 0, mini};
                 break;
             case 4:
                 check(off < i);
-                map[i] = map[off];
+                hunks[i] = hunks[off];
                 break;
             default:
                 check(false);
@@ -266,27 +266,27 @@ class Image {
         }
     }
 
-    void v5Map(std::vector<Hunk> &map, uint64_t at) {
+    void v5Map(std::vector<Hunk> &hunks, uint64_t at) {
         check(at >= 124);
         if (!codecs[0]) {
-            auto entries = read(at, map.size() * 4);
-            for (size_t i = 0; i < map.size(); ++i) {
+            auto entries = read(at, static_cast<unsigned>(hunks.size() * 4));
+            for (size_t i = 0; i < hunks.size(); ++i) {
                 auto index = be(entries, i * 4, 4);
-                map[i] = index ? Hunk{index * size, size, raw} : Hunk{0, 0, mini};
+                hunks[i] = index ? Hunk{index * size, size, raw} : Hunk{0, 0, mini};
             }
             return;
         }
         auto head = read(at, 16);
-        auto bytes = be(head, 0, 4);
-        check(bytes <= 64 + map.size() * 12);
-        compressedMap(map, head, read(at + 16, bytes), size);
+        auto bytes = static_cast<unsigned>(be(head, 0, 4));
+        check(bytes <= 64 + hunks.size() * 12);
+        compressedMap(hunks, head, read(at + 16, bytes), size);
     }
 
     unsigned unpack(Hunk h, Bytes &out) {
         out.resize(size);
         if (h.codec == mini) {
             for (size_t j = 0; j < size; ++j)
-                out[j] = h.offset >> (56 - 8 * (j % 8));
+                out[j] = static_cast<uint8_t>(h.offset >> (56 - 8 * (j % 8)));
             return frame;
         }
         if (h.codec == raw) {
@@ -329,13 +329,13 @@ class Image {
         auto version = be(head, 12, 4);
         bool v4 = version == 4;
         check((v4 || version == 5) && be(head, 8, 4) == (v4 ? 108 : 124));
-        size = be(head, v4 ? 44 : 56, 4);
+        size = static_cast<unsigned>(be(head, v4 ? 44 : 56, 4));
         auto logical = be(head, v4 ? 28 : 32, 8);
         // Bound untrusted expansion to a CD and a single decoder dictionary.
         check(size && size <= 1048576 && size % frame == 0);
         check(logical && logical % frame == 0 && logical / frame <= 100 * 60 * 75);
         frames = size / frame;
-        data = track(be(head, v4 ? 36 : 48, 8), logical / frame);
+        data = track(be(head, v4 ? 36 : 48, 8), static_cast<unsigned>(logical / frame));
         map.resize((logical + size - 1) / size);
         if (v4) {
             check(be(head, 24, 4) == map.size() && be(head, 20, 4) <= 2 && !(head[19] & 1));
@@ -344,7 +344,7 @@ class Image {
         } else {
             check(be(head, 60, 4) == frame);
             for (unsigned i = 0; i < 4; ++i)
-                codecs[i] = be(head, 16 + i * 4, 4);
+                codecs[i] = static_cast<unsigned>(be(head, 16 + i * 4, 4));
             v5Map(map, be(head, 40, 8));
         }
         return true;

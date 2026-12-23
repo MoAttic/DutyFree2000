@@ -24,12 +24,10 @@ add_library(df_tools STATIC
   tools/df_release.cpp)
 target_include_directories(df_tools PUBLIC tools code packaging/native)
 target_link_libraries(df_tools PUBLIC df_elf dfs_qcommon df_chd_codecs PRIVATE df_shimmy nlohmann_json::nlohmann_json ZLIB::ZLIB)
-dfs_house(df_tools)
 
 add_executable(df_tool tools/df_tool.cpp)
 target_link_libraries(df_tool PRIVATE df_tools)
 target_compile_definitions(df_tool PRIVATE DF_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-dfs_house(df_tool)
 
 include(cmake/promoter.cmake)
 dfs_house(df_check_promoted)

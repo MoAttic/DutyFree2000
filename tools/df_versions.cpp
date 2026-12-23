@@ -54,8 +54,9 @@ constexpr uint32_t kMaxDirectoryBytes = 16777216;
 std::string trim_ws(std::string_view s) {
     constexpr std::string_view kSpace = " \t\r\n";
     size_t a = s.find_first_not_of(kSpace);
-    if (a == std::string_view::npos)
+    if (a == std::string_view::npos) {
         return std::string();
+    }
     size_t b = s.find_last_not_of(kSpace);
     return std::string(s.substr(a, b - a + 1));
 }
@@ -63,11 +64,13 @@ std::string trim_ws(std::string_view s) {
 /** The boot file that a BOOT2 value names after its cdrom0: prefix, or the whole value. */
 std::string boot_file_name(const std::string &v) {
     size_t cd = to_lower_ascii(v).find(kCdromPrefix);
-    if (cd == std::string::npos)
+    if (cd == std::string::npos) {
         return to_upper_ascii(v);
+    }
     size_t start = cd + kCdromPrefix.size();
-    if (start >= v.size() || (v[start] != '\\' && v[start] != '/'))
+    if (start >= v.size() || (v[start] != '\\' && v[start] != '/')) {
         return to_upper_ascii(v);
+    }
     std::string tail = v.substr(start + 1);
     return to_upper_ascii(tail.substr(0, tail.find_first_of(kBootFileEnd)));
 }
@@ -75,17 +78,21 @@ std::string boot_file_name(const std::string &v) {
 /** The binary file that a cue FILE line names when the line is one and the file exists. */
 std::optional<fs::path> cue_file_target(const std::string &trimmed, const fs::path &base_dir) {
     if (trimmed.size() < kCueFileLineMin ||
-        to_upper_ascii(trimmed.substr(0, kCueFileKeyword.size())) != kCueFileKeyword)
+        to_upper_ascii(trimmed.substr(0, kCueFileKeyword.size())) != kCueFileKeyword) {
         return std::nullopt;
+    }
     size_t q1 = trimmed.find('"');
-    if (q1 == std::string::npos)
+    if (q1 == std::string::npos) {
         return std::nullopt;
+    }
     size_t q2 = trimmed.find('"', q1 + 1);
-    if (q2 == std::string::npos)
+    if (q2 == std::string::npos) {
         return std::nullopt;
+    }
     fs::path cand = base_dir / trimmed.substr(q1 + 1, q2 - q1 - 1);
-    if (!fs::is_regular_file(cand))
+    if (!fs::is_regular_file(cand)) {
         return std::nullopt;
+    }
     return cand;
 }
 
@@ -93,8 +100,9 @@ std::optional<fs::path> cue_file_target(const std::string &trimmed, const fs::pa
 std::pair<uint32_t, uint32_t> image_layout(const uint8_t *head, std::streamsize got) {
     bool raw = got >= static_cast<std::streamsize>(kRawHeaderBytes) &&
                std::memcmp(head, kSyncPattern, sizeof kSyncPattern) == 0;
-    if (!raw)
+    if (!raw) {
         return {kIsoSectorBytes, 0};
+    }
     return {kRawSectorBytes, (head[kModeByteIndex] == 1) ? kMode1UserOffset : kMode2UserOffset};
 }
 
@@ -116,8 +124,9 @@ std::string sha256_hex(const void *data, size_t size) {
 
 std::string sha256_file(const fs::path &path) {
     std::ifstream in(path, std::ios::binary);
-    if (!in)
+    if (!in) {
         throw std::runtime_error("cannot open file for sha256: " + path.string());
+    }
     std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)),
                              std::istreambuf_iterator<char>());
     return sha256_hex(buf.data(), buf.size());
@@ -126,8 +135,9 @@ std::string sha256_file(const fs::path &path) {
 std::string to_upper_ascii(std::string_view s) {
     std::string out(s);
     for (char &c : out) {
-        if (c >= 'a' && c <= 'z')
+        if (c >= 'a' && c <= 'z') {
             c = static_cast<char>(c - 'a' + 'A');
+        }
     }
     return out;
 }
@@ -135,16 +145,18 @@ std::string to_upper_ascii(std::string_view s) {
 std::string to_lower_ascii(std::string_view s) {
     std::string out(s);
     for (char &c : out) {
-        if (c >= 'A' && c <= 'Z')
+        if (c >= 'A' && c <= 'Z') {
             c = static_cast<char>(c - 'A' + 'a');
+        }
     }
     return out;
 }
 
 std::vector<VersionInfo> load_versions(const fs::path &path) {
     std::ifstream in(path);
-    if (!in)
+    if (!in) {
         throw std::runtime_error("cannot open versions registry: " + path.string());
+    }
     nlohmann::ordered_json root = nlohmann::ordered_json::parse(in);
     const auto &vers = root.at("versions");
     std::vector<VersionInfo> out;
@@ -167,8 +179,9 @@ std::vector<VersionInfo> load_versions(const fs::path &path) {
 const VersionInfo *find_version_by_id(const std::vector<VersionInfo> &versions,
                                       std::string_view id) {
     for (const auto &v : versions) {
-        if (v.id == id)
+        if (v.id == id) {
             return &v;
+        }
     }
     return nullptr;
 }
@@ -177,8 +190,9 @@ const VersionInfo *detect_version_by_sha256(const std::vector<VersionInfo> &vers
                                             std::string_view digest) {
     std::string low = to_lower_ascii(digest);
     for (const auto &v : versions) {
-        if (to_lower_ascii(v.sha256) == low)
+        if (to_lower_ascii(v.sha256) == low) {
             return &v;
+        }
     }
     return nullptr;
 }
@@ -192,8 +206,9 @@ std::map<std::string, std::string> parse_system_cnf(std::string_view text) {
             (nl == std::string_view::npos) ? text.substr(pos) : text.substr(pos, nl - pos);
         pos = (nl == std::string_view::npos) ? text.size() : nl + 1;
         size_t eq = line.find('=');
-        if (eq == std::string_view::npos)
+        if (eq == std::string_view::npos) {
             continue;
+        }
         std::string k = to_upper_ascii(trim_ws(line.substr(0, eq)));
         std::string v = trim_ws(line.substr(eq + 1));
         if (k == kBootKey) {
@@ -218,17 +233,20 @@ std::vector<std::string> candidate_disc_ids(const std::vector<VersionInfo> &vers
 fs::path resolve_cue_bin(const fs::path &cue_path) {
     fs::path base_dir = fs::absolute(cue_path).parent_path();
     std::ifstream in(cue_path);
-    if (!in)
+    if (!in) {
         throw std::runtime_error("cannot locate binary for cue sheet " + cue_path.string());
+    }
     std::string line;
     while (std::getline(in, line)) {
-        if (auto target = cue_file_target(trim_ws(line), base_dir))
+        if (auto target = cue_file_target(trim_ws(line), base_dir)) {
             return *target;
+        }
     }
     fs::path sib = cue_path;
     sib.replace_extension(".bin");
-    if (fs::is_regular_file(sib))
+    if (fs::is_regular_file(sib)) {
         return sib;
+    }
     throw std::runtime_error("cannot locate binary for cue sheet " + cue_path.string());
 }
 
@@ -247,8 +265,9 @@ std::string generate_versions_inc(const std::vector<VersionInfo> &versions) {
 
 IsoReader::IsoReader(const fs::path &image_path) {
     file_.open(image_path, std::ios::binary);
-    if (!file_)
+    if (!file_) {
         throw std::runtime_error("cannot open disc image: " + image_path.string());
+    }
     file_.seekg(0, std::ios::end);
     uint64_t total_size = static_cast<uint64_t>(file_.tellg());
     file_.seekg(0, std::ios::beg);
@@ -277,8 +296,9 @@ void IsoReader::init() {
 }
 
 std::vector<uint8_t> IsoReader::read_sector(uint32_t lba) {
-    if (lba >= sectors_)
+    if (lba >= sectors_) {
         throw std::runtime_error("ISO sector exceeds image");
+    }
     if (chd_) {
         std::vector<uint8_t> buf;
         buf.reserve(kIsoSectorBytes);
@@ -286,22 +306,25 @@ std::vector<uint8_t> IsoReader::read_sector(uint32_t lba) {
             buf.insert(buf.end(), reinterpret_cast<const uint8_t *>(block),
                        reinterpret_cast<const uint8_t *>(block) + count);
         });
-        if (buf.size() != kIsoSectorBytes)
+        if (buf.size() != kIsoSectorBytes) {
             throw std::runtime_error("Truncated ISO sector");
+        }
         return buf;
     }
     std::vector<uint8_t> buf(kIsoSectorBytes);
     file_.seekg(static_cast<std::streamoff>(static_cast<uint64_t>(lba) * sector_size_ + user_off_));
     file_.read(reinterpret_cast<char *>(buf.data()), kIsoSectorBytes);
-    if (file_.gcount() != kIsoSectorBytes)
+    if (file_.gcount() != kIsoSectorBytes) {
         throw std::runtime_error("Truncated ISO sector");
+    }
     return buf;
 }
 
 std::vector<uint8_t> IsoReader::read_extent(uint32_t lba, uint32_t size) {
     uint64_t count = (static_cast<uint64_t>(size) + kIsoSectorBytes - 1) / kIsoSectorBytes;
-    if (static_cast<uint64_t>(lba) + count > sectors_)
+    if (static_cast<uint64_t>(lba) + count > sectors_) {
         throw std::runtime_error("ISO extent exceeds image");
+    }
     if (chd_) {
         std::vector<uint8_t> out;
         out.reserve(size);
@@ -309,8 +332,9 @@ std::vector<uint8_t> IsoReader::read_extent(uint32_t lba, uint32_t size) {
             out.insert(out.end(), reinterpret_cast<const uint8_t *>(block),
                        reinterpret_cast<const uint8_t *>(block) + n);
         });
-        if (out.size() != size)
+        if (out.size() != size) {
             throw std::runtime_error("Truncated ISO extent");
+        }
         return out;
     }
     std::vector<uint8_t> out(count * kIsoSectorBytes);
@@ -355,12 +379,14 @@ void IsoReader::visit_record(const uint8_t *rec, const std::string &prefix, int 
         static_cast<uint64_t>(elba) + extent_sectors > sectors_) {
         throw std::runtime_error("Invalid ISO directory record extent");
     }
-    if (nlen == 1 && (rec[kRecNameOffset] == 0 || rec[kRecNameOffset] == 1))
+    if (nlen == 1 && (rec[kRecNameOffset] == 0 || rec[kRecNameOffset] == 1)) {
         return;
+    }
     std::string name(reinterpret_cast<const char *>(rec + kRecNameOffset), nlen);
     size_t semi = name.find(';');
-    if (semi != std::string::npos)
+    if (semi != std::string::npos) {
         name.resize(semi);
+    }
     if (rec[kRecFlagsOffset] & kRecDirectoryFlag) {
         walk(elba, esz, prefix + name + "/", depth + 1, visited);
     } else {

@@ -13,6 +13,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -25,8 +26,8 @@ namespace df {
 
 namespace {
 
-constexpr size_t kMaxEntry = 64u * 1024u * 1024u;
-constexpr size_t kMaxDirectory = 8u * 1024u * 1024u;
+constexpr size_t kMaxEntry = 64UL * 1024UL * 1024UL;
+constexpr size_t kMaxDirectory = 8UL * 1024UL * 1024UL;
 
 /** The texture name and the symbol name of one font. */
 struct FontName {
@@ -193,8 +194,9 @@ std::string hex_name(const std::string &prefix, uint32_t addr) {
 /** Inflates a gzip stream and checks that it yields exactly the expected byte count. */
 std::vector<uint8_t> inflate_gzip_exact(std::span<const uint8_t> src, size_t expected) {
     z_stream zs{};
-    if (inflateInit2(&zs, kGzipWrapperBits + MAX_WBITS) != Z_OK)
+    if (inflateInit2(&zs, kGzipWrapperBits + MAX_WBITS) != Z_OK) {
         throw std::runtime_error("zlib init failed");
+    }
     std::vector<uint8_t> out(expected + 1);
     zs.next_in = const_cast<Bytef *>(src.data());
     zs.avail_in = static_cast<uInt>(src.size());
@@ -234,18 +236,20 @@ std::vector<uint8_t> encode_string_table(const std::vector<std::string> &strings
 
 /** Encodes widgets from their packed source form into the archive form. */
 std::vector<uint8_t> encode_widget_table(std::span<const uint8_t> items) {
-    if ((items.size() % kWidgetBytes) != 0)
+    if ((items.size() % kWidgetBytes) != 0) {
         throw std::runtime_error("Invalid widget table size");
+    }
     size_t count = items.size() / kWidgetBytes;
     std::vector<uint8_t> out;
     append_u32_le(out, static_cast<uint32_t>(count));
     for (size_t i = 0; i < count; ++i) {
         const uint8_t *p = &items[i * kWidgetBytes];
         for (const WidgetField &field : kWidgetFields) {
-            if (field.wide)
+            if (field.wide) {
                 append_u32_le(out, read_u32_le(p + field.offset));
-            else
+            } else {
                 append_u16_le(out, read_u16_le(p + field.offset));
+            }
         }
     }
     return out;
@@ -255,18 +259,22 @@ std::vector<uint8_t> encode_widget_table(std::span<const uint8_t> items) {
 std::vector<SymRow> read_symbol_rows(const fs::path &symbols_path, const std::string &version) {
     std::vector<SymRow> symbols;
     std::ifstream in(symbols_path);
-    if (!in)
+    if (!in) {
         throw std::runtime_error("cannot open " + symbols_path.string());
+    }
     std::string line;
     const std::string prefix = version + "\t";
     while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r')
+        if (!line.empty() && line.back() == '\r') {
             line.pop_back();
-        if (line.rfind(prefix, 0) != 0)
+        }
+        if (line.rfind(prefix, 0) != 0) {
             continue;
+        }
         std::vector<std::string> f = split_tab_fields(line);
-        if (f.size() != kSymbolColumns)
+        if (f.size() != kSymbolColumns) {
             continue;
+        }
         symbols.push_back(
             SymRow{f[kColKind], f[kColName],
                    static_cast<uint32_t>(std::stoul(f[kColAddr], nullptr, kHexBase)),
@@ -279,10 +287,11 @@ std::vector<SymRow> read_symbol_rows(const fs::path &symbols_path, const std::st
 SymbolIndex index_symbols(const std::vector<SymRow> &symbols) {
     SymbolIndex index;
     for (const auto &s : symbols) {
-        if (s.kind == kDataKind)
+        if (s.kind == kDataKind) {
             index.tables[s.name] = {s.addr, s.size};
-        else if (s.kind == "items")
+        } else if (s.kind == "items") {
             index.items_at[s.addr] = s.size;
+        }
     }
     return index;
 }
@@ -293,8 +302,9 @@ UiRecord build_font(const Elf &elf, const SymbolIndex &index, const uint8_t *p, 
     uint32_t extra = word_at(p, kFontExtra);
     uint32_t grid = word_at(p, kFontGrid);
     auto [addr, sz] = index.tables.at(kFonts[font].symbol);
-    if (addr != glyphs || (sz % kGlyphBytes) != 0)
+    if (addr != glyphs || (sz % kGlyphBytes) != 0) {
         throw std::runtime_error("Unexpected font glyph table");
+    }
     std::vector<uint8_t> metrics;
     append_u32_le(metrics, word_at(p, kFontHeight));
     append_u32_le(metrics, word_at(p, kFontLineHeight));
@@ -312,8 +322,9 @@ std::vector<UiRecord> collect_fonts(const Elf &elf, const SymbolIndex &index) {
     auto [f_addr, f_size] = index.tables.at("fonts");
     auto font_table = elf.view(f_addr, f_size);
     std::vector<UiRecord> out;
-    for (size_t i = 0; i < kFonts.size() && (i + 1) * kFontRecordBytes <= font_table.size(); ++i)
+    for (size_t i = 0; i < kFonts.size() && (i + 1) * kFontRecordBytes <= font_table.size(); ++i) {
         out.push_back(build_font(elf, index, &font_table[i * kFontRecordBytes], i));
+    }
     return out;
 }
 
@@ -329,23 +340,28 @@ bool can_continue_string(uint8_t c) {
 
 /** Finds the end of the terminated string that starts at the index, or returns none. */
 std::optional<size_t> string_end_at(std::span<const uint8_t> rod, size_t index) {
-    if (index != 0 && rod[index - 1] != 0)
+    if (index != 0 && rod[index - 1] != 0) {
         return std::nullopt;
-    if (!can_open_string(rod[index]))
+    }
+    if (!can_open_string(rod[index])) {
         return std::nullopt;
+    }
     size_t end = index + 1;
-    while (end < rod.size() && can_continue_string(rod[end]))
+    while (end < rod.size() && can_continue_string(rod[end])) {
         ++end;
-    if (end < rod.size() && rod[end] == 0)
+    }
+    if (end < rod.size() && rod[end] == 0) {
         return end;
+    }
     return std::nullopt;
 }
 
 /** Builds one string record for every terminated printable string of the read-only data. */
 std::vector<UiRecord> collect_rodata_strings(const std::vector<uint8_t> &elf_bytes,
                                              const ElfSection &rodata) {
-    if (static_cast<uint64_t>(rodata.offset) + rodata.size > elf_bytes.size())
+    if (static_cast<uint64_t>(rodata.offset) + rodata.size > elf_bytes.size()) {
         throw std::runtime_error("Invalid .rodata bounds");
+    }
     std::span<const uint8_t> rod(elf_bytes.data() + rodata.offset, rodata.size);
     std::vector<UiRecord> out;
     size_t i = 0;
@@ -369,14 +385,17 @@ std::optional<UiRecord> build_language(const Elf &elf, const SymbolIndex &index,
     auto [addr, size] = index.tables.at(lang);
     auto view = elf.view(addr, size);
     std::vector<uint32_t> ptrs;
-    for (size_t i = 0; i + kWordBytes <= view.size(); i += kWordBytes)
+    for (size_t i = 0; i + kWordBytes <= view.size(); i += kWordBytes) {
         ptrs.push_back(read_u32_le(&view[i]));
-    if (std::all_of(ptrs.begin(), ptrs.end(), [](uint32_t p) { return p == 0; }))
+    }
+    if (std::all_of(ptrs.begin(), ptrs.end(), [](uint32_t p) { return p == 0; })) {
         return std::nullopt;
+    }
     std::vector<std::string> strings;
     strings.reserve(ptrs.size());
-    for (uint32_t p : ptrs)
+    for (uint32_t p : ptrs) {
         strings.push_back(elf.string_at(p));
+    }
     return UiRecord{kKindString, std::string("language/") + lang, encode_string_table(strings)};
 }
 
@@ -384,29 +403,34 @@ std::optional<UiRecord> build_language(const Elf &elf, const SymbolIndex &index,
 std::vector<UiRecord> collect_strings(const Elf &elf, const std::vector<uint8_t> &elf_bytes,
                                       const std::string &version, const SymbolIndex &index) {
     const ElfSection *rodata = elf.section(".rodata");
-    if (!rodata)
+    if (!rodata) {
         throw std::runtime_error("Missing ELF read-only data");
-    if (version == "us-1.1")
+    }
+    if (version == "us-1.1") {
         return collect_rodata_strings(elf_bytes, *rodata);
+    }
     std::vector<UiRecord> out;
     for (const char *lang : kLanguages) {
-        if (auto record = build_language(elf, index, lang))
+        if (auto record = build_language(elf, index, lang)) {
             out.push_back(std::move(*record));
+        }
     }
     return out;
 }
 
 /** Builds the record of a static layout and the widget table that follows its header. */
 UiRecord build_layout(const Elf &elf, const SymbolIndex &index, const SymRow &s) {
-    if (s.size != kLayoutHeaderBytes)
+    if (s.size != kLayoutHeaderBytes) {
         throw std::runtime_error("Unexpected static layout header");
+    }
     auto hdr = elf.view(s.addr, s.size);
     uint32_t waddr = s.addr + s.size;
     std::vector<uint8_t> payload(hdr.begin(), hdr.end());
     std::span<const uint8_t> witems;
     if (s.name.find("_menu") != std::string::npos) {
-        if (auto it = index.items_at.find(waddr); it != index.items_at.end())
+        if (auto it = index.items_at.find(waddr); it != index.items_at.end()) {
             witems = elf.view(waddr, it->second);
+        }
     }
     append_bytes(payload, encode_widget_table(witems));
     return UiRecord{kKindLayout, hex_name("layout/" + s.name + "/", s.addr), std::move(payload)};
@@ -424,10 +448,11 @@ std::vector<UiRecord> collect_layouts(const Elf &elf, const SymbolIndex &index,
                                       const std::vector<SymRow> &symbols) {
     std::vector<UiRecord> out;
     for (const auto &s : symbols) {
-        if (s.kind == "layout")
+        if (s.kind == "layout") {
             out.push_back(build_layout(elf, index, s));
-        else if (s.kind == "items")
+        } else if (s.kind == "items") {
             out.push_back(build_items(elf, s));
+        }
     }
     return out;
 }
@@ -443,8 +468,9 @@ std::vector<UiRecord> extract_program_assets(const std::vector<uint8_t> &elf_byt
                                              const std::string &version,
                                              const fs::path &symbols_path) {
     Elf elf(elf_bytes);
-    if (!elf.section(".rodata"))
+    if (!elf.section(".rodata")) {
         throw std::runtime_error("Missing ELF read-only data");
+    }
     const std::vector<SymRow> symbols = read_symbol_rows(symbols_path, version);
     const SymbolIndex index = index_symbols(symbols);
     std::vector<UiRecord> out = collect_fonts(elf, index);
@@ -459,10 +485,12 @@ std::array<std::string, kQpmLineCount> read_qpm_lines(std::span<const uint8_t> d
     std::array<std::string, kQpmLineCount> lines;
     for (std::string &line : lines) {
         size_t nl = pos;
-        while (nl < scan_limit && data[nl] != '\n')
+        while (nl < scan_limit && data[nl] != '\n') {
             ++nl;
-        if (nl >= scan_limit)
+        }
+        if (nl >= scan_limit) {
             throw std::runtime_error("Truncated QPM header");
+        }
         line.assign(reinterpret_cast<const char *>(&data[pos]), nl - pos);
         pos = nl + 1;
     }
@@ -479,10 +507,12 @@ bool only_decimal(const std::string &s, size_t max_len) {
 void parse_qpm_dimensions(const std::string &line, QpmHeader &header) {
     std::istringstream ds(line);
     std::string w_str, h_str, extra;
-    if (!(ds >> w_str >> h_str) || (ds >> extra))
+    if (!(ds >> w_str >> h_str) || (ds >> extra)) {
         throw std::runtime_error(kBadQpmHeader);
-    if (!only_decimal(w_str, kQpmDimensionDigits) || !only_decimal(h_str, kQpmDimensionDigits))
+    }
+    if (!only_decimal(w_str, kQpmDimensionDigits) || !only_decimal(h_str, kQpmDimensionDigits)) {
         throw std::runtime_error(kBadQpmHeader);
+    }
     header.width = static_cast<uint32_t>(std::stoul(w_str));
     header.height = static_cast<uint32_t>(std::stoul(h_str));
     if (header.width == 0 || header.width > kQpmMaxDimension || header.height == 0 ||
@@ -496,8 +526,9 @@ std::vector<std::string> split_words(const std::string &line) {
     std::istringstream ls(line);
     std::vector<std::string> words;
     std::string tok;
-    while (ls >> tok)
+    while (ls >> tok) {
         words.push_back(tok);
+    }
     return words;
 }
 
@@ -505,8 +536,9 @@ std::vector<std::string> split_words(const std::string &line) {
 void parse_qpm_options(const std::string &magic, const std::vector<std::string> &opts,
                        QpmHeader &header) {
     if (magic == "Q6") {
-        if (opts.size() != 1 || opts[0] != kHeaderTerminator)
+        if (opts.size() != 1 || opts[0] != kHeaderTerminator) {
             throw std::runtime_error("Invalid Q6 header");
+        }
         return;
     }
     size_t want_len = (magic == "M8") ? kQpmMippedOptions : kQpmIndexedOptions;
@@ -515,10 +547,12 @@ void parse_qpm_options(const std::string &magic, const std::vector<std::string> 
         throw std::runtime_error("Invalid indexed QPM header");
     }
     header.colors = kQpmPaletteColors;
-    if (magic != "M8")
+    if (magic != "M8") {
         return;
-    if (!only_decimal(opts[kQpmLevelOption], kQpmLevelDigits))
+    }
+    if (!only_decimal(opts[kQpmLevelOption], kQpmLevelDigits)) {
         throw std::runtime_error("Invalid M8 level count");
+    }
     header.levels = static_cast<uint32_t>(std::stoul(opts[kQpmLevelOption]));
 }
 
@@ -527,12 +561,15 @@ QpmHeader parse_qpm_header(std::span<const uint8_t> data) {
     QpmHeader header;
     const auto lines = read_qpm_lines(data, header.pixel_offset);
     const std::string &magic = lines[0];
-    if (magic != "Q8" && magic != "M8" && magic != "Q6")
+    if (magic != "Q8" && magic != "M8" && magic != "Q6") {
         throw std::runtime_error(kBadQpmHeader);
+    }
     parse_qpm_dimensions(lines[1], header);
     parse_qpm_options(magic, split_words(lines[2]), header);
-    if (header.levels == 0 || header.levels > bit_length_u32(std::min(header.width, header.height)))
+    if (header.levels == 0 ||
+        header.levels > bit_length_u32(std::min(header.width, header.height))) {
         throw std::runtime_error("QPM mip levels exceed the image");
+    }
     return header;
 }
 
@@ -567,12 +604,14 @@ PackEntry parse_pack_entry(const uint8_t *rec, uint32_t start) {
 
 /** Reads the pack header and returns the start and the length of its directory. */
 std::pair<uint32_t, uint32_t> read_pack_directory_extent(const PackReader &read, size_t size) {
-    if (size < kPackHeaderBytes)
+    if (size < kPackHeaderBytes) {
         throw std::runtime_error(kBadPackDirectory);
+    }
     auto hdr = read(0, kPackHeaderBytes);
     if (hdr.size() != kPackHeaderBytes ||
-        std::memcmp(hdr.data(), kPackMagic.data(), kPackMagic.size()) != 0)
+        std::memcmp(hdr.data(), kPackMagic.data(), kPackMagic.size()) != 0) {
         throw std::runtime_error(kBadPackDirectory);
+    }
     uint32_t start = read_u32_le(&hdr[kDirStart]);
     uint32_t length = read_u32_le(&hdr[kDirLength]);
     if (start < kPackHeaderBytes || static_cast<uint64_t>(start) + length != size ||
@@ -585,8 +624,9 @@ std::pair<uint32_t, uint32_t> read_pack_directory_extent(const PackReader &read,
 /** Reads and decodes the texture of one pack entry. Names the entry in any failure. */
 std::vector<uint8_t> read_pack_texture(const PackReader &read, const PackEntry &entry) {
     auto raw = read(entry.offset, entry.stored);
-    if (entry.compressed)
+    if (entry.compressed) {
         raw = inflate_gzip_exact(raw, entry.unpacked);
+    }
     try {
         return decode_qpm_texture(raw);
     } catch (const std::exception &err) {
@@ -636,8 +676,9 @@ DiscImage open_disc_image(const fs::path &disc_path) {
     std::string ext = to_lower_ascii(disc_path.extension().string());
     if (ext == ".chd") {
         disc.chd = std::make_unique<chd::Image>(disc_path);
-        if (!disc.chd->prepare())
+        if (!disc.chd->prepare()) {
             throw std::runtime_error("Invalid CHD image: " + disc_path.string());
+        }
         disc.iso = std::make_unique<IsoReader>(*disc.chd);
         return disc;
     }
@@ -653,8 +694,9 @@ using DiscExtent = std::pair<uint32_t, uint32_t>;
 std::map<std::string, DiscExtent> disc_entries(const IsoReader &iso) {
     std::map<std::string, DiscExtent> entries;
     for (const auto &f : iso.files()) {
-        if (!entries.emplace(to_upper_ascii(f.path), DiscExtent{f.lba, f.size}).second)
+        if (!entries.emplace(to_upper_ascii(f.path), DiscExtent{f.lba, f.size}).second) {
             throw std::runtime_error("Duplicate ISO file names");
+        }
     }
     return entries;
 }
@@ -670,13 +712,15 @@ DiscProgram find_disc_program(IsoReader &iso, const std::map<std::string, DiscEx
                               const std::vector<VersionInfo> &versions) {
     for (const auto &v : versions) {
         auto it = entries.find(v.disc_id);
-        if (it == entries.end() || it->second.second != v.elf_size)
+        if (it == entries.end() || it->second.second != v.elf_size) {
             continue;
+        }
         auto candidate = iso.read_extent(it->second.first, it->second.second);
         const auto *matched =
             detect_version_by_sha256(versions, sha256_hex(candidate.data(), candidate.size()));
-        if (matched)
+        if (matched) {
             return DiscProgram{matched->id, std::move(candidate)};
+        }
     }
     throw std::runtime_error("Disc boot ELF does not match the version registry");
 }
@@ -684,8 +728,9 @@ DiscProgram find_disc_program(IsoReader &iso, const std::map<std::string, DiscEx
 /** Reads a byte range of a pack file from the disc extent that holds it. */
 std::vector<uint8_t> read_pak_range(IsoReader &iso, const DiscExtent &extent, size_t offset,
                                     size_t length) {
-    if (offset + length > extent.second)
+    if (offset + length > extent.second) {
         throw std::runtime_error("PAK read exceeds its ISO extent");
+    }
     uint32_t block = static_cast<uint32_t>(offset / kIsoSectorBytes);
     uint32_t local = static_cast<uint32_t>(offset % kIsoSectorBytes);
     auto raw = iso.read_extent(extent.first + block, local + static_cast<uint32_t>(length));
@@ -696,8 +741,9 @@ std::vector<uint8_t> read_pak_range(IsoReader &iso, const DiscExtent &extent, si
 void append_pack_records(IsoReader &iso, const std::map<std::string, DiscExtent> &entries,
                          std::set<std::string> &font_textures, std::vector<UiRecord> &records) {
     for (const auto &[path, extent] : entries) {
-        if (!path.ends_with(".PAK"))
+        if (!path.ends_with(".PAK")) {
             continue;
+        }
         PackReader reader = [&iso, pak = extent](size_t offset, size_t length) {
             return read_pak_range(iso, pak, offset, length);
         };
@@ -712,8 +758,9 @@ void append_pack_records(IsoReader &iso, const std::map<std::string, DiscExtent>
 /** The pack paths of the textures that every UI archive must hold for its fonts. */
 std::set<std::string> font_texture_paths() {
     std::set<std::string> names;
-    for (const FontName &font : kFonts)
+    for (const FontName &font : kFonts) {
         names.insert(std::string("textures/misc/") + font.texture + kQpmExtension);
+    }
     return names;
 }
 
@@ -731,8 +778,9 @@ void check_output_path(const fs::path &disc_path, const fs::path &output_path) {
 
 std::vector<uint8_t> decode_qpm_texture(std::span<const uint8_t> data) {
     const QpmHeader header = parse_qpm_header(data);
-    if (data.size() - header.pixel_offset != qpm_expected_bytes(header))
+    if (data.size() - header.pixel_offset != qpm_expected_bytes(header)) {
         throw std::runtime_error("QPM pixel or CLUT length differs from header");
+    }
     std::vector<uint8_t> out;
     out.reserve(kQpmOutputHeaderBytes + data.size() - header.pixel_offset);
     append_u32_le(out, header.width);
@@ -752,8 +800,9 @@ extract_pack_textures(const PackReader &read, size_t size) {
     std::vector<std::pair<std::string, std::vector<uint8_t>>> out;
     for (size_t off = 0; off < directory.size(); off += kPackEntryBytes) {
         PackEntry entry = parse_pack_entry(&directory[off], start);
-        if (!entry.name.ends_with(kQpmExtension) || entry.unpacked == 0)
+        if (!entry.name.ends_with(kQpmExtension) || entry.unpacked == 0) {
             continue;
+        }
         if (!seen.insert(entry.name).second || entry.unpacked > kMaxEntry ||
             entry.stored > kMaxEntry) {
             throw std::runtime_error("Invalid P4CK texture entry");
@@ -769,7 +818,7 @@ size_t write_ui_archive(const fs::path &disc_path, const fs::path &output_path,
     check_output_path(disc_path, output_path);
     fs::path parent = fs::absolute(output_path).parent_path();
     fs::create_directories(parent);
-    fs::path scratch = parent / (".tsui-tmp-" + std::to_string(std::rand()));
+    fs::path scratch = parent / (".tsui-tmp-" + std::to_string(std::random_device{}()));
     fs::create_directories(scratch);
     ScratchDir cleanup{scratch};
 
@@ -785,8 +834,9 @@ size_t write_ui_archive(const fs::path &disc_path, const fs::path &output_path,
 
     auto records =
         extract_program_assets(program.elf, program.version, data_dir / "ui_symbols.tsv");
-    if (!entries.count("PAK/MISC.PAK"))
+    if (!entries.count("PAK/MISC.PAK")) {
         throw std::runtime_error("Missing UI texture bank PAK/MISC.PAK");
+    }
     std::set<std::string> font_textures = font_texture_paths();
     append_pack_records(iso, entries, font_textures, records);
     if (!font_textures.empty()) {
