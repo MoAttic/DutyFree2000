@@ -104,7 +104,7 @@ role_android() {
 # Verification and release tools: the Android build tools for apksigner plus the packagers.
 role_release() {
     # xz-utils is the raw LZMA encoder the installer test uses to build its CHD fixtures.
-    install_packages cmake ninja-build g++ nlohmann-json3-dev zlib1g-dev ccache gh default-jdk-headless \
+    install_packages cmake ninja-build g++ nlohmann-json3-dev zlib1g-dev ccache default-jdk-headless \
         xz-utils
     if [ ! -d "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS" ]; then
         android_sdk "build-tools;${ANDROID_BUILD_TOOLS}"

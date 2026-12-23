@@ -14,6 +14,7 @@ on:
       - 'CMakePresets.json'
       - 'port.json'
       - '.recomp.json'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
       tag:
@@ -43,13 +44,28 @@ jobs:
       should_release: ${{ steps.resolve.outputs.should_release }}
     steps:
       - name: Install checkout tools
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git gh
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Trust the workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install the pinned GitHub CLI
+        env:
+          GH_VERSION: 2.108.0
+          GH_SHA256: 09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/gh.tar.gz" \
+            "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz"
+          echo "${GH_SHA256}  $RUNNER_TEMP/gh.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gh"
+          tar -xzf "$RUNNER_TEMP/gh.tar.gz" -C "$RUNNER_TEMP/gh"
+          install -m 0755 "$RUNNER_TEMP/gh/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh
+          gh --version
+          gh attestation verify --help > /dev/null
       - name: Resolve release tag
         id: resolve
         env:
@@ -116,13 +132,28 @@ jobs:
       attestations: write
     steps:
       - name: Install checkout tools
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git gh unzip
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Trust the workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install the pinned GitHub CLI
+        env:
+          GH_VERSION: 2.108.0
+          GH_SHA256: 09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/gh.tar.gz" \
+            "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz"
+          echo "${GH_SHA256}  $RUNNER_TEMP/gh.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gh"
+          tar -xzf "$RUNNER_TEMP/gh.tar.gz" -C "$RUNNER_TEMP/gh"
+          install -m 0755 "$RUNNER_TEMP/gh/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh
+          gh --version
+          gh attestation verify --help > /dev/null
       - name: Cache ccache
         uses: actions/cache@v4
         with:
