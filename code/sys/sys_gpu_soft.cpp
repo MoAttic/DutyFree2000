@@ -353,7 +353,7 @@ void blend_constant(const DrawContext &ctx, size_t index) {
     const GpuPipeline &p = *ctx.pipeline;
     const uint32_t old = ctx.color->color[index];
     uint32_t out = 0;
-    const bool write[4] = {p.mask.r, p.mask.g, p.mask.b, p.mask.a};
+    const bool write[kRgbChannelCount] = {p.mask.r, p.mask.g, p.mask.b};
     for (uint32_t c = 0; c < kRgbChannelCount; ++c) {
         const uint32_t shift = c * kGreenShiftBits;
         if (!write[c]) {
@@ -364,7 +364,7 @@ void blend_constant(const DrawContext &ctx, size_t index) {
         const float v = blend_channel(p.blend.equation, ctx.source_term[c], weighted);
         out |= to_byte(v) << shift;
     }
-    out |= write[3] ? ctx.alpha_bits : (old & kOpaqueAlphaMask);
+    out |= p.mask.a ? ctx.alpha_bits : (old & kOpaqueAlphaMask);
     ctx.color->color[index] = out;
 }
 
