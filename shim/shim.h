@@ -15,6 +15,7 @@ void shim_syscall(int, const std::string &);
 // kernel.cpp: threads, semaphores, alarms, interrupts, the clock
 uint64_t k_now_ns();
 void k_set_vblank_ns(uint64_t ns);
+void k_exclude_host_menu_time(uint64_t ns); // host time the guest clock must not count
 void k_init();
 void k_shutdown();
 bool k_syscall(const std::string &name, R5900Context *c); // true when served

@@ -117,7 +117,13 @@ template <class Fn> bool bind_optional(Fn &slot, GlLoader loader, const std::str
 struct GlApi {
     // The rows of the function lists hold types and parameter lists, which no parenthesis can wrap.
     // NOLINTBEGIN(bugprone-macro-parentheses)
+    // 32-bit Windows GL drivers export stdcall entry points, so a plain function pointer would
+    // unbalance the stack on the first call. Every other target has one convention.
+#if defined(_WIN32) && !defined(_WIN64)
+#define DFS_GL_DECLARE(ret, name, params) ret(__stdcall *name) params = nullptr;
+#else
 #define DFS_GL_DECLARE(ret, name, params) ret(*name) params = nullptr;
+#endif
     DFS_GL_FUNCTIONS(DFS_GL_DECLARE)
     DFS_GL_TIMER_FUNCTIONS(DFS_GL_DECLARE)
 #undef DFS_GL_DECLARE

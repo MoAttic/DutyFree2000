@@ -12,20 +12,24 @@
 #include <unistd.h>
 #endif
 /**
- * Every unit test has a hard budget of 100 ms of CPU time. A build under the address sanitizer runs
- * the same code several times slower, so its budget grows by the same factor.
+ * Every unit test has a hard budget of 100 ms of CPU time on an optimized build. A build under the
+ * address sanitizer and a build without optimization run the same code several times slower, which
+ * a shared CI runner stretches further, so their budget grows by the same factor.
  */
-#if defined(__SANITIZE_ADDRESS__)
-inline constexpr long kTestBudgetUs = 100000 * 5;
+inline constexpr long kBudgetUs = 100000;
+inline constexpr long kSlowBuildFactor = 5;
+#if defined(__SANITIZE_ADDRESS__) || !defined(__OPTIMIZE__)
+inline constexpr bool kSlowBuild = true;
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer)
-inline constexpr long kTestBudgetUs = 100000 * 5;
+inline constexpr bool kSlowBuild = true;
 #else
-inline constexpr long kTestBudgetUs = 100000;
+inline constexpr bool kSlowBuild = false;
 #endif
 #else
-inline constexpr long kTestBudgetUs = 100000;
+inline constexpr bool kSlowBuild = false;
 #endif
+inline constexpr long kTestBudgetUs = kSlowBuild ? kBudgetUs * kSlowBuildFactor : kBudgetUs;
 inline int g_test_failures = 0;
 #define CHECK(cond)                                                                                \
     do {                                                                                           \

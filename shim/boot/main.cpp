@@ -194,8 +194,6 @@ static dfs::renderer::ReturnToParent guest_options_page(OptionsContext context) 
     tabs.timer = 0;
     return [address, tabs] { std::memcpy(ram_ptr(address), &tabs, sizeof(tabs)); };
 }
-
-void k_exclude_host_menu_time(uint64_t ns);
 #endif
 
 /** Calls the call trace records before it stops. */

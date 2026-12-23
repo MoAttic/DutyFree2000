@@ -146,21 +146,24 @@ void build_guest_context(Thread *t, uint32_t arg) {
     setr(t->ctx, kRegRa, 0);
 }
 
+#if defined(_WIN32)
+/** The entry of a thread fiber. Windows names the calling convention of a fiber start routine,
+ *  which differs from the C++ default on 32-bit x86, so a lambda cannot stand in for it. */
+void WINAPI fiber_entry(void *data) {
+    const uint64_t p = pointer_token(data);
+    try {
+        thread_main(unsigned(p), unsigned(p >> kHalfPointerBits));
+    } catch (...) {
+        worker_error = std::current_exception();
+        SwitchToFiber(g_main.fiber);
+    }
+}
+#endif
+
 /** Makes the host fiber, worker or context that runs the thread. False when the host refuses. */
 bool create_host_context(Thread *t) {
 #if defined(_WIN32)
-    t->fiber = CreateFiberEx(
-        0, kHostStackBytes, FIBER_FLAG_FLOAT_SWITCH,
-        [](void *data) {
-            const uint64_t p = pointer_token(data);
-            try {
-                thread_main(unsigned(p), unsigned(p >> kHalfPointerBits));
-            } catch (...) {
-                worker_error = std::current_exception();
-                SwitchToFiber(g_main.fiber);
-            }
-        },
-        t);
+    t->fiber = CreateFiberEx(0, kHostStackBytes, FIBER_FLAG_FLOAT_SWITCH, fiber_entry, t);
     return t->fiber != nullptr;
 #elif defined(__ANDROID__)
     t->worker = std::thread([t] {
