@@ -110,13 +110,16 @@ uint32_t field_at(const uint8_t *record, size_t index) {
 
 /** Reads the zero terminated string at a file offset. Throws when no terminator follows. */
 std::string cstr_at(const std::vector<uint8_t> &data, size_t offset) {
-    if (offset >= data.size())
+    if (offset >= data.size()) {
         throw std::runtime_error("Unterminated ELF string");
+    }
     size_t end = offset;
-    while (end < data.size() && data[end] != 0)
+    while (end < data.size() && data[end] != 0) {
         ++end;
-    if (end >= data.size())
+    }
+    if (end >= data.size()) {
         throw std::runtime_error("Unterminated ELF string");
+    }
     return std::string(reinterpret_cast<const char *>(&data[offset]), end - offset);
 }
 
@@ -125,8 +128,9 @@ void check_identity(const std::vector<uint8_t> &data) {
     bool ok = data.size() >= kHeaderBytes && data[0] == kMagicByte && data[1] == 'E' &&
               data[2] == 'L' && data[kThirdByte] == 'F' && data[kClassIndex] == kClass32 &&
               data[kDataIndex] == kDataLittleEndian;
-    if (!ok)
+    if (!ok) {
         throw std::runtime_error("not an ELF32 little endian file");
+    }
 }
 
 /** Reads the table locations and counts of the ELF header. */
@@ -161,16 +165,18 @@ ElfSegment read_segment(const uint8_t *p, size_t file_size) {
     seg.align = field_at(p, kSegAlign);
     bool load_overflows =
         seg.filesz > seg.memsz || static_cast<uint64_t>(seg.offset) + seg.filesz > file_size;
-    if (seg.type == kLoadSegment && load_overflows)
+    if (seg.type == kLoadSegment && load_overflows) {
         throw std::runtime_error("Invalid ELF load extent");
+    }
     return seg;
 }
 
 /** Reads the program header table. */
 std::vector<ElfSegment> read_segments(const std::vector<uint8_t> &data, const ElfHeader &hdr) {
     std::vector<ElfSegment> segments;
-    if (hdr.phnum == 0)
+    if (hdr.phnum == 0) {
         return segments;
+    }
     if (hdr.phentsize < kProgramHeaderBytes ||
         table_overflows(hdr.phoff, hdr.phnum, hdr.phentsize, data.size())) {
         throw std::runtime_error("Invalid ELF program header table");
@@ -202,8 +208,9 @@ ElfSection read_section(const uint8_t *p) {
 /** Reads the section header table and resolves every section name. */
 std::vector<ElfSection> read_sections(const std::vector<uint8_t> &data, const ElfHeader &hdr) {
     std::vector<ElfSection> sections;
-    if (hdr.shnum == 0)
+    if (hdr.shnum == 0) {
         return sections;
+    }
     if (hdr.shentsize < kSectionHeaderBytes ||
         table_overflows(hdr.shoff, hdr.shnum, hdr.shentsize, data.size())) {
         throw std::runtime_error("Invalid ELF section header table");
@@ -212,11 +219,13 @@ std::vector<ElfSection> read_sections(const std::vector<uint8_t> &data, const El
     for (uint16_t i = 0; i < hdr.shnum; ++i) {
         sections.push_back(read_section(&data[hdr.shoff + static_cast<size_t>(i) * hdr.shentsize]));
     }
-    if (hdr.shstrndx >= sections.size())
+    if (hdr.shstrndx >= sections.size()) {
         throw std::runtime_error("Invalid ELF shstrndx");
+    }
     const uint32_t names_offset = sections[hdr.shstrndx].offset;
-    for (ElfSection &sec : sections)
+    for (ElfSection &sec : sections) {
         sec.name = cstr_at(data, static_cast<size_t>(names_offset) + sec.nameoff);
+    }
     return sections;
 }
 
@@ -241,16 +250,20 @@ bool segment_backs(const ElfSegment &seg, uint32_t address) {
 /** Reads the name of one mdebug file descriptor, or an empty name when it has none. */
 std::string fdr_name(const std::vector<uint8_t> &data, uint32_t ss_offset, uint32_t iss_base,
                      int32_t rss) {
-    if (rss < 0)
+    if (rss < 0) {
         return {};
+    }
     uint64_t start = static_cast<uint64_t>(ss_offset) + iss_base + static_cast<uint32_t>(rss);
-    if (start >= data.size())
+    if (start >= data.size()) {
         return {};
+    }
     size_t end = static_cast<size_t>(start);
-    while (end < data.size() && data[end] != 0)
+    while (end < data.size() && data[end] != 0) {
         ++end;
-    if (end >= data.size())
+    }
+    if (end >= data.size()) {
         return {};
+    }
     return std::string(reinterpret_cast<const char *>(&data[start]),
                        end - static_cast<size_t>(start));
 }
@@ -265,8 +278,9 @@ std::vector<UnitStart> read_fdrs(const std::vector<uint8_t> &data, const ElfSect
     fdrs.reserve(fd_count);
     for (uint32_t i = 0; i < fd_count; ++i) {
         uint64_t off = static_cast<uint64_t>(fd_offset) + static_cast<uint64_t>(i) * kFdrBytes;
-        if (off + kFdrBytes > data.size())
+        if (off + kFdrBytes > data.size()) {
             break;
+        }
         const uint8_t *p = &data[off];
         int32_t rss = read_i32_le(p + kFdrRssOffset);
         uint32_t iss_base = read_u32_le(p + kFdrIssBaseOffset);
@@ -285,8 +299,9 @@ bool ends_with(const std::string &name, std::string_view suffix) {
 uint32_t unit_end(const std::vector<UnitStart> &fdrs, size_t index, uint32_t fallback) {
     uint32_t adr = fdrs[index].second;
     for (size_t j = index + 1; j < fdrs.size(); ++j) {
-        if (fdrs[j].second > adr)
+        if (fdrs[j].second > adr) {
             return fdrs[j].second;
+        }
     }
     return fallback;
 }
@@ -296,11 +311,13 @@ std::optional<int> load_v1_value(uint32_t insn) {
     bool is_load = (insn >> kOpcodeShift) == kOpcodeAddiu &&
                    ((insn >> kRsShift) & kRegisterMask) == 0u &&
                    ((insn >> kRtShift) & kRegisterMask) == kRegisterV1;
-    if (!is_load)
+    if (!is_load) {
         return std::nullopt;
+    }
     int imm = static_cast<int>(insn & kImmediateMask);
-    if (imm & kImmediateSignBit)
+    if (imm & kImmediateSignBit) {
         imm -= kImmediateRange;
+    }
     return imm;
 }
 
@@ -310,8 +327,9 @@ std::optional<int> syscall_number(const std::vector<std::pair<uint32_t, uint32_t
     std::optional<int> found;
     size_t lo = (index > kSyscallLookback) ? (index - kSyscallLookback) : 0;
     for (size_t j = lo; j < index; ++j) {
-        if (auto value = load_v1_value(ws[j].second))
+        if (auto value = load_v1_value(ws[j].second)) {
             found = value;
+        }
     }
     return found;
 }
@@ -321,8 +339,9 @@ std::vector<std::pair<uint32_t, std::string>>
 function_table(const std::vector<ElfSymbol> &symbols) {
     std::vector<std::pair<uint32_t, std::string>> funcs;
     for (const auto &s : symbols) {
-        if (s.type == kFunctionSymbol && s.value != 0)
+        if (s.type == kFunctionSymbol && s.value != 0) {
             funcs.emplace_back(s.value, s.name);
+        }
     }
     std::sort(funcs.begin(), funcs.end(),
               [](const auto &a, const auto &b) { return a.first < b.first; });
@@ -365,8 +384,9 @@ uint32_t read_u32_be(const uint8_t *p) {
 
 Elf Elf::from_file(const std::filesystem::path &path) {
     std::ifstream in(path, std::ios::binary);
-    if (!in)
+    if (!in) {
         throw std::runtime_error("cannot open ELF: " + path.string());
+    }
     std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)),
                              std::istreambuf_iterator<char>());
     return Elf(std::move(buf));
@@ -382,16 +402,18 @@ Elf::Elf(std::vector<uint8_t> bytes) : data_(std::move(bytes)) {
 
 const ElfSection *Elf::section(std::string_view name) const {
     for (const ElfSection &s : sections_) {
-        if (s.name == name)
+        if (s.name == name) {
             return &s;
+        }
     }
     return nullptr;
 }
 
 std::vector<ElfSymbol> Elf::symbols() const {
     const ElfSection *st = section(".symtab");
-    if (!st || st->link >= sections_.size())
+    if (!st || st->link >= sections_.size()) {
         return {};
+    }
     const uint32_t strings_offset = sections_[st->link].offset;
     std::vector<ElfSymbol> out;
     if (static_cast<uint64_t>(st->offset) + st->size > data_.size()) {
@@ -406,8 +428,9 @@ std::vector<ElfSymbol> Elf::symbols() const {
 
 std::vector<std::pair<uint32_t, uint32_t>> Elf::words(uint32_t start, uint32_t end) const {
     std::vector<std::pair<uint32_t, uint32_t>> out;
-    if (end <= start)
+    if (end <= start) {
         return out;
+    }
     out.reserve((end - start) / kWordBytes);
     for (uint32_t a = start; a < end; a += kWordBytes) {
         for (const ElfSegment &g : segments_) {
@@ -423,23 +446,26 @@ std::vector<std::pair<uint32_t, uint32_t>> Elf::words(uint32_t start, uint32_t e
 std::optional<std::pair<uint32_t, uint32_t>> Elf::mdebug_unit_range(std::string_view suffix) const {
     const ElfSection *md = section(".mdebug");
     if (!md || md->size < kMdebugBytes ||
-        static_cast<uint64_t>(md->offset) + kMdebugBytes > data_.size())
+        static_cast<uint64_t>(md->offset) + kMdebugBytes > data_.size()) {
         return std::nullopt;
+    }
     const std::vector<UnitStart> fdrs = read_fdrs(data_, *md);
     const ElfSection *text = section(".text");
     const uint32_t text_end = text ? text->addr + text->size : 0;
     for (size_t i = 0; i < fdrs.size(); ++i) {
         const auto &[fname, adr] = fdrs[i];
-        if (adr != 0 && ends_with(fname, suffix))
+        if (adr != 0 && ends_with(fname, suffix)) {
             return std::make_pair(adr, unit_end(fdrs, i, text_end));
+        }
     }
     return std::nullopt;
 }
 
 std::span<const uint8_t> Elf::view(uint32_t address, std::optional<size_t> size) const {
     for (const ElfSegment &g : segments_) {
-        if (!segment_backs(g, address))
+        if (!segment_backs(g, address)) {
             continue;
+        }
         size_t local = address - g.vaddr;
         size_t avail = g.filesz - local;
         size_t count = size.value_or(avail);
@@ -453,11 +479,13 @@ std::span<const uint8_t> Elf::view(uint32_t address, std::optional<size_t> size)
 }
 
 std::string Elf::string_at(uint32_t address) const {
-    if (address == 0)
+    if (address == 0) {
         return {};
+    }
     for (const ElfSegment &g : segments_) {
-        if (!segment_backs(g, address))
+        if (!segment_backs(g, address)) {
             continue;
+        }
         size_t begin = g.offset + (address - g.vaddr);
         size_t limit = g.offset + g.filesz;
         for (size_t p = begin; p < limit && p < data_.size(); ++p) {
@@ -478,14 +506,16 @@ std::vector<Syscall> Elf::syscalls(std::pair<uint32_t, uint32_t> range,
     const auto ws = words(range.first, range.second);
     for (size_t i = 0; i < ws.size(); ++i) {
         const auto [a, w] = ws[i];
-        if (w != kSyscallWord)
+        if (w != kSyscallWord) {
             continue;
+        }
         std::optional<int> number = syscall_number(ws, i);
         rows.push_back(Syscall{number.has_value(), number.value_or(0), owner_name(funcs, a), a});
     }
     std::stable_sort(rows.begin(), rows.end(), [](const Syscall &lhs, const Syscall &rhs) {
-        if (lhs.has_num != rhs.has_num)
+        if (lhs.has_num != rhs.has_num) {
             return lhs.has_num > rhs.has_num;
+        }
         return lhs.num < rhs.num;
     });
     return rows;

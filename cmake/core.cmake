@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 find_package(Threads REQUIRED)
 include(${CMAKE_CURRENT_LIST_DIR}/lint.cmake)
-# The house flags, for the targets listed in cmake/strict_baseline.cmake and for tests and tools.
+# The house flags, for the test targets. Production targets are on the strict list in cmake/lint.cmake.
 function(dfs_house target)
   target_compile_options(${target} PRIVATE -Wall -Wextra)
 endfunction()
@@ -14,7 +14,6 @@ add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sy
   code/sys/sys_gpu_queue.cpp code/sys/sys_gpu_soft.cpp code/sys/sys_gpu_gl.cpp)
 target_include_directories(dfs_sys PUBLIC code)
 target_link_libraries(dfs_sys PUBLIC Threads::Threads PRIVATE shimmy_runtime)
-dfs_house(dfs_sys)
 if(ANDROID)
   target_sources(dfs_sys PRIVATE code/sys/sys_android.cpp code/sys/sys_egl.cpp)
   target_link_libraries(dfs_sys PRIVATE android log aaudio EGL GLESv3)
@@ -34,4 +33,3 @@ add_library(dfs_qcommon STATIC code/qcommon/com_mod.cpp
   code/qcommon/com_fs.cpp code/qcommon/com_sha256.c
   code/qcommon/com_pack.cpp)
 target_link_libraries(dfs_qcommon PUBLIC dfs_sys PRIVATE nlohmann_json::nlohmann_json)
-dfs_house(dfs_qcommon)

@@ -263,7 +263,7 @@ static dfs::renderer::ReturnToParent pause_options_page(const MenuSymbols &v) {
     if (player >= kPlayerCount) {
         return {};
     }
-    const auto address = v.igmparms + player * sizeof(PauseTabs);
+    const uint32_t address = v.igmparms + player * static_cast<uint32_t>(sizeof(PauseTabs));
     auto tabs = menu_read<PauseTabs>(address);
     const auto tab = tabs.current;
     if ((tabs.flags & kPauseModeMask) != kPauseRootMode || tab >= kPauseTabCount ||
@@ -307,12 +307,12 @@ static dfs::renderer::ReturnToParent guest_options_page(OptionsContext context) 
 static bool install_diagnostics() {
     const auto root = dfs::sys::preferences();
     if (root.empty()) {
-        std::fprintf(stderr, "Settings directory is unavailable\n");
+        (void)std::fprintf(stderr, "Settings directory is unavailable\n");
         return false;
     }
     OptionsStore store(root);
     if (const auto error = store.load(); !error.empty()) {
-        std::fprintf(stderr, "%s\n", error.c_str());
+        (void)std::fprintf(stderr, "%s\n", error.c_str());
         return false;
     }
     dfs::sys::set_diagnostics(diagnostics_of(store.effective()));
@@ -333,7 +333,7 @@ static CdModLookup selected_mod(const dfs::Launch &args) {
 static std::optional<df::Elf> load_program(const char *path, std::vector<uint8_t> &ram) {
     std::string image;
     if (dfs::sys::read_file(path, image) != dfs::sys::Read::ok) {
-        std::fprintf(stderr, "cannot read %s\n", path);
+        (void)std::fprintf(stderr, "cannot read %s\n", path);
         return std::nullopt;
     }
     df::Elf elf(std::vector<uint8_t>(image.begin(), image.end()));
@@ -393,7 +393,7 @@ static bool open_disc([[maybe_unused]] const std::vector<uint8_t> &ram, const df
         return true;
     }
     if (!cd_open(args.disc, std::move(mod))) {
-        std::fprintf(stderr, "cannot open the disc %s\n", args.disc);
+        (void)std::fprintf(stderr, "cannot open the disc %s\n", args.disc);
         return false;
     }
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
@@ -432,7 +432,7 @@ static int boot(const dfs::Launch &args) {
     if (!game) {
         throw std::runtime_error("Cannot register guest handlers");
     }
-    if (args.names && std::strcmp(args.names, "-")) {
+    if (args.names && std::strcmp(args.names, "-") != 0) {
         shim_load_names(args.names);
     }
     k_init();
@@ -455,13 +455,13 @@ static int boot(const dfs::Launch &args) {
         return 1;
     }
     apply_run_limits(diag);
-    std::fprintf(stderr, "boot: entry 0x%08x version %s romver %s\n", elf->entry(), game_version(),
-                 cd_romver());
+    (void)std::fprintf(stderr, "boot: entry 0x%08x version %s romver %s\n", elf->entry(),
+                       game_version(), cd_romver());
     int result = game->boot(ram.data(), elf->entry());
     if (result) {
         return result;
     }
-    std::fprintf(stderr, "boot: the program returned from its entry\n");
+    (void)std::fprintf(stderr, "boot: the program returned from its entry\n");
     sound_log_state("run-end");
     shim_dump_trace("trace-mmio.tsv");
     return 0;
@@ -522,7 +522,7 @@ static bool is_crash_helper_invocation(int argc, char **argv) {
 /** Launches the standalone boot the arguments selected, or reports their error. */
 static int launch_standalone(const StandaloneArgs &args, char *program) {
     if (args.error) {
-        std::fprintf(stderr, "%s\n", args.error_message.c_str());
+        (void)std::fprintf(stderr, "%s\n", args.error_message.c_str());
         return 2;
     }
     StandaloneOptions options{};
@@ -582,7 +582,7 @@ int main(int argc, char **argv) {
     } crash_guard{crash_installed};
     dfs::sys::apply_low_end_env_hints();
 #ifdef SIGUSR1
-    signal(SIGUSR1, on_usr1);
+    (void)signal(SIGUSR1, on_usr1);
 #endif
 #ifdef DFS_STANDALONE
     if (standalone_args.use_standalone) {

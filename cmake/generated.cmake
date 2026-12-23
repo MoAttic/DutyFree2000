@@ -13,5 +13,4 @@ target_include_directories(dfs_generated PRIVATE code/game "${TS_INC}" "${TS_GEN
 target_compile_options(dfs_generated PRIVATE -msse4.1 -O1 -g0 -fno-strict-aliasing -w)
 target_compile_definitions(dfs_generated PRIVATE TS_VERSION="${TS_VERSION}")
 add_executable(dutyfree2000 shim/boot/main.cpp)
-dfs_house(dutyfree2000)
 target_link_libraries(dutyfree2000 PRIVATE dfs_generated dfs_shim df_elf df_shimmy)

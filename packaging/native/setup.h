@@ -39,7 +39,7 @@ inline size_t bytes(const uint8_t *first, const uint8_t *last) {
 inline void write_icon(const fs::path &root) {
     auto icon = output(root / "dutyfree2000.png");
     icon.write(reinterpret_cast<const char *>(_binary_game_png_start),
-               bytes(_binary_game_png_start, _binary_game_png_end));
+               static_cast<std::streamsize>(bytes(_binary_game_png_start, _binary_game_png_end)));
     icon.close();
 }
 

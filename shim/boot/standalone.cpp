@@ -205,7 +205,7 @@ fs::path resolve_exe_dir(const StandaloneOptions &options) {
 }
 
 /** Finds the package slug, which the options may name instead. */
-std::string resolve_slug(const StandaloneOptions &options) {
+[[maybe_unused]] std::string resolve_slug(const StandaloneOptions &options) {
     if (options.slug.has_value()) {
         return *options.slug;
     }

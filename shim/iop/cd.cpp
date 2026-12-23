@@ -702,7 +702,8 @@ static void write_search_block(uint32_t send, const char *path, uint32_t size, u
     std::memcpy(ram_ptr(send + kSearchDateOffsetBytes), date, kDateBytes);
     const char *nm = base_name(path);
     char name[kSearchNameBytes] = {};
-    (void)std::snprintf(name, sizeof name, "%s", nm);
+    // A longer name is cut so the field keeps its terminator.
+    std::string_view(nm).copy(name, kSearchNameBytes - 1);
     std::memcpy(ram_ptr(send + kSearchNameOffsetBytes), name, sizeof name);
 }
 

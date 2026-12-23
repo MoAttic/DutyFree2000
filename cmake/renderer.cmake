@@ -2,5 +2,4 @@
 add_library(dfs_renderer STATIC
   code/renderer/r_main.cpp code/renderer/r_frame.cpp code/renderer/r_native.cpp code/renderer/r_ui.cpp code/renderer/r_world.cpp
   code/renderer/r_gs_gpu.cpp code/renderer/r_gs_gpu_tables.cpp code/renderer/r_gs_gpu_native.cpp)
-dfs_house(dfs_renderer)
 target_link_libraries(dfs_renderer PUBLIC dfs_options dfs_sys)

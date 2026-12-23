@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The lint gate. dfs_flags_strict is the MoTech C23 safety set adapted to C++. The strict targets link it
-# and run clang-tidy when DF_TIDY is on. The targets of cmake/strict_baseline.cmake stay on dfs_house.
+# and run clang-tidy when DF_TIDY is on. Test targets stay on dfs_house.
 #   DF_TIDY            run clang-tidy with the tracked .clang-tidy on every strict target
 #   DF_TIDY_COMMAND    the clang-tidy program, found on the path by default
 include_guard(GLOBAL)
@@ -10,7 +10,9 @@ option(DF_TIDY "Run clang-tidy on the strict targets" OFF)
 set(DF_TIDY_COMMAND "clang-tidy" CACHE STRING "The clang-tidy program")
 
 # Every target below links dfs_flags_strict. A new target joins this list and never the baseline.
-set(DFS_STRICT_TARGETS dfs_sys dfs_renderer dfs_client dfs_ui dfs_qcommon dfs_shim dfs_standalone dfs_game df_tools df_tool)
+set(DFS_STRICT_TARGETS dfs_sys dfs_renderer dfs_client dfs_ui dfs_qcommon dfs_shim dfs_standalone dfs_game df_tools df_tool
+  df_elf df_check_promoted dfs_options df_standalone_extractor dutyfree2000 dutyfree2000_launcher
+  dutyfree2000-setup dfinstaller)
 
 add_library(dfs_flags_strict INTERFACE)
 set(_dfs_strict_common
@@ -34,6 +36,11 @@ function(dfs_apply_lint)
     endif()
     if(target IN_LIST DFS_STRICT_BASELINE)
       message(FATAL_ERROR "${target} is both strict and in cmake/strict_baseline.cmake")
+    endif()
+    # A cross build imports the host built promoter, which has nothing to compile here.
+    get_target_property(imported ${target} IMPORTED)
+    if(imported)
+      continue()
     endif()
     target_link_libraries(${target} PRIVATE dfs_flags_strict)
     if(DF_TIDY)

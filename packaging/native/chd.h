@@ -161,7 +161,9 @@ inline void decode(View src, Bytes &dest, bool lzma) {
               (status == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK ||
                status == LZMA_STATUS_FINISHED_WITH_MARK));
     } else {
-        unsigned long in = src.size(), out = dest.size();
+        // Windows has a 32 bit long. Both sizes are bounded by one hunk.
+        unsigned long in = static_cast<unsigned long>(src.size());
+        unsigned long out = static_cast<unsigned long>(dest.size());
         check(puff(dest.data(), &out, src.data(), &in) == 0 && in == src.size() &&
               out == dest.size());
     }

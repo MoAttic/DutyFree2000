@@ -126,11 +126,13 @@ bool handle_input(AndroidApp *app, AInputEvent *event) {
                 }
         }
         if (bit >= 0) {
-            if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN)
-                app->key_buttons |= 1u << bit;
-            else
-                app->key_buttons &= ~(1u << bit);
-            app->input.buttons = app->key_buttons | app->axis_buttons;
+            const auto mask = static_cast<uint16_t>(1u << static_cast<unsigned>(bit));
+            if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN) {
+                app->key_buttons |= mask;
+            } else {
+                app->key_buttons &= static_cast<uint16_t>(~mask);
+            }
+            app->input.buttons = static_cast<uint16_t>(app->key_buttons | app->axis_buttons);
             dfs::sys::android_input(app->input);
             return true;
         }
@@ -141,7 +143,7 @@ bool handle_input(AndroidApp *app, AInputEvent *event) {
     if (AInputEvent_getSource(event) & AINPUT_SOURCE_CLASS_JOYSTICK) {
         constexpr int axes[]{AMOTION_EVENT_AXIS_Z, AMOTION_EVENT_AXIS_RZ, AMOTION_EVENT_AXIS_X,
                              AMOTION_EVENT_AXIS_Y};
-        for (int i = 0; i < 4; ++i) {
+        for (size_t i = 0; i < std::size(axes); ++i) {
             float value = AMotionEvent_getAxisValue(event, axes[i], 0);
             app->input.axes[i] =
                 std::abs(value) < 0.15f ? 128 : std::clamp(int(128 + value * 127), 0, 255);
@@ -164,7 +166,7 @@ bool handle_input(AndroidApp *app, AInputEvent *event) {
             AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_GAS, 0) > 0.5f)
             axis_mask |= 1u << 9;
         app->axis_buttons = axis_mask;
-        app->input.buttons = app->key_buttons | app->axis_buttons;
+        app->input.buttons = static_cast<uint16_t>(app->key_buttons | app->axis_buttons);
         dfs::sys::android_input(app->input);
         return true;
     }

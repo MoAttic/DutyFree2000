@@ -34,7 +34,6 @@ add_executable(dutyfree2000_launcher "${DF_PACKAGING_ROOT}/packaging/linux/launc
 set_target_properties(dutyfree2000_launcher PROPERTIES OUTPUT_NAME "${dfs_package}-launcher")
 target_compile_definitions(dutyfree2000_launcher PRIVATE DF_PACKAGE_SLUG="${dfs_package}")
 target_link_libraries(dutyfree2000_launcher PRIVATE nlohmann_json::nlohmann_json)
-dfs_house(dutyfree2000_launcher)
 
 set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
   OWNER_READ OWNER_WRITE OWNER_EXECUTE

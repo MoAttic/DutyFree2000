@@ -19,6 +19,5 @@ add_library(dfs_game STATIC code/game/g_promote.cpp code/game/g_util.c code/game
   code/game/g_queries.c code/game/g_queries_native.cpp
   code/game/g_stats_native.cpp code/game/g_world_native.cpp promoted.inc)
 target_compile_options(dfs_game PRIVATE -fno-strict-aliasing -ffp-contract=off)
-dfs_house(dfs_game)
 target_include_directories(dfs_game PUBLIC code/game PRIVATE code "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(dfs_game PRIVATE TS_VERSION="${TS_VERSION}")

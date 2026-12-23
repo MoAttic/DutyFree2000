@@ -1,21 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-set(extractor packaging/native/codecs/LzmaDec.c packaging/native/codecs/puff.c
-  code/qcommon/com_sha256.c)
+include(cmake/codecs.cmake)
 if(ANDROID)
   add_library(dfinstaller SHARED packaging/android/setup.cpp tools/df_ui_extract.cpp
-    tools/df_elf.cpp ${extractor})
-  target_include_directories(dfinstaller PRIVATE code tools packaging/native "${DF_WORK_DIR}" "${DF_SHIMMY_DIR}/include")
+    tools/df_elf.cpp code/qcommon/com_sha256.c)
+  target_include_directories(dfinstaller PRIVATE code tools packaging/native "${DF_WORK_DIR}")
+  # Shimmy's JNI header belongs to Shimmy, so the lint gate reads it as a system header.
+  target_include_directories(dfinstaller SYSTEM PRIVATE "${DF_SHIMMY_DIR}/include")
   target_compile_options(dfinstaller PRIVATE -fvisibility=hidden)
   target_link_options(dfinstaller PRIVATE -Wl,--gc-sections -Wl,--no-undefined -Wl,-z,max-page-size=16384)
-  target_link_libraries(dfinstaller PRIVATE z)
+  target_link_libraries(dfinstaller PRIVATE df_chd_codecs z)
   return()
 endif()
 
 add_executable(dutyfree2000-setup WIN32 packaging/native/setup.cpp
-  packaging/native/install.cpp ${extractor})
+  packaging/native/install.cpp code/qcommon/com_sha256.c)
 target_include_directories(dutyfree2000-setup PRIVATE code "${DF_WORK_DIR}")
 target_compile_definitions(dutyfree2000-setup PRIVATE DF_GUI_INSTALLER DF_INSTALLER_VERSION="${DF_APP_VERSION}")
-target_link_libraries(dutyfree2000-setup PRIVATE shimmy)
+target_link_libraries(dutyfree2000-setup PRIVATE df_chd_codecs shimmy)
 
 if(WIN32)
   if(CMAKE_SIZEOF_VOID_P EQUAL 4)

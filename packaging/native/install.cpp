@@ -21,6 +21,26 @@ void write_runtime(const fs::path &binary, const char *first, const char *last) 
 }
 #endif
 
+/** Copies a disc image that needs no expansion, reporting the share copied. */
+static void copy_image(const fs::path &source, const fs::path &image, const Progress &progress) {
+    require(fs::is_regular_file(source));
+    auto bytes = fs::file_size(source);
+    std::ifstream in(source, std::ios::binary);
+    in.exceptions(std::ios::badbit | std::ios::failbit);
+    auto out = output(image);
+    std::vector<char> block(size_t{1024} * 1024);
+    for (uint64_t pos = 0; pos < bytes;) {
+        auto n = std::min<uint64_t>(block.size(), bytes - pos);
+        in.read(block.data(), static_cast<std::streamsize>(n));
+        out.write(block.data(), static_cast<std::streamsize>(n));
+        pos += n;
+        if (progress) {
+            progress(int(60 * pos / bytes), "Copying disc image");
+        }
+    }
+    out.close();
+}
+
 std::string extract(const fs::path &source, const fs::path &stage, const Progress &progress,
                     const std::string &expected) {
     auto image = stage / "disc.bin";
@@ -33,93 +53,105 @@ std::string extract(const fs::path &source, const fs::path &stage, const Progres
         }
     };
     if (!chd::Image(source).expand(image, update)) {
-        require(fs::is_regular_file(source));
-        auto bytes = fs::file_size(source);
-        std::ifstream in(source, std::ios::binary);
-        in.exceptions(std::ios::badbit | std::ios::failbit);
-        auto out = output(image);
-        std::vector<char> block(1024 * 1024);
-        for (uint64_t pos = 0; pos < bytes;) {
-            auto n = std::min<uint64_t>(block.size(), bytes - pos);
-            in.read(block.data(), n);
-            out.write(block.data(), n);
-            pos += n;
-            if (progress)
-                progress(int(60 * pos / bytes), "Copying disc image");
-        }
-        out.close();
+        copy_image(source, image, progress);
     }
     auto version = Disc(image).extract(
         stage, [&](const std::string &, unsigned, unsigned, uint64_t done, uint64_t total) {
-            if (progress)
+            if (progress) {
                 progress(60 + int(28 * done / total), "Extracting game files");
+            }
         });
-    if (!expected.empty() && expected != version)
+    if (!expected.empty() && expected != version) {
         throw std::runtime_error("Disc edition changed. Restart setup with the selected disc.");
+    }
     std::string digest;
-    for (const auto &known : versions)
-        if (version == known.key)
+    for (const auto &known : versions) {
+        if (version == known.key) {
             digest = known.digest;
+        }
+    }
     dfs::write_pack(stage, version, digest);
     return version;
 }
 
 #ifndef DF_EXTRACTOR_ONLY
+/** Throws when an edition folder holds anything that is not a user file. */
+static void require_only_saves(const fs::path &destination) {
+    for (const auto &entry : fs::directory_iterator(destination)) {
+        auto name = entry.path().filename();
+        if (std::find(std::begin(installer::saves), std::end(installer::saves), name) ==
+            std::end(installer::saves)) {
+            throw std::runtime_error("This version already exists. Move its folder to reinstall.");
+        }
+    }
+}
+
+/** Moves an existing edition folder aside and returns where it went, or nothing when none exists.
+ */
+static fs::path set_aside(const fs::path &root, const fs::path &destination,
+                          const std::string &version, bool replace_existing) {
+    if (!fs::exists(destination)) {
+        return {};
+    }
+    if (!installer::directory(destination)) {
+        throw std::runtime_error("Invalid edition folder. Choose another location.");
+    }
+    const bool installed = fs::is_regular_file(destination / "version.json") ||
+                           fs::is_regular_file(destination / "dutyfree2000") ||
+                           fs::is_regular_file(destination / "dutyfree2000.exe");
+    if (!replace_existing || !installed) {
+        require_only_saves(destination);
+    }
+    auto backup = root / (".previous-" + version);
+    if (fs::exists(backup)) {
+        throw std::runtime_error("Previous edition folder exists. Move it before retrying.");
+    }
+    fs::rename(destination, backup);
+    return backup;
+}
+
+/** Restores user files left by an earlier uninstall on reinstall. */
+static void restore_saves(const fs::path &backup, const fs::path &stage) {
+    for (auto name : installer::saves) {
+        if (fs::exists(backup / name)) {
+            fs::copy(backup / name, stage / name,
+                     fs::copy_options::recursive | fs::copy_options::copy_symlinks);
+        }
+    }
+}
+
 std::string install(const fs::path &source, const fs::path &root, bool replace_existing,
                     const Progress &progress, const std::string &expected) {
     fs::create_directories(root);
     auto stage = root / ".extracting";
-    if (!fs::create_directory(stage))
+    if (!fs::create_directory(stage)) {
         throw std::runtime_error(
             "Setup directory busy. Close setup and clear .extracting before retrying.");
+    }
     fs::path backup;
     fs::path destination;
-    bool moved_old = false;
     try {
         auto version = extract(source, stage, progress, expected);
-        if (progress)
+        if (progress) {
             progress(89, "Installing DutyFree2000");
-        destination = root / version;
-        if (fs::exists(destination)) {
-            if (!installer::directory(destination))
-                throw std::runtime_error("Invalid edition folder. Choose another location.");
-            if (!replace_existing || (!fs::is_regular_file(destination / "version.json") &&
-                                      !fs::is_regular_file(destination / "dutyfree2000") &&
-                                      !fs::is_regular_file(destination / "dutyfree2000.exe"))) {
-                for (const auto &entry : fs::directory_iterator(destination)) {
-                    auto name = entry.path().filename();
-                    if (std::find(std::begin(installer::saves), std::end(installer::saves), name) ==
-                        std::end(installer::saves))
-                        throw std::runtime_error(
-                            "This version already exists. Move its folder to reinstall.");
-                }
-            }
-            backup = root / (".previous-" + version);
-            if (fs::exists(backup))
-                throw std::runtime_error(
-                    "Previous edition folder exists. Move it before retrying.");
-            fs::rename(destination, backup);
-            moved_old = true;
         }
+        destination = root / version;
+        backup = set_aside(root, destination, version, replace_existing);
         install_runtime(stage, destination);
-        if (moved_old) {
-            // Restore user files left by an earlier uninstall on reinstall.
-            for (auto name : installer::saves) {
-                if (fs::exists(backup / name))
-                    fs::copy(backup / name, stage / name,
-                             fs::copy_options::recursive | fs::copy_options::copy_symlinks);
-            }
+        if (!backup.empty()) {
+            restore_saves(backup, stage);
         }
         fs::rename(stage, destination);
-        if (moved_old) {
+        if (!backup.empty()) {
             std::error_code ignored;
             fs::remove_all(backup, ignored);
         }
         return version;
     } catch (...) {
         std::error_code ignored;
-        if (moved_old && !fs::exists(destination) && fs::exists(backup))
+        if (!backup.empty() && !fs::exists(destination) && fs::exists(backup)) {
             fs::rename(backup, destination, ignored);
+        }
         fs::remove_all(stage, ignored);
         throw;
     }
@@ -127,12 +159,15 @@ std::string install(const fs::path &source, const fs::path &root, bool replace_e
 #endif
 
 std::string validate_disc(const fs::path &path) {
-    if (path.empty())
+    if (path.empty()) {
         throw std::runtime_error("No disc selected. Browse for a TimeSplitters disc image.");
+    }
     auto ext = path.extension().string();
-    for (auto &c : ext)
-        if (c >= 'A' && c <= 'Z')
+    for (auto &c : ext) {
+        if (c >= 'A' && c <= 'Z') {
             c += 'a' - 'A';
+        }
+    }
     require((ext == ".iso" || ext == ".bin" || ext == ".chd") && fs::is_regular_file(path));
     try {
         chd::Image image(path);
@@ -151,8 +186,9 @@ void write_bundled_files(const fs::path &root) {
     auto path = root / "uninstall-dutyfree2000";
 #endif
     char self[SHIMMY_PATHS_MAX]{};
-    if (!shimmy_paths_binary_path(self, sizeof self))
+    if (!shimmy_paths_binary_path(self, sizeof self)) {
         throw std::runtime_error("Cannot locate setup.");
+    }
     fs::copy_file(self, path, fs::copy_options::overwrite_existing);
     std::ofstream(root / "version.txt") << DF_INSTALLER_VERSION << '\n';
     auto r = output(root / "README.txt");

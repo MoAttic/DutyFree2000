@@ -2,7 +2,6 @@
 
 add_library(df_elf STATIC tools/df_elf.cpp)
 target_include_directories(df_elf PUBLIC tools)
-dfs_house(df_elf)
 
 if(CMAKE_CROSSCOMPILING)
   add_executable(df_check_promoted IMPORTED)
@@ -10,10 +9,7 @@ if(CMAKE_CROSSCOMPILING)
   return()
 endif()
 find_package(ZLIB REQUIRED)
-add_library(df_chd_codecs STATIC
-  packaging/native/codecs/LzmaDec.c
-  packaging/native/codecs/puff.c)
-target_include_directories(df_chd_codecs PUBLIC packaging/native)
+include(cmake/codecs.cmake)
 
 add_library(df_tools STATIC
   tools/df_versions.cpp
@@ -30,4 +26,3 @@ target_link_libraries(df_tool PRIVATE df_tools)
 target_compile_definitions(df_tool PRIVATE DF_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 include(cmake/promoter.cmake)
-dfs_house(df_check_promoted)

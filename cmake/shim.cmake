@@ -18,7 +18,6 @@ if(TS_VU1)
   target_compile_definitions(dfs_shim PRIVATE TS_VU1_GENERATED="${TS_VU1}")
 endif()
 target_compile_definitions(dfs_shim PUBLIC TS_VERSION="${TS_VERSION}")
-dfs_house(dfs_shim)
 target_compile_options(dfs_shim PUBLIC -fno-strict-aliasing)
 if(ANDROID OR (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4))
   # The vector intrinsics come from the simde headers the packaging build copies into DF_HEADERS.
