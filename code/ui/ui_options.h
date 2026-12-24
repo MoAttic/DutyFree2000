@@ -56,6 +56,8 @@ struct OptionsField {
     int TsOptions::*member;
     int initial, min, max, step;
     std::vector<const char *> choices;
+    /** The menu shows a percent and the cvar holds it as a fraction, such as 0.65. */
+    bool fraction = false;
 };
 /** One text setting that the menu cannot edit. The console and the settings file set it. */
 struct OptionsText {

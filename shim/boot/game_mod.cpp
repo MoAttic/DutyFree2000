@@ -13,12 +13,14 @@ struct GameMod {
 };
 GameMod g_mod;
 
-/** Finds the seed cvar, which the engine registered. A nonzero result stops the boot. */
+/** Finds the seed cvar, which the engine registered, and checks that the engine has the Audio
+ * plugin the game plays through. A nonzero result stops the boot. */
 int mod_init(void *self, const MoTechHost *host) {
     auto &mod = *static_cast<GameMod *>(self);
     mod.host = host;
     mod.seed = host->cvar_register(host, MOTECH_CVAR_G_RNGSEED, "0", MOTECH_CVAR_ARCHIVE);
-    return mod.seed != nullptr ? MOTECH_OK : MOTECH_ERR_CONTRACT;
+    const bool audible = host->query_plugin(host, MOTECH_PLUGIN_AUDIO) != nullptr;
+    return mod.seed != nullptr && audible ? MOTECH_OK : MOTECH_ERR_CONTRACT;
 }
 
 /** Drops what belongs to the engine. */

@@ -92,6 +92,23 @@ int main(int argc, char **argv) {
         assert(r.stderr_data.find("rng seed 7\n") != std::string::npos);
         assert(r.stderr_data.find("guest rng pinned to ") != std::string::npos);
     }
+    // A program that plays a sound hears it through the MoTech mixer at the volume of the file.
+    options.master = 50;
+    options.diag_audio_stats = 1;
+    {
+        OptionsStore store(std::make_shared<dfs::Engine>(user));
+        assert(store.request(options).empty());
+    }
+    const auto tone = concat(header, segment, "+");
+    std::ofstream(prog, std::ios::binary)
+        .write(reinterpret_cast<const char *>(tone.data()),
+               static_cast<std::streamsize>(tone.size()));
+    const auto played =
+        df::run_process({"env", data_home, home, exe, prog.filename().string()}, work);
+    assert(played.exit_code == 0);
+    assert(played.stderr_data.find("audio: tag=shutdown") != std::string::npos);
+    assert(played.stderr_data.find(" spu2_peak=512 ") != std::string::npos);
+    assert(played.stderr_data.find(" mixed_peak=256 ") != std::string::npos);
     assert(df::run_process({"env", data_home, home, exe}, work).exit_code == 2);
     // A settings file with a bad value, or one that is no console script, stops the boot.
     for (const char *bad : {"seta diag_headless 2\n", "{\"diag_headless\": 1}\n"}) {

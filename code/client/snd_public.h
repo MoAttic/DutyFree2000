@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "sys/sys_motech.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -104,8 +105,14 @@ struct AudioDisc {
 };
 /** Starts the mixer on a disc and arranges for host audio to close at exit. */
 void audio_init(AudioDisc disc = {});
-/** Sets the host master, music and effects levels from zero to one hundred percent. */
-void audio_host_volume(int master, int music, int sfx);
+/** The cvar with the volume of the effects, from zero to one, beside the two that MoTech names. */
+inline constexpr const char *kSfxVolumeCvar = "s_sfxvolume";
+/**
+ * Creates the MoTech mixer and returns its table, the Audio plugin of the engine. The mixer adds
+ * the volume cvars to the registry and reads them at every mix. Without a registry every volume
+ * stays at one. The registry must outlive the last mix.
+ */
+const MoTechAudioApi &audio_plugin(MoTechCvarRegistry *cvars);
 
 /** Running totals of what the mixer rendered, for the stats report and the tests. */
 struct AudioStats {

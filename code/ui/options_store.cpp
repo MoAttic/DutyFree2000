@@ -53,6 +53,45 @@ template <class List> bool split(std::string_view text, List &out, int low, int 
     return true;
 }
 
+constexpr int kPercent = 100;
+constexpr int kTen = 10;
+
+/** Writes a percent as a fraction of one with two decimals, such as 0.65. */
+std::string fraction_text(int percent) {
+    const int part = percent % kPercent;
+    return std::to_string(percent / kPercent) + (part < kTen ? ".0" : ".") + std::to_string(part);
+}
+
+/** Reads a plain decimal fraction as a whole percent. False when it is none. */
+bool read_fraction(std::string_view text, int &percent) {
+    constexpr size_t max_digits = 3;
+    const size_t dot = std::min(text.find('.'), text.size());
+    std::string digits(text.substr(0, dot));
+    std::string part(text.substr(std::min(dot + 1, text.size())));
+    if (digits.empty() || part.size() > 2 || digits.size() + part.size() > max_digits) {
+        return false;
+    }
+    digits += part.append(2 - part.size(), '0');
+    const char *const end = digits.data() + digits.size();
+    const auto [next, error] = std::from_chars(digits.data(), end, percent);
+    return error == std::errc() && next == end && percent >= 0;
+}
+
+/** Describes a percent whose cvar holds a fraction of one. */
+Slot fraction_slot(const OptionsField &field) {
+    return {field.key,
+            [&field](const TsOptions &options) { return fraction_text(options.*field.member); },
+            [&field](TsOptions &options, const char *text) {
+                int percent = 0;
+                if (!read_fraction(text, percent) || percent < field.min || percent > field.max ||
+                    (percent - field.min) % field.step != 0) {
+                    return false;
+                }
+                options.*field.member = percent;
+                return true;
+            }};
+}
+
 /** Describes a numeric or choice field of the menu table. */
 Slot field_slot(const OptionsField &field) {
     return {field.key,
@@ -109,7 +148,7 @@ Slot binding_slot(size_t scheme, size_t action) {
 std::vector<Slot> build_slots() {
     std::vector<Slot> all;
     for (const auto &field : options_fields()) {
-        all.push_back(field_slot(field));
+        all.push_back(field.fraction ? fraction_slot(field) : field_slot(field));
     }
     for (const auto &entry : options_texts()) {
         all.push_back(text_slot(entry));

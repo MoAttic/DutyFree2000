@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client/in_public.h"
-#include "client/snd_public.h"
 #include "r_gs_gpu.h"
 #include "r_public.h"
 #include "r_ui.h"
@@ -382,10 +381,9 @@ std::string host_apply_display(Session &, const TsOptions &, const TsOptions &) 
 /** The native window is never changed, so there is nothing to restore. */
 void host_restore_display(Session &) {}
 
-/** Applies the saved volume and memory cards, as the native host has no pad layer to do it. */
+/** Mounts the saved memory cards, as the native host has no pad layer to do it. */
 void host_options_ready(Session &s) {
     const auto &active = s.store->effective();
-    audio_host_volume(active.master, active.music, active.sfx);
     if (s.host.slots)
         s.host.slots(active.memory_card_1, active.memory_card_2);
 }
@@ -455,8 +453,8 @@ uint64_t host_idle_guard(const TsOptions &, int) {
 }
 #endif
 
-/** Mounts the memory cards and sets the volume a change asks for, and the error text when a slot
- *  will not open. */
+/** Mounts the memory cards and sets the render scale a change asks for, and returns the error text
+ *  when a slot will not open. */
 std::string apply_shared_options(const Session &s, const TsOptions &next,
                                  const TsOptions &previous) {
     const bool cards_changed = next.memory_card_1 != previous.memory_card_1 ||
@@ -464,7 +462,6 @@ std::string apply_shared_options(const Session &s, const TsOptions &next,
     if (cards_changed && (!s.host.slots || !s.host.slots(next.memory_card_1, next.memory_card_2))) {
         return "Cannot open memory card slot 2";
     }
-    audio_host_volume(next.master, next.music, next.sfx);
     gs_gpu_set_scale_percent(presentation(next).render_scale);
     return {};
 }
@@ -488,7 +485,6 @@ void restore_options(const TsOptions &previous) {
     Session &s = session();
     host_restore_display(s);
     gs_gpu_set_scale_percent(presentation(previous).render_scale);
-    audio_host_volume(previous.master, previous.music, previous.sfx);
     if (s.host.slots) {
         s.host.slots(previous.memory_card_1, previous.memory_card_2);
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// PS2 SPU2 ADPCM voice mixer, STREAM .MSC decoder, WAV dump, and host audio ring.
+// The SPU2 voices and the STREAM .MSC music as two buses, which the MoTech mixer scales, sums and
+// clips into the host sound, plus the WAV dump and the host audio ring.
 #include "snd_clock.h"
 #include "snd_public.h"
 #include "snd_ring.h"
@@ -11,19 +12,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 
 namespace {
-/** The host mix levels the options menu sets, as gains from zero to one. */
-struct HostLevels {
-    float master = 1.0f;
-    float music = 1.0f;
-    float sfx = 1.0f;
-};
-
 AudioDisc disc{};
-HostLevels host_levels;
 
 constexpr uint32_t kSampleRateHz = 48000;
 constexpr uint64_t kVblankNs = 16683333ull;
@@ -46,11 +41,11 @@ constexpr uint32_t kStreamResampleNum = 147u; // 44100 over 48000 reduced
 constexpr uint32_t kStreamResampleDen = 160u;
 constexpr uint32_t kStreamMinBytes = 32u;
 constexpr uint32_t kStatsTickInterval = 300u;
-constexpr size_t kRenderChunkFrames = 1024;
+constexpr size_t kBusFrames = 1024;
+constexpr uint32_t kChannels = 2;
 constexpr size_t kBytesPerFrame = 4;
 constexpr int32_t kSampleMax = 32767;
 constexpr int32_t kSampleMin = -32768;
-constexpr int kVolumePercentMax = 100;
 constexpr uint16_t kSweepFlag = 0x8000u;
 constexpr uint16_t kLevelMask = 0x7fu;
 constexpr float kLevelMax = 127.0f;
@@ -103,8 +98,36 @@ struct StreamRuntime {
     bool have_cur = false;
 };
 
+/** Frees a MoTech mixer. */
+struct MixerDelete {
+    /** Destroys the mixer with its voices. */
+    void operator()(MoTechSoftMixer *mixer) const {
+        motech_soft_mixer_destroy(mixer);
+    }
+};
+
+/** The samples of one bus, as many frames as one block can hold. */
+using BusSamples = std::array<int16_t, kBusFrames * kChannels>;
+
+/** One input of the host mix: a looping MoTech voice over samples that every block refills. */
+struct Bus {
+    BusSamples samples{};
+    MoTechPcm pcm{};
+    int voice = 0;
+};
+
+/** The MoTech mixer with its two buses. Both voices read at the cursor, one frame per frame. */
+struct HostMix {
+    std::unique_ptr<MoTechSoftMixer, MixerDelete> mixer;
+    const MoTechAudioApi *api = nullptr;
+    const MoTechCvar *sfx_volume = nullptr;
+    Bus spu, stream;
+    size_t cursor = 0;
+};
+
 /** Everything the mixer owns: voices, stream, counters, WAV dump and the host ring. */
 struct AudioState {
+    HostMix host;
     std::array<std::array<VoiceRuntime, kVoicesPerCore>, kCores> voices{};
     StreamRuntime stream{};
     AudioStats stats{};
@@ -565,60 +588,56 @@ StereoLevel mix_stream(StreamRuntime &st, const StereoLevel &gain) {
     return out;
 }
 
-/** Rounds a level to the nearest whole sample. */
-int32_t rounded(float level) {
-    return static_cast<int32_t>(std::lround(level));
+/** Stores a level as one stereo frame of a bus, which clips like the output of the sound chip. */
+void store_frame(const StereoLevel &level, int16_t *frame) {
+    const auto sample = [](float v) {
+        return static_cast<int16_t>(std::clamp<long>(std::lround(v), kSampleMin, kSampleMax));
+    };
+    frame[0] = sample(level.left);
+    frame[1] = sample(level.right);
 }
 
-/** The louder of two channels in whole samples. */
-int32_t peak_of(float left, float right) {
-    return std::max(std::abs(rounded(left)), std::abs(rounded(right)));
+/** The louder of the two channels of a frame. */
+int32_t peak_of(const int16_t *frame) {
+    return std::max(std::abs(int32_t(frame[0])), std::abs(int32_t(frame[1])));
 }
 
-/** Half the sum of the squares of two channels, the power the RMS report averages. */
-double power_of(double left, double right) {
+/** Half the sum of the squares of the two channels, the power the RMS report averages. */
+double power_of(const int16_t *frame) {
+    const double left = frame[0];
+    const double right = frame[1];
     return 0.5 * (left * left + right * right);
 }
 
-/** Mixes the SPU2 and stream levels into one clamped host stereo frame. */
-std::array<int32_t, 2> host_mix(const StereoLevel &spu, const StereoLevel &str) {
-    const auto side = [](float s, float m) {
-        const float level = host_levels.master * (host_levels.sfx * s + host_levels.music * m);
-        return std::clamp<int32_t>(rounded(level), kSampleMin, kSampleMax);
-    };
-    return {side(spu.left, str.left), side(spu.right, str.right)};
-}
-
 /** Counts one rendered frame into the totals and the segment counters of the stats report. */
-void account_frame(const StereoLevel &spu, const StereoLevel &str,
-                   const std::array<int32_t, 2> &mix) {
+void account_frame(const int16_t *spu, const int16_t *str, const int16_t *mix) {
     AudioState &a = audio();
     AudioStats &s = a.stats;
-    const int32_t spu_i = peak_of(spu.left, spu.right);
-    const int32_t str_i = peak_of(str.left, str.right);
-    const int32_t mix_i = std::max(std::abs(mix[0]), std::abs(mix[1]));
+    const int32_t spu_peak = peak_of(spu);
+    const int32_t str_peak = peak_of(str);
+    const int32_t mix_peak = peak_of(mix);
     ++s.frames;
     ++a.seg_frames;
-    if (spu_i > 0) {
+    if (spu_peak > 0) {
         ++s.spu2_nonzero_frames;
         ++a.seg_spu2_nz;
     }
-    if (str_i > 0) {
+    if (str_peak > 0) {
         ++s.stream_nonzero_frames;
         ++a.seg_stream_nz;
     }
-    if (mix_i > 0) {
+    if (mix_peak > 0) {
         ++s.mixed_nonzero_frames;
         ++a.seg_mixed_nz;
     }
-    s.spu2_peak = std::max(s.spu2_peak, spu_i);
-    a.seg_spu2_peak = std::max(a.seg_spu2_peak, spu_i);
-    s.stream_peak = std::max(s.stream_peak, str_i);
-    a.seg_stream_peak = std::max(a.seg_stream_peak, str_i);
-    s.mixed_peak = std::max(s.mixed_peak, mix_i);
-    s.spu2_sum_sq += power_of(static_cast<double>(spu.left), static_cast<double>(spu.right));
-    s.stream_sum_sq += power_of(static_cast<double>(str.left), static_cast<double>(str.right));
-    s.mixed_sum_sq += power_of(static_cast<double>(mix[0]), static_cast<double>(mix[1]));
+    s.spu2_peak = std::max(s.spu2_peak, spu_peak);
+    a.seg_spu2_peak = std::max(a.seg_spu2_peak, spu_peak);
+    s.stream_peak = std::max(s.stream_peak, str_peak);
+    a.seg_stream_peak = std::max(a.seg_stream_peak, str_peak);
+    s.mixed_peak = std::max(s.mixed_peak, mix_peak);
+    s.spu2_sum_sq += power_of(spu);
+    s.stream_sum_sq += power_of(str);
+    s.mixed_sum_sq += power_of(mix);
 }
 
 /** The gains the stream volume register sets for the left and right channels. */
@@ -626,6 +645,70 @@ StereoLevel stream_gain() {
     const uint32_t volume = sound_stream_volume();
     return {s15_gain(static_cast<uint16_t>(volume & kHalfWordMask)),
             s15_gain(static_cast<uint16_t>((volume >> kHalfWordBits) & kHalfWordMask))};
+}
+
+/** Passes the result of a MoTech audio call on, and throws when it is a refusal. */
+int accepted(int status) {
+    if (status < 0) {
+        throw std::runtime_error(std::string("The audio mixer refused a call: ") +
+                                 motech_status_name(status));
+    }
+    return status;
+}
+
+/** Plays the silent samples of a bus from their first frame, in place of its old voice. */
+void start_bus(const MoTechAudioApi &api, Bus &bus, uint32_t audio_class) {
+    if (bus.voice != 0) {
+        accepted(api.stop_voice(api.self, bus.voice));
+    }
+    bus.samples.fill(0);
+    bus.pcm = {bus.samples.data(), kBusFrames, kChannels, kSampleRateHz};
+    const MoTechPlayDesc play{&bus.pcm, audio_class, 1.0f, 0.0f, true};
+    bus.voice = accepted(api.play_pcm(api.self, &play));
+}
+
+/** Puts both buses back to silence at their first frame. */
+void restart_buses(HostMix &host) {
+    host.cursor = 0;
+    start_bus(*host.api, host.spu, MOTECH_AUDIO_SFX);
+    start_bus(*host.api, host.stream, MOTECH_AUDIO_MUSIC);
+}
+
+/** The host mix, created with every volume at one when no engine lent its cvars. */
+HostMix &host_mix() {
+    HostMix &host = audio().host;
+    if (!host.mixer) {
+        (void)audio_plugin(nullptr);
+    }
+    return host;
+}
+
+/** Renders frames of the sound chip and of the music into the buses at the cursor. */
+void fill_buses(HostMix &host, size_t frames) {
+    const uint8_t *spu_ram = sound_spu_ram();
+    const MasterGain master = read_master_gain();
+    StreamRuntime &st = audio().stream;
+    const bool stream_play = sound_stream_playing() && st.file_size >= kStreamMinBytes;
+    const StereoLevel str_gain = stream_gain();
+    for (size_t f = host.cursor; f < host.cursor + frames; ++f) {
+        store_frame(mix_spu(spu_ram, master), &host.spu.samples[f * kChannels]);
+        store_frame(stream_play ? mix_stream(st, str_gain) : StereoLevel{},
+                    &host.stream.samples[f * kChannels]);
+    }
+}
+
+/** Mixes the frames at the cursor with MoTech, which reads the volumes, and moves the cursor. */
+void mix_buses(HostMix &host, int16_t *out, size_t frames) {
+    const MoTechAudioApi &api = *host.api;
+    if (host.sfx_volume != nullptr) {
+        accepted(api.set_gain(api.self, host.spu.voice, host.sfx_volume->value));
+    }
+    accepted(api.mix_frames(api.self, out, frames));
+    for (size_t f = 0; f < frames; ++f) {
+        const size_t at = (host.cursor + f) * kChannels;
+        account_frame(&host.spu.samples[at], &host.stream.samples[at], out + f * kChannels);
+    }
+    host.cursor = (host.cursor + frames) % kBusFrames;
 }
 
 /** Appends a rendered block to the dump file, opening the file on first use. */
@@ -680,6 +763,21 @@ uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &h
     return blk[1];
 }
 
+const MoTechAudioApi &audio_plugin(MoTechCvarRegistry *cvars) {
+    HostMix &host = audio().host;
+    host = {};
+    host.mixer.reset(motech_soft_mixer_create(kSampleRateHz, cvars));
+    if (cvars != nullptr) {
+        host.sfx_volume = motech_cvar_register(cvars, kSfxVolumeCvar, "1", MOTECH_CVAR_ARCHIVE);
+    }
+    if (!host.mixer || (cvars != nullptr && host.sfx_volume == nullptr)) {
+        throw std::runtime_error("Cannot create the audio mixer");
+    }
+    host.api = motech_soft_mixer_api(host.mixer.get());
+    restart_buses(host);
+    return *host.api;
+}
+
 void audio_init(AudioDisc source) {
     disc = source;
     AudioState &a = audio();
@@ -697,6 +795,7 @@ void audio_reset() {
         }
     }
     a.stream = StreamRuntime{};
+    restart_buses(host_mix());
     a.cadence = dfs::client::TickCadence::for_period_ns(kSampleRateHz, kVblankNs);
     a.vblank_count = 0;
     a.vblank_ns = kVblankNs;
@@ -738,34 +837,20 @@ void audio_shutdown() {
     close_wav();
 }
 
-void audio_host_volume(int master, int music, int sfx) {
-    const auto gain = [](int percent) {
-        return static_cast<float>(std::clamp(percent, 0, kVolumePercentMax)) /
-               static_cast<float>(kVolumePercentMax);
-    };
-    host_levels = {gain(master), gain(music), gain(sfx)};
-}
-
 void audio_render_frames(int16_t *out_stereo, size_t frames) {
     if (!audio().inited) {
         audio_init();
     }
     sync_stream_source();
     sync_voices();
-    const uint8_t *spu_ram = sound_spu_ram();
-    const MasterGain master = read_master_gain();
-    StreamRuntime &st = audio().stream;
-    const bool stream_play = sound_stream_playing() && st.file_size >= kStreamMinBytes;
-    const StereoLevel str_gain = stream_gain();
-    for (size_t f = 0; f < frames; ++f) {
-        const StereoLevel spu = mix_spu(spu_ram, master);
-        const StereoLevel str = stream_play ? mix_stream(st, str_gain) : StereoLevel{};
-        const std::array<int32_t, 2> mix = host_mix(spu, str);
-        if (out_stereo != nullptr) {
-            out_stereo[f * 2] = static_cast<int16_t>(mix[0]);
-            out_stereo[f * 2 + 1] = static_cast<int16_t>(mix[1]);
-        }
-        account_frame(spu, str, mix);
+    HostMix &host = host_mix();
+    BusSamples unheard{};
+    for (size_t done = 0; done < frames;) {
+        const size_t block = std::min(frames - done, kBusFrames - host.cursor);
+        fill_buses(host, block);
+        mix_buses(host, out_stereo != nullptr ? out_stereo + done * kChannels : unheard.data(),
+                  block);
+        done += block;
     }
 }
 
@@ -792,10 +877,10 @@ void audio_vblank() {
     if (frames == 0) {
         return;
     }
-    std::array<int16_t, kRenderChunkFrames * 2> buf{};
+    BusSamples buf{};
     size_t left = frames;
     while (left > 0) {
-        const size_t chunk = std::min<size_t>(left, kRenderChunkFrames);
+        const size_t chunk = std::min<size_t>(left, kBusFrames);
         audio_render_frames(buf.data(), chunk);
         push_host_frames(buf.data(), chunk);
         dump_block(buf.data(), chunk);

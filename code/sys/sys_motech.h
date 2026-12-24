@@ -8,6 +8,7 @@
 #include <string>
 
 extern "C" {
+#include <motech/audio.h>
 #include <motech/config.h>
 #include <motech/console.h>
 #include <motech/cvar.h>

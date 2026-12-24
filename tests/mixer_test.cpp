@@ -267,6 +267,33 @@ static void test_stream_msc_and_saturation(const std::string &scratch_dir) {
     CHECK(pcm[255 * 2] == 0 && pcm[255 * 2 + 1] == 0);
 }
 
+// Tick rates that no console ran at still owe exact sound: 984 Hz and 37 Hz for ten seconds.
+static void test_odd_tick_rates() {
+    constexpr uint64_t seconds = 10;
+    for (const uint64_t hz : {uint64_t(984), uint64_t(37)}) {
+        sound_reset_state();
+        audio_reset();
+        uint8_t blocks[32]{};
+        make_adpcm_block(blocks, 0, 4, 4, 2);      // +512, loop start
+        make_adpcm_block(blocks + 16, 0, 4, 3, 2); // +512, repeat
+        sound_spu_write(0, blocks, sizeof blocks);
+        constexpr SoundCommand queue[] = {
+            {1, 0x0980, 0x3fff}, {1, 0x0a80, 0x3fff}, {1, 0x0000, 0x3fff}, {1, 0x0100, 0x3fff},
+            {1, 0x0200, 0x1000}, {1, 0x0300, 0x8000}, {1, 0x0400, 0xc020}, {2, 0x1500, 1}};
+        for (const auto &entry : queue)
+            sound_command(entry.type, entry.reg, entry.value);
+        const uint64_t period = 1000000000ull / hz;
+        audio_set_vblank_ns(period);
+        for (uint64_t tick = 0; tick < hz * seconds; ++tick)
+            audio_vblank();
+        const auto &stats = audio_stats();
+        CHECK(stats.frames == hz * seconds * 48000 * period / 1000000000ull);
+        // Every frame after the first carries the tone, so no block was lost or played twice.
+        CHECK(stats.mixed_nonzero_frames + 1 == stats.frames);
+        CHECK(stats.mixed_peak > 500 && stats.mixed_peak <= 512);
+    }
+}
+
 static void test_headless_silence() {
     sound_reset_state();
     audio_reset();
@@ -288,6 +315,7 @@ int main(int argc, char **argv) {
     test_adpcm_decoder();
     test_spu2_voices();
     test_stream_msc_and_saturation(scratch);
+    test_odd_tick_rates();
     test_headless_silence();
     std::printf("mixer_test: %u checks passed, %u failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

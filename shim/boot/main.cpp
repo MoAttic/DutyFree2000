@@ -420,7 +420,12 @@ static void apply_run_limits(const dfs::sys::Diagnostics &diag) {
 /** Boots the program the launch names and returns the exit status. */
 static int boot(const dfs::Launch &args) {
     const auto engine = open_engine();
-    if (!engine || !install_diagnostics(engine)) {
+    if (!engine) {
+        return 1;
+    }
+    // The mixer names its volumes first, so the options then give them the defaults of the game.
+    engine->add_plugin(MOTECH_PLUGIN_AUDIO, "dutyfree2000.audio", audio_plugin(engine->cvars()));
+    if (!install_diagnostics(engine)) {
         return 1;
     }
     engine->boot(kGameId, game_mod());

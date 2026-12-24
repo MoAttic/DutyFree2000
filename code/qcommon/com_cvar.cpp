@@ -97,16 +97,21 @@ bool Engine::save() {
     return motech_config_save(motech_engine_config(engine_), config_name) == MOTECH_OK;
 }
 
-void Engine::boot(const char *name, const MoTechGameModApi &game) {
-    plugin_.table = MOTECH_TABLE_HEADER(MoTechPluginInfo);
-    plugin_.kind = MOTECH_PLUGIN_GAMEMOD;
-    plugin_.api_size = sizeof(game);
-    plugin_.name = name;
-    plugin_.api = &game;
-    if (const int status = motech_engine_register_plugin(engine_, &plugin_); status != MOTECH_OK) {
-        throw std::runtime_error(std::string("Cannot register the game: ") +
+void Engine::add_plugin(MoTechPluginKind kind, const char *name, const void *api, uint32_t size) {
+    MoTechPluginInfo plugin{};
+    plugin.table = MOTECH_TABLE_HEADER(MoTechPluginInfo);
+    plugin.kind = kind;
+    plugin.api_size = size;
+    plugin.name = name;
+    plugin.api = api;
+    if (const int status = motech_engine_register_plugin(engine_, &plugin); status != MOTECH_OK) {
+        throw std::runtime_error(std::string("Cannot register ") + name + ": " +
                                  motech_status_name(status));
     }
+}
+
+void Engine::boot(const char *name, const MoTechGameModApi &game) {
+    add_plugin(MOTECH_PLUGIN_GAMEMOD, name, game);
     if (motech_engine_boot(engine_) != MOTECH_OK) {
         throw std::runtime_error(std::string("Cannot boot the game: ") +
                                  motech_engine_contract_error(engine_));

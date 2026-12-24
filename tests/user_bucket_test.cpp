@@ -93,7 +93,8 @@ static void no_fallback(const fs::path &root) {
         assert(store.request(changed).empty());
         assert(get(install / where / "config.cfg") == text);
         assert(get(install / "user/settings.json") == json);
-        assert(get(install / "user/config.cfg").find("seta music \"10\"") != std::string::npos);
+        assert(get(install / "user/config.cfg").find("seta s_musicvolume \"0.10\"") !=
+               std::string::npos);
     }
 }
 

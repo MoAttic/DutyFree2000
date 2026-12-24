@@ -40,6 +40,15 @@ class Engine {
     [[nodiscard]] ConfigLoad load();
     /** Writes every saved cvar and every key bind to the settings file. */
     [[nodiscard]] bool save();
+    /** The cvars, for a part that registers its own and reads them at every use. */
+    MoTechCvarRegistry *cvars() const {
+        return motech_engine_cvars(engine_);
+    }
+    /** Registers the table of one plugin kind, which must outlive the engine. Call it before the
+     *  boot. Throws when MoTech refuses it. */
+    template <class Api> void add_plugin(MoTechPluginKind kind, const char *name, const Api &api) {
+        add_plugin(kind, name, &api, sizeof(Api));
+    }
     /** Boots the game module, which seeds every random sequence. Throws when MoTech refuses it. */
     void boot(const char *name, const MoTechGameModApi &game);
     /** Adds a function that hears every cvar change. */
@@ -57,11 +66,11 @@ class Engine {
         Accepts accepts;
     };
     static bool validate(void *user, const char *value);
+    void add_plugin(MoTechPluginKind kind, const char *name, const void *api, uint32_t size);
 
     sys::HostFs files_;
     MoTechEngine *engine_;
     std::deque<Declared> declared_;
-    MoTechPluginInfo plugin_{};
     bool refused_ = false;
 };
 } // namespace dfs

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui_options.h"
+#include "client/snd_public.h"
 #include "sys/sys_time.h"
 #include <algorithm>
 #include <limits>
@@ -34,6 +35,8 @@ static constexpr const char *kNoVibration = "Vibration is unavailable";
         }                                                                                          \
     }
 #define TOGGLE(page, name, label, initial) CHOICE(page, name, label, initial, "Off", "On")
+#define VOLUME(name, cvar, label)                                                                  \
+    {Page::Sound, cvar, label, &TsOptions::name, 100, 0, 100, 5, {}, true}
 
 /** Lists the settings of the Display, Graphics and Interface pages. */
 static const std::vector<OptionsField> &video_fields() {
@@ -61,9 +64,9 @@ static const std::vector<OptionsField> &video_fields() {
 /** Lists the settings of the Sound, Assign, Gamepad, Mouse and Keyboard pages. */
 static const std::vector<OptionsField> &control_fields() {
     static const std::vector<OptionsField> rows = {
-        RANGE(Sound, master, "Master Volume", 100, 0, 100, 5),
-        RANGE(Sound, music, "Music Volume", 100, 0, 100, 5),
-        RANGE(Sound, sfx, "SFX Volume", 100, 0, 100, 5),
+        VOLUME(master, MOTECH_CVAR_S_VOLUME, "Master Volume"),
+        VOLUME(music, MOTECH_CVAR_S_MUSICVOLUME, "Music Volume"),
+        VOLUME(sfx, kSfxVolumeCvar, "SFX Volume"),
         CHOICE(Assign, automatic, "Assignment", 1, "Manual", "Automatic"),
         RANGE(Gamepad, look_sensitivity, "Look Sensitivity", 100, 25, 200, 5),
         TOGGLE(Gamepad, invert_look, "Invert Look", 0),
@@ -124,6 +127,7 @@ static const std::vector<OptionsField> &diagnostics_fields() {
     };
     return rows;
 }
+#undef VOLUME
 #undef TOGGLE
 #undef CHOICE
 #undef RANGE

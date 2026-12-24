@@ -448,7 +448,9 @@ int main(int argc, char **argv) {
     assert(runtime == next && store.effective() == next);
     auto prior = read(file);
     for (const char *bad :
-         {"seta music 5.5", "seta music 7", "seta music 4294967296", "seta music \"\"",
+         {"seta s_musicvolume 5.5", "seta s_musicvolume 0.07", "seta s_musicvolume 65",
+          "seta s_musicvolume 0.650", "seta s_musicvolume .5", "seta s_musicvolume -0.5",
+          "seta s_musicvolume 0.x5", "seta s_musicvolume \"\"", "seta s_volume 1.05",
           "seta devices 0", "seta devices \"0 1 2 3 4\"", "seta bind_key_start \"1\""})
         assert(!engine->exec(bad) && store.effective() == next && applied == 1);
     OptionsStore reopened(std::make_shared<dfs::Engine>(directory / "user"));
@@ -469,15 +471,15 @@ int main(int argc, char **argv) {
     assert(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);
 
     // A console command changes the live option, applies it and saves it, and a refusal undoes it.
-    assert(engine->exec("music 25") && applied == 4 && runtime.music == 25);
+    assert(engine->exec("s_musicvolume 0.25") && applied == 4 && runtime.music == 25);
     assert(store.effective().music == 25 &&
-           read(file).find("seta music \"25\"") != std::string::npos);
+           read(file).find("seta s_musicvolume \"0.25\"") != std::string::npos);
     fail_apply = true;
-    assert(engine->exec("music 30") && store.effective().music == 25);
+    assert(engine->exec("s_musicvolume 0.3") && store.effective().music == 25);
     fail_apply = false;
     assert(applied == 5 && restored == 3 && runtime.music == 25);
-    assert(std::string(engine->get("music")) == "25");
-    assert(engine->exec("music 65") && store.effective() == next && read(file) == prior);
+    assert(std::string(engine->get("s_musicvolume")) == "0.25");
+    assert(engine->exec("s_musicvolume 0.65") && store.effective() == next && read(file) == prior);
     applied = 3;
     restored = 2;
 
