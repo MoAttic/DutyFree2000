@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 /** The registers of one SPU2 voice the guest wrote, plus the key on and key off event counters. */
 struct SoundVoiceState {
@@ -92,6 +93,8 @@ const char *sound_stream_track();
 uint64_t sound_stream_epoch();
 /** The SPU RAM the voices read their samples from. */
 const uint8_t *sound_spu_ram();
+/** The same memory for a saved state, which reads and replaces it as a whole. */
+std::span<uint8_t> sound_spu_memory();
 /** The registers of one voice. A voice that does not exist reads as an idle voice. */
 const SoundVoiceState &sound_voice(unsigned core, unsigned voice);
 /** Marks a voice as ended: sets its end flag and clears its key on bit. */
@@ -159,7 +162,7 @@ bool audio_host_is_open();
 void audio_render_frames(int16_t *out_stereo, size_t frames);
 /** Prints the mixer counters to stderr under a tag. */
 void audio_log_stats(const char *tag = "stats");
-/** The registers, voices and memory of the sound chip and the music track. */
+/** The registers and voices of the sound chip and the music track, without its memory. */
 void walk_sound(dfs::guest::StateIo &io);
 /** Where the mixer stands in every voice and in the music, which the guest sees through ENDX. */
 void walk_mixer(dfs::guest::StateIo &io);

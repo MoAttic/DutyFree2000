@@ -4,6 +4,7 @@
 #include "ee/guest.h"
 #include "ee/guest_parts.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_watch.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -94,6 +95,7 @@ struct LooseDisc {
         }
         const auto bytes = static_cast<size_t>(
             std::min<uint64_t>(uint64_t(n) * kSectorBytes, asset.size - offset));
+        dfs::sys::watch_touch({dst, bytes}); // the system writes into guest memory here
         auto count = std::fread(dst, 1, bytes, stream.get());
         return static_cast<uint32_t>(count == bytes ? (count + kSectorBytes - 1) / kSectorBytes
                                                     : count / kSectorBytes);
@@ -261,6 +263,7 @@ static uint32_t read_image_run(uint32_t lsn, uint32_t n, uint8_t *dst) {
         return 0;
     }
     if (g_sector == kSectorBytes) {
+        dfs::sys::watch_touch({dst, size_t(n) * kSectorBytes}); // the system writes here too
         return uint32_t(std::fread(dst, kSectorBytes, n, g_disc));
     }
     static std::vector<uint8_t> frames;

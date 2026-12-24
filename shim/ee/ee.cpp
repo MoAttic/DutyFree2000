@@ -637,7 +637,6 @@ void sceSifCallRpc(uint8_t *ram, R5900Context *c, PS2Runtime *rt) {
 
 void walk_ee(dfs::guest::StateIo &io) {
     using dfs::guest::fields;
-    io.block({g_ram, PS2_RAM_SIZE});
     io.block(g_spr);
     fields(io, g_checkpoints, g_heap_end);
     dfs::guest::walk_map(io, g_regs, [](dfs::guest::StateIo &at, uint64_t &v) { at.value(v); });

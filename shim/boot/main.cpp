@@ -16,6 +16,7 @@
 #include "renderer/r_public.h"
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_watch.h"
 #include "ui/options_store.h"
 #include "ui/ui_public.h"
 #include <algorithm>
@@ -25,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <signal.h>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -276,7 +278,7 @@ static CdModLookup selected_mod(const dfs::Launch &args) {
 }
 
 /** Reads the program file and copies its loadable segments into guest memory. */
-static std::optional<df::Elf> load_program(const std::string &path, std::vector<uint8_t> &ram) {
+static std::optional<df::Elf> load_program(const std::string &path, std::span<uint8_t> ram) {
     std::string image;
     if (dfs::sys::read_file(path, image) != dfs::sys::Read::ok) {
         (void)std::fprintf(stderr, "cannot read %s\n", path.c_str());
@@ -355,8 +357,8 @@ static void apply_run_limits(const dfs::sys::Diagnostics &diag) {
 
 /** Runs the program until it ends. One engine tick is one guest field, and the clock of the guest
  *  paces it. */
-static int run_program(dfs::Engine &engine, const game_export_t &game, std::vector<uint8_t> &ram,
-                       uint32_t entry) {
+static int run_program(dfs::Engine &engine, const game_export_t &game,
+                       const dfs::sys::WatchedMemory &ram, uint32_t entry) {
     dfs::sim::start(engine);
     struct SimSession {
         ~SimSession() {
@@ -397,8 +399,8 @@ static int boot(const dfs::Launch &args) {
     }
     engine->boot(kGameId, game_mod());
     CdModLookup mod = selected_mod(args);
-    std::vector<uint8_t> ram(PS2_RAM_SIZE);
-    const auto elf = load_program(args.elf, ram);
+    const dfs::sys::WatchedMemory ram(PS2_RAM_SIZE);
+    const auto elf = load_program(args.elf, ram.bytes());
     if (!elf) {
         return 1;
     }

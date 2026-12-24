@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The SPU2 register file, voice table, SPU RAM and stream track state the guest drives.
 #include "snd_public.h"
+#include "sys/sys_watch.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -8,7 +9,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <vector>
 
 namespace {
 constexpr size_t kSpuRamSize = 2u << 20;
@@ -51,7 +51,6 @@ struct State {
     std::array<std::array<uint8_t, kEffectBytes>, kCores> eff_attr{};
     std::array<std::array<SoundVoiceState, kVoices>, kCores> voices{};
     std::array<uint32_t, kCores> key_on{}, key_off{}, endx{};
-    std::vector<uint8_t> spu_ram = std::vector<uint8_t>(kSpuRamSize, 0);
     uint32_t spu_addr = 0, transfer_size = 0;
     uint32_t stream_volume = kStreamVolumeDefault;
     uint32_t stream_position = 0;
@@ -64,6 +63,13 @@ struct State {
 State &state() {
     static State instance;
     return instance;
+}
+
+/** The memory of the chip. It keeps its place for the life of the process, since a save may watch
+ *  it. */
+dfs::sys::WatchedMemory &spu_memory() {
+    static dfs::sys::WatchedMemory memory{kSpuRamSize};
+    return memory;
 }
 
 /** The slot of a register in the per core register table. */
@@ -173,7 +179,7 @@ void sound_spu_reset() {
     g.endx = {};
     g.spu_addr = 0;
     g.transfer_size = 0;
-    std::fill(g.spu_ram.begin(), g.spu_ram.end(), 0);
+    std::ranges::fill(spu_memory().bytes(), uint8_t{0});
 }
 
 void sound_command(uint16_t command, uint16_t reg, uint32_t value) {
@@ -266,13 +272,12 @@ void sound_spu_write(uint32_t spu_addr, const void *src, uint32_t size) {
     if (src == nullptr || size == 0) {
         return;
     }
-    State &g = state();
     const auto *p = static_cast<const uint8_t *>(src);
     uint32_t addr = spu_addr & kSpuRamMask;
     uint32_t left = size;
     while (left > 0) {
         const uint32_t chunk = std::min<uint32_t>(left, static_cast<uint32_t>(kSpuRamSize - addr));
-        std::memcpy(g.spu_ram.data() + addr, p, chunk);
+        std::memcpy(spu_memory().data() + addr, p, chunk);
         p += chunk;
         left -= chunk;
         addr = 0;
@@ -281,6 +286,7 @@ void sound_spu_write(uint32_t spu_addr, const void *src, uint32_t size) {
 
 void sound_reset() {
     state() = State{};
+    std::ranges::fill(spu_memory().bytes(), uint8_t{0});
 }
 
 uint32_t sound_voice_keys(unsigned core) {
@@ -320,7 +326,11 @@ uint64_t sound_stream_epoch() {
 }
 
 const uint8_t *sound_spu_ram() {
-    return state().spu_ram.data();
+    return spu_memory().data();
+}
+
+std::span<uint8_t> sound_spu_memory() {
+    return spu_memory().bytes();
 }
 
 const SoundVoiceState &sound_voice(unsigned core, unsigned voice) {
@@ -381,7 +391,6 @@ void walk_sound(dfs::guest::StateIo &io) {
         }
         fields(io, g.key_on[core], g.key_off[core], g.endx[core]);
     }
-    io.block(g.spu_ram);
     fields(io, g.spu_addr, g.transfer_size, g.stream_volume, g.stream_position, g.stream_epoch,
            g.stream_state);
     dfs::guest::walk_bytes(io, g.stream_track);

@@ -12,6 +12,7 @@
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
 #include "shim.h"
+#include "sys/sys_watch.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -68,6 +69,17 @@ void gs_vram_stamp(const GsPageSpan &span) {
 /** Stamps the pages a rectangle of a buffer can touch. */
 void gs_vram_mark_rect(const GsBuffer &buffer, const GsRect &rect) {
     gs_vram_stamp(gs_rect_pages(buffer, rect));
+}
+
+/** Stamps the pages of a range of bytes. */
+void gs_vram_replaced(size_t from, size_t count) {
+    constexpr size_t page_bytes = kGsVramWords * sizeof(uint32_t) / kGsPages;
+    if (count == 0) {
+        return;
+    }
+    const size_t first = from / page_bytes, last = (from + count - 1) / page_bytes;
+    ++gs_vram_gen;
+    gs_vram_stamp({static_cast<uint32_t>(first), static_cast<uint32_t>(last - first + 1)});
 }
 
 /** Stamps every page of local memory. */
@@ -908,11 +920,14 @@ static void raster_present(uint64_t) {
 
 /** Allocates local memory and starts the raster thread that owns it. */
 void gs_init() {
+    // Never freed at exit, since the raster thread may still write then.
+    static dfs::sys::WatchedMemory *memory = nullptr;
     if (gs_vram) {
         dfs::gs::stop();
-        std::free(gs_vram);
+        delete memory;
     }
-    gs_vram = (uint32_t *)std::calloc(kGsVramWords, sizeof(uint32_t));
+    memory = new dfs::sys::WatchedMemory(kGsVramWords * sizeof(uint32_t));
+    gs_vram = reinterpret_cast<uint32_t *>(memory->data());
     ++gs_vram_gen;
     gs_vram_mark_all();
     dfs::renderer::gs_gpu_reset();
@@ -1042,15 +1057,14 @@ void walk_atomic(dfs::guest::StateIo &io, std::atomic<uint64_t> &reg) {
 } // namespace
 
 // The GPU targets, the lifted textures, the counters and the choice of the shown field stay out,
-// since the guest reads none of them. A load leaves the picture of the
-// GPU as it is until the guest draws the next field, and it marks all of local memory as written,
-// so no texture or palette from before the load is used again.
+// since the guest reads none of them. Local memory itself is no table. A load leaves the picture of
+// the GPU as it is until the guest draws the next field, and it marks all of local memory as
+// written, so no texture or palette from before the load is used again.
 void walk_gs(dfs::guest::StateIo &io) {
     using dfs::guest::fields;
     if (dfs::gs::running()) {
         dfs::gs::drain();
     }
-    io.block({reinterpret_cast<uint8_t *>(gs_vram), kGsVramWords * sizeof(uint32_t)});
     fields(io, gs_reg, gs_imr, gs_pmode, gs_smode1, gs_smode2, gs_dispfb, gs_display, gs_bgcolor,
            gs_extbuf);
     walk_atomic(io, gs_csr);
@@ -1065,10 +1079,6 @@ void walk_gs(dfs::guest::StateIo &io) {
            g_x.rrw, g_x.rrh, g_x.px, g_x.py, g_x.bytes_left, g_x.carry, g_x.ncarry,
            g_x.nibble_pending, g_x.have_nibble);
     walk_gs_draw(io);
-    if (io.loading()) {
-        ++gs_vram_gen;
-        gs_vram_mark_all();
-    }
 }
 
 /** Writes the privileged write counts and the register write counts of the report. */

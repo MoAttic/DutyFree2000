@@ -127,15 +127,16 @@ int hash_world(void *, uint64_t *out) {
 
 /** Saves the guest into a slot of the ring. */
 int world_save(void *, void *state) {
-    return guarded(
-        [&] { return status_of(guest_save({static_cast<uint8_t *>(state), kGuestStateBytes})); });
+    return guarded([&] {
+        return status_of(guest_save_changed({static_cast<uint8_t *>(state), kGuestStateBytes}));
+    });
 }
 
 /** Loads the guest from a slot of the ring. The load only reads the bytes. */
 int world_load(void *, const void *state) {
     return guarded([&] {
         auto *bytes = const_cast<uint8_t *>(static_cast<const uint8_t *>(state));
-        return status_of(guest_load({bytes, kGuestStateBytes}));
+        return status_of(guest_load_changed({bytes, kGuestStateBytes}));
     });
 }
 
@@ -301,6 +302,7 @@ void start(Engine &engine) {
     if (tier != 0) {
         g_sim.ring.reset(create_ring(tier));
         require(motech_rollback_reset(g_sim.ring.get(), 0), "Cannot start the match");
+        guest_watch(tier == MOTECH_SIM_TIER_ROLLBACK);
     }
 }
 
@@ -320,6 +322,7 @@ void check() {
 }
 
 void stop() {
+    guest_watch(false);
     g_sim = Sim{};
 }
 } // namespace dfs::sim

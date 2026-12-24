@@ -16,7 +16,7 @@ namespace dfs::guest {
 /** Shift that turns mebibytes into bytes. */
 inline constexpr unsigned kMebibyteShift = 20;
 /** The layout version. Any change to a part or to their order raises it. */
-inline constexpr uint32_t kStateVersion = 1;
+inline constexpr uint32_t kStateVersion = 2;
 
 /** How a save or a load ended. NotFlat means that a thread stands above a host frame. */
 enum class StateResult { Ok, WrongVersion, WrongSize, TooSmall, NotFlat };
@@ -107,9 +107,11 @@ class StateIo {
 /** One part of the state: a walk over the fields that its owner keeps. */
 using StatePart = void (*)(StateIo &);
 
-/** Writes the header and every part. The bytes behind the last part are zeroed, so equal guests
- *  give equal buffers. */
-[[nodiscard]] StateResult save_parts(std::span<const StatePart> parts, std::span<uint8_t> buffer);
+/** Writes the header and every part, and zeroes the bytes behind the last one, so equal guests give
+ *  equal buffers. The last argument gives how many bytes an older save used, behind which the
+ * buffer is zero already, or zero when nothing is known. It takes the bytes this save used. */
+[[nodiscard]] StateResult save_parts(std::span<const StatePart> parts, std::span<uint8_t> buffer,
+                                     size_t *used);
 /** Checks the header and then loads every part. A header of another version or size changes
  *  nothing. */
 [[nodiscard]] StateResult load_parts(std::span<const StatePart> parts, std::span<uint8_t> buffer);

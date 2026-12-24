@@ -11,6 +11,9 @@ constexpr unsigned kByteBits = 8;
 /** The low byte of a word. */
 constexpr uint64_t kByteMask = 0xFF;
 
+/** The unit that the used bytes of a save are rounded up to. */
+constexpr size_t kUsedUnit = 64;
+
 /** What stands in front of the parts. */
 struct Header {
     uint32_t version = kStateVersion;
@@ -81,7 +84,7 @@ void StateIo::value(float &field) {
     }
 }
 
-StateResult save_parts(std::span<const StatePart> parts, std::span<uint8_t> buffer) {
+StateResult save_parts(std::span<const StatePart> parts, std::span<uint8_t> buffer, size_t *used) {
     if (buffer.size() < kHeaderBytes) {
         return StateResult::TooSmall;
     }
@@ -93,8 +96,14 @@ StateResult save_parts(std::span<const StatePart> parts, std::span<uint8_t> buff
     if (!io.ok()) {
         return StateResult::TooSmall;
     }
-    const auto rest = body.subspan(io.used());
-    std::fill(rest.begin(), rest.end(), uint8_t{0});
+    const size_t end = kHeaderBytes + io.used();
+    const size_t zeroed = *used == 0 ? buffer.size() : std::min(*used, buffer.size());
+    if (zeroed > end) {
+        const auto rest = buffer.subspan(end, zeroed - end);
+        std::fill(rest.begin(), rest.end(), uint8_t{0});
+    }
+    // Whole units, so that a digest of the used bytes reads all of them.
+    *used = std::min((end + kUsedUnit - 1) / kUsedUnit * kUsedUnit, buffer.size());
     Header header;
     header.used = io.used();
     StateIo front(StateIo::Direction::Save, buffer.first(kHeaderBytes));

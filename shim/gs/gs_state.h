@@ -96,6 +96,8 @@ inline constexpr int kGsBlockWordShift = 6;
 
 extern uint64_t gs_reg[kGsRegCount]; // by register number
 extern uint32_t *gs_vram;            // 1M words, 4 MB
+// A load replaced a range of bytes of local memory, so what was lifted from it is out of date.
+void gs_vram_replaced(size_t from, size_t count);
 extern uint64_t gs_vram_gen;
 // Write stamps per 8 KB page, the write generation of the lifted texel cache. Each write to a page
 // takes the next value of gs_write_clock, so a texture is stale when the largest stamp over its
