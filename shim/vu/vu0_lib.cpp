@@ -47,7 +47,6 @@ constexpr int kShufZ = _MM_SHUFFLE(2, 2, 2, 2);
 constexpr int kShufW = _MM_SHUFFLE(3, 3, 3, 3);
 constexpr int kShufYzx = _MM_SHUFFLE(3, 0, 2, 1);
 constexpr int kShufZxy = _MM_SHUFFLE(3, 1, 0, 2);
-constexpr int kInsertZeroW = 0x08;
 constexpr double kInt32Over = 2147483648.0;
 constexpr int32_t kInt32Top = 2147483647;
 constexpr double kUint32Over = 4294967296.0;
@@ -214,7 +213,7 @@ void sceVu0OuterProduct(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     const __m128 a_zxy = _mm_shuffle_ps(va, va, kShufZxy);
     const __m128 b_yzx = _mm_shuffle_ps(vb, vb, kShufYzx);
     const __m128 res = _mm_sub_ps(_mm_mul_ps(a_yzx, b_zxy), _mm_mul_ps(a_zxy, b_yzx));
-    const __m128 zero_w = _mm_insert_ps(res, res, kInsertZeroW);
+    const __m128 zero_w = _mm_blend_ps(res, _mm_setzero_ps(), kBlendKeepW);
     _mm_storeu_ps(out, zero_w);
 }
 

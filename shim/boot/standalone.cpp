@@ -52,12 +52,9 @@ game_native_fn g_ps2RecompiledFunctionTable[g_ps2RecompiledFunctionTableSlotCoun
 namespace {
 namespace fs = std::filesystem;
 
+#ifndef __ANDROID__
 /** The id, title and executable name of the program, and the default package slug. */
 constexpr const char *kGameId = "dutyfree2000";
-#ifdef DF_PACKAGE_SLUG
-constexpr const char *kPackageSlug = DF_PACKAGE_SLUG;
-#else
-constexpr const char *kPackageSlug = kGameId;
 #endif
 /** The number of the register that holds the return address. */
 constexpr int kReturnRegister = 31;
@@ -65,14 +62,16 @@ constexpr int kReturnRegister = 31;
 constexpr uint8_t kFunctionSymbol = 2;
 /** The characters of a SHA 256 digest in hex, with the end of the string. */
 constexpr size_t kSha256HexBytes = 65;
+#ifndef __ANDROID__
 /** Bytes of the buffer a path error message is written to. */
-[[maybe_unused]] constexpr size_t kErrorBytes = 256;
+constexpr size_t kErrorBytes = 256;
+/** The color of the accent of the setup window. */
+constexpr uint32_t kAccentRgb = 0x2563eb;
+#endif
 /** Bytes of stack the boot thread runs on. */
 constexpr size_t kStackBytes = size_t(512) << 20;
 /** The exit status when no disc data is found. */
 constexpr int kNoDataExit = 3;
-/** The color of the accent of the setup window. */
-[[maybe_unused]] constexpr uint32_t kAccentRgb = 0x2563eb;
 /** The prefix of the command line option that carries its disc path. */
 constexpr std::string_view kDiscEquals = "--disc=";
 /** The message of a disc option with no path. */
@@ -185,11 +184,13 @@ void push_with_editions(std::vector<fs::path> &out, const fs::path &root) {
     }
 }
 
+#ifndef __ANDROID__
 /** Reads an environment variable, or an empty string when it is unset or empty. */
 std::string env_or_empty(const char *name) {
     const char *v = dfs::sys::host_env(name);
     return (v && *v) ? std::string(v) : std::string{};
 }
+#endif
 
 /** Finds the folder of the executable, which the options may name instead. */
 fs::path resolve_exe_dir(const StandaloneOptions &options) {
@@ -204,8 +205,16 @@ fs::path resolve_exe_dir(const StandaloneOptions &options) {
 #endif
 }
 
+#if !defined(__ANDROID__) && !defined(_WIN32)
+/** The package slug, which names the folders a system package ships its data in. */
+#ifdef DF_PACKAGE_SLUG
+constexpr const char *kPackageSlug = DF_PACKAGE_SLUG;
+#else
+constexpr const char *kPackageSlug = kGameId;
+#endif
+
 /** Finds the package slug, which the options may name instead. */
-[[maybe_unused]] std::string resolve_slug(const StandaloneOptions &options) {
+std::string resolve_slug(const StandaloneOptions &options) {
     if (options.slug.has_value()) {
         return *options.slug;
     }
@@ -213,9 +222,10 @@ fs::path resolve_exe_dir(const StandaloneOptions &options) {
 }
 
 /** Tells whether a slug names a package other than the game itself. */
-[[maybe_unused]] bool is_own_slug(const std::string &slug) {
+bool is_own_slug(const std::string &slug) {
     return !slug.empty() && slug != kGameId;
 }
+#endif
 
 #ifndef __ANDROID__
 /**

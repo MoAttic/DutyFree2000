@@ -91,7 +91,8 @@ struct LooseDisc {
         if (!stream || fseeko64(stream.get(), static_cast<int64_t>(offset), SEEK_SET)) {
             return 0;
         }
-        auto bytes = std::min<uint64_t>(uint64_t(n) * kSectorBytes, asset.size - offset);
+        const auto bytes = static_cast<size_t>(
+            std::min<uint64_t>(uint64_t(n) * kSectorBytes, asset.size - offset));
         auto count = std::fread(dst, 1, bytes, stream.get());
         return static_cast<uint32_t>(count == bytes ? (count + kSectorBytes - 1) / kSectorBytes
                                                     : count / kSectorBytes);

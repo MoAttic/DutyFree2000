@@ -287,7 +287,7 @@ bool Card::mount(std::filesystem::path path) {
     if (dfs::sys::read_file(location, image) != dfs::sys::Read::ok || image.size() != size) {
         return false;
     }
-    if (erased(page(0), size)) {
+    if (erased(page(0), image.size())) {
         return true;
     }
     if (stride == kRawPageBytes) {

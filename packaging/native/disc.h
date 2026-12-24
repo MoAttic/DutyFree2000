@@ -52,7 +52,7 @@ class Disc {
         input.seekg(static_cast<std::streamoff>(uint64_t(file.sector) * stride + offset));
         for (size_t pos = 0; pos < file.size; pos += 2048) {
             if (pos && stride != 2048)
-                input.ignore(stride - 2048);
+                input.ignore(static_cast<std::streamsize>(stride - 2048));
             input.read(data.data() + pos,
                        static_cast<std::streamsize>(std::min<size_t>(2048, file.size - pos)));
         }

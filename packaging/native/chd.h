@@ -140,7 +140,7 @@ inline void compressedMap(std::vector<Hunk> &map, View header, View stream, unsi
             field(0, 3);
             field(self, 6);
             field(0, 2);
-            h = map[self];
+            h = map[static_cast<size_t>(self)];
         }
     }
     check(crc == be(header, 10, 2));
@@ -185,7 +185,7 @@ class Image {
         check(at <= length && n <= length - at);
         Bytes bytes(n);
         input.seekg(static_cast<std::streamoff>(at));
-        input.read(reinterpret_cast<char *>(bytes.data()), n);
+        input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(n));
         return bytes;
     }
 
@@ -260,7 +260,7 @@ class Image {
                 break;
             case 4:
                 check(off < i);
-                hunks[i] = hunks[off];
+                hunks[i] = hunks[static_cast<size_t>(off)];
                 break;
             default:
                 check(false);
@@ -310,7 +310,7 @@ class Image {
         unsigned start = flags + width;
         check(bytes && bytes <= packed.size() - start);
         out.resize(frames * mainBytes);
-        decode(View(packed).subspan(start, bytes), out, codec == 0x63646c7a);
+        decode(View(packed).subspan(start, static_cast<size_t>(bytes)), out, codec == 0x63646c7a);
         return mainBytes;
     }
 
@@ -338,7 +338,7 @@ class Image {
         check(logical && logical % frame == 0 && logical / frame <= 100 * 60 * 75);
         frames = size / frame;
         data = track(be(head, v4 ? 36 : 48, 8), static_cast<unsigned>(logical / frame));
-        map.resize((logical + size - 1) / size);
+        map.resize(static_cast<size_t>((logical + size - 1) / size));
         if (v4) {
             check(be(head, 24, 4) == map.size() && be(head, 20, 4) <= 2 && !(head[19] & 1));
             codecs[0] = 0x7a6c6962;
@@ -379,7 +379,7 @@ class Image {
         iso.open(dest, std::ios::binary);
         unsigned done = 0;
         sectors(0, data.count * 2048, [&](const char *block, unsigned count) {
-            iso.write(block, count);
+            iso.write(block, static_cast<std::streamsize>(count));
             ++done;
             if (progress && (done % frames == 0 || done == data.count))
                 progress(done, data.count);

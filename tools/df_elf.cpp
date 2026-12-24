@@ -264,7 +264,7 @@ std::string fdr_name(const std::vector<uint8_t> &data, uint32_t ss_offset, uint3
     if (end >= data.size()) {
         return {};
     }
-    return std::string(reinterpret_cast<const char *>(&data[start]),
+    return std::string(reinterpret_cast<const char *>(&data[static_cast<size_t>(start)]),
                        end - static_cast<size_t>(start));
 }
 
@@ -281,7 +281,7 @@ std::vector<UnitStart> read_fdrs(const std::vector<uint8_t> &data, const ElfSect
         if (off + kFdrBytes > data.size()) {
             break;
         }
-        const uint8_t *p = &data[off];
+        const uint8_t *p = &data[static_cast<size_t>(off)];
         int32_t rss = read_i32_le(p + kFdrRssOffset);
         uint32_t iss_base = read_u32_le(p + kFdrIssBaseOffset);
         fdrs.emplace_back(fdr_name(data, ss_offset, iss_base, rss), read_u32_le(p));

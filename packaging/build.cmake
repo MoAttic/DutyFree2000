@@ -118,6 +118,10 @@ if(DF_PLATFORM STREQUAL "windows")
     set(df_arch "x86")
     list(APPEND common -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=i686
       -DCMAKE_C_COMPILER=i686-w64-mingw32-gcc-posix -DCMAKE_CXX_COMPILER=i686-w64-mingw32-g++-posix)
+    # SSE2 is the 32 bit baseline, so vector values pass in registers and floats round as on the
+    # 64 bit builds. Windows enters callbacks on a 4 byte stack, which each frame realigns.
+    set(x86_flags "-msse2 -mfpmath=sse -mstackrealign")
+    list(APPEND common "-DCMAKE_C_FLAGS=${x86_flags}" "-DCMAKE_CXX_FLAGS=${x86_flags}")
   else()
     list(APPEND common -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix
       -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix)
