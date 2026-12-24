@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "client/in_events.h"
 #include "client/in_public.h"
 #include "sys/sys_gpu.h"
 #include "sys/sys_overlay.h"
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <map>
 #include <shimmy/runtime.h>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -29,6 +31,24 @@ static ReturnToParent options_page(OptionsContext context) {
 }
 bool mc_set_slots(bool, bool) {
     return true;
+}
+
+// The smallest game module that hands the input of the engine to the guest pads.
+static const MoTechGameModApi &input_mod() {
+    static const MoTechGameModApi api = [] {
+        MoTechGameModApi out{};
+        out.table = MOTECH_TABLE_HEADER(MoTechGameModApi);
+        out.init = [](void *, const MoTechHost *) -> int { return MOTECH_OK; };
+        out.shutdown = [](void *) {};
+        out.tick = [](void *, double) {};
+        out.render = [](void *, double) {};
+        out.on_input = [](void *, const MoTechInputEvent *event) {
+            binding::pads().handle(*event);
+        };
+        out.reseed = [](void *, uint64_t) {};
+        return out;
+    }();
+    return api;
 }
 
 static void key(SDL_EventType type, SDL_Scancode code) {
@@ -219,6 +239,20 @@ int main() {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(SDL_INIT_EVENTS | SDL_INIT_GAMEPAD))
         return 2;
+    // Input needs an engine, and a missing one fails at once.
+    bool refused = false;
+    try {
+        pump_input();
+    } catch (const std::logic_error &) {
+        refused = true;
+    }
+    CHECK(refused);
+    const auto engine = std::make_shared<dfs::Engine>(dfs::sys::preferences() / "user");
+    engine->add_plugin(MOTECH_PLUGIN_INPUT, "input", host_input().api());
+    engine->boot("window_input", input_mod());
+    use_engine(engine);
+    // A console bind takes its key before the game sees it.
+    CHECK(engine->exec("bind f1 \"s_volume 0.50\""));
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_SPACE);
     pump_input();
@@ -242,9 +276,11 @@ int main() {
               pad_input(0).axes[2] == 128 && pad_input(0).axes[3] == 128 && pad_held(0) == 0);
     configure({[] { return OptionsContext::Main; }, [](uint64_t) { waited = true; }, 0,
                mc_set_slots, nullptr});
-    use_engine(std::make_shared<dfs::Engine>(dfs::sys::preferences() / "user"));
     present(test_frame());
     CHECK(gameplay_input() == 0);
+    // The f1 key that scenario pressed ran its bind.
+    CHECK(std::string(engine->get("s_volume")) == "0.50" && engine->exec("unbind f1") &&
+          engine->exec("s_volume 1"));
     configure({[] { return OptionsContext::Main; }, [](uint64_t) { waited = true; }, 0,
                mc_set_slots, nullptr, options_page});
     const struct {
@@ -364,7 +400,7 @@ int main() {
     SDL_Event trigger{};
     trigger.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
     trigger.gaxis.axis = SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
-    trigger.gaxis.value = binding::trigger_threshold;
+    trigger.gaxis.value = 10157; // one short of 31 percent
     SDL_PushEvent(&trigger);
     trigger.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
     ++trigger.gaxis.value;

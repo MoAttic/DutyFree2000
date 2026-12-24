@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Which pad family a controller is, and the prompt icons each family shows.
+// Which pad each port holds, and the prompt icons of each MoTech prompt family.
 #include "ui_button_icons.h"
-#include <algorithm>
-#include <string>
+#include <stdexcept>
+#include <string_view>
 
 namespace {
-constexpr size_t kGuidLength = 32;
-constexpr size_t kVendorAt = 8;
-constexpr size_t kProductAt = 16;
-constexpr size_t kIdDigits = 4;
 constexpr int kIconCenter = 6;
 constexpr int kIconOuterRadiusSquared = 40;
 constexpr int kIconInnerRadiusSquared = 25;
@@ -20,108 +16,12 @@ constexpr Rgba8 kIconFace = {32, 37, 42, 255};
 constexpr const char *kDpadLabel = "DPAD";
 constexpr Rgba8 kInkXboxA = {141, 233, 135, 255};
 constexpr Rgba8 kInkXboxB = {255, 126, 115, 255};
-constexpr Rgba8 kInkSwitch = {250, 249, 244, 255};
-constexpr Rgba8 kInkPs4Cross = {145, 203, 255, 255};
-constexpr Rgba8 kInkPs4Circle = {255, 149, 151, 255};
-constexpr Rgba8 kInkPs5 = {0xF0, 0xF2, 0xF6, 0xFF};
-constexpr Rgba8 kInkPs2Cross = {155, 161, 255, 255};
-constexpr Rgba8 kInkPs2Circle = {255, 122, 145, 255};
-
-/** What the name, vendor and product of a pad say about its family. Vendor words are little endian.
- */
-struct PadIdentity {
-    std::string lower;
-    std::string_view vendor;
-    std::string_view product;
-
-    /** True when the lowercase name holds the term. */
-    bool has(std::string_view term) const {
-        return lower.find(term) != std::string::npos;
-    }
-    /** True when the product is one of the two named. */
-    bool product_is(std::string_view first, std::string_view second) const {
-        return product == first || product == second;
-    }
-};
-
-/** The family a known pad type names, or nothing for an unknown type. */
-std::optional<InputFamily> family_of_type(PadType type) {
-    switch (type) {
-    case PadType::Xbox:
-        return InputFamily::XBOX;
-    case PadType::Switch:
-        return InputFamily::SWITCH;
-    case PadType::PS4:
-        return InputFamily::PS4;
-    case PadType::PS5:
-        return InputFamily::PS5;
-    case PadType::PS3:
-        return InputFamily::PS2;
-    case PadType::Unknown:
-        break;
-    }
-    return std::nullopt;
-}
-
-/** Reads the lowercase name and the vendor and product words of an SDL GUID. */
-PadIdentity identify(std::string_view guid, std::string_view name) {
-    PadIdentity id;
-    id.lower = std::string(name);
-    std::transform(id.lower.begin(), id.lower.end(), id.lower.begin(), [](unsigned char c) {
-        return static_cast<char>(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
-    });
-    // SDL's USB GUID stores vendor and product as little-endian words.
-    if (guid.size() == kGuidLength) {
-        id.vendor = guid.substr(kVendorAt, kIdDigits);
-        id.product = guid.substr(kProductAt, kIdDigits);
-    }
-    return id;
-}
-
-/** The vendor word of Sony pads, little endian. */
-constexpr std::string_view kSonyVendor = "4c05";
-
-/** True when the name or the Sony ids say a PS5 pad. */
-bool is_ps5(const PadIdentity &id) {
-    return id.has("dualsense") || id.has("ps5") ||
-           (id.vendor == kSonyVendor && id.product_is("e60c", "f20d"));
-}
-
-/** True when the name or the Sony ids say a PS4 pad. */
-bool is_ps4(const PadIdentity &id) {
-    return id.has("dualshock 4") || id.has("ps4") ||
-           (id.vendor == kSonyVendor && id.product_is("c405", "cc09"));
-}
-
-/** True when the name or the vendor says a Switch pad. */
-bool is_switch(const PadIdentity &id) {
-    return id.has("switch") || id.has("joy-con") || id.vendor == "7e05";
-}
-
-/** True when the name or the vendor says an Xbox pad. */
-bool is_xbox(const PadIdentity &id) {
-    return id.has("xbox") || id.has("xinput") || id.vendor == "5e04";
-}
-
-/** Guesses the family of a pad of unknown type from its name and USB ids. Defaults to Xbox. */
-InputFamily family_of_identity(const PadIdentity &id) {
-    if (id.has("dualshock 2") || id.has("playstation 2") || id.has("ps2")) {
-        return InputFamily::PS2;
-    }
-    if (is_ps5(id)) {
-        return InputFamily::PS5;
-    }
-    if (is_ps4(id)) {
-        return InputFamily::PS4;
-    }
-    if (is_switch(id)) {
-        return InputFamily::SWITCH;
-    }
-    if (is_xbox(id)) {
-        return InputFamily::XBOX;
-    }
-    return id.vendor == kSonyVendor ? InputFamily::PS2 : InputFamily::XBOX;
-}
+constexpr Rgba8 kInkPlain = {250, 249, 244, 255};
+constexpr Rgba8 kInkCross = {145, 203, 255, 255};
+constexpr Rgba8 kInkCircle = {255, 149, 151, 255};
+/** The gamepad buttons that confirm and step back in the menu: south and east. */
+constexpr int kConfirmButton = 0;
+constexpr int kBackButton = 1;
 
 /** Draws a round pad button with a letter inside it in the given ink. */
 PromptImage pad_icon(char letter, Rgba8 ink) {
@@ -151,13 +51,6 @@ PromptImage pad_icon(char letter, Rgba8 ink) {
 }
 } // namespace
 
-InputFamily input_family(PadType type, std::string_view guid, std::string_view name) {
-    if (const auto known = family_of_type(type)) {
-        return *known;
-    }
-    return family_of_identity(identify(guid, name));
-}
-
 void MenuDevices::assign(unsigned port, std::optional<MenuPad> pad) {
     if (port >= ports_.size() || ports_[port] == pad) {
         return;
@@ -168,24 +61,58 @@ void MenuDevices::assign(unsigned port, std::optional<MenuPad> pad) {
     }
 }
 
-InputFamily MenuDevices::port_family(unsigned port) const {
+MoTechPromptFamily MenuDevices::port_family(unsigned port) const {
     if (port >= ports_.size()) {
-        return InputFamily::KBM;
+        return MOTECH_PROMPT_KEYBOARD;
     }
     const std::optional<MenuPad> &pad = ports_[port];
-    return pad.has_value() ? pad->family : InputFamily::KBM;
+    return pad.has_value() ? pad->family : MOTECH_PROMPT_KEYBOARD;
 }
 
-const PromptImage &button_icon(InputFamily family, MenuPrompt prompt) {
-    static const std::array atlas{
-        std::array{steel_cap("ARROW"), steel_cap("ENTER"), steel_cap("ESC")},
-        std::array{steel_cap(kDpadLabel), pad_icon('A', kInkXboxA), pad_icon('B', kInkXboxB)},
-        std::array{steel_cap(kDpadLabel), pad_icon('A', kInkSwitch), pad_icon('B', kInkSwitch)},
-        std::array{steel_cap(kDpadLabel), pad_icon('X', kInkPs4Cross),
-                   pad_icon('O', kInkPs4Circle)},
-        std::array{steel_cap(kDpadLabel), pad_icon('X', kInkPs5), pad_icon('O', kInkPs5)},
-        std::array{steel_cap(kDpadLabel), pad_icon('X', kInkPs2Cross),
-                   pad_icon('O', kInkPs2Circle)},
-    };
-    return atlas[static_cast<unsigned>(family)][static_cast<unsigned>(prompt)];
+namespace {
+/** The ink of the letter on a face button. */
+Rgba8 face_ink(MoTechPromptFamily family, int button) {
+    if (family == MOTECH_PROMPT_XBOX) {
+        return button == kConfirmButton ? kInkXboxA : kInkXboxB;
+    }
+    if (family == MOTECH_PROMPT_PLAYSTATION) {
+        return button == kConfirmButton ? kInkCross : kInkCircle;
+    }
+    return kInkPlain;
+}
+
+/** Draws the cap of the button that does a menu action, with the label MoTech gives it. */
+PromptImage action_icon(MoTechPromptFamily family, MoTechPromptGlyph glyph, int button) {
+    if (family == MOTECH_PROMPT_KEYBOARD) {
+        return steel_cap(motech_prompt_label(family, glyph));
+    }
+    const char *label = motech_prompt_physical_label(family, button);
+    if (label == nullptr) {
+        throw std::logic_error("A prompt family lacks a face button");
+    }
+    // The PlayStation caps are shapes, which the letters X and O stand for.
+    if (family == MOTECH_PROMPT_PLAYSTATION) {
+        return pad_icon(button == kConfirmButton ? 'X' : 'O', face_ink(family, button));
+    }
+    const std::string_view text(label);
+    return text.size() == 1 ? pad_icon(text.front(), face_ink(family, button)) : steel_cap(text);
+}
+
+/** Draws the three prompts of a family. */
+std::array<PromptImage, kPromptCount> family_icons(MoTechPromptFamily family) {
+    return {steel_cap(family == MOTECH_PROMPT_KEYBOARD ? "ARROW" : kDpadLabel),
+            action_icon(family, MOTECH_GLYPH_CONFIRM, kConfirmButton),
+            action_icon(family, MOTECH_GLYPH_BACK, kBackButton)};
+}
+} // namespace
+
+const PromptImage &button_icon(MoTechPromptFamily family, MenuPrompt prompt) {
+    static const auto atlas = [] {
+        std::array<std::array<PromptImage, kPromptCount>, MOTECH_PROMPT_FAMILY_COUNT> all;
+        for (size_t i = 0; i < all.size(); ++i) {
+            all[i] = family_icons(static_cast<MoTechPromptFamily>(i));
+        }
+        return all;
+    }();
+    return atlas[static_cast<size_t>(family)][static_cast<size_t>(prompt)];
 }

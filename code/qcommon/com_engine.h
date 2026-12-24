@@ -51,6 +51,9 @@ class Engine {
     }
     /** Boots the game module, which seeds every random sequence. Throws when MoTech refuses it. */
     void boot(const char *name, const MoTechGameModApi &game);
+    /** Hands every pending event of the Input plugin to the console binds and then to the game.
+     *  Throws before the boot. */
+    void pump_input();
     /** Adds a function that hears every cvar change. */
     void observe(MoTechCvarObserverFn heard, void *user);
     /** Removes a function that observe added. */

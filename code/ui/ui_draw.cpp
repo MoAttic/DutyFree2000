@@ -107,15 +107,16 @@ void draw_fallback_text(dfs::ui::QuadSink &sink, Corner corner, int scale, std::
 /** Uploads the prompt icon atlas once. False when the sink cannot take it. */
 bool upload_icon_atlas(dfs::ui::QuadSink &sink) {
     constexpr int columns = static_cast<int>(MenuPrompt::Back) + 1;
-    constexpr int rows = static_cast<int>(InputFamily::PS2) + 1;
+    constexpr int rows = MOTECH_PROMPT_FAMILY_COUNT;
     constexpr int cell_width = PromptImage::max_width, cell_height = PromptImage::height;
     constexpr int width = columns * cell_width, height = rows * cell_height;
     constexpr size_t texel_count = static_cast<size_t>(width) * static_cast<size_t>(height);
     std::array<Rgba8, texel_count> pixels{};
     for (int row = 0; row < rows; ++row) {
         for (int col = 0; col < columns; ++col) {
-            blit_prompt(button_icon(static_cast<InputFamily>(row), static_cast<MenuPrompt>(col)),
-                        {pixels, width, height}, col * cell_width, row * cell_height);
+            blit_prompt(
+                button_icon(static_cast<MoTechPromptFamily>(row), static_cast<MenuPrompt>(col)),
+                {pixels, width, height}, col * cell_width, row * cell_height);
         }
     }
     // Rgba8 is R, G, B, A in memory, which reads as 0xAABBGGRR.
@@ -126,7 +127,7 @@ bool upload_icon_atlas(dfs::ui::QuadSink &sink) {
 }
 
 /** Draws the pointer arrow, a staircase of quads, with its body in the accent color. */
-void draw_cursor(dfs::ui::QuadSink &sink, MenuPoint at, int scale, uint32_t accent) {
+void draw_cursor(dfs::ui::QuadSink &sink, MoTechPointerPoint at, int scale, uint32_t accent) {
     const int x = static_cast<int>(at.x), y = static_cast<int>(at.y);
     for (int row = 0; row < kCursorRows; ++row) {
         sink.fill({x, y + row * scale, (1 + row / 2) * scale, scale}, kInkSelected);
@@ -244,32 +245,30 @@ void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate) {
     text(x, y, scale, label, kHudInkColor);
 }
 
-void MenuRenderer::prompts(InputFamily family, int x, int y, int scale, uint32_t color) {
+void MenuRenderer::prompts(MoTechPromptFamily family, int x, int y, int scale, uint32_t color) {
     constexpr int columns = static_cast<int>(MenuPrompt::Back) + 1;
     constexpr int cell_width = PromptImage::max_width, cell_height = PromptImage::height;
     if (!sink.icons_ready() && !upload_icon_atlas(sink)) {
         text(x, y, scale, "MOVE  CONFIRM  BACK", color);
         return;
     }
-    const bool positional = family == InputFamily::SWITCH && !sys::button_labels();
     for (int col = 0; col < columns; ++col) {
-        const int icon = positional && col > 0 ? columns - col : col;
-        const int icon_width = button_icon(family, static_cast<MenuPrompt>(icon)).width;
-        const sys::Rect source{icon * cell_width, static_cast<int>(family) * cell_height,
-                               icon_width, cell_height};
+        const int icon_width = button_icon(family, static_cast<MenuPrompt>(col)).width;
+        const sys::Rect source{col * cell_width, static_cast<int>(family) * cell_height, icon_width,
+                               cell_height};
         const sys::Rect dest{x, y, icon_width * scale, cell_height * scale};
         sink.icon(source, dest);
         x += (icon_width + kPromptGap) * scale;
     }
 }
 
-void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, InputFamily family,
-                        std::optional<MenuPoint> cursor) {
+void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, MoTechPromptFamily family,
+                        std::optional<MoTechPointerPoint> cursor) {
     const auto style = menu.style();
     const auto rows = menu.rows();
-    const int scale = layout.view.zoom, panel_width = static_cast<int>(layout.view.clip.width);
+    const int scale = layout.view.zoom, panel_width = static_cast<int>(layout.view.clip.w);
     const sys::Rect clip{layout.margin, static_cast<int>(layout.view.clip.y), panel_width,
-                         static_cast<int>(layout.view.clip.height)};
+                         static_cast<int>(layout.view.clip.h)};
     sink.clip(&clip);
     sink.fill(clip, style.panel);
     text(layout.left, clip.y + kTitleTop * scale, scale * 2, menu.title(), style.accent);

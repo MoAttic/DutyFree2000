@@ -14,10 +14,16 @@ extern "C" {
 #include <motech/cvar.h>
 #include <motech/engine.h>
 #include <motech/fs.h>
+#include <motech/input.h>
+#include <motech/look.h>
 #include <motech/pack.h>
 #include <motech/plugin.h>
+#include <motech/pointer.h>
+#include <motech/prompt.h>
 #include <motech/rng.h>
+#include <motech/seat.h>
 #include <motech/status.h>
+#include <motech/viewport.h>
 }
 
 namespace dfs::sys {

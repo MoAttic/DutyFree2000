@@ -106,7 +106,7 @@ endforeach()
 
 add_executable(boot_test shim/boot/main.cpp tests/boot_guest.cpp)
 dfs_house(boot_test)
-target_link_libraries(boot_test PRIVATE dfs_shim df_elf df_shimmy)
+target_link_libraries(boot_test PRIVATE dfs_shim df_elf df_shimmy shimmy_runtime)
 dfs_tool_test(boot_runner $<TARGET_FILE:boot_test>)
 # The boot fixtures write the diagnostics they need into a scratch config.cfg.
 target_link_libraries(boot_runner_test PRIVATE dfs_options)
@@ -253,7 +253,7 @@ add_executable(gs_queue_test tests/gs_queue_test.cpp shim/gs/gs_queue.cpp)
 dfs_house(gs_queue_test)
 target_compile_options(gs_queue_test PRIVATE -UNDEBUG)
 target_include_directories(gs_queue_test PRIVATE shim)
-target_link_libraries(gs_queue_test PRIVATE Threads::Threads)
+target_link_libraries(gs_queue_test PRIVATE Threads::Threads motech_prompt)
 add_test(NAME gs_queue COMMAND gs_queue_test)
 dfs_tool_test(capture $<TARGET_FILE:display_test>)
 

@@ -6,16 +6,11 @@
 
 /** How many ports the prompts track a pad for. */
 inline constexpr size_t kPromptPorts = 4;
-/** The input device families whose button prompts differ. */
-enum class InputFamily { KBM, XBOX, SWITCH, PS4, PS5, PS2 };
-using dfs::sys::PadType;
-/** Identifies the prompt family of a pad from its reported type, its GUID and its name. */
-InputFamily input_family(PadType type, std::string_view guid, std::string_view name);
 
 /** A plugged pad: its host instance and the prompt family it gets. */
 struct MenuPad {
     int instance;
-    InputFamily family;
+    MoTechPromptFamily family;
     bool operator==(const MenuPad &) const = default;
 };
 
@@ -33,10 +28,10 @@ class MenuDevices {
         use_pad_ = true;
     }
     /** The prompt family of a port, the keyboard family for an empty or unknown port. */
-    InputFamily port_family(unsigned port) const;
+    MoTechPromptFamily port_family(unsigned port) const;
     /** The prompt family the menu shows now. */
-    InputFamily menu_family() const {
-        return use_pad_ ? port_family(0) : InputFamily::KBM;
+    MoTechPromptFamily menu_family() const {
+        return use_pad_ ? port_family(0) : MOTECH_PROMPT_KEYBOARD;
     }
 
   private:
@@ -46,5 +41,7 @@ class MenuDevices {
 
 /** The three prompts of the menu footer. */
 enum class MenuPrompt { Move, Confirm, Back };
+/** How many prompts the footer has. */
+inline constexpr size_t kPromptCount = 3;
 /** The prompt image of a family and prompt. */
-const PromptImage &button_icon(InputFamily family, MenuPrompt prompt);
+const PromptImage &button_icon(MoTechPromptFamily family, MenuPrompt prompt);

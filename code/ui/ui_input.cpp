@@ -1,39 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Host input for the options menu and the game: the event pump, the pointer and the pad sampler.
+#include "client/in_events.h"
 #include "ui_public.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <utility>
 
 namespace dfs::ui {
 using enum sys::EventType;
 namespace {
-constexpr unsigned kPlayers = 4;
-constexpr size_t kMouseButtonSlots = 256;
 constexpr int kLeftButton = 1;
 constexpr int kRightButton = 3;
 constexpr int kLeftTriggerAxis = 4;
 constexpr int kRightTriggerAxis = 5;
-constexpr int kTriggerDeadzonePercent = 12;
+constexpr float kTriggerMoved = 0.12f;
 constexpr int kLastLeftStickAxis = 1;
-constexpr unsigned kMotionAxes = 2;
 constexpr int kPercentFull = 100;
 constexpr uint16_t kRumbleFull = 65535;
-constexpr uint16_t kRumbleLowStep = 257;
+constexpr float kRumbleLowStep = 257.0f;
 constexpr const char *kKeyboardDeviceName = "Keyboard and Mouse";
 
 OptionsMenu *g_menu = nullptr;
 OptionsSettings *g_store = nullptr;
-std::array<uint32_t, kPlayers> g_menu_buttons{};
-std::array<bool, binding::mouse> g_keys{};
-int g_mouse_x = 0, g_mouse_y = 0;
-std::array<bool, kMouseButtonSlots> g_mouse_buttons{};
-bool g_wheel_up = false, g_wheel_down = false;
-std::array<float, 2> g_mouse_look{};
-bool g_walk = false;
 MenuPointer g_pointer;
 MenuDevices g_prompt_devices;
-MenuPoint g_pointer_position{};
+MoTechPointerPoint g_pointer_position{};
 bool g_menu_focused = true;
 
 /** What an event means to the menu: the navigation it asks for and the binding code it carries. */
@@ -80,7 +72,7 @@ void sync_prompt_devices(const TsOptions &options) {
             continue;
         }
         const auto pad = sys::pad_info(index);
-        g_prompt_devices.assign(port, MenuPad{pad.id, input_family(pad.type, pad.guid, pad.name)});
+        g_prompt_devices.assign(port, MenuPad{pad.id, pad.family});
     }
 }
 
@@ -117,9 +109,9 @@ void pointer_event(const sys::Event &event, const MenuLayout &layout) {
         event.type != Wheel) {
         return;
     }
-    g_pointer_position = {static_cast<double>(event.x), static_cast<double>(event.y)};
+    g_pointer_position = {static_cast<float>(event.x), static_cast<float>(event.y)};
     const auto [width, height] = sys::window_size();
-    const auto point = layout.view.map(g_pointer_position, width, height);
+    const auto point = layout.map(g_pointer_position, width, height);
     if (event.type == Motion) {
         g_pointer.motion(*g_menu, point, layout);
     } else if (event.type == Wheel) {
@@ -135,22 +127,20 @@ void sync_cursor() {
     sys::cursor(g_pointer.visible() && g_store->effective().cursor == 0);
 }
 
-/** True while the game, not the menu, owns the mouse. */
+/** True while the game captures the mouse: the window has the focus and no menu of the host or the
+ *  guest shows. */
 bool gameplay_mouse(OptionsContext context) {
-    return g_menu_focused && (g_menu == nullptr || !g_menu->open()) &&
-           context == OptionsContext::Unavailable;
+    const MoTechCaptureInput facts{true,
+                                   g_menu_focused,
+                                   g_menu != nullptr && g_menu->open(),
+                                   false,
+                                   context != OptionsContext::Unavailable,
+                                   false};
+    return motech_look_capture_decide(&facts).capture_relative;
 }
 
-/** Forgets held mouse buttons, wheel clicks and motion. */
-void clear_mouse() {
-    g_mouse_buttons.fill(false);
-    g_wheel_up = g_wheel_down = false;
-    g_mouse_x = g_mouse_y = 0;
-    g_mouse_look = {};
-}
-
-/** Follows focus and keyboard state. A quit event leaves the process. */
-void track_focus_and_keys(const sys::Event &event) {
+/** Follows the focus. A quit event leaves the process. */
+void track_focus(const sys::Event &event) {
     if (event.type == Quit) {
         std::exit(0);
     }
@@ -159,12 +149,7 @@ void track_focus_and_keys(const sys::Event &event) {
     }
     if (event.type == Blur) {
         g_menu_focused = false;
-        g_keys.fill(false);
-        clear_mouse();
-    }
-    if (g_menu_focused && (event.type == KeyDown || event.type == KeyUp) && event.code >= 0 &&
-        event.code < binding::mouse) {
-        g_keys[static_cast<size_t>(event.code)] = event.type == KeyDown;
+        host_input().release_all();
     }
 }
 
@@ -179,20 +164,22 @@ int pointer_binding_code(const sys::Event &event) {
     return 0;
 }
 
-/** Collects mouse motion, buttons and wheel clicks for the game while it owns the mouse. */
-void collect_gameplay_mouse(const sys::Event &event, OptionsContext context, int code) {
+/** Reports an event that the menu left alone to the Input plugin. */
+void report_to_game(const sys::Event &event, OptionsContext context) {
+    HostInput &input = host_input();
+    if (g_menu_focused && (event.type == KeyDown || event.type == KeyUp)) {
+        input.key(event.code, event.type == KeyDown);
+    }
     if (!gameplay_mouse(context)) {
         return;
     }
     if (event.type == Motion) {
-        g_mouse_x += event.dx;
-        g_mouse_y += event.dy;
-    } else if ((event.type == MouseDown || event.type == MouseUp) && event.code >= 0 &&
-               static_cast<size_t>(event.code) < g_mouse_buttons.size()) {
-        g_mouse_buttons[static_cast<size_t>(event.code)] = event.type == MouseDown;
+        input.motion(event.dx, event.dy);
+    } else if (event.type == MouseDown || event.type == MouseUp) {
+        input.mouse_button(event.code, event.type == MouseDown);
+    } else if (event.type == Wheel && event.dy != 0) {
+        input.wheel(event.dy > 0);
     }
-    g_wheel_up |= code == binding::wheel_up;
-    g_wheel_down |= code == binding::wheel_down;
 }
 
 /** Keeps the prompt icons current: new pad lists on a device change, keyboard prompts on use. */
@@ -206,45 +193,44 @@ void note_prompt_device(const sys::Event &event, const TsOptions &settings) {
     }
 }
 
-/** The trigger binding code of an axis event past the trigger threshold, or zero. */
+/** The trigger binding code of an axis event that presses a trigger, or zero. */
 int trigger_code(const sys::Event &event) {
-    if (event.value <= binding::trigger_threshold) {
+    if (event.code < kLeftTriggerAxis ||
+        !binding::trigger_down(static_cast<int16_t>(event.value), false)) {
         return 0;
     }
-    if (event.code == kLeftTriggerAxis) {
-        return binding::lt;
-    }
-    return event.code == kRightTriggerAxis ? binding::rt : 0;
+    return event.code == kLeftTriggerAxis ? binding::lt : binding::rt;
 }
 
-/** The dead zone in percent that applies to the axis of an event. */
-int axis_deadzone(const sys::Event &event, const TsOptions &settings) {
+/** True when an axis event leaves the dead zone the options set for its stick. */
+bool axis_moved(const sys::Event &event, const TsOptions &settings) {
+    const float at = binding::axis_position(static_cast<int16_t>(event.value));
     if (event.code >= kLeftTriggerAxis) {
-        return kTriggerDeadzonePercent;
+        return at > kTriggerMoved;
     }
+    const MoTechSeatTuning tune = binding::tuning(settings);
     const bool left = event.code <= kLastLeftStickAxis;
-    return left == (settings.stick_layout != 0) ? settings.look_deadzone : settings.move_deadzone;
+    const bool looks = left == (settings.stick_layout != 0);
+    return (looks ? motech_seat_look_shape(&tune, at, 0.0f) : motech_seat_move(&tune, at, 0.0f))
+               .x != 0.0f;
 }
 
 /** Turns a pad axis event into a trigger code and shows the pad prompts when a stick moved. */
 Translated translate_axis(const sys::Event &event, const TsOptions &settings) {
     Translated out;
     out.code = trigger_code(event);
-    if (binding::axis(static_cast<int16_t>(event.value), axis_deadzone(event, settings)) != 0) {
+    if (axis_moved(event, settings)) {
         g_pointer.hide();
         g_prompt_devices.gamepad();
     }
     return out;
 }
 
-/** Turns a key press into a menu action and tracks the walk toggle while the menu is closed. */
+/** Turns a key press into a menu action and a binding code. */
 Translated translate_key(const sys::Event &event) {
     Translated out;
     out.key = options_action(event.code);
     out.code = event.code;
-    if (!g_menu->open() && event.code == binding::walk) {
-        g_walk = !g_walk;
-    }
     return out;
 }
 
@@ -314,26 +300,17 @@ bool step_menu(const sys::Event &event, const MenuLayout &layout, OptionsKey key
     if (g_menu->take_quit()) {
         std::exit(0);
     }
-    if (was_open) {
-        g_keys.fill(false);
-    }
     return was_open;
 }
 
-/** Takes one host event. True when the menu owned it so the game must not see the input. */
-bool process_event(const sys::Event &event, OptionsContext context) {
-    track_focus_and_keys(event);
-    const int mouse_code = pointer_binding_code(event);
-    collect_gameplay_mouse(event, context, mouse_code);
-    if (event.type == Devices) {
-        update_devices();
-    }
+/** Shows an event to the menu. True when the menu owned it so the game must not see the input. */
+bool menu_event(const sys::Event &event) {
     if (g_menu == nullptr) {
         return false;
     }
     const TsOptions &settings = g_store->effective();
     note_prompt_device(event, settings);
-    const Translated input = translate_event(event, settings, mouse_code);
+    const Translated input = translate_event(event, settings, pointer_binding_code(event));
     pointer_lifecycle(event);
     const MenuLayout layout = sync_pointer();
     if (g_menu->open() && g_menu->capturing() && input.code != 0) {
@@ -342,68 +319,88 @@ bool process_event(const sys::Event &event, OptionsContext context) {
     return step_menu(event, layout, input.key);
 }
 
-/** The held button mask of a pad with its analog triggers folded in as button bits. */
-uint32_t controller_buttons(const sys::PadState &pad) {
-    auto buttons = pad.buttons;
-    if (pad.axes[kLeftTriggerAxis] > binding::trigger_threshold) {
-        buttons |= 1u << binding::left_trigger;
+/** Takes one host event. True when the menu owned it. */
+bool process_event(const sys::Event &event, OptionsContext context) {
+    track_focus(event);
+    if (event.type == Devices) {
+        update_devices();
     }
-    if (pad.axes[kRightTriggerAxis] > binding::trigger_threshold) {
-        buttons |= 1u << binding::right_trigger;
+    const bool owned = menu_event(event);
+    if (!owned) {
+        report_to_game(event, context);
     }
-    return buttons;
+    return owned;
 }
 
-/** Polls the devices of one player and applies the bindings to the guest pad. */
-void sample_player(const TsOptions &options, unsigned player) {
-    const int pad = player_controller(options, player);
-    const bool keyboard_active =
-        options.automatic != 0 ? player == 0 : options.devices[player] == 0;
-    const bool connected = options.plugged[player] && (keyboard_active || pad != 0);
-    pad_host_player(player, connected);
-    const auto state = sys::pad_state(pad);
-    const uint32_t held = controller_buttons(state);
-    g_menu_buttons[player] &= held;
-    if (!connected) {
-        return;
-    }
-    binding::Sample sample{g_keys,          g_mouse_buttons, g_mouse_look,
-                           g_wheel_up,      g_wheel_down,    g_walk,
-                           keyboard_active, pad != 0,        held & ~g_menu_buttons[player]};
-    std::copy_n(state.axes.begin(), kStickAxisCount, sample.axes);
-    binding::apply(options, sample);
+/** Reads a gamepad, counted from zero, with its analog triggers folded in as buttons. */
+PadSnapshot read_gamepad(int index, uint32_t before) {
+    const auto state = sys::pad_state(index + 1);
+    PadSnapshot out{state.buttons, {}};
+    std::copy_n(state.axes.begin(), out.axes.size(), out.axes.begin());
+    const auto fold = [&](int axis, int button) {
+        const uint32_t bit = 1u << static_cast<unsigned>(button);
+        if (binding::trigger_down(state.axes[static_cast<size_t>(axis)], (before & bit) != 0u)) {
+            out.buttons |= bit;
+        }
+    };
+    fold(kLeftTriggerAxis, binding::left_trigger);
+    fold(kRightTriggerAxis, binding::right_trigger);
+    return out;
 }
 
-/** Polls the mouse for the guest look vector and applies the relative mouse mode. */
-void sample_mouse(const TsOptions &options, bool owned, OptionsContext context) {
-    const int motion[kMotionAxes] = {std::exchange(g_mouse_x, 0), std::exchange(g_mouse_y, 0)};
-    const bool use_mouse = !owned && gameplay_mouse(context);
+/** Reads every gamepad. The last readings give the triggers their hysteresis. */
+const std::vector<PadSnapshot> &read_gamepads() {
+    static std::vector<PadSnapshot> pads;
+    pads.resize(static_cast<size_t>(sys::pad_count()));
+    for (size_t i = 0; i < pads.size(); ++i) {
+        pads[i] = read_gamepad(static_cast<int>(i), pads[i].buttons);
+    }
+    return pads;
+}
+
+/** The devices the options give each player. */
+binding::Assignment assignment(const TsOptions &options) {
+    binding::Assignment out{};
+    for (unsigned player = 0; player < out.size(); ++player) {
+        const int gamepad = player_controller(options, player) - 1;
+        const bool keyboard = options.automatic != 0 ? player == 0 : options.devices[player] == 0;
+        out[player] = {options.plugged[player] && (keyboard || gamepad >= 0), keyboard, gamepad};
+    }
+    return out;
+}
+
+/** Takes the devices away from the guest while the menu owns them. */
+void hold_pads() {
+    pad_host_clear();
+    pad_host_suppress(true);
+    sys::relative_mouse(false);
+    host_input().mute(read_gamepads());
+    binding::pads().release();
+}
+
+/** Sends what the devices did through the engine and writes the guest pads. */
+void write_pads(OptionsContext context, const std::function<void()> &drain) {
+    pad_host_clear();
+    pad_host_suppress(false);
+    const auto &options = g_store != nullptr ? g_store->effective() : default_options();
+    HostInput &input = host_input();
+    binding::Pads &pads = binding::pads();
+    const bool use_mouse = gameplay_mouse(context);
     if (!use_mouse) {
-        clear_mouse();
+        input.release_mouse();
     }
     sys::relative_mouse(use_mouse && options.raw_input != 0);
-    float look[kMotionAxes] = {g_mouse_look[0], g_mouse_look[1]};
-    binding::mouse_motion(options, motion, use_mouse, look);
-    g_mouse_look = {look[0], look[1]};
-}
-
-/** Samples every device into the guest pad, or only records menu held buttons while it is owned. */
-void sample_pad(bool owned, OptionsContext context) {
-    pad_host_clear();
-    pad_host_suppress(owned);
-    const auto &options = g_store != nullptr ? g_store->effective() : default_options();
-    sample_mouse(options, owned, context);
-    if (owned) {
-        for (unsigned player = 0; player < kPlayers; ++player) {
-            g_menu_buttons[player] =
-                controller_buttons(sys::pad_state(player_controller(options, player)));
-        }
-        return;
+    if (pads.bind(options, assignment(options))) {
+        input.replay();
     }
-    for (unsigned player = 0; player < kPlayers; ++player) {
-        sample_player(options, player);
+    const auto &gamepads = read_gamepads();
+    for (size_t i = 0; i < gamepads.size(); ++i) {
+        input.gamepad(i, gamepads[i]);
     }
-    g_wheel_up = g_wheel_down = false;
+    pads.begin_frame();
+    drain();
+    pads.present(options, use_mouse);
+    input.end_frame();
 }
 
 /** The rumble strength a menu vibrate test asks for, as the 16 bit amplitude of both motors. */
@@ -415,24 +412,29 @@ uint16_t vibrate_amplitude(int power) {
 void guest_rumble(unsigned player, uint8_t small, uint8_t large) {
     const TsOptions &options = g_store->effective();
     const int pad = player_controller(options, player);
-    if (pad == 0 || options.rumble == 0) {
+    const MoTechSeatTuning tune = binding::tuning(options);
+    const float level = motech_seat_rumble(&tune);
+    if (pad == 0 || level == 0.0f) {
         return;
     }
-    const auto low =
-        static_cast<uint16_t>(kRumbleLowStep * large * options.rumble_power / kPercentFull);
+    const auto low = static_cast<uint16_t>(kRumbleLowStep * static_cast<float>(large) * level);
     const auto high =
-        static_cast<uint16_t>(small != 0 ? kRumbleFull * options.rumble_power / kPercentFull : 0);
+        static_cast<uint16_t>(small != 0 ? static_cast<float>(kRumbleFull) * level : 0.0f);
     sys::rumble(pad, low, high);
 }
 } // namespace
 
-void pump(OptionsContext context) {
+void pump(OptionsContext context, const std::function<void()> &drain) {
     sys::Event event;
     bool owned = g_menu != nullptr && g_menu->open();
     while (sys::next_event(event, false)) {
         owned |= process_event(event, context);
     }
-    sample_pad(owned, context);
+    if (owned) {
+        hold_pads();
+    } else {
+        write_pads(context, drain);
+    }
 }
 
 void wait(OptionsContext context) {
@@ -449,21 +451,19 @@ void wait(OptionsContext context) {
 }
 
 void suppress() {
-    sample_pad(true, OptionsContext::Unavailable);
+    hold_pads();
 }
 
-InputFamily family() {
+MoTechPromptFamily family() {
     return g_prompt_devices.menu_family();
 }
 
-std::optional<MenuPoint> cursor(const MenuLayout &layout) {
-    if (g_pointer.visible() && g_store->effective().cursor != 0) {
-        const auto [w, h] = sys::window_size();
-        if (layout.view.map(g_pointer_position, w, h)) {
-            return layout.view.drawable(g_pointer_position, w, h);
-        }
+std::optional<MoTechPointerPoint> cursor(const MenuLayout &layout) {
+    if (!g_pointer.visible() || g_store->effective().cursor == 0) {
+        return {};
     }
-    return {};
+    const auto [w, h] = sys::window_size();
+    return layout.map(g_pointer_position, w, h);
 }
 
 void attach(OptionsMenu &menu, OptionsSettings &store) {

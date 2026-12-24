@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Synthetic function table for exercising the real executable startup without a disc.
+#include "client/in_events.h"
+#include "client/in_public.h"
 #include "client/snd_public.h"
 #include "ps2_runtime.h"
+#include "renderer/r_public.h"
 #include "shim.h"
 #include <algorithm>
+#include <shimmy/runtime.h>
 
 // Keys on one looping voice with a level of 512 and lets the kernel deliver fields for a while.
 static void play_a_tone() {
@@ -25,6 +29,18 @@ static void play_a_tone() {
 static void entry(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     if (ram[4] == '+') {
         play_a_tone();
+        // The space bar goes through the Input plugin, the engine and the game module to the pad.
+        constexpr int space = 44;
+        constexpr uint16_t cross = 1u << 14;
+        host_input().key(space, true);
+        dfs::renderer::pump_input();
+        if (pad_held(~0ull) != cross)
+            rt->exitCode = 4;
+        host_input().key(space, false);
+        dfs::renderer::pump_input();
+        if (pad_held(~0ull) != 0)
+            rt->exitCode = 5;
+        SDL_CleanupTLS(); // the error text SDL kept for this thread
         return;
     }
     if (ctx->pc != 4 || ram[4] != 42 || ram != rt->rdram)

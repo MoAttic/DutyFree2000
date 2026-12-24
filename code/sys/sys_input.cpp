@@ -5,6 +5,7 @@
 #ifdef TS_WITH_SDL
 #include <algorithm>
 #include <shimmy/runtime.h>
+#include <stdexcept>
 #include <vector>
 
 namespace dfs::sys {
@@ -13,8 +14,6 @@ namespace {
 constexpr int kMaxMaskButtons = 30;
 /** How long a rumble pulse lasts, in milliseconds. */
 constexpr uint32_t kRumbleMs = 250;
-/** The longest GUID string SDL writes, with its end byte. */
-constexpr size_t kGuidChars = 33;
 
 std::vector<SDL_Gamepad *> g_controllers;
 ShimmyInput g_input{};
@@ -25,28 +24,42 @@ SDL_Gamepad *controller(int index) {
                                                               : nullptr;
 }
 
-/** Sorts a gamepad into the family its button prompts follow. */
-PadType pad_type(SDL_Gamepad *pad) {
+/** The gamepad types that SDL and MoTech both name. */
+constexpr struct {
+    SDL_GamepadType sdl;
+    MoTechPadType motech;
+} kPadTypes[] = {{SDL_GAMEPAD_TYPE_STANDARD, MOTECH_PAD_STANDARD},
+                 {SDL_GAMEPAD_TYPE_XBOX360, MOTECH_PAD_XBOX360},
+                 {SDL_GAMEPAD_TYPE_XBOXONE, MOTECH_PAD_XBOXONE},
+                 {SDL_GAMEPAD_TYPE_PS3, MOTECH_PAD_PS3},
+                 {SDL_GAMEPAD_TYPE_PS4, MOTECH_PAD_PS4},
+                 {SDL_GAMEPAD_TYPE_PS5, MOTECH_PAD_PS5},
+                 {SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO, MOTECH_PAD_NINTENDO_PRO},
+                 {SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT, MOTECH_PAD_JOYCON_LEFT},
+                 {SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT, MOTECH_PAD_JOYCON_RIGHT},
+                 {SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR, MOTECH_PAD_JOYCON_PAIR}};
+
+/** The MoTech type of a gamepad, unknown for a type only SDL names. */
+MoTechPadType pad_type(SDL_Gamepad *pad) {
     const SDL_GamepadType type = SDL_GetGamepadType(pad);
-    if (type == SDL_GAMEPAD_TYPE_XBOX360 || type == SDL_GAMEPAD_TYPE_XBOXONE) {
-        return PadType::Xbox;
+    for (const auto &row : kPadTypes) {
+        if (row.sdl == type) {
+            return row.motech;
+        }
     }
-    if (type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO ||
-        type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT ||
-        type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT ||
-        type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR) {
-        return PadType::Switch;
+    return MOTECH_PAD_UNKNOWN;
+}
+
+/** The prompt family of a gamepad, which MoTech finds from its type, its ids and its east label. */
+MoTechPromptFamily prompt_family(SDL_Gamepad *pad) {
+    const bool east_is_a =
+        SDL_GetGamepadButtonLabel(pad, SDL_GAMEPAD_BUTTON_EAST) == SDL_GAMEPAD_BUTTON_LABEL_A;
+    MoTechPromptFamily family{};
+    if (motech_prompt_detect(pad_type(pad), SDL_GetGamepadVendor(pad), SDL_GetGamepadProduct(pad),
+                             east_is_a, &family) != MOTECH_OK) {
+        throw std::logic_error("Unknown gamepad type");
     }
-    if (type == SDL_GAMEPAD_TYPE_PS4) {
-        return PadType::PS4;
-    }
-    if (type == SDL_GAMEPAD_TYPE_PS5) {
-        return PadType::PS5;
-    }
-    if (type == SDL_GAMEPAD_TYPE_PS3) {
-        return PadType::PS3;
-    }
-    return PadType::Unknown;
+    return family;
 }
 
 /** Opens a newly added device when it is a gamepad that is not open yet. */
@@ -192,10 +205,8 @@ PadInfo pad_info(int index) {
     if (!joystick) {
         return {};
     }
-    char guid[kGuidChars];
-    SDL_GUIDToString(SDL_GetJoystickGUID(joystick), guid, sizeof guid);
     const auto *name = SDL_GetGamepadName(pad);
-    return {int(SDL_GetJoystickID(joystick)), pad_type(pad), guid, name ? name : "Gamepad"};
+    return {int(SDL_GetJoystickID(joystick)), prompt_family(pad), name ? name : "Gamepad"};
 }
 
 /** Reads every button and axis of a gamepad, all zero when the index is missing. */

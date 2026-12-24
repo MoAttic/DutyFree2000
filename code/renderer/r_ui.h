@@ -70,8 +70,8 @@ struct OverlayRequest {
     bool fps;
     bool in_gameplay;
     sys::Size size;
-    InputFamily family;
-    std::optional<MenuPoint> cursor;
+    MoTechPromptFamily family;
+    std::optional<MoTechPointerPoint> cursor;
 };
 
 /** Builds the overlay for this frame: the options menu when it is open, else the frame counter

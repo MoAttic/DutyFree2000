@@ -42,8 +42,8 @@ struct MenuRenderer {
     /** Draws the frame rate counter in the top left of the output. Zero draws nothing. */
     void fps_hud(dfs::sys::Size viewport, uint32_t rate);
     /** Draws the menu panel, its rows, the footer and the cursor when one is given. */
-    void draw(OptionsMenu &menu, const MenuLayout &layout, InputFamily family,
-              std::optional<MenuPoint> cursor);
+    void draw(OptionsMenu &menu, const MenuLayout &layout, MoTechPromptFamily family,
+              std::optional<MoTechPointerPoint> cursor);
 
   private:
     /** Where a canonical string starts and the horizontal and vertical scale of its glyphs. */
@@ -56,22 +56,23 @@ struct MenuRenderer {
     /** Draws a string with the canonical font at a place and a glyph scale. */
     void draw_canonical(GlyphPlace place, std::string_view text, uint32_t color);
     /** Draws the move, confirm and back prompts for an input family. */
-    void prompts(InputFamily family, int x, int y, int scale, uint32_t color);
+    void prompts(MoTechPromptFamily family, int x, int y, int scale, uint32_t color);
 };
 
 #ifdef TS_WITH_SDL
 namespace dfs::ui {
 /** Binds the menu and its settings store to the host input. */
 void attach(OptionsMenu &menu, OptionsSettings &store);
-/** Drains the host events without waiting and samples the pads. */
-void pump(OptionsContext context);
+/** Drains the host events without waiting. What the menu leaves goes to the Input plugin, drain
+ *  makes the engine hand it to the game, and then the guest pads are written. */
+void pump(OptionsContext context, const std::function<void()> &drain);
 /** Waits for one host event and routes it, or closes the menu when the queue fails. */
 void wait(OptionsContext context);
 /** Samples the pads as owned by the menu, so the guest reads nothing. */
 void suppress();
 /** The input family the prompts show. */
-InputFamily family();
+MoTechPromptFamily family();
 /** The cursor position in output pixels, when the menu draws its own cursor. */
-std::optional<MenuPoint> cursor(const MenuLayout &layout);
+std::optional<MoTechPointerPoint> cursor(const MenuLayout &layout);
 } // namespace dfs::ui
 #endif

@@ -265,11 +265,11 @@ static void menu_layout_parity_and_clip() {
         menu_layout(menu.page(), menu.style().full_screen, menu.selected(), view.w, view.h);
 
     Recorder recorded;
-    MenuRenderer{recorded}.draw(menu, layout, InputFamily::KBM, std::nullopt);
+    MenuRenderer{recorded}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
     assert(recorded.events.size() > 20 && recorded.events[0].kind == 'f');
     // The panel is the first quad at the layout clip, in the panel color.
     NativeQuadSink sink(view);
-    MenuRenderer{sink}.draw(menu, layout, InputFamily::KBM, std::nullopt);
+    MenuRenderer{sink}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
     const auto ids = sink.submit();
     const auto quads = flatten(ids);
     assert(ids.size() >= 3);
@@ -301,7 +301,7 @@ static void menu_layout_parity_and_clip() {
     dfs::ui::clear_game_font();
     registry_clear();
     NativeQuadSink plain(view);
-    MenuRenderer{plain}.draw(menu, layout, InputFamily::KBM, std::nullopt);
+    MenuRenderer{plain}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
     const auto plain_ids = plain.submit();
     assert(!plain_ids.empty());
     for (auto id : plain_ids) {
@@ -373,16 +373,17 @@ static void build_overlay_follows_the_screen() {
     OptionsMenu menu(settings);
     // Nothing is shown outside gameplay or without the counter, and the registry keeps no draws for
     // it.
-    assert(build_overlay(&menu, {false, true, {320, 240}, InputFamily::KBM, std::nullopt}).empty());
-    assert(
-        build_overlay(nullptr, {true, false, {320, 240}, InputFamily::KBM, std::nullopt}).empty());
+    assert(build_overlay(&menu, {false, true, {320, 240}, MOTECH_PROMPT_KEYBOARD, std::nullopt})
+               .empty());
+    assert(build_overlay(nullptr, {true, false, {320, 240}, MOTECH_PROMPT_KEYBOARD, std::nullopt})
+               .empty());
     menu.open(OptionsContext::Main);
     const auto shown =
-        build_overlay(&menu, {true, true, {640, 480}, InputFamily::KBM, std::nullopt});
+        build_overlay(&menu, {true, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt});
     assert(!shown.empty() && shown.design.w == 640 && shown.design.h == 480);
     // Draws from earlier calls are released, so storage follows what is on screen.
     for (int i = 0; i < 40; ++i)
-        build_overlay(&menu, {true, true, {640, 480}, InputFamily::KBM, std::nullopt});
+        build_overlay(&menu, {true, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt});
     assert(draw_count() < 3 * shown.runs.size() + 3);
     menu.close();
     dfs::ui::clear_game_font();

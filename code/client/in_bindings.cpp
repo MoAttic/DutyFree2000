@@ -1,30 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Key and pad bindings: the defaults, their menu names and the turn from host input to guest pad.
+// Key and pad bindings: the defaults, their menu names and the MoTech input map of each guest pad.
 #include "in_public.h"
 #include "sys/sys_public.h"
 #include <algorithm>
 #include <cmath>
-#include <utility>
+#include <stdexcept>
 
 namespace binding {
 namespace {
-constexpr unsigned kActionCount = 16;
-constexpr int kStickCount = 4;
-constexpr int kLookSticks = 2;
 constexpr int kKeyLetterBase = 4;
 constexpr int kKeyLetterLast = 29;
 constexpr float kPercent = 100.0f;
 constexpr float kWalkScale = 0.5f;
-constexpr float kAxisNegativeRange = 32768.0f;
-constexpr float kAxisPositiveRange = 32767.0f;
+constexpr float kAxisRange = 32767.0f;
 constexpr float kLookDeadband = 0.005f;
 constexpr float kMouseCounts = 3200.0f;
 constexpr float kSmoothingDivisor = 110.0f;
 constexpr float kByteCenter = 128.0f;
 constexpr float kBytePositiveRange = 127.0f;
-constexpr int kDeadzoneMax = 99;
-constexpr int kCurveSquare = 1;
-constexpr int kCurveRoot = 2;
+constexpr int kKeyDigitBase = 30;
+constexpr int kKeyDigitZero = 39;
+constexpr int kKeyFunctionBase = 58;
+constexpr int kFunctionKeys = 12;
+constexpr unsigned kGamepadShift = 8;
+/** The codes MoTech gives the first function key and the arrows, and the first code past its own.
+ */
+constexpr uint32_t kCodeF1 = 0x121, kCodeUp = 0x111, kCodeDown = 0x112, kCodeLeft = 0x113,
+                   kCodeRight = 0x114, kCodeUnnamed = 0x200;
 
 /** A binding code and the label the menu shows for it. */
 struct CodeLabel {
@@ -64,124 +66,37 @@ constexpr int letter(char key) noexcept {
 
 /** Scales a stick position in byte units from a float in minus one through one. */
 uint8_t axis_byte(float value) {
+    value = std::clamp(value, -1.0f, 1.0f);
     return static_cast<uint8_t>(kByteCenter +
                                 value * (value < 0 ? kByteCenter : kBytePositiveRange));
 }
 
-/** Reads a polled sample as the pressed state of keys, mouse buttons and pad buttons. */
-class Probe {
-  public:
-    /** Wraps a sample for the lifetime of one apply call. */
-    explicit Probe(const Sample &sample) : s_(sample) {}
-
-    /** True while the keyboard is the active device and a scancode is held. */
-    bool down(int key) const {
-        return s_.keyboard_active && key > 0 && size_t(key) < s_.keys.size() &&
-               s_.keys[static_cast<size_t>(key)];
-    }
-
-    /** True while the input a binding code names is held, whatever device it is on. */
-    bool pressed(int code) const {
-        if (code <= 0) {
-            return false;
-        }
-        if (code < mouse) {
-            return down(code);
-        }
-        if (code < wheel_up) {
-            const auto button = static_cast<size_t>(code - mouse);
-            return s_.keyboard_active && button < s_.mouse_buttons.size() &&
-                   s_.mouse_buttons[button];
-        }
-        if (code == wheel_up) {
-            return s_.keyboard_active && s_.wheel_up;
-        }
-        if (code == wheel_down) {
-            return s_.keyboard_active && s_.wheel_down;
-        }
-        return pad_pressed(code);
-    }
-
-  private:
-    /** True while the pad button or trigger of a pad range code is held. */
-    bool pad_pressed(int code) const {
-        int button = code - pad;
-        if (code == lt) {
-            button = left_trigger;
-        } else if (code == rt) {
-            button = right_trigger;
-        } else if (button < 0 || button >= left_trigger) {
-            return false;
-        }
-        return s_.gamepad && (s_.held & (1u << button)) != 0u;
-    }
-
-    const Sample &s_;
+/** A scancode and the MoTech code of a key that is no letter, digit or function key. */
+struct KeyCode {
+    int scancode;
+    uint32_t code;
 };
 
-/** True while any binding of an action, or its default when it keeps the default, is held. */
-bool action_active(const InputOptions &options, const Sample &s, const Probe &probe,
-                   unsigned action) {
-    bool active = false;
-    for (unsigned scheme = 0; scheme < options.bindings.size(); ++scheme) {
-        if (scheme != 0 ? !s.gamepad : !s.keyboard_active) {
-            continue;
-        }
-        for (const int code : options.bindings[scheme][action]) {
-            if (code == InputOptions::default_binding) {
-                const Codes &inputs = defaults(scheme, action);
-                active |= std::any_of(inputs.begin(), inputs.end(),
-                                      [&probe](int c) { return probe.pressed(c); });
-            } else {
-                active |= probe.pressed(code);
-            }
-        }
+/** The keys that a MoTech console bind can name beside letters, digits and function keys. */
+constexpr std::array<KeyCode, 21> kKeyCodes = {
+    {{Enter, '\r'}, {Esc, 27},  {Backspace, '\b'},   {Tab, '\t'},       {Space, ' '},
+     {45, '-'},     {46, '='},  {47, '['},           {48, ']'},         {49, '\\'},
+     {51, ';'},     {52, '\''}, {53, '`'},           {54, ','},         {55, '.'},
+     {56, '/'},     {76, 127},  {Right, kCodeRight}, {Left, kCodeLeft}, {Down, kCodeDown},
+     {Up, kCodeUp}}};
+
+/** Passes the result of a MoTech input call on, and throws when it is a refusal. */
+int accepted(int status) {
+    if (status < 0) {
+        throw std::runtime_error(std::string("The input map refused a call: ") +
+                                 motech_status_name(status));
     }
-    return active;
+    return status;
 }
 
-/** Applies the response curve and sensitivity of the look sticks to an adjusted stick value. */
-float shape_look(const InputOptions &options, float adjusted) {
-    if (options.curve == kCurveSquare) {
-        adjusted *= std::abs(adjusted);
-    }
-    if (options.curve == kCurveRoot) {
-        adjusted = std::copysign(std::sqrt(std::abs(adjusted)), adjusted);
-    }
-    return adjusted * (static_cast<float>(options.look_sensitivity) / kPercent);
-}
-
-/** The value of a stick axis from the gamepad, with its dead zone and look shaping. */
-float gamepad_stick(const InputOptions &options, const Sample &s, int stick_index) {
-    const StickAxis &stick = sticks[static_cast<size_t>(stick_index)];
-    const int source = options.stick_layout != 0 ? stick_index : stick.source;
-    const bool look = stick_index < kLookSticks;
-    const float adjusted =
-        axis(s.axes[source], look ? options.look_deadzone : options.move_deadzone);
-    return look ? shape_look(options, adjusted) : adjusted;
-}
-
-/** The value of one stick axis for a sample: keys first, then the pad, then the mouse and walk. */
-float stick_value(const InputOptions &options, const Sample &s, const Probe &probe,
-                  int stick_index) {
-    const StickAxis &stick = sticks[static_cast<size_t>(stick_index)];
-    float value = probe.down(stick.negative) ? -1.0f : probe.down(stick.positive) ? 1.0f : 0.0f;
-    if (s.gamepad && value == 0.0f) {
-        value = gamepad_stick(options, s, stick_index);
-    }
-    if (stick_index == 1 && options.invert_look != 0) {
-        value = -value;
-    }
-    if (!s.keyboard_active) {
-        return value;
-    }
-    if (stick_index < kLookSticks && s.mouse_look[static_cast<size_t>(stick_index)] != 0.0f) {
-        value = s.mouse_look[static_cast<size_t>(stick_index)];
-    }
-    if (stick_index >= kLookSticks && (options.walk_mode != 0 ? s.walk : probe.down(walk))) {
-        value *= kWalkScale;
-    }
-    return value;
+/** Takes each axis from the first pair where it moves, else from the second. */
+MoTechSeatVec prefer(MoTechSeatVec first, MoTechSeatVec second) {
+    return {first.x != 0.0f ? first.x : second.x, first.y != 0.0f ? first.y : second.y};
 }
 } // namespace
 
@@ -240,44 +155,265 @@ std::string name(int code) {
     return "Unknown";
 }
 
-float axis(int16_t raw, int deadzone) {
-    const float value =
-        static_cast<float>(raw) / (raw < 0 ? kAxisNegativeRange : kAxisPositiveRange);
-    const float cutoff = static_cast<float>(std::clamp(deadzone, 0, kDeadzoneMax)) / kPercent;
-    return std::copysign(std::max(0.0f, (std::abs(value) - cutoff) / (1 - cutoff)), value);
+uint32_t key_code(int scancode) {
+    if (scancode >= kKeyLetterBase && scancode <= kKeyLetterLast) {
+        return static_cast<uint32_t>('a' + scancode - kKeyLetterBase);
+    }
+    if (scancode >= kKeyDigitBase && scancode < kKeyDigitZero) {
+        return static_cast<uint32_t>('1' + scancode - kKeyDigitBase);
+    }
+    if (scancode == kKeyDigitZero) {
+        return '0';
+    }
+    if (scancode >= kKeyFunctionBase && scancode < kKeyFunctionBase + kFunctionKeys) {
+        return kCodeF1 + static_cast<uint32_t>(scancode - kKeyFunctionBase);
+    }
+    for (const KeyCode &key : kKeyCodes) {
+        if (key.scancode == scancode) {
+            return key.code;
+        }
+    }
+    return kCodeUnnamed + static_cast<uint32_t>(scancode);
 }
 
-void mouse_motion(const InputOptions &options, const int (&motion)[2], bool use_mouse,
-                  float (&look)[2]) {
-    for (size_t i = 0; i < 2; ++i) {
-        float value = use_mouse
-                          ? static_cast<float>(motion[i] * options.mouse_sensitivity) / kMouseCounts
-                          : 0.0f;
-        if (options.acceleration != 0) {
-            value *= 1.0f + std::min(std::abs(value), 1.0f) *
-                                static_cast<float>(options.accel_strength) / kPercent;
+uint32_t gamepad_code(int gamepad, int control) {
+    return (static_cast<uint32_t>(gamepad) << kGamepadShift) | static_cast<uint32_t>(control);
+}
+
+MoTechInputSource source_of(int code, int gamepad) {
+    if (code >= pad) {
+        const int button = code == lt ? left_trigger : code == rt ? right_trigger : code - pad;
+        return {MOTECH_DEVICE_GAMEPAD, MOTECH_INPUT_BUTTON, gamepad_code(gamepad, button)};
+    }
+    if (code >= wheel_up) {
+        return {MOTECH_DEVICE_MOUSE, MOTECH_INPUT_BUTTON, static_cast<uint32_t>(code)};
+    }
+    if (code >= mouse) {
+        return {MOTECH_DEVICE_MOUSE, MOTECH_INPUT_BUTTON, static_cast<uint32_t>(code - mouse)};
+    }
+    return {MOTECH_DEVICE_KEYBOARD, MOTECH_INPUT_BUTTON, key_code(code)};
+}
+
+float axis_position(int16_t raw) {
+    return std::max(static_cast<float>(raw) / kAxisRange, -1.0f);
+}
+
+MoTechSeatTuning tuning(const InputOptions &options) {
+    MoTechSeatTuning out = motech_seat_defaults();
+    out.move_dead_zone = options.move_deadzone;
+    out.look_dead_zone = options.look_deadzone;
+    // The game reads each axis on its own, as the pad of the console reported them.
+    out.shape = MOTECH_SEAT_SHAPE_AXIAL;
+    out.curve = options.curve;
+    out.trigger_threshold = trigger_percent;
+    out.stick_invert_y = options.invert_look;
+    out.stick_layout = options.stick_layout;
+    out.vibration = options.rumble;
+    out.vibration_strength = options.rumble_power;
+    accepted(motech_seat_validate(&out));
+    return out;
+}
+
+bool trigger_down(int16_t raw, bool was_down) {
+    MoTechSeatTuning tune = motech_seat_defaults();
+    tune.trigger_threshold = trigger_percent;
+    return motech_seat_trigger_down(&tune, axis_position(raw), was_down);
+}
+
+/** The mouse counts of one axis as a stick position, with the acceleration of the options. */
+static float mouse_position(const InputOptions &options, float counts) {
+    const float value = counts * static_cast<float>(options.mouse_sensitivity) / kMouseCounts;
+    if (options.acceleration == 0) {
+        return value;
+    }
+    return value * (1.0f + std::min(std::abs(value), 1.0f) *
+                               static_cast<float>(options.accel_strength) / kPercent);
+}
+
+MoTechSeatVec mouse_look(const InputOptions &options, MoTechSeatVec motion, MoTechSeatVec last) {
+    const float ratio =
+        static_cast<float>(options.vertical_ratio) / (options.invert_y != 0 ? -kPercent : kPercent);
+    const float smoothing = static_cast<float>(options.smoothing) / kSmoothingDivisor;
+    const auto settle = [smoothing](float value, float before) {
+        const float smoothed = value * (1 - smoothing) + before * smoothing;
+        return std::abs(smoothed) < kLookDeadband ? 0.0f : smoothed;
+    };
+    return {settle(mouse_position(options, motion.x), last.x),
+            settle(mouse_position(options, motion.y) * ratio, last.y)};
+}
+
+PlayerMap::PlayerMap() : map_(motech_input_create()) {
+    if (!map_) {
+        throw std::runtime_error("Cannot create an input map");
+    }
+    for (size_t i = 0; i < actions_.size(); ++i) {
+        const std::string name = "button" + std::to_string(i);
+        actions_[i] = accepted(motech_input_define_action(map_.get(), name.c_str()));
+    }
+    walk_ = accepted(motech_input_define_action(map_.get(), "walk"));
+    const auto axis = [this](const char *name, int clamp) {
+        return accepted(motech_input_define_axis(map_.get(), name, clamp));
+    };
+    look_keys_ = {axis("look key x", 1), axis("look key y", 1)};
+    move_keys_ = {axis("move key x", 1), axis("move key y", 1)};
+    look_stick_ = {axis("look stick x", 1), axis("look stick y", 1)};
+    move_stick_ = {axis("move stick x", 1), axis("move stick y", 1)};
+    motion_ = {axis("mouse x", 0), axis("mouse y", 0)};
+}
+
+/** Binds one code of an action when the player holds its device. */
+void PlayerMap::bind_action(int action, const Devices &devices, int code) {
+    if (code <= 0 || (code >= pad ? devices.gamepad < 0 : !devices.keyboard)) {
+        return;
+    }
+    const int status =
+        motech_input_bind_action(map_.get(), action, source_of(code, devices.gamepad));
+    // Two slots may hold the same input, which is one binding.
+    if (status != MOTECH_ERR_EXISTS) {
+        accepted(status);
+    }
+}
+
+void PlayerMap::bind(const InputOptions &options, const Devices &devices) {
+    for (size_t action = 0; action < actions_.size(); ++action) {
+        accepted(motech_input_clear_action(map_.get(), actions_[action]));
+        for (unsigned scheme = 0; scheme < options.bindings.size(); ++scheme) {
+            for (const int code : options.bindings[scheme][action]) {
+                if (code != InputOptions::default_binding) {
+                    bind_action(actions_[action], devices, code);
+                    continue;
+                }
+                for (const int listed : defaults(scheme, static_cast<unsigned>(action))) {
+                    bind_action(actions_[action], devices, listed);
+                }
+            }
         }
-        if (i == 1) {
-            value *= static_cast<float>(options.vertical_ratio) /
-                     (options.invert_y != 0 ? -kPercent : kPercent);
+    }
+    accepted(motech_input_clear_action(map_.get(), walk_));
+    bind_action(walk_, devices, walk);
+    bind_sticks(options, devices);
+    bind_mouse(devices);
+}
+
+/** Binds the stick axes to their keys and to the sticks of the gamepad. */
+void PlayerMap::bind_sticks(const InputOptions &options, const Devices &devices) {
+    const std::array<int, kStickAxisCount> keys = {look_keys_[0], look_keys_[1], move_keys_[0],
+                                                   move_keys_[1]};
+    const std::array<int, kStickAxisCount> pads = {look_stick_[0], look_stick_[1], move_stick_[0],
+                                                   move_stick_[1]};
+    const bool southpaw = options.stick_layout == MOTECH_SEAT_STICKS_SOUTHPAW;
+    for (size_t i = 0; i < kStickAxisCount; ++i) {
+        accepted(motech_input_clear_axis(map_.get(), keys[i]));
+        accepted(motech_input_clear_axis(map_.get(), pads[i]));
+        if (devices.keyboard) {
+            accepted(motech_input_bind_axis(map_.get(), keys[i], source_of(sticks[i].negative),
+                                            -1.0f, 0.0f));
+            accepted(motech_input_bind_axis(map_.get(), keys[i], source_of(sticks[i].positive),
+                                            1.0f, 0.0f));
         }
-        const float smoothing =
-            use_mouse ? static_cast<float>(options.smoothing) / kSmoothingDivisor : 0.0f;
-        look[i] = value * (1 - smoothing) + look[i] * smoothing;
-        if (std::abs(look[i]) < kLookDeadband) {
-            look[i] = 0;
+        if (devices.gamepad >= 0) {
+            const int source = southpaw ? static_cast<int>(i) : sticks[i].source;
+            accepted(motech_input_bind_axis(
+                map_.get(), pads[i],
+                {MOTECH_DEVICE_GAMEPAD, MOTECH_INPUT_AXIS, gamepad_code(devices.gamepad, source)},
+                1.0f, 0.0f));
         }
     }
 }
 
-void apply(const InputOptions &options, const Sample &s) {
-    const Probe probe(s);
-    for (unsigned action = 0; action < kActionCount; ++action) {
-        pad_host_button(action, action_active(options, s, probe, action));
+/** Binds the mouse motion for a player who holds the keyboard and mouse. */
+void PlayerMap::bind_mouse(const Devices &devices) {
+    for (const auto component : {MOTECH_MOTION_X, MOTECH_MOTION_Y}) {
+        const int axis = motion_[component];
+        accepted(motech_input_clear_axis(map_.get(), axis));
+        if (devices.keyboard) {
+            accepted(motech_input_bind_axis(map_.get(), axis,
+                                            {MOTECH_DEVICE_MOUSE, MOTECH_INPUT_MOTION, component},
+                                            1.0f, 0.0f));
+        }
     }
-    for (int i = 0; i < kStickCount; ++i) {
-        const float value = std::clamp(stick_value(options, s, probe, i), -1.0f, 1.0f);
-        pad_host_axis(static_cast<unsigned>(i), axis_byte(value));
+    mouse_look_ = {};
+}
+
+void PlayerMap::handle(const MoTechInputEvent &event) {
+    motech_input_handle_event(map_.get(), &event);
+}
+
+void PlayerMap::begin_frame() {
+    motech_input_begin_frame(map_.get());
+}
+
+MoTechSeatVec PlayerMap::pair(const std::array<int, 2> &axes) const {
+    return {motech_input_axis_value(map_.get(), axes[0]),
+            motech_input_axis_value(map_.get(), axes[1])};
+}
+
+void PlayerMap::present(const InputOptions &options, bool use_mouse) {
+    for (size_t i = 0; i < actions_.size(); ++i) {
+        pad_host_button(static_cast<unsigned>(i),
+                        motech_input_action_down(map_.get(), actions_[i]));
     }
+    const MoTechSeatTuning tune = tuning(options);
+    const MoTechSeatVec look_raw = pair(look_stick_);
+    MoTechSeatVec look = motech_seat_look_shape(&tune, look_raw.x, look_raw.y);
+    const float gain = static_cast<float>(options.look_sensitivity) / kPercent;
+    // A key wins over the stick of the same axis.
+    look = motech_seat_look_scale(&tune, prefer(pair(look_keys_), {look.x * gain, look.y * gain}));
+    mouse_look_ = use_mouse ? mouse_look(options, pair(motion_), mouse_look_) : MoTechSeatVec{};
+    // The mouse takes over each look axis it moves.
+    look = prefer(mouse_look_, look);
+
+    const MoTechSeatVec move_raw = pair(move_stick_);
+    MoTechSeatVec move = prefer(pair(move_keys_), motech_seat_move(&tune, move_raw.x, move_raw.y));
+    walking_ = walking_ != motech_input_action_pressed(map_.get(), walk_);
+    if (options.walk_mode != 0 ? walking_ : motech_input_action_down(map_.get(), walk_)) {
+        move = {move.x * kWalkScale, move.y * kWalkScale};
+    }
+    const std::array<float, kStickAxisCount> out = {look.x, look.y, move.x, move.y};
+    for (size_t i = 0; i < out.size(); ++i) {
+        pad_host_axis(static_cast<unsigned>(i), axis_byte(out[i]));
+    }
+}
+
+bool Pads::bind(const InputOptions &options, const Assignment &devices) {
+    if (options_ == options && devices_ == devices) {
+        return false;
+    }
+    options_ = options;
+    devices_ = devices;
+    for (size_t i = 0; i < players_.size(); ++i) {
+        players_[i].bind(options, devices[i].connected ? devices[i] : Devices{});
+    }
+    return true;
+}
+
+void Pads::release() {
+    options_.reset();
+}
+
+void Pads::handle(const MoTechInputEvent &event) {
+    for (auto &player : players_) {
+        player.handle(event);
+    }
+}
+
+void Pads::begin_frame() {
+    for (auto &player : players_) {
+        player.begin_frame();
+    }
+}
+
+void Pads::present(const InputOptions &options, bool use_mouse) {
+    for (size_t i = 0; i < players_.size(); ++i) {
+        pad_host_player(static_cast<unsigned>(i), devices_[i].connected);
+        if (devices_[i].connected) {
+            players_[i].present(options, use_mouse);
+        }
+    }
+}
+
+Pads &pads() {
+    static Pads all;
+    return all;
 }
 } // namespace binding

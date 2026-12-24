@@ -29,6 +29,9 @@ MoTechEngine *create_engine(const MoTechFs *files) {
     if (engine == nullptr) {
         throw std::runtime_error("Cannot create the engine");
     }
+    // The game draws no console, so no control of a player may open one and swallow the input.
+    motech_console_set_toggle_source(motech_engine_console(engine),
+                                     {MOTECH_DEVICE_TOUCH, MOTECH_INPUT_BUTTON, UINT32_MAX});
     return engine;
 }
 } // namespace
@@ -115,6 +118,12 @@ void Engine::boot(const char *name, const MoTechGameModApi &game) {
     if (motech_engine_boot(engine_) != MOTECH_OK) {
         throw std::runtime_error(std::string("Cannot boot the game: ") +
                                  motech_engine_contract_error(engine_));
+    }
+}
+
+void Engine::pump_input() {
+    if (const int status = motech_engine_pump_input(engine_); status < 0) {
+        throw std::logic_error(std::string("Cannot read the input: ") + motech_status_name(status));
     }
 }
 

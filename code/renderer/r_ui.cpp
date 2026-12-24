@@ -142,8 +142,8 @@ FpsCounter g_counter;
 uint64_t g_marks[2] = {0, 0};
 
 /** Draws the options menu into the sink and restarts the frame counter. */
-void draw_menu_overlay(OptionsMenu &menu, NativeQuadSink &sink, sys::Size size, InputFamily family,
-                       const std::optional<MenuPoint> &cursor) {
+void draw_menu_overlay(OptionsMenu &menu, NativeQuadSink &sink, sys::Size size,
+                       MoTechPromptFamily family, const std::optional<MoTechPointerPoint> &cursor) {
     g_counter.reset();
     const auto layout =
         menu_layout(menu.page(), menu.style().full_screen, menu.selected(), size.w, size.h);

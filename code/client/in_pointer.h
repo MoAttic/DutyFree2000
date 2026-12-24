@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "sys/sys_motech.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -50,47 +51,27 @@ struct PointerMenu {
     virtual ~PointerMenu() = default;
 };
 
-/** A point in menu or window units. */
-struct MenuPoint {
-    double x, y;
-};
-/** A rectangle in menu or window units. */
-struct MenuRect {
-    double x, y, width, height;
-    /** True when a point lies inside the rectangle, its top and left edges included. */
-    bool contains(MenuPoint point) const;
-    bool operator==(const MenuRect &) const = default;
-};
-
-/** The three page families the pointer layout tells apart. */
-enum class PointerPage { Game, Options, Controls };
-/** The pointer family of a page. Pages not named as game or control pages are options pages. */
-PointerPage pointer_page(Page page);
-
-/** Where the menu panel sits in the output and how the window maps onto it. */
+/** Where the menu panel sits in the output, in output pixels, and the pixels of one menu unit. */
 struct MenuViewport {
-    PointerPage page;
-    MenuRect normalized, clip;
+    MoTechViewportRect clip;
     int width, height, zoom;
-    /** Converts a window point to output pixels. */
-    MenuPoint drawable(MenuPoint point, int window_width, int window_height) const;
-    /** Converts a window point to menu units, or nothing when it falls outside the panel. */
-    std::optional<MenuPoint> map(MenuPoint point, int window_width, int window_height) const;
-    bool operator==(const MenuViewport &) const = default;
+    bool operator==(const MenuViewport &other) const;
 };
 
 /** The placement of the menu rows inside a viewport, in output pixels. */
 struct MenuLayout {
     MenuViewport view;
     int margin, left, top, line, visible, first;
-    /** The row under a point, or minus one when none or past the count. */
-    int row_at(MenuPoint point, int count) const;
+    /** The output pixel under a window point, or nothing when it falls outside the panel. */
+    std::optional<MoTechPointerPoint> map(MoTechPointerPoint window, int window_width,
+                                          int window_height) const;
+    /** The boxes the pointer can hit: one for each visible row, and over it one for the value of a
+     *  row that can be adjusted. */
+    std::vector<MoTechPointerBox> boxes(const std::vector<OptionsRow> &rows) const;
     /** The left edge of the value column. */
     int value_left() const;
     /** The right edge of the value column. */
     int value_right() const;
-    /** The navigation a click at a point means: confirm, or step left or right on a value row. */
-    OptionsKey click_at(MenuPoint point, bool value_row) const;
 };
 /** The reference output the menu zoom is measured against, in output pixels. */
 constexpr int menu_reference_width = 340, menu_reference_height = 220;
@@ -102,43 +83,40 @@ MenuLayout menu_layout(Page page, bool full_screen, size_t selected, int width, 
 
 /** The pointer buttons that act on the menu. */
 enum class PointerButton { Left, Right };
-/** Turns pointer motion, buttons and the wheel into menu focus and steps. */
+/** Turns the MoTech gestures of the mouse into menu focus and steps. */
 class MenuPointer {
   public:
-    /** Retargets the pointer to a layout and selection. A change cancels gestures in flight. */
+    /** Retargets the pointer to a layout and selection. A change cancels a press in flight. */
     void target(const MenuLayout &layout, Page screen, size_t selection, bool blocked);
-    /** Drops every gesture in flight. */
+    /** Drops a press in flight. */
     void cancel();
-    /** Hides the pointer and drops its gestures. */
+    /** Hides the pointer and drops a press in flight. */
     void hide();
     /** Shows the pointer and focuses the row under it. */
-    void motion(PointerMenu &menu, std::optional<MenuPoint> point, const MenuLayout &layout);
-    /** Starts a click on press and completes it on release over the same row. */
-    void button(PointerMenu &menu, PointerButton button, bool down, std::optional<MenuPoint> point,
+    void motion(PointerMenu &menu, std::optional<MoTechPointerPoint> point,
                 const MenuLayout &layout);
+    /** Turns a value on press, confirms a row on release over the row that was pressed, and steps
+     *  back on the right button. */
+    void button(PointerMenu &menu, PointerButton button, bool down,
+                std::optional<MoTechPointerPoint> point, const MenuLayout &layout);
     /** Steps a value row under the pointer or the selection with the wheel. */
-    void wheel(PointerMenu &menu, int x, int y, std::optional<MenuPoint> point,
+    void wheel(PointerMenu &menu, int x, int y, std::optional<MoTechPointerPoint> point,
                const MenuLayout &layout);
     /** True while the pointer is shown. */
     bool visible() const {
         return visible_;
     }
-    /** A counter that moves whenever the gestures in flight were dropped. */
-    uint64_t epoch() const {
-        return epoch_;
-    }
 
   private:
-    /** A press the pointer is tracking until its release. */
-    struct Gesture {
-        uint64_t epoch;
-        int row;
-        OptionsKey key;
-    };
+    MoTechPointerGesture gesture(MoTechPointerEvent event, const std::vector<OptionsRow> &rows,
+                                 const MenuLayout &layout);
+    void act(PointerMenu &menu, const MoTechPointerGesture &gesture,
+             const std::vector<OptionsRow> &rows);
+
     std::optional<MenuViewport> view_;
     Page screen_ = Page::Root;
     size_t selection_ = 0;
     bool blocked_ = true, visible_ = false;
-    uint64_t epoch_ = 0;
-    std::array<std::optional<Gesture>, 2> gestures_;
+    MoTechPointerState state_{};
+    uint64_t serial_ = 0;
 };

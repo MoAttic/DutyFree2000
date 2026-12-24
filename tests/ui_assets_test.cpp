@@ -79,36 +79,23 @@ static void archive_checks() {
 }
 
 static void device_checks() {
-    assert(input_family(PadType::PS4, {}, "Xbox") == InputFamily::PS4);
-    assert(input_family(PadType::PS5, {}, {}) == InputFamily::PS5);
-    assert(input_family(PadType::Switch, {}, {}) == InputFamily::SWITCH);
-    assert(input_family(PadType::Xbox, {}, {}) == InputFamily::XBOX);
-    assert(input_family(PadType::Unknown, "030000004c050000e60c000000010000", {}) ==
-           InputFamily::PS5);
-    assert(input_family(PadType::Unknown, "030000004c050000c405000000010000", {}) ==
-           InputFamily::PS4);
-    assert(input_family(PadType::Unknown, "030000007e0500000920000000010000", {}) ==
-           InputFamily::SWITCH);
-    assert(input_family(PadType::Unknown, {}, "USB DualShock 2 adapter") == InputFamily::PS2);
-    assert(input_family(PadType::Unknown, {}, "XINPUT Device") == InputFamily::XBOX);
-    assert(input_family(PadType::Unknown, {}, {}) == InputFamily::XBOX);
     MenuDevices devices;
-    assert(devices.menu_family() == InputFamily::KBM);
-    devices.assign(1, MenuPad{1, InputFamily::SWITCH});
-    assert(devices.port_family(1) == InputFamily::SWITCH &&
-           devices.menu_family() == InputFamily::KBM);
-    devices.assign(0, MenuPad{2, InputFamily::PS2});
-    assert(devices.menu_family() == InputFamily::PS2);
+    assert(devices.menu_family() == MOTECH_PROMPT_KEYBOARD);
+    devices.assign(1, MenuPad{1, MOTECH_PROMPT_NINTENDO});
+    assert(devices.port_family(1) == MOTECH_PROMPT_NINTENDO &&
+           devices.menu_family() == MOTECH_PROMPT_KEYBOARD);
+    devices.assign(0, MenuPad{2, MOTECH_PROMPT_PLAYSTATION});
+    assert(devices.menu_family() == MOTECH_PROMPT_PLAYSTATION);
     devices.keyboard_mouse();
-    devices.assign(0, MenuPad{2, InputFamily::PS2});
-    assert(devices.menu_family() == InputFamily::KBM);
+    devices.assign(0, MenuPad{2, MOTECH_PROMPT_PLAYSTATION});
+    assert(devices.menu_family() == MOTECH_PROMPT_KEYBOARD);
     devices.gamepad();
-    assert(devices.menu_family() == InputFamily::PS2);
+    assert(devices.menu_family() == MOTECH_PROMPT_PLAYSTATION);
     devices.keyboard_mouse();
-    devices.assign(0, MenuPad{3, InputFamily::PS2});
-    assert(devices.menu_family() == InputFamily::PS2);
+    devices.assign(0, MenuPad{3, MOTECH_PROMPT_PLAYSTATION});
+    assert(devices.menu_family() == MOTECH_PROMPT_PLAYSTATION);
     devices.assign(0, std::nullopt);
-    assert(devices.menu_family() == InputFamily::KBM);
+    assert(devices.menu_family() == MOTECH_PROMPT_KEYBOARD);
 }
 
 static void blit_checks() {
@@ -119,10 +106,17 @@ static void blit_checks() {
     assert(cap.pixels[0][3] == 0);
     assert(cap.pixels[cap.width + 4] == cap.pixels[cap.width + 20]);
     assert(std::ranges::find(cap.pixels, Rgba8{239, 240, 229, 255}) != cap.pixels.end());
-    const auto &xbox = button_icon(InputFamily::XBOX, MenuPrompt::Confirm);
-    const auto &switch_pad = button_icon(InputFamily::SWITCH, MenuPrompt::Confirm);
-    assert(xbox.pixels != switch_pad.pixels);
-    assert(xbox.pixels != button_icon(InputFamily::PS5, MenuPrompt::Confirm).pixels);
+    // The menu confirms on the south button and steps back on the east one, so the caps name those.
+    const auto &xbox = button_icon(MOTECH_PROMPT_XBOX, MenuPrompt::Confirm);
+    const auto &nintendo = button_icon(MOTECH_PROMPT_NINTENDO, MenuPrompt::Confirm);
+    assert(nintendo.pixels == button_icon(MOTECH_PROMPT_NINTENDO, MenuPrompt::Confirm).pixels);
+    assert(xbox.pixels != nintendo.pixels);
+    assert(nintendo.pixels != button_icon(MOTECH_PROMPT_NINTENDO, MenuPrompt::Back).pixels);
+    assert(xbox.pixels != button_icon(MOTECH_PROMPT_PLAYSTATION, MenuPrompt::Confirm).pixels);
+    assert(button_icon(MOTECH_PROMPT_CLASSIC, MenuPrompt::Back).pixels == nintendo.pixels);
+    assert(button_icon(MOTECH_PROMPT_GENERIC, MenuPrompt::Confirm).pixels ==
+           steel_cap("BTN 1").pixels);
+    assert(button_icon(MOTECH_PROMPT_KEYBOARD, MenuPrompt::Back).pixels == steel_cap("ESC").pixels);
     std::array<Rgba8, 16> pixels;
     pixels.fill({1, 2, 3, 4});
     assert(blit_prompt(cap, {pixels, 4, 4}, 0, 0));

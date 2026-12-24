@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "client/in_events.h"
 #include "client/in_public.h"
 #include "client/snd_public.h"
 #include "dfs_check.h"
@@ -7,6 +8,136 @@
 #include <cmath>
 #include <cstdlib>
 #include <vector>
+
+// Hands the queue of the Input plugin to the guest pads, as the engine does.
+static void frame(const InputOptions &options, const binding::Assignment &devices,
+                  const std::vector<PadSnapshot> &gamepads, bool use_mouse = true) {
+    auto &input = host_input();
+    auto &pads = binding::pads();
+    pad_host_clear();
+    if (pads.bind(options, devices))
+        input.replay();
+    for (size_t i = 0; i < gamepads.size(); ++i)
+        input.gamepad(i, gamepads[i]);
+    pads.begin_frame();
+    const MoTechInputApi &api = input.api();
+    MoTechInputEvent event{};
+    while (api.poll(api.self, &event) == 1)
+        pads.handle(event);
+    pads.present(options, use_mouse);
+    input.end_frame();
+}
+
+static void host_input_reaches_the_guest_pads() {
+    constexpr int space = 44, key_w = 26, key_a = 4, key_d = 7, key_l = 15;
+    InputOptions options{};
+    options.look_sensitivity = options.mouse_sensitivity = options.vertical_ratio = 100;
+    options.move_deadzone = options.look_deadzone = 12;
+    options.bindings[0][14][0] = InputOptions::default_binding;
+    options.bindings[0][8][0] = InputOptions::default_binding;
+    options.bindings[1][11][0] = binding::rt;
+    binding::Assignment one{};
+    one[0] = {true, true, 0};
+    auto &input = host_input();
+    PadSnapshot pad{};
+    input.key(space, true);
+    pad.buttons = 1u << binding::right_trigger;
+    frame(options, one, {pad});
+    assert(pad_held(0) == 0x4800);
+    // A wheel click lasts one frame and a held key stays down without a new event.
+    input.wheel(true);
+    frame(options, one, {pad});
+    assert(pad_held(0) == 0x4900);
+    frame(options, one, {pad});
+    assert(pad_held(0) == 0x4800);
+    // Two opposite keys cancel out, and a key wins over the stick.
+    input.key(space, false);
+    input.key(key_w, true);
+    input.key(key_a, true);
+    pad = {};
+    frame(options, one, {pad});
+    assert(!pad_held(0) && pad_input(0).axes[2] == 0 && pad_input(0).axes[3] == 0);
+    input.key(key_d, true);
+    frame(options, one, {pad});
+    assert(pad_input(0).axes[2] == 128);
+    input.key(key_d, false);
+    pad.axes = {32767, 0, 0, 0};
+    frame(options, one, {pad});
+    assert(pad_input(0).axes[2] == 0);
+    input.release_all();
+    pad.axes = {32767, -32768, 3000, 16384};
+    frame(options, one, {pad});
+    const auto sticks = pad_input(0);
+    assert(sticks.axes[2] == 255 && sticks.axes[3] == 0 && sticks.axes[0] == 128);
+    assert(sticks.axes[1] > 175 && sticks.axes[1] < 190);
+    options.stick_layout = 1;
+    options.invert_look = 1;
+    frame(options, one, {pad});
+    assert(pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 255);
+    options.stick_layout = options.invert_look = 0;
+    input.motion(-16, 32);
+    frame(options, one, {PadSnapshot{}});
+    assert(pad_input(0).axes[0] == 64 && pad_input(0).axes[1] == 255);
+    frame(options, one, {PadSnapshot{}});
+    assert(pad_input(0).axes[0] == 128 && pad_input(0).axes[1] == 128);
+    // Walking halves the move: while the key is held, or from one press to the next.
+    pad.axes = {32767, 0, 0, 0};
+    input.key(binding::walk, true);
+    frame(options, one, {pad});
+    assert(pad_input(0).axes[2] == 191);
+    input.key(binding::walk, false);
+    frame(options, one, {pad});
+    assert(pad_input(0).axes[2] == 255);
+    // What was held while the menu owned the devices stays silent until it is let go.
+    pad = {};
+    pad.buttons = 1u << binding::right_trigger;
+    pad.axes = {32767, 0, 0, 0};
+    input.key(space, true);
+    input.mute({pad});
+    binding::pads().release();
+    frame(options, one, {pad});
+    assert(!pad_held(0) && pad_input(0).axes[2] == 255);
+    pad.buttons = 0;
+    frame(options, one, {pad});
+    pad.buttons = 1u << binding::right_trigger;
+    frame(options, one, {pad});
+    assert(pad_held(0) == 0x0800);
+    // A second gamepad drives the second player only, and a held one survives a new assignment.
+    binding::Assignment two{};
+    two[0] = {true, true, 1};
+    two[1] = {true, false, 0};
+    frame(options, two, {pad, PadSnapshot{}});
+    assert(!pad_held(0) && pad_input(0, 1).buttons == 0x0800 && pad_connected(1));
+    input.key(key_l, true);
+    frame(options, two, {pad, PadSnapshot{}});
+    assert(pad_input(0).axes[0] == 255 && pad_input(0, 1).axes[0] == 128);
+    input.mute({});
+    binding::pads().release();
+    pad_clear();
+}
+
+// A console bind names a key as MoTech does, so the plugin has to report that code.
+static void keys_have_console_names() {
+    const struct {
+        const char *name;
+        int code;
+    } keys[] = {{"a", 4},      {"z", 29},       {"1", 30},      {"9", 38},       {"0", 39},
+                {"enter", 40}, {"escape", 41},  {"tab", 43},    {"space", 44},   {"/", 56},
+                {"f1", 58},    {"f12", 69},     {"right", 79},  {"left", 80},    {"down", 81},
+                {"up", 82},    {"mouse1", 513}, {"pad0", 1024}, {"pad14", 1038}, {"pad31", 1281}};
+    for (const auto &key : keys) {
+        MoTechInputSource named{};
+        assert(motech_config_key_parse(key.name, &named) == MOTECH_OK);
+        const auto ours = binding::source_of(key.code);
+        assert(ours.device == named.device && ours.type == named.type && ours.code == named.code);
+    }
+    // No two keys share a code.
+    std::vector<uint32_t> codes;
+    for (int scancode = 1; scancode < 512; ++scancode)
+        codes.push_back(binding::key_code(scancode));
+    std::sort(codes.begin(), codes.end());
+    assert(std::adjacent_find(codes.begin(), codes.end()) == codes.end());
+}
 
 // Plays a looping voice with a steady level of 2 * 256 on both channels.
 static void hold_a_tone() {
@@ -67,15 +198,8 @@ static int test_main() {
     assert(!pad_connected(1) && !pad_held(3));
     assert(binding::defaults(1, 14)[0] == binding::pad);
 
-    InputOptions options{};
-    options.bindings[0][14][0] = InputOptions::default_binding;
-    options.bindings[1][11][0] = binding::rt;
-    bool keys[64]{};
-    keys[44] = true;
-    float look[2]{};
-    binding::apply(options,
-                   {keys, {}, look, false, false, false, true, true, 1u << binding::right_trigger});
-    assert(pad_held(0) == 0x4800);
+    host_input_reaches_the_guest_pads();
+    keys_have_console_names();
 
     sound_reset();
     audio_reset();
@@ -100,11 +224,9 @@ static int test_main() {
     audio_vblank();
     assert(audio_stats().frames == 960);
 
-    // Deadzone clamping prevents division by zero at 100 and negative deadzones.
-    assert(std::isfinite(binding::axis(32767, 100)) && binding::axis(32767, 100) == 1.0f);
-    assert(std::isfinite(binding::axis(-32768, 100)) && binding::axis(-32768, 100) == -1.0f);
-    assert(std::isfinite(binding::axis(0, 100)) && binding::axis(0, 100) == 0.0f);
-    assert(std::isfinite(binding::axis(16384, -10)) && binding::axis(16384, -10) > 0.0f);
+    assert(binding::axis_position(32767) == 1.0f && binding::axis_position(-32768) == -1.0f);
+    assert(!binding::trigger_down(10157, false) && binding::trigger_down(10158, false));
+    assert(binding::trigger_down(10157, true) && !binding::trigger_down(6000, true));
 
     volumes_follow_the_cvars();
     return 0;

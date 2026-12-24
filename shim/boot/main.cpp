@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Headless boot of the recompiled program. See qcommon for launch syntax.
 #include "boot/game_mod.h"
+#include "client/in_events.h"
 #include "client/snd_public.h"
 #include "df_elf.h"
 #include "g_math.h"
@@ -425,6 +426,7 @@ static int boot(const dfs::Launch &args) {
     }
     // The mixer names its volumes first, so the options then give them the defaults of the game.
     engine->add_plugin(MOTECH_PLUGIN_AUDIO, "dutyfree2000.audio", audio_plugin(engine->cvars()));
+    engine->add_plugin(MOTECH_PLUGIN_INPUT, "dutyfree2000.input", host_input().api());
     if (!install_diagnostics(engine)) {
         return 1;
     }

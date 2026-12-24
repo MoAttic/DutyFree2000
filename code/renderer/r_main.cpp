@@ -242,8 +242,8 @@ void apply_view(const Session &s, sys::Size output, const TsOptions &options) {
 /** How the overlay is sized and styled for a host: its design space, prompt family and cursor. */
 struct OverlayView {
     sys::Size design;
-    InputFamily family;
-    std::optional<MenuPoint> cursor;
+    MoTechPromptFamily family;
+    std::optional<MoTechPointerPoint> cursor;
 };
 
 #ifdef TS_WITH_SDL
@@ -316,8 +316,11 @@ void host_options_restored(Session &s) {
 }
 
 /** Pumps the window events so the pad and the menus stay current. */
-void host_pump_input(OptionsContext context) {
-    ui::pump(context);
+void host_pump_input(Session &s, OptionsContext context) {
+    if (!s.engine) {
+        throw std::logic_error("The input opened without an engine");
+    }
+    ui::pump(context, [&s] { s.engine->pump_input(); });
 }
 
 /** Starts a menu session with nothing to reset. */
@@ -343,7 +346,7 @@ void host_gameplay_input(Session &, const sys::NativeInput &) {}
 /** Picks the overlay design for the window, which covers the whole output, with the mouse cursor
  *  while a menu shows. */
 OverlayView host_overlay_view(const Session &, sys::Size, sys::Size output, OptionsMenu *menu) {
-    std::optional<MenuPoint> cursor;
+    std::optional<MoTechPointerPoint> cursor;
     if (menu && menu->open()) {
         cursor = ui::cursor(menu_layout(menu->page(), menu->style().full_screen, menu->selected(),
                                         output.w, output.h));
@@ -392,7 +395,7 @@ void host_options_ready(Session &s) {
 void host_options_restored(Session &) {}
 
 /** Native hosts have no event pump to run before a frame. */
-void host_pump_input(OptionsContext) {}
+void host_pump_input(Session &, OptionsContext) {}
 
 /** Releases every pad button and stick so a held game input cannot leak into the menu. */
 void host_menu_begin(Session &) {
@@ -444,7 +447,7 @@ void host_gameplay_input(Session &s, const sys::NativeInput &input) {
 /** Picks the overlay design for the frame, which rides over the placed frame, with PlayStation
  *  prompts and no cursor. */
 OverlayView host_overlay_view(const Session &, sys::Size frame_size, sys::Size, OptionsMenu *) {
-    return {frame_size, InputFamily::PS2, std::nullopt};
+    return {frame_size, MOTECH_PROMPT_PLAYSTATION, std::nullopt};
 }
 
 /** Keeps a fixed margin clear of the next tick, because the swap does not block the guest. */
@@ -635,7 +638,7 @@ void present(Frame frame) {
     if (back) {
         s.menu->open(current);
     } else {
-        host_pump_input(current);
+        host_pump_input(s, current);
     }
     const auto &options = effective(s);
     if (menu_open(s)) {
@@ -652,7 +655,8 @@ void present(Frame frame) {
 #ifdef TS_WITH_SDL
 /** Pumps the window events once. */
 void pump_input() {
-    ui::pump(menu_context(session()));
+    Session &s = session();
+    host_pump_input(s, menu_context(s));
 }
 #endif
 } // namespace dfs::renderer

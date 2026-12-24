@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "sys/sys_motech.h"
 #include <array>
 #include <cstdint>
-#include <span>
+#include <memory>
+#include <optional>
 #include <string>
 
 /** How many players keep a device assignment and a plug state. */
@@ -32,7 +34,7 @@ struct InputOptions {
 namespace binding {
 // Keyboard codes use USB scancodes. Other inputs have disjoint ranges in settings.
 constexpr int mouse = 512, wheel_up = 768, wheel_down = 769;
-constexpr int pad = 1024, lt = 1280, rt = 1281, trigger_threshold = 10000;
+constexpr int pad = 1024, lt = 1280, rt = 1281;
 constexpr int walk = 226;
 /** The keyboard scancodes the menu and the default bindings name. */
 enum Key {
@@ -66,21 +68,92 @@ const Codes &defaults(unsigned scheme, unsigned action);
 /** The label the menu shows for a binding code. */
 std::string name(int code);
 
-/** The pad button bits that stand for the two analog triggers in a held mask. */
+/** The pad button numbers that stand for the two analog triggers. */
 constexpr int left_trigger = 30, right_trigger = 31;
-/** One poll of the host devices for a player: keys, mouse, pad buttons and axes. */
-struct Sample {
-    std::span<const bool> keys, mouse_buttons;
-    std::span<const float, 2> mouse_look;
-    bool wheel_up, wheel_down, walk, keyboard_active, gamepad;
-    uint32_t held;
-    int16_t axes[kStickAxisCount]{};
+/** How far a trigger travels, in percent, before it counts as pressed. */
+constexpr int trigger_percent = 31;
+/** The MoTech key code of a USB scancode: the character or named key that a console bind names, or
+ * a code past all of those for a key without such a name. */
+uint32_t key_code(int scancode);
+/** The MoTech source a binding code stands for, on one gamepad when it is a pad code. */
+MoTechInputSource source_of(int code, int gamepad = 0);
+/** The MoTech code of a button or an axis of one gamepad, counted from zero. */
+uint32_t gamepad_code(int gamepad, int control);
+/** The position of a raw 16 bit axis, from minus one through one. */
+float axis_position(int16_t raw);
+/** The gamepad tuning that the options ask for. */
+MoTechSeatTuning tuning(const InputOptions &options);
+/** True when a trigger at a raw position is pressed, given whether it was pressed before. */
+bool trigger_down(int16_t raw, bool was_down);
+/** Turns relative mouse motion into the look vector the right stick presents, smoothed over the
+ * last one. */
+MoTechSeatVec mouse_look(const InputOptions &options, MoTechSeatVec motion, MoTechSeatVec last);
+
+/** The devices one player holds: the keyboard with the mouse, and one gamepad or minus one. */
+struct Devices {
+    bool connected = false, keyboard = false;
+    int gamepad = -1;
+    bool operator==(const Devices &) const = default;
 };
-/** Turns a sample into the guest's pad buttons and axes through the player's options. */
-void apply(const InputOptions &options, const Sample &sample);
-/** Scales a raw axis to minus one through one with the dead zone in percent removed. */
-float axis(int16_t raw, int deadzone);
-/** Turns relative mouse motion into the smoothed look vector the right stick presents. */
-void mouse_motion(const InputOptions &options, const int (&motion)[2], bool use_mouse,
-                  float (&look)[2]);
+/** The devices of every player. */
+using Assignment = std::array<Devices, kInputPlayers>;
+
+/** The guest pad of one player as a MoTech input map. */
+class PlayerMap {
+  public:
+    /** Creates the map with every action and axis and no binding. */
+    PlayerMap();
+    /** Binds the devices of the player as the options say. Everything reads as released after. */
+    void bind(const InputOptions &options, const Devices &devices);
+    /** Feeds one event of the engine. */
+    void handle(const MoTechInputEvent &event);
+    /** Forgets the edges and the mouse motion of the last frame. */
+    void begin_frame();
+    /** Writes the buttons and sticks to the guest pad of the player that is selected. */
+    void present(const InputOptions &options, bool use_mouse);
+
+  private:
+    /** Frees a MoTech input map. */
+    struct Delete {
+        void operator()(MoTechInputMap *map) const {
+            motech_input_destroy(map);
+        }
+    };
+    /** The value of two axes that belong together. */
+    MoTechSeatVec pair(const std::array<int, 2> &axes) const;
+    void bind_action(int action, const Devices &devices, int code);
+    void bind_sticks(const InputOptions &options, const Devices &devices);
+    void bind_mouse(const Devices &devices);
+
+    std::unique_ptr<MoTechInputMap, Delete> map_;
+    std::array<int, kBindableActions> actions_{};
+    int walk_ = 0;
+    std::array<int, 2> look_keys_{}, move_keys_{}, look_stick_{}, move_stick_{}, motion_{};
+    MoTechSeatVec mouse_look_{};
+    bool walking_ = false;
+};
+
+/** The guest pads of every player. The engine hands each input event to them through the game
+ *  module. */
+class Pads {
+  public:
+    /** Rebinds the maps when the options or the devices changed. True when it did, and then every
+     *  input that is held has to be sent again. */
+    bool bind(const InputOptions &options, const Assignment &devices);
+    /** Forgets what is held, so the next bind starts over. */
+    void release();
+    /** Feeds one event of the engine to every player. */
+    void handle(const MoTechInputEvent &event);
+    /** Starts a frame of input. */
+    void begin_frame();
+    /** Writes every connected player to its guest pad. */
+    void present(const InputOptions &options, bool use_mouse);
+
+  private:
+    std::array<PlayerMap, kInputPlayers> players_;
+    std::optional<InputOptions> options_;
+    Assignment devices_{};
+};
+/** The one set of guest pads of the process. */
+Pads &pads();
 } // namespace binding

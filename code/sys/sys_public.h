@@ -4,6 +4,7 @@
 #ifdef __ANDROID__
 struct ANativeWindow;
 #endif
+#include "sys_motech.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -145,12 +146,6 @@ struct Display {
     int mode;
     bool vsync;
 };
-/** The kinds of gamepad the button prompts tell apart. */
-enum class PadType { Unknown, Xbox, Switch, PS4, PS5, PS3 };
-/** Says whether the host shows button labels in prompts, which every host here does. */
-inline bool button_labels() {
-    return true;
-}
 #ifdef TS_WITH_SDL
 /** Creates the window and its GL context, and fails fast when the host refuses either. */
 void open_window(Size size);
@@ -205,8 +200,8 @@ void relative_mouse(bool enabled);
 /** What the menus show about one connected gamepad. */
 struct PadInfo {
     int id;
-    PadType type;
-    std::string guid, name;
+    MoTechPromptFamily family; /**< Whose button caps the prompts show. */
+    std::string name;
 };
 /** The buttons held and the six axes of one gamepad. */
 struct PadState {
