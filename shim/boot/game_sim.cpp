@@ -1,14 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The simulation callbacks of the game over the guest kernel, and the local players that fill the
-// commands. No session is opened here. A match over the network adds its own controllers.
+// commands. A match over the network runs the same callbacks with the commands of everyone.
 #include "boot/game_sim.h"
+#include "boot/game_bodies.h"
+#include "boot/game_match.h"
 #include "client/in_public.h"
 #include "client/snd_clock.h"
 #include "client/snd_public.h"
 #include "ee/guest_state.h"
+#include "g_public.h"
 #include "g_rng.h"
+#include "iop/mc.h"
 #include "iop/pad.h"
 #include "shim.h"
+#include "sys/sys_public.h"
+#include "sys/sys_time.h"
+#include <algorithm>
+#include <charconv>
+#include <cstring>
 #include <exception>
 #include <memory>
 #include <stdexcept>
@@ -30,6 +39,13 @@ constexpr uint32_t kResimTicks = MOTECH_ROLLBACK_RESIM_USUAL_TICKS;
 constexpr MoTechTickRate kNtscRate = {60000, 1001 * MOTECH_NS_PER_SECOND};
 constexpr MoTechTickRate kPalRate = {50, MOTECH_NS_PER_SECOND};
 constexpr uint64_t kPalFieldNs = dfs::client::TickCadence::kPalFieldNs;
+/** How long a match rests before it looks at the network again, and how many ticks it may fall
+ *  behind the clock before it stops catching up. */
+constexpr uint64_t kNetRestNs = dfs::sys::kNsPerMillisecond;
+constexpr uint64_t kLateTicks = 5;
+/** The modes of kNetModeCvar. */
+constexpr unsigned kHostMode = 1, kJoinMode = 2;
+constexpr unsigned kLastPort = 65535;
 
 /** Frees a tick ring. */
 struct RingDelete {
@@ -50,6 +66,9 @@ struct ParticipantsDelete {
 struct Sim {
     std::unique_ptr<MoTechParticipants, ParticipantsDelete> players;
     std::unique_ptr<MoTechRollback, RingDelete> ring;
+    std::unique_ptr<match::Match> match;
+    bool seeded = false; // the guest took over the seed of the match
+    uint64_t due_ns = 0; // when the next tick of a match may run
     MoTechController local{};
     uint64_t next_tick = 0;
     uint64_t newest_tick = 0; // the newest tick that ran, so that an older one runs unseen
@@ -109,6 +128,7 @@ int step_world(void *, const MoTechSimInput *input) {
         }
         const bool again = g_sim.any_ran && input->tick <= g_sim.newest_tick;
         k_run_field(again);
+        bodies::step();
         if (!again) {
             g_sim.newest_tick = input->tick;
             g_sim.any_ran = true;
@@ -202,9 +222,43 @@ void follow_rate() {
     }
 }
 
+/** Reads the pad of a seat for a tick of a match. Tick zero shows the first field. */
+MoTechMoveCmd read_seat(uint32_t seat, uint64_t tick) {
+    return command_of(pad_input(tick + 1, seat), tick);
+}
+
+/** Runs the next tick of a match once its time has come and every command is here. */
+void run_match_tick() {
+    const uint64_t tick_ns = g_sim.field_ns, now = dfs::sys::monotonic_ns();
+    if (!g_sim.match->ready()) {
+        dfs::sys::idle_until(now + kNetRestNs);
+        return;
+    }
+    if (!g_sim.seeded) {
+        game_rng_reseed(g_sim.match->seed(), 1);
+        g_sim.seeded = true;
+        g_sim.due_ns = now;
+    }
+    if (now < g_sim.due_ns) {
+        dfs::sys::idle_until(std::min(g_sim.due_ns, now + kNetRestNs));
+        return;
+    }
+    if (!g_sim.match->step(read_seat)) {
+        dfs::sys::idle_until(now + kNetRestNs);
+        return;
+    }
+    ++g_sim.next_tick;
+    const bool late = now > g_sim.due_ns + kLateTicks * tick_ns;
+    g_sim.due_ns = (late ? now : g_sim.due_ns) + tick_ns;
+}
+
 /** Runs the next tick of the local game. */
 void run_tick() {
     if (!k_alive()) {
+        return;
+    }
+    if (g_sim.match) {
+        run_match_tick();
         return;
     }
     follow_pads();
@@ -222,6 +276,48 @@ void run_tick() {
     }
     ++g_sim.next_tick;
     follow_rate();
+}
+
+/** Reads a whole number of a cvar. The rule of the cvar has checked it. */
+unsigned number(const Engine &engine, const char *name) {
+    const char *text = engine.get(name);
+    unsigned value = 0;
+    (void)std::from_chars(text, text + std::strlen(text), value);
+    return value;
+}
+
+/** Declares a cvar that takes the whole numbers of a range. */
+void declare_number(Engine &engine, const char *name, const char *initial, unsigned low,
+                    unsigned high) {
+    engine.declare(name, initial, [low, high](const char *text) {
+        const char *end = text + std::strlen(text);
+        unsigned value = 0;
+        const auto read = std::from_chars(text, end, value);
+        return read.ec == std::errc{} && read.ptr == end && value >= low && value <= high;
+    });
+}
+
+/** Opens the match that the cvars describe. The cards stay out of it, since a card file holds the
+ *  time of its machine. */
+std::unique_ptr<match::Match> open_match(const Engine &engine, unsigned mode) {
+    if (!k_stepped() || number(engine, kTierCvar) != 0) {
+        throw std::runtime_error("net_mode needs diag_realtime 0 and sim_tier 0, since a match is "
+                                 "lockstep and runs on the clock of the work");
+    }
+    match::Setup setup;
+    setup.host = mode == kHostMode;
+    setup.players = number(engine, kNetPlayersCvar);
+    setup.seats = number(engine, kNetSeatsCvar);
+    setup.port = static_cast<uint16_t>(number(engine, kNetPortCvar));
+    setup.address = engine.get(kNetAddressCvar);
+    setup.passphrase = engine.get(kNetPassphraseCvar);
+    setup.seed = game_rng_shared()->seed;
+    setup.rate = rate_of(audio_vblank_ns());
+    setup.rules = std::string(game_version()) + "|ragdoll " + engine.get(kRagdollCvar);
+    if (!mc_set_slots(false, false)) {
+        throw std::runtime_error("Cannot take the memory cards out");
+    }
+    return std::make_unique<match::Match>(setup, ops());
 }
 
 /** Creates the ring of a tier. */
@@ -281,6 +377,15 @@ void declare(Engine &engine) {
         const std::string text = value;
         return text == "0" || text == "1" || text == "3";
     });
+    declare_number(engine, kRagdollCvar, "0", 0, 1);
+    declare_number(engine, kNetModeCvar, "0", 0, kJoinMode);
+    declare_number(engine, kNetPlayersCvar, "2", 2, kGuestPlayers);
+    declare_number(engine, kNetSeatsCvar, "1", 1, kGuestPlayers);
+    declare_number(engine, kNetPortCvar, "27960", 1, kLastPort);
+    engine.declare(kNetAddressCvar, "", [](const char *) { return true; });
+    if (motech_cvar_register(engine.cvars(), kNetPassphraseCvar, "", 0) == nullptr) {
+        throw std::logic_error("Cannot declare the passphrase");
+    }
 }
 
 void start(Engine &engine) {
@@ -299,6 +404,13 @@ void start(Engine &engine) {
     g_sim.local.table = MOTECH_TABLE_HEADER(MoTechController);
     g_sim.local.kind = MOTECH_CONTROLLER_LOCAL_HUMAN;
     g_sim.local.fill = fill_local;
+    if (number(engine, kRagdollCvar) != 0) {
+        bodies::start(rate_of(audio_vblank_ns()));
+    }
+    if (const unsigned mode = number(engine, kNetModeCvar); mode != 0) {
+        g_sim.match = open_match(engine, mode);
+        guest_watch(true); // the match digests every tick
+    }
     if (tier != 0) {
         g_sim.ring.reset(create_ring(tier));
         require(motech_rollback_reset(g_sim.ring.get(), 0), "Cannot start the match");
@@ -321,8 +433,21 @@ void check() {
     }
 }
 
+bool networked() {
+    return g_sim.match != nullptr;
+}
+
+uint64_t digests_equal() {
+    return g_sim.match ? g_sim.match->digests_equal() : 0;
+}
+
+uint64_t ticks() {
+    return g_sim.next_tick;
+}
+
 void stop() {
     guest_watch(false);
+    bodies::stop();
     g_sim = Sim{};
 }
 } // namespace dfs::sim

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Headless boot of the recompiled program. See qcommon for launch syntax.
+#include "boot/game_bodies.h"
 #include "boot/game_mod.h"
 #include "boot/game_sim.h"
 #include "client/in_events.h"
@@ -310,6 +311,16 @@ static void start_devices(const dfs::sys::Diagnostics &diag) {
     vu1_reset(vu1_get());
 }
 
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
+/** Gives the guest its view. The view reaches guest memory, so in a match every machine keeps the
+ *  one the game was made with. */
+static void set_guest_view(float aspect_scale, int fov) {
+    if (!dfs::sim::networked()) {
+        dfs_viewSet(aspect_scale, fov);
+    }
+}
+#endif
+
 /** Hands the renderer the guest hooks of the options menu and opens it headless on request. */
 static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &diag,
                                [[maybe_unused]] std::shared_ptr<dfs::Engine> engine) {
@@ -320,7 +331,7 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
     dfs::renderer::use_engine(std::move(engine));
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
                               mc_set_slots, [] { audio_host_open(); }, guest_options_page,
-                              guest_in_gameplay, dfs_viewSet});
+                              guest_in_gameplay, set_guest_view});
 #endif
 }
 
@@ -387,6 +398,7 @@ static std::shared_ptr<dfs::Engine> open_game_engine() {
     // The mixer names its volumes first, so the options then give them the defaults of the game.
     engine->add_plugin(MOTECH_PLUGIN_AUDIO, "dutyfree2000.audio", audio_plugin(engine->cvars()));
     engine->add_plugin(MOTECH_PLUGIN_INPUT, "dutyfree2000.input", host_input().api());
+    engine->add_plugin(MOTECH_PLUGIN_PHYSICS, "dutyfree2000.physics", dfs::bodies::plugin());
     dfs::sim::declare(*engine);
     return install_diagnostics(engine) ? engine : nullptr;
 }

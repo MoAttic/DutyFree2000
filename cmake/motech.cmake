@@ -4,7 +4,7 @@
 set(MOTECH_SOURCE_DIR "" CACHE PATH "Explicit local MoTech source tree")
 set(MOTECH_GIT_REPOSITORY "https://github.com/MoAttic/MoTech.git" CACHE STRING
     "Where FetchContent gets MoTech when no local tree is found")
-set(MOTECH_GIT_TAG "632804cc5441b4da32dbf4dd13d8738fc476f86d")
+set(MOTECH_GIT_TAG "3b5c69f20a828b7a2ca01bb62363d7eed065a715")
 if(NOT MOTECH_SOURCE_DIR STREQUAL "")
   if(NOT EXISTS "${MOTECH_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "MOTECH_SOURCE_DIR has no CMakeLists.txt: ${MOTECH_SOURCE_DIR}")
@@ -26,7 +26,13 @@ else()
   include(FetchContent)
   FetchContent_Declare(motech GIT_REPOSITORY "${MOTECH_GIT_REPOSITORY}" GIT_TAG "${MOTECH_GIT_TAG}")
   FetchContent_MakeAvailable(motech)
+  set(_motech_dir "${motech_SOURCE_DIR}")
 endif()
+# The physics and the network of the game are plugins of the same MoTech tree. Set
+# FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS to a local copy of the physics engine to build offline.
+foreach(plugin IN ITEMS jolt netudp)
+  add_subdirectory("${_motech_dir}/plugins/${plugin}" "${CMAKE_BINARY_DIR}/motech-${plugin}" EXCLUDE_FROM_ALL)
+endforeach()
 
 # MinGW and the oldest Android this game supports lack some calls the core makes.
 if(WIN32 OR ANDROID)

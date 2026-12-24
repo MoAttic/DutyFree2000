@@ -36,6 +36,18 @@ class game_export_t {
 };
 
 std::optional<game_export_t> GetGameAPI(game_import_t imports);
+/** Hears what happens to characters. An empty entry hears nothing, and then no guest byte changes.
+ */
+struct GameBodyHooks {
+    /** A kill, with the guest addresses of the killer, zero for none, and of the victim. */
+    void (*killed)(uint32_t killer, uint32_t victim) = nullptr;
+    /** The guest rebuilt the bone matrices of an object, whose prop is a character. */
+    void (*posed)(uint32_t object, uint32_t prop) = nullptr;
+};
+/** Installs the listener of the characters, or takes it away with an empty one. */
+void game_set_body_hooks(const GameBodyHooks &hooks);
+/** The listener that is installed. */
+const GameBodyHooks &game_body_hooks();
 bool game_register_native_promotions(const char *version);
 /** The view widening of one camera player: its address and the last tangent, as the game wrote it
  *  and as it was widened. */

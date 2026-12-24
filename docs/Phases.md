@@ -60,7 +60,7 @@ last line counts audio underruns. `frame_timing_test` runs it on the disc in `DF
 - Tick clock, built: `sys::TickClock` (`code/sys/sys_time.h`) keeps an exact rate, 60000 ticks per 1001 s NTSC and 50
   per 1 s PAL, and never sees wall time. `sys::VblankClock` wraps it for the guest kernel.
 - Simulation step, built: one engine tick is one guest field, fed by one MoTech command per player
-  (`shim/boot/game_sim.h`). `sim_tier` picks lockstep 1 or rollback 3 and is 0 by default.
+  (`shim/boot/game_sim.h`). `sim_tier` picks a tier, `net_mode` a match, `g_ragdoll` the bodies. All are 0.
 - Saved state, built: `shim/ee/guest_state.h` copies the guest, whole or only what changed. `guest_state_test`.
 - Audio, built: `snd_clock.h` owes exact frames per tick (4004 per five NTSC ticks, 960 PAL). `AudioRing` resamples
   linearly, trimmed by smoothed fill, so no device underruns. `audio_clock_test`.

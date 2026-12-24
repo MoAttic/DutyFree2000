@@ -16,7 +16,7 @@ namespace dfs::guest {
 /** Shift that turns mebibytes into bytes. */
 inline constexpr unsigned kMebibyteShift = 20;
 /** The layout version. Any change to a part or to their order raises it. */
-inline constexpr uint32_t kStateVersion = 2;
+inline constexpr uint32_t kStateVersion = 3;
 
 /** How a save or a load ended. NotFlat means that a thread stands above a host frame. */
 enum class StateResult { Ok, WrongVersion, WrongSize, TooSmall, NotFlat };

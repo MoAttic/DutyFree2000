@@ -413,3 +413,80 @@ void Call::zbtestAdvanceDrawPtr() {
     slot(e.numzbvals + kWordBytes * word(e.drawptr)) = 0;
     dfs_advanceDepth(memory<int32_t>(e.drawptr));
 }
+
+namespace {
+constexpr int kObjectModelOffset = 0;
+constexpr int kObjectMatricesOffset = 4;
+constexpr int kObjectStillOffset = 96;
+constexpr int kObjectPropOffset = 244;
+constexpr int kModelMatricesOffset = 4;
+constexpr int kPropIdOffset = 4;
+constexpr int kPropTypeOffset = 8;
+constexpr int kPropCharacterOffset = 352;
+constexpr int kCharacterModeOffset = 8;
+constexpr int kPlayerLiveOffset = 1764;
+constexpr uint32_t kCharacterProp = 8;
+constexpr uint32_t kPickupProp = 16;
+constexpr uint32_t kSpecialProp = 4096;
+constexpr int32_t kAnimatedProps = 80;
+constexpr uint32_t kHeldMode = 3;
+constexpr int kMatrixFloats = 16;
+constexpr uint32_t kMatrixBytes = kMatrixFloats * sizeof(float);
+constexpr int kMatrixDiagonal = 5;
+/** calMatrices stands right behind animUpdate in every edition. */
+constexpr uint32_t kUpdateBytes = 272;
+
+GameBodyHooks g_body_hooks;
+} // namespace
+
+void game_set_body_hooks(const GameBodyHooks &hooks) {
+    g_body_hooks = hooks;
+}
+const GameBodyHooks &game_body_hooks() {
+    return g_body_hooks;
+}
+
+namespace {
+/** Tells whether a prop is a character that the game does not hold still. */
+bool is_character(const Call &c, uint32_t prop) {
+    return c.word(prop + kPropTypeOffset) == kCharacterProp &&
+           c.word(c.word(prop + kPropCharacterOffset) + kCharacterModeOffset) != kHeldMode;
+}
+/** Tells whether a prop is one of the pickups and specials with an animation. */
+bool is_animated(const Call &c, uint32_t prop) {
+    const uint32_t type = c.word(prop + kPropTypeOffset);
+    return (type == kPickupProp || type == kSpecialProp) &&
+           static_cast<int32_t>(c.word(prop + kPropIdOffset)) < kAnimatedProps;
+}
+/** Sets a run of matrices to the one that changes nothing. */
+void reset_matrices(const Call &c, uint32_t first, int32_t count) {
+    for (int32_t i = 0; i < count; ++i) {
+        float *m = c.memory<float>(first + static_cast<uint32_t>(i) * kMatrixBytes, kMatrixFloats);
+        for (int k = 0; k < kMatrixFloats; ++k) {
+            m[k] = k % kMatrixDiagonal == 0 ? 1.0f : 0.0f;
+        }
+    }
+}
+} // namespace
+
+/** Rebuilds the matrices of an object from its animation, or resets them when it has none. */
+void Call::animUpdate() {
+    const uint32_t object = arg(0), model = word(object + kObjectModelOffset);
+    if (!model || !word(word(globals.currentplayer) + kPlayerLiveOffset) ||
+        !word(model + kModelMatricesOffset)) {
+        return;
+    }
+    const uint32_t prop = word(object + kObjectPropOffset),
+                   matrices = word(object + kObjectMatricesOffset);
+    const bool character = is_character(*this, prop);
+    if (matrices && (character || is_animated(*this, prop))) {
+        guestCall(ctx->pc + kUpdateBytes, object);
+        if (character && g_body_hooks.posed) {
+            g_body_hooks.posed(object, prop);
+        }
+        return;
+    }
+    if (word(object + kObjectStillOffset) != 1) {
+        reset_matrices(*this, matrices, sword(model + kModelMatricesOffset));
+    }
+}

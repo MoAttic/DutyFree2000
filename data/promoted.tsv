@@ -450,6 +450,7 @@ doorLock	prop/prop.c	0x0026C138	0x00269218	0x0026C468	promoted
 doorUnlock	prop/prop.c	0x0026C160	0x00269240	0x0026C490	promoted
 doorOpen	prop/prop.c	0x0026C180	0x00269260	0x0026C4B0	promoted
 doorClose	prop/prop.c	0x0026C1A8	0x00269288	0x0026C4D8	promoted
+animUpdate	anim/anim.c	0x00212CF8	0x00212348	0x00212CF8	promoted
 corpsePropTick	prop/prop.c	0x0026ECB8	0x0026BD98	0x0026EFE8	promoted
 specialEnd	prop/special.c	0x00277BE0	0x00274BE0	0x00277F08	promoted
 scannerPropTick	prop/special.c	0x00279058	0x00276058	0x00279380	promoted

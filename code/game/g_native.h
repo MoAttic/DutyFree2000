@@ -204,6 +204,7 @@ struct Call {
     void doorOpen();
     void doorClose();
     void corpsePropTick();
+    void animUpdate();
     void specialEnd();
     void scannerPropTick();
     void fanPropTick();

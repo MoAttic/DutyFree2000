@@ -24,7 +24,7 @@ using dfs::sys::WatchedMemory;
 
 namespace {
 /** Bytes for the registers and tables that a digest reads beside the memories. */
-constexpr size_t kCoreBytes = size_t{1} << dfs::guest::kMebibyteShift;
+constexpr size_t kCoreBytes = size_t{2} << dfs::guest::kMebibyteShift;
 /** The lanes a digest runs side by side, and the bytes one step of all lanes takes. */
 constexpr size_t kLanes = 4;
 constexpr size_t kLaneBytes = kLanes * sizeof(uint64_t);
@@ -54,12 +54,12 @@ void walk_view(StateIo &io) {
 }
 
 /** Every table, in the order of the layout version. */
-constexpr std::array<StatePart, 12> kTables = {walk_kernel, walk_ee,    walk_vif,    walk_vu1,
-                                               walk_gs,     walk_sound, walk_mixer,  walk_iop_sound,
-                                               walk_cd,     walk_pad,   walk_random, walk_view};
+constexpr std::array<StatePart, 13> kTables = {
+    walk_kernel,    walk_ee, walk_vif, walk_vu1,    walk_gs,   walk_sound, walk_mixer,
+    walk_iop_sound, walk_cd, walk_pad, walk_random, walk_view, walk_bodies};
 /** The tables a digest adds to the memories. */
-constexpr std::array<StatePart, 6> kCoreParts = {walk_kernel, walk_vif, walk_vu1,
-                                                 walk_cd,     walk_pad, walk_random};
+constexpr std::array<StatePart, 7> kCoreParts = {walk_kernel, walk_vif,    walk_vu1,   walk_cd,
+                                                 walk_pad,    walk_random, walk_bodies};
 
 /** Mixes one word into a lane. */
 uint64_t mix(uint64_t lane, uint64_t word) {
@@ -346,7 +346,10 @@ uint64_t guest_hash() {
     }
     uint64_t result = mix(digest(std::span(core).first(used)), digest(ee_state::g_spr));
     const std::span<const uint8_t> main{g_ram, PS2_RAM_SIZE};
-    const bool watched = g_watch.wanted && bound();
+    const bool watched = g_watch.wanted;
+    if (watched && !bound()) {
+        bind();
+    }
     Trace &trace = g_watch.traces.front();
     if (watched) {
         ++g_watch.epoch;

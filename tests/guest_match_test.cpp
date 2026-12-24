@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A lockstep match between two processes over real UDP on this machine. Each process runs its own
+// guest from boot with its own pad. Both have to end on the same world.
+#include "boot/game_bodies.h"
+#include "boot/game_sim.h"
+#include "client/in_public.h"
+#include "ee/guest_state.h"
+#include "fakes/fake_diagnostics.h"
+#include "fakes/guest_program.h"
+#include "g_rng.h"
+#include "gs/gs_state.h"
+#include "sys/sys_public.h"
+#include "sys/sys_watch.h"
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <motech/shared_random.h>
+#include <string>
+#include <sys/wait.h>
+#include <unistd.h>
+
+using namespace dfs::test;
+
+namespace {
+constexpr uint64_t kTicks = 64;
+constexpr uint64_t kPatienceNs = 120ull * 1000 * 1000 * 1000;
+struct Finished {};
+
+/** The part a process plays, taken from its command line. */
+struct Role {
+    const char *mode, *port, *passphrase, *ragdoll, *seed, *script, *folder;
+};
+
+/** Plays the match and prints the digest of the last tick. Returns 3 when the match refused. */
+int play(const Role &role) {
+    auto &diag = dfs::sys::fake_diagnostics();
+    diag.native_promote = false;
+    diag.realtime = false;
+    diag.headless = true;
+    dfs::Engine engine{std::filesystem::path(role.folder)};
+    dfs::sim::declare(engine);
+    assert(engine.set(dfs::sim::kNetModeCvar, role.mode));
+    assert(engine.set(dfs::sim::kNetPortCvar, role.port));
+    assert(engine.set(dfs::sim::kNetAddressCvar, "127.0.0.1"));
+    assert(engine.set(dfs::sim::kNetPassphraseCvar, role.passphrase));
+    assert(engine.set(dfs::sim::kRagdollCvar, role.ragdoll));
+    game_rng_reseed(std::strtoull(role.seed, nullptr, 10), 0);
+    const dfs::sys::WatchedMemory ram(PS2_RAM_SIZE);
+    load_program(ram.data());
+    k_set_core({r5900_interpret, r5900_resume});
+    shim_set_limit(UINT64_MAX);
+    k_init();
+    gs_init();
+    pad_init(role.script);
+    int status = 1;
+    const uint64_t start = dfs::sys::monotonic_ns();
+    bool open = false;
+    try {
+        auto game = GetGameAPI(shim_imports());
+        (void)game->boot(ram.data(), kBase, [&] {
+            if (!open) {
+                open_port(0, 0, kPadBuffer);
+                open_port(1, 0, kSecondPad);
+                dfs::sim::start(engine);
+                open = true;
+            }
+            dfs::sim::tick();
+            dfs::sim::check();
+            if (dfs::sys::monotonic_ns() - start > kPatienceNs) {
+                throw std::runtime_error("the match took too long");
+            }
+            // Both sides stay a little longer, so the last commands of the slower one arrive.
+            if (dfs::sim::ticks() == kTicks) {
+                std::printf("world %016llx mixed %08x equal %llu seed %llu\n",
+                            static_cast<unsigned long long>(guest_hash()), get(kMixed),
+                            static_cast<unsigned long long>(dfs::sim::digests_equal()),
+                            static_cast<unsigned long long>(game_rng_shared()->seed));
+                (void)std::fflush(stdout);
+                (void)::usleep(500 * 1000);
+                throw Finished{};
+            }
+        });
+    } catch (const Finished &) {
+        status = 0;
+    } catch (const std::exception &error) {
+        std::printf("refused %s\n", error.what());
+        status = 3;
+    }
+    dfs::sim::stop();
+    k_shutdown();
+    return status;
+}
+
+/** What a process printed and how it ended. */
+struct Ended {
+    std::string text;
+    int status;
+};
+
+/** Starts this program in a role and hands out its output. */
+FILE *launch(const std::string &self, const std::string &role) {
+    FILE *out = ::popen(("exec '" + self + "' " + role + " 2>/dev/null").c_str(), "r");
+    assert(out);
+    return out;
+}
+Ended finish(FILE *out) {
+    Ended ended{};
+    char line[256];
+    while (std::fgets(line, sizeof line, out)) {
+        ended.text += line;
+    }
+    const int status = ::pclose(out);
+    ended.status = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return ended;
+}
+
+std::string word_after(const std::string &text, const std::string &name) {
+    const auto at = text.find(name + " ");
+    assert(at != std::string::npos);
+    const auto from = at + name.size() + 1;
+    return text.substr(from, text.find_first_of(" \n", from) - from);
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    if (argc == 8) {
+        return play({argv[1], argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]});
+    }
+    const std::string self = std::filesystem::absolute(argv[0]).string();
+    const auto folder =
+        std::filesystem::temp_directory_path() / ("df-match-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(folder);
+    const std::string host_dir = " '" + (folder / "host").string() + "'",
+                      join_dir = " '" + (folder / "join").string() + "'";
+    const std::string port = std::to_string(20000 + ::getpid() % 20000);
+
+    // Two matches side by side. They differ in one frame of the pad of the joined side alone.
+    const std::string next = std::to_string(20000 + (::getpid() + 1) % 20000);
+    const std::string host_pad = " 'red door' 1 111 '5:20:cross+lx=30,30:9:up'";
+    FILE *host = launch(self, "1 " + port + host_pad + host_dir);
+    FILE *join = launch(self, "2 " + port + " 'red door' 1 222 '9:30:start+ry=200'" + join_dir);
+    FILE *other_host = launch(self, "1 " + next + host_pad + host_dir + "2");
+    FILE *other_join =
+        launch(self, "2 " + next + " 'red door' 1 222 '9:31:start+ry=200'" + join_dir + "2");
+    const Ended a = finish(host), b = finish(join), c = finish(other_host), d = finish(other_join);
+    std::printf("host: %sjoin: %shost: %sjoin: %s", a.text.c_str(), b.text.c_str(), c.text.c_str(),
+                d.text.c_str());
+    for (const Ended *one : {&a, &b, &c, &d}) {
+        assert(one->status == 0);
+        assert(word_after(one->text, "seed") ==
+               "111"); // the joined side takes the seed of the host
+        assert(std::stoul(word_after(one->text, "equal")) >= 1);
+    }
+    assert(word_after(a.text, "world") == word_after(b.text, "world"));
+    assert(word_after(c.text, "world") == word_after(d.text, "world"));
+    assert(word_after(c.text, "world") != word_after(a.text, "world"));
+
+    // A wrong passphrase and different settings never meet. The host goes on waiting, so it is
+    // ended.
+    const char *const strangers[] = {" 'blue door' 1 222 ''", " 'red door' 0 222 ''"};
+    for (size_t i = 0; i < std::size(strangers); ++i) {
+        const std::string other =
+            std::to_string(20000 + (static_cast<size_t>(::getpid()) + 2 + i) % 20000);
+        const pid_t waiting = ::fork();
+        if (waiting == 0) {
+            const std::string at = (folder / "alone").string();
+            (void)std::freopen("/dev/null", "w", stdout);
+            (void)std::freopen("/dev/null", "w", stderr);
+            ::execl(self.c_str(), self.c_str(), "1", other.c_str(), "red door", "1", "111", "",
+                    at.c_str(), nullptr);
+            ::_exit(9);
+        }
+        const Ended stranger = finish(launch(self, "2 " + other + strangers[i] + join_dir));
+        std::printf("stranger: %s", stranger.text.c_str());
+        assert(stranger.status == 3 && stranger.text.find("refused The match ended") == 0);
+        ::kill(waiting, SIGTERM);
+        int ended = 0;
+        assert(::waitpid(waiting, &ended, 0) == waiting);
+    }
+    std::filesystem::remove_all(folder);
+    std::printf("match: every check passed\n");
+    return 0;
+}

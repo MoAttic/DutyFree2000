@@ -79,6 +79,9 @@ void Call::StatsKillMade() {
                             arg(0) == arg(1),
                             matchTime()};
     dfs_kill(&kill);
+    if (const auto killed = game_body_hooks().killed) {
+        killed(arg(0), arg(1));
+    }
 }
 
 /** Recalculates the derived stats of every player. */

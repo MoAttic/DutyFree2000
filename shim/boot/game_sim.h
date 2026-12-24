@@ -14,6 +14,17 @@ namespace dfs::sim {
 /** The cvar with the sync tier: 0 steps the guest directly, 1 is lockstep and 3 is rollback. */
 inline constexpr const char *kTierCvar = "sim_tier";
 
+/** The cvar that turns a kill into a ragdoll. Every machine of a match has the same value. */
+inline constexpr const char *kRagdollCvar = "g_ragdoll";
+/** The cvars of a match: 0 plays alone, 1 hosts and 2 joins, then who plays and where. */
+inline constexpr const char *kNetModeCvar = "net_mode";
+inline constexpr const char *kNetPlayersCvar = "net_players";
+inline constexpr const char *kNetSeatsCvar = "net_seats";
+inline constexpr const char *kNetPortCvar = "net_port";
+inline constexpr const char *kNetAddressCvar = "net_address";
+/** The passphrase of a match. It is never written to the settings file. */
+inline constexpr const char *kNetPassphraseCvar = "net_passphrase";
+
 /** Turns the pad of a player into the command of a tick. */
 MoTechMoveCmd command_of(const PadInput &pad, uint64_t tick);
 /** Turns a command back into the pad it came from. */
@@ -23,7 +34,7 @@ PadInput pad_of(const MoTechMoveCmd &cmd);
  *  step of its own, so predict is not among them. */
 const MoTechSimOps &ops();
 
-/** Declares the tier cvar. Call it before the settings file runs. */
+/** Declares the cvars of the simulation. Call it before the settings file runs. */
 void declare(Engine &engine);
 /** Starts at tick zero with the tier of the cvar. Throws when a tier needs the clock of the work
  * and the run uses the host clock. */
@@ -32,6 +43,12 @@ void start(Engine &engine);
 void tick() noexcept;
 /** Throws the failure of a tick, if there was one. */
 void check();
+/** Tells whether the run is a match with other machines. */
+bool networked();
+/** The digests of other machines that were equal to the own one so far. */
+uint64_t digests_equal();
+/** The ticks that ran. */
+uint64_t ticks();
 /** Frees the match. */
 void stop();
 } // namespace dfs::sim
