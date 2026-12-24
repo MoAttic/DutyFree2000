@@ -1,128 +1,153 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Install the packages one CI role needs inside a Debian container (debian:trixie or debian:forky).
+# Install what one or more CI roles need inside a Debian container (debian:trixie or debian:forky).
 #   ci/deps.sh <role>...
-# Roles: format, build, llvm, mingw64, mingw32, linux, android, release.
-# The workflow first installs ca-certificates, curl, git and unzip, which the checkout and the downloads need.
+# Roles: base, format, build, llvm, mingw64, mingw32, linux, android, release.
+# ci/requirements.txt lists the packages, tools and pins of every role. The whole file is checked first, and a bad
+# line or an unknown role stops the run before anything is installed.
+# The workflow installs the base role itself, because the checkout needs it before this script exists.
 # The container runs as root, so no sudo is used. LLVM comes from the apt.llvm.org Debian archive.
-set -euo pipefail
+set -eu
 
-LLVM_VERSION=23
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
 ANDROID_HOME=${ANDROID_HOME:-/opt/android-sdk}
-ANDROID_TOOLS_ZIP=commandlinetools-linux-11076708_latest.zip
-ANDROID_NDK=29.0.14206865
-ANDROID_PLATFORM=android-35
-ANDROID_BUILD_TOOLS=35.0.0
-
 export DEBIAN_FRONTEND=noninteractive
 
-install_packages() {
-    apt-get update -qq
-    apt-get install -y --no-install-recommends "$@"
+# Print entries of ci/requirements.txt, one per line and each once, in file order.
+#   requirements apt ROLE...      the Debian packages of the roles
+#   requirements llvm ROLE...     the apt.llvm.org packages that carry the LLVM tools of the roles
+#   requirements tools ROLE...    the LLVM tools of the roles that need an unversioned name
+#   requirements toolchain NAME   the pinned version
+requirements() {
+    query=$1
+    shift
+    LC_ALL=C awk -v query="$query" -v wanted="$*" '
+    function bad(why) { printf "ci/requirements.txt: line %d: %s\n", NR, why > "/dev/stderr"; failed = 1 }
+    function add(kind, value) { count++; kinds[count] = kind; roles[count] = $1; values[count] = value; known[$1] = 1 }
+    # The apt.llvm.org package that carries a tool or runtime, with @ for the LLVM major.
+    function carrier(tool) {
+        if (tool == "clang" || tool == "clang++") return "clang-@"
+        if (tool == "clang-tidy" || tool == "clang-format") return tool "-@"
+        if (tool == "ld.lld") return "lld-@"
+        if (tool == "llvm-ar" || tool == "llvm-ranlib" || tool == "llvm-strip") return "llvm-@"
+        if (tool == "libclang-rt") return "libclang-rt-@-dev"
+        return ""
+    }
+    /\r/ { bad("CR line ending"); next }
+    /[^ -~]/ { bad("a tab or a character outside ASCII"); next }
+    { sub(/(^| +)#.*$/, "") }
+    NF == 0 { next }
+    NF != 3 { bad("expected role kind item"); next }
+    $1 !~ /^[a-z][a-z0-9_-]*$/ { bad("bad role " $1); next }
+    ($1, $2, $3) in seen { bad("listed twice: " $1 " " $2 " " $3); next }
+    { seen[$1, $2, $3] = 1 }
+    $2 == "apt" {
+        if ($3 ~ /^[a-z0-9][a-z0-9+.-]+$/) add("apt", $3)
+        else bad("bad package name " $3)
+        next
+    }
+    $2 == "llvm" {
+        if (carrier($3) == "") { bad("unknown LLVM tool " $3); next }
+        add("llvm", carrier($3))
+        if ($3 != "libclang-rt") add("tools", $3)
+        next
+    }
+    $2 == "toolchain" || $2 == "dep" {
+        name = substr($3, 1, index($3, "=") - 1)
+        commit = $3
+        sub(/^.*@/, "", commit)
+        if ($2 == "toolchain" && $3 !~ /^[a-z][a-z-]*=[a-z0-9][a-z0-9.-]*$/) { bad("expected name=version, got " $3); next }
+        if ($2 == "dep" && ($3 !~ /^[A-Za-z][A-Za-z0-9_]*=https:\/\/[^@]+@[0-9a-f]+$/ || length(commit) != 40)) {
+            bad("expected name=repository@commit, got " $3)
+            next
+        }
+        if (($2, name) in pinned) { bad("pinned twice: " name); next }
+        pinned[$2, name] = substr($3, index($3, "=") + 1)
+        next
+    }
+    { bad("unknown kind " $2) }
+    END {
+        if (failed) exit 1
+        if (query == "toolchain") {
+            if (!((query, wanted) in pinned)) { print "ci/requirements.txt: no toolchain pin " wanted > "/dev/stderr"; exit 1 }
+            print pinned[query, wanted]
+            exit 0
+        }
+        total = split(wanted, want, " ")
+        for (w = 1; w <= total; w++) {
+            if (!(want[w] in known)) { print "ci/deps.sh: unknown role " want[w] > "/dev/stderr"; exit 1 }
+            chosen[want[w]] = 1
+        }
+        for (i = 1; i <= count; i++) {
+            if (kinds[i] != query || !(roles[i] in chosen)) continue
+            value = values[i]
+            if (query == "llvm") {
+                if (!(("toolchain", "llvm") in pinned)) { print "ci/requirements.txt: no toolchain pin llvm" > "/dev/stderr"; exit 1 }
+                sub(/@/, pinned["toolchain", "llvm"], value)
+            }
+            if (value in printed) continue
+            printed[value] = 1
+            print value
+        }
+    }' "$ROOT/ci/requirements.txt"
 }
 
-# The LLVM archive for this Debian release, then the unversioned tool names clang-format and friends.
+# Add the archive of one LLVM major for this Debian release.
 add_llvm_archive() {
-    local codename
     codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
     curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o /etc/apt/trusted.gpg.d/apt.llvm.org.asc
-    echo "deb http://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-${LLVM_VERSION} main" \
-        > /etc/apt/sources.list.d/llvm.list
-    apt-get update
+    echo "deb http://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-$1 main" > /etc/apt/sources.list.d/llvm.list
 }
 
-# Point the plain tool names at the pinned LLVM version.
-link_llvm_tools() {
-    local tool
-    for tool in "$@"; do
-        ln -sf "/usr/bin/${tool}-${LLVM_VERSION}" "/usr/local/bin/${tool}"
-    done
-}
-
-role_format() {
-    add_llvm_archive
-    install_packages "clang-format-${LLVM_VERSION}"
-    link_llvm_tools clang-format
-}
-
-# Compiler, build system and the libraries of the desktop build.
-role_build() {
-    install_packages cmake ninja-build g++ pkg-config nlohmann-json3-dev zlib1g-dev ccache \
-        libx11-dev libxext-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxss-dev \
-        libegl-dev libgl-dev libgles-dev libxrender-dev libwayland-dev wayland-protocols \
-        libxkbcommon-dev libdbus-1-dev libfreetype-dev libfontconfig-dev
-    # Tools the installer, setup version and packaging tests run: the raw LZMA encoder, the archive
-    # tools and dpkg-shlibdeps with dpkg-deb for the cpack DEB.
-    install_packages xz-utils zstd zip unzip gzip tar git binutils dpkg-dev file
-}
-
-# Clang, lld and clang-tidy for the sanitize and tidy presets.
-role_llvm() {
-    add_llvm_archive
-    install_packages "clang-${LLVM_VERSION}" "clang-tidy-${LLVM_VERSION}" "lld-${LLVM_VERSION}" \
-        "clang-format-${LLVM_VERSION}" "libclang-rt-${LLVM_VERSION}-dev"
-    link_llvm_tools clang clang++ clang-tidy clang-format ld.lld
-}
-
-role_mingw64() {
-    install_packages cmake ninja-build g++ g++-mingw-w64-x86-64 binutils nlohmann-json3-dev \
-        zlib1g-dev ccache
-}
-
-role_mingw32() {
-    install_packages cmake ninja-build g++ g++-mingw-w64-i686 binutils nlohmann-json3-dev \
-        zlib1g-dev ccache libsimde-dev
-}
-
-role_linux() {
-    role_build
-    install_packages binutils
-}
-
-# Fetch the Android command line tools and install the named SDK packages under ANDROID_HOME.
+# Install the pinned parts of the Android SDK that ANDROID_HOME does not hold yet.
+#   android_sdk <platform|build-tools|ndk>...
 android_sdk() {
+    tools_version=$(requirements toolchain android-cmdline-tools)
+    missing=
+    for part in "$@"; do
+        version=$(requirements toolchain "android-$part")
+        folder=$part
+        [ "$part" != platform ] || folder=platforms
+        [ -d "$ANDROID_HOME/$folder/$version" ] || missing="$missing $folder;$version"
+    done
+    [ -n "$missing" ] || return 0
     mkdir -p "$ANDROID_HOME/cmdline-tools"
-    curl -fsSL -o /tmp/android-tools.zip "https://dl.google.com/android/repository/${ANDROID_TOOLS_ZIP}"
+    curl -fsSL -o /tmp/android-tools.zip \
+        "https://dl.google.com/android/repository/commandlinetools-linux-${tools_version}_latest.zip"
     unzip -q /tmp/android-tools.zip -d "$ANDROID_HOME/cmdline-tools"
     rm -rf "$ANDROID_HOME/cmdline-tools/latest"
     mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
-    local sdkm="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-    yes | "$sdkm" --licenses >/dev/null || true
-    "$sdkm" "$@"
+    sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+    yes | "$sdkmanager" --licenses > /dev/null
+    # The part names hold no blanks, so the list splits into one argument per part.
+    # shellcheck disable=SC2086
+    "$sdkmanager" $missing
 }
 
-# The platform, the build tools and the NDK of the Android build.
-role_android() {
-    install_packages cmake ninja-build g++ libsimde-dev binutils nlohmann-json3-dev zlib1g-dev \
-        ccache default-jdk-headless
-    if [ ! -d "$ANDROID_HOME/ndk/$ANDROID_NDK" ] || [ ! -d "$ANDROID_HOME/platforms/$ANDROID_PLATFORM" ] \
-        || [ ! -d "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS" ]; then
-        android_sdk "platforms;${ANDROID_PLATFORM}" "build-tools;${ANDROID_BUILD_TOOLS}" "ndk;${ANDROID_NDK}"
-    fi
-}
+if [ "$#" -lt 1 ]; then
+    echo "usage: ci/deps.sh <role>..." >&2
+    exit 2
+fi
+packages=$(requirements apt "$@")
+llvm_packages=$(requirements llvm "$@")
+llvm_tools=$(requirements tools "$@")
 
-# Verification and release tools: the Android build tools for apksigner plus the packagers.
-role_release() {
-    # xz-utils is the raw LZMA encoder the installer test uses to build its CHD fixtures.
-    install_packages cmake ninja-build g++ nlohmann-json3-dev zlib1g-dev ccache default-jdk-headless \
-        xz-utils
-    if [ ! -d "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS" ]; then
-        android_sdk "build-tools;${ANDROID_BUILD_TOOLS}"
-    fi
-}
-
-main() {
-    if [ "$#" -lt 1 ]; then
-        echo "usage: ci/deps.sh <role>..." >&2
-        return 2
-    fi
-    local role
-    for role in "$@"; do
-        case "$role" in
-            format | build | llvm | mingw64 | mingw32 | linux | android | release) "role_${role}" ;;
-            *) echo "ci/deps.sh: unknown role $role" >&2; return 2 ;;
-        esac
-    done
-}
-
-main "$@"
+if [ -n "$llvm_packages" ]; then
+    llvm_version=$(requirements toolchain llvm)
+    add_llvm_archive "$llvm_version"
+fi
+apt-get update -qq
+# Package names hold no blanks, so both lists split into one argument per package.
+# shellcheck disable=SC2086
+apt-get install -y --no-install-recommends $packages $llvm_packages
+# Point the plain tool names at the pinned LLVM version.
+for tool in $llvm_tools; do
+    [ -x "/usr/bin/$tool-$llvm_version" ] || { echo "ci/deps.sh: /usr/bin/$tool-$llvm_version is missing" >&2; exit 1; }
+    ln -sf "/usr/bin/$tool-$llvm_version" "/usr/local/bin/$tool"
+done
+for role in "$@"; do
+    case $role in
+        android) android_sdk platform build-tools ndk ;;
+        release) android_sdk build-tools ;;
+    esac
+done

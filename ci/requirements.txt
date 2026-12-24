@@ -1,0 +1,128 @@
+# Every package, tool, toolchain pin and source pin the builds need, one entry per line: role kind item.
+# kind is apt (a Debian 13 package), llvm (a tool or runtime of the pinned LLVM), toolchain (name=version) or
+# dep (name=repository@commit). ci/deps.sh installs the roles of this file and refuses a line it cannot read.
+# Tools of Essential packages (tar, gzip, dpkg, findutils) are part of every Debian system and are not listed.
+
+# The first step of every workflow job, before the checkout brings this file in. Every other role builds on it.
+base apt ca-certificates
+base apt curl
+base apt git
+base apt unzip
+
+# ci/format.sh.
+format llvm clang-format
+
+# The default, headless, sanitize and tidy presets with every test.
+build apt cmake
+build apt ninja-build
+build apt g++
+build apt pkgconf
+build apt ccache
+build apt nlohmann-json3-dev
+build apt zlib1g-dev
+build apt binutils # readelf and nm in the installer test, objcopy in the installer fixture
+build apt dpkg-dev # dpkg-shlibdeps for the cpack DEB of the packaging test
+build apt file # CPackDeb stops without it when it resolves shared library dependencies
+build apt xz-utils # the raw LZMA encoder of the CHD fixtures
+build apt libx11-dev
+build apt libxext-dev
+build apt libxrandr-dev
+build apt libxfixes-dev
+build apt libxi-dev
+build apt libxcursor-dev
+build apt libxss-dev
+build apt libxrender-dev
+build apt libegl-dev
+build apt libgl-dev
+build apt libgles-dev
+build apt libwayland-dev
+build apt libwayland-bin # wayland-scanner
+build apt wayland-protocols
+build apt libxkbcommon-dev
+build apt libdbus-1-dev
+build apt libfreetype-dev
+build apt libfontconfig-dev
+
+# The Clang presets: sanitize, tidy and the ThinLTO release.
+llvm toolchain llvm=23
+llvm llvm clang
+llvm llvm clang++
+llvm llvm clang-tidy
+llvm llvm clang-format # ci/cache.sh
+llvm llvm ld.lld
+llvm llvm llvm-ar
+llvm llvm llvm-ranlib
+llvm llvm libclang-rt
+
+# The Windows cross builds. The host g++ builds the promoter and the payload packer.
+mingw64 apt cmake
+mingw64 apt ninja-build
+mingw64 apt g++
+mingw64 apt g++-mingw-w64-x86-64-posix
+mingw64 apt ccache
+mingw64 apt nlohmann-json3-dev
+mingw32 apt cmake
+mingw32 apt ninja-build
+mingw32 apt g++
+mingw32 apt g++-mingw-w64-i686-posix
+mingw32 apt ccache
+mingw32 apt nlohmann-json3-dev
+mingw32 apt libsimde-dev
+
+# The Linux installer and the portable archive.
+linux apt cmake
+linux apt ninja-build
+linux apt g++
+linux apt pkgconf
+linux apt ccache
+linux apt nlohmann-json3-dev
+linux apt zlib1g-dev
+linux apt binutils # objcopy and strip
+linux apt libx11-dev
+linux apt libxext-dev
+linux apt libxrandr-dev
+linux apt libxfixes-dev
+linux apt libxi-dev
+linux apt libxcursor-dev
+linux apt libxss-dev
+linux apt libxrender-dev
+linux apt libegl-dev
+linux apt libgl-dev
+linux apt libgles-dev
+linux apt libwayland-dev
+linux apt libwayland-bin # wayland-scanner
+linux apt wayland-protocols
+linux apt libxkbcommon-dev
+linux apt libdbus-1-dev
+linux apt libfreetype-dev
+linux apt libfontconfig-dev
+
+# The universal APK. The host g++ builds the promoter.
+android toolchain android-cmdline-tools=11076708
+android toolchain android-platform=android-35
+android toolchain android-build-tools=35.0.0
+android toolchain android-ndk=29.0.14206865
+android apt cmake
+android apt ninja-build
+android apt g++
+android apt ccache
+android apt nlohmann-json3-dev
+android apt libsimde-dev
+android apt default-jdk-headless
+
+# The installer check and the release job: the headless preset, and apksigner of the Android build tools.
+release apt cmake
+release apt ninja-build
+release apt g++
+release apt ccache
+release apt nlohmann-json3-dev
+release apt zlib1g-dev
+release apt binutils # readelf and nm in the installer test
+release apt xz-utils # the raw LZMA encoder of the CHD fixtures
+release apt default-jdk-headless
+
+# Pinned sources. cmake/shimmy.cmake and cmake/motech.cmake fetch them, or DF_SHIMMY_DIR, DF_SDL3_DIR and
+# DF_MOTECH_DIR name local checkouts for an offline build.
+source dep Shimmy=https://github.com/MoAttic/Shimmy.git@2aeedcda10f3827a32d35eb576337f8167c8d29d
+source dep SDL3=https://github.com/libsdl-org/SDL.git@7f3ae3d57459e59943a4ecfefc8f6277ec6bf540
+source dep MoTech=https://github.com/MoAttic/MoTech.git@c22cca7520e0ec6e1bcf36219e6f4a47ef5ffb58
