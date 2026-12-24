@@ -1,18 +1,129 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A cvar: a named integer setting with a range and a step.
-#include "com_public.h"
+// The cvars, the console and the settings file of the process, all on the one MoTech engine.
+#include "com_engine.h"
+#include "sys/sys_public.h"
+#include <algorithm>
+#include <cstdlib>
+#include <memory>
+#include <stdexcept>
+#include <utility>
 
 namespace dfs {
-bool Cvar::accepts(int candidate) const {
-    return !name.empty() && step > 0 && candidate >= min && candidate <= max &&
-           (int64_t(candidate) - min) % step == 0;
+namespace {
+/** Seconds in one nanosecond. */
+constexpr double kSecondsPerNs = 1e-9;
+
+/** Reads the host monotonic clock in seconds. */
+double clock_seconds(void *) {
+    return static_cast<double>(sys::monotonic_ns()) * kSecondsPerNs;
 }
 
-bool Cvar::set(int &value, int candidate) const {
-    if (!accepts(candidate)) {
-        return false;
+/** Creates the engine over a file table, or throws. */
+MoTechEngine *create_engine(const MoTechFs *files) {
+    MoTechEngineConfig config{};
+    config.table = MOTECH_TABLE_HEADER(MoTechEngineConfig);
+    config.clock = clock_seconds;
+    // The table resolves names against the user folder itself, so the engine gets no folder here.
+    config.fs = files;
+    MoTechEngine *engine = motech_engine_create(&config);
+    if (engine == nullptr) {
+        throw std::runtime_error("Cannot create the engine");
     }
-    value = candidate;
-    return true;
+    return engine;
+}
+} // namespace
+
+Engine::Engine(std::filesystem::path config_dir)
+    : files_(std::move(config_dir)), engine_(create_engine(files_.table())) {}
+
+Engine::~Engine() {
+    motech_engine_destroy(engine_);
+}
+
+/** Asks the rule of a declared cvar and remembers a refusal, which the console only prints. */
+bool Engine::validate(void *user, const char *value) {
+    const auto &cvar = *static_cast<const Declared *>(user);
+    const bool accepted = cvar.accepts(value);
+    cvar.engine->refused_ = cvar.engine->refused_ || !accepted;
+    return accepted;
+}
+
+void Engine::declare(const std::string &name, const std::string &initial, Accepts accepts) {
+    if (std::any_of(declared_.begin(), declared_.end(),
+                    [&](const Declared &known) { return known.name == name; })) {
+        return;
+    }
+    auto &cvar = declared_.emplace_back(Declared{this, name, std::move(accepts)});
+    MoTechCvarRegistry *cvars = motech_engine_cvars(engine_);
+    if (motech_cvar_register(cvars, name.c_str(), initial.c_str(), MOTECH_CVAR_ARCHIVE) ==
+            nullptr ||
+        motech_cvar_set_validator(cvars, name.c_str(), validate, &cvar) != MOTECH_OK) {
+        throw std::logic_error("Cannot declare the setting " + name);
+    }
+}
+
+bool Engine::set(const std::string &name, const std::string &value) {
+    return motech_cvar_set(motech_engine_cvars(engine_), name.c_str(), value.c_str()) == MOTECH_OK;
+}
+
+const char *Engine::get(const std::string &name) const {
+    const MoTechCvar *cvar = motech_cvar_find(motech_engine_cvars(engine_), name.c_str());
+    if (cvar == nullptr) {
+        throw std::logic_error("Unknown setting " + name);
+    }
+    return cvar->string;
+}
+
+bool Engine::exec(const std::string &text) {
+    refused_ = false;
+    return motech_console_exec(motech_engine_console(engine_), text.c_str()) == MOTECH_OK &&
+           !refused_;
+}
+
+ConfigLoad Engine::load() {
+    char *text = nullptr;
+    const int status = motech_config_read_file(motech_engine_config(engine_), config_name, &text);
+    if (status == MOTECH_ERR_NOT_FOUND) {
+        return ConfigLoad::Missing;
+    }
+    if (status != MOTECH_OK) {
+        return ConfigLoad::Unreadable;
+    }
+    const std::unique_ptr<char, decltype(&std::free)> owned(text, std::free);
+    return exec(text) ? ConfigLoad::Ok : ConfigLoad::Invalid;
+}
+
+bool Engine::save() {
+    return motech_config_save(motech_engine_config(engine_), config_name) == MOTECH_OK;
+}
+
+void Engine::boot(const char *name, const MoTechGameModApi &game) {
+    plugin_.table = MOTECH_TABLE_HEADER(MoTechPluginInfo);
+    plugin_.kind = MOTECH_PLUGIN_GAMEMOD;
+    plugin_.api_size = sizeof(game);
+    plugin_.name = name;
+    plugin_.api = &game;
+    if (const int status = motech_engine_register_plugin(engine_, &plugin_); status != MOTECH_OK) {
+        throw std::runtime_error(std::string("Cannot register the game: ") +
+                                 motech_status_name(status));
+    }
+    if (motech_engine_boot(engine_) != MOTECH_OK) {
+        throw std::runtime_error(std::string("Cannot boot the game: ") +
+                                 motech_engine_contract_error(engine_));
+    }
+}
+
+void Engine::observe(MoTechCvarObserverFn heard, void *user) {
+    if (motech_cvar_observe(motech_engine_cvars(engine_), nullptr, heard, user) != MOTECH_OK) {
+        throw std::logic_error("Cannot observe the settings");
+    }
+}
+
+void Engine::unobserve(MoTechCvarObserverFn heard, void *user) {
+    (void)motech_cvar_unobserve(motech_engine_cvars(engine_), nullptr, heard, user);
+}
+
+void Engine::print(const std::string &line) {
+    motech_console_print(motech_engine_console(engine_), line.c_str());
 }
 } // namespace dfs

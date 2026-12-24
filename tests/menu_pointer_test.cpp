@@ -11,7 +11,8 @@ struct Harness {
     MenuPointer pointer;
     MenuLayout layout{};
 
-    explicit Harness(const std::filesystem::path &path) : store(path) {
+    explicit Harness(const std::filesystem::path &path)
+        : store(std::make_shared<dfs::Engine>(path / "user")) {
         std::filesystem::remove_all(path);
         std::filesystem::create_directories(path);
         assert(store.load().empty());
@@ -180,7 +181,7 @@ static void apply(Harness &h, const std::filesystem::path &path) {
     assert(h.menu.page() == Page::Apply && h.store.effective() == TsOptions{});
     h.click(PointerButton::Left, h.row(0));
     assert(h.menu.page() == Page::Root && h.store.effective().music == 95 && !h.menu.dirty());
-    OptionsStore reopened(path);
+    OptionsStore reopened(std::make_shared<dfs::Engine>(path / "user"));
     assert(reopened.load().empty() && reopened.effective().music == 95);
 }
 

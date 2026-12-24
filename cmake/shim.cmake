@@ -5,6 +5,7 @@ add_library(dfs_shim STATIC
   shim/ee/ee.cpp shim/ee/ee_mmio.cpp shim/ee/ee_state.h shim/ee/kernel.cpp shim/ee/kernel_trap.cpp shim/ee/kernel_state.h shim/ee/rpc.cpp
   shim/gs/gs.cpp shim/gs/gs_display.cpp shim/gs/gs_draw.cpp shim/gs/gs_draw_state.cpp
   shim/gs/gs_native.cpp shim/gs/gs_queue.cpp
+  shim/boot/game_mod.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
   shim/vu/vif.cpp shim/vu/vu0_lib.cpp ${DFS_VU1_SOURCES})

@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// The one door from the C++ code to the MoTech C headers, which mostly carry no linkage marker of
+// their own, and the file table that MoTech reads and writes the host disk through.
+#include <filesystem>
+#include <stddef.h>
+#include <stdint.h>
+#include <string>
+
+extern "C" {
+#include <motech/config.h>
+#include <motech/console.h>
+#include <motech/cvar.h>
+#include <motech/engine.h>
+#include <motech/fs.h>
+#include <motech/pack.h>
+#include <motech/plugin.h>
+#include <motech/rng.h>
+#include <motech/status.h>
+}
+
+namespace dfs::sys {
+/** Turns a host path into the UTF-8 text with forward slashes that MoTech takes. */
+std::string motech_path(const std::filesystem::path &path);
+
+/**
+ * The MoTech file table over the host disk. A relative name resolves against the root, and an
+ * absolute one is taken as it is. A link is reported as a link and never read or replaced.
+ */
+class HostFs {
+  public:
+    /** Opens the table on a folder, which does not have to exist yet. */
+    explicit HostFs(std::filesystem::path root = {});
+    HostFs(const HostFs &) = delete;
+    HostFs &operator=(const HostFs &) = delete;
+    /** The table to lend to MoTech. It lives as long as this object. */
+    const MoTechFs *table() const {
+        return &table_;
+    }
+
+  private:
+    std::filesystem::path root_;
+    MoTechFs table_;
+};
+} // namespace dfs::sys

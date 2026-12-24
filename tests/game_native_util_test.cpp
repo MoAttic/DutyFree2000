@@ -120,15 +120,17 @@ static void vectors(unsigned index, bool native) {
 
     // A pinned seed controls the draws the promoted dispatch makes, so a seeded rerun replays the
     // guest generator.
-    game_rng_pin(7);
+    game_rng_reseed(7, 1);
+    uint32_t pinned = 0;
+    assert(game_rng_pinned(&pinned));
     run(newrndseed, 123456);
-    assert(word(version.seed) == 8 && !word(version.seed + 8));
+    assert(word(version.seed) == pinned + 1 && !word(version.seed + 8));
     const uint64_t draws_before = game_rng_draws();
     const auto first_draw = run(newrnd, 0), second_draw = run(newrnd2, 0);
     assert(game_rng_draws() == draws_before + 2);
     run(newrndseed, 0xdeadbeef);
     assert(run(newrnd, 0) == first_draw && run(newrnd2, 0) == second_draw);
-    game_rng_unpin();
+    game_rng_reseed(7, 0);
     run(newrndseed, 123456);
     assert(word(version.seed) == 123457);
 

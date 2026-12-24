@@ -195,13 +195,13 @@ int main(int argc, char **argv) {
         // writes them into the pack folder.
         fs::create_directories(data_root / "user" / "mods" / "m");
         std::ofstream(data_root / "user" / "mods" / "m" / "a.txt") << "mod";
-        std::ofstream(data_root / "user" / "settings.json") << "{}";
+        std::ofstream(data_root / "user" / "config.cfg") << "unbindall\n";
         int rc4 = standalone_launch(prog, [](const dfs::Launch &) { return 14; }, opts);
         fs::current_path(saved_cwd);
         assert(rc4 == 14);
         assert(read_str(data_root / "user" / "mods" / "m" / "a.txt") == "mod");
-        assert(read_str(data_root / "user" / "settings.json") == "{}");
-        assert(!fs::exists(expected_dir / "mods") && !fs::exists(expected_dir / "settings.json"));
+        assert(read_str(data_root / "user" / "config.cfg") == "unbindall\n");
+        assert(!fs::exists(expected_dir / "mods") && !fs::exists(expected_dir / "config.cfg"));
         assert(read_str(data_root / "memcards" / "keep.ps2") == "savedata");
         assert(read_str(data_root / "user" / "profile.sav") == "profile");
         assert_no_staging_leftovers(data_root);

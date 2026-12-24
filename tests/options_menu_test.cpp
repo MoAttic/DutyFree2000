@@ -407,7 +407,7 @@ int main(int argc, char **argv) {
     const fs::path root = fresh;
     const auto directory = root / "profile";
     const auto displaced = root / "prior";
-    const auto file = directory / "user" / "settings.json";
+    const auto file = directory / "user" / "config.cfg";
 
     TsOptions runtime;
     const TsOptions defaults;
@@ -416,8 +416,9 @@ int main(int argc, char **argv) {
     assert(defaults.memory_card_1 && !defaults.memory_card_2 && !defaults.cheats);
     int applied = 0, restored = 0;
     bool fail_save = false, fail_apply = false;
+    auto engine = std::make_shared<dfs::Engine>(directory / "user");
     OptionsStore store(
-        directory,
+        engine,
         [&](const TsOptions &next, const TsOptions &) -> std::string {
             ++applied;
             runtime = next;
@@ -446,12 +447,11 @@ int main(int argc, char **argv) {
     assert(store.request(next).empty() && applied == 1 && restored == 0);
     assert(runtime == next && store.effective() == next);
     auto prior = read(file);
-    TsOptions roundtrip;
-    assert(options_from_json(prior, roundtrip) && roundtrip == next);
-    assert(!options_from_json("{\"music\": 5.5}", roundtrip) && roundtrip == next);
-    assert(!options_from_json("{\"music\": 4294967296}", roundtrip));
-    assert(!options_from_json("{\"devices\": [0]}", roundtrip));
-    OptionsStore reopened(directory);
+    for (const char *bad :
+         {"seta music 5.5", "seta music 7", "seta music 4294967296", "seta music \"\"",
+          "seta devices 0", "seta devices \"0 1 2 3 4\"", "seta bind_key_start \"1\""})
+        assert(!engine->exec(bad) && store.effective() == next && applied == 1);
+    OptionsStore reopened(std::make_shared<dfs::Engine>(directory / "user"));
     assert(reopened.load().empty() && reopened.effective() == next);
     assert(store.request(next).empty() && applied == 1);
     auto refused = next;
@@ -462,11 +462,24 @@ int main(int argc, char **argv) {
     assert(applied == 2 && restored == 1 && read(file) == prior);
     assert(runtime == next && store.effective() == next);
     fail_save = true;
-    assert(store.request(refused) == "Cannot save settings.json");
+    assert(store.request(refused) == "Cannot save config.cfg");
     fail_save = false;
     assert(applied == 3 && restored == 2 && read(file) == prior);
     assert(runtime == next && store.effective() == next);
     assert(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);
+
+    // A console command changes the live option, applies it and saves it, and a refusal undoes it.
+    assert(engine->exec("music 25") && applied == 4 && runtime.music == 25);
+    assert(store.effective().music == 25 &&
+           read(file).find("seta music \"25\"") != std::string::npos);
+    fail_apply = true;
+    assert(engine->exec("music 30") && store.effective().music == 25);
+    fail_apply = false;
+    assert(applied == 5 && restored == 3 && runtime.music == 25);
+    assert(std::string(engine->get("music")) == "25");
+    assert(engine->exec("music 65") && store.effective() == next && read(file) == prior);
+    applied = 3;
+    restored = 2;
 
     enhanced_navigation();
     telemetry_switch();
@@ -600,7 +613,7 @@ int main(int argc, char **argv) {
     key(OptionsKey::Confirm);
     assert(menu.page() == Page::Control && !menu.dirty() && counting.requests == 2 && applied == 5);
     assert(store.effective().bindings == TsOptions{}.bindings && runtime == store.effective());
-    OptionsStore persisted(directory);
+    OptionsStore persisted(std::make_shared<dfs::Engine>(directory / "user"));
     assert(persisted.load().empty() && persisted.effective() == store.effective());
     assert(read(file) != prior);
     key(OptionsKey::Back);

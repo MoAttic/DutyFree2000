@@ -8,18 +8,21 @@
 //   audio/sfx/  audio/music/    WAV sound effects and OGG music
 //   ui/strings/                 JSON strings
 //   defs/                       JSON registries
-// Layers resolve in a fixed order: base, then expansions/<name> by name, then user/mods/<name> by
-// name from the user bucket. A later layer overrides an earlier one.
-// Settings, mods and saves live only under <root>/user. A pack folder never holds them.
-// A later layer overrides an earlier one. No layer count or path count has a cap.
+// Every path in a pack is lowercase. Layers resolve in a fixed order: base, then expansions/<name>
+// by name, then user/mods/<name> by name from the user bucket. A later layer overrides an earlier
+// one. Settings, mods and saves live only under <root>/user. A pack folder never holds them. No
+// layer count or path count has a cap.
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace dfs {
+class Vfs;
+
 /** The game key every pack manifest names. */
 inline constexpr const char *pack_game = "dutyfree2000";
 /** The file name of the manifest at the pack root. */
@@ -83,14 +86,12 @@ class PackLayers {
     /** Finds the layers. user_root is the user bucket, empty for a pack with no user bucket. */
     explicit PackLayers(const std::filesystem::path &root,
                         const std::filesystem::path &user_root = {});
-    /** The layer roots from lowest to highest priority. The first is the base. */
-    const std::vector<std::filesystem::path> &layers() const {
-        return layers_;
-    }
+    /** The layer names from lowest to highest priority. The first is the base. */
+    std::vector<std::string> layers() const;
     /** The file from the highest priority layer that holds it, or nothing. */
     std::optional<std::filesystem::path> resolve(std::string_view path) const;
 
   private:
-    std::vector<std::filesystem::path> layers_;
+    std::shared_ptr<const Vfs> files_;
 };
 } // namespace dfs

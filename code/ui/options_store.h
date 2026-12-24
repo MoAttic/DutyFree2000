@@ -2,18 +2,17 @@
 #pragma once
 #include "qcommon/com_public.h"
 #include "ui/ui_public.h"
+#include <memory>
 
-/** Writes the options as the text of settings.json. */
-std::string options_to_json(const TsOptions &options);
-/** Reads the text of settings.json into options. False when the text is not valid settings. */
-bool options_from_json(const std::string &text, TsOptions &options);
-
-/** Keeps the effective options, loads them from the user bucket and saves each accepted change. */
+/** The options as cvars of the engine. Every option is one saved cvar, and this store turns them
+ *  into the plain values that the menu and the host read. A console command that changes one
+ *  applies at once, the same way as a change in the menu. */
 class OptionsStore : public OptionsSettings {
   public:
-    /** Finds the named mod pack under the user mods directory, or nothing. root is <user>/mods. */
+    /** Finds the named mod pack under the user mods directory. An empty name selects none, and a
+     *  bad pack throws. root is <user>/mods. */
     static std::optional<dfs::ModPack> select_mod(const std::filesystem::path &root,
-                                                  const char *name);
+                                                  const std::string &name);
     /** Applies new options over the previous ones to the host. Returns a refusal, empty if taken.
      */
     using Apply = std::function<std::string(const TsOptions &, const TsOptions &)>;
@@ -24,10 +23,16 @@ class OptionsStore : public OptionsSettings {
         int width, height, mode;
         bool vsync;
     };
-    /** Opens the store on a user bucket. Settings are written to <root>/user/settings.json. */
-    explicit OptionsStore(std::filesystem::path root, Apply apply = {}, Restore restore = {});
-    /** Loads the saved options over the defaults and returns an error text, empty on success. */
-    std::string load(TsOptions defaults = {});
+    /** Declares every option on the engine and follows its changes. Apply and restore come as a
+     *  pair or not at all. */
+    explicit OptionsStore(std::shared_ptr<dfs::Engine> engine, Apply apply = {},
+                          Restore restore = {});
+    /** Stops following the engine. */
+    ~OptionsStore() override;
+    OptionsStore(const OptionsStore &) = delete;
+    OptionsStore &operator=(const OptionsStore &) = delete;
+    /** Runs the settings file over the defaults and returns an error text, empty on success. */
+    std::string load(const TsOptions &defaults = {});
     /** Applies and saves a requested change and returns an error text, empty on success. */
     std::string request(const TsOptions &requested) override;
     /** Records what the host reported. */
@@ -44,9 +49,16 @@ class OptionsStore : public OptionsSettings {
     }
 
   private:
-    dfs::Files files_;
+    static void changed(void *user, const MoTechCvar *cvar, const char *old_value);
+    void take_live_change();
+    bool publish(const TsOptions &options);
+    std::string apply(const TsOptions &next);
+    std::string commit(const TsOptions &next);
+
+    std::shared_ptr<dfs::Engine> engine_;
     Apply apply_;
     Restore restore_;
     TsOptions effective_;
     Observed observed_{};
+    bool busy_ = false;
 };

@@ -3,7 +3,7 @@
 /**
  * The options menu model. It stages edits of the canonical options, builds the rows of each page
  * and asks the settings store to apply what the player confirms. The field table below is the one
- * list of every runtime switch, so the menu, settings.json and the diagnostics all read it.
+ * list of every runtime switch, so the menu, the cvars and the diagnostics all read it.
  */
 #include "client/in_public.h"
 #include "sys/sys_diagnostics.h"
@@ -29,7 +29,7 @@ constexpr OptionsPlatform host_options_platform() {
 }
 /** Maps a bound key or button code to the menu action it triggers. */
 OptionsKey options_action(int code);
-/** Every player setting and developer switch, stored in settings.json. */
+/** Every player setting and developer switch as plain values. The cvars of the engine hold them. */
 struct TsOptions : InputOptions {
     int display_mode{}, resolution{}, render_scale{}, unlock{}, cap_policy{}, cap_hz{}, vsync{};
     int brightness{}, filter{}, msaa{}, fov{}, lighting{}, widescreen{}, hud{}, fps{}, cursor{};
@@ -39,8 +39,10 @@ struct TsOptions : InputOptions {
     int diag_realtime{}, diag_headless{}, diag_telemetry_fields{}, diag_capture_every{},
         diag_capture_max{};
     int diag_gs_display_log{}, diag_cd_log{}, diag_rpc_log{}, diag_sound_log{}, diag_pad_debug{};
-    int diag_audio_stats{}, diag_vu1_interpret_only{}, diag_rng_seed{}, diag_rng_pinned{};
+    int diag_audio_stats{}, diag_vu1_interpret_only{};
     int diag_checkpoint_limit{}, diag_native_promote{};
+    /** The seed of the run in decimal digits, 0 for a new one each time. */
+    std::string rng_seed = "0";
     std::string diag_capture_dir, diag_gs_log, diag_call_trace, diag_audio_dump;
     std::string diag_vu1_capture_dir, diag_region, diag_pad_profile, diag_memory_card_dir;
     TsOptions();
@@ -55,14 +57,15 @@ struct OptionsField {
     int initial, min, max, step;
     std::vector<const char *> choices;
 };
-/** One text setting kept in settings.json that the menu cannot edit. */
+/** One text setting that the menu cannot edit. The console and the settings file set it. */
 struct OptionsText {
     const char *key;
     std::string TsOptions::*member;
 };
 /** The table of numeric and choice settings, in menu order. */
 const std::vector<OptionsField> &options_fields();
-/** The table of text settings, which hold paths and profile names for the developer switches. */
+/** The table of text settings: the run seed, and the paths and profile names of the developer
+ *  switches. */
 const std::vector<OptionsText> &options_texts();
 /** The names of the bindable actions in binding order. */
 const std::array<const char *, kBindableActions> &options_actions();

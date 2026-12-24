@@ -242,6 +242,7 @@ int main() {
               pad_input(0).axes[2] == 128 && pad_input(0).axes[3] == 128 && pad_held(0) == 0);
     configure({[] { return OptionsContext::Main; }, [](uint64_t) { waited = true; }, 0,
                mc_set_slots, nullptr});
+    use_engine(std::make_shared<dfs::Engine>(dfs::sys::preferences() / "user"));
     present(test_frame());
     CHECK(gameplay_input() == 0);
     configure({[] { return OptionsContext::Main; }, [](uint64_t) { waited = true; }, 0,
@@ -283,7 +284,7 @@ int main() {
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
     present(test_frame());
     CHECK(returns == 1 && page == OptionsContext::Unavailable);
-    OptionsStore settings(directory);
+    OptionsStore settings(std::make_shared<dfs::Engine>(directory / "user"));
     fail |= !settings.load().empty() || settings.effective().master != 95 || !pad_suppressed() ||
             !waited;
 

@@ -1,39 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The editable pack: manifest, health check and the layered file lookup.
+// The editable pack: manifest, health check and the layered file lookup over MoTechVfs.
 #include "com_pack.h"
-#include "com_mod.h"
-#include <algorithm>
+#include "com_fs.h"
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 #include <utility>
 
 namespace dfs {
 namespace fs = std::filesystem;
 
 namespace {
-/** Appends the valid mod directories under a parent to the layers, sorted by name. */
-void add_layers(std::vector<fs::path> &out, const fs::path &parent) {
-    std::error_code error;
-    if (!fs::is_directory(fs::symlink_status(parent, error))) {
-        return;
-    }
-    std::vector<fs::path> found;
-    for (fs::directory_iterator it(parent, error), end; !error && it != end; it.increment(error)) {
-        if (fs::is_directory(it->symlink_status()) &&
-            valid_mod_name(it->path().filename().string())) {
-            found.push_back(it->path());
+/** Puts every mod folder under a parent on top of the layers, sorted by name. */
+void add_layers(Vfs &files, const fs::path &parent) {
+    for (const auto &name : files.mod_folders(parent)) {
+        if (!files.add(name, parent / name)) {
+            throw std::runtime_error("Cannot open the pack layer " + name);
         }
     }
-    std::sort(found.begin(), found.end());
-    out.insert(out.end(), found.begin(), found.end());
 }
 } // namespace
 
 std::optional<PackManifest> read_pack_manifest(const fs::path &root) {
-    std::ifstream in(root / pack_manifest_name, std::ios::binary);
-    if (!in) {
+    const auto text =
+        Vfs().read_json(root / pack_manifest_name, motech_pack_max_bytes(MOTECH_ASSET_DATA));
+    if (!text) {
         return {};
     }
-    const auto value = nlohmann::json::parse(in, nullptr, false);
+    const auto value = nlohmann::json::parse(*text, nullptr, false);
     if (!value.is_object()) {
         return {};
     }
@@ -89,24 +82,25 @@ std::string pack_prompt(PackState state) {
 }
 
 PackLayers::PackLayers(const fs::path &root, const fs::path &user_root) {
-    layers_.push_back(root);
-    add_layers(layers_, root / "expansions");
-    if (!user_root.empty()) {
-        add_layers(layers_, user_root / "mods");
+    // The player may reach the pack through a link. Below it, MoTech follows none.
+    const auto base = fs::canonical(root);
+    auto files = std::make_shared<Vfs>();
+    if (!files->add(MOTECH_PACK_BASE_DIR, base)) {
+        throw std::runtime_error("Cannot open the pack folder");
     }
+    add_layers(*files, base / "expansions");
+    if (!user_root.empty()) {
+        add_layers(*files, user_root / MOTECH_PACK_MODS_DIR);
+    }
+    files_ = std::move(files);
+}
+
+std::vector<std::string> PackLayers::layers() const {
+    return files_->layers();
 }
 
 std::optional<fs::path> PackLayers::resolve(std::string_view path) const {
-    if (!sys::valid_asset_path(path)) {
-        return {};
-    }
-    for (auto layer = layers_.rbegin(); layer != layers_.rend(); ++layer) {
-        const auto candidate = *layer / std::string(path);
-        std::error_code error;
-        if (fs::is_regular_file(fs::symlink_status(candidate, error))) {
-            return candidate;
-        }
-    }
-    return {};
+    auto found = files_->resolve(path);
+    return found ? std::optional(std::move(found->file)) : std::nullopt;
 }
 } // namespace dfs

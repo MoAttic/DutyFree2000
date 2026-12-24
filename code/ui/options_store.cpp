@@ -1,20 +1,172 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "options_store.h"
-#include "qcommon/com_pack.h"
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstdint>
 #include <limits>
-#include <nlohmann/json.hpp>
+#include <stdexcept>
+#include <utility>
 
-using nlohmann::json;
+namespace {
+/** One option as a cvar: its name, the text of its value and the reader of that text. The reader
+ *  answers false and changes nothing for a text outside the legal values. */
+struct Slot {
+    std::string name;
+    std::function<std::string(const TsOptions &)> encode;
+    std::function<bool(TsOptions &, const char *)> decode;
+};
 
-/** The settings.json keys of the three list settings that are not table fields. */
-static constexpr const char *kDevicesKey = "devices";
-static constexpr const char *kPluggedKey = "plugged";
-static constexpr const char *kBindingsKey = "bindings";
+/** Writes whole numbers with one space between them. */
+template <class List> std::string join(const List &values) {
+    std::string out;
+    for (const auto value : values) {
+        out += (out.empty() ? "" : " ") + std::to_string(int(value));
+    }
+    return out;
+}
+
+/** Reads exactly the whole numbers a list holds, one space apart, each from low to high. */
+template <class List> bool split(std::string_view text, List &out, int low, int high) {
+    List parsed{};
+    const char *at = text.data();
+    const char *const end = at + text.size();
+    for (auto it = parsed.begin(); it != parsed.end(); ++it) {
+        if (it != parsed.begin()) {
+            if (at == end || *at != ' ') {
+                return false;
+            }
+            ++at;
+        }
+        int number = 0;
+        const auto [next, error] = std::from_chars(at, end, number);
+        if (error != std::errc() || number < low || number > high) {
+            return false;
+        }
+        *it = static_cast<typename List::value_type>(number);
+        at = next;
+    }
+    if (at != end) {
+        return false;
+    }
+    out = parsed;
+    return true;
+}
+
+/** Describes a numeric or choice field of the menu table. */
+Slot field_slot(const OptionsField &field) {
+    return {field.key,
+            [&field](const TsOptions &options) { return std::to_string(options.*field.member); },
+            [&field](TsOptions &options, const char *text) {
+                std::array<int, 1> number{};
+                if (!split(text, number, field.min, field.max) ||
+                    (int64_t(number[0]) - field.min) % field.step != 0) {
+                    return false;
+                }
+                options.*field.member = number[0];
+                return true;
+            }};
+}
+
+/** Accepts a text that the settings file can hold and that its setting allows. */
+bool valid_text(const OptionsText &entry, const std::string &text) {
+    if (entry.member == &TsOptions::rng_seed) {
+        uint64_t seed = 0;
+        return motech_rng_parse_seed(text.c_str(), &seed) == MOTECH_OK;
+    }
+    if (entry.member == &TsOptions::diag_region) {
+        return text.empty() || text == "us" || text == "eu";
+    }
+    return text.find_first_of("\"\r\n") == text.npos;
+}
+
+/** Describes a text setting. */
+Slot text_slot(const OptionsText &entry) {
+    return {entry.key, [&entry](const TsOptions &options) { return options.*entry.member; },
+            [&entry](TsOptions &options, const char *text) {
+                if (!valid_text(entry, text)) {
+                    return false;
+                }
+                options.*entry.member = text;
+                return true;
+            }};
+}
+
+/** Describes the two input codes of one action in one scheme, such as bind_key_start. */
+Slot binding_slot(size_t scheme, size_t action) {
+    std::string name = scheme == 0 ? "bind_key_" : "bind_pad_";
+    for (const char *c = options_actions()[action]; *c != '\0'; ++c) {
+        name += static_cast<char>(*c >= 'A' && *c <= 'Z' ? *c - 'A' + 'a' : *c);
+    }
+    return {std::move(name),
+            [=](const TsOptions &options) { return join(options.bindings[scheme][action]); },
+            [=](TsOptions &options, const char *text) {
+                return split(text, options.bindings[scheme][action], 0, TsOptions::default_binding);
+            }};
+}
+
+/** Builds the slot of every option. */
+std::vector<Slot> build_slots() {
+    std::vector<Slot> all;
+    for (const auto &field : options_fields()) {
+        all.push_back(field_slot(field));
+    }
+    for (const auto &entry : options_texts()) {
+        all.push_back(text_slot(entry));
+    }
+    all.push_back({"devices", [](const TsOptions &options) { return join(options.devices); },
+                   [](TsOptions &options, const char *text) {
+                       return split(text, options.devices, -1, std::numeric_limits<int>::max());
+                   }});
+    all.push_back(
+        {"plugged", [](const TsOptions &options) { return join(options.plugged); },
+         [](TsOptions &options, const char *text) { return split(text, options.plugged, 0, 1); }});
+    for (size_t scheme = 0; scheme < TsOptions{}.bindings.size(); ++scheme) {
+        for (size_t action = 0; action < options_actions().size(); ++action) {
+            all.push_back(binding_slot(scheme, action));
+        }
+    }
+    return all;
+}
+
+/** Lists the slot of every option once. */
+const std::vector<Slot> &slots() {
+    static const std::vector<Slot> all = build_slots();
+    return all;
+}
+
+/** Reads the options out of the cvars of an engine. */
+TsOptions snapshot(const dfs::Engine &engine) {
+    TsOptions options;
+    for (const auto &slot : slots()) {
+        if (!slot.decode(options, engine.get(slot.name))) {
+            throw std::logic_error("The setting " + slot.name + " holds a bad value");
+        }
+    }
+    return options;
+}
+
+/** Marks a change that the store makes itself, so it does not hear its own echo. */
+class Busy {
+    bool &flag_;
+    const bool before_;
+
+  public:
+    /** Sets the mark. */
+    explicit Busy(bool &flag) : flag_(flag), before_(std::exchange(flag, true)) {}
+    /** Puts the mark back. */
+    ~Busy() {
+        flag_ = before_;
+    }
+    Busy(const Busy &) = delete;
+    Busy &operator=(const Busy &) = delete;
+};
+} // namespace
 
 /** Loads the named mod pack, or none when no name is given. Fails fast on a bad pack. */
 std::optional<dfs::ModPack> OptionsStore::select_mod(const std::filesystem::path &root,
-                                                     const char *name) {
-    if (!name) {
+                                                     const std::string &name) {
+    if (name.empty()) {
         return {};
     }
     auto pack = dfs::ModPack::load(root, name);
@@ -24,187 +176,121 @@ std::optional<dfs::ModPack> OptionsStore::select_mod(const std::filesystem::path
     return pack;
 }
 
-/** Describes one table field as a ranged cvar so one rule checks every write. */
-static dfs::Cvar cvar(const OptionsField &field) {
-    return {field.key, field.min, field.max, field.step};
+OptionsStore::OptionsStore(std::shared_ptr<dfs::Engine> engine, Apply apply, Restore restore)
+    : engine_(std::move(engine)), apply_(std::move(apply)), restore_(std::move(restore)) {
+    if (!engine_ || bool(apply_) != bool(restore_)) {
+        throw std::invalid_argument("Options need an engine, and apply requires restore");
+    }
+    const TsOptions defaults;
+    for (const auto &slot : slots()) {
+        engine_->declare(slot.name, slot.encode(defaults), [&slot](const char *text) {
+            TsOptions scratch;
+            return slot.decode(scratch, text);
+        });
+    }
+    effective_ = snapshot(*engine_);
+    engine_->observe(changed, this);
 }
 
-/** Accepts only the regions the disc layer knows, or none. */
-static bool valid_region(const std::string &region) {
-    return region.empty() || region == "us" || region == "eu";
+OptionsStore::~OptionsStore() {
+    engine_->unobserve(changed, this);
 }
 
-/** Accepts only binding codes from zero up to the default binding. */
-static bool valid_bindings(const decltype(TsOptions::bindings) &bindings) {
-    for (const auto &scheme : bindings) {
-        for (const auto &action : scheme) {
-            for (int code : action) {
-                if (code < 0 || code > TsOptions::default_binding) {
-                    return false;
-                }
-            }
-        }
-    }
-    return true;
-}
-
-/** Checks every field against its range, the device ids, the binding codes and the region. */
-static bool valid(const TsOptions &value) {
-    if (!valid_region(value.diag_region)) {
-        return false;
-    }
-    for (const auto &field : options_fields()) {
-        if (!cvar(field).accepts(value.*field.member)) {
-            return false;
-        }
-    }
-    for (int device : value.devices) {
-        if (device < -1) {
-            return false;
-        }
-    }
-    return valid_bindings(value.bindings);
-}
-
-/** Writes every option as one settings.json document. */
-std::string options_to_json(const TsOptions &options) {
-    json value = {{kDevicesKey, options.devices},
-                  {kPluggedKey, options.plugged},
-                  {kBindingsKey, options.bindings}};
-    for (const auto &field : options_fields()) {
-        value[field.key] = options.*field.member;
-    }
-    for (const auto &text : options_texts()) {
-        value[text.key] = options.*text.member;
-    }
-    return value.dump(2) + '\n';
-}
-
-/** Reads a whole number that fits an int, or throws out_of_range. */
-static void decode(const json &value, int &out) {
-    if (!value.is_number_integer() ||
-        (value.is_number_unsigned() && value.get<uint64_t>() > std::numeric_limits<int>::max())) {
-        throw std::out_of_range("Invalid settings integer");
-    }
-    auto number = value.get<int64_t>();
-    if (number < std::numeric_limits<int>::min() || number > std::numeric_limits<int>::max()) {
-        throw std::out_of_range("Invalid settings integer");
-    }
-    out = static_cast<int>(number);
-}
-/** Reads a text value, or throws out_of_range when the value is not a string. */
-static void decode(const json &value, std::string &out) {
-    if (!value.is_string()) {
-        throw std::out_of_range("Invalid settings text");
-    }
-    out = value.get<std::string>();
-}
-/** Reads a true or false value, and json throws when the value is not a boolean. */
-static void decode(const json &value, bool &out) {
-    out = value.get<bool>();
-}
-/** Reads a list of exactly N items, or throws out_of_range for any other length. */
-template <class T, size_t N> static void decode(const json &value, std::array<T, N> &out) {
-    if (!value.is_array() || value.size() != N) {
-        throw std::out_of_range("Invalid settings array");
-    }
-    for (size_t i = 0; i < N; ++i) {
-        decode(value.at(i), out[i]);
+/** Hears every cvar change of the engine. */
+void OptionsStore::changed(void *user, const MoTechCvar *, const char *) {
+    auto &store = *static_cast<OptionsStore *>(user);
+    if (!store.busy_) {
+        store.take_live_change();
     }
 }
 
-/** Reads settings.json text over the given options. Returns false and keeps them on any error. */
-bool options_from_json(const std::string &text, TsOptions &options) {
+/** Applies and saves a change that a console command made, or puts the old values back. */
+void OptionsStore::take_live_change() {
+    const Busy busy(busy_);
+    // MoTech calls this from C, so no exception may leave it.
     try {
-        const auto value = json::parse(text);
-        if (!value.is_object()) {
-            return false;
+        const auto next = snapshot(*engine_);
+        if (next == effective_) {
+            return;
         }
-        TsOptions parsed = options;
-        for (const auto &field : options_fields()) {
-            if (value.contains(field.key)) {
-                int number;
-                decode(value.at(field.key), number);
-                if (!cvar(field).set(parsed.*field.member, number)) {
-                    return false;
-                }
-            }
+        if (const auto refusal = commit(next); !refusal.empty()) {
+            (void)publish(effective_);
+            engine_->print(refusal);
         }
-        for (const auto &entry : options_texts()) {
-            if (value.contains(entry.key)) {
-                decode(value.at(entry.key), parsed.*entry.member);
-            }
-        }
-        if (value.contains(kDevicesKey)) {
-            decode(value.at(kDevicesKey), parsed.devices);
-        }
-        if (value.contains(kPluggedKey)) {
-            decode(value.at(kPluggedKey), parsed.plugged);
-        }
-        if (value.contains(kBindingsKey)) {
-            decode(value.at(kBindingsKey), parsed.bindings);
-        }
-        if (!valid(parsed)) {
-            return false;
-        }
-        options = parsed;
-        return true;
-    } catch (const std::exception &) {
-        return false;
+    } catch (const std::exception &error) {
+        (void)publish(effective_);
+        engine_->print(error.what());
     }
 }
 
-/** Opens the store over the user folder. Apply and restore come as a pair or not at all. */
-OptionsStore::OptionsStore(std::filesystem::path root, Apply apply, Restore restore)
-    : files_(root / dfs::user_dir_name), apply_(std::move(apply)), restore_(std::move(restore)) {
-    if (bool(apply_) != bool(restore_)) {
-        throw std::invalid_argument("Options apply requires restore");
-    }
+/** Writes the options into the cvars. False when a cvar refuses its value. */
+bool OptionsStore::publish(const TsOptions &options) {
+    const Busy busy(busy_);
+    return std::all_of(slots().begin(), slots().end(), [&](const Slot &slot) {
+        return engine_->set(slot.name, slot.encode(options));
+    });
 }
 
-/** Loads settings.json over the defaults and applies it. Returns the refusal, empty on success. */
-std::string OptionsStore::load(TsOptions defaults) {
-    std::string text;
-    auto result = files_.load("settings.json", text);
-    if (result == dfs::sys::Read::error) {
-        return "Cannot read settings.json";
-    }
-    if (result == dfs::sys::Read::ok && !options_from_json(text, defaults)) {
-        return "Invalid settings.json";
-    }
-    if (apply_) {
-        auto refusal = apply_(defaults, effective_);
-        if (!refusal.empty()) {
-            restore_(effective_);
-            return refusal;
-        }
-    }
-    effective_ = defaults;
-    return {};
-}
-
-/** Applies and saves a requested change, restoring the old state when either step fails. */
-std::string OptionsStore::request(const TsOptions &requested) {
-    if (!valid(requested)) {
-        return "Invalid settings value";
-    }
-    if (requested == effective_) {
+/** Applies options to the host, and restores the old state when the host refuses them. */
+std::string OptionsStore::apply(const TsOptions &next) {
+    if (!apply_) {
         return {};
     }
-    const auto data = options_to_json(requested);
-    if (apply_) {
-        auto refusal = apply_(requested, effective_);
-        if (!refusal.empty()) {
-            restore_(effective_);
-            return refusal;
-        }
+    auto refusal = apply_(next, effective_);
+    if (!refusal.empty()) {
+        restore_(effective_);
     }
-    if (!files_.save("settings.json", data)) {
+    return refusal;
+}
+
+/** Applies options that the cvars already hold and saves them. */
+std::string OptionsStore::commit(const TsOptions &next) {
+    if (auto refusal = apply(next); !refusal.empty()) {
+        return refusal;
+    }
+    if (!engine_->save()) {
         if (restore_) {
             restore_(effective_);
         }
-        return "Cannot save settings.json";
+        return "Cannot save config.cfg";
     }
-    effective_ = requested;
+    effective_ = next;
     return {};
+}
+
+std::string OptionsStore::load(const TsOptions &defaults) {
+    const Busy busy(busy_);
+    std::string refusal;
+    if (!publish(defaults)) {
+        refusal = "Invalid settings value";
+    } else {
+        const auto loaded = engine_->load();
+        if (loaded == dfs::ConfigLoad::Unreadable) {
+            refusal = "Cannot read config.cfg";
+        } else if (loaded == dfs::ConfigLoad::Invalid) {
+            refusal = "Invalid config.cfg";
+        }
+    }
+    const auto next = snapshot(*engine_);
+    if (refusal.empty()) {
+        refusal = apply(next);
+    }
+    if (!refusal.empty()) {
+        (void)publish(effective_);
+        return refusal;
+    }
+    effective_ = next;
+    return {};
+}
+
+std::string OptionsStore::request(const TsOptions &requested) {
+    if (requested == effective_) {
+        return {};
+    }
+    const Busy busy(busy_);
+    auto refusal = publish(requested) ? commit(requested) : "Invalid settings value";
+    if (!refusal.empty()) {
+        (void)publish(effective_);
+    }
+    return refusal;
 }

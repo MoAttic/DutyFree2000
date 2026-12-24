@@ -17,22 +17,26 @@ static std::string get(const fs::path &path) {
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
-// Settings are written to user/settings.json and survive a wiped or replaced packs/.
+static std::shared_ptr<dfs::Engine> open(const fs::path &install) {
+    return std::make_shared<dfs::Engine>(install / "user");
+}
+
+// Settings are written to user/config.cfg and survive a wiped or replaced packs/.
 static void settings_survive_pack_wipe(const fs::path &root) {
     const auto install = root / "write";
     dfs::write_pack(install / "packs" / "us-2.0", "us-2.0", "d");
-    OptionsStore store(install);
+    OptionsStore store(open(install));
     assert(store.load().empty());
     TsOptions next;
     next.music = 40;
     assert(store.request(next).empty());
-    assert(fs::is_regular_file(install / "user" / "settings.json"));
-    assert(!fs::exists(install / "settings.json"));
-    assert(!fs::exists(install / "packs" / "us-2.0" / "settings.json"));
+    assert(fs::is_regular_file(install / "user" / "config.cfg"));
+    assert(!fs::exists(install / "config.cfg"));
+    assert(!fs::exists(install / "packs" / "us-2.0" / "config.cfg"));
 
     fs::remove_all(install / "packs");
     dfs::write_pack(install / "packs" / "eu-1.0", "eu-1.0", "e");
-    OptionsStore reopened(install);
+    OptionsStore reopened(open(install));
     assert(reopened.load().empty() && reopened.effective().music == 40);
 }
 
@@ -48,7 +52,7 @@ static void user_mods_only(const fs::path &root) {
     fs::create_directories(user / "mods/not a name");
 
     dfs::PackLayers layers(pack, user);
-    assert(layers.layers().size() == 2 && layers.layers().back() == user / "mods/alpha");
+    assert((layers.layers() == std::vector<std::string>{"base", "alpha"}));
     assert(get(*layers.resolve("textures/a.png")) == "user-alpha");
     assert(!layers.resolve("textures/only-pack.png"));
 
@@ -67,24 +71,29 @@ static void user_mods_only(const fs::path &root) {
     assert(refused);
 }
 
-// Settings left in a pack folder or the root are never read or touched.
+// Settings left in a pack folder or the root and the older settings.json are never read or touched.
 static void no_fallback(const fs::path &root) {
     TsOptions saved;
     saved.music = 35;
-    const auto text = options_to_json(saved);
+    OptionsStore first(open(root / "first"));
+    assert(first.request(saved).empty());
+    const auto text = get(root / "first/user/config.cfg");
+    const std::string json = "{\"music\": 35}";
 
     for (const char *where : {"", "packs/us-2.0", "us-2.0"}) {
         const auto install = root / (std::string("old-") + (*where ? where : "root"));
         dfs::write_pack(install / where, "us-2.0", "d");
-        put(install / where / "settings.json", text);
-        OptionsStore store(install);
+        put(install / where / "config.cfg", text);
+        put(install / "user/settings.json", json);
+        OptionsStore store(open(install));
         assert(store.load().empty() && store.effective().music == TsOptions{}.music);
 
         auto changed = saved;
         changed.music = 10;
         assert(store.request(changed).empty());
-        assert(get(install / where / "settings.json") == text);
-        assert(get(install / "user" / "settings.json") == options_to_json(changed));
+        assert(get(install / where / "config.cfg") == text);
+        assert(get(install / "user/settings.json") == json);
+        assert(get(install / "user/config.cfg").find("seta music \"10\"") != std::string::npos);
     }
 }
 

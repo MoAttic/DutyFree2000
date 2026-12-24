@@ -318,6 +318,31 @@ void test_real_binary_no_dialog_exit_3(const fs::path &binary, const fs::path &r
     assert(r2.stderr_data.find("shimmy") == std::string::npos);
 }
 
+// The shipped binary boots its engine from config.cfg and mounts a mod through the pack rules.
+void test_real_binary_runs_engine(const fs::path &binary, const fs::path &root) {
+    const fs::path data = root / "engine-xdg";
+    const fs::path user = data / "TimeSplitters/Recomp/user";
+    const fs::path mod = user / "mods/alpha";
+    fs::create_directories(mod / "pak");
+    std::ofstream(user / "config.cfg")
+        << "seta diag_headless 1\nseta g_rngSeed 1311768467294899695\n";
+    std::ofstream(mod / "mod.json") << R"({"name":"alpha"})";
+    std::ofstream(mod / "pak/misc.pak") << "x";
+    EnvGuard guard_xdg("XDG_DATA_HOME");
+    guard_xdg.set(data.string());
+    const std::vector<std::string> launch = {binary.string(), "--mod", "alpha", "absent.elf"};
+    const auto booted = df::run_process(launch, root);
+    assert(booted.exit_code == 1);
+    assert(booted.stderr_data.find("rng seed 1311768467294899695\n") != std::string::npos);
+    assert(booted.stderr_data.find("guest rng pinned to ") != std::string::npos);
+    assert(booted.stderr_data.find("cannot read absent.elf") != std::string::npos);
+    std::ofstream(mod / "pak/BIG.PAK") << "x";
+    const auto refused = df::run_process(launch, root);
+    assert(refused.exit_code == 1);
+    assert(refused.stderr_data.find("alpha/pak/BIG.PAK is not a lowercase pack path") !=
+           std::string::npos);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -333,6 +358,7 @@ int main(int argc, char **argv) {
     test_readonly_xdg_data_dirs_and_memcards(root);
     test_first_run_gui_wiring(root);
     test_real_binary_no_dialog_exit_3(binary, root);
+    test_real_binary_runs_engine(binary, root);
 
     fs::remove_all(root);
     return 0;

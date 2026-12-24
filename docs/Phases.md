@@ -72,7 +72,8 @@ last line counts audio underruns. `frame_timing_test` runs it on the disc in `DF
 These stand under the Phase 4 tick clock and every replay. Widescreen and frame rate unlock belong here.
 
 - Milestone A, one seedable random seam. Every draw and reseed of the game generator goes through
-  `code/game/g_rng.h`. `game_rng_pin` pins the seed, so a test replays the same draws. Done. The promoted dispatch
+  `code/game/g_rng.h`. The cvar `g_rngSeed` pins
+  the seed through MoTech, so a run replays the same draws. Done. The promoted dispatch
   (`newrndseed`, `newrnd`, `newrnd2`) calls the seam, proven by `game_native_util_test`. Interpreted guest draws
   stay outside it until promoted.
 - Milestone B, one timing module. Every wait, frame cap, unlock and menu period goes through `code/sys/sys_time.h`.

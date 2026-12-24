@@ -8,12 +8,17 @@
 #include "sys/sys_time.h"
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 
 struct TsOptions;
 enum class OptionsContext;
 enum class OptionsKey;
+
+namespace dfs {
+class Engine;
+}
 
 namespace dfs::renderer {
 /** A finished guest frame: the display the GS bridge named on the GPU and the size the guest drew
@@ -117,6 +122,8 @@ struct Host {
 };
 /** Installs the host callbacks. Call before the first present. */
 void configure(Host host);
+/** Lends the engine whose cvars hold the options. Call before the first present. */
+void use_engine(std::shared_ptr<Engine> engine);
 /** Shows one guest frame: opens the display on the first call, runs the options menu when it is
  *  open, paces the gameplay frame cap and hands the frame to the presenter. */
 void present(Frame frame);

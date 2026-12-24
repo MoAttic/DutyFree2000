@@ -108,7 +108,7 @@ add_executable(boot_test shim/boot/main.cpp tests/boot_guest.cpp)
 dfs_house(boot_test)
 target_link_libraries(boot_test PRIVATE dfs_shim df_elf df_shimmy)
 dfs_tool_test(boot_runner $<TARGET_FILE:boot_test>)
-# The boot fixtures write the diagnostics they need into a scratch settings.json.
+# The boot fixtures write the diagnostics they need into a scratch config.cfg.
 target_link_libraries(boot_runner_test PRIVATE dfs_options)
 # The booted program never calls SDL_Quit, so SDL keeps the environment strings it cached. The
 # suppression names only that cache.
@@ -140,7 +140,7 @@ foreach(name IN ITEMS pad options_menu)
   dfs_adapter_test(${name} dfs_options shim/iop/pad.cpp)
 endforeach()
 dfs_adapter_test(diagnostics dfs_options)
-add_test(NAME diagnostics COMMAND diagnostics_test)
+add_test(NAME diagnostics COMMAND diagnostics_test "${CMAKE_CURRENT_BINARY_DIR}")
 dfs_adapter_test(menu_pointer dfs_options)
 add_test(NAME menu_pointer COMMAND menu_pointer_test "${CMAKE_CURRENT_BINARY_DIR}/menu-pointer-profile")
 dfs_adapter_test(sound dfs_client shim/iop/sound.cpp)
@@ -349,7 +349,7 @@ endif()
 set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
   installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
-  core_files audio_skew mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
+  core_files diagnostics audio_skew mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
   window_input r5900_interp gpu_cost gpu_gl_parity)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the

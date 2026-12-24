@@ -23,7 +23,7 @@ static void write_file(const fs::path &file, std::string_view bytes) {
 static void manifests(const fs::path &root) {
     assert(ModPack::discover(root).empty());
     for (auto name :
-         {"", ".", "..", "/absolute", "../x", "a/b", "x\\y", "-flag", "a.b", "a b", "c:x"})
+         {"", ".", "..", "/absolute", "../x", "a/b", "x\\y", "Upper", "a.b", "a b", "c:x"})
         assert(!ModPack::load(root, name) && !dfs::valid_mod_name(name));
     assert(dfs::valid_mod_name(std::string(64, 'a')));
     assert(!dfs::valid_mod_name(std::string(65, 'a')));
@@ -40,13 +40,13 @@ static void manifests(const fs::path &root) {
     assert(!ModPack::load(root, "bad"));
     write_file(root / "bad/mod.json", valid + std::string(4096, ' '));
     write_file(root / "z/mod.json", R"({"name":"z"})");
-    write_file(root / "A_1-x/mod.json", R"( { "name" : "A_1-x" } )");
+    write_file(root / "a_1-x/mod.json", R"( { "name" : "a_1-x" } )");
     fs::create_directory_symlink("z", root / "alias");
     fs::create_directory(root / "link");
     write_file(root / "outside", R"({"name":"link"})");
     fs::create_symlink("../outside", root / "link/mod.json");
-    assert((ModPack::discover(root) == std::vector<std::string>{"A_1-x", "z"}));
-    assert(!OptionsStore::select_mod(root, nullptr));
+    assert((ModPack::discover(root) == std::vector<std::string>{"a_1-x", "z"}));
+    assert(!OptionsStore::select_mod(root, ""));
     try {
         OptionsStore::select_mod(root, "bad");
         assert(false);
@@ -55,7 +55,7 @@ static void manifests(const fs::path &root) {
 }
 
 static ModPack selection(const fs::path &root) {
-    char elf[] = "program", names[] = "symbols", disc[] = "disc", flag[] = "--mod", mod[] = "A_1-x";
+    char elf[] = "program", names[] = "symbols", disc[] = "disc", flag[] = "--mod", mod[] = "a_1-x";
     char invalid[] = "../escape";
     char *args[]{flag, mod, elf, names, disc};
     auto launch = dfs::parse_command(args);
@@ -68,6 +68,16 @@ static ModPack selection(const fs::path &root) {
         tail[2] = arg;
         assert(!dfs::parse_command({tail, 3}));
     }
+    // A file that no lookup could ask for is refused by name.
+    write_file(root / mod / "PAK/BIG.PAK", "x");
+    std::string refusal;
+    try {
+        OptionsStore::select_mod(root, mod);
+    } catch (const std::invalid_argument &error) {
+        refusal = error.what();
+    }
+    assert(refusal.find("a_1-x/PAK/BIG.PAK") != refusal.npos);
+    fs::remove_all(root / mod / "PAK");
     auto pack = OptionsStore::select_mod(root, launch->mod);
     assert(pack && pack->name() == mod && !pack->lookup("mod.json"));
     return *pack;
@@ -144,7 +154,7 @@ static void image(const fs::path &dir, const ModPack &pack) {
     }
     bytes.replace(18 * 2048, 4, "disc");
     write_file(dir / "base.iso", bytes);
-    write_file(dir / "mods" / pack.name() / "ITEM", "loose");
+    write_file(dir / "mods" / pack.name() / "item", "loose");
     assert(cd_open((dir / "base.iso").c_str(), lookup_of(pack)));
     uint32_t size, sector;
     uint8_t data[2048];

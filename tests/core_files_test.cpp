@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The profile file store on the real disk: missing, nested, binary and refused paths.
+// The MoTech file table and the settings file on the real disk: missing, large, linked and refused.
 #include "qcommon/com_public.h"
 #include <cassert>
 #include <cstdlib>
@@ -7,20 +7,71 @@
 #include <string>
 #include <string_view>
 
+namespace fs = std::filesystem;
+
+/** Reads a file through the table. Returns the status and fills the text on success. */
+static int read(const MoTechFs &table, const char *path, size_t max, std::string &out) {
+    void *data = nullptr;
+    size_t size = 0;
+    const int status = table.read(table.self, path, max, &data, &size);
+    if (status == MOTECH_OK) {
+        assert(static_cast<const char *>(data)[size] == '\0');
+        out.assign(static_cast<const char *>(data), size);
+        std::free(data);
+    }
+    return status;
+}
+
+static void table_checks(const fs::path &root) {
+    const dfs::sys::HostFs files(root);
+    const MoTechFs &table = *files.table();
+    std::string out = "prior";
+    assert(read(table, "file", 9, out) == MOTECH_ERR_NOT_FOUND && out == "prior");
+    assert(table.write(table.self, "file", "a\0b", 3) == MOTECH_OK);
+    assert(read(table, "file", 3, out) == MOTECH_OK && out == std::string("a\0b", 3));
+    assert(read(table, "file", 2, out) == MOTECH_ERR_FORMAT);
+    assert(table.write(table.self, "file", "", 0) == MOTECH_OK);
+    assert(read(table, "file", 0, out) == MOTECH_OK && out.empty());
+    assert(table.mkdir(table.self, "dir") == MOTECH_OK && table.mkdir(table.self, "dir") == 0);
+    assert(table.mkdir(table.self, "file") == MOTECH_ERR_IO);
+    assert(table.kind(table.self, "dir") == MOTECH_FS_DIR);
+    assert(table.write(table.self, "dir", "x", 1) == MOTECH_ERR_IO);
+    assert(read(table, "dir", 9, out) == MOTECH_ERR_IO);
+    // A link is seen as a link and never read or replaced.
+    fs::create_symlink("file", root / "link");
+    assert(table.kind(table.self, "link") == MOTECH_FS_SYMLINK);
+    assert(read(table, "link", 9, out) == MOTECH_ERR_INVALID);
+    assert(table.write(table.self, "link", "x", 1) == MOTECH_ERR_INVALID);
+    assert(!motech_fs_contained(&table, ".", "link/below"));
+    int count = 0;
+    auto visit = [](void *user, const char *) {
+        ++*static_cast<int *>(user);
+        return 0;
+    };
+    assert(table.list(table.self, ".", visit, &count) == MOTECH_OK && count == 3);
+    assert(table.list(table.self, "absent", visit, &count) == MOTECH_ERR_NOT_FOUND);
+    assert(table.remove_all(table.self, "dir") == MOTECH_OK && !fs::exists(root / "dir"));
+}
+
+static void config_checks(const fs::path &user) {
+    dfs::Engine engine(user);
+    engine.declare("volume", "5", [](const char *text) { return *text != 'x'; });
+    assert(engine.load() == dfs::ConfigLoad::Missing);
+    assert(engine.set("volume", "7") && engine.save());
+    assert(engine.set("volume", "8") && engine.load() == dfs::ConfigLoad::Ok);
+    assert(std::string_view(engine.get("volume")) == "7");
+    assert(dfs::sys::write_atomic(user / "config.cfg", "seta volume x\n"));
+    assert(engine.load() == dfs::ConfigLoad::Invalid);
+    fs::remove(user / "config.cfg");
+    fs::create_symlink("elsewhere", user / "config.cfg");
+    assert(engine.load() == dfs::ConfigLoad::Unreadable && !engine.save());
+}
+
 int main() {
-    using namespace dfs;
     char dir[] = "profile.XXXXXX";
     assert(mkdtemp(dir));
-    Files files(std::filesystem::path(dir) / "user");
-    std::string out = "prior";
-    assert(files.load("file", out) == sys::Read::missing && out == "prior");
-    assert(!files.save("../outside", "x") && !files.save("", "x"));
-    assert(files.load(".", out) == sys::Read::error);
-    assert(files.save("file", std::string_view("a\0b", 3)));
-    assert(files.load("file", out) == sys::Read::ok && out == std::string("a\0b", 3));
-    assert(files.save("file", "") && files.load("file", out) == sys::Read::ok && out.empty());
-    assert(!Files(dir).save("user", "cannot replace directory"));
-    assert(!Files(std::filesystem::path(dir) / "user/file").save("nested", "x"));
-    assert(std::filesystem::remove_all(dir) == 3);
+    table_checks(dir);
+    config_checks(fs::path(dir) / "user");
+    fs::remove_all(dir);
     return 0;
 }

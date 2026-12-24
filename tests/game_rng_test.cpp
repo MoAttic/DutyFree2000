@@ -5,6 +5,7 @@
 #include "g_util.h"
 #include <cassert>
 #include <cstdio>
+#include <motech/shared_random.h>
 #include <vector>
 
 static std::vector<uint32_t> run(uint32_t value, int n) {
@@ -38,13 +39,26 @@ static int test_main() {
     // clock said.
     uint32_t pinned = 0;
     assert(!game_rng_pinned(&pinned));
-    game_rng_pin(1234);
-    assert(game_rng_pinned(&pinned) && pinned == 1234);
-    assert(run(99, 500) == first);
-    assert(run(0xFFFFFFFFu, 500) == first);
-    game_rng_unpin();
+    game_rng_reseed(0x1234567890ABCDEF, 1);
+    assert(game_rng_pinned(&pinned));
+    const auto seeded = run(99, 500);
+    assert(seeded == run(0xFFFFFFFFu, 500) && seeded != first);
+    // The value is the keyed draw of the Shared record, so any host can derive it.
+    MoTechSharedRandom shared;
+    motech_shared_random_start(&shared, 0x1234567890ABCDEF);
+    MoTechRng guest = motech_shared_random_keyed(&shared, 0, 0, 1);
+    assert(pinned == motech_rng_next_u32(&guest));
+    // The Local stream replays with the run seed and leaves the guest draws alone.
+    const uint32_t local = game_rng_local();
+    assert(game_rng_local() != local && run(1, 500) == seeded);
+    game_rng_reseed(0x1234567890ABCDEF, 1);
+    assert(game_rng_local() == local);
+    game_rng_reseed(99, 1);
+    assert(run(99, 500) != seeded);
+    // A run without a chosen seed lets the guest seed itself.
+    game_rng_reseed(0x1234567890ABCDEF, 0);
     assert(!game_rng_pinned(nullptr));
-    assert(run(99, 500) != first);
+    assert(run(1234, 500) == first);
 
     // Draws are counted through the seam.
     const uint64_t before = game_rng_draws();

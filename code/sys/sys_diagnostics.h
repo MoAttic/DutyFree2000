@@ -16,8 +16,6 @@ struct Diagnostics {
          pad_debug = false, audio_stats = false;
     bool vu1_interpret_only = false;
     std::string vu1_capture_dir, region, pad_profile, memory_card_dir;
-    uint32_t rng_seed = 0;
-    bool rng_pinned = false;
     uint64_t checkpoint_limit = 0; /**< Zero runs without a limit. */
     bool native_promote = true;
 };

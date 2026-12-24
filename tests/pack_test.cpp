@@ -58,7 +58,7 @@ static void layer_checks(const fs::path &root) {
     put(user / "mods/not a name/textures/a.png", "bad");
 
     dfs::PackLayers layers(pack, user);
-    assert(layers.layers().size() == 5 && layers.layers()[0] == pack);
+    assert((layers.layers() == std::vector<std::string>{"base", "a-one", "b-two", "alpha", "zed"}));
     auto text = [&](std::string_view path) {
         auto found = layers.resolve(path);
         return found ? get(*found) : std::string("none");
@@ -69,6 +69,10 @@ static void layer_checks(const fs::path &root) {
     assert(text("textures/mod-only.png") == "alpha");
     assert(text("textures/missing.png") == "none");
     assert(text("../escape") == "none" && text("/etc/passwd") == "none");
+    // A pack path is lowercase, and a link inside a layer never counts as a file.
+    assert(text("textures/A.png") == "none");
+    fs::create_symlink("a.png", user / "mods/zed/textures/only-base.png");
+    assert(text("textures/only-base.png") == "base");
     // The same tree resolves the same way every time.
     dfs::PackLayers again(pack, user);
     assert(again.layers() == layers.layers());

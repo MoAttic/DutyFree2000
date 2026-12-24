@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 namespace dfs::renderer {
@@ -44,6 +45,7 @@ struct PadMemory {
 /** Everything the present loop keeps between frames, in one place. */
 struct Session {
     Host host{};
+    std::shared_ptr<Engine> engine;
     std::unique_ptr<OptionsStore> store;
     std::unique_ptr<OptionsMenu> menu;
     TsOptions defaults;
@@ -493,17 +495,17 @@ void restore_options(const TsOptions &previous) {
     host_options_restored(s);
 }
 
-/** Loads the options from the preferences folder and builds the menu over them. */
+/** Loads the options from the engine and builds the menu over them. */
 void init_options(Session &s) {
-    const auto directory = sys::preferences();
-    if (directory.empty()) {
-        (void)std::fprintf(stderr, "Settings directory is unavailable\n");
-        return;
+    if (!s.engine) {
+        throw std::logic_error("The renderer opened without an engine");
     }
-    s.store = std::make_unique<OptionsStore>(directory, apply_options, restore_options);
+    s.store = std::make_unique<OptionsStore>(s.engine, apply_options, restore_options);
     s.menu = std::make_unique<OptionsMenu>(*s.store);
     TsOptions defaults;
     defaults.base_version = s.host.version;
+    // The run already drew from its seed, so the reload must not pass through another one.
+    defaults.rng_seed = s.store->effective().rng_seed;
     s.menu->error(s.store->load(defaults));
     gs_gpu_set_scale_percent(presentation(s.store->effective()).render_scale);
     host_options_ready(s);
@@ -615,6 +617,11 @@ void open_session(Session &s, Frame frame) {
 /** Installs the host callbacks. */
 void configure(Host callbacks) {
     session().host = callbacks;
+}
+
+/** Keeps the engine for the options, which open with the first frame. */
+void use_engine(std::shared_ptr<Engine> engine) {
+    session().engine = std::move(engine);
 }
 
 /** Shows a frame: the one loop of every host. It opens the display, opens or runs the menu, holds

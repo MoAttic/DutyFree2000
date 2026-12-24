@@ -119,8 +119,6 @@ static const std::vector<OptionsField> &diagnostics_fields() {
         TOGGLE(Diagnostics, diag_pad_debug, "Pad Debug", 0),
         TOGGLE(Diagnostics, diag_audio_stats, "Audio Stats", 0),
         TOGGLE(Diagnostics, diag_vu1_interpret_only, "VU1 Interpreter Only", 0),
-        RANGE(Diagnostics, diag_rng_seed, "RNG Seed", 0, 0, kMaxInt, 1),
-        TOGGLE(Diagnostics, diag_rng_pinned, "Pin RNG Seed", 0),
         RANGE(Diagnostics, diag_checkpoint_limit, "Checkpoint Limit", 0, 0, kMaxInt, 1000000),
         TOGGLE(Diagnostics, diag_native_promote, "Native Promotion", 1),
     };
@@ -130,7 +128,7 @@ static const std::vector<OptionsField> &diagnostics_fields() {
 #undef CHOICE
 #undef RANGE
 
-/** Lists every numeric and choice setting once, so the menu and settings.json cannot drift. */
+/** Lists every numeric and choice setting once, so the menu and the cvars cannot drift. */
 const std::vector<OptionsField> &options_fields() {
     static const std::vector<OptionsField> fields = [] {
         std::vector<OptionsField> all;
@@ -143,9 +141,10 @@ const std::vector<OptionsField> &options_fields() {
     return fields;
 }
 
-/** Lists the text settings that only settings.json can change. */
+/** Lists the text settings that only the console and the settings file can change. */
 const std::vector<OptionsText> &options_texts() {
     static const std::vector<OptionsText> texts = {
+        {"g_rngSeed", &TsOptions::rng_seed},
         {"diag_capture_dir", &TsOptions::diag_capture_dir},
         {"diag_gs_log", &TsOptions::diag_gs_log},
         {"diag_call_trace", &TsOptions::diag_call_trace},
@@ -181,8 +180,6 @@ dfs::sys::Diagnostics diagnostics_of(const TsOptions &options) {
     out.region = options.diag_region;
     out.pad_profile = options.diag_pad_profile;
     out.memory_card_dir = options.diag_memory_card_dir;
-    out.rng_seed = static_cast<uint32_t>(options.diag_rng_seed);
-    out.rng_pinned = options.diag_rng_pinned != 0;
     out.checkpoint_limit = static_cast<uint64_t>(options.diag_checkpoint_limit);
     out.native_promote = options.diag_native_promote != 0;
     return out;

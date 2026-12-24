@@ -50,19 +50,15 @@ struct Frames {
     unsigned long long interval_p99_us = 0;
 };
 
-/** Writes the settings.json the real binary reads from its scratch preferences directory. The run
+/** Writes the config.cfg the real binary reads from its scratch preferences directory. The run
  *  is realtime with a window, and the telemetry report ends it after the given fields. */
 void write_scratch_settings(const std::filesystem::path &scratch, size_t fields) {
     TsOptions options;
     options.diag_realtime = 1;
     options.diag_headless = 0;
     options.diag_telemetry_fields = int(fields);
-    const auto user = scratch / "xdg" / "TimeSplitters" / "Recomp" / "user";
-    std::filesystem::create_directories(user);
-    std::ofstream file(user / "settings.json", std::ios::trunc);
-    file << options_to_json(options);
-    file.close();
-    assert(file);
+    OptionsStore store(std::make_shared<dfs::Engine>(scratch / "xdg/TimeSplitters/Recomp/user"));
+    assert(store.request(options).empty());
 }
 
 /** Reads the interval p99 and the rate out of a frames line. */

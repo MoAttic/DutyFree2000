@@ -60,17 +60,16 @@ int main(int argc, char **argv) {
     fs::create_directories(work);
     fs::path prog = work / "program.elf";
 
-    // The boot reads its diagnostics from the settings.json of its scratch preferences. The
+    // The boot reads its diagnostics from the config.cfg of its scratch preferences. The
     // fixtures run headless and keep the small synthetic tables, so promotion is off.
     TsOptions options;
     options.diag_headless = 1;
     options.diag_native_promote = 0;
+    options.rng_seed = "7";
     const fs::path user = work / "xdg" / "TimeSplitters" / "Recomp" / "user";
-    fs::create_directories(user);
     {
-        std::ofstream settings(user / "settings.json", std::ios::trunc);
-        settings << options_to_json(options);
-        assert(settings);
+        OptionsStore store(std::make_shared<dfs::Engine>(user));
+        assert(store.request(options).empty());
     }
     const std::string data_home = "XDG_DATA_HOME=" + (work / "xdg").string();
     const std::string home = "HOME=" + (work / "home").string();
@@ -89,8 +88,18 @@ int main(int argc, char **argv) {
         out.close();
         auto r = df::run_process({"env", data_home, home, exe, prog.filename().string()}, work);
         assert(r.exit_code == expected_code);
+        // The engine boots first, and its seed cvar reaches the generator of the guest.
+        assert(r.stderr_data.find("rng seed 7\n") != std::string::npos);
+        assert(r.stderr_data.find("guest rng pinned to ") != std::string::npos);
     }
     assert(df::run_process({"env", data_home, home, exe}, work).exit_code == 2);
+    // A settings file with a bad value, or one that is no console script, stops the boot.
+    for (const char *bad : {"seta diag_headless 2\n", "{\"diag_headless\": 1}\n"}) {
+        std::ofstream(user / "config.cfg", std::ios::trunc) << bad;
+        auto r = df::run_process({"env", data_home, home, exe, prog.filename().string()}, work);
+        assert(r.exit_code == 1);
+        assert(r.stderr_data.find("Invalid config.cfg") != std::string::npos);
+    }
     fs::remove_all(work);
     return 0;
 }

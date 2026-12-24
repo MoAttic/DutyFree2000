@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Headless boot of the recompiled program. See qcommon for launch syntax.
+#include "boot/game_mod.h"
 #include "client/snd_public.h"
 #include "df_elf.h"
 #include "g_math.h"
-#include "g_rng.h"
 #include "iop/audio_disc.h"
 #include "iop/cd.h"
 #include "iop/mc.h"
@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <signal.h>
 #include <stdexcept>
@@ -302,15 +303,20 @@ static dfs::renderer::ReturnToParent guest_options_page(OptionsContext context) 
 }
 #endif
 
-/** Loads settings.json once and installs the diagnostics every shim reads. Fails fast on a bad
- *  file. */
-static bool install_diagnostics() {
+/** Creates the engine over the user folder, or nothing when the host has no such folder. */
+static std::shared_ptr<dfs::Engine> open_engine() {
     const auto root = dfs::sys::preferences();
     if (root.empty()) {
         (void)std::fprintf(stderr, "Settings directory is unavailable\n");
-        return false;
+        return nullptr;
     }
-    OptionsStore store(root);
+    return std::make_shared<dfs::Engine>(root / dfs::user_dir_name);
+}
+
+/** Runs the settings file once and installs the diagnostics every shim reads. Fails fast on a bad
+ *  file. */
+static bool install_diagnostics(const std::shared_ptr<dfs::Engine> &engine) {
+    OptionsStore store(engine);
     if (const auto error = store.load(); !error.empty()) {
         (void)std::fprintf(stderr, "%s\n", error.c_str());
         return false;
@@ -330,10 +336,10 @@ static CdModLookup selected_mod(const dfs::Launch &args) {
 }
 
 /** Reads the program file and copies its loadable segments into guest memory. */
-static std::optional<df::Elf> load_program(const char *path, std::vector<uint8_t> &ram) {
+static std::optional<df::Elf> load_program(const std::string &path, std::vector<uint8_t> &ram) {
     std::string image;
     if (dfs::sys::read_file(path, image) != dfs::sys::Read::ok) {
-        (void)std::fprintf(stderr, "cannot read %s\n", path);
+        (void)std::fprintf(stderr, "cannot read %s\n", path.c_str());
         return std::nullopt;
     }
     df::Elf elf(std::vector<uint8_t>(image.begin(), image.end()));
@@ -363,11 +369,13 @@ static void start_devices(const dfs::sys::Diagnostics &diag) {
 }
 
 /** Hands the renderer the guest hooks of the options menu and opens it headless on request. */
-static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &diag) {
+static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &diag,
+                               [[maybe_unused]] std::shared_ptr<dfs::Engine> engine) {
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     if (diag.headless) {
         dfs::renderer::open_headless();
     }
+    dfs::renderer::use_engine(std::move(engine));
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
                               mc_set_slots, [] { audio_host_open(); }, guest_options_page,
                               guest_in_gameplay, dfs_viewSet});
@@ -375,13 +383,12 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
 }
 
 /** Picks the region of the disc from the settings or the name of the program. */
-static void select_region(const dfs::sys::Diagnostics &diag, const char *program) {
+static void select_region(const dfs::sys::Diagnostics &diag, const std::string &program) {
     if (!diag.region.empty()) {
         cd_set_region(diag.region.c_str());
         return;
     }
-    if (std::strcmp(game_version(), "eu") == 0 ||
-        (program && std::strstr(program, "SLES_") != nullptr)) {
+    if (std::strcmp(game_version(), "eu") == 0 || program.find("SLES_") != program.npos) {
         cd_set_region("eu");
     }
 }
@@ -389,11 +396,11 @@ static void select_region(const dfs::sys::Diagnostics &diag, const char *program
 /** Opens the disc image and loads the canonical font from it. False when the disc will not open. */
 static bool open_disc([[maybe_unused]] const std::vector<uint8_t> &ram, const dfs::Launch &args,
                       CdModLookup mod) {
-    if (!args.disc) {
+    if (args.disc.empty()) {
         return true;
     }
-    if (!cd_open(args.disc, std::move(mod))) {
-        (void)std::fprintf(stderr, "cannot open the disc %s\n", args.disc);
+    if (!cd_open(args.disc.c_str(), std::move(mod))) {
+        (void)std::fprintf(stderr, "cannot open the disc %s\n", args.disc.c_str());
         return false;
     }
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
@@ -402,12 +409,8 @@ static bool open_disc([[maybe_unused]] const std::vector<uint8_t> &ram, const df
     return true;
 }
 
-/** Applies the pinned seed, the call trace and the checkpoint limit of the diagnostics. */
+/** Applies the call trace and the checkpoint limit of the diagnostics. */
 static void apply_run_limits(const dfs::sys::Diagnostics &diag) {
-    // A pinned seed fixes every reseed of the game generator so a run replays the same draws.
-    if (diag.rng_pinned) {
-        game_rng_pin(diag.rng_seed);
-    }
     if (!diag.call_trace.empty()) {
         shim_set_calltrace(diag.call_trace.c_str(), kCallTraceCalls);
     }
@@ -416,9 +419,11 @@ static void apply_run_limits(const dfs::sys::Diagnostics &diag) {
 
 /** Boots the program the launch names and returns the exit status. */
 static int boot(const dfs::Launch &args) {
-    if (!install_diagnostics()) {
+    const auto engine = open_engine();
+    if (!engine || !install_diagnostics(engine)) {
         return 1;
     }
+    engine->boot(kGameId, game_mod());
     CdModLookup mod = selected_mod(args);
     std::vector<uint8_t> ram(PS2_RAM_SIZE);
     const auto elf = load_program(args.elf, ram);
@@ -432,8 +437,8 @@ static int boot(const dfs::Launch &args) {
     if (!game) {
         throw std::runtime_error("Cannot register guest handlers");
     }
-    if (args.names && std::strcmp(args.names, "-") != 0) {
-        shim_load_names(args.names);
+    if (!args.names.empty() && args.names != "-") {
+        shim_load_names(args.names.c_str());
     }
     k_init();
     struct KernelSession {
@@ -449,7 +454,7 @@ static int boot(const dfs::Launch &args) {
             audio_shutdown();
         }
     } audio;
-    configure_renderer(diag);
+    configure_renderer(diag, engine);
     select_region(diag, args.elf);
     if (!open_disc(ram, args, std::move(mod))) {
         return 1;

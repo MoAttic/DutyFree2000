@@ -1,33 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Mod packs: name rules, manifest checking, discovery and loose file lookup.
+// Mod packs: manifest checking, discovery and loose file lookup over the MoTech pack rules.
 #include "com_mod.h"
+#include "com_fs.h"
 #include <algorithm>
-#include <cstring>
 #include <nlohmann/json.hpp>
+#include <stdexcept>
+#include <system_error>
 
 namespace dfs {
 namespace fs = std::filesystem;
 
 namespace {
-constexpr size_t kModNameMax = 64;
 constexpr size_t kManifestMaxBytes = 4096;
-
-/** True for an ASCII letter or digit. */
-bool alnum(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-}
-
-/** Reads the manifest into text. False when it is too long, unreadable or holds a zero byte. */
-bool read_manifest(std::FILE *file, std::string &text) {
-    std::array<char, kManifestMaxBytes + 1> bytes{};
-    const auto size = std::fread(bytes.data(), 1, bytes.size(), file);
-    if (size == bytes.size() || std::ferror(file) != 0 ||
-        std::memchr(bytes.data(), 0, size) != nullptr) {
-        return false;
-    }
-    text.assign(bytes.data(), size);
-    return true;
-}
+constexpr const char *kManifestName = "mod.json";
 
 /** True when the manifest is a flat object whose only key is name and it equals the pack name. */
 bool manifest_names(const std::string &text, const std::string &name) {
@@ -50,50 +35,60 @@ bool manifest_names(const std::string &text, const std::string &name) {
     }
 }
 
-/** True when the pack loads. A refused link or unreadable pack does not hide its siblings. */
+/** Throws and names the first file whose path no lookup could ever ask for. */
+void require_pack_paths(const Vfs &files, const std::string &name) {
+    for (const auto &path : files.list()) {
+        if (!motech_pack_path_valid(path.c_str())) {
+            throw std::invalid_argument("Mod file " + name + "/" + path +
+                                        " is not a lowercase pack path. Rename it.");
+        }
+    }
+}
+
+/** True when the pack loads. A bad pack does not hide its siblings. */
 bool loads(const fs::path &root, const std::string &name) {
     try {
         return ModPack::load(root, name).has_value();
-    } catch (const std::system_error &) {
+    } catch (const std::exception &) {
         return false;
     }
+}
+
+/** Turns a disc path into the lowercase form that packs use. */
+std::string pack_path(std::string_view path) {
+    std::string out(path);
+    std::transform(out.begin(), out.end(), out.begin(), [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    return out;
 }
 } // namespace
 
 bool valid_mod_name(std::string_view name) {
-    return !name.empty() && name.size() <= kModNameMax && alnum(name.front()) &&
-           std::all_of(name.begin(), name.end(),
-                       [](char c) { return alnum(c) || c == '-' || c == '_'; });
+    return name.find('\0') == name.npos && motech_pack_name_valid(std::string(name).c_str());
 }
 
 std::optional<ModPack> ModPack::load(const fs::path &root, std::string_view name) {
     if (!valid_mod_name(name)) {
         return {};
     }
-    ModPack pack(root, std::string(name));
-    auto file = sys::open_asset(root, pack.name_ + "/mod.json");
-    std::string text;
-    if (!file || !read_manifest(file.get(), text) || !manifest_names(text, pack.name_)) {
+    std::string title(name);
+    const auto dir = root / title;
+    auto files = std::make_shared<Vfs>();
+    if (!files->add(title, dir)) {
         return {};
     }
-    return pack;
+    const auto text = files->read_json(dir / kManifestName, kManifestMaxBytes);
+    if (!text || !manifest_names(*text, title)) {
+        return {};
+    }
+    require_pack_paths(*files, title);
+    return ModPack(dir, std::move(title), std::move(files));
 }
 
 std::vector<std::string> ModPack::discover(const fs::path &root) {
-    std::vector<std::string> names;
-    if (!fs::is_directory(fs::symlink_status(root))) {
-        return names;
-    }
-    for (const auto &entry : fs::directory_iterator(root)) {
-        auto name = entry.path().filename().string();
-        if (!fs::is_directory(entry.symlink_status())) {
-            continue;
-        }
-        if (loads(root, name)) {
-            names.push_back(name);
-        }
-    }
-    std::sort(names.begin(), names.end());
+    auto names = Vfs().mod_folders(root);
+    std::erase_if(names, [&](const std::string &name) { return !loads(root, name); });
     return names;
 }
 
@@ -101,9 +96,18 @@ sys::Asset ModPack::lookup(std::string_view path) const {
     if (!sys::valid_asset_path(path)) {
         throw std::invalid_argument("Invalid mod asset path");
     }
-    if (path == "mod.json") {
+    const auto wanted = pack_path(path);
+    if (wanted == kManifestName) {
         return {nullptr, std::fclose};
     }
-    return sys::open_asset(root_, name_ + "/" + std::string(path));
+    if (files_->resolve(wanted)) {
+        return sys::open_asset(root_, wanted);
+    }
+    // A link never counts as absent, or the disc file under it would show through.
+    if (!files_->contained(root_, wanted)) {
+        throw std::system_error(std::make_error_code(std::errc::too_many_symbolic_link_levels),
+                                "Mod file is a link");
+    }
+    return {nullptr, std::fclose};
 }
 } // namespace dfs
