@@ -13,6 +13,7 @@ extern "C" {
 #include <motech/console.h>
 #include <motech/cvar.h>
 #include <motech/engine.h>
+#include <motech/font.h>
 #include <motech/fs.h>
 #include <motech/input.h>
 #include <motech/look.h>
@@ -23,6 +24,7 @@ extern "C" {
 #include <motech/rng.h>
 #include <motech/seat.h>
 #include <motech/status.h>
+#include <motech/ui.h>
 #include <motech/viewport.h>
 }
 

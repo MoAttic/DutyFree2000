@@ -21,8 +21,6 @@ constexpr uint32_t kMinStripVertices = 3;
 /** The widest vertical field of view accepted, in degrees. */
 constexpr float kMaxFovDegrees = 179.0f;
 constexpr float kPi = 3.14159265358979f;
-/** The 4 by 3 aspect that an aspect scale of one stands for. */
-constexpr float kBaseAspect = sys::kBaseAspectWidth / sys::kBaseAspectHeight;
 /** The indices a triangle takes in a list. */
 constexpr size_t kIndicesPerTriangle = 3;
 /** The degrees of a full turn, which turns a full field of view into a half angle in radians. */
@@ -300,7 +298,7 @@ void hor_plus_projection(float aspect_scale, float fov_degrees, float near_plane
     const float focal_y = 1.0f / std::tan(fov * kPi / kFullTurnDegrees);
     const float range = far_plane - near_plane;
     std::memset(out, 0, sys::kMatrixFloats * sizeof(float));
-    out[at(0, 0)] = focal_y / (scale * kBaseAspect);
+    out[at(0, 0)] = focal_y / (scale * sys::kBaseAspect);
     out[at(1, 1)] = focal_y;
     out[at(2, 2)] = far_plane / range;
     out[at(2, sys::kPositionComponents)] = 1.0f;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The options menu and the frame counter as native quads: emission through the registry, one
-// canonical font texture, layout parity with what the menu code draws, and GPU overlay submission
-// with no CPU framebuffer in the path.
+// distance field font texture, layout parity with what the menu code draws, and GPU overlay
+// submission with no CPU framebuffer in the path.
 #include "dfs_check.h"
 #include "renderer/r_native.h"
 #include "renderer/r_ui.h"
@@ -22,19 +22,20 @@ namespace sys = dfs::sys;
 namespace {
 struct Event {
     char kind; // f fill, g glyph, i icon
-    sys::Rect source, dest;
+    MoTechRect source, dest;
     uint32_t rgba;
-    std::optional<sys::Rect> cut;
+    std::optional<MoTechRect> cut;
 };
+
+MoTechRect floats(sys::Rect r) {
+    return {float(r.x), float(r.y), float(r.w), float(r.h)};
+}
 
 // What the menu code asks for, in order, before any registry or GPU is involved.
 struct Recorder final : dfs::ui::QuadSink {
     std::vector<Event> events;
-    std::optional<sys::Rect> cut;
+    std::optional<MoTechRect> cut;
     bool icons = false;
-    bool use_font(const dfs::ui::GameFont &) override {
-        return true;
-    }
     bool use_icons(std::span<const uint32_t>, sys::Size) override {
         return icons = true;
     }
@@ -42,16 +43,18 @@ struct Recorder final : dfs::ui::QuadSink {
         return icons;
     }
     void clip(const sys::Rect *rect) override {
-        cut = rect ? std::optional<sys::Rect>(*rect) : std::nullopt;
+        cut = rect ? std::optional<MoTechRect>(floats(*rect)) : std::nullopt;
     }
     void fill(sys::Rect rect, uint32_t rgba) override {
-        events.push_back({'f', {}, rect, rgba, cut});
+        events.push_back({'f', {}, floats(rect), rgba, cut});
     }
-    void glyph(sys::Rect source, sys::Rect dest, uint32_t rgba) override {
-        events.push_back({'g', source, dest, rgba, cut});
+    void glyph(const MoTechFontQuad &q, uint32_t rgba) override {
+        const MoTechRect source{q.u0 * 256.f, q.v0 * 144.f, (q.u1 - q.u0) * 256.f,
+                                (q.v1 - q.v0) * 144.f};
+        events.push_back({'g', source, {q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0}, rgba, cut});
     }
     void icon(sys::Rect source, sys::Rect dest) override {
-        events.push_back({'i', source, dest, 0xffffffffu, cut});
+        events.push_back({'i', floats(source), floats(dest), 0xffffffffu, cut});
     }
 };
 
@@ -72,6 +75,7 @@ struct FakeGpu final : sys::OverlayDevice {
     int uploads = 0, draws = 0;
     size_t vertices = 0;
     bool refuse = false;
+    float spread = -1.f;
     std::vector<sys::OverlayVertex> last;
     bool has(uint64_t key) const override {
         return textures.count(key) != 0;
@@ -83,22 +87,13 @@ struct FakeGpu final : sys::OverlayDevice {
         textures[key] = size;
         return true;
     }
-    void draw(uint64_t, std::span<const sys::OverlayVertex> v) override {
+    void draw(uint64_t, float field_spread, std::span<const sys::OverlayVertex> v) override {
         ++draws;
+        spread = field_spread;
         vertices += v.size();
         last.assign(v.begin(), v.end());
     }
 };
-
-dfs::ui::GameFont test_font() {
-    dfs::ui::GameFont font;
-    font.width = font.height = 8;
-    font.line_height = 12;
-    for (auto &glyph : font.glyphs)
-        glyph = {1, 1, 6, 6, 1};
-    font.pixels.assign(64, 0xffffffffu);
-    return font;
-}
 
 std::vector<Quad> flatten(const std::vector<uint64_t> &ids) {
     std::vector<Quad> all;
@@ -110,9 +105,13 @@ std::vector<Quad> flatten(const std::vector<uint64_t> &ids) {
     return all;
 }
 
-bool inside(const Quad &q, sys::Rect r) {
-    return q.x >= float(r.x) && q.y >= float(r.y) && q.x + q.width <= float(r.x + r.w) &&
-           q.y + q.height <= float(r.y + r.h);
+bool near(float a, float b) {
+    return std::abs(a - b) <= 0.01f;
+}
+
+bool inside(const Quad &q, MoTechRect r) {
+    return q.x >= r.x - 0.01f && q.y >= r.y - 0.01f && q.x + q.width <= r.x + r.w + 0.01f &&
+           q.y + q.height <= r.y + r.h + 0.01f;
 }
 
 // Every request that lands in its cut becomes exactly one quad, in order, at the requested place
@@ -123,9 +122,9 @@ void check_parity(const Recorder &recorded, const std::vector<Quad> &quads) {
         if (e.dest.w <= 0 || e.dest.h <= 0)
             continue;
         if (e.cut) {
-            const int x0 = std::max(e.dest.x, e.cut->x), y0 = std::max(e.dest.y, e.cut->y);
-            const int x1 = std::min(e.dest.x + e.dest.w, e.cut->x + e.cut->w);
-            const int y1 = std::min(e.dest.y + e.dest.h, e.cut->y + e.cut->h);
+            const float x0 = std::max(e.dest.x, e.cut->x), y0 = std::max(e.dest.y, e.cut->y);
+            const float x1 = std::min(e.dest.x + e.dest.w, e.cut->x + e.cut->w);
+            const float y1 = std::min(e.dest.y + e.dest.h, e.cut->y + e.cut->h);
             if (x0 >= x1 || y0 >= y1)
                 continue;
         }
@@ -137,11 +136,11 @@ void check_parity(const Recorder &recorded, const std::vector<Quad> &quads) {
                                       e.dest.x + e.dest.w <= e.cut->x + e.cut->w &&
                                       e.dest.y + e.dest.h <= e.cut->y + e.cut->h);
         if (whole) {
-            assert(q.x == float(e.dest.x) && q.y == float(e.dest.y));
-            assert(q.width == float(e.dest.w) && q.height == float(e.dest.h));
+            assert(near(q.x, e.dest.x) && near(q.y, e.dest.y));
+            assert(near(q.width, e.dest.w) && near(q.height, e.dest.h));
             if (e.kind != 'f') {
-                assert(q.src_x == float(e.source.x) && q.src_y == float(e.source.y));
-                assert(q.src_width == float(e.source.w) && q.src_height == float(e.source.h));
+                assert(near(q.src_x, e.source.x) && near(q.src_y, e.source.y));
+                assert(near(q.src_width, e.source.w) && near(q.src_height, e.source.h));
             }
         }
         if (e.kind == 'f' || e.kind == 'g') {
@@ -155,7 +154,6 @@ void check_parity(const Recorder &recorded, const std::vector<Quad> &quads) {
 
 static void fps_counter_emits_native_quads() {
     registry_clear();
-    dfs::ui::set_game_font(test_font());
     const sys::Size view{320, 240};
     Recorder recorded;
     MenuRenderer{recorded}.fps_hud(view, 60);
@@ -174,15 +172,16 @@ static void fps_counter_emits_native_quads() {
            def->filter == Filter::Linear);
     check_parity(recorded, flatten(ids));
 
-    // The face is the last pass: the first glyph sits at the margin, shifted down by its y offset
-    // in font scale.
-    const float sy = 14.f / 12.f, sx = sy * 0.5f;
+    // The face is the last pass: the first glyph sits in the corner of the safe area, 2.5 percent
+    // in.
     const Quad &face = d->quads[25];
-    assert(face.x == 12.f && face.y == float(10 + std::lround(1.f * sy)));
-    assert(face.width == float(std::lround(6.f * sx)) &&
-           face.height == float(std::lround(6.f * sy)));
-    assert(face.src_x == 1.f && face.src_width == 6.f);
-    dfs::ui::clear_game_font();
+    MoTechFontGlyph six{};
+    assert(motech_font_glyph('6', &six) == MOTECH_OK);
+    // The quad reaches past the ink by the spread of the distance field, at the scale of the text.
+    const float spread = float(MOTECH_FONT_SDF_SPREAD) * face.width / float(six.w);
+    assert(face.x + spread >= 8.f && face.x + spread < 12.f);
+    assert(face.y + spread >= 6.f && face.y + spread < 12.f);
+    assert(near(face.src_x, six.x) && near(face.src_width, six.w));
     registry_clear();
 }
 
@@ -190,7 +189,6 @@ static void fps_counter_emits_native_quads() {
 // sees, and the draw keeps its reference size, with no table of sizes or rates.
 static void odd_views_and_rates() {
     registry_clear();
-    dfs::ui::set_game_font(test_font());
     const sys::Size views[3] = {{20000, 10984}, {1337, 777}, {419, 1999}};
     const int rates[3] = {984, 37, 984};
     for (int i = 0; i < 3; ++i) {
@@ -211,52 +209,79 @@ static void odd_views_and_rates() {
                d->quads.size() == recorded.events.size());
         check_parity(recorded, flatten(ids));
         registry_clear();
-        dfs::ui::set_game_font(test_font());
     }
-    dfs::ui::clear_game_font();
     registry_clear();
 }
 
-static void canonical_font_registers_once() {
+static void font_registers_once() {
     registry_clear();
-    dfs::ui::set_game_font(test_font());
-    NativeQuadSink first({320, 240});
-    MenuRenderer{first}.fps_hud({320, 240}, 60);
-    const auto a = first.submit();
-    assert(texture_count() == 1 && material_count() == 1);
-    // A second sink, then a reload of the same font from the disc, land on the same texture and
-    // material.
-    NativeQuadSink second({640, 480});
-    MenuRenderer{second}.fps_hud({640, 480}, 144);
-    const auto b = second.submit();
-    dfs::ui::set_game_font(test_font());
-    NativeQuadSink third({320, 240});
-    MenuRenderer{third}.fps_hud({320, 240}, 60);
-    const auto c = third.submit();
-    assert(texture_count() == 1 && material_count() == 1);
-    assert(draw(a[0])->material == draw(b[0])->material &&
-           draw(a[0])->material == draw(c[0])->material);
-    // Different texels are a different texture.
-    auto other = test_font();
-    other.pixels[0] = 0x80ffffffu;
-    dfs::ui::set_game_font(other);
-    NativeQuadSink fourth({320, 240});
-    MenuRenderer{fourth}.fps_hud({320, 240}, 60);
-    fourth.submit();
-    assert(texture_count() == 2);
+    std::vector<uint64_t> ids;
+    for (const sys::Size view : {sys::Size{320, 240}, {640, 480}, {419, 1999}}) {
+        NativeQuadSink sink(view);
+        MenuRenderer{sink}.fps_hud(view, 144);
+        const auto drawn = sink.submit();
+        ids.insert(ids.end(), drawn.begin(), drawn.end());
+    }
+    // One atlas serves every size, and it is the distance field of MoTech.
+    assert(ids.size() == 3 && texture_count() == 1 && material_count() == 1);
+    const Texture *atlas = texture(0);
+    assert(atlas->width == MOTECH_FONT_ATLAS_W && atlas->height == MOTECH_FONT_ATLAS_H);
+    for (size_t i = 0; i < atlas->texels.size(); i += 97)
+        assert(atlas->texels[i] >> 24 == motech_font_atlas()[i]);
     // After a clear no handle from before is kept alive by the cache.
     registry_clear();
-    NativeQuadSink fifth({320, 240});
-    MenuRenderer{fifth}.fps_hud({320, 240}, 60);
-    const auto e = fifth.submit();
+    NativeQuadSink again({320, 240});
+    MenuRenderer{again}.fps_hud({320, 240}, 60);
+    const auto e = again.submit();
     assert(!e.empty() && texture_count() == 1 && material(draw(e[0])->material)->texture == 0);
-    dfs::ui::clear_game_font();
     registry_clear();
+}
+
+// The HUD keeps its place and its share of the picture on outputs of any size, and its text has
+// sharp edges at every one.
+static void hud_scales_with_the_output() {
+    for (const sys::Size view : {sys::Size{20000, 10984}, {1337, 777}, {419, 1999}, {640, 480}}) {
+        Recorder recorded;
+        MenuRenderer{recorded}.fps_hud(view, 37);
+        const float unit = float(std::min(view.w, view.h));
+        const MoTechRect safe{view.w * 0.025f - unit / 100, view.h * 0.025f - unit / 100,
+                              view.w * 0.95f + unit / 50, view.h * 0.95f + unit / 50};
+        float tallest = 0;
+        for (const auto &e : recorded.events) {
+            assert(e.dest.x >= safe.x && e.dest.y >= safe.y);
+            assert(e.dest.x + e.dest.w <= safe.x + safe.w &&
+                   e.dest.y + e.dest.h <= safe.y + safe.h);
+            tallest = std::max(tallest, e.dest.h);
+        }
+        assert(tallest > unit / 50 && tallest < unit / 14);
+    }
+    registry_clear();
+    const sys::Size view{1337, 777};
+    NativeQuadSink sink(view);
+    MenuRenderer{sink}.fps_hud(view, 984);
+    std::vector<uint32_t> canvas(size_t(view.w) * size_t(view.h), 0xff000000u);
+    assert(composite_soft(overlay_frame(sink.submit(), view), canvas.data(), view) > 0);
+    const auto ink = std::count(canvas.begin(), canvas.end(), 0xffd8f0f4u);
+    const auto black = std::count(canvas.begin(), canvas.end(), 0xff000000u);
+    const auto edge = std::ptrdiff_t(canvas.size()) - ink - black;
+    assert(ink > 200 && edge > 0 && edge < 2 * ink);
+    registry_clear();
+}
+
+// A name from a device can hold any bytes. Each character the font lacks shows as one mark.
+static void text_outside_the_font() {
+    Recorder marks, odd;
+    MenuRenderer{marks}.text(0, 0, 1, "a??", 0xffffffffu);
+    MenuRenderer{odd}.text(0, 0, 1, "a\xc2\xae\t", 0xffffffffu);
+    assert(marks.events.size() == 3 && odd.events.size() == 3);
+    MenuRenderer empty{odd};
+    empty.text(0, 0, 1, "", 0xffffffffu);
+    assert(odd.events.size() == 3 && empty.measure_text(1, "") == 0);
+    assert(empty.measure_text(2, "Wide") > empty.measure_text(1, "Wide"));
 }
 
 static void menu_layout_parity_and_clip() {
     registry_clear();
-    dfs::ui::set_game_font(test_font());
     Fake settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
@@ -274,9 +299,8 @@ static void menu_layout_parity_and_clip() {
     const auto quads = flatten(ids);
     assert(ids.size() >= 3);
     check_parity(recorded, quads);
-    const sys::Rect panel = recorded.events[0].dest;
-    assert(quads[0].x == float(panel.x) && quads[0].width == float(panel.w) &&
-           quads[0].height == float(panel.h));
+    const MoTechRect panel = recorded.events[0].dest;
+    assert(quads[0].x == panel.x && quads[0].width == panel.w && quads[0].height == panel.h);
     // Runs alternate between the untextured fill and the font and icon textures, in the drawn
     // order.
     assert(material(draw(ids[0])->material)->texture == kNoTexture);
@@ -288,32 +312,19 @@ static void menu_layout_parity_and_clip() {
     NativeQuadSink cut({100, 100});
     const sys::Rect box{10, 10, 20, 20};
     cut.clip(&box);
-    cut.use_font(*dfs::ui::game_font());
-    cut.glyph({0, 0, 4, 4}, {6, 10, 8, 8}, 0xffffffffu);
+    cut.glyph({6, 10, 14, 18, 0, 0, 4 / 256.f, 4 / 144.f}, 0xffffffffu);
     const auto cut_ids = cut.submit();
     const Quad &q = draw(cut_ids[0])->quads[0];
     assert(q.x == 10.f && q.width == 4.f && q.src_x == 2.f && q.src_width == 2.f);
     cut.clip(&box);
-    cut.glyph({1, 1, 6, 6}, {40, 40, 6, 6}, 0xffffffffu);
+    cut.glyph({40, 40, 46, 46, 0, 0, 4 / 256.f, 4 / 144.f}, 0xffffffffu);
     assert(cut.quad_count() == 0);
 
-    // With no font from a disc the menu still draws, from untextured quads and no font texture.
-    dfs::ui::clear_game_font();
-    registry_clear();
-    NativeQuadSink plain(view);
-    MenuRenderer{plain}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
-    const auto plain_ids = plain.submit();
-    assert(!plain_ids.empty());
-    for (auto id : plain_ids) {
-        const MaterialDef *def = material(draw(id)->material);
-        assert(def->texture == kNoTexture || texture(def->texture)->width != 8);
-    }
     registry_clear();
 }
 
 static void gpu_overlay_submission() {
     registry_clear();
-    dfs::ui::set_game_font(test_font());
     const sys::Size view{320, 240};
     NativeQuadSink sink(view);
     MenuRenderer{sink}.fps_hud(view, 60);
@@ -321,6 +332,7 @@ static void gpu_overlay_submission() {
     const auto frame = overlay_frame(sink.submit(), view);
     assert(frame.runs.size() == 1 && frame.runs[0].quads.size() == quads && frame.runs[0].key != 0);
     assert(frame.runs[0].texels == texture(0)->texels.data() && frame.runs[0].linear);
+    assert(frame.runs[0].field_spread == float(MOTECH_FONT_SDF_SPREAD));
     assert(frame.runs[0].quads[0].u1 > frame.runs[0].quads[0].u0);
 
     // The CPU frame is never handed to the painter. Its pixels stay as the game left them.
@@ -329,7 +341,7 @@ static void gpu_overlay_submission() {
     FakeGpu gpu;
     sys::OverlayPainter painter(gpu);
     assert(painter.draw(frame, {0, 0, 640, 480}) == 1);
-    assert(gpu.uploads == 1 && gpu.draws == 1 && gpu.vertices == quads * 6);
+    assert(gpu.uploads == 1 && gpu.draws == 1 && gpu.vertices == quads * 6 && gpu.spread == 3.f);
     // The design space is placed over the target: a 320 wide quad column lands twice as far on a
     // 640 output.
     const auto &first = frame.runs[0].quads[0];
@@ -362,13 +374,11 @@ static void gpu_overlay_submission() {
     assert(composite_soft(frame, soft.data(), view) > 0);
     assert(soft[0] == 0xff123456u && soft != cpu_frame);
     assert(composite_soft(sys::OverlayFrame{}, soft.data(), view) == 0);
-    dfs::ui::clear_game_font();
     registry_clear();
 }
 
 static void build_overlay_follows_the_screen() {
     registry_clear();
-    dfs::ui::set_game_font(test_font());
     Fake settings;
     OptionsMenu menu(settings);
     // Nothing is shown outside gameplay or without the counter, and the registry keeps no draws for
@@ -386,14 +396,15 @@ static void build_overlay_follows_the_screen() {
         build_overlay(&menu, {true, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt});
     assert(draw_count() < 3 * shown.runs.size() + 3);
     menu.close();
-    dfs::ui::clear_game_font();
     registry_clear();
 }
 
 static int test_main() {
     fps_counter_emits_native_quads();
     odd_views_and_rates();
-    canonical_font_registers_once();
+    font_registers_once();
+    hud_scales_with_the_output();
+    text_outside_the_font();
     menu_layout_parity_and_clip();
     gpu_overlay_submission();
     build_overlay_follows_the_screen();

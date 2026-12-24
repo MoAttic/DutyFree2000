@@ -26,6 +26,17 @@ static int test_main() {
     // fixed table.
     assert(same(sys::fit_output({16384, 4096}, true), {(16384 - 14563) / 2, 0, 14563, 4096}));
 
+    // Outputs no display has: a wall, an odd window and a tall strip.
+    assert(same(sys::fit_output({20000, 10984}, true), {0, 0, 20000, 10984}));
+    assert(same(sys::fit_output({20000, 11984}, true), {0, 367, 20000, 11250}));
+    assert(same(sys::fit_output({1337, 777}, true), {0, 12, 1337, 752}));
+    assert(same(sys::fit_output({419, 1999}, true), {0, 882, 419, 235}));
+    assert(same(sys::fit_output({419, 1999}, false), {0, 0, 419, 1999}));
+    // Every 16 by 9 height comes out whole, whatever the float division rounds to.
+    for (int k = 1; k < 1300; ++k)
+        assert(same(sys::fit_output({16 * k, 16 * k}, true),
+                    {0, (16 * k - 9 * k) / 2, 16 * k, 9 * k}));
+
     // The game widens its view by the placed area over 4 by 3: none with Widescreen off, 4/3 at 16
     // by 9, more above.
     assert(sys::view_aspect_scale({1920, 1080}, false) == 1.0f);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The options menu and the frame counter as native Quad batches. Textures and materials register
- *  once through the renderer registry, the canonical font atlas included, and each ordered run of
+ *  once through the renderer registry, the MoTech font atlas included, and each ordered run of
  *  quads is submitted as one draw. The presentation layer then draws the runs on the GPU, so a
  * frame with an overlay composes no pixels on the CPU. */
 #pragma once
@@ -20,8 +20,6 @@ class NativeQuadSink final : public ui::QuadSink {
     /** Starts an empty sink whose design space is the output the layout is computed for, in pixels
      *  from the top left. */
     explicit NativeQuadSink(sys::Size design) : design_(design) {}
-    /** Registers the canonical font atlas for the glyphs that follow. */
-    bool use_font(const ui::GameFont &font) override;
     /** Registers the button prompt atlas, and false when it cannot be used. */
     bool use_icons(std::span<const uint32_t> texels, sys::Size size) override;
     /** Says whether a prompt atlas is registered. */
@@ -30,8 +28,8 @@ class NativeQuadSink final : public ui::QuadSink {
     void clip(const sys::Rect *rect) override;
     /** Adds a solid rectangle of a 0xRRGGBBAA color. */
     void fill(sys::Rect rect, uint32_t rgba) override;
-    /** Adds one glyph cut from the font atlas. */
-    void glyph(sys::Rect source, sys::Rect dest, uint32_t rgba) override;
+    /** Adds one glyph cut from the font atlas, which registers with the first one. */
+    void glyph(const MoTechFontQuad &quad, uint32_t rgba) override;
     /** Adds one button prompt cut from the icon atlas. */
     void icon(sys::Rect source, sys::Rect dest) override;
 
@@ -52,7 +50,7 @@ class NativeQuadSink final : public ui::QuadSink {
         float x, y, w, h;
     };
     /** Adds one quad of a material, cut to the clip when one is set. */
-    void add(MaterialHandle material, sys::Rect dest, const Source &source,
+    void add(MaterialHandle material, const MoTechRect &dest, const Source &source,
              const float color[sys::kColorChannels]);
 
     sys::Size design_;

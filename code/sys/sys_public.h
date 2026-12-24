@@ -51,16 +51,8 @@ struct Rect {
     int x, y, w, h;
 };
 struct OverlayFrame;
-/** The width of a 16 by 9 picture in aspect units. */
-inline constexpr int kWideAspectWidth = 16;
-/** The height of a 16 by 9 picture in aspect units. */
-inline constexpr int kWideAspectHeight = 9;
-/** The width of the widest picture that is still centered, 32 by 9, in aspect units. */
-inline constexpr int kUltrawideAspectWidth = 32;
-/** The width of the original 4 by 3 picture in aspect units. */
-inline constexpr float kBaseAspectWidth = 4.0f;
-/** The height of the original 4 by 3 picture in aspect units. */
-inline constexpr float kBaseAspectHeight = 3.0f;
+/** The shape of the original 4 by 3 picture, which an aspect scale of one stands for. */
+inline constexpr float kBaseAspect = 4.0f / 3.0f;
 /** The brightness factor that leaves the picture as it is. */
 inline constexpr uint8_t kBrightnessFull = 255;
 /** How many stick axes a presenter reports back. */
@@ -69,35 +61,12 @@ inline constexpr size_t kNativeStickAxes = 4;
 inline constexpr int kNativeStickCenter = 128;
 /** How many axes one gamepad reports. */
 inline constexpr size_t kPadAxisCount = 6;
-/** Places the displayed frame in an output: the whole output, or the largest 16 by 9 area centered
- *  in it. */
-inline Rect fit_output(Size output, bool widescreen) {
-    const int width = output.w > 0 ? output.w : 0, height = output.h > 0 ? output.h : 0;
-    Rect dest{0, 0, width, height};
-    if (widescreen) {
-        // Narrower than 16 by 9 letterboxes to 16 by 9. Wider fills the output up to 32 by 9, then
-        // pillarboxes.
-        dest.w = width < height * kUltrawideAspectWidth / kWideAspectHeight
-                     ? width
-                     : height * kUltrawideAspectWidth / kWideAspectHeight;
-        dest.h = height < width * kWideAspectHeight / kWideAspectWidth
-                     ? height
-                     : width * kWideAspectHeight / kWideAspectWidth;
-        dest.x = (width - dest.w) / 2;
-        dest.y = (height - dest.h) / 2;
-    }
-    return dest;
-}
+/** Places the displayed frame in an output: the whole output, or with widescreen the largest area
+ *  centered in it that is no narrower than 16 by 9 and no wider than 32 by 9. */
+Rect fit_output(Size output, bool widescreen);
 /** Tells how much wider than the original 4 by 3 the picture is shown, so the game can widen its
  *  horizontal view and the stretched frame keeps true shapes. One with Widescreen off. */
-inline float view_aspect_scale(Size output, bool widescreen) {
-    const Rect dest = fit_output(output, widescreen);
-    if (!widescreen || dest.w <= 0 || dest.h <= 0) {
-        return 1.0f;
-    }
-    const float scale = float(dest.w) * kBaseAspectHeight / (float(dest.h) * kBaseAspectWidth);
-    return scale > 1.0f ? scale : 1.0f;
-}
+float view_aspect_scale(Size output, bool widescreen);
 /** The lowest and highest Render Scale in percent. */
 inline constexpr int kRenderScaleMinPercent = 50;
 inline constexpr int kRenderScaleMaxPercent = 200;

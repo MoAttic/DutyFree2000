@@ -64,6 +64,8 @@ last line counts audio underruns. `frame_timing_test` runs it on the disc in `DF
 - Audio mixes against the tick clock with a nominal resample ratio and a slow device trim. Built: `snd_clock.h`
   owes exact frames per tick (4004 per five NTSC ticks, 960 PAL). `AudioRing` resamples linearly, trimmed up to 0.5
   percent by smoothed fill, so no device underruns. The ring grows with no fixed cap. `audio_clock_test`.
+- Viewport, built: the frame fit, the menu panel, the HUD safe area and all text run on the MoTech viewport, UI and
+  font modules at any output size. The text is one distance field atlas that the overlay shader sharpens.
 - Host mix, built: the SPU2 voices and the stream music are two buses of the MoTech mixer, the Audio plugin of the
   engine. It reads `s_volume`, `s_musicvolume` and `s_sfxvolume` at every mix. `client_test`.
 - Harness floors, built: `code/sys/sys_floors.h` holds per scenario startup and steady ceilings for worst frame, p99,

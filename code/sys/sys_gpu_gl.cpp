@@ -218,6 +218,7 @@ class GlOverlay final : public OverlayDevice {
     explicit GlOverlay(const GlApi &api) : gl_(api) {
         program_ = link_program(gl_, kOverlayVertexSource, kOverlayFragmentSource);
         out_ = gl_.GetUniformLocation(program_, "u_out");
+        field_ = gl_.GetUniformLocation(program_, "u_field");
         gl_.UseProgram(program_);
         gl_.Uniform1i(gl_.GetUniformLocation(program_, "atlas"), 0);
         gl_.GenVertexArrays(1, &vao_);
@@ -277,7 +278,7 @@ class GlOverlay final : public OverlayDevice {
         return true;
     }
     /** Draws the triangles with the cached texture of the key, or the white texel for key 0. */
-    void draw(uint64_t key, std::span<const OverlayVertex> vertices) override {
+    void draw(uint64_t key, float field_spread, std::span<const OverlayVertex> vertices) override {
         uint32_t name = white_;
         if (key != 0) {
             const auto it = textures_.find(key);
@@ -289,6 +290,7 @@ class GlOverlay final : public OverlayDevice {
         if (vertices.empty()) {
             return;
         }
+        gl_.Uniform4f(field_, field_spread, 0.0f, 0.0f, 0.0f);
         gl_.BindTexture(kGlTexture2D, name);
         gl_.BufferData(kGlArrayBuffer, intptr_t(vertices.size_bytes()), vertices.data(),
                        kGlStreamDraw);
@@ -316,7 +318,7 @@ class GlOverlay final : public OverlayDevice {
 
     const GlApi &gl_;
     uint32_t program_ = 0, vao_ = 0, vbo_ = 0, white_ = 0;
-    int32_t out_ = -1;
+    int32_t out_ = -1, field_ = -1;
     std::unordered_map<uint64_t, uint32_t> textures_;
 };
 

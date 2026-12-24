@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Where the picture of the game lands in an output of any size, by the MoTech viewport math.
+#include "sys_public.h"
+#include <algorithm>
+#include <cmath>
+
+namespace dfs::sys {
+namespace {
+/** The narrowest and the widest picture that Widescreen shows. */
+constexpr float kWideAspect = 16.0f / 9.0f, kUltrawideAspect = 32.0f / 9.0f;
+/** The rounding of a float edge that still counts as the whole pixel above it. */
+constexpr float kEdgeSlack = 0.01f;
+
+/** The whole pixels in a fitted length. */
+int whole(float length) {
+    return static_cast<int>(std::floor(length + kEdgeSlack));
+}
+} // namespace
+
+Rect fit_output(Size output, bool widescreen) {
+    const Rect all{0, 0, std::max(output.w, 0), std::max(output.h, 0)};
+    const auto w = static_cast<float>(all.w);
+    const auto h = static_cast<float>(all.h);
+    float aspect = 0.0f;
+    // An output without an area has no aspect, and nothing is shown in it.
+    if (!widescreen || motech_viewport_aspect(w, h, &aspect) != MOTECH_OK) {
+        return all;
+    }
+    MoTechViewportRect fit{};
+    if (motech_viewport_fit(w, h, std::clamp(aspect, kWideAspect, kUltrawideAspect), &fit) !=
+        MOTECH_OK) {
+        return all;
+    }
+    const Rect dest{0, 0, std::min(whole(fit.w), all.w), std::min(whole(fit.h), all.h)};
+    return {(all.w - dest.w) / 2, (all.h - dest.h) / 2, dest.w, dest.h};
+}
+
+float view_aspect_scale(Size output, bool widescreen) {
+    const Rect dest = fit_output(output, widescreen);
+    float aspect = 0.0f;
+    if (!widescreen || motech_viewport_aspect(static_cast<float>(dest.w),
+                                              static_cast<float>(dest.h), &aspect) != MOTECH_OK) {
+        return 1.0f;
+    }
+    return std::max(aspect / kBaseAspect, 1.0f);
+}
+} // namespace dfs::sys

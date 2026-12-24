@@ -2,6 +2,7 @@
 // Menu geometry and the pointer that drives the options menu.
 #include "in_pointer.h"
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace {
@@ -46,12 +47,46 @@ bool hit(int status) {
     return true;
 }
 
+/** The pixels of one menu unit: how often the reference output fits into an output, at least once.
+ */
+int menu_zoom(int width, int height) {
+    constexpr auto reference_w = static_cast<float>(menu_reference_width);
+    constexpr auto reference_h = static_cast<float>(menu_reference_height);
+    MoTechViewportRect fit{};
+    // A closed menu is laid out in an output without an area.
+    if (motech_viewport_fit(static_cast<float>(width), static_cast<float>(height),
+                            reference_w / reference_h, &fit) != MOTECH_OK) {
+        return 1;
+    }
+    // One side of the fit is exact, and it gives the larger of the two quotients.
+    return std::max(1, static_cast<int>(std::max(fit.w / reference_w, fit.h / reference_h)));
+}
+
+/** The panel inside a margin on every side, empty when the margins leave no area. */
+MoTechViewportRect inset_panel(int width, int height, int margin) {
+    const auto w = static_cast<float>(width);
+    const auto h = static_cast<float>(height);
+    const auto edge = static_cast<float>(margin);
+    MoTechViewportRect panel{};
+    if (motech_viewport_inset(w, h, {edge / w, edge / h, edge / w, edge / h}, &panel) !=
+        MOTECH_OK) {
+        return {edge, edge, 0.0f, 0.0f};
+    }
+    return {std::round(panel.x), std::round(panel.y), std::round(panel.w), std::round(panel.h)};
+}
+
 /** The compact centered APPLY CHANGES? dialog: title, YES and NO rows, then the prompt footer. */
 MenuLayout apply_dialog_layout(int width, int height, int zoom) {
     const int panel_width = std::min(width, apply_dialog_width * zoom);
     const int panel_height = std::min(height, apply_dialog_height * zoom);
-    const int x = (width - panel_width) / 2;
-    const int y = (height - panel_height) / 2;
+    MoTechUiLayout screen{};
+    motech_ui_layout_compute(&screen, static_cast<float>(width), static_cast<float>(height), 0.0f,
+                             0.0f);
+    const MoTechRect panel =
+        motech_ui_anchor_rect(&screen, MOTECH_ANCHOR_CENTER, static_cast<float>(panel_width),
+                              static_cast<float>(panel_height), 0.0f, 0.0f);
+    const int x = static_cast<int>(panel.x);
+    const int y = static_cast<int>(panel.y);
     return {{pixels(x, y, panel_width, panel_height), width, height, zoom},
             x,
             x + kLeftUnits * zoom,
@@ -69,17 +104,15 @@ bool MenuViewport::operator==(const MenuViewport &other) const {
 }
 
 MenuLayout menu_layout(Page page, bool full_screen, size_t selected, int width, int height) {
-    const int zoom =
-        std::max(1, std::min(width / menu_reference_width, height / menu_reference_height));
+    const int zoom = menu_zoom(width, height);
     if (page == Page::Apply) {
         return apply_dialog_layout(width, height, zoom);
     }
     const int margin = full_screen ? 0 : kMarginUnits * zoom;
-    const int panel_width = std::max(0, width - 2 * margin);
-    const int panel_height = std::max(0, height - 2 * margin);
+    const MoTechViewportRect panel = inset_panel(width, height, margin);
     const int line = kLineUnits * zoom;
-    const int visible = std::max(1, (panel_height - kFooterUnits * zoom) / line);
-    return {{pixels(margin, margin, panel_width, panel_height), width, height, zoom},
+    const int visible = std::max(1, (static_cast<int>(panel.h) - kFooterUnits * zoom) / line);
+    return {{panel, width, height, zoom},
             margin,
             margin + kLeftUnits * zoom,
             margin + kTopUnits * zoom,

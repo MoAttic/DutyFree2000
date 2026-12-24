@@ -3,7 +3,6 @@
 #include "sys/sys_public.h"
 #include "ui_archive.h"
 #include "ui_button_icons.h"
-#include "ui_font.h"
 #include "ui_options.h"
 #include <span>
 
@@ -15,8 +14,6 @@ namespace dfs::ui {
 class QuadSink {
   public:
     virtual ~QuadSink() = default;
-    /** Registers the font atlas for the glyphs that follow. Equal content registers once. */
-    virtual bool use_font(const GameFont &font) = 0;
     /** Registers the button prompt atlas, 0xAABBGGRR texels. False when it cannot be used. */
     virtual bool use_icons(std::span<const uint32_t> texels, dfs::sys::Size size) = 0;
     /** True once the prompt atlas is registered. */
@@ -25,8 +22,8 @@ class QuadSink {
     virtual void clip(const dfs::sys::Rect *rect) = 0;
     /** Queues a solid rectangle. Color is 0xRRGGBBAA. */
     virtual void fill(dfs::sys::Rect rect, uint32_t rgba) = 0;
-    /** Queues one font glyph from the atlas source rectangle to the destination. */
-    virtual void glyph(dfs::sys::Rect source, dfs::sys::Rect dest, uint32_t rgba) = 0;
+    /** Queues one glyph of the MoTech font as its layout placed it. */
+    virtual void glyph(const MoTechFontQuad &quad, uint32_t rgba) = 0;
     /** Queues one prompt icon from the icon atlas source rectangle to the destination. */
     virtual void icon(dfs::sys::Rect source, dfs::sys::Rect dest) = 0;
 };
@@ -46,17 +43,10 @@ struct MenuRenderer {
               std::optional<MoTechPointerPoint> cursor);
 
   private:
-    /** Where a canonical string starts and the horizontal and vertical scale of its glyphs. */
-    struct GlyphPlace {
-        int x;
-        int y;
-        float sx;
-        float sy;
-    };
-    /** Draws a string with the canonical font at a place and a glyph scale. */
-    void draw_canonical(GlyphPlace place, std::string_view text, uint32_t color);
+    /** Draws a string whose line starts at a top edge, at an em size in pixels. */
+    void draw_text(MoTechPointerPoint top_left, float em, std::string_view text, uint32_t color);
     /** Draws the move, confirm and back prompts for an input family. */
-    void prompts(MoTechPromptFamily family, int x, int y, int scale, uint32_t color);
+    void prompts(MoTechPromptFamily family, int x, int y, int scale);
 };
 
 #ifdef TS_WITH_SDL

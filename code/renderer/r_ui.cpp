@@ -2,6 +2,7 @@
 #include "r_ui.h"
 #include "sys/sys_soft_canvas.h"
 #include <algorithm>
+#include <stdexcept>
 
 namespace dfs::renderer {
 namespace {
@@ -50,10 +51,9 @@ uint32_t rate_over(uint32_t frames, uint64_t elapsed_ns) {
 }
 
 /** What the sinks registered, kept so a frame does not hash an atlas again. Valid for one registry
- *  epoch and one font. */
+ *  epoch. */
 struct UiTextures {
     uint64_t epoch = 0;
-    uint64_t font_generation = 0;
     MaterialHandle fill = kNoMaterial;
     MaterialHandle font = kNoMaterial;
     MaterialHandle icons = kNoMaterial;
@@ -65,7 +65,7 @@ UiTextures &textures() {
     static UiTextures cache;
     const uint64_t epoch = registry_epoch();
     if (cache.epoch != epoch) {
-        cache = {epoch, 0, kNoMaterial, kNoMaterial, kNoMaterial, {}};
+        cache = {epoch, kNoMaterial, kNoMaterial, kNoMaterial, {}};
     }
     return cache;
 }
@@ -81,6 +81,35 @@ void color_of(uint32_t rgba, float out[sys::kColorChannels]) {
     out[1] = float((rgba >> kGreenShiftBits) & kChannelMask) / kChannelLevels;
     out[2] = float((rgba >> kBlueShiftBits) & kChannelMask) / kChannelLevels;
     out[sys::kAlphaChannel] = float(rgba & kChannelMask) / kChannelLevels;
+}
+
+/** Turns whole pixels into a MoTech rectangle. */
+MoTechRect floats(const sys::Rect &rect) {
+    return {float(rect.x), float(rect.y), float(rect.w), float(rect.h)};
+}
+
+/** The material of the MoTech font atlas, whose alpha is the distance field. Registers it once. */
+MaterialHandle font_material() {
+    auto &cache = textures();
+    if (cache.font != kNoMaterial) {
+        return cache.font;
+    }
+    constexpr uint32_t white = 0x00ffffffu;
+    constexpr unsigned alpha_shift_bits = 24;
+    const std::span<const uint8_t> field(motech_font_atlas(),
+                                         size_t(MOTECH_FONT_ATLAS_W) * MOTECH_FONT_ATLAS_H);
+    std::vector<uint32_t> texels(field.size());
+    std::transform(field.begin(), field.end(), texels.begin(),
+                   [](uint8_t d) { return white | (uint32_t(d) << alpha_shift_bits); });
+    const auto atlas = register_texture(MOTECH_FONT_ATLAS_W, MOTECH_FONT_ATLAS_H, texels);
+    if (atlas != kNoTexture) {
+        cache.font =
+            register_material({atlas, Blend::Alpha, Filter::Linear, Wrap::Clamp, false, false});
+    }
+    if (cache.font == kNoMaterial) {
+        throw std::runtime_error("Cannot register the font");
+    }
+    return cache.font;
 }
 
 /** A quad placed by its edges with the texel rectangle it samples. */
@@ -130,6 +159,9 @@ sys::OverlayRun overlay_run(const NativeDraw &native, const MaterialDef &def) {
         run.texture_size = {int(tex->width), int(tex->height)};
         run.texels = tex->texels.data();
         run.linear = def.filter == Filter::Linear;
+        if (native.material == textures().font) {
+            run.field_spread = static_cast<float>(MOTECH_FONT_SDF_SPREAD);
+        }
     }
     run.quads.reserve(native.quads.size());
     for (const Quad &q : native.quads) {
@@ -232,25 +264,6 @@ void FpsCounter::reset() {
     displayed = 0;
 }
 
-/** Registers the canonical font once per font generation and keeps its material. */
-bool NativeQuadSink::use_font(const ui::GameFont &font) {
-    auto &cache = textures();
-    const uint64_t generation = ui::game_font_generation();
-    if (cache.font != kNoMaterial && cache.font_generation == generation) {
-        return true;
-    }
-    // Equal content registers once, so a reloaded canonical font lands on the same texture and
-    // material.
-    const auto texture = register_texture(uint32_t(font.width), uint32_t(font.height), font.pixels);
-    if (texture == kNoTexture) {
-        return false;
-    }
-    cache.font =
-        register_material({texture, Blend::Alpha, Filter::Linear, Wrap::Clamp, false, false});
-    cache.font_generation = generation;
-    return cache.font != kNoMaterial;
-}
-
 /** Registers the prompt atlas and keeps its material and size. */
 bool NativeQuadSink::use_icons(std::span<const uint32_t> texels, sys::Size size) {
     if (size.w <= 0 || size.h <= 0) {
@@ -281,19 +294,13 @@ void NativeQuadSink::clip(const sys::Rect *rect) {
 }
 
 /** Adds one quad to the current run, or starts a new run when the material changes. */
-void NativeQuadSink::add(MaterialHandle material, sys::Rect dest, const Source &source,
+void NativeQuadSink::add(MaterialHandle material, const MoTechRect &dest, const Source &source,
                          const float color[sys::kColorChannels]) {
     if (material == kNoMaterial || dest.w <= 0 || dest.h <= 0) {
         return;
     }
-    Box box{float(dest.x),
-            float(dest.y),
-            float(dest.x + dest.w),
-            float(dest.y + dest.h),
-            source.x,
-            source.y,
-            source.w,
-            source.h};
+    Box box{dest.x,   dest.y,   dest.x + dest.w, dest.y + dest.h,
+            source.x, source.y, source.w,        source.h};
     if (clipped_ && !cut_to_clip(box, clip_)) {
         return;
     }
@@ -315,21 +322,25 @@ void NativeQuadSink::fill(sys::Rect rect, uint32_t rgba) {
     }
     float color[sys::kColorChannels];
     color_of(rgba, color);
-    add(cache.fill, rect, {0, 0, 0, 0}, color);
+    add(cache.fill, floats(rect), {0, 0, 0, 0}, color);
 }
 
 /** Adds a glyph quad sampled from the font atlas. */
-void NativeQuadSink::glyph(sys::Rect source, sys::Rect dest, uint32_t rgba) {
+void NativeQuadSink::glyph(const MoTechFontQuad &quad, uint32_t rgba) {
+    constexpr auto atlas_w = static_cast<float>(MOTECH_FONT_ATLAS_W);
+    constexpr auto atlas_h = static_cast<float>(MOTECH_FONT_ATLAS_H);
     float color[sys::kColorChannels];
     color_of(rgba, color);
-    add(textures().font, dest, {float(source.x), float(source.y), float(source.w), float(source.h)},
+    add(font_material(), {quad.x0, quad.y0, quad.x1 - quad.x0, quad.y1 - quad.y0},
+        {quad.u0 * atlas_w, quad.v0 * atlas_h, (quad.u1 - quad.u0) * atlas_w,
+         (quad.v1 - quad.v0) * atlas_h},
         color);
 }
 
 /** Adds a prompt icon quad sampled from the icon atlas. */
 void NativeQuadSink::icon(sys::Rect source, sys::Rect dest) {
     const float white[sys::kColorChannels] = {1, 1, 1, 1};
-    add(textures().icons, dest,
+    add(textures().icons, floats(dest),
         {float(source.x), float(source.y), float(source.w), float(source.h)}, white);
 }
 

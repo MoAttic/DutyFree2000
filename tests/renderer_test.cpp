@@ -176,67 +176,6 @@ static int test_main() {
     assert(overlay(false, true, false) == Overlay::None &&
            overlay(false, false, false) == Overlay::None);
 
-    // Canonical TimeSplitters font loader (Q8 QPM + P4CK + ELF Font/FontChar table).
-    std::string qpm_hdr = "Q8\n8 8\n255 v 256\n";
-    std::vector<uint8_t> qpm(qpm_hdr.begin(), qpm_hdr.end());
-    for (int i = 0; i < 256; ++i) {
-        const uint8_t v = i == 1 ? 255 : 0;
-        qpm.insert(qpm.end(), {v, v, v, v});
-    }
-    qpm.insert(qpm.end(), 64, 1);
-    std::vector<uint8_t> pak(12, 0);
-    std::memcpy(pak.data(), "P4CK", 4);
-    const uint32_t entry_off = 12;
-    pak.insert(pak.end(), qpm.begin(), qpm.end());
-    const uint32_t dir_off = uint32_t(pak.size());
-    std::vector<uint8_t> rec(60, 0);
-    const std::string entry_name = "textures/misc/font07.qpm";
-    std::memcpy(rec.data(), entry_name.data(), entry_name.size());
-    auto put32 = [](uint8_t *p, uint32_t v) {
-        p[0] = v & 255u;
-        p[1] = (v >> 8) & 255u;
-        p[2] = (v >> 16) & 255u;
-        p[3] = (v >> 24) & 255u;
-    };
-    auto put16 = [](uint8_t *p, uint16_t v) {
-        p[0] = v & 255u;
-        p[1] = (v >> 8) & 255u;
-    };
-    put32(rec.data() + 48, entry_off);
-    put32(rec.data() + 52, uint32_t(qpm.size()));
-    put32(rec.data() + 56, 0);
-    pak.insert(pak.end(), rec.begin(), rec.end());
-    put32(pak.data() + 4, dir_off);
-    put32(pak.data() + 8, 60);
-    std::vector<uint8_t> extracted;
-    auto pak_read = [&](uint64_t off, void *dst, size_t len) {
-        if (off + len > pak.size())
-            return false;
-        std::memcpy(dst, pak.data() + off, len);
-        return true;
-    };
-    assert(dfs::ui::extract_p4ck_entry(pak_read, pak.size(), entry_name, extracted) &&
-           extracted == qpm);
-
-    std::vector<uint8_t> ram(0x2000, 0);
-    const uint32_t fonts_va = 0x100, entries_va = 0x400;
-    put32(ram.data() + fonts_va + 24 + 0, entries_va);
-    put32(ram.data() + fonts_va + 24 + 12, 12);
-    for (int i = 0; i < 96; ++i) {
-        uint8_t *g = ram.data() + entries_va + i * 10;
-        put16(g + 0, 1);
-        put16(g + 2, 1);
-        put16(g + 4, 6);
-        put16(g + 6, 6);
-        g[8] = 1;
-    }
-    dfs::ui::GameFont loaded;
-    const dfs::ui::GuestFontTables tables{ram.data(), ram.size(), fonts_va};
-    assert(dfs::ui::load_game_font_from_ram(tables, 1, extracted, loaded));
-    assert(loaded.width == 8 && loaded.height == 8 && loaded.glyphs['0' - 32].w == 6 &&
-           loaded.glyphs['0' - 32].h == 6);
-    dfs::ui::set_game_font(std::move(loaded));
-    assert(dfs::ui::game_font() != nullptr);
     {
         // The counter draws as native quads, and the software fallback puts them into a frame.
         registry_clear();
@@ -256,7 +195,6 @@ static int test_main() {
         assert(drew_hud);
         registry_clear();
     }
-    dfs::ui::clear_game_font();
 
     // Smoothed FPS counter averages across a 500 ms window and ignores single-frame spikes and
     // pauses.

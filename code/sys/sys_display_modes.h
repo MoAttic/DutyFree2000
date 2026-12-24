@@ -20,8 +20,6 @@ inline constexpr int kWidth1080Pixels = 1920;
 inline constexpr int kHeight1080Pixels = 1080;
 /** The height the automatic window never grows past, in pixels. */
 inline constexpr int kAutomaticLimitHeightPixels = 896;
-/** The frame height the HUD layout was drawn for, in pixels. */
-inline constexpr int kHudReferenceHeightPixels = 240;
 /** The Resolution option rows in menu order. Row zero follows the frame size. */
 inline constexpr DisplayMode kDisplayModes[] = {
     {"Auto", {0, 0}},

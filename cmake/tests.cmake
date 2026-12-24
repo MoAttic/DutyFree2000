@@ -291,7 +291,7 @@ if(NOT WIN32)
 endif()
 if(NOT ANDROID AND NOT WIN32)
   dfs_adapter_test(gpu_gl_parity dfs_sys)
-  target_link_libraries(gpu_gl_parity_test PRIVATE shimmy_runtime)
+  target_link_libraries(gpu_gl_parity_test PRIVATE shimmy_runtime motech_ui)
   add_test(NAME gpu_gl_parity COMMAND gpu_gl_parity_test)
   set_tests_properties(gpu_gl_parity PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "SDL_VIDEO_DRIVER=offscreen;LSAN_OPTIONS=detect_leaks=0")

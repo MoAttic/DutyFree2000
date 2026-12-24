@@ -33,6 +33,9 @@ struct OverlayRun {
      *  keeps them alive until the frame is presented. */
     const uint32_t *texels = nullptr;
     bool linear = false;
+    /** How many texels lie between a glyph edge and the end of its distance field, when the alpha
+     *  is a distance and no coverage. Zero for a plain texture. */
+    float field_spread = 0.0f;
     std::vector<OverlayQuad> quads;
 };
 
@@ -60,8 +63,10 @@ class OverlayDevice {
     virtual bool has(uint64_t key) const = 0;
     /** Creates the texture for a key from 0xAABBGGRR texels and returns false when it cannot. */
     virtual bool upload(uint64_t key, Size size, const uint32_t *texels, bool linear) = 0;
-    /** Draws alpha blended triangles, three vertices each, in output pixels from the top left. */
-    virtual void draw(uint64_t key, std::span<const OverlayVertex> vertices) = 0;
+    /** Draws alpha blended triangles, three vertices each, in output pixels from the top left. A
+     *  spread above zero reads the texture alpha as a distance field. */
+    virtual void draw(uint64_t key, float field_spread,
+                      std::span<const OverlayVertex> vertices) = 0;
 };
 
 /** Maps the design space of a frame onto a placed area of the output and hands each run to the
@@ -120,7 +125,7 @@ class OverlayPainter {
         for (const auto &q : run.quads) {
             append_quad(q, target, scale);
         }
-        device_.draw(run.key, vertices_);
+        device_.draw(run.key, run.field_spread, vertices_);
         return true;
     }
 

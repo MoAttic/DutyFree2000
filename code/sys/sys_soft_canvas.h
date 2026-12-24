@@ -69,8 +69,8 @@ struct SoftCanvas {
     }
 
     /** Draws the frame with the design space placed over the whole bound buffer. Textured quads
-     *  sample nearest and are tinted by the vertex color. Returns the number of quads that reached
-     * a pixel row. */
+     *  sample nearest and are tinted by the vertex color, and text reads its distance field.
+     * Returns the number of quads that reached a pixel row. */
     size_t draw_overlay(const OverlayFrame &frame) {
         if (!pixels || size.w <= 0 || size.h <= 0 || frame.design.w <= 0 || frame.design.h <= 0) {
             return 0;
@@ -170,11 +170,45 @@ struct SoftCanvas {
         }
         for (int x = p.x0; x < p.x1; ++x) {
             Tint px = color;
-            if (textured) {
+            if (run.field_spread > 0.0f) {
+                px = field_tint(run, q, p, {x, y}, color);
+            } else if (textured) {
                 px = texel_tint(run, q, p, {x, ty}, color);
             }
             out[x] = blend_pixel(out[x], px.r, px.g, px.b, px.a);
         }
+    }
+
+    /** The distance of a texel from 0 to 255. A column or row outside the texture reads its edge.
+     */
+    static float distance_at(const OverlayRun &run, int x, int y) {
+        const int tx = std::clamp(x, 0, run.texture_size.w - 1);
+        const int ty = std::clamp(y, 0, run.texture_size.h - 1);
+        return float(run.texels[size_t(ty) * size_t(run.texture_size.w) + size_t(tx)] >>
+                     kAlphaShiftBits);
+    }
+
+    /** Covers an output pixel by the distance field of the run, as the overlay shader does. */
+    static Tint field_tint(const OverlayRun &run, const OverlayQuad &q, const PlacedQuad &p,
+                           Size at, const Tint &color) {
+        constexpr float half = 0.5f, edge = 128.0f;
+        const float texels_w = (q.u1 - q.u0) * float(run.texture_size.w);
+        const float texels_h = (q.v1 - q.v0) * float(run.texture_size.h);
+        const float step_x = texels_w / (p.fx1 - p.fx0), step_y = texels_h / (p.fy1 - p.fy0);
+        const float x =
+            q.u0 * float(run.texture_size.w) + (float(at.w) + half - p.fx0) * step_x - half;
+        const float y =
+            q.v0 * float(run.texture_size.h) + (float(at.h) + half - p.fy0) * step_y - half;
+        const float left = std::floor(x), top = std::floor(y);
+        const int tx = int(left), ty = int(top);
+        const auto row = [&](int line) {
+            return std::lerp(distance_at(run, tx, line), distance_at(run, tx + 1, line), x - left);
+        };
+        const float distance = std::lerp(row(ty), row(ty + 1), y - top);
+        const float range = 2.0f * run.field_spread / std::max(step_x, step_y);
+        const float cover = std::clamp(
+            (distance - edge) / kChannelMaxFloat * std::max(range, 1.0f) + half, 0.0f, 1.0f);
+        return {color.r, color.g, color.b, uint32_t(std::lround(float(color.a) * cover))};
     }
 
     /** Samples the run texture at column x and row ty and tints the texel by the quad color. */

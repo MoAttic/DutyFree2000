@@ -316,10 +316,19 @@ inline constexpr const char *kOverlayVertexSource = DFS_GLSL_FLOAT
     "1.0);\n"
     "}\n";
 
-/** The fragment half of the overlay program: the atlas texel times the vertex tint. */
-inline constexpr const char *kOverlayFragmentSource =
-    DFS_GLSL_FLOAT DFS_GLSL_SAMPLER "uniform sampler2D atlas;\n"
-                                    "in vec2 v_uv;\n"
-                                    "in vec4 v_tint;\n" DFS_GLSL_COLOR_OUT
-                                    "void main() { o_color = texture(atlas, v_uv) * v_tint; }\n";
+/** The fragment half of the overlay program: the atlas texel times the vertex tint. The x of
+ * u_field is the spread of a distance field in texels, and then the alpha becomes a one pixel wide
+ * edge at the distance 128. */
+inline constexpr const char *kOverlayFragmentSource = DFS_GLSL_FLOAT DFS_GLSL_SAMPLER
+    "uniform sampler2D atlas;\n"
+    "uniform vec4 u_field;\n"
+    "in vec2 v_uv;\n"
+    "in vec4 v_tint;\n" DFS_GLSL_COLOR_OUT DFS_GLSL_MAIN "    vec4 c = texture(atlas, v_uv);\n"
+    "    vec2 step_uv = fwidth(v_uv * vec2(textureSize(atlas, 0)));\n"
+    "    if (u_field.x > 0.0) {\n"
+    "        float range = 2.0 * u_field.x / max(max(step_uv.x, step_uv.y), 0.0001);\n"
+    "        c.a = clamp((c.a - 128.0 / 255.0) * max(range, 1.0) + 0.5, 0.0, 1.0);\n"
+    "    }\n"
+    "    o_color = c * v_tint;\n"
+    "}\n";
 } // namespace dfs::sys

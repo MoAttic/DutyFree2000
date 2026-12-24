@@ -71,8 +71,6 @@ constexpr uint32_t kCreditsLevel = 6;
 constexpr uint32_t kRunningState = 3;
 /** The players, which is also the pauseplayer value when no player has paused. */
 constexpr uint32_t kPlayerCount = 4;
-/** Bytes of a disc sector. */
-constexpr size_t kSectorBytes = 2048;
 /** The tabs of the pause menu of one player. */
 constexpr uint32_t kPauseTabCount = 10;
 /** Bytes of the tab set of one player. */
@@ -95,21 +93,18 @@ constexpr uint32_t kPageTreeParentOffset = 4;
 
 /** The addresses of the options menu in one edition, from the decomp symbol_addrs.txt. */
 struct MenuSymbols {
-    uint32_t level, state, pause_player, fonts;
+    uint32_t level, state, pause_player;
     uint32_t front, frontdefs, pages, tree, position, audio_video, page_out;
     uint32_t igmparms, main_setup, prefs, setup, exit_menu;
 };
 // Decomp symbol_addrs.txt, in the same order as the settings version selector.
 static constexpr MenuSymbols menus[] = {
-    {0x003ae760, 0x003ae59c, 0x003afe78, 0x003198a8, 0x003ae7f4, 0x00352da0, 0x01fc01d0, 0x01fc1308,
-     0x003aff2c, 0x00353cd8, 0x00230148, 0x01fb3240, 0x0032aad0, 0x0032a980, 0x0032a7d8,
-     0x00212ae8},
-    {0x003a2a30, 0x003a276c, 0x003a4570, 0x0030e0d0, 0x003a2b14, 0x00347b98, 0x01fb88e0, 0x01fb99d8,
-     0x003a4624, 0x00348ad0, 0x0022f1c0, 0x01fab940, 0x0031f820, 0x0031f6d0, 0x0031f528,
-     0x00212138},
-    {0x003c89b0, 0x003c87ec, 0x003ca078, 0x00319c28, 0x003c8a5c, 0x00353138, 0x01fbcc50, 0x01fbdd88,
-     0x003ca134, 0x00354070, 0x00230468, 0x01fafcc0, 0x0032ae50, 0x0032ad00, 0x0032ab58,
-     0x00212ae8},
+    {0x003ae760, 0x003ae59c, 0x003afe78, 0x003ae7f4, 0x00352da0, 0x01fc01d0, 0x01fc1308, 0x003aff2c,
+     0x00353cd8, 0x00230148, 0x01fb3240, 0x0032aad0, 0x0032a980, 0x0032a7d8, 0x00212ae8},
+    {0x003a2a30, 0x003a276c, 0x003a4570, 0x003a2b14, 0x00347b98, 0x01fb88e0, 0x01fb99d8, 0x003a4624,
+     0x00348ad0, 0x0022f1c0, 0x01fab940, 0x0031f820, 0x0031f6d0, 0x0031f528, 0x00212138},
+    {0x003c89b0, 0x003c87ec, 0x003ca078, 0x003c8a5c, 0x00353138, 0x01fbcc50, 0x01fbdd88, 0x003ca134,
+     0x00354070, 0x00230468, 0x01fafcc0, 0x0032ae50, 0x0032ad00, 0x0032ab58, 0x00212ae8},
 };
 
 /** The index of the edition in the menu symbols. */
@@ -164,63 +159,6 @@ static bool guest_in_gameplay() {
     // menus/loading/credits.
     return state == kRunningState && pause >= kPlayerCount && level != kCreditsLevel &&
            level < kFirstMenuLevel;
-}
-
-/** Reads len bytes at a byte offset of a disc file whose first sector is lsn. */
-static bool read_disc_bytes(uint32_t lsn, uint32_t size, uint64_t offset, void *dst, size_t len) {
-    if (offset + len > size) {
-        return false;
-    }
-    uint8_t *out = static_cast<uint8_t *>(dst);
-    std::vector<uint8_t> sector(kSectorBytes);
-    while (len > 0) {
-        const uint32_t sec = lsn + uint32_t(offset / kSectorBytes);
-        const size_t skip = size_t(offset % kSectorBytes);
-        if (skip == 0 && len >= kSectorBytes) {
-            const uint32_t count = uint32_t(len / kSectorBytes);
-            if (cd_read_sectors(sec, count, out) != count) {
-                return false;
-            }
-            const size_t done = size_t(count) * kSectorBytes;
-            out += done;
-            offset += done;
-            len -= done;
-            continue;
-        }
-        const size_t chunk = std::min(len, kSectorBytes - skip);
-        if (cd_read_sectors(sec, 1, sector.data()) != 1) {
-            return false;
-        }
-        std::memcpy(out, sector.data() + skip, chunk);
-        out += chunk;
-        offset += chunk;
-        len -= chunk;
-    }
-    return true;
-}
-
-/** Loads the canonical menu font from the disc pack into the user interface. */
-static void load_canonical_font(const uint8_t *ram, size_t ram_size) {
-    if (!options_supported()) {
-        return;
-    }
-    uint32_t size = 0, lsn = 0;
-    if (!cd_find_file("PAK/MISC.PAK", &size, &lsn, nullptr) &&
-        !cd_find_file("\\PAK\\MISC.PAK;1", &size, &lsn, nullptr)) {
-        return;
-    }
-    auto reader = [lsn, size](uint64_t offset, void *dst, size_t len) {
-        return read_disc_bytes(lsn, size, offset, dst, len);
-    };
-    std::vector<uint8_t> qpm;
-    if (!dfs::ui::extract_p4ck_entry(reader, size, "textures/misc/font07.qpm", qpm)) {
-        return;
-    }
-    dfs::ui::GameFont font;
-    const dfs::ui::GuestFontTables tables{ram, ram_size, menus[options_version()].fonts};
-    if (dfs::ui::load_game_font_from_ram(tables, 1, qpm, font)) {
-        dfs::ui::set_game_font(std::move(font));
-    }
 }
 
 /** The tab set that menu/ingame.c keeps per player, with a pending replacement per tab. */
@@ -394,9 +332,8 @@ static void select_region(const dfs::sys::Diagnostics &diag, const std::string &
     }
 }
 
-/** Opens the disc image and loads the canonical font from it. False when the disc will not open. */
-static bool open_disc([[maybe_unused]] const std::vector<uint8_t> &ram, const dfs::Launch &args,
-                      CdModLookup mod) {
+/** Opens the disc image. False when the disc will not open. */
+static bool open_disc(const dfs::Launch &args, CdModLookup mod) {
     if (args.disc.empty()) {
         return true;
     }
@@ -404,9 +341,6 @@ static bool open_disc([[maybe_unused]] const std::vector<uint8_t> &ram, const df
         (void)std::fprintf(stderr, "cannot open the disc %s\n", args.disc.c_str());
         return false;
     }
-#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
-    load_canonical_font(ram.data(), ram.size());
-#endif
     return true;
 }
 
@@ -463,7 +397,7 @@ static int boot(const dfs::Launch &args) {
     } audio;
     configure_renderer(diag, engine);
     select_region(diag, args.elf);
-    if (!open_disc(ram, args, std::move(mod))) {
+    if (!open_disc(args, std::move(mod))) {
         return 1;
     }
     apply_run_limits(diag);
