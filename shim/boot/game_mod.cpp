@@ -2,6 +2,7 @@
 // The MoTech game module of the program. It turns the seed of the run into the random numbers of
 // the game.
 #include "boot/game_mod.h"
+#include "boot/game_sim.h"
 #include "client/in_bindings.h"
 #include "g_rng.h"
 #include <string>
@@ -42,11 +43,11 @@ void mod_reseed(void *self, uint64_t seed) {
     }
 }
 
-// The guest kernel still steps and draws by itself, so nothing advances the engine loop. MoTech
-// demands the tick and render hooks, and they have no work while that holds.
-/** The fixed step hook. */
-void mod_tick(void *, double) {}
-/** The draw hook. */
+/** Steps the guest by one field. */
+void mod_tick(void *, double) {
+    dfs::sim::tick();
+}
+/** The draw hook. The guest draws inside its own field, so nothing is left to do here. */
 void mod_render(void *, double) {}
 /** Hands an input event that no console bind took to the guest pads. */
 void mod_input(void *, const MoTechInputEvent *event) {

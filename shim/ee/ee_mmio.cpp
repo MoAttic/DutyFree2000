@@ -504,8 +504,7 @@ bool write_global_reg(uint32_t p, uint64_t v) {
 
 /** Writes a narrow store into the GIF FIFO, which fills a quad word and goes on when full. */
 void write_gif_fifo(uint64_t v, int width) {
-    static uint8_t q[kQuadBytes];
-    static uint32_t have = 0;
+    auto &[q, have] = g_gif_fifo;
     int w = access_bytes(width);
     std::memcpy(q + have, &v, (size_t)w);
     have += (uint32_t)w;

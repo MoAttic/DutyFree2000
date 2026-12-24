@@ -228,6 +228,19 @@ inline Chan g_ch[kChannelCount];
 inline uint32_t g_dctrl = 0, g_dstat = 0, g_dpcr = 0, g_dsqwc = 0, g_drbsr = 0, g_drbor = 0,
                 g_dstadr = 0, g_denablew = kDenablewReset;
 inline uint32_t g_gif_ctrl = 0, g_gif_mode = 0;
+/** The quad word that narrow stores into the GIF FIFO fill. */
+struct GifFifo {
+    uint8_t bytes[kQuadBytes] = {};
+    uint32_t have = 0;
+};
+inline GifFifo g_gif_fifo;
+/** The handler of the program for its debug port, and the argument of that handler. */
+struct Deci2Port {
+    uint32_t handler = 0, opt = 0;
+};
+inline Deci2Port g_deci2;
+inline uint32_t g_iop_heap_top = kIopHeapStart;
+inline uint32_t g_next_module = 1; // the id the next IOP module load answers
 inline std::vector<uint32_t> g_rpc_ids;
 inline FILE *g_calltrace = nullptr;
 inline uint64_t g_calltrace_n = 0;

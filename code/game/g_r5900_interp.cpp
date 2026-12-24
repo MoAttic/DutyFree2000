@@ -564,6 +564,8 @@ struct Cpu {
             }
             break;
         case kFnSyscall:
+            // A thread that waits inside the trap is saved with the place it goes on at.
+            c.pc = next;
             rt.handleSyscall(ram, &c, (w >> kSaShift) & kSyscallMask);
             break;
         case kFnBreak:
@@ -1681,13 +1683,14 @@ struct Cpu {
         }
         if (next <= pc) {
             rt.interpretedPC = pc;
+            c.pc = next;
             rt.eeCheckpointDue();
         }
         return false;
     }
-    void run() {
+    /** Runs until the guest reaches the resume address. */
+    void run(u32 resume) {
         c.r[0] = _mm_setzero_si128();
-        const u32 resume = u32(reg(kRaReg));
         u32 promote_count = 0;
         const game_native_fn *promote = game_promote_table(&promote_count);
         bool lookup = true;
@@ -1725,5 +1728,12 @@ struct Cpu {
 /** Runs the guest code at the context program counter until it returns to its caller or the runtime
  * stops. */
 void r5900_interpret(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
-    Cpu{ram, *ctx, *rt}.run();
+    Cpu{ram, *ctx, *rt}.run(getRegU32(ctx, kRaReg));
+}
+
+/** Goes on with a guest thread at the context program counter. A thread ends at address zero, which
+ * is the return address it started with. */
+void r5900_resume(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
+    ctx->in_delay_slot = false;
+    Cpu{ram, *ctx, *rt}.run(0);
 }

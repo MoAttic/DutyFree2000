@@ -67,6 +67,10 @@ class TickCadence {
     uint64_t remainder() const {
         return acc_;
     }
+    /** Goes on from a saved remainder. It is under num, as every remainder is. */
+    void resume_at(uint64_t remainder) {
+        acc_ = remainder % num_;
+    }
     /** The numerator of the tick rate. */
     uint64_t num() const {
         return num_;

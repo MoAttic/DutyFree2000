@@ -60,8 +60,6 @@ constexpr uint32_t kSemaStatInitOffset = 8;
 constexpr uint32_t kSemaStatWaitersOffset = 12;
 /** Offset added to a DMA channel to tell its cause apart from an interrupt cause. */
 constexpr int kDmacCauseBase = 100;
-/** Low word of a thread pointer, as it is passed to the thread entry. */
-[[maybe_unused]] constexpr uintptr_t kLowWordMask = 0xFFFFFFFFu;
 
 /** Writes a trap result into the first result register and reports the trap served. */
 bool ret(TrapCall &t, uint32_t v) {
@@ -128,16 +126,6 @@ bool trap_delete_thread(TrapCall &t) {
     return ret(t, 0);
 }
 
-/** Frees the host context that a finished run of the thread left behind. */
-void release_host_context([[maybe_unused]] Thread *t) {
-#if defined(_WIN32)
-    if (t->fiber)
-        DeleteFiber(t->fiber);
-#elif defined(__ANDROID__)
-    t->retire();
-#endif
-}
-
 /** Gives a thread a fresh guest register block with its stack, global pointer and argument. */
 void build_guest_context(Thread *t, uint32_t arg) {
     t->arg = arg;
@@ -147,54 +135,6 @@ void build_guest_context(Thread *t, uint32_t arg) {
     setr(t->ctx, kRegGp, t->gp);
     setr(t->ctx, kRegA0, arg);
     setr(t->ctx, kRegRa, 0);
-}
-
-#if defined(_WIN32)
-/** The entry of a thread fiber. Windows names the calling convention of a fiber start routine,
- *  which differs from the C++ default on 32-bit x86, so a lambda cannot stand in for it. */
-void WINAPI fiber_entry(void *data) {
-    const uint64_t p = pointer_token(data);
-    try {
-        thread_main(unsigned(p), unsigned(p >> kHalfPointerBits));
-    } catch (...) {
-        worker_error = std::current_exception();
-        SwitchToFiber(g_main.fiber);
-    }
-}
-#endif
-
-/** Makes the host fiber, worker or context that runs the thread. False when the host refuses. */
-bool create_host_context(Thread *t) {
-#if defined(_WIN32)
-    t->fiber = CreateFiberEx(0, kHostStackBytes, FIBER_FLAG_FLOAT_SWITCH, fiber_entry, t);
-    return t->fiber != nullptr;
-#elif defined(__ANDROID__)
-    t->worker = std::thread([t] {
-        try {
-            t->wait();
-            const uint64_t p = pointer_token(t);
-            thread_main(unsigned(p), unsigned(p >> kHalfPointerBits));
-        } catch (Thread::Stopped &) {
-            return;
-        } catch (...) {
-            worker_error = std::current_exception();
-            g_main.resume.release();
-        }
-    });
-    return true;
-#else
-    t->host_stack = t->host_stack ? t->host_stack
-                                  : mmap(nullptr, kHostStackBytes, PROT_READ | PROT_WRITE,
-                                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    getcontext(&t->uc);
-    t->uc.uc_stack.ss_sp = t->host_stack;
-    t->uc.uc_stack.ss_size = kHostStackBytes;
-    t->uc.uc_link = nullptr;
-    const uint64_t p = pointer_token(t);
-    makecontext(&t->uc, (void (*)())thread_main, 2, (unsigned)(p & kLowWordMask),
-                (unsigned)(p >> kHalfPointerBits));
-    return true;
-#endif
 }
 
 /** Starts a dormant thread with its argument and lets a better priority thread run first. */
@@ -213,6 +153,8 @@ bool trap_start_thread(TrapCall &t) {
         return ret(t, kTrapError);
     }
     th->wakeups = 0;
+    th->nested = 0;
+    th->resume_from = Resume::InPlace;
     wake(th);
     setr(t.c, 2, (uint32_t)th->id);
     preempt();
@@ -312,7 +254,6 @@ bool trap_sleep_thread(TrapCall &t) {
     g_cur->state = T_SLEEP;
     setr(t.c, 2, 0);
     block_cur();
-    setr(t.c, 2, 0);
     return true;
 }
 
@@ -349,7 +290,10 @@ bool trap_release_wait(TrapCall &t) {
     auto it = g_threads.find((int)t.a0);
     if (it != g_threads.end() &&
         (it->second->state == T_SLEEP || it->second->state == T_WAIT_SEMA)) {
-        setr(it->second->ctx, 2, kTrapError);
+        // A sleeper keeps the zero its call left, as the program has always seen it.
+        if (it->second->state == T_WAIT_SEMA) {
+            setr(it->second->ctx, 2, kTrapError);
+        }
         wake(it->second);
     }
     return ret(t, 0);

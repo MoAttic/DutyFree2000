@@ -603,6 +603,7 @@ int main(int argc, char **argv) {
     pad_host_suppress(menu.open());
     assert(pad_held(0) == 0);
     ram[0x100] = 1;
+    pad_feed(0, {pad_connected(0), pad_input(0)});
     assert(pad_serve({0x80000100, 1, 0x100, 0x14, 0x200, 0x18}));
     assert(ram[0x402] == 255 && ram[0x403] == 255);
     for (int axis = 4; axis < 8; ++axis)

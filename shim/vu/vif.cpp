@@ -3,6 +3,7 @@
 // memory with the cycle, mask, row, column and mode rules, MPG into VU1 micro memory, DIRECT into
 // the GIF, MSCAL, MSCNT and MSCALF into the VU1 interpreter, the offset and base registers of the
 // double buffer.
+#include "ee/guest_parts.h"
 #include "shim.h"
 #include <cstdio>
 #include <cstdlib>
@@ -517,6 +518,21 @@ void vif1_reg_write(uint32_t off, uint64_t v) {
     } else if (off == kRegMark) {
         g_vif.mark = static_cast<uint32_t>(v);
     }
+}
+
+// The command counts only feed the report, so they stay out.
+void walk_vif(dfs::guest::StateIo &io) {
+    compact_stream();
+    dfs::guest::walk_bytes(io, g_vif.buf);
+    auto pos = static_cast<uint64_t>(g_vif.pos);
+    dfs::guest::fields(io, pos, g_vif.cl, g_vif.wl, g_vif.mode, g_vif.mask, g_vif.base, g_vif.ofst,
+                       g_vif.tops, g_vif.itop, g_vif.itops, g_vif.mark, g_vif.dbf, g_vif.top,
+                       g_vif.row, g_vif.col, g_vif.fdr, g_vif.tpc);
+    if (pos > g_vif.buf.size()) {
+        io.fail();
+        pos = 0;
+    }
+    g_vif.pos = static_cast<size_t>(pos);
 }
 
 /** Append bytes to the VIF1 stream and run every command that is now complete. */

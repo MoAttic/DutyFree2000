@@ -84,15 +84,20 @@ int read_whole(const fs::path &path, size_t max, void **data, size_t *size) {
     return read_file(path, bytes) == Read::ok ? hand_over(bytes, data, size) : MOTECH_ERR_IO;
 }
 
-/** Lists the names of a folder and hands each one to the visitor until it stops. */
+/** Lists the names of a folder and hands each one to the visitor until it stops. An absent folder
+ * is not found, and one that cannot be read to its end is an I/O error. */
 int list_folder(const fs::path &path, MoTechFsNameFn visit, void *user) {
+    const auto kind = kind_of(path);
+    if (kind != MOTECH_FS_DIR) {
+        return kind == MOTECH_FS_MISSING ? MOTECH_ERR_NOT_FOUND : MOTECH_ERR_IO;
+    }
     std::error_code error;
     std::vector<fs::path> names;
     for (fs::directory_iterator it(path, error), end; !error && it != end; it.increment(error)) {
         names.push_back(it->path().filename());
     }
     if (error) {
-        return MOTECH_ERR_NOT_FOUND;
+        return MOTECH_ERR_IO;
     }
     for (const auto &name : names) {
         if (const int status = visit(user, motech_path(name).c_str()); status != MOTECH_OK) {

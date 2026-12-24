@@ -54,6 +54,10 @@ class Engine {
     /** Hands every pending event of the Input plugin to the console binds and then to the game.
      *  Throws before the boot. */
     void pump_input();
+    /** Runs one fixed tick of the game and then its draw hook. Throws before the boot. */
+    void step();
+    /** Sets the length of a tick. Throws for a rate that MoTech does not take. */
+    void set_tick_rate(MoTechTickRate rate);
     /** Adds a function that hears every cvar change. */
     void observe(MoTechCvarObserverFn heard, void *user);
     /** Removes a function that observe added. */

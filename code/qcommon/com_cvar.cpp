@@ -127,6 +127,18 @@ void Engine::pump_input() {
     }
 }
 
+void Engine::step() {
+    if (motech_engine_advance(engine_, motech_engine_fixed_dt(engine_)) < 0) {
+        throw std::logic_error("Cannot step the engine");
+    }
+}
+
+void Engine::set_tick_rate(MoTechTickRate rate) {
+    if (motech_engine_set_tick_rate(engine_, rate) != MOTECH_OK) {
+        throw std::logic_error("Cannot set the tick rate");
+    }
+}
+
 void Engine::observe(MoTechCvarObserverFn heard, void *user) {
     if (motech_cvar_observe(motech_engine_cvars(engine_), nullptr, heard, user) != MOTECH_OK) {
         throw std::logic_error("Cannot observe the settings");

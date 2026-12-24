@@ -5,6 +5,7 @@
 // register file and runs on the GPU through the renderer bridge. Local memory keeps the textures
 // and the transfers, and a transfer that reads or writes pages a GPU target owns goes through
 // gs_target_read and gs_target_write.
+#include "ee/guest_parts.h"
 #include "gs/gs_draw_fields.h"
 #include "gs/gs_queue.h"
 #include "gs/gs_state.h"
@@ -104,7 +105,8 @@ struct GuestShadow {
     std::map<uint32_t, uint64_t> other;  // registers nothing else models
     std::map<uint32_t, uint64_t> writes; // privileged offset to write count
 } g_guest;
-uint32_t g_field = 0; // fields shown, guest thread
+uint32_t g_field = 0;    // fields shown, guest thread
+bool g_lockstep = false; // the guest reads the event bits only after the raster thread caught up
 std::atomic<uint64_t> g_siglblid{0};
 std::array<uint64_t, std::size(gs_reg)> g_reg_writes{};
 uint64_t g_gif_tags[kGifFlagCount], g_transfers_in, g_transfers_out, g_signals, g_finishes;
@@ -918,8 +920,16 @@ void gs_init() {
     dfs::gs::start();
 }
 
+/** Makes each read of the event bits wait for the raster thread, or stops that. */
+void gs_lockstep(bool on) {
+    g_lockstep = on;
+}
+
 /** Returns the CSR value the guest reads: the event bits, the field flag and the fixed identity. */
 static uint64_t csr_read() {
+    if (g_lockstep && dfs::gs::running()) {
+        dfs::gs::drain();
+    }
     const uint64_t field = k_vblank_count() & 1;
     return (gs_csr.load() & kCsrEventBits) | place(kCsrField, field) |
            place(kCsrFifoState, kCsrFifoEmpty) | place(kCsrRevision, kCsrRevisionValue) |
@@ -1020,6 +1030,45 @@ void gs_vblank(bool display) {
         dfs::renderer::submit(k_vblank_count(), {shown, {w, h}});
     });
     dfs::gs::push_present(g_field);
+}
+
+namespace {
+/** Moves an atomic register. The raster thread is idle during a walk. */
+void walk_atomic(dfs::guest::StateIo &io, std::atomic<uint64_t> &reg) {
+    uint64_t value = reg.load();
+    io.value(value);
+    reg.store(value);
+}
+} // namespace
+
+// The GPU targets, the lifted textures, the counters and the choice of the shown field stay out,
+// since the guest reads none of them. A load leaves the picture of the
+// GPU as it is until the guest draws the next field, and it marks all of local memory as written,
+// so no texture or palette from before the load is used again.
+void walk_gs(dfs::guest::StateIo &io) {
+    using dfs::guest::fields;
+    if (dfs::gs::running()) {
+        dfs::gs::drain();
+    }
+    io.block({reinterpret_cast<uint8_t *>(gs_vram), kGsVramWords * sizeof(uint32_t)});
+    fields(io, gs_reg, gs_imr, gs_pmode, gs_smode1, gs_smode2, gs_dispfb, gs_display, gs_bgcolor,
+           gs_extbuf);
+    walk_atomic(io, gs_csr);
+    walk_atomic(io, g_siglblid);
+    fields(io, g_guest.pmode, g_guest.smode1, g_guest.smode2, g_guest.dispfb, g_guest.display,
+           g_guest.bgcolor, g_guest.imr, g_guest.busdir);
+    dfs::guest::walk_map(io, g_guest.other,
+                         [](dfs::guest::StateIo &at, uint64_t &v) { at.value(v); });
+    fields(io, g_gif.active, g_gif.nloop, g_gif.left, g_gif.nreg, g_gif.flg, g_gif.ri, g_gif.eop,
+           g_gif.regs, g_gif.reglist_half, g_gif.reglist_pending, g_gif.q);
+    fields(io, g_x.active, g_x.dir, g_x.psm, g_x.bw, g_x.bp, g_x.sx, g_x.sy, g_x.dx, g_x.dy,
+           g_x.rrw, g_x.rrh, g_x.px, g_x.py, g_x.bytes_left, g_x.carry, g_x.ncarry,
+           g_x.nibble_pending, g_x.have_nibble);
+    walk_gs_draw(io);
+    if (io.loading()) {
+        ++gs_vram_gen;
+        gs_vram_mark_all();
+    }
 }
 
 /** Writes the privileged write counts and the register write counts of the report. */

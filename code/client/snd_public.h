@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "sys/sys_motech.h"
+#include "sys/sys_state.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -143,8 +144,9 @@ uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &h
 void audio_reset();
 /** Closes the host device and finishes the dump file. */
 void audio_shutdown();
-/** Renders the frames one guest tick owes and queues them for the device. */
-void audio_vblank();
+/** Renders the frames one guest tick owes and queues them for the device. A tick that is stepped
+ *  again is not heard, but its voices still move. */
+void audio_vblank(bool heard = true);
 /** Sets the guest field period the tick cadence follows. Zero is ignored. */
 void audio_set_vblank_ns(uint64_t ns);
 /** The guest field period in nanoseconds. */
@@ -157,5 +159,9 @@ bool audio_host_is_open();
 void audio_render_frames(int16_t *out_stereo, size_t frames);
 /** Prints the mixer counters to stderr under a tag. */
 void audio_log_stats(const char *tag = "stats");
+/** The registers, voices and memory of the sound chip and the music track. */
+void walk_sound(dfs::guest::StateIo &io);
+/** Where the mixer stands in every voice and in the music, which the guest sees through ENDX. */
+void walk_mixer(dfs::guest::StateIo &io);
 /** The running totals. */
 const AudioStats &audio_stats();

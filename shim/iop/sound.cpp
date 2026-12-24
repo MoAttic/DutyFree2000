@@ -2,6 +2,7 @@
 // IOP sound (0x80000701) and STREAM (0x534a4521) RPC adapters.
 #include "iop/sound.h"
 #include "ee/guest.h"
+#include "ee/guest_parts.h"
 #include "sys/sys_diagnostics.h"
 #include <algorithm>
 #include <array>
@@ -478,4 +479,11 @@ bool sound_serve(const IopCall &rpc) {
     }
     guest::complete_rpc(rpc.endfn, rpc.endarg);
     return true;
+}
+
+void walk_iop_sound(dfs::guest::StateIo &io) {
+    dfs::guest::walk_list(io, iop_blocks, [](dfs::guest::StateIo &at, IopBlock &b) {
+        at.value(b.addr);
+        dfs::guest::walk_bytes(at, b.data);
+    });
 }

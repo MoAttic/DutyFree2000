@@ -50,6 +50,9 @@ static void table_checks(const fs::path &root) {
     };
     assert(table.list(table.self, ".", visit, &count) == MOTECH_OK && count == 3);
     assert(table.list(table.self, "absent", visit, &count) == MOTECH_ERR_NOT_FOUND);
+    // A file and a link are no folder that is merely absent.
+    assert(table.list(table.self, "file", visit, &count) == MOTECH_ERR_IO);
+    assert(table.list(table.self, "link", visit, &count) == MOTECH_ERR_IO && count == 3);
     assert(table.remove_all(table.self, "dir") == MOTECH_OK && !fs::exists(root / "dir"));
 }
 

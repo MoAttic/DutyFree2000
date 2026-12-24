@@ -2,6 +2,7 @@
 // The shared state of the GS decode: the CLUT cache, the texel lift cache, the decode of the
 // registers into the target and texture of a draw, and the hand over of local memory to and from
 // the GPU targets.
+#include "ee/guest_parts.h"
 #include "gs/gs_draw_setup.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_native.h"
@@ -497,4 +498,16 @@ void gs_target_write(const GsBuffer &buffer, int x, int y, int w, int h) {
         }
     }
     dfs::renderer::gs_gpu_vram_written(psm, bp, bw, {x, y, w, h}, px);
+}
+
+// A load drops the palettes, which the next draw reads again from local memory.
+void walk_gs_draw(dfs::guest::StateIo &io) {
+    using namespace dfs::gs_draw;
+    for (dfs::renderer::GsVertex &v : g_q) {
+        dfs::guest::fields(io, v.x, v.y, v.z, v.r, v.g, v.b, v.a, v.s, v.t, v.q, v.f, v.uv);
+    }
+    dfs::guest::fields(io, g_n, g_fbp_field, g_fbp_field_init);
+    if (io.loading()) {
+        g_clut_valid[0] = g_clut_valid[1] = false;
+    }
 }

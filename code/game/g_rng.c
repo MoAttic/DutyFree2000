@@ -63,3 +63,30 @@ void game_rng_seed(uint64_t *seed, uint32_t *count, uint32_t value) {
 uint64_t game_rng_draws(void) {
     return g_draws;
 }
+
+static_assert(kGameRngSharedBytes == MOTECH_SHARED_RANDOM_BYTES,
+              "the saved record has the size MoTech gives it");
+
+/** Copies the generators out. False when the record cannot be written. */
+bool game_rng_save(GameRngState *state) {
+    state->guest_seed = g_guest_seed;
+    state->pinned = g_pinned;
+    state->draws = g_draws;
+    return motech_shared_random_write(&g_shared, state->shared) >= 0;
+}
+
+/** Takes saved generators over. False leaves everything as it was. */
+bool game_rng_load(const GameRngState *state) {
+    if (motech_shared_random_read(&g_shared, state->shared, sizeof state->shared) < 0) {
+        return false;
+    }
+    g_guest_seed = state->guest_seed;
+    g_pinned = state->pinned != 0;
+    g_draws = state->draws;
+    return true;
+}
+
+/** Gives the Shared record of the simulation. */
+struct MoTechSharedRandom *game_rng_shared(void) {
+    return &g_shared;
+}

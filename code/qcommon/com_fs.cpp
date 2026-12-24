@@ -68,10 +68,13 @@ std::vector<std::string> Vfs::list() const {
 std::vector<std::string> Vfs::mod_folders(const fs::path &parent) const {
     const MoTechFs &table = *files_.table();
     std::vector<std::string> names;
-    if (table.kind(table.self, sys::motech_path(parent).c_str()) != MOTECH_FS_DIR ||
-        table.list(table.self, sys::motech_path(parent).c_str(), collect_name, &names) !=
-            MOTECH_OK) {
+    const std::string folder = sys::motech_path(parent);
+    const int status = table.list(table.self, folder.c_str(), collect_name, &names);
+    if (status == MOTECH_ERR_NOT_FOUND) {
         return {};
+    }
+    if (status != MOTECH_OK) {
+        throw std::runtime_error("Cannot list the folder " + folder);
     }
     std::erase_if(names, [&](const std::string &name) {
         return !motech_pack_name_valid(name.c_str()) ||

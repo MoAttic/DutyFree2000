@@ -57,15 +57,14 @@ last line counts audio underruns. `frame_timing_test` runs it on the disc in `DF
 
 ## Phase 4: native simulation tick and audio
 
-- Tick clock, built: `sys::TickClock` (`code/sys/sys_time.h`) keeps a rate of two integers, 60000 ticks per 1001 s
-  NTSC and 50 per 1 s PAL. Tick n starts at floor(n * per / ticks), so 100000 ticks drift by nothing. `advance`
-  returns a count, so the step never sees wall time. A stall past the catch up bound keeps the grid phase. `alpha`
-  is an integer remainder. `sys::VblankClock` wraps it for the guest kernel.
-- Audio mixes against the tick clock with a nominal resample ratio and a slow device trim. Built: `snd_clock.h`
-  owes exact frames per tick (4004 per five NTSC ticks, 960 PAL). `AudioRing` resamples linearly, trimmed up to 0.5
-  percent by smoothed fill, so no device underruns. The ring grows with no fixed cap. `audio_clock_test`.
-- Viewport, built: the frame fit, the menu panel, the HUD safe area and all text run on the MoTech viewport, UI and
-  font modules at any output size. The text is one distance field atlas that the overlay shader sharpens.
+- Tick clock, built: `sys::TickClock` (`code/sys/sys_time.h`) keeps an exact rate, 60000 ticks per 1001 s NTSC and 50
+  per 1 s PAL, and never sees wall time. `sys::VblankClock` wraps it for the guest kernel.
+- Simulation step, built: one engine tick is one guest field, fed by one MoTech command per player
+  (`shim/boot/game_sim.h`). `sim_tier` picks lockstep 1 or rollback 3 and is 0 by default.
+- Saved state, built: `guest_save` and `guest_load` (`shim/ee/guest_state.h`) copy the whole guest. `guest_state_test`.
+- Audio, built: `snd_clock.h` owes exact frames per tick (4004 per five NTSC ticks, 960 PAL). `AudioRing` resamples
+  linearly, trimmed by smoothed fill, so no device underruns. `audio_clock_test`.
+- Viewport, built: the frame fit, the menu, the HUD safe area and all text run on MoTech modules at any output size.
 - Host mix, built: the SPU2 voices and the stream music are two buses of the MoTech mixer, the Audio plugin of the
   engine. It reads `s_volume`, `s_musicvolume` and `s_sfxvolume` at every mix. `client_test`.
 - Harness floors, built: `code/sys/sys_floors.h` holds per scenario startup and steady ceilings for worst frame, p99,

@@ -18,11 +18,14 @@ extern "C" {
 #include <motech/input.h>
 #include <motech/look.h>
 #include <motech/pack.h>
+#include <motech/participant.h>
 #include <motech/plugin.h>
 #include <motech/pointer.h>
 #include <motech/prompt.h>
 #include <motech/rng.h>
+#include <motech/rollback.h>
 #include <motech/seat.h>
+#include <motech/sim.h>
 #include <motech/status.h>
 #include <motech/ui.h>
 #include <motech/viewport.h>

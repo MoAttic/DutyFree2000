@@ -5,6 +5,7 @@
 // with exit 78 and the line "boot-missing: ...".
 #include "client/snd_public.h"
 #include "ee/ee_state.h"
+#include "ee/guest_parts.h"
 #include "gs/gs_state.h"
 #include "iop/sound.h"
 #include "ps2_stubs.h"
@@ -279,6 +280,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const Gues
     // at that label. The function has a switch on pc at its start that resumes at the label. So the
     // runtime calls it again while pc stays inside the same function.
     const uint32_t entry_ra = (uint32_t)_mm_cvtsi128_si32(ctx->r[kRegRa]);
+    const HostFrame frame(fn);
     fn(ram, ctx, this);
     // The table lists the resume labels of a function as entries that point at the function itself.
     while (!native && at_resume_label(ctx, entry_ra, fn)) {
@@ -367,7 +369,7 @@ void deci2_send(R5900Context *c, uint32_t block) {
 
 /** Serves the tty of the program: its text goes to stderr. */
 void trap_deci2(R5900Context *c) {
-    static uint32_t handler = 0, opt = 0;
+    auto &[handler, opt] = g_deci2;
     uint32_t fn = gpr(c, kRegA0), block = gpr(c, kRegA1) & kGuestPhysMask;
     if (fn == kDeci2Open) {
         opt = deci2_arg(block, 1);
@@ -581,9 +583,8 @@ void sceSifBindRpc(uint8_t *ram, R5900Context *c, PS2Runtime *) {
 
 /** Hands out the next block of the IOP heap, rounded up to the heap alignment. */
 void sceSifAllocIopHeap(uint8_t *, R5900Context *c, PS2Runtime *) {
-    static uint32_t top = kIopHeapStart;
-    uint32_t at = top;
-    top += (gpr(c, kRegA0) + kIopHeapAlign - 1) & ~(kIopHeapAlign - 1);
+    uint32_t at = g_iop_heap_top;
+    g_iop_heap_top += (gpr(c, kRegA0) + kIopHeapAlign - 1) & ~(kIopHeapAlign - 1);
     setv0(c, at);
 }
 } // namespace ps2_stubs
@@ -597,10 +598,9 @@ void sceSifSendCmd(uint8_t *, R5900Context *c, PS2Runtime *) {
 /** Answers a module load with a fresh id. The IOP module is not run. Its server is a part of
  *  the shim (RECOMP.md, group two). */
 void sceSifLoadModule(uint8_t *ram, R5900Context *c, PS2Runtime *) {
-    static uint32_t id = 1;
     (void)std::fprintf(stderr, "iop: load module %s\n",
                        (const char *)(ram + (gpr(c, kRegA0) & kGuestPhysMask)));
-    setv0(c, id++);
+    setv0(c, g_next_module++);
 }
 
 /** Calls an IOP server of the shim. The registers hold a0 client, a1 function, a2 mode, a3 send,
@@ -635,6 +635,28 @@ void sceSifCallRpc(uint8_t *ram, R5900Context *c, PS2Runtime *rt) {
 }
 } // namespace ps2_syscalls
 
+void walk_ee(dfs::guest::StateIo &io) {
+    using dfs::guest::fields;
+    io.block({g_ram, PS2_RAM_SIZE});
+    io.block(g_spr);
+    fields(io, g_checkpoints, g_heap_end);
+    dfs::guest::walk_map(io, g_regs, [](dfs::guest::StateIo &at, uint64_t &v) { at.value(v); });
+    for (Timer &t : g_timers) {
+        fields(io, t.start, t.mode, t.comp);
+    }
+    for (Chan &c : g_ch) {
+        fields(io, c.chcr, c.madr, c.qwc, c.tadr, c.asr0, c.asr1, c.sadr);
+    }
+    fields(io, g_dctrl, g_dstat, g_dpcr, g_dsqwc, g_drbsr, g_drbor, g_dstadr, g_denablew,
+           g_gif_ctrl, g_gif_mode);
+    dfs::guest::walk_list(io, g_rpc_ids,
+                          [](dfs::guest::StateIo &at, uint32_t &id) { at.value(id); });
+    fields(io, g_deci2.handler, g_deci2.opt, g_iop_heap_top, g_next_module, g_gif_fifo.bytes,
+           g_gif_fifo.have);
+    fields(io, g_rt->stopRequested, g_rt->exitCode, g_rt->interpretedPC, g_rt->nativeCalls,
+           g_rt->guestCalls, g_rt->syscalls);
+}
+
 /** Returns the host table the game library calls into. */
 game_import_t shim_imports() {
     return {kernel_trap, iop_rpc, mmio_read, mmio_write, mmio_write128};
@@ -664,8 +686,12 @@ struct BootBinding {
 };
 } // namespace
 
-/** Runs the program from its entry function until it returns and gives its exit code. */
 int game_export_t::boot(uint8_t *rdram, uint32_t entry) const {
+    return boot(rdram, entry, [] { k_run_field(); });
+}
+
+/** Runs the program from its entry function until it returns and gives its exit code. */
+int game_export_t::boot(uint8_t *rdram, uint32_t entry, const GuestDriver &drive) const {
     if (!rdram) {
         return 1;
     }
@@ -691,6 +717,9 @@ int game_export_t::boot(uint8_t *rdram, uint32_t entry) const {
     g_rt = &rt;
     g_ram = rdram;
     BootBinding unbind;
-    fn(rdram, &ctx, &rt);
+    k_start(&ctx, fn);
+    while (k_alive()) {
+        drive();
+    }
     return rt.exitCode;
 }

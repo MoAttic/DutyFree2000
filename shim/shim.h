@@ -26,6 +26,38 @@ void k_set_vblank_ns(uint64_t ns);
 void k_exclude_host_menu_time(uint64_t ns); // host time the guest clock must not count
 void k_init();
 void k_shutdown();
+/** The interpreter of the guest: how it runs a function and how it goes on at a program counter. */
+struct GuestCore {
+    game_native_fn run = nullptr;
+    game_native_fn resume = nullptr;
+};
+/** Names the interpreter. A program without one runs, but its state cannot be saved. */
+void k_set_core(const GuestCore &core);
+/** Makes the entry thread of the program, which runs at the first field. */
+void k_start(R5900Context *ctx, game_native_fn entry);
+/** Runs the guest from the next field up to the one after it. A silent field shows no picture and
+ *  plays no sound. Throws what ended a guest thread. */
+void k_run_field(bool silent = false);
+/** Tells whether the program still runs. */
+bool k_alive();
+/** Tells whether no thread stands above a host frame, so that a save can name all of it. */
+bool k_flat();
+/** Tells whether the guest runs on the clock of its own work and not on the host clock. */
+bool k_stepped();
+namespace kern {
+struct Thread;
+}
+/** Counts a host frame below guest code while it lives. The interpreter itself does not count. */
+class HostFrame {
+  public:
+    explicit HostFrame(game_native_fn fn);
+    ~HostFrame();
+    HostFrame(const HostFrame &) = delete;
+    HostFrame &operator=(const HostFrame &) = delete;
+
+  private:
+    kern::Thread *counted_;
+};
 bool k_syscall(const std::string &name, R5900Context *c); // true when served
 void k_checkpoint();
 void k_intc_raise(
@@ -46,6 +78,8 @@ void mmio_write128(uint32_t addr, const uint8_t *q);
 
 // gs.cpp
 void gs_init();
+// A stepped run reads the event bits of the GS only after the raster thread caught up.
+void gs_lockstep(bool on);
 uint64_t gs_priv_read(uint32_t off);
 void gs_priv_write(uint32_t off, uint64_t v);
 // The field ends. The display state always advances. The frame is only converted and shown when

@@ -699,6 +699,7 @@ void standalone_bind(const df::Elf &elf) {
     const auto &text = executable_section(elf);
     const auto symbols = elf.symbols();
     fill_function_table(text, symbols);
+    k_set_core({r5900_interpret, r5900_resume});
     auto range = elf.mdebug_unit_range("klib.s");
     if (!range) {
         throw std::runtime_error("Missing kernel symbols");

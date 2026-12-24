@@ -8,6 +8,7 @@
 // at +0x72.
 #include "iop/pad.h"
 #include "ee/guest.h"
+#include "ee/guest_parts.h"
 #include "sys/sys_diagnostics.h"
 #include <algorithm>
 #include <cstdint>
@@ -207,10 +208,17 @@ struct Port {
     uint32_t buf = 0, port = 0, slot = 0;
 };
 Port g_ports[kPortTableSize];
+GuestPad g_pads[kGuestPlayers];
+
+/** The pad of a player, unplugged for a player that does not exist. */
+GuestPad guest_pad(unsigned player) {
+    return player < kGuestPlayers ? g_pads[player] : GuestPad{};
+}
 
 /** Tells whether a multitap is plugged into the port. */
 bool multitap(unsigned port) {
-    return port == 0 && (pad_connected(kMultitapPlayerA) || pad_connected(kMultitapPlayerB));
+    return port == 0 &&
+           (guest_pad(kMultitapPlayerA).connected || guest_pad(kMultitapPlayerB).connected);
 }
 
 /** Maps a port and slot pair to the player index that drives it. */
@@ -269,16 +277,12 @@ void fill_half(uint32_t half, bool connected, uint32_t frame, const PadInput &in
 }
 
 /** Refreshes the guest buffer of one open port with the older half. */
-void refresh_port(const Port &p, uint64_t vblank, const PadInput &input) {
-    const auto player = port_player(p.port, p.slot);
-    const bool connected = pad_connected(player);
+void refresh_port(const Port &p) {
+    const GuestPad pad = guest_pad(port_player(p.port, p.slot));
     uint32_t f0 = guest::rd32(p.buf + kFrameOffset);
     uint32_t f1 = guest::rd32(p.buf + kSecondFrameOffset);
     uint32_t next = std::max(f0, f1) + 1;
-    fill_half(f0 <= f1 ? p.buf : p.buf + kHalfBytes, connected, next,
-              player == 0 ? input
-              : connected ? pad_input(vblank, player)
-                          : PadInput{});
+    fill_half(f0 <= f1 ? p.buf : p.buf + kHalfBytes, pad.connected, next, pad.input);
 }
 
 /** Reports whether an id belongs to the multitap functions. */
@@ -354,11 +358,9 @@ void cmd_port_open(const PadCall &c) {
     p = {true, buf, port, slot};
     std::memset(ram_ptr(buf), 0, kBufferBytes);
     uint32_t v = (uint32_t)k_vblank_count();
-    const auto player = port_player(port, slot);
-    bool connected = pad_connected(player);
-    PadInput input = connected ? pad_input(v, player) : PadInput{};
-    fill_half(buf, connected, v + 1, input);
-    fill_half(buf + kHalfBytes, connected, v, input);
+    const GuestPad pad = guest_pad(port_player(port, slot));
+    fill_half(buf, pad.connected, v + 1, pad.input);
+    fill_half(buf + kHalfBytes, pad.connected, v, pad.input);
     guest::wr32(c.recv + kHeadResultOffset, 1);
     guest::wr32(c.recv + kTailResultOffset, kPadDataBase + port_index(port, slot) * kPadDataStride);
 }
@@ -368,7 +370,7 @@ void cmd_set_act_direct(const PadCall &c) {
     if (c.ssize >= kActuatorSendMin) {
         const unsigned port = c.id == kPadServerB ? 1 : guest::rd32(c.send + kPortArg);
         const unsigned player = port_player(port, guest::rd32(c.send + kSlotArg));
-        if (port < kPortCount && pad_connected(player)) {
+        if (port < kPortCount && guest_pad(player).connected) {
             pad_rumble(player, ram_ptr(c.send)[kSmallMotorOffset],
                        ram_ptr(c.send)[kLargeMotorOffset]);
         }
@@ -401,7 +403,7 @@ void cmd_get_connection(const PadCall &c) {
     uint32_t port, slot;
     call_port_slot(c, kConnectionPortMin, kCloseSendMin, &port, &slot);
     const auto player = port_player(port, slot);
-    const bool up = port < kPortCount && slot < kSlotCount && pad_connected(player) &&
+    const bool up = port < kPortCount && slot < kSlotCount && guest_pad(player).connected &&
                     g_ports[port_index(port, slot)].open;
     reply_head(c, up ? 1 : 0);
 }
@@ -469,16 +471,31 @@ int pad_init(const char *list, const char *window) {
     return pad_script(list, window);
 }
 
+void pad_feed(unsigned player, const GuestPad &pad) {
+    if (player >= kGuestPlayers) {
+        shim_missing("pad player " + std::to_string(player));
+    }
+    g_pads[player] = pad;
+}
+
+void walk_pad(dfs::guest::StateIo &io) {
+    for (Port &p : g_ports) {
+        dfs::guest::fields(io, p.open, p.buf, p.port, p.slot);
+    }
+    for (GuestPad &p : g_pads) {
+        dfs::guest::fields(io, p.connected, p.input.buttons, p.input.axes);
+    }
+}
+
 void pad_tick() {
-    uint64_t v = k_vblank_count();
-    PadInput input = pad_input(v);
+    const uint64_t v = k_vblank_count();
     if (dfs::sys::diagnostics().pad_debug && v % kPadDebugFields == 0) {
         (void)std::fprintf(stderr, "pad: debug vsync %llu buttons 0x%x\n", (unsigned long long)v,
-                           input.buttons);
+                           guest_pad(0).input.buttons);
     }
     for (const auto &p : g_ports) {
         if (p.open) {
-            refresh_port(p, v, input);
+            refresh_port(p);
         }
     }
 }

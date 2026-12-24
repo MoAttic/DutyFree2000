@@ -2,6 +2,7 @@
 // Disc and file services for the IOP.
 #include "iop/cd.h"
 #include "ee/guest.h"
+#include "ee/guest_parts.h"
 #include "sys/sys_diagnostics.h"
 #include <algorithm>
 #include <cstdint>
@@ -878,4 +879,10 @@ bool cd_serve(const IopCall &rpc) {
     (void)std::snprintf(message, sizeof message, "cd server 0x%08x function %u (0x%x) not served",
                         id, rpc.fn, rpc.fn);
     shim_missing(message);
+}
+
+void walk_cd(dfs::guest::StateIo &io) {
+    dfs::guest::fields(io, g_cd.cb_fn, g_cd.cb_arg, g_cd.inited, g_cd.fio_next);
+    dfs::guest::walk_map(io, g_cd.rom_positions,
+                         [](dfs::guest::StateIo &at, uint32_t &position) { at.value(position); });
 }

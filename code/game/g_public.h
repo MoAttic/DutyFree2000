@@ -2,6 +2,7 @@
 #pragma once
 #include "g_promote.h"
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 struct R5900Context;
@@ -18,6 +19,9 @@ struct game_import_t {
     void (*mmio_write128)(uint32_t addr, const uint8_t *data);
 };
 
+/** Runs the guest a little further. The boot calls it until the program ends. */
+using GuestDriver = std::function<void()>;
+
 /** The game entry the host receives from GetGameAPI and uses to boot the guest. */
 class game_export_t {
     game_import_t host;
@@ -25,11 +29,24 @@ class game_export_t {
     friend std::optional<game_export_t> GetGameAPI(game_import_t);
 
   public:
+    /** Runs the program one field after the other. */
     int boot(uint8_t *rdram, uint32_t entry) const;
+    /** Runs the program as far as the driver steps it, until it ends. */
+    int boot(uint8_t *rdram, uint32_t entry, const GuestDriver &drive) const;
 };
 
 std::optional<game_export_t> GetGameAPI(game_import_t imports);
 bool game_register_native_promotions(const char *version);
+/** The view widening of one camera player: its address and the last tangent, as the game wrote it
+ *  and as it was widened. */
+struct GameViewSlot {
+    uint32_t player = 0;
+    float last[2] = {};
+};
+/** The camera players the game can have. */
+inline constexpr int kGameViewSlots = 8;
+/** The widening of every camera player, which a saved state holds. */
+inline GameViewSlot g_view_slots[kGameViewSlots];
 game_import_t shim_imports();
 // Widens the horizontal frustum of the current camera player. The shim calls it after each guest
 // matrix multiply with the destination address. A multiply that is not the player's combined matrix

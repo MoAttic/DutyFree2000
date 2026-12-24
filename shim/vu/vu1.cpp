@@ -29,6 +29,7 @@ VU1 *vu1_get() {
 }
 
 #ifndef VU1_NO_SHIM
+#include "ee/guest_parts.h"
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
 
@@ -154,6 +155,19 @@ void send_to_gif(const uint8_t *p, uint32_t count) {
 
 void vu1_micro_touched() {
     g_micro_dirty = true;
+}
+
+void walk_vu1(dfs::guest::StateIo &io) {
+    VU1 &v = g_vu;
+    io.raw(v.vf);
+    io.raw(v.acc);
+    dfs::guest::fields(io, v.vi, v.q, v.p, v.i_reg, v.r, v.status, v.mac, v.clip, v.tpc,
+                       v.instructions, v.kicks, v.top, v.itop, v.hit_limit);
+    io.block(v.micro);
+    io.block(v.data);
+    if (io.loading()) {
+        vu1_micro_touched();
+    }
 }
 
 void vu1_run(uint32_t pc) {

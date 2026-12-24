@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Headless boot of the recompiled program. See qcommon for launch syntax.
 #include "boot/game_mod.h"
+#include "boot/game_sim.h"
 #include "client/in_events.h"
 #include "client/snd_public.h"
 #include "df_elf.h"
@@ -352,16 +353,46 @@ static void apply_run_limits(const dfs::sys::Diagnostics &diag) {
     shim_set_limit(diag.checkpoint_limit ? diag.checkpoint_limit : UINT64_MAX);
 }
 
-/** Boots the program the launch names and returns the exit status. */
-static int boot(const dfs::Launch &args) {
-    const auto engine = open_engine();
+/** Runs the program until it ends. One engine tick is one guest field, and the clock of the guest
+ *  paces it. */
+static int run_program(dfs::Engine &engine, const game_export_t &game, std::vector<uint8_t> &ram,
+                       uint32_t entry) {
+    dfs::sim::start(engine);
+    struct SimSession {
+        ~SimSession() {
+            dfs::sim::stop();
+        }
+    } simulation;
+    if (const int result = game.boot(ram.data(), entry, [&engine] {
+            engine.step();
+            dfs::sim::check();
+        })) {
+        return result;
+    }
+    (void)std::fprintf(stderr, "boot: the program returned from its entry\n");
+    sound_log_state("run-end");
+    shim_dump_trace("trace-mmio.tsv");
+    return 0;
+}
+
+/** Opens the engine with the plugins and the cvars of the game and runs the settings file. Nothing
+ *  when one of them fails, which has been reported. */
+static std::shared_ptr<dfs::Engine> open_game_engine() {
+    auto engine = open_engine();
     if (!engine) {
-        return 1;
+        return nullptr;
     }
     // The mixer names its volumes first, so the options then give them the defaults of the game.
     engine->add_plugin(MOTECH_PLUGIN_AUDIO, "dutyfree2000.audio", audio_plugin(engine->cvars()));
     engine->add_plugin(MOTECH_PLUGIN_INPUT, "dutyfree2000.input", host_input().api());
-    if (!install_diagnostics(engine)) {
+    dfs::sim::declare(*engine);
+    return install_diagnostics(engine) ? engine : nullptr;
+}
+
+/** Boots the program the launch names and returns the exit status. */
+static int boot(const dfs::Launch &args) {
+    const auto engine = open_game_engine();
+    if (!engine) {
         return 1;
     }
     engine->boot(kGameId, game_mod());
@@ -403,14 +434,7 @@ static int boot(const dfs::Launch &args) {
     apply_run_limits(diag);
     (void)std::fprintf(stderr, "boot: entry 0x%08x version %s romver %s\n", elf->entry(),
                        game_version(), cd_romver());
-    int result = game->boot(ram.data(), elf->entry());
-    if (result) {
-        return result;
-    }
-    (void)std::fprintf(stderr, "boot: the program returned from its entry\n");
-    sound_log_state("run-end");
-    shim_dump_trace("trace-mmio.tsv");
-    return 0;
+    return run_program(*engine, *game, ram, elf->entry());
 }
 
 #ifdef __ANDROID__

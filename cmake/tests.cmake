@@ -298,7 +298,7 @@ if(NOT ANDROID AND NOT WIN32)
 endif()
 
 if(TARGET dfs_standalone)
-  foreach(name IN ITEMS r5900_interp vu0_lib)
+  foreach(name IN ITEMS r5900_interp vu0_lib guest_state)
     add_executable(${name}_test tests/${name}_test.cpp)
     target_link_libraries(${name}_test PRIVATE dfs_standalone)
     target_compile_options(${name}_test PRIVATE -UNDEBUG)
@@ -350,7 +350,7 @@ set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
   installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
   core_files diagnostics audio_skew mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
-  window_input r5900_interp gpu_cost gpu_gl_parity)
+  window_input r5900_interp guest_state gpu_cost gpu_gl_parity)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.

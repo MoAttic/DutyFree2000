@@ -2,10 +2,10 @@
 add_library(dfs_shim STATIC
   shim/shim.h
   shim/ee/guest.h
-  shim/ee/ee.cpp shim/ee/ee_mmio.cpp shim/ee/ee_state.h shim/ee/kernel.cpp shim/ee/kernel_trap.cpp shim/ee/kernel_state.h shim/ee/rpc.cpp
+  shim/ee/ee.cpp shim/ee/ee_mmio.cpp shim/ee/ee_state.h shim/ee/kernel.cpp shim/ee/kernel_trap.cpp shim/ee/kernel_state.h shim/ee/guest_state.cpp shim/ee/rpc.cpp
   shim/gs/gs.cpp shim/gs/gs_display.cpp shim/gs/gs_draw.cpp shim/gs/gs_draw_state.cpp
   shim/gs/gs_native.cpp shim/gs/gs_queue.cpp
-  shim/boot/game_mod.cpp
+  shim/boot/game_mod.cpp shim/boot/game_sim.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
   shim/vu/vif.cpp shim/vu/vu0_lib.cpp ${DFS_VU1_SOURCES})
@@ -26,7 +26,7 @@ if(ANDROID OR (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4))
 else()
   target_compile_options(dfs_shim PUBLIC -msse4.1)
 endif()
-target_link_libraries(dfs_shim PUBLIC dfs_renderer dfs_game)
+target_link_libraries(dfs_shim PUBLIC dfs_renderer dfs_game motech_participant motech_rollback)
 if(WIN32)
   target_link_libraries(dfs_shim PRIVATE shell32 ole32 uuid)
 endif()

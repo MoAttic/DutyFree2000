@@ -57,7 +57,6 @@ constexpr int kTextureSizeCount = 28;
 constexpr int kTextureWordCount = 10;
 constexpr int kVec3Count = 3;
 constexpr int kVec4Count = 4;
-constexpr int kViewSlotCount = 8;
 constexpr int kWallSegmentFloatCount = 8;
 constexpr int kWordAlignMask = 3;
 constexpr int kWordBytes = 4;
@@ -885,11 +884,7 @@ struct Call {
         if (!player || word(player + kPlayerCombined) != destination) {
             return;
         }
-        static struct {
-            uint32_t player;
-            float last[2];
-        } slots[kViewSlotCount];
-        for (auto &slot : slots) {
+        for (auto &slot : g_view_slots) {
             if (slot.player != player && slot.player) {
                 continue;
             }

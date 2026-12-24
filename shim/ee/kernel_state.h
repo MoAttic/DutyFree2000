@@ -32,6 +32,9 @@ inline constexpr unsigned kMebibyteShift = 20;
 inline constexpr size_t kBytesPerMebibyte = size_t{1} << kMebibyteShift;
 inline constexpr size_t kHostStackMebibytes = 8;
 inline constexpr size_t kHostStackBytes = kHostStackMebibytes * kBytesPerMebibyte;
+/** Bytes of the host stack of the entry thread, which runs the start of the program. */
+inline constexpr size_t kEntryStackMebibytes = 64;
+inline constexpr size_t kEntryStackBytes = kEntryStackMebibytes * kBytesPerMebibyte;
 /** Bits in the half of a thread pointer that is passed to a thread entry. */
 inline constexpr unsigned kHalfPointerBits = 32;
 /** Packs a pointer into 64 bits, which hold it on 32 bit and on 64 bit hosts alike. */
@@ -70,6 +73,11 @@ inline constexpr int kRegRa = 31;
 /** Scheduling state of a guest thread. */
 enum ThreadState { T_DORMANT, T_READY, T_RUN, T_WAIT_SEMA, T_SLEEP, T_SUSPEND };
 
+/** How a thread goes on when it next gets the cpu. A load rebuilds the host side of every thread
+ *  and starts it at its saved program counter, the one that stood at the field boundary inside
+ *  the delivery it had begun. */
+enum class Resume : uint8_t { InPlace, AtPc, AtBoundary };
+
 /** One guest thread with the host context that runs it. */
 struct Thread {
     int id = 0, state = T_DORMANT, prio = 0, wakeups = 0, wait_sema = 0;
@@ -77,6 +85,9 @@ struct Thread {
     uint32_t entry = 0, stack = 0, stack_size = 0, gp = 0, attr = 0, arg = 0;
     int64_t seq = 0;
     R5900Context *ctx = nullptr;
+    /** Host frames below the running guest code that a saved state could not name. */
+    int nested = 0;
+    Resume resume_from = Resume::InPlace;
 #if defined(_WIN32)
     void *fiber = nullptr;
 #elif defined(__ANDROID__)
@@ -135,9 +146,10 @@ extern std::vector<Handler> g_intc[kHandlerSlots], g_dmac[kHandlerSlots];
 extern std::map<int, int> g_handler_cause;
 extern Thread *g_cur;
 extern Thread g_main;
-#if defined(_WIN32) || defined(__ANDROID__)
+/** The host side that steps the guest. It is no guest thread and is in no table. */
+extern Thread g_host;
+/** The exception that ended a guest thread, which the host side throws again. */
 extern std::exception_ptr worker_error;
-#endif
 extern int g_next_thread, g_next_sema, g_next_alarm, g_next_handler;
 extern int64_t g_seq;
 extern uint32_t g_mask, g_dmac_en;
@@ -156,6 +168,10 @@ void preempt();
 void block_cur();
 /** Marks a thread ready and queues it behind the others of its priority. */
 void wake(Thread *t);
+/** Frees the host context that a finished run of the thread left behind. */
+void release_host_context(Thread *t);
+/** Makes the host fiber, worker or context that runs the thread. False when the host refuses. */
+bool create_host_context(Thread *t);
 /** Runs a guest thread entry on its host stack. The pointer arrives in two halves. */
 void thread_main(unsigned lo, unsigned hi);
 

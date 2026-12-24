@@ -866,7 +866,7 @@ uint64_t audio_vblank_ns() {
     return audio().vblank_ns;
 }
 
-void audio_vblank() {
+void audio_vblank(bool heard) {
     AudioState &a = audio();
     if (!a.inited) {
         audio_init();
@@ -882,8 +882,10 @@ void audio_vblank() {
     while (left > 0) {
         const size_t chunk = std::min<size_t>(left, kBusFrames);
         audio_render_frames(buf.data(), chunk);
-        push_host_frames(buf.data(), chunk);
-        dump_block(buf.data(), chunk);
+        if (heard) {
+            push_host_frames(buf.data(), chunk);
+            dump_block(buf.data(), chunk);
+        }
         left -= chunk;
     }
     ++a.vblank_count;
@@ -919,4 +921,44 @@ void audio_log_stats(const char *tag) {
 
 const AudioStats &audio_stats() {
     return audio().stats;
+}
+
+namespace {
+using dfs::guest::fields;
+
+/** Moves the samples of one decoded block. */
+void walk_samples(dfs::guest::StateIo &io, std::array<int16_t, kAdpcmSamples> &samples) {
+    for (int16_t &sample : samples) {
+        io.value(sample);
+    }
+}
+} // namespace
+
+// The host ring, the MoTech buses, the dump file and the counters are not state.
+void walk_mixer(dfs::guest::StateIo &io) {
+    AudioState &a = audio();
+    for (auto &core : a.voices) {
+        for (VoiceRuntime &v : core) {
+            fields(io, v.playing, v.releasing, v.end_after_block, v.seen_on_seq, v.seen_off_seq,
+                   v.cur_addr, v.next_addr, v.lsa, v.hist1, v.hist2, v.prev_sample, v.sample_idx,
+                   v.phase, v.env);
+            walk_samples(io, v.decoded);
+        }
+    }
+    StreamRuntime &s = a.stream;
+    fields(io, s.seen_epoch, s.disc_lsn, s.file_size, s.pair_off, s.pair_half, s.block_in_half,
+           s.pair_loaded, s.hist1_l, s.hist2_l, s.hist1_r, s.hist2_r, s.sample_idx, s.prev_l,
+           s.prev_r, s.cur_l, s.cur_r, s.resamp_num, s.have_cur);
+    dfs::guest::walk_bytes(io, s.active_track);
+    io.block(s.pair_buf);
+    walk_samples(io, s.dec_l);
+    walk_samples(io, s.dec_r);
+    uint64_t remainder = a.cadence.remainder(), period = a.vblank_ns;
+    fields(io, period, remainder, a.vblank_count);
+    if (io.loading()) {
+        if (period != a.vblank_ns) {
+            audio_set_vblank_ns(period);
+        }
+        a.cadence.resume_at(remainder);
+    }
 }

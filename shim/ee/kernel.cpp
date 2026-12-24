@@ -5,6 +5,7 @@
 // clock plus the time skipped while every thread waited, so a headless run never sleeps unless
 // the realtime diagnostics option is set. The traps of the thread and semaphore calls are in
 // kernel_trap.cpp.
+#include "ee/guest_parts.h"
 #include "ee/kernel_state.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_frame.h"
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 using namespace kern;
 
@@ -29,9 +31,8 @@ std::vector<Handler> kern::g_intc[kern::kHandlerSlots], kern::g_dmac[kern::kHand
 std::map<int, int> kern::g_handler_cause;
 Thread *kern::g_cur = nullptr;
 Thread kern::g_main;
-#if defined(_WIN32) || defined(__ANDROID__)
+Thread kern::g_host;
 std::exception_ptr kern::worker_error;
-#endif
 int kern::g_next_thread = 2, kern::g_next_sema = 1, kern::g_next_alarm = 1,
     kern::g_next_handler = 1;
 int64_t kern::g_seq = 0;
@@ -71,6 +72,10 @@ constexpr int kDeadlockSpins = 3000;
 constexpr uint64_t kReportEveryFields = 600;
 /** Most fields a late frame may owe the guest at once. */
 constexpr uint32_t kMaxOwedFields = 2;
+/** How many deliveries a due field waits for a moment with no host frame in the way. */
+constexpr uint32_t kFlatTries = 4096;
+/** Low word of a thread pointer, as it is passed to the thread entry. */
+[[maybe_unused]] constexpr uintptr_t kLowWordMask = 0xFFFFFFFFu;
 
 uint32_t g_stat = 0, g_pending_intc = 0, g_pending_dmac = 0;
 uint32_t g_gp_default = 0;
@@ -78,12 +83,25 @@ uint64_t g_skip = 0, g_ck = 0;
 uint64_t g_next_vblank = 0, g_next_vbloff = 0, g_vblanks = 0;
 uint64_t g_host_menu_ns = 0;
 bool g_in_irq = false, g_realtime = false, g_frame_stats = false;
+// The host side steps the guest one field at a time. A field starts once the host granted it.
+bool g_hosted = false, g_granted = false, g_ended = false, g_silent = false;
+uint32_t g_flat_tries = 0;
+int64_t g_front_seq = 0;
+GuestCore g_core;
+game_native_fn g_entry = nullptr;
 uint64_t g_frame_stats_limit = 0;
 dfs::sys::FrameProfile g_profile;
 dfs::sys::FrameTelemetry g_telemetry(dfs::sys::kNtscFieldNs);
 dfs::sys::VblankClock g_vclock(dfs::sys::kNtscFieldNs, kMaxOwedFields);
 // The field period starts at the NTSC rate. SetGsCrt switches PAL to its own period.
 uint64_t g_vblank_ns = dfs::sys::kNtscFieldNs;
+
+bool await_grant();
+[[noreturn]] void leave_guest();
+void run_from_entry(Thread *t);
+void run_from_state(Thread *t);
+void end_entry_thread();
+using dfs::guest::fields;
 
 /** Looks up the generated or promoted function that stands at a guest code address. */
 game_native_fn guest_handler(uint32_t t) {
@@ -138,8 +156,19 @@ void run_handlers(std::vector<Handler> &v, int cause, uint32_t addr) {
 /** Lets the GS interrupts the raster thread raised since the last look reach the guest as INTC 0.
  */
 void raise_gs_interrupts() {
-    if (dfs::gs::take_interrupts()) {
+    if (g_realtime && dfs::gs::take_interrupts()) {
         k_intc_raise(kCauseGs);
+    }
+}
+
+/** Lets the GS interrupts of a stepped run reach the guest. It waits for the raster thread, so the
+ *  moment depends on the work of the guest and never on the speed of a thread. */
+void settle_gs_interrupts() {
+    if (!g_realtime && dfs::gs::running()) {
+        dfs::gs::drain();
+        if (dfs::gs::take_interrupts()) {
+            k_intc_raise(kCauseGs);
+        }
     }
 }
 
@@ -209,7 +238,10 @@ void skip_to_next_event() {
     }
     if (g_realtime) {
         idle_realtime(next - now);
-    } else {
+        return;
+    }
+    settle_gs_interrupts();
+    if (g_pending_intc == 0) {
         g_skip += next - now;
     }
 }
@@ -290,12 +322,12 @@ void deliver_field(uint32_t index, uint32_t owed) {
     auto &telemetry = dfs::sys::telemetry_counters();
     ++g_vblanks;
     const uint64_t host_start = dfs::sys::monotonic_ns();
-    gs_vblank(index + 1 == owed);
+    gs_vblank(index + 1 == owed && !g_silent);
     if (k_vblank_hook) {
         k_vblank_hook();
     }
     const uint64_t audio_start = telemetry.on ? dfs::sys::monotonic_ns() : 0;
-    audio_vblank();
+    audio_vblank(!g_silent);
     if (g_frame_stats) {
         record_field_stats(host_start, audio_start);
     }
@@ -305,6 +337,36 @@ void deliver_field(uint32_t index, uint32_t owed) {
     if (index + 1 < owed) {
         drain_pending_intc();
     }
+}
+
+/** Gives the cpu from one host context to another. */
+void pass_cpu([[maybe_unused]] Thread *from, Thread *to) {
+#if defined(_WIN32)
+    SwitchToFiber(to->fiber);
+#elif defined(__ANDROID__)
+    to->resume.release();
+    from->wait();
+#else
+    swapcontext(&from->uc, &to->uc);
+#endif
+}
+
+/** Waits until the host side asks for the next field. False when a stepped field should wait for
+ *  a moment without host frames, which a saved state needs. A field that waited long enough
+ *  starts anyway, and a save then says that the state is not flat. */
+bool await_grant() {
+    if (!g_hosted) {
+        return true;
+    }
+    if (!g_granted) {
+        if (!g_realtime && !k_flat() && ++g_flat_tries < kFlatTries) {
+            return false;
+        }
+        pass_cpu(g_cur, &g_host);
+    }
+    g_flat_tries = 0;
+    g_granted = false;
+    return true;
 }
 
 /**
@@ -324,22 +386,46 @@ void deliver_realtime_fields(uint64_t now) {
         g_telemetry.field(telemetry.take(dfs::sys::monotonic_ns(), owed));
     }
     for (uint32_t i = 0; i < owed; ++i) {
+        if (i > 0) {
+            (void)await_grant();
+        }
         deliver_field(i, owed);
     }
 }
 
-/** Delivers the fields of the work clock, one per field period that the guest has used. */
-void deliver_stepped_fields(uint64_t now) {
-    while (now >= g_next_vblank) {
-        g_next_vblank += g_vblank_ns;
-        ++g_vblanks;
-        g_next_vbloff = now + kVblankOffDelayNs;
-        gs_vblank();
-        if (k_vblank_hook) {
-            k_vblank_hook();
+/** Delivers one field of the work clock. */
+void deliver_stepped_field(uint64_t now) {
+    g_next_vblank += g_vblank_ns;
+    ++g_vblanks;
+    g_next_vbloff = now + kVblankOffDelayNs;
+    gs_vblank(!g_silent);
+    if (k_vblank_hook) {
+        k_vblank_hook();
+    }
+    audio_vblank(!g_silent);
+    k_intc_raise(kCauseVblankOn);
+}
+
+/** Tells whether a field of either clock is due. */
+bool field_due(uint64_t now) {
+    if (g_realtime && g_vclock.next() == 0) {
+        g_vclock.due(now);
+    }
+    return now >= (g_realtime ? g_vclock.next() : g_next_vblank);
+}
+
+/** Delivers every field that is due, each one once the host side granted it. */
+void deliver_due_fields() {
+    for (uint64_t now = k_now_ns(); field_due(now); now = k_now_ns()) {
+        settle_gs_interrupts();
+        if (!await_grant()) {
+            return;
         }
-        audio_vblank();
-        k_intc_raise(kCauseVblankOn);
+        if (g_realtime) {
+            deliver_realtime_fields(k_now_ns());
+        } else {
+            deliver_stepped_field(now);
+        }
     }
 }
 
@@ -374,11 +460,8 @@ void deliver() {
         g_next_vblank = now + g_vblank_ns;
     }
     raise_vblank_off(now);
-    if (g_realtime) {
-        deliver_realtime_fields(now);
-    } else {
-        deliver_stepped_fields(now);
-    }
+    deliver_due_fields();
+    now = k_now_ns();
     raise_vblank_off(now);
     run_due_alarms(now);
     drain_pending_intc();
@@ -495,6 +578,7 @@ void k_call_guest(uint32_t addr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t
     setr(&hc, kRegA3, a3);
     setr(&hc, kRegRa, 0);
     hc.pc = addr;
+    const HostFrame frame(nullptr);
     guest_handler(addr & kPhysicalMask)(g_ram, &hc, g_rt);
 }
 
@@ -526,20 +610,9 @@ void kern::switch_to(Thread *t) {
     }
     t->state = T_RUN;
     g_cur = t;
-#if defined(_WIN32)
-    SwitchToFiber(t->fiber);
-#elif defined(__ANDROID__)
-    t->resume.release();
-    old->wait();
-#else
-    swapcontext(&old->uc, &t->uc);
-#endif
+    pass_cpu(old, t);
     g_cur = old;
     old->state = T_RUN;
-#if defined(_WIN32) || defined(__ANDROID__)
-    if (old == &g_main && worker_error)
-        std::rethrow_exception(worker_error);
-#endif
 }
 
 /** Keeps the cpu with the current thread unless a thread of a better priority is ready. */
@@ -549,9 +622,8 @@ void kern::preempt() {
     }
     Thread *b = best_ready(true);
     if (b && b != g_cur && b->prio < g_cur->prio) {
-        static int64_t front = 0;
         g_cur->state = T_READY;
-        g_cur->seq = --front;
+        g_cur->seq = --g_front_seq;
         switch_to(b);
     }
 }
@@ -579,13 +651,64 @@ void kern::wake(Thread *t) {
     t->seq = ++g_seq;
 }
 
+namespace {
+/** Ends the guest and hands the cpu to the host side, which never gives it back. */
+[[noreturn]] void leave_guest() {
+    g_ended = true;
+    pass_cpu(g_cur, &g_host);
+    shim_missing("an ended guest was resumed");
+}
+
+/** Runs a thread from its entry function. */
+void run_from_entry(Thread *t) {
+    const auto fn = t == &g_main ? g_entry : guest_handler(t->entry & kPhysicalMask);
+    if (t != &g_main) {
+        t->ctx->pc = t->entry;
+    }
+    const HostFrame frame(fn);
+    fn(g_ram, t->ctx, g_rt);
+}
+
+/** Goes on with a loaded thread. The one that stood at the field boundary first ends the delivery
+ *  it had begun, as the saved run did. */
+void run_from_state(Thread *t) {
+    const bool at_boundary = t->resume_from == Resume::AtBoundary;
+    t->resume_from = Resume::InPlace;
+    if (at_boundary && t->state != T_RUN) {
+        block_cur();
+    } else if (at_boundary) {
+        deliver();
+        preempt();
+    }
+    g_core.resume(g_ram, t->ctx, g_rt);
+}
+} // namespace
+
+/** Counts a host frame of the running thread, unless the interpreter itself is called. */
+HostFrame::HostFrame(game_native_fn fn) : counted_(fn != g_core.run && g_cur ? g_cur : nullptr) {
+    if (counted_) {
+        ++counted_->nested;
+    }
+}
+
+/** Takes the frame off the count of its thread. */
+HostFrame::~HostFrame() {
+    if (counted_) {
+        --counted_->nested;
+    }
+}
+
 /** Runs a guest thread entry on its host stack. The pointer arrives in two halves. */
 void kern::thread_main(unsigned lo, unsigned hi) {
     Thread *t = static_cast<Thread *>(pointer_from_halves(lo, hi));
-    uint32_t a = t->entry & kPhysicalMask;
-    t->ctx->pc = t->entry;
-    auto fn = guest_handler(a);
-    fn(g_ram, t->ctx, g_rt);
+    if (t->resume_from == Resume::InPlace) {
+        run_from_entry(t);
+    } else {
+        run_from_state(t);
+    }
+    if (t == &g_main) {
+        leave_guest();
+    }
     // the thread returned: it exits
     t->state = T_DORMANT;
     block_cur();
@@ -604,6 +727,254 @@ void k_checkpoint() {
     }
 }
 
+/** Frees the host context that a finished run of the thread left behind. */
+void kern::release_host_context([[maybe_unused]] Thread *t) {
+#if defined(_WIN32)
+    if (t->fiber) {
+        DeleteFiber(t->fiber);
+        t->fiber = nullptr;
+    }
+#elif defined(__ANDROID__)
+    t->retire();
+#endif
+}
+
+namespace {
+/** Runs a guest thread and keeps the exception that ends it for the host side. */
+[[maybe_unused]] void guarded_thread_main(unsigned lo, unsigned hi) {
+#if defined(__ANDROID__)
+    try {
+        thread_main(lo, hi);
+    } catch (Thread::Stopped &) {
+        throw;
+    } catch (...) {
+        worker_error = std::current_exception();
+    }
+#else
+    try {
+        thread_main(lo, hi);
+    } catch (...) {
+        worker_error = std::current_exception();
+    }
+#endif
+    leave_guest();
+}
+
+#if defined(_WIN32)
+/** The entry of a thread fiber. Windows names the calling convention of a fiber start routine,
+ *  which differs from the C++ default on 32-bit x86, so a lambda cannot stand in for it. */
+void WINAPI fiber_entry(void *data) {
+    const uint64_t p = pointer_token(data);
+    guarded_thread_main(unsigned(p), unsigned(p >> kHalfPointerBits));
+}
+#endif
+
+/** The bytes of host stack a thread runs on. */
+[[maybe_unused]] size_t host_stack_bytes(const Thread *t) {
+    return t == &g_main ? kEntryStackBytes : kHostStackBytes;
+}
+
+/** Frees the host side of the entry thread. */
+void end_entry_thread() {
+    release_host_context(&g_main);
+#if !defined(_WIN32) && !defined(__ANDROID__)
+    if (g_main.host_stack && g_main.host_stack != MAP_FAILED) {
+        munmap(g_main.host_stack, kEntryStackBytes);
+    }
+    g_main.host_stack = nullptr;
+#endif
+    g_main.ctx = nullptr;
+}
+} // namespace
+
+/** Makes the host fiber, worker or context that runs the thread. False when the host refuses. */
+bool kern::create_host_context(Thread *t) {
+#if defined(_WIN32)
+    t->fiber = CreateFiberEx(0, host_stack_bytes(t), FIBER_FLAG_FLOAT_SWITCH, fiber_entry, t);
+    return t->fiber != nullptr;
+#elif defined(__ANDROID__)
+    t->worker = std::thread([t] {
+        try {
+            t->wait();
+            const uint64_t p = pointer_token(t);
+            guarded_thread_main(unsigned(p), unsigned(p >> kHalfPointerBits));
+        } catch (Thread::Stopped &) {
+            return;
+        }
+    });
+    return true;
+#else
+    if (!t->host_stack) {
+        t->host_stack = mmap(nullptr, host_stack_bytes(t), PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    }
+    if (t->host_stack == MAP_FAILED) {
+        t->host_stack = nullptr;
+        return false;
+    }
+    getcontext(&t->uc);
+    t->uc.uc_stack.ss_sp = t->host_stack;
+    t->uc.uc_stack.ss_size = host_stack_bytes(t);
+    t->uc.uc_link = nullptr;
+    const uint64_t p = pointer_token(t);
+    makecontext(&t->uc, (void (*)())guarded_thread_main, 2, (unsigned)(p & kLowWordMask),
+                (unsigned)(p >> kHalfPointerBits));
+    return true;
+#endif
+}
+
+void k_set_core(const GuestCore &core) {
+    g_core = core;
+}
+
+void k_start(R5900Context *ctx, game_native_fn entry) {
+    end_entry_thread();
+    g_entry = entry;
+    g_ended = g_granted = false;
+    g_main.id = 1;
+    g_main.prio = 1;
+    g_main.state = T_RUN;
+    g_main.nested = 0;
+    g_main.resume_from = Resume::InPlace;
+    g_main.entry = ctx->pc;
+    g_main.ctx = ctx;
+    g_threads[1] = &g_main;
+    g_cur = &g_main;
+    if (!create_host_context(&g_main)) {
+        shim_missing("no host context for the entry thread");
+    }
+}
+
+bool k_alive() {
+    return g_cur != nullptr && !g_ended;
+}
+
+bool k_flat() {
+    if (!g_core.resume) {
+        return false;
+    }
+    return std::all_of(g_threads.begin(), g_threads.end(), [](const auto &row) {
+        return row.second->state == T_DORMANT || row.second->nested == 0;
+    });
+}
+
+bool k_stepped() {
+    return !g_realtime;
+}
+
+void k_run_field(bool silent) {
+    g_silent = silent;
+    g_granted = g_hosted = true;
+    pass_cpu(&g_host, g_cur);
+    g_hosted = false;
+    if (worker_error) {
+        std::rethrow_exception(std::exchange(worker_error, nullptr));
+    }
+}
+
+namespace {
+/** Moves the registers of one thread. */
+void walk_context(dfs::guest::StateIo &io, R5900Context &c) {
+    io.raw(c.r);
+    fields(io, c.pc, c.insn_count, c.hi, c.lo, c.hi1, c.lo1, c.sa);
+    io.raw(c.vu0_vf);
+    fields(io, c.vi, c.vu0_q, c.vu0_p, c.vu0_i);
+    io.raw(c.vu0_r);
+    io.raw(c.vu0_acc);
+    fields(io, c.vu0_status, c.vu0_mac_flags, c.vu0_clip_flags, c.vu0_clip_flags2, c.vu0_cmsar0,
+           c.vu0_cmsar1, c.vu0_cmsar2, c.vu0_cmsar3, c.vu0_vpu_stat, c.vu0_vpu_stat2,
+           c.vu0_vpu_stat3, c.vu0_vpu_stat4, c.vu0_tpc, c.vu0_tpc2, c.vu0_fbrst, c.vu0_fbrst2,
+           c.vu0_fbrst3, c.vu0_fbrst4, c.vu0_itop, c.vu0_top, c.vu0_info, c.vu0_xitop, c.vu0_pc,
+           c.vu0_cf);
+    fields(io, c.cop0_index, c.cop0_random, c.cop0_entrylo0, c.cop0_entrylo1, c.cop0_context,
+           c.cop0_pagemask, c.cop0_wired, c.cop0_badvaddr, c.cop0_count, c.cop0_entryhi,
+           c.cop0_compare, c.cop0_status, c.cop0_cause, c.cop0_epc, c.cop0_prid, c.cop0_config,
+           c.cop0_badpaddr, c.cop0_debug, c.cop0_perf, c.cop0_taglo, c.cop0_taghi, c.cop0_errorepc);
+    fields(io, c.llbit, c.lladdr, c.in_delay_slot, c.branch_pc, c.cop2_ccr, c.f, c.f_acc, c.fcr31);
+}
+
+/** Moves one thread and, on a load, gives it a host context that goes on from the state. */
+void walk_thread(dfs::guest::StateIo &io, Thread &t, int current) {
+    fields(io, t.state, t.prio, t.wakeups, t.wait_sema, t.suspended, t.entry, t.stack, t.stack_size,
+           t.gp, t.attr, t.arg, t.seq);
+    bool registers = t.ctx != nullptr;
+    io.value(registers);
+    if (io.loading() && registers && !t.ctx) {
+        t.ctx = new R5900Context();
+    }
+    if (registers && t.ctx) {
+        walk_context(io, *t.ctx);
+    }
+    if (!io.loading()) {
+        return;
+    }
+    t.nested = 0;
+    t.resume_from = t.id == current ? Resume::AtBoundary : Resume::AtPc;
+    release_host_context(&t);
+    if (t.state != T_DORMANT && !create_host_context(&t)) {
+        shim_missing("no host context for a loaded thread");
+    }
+}
+
+/** Moves the thread table. A load drops the threads that the state does not have. */
+void walk_threads(dfs::guest::StateIo &io) {
+    int current = g_cur ? g_cur->id : 0;
+    auto count = static_cast<uint32_t>(g_threads.size());
+    fields(io, current, count);
+    if (!io.loading()) {
+        for (auto &[id, t] : g_threads) {
+            int key = id;
+            io.value(key);
+            walk_thread(io, *t, current);
+        }
+        return;
+    }
+    std::map<int, Thread *> kept;
+    for (uint32_t i = 0; i < count && io.ok(); ++i) {
+        int id = 0;
+        io.value(id);
+        const auto known = g_threads.find(id);
+        Thread *t = known == g_threads.end() ? new Thread() : known->second;
+        t->id = id;
+        kept[id] = t;
+        walk_thread(io, *t, current);
+    }
+    for (auto &[id, t] : g_threads) {
+        if (!kept.count(id) && t != &g_main) {
+            delete t;
+        }
+    }
+    g_threads = std::move(kept);
+    g_cur = g_threads.count(current) ? g_threads[current] : &g_main;
+}
+
+/** Moves one registered interrupt handler. */
+void walk_handler(dfs::guest::StateIo &io, Handler &h) {
+    fields(io, h.id, h.fn, h.arg, h.gp);
+}
+} // namespace
+
+void walk_kernel(dfs::guest::StateIo &io) {
+    walk_threads(io);
+    dfs::guest::walk_map(io, g_semas, [](dfs::guest::StateIo &at, Sema &s) {
+        fields(at, s.count, s.max, s.attr);
+        dfs::guest::walk_list(at, s.waiters,
+                              [](dfs::guest::StateIo &in, int &id) { in.value(id); });
+    });
+    dfs::guest::walk_list(io, g_alarms, [](dfs::guest::StateIo &at, Alarm &a) {
+        fields(at, a.id, a.at, a.handler, a.arg, a.ticks);
+    });
+    for (uint32_t i = 0; i < kHandlerSlots; ++i) {
+        dfs::guest::walk_list(io, g_intc[i], walk_handler);
+        dfs::guest::walk_list(io, g_dmac[i], walk_handler);
+    }
+    dfs::guest::walk_map(io, g_handler_cause,
+                         [](dfs::guest::StateIo &at, int &cause) { at.value(cause); });
+    fields(io, g_next_thread, g_next_sema, g_next_alarm, g_next_handler, g_seq, g_front_seq, g_mask,
+           g_dmac_en, g_stat, g_pending_intc, g_pending_dmac, g_gp_default, g_skip, g_ck,
+           g_next_vblank, g_next_vbloff, g_vblanks, g_vblank_ns, g_flat_tries);
+}
+
 /** Stops the raster thread and frees every guest thread. */
 void k_shutdown() {
     if (dfs::gs::running()) {
@@ -615,6 +986,8 @@ void k_shutdown() {
         }
     }
     g_threads.clear();
+    end_entry_thread();
+    g_cur = nullptr;
 #ifdef _WIN32
     timeEndPeriod(1);
     ConvertFiberToThread();
@@ -623,9 +996,7 @@ void k_shutdown() {
 
 /** Resets the clock and the scheduler and makes the entry thread the running one. */
 void k_init() {
-#if defined(_WIN32) || defined(__ANDROID__)
     worker_error = nullptr;
-#endif
     g_host_menu_ns = 0;
     const auto &diag = dfs::sys::diagnostics();
     g_frame_stats = diag.telemetry_fields > 0;
@@ -635,10 +1006,11 @@ void k_init() {
     g_telemetry = dfs::sys::FrameTelemetry(g_vblank_ns);
     g_vclock.restart();
     g_realtime = diag.realtime;
+    gs_lockstep(!g_realtime);
 #ifdef _WIN32
     timeBeginPeriod(1);
-    g_main.fiber = ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH);
-    if (!g_main.fiber)
+    g_host.fiber = ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH);
+    if (!g_host.fiber)
         shim_missing("Cannot initialize guest scheduler");
 #endif
     g_main.id = 1;

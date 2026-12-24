@@ -367,3 +367,22 @@ void sound_log_state(const char *scene) {
                        scene, voices, g.spu_addr, g.transfer_size, g.stream_track.c_str(),
                        g.stream_state, g.stream_volume, g.stream_position);
 }
+
+void walk_sound(dfs::guest::StateIo &io) {
+    using dfs::guest::fields;
+    State &g = state();
+    for (unsigned core = 0; core < kCores; ++core) {
+        io.raw(g.regs[core]);
+        io.raw(g.core_attr[core]);
+        io.block(g.eff_attr[core]);
+        for (SoundVoiceState &v : g.voices[core]) {
+            fields(io, v.voll, v.volr, v.pitch, v.adsr1, v.adsr2, v.ssa, v.lsa, v.lsa_set, v.active,
+                   v.key_on_seq, v.key_off_seq);
+        }
+        fields(io, g.key_on[core], g.key_off[core], g.endx[core]);
+    }
+    io.block(g.spu_ram);
+    fields(io, g.spu_addr, g.transfer_size, g.stream_volume, g.stream_position, g.stream_epoch,
+           g.stream_state);
+    dfs::guest::walk_bytes(io, g.stream_track);
+}
