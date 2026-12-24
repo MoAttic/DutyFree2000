@@ -51,15 +51,18 @@ bool Engine::validate(void *user, const char *value) {
     return accepted;
 }
 
-void Engine::declare(const std::string &name, const std::string &initial, Accepts accepts) {
+void Engine::declare(const std::string &name, const std::string &initial, Accepts accepts,
+                     Reader reader) {
     if (std::any_of(declared_.begin(), declared_.end(),
                     [&](const Declared &known) { return known.name == name; })) {
         return;
     }
     auto &cvar = declared_.emplace_back(Declared{this, name, std::move(accepts)});
     MoTechCvarRegistry *cvars = motech_engine_cvars(engine_);
-    if (motech_cvar_register(cvars, name.c_str(), initial.c_str(), MOTECH_CVAR_ARCHIVE) ==
-            nullptr ||
+    const uint32_t flags = reader == Reader::Tick
+                               ? uint32_t{MOTECH_CVAR_ARCHIVE} | uint32_t{MOTECH_CVAR_SIMULATION}
+                               : uint32_t{MOTECH_CVAR_ARCHIVE};
+    if (motech_cvar_register(cvars, name.c_str(), initial.c_str(), flags) == nullptr ||
         motech_cvar_set_validator(cvars, name.c_str(), validate, &cvar) != MOTECH_OK) {
         throw std::logic_error("Cannot declare the setting " + name);
     }
@@ -127,10 +130,12 @@ void Engine::pump_input() {
     }
 }
 
-void Engine::step() {
-    if (motech_engine_advance(engine_, motech_engine_fixed_dt(engine_)) < 0) {
-        throw std::logic_error("Cannot step the engine");
+bool Engine::step() {
+    const int ran = motech_engine_advance(engine_, motech_engine_fixed_dt(engine_));
+    if (ran < 0) {
+        throw std::logic_error(std::string("Cannot step the engine: ") + motech_status_name(ran));
     }
+    return ran > 0;
 }
 
 void Engine::set_tick_rate(MoTechTickRate rate) {

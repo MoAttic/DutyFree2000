@@ -38,6 +38,7 @@ struct GsTarget {
     uint32_t fbp, fbw, zbp, fbmask;
     bool zmsk;
     int sx0, sx1, sy0, sy1;
+    bool half_row = false; /**< XYOFFSET lifts the picture by half a row, for the other field. */
 };
 /** TEST, ALPHA, PABE, COLCLAMP, FBA and FOGCOL as the guest set them, plus the PRIM flags. */
 struct GsPixelState {
@@ -79,13 +80,16 @@ struct GsDisplay {
 struct GsGpuCounters {
     uint64_t draws, sprites, triangles, points_lines, native_draws, clears, passes, lists;
     uint64_t texture_uploads, texture_bytes, target_uploads, target_copies, readbacks;
+    /** Draws whose alpha weighs the color by more than one, which the GS allows up to 255 / 128. */
+    uint64_t bright;
     uint64_t unsupported_blend, unsupported_mask, unsupported_date, unsupported_pabe,
         unsupported_colclamp, unsupported_alias, unsupported_texture;
 };
 
-/** Sets the internal resolution of the targets in percent of GS pixels. Fails fast outside the
- *  Render Scale range. Any thread. */
-void gs_gpu_set_scale_percent(int percent);
+/** Sets the internal resolution of the targets over GS pixels, from the next draw on. The bridge
+ *  lowers it until every target fits the device. Fails fast on a scale that is not above zero. Any
+ *  thread. */
+void gs_gpu_set_scale(sys::Scale scale);
 /** Records one primitive. Raster thread. */
 void gs_gpu_draw(const GsDraw &draw);
 /** Records the quads or mesh of a native draw id into the current target. Raster thread. */
@@ -113,8 +117,8 @@ std::optional<MoTechGpuBlend> gs_blend(const GsPixelState &state);
 MoTechGpuCompare gs_alpha_compare(int atst);
 /** Maps TEST ZTST to the depth compare. */
 MoTechGpuCompare gs_depth_compare(int ztst);
-/** Sizes a target: fbw times 64 wide and rows high, each times the percent, each at least one. */
-sys::Size gs_target_size(uint32_t fbw, int rows, int scale_percent);
-/** Places the display rectangle in target pixels at a scale percent. */
-sys::Rect display_source(const GsDisplay &display, int scale_percent);
+/** Sizes a target: fbw times 64 wide and rows high, each at the scale, each at least one. */
+sys::Size gs_target_size(uint32_t fbw, int rows, sys::Scale scale);
+/** Places the display rectangle in target pixels at a scale. */
+sys::Rect display_source(const GsDisplay &display, sys::Scale scale);
 } // namespace dfs::renderer

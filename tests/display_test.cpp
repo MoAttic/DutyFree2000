@@ -128,7 +128,7 @@ static void odd_display_sizes() {
         CHECK(d.width == shape.width && d.height == shape.height && d.fbw == uint32_t(shape.fbw));
         CHECK(!d.fields && d.x == 0 && d.y == 0 && d.psm == PSMCT16);
         for (const int percent : {100, 200}) {
-            const sys::Rect source = renderer::display_source(d, percent);
+            const sys::Rect source = renderer::display_source(d, sys::percent_scale(percent));
             CHECK(source.w == shape.width * percent / 100 &&
                   source.h == shape.height * percent / 100);
         }

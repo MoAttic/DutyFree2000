@@ -7,8 +7,11 @@ extern "C" {
 }
 #include <cassert>
 #include <cstdio>
-#include <motech/shared_random.h>
 #include <vector>
+
+extern "C" {
+#include <motech/shared_random.h>
+}
 
 static std::vector<uint32_t> run(uint32_t value, int n) {
     uint64_t seed;

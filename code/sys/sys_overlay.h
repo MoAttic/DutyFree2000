@@ -5,8 +5,11 @@
 #pragma once
 #include "sys_public.h"
 #include <cstdint>
-#include <motech/gpu.h>
 #include <vector>
+
+extern "C" {
+#include <motech/gpu.h>
+}
 
 namespace dfs::sys {
 /** How many channels a vertex color has: red, green, blue and alpha. */

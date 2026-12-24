@@ -8,10 +8,13 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
-#include <motech/gpu.h>
 #include <optional>
 #include <span>
 #include <vector>
+
+extern "C" {
+#include <motech/gpu.h>
+}
 
 namespace dfs::sys {
 /** Turns a rectangle of the game into one of the device. */
@@ -83,7 +86,16 @@ struct GpuDisplay {
     int parity = 0;
     uint64_t field = 0;
     int target_width = 0; /**< The width the target had, which only the Render Scale changes. */
+    int rows = 0;         /**< The GS rows the source shows, whatever the Render Scale. */
 };
+
+/** The largest side of a target every OpenGL ES 3.0 device takes. It stands in until a device has
+ *  told its own. */
+inline constexpr int kGpuAssumedSide = 2048;
+/** Takes over the largest side of a target the device allows. gpu_service calls it too. */
+void gpu_note_limits(const MoTechGpuApi &device);
+/** The largest side of a target the device of the process allows. Any thread. */
+int gpu_surface_side();
 
 /** Queues a list from any thread. The device thread replays queued lists in order. */
 void gpu_enqueue(GpuList list);

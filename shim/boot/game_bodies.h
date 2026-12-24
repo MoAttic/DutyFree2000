@@ -6,7 +6,10 @@
 #include "sys/sys_motech.h"
 #include "sys/sys_state.h"
 #include <cstddef>
+
+extern "C" {
 #include <motech/physics.h>
+}
 
 namespace dfs::bodies {
 /** The most dead characters that move at once. The oldest one gives way. */

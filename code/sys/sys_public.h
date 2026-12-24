@@ -74,18 +74,55 @@ Rect fit_output(Size output, bool widescreen);
 /** Tells how much wider than the original 4 by 3 the picture is shown, so the game can widen its
  *  horizontal view and the stretched frame keeps true shapes. One with Widescreen off. */
 float view_aspect_scale(Size output, bool widescreen);
-/** The lowest and highest Render Scale in percent. */
-inline constexpr int kRenderScaleMinPercent = 50;
-inline constexpr int kRenderScaleMaxPercent = 200;
+/** The Render Scale value that follows the height of the window. */
+inline constexpr int kRenderScaleAutomatic = 0;
+/** The lowest Render Scale in percent. The device sets the highest, by the largest target it takes.
+ */
+inline constexpr int kRenderScaleMinPercent = 25;
 /** The Render Scale that draws the frame at its own size. */
 inline constexpr int kRenderScaleNativePercent = 100;
+/** The size of a target over its size in GS pixels, as an exact fraction. Every place in a target
+ *  comes from the one rule of edge, so two neighbors meet without a gap and without an overlap. */
+struct Scale {
+    int num = 1, den = 1;
+    bool operator==(const Scale &) const = default;
+    /** Finds the first target pixel whose center lies at or behind an edge between two GS pixels.
+     */
+    constexpr int64_t edge(int gs) const {
+        return (int64_t{2} * gs * num + den - 1) / (int64_t{2} * den);
+    }
+    /** Finds the target pixel under the center of a GS pixel. */
+    constexpr int64_t center(int gs) const {
+        return (int64_t{2} * gs + 1) * num / (int64_t{2} * den);
+    }
+    /** Finds the GS pixel that owns a target pixel, the one between whose edges it lies. */
+    constexpr int64_t owner(int pixel) const {
+        return (int64_t{2} * pixel + 1) * den / (int64_t{2} * num);
+    }
+    /** Says whether a target has more than so many pixels for a GS pixel. */
+    constexpr bool above(int times) const {
+        return num > int64_t{times} * den;
+    }
+    /** The scale as a number, for vertices. */
+    constexpr float factor() const {
+        return static_cast<float>(num) / static_cast<float>(den);
+    }
+};
+/** Turns a percent into a scale. */
+constexpr Scale percent_scale(int percent) {
+    return {percent, kRenderScaleNativePercent};
+}
+/** Lowers a scale until the longer side of a size fits a limit in pixels. */
+constexpr Scale fit_scale(Scale wanted, Size gs, int limit) {
+    const int longest = gs.w > gs.h ? gs.w : gs.h;
+    return wanted.edge(longest) <= limit ? wanted : Scale{limit, longest};
+}
 /** How the host puts a frame on screen. Scaling, filtering and brightness happen on the GPU, not in
  *  the pixels. */
 struct Presentation {
-    bool widescreen = false;                      /**< Fit the frame to a 16 by 9 area. */
-    bool linear = false;                          /**< Filter the frame instead of sampling. */
-    uint8_t brightness = kBrightnessFull;         /**< Shader factor, full leaves it as is. */
-    int render_scale = kRenderScaleNativePercent; /**< Render Scale in percent of the GS targets. */
+    bool widescreen = false;              /**< Fit the frame to a 16 by 9 area. */
+    bool linear = false;                  /**< Filter the frame instead of sampling. */
+    uint8_t brightness = kBrightnessFull; /**< Shader factor, full leaves it as is. */
     bool operator==(const Presentation &) const = default;
 };
 /** What a presenter reports back after each frame: the pad as the game reads it and the window. */

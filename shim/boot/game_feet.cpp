@@ -6,11 +6,14 @@
 #include "boot/game_figure.h"
 #include "g_public.h"
 #include <map>
-#include <motech_ozz.h>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+extern "C" {
+#include <motech_ozz.h>
+}
 
 namespace dfs::feet {
 namespace {

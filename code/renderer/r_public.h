@@ -37,9 +37,13 @@ struct Layout {
 };
 /** Works out the placement of a source frame in an output from the options. */
 Layout layout(sys::Size source, sys::Size output, const TsOptions &options);
-/** Gives the GPU side of a frame for a host that sizes its own output: fit, filter, brightness and
- *  Render Scale from the options. */
+/** Gives the GPU side of a frame for a host that sizes its own output: fit, filter and brightness
+ *  from the options. */
 sys::Presentation presentation(const TsOptions &options);
+/** Gives the scale the options ask for the GPU targets. The automatic Render Scale gives a display
+ *  of so many GS rows as many target rows as its picture has in the output. An output or a display
+ *  without rows keeps the scale of the guest. */
+sys::Scale target_scale(const TsOptions &options, sys::Size output, int rows);
 /** What the game is asked to draw: how much wider than 4 by 3 the horizontal view is and the
  *  vertical field of view in degrees, zero for the original. Hor plus, so a wider output shows more
  *  to the sides at the same height. */
@@ -128,7 +132,10 @@ void use_engine(std::shared_ptr<Engine> engine);
  *  open, paces the gameplay frame cap and hands the frame to the presenter. */
 void present(Frame frame);
 #ifdef TS_WITH_SDL
-/** Pumps the window events once so the pad and the menus stay current. */
+/** Pumps the window events once so the pad and the menus stay current. Call it between two ticks.
+ *  The game hears the events at the top of the next one. */
 void pump_input();
+/** Says whether the first frame has opened the window, from when on it has events to pump. */
+bool display_open();
 #endif
 } // namespace dfs::renderer

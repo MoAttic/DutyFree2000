@@ -59,14 +59,16 @@ sys::Size expected_target(int fbw, int rows, int percent) {
 void target_size_matrix() {
     for (const SizeCase &s : {kGsDisplays[0], kGsDisplays[1], kHugeWindow}) {
         for (const int percent : kScales) {
-            const sys::Size got = renderer::gs_target_size(uint32_t(fbw_for(s.w)), s.h, percent);
+            const sys::Size got =
+                renderer::gs_target_size(uint32_t(fbw_for(s.w)), s.h, sys::percent_scale(percent));
             const sys::Size want = expected_target(fbw_for(s.w), s.h, percent);
             CHECK(got.w == want.w && got.h == want.h);
         }
     }
-    const sys::Size floor_size = renderer::gs_target_size(0, 0, kScales[0]);
+    const sys::Scale half = sys::percent_scale(kScales[0]);
+    const sys::Size floor_size = renderer::gs_target_size(0, 0, half);
     CHECK(floor_size.w == 1 && floor_size.h == 1);
-    const sys::Size thin = renderer::gs_target_size(1, 1, kScales[0]);
+    const sys::Size thin = renderer::gs_target_size(1, 1, half);
     CHECK(thin.w == kGsPageWidth * kScales[0] / kNativePercent && thin.h == 1);
 }
 
@@ -99,8 +101,8 @@ renderer::GsDraw flat_sprite(int fbw, SizeCase s) {
 }
 
 /** Draws a flat sprite over a display and presents it, returning the display the device shows. */
-sys::GpuDisplay present_display(SizeCase s, int percent) {
-    renderer::gs_gpu_set_scale_percent(percent);
+sys::GpuDisplay present_display(SizeCase s, sys::Scale scale) {
+    renderer::gs_gpu_set_scale(scale);
     renderer::gs_gpu_draw(flat_sprite(fbw_for(s.w), s));
     const renderer::GsDisplay display{0, uint32_t(fbw_for(s.w)), 0, 0, 0, s.w, s.h, false, 0};
     sys::GpuDisplay shown;
@@ -120,8 +122,9 @@ void bridge_display_matrix() {
     for (const SizeCase &s : kGsDisplays) {
         for (const int percent : kScales) {
             renderer::gs_gpu_reset();
-            const sys::GpuDisplay shown = present_display(s, percent);
             test::FakeGpu fake(kTypicalMaxSide * 2);
+            sys::gpu_note_limits(fake.api());
+            const sys::GpuDisplay shown = present_display(s, sys::percent_scale(percent));
             CHECK(sys::gpu_service(fake.api()) >= 1);
             const sys::Size want = expected_target(fbw_for(s.w), s.h, percent);
             CHECK(fake.size_of(shown.target).width == want.w);
@@ -144,10 +147,10 @@ void bridge_display_matrix() {
 void scale_change_resizes() {
     const SizeCase s = kGsDisplays[0];
     renderer::gs_gpu_reset();
-    const sys::GpuDisplay before = present_display(s, kNativePercent);
+    const sys::GpuDisplay before = present_display(s, {});
     test::FakeGpu fake(kTypicalMaxSide * 2);
     (void)sys::gpu_service(fake.api());
-    const sys::GpuDisplay after = present_display(s, kDoubledPercent);
+    const sys::GpuDisplay after = present_display(s, sys::percent_scale(kDoubledPercent));
     (void)sys::gpu_service(fake.api());
     CHECK(after.target == before.target);
     bool resized = false;
@@ -162,13 +165,56 @@ void scale_change_resizes() {
     CHECK(after.source.w == s.w * kDoubledPercent / kNativePercent);
 }
 
+/** The automatic scale follows a window that changes its size: the same target, resized in place,
+ * has a row for each row of the window. A device that cannot hold that gets the largest it can. */
+void automatic_scale_follows_the_window() {
+    constexpr SizeCase kField = {640, 224};
+    const TsOptions options;
+    for (const int side : {sys::kGpuAssumedSide, kTypicalMaxSide, kTypicalMaxSide * 2}) {
+        renderer::gs_gpu_reset();
+        test::FakeGpu fake(side);
+        sys::gpu_note_limits(fake.api());
+        uint32_t name = MOTECH_GPU_NO_NAME;
+        for (const SizeCase &window :
+             {SizeCase{1280, 896}, kGsDisplays[0], kGsDisplays[1], kHugeWindow, kGsDisplays[0]}) {
+            const sys::Scale scale =
+                renderer::target_scale(options, {window.w, window.h}, kField.h);
+            const sys::GpuDisplay shown = present_display(kField, scale);
+            (void)sys::gpu_service(fake.api());
+            CHECK(name == MOTECH_GPU_NO_NAME || shown.target == name);
+            name = shown.target;
+            const MoTechGpuRect size = fake.size_of(name);
+            CHECK(size.width <= side && size.height <= side);
+            const bool fits = int64_t(kField.w) * window.h <= int64_t(side) * kField.h;
+            CHECK(fits ? size.height == window.h : size.width == side);
+            CHECK(shown.source.w == size.width && shown.source.h == size.height);
+            CHECK(shown.rows == kField.h);
+            sys::gpu_show(fake.api(), shown, {window.w, window.h}, {}, nullptr);
+            CHECK(fake.shows().back().show.dest.height == window.h);
+        }
+    }
+    // A target that comes later and is larger lowers the scale of the ones before it.
+    renderer::gs_gpu_reset();
+    test::FakeGpu fake(kTypicalMaxSide);
+    sys::gpu_note_limits(fake.api());
+    const sys::GpuDisplay small = present_display(kField, {20, 1});
+    renderer::GsDraw wide = flat_sprite(32, {2048, 64});
+    wide.target.fbp = 0x2000;
+    renderer::gs_gpu_draw(wide);
+    (void)present_display(kField, {20, 1});
+    (void)sys::gpu_service(fake.api());
+    CHECK(fake.size_of(small.target).width == 640 * 8);
+    renderer::gs_gpu_reset();
+    (void)sys::gpu_service(fake.api());
+}
+
 /** A window past any GPU is only a viewport, and a target that size stops the service with an
  *  error. The fake stores no pixel, so a huge size costs nothing to hold. */
 void huge_sizes_fail_fast() {
     test::FakeGpu limited(kTypicalMaxSide), roomy(kUnlimitedSide);
     constexpr uint32_t kName = 1;
     const sys::Size target =
-        renderer::gs_target_size(uint32_t(fbw_for(kHugeWindow.w)), kHugeWindow.h, kNativePercent);
+        renderer::gs_target_size(uint32_t(fbw_for(kHugeWindow.w)), kHugeWindow.h, {});
     const auto queue = [&] {
         sys::GpuList list;
         list.create_target(kName, target, true);
@@ -286,6 +332,7 @@ int main() {
     fit_output_matrix();
     bridge_display_matrix();
     scale_change_resizes();
+    automatic_scale_follows_the_window();
     huge_sizes_fail_fast();
     cap_below_tick_rate();
     guest_fields();

@@ -4,6 +4,7 @@
 #include "r_gs_gpu_bridge.h"
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -90,20 +91,68 @@ void count_kind(GsGpuCounters &counters, GsPrimitive kind) {
     }
 }
 
-/** Picks nearest pixels of a scaled readback for a rectangle of guest pixels. */
-std::vector<uint32_t> to_guest_pixels(const std::vector<uint32_t> &pixels, sys::Size from,
-                                      sys::Size to) {
-    std::vector<uint32_t> out(size_t(to.w) * size_t(to.h));
-    for (int y = 0; y < to.h; ++y) {
-        const size_t sy = size_t(y) * size_t(from.h) / size_t(to.h);
-        for (int x = 0; x < to.w; ++x) {
-            const size_t sx = size_t(x) * size_t(from.w) / size_t(to.w);
-            out[size_t(y) * size_t(to.w) + size_t(x)] = pixels[sy * size_t(from.w) + sx];
+/** The target pixels under the centers of a run of GS pixels, counted from the start of its span.
+ */
+std::vector<size_t> centers_of(sys::Scale scale, int gs, int count, Span span) {
+    std::vector<size_t> out;
+    out.reserve(size_t(count));
+    for (int i = 0; i < count; ++i) {
+        const int64_t at = scale.center(gs + i) - span.first;
+        out.push_back(size_t(std::clamp<int64_t>(at, 0, span.count - 1)));
+    }
+    return out;
+}
+
+/** The GS pixels of a run that own the target pixels of its span, counted from the start of the
+ *  run. */
+std::vector<size_t> owners_of(sys::Scale scale, int gs, int count, Span span) {
+    std::vector<size_t> out;
+    out.reserve(size_t(span.count));
+    for (int i = 0; i < span.count; ++i) {
+        const int64_t at = scale.owner(span.first + i) - gs;
+        out.push_back(size_t(std::clamp<int64_t>(at, 0, count - 1)));
+    }
+    return out;
+}
+
+/** Says whether the even stretch of the device puts each GS pixel of a run under its own center. */
+bool stretch_keeps(const std::vector<size_t> &centers, Span span) {
+    for (size_t i = 0; i < centers.size(); ++i) {
+        if (centers[i] * centers.size() / size_t(span.count) != i) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Picks the pixels at the crossings of columns and rows out of a picture of a width. */
+std::vector<uint32_t> pick(std::span<const uint32_t> pixels, size_t width,
+                           const std::vector<size_t> &columns, const std::vector<size_t> &rows) {
+    std::vector<uint32_t> out;
+    out.reserve(columns.size() * rows.size());
+    for (const size_t row : rows) {
+        for (const size_t column : columns) {
+            out.push_back(pixels[row * width + column]);
         }
     }
     return out;
 }
+
+/** The half of a GS row by which the second field of a frame is drawn higher. */
+constexpr float kFieldShift = 0.5f;
+
+/** Moves a draw of the lifted field down, so both fields show the same rows. */
+GsDraw lowered(const GsDraw &draw) {
+    GsDraw out = draw;
+    for (GsVertex &v : out.vertices) {
+        v.y += kFieldShift;
+    }
+    return out;
+}
 } // namespace
+
+/** Wants the scale of the guest until someone asks for another. */
+Bridge::Bridge() : wanted_scale(pack_scale({})) {}
 
 /** The one bridge of the process. */
 Bridge &instance() {
@@ -111,8 +160,15 @@ Bridge &instance() {
     return bridge;
 }
 
+/** Moves the waiting second halves behind the draws recorded so far. */
+void Bridge::settle() {
+    pass_.draws.insert(pass_.draws.end(), pass_.second.begin(), pass_.second.end());
+    pass_.second.clear();
+}
+
 /** Closes the open pass into the list. A pass that does nothing is dropped. */
 void Bridge::flush_pass() {
+    settle();
     if (pass_.target != MOTECH_GPU_NO_NAME &&
         (!pass_.draws.empty() || pass_.color || pass_.depth)) {
         MoTechGpuPassCommand pass{};
@@ -171,8 +227,12 @@ uint32_t Bridge::add_vertices(std::span<const MoTechGpuVertex> vertices) {
     return list_.add_vertices(vertices);
 }
 
-/** Adds a draw of recorded vertices to the open pass. */
+/** Adds a draw of recorded vertices to the open pass. The second halves of the draws before it go
+ *  first, unless this draw covers what lies under it. */
 void Bridge::add_draw(const MoTechGpuPipeline &pipeline, uint32_t first, uint32_t count) {
+    if (!pass_.second.empty() && !replaces(pipeline)) {
+        settle();
+    }
     pass_.draws.push_back({pipeline, first, count});
 }
 
@@ -180,6 +240,7 @@ void Bridge::add_draw(const MoTechGpuPipeline &pipeline, uint32_t first, uint32_
  *  together in one list, since the device weaves only fields of one size and a display may be shown
  *  again between two lists. */
 void Bridge::ensure_rows(TargetRec &rec, int rows) {
+    reserve(int(rec.key.width) * kPixelsPerFbw, rows);
     grow(rec, rows);
     if (rec.name != shown_[0] && rec.name != shown_[1]) {
         return;
@@ -197,7 +258,7 @@ void Bridge::grow(TargetRec &rec, int rows) {
         return;
     }
     rec.rows = rows;
-    rec.size = gs_target_size(rec.key.width, rows, applied_percent_);
+    rec.size = gs_target_size(rec.key.width, rows, scale_);
     flush_pass();
     if (rec.name == MOTECH_GPU_NO_NAME) {
         rec.name = next_name_++;
@@ -247,17 +308,74 @@ void Bridge::sync() {
         drop_textures();
         epoch_ = epoch;
     }
-    const int wanted = scale_percent.load(std::memory_order_acquire);
-    if (wanted == applied_percent_) {
+    apply_scale();
+}
+
+/** Brings every target to the scale asked for, or to the largest one the device can hold them at.
+ *  One scale serves all of them, since a target is copied into another and two make one frame. */
+void Bridge::apply_scale() {
+    const sys::Scale wanted = unpack_scale(wanted_scale.load(std::memory_order_acquire));
+    const sys::Scale fitting = sys::fit_scale(wanted, reserved_, sys::gpu_surface_side());
+    if (fitting == scale_) {
         return;
     }
     flush_pass();
-    applied_percent_ = wanted;
+    scale_ = fitting;
     for (auto &entry : targets_) {
         TargetRec &rec = entry.second;
-        rec.size = gs_target_size(rec.key.width, rec.rows, wanted);
-        list_.resize_target(rec.name, rec.size);
+        if (rec.name == MOTECH_GPU_NO_NAME) {
+            continue; // it is being made, and grow gives it its size
+        }
+        const sys::Size before = rec.size;
+        rec.size = gs_target_size(rec.key.width, rec.rows, scale_);
+        if (before.w != rec.size.w || before.h != rec.size.h) {
+            stretch(rec, before);
+        }
     }
+}
+
+/** Resizes a target and stretches its picture along, since the guest may never draw it again. The
+ *  device alone would leave the old pixels in the corner. The depth starts over at the farthest. */
+void Bridge::stretch(TargetRec &rec, sys::Size before) {
+    const uint32_t old = next_name_++;
+    list_.create_texture(old, before, 1);
+    list_.copy_target(rec.name, old, {0, 0, before.w, before.h});
+    list_.resize_target(rec.name, rec.size);
+    MoTechGpuPipeline pipeline = base_pipeline(MOTECH_GPU_SPACE_TARGET, {0, 0, 0, 0});
+    pipeline.one = 1.0f; // every byte is copied as it is, the alpha too
+    pipeline.textured = 1;
+    pipeline.sampler = base_sampler(old);
+    pipeline.sampler.wrap_u = pipeline.sampler.wrap_v = MOTECH_GPU_WRAP_CLAMP;
+    std::vector<MoTechGpuVertex> corners;
+    for (const auto &[s, t] : {std::pair{0.0f, 0.0f},
+                               {1.0f, 0.0f},
+                               {0.0f, 1.0f},
+                               {1.0f, 0.0f},
+                               {1.0f, 1.0f},
+                               {0.0f, 1.0f}}) {
+        MoTechGpuVertex v{};
+        v.x = s * float(rec.size.w);
+        v.y = t * float(rec.size.h);
+        v.s = s;
+        v.t = t;
+        v.w = v.q = v.r = v.g = v.b = v.a = 1.0f;
+        corners.push_back(v);
+    }
+    MoTechGpuPassCommand pass{};
+    pass.color = pass.depth = rec.name;
+    pass.clears_depth = 1;
+    const auto count = uint32_t(corners.size());
+    list_.pass(pass, {{pipeline, list_.add_vertices(corners), count}});
+    list_.destroy_texture(old);
+    ++rec.version;
+}
+
+/** Notes the GS size of a target or a copy before it is made, and lowers the scale when the device
+ *  could not hold it. */
+void Bridge::reserve(int columns, int rows) {
+    reserved_ = {std::max(reserved_.w, columns),
+                 std::max(reserved_.h, std::min(rows, kGsSpanPixels))};
+    apply_scale();
 }
 
 /** Destroys every cached texture on the device. */
@@ -285,11 +403,13 @@ void Bridge::evict_for(uint64_t bytes) {
 }
 
 /** Uploads the levels of a registered texture the first time a draw names them. */
-uint32_t Bridge::texture_of(const std::array<TextureHandle, kMaxLevels> &levels, size_t count) {
+const TextureRec &Bridge::texture_of(const std::array<TextureHandle, kMaxLevels> &levels,
+                                     size_t count) {
+    constexpr uint32_t kAlphaShift = 24;
     const TextureKey key{epoch_, levels};
     if (auto it = textures_.find(key); it != textures_.end()) {
         it->second.used = ++texture_tick_;
-        return it->second.name;
+        return it->second;
     }
     std::vector<const Texture *> found;
     uint64_t bytes = 0;
@@ -310,12 +430,14 @@ uint32_t Bridge::texture_of(const std::array<TextureHandle, kMaxLevels> &levels,
     for (size_t i = 0; i < count; ++i) {
         list_.upload_texture(rec.name, uint32_t(i), {int(found[i]->width), int(found[i]->height)},
                              found[i]->texels);
+        for (const uint32_t texel : found[i]->texels) {
+            rec.alpha = std::max(rec.alpha, texel >> kAlphaShift);
+        }
     }
     ++counters.texture_uploads;
     counters.texture_bytes += bytes;
     texture_total_ += bytes;
-    textures_.emplace(key, rec);
-    return rec.name;
+    return textures_.emplace(key, rec).first->second;
 }
 
 /** Finds the target whose pages hold the block, with the rows between its base and the block. */
@@ -331,11 +453,12 @@ TargetRec *Bridge::owner(uint32_t bp, int &row_offset) {
     return nullptr;
 }
 
-/** Gives a draw a texture view of a target region, copying only when the target changed. */
+/** Gives a draw a texture view of a target region, copying only when the target changed. The view
+ *  has the size of the whole region, since its coordinates run over all of it. A texture is a power
+ *  of two wide, so it can reach past the target, and that part stays empty. */
 uint32_t Bridge::copy_of(TargetRec &source, sys::Size region, float &uv_scale) {
-    const int pct = applied_percent_;
-    const sys::Size wanted{std::clamp(region.w * pct / kPercent, 1, source.size.w),
-                           std::clamp(region.h * pct / kPercent, 1, source.size.h)};
+    const sys::Size wanted{int(std::max<int64_t>(scale_.edge(region.w), 1)),
+                           int(std::max<int64_t>(scale_.edge(region.h), 1))};
     CopyRec &copy = copies_[source.name];
     if (copy.name != MOTECH_GPU_NO_NAME && (copy.size.w != wanted.w || copy.size.h != wanted.h)) {
         flush_pass();
@@ -350,18 +473,20 @@ uint32_t Bridge::copy_of(TargetRec &source, sys::Size region, float &uv_scale) {
     }
     if (!copy.fresh || copy.version != source.version) {
         flush_pass();
-        list_.copy_target(source.name, copy.name, {0, 0, wanted.w, wanted.h});
+        list_.copy_target(
+            source.name, copy.name,
+            {0, 0, std::min(wanted.w, source.size.w), std::min(wanted.h, source.size.h)});
         copy.version = source.version;
         copy.fresh = true;
         ++counters.target_copies;
     }
-    uv_scale = float(pct) / float(kPercent);
+    uv_scale = scale_.factor();
     return copy.name;
 }
 
-/** Names the texture of a draw for the device: a cached lift, or a copy of the target the pages
- *  belong to. False when the draw goes untextured. */
-bool Bridge::resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler) {
+/** Names the texture of a draw for the device: a cached lift with its largest alpha byte, or a copy
+ *  of the target the pages belong to. False when the draw goes untextured. */
+bool Bridge::resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler, uint32_t &alpha) {
     const GsTexture &t = draw.texture;
     if (!t.enabled) {
         return false;
@@ -375,7 +500,9 @@ bool Bridge::resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler) {
             levels[count] = t.levels[count];
             ++count;
         }
-        sampler = make_sampler(t, texture_of(levels, count), 1.0f);
+        const TextureRec &lift = texture_of(levels, count);
+        alpha = lift.alpha;
+        sampler = make_sampler(t, lift.name, 1.0f);
         return true;
     }
     int offset = 0;
@@ -387,6 +514,7 @@ bool Bridge::resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler) {
         return false;
     }
     // The texture may reach below the rows drawn so far. Those rows hold what the guest never drew.
+    reserve(t.width, t.height);
     ensure_rows(*source, t.height);
     float uv_scale = 1.0f;
     const uint32_t name = copy_of(*source, {t.width, t.height}, uv_scale);
@@ -464,13 +592,39 @@ std::optional<PendingClear> Bridge::clear_of(const GsDraw &draw) const {
     return value;
 }
 
+/** Adds the draws of a plan to the open pass: the main one with the other half of a bright one,
+ * then the fragments that fail the alpha test. */
+void Bridge::record(const GsDraw &draw, const PipelinePlan &plan) {
+    constexpr float kHalf = 0.5f;
+    std::vector<MoTechGpuVertex> vertices;
+    append_vertices(draw, scale_, vertices);
+    const auto count = uint32_t(vertices.size());
+    const uint32_t whole = plan.failing || !plan.half_alpha ? add_vertices(vertices) : 0;
+    uint32_t first = whole;
+    if (plan.half_alpha) {
+        for (MoTechGpuVertex &v : vertices) {
+            v.a *= kHalf;
+        }
+        first = add_vertices(vertices);
+    }
+    add_draw(plan.main, first, count);
+    if (plan.second) {
+        ++counters.bright;
+        pass_.second.push_back({*plan.second, first, count});
+        if (!replaces(plan.main)) {
+            settle();
+        }
+    }
+    if (plan.failing) {
+        add_draw(*plan.failing, whole, count);
+    }
+}
+
 /** Records one primitive. */
 void Bridge::draw(const GsDraw &draw) {
     sync();
-    std::vector<MoTechGpuVertex> vertices;
-    append_vertices(draw, applied_percent_, vertices);
-    const sys::Rect scissor = scissor_rect(draw.target, applied_percent_);
-    if (scissor.w <= 0 || scissor.h <= 0) {
+    const sys::Rect drawn = scissor_rect(draw.target, {});
+    if (drawn.w <= 0 || drawn.h <= 0) {
         return;
     }
     count_kind(counters, draw.kind);
@@ -483,15 +637,18 @@ void Bridge::draw(const GsDraw &draw) {
     const Extent reach = drawn_extent(draw);
     TargetRec &rec = target(draw.target, reach.columns, reach.rows);
     MoTechGpuSampler sampler{};
-    const bool textured = resolve_texture(draw, sampler);
-    Unsupported lost;
-    const PipelinePlan plan = plan_pipeline(draw, scissor, textured ? &sampler : nullptr, lost);
-    count_lost(counters, lost);
-    const uint32_t first = add_vertices(vertices);
-    begin_pass(rec);
-    add_draw(plan.main, first, uint32_t(vertices.size()));
-    if (plan.failing) {
-        add_draw(*plan.failing, first, uint32_t(vertices.size()));
+    uint32_t alpha = 0;
+    const bool textured = resolve_texture(draw, sampler, alpha);
+    // The scale is final here, since the target and the texture have their sizes.
+    const sys::Rect scissor = scissor_rect(draw.target, scale_);
+    if (scissor.w > 0 && scissor.h > 0) {
+        Unsupported lost;
+        const PipelinePlan plan = plan_pipeline(draw, scissor, textured ? &sampler : nullptr,
+                                                strongest_alpha(draw, textured, alpha), lost);
+        count_lost(counters, lost);
+        begin_pass(rec);
+        const bool lifted = fields_ && draw.target.half_row && scale_.above(kWovenScale);
+        record(lifted ? lowered(draw) : draw, plan);
     }
     ++rec.version;
     if (draw.state.zte) {
@@ -517,8 +674,9 @@ bool Bridge::covers(int psm, uint32_t bp, uint32_t bw, sys::Size size) const {
 }
 
 /** Uploads guest pixels that a transfer wrote into target pages, stretched to the scale of the
- *  target. A transfer past the end of a row lands in pages the target does not show, so it is
- *  counted as an alias. */
+ *  target. The device stretches evenly. At some scales that would move a pixel off its own center,
+ *  so the bridge then places every pixel itself, and a read gives back what was written. A transfer
+ * past the end of a row lands in pages the target does not show, so it is counted as an alias. */
 void Bridge::written(int, uint32_t bp, uint32_t bw, sys::Rect rect,
                      std::span<const uint32_t> rgba) {
     int offset = 0;
@@ -536,14 +694,19 @@ void Bridge::written(int, uint32_t bp, uint32_t bw, sys::Rect rect,
         return;
     }
     ensure_rows(*rec, top + rect.h);
-    const auto scaled = [&](int v) { return v * applied_percent_ / kPercent; };
-    const int x = std::min(scaled(rect.x), rec->size.w - 1),
-              y = std::min(scaled(top), rec->size.h - 1);
-    const sys::Rect placed{x, y, std::max(scaled(rect.x + rect.w) - x, 1),
-                           std::max(scaled(top + rect.h) - y, 1)};
+    const Span across = span_of(scale_, rect.x, rect.w, rec->size.w);
+    const Span down = span_of(scale_, top, rect.h, rec->size.h);
+    const sys::Rect placed{across.first, down.first, across.count, down.count};
     flush_pass();
-    list_.upload_target(rec->name, placed, {rect.w, rect.h},
-                        {rgba.begin(), rgba.begin() + std::ptrdiff_t(rect.w) * rect.h});
+    if (stretch_keeps(centers_of(scale_, rect.x, rect.w, across), across) &&
+        stretch_keeps(centers_of(scale_, top, rect.h, down), down)) {
+        list_.upload_target(rec->name, placed, {rect.w, rect.h},
+                            {rgba.begin(), rgba.begin() + std::ptrdiff_t(rect.w) * rect.h});
+    } else {
+        list_.upload_target(rec->name, placed, {placed.w, placed.h},
+                            pick(rgba, size_t(rect.w), owners_of(scale_, rect.x, rect.w, across),
+                                 owners_of(scale_, top, rect.h, down)));
+    }
     ++rec->version;
     ++counters.target_uploads;
 }
@@ -558,24 +721,25 @@ std::vector<uint32_t> Bridge::needed(int, uint32_t bp, uint32_t bw, sys::Rect re
     if (rect.w <= 0 || rect.h <= 0) {
         throw std::invalid_argument("A target readback names no pixels");
     }
-    const int pct = applied_percent_;
-    const sys::Rect scaled{rect.x * pct / kPercent, (rect.y + offset) * pct / kPercent,
-                           std::max(rect.w * pct / kPercent, 1),
-                           std::max(rect.h * pct / kPercent, 1)};
+    const int top = rect.y + offset;
     // A guest read at another width or past the rows the GPU holds is an alias the target cannot
     // answer. It is counted, and local memory keeps what it has.
-    if (bw != rec->key.width || scaled.x + scaled.w > rec->size.w ||
-        scaled.y + scaled.h > rec->size.h) {
+    if (bw != rec->key.width || rect.x < 0 || top < 0 ||
+        rect.x + rect.w > int(rec->key.width) * kPixelsPerFbw || top + rect.h > rec->rows) {
         ++counters.unsupported_alias;
         return {};
     }
+    const Span across = span_of(scale_, rect.x, rect.w, rec->size.w);
+    const Span down = span_of(scale_, top, rect.h, rec->size.h);
     flush_list();
-    std::vector<uint32_t> pixels = sys::gpu_readback(rec->name, scaled);
+    std::vector<uint32_t> pixels =
+        sys::gpu_readback(rec->name, {across.first, down.first, across.count, down.count});
     ++counters.readbacks;
-    if (scaled.w == rect.w && scaled.h == rect.h) {
+    if (scale_.num == scale_.den) {
         return pixels;
     }
-    return to_guest_pixels(pixels, {scaled.w, scaled.h}, {rect.w, rect.h});
+    return pick(pixels, size_t(across.count), centers_of(scale_, rect.x, rect.w, across),
+                centers_of(scale_, top, rect.h, down));
 }
 
 /** Ends the field: names the display target and hands the recorded list to the device queue. */
@@ -599,17 +763,22 @@ bool Bridge::present(const GsDisplay &display, sys::GpuDisplay &out) {
                          0,
                          display.y + display.height - 1};
     TargetRec &rec = target(shown, shown.sx1 + 1, shown.sy1 + 1);
+    fields_ = display.fields;
     out = {};
     out.target = rec.name;
-    out.source = display_source(display, applied_percent_);
+    out.rows = display.height;
+    out.source = display_source(display, scale_);
     // A display wider than its buffer reads on into the next row. The target ends there.
     out.source.x = std::min(out.source.x, rec.size.w - 1);
     out.source.w = std::min(out.source.w, rec.size.w - out.source.x);
+    out.source.y = std::min(out.source.y, rec.size.h - 1);
+    out.source.h = std::min(out.source.h, rec.size.h - out.source.y);
     out.target_width = rec.size.w;
     out.parity = display.parity & kParityMask;
     out.field = ++field_;
     const uint32_t other = shown_[size_t(out.parity ^ 1)];
-    out.other_field = display.fields ? pair_fields(rec, other) : MOTECH_GPU_NO_NAME;
+    const bool woven = display.fields && !scale_.above(kWovenScale);
+    out.other_field = woven ? pair_fields(rec, other) : MOTECH_GPU_NO_NAME;
     shown_[size_t(out.parity)] = rec.name;
     age_retired();
     flush_list();
@@ -651,6 +820,8 @@ void Bridge::reset() {
     flush_list();
     counters = {};
     shown_ = {};
+    reserved_ = {0, 0};
+    fields_ = false;
 }
 
 /** Counts one field against every target a reset retired and destroys the ones that are due. */
@@ -665,12 +836,15 @@ void Bridge::age_retired() {
 }
 } // namespace bridge
 
-/** Sets the Render Scale of the targets. */
-void gs_gpu_set_scale_percent(int percent) {
-    if (percent < sys::kRenderScaleMinPercent || percent > sys::kRenderScaleMaxPercent) {
-        throw std::out_of_range("The scale percent is outside the Render Scale range");
+/** Hands the scale to the raster thread, which takes it over at its next draw. */
+void gs_gpu_set_scale(sys::Scale scale) {
+    if (scale.num <= 0 || scale.den <= 0) {
+        throw std::out_of_range("A Render Scale is above zero");
     }
-    bridge::instance().scale_percent.store(percent, std::memory_order_release);
+    // In lowest terms, so two ways to write one scale never resize a target.
+    const int common = std::gcd(scale.num, scale.den);
+    scale = {scale.num / common, scale.den / common};
+    bridge::instance().wanted_scale.store(bridge::pack_scale(scale), std::memory_order_release);
 }
 
 /** Records one primitive. */
@@ -739,9 +913,9 @@ void gs_gpu_report(std::FILE *out) {
                        U(c.native_draws), U(c.clears), U(c.passes), U(c.lists));
     (void)std::fprintf(out,
                        "gs gpu: uploads %llu (%llu bytes) target uploads %llu copies %llu "
-                       "readbacks %llu\n",
+                       "readbacks %llu bright %llu\n",
                        U(c.texture_uploads), U(c.texture_bytes), U(c.target_uploads),
-                       U(c.target_copies), U(c.readbacks));
+                       U(c.target_copies), U(c.readbacks), U(c.bright));
     (void)std::fprintf(out,
                        "gs gpu: unsupported_blend=%llu unsupported_mask=%llu unsupported_date=%llu "
                        "unsupported_pabe=%llu unsupported_colclamp=%llu unsupported_alias=%llu "

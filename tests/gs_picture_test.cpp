@@ -5,8 +5,11 @@
 #include "fakes/soft_gpu.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_native.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <string_view>
 #include <tuple>
 
@@ -18,7 +21,8 @@ namespace {
 constexpr int kWide = 64, kHigh = 32;
 /** The largest difference of a channel, which leaves room for one rounding on each side. */
 constexpr int kChannelBar = 1;
-constexpr int kCs = 0, kCd = 1;
+constexpr int kCs = 0, kCd = 1, kZero = 2;
+constexpr int kAs = 0, kFix = 2;
 
 test::SoftGpu *g_soft = nullptr;
 void serve() {
@@ -76,23 +80,23 @@ bool is(uint32_t pixel, Bytes c) {
 }
 
 /** Starts a case on a buffer cleared to a color. */
-void fresh(Bytes clear, int percent = 100) {
-    gs_gpu_set_scale_percent(percent);
+void fresh(Bytes clear, sys::Scale scale = {}) {
+    gs_gpu_set_scale(scale);
     registry_clear();
     gs_gpu_reset();
     gs_gpu_draw(sprite(buffer(), {0, 0, kWide, kHigh}, clear));
 }
 
-/** Covers the cases with every scale of the option. */
-void colors(int percent) {
+/** Covers the cases at a scale. */
+void colors(sys::Scale scale) {
     const GsTarget t = buffer();
     const sys::Rect at{8, 8, 16, 16};
-    fresh({10, 20, 30}, percent);
+    fresh({10, 20, 30}, scale);
     CHECK(is(pixel_at(40, 20), {10, 20, 30}));
     gs_gpu_draw(sprite(t, at, {200, 128, 64}));
     CHECK(is(pixel_at(10, 10), {200, 128, 64}) && is(pixel_at(4, 4), {10, 20, 30}));
     // The source over the destination by the source alpha, where 128 is one.
-    fresh({100, 100, 100}, percent);
+    fresh({100, 100, 100}, scale);
     GsDraw blend = sprite(t, at, {200, 100, 0, 64});
     blend.state.abe = true;
     blend.state.ab_a = kCs, blend.state.ab_b = kCd, blend.state.ab_d = kCd;
@@ -100,7 +104,7 @@ void colors(int percent) {
     CHECK(is(pixel_at(10, 10), {150, 100, 50}));
     // Fog takes the bytes of FOGCOL at 0 and keeps the fragment at 255.
     for (const float fog : {0.0f, 255.0f}) {
-        fresh({0, 0, 0}, percent);
+        fresh({0, 0, 0}, scale);
         GsDraw misty = sprite(t, at, {200, 100, 50}, 0, fog);
         misty.state.fge = true;
         misty.state.fogcol = 0xFF8040u;
@@ -108,7 +112,7 @@ void colors(int percent) {
         CHECK(is(pixel_at(10, 10), fog == 0.0f ? Bytes{0x40, 0x80, 0xFF} : Bytes{200, 100, 50}));
     }
     // A nearer sprite has the larger Z and wins in either order.
-    fresh({0, 0, 0}, percent);
+    fresh({0, 0, 0}, scale);
     for (const auto &[z, x, color] : {std::tuple{0xC0000000u, 8, Bytes{255, 0, 0}},
                                       std::tuple{0x40000000u, 16, Bytes{0, 255, 0}}}) {
         GsDraw deep = sprite(t, {x, 8, 16, 16}, color, z);
@@ -118,7 +122,7 @@ void colors(int percent) {
     }
     CHECK(is(pixel_at(20, 10), {255, 0, 0}) && is(pixel_at(28, 10), {0, 255, 0}));
     // The alpha test drops what lies under the reference.
-    fresh({7, 7, 7}, percent);
+    fresh({7, 7, 7}, scale);
     for (const int alpha : {0x30, 0x60}) {
         GsDraw tested = sprite(t, {alpha == 0x30 ? 0 : 32, 8, 16, 16}, {90, 90, 90, alpha});
         tested.state.ate = true;
@@ -160,19 +164,118 @@ void textures() {
     CHECK(is(pixel_at(10, 10), {40, 80, 120}) && gs_gpu_counters().target_copies == 1);
 }
 
-/** What the guest writes into a target it reads again, at every scale that keeps each pixel. */
-void transfers() {
+/** One GS channel after ((source * alpha) >> 7) + under, held to a byte, as the PS2 computes it. */
+int weighed(int source, int alpha, int under = 0) {
+    return std::min((source * alpha >> 7) + under, 255);
+}
+
+/** The game draws its rooms with the color times its alpha, and counts the alpha to 255 with 128 as
+ *  one. Every alpha gives what the arithmetic of the PS2 gives. */
+void bright_alpha(sys::Scale scale) {
+    const GsTarget t = buffer();
+    const auto weigh = [](GsDraw d, int c, int under, int fix = 0) {
+        d.state.abe = d.state.zte = true;
+        d.state.ztst = 2;
+        d.state.ab_a = kCs, d.state.ab_b = kZero, d.state.ab_c = c, d.state.ab_d = under;
+        d.state.fix = fix;
+        return d;
+    };
+    for (const int alpha : {0, 64, 128, 129, 192, 255}) {
+        fresh({50, 60, 70}, scale);
+        gs_gpu_draw(weigh(sprite(t, {0, 8, 8, 16}, {40, 100, 200, alpha}), kAs, kZero));
+        gs_gpu_draw(weigh(sprite(t, {16, 8, 8, 16}, {40, 100, 200, alpha}), kAs, kCd));
+        gs_gpu_draw(weigh(sprite(t, {32, 8, 8, 16}, {40, 100, 200}), kFix, kZero, alpha));
+        const Bytes alone{weighed(40, alpha), weighed(100, alpha), weighed(200, alpha)};
+        const Bytes added{weighed(40, alpha, 50), weighed(100, alpha, 60), weighed(200, alpha, 70)};
+        CHECK(is(pixel_at(4, 12), alone) && is(pixel_at(36, 12), alone));
+        CHECK(is(pixel_at(20, 12), added));
+    }
+    // Two bright sprites over each other: the nearer one wins in either order and is not added to.
+    for (const bool near_first : {false, true}) {
+        fresh({0, 0, 0}, scale);
+        const GsDraw far = weigh(sprite(t, {8, 8, 16, 16}, {100, 0, 0, 192}, 1u << 20), kAs, kZero);
+        const GsDraw near =
+            weigh(sprite(t, {16, 8, 16, 16}, {0, 100, 0, 192}, 1u << 30), kAs, kZero);
+        gs_gpu_draw(near_first ? near : far);
+        gs_gpu_draw(near_first ? far : near);
+        CHECK(is(pixel_at(12, 12), {150, 0, 0}) && is(pixel_at(20, 12), {0, 150, 0}));
+        CHECK(is(pixel_at(28, 12), {0, 150, 0}));
+    }
+}
+
+/** A shaded triangle whose alpha rises past one keeps getting brighter, with no step at one. A
+ *  texture weighs the same way. */
+void bright_ramp() {
+    fresh({0, 0, 0});
+    GsDraw ramp = sprite(buffer(), {0, 0, kWide, kHigh}, {100, 100, 100});
+    ramp.kind = GsPrimitive::Triangle;
+    ramp.vertex_count = 3;
+    ramp.gouraud = true;
+    ramp.vertices[1] = ramp.vertices[2] = ramp.vertices[0];
+    ramp.vertices[1].x = 2.0f * kWide;
+    ramp.vertices[2].y = 2.0f * kHigh;
+    ramp.vertices[0].a = ramp.vertices[2].a = 0;
+    ramp.vertices[1].a = 508; // 254 at the right end of the buffer
+    ramp.state.abe = true;
+    ramp.state.ab_b = kZero, ramp.state.ab_d = kZero;
+    gs_gpu_draw(ramp);
+    for (const int x : {4, 20, 31, 32, 33, 40, 60}) {
+        const float alpha = (float(x) + 0.5f) * 508.0f / (2.0f * kWide);
+        const int level = int(std::lround(100.0f * alpha / 128.0f));
+        CHECK(is(pixel_at(x, 1), {level, level, level}));
+    }
+    const std::vector<uint32_t> texels(4, 0x80646464u);
+    fresh({0, 0, 0});
+    GsDraw lit = sprite(buffer(), {8, 8, 16, 16}, {128, 128, 128, 192});
+    lit.state = ramp.state;
+    lit.texture.enabled = lit.texture.tcc = true;
+    lit.texture.width = lit.texture.height = 2;
+    std::fill(std::begin(lit.texture.levels), std::end(lit.texture.levels), kNoTexture);
+    lit.texture.levels[0] = register_texture(2, 2, texels);
+    gs_gpu_draw(lit);
+    CHECK(is(pixel_at(10, 10), {150, 150, 150}) && gs_gpu_counters().bright == 1);
+}
+
+/** What the guest writes into a target it reads again, at every scale that keeps each pixel and at
+ *  every place, whatever the rounding of the scale does there. */
+void transfers(sys::Scale scale) {
     std::vector<uint32_t> pixels;
     for (uint32_t i = 0; i < 64; ++i) {
         pixels.push_back(0xFF000000u | i * 3u << 16 | i * 2u << 8 | i);
     }
-    for (const int percent : {100, 200}) {
-        fresh({0, 0, 0}, percent);
-        gs_gpu_vram_written(0, 0, 1, {4, 4, 8, 8}, pixels);
-        CHECK(gs_gpu_vram_needed(0, 0, 1, {4, 4, 8, 8}) == pixels);
-        CHECK(is(pixel_at(3, 4), {0, 0, 0}) && is(pixel_at(12, 4), {0, 0, 0}));
+    for (const sys::Rect at : {sys::Rect{4, 4, 8, 8},
+                               {0, 0, 8, 8},
+                               {13, 7, 8, 8},
+                               {55, 23, 8, 8},
+                               {31, 1, 4, 16},
+                               {3, 5, 32, 2}}) {
+        fresh({0, 0, 0}, scale);
+        gs_gpu_vram_written(0, 0, 1, at, pixels);
+        CHECK(gs_gpu_vram_needed(0, 0, 1, at) == pixels);
+        CHECK(is(pixel_at(at.x + at.w, at.y), {0, 0, 0}));
+        CHECK(at.x == 0 || is(pixel_at(at.x - 1, at.y), {0, 0, 0}));
+        CHECK(at.y == 0 || is(pixel_at(at.x, at.y - 1), {0, 0, 0}));
+        CHECK(pixel_at(at.x + at.w - 1, at.y + at.h - 1) == pixels.back());
     }
-    fresh({0, 0, 0}, 50);
+}
+
+/** A picture the guest draws once stays whole through a change of the scale and back. */
+void a_resize_keeps_the_picture() {
+    fresh({10, 20, 30});
+    gs_gpu_draw(sprite(buffer(), {40, 8, 16, 16}, {200, 100, 50}));
+    for (const sys::Scale scale : {sys::Scale{777, 224}, {3, 2}, {1999, 224}, {1, 1}}) {
+        gs_gpu_set_scale(scale);
+        sys::GpuDisplay shown;
+        CHECK(gs_gpu_present({0, 1, 0, 0, 0, kWide, kHigh, false, 0}, shown));
+        CHECK(shown.source.h == scale.edge(kHigh));
+        CHECK(is(pixel_at(48, 16), {200, 100, 50}) && is(pixel_at(20, 16), {10, 20, 30}));
+        CHECK(is(pixel_at(60, 28), {10, 20, 30}) && is(pixel_at(2, 2), {10, 20, 30}));
+    }
+}
+
+/** A scale under one cannot keep each pixel, but every read stays inside what was written. */
+void small_transfers() {
+    fresh({0, 0, 0}, {1, 2});
     gs_gpu_vram_written(0, 0, 1, {4, 4, 8, 8}, std::vector<uint32_t>(64, 0xFF0000C8u));
     CHECK(is(pixel_at(5, 5), {200, 0, 0}) && is(pixel_at(14, 5), {0, 0, 0}));
     // A transfer past the end of a row is an alias and leaves the target alone.
@@ -194,7 +297,7 @@ void fields() {
     CHECK(is(woven[size_t(kWide) * 4], {200, 0, 0}) && is(woven[size_t(kWide) * 5], {0, 0, 200}));
     // The other field grows with this one, so a held display never names two sizes.
     gs_gpu_draw(sprite(buffer(odd, kWide, kHigh * 4), {8, kHigh * 3, 8, 8}, {9, 9, 9}));
-    gs_gpu_set_scale_percent(50);
+    gs_gpu_set_scale({1, 2});
     GsDraw late = sprite(buffer(), {8, 8, 8, 8}, {9, 9, 9});
     gs_gpu_draw(late);
     sys::GpuDisplay after;
@@ -214,7 +317,7 @@ void odd_sizes() {
                            Shape{{1337, 777}, {20000, 10984}}}) {
         const uint32_t fbw = uint32_t(s.display.w + 63) / 64;
         const GsTarget t = buffer(0, s.display.w, s.display.h, fbw);
-        gs_gpu_set_scale_percent(100);
+        gs_gpu_set_scale({});
         gs_gpu_reset();
         gs_gpu_draw(sprite(t, {0, 0, s.display.w, s.display.h}, {10, 20, 30}));
         gs_gpu_draw(sprite(t, {0, 0, 1, 1}, {200, 0, 0}));
@@ -228,6 +331,43 @@ void odd_sizes() {
         CHECK(is(pixel(s.output.w - 1, s.output.h - 1), {0, 200, 0}));
     }
 }
+
+/** A field of the game at the height of an odd window: one target row for each window row, two
+ *  scissors that meet in a clean line, and the corners in their places. */
+void window_heights() {
+    constexpr int kFieldWide = 640, kFieldRows = 224, kSplit = 101;
+    for (const sys::Size window : {sys::Size{1337, 777}, {419, 1999}}) {
+        const sys::Scale scale{window.h, kFieldRows};
+        gs_gpu_set_scale(scale);
+        gs_gpu_reset();
+        const GsTarget whole = buffer(0, kFieldWide, kFieldRows, 10);
+        gs_gpu_draw(sprite(whole, {0, 0, kFieldWide, kFieldRows}, {0, 0, 0}));
+        // Both halves add to the picture, so a row in both would be brighter and one in none dark.
+        for (const bool lower : {false, true}) {
+            GsTarget part = whole;
+            part.sy0 = lower ? kSplit : 0;
+            part.sy1 = lower ? kFieldRows - 1 : kSplit - 1;
+            GsDraw add = sprite(part, {0, 0, kFieldWide, kFieldRows},
+                                lower ? Bytes{0, 90, 0} : Bytes{90, 0, 0});
+            add.state.abe = true;
+            add.state.ab_b = kZero, add.state.ab_d = kCd;
+            gs_gpu_draw(add);
+        }
+        sys::GpuDisplay shown;
+        CHECK(gs_gpu_present({0, 10, 0, 0, 0, kFieldWide, kFieldRows, false, 0}, shown));
+        CHECK(shown.source.h == window.h);
+        const auto column = g_soft->show(shown, window, sys::Rect{7, 0, 1, window.h});
+        for (int y = 0; y < window.h; ++y) {
+            const bool lower = y >= scale.edge(kSplit);
+            CHECK(is(column[size_t(y)], lower ? Bytes{0, 90, 0} : Bytes{90, 0, 0}));
+        }
+        const auto back = gs_gpu_vram_needed(0, 0, 10, {639, 0, 1, kFieldRows});
+        CHECK(back.size() == size_t(kFieldRows));
+        for (size_t y = 0; y < back.size(); ++y) {
+            CHECK(is(back[y], y >= size_t(kSplit) ? Bytes{0, 90, 0} : Bytes{90, 0, 0}));
+        }
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -238,12 +378,27 @@ int main(int argc, char **argv) {
     if (argc > 1 && std::string_view(argv[1]) == "heavy") {
         test_disarm(); // the large targets do not fit the budget of a unit test
         odd_sizes();
-    } else {
-        for (const int percent : {50, 100, 150, 200}) {
-            colors(percent);
+        window_heights();
+        // The scales of the three odd windows over a frame of 448 rows and a field of 224.
+        for (const int height : {777, 1999, 10984}) {
+            for (const int rows : {448, 224}) {
+                colors({height, rows});
+                bright_alpha({height, rows});
+                transfers({height, rows});
+            }
         }
+    } else {
+        for (const sys::Scale scale : {sys::Scale{1, 2}, {1, 1}, {3, 2}, {777, 448}}) {
+            colors(scale);
+        }
+        bright_alpha({});
+        bright_ramp();
         textures();
-        transfers();
+        for (const sys::Scale scale : {sys::Scale{1, 1}, {21, 20}, {3, 2}, {777, 448}, {2, 1}}) {
+            transfers(scale);
+        }
+        small_transfers();
+        a_resize_keeps_the_picture();
         fields();
     }
     gs_gpu_reset();

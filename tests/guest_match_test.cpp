@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A lockstep match between two processes over real UDP on this machine. Each process runs its own
-// guest from boot with its own pad. Both have to end on the same world.
+// Matches between two processes over real UDP on this machine, in lockstep and in rollback. Each
+// process runs its own guest from boot with its own pad. Both have to end on the same world, and
+// the tier may not change it.
 #include "boot/game_bodies.h"
 #include "boot/game_sim.h"
 #include "client/in_public.h"
@@ -17,23 +18,27 @@ extern "C" {
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <motech/shared_random.h>
 #include <netinet/in.h>
 #include <string>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+extern "C" {
+#include <motech/shared_random.h>
+}
+
 using namespace dfs::test;
 
 namespace {
-constexpr uint64_t kTicks = 64;
+/** The tick whose settled digest ends a run, the second one the machines compare. */
+constexpr uint64_t kLastTick = 59;
 constexpr uint64_t kPatienceNs = 120ull * 1000 * 1000 * 1000;
 struct Finished {};
 
 /** The part a process plays, taken from its command line. */
 struct Role {
-    const char *mode, *port, *passphrase, *ragdoll, *seed, *script, *folder;
+    const char *mode, *port, *passphrase, *ragdoll, *seed, *script, *folder, *tier;
 };
 
 /** Plays the match and prints the digest of the last tick. Returns 3 when the match refused. */
@@ -44,6 +49,7 @@ int play(const Role &role) {
     diag.headless = true;
     dfs::Engine engine{std::filesystem::path(role.folder)};
     dfs::sim::declare(engine);
+    assert(engine.set(dfs::sim::kTierCvar, role.tier));
     assert(engine.set(dfs::sim::kNetModeCvar, role.mode));
     assert(engine.set(dfs::sim::kNetPortCvar, role.port));
     assert(engine.set(dfs::sim::kNetAddressCvar, "127.0.0.1"));
@@ -76,15 +82,17 @@ int play(const Role &role) {
             }
             // Both sides stay a little longer, so the slower one ends before this one leaves. It is
             // at most the lead of the commands behind, and a loaded machine makes every tick slow.
-            if (dfs::sim::ticks() == kTicks) {
-                std::printf("world %016llx mixed %08x equal %llu seed %llu\n",
-                            static_cast<unsigned long long>(guest_hash()), get(kMixed),
+            const dfs::sim::Settled last = dfs::sim::settled();
+            if (last.held && last.tick == kLastTick) {
+                std::printf("world %016llx mixed %08x equal %llu seed %llu again %llu\n",
+                            static_cast<unsigned long long>(last.digest), get(kMixed),
                             static_cast<unsigned long long>(dfs::sim::digests_equal()),
-                            static_cast<unsigned long long>(game_rng_shared()->seed));
+                            static_cast<unsigned long long>(game_rng_shared()->seed),
+                            static_cast<unsigned long long>(dfs::sim::corrected()));
                 (void)std::fflush(stdout);
                 constexpr uint64_t kStayTicks = 12, kNsPerUs = 1000;
-                (void)::usleep(static_cast<useconds_t>((dfs::sys::monotonic_ns() - start) / kTicks *
-                                                       kStayTicks / kNsPerUs));
+                (void)::usleep(static_cast<useconds_t>((dfs::sys::monotonic_ns() - start) /
+                                                       kLastTick * kStayTicks / kNsPerUs));
                 throw Finished{};
             }
         });
@@ -144,8 +152,8 @@ std::string word_after(const std::string &text, const std::string &name) {
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc == 8) {
-        return play({argv[1], argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]});
+    if (argc == 9) {
+        return play({argv[1], argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[8]});
     }
     const std::string self = std::filesystem::absolute(argv[0]).string();
     const auto folder =
@@ -155,19 +163,25 @@ int main(int argc, char **argv) {
                       join_dir = " '" + (folder / "join").string() + "'";
     const std::string port = free_port();
 
-    // Two matches side by side. They differ in one frame of the pad of the joined side alone.
-    const std::string next = free_port();
+    // Three matches side by side. The second differs from the first in one frame of the pad of the
+    // joined side alone, and the third in the tier alone.
+    const std::string next = free_port(), guessed = free_port();
     const std::string host_pad = " 'red door' 1 111 '5:20:cross+lx=30,30:9:up'";
-    FILE *host = launch(self, "1 " + port + host_pad + host_dir);
-    FILE *join = launch(self, "2 " + port + " 'red door' 1 222 '9:30:start+ry=200'" + join_dir);
-    FILE *other_host = launch(self, "1 " + next + host_pad + host_dir + "2");
+    const std::string join_pad = " 'red door' 1 222 '9:30:start+ry=200'";
+    FILE *host = launch(self, "1 " + port + host_pad + host_dir + " 1");
+    FILE *join = launch(self, "2 " + port + join_pad + join_dir + " 1");
+    FILE *other_host = launch(self, "1 " + next + host_pad + host_dir + "2 1");
     FILE *other_join =
-        launch(self, "2 " + next + " 'red door' 1 222 '9:31:start+ry=200'" + join_dir + "2");
-    const Ended a = finish(host), b = finish(join), c = finish(other_host), d = finish(other_join);
-    std::printf("host: %sjoin: %shost: %sjoin: %s", a.text.c_str(), b.text.c_str(), c.text.c_str(),
-                d.text.c_str());
+        launch(self, "2 " + next + " 'red door' 1 222 '9:31:start+ry=200'" + join_dir + "2 1");
+    FILE *guess_host = launch(self, "1 " + guessed + host_pad + host_dir + "3 3");
+    FILE *guess_join = launch(self, "2 " + guessed + join_pad + join_dir + "3 3");
+    const Ended a = finish(host), b = finish(join), c = finish(other_host), d = finish(other_join),
+                e = finish(guess_host), f = finish(guess_join);
+    for (const Ended *one : {&a, &b, &c, &d, &e, &f}) {
+        std::printf("machine: %s", one->text.c_str());
+    }
     (void)std::fflush(stdout);
-    for (const Ended *one : {&a, &b, &c, &d}) {
+    for (const Ended *one : {&a, &b, &c, &d, &e, &f}) {
         assert(one->status == 0);
         assert(word_after(one->text, "seed") ==
                "111"); // the joined side takes the seed of the host
@@ -176,11 +190,18 @@ int main(int argc, char **argv) {
     assert(word_after(a.text, "world") == word_after(b.text, "world"));
     assert(word_after(c.text, "world") == word_after(d.text, "world"));
     assert(word_after(c.text, "world") != word_after(a.text, "world"));
+    assert(word_after(e.text, "world") == word_after(a.text, "world"));
+    assert(word_after(f.text, "world") == word_after(a.text, "world"));
 
-    // A wrong passphrase and different settings never meet. The host goes on waiting, so it is
-    // ended.
-    const char *const strangers[] = {" 'blue door' 1 222 ''", " 'red door' 0 222 ''"};
-    for (size_t i = 0; i < std::size(strangers); ++i) {
+    // A wrong passphrase, different settings and another tier never meet. The host goes on waiting,
+    // so it is ended.
+    struct Stranger {
+        const char *part, *tier;
+    };
+    const Stranger strangers[] = {{" 'blue door' 1 222 ''", " 1"},
+                                  {" 'red door' 0 222 ''", " 1"},
+                                  {" 'red door' 1 222 ''", " 3"}};
+    for (const Stranger &one : strangers) {
         const std::string other = free_port();
         const pid_t waiting = ::fork();
         if (waiting == 0) {
@@ -188,10 +209,10 @@ int main(int argc, char **argv) {
             (void)std::freopen("/dev/null", "w", stdout);
             (void)std::freopen("/dev/null", "w", stderr);
             ::execl(self.c_str(), self.c_str(), "1", other.c_str(), "red door", "1", "111", "",
-                    at.c_str(), nullptr);
+                    at.c_str(), "1", nullptr);
             ::_exit(9);
         }
-        const Ended stranger = finish(launch(self, "2 " + other + strangers[i] + join_dir));
+        const Ended stranger = finish(launch(self, "2 " + other + one.part + join_dir + one.tier));
         std::printf("stranger: %s", stranger.text.c_str());
         assert(stranger.status == 3 && stranger.text.find("refused The match ended") == 0);
         ::kill(waiting, SIGTERM);

@@ -26,8 +26,8 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
 - GS seam: a native draw sits in the guest packet stream by id. It draws in order with guest draws, and a replayed
   frame draws it again. Built: a write of the draw id to register 0x7e (`R_NATIVE_DRAW`, by `gs_native_packet`)
   rasterizes the quads in `shim/gs/gs_native.cpp`. A released id draws nothing. `tests/gs_native_test.cpp`.
-- Presentation: `sys::fit_output` places the displayed frame, a GPU target. Desktop uses GL 3.3 or ES 3.0 and
-  Android EGL with ES 3. Filter and brightness are GPU parameters. The menu and counter draw over it.
+- Presentation: `sys::fit_output` places the displayed frame. By itself the Render Scale follows its height. Desktop
+  uses GL 3.3 or ES 3.0 and Android EGL with ES 3. Filter and brightness are GPU parameters. The menu draws over it.
 - World: guest records are read once into native records, then drawn as native meshes. Each record type moves alone
   and is checked against the guest picture. Built, the mesh seam:
   - `register_mesh` takes `Vertex` (x, y, z, u, v, r, g, b, a) and an optional index list. Equal content gives one
@@ -58,8 +58,8 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
 - Tick clock, built: `sys::TickClock` (`code/sys/sys_time.h`) never sees wall time. It keeps an exact rate, 60000
   ticks per 1001 s in the USA and 50 per 1 s in PAL. `sys::VblankClock` wraps it for the guest kernel.
 - Simulation step, built: one engine tick is one guest field, fed by one MoTech command per player
-  (`shim/boot/game_sim.h`). `sim_tier` picks a tier, `net_mode` a match and `g_ragdoll` the
-  bodies. All are 0.
+  (`shim/boot/game_sim.h`). `sim_tier` picks a tier, `net_mode` a match in it and `g_ragdoll`
+  the bodies. All are 0.
 - Animation, built: the MoTech ozz plugin. `g_footik` bends a limb whose end sank below the floor of its character
   (`shim/boot/game_feet.h`). Its solver gives no equal bits on two processors, so a match MUST have it off.
   `feet_test`.

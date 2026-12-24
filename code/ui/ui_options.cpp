@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui_options.h"
 #include "client/snd_public.h"
+#include "sys/sys_public.h"
 #include "sys/sys_time.h"
 #include <algorithm>
 #include <limits>
@@ -11,6 +12,9 @@
 static constexpr int kMaxInt = std::numeric_limits<int>::max();
 /** Largest count of fields or captures a diagnostics row may ask for. */
 static constexpr int kMaxFields = 1000000;
+/** The step of the Render Scale row, and the largest percent of whole steps that a number holds. */
+static constexpr int kRenderScaleStep = 25;
+static constexpr int kRenderScaleLast = kMaxInt - kMaxInt % kRenderScaleStep;
 /** Turns a menu index that is never negative into an array subscript. */
 static constexpr size_t ix(int index) {
     return static_cast<size_t>(index);
@@ -23,6 +27,8 @@ static constexpr int kActionCount = static_cast<int>(kBindableActions);
 static constexpr int kIdentifyRumblePercent = 100;
 /** The message when a vibration test has no device to run on. */
 static constexpr const char *kNoVibration = "Vibration is unavailable";
+/** The value a setting shows while the program picks for itself. */
+static constexpr const char *kAutoText = "Auto";
 #define RANGE(page, name, label, initial, min, max, step)                                          \
     {                                                                                              \
         Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}                    \
@@ -42,10 +48,20 @@ static constexpr const char *kNoVibration = "Vibration is unavailable";
 static const std::vector<OptionsField> &video_fields() {
     static const std::vector<OptionsField> rows = {
         CHOICE(Display, display_mode, "Display Mode", 0, "Windowed", "Borderless", "Fullscreen"),
-        CHOICE(Display, resolution, "Resolution", 0, "Auto", "640x480", "1280x720", "1920x1080"),
-        RANGE(Display, render_scale, "Render Scale", 100, 50, 200, 25),
+        CHOICE(Display, resolution, "Resolution", 0, kAutoText, "640x480", "1280x720", "1920x1080"),
+        {Page::Display,
+         "render_scale",
+         "Render Scale",
+         &TsOptions::render_scale,
+         dfs::sys::kRenderScaleAutomatic,
+         dfs::sys::kRenderScaleAutomatic,
+         kRenderScaleLast,
+         kRenderScaleStep,
+         {},
+         false,
+         true},
         TOGGLE(Display, unlock, "Frame Rate Unlock", 0),
-        CHOICE(Display, cap_policy, "Frame Cap", 0, "Auto", "Fixed", "Max"),
+        CHOICE(Display, cap_policy, "Frame Cap", 0, kAutoText, "Fixed", "Max"),
         RANGE(Display, cap_hz, "Fixed Cap Hz", 60, 30, dfs::sys::kFixedCapMenuMaxHz, 15),
         TOGGLE(Display, vsync, "VSync", 0),
         RANGE(Graphics, brightness, "Brightness", 100, 0, 100, 5),
@@ -363,16 +379,20 @@ void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &fiel
     if (field.member == &TsOptions::fov && current == 0) {
         value = "Original";
     }
+    if (field.member == &TsOptions::render_scale && current == dfs::sys::kRenderScaleAutomatic) {
+        value = kAutoText;
+    }
     add(rows, field.label, value,
         [this, field = &field](int direction) {
             auto next = staged();
             int &number = next.*field->member;
-            number += direction * field->step;
-            if (number > field->max) {
-                number = field->min;
-            }
-            if (number < field->min) {
-                number = field->max;
+            const int64_t stepped = int64_t{number} + int64_t{direction} * field->step;
+            if (stepped > field->max) {
+                number = field->endless ? field->max : field->min;
+            } else if (stepped < field->min) {
+                number = field->endless ? field->min : field->max;
+            } else {
+                number = static_cast<int>(stepped);
             }
             stage(next);
         },
@@ -408,6 +428,7 @@ void OptionsMenu::add_enhanced_reset(std::vector<Row> &rows) {
     add(rows, "Reset to PS2 Fidelity", confirm_ ? "Confirm again" : "", [this](int) {
         if (confirm_) {
             TsOptions defaults;
+            defaults.render_scale = dfs::sys::kRenderScaleNativePercent;
             const auto current = staged();
             defaults.base_version = current.base_version;
             defaults.memory_card_1 = current.memory_card_1;

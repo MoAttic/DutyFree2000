@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "iop/pad.h"
 #include "ui/options_store.h"
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <fstream>
@@ -103,6 +104,47 @@ static void enhanced_navigation() {
     key(OptionsKey::Back);
     key(OptionsKey::Back);
     assert(!menu.open() && settings.requests == 0);
+}
+
+// The Render Scale starts at the height of the window, goes up without an end and stops at both
+// ends. The reset goes back to the size of the console.
+static void render_scale_row() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    menu.focus(4);
+    menu.step(OptionsKey::Confirm);
+    menu.focus(0);
+    menu.step(OptionsKey::Confirm);
+    assert(menu.page() == Page::EnhancedVideo && menu.rows()[0].label == "Render Scale");
+    assert(menu.rows()[0].value == "Auto");
+    menu.step(OptionsKey::Left);
+    assert(menu.rows()[0].value == "Auto" && !menu.dirty());
+    for (int step = 1; step <= 40; ++step) {
+        menu.step(OptionsKey::Right);
+        assert(menu.staged().render_scale == step * 25);
+    }
+    assert(menu.rows()[0].value == "1000");
+    menu.close();
+    const auto &fields = options_fields();
+    const auto field = std::find_if(fields.begin(), fields.end(), [](const OptionsField &one) {
+        return one.member == &TsOptions::render_scale;
+    });
+    assert(field != fields.end() && field->endless && (field->max - field->min) % field->step == 0);
+    settings.value.render_scale = field->max;
+    menu.open(OptionsContext::Main);
+    menu.focus(4);
+    menu.step(OptionsKey::Confirm);
+    menu.focus(0);
+    menu.step(OptionsKey::Confirm);
+    menu.step(OptionsKey::Right);
+    assert(menu.staged().render_scale == field->max);
+    menu.step(OptionsKey::Back);
+    menu.focus(2);
+    menu.step(OptionsKey::Confirm);
+    menu.step(OptionsKey::Confirm);
+    assert(menu.staged().render_scale == dfs::sys::kRenderScaleNativePercent);
+    menu.close();
 }
 
 // The Diagnostics page carries the telemetry switch, which stays off until the player sets it, and
@@ -411,7 +453,8 @@ int main(int argc, char **argv) {
 
     TsOptions runtime;
     const TsOptions defaults;
-    assert(defaults.display_mode == 0 && defaults.render_scale == 100 && defaults.cap_policy == 0);
+    assert(defaults.display_mode == 0 && defaults.cap_policy == 0 &&
+           defaults.render_scale == dfs::sys::kRenderScaleAutomatic);
     assert(defaults.master == 100 && defaults.music == 100 && defaults.sfx == 100);
     assert(defaults.memory_card_1 && !defaults.memory_card_2 && !defaults.cheats);
     int applied = 0, restored = 0;
@@ -485,6 +528,7 @@ int main(int argc, char **argv) {
 
     enhanced_navigation();
     telemetry_switch();
+    render_scale_row();
     staging_checks();
     apply_exit_checks();
     mobile_display_checks();

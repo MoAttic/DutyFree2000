@@ -9,12 +9,15 @@
 #include "g_public.h"
 #include <algorithm>
 #include <cmath>
-#include <motech_jolt.h>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+extern "C" {
+#include <motech_jolt.h>
+}
 
 namespace dfs::bodies {
 using namespace dfs::figure;
@@ -39,6 +42,8 @@ constexpr float kGravity = -9.81f, kMaxSpeed = 32.0f, kMaxSpin = 20.0f, kMaxKick
 constexpr float kRestSpeed = 0.05f, kRestSeconds = 0.5f;
 constexpr uint32_t kWorldBodies = static_cast<uint32_t>(kMaxBodies * (kMaxBones + 1));
 constexpr size_t kWorldStateBytes = size_t{1} << guest::kMebibyteShift;
+/** The guest thread steps the few ragdolls alone. More threads give equal bits and more waiting. */
+constexpr uint32_t kWorldThreads = 1;
 /** The collision bit of every limb. The bits below it belong to one ragdoll and its ground each. */
 constexpr uint16_t kLimbGroup = 1u << 15;
 /** Ticks a kill has to turn its character dead, and ticks an unseen pose is kept. */
@@ -403,6 +408,7 @@ void start(MoTechTickRate rate) {
     config.gravity = {0, kGravity, 0};
     config.max_bodies = kWorldBodies;
     config.max_ragdolls = kMaxBodies;
+    config.threads = kWorldThreads;
     config.max_speed = kMaxSpeed;
     config.max_spin = kMaxSpin;
     config.max_kick = kMaxKick;

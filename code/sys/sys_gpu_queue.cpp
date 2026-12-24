@@ -25,6 +25,7 @@ struct GpuQueue {
     std::deque<GpuList> lists;
     std::map<uint32_t, Size> targets; /**< What the replayed lists made. Under the service lock. */
     std::atomic<size_t> pending{0};
+    std::atomic<int> surface_side{kGpuAssumedSide};
     std::atomic<void (*)()> wait_hook{nullptr};
     std::atomic<void (*)()> enqueue_hook{nullptr};
 };
@@ -55,7 +56,8 @@ void note_targets(std::map<uint32_t, Size> &targets, const GpuList &list) {
     }
 }
 
-/** Scales the source of a display that was recorded before its target changed scale. */
+/** Scales the source of a display that was recorded before its target changed scale. The widths of
+ *  both scales are rounded, so the result is kept inside the target. */
 Rect source_now(const GpuDisplay &display, const std::map<uint32_t, Size> &targets) {
     const Rect r = display.source;
     const auto found = targets.find(display.target);
@@ -63,10 +65,10 @@ Rect source_now(const GpuDisplay &display, const std::map<uint32_t, Size> &targe
         found->second.w == display.target_width) {
         return r;
     }
-    const auto scale = [&](int v) {
-        return int(int64_t(v) * found->second.w / display.target_width);
-    };
-    return {scale(r.x), scale(r.y), std::max(scale(r.w), 1), std::max(scale(r.h), 1)};
+    const Size now = found->second;
+    const auto scale = [&](int v) { return int(int64_t(v) * now.w / display.target_width); };
+    const int x = std::min(scale(r.x), now.w - 1), y = std::min(scale(r.y), now.h - 1);
+    return {x, y, std::clamp(scale(r.w), 1, now.w - x), std::clamp(scale(r.h), 1, now.h - y)};
 }
 
 /** Points the runs of an overlay at the quads the frame owns. */
@@ -224,10 +226,24 @@ void gpu_enqueue(GpuList list) {
     }
 }
 
+/** Asks the device for its limits and keeps the one of the targets. */
+void gpu_note_limits(const MoTechGpuApi &device) {
+    MoTechGpuLimits limits{};
+    limits.table = MOTECH_TABLE_HEADER(MoTechGpuLimits);
+    require(device, device.limits(device.self, &limits), "tell its limits");
+    queue().surface_side.store(limits.surface_side, std::memory_order_release);
+}
+
+/** Reads the limit of the last device that told one. */
+int gpu_surface_side() {
+    return queue().surface_side.load(std::memory_order_acquire);
+}
+
 /** Takes every queued list and replays them in order on the device. The presenter and the wait hook
  *  of a producer both serve the queue, so one servicer at a time takes and replays, and no list
  *  runs before the lists ahead of it. */
 size_t gpu_service(const MoTechGpuApi &device) {
+    gpu_note_limits(device);
     auto &q = queue();
     const std::lock_guard serving(q.service);
     std::deque<GpuList> work;

@@ -2,10 +2,13 @@
 // A recording GPU device for unit tests. It keeps what a list held and stores no picture.
 #pragma once
 #include <map>
-#include <motech/gpu.h>
 #include <optional>
 #include <stdexcept>
 #include <vector>
+
+extern "C" {
+#include <motech/gpu.h>
+}
 
 namespace dfs::test {
 /** One draw of a recorded pass with the vertices it indexes. */

@@ -289,6 +289,7 @@ void decode_buffers(const Ctx &c, dfs::renderer::GsTarget &f) {
     f.sx1 = static_cast<int>(field_of(c.scissor, kScissorX1));
     f.sy0 = static_cast<int>(field_of(c.scissor, kScissorY0));
     f.sy1 = static_cast<int>(field_of(c.scissor, kScissorY1));
+    f.half_row = field_of(c.xyoffset, kOffsetYFrac) >= kHalfPixelFrac;
 }
 
 /** Decodes the TEST, ALPHA, PABE, COLCLAMP, FBA and FOGCOL registers into the pixel state. */

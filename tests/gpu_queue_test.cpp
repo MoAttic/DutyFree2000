@@ -4,9 +4,12 @@
 #include "dfs_check.h"
 #include "fakes/fake_gpu.h"
 #include "fakes/soft_gpu.h"
-#include <motech/font.h>
 #include <string>
 #include <utility>
+
+extern "C" {
+#include <motech/font.h>
+}
 
 using namespace dfs;
 
@@ -96,7 +99,7 @@ void show_fields() {
     display.source = {0, 0, 640, 448};
     display.parity = 1;
     display.other_field = 2;
-    sys::gpu_show(fake.api(), display, {1337, 777}, {true, true, 51, 100}, &frame);
+    sys::gpu_show(fake.api(), display, {1337, 777}, {true, true, 51}, &frame);
     CHECK(fake.shows().size() == 1);
     const MoTechGpuShow &show = fake.shows()[0].show;
     const sys::Rect dest = sys::fit_output({1337, 777}, true);
@@ -126,6 +129,26 @@ void stale_display() {
     sys::gpu_show(fake.api(), display, {640, 448}, {}, nullptr);
     const MoTechGpuRect now = fake.shows()[0].show.source;
     CHECK(now.x == 32 && now.y == 0 && now.width == 256 && now.height == 224);
+    // The two widths are rounded, so the height can come out one row past the target. It never
+    // does.
+    display.source = {0, 0, 10, 100};
+    display.target_width = 10;
+    sys::GpuList odd;
+    odd.resize_target(kTarget, {109, 1000});
+    sys::gpu_enqueue(std::move(odd));
+    (void)sys::gpu_service(fake.api());
+    sys::gpu_show(fake.api(), display, {640, 448}, {}, nullptr);
+    const MoTechGpuRect inside = fake.shows()[1].show.source;
+    CHECK(inside.width == 109 && inside.height == 1000);
+}
+
+/** The largest target of a device is known once the device is, and at every service after that. */
+void limits_are_noted() {
+    test::FakeGpu small(4096), large(32768);
+    sys::gpu_note_limits(small.api());
+    CHECK(sys::gpu_surface_side() == 4096);
+    (void)sys::gpu_service(large.api());
+    CHECK(sys::gpu_surface_side() == 32768);
 }
 
 /** The picture on screen: brightness dims it, the overlay blends over it, and a texture that the
@@ -199,6 +222,7 @@ int main() {
     readbacks();
     show_fields();
     stale_display();
+    limits_are_noted();
     pixels_on_screen();
     text_is_sharp();
     return test_finish();

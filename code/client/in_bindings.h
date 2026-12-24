@@ -148,10 +148,22 @@ class Pads {
     void begin_frame();
     /** Writes every connected player to its guest pad. */
     void present(const InputOptions &options, bool use_mouse);
+    /** Asks the next commit to present, since the events of the frame reach the maps at the top of
+     *  the next tick. */
+    void present_later(const InputOptions &options, bool use_mouse);
+    /** Presents once if present_later asked for it. The game module calls it when a tick has handed
+     *  over its events. */
+    void commit();
 
   private:
+    /** What present_later was asked for. */
+    struct Asked {
+        InputOptions options;
+        bool use_mouse;
+    };
     std::array<PlayerMap, kInputPlayers> players_;
     std::optional<InputOptions> options_;
+    std::optional<Asked> asked_;
     Assignment devices_{};
 };
 /** The one set of guest pads of the process. */

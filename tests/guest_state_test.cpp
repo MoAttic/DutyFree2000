@@ -97,6 +97,36 @@ void a_bad_state_changes_nothing() {
     assert(guest_load(state) == StateResult::WrongSize && guest_hash() == hash);
 }
 
+/** The state parts of the game go through the one save, restore and hash of MoTech. */
+void the_state_set_replays(uint64_t &tick) {
+    const MoTechStateSet &set = dfs::sim::ops().state;
+    assert(motech_state_check(&set) == MOTECH_OK && set.count == 1);
+    for (const bool watched : {false, true}) {
+        guest_watch(watched);
+        std::vector<uint8_t> block(motech_state_bytes(&set));
+        size_t size = 0;
+        MoTechStateHash before{}, ahead{}, back{};
+        assert(motech_state_save(&set, block.data(), block.size(), &size) == MOTECH_OK);
+        assert(motech_state_hash(&set, &before) == MOTECH_OK);
+        run_ticks(tick, 5);
+        assert(motech_state_hash(&set, &ahead) == MOTECH_OK && ahead.total != before.total);
+        assert(motech_state_restore(&set, block.data(), size) == MOTECH_OK);
+        assert(motech_state_hash(&set, &back) == MOTECH_OK && back.total == before.total);
+        run_ticks(tick, 5);
+        assert(motech_state_hash(&set, &back) == MOTECH_OK && back.total == ahead.total);
+        assert(motech_state_restore(&set, block.data(), size - 16) == MOTECH_ERR_FORMAT);
+        tick += 5;
+    }
+    guest_watch(false);
+}
+
+/** The digest that MoTech makes of the whole state set now. */
+uint64_t set_digest() {
+    MoTechStateHash hash{};
+    assert(motech_state_hash(&dfs::sim::ops().state, &hash) == MOTECH_OK);
+    return hash.total;
+}
+
 /** A MoTech ring that learns the commands of the second player late ends where a straight run does.
  */
 void a_ring_corrects_a_guess(uint64_t &tick) {
@@ -104,7 +134,7 @@ void a_ring_corrects_a_guess(uint64_t &tick) {
     std::vector<uint8_t> start(kGuestStateBytes);
     assert(guest_save(start) == StateResult::Ok);
     run_ticks(tick, kTicks);
-    const uint64_t straight = guest_hash();
+    const uint64_t straight = set_digest();
     assert(guest_load(start) == StateResult::Ok);
 
     MoTechRollbackConfig config{};
@@ -392,6 +422,7 @@ int main(int argc, char **argv) {
             uint64_t tick = 0;
             a_load_replays(tick);
             a_bad_state_changes_nothing();
+            the_state_set_replays(tick);
             a_ring_corrects_a_guess(tick);
             changes_miss_nothing(tick);
             a_foreign_buffer_is_filled_whole(tick);

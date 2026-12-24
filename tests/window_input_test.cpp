@@ -40,15 +40,29 @@ static const MoTechGameModApi &input_mod() {
         out.table = MOTECH_TABLE_HEADER(MoTechGameModApi);
         out.init = [](void *, const MoTechHost *) -> int { return MOTECH_OK; };
         out.shutdown = [](void *) {};
-        out.tick = [](void *, double) {};
+        out.tick = [](void *, double) { binding::pads().commit(); };
         out.render = [](void *, double) {};
         out.on_input = [](void *, const MoTechInputEvent *event) {
             binding::pads().handle(*event);
         };
         out.reseed = [](void *, uint64_t) {};
+        out.state = [](void *, MoTechStateSet *set) -> int {
+            *set = {};
+            return MOTECH_OK;
+        };
+        out.on_event = [](void *, const MoTechTickEvent *) {};
         return out;
     }();
     return api;
+}
+
+static std::shared_ptr<dfs::Engine> g_engine;
+
+// One turn of the main loop: the events first, then the tick that hears them.
+static void one_frame() {
+    pump_input();
+    if (!g_engine->step())
+        std::fprintf(stderr, "the engine ran no tick\n");
 }
 
 static void key(SDL_EventType type, SDL_Scancode code) {
@@ -131,7 +145,7 @@ static int gameplay_input() {
     CHECK(device != 0 && SDL_IsGamepad(device));
     auto *stick = SDL_OpenJoystick(device);
     CHECK(stick);
-    pump_input();
+    one_frame();
     CHECK(relative_mouse_active());
     static OptionsContext current;
     for (auto context :
@@ -139,16 +153,16 @@ static int gameplay_input() {
         current = context;
         configure({[] { return current; }, nullptr, 0, mc_set_slots, nullptr});
         key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_F1);
-        pump_input();
+        one_frame();
         CHECK(!pad_suppressed());
         key(SDL_EVENT_KEY_UP, SDL_SCANCODE_F1);
         SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 1);
         SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 1);
-        pump_input();
+        one_frame();
         CHECK(!pad_suppressed() && pad_held(0) == 0x0300);
         SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0);
         SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0);
-        pump_input();
+        one_frame();
     }
     current = OptionsContext::Unavailable;
     SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFTX, 32767);
@@ -157,7 +171,7 @@ static int gameplay_input() {
     SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHTY, 32767);
     SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -8000);
     SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 1);
-    pump_input();
+    one_frame();
     CHECK(pad_held(0) == 0x0900);
     CHECK(pad_input(0).axes[0] == 0 && pad_input(0).axes[1] == 255 && pad_input(0).axes[2] == 255 &&
           pad_input(0).axes[3] == 0);
@@ -165,7 +179,7 @@ static int gameplay_input() {
     SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32767);
     SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0);
     SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 1);
-    pump_input();
+    one_frame();
     CHECK(pad_held(0) == 0x0600);
     SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768);
     SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0);
@@ -179,7 +193,7 @@ static int gameplay_input() {
     look.motion.xrel = 32;
     look.motion.yrel = -32;
     SDL_PushEvent(&look);
-    pump_input();
+    one_frame();
     CHECK(pad_held(0) == 0xc800);
     CHECK(pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 0 && pad_input(0).axes[2] == 0 &&
           pad_input(0).axes[3] == 255);
@@ -193,21 +207,21 @@ static int gameplay_input() {
     for (int direction : {1, -1}) {
         wheel.wheel.y = direction;
         SDL_PushEvent(&wheel);
-        pump_input();
+        one_frame();
         CHECK(pad_held(0) == (direction > 0 ? 0x0500 : 0x0600));
-        pump_input();
+        one_frame();
         CHECK(pad_held(0) == 0x0400);
     }
     focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     SDL_PushEvent(&focus);
-    pump_input();
+    one_frame();
     CHECK(!pad_held(0) && !relative_mouse_active());
     focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
     SDL_PushEvent(&focus);
-    pump_input();
+    one_frame();
     CHECK(!pad_held(0) && relative_mouse_active());
     mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 0, 0);
-    pump_input();
+    one_frame();
     CHECK(pad_held(0) == 0x0800);
     return 0;
 }
@@ -247,11 +261,12 @@ int main() {
     engine->add_plugin(MOTECH_PLUGIN_INPUT, "input", host_input().api());
     engine->boot("window_input", input_mod());
     use_engine(engine);
+    g_engine = engine;
     // A console bind takes its key before the game sees it.
     CHECK(engine->exec("bind f1 \"s_volume 0.50\""));
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_W);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_SPACE);
-    pump_input();
+    one_frame();
     int fail =
         !(pad_input(0).axes[3] == 0 && pad_input(0).axes[2] == 128 && (pad_held(0) & (1u << 14)));
     key(SDL_EVENT_KEY_UP, SDL_SCANCODE_SPACE);
@@ -260,19 +275,21 @@ int main() {
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_I);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_L);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_UP);
-    pump_input();
+    one_frame();
     fail |= !(pad_input(0).axes[2] == 255 && pad_input(0).axes[3] == 128 &&
               pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 0 &&
               !(pad_held(0) & (1u << 14)) && (pad_held(0) & (1u << 4)));
     SDL_Event focus{};
     focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     SDL_PushEvent(&focus);
-    pump_input();
+    one_frame();
     fail |= !(pad_input(0).axes[0] == 128 && pad_input(0).axes[1] == 128 &&
               pad_input(0).axes[2] == 128 && pad_input(0).axes[3] == 128 && pad_held(0) == 0);
     configure({[] { return OptionsContext::Main; }, [](uint64_t) { waited = true; }, 0,
                mc_set_slots, nullptr});
+    CHECK(!display_open());
     present(test_frame());
+    CHECK(display_open());
     CHECK(gameplay_input() == 0);
     // The f1 key that scenario pressed ran its bind.
     CHECK(std::string(engine->get("s_volume")) == "0.50" && engine->exec("unbind f1") &&
@@ -291,7 +308,7 @@ int main() {
         {SDL_SCANCODE_KP_ENTER, 14}, {SDL_SCANCODE_SPACE, 14},     {SDL_SCANCODE_F, 15}};
     for (auto binding : bindings) {
         key(SDL_EVENT_KEY_DOWN, binding.key);
-        pump_input();
+        one_frame();
         CHECK(pad_held(0) == (1u << binding.bit) && !relative_mouse_active());
         key(SDL_EVENT_KEY_UP, binding.key);
     }
@@ -414,11 +431,11 @@ int main() {
     CHECK(settings.effective().bindings[1][1][0] == binding::rt);
     configure({[] { return OptionsContext::Unavailable; }, nullptr, 0, mc_set_slots, nullptr});
     // Drain the closing key release and finish the menu's SDL event batch.
-    pump_input();
+    one_frame();
     CHECK(!pad_suppressed() && !pad_held(0) && relative_mouse_active());
     mouse_button(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_MIDDLE, 0, 0);
     SDL_PushEvent(&scroll);
-    pump_input();
+    one_frame();
     CHECK(pad_held(0) == 0x0203);
 
     // Duplicate SDL_EVENT_GAMEPAD_ADDED must not duplicate controller entries, and out-of-range
@@ -433,16 +450,16 @@ int main() {
         vdesc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
         const auto vdev = SDL_AttachVirtualJoystick(&vdesc);
         CHECK(vdev != 0);
-        pump_input();
+        one_frame();
         const int before = dfs::sys::pad_count();
         SDL_Event dup{};
         dup.type = SDL_EVENT_GAMEPAD_ADDED;
         dup.gdevice.which = vdev;
         SDL_PushEvent(&dup);
-        pump_input();
+        one_frame();
         CHECK(dfs::sys::pad_count() == before);
         CHECK(SDL_DetachVirtualJoystick(vdev));
-        pump_input();
+        one_frame();
     }
 
     // Audio open validates its inputs.
@@ -479,6 +496,7 @@ int main() {
         CHECK(high_env.empty());
     }
 
+    g_engine.reset();
     SDL_Quit();
     std::printf("window_input_test: %s\n", fail ? "failed" : "passed");
     return fail ? 1 : 0;

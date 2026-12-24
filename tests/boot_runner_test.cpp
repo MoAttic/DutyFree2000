@@ -16,15 +16,23 @@
 
 namespace fs = std::filesystem;
 
-/** The rows of the last PNG file a run saved: a filter byte and the RGB bytes of each pixel. */
-static std::vector<uint8_t> picture(const fs::path &folder) {
+/** The bytes of the last PNG file a run saved. */
+static std::vector<uint8_t> last_file(const fs::path &folder) {
     std::vector<fs::path> files;
     for (const auto &entry : fs::directory_iterator(folder))
         files.push_back(entry.path());
     assert(!files.empty());
     std::ifstream in(*std::max_element(files.begin(), files.end()), std::ios::binary);
-    const std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
-                                    std::istreambuf_iterator<char>());
+    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
+                              std::istreambuf_iterator<char>());
+    assert(data.size() > 24);
+    return data;
+}
+
+/** The rows of the last PNG file a run saved: a filter byte and the RGB bytes of each pixel. */
+static std::vector<uint8_t> picture(const fs::path &folder, size_t width = 640,
+                                    size_t height = 448) {
+    const std::vector<uint8_t> data = last_file(folder);
     std::vector<uint8_t> packed;
     for (size_t at = 8; at + 12 <= data.size();) {
         const size_t size = df::read_u32_be(&data[at]);
@@ -32,7 +40,7 @@ static std::vector<uint8_t> picture(const fs::path &folder) {
             packed.insert(packed.end(), &data[at + 8], &data[at + 8] + size);
         at += size + 12;
     }
-    std::vector<uint8_t> rows(448 * (1 + 640 * 3));
+    std::vector<uint8_t> rows(height * (1 + width * 3));
     uLongf size = rows.size();
     assert(uncompress(rows.data(), &size, packed.data(), packed.size()) == Z_OK);
     assert(size == rows.size());
@@ -40,9 +48,10 @@ static std::vector<uint8_t> picture(const fs::path &folder) {
 }
 
 /** Whether the pixel of a picture has these colors, give or take a little rounding. */
-static bool shows(const std::vector<uint8_t> &rows, size_t x, size_t y, const int (&rgb)[3]) {
+static bool shows(const std::vector<uint8_t> &rows, size_t x, size_t y, const int (&rgb)[3],
+                  size_t width = 640) {
     for (size_t i = 0; i < 3; ++i)
-        if (std::abs(rows[y * (1 + 640 * 3) + 1 + x * 3 + i] - rgb[i]) > 3)
+        if (std::abs(rows[y * (1 + width * 3) + 1 + x * 3 + i] - rgb[i]) > 3)
             return false;
     return true;
 }
@@ -152,11 +161,19 @@ int main(int argc, char **argv) {
     options.diag_audio_stats = 0;
     options.diag_capture_every = 15;
     options.diag_capture_max = 10;
+    // A third run leaves the Render Scale to the window, which opens at twice the size of the
+    // frame.
     std::vector<uint8_t> pictures[2];
-    for (const int headless : {1, 0}) {
-        const fs::path frames = work / (headless ? "soft" : "gl");
+    struct Drawing {
+        const char *folder;
+        int headless, render_scale;
+    };
+    for (const Drawing &one : {Drawing{"soft", 1, 100}, {"gl", 0, 100}, {"window", 0, 0}}) {
+        const int headless = one.headless;
+        const fs::path frames = work / one.folder;
         fs::create_directories(frames);
         options.diag_headless = headless;
+        options.render_scale = one.render_scale;
         options.diag_capture_dir = frames.string();
         {
             OptionsStore store(std::make_shared<dfs::Engine>(user));
@@ -170,6 +187,18 @@ int main(int argc, char **argv) {
         if (drew.exit_code != 0)
             std::fprintf(stderr, "%s\n", drew.stderr_data.c_str());
         assert(drew.exit_code == 0);
+        assert(headless ||
+               drew.stderr_data.find("guest: the pad heard the key\n") != std::string::npos);
+        if (one.render_scale == 0) {
+            const std::vector<uint8_t> file = last_file(frames);
+            assert(df::read_u32_be(&file[16]) == 1280 && df::read_u32_be(&file[20]) == 896);
+            // The program drew before the window opened, so its picture was stretched to the size.
+            const auto large = picture(frames, 1280, 896);
+            assert(shows(large, 10, 10, {0x20, 0x40, 0x60}, 1280));
+            assert(shows(large, 300, 240, {0x8F, 0x9F, 0xAF}, 1280));
+            assert(shows(large, 900, 220, {0x8F, 0xDF, 0x9F}, 1280));
+            continue;
+        }
         pictures[headless] = picture(frames);
         assert(shows(pictures[headless], 5, 5, {0x20, 0x40, 0x60}));
         assert(shows(pictures[headless], 150, 120, {0x8F, 0x9F, 0xAF}));

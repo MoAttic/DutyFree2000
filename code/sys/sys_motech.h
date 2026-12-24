@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// The one door from the C++ code to the MoTech C headers, which mostly carry no linkage marker of
-// their own, and the file table that MoTech reads and writes the host disk through.
+// The one door from the C++ code to the MoTech C headers, which carry no linkage marker of their
+// own, and the file table that MoTech reads and writes the host disk through. A file that needs
+// another MoTech header includes it in an extern "C" block as well.
 #include <filesystem>
 #include <stddef.h>
 #include <stdint.h>
@@ -26,6 +27,7 @@ extern "C" {
 #include <motech/rollback.h>
 #include <motech/seat.h>
 #include <motech/sim.h>
+#include <motech/state.h>
 #include <motech/status.h>
 #include <motech/ui.h>
 #include <motech/viewport.h>

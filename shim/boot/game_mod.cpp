@@ -45,8 +45,10 @@ void mod_reseed(void *self, uint64_t seed) {
     }
 }
 
-/** Steps the guest by one field. */
+/** Writes the guest pads from the events this tick began with, then steps the guest by one field.
+ */
 void mod_tick(void *, double) {
+    binding::pads().commit();
     dfs::sim::tick();
 }
 /** The draw hook. The guest draws inside its own field, so nothing is left to do here. */
@@ -55,6 +57,14 @@ void mod_render(void *, double) {}
 void mod_input(void *, const MoTechInputEvent *event) {
     binding::pads().handle(*event);
 }
+/** Gives the engine the same state parts that a ring saves, restores and hashes. */
+int mod_state(void *, MoTechStateSet *out) {
+    *out = dfs::sim::ops().state;
+    return MOTECH_OK;
+}
+/** The game sends no tick event. A field that runs again is silent and unseen in the guest kernel,
+ *  so no sound can play twice. */
+void mod_event(void *, const MoTechTickEvent *) {}
 } // namespace
 
 const MoTechGameModApi &game_mod() {
@@ -68,6 +78,8 @@ const MoTechGameModApi &game_mod() {
         out.render = mod_render;
         out.on_input = mod_input;
         out.reseed = mod_reseed;
+        out.state = mod_state;
+        out.on_event = mod_event;
         return out;
     }();
     return api;

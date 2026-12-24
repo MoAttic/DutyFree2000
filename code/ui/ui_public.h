@@ -54,7 +54,7 @@ namespace dfs::ui {
 /** Binds the menu and its settings store to the host input. */
 void attach(OptionsMenu &menu, OptionsSettings &store);
 /** Drains the host events without waiting. What the menu leaves goes to the Input plugin, drain
- *  makes the engine hand it to the game, and then the guest pads are written. */
+ *  makes the engine keep it for the next tick, and that tick writes the guest pads. */
 void pump(OptionsContext context, const std::function<void()> &drain);
 /** Waits for one host event and routes it, or closes the menu when the queue fails. */
 void wait(OptionsContext context);

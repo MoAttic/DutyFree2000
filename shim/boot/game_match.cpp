@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The order of a lockstep match: read the network, send the own commands ahead of the tick, hand
-// every command to the ring, step, and compare a digest of the world now and then.
+// The order of a match: read the network, send the own commands ahead of the tick, hand every
+// command to the ring, step, and compare a digest of the world now and then. The ring of MoTech
+// saves, restores and digests the world through the state parts of the simulation.
 #include "boot/game_match.h"
 #include "sys/sys_public.h"
 #include <bit>
 #include <cstring>
-#include <motech_netudp.h>
 #include <stdexcept>
 #include <utility>
+
+extern "C" {
+#include <motech_netudp.h>
+}
 
 namespace dfs::match {
 namespace {
@@ -81,34 +85,49 @@ struct Match::Parts {
     }
 };
 
-Match::Match(const Setup &setup, const MoTechSimOps &sim)
-    : parts_(std::make_unique<Parts>()), host_(setup.host), players_(setup.players),
-      seats_(setup.seats) {
+/** Checks who plays before anything opens. */
+Match::Match(const Setup &setup)
+    : parts_(std::make_unique<Parts>()), host_(setup.host), tier_(setup.tier),
+      players_(setup.players), seats_(setup.seats) {
     if (seats_ < 1 || seats_ > players_ || seats_ > MOTECH_PEER_SEATS_MAX) {
         throw std::invalid_argument("The players of a match do not fit");
     }
-    open_transport(setup);
-    open_session(setup, sim);
-    MoTechRollbackConfig ring{};
-    ring.table = MOTECH_TABLE_HEADER(MoTechRollbackConfig);
-    ring.tier = MOTECH_SIM_TIER_LOCKSTEP;
-    ring.authority = 1;
-    ring.tick_rate = setup.rate;
-    ring.sim = &sim;
-    ring.history_ticks = MOTECH_ROLLBACK_HISTORY_USUAL_TICKS;
-    require(motech_rollback_create(&ring, &parts_->ring), "Cannot create the match");
-    if (!host_) {
-        MoTechNetAddress address{};
-        require(motech_net_address_parse(setup.address.c_str(), setup.port, &address),
-                "Cannot read the address of the host");
-        require(motech_session_join(parts_->session, 0, &address), "Cannot join the host");
-    }
+}
+
+Match::Match(const Setup &setup, const MoTechSimOps &sim) : Match(setup) {
+    open(setup, sim, open_transport(setup));
+}
+
+Match::Match(const Setup &setup, const MoTechSimOps &sim, const Link &link) : Match(setup) {
+    open(setup, sim, link);
 }
 
 Match::~Match() = default;
 
+/** Opens the session and the ring over a transport, and joins the host from another machine. */
+void Match::open(const Setup &setup, const MoTechSimOps &sim, const Link &link) {
+    open_session(setup, sim, link);
+    open_ring(setup, sim);
+    if (!host_) {
+        require(motech_session_join(parts_->session, 0, &link.host), "Cannot join the host");
+    }
+}
+
+/** Creates the ring of the tier. */
+void Match::open_ring(const Setup &setup, const MoTechSimOps &sim) {
+    MoTechRollbackConfig ring{};
+    ring.table = MOTECH_TABLE_HEADER(MoTechRollbackConfig);
+    ring.tier = tier_;
+    ring.authority = 1;
+    ring.tick_rate = setup.rate;
+    ring.sim = &sim;
+    ring.history_ticks = MOTECH_ROLLBACK_HISTORY_USUAL_TICKS;
+    ring.resim_ticks = guesses() ? MOTECH_ROLLBACK_RESIM_USUAL_TICKS : 0;
+    require(motech_rollback_create(&ring, &parts_->ring), "Cannot create the match");
+}
+
 /** Opens the UDP sockets. A machine that joins takes any free port. */
-void Match::open_transport(const Setup &setup) {
+Link Match::open_transport(const Setup &setup) {
     require(motech_netudp_create(&parts_->transport), kNoNetwork);
     require(motech_netudp_api(parts_->transport, &parts_->net), kNoNetwork);
     MoTechNetConfig config{};
@@ -121,21 +140,30 @@ void Match::open_transport(const Setup &setup) {
     config.passphrase = setup.passphrase.c_str();
     config.passphrase_size = static_cast<uint16_t>(setup.passphrase.size());
     require(parts_->net.open(parts_->net.self, &config), kNoNetwork);
+    Link link;
+    link.net = &parts_->net;
+    link.clock = clock_seconds;
+    if (!host_) {
+        require(motech_net_address_parse(setup.address.c_str(), setup.port, &link.host),
+                "Cannot read the address of the host");
+    }
+    return link;
 }
 
 /** Creates the session. The host seats its own players in front of everyone who joins. */
-void Match::open_session(const Setup &setup, const MoTechSimOps &sim) {
-    const MoTechNetApi *const transports[] = {&parts_->net};
+void Match::open_session(const Setup &setup, const MoTechSimOps &sim, const Link &link) {
+    const MoTechNetApi *const transports[] = {link.net};
     MoTechSessionConfig config{};
     config.table = MOTECH_TABLE_HEADER(MoTechSessionConfig);
     config.role = host_ ? MOTECH_NET_HOST : MOTECH_NET_CLIENT;
     config.transport_count = 1;
     config.transports = transports;
     config.sim = &sim;
-    config.clock = clock_seconds;
+    config.clock = link.clock;
+    config.clock_user = link.clock_user;
     config.name = kPlayerName;
     config.rules.tick_rate = setup.rate;
-    config.rules.tier = MOTECH_SIM_TIER_LOCKSTEP;
+    config.rules.tier = tier_;
     const std::string rules = setup.rules + "|players " + std::to_string(players_);
     MoTechDigest digest{};
     motech_pack_sha256(rules.data(), rules.size(), &digest);
@@ -208,15 +236,22 @@ void Match::begin() {
                                              info_.local_participants),
             "Cannot set the players");
     next_read_ = next_flush_ = info_.start_tick;
+    next_take_.fill(info_.start_tick);
+    next_digest_ = info_.start_tick - info_.start_tick % kDigestTicks + kDigestTicks - 1;
     running_ = true;
 }
 
-/** Hands the commands of the local seats for one tick to the session. */
+/** Hands the commands of the local seats for one tick to the session. Rollback uses them at once,
+ *  and lockstep takes them back from the network with those of everyone. */
 void Match::send(const ReadSeat &read, uint64_t tick) {
     for (uint32_t seat = 0; seat < seats_; ++seat) {
         MoTechMoveCmd cmd = read(seat, tick);
         cmd.tick = static_cast<uint32_t>(tick);
         cmd.seat = 0;
+        if (guesses()) {
+            require(motech_rollback_store(parts_->ring, info_.seat_participants[seat], tick, &cmd),
+                    "Cannot store a command");
+        }
         if (host_) {
             require(motech_session_provide(parts_->session, static_cast<MoTechParticipantId>(seat),
                                            tick, &cmd),
@@ -232,42 +267,85 @@ void Match::send(const ReadSeat &read, uint64_t tick) {
     }
 }
 
-/** Moves every command of a tick that has arrived into the ring. */
-void Match::collect(uint64_t tick) {
+/** Sends the ticks of the host. In lockstep a tick goes out once the commands of everyone are in,
+ * so nobody steps on a guess. In rollback it goes out with the ones that are here, and the session
+ *  passes the late ones on. */
+void Match::relay() {
+    while (host_ && next_flush_ < next_read_) {
+        const int status = motech_session_flush(parts_->session, next_flush_);
+        if (status == MOTECH_ERR_NOT_FOUND) {
+            return;
+        }
+        require(status, "Cannot send a tick");
+        ++next_flush_;
+    }
+}
+
+/** Moves the command of a player for a tick into the ring. False while it has not arrived or the
+ *  ring has no place for it yet. */
+bool Match::take_command(MoTechParticipantId player, uint64_t tick) {
+    MoTechMoveCmd cmd{};
+    const int arrived = motech_session_command(parts_->session, player, tick, &cmd);
+    if (arrived == MOTECH_ERR_NOT_FOUND) {
+        return false;
+    }
+    require(arrived, "Cannot read a command");
+    const int stored = motech_rollback_store(parts_->ring, player, tick, &cmd);
+    if (stored == MOTECH_ERR_FULL) {
+        return false;
+    }
+    require(stored, "Two commands for one tick");
+    return true;
+}
+
+/** Moves every command that has arrived into the ring, in the order of the ticks. */
+void Match::collect() {
     for (uint32_t id = 0; id < players_; ++id) {
-        const auto player = static_cast<MoTechParticipantId>(id);
-        MoTechMoveCmd cmd{};
-        if (motech_session_command(parts_->session, player, tick, &cmd) == MOTECH_OK) {
-            require(motech_rollback_store(parts_->ring, player, tick, &cmd),
-                    "Two commands for one tick");
+        const bool own = ((info_.local_participants >> id) & 1u) != 0;
+        if (own && guesses()) {
+            continue; // the ring had it before the network did
+        }
+        while (take_command(static_cast<MoTechParticipantId>(id), next_take_[id])) {
+            ++next_take_[id];
         }
     }
 }
 
 bool Match::step(const ReadSeat &read) {
     const uint64_t tick = motech_rollback_tick(parts_->ring);
-    while (next_read_ < tick + kLeadTicks) {
+    const uint64_t lead = guesses() ? kRollbackLeadTicks : kLockstepLeadTicks;
+    while (next_read_ < tick + lead) {
         send(read, next_read_++);
     }
-    while (host_ && next_flush_ < next_read_) {
-        // A tick goes out once the commands of everyone are in, so nobody steps on a guess.
-        const int status = motech_session_flush(parts_->session, next_flush_);
-        if (status == MOTECH_ERR_NOT_FOUND) {
-            break;
-        }
-        require(status, "Cannot send a tick");
-        ++next_flush_;
-    }
+    relay();
     if (host_ && tick >= next_flush_) {
         return false;
     }
-    collect(tick);
+    collect();
     const int stepped = motech_rollback_advance(parts_->ring);
     require(stepped, "Cannot step the match");
-    if (stepped == 1 && (tick + 1) % kDigestTicks == 0) {
-        share(tick);
-    }
+    share_settled();
     return stepped == 1;
+}
+
+uint64_t Match::corrected() const {
+    MoTechRollbackStats stats{};
+    stats.table = MOTECH_TABLE_HEADER(MoTechRollbackStats);
+    require(motech_rollback_stats(parts_->ring, &stats), "Cannot read the counters");
+    return stats.resimulated;
+}
+
+/** Shares the digest of every due tick that no late command can change. */
+void Match::share_settled() {
+    uint64_t settled = 0;
+    const int status = motech_rollback_confirmed_tick(parts_->ring, &settled);
+    if (status == MOTECH_ERR_NOT_FOUND) {
+        return;
+    }
+    require(status, "Cannot read the settled tick");
+    for (; next_digest_ <= settled; next_digest_ += kDigestTicks) {
+        share(next_digest_);
+    }
 }
 
 /** The place of the digest of a tick among those that are kept. */
@@ -281,6 +359,7 @@ void Match::share(uint64_t tick) {
     own = {tick, 0, true};
     require(motech_rollback_hash(parts_->ring, tick, &own.value), "Cannot digest the world");
     require(motech_session_send_hash(parts_->session, tick, own.value), "Cannot send a digest");
+    newest_ = own;
     for (Digest &heard : heard_) {
         compare(heard);
     }

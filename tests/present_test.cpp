@@ -78,16 +78,50 @@ static int test_main() {
            renderer::layout({640, 448}, {800, 600}, options).brightness);
     assert((sys::Presentation{} == sys::Presentation{false, false, 255}));
 
-    // Render Scale is the internal resolution of the GS targets and stays inside its range.
+    // Render Scale is the internal resolution of the GS targets. By itself it gives a field of 224
+    // rows one target row for each row of the picture in the window, whatever the window.
     options = {};
-    assert(renderer::presentation(options).render_scale == sys::kRenderScaleNativePercent);
-    for (int percent : {50, 100, 150, 200})
-        assert((options.render_scale = percent, renderer::presentation(options).render_scale) ==
-               percent);
+    constexpr int kFieldRows = 224;
+    for (sys::Size out : {sys::Size{1337, 777}, {419, 1999}, {20000, 10984}}) {
+        const sys::Scale scale = renderer::target_scale(options, out, kFieldRows);
+        assert(scale.edge(kFieldRows) == out.h);
+        options.widescreen = true;
+        const sys::Scale fitted = renderer::target_scale(options, out, kFieldRows);
+        assert(fitted.edge(kFieldRows) == sys::fit_output(out, true).h);
+        options.widescreen = false;
+    }
+    assert(renderer::target_scale(options, {0, 0}, kFieldRows) == sys::Scale{});
+    assert(renderer::target_scale(options, {640, 480}, 0) == sys::Scale{});
+    // A percent has no highest value, and one under the lowest is the lowest.
+    for (int percent : {50, 100, 150, 200, 900, 5000}) {
+        options.render_scale = percent;
+        assert(renderer::target_scale(options, {640, 480}, kFieldRows) ==
+               sys::percent_scale(percent));
+    }
     options.render_scale = 10;
-    assert(renderer::presentation(options).render_scale == sys::kRenderScaleMinPercent);
-    options.render_scale = 900;
-    assert(renderer::presentation(options).render_scale == sys::kRenderScaleMaxPercent);
+    assert(renderer::target_scale(options, {640, 480}, kFieldRows) ==
+           sys::percent_scale(sys::kRenderScaleMinPercent));
+
+    // Neighbors share an edge, every pixel has the owner whose edges hold it, and the center of a
+    // GS pixel lies in a pixel it owns as long as the scale does not shrink.
+    for (sys::Scale scale :
+         {sys::Scale{1, 1}, {3, 2}, {777, 448}, {777, 224}, {1999, 224}, {10984, 224}, {1, 2}}) {
+        int64_t from = scale.edge(0);
+        assert(from == 0);
+        for (int gs = 0; gs < 224; ++gs) {
+            const int64_t to = scale.edge(gs + 1);
+            assert(to >= from);
+            for (int64_t pixel = from; pixel < to; ++pixel)
+                assert(scale.owner(int(pixel)) == gs);
+            assert(!(scale.num >= scale.den) ||
+                   (scale.center(gs) >= from && scale.center(gs) < to));
+            from = to;
+        }
+    }
+    // The device limits the longer side, and a scale that fits stays as it is.
+    assert((sys::fit_scale({2, 1}, {640, 448}, 16384) == sys::Scale{2, 1}));
+    const sys::Scale fitted = sys::fit_scale({10984, 224}, {640, 224}, 16384);
+    assert(fitted.edge(640) == 16384 && fitted.edge(224) == 5734);
 
     // A frame is a named target with pixels in its source and its size, and nothing else.
     renderer::Frame frame{};

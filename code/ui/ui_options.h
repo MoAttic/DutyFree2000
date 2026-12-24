@@ -58,6 +58,9 @@ struct OptionsField {
     std::vector<const char *> choices;
     /** The menu shows a percent and the cvar holds it as a fraction, such as 0.65. */
     bool fraction = false;
+    /** The setting has no highest value a player could step over, so the menu stops at both ends.
+     */
+    bool endless = false;
 };
 /** One text setting that the menu cannot edit. The console and the settings file set it. */
 struct OptionsText {

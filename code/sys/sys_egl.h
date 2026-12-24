@@ -4,7 +4,10 @@
 #pragma once
 #include "sys_public.h"
 #include <memory>
+
+extern "C" {
 #include <motech/gpu.h>
+}
 
 namespace dfs::sys {
 /** The EGL context of the process, made current on the thread that builds it. The context lives

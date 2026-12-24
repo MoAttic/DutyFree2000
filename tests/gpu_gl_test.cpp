@@ -6,7 +6,10 @@
 #include "sys/sys_gpu.h"
 #include <SDL3/SDL.h>
 #include <cstdio>
+
+extern "C" {
 #include <motech/conformance.h>
+}
 
 using namespace dfs;
 

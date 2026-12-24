@@ -5,7 +5,10 @@
 // no guest byte changes.
 #pragma once
 #include "sys/sys_motech.h"
+
+extern "C" {
 #include <motech/animation.h>
+}
 
 namespace dfs::feet {
 /** The Animation plugin of the engine, which lives as long as the process. Throws when it cannot

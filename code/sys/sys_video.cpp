@@ -207,6 +207,7 @@ void open_window(Size size) {
     // run.
     static MoTechGpuGl *const device = create_gl_device(window_host(profile)).release();
     g_device = motech_gpu_gl_api(device);
+    gpu_note_limits(*g_device);
     set_gpu_wait_hook(service_from_wait);
     cursor(false);
 }

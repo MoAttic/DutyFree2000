@@ -80,7 +80,8 @@ static int test_main() {
     assert(plan.destination.y == 75 && plan.destination.h == 450 && plan.destination.w == 800);
     assert(plan.linear && plan.brightness == 127);
     // The Render Scale sizes the GPU targets: 150 percent of a 640 by 448 frame.
-    assert(gs_target_size(10, 448, 150).w == 960 && gs_target_size(10, 448, 150).h == 672);
+    const auto sized = gs_target_size(10, 448, target_scale(options, {800, 600}, 448));
+    assert(sized.w == 960 && sized.h == 672);
     auto wide = layout(source, {2560, 1080}, options).destination;
     assert(wide.x == 0 && wide.y == 0 && wide.w == 2560 && wide.h == 1080);
     auto beyond = layout(source, {16384, 4096}, options).destination;

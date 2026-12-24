@@ -25,6 +25,8 @@ inline constexpr size_t kGuestStateBytes = kGuestTableBytes + kGuestMemoryBytes;
 /** Starts or ends the watch over the three memories, which the two calls below need. The memories
  *  have to be watched ones, or the first save stops the run. */
 void guest_watch(bool on);
+/** Says whether the watch runs. */
+[[nodiscard]] bool guest_watching();
 /**
  * Saves the guest into a buffer that may hold an older save. The result has the same bytes as
  * guest_save, but only the memory that changed since that older save is copied. A buffer this call

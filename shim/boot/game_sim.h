@@ -11,7 +11,8 @@
 struct PadInput;
 
 namespace dfs::sim {
-/** The cvar with the sync tier: 0 steps the guest directly, 1 is lockstep and 3 is rollback. */
+/** The cvar with the sync tier: 0 steps the guest directly, 1 is lockstep and 3 is rollback. A
+ * match over the network plays rollback with 3 and lockstep with the others. */
 inline constexpr const char *kTierCvar = "sim_tier";
 
 /** The cvar that turns a kill into a ragdoll. Every machine of a match has the same value. */
@@ -32,8 +33,9 @@ MoTechMoveCmd command_of(const PadInput &pad, uint64_t tick);
 /** Turns a command back into the pad it came from. */
 PadInput pad_of(const MoTechMoveCmd &cmd);
 
-/** The simulation callbacks of the game. They serve lockstep and rollback. The guest has no move
- *  step of its own, so predict is not among them. */
+/** The simulation callbacks of the game with its state parts, which the game module hands to the
+ *  engine as well. They serve lockstep and rollback. The guest has no move step of its own, so
+ *  predict is not among them. */
 const MoTechSimOps &ops();
 
 /** Declares the cvars of the simulation. Call it before the settings file runs. */
@@ -49,6 +51,15 @@ void check();
 bool networked();
 /** The digests of other machines that were equal to the own one so far. */
 uint64_t digests_equal();
+/** The digest of a tick of a match that no late command can change. */
+struct Settled {
+    uint64_t tick = 0, digest = 0;
+    bool held = false;
+};
+/** The newest settled digest of the match. Nothing is held before the first one. */
+Settled settled();
+/** The ticks of the match that ran again because a guess was wrong. */
+uint64_t corrected();
 /** The ticks that ran. */
 uint64_t ticks();
 /** Frees the match. */

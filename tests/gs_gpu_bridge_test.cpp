@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <iterator>
 #include <vector>
 
 using namespace dfs;
@@ -46,7 +47,7 @@ bool throws(const std::function<void()> &call) {
 /** Starts a scene: drops every object and starts the recording over. */
 void fresh(test::FakeGpu &device = g_record) {
     g_device = &g_record;
-    gs_gpu_set_scale_percent(sys::kRenderScaleNativePercent);
+    gs_gpu_set_scale({});
     registry_clear();
     gs_gpu_reset();
     g_record.clear();
@@ -256,17 +257,18 @@ void target_sizes() {
     };
     for (const Shape shape : {Shape{10, 448}, Shape{21, 777}, Shape{7, 1999}, Shape{1, 1}}) {
         for (int percent : {50, 100, 150, 200}) {
-            const sys::Size size = gs_target_size(shape.fbw, shape.rows, percent);
+            const sys::Size size =
+                gs_target_size(shape.fbw, shape.rows, sys::percent_scale(percent));
             CHECK(size.w == std::max(int(shape.fbw) * 64 * percent / 100, 1));
             CHECK(size.h == std::max(shape.rows * percent / 100, 1));
         }
     }
-    CHECK(gs_target_size(0, 0, 50).w == 1 && gs_target_size(0, 0, 50).h == 1);
-    CHECK(throws([] { (void)gs_target_size(10, 448, 0); }));
+    CHECK(gs_target_size(0, 0, {1, 2}).w == 1 && gs_target_size(0, 0, {1, 2}).h == 1);
+    CHECK(throws([] { (void)gs_target_size(10, 448, {0, 1}); }));
     // The bridge makes the target at the asked scale, and a change resizes it in place.
     for (int percent : {50, 100, 150, 200}) {
         fresh();
-        gs_gpu_set_scale_percent(percent);
+        gs_gpu_set_scale(sys::percent_scale(percent));
         const GsTarget t = make_target();
         gs_gpu_draw(sprite(t, 10, 10, 20, 20, plain()));
         (void)show_field(t, 640, 448);
@@ -282,12 +284,11 @@ void target_sizes() {
         CHECK(draws[0].vertices.size() == 6 &&
               draws[0].vertices[0].x == 10.0f * float(percent) / 100.0f);
     }
-    CHECK(throws([] { gs_gpu_set_scale_percent(49); }) &&
-          throws([] { gs_gpu_set_scale_percent(201); }));
+    CHECK(throws([] { gs_gpu_set_scale({0, 1}); }) && throws([] { gs_gpu_set_scale({1, 0}); }));
     fresh();
     const GsTarget t = make_target();
     gs_gpu_draw(sprite(t, 0, 0, 8, 8, plain()));
-    gs_gpu_set_scale_percent(200);
+    gs_gpu_set_scale({200, 100});
     gs_gpu_draw(sprite(t, 0, 0, 8, 8, plain()));
     (void)show_field(t, 640, 448);
     const auto resized = g_record.of(MOTECH_GPU_RESIZE_TARGET);
@@ -302,19 +303,20 @@ void target_sizes() {
 void display_at(uint32_t fbw, int w, int h) {
     test::FakeGpu fake;
     g_device = &g_record;
-    gs_gpu_set_scale_percent(sys::kRenderScaleNativePercent);
+    gs_gpu_set_scale({});
     registry_clear();
     gs_gpu_reset();
     g_device = &fake;
     for (int percent : {100, 200}) {
-        gs_gpu_set_scale_percent(percent);
+        const sys::Scale scale = sys::percent_scale(percent);
+        gs_gpu_set_scale(scale);
         sys::GpuDisplay out;
         const GsDisplay display{0, fbw, 0, 0, 0, w, h, false, 0};
         CHECK(gs_gpu_present(display, out));
         CHECK(out.source.x == 0 && out.source.y == 0);
         CHECK(out.source.w == w * percent / 100 && out.source.h == h * percent / 100);
-        CHECK(out.source.w == display_source(display, percent).w);
-        const sys::Size size = gs_target_size(fbw, h, percent);
+        CHECK(out.source.w == display_source(display, scale).w && out.rows == h);
+        const sys::Size size = gs_target_size(fbw, h, scale);
         CHECK(size.w == int(fbw) * 64 * percent / 100 && size.h == h * percent / 100);
         CHECK(out.source.x + out.source.w <= size.w && out.source.y + out.source.h <= size.h);
         if (percent == 100) {
@@ -350,6 +352,99 @@ void display_sizes() {
     CHECK(gs_gpu_present(GsDisplay{20, 10, 0, 0, 0, 640, 448, true, 1}, second));
     CHECK(first.other_field == MOTECH_GPU_NO_NAME && second.other_field == first.target);
     CHECK(second.parity == 1 && second.field == first.field + 1 && second.target != first.target);
+    // At twice the size the rows of both fields still fit between each other. Above it one field is
+    // shown, and the field that is lifted by half a row is drawn where the other one is.
+    for (const sys::Scale scale : {sys::Scale{2, 1}, {777, 224}}) {
+        fresh();
+        gs_gpu_set_scale(scale);
+        CHECK(gs_gpu_present(GsDisplay{0, 10, 0, 0, 0, 640, 224, true, 0}, first));
+        GsTarget lifted = make_target(640, 224, 20);
+        lifted.half_row = true;
+        g_record.clear();
+        gs_gpu_draw(sprite(lifted, 8, 7.5f, 16, 15.5f, plain()));
+        CHECK(gs_gpu_present(GsDisplay{20, 10, 0, 0, 0, 640, 224, true, 1}, second));
+        const bool woven = scale.num == 2;
+        CHECK(second.other_field == (woven ? first.target : MOTECH_GPU_NO_NAME));
+        const auto drawn = g_record.draws();
+        CHECK(drawn.size() == 1 &&
+              drawn[0].vertices[0].y == (woven ? 7.5f : 8.0f) * scale.factor());
+    }
+}
+
+/** Two scissors that share an edge share no pixel and leave none out, at every odd window. */
+void scissors_meet() {
+    for (const sys::Scale scale : {sys::Scale{777, 224}, {1999, 224}, {10984, 448}, {1, 2}}) {
+        fresh();
+        gs_gpu_set_scale(scale);
+        const int rows = 224;
+        int next = 0;
+        for (const int edge : {1, 50, 101, 102, rows}) {
+            GsTarget part = make_target(640, rows);
+            part.sy0 = next;
+            part.sy1 = edge - 1;
+            g_record.clear();
+            gs_gpu_draw(sprite(part, 1, 0, 639, float(rows), plain()));
+            (void)show_field(make_target(640, rows), 640, rows);
+            const int64_t from = scale.edge(next), to = scale.edge(edge);
+            const auto drawn = g_record.draws();
+            CHECK(drawn.size() == (to > from ? 1u : 0u));
+            if (!drawn.empty()) {
+                const MoTechGpuRect &s = drawn[0].pipeline.scissor;
+                CHECK(s.y == from && s.y + s.height == to && s.x == 0);
+            }
+            next = edge;
+        }
+    }
+}
+
+/** A texture on a target can be wider than the target, since its width is a power of two. Its copy
+ *  is as wide as the texture, so a texel stays where the guest looks for it. */
+void wide_copy() {
+    fresh();
+    gs_gpu_draw(sprite(make_target(640, 224, 0x2000), 4, 4, 12, 12, plain()));
+    GsDraw read = sprite(make_target(), 0, 0, 640, 224, plain());
+    read.texture = texture_of(kNoTexture, 1024, 256);
+    read.texture.tbp = 0x2000;
+    read.texture.tbw = 10;
+    gs_gpu_draw(read);
+    (void)show_field(make_target(), 640, 448);
+    const auto made = g_record.of(MOTECH_GPU_CREATE_TEXTURE);
+    const auto copied = g_record.of(MOTECH_GPU_COPY_TARGET);
+    CHECK(made.size() == 1 && made[0].as.texture.width == 1024 && made[0].as.texture.height == 256);
+    CHECK(copied.size() == 1 && copied[0].as.copy.rect.width == 640 &&
+          copied[0].as.copy.rect.height == 256);
+}
+
+/** A color weighed by more than one is drawn in two halves. The second halves wait behind a run of
+ *  draws that cover each other, so the run stays in one piece for the device. */
+void bright_halves() {
+    fresh();
+    const GsTarget t = make_target();
+    GsPixelState s = plain();
+    s.abe = s.zte = true;
+    s.ztst = 2;
+    s.ab_a = kCs, s.ab_b = kZero, s.ab_c = kAs, s.ab_d = kZero;
+    for (const float x : {1.0f, 5.0f, 9.0f}) {
+        gs_gpu_draw(sprite(t, x, 1, x + 8, 9, s, 100, 100, 100, 192));
+    }
+    gs_gpu_draw(sprite(t, 20, 1, 28, 9, s, 100, 100, 100, 128));
+    s.ab_d = kCd;
+    gs_gpu_draw(sprite(t, 20, 1, 28, 9, s, 100, 100, 100, 128));
+    (void)show_field(t, 640, 448);
+    const auto draws = g_record.draws();
+    CHECK(draws.size() == 8 && gs_gpu_counters().bright == 3);
+    const size_t order[] = {0, 1, 2, 4, 5, 6};
+    for (size_t i = 0; draws.size() == 8 && i < std::size(order); ++i) {
+        const MoTechGpuPipeline &p = draws[order[i]].pipeline;
+        const bool second = i >= 3;
+        CHECK(draws[order[i]].vertices[0].a == 0.75f);
+        CHECK(p.blend.source == MOTECH_GPU_FACTOR_SOURCE_ALPHA);
+        CHECK(p.blend.destination == (second ? MOTECH_GPU_FACTOR_ONE : MOTECH_GPU_FACTOR_ZERO));
+        CHECK((p.depth_write != 0) == !second);
+        CHECK(p.depth_compare ==
+              (second ? MOTECH_GPU_COMPARE_EQUAL : MOTECH_GPU_COMPARE_GREATER_EQUAL));
+        CHECK(((p.color_mask & kAlphaBit) != 0) == !second);
+    }
 }
 
 void clears_and_cache() {
@@ -611,8 +706,11 @@ int test_main() {
     compare_tables();
     target_sizes();
     display_sizes();
+    scissors_meet();
     clears_and_cache();
     target_pages();
+    wide_copy();
+    bright_halves();
     state_paths();
     depth_alias();
     pending_clear();

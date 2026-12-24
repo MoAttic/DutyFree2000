@@ -28,8 +28,12 @@ class Engine {
     Engine(const Engine &) = delete;
     Engine &operator=(const Engine &) = delete;
 
-    /** Registers a saved cvar with its first value and its rule. A second call changes nothing. */
-    void declare(const std::string &name, const std::string &initial, Accepts accepts);
+    /** Who reads a cvar: the host alone, or a tick, whose saved state then holds it. */
+    enum class Reader { Host, Tick };
+    /** Registers a saved cvar with its first value and its rule. A second call changes nothing. A
+     *  cvar that a tick reads changes at the top of a tick once the game runs. */
+    void declare(const std::string &name, const std::string &initial, Accepts accepts,
+                 Reader reader = Reader::Host);
     /** Sets a cvar. False leaves it alone, because its rule refuses the value. */
     [[nodiscard]] bool set(const std::string &name, const std::string &value);
     /** The value of a cvar. Throws for a name that nobody declared. */
@@ -51,11 +55,13 @@ class Engine {
     }
     /** Boots the game module, which seeds every random sequence. Throws when MoTech refuses it. */
     void boot(const char *name, const MoTechGameModApi &game);
-    /** Hands every pending event of the Input plugin to the console binds and then to the game.
-     *  Throws before the boot. */
+    /** Hands every pending event of the Input plugin to the console binds, and the rest to the game
+     *  at the top of the next tick. Call it between two ticks, since the engine drops what arrives
+     *  inside one. Throws before the boot. */
     void pump_input();
-    /** Runs one fixed tick of the game and then its draw hook. Throws before the boot. */
-    void step();
+    /** Runs one fixed tick of the game and then its draw hook. False while the console command
+     *  pause holds the game, which then runs no tick. Throws before the boot. */
+    [[nodiscard]] bool step();
     /** Sets the length of a tick. Throws for a rate that MoTech does not take. */
     void set_tick_rate(MoTechTickRate rate);
     /** Adds a function that hears every cvar change. */

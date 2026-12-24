@@ -8,11 +8,14 @@
 #include "ps2_runtime.h"
 #include "sys/sys_motech.h"
 #include <cstring>
-#include <motech/physics.h>
 #include <optional>
 #include <span>
 #include <utility>
 #include <vector>
+
+extern "C" {
+#include <motech/physics.h>
+}
 
 namespace dfs::figure {
 /** The model of an object. */

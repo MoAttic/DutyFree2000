@@ -378,7 +378,8 @@ void hold_pads() {
     binding::pads().release();
 }
 
-/** Sends what the devices did through the engine and writes the guest pads. */
+/** Sends what the devices did through the engine. The guest pads are written when the next tick has
+ *  heard it. */
 void write_pads(OptionsContext context, const std::function<void()> &drain) {
     pad_host_clear();
     pad_host_suppress(false);
@@ -399,7 +400,7 @@ void write_pads(OptionsContext context, const std::function<void()> &drain) {
     }
     pads.begin_frame();
     drain();
-    pads.present(options, use_mouse);
+    pads.present_later(options, use_mouse);
     input.end_frame();
 }
 

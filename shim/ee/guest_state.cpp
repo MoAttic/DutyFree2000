@@ -278,6 +278,10 @@ void guest_watch(bool on) {
     }
 }
 
+bool guest_watching() {
+    return g_watch.wanted;
+}
+
 StateResult guest_save_changed(std::span<uint8_t> bytes) {
     if (!g_watch.wanted) {
         shim_missing("a save of changes without the watch");

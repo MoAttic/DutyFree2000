@@ -22,7 +22,9 @@ extern "C" {
 #include <charconv>
 #include <cstring>
 #include <exception>
+#include <iterator>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -141,27 +143,35 @@ int step_world(void *, const MoTechSimInput *input) {
 }
 
 /** Digests the guest. */
-int hash_world(void *, uint64_t *out) {
+int hash_guest(void *, uint64_t *out) {
     return guarded([&] {
         *out = guest_hash();
         return int{MOTECH_OK};
     });
 }
 
-/** Saves the guest into a slot of the ring. */
-int world_save(void *, void *state) {
+/** Saves the guest. While the memories are watched, as in a rollback, only what changed is copied.
+ */
+int save_guest(void *, void *bytes, size_t capacity, size_t *size) {
     return guarded([&] {
-        return status_of(guest_save_changed({static_cast<uint8_t *>(state), kGuestStateBytes}));
+        const std::span room{static_cast<uint8_t *>(bytes), capacity};
+        *size = kGuestStateBytes;
+        return status_of(guest_watching() ? guest_save_changed(room) : guest_save(room));
     });
 }
 
-/** Loads the guest from a slot of the ring. The load only reads the bytes. */
-int world_load(void *, const void *state) {
+/** Puts a saved guest back. The load only reads the bytes. */
+int restore_guest(void *, const void *bytes, size_t size) {
     return guarded([&] {
-        auto *bytes = const_cast<uint8_t *>(static_cast<const uint8_t *>(state));
-        return status_of(guest_load_changed({bytes, kGuestStateBytes}));
+        auto *saved = const_cast<uint8_t *>(static_cast<const uint8_t *>(bytes));
+        const std::span room{saved, size};
+        return status_of(guest_watching() ? guest_load_changed(room) : guest_load(room));
     });
 }
+
+/** The whole tick state: the guest with its random record and its bodies. */
+constexpr MoTechStatePart kParts[] = {
+    {"guest", nullptr, kGuestStateBytes, save_guest, restore_guest, hash_guest}};
 
 /** Gives the random record of the world. */
 MoTechSharedRandom *shared_random(void *) {
@@ -289,26 +299,26 @@ unsigned number(const Engine &engine, const char *name) {
     return value;
 }
 
-/** Declares a cvar that takes the whole numbers of a range. */
-void declare_number(Engine &engine, const char *name, const char *initial, unsigned low,
-                    unsigned high) {
-    engine.declare(name, initial, [low, high](const char *text) {
+/** Gives the rule of a cvar that takes the whole numbers of a range. */
+Engine::Accepts within(unsigned low, unsigned high) {
+    return [low, high](const char *text) {
         const char *end = text + std::strlen(text);
         unsigned value = 0;
         const auto read = std::from_chars(text, end, value);
         return read.ec == std::errc{} && read.ptr == end && value >= low && value <= high;
-    });
+    };
 }
 
 /** Opens the match that the cvars describe. The cards stay out of it, since a card file holds the
  *  time of its machine. */
-std::unique_ptr<match::Match> open_match(const Engine &engine, unsigned mode) {
-    if (!k_stepped() || number(engine, kTierCvar) != 0) {
-        throw std::runtime_error("net_mode needs diag_realtime 0 and sim_tier 0, since a match is "
-                                 "lockstep and runs on the clock of the work");
+std::unique_ptr<match::Match> open_match(const Engine &engine, unsigned mode, uint32_t tier) {
+    if (!k_stepped()) {
+        throw std::runtime_error("net_mode needs diag_realtime 0, since a match runs on the clock "
+                                 "of the work and not of the host");
     }
     match::Setup setup;
     setup.host = mode == kHostMode;
+    setup.tier = tier == MOTECH_SIM_TIER_ROLLBACK ? tier : uint32_t{MOTECH_SIM_TIER_LOCKSTEP};
     setup.players = number(engine, kNetPlayersCvar);
     setup.seats = number(engine, kNetSeatsCvar);
     setup.port = static_cast<uint16_t>(number(engine, kNetPortCvar));
@@ -362,13 +372,10 @@ const MoTechSimOps &ops() {
     static const MoTechSimOps table = [] {
         MoTechSimOps out{};
         out.table = MOTECH_TABLE_HEADER(MoTechSimOps);
-        out.capabilities = MOTECH_SIM_CAP_STEP_WORLD | MOTECH_SIM_CAP_HASH_WORLD |
-                           MOTECH_SIM_CAP_WORLD_STATE | MOTECH_SIM_CAP_SHARED_RANDOM;
-        out.world_state_bytes = kGuestStateBytes;
+        out.capabilities =
+            MOTECH_SIM_CAP_STEP_WORLD | MOTECH_SIM_CAP_WORLD_STATE | MOTECH_SIM_CAP_SHARED_RANDOM;
+        out.state = {kParts, static_cast<uint32_t>(std::size(kParts)), 0};
         out.step_world = step_world;
-        out.hash_world = hash_world;
-        out.world_save = world_save;
-        out.world_load = world_load;
         out.shared_random = shared_random;
         return out;
     }();
@@ -380,12 +387,13 @@ void declare(Engine &engine) {
         const std::string text = value;
         return text == "0" || text == "1" || text == "3";
     });
-    declare_number(engine, kRagdollCvar, "0", 0, 1);
-    declare_number(engine, kFootIkCvar, "0", 0, 1);
-    declare_number(engine, kNetModeCvar, "0", 0, kJoinMode);
-    declare_number(engine, kNetPlayersCvar, "2", 2, kGuestPlayers);
-    declare_number(engine, kNetSeatsCvar, "1", 1, kGuestPlayers);
-    declare_number(engine, kNetPortCvar, "27960", 1, kLastPort);
+    // The two that change what a tick gives belong to its saved state.
+    engine.declare(kRagdollCvar, "0", within(0, 1), Engine::Reader::Tick);
+    engine.declare(kFootIkCvar, "0", within(0, 1), Engine::Reader::Tick);
+    engine.declare(kNetModeCvar, "0", within(0, kJoinMode));
+    engine.declare(kNetPlayersCvar, "2", within(2, kGuestPlayers));
+    engine.declare(kNetSeatsCvar, "1", within(1, kGuestPlayers));
+    engine.declare(kNetPortCvar, "27960", within(1, kLastPort));
     engine.declare(kNetAddressCvar, "", [](const char *) { return true; });
     if (motech_cvar_register(engine.cvars(), kNetPassphraseCvar, "", 0) == nullptr) {
         throw std::logic_error("Cannot declare the passphrase");
@@ -419,10 +427,9 @@ void start(Engine &engine) {
         feet::start();
     }
     if (const unsigned mode = number(engine, kNetModeCvar); mode != 0) {
-        g_sim.match = open_match(engine, mode);
-        guest_watch(true); // the match digests every tick
-    }
-    if (tier != 0) {
+        g_sim.match = open_match(engine, mode, tier);
+        guest_watch(true); // the match digests every tick, and rollback saves every tick
+    } else if (tier != 0) {
         g_sim.ring.reset(create_ring(tier));
         require(motech_rollback_reset(g_sim.ring.get(), 0), "Cannot start the match");
         guest_watch(tier == MOTECH_SIM_TIER_ROLLBACK);
@@ -450,6 +457,18 @@ bool networked() {
 
 uint64_t digests_equal() {
     return g_sim.match ? g_sim.match->digests_equal() : 0;
+}
+
+Settled settled() {
+    if (!g_sim.match) {
+        return {};
+    }
+    const match::Digest &newest = g_sim.match->newest_digest();
+    return {newest.tick, newest.value, newest.held};
+}
+
+uint64_t corrected() {
+    return g_sim.match ? g_sim.match->corrected() : 0;
 }
 
 uint64_t ticks() {

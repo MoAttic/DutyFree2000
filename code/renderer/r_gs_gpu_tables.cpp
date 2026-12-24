@@ -172,6 +172,37 @@ MoTechGpuPipeline failing_pipeline(MoTechGpuPipeline failing, int afail) {
     return failing;
 }
 
+/** Splits a plan into two halves when its weight on the color can pass one. The GS counts alpha to
+ *  255 with 128 as one, and a device stops at one. Two halves of the weight add up to the same. The
+ *  second half lands exactly where the first one passed the depth test. */
+void split_bright(bridge::PipelinePlan &plan, float strongest) {
+    constexpr float kHalf = 0.5f;
+    MoTechGpuPipeline &main = plan.main;
+    MoTechGpuBlend &blend = main.blend;
+    const bool by_alpha = blend.source == MOTECH_GPU_FACTOR_SOURCE_ALPHA && !main.force_alpha;
+    const bool by_constant = blend.source == MOTECH_GPU_FACTOR_CONSTANT;
+    const bool sum =
+        blend.destination == MOTECH_GPU_FACTOR_ZERO || blend.destination == MOTECH_GPU_FACTOR_ONE;
+    const float weight = by_alpha ? strongest : by_constant ? blend.constant : 0.0f;
+    if (!blend.enabled || !sum || weight <= 1.0f) {
+        return;
+    }
+    if (by_alpha) {
+        plan.half_alpha = true;
+        main.alpha_reference *= kHalf;
+    } else {
+        blend.constant *= kHalf;
+    }
+    MoTechGpuPipeline second = main;
+    second.blend.destination = MOTECH_GPU_FACTOR_ONE;
+    second.color_mask &= ~bridge::kMaskAlpha;
+    if (main.depth_test && main.depth_write) {
+        second.depth_compare = MOTECH_GPU_COMPARE_EQUAL;
+    }
+    second.depth_write = 0;
+    plan.second = second;
+}
+
 /** Reads a channel of the packed FOGCOL as the value the target stores. The fog replaces the color
  *  after the texture, so it counts to 255 and not to 128. */
 float fog_channel(uint32_t fogcol, uint32_t shift) {
@@ -334,15 +365,21 @@ uint32_t depth_max(int zpsm) {
     }
 }
 
-/** Converts the inclusive scissor into target pixels, rounding outward. */
-sys::Rect scissor_rect(const GsTarget &target, int percent) {
+/** Converts the inclusive scissor into the target pixels whose centers it holds, as the device
+ *  decides for a triangle. Two scissors that share an edge then share no pixel. */
+sys::Rect scissor_rect(const GsTarget &target, sys::Scale scale) {
     if (target.sx1 < target.sx0 || target.sy1 < target.sy0) {
         return {0, 0, 0, 0};
     }
-    const int x0 = target.sx0 * percent / kPercent, y0 = target.sy0 * percent / kPercent;
-    const int x1 = ((target.sx1 + 1) * percent + kPercent - 1) / kPercent;
-    const int y1 = ((target.sy1 + 1) * percent + kPercent - 1) / kPercent;
-    return {x0, y0, x1 - x0, y1 - y0};
+    const int x0 = int(scale.edge(target.sx0)), y0 = int(scale.edge(target.sy0));
+    return {x0, y0, int(scale.edge(target.sx1 + 1)) - x0, int(scale.edge(target.sy1 + 1)) - y0};
+}
+
+/** Places a run by its two edges, kept inside the limit. */
+Span span_of(sys::Scale scale, int gs, int count, int limit) {
+    const int first = int(std::min<int64_t>(scale.edge(gs), limit - 1));
+    const int64_t end = std::clamp<int64_t>(scale.edge(gs + count), first + 1, limit);
+    return {first, int(end) - first};
 }
 
 /** Fills in what every GS draw shares. */
@@ -426,9 +463,36 @@ uint32_t pack_color(const GsVertex &v) {
            byte(v.a) << kAlphaShift;
 }
 
+/** Reads the alphas of the vertices that shade and multiplies the largest by that of the texture. A
+ *  texture function other than modulate does not weigh the texel by the vertex, so it counts as
+ *  none. */
+float strongest_alpha(const GsDraw &draw, bool textured, uint32_t texture_alpha) {
+    const bool blends = draw.gouraud && draw.kind != GsPrimitive::Sprite;
+    float byte = draw.vertices[draw.vertex_count - 1].a;
+    for (int i = 0; blends && i < draw.vertex_count; ++i) {
+        byte = std::max(byte, draw.vertices[i].a);
+    }
+    if (!textured || !draw.texture.tcc) {
+        return unit_of(byte);
+    }
+    const bool modulates = draw.texture.tfx == int(MOTECH_GPU_TEX_MODULATE);
+    return modulates ? unit_of(byte) * unit_of(float(texture_alpha)) : 0.0f;
+}
+
+/** Tells a draw that leaves nothing of the picture under it. */
+bool replaces(const MoTechGpuPipeline &pipeline) {
+    constexpr uint32_t kMaskColor = kMaskRed | kMaskGreen | kMaskBlue;
+    const bool nearer = pipeline.depth_compare == MOTECH_GPU_COMPARE_GREATER_EQUAL ||
+                        pipeline.depth_compare == MOTECH_GPU_COMPARE_GREATER;
+    const bool covers =
+        !pipeline.blend.enabled || pipeline.blend.destination == MOTECH_GPU_FACTOR_ZERO;
+    return covers && nearer && pipeline.depth_test && pipeline.depth_write &&
+           (pipeline.color_mask & kMaskColor) == kMaskColor;
+}
+
 /** Plans the pipelines of one draw. */
 PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const MoTechGpuSampler *sampler,
-                           Unsupported &lost) {
+                           float strongest, Unsupported &lost) {
     const GsPixelState &state = draw.state;
     PipelinePlan plan;
     MoTechGpuPipeline &p = plan.main;
@@ -467,26 +531,27 @@ PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const MoTechGp
         }
         plan.failing = failing_pipeline(p, state.afail);
     }
+    split_bright(plan, strongest);
     return plan;
 }
 
 /** Appends the triangles of a primitive. */
-void append_vertices(const GsDraw &draw, int percent, std::vector<MoTechGpuVertex> &out) {
+void append_vertices(const GsDraw &draw, sys::Scale scale, std::vector<MoTechGpuVertex> &out) {
     if (draw.vertex_count != expected_vertices(draw.kind)) {
         throw std::invalid_argument("A primitive carries the wrong number of vertices");
     }
-    const float scale = float(percent) / float(kPercent);
+    const float factor = scale.factor();
     const float depth_scale = float(depth_max(draw.target.zpsm));
     switch (draw.kind) {
     case GsPrimitive::Sprite:
-        append_sprite(draw, scale, depth_scale, out);
+        append_sprite(draw, factor, depth_scale, out);
         break;
     case GsPrimitive::Triangle:
-        append_triangle(draw, scale, depth_scale, out);
+        append_triangle(draw, factor, depth_scale, out);
         break;
     case GsPrimitive::Point:
     case GsPrimitive::Line:
-        append_stroke(draw, scale, depth_scale, out);
+        append_stroke(draw, factor, depth_scale, out);
         break;
     }
 }
@@ -550,21 +615,21 @@ MoTechGpuCompare gs_depth_compare(int ztst) {
     }
 }
 
-/** Sizes a target for a scale percent. */
-sys::Size gs_target_size(uint32_t fbw, int rows, int scale_percent) {
-    if (scale_percent <= 0) {
-        throw std::invalid_argument("A scale percent is positive");
+/** Sizes a target for a scale. */
+sys::Size gs_target_size(uint32_t fbw, int rows, sys::Scale scale) {
+    if (scale.num <= 0 || scale.den <= 0) {
+        throw std::invalid_argument("A scale is above zero");
     }
-    const int64_t width = int64_t(fbw) * bridge::kPixelsPerFbw * scale_percent / bridge::kPercent;
-    const int64_t height = int64_t(rows) * scale_percent / bridge::kPercent;
-    return {int(std::max<int64_t>(width, 1)), int(std::max<int64_t>(height, 1))};
+    const int64_t width = scale.edge(int(fbw) * bridge::kPixelsPerFbw);
+    return {int(std::max<int64_t>(width, 1)), int(std::max<int64_t>(scale.edge(rows), 1))};
 }
 
-/** Places a display rectangle in target pixels. */
-sys::Rect display_source(const GsDisplay &display, int scale_percent) {
-    auto scale = [&](int value) { return value * scale_percent / bridge::kPercent; };
-    const int w = std::max(scale(display.width), display.width > 0 ? 1 : 0);
-    const int h = std::max(scale(display.height), display.height > 0 ? 1 : 0);
-    return {scale(display.x), scale(display.y), w, h};
+/** Places a display rectangle in target pixels by its four edges. */
+sys::Rect display_source(const GsDisplay &display, sys::Scale scale) {
+    const auto length = [&](int from, int count) {
+        return std::max(int(scale.edge(from + count) - scale.edge(from)), count > 0 ? 1 : 0);
+    };
+    return {int(scale.edge(display.x)), int(scale.edge(display.y)),
+            length(display.x, display.width), length(display.y, display.height)};
 }
 } // namespace dfs::renderer

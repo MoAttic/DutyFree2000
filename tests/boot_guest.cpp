@@ -8,7 +8,7 @@
 #include "renderer/r_public.h"
 #include "shim.h"
 #include <algorithm>
-#include <shimmy/runtime.h>
+#include <cstdio>
 
 // Keys on one looping voice with a level of 512 and lets the kernel deliver fields for a while.
 static void play_a_tone() {
@@ -75,25 +75,29 @@ static void draw_a_picture() {
         k_checkpoint();
 }
 
+// Moves a key and gives the pad two fields later. The guest runs inside a tick, so the main loop
+// pumps the key before the next one, and that one writes the pad.
+static uint16_t pad_after(int scancode, bool down) {
+    host_input().key(scancode, down);
+    for (const uint64_t end = k_vblank_count() + 2; k_vblank_count() < end;)
+        k_checkpoint();
+    return pad_held(~0ull);
+}
+
 static void entry(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     if (ram[4] == '#') {
         draw_a_picture();
+        // With a window the space bar goes through the main loop, the Input plugin, the engine and
+        // the game module to the pad. The runner looks for the line.
+        constexpr int space = 44;
+        constexpr uint16_t cross = 1u << 14;
+        if (dfs::renderer::display_open() && pad_after(space, true) == cross &&
+            pad_after(space, false) == 0)
+            (void)std::fprintf(stderr, "guest: the pad heard the key\n");
         return;
     }
     if (ram[4] == '+') {
         play_a_tone();
-        // The space bar goes through the Input plugin, the engine and the game module to the pad.
-        constexpr int space = 44;
-        constexpr uint16_t cross = 1u << 14;
-        host_input().key(space, true);
-        dfs::renderer::pump_input();
-        if (pad_held(~0ull) != cross)
-            rt->exitCode = 4;
-        host_input().key(space, false);
-        dfs::renderer::pump_input();
-        if (pad_held(~0ull) != 0)
-            rt->exitCode = 5;
-        SDL_CleanupTLS(); // the error text SDL kept for this thread
         return;
     }
     if (ctx->pc != 4 || ram[4] != 42 || ram != rt->rdram)

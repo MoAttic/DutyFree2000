@@ -389,6 +389,7 @@ bool Pads::bind(const InputOptions &options, const Assignment &devices) {
 
 void Pads::release() {
     options_.reset();
+    asked_.reset();
 }
 
 void Pads::handle(const MoTechInputEvent &event) {
@@ -409,6 +410,17 @@ void Pads::present(const InputOptions &options, bool use_mouse) {
         if (devices_[i].connected) {
             players_[i].present(options, use_mouse);
         }
+    }
+}
+
+void Pads::present_later(const InputOptions &options, bool use_mouse) {
+    asked_ = Asked{options, use_mouse};
+}
+
+void Pads::commit() {
+    if (asked_) {
+        present(asked_->options, asked_->use_mouse);
+        asked_.reset();
     }
 }
 

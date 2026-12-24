@@ -261,6 +261,11 @@ dfs_adapter_test(feet dfs_shim)
 target_link_libraries(feet_test PRIVATE motech_conformance)
 add_test(NAME feet COMMAND feet_test)
 
+# Two machines of a match over the simulated network, in both tiers.
+dfs_adapter_test(match dfs_shim)
+target_link_libraries(match_test PRIVATE motech_net)
+add_test(NAME match COMMAND match_test)
+
 # The GPU path: the queue in front of the device, the size and rate matrix, the pictures of GS draws
 # on the software device, the bridge and the emitter, the cost harness and the MoTech checks on the
 # GL driver of the host.

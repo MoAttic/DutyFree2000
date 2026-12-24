@@ -20,6 +20,7 @@ extern "C" {
 #include "renderer/r_public.h"
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_time.h"
 #include "sys/sys_watch.h"
 #include "ui/options_store.h"
 #include "ui/ui_public.h"
@@ -369,6 +370,20 @@ static void apply_run_limits(const dfs::sys::Diagnostics &diag) {
     shim_set_limit(diag.checkpoint_limit ? diag.checkpoint_limit : UINT64_MAX);
 }
 
+/** Hands the engine what the player did and runs one tick. While the game is paused no guest field
+ *  runs, so nothing else would hold the loop back. */
+static void run_field(dfs::Engine &engine) {
+#ifdef TS_WITH_SDL
+    if (dfs::renderer::display_open()) {
+        dfs::renderer::pump_input();
+    }
+#endif
+    if (!engine.step()) {
+        dfs::sys::sleep_for(dfs::sys::kNtscFieldNs);
+    }
+    dfs::sim::check();
+}
+
 /** Runs the program until it ends. One engine tick is one guest field, and the clock of the guest
  *  paces it. */
 static int run_program(dfs::Engine &engine, const game_export_t &game,
@@ -379,10 +394,7 @@ static int run_program(dfs::Engine &engine, const game_export_t &game,
             dfs::sim::stop();
         }
     } simulation;
-    if (const int result = game.boot(ram.data(), entry, [&engine] {
-            engine.step();
-            dfs::sim::check();
-        })) {
+    if (const int result = game.boot(ram.data(), entry, [&engine] { run_field(engine); })) {
         return result;
     }
     (void)std::fprintf(stderr, "boot: the program returned from its entry\n");

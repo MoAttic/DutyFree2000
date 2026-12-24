@@ -264,7 +264,7 @@ void Bridge::native_quads(TargetRec &rec, const NativeJob &job) {
     const MaterialDef &material = job.material;
     const MoTechGpuSampler *sampler = job.sampler;
     const Texture *tex = sampler ? texture(material.texture) : nullptr;
-    const QuadFrame frame{job.draw, gt, tex, float(applied_percent_) / float(kPercent),
+    const QuadFrame frame{job.draw, gt, tex, scale_.factor(),
                           units_for(tex != nullptr, material.blend)};
     std::vector<MoTechGpuVertex> vertices;
     vertices.reserve(job.draw.quads.size() * kQuadVertices);
@@ -274,8 +274,8 @@ void Bridge::native_quads(TargetRec &rec, const NativeJob &job) {
     if (vertices.empty()) {
         return;
     }
-    const MoTechGpuPipeline pipeline = native_pipeline(
-        material, gt, scissor_rect(gt, applied_percent_), sampler, MOTECH_GPU_SPACE_TARGET);
+    const MoTechGpuPipeline pipeline =
+        native_pipeline(material, gt, scissor_rect(gt, scale_), sampler, MOTECH_GPU_SPACE_TARGET);
     const uint32_t first = add_vertices(vertices);
     begin_pass(rec);
     add_draw(pipeline, first, uint32_t(vertices.size()));
@@ -313,8 +313,8 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &geome
     if (vertices.empty()) {
         return;
     }
-    const MoTechGpuPipeline pipeline = native_pipeline(
-        material, gt, scissor_rect(gt, applied_percent_), sampler, MOTECH_GPU_SPACE_CLIP);
+    const MoTechGpuPipeline pipeline =
+        native_pipeline(material, gt, scissor_rect(gt, scale_), sampler, MOTECH_GPU_SPACE_CLIP);
     const uint32_t first = add_vertices(vertices);
     begin_pass(rec);
     add_draw(pipeline, first, uint32_t(vertices.size()));
@@ -330,11 +330,11 @@ void Bridge::native(uint64_t id, const GsTarget &gt) {
         return;
     }
     sync();
-    const sys::Rect scissor = scissor_rect(gt, applied_percent_);
+    TargetRec &rec = target(gt, gt.sx1 + 1, gt.sy1 + 1);
+    const sys::Rect scissor = scissor_rect(gt, scale_);
     if (scissor.w <= 0 || scissor.h <= 0) {
         return;
     }
-    TargetRec &rec = target(gt, gt.sx1 + 1, gt.sy1 + 1);
     ++counters.native_draws;
     ++rec.version;
     MoTechGpuSampler sampler{};
@@ -343,7 +343,7 @@ void Bridge::native(uint64_t id, const GsTarget &gt) {
         std::array<TextureHandle, kMaxLevels> levels;
         levels.fill(kNoTexture);
         levels[0] = material->texture;
-        sampler = base_sampler(texture_of(levels, 1));
+        sampler = base_sampler(texture_of(levels, 1).name);
         sampler.linear = material->filter == Filter::Linear;
         sampler.wrap_u = sampler.wrap_v =
             material->wrap == Wrap::Repeat ? MOTECH_GPU_WRAP_REPEAT : MOTECH_GPU_WRAP_CLAMP;

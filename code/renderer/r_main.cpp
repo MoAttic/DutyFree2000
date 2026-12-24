@@ -169,9 +169,17 @@ Layout layout(sys::Size, sys::Size output, const TsOptions &options) {
 
 /** Reduces the options to what the GPU needs to put a frame on screen. */
 sys::Presentation presentation(const TsOptions &options) {
-    return {
-        options.widescreen != 0, options.filter == kFilterLinear, brightness_byte(options),
-        std::clamp(options.render_scale, sys::kRenderScaleMinPercent, sys::kRenderScaleMaxPercent)};
+    return {options.widescreen != 0, options.filter == kFilterLinear, brightness_byte(options)};
+}
+
+/** Works out the scale of the GPU targets: the percent of the option, or one target row for each
+ * row the picture has in the output. */
+sys::Scale target_scale(const TsOptions &options, sys::Size output, int rows) {
+    if (options.render_scale != sys::kRenderScaleAutomatic) {
+        return sys::percent_scale(std::max(options.render_scale, sys::kRenderScaleMinPercent));
+    }
+    const int placed = sys::fit_output(output, options.widescreen != 0).h;
+    return placed > 0 && rows > 0 ? sys::Scale{placed, rows} : sys::Scale{};
 }
 
 /** Walks the changed options and names the first one the host kind cannot apply. */
@@ -389,9 +397,6 @@ void host_options_ready(Session &s) {
 /** Has nothing to tell the options after a restore. */
 void host_options_restored(Session &) {}
 
-/** Native hosts have no event pump to run before a frame. */
-void host_pump_input(Session &, OptionsContext) {}
-
 /** Releases every pad button and stick so a held game input cannot leak into the menu. */
 void host_menu_begin(Session &) {
     for (unsigned i = 0; i < kPadButtons; ++i)
@@ -451,8 +456,8 @@ uint64_t host_idle_guard(const TsOptions &, int) {
 }
 #endif
 
-/** Mounts the memory cards and sets the render scale a change asks for, and returns the error text
- *  when a slot will not open. */
+/** Mounts the memory cards a change asks for and returns the error text when a slot will not open.
+ * The next present takes the Render Scale over. */
 std::string apply_shared_options(const Session &s, const TsOptions &next,
                                  const TsOptions &previous) {
     const bool cards_changed = next.memory_card_1 != previous.memory_card_1 ||
@@ -460,7 +465,6 @@ std::string apply_shared_options(const Session &s, const TsOptions &next,
     if (cards_changed && (!s.host.slots || !s.host.slots(next.memory_card_1, next.memory_card_2))) {
         return "Cannot open memory card slot 2";
     }
-    gs_gpu_set_scale_percent(presentation(next).render_scale);
     return {};
 }
 
@@ -482,7 +486,6 @@ std::string apply_options(const TsOptions &next, const TsOptions &previous) {
 void restore_options(const TsOptions &previous) {
     Session &s = session();
     host_restore_display(s);
-    gs_gpu_set_scale_percent(presentation(previous).render_scale);
     if (s.host.slots) {
         s.host.slots(previous.memory_card_1, previous.memory_card_2);
     }
@@ -501,7 +504,6 @@ void init_options(Session &s) {
     // The run already drew from its seed, so the reload must not pass through another one.
     defaults.rng_seed = s.store->effective().rng_seed;
     s.menu->error(s.store->load(defaults));
-    gs_gpu_set_scale_percent(presentation(s.store->effective()).render_scale);
     host_options_ready(s);
 }
 
@@ -525,6 +527,8 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
                               const TsOptions &options, OptionsMenu *menu) {
     const sys::Size output = known_output();
     apply_view(s, output, options);
+    // Read at every present, so a resized window has its scale at the next field.
+    gs_gpu_set_scale(target_scale(options, output, display.rows));
     const bool draw_menu = menu && menu->open();
     const bool gameplay = in_gameplay(s);
     const auto placement = presentation(options);
@@ -619,7 +623,7 @@ void use_engine(std::shared_ptr<Engine> engine) {
 }
 
 /** Shows a frame: the one loop of every host. It opens the display, opens or runs the menu, holds
- *  the frame cap and presents. */
+ *  the frame cap and presents. It runs inside a tick, so it never pumps the input of the game. */
 void present(Frame frame) {
     if (!frame.valid()) {
         return;
@@ -632,8 +636,6 @@ void present(Frame frame) {
     auto back = s.menu && s.host.options_page ? s.host.options_page(current) : ReturnToParent{};
     if (back) {
         s.menu->open(current);
-    } else {
-        host_pump_input(s, current);
     }
     const auto &options = effective(s);
     if (menu_open(s)) {
@@ -652,6 +654,11 @@ void present(Frame frame) {
 void pump_input() {
     Session &s = session();
     host_pump_input(s, menu_context(s));
+}
+
+/** Says whether present has opened the window and the options. */
+bool display_open() {
+    return session().opened;
 }
 #endif
 } // namespace dfs::renderer

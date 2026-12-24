@@ -26,8 +26,9 @@ inline constexpr int kPsmZ16 = 0x32;
 inline constexpr int kPsmZ16S = 0x3A;
 /** The width of a GS buffer row in pixels per unit of FBW. */
 inline constexpr int kPixelsPerFbw = 64;
-/** The percent that draws a target at its own size. */
-inline constexpr int kPercent = 100;
+/** The scale up to which the two fields of a frame are woven by row. At two each field gives every
+ *  other row at its true height. Above it a woven edge would be a comb, so one field is shown. */
+inline constexpr int kWovenScale = 2;
 /** The guest byte that stands for one in a color or an alpha factor. */
 inline constexpr float kUnitByte = 128.0f;
 /** The largest guest byte of a color channel. */
@@ -74,6 +75,7 @@ struct TextureKey {
 struct TextureRec {
     uint32_t name = MOTECH_GPU_NO_NAME;
     uint64_t bytes = 0, used = 0;
+    uint32_t alpha = 0; /**< The largest alpha byte of its texels. */
 };
 
 /** A wipe of all of local memory through one buffer, before anything else drew into it. It waits
@@ -107,6 +109,9 @@ struct OpenPass {
     std::optional<uint32_t> color; /**< The clear color, 0xAABBGGRR. */
     std::optional<float> depth;    /**< The clear depth, 0 to 1. */
     std::vector<MoTechGpuDraw> draws;
+    /** The second halves of bright draws. They wait as long as every draw replaces its pixels, so
+     *  that the device can still join neighbors into one call. */
+    std::vector<MoTechGpuDraw> second;
 };
 
 /** The features of one draw the pipeline could not express, counted by the caller. */
@@ -115,10 +120,18 @@ struct Unsupported {
 };
 
 /** The pipelines one GS draw becomes: the main one and, for an alpha test fail mode, the one that
- *  draws the failing fragments. */
+ *  draws the failing fragments. A bright draw weighs its color by more than one, which no device
+ *  can. It is drawn twice with half the weight, and `second` is the other half. */
 struct PipelinePlan {
     MoTechGpuPipeline main;
+    std::optional<MoTechGpuPipeline> second;
+    bool half_alpha = false; /**< The two halves take vertices with half the alpha. */
     std::optional<MoTechGpuPipeline> failing;
+};
+
+/** The target pixels that a run of GS pixels covers on one axis. */
+struct Span {
+    int first, count;
 };
 
 /** What a native draw records besides the target record: the GS target it draws into, the draw, its
@@ -148,14 +161,23 @@ uint32_t row_blocks(Storage storage, uint32_t width);
 /** The largest depth value of a ZBUF format. */
 uint32_t depth_max(int zpsm);
 /** Converts a scissor in GS pixels into target pixels at a scale, empty when it holds no pixel. */
-sys::Rect scissor_rect(const GsTarget &target, int percent);
+sys::Rect scissor_rect(const GsTarget &target, sys::Scale scale);
+/** Places a run of GS pixels in a target of a size. It gets one pixel at least. */
+Span span_of(sys::Scale scale, int gs, int count, int limit);
 /** Builds the sampler of a draw for a texture the device holds. */
 MoTechGpuSampler make_sampler(const GsTexture &texture, uint32_t name, float uv_scale);
-/** Folds the TEST, ALPHA, mask and fog state of a draw into pipelines and flags what is lost. */
+/** The largest source alpha a draw can reach, where 1 is the guest byte 128. A textured draw also
+ *  names the largest alpha byte of its texture, zero for one that is not known. */
+float strongest_alpha(const GsDraw &draw, bool textured, uint32_t texture_alpha);
+/** Says whether a draw covers what lies under it: no part of the old color stays, and the depth is
+ *  tested and written. */
+bool replaces(const MoTechGpuPipeline &pipeline);
+/** Folds the TEST, ALPHA, mask and fog state of a draw into pipelines and flags what is lost. The
+ *  strongest alpha tells whether the draw needs two halves. */
 PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const MoTechGpuSampler *sampler,
-                           Unsupported &lost);
+                           float strongest, Unsupported &lost);
 /** Appends the vertices of the triangles a primitive covers, in target pixels. */
-void append_vertices(const GsDraw &draw, int percent, std::vector<MoTechGpuVertex> &out);
+void append_vertices(const GsDraw &draw, sys::Scale scale, std::vector<MoTechGpuVertex> &out);
 /** Turns FBMASK into the channel bits a draw writes, flagging a mask that is not whole channels. */
 uint32_t color_mask(const GsTarget &target, Unsupported &lost);
 /** Turns a guest byte of color or alpha into the unit of a vertex. */
@@ -168,8 +190,11 @@ uint32_t pack_color(const GsVertex &vertex);
 class Bridge {
   public:
     std::mutex lock;
-    std::atomic<int> scale_percent{kPercent};
+    std::atomic<uint64_t> wanted_scale; /**< The scale asked for, packed by pack_scale. */
     GsGpuCounters counters{};
+
+    /** Starts at the scale of the guest. */
+    Bridge();
 
     /** Records a draw of a primitive. */
     void draw(const GsDraw &draw);
@@ -196,12 +221,8 @@ class Bridge {
     uint32_t add_vertices(std::span<const MoTechGpuVertex> vertices);
     /** Adds a draw of recorded vertices to the open pass. */
     void add_draw(const MoTechGpuPipeline &pipeline, uint32_t first, uint32_t count);
-    /** Names the device texture of registered levels, uploading it once per epoch. */
-    uint32_t texture_of(const std::array<TextureHandle, kMaxLevels> &levels, size_t count);
-    /** The scale percent the targets have now. */
-    int percent() const {
-        return applied_percent_;
-    }
+    /** Finds the device texture of registered levels, uploading it once per epoch. */
+    const TextureRec &texture_of(const std::array<TextureHandle, kMaxLevels> &levels, size_t count);
 
   private:
     sys::GpuList list_;
@@ -213,9 +234,16 @@ class Bridge {
     std::map<TextureKey, TextureRec> textures_;
     uint32_t next_name_ = 1; /**< One counter for targets and textures, so no two share a name. */
     uint64_t texture_tick_ = 0, texture_total_ = 0, epoch_ = 0, field_ = 0;
-    int applied_percent_ = kPercent;
+    sys::Scale scale_;         /**< The scale every target has now. */
+    sys::Size reserved_{0, 0}; /**< The most GS columns and rows of any target or copy. */
+    bool fields_ = false;      /**< The last display was one of two fields. */
     std::array<uint32_t, 2> shown_{};
 
+    void apply_scale();
+    void stretch(TargetRec &rec, sys::Size before);
+    void reserve(int columns, int rows);
+    void settle();
+    void record(const GsDraw &draw, const PipelinePlan &plan);
     void ensure_rows(TargetRec &rec, int rows);
     void grow(TargetRec &rec, int rows);
     TargetRec *named(uint32_t name);
@@ -229,12 +257,23 @@ class Bridge {
     bool alias_draw(const GsDraw &draw);
     std::optional<PendingClear> clear_of(const GsDraw &draw) const;
     bool flat_clear(const GsDraw &draw);
-    bool resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler);
+    bool resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler, uint32_t &alpha);
     uint32_t copy_of(TargetRec &source, sys::Size region, float &uv_scale);
     TargetRec *owner(uint32_t bp, int &row_offset);
     void native_quads(TargetRec &rec, const NativeJob &job);
     void native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &mesh);
 };
+
+/** Packs a scale into one word, so another thread can hand it over at once. */
+constexpr uint64_t pack_scale(sys::Scale scale) {
+    constexpr int kWordBits = 32;
+    return uint64_t(uint32_t(scale.num)) << kWordBits | uint32_t(scale.den);
+}
+/** Unpacks a scale that pack_scale packed. */
+constexpr sys::Scale unpack_scale(uint64_t packed) {
+    constexpr int kWordBits = 32;
+    return {int(uint32_t(packed >> kWordBits)), int(uint32_t(packed))};
+}
 
 /** The one bridge of the process. */
 Bridge &instance();
