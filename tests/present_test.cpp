@@ -102,7 +102,7 @@ static int test_main() {
     frame.display.source.h = 0;
     assert(!frame.valid());
     frame.display.source.h = 448;
-    frame.display.target = sys::kNoGpuName;
+    frame.display.target = MOTECH_GPU_NO_NAME;
     assert(!frame.valid());
 
     // Only a menu or the frame counter in gameplay needs pixels composed on the CPU.

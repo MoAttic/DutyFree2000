@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The GS GPU bridge: the target table, the texture cache and the recorder that turns decoded GS
-// primitives into GpuCommandList items for the device thread. Raster thread only, except the scale.
+// primitives into lists for the device thread. Raster thread only, except the scale.
 #include "r_gs_gpu_bridge.h"
 #include <algorithm>
 #include <cmath>
@@ -111,19 +111,18 @@ Bridge &instance() {
     return bridge;
 }
 
-/** Appends one command to the list in order. */
-void Bridge::push(sys::GpuCommand command) {
-    list_.commands.push_back(std::move(command));
-}
-
 /** Closes the open pass into the list. A pass that does nothing is dropped. */
 void Bridge::flush_pass() {
-    if (pass_.color != sys::kNoGpuName &&
-        (!pass_.draws.empty() || pass_.clear_color || pass_.clear_depth)) {
-        sys::GpuCommand command;
-        command.kind = sys::GpuCommand::Kind::Pass;
-        command.pass = std::move(pass_);
-        push(std::move(command));
+    if (pass_.target != MOTECH_GPU_NO_NAME &&
+        (!pass_.draws.empty() || pass_.color || pass_.depth)) {
+        MoTechGpuPassCommand pass{};
+        pass.color = pass_.target;
+        pass.depth = pass_.target;
+        pass.clears_color = pass_.color ? 1 : 0;
+        pass.clear_color = pass_.color.value_or(0);
+        pass.clears_depth = pass_.depth ? 1 : 0;
+        pass.clear_depth = pass_.depth.value_or(0.0f);
+        list_.pass(pass, std::move(pass_.draws));
         ++counters.passes;
     }
     pass_ = {};
@@ -132,7 +131,7 @@ void Bridge::flush_pass() {
 /** Closes the open pass and hands the recorded list to the device queue. */
 void Bridge::flush_list() {
     flush_pass();
-    if (list_.commands.empty()) {
+    if (list_.empty()) {
         return;
     }
     sys::gpu_enqueue(std::move(list_));
@@ -142,65 +141,80 @@ void Bridge::flush_list() {
 
 /** Opens a pass on the target when another one or none is open. */
 void Bridge::begin_pass(TargetRec &rec) {
-    if (pass_.color == rec.name) {
+    if (pass_.target == rec.name) {
         return;
     }
     flush_pass();
-    pass_.color = rec.name;
-    pass_.depth = rec.name;
+    pass_.target = rec.name;
 }
 
 /** Clears the color, the depth or both at the start of a pass on the target. */
 void Bridge::clear(TargetRec &rec, std::optional<uint32_t> color, std::optional<float> depth) {
     begin_pass(rec);
-    const bool late =
-        !pass_.draws.empty() || (color && pass_.clear_color) || (depth && pass_.clear_depth);
+    const bool late = !pass_.draws.empty() || (color && pass_.color) || (depth && pass_.depth);
     if (late) {
         flush_pass();
         begin_pass(rec);
     }
     if (color) {
-        pass_.clear_color = color;
+        pass_.color = color;
     }
     if (depth) {
-        pass_.clear_depth = depth;
+        pass_.depth = depth;
     }
     ++counters.clears;
     ++rec.version;
 }
 
 /** Appends vertices to the list. */
-uint32_t Bridge::add_vertices(std::span<const sys::GpuVertex> vertices) {
-    const auto first = uint32_t(list_.vertices.size());
-    list_.vertices.insert(list_.vertices.end(), vertices.begin(), vertices.end());
-    return first;
+uint32_t Bridge::add_vertices(std::span<const MoTechGpuVertex> vertices) {
+    return list_.add_vertices(vertices);
 }
 
 /** Adds a draw of recorded vertices to the open pass. */
-void Bridge::add_draw(const sys::GpuPipeline &pipeline, uint32_t first, uint32_t count) {
+void Bridge::add_draw(const MoTechGpuPipeline &pipeline, uint32_t first, uint32_t count) {
     pass_.draws.push_back({pipeline, first, count});
 }
 
-/** Gives the target the rows it needs, creating it or growing it. */
+/** Gives the target the rows it needs, creating it or growing it. The two fields on the screen grow
+ *  together in one list, since the device weaves only fields of one size and a display may be shown
+ *  again between two lists. */
 void Bridge::ensure_rows(TargetRec &rec, int rows) {
+    grow(rec, rows);
+    if (rec.name != shown_[0] && rec.name != shown_[1]) {
+        return;
+    }
+    TargetRec *other = named(rec.name == shown_[0] ? shown_[1] : shown_[0]);
+    if (other && other->key.width == rec.key.width) {
+        grow(*other, rec.rows);
+    }
+}
+
+/** Makes a target of the rows, or gives one that has fewer the rows. */
+void Bridge::grow(TargetRec &rec, int rows) {
     rows = std::min(rows, kGsSpanPixels);
     if (rows <= rec.rows) {
         return;
     }
-    const bool created = rec.name == sys::kNoGpuName;
     rec.rows = rows;
     rec.size = gs_target_size(rec.key.width, rows, applied_percent_);
     flush_pass();
-    sys::GpuCommand command;
-    command.kind =
-        created ? sys::GpuCommand::Kind::CreateTarget : sys::GpuCommand::Kind::ResizeTarget;
-    if (created) {
+    if (rec.name == MOTECH_GPU_NO_NAME) {
         rec.name = next_name_++;
+        list_.create_target(rec.name, rec.size, true);
+    } else {
+        list_.resize_target(rec.name, rec.size);
     }
-    command.target = rec.name;
-    command.size = rec.size;
-    command.with_depth = true;
-    push(std::move(command));
+}
+
+/** Finds the live target of a name, null when there is none. */
+TargetRec *Bridge::named(uint32_t name) {
+    for (auto &entry : targets_) {
+        if (name != MOTECH_GPU_NO_NAME && entry.second.name == name) {
+            return &entry.second;
+        }
+    }
+    return nullptr;
 }
 
 /** Finds the target the context draws into, creating it on first use and growing it to the columns
@@ -242,12 +256,7 @@ void Bridge::sync() {
     for (auto &entry : targets_) {
         TargetRec &rec = entry.second;
         rec.size = gs_target_size(rec.key.width, rec.rows, wanted);
-        sys::GpuCommand command;
-        command.kind = sys::GpuCommand::Kind::ResizeTarget;
-        command.target = rec.name;
-        command.size = rec.size;
-        command.with_depth = true;
-        push(std::move(command));
+        list_.resize_target(rec.name, rec.size);
     }
 }
 
@@ -255,10 +264,7 @@ void Bridge::sync() {
 void Bridge::drop_textures() {
     flush_pass();
     for (const auto &entry : textures_) {
-        sys::GpuCommand command;
-        command.kind = sys::GpuCommand::Kind::DestroyTexture;
-        command.texture = entry.second.name;
-        push(std::move(command));
+        list_.destroy_texture(entry.second.name);
     }
     textures_.clear();
     texture_total_ = 0;
@@ -272,18 +278,14 @@ void Bridge::evict_for(uint64_t bytes) {
                 return a.second.used < b.second.used;
             });
         flush_pass();
-        sys::GpuCommand command;
-        command.kind = sys::GpuCommand::Kind::DestroyTexture;
-        command.texture = oldest->second.name;
-        push(std::move(command));
+        list_.destroy_texture(oldest->second.name);
         texture_total_ -= oldest->second.bytes;
         textures_.erase(oldest);
     }
 }
 
 /** Uploads the levels of a registered texture the first time a draw names them. */
-sys::GpuTexture Bridge::texture_of(const std::array<TextureHandle, kMaxLevels> &levels,
-                                   size_t count) {
+uint32_t Bridge::texture_of(const std::array<TextureHandle, kMaxLevels> &levels, size_t count) {
     const TextureKey key{epoch_, levels};
     if (auto it = textures_.find(key); it != textures_.end()) {
         it->second.used = ++texture_tick_;
@@ -304,21 +306,10 @@ sys::GpuTexture Bridge::texture_of(const std::array<TextureHandle, kMaxLevels> &
     rec.name = next_name_++;
     rec.bytes = bytes;
     rec.used = ++texture_tick_;
-    sys::GpuCommand create;
-    create.kind = sys::GpuCommand::Kind::CreateTexture;
-    create.texture = rec.name;
-    create.size = {int(found[0]->width), int(found[0]->height)};
-    create.levels = uint32_t(count);
-    push(std::move(create));
+    list_.create_texture(rec.name, {int(found[0]->width), int(found[0]->height)}, uint32_t(count));
     for (size_t i = 0; i < count; ++i) {
-        sys::GpuCommand upload;
-        upload.kind = sys::GpuCommand::Kind::UploadTexture;
-        upload.texture = rec.name;
-        upload.level = uint32_t(i);
-        upload.size = {int(found[i]->width), int(found[i]->height)};
-        upload.rect = {0, 0, upload.size.w, upload.size.h};
-        upload.texels = found[i]->texels;
-        push(std::move(upload));
+        list_.upload_texture(rec.name, uint32_t(i), {int(found[i]->width), int(found[i]->height)},
+                             found[i]->texels);
     }
     ++counters.texture_uploads;
     counters.texture_bytes += bytes;
@@ -341,36 +332,25 @@ TargetRec *Bridge::owner(uint32_t bp, int &row_offset) {
 }
 
 /** Gives a draw a texture view of a target region, copying only when the target changed. */
-sys::GpuTexture Bridge::copy_of(TargetRec &source, sys::Size region, float &uv_scale) {
+uint32_t Bridge::copy_of(TargetRec &source, sys::Size region, float &uv_scale) {
     const int pct = applied_percent_;
     const sys::Size wanted{std::clamp(region.w * pct / kPercent, 1, source.size.w),
                            std::clamp(region.h * pct / kPercent, 1, source.size.h)};
     CopyRec &copy = copies_[source.name];
-    if (copy.name != sys::kNoGpuName && (copy.size.w != wanted.w || copy.size.h != wanted.h)) {
+    if (copy.name != MOTECH_GPU_NO_NAME && (copy.size.w != wanted.w || copy.size.h != wanted.h)) {
         flush_pass();
-        sys::GpuCommand destroy;
-        destroy.kind = sys::GpuCommand::Kind::DestroyTexture;
-        destroy.texture = copy.name;
-        push(std::move(destroy));
+        list_.destroy_texture(copy.name);
         copy = {};
     }
-    if (copy.name == sys::kNoGpuName) {
+    if (copy.name == MOTECH_GPU_NO_NAME) {
+        flush_pass();
         copy.name = next_name_++;
         copy.size = wanted;
-        sys::GpuCommand create;
-        create.kind = sys::GpuCommand::Kind::CreateTexture;
-        create.texture = copy.name;
-        create.size = wanted;
-        push(std::move(create));
+        list_.create_texture(copy.name, wanted, 1);
     }
     if (!copy.fresh || copy.version != source.version) {
         flush_pass();
-        sys::GpuCommand command;
-        command.kind = sys::GpuCommand::Kind::CopyTargetToTexture;
-        command.target = source.name;
-        command.texture = copy.name;
-        command.rect = {0, 0, wanted.w, wanted.h};
-        push(std::move(command));
+        list_.copy_target(source.name, copy.name, {0, 0, wanted.w, wanted.h});
         copy.version = source.version;
         copy.fresh = true;
         ++counters.target_copies;
@@ -381,7 +361,7 @@ sys::GpuTexture Bridge::copy_of(TargetRec &source, sys::Size region, float &uv_s
 
 /** Names the texture of a draw for the device: a cached lift, or a copy of the target the pages
  *  belong to. False when the draw goes untextured. */
-bool Bridge::resolve_texture(const GsDraw &draw, sys::GpuSampler &sampler) {
+bool Bridge::resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler) {
     const GsTexture &t = draw.texture;
     if (!t.enabled) {
         return false;
@@ -409,7 +389,7 @@ bool Bridge::resolve_texture(const GsDraw &draw, sys::GpuSampler &sampler) {
     // The texture may reach below the rows drawn so far. Those rows hold what the guest never drew.
     ensure_rows(*source, t.height);
     float uv_scale = 1.0f;
-    const sys::GpuTexture name = copy_of(*source, {t.width, t.height}, uv_scale);
+    const uint32_t name = copy_of(*source, {t.width, t.height}, uv_scale);
     sampler = make_sampler(t, name, uv_scale);
     return true;
 }
@@ -487,7 +467,7 @@ std::optional<PendingClear> Bridge::clear_of(const GsDraw &draw) const {
 /** Records one primitive. */
 void Bridge::draw(const GsDraw &draw) {
     sync();
-    std::vector<sys::GpuVertex> vertices;
+    std::vector<MoTechGpuVertex> vertices;
     append_vertices(draw, applied_percent_, vertices);
     const sys::Rect scissor = scissor_rect(draw.target, applied_percent_);
     if (scissor.w <= 0 || scissor.h <= 0) {
@@ -502,7 +482,7 @@ void Bridge::draw(const GsDraw &draw) {
     }
     const Extent reach = drawn_extent(draw);
     TargetRec &rec = target(draw.target, reach.columns, reach.rows);
-    sys::GpuSampler sampler;
+    MoTechGpuSampler sampler{};
     const bool textured = resolve_texture(draw, sampler);
     Unsupported lost;
     const PipelinePlan plan = plan_pipeline(draw, scissor, textured ? &sampler : nullptr, lost);
@@ -536,7 +516,9 @@ bool Bridge::covers(int psm, uint32_t bp, uint32_t bw, sys::Size size) const {
     return false;
 }
 
-/** Uploads guest pixels that a transfer wrote into target pages. */
+/** Uploads guest pixels that a transfer wrote into target pages, stretched to the scale of the
+ *  target. A transfer past the end of a row lands in pages the target does not show, so it is
+ *  counted as an alias. */
 void Bridge::written(int, uint32_t bp, uint32_t bw, sys::Rect rect,
                      std::span<const uint32_t> rgba) {
     int offset = 0;
@@ -547,19 +529,21 @@ void Bridge::written(int, uint32_t bp, uint32_t bw, sys::Rect rect,
     if (rect.w <= 0 || rect.h <= 0 || rgba.size() < size_t(rect.w) * size_t(rect.h)) {
         throw std::invalid_argument("A target upload names no pixels");
     }
-    if (bw != rec->key.width) {
+    const int top = rect.y + offset;
+    if (bw != rec->key.width || rect.x < 0 || top < 0 ||
+        rect.x + rect.w > int(rec->key.width) * kPixelsPerFbw || top + rect.h > kGsSpanPixels) {
         ++counters.unsupported_alias;
         return;
     }
-    const sys::Rect placed{rect.x, rect.y + offset, rect.w, rect.h};
-    ensure_rows(*rec, placed.y + placed.h);
+    ensure_rows(*rec, top + rect.h);
+    const auto scaled = [&](int v) { return v * applied_percent_ / kPercent; };
+    const int x = std::min(scaled(rect.x), rec->size.w - 1),
+              y = std::min(scaled(top), rec->size.h - 1);
+    const sys::Rect placed{x, y, std::max(scaled(rect.x + rect.w) - x, 1),
+                           std::max(scaled(top + rect.h) - y, 1)};
     flush_pass();
-    sys::GpuCommand command;
-    command.kind = sys::GpuCommand::Kind::UploadTarget;
-    command.target = rec->name;
-    command.rect = placed;
-    command.texels.assign(rgba.begin(), rgba.begin() + std::ptrdiff_t(rect.w) * rect.h);
-    push(std::move(command));
+    list_.upload_target(rec->name, placed, {rect.w, rect.h},
+                        {rgba.begin(), rgba.begin() + std::ptrdiff_t(rect.w) * rect.h});
     ++rec->version;
     ++counters.target_uploads;
 }
@@ -618,35 +602,49 @@ bool Bridge::present(const GsDisplay &display, sys::GpuDisplay &out) {
     out = {};
     out.target = rec.name;
     out.source = display_source(display, applied_percent_);
+    // A display wider than its buffer reads on into the next row. The target ends there.
+    out.source.x = std::min(out.source.x, rec.size.w - 1);
+    out.source.w = std::min(out.source.w, rec.size.w - out.source.x);
+    out.target_width = rec.size.w;
     out.parity = display.parity & kParityMask;
     out.field = ++field_;
-    const sys::GpuTarget other = shown_[size_t((display.parity & kParityMask) ^ 1)];
-    out.other_field = display.fields && other != rec.name ? other : sys::kNoGpuName;
-    shown_[size_t(display.parity & kParityMask)] = rec.name;
+    const uint32_t other = shown_[size_t(out.parity ^ 1)];
+    out.other_field = display.fields ? pair_fields(rec, other) : MOTECH_GPU_NO_NAME;
+    shown_[size_t(out.parity)] = rec.name;
     age_retired();
     flush_list();
     return true;
+}
+
+/** Gives the target of the other field the size of this one and returns its name. No name for a
+ *  target that is this one, that is gone or that has other rows of pixels. */
+uint32_t Bridge::pair_fields(TargetRec &rec, uint32_t other) {
+    TargetRec *found = named(other);
+    if (!found || found == &rec || found->key.width != rec.key.width) {
+        return MOTECH_GPU_NO_NAME;
+    }
+    const int rows = std::max(rec.rows, found->rows);
+    grow(rec, rows);
+    grow(*found, rows);
+    return other;
 }
 
 /** Destroys every object on the device and forgets the counters. */
 void Bridge::reset() {
     drop_textures();
     for (const auto &entry : copies_) {
-        sys::GpuCommand command;
-        command.kind = sys::GpuCommand::Kind::DestroyTexture;
-        command.texture = entry.second.name;
-        push(std::move(command));
+        list_.destroy_texture(entry.second.name);
     }
     copies_.clear();
     for (const auto &entry : targets_) {
-        const sys::GpuTarget name = entry.second.name;
+        const uint32_t name = entry.second.name;
         if (name == shown_[0] || name == shown_[1]) {
             // A field named this target and may still wait for the host to show it, so the target
             // outlives the reset by a few fields.
             retired_.push_back({name, kRetiredPresents});
             continue;
         }
-        destroy_target(name);
+        list_.destroy_target(name);
     }
     targets_.clear();
     pending_.clear();
@@ -655,20 +653,12 @@ void Bridge::reset() {
     shown_ = {};
 }
 
-/** Queues the destruction of a target on the device. */
-void Bridge::destroy_target(sys::GpuTarget name) {
-    sys::GpuCommand command;
-    command.kind = sys::GpuCommand::Kind::DestroyTarget;
-    command.target = name;
-    push(std::move(command));
-}
-
 /** Counts one field against every target a reset retired and destroys the ones that are due. */
 void Bridge::age_retired() {
     for (RetiredTarget &retired : retired_) {
         --retired.presents;
         if (retired.presents == 0) {
-            destroy_target(retired.name);
+            list_.destroy_target(retired.name);
         }
     }
     std::erase_if(retired_, [](const RetiredTarget &r) { return r.presents == 0; });

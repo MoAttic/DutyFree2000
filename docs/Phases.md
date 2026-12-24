@@ -8,8 +8,8 @@ Phases 3 and 4 move off PS2 hardware shims in vertical slices, each proven by te
   taking over one at a time.
 - The GS decodes on its own raster thread, fed by the bounded queue of `shim/gs/gs_queue.h`. A full queue, one
   field, blocks the guest. FINISH and SIGNAL reach it as INTC 0.
-- Each primitive becomes a GPU draw in a command list. The present thread replays the lists on the GL device, or on
-  the soft device when headless, and shows the field. Guest memory stays the texture and transfer memory.
+- Each primitive becomes a GPU draw in a list. The present thread replays the lists on the MoTech GL device and shows
+  the field. Guest memory stays the texture and transfer memory.
 - Audio is mixed per guest field and pulled through a jitter buffer.
 
 ## Telemetry
@@ -49,11 +49,11 @@ last line counts audio underruns. `frame_timing_test` runs it on the disc in `DF
 - UI: menus, fonts and HUD submit native quads in top left design space. Built for Options Menu and FPS counter:
   - `MenuRenderer` draws via `ui::QuadSink`. `renderer::NativeQuadSink` (`code/renderer/r_ui.h`) registers font and
     prompt atlases once, clips quads to the panel, and submits ordered runs with `submit_quads`.
-  - `renderer::build_overlay` returns `sys::OverlayFrame` (`code/sys/sys_overlay.h`). Every GPU device draws it and
-    caches textures. Headless uses `SoftCanvas`. `tests/native_ui_test.cpp` proves parity and panel clipping.
-- GPU proofs: parity is visual, 8 of 255 per channel and 0.5 percent of pixels past it. `gpu_parity_test` and
-  `gpu_gl_parity_test` run analytic scenes on the soft and GL devices. `gpu_sizes_rates_test` feeds odd sizes and
-  rates to a recording fake. `gpu_cost_test` holds GPU p99 under 4 ms on the disc.
+  - `renderer::build_overlay` returns `sys::OverlayFrame` (`code/sys/sys_overlay.h`). The MoTech device draws it
+    and caches textures. `tests/native_ui_test.cpp` proves layout and panel clipping.
+- GPU proofs: `gs_picture_test` reads GS draws back as guest bytes from the MoTech soft device. `gpu_gl_test` runs the
+  MoTech checks on the GL driver. `gpu_sizes_rates_test` feeds odd sizes and rates to a recording fake.
+  `gpu_cost_test` holds GPU p99 under 4 ms on the disc.
 
 ## Phase 4: native simulation tick and audio
 

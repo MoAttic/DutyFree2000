@@ -2,19 +2,17 @@
 // Dynamic sizes and rates of the GPU path. Every size and every rate here is an input of a case,
 // never a constant of the code: odd GS displays, a window far past any GPU limit, a scale change
 // in the middle of a run, and caps and unlocked rates that no table lists. The recording fake
-// counts lists and shows. The soft device proves the corner pixel of the odd displays.
+// counts lists and shows. The picture test proves the corner pixels of the odd displays.
 #include "dfs_check.h"
 #include "fakes/fake_gpu.h"
-#include "fakes/parity.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
 #include "sys/sys_gpu.h"
-#include "sys/sys_gpu_soft.h"
 #include "sys/sys_time.h"
 #include "ui/ui_options.h"
 #include <algorithm>
 #include <stdexcept>
-#include <string_view>
+#include <utility>
 
 using namespace dfs;
 
@@ -94,7 +92,7 @@ renderer::GsDraw flat_sprite(int fbw, SizeCase s) {
         renderer::GsVertex &v = draw.vertices[i];
         v.x = i ? float(s.w) : 0.0f;
         v.y = i ? float(s.h) : 0.0f;
-        v.r = v.g = v.b = v.a = test::kGuestOneByte;
+        v.r = v.g = v.b = v.a = 128.0f; // one in guest bytes
     }
     draw.target = {0, 0x30, 0, uint32_t(fbw), 0, 0, true, 0, s.w - 1, 0, s.h - 1};
     return draw;
@@ -123,10 +121,10 @@ void bridge_display_matrix() {
         for (const int percent : kScales) {
             renderer::gs_gpu_reset();
             const sys::GpuDisplay shown = present_display(s, percent);
-            test::FakeGpuDevice fake(kTypicalMaxSide * 2);
-            CHECK(sys::gpu_service(fake) >= 1);
+            test::FakeGpu fake(kTypicalMaxSide * 2);
+            CHECK(sys::gpu_service(fake.api()) >= 1);
             const sys::Size want = expected_target(fbw_for(s.w), s.h, percent);
-            CHECK(fake.size_of(shown.target).w == want.w);
+            CHECK(fake.size_of(shown.target).width == want.w);
             CHECK(shown.source.x == 0 && shown.source.y == 0);
             CHECK(shown.source.w == s.w * percent / kNativePercent);
             CHECK(shown.source.h == s.h * percent / kNativePercent);
@@ -134,9 +132,10 @@ void bridge_display_matrix() {
             CHECK(nearest_source(0, dest.w, shown.source.w) <= shown.source.w / dest.w);
             CHECK(nearest_source(dest.w - 1, dest.w, shown.source.w) == shown.source.w - 1);
             CHECK(nearest_source(dest.h - 1, dest.h, shown.source.h) == shown.source.h - 1);
-            fake.show(shown, dest, {}, nullptr);
-            CHECK(fake.shows().size() == 1 && fake.shows()[0].dest.w == s.w);
-            CHECK(fake.shows()[0].dest.h == s.h && fake.shows()[0].display.target == shown.target);
+            sys::gpu_show(fake.api(), shown, {s.w, s.h}, {}, nullptr);
+            CHECK(fake.shows().size() == 1 && fake.shows()[0].show.dest.width == s.w);
+            CHECK(fake.shows()[0].show.dest.height == s.h &&
+                  fake.shows()[0].show.target == shown.target);
         }
     }
 }
@@ -146,93 +145,55 @@ void scale_change_resizes() {
     const SizeCase s = kGsDisplays[0];
     renderer::gs_gpu_reset();
     const sys::GpuDisplay before = present_display(s, kNativePercent);
-    test::FakeGpuDevice fake(kTypicalMaxSide * 2);
-    (void)sys::gpu_service(fake);
+    test::FakeGpu fake(kTypicalMaxSide * 2);
+    (void)sys::gpu_service(fake.api());
     const sys::GpuDisplay after = present_display(s, kDoubledPercent);
-    (void)sys::gpu_service(fake);
+    (void)sys::gpu_service(fake.api());
     CHECK(after.target == before.target);
     bool resized = false;
-    for (const sys::GpuCommand &c : fake.commands()) {
-        if (c.kind == sys::GpuCommand::Kind::ResizeTarget && c.target == before.target) {
-            resized = c.size.w == fbw_for(s.w) * kGsPageWidth * kDoubledPercent / kNativePercent &&
-                      c.size.h >= s.h * kDoubledPercent / kNativePercent;
-        }
+    for (const test::RecordedCommand &c : fake.of(MOTECH_GPU_RESIZE_TARGET)) {
+        const auto &t = c.as.target;
+        resized =
+            resized || (t.target == before.target &&
+                        t.width == fbw_for(s.w) * kGsPageWidth * kDoubledPercent / kNativePercent &&
+                        t.height >= s.h * kDoubledPercent / kNativePercent);
     }
     CHECK(resized);
     CHECK(after.source.w == s.w * kDoubledPercent / kNativePercent);
 }
 
-/** Asks the device for its limit before it makes a target, as the bridge does. */
-bool fits(const sys::GpuDevice &device, sys::Size size) {
-    return size.w <= device.max_size() && size.h <= device.max_size();
-}
-
-/** A window past any GPU is only a viewport, and a target that size is refused up front and fails
- *  fast when forced. The fake stores no pixel, so a huge size costs nothing to hold. */
+/** A window past any GPU is only a viewport, and a target that size stops the service with an
+ *  error. The fake stores no pixel, so a huge size costs nothing to hold. */
 void huge_sizes_fail_fast() {
-    test::FakeGpuDevice limited(kTypicalMaxSide), roomy(kUnlimitedSide);
-    const int fbw = fbw_for(kHugeWindow.w);
-    const sys::Size target = renderer::gs_target_size(uint32_t(fbw), kHugeWindow.h, kNativePercent);
-    CHECK(!fits(limited, target) && fits(roomy, target));
-    sys::GpuCommand create;
-    create.kind = sys::GpuCommand::Kind::CreateTarget;
-    create.target = test::kSceneTarget;
-    create.size = target;
-    sys::GpuCommandList list;
-    list.commands = {create};
+    test::FakeGpu limited(kTypicalMaxSide), roomy(kUnlimitedSide);
+    constexpr uint32_t kName = 1;
+    const sys::Size target =
+        renderer::gs_target_size(uint32_t(fbw_for(kHugeWindow.w)), kHugeWindow.h, kNativePercent);
+    const auto queue = [&] {
+        sys::GpuList list;
+        list.create_target(kName, target, true);
+        sys::gpu_enqueue(std::move(list));
+    };
+    queue();
     bool too_large = false;
     try {
-        limited.replay(list);
-    } catch (const std::length_error &) {
+        (void)sys::gpu_service(limited.api());
+    } catch (const std::runtime_error &) {
         too_large = true;
     }
     CHECK(too_large && limited.commands().empty());
-    roomy.replay(list);
-    CHECK(roomy.size_of(test::kSceneTarget).w == target.w && roomy.replays() == 1);
+    queue();
+    CHECK(sys::gpu_service(roomy.api()) == 1 && roomy.size_of(kName).width == target.w);
+    sys::GpuDisplay display;
+    display.target = kName;
+    display.source = {0, 0, target.w, target.h};
     const sys::Size window{kHugeWindow.w, kHugeWindow.h};
     for (const bool widescreen : {false, true}) {
         const sys::Rect dest = sys::fit_output(window, widescreen);
-        roomy.show({test::kSceneTarget, {0, 0, target.w, target.h}, 0, 0, 0}, dest, {}, nullptr);
-        CHECK(roomy.shows().back().dest.w == dest.w && roomy.shows().back().dest.h == dest.h);
+        sys::gpu_show(roomy.api(), display, window, {widescreen}, nullptr);
+        const MoTechGpuRect placed = roomy.shows().back().show.dest;
+        CHECK(placed.width == dest.w && placed.height == dest.h);
     }
-}
-
-/** Paints a marker square of side pixels at the corner pixel of a source rectangle. */
-void add_marker(sys::GpuCommandList &list, sys::Size target, test::Corners at, test::Tint tint) {
-    sys::GpuPipeline pipeline;
-    pipeline.scissor = {0, 0, target.w, target.h};
-    test::draw_quad(list, pipeline, at, tint, 0.5f);
-}
-
-/** The last pixel of the last line of an odd display lands on the corner of an output of the same
- *  size, at the scale the target was drawn in, and so does the first. */
-void corner_pixel_lands(SizeCase s, int percent) {
-    const sys::Size target = renderer::gs_target_size(uint32_t(fbw_for(s.w)), s.h, percent);
-    const sys::Rect source{0, 0, s.w * percent / kNativePercent, s.h * percent / kNativePercent};
-    const float side = float(percent) / float(kNativePercent);
-    sys::GpuCommand create;
-    create.kind = sys::GpuCommand::Kind::CreateTarget;
-    create.target = test::kSceneTarget;
-    create.size = target;
-    sys::GpuCommand pass;
-    pass.kind = sys::GpuCommand::Kind::Pass;
-    pass.pass.color = test::kSceneTarget;
-    pass.pass.clear_color = test::kSceneBlack;
-    sys::GpuCommandList list;
-    list.commands = {create, pass};
-    const test::Tint red{1.99f, 0, 0, 1.0f}, green{0, 1.99f, 0, 1.0f};
-    add_marker(list, target, {0, 0, side, side}, red);
-    add_marker(list, target,
-               {float(source.w) - side, float(source.h) - side, float(source.w), float(source.h)},
-               green);
-    sys::SoftGpuDevice device;
-    device.replay(list);
-    device.set_output({s.w, s.h});
-    device.show({test::kSceneTarget, source, 0, 0, 0}, sys::fit_output({s.w, s.h}, false), {},
-                nullptr);
-    const auto &canvas = device.canvas();
-    CHECK(canvas.size() == size_t(s.w) * size_t(s.h));
-    CHECK(canvas.front() == 0xFF0000FFu && canvas.back() == 0xFF00FF00u);
 }
 
 /** Totals one run: the lists that reached the device and the pictures it showed. */
@@ -244,25 +205,24 @@ struct Counts {
  *  tick, the queue replayed at every present, and a show for each field the cap admits and for
  *  each extra present the unlocked rate fits inside the tick. */
 Counts run_ticks(const TsOptions &options, bool pal, uint64_t ticks) {
-    test::FakeGpuDevice fake(kTypicalMaxSide);
+    test::FakeGpu fake(kTypicalMaxSide);
     renderer::FramePacer pacer;
     const int present_hz =
         sys::unlocked_present_hz(options.unlock != 0, options.cap_policy, options.cap_hz);
-    const sys::Rect dest{0, 0, 1, 1};
     for (uint64_t tick = 0; tick < ticks; ++tick) {
         const uint64_t start = sys::tick_start_ns(tick, pal);
         const uint64_t length = sys::tick_start_ns(tick + 1, pal) - start;
         sys::gpu_enqueue({});
-        (void)sys::gpu_service(fake);
+        (void)sys::gpu_service(fake.api());
         if (!pacer.due(start, options)) {
             continue;
         }
-        fake.show({}, dest, {}, nullptr);
+        sys::gpu_show(fake.api(), {}, {1, 1}, {}, nullptr);
         uint64_t last = start;
         while (const uint64_t next =
                    sys::next_extra_present_ns(start, length, last, present_hz, 0)) {
-            (void)sys::gpu_service(fake);
-            fake.show({}, dest, {}, nullptr);
+            (void)sys::gpu_service(fake.api());
+            sys::gpu_show(fake.api(), {}, {1, 1}, {}, nullptr);
             last = next;
         }
     }
@@ -320,15 +280,8 @@ void unlocked_rates() {
 } // namespace
 
 /** Runs every case inside the budget. */
-int main(int argc, char **argv) {
+int main() {
     test_begin();
-    if (argc > 1 && std::string_view(argv[1]) == "heavy") {
-        // The soft device shows whole odd outputs pixel by pixel, which no unit budget holds.
-        test_disarm();
-        corner_pixel_lands(kGsDisplays[0], kNativePercent);
-        corner_pixel_lands(kGsDisplays[1], kDoubledPercent);
-        return test_finish();
-    }
     target_size_matrix();
     fit_output_matrix();
     bridge_display_matrix();

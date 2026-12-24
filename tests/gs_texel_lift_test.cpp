@@ -39,11 +39,11 @@ namespace sys = dfs::sys;
 namespace {
 // The device the cases replay on. It serves readbacks with zeros and answers the wait hook, so a
 // transfer that reads target pages cannot deadlock the raster thread against the test thread.
-dfs::test::FakeGpuDevice g_device(16384);
+dfs::test::FakeGpu g_device;
 
 /** The wait hook of the producer: replays whatever the bridge queued. */
 void serve_device() {
-    sys::gpu_service(g_device);
+    sys::gpu_service(g_device.api());
 }
 
 void reg(int id, uint64_t value) {
@@ -64,7 +64,7 @@ constexpr int kTextured = (1 << 4) | (1 << 8); // TME and FST
 void target(int psm = PSMCT32) {
     dfs::gs::drain();
     renderer::gs_gpu_reset();
-    sys::gpu_service(g_device);
+    sys::gpu_service(g_device.api());
     std::memset(gs_reg, 0, sizeof gs_reg);
     std::memset(gs_vram, 0, 4 * 1024 * 1024);
     gs_vram_mark_all();

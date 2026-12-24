@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/** The one host display seam. SDL, Android and the headless soft canvas each implement it. */
+/** The one host display seam. SDL and Android each implement it. */
 #pragma once
 #include "sys_gpu.h"
 #include "sys_overlay.h"
@@ -30,8 +30,8 @@ inline Presenter *&replacement_presenter() {
     static Presenter *replacement = nullptr;
     return replacement;
 }
-/** Replaces the presenter of the process with another, so a test can run the present loop against
- *  the soft canvas. Null puts the host presenter back. */
+/** Replaces the presenter of the process with another, so a test can run the present loop without
+ *  a window. Null puts the host presenter back. */
 inline void install_presenter(Presenter *replacement) {
     replacement_presenter() = replacement;
 }

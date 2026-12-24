@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/** The EGL end of the Android GPU: one ES 3.0 context for the whole process, a window surface that
- *  comes and goes, and a stand in pbuffer while the window is away. */
-#include "sys_gpu_gl.h"
+#include "sys_egl.h"
 #include <EGL/egl.h>
 #include <android/native_window.h>
 #include <dlfcn.h>
@@ -27,11 +25,11 @@ constexpr EGLint kSwapInterval = 1;
 void *g_library = nullptr;
 
 /** Finds a GL function by name in the linked library, else through EGL for extensions. */
-void *load_symbol(const char *name) {
+MoTechGlFn find_function(void *, const char *name) {
     if (void *found = dlsym(g_library, name)) {
-        return found;
+        return reinterpret_cast<MoTechGlFn>(found);
     }
-    return reinterpret_cast<void *>(eglGetProcAddress(name));
+    return eglGetProcAddress(name);
 }
 
 /** Fails fast with a step name when an EGL call returned false. */
@@ -50,10 +48,10 @@ struct EglHost::Impl {
     EGLSurface stand_in = EGL_NO_SURFACE;
     EGLSurface surface = EGL_NO_SURFACE;
     ANativeWindow *window = nullptr;
-    GlApi api;
+    bool swapped = true;
 };
 
-/** Brings up EGL, makes the stand in current and loads the GL functions. */
+/** Brings up EGL, makes the stand in current and opens the GL library. */
 EglHost::EglHost() : impl_(std::make_unique<Impl>()) {
     Impl &e = *impl_;
     e.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -77,7 +75,6 @@ EglHost::EglHost() : impl_(std::make_unique<Impl>()) {
             "make the context current");
     g_library = dlopen(kGlLibrary, RTLD_NOW);
     require(g_library != nullptr, "open the GL library");
-    e.api = GlApi::load(load_symbol, GlProfile::Es30);
 }
 
 /** Destroys the surfaces and the context. */
@@ -131,16 +128,30 @@ Size EglHost::output() const {
     return {width, height};
 }
 
-/** Swaps the window surface and fails fast when the surface was lost. */
+/** Swaps the window surface and remembers when the surface was lost. */
 void EglHost::swap() {
     Impl &e = *impl_;
-    if (e.surface != EGL_NO_SURFACE) {
-        require(eglSwapBuffers(e.display, e.surface), "swap the window surface");
-    }
+    e.swapped = e.surface == EGL_NO_SURFACE || eglSwapBuffers(e.display, e.surface);
 }
 
-/** Reads the GL function table. */
-const GlApi &EglHost::api() const {
-    return impl_->api;
+/** Fails fast when the last swap lost its surface. */
+void EglHost::require_shown() const {
+    require(impl_->swapped, "swap the window surface");
+}
+
+/** Builds the table of this host. */
+MoTechGlHost EglHost::table() {
+    MoTechGlHost host{};
+    host.table = MOTECH_TABLE_HEADER(MoTechGlHost);
+    host.self = this;
+    host.profile = MOTECH_GL_ES_30;
+    host.load = find_function;
+    host.output_size = [](void *self, int32_t *width, int32_t *height) {
+        const Size size = static_cast<const EglHost *>(self)->output();
+        *width = size.w;
+        *height = size.h;
+    };
+    host.swap = [](void *self) { static_cast<EglHost *>(self)->swap(); };
+    return host;
 }
 } // namespace dfs::sys

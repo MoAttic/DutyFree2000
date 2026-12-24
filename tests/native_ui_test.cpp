@@ -3,6 +3,8 @@
 // distance field font texture, layout parity with what the menu code draws, and GPU overlay
 // submission with no CPU framebuffer in the path.
 #include "dfs_check.h"
+#include "fakes/fake_gpu.h"
+#include "fakes/soft_gpu.h"
 #include "renderer/r_native.h"
 #include "renderer/r_ui.h"
 #include "sys/sys_overlay.h"
@@ -11,7 +13,6 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
-#include <map>
 #include <optional>
 #include <span>
 #include <vector>
@@ -66,32 +67,6 @@ struct Fake : OptionsSettings {
     std::string request(const TsOptions &next) override {
         value = next;
         return {};
-    }
-};
-
-// A GPU stand in that keeps what the painter hands it and never sees a pixel of the frame.
-struct FakeGpu final : sys::OverlayDevice {
-    std::map<uint64_t, sys::Size> textures;
-    int uploads = 0, draws = 0;
-    size_t vertices = 0;
-    bool refuse = false;
-    float spread = -1.f;
-    std::vector<sys::OverlayVertex> last;
-    bool has(uint64_t key) const override {
-        return textures.count(key) != 0;
-    }
-    bool upload(uint64_t key, sys::Size size, const uint32_t *texels, bool) override {
-        if (refuse || !texels)
-            return false;
-        ++uploads;
-        textures[key] = size;
-        return true;
-    }
-    void draw(uint64_t, float field_spread, std::span<const sys::OverlayVertex> v) override {
-        ++draws;
-        spread = field_spread;
-        vertices += v.size();
-        last.assign(v.begin(), v.end());
     }
 };
 
@@ -259,8 +234,8 @@ static void hud_scales_with_the_output() {
     const sys::Size view{1337, 777};
     NativeQuadSink sink(view);
     MenuRenderer{sink}.fps_hud(view, 984);
-    std::vector<uint32_t> canvas(size_t(view.w) * size_t(view.h), 0xff000000u);
-    assert(composite_soft(overlay_frame(sink.submit(), view), canvas.data(), view) > 0);
+    const sys::OverlayFrame hud = overlay_frame(sink.submit(), view);
+    const std::vector<uint32_t> canvas = dfs::test::SoftGpu().show({}, view, {}, &hud);
     const auto ink = std::count(canvas.begin(), canvas.end(), 0xffd8f0f4u);
     const auto black = std::count(canvas.begin(), canvas.end(), 0xff000000u);
     const auto edge = std::ptrdiff_t(canvas.size()) - ink - black;
@@ -335,45 +310,22 @@ static void gpu_overlay_submission() {
     assert(frame.runs[0].field_spread == float(MOTECH_FONT_SDF_SPREAD));
     assert(frame.runs[0].quads[0].u1 > frame.runs[0].quads[0].u0);
 
-    // The CPU frame is never handed to the painter. Its pixels stay as the game left them.
-    const std::vector<uint32_t> cpu_frame(view.w * view.h, 0xff123456u);
-    auto cpu_copy = cpu_frame;
-    FakeGpu gpu;
-    sys::OverlayPainter painter(gpu);
-    assert(painter.draw(frame, {0, 0, 640, 480}) == 1);
-    assert(gpu.uploads == 1 && gpu.draws == 1 && gpu.vertices == quads * 6 && gpu.spread == 3.f);
-    // The design space is placed over the target: a 320 wide quad column lands twice as far on a
-    // 640 output.
-    const auto &first = frame.runs[0].quads[0];
-    assert(gpu.last[0].x == first.x * 2.f && gpu.last[0].y == first.y * 2.f);
-    assert(gpu.last[2].x == (first.x + first.width) * 2.f &&
-           gpu.last[2].y == (first.y + first.height) * 2.f);
-    // The next frames reuse the cached texture and upload nothing.
-    for (int i = 0; i < 5; ++i)
-        painter.draw(frame, {0, 0, 640, 480});
-    assert(gpu.uploads == 1 && gpu.draws == 6);
-    // A letterboxed target offsets and scales the same quads.
-    painter.draw(frame, {0, 30, 320, 180});
-    assert(gpu.last[0].y == 30.f + first.y * 0.75f);
-    // A device that lost its context uploads again. One that cannot upload skips the run and draws
-    // no pixels.
-    FakeGpu fresh;
-    sys::OverlayPainter again(fresh);
-    again.draw(frame, {0, 0, 320, 240});
-    assert(fresh.uploads == 1);
-    FakeGpu refusing;
-    refusing.refuse = true;
-    assert(sys::OverlayPainter(refusing).draw(frame, {0, 0, 320, 240}) == 0 && refusing.draws == 0);
-    // An empty frame or target draws nothing.
-    assert(sys::OverlayPainter(gpu).draw(sys::OverlayFrame{}, {0, 0, 320, 240}) == 0);
-    assert(sys::OverlayPainter(gpu).draw(frame, {0, 0, 0, 0}) == 0);
-    assert(cpu_frame == cpu_copy);
-    // The software fallback rasterizes the same frame for a host with no GPU. Pixels outside the
-    // quads stay put.
-    std::vector<uint32_t> soft(view.w * view.h, 0xff123456u);
-    assert(composite_soft(frame, soft.data(), view) > 0);
-    assert(soft[0] == 0xff123456u && soft != cpu_frame);
-    assert(composite_soft(sys::OverlayFrame{}, soft.data(), view) == 0);
+    // The device gets the quads of the frame as they are, with the spread of the field.
+    dfs::test::FakeGpu fake;
+    sys::gpu_show(fake.api(), {}, {640, 480}, {}, &frame);
+    const auto &shown = fake.shows()[0];
+    assert(shown.runs.size() == 1 && shown.quads[0].size() == quads);
+    assert(shown.runs[0].key == frame.runs[0].key && shown.runs[0].field_spread == 3.f);
+    assert(shown.show.design_width == 320 && shown.show.dest.width == 640);
+    // The software device draws it, sharper on the larger output, and leaves the rest black.
+    dfs::test::SoftGpu soft;
+    const auto small = soft.show({}, view, {}, &frame);
+    const auto large = soft.show({}, {640, 480}, {}, &frame);
+    const auto lit = [](const std::vector<uint32_t> &pixels) {
+        return std::count_if(pixels.begin(), pixels.end(),
+                             [](uint32_t pixel) { return pixel != 0xff000000u; });
+    };
+    assert(lit(small) > 0 && lit(large) > 3 * lit(small) && large.back() == 0xff000000u);
     registry_clear();
 }
 

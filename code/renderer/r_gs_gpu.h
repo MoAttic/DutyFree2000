@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The renderer bridge between the GS decode and the GPU. The shim fills one GsDraw per kicked
  *  primitive and hands it here. The bridge owns the targets, the texture cache and the recording of
- *  GpuCommandList items, and the renderer never includes a shim header. Every base pointer in this
+ *  device lists, and the renderer never includes a shim header. Every base pointer in this
  *  header is in GS blocks of 64 words, the unit of BITBLTBUF and TEX0, so a FRAME or ZBUF page
  *  number is multiplied by 32 before it reaches the bridge. */
 #pragma once
@@ -108,11 +108,11 @@ const GsGpuCounters &gs_gpu_counters();
 void gs_gpu_report(std::FILE *out);
 
 /** Folds ALPHA and PABE into one blend. An empty result is a combination the GPU cannot express. */
-std::optional<sys::GpuBlend> gs_blend(const GsPixelState &state);
+std::optional<MoTechGpuBlend> gs_blend(const GsPixelState &state);
 /** Maps TEST ATST to the alpha test compare. */
-sys::GpuCompare gs_alpha_compare(int atst);
+MoTechGpuCompare gs_alpha_compare(int atst);
 /** Maps TEST ZTST to the depth compare. */
-sys::GpuCompare gs_depth_compare(int ztst);
+MoTechGpuCompare gs_depth_compare(int ztst);
 /** Sizes a target: fbw times 64 wide and rows high, each times the percent, each at least one. */
 sys::Size gs_target_size(uint32_t fbw, int rows, int scale_percent);
 /** Places the display rectangle in target pixels at a scale percent. */

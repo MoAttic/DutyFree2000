@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_display_modes.h"
-#include "sys_gl_api.h"
 #include "sys_gpu.h"
-#include "sys_gpu_gl.h"
 #include "sys_overlay.h"
 #include "sys_presenter.h"
 #include "sys_public.h"
@@ -25,7 +23,7 @@ constexpr const char *kWindowTitle = "DutyFree2000";
 
 SDL_Window *g_win;
 SDL_GLContext g_context;
-GlDevice *g_device;
+const MoTechGpuApi *g_device;
 
 /** The window state saved before a mode change, so a failed change can be undone. */
 struct DisplaySnapshot {
@@ -47,8 +45,8 @@ std::string closest_mode(Size size, bool exact, SDL_DisplayMode &closest) {
 }
 
 /** Creates a window that can hold a context of the profile. */
-SDL_Window *create_window(Size size, GlProfile profile) {
-    const bool es = profile == GlProfile::Es30;
+SDL_Window *create_window(Size size, MoTechGlProfile profile) {
+    const bool es = profile == MOTECH_GL_ES_30;
     SDL_GL_ResetAttributes();
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,
                         es ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
@@ -68,7 +66,7 @@ SDL_Window *create_window(Size size, GlProfile profile) {
 }
 
 /** Opens a window and a context of the profile, leaving both open on success. */
-bool open_profile(Size size, GlProfile profile, std::string &error) {
+bool open_profile(Size size, MoTechGlProfile profile, std::string &error) {
     g_win = create_window(size, profile);
     if (g_win) {
         g_context = SDL_GL_CreateContext(g_win);
@@ -90,16 +88,26 @@ bool mouse_captured() {
     return SDL_GetWindowRelativeMouseMode(g_win);
 }
 
-/** Hands a GL function name to SDL and returns its address. */
-void *load_gl(const char *name) {
-    return reinterpret_cast<void *>(SDL_GL_GetProcAddress(name));
-}
-
 /** Reads the drawable size of the window in pixels. */
 Size drawable_size() {
     Size size{};
     SDL_GetWindowSizeInPixels(g_win, &size.w, &size.h);
     return size;
+}
+
+/** What the device needs from the window: the GL functions, the drawable size and the swap. */
+MoTechGlHost window_host(MoTechGlProfile profile) {
+    MoTechGlHost host{};
+    host.table = MOTECH_TABLE_HEADER(MoTechGlHost);
+    host.profile = profile;
+    host.load = [](void *, const char *name) { return SDL_GL_GetProcAddress(name); };
+    host.output_size = [](void *, int32_t *width, int32_t *height) {
+        const Size size = drawable_size();
+        *width = size.w;
+        *height = size.h;
+    };
+    host.swap = [](void *) { SDL_GL_SwapWindow(g_win); };
+    return host;
 }
 
 /** Runs the queued lists when the guest thread waits on the raster thread, so a readback served
@@ -120,7 +128,7 @@ class SdlPresenter final : public Presenter {
         const uint64_t start = monotonic_ns();
         (void)gpu_service(*g_device);
         const Size out = drawable_size();
-        g_device->show(display, fit_output(out, placement.widescreen), placement, overlay);
+        gpu_show(*g_device, display, out, placement, overlay);
         last_present_ns_ = monotonic_ns() - start;
         NativeInput input;
         input.output = out;
@@ -136,7 +144,7 @@ class SdlPresenter final : public Presenter {
     }
     /** Reports the GPU time of the last finished present. */
     std::optional<uint64_t> last_gpu_ns() const override {
-        return g_device ? g_device->last_gpu_ns() : std::nullopt;
+        return g_device ? gpu_time(*g_device) : std::nullopt;
     }
 
   private:
@@ -167,18 +175,17 @@ void open_window(Size size) {
         throw std::runtime_error(SDL_GetError());
     }
     std::string error;
-    GlProfile profile = GlProfile::Es30;
+    MoTechGlProfile profile = MOTECH_GL_ES_30;
     if (!open_profile(size, profile, error)) {
-        profile = GlProfile::Core33;
+        profile = MOTECH_GL_CORE_33;
         if (!open_profile(size, profile, error)) {
             throw std::runtime_error("No OpenGL ES 3.0 or OpenGL 3.3 context: " + error);
         }
     }
-    const GlApi api = GlApi::load(load_gl, profile);
-    GlHost host{[] { return drawable_size(); }, [] { SDL_GL_SwapWindow(g_win); }};
     // Kept for the life of the process: SDL tears the context down after static destructors would
     // run.
-    g_device = new GlDevice(api, std::move(host));
+    static MoTechGpuGl *const device = create_gl_device(window_host(profile)).release();
+    g_device = motech_gpu_gl_api(device);
     set_gpu_wait_hook(service_from_wait);
     cursor(false);
 }

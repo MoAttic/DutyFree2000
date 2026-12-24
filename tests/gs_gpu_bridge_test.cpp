@@ -5,7 +5,6 @@
 // and the list per tick under each present rate. No pixel is stored anywhere.
 #include "dfs_check.h"
 #include "fakes/fake_gpu.h"
-#include "gpu_recorder.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_native.h"
 #include "sys/sys_time.h"
@@ -17,24 +16,22 @@
 
 using namespace dfs;
 using namespace dfs::renderer;
-using sys::GpuBlendEquation;
-using sys::GpuBlendFactor;
-using sys::GpuCommand;
-using sys::GpuCompare;
 
 namespace {
 /** The device every enqueue serves at once, so a test reads what the device thread would see. */
-sys::GpuDevice *g_device = nullptr;
-test::RecordingGpu g_record;
+test::FakeGpu g_record;
+test::FakeGpu *g_device = nullptr;
 void serve() {
     if (g_device) {
-        (void)sys::gpu_service(*g_device);
+        (void)sys::gpu_service(g_device->api());
     }
 }
 
 /** The GS blend terms and the C factors by their register values. */
 constexpr int kCs = 0, kCd = 1, kZero = 2;
 constexpr int kAs = 0, kAd = 1, kFix = 2;
+/** The bits of the color mask a case looks at. */
+constexpr uint32_t kBlueBit = 4, kAlphaBit = 8, kEveryBit = 15;
 
 /** Says whether the call throws. */
 bool throws(const std::function<void()> &call) {
@@ -47,7 +44,7 @@ bool throws(const std::function<void()> &call) {
 }
 
 /** Starts a scene: drops every object and starts the recording over. */
-void fresh(sys::GpuDevice &device = g_record) {
+void fresh(test::FakeGpu &device = g_record) {
     g_device = &g_record;
     gs_gpu_set_scale_percent(sys::kRenderScaleNativePercent);
     registry_clear();
@@ -120,73 +117,47 @@ sys::GpuDisplay show_field(const GsTarget &t, int w, int h) {
     return out;
 }
 
-/** Collects the commands of one kind from everything recorded. */
-std::vector<GpuCommand> commands_of(GpuCommand::Kind kind) {
-    std::vector<GpuCommand> out;
-    for (const auto &list : g_record.lists) {
-        for (const auto &c : list.commands) {
-            if (c.kind == kind) {
-                out.push_back(c);
-            }
-        }
-    }
-    return out;
-}
-
-/** Collects the commands of one kind the fake device replayed. */
-std::vector<GpuCommand> commands_of_fake(const test::FakeGpuDevice &fake, GpuCommand::Kind kind) {
-    std::vector<GpuCommand> out;
-    for (const auto &c : fake.commands()) {
-        if (c.kind == kind) {
-            out.push_back(c);
-        }
-    }
-    return out;
-}
-
 /** Where a blend factor symbol lands for a C term. */
-GpuBlendFactor factor(char symbol, int c) {
+MoTechGpuBlendFactor factor(char symbol, int c) {
     const bool inverse = symbol == 'N';
-    switch (symbol) {
-    case 'Z':
-        return GpuBlendFactor::Zero;
-    case '1':
-        return GpuBlendFactor::One;
-    default:
-        break;
+    if (symbol == 'Z') {
+        return MOTECH_GPU_FACTOR_ZERO;
+    }
+    if (symbol == '1') {
+        return MOTECH_GPU_FACTOR_ONE;
     }
     if (c == kAs) {
-        return inverse ? GpuBlendFactor::OneMinusSourceAlpha : GpuBlendFactor::SourceAlpha;
+        return inverse ? MOTECH_GPU_FACTOR_ONE_MINUS_SOURCE_ALPHA : MOTECH_GPU_FACTOR_SOURCE_ALPHA;
     }
     if (c == kAd) {
-        return inverse ? GpuBlendFactor::OneMinusDestinationAlpha
-                       : GpuBlendFactor::DestinationAlpha;
+        return inverse ? MOTECH_GPU_FACTOR_ONE_MINUS_DESTINATION_ALPHA
+                       : MOTECH_GPU_FACTOR_DESTINATION_ALPHA;
     }
-    return inverse ? GpuBlendFactor::OneMinusConstant : GpuBlendFactor::Constant;
+    return inverse ? MOTECH_GPU_FACTOR_ONE_MINUS_CONSTANT : MOTECH_GPU_FACTOR_CONSTANT;
 }
 
 /** One row of the blend table: A, B, D, the equation and the two factors as symbols, C for the
  *  factor, N for one minus it, 1 for one and Z for zero. */
 struct BlendRow {
     int a, b, d;
-    GpuBlendEquation equation;
+    MoTechGpuBlendEquation equation;
     char source, destination;
 };
 
 void blend_table() {
     const BlendRow rows[] = {
-        {kCs, kCd, kCd, GpuBlendEquation::Add, 'C', 'N'},
-        {kCs, kZero, kCd, GpuBlendEquation::Add, 'C', '1'},
-        {kZero, kCd, kCd, GpuBlendEquation::Add, 'Z', 'N'},
-        {kCs, kCd, kZero, GpuBlendEquation::Subtract, 'C', 'C'},
-        {kCd, kCs, kZero, GpuBlendEquation::ReverseSubtract, 'C', 'C'},
-        {kZero, kCs, kCd, GpuBlendEquation::ReverseSubtract, 'C', '1'},
-        {kZero, kCd, kCs, GpuBlendEquation::Subtract, '1', 'C'},
-        {kCd, kZero, kCs, GpuBlendEquation::Add, '1', 'C'},
-        {kCd, kCs, kCs, GpuBlendEquation::Add, 'N', 'C'},
-        {kZero, kCs, kCs, GpuBlendEquation::Add, 'N', 'Z'},
-        {kCd, kZero, kZero, GpuBlendEquation::Add, 'Z', 'C'},
-        {kCs, kZero, kZero, GpuBlendEquation::Add, 'C', 'Z'},
+        {kCs, kCd, kCd, MOTECH_GPU_BLEND_ADD, 'C', 'N'},
+        {kCs, kZero, kCd, MOTECH_GPU_BLEND_ADD, 'C', '1'},
+        {kZero, kCd, kCd, MOTECH_GPU_BLEND_ADD, 'Z', 'N'},
+        {kCs, kCd, kZero, MOTECH_GPU_BLEND_SUBTRACT, 'C', 'C'},
+        {kCd, kCs, kZero, MOTECH_GPU_BLEND_REVERSE_SUBTRACT, 'C', 'C'},
+        {kZero, kCs, kCd, MOTECH_GPU_BLEND_REVERSE_SUBTRACT, 'C', '1'},
+        {kZero, kCd, kCs, MOTECH_GPU_BLEND_SUBTRACT, '1', 'C'},
+        {kCd, kZero, kCs, MOTECH_GPU_BLEND_ADD, '1', 'C'},
+        {kCd, kCs, kCs, MOTECH_GPU_BLEND_ADD, 'N', 'C'},
+        {kZero, kCs, kCs, MOTECH_GPU_BLEND_ADD, 'N', 'Z'},
+        {kCd, kZero, kZero, MOTECH_GPU_BLEND_ADD, 'Z', 'C'},
+        {kCs, kZero, kZero, MOTECH_GPU_BLEND_ADD, 'C', 'Z'},
     };
     for (int c : {kAs, kAd, kFix}) {
         for (const BlendRow &row : rows) {
@@ -211,11 +182,11 @@ void blend_table() {
         same.ab_d = kCs;
         CHECK(gs_blend(same) && !gs_blend(same)->enabled);
         same.ab_d = kCd;
-        CHECK(gs_blend(same)->destination == GpuBlendFactor::One &&
-              gs_blend(same)->source == GpuBlendFactor::Zero);
+        CHECK(gs_blend(same)->destination == MOTECH_GPU_FACTOR_ONE &&
+              gs_blend(same)->source == MOTECH_GPU_FACTOR_ZERO);
         same.ab_d = kZero;
-        CHECK(gs_blend(same)->source == GpuBlendFactor::Zero &&
-              gs_blend(same)->destination == GpuBlendFactor::Zero);
+        CHECK(gs_blend(same)->source == MOTECH_GPU_FACTOR_ZERO &&
+              gs_blend(same)->destination == MOTECH_GPU_FACTOR_ZERO);
         // A zero minus a color is zero after the clamp.
         for (int b : {kCs, kCd}) {
             GsPixelState zero = plain();
@@ -224,8 +195,8 @@ void blend_table() {
             zero.ab_a = kZero;
             zero.ab_b = b;
             zero.ab_d = kZero;
-            CHECK(gs_blend(zero)->source == GpuBlendFactor::Zero &&
-                  gs_blend(zero)->destination == GpuBlendFactor::Zero);
+            CHECK(gs_blend(zero)->source == MOTECH_GPU_FACTOR_ZERO &&
+                  gs_blend(zero)->destination == MOTECH_GPU_FACTOR_ZERO);
         }
         // Destination in A and D against a source in B cannot be written.
         for (int b : {kCs, kZero}) {
@@ -263,16 +234,18 @@ void blend_table() {
 }
 
 void compare_tables() {
-    const GpuCompare alpha[] = {
-        GpuCompare::Never, GpuCompare::Always,       GpuCompare::Less,    GpuCompare::LessEqual,
-        GpuCompare::Equal, GpuCompare::GreaterEqual, GpuCompare::Greater, GpuCompare::NotEqual};
+    const MoTechGpuCompare alpha[] = {MOTECH_GPU_COMPARE_NEVER,   MOTECH_GPU_COMPARE_ALWAYS,
+                                      MOTECH_GPU_COMPARE_LESS,    MOTECH_GPU_COMPARE_LESS_EQUAL,
+                                      MOTECH_GPU_COMPARE_EQUAL,   MOTECH_GPU_COMPARE_GREATER_EQUAL,
+                                      MOTECH_GPU_COMPARE_GREATER, MOTECH_GPU_COMPARE_NOT_EQUAL};
     for (int mode = 0; mode < 8; ++mode) {
         CHECK(gs_alpha_compare(mode) == alpha[mode]);
     }
     CHECK(throws([] { (void)gs_alpha_compare(8); }) && throws([] { (void)gs_alpha_compare(-1); }));
-    CHECK(gs_depth_compare(0) == GpuCompare::Never && gs_depth_compare(1) == GpuCompare::Always);
-    CHECK(gs_depth_compare(2) == GpuCompare::GreaterEqual &&
-          gs_depth_compare(3) == GpuCompare::Greater);
+    CHECK(gs_depth_compare(0) == MOTECH_GPU_COMPARE_NEVER &&
+          gs_depth_compare(1) == MOTECH_GPU_COMPARE_ALWAYS);
+    CHECK(gs_depth_compare(2) == MOTECH_GPU_COMPARE_GREATER_EQUAL &&
+          gs_depth_compare(3) == MOTECH_GPU_COMPARE_GREATER);
     CHECK(throws([] { (void)gs_depth_compare(4); }));
 }
 
@@ -297,14 +270,15 @@ void target_sizes() {
         const GsTarget t = make_target();
         gs_gpu_draw(sprite(t, 10, 10, 20, 20, plain()));
         (void)show_field(t, 640, 448);
-        const auto created = commands_of(GpuCommand::Kind::CreateTarget);
-        CHECK(created.size() == 1 && created[0].with_depth);
+        const auto created = g_record.of(MOTECH_GPU_CREATE_TARGET);
+        CHECK(created.size() == 1 && created[0].as.target.with_depth);
         // The target is made as tall as the draw reaches, and the display grows it to its rows.
-        CHECK(created[0].size.w == 640 * percent / 100 && created[0].size.h == 20 * percent / 100);
-        const auto shown = commands_of(GpuCommand::Kind::ResizeTarget);
-        CHECK(shown.size() == 1 && shown[0].size.h == 448 * percent / 100);
+        CHECK(created[0].as.target.width == 640 * percent / 100 &&
+              created[0].as.target.height == 20 * percent / 100);
+        const auto shown = g_record.of(MOTECH_GPU_RESIZE_TARGET);
+        CHECK(shown.size() == 1 && shown[0].as.target.height == 448 * percent / 100);
         const auto draws = g_record.draws();
-        CHECK(draws.size() == 1 && draws[0].pipeline.scissor.w == 640 * percent / 100);
+        CHECK(draws.size() == 1 && draws[0].pipeline.scissor.width == 640 * percent / 100);
         CHECK(draws[0].vertices.size() == 6 &&
               draws[0].vertices[0].x == 10.0f * float(percent) / 100.0f);
     }
@@ -316,16 +290,17 @@ void target_sizes() {
     gs_gpu_set_scale_percent(200);
     gs_gpu_draw(sprite(t, 0, 0, 8, 8, plain()));
     (void)show_field(t, 640, 448);
-    const auto resized = commands_of(GpuCommand::Kind::ResizeTarget);
+    const auto resized = g_record.of(MOTECH_GPU_RESIZE_TARGET);
     // One resize for the scale, one for the rows the display shows.
-    CHECK(resized.size() == 2 && resized[0].size.w == 1280 && resized[1].size.h == 896);
-    CHECK(commands_of(GpuCommand::Kind::CreateTarget).size() == 1);
+    CHECK(resized.size() == 2 && resized[0].as.target.width == 1280 &&
+          resized[1].as.target.height == 896);
+    CHECK(g_record.of(MOTECH_GPU_CREATE_TARGET).size() == 1);
 }
 
 /** One display at a size: the target is the width in whole 64 pixel units and the source rectangle
  *  lands at the scale. */
 void display_at(uint32_t fbw, int w, int h) {
-    test::FakeGpuDevice fake(16384);
+    test::FakeGpu fake;
     g_device = &g_record;
     gs_gpu_set_scale_percent(sys::kRenderScaleNativePercent);
     registry_clear();
@@ -344,11 +319,13 @@ void display_at(uint32_t fbw, int w, int h) {
         CHECK(out.source.x + out.source.w <= size.w && out.source.y + out.source.h <= size.h);
         if (percent == 100) {
             // The device holds the width in whole 64 pixel units, at the height of the display.
-            CHECK(fake.size_of(out.target).w == int(fbw) * 64 && fake.size_of(out.target).h == h);
+            CHECK(fake.size_of(out.target).width == int(fbw) * 64 &&
+                  fake.size_of(out.target).height == h);
         }
     }
-    const auto resized = commands_of_fake(fake, GpuCommand::Kind::ResizeTarget);
-    CHECK(resized.size() == 1 && resized[0].size.w == int(fbw) * 128 && resized[0].size.h == h * 2);
+    const auto resized = fake.of(MOTECH_GPU_RESIZE_TARGET);
+    CHECK(resized.size() == 1 && resized[0].as.target.width == int(fbw) * 128 &&
+          resized[0].as.target.height == h * 2);
     g_device = &g_record;
     gs_gpu_reset();
 }
@@ -359,19 +336,19 @@ void display_sizes() {
     // A display wider or taller than the GS address span is refused and records nothing.
     fresh();
     sys::GpuDisplay out;
-    const size_t before = g_record.lists.size();
+    const size_t before = g_record.replays();
     CHECK(!gs_gpu_present(GsDisplay{0, 63, 0, 0, 0, 4095, 776, false, 0}, out));
     CHECK(!gs_gpu_present(GsDisplay{0, 33, 0, 0, 0, 2049, 448, false, 0}, out));
     CHECK(!gs_gpu_present(GsDisplay{0, 10, 0, 0, 0, 640, 2049, false, 0}, out));
     CHECK(!gs_gpu_present(GsDisplay{0, 10, 0, 0, 0, 0, 448, false, 0}, out));
     CHECK(!gs_gpu_present(GsDisplay{0, 0, 0, 0, 0, 640, 448, false, 0}, out));
     CHECK(!gs_gpu_present(GsDisplay{0, 10, 0, -1, 0, 640, 448, false, 0}, out));
-    CHECK(g_record.lists.size() == before);
+    CHECK(g_record.replays() == before);
     // Two fields name each other when the guest draws fields.
     sys::GpuDisplay first, second;
     CHECK(gs_gpu_present(GsDisplay{0, 10, 0, 0, 0, 640, 448, true, 0}, first));
     CHECK(gs_gpu_present(GsDisplay{20, 10, 0, 0, 0, 640, 448, true, 1}, second));
-    CHECK(first.other_field == sys::kNoGpuName && second.other_field == first.target);
+    CHECK(first.other_field == MOTECH_GPU_NO_NAME && second.other_field == first.target);
     CHECK(second.parity == 1 && second.field == first.field + 1 && second.target != first.target);
 }
 
@@ -382,10 +359,10 @@ void clears_and_cache() {
     gs_gpu_draw(sprite(t, 0, 0, 640, 448, s, 0x20, 0x40, 0x60, 0x80));
     gs_gpu_draw(sprite(t, 8, 8, 24, 24, s));
     (void)show_field(t, 640, 448);
-    const auto passes = commands_of(GpuCommand::Kind::Pass);
-    CHECK(passes.size() == 1 && passes[0].pass.clear_color == 0x80604020u);
-    CHECK(passes[0].pass.clear_depth && *passes[0].pass.clear_depth == 0.0f);
-    CHECK(passes[0].pass.draws.size() == 1);
+    const auto passes = g_record.of(MOTECH_GPU_PASS);
+    CHECK(passes.size() == 1 && passes[0].as.pass.clear_color == 0x80604020u);
+    CHECK(passes[0].as.pass.clears_depth && passes[0].as.pass.clear_depth == 0.0f);
+    CHECK(passes[0].draws.size() == 1);
     CHECK(gs_gpu_counters().clears == 1 && gs_gpu_counters().passes == 1);
     CHECK(gs_gpu_counters().draws == 2 && gs_gpu_counters().sprites == 2);
 
@@ -409,8 +386,8 @@ void clears_and_cache() {
     gs_gpu_draw(textured);
     CHECK(gs_gpu_counters().texture_uploads == 3);
     (void)show_field(t, 640, 448);
-    CHECK(commands_of(GpuCommand::Kind::CreateTexture).size() == 3);
-    CHECK(commands_of(GpuCommand::Kind::DestroyTexture).size() == 2);
+    CHECK(g_record.of(MOTECH_GPU_CREATE_TEXTURE).size() == 3);
+    CHECK(g_record.of(MOTECH_GPU_DESTROY_TEXTURE).size() == 2);
     const auto draws = g_record.draws();
     CHECK(draws.size() == 5 &&
           draws[1].pipeline.sampler.texture == draws[2].pipeline.sampler.texture);
@@ -427,10 +404,11 @@ void clears_and_cache() {
     textured.texture = chain;
     gs_gpu_draw(textured);
     (void)show_field(t, 640, 448);
-    const auto created = commands_of(GpuCommand::Kind::CreateTexture);
-    CHECK(created.size() == 1 && created[0].levels == 2);
-    const auto uploads = commands_of(GpuCommand::Kind::UploadTexture);
-    CHECK(uploads.size() == 2 && uploads[0].level == 0 && uploads[1].level == 1);
+    const auto created = g_record.of(MOTECH_GPU_CREATE_TEXTURE);
+    CHECK(created.size() == 1 && created[0].as.texture.levels == 2);
+    const auto uploads = g_record.of(MOTECH_GPU_UPLOAD_TEXTURE);
+    CHECK(uploads.size() == 2 && uploads[0].as.upload.level == 0 &&
+          uploads[1].as.upload.level == 1);
     CHECK(g_record.draws()[0].pipeline.sampler.mip_linear);
 }
 
@@ -455,9 +433,10 @@ void target_pages() {
     gs_gpu_draw(read);
     CHECK(gs_gpu_counters().unsupported_texture == 1);
     (void)show_field(main, 640, 448);
-    const auto copies = commands_of(GpuCommand::Kind::CopyTargetToTexture);
-    CHECK(copies.size() == 2 && copies[0].rect.w == 64 && copies[0].rect.h == 64);
-    CHECK(commands_of(GpuCommand::Kind::Readback).empty());
+    const auto copies = g_record.of(MOTECH_GPU_COPY_TARGET);
+    CHECK(copies.size() == 2 && copies[0].as.copy.rect.width == 64 &&
+          copies[0].as.copy.rect.height == 64);
+    CHECK(g_record.of(MOTECH_GPU_READBACK).empty());
     CHECK(gs_gpu_target_covers(0, 0x2000, 10, {64, 64}) &&
           !gs_gpu_target_covers(0, 0x9000, 10, {64, 64}));
     // A guest write into target pages uploads, and a guest read needs a readback.
@@ -471,8 +450,9 @@ void target_pages() {
     const auto back = gs_gpu_vram_needed(0, 0x2000, 10, {0, 0, 16, 4});
     CHECK(back.size() == 64 && gs_gpu_counters().readbacks == 1);
     CHECK(gs_gpu_vram_needed(0, 0x9000, 10, {0, 0, 16, 4}).empty());
-    const auto uploaded = commands_of(GpuCommand::Kind::UploadTarget);
-    CHECK(uploaded.size() == 1 && uploaded[0].texels.size() == 64 && uploaded[0].rect.x == 4);
+    const auto uploaded = g_record.of(MOTECH_GPU_UPLOAD_TARGET);
+    CHECK(uploaded.size() == 1 && uploaded[0].pixels.size() == 64 &&
+          uploaded[0].as.upload.rect.x == 4);
 }
 
 void state_paths() {
@@ -490,16 +470,15 @@ void state_paths() {
         (void)show_field(t, 640, 448);
         const auto draws = g_record.draws();
         CHECK(draws.size() == (afail == 0 ? 1u : 2u));
-        CHECK(draws[0].pipeline.alpha_test.enabled &&
-              draws[0].pipeline.alpha_test.reference == 0.5f);
-        CHECK(draws[0].pipeline.alpha_test.compare == GpuCompare::GreaterEqual);
+        CHECK(draws[0].pipeline.alpha_test && draws[0].pipeline.alpha_reference == 0.5f);
+        CHECK(draws[0].pipeline.alpha_compare == MOTECH_GPU_COMPARE_GREATER_EQUAL);
         if (afail == 0) {
             continue;
         }
-        CHECK(draws[1].pipeline.alpha_test.compare == GpuCompare::Less);
-        CHECK(draws[1].pipeline.depth.write == (afail == 2));
-        const auto &mask = draws[1].pipeline.mask;
-        CHECK((mask.r || mask.g || mask.b || mask.a) == (afail != 2) && mask.a == (afail == 1));
+        CHECK(draws[1].pipeline.alpha_compare == MOTECH_GPU_COMPARE_LESS);
+        CHECK((draws[1].pipeline.depth_write != 0) == (afail == 2));
+        const uint32_t mask = draws[1].pipeline.color_mask;
+        CHECK((mask != 0) == (afail != 2) && ((mask & kAlphaBit) != 0) == (afail == 1));
     }
     // The depth test, the depth mask and the mask of whole channels.
     s = plain();
@@ -514,10 +493,10 @@ void state_paths() {
     gs_gpu_draw(sprite(masked, 1, 1, 9, 9, s));
     (void)show_field(t, 640, 448);
     const auto draws = g_record.draws();
-    CHECK(draws.size() == 2 && draws[0].pipeline.depth.test && draws[0].pipeline.depth.write);
-    CHECK(draws[0].pipeline.depth.compare == GpuCompare::GreaterEqual);
-    CHECK(!draws[0].pipeline.mask.b && draws[0].pipeline.mask.r && draws[0].pipeline.mask.a);
-    CHECK(!draws[1].pipeline.depth.write && draws[1].pipeline.mask.b);
+    CHECK(draws.size() == 2 && draws[0].pipeline.depth_test && draws[0].pipeline.depth_write);
+    CHECK(draws[0].pipeline.depth_compare == MOTECH_GPU_COMPARE_GREATER_EQUAL);
+    CHECK(draws[0].pipeline.color_mask == (kEveryBit & ~kBlueBit));
+    CHECK(!draws[1].pipeline.depth_write && draws[1].pipeline.color_mask == kEveryBit);
     CHECK(gs_gpu_counters().unsupported_mask == 1);
     // Fog, FBA and the features that are counted and drawn as if off.
     s = plain();
@@ -530,8 +509,9 @@ void state_paths() {
     gs_gpu_draw(sprite(t, 1, 1, 9, 9, s));
     (void)show_field(t, 640, 448);
     const auto last = g_record.draws();
-    CHECK(last.size() == 1 && last[0].pipeline.fog && last[0].pipeline.force_alpha_bit);
-    CHECK(last[0].pipeline.fog_color[0] == 0x40 / 128.0f && last[0].pipeline.fog_color[1] == 1.0f);
+    CHECK(last.size() == 1 && last[0].pipeline.fog && last[0].pipeline.force_alpha);
+    CHECK(last[0].pipeline.fog_color[0] == 0x40 / 255.0f &&
+          last[0].pipeline.fog_color[1] == 0x80 / 255.0f);
     CHECK(!last[0].pipeline.blend.enabled);
     const auto &c = gs_gpu_counters();
     CHECK(c.unsupported_blend == 1 && c.unsupported_date == 1 && c.unsupported_pabe == 1);
@@ -559,11 +539,11 @@ void depth_alias() {
     gs_gpu_draw(sprite(alias, 0, 0, 16, 16, blend));
     CHECK(gs_gpu_counters().unsupported_alias == 0);
     (void)show_field(color, 640, 448);
-    CHECK(commands_of(GpuCommand::Kind::CreateTarget).size() == 2);
-    const auto passes = commands_of(GpuCommand::Kind::Pass);
-    CHECK(passes.size() == 3 && !passes[1].pass.clear_color && passes[1].pass.clear_depth);
-    CHECK(passes[1].pass.color == passes[0].pass.color &&
-          passes[2].pass.color != passes[0].pass.color);
+    CHECK(g_record.of(MOTECH_GPU_CREATE_TARGET).size() == 2);
+    const auto passes = g_record.of(MOTECH_GPU_PASS);
+    CHECK(passes.size() == 3 && !passes[1].as.pass.clears_color && passes[1].as.pass.clears_depth);
+    CHECK(passes[1].as.pass.color == passes[0].as.pass.color &&
+          passes[2].as.pass.color != passes[0].as.pass.color);
     // The depth is gone, so a flat sprite over those pages no longer clears the first target.
     gs_gpu_draw(sprite(alias, 0, 0, 640, 448, plain()));
     CHECK(gs_gpu_counters().unsupported_alias == 0);
@@ -583,8 +563,9 @@ void pending_clear() {
     s.ab_d = kCd;
     gs_gpu_draw(sprite(wide, 0, 0, 32, 16, s));
     (void)show_field(wide, 32, 16);
-    const auto created = commands_of(GpuCommand::Kind::CreateTarget);
-    CHECK(created.size() == 1 && created[0].size.h == 16 && gs_gpu_counters().clears == 1);
+    const auto created = g_record.of(MOTECH_GPU_CREATE_TARGET);
+    CHECK(created.size() == 1 && created[0].as.target.height == 16 &&
+          gs_gpu_counters().clears == 1);
     CHECK(!gs_gpu_target_covers(0, 0x2000, 10, {64, 64}));
 }
 
@@ -593,7 +574,7 @@ void rates() {
     constexpr int kTicks = 60;
     const GsTarget t = make_target();
     for (int hz : {37, 50, 60, 144, 984, 1000}) {
-        test::FakeGpuDevice fake(16384);
+        test::FakeGpu fake;
         fresh(fake);
         sys::Pacer pacer;
         size_t shows = 0;
@@ -607,11 +588,11 @@ void rates() {
                                      start, sys::kNtscFieldNs, last, hz, 0);
                      ++shows) {
                     last = next;
-                    fake.show(out, {0, 0, 640, 448}, {}, nullptr);
+                    sys::gpu_show(fake.api(), out, {640, 448}, {}, nullptr);
                 }
             } else if (pacer.due(start, hz)) {
                 ++shows;
-                fake.show(out, {0, 0, 640, 448}, {}, nullptr);
+                sys::gpu_show(fake.api(), out, {640, 448}, {}, nullptr);
             }
         }
         const double expected = std::floor(double(hz) * kTicks * double(sys::kNtscFieldNs) / 1e9);

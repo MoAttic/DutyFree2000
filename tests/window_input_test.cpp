@@ -102,15 +102,11 @@ static bool relative_mouse_active() {
  *  queue. The target is queued once and every later present shows it again. */
 static Frame test_frame() {
     constexpr int kWidth = 640, kHeight = 480;
-    constexpr dfs::sys::GpuTarget kTarget = 1;
+    constexpr uint32_t kTarget = 1;
     static bool queued = false;
     if (!queued) {
-        dfs::sys::GpuCommand create;
-        create.kind = dfs::sys::GpuCommand::Kind::CreateTarget;
-        create.target = kTarget;
-        create.size = {kWidth, kHeight};
-        dfs::sys::GpuCommandList list;
-        list.commands.push_back(create);
+        dfs::sys::GpuList list;
+        list.create_target(kTarget, {kWidth, kHeight}, false);
         dfs::sys::gpu_enqueue(std::move(list));
         queued = true;
     }

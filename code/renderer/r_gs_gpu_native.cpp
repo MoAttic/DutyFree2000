@@ -51,8 +51,8 @@ Units units_for(bool textured, Blend blend) {
 }
 
 /** Builds one device vertex from a position, a texture coordinate and a quad or mesh color. */
-sys::GpuVertex make_vertex(const VertexSpec &spec, const Units &units) {
-    sys::GpuVertex v{};
+MoTechGpuVertex make_vertex(const VertexSpec &spec, const Units &units) {
+    MoTechGpuVertex v{};
     v.x = spec.x;
     v.y = spec.y;
     v.z = spec.z;
@@ -68,28 +68,29 @@ sys::GpuVertex make_vertex(const VertexSpec &spec, const Units &units) {
 }
 
 /** Builds the pipeline a material and a target give a native draw. */
-sys::GpuPipeline native_pipeline(const MaterialDef &material, const GsTarget &gt, sys::Rect scissor,
-                                 const sys::GpuSampler *sampler, sys::GpuSpace space) {
-    sys::GpuPipeline p;
-    p.space = space;
-    p.scissor = scissor;
+MoTechGpuPipeline native_pipeline(const MaterialDef &material, const GsTarget &gt,
+                                  sys::Rect scissor, const MoTechGpuSampler *sampler,
+                                  MoTechGpuSpace space) {
+    MoTechGpuPipeline p = base_pipeline(space, scissor);
     Unsupported ignored;
-    p.mask = color_mask(gt, ignored);
+    p.color_mask = color_mask(gt, ignored);
     if (material.blend != Blend::Opaque) {
-        p.blend.enabled = true;
-        p.blend.source = sys::GpuBlendFactor::SourceAlpha;
+        p.blend.enabled = 1;
+        p.blend.source = MOTECH_GPU_FACTOR_SOURCE_ALPHA;
         p.blend.destination = material.blend == Blend::Alpha
-                                  ? sys::GpuBlendFactor::OneMinusSourceAlpha
-                                  : sys::GpuBlendFactor::One;
-        p.alpha_test = {true, sys::GpuCompare::Greater, 0.0f};
-        p.mask.a = false;
+                                  ? MOTECH_GPU_FACTOR_ONE_MINUS_SOURCE_ALPHA
+                                  : MOTECH_GPU_FACTOR_ONE;
+        p.alpha_test = 1;
+        p.alpha_compare = MOTECH_GPU_COMPARE_GREATER;
+        p.color_mask &= ~kMaskAlpha;
     }
-    const bool mesh = space == sys::GpuSpace::Clip;
-    p.depth.test = mesh && material.depth_test;
-    p.depth.compare = p.depth.test ? sys::GpuCompare::GreaterEqual : sys::GpuCompare::Always;
-    p.depth.write = material.depth_write && !gt.zmsk;
-    p.textured = sampler != nullptr;
+    if (space == MOTECH_GPU_SPACE_CLIP && material.depth_test) {
+        p.depth_test = 1;
+        p.depth_compare = MOTECH_GPU_COMPARE_GREATER_EQUAL;
+    }
+    p.depth_write = material.depth_write && !gt.zmsk;
     if (sampler) {
+        p.textured = 1;
         p.sampler = *sampler;
     }
     return p;
@@ -193,7 +194,7 @@ struct PolygonFrame {
 
 /** Appends the triangles of a clipped polygon of n corners, culled by the material. */
 void emit_polygon(const ClipVertex *poly, int n, const PolygonFrame &frame,
-                  std::vector<sys::GpuVertex> &out) {
+                  std::vector<MoTechGpuVertex> &out) {
     const SpanMap &map = frame.map;
     for (int k = 1; k + 1 < n; ++k) {
         const ClipVertex *tri[kCorners] = {&poly[0], &poly[k], &poly[k + 1]};
@@ -228,7 +229,7 @@ struct QuadFrame {
 
 /** Places one quad of the design space on the scissor span and appends its two triangles in target
  *  pixels. A quad with no area adds nothing. */
-void append_quad(const Quad &q, const QuadFrame &f, std::vector<sys::GpuVertex> &out) {
+void append_quad(const Quad &q, const QuadFrame &f, std::vector<MoTechGpuVertex> &out) {
     const GsTarget &gt = f.target;
     const float span_w = float(gt.sx1 - gt.sx0 + 1), span_h = float(gt.sy1 - gt.sy0 + 1);
     const float sx = span_w / f.native.ref_width, sy = span_h / f.native.ref_height;
@@ -251,8 +252,8 @@ void append_quad(const Quad &q, const QuadFrame &f, std::vector<sys::GpuVertex> 
         const VertexSpec spec{x * f.scale, y * f.scale, 1.0f, 1.0f, u * iw, v * ih, q.color};
         return make_vertex(spec, f.units);
     };
-    const sys::GpuVertex tl = at(lo_x, lo_y, u0, v0), tr = at(hi_x, lo_y, u1, v0);
-    const sys::GpuVertex bl = at(lo_x, hi_y, u0, v1), br = at(hi_x, hi_y, u1, v1);
+    const MoTechGpuVertex tl = at(lo_x, lo_y, u0, v0), tr = at(hi_x, lo_y, u1, v0);
+    const MoTechGpuVertex bl = at(lo_x, hi_y, u0, v1), br = at(hi_x, hi_y, u1, v1);
     out.insert(out.end(), {tl, tr, bl, tr, br, bl});
 }
 } // namespace
@@ -261,11 +262,11 @@ void append_quad(const Quad &q, const QuadFrame &f, std::vector<sys::GpuVertex> 
 void Bridge::native_quads(TargetRec &rec, const NativeJob &job) {
     const GsTarget &gt = job.target;
     const MaterialDef &material = job.material;
-    const sys::GpuSampler *sampler = job.sampler;
+    const MoTechGpuSampler *sampler = job.sampler;
     const Texture *tex = sampler ? texture(material.texture) : nullptr;
     const QuadFrame frame{job.draw, gt, tex, float(applied_percent_) / float(kPercent),
                           units_for(tex != nullptr, material.blend)};
-    std::vector<sys::GpuVertex> vertices;
+    std::vector<MoTechGpuVertex> vertices;
     vertices.reserve(job.draw.quads.size() * kQuadVertices);
     for (const Quad &q : job.draw.quads) {
         append_quad(q, frame, vertices);
@@ -273,8 +274,8 @@ void Bridge::native_quads(TargetRec &rec, const NativeJob &job) {
     if (vertices.empty()) {
         return;
     }
-    const sys::GpuPipeline pipeline = native_pipeline(
-        material, gt, scissor_rect(gt, applied_percent_), sampler, sys::GpuSpace::Target);
+    const MoTechGpuPipeline pipeline = native_pipeline(
+        material, gt, scissor_rect(gt, applied_percent_), sampler, MOTECH_GPU_SPACE_TARGET);
     const uint32_t first = add_vertices(vertices);
     begin_pass(rec);
     add_draw(pipeline, first, uint32_t(vertices.size()));
@@ -284,7 +285,7 @@ void Bridge::native_quads(TargetRec &rec, const NativeJob &job) {
 void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &geometry) {
     const GsTarget &gt = job.target;
     const MaterialDef &material = job.material;
-    const sys::GpuSampler *sampler = job.sampler;
+    const MoTechGpuSampler *sampler = job.sampler;
     const NativeDraw &nd = job.draw;
     float matrix[kMatrixCells];
     multiply(nd.mesh.model, nd.mesh.view_projection, matrix);
@@ -296,7 +297,7 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &geome
     auto vertex = [&](size_t i) -> const Vertex & {
         return geometry.vertices[geometry.indices.empty() ? i : geometry.indices[i]];
     };
-    std::vector<sys::GpuVertex> vertices;
+    std::vector<MoTechGpuVertex> vertices;
     for (size_t i = 0; i + kCorners - 1 < count; i += kCorners) {
         ClipVertex a[kClipCapacity] = {to_clip(matrix, vertex(i)), to_clip(matrix, vertex(i + 1)),
                                        to_clip(matrix, vertex(i + 2))};
@@ -312,8 +313,8 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &geome
     if (vertices.empty()) {
         return;
     }
-    const sys::GpuPipeline pipeline = native_pipeline(
-        material, gt, scissor_rect(gt, applied_percent_), sampler, sys::GpuSpace::Clip);
+    const MoTechGpuPipeline pipeline = native_pipeline(
+        material, gt, scissor_rect(gt, applied_percent_), sampler, MOTECH_GPU_SPACE_CLIP);
     const uint32_t first = add_vertices(vertices);
     begin_pass(rec);
     add_draw(pipeline, first, uint32_t(vertices.size()));
@@ -336,17 +337,16 @@ void Bridge::native(uint64_t id, const GsTarget &gt) {
     TargetRec &rec = target(gt, gt.sx1 + 1, gt.sy1 + 1);
     ++counters.native_draws;
     ++rec.version;
-    sys::GpuSampler sampler;
-    const sys::GpuSampler *use = nullptr;
+    MoTechGpuSampler sampler{};
+    const MoTechGpuSampler *use = nullptr;
     if (material->texture != kNoTexture) {
         std::array<TextureHandle, kMaxLevels> levels;
         levels.fill(kNoTexture);
         levels[0] = material->texture;
-        sampler.texture = texture_of(levels, 1);
+        sampler = base_sampler(texture_of(levels, 1));
         sampler.linear = material->filter == Filter::Linear;
         sampler.wrap_u = sampler.wrap_v =
-            material->wrap == Wrap::Repeat ? sys::GpuWrap::Repeat : sys::GpuWrap::Clamp;
-        sampler.function = sys::GpuTexFunction::Modulate;
+            material->wrap == Wrap::Repeat ? MOTECH_GPU_WRAP_REPEAT : MOTECH_GPU_WRAP_CLAMP;
         use = &sampler;
     }
     const NativeJob job{gt, *nd, *material, use};

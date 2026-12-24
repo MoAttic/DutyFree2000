@@ -52,7 +52,7 @@ struct TargetKey {
 
 /** One live color target and the depth attachment that comes with it. */
 struct TargetRec {
-    sys::GpuTarget name = sys::kNoGpuName;
+    uint32_t name = MOTECH_GPU_NO_NAME;
     TargetKey key;
     int psm = kPsmCt32;
     int rows = 0;         /**< GS rows the target holds, grown by the scissors seen. */
@@ -72,7 +72,7 @@ struct TextureKey {
 
 /** One texture the device holds for the registry. */
 struct TextureRec {
-    sys::GpuTexture name = sys::kNoGpuName;
+    uint32_t name = MOTECH_GPU_NO_NAME;
     uint64_t bytes = 0, used = 0;
 };
 
@@ -89,16 +89,24 @@ inline constexpr int kRetiredPresents = 2;
 
 /** A target a reset dropped from the table that the device keeps for a few more fields. */
 struct RetiredTarget {
-    sys::GpuTarget name;
+    uint32_t name;
     int presents;
 };
 
 /** The view of a target the device holds as a texture, until the target is written again. */
 struct CopyRec {
-    sys::GpuTexture name = sys::kNoGpuName;
+    uint32_t name = MOTECH_GPU_NO_NAME;
     sys::Size size{0, 0};
     uint64_t version = 0;
     bool fresh = false;
+};
+
+/** The pass the recorder has open: the target it draws into, what it clears first and its draws. */
+struct OpenPass {
+    uint32_t target = MOTECH_GPU_NO_NAME;
+    std::optional<uint32_t> color; /**< The clear color, 0xAABBGGRR. */
+    std::optional<float> depth;    /**< The clear depth, 0 to 1. */
+    std::vector<MoTechGpuDraw> draws;
 };
 
 /** The features of one draw the pipeline could not express, counted by the caller. */
@@ -109,8 +117,8 @@ struct Unsupported {
 /** The pipelines one GS draw becomes: the main one and, for an alpha test fail mode, the one that
  *  draws the failing fragments. */
 struct PipelinePlan {
-    sys::GpuPipeline main;
-    std::optional<sys::GpuPipeline> failing;
+    MoTechGpuPipeline main;
+    std::optional<MoTechGpuPipeline> failing;
 };
 
 /** What a native draw records besides the target record: the GS target it draws into, the draw, its
@@ -119,8 +127,18 @@ struct NativeJob {
     const GsTarget &target;
     const NativeDraw &draw;
     const MaterialDef &material;
-    const sys::GpuSampler *sampler;
+    const MoTechGpuSampler *sampler;
 };
+
+/** The bits of the color mask of a pipeline. */
+inline constexpr uint32_t kMaskRed = 1, kMaskGreen = 2, kMaskBlue = 4, kMaskAlpha = 8;
+inline constexpr uint32_t kMaskAll = kMaskRed | kMaskGreen | kMaskBlue | kMaskAlpha;
+
+/** The pipeline every draw of the GS starts from: guest units, no blend, no test, no depth write
+ * and every channel written. */
+MoTechGpuPipeline base_pipeline(MoTechGpuSpace space, sys::Rect scissor);
+/** A sampler that reads the texture as it is: nearest, repeated, modulated, with its own alpha. */
+MoTechGpuSampler base_sampler(uint32_t texture);
 
 /** Picks the storage class of a frame buffer format, failing fast on a format that cannot be one.
  */
@@ -132,14 +150,14 @@ uint32_t depth_max(int zpsm);
 /** Converts a scissor in GS pixels into target pixels at a scale, empty when it holds no pixel. */
 sys::Rect scissor_rect(const GsTarget &target, int percent);
 /** Builds the sampler of a draw for a texture the device holds. */
-sys::GpuSampler make_sampler(const GsTexture &texture, sys::GpuTexture name, float uv_scale);
+MoTechGpuSampler make_sampler(const GsTexture &texture, uint32_t name, float uv_scale);
 /** Folds the TEST, ALPHA, mask and fog state of a draw into pipelines and flags what is lost. */
-PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const sys::GpuSampler *sampler,
+PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const MoTechGpuSampler *sampler,
                            Unsupported &lost);
 /** Appends the vertices of the triangles a primitive covers, in target pixels. */
-void append_vertices(const GsDraw &draw, int percent, std::vector<sys::GpuVertex> &out);
-/** Turns FBMASK into the channels a draw writes, flagging a mask that is not whole channels. */
-sys::GpuColorMask color_mask(const GsTarget &target, Unsupported &lost);
+void append_vertices(const GsDraw &draw, int percent, std::vector<MoTechGpuVertex> &out);
+/** Turns FBMASK into the channel bits a draw writes, flagging a mask that is not whole channels. */
+uint32_t color_mask(const GsTarget &target, Unsupported &lost);
 /** Turns a guest byte of color or alpha into the unit of a vertex. */
 float unit_of(float byte);
 /** Packs the color of a flat vertex into 0xAABBGGRR. */
@@ -175,43 +193,44 @@ class Bridge {
     /** Opens a pass on the target, or keeps the open one when it is the same. */
     void begin_pass(TargetRec &rec);
     /** Appends vertices to the list and returns the index of the first. */
-    uint32_t add_vertices(std::span<const sys::GpuVertex> vertices);
+    uint32_t add_vertices(std::span<const MoTechGpuVertex> vertices);
     /** Adds a draw of recorded vertices to the open pass. */
-    void add_draw(const sys::GpuPipeline &pipeline, uint32_t first, uint32_t count);
+    void add_draw(const MoTechGpuPipeline &pipeline, uint32_t first, uint32_t count);
     /** Names the device texture of registered levels, uploading it once per epoch. */
-    sys::GpuTexture texture_of(const std::array<TextureHandle, kMaxLevels> &levels, size_t count);
+    uint32_t texture_of(const std::array<TextureHandle, kMaxLevels> &levels, size_t count);
     /** The scale percent the targets have now. */
     int percent() const {
         return applied_percent_;
     }
 
   private:
-    sys::GpuCommandList list_;
-    sys::GpuPass pass_;
+    sys::GpuList list_;
+    OpenPass pass_;
     std::map<TargetKey, TargetRec> targets_;
     std::map<TargetKey, PendingClear> pending_;
     std::vector<RetiredTarget> retired_;
-    std::map<sys::GpuTarget, CopyRec> copies_;
+    std::map<uint32_t, CopyRec> copies_;
     std::map<TextureKey, TextureRec> textures_;
     uint32_t next_name_ = 1; /**< One counter for targets and textures, so no two share a name. */
     uint64_t texture_tick_ = 0, texture_total_ = 0, epoch_ = 0, field_ = 0;
     int applied_percent_ = kPercent;
-    std::array<sys::GpuTarget, 2> shown_{};
+    std::array<uint32_t, 2> shown_{};
 
-    void push(sys::GpuCommand command);
     void ensure_rows(TargetRec &rec, int rows);
+    void grow(TargetRec &rec, int rows);
+    TargetRec *named(uint32_t name);
+    uint32_t pair_fields(TargetRec &rec, uint32_t other);
     void flush_pass();
     void flush_list();
     void clear(TargetRec &rec, std::optional<uint32_t> color, std::optional<float> depth);
     void drop_textures();
-    void destroy_target(sys::GpuTarget name);
     void age_retired();
     void evict_for(uint64_t bytes);
     bool alias_draw(const GsDraw &draw);
     std::optional<PendingClear> clear_of(const GsDraw &draw) const;
     bool flat_clear(const GsDraw &draw);
-    bool resolve_texture(const GsDraw &draw, sys::GpuSampler &sampler);
-    sys::GpuTexture copy_of(TargetRec &source, sys::Size region, float &uv_scale);
+    bool resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler);
+    uint32_t copy_of(TargetRec &source, sys::Size region, float &uv_scale);
     TargetRec *owner(uint32_t bp, int &row_offset);
     void native_quads(TargetRec &rec, const NativeJob &job);
     void native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &mesh);

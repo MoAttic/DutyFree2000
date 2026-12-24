@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_audio_lifecycle.h"
+#include "sys_egl.h"
 #include "sys_gpu.h"
-#include "sys_gpu_gl.h"
 #include "sys_overlay.h"
 #include "sys_presenter.h"
 #include "sys_public.h"
@@ -148,8 +148,8 @@ Work wait_for_work(const ANativeWindow *attached, uint64_t &presented) {
  *  survive a pause, because the context outlives the window surface. */
 void presenter_loop() {
     EglHost egl;
-    GlHost host{[&egl] { return egl.output(); }, [&egl] { egl.swap(); }};
-    GlDevice device(egl.api(), std::move(host));
+    const GlDevice gl = create_gl_device(egl.table());
+    const MoTechGpuApi &device = *motech_gpu_gl_api(gl.get());
     uint64_t presented = 0;
     for (;;) {
         Work work = wait_for_work(egl.window(), presented);
@@ -157,10 +157,10 @@ void presenter_loop() {
         (void)gpu_service(device);
         if (work.show && work.window) {
             const Size out = egl.output();
-            device.show(work.frame.display, fit_output(out, work.frame.presentation.widescreen),
-                        work.frame.presentation,
-                        work.frame.overlay.empty() ? nullptr : &work.frame.overlay);
-            const auto time = device.last_gpu_ns();
+            gpu_show(device, work.frame.display, out, work.frame.presentation,
+                     work.frame.overlay.empty() ? nullptr : &work.frame.overlay);
+            egl.require_shown();
+            const auto time = gpu_time(device);
             gpu_timer.store(time.has_value(), std::memory_order_release);
             gpu_ns.store(time.value_or(0), std::memory_order_release);
         }

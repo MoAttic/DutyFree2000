@@ -1,15 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "df_elf.h"
 #include "df_recomp.h"
 #include "ui/options_store.h"
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <utility>
 #include <vector>
+#include <zlib.h>
 
 namespace fs = std::filesystem;
+
+/** The rows of the last PNG file a run saved: a filter byte and the RGB bytes of each pixel. */
+static std::vector<uint8_t> picture(const fs::path &folder) {
+    std::vector<fs::path> files;
+    for (const auto &entry : fs::directory_iterator(folder))
+        files.push_back(entry.path());
+    assert(!files.empty());
+    std::ifstream in(*std::max_element(files.begin(), files.end()), std::ios::binary);
+    const std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
+                                    std::istreambuf_iterator<char>());
+    std::vector<uint8_t> packed;
+    for (size_t at = 8; at + 12 <= data.size();) {
+        const size_t size = df::read_u32_be(&data[at]);
+        if (std::memcmp(&data[at + 4], "IDAT", 4) == 0)
+            packed.insert(packed.end(), &data[at + 8], &data[at + 8] + size);
+        at += size + 12;
+    }
+    std::vector<uint8_t> rows(448 * (1 + 640 * 3));
+    uLongf size = rows.size();
+    assert(uncompress(rows.data(), &size, packed.data(), packed.size()) == Z_OK);
+    assert(size == rows.size());
+    return rows;
+}
+
+/** Whether the pixel of a picture has these colors, give or take a little rounding. */
+static bool shows(const std::vector<uint8_t> &rows, size_t x, size_t y, const int (&rgb)[3]) {
+    for (size_t i = 0; i < 3; ++i)
+        if (std::abs(rows[y * (1 + 640 * 3) + 1 + x * 3 + i] - rgb[i]) > 3)
+            return false;
+    return true;
+}
 
 static void put16(std::vector<uint8_t> &b, size_t off, uint16_t v) {
     b[off] = static_cast<uint8_t>(v & 0xFFu);
@@ -109,6 +145,43 @@ int main(int argc, char **argv) {
     assert(played.stderr_data.find("audio: tag=shutdown") != std::string::npos);
     assert(played.stderr_data.find(" spu2_peak=512 ") != std::string::npos);
     assert(played.stderr_data.find(" mixed_peak=256 ") != std::string::npos);
+    // A program that draws saves the same picture from a run without a window, on the software
+    // device, and from a run in a window, on the GL device of this machine.
+    std::ofstream(prog, std::ios::binary)
+        .write(reinterpret_cast<const char *>(concat(header, segment, "#").data()), 85);
+    options.diag_audio_stats = 0;
+    options.diag_capture_every = 15;
+    options.diag_capture_max = 10;
+    std::vector<uint8_t> pictures[2];
+    for (const int headless : {1, 0}) {
+        const fs::path frames = work / (headless ? "soft" : "gl");
+        fs::create_directories(frames);
+        options.diag_headless = headless;
+        options.diag_capture_dir = frames.string();
+        {
+            OptionsStore store(std::make_shared<dfs::Engine>(user));
+            assert(store.request(options).empty());
+        }
+        // The driver behind the window keeps memory at exit, which no code of ours owns.
+        const auto drew = df::run_process({"env", data_home, home, "SDL_VIDEO_DRIVER=offscreen",
+                                           "SDL_AUDIO_DRIVER=dummy", "LSAN_OPTIONS=detect_leaks=0",
+                                           exe, prog.filename().string()},
+                                          work);
+        if (drew.exit_code != 0)
+            std::fprintf(stderr, "%s\n", drew.stderr_data.c_str());
+        assert(drew.exit_code == 0);
+        pictures[headless] = picture(frames);
+        assert(shows(pictures[headless], 5, 5, {0x20, 0x40, 0x60}));
+        assert(shows(pictures[headless], 150, 120, {0x8F, 0x9F, 0xAF}));
+        assert(shows(pictures[headless], 450, 110, {0x8F, 0xDF, 0x9F}));
+    }
+    size_t apart = 0;
+    for (size_t i = 0; i < pictures[0].size(); ++i)
+        apart += std::abs(pictures[0][i] - pictures[1][i]) > 8 ? 1 : 0;
+    assert(apart <= pictures[0].size() / 200);
+    options.diag_headless = 1;
+    options.diag_capture_dir.clear();
+    options.diag_capture_every = options.diag_capture_max = 0;
     assert(df::run_process({"env", data_home, home, exe}, work).exit_code == 2);
     // A settings file with a bad value, or one that is no console script, stops the boot.
     for (const char *bad : {"seta diag_headless 2\n", "{\"diag_headless\": 1}\n"}) {

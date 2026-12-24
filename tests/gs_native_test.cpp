@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "fakes/fake_gpu.h"
 #include "gs/gs_queue.h"
 #include "gs/gs_state.h"
 #include "renderer/r_gs_gpu.h"
@@ -43,35 +44,9 @@ constexpr int kManyDraws = 6000;
 // How close a float must be to its expected value.
 constexpr float kEpsilon = 1e-3f;
 
-/** A device that keeps every list it replays with its vertices. */
-class Recorder final : public sys::GpuDevice {
-  public:
-    std::vector<sys::GpuCommandList> lists;
+using Drawn = dfs::test::RecordedDraw;
 
-    /** Keeps the list. */
-    void replay(sys::GpuCommandList &list) override {
-        lists.push_back(list);
-    }
-    /** Shows nothing. */
-    void show(const sys::GpuDisplay &, sys::Rect, sys::Presentation,
-              const sys::OverlayFrame *) override {}
-    /** The largest side the recorder allows. */
-    int max_size() const override {
-        return 16384;
-    }
-    /** The recorder has no timer. */
-    std::optional<uint64_t> last_gpu_ns() const override {
-        return std::nullopt;
-    }
-};
-
-/** One recorded draw with the vertices it indexes. */
-struct Drawn {
-    sys::GpuPipeline pipeline;
-    std::vector<sys::GpuVertex> vertices;
-};
-
-Recorder g_device;
+dfs::test::FakeGpu g_device;
 
 // Queues one register write without waiting for the raster thread.
 void send_reg(int id, uint64_t value) {
@@ -103,8 +78,8 @@ void play(const std::vector<Step> &steps) {
 void target(uint64_t fbmask = 0) {
     dfs::gs::drain();
     gs_gpu_reset();
-    sys::gpu_service(g_device);
-    g_device.lists.clear();
+    sys::gpu_service(g_device.api());
+    g_device.clear();
     std::memset(gs_reg, 0, sizeof gs_reg);
     send_reg(R_FRAME_1, uint64_t(kSidePages) << 16 | fbmask << 32);
     send_reg(R_ZBUF_1, 0x40 | 1ull << 32);
@@ -121,18 +96,8 @@ void target(uint64_t fbmask = 0) {
 std::vector<Drawn> finish() {
     dfs::gs::push_present(1);
     dfs::gs::drain();
-    sys::gpu_service(g_device);
-    std::vector<Drawn> out;
-    for (const auto &list : g_device.lists)
-        for (const auto &command : list.commands) {
-            if (command.kind != sys::GpuCommand::Kind::Pass)
-                continue;
-            for (const auto &draw : command.pass.draws) {
-                const auto first = list.vertices.begin() + draw.first_vertex;
-                out.push_back({draw.pipeline, {first, first + draw.vertex_count}});
-            }
-        }
-    return out;
+    sys::gpu_service(g_device.api());
+    return g_device.draws();
 }
 
 void guest_sprite(std::vector<Step> &steps, int x, int y, int w, int h, uint32_t rgba) {
@@ -272,7 +237,8 @@ void textured_and_clipped() {
     std::vector<Drawn> drawn = finish();
     CHECK(drawn.size() == 1);
     if (drawn.size() == 1) {
-        CHECK(drawn[0].pipeline.textured && drawn[0].pipeline.sampler.texture != sys::kNoGpuName);
+        CHECK(drawn[0].pipeline.textured &&
+              drawn[0].pipeline.sampler.texture != MOTECH_GPU_NO_NAME);
         const Extent whole = extent_of(drawn[0]);
         CHECK(near(whole.x0, 0) && near(whole.x1, kSide) && near(whole.y1, kSide));
     }
@@ -292,8 +258,8 @@ void textured_and_clipped() {
     drawn = finish();
     CHECK(drawn.size() == 1);
     if (drawn.size() == 1) {
-        const sys::GpuColorMask mask = drawn[0].pipeline.mask;
-        CHECK(mask.r && mask.g && !mask.b);
+        const uint32_t mask = drawn[0].pipeline.color_mask;
+        CHECK((mask & 1) && (mask & 2) && !(mask & 4)); // red, green, blue
     }
     // A material with a texture handle the registry lost is not drawn.
     registry_clear();

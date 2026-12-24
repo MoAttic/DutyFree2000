@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Frame timing: the display cap never changes the simulation rate, presents stay smooth, spikes are
 // caught, and a real realtime boot of a dump keeps its frame time inside bounds when one is given.
-#include "fakes/parity.h"
+#include "fakes/report_reader.h"
 #include "renderer/r_public.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_floors.h"

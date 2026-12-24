@@ -16,7 +16,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <motech/shared_random.h>
+#include <netinet/in.h>
 #include <string>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -70,14 +72,17 @@ int play(const Role &role) {
             if (dfs::sys::monotonic_ns() - start > kPatienceNs) {
                 throw std::runtime_error("the match took too long");
             }
-            // Both sides stay a little longer, so the last commands of the slower one arrive.
+            // Both sides stay a little longer, so the slower one ends before this one leaves. It is
+            // at most the lead of the commands behind, and a loaded machine makes every tick slow.
             if (dfs::sim::ticks() == kTicks) {
                 std::printf("world %016llx mixed %08x equal %llu seed %llu\n",
                             static_cast<unsigned long long>(guest_hash()), get(kMixed),
                             static_cast<unsigned long long>(dfs::sim::digests_equal()),
                             static_cast<unsigned long long>(game_rng_shared()->seed));
                 (void)std::fflush(stdout);
-                (void)::usleep(500 * 1000);
+                constexpr uint64_t kStayTicks = 12, kNsPerUs = 1000;
+                (void)::usleep(static_cast<useconds_t>((dfs::sys::monotonic_ns() - start) / kTicks *
+                                                       kStayTicks / kNsPerUs));
                 throw Finished{};
             }
         });
@@ -115,6 +120,19 @@ Ended finish(FILE *out) {
     return ended;
 }
 
+/** Asks the system for a UDP port that nothing uses. */
+std::string free_port() {
+    const int s = ::socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t size = sizeof address;
+    auto *any = reinterpret_cast<sockaddr *>(&address);
+    assert(s >= 0 && ::bind(s, any, size) == 0 && ::getsockname(s, any, &size) == 0);
+    ::close(s);
+    return std::to_string(ntohs(address.sin_port));
+}
+
 std::string word_after(const std::string &text, const std::string &name) {
     const auto at = text.find(name + " ");
     assert(at != std::string::npos);
@@ -133,10 +151,10 @@ int main(int argc, char **argv) {
     std::filesystem::create_directories(folder);
     const std::string host_dir = " '" + (folder / "host").string() + "'",
                       join_dir = " '" + (folder / "join").string() + "'";
-    const std::string port = std::to_string(20000 + ::getpid() % 20000);
+    const std::string port = free_port();
 
     // Two matches side by side. They differ in one frame of the pad of the joined side alone.
-    const std::string next = std::to_string(20000 + (::getpid() + 1) % 20000);
+    const std::string next = free_port();
     const std::string host_pad = " 'red door' 1 111 '5:20:cross+lx=30,30:9:up'";
     FILE *host = launch(self, "1 " + port + host_pad + host_dir);
     FILE *join = launch(self, "2 " + port + " 'red door' 1 222 '9:30:start+ry=200'" + join_dir);
@@ -146,6 +164,7 @@ int main(int argc, char **argv) {
     const Ended a = finish(host), b = finish(join), c = finish(other_host), d = finish(other_join);
     std::printf("host: %sjoin: %shost: %sjoin: %s", a.text.c_str(), b.text.c_str(), c.text.c_str(),
                 d.text.c_str());
+    (void)std::fflush(stdout);
     for (const Ended *one : {&a, &b, &c, &d}) {
         assert(one->status == 0);
         assert(word_after(one->text, "seed") ==
@@ -160,8 +179,7 @@ int main(int argc, char **argv) {
     // ended.
     const char *const strangers[] = {" 'blue door' 1 222 ''", " 'red door' 0 222 ''"};
     for (size_t i = 0; i < std::size(strangers); ++i) {
-        const std::string other =
-            std::to_string(20000 + (static_cast<size_t>(::getpid()) + 2 + i) % 20000);
+        const std::string other = free_port();
         const pid_t waiting = ::fork();
         if (waiting == 0) {
             const std::string at = (folder / "alone").string();

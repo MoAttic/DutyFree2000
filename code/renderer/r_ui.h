@@ -76,8 +76,4 @@ struct OverlayRequest {
  *  during gameplay, else an empty frame. Draws older than two calls are released, so storage
  * follows what is on screen. */
 sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request);
-
-/** Composites the overlay into a 0xAABBGGRR frame for a host with no GPU device. Returns the quads
- *  that reached a pixel. */
-size_t composite_soft(const sys::OverlayFrame &frame, uint32_t *pixels, sys::Size size);
 } // namespace dfs::renderer

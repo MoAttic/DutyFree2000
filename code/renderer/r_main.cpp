@@ -3,7 +3,6 @@
 #include "r_gs_gpu.h"
 #include "r_public.h"
 #include "r_ui.h"
-#include "r_world.h"
 #include "sys/sys_display_modes.h"
 #include "sys/sys_frame.h"
 #include "sys/sys_interp.h"
@@ -126,8 +125,7 @@ bool option_available(const OptionsField &field, const TsOptions &next, int vers
     return native ? native_applies(field.member) : desktop_applies(field, next);
 }
 
-/** The interpolation alpha of the picture being presented, held for the world callback and the
- *  tests. */
+/** The interpolation alpha of the picture being presented. */
 std::atomic<double> g_alpha{1.0};
 
 /** The plan of the extra presents inside one guest tick. */
@@ -151,9 +149,6 @@ int present_between(const IdleSchedule &plan, uint64_t now_ns,
         sys::sleep_until(next);
         const uint64_t at = sys::monotonic_ns();
         g_alpha.store(sys::alpha_within(at, tick_start, plan.tick_ns), std::memory_order_relaxed);
-        if (world_callback_active()) {
-            run_world_callback(g_alpha.load(std::memory_order_relaxed));
-        }
         last = draw();
         ++count;
         if (last >= plan.deadline_ns) {

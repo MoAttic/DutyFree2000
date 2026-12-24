@@ -100,7 +100,7 @@ OptionsKey menu_key_from_native(uint16_t pressed_buttons, int prev_lx, int prev_
 bool capture(const char *path, Frame frame);
 /** Counts the frames capture has written. */
 uint64_t captured();
-/** Opens the soft presenter of a headless run and the hook that serves the device while the raster
+/** Opens the presenter of a headless run and the hook that serves the device while the raster
  *  thread waits for a read. Call before the first guest field. */
 void open_headless();
 /** Takes a finished guest frame at a vsync for capture and for the window. */

@@ -4,21 +4,15 @@
 #include "r_gs_gpu_bridge.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace dfs::renderer {
 namespace {
-using sys::GpuBlend;
-using sys::GpuBlendEquation;
-using sys::GpuBlendFactor;
-using sys::GpuCompare;
-
 /** The values of the A, B and D terms of ALPHA. */
 constexpr int kTermSource = 0, kTermDestination = 1, kTermZero = 2;
 /** The values of the C term of ALPHA. */
 constexpr int kFactorSourceAlpha = 0, kFactorDestinationAlpha = 1, kFactorFixed = 2;
-/** The number of values a blend term takes, which packs a term triple into one index. */
-constexpr int kTerms = 3;
 /** The corners of a triangle. */
 constexpr int kTriangleCorners = 3;
 /** The ZTST mode that passes a fragment strictly nearer. */
@@ -26,10 +20,6 @@ constexpr int kZtstGreater = 3;
 /** The largest depth value of the 32, 24 and 16 bit depth formats. */
 constexpr uint32_t kDepthMax32 = 0xFFFFFFFFu, kDepthMax24 = 0xFFFFFFu, kDepthMax16 = 0xFFFFu;
 
-/** Packs the terms A, B and D into one code, base three. */
-constexpr int term_code(int a, int b, int d) {
-    return (a * kTerms + b) * kTerms + d;
-}
 /** The most an alpha test fail mode can name, and the modes in order. */
 constexpr int kAfailKeep = 0, kAfailFrameOnly = 1, kAfailDepthOnly = 2, kAfailRgbOnly = 3;
 /** The TEX1 minification filters that blend between mip levels. */
@@ -38,185 +28,164 @@ constexpr int kMinNearestMipLinear = 3, kMinLinearMipLinear = 5;
 constexpr float kFixUnit = 128.0f;
 /** The largest values of the GS texture function and wrap mode registers. */
 constexpr int kTexFunctionMax = 3, kWrapMax = 3;
-/** The channel widths and masks of a 16 bit pixel, the green and blue shifts and the alpha bit. */
-constexpr uint32_t kFiveBits = 0x1Fu, kGreenShift16 = 5u, kBlueShift16 = 10u, kAlphaBit16 = 0x8000u;
+/** The channel mask of a 16 bit pixel and the shifts of its green, blue and alpha. */
+constexpr uint32_t kFiveBits = 0x1Fu, kGreenShift16 = 5u, kBlueShift16 = 10u, kAlphaShift16 = 15u;
 /** One byte of the frame mask. */
 constexpr uint32_t kByteMask = 0xFFu;
 /** The bit offsets of the channels of a 32 bit pixel. */
 constexpr uint32_t kGreenShift = 8u, kBlueShift = 16u, kAlphaShift = 24u;
 
-/** Builds one blend row from an equation and the two factors. */
-GpuBlend row(GpuBlendEquation equation, GpuBlendFactor source, GpuBlendFactor destination,
-             float constant) {
-    GpuBlend blend;
-    blend.enabled = true;
-    blend.equation = equation;
-    blend.source = source;
-    blend.destination = destination;
-    blend.constant = constant;
-    return blend;
-}
+/** What weighs one side of a blend: nothing, all of it, the C term of ALPHA or one minus it. */
+enum class Weight : uint8_t { None, All, Factor, Inverse };
 
-/** Maps the C term to the factor, or to one minus the factor. */
-GpuBlendFactor factor_of(int c, bool inverse) {
+/** One row of the ALPHA table: the A, B and D terms and the blend that gives (A - B) * C + D. */
+struct AlphaRow {
+    int a, b, d;
+    MoTechGpuBlendEquation equation;
+    Weight source, destination;
+};
+
+/** Every row with A and B apart that one blend can express. The two rows that add the source to
+ *  itself are not here, since they need its scale. */
+constexpr AlphaRow kAlphaRows[] = {
+    {kTermSource, kTermDestination, kTermDestination, MOTECH_GPU_BLEND_ADD, Weight::Factor,
+     Weight::Inverse},
+    {kTermSource, kTermZero, kTermDestination, MOTECH_GPU_BLEND_ADD, Weight::Factor, Weight::All},
+    {kTermZero, kTermDestination, kTermDestination, MOTECH_GPU_BLEND_ADD, Weight::None,
+     Weight::Inverse},
+    {kTermSource, kTermDestination, kTermZero, MOTECH_GPU_BLEND_SUBTRACT, Weight::Factor,
+     Weight::Factor},
+    {kTermDestination, kTermSource, kTermZero, MOTECH_GPU_BLEND_REVERSE_SUBTRACT, Weight::Factor,
+     Weight::Factor},
+    {kTermZero, kTermSource, kTermDestination, MOTECH_GPU_BLEND_REVERSE_SUBTRACT, Weight::Factor,
+     Weight::All},
+    {kTermZero, kTermDestination, kTermSource, MOTECH_GPU_BLEND_SUBTRACT, Weight::All,
+     Weight::Factor},
+    {kTermDestination, kTermZero, kTermSource, MOTECH_GPU_BLEND_ADD, Weight::All, Weight::Factor},
+    {kTermDestination, kTermSource, kTermSource, MOTECH_GPU_BLEND_ADD, Weight::Inverse,
+     Weight::Factor},
+    {kTermZero, kTermSource, kTermSource, MOTECH_GPU_BLEND_ADD, Weight::Inverse, Weight::None},
+    {kTermDestination, kTermZero, kTermZero, MOTECH_GPU_BLEND_ADD, Weight::None, Weight::Factor},
+    {kTermSource, kTermZero, kTermZero, MOTECH_GPU_BLEND_ADD, Weight::Factor, Weight::None},
+    {kTermZero, kTermSource, kTermZero, MOTECH_GPU_BLEND_ADD, Weight::None, Weight::None},
+    {kTermZero, kTermDestination, kTermZero, MOTECH_GPU_BLEND_ADD, Weight::None, Weight::None}};
+
+/** The blend that leaves the fragment as it is. */
+constexpr MoTechGpuBlend kNoBlend = {
+    0, MOTECH_GPU_BLEND_ADD, MOTECH_GPU_FACTOR_ONE, MOTECH_GPU_FACTOR_ZERO, 0.0f, 1.0f};
+
+/** Names the device factor of a weight under the C term of ALPHA. */
+MoTechGpuBlendFactor factor_of(Weight weight, int c) {
+    if (weight == Weight::None) {
+        return MOTECH_GPU_FACTOR_ZERO;
+    }
+    if (weight == Weight::All) {
+        return MOTECH_GPU_FACTOR_ONE;
+    }
+    const bool inverse = weight == Weight::Inverse;
     switch (c) {
     case kFactorSourceAlpha:
-        return inverse ? GpuBlendFactor::OneMinusSourceAlpha : GpuBlendFactor::SourceAlpha;
+        return inverse ? MOTECH_GPU_FACTOR_ONE_MINUS_SOURCE_ALPHA : MOTECH_GPU_FACTOR_SOURCE_ALPHA;
     case kFactorDestinationAlpha:
-        return inverse ? GpuBlendFactor::OneMinusDestinationAlpha
-                       : GpuBlendFactor::DestinationAlpha;
-    case kFactorFixed:
-        return inverse ? GpuBlendFactor::OneMinusConstant : GpuBlendFactor::Constant;
+        return inverse ? MOTECH_GPU_FACTOR_ONE_MINUS_DESTINATION_ALPHA
+                       : MOTECH_GPU_FACTOR_DESTINATION_ALPHA;
     default:
-        throw std::invalid_argument("ALPHA C names a reserved value");
+        return inverse ? MOTECH_GPU_FACTOR_ONE_MINUS_CONSTANT : MOTECH_GPU_FACTOR_CONSTANT;
     }
 }
 
-/** Handles A equal to B, where the formula leaves D alone. */
-GpuBlend d_alone(int d) {
-    switch (d) {
-    case kTermSource:
-        return {};
-    case kTermDestination:
-        return row(GpuBlendEquation::Add, GpuBlendFactor::Zero, GpuBlendFactor::One, 0);
-    default:
-        return row(GpuBlendEquation::Add, GpuBlendFactor::Zero, GpuBlendFactor::Zero, 0);
+/** The blend of A equal to B, where the formula leaves D alone. */
+MoTechGpuBlend lone_term(int d) {
+    if (d == kTermSource) {
+        return kNoBlend;
     }
+    const Weight kept = d == kTermDestination ? Weight::All : Weight::None;
+    return {1,   MOTECH_GPU_BLEND_ADD, MOTECH_GPU_FACTOR_ZERO, factor_of(kept, kFactorFixed), 0.0f,
+            1.0f};
 }
 
-/** Folds one plus C into the source scale for the two rows that add the source twice. */
-std::optional<GpuBlend> double_source(int b, int c, int fix) {
+/** The blend of A and D both the source, (Cs - B) * C + Cs. The device adds the source once, so one
+ *  plus C goes into its scale, which only a fixed C allows. */
+std::optional<MoTechGpuBlend> source_twice(int b, int c, float constant) {
     if (c != kFactorFixed) {
         return std::nullopt;
     }
-    const float constant = float(fix) / kFixUnit;
-    const bool keeps_destination = b == kTermDestination;
-    GpuBlend blend = row(
-        keeps_destination ? GpuBlendEquation::Subtract : GpuBlendEquation::Add, GpuBlendFactor::One,
-        keeps_destination ? GpuBlendFactor::Constant : GpuBlendFactor::Zero, constant);
-    blend.source_scale = 1.0f + constant;
-    return blend;
+    const bool takes_destination = b == kTermDestination;
+    return MoTechGpuBlend{1,
+                          takes_destination ? MOTECH_GPU_BLEND_SUBTRACT : MOTECH_GPU_BLEND_ADD,
+                          MOTECH_GPU_FACTOR_ONE,
+                          takes_destination ? MOTECH_GPU_FACTOR_CONSTANT : MOTECH_GPU_FACTOR_ZERO,
+                          constant,
+                          1.0f + constant};
 }
 
-/** The rows of the table for A, B and D that differ, packed as a, b, d in base three. */
-std::optional<GpuBlend> table_row(int a, int b, int d, int c, float constant) {
-    const GpuBlendFactor f = factor_of(c, false), n = factor_of(c, true);
-    using E = GpuBlendEquation;
-    using F = GpuBlendFactor;
-    constexpr int S = kTermSource, D = kTermDestination, Z = kTermZero;
-    switch (term_code(a, b, d)) {
-    case term_code(S, D, D):
-        return row(E::Add, f, n, constant);
-    case term_code(S, Z, D):
-        return row(E::Add, f, F::One, constant);
-    case term_code(Z, D, D):
-        return row(E::Add, F::Zero, n, constant);
-    case term_code(S, D, Z):
-        return row(E::Subtract, f, f, constant);
-    case term_code(D, S, Z):
-        return row(E::ReverseSubtract, f, f, constant);
-    case term_code(Z, S, D):
-        return row(E::ReverseSubtract, f, F::One, constant);
-    case term_code(Z, D, S):
-        return row(E::Subtract, F::One, f, constant);
-    case term_code(D, Z, S):
-        return row(E::Add, F::One, f, constant);
-    case term_code(D, S, S):
-        return row(E::Add, n, f, constant);
-    case term_code(Z, S, S):
-        return row(E::Add, n, F::Zero, constant);
-    case term_code(D, Z, Z):
-        return row(E::Add, F::Zero, f, constant);
-    case term_code(S, Z, Z):
-        return row(E::Add, f, F::Zero, constant);
-    case term_code(Z, S, Z):
-    case term_code(Z, D, Z):
-        return row(E::Add, F::Zero, F::Zero, 0);
-    default:
-        return std::nullopt;
-    }
-}
-
-/** Reads a mask of a 32 bit pixel into the channels it protects. Reports a partial byte. */
-bool byte_protects(uint32_t mask, uint32_t shift, bool &partial) {
-    const uint32_t value = (mask >> shift) & kByteMask;
-    partial = partial || (value != 0 && value != kByteMask);
-    return value == kByteMask;
-}
-
-/** Reads a mask of a 16 bit pixel field. Reports a partial field. */
-bool field_protects(uint32_t mask, uint32_t shift, uint32_t full, bool &partial) {
-    const uint32_t value = (mask >> shift) & full;
-    partial = partial || (value != 0 && value != full);
-    return value == full;
-}
-
-/** Turns FBMASK into channel write flags, and flags a mask that is not whole channels. */
-sys::GpuColorMask mask_of(const GsTarget &target, bridge::Unsupported &lost) {
-    sys::GpuColorMask mask;
-    bool partial = false;
-    if (bridge::storage_of(target.fpsm) == bridge::Storage::Full) {
-        mask.r = !byte_protects(target.fbmask, 0, partial);
-        mask.g = !byte_protects(target.fbmask, kGreenShift, partial);
-        mask.b = !byte_protects(target.fbmask, kBlueShift, partial);
-        mask.a = !byte_protects(target.fbmask, kAlphaShift, partial);
-    } else {
-        mask.r = !field_protects(target.fbmask, 0, kFiveBits, partial);
-        mask.g = !field_protects(target.fbmask, kGreenShift16, kFiveBits, partial);
-        mask.b = !field_protects(target.fbmask, kBlueShift16, kFiveBits, partial);
-        mask.a = (target.fbmask & kAlphaBit16) == 0;
-    }
-    if (partial) {
-        lost.mask = true;
-        return {};
-    }
-    return mask;
-}
+/** Where a pixel format keeps one channel, and the mask bit of the channel. */
+struct ChannelField {
+    uint32_t shift, full, bit;
+};
+/** The channels of a 32 bit and of a 16 bit pixel. */
+constexpr ChannelField kFullFields[] = {{0, kByteMask, bridge::kMaskRed},
+                                        {kGreenShift, kByteMask, bridge::kMaskGreen},
+                                        {kBlueShift, kByteMask, bridge::kMaskBlue},
+                                        {kAlphaShift, kByteMask, bridge::kMaskAlpha}};
+constexpr ChannelField kHalfFields[] = {{0, kFiveBits, bridge::kMaskRed},
+                                        {kGreenShift16, kFiveBits, bridge::kMaskGreen},
+                                        {kBlueShift16, kFiveBits, bridge::kMaskBlue},
+                                        {kAlphaShift16, 1u, bridge::kMaskAlpha}};
 
 /** The compare that passes exactly the fragments the given one fails. */
-GpuCompare opposite(GpuCompare compare) {
+MoTechGpuCompare opposite(uint32_t compare) {
     switch (compare) {
-    case GpuCompare::Never:
-        return GpuCompare::Always;
-    case GpuCompare::Always:
-        return GpuCompare::Never;
-    case GpuCompare::Less:
-        return GpuCompare::GreaterEqual;
-    case GpuCompare::LessEqual:
-        return GpuCompare::Greater;
-    case GpuCompare::Equal:
-        return GpuCompare::NotEqual;
-    case GpuCompare::GreaterEqual:
-        return GpuCompare::Less;
-    case GpuCompare::Greater:
-        return GpuCompare::LessEqual;
-    case GpuCompare::NotEqual:
-        return GpuCompare::Equal;
+    case MOTECH_GPU_COMPARE_NEVER:
+        return MOTECH_GPU_COMPARE_ALWAYS;
+    case MOTECH_GPU_COMPARE_ALWAYS:
+        return MOTECH_GPU_COMPARE_NEVER;
+    case MOTECH_GPU_COMPARE_LESS:
+        return MOTECH_GPU_COMPARE_GREATER_EQUAL;
+    case MOTECH_GPU_COMPARE_LESS_EQUAL:
+        return MOTECH_GPU_COMPARE_GREATER;
+    case MOTECH_GPU_COMPARE_EQUAL:
+        return MOTECH_GPU_COMPARE_NOT_EQUAL;
+    case MOTECH_GPU_COMPARE_GREATER_EQUAL:
+        return MOTECH_GPU_COMPARE_LESS;
+    case MOTECH_GPU_COMPARE_GREATER:
+        return MOTECH_GPU_COMPARE_LESS_EQUAL;
+    case MOTECH_GPU_COMPARE_NOT_EQUAL:
+        return MOTECH_GPU_COMPARE_EQUAL;
+    default:
+        throw std::invalid_argument("Compare names no mode");
     }
-    throw std::invalid_argument("Compare names no mode");
 }
 
 /** Builds the pipeline of the fragments that fail the alpha test, by the fail mode. */
-sys::GpuPipeline failing_pipeline(const sys::GpuPipeline &main, int afail) {
-    sys::GpuPipeline failing = main;
-    failing.alpha_test.compare = opposite(main.alpha_test.compare);
+MoTechGpuPipeline failing_pipeline(MoTechGpuPipeline failing, int afail) {
+    failing.alpha_compare = opposite(failing.alpha_compare);
     if (afail == kAfailFrameOnly || afail == kAfailRgbOnly) {
-        failing.depth.write = false;
+        failing.depth_write = 0;
     }
     if (afail == kAfailDepthOnly) {
-        failing.mask = {false, false, false, false};
+        failing.color_mask = 0;
     }
     if (afail == kAfailRgbOnly) {
-        failing.mask.a = false;
+        failing.color_mask &= ~bridge::kMaskAlpha;
     }
     return failing;
 }
 
-/** Turns the packed FOGCOL bytes into a fog color in vertex units. */
-void fog_color(uint32_t fogcol, float (&out)[sys::kFogChannels]) {
-    out[0] = bridge::unit_of(float(fogcol & kByteMask));
-    out[1] = bridge::unit_of(float((fogcol >> kGreenShift) & kByteMask));
-    out[2] = bridge::unit_of(float((fogcol >> kBlueShift) & kByteMask));
+/** Reads a channel of the packed FOGCOL as the value the target stores. The fog replaces the color
+ *  after the texture, so it counts to 255 and not to 128. */
+float fog_channel(uint32_t fogcol, uint32_t shift) {
+    return float((fogcol >> shift) & kByteMask) / bridge::kMaxByte;
+}
+
+/** Brings a guest number to one the device takes. A PS2 float has no infinity, so a pattern the
+ * host reads as one is the largest number, and one it reads as no number at all is too. */
+float finite(float value) {
+    if (std::isfinite(value)) {
+        return value;
+    }
+    return std::signbit(value) ? std::numeric_limits<float>::lowest()
+                               : std::numeric_limits<float>::max();
 }
 
 /** Checks the vertex count of a primitive against its kind. */
@@ -240,13 +209,14 @@ struct Corner {
     const GsVertex *coords; /**< Gives the texture coordinates of the corner. */
 };
 
-/** Builds the device vertex of a corner at a scale. */
-sys::GpuVertex place(const GsDraw &draw, const Corner &corner, float scale, float depth_scale,
-                     const GsVertex &color) {
-    sys::GpuVertex out{};
-    out.x = corner.x * scale;
-    out.y = corner.y * scale;
-    out.z = float(corner.shape->z) / depth_scale;
+/** Builds the device vertex of a corner at a scale. A depth past the range of the format is its
+ *  largest value, as the GS stores it. */
+MoTechGpuVertex place(const GsDraw &draw, const Corner &corner, float scale, float depth_scale,
+                      const GsVertex &color) {
+    MoTechGpuVertex out{};
+    out.x = finite(corner.x * scale);
+    out.y = finite(corner.y * scale);
+    out.z = std::min(float(corner.shape->z) / depth_scale, 1.0f);
     out.w = 1.0f;
     const GsVertex &uv = *corner.coords;
     if (draw.texture.enabled && uv.uv) {
@@ -254,38 +224,38 @@ sys::GpuVertex place(const GsDraw &draw, const Corner &corner, float scale, floa
         out.t = uv.t / float(draw.texture.height);
         out.q = 1.0f;
     } else {
-        out.s = uv.s;
-        out.t = uv.t;
-        out.q = uv.q;
+        out.s = finite(uv.s);
+        out.t = finite(uv.t);
+        out.q = finite(uv.q);
     }
     out.r = bridge::unit_of(color.r);
     out.g = bridge::unit_of(color.g);
     out.b = bridge::unit_of(color.b);
     out.a = bridge::unit_of(color.a);
-    out.fog = corner.shape->f;
+    out.fog = corner.shape->f / bridge::kMaxByte;
     return out;
 }
 
 /** Appends the two triangles of a quad given by four corners in order top left, top right, bottom
  *  left, bottom right. */
-void push_quad(std::vector<sys::GpuVertex> &out, const sys::GpuVertex &tl, const sys::GpuVertex &tr,
-               const sys::GpuVertex &bl, const sys::GpuVertex &br) {
+void push_quad(std::vector<MoTechGpuVertex> &out, const MoTechGpuVertex &tl,
+               const MoTechGpuVertex &tr, const MoTechGpuVertex &bl, const MoTechGpuVertex &br) {
     out.insert(out.end(), {tl, tr, bl, tr, br, bl});
 }
 
 /** Appends a sprite: two triangles that take color, depth and fog from the second vertex. */
 void append_sprite(const GsDraw &draw, float scale, float depth_scale,
-                   std::vector<sys::GpuVertex> &out) {
+                   std::vector<MoTechGpuVertex> &out) {
     const GsVertex &a = draw.vertices[0], &b = draw.vertices[1];
     const GsVertex &shade = b;
     auto at = [&](float x, float y, const GsVertex *across, const GsVertex *down) {
         Corner corner{x, y, &shade, across};
-        sys::GpuVertex v = place(draw, corner, scale, depth_scale, shade);
+        MoTechGpuVertex v = place(draw, corner, scale, depth_scale, shade);
         const GsVertex &vertical = *down;
         if (draw.texture.enabled && vertical.uv) {
             v.t = vertical.t / float(draw.texture.height);
         } else {
-            v.t = vertical.t;
+            v.t = finite(vertical.t);
         }
         return v;
     };
@@ -295,7 +265,7 @@ void append_sprite(const GsDraw &draw, float scale, float depth_scale,
 
 /** Appends one gouraud or flat triangle. */
 void append_triangle(const GsDraw &draw, float scale, float depth_scale,
-                     std::vector<sys::GpuVertex> &out) {
+                     std::vector<MoTechGpuVertex> &out) {
     const GsVertex &flat = draw.vertices[2];
     for (int i = 0; i < kTriangleCorners; ++i) {
         const GsVertex &v = draw.vertices[i];
@@ -306,7 +276,7 @@ void append_triangle(const GsDraw &draw, float scale, float depth_scale,
 
 /** Appends the quad along a segment, one target pixel wide at least, or around a point. */
 void append_stroke(const GsDraw &draw, float scale, float depth_scale,
-                   std::vector<sys::GpuVertex> &out) {
+                   std::vector<MoTechGpuVertex> &out) {
     const GsVertex &first = draw.vertices[0];
     const GsVertex &last = draw.vertices[draw.vertex_count - 1];
     // Half the width of the stroke in GS pixels, which is never under half a target pixel.
@@ -375,33 +345,71 @@ sys::Rect scissor_rect(const GsTarget &target, int percent) {
     return {x0, y0, x1 - x0, y1 - y0};
 }
 
-/** Folds the TEX0, TEX1 and CLAMP state of a draw into a sampler. */
-sys::GpuSampler make_sampler(const GsTexture &texture, sys::GpuTexture name, float uv_scale) {
+/** Fills in what every GS draw shares. */
+MoTechGpuPipeline base_pipeline(MoTechGpuSpace space, sys::Rect scissor) {
+    MoTechGpuPipeline p{};
+    p.space = space;
+    p.one = kUnitByte / kMaxByte;
+    p.blend = kNoBlend;
+    p.alpha_compare = MOTECH_GPU_COMPARE_ALWAYS;
+    p.depth_compare = MOTECH_GPU_COMPARE_ALWAYS;
+    p.color_mask = kMaskAll;
+    p.scissor = sys::gpu_rect(scissor);
+    return p;
+}
+
+/** Fills in what every texture shares. */
+MoTechGpuSampler base_sampler(uint32_t texture) {
+    MoTechGpuSampler sampler{};
+    sampler.texture = texture;
+    sampler.wrap_u = MOTECH_GPU_WRAP_REPEAT;
+    sampler.wrap_v = MOTECH_GPU_WRAP_REPEAT;
+    sampler.function = MOTECH_GPU_TEX_MODULATE;
+    sampler.alpha_from_texture = 1;
+    sampler.uv_scale = 1.0f;
+    return sampler;
+}
+
+/** Folds the TEX0, TEX1 and CLAMP state of a draw into a sampler. The device lists the texture
+ *  functions and the wrap modes in the order of the registers. */
+MoTechGpuSampler make_sampler(const GsTexture &texture, uint32_t name, float uv_scale) {
     if (texture.tfx < 0 || texture.tfx > kTexFunctionMax || texture.wms < 0 ||
         texture.wms > kWrapMax || texture.wmt < 0 || texture.wmt > kWrapMax) {
         throw std::invalid_argument("A texture names a reserved function or wrap mode");
     }
-    sys::GpuSampler sampler;
-    sampler.texture = name;
+    MoTechGpuSampler sampler = base_sampler(name);
     sampler.linear = texture.mag_linear;
     sampler.mip_linear = texture.max_level > 0 && (texture.min_filter == kMinNearestMipLinear ||
                                                    texture.min_filter == kMinLinearMipLinear);
-    sampler.wrap_u = static_cast<sys::GpuWrap>(texture.wms);
-    sampler.wrap_v = static_cast<sys::GpuWrap>(texture.wmt);
+    sampler.wrap_u = uint32_t(texture.wms);
+    sampler.wrap_v = uint32_t(texture.wmt);
     sampler.min_u = texture.minu;
     sampler.max_u = texture.maxu;
     sampler.min_v = texture.minv;
     sampler.max_v = texture.maxv;
-    sampler.function = static_cast<sys::GpuTexFunction>(texture.tfx);
+    sampler.function = uint32_t(texture.tfx);
     sampler.alpha_from_texture = texture.tcc;
     sampler.lod_bias = texture.lod_bias;
     sampler.uv_scale = uv_scale;
     return sampler;
 }
 
-/** Turns FBMASK into the channels a draw writes. */
-sys::GpuColorMask color_mask(const GsTarget &target, Unsupported &lost) {
-    return mask_of(target, lost);
+/** Turns FBMASK into the channel bits a draw writes. A mask that is not whole channels is flagged
+ *  and every channel is written. */
+uint32_t color_mask(const GsTarget &target, Unsupported &lost) {
+    bool partial = false;
+    uint32_t held = 0;
+    const bool full = storage_of(target.fpsm) == Storage::Full;
+    for (const ChannelField &field : full ? kFullFields : kHalfFields) {
+        const uint32_t value = (target.fbmask >> field.shift) & field.full;
+        partial = partial || (value != 0 && value != field.full);
+        held |= value == field.full ? field.bit : 0;
+    }
+    if (partial) {
+        lost.mask = true;
+        return kMaskAll;
+    }
+    return kMaskAll & ~held;
 }
 
 /** Reads a guest byte as a vertex unit. */
@@ -419,13 +427,12 @@ uint32_t pack_color(const GsVertex &v) {
 }
 
 /** Plans the pipelines of one draw. */
-PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const sys::GpuSampler *sampler,
+PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const MoTechGpuSampler *sampler,
                            Unsupported &lost) {
     const GsPixelState &state = draw.state;
     PipelinePlan plan;
-    sys::GpuPipeline &p = plan.main;
-    p.space = sys::GpuSpace::Target;
-    p.scissor = scissor;
+    MoTechGpuPipeline &p = plan.main;
+    p = base_pipeline(MOTECH_GPU_SPACE_TARGET, scissor);
     if (const auto blend = gs_blend(state)) {
         p.blend = *blend;
     } else {
@@ -434,20 +441,27 @@ PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const sys::Gpu
     lost.pabe = state.abe && state.pabe;
     lost.date = state.date;
     lost.colclamp = !state.colclamp;
-    if (state.ate && gs_alpha_compare(state.atst) != GpuCompare::Always) {
-        p.alpha_test = {true, gs_alpha_compare(state.atst), float(state.aref) / kFixUnit};
+    if (state.ate && gs_alpha_compare(state.atst) != MOTECH_GPU_COMPARE_ALWAYS) {
+        p.alpha_test = 1;
+        p.alpha_compare = gs_alpha_compare(state.atst);
+        p.alpha_reference = float(state.aref) / kFixUnit;
     }
-    p.depth = {state.zte, state.zte ? gs_depth_compare(state.ztst) : GpuCompare::Always,
-               !draw.target.zmsk};
-    p.mask = color_mask(draw.target, lost);
-    p.textured = sampler != nullptr;
+    if (state.zte) {
+        p.depth_test = 1;
+        p.depth_compare = gs_depth_compare(state.ztst);
+    }
+    p.depth_write = !draw.target.zmsk;
+    p.color_mask = color_mask(draw.target, lost);
     if (sampler) {
+        p.textured = 1;
         p.sampler = *sampler;
     }
     p.fog = state.fge;
-    fog_color(state.fogcol, p.fog_color);
-    p.force_alpha_bit = state.fba;
-    if (p.alpha_test.enabled && state.afail != kAfailKeep) {
+    p.fog_color[0] = fog_channel(state.fogcol, 0);
+    p.fog_color[1] = fog_channel(state.fogcol, kGreenShift);
+    p.fog_color[2] = fog_channel(state.fogcol, kBlueShift);
+    p.force_alpha = state.fba;
+    if (p.alpha_test && state.afail != kAfailKeep) {
         if (state.afail < kAfailKeep || state.afail > kAfailRgbOnly) {
             throw std::invalid_argument("TEST AFAIL names a reserved mode");
         }
@@ -457,7 +471,7 @@ PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const sys::Gpu
 }
 
 /** Appends the triangles of a primitive. */
-void append_vertices(const GsDraw &draw, int percent, std::vector<sys::GpuVertex> &out) {
+void append_vertices(const GsDraw &draw, int percent, std::vector<MoTechGpuVertex> &out) {
     if (draw.vertex_count != expected_vertices(draw.kind)) {
         throw std::invalid_argument("A primitive carries the wrong number of vertices");
     }
@@ -479,48 +493,58 @@ void append_vertices(const GsDraw &draw, int percent, std::vector<sys::GpuVertex
 } // namespace bridge
 
 /** Folds ALPHA into a blend. */
-std::optional<sys::GpuBlend> gs_blend(const GsPixelState &state) {
+std::optional<MoTechGpuBlend> gs_blend(const GsPixelState &state) {
     if (!state.abe) {
-        return GpuBlend{};
+        return kNoBlend;
     }
     for (int term : {state.ab_a, state.ab_b, state.ab_d}) {
         if (term < kTermSource || term > kTermZero) {
             throw std::invalid_argument("ALPHA A, B or D names a reserved value");
         }
     }
+    if (state.ab_c < kFactorSourceAlpha || state.ab_c > kFactorFixed) {
+        throw std::invalid_argument("ALPHA C names a reserved value");
+    }
     const float constant = float(state.fix) / kFixUnit;
-    (void)factor_of(state.ab_c, false);
     if (state.ab_a == state.ab_b) {
-        return d_alone(state.ab_d);
+        return lone_term(state.ab_d);
     }
-    const int code = (state.ab_a * kTerms + state.ab_b) * kTerms + state.ab_d;
-    constexpr int kSourceDestinationSource = 3, kSourceZeroSource = 6;
-    if (code == kSourceDestinationSource || code == kSourceZeroSource) {
-        return double_source(state.ab_b, state.ab_c, state.fix);
+    if (state.ab_a == kTermSource && state.ab_d == kTermSource) {
+        return source_twice(state.ab_b, state.ab_c, constant);
     }
-    return table_row(state.ab_a, state.ab_b, state.ab_d, state.ab_c, constant);
+    for (const AlphaRow &row : kAlphaRows) {
+        if (row.a == state.ab_a && row.b == state.ab_b && row.d == state.ab_d) {
+            return MoTechGpuBlend{1,
+                                  row.equation,
+                                  factor_of(row.source, state.ab_c),
+                                  factor_of(row.destination, state.ab_c),
+                                  constant,
+                                  1.0f};
+        }
+    }
+    return std::nullopt;
 }
 
-/** Reads the ATST mode, which lists the eight modes in the order of the compare enum. */
-sys::GpuCompare gs_alpha_compare(int atst) {
+/** Reads the ATST mode, which lists the eight modes in the order of the device. */
+MoTechGpuCompare gs_alpha_compare(int atst) {
     constexpr int kModes = 8;
     if (atst < 0 || atst >= kModes) {
         throw std::invalid_argument("TEST ATST names no mode");
     }
-    return static_cast<GpuCompare>(atst);
+    return static_cast<MoTechGpuCompare>(atst);
 }
 
 /** Reads the ZTST mode: never, always, greater or equal, greater. */
-sys::GpuCompare gs_depth_compare(int ztst) {
+MoTechGpuCompare gs_depth_compare(int ztst) {
     switch (ztst) {
     case 0:
-        return GpuCompare::Never;
+        return MOTECH_GPU_COMPARE_NEVER;
     case 1:
-        return GpuCompare::Always;
+        return MOTECH_GPU_COMPARE_ALWAYS;
     case 2:
-        return GpuCompare::GreaterEqual;
+        return MOTECH_GPU_COMPARE_GREATER_EQUAL;
     case kZtstGreater:
-        return GpuCompare::Greater;
+        return MOTECH_GPU_COMPARE_GREATER;
     default:
         throw std::invalid_argument("TEST ZTST names no mode");
     }

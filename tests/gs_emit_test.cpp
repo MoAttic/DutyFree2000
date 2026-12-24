@@ -6,6 +6,7 @@
 // vertices, the scissor and the draw offset are applied, the TEST and ALPHA fields land in the
 // pipeline, and the present marker publishes a display.
 #include "dfs_check.h"
+#include "fakes/fake_gpu.h"
 #include "gs/gs_queue.h"
 #include "gs/gs_state.h"
 #include "renderer/r_gs_gpu.h"
@@ -48,47 +49,16 @@ constexpr float kEpsilon = 1e-4f;
 // The corners of the one pixel quads of a point or a line, two triangles of three vertices.
 constexpr size_t kQuadVertices = 6;
 
-/** A device that keeps every list it replays with its vertices and serves readbacks with zeros. */
-class Recorder final : public sys::GpuDevice {
-  public:
-    std::vector<sys::GpuCommandList> lists;
-
-    /** Keeps the list and answers its readbacks. */
-    void replay(sys::GpuCommandList &list) override {
-        for (const auto &command : list.commands) {
-            if (command.kind == sys::GpuCommand::Kind::Readback && command.readback) {
-                const std::lock_guard lock(command.readback->lock);
-                command.readback->pixels.assign(
-                    static_cast<size_t>(command.rect.w) * static_cast<size_t>(command.rect.h), 0);
-                command.readback->done = true;
-                command.readback->ready.notify_all();
-            }
-        }
-        lists.push_back(list);
-    }
-    /** Shows nothing. */
-    void show(const sys::GpuDisplay &, sys::Rect, sys::Presentation,
-              const sys::OverlayFrame *) override {}
-    /** The largest side the recorder allows. */
-    int max_size() const override {
-        return 16384;
-    }
-    /** The recorder has no timer. */
-    std::optional<uint64_t> last_gpu_ns() const override {
-        return std::nullopt;
-    }
-};
-
 /** The draws of one field in order, each with the vertices it indexes. */
 struct Field {
-    std::vector<sys::GpuDraw> draws;
-    std::vector<sys::GpuVertex> vertices;
+    std::vector<dfs::test::RecordedDraw> draws;
+    std::vector<MoTechGpuVertex> vertices;
     sys::GpuDisplay display;
     int width = 0, height = 0;
     bool shown = false;
 };
 
-Recorder g_device;
+dfs::test::FakeGpu g_device;
 
 /** Queues one register write through the GIF queue. */
 void reg(int id, uint64_t value) {
@@ -106,8 +76,8 @@ uint64_t xyz(float x, float y, uint32_t z = 0) {
 void begin() {
     dfs::gs::drain();
     renderer::gs_gpu_reset();
-    sys::gpu_service(g_device);
-    g_device.lists.clear();
+    sys::gpu_service(g_device.api());
+    g_device.clear();
     std::memset(gs_reg, 0, sizeof gs_reg);
     reg(R_FRAME_1, uint64_t(kFramePages) << 16);
     reg(R_ZBUF_1, 0x40 | 1ull << 32);
@@ -129,17 +99,10 @@ Field finish() {
         field.width = w;
         field.height = h;
     });
-    sys::gpu_service(g_device);
-    for (const auto &list : g_device.lists) {
-        for (const auto &command : list.commands) {
-            if (command.kind != sys::GpuCommand::Kind::Pass)
-                continue;
-            for (const auto &draw : command.pass.draws) {
-                field.draws.push_back(draw);
-                const auto first = list.vertices.begin() + draw.first_vertex;
-                field.vertices.insert(field.vertices.end(), first, first + draw.vertex_count);
-            }
-        }
+    sys::gpu_service(g_device.api());
+    field.draws = g_device.draws();
+    for (const auto &draw : field.draws) {
+        field.vertices.insert(field.vertices.end(), draw.vertices.begin(), draw.vertices.end());
     }
     return field;
 }
@@ -150,13 +113,13 @@ bool near(float a, float b) {
 }
 
 /** Tells whether a vertex has the color a guest byte quadruple gives. */
-bool colored(const sys::GpuVertex &v, float r, float g, float b, float a) {
+bool colored(const MoTechGpuVertex &v, float r, float g, float b, float a) {
     return near(v.r, r / kByteUnit) && near(v.g, g / kByteUnit) && near(v.b, b / kByteUnit) &&
            near(v.a, a / kByteUnit);
 }
 
 /** Tells whether a vertex sits at a pixel position. */
-bool at(const sys::GpuVertex &v, float x, float y) {
+bool at(const MoTechGpuVertex &v, float x, float y) {
     return near(v.x, x) && near(v.y, y);
 }
 
@@ -181,7 +144,7 @@ void sprite_two_triangles() {
     }
     CHECK(near(lo_x, 10) && near(hi_x, 30) && near(lo_y, 20) && near(hi_y, 40));
     CHECK(second_color);
-    CHECK(field.draws[0].pipeline.space == sys::GpuSpace::Target &&
+    CHECK(field.draws[0].pipeline.space == MOTECH_GPU_SPACE_TARGET &&
           !field.draws[0].pipeline.textured);
     CHECK(renderer::gs_gpu_counters().sprites == 1);
 }
@@ -202,7 +165,7 @@ void strip_gouraud_and_flat() {
         CHECK(renderer::gs_gpu_counters().triangles == 3);
         for (size_t tri = 0; tri < 3 && field.vertices.size() == 9; ++tri)
             for (size_t k = 0; k < 3; ++k) {
-                const sys::GpuVertex &v = field.vertices[tri * 3 + k];
+                const MoTechGpuVertex &v = field.vertices[tri * 3 + k];
                 CHECK(at(v, xs[tri + k], ys[tri + k]));
                 const size_t source = gouraud ? tri + k : tri + 2;
                 CHECK(near(v.r, float(16 * (source + 1)) / kByteUnit));
@@ -253,8 +216,8 @@ void offset_and_scissor() {
     if (field.vertices.size() == 3 && field.draws.size() == 1) {
         CHECK(at(field.vertices[0], 9.5f, 19.5f) && at(field.vertices[1], 29.5f, 19.5f) &&
               at(field.vertices[2], 9.5f, 39.5f));
-        const sys::Rect s = field.draws[0].pipeline.scissor;
-        CHECK(s.x == 8 && s.w == 113 && s.y == 4 && s.h == 97);
+        const MoTechGpuRect s = field.draws[0].pipeline.scissor;
+        CHECK(s.x == 8 && s.width == 113 && s.y == 4 && s.height == 97);
     }
 }
 
@@ -273,14 +236,14 @@ void test_and_alpha_fields() {
     CHECK(!field.draws.empty());
     if (field.draws.empty())
         return;
-    const sys::GpuPipeline &p = field.draws[0].pipeline;
-    CHECK(p.alpha_test.enabled && p.alpha_test.compare == sys::GpuCompare::GreaterEqual &&
-          near(p.alpha_test.reference, 0x40 / kByteUnit));
-    CHECK(p.depth.test && p.depth.compare == sys::GpuCompare::GreaterEqual);
-    CHECK(p.blend.enabled && p.blend.equation == sys::GpuBlendEquation::Add &&
-          p.blend.source == sys::GpuBlendFactor::SourceAlpha &&
-          p.blend.destination == sys::GpuBlendFactor::OneMinusSourceAlpha);
-    CHECK(p.force_alpha_bit);
+    const MoTechGpuPipeline &p = field.draws[0].pipeline;
+    CHECK(p.alpha_test && p.alpha_compare == MOTECH_GPU_COMPARE_GREATER_EQUAL &&
+          near(p.alpha_reference, 0x40 / kByteUnit));
+    CHECK(p.depth_test && p.depth_compare == MOTECH_GPU_COMPARE_GREATER_EQUAL);
+    CHECK(p.blend.enabled && p.blend.equation == MOTECH_GPU_BLEND_ADD &&
+          p.blend.source == MOTECH_GPU_FACTOR_SOURCE_ALPHA &&
+          p.blend.destination == MOTECH_GPU_FACTOR_ONE_MINUS_SOURCE_ALPHA);
+    CHECK(p.force_alpha);
 }
 
 // Texture coordinates reach the vertices: UV in texels over the texture size, ST and Q as written.
@@ -303,8 +266,8 @@ void texture_coordinates() {
     CHECK(field.vertices.size() == kQuadVertices && field.draws.size() == 1);
     if (field.vertices.size() == kQuadVertices && field.draws.size() == 1) {
         CHECK(field.draws[0].pipeline.textured &&
-              field.draws[0].pipeline.sampler.texture != sys::kNoGpuName);
-        const sys::GpuVertex &top_left = field.vertices[0], &bottom_right = field.vertices[4];
+              field.draws[0].pipeline.sampler.texture != MOTECH_GPU_NO_NAME);
+        const MoTechGpuVertex &top_left = field.vertices[0], &bottom_right = field.vertices[4];
         CHECK(near(top_left.s, 0) && near(top_left.t, 0));
         CHECK(near(bottom_right.s, 1) && near(bottom_right.t, 1) && near(bottom_right.q, 1));
     }
@@ -339,15 +302,14 @@ void present_publishes_display() {
     reg(R_XYZ2, xyz(20, 20));
     const Field field = finish();
     CHECK(field.shown);
-    CHECK(field.display.target != sys::kNoGpuName);
+    CHECK(field.display.target != MOTECH_GPU_NO_NAME);
     CHECK(field.display.source.x == 0 && field.display.source.y == 0 &&
           field.display.source.w == kFrameWidth && field.display.source.h == kFrameHeight);
     CHECK(field.width == kFrameWidth && field.height == kFrameHeight);
     bool created = false;
-    for (const auto &list : g_device.lists)
-        for (const auto &command : list.commands)
-            created |= command.kind == sys::GpuCommand::Kind::CreateTarget &&
-                       command.target == field.display.target && command.size.w == kFrameWidth;
+    for (const auto &command : g_device.of(MOTECH_GPU_CREATE_TARGET))
+        created |= command.as.target.target == field.display.target &&
+                   command.as.target.width == kFrameWidth;
     CHECK(created);
     // With the display circuit off nothing is published.
     begin();

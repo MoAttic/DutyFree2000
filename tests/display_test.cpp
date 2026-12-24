@@ -10,8 +10,8 @@
 #include "renderer/r_gs_gpu.h"
 #include "shim.h"
 #include "sys/sys_gpu.h"
+#include "sys/sys_headless.h"
 #include "sys/sys_presenter.h"
-#include "sys/sys_soft_canvas.h"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -52,9 +52,9 @@ static int g_gradient_rows = kGradientUnitRows;
 
 // The device that serves the lists the bridge queues. The fake keeps the unit run free of pixels
 // and the soft device draws them when the run saves frames.
-static dfs::test::FakeGpuDevice g_fake(16384);
-static sys::SoftCanvasPresenter g_canvas;
-static sys::GpuDevice *g_device = &g_fake;
+static dfs::test::FakeGpu g_fake;
+static sys::HeadlessPresenter g_screen;
+static const MoTechGpuApi *g_device = &g_fake.api();
 
 /** The wait hook of the producer: replays whatever the bridge queued on the device of the run. */
 static void serve_device() {
@@ -133,13 +133,13 @@ static void odd_display_sizes() {
                   source.h == shape.height * percent / 100);
         }
         renderer::gs_gpu_reset();
-        sys::gpu_service(g_fake);
+        sys::gpu_service(g_fake.api());
         sys::GpuDisplay shown;
         dfs::gs::drain();
         CHECK(renderer::gs_gpu_present(d, shown));
-        sys::gpu_service(g_fake);
-        const sys::Size target = g_fake.size_of(shown.target);
-        CHECK(target.w == shape.fbw * 64 && target.h >= shape.height);
+        sys::gpu_service(g_fake.api());
+        const MoTechGpuRect target = g_fake.size_of(shown.target);
+        CHECK(target.width == shape.fbw * 64 && target.height >= shape.height);
         CHECK(shown.source.w == shape.width && shown.source.h == shape.height);
     }
     // A width past the display span is refused, not wrapped.
@@ -194,8 +194,8 @@ static int test_main(int argc, char **argv) {
     }
     // The renderer presents each field on the headless canvas, which replays the lists on its soft
     // device, and a capture reads the display back from the same device.
-    g_device = &g_canvas.device();
-    sys::install_presenter(&g_canvas);
+    g_device = &g_screen.device();
+    sys::install_presenter(&g_screen);
     game_fields();
     // The frame of the game with a gradient goes through the bridge: each field queues its present
     // marker and the next one hands the finished display to the renderer, so the raster thread

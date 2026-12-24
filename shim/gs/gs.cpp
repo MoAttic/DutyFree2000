@@ -120,7 +120,7 @@ struct GuestShadow {
 uint32_t g_field = 0;    // fields shown, guest thread
 bool g_lockstep = false; // the guest reads the event bits only after the raster thread caught up
 std::atomic<uint64_t> g_siglblid{0};
-std::array<uint64_t, std::size(gs_reg)> g_reg_writes{};
+std::array<uint64_t, kGsRegCount> g_reg_writes{};
 uint64_t g_gif_tags[kGifFlagCount], g_transfers_in, g_transfers_out, g_signals, g_finishes;
 uint64_t g_xfer_ns = 0, g_xfer_bytes = 0; // image moves of 256 bytes or more, raster thread
 

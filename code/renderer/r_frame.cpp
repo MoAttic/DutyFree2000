@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_public.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_headless.h"
 #include "sys/sys_presenter.h"
-#include "sys/sys_soft_canvas.h"
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <memory>
 #include <vector>
 
 namespace dfs::renderer {
 /** A frame names a target on the GPU and holds pixels in both its source and its size. */
 bool Frame::valid() const {
-    return display.target != sys::kNoGpuName && display.source.w > 0 && display.source.h > 0 &&
+    return display.target != MOTECH_GPU_NO_NAME && display.source.w > 0 && display.source.h > 0 &&
            size.w > 0 && size.h > 0;
 }
 
@@ -172,44 +170,19 @@ uint64_t captured() {
 }
 
 namespace {
-/** How long the capture waits for the device thread before it runs the wait hook again. */
-constexpr auto kReadbackPoll = std::chrono::milliseconds(2);
-
-/** Reads the display source out of its target. The device thread serves the readback, and a wait
- *  on the device thread itself runs the host wait hook so the queue still drains. */
-std::vector<uint32_t> read_display(const sys::GpuDisplay &display) {
-    auto readback = std::make_shared<sys::GpuReadback>();
-    readback->rect = display.source;
-    sys::GpuCommand command;
-    command.kind = sys::GpuCommand::Kind::Readback;
-    command.target = display.target;
-    command.rect = display.source;
-    command.readback = readback;
-    sys::GpuCommandList list;
-    list.commands.push_back(std::move(command));
-    sys::gpu_enqueue(std::move(list));
-    std::unique_lock guard(readback->lock);
-    while (!readback->ready.wait_for(guard, kReadbackPoll, [&] { return readback->done; })) {
-        guard.unlock();
-        sys::gpu_run_wait_hook();
-        guard.lock();
-    }
-    return std::move(readback->pixels);
-}
-
-/** The soft presenter of a headless run of the real program. */
-sys::SoftCanvasPresenter &headless_canvas() {
-    static sys::SoftCanvasPresenter canvas;
-    return canvas;
+/** The display of a headless run of the real program. */
+sys::HeadlessPresenter &headless_display() {
+    static sys::HeadlessPresenter display;
+    return display;
 }
 
 /** Replays the queued lists on the soft device when a reader waits on the device thread. */
 void serve_headless() {
-    (void)sys::gpu_service(headless_canvas().device());
+    (void)sys::gpu_service(headless_display().device());
 }
 
 /** The presenter of a headless run. A test that installed its own presenter keeps it, and the
- *  program gets the soft canvas with the wait hook that serves its device. */
+ *  program gets the headless one with the wait hook that serves its device. */
 sys::Presenter &headless_presenter() {
     if (auto *replacement = sys::replacement_presenter()) {
         return *replacement;
@@ -219,7 +192,7 @@ sys::Presenter &headless_presenter() {
         return true;
     }();
     (void)hooked;
-    return headless_canvas();
+    return headless_display();
 }
 } // namespace
 
@@ -227,7 +200,9 @@ bool capture(const char *path, Frame frame) {
     if (!path || !frame.valid()) {
         return false;
     }
-    const std::vector<uint32_t> pixels = read_display(frame.display);
+    // This is the thread of the host, so the wait also serves the device.
+    const std::vector<uint32_t> pixels =
+        sys::gpu_readback(frame.display.target, frame.display.source, sys::GpuWait::Serve);
     FILE *f = std::fopen(path, "wb");
     if (!f) {
         return false;
@@ -241,8 +216,8 @@ bool capture(const char *path, Frame frame) {
     return true;
 }
 
-/** Makes the soft presenter and its wait hook, so a read the raster thread waits on is served from
- *  the first guest field on. */
+/** Makes the headless presenter and its wait hook, so a read the raster thread waits on is served
+ * from the first guest field on. */
 void open_headless() {
     (void)headless_presenter();
 }
@@ -266,7 +241,6 @@ void submit(uint64_t vsync, Frame frame) {
         }
     }
     if (diag.headless) {
-        // The headless presenter replays the queued lists on the soft device and keeps the picture.
         (void)headless_presenter().present(frame.display, sys::Presentation{}, nullptr);
         return;
     }

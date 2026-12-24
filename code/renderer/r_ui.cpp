@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_ui.h"
-#include "sys/sys_soft_canvas.h"
 #include <algorithm>
 #include <stdexcept>
 
@@ -80,7 +79,7 @@ void color_of(uint32_t rgba, float out[sys::kColorChannels]) {
     out[0] = float(rgba >> kRedShiftBits) / kChannelLevels;
     out[1] = float((rgba >> kGreenShiftBits) & kChannelMask) / kChannelLevels;
     out[2] = float((rgba >> kBlueShiftBits) & kChannelMask) / kChannelLevels;
-    out[sys::kAlphaChannel] = float(rgba & kChannelMask) / kChannelLevels;
+    out[sys::kColorChannels - 1] = float(rgba & kChannelMask) / kChannelLevels;
 }
 
 /** Turns whole pixels into a MoTech rectangle. */
@@ -138,8 +137,8 @@ bool cut_to_clip(Box &box, const sys::Rect &clip) {
 
 /** Converts one registry quad into an overlay quad, with texture coordinates when it has a
  *  texture. */
-sys::OverlayQuad overlay_quad(const Quad &q, const Texture *tex) {
-    sys::OverlayQuad out;
+MoTechGpuOverlayQuad overlay_quad(const Quad &q, const Texture *tex) {
+    MoTechGpuOverlayQuad out{};
     out.x = q.x, out.y = q.y, out.width = q.width, out.height = q.height;
     if (tex) {
         out.u0 = q.src_x / float(tex->width), out.v0 = q.src_y / float(tex->height);
@@ -399,12 +398,5 @@ sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request
         break;
     }
     return overlay_frame(sink.submit(), request.size);
-}
-
-/** Draws the overlay into a frame on the CPU for a host without a GPU device. */
-size_t composite_soft(const sys::OverlayFrame &frame, uint32_t *pixels, sys::Size size) {
-    sys::SoftCanvas canvas;
-    canvas.bind(pixels, size);
-    return canvas.draw_overlay(frame);
 }
 } // namespace dfs::renderer

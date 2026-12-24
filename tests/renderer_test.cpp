@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+#include "fakes/fake_gpu.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
 #include "renderer/r_ui.h"
-#include "sys/sys_soft_canvas.h"
 #include "ui/ui_public.h"
 #include <cassert>
 #include <cstring>
@@ -13,48 +13,7 @@
 
 using namespace dfs::renderer;
 
-static void test_soft_canvas_and_native_menu_keys() {
-    std::vector<uint32_t> fb(16 * 16, 0xff204060u);
-    dfs::sys::SoftCanvas canvas;
-    canvas.bind(fb.data(), {16, 16});
-    // The software fallback rasterizes the same native quads the GPU draws. An untextured opaque
-    // red quad:
-    dfs::sys::OverlayFrame frame;
-    frame.design = {16, 16};
-    dfs::sys::OverlayRun fills;
-    dfs::sys::OverlayQuad red;
-    red.x = 2, red.y = 2, red.width = 6, red.height = 6;
-    red.color[0] = 1, red.color[1] = 0, red.color[2] = 0, red.color[3] = 1;
-    fills.quads.push_back(red);
-    frame.runs.push_back(fills);
-    assert(canvas.draw_overlay(frame) == 1);
-    assert(fb[0] == 0xff204060u);
-    assert(fb[2 * 16 + 2] == 0xff0000ffu && fb[7 * 16 + 7] == 0xff0000ffu);
-    assert(fb[8 * 16 + 8] == 0xff204060u);
-
-    // Alpha blend 50% green onto opaque red.
-    frame.runs[0].quads = {{2, 2, 1, 1, 0, 0, 0, 0, {0, 1, 0, 0.5f}}};
-    canvas.draw_overlay(frame);
-    const uint32_t blended = fb[2 * 16 + 2];
-    assert((blended & 255u) < 140 && ((blended >> 8) & 255u) > 120);
-
-    // A textured quad samples its texels and a tint multiplies them. The texel with no alpha leaves
-    // the pixel.
-    const uint32_t font_pixels[4] = {0xffffffffu, 0x00ffffffu, 0xffffffffu, 0xffffffffu};
-    dfs::sys::OverlayRun glyphs;
-    glyphs.key = 1;
-    glyphs.texture_size = {2, 2};
-    glyphs.texels = font_pixels;
-    glyphs.quads = {{0, 0, 2, 2, 0, 0, 1, 1, {0.5f, 0.25f, 1.f, 1.f}}};
-    frame.runs = {glyphs};
-    canvas.draw_overlay(frame);
-    assert(fb[0] == 0xffff4080u && fb[1] == 0xff204060u);
-
-    // Brightness scaling.
-    uint32_t px = 0xff6432c8u;
-    dfs::sys::SoftCanvas::apply_brightness(&px, 1, 50);
-    assert((px & 255u) == 100 && ((px >> 8) & 255u) == 25 && ((px >> 16) & 255u) == 50);
-
+static void test_native_menu_keys() {
     // NativeInput edge mapping for Android and Windows menu navigation.
     assert(menu_key_from_native(1u << 4, 128, 128, 128, 128) == OptionsKey::Up);
     assert(menu_key_from_native(1u << 6, 128, 128, 128, 128) == OptionsKey::Down);
@@ -67,7 +26,7 @@ static void test_soft_canvas_and_native_menu_keys() {
 }
 
 /** A frame that shows the rectangle of a target at a guest size. */
-static Frame frame_of(dfs::sys::GpuTarget target, dfs::sys::Rect source, dfs::sys::Size size) {
+static Frame frame_of(uint32_t target, dfs::sys::Rect source, dfs::sys::Size size) {
     Frame frame{};
     frame.display.target = target;
     frame.display.source = source;
@@ -81,7 +40,7 @@ static void test_frame_has_no_fixed_size_cap() {
     assert(frame_of(1, {0, 0, 2560, 1440}, {2560, 1440}).valid());
     assert(frame_of(1, {0, 0, 16, 4096}, {16, 4096}).valid());
     assert(frame_of(1, {0, 0, 1 << 30, 1 << 30}, {1 << 30, 1 << 30}).valid());
-    assert(!frame_of(dfs::sys::kNoGpuName, {0, 0, 2560, 1440}, {2560, 1440}).valid());
+    assert(!frame_of(MOTECH_GPU_NO_NAME, {0, 0, 2560, 1440}, {2560, 1440}).valid());
     assert(!frame_of(1, {0, 0, -2560, -1440}, {2560, 1440}).valid());
     assert(!frame_of(1, {0, 0, 0, 1440}, {2560, 1440}).valid());
     assert(!frame_of(1, {0, 0, 2560, 1440}, {-2560, -1440}).valid());
@@ -89,45 +48,17 @@ static void test_frame_has_no_fixed_size_cap() {
 }
 
 namespace {
-/** A device that answers every readback with the pixels it holds, as the device thread would. */
-class PixelDevice final : public dfs::sys::GpuDevice {
-  public:
-    explicit PixelDevice(std::vector<uint32_t> pixels) : pixels_(std::move(pixels)) {}
-    void replay(dfs::sys::GpuCommandList &list) override {
-        for (const auto &command : list.commands) {
-            if (command.kind != dfs::sys::GpuCommand::Kind::Readback || !command.readback) {
-                continue;
-            }
-            std::lock_guard lock(command.readback->lock);
-            command.readback->pixels = pixels_;
-            command.readback->done = true;
-            command.readback->ready.notify_all();
-        }
-    }
-    void show(const dfs::sys::GpuDisplay &, dfs::sys::Rect, dfs::sys::Presentation,
-              const dfs::sys::OverlayFrame *) override {}
-    int max_size() const override {
-        return 4096;
-    }
-    std::optional<uint64_t> last_gpu_ns() const override {
-        return std::nullopt;
-    }
-
-  private:
-    std::vector<uint32_t> pixels_;
-};
-
-PixelDevice *g_pixel_device = nullptr;
+dfs::test::FakeGpu *g_pixel_device = nullptr;
 /** Serves a queued list at once, as the device thread would. */
 void serve_pixels() {
     if (g_pixel_device) {
-        (void)dfs::sys::gpu_service(*g_pixel_device);
+        (void)dfs::sys::gpu_service(g_pixel_device->api());
     }
 }
 } // namespace
 
 static int test_main() {
-    test_soft_canvas_and_native_menu_keys();
+    test_native_menu_keys();
     test_frame_has_no_fixed_size_cap();
     TsOptions options;
     const dfs::sys::Size source{640, 448};
@@ -177,22 +108,14 @@ static int test_main() {
            overlay(false, false, false) == Overlay::None);
 
     {
-        // The counter draws as native quads, and the software fallback puts them into a frame.
+        // The counter becomes quads of the overlay.
         registry_clear();
         NativeQuadSink sink({320, 240});
         MenuRenderer{sink}.fps_hud({320, 240}, 60);
         const auto ids = sink.submit();
         assert(!ids.empty());
         const auto overlay = overlay_frame(ids, {320, 240});
-        std::vector<uint32_t> hud_fb(320 * 240, 0xff101010u);
-        assert(composite_soft(overlay, hud_fb.data(), {320, 240}) > 0);
-        bool drew_hud = false;
-        for (uint32_t px : hud_fb)
-            if (px != 0xff101010u) {
-                drew_hud = true;
-                break;
-            }
-        assert(drew_hud);
+        assert(!overlay.empty() && !overlay.runs[0].quads.empty());
         registry_clear();
     }
 
@@ -221,11 +144,12 @@ static int test_main() {
     assert(counter.sample(t + tick60) == 0);
 
     // A capture reads the display back from the device, so the device here holds the two pixels.
-    PixelDevice device({0xff0000ff, 0xffff0000});
+    dfs::test::FakeGpu device;
+    device.answer({0xff0000ff, 0xffff0000});
     g_pixel_device = &device;
     dfs::sys::set_gpu_enqueue_hook(serve_pixels);
     const char *path = "renderer-test.png";
-    assert(!capture(path, frame_of(dfs::sys::kNoGpuName, {0, 0, 2, 1}, {2, 1})));
+    assert(!capture(path, frame_of(MOTECH_GPU_NO_NAME, {0, 0, 2, 1}, {2, 1})));
     assert(!capture(path, frame_of(1, {0, 0, 0, 2}, {2, 1})));
     assert(captured() == 0 && capture(path, frame_of(1, {0, 0, 2, 1}, {2, 1})) && captured() == 1);
     dfs::sys::set_gpu_enqueue_hook(nullptr);

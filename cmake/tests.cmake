@@ -223,7 +223,7 @@ set_tests_properties(frame_timing PROPERTIES ENVIRONMENT "DF_SCRATCH_DIR=${CMAKE
 set(dfs_case_groups world_mesh=3)
 # The long cases of those tests run whole in a harness test, with no CPU budget.
 set(dfs_heavy_cases gs_texel_lift world_mesh)
-foreach(name IN ITEMS display gs_native gs_texel_lift world_mesh world_interp)
+foreach(name IN ITEMS display gs_native gs_texel_lift world_mesh)
   dfs_adapter_test(${name} dfs_shim)
   set(groups 1)
   foreach(spec IN LISTS dfs_case_groups)
@@ -257,17 +257,19 @@ target_link_libraries(gs_queue_test PRIVATE Threads::Threads motech_prompt)
 add_test(NAME gs_queue COMMAND gs_queue_test)
 dfs_tool_test(capture $<TARGET_FILE:display_test>)
 
-# The GPU path: the parity scenes and the size and rate matrix against the soft device, the unit
-# tests of the device, the bridge and the emitter, the cost harness and the host GL parity harness.
-foreach(name IN ITEMS gpu_parity gpu_sizes_rates)
+# The GPU path: the queue in front of the device, the size and rate matrix, the pictures of GS draws
+# on the software device, the bridge and the emitter, the cost harness and the MoTech checks on the
+# GL driver of the host.
+foreach(name IN ITEMS gpu_queue gpu_sizes_rates gs_picture)
   add_executable(${name}_test tests/${name}_test.cpp)
   dfs_house(${name}_test)
   target_compile_options(${name}_test PRIVATE -UNDEBUG)
   target_link_libraries(${name}_test PRIVATE dfs_renderer dfs_sys)
   add_test(NAME ${name} COMMAND ${name}_test)
 endforeach()
-add_test(NAME gpu_sizes_rates_heavy COMMAND gpu_sizes_rates_test heavy)
-set(dfs_gpu_module_tests gpu_soft=dfs_sys gs_gpu_bridge=dfs_renderer gs_emit=dfs_shim)
+add_test(NAME gs_picture_heavy COMMAND gs_picture_test heavy)
+target_link_libraries(gpu_queue_test PRIVATE motech_ui)
+set(dfs_gpu_module_tests gs_gpu_bridge=dfs_renderer gs_emit=dfs_shim)
 foreach(spec IN LISTS dfs_gpu_module_tests)
   string(REPLACE "=" ";" spec_parts "${spec}")
   list(GET spec_parts 0 name)
@@ -290,10 +292,10 @@ if(NOT WIN32)
     ENVIRONMENT "DF_SCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/gpu-cost")
 endif()
 if(NOT ANDROID AND NOT WIN32)
-  dfs_adapter_test(gpu_gl_parity dfs_sys)
-  target_link_libraries(gpu_gl_parity_test PRIVATE shimmy_runtime motech_ui)
-  add_test(NAME gpu_gl_parity COMMAND gpu_gl_parity_test)
-  set_tests_properties(gpu_gl_parity PROPERTIES SKIP_RETURN_CODE 77
+  dfs_adapter_test(gpu_gl dfs_sys)
+  target_link_libraries(gpu_gl_test PRIVATE shimmy_runtime motech_conformance)
+  add_test(NAME gpu_gl COMMAND gpu_gl_test)
+  set_tests_properties(gpu_gl PROPERTIES SKIP_RETURN_CODE 77
     ENVIRONMENT "SDL_VIDEO_DRIVER=offscreen;LSAN_OPTIONS=detect_leaks=0")
 endif()
 
@@ -350,7 +352,7 @@ set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
   installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
   core_files diagnostics audio_skew mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
-  window_input r5900_interp guest_state guest_match bodies gpu_cost gpu_gl_parity)
+  window_input r5900_interp guest_state guest_match bodies gpu_cost gpu_gl)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.

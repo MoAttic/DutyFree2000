@@ -4,7 +4,7 @@
 // time of a field under 4 ms at the 99th percentile, the field interval within 1.2 field periods,
 // and no blend, alias or texture the GPU path had to skip. Every other unsupported counter is
 // printed for the record. A run with no disc is reported as skipped.
-#include "fakes/parity.h"
+#include "fakes/report_reader.h"
 #include "sys/sys_time.h"
 #include "ui/options_store.h"
 #include <cassert>

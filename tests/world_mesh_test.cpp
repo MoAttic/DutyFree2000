@@ -4,7 +4,7 @@
 // guest draws, texture and blend state, and interpolated poses from sys_interp.h. The recorded
 // triangles are probed for the pixel centers they cover. No pixel is stored.
 #include "dfs_check.h"
-#include "gpu_recorder.h"
+#include "fakes/gpu_probe.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_native.h"
 #include "sys/sys_interp.h"
@@ -19,13 +19,13 @@ using namespace dfs::renderer;
 using test::RecordedDraw;
 
 namespace {
-test::RecordingGpu g_gpu;
+test::FakeGpu g_gpu;
 /** The frame is 128 by 128 pixels and the scene probes are in those pixels. */
 constexpr int kSide = 128;
 
 /** Replays every list at once, as the device thread does. */
 void serve() {
-    (void)sys::gpu_service(g_gpu);
+    (void)sys::gpu_service(g_gpu.api());
 }
 
 /** One step of a scene: a native draw by id or a guest sprite. */
@@ -100,7 +100,7 @@ bool lit(const std::vector<RecordedDraw> &draws, int x, int y) {
 }
 
 /** The depth the device stores for a vertex of a clip space draw, nearer is larger. */
-double stored_depth(const sys::GpuVertex &v) {
+double stored_depth(const MoTechGpuVertex &v) {
     return 1.0 - double(v.z) / double(v.w);
 }
 
@@ -313,19 +313,19 @@ void depth_against_guest() {
     // The depth state of the material reaches the pipeline: tested and written, or neither.
     const MeshHandle blue = quad_mesh(10, 10, 0, 0, 1, 1);
     auto drawn = play(submit_mesh(make_draw(blue, solid, Cull::Back)));
-    CHECK(drawn.size() == 1 && drawn[0].pipeline.space == sys::GpuSpace::Clip);
-    CHECK(drawn[0].pipeline.depth.test && drawn[0].pipeline.depth.write);
-    CHECK(drawn[0].pipeline.depth.compare == sys::GpuCompare::GreaterEqual);
+    CHECK(drawn.size() == 1 && drawn[0].pipeline.space == MOTECH_GPU_SPACE_CLIP);
+    CHECK(drawn[0].pipeline.depth_test && drawn[0].pipeline.depth_write);
+    CHECK(drawn[0].pipeline.depth_compare == MOTECH_GPU_COMPARE_GREATER_EQUAL);
     // At depth 10 with the planes at 1 and 100 the stored depth is about 0x1745D174 of the range.
     for (const auto &v : drawn[0].vertices)
         CHECK(std::fabs(stored_depth(v) - double(0x1745D174u) / 4294967295.0) < 1e-4);
     drawn = play(submit_mesh(make_draw(blue, always, Cull::Back)));
-    CHECK(!drawn[0].pipeline.depth.test && !drawn[0].pipeline.depth.write);
+    CHECK(!drawn[0].pipeline.depth_test && !drawn[0].pipeline.depth_write);
     // A masked depth buffer holds: the material asks to write and the context says no.
     GsTarget masked = frame_target();
     masked.zmsk = true;
     drawn = play(submit_mesh(make_draw(blue, solid, Cull::Back)), masked);
-    CHECK(drawn[0].pipeline.depth.test && !drawn[0].pipeline.depth.write);
+    CHECK(drawn[0].pipeline.depth_test && !drawn[0].pipeline.depth_write);
     // Meshes order against each other by depth, not by submission: the nearer stores a larger
     // value.
     const MeshHandle near_red = quad_mesh(5, 2, 1, 0, 0, 1),
@@ -356,9 +356,9 @@ void order_with_guest() {
     // Everything lands in one pass on one target in packet order, native draws between guest ones.
     auto drawn = play(steps);
     CHECK(drawn.size() == 5);
-    const sys::GpuSpace expect[5] = {sys::GpuSpace::Target, sys::GpuSpace::Clip,
-                                     sys::GpuSpace::Target, sys::GpuSpace::Target,
-                                     sys::GpuSpace::Clip};
+    const MoTechGpuSpace expect[5] = {MOTECH_GPU_SPACE_TARGET, MOTECH_GPU_SPACE_CLIP,
+                                      MOTECH_GPU_SPACE_TARGET, MOTECH_GPU_SPACE_TARGET,
+                                      MOTECH_GPU_SPACE_CLIP};
     for (size_t i = 0; i < drawn.size() && i < 5; ++i)
         CHECK(drawn[i].pipeline.space == expect[i] && drawn[i].target == drawn[0].target);
     CHECK(gs_gpu_counters().passes == 1 && gs_gpu_counters().native_draws == 3);
@@ -384,11 +384,11 @@ void textures_and_scissor() {
     const uint64_t id = submit_mesh(make_draw(full, material_of(Blend::Opaque, false, false, tex)));
     auto drawn = play(std::vector<Step>{native_step(id), native_step(id)});
     CHECK(drawn.size() == 2 && drawn[0].pipeline.textured);
-    CHECK(drawn[0].pipeline.sampler.texture != sys::kNoGpuName);
+    CHECK(drawn[0].pipeline.sampler.texture != MOTECH_GPU_NO_NAME);
     CHECK(drawn[0].pipeline.sampler.texture == drawn[1].pipeline.sampler.texture);
     CHECK(!drawn[0].pipeline.sampler.linear &&
-          drawn[0].pipeline.sampler.wrap_u == sys::GpuWrap::Clamp);
-    CHECK(drawn[0].pipeline.sampler.function == sys::GpuTexFunction::Modulate);
+          drawn[0].pipeline.sampler.wrap_u == MOTECH_GPU_WRAP_CLAMP);
+    CHECK(drawn[0].pipeline.sampler.function == MOTECH_GPU_TEX_MODULATE);
     CHECK(gs_gpu_counters().texture_uploads == 1 && gs_gpu_counters().texture_bytes == 16);
     CHECK(lit(drawn, 10, 10) && lit(drawn, 100, 100));
     // The vertex color tints the texel and the alpha is brought to the unit of a texel byte.
@@ -398,8 +398,8 @@ void textures_and_scissor() {
     CHECK(std::fabs(drawn[0].vertices[0].a - 128.0f / 255.0f) < 1e-6f);
     // The frame is the scissor box, and nothing draws outside it.
     drawn = play(id, frame_target(0, 0, 63, 63));
-    CHECK(drawn[0].pipeline.scissor.x == 0 && drawn[0].pipeline.scissor.w == 64 &&
-          drawn[0].pipeline.scissor.h == 64);
+    CHECK(drawn[0].pipeline.scissor.x == 0 && drawn[0].pipeline.scissor.width == 64 &&
+          drawn[0].pipeline.scissor.height == 64);
     CHECK(lit(drawn, 10, 10) && lit(drawn, 60, 10) && lit(drawn, 10, 60) && lit(drawn, 60, 60));
     CHECK(!lit(drawn, 80, 80) && !lit(drawn, 80, 10) && !lit(drawn, 10, 80));
     // A box that does not start at the origin.
@@ -416,11 +416,11 @@ void textures_and_scissor() {
     const uint64_t clamp =
         submit_mesh(make_draw(wide, material_of(Blend::Opaque, false, false, strip, Wrap::Clamp)));
     drawn = play(repeat);
-    CHECK(drawn[0].pipeline.sampler.wrap_u == sys::GpuWrap::Repeat &&
-          drawn[0].pipeline.sampler.wrap_v == sys::GpuWrap::Repeat);
+    CHECK(drawn[0].pipeline.sampler.wrap_u == MOTECH_GPU_WRAP_REPEAT &&
+          drawn[0].pipeline.sampler.wrap_v == MOTECH_GPU_WRAP_REPEAT);
     CHECK(drawn[0].vertices[0].s == 0.0f && drawn[0].vertices[1].s == 2.0f);
     drawn = play(clamp);
-    CHECK(drawn[0].pipeline.sampler.wrap_u == sys::GpuWrap::Clamp);
+    CHECK(drawn[0].pipeline.sampler.wrap_u == MOTECH_GPU_WRAP_CLAMP);
 }
 
 void perspective_interpolation() {
@@ -466,27 +466,26 @@ void blend_modes() {
     const MeshHandle white_half = quad_mesh(10, 10, 1, 1, 1, 0.5f);
     const MeshHandle red_half = quad_mesh(10, 10, 1, 0, 0, 0.5f);
     const MeshHandle clear = quad_mesh(10, 10, 1, 1, 1, 0);
-    using F = sys::GpuBlendFactor;
     // Opaque ignores alpha and writes it as a byte: no blend, no alpha test, every channel.
     auto drawn = play(submit_mesh(make_draw(red_half, material_of(Blend::Opaque))));
-    CHECK(!drawn[0].pipeline.blend.enabled && !drawn[0].pipeline.alpha_test.enabled);
-    CHECK(drawn[0].pipeline.mask.a);
+    CHECK(!drawn[0].pipeline.blend.enabled && !drawn[0].pipeline.alpha_test);
+    CHECK(drawn[0].pipeline.color_mask == 15);
     // Alpha blends by the source alpha and leaves the alpha of the frame alone.
     drawn = play(submit_mesh(make_draw(white_half, material_of(Blend::Alpha))));
     const auto &alpha = drawn[0].pipeline;
-    CHECK(alpha.blend.enabled && alpha.blend.equation == sys::GpuBlendEquation::Add);
-    CHECK(alpha.blend.source == F::SourceAlpha &&
-          alpha.blend.destination == F::OneMinusSourceAlpha);
-    CHECK(!alpha.mask.a && alpha.mask.r && alpha.alpha_test.enabled);
-    CHECK(alpha.alpha_test.compare == sys::GpuCompare::Greater && alpha.alpha_test.reference == 0);
+    CHECK(alpha.blend.enabled && alpha.blend.equation == MOTECH_GPU_BLEND_ADD);
+    CHECK(alpha.blend.source == MOTECH_GPU_FACTOR_SOURCE_ALPHA &&
+          alpha.blend.destination == MOTECH_GPU_FACTOR_ONE_MINUS_SOURCE_ALPHA);
+    CHECK(alpha.color_mask == 7 && alpha.alpha_test);
+    CHECK(alpha.alpha_compare == MOTECH_GPU_COMPARE_GREATER && alpha.alpha_reference == 0);
     CHECK(drawn[0].vertices[0].a == 0.5f);
     // Add adds the color scaled by its alpha.
     drawn = play(submit_mesh(make_draw(red_half, material_of(Blend::Add))));
-    CHECK(drawn[0].pipeline.blend.source == F::SourceAlpha &&
-          drawn[0].pipeline.blend.destination == F::One);
+    CHECK(drawn[0].pipeline.blend.source == MOTECH_GPU_FACTOR_SOURCE_ALPHA &&
+          drawn[0].pipeline.blend.destination == MOTECH_GPU_FACTOR_ONE);
     // Zero alpha still records the triangles, and the alpha test throws every fragment away.
     drawn = play(submit_mesh(make_draw(clear, material_of(Blend::Alpha))));
-    CHECK(drawn.size() == 1 && drawn[0].pipeline.alpha_test.enabled && drawn[0].vertices[0].a == 0);
+    CHECK(drawn.size() == 1 && drawn[0].pipeline.alpha_test && drawn[0].vertices[0].a == 0);
 }
 
 void interpolated_pose() {

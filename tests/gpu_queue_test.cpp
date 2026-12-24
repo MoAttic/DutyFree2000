@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The queue in front of the GPU device: lists that own what they carry, their order, readbacks that
+// always wake, refusals with the words of the device, and the show a display and an overlay become.
+#include "dfs_check.h"
+#include "fakes/fake_gpu.h"
+#include "fakes/soft_gpu.h"
+#include <motech/font.h>
+#include <string>
+#include <utility>
+
+using namespace dfs;
+
+namespace {
+constexpr uint32_t kTarget = 1;
+constexpr uint32_t kRed = 0xFF0000FFu, kGreen = 0xFF00FF00u, kBlack = 0xFF000000u;
+/** The device the enqueue hook serves at once, as the device thread would. */
+const MoTechGpuApi *g_api = nullptr;
+
+void serve() {
+    (void)sys::gpu_service(*g_api);
+}
+
+/** Queues a target of one color. */
+void queue_target(uint32_t name, sys::Size size, uint32_t color) {
+    sys::GpuList list;
+    list.create_target(name, size, false);
+    MoTechGpuPassCommand pass{};
+    pass.color = name;
+    pass.clears_color = 1;
+    pass.clear_color = color;
+    list.pass(pass, {});
+    sys::gpu_enqueue(std::move(list));
+}
+
+/** A list keeps its pixels and draws through moves, and leaves the queue in the order it came. */
+void lists_own_and_keep_order() {
+    test::FakeGpu fake;
+    constexpr uint32_t kLists = 3;
+    for (uint32_t i = 1; i <= kLists; ++i) {
+        sys::GpuList list;
+        list.create_target(i, {int(i), int(i)}, false);
+        list.upload_target(i, {0, 0, int(i), int(i)}, {1, 1}, {i * 7});
+        sys::GpuList moved = std::move(list);
+        sys::gpu_enqueue(std::move(moved));
+    }
+    CHECK(sys::gpu_pending() == kLists && sys::gpu_service(fake.api()) == kLists);
+    CHECK(sys::gpu_pending() == 0 && fake.replays() == kLists);
+    const auto uploads = fake.of(MOTECH_GPU_UPLOAD_TARGET);
+    CHECK(uploads.size() == kLists);
+    for (uint32_t i = 1; i <= uploads.size(); ++i) {
+        CHECK(uploads[i - 1].as.upload.name == i && uploads[i - 1].pixels[0] == i * 7);
+    }
+}
+
+/** Pixels come back as they went up, and a failure wakes the reader with an error. */
+void readbacks() {
+    test::SoftGpu soft;
+    g_api = &soft.api();
+    sys::set_gpu_enqueue_hook(serve);
+    queue_target(kTarget, {8, 8}, kRed);
+    sys::GpuList list;
+    list.upload_target(kTarget, {2, 2, 2, 1}, {2, 1}, {kGreen, kBlack});
+    sys::gpu_enqueue(std::move(list));
+    CHECK(
+        (sys::gpu_readback(kTarget, {1, 2, 3, 1}) == std::vector<uint32_t>{kRed, kGreen, kBlack}));
+    bool refused = false;
+    try {
+        (void)sys::gpu_readback(99, {0, 0, 1, 1});
+    } catch (const std::runtime_error &e) {
+        refused = std::string(e.what()).find("readback") != std::string::npos;
+    }
+    CHECK(refused);
+    sys::set_gpu_enqueue_hook(nullptr);
+    // A lost driver fails the service with the words of the device.
+    test::FakeGpu lost;
+    lost.break_down();
+    queue_target(5, {1, 1}, kRed);
+    bool told = false;
+    try {
+        (void)sys::gpu_service(lost.api());
+    } catch (const std::runtime_error &e) {
+        told = std::string(e.what()).find("the fake refused") != std::string::npos;
+    }
+    CHECK(told);
+}
+
+/** The presentation places, filters and dims the show, and the overlay goes along. */
+void show_fields() {
+    test::FakeGpu fake;
+    sys::OverlayFrame frame;
+    frame.design = {320, 240};
+    frame.runs.resize(2); // the second run has no quads, so the device never sees it
+    frame.runs[0].quads = {{1, 2, 3, 4, 0, 0, 0, 0, {1, 1, 1, 1}}};
+    sys::GpuDisplay display;
+    display.target = kTarget;
+    display.source = {0, 0, 640, 448};
+    display.parity = 1;
+    display.other_field = 2;
+    sys::gpu_show(fake.api(), display, {1337, 777}, {true, true, 51, 100}, &frame);
+    CHECK(fake.shows().size() == 1);
+    const MoTechGpuShow &show = fake.shows()[0].show;
+    const sys::Rect dest = sys::fit_output({1337, 777}, true);
+    CHECK(show.dest.x == dest.x && show.dest.y == dest.y && show.dest.width == dest.w &&
+          show.dest.height == dest.h);
+    CHECK(show.linear == 1 && show.brightness == 0.2f && show.parity == 1 && show.other_field == 2);
+    CHECK(show.design_width == 320 && show.overlay_count == 1);
+    CHECK(fake.shows()[0].quads[0][0].height == 4.0f);
+    // An output without pixels shows nothing.
+    sys::gpu_show(fake.api(), display, {0, 0}, {}, nullptr);
+    CHECK(fake.shows().size() == 1 && !sys::gpu_time(fake.api()));
+}
+
+/** A display from before a change of the Render Scale still shows all of its target. */
+void stale_display() {
+    test::FakeGpu fake;
+    queue_target(kTarget, {640, 448}, kRed);
+    (void)sys::gpu_service(fake.api());
+    sys::GpuDisplay display;
+    display.target = kTarget;
+    display.source = {64, 0, 512, 448};
+    display.target_width = 640;
+    sys::GpuList smaller;
+    smaller.resize_target(kTarget, {320, 224});
+    sys::gpu_enqueue(std::move(smaller));
+    (void)sys::gpu_service(fake.api());
+    sys::gpu_show(fake.api(), display, {640, 448}, {}, nullptr);
+    const MoTechGpuRect now = fake.shows()[0].show.source;
+    CHECK(now.x == 32 && now.y == 0 && now.width == 256 && now.height == 224);
+}
+
+/** The picture on screen: brightness dims it, the overlay blends over it, and a texture that the
+ *  device holds needs no texels. */
+void pixels_on_screen() {
+    test::SoftGpu soft;
+    queue_target(kTarget, {16, 16}, 0xFF604020u);
+    (void)sys::gpu_service(soft.api());
+    sys::GpuDisplay display;
+    display.target = kTarget;
+    display.source = {0, 0, 16, 16};
+    CHECK(soft.show(display, {16, 16})[5] == 0xFF604020u);
+    sys::Presentation dim;
+    dim.brightness = 0;
+    CHECK(soft.show(display, {16, 16}, dim)[5] == kBlack);
+    const uint32_t texels[4] = {0xFFFFFFFFu, 0x00FFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+    sys::OverlayFrame frame;
+    frame.design = {16, 16};
+    frame.runs.resize(2);
+    frame.runs[0].quads = {{2, 2, 6, 6, 0, 0, 0, 0, {1, 0, 0, 1}}};
+    frame.runs[1].key = 1;
+    frame.runs[1].texture_size = {2, 2};
+    frame.runs[1].texels = texels;
+    frame.runs[1].quads = {{0, 0, 2, 2, 0, 0, 1, 1, {0.5f, 0.25f, 1, 1}}};
+    const auto first = soft.show(display, {16, 16}, {}, &frame);
+    CHECK(first[2 * 16 + 2] == kRed && first[7 * 16 + 7] == kRed);
+    CHECK(first[8 * 16 + 8] == 0xFF604020u && first[0] == 0xFFFF4080u && first[1] == 0xFF604020u);
+    frame.runs[1].texels = nullptr;
+    CHECK(soft.show(display, {16, 16}, {}, &frame) == first);
+}
+
+/** Text keeps a sharp edge at every size: more ink than edge, on a picture of any size. */
+void text_is_sharp() {
+    std::vector<uint32_t> texels(size_t(MOTECH_FONT_ATLAS_W) * MOTECH_FONT_ATLAS_H);
+    for (size_t i = 0; i < texels.size(); ++i) {
+        texels[i] = 0x00FFFFFFu | uint32_t(motech_font_atlas()[i]) << 24;
+    }
+    test::SoftGpu soft;
+    for (const float em : {40.0f, 90.0f}) {
+        const sys::Size size{int(em) * 3, int(em) * 2};
+        MoTechFontQuad placed[4]{};
+        size_t count = 0;
+        CHECK(motech_font_layout("Rg8", em, em / 4, em * 1.4f, placed, 4, &count) == MOTECH_OK);
+        sys::OverlayFrame frame;
+        frame.design = size;
+        frame.runs.resize(1);
+        sys::OverlayRun &run = frame.runs[0];
+        run.key = 7;
+        run.texture_size = {int(MOTECH_FONT_ATLAS_W), int(MOTECH_FONT_ATLAS_H)};
+        run.texels = texels.data();
+        run.linear = true;
+        run.field_spread = float(MOTECH_FONT_SDF_SPREAD);
+        for (size_t i = 0; i < count; ++i) {
+            const MoTechFontQuad &q = placed[i];
+            run.quads.push_back(
+                {q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0, q.u0, q.v0, q.u1, q.v1, {1, 1, 1, 1}});
+        }
+        size_t ink = 0, edge = 0;
+        for (const uint32_t pixel : soft.show({}, size, {}, &frame)) {
+            ink += pixel == 0xFFFFFFFFu ? 1 : 0;
+            edge += pixel != 0xFFFFFFFFu && pixel != kBlack ? 1 : 0;
+        }
+        CHECK(ink > size_t(em * em) / 8 && edge > 0 && edge < ink);
+    }
+}
+} // namespace
+
+int main() {
+    test_begin();
+    lists_own_and_keep_order();
+    readbacks();
+    show_fields();
+    stale_display();
+    pixels_on_screen();
+    text_is_sharp();
+    return test_finish();
+}
