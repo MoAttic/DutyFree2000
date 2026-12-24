@@ -270,9 +270,14 @@ bool Match::step(const ReadSeat &read) {
     return stepped == 1;
 }
 
+/** The place of the digest of a tick among those that are kept. */
+static size_t digest_slot(uint64_t tick) {
+    return size_t(tick / kDigestTicks % kDigestsKept);
+}
+
 /** Sends the digest of a tick and compares it with those that came first. */
 void Match::share(uint64_t tick) {
-    Digest &own = own_[tick / kDigestTicks % own_.size()];
+    Digest &own = own_[digest_slot(tick)];
     own = {tick, 0, true};
     require(motech_rollback_hash(parts_->ring, tick, &own.value), "Cannot digest the world");
     require(motech_session_send_hash(parts_->session, tick, own.value), "Cannot send a digest");
@@ -283,7 +288,7 @@ void Match::share(uint64_t tick) {
 
 /** Compares the digest of another machine once the own one of that tick exists. */
 void Match::compare(Digest &heard) {
-    const Digest &own = own_[heard.tick / kDigestTicks % own_.size()];
+    const Digest &own = own_[digest_slot(heard.tick)];
     if (!heard.held || !own.held || own.tick != heard.tick) {
         return;
     }

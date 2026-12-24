@@ -39,6 +39,10 @@ if(WIN32 OR ANDROID)
   target_compile_options(motech_core PRIVATE
     "SHELL:-include \"${CMAKE_CURRENT_LIST_DIR}/motech_host.h\"")
 endif()
+if(ANDROID)
+  target_compile_options(motech_netudp PRIVATE
+    "SHELL:-include \"${CMAKE_CURRENT_LIST_DIR}/motech_host.h\"")
+endif()
 # The MinGW isinf and isfinite macros narrow a double in a branch they never take.
 if(WIN32)
   target_compile_options(motech_flags INTERFACE -Wno-float-conversion)
