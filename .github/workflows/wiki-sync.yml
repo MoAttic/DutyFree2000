@@ -1,0 +1,149 @@
+name: Wiki Sync
+
+# Mirrors the tracked docs/ folder to the GitHub Wiki. Nested code docs keep
+# exact casing via collision-free flat wiki slugs while preserving the nested
+# folder hierarchy in Home.md and _Sidebar.md. The mirror is plain POSIX sh and awk.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".github/workflows/wiki-sync.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki-sync
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 5
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+      - name: Trust the checkout the runner owns
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Mirror docs/ to the GitHub Wiki
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          wiki_url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          wiki="${RUNNER_TEMP}/wiki"
+          docs="${GITHUB_WORKSPACE}/docs"
+          rm -rf "$wiki"
+          if ! git clone --depth 1 "$wiki_url" "$wiki" 2> "${RUNNER_TEMP}/clone.log"; then
+            cat "${RUNNER_TEMP}/clone.log" >&2
+            # Only a missing wiki repository is a wiki without a page. Any other failure fails the job.
+            grep -q 'not found' "${RUNNER_TEMP}/clone.log" || exit 1
+            echo "::notice::The GitHub Wiki has no first page yet. Create one page in the Wiki tab of ${GITHUB_REPOSITORY}, then run this workflow again."
+            exit 0
+          fi
+          find "$wiki" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+
+          # Every page gets one flat slug. Code pages under src and include join their path with two dashes.
+          (cd "$docs" && find . -type f -name '*.md' | sed 's|^\./||' | sort) > "${RUNNER_TEMP}/pages"
+          awk '{
+            rel = $0; slug = rel; sub(/\.md$/, "", slug)
+            split(rel, part, "/")
+            if (part[1] == "src" || part[1] == "Source" || part[1] == "include" || part[1] == "Include") {
+              gsub(/\//, "--", slug)
+            } else {
+              n = split(slug, name, "/"); slug = name[n]
+            }
+            if (slug in taken) {
+              print rel " and " taken[slug] " both become the wiki page " slug > "/dev/stderr"
+              exit 1
+            }
+            taken[slug] = rel
+            printf "%s\t%s\n", rel, slug
+          }' "${RUNNER_TEMP}/pages" > "${RUNNER_TEMP}/slugs"
+
+          # Files that are not pages keep their relative path.
+          (cd "$docs" && find . -type f ! -name '*.md' | sed 's|^\./||') | while IFS= read -r file; do
+            mkdir -p "$wiki/$(dirname "$file")"
+            cp -p "$docs/$file" "$wiki/$file"
+          done
+
+          # Local links of a page point at the slug of their target. Images and outside links stay.
+          cat > "${RUNNER_TEMP}/rewrite.awk" <<'AWK'
+          FNR == NR { split($0, pair, "\t"); slug[pair[1]] = pair[2]; next }
+          { print rewrite($0) }
+
+          function dirname(path,   at) {
+            at = match(path, /\/[^\/]*$/)
+            return at ? substr(path, 1, at - 1) : ""
+          }
+
+          function normpath(path,   count, part, i, kept, top, out) {
+            count = split(path, part, "/")
+            top = 0
+            for (i = 1; i <= count; i++) {
+              if (part[i] == "" || part[i] == ".") continue
+              if (part[i] == ".." && top > 0 && kept[top] != "..") { top--; continue }
+              kept[++top] = part[i]
+            }
+            out = ""
+            for (i = 1; i <= top; i++) out = out (i > 1 ? "/" : "") kept[i]
+            return out
+          }
+
+          function resolve(target,   base, frag, hash, dir, norm) {
+            if (target ~ /^(http:\/\/|https:\/\/|#|mailto:)/) return target
+            hash = index(target, "#"); base = target; frag = ""
+            if (hash) { base = substr(target, 1, hash - 1); frag = substr(target, hash) }
+            dir = dirname(REL)
+            norm = normpath(dir == "" ? base : dir "/" base)
+            if (norm in slug) return slug[norm] frag
+            if ((norm ".md") in slug) return slug[norm ".md"] frag
+            return target
+          }
+
+          function is_image(before,   at) {
+            at = length(before)
+            while (at > 0 && substr(before, at, 1) != "[") at--
+            return at > 1 && substr(before, at - 1, 1) == "!"
+          }
+
+          function rewrite(line,   out, start, stop, target, before) {
+            out = ""
+            while ((start = index(line, "](")) > 0) {
+              stop = index(substr(line, start + 2), ")")
+              if (stop == 0) break
+              target = substr(line, start + 2, stop - 1)
+              before = substr(line, 1, start - 1)
+              if (target == "" || target ~ /[ \t]/ || is_image(before)) {
+                out = out substr(line, 1, start + 1 + stop)
+              } else {
+                out = out before "](" resolve(target) ")"
+              }
+              line = substr(line, start + 2 + stop)
+            }
+            return out line
+          }
+          AWK
+          while IFS= read -r rel; do
+            page=$(awk -F '\t' -v want="$rel" '$1 == want { print $2 }' "${RUNNER_TEMP}/slugs")
+            awk -v REL="$rel" -f "${RUNNER_TEMP}/rewrite.awk" "${RUNNER_TEMP}/slugs" "$docs/$rel" > "$wiki/$page.md"
+          done < "${RUNNER_TEMP}/pages"
+
+          cd "$wiki"
+          git config user.name "mo"
+          git config user.email "me@itsmo.me"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki already matches docs/."
+            exit 0
+          fi
+          git commit -m "docs(wiki): mirror wiki from main ($(printf '%.12s' "$GITHUB_SHA"))"
+          git push origin HEAD
