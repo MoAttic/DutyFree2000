@@ -13,7 +13,7 @@ set(DFS_VU1_SOURCES
 add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sys/sys_input.cpp code/sys/sys_core.cpp code/sys/sys_diagnostics.cpp code/sys/sys_file.cpp code/sys/sys_frame.cpp code/sys/sys_telemetry.cpp code/sys/sys_time.cpp
   code/sys/sys_gpu_queue.cpp code/sys/sys_gpu_soft.cpp code/sys/sys_gpu_gl.cpp)
 target_include_directories(dfs_sys PUBLIC code)
-target_link_libraries(dfs_sys PUBLIC Threads::Threads PRIVATE shimmy_runtime)
+target_link_libraries(dfs_sys PUBLIC Threads::Threads motech_core PRIVATE shimmy_runtime)
 if(ANDROID)
   target_sources(dfs_sys PRIVATE code/sys/sys_android.cpp code/sys/sys_egl.cpp)
   target_link_libraries(dfs_sys PRIVATE android log aaudio EGL GLESv3)
@@ -32,4 +32,4 @@ add_library(dfs_qcommon STATIC code/qcommon/com_mod.cpp
   code/qcommon/com_main.cpp code/qcommon/com_cmd.cpp code/qcommon/com_cvar.cpp
   code/qcommon/com_fs.cpp code/qcommon/com_sha256.c
   code/qcommon/com_pack.cpp)
-target_link_libraries(dfs_qcommon PUBLIC dfs_sys PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(dfs_qcommon PUBLIC dfs_sys motech_core motech_pack PRIVATE nlohmann_json::nlohmann_json)

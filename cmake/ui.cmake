@@ -8,4 +8,4 @@ if(NOT ANDROID)
 endif()
 
 add_library(dfs_options STATIC code/ui/options_store.cpp)
-target_link_libraries(dfs_options PUBLIC dfs_qcommon dfs_ui PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(dfs_options PUBLIC dfs_qcommon dfs_ui motech_core)

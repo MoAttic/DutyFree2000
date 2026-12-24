@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# MoTech at one pinned commit. Only the C23 guardrail binary is built and wired into CTest here.
+# MoTech at one pinned commit. The game links its runtime modules on every platform. The guard is a
+# host tool for the tests, so a cross build and a build without tests leave it out.
 set(MOTECH_SOURCE_DIR "" CACHE PATH "Explicit local MoTech source tree")
 set(MOTECH_GIT_REPOSITORY "https://github.com/MoAttic/MoTech.git" CACHE STRING
     "Where FetchContent gets MoTech when no local tree is found")
-set(MOTECH_GIT_TAG "c22cca7520e0ec6e1bcf36219e6f4a47ef5ffb58")
+set(MOTECH_GIT_TAG "632804cc5441b4da32dbf4dd13d8738fc476f86d")
 if(NOT MOTECH_SOURCE_DIR STREQUAL "")
   if(NOT EXISTS "${MOTECH_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "MOTECH_SOURCE_DIR has no CMakeLists.txt: ${MOTECH_SOURCE_DIR}")
@@ -11,19 +12,14 @@ if(NOT MOTECH_SOURCE_DIR STREQUAL "")
   set(_motech_dir "${MOTECH_SOURCE_DIR}")
 endif()
 
-# MoTech reads these as plain variables, so nothing leaks into the cache. The guard is the only
-# part built here, and its CTest entry comes from motech_enable_guardrails below.
+# MoTech reads these as plain variables, so nothing leaks into the cache. Every runtime module
+# keeps its default, which is on. The guard CTest entry comes from motech_enable_guardrails below.
 set(MOTECH_BUILD_TESTS OFF)
-set(MOTECH_BUILD_GUARD ON)
-set(MOTECH_BUILD_PACK OFF)
-set(MOTECH_BUILD_INTERP OFF)
-set(MOTECH_BUILD_VIEWPORT OFF)
-set(MOTECH_BUILD_UI OFF)
-set(MOTECH_BUILD_INPUT OFF)
-set(MOTECH_BUILD_PHYSICS OFF)
-set(MOTECH_BUILD_NET OFF)
-set(MOTECH_BUILD_RENDER OFF)
-set(MOTECH_BUILD_AUDIO OFF)
+if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+  set(MOTECH_BUILD_GUARD ON)
+else()
+  set(MOTECH_BUILD_GUARD OFF)
+endif()
 if(_motech_dir)
   add_subdirectory("${_motech_dir}" "${CMAKE_BINARY_DIR}/motech")
 else()
@@ -32,6 +28,18 @@ else()
   FetchContent_MakeAvailable(motech)
 endif()
 
+# MinGW and the oldest Android this game supports lack some calls the core makes.
+if(WIN32 OR ANDROID)
+  target_compile_options(motech_core PRIVATE
+    "SHELL:-include \"${CMAKE_CURRENT_LIST_DIR}/motech_host.h\"")
+endif()
+# The MinGW isinf and isfinite macros narrow a double in a branch they never take.
+if(WIN32)
+  target_compile_options(motech_flags INTERFACE -Wno-float-conversion)
+endif()
+
 # The tracked config names every tree, the profile, the boundary marker and the baseline.
 # No command line flag selects a tree.
-motech_enable_guardrails(CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/tools/motech_guard.cfg")
+if(MOTECH_BUILD_GUARD)
+  motech_enable_guardrails(CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/tools/motech_guard.cfg")
+endif()

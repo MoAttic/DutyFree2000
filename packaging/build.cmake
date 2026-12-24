@@ -169,7 +169,8 @@ if(DF_PLATFORM STREQUAL "android")
   foreach(abi IN LISTS android_abis)
     df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime-${abi}" ${common} "-DANDROID_ABI=${abi}"
       "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${work_dir}/native/${abi}"
-      "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}")
+      "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}"
+      "-DMOTECH_SOURCE_DIR=${DF_MOTECH_DIR}")
     df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime-${abi}" --target ${targets} --parallel "${jobs}")
     list(APPEND game_libs "${abi}=${work_dir}/native/${abi}/libdutyfree2000.so")
     list(APPEND extractor_libs "${abi}=${work_dir}/native/${abi}/libdfinstaller.so")
@@ -178,7 +179,8 @@ if(DF_PLATFORM STREQUAL "android")
   file(READ "${work_dir}/runtime-${first_abi}/shimmy-path.txt" shimmy)
 else()
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" ${common}
-    "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}")
+    "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}"
+      "-DMOTECH_SOURCE_DIR=${DF_MOTECH_DIR}")
   df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target ${targets} --parallel "${jobs}")
   file(READ "${work_dir}/runtime/shimmy-path.txt" shimmy)
 endif()

@@ -21,3 +21,6 @@ add_library(dfs_game STATIC code/game/g_promote.cpp code/game/g_util.c code/game
 target_compile_options(dfs_game PRIVATE -fno-strict-aliasing -ffp-contract=off)
 target_include_directories(dfs_game PUBLIC code/game PRIVATE code "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(dfs_game PRIVATE TS_VERSION="${TS_VERSION}")
+# The MoTech headers are C23.
+set_target_properties(dfs_game PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON)
+target_link_libraries(dfs_game PUBLIC motech_rng)
