@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * Fills the file calls that MoTech needs and that MinGW lacks. The Windows build includes it ahead of
- * every source of motech_core. The game reads and writes its files through its own MoTechFs table, so
- * the disk table of the core only has to build.
+ * Fills the file calls that MoTech needs and that MinGW lacks. The Windows build includes it ahead
+ * of every source of motech_core. The game reads and writes its files through its own MoTechFs
+ * table, so the disk table of the core only has to build.
  */
 #ifndef DFS_MOTECH_HOST_H
 #define DFS_MOTECH_HOST_H
