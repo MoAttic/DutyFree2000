@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+extern "C" {
 #include "g_promote.h"
+}
 #include "g_public.h"
 #include "vu/vu0_lib.h"
 #include <cassert>

@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "g_state.h"
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The sizes of the arrays of the statistics of one life and of the medals of a match. */
 enum {
     LifeCounts = 9,
@@ -59,7 +55,3 @@ void dfs_calculateStats(PlayerStats *row, float seconds);
 void dfs_kill(const KillEvent *kill);
 void dfs_bodyHit(PlayerStats *from, PlayerStats *to, uint32_t part);
 int dfs_awardCount(const int32_t *awards);
-
-#ifdef __cplusplus
-}
-#endif

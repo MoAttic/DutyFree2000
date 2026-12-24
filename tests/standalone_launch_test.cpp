@@ -3,6 +3,7 @@
 #include "df_recomp.h"
 #include "iop/mc.h"
 #include "qcommon/com_pack.h"
+#include "toolkit_name.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
@@ -94,8 +95,8 @@ void test_parse_args() {
 
 void test_search_order() {
     StandaloneOptions opts{};
-    opts.exe_dir = fs::path("/opt/game/bin");
-    opts.xdg_data_home = "/home/user/.local/share";
+    opts.exe_dir = fs::path("/usr/games/df/bin");
+    opts.xdg_data_home = "/var/games/player/.local/share";
     opts.xdg_data_dirs = "";
     opts.slug = "timesplitters";
 
@@ -106,15 +107,16 @@ void test_search_order() {
         return static_cast<size_t>(it - dirs.begin());
     };
 
-    assert(index_of("/opt/game/bin") < index_of("/opt/game/bin/data"));
-    assert(index_of("/opt/game/bin/data") < index_of("/home/user/.local/share/dutyfree2000"));
-    assert(index_of("/home/user/.local/share/dutyfree2000") <
-           index_of("/home/user/.local/share/dutyfree2000/packs/us-2.0"));
-    assert(index_of("/home/user/.local/share/dutyfree2000/packs/eu") <
-           index_of("/home/user/.local/share/timesplitters"));
-    assert(index_of("/home/user/.local/share/timesplitters") <
-           index_of("/home/user/.local/share/timesplitters/packs/us-2.0"));
-    assert(index_of("/home/user/.local/share/timesplitters/packs/eu") <
+    assert(index_of("/usr/games/df/bin") < index_of("/usr/games/df/bin/data"));
+    assert(index_of("/usr/games/df/bin/data") <
+           index_of("/var/games/player/.local/share/dutyfree2000"));
+    assert(index_of("/var/games/player/.local/share/dutyfree2000") <
+           index_of("/var/games/player/.local/share/dutyfree2000/packs/us-2.0"));
+    assert(index_of("/var/games/player/.local/share/dutyfree2000/packs/eu") <
+           index_of("/var/games/player/.local/share/timesplitters"));
+    assert(index_of("/var/games/player/.local/share/timesplitters") <
+           index_of("/var/games/player/.local/share/timesplitters/packs/us-2.0"));
+    assert(index_of("/var/games/player/.local/share/timesplitters/packs/eu") <
            index_of("/usr/local/share/dutyfree2000"));
     assert(index_of("/usr/local/share/dutyfree2000/packs/eu") <
            index_of("/usr/local/share/timesplitters"));
@@ -306,16 +308,14 @@ void test_real_binary_no_dialog_exit_3(const fs::path &binary, const fs::path &r
     assert(r1.exit_code == 3);
     assert(r1.stderr_data.find("DutyFree2000:") != std::string::npos);
     assert(r1.stderr_data.find("usage:") == std::string::npos);
-    assert(r1.stderr_data.find("Shimmy") == std::string::npos);
-    assert(r1.stderr_data.find("shimmy") == std::string::npos);
+    assert(!names_toolkit(r1.stderr_data.c_str()));
 
     // Zero-arg headless (no DISPLAY/WAYLAND_DISPLAY) also exits 3 without CLI usage text.
     auto r2 = df::run_process({binary.string()}, root);
     assert(r2.exit_code == 3);
     assert(r2.stderr_data.find("DutyFree2000:") != std::string::npos);
     assert(r2.stderr_data.find("usage:") == std::string::npos);
-    assert(r2.stderr_data.find("Shimmy") == std::string::npos);
-    assert(r2.stderr_data.find("shimmy") == std::string::npos);
+    assert(!names_toolkit(r2.stderr_data.c_str()));
 }
 
 // The shipped binary boots its engine from config.cfg and mounts a mod through the pack rules.

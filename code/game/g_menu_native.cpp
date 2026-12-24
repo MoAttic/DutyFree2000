@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+extern "C" {
 #include "g_actors.h"
 #include "g_menu.h"
+}
 #include "g_native.h"
 
 /** Named numbers of the menu routines: view modes, record sizes, masks and sector sizes. */

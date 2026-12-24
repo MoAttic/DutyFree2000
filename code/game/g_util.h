@@ -3,10 +3,6 @@
 #include "g_math.h"
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The six bounds of an orthographic view volume. */
 typedef struct {
     float left, bottom, right, top, near, far;
@@ -48,7 +44,3 @@ void util_quaternionLerp(float *q1, float *q2, float *out, float t);
 void util_quaternionMul(float *out, float *q1, float *q2);
 void util_quaternionInvert(float *out, float *in);
 void util_quaternionNormalise(float *q);
-
-#ifdef __cplusplus
-}
-#endif

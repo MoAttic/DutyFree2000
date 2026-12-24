@@ -6,7 +6,8 @@
 #
 # windows and linux also build the Portable archive when DF_PORTABLE_DIR names the folder for it.
 # DF_FILE_VERSION is the version its file name carries, DF_VERSION when not set. The archive holds
-# the clean game binary, portable.txt, README.txt and LICENSE, in Shimmy's Portable naming.
+# the clean game binary, portable.txt, README.txt and LICENSE, in Shimmy's Portable naming. Its LICENSE
+# file ends with the third party notices, since the archive has these four files and no other.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -16,6 +17,8 @@ endif()
 if(NOT DEFINED DF_PLATFORM OR NOT DEFINED DF_OUTPUT OR NOT DF_VERSION)
   message(FATAL_ERROR "Set DF_PLATFORM, DF_OUTPUT and DF_VERSION")
 endif()
+
+include("${DF_ROOT}/cmake/pack_schema.cmake")
 
 function(df_json_escape input out_var)
   string(REPLACE "\\" "\\\\" s "${input}")
@@ -75,7 +78,11 @@ function(df_package_portable game_binary)
   set(PLATFORM "${DF_PLATFORM}")
   set(ARCH "${df_arch}")
   set(BINARY "${game_binary}")
-  set(LICENSE "${DF_ROOT}/LICENSE")
+  file(READ "${DF_ROOT}/LICENSE" license)
+  file(READ "${DF_ROOT}/packaging/THIRD_PARTY.txt" notices)
+  file(MAKE_DIRECTORY "${work_dir}/portable")
+  file(WRITE "${work_dir}/portable/LICENSE" "${license}\n${notices}")
+  set(LICENSE "${work_dir}/portable/LICENSE")
   set(README "${DF_ROOT}/packaging/PORTABLE.txt")
   set(NAME_CASE lower)
   shimmy_portable_archive_build()
@@ -96,7 +103,8 @@ file(MAKE_DIRECTORY "${work_dir}")
 df_write_versions_inc("${DF_ROOT}/data/versions.json" "${work_dir}/versions.inc")
 df_write_byte_array("${DF_ROOT}/packaging/README.txt" kReadmeBytes readme_decl)
 df_write_byte_array("${DF_ROOT}/LICENSE" kLicenseBytes license_decl)
-file(WRITE "${work_dir}/assets.inc" "${readme_decl}${license_decl}")
+df_write_byte_array("${DF_ROOT}/packaging/THIRD_PARTY.txt" kNoticeBytes notice_decl)
+file(WRITE "${work_dir}/assets.inc" "${readme_decl}${license_decl}${notice_decl}")
 
 set(jobs "${DF_JOBS}")
 if(NOT jobs)
@@ -108,6 +116,15 @@ find_program(df_ccache ccache)
 if(df_ccache)
   list(APPEND common "-DCMAKE_C_COMPILER_LAUNCHER=${df_ccache}" "-DCMAKE_CXX_COMPILER_LAUNCHER=${df_ccache}")
 endif()
+# Local copies of what the build otherwise fetches, for a build without a network.
+foreach(name IN ITEMS JOLTPHYSICS=DF_JOLT_DIR OZZ=DF_OZZ_DIR)
+  string(REPLACE "=" ";" name "${name}")
+  list(GET name 0 library)
+  list(GET name 1 from)
+  if(${from})
+    list(APPEND common "-DFETCHCONTENT_SOURCE_DIR_${library}=${${from}}")
+  endif()
+endforeach()
 set(df_arch "x86_64")
 if(DEFINED DF_ARCH AND NOT "${DF_ARCH}" STREQUAL "")
   set(df_arch "${DF_ARCH}")
@@ -208,8 +225,9 @@ if(DF_PLATFORM STREQUAL "android")
     EXTRACTOR_LIBRARY dfinstaller EXTRACTOR_NATIVE_LIBS ${extractor_libs}
     GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY dutyfree2000
     GAME_NATIVE_LIBS ${game_libs}
-    DATA_DIR edition DATA_MARKER_FILE disc.bin PACK_SCHEMA_VERSION 1
-    GAME_ASSETS "LICENSE=${DF_ROOT}/LICENSE" "README.txt=${DF_ROOT}/packaging/README.txt")
+    DATA_DIR edition DATA_MARKER_FILE disc.bin PACK_SCHEMA_VERSION "${DF_PACK_SCHEMA_VERSION}"
+    GAME_ASSETS "LICENSE=${DF_ROOT}/LICENSE" "README.txt=${DF_ROOT}/packaging/README.txt"
+      "THIRD_PARTY.txt=${DF_ROOT}/packaging/THIRD_PARTY.txt")
 else()
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/setup" ${common}
     -DDF_BUILD_INSTALLER=ON "-DDF_SHIMMY_DIR=${shimmy}" "-DDF_OUTPUT=${abs_out}")

@@ -148,7 +148,7 @@ std::string shimmy_file_name(std::string_view ver, ShimmyReleasePlatform platfor
     if (shimmy_release_parse(name.c_str(), &parsed) != SHIMMY_REL_OK ||
         parsed.platform != platform || parsed.arch != arch || parsed.kind != kind ||
         parsed.ext != ext) {
-        throw std::runtime_error("Release name fails Shimmy parsing");
+        throw std::runtime_error("Release name does not follow the naming rules");
     }
     return name;
 }

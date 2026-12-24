@@ -500,7 +500,7 @@ int main(int argc, char **argv) {
         assert(menu.open() == (context != OptionsContext::Unavailable));
         if (menu.open())
             key(OptionsKey::Back);
-        constexpr int f1 = 58; // USB scancode for SDL_SCANCODE_F1, also tested without SDL.
+        constexpr int f1 = 58; // USB scan code of the first function key, also tested without SDL.
         for (int code : {f1, int(binding::LB), int(binding::RB)}) {
             assert(options_action(code) == OptionsKey::None);
             menu.step(options_action(code));

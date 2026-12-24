@@ -3,13 +3,16 @@
 // commands. A match over the network runs the same callbacks with the commands of everyone.
 #include "boot/game_sim.h"
 #include "boot/game_bodies.h"
+#include "boot/game_feet.h"
 #include "boot/game_match.h"
 #include "client/in_public.h"
 #include "client/snd_clock.h"
 #include "client/snd_public.h"
 #include "ee/guest_state.h"
 #include "g_public.h"
+extern "C" {
 #include "g_rng.h"
+}
 #include "iop/mc.h"
 #include "iop/pad.h"
 #include "shim.h"
@@ -378,6 +381,7 @@ void declare(Engine &engine) {
         return text == "0" || text == "1" || text == "3";
     });
     declare_number(engine, kRagdollCvar, "0", 0, 1);
+    declare_number(engine, kFootIkCvar, "0", 0, 1);
     declare_number(engine, kNetModeCvar, "0", 0, kJoinMode);
     declare_number(engine, kNetPlayersCvar, "2", 2, kGuestPlayers);
     declare_number(engine, kNetSeatsCvar, "1", 1, kGuestPlayers);
@@ -406,6 +410,13 @@ void start(Engine &engine) {
     g_sim.local.fill = fill_local;
     if (number(engine, kRagdollCvar) != 0) {
         bodies::start(rate_of(audio_vblank_ns()));
+    }
+    if (number(engine, kFootIkCvar) != 0) {
+        if (number(engine, kNetModeCvar) != 0) {
+            throw std::runtime_error("g_footik needs net_mode 0, since the solver does not give "
+                                     "equal bits on every machine");
+        }
+        feet::start();
     }
     if (const unsigned mode = number(engine, kNetModeCvar); mode != 0) {
         g_sim.match = open_match(engine, mode);
@@ -447,6 +458,7 @@ uint64_t ticks() {
 
 void stop() {
     guest_watch(false);
+    feet::stop();
     bodies::stop();
     g_sim = Sim{};
 }

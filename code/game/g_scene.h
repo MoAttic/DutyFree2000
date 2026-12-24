@@ -2,10 +2,6 @@
 #pragma once
 #include "g_math.h"
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The smallest and largest corner of an axis aligned box. */
 typedef struct {
     float min[MathVectorSize], max[MathVectorSize];
@@ -38,6 +34,3 @@ void dfs_transformPoints(float *points, unsigned count, unsigned stride,
 void dfs_addLights(uint32_t *lights, int32_t *count, uint32_t base, int number);
 void dfs_keyFrames(const KeyFrameQuery *query, int *lo, int *hi);
 GameTime dfs_gameTime(int ticks, int rate);
-#ifdef __cplusplus
-}
-#endif

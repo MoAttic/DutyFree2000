@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // motech:cartridge-boundary the recompiled game owns its rates and sizes
+extern "C" {
 #include "g_actors.h"
+}
 #include "g_native.h"
+extern "C" {
 #include "g_system.h"
+}
 
 /** Named numbers of the system routines: arena sizes, header magic words and screen sizes. */
 namespace {

@@ -4,12 +4,7 @@
 #include <stdint.h>
 
 struct R5900Context;
-#ifdef __cplusplus
-class PS2Runtime;
-extern "C" {
-#else
 typedef struct PS2Runtime PS2Runtime;
-#endif
 
 typedef void (*game_native_fn)(uint8_t *, struct R5900Context *, PS2Runtime *);
 
@@ -21,7 +16,3 @@ bool game_promote_symbol(const char *symbol, game_native_fn handler);
 game_native_fn game_promote_lookup(uint32_t address);
 const game_native_fn *game_promote_table(uint32_t *slot_count);
 void game_promote_clear(void);
-
-#ifdef __cplusplus
-}
-#endif

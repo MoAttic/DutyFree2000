@@ -236,9 +236,34 @@ void on_destroy(ANativeActivity *act) {
     act->instance = nullptr;
 }
 
+// Shows a short text over the screen. A call that Java refuses leaves the screen as it is.
+void show_toast(ANativeActivity *activity, const char *text) {
+    JNIEnv *env = activity->env;
+    jclass toast = env->FindClass("android/widget/Toast");
+    jmethodID make = toast ? env->GetStaticMethodID(toast, "makeText",
+                                                    "(Landroid/content/Context;Ljava/lang/"
+                                                    "CharSequence;I)Landroid/widget/Toast;")
+                           : nullptr;
+    jmethodID show = make ? env->GetMethodID(toast, "show", "()V") : nullptr;
+    if (show) {
+        constexpr jint kLong = 1;
+        jobject box = env->CallStaticObjectMethod(toast, make, activity->clazz,
+                                                  env->NewStringUTF(text), kLong);
+        if (box && !env->ExceptionCheck())
+            env->CallVoidMethod(box, show);
+    }
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
 } // namespace
 
 extern "C" void ANativeActivity_onCreate(ANativeActivity *activity, void *, size_t) {
+    if (!dfs::sys::processor_ready()) {
+        show_toast(activity, dfs::sys::kProcessorRefusal);
+        ANativeActivity_finish(activity);
+        return;
+    }
     static AndroidApp session;
     auto *app = &session;
     std::lock_guard lock(app->mu);

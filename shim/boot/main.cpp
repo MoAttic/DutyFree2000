@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Headless boot of the recompiled program. See qcommon for launch syntax.
 #include "boot/game_bodies.h"
+#include "boot/game_feet.h"
 #include "boot/game_mod.h"
 #include "boot/game_sim.h"
 #include "client/in_events.h"
 #include "client/snd_public.h"
 #include "df_elf.h"
+extern "C" {
 #include "g_math.h"
+}
 #include "iop/audio_disc.h"
 #include "iop/cd.h"
 #include "iop/mc.h"
@@ -399,6 +402,7 @@ static std::shared_ptr<dfs::Engine> open_game_engine() {
     engine->add_plugin(MOTECH_PLUGIN_AUDIO, "dutyfree2000.audio", audio_plugin(engine->cvars()));
     engine->add_plugin(MOTECH_PLUGIN_INPUT, "dutyfree2000.input", host_input().api());
     engine->add_plugin(MOTECH_PLUGIN_PHYSICS, "dutyfree2000.physics", dfs::bodies::plugin());
+    engine->add_plugin(MOTECH_PLUGIN_ANIMATION, "dutyfree2000.animation", dfs::feet::plugin());
     dfs::sim::declare(*engine);
     return install_diagnostics(engine) ? engine : nullptr;
 }

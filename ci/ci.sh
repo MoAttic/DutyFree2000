@@ -11,6 +11,7 @@
 #   DF_SDL3_DIR               local SDL3 checkout for offline builds (with DF_SHIMMY_DIR the configure is offline)
 #   DF_MOTECH_DIR             local MoTech checkout at the pinned commit for offline builds
 #   DF_JOLT_DIR               local Jolt Physics checkout at the commit MoTech pins
+#   DF_OZZ_DIR                local ozz-animation checkout at the commit MoTech pins
 #   CUF_THINLTO_CACHE_DIR     shared lld ThinLTO cache (default: the build dir)
 # ccache is used when installed.
 set -euo pipefail
@@ -57,6 +58,7 @@ configure_preset() {
     [ -z "${DF_SDL3_DIR:-}" ] || args+=("-DDF_SDL3_DIR=$DF_SDL3_DIR")
     [ -z "${DF_MOTECH_DIR:-}" ] || args+=("-DMOTECH_SOURCE_DIR=$DF_MOTECH_DIR")
     [ -z "${DF_JOLT_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_JOLTPHYSICS=$DF_JOLT_DIR")
+    [ -z "${DF_OZZ_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_OZZ=$DF_OZZ_DIR")
     cmake --preset "$preset" "${args[@]}"
 }
 

@@ -19,6 +19,13 @@ uint64_t monotonic_ns();
 /** Runs entry on a thread with a stack of stack_bytes so the guest gets the stack it was built for.
  */
 int run(size_t stack_bytes, const std::function<int()> &entry);
+/** Tells whether the processor has every instruction the game is built with. On x86 that is SSE4.2
+ *  with POPCNT, which the physics engine uses. */
+bool processor_ready();
+/** The words for a player whose processor cannot run the game. */
+inline constexpr const char *kProcessorRefusal =
+    "This computer cannot run DutyFree2000. Its processor lacks SSE4.2, which the game needs. "
+    "Processors made since about 2011 have it.";
 /** Applies the host hints that keep a slow device responsive and returns the hint count applied. */
 int apply_low_end_env_hints();
 /** How a file read ended, so a missing file is told apart from a broken one. */

@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** Slot counts and padding sizes of the guest score and navigation records. */
 enum {
     ActorScoreReservedBytes = 20,
@@ -67,6 +63,3 @@ float dfs_direction(const float *a, const float *b);
 int dfs_inCone(const float *from, const float *to, const float *axis, float threshold,
                int normalize);
 int dfs_bestScore(unsigned condition, int score, int previous);
-#ifdef __cplusplus
-}
-#endif

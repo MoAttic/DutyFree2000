@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_native.h"
+extern "C" {
 #include "g_scene.h"
+}
 
 /** Named numbers of the text routines: glyph tables, frame sizes, format offsets and text keys. */
 namespace {

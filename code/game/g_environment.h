@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** One guest sound ring buffer with its cursor and the bytes left to play. */
 typedef struct {
     uint32_t start, size, current, remaining;
@@ -24,7 +20,3 @@ void dfs_resetBuffer(SoundBuffer *buffer);
 void dfs_deleteInstance(uint32_t *instance, uint32_t *deleted);
 void dfs_claimItem(uint32_t *item, uint32_t *head, uint32_t *count);
 void dfs_advanceDepth(int32_t *cursor);
-
-#ifdef __cplusplus
-}
-#endif

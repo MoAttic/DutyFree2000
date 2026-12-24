@@ -197,6 +197,9 @@ void write_bundled_files(const fs::path &root) {
     auto l = output(root / "LICENSE");
     l.write(reinterpret_cast<const char *>(kLicenseBytes), sizeof kLicenseBytes);
     l.close();
+    auto n = output(root / "THIRD_PARTY.txt");
+    n.write(reinterpret_cast<const char *>(kNoticeBytes), sizeof kNoticeBytes);
+    n.close();
 }
 #endif
 

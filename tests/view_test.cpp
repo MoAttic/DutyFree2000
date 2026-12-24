@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Hor plus widescreen, the field of view override and the frustum widening of the current player.
 #include "dfs_check.h"
+extern "C" {
 #include "g_math.h"
+}
 #include "g_public.h"
 #include "ps2_runtime.h"
 #include "sys/sys_public.h"

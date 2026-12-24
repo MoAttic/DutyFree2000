@@ -3,7 +3,7 @@
 // The editable pack: one canonical layout of open files beside the installed edition.
 //   pack.json                   {"game":"dutyfree2000","edition":"<key>","sha256":"<digest>"}
 //   textures/                   RGBA8 PNG
-//   models/                     glTF 2.0 glb, with OBJ as the fallback
+//   models/                     glTF 2.0 glb, or OBJ
 //   levels/                     geometry plus level.json per level
 //   audio/sfx/  audio/music/    WAV sound effects and OGG music
 //   ui/strings/                 JSON strings

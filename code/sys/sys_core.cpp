@@ -51,6 +51,16 @@ uint64_t monotonic_ns() {
     return shimmy_clock_now();
 }
 
+/** Asks the processor itself, so this file is built without any of those instructions. */
+bool processor_ready() {
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_cpu_init();
+    return __builtin_cpu_supports("sse4.2") != 0 && __builtin_cpu_supports("popcnt") != 0;
+#else
+    return true;
+#endif
+}
+
 /** Lets shimmy apply its hints for slow devices. */
 int apply_low_end_env_hints() {
     return shimmy_runtime_apply_low_end_env_hints(nullptr);

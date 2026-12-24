@@ -114,7 +114,7 @@ struct CharactersPaths : NativeVectors {
         run(chrSetLastHitPart, None, {uint32_t(-2)});
         assert(run(chrGetLastHitPart, Integer, {}) == -2);
         run(chrConfirmLastHitPart, None, {});
-        assert(read(lastHit[index]) == 7);
+        assert(word_at(lastHit[index]) == 7);
         word(chrinfo[index], actor);
         word(v.players, 1);
         word(v.active, 1);
@@ -173,24 +173,24 @@ struct CharactersPaths : NativeVectors {
         put(pads + 40, {3, 0, 0});
         assert(run(findTwinPlugPad, Integer, {pads + 12, 128, 3}) == 1);
         run(padLinkTileSetPads, None, {});
-        assert(read(numlinks[index]) == 2 && read(numactivehalllinks[index]) == 1);
-        assert(read(links + 20) == 1 && read(links + 28) == 1);
+        assert(word_at(numlinks[index]) == 2 && word_at(numactivehalllinks[index]) == 1);
+        assert(word_at(links + 20) == 1 && word_at(links + 28) == 1);
         assert(run(findlink, Integer, {pads + 28, pads}) == links + 20);
         run(linkDisable, None, {1});
         assert(run(findlink, Integer, {pads, pads + 28}) == 0);
         assert(run(padGetLinkNum, Integer, {17, 13}) == 1);
         run(linkEnable, None, {1});
-        assert(run(findpadslinked2pad, Integer, {1, out, 1}) == 1 && read(out) == 0);
+        assert(run(findpadslinked2pad, Integer, {1, out, 1}) == 1 && word_at(out) == 0);
         word(links + 20, 3);
         assert(run(findpadslinked2pad, Integer, {1, out, 2}) == 0);
-        assert(run(findpadslinked2pad, Integer, {0, out, 2}) == 1 && read(out) == 1);
+        assert(run(findpadslinked2pad, Integer, {0, out, 2}) == 1 && word_at(out) == 1);
         word(links, 1);
         assert(run(findpadslinked2pad, Integer, {0, out, 1}) == 2);
-        assert(read(out) == 0 && read(out + 4) == 0);
+        assert(word_at(out) == 0 && word_at(out + 4) == 0);
         run(padTogglePadFlag, None, {pads, 3});
-        assert(read(pads + 4) == 0x220);
+        assert(word_at(pads + 4) == 0x220);
         run(padTogglePadFlag, None, {pads, 3});
-        assert(read(pads + 4) == 0x223);
+        assert(word_at(pads + 4) == 0x223);
         assert(run(padFlagsToString, Integer, {5, 4, out}) == out);
         assert(!std::memcmp(&ram[out], "0101", 5));
     }
@@ -237,13 +237,13 @@ struct CharactersPaths : NativeVectors {
         for (unsigned i = 0; i < 4; ++i)
             word(PropWallsFloors[index] + 16 + i * 4, data + i * 16);
         run(propGetOriginalWalls, None, {1, out, out + 4});
-        assert(read(out) == data && read(out + 4) == data + 16);
+        assert(word_at(out) == data && word_at(out + 4) == data + 16);
         run(propGetOriginalFloors, None, {1, out, out + 4});
-        assert(read(out) == data + 32 && read(out + 4) == data + 48);
+        assert(word_at(out) == data + 32 && word_at(out + 4) == data + 48);
         run(propGetOriginalFloors, None, {1, out, out});
-        assert(read(out) == data + 32);
+        assert(word_at(out) == data + 32);
         run(propGetOriginalWalls, None, {1, out, out});
-        assert(read(out) == data + 16);
+        assert(word_at(out) == data + 16);
         auto row = proptable[index] + 56;
         word(row, 43);
         word(row + 8, out);
@@ -252,9 +252,9 @@ struct CharactersPaths : NativeVectors {
         assert(run(getPropType, Integer, {2}) == 43);
         assert(run(propNeedsWallsFloorsCalculating, Integer, {2}) == 6);
         run(propSetOb, None, {2, data});
-        assert(read(row + 4) == data);
+        assert(word_at(row + 4) == data);
         run(propSetHandler, None, {target, 2, out, data});
-        assert(read(target + 384) == out && read(target + 392) == data);
+        assert(word_at(target + 384) == out && word_at(target + 392) == data);
     }
 
     void game() {

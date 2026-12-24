@@ -7,7 +7,9 @@
 #include "ee/guest_state.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/guest_program.h"
+extern "C" {
 #include "g_rng.h"
+}
 #include "gs/gs_state.h"
 #include "sys/sys_public.h"
 #include "sys/sys_watch.h"

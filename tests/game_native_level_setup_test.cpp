@@ -66,7 +66,7 @@ struct LevelSetup : NativeVectors {
         run(quaternionSlerp2, None, {a, b, c}, {1});
         expect(c, {4, 5, 6, 7});
         run(quaternionSlerp2, None, {a, b, c}, {0.375f});
-        assert(read(c + 4) != 0);
+        assert(word_at(c + 4) != 0);
         expect(sp - 96, {-0.6f, -0.8f, 0, 0});
 #ifdef WITH_GENERATED_TABLE
         assert(!std::memcmp(&ram[sp - 96], &reference[sp - 96], 16));
@@ -85,10 +85,10 @@ struct LevelSetup : NativeVectors {
         std::memset(&ram[v.stats], 0x55, 1368 * 14);
         run(StatsResetStruct, None, {v.stats});
         expect(v.stats + 264, {-92});
-        assert(read(v.stats + 1272) == 0x55555555);
+        assert(word_at(v.stats + 1272) == 0x55555555);
         run(StatsReset, None, {});
         expect(v.stats + 1368 * 14 - 4, {-100});
-        assert(read(v.stats + 1276) == 0x55555555);
+        assert(word_at(v.stats + 1276) == 0x55555555);
         run(StatsSetGun, None, {4, 2, 32}, {1.5f});
         run(StatsAddGun, None, {4, 2, 32}, {2});
         assert(run(StatsGetGun, Float, {4, 2, 32}) == bits(3.5f));
@@ -160,13 +160,13 @@ struct LevelSetup : NativeVectors {
             assert(run(particleGetScale, Float, {}) == bits(scale));
             assert(run(particleGetNum, Integer, {7}) == std::nearbyint(7 * scale));
             run(particleUpdateRate, None, {a}, {-7.75f});
-            assert(int32_t(read(a + 44)) == -8 * scale);
+            assert(int32_t(word_at(a + 44)) == -8 * scale);
         }
         assert(run(particleGetNum, Integer, {INT32_MAX}) == 2147483520);
         run(particleUpdateRate, None, {0}, {4});
         run(particleSetViewmask, None, {0, 42});
         run(particleSetViewmask, None, {a, 42});
-        assert(read(a + 48) == 42);
+        assert(word_at(a + 48) == 42);
         word(usedpgroups[index] + 8, 0);
         assert(!run(getlastinusedlist, Integer, {2}));
         word(usedpgroups[index] + 8, a);
@@ -188,10 +188,10 @@ struct LevelSetup : NativeVectors {
         auto allocate = [&](unsigned palette) {
             return run(emGetNextPos, Integer, {tex, palette, 0});
         };
-        assert(allocate(1) && read(tex + 24) == 352);
-        assert(allocate(1) && read(tex + 24) == 356);
+        assert(allocate(1) && word_at(tex + 24) == 352);
+        assert(allocate(1) && word_at(tex + 24) == 356);
         word(page + 24, 8);
-        assert(allocate(1) && read(tex + 24) == 320);
+        assert(allocate(1) && word_at(tex + 24) == 320);
         word(tex, 13u << 16);
         word(tex + 4, 16);
         auto sizes = tsizes[index];
@@ -200,20 +200,20 @@ struct LevelSetup : NativeVectors {
         word(sizes + 48, 16);
         word(sizes + 52, 0x80000000);
         ram[sizes + 57] = 1;
-        assert(allocate(0) && read(tex + 16) == 288);
-        assert(allocate(0) && read(tex + 16) == 289);
-        assert(read(page) == 0xc0000000 && read(page + 8) == sizes + 44);
+        assert(allocate(0) && word_at(tex + 16) == 288);
+        assert(allocate(0) && word_at(tex + 16) == 289);
+        assert(word_at(page) == 0xc0000000 && word_at(page + 8) == sizes + 44);
         word(page, UINT32_MAX);
         word(page + 12, 8);
         assert(!allocate(0) && !allocate(1));
         word(tex + 36, 0);
-        assert(allocate(0) && !read(tex + 16));
+        assert(allocate(0) && !word_at(tex + 16));
         word(sizes, 256);
         word(sizes + 4, 32);
         word(sizes + 8, UINT32_MAX);
         word(tex + 4, 128);
         word(page + 4, 0);
-        assert(allocate(0) && read(page + 20) == sizes);
+        assert(allocate(0) && word_at(page + 20) == sizes);
         std::printf("%s level_setup vectors=%u\n", v.name, calls);
     }
 };

@@ -2,10 +2,6 @@
 #pragma once
 #include "g_math.h"
 #include "g_stats.h"
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The number of resource words of a room. */
 enum { WorldRoomResources = 5 };
 
@@ -46,6 +42,3 @@ int dfs_rank(int mode, int challenge, int active);
 int dfs_storyPreset(int level);
 int dfs_hasCombo(const int32_t *combos, int32_t combo);
 int dfs_mapTune(uint16_t tune, uint16_t lock);
-#ifdef __cplusplus
-}
-#endif

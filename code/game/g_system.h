@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The number of data words of a menu page box. */
 enum { PageBoxDataWords = 3 };
 
@@ -69,6 +65,3 @@ void dfs_bounds(const PageBox *boxes, int count, int *rect);
 void dfs_setVariable(GameVariable *v, int value);
 void dfs_translate(float *v, uint32_t buttons, const float *steps);
 void dfs_rotate(float *v, uint32_t buttons);
-#ifdef __cplusplus
-}
-#endif

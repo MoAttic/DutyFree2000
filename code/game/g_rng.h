@@ -7,10 +7,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 // Restarts the Shared record and the Local stream from the seed of the run. A pinned run also
 // replaces every seed the guest asks for with one value of the Shared record, so it replays the
 // same draws whatever seed the guest derives from time.
@@ -42,7 +38,3 @@ bool game_rng_load(const GameRngState *state);
 struct MoTechSharedRandom *game_rng_shared(void);
 // Guest draws made through the seam since the process began, for replay reports.
 uint64_t game_rng_draws(void);
-
-#ifdef __cplusplus
-}
-#endif

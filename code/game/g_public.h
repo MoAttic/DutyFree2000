@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+extern "C" {
 #include "g_promote.h"
+}
 #include <cstdint>
 #include <functional>
 #include <optional>

@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The side of the guest matrices, the number of components of a vector and of a quaternion. */
 enum { MathMatrixSize = 4, MathVectorSize = 3, MathQuatSize = 4 };
 
@@ -73,6 +69,3 @@ void dfs_axisQuaternion(float *q, unsigned axis, float cosine, float sine);
 void dfs_v3Normalize(float *dst, const float *src);
 void dfs_v3NormalizeFaster(float *dst, const float *src);
 void dfs_bubbleSort(const int32_t *items, uint32_t *out, int n, uint32_t base);
-#ifdef __cplusplus
-}
-#endif

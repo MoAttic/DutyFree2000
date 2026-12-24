@@ -23,6 +23,8 @@ void stop();
 void step();
 /** The ragdolls that move now. */
 size_t count();
+/** Tells whether a ragdoll moves an object. */
+bool moves(uint32_t object);
 /** Moves the world, the ragdolls and the poses they start from. */
 void walk(guest::StateIo &io);
 } // namespace dfs::bodies

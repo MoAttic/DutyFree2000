@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_native.h"
+extern "C" {
 #include "g_queries.h"
+}
 #include <optional>
 
 /** Named numbers of the query routines: record offsets, strides, id ranges and flag bits. */

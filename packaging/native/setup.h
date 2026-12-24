@@ -64,8 +64,7 @@ inline int run_setup(int argc, char **argv) {
     game.title_banner_png_size = bytes(game.title_banner_png, _binary_dutyfree2000_title_png_end);
     game.editions = editions.data();
     game.edition_count = editions.size();
-    // Raise this when a release changes what extract writes. A code only release keeps it.
-    game.pack_schema_version = 1;
+    game.pack_schema_version = DF_PACK_SCHEMA_VERSION;
     // Staging uses paths relative to an edition. Removal uses the whole install root.
     std::vector<std::string> paths;
     for (auto name : saves) {

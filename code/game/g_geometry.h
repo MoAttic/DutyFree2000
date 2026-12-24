@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The number of components in a point or direction. */
 enum { GeomAxes = 3 };
 
@@ -31,7 +27,3 @@ float geom_pointLine(const float *point, const float *start, const float *dir, f
 float geom_pointSegment(const float *point, const float *start, const float *end, float *closest);
 float geom_segmentPlane(const LineSegment3 *segment, const float *plane, const float *normal,
                         float *segmentHit, float *planeHit);
-
-#ifdef __cplusplus
-}
-#endif

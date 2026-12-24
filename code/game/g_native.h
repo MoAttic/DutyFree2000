@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+extern "C" {
 #include "g_collision.h"
 #include "g_fx.h"
 #include "g_geometry.h"
@@ -11,6 +12,7 @@
 #include "g_state.h"
 #include "g_util.h"
 #include "g_world.h"
+}
 #include "ps2_runtime.h"
 #include "sys/sys_interp.h"
 #include <bit>

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // motech:cartridge-boundary the recompiled game owns its rates and sizes
 #include "g_native.h"
+extern "C" {
 #include "g_scene.h"
+}
 #include <cfloat>
 
 /** Named numbers of the scene routines: record offsets, strides, masks and part layout. */

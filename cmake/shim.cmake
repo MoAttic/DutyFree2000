@@ -6,6 +6,7 @@ add_library(dfs_shim STATIC
   shim/gs/gs.cpp shim/gs/gs_display.cpp shim/gs/gs_draw.cpp shim/gs/gs_draw_state.cpp
   shim/gs/gs_native.cpp shim/gs/gs_queue.cpp
   shim/boot/game_mod.cpp shim/boot/game_sim.cpp shim/boot/game_bodies.cpp shim/boot/game_match.cpp
+  shim/boot/game_figure.cpp shim/boot/game_feet.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
   shim/vu/vif.cpp shim/vu/vu0_lib.cpp ${DFS_VU1_SOURCES})
@@ -26,10 +27,10 @@ if(ANDROID OR (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4))
 else()
   target_compile_options(dfs_shim PUBLIC -msse4.1)
 endif()
-target_link_libraries(dfs_shim PUBLIC dfs_renderer dfs_game motech_participant motech_rollback motech_physics motech_session
-                      PRIVATE motech_jolt motech_netudp)
+target_link_libraries(dfs_shim PUBLIC dfs_renderer dfs_game motech_participant motech_rollback motech_physics motech_animation motech_session
+                      PRIVATE motech_jolt motech_ozz motech_netudp)
 # Every machine of a match computes the same bits, so no two operations fuse into one.
-set_source_files_properties(shim/boot/game_bodies.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+set_source_files_properties(shim/boot/game_bodies.cpp shim/boot/game_figure.cpp shim/boot/game_feet.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 if(WIN32)
   target_link_libraries(dfs_shim PRIVATE shell32 ole32 uuid)
 endif()

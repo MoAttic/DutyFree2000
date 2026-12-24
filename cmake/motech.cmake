@@ -4,7 +4,7 @@
 set(MOTECH_SOURCE_DIR "" CACHE PATH "Explicit local MoTech source tree")
 set(MOTECH_GIT_REPOSITORY "https://github.com/MoAttic/MoTech.git" CACHE STRING
     "Where FetchContent gets MoTech when no local tree is found")
-set(MOTECH_GIT_TAG "d9c215f9a94914e897958d6044790969eef7ac84")
+set(MOTECH_GIT_TAG "4f82dfcea8b68fb149769d91be290494be2cabbd")
 if(NOT MOTECH_SOURCE_DIR STREQUAL "")
   if(NOT EXISTS "${MOTECH_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "MOTECH_SOURCE_DIR has no CMakeLists.txt: ${MOTECH_SOURCE_DIR}")
@@ -25,25 +25,29 @@ if(_motech_dir)
 else()
   include(FetchContent)
   FetchContent_Declare(motech GIT_REPOSITORY "${MOTECH_GIT_REPOSITORY}" GIT_TAG "${MOTECH_GIT_TAG}")
+  set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
   FetchContent_MakeAvailable(motech)
+  unset(CMAKE_DISABLE_PRECOMPILE_HEADERS)
   set(_motech_dir "${motech_SOURCE_DIR}")
 endif()
-# The physics and the network of the game are plugins of the same MoTech tree. Set
-# FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS to a local copy of the physics engine to build offline.
-if(FETCHCONTENT_FULLY_DISCONNECTED AND NOT FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS)
-  message(FATAL_ERROR "An offline build needs FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS, which ci/ci.sh reads from DF_JOLT_DIR")
-endif()
-foreach(plugin IN ITEMS jolt netudp)
+# The physics, the network and the animation of the game are plugins of the same MoTech tree. Set
+# FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS and FETCHCONTENT_SOURCE_DIR_OZZ to local copies of the two
+# libraries behind them to build offline.
+foreach(library IN ITEMS JOLTPHYSICS=DF_JOLT_DIR OZZ=DF_OZZ_DIR)
+  string(REPLACE "=" ";" library "${library}")
+  list(GET library 0 _df_name)
+  list(GET library 1 _df_from)
+  if(FETCHCONTENT_FULLY_DISCONNECTED AND NOT FETCHCONTENT_SOURCE_DIR_${_df_name})
+    message(FATAL_ERROR "An offline build needs FETCHCONTENT_SOURCE_DIR_${_df_name}, which ci/ci.sh reads from ${_df_from}")
+  endif()
+endforeach()
+foreach(plugin IN ITEMS jolt netudp ozz)
   add_subdirectory("${_motech_dir}/plugins/${plugin}" "${CMAKE_BINARY_DIR}/motech-${plugin}" EXCLUDE_FROM_ALL)
 endforeach()
 
-# MinGW and the oldest Android this game supports lack some calls the core makes.
-if(WIN32 OR ANDROID)
+# MinGW lacks some file calls the core makes.
+if(WIN32)
   target_compile_options(motech_core PRIVATE
-    "SHELL:-include \"${CMAKE_CURRENT_LIST_DIR}/motech_host.h\"")
-endif()
-if(ANDROID)
-  target_compile_options(motech_netudp PRIVATE
     "SHELL:-include \"${CMAKE_CURRENT_LIST_DIR}/motech_host.h\"")
 endif()
 # The MinGW isinf and isfinite macros narrow a double in a branch they never take.

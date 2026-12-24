@@ -57,7 +57,7 @@ GsDraw sprite(const GsTarget &t, sys::Rect at, Bytes c, uint32_t z = 0, float fo
 }
 
 /** The color the guest reads at a pixel of a buffer. */
-uint32_t read(int x, int y, uint32_t fbp = 0) {
+uint32_t pixel_at(int x, int y, uint32_t fbp = 0) {
     const auto pixels = gs_gpu_vram_needed(0, fbp, 1, {x, y, 1, 1});
     return pixels.empty() ? 0 : pixels[0];
 }
@@ -88,16 +88,16 @@ void colors(int percent) {
     const GsTarget t = buffer();
     const sys::Rect at{8, 8, 16, 16};
     fresh({10, 20, 30}, percent);
-    CHECK(is(read(40, 20), {10, 20, 30}));
+    CHECK(is(pixel_at(40, 20), {10, 20, 30}));
     gs_gpu_draw(sprite(t, at, {200, 128, 64}));
-    CHECK(is(read(10, 10), {200, 128, 64}) && is(read(4, 4), {10, 20, 30}));
+    CHECK(is(pixel_at(10, 10), {200, 128, 64}) && is(pixel_at(4, 4), {10, 20, 30}));
     // The source over the destination by the source alpha, where 128 is one.
     fresh({100, 100, 100}, percent);
     GsDraw blend = sprite(t, at, {200, 100, 0, 64});
     blend.state.abe = true;
     blend.state.ab_a = kCs, blend.state.ab_b = kCd, blend.state.ab_d = kCd;
     gs_gpu_draw(blend);
-    CHECK(is(read(10, 10), {150, 100, 50}));
+    CHECK(is(pixel_at(10, 10), {150, 100, 50}));
     // Fog takes the bytes of FOGCOL at 0 and keeps the fragment at 255.
     for (const float fog : {0.0f, 255.0f}) {
         fresh({0, 0, 0}, percent);
@@ -105,7 +105,7 @@ void colors(int percent) {
         misty.state.fge = true;
         misty.state.fogcol = 0xFF8040u;
         gs_gpu_draw(misty);
-        CHECK(is(read(10, 10), fog == 0.0f ? Bytes{0x40, 0x80, 0xFF} : Bytes{200, 100, 50}));
+        CHECK(is(pixel_at(10, 10), fog == 0.0f ? Bytes{0x40, 0x80, 0xFF} : Bytes{200, 100, 50}));
     }
     // A nearer sprite has the larger Z and wins in either order.
     fresh({0, 0, 0}, percent);
@@ -116,7 +116,7 @@ void colors(int percent) {
         deep.state.ztst = 2;
         gs_gpu_draw(deep);
     }
-    CHECK(is(read(20, 10), {255, 0, 0}) && is(read(28, 10), {0, 255, 0}));
+    CHECK(is(pixel_at(20, 10), {255, 0, 0}) && is(pixel_at(28, 10), {0, 255, 0}));
     // The alpha test drops what lies under the reference.
     fresh({7, 7, 7}, percent);
     for (const int alpha : {0x30, 0x60}) {
@@ -126,7 +126,7 @@ void colors(int percent) {
         tested.state.aref = 0x40;
         gs_gpu_draw(tested);
     }
-    CHECK(is(read(4, 10), {7, 7, 7}) && is(read(36, 10), {90, 90, 90}));
+    CHECK(is(pixel_at(4, 10), {7, 7, 7}) && is(pixel_at(36, 10), {90, 90, 90}));
 }
 
 /** A texel times the color, where 128 is one, and a target read as a texture. */
@@ -145,7 +145,7 @@ void textures() {
     textured.vertices[0].uv = textured.vertices[1].uv = true;
     textured.vertices[1].s = textured.vertices[1].t = 2;
     gs_gpu_draw(textured);
-    CHECK(is(read(10, 10), {0x08, 0x10, 0x20}) && is(read(20, 10), {0x19, 0x32, 0x64}));
+    CHECK(is(pixel_at(10, 10), {0x08, 0x10, 0x20}) && is(pixel_at(20, 10), {0x19, 0x32, 0x64}));
     // A buffer that was drawn first is the texture of the next draw.
     gs_gpu_draw(sprite(buffer(0x1000), {0, 0, kWide, kHigh}, {40, 80, 120}));
     GsDraw copied = textured;
@@ -157,7 +157,7 @@ void textures() {
     copied.texture.width = kWide;
     copied.texture.height = kHigh;
     gs_gpu_draw(copied);
-    CHECK(is(read(10, 10), {40, 80, 120}) && gs_gpu_counters().target_copies == 1);
+    CHECK(is(pixel_at(10, 10), {40, 80, 120}) && gs_gpu_counters().target_copies == 1);
 }
 
 /** What the guest writes into a target it reads again, at every scale that keeps each pixel. */
@@ -170,11 +170,11 @@ void transfers() {
         fresh({0, 0, 0}, percent);
         gs_gpu_vram_written(0, 0, 1, {4, 4, 8, 8}, pixels);
         CHECK(gs_gpu_vram_needed(0, 0, 1, {4, 4, 8, 8}) == pixels);
-        CHECK(is(read(3, 4), {0, 0, 0}) && is(read(12, 4), {0, 0, 0}));
+        CHECK(is(pixel_at(3, 4), {0, 0, 0}) && is(pixel_at(12, 4), {0, 0, 0}));
     }
     fresh({0, 0, 0}, 50);
     gs_gpu_vram_written(0, 0, 1, {4, 4, 8, 8}, std::vector<uint32_t>(64, 0xFF0000C8u));
-    CHECK(is(read(5, 5), {200, 0, 0}) && is(read(14, 5), {0, 0, 0}));
+    CHECK(is(pixel_at(5, 5), {200, 0, 0}) && is(pixel_at(14, 5), {0, 0, 0}));
     // A transfer past the end of a row is an alias and leaves the target alone.
     gs_gpu_vram_written(0, 0, 1, {60, 4, 8, 8}, std::vector<uint32_t>(64, 0xFF0000C8u));
     CHECK(gs_gpu_counters().unsupported_alias == 1);

@@ -48,7 +48,7 @@ static void name(const char *n) {
     std::memset(g_ram + S + 0x14, 0, 0x400);
     std::strcpy((char *)g_ram + S + 0x14, n);
 }
-static int32_t open(const char *n, uint32_t flags) {
+static int32_t card_open(const char *n, uint32_t flags) {
     std::memset(g_ram + S, 0, 0x30);
     W(S, 0);
     W(S + 4, 0);
@@ -84,9 +84,9 @@ int main(int argc, char **argv) {
     W(S + 8, 1);
     CHECK(call(1) == -10); // empty slot
     // make a directory, open and write a file, close, list, read back
-    CHECK(open("/BESLUS-TEST", 0x40) == 0);
-    CHECK(open("/BESLUS-TEST", 0x40) == 0); // already there
-    int fd = open("/BESLUS-TEST/data", 0x203);
+    CHECK(card_open("/BESLUS-TEST", 0x40) == 0);
+    CHECK(card_open("/BESLUS-TEST", 0x40) == 0); // already there
+    int fd = card_open("/BESLUS-TEST/data", 0x203);
     CHECK(fd >= 0);
     std::memcpy(ram + 0x5000, "0123456789abcdefghij", 20);
     // a write of 20 bytes at an address with a 16 byte head: head 3 bytes inline, then 17 at the
@@ -121,7 +121,7 @@ int main(int argc, char **argv) {
     name("/NOPE*");
     CHECK(call(0xd) == 0);
     // read back in two reads with a seek
-    fd = open("/BESLUS-TEST/data", 1);
+    fd = card_open("/BESLUS-TEST/data", 1);
     CHECK(fd >= 0);
     std::memset(ram + S, 0, 0x30);
     W(S, (uint32_t)fd);
@@ -148,7 +148,7 @@ int main(int argc, char **argv) {
     name("/BESLUS-TEST");
     CHECK(call(0xc, 0x2dd1c0) == 0);
     CHECK(std::strcmp((char *)ram + 0x7200, "/BESLUS-TEST") == 0);
-    fd = open("data", 1);
+    fd = card_open("data", 1);
     CHECK(fd >= 0);
     W(S, (uint32_t)fd);
     call(3);
@@ -170,7 +170,7 @@ int main(int argc, char **argv) {
     uint16_t attr = 0x8495;
     std::memcpy(ram + 0x7514, &attr, sizeof attr);
     CHECK(call(0xe) == 0);
-    CHECK(open("/BESLUS-TEST/renamed", 2) < 0);
+    CHECK(card_open("/BESLUS-TEST/renamed", 2) < 0);
     name("/BESLUS-TEST/renamed");
     W(S + 0x10, 0x7500);
     attr = 0x8497;
@@ -182,13 +182,13 @@ int main(int argc, char **argv) {
     W(S + 0x10, 0x7600);
     name("/BESLUS-TEST/*");
     CHECK(call(0xd) == 1 && std::memcmp(ram + 0x7600, dates, sizeof dates) == 0);
-    CHECK(open("/BESLUS-TEST/renamed", 1) >= 0);
+    CHECK(card_open("/BESLUS-TEST/renamed", 1) >= 0);
     fd = (int)R(RV);
     W(S, (uint32_t)fd);
     CHECK(call(3) == 0);
     // Missing file, escape from the root, delete, free entries, and format state.
-    CHECK(open("/BESLUS-TEST/none", 1) < 0);
-    CHECK(open("../../etc/passwd", 1) < 0);
+    CHECK(card_open("/BESLUS-TEST/none", 1) < 0);
+    CHECK(card_open("../../etc/passwd", 1) < 0);
     std::memset(ram + S, 0, 0x30);
     name("/BESLUS-TEST");
     CHECK(call(0xf) == -6);
@@ -217,7 +217,7 @@ int main(int argc, char **argv) {
     name("/SLOT-TWO");
     CHECK(call(2) == 0);
     CHECK(std::filesystem::file_size(card + "/mc1.ps2") == 8650752);
-    CHECK(open("/SLOT-TWO", 1) < 0);
+    CHECK(card_open("/SLOT-TWO", 1) < 0);
     W(S, 0);
     W(S + 8, 0);
     W(S + 0xc, 1);

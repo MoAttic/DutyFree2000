@@ -84,7 +84,7 @@ struct MatchAwards : NativeVectors {
         word(v.stats + 1360, 0);
         word(v.stats + 1356, 19);
         run(StatsKillMade, None, {a, b});
-        assert(read(v.stats + 1356) == 0);
+        assert(word_at(v.stats + 1356) == 0);
         run(StatsKillMade, None, {b, b});
         run(StatsKillMade, None, {0, b});
         put(v.stats + 32, {8, 4});
@@ -101,7 +101,7 @@ struct MatchAwards : NativeVectors {
             put(p + 200, {2.5f});
             word(p + 12, 88);
             run(StatsLifeReset, None, {p});
-            assert(!read(p + 12));
+            assert(!word_at(p + 12));
             expect(p + 200, {2.5f});
         }
         word(gameframe[index], 37);
@@ -109,13 +109,13 @@ struct MatchAwards : NativeVectors {
         word(medals[index] + 4, 48);
         word(medals[index] + 8, -1);
         run(StatsAddToLife, None, {b, 0});
-        assert(read(b + 4) == 37 && ram[b + 395] == 1);
+        assert(word_at(b + 4) == 37 && ram[b + 395] == 1);
         word(v.params + 72, 7);
         run(StatsAddToLife, None, {a, 0});
         assert(!ram[a + 395]);
         word(c + 16, 21);
         run(StatsGetOverallLifestats, None, {d, a, b, c});
-        assert(read(d + 4) == 74 && read(d + 16) == 21 && ram[d + 395] == 1);
+        assert(word_at(d + 4) == 74 && word_at(d + 16) == 21 && ram[d + 395] == 1);
         expect(d + 200, {25.5f});
         word(awards[index] + 36, 7);
         word(awards[index] + 40, 0);
@@ -173,7 +173,7 @@ struct MatchAwards : NativeVectors {
         word(v.params + 72, 7);
         cheats(64);
         assert(run(lvGetGunComboNums, Integer, {}) == temporary[index]);
-        assert(read(temporary[index] + 16) == 11);
+        assert(word_at(temporary[index] + 16) == 11);
         cheats(128);
         assert(run(lvGetGunComboNums, Integer, {}) == gunpresets[index] + 340);
 #ifdef WITH_GENERATED_TABLE
@@ -204,8 +204,8 @@ struct MatchAwards : NativeVectors {
                 expect(b, {2, -4, 6});
                 assert(strength == bits(6));
             } else
-                assert(strength == bits(2 * std::bit_cast<float>(read(b)) +
-                                        3 * std::bit_cast<float>(read(b + 8))));
+                assert(strength == bits(2 * std::bit_cast<float>(word_at(b)) +
+                                        3 * std::bit_cast<float>(word_at(b + 8))));
         }
         word(a + 8, 1);
         word(a + 12, 19);
@@ -221,12 +221,12 @@ struct MatchAwards : NativeVectors {
             for (unsigned t : {2, 3, 4, 5, 6, 7, 8, 10, 14, 18, 19}) {
                 run(decalGetBulletTexScaleCol, None, {t, a, b, c});
                 if (paint)
-                    assert(read(a) == 10 || read(a) == 11);
+                    assert(word_at(a) == 10 || word_at(a) == 11);
                 else
-                    assert(read(c) == 0xffffff);
+                    assert(word_at(c) == 0xffffff);
             }
         }
-        assert(read(seed[index] + 8) == 33);
+        assert(word_at(seed[index] + 8) == 33);
     }
     void bullets() {
         word(v.bullets, a);
@@ -241,11 +241,12 @@ struct MatchAwards : NativeVectors {
         word(d + 20, 1);
         word(d + 44, 5);
         run(disconnect, None, {1, 0});
-        assert(!read(b + 0x11c0) && !read(b + 0x11c0 + 76) && !read(d + 20) && !read(d + 44));
-        assert(read(a + 4) == 2 && !read(a + 552 + 8));
+        assert(!word_at(b + 0x11c0) && !word_at(b + 0x11c0 + 76) && !word_at(d + 20) &&
+               !word_at(d + 44));
+        assert(word_at(a + 4) == 2 && !word_at(a + 552 + 8));
         word(node + 108, -1);
         run(disconnect, None, {1, 1});
-        assert(read(v.head + 4) == UINT32_MAX && read(v.tail + 4) == UINT32_MAX);
+        assert(word_at(v.head + 4) == UINT32_MAX && word_at(v.tail + 4) == UINT32_MAX);
 #ifdef WITH_GENERATED_TABLE
         // Exercise both generated cleanup calls on detached guest objects.
         std::memset(&ram[c], 0, 1024);
@@ -253,8 +254,8 @@ struct MatchAwards : NativeVectors {
         word(node + 96, c);
         word(node + 112, d);
         run(disconnect, None, {1, 1});
-        assert(!read(node + 96) && !read(node + 112));
-        assert((read(c + 16) & 0x80000000) && read(d) == UINT32_MAX);
+        assert(!word_at(node + 96) && !word_at(node + 112));
+        assert((word_at(c + 16) & 0x80000000) && word_at(d) == UINT32_MAX);
 #endif
     }
     void world() {
@@ -265,7 +266,7 @@ struct MatchAwards : NativeVectors {
         put(b, {3, 0, 0, 3, 4, 5});
         assert(run(bgRoomBBIntersectionNumRooms, Integer, {b}) == 1);
         run(bgCalcRoomArray, None, {b}, {3, 3, 0, 4, 0, 5});
-        assert(read(b) == 1 && !read(b + 4));
+        assert(word_at(b) == 1 && !word_at(b + 4));
         word(currentplayer[index], a);
         word(a, 0);
         word(roomdata[index], c);

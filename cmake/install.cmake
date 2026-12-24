@@ -63,7 +63,7 @@ endif()
 
 install(PROGRAMS $<TARGET_FILE:dutyfree2000_launcher>
   DESTINATION "${_df_prog_deb}" RENAME launch COMPONENT deb)
-install(FILES "${_df_pkg_dir}/VERSION" "${DF_PACKAGING_ROOT}/LICENSE" "${DF_PACKAGING_ROOT}/README.md"
+install(FILES "${_df_pkg_dir}/VERSION" "${DF_PACKAGING_ROOT}/LICENSE" "${DF_PACKAGING_ROOT}/packaging/THIRD_PARTY.txt" "${DF_PACKAGING_ROOT}/README.md"
   DESTINATION "${_df_prog_deb}" COMPONENT deb)
 install(FILES "${_df_pkg_dir}/${dfs_package}.desktop"
   DESTINATION share/applications COMPONENT deb)
@@ -79,5 +79,5 @@ if(_df_streaming_apps_dir)
   install(FILES "${_df_pkg_dir}/${dfs_package}.json"
     DESTINATION "share/${_df_streaming_apps_dir}" COMPONENT deb)
 endif()
-install(FILES "${DF_PACKAGING_ROOT}/packaging/linux/copyright" "${DF_PACKAGING_ROOT}/LICENSE" "${DF_PACKAGING_ROOT}/README.md"
+install(FILES "${DF_PACKAGING_ROOT}/packaging/linux/copyright" "${DF_PACKAGING_ROOT}/LICENSE" "${DF_PACKAGING_ROOT}/packaging/THIRD_PARTY.txt" "${DF_PACKAGING_ROOT}/README.md"
   DESTINATION "share/doc/${dfs_package}" COMPONENT deb)

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+extern "C" {
 #include "g_inflate.h"
+}
 #include "g_native.h"
 
 /** Named numbers of the inflate bridge: table sizes, frame sizes and the scratchpad base. */

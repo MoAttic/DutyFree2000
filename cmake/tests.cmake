@@ -257,6 +257,10 @@ target_link_libraries(gs_queue_test PRIVATE Threads::Threads motech_prompt)
 add_test(NAME gs_queue COMMAND gs_queue_test)
 dfs_tool_test(capture $<TARGET_FILE:display_test>)
 
+dfs_adapter_test(feet dfs_shim)
+target_link_libraries(feet_test PRIVATE motech_conformance)
+add_test(NAME feet COMMAND feet_test)
+
 # The GPU path: the queue in front of the device, the size and rate matrix, the pictures of GS draws
 # on the software device, the bridge and the emitter, the cost harness and the MoTech checks on the
 # GL driver of the host.
@@ -338,6 +342,7 @@ if(TARGET dfs_standalone)
       DF_PACKAGE_SLUG="timesplitters"
       DF_APP_VERSION="${DF_APP_VERSION}")
     target_compile_options(standalone_extract_test PRIVATE -UNDEBUG -ffp-contract=off)
+    df_pack_schema(standalone_extract_test)
     target_link_libraries(standalone_extract_test PRIVATE
       dfs_shim df_elf df_chd_codecs df_shimmy df_tools ZLIB::ZLIB)
     dfs_house(standalone_extract_test)

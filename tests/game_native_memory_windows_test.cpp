@@ -134,13 +134,13 @@ struct MemoryWindows : NativeVectors {
         for (int i = 0; i < 4; i++)
             word(actingsound[index] + i * 4, UINT32_MAX);
 #ifndef WITH_GENERATED_TABLE
-        auto bind = [&](const uint32_t *address, game_native_fn fn) {
+        auto attach = [&](const uint32_t *address, game_native_fn fn) {
             g_ps2RecompiledFunctionTable[(address[index] - 0x200000) / 4] = fn;
         };
         for (auto address : {soundStart, actingsoundStop})
-            bind(address,
-                 [](uint8_t *, R5900Context *c, PS2Runtime *) { c->pc = getRegU32(c, 31); });
-        bind(stream_RPC, [](uint8_t *p, R5900Context *c, PS2Runtime *) {
+            attach(address,
+                   [](uint8_t *, R5900Context *c, PS2Runtime *) { c->pc = getRegU32(c, 31); });
+        attach(stream_RPC, [](uint8_t *p, R5900Context *c, PS2Runtime *) {
             rpc = getRegU32(c, 4);
             for (unsigned i = 0; i < std::size(versions); i++)
                 if (versions[i].gp == getRegU32(c, 28)) {
@@ -149,13 +149,13 @@ struct MemoryWindows : NativeVectors {
                 }
             c->pc = getRegU32(c, 31);
         });
-        bind(concatenate, [](uint8_t *p, R5900Context *c, PS2Runtime *) {
+        attach(concatenate, [](uint8_t *p, R5900Context *c, PS2Runtime *) {
             auto dst = reinterpret_cast<char *>(p + getRegU32(c, 4));
             auto src = reinterpret_cast<char *>(p + getRegU32(c, 5));
             std::memmove(dst + std::strlen(dst), src, std::strlen(src) + 1);
             c->pc = getRegU32(c, 31);
         });
-        bind(printString, [](uint8_t *p, R5900Context *c, PS2Runtime *) {
+        attach(printString, [](uint8_t *p, R5900Context *c, PS2Runtime *) {
             std::snprintf(reinterpret_cast<char *>(p + getRegU32(c, 4)), 64,
                           reinterpret_cast<char *>(p + getRegU32(c, 5)), int(getRegU32(c, 6)));
             c->pc = getRegU32(c, 31);
@@ -182,7 +182,7 @@ struct MemoryWindows : NativeVectors {
         assert(run(memCheck, Integer, {level + 992}) == 1);
         run(memAlloc, Integer, {16, 0});
         run(memLocalFree, None, {});
-        assert(read(mem_eternal_at[index] + 20) == 952);
+        assert(word_at(mem_eternal_at[index] + 20) == 952);
         ram[data] = 3;
         assert(run(memCheck, Integer, {data}) == 0);
         run(memMark, None, {data, data + 9});
@@ -191,19 +191,19 @@ struct MemoryWindows : NativeVectors {
         run(memReset, None, {});
         word(restart[index], 0);
         run(memEnd, None, {});
-        assert(!read(mem_eternal_at[index] + 12));
+        assert(!word_at(mem_eternal_at[index] + 12));
     }
     void screen() {
         auto w = window[index];
         run(windowMake, None, {});
         run(windowRestart, None, {});
-        assert(read(w + 32) == (index == 2 ? 256 : 224));
+        assert(word_at(w + 32) == (index == 2 ? 256 : 224));
         run(windowSave, None, {});
         word(lvnumplayers[index], 2);
         run(windowSet, None, {4, 8, 323, 119});
-        assert(read(w + 12) == 320 && read(w + 88) == 1);
+        assert(word_at(w + 12) == 320 && word_at(w + 88) == 1);
         run(windowSwitch, None, {});
-        assert(read(w + 12) == 640 && read(windowsave[index] + 12) == 320);
+        assert(word_at(w + 12) == 640 && word_at(windowsave[index] + 12) == 320);
         run(windowReset, None, {});
     }
     void pages() {
@@ -219,7 +219,7 @@ struct MemoryWindows : NativeVectors {
         assert(run(gvGetStringValue, Integer, {data}) == data + 96);
         word(data + 12, 1);
         run(gvSetValue, None, {data, 10});
-        assert(read(data) == 7);
+        assert(word_at(data) == 7);
         word(page, page + 64);
         word(page + 4, 31);
         word(page + 8, boxes);
@@ -228,44 +228,44 @@ struct MemoryWindows : NativeVectors {
         word(boxes + 4, 8 | (10 << 16));
         word(boxes + 32, 31);
         run(frontGetPageSize, None, {page, page + 32});
-        assert(read(page + 40) == 11 && read(page + 44) == 15);
+        assert(word_at(page + 40) == 11 && word_at(page + 44) == 15);
         assert(run(frontGetBox, Integer, {page, 31}) == boxes + 24);
         assert(run(frontGetBox, Integer, {page, 32}) == 0);
         run(frontPageSet, None, {3, page});
-        assert(read(player + 24) == page);
+        assert(word_at(player + 24) == page);
         run(setStates, None, {0xab});
-        assert(read(mtreepos[index] - 4) == 0xabababab);
+        assert(word_at(mtreepos[index] - 4) == 0xabababab);
         run(pageRoot, None, {});
         std::memcpy(&ram[data + 96], "test", 5);
         run(pageSet, None, {data + 96, page});
-        assert(read(mtree[index] + 4) == page);
+        assert(word_at(mtree[index] + 4) == page);
         run(pageIn, None, {page});
-        assert(read(page + 72) == 31);
+        assert(word_at(page + 72) == 31);
         run(pageSetTitle, None, {data + 96});
         run(makemtreeTitle, None, {});
         assert(!std::memcmp(&ram[mtreetitle[index]], "test", 5));
         run(pageOut, None, {});
-        assert(!read(mtreepos[index]));
+        assert(!word_at(mtreepos[index]));
         run(pageOut, None, {});
-        assert(read(mtreepos[index]) == UINT32_MAX);
+        assert(word_at(mtreepos[index]) == UINT32_MAX);
     }
     void editor() {
         word(w_w[index], 640);
         word(w_w[index] + 4, 224);
         word(cursorstackpos[index], 0);
         run(mmResetCursorPos, None, {});
-        assert(read(player + 32) == 320u << 16);
+        assert(word_at(player + 32) == 320u << 16);
         word(player + 32, 33);
         word(mmcursor[index], 7);
         run(mmPushCursorPos, None, {});
-        assert(read(mmcursor[index]) == 16);
+        assert(word_at(mmcursor[index]) == 16);
         run(mmPopCursorPos, None, {});
-        assert(read(player + 32) == 33 && read(mmcursor[index]) == 7);
+        assert(word_at(player + 32) == 33 && word_at(mmcursor[index]) == 7);
         run(zoomtileWindow, None, {6, 4, 640});
-        assert(read(zoomtilewcx[index] + 12) == (index == 2 ? 256 : 224));
+        assert(word_at(zoomtilewcx[index] + 12) == (index == 2 ? 256 : 224));
         run(zoomtileWindowDest, None, {20, 8, 320, 2});
         run(zoomtileWindowTick, None, {});
-        assert(read(zoomtilewcx[index]) == 13);
+        assert(word_at(zoomtilewcx[index]) == 13);
         word(tiles[index], data);
         for (unsigned size = 1; size <= 4; size++) {
             word(data, size);
@@ -278,11 +278,11 @@ struct MemoryWindows : NativeVectors {
         run(debugmenuSetJoyMode, None, {7});
         assert(run(debugmenuGetJoyMode, Integer, {}) == 7);
         run(startmoveview, None, {});
-        assert(read(cammode[index]) == 3);
+        assert(word_at(cammode[index]) == 3);
         run(startthirdpersonview, None, {});
-        assert(read(cammode[index]) == 1);
+        assert(word_at(cammode[index]) == 1);
         run(startgameview, None, {});
-        assert(!read(cammode[index]));
+        assert(!word_at(cammode[index]));
         word(currentplayer[index], player);
         word(player + 384, 1);
 #ifndef WITH_GENERATED_TABLE
@@ -291,14 +291,14 @@ struct MemoryWindows : NativeVectors {
 #endif
         for (unsigned mode : {4, 9}) {
             run(cyclepropview, None, {});
-            assert(read(cammode[index]) == mode);
+            assert(word_at(cammode[index]) == mode);
             assert(run(getpropview, Integer, {}) == text_111[index]);
             auto label = mode == 4 ? propLabel[index] : matrixLabel[index];
             assert(!std::memcmp(&ram[text_111[index]], &ram[label], mode == 4 ? 9 : 7));
         }
         word(invincible[index], 0);
         run(toggleinvincible, None, {});
-        assert(read(invincible[index]) == 1);
+        assert(word_at(invincible[index]) == 1);
         run(notdone, None, {});
     }
     void navigation() {
@@ -330,27 +330,27 @@ struct MemoryWindows : NativeVectors {
         word(numactivehalllinks[index], 0);
         assert(run(newlink, Integer, {}) == links);
         run(createlink, None, {pads, pads + 28});
-        assert(read(links) == 5);
+        assert(word_at(links) == 5);
         run(createlink, None, {pads, pads + 28});
-        assert(read(numlinks[index]) == 1);
+        assert(word_at(numlinks[index]) == 1);
         run(deletelink, None, {links});
-        assert(read(links) == 4);
+        assert(word_at(links) == 4);
         word(pads + 36, 1);
         run(createlink, None, {pads, pads + 28});
-        assert(read(numactivehalllinks[index]) == 1);
+        assert(word_at(numactivehalllinks[index]) == 1);
         run(deletepad, None, {pads});
-        assert(!read(numactivehalllinks[index]) && read(numactivepads[index]) == 1);
+        assert(!word_at(numactivehalllinks[index]) && word_at(numactivepads[index]) == 1);
     }
     void music() {
         word(musicstate[index], 7);
         assert(run(musicGetState, Integer, {}) == 7);
         run(musicSetVol, None, {32, 1});
-        assert(rpc == 192 && read(soundBuffer[index]) == 0x200020);
+        assert(rpc == 192 && word_at(soundBuffer[index]) == 0x200020);
         word(gv_playmusic[index], 1);
         word(gv_musicvolume[index], 16);
         word(lvlevelnum[index], 102);
         run(musicSetFrontEndVolume, None, {});
-        assert(rpc == 176 && read(soundBuffer[index]) == 0x1fff1fff);
+        assert(rpc == 176 && word_at(soundBuffer[index]) == 0x1fff1fff);
     }
     void inflate() {
 #ifdef WITH_GENERATED_TABLE
@@ -360,7 +360,7 @@ struct MemoryWindows : NativeVectors {
         constexpr uint32_t input = data + 1024, slide = 0x1500000, output = 0x1600000;
         run(AllocReset, None, {});
         assert(run(AllocMem, Integer, {3}) == 0x70000000);
-        assert(read(state) == 0x70000004);
+        assert(word_at(state) == 0x70000004);
         word(state + 4, input);
         word(state + 8, 0);
         word(state + 12, 7);
@@ -382,7 +382,7 @@ struct MemoryWindows : NativeVectors {
         word(sp - 1744 + 84, 0x56780000);
         run(AllocReset, None, {});
         assert(run(huft_build, Integer, {data, 2, 2, 0, 0, data + 8, data + 12}) == 0);
-        assert(read(data + 8) == 0x70000008 && read(data + 12) == 1);
+        assert(word_at(data + 8) == 0x70000008 && word_at(data + 12) == 1);
         word(data + 32, 0x110);
         word(data + 36, 65);
         word(data + 40, 0x10f);
@@ -398,7 +398,7 @@ struct MemoryWindows : NativeVectors {
         run(AllocReset, None, {});
         word(input, 0x8e);
         assert(run(inflate_fixed, Integer, {}) == 0);
-        assert(read(state + 20) == 1 && ram[slide] == 65);
+        assert(word_at(state + 20) == 1 && ram[slide] == 65);
         word(state + 8, 0);
         word(state + 20, 0);
         word(state + 32, 0);
@@ -425,12 +425,12 @@ struct MemoryWindows : NativeVectors {
         append(1, 5);
         append(14, 4);
         for (unsigned j = 0; j < 18; j++)
-            append(read(border[index] + 4 * j) < 2, 3);
+            append(word_at(border[index] + 4 * j) < 2, 3);
         for (unsigned j = 0; j < 259; j++)
             append(j == 65 || j >= 256, 1);
         append(2, 2);
         assert(run(inflate_dynamic, Integer, {}) == 0);
-        assert(read(state + 20) == 1 && ram[slide] == 65);
+        assert(word_at(state + 20) == 1 && ram[slide] == 65);
     }
     void vectors() {
         dependencies();

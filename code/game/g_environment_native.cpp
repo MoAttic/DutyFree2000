@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+extern "C" {
 #include "g_environment.h"
+}
 #include "g_native.h"
 
 /** Named numbers of the environment routines: record offsets, limits, masks and frame sizes. */

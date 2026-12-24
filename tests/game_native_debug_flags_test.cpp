@@ -127,9 +127,9 @@ struct DebugFlags : NativeVectors {
                 if (flag.exclusive)
                     word(flag.exclusive[index], 1);
                 run(flag.toggle, None, {});
-                assert(read(address) == 1 - state);
+                assert(word_at(address) == 1 - state);
                 if (flag.exclusive)
-                    assert(!read(flag.exclusive[index]));
+                    assert(!word_at(flag.exclusive[index]));
             }
         }
         for (unsigned mode : {0, 1, 2, 3}) {
@@ -147,12 +147,12 @@ struct DebugFlags : NativeVectors {
             word(player + 24, data);
             assert(run(frontGet, Integer, {i}) == player);
             run(frontSet, None, {i});
-            assert(read(front[index]) == player);
+            assert(word_at(front[index]) == player);
         }
         run(frontRestart, None, {});
         for (unsigned i = 0; i < 4; ++i) {
-            assert(!read(base + 44 * i + 20));
-            assert(!read(base + 44 * i + 24));
+            assert(!word_at(base + 44 * i + 20));
+            assert(!word_at(base + 44 * i + 24));
         }
         word(data, 7);
         word(data + 4, 1);
@@ -166,10 +166,10 @@ struct DebugFlags : NativeVectors {
         word(message, 9);
         word(message + 4, 8);
         run(splitMessageClear, None, {2});
-        assert(!read(message) && read(message + 4) == 8);
+        assert(!word_at(message) && word_at(message + 4) == 8);
         word(curlightcol[index], 0x23);
         run(mmDialogsSetCurLightCol, None, {0xff001122});
-        assert(read(custompalette[index] + 12) == 0xff001122);
+        assert(word_at(custompalette[index] + 12) == 0xff001122);
         assert(run(mmDialogsGetCurLightColRGB, Integer, {}) == int32_t(0xff001122));
         for (auto n : {0u, 1u, ~0u}) {
             word(zoomdestframes[index], n);
@@ -183,9 +183,9 @@ struct DebugFlags : NativeVectors {
         word(hr_freelist[index], 1);
         word(pool, 0xabcd0000);
         run(hr_initroutes, None, {});
-        assert(read(pool) == 0xabcd0001 && (read(pool + 999 * 16) & 65535) == 65535);
-        assert(read(hr_openlist[index]) == ~0u && read(hr_closedlist[index]) == ~0u);
-        assert(!read(hr_freelist[index]));
+        assert(word_at(pool) == 0xabcd0001 && (word_at(pool + 999 * 16) & 65535) == 65535);
+        assert(word_at(hr_openlist[index]) == ~0u && word_at(hr_closedlist[index]) == ~0u);
+        assert(!word_at(hr_freelist[index]));
         word(data, 0);
         word(pool + 4, 5 << 16);
         word(pool + 16, 65535);
@@ -215,8 +215,8 @@ struct DebugFlags : NativeVectors {
             word(data + 632, 0);
             word(data + 636, 0);
             run(gunSetAmmoToMax, None, {data, 1});
-            assert(read(data + 632) == (valid ? 200u : 0u));
-            assert(read(data + 636) == (valid ? 300u : 0u));
+            assert(word_at(data + 632) == (valid ? 200u : 0u));
+            assert(word_at(data + 636) == (valid ? 300u : 0u));
         }
     }
     void vectors() {

@@ -7,7 +7,9 @@
 #include "ee/ee_state.h"
 #include "ee/guest_parts.h"
 #include "g_public.h"
+extern "C" {
 #include "g_rng.h"
+}
 #include "gs/gs_state.h"
 #include "shim.h"
 #include "sys/sys_watch.h"

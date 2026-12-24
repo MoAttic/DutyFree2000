@@ -95,13 +95,13 @@ void install_once() {
 }
 } // namespace
 
-static int test_main(const std::filesystem::path &user) {
+static int test_main(const std::filesystem::path &scratch) {
     rows_are_plain();
     defaults_match_the_contract();
-    std::filesystem::remove_all(user);
-    config_carries_every_switch(user);
-    bad_values_are_refused(user);
-    std::filesystem::remove_all(user);
+    std::filesystem::remove_all(scratch);
+    config_carries_every_switch(scratch);
+    bad_values_are_refused(scratch);
+    std::filesystem::remove_all(scratch);
     install_once();
     std::cout << "diagnostics_test: passed\n";
     return 0;

@@ -85,11 +85,11 @@ struct RoomQueries : NativeVectors {
         put(c + 108, {1, 1, 1, 2, 2, 2});
         put(d + 48, {0, 0, 0, 1, 1, 1, 3, 3, 3, 4, 4, 4});
         put(d + 96, {1, 1, 1, 2, 2, 2, 0, 0, 0, 1, 1, 1});
-        assert(run(bgRoomBBIntersection, Integer, {a, b, 1}) == 1 && read(b) == 1);
-        assert(run(bgRoomBBIntersection, Integer, {a, b, 3}) == 2 && read(b + 4) == 2);
-        assert(run(bgFloorBBIntersection, Integer, {a, b, 2}) == 1 && read(b) == 2);
+        assert(run(bgRoomBBIntersection, Integer, {a, b, 1}) == 1 && word_at(b) == 1);
+        assert(run(bgRoomBBIntersection, Integer, {a, b, 3}) == 2 && word_at(b + 4) == 2);
+        assert(run(bgFloorBBIntersection, Integer, {a, b, 2}) == 1 && word_at(b) == 2);
         assert(run(bgFloorBBIntersectionXZ, Integer, {a, b, 2}) == 2);
-        assert(run(bgWallBBIntersection, Integer, {a, b, 2}) == 1 && read(b) == 2);
+        assert(run(bgWallBBIntersection, Integer, {a, b, 2}) == 1 && word_at(b) == 2);
         word(portaldata[index], d);
         word(levelportals[index], f);
         word(bgNumPortals[index], 2);
@@ -103,10 +103,10 @@ struct RoomQueries : NativeVectors {
         word(e + 4, 1);
         word(e + 8, 1);
         word(e + 12, 2);
-        assert(run(bgGetNeighbours, Integer, {1, b, 2}) == 1 && read(b) == 3);
-        assert(run(bgGetNeighbours, Integer, {1, b, 3}) == 2 && read(b + 4) == 4);
-        assert(run(bgPortalBBIntersection, Integer, {a, b, 3}) == 3 && read(b + 8) == 4);
-        assert(run(bgPortalBBIntersection, Integer, {a, b, 1}) == 1 && read(b) == 1);
+        assert(run(bgGetNeighbours, Integer, {1, b, 2}) == 1 && word_at(b) == 3);
+        assert(run(bgGetNeighbours, Integer, {1, b, 3}) == 2 && word_at(b + 4) == 4);
+        assert(run(bgPortalBBIntersection, Integer, {a, b, 3}) == 3 && word_at(b + 8) == 4);
+        assert(run(bgPortalBBIntersection, Integer, {a, b, 1}) == 1 && word_at(b) == 1);
         word(bgNumVolumes[index], 2);
         word(levelvolumes[index], h);
         word(h + 44, 42);
@@ -125,12 +125,12 @@ struct RoomQueries : NativeVectors {
         word(c + 4, 0);
         put(c + 8, {0, 1, 0, 6, 7, 0, 0, 1, 6});
         put(d, {1, 5, 1});
-        assert(run(moveFindFloorHeight, Float, {a, 2, d, e}) == bits(4) && read(e) == b);
-        assert(run(moveFindFloorHeight, Float, {a, 1, d, e}) == bits(2) && read(e) == c);
+        assert(run(moveFindFloorHeight, Float, {a, 2, d, e}) == bits(4) && word_at(e) == b);
+        assert(run(moveFindFloorHeight, Float, {a, 1, d, e}) == bits(2) && word_at(e) == c);
         put(d, {1, 4, 1});
         assert(run(moveFindFloorHeight, Float, {a, 2, d, 0}) == bits(2));
         put(d, {4, 5, 4});
-        assert(run(moveFindFloorHeight, Float, {a, 2, d, e}) == bits(-999) && !read(e));
+        assert(run(moveFindFloorHeight, Float, {a, 2, d, e}) == bits(-999) && !word_at(e));
     }
     void animation() {
         word(animMTX_stackpos[index], 0);
@@ -138,7 +138,7 @@ struct RoomQueries : NativeVectors {
         put(a, {2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 4, 0, 1, 2, 3, 1});
         put(a + 64, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1});
         run(anim_SetMatrixArray, None, {a});
-        assert(read(animMTXarray[index]) == a);
+        assert(word_at(animMTXarray[index]) == a);
         run(anim_SetModelview, None, {a, 0});
         run(anim_LoadMatrix, None, {1});
         assert(run(anim_GetModelview, Integer, {}) == animMTX[index] + 64);
@@ -147,7 +147,7 @@ struct RoomQueries : NativeVectors {
         run(anim_SetModelview, None, {a, 3});
         assert(run(anim_GetModelview, Integer, {}) == animMTX[index] + 128);
         run(anim_PopModelview, None, {});
-        assert(read(animMTX_stackpos[index]) == 1 && !read(animMTX_offset[index]));
+        assert(word_at(animMTX_stackpos[index]) == 1 && !word_at(animMTX_offset[index]));
         word(b + 32, c);
         word(b + 352, d);
         word(d + 8, 0);
@@ -177,7 +177,7 @@ struct RoomQueries : NativeVectors {
         for (unsigned i = 0; i < 40; ++i)
             word(a - 160 + 4 * i, i % 3 ? i : 0);
         run(obRelocate, None, {a, 100});
-        assert(read(a - 160 + 8) == 102 && read(a - 4) == 0);
+        assert(word_at(a - 160 + 8) == 102 && word_at(a - 4) == 0);
         std::memset(&ram[a - 160], 0, 160);
         ram[a - 160 + 3] = 1;
         ram[a - 160 + 4] = 255;
@@ -191,12 +191,12 @@ struct RoomQueries : NativeVectors {
         word(b + 44, 0);
         word(b + 68, -1);
         run(partSetTextureOffset, None, {a, 0, 2});
-        assert(read(b) == 5 && read(b + 24) == 9);
+        assert(word_at(b) == 5 && word_at(b + 24) == 9);
         run(obSetTexList, None, {a, d, 4});
-        assert(read(a + 12) == d && read(b) == 9);
+        assert(word_at(a + 12) == d && word_at(b) == 9);
         std::memset(&ram[e + 296], 42, 32);
         run(obInstResetOverride, None, {e});
-        assert(read(e + 296) == (index == 1 ? 0u : UINT32_MAX) && read(e + 324) == 0);
+        assert(word_at(e + 296) == (index == 1 ? 0u : UINT32_MAX) && word_at(e + 324) == 0);
     }
     void challenges() {
         auto def = challengedefs[index] + 128;
@@ -224,13 +224,13 @@ struct RoomQueries : NativeVectors {
         word(v.params + 80, 0);
         word(v.params + 72, 7);
         run(cheatsReset, None, {});
-        assert(read(allowedcheats[index]) == 5);
+        assert(word_at(allowedcheats[index]) == 5);
         word(v.params + 72, 1);
         run(cheatsReset, None, {});
-        assert(read(allowedcheats[index]) == 6);
+        assert(word_at(allowedcheats[index]) == 6);
         word(v.params + 80, 32);
         run(cheatsReset, None, {});
-        assert(!read(allowedcheats[index]));
+        assert(!word_at(allowedcheats[index]));
     }
     void tiles() {
         word(c, d);
@@ -253,11 +253,11 @@ struct RoomQueries : NativeVectors {
         word(g + 68, 10);
         word(leveltextures[index], b);
         run(bgTileSetRoomNums, None, {c});
-        assert(read(g) == UINT32_MAX && read(g + 4) == 7 && read(f + 4) == 8);
-        assert(read(proptable[index] + 519 * 28 + 4) == a);
-        assert((read(roomseals[index] + 12) & 65535) == 21);
+        assert(word_at(g) == UINT32_MAX && word_at(g + 4) == 7 && word_at(f + 4) == 8);
+        assert(word_at(proptable[index] + 519 * 28 + 4) == a);
+        assert((word_at(roomseals[index] + 12) & 65535) == 21);
         run(bgTileSetTextureNums, None, {c});
-        assert(read(a + 12) == b && read(g + 68) == 13 && read(b) == 12);
+        assert(word_at(a + 12) == b && word_at(g + 68) == 13 && word_at(b) == 12);
     }
     void vectors() {
         spatial();

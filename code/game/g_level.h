@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** Count of level setup slots for each of the arcade and story sets. */
 enum { LevelSetupCount = 29 };
 
@@ -33,7 +29,3 @@ typedef struct {
 } LevelSetups;
 uint32_t dfs_setup(const LevelSetups *setups, uint32_t level, int story);
 uint32_t dfs_levelSetup(const LevelSetups *setups, uint32_t level, int mode);
-
-#ifdef __cplusplus
-}
-#endif

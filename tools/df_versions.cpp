@@ -2,7 +2,9 @@
 #include "df_versions.h"
 #include "chd.h"
 #include "df_elf.h"
+extern "C" {
 #include "qcommon/com_sha256.h"
+}
 #include <algorithm>
 #include <cstring>
 #include <fstream>

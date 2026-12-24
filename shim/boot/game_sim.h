@@ -16,6 +16,8 @@ inline constexpr const char *kTierCvar = "sim_tier";
 
 /** The cvar that turns a kill into a ragdoll. Every machine of a match has the same value. */
 inline constexpr const char *kRagdollCvar = "g_ragdoll";
+/** The cvar that keeps the feet of a character above its floor. A match has it off. */
+inline constexpr const char *kFootIkCvar = "g_footik";
 /** The cvars of a match: 0 plays alone, 1 hosts and 2 joins, then who plays and where. */
 inline constexpr const char *kNetModeCvar = "net_mode";
 inline constexpr const char *kNetPlayersCvar = "net_players";

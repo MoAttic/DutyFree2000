@@ -50,7 +50,7 @@ struct StatsVectors : NativeVectors {
         word(a + 28, bits(0.25f));
         word(a + 56, bits(-0.5f));
         run(matrix2Euler, None, {a, c});
-        assert(read(c + 8) == 0);
+        assert(word_at(c + 8) == 0);
         word(a + 28, bits(-1.0f));
         word(a + 44, bits(0.0f));
         word(a + 24, bits(-0.25f));
@@ -101,14 +101,14 @@ struct StatsVectors : NativeVectors {
         assert(run(StatsGet, Float, {3, 14}) == 0);
 
         run(camSetMode, None, {0xfffffffe});
-        assert(read(v.camera) == 0xfffffffe);
+        assert(word_at(v.camera) == 0xfffffffe);
         assert(run(camGetMode, Integer, {}) == -2);
         word(v.paused, 0);
         assert(run(timeGetPause, Integer, {}) == 0);
         run(timePause, None, {1});
-        assert(read(v.paused) == 1);
+        assert(word_at(v.paused) == 1);
         run(timePause, None, {0});
-        assert(read(v.paused) == UINT32_MAX);
+        assert(word_at(v.paused) == UINT32_MAX);
         run(timePause, None, {1});
         assert(run(timeGetPause, Integer, {}) == 1);
         for (unsigned type : {7, 8, 13, 14, 16, 17, 18, 19}) {
@@ -120,11 +120,11 @@ struct StatsVectors : NativeVectors {
         word(v.head + 4, 21);
         word(v.tail + 4, 48);
         run(addhead, None, {20, 1});
-        assert(read(v.head + 4) == 20 && read(pool + 21 * 276 + 8) == 20);
-        assert(read(pool + 20 * 276 + 4) == 21 && read(pool + 20 * 276 + 8) == UINT32_MAX);
+        assert(word_at(v.head + 4) == 20 && word_at(pool + 21 * 276 + 8) == 20);
+        assert(word_at(pool + 20 * 276 + 4) == 21 && word_at(pool + 20 * 276 + 8) == UINT32_MAX);
         run(addtail, None, {49, 1});
-        assert(read(v.tail + 4) == 49 && read(pool + 48 * 276 + 4) == 49);
-        assert(read(pool + 49 * 276 + 8) == 48 && read(pool + 49 * 276 + 4) == UINT32_MAX);
+        assert(word_at(v.tail + 4) == 49 && word_at(pool + 48 * 276 + 4) == 49);
+        assert(word_at(pool + 49 * 276 + 8) == 48 && word_at(pool + 49 * 276 + 4) == UINT32_MAX);
         std::printf("%s rotations_stats vectors=%u\n", v.name, calls);
     }
 };

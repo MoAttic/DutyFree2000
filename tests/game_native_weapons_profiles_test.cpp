@@ -137,11 +137,11 @@ struct WeaponsProfiles : NativeVectors {
         word(r + 32, p);
         word(p + 292, 0xabcd0002);
         run(chrMuzzleFlash, None, {q + 268});
-        assert(read(p + 292) == 0xabcd0003);
+        assert(word_at(p + 292) == 0xabcd0003);
         run(gunChrMuzzleOff, None, {p, 0});
-        assert(read(p + 292) == 0xabcd0003);
+        assert(word_at(p + 292) == 0xabcd0003);
         run(gunChrMuzzleOff, None, {p, 1});
-        assert(read(p + 292) == 0xabcd0000);
+        assert(word_at(p + 292) == 0xabcd0000);
         assert(!run(gunCanDetonateMines, Integer, {p}));
         word(p + 4544 + 19 * 4, 1);
         assert(run(gunCanDetonateMines, Integer, {p}) == 1);
@@ -179,7 +179,7 @@ struct WeaponsProfiles : NativeVectors {
         assert(run(settingsGet, Integer, {}) == settings);
         word(settings, 42);
         run(settingsNew, None, {settings});
-        assert(!read(settings));
+        assert(!word_at(settings));
         for (unsigned i = 0; i < 144; i++) {
             word(profiles + i * 2936, 65);
             word(signoninfo[index] + 8 * i, i % 2 ? 8 : 3);
@@ -211,7 +211,7 @@ struct WeaponsProfiles : NativeVectors {
         word(demoheader[index], r);
         assert(run(demoGetHeader, Integer, {}) == r);
         run(demoEnd, None, {});
-        assert(read(gamestate[index]) == 5);
+        assert(word_at(gamestate[index]) == 5);
     }
     void cards() {
         word(front[index], p);
@@ -219,17 +219,17 @@ struct WeaponsProfiles : NativeVectors {
         word(mcseq_windowopened[index], 0xff01);
         run(mcseqWindowClose, None, {});
         run(mcseqWindowClose, None, {});
-        assert(read(p + 20) == 3 && read(mcseq_windowopened[index]) == 0xff00);
+        assert(word_at(p + 20) == 3 && word_at(mcseq_windowopened[index]) == 0xff00);
         word(useclusters[index], 12);
         word(mcseq_result[index], UINT32_MAX);
         assert(run(mcseqGetRequiredSpace, Integer, {}) == 12);
         assert(run(mcseqGetResult, Integer, {}) == -1);
         word(mcseq_flags[index], 15);
         run(mcseqMake, None, {});
-        assert(read(mcseq_flags[index]) == 9);
+        assert(word_at(mcseq_flags[index]) == 9);
         run(mcseqController, None, {2});
         run(mcseqAddOption, None, {73});
-        assert(read(mcseq_controller[index]) == 2 && read(mcseq_extra[index]) == 73);
+        assert(word_at(mcseq_controller[index]) == 2 && word_at(mcseq_extra[index]) == 73);
         assert(run(mcseqGetCurCard, Integer, {}) == -1);
         run(mcseqPollLoop, None, {});
         assert(run(mcseqPollCount, Integer, {}) == 1);
@@ -239,25 +239,26 @@ struct WeaponsProfiles : NativeVectors {
         run(mcseqSetCurCard, None, {7});
         assert(run(mcseqGetCurCard, Integer, {}) == 7);
         run(mcseqPollLoop, None, {});
-        assert(read(pollcounter[index]) == (index == 2 ? 50u : 60u));
-        assert(read(mcseq_state[index]) == 23 && !read(mcseq_pollcount[index]));
+        assert(word_at(pollcounter[index]) == (index == 2 ? 50u : 60u));
+        assert(word_at(mcseq_state[index]) == 23 && !word_at(mcseq_pollcount[index]));
         run(mcseqUnvalidateCards, None, {});
         for (unsigned i = 0; i < 8; ++i)
-            assert(read(mcseq_cards[index] + 4 * i) == 1);
+            assert(word_at(mcseq_cards[index] + 4 * i) == 1);
         word(iconfilesize[index] + 4, 1025);
         assert(run(mcardIconClusters, Integer, {1}) == (index == 1 ? 7 : 3));
         word(mcardresult[index], UINT32_MAX);
         assert(run(mcardGetResult, Integer, {}) == -1);
         run(mcardCheckCards, None, {p, q, r});
-        assert(read(mcardstate[index]) == 1 && read(checkcards_cards_array[index]) == p);
-        assert(read(checkcards_free_array[index]) == q && read(checkcards_state_array[index]) == r);
+        assert(word_at(mcardstate[index]) == 1 && word_at(checkcards_cards_array[index]) == p);
+        assert(word_at(checkcards_free_array[index]) == q &&
+               word_at(checkcards_state_array[index]) == r);
         run(mcardSelectCard, None, {1, 3});
-        assert(read(port[index]) == 1 && read(cardSlot[index]) == 3);
+        assert(word_at(port[index]) == 1 && word_at(cardSlot[index]) == 3);
         run(mcardFormat, None, {});
-        assert(read(mcardstate[index]) == 6);
+        assert(word_at(mcardstate[index]) == 6);
         run(mcardGetEntSpace, None, {q, p});
-        assert(read(mcardstate[index]) == 8 && !read(mcardresult[index]));
-        assert(read(getentspace_path[index]) == q && read(getentspace_retval[index]) == p);
+        assert(word_at(mcardstate[index]) == 8 && !word_at(mcardresult[index]));
+        assert(word_at(getentspace_path[index]) == q && word_at(getentspace_retval[index]) == p);
         assert(run(memcardFileSize, Integer, {0x7fffffff}) == -2147483641LL);
     }
 
@@ -273,29 +274,29 @@ struct WeaponsProfiles : NativeVectors {
             run(memdbRestart, None, {mode});
             auto base = mode ? profiles : dbuf[index];
             unsigned size = mode == 2 ? 0x200000 : mode ? 0x40000 : 10240;
-            assert(read(buflen[index]) == size && read(curbuf[index]) == base);
+            assert(word_at(buflen[index]) == size && word_at(curbuf[index]) == base);
             assert(run(memdbAlloc, Integer, {32}) == base);
-            assert(read(curbufat[index]) == base + 32);
+            assert(word_at(curbufat[index]) == base + 32);
             run(memdbPrintFree, None, {});
-            assert(read(printfree[index]) == 1);
+            assert(word_at(printfree[index]) == 1);
             run(memdbTick, None, {});
-            assert(!read(printfree[index]) && read(lastbuf[index]) == base);
-            assert(read(curbufat[index]) == base + size);
+            assert(!word_at(printfree[index]) && word_at(lastbuf[index]) == base);
+            assert(word_at(curbufat[index]) == base + size);
         }
-        assert(read(dballoc[index]) == 101);
+        assert(word_at(dballoc[index]) == 101);
         word(numtimers[index], 3);
         for (unsigned i = 0; i < 24; i++)
             ram[timers[index] + 48 + i] = i + 1;
         run(timerRelease, None, {0});
-        assert(read(numtimers[index]) == 2);
+        assert(word_at(numtimers[index]) == 2);
         assert(!std::memcmp(&ram[timers[index]], &ram[timers[index] + 48], 24));
         run(timerRelease, None, {1});
-        assert(read(numtimers[index]) == 1);
+        assert(word_at(numtimers[index]) == 1);
         run(timerRestart, None, {});
-        assert(!read(numtimers[index]));
+        assert(!word_at(numtimers[index]));
         word(numtimers[index], 2);
         run(timerReset, None, {});
-        assert(!read(numtimers[index]));
+        assert(!word_at(numtimers[index]));
     }
     void retrace() {
         // Observe both writes without sampling an advancing hardware counter.
@@ -322,9 +323,9 @@ struct WeaponsProfiles : NativeVectors {
         countPC = timeTickRetrace[index] + 44;
         word(framenum[index], 126);
         run(timeTickRetrace, None, {});
-        assert(writes == perReset && read(framenum[index]) == 127);
+        assert(writes == perReset && word_at(framenum[index]) == 127);
         run(timeTickRetrace, None, {});
-        assert(writes == 2 * perReset && read(framenum[index]) == 128);
+        assert(writes == 2 * perReset && word_at(framenum[index]) == 128);
         imports.mmio_write = original;
     }
     void visuals() {
@@ -334,18 +335,18 @@ struct WeaponsProfiles : NativeVectors {
         word(p + 12, 54);
         unsigned z = zoomboxes[index] + 40;
         run(zoomboxInit, None, {1, p, 9});
-        assert(read(z + 36) == 10 && read(z + 16) == 9);
+        assert(word_at(z + 36) == 10 && word_at(z + 16) == 9);
         run(zoomboxTick, None, {1});
-        assert(read(z + 20) == 55 && read(z + 28) == 10 && read(z + 36) == 9);
+        assert(word_at(z + 20) == 55 && word_at(z + 28) == 10 && word_at(z + 36) == 9);
         run(zoomboxSet, None, {1, p, 5});
-        assert(read(z + 28) == 102 && read(z + 32) == 51 && !read(z + 36));
+        assert(word_at(z + 28) == 102 && word_at(z + 32) == 51 && !word_at(z + 36));
         run(zoomboxTick, None, {1});
-        assert(read(z + 28) == 101 && read(z + 32) == 50);
+        assert(word_at(z + 28) == 101 && word_at(z + 32) == 50);
         word(levels[index], q);
         word(levels[index] + 8, q);
         word(levels[index] + 16, 0);
         run(frontredReset, None, {});
-        assert(read(numlevels[index]) == 2);
+        assert(word_at(numlevels[index]) == 2);
         word(currentplayer[index], p);
         word(p, 2);
         for (auto a : {ipdefocus, ipinvert, ipblur, ipfisheye, ipviewzb})
@@ -355,7 +356,7 @@ struct WeaponsProfiles : NativeVectors {
         run(ipTick, None, {});
         for (auto a : {ipdefocus, ipinvert, ipblur, ipfisheye, ipviewzb})
             for (unsigned j = 0; j < 4; j++)
-                assert(!read(a[index] + j * 4));
+                assert(!word_at(a[index] + j * 4));
         word(roomlights[index], p);
         word(roomlightinitial[index], 0);
         assert(!run(roomlightGetRoomColourIntensity, Integer, {2, r, r + 4}));
@@ -363,26 +364,27 @@ struct WeaponsProfiles : NativeVectors {
         word(q + 44, 0x12345678);
         word(p + 80, 0xabcdef67);
         run(roomlightSet, None, {2, 4, 5, 6}, {-2.5f, 0.25f});
-        assert(read(p + 56) == 4 && read(p + 60) == bits(-2.5f) && read(p + 64) == bits(0.25f));
-        assert(read(p + 72) == 5 && read(p + 76) == 6);
+        assert(word_at(p + 56) == 4 && word_at(p + 60) == bits(-2.5f) &&
+               word_at(p + 64) == bits(0.25f));
+        assert(word_at(p + 72) == 5 && word_at(p + 76) == 6);
         assert(run(roomlightGetRoomColourIntensity, Integer, {2, r, r + 4}) == 1);
-        assert(read(r) == 0x12345600 && read(r + 4) == 0x67);
+        assert(word_at(r) == 0x12345600 && word_at(r + 4) == 0x67);
         word(restart[index], 1);
         run(roomlightEnd, None, {});
-        assert(read(roomlights[index]) == p);
+        assert(word_at(roomlights[index]) == p);
         word(restart[index], 0);
         run(roomlightEnd, None, {});
-        assert(!read(roomlights[index]));
+        assert(!word_at(roomlights[index]));
         run(dlSetFixedRGBA, None, {0xdeadbeef});
-        assert(read(fixed_rgba[index]) == 0xdeadbeef);
+        assert(word_at(fixed_rgba[index]) == 0xdeadbeef);
         word(gfxtag[index], p);
         word(q, 0x12fe3322);
         word(q + 4, r);
         run(dlPushDmaTag, None, {q});
-        assert(read(gfxtag[index]) == q && read(pushgfxtag[index]) == p);
+        assert(word_at(gfxtag[index]) == q && word_at(pushgfxtag[index]) == p);
         run(dlPopDmaTag, None, {});
-        assert(read(q) == 0x60fe0000 && !read(q + 4));
-        assert(read(gfxtag[index]) == p && !read(pushgfxtag[index]));
+        assert(word_at(q) == 0x60fe0000 && !word_at(q + 4));
+        assert(word_at(gfxtag[index]) == p && !word_at(pushgfxtag[index]));
     }
     void vectors() {
         hands();

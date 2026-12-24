@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A character of the guest as bones: the tree of parts in front of its model, and one 4 by 4 matrix
+// per part, for row vectors, in the space of the character. The ragdolls and the foot solver read
+// and write the bones here. Only plain arithmetic and square roots are used, so every machine gets
+// the same bits.
+#pragma once
+#include "ee/guest.h"
+#include "ps2_runtime.h"
+#include "sys/sys_motech.h"
+#include <cstring>
+#include <motech/physics.h>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace dfs::figure {
+/** The model of an object. */
+inline constexpr uint32_t kObjectModel = 0;
+/** Bones a skeleton holds at most, as a ragdoll has no more joints. */
+inline constexpr size_t kMaxBones = MOTECH_RAGDOLL_MAX_JOINTS;
+
+/** An affine matrix for row vectors: where the three axes and the origin go. */
+struct Affine {
+    MoTechVec3 x, y, z, origin;
+};
+
+/** Gives the matrix that applies the first one and then the second. */
+Affine then(const Affine &a, const Affine &b);
+/** Inverts a matrix. Empty when it is flat. */
+std::optional<Affine> inverse(const Affine &m);
+/** Gives the rotation of three axes that stand at right angles and have length one. */
+MoTechQuat rotation_of(MoTechVec3 x, MoTechVec3 y, MoTechVec3 z);
+/** Gives the matrix of a pose. */
+Affine matrix_of(const MoTechPose &pose);
+/** Gives the pose of a matrix, without its scale. */
+MoTechPose pose_of(const Affine &m);
+
+/** Copies a plain value out of guest memory. Empty for an address outside it. */
+template <class T> std::optional<T> peek(uint32_t address) {
+    const uint32_t offset = address & kGuestPhysMask;
+    if (address == 0 || offset > PS2_RAM_SIZE - sizeof(T)) {
+        return {};
+    }
+    T value;
+    std::memcpy(&value, g_ram + offset, sizeof value);
+    return value;
+}
+
+/** A bone of a skeleton: its matrix and its parent bone, -1 for the first one. */
+struct Bone {
+    int matrix = 0, parent = -1;
+};
+/** The skeleton of a model: its bones, parents first, and the bone each matrix follows. */
+struct Skeleton {
+    std::vector<Bone> bones;
+    std::vector<std::pair<int, int>> matrices; // a matrix and the bone it moves with
+};
+
+/** Reads the skeleton of a model in the order the guest walks its parts. Empty when the tree is not
+ *  one, or has no bone. */
+std::optional<Skeleton> read_skeleton(uint32_t model);
+/** Reads one matrix of an object. Empty when it lies outside memory or holds no numbers. */
+std::optional<Affine> read_matrix(uint32_t object, int index);
+/** Where a prop stands in the level. */
+std::optional<Affine> placement(uint32_t prop);
+/** Moves bones of an object to new places in the space of the character. Every matrix moves with
+ *  the bone it hangs on, so the skin between two bones follows. A bone without a place stays, and
+ *  nothing is written when one bone cannot be read. */
+void move_bones(uint32_t object, const Skeleton &skeleton,
+                std::span<const std::optional<Affine>> places);
+} // namespace dfs::figure

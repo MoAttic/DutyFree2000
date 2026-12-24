@@ -17,6 +17,8 @@ add_executable(dutyfree2000-setup WIN32 packaging/native/setup.cpp
 target_include_directories(dutyfree2000-setup PRIVATE code "${DF_WORK_DIR}")
 target_compile_definitions(dutyfree2000-setup PRIVATE DF_GUI_INSTALLER DF_INSTALLER_VERSION="${DF_APP_VERSION}")
 target_link_libraries(dutyfree2000-setup PRIVATE df_chd_codecs shimmy)
+include(cmake/pack_schema.cmake)
+df_pack_schema(dutyfree2000-setup)
 
 if(WIN32)
   if(CMAKE_SIZEOF_VOID_P EQUAL 4)

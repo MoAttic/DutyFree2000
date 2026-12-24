@@ -84,7 +84,7 @@ jobs:
     container: debian:trixie
     timeout-minutes: 30
     env:
-      ANDROID_HOME: /opt/android-sdk
+      ANDROID_HOME: /usr/local/lib/android-sdk
     strategy:
       fail-fast: false
       matrix:
@@ -108,9 +108,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            /opt/android-sdk/platforms/android-35
-            /opt/android-sdk/build-tools/35.0.0
-            /opt/android-sdk/ndk/29.0.14206865
+            /usr/local/lib/android-sdk/platforms/android-35
+            /usr/local/lib/android-sdk/build-tools/35.0.0
+            /usr/local/lib/android-sdk/ndk/29.0.14206865
           key: android-sdk-35-35.0.0-ndk-29.0.14206865-debian-v1
       - name: Install platform toolchain
         shell: bash
@@ -185,7 +185,7 @@ jobs:
     container: debian:trixie
     timeout-minutes: 20
     env:
-      ANDROID_HOME: /opt/android-sdk
+      ANDROID_HOME: /usr/local/lib/android-sdk
     steps:
       - name: Install checkout tools
         run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
@@ -202,7 +202,7 @@ jobs:
       - name: Cache Android build-tools
         uses: actions/cache@v4
         with:
-          path: /opt/android-sdk/build-tools/35.0.0
+          path: /usr/local/lib/android-sdk/build-tools/35.0.0
           key: android-build-tools-35.0.0-debian-v1
       - name: Install verification tools
         shell: bash

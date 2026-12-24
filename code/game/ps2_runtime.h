@@ -88,8 +88,7 @@ enum PS2Exception {
 };
 
 /** The services the generated functions call: memory windows, branches, traps and counters. */
-class PS2Runtime {
-  public:
+struct PS2Runtime {
     using RecompiledFunction = game_native_fn;
     enum class GuestBranchKind { DirectJump, DirectCall, IndirectJump, IndirectCall, Return };
     /* One branch between generated functions: the target address, the address of the branching

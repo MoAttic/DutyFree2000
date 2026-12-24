@@ -123,11 +123,20 @@ int main(int argc, char **argv) {
            "60c143ffdddbb48741cafe4319070ef33befeb39504ae8b160317eb78bf30012");
 
     const auto package = read_str(root / "packaging/build.cmake");
-    for (auto option : {"shimmy_android_apk(", "GAME_ACTIVITY NATIVE", "DATA_DIR edition",
+    for (auto option : {"shimmy_android_apk", "GAME_ACTIVITY NATIVE", "DATA_DIR edition",
                         "DATA_MARKER_FILE disc.bin", "PACKAGE_ID org.dutyfree2000",
                         "EXTRACTOR_LIBRARY dfinstaller", "ICON_PNG"})
         assert(package.find(option) != std::string::npos);
     assert(read_str(root / "assets/dutyfree2000-game-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
+
+    // Every package carries the notices of the libraries inside the game, and one schema of a pack.
+    const auto notices = read_str(root / "packaging/THIRD_PARTY.txt");
+    for (const char *owner : {"Jorrit Rouwe", "Loup Vaillant", "Guillaume Blanc"})
+        assert(notices.find(owner) != std::string::npos);
+    for (const char *use : {"kNoticeBytes", "THIRD_PARTY.txt=", "portable/LICENSE"})
+        assert(package.find(use) != std::string::npos);
+    const auto manifest = nlohmann::json::parse(read_str(root / "packaging/install-manifest.json"));
+    assert(manifest.at("pack_schema_version") == 1 && manifest.at("user_bucket") == "user");
 
     // Metadata and tag validation.
     auto versions = df::load_versions(root / "data/versions.json");
@@ -451,6 +460,9 @@ int main(int argc, char **argv) {
             std::vector<std::string>{"LICENSE", "README.txt", "dutyfree2000.exe", "portable.txt"}));
         assert((entries({"tar", "-tzf", tgz_path}) ==
                 std::vector<std::string>{"LICENSE", "README.txt", "dutyfree2000", "portable.txt"}));
+        auto portable_license = df::run_process({"unzip", "-p", zip_path, "LICENSE"}, work);
+        assert(portable_license.exit_code == 0 &&
+               portable_license.stdout_data.find("Loup Vaillant") != std::string::npos);
         fs::permissions(run_bundle,
                         fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
                         fs::perm_options::add);
@@ -539,7 +551,8 @@ int main(int argc, char **argv) {
     std::ofstream(work / "payload/windows", std::ios::binary) << payload;
     std::ofstream(work / "payload/linux") << "synthetic runtime";
     std::ofstream(work / "assets.inc")
-        << "constexpr unsigned char kReadmeBytes[]{0}, kLicenseBytes[]{0};\n";
+        << "constexpr unsigned char kReadmeBytes[]{0}, kLicenseBytes[]{0}, "
+           "kNoticeBytes[]{'n'};\n";
     // The Shimmy library carries the sanitizer of this build, so the installers link the runtime
     // too.
     std::string sanitize_link = "-DCMAKE_EXE_LINKER_FLAGS=";
@@ -583,6 +596,7 @@ int main(int argc, char **argv) {
         assert(df::run_process({gui.string(), src.string(), gui_root.string()}).exit_code == 0);
         auto icon = gui_root / "dutyfree2000.png";
         assert(read_str(icon) == read_str(work / "game.png"));
+        assert(read_str(gui_root / "THIRD_PARTY.txt") == "n");
         assert(read_str(gui_root / v.id / "DutyFree2000.desktop")
                    .find("\nIcon=" + icon.string() + "\n") != std::string::npos);
         assert(read_str(gui_root / v.id / "dutyfree2000") == "synthetic runtime");

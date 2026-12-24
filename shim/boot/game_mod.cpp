@@ -4,7 +4,9 @@
 #include "boot/game_mod.h"
 #include "boot/game_sim.h"
 #include "client/in_bindings.h"
+extern "C" {
 #include "g_rng.h"
+}
 #include <string>
 
 namespace {

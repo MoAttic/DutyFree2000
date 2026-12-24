@@ -2,7 +2,9 @@
 #pragma once
 #include "com_engine.h"
 #include "com_mod.h"
+extern "C" {
 #include "com_sha256.h"
+}
 #include "sys/sys_public.h"
 #include <optional>
 #include <span>

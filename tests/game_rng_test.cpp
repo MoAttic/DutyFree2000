@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The game generator seam: one seedable, replayable source of draws.
 #include "dfs_check.h"
+extern "C" {
 #include "g_rng.h"
 #include "g_util.h"
+}
 #include <cassert>
 #include <cstdio>
 #include <motech/shared_random.h>

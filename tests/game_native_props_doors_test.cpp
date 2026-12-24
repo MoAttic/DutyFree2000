@@ -116,30 +116,30 @@ struct Environment : NativeVectors {
         }
         word(p + 28, 0x10);
         run(doorActivate, None, {p});
-        assert(read(p + 28) == 17);
+        assert(word_at(p + 28) == 17);
         word(doors[index] + 4, p);
         word(p + 352, q);
         run(doorLock, None, {1});
-        assert(read(q + 20) == 1);
+        assert(word_at(q + 20) == 1);
         run(doorOpen, None, {1});
-        assert(read(q + 24) == 1);
+        assert(word_at(q + 24) == 1);
         run(doorUnlock, None, {1});
-        assert(!read(q + 20));
+        assert(!word_at(q + 20));
         run(doorClose, None, {1});
-        assert(!read(q + 24));
+        assert(!word_at(q + 24));
         for (unsigned f : {0x80u, 0x181u}) {
             word(p + 16, f);
             run(corpsePropTick, None, {p});
-            assert(read(p + 16) == (f ^ 1));
+            assert(word_at(p + 16) == (f ^ 1));
         }
         word(updateframesf[index], bits(2));
         auto tick = [&](const uint32_t *fn, unsigned offset, float start, float end) {
             word(p + offset, bits(start));
             run(fn, None, {p});
-            assert(read(p + offset) == bits(end));
+            assert(word_at(p + offset) == bits(end));
         };
         tick(scannerPropTick, 72, 359, 0);
-        assert(read(p + 140) == 2);
+        assert(word_at(p + 140) == 2);
         tick(fanPropTick, 76, 355, 5);
         tick(fanshadowPropTick, 76, 23, 33);
         tick(fanscifiPropTick, 72, 5, 0);
@@ -156,8 +156,8 @@ struct Environment : NativeVectors {
                 word(table + 8 * n, 0);
                 word(table + 8 * n + 4, 0);
                 run(fn, None, {p, 42});
-                assert(read(count) == limit && read(table + 8 * n) == 42 &&
-                       read(table + 8 * n + 4) == p);
+                assert(word_at(count) == limit && word_at(table + 8 * n) == 42 &&
+                       word_at(table + 8 * n + 4) == p);
             }
         };
         add(enemyAddToWeaponList, weaponspawn[index], numPickupWeapons[index], 35);
@@ -170,14 +170,14 @@ struct Environment : NativeVectors {
         assert(run(enemyGetBase, Integer, {1}) == -2147483647);
         word(numEscorts[index], 4);
         run(enemyAddToEscortList, None, {p});
-        assert(read(escort[index] + 16) == p && read(numEscorts[index]) == 5);
+        assert(word_at(escort[index] + 16) == p && word_at(numEscorts[index]) == 5);
         word(levelportals[index], q);
         word(q + 8, p);
         word(p + 20, 0x80000017);
         run(bgPortalDisable, None, {2});
-        assert(read(p + 20) == 0x80010017);
+        assert(word_at(p + 20) == 0x80010017);
         run(bgPortalEnable, None, {2});
-        assert(read(p + 20) == 0x80000017);
+        assert(word_at(p + 20) == 0x80000017);
     }
     void menu() {
         word(currentplayer[index], p);
@@ -198,12 +198,12 @@ struct Environment : NativeVectors {
         flag(autoaim_onchange, 128);
         flag(vibration_onchange, 16);
         run(wpchange_onchange, None, {r});
-        assert(read(q + 88) == 7);
+        assert(word_at(q + 88) == 7);
     }
     void sound() {
         unsigned b = soundbuffers[index] + 32;
         run(soundSelectBuffer, None, {2});
-        assert(read(thissoundbuf[index]) == b);
+        assert(word_at(thissoundbuf[index]) == b);
         auto before = runtime.guestCalls;
         run(soundCreateBuffer, None, {2, 123, 456});
 #ifdef WITH_GENERATED_TABLE
@@ -211,38 +211,39 @@ struct Environment : NativeVectors {
 #else
         assert(runtime.guestCalls - before == 1);
 #endif
-        assert(read(b) == 123 && read(b + 4) == 333 && read(b + 8) == 123 && read(b + 12) == 333);
+        assert(word_at(b) == 123 && word_at(b + 4) == 333 && word_at(b + 8) == 123 &&
+               word_at(b + 12) == 333);
         word(b + 8, 200);
         word(b + 12, 0);
         run(soundResetBuffer, None, {2});
-        assert(read(b + 8) == 123 && read(b + 12) == 333);
+        assert(word_at(b + 8) == 123 && word_at(b + 12) == 333);
         run(soundSetChannel, None, {1, 17});
-        assert(read(sound_core[index]) == 1 && read(sound_voice[index]) == 17);
+        assert(word_at(sound_core[index]) == 1 && word_at(sound_voice[index]) == 17);
         word(soundbatchlen[index], 199);
         unsigned last = soundbatch[index] + 199 * 8;
         run(soundBatchAdd, None, {0x1234, 0xabcd, 0xdeadbeef});
-        assert(read(last) == 0xabcd1234 && read(last + 4) == 0xdeadbeef &&
-               read(soundbatchlen[index]) == 200);
+        assert(word_at(last) == 0xabcd1234 && word_at(last + 4) == 0xdeadbeef &&
+               word_at(soundbatchlen[index]) == 200);
         run(soundBatchAdd, None, {1, 2, 3});
-        assert(read(soundbatchlen[index]) == 200);
+        assert(word_at(soundbatchlen[index]) == 200);
         run(soundBatchReset, None, {});
-        assert(!read(soundbatchlen[index]));
+        assert(!word_at(soundbatchlen[index]));
     }
     void objects() {
         word(num_instances[index], 4);
         word(num_deleted_instances[index], 2);
         run(obRestart, None, {});
-        assert(!read(num_instances[index]) && !read(num_deleted_instances[index]));
+        assert(!word_at(num_instances[index]) && !word_at(num_deleted_instances[index]));
         run(obLoadSetClip, None, {9});
-        assert(read(doclip[index]) == 9);
+        assert(word_at(doclip[index]) == 9);
         for (auto offset : {0, 24, 28})
             word(p + offset, 7);
         run(obInstDelete, None, {p});
-        assert(!read(p) && !read(p + 24) && !read(p + 28) &&
-               read(num_deleted_instances[index]) == 1);
+        assert(!word_at(p) && !word_at(p + 24) && !word_at(p + 28) &&
+               word_at(num_deleted_instances[index]) == 1);
         run(obInstSetOverrideStates, None, {p, 3, 5, 7, 255});
-        assert(read(p + 296) == 3 && read(p + 300) == 5 && read(p + 304) == 7 &&
-               read(p + 308) == 255);
+        assert(word_at(p + 296) == 3 && word_at(p + 300) == 5 && word_at(p + 304) == 7 &&
+               word_at(p + 308) == 255);
         word(gv_tune[index], 3);
         ram[disptunenums[index] + 3] = 201;
         assert(run(mmGetTuneNum, Integer, {}) == 201);
@@ -251,12 +252,13 @@ struct Environment : NativeVectors {
         word(p + 4, 0);
         assert(run(debugitems, Integer, {}) == 1);
         assert(run(mmAllocItem, Integer, {}) == p);
-        assert(!read(freeitems[index]) && !read(numfreeitems[index]) && read(p) == UINT32_MAX);
+        assert(!word_at(freeitems[index]) && !word_at(numfreeitems[index]) &&
+               word_at(p) == UINT32_MAX);
         assert(run(mmAllocItem, Integer, {}) == 0);
         run(specialfxFreeSpawn, None, {0});
         word(p, 42);
         run(specialfxFreeSpawn, None, {p});
-        assert(read(p) == UINT32_MAX);
+        assert(word_at(p) == UINT32_MAX);
     }
     void depth() {
         for (auto address : {levelspecials, levelpads, levellinks, zbuffer, zbval})
@@ -269,8 +271,8 @@ struct Environment : NativeVectors {
             run(padEnd, None, {});
             run(zbtestEnd, None, {});
             for (auto address : {levelspecials, levelpads, levellinks, zbuffer, zbval})
-                assert(read(address[index]) == keep * p);
-            assert(read(zbval[index] + 4) == keep * q && read(zbval[index] + 8) == keep * r);
+                assert(word_at(address[index]) == keep * p);
+            assert(word_at(zbval[index] + 4) == keep * q && word_at(zbval[index] + 8) == keep * r);
         }
         auto fill = [&] {
             for (auto address : {numglows, numflarefx, numtorches})
@@ -278,25 +280,26 @@ struct Environment : NativeVectors {
         };
         auto cleared = [&] {
             for (auto address : {numglows, numflarefx, numtorches})
-                assert(!read(address[index]));
+                assert(!word_at(address[index]));
         };
         fill();
         for (unsigned i = 0; i < 3; i++)
             word(numzbvals[index] + 4 * i, 8);
         run(zbtestRestart, None, {});
         cleared();
-        assert(read(addptr[index]) == 2 && read(testptr[index]) == 2 && !read(drawptr[index]));
+        assert(word_at(addptr[index]) == 2 && word_at(testptr[index]) == 2 &&
+               !word_at(drawptr[index]));
         for (unsigned i = 0; i < 3; i++)
-            assert(!read(numzbvals[index] + 4 * i));
+            assert(!word_at(numzbvals[index] + 4 * i));
         run(zbtestAdvanceAddPtr, None, {});
         run(zbtestAdvanceTestPtr, None, {});
-        assert(!read(addptr[index]) && !read(testptr[index]));
+        assert(!word_at(addptr[index]) && !word_at(testptr[index]));
         for (unsigned i = 0; i < 3; i++) {
             fill();
             word(numzbvals[index] + 4 * i, 17);
             run(zbtestAdvanceDrawPtr, None, {});
             cleared();
-            assert(read(drawptr[index]) == (i + 1) % 3 && !read(numzbvals[index] + 4 * i));
+            assert(word_at(drawptr[index]) == (i + 1) % 3 && !word_at(numzbvals[index] + 4 * i));
         }
     }
     void vectors() {

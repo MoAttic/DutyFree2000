@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** Limits of the Huffman tables: the longest code in bits and the most symbols in one alphabet. */
 enum { HuffMaxBits = 16, HuffMaxSymbols = 288 };
 
@@ -44,6 +40,3 @@ int dfs_stored(Inflate *in);
 int dfs_codes(Inflate *in, uint32_t literals, uint32_t distances, unsigned bl, unsigned bd);
 int dfs_fixed(Inflate *in);
 int dfs_dynamic(Inflate *in);
-#ifdef __cplusplus
-}
-#endif

@@ -3,6 +3,9 @@ Upstream-Name: dutyfree2000
 Source: https://github.com/MoAttic/DutyFree2000
 Comment: The package contains no game data. Supply your own legally acquired
  TimeSplitters disc image to extract game assets into your user directory.
+ .
+ The game program contains Jolt Physics, Monocypher and ozz-animation. The file
+ THIRD_PARTY.txt beside this one holds their copyright notices and licenses.
 
 Files: *
 Copyright: DutyFree2000 contributors

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_native.h"
+extern "C" {
 #include "g_system.h"
+}
 #include <algorithm>
 
 /** Named numbers of the page routines: record offsets, camera modes, sound ids and frames. */

@@ -5,7 +5,9 @@
 #include "ps2_stubs.h"
 #include "ps2_syscalls.h"
 #include "qcommon/com_pack.h"
+extern "C" {
 #include "qcommon/com_sha256.h"
+}
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
 #include "vu/vu0_lib.h"
@@ -471,7 +473,7 @@ struct Game {
 #endif
         desc.editions = gui_editions.data();
         desc.edition_count = gui_editions.size();
-        desc.pack_schema_version = 1;
+        desc.pack_schema_version = DF_PACK_SCHEMA_VERSION;
         desc.preserved_user_paths = keep.data();
         desc.preserved_user_path_count = keep.size();
         desc.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";

@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The guest byte sizes of one player statistics row and of one bullet record. */
 enum { StatsStride = 1368, BulletStride = 276 };
 
@@ -90,7 +86,3 @@ int dfs_bulletGetGroupType(int32_t type);
 int dfs_bulletTypeExplosive(int32_t type);
 void dfs_insertBullet(BulletLinks *node, BulletLinks *neighbor, int32_t *end, int32_t index,
                       int head);
-
-#ifdef __cplusplus
-}
-#endif

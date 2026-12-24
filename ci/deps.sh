@@ -10,7 +10,7 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-ANDROID_HOME=${ANDROID_HOME:-/opt/android-sdk}
+ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android-sdk}
 export DEBIAN_FRONTEND=noninteractive
 
 # Print entries of ci/requirements.txt, one per line and each once, in file order.

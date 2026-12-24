@@ -93,7 +93,7 @@ struct NativeVectors {
     void word(unsigned p, uint32_t x) {
         std::memcpy(&ram[p], &x, 4);
     }
-    uint32_t read(unsigned p) {
+    uint32_t word_at(unsigned p) {
         uint32_t x;
         std::memcpy(&x, &ram[p], 4);
         return x;

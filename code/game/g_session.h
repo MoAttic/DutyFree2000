@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The sizes of the name, preference and statistics arrays of a save profile. */
 enum { SignonNameBytes = 32, SignonPreferenceBytes = 96, SignonStatWords = 701 };
 
@@ -45,6 +41,3 @@ int dfs_iconClusters(uint32_t size, int early);
 void dfs_zoomboxInit(ZoomBox *box, const BoxRect *rect, int fill);
 void dfs_zoomboxSet(ZoomBox *box, const BoxRect *rect, int fill);
 void dfs_zoomboxTick(ZoomBox *box);
-#ifdef __cplusplus
-}
-#endif

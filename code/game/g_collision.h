@@ -2,10 +2,6 @@
 #pragma once
 #include "g_geometry.h"
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** A point on the floor plane of the circle queries. */
 typedef struct {
     float x, y;
@@ -59,6 +55,3 @@ float dfs_HitTestDistanceLineSegmentToLineSegmentSquared(const LineSegment3 *p,
                                                          const LineSegment3 *q,
                                                          float segP0[GeomAxes],
                                                          float segP1[GeomAxes]);
-#ifdef __cplusplus
-}
-#endif

@@ -3,7 +3,9 @@
 #include "chd.h"
 #include "editions.h"
 #include "install.h"
+extern "C" {
 #include "qcommon/com_sha256.h"
+}
 #include <algorithm>
 #include <cstdint>
 #include <cstring>

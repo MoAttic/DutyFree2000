@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** The number of front end players and the sizes of the arrays in their state. */
 enum { FrontPlayers = 4, FrontFieldCount = 5, FrontTailCount = 4 };
 
@@ -25,6 +21,3 @@ void dfs_toggle(uint32_t *flag, uint32_t *exclusive);
 void dfs_frontRestart(FrontState *players);
 void dfs_initRoutes(HallRoute *routes);
 uint32_t dfs_sectorWord(const uint8_t *bytes);
-#ifdef __cplusplus
-}
-#endif

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
+extern "C" {
 #include "g_rng.h"
+}
 #include "ps2_runtime.h"
 #include <cassert>
 #include <cstdio>

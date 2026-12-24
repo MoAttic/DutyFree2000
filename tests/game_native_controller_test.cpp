@@ -58,7 +58,7 @@ static void vectors(unsigned index) {
     constexpr unsigned sp = 0x100000;
     unsigned calls = 0;
     auto word = [&](unsigned p, uint32_t x) { std::memcpy(&ram[p], &x, 4); };
-    auto read = [&](unsigned p) {
+    auto word_at = [&](unsigned p) {
         uint32_t x;
         std::memcpy(&x, &ram[p], 4);
         return x;
@@ -157,7 +157,7 @@ static void vectors(unsigned index) {
     assert(run(joyButLOCAL, Integer, {2}) == 0x42);
     assert(run(joyNewButLOCAL, Integer, {2}) == 0x12);
     run(joyClearButs, None, {2, 0x71});
-    assert(read(pad + 340) == 0x75 && read(pad + 292) == 0x13508);
+    assert(word_at(pad + 340) == 0x75 && word_at(pad + 292) == 0x13508);
     run(joySetShock, None, {2, 255, 37});
     assert(run(joyGetShockLeft, Integer, {2}) == 127);
     assert(run(joyGetShockRight, Integer, {2}) == 37);
@@ -181,9 +181,9 @@ static void vectors(unsigned index) {
         assert(run(joyGetAxisLOCAL, Float, {2, i}) == bits(i & 1 ? -0.0f : 0.0f));
     }
     run(joyClearAll, None, {2});
-    assert(read(pad + 340) == 0xffff && read(pad + 292) == 0x10000);
+    assert(word_at(pad + 340) == 0xffff && word_at(pad + 292) == 0x10000);
     for (unsigned i = 0; i < 4; ++i)
-        assert(read(pad + 300 + 4 * i) == 128);
+        assert(word_at(pad + 300 + 4 * i) == 128);
     word(v.level, 102);
     assert(run(joyBut, Integer, {2}) == 0x42);
 
@@ -195,14 +195,14 @@ static void vectors(unsigned index) {
         run(BuffAddu16, None, {cursor, 0x1fedc});
         run(BuffAddu32, None, {cursor, 0x89abcdef});
         run(BuffAddfloat, None, {cursor}, {-0.0f});
-        assert(read(cursor) == data + 11 && ram[data - 1] == 0x55 && ram[data + 11] == 0x55);
+        assert(word_at(cursor) == data + 11 && ram[data - 1] == 0x55 && ram[data + 11] == 0x55);
         assert(ram[data] == 0xfe && ram[data + 1] == 0xdc && ram[data + 2] == 0xfe);
         word(cursor, data);
         assert(run(BuffRemoveu8, Integer, {cursor}) == 0xfe);
         assert(run(BuffRemoveu16, Integer, {cursor}) == 0xfedc);
         assert(run(BuffRemoveu32, Integer, {cursor}) == int32_t(0x89abcdef));
         assert(run(BuffRemovefloat, Float, {cursor}) == bits(-0.0f));
-        assert(read(cursor) == data + 11);
+        assert(word_at(cursor) == data + 11);
     }
 
     constexpr unsigned a = 0x300, b = 0x400, c = 0x500, normal = 0x600;

@@ -109,14 +109,14 @@ struct RoomTransforms : NativeVectors {
         word(c + 4, 1);
         word(c + 8, 3);
         run(bgTileSetPortalNums, None, {b});
-        assert(read(c + 4) == 8 && read(c + 8) == 10);
+        assert(word_at(c + 4) == 8 && word_at(c + 8) == 10);
     }
     void objects() {
         word(numbglights[index], 5);
         run(bglightRestart, None, {});
-        assert(read(numbglights[index]) == 5);
+        assert(word_at(numbglights[index]) == 5);
         run(bglightReset, None, {});
-        assert(!read(numbglights[index]));
+        assert(!word_at(numbglights[index]));
         word(a, b + 160);
         word(b + 160, 2);
         ram[b + 6] = 2;
@@ -124,10 +124,10 @@ struct RoomTransforms : NativeVectors {
         ram[b + 86] = 1;
         word(b + 96, d);
         run(bglightAdd, None, {a});
-        assert(read(bglights[index] + 4) == c + 152 && read(bglights[index] + 8) == d);
+        assert(word_at(bglights[index] + 4) == c + 152 && word_at(bglights[index] + 8) == d);
         word(numbglights[index], 299);
         run(bglightAdd, None, {a});
-        assert(read(numbglights[index]) == 300);
+        assert(word_at(numbglights[index]) == 300);
         word(a, c);
         word(a + 4, d);
         word(b + 4, 1);
@@ -146,7 +146,7 @@ struct RoomTransforms : NativeVectors {
         word(c + 28, 0x10000000);
         word(c + 32, -1);
         run(texinfoRelocate, None, {c, d});
-        assert(read(c) == 8 && read(c + 16) == d + 16);
+        assert(word_at(c) == 8 && word_at(c + 16) == d + 16);
     }
     void animation() {
         word(pAnimations[index] + 8, a);
@@ -160,9 +160,9 @@ struct RoomTransforms : NativeVectors {
             put(b + 4, {frame});
             run(getKeyFrames, None, {9, b, d, d + 4}, {7});
             if (frame == 1.25f)
-                assert(read(d) == 1 && read(d + 4) == 2);
+                assert(word_at(d) == 1 && word_at(d + 4) == 2);
             else
-                assert(read(d) == read(d + 4));
+                assert(word_at(d) == word_at(d + 4));
         }
         word(a, b + 160);
         word(a + 4, c);
@@ -186,7 +186,7 @@ struct RoomTransforms : NativeVectors {
         word(curfont[index], fonts[index] + 48);
         assert(run(textSelect, Integer, {1}) == 2);
         auto font = fonts[index] + 24;
-        assert(read(curfont[index]) == font);
+        assert(word_at(curfont[index]) == font);
         word(font, b);
         word(font + 4, c);
         word(font + 8, d);
@@ -271,10 +271,10 @@ struct RoomTransforms : NativeVectors {
         word(gameframe[index], 0);
         run(StatsCalcMedals, None, {});
         expect(v.stats + 4 * 49, {.75f});
-        assert(read(medals[index]) == UINT32_MAX && read(awards[index]));
+        assert(word_at(medals[index]) == UINT32_MAX && word_at(awards[index]));
         word(gameframe[index], 9000);
         run(StatsCalcMedals, None, {});
-        assert(read(seed[index] + 8) > 0);
+        assert(word_at(seed[index] + 8) > 0);
 #ifdef WITH_GENERATED_TABLE
         constexpr uint32_t chrinfo[] = {0x3afa28, 0x3a40a8, 0x3c9c90};
         constexpr uint32_t ranks[] = {0x32c518, 0x321290, 0x32c898};
@@ -297,7 +297,7 @@ struct RoomTransforms : NativeVectors {
         word(v.players, 1);
         word(v.active, 0);
         run(StatsCalcMedals, None, {});
-        assert(read(medals[index] + 4) == UINT32_MAX);
+        assert(word_at(medals[index] + 4) == UINT32_MAX);
     }
     void vectors() {
         scene();

@@ -2,10 +2,6 @@
 #pragma once
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** Byte widths and axis count of the guest controller record. */
 enum {
     JoyLeadBytes = 272,
@@ -38,7 +34,3 @@ void joy_clear_all(JoyController *pad);
 void joy_shock(JoyController *pad, int left, int right);
 void joy_write(uint32_t *cursor, uint8_t *dst, uint32_t bits, unsigned width);
 uint32_t joy_read(uint32_t *cursor, const uint8_t *src, unsigned width);
-
-#ifdef __cplusplus
-}
-#endif

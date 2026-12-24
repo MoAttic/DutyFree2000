@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_recomp.h"
+#include "toolkit_name.h"
 #include <algorithm>
 #include <cassert>
 #include <cctype>
@@ -48,8 +49,7 @@ static void assert_streaming_json(const std::string &raw, const std::string &slu
     assert(cmd.at(0).get<std::string>() == "/usr/lib/games/" + slug + "/launch");
     const std::string summary = app.at("Summary").get<std::string>();
     assert(!summary.empty() && summary.size() <= 400);
-    assert(summary.find("Shimmy") == std::string::npos);
-    assert(summary.find("shimmy") == std::string::npos);
+    assert(!names_toolkit(summary.c_str()));
     const auto &art = app.at("Art");
     assert(art.is_object() && art.size() == 1);
     assert(art.at("Portrait").get<std::string>() == "/usr/share/pixmaps/" + slug + "-cover.png");
@@ -124,7 +124,7 @@ static void verify_deb_variant(const fs::path &root, const fs::path &stage, cons
     assert(ctrl.exit_code == 0);
     assert(ctrl.stdout_data.find("Package: " + slug + "\n") != std::string::npos);
     assert(ctrl.stdout_data.find("Section: games\n") != std::string::npos);
-    assert(ctrl.stdout_data.find("Shimmy") == std::string::npos);
+    assert(!names_toolkit(ctrl.stdout_data.c_str()));
 
     assert(df::run_process({"dpkg-deb", "-x", deb_path.string(), extracted.string()}).exit_code ==
            0);
@@ -231,10 +231,10 @@ static void test_wizard(const fs::path &folder) {
     fs::remove(target);
     shimmy_wizard_destroy(&state);
     char formatted[256]{}, err[128]{};
-    assert(shimmy_desktop_format_exec("/opt/My Games/dutyfree2000", formatted, sizeof formatted,
-                                      err, sizeof err));
+    assert(shimmy_desktop_format_exec("/usr/games/My Games/dutyfree2000", formatted,
+                                      sizeof formatted, err, sizeof err));
     assert(shimmy_desktop_validate_clean_exec(formatted, err, sizeof err));
-    assert(!shimmy_desktop_validate_clean_exec("/opt/dutyfree2000 --flag", err, sizeof err));
+    assert(!shimmy_desktop_validate_clean_exec("/usr/games/dutyfree2000 --flag", err, sizeof err));
 }
 
 int main(int argc, char **argv) {
@@ -284,13 +284,13 @@ int main(int argc, char **argv) {
         assert(body.find(std::string("dfs::sys::") + call) != std::string::npos);
     }
     auto setup = read_str(root / "packaging/native/setup.h");
-    assert(setup.find("shimmy_installer_main(") != std::string::npos);
+    assert(setup.find("shimmy_installer_main") != std::string::npos);
     auto targets = read_str(root / "cmake/installer.cmake");
-    assert(targets.find("shimmy_add_win32_manifest_and_icon(") != std::string::npos);
-    assert(targets.find("shimmy_add_run_bundle(") != std::string::npos);
+    assert(targets.find("shimmy_add_win32_manifest_and_icon") != std::string::npos);
+    assert(targets.find("shimmy_add_run_bundle") != std::string::npos);
     // The Portable archive: build.cmake packs it with Shimmy and both workflows publish it.
     const auto build_cmake = read_str(root / "packaging/build.cmake");
-    for (const char *needle : {"ShimmyPortableArchive.cmake", "shimmy_portable_archive_build()",
+    for (const char *needle : {"ShimmyPortableArchive.cmake", "shimmy_portable_archive_build",
                                "DF_PORTABLE_DIR", "NAME_CASE lower", "packaging/PORTABLE.txt"})
         assert(build_cmake.find(needle) != std::string::npos);
     const auto ci = read_str(root / ".github/workflows/ci.yml");
@@ -304,7 +304,7 @@ int main(int argc, char **argv) {
         assert(release.find(needle) != std::string::npos);
     assert(release.find("release scan") != std::string::npos);
     auto shimmy_cmake = read_str(root / "cmake/shimmy.cmake");
-    assert(shimmy_cmake.find("shimmy_patch_sdl3_wayland(") != std::string::npos);
+    assert(shimmy_cmake.find("shimmy_patch_sdl3_wayland") != std::string::npos);
     for (const auto &file : fs::directory_iterator(root / "packaging/windows")) {
         assert(file.path().extension() != ".rc");
         assert(file.path().extension() != ".manifest");
@@ -339,6 +339,7 @@ int main(int argc, char **argv) {
         launcher,
         prog_dir / "VERSION",
         prog_dir / "LICENSE",
+        prog_dir / "THIRD_PARTY.txt",
         prog_dir / "README.md",
         desktop,
         icon_hicolor,
@@ -347,6 +348,7 @@ int main(int argc, char **argv) {
         docs / "copyright",
         docs / "README.md",
         docs / "LICENSE",
+        docs / "THIRD_PARTY.txt",
     };
     if (!streaming_apps_dir.empty()) {
         expected.insert(stage / "share" / streaming_apps_dir / (name + ".json"));
@@ -383,6 +385,9 @@ int main(int argc, char **argv) {
         assert(read_str(docs / f) == read_str(root / f));
         assert(read_str(prog_dir / f) == read_str(root / f));
     }
+    for (const fs::path &folder : {docs, prog_dir})
+        assert(read_str(folder / "THIRD_PARTY.txt") ==
+               read_str(root / "packaging/THIRD_PARTY.txt"));
     assert(!read_str(prog_dir / "VERSION").empty());
 
     std::string copyright_txt = read_str(docs / "copyright");
@@ -590,7 +595,7 @@ int main(int argc, char **argv) {
                std::string::npos);
         assert(ctrl.stdout_data.find("Recommends:") != std::string::npos);
         assert(ctrl.stdout_data.find("libwayland-client0") != std::string::npos);
-        assert(ctrl.stdout_data.find("Shimmy") == std::string::npos);
+        assert(!names_toolkit(ctrl.stdout_data.c_str()));
 
         auto contents = df::run_process({"dpkg-deb", "-c", deb_path.string()});
         assert(contents.exit_code == 0);
@@ -708,8 +713,7 @@ int main(int argc, char **argv) {
         assert(report_str.find("dutyfree2000+0x1234") != std::string::npos);
         assert(report_str.find("\nBacktrace:\n") != std::string::npos);
         assert(report_str.find("\nLoaded modules:\n") != std::string::npos);
-        assert(report_str.find("Shimmy") == std::string::npos);
-        assert(report_str.find("shimmy") == std::string::npos);
+        assert(!names_toolkit(report_str.c_str()));
         assert(shimmy_crash_issue_link(&desc, &rec, report, 512, link, sizeof(link)));
         assert(std::string(link).find("https://github.com/MoAttic/DutyFree2000/issues/new?") == 0);
 

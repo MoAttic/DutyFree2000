@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <stdint.h>
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /** Array sizes of the guest texture buffer records. */
 enum { TextureOrderSlots = 32, TexturePageCount = 512 };
 
@@ -36,6 +32,3 @@ typedef struct {
 uint32_t dfs_bufferWidth(uint32_t width, uint8_t flags);
 int dfs_nextPosition(TextureBuffer *buffer, const TextureSize *sizes, uint32_t base,
                      uint32_t *texture, int palette);
-#ifdef __cplusplus
-}
-#endif

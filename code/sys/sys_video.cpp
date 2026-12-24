@@ -10,6 +10,7 @@
 #include <shimmy/runtime.h>
 #include <stdexcept>
 #include <string>
+#include <unistd.h>
 
 namespace dfs::sys {
 namespace {
@@ -20,6 +21,27 @@ constexpr int kModeFullscreenExclusive = 2;
 constexpr int kEsMajor = 3, kEsMinor = 0, kCoreMajor = 3, kCoreMinor = 3;
 /** The title of the window. */
 constexpr const char *kWindowTitle = "DutyFree2000";
+
+/** The first priority a program may give a function that runs before main. */
+constexpr int kBeforeEverything = 101;
+
+/**
+ * Ends the program with plain words on a processor that cannot run it. The physics engine builds
+ * constants with SSE4 before main, so this runs in front of every other initializer. A player who
+ * started the game from a desktop has no terminal and gets a box, which SDL shows without a start.
+ */
+[[gnu::constructor(kBeforeEverything)]] void refuse_old_processor() {
+    if (processor_ready()) {
+        return;
+    }
+    (void)std::fputs(kProcessorRefusal, stderr);
+    (void)std::fputc('\n', stderr);
+    if (isatty(fileno(stderr)) == 0) {
+        (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kWindowTitle, kProcessorRefusal,
+                                       nullptr);
+    }
+    std::_Exit(1);
+}
 
 SDL_Window *g_win;
 SDL_GLContext g_context;
@@ -164,7 +186,6 @@ void relative_mouse(bool enabled) {
     }
 }
 
-/** Says whether the window exists. */
 bool window_open() {
     return g_win != nullptr;
 }
