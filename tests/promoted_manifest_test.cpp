@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_check_promoted.h"
+#include "fakes/scratch_folder.h"
 #include <cassert>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -45,14 +45,10 @@ int main(int argc, char **argv) {
         {row.substr(0, row.size() - 1) + "\tpayload\n", "field count"},
     };
 
-    fs::path tmp = fs::temp_directory_path() / "df-promoted-manifest-test";
-    fs::remove_all(tmp);
-    fs::create_directories(tmp);
-    fs::path manifest = tmp / "promoted.tsv";
+    const dfs::test::ScratchFolder scratch("df-promoted-manifest");
+    fs::path manifest = scratch.path() / "promoted.tsv";
     for (const auto &[body, expected_err] : cases) {
-        std::ofstream out(manifest);
-        out << header << body;
-        out.close();
+        dfs::test::write_file(manifest, header + body);
         bool threw = false;
         try {
             (void)df::check_and_emit_promoted(manifest, data_dir);
@@ -62,6 +58,5 @@ int main(int argc, char **argv) {
         }
         assert(threw);
     }
-    fs::remove_all(tmp);
     return 0;
 }

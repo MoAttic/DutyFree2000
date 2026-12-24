@@ -3,14 +3,16 @@
 #include "df_elf.h"
 #include "df_ui_extract.h"
 #include "df_versions.h"
+#include "fakes/scratch_folder.h"
 #include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <zlib.h>
 
@@ -327,8 +329,8 @@ int main() {
 
     // End-to-end write_ui_archive from native CHD without external chdman.
     {
-        fs::path tmp = fs::temp_directory_path() / "df-ui-extract-chd-test";
-        fs::remove_all(tmp);
+        const dfs::test::ScratchFolder scratch("df-ui-extract");
+        const fs::path &tmp = scratch.path();
         fs::create_directories(tmp / "data");
 
         const uint32_t base_addr = 0x00100000u;
@@ -336,12 +338,13 @@ int main() {
         std::string elf_sha = df::sha256_hex(elf.data(), elf.size());
 
         {
-            std::ofstream vf(tmp / "data/versions.json");
+            std::ostringstream vf;
             vf << "{\"versions\":{\"us-1.1\":{\"name\":\"Test\",\"disc_id\":\"SLUS_200.90\","
                << "\"elf_size\":" << elf.size() << ",\"sha256\":\"" << elf_sha << "\"}}}\n";
+            dfs::test::write_file(tmp / "data/versions.json", vf.str());
         }
         {
-            std::ofstream sf(tmp / "data/ui_symbols.tsv");
+            std::ostringstream sf;
             sf << "us-1.1\tdata\tfonts\t0x100000\t0x78\n";
             const std::array<const char *, 5> syms = {"h09font", "h07font", "newsfont",
                                                       "squarefont", "itckabelfont"};
@@ -349,6 +352,7 @@ int main() {
                 sf << "us-1.1\tdata\t" << syms[i] << "\t0x" << std::hex
                    << (base_addr + 0x80u + i * 10u) << "\t0xa" << std::dec << "\n";
             }
+            dfs::test::write_file(tmp / "data/ui_symbols.tsv", sf.str());
         }
 
         const std::array<const char *, 5> ftex = {"font09", "font07", "newsfont", "squarefont",
@@ -361,29 +365,17 @@ int main() {
         auto raw_disc = make_ui_raw_disc(elf, pak);
         auto chd_bytes = fixture::image(raw_disc, fixture::Format::Cdzl, tmp);
         fs::path chd_path = tmp / "ui_test.chd";
-        {
-            std::ofstream out(chd_path, std::ios::binary);
-            out.write(reinterpret_cast<const char *>(chd_bytes.data()),
-                      static_cast<std::streamsize>(chd_bytes.size()));
-        }
+        dfs::test::write_file(chd_path, chd_bytes);
 
         fs::path out_tsui = tmp / "out.tsui";
         size_t records = df::write_ui_archive(chd_path, out_tsui, "us-1.1", tmp / "data");
         assert(records >= 11); // 5 font metrics + >=1 string + 5 font textures
         assert(fs::is_regular_file(out_tsui));
-        {
-            std::ifstream in(out_tsui, std::ios::binary);
-            char magic[4]{};
-            in.read(magic, 4);
-            assert(std::memcmp(magic, "TSUI", 4) == 0);
-        }
+        assert(dfs::test::read_file(out_tsui).starts_with("TSUI"));
 
         // Corrupt CHD rejected cleanly.
         fs::path bad_chd = tmp / "bad.chd";
-        {
-            std::ofstream out(bad_chd, std::ios::binary);
-            out << "NOT_A_CHD";
-        }
+        dfs::test::write_file(bad_chd, std::string_view("NOT_A_CHD"));
         bool threw = false;
         try {
             (void)df::write_ui_archive(bad_chd, tmp / "bad.tsui", std::nullopt, tmp / "data");
@@ -392,8 +384,6 @@ int main() {
             assert(std::string(e.what()).find("Invalid CHD") != std::string::npos);
         }
         assert(threw);
-
-        fs::remove_all(tmp);
     }
     return 0;
 }

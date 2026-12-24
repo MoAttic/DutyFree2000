@@ -2,6 +2,7 @@
 // Frame timing: the display cap never changes the simulation rate, presents stay smooth, spikes are
 // caught, and a real realtime boot of a dump keeps its frame time inside bounds when one is given.
 #include "fakes/report_reader.h"
+#include "fakes/scratch_folder.h"
 #include "renderer/r_public.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_floors.h"
@@ -16,7 +17,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <string>
@@ -312,22 +312,19 @@ void telemetry_report() {
 // written when it is off.
 void telemetry_file() {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "dfs_telemetry_file_test";
-    fs::remove_all(dir);
-    fs::create_directories(dir);
+    const dfs::test::ScratchFolder scratch("df-telemetry");
+    const fs::path &dir = scratch.path();
     const dfs::sys::FrameTelemetry run = run_at_period(kVblank);
     assert(dfs::sys::write_telemetry_report(run, kVblank, dir));
     const fs::path file = dir / "telemetry.txt";
     assert(dfs::sys::telemetry_path(dir) == file);
-    std::ifstream in(file);
-    const std::string written((std::istreambuf_iterator<char>(in)), {});
+    const std::string written = dfs::test::read_file(file);
     assert(written == dfs::sys::telemetry_report_text(run, kVblank));
     fs::remove(file);
     dfs::sys::Diagnostics off;
     dfs::sys::set_diagnostics(off);
     assert(!dfs::sys::write_telemetry_if_enabled(run, kVblank, dir));
     assert(!fs::exists(file));
-    fs::remove_all(dir);
 }
 
 // Reads back the line of the steady window that a telemetry report wrote.

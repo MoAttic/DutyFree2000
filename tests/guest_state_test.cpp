@@ -7,6 +7,7 @@
 #include "ee/guest_state.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/guest_program.h"
+#include "fakes/scratch_folder.h"
 #include "g_r5900_interp.h"
 #include "gs/gs_state.h"
 #include "iop/pad.h"
@@ -17,9 +18,8 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <random>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -251,11 +251,10 @@ void a_foreign_buffer_is_filled_whole(uint64_t &tick) {
 
 /** A file read by the system reaches watched memory and counts as a change. */
 void a_disc_read_counts(uint64_t &tick) {
-    const auto dir = std::filesystem::temp_directory_path() / "df-guest-state-disc";
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    const std::vector<char> content(300 * 2048, 'd');
-    std::ofstream(dir / "DATA.BIN", std::ios::binary).write(content.data(), std::ssize(content));
+    const ScratchFolder scratch("df-guest-state");
+    const auto &dir = scratch.path();
+    const std::string content(300 * 2048, 'd');
+    write_file(dir / "DATA.BIN", content);
     assert(cd_open(dir.string().c_str()));
     uint32_t size = 0, lsn = 0;
     assert(cd_find_file("DATA.BIN", &size, &lsn, nullptr) && size == content.size());
@@ -273,7 +272,6 @@ void a_disc_read_counts(uint64_t &tick) {
     assert(guest_save(full) == StateResult::Ok && slot == full && slot != before);
     assert(guest_load_changed(before) == StateResult::Ok && g_ram[kInto] == 1);
     guest_watch(false);
-    std::filesystem::remove_all(dir);
 }
 
 /** Sixty fields replayed from a save of changes end on the same digest and the same bytes. */

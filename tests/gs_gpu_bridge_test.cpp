@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <vector>
@@ -447,6 +448,38 @@ void bright_halves() {
     }
 }
 
+/** What the report says of the bright draws. */
+unsigned long long reported_bright() {
+    char text[2048] = {};
+    std::FILE *out = ::fmemopen(text, sizeof text, "w");
+    CHECK(out != nullptr);
+    if (!out) {
+        return ~0ull;
+    }
+    gs_gpu_report(out);
+    (void)std::fclose(out);
+    const char *at = std::strstr(text, " bright ");
+    unsigned long long count = ~0ull;
+    CHECK(at && std::sscanf(at, " bright %llu", &count) == 1);
+    return count;
+}
+
+/** The report counts a draw as bright only when its source alpha passes 128, which is one. */
+void bright_report() {
+    GsPixelState s = plain();
+    s.abe = true;
+    s.ab_a = kCs, s.ab_b = kZero, s.ab_c = kAs, s.ab_d = kCd;
+    for (const float alpha : {0.0f, 64.0f, 127.0f, 128.0f, 129.0f, 192.0f, 255.0f}) {
+        fresh();
+        CHECK(reported_bright() == 0);
+        for (const float x : {1.0f, 20.0f}) {
+            gs_gpu_draw(sprite(make_target(), x, 1, x + 8, 9, s, 100, 100, 100, alpha));
+        }
+        const uint64_t bright = alpha > 128.0f ? 2 : 0;
+        CHECK(gs_gpu_counters().bright == bright && reported_bright() == bright);
+    }
+}
+
 void clears_and_cache() {
     fresh();
     const GsTarget t = make_target();
@@ -711,6 +744,7 @@ int test_main() {
     target_pages();
     wide_copy();
     bright_halves();
+    bright_report();
     state_paths();
     depth_alias();
     pending_clear();

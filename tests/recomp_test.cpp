@@ -1,23 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_recomp.h"
+#include "fakes/scratch_folder.h"
 #include <cassert>
 #include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
-
-static std::string read_text(const fs::path &p) {
-    std::ifstream in(p, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
+using dfs::test::read_file;
+using dfs::test::write_file;
 
 int main() {
-    fs::path tmp = fs::temp_directory_path() / "df-recomp-test";
-    fs::remove_all(tmp);
-    fs::create_directories(tmp);
+    const dfs::test::ScratchFolder scratch("df-recomp");
+    const fs::path &tmp = scratch.path();
 
     // Test explicit SIF selector generation.
     {
@@ -48,7 +44,7 @@ int main() {
             size_t unique = (tc.names.size() == 2) ? 2 : 3;
             assert(total == unique && over == tc.expected.size() &&
                    rec == unique - tc.expected.size());
-            std::string body = read_text(cfg);
+            std::string body = read_file(cfg);
             std::string want = "stubs = [";
             for (size_t i = 0; i < tc.expected.size(); ++i) {
                 if (i)
@@ -69,10 +65,7 @@ int main() {
         const std::string exp = "if (selected) return true;\n";
         const std::string fallback = "return ps2_runtime_calls::isStubName(function.name);";
         const std::string original = exp + fallback;
-        {
-            std::ofstream out(src, std::ios::binary);
-            out << original;
-        }
+        write_file(src, original);
         std::vector<std::string> responses = {
             df::kPs2RecompRef, original, df::kPs2RecompRef, original, df::kPs2RecompRef, original};
         size_t idx = 0;
@@ -82,12 +75,9 @@ int main() {
         };
         for (int i = 0; i < 2; ++i) {
             df::prepare_recomp(repo, "unused", mock_git);
-            assert(read_text(src) == exp + "return false;");
+            assert(read_file(src) == exp + "return false;");
         }
-        {
-            std::ofstream out(src, std::ios::binary);
-            out << "local edit";
-        }
+        write_file(src, std::string_view("local edit"));
         bool threw = false;
         try {
             df::prepare_recomp(repo, "unused", mock_git);
@@ -96,7 +86,7 @@ int main() {
             assert(std::string(e.what()).find("Unexpected edits") != std::string::npos);
         }
         assert(threw);
-        assert(read_text(src) == "local edit");
+        assert(read_file(src) == "local edit");
     }
 
     // Test wrong revision or changed selector stops before writing.
@@ -120,6 +110,5 @@ int main() {
         }
     }
 
-    fs::remove_all(tmp);
     return 0;
 }

@@ -4,7 +4,7 @@
 set(MOTECH_SOURCE_DIR "" CACHE PATH "Explicit local MoTech source tree")
 set(MOTECH_GIT_REPOSITORY "https://github.com/MoAttic/MoTech.git" CACHE STRING
     "Where FetchContent gets MoTech when no local tree is found")
-set(MOTECH_GIT_TAG "117def7bf31d1754645302afec2fb55b3796010b")
+set(MOTECH_GIT_TAG "a7f9ad81cce9b632656c3c3a1ebe34a3319900a1")
 if(NOT MOTECH_SOURCE_DIR STREQUAL "")
   if(NOT EXISTS "${MOTECH_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "MOTECH_SOURCE_DIR has no CMakeLists.txt: ${MOTECH_SOURCE_DIR}")
@@ -44,16 +44,6 @@ endforeach()
 foreach(plugin IN ITEMS jolt netudp ozz)
   add_subdirectory("${_motech_dir}/plugins/${plugin}" "${CMAKE_BINARY_DIR}/motech-${plugin}" EXCLUDE_FROM_ALL)
 endforeach()
-
-# MinGW lacks some file calls the core makes.
-if(WIN32)
-  target_compile_options(motech_core PRIVATE
-    "SHELL:-include \"${CMAKE_CURRENT_LIST_DIR}/motech_host.h\"")
-endif()
-# The MinGW isinf and isfinite macros narrow a double in a branch they never take.
-if(WIN32)
-  target_compile_options(motech_flags INTERFACE -Wno-float-conversion)
-endif()
 
 # The tracked config names every tree, the profile, the boundary marker and the baseline.
 # No command line flag selects a tree.

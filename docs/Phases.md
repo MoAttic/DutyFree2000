@@ -63,7 +63,8 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
 - Animation, built: the MoTech ozz plugin. `g_footik` bends a limb whose end sank below the floor of its character
   (`shim/boot/game_feet.h`). Its solver gives no equal bits on two processors, so a match MUST have it off.
   `feet_test`.
-- Saved state, built: `shim/ee/guest_state.h` copies the guest, whole or only what changed. `guest_state_test`.
+- Saved state, built: `shim/ee/guest_state.h` copies the guest or what changed. `guest_state_test`,
+  `guest_rollback_test`.
 - Audio, built: `snd_clock.h` owes exact frames per tick, 4004 per five ticks in the USA and 960 in PAL. `AudioRing`
   resamples linearly, trimmed by smoothed fill. `audio_clock_test`.
 - Viewport, built: the frame fit, the menu, the HUD safe area and all text run on MoTech modules at any output size.
@@ -94,7 +95,7 @@ These stand under the Phase 4 tick clock and every replay. Widescreen and frame 
   - Unlock: the host presents the held frame again above 60 Hz while the guest idles. It ends before the next tick.
   - Open: guest records still draw the guest way until each record type feeds `submit_mesh` from interpolated poses.
 
-- First light sits in Phase 1: the disc boots over PS2 shims, draws the first picture, and takes input.
+- First light sits in Phase 1: the disc boots over PS2 shims, draws a picture and takes input.
 - Stable first light follows Milestone C, proven by the frame time floors.
 - Milestone D (near 75% decomp): a console mode and a deterministic level and mode loader tied into demo replay.
 

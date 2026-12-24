@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A made up character for the ragdoll tests. Its parts, matrices, object and prop lie in guest
+// memory the way the game lays them out. An offset places a further person beside the first.
+#pragma once
+#include "ee/guest.h"
+#include "g_public.h"
+#include "ps2_runtime.h"
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <iterator>
+
+namespace dfs::test::person {
+using U = uint32_t;
+constexpr U kCharacter = 0x100000, kProp = 0x110000, kObject = 0x111000, kMatrices = 0x112000;
+constexpr U kModel = 0x120000, kState = kCharacter + 0xa9c;
+/** The bytes one person takes, from its character on. */
+constexpr U kPersonBytes = 0x30000;
+/** The state of a dead character. */
+constexpr U kDead = 16;
+constexpr float kFloor = 3.0f, kTurn = 90.0f;
+
+/** One part of the made up person: its type, its links and where its bone stands. */
+struct Part {
+    int8_t type, matrix, parent, child, next;
+    std::array<float, 3> place;
+};
+// hips, a skin, chest, head, two arms with hands, two legs with feet. The skin hangs between hips
+// and chest.
+constexpr Part kPerson[] = {
+    {0, 0, -1, 1, -1, {0, 1.0f, 0}},       {2, 1, 0, 2, 6, {0, 1.1f, 0}},
+    {0, 2, 1, 3, -1, {0, 1.3f, 0}},        {0, 3, 2, -1, 4, {0, 1.6f, 0}},
+    {0, 4, 2, 5, 8, {0.2f, 1.45f, 0}},     {0, 5, 4, -1, -1, {0.5f, 1.45f, 0}},
+    {0, 6, 0, 7, 10, {0.1f, 0.95f, 0}},    {0, 7, 6, -1, -1, {0.1f, 0.5f, 0}},
+    {0, 8, 2, 9, -1, {-0.2f, 1.45f, 0}},   {0, 9, 8, -1, -1, {-0.5f, 1.45f, 0}},
+    {0, 10, 0, 11, -1, {-0.1f, 0.95f, 0}}, {0, 11, 10, -1, -1, {-0.1f, 0.5f, 0}},
+};
+constexpr U kParts = std::size(kPerson);
+
+/** Writes a value into guest memory. */
+template <class T> void put(U at, T value) {
+    std::memcpy(g_ram + at, &value, sizeof value);
+}
+/** Reads a value from guest memory. */
+template <class T> T get(U at) {
+    T value;
+    std::memcpy(&value, g_ram + at, sizeof value);
+    return value;
+}
+
+/** Lays the character into guest memory, alive. */
+inline void lay_out(U offset = 0) {
+    std::memset(g_ram + kCharacter + offset, 0, kPersonBytes);
+    put(kCharacter + offset + 3020, kProp + offset);
+    put(kState + offset, U{0});
+    put(kProp + offset + 32, kObject + offset);
+    put(kProp + offset + 48, std::array<float, 3>{10.0f, kFloor, -4.0f});
+    put(kProp + offset + 80, kTurn);
+    put(kObject + offset, kModel + offset);
+    put(kObject + offset + 4, kMatrices + offset);
+    put(kModel + offset, kParts);
+    put(kModel + offset + 4, kParts);
+    for (U i = 0; i < kParts; ++i) {
+        const Part &p = kPerson[i];
+        const U at = kModel + offset - kParts * 80 + i * 80;
+        put(at, std::array<int8_t, 5>{p.type, p.matrix, p.parent, p.child, p.next});
+    }
+}
+
+/** What the guest does in each frame: it rebuilds every matrix from the animation, which here walks
+ *  forward at a speed, and then the game tells the listener. */
+inline void animate(float forward, U offset = 0) {
+    for (U i = 0; i < kParts; ++i) {
+        const auto &p = kPerson[i].place;
+        const std::array<float, 16> m = {
+            1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, p[0], p[1], p[2] + forward, 1};
+        put(kMatrices + offset + i * 64, m);
+    }
+    if (const auto posed = game_body_hooks().posed) {
+        posed(kObject + offset, kProp + offset);
+    }
+}
+
+/** Where the bone of a part stands in the space of the character. */
+inline std::array<float, 3> origin(U part, U offset = 0) {
+    return get<std::array<float, 3>>(kMatrices + offset + part * 64 + 48);
+}
+
+/** Kills the character the way the game does. */
+inline void kill(U offset = 0) {
+    game_body_hooks().killed(0, kCharacter + offset);
+    put(kState + offset, kDead);
+}
+} // namespace dfs::test::person

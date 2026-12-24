@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_elf.h"
 #include "df_recomp.h"
+#include "fakes/scratch_folder.h"
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <vector>
 #include <zlib.h>
@@ -14,9 +14,8 @@ namespace fs = std::filesystem;
 
 int main(int argc, char **argv) {
     assert(argc >= 2);
-    fs::path work = fs::temp_directory_path() / "df-capture-test";
-    fs::remove_all(work);
-    fs::create_directories(work);
+    const dfs::test::ScratchFolder scratch("df-capture");
+    const fs::path &work = scratch.path();
 
     // The display test takes the capture folder, the interval and the count on its command line.
     auto res = df::run_process({argv[1], work.string(), "2", "1"});
@@ -28,9 +27,8 @@ int main(int argc, char **argv) {
     fs::path image = work / "frame_000002.png";
     assert(entries.size() == 1 && entries[0] == image);
 
-    std::ifstream in(image, std::ios::binary);
-    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
-                              std::istreambuf_iterator<char>());
+    const std::string bytes = dfs::test::read_file(image);
+    const std::vector<uint8_t> data(bytes.begin(), bytes.end());
     static constexpr uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
     assert(data.size() > 8 && std::memcmp(data.data(), sig, 8) == 0);
 
@@ -74,6 +72,5 @@ int main(int argc, char **argv) {
         }
     }
 
-    fs::remove_all(work);
     return 0;
 }

@@ -91,7 +91,9 @@ inline U get(U at) {
     return value;
 }
 
-inline void load_program(uint8_t *ram) {
+/** Lays the program into memory. The main thread spins through its field like a game that measures
+ *  time. One that rests waits for the vertical blank instead, so a field costs next to nothing. */
+inline void load_program(uint8_t *ram, bool rests = false) {
     put(ram, kSemaBlock + 4, 100);
     put(ram, kThreadBlock + 4, kWorker);
     put(ram, kThreadBlock + 8, 0x10000);
@@ -121,12 +123,19 @@ inline void load_program(uint8_t *ram) {
                              exclusive_or(s0, s0, t1), shift_left(t2, s0, 5), addu(s0, s0, t2),
                              lw(t0, kSecondPad), addu(s0, s0, t0), lw(t1, kSecondPad + kPadHalf),
                              exclusive_or(s0, s0, t1), sw(s0, kMixed)});
+    if (rests) {
+        main.insert(main.end(), {li(v1, kWait), li(a0, 1), kSyscall});
+    }
     assemble(ram, kBase, main, loop);
     assemble(ram, kWorker,
              {li(v1, kWait), li(a0, 1), kSyscall, lw(t0, kWakes), immediate(9, t0, t0, 1),
               sw(t0, kWakes), lw(t1, kMixed), sw(t1, kSeen)},
              0);
-    std::vector<U> handler = {li(v1, kSignal), li(a0, 1), kSyscall, kReturn, kNop};
+    std::vector<U> handler = {li(v1, kSignal), li(a0, 1), kSyscall};
+    if (rests) {
+        handler.insert(handler.end(), {li(v1, kSignal), li(a0, 1), kSyscall}); // both threads wait
+    }
+    handler.insert(handler.end(), {kReturn, kNop});
     const size_t none = handler.size();
     assemble(ram, kHandler, handler, none);
     std::fill_n(g_ps2RecompiledFunctionTable, kCodeBytes / sizeof(U), r5900_interpret);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_elf.h"
 #include "df_recomp.h"
+#include "fakes/scratch_folder.h"
 #include "ui/options_store.h"
 #include <algorithm>
 #include <cassert>
@@ -9,7 +10,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <zlib.h>
@@ -22,9 +24,8 @@ static std::vector<uint8_t> last_file(const fs::path &folder) {
     for (const auto &entry : fs::directory_iterator(folder))
         files.push_back(entry.path());
     assert(!files.empty());
-    std::ifstream in(*std::max_element(files.begin(), files.end()), std::ios::binary);
-    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
-                              std::istreambuf_iterator<char>());
+    const std::string bytes = dfs::test::read_file(*std::max_element(files.begin(), files.end()));
+    std::vector<uint8_t> data(bytes.begin(), bytes.end());
     assert(data.size() > 24);
     return data;
 }
@@ -100,9 +101,8 @@ int main(int argc, char **argv) {
         return out;
     };
 
-    fs::path work = fs::temp_directory_path() / "df-boot-runner-test";
-    fs::remove_all(work);
-    fs::create_directories(work);
+    const dfs::test::ScratchFolder scratch("df-boot-runner");
+    const fs::path &work = scratch.path();
     fs::path prog = work / "program.elf";
 
     // The boot reads its diagnostics from the config.cfg of its scratch preferences. The
@@ -127,10 +127,7 @@ int main(int argc, char **argv) {
         {{}, 1},
     };
     for (const auto &[data, expected_code] : cases) {
-        std::ofstream out(prog, std::ios::binary);
-        out.write(reinterpret_cast<const char *>(data.data()),
-                  static_cast<std::streamsize>(data.size()));
-        out.close();
+        dfs::test::write_file(prog, data);
         auto r = df::run_process({"env", data_home, home, exe, prog.filename().string()}, work);
         assert(r.exit_code == expected_code);
         // The engine boots first, and its seed cvar reaches the generator of the guest.
@@ -144,10 +141,7 @@ int main(int argc, char **argv) {
         OptionsStore store(std::make_shared<dfs::Engine>(user));
         assert(store.request(options).empty());
     }
-    const auto tone = concat(header, segment, "+");
-    std::ofstream(prog, std::ios::binary)
-        .write(reinterpret_cast<const char *>(tone.data()),
-               static_cast<std::streamsize>(tone.size()));
+    dfs::test::write_file(prog, concat(header, segment, "+"));
     const auto played =
         df::run_process({"env", data_home, home, exe, prog.filename().string()}, work);
     assert(played.exit_code == 0);
@@ -156,8 +150,7 @@ int main(int argc, char **argv) {
     assert(played.stderr_data.find(" mixed_peak=256 ") != std::string::npos);
     // A program that draws saves the same picture from a run without a window, on the software
     // device, and from a run in a window, on the GL device of this machine.
-    std::ofstream(prog, std::ios::binary)
-        .write(reinterpret_cast<const char *>(concat(header, segment, "#").data()), 85);
+    dfs::test::write_file(prog, concat(header, segment, "#"));
     options.diag_audio_stats = 0;
     options.diag_capture_every = 15;
     options.diag_capture_max = 10;
@@ -214,11 +207,10 @@ int main(int argc, char **argv) {
     assert(df::run_process({"env", data_home, home, exe}, work).exit_code == 2);
     // A settings file with a bad value, or one that is no console script, stops the boot.
     for (const char *bad : {"seta diag_headless 2\n", "{\"diag_headless\": 1}\n"}) {
-        std::ofstream(user / "config.cfg", std::ios::trunc) << bad;
+        dfs::test::write_file(user / "config.cfg", std::string_view(bad));
         auto r = df::run_process({"env", data_home, home, exe, prog.filename().string()}, work);
         assert(r.exit_code == 1);
         assert(r.stderr_data.find("Invalid config.cfg") != std::string::npos);
     }
-    fs::remove_all(work);
     return 0;
 }
