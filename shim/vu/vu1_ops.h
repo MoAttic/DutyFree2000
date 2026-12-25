@@ -94,7 +94,8 @@ inline uint32_t fto_int(float f, int shift) {
     if (x >= kInt32Max) {
         return kInt32MaxBits;
     }
-    if (x <= kInt32Min) {
+    // A NaN fails every compare. It takes the lower bound, as the SSE conversion gives.
+    if (!(x > kInt32Min)) {
         return kInt32MinBits;
     }
     return static_cast<uint32_t>(static_cast<int32_t>(x));
