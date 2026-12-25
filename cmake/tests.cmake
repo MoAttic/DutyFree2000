@@ -218,6 +218,13 @@ else()
   add_test(NAME frame_timing COMMAND frame_timing_test)
 endif()
 set_tests_properties(frame_timing PROPERTIES ENVIRONMENT "DF_SCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/frame-timing")
+# The profile of a run in a build with the profiler, and its absence in every other build.
+add_executable(profiler_test tests/profiler_test.cpp)
+dfs_house(profiler_test)
+target_compile_options(profiler_test PRIVATE -UNDEBUG)
+target_link_libraries(profiler_test PRIVATE dfs_qcommon dfs_sys)
+dfs_profile_map(profiler_test)
+add_test(NAME profiler COMMAND profiler_test)
 # A raster test with many cases runs as several unit tests, each taking an index and a count and
 # running its share of the cases inside the budget.
 set(dfs_case_groups world_mesh=3)
@@ -367,7 +374,7 @@ set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
   installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
   core_files diagnostics audio_path mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
-  window_input r5900_interp guest_state guest_match bodies gpu_cost gpu_gl)
+  window_input r5900_interp guest_state guest_match bodies gpu_cost gpu_gl profiler)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.

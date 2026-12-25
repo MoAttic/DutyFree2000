@@ -4,13 +4,37 @@
 set(MOTECH_SOURCE_DIR "" CACHE PATH "Explicit local MoTech source tree")
 set(MOTECH_GIT_REPOSITORY "https://github.com/MoAttic/MoTech.git" CACHE STRING
     "Where FetchContent gets MoTech when no local tree is found")
-set(MOTECH_GIT_TAG "a7f9ad81cce9b632656c3c3a1ebe34a3319900a1")
+set(MOTECH_GIT_TAG "f8af02b88b4f81aeb096ec224fde7e532e7ad564")
 if(NOT MOTECH_SOURCE_DIR STREQUAL "")
   if(NOT EXISTS "${MOTECH_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "MOTECH_SOURCE_DIR has no CMakeLists.txt: ${MOTECH_SOURCE_DIR}")
   endif()
   set(_motech_dir "${MOTECH_SOURCE_DIR}")
 endif()
+
+# The profiler. A profile build marks its zones, times its functions with XRay and audits its heap. A
+# release never carries any of it, and MoTech refuses the option there.
+option(MOTECH_PROFILE "Build with the MoTech profiler, for debug and profile builds" OFF)
+set(DF_PROFILE_THRESHOLD 100 CACHE STRING "The instructions from which a function is timed")
+if(MOTECH_PROFILE)
+  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "MOTECH_PROFILE needs Clang on Linux")
+  endif()
+  find_program(DF_LLVM_XRAY NAMES llvm-xray-23 llvm-xray REQUIRED)
+  add_compile_options(-fxray-instrument "-fxray-instruction-threshold=${DF_PROFILE_THRESHOLD}"
+    "-fxray-attr-list=${CMAKE_CURRENT_LIST_DIR}/profile_never.txt")
+  # The audit sees only what this program links, so the C++ library comes in too.
+  add_link_options(-static-libstdc++ -static-libgcc)
+endif()
+
+# Writes the map that names the timed functions of a program beside it. Nothing without a profiler.
+function(dfs_profile_map target)
+  if(MOTECH_PROFILE)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND "${DF_LLVM_XRAY}" extract --symbolize "$<TARGET_FILE:${target}>" -o "$<TARGET_FILE:${target}>.map"
+      VERBATIM)
+  endif()
+endfunction()
 
 # MoTech reads these as plain variables, so nothing leaks into the cache. Every runtime module
 # keeps its default, which is on. The guard CTest entry comes from motech_enable_guardrails below.
@@ -44,6 +68,9 @@ endforeach()
 foreach(plugin IN ITEMS jolt netudp ozz)
   add_subdirectory("${_motech_dir}/plugins/${plugin}" "${CMAKE_BINARY_DIR}/motech-${plugin}" EXCLUDE_FROM_ALL)
 endforeach()
+if(MOTECH_PROFILE)
+  add_subdirectory("${_motech_dir}/plugins/profiler" "${CMAKE_BINARY_DIR}/motech-profiler" EXCLUDE_FROM_ALL)
+endif()
 
 # The tracked config names every tree, the profile, the boundary marker and the baseline.
 # No command line flag selects a tree.

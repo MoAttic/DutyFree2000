@@ -5,6 +5,15 @@
 #include <array>
 #include <cstdio>
 #include <stdexcept>
+#if MOTECH_PROFILE
+#include <ctime>
+#include <system_error>
+#include <unistd.h>
+#include <utility>
+extern "C" {
+#include <motech_profiler.h>
+}
+#endif
 
 namespace dfs::sys {
 namespace {
@@ -88,4 +97,97 @@ bool write_telemetry_if_enabled(const FrameTelemetry &telemetry, uint64_t period
     }
     return write_telemetry_report(telemetry, period_ns, user_dir);
 }
+
+#if MOTECH_PROFILE
+namespace {
+/** Threads that mark at once: the guest, the raster, the presenter, the audio and the drivers. */
+constexpr uint32_t kProfileThreads = 32;
+/** Zones one thread holds until the writer takes them. */
+constexpr uint32_t kProfileSpans = 1u << 14;
+/** Live heap blocks the audit holds. */
+constexpr uint32_t kProfileBlocks = 1u << 20;
+/** The first field of the trace, once a match runs, and its length. */
+constexpr uint64_t kProfileTraceFirst = 1800;
+constexpr uint64_t kProfileTraceFields = 120;
+
+/** The running profile, or null. */
+MoTechProfiler *g_profiler = nullptr;
+
+/** Makes the folder of this run. The time and the process keep two runs apart. */
+std::filesystem::path make_profile_folder(const std::filesystem::path &user_dir) {
+    if (user_dir.empty()) {
+        throw std::runtime_error("The host has no user folder for the profile");
+    }
+    auto folder = user_dir / (kProfileFolderName + std::to_string(std::time(nullptr)) + "-" +
+                              std::to_string(getpid()));
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    if (error) {
+        throw std::runtime_error("Cannot make the profile folder " + folder.string());
+    }
+    return folder;
+}
+
+/** Finds the function map that the build wrote beside the program, or an empty path. */
+std::filesystem::path find_function_map() {
+    std::error_code error;
+    auto map = std::filesystem::read_symlink("/proc/self/exe", error);
+    map += ".map";
+    if (error || !std::filesystem::is_regular_file(map, error)) {
+        (void)std::fprintf(stderr, "profile: no function map %s, so no function is timed\n",
+                           map.c_str());
+        return {};
+    }
+    return map;
+}
+} // namespace
+
+ProfileSession::ProfileSession(const std::filesystem::path &user_dir, const std::string &commit,
+                               uint64_t budget_ns)
+    : folder_(make_profile_folder(user_dir)) {
+    const auto map = find_function_map();
+    const MoTechProfilerConfig config = {.table = MOTECH_TABLE_HEADER(MoTechProfilerConfig),
+                                         .product = "dutyfree2000",
+                                         .commit = commit.c_str(),
+                                         .out_dir = folder_.c_str(),
+                                         .function_map = map.empty() ? nullptr : map.c_str(),
+                                         .budget_ns = budget_ns,
+                                         .verbosity = MOTECH_PROFILER_NORMAL,
+                                         .threads = kProfileThreads,
+                                         .spans = kProfileSpans,
+                                         .allocations = kProfileBlocks,
+                                         .trace_first = kProfileTraceFirst,
+                                         .trace_frames = kProfileTraceFields};
+    MoTechProfiler *profiler = nullptr;
+    int status = motech_profiler_create(&config, &profiler);
+    if (status == MOTECH_OK) {
+        status = motech_profile_bind(motech_profiler_api(profiler));
+        if (status != MOTECH_OK) {
+            (void)motech_profiler_close(profiler);
+        }
+    }
+    if (status != MOTECH_OK) {
+        throw std::runtime_error(std::string("Cannot start the profiler: ") +
+                                 motech_status_name(status));
+    }
+    g_profiler = profiler;
+    (void)std::fprintf(stderr, "profile: writing %s\n", folder_.c_str());
+}
+
+ProfileSession::~ProfileSession() {
+    (void)close_profile();
+}
+
+bool close_profile() {
+    MoTechProfiler *const profiler = std::exchange(g_profiler, nullptr);
+    if (!profiler) {
+        return true;
+    }
+    int status = motech_profile_unbind(motech_profiler_api(profiler));
+    const int closed = motech_profiler_close(profiler);
+    status = status == MOTECH_OK ? closed : status;
+    (void)std::fprintf(stderr, "profile: closed, %s\n", motech_status_name(status));
+    return status == MOTECH_OK;
+}
+#endif
 } // namespace dfs::sys

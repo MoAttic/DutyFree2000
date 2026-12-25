@@ -10,6 +10,7 @@
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_frame.h"
 #include "sys/sys_public.h"
+#include "sys/sys_telemetry.h"
 #include "sys/sys_time.h"
 #include <time.h>
 #if defined(_WIN32)
@@ -226,7 +227,9 @@ void idle_realtime(uint64_t span_ns) {
     const uint64_t idle_start = telemetry.on ? dfs::sys::monotonic_ns() : 0;
     IdleTime idle{telemetry, idle_start};
     // The guest clock here is the host clock plus offsets that do not move during the wait.
+    MOTECH_PROFILE_BEGIN(idle_zone, "Field Wait", MOTECH_PROFILE_TAG_ENGINE, MOTECH_PROFILE_WAIT);
     idle_with_gs_wake(dfs::sys::monotonic_ns() + span_ns);
+    MOTECH_PROFILE_END(idle_zone);
 }
 
 /** Moves the clock to the next event, sleeping in real time mode and skipping otherwise. */
@@ -312,6 +315,9 @@ void record_field_stats(uint64_t host_start, uint64_t audio_start) {
     if (g_frame_stats_limit > 1 && g_vblanks == g_frame_stats_limit) {
         report_frames();
         gs_stats(stderr);
+#if MOTECH_PROFILE
+        (void)dfs::sys::close_profile();
+#endif
         (void)std::fflush(stderr);
         std::_Exit(0);
     }
@@ -322,12 +328,16 @@ void deliver_field(uint32_t index, uint32_t owed) {
     auto &telemetry = dfs::sys::telemetry_counters();
     ++g_vblanks;
     const uint64_t host_start = dfs::sys::monotonic_ns();
+    MOTECH_PROFILE_BEGIN(show_zone, "Field Show", MOTECH_PROFILE_TAG_RENDER, MOTECH_PROFILE_CPU);
     gs_vblank(index + 1 == owed && !g_silent);
+    MOTECH_PROFILE_END(show_zone);
     if (k_vblank_hook) {
         k_vblank_hook();
     }
     const uint64_t audio_start = telemetry.on ? dfs::sys::monotonic_ns() : 0;
+    MOTECH_PROFILE_BEGIN(sound_zone, "Field Sound", MOTECH_PROFILE_TAG_AUDIO, MOTECH_PROFILE_CPU);
     audio_vblank(!g_silent);
+    MOTECH_PROFILE_END(sound_zone);
     if (g_frame_stats) {
         record_field_stats(host_start, audio_start);
     }
@@ -347,6 +357,8 @@ void pass_cpu([[maybe_unused]] Thread *from, Thread *to) {
     to->resume.release();
     from->wait();
 #else
+    // The host side runs on the own stack of its thread. The profiler keeps one list per stack.
+    MOTECH_PROFILE_STACK(to == &g_host ? nullptr : to);
     swapcontext(&from->uc, &to->uc);
 #endif
 }

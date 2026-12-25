@@ -1,0 +1,18 @@
+# Functions that a profile build never times on their own. Each runs once for a guest instruction, a
+# pixel or a texel, so a timer in it would cost more than the work. Its time counts for its caller.
+# The names are those of the linker.
+[never]
+fun:_ZN12_GLOBAL__N_13Cpu7executeE*
+fun:_ZN12_GLOBAL__N_13Cpu7specialE*
+fun:_ZN12_GLOBAL__N_13Cpu4cop0E*
+fun:_ZN12_GLOBAL__N_13Cpu4cop1E*
+fun:_ZN12_GLOBAL__N_13Cpu4cop2E*
+fun:_ZN12_GLOBAL__N_13Cpu3mmiE*
+fun:_ZN12_GLOBAL__N_13Cpu5mergeI*
+fun:fetch
+fun:shade
+fun:pick_level
+fun:attributes_at
+fun:_Z7gs_lane*
+fun:_Z11gs_px_store*
+fun:_Z10gs_px_read*

@@ -8,6 +8,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+extern "C" {
+#include <motech/profiler.h>
+}
 
 namespace dfs::sys {
 /** The name of the report file inside the user folder. */
@@ -31,4 +34,38 @@ std::filesystem::path telemetry_path(const std::filesystem::path &user_dir);
  *  true when a file was written and false when the option is off or the write failed. */
 [[nodiscard]] bool write_telemetry_if_enabled(const FrameTelemetry &telemetry, uint64_t period_ns,
                                               const std::filesystem::path &user_dir);
+
+#if MOTECH_PROFILE
+/** The start of the name of the folder that holds the profile of one run. */
+inline constexpr const char *kProfileFolderName = "profile-";
+
+/** Profiles the process from here to the end of the scope: the zones of the engine and the game,
+ *  the functions, the heap and the draws. Only a build with the profiler has it. */
+class ProfileSession {
+  public:
+    /** Starts the profile of a run in a new folder below the user folder. The budget is the time of
+     *  one field in nanoseconds, and a field over it writes its zones. Throws std::runtime_error
+     *  when the profiler refuses. Without the function map beside the program it says so and times
+     *  no function. */
+    ProfileSession(const std::filesystem::path &user_dir, const std::string &commit,
+                   uint64_t budget_ns);
+    /** Ends the profile unless close_profile did. */
+    ~ProfileSession();
+    ProfileSession(const ProfileSession &) = delete;
+    ProfileSession &operator=(const ProfileSession &) = delete;
+
+    /** The folder of the files. */
+    const std::filesystem::path &folder() const {
+        return folder_;
+    }
+
+  private:
+    std::filesystem::path folder_;
+};
+
+/** Writes the totals of the profile and closes its files. A run that leaves without unwinding calls
+ *  this first. Returns false when the profiler lost a sample or a write, which it also reports.
+ *  True when no profile runs. */
+bool close_profile();
+#endif
 } // namespace dfs::sys
