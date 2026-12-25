@@ -89,6 +89,37 @@ void FrameProfile::report(std::FILE *out, const char *label) const {
         wide(w.max / kNsPerMicrosecond));
 }
 
+/** See the header: fills the interval and takes the oldest slot. */
+bool FrameRing::push(FrameRecord record) noexcept {
+    record.interval_ns = last_at_ && record.at_ns > last_at_ ? record.at_ns - last_at_ : 0;
+    last_at_ = record.at_ns;
+    records_[size_t(frames_ % kFrameRingSize)] = record;
+    ++frames_;
+    const bool spike = record.interval_ns > kSpikeIntervalNs;
+    spikes_ += uint64_t(spike);
+    return spike;
+}
+
+/** See the header: one summary line of the held frames. */
+void FrameRing::report(std::FILE *out) const {
+    std::vector<uint64_t> intervals, gpu;
+    uint64_t calls = 0;
+    for (size_t i = 0; i < size(); ++i) {
+        const FrameRecord &r = at(i);
+        if (r.interval_ns) {
+            intervals.push_back(r.interval_ns);
+        }
+        gpu.push_back(r.gpu_ns);
+        calls += r.draw_calls;
+    }
+    const FrameStats i = frame_stats(std::move(intervals)), g = frame_stats(std::move(gpu));
+    (void)std::fprintf(out,
+                       "present: frames=%llu spikes=%llu interval_ms p50=%.3f p99=%.3f max=%.3f "
+                       "gpu_ms p99=%.3f draw_calls_per_frame=%llu\n",
+                       wide(frames_), wide(spikes_), to_ms(i.p50), to_ms(i.p99), to_ms(i.max),
+                       to_ms(g.p99), wide(size() ? calls / size() : 0));
+}
+
 /** See the header: the process wide telemetry totals. */
 TelemetryCounters &telemetry_counters() {
     static TelemetryCounters counters;

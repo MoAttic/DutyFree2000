@@ -138,6 +138,15 @@ std::vector<uint32_t> pick(std::span<const uint32_t> pixels, size_t width,
     return out;
 }
 
+/** True when two keys plan the same pipelines. */
+bool same_key(const PlanKey &a, const PlanKey &b) {
+    const bool target = a.fpsm == b.fpsm && a.fbmask == b.fbmask && a.zmsk == b.zmsk;
+    const bool scissor = a.scissor.x == b.scissor.x && a.scissor.y == b.scissor.y &&
+                         a.scissor.w == b.scissor.w && a.scissor.h == b.scissor.h;
+    const bool texture = a.textured == b.textured && sys::gpu_same_sampler(a.sampler, b.sampler);
+    return target && scissor && texture && a.strongest == b.strongest && a.state == b.state;
+}
+
 /** The half of a GS row by which the second field of a frame is drawn higher. */
 constexpr float kFieldShift = 0.5f;
 
@@ -620,6 +629,32 @@ void Bridge::record(const GsDraw &draw, const PipelinePlan &plan) {
     }
 }
 
+/** Gives the plan of a draw, from the cache when nothing it reads changed. */
+const CachedPlan &Bridge::plan_of(const GsDraw &draw, sys::Rect scissor,
+                                  const MoTechGpuSampler *sampler, float strongest) {
+    const PlanKey key{draw.state,
+                      draw.target.fpsm,
+                      draw.target.fbmask,
+                      draw.target.zmsk,
+                      scissor,
+                      sampler != nullptr,
+                      sampler ? *sampler : MoTechGpuSampler{},
+                      strongest};
+    for (const CachedPlan &entry : plans_) {
+        if (entry.used && same_key(entry.key, key)) {
+            ++counters.plan_hits;
+            return entry;
+        }
+    }
+    Unsupported lost;
+    const PipelinePlan plan = plan_pipeline(draw, scissor, sampler, strongest, lost);
+    CachedPlan &slot = plans_[next_plan_];
+    next_plan_ = (next_plan_ + 1) % plans_.size();
+    slot = {key, plan, lost, true};
+    ++counters.plan_misses;
+    return slot;
+}
+
 /** Records one primitive. */
 void Bridge::draw(const GsDraw &draw) {
     sync();
@@ -642,13 +677,12 @@ void Bridge::draw(const GsDraw &draw) {
     // The scale is final here, since the target and the texture have their sizes.
     const sys::Rect scissor = scissor_rect(draw.target, scale_);
     if (scissor.w > 0 && scissor.h > 0) {
-        Unsupported lost;
-        const PipelinePlan plan = plan_pipeline(draw, scissor, textured ? &sampler : nullptr,
-                                                strongest_alpha(draw, textured, alpha), lost);
-        count_lost(counters, lost);
+        const CachedPlan &cached = plan_of(draw, scissor, textured ? &sampler : nullptr,
+                                           strongest_alpha(draw, textured, alpha));
+        count_lost(counters, cached.lost);
         begin_pass(rec);
         const bool lifted = fields_ && draw.target.half_row && scale_.above(kWovenScale);
-        record(lifted ? lowered(draw) : draw, plan);
+        record(lifted ? lowered(draw) : draw, cached.plan);
     }
     ++rec.version;
     if (draw.state.zte) {
@@ -819,6 +853,8 @@ void Bridge::reset() {
     pending_.clear();
     flush_list();
     counters = {};
+    plans_ = {};
+    next_plan_ = 0;
     shown_ = {};
     reserved_ = {0, 0};
     fields_ = false;
@@ -911,6 +947,12 @@ void gs_gpu_report(std::FILE *out) {
                        "clears %llu passes %llu lists %llu\n",
                        U(c.draws), U(c.sprites), U(c.triangles), U(c.points_lines),
                        U(c.native_draws), U(c.clears), U(c.passes), U(c.lists));
+    const sys::GpuCounters device = sys::gpu_counters();
+    (void)std::fprintf(out,
+                       "gs gpu: draw calls %llu vertices %llu state changes %llu plan hits %llu "
+                       "plan misses %llu\n",
+                       U(device.draw_calls), U(device.vertices), U(device.state_changes),
+                       U(c.plan_hits), U(c.plan_misses));
     (void)std::fprintf(out,
                        "gs gpu: uploads %llu (%llu bytes) target uploads %llu copies %llu "
                        "readbacks %llu bright %llu\n",

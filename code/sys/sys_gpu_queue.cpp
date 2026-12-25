@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_gpu.h"
+#include "sys_presenter.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <deque>
+#include <exception>
 #include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace dfs::sys {
@@ -28,6 +32,7 @@ struct GpuQueue {
     std::atomic<int> surface_side{kGpuAssumedSide};
     std::atomic<void (*)()> wait_hook{nullptr};
     std::atomic<void (*)()> enqueue_hook{nullptr};
+    std::atomic<uint64_t> passes{0}, draw_calls{0}, vertices{0}, state_changes{0};
 };
 
 /** The one queue of the process. */
@@ -54,6 +59,49 @@ void note_targets(std::map<uint32_t, Size> &targets, const GpuList &list) {
             targets.erase(t.target);
         }
     }
+}
+
+/** True when a draw shares the GL call that ends at a vertex with a pipeline. */
+bool joins(const MoTechGpuPipeline &call, uint32_t end, const MoTechGpuDraw &next) {
+    return next.first_vertex == end && gpu_same_pipeline(call, next.pipeline);
+}
+
+/** Adds the passes of a replayed list to the totals, with the calls the GL backend makes. */
+void count_list(GpuQueue &q, const GpuList &list) {
+    const MoTechGpuPipeline *last = nullptr;
+    for (const MoTechGpuCommand &c : list.commands()) {
+        if (c.kind != MOTECH_GPU_PASS) {
+            continue;
+        }
+        const std::span<const MoTechGpuDraw> draws(c.as.pass.draws, c.as.pass.draw_count);
+        uint64_t vertices = 0, changes = 0;
+        const MoTechGpuPipeline *call = nullptr;
+        uint32_t end = 0;
+        for (const MoTechGpuDraw &draw : draws) {
+            vertices += draw.vertex_count;
+            if (!call || !joins(*call, end, draw)) {
+                changes += uint64_t(!last || !gpu_same_pipeline(*last, draw.pipeline));
+                call = last = &draw.pipeline;
+            }
+            end = draw.first_vertex + draw.vertex_count;
+        }
+        q.passes.fetch_add(1, std::memory_order_relaxed);
+        q.draw_calls.fetch_add(gpu_call_count(draws), std::memory_order_relaxed);
+        q.vertices.fetch_add(vertices, std::memory_order_relaxed);
+        q.state_changes.fetch_add(changes, std::memory_order_relaxed);
+    }
+}
+
+/** Adds the calls of one show: the display strip and one call for each overlay run. */
+void count_show(GpuQueue &q, const MoTechGpuShow &show) {
+    constexpr uint64_t kStripVertices = 4, kQuadVertices = 6;
+    const bool strip = show.target != MOTECH_GPU_NO_NAME;
+    uint64_t vertices = strip ? kStripVertices : 0;
+    for (size_t i = 0; i < show.overlay_count; ++i) {
+        vertices += show.overlay[i].quad_count * kQuadVertices;
+    }
+    q.draw_calls.fetch_add((strip ? 1u : 0u) + show.overlay_count, std::memory_order_relaxed);
+    q.vertices.fetch_add(vertices, std::memory_order_relaxed);
 }
 
 /** Scales the source of a display that was recorded before its target changed scale. The widths of
@@ -256,6 +304,7 @@ size_t gpu_service(const MoTechGpuApi &device) {
         const MoTechGpuList table = list.table();
         require(device, device.replay(device.self, &table), "replay a list");
         note_targets(q.targets, list);
+        count_list(q, list);
         q.pending.fetch_sub(1, std::memory_order_acq_rel);
         ++ran;
     }
@@ -318,6 +367,78 @@ void gpu_show(const MoTechGpuApi &device, const GpuDisplay &display, Size output
         show.overlay_count = runs.size();
     }
     require(device, device.show(device.self, &show), "show a display");
+    count_show(queue(), show);
+}
+
+/** Looks the name up among the targets of the replayed lists. */
+bool gpu_has_target(uint32_t name) {
+    auto &q = queue();
+    const std::lock_guard serving(q.service);
+    return q.targets.contains(name);
+}
+
+/** Compares every field of two samplers. */
+bool gpu_same_sampler(const MoTechGpuSampler &a, const MoTechGpuSampler &b) {
+    const bool modes = a.texture == b.texture && a.linear == b.linear &&
+                       a.mip_linear == b.mip_linear && a.wrap_u == b.wrap_u &&
+                       a.wrap_v == b.wrap_v && a.function == b.function &&
+                       a.alpha_from_texture == b.alpha_from_texture;
+    const bool limits =
+        a.min_u == b.min_u && a.max_u == b.max_u && a.min_v == b.min_v && a.max_v == b.max_v;
+    return modes && limits && a.lod_bias == b.lod_bias && a.uv_scale == b.uv_scale;
+}
+
+namespace {
+/** True when two blends combine alike. */
+bool same_blend(const MoTechGpuBlend &a, const MoTechGpuBlend &b) {
+    return a.enabled == b.enabled && a.equation == b.equation && a.source == b.source &&
+           a.destination == b.destination && a.constant == b.constant &&
+           a.source_scale == b.source_scale;
+}
+
+/** True when two pipelines run the same tests and write the same channels and pixels. */
+bool same_tests(const MoTechGpuPipeline &a, const MoTechGpuPipeline &b) {
+    const bool alpha = a.alpha_test == b.alpha_test && a.alpha_compare == b.alpha_compare &&
+                       a.alpha_reference == b.alpha_reference && a.force_alpha == b.force_alpha;
+    const bool depth = a.depth_test == b.depth_test && a.depth_compare == b.depth_compare &&
+                       a.depth_write == b.depth_write;
+    const bool pixels = a.scissor.x == b.scissor.x && a.scissor.y == b.scissor.y &&
+                        a.scissor.width == b.scissor.width && a.scissor.height == b.scissor.height;
+    return alpha && depth && pixels && a.color_mask == b.color_mask;
+}
+} // namespace
+
+/** Compares two pipelines the way the GL backend does. */
+bool gpu_same_pipeline(const MoTechGpuPipeline &a, const MoTechGpuPipeline &b) {
+    const bool fog = a.fog == b.fog && a.fog_color[0] == b.fog_color[0] &&
+                     a.fog_color[1] == b.fog_color[1] && a.fog_color[2] == b.fog_color[2];
+    const bool texture =
+        a.textured == b.textured && (!a.textured || gpu_same_sampler(a.sampler, b.sampler));
+    return a.space == b.space && a.one == b.one && fog && texture && same_tests(a, b) &&
+           same_blend(a.blend, b.blend);
+}
+
+/** Walks the draws and counts the calls. A call without a vertex is not made. */
+size_t gpu_call_count(std::span<const MoTechGpuDraw> draws) {
+    size_t calls = 0;
+    for (size_t i = 0; i < draws.size();) {
+        const MoTechGpuDraw &first = draws[i];
+        uint32_t count = first.vertex_count;
+        for (++i; i < draws.size() && joins(first.pipeline, first.first_vertex + count, draws[i]);
+             ++i) {
+            count += draws[i].vertex_count;
+        }
+        calls += size_t(count > 0);
+    }
+    return calls;
+}
+
+/** Reads the totals. */
+GpuCounters gpu_counters() {
+    const auto &q = queue();
+    return {q.passes.load(std::memory_order_relaxed), q.draw_calls.load(std::memory_order_relaxed),
+            q.vertices.load(std::memory_order_relaxed),
+            q.state_changes.load(std::memory_order_relaxed)};
 }
 
 /** Reads the timer of the device. */
@@ -351,5 +472,237 @@ void gpu_run_wait_hook() {
 /** Stores the hook that wakes a sleeping device thread after an enqueue. */
 void set_gpu_enqueue_hook(void (*hook)()) {
     queue().enqueue_hook.store(hook, std::memory_order_release);
+}
+
+namespace {
+/** The least time between two spike lines, so a run of slow frames does not flood the log. */
+constexpr uint64_t kSpikeLogNs = 1'000'000'000;
+constexpr double kNsPerMs = 1e6;
+
+/** One frame on its way to the presenter thread. */
+struct Frame {
+    GpuDisplay display;
+    Presentation placement{};
+    OverlayFrame overlay;
+    bool has_overlay = false;
+    Size output{0, 0};
+};
+} // namespace
+
+/** Everything the two threads share, under one lock that nobody holds across device work. */
+struct PresenterThread::Impl {
+    mutable std::mutex lock;
+    std::condition_variable wake, done;
+    Frame pending;
+    uint64_t submitted = 0;
+    const std::function<void()> *call = nullptr;
+    bool ready = false, stopping = false;
+    std::exception_ptr failed;
+    uint64_t shown = 0;
+    std::optional<uint64_t> gpu_ns;
+    FrameRing ring;
+    std::thread thread;
+
+    /** Opens the device and serves it until the stop. */
+    void run(const Open &open);
+    /** Shows one frame and records its timing. */
+    void show(PresentDevice &device, Frame &frame);
+
+    GpuCounters counted{};  /**< The totals at the frame before. Presenter thread only. */
+    uint64_t logged_at = 0; /**< When a spike was last printed. Presenter thread only. */
+};
+
+/** Serves the device: a call first, then the queued lists, then the newest frame. */
+void PresenterThread::Impl::run(const Open &open) {
+    std::unique_ptr<PresentDevice> device;
+    try {
+        device = open();
+        gpu_note_limits(device->api());
+    } catch (...) {
+        const std::lock_guard guard(lock);
+        failed = std::current_exception();
+        ready = true;
+        done.notify_all();
+        return;
+    }
+    std::unique_lock guard(lock);
+    ready = true;
+    done.notify_all();
+    Frame frame;
+    uint64_t taken = 0;
+    for (;;) {
+        wake.wait(guard,
+                  [&] { return stopping || call || submitted != taken || gpu_pending() > 0; });
+        if (stopping) {
+            break;
+        }
+        const std::function<void()> *work = call;
+        const bool fresh = submitted != taken;
+        if (fresh) {
+            // The swap hands the quad storage back to the slot, so a steady overlay allocates
+            // nothing.
+            frame.display = pending.display;
+            frame.placement = pending.placement;
+            frame.output = pending.output;
+            frame.has_overlay = pending.has_overlay;
+            frame.overlay.design = pending.overlay.design;
+            frame.overlay.runs.swap(pending.overlay.runs);
+            taken = submitted;
+        }
+        guard.unlock();
+        if (work) {
+            (*work)();
+            guard.lock();
+            call = nullptr;
+            done.notify_all();
+            guard.unlock();
+        }
+        // The lists of a frame were queued before the frame was handed over, so they run first.
+        (void)gpu_service(device->api());
+        if (fresh) {
+            show(*device, frame);
+        }
+        guard.lock();
+    }
+    call = nullptr;
+    done.notify_all();
+}
+
+/** Shows the frame unless a later list already dropped its target. */
+void PresenterThread::Impl::show(PresentDevice &device, Frame &frame) {
+    GpuDisplay &display = frame.display;
+    if (display.target != MOTECH_GPU_NO_NAME && !gpu_has_target(display.target)) {
+        return;
+    }
+    if (display.other_field != MOTECH_GPU_NO_NAME && !gpu_has_target(display.other_field)) {
+        display.other_field = MOTECH_GPU_NO_NAME;
+    }
+    const uint64_t start = monotonic_ns();
+    device.show(display, frame.output, frame.placement,
+                frame.has_overlay ? &frame.overlay : nullptr);
+    const uint64_t end = monotonic_ns();
+    const std::optional<uint64_t> gpu = gpu_time(device.api());
+    const GpuCounters now = gpu_counters();
+    FrameRecord record;
+    record.at_ns = end;
+    record.work_ns = end - start;
+    record.gpu_ns = gpu.value_or(0);
+    record.draw_calls = uint32_t(now.draw_calls - counted.draw_calls);
+    record.vertices = uint32_t(now.vertices - counted.vertices);
+    record.state_changes = uint32_t(now.state_changes - counted.state_changes);
+    record.passes = uint32_t(now.passes - counted.passes);
+    counted = now;
+    bool spike = false;
+    uint64_t interval = 0, spikes = 0;
+    {
+        const std::lock_guard guard(lock);
+        gpu_ns = gpu;
+        ++shown;
+        spike = ring.push(record);
+        interval = ring.at(ring.size() - 1).interval_ns;
+        spikes = ring.spikes();
+    }
+    if (spike && end - logged_at >= kSpikeLogNs) {
+        logged_at = end;
+        (void)std::fprintf(stderr,
+                           "present: spike interval_ms=%.3f work_ms=%.3f gpu_ms=%.3f "
+                           "draw_calls=%u vertices=%u state_changes=%u passes=%u spikes=%llu\n",
+                           double(interval) / kNsPerMs, double(record.work_ns) / kNsPerMs,
+                           double(record.gpu_ns) / kNsPerMs, record.draw_calls, record.vertices,
+                           record.state_changes, record.passes,
+                           static_cast<unsigned long long>(spikes));
+    }
+}
+
+/** Starts the thread and waits for the device. */
+PresenterThread::PresenterThread(Open open) : impl_(std::make_unique<Impl>()) {
+    Impl &p = *impl_;
+    p.thread = std::thread([&p, make = std::move(open)] { p.run(make); });
+    std::unique_lock guard(p.lock);
+    p.done.wait(guard, [&] { return p.ready; });
+    if (p.failed) {
+        guard.unlock();
+        p.thread.join();
+        std::rethrow_exception(p.failed);
+    }
+}
+
+/** Joins before the shared state goes. */
+PresenterThread::~PresenterThread() {
+    stop();
+}
+
+/** Puts the frame into the slot, over whatever nobody took. */
+void PresenterThread::submit(const GpuDisplay &display, Size output, Presentation placement,
+                             const OverlayFrame *overlay) {
+    Impl &p = *impl_;
+    {
+        const std::lock_guard guard(p.lock);
+        p.pending.display = display;
+        p.pending.output = output;
+        p.pending.placement = placement;
+        p.pending.has_overlay = overlay != nullptr;
+        if (overlay) {
+            // The quads are copied. The texels stay with the registry, which keeps them.
+            p.pending.overlay = *overlay;
+        }
+        ++p.submitted;
+    }
+    p.wake.notify_one();
+}
+
+/** The lock closes the window between the thread looking for work and going to sleep. */
+void PresenterThread::wake() {
+    {
+        const std::lock_guard guard(impl_->lock);
+    }
+    impl_->wake.notify_one();
+}
+
+/** Hands the call over and sleeps until it ran. */
+void PresenterThread::call(const std::function<void()> &work) {
+    Impl &p = *impl_;
+    std::unique_lock guard(p.lock);
+    p.done.wait(guard, [&] { return !p.call; });
+    if (p.stopping) {
+        throw std::logic_error("The presenter thread has stopped");
+    }
+    p.call = &work;
+    p.wake.notify_one();
+    p.done.wait(guard, [&] { return p.call != &work; });
+}
+
+/** Asks the thread to end and joins it. A second stop does nothing. */
+void PresenterThread::stop() {
+    Impl &p = *impl_;
+    {
+        const std::lock_guard guard(p.lock);
+        p.stopping = true;
+    }
+    p.wake.notify_one();
+    if (p.thread.joinable()) {
+        p.thread.join();
+        if (telemetry_counters().on) {
+            p.ring.report(stderr);
+        }
+    }
+}
+
+/** Reads the count under the lock. */
+uint64_t PresenterThread::shown() const {
+    const std::lock_guard guard(impl_->lock);
+    return impl_->shown;
+}
+
+/** Reads the last GPU time under the lock. */
+std::optional<uint64_t> PresenterThread::gpu_ns() const {
+    const std::lock_guard guard(impl_->lock);
+    return impl_->gpu_ns;
+}
+
+/** Copies the ring under the lock. */
+FrameRing PresenterThread::frames() const {
+    const std::lock_guard guard(impl_->lock);
+    return impl_->ring;
 }
 } // namespace dfs::sys

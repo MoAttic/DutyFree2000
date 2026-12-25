@@ -4,6 +4,7 @@
 #include "r_gs_gpu_bridge.h"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 
@@ -217,6 +218,33 @@ float finite(float value) {
     }
     return std::signbit(value) ? std::numeric_limits<float>::lowest()
                                : std::numeric_limits<float>::max();
+}
+
+/** True when a factor reads the constant of the blend. */
+bool reads_constant(uint32_t factor) {
+    return factor == MOTECH_GPU_FACTOR_CONSTANT || factor == MOTECH_GPU_FACTOR_ONE_MINUS_CONSTANT;
+}
+
+/** True when a wrap mode reads the region bounds of the sampler. */
+bool reads_region(uint32_t wrap) {
+    return wrap == MOTECH_GPU_WRAP_REGION_CLAMP || wrap == MOTECH_GPU_WRAP_REGION_REPEAT;
+}
+
+/** Clears what no stage of the pipeline reads. The guest leaves old values in FIX, FOGCOL and
+ *  CLAMP, and the device would make a new call for each although the picture is the same. */
+void drop_unread(MoTechGpuPipeline &p) {
+    if (!reads_constant(p.blend.source) && !reads_constant(p.blend.destination)) {
+        p.blend.constant = 0.0f;
+    }
+    if (!p.fog) {
+        std::fill(std::begin(p.fog_color), std::end(p.fog_color), 0.0f);
+    }
+    if (p.textured && !reads_region(p.sampler.wrap_u)) {
+        p.sampler.min_u = p.sampler.max_u = 0;
+    }
+    if (p.textured && !reads_region(p.sampler.wrap_v)) {
+        p.sampler.min_v = p.sampler.max_v = 0;
+    }
 }
 
 /** Checks the vertex count of a primitive against its kind. */
@@ -525,6 +553,7 @@ PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const MoTechGp
     p.fog_color[1] = fog_channel(state.fogcol, kGreenShift);
     p.fog_color[2] = fog_channel(state.fogcol, kBlueShift);
     p.force_alpha = state.fba;
+    drop_unread(p);
     if (p.alpha_test && state.afail != kAfailKeep) {
         if (state.afail < kAfailKeep || state.afail > kAfailRgbOnly) {
             throw std::invalid_argument("TEST AFAIL names a reserved mode");

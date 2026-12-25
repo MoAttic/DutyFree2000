@@ -697,6 +697,43 @@ void pending_clear() {
     CHECK(!gs_gpu_target_covers(0, 0x2000, 10, {64, 64}));
 }
 
+/** Sprites that differ only in registers no stage reads share one GL call. The same draws with the
+ *  old registers left in their pipelines take a call each. A state seen before is not planned
+ *  again. */
+void calls_and_plans() {
+    constexpr uint32_t kSprites = 100;
+    fresh();
+    const GsTarget t = make_target();
+    GsPixelState s = plain();
+    s.abe = true;
+    s.ab_a = kCs, s.ab_b = kCd, s.ab_c = kAs, s.ab_d = kCd;
+    const sys::GpuCounters before = sys::gpu_counters();
+    for (uint32_t i = 0; i < kSprites; ++i) {
+        s.fogcol = i;   // fog is off
+        s.fix = int(i); // C is the source alpha
+        gs_gpu_draw(sprite(t, float(i), 1, float(i + 4), 9, s));
+    }
+    (void)show_field(t, 640, 448);
+    const uint64_t calls = sys::gpu_counters().draw_calls - before.draw_calls;
+    const auto recorded = g_record.draws();
+    CHECK(recorded.size() == kSprites && calls == 1);
+    std::vector<MoTechGpuDraw> unread;
+    for (uint32_t i = 0; i < recorded.size(); ++i) {
+        MoTechGpuPipeline p = recorded[i].pipeline;
+        CHECK(p.blend.constant == 0.0f && p.fog_color[0] == 0.0f);
+        p.blend.constant = float(i) / 128.0f;
+        unread.push_back({p, i * 6, 6});
+    }
+    CHECK(sys::gpu_call_count(unread) == kSprites);
+    CHECK(gs_gpu_counters().plan_misses == kSprites && gs_gpu_counters().plan_hits == 0);
+    for (uint32_t i = 0; i < kSprites; ++i) {
+        gs_gpu_draw(sprite(t, float(i), 1, float(i + 4), 9, s));
+    }
+    CHECK(gs_gpu_counters().plan_misses == kSprites && gs_gpu_counters().plan_hits == kSprites);
+    std::printf("draw calls for %u sprites: %zu with unread registers kept, %llu without\n",
+                kSprites, sys::gpu_call_count(unread), static_cast<unsigned long long>(calls));
+}
+
 /** One list per tick whatever the present rate, and the shows follow the rate. */
 void rates() {
     constexpr int kTicks = 60;
@@ -749,6 +786,7 @@ int test_main() {
     depth_alias();
     pending_clear();
     rates();
+    calls_and_plans();
     g_device = nullptr;
     sys::set_gpu_enqueue_hook(nullptr);
     std::printf("gs gpu bridge ok\n");

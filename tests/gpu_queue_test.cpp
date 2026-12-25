@@ -4,6 +4,7 @@
 #include "dfs_check.h"
 #include "fakes/fake_gpu.h"
 #include "fakes/soft_gpu.h"
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -180,6 +181,94 @@ void pixels_on_screen() {
     CHECK(soft.show(display, {16, 16}, {}, &frame) == first);
 }
 
+/** Eight overlapping sprites of one blend with a depth test and write, recorded once as a draw for
+ *  each and once as one draw over the same vertices. */
+void queue_run(uint32_t name, bool joined) {
+    constexpr uint32_t kSprites = 8, kCorners = 6;
+    std::vector<MoTechGpuVertex> vertices;
+    for (uint32_t i = 0; i < kSprites; ++i) {
+        const float a = float(i * 3), b = a + 9, z = float(1 + (i * 5) % 7) / 8.0f;
+        const float red = float(i) / 8.0f;
+        for (const auto &[x, y] : {std::pair{a, a}, std::pair{b, a}, std::pair{a, b},
+                                   std::pair{b, a}, std::pair{b, b}, std::pair{a, b}}) {
+            vertices.push_back({x, y, z, 1, 0, 0, 1, red, 1 - red, 0.5f, 0.5f, 1});
+        }
+    }
+    MoTechGpuPipeline p{};
+    p.space = MOTECH_GPU_SPACE_TARGET;
+    p.one = 1;
+    p.blend = {1,
+               MOTECH_GPU_BLEND_ADD,
+               MOTECH_GPU_FACTOR_SOURCE_ALPHA,
+               MOTECH_GPU_FACTOR_ONE_MINUS_SOURCE_ALPHA,
+               0,
+               1};
+    p.alpha_compare = MOTECH_GPU_COMPARE_ALWAYS;
+    p.depth_test = p.depth_write = 1;
+    p.depth_compare = MOTECH_GPU_COMPARE_GREATER_EQUAL;
+    p.color_mask = 15;
+    sys::GpuList list;
+    list.create_target(name, {32, 32}, true);
+    const uint32_t first = list.add_vertices(vertices);
+    std::vector<MoTechGpuDraw> draws;
+    if (joined) {
+        draws.push_back({p, first, kSprites * kCorners});
+    } else {
+        for (uint32_t i = 0; i < kSprites; ++i) {
+            draws.push_back({p, first + i * kCorners, kCorners});
+        }
+    }
+    MoTechGpuPassCommand pass{};
+    pass.color = pass.depth = name;
+    pass.clears_color = pass.clears_depth = 1;
+    pass.clear_color = kBlack;
+    list.pass(pass, std::move(draws));
+    sys::gpu_enqueue(std::move(list));
+}
+
+/** A joined run draws the pixels of the unjoined one, on the target and in outputs no display has,
+ *  and both count as the one GL call the backend makes. */
+void joined_runs_match() {
+    test::SoftGpu soft;
+    g_api = &soft.api();
+    sys::set_gpu_enqueue_hook(serve);
+    const sys::GpuCounters start = sys::gpu_counters();
+    queue_run(11, false);
+    const sys::GpuCounters apart = sys::gpu_counters();
+    queue_run(12, true);
+    const sys::GpuCounters together = sys::gpu_counters();
+    CHECK(apart.draw_calls - start.draw_calls == 1 && together.draw_calls - apart.draw_calls == 1);
+    CHECK(apart.vertices - start.vertices == 48 && together.vertices - apart.vertices == 48);
+    CHECK(apart.passes - start.passes == 1 && apart.state_changes - start.state_changes == 1);
+    CHECK(sys::gpu_has_target(11) && !sys::gpu_has_target(13));
+    const auto unjoined = sys::gpu_readback(11, {0, 0, 32, 32});
+    CHECK(unjoined == sys::gpu_readback(12, {0, 0, 32, 32}));
+    CHECK(std::count(unjoined.begin(), unjoined.end(), kBlack) < 32 * 32 - 200);
+    sys::set_gpu_enqueue_hook(nullptr);
+    sys::GpuDisplay a, b;
+    a.target = 11;
+    b.target = 12;
+    a.source = b.source = {0, 0, 32, 32};
+    for (const sys::Size out : {sys::Size{20000, 10984}, {1337, 777}, {419, 1999}}) {
+        const sys::Rect part{out.w / 3, out.h / 3, 64, 64};
+        CHECK(soft.show(a, out, part) == soft.show(b, out, part));
+    }
+}
+
+/** A difference in anything the backend reads ends the call, and nothing it skips does. */
+void calls_follow_the_pipeline() {
+    MoTechGpuPipeline p{};
+    MoTechGpuPipeline other = p;
+    other.sampler.texture = 9; // not read without a texture
+    CHECK(sys::gpu_same_pipeline(p, other));
+    other.textured = 1;
+    CHECK(!sys::gpu_same_pipeline(p, other));
+    other = p;
+    other.depth_write = 1;
+    const MoTechGpuDraw run[] = {{p, 0, 3}, {p, 3, 3}, {other, 6, 3}, {p, 9, 3}, {p, 15, 3}};
+    CHECK(sys::gpu_call_count(run) == 4);
+}
+
 /** Text keeps a sharp edge at every size: more ink than edge, on a picture of any size. */
 void text_is_sharp() {
     std::vector<uint32_t> texels(size_t(MOTECH_FONT_ATLAS_W) * MOTECH_FONT_ATLAS_H);
@@ -225,5 +314,7 @@ int main() {
     limits_are_noted();
     pixels_on_screen();
     text_is_sharp();
+    joined_runs_match();
+    calls_follow_the_pipeline();
     return test_finish();
 }

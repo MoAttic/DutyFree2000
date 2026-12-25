@@ -45,6 +45,7 @@ struct GsPixelState {
     bool ate, zte, date, datm, abe, pabe, fge, colclamp, fba;
     int atst, aref, afail, ztst, ab_a, ab_b, ab_c, ab_d, fix;
     uint32_t fogcol;
+    bool operator==(const GsPixelState &) const = default;
 };
 /** The texture of a draw: one registered lift per mip level, or none when the texture pages sit
  *  on a live target, which the bridge then samples through a target copy. */
@@ -84,6 +85,8 @@ struct GsGpuCounters {
     uint64_t bright;
     uint64_t unsupported_blend, unsupported_mask, unsupported_date, unsupported_pabe,
         unsupported_colclamp, unsupported_alias, unsupported_texture;
+    /** Draws whose pipelines came from the plan cache, and draws that had to plan them. */
+    uint64_t plan_hits, plan_misses;
 };
 
 /** Sets the internal resolution of the targets over GS pixels, from the next draw on. The bridge

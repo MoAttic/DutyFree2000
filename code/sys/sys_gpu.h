@@ -109,6 +109,28 @@ enum class GpuWait { Sleep, Serve };
 std::vector<uint32_t> gpu_readback(uint32_t target, Rect rect, GpuWait wait = GpuWait::Sleep);
 /** Counts the lists queued and not yet replayed, for the telemetry and the tests. */
 size_t gpu_pending();
+/** Says whether the replayed lists left a target of the name on the device. Any thread. */
+bool gpu_has_target(uint32_t name);
+
+/** True when two samplers read one texture alike, field by field. */
+bool gpu_same_sampler(const MoTechGpuSampler &a, const MoTechGpuSampler &b);
+/** True when two pipelines draw alike, so the GL backend joins neighbors with adjoining vertices
+ *  into one call. It compares what the backend compares, and an untextured sampler is not read. */
+bool gpu_same_pipeline(const MoTechGpuPipeline &a, const MoTechGpuPipeline &b);
+/** Counts the GL calls the draws of one pass take: a draw shares the call of the one before when
+ *  their pipelines are alike and its vertices follow. Order never changes, so blending and depth
+ *  writes come out as recorded. */
+size_t gpu_call_count(std::span<const MoTechGpuDraw> draws);
+
+/** Running totals of the work handed to the device since the process started. */
+struct GpuCounters {
+    uint64_t passes = 0;        /**< Passes replayed. */
+    uint64_t draw_calls = 0;    /**< GL draw calls of the passes and the shows. */
+    uint64_t vertices = 0;      /**< Vertices of those calls. */
+    uint64_t state_changes = 0; /**< Calls whose pipeline differs from the call before. */
+};
+/** Reads the totals. Any thread. */
+GpuCounters gpu_counters();
 
 /** Shows a display in an output, placed, filtered and dimmed by the presentation, with the overlay
  *  over it. Device thread only. An output without pixels shows nothing. A display from before a
@@ -128,8 +150,8 @@ using GlDevice = std::unique_ptr<MoTechGpuGl, GlDeviceDelete>;
 /** Creates the GL device in the current context, failing fast with the reason of MoTech. */
 GlDevice create_gl_device(const MoTechGlHost &host);
 
-/** The hook the GS queue calls while its producer waits, so a full ring or a drain services the
- *  device on desktop where the guest thread is the device thread. Installed once by the host. */
+/** The hook the GS queue calls while its producer waits. A headless run installs it, where the
+ *  waiting thread is the device thread. A window has a presenter thread and needs none. */
 void set_gpu_wait_hook(void (*hook)());
 /** Runs the wait hook when one is installed. The GS queue calls it while its producer waits. */
 void gpu_run_wait_hook();

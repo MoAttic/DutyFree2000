@@ -3,6 +3,7 @@
  *  device. */
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <vector>
@@ -95,6 +96,49 @@ class FrameProfile {
   private:
     std::vector<uint64_t> intervals_, work_;
     uint64_t last_ = 0;
+};
+
+/** An interval between two shown frames past this is a spike. */
+inline constexpr uint64_t kSpikeIntervalNs = 25'000'000;
+/** The frames the timing ring keeps. */
+inline constexpr size_t kFrameRingSize = 512;
+
+/** One shown frame. The ring fills the interval from the time of the frame before. */
+struct FrameRecord {
+    uint64_t at_ns = 0;       /**< When the frame was shown. */
+    uint64_t interval_ns = 0; /**< Time since the frame before, zero for the first. */
+    uint64_t work_ns = 0;     /**< Replay and show time of the frame. */
+    uint64_t gpu_ns = 0;      /**< GPU time of the last finished show, zero with no timer. */
+    uint32_t draw_calls = 0, vertices = 0, state_changes = 0, passes = 0;
+};
+
+/** The last frames shown, in a fixed array, so recording one never allocates. */
+class FrameRing {
+  public:
+    /** Records a frame, filling its interval. Returns true when the interval is a spike. */
+    bool push(FrameRecord record) noexcept;
+    /** Counts the records held, at most kFrameRingSize. */
+    size_t size() const noexcept {
+        return size_t(std::min<uint64_t>(frames_, kFrameRingSize));
+    }
+    /** Reads a held record, zero the oldest. The index is below size(). */
+    const FrameRecord &at(size_t index) const noexcept {
+        return records_[size_t((frames_ - size() + index) % kFrameRingSize)];
+    }
+    /** Counts every frame ever recorded. */
+    uint64_t frames() const noexcept {
+        return frames_;
+    }
+    /** Counts every spike ever recorded. */
+    uint64_t spikes() const noexcept {
+        return spikes_;
+    }
+    /** Writes one line with the interval and GPU percentiles of the held frames. */
+    void report(std::FILE *out) const;
+
+  private:
+    std::array<FrameRecord, kFrameRingSize> records_{};
+    uint64_t frames_ = 0, spikes_ = 0, last_at_ = 0;
 };
 
 /** Host time spent inside one presented field, split by who spent it. The kernel fills one per

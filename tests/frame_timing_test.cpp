@@ -7,6 +7,7 @@
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_floors.h"
 #include "sys/sys_frame.h"
+#include "sys/sys_presenter.h"
 #include "sys/sys_telemetry.h"
 #include "sys/sys_time.h"
 #include "ui/options_store.h"
@@ -20,6 +21,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #ifndef _WIN32
@@ -31,6 +33,17 @@ using dfs::sys::FrameStats;
 using dfs::sys::VblankClock;
 
 namespace {
+#if defined(__SANITIZE_ADDRESS__)
+constexpr bool kSanitized = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+constexpr bool kSanitized = true;
+#else
+constexpr bool kSanitized = false;
+#endif
+#else
+constexpr bool kSanitized = false;
+#endif
 constexpr uint64_t kVblank = 16683333; // NTSC field period in the guest kernel.
 constexpr uint64_t kSecond = 1'000'000'000ull;
 constexpr uint64_t kWakeJitter = 2'000'000;  // a host wakes up to 2 ms late
@@ -363,6 +376,67 @@ void gpu_time() {
     assert(std::fabs(with_timer.ms - double(kSlowNs) / 1e6) < 1e-3);
     const dfs::test::GpuP99 without = dfs::test::parse_gpu_p99(steady_line(untimed).c_str());
     assert(without.reading == dfs::test::GpuReading::Unavailable);
+}
+
+// The timing ring marks an interval past 25 ms, keeps the newest records and holds them in place,
+// so recording never allocates.
+void timing_ring() {
+    using namespace dfs::sys;
+    static_assert(std::is_trivially_copyable_v<FrameRing>);
+    constexpr uint64_t kShort = 1'000'000'000 / 984, kSlow = 1'000'000'000 / 37; // 984 Hz and 37 Hz
+    FrameRing ring;
+    uint64_t at = kSecond;
+    assert(!ring.push({at}) && ring.at(0).interval_ns == 0);
+    assert(!ring.push({at += kShort}));
+    assert(!ring.push({at += kSpikeIntervalNs}));
+    assert(ring.push({at += kSpikeIntervalNs + 1}));
+    assert(ring.push({at += kSlow}) && ring.at(4).interval_ns == kSlow);
+    assert(ring.size() == 5 && ring.frames() == 5 && ring.spikes() == 2);
+    for (size_t i = 0; i < kFrameRingSize; ++i)
+        assert(!ring.push({at += kShort, 0, 0, 0, uint32_t(i)}));
+    assert(ring.size() == kFrameRingSize && ring.frames() == kFrameRingSize + 5);
+    assert(ring.at(0).draw_calls == 0 && ring.at(kFrameRingSize - 1).draw_calls == 511);
+    assert(ring.spikes() == 2);
+}
+
+// The real window path without a display: the presenter thread holds the context, so a readback is
+// served while this thread only waits, and VSync is set on that thread. A host without an offscreen
+// GL driver says so. A sanitized build skips it, since the driver keeps memory past exit.
+void desktop_presenter() {
+#if defined(TS_WITH_SDL) && !defined(_WIN32)
+    if (kSanitized) {
+        std::printf("desktop presenter skipped under the sanitizer\n");
+        return;
+    }
+    using namespace dfs::sys;
+    (void)setenv("SDL_VIDEO_DRIVER", "offscreen", 1);
+    try {
+        open_window({419, 1999});
+    } catch (const std::runtime_error &e) {
+        std::printf("desktop presenter skipped: %s\n", e.what());
+        return;
+    }
+    constexpr uint32_t kName = 90001, kRed = 0xFF0000FFu;
+    GpuList list;
+    list.create_target(kName, {8, 8}, false);
+    MoTechGpuPassCommand pass{};
+    pass.color = kName;
+    pass.clears_color = 1;
+    pass.clear_color = kRed;
+    list.pass(pass, {});
+    gpu_enqueue(std::move(list));
+    assert(gpu_readback(kName, {0, 0, 1, 1}) == std::vector<uint32_t>{kRed});
+    GpuDisplay display;
+    display.target = kName;
+    display.source = {0, 0, 8, 8};
+    for (int i = 0; i < 3; ++i) {
+        const NativeInput input = presenter().present(display, {}, nullptr);
+        assert(input.output.w > 0 && input.output.h > 0);
+    }
+    if (set_vsync(false))
+        assert(!dfs::sys::display().vsync);
+    std::printf("desktop presenter ok\n");
+#endif
 }
 
 // One rational clock, no drift: every tick of 100000 starts exactly where floor(n * per / ticks)
@@ -700,6 +774,8 @@ int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
 #endif
+    timing_ring();
+    desktop_presenter(); // last, since the window lives as long as the process
     std::printf("frame timing ok\n");
     return 0;
 }

@@ -368,6 +368,52 @@ void window_heights() {
         }
     }
 }
+/** Overlapping sprites that blend and write depth. With a read after each, every draw goes to the
+ *  device alone. Without, the draws of the run adjoin and share GL calls. */
+std::vector<uint32_t> overlapping(bool alone, sys::Scale scale, uint64_t &calls,
+                                  sys::GpuDisplay &shown) {
+    fresh({20, 40, 60}, scale);
+    const uint64_t before = sys::gpu_counters().draw_calls;
+    for (int i = 0; i < 6; ++i) {
+        GsDraw d = sprite(buffer(), {4 + i * 5, 2 + i * 3, 20, 14}, {40 * i, 200 - 30 * i, 90, 80},
+                          uint32_t(1 + i % 3) << 28);
+        d.state.abe = true;
+        d.state.ab_a = kCs, d.state.ab_b = kCd, d.state.ab_d = kCd;
+        d.state.zte = true;
+        d.state.ztst = 2;
+        d.state.fogcol = uint32_t(i) * 0x101010u; // fog is off, so it changes nothing
+        gs_gpu_draw(d);
+        if (alone) {
+            (void)gs_gpu_vram_needed(0, 0, 1, {0, 0, 1, 1});
+        }
+    }
+    const auto pixels = gs_gpu_vram_needed(0, 0, 1, {0, 0, kWide, kHigh});
+    calls = sys::gpu_counters().draw_calls - before;
+    CHECK(gs_gpu_present({0, 1, 0, 0, 0, kWide, kHigh, false, 0}, shown));
+    return pixels;
+}
+
+/** Joined and unjoined draws give the same pixels, in the buffer and in outputs no display has. */
+void joined_pictures() {
+    for (const sys::Scale scale : {sys::Scale{1, 1}, {3, 2}}) {
+        uint64_t apart = 0, together = 0;
+        sys::GpuDisplay shown;
+        const auto unjoined = overlapping(true, scale, apart, shown);
+        std::vector<std::vector<uint32_t>> outputs;
+        const sys::Size sizes[] = {{20000, 10984}, {1337, 777}, {419, 1999}};
+        for (const sys::Size out : sizes) {
+            outputs.push_back(g_soft->show(shown, out, {out.w / 3, out.h / 3, 32, 32}));
+        }
+        const auto joined = overlapping(false, scale, together, shown);
+        CHECK(joined.size() == size_t(kWide * kHigh) && joined == unjoined);
+        for (size_t i = 0; i < std::size(sizes); ++i) {
+            const sys::Size out = sizes[i];
+            CHECK(outputs[i] == g_soft->show(shown, out, {out.w / 3, out.h / 3, 32, 32}));
+        }
+        // The clear of fresh() is a clear of the pass and no draw call.
+        CHECK(apart == 6 && together == 1);
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -400,6 +446,7 @@ int main(int argc, char **argv) {
         small_transfers();
         a_resize_keeps_the_picture();
         fields();
+        joined_pictures();
     }
     gs_gpu_reset();
     sys::set_gpu_enqueue_hook(nullptr);

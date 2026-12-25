@@ -3,10 +3,19 @@
 // only case that still composes pixels on the CPU, and desktop and Android fit the output the same
 // way.
 #include "dfs_check.h"
+#include "fakes/fake_gpu.h"
 #include "renderer/r_public.h"
+#include "sys/sys_presenter.h"
 #include "ui/ui_options.h"
+#include <algorithm>
+#include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
+#include <stdexcept>
+#include <string_view>
+#include <thread>
+#include <utility>
 
 using namespace dfs;
 
@@ -14,7 +23,122 @@ static bool same(sys::Rect a, sys::Rect b) {
     return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
 }
 
+namespace {
+constexpr auto kSleep = std::chrono::milliseconds(300);
+constexpr uint64_t kNsPerSecond = 1'000'000'000;
+
+/** A presenter whose every show takes 300 ms, as a blocked swap does. */
+class SlowDevice final : public sys::PresentDevice {
+  public:
+    SlowDevice(test::FakeGpu &fake, std::atomic<int> &entered, std::atomic<int> &height,
+               std::vector<sys::Size> &outputs)
+        : fake_(fake), entered_(entered), height_(height), outputs_(outputs) {}
+    const MoTechGpuApi &api() override {
+        return fake_.api();
+    }
+    void show(const sys::GpuDisplay &display, sys::Size output, sys::Presentation placement,
+              const sys::OverlayFrame *overlay) override {
+        ++entered_;
+        std::this_thread::sleep_for(kSleep);
+        outputs_.push_back(output);
+        sys::gpu_show(api(), display, output, placement, overlay);
+        height_ = output.h;
+    }
+
+  private:
+    test::FakeGpu &fake_;
+    std::atomic<int> &entered_;
+    std::atomic<int> &height_; /**< The output height of the last finished show. */
+    std::vector<sys::Size> &outputs_;
+};
+
+sys::PresenterThread *g_thread = nullptr;
+void wake() {
+    g_thread->wake();
+}
+
+/** The guest hands frames to a presenter that sleeps 300 ms in every show. No hand over and no
+ *  enqueue waits for it, at 984 Hz and at 37 Hz, and the newest frame is the one shown next. */
+void a_slow_presenter_never_stalls_the_guest() {
+    test::FakeGpu fake;
+    std::atomic<int> entered{0}, height{0};
+    std::vector<sys::Size> outputs;
+    sys::PresenterThread thread(
+        [&] { return std::make_unique<SlowDevice>(fake, entered, height, outputs); });
+    g_thread = &thread;
+    sys::set_gpu_enqueue_hook(wake);
+    constexpr uint32_t kTarget = 1;
+    sys::GpuList make;
+    make.create_target(kTarget, {640, 448}, false);
+    sys::gpu_enqueue(std::move(make));
+    sys::GpuDisplay display;
+    display.target = kTarget;
+    display.source = {0, 0, 640, 448};
+    thread.submit(display, {1337, 777}, {}, nullptr);
+    while (entered == 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    const sys::Size sizes[] = {{20000, 10984}, {1337, 777}, {419, 1999}};
+    uint64_t worst = 0;
+    size_t frames = 0;
+    const uint64_t start = sys::monotonic_ns();
+    for (const auto &[hz, count] : {std::pair{984, 60}, std::pair{37, 4}}) {
+        for (int i = 0; i < count; ++i, ++frames) {
+            const uint64_t before = sys::monotonic_ns();
+            sys::GpuList list;
+            MoTechGpuPassCommand pass{};
+            pass.color = kTarget;
+            list.pass(pass, {});
+            sys::gpu_enqueue(std::move(list));
+            thread.submit(display, sizes[frames % 3], {}, nullptr);
+            worst = std::max(worst, sys::monotonic_ns() - before);
+            std::this_thread::sleep_for(std::chrono::nanoseconds(kNsPerSecond / uint64_t(hz)));
+        }
+    }
+    const uint64_t took = sys::monotonic_ns() - start;
+    const uint64_t shown_meanwhile = thread.shown();
+    constexpr int kLastHeight = 999; // no size of the loop has it
+    thread.submit(display, {421, kLastHeight}, {}, nullptr);
+    while (height != kLastHeight || sys::gpu_pending() > 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    sys::set_gpu_enqueue_hook(nullptr);
+    thread.stop();
+    CHECK(worst < 50'000'000);
+    CHECK(outputs.size() >= 2 && outputs.size() < frames);
+    CHECK(outputs.front().w == 1337 && outputs.back().w == 421 && outputs.back().h == 999);
+    CHECK(fake.shows().size() == outputs.size());
+    CHECK(thread.frames().frames() == outputs.size() && thread.frames().spikes() >= 1);
+    std::printf("slow presenter: %zu frames in %.1f ms, worst hand over %.3f ms, shown meanwhile "
+                "%llu\n",
+                frames, double(took) / 1e6, double(worst) / 1e6,
+                static_cast<unsigned long long>(shown_meanwhile));
+}
+
+/** A call runs on the presenter thread, and a device that will not open is told to the caller. */
+void calls_and_refusals() {
+    test::FakeGpu fake;
+    std::atomic<int> entered{0}, height{0};
+    std::vector<sys::Size> outputs;
+    sys::PresenterThread thread(
+        [&] { return std::make_unique<SlowDevice>(fake, entered, height, outputs); });
+    std::thread::id ran;
+    thread.call([&] { ran = std::this_thread::get_id(); });
+    CHECK(ran != std::thread::id{} && ran != std::this_thread::get_id());
+    thread.stop();
+    bool told = false;
+    try {
+        sys::PresenterThread broken(
+            []() -> std::unique_ptr<sys::PresentDevice> { throw std::runtime_error("no device"); });
+    } catch (const std::runtime_error &e) {
+        told = std::string_view(e.what()) == "no device";
+    }
+    CHECK(told);
+}
+} // namespace
+
 static int test_main() {
+    a_slow_presenter_never_stalls_the_guest();
+    calls_and_refusals();
     // The fit is the whole output, or the largest 16 by 9 area centered in it.
     assert(same(sys::fit_output({800, 600}, false), {0, 0, 800, 600}));
     assert(same(sys::fit_output({800, 600}, true), {0, 75, 800, 450}));

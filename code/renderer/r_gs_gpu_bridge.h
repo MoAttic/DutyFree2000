@@ -185,6 +185,30 @@ float unit_of(float byte);
 /** Packs the color of a flat vertex into 0xAABBGGRR. */
 uint32_t pack_color(const GsVertex &vertex);
 
+/** Everything plan_pipeline reads of a draw, so two equal keys give one plan. */
+struct PlanKey {
+    GsPixelState state{};
+    int fpsm = 0;
+    uint32_t fbmask = 0;
+    bool zmsk = false;
+    sys::Rect scissor{0, 0, 0, 0};
+    bool textured = false;
+    MoTechGpuSampler sampler{};
+    float strongest = 0.0f;
+};
+
+/** A plan the recorder made before, with what it lost. */
+struct CachedPlan {
+    PlanKey key;
+    PipelinePlan plan{};
+    Unsupported lost;
+    bool used = false;
+};
+
+/** The plans of the states seen last. A game alternates between few of them, so a small ring
+ *  holds them, and the oldest makes room. */
+inline constexpr size_t kPlanCacheSize = 16;
+
 /** The state of the bridge: one recorder, the target table and the texture cache. Every method
  *  runs with the lock held by the free function that called it. */
 class Bridge {
@@ -238,7 +262,11 @@ class Bridge {
     sys::Size reserved_{0, 0}; /**< The most GS columns and rows of any target or copy. */
     bool fields_ = false;      /**< The last display was one of two fields. */
     std::array<uint32_t, 2> shown_{};
+    std::array<CachedPlan, kPlanCacheSize> plans_{};
+    size_t next_plan_ = 0;
 
+    const CachedPlan &plan_of(const GsDraw &draw, sys::Rect scissor,
+                              const MoTechGpuSampler *sampler, float strongest);
     void apply_scale();
     void stretch(TargetRec &rec, sys::Size before);
     void reserve(int columns, int rows);

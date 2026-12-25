@@ -4,8 +4,10 @@
 #include "sys_overlay.h"
 #include "sys_presenter.h"
 #include "sys_public.h"
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <optional>
 #include <shimmy/runtime.h>
 #include <stdexcept>
@@ -45,7 +47,10 @@ constexpr int kBeforeEverything = 101;
 
 SDL_Window *g_win;
 SDL_GLContext g_context;
-const MoTechGpuApi *g_device;
+/** The thread that owns the context. It is never freed, so a late enqueue finds it intact. */
+PresenterThread *g_presenter;
+/** Whether the swap of the context waits for the display, as the presenter thread last read it. */
+std::atomic<bool> g_vsync{false};
 
 /** The window state saved before a mode change, so a failed change can be undone. */
 struct DisplaySnapshot {
@@ -117,40 +122,102 @@ Size drawable_size() {
     return size;
 }
 
-/** What the device needs from the window: the GL functions, the drawable size and the swap. */
-MoTechGlHost window_host(MoTechGlProfile profile) {
-    MoTechGlHost host{};
-    host.table = MOTECH_TABLE_HEADER(MoTechGlHost);
-    host.profile = profile;
-    host.load = [](void *, const char *name) { return SDL_GL_GetProcAddress(name); };
-    host.output_size = [](void *, int32_t *width, int32_t *height) {
-        const Size size = drawable_size();
-        *width = size.w;
-        *height = size.h;
-    };
-    host.swap = [](void *) { SDL_GL_SwapWindow(g_win); };
-    return host;
+/** Reads the swap interval of the current context. Presenter thread only. */
+void note_vsync() {
+    int interval = 0;
+    SDL_GL_GetSwapInterval(&interval);
+    g_vsync.store(interval != 0, std::memory_order_release);
 }
 
-/** Runs the queued lists when the guest thread waits on the raster thread, so a readback served
- *  on this thread cannot deadlock the queue. */
-void service_from_wait() {
-    if (g_device) {
-        (void)gpu_service(*g_device);
+/** The GL device of the window. It holds the context current on the presenter thread. The window
+ *  itself belongs to the guest thread, which reads the drawable size and hands it over with every
+ *  frame. */
+class GlPresentDevice final : public PresentDevice {
+  public:
+    /** Takes the context over and creates the device in it. */
+    explicit GlPresentDevice(MoTechGlProfile profile) {
+        if (!SDL_GL_MakeCurrent(g_win, g_context)) {
+            throw std::runtime_error(std::string("Cannot take the GL context: ") + SDL_GetError());
+        }
+        MoTechGlHost host{};
+        host.table = MOTECH_TABLE_HEADER(MoTechGlHost);
+        host.self = this;
+        host.profile = profile;
+        host.load = [](void *, const char *name) { return SDL_GL_GetProcAddress(name); };
+        host.output_size = [](void *self, int32_t *width, int32_t *height) {
+            const Size size = static_cast<const GlPresentDevice *>(self)->output_;
+            *width = size.w;
+            *height = size.h;
+        };
+        host.swap = [](void *) { SDL_GL_SwapWindow(g_win); };
+        gl_ = create_gl_device(host);
+        note_vsync();
+    }
+    GlPresentDevice(const GlPresentDevice &) = delete;
+    GlPresentDevice &operator=(const GlPresentDevice &) = delete;
+    /** Destroys the device while its context is current, then lets the context go. */
+    ~GlPresentDevice() override {
+        gl_.reset();
+        (void)SDL_GL_MakeCurrent(g_win, nullptr);
+    }
+    /** The table of the GL device. */
+    const MoTechGpuApi &api() override {
+        return *motech_gpu_gl_api(gl_.get());
+    }
+    /** Shows and swaps in an output of the size the frame came with. */
+    void show(const GpuDisplay &display, Size output, Presentation placement,
+              const OverlayFrame *overlay) override {
+        output_ = output;
+        gpu_show(api(), display, output, placement, overlay);
+    }
+
+  private:
+    Size output_{0, 0};
+    GlDevice gl_;
+};
+
+/** Wakes the presenter thread after a list was queued. */
+void wake_presenter() {
+    g_presenter->wake();
+}
+
+/** Ends the presenter thread. The thread object stays, so a late wake finds it. */
+void end_presenter() {
+    set_gpu_enqueue_hook(nullptr);
+    g_presenter->stop();
+}
+
+/** Ends the presenter thread with the thread that opened the window. Its thread storage goes before
+ *  any static when the process exits, so the graphics driver is still whole. */
+struct PresenterEnd {
+    PresenterEnd() = default;
+    PresenterEnd(const PresenterEnd &) = delete;
+    PresenterEnd &operator=(const PresenterEnd &) = delete;
+    ~PresenterEnd() {
+        end_presenter();
+    }
+};
+
+/** Ties the presenter thread to the window. SDL drops the properties of a window before it unloads
+ *  GL, so the thread has let go of the context by then, also when SDL quits. */
+void end_with_window() {
+    const auto cleanup = [](void *, void *) { end_presenter(); };
+    if (!SDL_SetPointerPropertyWithCleanup(SDL_GetWindowProperties(g_win), "dutyfree2000.presenter",
+                                           g_presenter, cleanup, nullptr)) {
+        throw std::runtime_error(SDL_GetError());
     }
 }
 
-/** The SDL presenter: it replays the queued lists, shows the display and swaps. */
+/** The SDL presenter: it hands each display to the presenter thread. */
 class SdlPresenter final : public Presenter {
   public:
-    /** Replays the lists and draws one display with its overlay. SDL input arrives through the
-     *  event pump of the pad layer, so the report carries neutral sticks and no buttons. */
+    /** Hands over one display with its overlay. SDL input arrives through the event pump of the
+     *  pad layer, so the report carries neutral sticks and no buttons. */
     NativeInput present(const GpuDisplay &display, Presentation placement,
                         const OverlayFrame *overlay) override {
         const uint64_t start = monotonic_ns();
-        (void)gpu_service(*g_device);
         const Size out = drawable_size();
-        gpu_show(*g_device, display, out, placement, overlay);
+        g_presenter->submit(display, out, placement, overlay);
         last_present_ns_ = monotonic_ns() - start;
         NativeInput input;
         input.output = out;
@@ -160,13 +227,13 @@ class SdlPresenter final : public Presenter {
     Size output() const override {
         return window_open() ? drawable_size() : Size{0, 0};
     }
-    /** Reports what the last present cost. */
+    /** Reports what handing over the last display cost. */
     uint64_t last_present_ns() const override {
         return last_present_ns_;
     }
-    /** Reports the GPU time of the last finished present. */
+    /** Reports the GPU time of the last display the presenter thread showed. */
     std::optional<uint64_t> last_gpu_ns() const override {
-        return g_device ? gpu_time(*g_device) : std::nullopt;
+        return g_presenter->gpu_ns();
     }
 
   private:
@@ -190,7 +257,7 @@ bool window_open() {
     return g_win != nullptr;
 }
 
-/** Creates the window and the GL context, then the device that draws into it. */
+/** Creates the window and the GL context, then the thread that owns the context and its device. */
 void open_window(Size size) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         throw std::runtime_error(SDL_GetError());
@@ -203,12 +270,16 @@ void open_window(Size size) {
             throw std::runtime_error("No OpenGL ES 3.0 or OpenGL 3.3 context: " + error);
         }
     }
-    // Kept for the life of the process: SDL tears the context down after static destructors would
-    // run.
-    static MoTechGpuGl *const device = create_gl_device(window_host(profile)).release();
-    g_device = motech_gpu_gl_api(device);
-    gpu_note_limits(*g_device);
-    set_gpu_wait_hook(service_from_wait);
+    // A context is current on one thread at a time, so this one lets it go for the presenter.
+    if (!SDL_GL_MakeCurrent(g_win, nullptr)) {
+        throw std::runtime_error(std::string("Cannot release the GL context: ") + SDL_GetError());
+    }
+    g_presenter = std::make_unique<PresenterThread>([profile] {
+                      return std::make_unique<GlPresentDevice>(profile);
+                  }).release();
+    static thread_local const PresenterEnd at_thread_end;
+    end_with_window();
+    set_gpu_enqueue_hook(wake_presenter);
     cursor(false);
 }
 
@@ -240,19 +311,22 @@ std::filesystem::path preferences() {
 /** Reads the drawable size, the fullscreen mode and VSync from the live window. */
 Display display() {
     const Size size = drawable_size();
-    int interval = 0;
-    SDL_GL_GetSwapInterval(&interval);
     int mode = 0;
     if (SDL_GetWindowFlags(g_win) & SDL_WINDOW_FULLSCREEN) {
         mode =
             SDL_GetWindowFullscreenMode(g_win) ? kModeFullscreenExclusive : kModeFullscreenDesktop;
     }
-    return {size, mode, interval != 0};
+    return {size, mode, g_vsync.load(std::memory_order_acquire)};
 }
 
-/** Turns VSync on or off. */
+/** Turns VSync on or off on the thread that holds the context. */
 bool set_vsync(bool enabled) {
-    return SDL_GL_SetSwapInterval(enabled ? 1 : 0);
+    bool done = false;
+    g_presenter->call([&] {
+        done = SDL_GL_SetSwapInterval(enabled ? 1 : 0);
+        note_vsync();
+    });
+    return done;
 }
 
 /** Applies a size and fullscreen mode, windowed first so the resize takes. */
@@ -311,7 +385,7 @@ Presenter &presenter() {
     if (auto *replacement = replacement_presenter()) {
         return *replacement;
     }
-    if (!window_open() || !g_device) {
+    if (!window_open() || !g_presenter) {
         throw std::logic_error("The display is not open");
     }
     static SdlPresenter instance;
