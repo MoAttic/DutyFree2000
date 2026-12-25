@@ -311,10 +311,13 @@ std::string OptionsStore::load(const TsOptions &defaults) {
         }
     }
     const auto next = snapshot(*engine_);
-    // A load meets a host that still shows the defaults. The engine may already hold the file from
-    // an earlier read, so what it held before this load says nothing about the host.
-    effective_ = defaults;
     if (refusal.empty()) {
+        // A load meets a window that still shows the defaults, whatever the engine held before.
+        // Every other setting is in force as it stands, so it does not count as a change.
+        effective_ = next;
+        effective_.display_mode = defaults.display_mode;
+        effective_.resolution = defaults.resolution;
+        effective_.vsync = defaults.vsync;
         refusal = apply(next);
     }
     if (!refusal.empty()) {

@@ -506,6 +506,8 @@ int main(int argc, char **argv) {
         auto booted = std::make_shared<dfs::Engine>(saved);
         TsOptions fullscreen;
         fullscreen.display_mode = 2;
+        // A desktop refuses a change of this one, so a load must not count it as a change.
+        fullscreen.diag_audio_stats = 1;
         OptionsStore writer(booted);
         assert(writer.load().empty() && writer.request(fullscreen).empty());
         auto again = std::make_shared<dfs::Engine>(saved);
@@ -519,6 +521,9 @@ int main(int argc, char **argv) {
             [&](const TsOptions &to, const TsOptions &from) -> std::string {
                 shown = to.display_mode;
                 before = from.display_mode;
+                if (to.diag_audio_stats != from.diag_audio_stats) {
+                    return "Audio Stats is unavailable";
+                }
                 return {};
             },
             [](const TsOptions &) {});
