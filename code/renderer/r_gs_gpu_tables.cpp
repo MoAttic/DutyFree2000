@@ -3,6 +3,7 @@
 // pipeline values, and how a primitive becomes triangles. Nothing here touches the recorder.
 #include "r_gs_gpu_bridge.h"
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <iterator>
 #include <limits>
@@ -230,9 +231,36 @@ bool reads_region(uint32_t wrap) {
     return wrap == MOTECH_GPU_WRAP_REGION_CLAMP || wrap == MOTECH_GPU_WRAP_REGION_REPEAT;
 }
 
-/** Clears what no stage of the pipeline reads. The guest leaves old values in FIX, FOGCOL and
- *  CLAMP, and the device would make a new call for each although the picture is the same. */
+/** Names a fixed factor of nothing or of all by its plain name. */
+uint32_t plain_factor(uint32_t factor, float constant) {
+    if (!reads_constant(factor) || (constant != 0.0f && constant != 1.0f)) {
+        return factor;
+    }
+    const bool inverse = factor == MOTECH_GPU_FACTOR_ONE_MINUS_CONSTANT;
+    return (constant == 1.0f) != inverse ? MOTECH_GPU_FACTOR_ONE : MOTECH_GPU_FACTOR_ZERO;
+}
+
+/** True when a blend writes the fragment as it is. */
+bool keeps_fragment(const MoTechGpuBlend &blend) {
+    return blend.equation == MOTECH_GPU_BLEND_ADD && blend.source == MOTECH_GPU_FACTOR_ONE &&
+           blend.destination == MOTECH_GPU_FACTOR_ZERO && blend.source_scale == 1.0f;
+}
+
+/** Clears what no stage of the pipeline reads and writes one way what draws alike. The guest leaves
+ *  old values in FIX, FOGCOL and CLAMP, turns on a depth test that always passes and blends by a
+ *  whole FIX, and the device would make a new call for each although the picture is the same. */
 void drop_unread(MoTechGpuPipeline &p) {
+    p.blend.source = plain_factor(p.blend.source, p.blend.constant);
+    p.blend.destination = plain_factor(p.blend.destination, p.blend.constant);
+    if (keeps_fragment(p.blend)) {
+        const float constant = p.blend.constant;
+        p.blend = kNoBlend;
+        p.blend.constant = constant;
+    }
+    // A device writes depth with the test off just as with a test that always passes.
+    if (p.depth_compare == MOTECH_GPU_COMPARE_ALWAYS) {
+        p.depth_test = 0;
+    }
     if (!reads_constant(p.blend.source) && !reads_constant(p.blend.destination)) {
         p.blend.constant = 0.0f;
     }
@@ -245,6 +273,87 @@ void drop_unread(MoTechGpuPipeline &p) {
     if (p.textured && !reads_region(p.sampler.wrap_v)) {
         p.sampler.min_v = p.sampler.max_v = 0;
     }
+}
+
+/** The box of every pixel. */
+constexpr bridge::PixelBox kEverywhere{INT_MIN, INT_MIN, INT_MAX, INT_MAX};
+/** A coordinate no target reaches. */
+constexpr float kBeyond = 1e6f;
+/** More than a device moves an edge when it snaps a vertex to its subpixel grid. */
+constexpr float kSnap = 1.0f / 16.0f;
+
+/** The pixels whose centers lie in the bounds of the vertices of a draw, inside its scissor. A
+ *  vertex in clip space is not placed yet, so such a draw may touch every pixel. */
+bridge::PixelBox box_of(const MoTechGpuDraw &draw, std::span<const MoTechGpuVertex> vertices) {
+    const MoTechGpuPipeline &p = draw.pipeline;
+    if (p.space != MOTECH_GPU_SPACE_TARGET || draw.vertex_count == 0) {
+        return kEverywhere;
+    }
+    float low_x = kBeyond, low_y = kBeyond, high_x = -kBeyond, high_y = -kBeyond;
+    for (const MoTechGpuVertex &v : vertices.subspan(draw.first_vertex, draw.vertex_count)) {
+        if (!std::isfinite(v.x) || !std::isfinite(v.y)) {
+            return kEverywhere;
+        }
+        low_x = std::min(low_x, v.x);
+        low_y = std::min(low_y, v.y);
+        high_x = std::max(high_x, v.x);
+        high_y = std::max(high_y, v.y);
+    }
+    const auto first = [](float low) {
+        return int(std::ceil(std::clamp(low, -kBeyond, kBeyond) - 0.5f - kSnap));
+    };
+    const auto end = [](float high) {
+        return int(std::floor(std::clamp(high, -kBeyond, kBeyond) - 0.5f + kSnap)) + 1;
+    };
+    bridge::PixelBox box{first(low_x), first(low_y), end(high_x), end(high_y)};
+    if (p.scissor.width > 0 && p.scissor.height > 0) {
+        box.x0 = std::max(box.x0, p.scissor.x);
+        box.y0 = std::max(box.y0, p.scissor.y);
+        box.x1 = std::min(box.x1, p.scissor.x + p.scissor.width);
+        box.y1 = std::min(box.y1, p.scissor.y + p.scissor.height);
+    }
+    return box;
+}
+
+/** True when two boxes share a pixel. */
+bool overlap(const bridge::PixelBox &a, const bridge::PixelBox &b) {
+    return std::max(a.x0, b.x0) < std::min(a.x1, b.x1) &&
+           std::max(a.y0, b.y0) < std::min(a.y1, b.y1);
+}
+
+/** True when the box shares no pixel with any member of a group, found within the reach left. */
+bool passes_group(const bridge::PixelBox &box, const bridge::DrawGroup &group,
+                  const bridge::CoalesceRoom &room, int &reach) {
+    --reach;
+    if (!overlap(box, group.box)) {
+        return true;
+    }
+    for (size_t at = group.head;; at = room.next[at]) {
+        if (reach <= 0 || overlap(box, room.boxes[at])) {
+            return false;
+        }
+        --reach;
+        if (at == group.tail) {
+            return true;
+        }
+    }
+}
+
+/** Finds the group a draw can join: the nearest one of its pipeline, with nothing between them that
+ *  shares a pixel with the draw. Null when there is none. */
+bridge::DrawGroup *group_of(std::span<const MoTechGpuDraw> draws, size_t index,
+                            bridge::CoalesceRoom &room) {
+    int reach = bridge::kCoalesceReach;
+    for (size_t g = room.groups.size(); g > 0 && reach > 0; --g) {
+        bridge::DrawGroup &group = room.groups[g - 1];
+        if (sys::gpu_same_pipeline(draws[group.head].pipeline, draws[index].pipeline)) {
+            return &group;
+        }
+        if (!passes_group(room.boxes[index], group, room, reach)) {
+            break;
+        }
+    }
+    return nullptr;
 }
 
 /** Checks the vertex count of a primitive against its kind. */
@@ -562,6 +671,36 @@ PipelinePlan plan_pipeline(const GsDraw &draw, sys::Rect scissor, const MoTechGp
     }
     split_bright(plan, strongest);
     return plan;
+}
+
+/** Groups the draws by pipeline and lists the groups one after the other. */
+void coalesce(std::span<const MoTechGpuDraw> draws, std::span<const MoTechGpuVertex> vertices,
+              CoalesceRoom &room) {
+    room.boxes.clear();
+    room.groups.clear();
+    room.next.assign(draws.size(), 0);
+    for (size_t i = 0; i < draws.size(); ++i) {
+        room.boxes.push_back(box_of(draws[i], vertices));
+        const PixelBox &box = room.boxes[i];
+        DrawGroup *group = group_of(draws, i, room);
+        if (!group) {
+            room.groups.push_back({i, i, box});
+            continue;
+        }
+        room.next[group->tail] = i;
+        group->tail = i;
+        group->box = {std::min(group->box.x0, box.x0), std::min(group->box.y0, box.y0),
+                      std::max(group->box.x1, box.x1), std::max(group->box.y1, box.y1)};
+    }
+    room.draws.clear();
+    for (const DrawGroup &group : room.groups) {
+        for (size_t at = group.head;; at = room.next[at]) {
+            room.draws.push_back(draws[at]);
+            if (at == group.tail) {
+                break;
+            }
+        }
+    }
 }
 
 /** Appends the triangles of a primitive. */

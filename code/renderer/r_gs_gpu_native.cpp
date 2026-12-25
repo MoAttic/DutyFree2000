@@ -276,8 +276,8 @@ void Bridge::native_quads(TargetRec &rec, const NativeJob &job) {
     }
     const MoTechGpuPipeline pipeline =
         native_pipeline(material, gt, scissor_rect(gt, scale_), sampler, MOTECH_GPU_SPACE_TARGET);
-    const uint32_t first = add_vertices(vertices_);
     begin_pass(rec);
+    const uint32_t first = add_vertices(vertices_);
     add_draw(pipeline, first, uint32_t(vertices_.size()));
 }
 
@@ -315,8 +315,8 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &geome
     }
     const MoTechGpuPipeline pipeline =
         native_pipeline(material, gt, scissor_rect(gt, scale_), sampler, MOTECH_GPU_SPACE_CLIP);
-    const uint32_t first = add_vertices(vertices_);
     begin_pass(rec);
+    const uint32_t first = add_vertices(vertices_);
     add_draw(pipeline, first, uint32_t(vertices_.size()));
 }
 

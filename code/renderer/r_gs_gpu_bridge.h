@@ -109,10 +109,42 @@ struct OpenPass {
     std::optional<uint32_t> color; /**< The clear color, 0xAABBGGRR. */
     std::optional<float> depth;    /**< The clear depth, 0 to 1. */
     std::vector<MoTechGpuDraw> draws;
+    /** The vertices of the draws. They go to the list when the pass closes, in the order of its
+     *  calls, since a call takes one unbroken run of them. */
+    std::vector<MoTechGpuVertex> vertices;
     /** The second halves of bright draws. They wait as long as every draw replaces its pixels, so
      *  that the device can still join neighbors into one call. */
     std::vector<MoTechGpuDraw> second;
 };
+
+/** The pixels a draw can touch, right and bottom excluded. */
+struct PixelBox {
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
+/** The draws of one pipeline that become neighbors, chained in the order they were recorded. */
+struct DrawGroup {
+    size_t head, tail;
+    PixelBox box; /**< Holds the box of every member. */
+};
+
+/** How far back a draw looks for its pipeline, in boxes compared, so a long pass stays linear. */
+inline constexpr int kCoalesceReach = 512;
+
+/** Room to order the draws of a pass, kept so a steady field allocates nothing. */
+struct CoalesceRoom {
+    std::vector<PixelBox> boxes;
+    std::vector<size_t> next; /**< The next member of the group of each draw. */
+    std::vector<DrawGroup> groups;
+    std::vector<MoTechGpuDraw> draws; /**< The result. */
+    std::vector<uint32_t> placed;     /**< Where the vertices at each old index went. */
+};
+
+/** Orders the draws of a pass so that draws of one pipeline are neighbors. A draw only moves ahead
+ *  of draws whose pixels it cannot touch, so every pixel sees its draws in the recorded order. The
+ *  result is in the room, and its draws still name the old vertices. */
+void coalesce(std::span<const MoTechGpuDraw> draws, std::span<const MoTechGpuVertex> vertices,
+              CoalesceRoom &room);
 
 /** The features of one draw the pipeline could not express, counted by the caller. */
 struct Unsupported {
@@ -241,7 +273,7 @@ class Bridge {
     TargetRec &target(const GsTarget &gt, int columns, int rows);
     /** Opens a pass on the target, or keeps the open one when it is the same. */
     void begin_pass(TargetRec &rec);
-    /** Appends vertices to the list and returns the index of the first. */
+    /** Appends vertices to the open pass and returns the index of the first. */
     uint32_t add_vertices(std::span<const MoTechGpuVertex> vertices);
     /** Adds a draw of recorded vertices to the open pass. */
     void add_draw(const MoTechGpuPipeline &pipeline, uint32_t first, uint32_t count);
@@ -251,6 +283,7 @@ class Bridge {
   private:
     sys::GpuList list_;
     OpenPass pass_;
+    CoalesceRoom room_;
     /** Room that the recording of one draw or upload fills over and over, so it is allocated once
      *  and then only grows. */
     std::vector<MoTechGpuVertex> vertices_;
@@ -282,6 +315,7 @@ class Bridge {
     TargetRec *named(uint32_t name);
     uint32_t pair_fields(TargetRec &rec, uint32_t other);
     void flush_pass();
+    void place_vertices();
     void flush_list();
     void clear(TargetRec &rec, std::optional<uint32_t> color, std::optional<float> depth);
     void drop_textures();

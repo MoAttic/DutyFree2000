@@ -184,13 +184,31 @@ void Bridge::flush_pass() {
         pass.clear_color = pass_.color.value_or(0);
         pass.clears_depth = pass_.depth ? 1 : 0;
         pass.clear_depth = pass_.depth.value_or(0.0f);
-        list_.pass(pass, pass_.draws);
+        coalesce(pass_.draws, pass_.vertices, room_);
+        place_vertices();
+        list_.pass(pass, room_.draws);
         ++counters.passes;
     }
     pass_.target = MOTECH_GPU_NO_NAME;
     pass_.color.reset();
     pass_.depth.reset();
     pass_.draws.clear();
+    pass_.vertices.clear();
+}
+
+/** Appends the vertices of the ordered draws to the list and points the draws at them. Draws that
+ *  shared vertices still share them. */
+void Bridge::place_vertices() {
+    constexpr uint32_t kUnplaced = UINT32_MAX;
+    room_.placed.assign(pass_.vertices.size(), kUnplaced);
+    const std::span<const MoTechGpuVertex> staged(pass_.vertices);
+    for (MoTechGpuDraw &draw : room_.draws) {
+        uint32_t &placed = room_.placed[draw.first_vertex];
+        if (placed == kUnplaced) {
+            placed = list_.add_vertices(staged.subspan(draw.first_vertex, draw.vertex_count));
+        }
+        draw.first_vertex = placed;
+    }
 }
 
 /** Closes the open pass and hands the recorded list to the device queue. */
@@ -231,9 +249,11 @@ void Bridge::clear(TargetRec &rec, std::optional<uint32_t> color, std::optional<
     ++rec.version;
 }
 
-/** Appends vertices to the list. */
+/** Appends vertices to the open pass. */
 uint32_t Bridge::add_vertices(std::span<const MoTechGpuVertex> vertices) {
-    return list_.add_vertices(vertices);
+    const auto first = uint32_t(pass_.vertices.size());
+    pass_.vertices.insert(pass_.vertices.end(), vertices.begin(), vertices.end());
+    return first;
 }
 
 /** Adds a draw of recorded vertices to the open pass. The second halves of the draws before it go

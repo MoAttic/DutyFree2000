@@ -757,6 +757,129 @@ void calls_and_plans() {
                 kSprites, sys::gpu_call_count(unread), static_cast<unsigned long long>(calls));
 }
 
+/** A HUD like field: a grid of cells that take turns between two textures, a blend and an alpha
+ *  test with a fail pass, and between them flat cells whose depth test always passes and whose
+ * fixed blend keeps the fragment. No cell shares a pixel with another. */
+std::vector<GsDraw> mixed_cells(const GsTarget &t, const GsTexture &first,
+                                const GsTexture &second) {
+    constexpr int kCells = 240, kColumns = 24, kCell = 16;
+    std::vector<GsDraw> out;
+    for (int i = 0; i < kCells; ++i) {
+        const float x = float(i % kColumns * kCell), y = float(i / kColumns * kCell);
+        GsDraw d = sprite(t, x, y, x + kCell, y + kCell, plain());
+        switch (i % 5) {
+        case 0:
+            d.texture = first;
+            break;
+        case 1:
+            d.texture = second;
+            break;
+        case 2:
+            d.state.abe = true;
+            d.state.ab_a = kCs, d.state.ab_b = kCd, d.state.ab_c = kAs, d.state.ab_d = kCd;
+            break;
+        case 3:
+            d.state.ate = true;
+            d.state.atst = 5;
+            d.state.aref = 0x40;
+            d.state.afail = 1;
+            break;
+        default:
+            d.target.zmsk = true;
+            d.state.zte = i % 2 == 0;
+            d.state.ztst = 1;
+            d.state.abe = i % 3 == 0;
+            d.state.ab_a = kCs, d.state.ab_b = kCd, d.state.ab_c = kFix, d.state.ab_d = kCd;
+            d.state.fix = 0x80;
+            break;
+        }
+        out.push_back(d);
+    }
+    return out;
+}
+
+/** The pipelines of recorded draws as if their vertices followed one another. */
+void append_run(std::vector<MoTechGpuDraw> &run, const test::FakeGpu &device) {
+    for (const test::RecordedDraw &r : device.draws()) {
+        const uint32_t first = run.empty() ? 0 : run.back().first_vertex + run.back().vertex_count;
+        run.push_back({r.pipeline, first, uint32_t(r.vertices.size())});
+    }
+}
+
+/** Draws of one pipeline that share no pixel with what lies between them share one call, whatever
+ *  the size and the present rate. Draws that overlap keep their order. */
+void coalesced_calls() {
+    constexpr int kTicks = 4;
+    const std::vector<uint32_t> texels(size_t(16) * 16, 0x80FFFFFFu);
+    for (const sys::Size size : {sys::Size{1337, 777}, {419, 1999}}) {
+        for (const int hz : {37, 984}) {
+            test::FakeGpu fake;
+            fresh(fake);
+            const GsTarget t = make_target(size.w, size.h, 0, uint32_t((size.w + 63) / 64));
+            const GsTexture first = texture_of(register_texture(16, 16, texels), 16, 16);
+            const GsTexture second = texture_of(register_texture(16, 16, texels), 16, 16);
+            const std::vector<GsDraw> cells = mixed_cells(t, first, second);
+            // Each draw alone gives the calls in the order the guest sent them.
+            std::vector<MoTechGpuDraw> sent;
+            for (const GsDraw &d : cells) {
+                fake.clear();
+                gs_gpu_draw(d);
+                (void)show_field(t, size.w, size.h);
+                append_run(sent, fake);
+            }
+            const size_t before = sys::gpu_call_count(sent);
+            uint64_t calls = 0, binds = 0;
+            sys::Pacer pacer;
+            for (int tick = 0; tick < kTicks; ++tick) {
+                fake.clear();
+                const sys::GpuCounters at = sys::gpu_counters();
+                for (const GsDraw &d : cells) {
+                    gs_gpu_draw(d);
+                }
+                const sys::GpuDisplay out = show_field(t, size.w, size.h);
+                calls = sys::gpu_counters().draw_calls - at.draw_calls;
+                binds = sys::gpu_counters().state_changes - at.state_changes;
+                std::vector<MoTechGpuDraw> recorded;
+                append_run(recorded, fake);
+                CHECK(recorded.size() == sent.size() && sys::gpu_call_count(recorded) == calls);
+                const uint64_t start = uint64_t(tick) * sys::kNtscFieldNs;
+                if (hz <= sys::kTickRateHz) {
+                    if (pacer.due(start, hz)) {
+                        sys::gpu_show(fake.api(), out, size, {}, nullptr);
+                    }
+                    continue;
+                }
+                uint64_t last = start;
+                while (const uint64_t next =
+                           sys::next_extra_present_ns(start, sys::kNtscFieldNs, last, hz, 0)) {
+                    last = next;
+                    sys::gpu_show(fake.api(), out, size, {}, nullptr);
+                }
+            }
+            CHECK(before > 200 && calls <= 8 && binds <= calls);
+            std::printf("mixed cells %dx%d at %d Hz: draw calls %zu -> %llu, pipeline binds %zu "
+                        "-> %llu\n",
+                        size.w, size.h, hz, before, static_cast<unsigned long long>(calls), before,
+                        static_cast<unsigned long long>(binds));
+        }
+    }
+    // The same two pipelines over one another alternate as sent.
+    fresh();
+    const GsTarget t = make_target();
+    GsPixelState blend = plain();
+    blend.abe = true;
+    blend.ab_a = kCs, blend.ab_b = kCd, blend.ab_c = kAs, blend.ab_d = kCd;
+    for (int i = 0; i < 8; ++i) {
+        gs_gpu_draw(sprite(t, float(i), 1, float(i + 12), 9, i % 2 == 0 ? plain() : blend));
+    }
+    (void)show_field(t, 640, 448);
+    const auto kept = g_record.draws();
+    CHECK(kept.size() == 8);
+    for (size_t i = 0; i < kept.size(); ++i) {
+        CHECK(bool(kept[i].pipeline.blend.enabled) == (i % 2 != 0));
+    }
+}
+
 /** One list per tick whatever the present rate, and the shows follow the rate. */
 void rates() {
     constexpr int kTicks = 60;
@@ -1064,6 +1187,7 @@ int test_main() {
     pending_clear();
     rates();
     calls_and_plans();
+    coalesced_calls();
     steady_fields();
     g_device = nullptr;
     sys::set_gpu_enqueue_hook(nullptr);

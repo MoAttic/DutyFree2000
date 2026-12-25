@@ -414,6 +414,85 @@ void joined_pictures() {
         CHECK(apart == 6 && together == 1);
     }
 }
+/** A small pseudo random stream, the same on every run. */
+struct Dice {
+    uint32_t at = 2463534242u;
+    int roll(int sides) {
+        at ^= at << 13, at ^= at >> 17, at ^= at << 5;
+        return int(at % uint32_t(sides));
+    }
+};
+
+/** Sprites and triangles of many states, some over one another and many apart: blends, depth tests,
+ *  alpha tests with fail passes and bright draws. */
+std::vector<GsDraw> scattered() {
+    Dice dice;
+    std::vector<GsDraw> out;
+    for (int i = 0; i < 160; ++i) {
+        const sys::Rect at{dice.roll(kWide - 8), dice.roll(kHigh - 6), 1 + dice.roll(8),
+                           1 + dice.roll(6)};
+        const Bytes color{dice.roll(256), dice.roll(256), dice.roll(256), 40 + dice.roll(216)};
+        GsDraw d = sprite(buffer(), at, color, uint32_t(1 + dice.roll(3)) << 28);
+        if (dice.roll(3) == 0) {
+            d.kind = GsPrimitive::Triangle;
+            d.vertex_count = 3;
+            d.vertices[2] = d.vertices[0];
+            d.vertices[2].y = d.vertices[1].y;
+        }
+        const int kind = dice.roll(5);
+        d.state.abe = kind == 1 || kind == 2;
+        d.state.ab_a = kCs, d.state.ab_b = kind == 2 ? kZero : kCd, d.state.ab_d = kCd;
+        d.state.zte = dice.roll(2) == 0;
+        d.state.ztst = 1 + dice.roll(3);
+        d.state.ate = kind == 3;
+        d.state.atst = 5;
+        d.state.aref = 0x60;
+        d.state.afail = 1 + dice.roll(3);
+        d.target.zmsk = dice.roll(3) == 0;
+        out.push_back(d);
+    }
+    return out;
+}
+
+/** Draws the scattered scene, each draw alone on the device or all in one pass. */
+std::vector<uint32_t> scatter(bool alone, sys::Scale scale, uint64_t &calls,
+                              sys::GpuDisplay &shown) {
+    fresh({20, 40, 60}, scale);
+    const uint64_t before = sys::gpu_counters().draw_calls;
+    for (const GsDraw &d : scattered()) {
+        gs_gpu_draw(d);
+        if (alone) {
+            (void)gs_gpu_vram_needed(0, 0, 1, {0, 0, 1, 1});
+        }
+    }
+    const auto pixels = gs_gpu_vram_needed(0, 0, 1, {0, 0, kWide, kHigh});
+    calls = sys::gpu_counters().draw_calls - before;
+    CHECK(gs_gpu_present({0, 1, 0, 0, 0, kWide, kHigh, false, 0}, shown));
+    return pixels;
+}
+
+/** Draws that are ordered by pipeline give the pixels of draws sent one by one. */
+void ordered_pictures() {
+    for (const sys::Scale scale : {sys::Scale{1, 1}, {3, 2}, {777, 448}, {1999, 224}}) {
+        uint64_t apart = 0, together = 0;
+        sys::GpuDisplay shown;
+        const auto one_by_one = scatter(true, scale, apart, shown);
+        const sys::Size sizes[] = {{1337, 777}, {419, 1999}};
+        std::vector<std::vector<uint32_t>> outputs;
+        for (const sys::Size out : sizes) {
+            outputs.push_back(g_soft->show(shown, out));
+        }
+        const auto ordered = scatter(false, scale, together, shown);
+        CHECK(ordered.size() == size_t(kWide * kHigh) && ordered == one_by_one);
+        for (size_t i = 0; i < std::size(sizes); ++i) {
+            CHECK(outputs[i] == g_soft->show(shown, sizes[i]));
+        }
+        CHECK(together < apart);
+        std::printf("scattered draws at %d/%d: draw calls %llu -> %llu\n", scale.num, scale.den,
+                    static_cast<unsigned long long>(apart),
+                    static_cast<unsigned long long>(together));
+    }
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -425,6 +504,7 @@ int main(int argc, char **argv) {
         test_disarm(); // the large targets do not fit the budget of a unit test
         odd_sizes();
         window_heights();
+        ordered_pictures();
         // The scales of the three odd windows over a frame of 448 rows and a field of 224.
         for (const int height : {777, 1999, 10984}) {
             for (const int rows : {448, 224}) {
