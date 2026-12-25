@@ -311,11 +311,54 @@ void calls_and_refusals() {
     }
     CHECK(told);
 }
+
+/** A desktop asks for OpenGL 3.3 first, falls back to ES 3.0, and tries nothing after a success. */
+void the_desktop_prefers_opengl_with_timer_queries() {
+    using Tried = std::vector<MoTechGlProfile>;
+    const auto pick = [](bool core, bool es, Tried &tried) {
+        return sys::open_desktop_profile([&](MoTechGlProfile profile) {
+            tried.push_back(profile);
+            return profile == MOTECH_GL_CORE_33 ? core : es;
+        });
+    };
+    Tried both, fallback, neither;
+    CHECK(pick(true, true, both) == MOTECH_GL_CORE_33);
+    CHECK(both == Tried{MOTECH_GL_CORE_33});
+    CHECK(pick(false, true, fallback) == MOTECH_GL_ES_30);
+    CHECK((fallback == Tried{MOTECH_GL_CORE_33, MOTECH_GL_ES_30}));
+    CHECK(!pick(false, false, neither));
+    CHECK(neither.size() == 2);
+}
+
+/** The startup line names the context and the driver, and only a device without a timer is said to
+ *  have none. A device that has not finished a show yet has one. */
+void the_startup_line_tells_the_context_and_the_timer() {
+    test::FakeGpu fake;
+    MoTechGpuApi device = fake.api();
+    device.gpu_time = [](void *, uint64_t *) -> int { return MOTECH_ERR_UNSUPPORTED; };
+    CHECK(!sys::gpu_timer_available(device));
+    device.gpu_time = [](void *, uint64_t *) -> int { return MOTECH_ERR_NOT_FOUND; };
+    CHECK(sys::gpu_timer_available(device));
+    device.gpu_time = [](void *, uint64_t *) -> int { return MOTECH_OK; };
+    CHECK(sys::gpu_timer_available(device));
+
+    sys::GlContextReport report{MOTECH_GL_CORE_33, "4.6.0 NVIDIA 1.2", "Example GPU/PCIe",
+                                "NVIDIA Corporation", true};
+    CHECK(sys::gl_context_line(report) ==
+          "video: asked=\"OpenGL 3.3 core\" version=\"4.6.0 NVIDIA 1.2\" "
+          "renderer=\"Example GPU/PCIe\" vendor=\"NVIDIA Corporation\" gpu_timer=available\n");
+    report = {MOTECH_GL_ES_30, "OpenGL ES 3.2", nullptr, nullptr, false};
+    CHECK(sys::gl_context_line(report) ==
+          "video: asked=\"OpenGL ES 3.0\" version=\"OpenGL ES 3.2\" renderer=unknown "
+          "vendor=unknown gpu_timer=unavailable\n");
+}
 } // namespace
 
 static int test_main() {
     a_slow_presenter_never_stalls_the_guest();
     calls_and_refusals();
+    the_desktop_prefers_opengl_with_timer_queries();
+    the_startup_line_tells_the_context_and_the_timer();
     black_frames_are_never_shown();
     later_lists_wait_for_the_frame();
 #ifdef SIGUSR1

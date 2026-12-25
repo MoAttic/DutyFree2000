@@ -104,6 +104,25 @@ inline void block_report_signal() {
  *  GPU time says unavailable. */
 std::string present_spike_line(const FrameRecord &record, uint64_t spikes);
 
+/** What the startup line tells about the GL context of the window. A string the driver does not
+ *  give is null. */
+struct GlContextReport {
+    MoTechGlProfile profile = MOTECH_GL_CORE_33;
+    const char *version = nullptr;
+    const char *renderer = nullptr;
+    const char *vendor = nullptr;
+    bool gpu_timer = false;
+};
+/** The startup log line of the GL context. */
+std::string gl_context_line(const GlContextReport &report);
+/** Says whether a device has timer queries. A device that has them but no result yet does. */
+bool gpu_timer_available(const MoTechGpuApi &device);
+/** Opens the context of a desktop with the first profile that works and returns it, none when no
+ *  profile does. Desktop OpenGL 3.3 comes first, since timer queries are part of it, while OpenGL
+ *  ES 3.0 has them only where the driver has GL_EXT_disjoint_timer_query. */
+std::optional<MoTechGlProfile>
+open_desktop_profile(const std::function<bool(MoTechGlProfile)> &open);
+
 /** A thread that owns the device. It replays the queued lists on every wake and shows the newest
  *  display it was handed, before any list queued after that hand over. A display no list has drawn
  *  is not shown, so the last picture stays instead of a black one.

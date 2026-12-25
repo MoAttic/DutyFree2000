@@ -4,6 +4,7 @@
 #include "sys_overlay.h"
 #include "sys_presenter.h"
 #include "sys_public.h"
+#include <SDL3/SDL_opengl.h>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -129,6 +130,18 @@ void note_vsync() {
     g_vsync.store(interval != 0, std::memory_order_release);
 }
 
+/** Reads what the current context is and writes the startup line. Presenter thread only. */
+void log_context(MoTechGlProfile profile, const MoTechGpuApi &device) {
+    const auto get_string =
+        reinterpret_cast<decltype(&glGetString)>(SDL_GL_GetProcAddress("glGetString"));
+    const auto read = [get_string](GLenum name) {
+        return reinterpret_cast<const char *>(get_string(name));
+    };
+    const GlContextReport report{profile, read(GL_VERSION), read(GL_RENDERER), read(GL_VENDOR),
+                                 gpu_timer_available(device)};
+    (void)std::fputs(gl_context_line(report).c_str(), stderr);
+}
+
 /** The GL device of the window. It holds the context current on the presenter thread. The window
  *  itself belongs to the guest thread, which reads the drawable size and hands it over with every
  *  frame. */
@@ -151,6 +164,7 @@ class GlPresentDevice final : public PresentDevice {
         };
         host.swap = [](void *) { SDL_GL_SwapWindow(g_win); };
         gl_ = create_gl_device(host);
+        log_context(profile, *motech_gpu_gl_api(gl_.get()));
         note_vsync();
     }
     GlPresentDevice(const GlPresentDevice &) = delete;
@@ -241,6 +255,34 @@ class SdlPresenter final : public Presenter {
 };
 } // namespace
 
+/** See the header: the profile asked for, then the words of the driver. */
+std::string gl_context_line(const GlContextReport &report) {
+    const auto quoted = [](const char *text) {
+        return text ? '"' + std::string(text) + '"' : std::string("unknown");
+    };
+    const char *asked = report.profile == MOTECH_GL_ES_30 ? "OpenGL ES 3.0" : "OpenGL 3.3 core";
+    return std::string("video: asked=\"") + asked + "\" version=" + quoted(report.version) +
+           " renderer=" + quoted(report.renderer) + " vendor=" + quoted(report.vendor) +
+           " gpu_timer=" + (report.gpu_timer ? "available" : "unavailable") + "\n";
+}
+
+/** A device without a timer says so before its first show. */
+bool gpu_timer_available(const MoTechGpuApi &device) {
+    uint64_t ns = 0;
+    return device.gpu_time(device.self, &ns) != MOTECH_ERR_UNSUPPORTED;
+}
+
+/** Tries desktop OpenGL, then OpenGL ES. */
+std::optional<MoTechGlProfile>
+open_desktop_profile(const std::function<bool(MoTechGlProfile)> &open) {
+    for (const MoTechGlProfile profile : {MOTECH_GL_CORE_33, MOTECH_GL_ES_30}) {
+        if (open(profile)) {
+            return profile;
+        }
+    }
+    return std::nullopt;
+}
+
 /** Shows or hides the cursor. */
 void cursor(bool visible) {
     visible ? SDL_ShowCursor() : SDL_HideCursor();
@@ -263,13 +305,12 @@ void open_window(Size size) {
         throw std::runtime_error(SDL_GetError());
     }
     std::string error;
-    MoTechGlProfile profile = MOTECH_GL_ES_30;
-    if (!open_profile(size, profile, error)) {
-        profile = MOTECH_GL_CORE_33;
-        if (!open_profile(size, profile, error)) {
-            throw std::runtime_error("No OpenGL ES 3.0 or OpenGL 3.3 context: " + error);
-        }
+    const auto opened = open_desktop_profile(
+        [&](MoTechGlProfile tried) { return open_profile(size, tried, error); });
+    if (!opened) {
+        throw std::runtime_error("No OpenGL 3.3 or OpenGL ES 3.0 context: " + error);
     }
+    const MoTechGlProfile profile = *opened;
     // A context is current on one thread at a time, so this one lets it go for the presenter.
     if (!SDL_GL_MakeCurrent(g_win, nullptr)) {
         throw std::runtime_error(std::string("Cannot release the GL context: ") + SDL_GetError());
