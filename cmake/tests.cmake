@@ -318,6 +318,9 @@ if(TARGET dfs_standalone)
   endforeach()
   # The rounds that time the state run past the budget of a unit test.
   add_test(NAME guest_rollback_heavy COMMAND guest_rollback_test 20)
+  # One holds a real time budget and the other runs six game processes against a wall clock limit,
+  # so both need the machine to themselves.
+  set_tests_properties(guest_rollback_heavy guest_match PROPERTIES RUN_SERIAL TRUE)
   if(NOT ANDROID)
     add_executable(standalone_launch_test tests/standalone_launch_test.cpp)
     target_link_libraries(standalone_launch_test PRIVATE dfs_standalone df_tools df_shimmy)
