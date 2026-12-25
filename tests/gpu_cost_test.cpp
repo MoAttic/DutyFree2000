@@ -3,7 +3,9 @@
 // run for 1800 fields at the guest rate, and holds the cost of the GPU path to its bar: the GPU
 // time of a field under 4 ms at the 99th percentile, the field interval within 1.2 field periods,
 // and no blend, alias or texture the GPU path had to skip. Every other unsupported counter is
-// printed for the record. A run with no disc is reported as skipped.
+// printed for the record. A run with no disc is reported as skipped. The disc is extracted once
+// into the shared data folder, and a run that passes removes its run folder.
+#include "disc_extract.h"
 #include "fakes/report_reader.h"
 #include "sys/sys_time.h"
 #include "ui/options_store.h"
@@ -14,10 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
-
-#ifndef _WIN32
 #include <sys/wait.h>
-#endif
 
 using namespace dfs;
 
@@ -84,12 +83,11 @@ struct Run {
     int status = -1;
 };
 
-/** Runs the binary under the scratch folder and keeps what it printed. */
-Run run_title(const char *exe, const char *disc, const std::filesystem::path &scratch) {
-    const std::string command = "XDG_DATA_HOME=\"" + scratch.string() + "/xdg\" HOME=\"" +
-                                scratch.string() + "/home\" timeout -s KILL " +
-                                std::to_string(kRunBoundSeconds) + " \"" + exe +
-                                "\" --no-dialog --disc \"" + disc + "\" 2>&1";
+/** Runs the binary under the run folder on the shared disc data and keeps what it printed. */
+Run run_title(const char *exe, const std::filesystem::path &data,
+              const std::filesystem::path &scratch) {
+    const std::string command =
+        test::disc_run_command({scratch, data, exe, "", test::host_data_dirs(), kRunBoundSeconds});
     std::filesystem::create_directories(scratch / "home");
     Run run;
     FILE *pipe = popen(command.c_str(), "r");
@@ -142,12 +140,16 @@ int main(int argc, char **argv) {
         std::printf("gpu cost skipped: pass the binary and set DF_DISC_PATH and DF_SCRATCH_DIR\n");
         return kSkipStatus;
     }
-    write_scratch_settings(scratch, kTitleFields);
-    const Run run = run_title(argv[1], disc, scratch);
-    if (!check_bar(run)) {
+    const std::filesystem::path root = test::scratch_root(scratch);
+    const std::filesystem::path data = test::disc_data(root, disc);
+    const test::RunDir folder(root / test::kRunsFolder, "gpu-cost");
+    write_scratch_settings(folder.path(), kTitleFields);
+    const Run run = run_title(argv[1], data, folder.path());
+    if (!check_bar(run) || test::holds_disc_data(folder.path())) {
         std::fprintf(stderr, "gpu cost: the bar was missed\n");
         return 1;
     }
+    folder.pass();
     std::printf("gpu cost ok\n");
     return 0;
 }

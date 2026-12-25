@@ -26,7 +26,8 @@
 #include <type_traits>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef DF_DISC_RUNNER
+#include "disc_extract.h"
 #include <sys/wait.h>
 #endif
 
@@ -724,7 +725,7 @@ void floors() {
            (kBreachWorstFrame | kBreachHitches));
 }
 
-#ifndef _WIN32
+#ifdef DF_DISC_RUNNER
 // The numbers of one telemetry line, in nanoseconds and counts.
 struct Window {
     bool found = false;
@@ -762,7 +763,8 @@ void write_scratch_settings(const std::filesystem::path &scratch, size_t fields)
 // A real realtime boot of the dump, reporting its own frame times. Skipped with a message when no
 // dump is given. DF_FRAMESTATS_FIELDS sets the run length in fields and DF_TELEMETRY_OUT appends
 // the telemetry lines to a file for before and after comparisons. The run is configured only by
-// the config.cfg written into the scratch preferences directory.
+// the config.cfg written into the preferences directory of its run folder. The disc is extracted
+// once into the shared data folder, and a run that passes removes its folder.
 bool real_profile(const char *exe) {
     // A hung run is killed after this many seconds, so it frees its slot and the test fails.
     constexpr int kRunBoundSeconds = 900;
@@ -775,20 +777,20 @@ bool real_profile(const char *exe) {
     const char *fields_env = std::getenv("DF_FRAMESTATS_FIELDS");
     const size_t fields =
         fields_env ? std::max<size_t>(1800, std::strtoull(fields_env, nullptr, 10)) : 1800;
-    write_scratch_settings(scratch, fields);
-    const std::string command = std::string("XDG_DATA_HOME=\"") + scratch + "/xdg\" HOME=\"" +
-                                scratch +
-                                "/home\" SDL_VIDEO_DRIVER=\"${SDL_VIDEO_DRIVER:-offscreen}\" "
-                                "SDL_AUDIO_DRIVER=dummy timeout -s KILL " +
-                                std::to_string(kRunBoundSeconds) + " \"" + exe +
-                                "\" --no-dialog --disc \"" + disc + "\" 2>&1";
+    const std::filesystem::path root = dfs::test::scratch_root(scratch);
+    const std::filesystem::path data = dfs::test::disc_data(root, disc);
+    const dfs::test::RunDir run(root / dfs::test::kRunsFolder, "frame-timing");
+    write_scratch_settings(run.path(), fields);
+    const std::string command = dfs::test::disc_run_command(
+        {run.path(), data, exe,
+         "SDL_VIDEO_DRIVER=\"${SDL_VIDEO_DRIVER:-offscreen}\" SDL_AUDIO_DRIVER=dummy",
+         dfs::test::host_data_dirs(), kRunBoundSeconds});
     const char *telemetry_out = std::getenv("DF_TELEMETRY_OUT");
     FILE *record = telemetry_out ? std::fopen(telemetry_out, "a") : nullptr;
     size_t telemetry_lines = 0;
     Window startup, steady;
     unsigned long long underruns = 0;
-    std::filesystem::create_directories(std::filesystem::path(scratch) / "xdg");
-    std::filesystem::create_directories(std::filesystem::path(scratch) / "home");
+    std::filesystem::create_directories(run.path() / "home");
     FILE *pipe = popen(command.c_str(), "r");
     assert(pipe);
     char line[4096];
@@ -849,6 +851,8 @@ bool real_profile(const char *exe) {
     assert(rate > 25.0 && rate < 61.0);
     assert(interval[3] < 1'000'000);
     assert(work[2] < 100'000);
+    assert(!dfs::test::holds_disc_data(run.path()));
+    run.pass();
     return true;
 }
 #endif
@@ -867,7 +871,7 @@ int main(int argc, char **argv) {
     tick_clock_stall();
     tick_alpha_exact();
     floors();
-#ifndef _WIN32
+#ifdef DF_DISC_RUNNER
     real_profile(argc > 1 ? argv[1] : nullptr);
 #else
     (void)argc;

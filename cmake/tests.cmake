@@ -227,7 +227,25 @@ if(TARGET dutyfree2000)
 else()
   add_test(NAME frame_timing COMMAND frame_timing_test)
 endif()
-set_tests_properties(frame_timing PROPERTIES ENVIRONMENT "DF_SCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/frame-timing")
+# A harness test that runs a disc extracts it with the game's own extractor, once, into the shared
+# data folder.
+function(df_disc_runner target)
+  target_link_libraries(${target} PRIVATE df_standalone_extractor dfs_qcommon)
+  target_include_directories(${target} PRIVATE code packaging/native "${CMAKE_CURRENT_BINARY_DIR}")
+  target_compile_definitions(${target} PRIVATE DF_DISC_RUNNER)
+  df_pack_schema(${target})
+endfunction()
+if(NOT WIN32 AND TARGET df_standalone_extractor)
+  df_disc_runner(frame_timing_test)
+endif()
+# The shared disc data and the run folders of those runners, against a faked extractor.
+if(NOT WIN32)
+  add_executable(disc_run_test tests/disc_run_test.cpp)
+  dfs_house(disc_run_test)
+  target_compile_options(disc_run_test PRIVATE -UNDEBUG)
+  target_link_libraries(disc_run_test PRIVATE dfs_qcommon)
+  add_test(NAME disc_run COMMAND disc_run_test)
+endif()
 # The profile of a run in a build with the profiler, and its absence in every other build.
 add_executable(profiler_test tests/profiler_test.cpp)
 dfs_house(profiler_test)
@@ -304,19 +322,19 @@ foreach(spec IN LISTS dfs_gpu_module_tests)
   add_test(NAME ${name} COMMAND ${name}_test)
 endforeach()
 add_test(NAME gs_gpu_bridge_heavy COMMAND gs_gpu_bridge_test 0 1 heavy)
-if(NOT WIN32)
+if(NOT WIN32 AND TARGET df_standalone_extractor)
   add_executable(gpu_cost_test tests/gpu_cost_test.cpp)
   dfs_house(gpu_cost_test)
   target_compile_options(gpu_cost_test PRIVATE -UNDEBUG)
   target_link_libraries(gpu_cost_test PRIVATE dfs_renderer dfs_sys)
+  df_disc_runner(gpu_cost_test)
   if(TARGET dutyfree2000)
     add_dependencies(gpu_cost_test dutyfree2000)
     add_test(NAME gpu_cost COMMAND gpu_cost_test $<TARGET_FILE:dutyfree2000>)
   else()
     add_test(NAME gpu_cost COMMAND gpu_cost_test)
   endif()
-  set_tests_properties(gpu_cost PROPERTIES SKIP_RETURN_CODE 77
-    ENVIRONMENT "DF_SCRATCH_DIR=${CMAKE_CURRENT_BINARY_DIR}/gpu-cost")
+  set_tests_properties(gpu_cost PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 if(NOT ANDROID AND NOT WIN32)
   dfs_adapter_test(gpu_gl dfs_sys)
@@ -385,13 +403,15 @@ set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
   installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
   core_files diagnostics audio_path mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
-  window_input r5900_interp guest_state guest_rollback guest_match bodies gpu_cost gpu_gl profiler demo)
+  window_input r5900_interp guest_state guest_rollback guest_match bodies gpu_cost gpu_gl profiler demo
+  disc_run)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
 set(dfs_without_fake_diagnostics
   diagnostics frame_timing repo_hygiene check_promoted port promoted_manifest recomp ui_extract
-  vu1_gen setup_version installer packaging capture boot_runner standalone_launch gpu_cost)
+  vu1_gen setup_version installer packaging capture boot_runner standalone_launch gpu_cost
+  disc_run)
 set(dfs_faked_targets)
 foreach(test IN LISTS dfs_all_tests)
   set(target ${test}_test)

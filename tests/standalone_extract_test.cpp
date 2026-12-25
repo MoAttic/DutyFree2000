@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "boot/standalone.h"
 #include "chd_fixture.h"
+#include "disc_run.h"
+#include "install.h"
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
@@ -397,6 +399,41 @@ int main(int argc, char **argv) {
         int rc = standalone_launch(prog, [](const dfs::Launch &) { return 66; }, opts);
         assert(rc == 0);
         assert(!fs::exists(xdg / "dutyfree2000"));
+    }
+
+    // 7) The disc runners of the harness tests: the disc is extracted once into a shared read only
+    // data folder, and the game boots it from XDG_DATA_DIRS. No disc or pack reaches the run
+    // folder.
+    {
+        const auto extract = [&](const fs::path &pack) {
+            installer::extract(iso_path, pack, {}, "eu");
+        };
+        const fs::path data = dfs::test::shared_disc_data(root / "case-shared-data", "eu",
+                                                          DF_PACK_SCHEMA_VERSION, extract);
+        static fs::path expected_dir;
+        expected_dir = data / "dutyfree2000" / "packs" / "eu";
+        const dfs::test::RunDir run(root / "case-shared-runs", "disc");
+
+        StandaloneOptions opts{};
+        opts.exe_dir = empty_exe;
+        opts.xdg_data_home = (run.path() / "xdg").string();
+        opts.xdg_data_dirs = data.string();
+        opts.disc_env = "";
+        opts.no_dialog = true;
+
+        int rc = standalone_launch(
+            prog,
+            [](const dfs::Launch &args) {
+                assert(fs::current_path() == expected_dir);
+                assert(std::string_view(args.elf) == "SLES_500.78");
+                return 77;
+            },
+            opts);
+        fs::current_path(saved_cwd);
+        assert(rc == 77);
+        assert(!dfs::test::holds_disc_data(run.path()));
+        run.pass();
+        dfs::test::set_read_only(data, false);
     }
 
     fs::remove_all(root);
