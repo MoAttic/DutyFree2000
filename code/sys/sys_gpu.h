@@ -99,9 +99,12 @@ int gpu_surface_side();
 
 /** Queues a list from any thread. The device thread replays queued lists in order. */
 void gpu_enqueue(GpuList list);
-/** Replays every queued list on the device. Device thread only. Returns how many lists ran, and
- *  fails fast with the words of the device when it refuses one. */
-size_t gpu_service(const MoTechGpuApi &device);
+/** Counts the lists ever queued. Any thread. */
+uint64_t gpu_enqueued();
+/** Replays the queued lists on the device, up to the list that brought the count of gpu_enqueued to
+ *  upto. Device thread only. Returns how many lists ran, and fails fast with the words of the
+ *  device when it refuses one. */
+size_t gpu_service(const MoTechGpuApi &device, uint64_t upto = UINT64_MAX);
 /** How a reader waits for its pixels. Sleep is for a thread the device does not run on. Serve also
  *  runs the wait hook, for the thread of the host, which may be the one the device runs on. */
 enum class GpuWait { Sleep, Serve };
@@ -111,6 +114,8 @@ std::vector<uint32_t> gpu_readback(uint32_t target, Rect rect, GpuWait wait = Gp
 size_t gpu_pending();
 /** Says whether the replayed lists left a target of the name on the device. Any thread. */
 bool gpu_has_target(uint32_t name);
+/** Says whether a replayed list drew or uploaded into the target since it was made. Any thread. */
+bool gpu_target_drawn(uint32_t name);
 
 /** True when two samplers read one texture alike, field by field. */
 bool gpu_same_sampler(const MoTechGpuSampler &a, const MoTechGpuSampler &b);

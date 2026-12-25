@@ -11,11 +11,15 @@
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <utility>
+#ifdef SIGUSR1
+#include <unistd.h>
+#endif
 
 using namespace dfs;
 
@@ -70,6 +74,9 @@ void a_slow_presenter_never_stalls_the_guest() {
     constexpr uint32_t kTarget = 1;
     sys::GpuList make;
     make.create_target(kTarget, {640, 448}, false);
+    MoTechGpuPassCommand first{};
+    first.color = kTarget;
+    make.pass(first, {});
     sys::gpu_enqueue(std::move(make));
     sys::GpuDisplay display;
     display.target = kTarget;
@@ -114,6 +121,176 @@ void a_slow_presenter_never_stalls_the_guest() {
                 static_cast<unsigned long long>(shown_meanwhile));
 }
 
+/** A device that notes how many passes had been replayed at each show, and can hold a show back.
+ */
+class GatedDevice final : public sys::PresentDevice {
+  public:
+    GatedDevice(test::FakeGpu &fake, std::atomic<bool> &hold, std::atomic<int> &entered,
+                std::vector<size_t> &passes)
+        : fake_(fake), hold_(hold), entered_(entered), passes_(passes) {}
+    const MoTechGpuApi &api() override {
+        return fake_.api();
+    }
+    void show(const sys::GpuDisplay &display, sys::Size output, sys::Presentation placement,
+              const sys::OverlayFrame *overlay) override {
+        passes_.push_back(fake_.of(MOTECH_GPU_PASS).size());
+        ++entered_;
+        while (hold_)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        sys::gpu_show(api(), display, output, placement, overlay);
+    }
+
+  private:
+    test::FakeGpu &fake_;
+    std::atomic<bool> &hold_;
+    std::atomic<int> &entered_;
+    std::vector<size_t> &passes_;
+};
+
+/** Queues the making or dropping of a target. */
+void enqueue_target(uint32_t name, bool make) {
+    sys::GpuList list;
+    if (make)
+        list.create_target(name, {640, 448}, false);
+    else
+        list.destroy_target(name);
+    sys::gpu_enqueue(std::move(list));
+}
+
+/** Queues one pass into a target. */
+void enqueue_pass(uint32_t name) {
+    sys::GpuList list;
+    MoTechGpuPassCommand pass{};
+    pass.color = name;
+    list.pass(pass, {});
+    sys::gpu_enqueue(std::move(list));
+}
+
+/** Waits until what was handed over before is replayed and shown. The first call may run in the
+ *  round that takes the frame, so the second proves that round is over. */
+void settle(sys::PresenterThread &thread) {
+    thread.call([] {});
+    thread.call([] {});
+}
+
+sys::GpuDisplay display_of(uint32_t target) {
+    sys::GpuDisplay display;
+    display.target = target;
+    display.source = {0, 0, 640, 448};
+    return display;
+}
+
+/** A display that would come out black is never swapped, at any output and rate: a target no list
+ *  has drawn, as after a GS reset, a dropped one, or none at all. */
+void black_frames_are_never_shown() {
+    test::FakeGpu fake;
+    std::atomic<bool> hold{false};
+    std::atomic<int> entered{0};
+    std::vector<size_t> passes;
+    sys::PresenterThread thread(
+        [&] { return std::make_unique<GatedDevice>(fake, hold, entered, passes); });
+    const sys::Size sizes[] = {{20000, 10984}, {1337, 777}, {419, 1999}};
+    const auto hand = [&](const sys::GpuDisplay &display, size_t i) {
+        thread.submit(display, sizes[i % 3], {}, nullptr);
+        settle(thread);
+    };
+    uint32_t live = 100;
+    enqueue_target(live, true);
+    hand(display_of(live), 0);
+    CHECK(thread.shown() == 0);
+    enqueue_pass(live);
+    hand(display_of(live), 0);
+    CHECK(thread.shown() == 1);
+
+    size_t i = 0;
+    for (const auto &[hz, count] : {std::pair{984, 30}, std::pair{37, 6}}) {
+        for (int n = 0; n < count; ++n, ++i) {
+            const uint64_t before = thread.shown();
+            const uint32_t next = live + 1;
+            enqueue_target(next, true);
+            hand(display_of(next), i);
+            hand(display_of(MOTECH_GPU_NO_NAME), i);
+            enqueue_target(live, false);
+            hand(display_of(live), i);
+            CHECK(thread.shown() == before);
+            enqueue_pass(next);
+            hand(display_of(next), i);
+            CHECK(thread.shown() == before + 1);
+            live = next;
+            std::this_thread::sleep_for(std::chrono::nanoseconds(kNsPerSecond / uint64_t(hz)));
+        }
+    }
+    thread.stop();
+    CHECK(fake.shows().size() == i + 1);
+    for (const auto &shown : fake.shows())
+        CHECK(shown.show.target != MOTECH_GPU_NO_NAME);
+}
+
+/** A list queued after a frame was handed over, which may clear its target, waits until that frame
+ *  is on screen, even when the presenter was stuck in a show meanwhile. */
+void later_lists_wait_for_the_frame() {
+    test::FakeGpu fake;
+    std::atomic<bool> hold{true};
+    std::atomic<int> entered{0};
+    std::vector<size_t> passes;
+    sys::PresenterThread thread(
+        [&] { return std::make_unique<GatedDevice>(fake, hold, entered, passes); });
+    g_thread = &thread;
+    sys::set_gpu_enqueue_hook(wake);
+    constexpr uint32_t kShown = 500;
+    enqueue_target(kShown, true);
+    enqueue_pass(kShown);
+    thread.submit(display_of(kShown), {1337, 777}, {}, nullptr);
+    while (entered == 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    enqueue_pass(kShown); // the picture of the next frame
+    thread.submit(display_of(kShown), {419, 1999}, {}, nullptr);
+    enqueue_pass(kShown); // the clear of the one after
+    hold = false;
+    settle(thread);
+    sys::set_gpu_enqueue_hook(nullptr);
+    thread.stop();
+    CHECK(passes.size() == 2);
+    CHECK(passes[1] == passes[0] + 1);
+    CHECK(sys::gpu_pending() == 0);
+}
+
+#ifdef SIGUSR1
+/** Bursts of the report signal while frames are presented only set the flag: no call of the device
+ *  fails, the process lives and the presenter thread never takes the signal. */
+void report_signal_bursts_leave_the_presenter_alone() {
+    CHECK(sys::install_report_signal());
+    test::FakeGpu fake;
+    std::atomic<bool> hold{false};
+    std::atomic<int> entered{0};
+    std::vector<size_t> passes;
+    sys::PresenterThread thread(
+        [&] { return std::make_unique<GatedDevice>(fake, hold, entered, passes); });
+    bool blocked = false;
+    thread.call([&] {
+        sigset_t mask;
+        blocked = pthread_sigmask(SIG_BLOCK, nullptr, &mask) == 0 && sigismember(&mask, SIGUSR1);
+    });
+    CHECK(blocked);
+    constexpr uint32_t kShown = 600;
+    enqueue_target(kShown, true);
+    enqueue_pass(kShown);
+    constexpr int kFrames = 50, kBurst = 100;
+    for (int i = 0; i < kFrames; ++i) {
+        thread.submit(display_of(kShown), {1337, 777}, {}, nullptr);
+        for (int n = 0; n < kBurst; ++n)
+            CHECK(kill(getpid(), SIGUSR1) == 0);
+        CHECK(raise(SIGUSR1) == 0);
+        CHECK(sys::take_report_request());
+    }
+    settle(thread);
+    thread.stop();
+    (void)sys::take_report_request();
+    CHECK(!sys::take_report_request());
+    CHECK(thread.shown() >= 1 && fake.shows().size() == thread.shown());
+}
+#endif
+
 /** A call runs on the presenter thread, and a device that will not open is told to the caller. */
 void calls_and_refusals() {
     test::FakeGpu fake;
@@ -139,6 +316,11 @@ void calls_and_refusals() {
 static int test_main() {
     a_slow_presenter_never_stalls_the_guest();
     calls_and_refusals();
+    black_frames_are_never_shown();
+    later_lists_wait_for_the_frame();
+#ifdef SIGUSR1
+    report_signal_bursts_leave_the_presenter_alone();
+#endif
     // The fit is the whole output, or the largest 16 by 9 area centered in it.
     assert(same(sys::fit_output({800, 600}, false), {0, 0, 800, 600}));
     assert(same(sys::fit_output({800, 600}, true), {0, 75, 800, 450}));

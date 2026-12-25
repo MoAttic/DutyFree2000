@@ -22,12 +22,20 @@ constexpr auto kServePause = std::chrono::milliseconds(2);
 /** The bytes of the reason a GL device was not made. */
 constexpr size_t kReasonBytes = 1024;
 
+/** What the replayed lists left of a target. */
+struct Target {
+    Size size;
+    bool drawn = false; /**< A pass or an upload has written it. */
+};
+
 /** The lists waiting for the device thread, and the two hooks the host installed. */
 struct GpuQueue {
     std::mutex lock;
     std::mutex service; /**< Held from taking the lists to the end of their replay. */
     std::deque<GpuList> lists;
-    std::map<uint32_t, Size> targets; /**< What the replayed lists made. Under the service lock. */
+    uint64_t enqueued = 0; /**< Lists ever queued. Under the lock. */
+    std::map<uint32_t, Target>
+        targets; /**< What the replayed lists made. Under the service lock. */
     std::atomic<size_t> pending{0};
     std::atomic<int> surface_side{kGpuAssumedSide};
     std::atomic<void (*)()> wait_hook{nullptr};
@@ -49,14 +57,35 @@ void require(const MoTechGpuApi &device, int status, const char *step) {
     }
 }
 
-/** Keeps the sizes of the targets a replayed list left on the device. */
-void note_targets(std::map<uint32_t, Size> &targets, const GpuList &list) {
+/** Marks a live target as written. */
+void note_write(std::map<uint32_t, Target> &targets, uint32_t name) {
+    if (const auto found = targets.find(name); found != targets.end()) {
+        found->second.drawn = true;
+    }
+}
+
+/** Keeps the targets a replayed list left on the device, with their sizes and writes. */
+void note_targets(std::map<uint32_t, Target> &targets, const GpuList &list) {
     for (const MoTechGpuCommand &c : list.commands()) {
         const MoTechGpuTargetCommand &t = c.as.target;
-        if (c.kind == MOTECH_GPU_CREATE_TARGET || c.kind == MOTECH_GPU_RESIZE_TARGET) {
-            targets[t.target] = {t.width, t.height};
-        } else if (c.kind == MOTECH_GPU_DESTROY_TARGET) {
+        switch (c.kind) {
+        case MOTECH_GPU_CREATE_TARGET:
+            targets[t.target] = {{t.width, t.height}};
+            break;
+        case MOTECH_GPU_RESIZE_TARGET:
+            targets[t.target].size = {t.width, t.height};
+            break;
+        case MOTECH_GPU_DESTROY_TARGET:
             targets.erase(t.target);
+            break;
+        case MOTECH_GPU_PASS:
+            note_write(targets, c.as.pass.color);
+            break;
+        case MOTECH_GPU_UPLOAD_TARGET:
+            note_write(targets, c.as.upload.name);
+            break;
+        default:
+            break;
         }
     }
 }
@@ -106,14 +135,14 @@ void count_show(GpuQueue &q, const MoTechGpuShow &show) {
 
 /** Scales the source of a display that was recorded before its target changed scale. The widths of
  *  both scales are rounded, so the result is kept inside the target. */
-Rect source_now(const GpuDisplay &display, const std::map<uint32_t, Size> &targets) {
+Rect source_now(const GpuDisplay &display, const std::map<uint32_t, Target> &targets) {
     const Rect r = display.source;
     const auto found = targets.find(display.target);
     if (found == targets.end() || display.target_width <= 0 ||
-        found->second.w == display.target_width) {
+        found->second.size.w == display.target_width) {
         return r;
     }
-    const Size now = found->second;
+    const Size now = found->second.size;
     const auto scale = [&](int v) { return int(int64_t(v) * now.w / display.target_width); };
     const int x = std::min(scale(r.x), now.w - 1), y = std::min(scale(r.y), now.h - 1);
     return {x, y, std::clamp(scale(r.w), 1, now.w - x), std::clamp(scale(r.h), 1, now.h - y)};
@@ -267,6 +296,7 @@ void gpu_enqueue(GpuList list) {
     {
         const std::lock_guard guard(q.lock);
         q.lists.push_back(std::move(list));
+        ++q.enqueued;
         q.pending.fetch_add(1, std::memory_order_acq_rel);
     }
     if (auto *hook = q.enqueue_hook.load(std::memory_order_acquire)) {
@@ -287,17 +317,28 @@ int gpu_surface_side() {
     return queue().surface_side.load(std::memory_order_acquire);
 }
 
-/** Takes every queued list and replays them in order on the device. The presenter and the wait hook
- *  of a producer both serve the queue, so one servicer at a time takes and replays, and no list
- *  runs before the lists ahead of it. */
-size_t gpu_service(const MoTechGpuApi &device) {
+/** Reads the count under the lock. */
+uint64_t gpu_enqueued() {
+    auto &q = queue();
+    const std::lock_guard guard(q.lock);
+    return q.enqueued;
+}
+
+/** Takes the queued lists up to a count and replays them in order on the device. The presenter and
+ * the wait hook of a producer both serve the queue, so one servicer at a time takes and replays,
+ * and no list runs before the lists ahead of it. */
+size_t gpu_service(const MoTechGpuApi &device, uint64_t upto) {
     gpu_note_limits(device);
     auto &q = queue();
     const std::lock_guard serving(q.service);
     std::deque<GpuList> work;
     {
         const std::lock_guard guard(q.lock);
-        work.swap(q.lists);
+        // The front list is the oldest, and its number follows from how many are behind it.
+        while (!q.lists.empty() && q.enqueued - q.lists.size() < upto) {
+            work.push_back(std::move(q.lists.front()));
+            q.lists.pop_front();
+        }
     }
     size_t ran = 0;
     for (const GpuList &list : work) {
@@ -375,6 +416,14 @@ bool gpu_has_target(uint32_t name) {
     auto &q = queue();
     const std::lock_guard serving(q.service);
     return q.targets.contains(name);
+}
+
+/** Looks the writes of the target up. */
+bool gpu_target_drawn(uint32_t name) {
+    auto &q = queue();
+    const std::lock_guard serving(q.service);
+    const auto found = q.targets.find(name);
+    return found != q.targets.end() && found->second.drawn;
 }
 
 /** Compares every field of two samplers. */
@@ -486,6 +535,7 @@ struct Frame {
     OverlayFrame overlay;
     bool has_overlay = false;
     Size output{0, 0};
+    uint64_t lists = 0; /**< The lists queued when the frame was handed over. */
 };
 } // namespace
 
@@ -514,6 +564,7 @@ struct PresenterThread::Impl {
 
 /** Serves the device: a call first, then the queued lists, then the newest frame. */
 void PresenterThread::Impl::run(const Open &open) {
+    block_report_signal();
     std::unique_ptr<PresentDevice> device;
     try {
         device = open();
@@ -544,6 +595,7 @@ void PresenterThread::Impl::run(const Open &open) {
             frame.display = pending.display;
             frame.placement = pending.placement;
             frame.output = pending.output;
+            frame.lists = pending.lists;
             frame.has_overlay = pending.has_overlay;
             frame.overlay.design = pending.overlay.design;
             frame.overlay.runs.swap(pending.overlay.runs);
@@ -558,7 +610,8 @@ void PresenterThread::Impl::run(const Open &open) {
             guard.unlock();
         }
         // The lists of a frame were queued before the frame was handed over, so they run first.
-        (void)gpu_service(device->api());
+        // Later ones may clear what it shows, so they wait until it is on screen.
+        (void)gpu_service(device->api(), fresh ? frame.lists : UINT64_MAX);
         if (fresh) {
             show(*device, frame);
         }
@@ -568,13 +621,16 @@ void PresenterThread::Impl::run(const Open &open) {
     done.notify_all();
 }
 
-/** Shows the frame unless a later list already dropped its target. */
+/** Shows the frame unless it would be black: no list has drawn its target, or it names nothing.
+ *  The last picture then stays on screen. */
 void PresenterThread::Impl::show(PresentDevice &device, Frame &frame) {
     GpuDisplay &display = frame.display;
-    if (display.target != MOTECH_GPU_NO_NAME && !gpu_has_target(display.target)) {
+    const bool blank = display.target == MOTECH_GPU_NO_NAME ? !frame.has_overlay
+                                                            : !gpu_target_drawn(display.target);
+    if (blank) {
         return;
     }
-    if (display.other_field != MOTECH_GPU_NO_NAME && !gpu_has_target(display.other_field)) {
+    if (display.other_field != MOTECH_GPU_NO_NAME && !gpu_target_drawn(display.other_field)) {
         display.other_field = MOTECH_GPU_NO_NAME;
     }
     const uint64_t start = monotonic_ns();
@@ -640,6 +696,7 @@ void PresenterThread::submit(const GpuDisplay &display, Size output, Presentatio
         const std::lock_guard guard(p.lock);
         p.pending.display = display;
         p.pending.output = output;
+        p.pending.lists = gpu_enqueued();
         p.pending.placement = placement;
         p.pending.has_overlay = overlay != nullptr;
         if (overlay) {

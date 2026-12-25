@@ -5,6 +5,9 @@
 #include "sys_gpu.h"
 #include "sys_overlay.h"
 #include "sys_public.h"
+#include <atomic>
+#include <csignal>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -55,10 +58,54 @@ class PresentDevice {
     }
 };
 
+/** Set by the signal of a status report and taken at a safe boundary. */
+inline std::atomic<bool> g_report_requested{false};
+static_assert(std::atomic<bool>::is_always_lock_free, "a signal handler sets the report flag");
+
+/** Takes a pending status report request. The caller writes the report on its own thread. */
+inline bool take_report_request() {
+    return g_report_requested.exchange(false, std::memory_order_acq_rel);
+}
+
+#ifdef SIGUSR1
+/** The whole handler of the report signal. It runs in signal context, so it only sets a flag. */
+extern "C" inline void on_report_signal(int) {
+    g_report_requested.store(true, std::memory_order_release);
+}
+
+/** Makes SIGUSR1 ask for a status report. Calls it interrupts start again. False when the host
+ *  refuses the handler, after telling so. */
+[[nodiscard]] inline bool install_report_signal() {
+    struct sigaction action{};
+    action.sa_handler = on_report_signal;
+    action.sa_flags = SA_RESTART;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGUSR1, &action, nullptr) != 0) {
+        (void)std::fputs("Cannot handle SIGUSR1\n", stderr);
+        return false;
+    }
+    return true;
+}
+#endif
+
+/** Keeps the report signal off the calling thread and off the threads it starts later, so it never
+ *  interrupts a driver call. */
+inline void block_report_signal() {
+#ifdef SIGUSR1
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGUSR1);
+    (void)pthread_sigmask(SIG_BLOCK, &signals, nullptr);
+#endif
+}
+
 /** A thread that owns the device. It replays the queued lists on every wake and shows the newest
- *  display it was handed. A producer only copies its frame into a slot, so a slow or blocked show
- *  never stalls it, and a frame nobody got to is replaced by the next one. A device failure after
- *  the start ends the process with the words of the device. */
+ *  display it was handed, before any list queued after that hand over. A display no list has drawn
+ *  is not shown, so the last picture stays instead of a black one.
+ *
+ *  A producer only copies its frame into a slot, so a slow or blocked show never stalls it, and a
+ *  frame nobody got to is replaced by the next one. A device failure after the start ends the
+ *  process with the words of the device. */
 class PresenterThread {
   public:
     /** Makes the device, on the presenter thread. */

@@ -20,6 +20,7 @@ extern "C" {
 #include "renderer/r_public.h"
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_presenter.h"
 #include "sys/sys_time.h"
 #include "sys/sys_watch.h"
 #include "ui/options_store.h"
@@ -30,7 +31,6 @@ extern "C" {
 #include <cstring>
 #include <memory>
 #include <optional>
-#include <signal.h>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -57,13 +57,6 @@ constexpr uint32_t kSegmentPhysMask = 0x1FFFFFFFu;
 /** Calls the call trace records before it stops. */
 constexpr unsigned long long kCallTraceCalls = 3000000;
 } // namespace
-
-#if defined(SIGUSR1) && !defined(__ANDROID__)
-/** A debug aid: kill -USR1 prints the recent calls of a stuck run. */
-static void on_usr1(int) {
-    shim_report(stderr);
-}
-#endif
 
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
 namespace {
@@ -382,6 +375,11 @@ static void run_field(dfs::Engine &engine) {
         dfs::sys::sleep_for(dfs::sys::kNtscFieldNs);
     }
     dfs::sim::check();
+    // A debug aid: kill -USR1 prints the recent calls. The report takes locks and writes through
+    // stdio, so it is written here on the thread of the host and never in the handler.
+    if (dfs::sys::take_report_request()) {
+        shim_report(stderr);
+    }
 }
 
 /** Runs the program until it ends. One engine tick is one guest field, and the clock of the guest
@@ -582,7 +580,9 @@ int main(int argc, char **argv) {
     } crash_guard{crash_installed};
     dfs::sys::apply_low_end_env_hints();
 #ifdef SIGUSR1
-    (void)signal(SIGUSR1, on_usr1);
+    if (!dfs::sys::install_report_signal()) {
+        return 1;
+    }
 #endif
 #ifdef DFS_STANDALONE
     if (standalone_args.use_standalone) {
