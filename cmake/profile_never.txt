@@ -1,7 +1,13 @@
 # Functions that a profile build never times on their own. Each runs once for a guest instruction, a
-# pixel or a texel, so a timer in it would cost more than the work. Its time counts for its caller.
-# The names are those of the linker.
+# vertex, a draw, a pixel or a sample, so a timer in it would cost more than the work. Its time and its
+# allocations count for its caller. The names are those of the linker.
+#
+# The first list wins over the second. It keeps the one function of each group that holds the others.
+[always]
+fun:_ZN4vu1x14interp_executeE*
+fun:_ZN3dfs8renderer6bridge6Bridge4drawE*
 [never]
+# The guest processor.
 fun:_ZN12_GLOBAL__N_13Cpu7executeE*
 fun:_ZN12_GLOBAL__N_13Cpu7specialE*
 fun:_ZN12_GLOBAL__N_13Cpu4cop0E*
@@ -9,6 +15,17 @@ fun:_ZN12_GLOBAL__N_13Cpu4cop1E*
 fun:_ZN12_GLOBAL__N_13Cpu4cop2E*
 fun:_ZN12_GLOBAL__N_13Cpu3mmiE*
 fun:_ZN12_GLOBAL__N_13Cpu5mergeI*
+fun:_ZN10PS2Runtime19dispatchGuestBranchE*
+fun:_ZN4Call*
+fun:_ZZN4Call*
+# The vector unit.
+fun:_ZN4vu1x*
+fun:_Z7vu1_runj
+fun:_Z19vu1_lookup_compiled*
+fun:_Z10vu1_xgkick*
+fun:_Z10vif1_write*
+fun:_ZL8dma_push*
+# The drawing path.
 fun:fetch
 fun:shade
 fun:pick_level
@@ -16,3 +33,21 @@ fun:attributes_at
 fun:_Z7gs_lane*
 fun:_Z11gs_px_store*
 fun:_Z10gs_px_read*
+fun:_ZL12gs_reg_write*
+fun:_Z16draw_vertex_kick*
+fun:_Z17draw_tex0_written*
+fun:_ZN3dfs7gs_draw*
+fun:_ZN3dfs8renderer6bridge*
+fun:_ZNK3dfs8renderer6bridge*
+fun:_ZN3dfs8renderer7textureEj
+fun:_ZN3dfs8renderer20gs_gpu_target_covers*
+fun:_ZN3dfs3sys17gpu_same_pipeline*
+# The mixer.
+fun:_ZN3dfs6client6Engine9mix_voice*
+fun:_ZN3dfs6client6Engine7account*
+fun:_ZN3dfs6client11limit_frame*
+fun:_ZN3dfs6client5Music*
+# The containers of the C++ library.
+fun:_ZNSt*
+fun:_ZNKSt*
+fun:_ZSt*
