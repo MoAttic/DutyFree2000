@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The upper half arithmetic of the VU1 that the interpreter and the reference path share: the
-// FMAC combine step, the conversions, CLIP, ABS and the outer product pair OPMSUB and OPMULA.
+// The upper half arithmetic of the VU1: the FMAC combine step, the conversions, CLIP, ABS and the
+// outer product pair OPMSUB and OPMULA.
 #pragma once
 #include "vu/vu1_decode.h"
 #include "vu/vu1_simd.h"
@@ -67,24 +67,6 @@ inline __m128 fop_combine(uint8_t op, __m128 va, __m128 vb, __m128 acc) {
     default:
         return _mm_blendv_ps(vb, va, _mm_cmplt_ps(va, vb));
     }
-}
-
-/** Run one flat FMAC op on the live registers with no clean tracking, as the reference does. */
-inline void fop_flat_reference(VU1 *v, const DecodedPair &p) {
-    const FlatDesc d = flat_desc(p.u_op);
-    const __m128 va = vin4(v->vf[p.u_fs]);
-    __m128 vb;
-    if (d.src == SRC_FT) {
-        vb = vin4(v->vf[p.u_ft]);
-    } else if (d.src == SRC_BC) {
-        vb = _mm_set1_ps(vin(v->vf[p.u_ft][p.u_bc]));
-    } else {
-        vb = _mm_set1_ps(d.src == SRC_I ? v->i_reg : v->q);
-    }
-    const __m128 acc = fop_uses_acc(d.op) ? vin4(v->acc) : _mm_setzero_ps();
-    const bool to_acc = (p.pflags & PF_U_ACC) != 0;
-    const Store st{p.u_dest, to_acc ? v->acc : v->vf[p.u_fd], to_acc || p.u_fd != 0};
-    norm4_store(v, fop_combine(d.op, va, vb, acc), st, p.u_op <= U_MSUB_Q);
 }
 
 /** Convert integer lanes to float, scaled down by the fixed point group, into the ft register. */
@@ -166,12 +148,6 @@ inline void clip_update(VU1 *v, const float xyz[kOuterTerms], float w) {
         }
     }
     v->clip = ((v->clip << kClipHistoryShift) | b) & kClipMaskBits;
-}
-
-/** Run CLIP on the live registers with every operand read through the denormal flush. */
-inline void clip_reference(VU1 *v, uint32_t fs, uint32_t ft) {
-    const float xyz[kOuterTerms] = {vin(v->vf[fs][0]), vin(v->vf[fs][1]), vin(v->vf[fs][2])};
-    clip_update(v, xyz, vin(v->vf[ft][kLastLane]));
 }
 
 /** Clear the sign of each written lane of fs into ft, as ABS does. */

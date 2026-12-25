@@ -2,13 +2,12 @@
 // The VU1 driver. It runs any program the game sends by MPG, as the reference of RECOMP.md. Each
 // instruction word is an upper and a lower half. The upper half runs first on the live registers.
 // The lower half reads the registers as they stood before the pair. The decode, the upper and lower
-// instruction families and the interpreter loop live in the vu1_*.h and vu1_exec.cpp files. This
-// file holds the machine, the compiled program runner, and the shim side of a run: the program
+// instruction families and the run loop live in the vu1_*.h and vu1_exec.cpp files. This
+// file holds the machine, the generated programs, and the shim side of a run: the program
 // statistics, the capture folder and the XGKICK path to the GIF.
 #include "vu/vu1.h"
 #include "vu/vu1_compiled.h"
-#include "vu/vu1_exec.h"
-#include "vu/vu1_ref.h"
+#include "vu/vu1_pair.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -17,7 +16,9 @@
 #include <string>
 #include <vector>
 
-using Ctx = VU1PairContext;
+// The names the generated source uses.
+using Ctx = vu1x::InterpState;
+using Pair = vu1x::DecodedPair;
 using vu1x::pair;
 
 namespace {
@@ -233,58 +234,12 @@ const std::span<const VU1CompiledProgram> vu1_compiled_programs{};
 #endif
 
 namespace vu1x {
-namespace {
-/** Run the micro word at pc through the reference path, for a pair that is mid branch or mid end.
- */
-void run_reference_pair(Ctx &c, uint32_t pc) {
-    uint64_t raw;
-    std::memcpy(&raw, c.v->micro + static_cast<size_t>(pc) * vu1x::kPairBytes, sizeof raw);
-    const uint32_t lo = static_cast<uint32_t>(raw),
-                   hi = static_cast<uint32_t>(raw >> kHighWordShift);
-    ref_snapshot(c, lo, hi);
-    ref_execute(c, decode_pair(raw));
-}
-
-/** Say whether the program holds the instruction pair at pc. */
-bool program_holds(const VU1CompiledProgram *program, uint32_t pc) {
-    return program && pc - program->entry < program->words.size();
-}
-} // namespace
-
-/** Run compiled pairs from pc, falling back to the interpreter when the program does not hold pc.
- */
-void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledProgram *program,
-                      bool trusted) {
-    Ctx c{};
-    c.v = v;
-    Sequencer seq;
-    v->hit_limit = false;
-    for (uint64_t n = 0; n < max_pairs; ++n) {
-        pc &= kPairIndexMask;
-        if (program_holds(program, pc)) {
-            program->step(c, pc);
-        } else if (seq.busy()) {
-            run_reference_pair(c, pc);
-        } else {
-            interp_execute(v, pc, max_pairs - n, trusted);
-            return;
-        }
-        reset_constant_registers(v);
-        ++v->instructions;
-        if (seq.step(v, pc, ref_exit(c))) {
-            return;
-        }
-    }
-    v->hit_limit = true;
-    v->tpc = pc;
-}
-
 #ifndef VU1_NO_SHIM
 void run_trusted(VU1 *v, uint32_t pc, uint64_t max_pairs, bool force_interp) {
     const VU1CompiledProgram *program =
         (!force_interp && max_pairs) ? vu1_lookup_compiled(*v, pc) : nullptr;
     if (program) {
-        execute_compiled(v, pc, max_pairs, program, true);
+        execute_compiled(v, pc, max_pairs, *program, true);
     } else {
         interp_execute(v, pc, max_pairs, true);
     }
@@ -299,7 +254,7 @@ void vu1_execute(VU1 *v, uint32_t pc, uint64_t max_pairs) {
 bool vu1_execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs) {
     const auto *program = max_pairs ? vu1_lookup_compiled(*v, pc) : nullptr;
     if (program) {
-        vu1x::execute_compiled(v, pc, max_pairs, program, false);
+        vu1x::execute_compiled(v, pc, max_pairs, *program, false);
     } else {
         vu1x::interp_execute(v, pc, max_pairs, false);
     }

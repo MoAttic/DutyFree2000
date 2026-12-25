@@ -12,9 +12,6 @@ namespace df {
 
 namespace {
 
-constexpr uint64_t kFnvOffsetBasis = 1469598103934665603ULL;
-constexpr uint64_t kFnvPrime = 1099511628211ULL;
-
 constexpr size_t kWordBytes = 4;
 constexpr size_t kPairBytes = 8; // One micro instruction: the lower word, then the upper word.
 constexpr size_t kUploadTrailerBytes = 16;
@@ -47,7 +44,6 @@ constexpr uint32_t kLowerSpecialOpcode = 0x40u;
 constexpr uint32_t kLowerSpecialMask = 0x7FFu;
 
 constexpr int kHexWordDigits = 8;
-constexpr int kHexQuadDigits = 16;
 constexpr const char *kHexSeparator = ", 0x";
 
 /** One dig range row of the units file that names a VU1 program. */
@@ -189,7 +185,7 @@ std::vector<std::pair<uint32_t, uint32_t>> emit_words(std::ostringstream &out,
 /** Writes the switch that runs one program, with one case label per address of each pair. */
 void emit_step(std::ostringstream &out, const Vu1Program &prog, size_t index,
                const std::vector<std::pair<uint32_t, uint32_t>> &pairs) {
-    out << "};\nvoid step_" << index << "(Ctx &c, uint32_t pc) {\n    switch (pc) {\n";
+    out << "};\nconst Pair &step_" << index << "(Ctx &c, uint32_t pc) {\n    switch (pc) {\n";
 
     // Group identical instruction pairs in first-seen order.
     std::vector<std::pair<uint32_t, uint32_t>> order;
@@ -218,27 +214,17 @@ void emit_step(std::ostringstream &out, const Vu1Program &prog, size_t index,
         }
         out << ">(c, pc);\n" << std::dec;
     }
-    out << "    }\n}\n\n";
+    out << "    }\n    __builtin_unreachable();\n}\n\n";
 }
 
-/** The table line of one program: its entry, hash, words and step function. */
+/** The table line of one program: its entry, words and step function. */
 std::string table_entry(const Vu1Program &prog, size_t index) {
     std::ostringstream ent;
-    ent << "    {" << prog.entry << ", 0x" << std::hex << std::setfill('0')
-        << std::setw(kHexQuadDigits) << vu1_micro_hash(prog.data) << "ull, words_" << std::dec
-        << index << ", step_" << index << "},";
+    ent << "    {" << prog.entry << ", words_" << index << ", step_" << index << "},";
     return ent.str();
 }
 
 } // namespace
-
-uint64_t vu1_micro_hash(std::span<const uint8_t> data) {
-    uint64_t value = kFnvOffsetBasis;
-    for (uint8_t byte : data) {
-        value = (value ^ byte) * kFnvPrime;
-    }
-    return value;
-}
 
 std::pair<uint32_t, std::vector<uint8_t>> vu1_unpack_upload(std::span<const uint8_t> data) {
     UploadState up;

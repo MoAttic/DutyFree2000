@@ -16,17 +16,6 @@
 #include <smmintrin.h>
 #endif
 
-/** The state a reference pair needs: the register snapshots the lower half reads, and the branch
- * the lower half asked for. The compiled programs and the reference path share it. */
-struct VU1PairContext {
-    VU1 *v;
-    uint32_t snap_vf[kVu1FloatRegs][kVu1Lanes];
-    uint32_t snap_mac, snap_status, snap_clip;
-    bool branch, absolute;
-    uint32_t target;
-    uint32_t upper_word, lower_word;
-};
-
 namespace vu1x {
 
 constexpr uint32_t kSignBit = 0x80000000u;

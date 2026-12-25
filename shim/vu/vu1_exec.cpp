@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The VU1 interpreter loop. Each pair is fetched from a decoded cache, its upper half runs on the
-// live registers, then its lower half runs from the snapshot taken before the pair. The sequencer
-// applies the branch delay slot and the E bit rules. Trusted runs fetch from the cache the shim
+// The VU1 run entries. An interpreted pair is fetched from a decoded cache and a compiled pair
+// comes from its program. Trusted runs fetch from the cache the shim
 // filled for the whole micro memory. Checked runs revalidate each pair against the micro word.
-#include "vu/vu1_exec.h"
-#include "vu/vu1_lower_sys.h"
+#include "vu/vu1_pair.h"
 #include <cstring>
 
 namespace vu1x {
@@ -27,68 +25,43 @@ template <bool Trusted> const DecodedPair &fetch_pair(const VU1 *v, uint32_t pc)
     return g_decode_cache[pc];
 }
 
-/** Say whether the pair needs no sequencer work: no branch op, no E bit and nothing in flight. */
-bool is_straight_line(const DecodedPair &p, const Sequencer &seq) {
-    return !(p.pflags & (PF_BRANCH | PF_EBIT)) && !seq.busy();
+/** Fetch the pair at pc and run it. */
+template <bool Trusted> const DecodedPair &interp_step(InterpState &s, uint32_t pc) {
+    const DecodedPair &p = fetch_pair<Trusted>(s.v, pc);
+    run_pair(s, p, pc);
+    return p;
 }
 
-/** Describe what the pair that just ran asked of the pc. */
-PairExit exit_of(const InterpState &s, const DecodedPair &p) {
-    PairExit x;
-    x.branch = s.branch;
-    x.absolute = s.absolute;
-    x.target = s.target;
-    x.ebit = (p.pflags & PF_EBIT) != 0;
-    if (p.l_op == L_BAL || p.l_op == L_JALR) {
-        x.link_reg = reg_it(p);
-    }
-    return x;
-}
-
-/** Run pairs from pc until the program ends or max_pairs pairs ran. */
-template <bool Trusted> void interp_loop(VU1 *v, uint32_t pc, uint64_t max_pairs) {
-    InterpState s(v);
-    Sequencer seq;
-    for (uint64_t n = 0; n < max_pairs; ++n) {
-        pc &= kPairIndexMask;
-        const DecodedPair &p = fetch_pair<Trusted>(v, pc);
-        s.begin_pair(p, pc);
-        if (p.u_op) {
-            interp_upper(s, p);
+/** Run with the compiled pairs of program, and interpret the pairs it does not hold. */
+template <bool Trusted>
+void run_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledProgram &program) {
+    run_loop(v, pc, max_pairs, [&program](InterpState &s, uint32_t at) -> const DecodedPair & {
+        if (__builtin_expect(at - program.entry < program.words.size(), 1)) {
+            return program.step(s, at);
         }
-        if (p.l_op) {
-            run_lower(s, p);
-        }
-        if (__builtin_expect(is_straight_line(p, seq), 1)) {
-            ++pc;
-            continue;
-        }
-        if (seq.step(v, pc, exit_of(s, p))) {
-            s.flags_sync();
-            v->instructions += n + 1;
-            return;
-        }
-    }
-    s.flags_sync();
-    v->instructions += max_pairs;
-    v->hit_limit = true;
-    v->tpc = pc;
+        return interp_step<Trusted>(s, at);
+    });
 }
 
 } // namespace
 
 void interp_execute(VU1 *v, uint32_t pc, uint64_t max_pairs, bool trusted) {
-    v->hit_limit = false;
     if (max_pairs == 0) {
         v->hit_limit = true;
         v->tpc = pc;
-        return;
-    }
-    reset_constant_registers(v);
-    if (trusted) {
-        interp_loop<true>(v, pc, max_pairs);
+    } else if (trusted) {
+        run_loop(v, pc, max_pairs, interp_step<true>);
     } else {
-        interp_loop<false>(v, pc, max_pairs);
+        run_loop(v, pc, max_pairs, interp_step<false>);
+    }
+}
+
+void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledProgram &program,
+                      bool trusted) {
+    if (trusted) {
+        run_compiled<true>(v, pc, max_pairs, program);
+    } else {
+        run_compiled<false>(v, pc, max_pairs, program);
     }
 }
 

@@ -9,7 +9,7 @@ endfunction()
 # instruction families and the tables, so only the translation units are listed.
 set(DFS_VU1_SOURCES
   shim/vu/vu1.cpp shim/vu/vu1_compiled.cpp shim/vu/vu1_decode.cpp
-  shim/vu/vu1_exec.cpp shim/vu/vu1_upper.cpp)
+  shim/vu/vu1_exec.cpp)
 add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sys/sys_input.cpp code/sys/sys_core.cpp code/sys/sys_diagnostics.cpp code/sys/sys_file.cpp code/sys/sys_frame.cpp code/sys/sys_telemetry.cpp code/sys/sys_time.cpp code/sys/sys_viewport.cpp
   code/sys/sys_motech.cpp code/sys/sys_state.cpp code/sys/sys_watch.cpp
   code/sys/sys_gpu_queue.cpp code/sys/sys_headless.cpp)

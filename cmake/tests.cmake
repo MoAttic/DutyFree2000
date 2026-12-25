@@ -176,15 +176,18 @@ target_include_directories(vu1_test PRIVATE shim)
 add_test(NAME vu1 COMMAND vu1_test)
 
 add_custom_command(
-  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic.bin"
+  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic.bin" "${CMAKE_CURRENT_BINARY_DIR}/vu1_loop.bin"
   COMMAND vu1_gen_test "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic.bin"
+          "${CMAKE_CURRENT_BINARY_DIR}/vu1_loop.bin"
   DEPENDS vu1_gen_test
   VERBATIM)
 add_custom_command(
   OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic_generated.inc"
   COMMAND df_tool vu1-recomp --image "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic.bin"
+          --image "${CMAKE_CURRENT_BINARY_DIR}/vu1_loop.bin"
           "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic_generated.inc"
   DEPENDS df_tool "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic.bin"
+          "${CMAKE_CURRENT_BINARY_DIR}/vu1_loop.bin"
   VERBATIM)
 add_executable(vu1_recomp_test tests/vu1_recomp_test.cpp ${DFS_VU1_SOURCES}
                "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic_generated.inc")

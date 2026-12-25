@@ -26,8 +26,7 @@ const VU1CompiledProgram *vu1_lookup_compiled(const VU1 &v, uint32_t pc) {
         }
         auto micro = std::span(v.micro).subspan(static_cast<size_t>(program.entry) * kPairByteCount,
                                                 program.words.size_bytes());
-        if (vu1_micro_hash(micro) == program.hash &&
-            std::memcmp(micro.data(), program.words.data(), micro.size()) == 0) {
+        if (std::memcmp(micro.data(), program.words.data(), micro.size()) == 0) {
             return &program;
         }
     }

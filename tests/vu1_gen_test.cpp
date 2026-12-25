@@ -89,15 +89,50 @@ std::vector<uint8_t> synthetic_image() {
     return out;
 }
 
+/** A vertex loop of the shape a game runs: transform, clip, divide, convert and store. */
+std::vector<uint8_t> loop_image() {
+    constexpr uint32_t kAll = 15u << 21, kSpecial = 0x40u << 25;
+    const auto reg = [](uint32_t ft, uint32_t fs) { return (ft << 16) | (fs << 11); };
+    const std::vector<std::pair<uint32_t, uint32_t>> pairs = {
+        {(0x08u << 25) | reg(1, 0), kNopU},
+        {(0x08u << 25) | reg(2, 0) | 256u, kNopU},
+        {(0x08u << 25) | reg(3, 0) | 64u, kNopU},
+        {kSpecial | kAll | reg(10, 1) | 0x37Cu, kNopU},                       // LQI
+        {kNopL, kAll | reg(10, 1) | 0x1BCu},                                  // MULAx
+        {kNopL, kAll | reg(10, 2) | 0x0BDu},                                  // MADDAy
+        {kNopL, kAll | reg(10, 3) | 0x0BEu},                                  // MADDAz
+        {kNopL, kAll | reg(0, 4) | (11u << 6) | 0x0Bu},                       // MADDw
+        {kSpecial | kAll | reg(11, 0) | 0x3BCu, kAll | reg(11, 11) | 0x1FFu}, // DIV and CLIP
+        {kSpecial | 0x3BFu, kNopU},                                           // WAITQ
+        {kSpecial | reg(3, 3) | (31u << 6) | 0x32u, kAll | reg(0, 11) | (12u << 6) | 0x1Cu},
+        {kNopL, kAll | reg(13, 12) | 0x17Du},                                       // FTOI4
+        {kSpecial | kAll | reg(2, 13) | 0x37Du, kNopU},                             // SQI
+        {(0x29u << 25) | reg(3, 0) | (static_cast<uint32_t>(-11) & 0x7FFu), kNopU}, // IBNE
+        {kNopL, kNopU},
+        {kNopL, kE | kNopU},
+        {kNopL, kNopU},
+    };
+    std::vector<uint8_t> out;
+    out.reserve(pairs.size() * 8);
+    for (const auto &[lo, hi] : pairs) {
+        push_u32(out, lo);
+        push_u32(out, hi);
+    }
+    return out;
+}
+
+void write_image(const char *path, const std::vector<uint8_t> &img) {
+    std::ofstream out(path, std::ios::binary);
+    assert(out.is_open());
+    out.write(reinterpret_cast<const char *>(img.data()), static_cast<std::streamsize>(img.size()));
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc == 2) {
-        auto img = synthetic_image();
-        std::ofstream out(argv[1], std::ios::binary);
-        assert(out.is_open());
-        out.write(reinterpret_cast<const char *>(img.data()),
-                  static_cast<std::streamsize>(img.size()));
+    if (argc == 3) {
+        write_image(argv[1], synthetic_image());
+        write_image(argv[2], loop_image());
         return 0;
     }
 
@@ -145,9 +180,7 @@ int main(int argc, char **argv) {
         assert(threw);
     }
 
-    // Test hash, decode, and deterministic static generation.
-    std::vector<uint8_t> a = {'a'};
-    assert(df::vu1_micro_hash(a) == 0x44BD8AD473CD9906ULL);
+    // Test decode and deterministic static generation.
     assert((df::vu1_decode_pair(kNopL, kE | kNopU) == std::array<uint32_t, 4>{63, 11, 64, 828}));
     assert(
         (df::vu1_decode_pair(kNopL, 0x80000000u | kNopU) == std::array<uint32_t, 4>{63, 11, 0, 0}));

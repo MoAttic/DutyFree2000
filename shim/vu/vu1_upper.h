@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The upper half of the VU1 interpreter. The flat FMAC ops run through one template per op, picked
 // by a table. The special upper ops, the outer products, the conversions, ABS and CLIP, have a
-// handler each. The state tracks clean registers so repeated reads skip the denormal flush.
+// handler each. The state tracks clean registers so repeated reads skip the denormal flush. The
+// table is constexpr, so a compiled pair calls its handler directly.
+#pragma once
 #include "vu/vu1_exec.h"
 #include "vu/vu1_ops.h"
 #include <array>
 #include <utility>
 
 namespace vu1x {
-namespace {
 
 using UpperFn = void (*)(InterpState &, const DecodedPair &);
 
 /** Store a flat FMAC result, deferring the flags when the sticky Z and S bits are already set. */
-void store_flat_result(InterpState &s, const DecodedPair &p, __m128 vres, bool is_fmac) {
+inline void store_flat_result(InterpState &s, const DecodedPair &p, __m128 vres, bool is_fmac) {
     VU1 *v = s.v;
     const bool to_acc = (p.pflags & PF_U_ACC) != 0;
     uint32_t *d = to_acc ? v->acc : v->vf[p.u_fd];
@@ -44,12 +45,12 @@ void store_flat_result(InterpState &s, const DecodedPair &p, __m128 vres, bool i
 }
 
 /** Load the broadcast operand of a BC op, skipping the flush when the register is clean. */
-__m128 load_broadcast(InterpState &s, const DecodedPair &p) {
+inline __m128 load_broadcast(InterpState &s, const DecodedPair &p) {
     return _mm_set1_ps(s.lane_in(p.u_ft, p.u_bc));
 }
 
 /** Run one flat FMAC, MAX or MIN op, chosen by the template parameter. */
-template <uint8_t Op> void upper_flat(InterpState &s, const DecodedPair &p) {
+template <uint8_t Op> inline void upper_flat(InterpState &s, const DecodedPair &p) {
     constexpr FlatDesc d = flat_desc(Op);
     const __m128 va = s.load_vf(p.u_fs);
     __m128 vb;
@@ -68,21 +69,21 @@ template <uint8_t Op> void upper_flat(InterpState &s, const DecodedPair &p) {
 }
 
 /** Run OPMSUB and drop the deferred flags it overwrites. */
-void upper_opmsub(InterpState &s, const DecodedPair &p) {
+inline void upper_opmsub(InterpState &s, const DecodedPair &p) {
     do_opmsub(s.v, p.u_fs, p.u_ft, p.u_fd);
     s.flags_pending = false;
     s.status_written();
 }
 
 /** Run OPMULA and drop the deferred flags it overwrites. */
-void upper_opmula(InterpState &s, const DecodedPair &p) {
+inline void upper_opmula(InterpState &s, const DecodedPair &p) {
     do_opmula(s.v, p.u_fs, p.u_ft);
     s.flags_pending = false;
     s.status_written();
 }
 
 /** Run ITOF, which leaves a full write clean. */
-void upper_itof(InterpState &s, const DecodedPair &p) {
+inline void upper_itof(InterpState &s, const DecodedPair &p) {
     do_itof(s.v, p);
     if (p.u_ft && p.u_dest == kDestAll) {
         s.vf_clean |= 1u << p.u_ft;
@@ -90,7 +91,7 @@ void upper_itof(InterpState &s, const DecodedPair &p) {
 }
 
 /** Run FTOI, whose integer result is not a clean float. */
-void upper_ftoi(InterpState &s, const DecodedPair &p) {
+inline void upper_ftoi(InterpState &s, const DecodedPair &p) {
     if (!p.u_ft || !p.u_dest) {
         return;
     }
@@ -99,7 +100,7 @@ void upper_ftoi(InterpState &s, const DecodedPair &p) {
 }
 
 /** Run ABS, which stays clean when the source was clean and every lane was written. */
-void upper_abs(InterpState &s, const DecodedPair &p) {
+inline void upper_abs(InterpState &s, const DecodedPair &p) {
     if (!p.u_ft || !p.u_dest) {
         return;
     }
@@ -113,13 +114,13 @@ void upper_abs(InterpState &s, const DecodedPair &p) {
 }
 
 /** Run CLIP, reading the vertex and the clip limit through the clean register shortcut. */
-void upper_clip(InterpState &s, const DecodedPair &p) {
+inline void upper_clip(InterpState &s, const DecodedPair &p) {
     const float xyz[3] = {s.lane_in(p.u_fs, 0), s.lane_in(p.u_fs, 1), s.lane_in(p.u_fs, 2)};
     clip_update(s.v, xyz, s.lane_in(p.u_ft, kLastLane));
 }
 
 /** Do nothing, for the empty upper half. */
-void upper_nop(InterpState &, const DecodedPair &) {}
+inline void upper_nop(InterpState &, const DecodedPair &) {}
 
 /** Put the handlers of the flat ops, one instantiation per op, into the table. */
 template <std::size_t... I>
@@ -141,12 +142,10 @@ constexpr std::array<UpperFn, U_COUNT> make_upper_table() {
     return t;
 }
 
-constexpr std::array<UpperFn, U_COUNT> kUpperTable = make_upper_table();
-
-} // namespace
+inline constexpr std::array<UpperFn, U_COUNT> kUpperTable = make_upper_table();
 
 /** Run the upper half of one decoded pair through its table handler. */
-void interp_upper(InterpState &s, const DecodedPair &p) {
+inline void interp_upper(InterpState &s, const DecodedPair &p) {
     kUpperTable[p.u_op](s, p);
 }
 

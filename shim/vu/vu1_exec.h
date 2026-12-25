@@ -247,14 +247,11 @@ inline void reset_constant_registers(VU1 *v) {
     v->vi[0] = 0;
 }
 
-/** Run the upper half of one decoded pair on the interpreter state. */
-void interp_upper(InterpState &s, const DecodedPair &p);
-
 /** Run the interpreter from pc for at most max_pairs pairs, with the decoded pairs of the run. */
 void interp_execute(VU1 *v, uint32_t pc, uint64_t max_pairs, bool trusted);
 
-/** Run compiled pairs from pc, falling back to the interpreter outside the program. */
-void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledProgram *program,
+/** Run a compiled program from pc for at most max_pairs pairs, which is not zero. */
+void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledProgram &program,
                       bool trusted);
 
 #ifndef VU1_NO_SHIM

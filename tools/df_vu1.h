@@ -21,8 +21,6 @@ struct Vu1Program {
     std::vector<uint8_t> data;
 };
 
-/** Hashes the bytes of a micro program with 64 bit FNV-1a. */
-uint64_t vu1_micro_hash(std::span<const uint8_t> data);
 /** Reads the MPG upload commands of a data block and returns the entry address and the payload. */
 std::pair<uint32_t, std::vector<uint8_t>> vu1_unpack_upload(std::span<const uint8_t> data);
 /** Extracts the VU1 programs that a units file names from the ELF image. */
