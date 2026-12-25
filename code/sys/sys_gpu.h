@@ -23,7 +23,8 @@ constexpr MoTechGpuRect gpu_rect(Rect r) {
 }
 
 /** One unit of device work that owns everything its commands point at, so it can cross threads.
- *  A move keeps every pointer, and a copy would not, so a list only moves. */
+ *  A move keeps every pointer, and a copy would not, so a list only moves. A cleared list keeps the
+ *  storage it grew, so one that is filled the same way again allocates nothing. */
 class GpuList {
   public:
     GpuList() = default;
@@ -33,6 +34,8 @@ class GpuList {
     GpuList &operator=(const GpuList &) = delete;
     ~GpuList() = default;
 
+    /** Drops every command and keeps the storage, except the pixels of texture uploads. */
+    void clear();
     /** Makes a target of a size, with a depth plane when asked. */
     void create_target(uint32_t name, Size size, bool with_depth);
     /** Resizes a target and keeps what the sizes share. */
@@ -45,12 +48,12 @@ class GpuList {
     void destroy_texture(uint32_t name);
     /** Fills a whole level of a texture, 0xAABBGGRR from the top row. */
     void upload_texture(uint32_t name, uint32_t level, Size size, std::vector<uint32_t> pixels);
-    /** Stretches a grid of pixels over a rectangle of a target. */
-    void upload_target(uint32_t name, Rect rect, Size grid, std::vector<uint32_t> pixels);
+    /** Stretches a grid of pixels over a rectangle of a target. The list copies the pixels. */
+    void upload_target(uint32_t name, Rect rect, Size grid, std::span<const uint32_t> pixels);
     /** Copies a rectangle of a target to the top left of a texture. */
     void copy_target(uint32_t target, uint32_t texture, Rect rect);
-    /** Adds a pass with its draws. The draws of the command itself are not read. */
-    void pass(MoTechGpuPassCommand pass, std::vector<MoTechGpuDraw> draws);
+    /** Adds a pass with a copy of its draws. The draws of the command itself are not read. */
+    void pass(MoTechGpuPassCommand pass, std::span<const MoTechGpuDraw> draws);
     /** Adds a readback. The caller owns its pixels until the readback is done. */
     void readback(const MoTechGpuReadback &readback);
     /** Adds vertices and returns the index of the first. */
@@ -69,12 +72,15 @@ class GpuList {
 
   private:
     MoTechGpuCommand &add(MoTechGpuCommandKind kind);
-    const uint32_t *keep(std::vector<uint32_t> pixels);
 
     std::vector<MoTechGpuCommand> commands_;
     std::vector<MoTechGpuVertex> vertices_;
-    std::vector<std::vector<uint32_t>> pixels_;
-    std::vector<std::vector<MoTechGpuDraw>> draws_;
+    /** The pixels of texture uploads, which are large and rare, so they are freed by a clear. */
+    std::vector<std::vector<uint32_t>> texels_;
+    /** The pixels of target uploads and the draws of passes, one buffer each, and the buffers a
+     *  clear took back. The last one back is the first one of the list, so each is used alike. */
+    std::vector<std::vector<uint32_t>> pixels_, spare_pixels_;
+    std::vector<std::vector<MoTechGpuDraw>> draws_, spare_draws_;
 };
 
 /** What a present shows: the target rectangle in target pixels, and a second target of the other
@@ -97,7 +103,11 @@ void gpu_note_limits(const MoTechGpuApi &device);
 /** The largest side of a target the device of the process allows. Any thread. */
 int gpu_surface_side();
 
-/** Queues a list from any thread. The device thread replays queued lists in order. */
+/** Takes an empty list to record into, with the storage of a replayed one when the queue has one.
+ *  Any thread. */
+GpuList gpu_take_list();
+/** Queues a list from any thread. The device thread replays queued lists in order and keeps the
+ *  storage of a few of them for gpu_take_list. */
 void gpu_enqueue(GpuList list);
 /** Counts the lists ever queued. Any thread. */
 uint64_t gpu_enqueued();

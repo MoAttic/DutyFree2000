@@ -5,6 +5,7 @@
 #include "fakes/fake_gpu.h"
 #include "fakes/soft_gpu.h"
 #include <algorithm>
+#include <array>
 #include <string>
 #include <utility>
 
@@ -43,7 +44,7 @@ void lists_own_and_keep_order() {
     for (uint32_t i = 1; i <= kLists; ++i) {
         sys::GpuList list;
         list.create_target(i, {int(i), int(i)}, false);
-        list.upload_target(i, {0, 0, int(i), int(i)}, {1, 1}, {i * 7});
+        list.upload_target(i, {0, 0, int(i), int(i)}, {1, 1}, std::array{i * 7});
         sys::GpuList moved = std::move(list);
         sys::gpu_enqueue(std::move(moved));
     }
@@ -63,7 +64,7 @@ void readbacks() {
     sys::set_gpu_enqueue_hook(serve);
     queue_target(kTarget, {8, 8}, kRed);
     sys::GpuList list;
-    list.upload_target(kTarget, {2, 2, 2, 1}, {2, 1}, {kGreen, kBlack});
+    list.upload_target(kTarget, {2, 2, 2, 1}, {2, 1}, std::array{kGreen, kBlack});
     sys::gpu_enqueue(std::move(list));
     CHECK(
         (sys::gpu_readback(kTarget, {1, 2, 3, 1}) == std::vector<uint32_t>{kRed, kGreen, kBlack}));

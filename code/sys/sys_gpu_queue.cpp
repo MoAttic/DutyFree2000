@@ -5,8 +5,8 @@
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdio>
-#include <deque>
 #include <exception>
 #include <map>
 #include <mutex>
@@ -22,6 +22,29 @@ constexpr auto kServePause = std::chrono::milliseconds(2);
 /** The bytes of the reason a GL device was not made. */
 constexpr size_t kReasonBytes = 1024;
 
+/** The replayed lists whose storage waits for the next recording. A recorder has one list open and
+ *  the device a few in flight, and any past these are freed. */
+constexpr size_t kSpareLists = 8;
+
+/** Takes the buffer a clear gave back last, or a new one when none is left. */
+template <class T> std::vector<T> reuse(std::vector<std::vector<T>> &spare) {
+    if (spare.empty()) {
+        return {};
+    }
+    std::vector<T> out = std::move(spare.back());
+    spare.pop_back();
+    return out;
+}
+
+/** Gives the buffers back, the last one first. */
+template <class T>
+void give_back(std::vector<std::vector<T>> &used, std::vector<std::vector<T>> &spare) {
+    while (!used.empty()) {
+        spare.push_back(std::move(used.back()));
+        used.pop_back();
+    }
+}
+
 /** What the replayed lists left of a target. */
 struct Target {
     Size size;
@@ -31,9 +54,11 @@ struct Target {
 /** The lists waiting for the device thread, and the two hooks the host installed. */
 struct GpuQueue {
     std::mutex lock;
-    std::mutex service; /**< Held from taking the lists to the end of their replay. */
-    std::deque<GpuList> lists;
-    uint64_t enqueued = 0; /**< Lists ever queued. Under the lock. */
+    std::mutex service;         /**< Held from taking the lists to the end of their replay. */
+    std::vector<GpuList> lists; /**< Oldest first. Under the lock. */
+    std::vector<GpuList> spare; /**< Cleared lists. Under the lock. */
+    std::vector<GpuList> work;  /**< The lists in replay. Under the service lock. */
+    uint64_t enqueued = 0;      /**< Lists ever queued. Under the lock. */
     std::map<uint32_t, Target>
         targets; /**< What the replayed lists made. Under the service lock. */
     std::atomic<size_t> pending{0};
@@ -200,10 +225,13 @@ MoTechGpuCommand &GpuList::add(MoTechGpuCommandKind kind) {
     return commands_.back();
 }
 
-/** Keeps pixels alive with the list and returns where they are. */
-const uint32_t *GpuList::keep(std::vector<uint32_t> pixels) {
-    pixels_.push_back(std::move(pixels));
-    return pixels_.back().data();
+/** Empties the list and takes its buffers back. */
+void GpuList::clear() {
+    commands_.clear();
+    vertices_.clear();
+    texels_.clear();
+    give_back(pixels_, spare_pixels_);
+    give_back(draws_, spare_draws_);
 }
 
 /** Records a new target. */
@@ -239,19 +267,21 @@ void GpuList::upload_texture(uint32_t name, uint32_t level, Size size,
     upload.level = level;
     upload.rect = {0, 0, size.w, size.h};
     upload.pixel_count = pixels.size();
-    upload.pixels = keep(std::move(pixels));
+    upload.pixels = texels_.emplace_back(std::move(pixels)).data();
     add(MOTECH_GPU_UPLOAD_TEXTURE).as.upload = upload;
 }
 
 /** Records pixels of a target. */
-void GpuList::upload_target(uint32_t name, Rect rect, Size grid, std::vector<uint32_t> pixels) {
+void GpuList::upload_target(uint32_t name, Rect rect, Size grid, std::span<const uint32_t> pixels) {
+    std::vector<uint32_t> &kept = pixels_.emplace_back(reuse(spare_pixels_));
+    kept.assign(pixels.begin(), pixels.end());
     MoTechGpuUploadCommand upload{};
     upload.name = name;
     upload.rect = gpu_rect(rect);
     upload.grid_width = grid.w;
     upload.grid_height = grid.h;
-    upload.pixel_count = pixels.size();
-    upload.pixels = keep(std::move(pixels));
+    upload.pixel_count = kept.size();
+    upload.pixels = kept.data();
     add(MOTECH_GPU_UPLOAD_TARGET).as.upload = upload;
 }
 
@@ -261,10 +291,11 @@ void GpuList::copy_target(uint32_t target, uint32_t texture, Rect rect) {
 }
 
 /** Records a pass and keeps its draws. */
-void GpuList::pass(MoTechGpuPassCommand pass, std::vector<MoTechGpuDraw> draws) {
-    draws_.push_back(std::move(draws));
-    pass.draws = draws_.back().data();
-    pass.draw_count = draws_.back().size();
+void GpuList::pass(MoTechGpuPassCommand pass, std::span<const MoTechGpuDraw> draws) {
+    std::vector<MoTechGpuDraw> &kept = draws_.emplace_back(reuse(spare_draws_));
+    kept.assign(draws.begin(), draws.end());
+    pass.draws = kept.data();
+    pass.draw_count = kept.size();
     add(MOTECH_GPU_PASS).as.pass = pass;
 }
 
@@ -287,6 +318,18 @@ MoTechGpuList GpuList::table() const {
     list.command_count = commands_.size();
     list.vertices = vertices_.data();
     list.vertex_count = vertices_.size();
+    return list;
+}
+
+/** Hands out a cleared list, or a new one. */
+GpuList gpu_take_list() {
+    auto &q = queue();
+    const std::lock_guard guard(q.lock);
+    if (q.spare.empty()) {
+        return {};
+    }
+    GpuList list = std::move(q.spare.back());
+    q.spare.pop_back();
     return list;
 }
 
@@ -331,24 +374,34 @@ size_t gpu_service(const MoTechGpuApi &device, uint64_t upto) {
     gpu_note_limits(device);
     auto &q = queue();
     const std::lock_guard serving(q.service);
-    std::deque<GpuList> work;
+    q.work.clear(); // a replay that failed left its lists here
     {
         const std::lock_guard guard(q.lock);
         // The front list is the oldest, and its number follows from how many are behind it.
-        while (!q.lists.empty() && q.enqueued - q.lists.size() < upto) {
-            work.push_back(std::move(q.lists.front()));
-            q.lists.pop_front();
+        size_t taken = 0;
+        while (taken < q.lists.size() && q.enqueued - q.lists.size() + taken < upto) {
+            q.work.push_back(std::move(q.lists[taken]));
+            ++taken;
         }
+        q.lists.erase(q.lists.begin(), q.lists.begin() + std::ptrdiff_t(taken));
     }
     size_t ran = 0;
-    for (const GpuList &list : work) {
+    for (GpuList &list : q.work) {
         const MoTechGpuList table = list.table();
         require(device, device.replay(device.self, &table), "replay a list");
         note_targets(q.targets, list);
         count_list(q, list);
+        list.clear();
+        {
+            const std::lock_guard guard(q.lock);
+            if (q.spare.size() < kSpareLists) {
+                q.spare.push_back(std::move(list));
+            }
+        }
         q.pending.fetch_sub(1, std::memory_order_acq_rel);
         ++ran;
     }
+    q.work.clear();
     return ran;
 }
 
@@ -359,7 +412,7 @@ std::vector<uint32_t> gpu_readback(uint32_t target, Rect rect, GpuWait wait) {
     }
     std::vector<uint32_t> pixels(size_t(rect.w) * size_t(rect.h));
     Waiting waiting;
-    GpuList list;
+    GpuList list = gpu_take_list();
     list.readback({target, gpu_rect(rect), pixels.data(), pixels.size(), readback_done, &waiting});
     gpu_enqueue(std::move(list));
     std::unique_lock guard(waiting.lock);

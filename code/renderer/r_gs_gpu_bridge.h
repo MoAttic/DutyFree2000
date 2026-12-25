@@ -251,6 +251,11 @@ class Bridge {
   private:
     sys::GpuList list_;
     OpenPass pass_;
+    /** Room that the recording of one draw or upload fills over and over, so it is allocated once
+     *  and then only grows. */
+    std::vector<MoTechGpuVertex> vertices_;
+    std::vector<size_t> columns_, rows_;
+    std::vector<uint32_t> placed_;
     std::map<TargetKey, TargetRec> targets_;
     std::map<TargetKey, PendingClear> pending_;
     std::vector<RetiredTarget> retired_;

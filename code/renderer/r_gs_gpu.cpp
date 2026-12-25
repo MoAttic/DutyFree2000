@@ -91,28 +91,26 @@ void count_kind(GsGpuCounters &counters, GsPrimitive kind) {
     }
 }
 
-/** The target pixels under the centers of a run of GS pixels, counted from the start of its span.
- */
-std::vector<size_t> centers_of(sys::Scale scale, int gs, int count, Span span) {
-    std::vector<size_t> out;
+/** Fills in the target pixels under the centers of a run of GS pixels, counted from the start of
+ *  its span. */
+void centers_of(sys::Scale scale, int gs, int count, Span span, std::vector<size_t> &out) {
+    out.clear();
     out.reserve(size_t(count));
     for (int i = 0; i < count; ++i) {
         const int64_t at = scale.center(gs + i) - span.first;
         out.push_back(size_t(std::clamp<int64_t>(at, 0, span.count - 1)));
     }
-    return out;
 }
 
-/** The GS pixels of a run that own the target pixels of its span, counted from the start of the
- *  run. */
-std::vector<size_t> owners_of(sys::Scale scale, int gs, int count, Span span) {
-    std::vector<size_t> out;
+/** Fills in the GS pixels of a run that own the target pixels of its span, counted from the start
+ *  of the run. */
+void owners_of(sys::Scale scale, int gs, int count, Span span, std::vector<size_t> &out) {
+    out.clear();
     out.reserve(size_t(span.count));
     for (int i = 0; i < span.count; ++i) {
         const int64_t at = scale.owner(span.first + i) - gs;
         out.push_back(size_t(std::clamp<int64_t>(at, 0, count - 1)));
     }
-    return out;
 }
 
 /** Says whether the even stretch of the device puts each GS pixel of a run under its own center. */
@@ -125,17 +123,16 @@ bool stretch_keeps(const std::vector<size_t> &centers, Span span) {
     return true;
 }
 
-/** Picks the pixels at the crossings of columns and rows out of a picture of a width. */
-std::vector<uint32_t> pick(std::span<const uint32_t> pixels, size_t width,
-                           const std::vector<size_t> &columns, const std::vector<size_t> &rows) {
-    std::vector<uint32_t> out;
+/** Fills in the pixels at the crossings of columns and rows out of a picture of a width. */
+void pick(std::span<const uint32_t> pixels, size_t width, const std::vector<size_t> &columns,
+          const std::vector<size_t> &rows, std::vector<uint32_t> &out) {
+    out.clear();
     out.reserve(columns.size() * rows.size());
     for (const size_t row : rows) {
         for (const size_t column : columns) {
             out.push_back(pixels[row * width + column]);
         }
     }
-    return out;
 }
 
 /** True when two keys plan the same pipelines. */
@@ -187,10 +184,13 @@ void Bridge::flush_pass() {
         pass.clear_color = pass_.color.value_or(0);
         pass.clears_depth = pass_.depth ? 1 : 0;
         pass.clear_depth = pass_.depth.value_or(0.0f);
-        list_.pass(pass, std::move(pass_.draws));
+        list_.pass(pass, pass_.draws);
         ++counters.passes;
     }
-    pass_ = {};
+    pass_.target = MOTECH_GPU_NO_NAME;
+    pass_.color.reset();
+    pass_.depth.reset();
+    pass_.draws.clear();
 }
 
 /** Closes the open pass and hands the recorded list to the device queue. */
@@ -200,7 +200,7 @@ void Bridge::flush_list() {
         return;
     }
     sys::gpu_enqueue(std::move(list_));
-    list_ = {};
+    list_ = sys::gpu_take_list();
     ++counters.lists;
 }
 
@@ -355,7 +355,7 @@ void Bridge::stretch(TargetRec &rec, sys::Size before) {
     pipeline.textured = 1;
     pipeline.sampler = base_sampler(old);
     pipeline.sampler.wrap_u = pipeline.sampler.wrap_v = MOTECH_GPU_WRAP_CLAMP;
-    std::vector<MoTechGpuVertex> corners;
+    vertices_.clear();
     for (const auto &[s, t] : {std::pair{0.0f, 0.0f},
                                {1.0f, 0.0f},
                                {0.0f, 1.0f},
@@ -368,13 +368,14 @@ void Bridge::stretch(TargetRec &rec, sys::Size before) {
         v.s = s;
         v.t = t;
         v.w = v.q = v.r = v.g = v.b = v.a = 1.0f;
-        corners.push_back(v);
+        vertices_.push_back(v);
     }
     MoTechGpuPassCommand pass{};
     pass.color = pass.depth = rec.name;
     pass.clears_depth = 1;
-    const auto count = uint32_t(corners.size());
-    list_.pass(pass, {{pipeline, list_.add_vertices(corners), count}});
+    const auto count = uint32_t(vertices_.size());
+    const MoTechGpuDraw corners{pipeline, list_.add_vertices(vertices_), count};
+    list_.pass(pass, {&corners, 1});
     list_.destroy_texture(old);
     ++rec.version;
 }
@@ -420,14 +421,14 @@ const TextureRec &Bridge::texture_of(const std::array<TextureHandle, kMaxLevels>
         it->second.used = ++texture_tick_;
         return it->second;
     }
-    std::vector<const Texture *> found;
+    std::array<const Texture *, kMaxLevels> found{};
     uint64_t bytes = 0;
     for (size_t i = 0; i < count; ++i) {
         const Texture *level = texture(levels[i]);
         if (!level) {
             throw std::invalid_argument("A draw names a texture the registry does not hold");
         }
-        found.push_back(level);
+        found[i] = level;
         bytes += uint64_t(level->texels.size()) * sizeof(uint32_t);
     }
     evict_for(bytes);
@@ -605,16 +606,16 @@ std::optional<PendingClear> Bridge::clear_of(const GsDraw &draw) const {
  * then the fragments that fail the alpha test. */
 void Bridge::record(const GsDraw &draw, const PipelinePlan &plan) {
     constexpr float kHalf = 0.5f;
-    std::vector<MoTechGpuVertex> vertices;
-    append_vertices(draw, scale_, vertices);
-    const auto count = uint32_t(vertices.size());
-    const uint32_t whole = plan.failing || !plan.half_alpha ? add_vertices(vertices) : 0;
+    vertices_.clear();
+    append_vertices(draw, scale_, vertices_);
+    const auto count = uint32_t(vertices_.size());
+    const uint32_t whole = plan.failing || !plan.half_alpha ? add_vertices(vertices_) : 0;
     uint32_t first = whole;
     if (plan.half_alpha) {
-        for (MoTechGpuVertex &v : vertices) {
+        for (MoTechGpuVertex &v : vertices_) {
             v.a *= kHalf;
         }
-        first = add_vertices(vertices);
+        first = add_vertices(vertices_);
     }
     add_draw(plan.main, first, count);
     if (plan.second) {
@@ -732,14 +733,16 @@ void Bridge::written(int, uint32_t bp, uint32_t bw, sys::Rect rect,
     const Span down = span_of(scale_, top, rect.h, rec->size.h);
     const sys::Rect placed{across.first, down.first, across.count, down.count};
     flush_pass();
-    if (stretch_keeps(centers_of(scale_, rect.x, rect.w, across), across) &&
-        stretch_keeps(centers_of(scale_, top, rect.h, down), down)) {
+    centers_of(scale_, rect.x, rect.w, across, columns_);
+    centers_of(scale_, top, rect.h, down, rows_);
+    if (stretch_keeps(columns_, across) && stretch_keeps(rows_, down)) {
         list_.upload_target(rec->name, placed, {rect.w, rect.h},
-                            {rgba.begin(), rgba.begin() + std::ptrdiff_t(rect.w) * rect.h});
+                            rgba.first(size_t(rect.w) * size_t(rect.h)));
     } else {
-        list_.upload_target(rec->name, placed, {placed.w, placed.h},
-                            pick(rgba, size_t(rect.w), owners_of(scale_, rect.x, rect.w, across),
-                                 owners_of(scale_, top, rect.h, down)));
+        owners_of(scale_, rect.x, rect.w, across, columns_);
+        owners_of(scale_, top, rect.h, down, rows_);
+        pick(rgba, size_t(rect.w), columns_, rows_, placed_);
+        list_.upload_target(rec->name, placed, {placed.w, placed.h}, placed_);
     }
     ++rec->version;
     ++counters.target_uploads;
@@ -772,8 +775,11 @@ std::vector<uint32_t> Bridge::needed(int, uint32_t bp, uint32_t bw, sys::Rect re
     if (scale_.num == scale_.den) {
         return pixels;
     }
-    return pick(pixels, size_t(across.count), centers_of(scale_, rect.x, rect.w, across),
-                centers_of(scale_, top, rect.h, down));
+    centers_of(scale_, rect.x, rect.w, across, columns_);
+    centers_of(scale_, top, rect.h, down, rows_);
+    std::vector<uint32_t> guest; // the caller keeps it
+    pick(pixels, size_t(across.count), columns_, rows_, guest);
+    return guest;
 }
 
 /** Ends the field: names the display target and hands the recorded list to the device queue. */

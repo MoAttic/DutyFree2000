@@ -266,19 +266,19 @@ void Bridge::native_quads(TargetRec &rec, const NativeJob &job) {
     const Texture *tex = sampler ? texture(material.texture) : nullptr;
     const QuadFrame frame{job.draw, gt, tex, scale_.factor(),
                           units_for(tex != nullptr, material.blend)};
-    std::vector<MoTechGpuVertex> vertices;
-    vertices.reserve(job.draw.quads.size() * kQuadVertices);
+    vertices_.clear();
+    vertices_.reserve(job.draw.quads.size() * kQuadVertices);
     for (const Quad &q : job.draw.quads) {
-        append_quad(q, frame, vertices);
+        append_quad(q, frame, vertices_);
     }
-    if (vertices.empty()) {
+    if (vertices_.empty()) {
         return;
     }
     const MoTechGpuPipeline pipeline =
         native_pipeline(material, gt, scissor_rect(gt, scale_), sampler, MOTECH_GPU_SPACE_TARGET);
-    const uint32_t first = add_vertices(vertices);
+    const uint32_t first = add_vertices(vertices_);
     begin_pass(rec);
-    add_draw(pipeline, first, uint32_t(vertices.size()));
+    add_draw(pipeline, first, uint32_t(vertices_.size()));
 }
 
 /** Records a native mesh in clip space, clipped at the near plane and culled by the material. */
@@ -297,7 +297,7 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &geome
     auto vertex = [&](size_t i) -> const Vertex & {
         return geometry.vertices[geometry.indices.empty() ? i : geometry.indices[i]];
     };
-    std::vector<MoTechGpuVertex> vertices;
+    vertices_.clear();
     for (size_t i = 0; i + kCorners - 1 < count; i += kCorners) {
         ClipVertex a[kClipCapacity] = {to_clip(matrix, vertex(i)), to_clip(matrix, vertex(i + 1)),
                                        to_clip(matrix, vertex(i + 2))};
@@ -307,17 +307,17 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &geome
             n = clip_plane(kWPlane, b, n, a);
         }
         if (n >= kCorners) {
-            emit_polygon(a, n, frame, vertices);
+            emit_polygon(a, n, frame, vertices_);
         }
     }
-    if (vertices.empty()) {
+    if (vertices_.empty()) {
         return;
     }
     const MoTechGpuPipeline pipeline =
         native_pipeline(material, gt, scissor_rect(gt, scale_), sampler, MOTECH_GPU_SPACE_CLIP);
-    const uint32_t first = add_vertices(vertices);
+    const uint32_t first = add_vertices(vertices_);
     begin_pass(rec);
-    add_draw(pipeline, first, uint32_t(vertices.size()));
+    add_draw(pipeline, first, uint32_t(vertices_.size()));
 }
 
 /** Records the draw of a registered id into the current target. A released id draws nothing. */

@@ -14,10 +14,33 @@
 #include <cstring>
 #include <functional>
 #include <iterator>
+#include <new>
+#include <utility>
 #include <vector>
 
 using namespace dfs;
 using namespace dfs::renderer;
+
+namespace {
+/** Counts the heap allocations of the thread while a count is open. */
+thread_local bool g_counting = false;
+uint64_t g_allocations = 0;
+} // namespace
+
+/** Every allocation of the test goes through here, so a steady field can be held to none. */
+void *operator new(std::size_t size) {
+    g_allocations += g_counting ? 1u : 0u;
+    if (void *at = std::malloc(size > 0 ? size : 1)) {
+        return at;
+    }
+    throw std::bad_alloc();
+}
+void operator delete(void *at) noexcept {
+    std::free(at);
+}
+void operator delete(void *at, std::size_t) noexcept {
+    std::free(at);
+}
 
 namespace {
 /** The device every enqueue serves at once, so a test reads what the device thread would see. */
@@ -769,6 +792,260 @@ void rates() {
     }
 }
 
+/** The recording device with its own allocations left out of the count. */
+int (*g_replay)(void *, const MoTechGpuList *) = nullptr;
+int (*g_show)(void *, const MoTechGpuShow *) = nullptr;
+MoTechGpuApi g_uncounted{};
+
+int uncounted_replay(void *self, const MoTechGpuList *list) {
+    const bool was = std::exchange(g_counting, false);
+    const int status = g_replay(self, list);
+    g_counting = was;
+    return status;
+}
+
+int uncounted_show(void *self, const MoTechGpuShow *show) {
+    const bool was = std::exchange(g_counting, false);
+    const int status = g_show(self, show);
+    g_counting = was;
+    return status;
+}
+
+void serve_uncounted() {
+    (void)sys::gpu_service(g_uncounted);
+}
+
+/** The FNV-1a hash of no bytes, and the factor of one more. */
+constexpr uint64_t kHashStart = 14695981039346656037ull, kHashStep = 1099511628211ull;
+
+/** Folds the bytes of one value into a hash. */
+template <class T> void put(uint64_t &hash, const T &value) {
+    uint8_t bytes[sizeof(T)];
+    std::memcpy(bytes, &value, sizeof(T));
+    for (const uint8_t byte : bytes) {
+        hash = (hash ^ byte) * kHashStep;
+    }
+}
+
+/** Folds in every field of a pipeline. */
+void put_pipeline(uint64_t &out, const MoTechGpuPipeline &p) {
+    put(out, p.space), put(out, p.one);
+    put(out, p.blend.enabled), put(out, p.blend.equation), put(out, p.blend.source);
+    put(out, p.blend.destination), put(out, p.blend.constant), put(out, p.blend.source_scale);
+    put(out, p.alpha_test), put(out, p.alpha_compare), put(out, p.alpha_reference);
+    put(out, p.force_alpha), put(out, p.depth_test), put(out, p.depth_compare);
+    put(out, p.depth_write), put(out, p.color_mask);
+    put(out, p.scissor.x), put(out, p.scissor.y), put(out, p.scissor.width);
+    put(out, p.scissor.height), put(out, p.fog), put(out, p.fog_color), put(out, p.textured);
+    const MoTechGpuSampler &s = p.sampler;
+    put(out, s.texture), put(out, s.linear), put(out, s.mip_linear), put(out, s.wrap_u);
+    put(out, s.wrap_v), put(out, s.function), put(out, s.alpha_from_texture);
+    put(out, s.min_u), put(out, s.max_u), put(out, s.min_v), put(out, s.max_v);
+    put(out, s.lod_bias), put(out, s.uv_scale);
+}
+
+/** Folds into a hash everything the device was told, byte for byte, without the addresses. */
+uint64_t stream_of(const test::FakeGpu &device, uint64_t out) {
+    for (const test::RecordedCommand &c : device.commands()) {
+        put(out, c.kind);
+        switch (c.kind) {
+        case MOTECH_GPU_CREATE_TARGET:
+        case MOTECH_GPU_RESIZE_TARGET:
+        case MOTECH_GPU_DESTROY_TARGET:
+            put(out, c.as.target);
+            break;
+        case MOTECH_GPU_CREATE_TEXTURE:
+        case MOTECH_GPU_DESTROY_TEXTURE:
+            put(out, c.as.texture);
+            break;
+        case MOTECH_GPU_COPY_TARGET:
+            put(out, c.as.copy);
+            break;
+        case MOTECH_GPU_PASS:
+            put(out, c.as.pass.color), put(out, c.as.pass.depth);
+            put(out, c.as.pass.clears_color), put(out, c.as.pass.clear_color);
+            put(out, c.as.pass.clears_depth), put(out, c.as.pass.clear_depth);
+            break;
+        case MOTECH_GPU_UPLOAD_TEXTURE:
+        case MOTECH_GPU_UPLOAD_TARGET:
+            put(out, c.as.upload.name), put(out, c.as.upload.level), put(out, c.as.upload.rect);
+            put(out, c.as.upload.grid_width), put(out, c.as.upload.grid_height);
+            break;
+        default:
+            break;
+        }
+        for (const uint32_t pixel : c.pixels) {
+            put(out, pixel);
+        }
+        for (const test::RecordedDraw &d : c.draws) {
+            put(out, d.target);
+            put_pipeline(out, d.pipeline);
+            for (const MoTechGpuVertex &v : d.vertices) {
+                put(out, v);
+            }
+        }
+    }
+    return out;
+}
+
+/** What a steady field draws with, made once. */
+struct Scene {
+    GsTarget main, side;
+    GsTexture texture;
+    uint64_t quads = 0, mesh = 0;
+    int width = 0, height = 0;
+    std::vector<uint32_t> upload = std::vector<uint32_t>(size_t(16) * 16, 0xFF336699u);
+};
+
+Scene make_scene(int width, int height) {
+    Scene scene;
+    scene.width = width;
+    scene.height = height;
+    scene.main = make_target(width, height, 64, uint32_t((width + 63) / 64));
+    scene.side = make_target(64, 64, 0, 1);
+    const std::vector<uint32_t> red(size_t(16) * 16, 0xFF0000FFu);
+    const TextureHandle handle = register_texture(16, 16, red);
+    scene.texture = texture_of(handle, 16, 16);
+    MaterialDef material;
+    material.texture = handle;
+    material.blend = Blend::Alpha;
+    const MaterialHandle made = register_material(material);
+    const Quad quad{4, 4, 32, 32, 0, 0, 16, 16};
+    scene.quads = submit_quads({&quad, 1}, made, 640, 448);
+    const Vertex corners[] = {{-0.5f, -0.5f, 0.5f}, {0.5f, -0.5f, 0.5f}, {0.0f, 0.5f, 0.5f}};
+    MeshDraw mesh;
+    mesh.mesh = register_mesh(corners);
+    mesh.material = made;
+    mesh.cull = Cull::None;
+    scene.mesh = submit_mesh(mesh);
+    CHECK(scene.quads != 0 && scene.mesh != 0);
+    return scene;
+}
+
+/** A field of sprites, triangles, lines, points, bright and alpha failing draws, a texture, a
+ *  target copy, guest uploads and native draws. */
+void draw_field(const Scene &scene) {
+    const GsTarget &t = scene.main;
+    gs_gpu_draw(sprite(t, 0, 0, float(scene.width), float(scene.height), plain(), 16, 32, 48, 128));
+    gs_gpu_draw(sprite(scene.side, 0, 0, 64, 64, plain(), 1, 2, 3, 128));
+    GsPixelState blend = plain();
+    blend.abe = true;
+    blend.ab_a = kCs, blend.ab_b = kCd, blend.ab_c = kAs, blend.ab_d = kCd;
+    gs_gpu_draw(sprite(scene.side, 4, 4, 40, 40, blend, 90, 80, 70, 64));
+    GsPixelState bright = plain();
+    bright.abe = bright.zte = true;
+    bright.ztst = 2;
+    bright.ab_a = kCs, bright.ab_b = kZero, bright.ab_c = kAs, bright.ab_d = kCd;
+    GsPixelState failing = plain();
+    failing.ate = true;
+    failing.atst = 5;
+    failing.aref = 0x40;
+    failing.afail = 1;
+    const GsPixelState states[] = {plain(), blend, bright, failing};
+    for (int i = 0; i < 24; ++i) {
+        const float x = float(i * 7 % (scene.width - 24)), y = float(i * 13 % (scene.height - 24));
+        const GsPixelState &s = states[i % 4];
+        gs_gpu_draw(sprite(t, x, y, x + 16, y + 16, s, 100, 110, 120, 192));
+        GsDraw triangle = sprite(t, x, y, x + 20, y + 20, s);
+        triangle.kind = GsPrimitive::Triangle;
+        triangle.vertex_count = 3;
+        triangle.gouraud = true;
+        triangle.vertices[2] = vertex(x, y + 20);
+        gs_gpu_draw(triangle);
+        GsDraw line = sprite(t, x, y, x + 9, y + 3, s);
+        line.kind = i % 2 == 0 ? GsPrimitive::Line : GsPrimitive::Point;
+        line.vertex_count = i % 2 == 0 ? 2 : 1;
+        gs_gpu_draw(line);
+    }
+    GsDraw textured = sprite(t, 8, 8, 40, 40, plain());
+    textured.texture = scene.texture;
+    gs_gpu_draw(textured);
+    GsDraw read = sprite(t, 48, 8, 112, 72, plain());
+    read.texture = texture_of(kNoTexture, 64, 64);
+    read.texture.tbp = scene.side.fbp;
+    read.texture.tbw = scene.side.fbw;
+    gs_gpu_draw(read);
+    gs_gpu_vram_written(0, scene.side.fbp, scene.side.fbw, {3, 5, 16, 16}, scene.upload);
+    gs_gpu_vram_written(0, t.fbp, t.fbw, {7, 9, 16, 16}, scene.upload);
+    gs_gpu_native_draw(scene.quads, t, plain());
+    gs_gpu_native_draw(scene.mesh, t, plain());
+}
+
+/** A size, a present rate and a Render Scale the steady fields run at. */
+struct Steady {
+    int width, height, hz;
+    sys::Scale scale;
+};
+
+/** Records one field, ends it and shows it as often as the present rate asks. */
+void play_field(const Scene &scene, const Steady &c, int field, sys::Pacer &pacer) {
+    const uint64_t start = uint64_t(field) * sys::kNtscFieldNs;
+    draw_field(scene);
+    sys::GpuDisplay out;
+    const GsDisplay display{scene.main.fbp, scene.main.fbw, 0,    0,        0,
+                            scene.width,    scene.height,   true, field & 1};
+    CHECK(gs_gpu_present(display, out));
+    const sys::Size output{c.width, c.height};
+    if (c.hz <= sys::kTickRateHz) {
+        if (pacer.due(start, c.hz)) {
+            sys::gpu_show(g_uncounted, out, output, {}, nullptr);
+        }
+        return;
+    }
+    uint64_t last = start;
+    for (uint64_t next = sys::next_extra_present_ns(start, sys::kNtscFieldNs, last, c.hz, 0); next;
+         next = sys::next_extra_present_ns(start, sys::kNtscFieldNs, last, c.hz, 0)) {
+        last = next;
+        sys::gpu_show(g_uncounted, out, output, {}, nullptr);
+    }
+}
+
+/** Once warm, a field takes no heap allocation from the first draw to its last show, and the device
+ *  is told the same bytes as in the field of the same parity before. */
+void steady_case(const Steady &c) {
+    constexpr int kWarmup = 6, kMeasured = 20;
+    test::FakeGpu fake;
+    fresh(fake);
+    gs_gpu_set_scale(c.scale);
+    g_uncounted = fake.api();
+    g_replay = g_uncounted.replay;
+    g_show = g_uncounted.show;
+    g_uncounted.replay = uncounted_replay;
+    g_uncounted.show = uncounted_show;
+    sys::set_gpu_enqueue_hook(serve_uncounted);
+    const Scene scene = make_scene(c.width, c.height);
+    sys::Pacer pacer;
+    uint64_t reference[2] = {};
+    uint64_t digest = kHashStart;
+    g_allocations = 0;
+    for (int field = 0; field < kWarmup + kMeasured; ++field) {
+        fake.clear();
+        g_counting = field >= kWarmup;
+        play_field(scene, c, field, pacer);
+        g_counting = false;
+        if (field >= kWarmup) {
+            CHECK(stream_of(fake, kHashStart) == reference[field & 1]);
+        } else if (field >= kWarmup - 2) {
+            CHECK(!fake.commands().empty());
+            digest = stream_of(fake, digest);
+            reference[field & 1] = stream_of(fake, kHashStart);
+        }
+    }
+    std::printf("steady %dx%d at %d Hz: %llu heap allocations over %d fields, stream %016llx\n",
+                c.width, c.height, c.hz, static_cast<unsigned long long>(g_allocations), kMeasured,
+                static_cast<unsigned long long>(digest));
+    CHECK(g_allocations == 0);
+    g_device = &g_record;
+    sys::set_gpu_enqueue_hook(serve);
+}
+
+void steady_fields() {
+    for (const Steady &c : {Steady{1337, 777, 37, {1, 1}}, Steady{1337, 777, 984, {3, 2}},
+                            Steady{419, 1999, 37, {3, 2}}, Steady{419, 1999, 984, {1, 1}}}) {
+        steady_case(c);
+    }
+}
+
 int test_main() {
     sys::set_gpu_enqueue_hook(serve);
     g_device = &g_record;
@@ -787,6 +1064,7 @@ int test_main() {
     pending_clear();
     rates();
     calls_and_plans();
+    steady_fields();
     g_device = nullptr;
     sys::set_gpu_enqueue_hook(nullptr);
     std::printf("gs gpu bridge ok\n");
