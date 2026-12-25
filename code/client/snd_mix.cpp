@@ -235,10 +235,10 @@ void print_report(const char *tag, const Report &report) {
         static_cast<ull>(s.host_frames_queued), static_cast<ull>(s.host_frames_played));
     (void)std::fprintf(
         stderr,
-        "audio: tag=%s limiter_touches=%llu underruns=%llu silent_frames=%llu longest_hole=%llu "
-        "lowest_fill=%llu clipped_spu=%llu/%llu clipped_music=%llu/%llu clipped_engine=%llu/%llu "
-        "clipped_mix=%llu/%llu\n",
-        tag, static_cast<ull>(s.limiter_touches), static_cast<ull>(s.host_underruns),
+        "audio: tag=%s sum_peak=%d limiter_touches=%llu underruns=%llu silent_frames=%llu "
+        "longest_hole=%llu lowest_fill=%llu clipped_spu=%llu/%llu clipped_music=%llu/%llu "
+        "clipped_engine=%llu/%llu clipped_mix=%llu/%llu\n",
+        tag, s.sum_peak, static_cast<ull>(s.limiter_touches), static_cast<ull>(s.host_underruns),
         static_cast<ull>(s.silent_frames), static_cast<ull>(s.longest_hole_frames),
         static_cast<ull>(s.lowest_fill_frames), static_cast<ull>(s.bus_clipped[kBusSpu][0]),
         static_cast<ull>(s.bus_clipped[kBusSpu][1]), static_cast<ull>(s.bus_clipped[kBusMusic][0]),
@@ -403,6 +403,7 @@ void AudioState::render(int16_t *out, size_t frames, std::unique_lock<std::mutex
     tally.stats.bus_clipped = meter.bus_clipped;
     tally.stats.mix_clipped = meter.mix_clipped;
     tally.stats.limiter_touches = meter.limiter_touches;
+    tally.stats.sum_peak = static_cast<int32_t>(std::lround(meter.sum_peak));
     published = tally;
 }
 

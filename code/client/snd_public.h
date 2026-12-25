@@ -177,10 +177,12 @@ using ChannelCounts = std::array<uint64_t, 2>;
 struct AudioStats {
     /** Samples past full scale on the SPU2, music and engine buses after their headroom. */
     std::array<ChannelCounts, dfs::client::kBusCount> bus_clipped{};
-    /** Samples past full scale that left the limiter. */
+    /** Output samples that reached full scale. */
     ChannelCounts mix_clipped{};
-    /** Samples the final limiter held at full scale. */
+    /** Samples of the sum past the ceiling, which the final limiter turned down. */
     uint64_t limiter_touches = 0;
+    /** The loudest sample of the sum before the final limiter. */
+    int32_t sum_peak = 0;
     /** Frames of silence the device played after the sound had started. */
     uint64_t silent_frames = 0;
     /** The longest run of silent frames. */
@@ -191,8 +193,11 @@ struct AudioStats {
     uint64_t spu2_nonzero_frames = 0;
     uint64_t stream_nonzero_frames = 0;
     uint64_t mixed_nonzero_frames = 0;
+    /** The loudest voice sum and music sample before the volumes and the headroom, so either may
+     *  stand past full scale without a cut. */
     int32_t spu2_peak = 0;
     int32_t stream_peak = 0;
+    /** The loudest output sample. */
     int32_t mixed_peak = 0;
     double spu2_sum_sq = 0.0;
     double stream_sum_sq = 0.0;

@@ -5,6 +5,7 @@
 #include "snd_clock.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -203,6 +204,15 @@ class AudioRing {
 inline constexpr float kBusHeadroom = 0.5f;
 /** The loudest samples 16 bit output holds. */
 inline constexpr float kFullScaleHigh = 32767.0f, kFullScaleLow = -32768.0f;
+/** The level the limiter holds the sum under, -0.3 dBFS, so a later encode has room. */
+inline constexpr float kCeiling = 31655.0f;
+/** The frames at the mix rate that a lowered gain stays after the last peak that needed it, 20 ms.
+ *  A steady wave from 25 Hz up meets its next peak inside it, so its shape does not move. */
+inline constexpr uint32_t kHoldFrames = 960;
+/** The share of the lost gain won back each frame after the hold, a time constant of 100 ms. */
+inline constexpr float kRelease = 1.0f / 4800.0f;
+/** A gain this close to one is one, so quiet sound is bit exact again. */
+inline constexpr float kUnityGap = 0.001f;
 
 /** One stereo pair of levels in the units of 16 bit samples. */
 struct StereoLevel {
@@ -210,14 +220,16 @@ struct StereoLevel {
     float right = 0.0f;
 };
 
-/** What the sum of the buses had to cut, per channel. */
+/** What the final stage met and did. */
 struct MixMeter {
-    /** Samples of one bus that stood past full scale after its headroom. */
+    /** Samples of one bus that stood past full scale after its headroom, per channel. */
     std::array<std::array<uint64_t, 2>, kBusCount> bus_clipped{};
-    /** Samples past full scale that left the limiter. The limiter holds this at zero. */
+    /** Output samples that reached full scale, per channel. The limiter holds this at zero. */
     std::array<uint64_t, 2> mix_clipped{};
-    /** Samples the limiter held at full scale. */
+    /** Samples of the sum past the ceiling, which the limiter turned down. */
     uint64_t limiter_touches = 0;
+    /** The loudest sample of the sum before the limiter. */
+    float sum_peak = 0.0f;
 };
 
 /** True for a level past what 16 bit output holds. */
@@ -226,29 +238,52 @@ inline bool past_full_scale(float level) {
 }
 
 /**
- * The final stage: cuts every bus by its headroom, sums them and holds the sum at full scale,
- * counting every sample it had to hold. Writes one stereo frame.
+ * The final stage: cuts every bus by its headroom and sums them. A sum past the ceiling turns the
+ * gain of both channels down at once, so the wave keeps its shape and is not cut flat. The gain
+ * holds, then comes back slowly.
  */
-inline void limit_frame(std::span<const StereoLevel, kBusCount> buses, int16_t *out,
-                        MixMeter &meter) {
-    std::array<float, 2> sum{};
-    for (size_t bus = 0; bus < kBusCount; ++bus) {
-        const std::array<float, 2> level = {buses[bus].left * kBusHeadroom,
-                                            buses[bus].right * kBusHeadroom};
+class Limiter {
+  public:
+    /** Writes one stereo frame and counts into the meter. */
+    void frame(std::span<const StereoLevel, kBusCount> buses, int16_t *out, MixMeter &meter) {
+        std::array<float, 2> sum{};
+        for (size_t bus = 0; bus < kBusCount; ++bus) {
+            const std::array<float, 2> level = {buses[bus].left * kBusHeadroom,
+                                                buses[bus].right * kBusHeadroom};
+            for (size_t ch = 0; ch < 2; ++ch) {
+                meter.bus_clipped[bus][ch] += past_full_scale(level[ch]) ? 1u : 0u;
+                sum[ch] += level[ch];
+            }
+        }
+        const float peak = std::max(std::fabs(sum[0]), std::fabs(sum[1]));
+        meter.sum_peak = std::max(meter.sum_peak, peak);
+        follow(peak);
         for (size_t ch = 0; ch < 2; ++ch) {
-            meter.bus_clipped[bus][ch] += past_full_scale(level[ch]) ? 1u : 0u;
-            sum[ch] += level[ch];
+            meter.limiter_touches += std::fabs(sum[ch]) > kCeiling ? 1u : 0u;
+            const float held = sum[ch] * gain_;
+            out[ch] = static_cast<int16_t>(held < 0.0f ? held - 0.5f : held + 0.5f);
+            meter.mix_clipped[ch] += out[ch] >= INT16_MAX || out[ch] <= INT16_MIN ? 1u : 0u;
         }
     }
-    for (size_t ch = 0; ch < 2; ++ch) {
-        if (past_full_scale(sum[ch])) {
-            ++meter.limiter_touches;
-            sum[ch] = std::clamp(sum[ch], kFullScaleLow, kFullScaleHigh);
+
+  private:
+    /** Moves the gain for a frame whose louder channel stands at peak. */
+    void follow(float peak) {
+        const float need = peak > kCeiling ? kCeiling / peak : 1.0f;
+        if (need < 1.0f && need <= gain_) {
+            gain_ = need;
+            hold_ = kHoldFrames;
+        } else if (hold_ > 0) {
+            --hold_;
+        } else {
+            gain_ = std::min(need, gain_ + (1.0f - gain_) * kRelease);
+            gain_ = need == 1.0f && 1.0f - gain_ < kUnityGap ? 1.0f : gain_;
         }
-        meter.mix_clipped[ch] += past_full_scale(sum[ch]) ? 1u : 0u;
-        out[ch] = static_cast<int16_t>(sum[ch] < 0.0f ? sum[ch] - 0.5f : sum[ch] + 0.5f);
     }
-}
+
+    float gain_ = 1.0f;
+    uint32_t hold_ = 0;
+};
 
 /**
  * A thread that keeps decoded music ahead of the mixer. A source appends stereo samples each time

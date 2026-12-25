@@ -65,8 +65,8 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
   `feet_test`.
 - Saved state, built: `shim/ee/guest_state.h` copies the guest or what changed. `guest_state_test`,
   `guest_rollback_test`.
-- Audio, built: ticks owe exact frames. One thread mixes, music reads 2 s ahead, a dry ring fades 5 ms and a
-  limiter keeps 6 dB of headroom. `audio_path_test`.
+- Audio, built: exact frames per tick, one mix thread, 2 s music read ahead, 5 ms dry fade, 6 dB bus
+  headroom and a -0.3 dBFS limiter. `audio_path_test`.
 - Viewport, built: the frame fit, the menu, the HUD safe area and all text run on MoTech modules at any output size.
 - Host mix, built: the SPU2 voices, the stream music and the MoTech mixer, the Audio plugin of the engine, are three
   buses. `s_volume`, `s_musicvolume` and `s_sfxvolume` apply from the next tick. `client_test`.

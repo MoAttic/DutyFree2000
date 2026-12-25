@@ -257,7 +257,7 @@ static void test_stream_msc_and_saturation(const std::string &scratch_dir) {
     }
     CHECK(sd_call(0x8030, 0x1500, 0x7));
     audio_render_frames(pcm.data(), 64);
-    CHECK(pcm[10 * 2] == 32767); // held at full scale without wraparound
+    CHECK(pcm[10 * 2] == 31655); // turned down to the ceiling without wraparound
     CHECK(audio_stats().limiter_touches > 0);
     CHECK(audio_stats().mix_clipped[0] == 0 && audio_stats().mix_clipped[1] == 0);
 

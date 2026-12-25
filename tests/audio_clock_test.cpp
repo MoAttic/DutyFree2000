@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The rational tick clock cadence: it owes exact frames with zero drift.
 #include "client/snd_clock.h"
+#include "client/snd_ring.h"
 #include "dfs_check.h"
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -75,11 +77,44 @@ void cadence_follows_arbitrary_rates() {
         }
     }
 }
+/** A loud sum is turned down at once on both channels, held, and given back bit exact. */
+void limiter_turns_down_and_recovers() {
+    using namespace dfs::client;
+    Limiter limiter;
+    MixMeter meter;
+    std::array<int16_t, 2> out{};
+    const auto frame = [&](float left, float right) {
+        const std::array<StereoLevel, kBusCount> buses = {StereoLevel{left, right},
+                                                          StereoLevel{left, right}, StereoLevel{}};
+        limiter.frame(buses, out.data(), meter);
+    };
+    frame(1000.0f, -1000.0f);
+    assert(out[0] == 1000 && out[1] == -1000);
+    // Twice the ceiling after the headroom: half the gain, on the quiet channel too.
+    frame(2 * kCeiling, -1000.0f);
+    assert(out[0] == 31655 && out[1] == -500);
+    assert(meter.sum_peak == 2 * kCeiling && meter.limiter_touches == 1);
+    for (uint32_t i = 0; i < kHoldFrames; ++i) {
+        frame(1000.0f, 1000.0f);
+        assert(out[0] == 500);
+    }
+    frame(1000.0f, 1000.0f);
+    assert(out[0] == 500);
+    // One second is ten time constants, after which the sound is as it came.
+    for (uint32_t i = 0; i < 48000; ++i) {
+        frame(1000.0f, 1000.0f);
+    }
+    assert(out[0] == 1000 && out[1] == 1000);
+    frame(-2 * kCeiling, 0.0f);
+    assert(out[0] == -31655 && meter.limiter_touches == 2);
+    assert(meter.mix_clipped[0] == 0 && meter.mix_clipped[1] == 0);
+}
 } // namespace
 
 static int test_main() {
     cadence_has_zero_drift();
     cadence_follows_arbitrary_rates();
+    limiter_turns_down_and_recovers();
     std::printf("audio clock ok\n");
     return 0;
 }

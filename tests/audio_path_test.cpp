@@ -207,13 +207,34 @@ void odd_rates_play_through(uint64_t hz) {
     audio_shutdown();
 }
 
-/** Two loud voices and a loud engine sound on the left: the limiter holds and counts. */
-void loud_mix_is_limited() {
+/** The frames of the loud mix and of one period of its 100 Hz wave. */
+constexpr size_t kLoudFrames = 9600, kWavePeriod = 480;
+
+/** A full scale 100 Hz triangle, so that any flattening of the sum shows in the output. */
+std::vector<int16_t> &wave() {
+    static std::vector<int16_t> samples = [] {
+        constexpr int half = kWavePeriod / 2;
+        std::vector<int16_t> out;
+        for (int i = 0; i < static_cast<int>(kWavePeriod); ++i) {
+            const int up = i < half ? i : static_cast<int>(kWavePeriod) - i;
+            const auto value = static_cast<int16_t>((up * 2 - half) * 32767 / half);
+            out.push_back(value);
+            out.push_back(value);
+        }
+        return out;
+    }();
+    return samples;
+}
+
+/**
+ * Two loud voices under a loud wave on the left, rendered in blocks of the size one tick at a rate
+ * owes. No sample may reach full scale and the wave must keep its shape at every block size.
+ */
+std::vector<int16_t> loud_mix_keeps_its_shape(uint64_t hz) {
     sound_reset();
     audio_reset();
     const MoTechAudioApi &engine = audio_plugin(nullptr);
-    static std::vector<int16_t> loud(2 * 1024, 32767);
-    static const MoTechPcm pcm{loud.data(), 1024, 2, kAudioRateHz};
+    static const MoTechPcm pcm{wave().data(), kWavePeriod, 2, kAudioRateHz};
     const MoTechPlayDesc play{&pcm, MOTECH_AUDIO_SFX, 1.0f, 0.0f, true};
     CHECK(engine.play_pcm(engine.self, &play) > 0);
     uint8_t blocks[32]{0, 4};
@@ -230,28 +251,35 @@ void loud_mix_is_limited() {
         sound_command(1, static_cast<uint16_t>(0x0300 | at), 0x8000);
     }
     sound_command(2, 0x1500, 0x3);
-    constexpr unsigned ticks = 60;
-    for (unsigned tick = 0; tick < ticks; ++tick) {
-        audio_vblank();
+    const size_t step = kAudioRateHz / hz;
+    std::vector<int16_t> out(kLoudFrames * 2);
+    for (size_t done = 0; done < kLoudFrames; done += step) {
+        audio_render_frames(out.data() + done * 2, std::min(step, kLoudFrames - done));
     }
     const AudioStats stats = audio_stats();
-    uint64_t clipped = stats.mix_clipped[0] + stats.mix_clipped[1];
-    for (const ChannelCounts &bus : stats.bus_clipped) {
-        clipped += bus[0] + bus[1];
+    size_t full_scale = 0, flat = 0, longest_flat = 0;
+    for (size_t f = 0; f < kLoudFrames; ++f) {
+        full_scale += std::abs(int{out[f * 2]}) >= 32767 ? 1u : 0u;
+        full_scale += std::abs(int{out[f * 2 + 1]}) >= 32767 ? 1u : 0u;
+        // The first period holds the attack, so the shape is judged after it.
+        flat = f > kWavePeriod && out[f * 2] == out[f * 2 - 2] ? flat + 1 : 0;
+        longest_flat = std::max(longest_flat, flat);
     }
-    std::printf("loud frames=%llu clipped=%llu peak=%.5f limiter_touches=%llu\n",
-                static_cast<unsigned long long>(stats.frames),
-                static_cast<unsigned long long>(clipped), stats.mixed_peak / 32767.0,
-                static_cast<unsigned long long>(stats.limiter_touches));
-    CHECK(stats.frames == 48048);
-    CHECK(clipped == 0);
-    CHECK(stats.mixed_peak == 32767);
-    // The voices start from silence, so every frame but the first is over on the left only.
-    CHECK(stats.limiter_touches == stats.frames - 1);
-    std::array<int16_t, 128> out{};
-    audio_render_frames(out.data(), 64);
-    CHECK(out[20] == 32767 && std::abs(out[21] - 16384) <= 1);
+    std::printf("loud hz=%llu frames=%llu sum_peak=%d mixed_peak=%d full_scale=%zu "
+                "longest_flat=%zu clipped_mix=%llu limiter_touches=%llu underruns=%llu\n",
+                static_cast<unsigned long long>(hz), static_cast<unsigned long long>(stats.frames),
+                stats.sum_peak, stats.mixed_peak, full_scale, longest_flat,
+                static_cast<unsigned long long>(stats.mix_clipped[0] + stats.mix_clipped[1]),
+                static_cast<unsigned long long>(stats.limiter_touches),
+                static_cast<unsigned long long>(stats.host_underruns));
+    CHECK(stats.frames == kLoudFrames);
+    CHECK(full_scale == 0);
+    CHECK(longest_flat <= 4);
+    CHECK(stats.sum_peak > 32767);
+    CHECK(stats.mixed_peak == static_cast<int>(dfs::client::kCeiling));
+    CHECK(stats.host_underruns == 0);
     (void)audio_plugin(nullptr);
+    return out;
 }
 
 /** A dry ring fades out over 5 ms, stays silent and fades back in, at any rate. */
@@ -348,7 +376,9 @@ int main() {
     }
     odd_rates_play_through(984);
     odd_rates_play_through(37);
-    loud_mix_is_limited();
+    const std::vector<int16_t> whole = loud_mix_keeps_its_shape(5);
+    CHECK(loud_mix_keeps_its_shape(37) == whole);
+    CHECK(loud_mix_keeps_its_shape(984) == whole);
     dry_ring_fades(48000);
     dry_ring_fades(44100);
     reader_keeps_ahead();

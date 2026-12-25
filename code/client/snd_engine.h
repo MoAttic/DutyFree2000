@@ -206,7 +206,7 @@ class Engine {
             buses[kBusEngine] = {static_cast<float>(engine_bus[f * kChannels]),
                                  static_cast<float>(engine_bus[f * kChannels + 1])};
             int16_t *frame = out + f * kChannels;
-            dfs::client::limit_frame(buses, frame, meter_);
+            limiter_.frame(buses, frame, meter_);
             account(spu, str, {static_cast<float>(frame[0]), static_cast<float>(frame[1])});
         }
     }
@@ -303,6 +303,7 @@ class Engine {
     Snapshot regs_{};
     std::array<std::array<EngineVoice, kSoundVoices>, kSoundCores> voices_{};
     Music music_;
+    Limiter limiter_;
     uint64_t epoch_ = 0;
     bool seek_ = false;
     uint64_t seek_frames_ = 0;
