@@ -3,6 +3,7 @@
 #include "chd.h"
 #include "df_vu1.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_public.h"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -823,8 +824,10 @@ void prepare_recomp(const fs::path &root, const std::string &repo, const GitRunn
     patched.replace(pos, selector.size(), kPatchedSelector);
 
     fs::path path = root / kPs2RecompSource;
-    std::ifstream in(path, std::ios::binary);
-    std::string current((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string current;
+    if (dfs::sys::read_file(path, current) != dfs::sys::Read::ok) {
+        throw std::runtime_error("Cannot read " + path.string() + kFreshDirectoryHint);
+    }
     if (current == patched) {
         return;
     }

@@ -5,6 +5,7 @@
 #include "df_ui_extract.h"
 #include "df_versions.h"
 #include "df_vu1.h"
+#include "sys/sys_public.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -12,6 +13,7 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -187,11 +189,11 @@ int cmd_build(const std::vector<std::string> &args) {
 
 /** Reads a whole file as text. Throws when it cannot be opened. */
 std::string read_file(const fs::path &path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    std::string text;
+    if (dfs::sys::read_file(path, text) != dfs::sys::Read::ok) {
         throw std::runtime_error("Cannot read " + path.string());
     }
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return text;
 }
 
 /** Reads the flags after the release action, tag and folder. Throws on an unknown or open flag. */
@@ -262,9 +264,9 @@ int run_release_action(const std::vector<std::string> &args) {
 int cmd_release(const std::vector<std::string> &args) {
     if (!args.empty() && args[kReleaseActionArg] == "changelog") {
         // Reads commit subjects on stdin and writes bullet entries.
-        std::string subjects((std::istreambuf_iterator<char>(std::cin)),
-                             std::istreambuf_iterator<char>());
-        std::cout << df::release_changelog(subjects);
+        std::ostringstream subjects;
+        subjects << std::cin.rdbuf();
+        std::cout << df::release_changelog(subjects.str());
         return 0;
     }
     if (args.size() < kReleaseHeadArgs) {

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_release.h"
 #include "df_versions.h"
+#include "sys/sys_public.h"
 #include <algorithm>
 #include <cctype>
-#include <fstream>
 #include <regex>
 #include <shimmy/release.h>
 #include <sstream>
@@ -313,9 +313,9 @@ std::vector<fs::path> release_assets(const fs::path &root, std::string_view tag)
         paths.push_back(p);
     }
 
-    std::ifstream in(root / "SHA256SUMS", std::ios::binary);
-    std::string have((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (have != release_checksums(root, tag)) {
+    std::string have;
+    if (dfs::sys::read_file(root / "SHA256SUMS", have) != dfs::sys::Read::ok ||
+        have != release_checksums(root, tag)) {
         throw std::runtime_error("Release checksum mismatch");
     }
     return paths;
