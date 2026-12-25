@@ -92,6 +92,10 @@ std::vector<std::string> ModPack::discover(const fs::path &root) {
     return names;
 }
 
+std::vector<std::string> ModPack::files() const {
+    return files_->list();
+}
+
 sys::Asset ModPack::lookup(std::string_view path) const {
     if (!sys::valid_asset_path(path)) {
         throw std::invalid_argument("Invalid mod asset path");

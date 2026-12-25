@@ -29,6 +29,7 @@ Runs natively on **Linux**, **Windows**, and **Android**.
 * Multi edition disc support (USA v2.00, USA v1.10, Europe)
 * ISO, BIN, and CHD disc images
 * Experimental mod support (`mods/`)
+* Custom demos: record a single player level (it plays as a demo level) with `seta g_demoRecord 8` in `config.cfg`, keep files in `user/demos/` or a mod's `game/demos/`, and play one with `seta g_demoPlay 8`
 
 ## Install
 

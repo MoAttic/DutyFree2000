@@ -6,7 +6,7 @@ add_library(dfs_shim STATIC
   shim/gs/gs.cpp shim/gs/gs_display.cpp shim/gs/gs_draw.cpp shim/gs/gs_draw_state.cpp
   shim/gs/gs_native.cpp shim/gs/gs_queue.cpp
   shim/boot/game_mod.cpp shim/boot/game_sim.cpp shim/boot/game_bodies.cpp shim/boot/game_match.cpp
-  shim/boot/game_figure.cpp shim/boot/game_feet.cpp
+  shim/boot/game_figure.cpp shim/boot/game_feet.cpp shim/boot/game_demo.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
   shim/vu/vif.cpp shim/vu/vu0_lib.cpp ${DFS_VU1_SOURCES})

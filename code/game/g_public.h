@@ -6,6 +6,8 @@ extern "C" {
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string>
+#include <vector>
 
 struct R5900Context;
 
@@ -51,6 +53,24 @@ void game_set_body_hooks(const GameBodyHooks &hooks);
 /** The listener that is installed. */
 const GameBodyHooks &game_body_hooks();
 bool game_register_native_promotions(const char *version);
+/** The host side of demos. Empty members leave that part of the game alone. */
+struct GameDemoHooks {
+    /** The bytes of the host file of a demo number, or nothing for the disc file. */
+    std::function<std::optional<std::string>(uint32_t)> load{};
+    /** The demo numbers the idle title screen plays in turn. Needed with load. */
+    std::vector<uint32_t> cycle{};
+    /** A demo the title screen starts at once after the boot, or zero. */
+    uint32_t play_first = 0;
+    /** Takes the bytes of a recording of the next played level. */
+    std::function<void(const std::string &)> recorded{};
+};
+/** Installs the demo hooks for the selected version. Call it after GetGameAPI and before the boot.
+ *  False when the version is unknown or a function slot is taken. */
+bool game_set_demo_hooks(const GameDemoHooks &hooks);
+/** Hands over a recording that no later level ended. */
+void game_finish_demo_recording();
+/** Records one tick from guest memory, as the joypad hook does. For tests. */
+void game_demo_record_tick(uint8_t *ram);
 /** The view widening of one camera player: its address and the last tangent, as the game wrote it
  *  and as it was widened. */
 struct GameViewSlot {

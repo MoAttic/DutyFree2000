@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Headless boot of the recompiled program. See qcommon for launch syntax.
 #include "boot/game_bodies.h"
+#include "boot/game_demo.h"
 #include "boot/game_feet.h"
 #include "boot/game_mod.h"
 #include "boot/game_sim.h"
@@ -269,14 +270,18 @@ static bool install_diagnostics(const std::shared_ptr<dfs::Engine> &engine) {
     return true;
 }
 
-/** Looks up the files of the mod the launch selects, or of none. */
-static CdModLookup selected_mod(const dfs::Launch &args) {
+/** Loads the mod the launch selects, or none. */
+static std::optional<dfs::ModPack> selected_mod(const dfs::Launch &args) {
     const auto mods_root = dfs::sys::preferences() / dfs::user_dir_name / "mods";
-    auto pack = OptionsStore::select_mod(mods_root, args.mod);
+    return OptionsStore::select_mod(mods_root, args.mod);
+}
+
+/** Looks up the files of a mod for the disc, or of none. */
+static CdModLookup disc_lookup(const std::optional<dfs::ModPack> &pack) {
     if (!pack) {
         return {};
     }
-    return [mounted = std::move(*pack)](std::string_view path) { return mounted.lookup(path); };
+    return [mounted = *pack](std::string_view path) { return mounted.lookup(path); };
 }
 
 /** Reads the program file and copies its loadable segments into guest memory. */
@@ -418,6 +423,7 @@ static std::shared_ptr<dfs::Engine> open_game_engine() {
     engine->add_plugin(MOTECH_PLUGIN_PHYSICS, "dutyfree2000.physics", dfs::bodies::plugin());
     engine->add_plugin(MOTECH_PLUGIN_ANIMATION, "dutyfree2000.animation", dfs::feet::plugin());
     dfs::sim::declare(*engine);
+    dfs::demos::declare(*engine);
     return install_diagnostics(engine) ? engine : nullptr;
 }
 
@@ -432,7 +438,7 @@ static int boot(const dfs::Launch &args) {
         return 1;
     }
     engine->boot(kGameId, game_mod());
-    CdModLookup mod = selected_mod(args);
+    const auto mod = selected_mod(args);
     const dfs::sys::WatchedMemory ram(PS2_RAM_SIZE);
     const auto elf = load_program(args.elf, ram.bytes());
     if (!elf) {
@@ -454,6 +460,8 @@ static int boot(const dfs::Launch &args) {
             k_shutdown();
         }
     } kernel;
+    const dfs::demos::Session demo_session;
+    dfs::demos::install(*engine, dfs::sys::preferences() / dfs::user_dir_name, mod);
     const auto &diag = dfs::sys::diagnostics();
     start_devices(diag);
     audio_init(cd_audio_source());
@@ -464,7 +472,7 @@ static int boot(const dfs::Launch &args) {
     } audio;
     configure_renderer(diag, engine);
     select_region(diag, args.elf);
-    if (!open_disc(args, std::move(mod))) {
+    if (!open_disc(args, disc_lookup(mod))) {
         return 1;
     }
     apply_run_limits(diag);

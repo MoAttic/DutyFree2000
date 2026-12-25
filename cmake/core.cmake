@@ -35,5 +35,5 @@ endif()
 add_library(dfs_qcommon STATIC code/qcommon/com_mod.cpp
   code/qcommon/com_main.cpp code/qcommon/com_cmd.cpp code/qcommon/com_cvar.cpp
   code/qcommon/com_fs.cpp code/qcommon/com_sha256.c
-  code/qcommon/com_pack.cpp)
+  code/qcommon/com_pack.cpp code/qcommon/com_demo.cpp)
 target_link_libraries(dfs_qcommon PUBLIC dfs_sys motech_core motech_pack PRIVATE nlohmann_json::nlohmann_json)

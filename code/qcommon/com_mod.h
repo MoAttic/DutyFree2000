@@ -35,6 +35,8 @@ class ModPack {
     const std::string &name() const {
         return name_;
     }
+    /** Every file of the pack as a pack path. */
+    std::vector<std::string> files() const;
     /** Opens the loose file that overrides a disc path in any case. The manifest itself is never
      *  served. A path that crosses a link throws. */
     sys::Asset lookup(std::string_view path) const;

@@ -149,6 +149,8 @@ dfs_adapter_test(menu_pointer dfs_options)
 add_test(NAME menu_pointer COMMAND menu_pointer_test "${CMAKE_CURRENT_BINARY_DIR}/menu-pointer-profile")
 dfs_adapter_test(sound dfs_client shim/iop/sound.cpp)
 target_compile_definitions(sound_test PRIVATE SOUND_TEST)
+dfs_adapter_test(demo dfs_shim)
+add_test(NAME demo COMMAND demo_test)
 foreach(name IN ITEMS mod_ingress cd)
   dfs_adapter_test(${name} dfs_options shim/iop/cd.cpp)
   add_test(NAME ${name} COMMAND ${name}_test "${CMAKE_CURRENT_BINARY_DIR}")
@@ -383,7 +385,7 @@ set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
   installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
   core_files diagnostics audio_path mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
-  window_input r5900_interp guest_state guest_rollback guest_match bodies gpu_cost gpu_gl profiler)
+  window_input r5900_interp guest_state guest_rollback guest_match bodies gpu_cost gpu_gl profiler demo)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
