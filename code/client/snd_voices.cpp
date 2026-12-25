@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The SPU2 register file, voice table, SPU RAM and stream track state the guest drives.
+// The SPU2 register file, voice table, SPU RAM and stream track state the guest drives, and where
+// every voice and the music stand on the guest tick clock. That position is saved state.
 #include "snd_public.h"
 #include "sys/sys_watch.h"
 #include <algorithm>
@@ -11,14 +12,13 @@
 #include <string>
 
 namespace {
-constexpr size_t kSpuRamSize = 2u << 20;
-constexpr uint32_t kSpuRamMask = static_cast<uint32_t>(kSpuRamSize - 1);
-constexpr unsigned kCores = 2;
-constexpr unsigned kVoices = 24;
+constexpr uint32_t kSpuRamMask = static_cast<uint32_t>(kSpuRamBytes - 1);
+constexpr unsigned kCores = kSoundCores;
+constexpr unsigned kVoices = kSoundVoices;
 constexpr size_t kRegisterSlots = 0x2000;
 constexpr uint32_t kRegisterMask = 0x3ffe;
 constexpr uint32_t kRegisterLimit = 0x4000;
-constexpr uint32_t kSpuAddrMask = 0x1ffff0u;
+using dfs::client::kSpuAddrMask;
 constexpr uint16_t kCommandSwitch = 2;
 constexpr uint16_t kRegKeyOn = 0x1500;
 constexpr uint16_t kRegKeyOff = 0x1600;
@@ -68,7 +68,7 @@ State &state() {
 /** The memory of the chip. It keeps its place for the life of the process, since a save may watch
  *  it. */
 dfs::sys::WatchedMemory &spu_memory() {
-    static dfs::sys::WatchedMemory memory{kSpuRamSize};
+    static dfs::sys::WatchedMemory memory{kSpuRamBytes};
     return memory;
 }
 
@@ -166,6 +166,33 @@ void apply_reg_write(uint32_t reg, uint32_t value) {
 int16_t master_volume_value(uint32_t reg_value) {
     return static_cast<int16_t>(static_cast<int16_t>((reg_value & kMasterVolumeMask) << 1) >> 1);
 }
+
+/** Clears SPU RAM here and on the audio thread. */
+void clear_spu_memory() {
+    std::ranges::fill(spu_memory().bytes(), uint8_t{0});
+    audio_upload(0, nullptr, kSpuRamBytes);
+}
+
+/** Moves one voice on the tick clock by the frames of a tick, raising ENDX where it ends. */
+void run_cursor(unsigned core, unsigned voice, size_t frames) {
+    dfs::client::VoiceCursor &at = sound_clock().voices[core][voice];
+    const SoundVoiceState &vs = sound_voice(core, voice);
+    const uint8_t *ram = sound_spu_ram();
+    dfs::client::sync_cursor_keys(at, vs);
+    for (size_t f = 0; f < frames && at.playing; ++f) {
+        if (!dfs::client::step_envelope(at, vs) || vs.pitch == 0u) {
+            continue;
+        }
+        if (at.sample_idx >= dfs::client::kAdpcmSamples) {
+            dfs::client::enter_block(at, ram);
+        }
+        const bool ended = dfs::client::advance_cursor(
+            at, vs.pitch, [](uint8_t) {}, [&] { dfs::client::enter_block(at, ram); });
+        if (ended) {
+            sound_voice_ended(core, voice);
+        }
+    }
+}
 } // namespace
 
 void sound_spu_reset() {
@@ -179,7 +206,7 @@ void sound_spu_reset() {
     g.endx = {};
     g.spu_addr = 0;
     g.transfer_size = 0;
-    std::ranges::fill(spu_memory().bytes(), uint8_t{0});
+    clear_spu_memory();
 }
 
 void sound_command(uint16_t command, uint16_t reg, uint32_t value) {
@@ -276,17 +303,94 @@ void sound_spu_write(uint32_t spu_addr, const void *src, uint32_t size) {
     uint32_t addr = spu_addr & kSpuRamMask;
     uint32_t left = size;
     while (left > 0) {
-        const uint32_t chunk = std::min<uint32_t>(left, static_cast<uint32_t>(kSpuRamSize - addr));
+        const uint32_t chunk = std::min<uint32_t>(left, static_cast<uint32_t>(kSpuRamBytes - addr));
         std::memcpy(spu_memory().data() + addr, p, chunk);
         p += chunk;
         left -= chunk;
         addr = 0;
     }
+    audio_upload(spu_addr, src, size);
 }
 
 void sound_reset() {
     state() = State{};
-    std::ranges::fill(spu_memory().bytes(), uint8_t{0});
+    clear_spu_memory();
+}
+
+SoundClock &sound_clock() {
+    static SoundClock clock;
+    return clock;
+}
+
+void sound_clock_reset() {
+    sound_clock() = SoundClock{};
+}
+
+void sound_clock_sync_stream(const AudioDisc &disc) {
+    StreamCursor &music = sound_clock().stream;
+    const uint64_t epoch = sound_stream_epoch();
+    if (epoch == music.seen_epoch) {
+        return;
+    }
+    music = StreamCursor{};
+    music.seen_epoch = epoch;
+    music.track = sound_stream_track();
+    uint32_t size = 0;
+    uint32_t lsn = 0;
+    if (!music.track.empty() && disc.find != nullptr &&
+        disc.find(music.track.c_str(), &size, &lsn)) {
+        music.disc_lsn = lsn;
+        music.file_size = size;
+    }
+}
+
+void sound_clock_run(size_t frames) {
+    for (unsigned core = 0; core < kCores; ++core) {
+        for (unsigned voice = 0; voice < kVoices; ++voice) {
+            run_cursor(core, voice, frames);
+        }
+    }
+    StreamCursor &music = sound_clock().stream;
+    if (sound_stream_playing() && music.file_size >= kStreamMinBytes) {
+        music.frames += frames;
+    }
+}
+
+void audio_set_vblank_ns(uint64_t ns) {
+    if (ns == 0) {
+        return;
+    }
+    SoundClock &clock = sound_clock();
+    clock.vblank_ns = ns;
+    clock.cadence = dfs::client::TickCadence::for_period_ns(kAudioRateHz, ns);
+}
+
+uint64_t audio_vblank_ns() {
+    return sound_clock().vblank_ns;
+}
+
+// Only the positions on the tick clock are state. What the audio thread holds is not.
+void walk_mixer(dfs::guest::StateIo &io) {
+    using dfs::guest::fields;
+    SoundClock &clock = sound_clock();
+    for (auto &core : clock.voices) {
+        for (dfs::client::VoiceCursor &v : core) {
+            fields(io, v.playing, v.releasing, v.end_after_block, v.seen_on_seq, v.seen_off_seq,
+                   v.cur_addr, v.next_addr, v.lsa, v.sample_idx, v.phase, v.env);
+        }
+    }
+    StreamCursor &music = clock.stream;
+    fields(io, music.seen_epoch, music.disc_lsn, music.file_size, music.frames);
+    dfs::guest::walk_bytes(io, music.track);
+    uint64_t remainder = clock.cadence.remainder(), period = clock.vblank_ns;
+    fields(io, period, remainder, clock.vblank_count);
+    if (io.loading()) {
+        if (period != clock.vblank_ns) {
+            audio_set_vblank_ns(period);
+        }
+        clock.cadence.resume_at(remainder);
+        clock.rebased = true;
+    }
 }
 
 uint32_t sound_voice_keys(unsigned core) {

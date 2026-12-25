@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
     assert(played.exit_code == 0);
     assert(played.stderr_data.find("audio: tag=shutdown") != std::string::npos);
     assert(played.stderr_data.find(" spu2_peak=512 ") != std::string::npos);
-    assert(played.stderr_data.find(" mixed_peak=256 ") != std::string::npos);
+    assert(played.stderr_data.find(" mixed_peak=128 ") != std::string::npos);
     // A program that draws saves the same picture from a run without a window, on the software
     // device, and from a run in a window, on the GL device of this machine.
     dfs::test::write_file(prog, concat(header, segment, "#"));

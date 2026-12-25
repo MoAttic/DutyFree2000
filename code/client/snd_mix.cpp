@@ -1,102 +1,74 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The SPU2 voices and the STREAM .MSC music as two buses, which the MoTech mixer scales, sums and
-// clips into the host sound, plus the WAV dump and the host audio ring.
-#include "snd_clock.h"
-#include "snd_public.h"
-#include "snd_ring.h"
+// The host sound. One audio thread mixes the SPU2 voices, the STREAM .MSC music and the sounds of
+// the engine into the final limiter. The guest thread only tells it about ticks, with the registers
+// as they stood, and hands it the bytes written to SPU RAM. With a playback device the thread keeps
+// the output ring full on the device clock. Without one it renders exactly the frames of every
+// tick.
+#include "snd_engine.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_public.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <variant>
+#include <vector>
 
 namespace {
-AudioDisc disc{};
+using dfs::client::Command;
+using dfs::client::Engine;
+using dfs::client::kBusEngine;
+using dfs::client::kBusMusic;
+using dfs::client::kBusSpu;
+using dfs::client::kChannels;
+using dfs::client::kVolumeUnit;
+using dfs::client::Rebase;
+using dfs::client::Report;
+using dfs::client::s15_gain;
+using dfs::client::Segment;
+using dfs::client::Snapshot;
+using dfs::client::StereoLevel;
+using dfs::client::Tick;
+using dfs::client::Upload;
 
-constexpr uint32_t kSampleRateHz = 48000;
-constexpr uint64_t kVblankNs = 16683333ull;
-constexpr uint32_t kStreamChunkPairBytes = 0x10000u;
-constexpr uint32_t kDiscSectorBytes = 2048u;
-constexpr uint32_t kStreamSectorsPerPair = kStreamChunkPairBytes / kDiscSectorBytes; // 32 sectors
+constexpr size_t kRenderFrames = 1024;
 constexpr size_t kRingCapacityFrames = 32768;
-constexpr unsigned kCores = 2;
-constexpr unsigned kVoicesPerCore = 24;
-constexpr uint8_t kAdpcmSamples = 28;
-constexpr uint32_t kAdpcmBlockBytes = 16;
-constexpr uint32_t kSpuAddrMask = 0x1ffff0u;
-constexpr uint32_t kPhaseOne = 4096u;
-constexpr float kPhaseOneF = 4096.0f;
-constexpr float kVolumeUnit = 16384.0f;
-constexpr float kReleaseBaseSamples = 64.0f;
-constexpr float kReleaseStepSamples = 256.0f;
-constexpr float kAttackStepSamples = 4.0f;
-constexpr uint32_t kStreamResampleNum = 147u; // 44100 over 48000 reduced
-constexpr uint32_t kStreamResampleDen = 160u;
-constexpr uint32_t kStreamMinBytes = 32u;
+/** The least the output ring is filled to, 40 ms. */
+constexpr size_t kRingTargetFrames = kAudioRateHz / 25;
+/** The most tick sound that may wait in the queue, 100 ms. */
+constexpr size_t kBacklogFrames = kAudioRateHz / 10;
+constexpr size_t kSecondsPerMinute = 60;
+/** The most frames one tick or render call may ask for, one minute. */
+constexpr size_t kMaxTickFrames = size_t{kAudioRateHz} * kSecondsPerMinute;
 constexpr uint32_t kStatsTickInterval = 300u;
-constexpr size_t kBusFrames = 1024;
-constexpr uint32_t kChannels = 2;
 constexpr size_t kBytesPerFrame = 4;
 constexpr int32_t kSampleMax = 32767;
 constexpr int32_t kSampleMin = -32768;
-constexpr uint16_t kSweepFlag = 0x8000u;
-constexpr uint16_t kLevelMask = 0x7fu;
-constexpr float kLevelMax = 127.0f;
-constexpr uint16_t kReleaseRateMask = 0x1fu;
 constexpr uint32_t kHalfWordMask = 0xffffu;
 constexpr unsigned kHalfWordBits = 16;
-constexpr unsigned kBitsPerByte = 8;
 constexpr size_t kWavWordBytes = 4;
 constexpr size_t kWavTagBytes = 8;
 constexpr uint8_t kNibbleMask = 0x0fu;
 constexpr unsigned kNibbleBits = 4;
 constexpr unsigned kNibbleSignBit = 8u;
 
-/** The playback state of one SPU2 voice that the mixer tracks between frames. */
-struct VoiceRuntime {
-    bool playing = false;
-    bool releasing = false;
-    bool end_after_block = false;
-    uint64_t seen_on_seq = 0;
-    uint64_t seen_off_seq = 0;
-    uint32_t cur_addr = 0;
-    uint32_t next_addr = 0;
-    uint32_t lsa = 0;
-    int32_t hist1 = 0, hist2 = 0;
-    int16_t prev_sample = 0;
-    std::array<int16_t, kAdpcmSamples> decoded{};
-    uint8_t sample_idx = kAdpcmSamples;
-    uint32_t phase = 0;
-    float env = 0.0f;
-};
-
-/** The decode and resample state of the streamed music track. */
-struct StreamRuntime {
-    uint64_t seen_epoch = 0;
-    std::string active_track;
-    uint32_t disc_lsn = 0;
-    uint32_t file_size = 0;
-    uint32_t pair_off = 0;
-    uint32_t pair_half = 0;
-    uint32_t block_in_half = 0;
-    std::array<uint8_t, kStreamChunkPairBytes> pair_buf{};
-    bool pair_loaded = false;
-    int32_t hist1_l = 0, hist2_l = 0;
-    int32_t hist1_r = 0, hist2_r = 0;
-    std::array<int16_t, kAdpcmSamples> dec_l{}, dec_r{};
-    uint8_t sample_idx = kAdpcmSamples;
-    int16_t prev_l = 0, prev_r = 0;
-    int16_t cur_l = 0, cur_r = 0;
-    uint32_t resamp_num = 0;
-    bool have_cur = false;
-};
+/** Passes the result of a MoTech audio call on, and throws when it is a refusal. */
+int accepted(int status) {
+    if (status < 0) {
+        throw std::runtime_error(std::string("The audio mixer refused a call: ") +
+                                 motech_status_name(status));
+    }
+    return status;
+}
 
 /** Frees a MoTech mixer. */
 struct MixerDelete {
@@ -106,75 +78,109 @@ struct MixerDelete {
     }
 };
 
-/** The samples of one bus, as many frames as one block can hold. */
-using BusSamples = std::array<int16_t, kBusFrames * kChannels>;
-
-/** One input of the host mix: a looping MoTech voice over samples that every block refills. */
-struct Bus {
-    BusSamples samples{};
-    MoTechPcm pcm{};
-    int voice = 0;
-};
-
-/** The MoTech mixer with its two buses. Both voices read at the cursor, one frame per frame. */
-struct HostMix {
+/**
+ * The MoTech mixer the engine plays its own sounds through, behind a lock so that the guest thread
+ * may start them while the audio thread mixes them.
+ */
+struct EnginePlugin {
+    std::mutex mutex;
     std::unique_ptr<MoTechSoftMixer, MixerDelete> mixer;
-    const MoTechAudioApi *api = nullptr;
-    const MoTechCvar *sfx_volume = nullptr;
-    Bus spu, stream;
-    size_t cursor = 0;
+    MoTechAudioApi table{};
+    const MoTechCvar *master = nullptr, *music = nullptr, *sfx = nullptr;
+
+    /** Runs a call on the mixer's own table under the lock. */
+    template <class Call> int locked(Call &&call) {
+        const std::lock_guard<std::mutex> lock(mutex);
+        return call(*motech_soft_mixer_api(mixer.get()));
+    }
 };
 
-/** Everything the mixer owns: voices, stream, counters, WAV dump and the host ring. */
+/** Starts a sound of the engine. */
+int plugin_play(void *self, const MoTechPlayDesc *desc) {
+    return static_cast<EnginePlugin *>(self)->locked(
+        [&](const MoTechAudioApi &api) { return api.play_pcm(api.self, desc); });
+}
+
+/** Stops a sound of the engine. */
+int plugin_stop(void *self, int voice) {
+    return static_cast<EnginePlugin *>(self)->locked(
+        [&](const MoTechAudioApi &api) { return api.stop_voice(api.self, voice); });
+}
+
+/** Sets the gain of a sound of the engine. */
+int plugin_gain(void *self, int voice, float gain) {
+    return static_cast<EnginePlugin *>(self)->locked(
+        [&](const MoTechAudioApi &api) { return api.set_gain(api.self, voice, gain); });
+}
+
+/** Mixes the sounds of the engine. */
+int plugin_mix(void *self, int16_t *out, size_t frames) {
+    return static_cast<EnginePlugin *>(self)->locked(
+        [&](const MoTechAudioApi &api) { return api.mix_frames(api.self, out, frames); });
+}
+
+/** Everything the sound owns: the audio thread, its queue, the output ring and the counters. */
 struct AudioState {
-    HostMix host;
-    std::array<std::array<VoiceRuntime, kVoicesPerCore>, kCores> voices{};
-    StreamRuntime stream{};
-    AudioStats stats{};
-    uint64_t seg_frames = 0;
-    uint64_t seg_spu2_nz = 0;
-    uint64_t seg_stream_nz = 0;
-    uint64_t seg_mixed_nz = 0;
-    int32_t seg_spu2_peak = 0;
-    int32_t seg_stream_peak = 0;
-    dfs::client::TickCadence cadence =
-        dfs::client::TickCadence::for_period_ns(kSampleRateHz, kVblankNs);
-    uint64_t vblank_count = 0;
-    uint64_t vblank_ns = kVblankNs;
-    bool inited = false;
-    bool atexit_registered = false;
-    bool stats_logging = false;
+    AudioState() = default;
+    AudioState(const AudioState &) = delete;
+    AudioState &operator=(const AudioState &) = delete;
+    /** Ends the audio thread. */
+    ~AudioState() {
+        stop_thread();
+    }
+
+    /** Starts the audio thread with a fresh engine unless it runs. */
+    void start_thread();
+    /** Ends the audio thread and drops what waited for it. */
+    void stop_thread();
+    /** Queues a command and wakes the thread. The caller holds the lock. */
+    void queue_locked(Command command);
+    /** The loop of the audio thread. */
+    void run();
+    /** Applies the next command when its time has come. */
+    bool apply_next(std::unique_lock<std::mutex> &lock);
+    /** Renders into the ring when it is below its target. */
+    bool fill_ring(std::unique_lock<std::mutex> &lock);
+    /** Applies one command without the lock. */
+    void execute(Command &command, std::unique_lock<std::mutex> &lock);
+    /** Renders frames without the lock and publishes the counters. */
+    void render(int16_t *out, size_t frames, std::unique_lock<std::mutex> &lock);
+    /** Appends a rendered block to the dump file, opening the file on first use. */
+    void dump_block(const int16_t *stereo, size_t frames);
+    /** Finishes the dump file with its final header and closes it. */
+    void close_wav();
+
+    // Guarded by the lock.
+    std::mutex mutex;
+    std::condition_variable work, settled_cv;
+    std::deque<Command> queue;
+    size_t queued_frames = 0;
+    bool stopping = false, settled = false, device = false;
+    dfs::client::AudioRing ring{kRingCapacityFrames, kAudioRateHz};
+    Report published{};
+    uint64_t host_queued = 0, host_played = 0;
+    // Owned by the audio thread while it runs.
+    std::unique_ptr<Engine> engine;
+    Report tally{};
+    dfs::client::MixMeter meter{};
+    dfs::client::TickTimeline timeline{kBacklogFrames};
     FILE *wav_file = nullptr;
     uint32_t wav_data_bytes = 0;
-    std::mutex ring_mtx;
-    dfs::client::AudioRing ring{kRingCapacityFrames};
+    std::vector<int16_t> scratch, engine_bus;
+    // Set up by the guest thread while the audio thread is stopped.
+    std::thread thread;
+    AudioDisc disc{};
+    EnginePlugin plugin{};
+    std::string wav_path;
+    bool dumping = false;
+    bool inited = false, atexit_registered = false, stats_logging = false, report_due = false;
+    AudioStats view{};
 };
 
-/** The one mixer state, built on first use so its construction cannot throw during start up. */
+/** The one sound state, built on first use so its construction cannot throw during start up. */
 AudioState &audio() {
     static AudioState state;
     return state;
-}
-
-/** One stereo pair of float levels in the units of 16 bit samples. */
-struct StereoLevel {
-    float left = 0.0f;
-    float right = 0.0f;
-};
-
-/** The two cores' master volumes as gains, left then right per core. */
-struct MasterGain {
-    std::array<float, kCores> left{};
-    std::array<float, kCores> right{};
-};
-
-/** Converts a 15 bit SPU2 volume register to a gain, honoring the sweep flag as a plain level. */
-float s15_gain(uint16_t v) {
-    if ((v & kSweepFlag) != 0u) {
-        return static_cast<float>(v & kLevelMask) / kLevelMax;
-    }
-    const auto sv = static_cast<int16_t>(static_cast<int16_t>(v << 1) >> 1);
-    return static_cast<float>(sv) / kVolumeUnit;
 }
 
 /** Writes bytes to the dump file and ignores a short write, since a dump is a debugging aid. */
@@ -190,8 +196,8 @@ void write_wav_header(FILE *f, uint32_t data_bytes) {
     constexpr uint16_t block_align = channels * bits / 8u;
     constexpr uint16_t pcm = 1u;
     constexpr uint32_t fmt_size = 16u;
-    constexpr uint32_t sample_rate = kSampleRateHz;
-    constexpr uint32_t byte_rate = kSampleRateHz * block_align;
+    constexpr uint32_t sample_rate = kAudioRateHz;
+    constexpr uint32_t byte_rate = kAudioRateHz * block_align;
     const uint32_t riff_size = riff_overhead + data_bytes;
     (void)std::fseek(f, 0, SEEK_SET);
     put_bytes(f, "RIFF", kWavWordBytes);
@@ -208,33 +214,225 @@ void write_wav_header(FILE *f, uint32_t data_bytes) {
     put_bytes(f, &data_bytes, kWavWordBytes);
 }
 
-/** Finishes the dump file with its final header and closes it. */
-void close_wav() {
-    AudioState &a = audio();
-    if (a.wav_file == nullptr) {
-        return;
-    }
-    write_wav_header(a.wav_file, a.wav_data_bytes);
-    (void)std::fclose(a.wav_file);
-    a.wav_file = nullptr;
-    a.wav_data_bytes = 0;
+/** Prints the counters of a report to stderr under a tag. */
+void print_report(const char *tag, const Report &report) {
+    using ull = unsigned long long;
+    const AudioStats &s = report.stats;
+    const Segment &seg = report.segment;
+    const double n = s.frames > 0 ? static_cast<double>(s.frames) : 1.0;
+    (void)std::fprintf(
+        stderr,
+        "audio: tag=%s track=%s state=%u frames=%llu spu2_nz=%llu spu2_peak=%d spu2_rms=%.1f "
+        "stream_nz=%llu stream_peak=%d stream_rms=%.1f mixed_nz=%llu mixed_peak=%d mixed_rms=%.1f "
+        "seg_frames=%llu seg_spu2_nz=%llu seg_spu2_peak=%d seg_stream_nz=%llu seg_stream_peak=%d "
+        "host_open=%d host_queued=%llu host_played=%llu\n",
+        tag, report.track.c_str(), report.stream_state, static_cast<ull>(s.frames),
+        static_cast<ull>(s.spu2_nonzero_frames), s.spu2_peak, std::sqrt(s.spu2_sum_sq / n),
+        static_cast<ull>(s.stream_nonzero_frames), s.stream_peak, std::sqrt(s.stream_sum_sq / n),
+        static_cast<ull>(s.mixed_nonzero_frames), s.mixed_peak, std::sqrt(s.mixed_sum_sq / n),
+        static_cast<ull>(seg.frames), static_cast<ull>(seg.spu2_nz), seg.spu2_peak,
+        static_cast<ull>(seg.stream_nz), seg.stream_peak, s.host_open ? 1 : 0,
+        static_cast<ull>(s.host_frames_queued), static_cast<ull>(s.host_frames_played));
+    (void)std::fprintf(
+        stderr,
+        "audio: tag=%s limiter_touches=%llu underruns=%llu silent_frames=%llu longest_hole=%llu "
+        "lowest_fill=%llu clipped_spu=%llu/%llu clipped_music=%llu/%llu clipped_engine=%llu/%llu "
+        "clipped_mix=%llu/%llu\n",
+        tag, static_cast<ull>(s.limiter_touches), static_cast<ull>(s.host_underruns),
+        static_cast<ull>(s.silent_frames), static_cast<ull>(s.longest_hole_frames),
+        static_cast<ull>(s.lowest_fill_frames), static_cast<ull>(s.bus_clipped[kBusSpu][0]),
+        static_cast<ull>(s.bus_clipped[kBusSpu][1]), static_cast<ull>(s.bus_clipped[kBusMusic][0]),
+        static_cast<ull>(s.bus_clipped[kBusMusic][1]),
+        static_cast<ull>(s.bus_clipped[kBusEngine][0]),
+        static_cast<ull>(s.bus_clipped[kBusEngine][1]), static_cast<ull>(s.mix_clipped[0]),
+        static_cast<ull>(s.mix_clipped[1]));
 }
 
-/** Opens the dump file named by the diagnostics once, when one is named. */
-void maybe_open_wav() {
+/** The published report with what the ring and the device count. */
+Report collect() {
     AudioState &a = audio();
-    if (a.wav_file != nullptr) {
+    const std::lock_guard<std::mutex> lock(a.mutex);
+    Report report = a.published;
+    AudioStats &s = report.stats;
+    s.host_open = a.device;
+    s.host_frames_queued = a.host_queued;
+    s.host_frames_played = a.host_played;
+    s.host_underruns = a.ring.underruns();
+    s.silent_frames = a.ring.silent_frames();
+    s.longest_hole_frames = a.ring.longest_hole();
+    s.lowest_fill_frames = a.ring.lowest_fill();
+    return report;
+}
+
+/** Builds the engine and starts the thread, which then takes up the whole tick clock. */
+void AudioState::start_thread() {
+    if (thread.joinable()) {
         return;
     }
-    const std::string &path = dfs::sys::diagnostics().audio_dump;
-    if (path.empty()) {
+    engine = std::make_unique<Engine>(disc, tally, meter, stats_logging);
+    timeline = dfs::client::TickTimeline{kBacklogFrames};
+    sound_clock().rebased = true;
+    stopping = settled = false;
+    thread = std::thread([this] { run(); });
+}
+
+/** Joins the thread and frees the engine with its reader. */
+void AudioState::stop_thread() {
+    {
+        const std::lock_guard<std::mutex> lock(mutex);
+        stopping = true;
+        work.notify_all();
+    }
+    if (thread.joinable()) {
+        thread.join();
+    }
+    engine.reset();
+    queue.clear();
+    queued_frames = 0;
+}
+
+/** Counts the frames of a tick as waiting and wakes the thread. */
+void AudioState::queue_locked(Command command) {
+    if (const auto *tick = std::get_if<std::unique_ptr<Tick>>(&command)) {
+        queued_frames += (*tick)->frames;
+    }
+    queue.push_back(std::move(command));
+    settled = false;
+    work.notify_all();
+}
+
+void AudioState::run() {
+    std::unique_lock<std::mutex> lock(mutex);
+    while (!stopping) {
+        if (apply_next(lock) || fill_ring(lock)) {
+            continue;
+        }
+        settled = true;
+        settled_cv.notify_all();
+        work.wait(lock, [this] { return !settled || stopping; });
+    }
+}
+
+/** Takes the front command unless it is a tick the timeline still holds back. */
+bool AudioState::apply_next(std::unique_lock<std::mutex> &lock) {
+    if (queue.empty()) {
+        return false;
+    }
+    const auto *tick = std::get_if<std::unique_ptr<Tick>>(&queue.front());
+    if (tick != nullptr) {
+        const size_t behind = queued_frames - (*tick)->frames;
+        if (device && !timeline.ready((*tick)->stamp, behind)) {
+            return false;
+        }
+        queued_frames = behind;
+    }
+    Command command = std::move(queue.front());
+    queue.pop_front();
+    execute(command, lock);
+    return true;
+}
+
+/** Hands a command to the engine. Without a device a tick renders its frames at once. */
+void AudioState::execute(Command &command, std::unique_lock<std::mutex> &lock) {
+    if (const auto *upload = std::get_if<Upload>(&command)) {
+        engine->apply(*upload);
         return;
     }
-    a.wav_file = std::fopen(path.c_str(), "wb");
-    if (a.wav_file != nullptr) {
-        a.wav_data_bytes = 0;
-        write_wav_header(a.wav_file, 0);
+    if (auto *rebase = std::get_if<std::unique_ptr<Rebase>>(&command)) {
+        engine->apply(**rebase);
+        return;
     }
+    const Tick &tick = *std::get<std::unique_ptr<Tick>>(command);
+    lock.unlock();
+    engine->apply(tick.regs, print_report);
+    lock.lock();
+    if (device) {
+        timeline.apply(tick.stamp, tick.frames);
+        return;
+    }
+    for (size_t done = 0; done < tick.frames;) {
+        const size_t block = std::min(tick.frames - done, kRenderFrames);
+        render(tick.capture != nullptr ? tick.capture + done * kChannels : nullptr, block, lock);
+        if (tick.dump) {
+            dump_block(scratch.data(), block);
+        }
+        done += block;
+    }
+}
+
+/** Keeps the ring at its target of twice the device block, at least 40 ms, and a fade. */
+bool AudioState::fill_ring(std::unique_lock<std::mutex> &lock) {
+    if (!device) {
+        return false;
+    }
+    const size_t target = std::max(ring.block() * 2, kRingTargetFrames) + ring.fade_frames();
+    if (ring.count() >= target) {
+        return false;
+    }
+    size_t block = std::min(target - ring.count(), kRenderFrames);
+    if (!queue.empty() && timeline.remaining() > 0) {
+        block = std::min(block, timeline.remaining());
+    }
+    render(nullptr, block, lock);
+    timeline.rendered(block);
+    ring.push(scratch.data(), block);
+    host_queued += block;
+    lock.unlock();
+    dump_block(scratch.data(), block); // the file write stays off the device callback's lock
+    lock.lock();
+    return true;
+}
+
+void AudioState::render(int16_t *out, size_t frames, std::unique_lock<std::mutex> &lock) {
+    const bool wait = !device;
+    lock.unlock();
+    scratch.assign(frames * kChannels, 0);
+    engine_bus.assign(frames * kChannels, 0);
+    {
+        const std::lock_guard<std::mutex> engine_lock(plugin.mutex);
+        if (plugin.mixer && motech_soft_mixer_active_voices(plugin.mixer.get()) > 0) {
+            const MoTechAudioApi &api = *motech_soft_mixer_api(plugin.mixer.get());
+            accepted(api.mix_frames(api.self, engine_bus.data(), frames));
+        }
+    }
+    engine->render(scratch.data(), frames, engine_bus.data(), wait);
+    if (out != nullptr) {
+        std::copy(scratch.begin(), scratch.end(), out);
+    }
+    lock.lock();
+    tally.stats.bus_clipped = meter.bus_clipped;
+    tally.stats.mix_clipped = meter.mix_clipped;
+    tally.stats.limiter_touches = meter.limiter_touches;
+    published = tally;
+}
+
+/** Stops dumping for good when the file cannot be opened. */
+void AudioState::dump_block(const int16_t *stereo, size_t frames) {
+    if (!dumping) {
+        return;
+    }
+    if (wav_file == nullptr) {
+        wav_file = std::fopen(wav_path.c_str(), "wb");
+        if (wav_file == nullptr) {
+            dumping = false;
+            return;
+        }
+        wav_data_bytes = 0;
+        write_wav_header(wav_file, 0);
+    }
+    (void)std::fwrite(stereo, kBytesPerFrame, frames, wav_file);
+    wav_data_bytes += static_cast<uint32_t>(frames * kBytesPerFrame);
+}
+
+/** Writes the header with the final size, then closes the file. */
+void AudioState::close_wav() {
+    if (wav_file == nullptr) {
+        return;
+    }
+    write_wav_header(wav_file, wav_data_bytes);
+    (void)std::fclose(wav_file);
+    wav_file = nullptr;
+    wav_data_bytes = 0;
 }
 
 /** Arranges for the host audio to close at process exit, once. Fails fast when it cannot. */
@@ -249,477 +447,97 @@ void register_atexit() {
     a.atexit_registered = true;
 }
 
-/** The device callback: fills the block from the ring and records the counters. */
+/** The device callback: fills the block from the ring and wakes the audio thread. */
 void pull_audio(int16_t *dst, size_t want_frames) {
     AudioState &a = audio();
-    const std::lock_guard<std::mutex> lock(a.ring_mtx);
-    a.stats.host_frames_played += a.ring.pull(dst, want_frames);
-    a.stats.host_underruns = a.ring.underruns();
+    const std::lock_guard<std::mutex> lock(a.mutex);
+    a.host_played += a.ring.pull(dst, want_frames);
+    a.settled = false;
+    a.work.notify_all();
 }
 
-/** Queues rendered stereo frames for the device while it is open. */
-void push_host_frames(const int16_t *stereo, size_t frames) {
-    AudioState &a = audio();
-    if (!a.stats.host_open || frames == 0) {
-        return;
-    }
-    const std::lock_guard<std::mutex> lock(a.ring_mtx);
-    a.ring.push(stereo, frames);
-    a.stats.host_frames_queued += frames;
-}
-
-/** Decodes the ADPCM block a voice points at and moves it to the next block or the loop point. */
-void decode_voice_block(VoiceRuntime &rt, const uint8_t *spu_ram) {
-    constexpr uint8_t flag_loop_start = 4u;
-    constexpr uint8_t flag_end = 1u;
-    constexpr uint8_t flag_repeat = 2u;
-    const uint32_t addr = rt.cur_addr & kSpuAddrMask;
-    const uint8_t flags =
-        audio_decode_adpcm_block(spu_ram + addr, rt.decoded.data(), rt.hist1, rt.hist2);
-    if ((flags & flag_loop_start) != 0u) {
-        rt.lsa = addr;
-    }
-    rt.next_addr = (addr + kAdpcmBlockBytes) & kSpuAddrMask;
-    rt.end_after_block = false;
-    if ((flags & flag_end) != 0u) {
-        if ((flags & flag_repeat) != 0u) {
-            rt.next_addr = rt.lsa & kSpuAddrMask;
-        } else {
-            rt.end_after_block = true;
-        }
-    }
-    rt.sample_idx = 0;
-}
-
-/** Zeroes the decoder history of the stream, as a rewind or a new track needs. */
-void reset_stream_history(StreamRuntime &st) {
-    st.hist1_l = st.hist2_l = st.hist1_r = st.hist2_r = 0;
-}
-
-/** Sizes the next half pair of the stream from the bytes left, wrapping to the start when empty. */
-bool size_stream_pair(StreamRuntime &st) {
-    constexpr uint32_t min_half_bytes = 16u;
-    constexpr uint32_t block_mask = ~15u;
-    if (st.pair_off >= st.file_size) {
-        st.pair_off = 0;
-        reset_stream_history(st);
-    }
-    uint32_t avail = std::min<uint32_t>(kStreamChunkPairBytes, st.file_size - st.pair_off);
-    st.pair_half = (avail / 2u) & block_mask;
-    if (st.pair_half < min_half_bytes) {
-        st.pair_off = 0;
-        reset_stream_history(st);
-        avail = std::min<uint32_t>(kStreamChunkPairBytes, st.file_size);
-        st.pair_half = (avail / 2u) & block_mask;
-        if (st.pair_half < min_half_bytes) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/** Reads the next left and right pair of stream sectors from the disc into the pair buffer. */
-bool load_stream_pair(StreamRuntime &st) {
-    if (st.file_size < kStreamMinBytes || !size_stream_pair(st)) {
-        return false;
-    }
-    const uint32_t sector_off = st.pair_off / kDiscSectorBytes;
-    const uint32_t need_sectors = (st.pair_half * 2u + kDiscSectorBytes - 1u) / kDiscSectorBytes;
-    const auto count = std::min(need_sectors, kStreamSectorsPerPair);
-    if (disc.read == nullptr ||
-        disc.read(st.disc_lsn + sector_off, count, st.pair_buf.data()) != count) {
-        return false;
-    }
-    st.block_in_half = 0;
-    st.pair_loaded = true;
-    return true;
-}
-
-/** Decodes the next left and right ADPCM block of the stream into its sample buffers. */
-void decode_stream_blocks(StreamRuntime &st) {
-    const uint32_t off_l = st.block_in_half * kAdpcmBlockBytes;
-    const uint32_t off_r = st.pair_half + off_l;
-    audio_decode_adpcm_block(st.pair_buf.data() + off_l, st.dec_l.data(), st.hist1_l, st.hist2_l);
-    audio_decode_adpcm_block(st.pair_buf.data() + off_r, st.dec_r.data(), st.hist1_r, st.hist2_r);
-    ++st.block_in_half;
-    st.sample_idx = 0;
-}
-
-/** Produces the next 44.1 kHz stereo sample of the stream. False when the track cannot continue. */
-bool stream_next_44k_frame(StreamRuntime &st, int16_t &out_l, int16_t &out_r) {
-    if (st.sample_idx >= kAdpcmSamples) {
-        if (!st.pair_loaded || st.block_in_half * kAdpcmBlockBytes >= st.pair_half) {
-            if (st.pair_loaded) {
-                st.pair_off += st.pair_half * 2u;
-            }
-            if (!load_stream_pair(st)) {
-                return false;
-            }
-        }
-        decode_stream_blocks(st);
-    }
-    out_l = st.dec_l[st.sample_idx];
-    out_r = st.dec_r[st.sample_idx];
-    ++st.sample_idx;
-    return true;
-}
-
-/** Clears the per segment counters that a track change restarts. */
-void reset_segment_counters(AudioState &a) {
-    a.seg_frames = 0;
-    a.seg_spu2_nz = 0;
-    a.seg_stream_nz = 0;
-    a.seg_mixed_nz = 0;
-    a.seg_spu2_peak = 0;
-    a.seg_stream_peak = 0;
-}
-
-/** Returns the stream to its start with no file selected. */
-void reset_stream_position(StreamRuntime &st) {
-    st.disc_lsn = 0;
-    st.file_size = 0;
-    st.pair_off = 0;
-    st.pair_half = 0;
-    st.block_in_half = 0;
-    st.pair_loaded = false;
-    reset_stream_history(st);
-    st.sample_idx = kAdpcmSamples;
-    st.prev_l = st.prev_r = st.cur_l = st.cur_r = 0;
-    st.resamp_num = 0;
-    st.have_cur = false;
-}
-
-/** Follows the guest's track selection: when the epoch moved, restart on the new track. */
-void sync_stream_source() {
-    AudioState &a = audio();
-    StreamRuntime &st = a.stream;
-    const uint64_t epoch = sound_stream_epoch();
-    if (epoch == st.seen_epoch) {
-        return;
-    }
-    if (a.stats_logging && !st.active_track.empty()) {
-        audio_log_stats("track-switch");
-    }
-    reset_segment_counters(a);
-    st.seen_epoch = epoch;
-    st.active_track = sound_stream_track();
-    reset_stream_position(st);
-    if (st.active_track.empty()) {
-        return;
-    }
-    uint32_t size = 0;
-    uint32_t lsn = 0;
-    if (disc.find != nullptr && disc.find(st.active_track.c_str(), &size, &lsn)) {
-        st.disc_lsn = lsn;
-        st.file_size = size;
-    }
-}
-
-/** The attack rate field of a voice's first ADSR register. */
-uint8_t attack_rate(const SoundVoiceState &vs) {
-    return static_cast<uint8_t>((vs.adsr1 >> kBitsPerByte) & kLevelMask);
-}
-
-/** Starts a voice over on a new key on: the address, the history and the envelope reset. */
-void key_on_voice(VoiceRuntime &rt, const SoundVoiceState &vs) {
-    rt.seen_on_seq = vs.key_on_seq;
-    rt.seen_off_seq = vs.key_off_seq;
-    rt.cur_addr = vs.ssa & kSpuAddrMask;
-    rt.lsa = vs.lsa_set ? (vs.lsa & kSpuAddrMask) : rt.cur_addr;
-    rt.hist1 = 0;
-    rt.hist2 = 0;
-    rt.prev_sample = 0;
-    rt.sample_idx = kAdpcmSamples;
-    rt.phase = 0;
-    rt.end_after_block = false;
-    rt.playing = true;
-    rt.releasing = false;
-    rt.env = (attack_rate(vs) == 0u) ? 1.0f : 0.0f;
-}
-
-/** Picks up the guest's key on and key off requests for every voice before a block renders. */
-void sync_voices() {
-    for (unsigned c = 0; c < kCores; ++c) {
-        for (unsigned v = 0; v < kVoicesPerCore; ++v) {
-            const SoundVoiceState &vs = sound_voice(c, v);
-            VoiceRuntime &rt = audio().voices[c][v];
-            if (vs.key_on_seq != rt.seen_on_seq) {
-                key_on_voice(rt, vs);
-            } else if (vs.key_off_seq != rt.seen_off_seq) {
-                rt.seen_off_seq = vs.key_off_seq;
-                if (rt.playing) {
-                    rt.releasing = true;
-                }
-            }
-        }
-    }
-}
-
-/** Moves a voice's envelope one sample. False when the release finished and the voice stopped. */
-bool step_envelope(VoiceRuntime &rt, const SoundVoiceState &vs) {
-    if (rt.releasing) {
-        const auto rate = static_cast<float>(vs.adsr2 & kReleaseRateMask);
-        rt.env -= 1.0f / (kReleaseBaseSamples + rate * kReleaseStepSamples);
-        if (rt.env <= 0.0f) {
-            rt.env = 0.0f;
-            rt.playing = false;
-            rt.releasing = false;
-            return false;
-        }
-    } else if (rt.env < 1.0f) {
-        const float attack =
-            std::max(1.0f, static_cast<float>(attack_rate(vs)) * kAttackStepSamples);
-        rt.env = std::min(1.0f, rt.env + 1.0f / attack);
-    }
-    return true;
-}
-
-/** Advances a voice's sample position by its pitch, decoding the next block when one runs out. */
-void advance_voice_position(VoiceRuntime &rt, unsigned core, unsigned voice,
-                            const uint8_t *spu_ram) {
-    rt.phase += sound_voice(core, voice).pitch;
-    while (rt.phase >= kPhaseOne) {
-        rt.phase -= kPhaseOne;
-        rt.prev_sample = rt.decoded[rt.sample_idx];
-        ++rt.sample_idx;
-        if (rt.sample_idx < kAdpcmSamples) {
-            continue;
-        }
-        if (rt.end_after_block) {
-            rt.playing = false;
-            rt.releasing = false;
-            sound_voice_ended(core, voice);
-            return;
-        }
-        rt.cur_addr = rt.next_addr;
-        if (rt.phase >= kPhaseOne) {
-            decode_voice_block(rt, spu_ram);
-        }
-    }
-}
-
-/** Renders one output frame of one voice at the master gains. Silence for a stopped voice. */
-StereoLevel mix_voice(unsigned core, unsigned voice, const uint8_t *spu_ram,
-                      const MasterGain &master) {
-    VoiceRuntime &rt = audio().voices[core][voice];
-    const SoundVoiceState &vs = sound_voice(core, voice);
-    if (!rt.playing || !step_envelope(rt, vs) || vs.pitch == 0u) {
-        return {};
-    }
-    if (rt.sample_idx >= kAdpcmSamples) {
-        decode_voice_block(rt, spu_ram);
-    }
-    const auto next = static_cast<float>(rt.decoded[rt.sample_idx]);
-    const auto prev = static_cast<float>(rt.prev_sample);
-    const float s = prev + (next - prev) * (static_cast<float>(rt.phase) / kPhaseOneF);
-    const StereoLevel out{s * s15_gain(vs.voll) * master.left[core] * rt.env,
-                          s * s15_gain(vs.volr) * master.right[core] * rt.env};
-    advance_voice_position(rt, core, voice, spu_ram);
-    return out;
-}
-
-/** Sums every SPU2 voice for one output frame. */
-StereoLevel mix_spu(const uint8_t *spu_ram, const MasterGain &master) {
-    StereoLevel sum;
-    for (unsigned c = 0; c < kCores; ++c) {
-        for (unsigned v = 0; v < kVoicesPerCore; ++v) {
-            const StereoLevel one = mix_voice(c, v, spu_ram, master);
-            sum.left += one.left;
-            sum.right += one.right;
-        }
-    }
-    return sum;
+/** The gain a volume cvar stands for, one without a registry. */
+float cvar_gain(const MoTechCvar *cvar) {
+    return cvar != nullptr ? std::clamp(cvar->value, 0.0f, 1.0f) : 1.0f;
 }
 
 /** Reads the cores' master volume registers as gains. */
-MasterGain read_master_gain() {
-    MasterGain gain;
-    for (unsigned c = 0; c < kCores; ++c) {
-        int16_t left = 0;
-        int16_t right = 0;
-        sound_core_master_volume(c, left, right);
-        gain.left[c] = static_cast<float>(left) / kVolumeUnit;
-        gain.right[c] = static_cast<float>(right) / kVolumeUnit;
-    }
-    return gain;
+StereoLevel read_master_gain(unsigned core) {
+    int16_t left = 0;
+    int16_t right = 0;
+    sound_core_master_volume(core, left, right);
+    return {static_cast<float>(left) / kVolumeUnit, static_cast<float>(right) / kVolumeUnit};
 }
 
-/** Fetches the first sample of the stream after a start or an underrun. */
-void prime_stream(StreamRuntime &st) {
-    if (st.have_cur || !stream_next_44k_frame(st, st.cur_l, st.cur_r)) {
-        return;
-    }
-    st.prev_l = st.cur_l;
-    st.prev_r = st.cur_r;
-    st.have_cur = true;
-}
-
-/** Linear blend of two stream samples at a fraction of the way from prev to cur. */
-float blend(int16_t prev, int16_t cur, float frac) {
-    const auto p = static_cast<float>(prev);
-    return p + (static_cast<float>(cur) - p) * frac;
-}
-
-/** Moves the 44.1 kHz resampler on one output frame, pulling source samples as it crosses them. */
-void advance_stream_resampler(StreamRuntime &st) {
-    st.resamp_num += kStreamResampleNum;
-    while (st.resamp_num >= kStreamResampleDen) {
-        st.resamp_num -= kStreamResampleDen;
-        st.prev_l = st.cur_l;
-        st.prev_r = st.cur_r;
-        if (!stream_next_44k_frame(st, st.cur_l, st.cur_r)) {
-            st.cur_l = 0;
-            st.cur_r = 0;
-            return;
+/** The registers, the track and the volumes as they stand now. */
+Snapshot take_snapshot() {
+    Snapshot regs;
+    for (unsigned c = 0; c < kSoundCores; ++c) {
+        for (unsigned v = 0; v < kSoundVoices; ++v) {
+            regs.voices[c][v] = sound_voice(c, v);
         }
+        regs.master[c] = read_master_gain(c);
     }
-}
-
-/** Renders one output frame of the stream music at its gains. Silence when it is not playing. */
-StereoLevel mix_stream(StreamRuntime &st, const StereoLevel &gain) {
-    prime_stream(st);
-    if (!st.have_cur) {
-        return {};
-    }
-    const float frac = static_cast<float>(st.resamp_num) / static_cast<float>(kStreamResampleDen);
-    const StereoLevel out{blend(st.prev_l, st.cur_l, frac) * gain.left,
-                          blend(st.prev_r, st.cur_r, frac) * gain.right};
-    advance_stream_resampler(st);
-    return out;
-}
-
-/** Stores a level as one stereo frame of a bus, which clips like the output of the sound chip. */
-void store_frame(const StereoLevel &level, int16_t *frame) {
-    const auto sample = [](float v) {
-        return static_cast<int16_t>(std::clamp<long>(std::lround(v), kSampleMin, kSampleMax));
-    };
-    frame[0] = sample(level.left);
-    frame[1] = sample(level.right);
-}
-
-/** The louder of the two channels of a frame. */
-int32_t peak_of(const int16_t *frame) {
-    return std::max(std::abs(int32_t(frame[0])), std::abs(int32_t(frame[1])));
-}
-
-/** Half the sum of the squares of the two channels, the power the RMS report averages. */
-double power_of(const int16_t *frame) {
-    const double left = frame[0];
-    const double right = frame[1];
-    return 0.5 * (left * left + right * right);
-}
-
-/** Counts one rendered frame into the totals and the segment counters of the stats report. */
-void account_frame(const int16_t *spu, const int16_t *str, const int16_t *mix) {
-    AudioState &a = audio();
-    AudioStats &s = a.stats;
-    const int32_t spu_peak = peak_of(spu);
-    const int32_t str_peak = peak_of(str);
-    const int32_t mix_peak = peak_of(mix);
-    ++s.frames;
-    ++a.seg_frames;
-    if (spu_peak > 0) {
-        ++s.spu2_nonzero_frames;
-        ++a.seg_spu2_nz;
-    }
-    if (str_peak > 0) {
-        ++s.stream_nonzero_frames;
-        ++a.seg_stream_nz;
-    }
-    if (mix_peak > 0) {
-        ++s.mixed_nonzero_frames;
-        ++a.seg_mixed_nz;
-    }
-    s.spu2_peak = std::max(s.spu2_peak, spu_peak);
-    a.seg_spu2_peak = std::max(a.seg_spu2_peak, spu_peak);
-    s.stream_peak = std::max(s.stream_peak, str_peak);
-    a.seg_stream_peak = std::max(a.seg_stream_peak, str_peak);
-    s.mixed_peak = std::max(s.mixed_peak, mix_peak);
-    s.spu2_sum_sq += power_of(spu);
-    s.stream_sum_sq += power_of(str);
-    s.mixed_sum_sq += power_of(mix);
-}
-
-/** The gains the stream volume register sets for the left and right channels. */
-StereoLevel stream_gain() {
+    const StreamCursor &music = sound_clock().stream;
     const uint32_t volume = sound_stream_volume();
-    return {s15_gain(static_cast<uint16_t>(volume & kHalfWordMask)),
-            s15_gain(static_cast<uint16_t>((volume >> kHalfWordBits) & kHalfWordMask))};
+    regs.stream_playing = sound_stream_playing();
+    regs.stream_state = sound_stream_state();
+    regs.stream_epoch = music.seen_epoch;
+    regs.stream_lsn = music.disc_lsn;
+    regs.stream_size = music.file_size;
+    regs.track = music.track;
+    regs.stream_gain = {s15_gain(static_cast<uint16_t>(volume & kHalfWordMask)),
+                        s15_gain(static_cast<uint16_t>(volume >> kHalfWordBits))};
+    const EnginePlugin &plugin = audio().plugin;
+    regs.volumes = {cvar_gain(plugin.sfx), cvar_gain(plugin.music), cvar_gain(plugin.master)};
+    return regs;
 }
 
-/** Passes the result of a MoTech audio call on, and throws when it is a refusal. */
-int accepted(int status) {
-    if (status < 0) {
-        throw std::runtime_error(std::string("The audio mixer refused a call: ") +
-                                 motech_status_name(status));
-    }
-    return status;
+/** The positions on the tick clock and all of SPU RAM. */
+std::unique_ptr<Rebase> take_rebase() {
+    const SoundClock &clock = sound_clock();
+    auto rebase = std::make_unique<Rebase>();
+    rebase->voices = clock.voices;
+    rebase->stream_frames = clock.stream.frames;
+    rebase->stream_epoch = clock.stream.seen_epoch;
+    const uint8_t *ram = sound_spu_ram();
+    rebase->ram.assign(ram, ram + kSpuRamBytes);
+    return rebase;
 }
 
-/** Plays the silent samples of a bus from their first frame, in place of its old voice. */
-void start_bus(const MoTechAudioApi &api, Bus &bus, uint32_t audio_class) {
-    if (bus.voice != 0) {
-        accepted(api.stop_voice(api.self, bus.voice));
-    }
-    bus.samples.fill(0);
-    bus.pcm = {bus.samples.data(), kBusFrames, kChannels, kSampleRateHz};
-    const MoTechPlayDesc play{&bus.pcm, audio_class, 1.0f, 0.0f, true};
-    bus.voice = accepted(api.play_pcm(api.self, &play));
-}
-
-/** Puts both buses back to silence at their first frame. */
-void restart_buses(HostMix &host) {
-    host.cursor = 0;
-    start_bus(*host.api, host.spu, MOTECH_AUDIO_SFX);
-    start_bus(*host.api, host.stream, MOTECH_AUDIO_MUSIC);
-}
-
-/** The host mix, created with every volume at one when no engine lent its cvars. */
-HostMix &host_mix() {
-    HostMix &host = audio().host;
-    if (!host.mixer) {
-        (void)audio_plugin(nullptr);
-    }
-    return host;
-}
-
-/** Renders frames of the sound chip and of the music into the buses at the cursor. */
-void fill_buses(HostMix &host, size_t frames) {
-    const uint8_t *spu_ram = sound_spu_ram();
-    const MasterGain master = read_master_gain();
-    StreamRuntime &st = audio().stream;
-    const bool stream_play = sound_stream_playing() && st.file_size >= kStreamMinBytes;
-    const StereoLevel str_gain = stream_gain();
-    for (size_t f = host.cursor; f < host.cursor + frames; ++f) {
-        store_frame(mix_spu(spu_ram, master), &host.spu.samples[f * kChannels]);
-        store_frame(stream_play ? mix_stream(st, str_gain) : StereoLevel{},
-                    &host.stream.samples[f * kChannels]);
-    }
-}
-
-/** Mixes the frames at the cursor with MoTech, which reads the volumes, and moves the cursor. */
-void mix_buses(HostMix &host, int16_t *out, size_t frames) {
-    const MoTechAudioApi &api = *host.api;
-    if (host.sfx_volume != nullptr) {
-        accepted(api.set_gain(api.self, host.spu.voice, host.sfx_volume->value));
-    }
-    accepted(api.mix_frames(api.self, out, frames));
-    for (size_t f = 0; f < frames; ++f) {
-        const size_t at = (host.cursor + f) * kChannels;
-        account_frame(&host.spu.samples[at], &host.stream.samples[at], out + f * kChannels);
-    }
-    host.cursor = (host.cursor + frames) % kBusFrames;
-}
-
-/** Appends a rendered block to the dump file, opening the file on first use. */
-void dump_block(const int16_t *stereo, size_t frames) {
+/** Moves the tick clock by a tick and, when the tick is heard, sends it to the audio thread. */
+void advance(std::unique_ptr<Tick> tick, bool heard) {
     AudioState &a = audio();
-    maybe_open_wav();
-    if (a.wav_file == nullptr) {
-        return;
+    a.start_thread();
+    SoundClock &clock = sound_clock();
+    sound_clock_sync_stream(a.disc);
+    const size_t frames = tick->frames;
+    if (heard) {
+        std::unique_ptr<Rebase> rebase = clock.rebased ? take_rebase() : nullptr;
+        clock.rebased = false;
+        tick->regs = take_snapshot();
+        const std::lock_guard<std::mutex> lock(a.mutex);
+        if (rebase) {
+            a.queue_locked(std::move(rebase));
+        }
+        a.queue_locked(std::move(tick));
+        a.report_due = true;
     }
-    (void)std::fwrite(stereo, kBytesPerFrame, frames, a.wav_file);
-    a.wav_data_bytes += static_cast<uint32_t>(frames * kBytesPerFrame);
+    sound_clock_run(frames);
+}
+
+/** True while a playback device pulls from the ring. */
+bool device_open() {
+    AudioState &a = audio();
+    const std::lock_guard<std::mutex> lock(a.mutex);
+    return a.device;
+}
+
+/** Changes whether a device pulls from the ring. */
+void set_device(bool open) {
+    AudioState &a = audio();
+    const std::lock_guard<std::mutex> lock(a.mutex);
+    a.device = open;
 }
 } // namespace
 
@@ -764,106 +582,145 @@ uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &h
 }
 
 const MoTechAudioApi &audio_plugin(MoTechCvarRegistry *cvars) {
-    HostMix &host = audio().host;
-    host = {};
-    host.mixer.reset(motech_soft_mixer_create(kSampleRateHz, cvars));
+    AudioState &a = audio();
+    a.stop_thread();
+    EnginePlugin &plugin = a.plugin;
+    plugin.mixer.reset(motech_soft_mixer_create(kAudioRateHz, cvars));
+    plugin.master = plugin.music = plugin.sfx = nullptr;
     if (cvars != nullptr) {
-        host.sfx_volume = motech_cvar_register(cvars, kSfxVolumeCvar, "1", MOTECH_CVAR_ARCHIVE);
+        plugin.sfx = motech_cvar_register(cvars, kSfxVolumeCvar, "1", MOTECH_CVAR_ARCHIVE);
+        plugin.master =
+            motech_cvar_register(cvars, MOTECH_CVAR_S_VOLUME, "0.8", MOTECH_CVAR_ARCHIVE);
+        plugin.music =
+            motech_cvar_register(cvars, MOTECH_CVAR_S_MUSICVOLUME, "0.25", MOTECH_CVAR_ARCHIVE);
     }
-    if (!host.mixer || (cvars != nullptr && host.sfx_volume == nullptr)) {
+    if (!plugin.mixer || (cvars != nullptr && (plugin.sfx == nullptr || plugin.master == nullptr ||
+                                               plugin.music == nullptr))) {
         throw std::runtime_error("Cannot create the audio mixer");
     }
-    host.api = motech_soft_mixer_api(host.mixer.get());
-    restart_buses(host);
-    return *host.api;
+    plugin.table = {&plugin, plugin_play, plugin_stop, plugin_gain, plugin_mix};
+    if (device_open()) {
+        a.start_thread();
+    }
+    return plugin.table;
 }
 
 void audio_init(AudioDisc source) {
-    disc = source;
     AudioState &a = audio();
+    a.stop_thread();
+    a.disc = source;
     a.inited = true;
     a.stats_logging = dfs::sys::diagnostics().audio_stats;
+    a.wav_path = dfs::sys::diagnostics().audio_dump;
+    a.dumping = !a.wav_path.empty();
     register_atexit();
+    if (device_open()) {
+        a.start_thread();
+    }
 }
 
 void audio_reset() {
-    close_wav();
     AudioState &a = audio();
-    for (auto &core : a.voices) {
-        for (auto &v : core) {
-            v = VoiceRuntime{};
-        }
-    }
-    a.stream = StreamRuntime{};
-    restart_buses(host_mix());
-    a.cadence = dfs::client::TickCadence::for_period_ns(kSampleRateHz, kVblankNs);
-    a.vblank_count = 0;
-    a.vblank_ns = kVblankNs;
-    const std::lock_guard<std::mutex> lock(a.ring_mtx);
-    const bool host_open = a.stats.host_open;
-    a.stats = AudioStats{};
-    a.stats.host_open = host_open;
+    a.stop_thread();
+    a.close_wav();
+    sound_clock_reset();
+    a.tally = Report{};
+    a.published = Report{};
+    a.meter = {};
     a.ring.clear();
+    a.ring.reset_counters();
+    a.host_queued = a.host_played = 0;
+    a.report_due = false;
+    if (device_open()) {
+        a.start_thread();
+    }
 }
 
-bool audio_host_open() {
+void audio_upload(uint32_t spu_addr, const void *src, size_t size) {
+    AudioState &a = audio();
+    const std::lock_guard<std::mutex> lock(a.mutex);
+    if (!a.thread.joinable()) {
+        return; // the next start takes all of SPU RAM
+    }
+    Upload upload{spu_addr, size, {}};
+    if (src != nullptr) {
+        const auto *bytes = static_cast<const uint8_t *>(src);
+        upload.bytes.assign(bytes, bytes + size);
+    }
+    a.queue_locked(std::move(upload));
+}
+
+bool audio_host_open(AudioDeviceOpen open) {
     if (dfs::sys::diagnostics().headless) {
         return false;
     }
     AudioState &a = audio();
-    if (a.stats.host_open) {
+    if (device_open()) {
         return true;
     }
     if (!a.inited) {
         audio_init();
     }
-    a.stats.host_open = dfs::sys::audio_open(kSampleRateHz, pull_audio);
-    return a.stats.host_open;
+    a.stop_thread();
+    a.ring.clear();
+    set_device(true);
+    a.start_thread();
+    const AudioDeviceOpen opener = open != nullptr ? open : dfs::sys::audio_open;
+    if (opener(static_cast<int>(kAudioRateHz), pull_audio)) {
+        return true;
+    }
+    a.stop_thread();
+    set_device(false);
+    return false;
 }
 
 bool audio_host_is_open() {
-    return audio().stats.host_open;
+    return device_open();
+}
+
+void audio_sync() {
+    AudioState &a = audio();
+    std::unique_lock<std::mutex> lock(a.mutex);
+    if (!a.thread.joinable()) {
+        return;
+    }
+    a.settled_cv.wait(lock, [&] { return a.settled; });
 }
 
 void audio_shutdown() {
     AudioState &a = audio();
-    if (a.stats_logging && a.stats.frames > 0) {
-        audio_log_stats("shutdown");
-    }
-    if (a.stats.host_open) {
+    const bool open = device_open();
+    if (open) {
         dfs::sys::audio_close();
+    } else {
+        audio_sync();
     }
-    a.stats.host_open = false;
-    close_wav();
+    a.stop_thread();
+    Report report = collect();
+    report.stats.host_open = open;
+    set_device(false);
+    if (a.report_due && report.stats.frames > 0) {
+        print_report("shutdown", report);
+        a.report_due = false;
+    }
+    a.close_wav();
 }
 
 void audio_render_frames(int16_t *out_stereo, size_t frames) {
+    if (frames > kMaxTickFrames) {
+        throw std::invalid_argument("Too many audio frames in one call");
+    }
+    if (device_open()) {
+        throw std::logic_error("Audio frames belong to the playback device while one is open");
+    }
     if (!audio().inited) {
         audio_init();
     }
-    sync_stream_source();
-    sync_voices();
-    HostMix &host = host_mix();
-    BusSamples unheard{};
-    for (size_t done = 0; done < frames;) {
-        const size_t block = std::min(frames - done, kBusFrames - host.cursor);
-        fill_buses(host, block);
-        mix_buses(host, out_stereo != nullptr ? out_stereo + done * kChannels : unheard.data(),
-                  block);
-        done += block;
-    }
-}
-
-void audio_set_vblank_ns(uint64_t ns) {
-    if (ns == 0) {
-        return;
-    }
-    audio().vblank_ns = ns;
-    audio().cadence = dfs::client::TickCadence::for_period_ns(kSampleRateHz, ns);
-}
-
-uint64_t audio_vblank_ns() {
-    return audio().vblank_ns;
+    auto tick = std::make_unique<Tick>();
+    tick->frames = frames;
+    tick->capture = out_stereo;
+    advance(std::move(tick), true);
+    audio_sync();
 }
 
 void audio_vblank(bool heard) {
@@ -873,92 +730,29 @@ void audio_vblank(bool heard) {
     }
     // The frames this tick owes come from the exact rational cadence, never from a device or wall
     // clock.
-    const size_t frames = a.cadence.next();
-    if (frames == 0) {
+    SoundClock &clock = sound_clock();
+    auto tick = std::make_unique<Tick>();
+    tick->frames = clock.cadence.next();
+    if (tick->frames == 0) {
         return;
     }
-    BusSamples buf{};
-    size_t left = frames;
-    while (left > 0) {
-        const size_t chunk = std::min<size_t>(left, kBusFrames);
-        audio_render_frames(buf.data(), chunk);
-        if (heard) {
-            push_host_frames(buf.data(), chunk);
-            dump_block(buf.data(), chunk);
-        }
-        left -= chunk;
+    tick->stamp = clock.vblank_count + 1;
+    tick->dump = true;
+    advance(std::move(tick), heard);
+    if (!device_open()) {
+        audio_sync();
     }
-    ++a.vblank_count;
-    if (a.stats_logging && (a.vblank_count % kStatsTickInterval) == 0u) {
+    ++clock.vblank_count;
+    if (a.stats_logging && (clock.vblank_count % kStatsTickInterval) == 0u) {
         audio_log_stats("tick");
     }
 }
 
 void audio_log_stats(const char *tag) {
-    using ull = unsigned long long;
-    const AudioState &a = audio();
-    const AudioStats &s = a.stats;
-    const double n = s.frames > 0 ? static_cast<double>(s.frames) : 1.0;
-    const double spu_rms = std::sqrt(s.spu2_sum_sq / n);
-    const double str_rms = std::sqrt(s.stream_sum_sq / n);
-    const double mix_rms = std::sqrt(s.mixed_sum_sq / n);
-    const char *trk =
-        !a.stream.active_track.empty() ? a.stream.active_track.c_str() : sound_stream_track();
-    (void)std::fprintf(
-        stderr,
-        "audio: tag=%s track=%s state=%u frames=%llu spu2_nz=%llu spu2_peak=%d spu2_rms=%.1f "
-        "stream_nz=%llu stream_peak=%d stream_rms=%.1f mixed_nz=%llu mixed_peak=%d mixed_rms=%.1f "
-        "seg_frames=%llu seg_spu2_nz=%llu seg_spu2_peak=%d seg_stream_nz=%llu seg_stream_peak=%d "
-        "host_open=%d host_queued=%llu host_played=%llu\n",
-        tag != nullptr ? tag : "stats", trk, sound_stream_state(), static_cast<ull>(s.frames),
-        static_cast<ull>(s.spu2_nonzero_frames), s.spu2_peak, spu_rms,
-        static_cast<ull>(s.stream_nonzero_frames), s.stream_peak, str_rms,
-        static_cast<ull>(s.mixed_nonzero_frames), s.mixed_peak, mix_rms,
-        static_cast<ull>(a.seg_frames), static_cast<ull>(a.seg_spu2_nz), a.seg_spu2_peak,
-        static_cast<ull>(a.seg_stream_nz), a.seg_stream_peak, s.host_open ? 1 : 0,
-        static_cast<ull>(s.host_frames_queued), static_cast<ull>(s.host_frames_played));
+    print_report(tag != nullptr ? tag : "stats", collect());
 }
 
 const AudioStats &audio_stats() {
-    return audio().stats;
-}
-
-namespace {
-using dfs::guest::fields;
-
-/** Moves the samples of one decoded block. */
-void walk_samples(dfs::guest::StateIo &io, std::array<int16_t, kAdpcmSamples> &samples) {
-    for (int16_t &sample : samples) {
-        io.value(sample);
-    }
-}
-} // namespace
-
-// The host ring, the MoTech buses, the dump file and the counters are not state.
-void walk_mixer(dfs::guest::StateIo &io) {
-    AudioState &a = audio();
-    for (auto &core : a.voices) {
-        for (VoiceRuntime &v : core) {
-            fields(io, v.playing, v.releasing, v.end_after_block, v.seen_on_seq, v.seen_off_seq,
-                   v.cur_addr, v.next_addr, v.lsa, v.hist1, v.hist2, v.prev_sample, v.sample_idx,
-                   v.phase, v.env);
-            walk_samples(io, v.decoded);
-        }
-    }
-    StreamRuntime &s = a.stream;
-    fields(io, s.seen_epoch, s.disc_lsn, s.file_size, s.pair_off, s.pair_half, s.block_in_half,
-           s.pair_loaded, s.hist1_l, s.hist2_l, s.hist1_r, s.hist2_r, s.sample_idx, s.prev_l,
-           s.prev_r, s.cur_l, s.cur_r, s.resamp_num, s.have_cur);
-    dfs::guest::walk_bytes(io, s.active_track);
-    io.block(s.pair_buf);
-    walk_samples(io, s.dec_l);
-    walk_samples(io, s.dec_r);
-    uint64_t remainder = a.cadence.remainder(), period = a.vblank_ns;
-    fields(io, period, remainder, a.vblank_count);
-    if (io.loading()) {
-        if (period != a.vblank_ns) {
-            audio_set_vblank_ns(period);
-        }
-        a.cadence.resume_at(remainder);
-    }
+    audio().view = collect().stats;
+    return audio().view;
 }

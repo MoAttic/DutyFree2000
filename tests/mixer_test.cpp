@@ -177,7 +177,7 @@ static void test_spu2_voices() {
 
     std::vector<int16_t> pcm(128 * 2, 0);
     audio_render_frames(pcm.data(), 64);
-    CHECK(pcm[2] > 400 && pcm[3] == 0); // stereo panning: L non-zero, R zero
+    CHECK(pcm[2] > 200 && pcm[3] == 0); // stereo panning: L non-zero, R zero
     CHECK(sound_voice_keys(0) == 0);    // 56 samples < 64 frames => one-shot ended and set ENDX
     CHECK((sound_voice_endx(0) & 1u) == 1u);
 
@@ -191,7 +191,7 @@ static void test_spu2_voices() {
     sound_iop_write(0x00240000, batch, sizeof batch);
     CHECK(sd_call(0x80b0, 0x00240000, 0, 7));
     audio_render_frames(pcm.data(), 128);
-    CHECK(pcm[10] == 0 && pcm[11] > 400); // R non-zero, L zero
+    CHECK(pcm[10] == 0 && pcm[11] > 200); // R non-zero, L zero
     CHECK(sound_voice_keys(0) == 1u);     // still looping past 128 frames (256 source samples > 56)
     CHECK((sound_voice_endx(0) & 1u) == 0u);
 
@@ -226,7 +226,7 @@ static void test_stream_msc_and_saturation(const std::string &scratch_dir) {
 
     std::vector<int16_t> pcm(256 * 2, 0);
     audio_render_frames(pcm.data(), 256);
-    CHECK(pcm[10 * 2] > 800 && pcm[10 * 2 + 1] < -800);
+    CHECK(pcm[10 * 2] > 400 && pcm[10 * 2 + 1] < -400);
 
     // Pause -> silence.
     wr32(0x1000, 0);
@@ -238,9 +238,9 @@ static void test_stream_msc_and_saturation(const std::string &scratch_dir) {
     wr32(0x1000, 0);
     CHECK(stream_call(0x8060));
     audio_render_frames(pcm.data(), 64);
-    CHECK(pcm[10 * 2] > 800 && pcm[10 * 2 + 1] < -800);
+    CHECK(pcm[10 * 2] > 400 && pcm[10 * 2 + 1] < -400);
 
-    // Saturation test: add two loud SPU2 voices on top of STREAM to exceed +32767 / -32768.
+    // Limiter test: three loud SPU2 voices on top of STREAM exceed full scale after the headroom.
     CHECK(sd_call(0x8010, 0x0980, 0x3fff));
     CHECK(sd_call(0x8010, 0x0a80, 0x3fff));
     uint8_t loud[32]{};
@@ -248,21 +248,23 @@ static void test_stream_msc_and_saturation(const std::string &scratch_dir) {
     make_adpcm_block(loud + 16, 0, 0, 3, 7); // loop
     sound_iop_write(0x00200000, loud, sizeof loud);
     CHECK(sd_call(0x80d0, 1, 0, 0x00200000, 0x5010, sizeof loud));
-    for (unsigned v = 0; v < 2u; ++v) {
+    for (unsigned v = 0; v < 3u; ++v) {
         CHECK(sd_call(0x8010, 0x0000 | (v << 1), 0x3fff));
         CHECK(sd_call(0x8010, 0x0100 | (v << 1), 0x3fff));
         CHECK(sd_call(0x8010, 0x0200 | (v << 1), 0x1000));
         CHECK(sd_call(0x8010, 0x0300 | (v << 1), 0x8000));
         CHECK(sd_call(0x8050, 0x2040 | (v << 1), 0x5010));
     }
-    CHECK(sd_call(0x8030, 0x1500, 0x3));
+    CHECK(sd_call(0x8030, 0x1500, 0x7));
     audio_render_frames(pcm.data(), 64);
-    CHECK(pcm[10 * 2] == 32767); // saturated cleanly without wraparound
+    CHECK(pcm[10 * 2] == 32767); // held at full scale without wraparound
+    CHECK(audio_stats().limiter_touches > 0);
+    CHECK(audio_stats().mix_clipped[0] == 0 && audio_stats().mix_clipped[1] == 0);
 
     // Stop/close stream -> stream stops playing.
     wr32(0x1000, 0);
     CHECK(stream_call(0x80f0));
-    CHECK(sd_call(0x8030, 0x1600, 0x3));
+    CHECK(sd_call(0x8030, 0x1600, 0x7));
     audio_render_frames(pcm.data(), 256);
     CHECK(pcm[255 * 2] == 0 && pcm[255 * 2 + 1] == 0);
 }
@@ -290,7 +292,7 @@ static void test_odd_tick_rates() {
         CHECK(stats.frames == hz * seconds * 48000 * period / 1000000000ull);
         // Every frame after the first carries the tone, so no block was lost or played twice.
         CHECK(stats.mixed_nonzero_frames + 1 == stats.frames);
-        CHECK(stats.mixed_peak > 500 && stats.mixed_peak <= 512);
+        CHECK(stats.mixed_peak > 250 && stats.mixed_peak <= 256);
     }
 }
 

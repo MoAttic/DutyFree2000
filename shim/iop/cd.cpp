@@ -12,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -59,6 +60,8 @@ static constexpr uint32_t kRomverBytes = 14;
 static constexpr int kLogLines = 80;
 
 static FILE *g_disc;
+/** Guards the image and the loose files, which the music reader thread reads beside the guest. */
+static std::recursive_mutex g_disc_mutex;
 
 /** One file of the loose disc with its path, size and origin. */
 struct LooseExtent {
@@ -231,6 +234,7 @@ static void detect_region_from_disc() {
 }
 
 bool cd_open(const char *path, CdModLookup mod) {
+    const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
     if (g_disc) {
         (void)std::fclose(g_disc);
     }
@@ -278,6 +282,7 @@ static uint32_t read_image_run(uint32_t lsn, uint32_t n, uint8_t *dst) {
 
 /** Reads n sectors from lsn into dst, with zeros past the end, and returns the file count. */
 uint32_t cd_read_sectors(uint32_t lsn, uint32_t n, uint8_t *dst) {
+    const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
     if (!g_disc && loose.base.empty()) {
         shim_missing("cd read with no disc open");
     }
@@ -304,6 +309,7 @@ uint32_t cd_read_sectors(uint32_t lsn, uint32_t n, uint8_t *dst) {
 }
 
 uint64_t cd_file_reads() {
+    const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
     return g_file_reads;
 }
 
@@ -473,6 +479,7 @@ static bool find_loose(const std::string &p, uint32_t *size, uint32_t *lsn, uint
 
 /** Searches a path like "DIR/NAME.EXT;1" on the disc and fills size and lsn, or returns false. */
 bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date8) {
+    const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
     if (!path || (!g_disc && loose.base.empty())) {
         return false;
     }

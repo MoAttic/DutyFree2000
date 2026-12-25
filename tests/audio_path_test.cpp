@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The host audio path without a renderer: the real audio thread and ring against a device whose
+// clock the test drives, the dry ring fade, the final limiter, the read ahead and refused input.
+#include "client/snd_public.h"
+#include "client/snd_ring.h"
+#include "dfs_check.h"
+#include "fakes/fake_diagnostics.h"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <stdexcept>
+#include <vector>
+
+using dfs::client::AudioRing;
+using dfs::client::ReadAhead;
+using dfs::client::TickCadence;
+
+namespace {
+constexpr uint64_t kMicrosPerSecond = 1000000;
+constexpr uint64_t kFieldUs = 16683;
+constexpr uint64_t kMostOwedFields = 2;
+constexpr size_t kIntervals = 171;
+constexpr uint64_t kTraceUs = 4480000;
+
+/** The playback callback the fake device was handed. */
+void (*g_pull)(int16_t *, size_t) = nullptr;
+
+bool fake_open(int rate, void (*pull)(int16_t *, size_t)) {
+    CHECK(rate == static_cast<int>(kAudioRateHz));
+    g_pull = pull;
+    return true;
+}
+
+bool broken_open(int, void (*)(int16_t *, size_t)) {
+    return false;
+}
+
+/**
+ * A synthetic trace of frame to frame intervals with the shape of the measured stall trace: 171
+ * intervals, 4480 ms in all, nine long stalls among ordinary frames.
+ */
+std::vector<uint64_t> stall_trace() {
+    constexpr std::array<uint64_t, 9> stalls_ms = {358, 64, 63, 62, 62, 61, 61, 60, 60};
+    constexpr size_t stall_every = 19, stall_phase = 9;
+    uint64_t stalled = 0;
+    for (const uint64_t ms : stalls_ms) {
+        stalled += ms * 1000;
+    }
+    const uint64_t plain = kIntervals - stalls_ms.size();
+    std::vector<uint64_t> trace;
+    uint64_t used = 0, ordinary = 0, next_stall = 0;
+    for (size_t i = 0; i < kIntervals; ++i) {
+        if (i % stall_every == stall_phase && next_stall < stalls_ms.size()) {
+            trace.push_back(stalls_ms[next_stall++] * 1000);
+            continue;
+        }
+        const uint64_t upto = (kTraceUs - stalled) * ++ordinary / plain;
+        trace.push_back(upto - used);
+        used = upto;
+    }
+    return trace;
+}
+
+/** What the device heard. */
+struct Heard {
+    uint64_t silent = 0, longest = 0, run = 0, frames = 0;
+    bool started = false;
+
+    void take(const std::vector<int16_t> &block) {
+        for (size_t f = 0; f * 2 < block.size(); ++f) {
+            const bool sound = block[f * 2] != 0 || block[f * 2 + 1] != 0;
+            started = started || sound;
+            run = started && !sound ? run + 1 : 0;
+            silent += started && !sound ? 1 : 0;
+            longest = std::max(longest, run);
+            ++frames;
+        }
+    }
+};
+
+double millis(uint64_t frames) {
+    return static_cast<double>(frames) * 1000.0 / kAudioRateHz;
+}
+
+/** Keys a looping voice with a steady level on both channels. */
+void hold_a_tone() {
+    sound_reset();
+    audio_reset();
+    uint8_t blocks[32]{4, 4};
+    std::fill_n(blocks + 2, 14, uint8_t{0x22});
+    std::copy_n(blocks, 16, blocks + 16);
+    blocks[17] = 3;
+    sound_spu_write(0, blocks, sizeof blocks);
+    constexpr SoundCommand queue[] = {{1, 0x0980, 0x3fff}, {1, 0x0a80, 0x3fff}, {1, 0x0000, 0x3fff},
+                                      {1, 0x0100, 0x3fff}, {1, 0x0200, 0x1000}, {1, 0x0300, 0x8000},
+                                      {1, 0x0400, 0xc020}, {2, 0x1500, 1}};
+    for (const auto &entry : queue) {
+        sound_command(entry.type, entry.reg, entry.value);
+    }
+}
+
+/** The device pulls one block at each period up to now, and the audio thread catches up. */
+struct Device {
+    size_t block;
+    std::vector<int16_t> out = std::vector<int16_t>(block * 2);
+    uint64_t pulled = 0;
+    Heard heard{};
+
+    void run_until(uint64_t now_us) {
+        while (pulled * kMicrosPerSecond / kAudioRateHz <= now_us) {
+            g_pull(out.data(), block);
+            heard.take(out);
+            pulled += block;
+            audio_sync();
+        }
+    }
+};
+
+/** Replays the trace: the guest owes at most two fields after each interval, however long. */
+void replay_has_no_silence(size_t block) {
+    hold_a_tone();
+    CHECK(audio_host_open(fake_open));
+    Device device{block};
+    uint64_t now = 0, next_field = kFieldUs;
+    for (const uint64_t interval : stall_trace()) {
+        now += interval;
+        device.run_until(now);
+        uint64_t owed = 0;
+        for (; next_field <= now; next_field += kFieldUs) {
+            ++owed;
+        }
+        if (owed > kMostOwedFields) {
+            owed = kMostOwedFields;
+            next_field = now + kFieldUs;
+        }
+        for (uint64_t i = 0; i < owed; ++i) {
+            audio_vblank();
+            audio_sync();
+        }
+    }
+    const AudioStats &stats = audio_stats();
+    std::printf("replay block=%zu intervals=%zu ms=%.0f silent_ms=%.1f longest_ms=%.1f "
+                "ring_silent_ms=%.1f underruns=%llu lowest_fill=%llu\n",
+                block, kIntervals, static_cast<double>(now) / 1000.0, millis(device.heard.silent),
+                millis(device.heard.longest), millis(stats.silent_frames),
+                static_cast<unsigned long long>(stats.host_underruns),
+                static_cast<unsigned long long>(stats.lowest_fill_frames));
+    CHECK(now == kTraceUs);
+    CHECK(device.heard.started);
+    CHECK(device.heard.silent == 0);
+    CHECK(stats.silent_frames == 0 && stats.host_underruns == 0);
+    CHECK(stats.lowest_fill_frames >= block);
+    audio_shutdown();
+}
+
+/** The same trace when only the guest ticks fill the ring, as a mixer on the guest thread does. */
+void ticks_alone_leave_holes(size_t block) {
+    AudioRing ring(32768, kAudioRateHz);
+    TickCadence cadence = TickCadence::for_period_ns(kAudioRateHz, TickCadence::kNtscFieldNs);
+    std::vector<int16_t> field(2 * 1024, 1000), out(2 * block);
+    Heard heard;
+    uint64_t now = 0, next_field = kFieldUs, pulled = 0;
+    for (const uint64_t interval : stall_trace()) {
+        now += interval;
+        while (pulled * kMicrosPerSecond / kAudioRateHz <= now) {
+            ring.pull(out.data(), block);
+            heard.take(out);
+            pulled += block;
+        }
+        uint64_t owed = 0;
+        for (; next_field <= now; next_field += kFieldUs) {
+            ++owed;
+        }
+        if (owed > kMostOwedFields) {
+            owed = kMostOwedFields;
+            next_field = now + kFieldUs;
+        }
+        for (uint64_t i = 0; i < owed; ++i) {
+            ring.push(field.data(), cadence.next());
+        }
+    }
+    std::printf("ticks only block=%zu silent_ms=%.1f longest_ms=%.1f underruns=%llu\n", block,
+                millis(heard.silent), millis(heard.longest),
+                static_cast<unsigned long long>(ring.underruns()));
+    CHECK(heard.silent > kAudioRateHz / 4);
+}
+
+/** Tick rates no console ran at play without a gap. */
+void odd_rates_play_through(uint64_t hz) {
+    constexpr uint64_t seconds = 2;
+    constexpr size_t block = 512;
+    hold_a_tone();
+    CHECK(audio_host_open(fake_open));
+    audio_set_vblank_ns(1000000000ull / hz);
+    Device device{block};
+    for (uint64_t tick = 1; tick <= hz * seconds; ++tick) {
+        device.run_until(tick * kMicrosPerSecond / hz);
+        audio_vblank();
+        audio_sync();
+    }
+    const AudioStats &stats = audio_stats();
+    std::printf("rate hz=%llu silent_ms=%.1f underruns=%llu\n", static_cast<unsigned long long>(hz),
+                millis(device.heard.silent), static_cast<unsigned long long>(stats.host_underruns));
+    CHECK(device.heard.started && device.heard.silent == 0 && stats.host_underruns == 0);
+    audio_shutdown();
+}
+
+/** Two loud voices and a loud engine sound on the left: the limiter holds and counts. */
+void loud_mix_is_limited() {
+    sound_reset();
+    audio_reset();
+    const MoTechAudioApi &engine = audio_plugin(nullptr);
+    static std::vector<int16_t> loud(2 * 1024, 32767);
+    static const MoTechPcm pcm{loud.data(), 1024, 2, kAudioRateHz};
+    const MoTechPlayDesc play{&pcm, MOTECH_AUDIO_SFX, 1.0f, 0.0f, true};
+    CHECK(engine.play_pcm(engine.self, &play) > 0);
+    uint8_t blocks[32]{0, 4};
+    std::fill_n(blocks + 2, 14, uint8_t{0x77});
+    std::copy_n(blocks, 16, blocks + 16);
+    blocks[17] = 3;
+    sound_spu_write(0, blocks, sizeof blocks);
+    sound_command(1, 0x0980, 0x3fff);
+    sound_command(1, 0x0a80, 0x3fff);
+    for (uint16_t voice = 0; voice < 2; ++voice) {
+        const uint16_t at = static_cast<uint16_t>(voice << 1);
+        sound_command(1, static_cast<uint16_t>(0x0000 | at), 0x3fff);
+        sound_command(1, static_cast<uint16_t>(0x0200 | at), 0x1000);
+        sound_command(1, static_cast<uint16_t>(0x0300 | at), 0x8000);
+    }
+    sound_command(2, 0x1500, 0x3);
+    constexpr unsigned ticks = 60;
+    for (unsigned tick = 0; tick < ticks; ++tick) {
+        audio_vblank();
+    }
+    const AudioStats stats = audio_stats();
+    uint64_t clipped = stats.mix_clipped[0] + stats.mix_clipped[1];
+    for (const ChannelCounts &bus : stats.bus_clipped) {
+        clipped += bus[0] + bus[1];
+    }
+    std::printf("loud frames=%llu clipped=%llu peak=%.5f limiter_touches=%llu\n",
+                static_cast<unsigned long long>(stats.frames),
+                static_cast<unsigned long long>(clipped), stats.mixed_peak / 32767.0,
+                static_cast<unsigned long long>(stats.limiter_touches));
+    CHECK(stats.frames == 48048);
+    CHECK(clipped == 0);
+    CHECK(stats.mixed_peak == 32767);
+    // The voices start from silence, so every frame but the first is over on the left only.
+    CHECK(stats.limiter_touches == stats.frames - 1);
+    std::array<int16_t, 128> out{};
+    audio_render_frames(out.data(), 64);
+    CHECK(out[20] == 32767 && std::abs(out[21] - 16384) <= 1);
+    (void)audio_plugin(nullptr);
+}
+
+/** A dry ring fades out over 5 ms, stays silent and fades back in, at any rate. */
+void dry_ring_fades(uint32_t rate) {
+    constexpr int16_t level = 24000;
+    constexpr size_t block = 512;
+    AudioRing ring(16, rate);
+    const size_t fade = ring.fade_frames();
+    CHECK(fade == rate * 5 / 1000);
+    std::vector<int16_t> in(2 * 2048, level), out(2 * block), all;
+    const auto pull = [&] {
+        ring.pull(out.data(), block);
+        all.insert(all.end(), out.begin(), out.end());
+    };
+    ring.push(in.data(), 2048);
+    for (int i = 0; i < 8; ++i) {
+        pull();
+    }
+    ring.push(in.data(), 2048);
+    pull();
+    const int step = level / static_cast<int>(fade) + 2;
+    int previous = 0;
+    bool smooth = true;
+    for (size_t f = 0; f * 2 < all.size(); ++f) {
+        smooth = smooth && std::abs(all[f * 2] - previous) <= step;
+        previous = all[f * 2];
+    }
+    CHECK(smooth);
+    CHECK(std::count(all.begin(), all.end(), level) > 0);
+    CHECK(ring.underruns() == 1 && ring.silent_frames() > 0);
+    CHECK(ring.longest_hole() == ring.silent_frames());
+}
+
+/** The reader holds two seconds ahead of what was taken. */
+void reader_keeps_ahead() {
+    constexpr size_t ahead = 2 * 44100;
+    ReadAhead reader(ahead);
+    int16_t next = 0;
+    reader.open([&next](std::vector<int16_t> &out) {
+        for (int i = 0; i < 1000; ++i) {
+            ++next;
+            out.push_back(next);
+            out.push_back(next);
+        }
+        return true;
+    });
+    std::vector<int16_t> taken(2 * ahead);
+    CHECK(reader.read(taken.data(), ahead, true) == ahead);
+    bool in_order = true;
+    for (size_t f = 0; f < ahead; ++f) {
+        in_order = in_order && taken[f * 2] == static_cast<int16_t>(f + 1);
+    }
+    CHECK(in_order);
+    CHECK(reader.read(taken.data(), ahead, true) == ahead);
+    reader.open({});
+    CHECK(reader.read(taken.data(), ahead, true) == 0);
+}
+
+template <class Error, class Call> bool refuses(Call &&call) {
+    try {
+        call();
+    } catch (const Error &) {
+        return true;
+    }
+    return false;
+}
+
+void refuses_bad_input() {
+    sound_reset();
+    audio_reset();
+    CHECK(refuses<std::invalid_argument>([] { audio_render_frames(nullptr, SIZE_MAX); }));
+    const uint64_t period = audio_vblank_ns();
+    audio_set_vblank_ns(0);
+    CHECK(audio_vblank_ns() == period);
+    CHECK(!audio_host_open(broken_open));
+    CHECK(!audio_host_is_open());
+    CHECK(audio_host_open(fake_open));
+    CHECK(refuses<std::logic_error>([] { audio_render_frames(nullptr, 16); }));
+    audio_shutdown();
+    auto headless = dfs::sys::fake_diagnostics();
+    headless.headless = true;
+    dfs::sys::set_diagnostics(headless);
+    CHECK(!audio_host_open(fake_open));
+}
+} // namespace
+
+int main() {
+    auto windowed = dfs::sys::fake_diagnostics();
+    windowed.headless = false;
+    dfs::sys::set_diagnostics(windowed);
+    for (const size_t block : {size_t{256}, size_t{512}, size_t{1024}}) {
+        ticks_alone_leave_holes(block);
+        replay_has_no_silence(block);
+    }
+    odd_rates_play_through(984);
+    odd_rates_play_through(37);
+    loud_mix_is_limited();
+    dry_ring_fades(48000);
+    dry_ring_fades(44100);
+    reader_keeps_ahead();
+    refuses_bad_input();
+    return test_finish();
+}

@@ -1,65 +1,49 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The host audio ring between the guest tick clock, which pushes one tick of frames at a time, and
-// the device callback, which pulls small blocks on its own clock. The caller holds the lock.
+// The buffers of the audio path: the ring between the audio thread and the device callback, the
+// final limiter that sums the buses and the thread that reads music ahead.
 #pragma once
+#include "snd_clock.h"
 #include <algorithm>
+#include <array>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace dfs::client {
+/** The milliseconds a fade takes when the output ring runs dry and when it comes back. */
+inline constexpr uint32_t kFadeMs = 5;
+
 /**
- * Decouples the guest tick clock from the device clock so a late start or a pause never becomes
- * crackle in the sound.
+ * The ring between the audio thread that renders and the device callback that pulls. The caller
+ * holds the lock.
  *
- * The ring is a jitter buffer. It plays silence until it holds prime_frames plus the device's
- * largest block, and it builds that buffer again after a genuine gap.
- *
- * The device clock is not the tick clock. The ring reads through a fractional linear resampler
- * whose step is the nominal ratio of mix rate to device rate times a slow trim. The trim follows
- * the smoothed ring fill against its target: a device that runs fast drains the ring, so the ring
- * reads a little slower, and the other way round. The fill therefore settles near its target and
- * neither underruns nor drops frames. The ring has no fixed size: it grows to hold what the
- * producer pushed.
+ * The ring holds back the last fade frames it has. When a pull would reach into them the ring is
+ * dry: it fades those frames out, plays silence until it holds a block and a fade again, and fades
+ * back in. It grows to hold what the producer pushed, so nothing is dropped.
  */
 class AudioRing {
   public:
-    /** Two NTSC fields at 48 kHz, the most the guest clock may owe at once. */
-    static constexpr size_t kTwoFields = 1602;
-    /** The trim limit in parts per million of the step. */
-    static constexpr int64_t kMaxTrimPpm = 5000;
-    /** The fill smoothing time in frames. */
-    static constexpr int64_t kFilterFrames = 24000;
-    /** The fill error in frames that asks for a trim of one part in one. */
-    static constexpr int64_t kSpanFrames = 48000;
-
-    /** Builds a ring whose first allocation is capacity_frames and that primes at prime_frames. */
-    explicit AudioRing(size_t capacity_frames, size_t prime_frames = kTwoFields)
+    /** Builds a ring whose first allocation is capacity frames, at the rate the device plays. */
+    AudioRing(size_t capacity_frames, uint32_t rate_hz)
         : ring_(std::max<size_t>(capacity_frames, 1) * 2), capacity_(ring_.size() / 2),
-          prime_(prime_frames) {}
+          fade_(std::max<size_t>(size_t{rate_hz} * kFadeMs / kMsPerSecond, 1)) {}
 
-    /** Sets the nominal ratio of the rate the guest mixes at over the rate the device plays at. */
-    void set_rates(uint32_t mix_hz, uint32_t device_hz) {
-        if (mix_hz == 0 || device_hz == 0) {
-            return;
-        }
-        nominal_ = (uint64_t(mix_hz) << kFractionBits) / device_hz;
-        step_ = nominal_;
-    }
-
-    /** Appends stereo frames. The ring grows when it is full, so nothing is dropped. */
+    /** Appends stereo frames. */
     void push(const int16_t *stereo, size_t frames) {
-        if (frames == 0) {
-            return;
-        }
         if (count_ + frames > capacity_) {
             grow(count_ + frames);
         }
         for (size_t i = 0; i < frames; ++i) {
-            ring_[write_ * 2] = stereo[i * 2];
-            ring_[write_ * 2 + 1] = stereo[i * 2 + 1];
-            write_ = (write_ + 1) % capacity_;
+            const size_t at = (read_ + count_ + i) % capacity_;
+            ring_[at * 2] = stereo[i * 2];
+            ring_[at * 2 + 1] = stereo[i * 2 + 1];
         }
         count_ += frames;
     }
@@ -67,114 +51,124 @@ class AudioRing {
     /** Fills want frames and returns those that came from the ring. The rest is silence. */
     size_t pull(int16_t *dst, size_t want) {
         block_ = std::max(block_, want);
-        if (priming_ && !leave_priming()) {
-            std::memset(dst, 0, want * kBytesPerFrame);
-            return 0;
+        if (state_ == State::kPlaying) {
+            lowest_ = std::min(lowest_, count_);
+            if (count_ < want + fade_) {
+                run_dry();
+            }
+        } else if (state_ == State::kSilent && count_ >= want + fade_) {
+            state_ = State::kPlaying;
+            fade_in_ = fade_;
         }
-        follow_fill(want);
-        size_t used = 0; // whole frames the read position moved past
-        const size_t made = read_frames(dst, want, used);
-        if (made < want) {
-            // A genuine gap: the ring ran dry. Play silence and build the buffer again.
-            ++underruns_;
-            priming_ = true;
-            std::memset(dst + made * 2, 0, (want - made) * kBytesPerFrame);
-            frac_ = 0;
-            used = std::min(used, count_);
-        }
-        read_ = (read_ + used) % capacity_;
-        count_ -= used;
+        const size_t made = state_ == State::kSilent ? 0 : play(dst, want);
+        std::fill(dst + made * 2, dst + want * 2, int16_t{0});
+        count_silence(made, want);
         return made;
     }
 
-    /** Forgets the audio and the trim, as a pause, flush or new run needs, and primes again. */
+    /** Forgets the audio and primes again. The counters stay. */
     void clear() {
-        read_ = write_ = count_ = 0;
-        priming_ = true;
-        frac_ = 0;
-        filtered_ = 0;
-        trim_ppm_ = 0;
-        step_ = nominal_;
+        read_ = count_ = 0;
+        state_ = State::kSilent;
+        started_ = false;
+        hole_ = 0;
+    }
+    /** Forgets the counters too. */
+    void reset_counters() {
+        underruns_ = silent_ = longest_ = hole_ = 0;
+        lowest_ = SIZE_MAX;
     }
     /** The frames held now. */
     size_t count() const {
         return count_;
     }
-    /** The frames the ring can hold before it grows. */
-    size_t capacity() const {
-        return capacity_;
+    /** The largest block the device asked for. */
+    size_t block() const {
+        return block_;
     }
-    /** True while the ring plays silence and fills. */
-    bool priming() const {
-        return priming_;
+    /** The frames of one fade. */
+    size_t fade_frames() const {
+        return fade_;
     }
-    /** The fill the trim steers toward, in frames. */
-    size_t target() const {
-        return prime_ + block_;
-    }
-    /** The trim now, in parts per million of the nominal step. */
-    int64_t trim_ppm() const {
-        return trim_ppm_;
-    }
-    /** Pulls that came up short and played silence inside the sound. */
+    /** How often the ring ran dry. */
     uint64_t underruns() const {
         return underruns_;
     }
+    /** The frames of silence the device played after the sound had started. */
+    uint64_t silent_frames() const {
+        return silent_;
+    }
+    /** The longest run of silent frames. */
+    uint64_t longest_hole() const {
+        return longest_;
+    }
+    /** The lowest fill a pull met while playing, zero before any. */
+    size_t lowest_fill() const {
+        return lowest_ == SIZE_MAX ? 0 : lowest_;
+    }
 
   private:
-    static constexpr unsigned kFractionBits = 32;
-    /** The mask that keeps the fraction of the read position and drops the whole frames. */
-    static constexpr uint64_t kFractionMask = 0xffffffffull;
-    static constexpr unsigned kFillBits = 16;
-    static constexpr size_t kBytesPerFrame = 4;
-    static constexpr int64_t kMillion = 1000000;
+    enum class State { kSilent, kPlaying, kFading };
+    static constexpr uint32_t kMsPerSecond = 1000;
 
-    /** Ends priming once the ring holds the target fill. False while it still fills. */
-    bool leave_priming() {
-        const size_t goal = prime_ + block_;
-        if (count_ < goal) {
-            return false;
-        }
-        priming_ = false;
-        filtered_ = int64_t(goal) << kFillBits;
-        trim_ppm_ = 0;
-        step_ = nominal_;
-        frac_ = 0;
-        return true;
+    /** Starts the fade out over the frames that are left, at most one fade. */
+    void run_dry() {
+        ++underruns_;
+        state_ = State::kFading;
+        fade_out_ = fade_out_length_ = std::min(count_, fade_);
+        plain_ = count_ - fade_out_;
     }
 
-    /** Moves the trim along the smoothed fill. The filter is slow, so the step changes by a hair.
-     */
-    void follow_fill(size_t want) {
-        filtered_ += ((int64_t(count_) << kFillBits) - filtered_) * int64_t(want) /
-                     (int64_t(want) + kFilterFrames);
-        const int64_t error = (filtered_ >> kFillBits) - int64_t(prime_ + block_);
-        trim_ppm_ = std::clamp<int64_t>(error * kMillion / kSpanFrames, -kMaxTrimPpm, kMaxTrimPpm);
-        step_ = uint64_t(int64_t(nominal_) + (int64_t(nominal_) * trim_ppm_) / kMillion);
-    }
-
-    /** Resamples up to want frames into dst and reports the whole frames the read moved past. */
-    size_t read_frames(int16_t *dst, size_t want, size_t &used) {
+    /** Plays frames from the ring, with the ramp of the fade in or out. */
+    size_t play(int16_t *dst, size_t want) {
         size_t made = 0;
-        while (made < want) {
-            // An output frame blends frame used and used + 1 unless it sits exactly on the first.
-            if (count_ - used < (frac_ != 0 ? 2u : 1u)) {
-                break;
-            }
-            const size_t a = (read_ + used) % capacity_;
-            const size_t b = (a + 1) % capacity_;
+        while (made < want && (state_ == State::kPlaying || plain_ + fade_out_ > 0)) {
+            const float level = next_level();
             for (size_t ch = 0; ch < 2; ++ch) {
-                const int32_t x = ring_[a * 2 + ch];
-                const int32_t y = frac_ != 0 ? ring_[b * 2 + ch] : x;
                 dst[made * 2 + ch] =
-                    int16_t(x + int32_t(((int64_t(y) - x) * int64_t(frac_)) >> kFractionBits));
+                    static_cast<int16_t>(static_cast<float>(ring_[read_ * 2 + ch]) * level);
             }
+            read_ = (read_ + 1) % capacity_;
+            --count_;
             ++made;
-            frac_ += step_;
-            used += size_t(frac_ >> kFractionBits);
-            frac_ &= kFractionMask;
+        }
+        if (state_ == State::kFading && plain_ + fade_out_ == 0) {
+            state_ = State::kSilent;
         }
         return made;
+    }
+
+    /** The level of the next frame: the frames ahead of a fade out stay as they are. */
+    float next_level() {
+        if (state_ == State::kFading && plain_ == 0) {
+            --fade_out_;
+            return static_cast<float>(fade_out_) / static_cast<float>(fade_out_length_);
+        }
+        plain_ -= plain_ > 0 ? 1 : 0;
+        return ramp_in();
+    }
+
+    /** The level of the next frame of a fade in, one once it is over. */
+    float ramp_in() {
+        if (fade_in_ == 0) {
+            return 1.0f;
+        }
+        --fade_in_;
+        return static_cast<float>(fade_ - fade_in_) / static_cast<float>(fade_);
+    }
+
+    /** Counts the silent frames of a pull once the sound has started. */
+    void count_silence(size_t made, size_t want) {
+        started_ = started_ || made > 0;
+        if (made > 0) {
+            hole_ = 0;
+        }
+        if (!started_ || made == want) {
+            return;
+        }
+        silent_ += want - made;
+        hole_ += want - made;
+        longest_ = std::max(longest_, hole_);
     }
 
     /** Doubles the storage until need frames fit and lays the frames out from the start. */
@@ -185,26 +179,185 @@ class AudioRing {
         }
         std::vector<int16_t> bigger(cap * 2);
         for (size_t i = 0; i < count_; ++i) {
-            const size_t idx = (read_ + i) % capacity_;
-            bigger[i * 2] = ring_[idx * 2];
-            bigger[i * 2 + 1] = ring_[idx * 2 + 1];
+            const size_t at = (read_ + i) % capacity_;
+            bigger[i * 2] = ring_[at * 2];
+            bigger[i * 2 + 1] = ring_[at * 2 + 1];
         }
         ring_.swap(bigger);
         capacity_ = cap;
         read_ = 0;
-        write_ = count_ % capacity_;
     }
 
     std::vector<int16_t> ring_;
-    size_t capacity_, prime_;
-    size_t block_ = 0;
-    bool priming_ = true;
-    size_t read_ = 0, write_ = 0, count_ = 0;
-    uint64_t underruns_ = 0;
-    // Q32 steps: the nominal read step per output frame, the trimmed one, and the fraction past
-    // frame read_.
-    uint64_t nominal_ = 1ull << kFractionBits, step_ = 1ull << kFractionBits, frac_ = 0;
-    int64_t filtered_ = 0; // Q16 smoothed fill in frames
-    int64_t trim_ppm_ = 0;
+    size_t capacity_;
+    size_t fade_;
+    size_t read_ = 0, count_ = 0, block_ = 0;
+    State state_ = State::kSilent;
+    bool started_ = false;
+    size_t fade_in_ = 0, fade_out_ = 0, fade_out_length_ = 0, plain_ = 0;
+    uint64_t underruns_ = 0, silent_ = 0, hole_ = 0, longest_ = 0;
+    size_t lowest_ = SIZE_MAX;
+};
+
+/** The level each bus keeps before the sum, which is 6 dB of headroom. */
+inline constexpr float kBusHeadroom = 0.5f;
+/** The loudest samples 16 bit output holds. */
+inline constexpr float kFullScaleHigh = 32767.0f, kFullScaleLow = -32768.0f;
+
+/** One stereo pair of levels in the units of 16 bit samples. */
+struct StereoLevel {
+    float left = 0.0f;
+    float right = 0.0f;
+};
+
+/** What the sum of the buses had to cut, per channel. */
+struct MixMeter {
+    /** Samples of one bus that stood past full scale after its headroom. */
+    std::array<std::array<uint64_t, 2>, kBusCount> bus_clipped{};
+    /** Samples past full scale that left the limiter. The limiter holds this at zero. */
+    std::array<uint64_t, 2> mix_clipped{};
+    /** Samples the limiter held at full scale. */
+    uint64_t limiter_touches = 0;
+};
+
+/** True for a level past what 16 bit output holds. */
+inline bool past_full_scale(float level) {
+    return level > kFullScaleHigh || level < kFullScaleLow;
+}
+
+/**
+ * The final stage: cuts every bus by its headroom, sums them and holds the sum at full scale,
+ * counting every sample it had to hold. Writes one stereo frame.
+ */
+inline void limit_frame(std::span<const StereoLevel, kBusCount> buses, int16_t *out,
+                        MixMeter &meter) {
+    std::array<float, 2> sum{};
+    for (size_t bus = 0; bus < kBusCount; ++bus) {
+        const std::array<float, 2> level = {buses[bus].left * kBusHeadroom,
+                                            buses[bus].right * kBusHeadroom};
+        for (size_t ch = 0; ch < 2; ++ch) {
+            meter.bus_clipped[bus][ch] += past_full_scale(level[ch]) ? 1u : 0u;
+            sum[ch] += level[ch];
+        }
+    }
+    for (size_t ch = 0; ch < 2; ++ch) {
+        if (past_full_scale(sum[ch])) {
+            ++meter.limiter_touches;
+            sum[ch] = std::clamp(sum[ch], kFullScaleLow, kFullScaleHigh);
+        }
+        meter.mix_clipped[ch] += past_full_scale(sum[ch]) ? 1u : 0u;
+        out[ch] = static_cast<int16_t>(sum[ch] < 0.0f ? sum[ch] - 0.5f : sum[ch] + 0.5f);
+    }
+}
+
+/**
+ * A thread that keeps decoded music ahead of the mixer. A source appends stereo samples each time
+ * it is asked and returns false at its end.
+ */
+class ReadAhead {
+  public:
+    /** Appends the next stereo samples of a track. False when no more follow. */
+    using Source = std::function<bool(std::vector<int16_t> &)>;
+
+    /** Keeps at least ahead frames buffered while the source has more. */
+    explicit ReadAhead(size_t ahead_frames) : ahead_(ahead_frames) {}
+    ReadAhead(const ReadAhead &) = delete;
+    ReadAhead &operator=(const ReadAhead &) = delete;
+    /** Ends the thread. */
+    ~ReadAhead() {
+        stop();
+    }
+
+    /** Drops what is buffered and reads the new source. An empty source reads nothing. */
+    void open(Source source) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        source_ = source ? std::make_shared<Source>(std::move(source)) : nullptr;
+        pcm_.clear();
+        head_ = 0;
+        ++generation_;
+        ended_ = !source_;
+        if (source_ && !thread_.joinable()) {
+            stopping_ = false;
+            thread_ = std::thread([this] { run(); });
+        }
+        changed_.notify_all();
+    }
+
+    /** Takes up to frames stereo frames. With wait set it first waits until they are all there or
+     *  the source has ended. */
+    size_t read(int16_t *dst, size_t frames, bool wait) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (wait) {
+            changed_.wait(lock, [&] { return ended_ || held() >= frames; });
+        }
+        const size_t take = std::min(frames, held());
+        std::copy_n(pcm_.begin() + static_cast<std::ptrdiff_t>(head_), take * 2, dst);
+        head_ += take * 2;
+        if (head_ > pcm_.size() / 2) {
+            pcm_.erase(pcm_.begin(), pcm_.begin() + static_cast<std::ptrdiff_t>(head_));
+            head_ = 0;
+        }
+        changed_.notify_all();
+        return take;
+    }
+
+    /** The frames buffered now. */
+    size_t buffered() const {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return held();
+    }
+
+    /** Ends the thread and drops the source. */
+    void stop() {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+            changed_.notify_all();
+        }
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+        open({});
+    }
+
+  private:
+    /** The frames buffered. The caller holds the lock. */
+    size_t held() const {
+        return (pcm_.size() - head_) / 2;
+    }
+
+    /** Asks the source for more whenever the buffer holds less than it should. */
+    void run() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        std::vector<int16_t> chunk;
+        for (;;) {
+            changed_.wait(lock, [&] { return stopping_ || (!ended_ && held() < ahead_); });
+            if (stopping_) {
+                return;
+            }
+            const std::shared_ptr<Source> source = source_;
+            const uint64_t generation = generation_;
+            lock.unlock();
+            chunk.clear();
+            const bool more = (*source)(chunk);
+            lock.lock();
+            if (generation == generation_) {
+                pcm_.insert(pcm_.end(), chunk.begin(), chunk.end());
+                ended_ = !more;
+                changed_.notify_all();
+            }
+        }
+    }
+
+    size_t ahead_;
+    mutable std::mutex mutex_;
+    std::condition_variable changed_;
+    std::shared_ptr<Source> source_;
+    std::vector<int16_t> pcm_;
+    size_t head_ = 0;
+    uint64_t generation_ = 0;
+    bool ended_ = true;
+    bool stopping_ = false;
+    std::thread thread_;
 };
 } // namespace dfs::client

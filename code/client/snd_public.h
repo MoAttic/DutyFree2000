@@ -1,11 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "snd_clock.h"
 #include "sys/sys_motech.h"
 #include "sys/sys_state.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
+
+/** The rate the sound is mixed and played at. */
+inline constexpr uint32_t kAudioRateHz = 48000;
+/** The sound chip has two cores of voices. */
+inline constexpr unsigned kSoundCores = 2;
+/** The voices of one core. */
+inline constexpr unsigned kSoundVoices = 24;
+/** The bytes of SPU RAM. */
+inline constexpr size_t kSpuRamBytes = 2u << 20;
+/** The guest field period of an NTSC console in nanoseconds. */
+inline constexpr uint64_t kDefaultVblankNs = dfs::client::TickCadence::kNtscFieldNs;
+/** A stream file shorter than this holds no music. */
+inline constexpr uint32_t kStreamMinBytes = 32u;
 
 /** The registers of one SPU2 voice the guest wrote, plus the key on and key off event counters. */
 struct SoundVoiceState {
@@ -102,11 +117,48 @@ void sound_voice_ended(unsigned core, unsigned voice);
 /** Reads the signed master volume of a core, zero for a core that does not exist. */
 void sound_core_master_volume(unsigned core, int16_t &left, int16_t &right);
 
-/** The disc services the stream mixer uses to find and read a track. */
+/** The disc services the stream mixer uses to find and read a track. Both may run on the thread
+ *  that reads music ahead, while the guest reads the disc too. */
 struct AudioDisc {
     bool (*find)(const char *path, uint32_t *size, uint32_t *sector);
     uint32_t (*read)(uint32_t sector, uint32_t count, uint8_t *dst);
 };
+
+/** The voices of both cores. */
+using SoundCursors = std::array<std::array<dfs::client::VoiceCursor, kSoundVoices>, kSoundCores>;
+
+/** Where the music stands on the tick clock. */
+struct StreamCursor {
+    uint64_t seen_epoch = 0;
+    uint32_t disc_lsn = 0;
+    uint32_t file_size = 0;
+    /** The output frames the track has played. */
+    uint64_t frames = 0;
+    std::string track;
+};
+
+/** The sound on the guest tick clock: what a saved state keeps and what ENDX follows. */
+struct SoundClock {
+    SoundCursors voices{};
+    StreamCursor stream{};
+    dfs::client::TickCadence cadence =
+        dfs::client::TickCadence::for_period_ns(kAudioRateHz, kDefaultVblankNs);
+    uint64_t vblank_ns = kDefaultVblankNs;
+    uint64_t vblank_count = 0;
+    /** Set when the positions jumped, so the audio thread must take them up again. */
+    bool rebased = true;
+};
+
+/** The one tick clock of the sound. */
+SoundClock &sound_clock();
+/** Puts the tick clock back to the start of a run. */
+void sound_clock_reset();
+/** Follows the guest's track selection, finding a new track on the disc. */
+void sound_clock_sync_stream(const AudioDisc &disc);
+/** Moves every voice and the music by the frames one tick owes, raising ENDX where voices end. */
+void sound_clock_run(size_t frames);
+/** Hands bytes the guest wrote to SPU RAM to the audio thread. A null source writes zeros. */
+void audio_upload(uint32_t spu_addr, const void *src, size_t size);
 /** Starts the mixer on a disc and arranges for host audio to close at exit. */
 void audio_init(AudioDisc disc = {});
 /** The cvar with the volume of the effects, from zero to one, beside the two that MoTech names. */
@@ -118,8 +170,23 @@ inline constexpr const char *kSfxVolumeCvar = "s_sfxvolume";
  */
 const MoTechAudioApi &audio_plugin(MoTechCvarRegistry *cvars);
 
+/** A count for the left and the right channel. */
+using ChannelCounts = std::array<uint64_t, 2>;
+
 /** Running totals of what the mixer rendered, for the stats report and the tests. */
 struct AudioStats {
+    /** Samples past full scale on the SPU2, music and engine buses after their headroom. */
+    std::array<ChannelCounts, dfs::client::kBusCount> bus_clipped{};
+    /** Samples past full scale that left the limiter. */
+    ChannelCounts mix_clipped{};
+    /** Samples the final limiter held at full scale. */
+    uint64_t limiter_touches = 0;
+    /** Frames of silence the device played after the sound had started. */
+    uint64_t silent_frames = 0;
+    /** The longest run of silent frames. */
+    uint64_t longest_hole_frames = 0;
+    /** The lowest fill of the output ring while it played. */
+    uint64_t lowest_fill_frames = 0;
     uint64_t frames = 0;
     uint64_t spu2_nonzero_frames = 0;
     uint64_t stream_nonzero_frames = 0;
@@ -147,24 +214,32 @@ uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &h
 void audio_reset();
 /** Closes the host device and finishes the dump file. */
 void audio_shutdown();
-/** Renders the frames one guest tick owes and queues them for the device. A tick that is stepped
- *  again is not heard, but its voices still move. */
+/** Moves the sound by the frames one guest tick owes and tells the audio thread about the tick. A
+ *  tick that is stepped again is not heard, but its voices still move. Without a device the call
+ *  returns once the audio thread has rendered the tick. */
 void audio_vblank(bool heard = true);
 /** Sets the guest field period the tick cadence follows. Zero is ignored. */
 void audio_set_vblank_ns(uint64_t ns);
 /** The guest field period in nanoseconds. */
 uint64_t audio_vblank_ns();
-/** Opens the host device unless the diagnostics ask for headless. True when it is open. */
-bool audio_host_open();
+/** Opens a playback device at a rate and calls pull for the frames it needs. */
+using AudioDeviceOpen = bool (*)(int rate, void (*pull)(int16_t *, size_t));
+/** Opens the host device unless the diagnostics ask for headless. True when it is open. Without
+ *  an opener the system device opens. */
+bool audio_host_open(AudioDeviceOpen open = nullptr);
 /** True while the host device is open. */
 bool audio_host_is_open();
-/** Renders frames of stereo into out_stereo, or only advances the mixer when it is null. */
+/** Waits until the audio thread has done all it can: it applied every due tick and filled the
+ *  ring. */
+void audio_sync();
+/** Has the audio thread render frames of stereo into out_stereo, or only advance when it is null.
+ *  Fails fast while a device is open and on more frames than a tick can hold. */
 void audio_render_frames(int16_t *out_stereo, size_t frames);
 /** Prints the mixer counters to stderr under a tag. */
 void audio_log_stats(const char *tag = "stats");
 /** The registers and voices of the sound chip and the music track, without its memory. */
 void walk_sound(dfs::guest::StateIo &io);
-/** Where the mixer stands in every voice and in the music, which the guest sees through ENDX. */
+/** Where the tick clock stands in every voice and in the music, which the guest sees as ENDX. */
 void walk_mixer(dfs::guest::StateIo &io);
 /** The running totals. */
 const AudioStats &audio_stats();

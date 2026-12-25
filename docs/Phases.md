@@ -65,11 +65,11 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
   `feet_test`.
 - Saved state, built: `shim/ee/guest_state.h` copies the guest or what changed. `guest_state_test`,
   `guest_rollback_test`.
-- Audio, built: `snd_clock.h` owes exact frames per tick, 4004 per five ticks in the USA and 960 in PAL. `AudioRing`
-  resamples linearly, trimmed by smoothed fill. `audio_clock_test`.
+- Audio, built: ticks owe exact frames. One thread mixes, music reads 2 s ahead, a dry ring fades 5 ms and a
+  limiter keeps 6 dB of headroom. `audio_path_test`.
 - Viewport, built: the frame fit, the menu, the HUD safe area and all text run on MoTech modules at any output size.
-- Host mix, built: the SPU2 voices and the stream music are two buses of the MoTech mixer, the Audio plugin of the
-  engine. It reads `s_volume`, `s_musicvolume` and `s_sfxvolume` at every mix. `client_test`.
+- Host mix, built: the SPU2 voices, the stream music and the MoTech mixer, the Audio plugin of the engine, are three
+  buses. `s_volume`, `s_musicvolume` and `s_sfxvolume` apply from the next tick. `client_test`.
 - Harness floors, built: `code/sys/sys_floors.h` holds per scenario startup and steady ceilings for worst frame, p99,
   hitches and underruns, enforced by `frame_timing_test`. Ceilings only move down.
 

@@ -39,23 +39,20 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   endif()
 endif()
 
-foreach(test IN ITEMS audio_lifecycle audio_clock audio_skew core core_files game_api game_promote client ui_assets renderer renderer_native native_ui frame_pacing present time game_rng view interp unlock)
+foreach(test IN ITEMS audio_lifecycle audio_clock core core_files game_api game_promote client ui_assets renderer renderer_native native_ui frame_pacing present time game_rng view interp unlock)
   add_executable(${test}_test tests/${test}_test.cpp)
   dfs_house(${test}_test)
   target_compile_options(${test}_test PRIVATE -UNDEBUG)
   add_test(NAME ${test} COMMAND ${test}_test)
 endforeach()
-# The ring test runs each device case as a unit test of its own, so each fits the CPU budget.
-add_executable(audio_ring_test tests/audio_ring_test.cpp)
-dfs_house(audio_ring_test)
-target_compile_options(audio_ring_test PRIVATE -UNDEBUG)
-foreach(case IN ITEMS mobile desktop stall)
-  add_test(NAME audio_ring_${case} COMMAND audio_ring_test ${case})
-endforeach()
 target_include_directories(audio_lifecycle_test PRIVATE code)
-target_include_directories(audio_ring_test PRIVATE code)
 target_include_directories(audio_clock_test PRIVATE code)
-target_include_directories(audio_skew_test PRIVATE code)
+# The whole host audio path on its real threads, against a device whose clock the test drives.
+add_executable(audio_path_test tests/audio_path_test.cpp)
+dfs_house(audio_path_test)
+target_compile_options(audio_path_test PRIVATE -UNDEBUG)
+target_link_libraries(audio_path_test PRIVATE dfs_client)
+add_test(NAME audio_path COMMAND audio_path_test)
 target_link_libraries(core_test PRIVATE dfs_qcommon)
 target_link_libraries(core_files_test PRIVATE dfs_qcommon)
 target_link_libraries(game_api_test PRIVATE dfs_shim)
@@ -366,7 +363,7 @@ endif()
 set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
   installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
-  core_files diagnostics audio_skew mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
+  core_files diagnostics audio_path mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
   window_input r5900_interp guest_state guest_match bodies gpu_cost gpu_gl)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the

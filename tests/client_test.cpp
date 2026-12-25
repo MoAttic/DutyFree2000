@@ -139,7 +139,7 @@ static void keys_have_console_names() {
     assert(std::adjacent_find(codes.begin(), codes.end()) == codes.end());
 }
 
-// Plays a looping voice with a steady level of 2 * 256 on both channels.
+// Plays a looping voice with a steady level of 2 * 256 on both channels, 256 after the headroom.
 static void hold_a_tone() {
     sound_reset();
     audio_reset();
@@ -174,7 +174,7 @@ static void volumes_follow_the_cvars() {
     };
     audio_render_frames(nullptr, 100);
     const int full = level("1", "0", "1");
-    assert(full > 500 && full <= 512);
+    assert(full > 250 && full <= 256);
     assert(std::abs(level("0.5", "1", "1") - full / 2) <= 1);
     assert(std::abs(level("1", "1", "0.25") - full / 4) <= 1);
     assert(level("0", "1", "1") == 0 && level("1", "1", "0") == 0);
@@ -217,7 +217,7 @@ static int test_main() {
     assert(sound_voice_keys(0) == 1);
     int16_t stereo[64]{};
     audio_render_frames(stereo, 32);
-    assert(stereo[2] > 400 && stereo[3] == 0);
+    assert(stereo[2] > 200 && stereo[3] == 0);
     assert(!sound_voice_keys(0) && sound_voice_endx(0) == 1);
     audio_reset();
     audio_set_vblank_ns(20000000);
