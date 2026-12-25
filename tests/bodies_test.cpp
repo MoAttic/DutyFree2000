@@ -3,14 +3,19 @@
 // way the game lays them out. No character of the game is read here, so this proves the machinery
 // and not the offsets.
 #include "boot/game_bodies.h"
+#include "boot/game_sim.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/ragdoll_person.h"
 #include "g_public.h"
+#include "qcommon/com_engine.h"
 #include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -321,6 +326,77 @@ void a_broken_character_is_left_alone() {
     assert(bodies::count() == 0);
     bodies::stop();
 }
+
+/** Runs a step and gives what it wrote to stderr. */
+template <class Step> std::string logged(Step &&step) {
+    std::FILE *file = std::tmpfile();
+    assert(file);
+    (void)std::fflush(stderr);
+    const int kept = ::dup(STDERR_FILENO);
+    assert(kept >= 0 && ::dup2(::fileno(file), STDERR_FILENO) >= 0);
+    step();
+    (void)std::fflush(stderr);
+    assert(::dup2(kept, STDERR_FILENO) >= 0);
+    (void)::close(kept);
+    assert(std::fseek(file, 0, SEEK_SET) == 0);
+    std::array<char, 512> text{};
+    const size_t size = std::fread(text.data(), 1, text.size() - 1, file);
+    (void)std::fclose(file);
+    std::printf("%s", text.data());
+    (void)std::fflush(stdout); // a failed check after this must not lose the log
+    return {text.data(), size};
+}
+
+/** A bone whose child stands absurdly far has no shape. The log names it, the world stays as it
+ *  was, and the next death still falls. */
+void a_shapeless_bone_is_refused() {
+    lay_out();
+    bodies::start(kRate);
+    animate(0);
+    put(kMatrices + 7 * 64 + 48, 1.0e20f); // the left foot
+    game_body_hooks().posed(kObject, kProp);
+    const auto before = save();
+    const std::string text = logged([] { game_body_hooks().killed(0, kCharacter); });
+    // Bones count child first, so the left leg follows the chest and both arms.
+    assert(text == "bodies: ragdoll refused at bone 7 (bone7), length inf m\n");
+    assert(bodies::count() == 0 && save() == before);
+    bodies::step();
+    animate(0);
+    animate(0);
+    kill();
+    assert(bodies::count() == 1);
+    bodies::step();
+    bodies::stop();
+}
+
+int refuse_ragdoll(MoTechPhysicsWorld *, const MoTechRagdollDesc *, MoTechRagdollId *) {
+    return MOTECH_ERR_INVALID;
+}
+
+/** A refusal by the plugin itself leaves no ragdoll and no ground behind. */
+void a_refused_creation_is_skipped() {
+    lay_out();
+    bodies::start(kRate);
+    animate(0);
+    const auto before = save();
+    // The plugin owns a writable table and hands it out as a constant one.
+    auto &api = const_cast<MoTechPhysicsApi &>(bodies::plugin());
+    const auto create = api.ragdoll_create;
+    api.ragdoll_create = refuse_ragdoll;
+    const std::string text = logged([] { game_body_hooks().killed(0, kCharacter); });
+    api.ragdoll_create = create;
+    assert(text == "bodies: ragdoll of 11 bones refused, no bone fails its check\n");
+    assert(bodies::count() == 0 && save() == before);
+    bodies::step();
+    bodies::stop();
+}
+
+/** A player who sets nothing gets the ragdolls. */
+void ragdolls_are_on_by_default() {
+    dfs::Engine engine{std::filesystem::temp_directory_path() / "dfs-bodies-defaults"};
+    dfs::sim::declare(engine);
+    assert(std::string(engine.get(dfs::sim::kRagdollCvar)) == "1");
+}
 } // namespace
 
 int main() {
@@ -340,6 +416,9 @@ int main() {
     }
     assert(whole);
     a_broken_character_is_left_alone();
+    a_shapeless_bone_is_refused();
+    a_refused_creation_is_skipped();
+    ragdolls_are_on_by_default();
     g_ram = nullptr;
     std::printf("bodies: every check passed\n");
     return 0;

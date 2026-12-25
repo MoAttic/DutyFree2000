@@ -59,7 +59,7 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
   ticks per 1001 s in the USA and 50 per 1 s in PAL. `sys::VblankClock` wraps it for the guest kernel.
 - Simulation step, built: one engine tick is one guest field, fed by one MoTech command per player
   (`shim/boot/game_sim.h`). `sim_tier` picks a tier, `net_mode` a match in it and `g_ragdoll`
-  the bodies. All are 0.
+  the bodies. `g_ragdoll` is 1, the rest 0.
 - Animation, built: the MoTech ozz plugin. `g_footik` bends a limb whose end sank below the floor of its character
   (`shim/boot/game_feet.h`). Its solver gives no equal bits on two processors, so a match MUST have it off.
   `feet_test`.

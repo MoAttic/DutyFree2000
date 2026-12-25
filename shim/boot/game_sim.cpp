@@ -388,7 +388,7 @@ void declare(Engine &engine) {
         return text == "0" || text == "1" || text == "3";
     });
     // The two that change what a tick gives belong to its saved state.
-    engine.declare(kRagdollCvar, "0", within(0, 1), Engine::Reader::Tick);
+    engine.declare(kRagdollCvar, "1", within(0, 1), Engine::Reader::Tick);
     engine.declare(kFootIkCvar, "0", within(0, 1), Engine::Reader::Tick);
     engine.declare(kNetModeCvar, "0", within(0, kJoinMode));
     engine.declare(kNetPlayersCvar, "2", within(2, kGuestPlayers));

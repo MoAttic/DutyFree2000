@@ -9,6 +9,7 @@
 #include "g_public.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -151,8 +152,8 @@ std::vector<Limb> shape_limbs(const Skeleton &skeleton, const std::vector<MoTech
     return limbs;
 }
 
-/** Describes the body of a limb that touches only the ground of its own ragdoll. */
-MoTechBodyDesc describe(const Limb &limb, uint32_t slot) {
+/** Describes the body of a limb. Its ragdoll later gives it the bit of its own ground. */
+MoTechBodyDesc describe(const Limb &limb) {
     const float radius = std::clamp(limb.length * kThickness, kThinnest, kThickest);
     MoTechBodyDesc desc{};
     desc.shape = MOTECH_SHAPE_CAPSULE;
@@ -166,7 +167,6 @@ MoTechBodyDesc describe(const Limb &limb, uint32_t slot) {
     desc.damping = kDamping;
     desc.spin_damping = kSpinDamping;
     desc.group = kLimbGroup;
-    desc.mask = static_cast<uint16_t>(1u << slot);
     desc.fast = 1;
     return desc;
 }
@@ -174,14 +174,14 @@ MoTechBodyDesc describe(const Limb &limb, uint32_t slot) {
 /** Joins every limb to its parent at the origin of its bone. */
 std::vector<MoTechRagdollJoint> join(const Skeleton &skeleton, const std::vector<Limb> &limbs,
                                      const std::vector<MoTechPose> &poses,
-                                     const std::vector<std::string> &names, uint32_t slot) {
+                                     const std::vector<std::string> &names) {
     std::vector<MoTechRagdollJoint> joints(limbs.size());
     for (size_t i = 0; i < limbs.size(); ++i) {
         MoTechRagdollJoint &joint = joints[i];
         joint.bone = names[i].c_str();
         joint.parent = skeleton.bones[i].parent;
         joint.kind = MOTECH_JOINT_BALL;
-        joint.body = describe(limbs[i], slot);
+        joint.body = describe(limbs[i]);
         joint.swing = kSwing;
         joint.twist_min = -kTwist;
         joint.twist_max = kTwist;
@@ -236,9 +236,23 @@ uint32_t free_slot() {
     return slot;
 }
 
-/** Creates the ragdoll of a character from its last two poses. */
+/** Reports a ragdoll the physics will not take, with the first bone that fails its check. */
+void report_refusal(const std::vector<MoTechRagdollJoint> &joints, const std::vector<Limb> &limbs) {
+    for (size_t i = 0; i < joints.size(); ++i) {
+        const MoTechRagdollDesc upto{joints.data(), i + 1};
+        if (motech_ragdoll_validate(&upto) != MOTECH_OK) {
+            (void)std::fprintf(stderr, "bodies: ragdoll refused at bone %zu (%s), length %g m\n", i,
+                               joints[i].bone, double(limbs[i].length));
+            return;
+        }
+    }
+    (void)std::fprintf(stderr, "bodies: ragdoll of %zu bones refused, no bone fails its check\n",
+                       joints.size());
+}
+
+/** Creates the ragdoll of a character from its last two poses. A character whose shape the physics
+ *  refuses dies the way the guest shows. */
 void raise(Body body, const Track &track, const Skeleton &skeleton, const Affine &place) {
-    body.slot = free_slot();
     const std::vector<Limb> limbs = shape_limbs(skeleton, track.now);
     std::vector<std::string> names;
     std::vector<MoTechPose> before, now;
@@ -249,12 +263,23 @@ void raise(Body body, const Track &track, const Skeleton &skeleton, const Affine
         now.push_back(limbs[i].body);
         before.push_back(within(track.before[i], seen_from(track.now[i], limbs[i].body)));
     }
-    auto joints = join(skeleton, limbs, track.now, names, body.slot);
+    auto joints = join(skeleton, limbs, track.now, names);
     const MoTechRagdollEntry entry{before.data(), now.data(), now.size(), g_bodies.rate, kMaxSpin};
-    require(motech_ragdoll_enter(&entry, joints.data(), joints.size()), "Cannot start a ragdoll");
-    const MoTechRagdollDesc desc{joints.data(), joints.size()};
-    require(plugin().ragdoll_create(g_bodies.world, &desc, &body.ragdoll),
-            "Cannot create a ragdoll");
+    int status = motech_ragdoll_enter(&entry, joints.data(), joints.size());
+    if (status == MOTECH_OK) {
+        // Only a ragdoll that can start may take the place of an older one.
+        body.slot = free_slot();
+        for (MoTechRagdollJoint &joint : joints) {
+            joint.body.mask = static_cast<uint16_t>(1u << body.slot);
+        }
+        const MoTechRagdollDesc desc{joints.data(), joints.size()};
+        status = plugin().ragdoll_create(g_bodies.world, &desc, &body.ragdoll);
+    }
+    if (status == MOTECH_ERR_INVALID) {
+        report_refusal(joints, limbs);
+        return;
+    }
+    require(status, "Cannot create a ragdoll");
     body.ground = lay_ground(place, body.slot);
     g_bodies.list.push_back(std::move(body));
 }
