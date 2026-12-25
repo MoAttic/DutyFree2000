@@ -311,6 +311,9 @@ std::string OptionsStore::load(const TsOptions &defaults) {
         }
     }
     const auto next = snapshot(*engine_);
+    // A load meets a host that still shows the defaults. The engine may already hold the file from
+    // an earlier read, so what it held before this load says nothing about the host.
+    effective_ = defaults;
     if (refusal.empty()) {
         refusal = apply(next);
     }

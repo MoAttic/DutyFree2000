@@ -499,6 +499,32 @@ int main(int argc, char **argv) {
     OptionsStore reopened(std::make_shared<dfs::Engine>(directory / "user"));
     assert(reopened.load().empty() && reopened.effective() == next);
     assert(store.request(next).empty() && applied == 1);
+    // The boot reads config.cfg into the engine before the window opens. The store made with the
+    // window must still hand the saved display to the host.
+    {
+        const auto saved = directory / "startup";
+        auto booted = std::make_shared<dfs::Engine>(saved);
+        TsOptions fullscreen;
+        fullscreen.display_mode = 2;
+        OptionsStore writer(booted);
+        assert(writer.load().empty() && writer.request(fullscreen).empty());
+        auto again = std::make_shared<dfs::Engine>(saved);
+        {
+            OptionsStore early(again);
+            assert(early.load().empty());
+        }
+        int shown = -1, before = -1;
+        OptionsStore window(
+            again,
+            [&](const TsOptions &to, const TsOptions &from) -> std::string {
+                shown = to.display_mode;
+                before = from.display_mode;
+                return {};
+            },
+            [](const TsOptions &) {});
+        assert(window.load().empty() && shown == 2 && before == 0);
+        fs::remove_all(saved);
+    }
     auto refused = next;
     refused.music = 25;
     fail_apply = true;
