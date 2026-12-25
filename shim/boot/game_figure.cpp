@@ -12,8 +12,9 @@ namespace {
 constexpr uint32_t kPropPosition = 48, kPropTurn = 80, kObjectMatrices = 4;
 /** One part: its bytes, and where its matrix, its first child and its next sibling stand. */
 constexpr uint32_t kPartBytes = 80, kPartMatrix = 1, kPartChild = 3, kPartNext = 4;
-/** The type of a part that is a bone, and of one whose children belong to another tree. */
-constexpr int kBonePart = 0, kClosedPart = 3;
+/** The type of a part that is a bone, of one that joins the skin of its first child to its parent,
+ *  and of one whose children belong to another tree. */
+constexpr int kBonePart = 0, kJoinPart = 2, kClosedPart = 3;
 constexpr uint32_t kMatrixBytes = 64, kMatrixRow = 4;
 constexpr size_t kMatrixFloats = 16, kOriginRow = 3;
 constexpr int kMaxParts = 127;
@@ -69,9 +70,15 @@ std::optional<Part> read_part(uint32_t first, int index) {
                 signed_byte((*bytes)[kPartChild]), signed_byte((*bytes)[kPartNext])};
 }
 
+/** A skin join that waits for the bone below it: its place among the followers and that part. */
+struct Join {
+    size_t follower;
+    int child;
+};
+
 /** Adds a part to a skeleton and gives the bone that its children hang on. A second tree beside the
  *  first bone hangs on that one, since a ragdoll has a single root. */
-int add_part(Skeleton &out, const Part &part, int bone) {
+int add_part(Skeleton &out, std::vector<Join> &joins, const Part &part, int bone) {
     if (part.matrix < 0) {
         return bone;
     }
@@ -79,8 +86,29 @@ int add_part(Skeleton &out, const Part &part, int bone) {
         out.bones.push_back({part.matrix, out.bones.empty() ? -1 : std::max(bone, 0)});
         bone = static_cast<int>(out.bones.size()) - 1;
     }
-    out.matrices.emplace_back(part.matrix, std::max(bone, 0));
+    if (part.type == kJoinPart && part.child >= 0) {
+        joins.push_back({out.matrices.size(), part.child});
+    }
+    out.matrices.push_back({part.matrix, std::max(bone, 0)});
     return bone;
+}
+
+/** Hands every skin join to the bone of its first child. The guest fills the matrix of a join from
+ *  that bone, not from the one the join hangs on. */
+void hand_down(Skeleton &out, uint32_t first, std::span<const Join> joins) {
+    for (const Join &join : joins) {
+        const auto child = read_part(first, join.child);
+        if (!child || child->type != kBonePart) {
+            continue;
+        }
+        for (size_t i = 0; i < out.bones.size(); ++i) {
+            if (out.bones[i].matrix == child->matrix) {
+                Follower &follower = out.matrices[join.follower];
+                follower.bone = static_cast<int>(i);
+                follower.join = true;
+            }
+        }
+    }
 }
 
 /** The guest address of one matrix of an object. */
@@ -162,6 +190,7 @@ std::optional<Skeleton> read_skeleton(uint32_t model) {
     const uint32_t first = model - static_cast<uint32_t>(*parts) * kPartBytes;
     Skeleton out;
     std::vector<Visit> open{{0, -1}};
+    std::vector<Join> joins;
     for (int seen = 0; !open.empty(); ++seen) {
         const Visit at = open.back();
         open.pop_back();
@@ -171,7 +200,7 @@ std::optional<Skeleton> read_skeleton(uint32_t model) {
         if (!part) {
             return {};
         }
-        const int bone = add_part(out, *part, at.bone);
+        const int bone = add_part(out, joins, *part, at.bone);
         if (part->next >= 0) {
             open.push_back({part->next, at.bone});
         }
@@ -182,6 +211,7 @@ std::optional<Skeleton> read_skeleton(uint32_t model) {
     if (out.bones.empty() || out.bones.size() > kMaxBones) {
         return {};
     }
+    hand_down(out, first, joins);
     return out;
 }
 
@@ -227,12 +257,18 @@ void move_bones(uint32_t object, const Skeleton &skeleton,
             moves[i] = then(*undo, *place);
         }
     }
-    for (const auto &[matrix, bone] : skeleton.matrices) {
-        const auto &move = moves[static_cast<size_t>(bone)];
+    for (const auto &[matrix, bone, join] : skeleton.matrices) {
+        const auto index = static_cast<size_t>(bone);
+        const auto &move = moves[index];
         const auto held = move ? read_matrix(object, matrix) : std::nullopt;
-        if (held) {
-            write_matrix(object, matrix, then(*held, *move));
+        if (!held) {
+            continue;
         }
+        Affine moved = then(*held, *move);
+        if (const auto &place = places[index]; join && place) {
+            moved.origin = place->origin;
+        }
+        write_matrix(object, matrix, moved);
     }
 }
 } // namespace dfs::figure

@@ -10,7 +10,6 @@
 #include <cstring>
 #include <optional>
 #include <span>
-#include <utility>
 #include <vector>
 
 extern "C" {
@@ -54,10 +53,16 @@ template <class T> std::optional<T> peek(uint32_t address) {
 struct Bone {
     int matrix = 0, parent = -1;
 };
+/** A matrix and the bone it moves with. A skin join is the guest's copy of the matrix of the bone
+ *  below it, so it stands where that bone stands. */
+struct Follower {
+    int matrix = 0, bone = 0;
+    bool join = false;
+};
 /** The skeleton of a model: its bones, parents first, and the bone each matrix follows. */
 struct Skeleton {
     std::vector<Bone> bones;
-    std::vector<std::pair<int, int>> matrices; // a matrix and the bone it moves with
+    std::vector<Follower> matrices;
 };
 
 /** Reads the skeleton of a model in the order the guest walks its parts. Empty when the tree is not
@@ -68,8 +73,9 @@ std::optional<Affine> read_matrix(uint32_t object, int index);
 /** Where a prop stands in the level. */
 std::optional<Affine> placement(uint32_t prop);
 /** Moves bones of an object to new places in the space of the character. Every matrix moves with
- *  the bone it hangs on, so the skin between two bones follows. A bone without a place stays, and
- *  nothing is written when one bone cannot be read. */
+ *  the bone it follows, so the skin between two bones follows. A skin join takes the new origin of
+ *  its bone, so it never drifts from it. A bone without a place stays, and nothing is written when
+ *  one bone cannot be read. */
 void move_bones(uint32_t object, const Skeleton &skeleton,
                 std::span<const std::optional<Affine>> places);
 } // namespace dfs::figure

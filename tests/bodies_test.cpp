@@ -176,6 +176,124 @@ void many_die() {
     bodies::stop();
 }
 
+/** The pose of one frame of a death: the whole body tumbles about the hips and flies, the chest
+ *  bends and both legs kick apart. Bones keep their lengths. */
+struct Throw {
+    float tumble = 0, bend = 0, kick = 0, fly = 0;
+};
+using Point = std::array<float, 3>;
+/** A rigid motion for row vectors: the three axes and the origin. */
+struct Motion {
+    std::array<Point, 3> axis{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    Point origin{};
+};
+Point carried(const Motion &m, const Point &p) {
+    Point out = m.origin;
+    for (size_t i = 0; i < 3; ++i) {
+        for (size_t k = 0; k < 3; ++k) {
+            out[k] += p[i] * m.axis[i][k];
+        }
+    }
+    return out;
+}
+/** Turns about an axis through a pivot and then applies an outer motion. */
+Motion turned(const Motion &outer, size_t about, float angle, const Point &pivot) {
+    const size_t a = (about + 1) % 3, b = (about + 2) % 3;
+    Motion turn;
+    turn.axis[a][a] = turn.axis[b][b] = std::cos(angle);
+    turn.axis[a][b] = std::sin(angle);
+    turn.axis[b][a] = -std::sin(angle);
+    const Point swung = carried(turn, pivot);
+    for (size_t k = 0; k < 3; ++k) {
+        turn.origin[k] = pivot[k] - swung[k];
+    }
+    Motion out;
+    out.origin = carried(outer, turn.origin);
+    for (size_t i = 0; i < 3; ++i) {
+        const Point tip = carried(outer, turn.axis[i]);
+        for (size_t k = 0; k < 3; ++k) {
+            out.axis[i][k] = tip[k] - outer.origin[k];
+        }
+    }
+    return out;
+}
+/** Rebuilds the matrices of a thrown pose as the guest does, where a skin join is a copy of the
+ *  bone below it, and tells the listener. A stale join is left as the last frame wrote it. */
+void throw_pose(const Throw &t, bool stale_join = false) {
+    Motion body = turned(Motion{}, 0, t.tumble, kPerson[0].place);
+    body.origin[2] += t.fly;
+    const Motion chest = turned(body, 2, t.bend, kPerson[2].place);
+    const Motion left = turned(body, 2, t.kick, kPerson[6].place);
+    const Motion right = turned(body, 2, -t.kick, kPerson[10].place);
+    for (U i = 0; i < kParts; ++i) {
+        const U bone = i == 1 ? 2 : i;
+        // The legs hang on the hips. The chest carries the head and both arms.
+        const bool left_leg = bone == 6 || bone == 7;
+        const Motion &m = bone >= 10 ? right : left_leg ? left : bone >= 2 ? chest : body;
+        const Point at = carried(m, kPerson[bone].place);
+        const auto &[x, y, z] = m.axis;
+        if (i != 1 || !stale_join) {
+            put(kMatrices + i * 64,
+                std::array<float, 16>{x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, z[0], z[1], z[2], 0,
+                                      at[0], at[1], at[2], 1});
+        }
+    }
+    game_body_hooks().posed(kObject, kProp);
+}
+
+/** The farthest a value of the skin join stands from the same value of the chest matrix. */
+float join_gap() {
+    const auto join = get<std::array<float, 16>>(kMatrices + 64);
+    const auto chest = get<std::array<float, 16>>(kMatrices + 2 * 64);
+    float worst = 0;
+    for (size_t i = 0; i < join.size(); ++i) {
+        worst = std::max(worst, std::fabs(join[i] - chest[i]));
+    }
+    return worst;
+}
+
+/** An explosion throws the character in one frame and the death animation flails on while the prop
+ *  is carried away. No bone may leave its parent and no skin join may leave its bone. */
+bool a_blast_stays_whole(MoTechTickRate rate, bool stale_join) {
+    lay_out();
+    bodies::start(rate);
+    for (int i = 0; i < 3; ++i) {
+        throw_pose({});
+        bodies::step();
+    }
+    throw_pose({2.5f, 0.9f, 1.4f, 3.0f});
+    bodies::step();
+    kill();
+    constexpr std::array<std::array<U, 2>, 9> joined = {
+        {{0, 2}, {2, 3}, {2, 4}, {4, 5}, {0, 6}, {6, 7}, {2, 8}, {0, 10}, {10, 11}}};
+    float worst_stretch = 0, worst_reach = 0, worst_join = 0;
+    for (int tick = 0; tick < 400; ++tick) {
+        const float wave = std::sin(0.4f * float(tick));
+        if (tick < 40) {
+            put(kProp + 48, std::array<float, 3>{10.0f + 0.3f * float(tick), kFloor, -4.0f});
+        }
+        throw_pose({2.5f + wave, wave, 1.4f * wave, 3.0f}, stale_join && tick > 0);
+        for (const auto &[a, b] : joined) {
+            const auto &p = kPerson[a].place, &q = kPerson[b].place;
+            const float rest = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+            worst_stretch = std::max(worst_stretch, std::fabs(distance(a, b) - rest));
+        }
+        for (U part = 0; part < kParts; ++part) {
+            for (const float f : get<std::array<float, 16>>(kMatrices + part * 64)) {
+                assert(std::isfinite(f));
+            }
+            worst_reach = std::max(worst_reach, distance(0, part));
+        }
+        worst_join = std::max(worst_join, stale_join ? distance(1, 2) : join_gap());
+        bodies::step();
+    }
+    std::printf("bodies: blast at %.0f Hz%s, joints gave %.3f m, reach %.2f m, join gap %.3f\n",
+                motech_tick_rate_hz(rate), stale_join ? " with a stale join" : "",
+                double(worst_stretch), double(worst_reach), double(worst_join));
+    bodies::stop();
+    return worst_stretch < 0.1f && worst_reach < 1.5f && worst_join < 0.01f;
+}
+
 /** Broken links, addresses outside memory and numbers that are none leave the guest alone. */
 void a_broken_character_is_left_alone() {
     const auto dies_as_before = [](auto &&harm) {
@@ -214,6 +332,13 @@ int main() {
     a_kill_falls_and_rests();
     a_death_replays();
     many_die();
+    bool whole = true;
+    for (const uint32_t hertz : {37u, 60u, 984u}) {
+        const MoTechTickRate rate = {hertz, MOTECH_NS_PER_SECOND};
+        whole = a_blast_stays_whole(rate, false) && whole;
+        whole = a_blast_stays_whole(rate, true) && whole;
+    }
+    assert(whole);
     a_broken_character_is_left_alone();
     g_ram = nullptr;
     std::printf("bodies: every check passed\n");
