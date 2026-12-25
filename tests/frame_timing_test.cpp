@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Frame timing: the display cap never changes the simulation rate, presents stay smooth, spikes are
 // caught, and a real realtime boot of a dump keeps its frame time inside bounds when one is given.
+#include "fakes/fake_gpu.h"
 #include "fakes/report_reader.h"
 #include "fakes/scratch_folder.h"
 #include "renderer/r_public.h"
@@ -12,6 +13,7 @@
 #include "sys/sys_time.h"
 #include "ui/options_store.h"
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -378,6 +380,103 @@ void gpu_time() {
     assert(without.reading == dfs::test::GpuReading::Unavailable);
 }
 
+// The present line of a ring, as its report prints it.
+std::string ring_line(const dfs::sys::FrameRing &ring) {
+    std::FILE *sink = std::tmpfile();
+    assert(sink);
+    ring.report(sink);
+    std::rewind(sink);
+    char line[1024];
+    assert(std::fgets(line, sizeof line, sink));
+    std::fclose(sink);
+    return line;
+}
+
+// A frame or field without a GPU time says unavailable, never zero, and stays out of the
+// percentiles of those that have one, at a 984 Hz and at a 37 Hz cadence.
+void gpu_time_log() {
+    using namespace dfs::sys;
+    FrameRecord record;
+    assert(present_spike_line(record, 1).find(" gpu_ms=unavailable ") != std::string::npos);
+    record.gpu_ns = 1'000;
+    assert(present_spike_line(record, 1).find(" gpu_ms=0.001 ") != std::string::npos);
+    record.gpu_ns = 3'500'000;
+    assert(present_spike_line(record, 1).find(" gpu_ms=3.500 ") != std::string::npos);
+
+    for (const uint64_t rate : {uint64_t(984), uint64_t(37)}) {
+        const uint64_t period = kSecond / rate;
+        for (const uint64_t gpu_ns : {uint64_t(1'000), uint64_t(3'500'000)}) {
+            FrameRing ring;
+            FrameTelemetry fields(period, 0);
+            uint64_t at = kSecond;
+            fields.field({at, 0, 0, 0, 0, 1});
+            // Most frames have no sample, so zeros in their place would take over the median.
+            for (int i = 0; i < 9; ++i) {
+                FrameRecord frame;
+                frame.at_ns = at += period;
+                FieldCost cost;
+                cost.at_ns = at;
+                if (i >= 6) {
+                    frame.gpu_ns = cost.gpu_ns = gpu_ns;
+                    cost.gpu_timer = true;
+                }
+                ring.push(frame);
+                fields.field(cost);
+            }
+            const dfs::test::GpuP99 held = dfs::test::parse_gpu_p99(ring_line(ring).c_str());
+            assert(held.reading == dfs::test::GpuReading::Value);
+            assert(std::fabs(held.ms - double(gpu_ns) / 1e6) < 1e-9);
+            const FrameTelemetry::Window window = fields.steady();
+            assert(window.gpu_timer && window.gpu.p50 == gpu_ns && window.gpu.max == gpu_ns);
+        }
+    }
+    FrameRing untimed;
+    untimed.push({kSecond});
+    assert(dfs::test::parse_gpu_p99(ring_line(untimed).c_str()).reading ==
+           dfs::test::GpuReading::Unavailable);
+}
+
+/** The GPU time the fake device of the presenter reports, none while zero. */
+std::atomic<uint64_t> g_fake_gpu_ns{0};
+
+// A fake GPU whose timer the test sets.
+class TimedDevice final : public dfs::sys::PresentDevice {
+  public:
+    TimedDevice() : api_(fake_.api()) {
+        api_.gpu_time = [](void *, uint64_t *ns) -> int {
+            *ns = g_fake_gpu_ns.load();
+            return *ns ? MOTECH_OK : MOTECH_ERR_NOT_FOUND;
+        };
+    }
+    const MoTechGpuApi &api() override {
+        return api_;
+    }
+
+  private:
+    dfs::test::FakeGpu fake_;
+    MoTechGpuApi api_;
+};
+
+// The presenter thread records a missing sample as none, and a sample as it is.
+void presenter_gpu_time() {
+    using namespace dfs::sys;
+    PresenterThread thread([] { return std::make_unique<TimedDevice>(); });
+    const OverlayFrame overlay{};
+    constexpr uint64_t kSamples[] = {0, 1'000, 3'500'000};
+    size_t shown = 0;
+    for (const uint64_t ns : kSamples) {
+        g_fake_gpu_ns = ns;
+        thread.submit({}, {64, 48}, {}, &overlay);
+        // A second call only runs after the show that came with or before the first.
+        thread.call([] {});
+        thread.call([] {});
+        const FrameRing frames = thread.frames();
+        assert(frames.size() == ++shown);
+        const std::optional<uint64_t> expected = ns ? std::optional(ns) : std::nullopt;
+        assert(frames.at(shown - 1).gpu_ns == expected && thread.gpu_ns() == expected);
+    }
+}
+
 // The timing ring marks an interval past 25 ms, keeps the newest records and holds them in place,
 // so recording never allocates.
 void timing_ring() {
@@ -393,7 +492,7 @@ void timing_ring() {
     assert(ring.push({at += kSlow}) && ring.at(4).interval_ns == kSlow);
     assert(ring.size() == 5 && ring.frames() == 5 && ring.spikes() == 2);
     for (size_t i = 0; i < kFrameRingSize; ++i)
-        assert(!ring.push({at += kShort, 0, 0, 0, uint32_t(i)}));
+        assert(!ring.push({at += kShort, 0, 0, std::nullopt, uint32_t(i)}));
     assert(ring.size() == kFrameRingSize && ring.frames() == kFrameRingSize + 5);
     assert(ring.at(0).draw_calls == 0 && ring.at(kFrameRingSize - 1).draw_calls == 511);
     assert(ring.spikes() == 2);
@@ -775,6 +874,8 @@ int main(int argc, char **argv) {
     (void)argv;
 #endif
     timing_ring();
+    gpu_time_log();
+    presenter_gpu_time();
     desktop_presenter(); // last, since the window lives as long as the process
     std::printf("frame timing ok\n");
     return 0;

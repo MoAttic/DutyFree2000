@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 
 namespace dfs::sys {
 /** One host display. It takes the display the GS names and an overlay, and reports output and
@@ -98,6 +99,10 @@ inline void block_report_signal() {
     (void)pthread_sigmask(SIG_BLOCK, &signals, nullptr);
 #endif
 }
+
+/** The log line of a frame that came late, with the count of late frames so far. A frame without a
+ *  GPU time says unavailable. */
+std::string present_spike_line(const FrameRecord &record, uint64_t spikes);
 
 /** A thread that owns the device. It replays the queued lists on every wake and shows the newest
  *  display it was handed, before any list queued after that hand over. A display no list has drawn

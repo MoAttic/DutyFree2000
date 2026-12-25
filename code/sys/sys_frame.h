@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <vector>
 
 #include "sys_time.h"
@@ -105,10 +106,10 @@ inline constexpr size_t kFrameRingSize = 512;
 
 /** One shown frame. The ring fills the interval from the time of the frame before. */
 struct FrameRecord {
-    uint64_t at_ns = 0;       /**< When the frame was shown. */
-    uint64_t interval_ns = 0; /**< Time since the frame before, zero for the first. */
-    uint64_t work_ns = 0;     /**< Replay and show time of the frame. */
-    uint64_t gpu_ns = 0;      /**< GPU time of the last finished show, zero with no timer. */
+    uint64_t at_ns = 0;             /**< When the frame was shown. */
+    uint64_t interval_ns = 0;       /**< Time since the frame before, zero for the first. */
+    uint64_t work_ns = 0;           /**< Replay and show time of the frame. */
+    std::optional<uint64_t> gpu_ns; /**< GPU time of the last finished show, none without one. */
     uint32_t draw_calls = 0, vertices = 0, state_changes = 0, passes = 0;
 };
 
@@ -207,8 +208,8 @@ class FrameTelemetry {
         FrameStats gs, readout, host; // render split: rasterizing, GS memory readout, host present
         uint64_t hitches = 0;         // intervals longer than one and a half field periods
         uint64_t bursts = 0;          // boundaries that owed more than one field
-        FrameStats gpu;               // GPU time of the present per field
-        bool gpu_timer = false;       // whether any field had a device timer
+        FrameStats gpu;               // GPU time of the present, over the fields that have one
+        bool gpu_timer = false;       // whether any field had a GPU time
     };
     /** Summarizes the startup window. */
     Window startup() const {

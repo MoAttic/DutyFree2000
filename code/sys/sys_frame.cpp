@@ -109,15 +109,22 @@ void FrameRing::report(std::FILE *out) const {
         if (r.interval_ns) {
             intervals.push_back(r.interval_ns);
         }
-        gpu.push_back(r.gpu_ns);
+        if (r.gpu_ns) {
+            gpu.push_back(*r.gpu_ns);
+        }
         calls += r.draw_calls;
     }
-    const FrameStats i = frame_stats(std::move(intervals)), g = frame_stats(std::move(gpu));
+    std::array<char, kGpuTextBytes> gpu_text{"gpu_ms unavailable"};
+    if (!gpu.empty()) {
+        (void)std::snprintf(gpu_text.data(), gpu_text.size(), "gpu_ms p99=%.3f",
+                            to_ms(frame_stats(std::move(gpu)).p99));
+    }
+    const FrameStats i = frame_stats(std::move(intervals));
     (void)std::fprintf(out,
                        "present: frames=%llu spikes=%llu interval_ms p50=%.3f p99=%.3f max=%.3f "
-                       "gpu_ms p99=%.3f draw_calls_per_frame=%llu\n",
+                       "%s draw_calls_per_frame=%llu\n",
                        wide(frames_), wide(spikes_), to_ms(i.p50), to_ms(i.p99), to_ms(i.max),
-                       to_ms(g.p99), wide(size() ? calls / size() : 0));
+                       gpu_text.data(), wide(size() ? calls / size() : 0));
 }
 
 /** See the header: the process wide telemetry totals. */
@@ -167,8 +174,10 @@ FrameTelemetry::Window FrameTelemetry::window(size_t first, size_t last) const {
         gs.push_back(s.gs);
         readout.push_back(s.readout);
         host.push_back(s.host);
-        gpu.push_back(s.gpu);
-        out.gpu_timer = out.gpu_timer || s.gpu_timer;
+        if (s.gpu_timer) {
+            gpu.push_back(s.gpu);
+            out.gpu_timer = true;
+        }
         out.hitches += s.interval * kHitchDenominator > period_ * kHitchNumerator;
         out.bursts += s.owed > 1;
     }
@@ -190,7 +199,7 @@ void FrameTelemetry::report(std::FILE *out) const {
         Window w;
     } windows[] = {{"startup", startup()}, {"steady", steady()}};
     for (const auto &[name, w] : windows) {
-        // A device with no timer reports the word unavailable, never a zero.
+        // A window without a GPU time reports the word unavailable, never a zero.
         std::array<char, kGpuTextBytes> gpu{"gpu_ms unavailable"};
         if (w.gpu_timer) {
             (void)std::snprintf(gpu.data(), gpu.size(), "gpu_ms p50=%.3f p99=%.3f max=%.3f",

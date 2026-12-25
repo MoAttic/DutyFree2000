@@ -527,6 +527,9 @@ namespace {
 /** The least time between two spike lines, so a run of slow frames does not flood the log. */
 constexpr uint64_t kSpikeLogNs = 1'000'000'000;
 constexpr double kNsPerMs = 1e6;
+/** Room for a spike line and for its GPU time. */
+constexpr size_t kSpikeLineBytes = 256;
+constexpr size_t kSpikeGpuBytes = 32;
 
 /** One frame on its way to the presenter thread. */
 struct Frame {
@@ -538,6 +541,22 @@ struct Frame {
     uint64_t lists = 0; /**< The lists queued when the frame was handed over. */
 };
 } // namespace
+
+/** See the header: one spike line. */
+std::string present_spike_line(const FrameRecord &record, uint64_t spikes) {
+    std::array<char, kSpikeGpuBytes> gpu{"unavailable"};
+    if (record.gpu_ns) {
+        (void)std::snprintf(gpu.data(), gpu.size(), "%.3f", double(*record.gpu_ns) / kNsPerMs);
+    }
+    std::array<char, kSpikeLineBytes> line{};
+    (void)std::snprintf(line.data(), line.size(),
+                        "present: spike interval_ms=%.3f work_ms=%.3f gpu_ms=%s "
+                        "draw_calls=%u vertices=%u state_changes=%u passes=%u spikes=%llu\n",
+                        double(record.interval_ns) / kNsPerMs, double(record.work_ns) / kNsPerMs,
+                        gpu.data(), record.draw_calls, record.vertices, record.state_changes,
+                        record.passes, static_cast<unsigned long long>(spikes));
+    return line.data();
+}
 
 /** Everything the two threads share, under one lock that nobody holds across device work. */
 struct PresenterThread::Impl {
@@ -642,31 +661,25 @@ void PresenterThread::Impl::show(PresentDevice &device, Frame &frame) {
     FrameRecord record;
     record.at_ns = end;
     record.work_ns = end - start;
-    record.gpu_ns = gpu.value_or(0);
+    record.gpu_ns = gpu;
     record.draw_calls = uint32_t(now.draw_calls - counted.draw_calls);
     record.vertices = uint32_t(now.vertices - counted.vertices);
     record.state_changes = uint32_t(now.state_changes - counted.state_changes);
     record.passes = uint32_t(now.passes - counted.passes);
     counted = now;
     bool spike = false;
-    uint64_t interval = 0, spikes = 0;
+    uint64_t spikes = 0;
     {
         const std::lock_guard guard(lock);
         gpu_ns = gpu;
         ++shown;
         spike = ring.push(record);
-        interval = ring.at(ring.size() - 1).interval_ns;
+        record.interval_ns = ring.at(ring.size() - 1).interval_ns;
         spikes = ring.spikes();
     }
     if (spike && end - logged_at >= kSpikeLogNs) {
         logged_at = end;
-        (void)std::fprintf(stderr,
-                           "present: spike interval_ms=%.3f work_ms=%.3f gpu_ms=%.3f "
-                           "draw_calls=%u vertices=%u state_changes=%u passes=%u spikes=%llu\n",
-                           double(interval) / kNsPerMs, double(record.work_ns) / kNsPerMs,
-                           double(record.gpu_ns) / kNsPerMs, record.draw_calls, record.vertices,
-                           record.state_changes, record.passes,
-                           static_cast<unsigned long long>(spikes));
+        (void)std::fputs(present_spike_line(record, spikes).c_str(), stderr);
     }
 }
 
