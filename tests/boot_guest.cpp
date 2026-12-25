@@ -7,6 +7,7 @@
 #include "ps2_runtime.h"
 #include "renderer/r_public.h"
 #include "shim.h"
+#include "sys/sys_report.h"
 #include <algorithm>
 #include <cstdio>
 
@@ -93,7 +94,7 @@ static void entry(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
         constexpr uint16_t cross = 1u << 14;
         if (dfs::renderer::display_open() && pad_after(space, true) == cross &&
             pad_after(space, false) == 0)
-            (void)std::fprintf(stderr, "guest: the pad heard the key\n");
+            dfs_write_text(stderr, "guest: the pad heard the key\n");
         return;
     }
     if (ram[4] == '+') {

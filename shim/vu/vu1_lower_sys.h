@@ -3,6 +3,7 @@
 // reads and writes, DIV, SQRT and RSQRT, the R register, MFP and the elementary function unit.
 // Each handler is a template over the environment, which holds the flag snapshots of the pair.
 #pragma once
+#include "sys/sys_report.h"
 #include "vu/vu1_efu.h"
 #include "vu/vu1_lower_int.h"
 #include <cstdio>
@@ -157,8 +158,8 @@ template <class E> inline void lower_efu(E &e, const DecodedPair &p) {
 [[gnu::noinline]] inline void report_unknown(uint32_t lo) {
     static int reported = 0;
     if (reported++ < kReportLimit) {
-        (void)std::fprintf(stderr, "vu1: lower opcode 0x%02x not served (word 0x%08x)\n",
-                           lo >> kOpcShift, lo);
+        dfs_write_text(stderr, "vu1: lower opcode 0x%02x not served (word 0x%08x)\n",
+                       lo >> kOpcShift, lo);
     }
 }
 

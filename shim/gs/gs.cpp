@@ -12,6 +12,7 @@
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
 #include "shim.h"
+#include "sys/sys_report.h"
 #include "sys/sys_watch.h"
 #include <algorithm>
 #include <array>
@@ -1083,17 +1084,17 @@ void walk_gs(dfs::guest::StateIo &io) {
 
 /** Writes the privileged write counts and the register write counts of the report. */
 static void stats_registers(FILE *f) {
-    (void)std::fprintf(f, "gs: privileged writes:");
+    dfs_write_text(f, "gs: privileged writes:");
     for (auto &kv : g_guest.writes) {
-        (void)std::fprintf(f, " %04x x%llu", kv.first, (unsigned long long)kv.second);
+        dfs_write_text(f, " %04x x%llu", kv.first, (unsigned long long)kv.second);
     }
-    (void)std::fprintf(f, "\ngs: register writes:");
+    dfs_write_text(f, "\ngs: register writes:");
     for (unsigned r = 0; r < g_reg_writes.size(); ++r) {
         if (g_reg_writes[r]) {
-            (void)std::fprintf(f, " %02x x%llu", r, (unsigned long long)g_reg_writes[r]);
+            dfs_write_text(f, " %02x x%llu", r, (unsigned long long)g_reg_writes[r]);
         }
     }
-    (void)std::fprintf(f, "\n");
+    dfs_write_text(f, "\n");
 }
 
 /** Writes the report of the GS counters, the display registers and the register write counts. */
@@ -1103,27 +1104,26 @@ void gs_stats(FILE *f) {
         dfs::gs::drain();
     }
     dfs::gs::write_stats(f);
-    (void)std::fprintf(f, "gs raster: image moves %llu bytes in %llu ms\n",
-                       (unsigned long long)g_xfer_bytes,
-                       (unsigned long long)(g_xfer_ns / kNanosPerMilli));
+    dfs_write_text(f, "gs raster: image moves %llu bytes in %llu ms\n",
+                   (unsigned long long)g_xfer_bytes,
+                   (unsigned long long)(g_xfer_ns / kNanosPerMilli));
     draw_report(f);
-    (void)std::fprintf(
-        f,
-        "gs: tags packed %llu reglist %llu image %llu, vertices %llu, prims drawn %llu, "
-        "in %llu out %llu, signals %llu finishes %llu\n",
-        (unsigned long long)g_gif_tags[kGifFlagPacked],
-        (unsigned long long)g_gif_tags[kGifFlagReglist],
-        (unsigned long long)g_gif_tags[kGifFlagImage] +
-            (unsigned long long)g_gif_tags[kGifFlagImageAlt],
-        (unsigned long long)gs_vertices, (unsigned long long)gs_prims_drawn,
-        (unsigned long long)g_transfers_in, (unsigned long long)g_transfers_out,
-        (unsigned long long)g_signals, (unsigned long long)g_finishes);
-    (void)std::fprintf(f,
-                       "gs: pmode %016llx smode2 %016llx dispfb1 %016llx display1 %016llx dispfb2 "
-                       "%016llx display2 %016llx bgcolor %016llx\n",
-                       (unsigned long long)gs_pmode, (unsigned long long)gs_smode2,
-                       (unsigned long long)gs_dispfb[0], (unsigned long long)gs_display[0],
-                       (unsigned long long)gs_dispfb[1], (unsigned long long)gs_display[1],
-                       (unsigned long long)gs_bgcolor);
+    dfs_write_text(f,
+                   "gs: tags packed %llu reglist %llu image %llu, vertices %llu, prims drawn %llu, "
+                   "in %llu out %llu, signals %llu finishes %llu\n",
+                   (unsigned long long)g_gif_tags[kGifFlagPacked],
+                   (unsigned long long)g_gif_tags[kGifFlagReglist],
+                   (unsigned long long)g_gif_tags[kGifFlagImage] +
+                       (unsigned long long)g_gif_tags[kGifFlagImageAlt],
+                   (unsigned long long)gs_vertices, (unsigned long long)gs_prims_drawn,
+                   (unsigned long long)g_transfers_in, (unsigned long long)g_transfers_out,
+                   (unsigned long long)g_signals, (unsigned long long)g_finishes);
+    dfs_write_text(f,
+                   "gs: pmode %016llx smode2 %016llx dispfb1 %016llx display1 %016llx dispfb2 "
+                   "%016llx display2 %016llx bgcolor %016llx\n",
+                   (unsigned long long)gs_pmode, (unsigned long long)gs_smode2,
+                   (unsigned long long)gs_dispfb[0], (unsigned long long)gs_display[0],
+                   (unsigned long long)gs_dispfb[1], (unsigned long long)gs_display[1],
+                   (unsigned long long)gs_bgcolor);
     stats_registers(f);
 }

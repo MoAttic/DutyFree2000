@@ -342,19 +342,19 @@ void a_broken_character_is_left_alone() {
 template <class Step> std::string logged(Step &&step) {
     std::FILE *file = std::tmpfile();
     assert(file);
-    (void)std::fflush(stderr);
+    assert(std::fflush(stderr) == 0);
     const int kept = ::dup(STDERR_FILENO);
     assert(kept >= 0 && ::dup2(::fileno(file), STDERR_FILENO) >= 0);
     step();
-    (void)std::fflush(stderr);
+    assert(std::fflush(stderr) == 0);
     assert(::dup2(kept, STDERR_FILENO) >= 0);
-    (void)::close(kept);
+    assert(::close(kept) == 0);
     assert(std::fseek(file, 0, SEEK_SET) == 0);
     std::array<char, 512> text{};
     const size_t size = std::fread(text.data(), 1, text.size() - 1, file);
-    (void)std::fclose(file);
+    assert(std::fclose(file) == 0);
     std::printf("%s", text.data());
-    (void)std::fflush(stdout); // a failed check after this must not lose the log
+    assert(std::fflush(stdout) == 0); // a failed check after this must not lose the log
     return {text.data(), size};
 }
 

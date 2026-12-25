@@ -2,6 +2,7 @@
 // The GS GPU bridge: the target table, the texture cache and the recorder that turns decoded GS
 // primitives into lists for the device thread. Raster thread only, except the scale.
 #include "r_gs_gpu_bridge.h"
+#include "sys/sys_report.h"
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -968,28 +969,28 @@ const GsGpuCounters &gs_gpu_counters() {
 void gs_gpu_report(std::FILE *out) {
     const GsGpuCounters &c = bridge::instance().counters;
     using U = unsigned long long;
-    (void)std::fprintf(out,
-                       "gs gpu: draws %llu (sprites %llu, triangles %llu, lines %llu) native %llu "
-                       "clears %llu passes %llu lists %llu\n",
-                       U(c.draws), U(c.sprites), U(c.triangles), U(c.points_lines),
-                       U(c.native_draws), U(c.clears), U(c.passes), U(c.lists));
+    dfs_write_text(out,
+                   "gs gpu: draws %llu (sprites %llu, triangles %llu, lines %llu) native %llu "
+                   "clears %llu passes %llu lists %llu\n",
+                   U(c.draws), U(c.sprites), U(c.triangles), U(c.points_lines), U(c.native_draws),
+                   U(c.clears), U(c.passes), U(c.lists));
     const sys::GpuCounters device = sys::gpu_counters();
-    (void)std::fprintf(out,
-                       "gs gpu: draw calls %llu vertices %llu state changes %llu plan hits %llu "
-                       "plan misses %llu\n",
-                       U(device.draw_calls), U(device.vertices), U(device.state_changes),
-                       U(c.plan_hits), U(c.plan_misses));
-    (void)std::fprintf(out,
-                       "gs gpu: uploads %llu (%llu bytes) target uploads %llu copies %llu "
-                       "readbacks %llu bright %llu\n",
-                       U(c.texture_uploads), U(c.texture_bytes), U(c.target_uploads),
-                       U(c.target_copies), U(c.readbacks), U(c.bright));
-    (void)std::fprintf(out,
-                       "gs gpu: unsupported_blend=%llu unsupported_mask=%llu unsupported_date=%llu "
-                       "unsupported_pabe=%llu unsupported_colclamp=%llu unsupported_alias=%llu "
-                       "unsupported_texture=%llu\n",
-                       U(c.unsupported_blend), U(c.unsupported_mask), U(c.unsupported_date),
-                       U(c.unsupported_pabe), U(c.unsupported_colclamp), U(c.unsupported_alias),
-                       U(c.unsupported_texture));
+    dfs_write_text(out,
+                   "gs gpu: draw calls %llu vertices %llu state changes %llu plan hits %llu "
+                   "plan misses %llu\n",
+                   U(device.draw_calls), U(device.vertices), U(device.state_changes),
+                   U(c.plan_hits), U(c.plan_misses));
+    dfs_write_text(out,
+                   "gs gpu: uploads %llu (%llu bytes) target uploads %llu copies %llu "
+                   "readbacks %llu bright %llu\n",
+                   U(c.texture_uploads), U(c.texture_bytes), U(c.target_uploads),
+                   U(c.target_copies), U(c.readbacks), U(c.bright));
+    dfs_write_text(out,
+                   "gs gpu: unsupported_blend=%llu unsupported_mask=%llu unsupported_date=%llu "
+                   "unsupported_pabe=%llu unsupported_colclamp=%llu unsupported_alias=%llu "
+                   "unsupported_texture=%llu\n",
+                   U(c.unsupported_blend), U(c.unsupported_mask), U(c.unsupported_date),
+                   U(c.unsupported_pabe), U(c.unsupported_colclamp), U(c.unsupported_alias),
+                   U(c.unsupported_texture));
 }
 } // namespace dfs::renderer

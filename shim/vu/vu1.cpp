@@ -33,6 +33,10 @@ VU1 *vu1_get() {
 #include "ee/guest_parts.h"
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_report.h"
+extern "C" {
+#include <motech/text.h>
+}
 
 namespace {
 constexpr std::size_t kMicroBytes = 16384;
@@ -88,26 +92,31 @@ bool capture_begin(const VU1 *v, uint32_t pc, const char *capdir) {
     return true;
 }
 
-/** Write the bytes of one capture file, and drop the file silently when it cannot be opened. */
+/** Write the bytes of one capture file, and name a file that cannot be written. */
 void write_capture_file(const std::string &path, const uint8_t *first, std::size_t first_size,
                         const uint8_t *second, std::size_t second_size) {
     FILE *f = std::fopen(path.c_str(), "wb");
-    if (!f) {
-        return;
+    bool written = f && std::fwrite(first, 1, first_size, f) == first_size;
+    if (written && second_size) {
+        written = std::fwrite(second, 1, second_size, f) == second_size;
     }
-    (void)std::fwrite(first, 1, first_size, f);
-    if (second_size) {
-        (void)std::fwrite(second, 1, second_size, f);
+    if (f && std::fclose(f) != 0) {
+        written = false;
     }
-    (void)std::fclose(f);
+    if (!written) {
+        dfs_write_text(stderr, "vu1: cannot write the capture %s\n", path.c_str());
+    }
 }
 
 /** Write the capture files of the run that just ended: the inputs and then the outputs. */
 void capture_end(const VU1 *v, uint32_t pc, const char *capdir) {
     g_kick_logging = false;
     char path[kCapturePathBytes];
-    (void)std::snprintf(path, sizeof path, "%s/vu1_%016llx_%u", capdir,
-                        static_cast<unsigned long long>(g_micro_hash), pc);
+    if (motech_text_format(path, sizeof path, "%s/vu1_%016llx_%u", capdir,
+                           static_cast<unsigned long long>(g_micro_hash), pc) != MOTECH_OK) {
+        dfs_write_text(stderr, "vu1: the capture folder name is too long: %s\n", capdir);
+        return;
+    }
     write_capture_file(std::string(path) + ".in", g_capture_pre.data(), g_capture_pre.size(),
                        nullptr, 0);
     write_capture_file(std::string(path) + ".out", v->data, sizeof v->data, g_kick_log.data(),
@@ -118,7 +127,7 @@ void capture_end(const VU1 *v, uint32_t pc, const char *capdir) {
 void report_limit_hit(uint32_t pc) {
     static int reports = 0;
     if (reports++ < kLimitReports) {
-        (void)std::fprintf(stderr, "vu1: program at %u ran past the pair limit\n", pc);
+        dfs_write_text(stderr, "vu1: program at %u ran past the pair limit\n", pc);
     }
 }
 
@@ -205,14 +214,14 @@ void vu1_xgkick(const uint8_t *data, uint32_t qa) {
 }
 
 void vu1_report(FILE *f) {
-    (void)std::fprintf(f, "vu1: pairs %llu xgkicks %llu, programs run (hash entry count):",
-                       static_cast<unsigned long long>(g_vu.instructions),
-                       static_cast<unsigned long long>(g_vu.kicks));
+    dfs_write_text(f, "vu1: pairs %llu xgkicks %llu, programs run (hash entry count):",
+                   static_cast<unsigned long long>(g_vu.instructions),
+                   static_cast<unsigned long long>(g_vu.kicks));
     for (const auto &kv : g_programs) {
-        (void)std::fprintf(f, " %016llx@%u x%llu", static_cast<unsigned long long>(kv.first.first),
-                           kv.first.second, static_cast<unsigned long long>(kv.second));
+        dfs_write_text(f, " %016llx@%u x%llu", static_cast<unsigned long long>(kv.first.first),
+                       kv.first.second, static_cast<unsigned long long>(kv.second));
     }
-    (void)std::fprintf(f, "\n");
+    dfs_write_text(f, "\n");
 }
 #endif
 

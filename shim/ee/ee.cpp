@@ -12,6 +12,7 @@
 #include "ps2_syscalls.h"
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_report.h"
 #include "sys/sys_time.h"
 #include <cctype>
 #include <climits>
@@ -21,6 +22,9 @@
 #include <map>
 #include <string>
 #include <vector>
+extern "C" {
+#include <motech/text.h>
+}
 
 extern PS2Runtime::RecompiledFunction g_ps2RecompiledFunctionTable[];
 
@@ -80,7 +84,10 @@ void shim_load_names(const char *path) {
             g_sysnames[n] = name;
         }
     }
-    (void)std::fclose(f);
+    const bool failed = std::ferror(f) != 0;
+    if (std::fclose(f) != 0 || failed) {
+        dfs_write_text(stderr, "cannot read %s\n", path);
+    }
 }
 
 /** Writes the table of register window accesses to a tab separated file. */
@@ -89,13 +96,16 @@ void shim_dump_trace(const char *path) {
     if (!f) {
         return;
     }
-    (void)std::fprintf(f, "address\twidth\taccess\tcount\tfirst_pc\n");
+    dfs_write_text(f, "address\twidth\taccess\tcount\tfirst_pc\n");
     for (auto &kv : g_win) {
-        (void)std::fprintf(f, "0x%08x\t%d\t%s\t%llu\t0x%08x\n", kv.first.first,
-                           kv.first.second >> 1, (kv.first.second & 1) ? "w" : "r",
-                           (unsigned long long)kv.second.n, kv.second.first_pc);
+        dfs_write_text(f, "0x%08x\t%d\t%s\t%llu\t0x%08x\n", kv.first.first, kv.first.second >> 1,
+                       (kv.first.second & 1) ? "w" : "r", (unsigned long long)kv.second.n,
+                       kv.second.first_pc);
     }
-    (void)std::fclose(f);
+    const bool failed = std::ferror(f) != 0;
+    if (std::fclose(f) != 0 || failed) {
+        dfs_write_text(stderr, "cannot write %s\n", path);
+    }
 }
 
 /** Sets how many checkpoints a run may take before it stops. */
@@ -112,20 +122,20 @@ void shim_set_calltrace(const char *p, unsigned long long n) {
 /** Prints the state of the run: recent calls, trap counts and the device counters. */
 void shim_report(FILE *f) {
     if (g_rt && g_rt->interpretedPC) {
-        (void)std::fprintf(f, "interpreter: branch 0x%08x, %llu promoted calls\n",
-                           g_rt->interpretedPC, (unsigned long long)g_rt->nativeCalls);
+        dfs_write_text(f, "interpreter: branch 0x%08x, %llu promoted calls\n", g_rt->interpretedPC,
+                       (unsigned long long)g_rt->nativeCalls);
     }
     sound_log_state("report");
-    (void)std::fprintf(f, "recent calls:");
+    dfs_write_text(f, "recent calls:");
     for (int i = 0; i < kRingSlots; ++i) {
-        (void)std::fprintf(f, " %x", g_ring[(g_ringi + (uint32_t)i) & kRingMask]);
+        dfs_write_text(f, " %x", g_ring[(g_ringi + (uint32_t)i) & kRingMask]);
     }
-    (void)std::fprintf(f, "\n");
-    (void)std::fprintf(f, "traps:");
+    dfs_write_text(f, "\n");
+    dfs_write_text(f, "traps:");
     for (auto &kv : g_trapcount) {
-        (void)std::fprintf(f, " %s x%llu", kv.first.c_str(), (unsigned long long)kv.second);
+        dfs_write_text(f, " %s x%llu", kv.first.c_str(), (unsigned long long)kv.second);
     }
-    (void)std::fprintf(f, "\n");
+    dfs_write_text(f, "\n");
     gs_stats(f);
     vif_stats(f);
     vu1_report(f);
@@ -133,9 +143,9 @@ void shim_report(FILE *f) {
 
 /** Stops the run with the boot-missing line, the access table and the state report. */
 [[noreturn]] void shim_missing(const std::string &what) {
-    (void)std::fprintf(stderr, "boot-missing: %s (pc 0x%08x, %llu guest calls, %llu traps)\n",
-                       what.c_str(), g_lastpc, g_rt ? (unsigned long long)g_rt->guestCalls : 0ull,
-                       g_rt ? (unsigned long long)g_rt->syscalls : 0ull);
+    dfs_write_text(stderr, "boot-missing: %s (pc 0x%08x, %llu guest calls, %llu traps)\n",
+                   what.c_str(), g_lastpc, g_rt ? (unsigned long long)g_rt->guestCalls : 0ull,
+                   g_rt ? (unsigned long long)g_rt->syscalls : 0ull);
     shim_dump_trace(kTraceFile);
     shim_report(stderr);
     std::exit(kExitBootMissing);
@@ -206,7 +216,7 @@ uint64_t shim_work_ns() {
 /** Counts one checkpoint and stops the run when the limit is passed. */
 bool PS2Runtime::eeCheckpointDue() {
     if (++g_checkpoints > g_limit) {
-        (void)std::fprintf(
+        dfs_write_text(
             stderr,
             "boot-limit: %llu checkpoints, %llu guest calls, %llu traps, last pc 0x%08x, "
             "%llu vsyncs\n",
@@ -237,10 +247,9 @@ void trace_call(uint32_t target) {
     g_lastpc = target;
     g_ring[g_ringi++ & kRingMask] = target;
     if (g_calltrace && g_calltrace_n) {
-        (void)std::fprintf(g_calltrace, "%llu %08x\n", (unsigned long long)k_vblank_count(),
-                           target);
-        if (--g_calltrace_n == 0) {
-            (void)std::fflush(g_calltrace);
+        dfs_write_text(g_calltrace, "%llu %08x\n", (unsigned long long)k_vblank_count(), target);
+        if (--g_calltrace_n == 0 && std::fflush(g_calltrace) != 0) {
+            std::perror("cannot write the call trace");
         }
     }
 }
@@ -267,7 +276,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const Gues
     auto fn = native ? native : table_function(t);
     if (!fn) {
         char b[kShortMessageBytes];
-        (void)std::snprintf(b, sizeof b, "no function at 0x%08x", t);
+        motech_text_message(b, sizeof b, "no function at 0x%08x", t);
         missing(ctx, b);
     }
     if (native) {
@@ -286,9 +295,9 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const Gues
     while (!native && at_resume_label(ctx, entry_ra, fn)) {
         static int nr = 0;
         if (nr++ < 1) {
-            (void)std::fprintf(stderr,
-                               "run: a self recursive call of function 0x%08x resumed at 0x%08x\n",
-                               t, ctx->pc);
+            dfs_write_text(stderr,
+                           "run: a self recursive call of function 0x%08x resumed at 0x%08x\n", t,
+                           ctx->pc);
         }
         fn(ram, ctx, this);
     }
@@ -308,7 +317,7 @@ void PS2Runtime::SignalException(R5900Context *c, PS2Exception e) {
 /** Stops the run on a VU0 microprogram, which the shim does not run. */
 void PS2Runtime::executeVU0Microprogram(uint8_t *, R5900Context *c, uint32_t a) {
     char b[kShortMessageBytes];
-    (void)std::snprintf(b, sizeof b, "vu0 microprogram 0x%x", a);
+    motech_text_message(b, sizeof b, "vu0 microprogram 0x%x", a);
     missing(c, b);
 }
 
@@ -358,10 +367,13 @@ void deci2_send(R5900Context *c, uint32_t block) {
     uint32_t len = deci2_arg(block, 2);
     const char *t = (const char *)(g_ram + (deci2_arg(block, 1) & kGuestPhysMask));
     if (len > kDeci2HeaderBytes) {
-        (void)std::fprintf(stderr, "tty: ");
-        (void)std::fwrite(t + kDeci2HeaderBytes, 1, len - kDeci2HeaderBytes, stderr);
+        dfs_write_text(stderr, "tty: ");
+        const size_t body = len - kDeci2HeaderBytes;
+        if (std::fwrite(t + kDeci2HeaderBytes, 1, body, stderr) != body) {
+            std::perror("cannot write the tty text");
+        }
         if (t[len - 1] != '\n') {
-            (void)std::fputc('\n', stderr);
+            dfs_write_text(stderr, "\n");
         }
     }
     setv0(c, len);
@@ -382,8 +394,8 @@ void trap_deci2(R5900Context *c) {
     } else if (fn == kDeci2Send) {
         deci2_send(c, block);
     } else if (fn == kDeci2Print) {
-        (void)std::fprintf(stderr, "tty: %s\n",
-                           (const char *)(g_ram + (deci2_arg(block, 0) & kGuestPhysMask)));
+        dfs_write_text(stderr, "tty: %s\n",
+                       (const char *)(g_ram + (deci2_arg(block, 0) & kGuestPhysMask)));
         setv0(c, 0);
     } else {
         setv0(c, 0);
@@ -433,7 +445,7 @@ void trap_setup_heap(R5900Context *c) {
 
 /** Ends the run cleanly when the program calls Exit. */
 void trap_exit(R5900Context *) {
-    (void)std::fprintf(stderr, "boot: the program called Exit\n");
+    dfs_write_text(stderr, "boot: the program called Exit\n");
     shim_dump_trace(kTraceFile);
     shim_report(stderr);
     std::exit(0);
@@ -497,7 +509,7 @@ static void kernel_trap(int n, R5900Context *c) {
         return;
     }
     char b[kMessageBytes];
-    (void)std::snprintf(b, sizeof b, "syscall %d %s", n, name.c_str());
+    motech_text_message(b, sizeof b, "syscall %d %s", n, name.c_str());
     missing(c, b);
 }
 
@@ -577,7 +589,7 @@ void sceSifBindRpc(uint8_t *ram, R5900Context *c, PS2Runtime *) {
     }
     uint32_t server = kRpcServerBase + (uint32_t)idx;
     std::memcpy(ram + client + kRpcServerOffset, &server, kWordBytes);
-    (void)std::fprintf(stderr, "rpc: bind id 0x%08x\n", id);
+    dfs_write_text(stderr, "rpc: bind id 0x%08x\n", id);
     setv0(c, 0);
 }
 
@@ -598,8 +610,8 @@ void sceSifSendCmd(uint8_t *, R5900Context *c, PS2Runtime *) {
 /** Answers a module load with a fresh id. The IOP module is not run. Its server is a part of
  *  the shim (RECOMP.md, group two). */
 void sceSifLoadModule(uint8_t *ram, R5900Context *c, PS2Runtime *) {
-    (void)std::fprintf(stderr, "iop: load module %s\n",
-                       (const char *)(ram + (gpr(c, kRegA0) & kGuestPhysMask)));
+    dfs_write_text(stderr, "iop: load module %s\n",
+                   (const char *)(ram + (gpr(c, kRegA0) & kGuestPhysMask)));
     setv0(c, g_next_module++);
 }
 
@@ -614,7 +626,7 @@ void sceSifCallRpc(uint8_t *ram, R5900Context *c, PS2Runtime *rt) {
     std::memcpy(&endarg, ram + (gpr(c, kRegSp) & kGuestPhysMask), kWordBytes);
     setv0(c, 0);
     if (dfs::sys::diagnostics().rpc_log) {
-        (void)std::fprintf(
+        dfs_write_text(
             stderr,
             "rpc: call id 0x%08x fn %u mode %u send 0x%x/%u recv 0x%x/%u end 0x%x arg 0x%x\n", id,
             gpr(c, kRegA1), gpr(c, kRegA2), gpr(c, kRegA3), gpr(c, kRegT0), gpr(c, kRegT1),
@@ -698,9 +710,9 @@ int game_export_t::boot(uint8_t *rdram, uint32_t entry, const GuestDriver &drive
     ctx.pc = entry;
     uint32_t t = phys(entry);
     if (!in_function_table(t)) {
-        (void)std::fprintf(
-            stderr, "boot-missing: entry 0x%08x outside function table [0x%08x, 0x%08x)\n", entry,
-            g_ps2RecompiledFunctionTableBase, g_ps2RecompiledFunctionTableEnd);
+        dfs_write_text(stderr,
+                       "boot-missing: entry 0x%08x outside function table [0x%08x, 0x%08x)\n",
+                       entry, g_ps2RecompiledFunctionTableBase, g_ps2RecompiledFunctionTableEnd);
         return 1;
     }
     auto fn = game_promote_lookup(t);
@@ -708,7 +720,7 @@ int game_export_t::boot(uint8_t *rdram, uint32_t entry, const GuestDriver &drive
         fn = table_function(t);
     }
     if (!fn) {
-        (void)std::fprintf(stderr, "boot-missing: no function at entry 0x%08x\n", entry);
+        dfs_write_text(stderr, "boot-missing: no function at entry 0x%08x\n", entry);
         return 1;
     }
     PS2Runtime rt(host);

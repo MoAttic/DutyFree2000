@@ -4,10 +4,12 @@
 #include "g_public.h"
 #include "qcommon/com_demo.h"
 #include "sys/sys_public.h"
+#include "sys/sys_report.h"
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -17,9 +19,13 @@ namespace dfs::demos {
 namespace {
 /** Reads the number of a demo cvar, which its rule has checked. */
 uint32_t number(const Engine &engine, const char *name) {
-    const std::string_view text(engine.get(name));
+    const char *text = engine.get(name);
     uint32_t value = 0;
-    (void)std::from_chars(text.data(), text.data() + text.size(), value);
+    const char *end = text + std::strlen(text);
+    const auto read = std::from_chars(text, end, value);
+    if (read.ec != std::errc{} || read.ptr != end) {
+        throw std::runtime_error(std::string(name) + " is not a number: " + text);
+    }
     return value;
 }
 
@@ -44,7 +50,7 @@ void finish_recording() {
     try {
         game_finish_demo_recording();
     } catch (const std::exception &error) {
-        (void)std::fprintf(stderr, "demo: %s\n", error.what());
+        dfs_write_text(stderr, "demo: %s\n", error.what());
     }
 }
 
@@ -61,8 +67,8 @@ std::function<void(const std::string &)> recorder(const Engine &engine,
     std::filesystem::create_directories(file.parent_path());
     return [file](const std::string &bytes) {
         const bool written = sys::write_atomic(file, bytes);
-        (void)std::fprintf(stderr, written ? "demo: recorded %s\n" : "demo: cannot write %s\n",
-                           file.string().c_str());
+        dfs_write_text(stderr, written ? "demo: recorded %s\n" : "demo: cannot write %s\n",
+                       file.string().c_str());
     };
 }
 } // namespace
@@ -92,7 +98,7 @@ void install(const Engine &engine, const std::filesystem::path &user_root,
         if (play != 0 || record != 0) {
             throw std::runtime_error("Demo cvars need sim_tier 0 and net_mode 0");
         }
-        (void)std::fprintf(stderr, "demo: a match plays the disc demos only\n");
+        dfs_write_text(stderr, "demo: a match plays the disc demos only\n");
         return;
     }
     if (play > DemoLibrary::kDiscDemos && !std::ranges::binary_search(library->found(), play)) {

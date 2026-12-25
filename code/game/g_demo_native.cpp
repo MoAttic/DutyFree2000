@@ -8,6 +8,7 @@
 extern "C" {
 #include "g_session.h"
 }
+#include "sys/sys_report.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
@@ -121,7 +122,7 @@ void flush_recording() {
  *  as playback keeps the file. */
 void start_recording(Call &c, const DemoSymbols &at) {
     if (c.word(at.curgameparms) != 1) {
-        (void)std::fprintf(stderr, "demo: only a level of one player is recorded\n");
+        dfs_write_text(stderr, "demo: only a level of one player is recorded\n");
         return;
     }
     const uint32_t profile =

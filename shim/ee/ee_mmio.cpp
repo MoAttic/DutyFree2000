@@ -6,6 +6,7 @@
 #include "ps2_stubs.h"
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_report.h"
 #include "sys/sys_time.h"
 #include <cstdio>
 #include <cstdlib>
@@ -217,7 +218,7 @@ static void dma_start(int ch) {
     // IPU, SIF and the rest: the transfer is taken as done
     static int logged = 0;
     if (logged++ < kMaxUnservedDmaLogs) {
-        (void)std::fprintf(stderr, "dma: channel %d started, taken as done (not served)\n", ch);
+        dfs_write_text(stderr, "dma: channel %d started, taken as done (not served)\n", ch);
     }
     g_ch[ch].qwc = 0;
     dma_done(ch);
@@ -415,7 +416,7 @@ void write_serial(uint64_t v) {
     static std::string line;
     char ch = (char)(v & kByteMask);
     if (ch == '\n') {
-        (void)std::fprintf(stderr, "serial: %s\n", line.c_str());
+        dfs_write_text(stderr, "serial: %s\n", line.c_str());
         line.clear();
     } else if (ch != '\r') {
         line += ch;

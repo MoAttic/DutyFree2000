@@ -4,6 +4,7 @@
 // cannot open a GL context reports the test as skipped, never as a pass.
 #include "dfs_check.h"
 #include "sys/sys_gpu.h"
+#include "sys/sys_report.h"
 #include <SDL3/SDL.h>
 #include <cstdio>
 
@@ -102,8 +103,7 @@ void check_profile(Window &w) {
     const MoTechConformanceGpu stage = {&api, set_output, &w};
     MoTechConformance report;
     motech_conformance_init(
-        &report, [](void *, const char *line) { (void)std::fprintf(stderr, "%s\n", line); },
-        nullptr);
+        &report, [](void *, const char *line) { dfs_write_text(stderr, "%s\n", line); }, nullptr);
     CHECK(motech_conformance_gpu(&report, &stage) == MOTECH_OK);
     for (const MoTechConformanceGpuSize &size : kSizes) {
         CHECK(motech_conformance_gpu_size(&report, &stage, &size) == MOTECH_OK);

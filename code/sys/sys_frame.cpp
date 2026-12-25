@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_frame.h"
+#include "sys_report.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+extern "C" {
+#include <motech/text.h>
+}
 
 namespace dfs::sys {
 namespace {
@@ -77,16 +81,16 @@ void FrameProfile::report(std::FILE *out, const char *label) const {
         elapsed += v;
     }
     const double rate = elapsed ? double(intervals_.size()) * kNsPerSecondF / double(elapsed) : 0.0;
-    (void)std::fprintf(
-        out,
-        "frames: %s n=%zu rate_hz=%.2f interval_us p50=%llu p95=%llu p99=%llu max=%llu "
-        "spikes=%llu jitter=%.0f "
-        "work_us p50=%llu p95=%llu p99=%llu max=%llu\n",
-        label, frames(), rate, wide(i.p50 / kNsPerMicrosecond), wide(i.p95 / kNsPerMicrosecond),
-        wide(i.p99 / kNsPerMicrosecond), wide(i.max / kNsPerMicrosecond), wide(i.spikes),
-        i.jitter_ns / kNsPerMicrosecondF, wide(w.p50 / kNsPerMicrosecond),
-        wide(w.p95 / kNsPerMicrosecond), wide(w.p99 / kNsPerMicrosecond),
-        wide(w.max / kNsPerMicrosecond));
+    dfs_write_text(out,
+                   "frames: %s n=%zu rate_hz=%.2f interval_us p50=%llu p95=%llu p99=%llu max=%llu "
+                   "spikes=%llu jitter=%.0f "
+                   "work_us p50=%llu p95=%llu p99=%llu max=%llu\n",
+                   label, frames(), rate, wide(i.p50 / kNsPerMicrosecond),
+                   wide(i.p95 / kNsPerMicrosecond), wide(i.p99 / kNsPerMicrosecond),
+                   wide(i.max / kNsPerMicrosecond), wide(i.spikes),
+                   i.jitter_ns / kNsPerMicrosecondF, wide(w.p50 / kNsPerMicrosecond),
+                   wide(w.p95 / kNsPerMicrosecond), wide(w.p99 / kNsPerMicrosecond),
+                   wide(w.max / kNsPerMicrosecond));
 }
 
 /** See the header: fills the interval and takes the oldest slot. */
@@ -116,15 +120,15 @@ void FrameRing::report(std::FILE *out) const {
     }
     std::array<char, kGpuTextBytes> gpu_text{"gpu_ms unavailable"};
     if (!gpu.empty()) {
-        (void)std::snprintf(gpu_text.data(), gpu_text.size(), "gpu_ms p99=%.3f",
+        motech_text_message(gpu_text.data(), gpu_text.size(), "gpu_ms p99=%.3f",
                             to_ms(frame_stats(std::move(gpu)).p99));
     }
     const FrameStats i = frame_stats(std::move(intervals));
-    (void)std::fprintf(out,
-                       "present: frames=%llu spikes=%llu interval_ms p50=%.3f p99=%.3f max=%.3f "
-                       "%s draw_calls_per_frame=%llu\n",
-                       wide(frames_), wide(spikes_), to_ms(i.p50), to_ms(i.p99), to_ms(i.max),
-                       gpu_text.data(), wide(size() ? calls / size() : 0));
+    dfs_write_text(out,
+                   "present: frames=%llu spikes=%llu interval_ms p50=%.3f p99=%.3f max=%.3f "
+                   "%s draw_calls_per_frame=%llu\n",
+                   wide(frames_), wide(spikes_), to_ms(i.p50), to_ms(i.p99), to_ms(i.max),
+                   gpu_text.data(), wide(size() ? calls / size() : 0));
 }
 
 /** See the header: the process wide telemetry totals. */
@@ -202,10 +206,10 @@ void FrameTelemetry::report(std::FILE *out) const {
         // A window without a GPU time reports the word unavailable, never a zero.
         std::array<char, kGpuTextBytes> gpu{"gpu_ms unavailable"};
         if (w.gpu_timer) {
-            (void)std::snprintf(gpu.data(), gpu.size(), "gpu_ms p50=%.3f p99=%.3f max=%.3f",
+            motech_text_message(gpu.data(), gpu.size(), "gpu_ms p50=%.3f p99=%.3f max=%.3f",
                                 to_ms(w.gpu.p50), to_ms(w.gpu.p99), to_ms(w.gpu.max));
         }
-        (void)std::fprintf(
+        dfs_write_text(
             out,
             "telemetry: window=%s fields=%zu worst_cpu_ms=%.3f p99_cpu_ms=%.3f p50_cpu_ms=%.3f "
             "worst_render_ms=%.3f p99_render_ms=%.3f p50_render_ms=%.3f worst_frame_ms=%.3f "

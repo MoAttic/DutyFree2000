@@ -10,6 +10,7 @@ extern "C" {
 }
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_report.h"
 #include "vu/vu0_lib.h"
 #include <algorithm>
 #include <array>
@@ -20,6 +21,9 @@ extern "C" {
 #include <stdexcept>
 #include <string_view>
 #include <vector>
+extern "C" {
+#include <motech/text.h>
+}
 
 #ifndef __ANDROID__
 #include "editions.h"
@@ -332,8 +336,8 @@ const Edition *find_bootable(const fs::path &candidate) {
         // An older or incomplete install never boots. The search moves on and the player is asked
         // to supply the disc again. Saves and settings stay where they are.
         if (auto check = dfs::check_pack(candidate); check.state != dfs::PackState::Ready) {
-            (void)std::fprintf(stderr, "DutyFree2000: %s (%s)\n",
-                               dfs::pack_prompt(check.state).c_str(), candidate.string().c_str());
+            dfs_write_text(stderr, "DutyFree2000: %s (%s)\n", dfs::pack_prompt(check.state).c_str(),
+                           candidate.string().c_str());
             return nullptr;
         }
         return &edition;
@@ -361,12 +365,12 @@ std::optional<int> boot_candidate(char *program, int (*boot)(const dfs::Launch &
 /** Tells the player where to put the disc data and returns the exit status for no data. */
 int no_data_exit(const fs::path &target) {
     std::string where = !target.empty() ? target.string() : "~/.local/share/dutyfree2000";
-    (void)std::fprintf(stderr,
-                       "DutyFree2000: no TimeSplitters disc data found.\n"
-                       "Place a legally acquired TimeSplitters disc image (.chd, .iso, or .bin) or "
-                       "extracted disc files in %s, "
-                       "pass --disc <path>, or set DUTYFREE2000_DISC.\n",
-                       where.c_str());
+    dfs_write_text(stderr,
+                   "DutyFree2000: no TimeSplitters disc data found.\n"
+                   "Place a legally acquired TimeSplitters disc image (.chd, .iso, or .bin) or "
+                   "extracted disc files in %s, "
+                   "pass --disc <path>, or set DUTYFREE2000_DISC.\n",
+                   where.c_str());
     return kNoDataExit;
 }
 
@@ -374,7 +378,7 @@ int no_data_exit(const fs::path &target) {
 /** Copies text into a caller buffer when the caller gave one. */
 void copy_text(char *out, size_t cap, const char *text) {
     if (out && cap > 0) {
-        (void)std::snprintf(out, cap, "%s", text);
+        motech_text_message(out, cap, "%s", text);
     }
 }
 
@@ -419,8 +423,8 @@ fs::path extraction_target(const char *stage, const char *edition) {
 void extract_media(const char *source, const char *stage, const char *edition,
                    ShimmyProgressFn report, void *data) {
     const fs::path target = extraction_target(stage, edition);
-    (void)std::fprintf(stderr, "DutyFree2000: extracting %s into %s...\n",
-                       fs::path(source).filename().string().c_str(), target.string().c_str());
+    dfs_write_text(stderr, "DutyFree2000: extracting %s into %s...\n",
+                   fs::path(source).filename().string().c_str(), target.string().c_str());
     installer::extract(
         source, stage,
         [&](int value, const std::string &step) {
@@ -497,8 +501,13 @@ bool assets_ready(const char *, char *ready_dir, size_t cap, void *userdata) {
     const auto &options = *static_cast<const StandaloneOptions *>(userdata);
     for (const auto &candidate : standalone_search_dirs(options)) {
         if (find_bootable(candidate)) {
-            (void)std::snprintf(ready_dir, cap, "%s", candidate.string().c_str());
-            return true;
+            const std::string name = candidate.string();
+            if (motech_text_format(ready_dir, cap, "%s", name.c_str()) == MOTECH_OK) {
+                return true;
+            }
+            dfs_write_text(stderr, "DutyFree2000: the data folder name is too long: %s\n",
+                           name.c_str());
+            return false;
         }
     }
     return false;
@@ -545,8 +554,8 @@ int boot_ready(char *program, int (*boot)(const dfs::Launch &),
     if (auto rc = boot_candidate(program, boot, result.ready_dir)) {
         return *rc;
     }
-    (void)std::fprintf(stderr, "DutyFree2000: the disc data in %s has no boot image.\n",
-                       result.ready_dir);
+    dfs_write_text(stderr, "DutyFree2000: the disc data in %s has no boot image.\n",
+                   result.ready_dir);
     return 1;
 }
 
@@ -555,7 +564,7 @@ int first_run_error(const ShimmyFirstRunResult &result, const DataRoot &data) {
     if (!result.root[0]) {
         return no_data_exit(data.path);
     }
-    (void)std::fprintf(stderr, "DutyFree2000: %s\n", result.err);
+    dfs_write_text(stderr, "DutyFree2000: %s\n", result.err);
     return 1;
 }
 

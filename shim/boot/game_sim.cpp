@@ -295,7 +295,11 @@ void run_tick() {
 unsigned number(const Engine &engine, const char *name) {
     const char *text = engine.get(name);
     unsigned value = 0;
-    (void)std::from_chars(text, text + std::strlen(text), value);
+    const char *end = text + std::strlen(text);
+    const auto read = std::from_chars(text, end, value);
+    if (read.ec != std::errc{} || read.ptr != end) {
+        throw std::runtime_error(std::string(name) + " is not a number: " + text);
+    }
     return value;
 }
 

@@ -22,6 +22,7 @@ extern "C" {
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_presenter.h"
+#include "sys/sys_report.h"
 #include "sys/sys_telemetry.h"
 #include "sys/sys_time.h"
 #include "sys/sys_watch.h"
@@ -252,7 +253,7 @@ static dfs::renderer::ReturnToParent guest_options_page(OptionsContext context) 
 static std::shared_ptr<dfs::Engine> open_engine() {
     const auto root = dfs::sys::preferences();
     if (root.empty()) {
-        (void)std::fprintf(stderr, "Settings directory is unavailable\n");
+        dfs_write_text(stderr, "Settings directory is unavailable\n");
         return nullptr;
     }
     return std::make_shared<dfs::Engine>(root / dfs::user_dir_name);
@@ -263,7 +264,7 @@ static std::shared_ptr<dfs::Engine> open_engine() {
 static bool install_diagnostics(const std::shared_ptr<dfs::Engine> &engine) {
     OptionsStore store(engine);
     if (const auto error = store.load(); !error.empty()) {
-        (void)std::fprintf(stderr, "%s\n", error.c_str());
+        dfs_write_text(stderr, "%s\n", error.c_str());
         return false;
     }
     dfs::sys::set_diagnostics(diagnostics_of(store.effective()));
@@ -288,7 +289,7 @@ static CdModLookup disc_lookup(const std::optional<dfs::ModPack> &pack) {
 static std::optional<df::Elf> load_program(const std::string &path, std::span<uint8_t> ram) {
     std::string image;
     if (dfs::sys::read_file(path, image) != dfs::sys::Read::ok) {
-        (void)std::fprintf(stderr, "cannot read %s\n", path.c_str());
+        dfs_write_text(stderr, "cannot read %s\n", path.c_str());
         return std::nullopt;
     }
     df::Elf elf(std::vector<uint8_t>(image.begin(), image.end()));
@@ -358,7 +359,7 @@ static bool open_disc(const dfs::Launch &args, CdModLookup mod) {
         return true;
     }
     if (!cd_open(args.disc.c_str(), std::move(mod))) {
-        (void)std::fprintf(stderr, "cannot open the disc %s\n", args.disc.c_str());
+        dfs_write_text(stderr, "cannot open the disc %s\n", args.disc.c_str());
         return false;
     }
     return true;
@@ -404,7 +405,7 @@ static int run_program(dfs::Engine &engine, const game_export_t &game,
     if (const int result = game.boot(ram.data(), entry, [&engine] { run_field(engine); })) {
         return result;
     }
-    (void)std::fprintf(stderr, "boot: the program returned from its entry\n");
+    dfs_write_text(stderr, "boot: the program returned from its entry\n");
     sound_log_state("run-end");
     shim_dump_trace("trace-mmio.tsv");
     return 0;
@@ -476,8 +477,8 @@ static int boot(const dfs::Launch &args) {
         return 1;
     }
     apply_run_limits(diag);
-    (void)std::fprintf(stderr, "boot: entry 0x%08x version %s romver %s\n", elf->entry(),
-                       game_version(), cd_romver());
+    dfs_write_text(stderr, "boot: entry 0x%08x version %s romver %s\n", elf->entry(),
+                   game_version(), cd_romver());
     return run_program(*engine, *game, ram, elf->entry());
 }
 
@@ -532,7 +533,7 @@ static bool is_crash_helper_invocation(int argc, char **argv) {
 /** Launches the standalone boot the arguments selected, or reports their error. */
 static int launch_standalone(const StandaloneArgs &args, char *program) {
     if (args.error) {
-        (void)std::fprintf(stderr, "%s\n", args.error_message.c_str());
+        dfs_write_text(stderr, "%s\n", args.error_message.c_str());
         return 2;
     }
     StandaloneOptions options{};

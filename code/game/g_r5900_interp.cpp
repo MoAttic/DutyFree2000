@@ -5,6 +5,9 @@
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
+extern "C" {
+#include <motech/text.h>
+}
 
 namespace {
 using u32 = uint32_t;
@@ -419,7 +422,7 @@ struct Cpu {
     }
     [[noreturn]] void unsupported() {
         char msg[kMessageBytes];
-        (void)std::snprintf(msg, sizeof msg, "Unsupported R5900 instruction 0x%08x at 0x%08x", w,
+        motech_text_message(msg, sizeof msg, "Unsupported R5900 instruction 0x%08x at 0x%08x", w,
                             c.pc);
         throw std::runtime_error(msg);
     }

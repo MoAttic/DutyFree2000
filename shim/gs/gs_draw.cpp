@@ -6,6 +6,7 @@
 #include "gs/gs_draw_setup.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
+#include "sys/sys_report.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -243,10 +244,10 @@ void draw_tex0_written(int ctx, uint64_t tex0) {
 
 /** Prints the drawing counters and the counters of the renderer bridge. */
 void draw_report(FILE *f) {
-    (void)std::fprintf(f, "draw: prims by type");
+    dfs_write_text(f, "draw: prims by type");
     for (int kind = kPoint; kind <= kSprite; ++kind) {
-        (void)std::fprintf(f, " %s %llu", kKindNames[kind], (unsigned long long)g_kinds[kind]);
+        dfs_write_text(f, " %s %llu", kKindNames[kind], (unsigned long long)g_kinds[kind]);
     }
-    (void)std::fprintf(f, ", frames captured %llu\n", (unsigned long long)renderer::captured());
+    dfs_write_text(f, ", frames captured %llu\n", (unsigned long long)renderer::captured());
     renderer::gs_gpu_report(f);
 }

@@ -4,6 +4,7 @@
 #include "sys_overlay.h"
 #include "sys_presenter.h"
 #include "sys_public.h"
+#include "sys_report.h"
 #include <SDL3/SDL_opengl.h>
 #include <atomic>
 #include <cstdio>
@@ -37,8 +38,8 @@ constexpr int kBeforeEverything = 101;
     if (processor_ready()) {
         return;
     }
-    (void)std::fputs(kProcessorRefusal, stderr);
-    (void)std::fputc('\n', stderr);
+    dfs_write_text(stderr, "%s", kProcessorRefusal);
+    dfs_write_text(stderr, "\n");
     if (isatty(fileno(stderr)) == 0) {
         (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kWindowTitle, kProcessorRefusal,
                                        nullptr);
@@ -139,7 +140,7 @@ void log_context(MoTechGlProfile profile, const MoTechGpuApi &device) {
     };
     const GlContextReport report{profile, read(GL_VERSION), read(GL_RENDERER), read(GL_VENDOR),
                                  gpu_timer_available(device)};
-    (void)std::fputs(gl_context_line(report).c_str(), stderr);
+    dfs_write_text(stderr, "%s", gl_context_line(report).c_str());
 }
 
 /** The GL device of the window. It holds the context current on the presenter thread. The window
@@ -409,14 +410,14 @@ void restore_display() {
     }
     const auto &saved = *g_prior_display;
     if (!shimmy_video_fullscreen(g_win, false, nullptr)) {
-        (void)std::fprintf(stderr, "Cannot restore windowed mode\n");
+        dfs_write_text(stderr, "Cannot restore windowed mode\n");
     }
     SDL_SetWindowPosition(g_win, saved.x, saved.y);
     SDL_SetWindowSize(g_win, saved.width, saved.height);
     const bool exclusive = saved.fullscreen == kModeFullscreenExclusive;
     if (!shimmy_video_fullscreen(g_win, saved.fullscreen != 0, exclusive ? &saved.mode : nullptr) ||
         !set_vsync(saved.vsync)) {
-        (void)std::fprintf(stderr, "Cannot restore display settings\n");
+        dfs_write_text(stderr, "Cannot restore display settings\n");
     }
     g_prior_display.reset();
 }

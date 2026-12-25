@@ -7,6 +7,7 @@
 #include "snd_engine.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_public.h"
+#include "sys/sys_report.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -183,13 +184,14 @@ AudioState &audio() {
     return state;
 }
 
-/** Writes bytes to the dump file and ignores a short write, since a dump is a debugging aid. */
-void put_bytes(FILE *f, const void *data, size_t size) {
-    (void)std::fwrite(data, 1, size, f);
+/** Writes bytes to the dump file and answers false on a short write. */
+[[nodiscard]] bool put_bytes(FILE *f, const void *data, size_t size) {
+    return std::fwrite(data, 1, size, f) == size;
 }
 
-/** Rewrites the 44 byte RIFF header of the dump for the data size so far. */
-void write_wav_header(FILE *f, uint32_t data_bytes) {
+/** Rewrites the 44 byte RIFF header of the dump for the data size so far. False when the file
+ *  refuses a part of it. */
+[[nodiscard]] bool write_wav_header(FILE *f, uint32_t data_bytes) {
     constexpr uint32_t riff_overhead = 36u;
     constexpr uint16_t channels = 2u;
     constexpr uint16_t bits = 16u;
@@ -199,19 +201,13 @@ void write_wav_header(FILE *f, uint32_t data_bytes) {
     constexpr uint32_t sample_rate = kAudioRateHz;
     constexpr uint32_t byte_rate = kAudioRateHz * block_align;
     const uint32_t riff_size = riff_overhead + data_bytes;
-    (void)std::fseek(f, 0, SEEK_SET);
-    put_bytes(f, "RIFF", kWavWordBytes);
-    put_bytes(f, &riff_size, kWavWordBytes);
-    put_bytes(f, "WAVEfmt ", kWavTagBytes);
-    put_bytes(f, &fmt_size, kWavWordBytes);
-    put_bytes(f, &pcm, 2);
-    put_bytes(f, &channels, 2);
-    put_bytes(f, &sample_rate, kWavWordBytes);
-    put_bytes(f, &byte_rate, kWavWordBytes);
-    put_bytes(f, &block_align, 2);
-    put_bytes(f, &bits, 2);
-    put_bytes(f, "data", kWavWordBytes);
-    put_bytes(f, &data_bytes, kWavWordBytes);
+    return std::fseek(f, 0, SEEK_SET) == 0 && put_bytes(f, "RIFF", kWavWordBytes) &&
+           put_bytes(f, &riff_size, kWavWordBytes) && put_bytes(f, "WAVEfmt ", kWavTagBytes) &&
+           put_bytes(f, &fmt_size, kWavWordBytes) && put_bytes(f, &pcm, 2) &&
+           put_bytes(f, &channels, 2) && put_bytes(f, &sample_rate, kWavWordBytes) &&
+           put_bytes(f, &byte_rate, kWavWordBytes) && put_bytes(f, &block_align, 2) &&
+           put_bytes(f, &bits, 2) && put_bytes(f, "data", kWavWordBytes) &&
+           put_bytes(f, &data_bytes, kWavWordBytes);
 }
 
 /** Prints the counters of a report to stderr under a tag. */
@@ -220,7 +216,7 @@ void print_report(const char *tag, const Report &report) {
     const AudioStats &s = report.stats;
     const Segment &seg = report.segment;
     const double n = s.frames > 0 ? static_cast<double>(s.frames) : 1.0;
-    (void)std::fprintf(
+    dfs_write_text(
         stderr,
         "audio: tag=%s track=%s state=%u frames=%llu spu2_nz=%llu spu2_peak=%d spu2_rms=%.1f "
         "stream_nz=%llu stream_peak=%d stream_rms=%.1f mixed_nz=%llu mixed_peak=%d mixed_rms=%.1f "
@@ -233,7 +229,7 @@ void print_report(const char *tag, const Report &report) {
         static_cast<ull>(seg.frames), static_cast<ull>(seg.spu2_nz), seg.spu2_peak,
         static_cast<ull>(seg.stream_nz), seg.stream_peak, s.host_open ? 1 : 0,
         static_cast<ull>(s.host_frames_queued), static_cast<ull>(s.host_frames_played));
-    (void)std::fprintf(
+    dfs_write_text(
         stderr,
         "audio: tag=%s sum_peak=%d limiter_touches=%llu underruns=%llu silent_frames=%llu "
         "longest_hole=%llu lowest_fill=%llu clipped_spu=%llu/%llu clipped_music=%llu/%llu "
@@ -407,21 +403,22 @@ void AudioState::render(int16_t *out, size_t frames, std::unique_lock<std::mutex
     published = tally;
 }
 
-/** Stops dumping for good when the file cannot be opened. */
+/** Stops dumping for good, with a line, when the file cannot be opened or written. */
 void AudioState::dump_block(const int16_t *stereo, size_t frames) {
     if (!dumping) {
         return;
     }
-    if (wav_file == nullptr) {
+    bool ready = wav_file != nullptr;
+    if (!ready) {
         wav_file = std::fopen(wav_path.c_str(), "wb");
-        if (wav_file == nullptr) {
-            dumping = false;
-            return;
-        }
         wav_data_bytes = 0;
-        write_wav_header(wav_file, 0);
+        ready = wav_file != nullptr && write_wav_header(wav_file, 0);
     }
-    (void)std::fwrite(stereo, kBytesPerFrame, frames, wav_file);
+    if (!ready || std::fwrite(stereo, kBytesPerFrame, frames, wav_file) != frames) {
+        dfs_write_text(stderr, "audio: cannot write the dump %s, so it stops\n", wav_path.c_str());
+        dumping = false;
+        return;
+    }
     wav_data_bytes += static_cast<uint32_t>(frames * kBytesPerFrame);
 }
 
@@ -430,8 +427,10 @@ void AudioState::close_wav() {
     if (wav_file == nullptr) {
         return;
     }
-    write_wav_header(wav_file, wav_data_bytes);
-    (void)std::fclose(wav_file);
+    const bool headed = write_wav_header(wav_file, wav_data_bytes);
+    if (std::fclose(wav_file) != 0 || !headed) {
+        dfs_write_text(stderr, "audio: the dump %s is not complete\n", wav_path.c_str());
+    }
     wav_file = nullptr;
     wav_data_bytes = 0;
 }

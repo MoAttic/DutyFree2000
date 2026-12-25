@@ -4,7 +4,11 @@
 #include "ee/guest.h"
 #include "ee/guest_parts.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_report.h"
 #include "sys/sys_watch.h"
+extern "C" {
+#include <motech/text.h>
+}
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -236,7 +240,9 @@ static void detect_region_from_disc() {
 bool cd_open(const char *path, CdModLookup mod) {
     const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
     if (g_disc) {
-        (void)std::fclose(g_disc);
+        if (std::fclose(g_disc) != 0) {
+            std::perror("cd: cannot close the last disc image");
+        }
     }
     g_disc = nullptr;
     loose = {};
@@ -526,7 +532,7 @@ uint32_t cd_callback_fn() {
 static void log_read(uint32_t lsn, uint32_t sectors, uint32_t buf) {
     static int n = 0;
     if (n++ < kLogLines || dfs::sys::diagnostics().cd_log) {
-        (void)std::fprintf(stderr, "cd: read lsn %u sectors %u to 0x%08x\n", lsn, sectors, buf);
+        dfs_write_text(stderr, "cd: read lsn %u sectors %u to 0x%08x\n", lsn, sectors, buf);
     }
 }
 
@@ -886,7 +892,7 @@ bool cd_serve(const IopCall &rpc) {
         return true;
     }
     char message[kMissingMessageBytes];
-    (void)std::snprintf(message, sizeof message, "cd server 0x%08x function %u (0x%x) not served",
+    motech_text_message(message, sizeof message, "cd server 0x%08x function %u (0x%x) not served",
                         id, rpc.fn, rpc.fn);
     shim_missing(message);
 }

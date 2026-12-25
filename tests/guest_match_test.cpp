@@ -89,10 +89,10 @@ int play(const Role &role) {
                             static_cast<unsigned long long>(dfs::sim::digests_equal()),
                             static_cast<unsigned long long>(game_rng_shared()->seed),
                             static_cast<unsigned long long>(dfs::sim::corrected()));
-                (void)std::fflush(stdout);
+                assert(std::fflush(stdout) == 0);
                 constexpr uint64_t kStayTicks = 12, kNsPerUs = 1000;
-                (void)::usleep(static_cast<useconds_t>((dfs::sys::monotonic_ns() - start) /
-                                                       kLastTick * kStayTicks / kNsPerUs));
+                assert(::usleep(static_cast<useconds_t>((dfs::sys::monotonic_ns() - start) /
+                                                        kLastTick * kStayTicks / kNsPerUs)) == 0);
                 throw Finished{};
             }
         });
@@ -180,7 +180,7 @@ int main(int argc, char **argv) {
     for (const Ended *one : {&a, &b, &c, &d, &e, &f}) {
         std::printf("machine: %s", one->text.c_str());
     }
-    (void)std::fflush(stdout);
+    assert(std::fflush(stdout) == 0);
     for (const Ended *one : {&a, &b, &c, &d, &e, &f}) {
         assert(one->status == 0);
         assert(word_after(one->text, "seed") ==
@@ -206,8 +206,10 @@ int main(int argc, char **argv) {
         const pid_t waiting = ::fork();
         if (waiting == 0) {
             const std::string at = (folder / "alone").string();
-            (void)std::freopen("/dev/null", "w", stdout);
-            (void)std::freopen("/dev/null", "w", stderr);
+            if (!std::freopen("/dev/null", "w", stdout) ||
+                !std::freopen("/dev/null", "w", stderr)) {
+                ::_exit(9);
+            }
             ::execl(self.c_str(), self.c_str(), "1", other.c_str(), "red door", "1", "111", "",
                     at.c_str(), "1", nullptr);
             ::_exit(9);

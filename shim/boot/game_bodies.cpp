@@ -7,6 +7,7 @@
 #include "ee/guest.h"
 #include "ee/guest_parts.h"
 #include "g_public.h"
+#include "sys/sys_report.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -277,7 +278,7 @@ void report_refusal(const std::vector<MoTechRagdollJoint> &joints, const std::ve
     for (size_t i = 0; i < joints.size(); ++i) {
         if (const char *check = failed_check(joints, entry, i)) {
             const MoTechPose &from = entry.previous[i], &to = entry.current[i];
-            (void)std::fprintf(
+            dfs_write_text(
                 stderr,
                 "bodies: ragdoll refused at bone %zu (%s) by %s, length %g m, previous %g %g %g "
                 "turn %g %g %g %g, current %g %g %g turn %g %g %g %g\n",
@@ -290,10 +291,10 @@ void report_refusal(const std::vector<MoTechRagdollJoint> &joints, const std::ve
             return;
         }
     }
-    (void)std::fprintf(stderr,
-                       "bodies: ragdoll of %zu bones refused by ragdoll_create, every bone passes "
-                       "each check\n",
-                       joints.size());
+    dfs_write_text(stderr,
+                   "bodies: ragdoll of %zu bones refused by ragdoll_create, every bone passes "
+                   "each check\n",
+                   joints.size());
 }
 
 /** Creates the ragdoll of a character from its last two poses. A character whose shape the physics

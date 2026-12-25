@@ -3,6 +3,7 @@
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_headless.h"
 #include "sys/sys_presenter.h"
+#include "sys/sys_report.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -10,6 +11,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <vector>
+extern "C" {
+#include <motech/text.h>
+}
 
 namespace dfs::renderer {
 /** A frame names a target on the GPU and holds pixels in both its source and its size. */
@@ -83,20 +87,26 @@ void put32(std::vector<uint8_t> &out, uint32_t value) {
     }
 }
 
-/** Writes one PNG chunk: its length, its type, its data and the CRC of type and data. */
-void chunk(FILE *file, const char (&type)[kChunkTypeChars + 1], const std::vector<uint8_t> &data) {
+/** Writes every byte and answers false on a short write. */
+[[nodiscard]] bool put_all(FILE *file, const void *data, size_t size) {
+    return std::fwrite(data, 1, size, file) == size;
+}
+
+/** Writes one PNG chunk: its length, its type, its data and the CRC of type and data. False when
+ *  the file refuses a part of it. */
+[[nodiscard]] bool chunk(FILE *file, const char (&type)[kChunkTypeChars + 1],
+                         const std::vector<uint8_t> &data) {
     std::vector<uint8_t> header;
     put32(header, uint32_t(data.size()));
     header.insert(header.end(), type, type + kChunkTypeChars);
     auto crc = crc32_update(0, std::span(header).subspan(sizeof(uint32_t)));
-    // A failed write sets the stream error, which capture reads before it closes the file.
-    (void)std::fwrite(header.data(), 1, header.size(), file);
-    if (!data.empty()) {
-        (void)std::fwrite(data.data(), 1, data.size(), file);
+    if (!put_all(file, header.data(), header.size()) ||
+        (!data.empty() && !put_all(file, data.data(), data.size()))) {
+        return false;
     }
     header.clear();
     put32(header, crc32_update(crc, data));
-    (void)std::fwrite(header.data(), 1, header.size(), file);
+    return put_all(file, header.data(), header.size());
 }
 
 /** Takes the byte of a value that sits shift bits up. */
@@ -151,16 +161,15 @@ std::vector<uint8_t> zlib_stored(std::span<const uint8_t> raw) {
     return z;
 }
 
-/** Writes the pixels as a PNG of RGB scanlines in stored deflate blocks. */
-void write_png(FILE *f, std::span<const uint32_t> pixels, int w, int h) {
-    (void)std::fwrite(kPngSignature.data(), 1, kPngSignature.size(), f);
+/** Writes the pixels as a PNG of RGB scanlines in stored deflate blocks. False on a failed
+ *  write. */
+[[nodiscard]] bool write_png(FILE *f, std::span<const uint32_t> pixels, int w, int h) {
     std::vector<uint8_t> ihdr;
     put32(ihdr, static_cast<uint32_t>(w));
     put32(ihdr, static_cast<uint32_t>(h));
     ihdr.insert(ihdr.end(), kIhdrTail.begin(), kIhdrTail.end());
-    chunk(f, "IHDR", ihdr);
-    chunk(f, "IDAT", zlib_stored(rgb_scanlines(pixels, w, h)));
-    chunk(f, "IEND", {});
+    return put_all(f, kPngSignature.data(), kPngSignature.size()) && chunk(f, "IHDR", ihdr) &&
+           chunk(f, "IDAT", zlib_stored(rgb_scanlines(pixels, w, h))) && chunk(f, "IEND", {});
 }
 } // namespace
 
@@ -207,9 +216,8 @@ bool capture(const char *path, Frame frame) {
     if (!f) {
         return false;
     }
-    write_png(f, pixels, frame.display.source.w, frame.display.source.h);
-    bool failed = std::ferror(f);
-    if (std::fclose(f) != 0 || failed) {
+    const bool written = write_png(f, pixels, frame.display.source.w, frame.display.source.h);
+    if (std::fclose(f) != 0 || !written) {
         return false;
     }
     ++count;
@@ -232,12 +240,13 @@ void submit(uint64_t vsync, Frame frame) {
         saved < diag.capture_max) {
         const char *dir = diag.capture_dir.c_str();
         char name[kCaptureNameChars];
-        (void)std::snprintf(name, sizeof name, "frame_%06llu.png", (unsigned long long)vsync);
-        const auto path = std::filesystem::path(dir) / name;
-        if (capture(path.string().c_str(), frame)) {
+        const bool named = motech_text_format(name, sizeof name, "frame_%06llu.png",
+                                              (unsigned long long)vsync) == MOTECH_OK;
+        const auto path = std::filesystem::path(dir) / (named ? name : "");
+        if (named && capture(path.string().c_str(), frame)) {
             ++saved;
         } else {
-            (void)std::fprintf(stderr, "Cannot capture %s\n", path.string().c_str());
+            dfs_write_text(stderr, "Cannot capture %s\n", path.string().c_str());
         }
     }
     if (diag.headless) {

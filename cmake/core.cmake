@@ -10,11 +10,14 @@ endfunction()
 set(DFS_VU1_SOURCES
   shim/vu/vu1.cpp shim/vu/vu1_compiled.cpp shim/vu/vu1_decode.cpp
   shim/vu/vu1_exec.cpp)
+# The report writer stands alone, so a target that builds a few sources can link it without sys.
+add_library(dfs_report STATIC code/sys/sys_report.c)
+target_include_directories(dfs_report PUBLIC code)
 add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sys/sys_input.cpp code/sys/sys_core.cpp code/sys/sys_diagnostics.cpp code/sys/sys_file.cpp code/sys/sys_frame.cpp code/sys/sys_telemetry.cpp code/sys/sys_time.cpp code/sys/sys_viewport.cpp
   code/sys/sys_motech.cpp code/sys/sys_state.cpp code/sys/sys_watch.cpp
   code/sys/sys_gpu_queue.cpp code/sys/sys_headless.cpp)
 target_include_directories(dfs_sys PUBLIC code)
-target_link_libraries(dfs_sys PUBLIC Threads::Threads motech_core motech_gpu motech_prompt motech_viewport PRIVATE shimmy_runtime)
+target_link_libraries(dfs_sys PUBLIC dfs_report Threads::Threads motech_core motech_gpu motech_prompt motech_viewport PRIVATE shimmy_runtime)
 if(MOTECH_PROFILE)
   target_link_libraries(dfs_sys PRIVATE motech_profiler)
 endif()

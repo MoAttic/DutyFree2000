@@ -10,6 +10,7 @@
 #include "ee/guest.h"
 #include "ee/guest_parts.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_report.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -490,8 +491,8 @@ void walk_pad(dfs::guest::StateIo &io) {
 void pad_tick() {
     const uint64_t v = k_vblank_count();
     if (dfs::sys::diagnostics().pad_debug && v % kPadDebugFields == 0) {
-        (void)std::fprintf(stderr, "pad: debug vsync %llu buttons 0x%x\n", (unsigned long long)v,
-                           guest_pad(0).input.buttons);
+        dfs_write_text(stderr, "pad: debug vsync %llu buttons 0x%x\n", (unsigned long long)v,
+                       guest_pad(0).input.buttons);
     }
     for (const auto &p : g_ports) {
         if (p.open) {

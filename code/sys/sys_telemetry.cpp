@@ -2,6 +2,7 @@
 #include "sys_telemetry.h"
 #include "sys_diagnostics.h"
 #include "sys_public.h"
+#include "sys_report.h"
 #include <array>
 #include <cstdio>
 #include <stdexcept>
@@ -134,8 +135,8 @@ std::filesystem::path find_function_map() {
     auto map = std::filesystem::read_symlink("/proc/self/exe", error);
     map += ".map";
     if (error || !std::filesystem::is_regular_file(map, error)) {
-        (void)std::fprintf(stderr, "profile: no function map %s, so no function is timed\n",
-                           map.c_str());
+        dfs_write_text(stderr, "profile: no function map %s, so no function is timed\n",
+                       map.c_str());
         return {};
     }
     return map;
@@ -171,7 +172,7 @@ ProfileSession::ProfileSession(const std::filesystem::path &user_dir, const std:
                                  motech_status_name(status));
     }
     g_profiler = profiler;
-    (void)std::fprintf(stderr, "profile: writing %s\n", folder_.c_str());
+    dfs_write_text(stderr, "profile: writing %s\n", folder_.c_str());
 }
 
 ProfileSession::~ProfileSession() {
@@ -186,7 +187,7 @@ bool close_profile() {
     int status = motech_profile_unbind(motech_profiler_api(profiler));
     const int closed = motech_profiler_close(profiler);
     status = status == MOTECH_OK ? closed : status;
-    (void)std::fprintf(stderr, "profile: closed, %s\n", motech_status_name(status));
+    dfs_write_text(stderr, "profile: closed, %s\n", motech_status_name(status));
     return status == MOTECH_OK;
 }
 #endif

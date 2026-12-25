@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_gpu.h"
 #include "sys_presenter.h"
+#include "sys_report.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -14,6 +15,9 @@
 #include <string>
 #include <thread>
 #include <utility>
+extern "C" {
+#include <motech/text.h>
+}
 
 namespace dfs::sys {
 namespace {
@@ -599,10 +603,10 @@ struct Frame {
 std::string present_spike_line(const FrameRecord &record, uint64_t spikes) {
     std::array<char, kSpikeGpuBytes> gpu{"unavailable"};
     if (record.gpu_ns) {
-        (void)std::snprintf(gpu.data(), gpu.size(), "%.3f", double(*record.gpu_ns) / kNsPerMs);
+        motech_text_message(gpu.data(), gpu.size(), "%.3f", double(*record.gpu_ns) / kNsPerMs);
     }
     std::array<char, kSpikeLineBytes> line{};
-    (void)std::snprintf(line.data(), line.size(),
+    motech_text_message(line.data(), line.size(),
                         "present: spike interval_ms=%.3f work_ms=%.3f gpu_ms=%s "
                         "draw_calls=%u vertices=%u state_changes=%u passes=%u spikes=%llu\n",
                         double(record.interval_ns) / kNsPerMs, double(record.work_ns) / kNsPerMs,
@@ -732,7 +736,7 @@ void PresenterThread::Impl::show(PresentDevice &device, Frame &frame) {
     }
     if (spike && end - logged_at >= kSpikeLogNs) {
         logged_at = end;
-        (void)std::fputs(present_spike_line(record, spikes).c_str(), stderr);
+        dfs_write_text(stderr, "%s", present_spike_line(record, spikes).c_str());
     }
 }
 

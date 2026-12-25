@@ -480,7 +480,7 @@ unsigned long long reported_bright() {
         return ~0ull;
     }
     gs_gpu_report(out);
-    (void)std::fclose(out);
+    CHECK(std::fclose(out) == 0);
     const char *at = std::strstr(text, " bright ");
     unsigned long long count = ~0ull;
     CHECK(at && std::sscanf(at, " bright %llu", &count) == 1);

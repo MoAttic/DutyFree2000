@@ -24,4 +24,4 @@ target_include_directories(dfs_game PUBLIC code/game PRIVATE code "${CMAKE_CURRE
 target_compile_definitions(dfs_game PRIVATE TS_VERSION="${TS_VERSION}")
 # The MoTech headers are C23.
 set_target_properties(dfs_game PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON)
-target_link_libraries(dfs_game PUBLIC motech_rng)
+target_link_libraries(dfs_game PUBLIC motech_rng PRIVATE dfs_report)

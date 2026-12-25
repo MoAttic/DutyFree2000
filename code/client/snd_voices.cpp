@@ -2,6 +2,7 @@
 // The SPU2 register file, voice table, SPU RAM and stream track state the guest drives, and where
 // every voice and the music stand on the guest tick clock. That position is saved state.
 #include "snd_public.h"
+#include "sys/sys_report.h"
 #include "sys/sys_watch.h"
 #include <algorithm>
 #include <array>
@@ -475,11 +476,11 @@ void sound_log_state(const char *scene) {
     }
     const unsigned voices = static_cast<unsigned>(__builtin_popcount(g.key_on[0])) +
                             static_cast<unsigned>(__builtin_popcount(g.key_on[1]));
-    (void)std::fprintf(stderr,
-                       "sound: scene=%s voices=%u spu_addr=0x%x transfer=%u stream=%s state=%u "
-                       "volume=0x%x position=%u\n",
-                       scene, voices, g.spu_addr, g.transfer_size, g.stream_track.c_str(),
-                       g.stream_state, g.stream_volume, g.stream_position);
+    dfs_write_text(stderr,
+                   "sound: scene=%s voices=%u spu_addr=0x%x transfer=%u stream=%s state=%u "
+                   "volume=0x%x position=%u\n",
+                   scene, voices, g.spu_addr, g.transfer_size, g.stream_track.c_str(),
+                   g.stream_state, g.stream_volume, g.stream_position);
 }
 
 void walk_sound(dfs::guest::StateIo &io) {

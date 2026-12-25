@@ -10,7 +10,7 @@ option(DF_TIDY "Run clang-tidy on the strict targets" OFF)
 set(DF_TIDY_COMMAND "clang-tidy" CACHE STRING "The clang-tidy program")
 
 # Every target below links dfs_flags_strict. A new target joins this list and never the baseline.
-set(DFS_STRICT_TARGETS dfs_sys dfs_renderer dfs_client dfs_ui dfs_qcommon dfs_shim dfs_standalone dfs_game df_tools df_tool
+set(DFS_STRICT_TARGETS dfs_report dfs_sys dfs_renderer dfs_client dfs_ui dfs_qcommon dfs_shim dfs_standalone dfs_game df_tools df_tool
   df_elf df_check_promoted dfs_options df_standalone_extractor dutyfree2000 dutyfree2000_launcher
   dutyfree2000-setup dfinstaller)
 

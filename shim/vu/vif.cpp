@@ -5,6 +5,7 @@
 // double buffer.
 #include "ee/guest_parts.h"
 #include "shim.h"
+#include "sys/sys_report.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -415,7 +416,7 @@ size_t cmd_direct(const Packet &k, size_t avail) {
 
 /** Count and report a code the decoder does not serve, and skip its word. */
 size_t cmd_unserved(const Packet &k, size_t) {
-    (void)std::fprintf(stderr, "vif1: code 0x%08x not served\n", k.code);
+    dfs_write_text(stderr, "vif1: code 0x%08x not served\n", k.code);
     ++g_vif.dropped;
     return kHeaderBytes;
 }
@@ -557,15 +558,15 @@ void vif1_write(const uint8_t *p, uint32_t nbytes) {
 
 /** Print the command counts of the VIF1 to f. */
 void vif_stats(FILE *f) {
-    (void)std::fprintf(
-        f, "vif1: mscal %llu unpacks %llu mpg bytes %llu directs %llu dropped %llu, codes:",
-        static_cast<unsigned long long>(g_vif.mscal),
-        static_cast<unsigned long long>(g_vif.unpacks),
-        static_cast<unsigned long long>(g_vif.mpg_bytes),
-        static_cast<unsigned long long>(g_vif.directs),
-        static_cast<unsigned long long>(g_vif.dropped));
+    dfs_write_text(f,
+                   "vif1: mscal %llu unpacks %llu mpg bytes %llu directs %llu dropped %llu, codes:",
+                   static_cast<unsigned long long>(g_vif.mscal),
+                   static_cast<unsigned long long>(g_vif.unpacks),
+                   static_cast<unsigned long long>(g_vif.mpg_bytes),
+                   static_cast<unsigned long long>(g_vif.directs),
+                   static_cast<unsigned long long>(g_vif.dropped));
     for (const auto &kv : g_vif.cmd_count) {
-        (void)std::fprintf(f, " %02x x%llu", kv.first, static_cast<unsigned long long>(kv.second));
+        dfs_write_text(f, " %02x x%llu", kv.first, static_cast<unsigned long long>(kv.second));
     }
-    (void)std::fprintf(f, "\n");
+    dfs_write_text(f, "\n");
 }

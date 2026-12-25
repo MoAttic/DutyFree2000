@@ -5,6 +5,7 @@
 #include "sys_gpu.h"
 #include "sys_overlay.h"
 #include "sys_public.h"
+#include "sys_report.h"
 #include <atomic>
 #include <csignal>
 #include <cstdio>
@@ -82,7 +83,7 @@ extern "C" inline void on_report_signal(int) {
     action.sa_flags = SA_RESTART;
     sigemptyset(&action.sa_mask);
     if (sigaction(SIGUSR1, &action, nullptr) != 0) {
-        (void)std::fputs("Cannot handle SIGUSR1\n", stderr);
+        dfs_write_text(stderr, "Cannot handle SIGUSR1\n");
         return false;
     }
     return true;

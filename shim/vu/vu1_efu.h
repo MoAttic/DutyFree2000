@@ -2,6 +2,7 @@
 // The elementary function unit of the VU1 and the Q register divider. Each function takes plain
 // float operands and writes the P or Q register and the divide flags of the machine.
 #pragma once
+#include "sys/sys_report.h"
 #include "vu/vu1_simd.h"
 #include <cstdio>
 
@@ -90,7 +91,7 @@ inline void efu_trans(VU1 *v, uint32_t sel, float f) {
 inline void efu_unserved(uint32_t op11) {
     static int reported = 0;
     if (reported++ < kEfuReportLimit) {
-        (void)std::fprintf(stderr, "vu1: lower special 0x%03x not served\n", op11);
+        dfs_write_text(stderr, "vu1: lower special 0x%03x not served\n", op11);
     }
 }
 

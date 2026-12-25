@@ -62,7 +62,9 @@ bool replace_file(const std::filesystem::path &path, std::string_view bytes) {
     if (close(fd) == 0 && ok && std::rename(temp.c_str(), path.c_str()) == 0) {
         return true;
     }
-    (void)std::remove(temp.c_str());
+    if (std::remove(temp.c_str()) != 0) {
+        std::perror("cannot remove the temporary file");
+    }
     return false;
 }
 #endif
