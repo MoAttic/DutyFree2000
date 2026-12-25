@@ -40,13 +40,22 @@ class game_export_t {
 };
 
 std::optional<game_export_t> GetGameAPI(game_import_t imports);
+/** Poses every matrix of a character as it stands some game frames from now, calls read, and then
+ *  puts the guest back as it was. False when the object holds no character with matrices. Empty
+ *  where no guest stands behind the call. */
+using GamePose =
+    std::function<bool(uint32_t object, float frames, const std::function<void()> &read)>;
+/** The poser over a guest as it stands inside a call. */
+GamePose game_pose(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime);
 /** Hears what happens to characters. An empty entry hears nothing, and then no guest byte changes.
  */
 struct GameBodyHooks {
     /** A kill, with the guest addresses of the killer, zero for none, and of the victim. */
-    void (*killed)(uint32_t killer, uint32_t victim) = nullptr;
-    /** The guest rebuilt the bone matrices of an object, whose prop is a character. */
+    void (*killed)(uint32_t killer, uint32_t victim, const GamePose &pose) = nullptr;
+    /** The guest rebuilt every bone matrix of an object, whose prop is a character. */
     void (*posed)(uint32_t object, uint32_t prop) = nullptr;
+    /** The guest animated the root alone of a character that no viewport shows. */
+    void (*moved)(uint32_t object, uint32_t prop) = nullptr;
 };
 /** Installs the listener of the characters, or takes it away with an empty one. */
 void game_set_body_hooks(const GameBodyHooks &hooks);

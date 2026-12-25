@@ -18,6 +18,7 @@ extern "C" {
 #include <bit>
 #include <cstdlib>
 #include <initializer_list>
+#include <string_view>
 
 /** Named numbers of the native bridge: argument slots, register numbers, strides and
  * offsets of guest data. */
@@ -135,6 +136,9 @@ struct UtilGlobals {
 constexpr uint32_t kWorldRoomBytes = sizeof(WorldRoom);
 constexpr uint32_t kRoomViewBytes = sizeof(RoomView);
 
+/** The address of a named guest symbol in the active version, zero when it has none. */
+uint32_t game_symbol_address(std::string_view name);
+
 /** One native call: the guest memory, register context and runtime, with the promoted routines as
  * members. */
 struct Call {
@@ -207,6 +211,7 @@ struct Call {
     void doorClose();
     void corpsePropTick();
     void animUpdate();
+    bool poseWhole(uint32_t object, float frames, const std::function<void()> &read);
     void specialEnd();
     void scannerPropTick();
     void fanPropTick();

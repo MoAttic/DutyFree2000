@@ -630,6 +630,22 @@ void apply_promotions(std::vector<game_native_fn> &table, bool enabled) {
 }
 } // namespace
 
+uint32_t game_symbol_address(std::string_view name) {
+    for (const auto &entry : symbols) {
+        if (entry.name == name && active < handlers.size()) {
+            return entry.address[active];
+        }
+    }
+    return 0;
+}
+
+GamePose game_pose(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime) {
+    return [=](uint32_t object, float frames, const std::function<void()> &read) {
+        Call call{ram, ctx, runtime, globals[active]};
+        return call.poseWhole(object, frames, read);
+    };
+}
+
 /** Names the active game version, or unknown when none is selected. */
 const char *game_version() {
     return active < handlers.size() ? versions[active].data() : "unknown";

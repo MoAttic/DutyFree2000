@@ -88,7 +88,7 @@ inline std::array<float, 3> origin(U part, U offset = 0) {
 
 /** Kills the character the way the game does. */
 inline void kill(U offset = 0) {
-    game_body_hooks().killed(0, kCharacter + offset);
+    game_body_hooks().killed(0, kCharacter + offset, {});
     put(kState + offset, kDead);
 }
 } // namespace dfs::test::person

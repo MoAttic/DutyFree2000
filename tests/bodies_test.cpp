@@ -6,17 +6,28 @@
 #include "boot/game_sim.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/ragdoll_person.h"
+#include "g_promote.h"
 #include "g_public.h"
+#include "ps2_runtime.h"
 #include "qcommon/com_engine.h"
 #include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <string>
 #include <unistd.h>
 #include <vector>
+
+// The function table of the program, which the runtime and the promotions read. It covers the text
+// of the guest where animUpdate and calMatrices stand.
+constexpr uint32_t kTextBase = 0x200000, kTextEnd = 0x300000;
+const uint32_t g_ps2RecompiledFunctionTableBase = kTextBase;
+const uint32_t g_ps2RecompiledFunctionTableEnd = kTextEnd;
+const uint32_t g_ps2RecompiledFunctionTableSlotCount = (kTextEnd - kTextBase) / 4;
+game_native_fn g_ps2RecompiledFunctionTable[(kTextEnd - kTextBase) / 4]{};
 
 namespace {
 namespace bodies = dfs::bodies;
@@ -171,7 +182,7 @@ void many_die() {
         if (i == 0) {
             bodies::step();
         }
-        game_body_hooks().killed(0, other);
+        game_body_hooks().killed(0, other, {});
     }
     assert(bodies::count() == bodies::kMaxBodies);
     for (int i = 0; i < 30; ++i) {
@@ -307,7 +318,7 @@ void a_broken_character_is_left_alone() {
         harm();
         animate(0);
         bodies::step();
-        game_body_hooks().killed(0, kCharacter);
+        game_body_hooks().killed(0, kCharacter, {});
         assert(bodies::count() == 0);
         bodies::stop();
     };
@@ -320,9 +331,9 @@ void a_broken_character_is_left_alone() {
     dies_as_before([] { put(kProp + 80, std::nanf("")); });
     lay_out();
     bodies::start(kRate);
-    game_body_hooks().killed(0, 0);          // nobody
-    game_body_hooks().killed(0, 0x1FFFFFF0); // outside memory
-    game_body_hooks().killed(0, kCharacter); // never drawn, so it has no pose
+    game_body_hooks().killed(0, 0, {});          // nobody
+    game_body_hooks().killed(0, 0x1FFFFFF0, {}); // outside memory
+    game_body_hooks().killed(0, kCharacter, {}); // never drawn, so it has no pose
     assert(bodies::count() == 0);
     bodies::stop();
 }
@@ -347,6 +358,179 @@ template <class Step> std::string logged(Step &&step) {
     return {text.data(), size};
 }
 
+/** A closed part may name the matrix of a bone, as a part of a bot does with a thigh. That matrix
+ *  must move once, so the leg keeps its length. */
+void a_shared_matrix_moves_once() {
+    lay_out();
+    const U count = kParts + 1, first = kModel - count * 80;
+    for (U i = 0; i < kParts; ++i) {
+        const Part &p = kPerson[i];
+        // The right thigh, the last part on the hips, gets the closed part as its sibling.
+        const int8_t next = i == 10 ? int8_t{12} : p.next;
+        put(first + i * 80, std::array<int8_t, 5>{p.type, p.matrix, p.parent, p.child, next});
+    }
+    put(first + kParts * 80, std::array<int8_t, 5>{3, 6, 0, -1, -1});
+    put(kModel, count);
+    bodies::start(kRate);
+    for (int i = 0; i < 3; ++i) {
+        animate(0);
+        bodies::step();
+    }
+    kill();
+    float worst = 0;
+    for (int tick = 0; tick < 200; ++tick) {
+        bodies::step();
+        animate(0);
+        worst = std::max(worst, std::fabs(distance(0, 6) - std::hypot(0.1f, 0.05f)));
+        worst = std::max(worst, std::fabs(distance(6, 7) - 0.45f));
+    }
+    std::printf("bodies: a shared matrix, the leg gave %.3f m\n", double(worst));
+    assert(bodies::count() == 1 && worst < 0.05f);
+    bodies::stop();
+}
+
+// ---- the guest's animUpdate and calMatrices, run through the native handler
+constexpr U kAnimUpdate = 0x212cf8, kCalMatrices = kAnimUpdate + 272;
+constexpr U kGlobalPointer = 0x3b47f0, kCurrentPlayer = 0x3afa24, kPlayerCount = 0x3ae764;
+constexpr U kFrameStep = 0x3afc58;
+constexpr U kPlayer = 0x300000, kViewBit = 0x01000000;
+/** How far one field of the running animation carries the made up person, in meters. */
+constexpr float kStride = 0.05f;
+/** The matrices calMatrices has rebuilt whole. */
+int g_whole_poses = 0;
+
+/** Stands in for the guest's calMatrices. A player and a bot that a viewport shows get every
+ *  matrix, a step of the running animation on. Another bot gets what the guest leaves there: every
+ *  part but the root chained once more onto its old self. */
+void cal_matrices(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    const U object = getRegU32(ctx, 4), prop = get<U>(object + 244);
+    const bool whole =
+        get<U>(get<U>(prop + 352)) < get<U>(kPlayerCount) || (get<U>(prop + 16) & 0x0f000000) != 0;
+    const float forward = get<float>(kFrameStep) * kStride;
+    g_whole_poses += whole ? 1 : 0;
+    for (U i = 0; i < kParts; ++i) {
+        const auto &p = kPerson[i].place;
+        const float stray = whole ? 0 : 5.0e7f * float(i);
+        const std::array<float, 16> m = {
+            1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, p[0] + stray, p[1], p[2] + forward, 1};
+        put(kMatrices + i * 64, m);
+    }
+    ctx->pc = getRegU32(ctx, 31);
+}
+
+/** A guest inside one call, with the person laid out as a character. */
+struct Guest {
+    PS2Runtime runtime{shim_imports()};
+    R5900Context ctx{};
+    Guest() {
+        runtime.rdram = g_ram;
+        ctx.pc = kAnimUpdate;
+        ctx.r[28] = _mm_cvtsi32_si128(static_cast<int>(kGlobalPointer));
+        ctx.r[29] = _mm_cvtsi32_si128(0x400000);
+        ctx.r[31] = _mm_cvtsi32_si128(0x1234);
+    }
+};
+
+/** Makes the person a character of an index, with one player. */
+void cast(U index) {
+    put(kObject + 244, kProp);
+    put(kProp + 8, U{8});
+    put(kProp + 352, kCharacter);
+    put(kCharacter, index);
+    put(kModel + 4, kParts);
+    put(kCurrentPlayer, kPlayer);
+    put(kPlayer + 1764, U{1});
+    put(kPlayerCount, U{1});
+    put(kFrameStep, 1.0f);
+}
+
+/** Runs ticks of animUpdate while some viewports show the person, its prop running on. */
+void run_ticks(U views, int count) {
+    const game_native_fn update = game_promote_lookup(kAnimUpdate);
+    assert(update);
+    for (int i = 0; i < count; ++i) {
+        Guest guest;
+        guest.ctx.r[4] = _mm_cvtsi32_si128(static_cast<int>(kObject));
+        put(kProp + 16, views);
+        auto at = get<std::array<float, 3>>(kProp + 48);
+        at[0] += 0.05f;
+        put(kProp + 48, at);
+        update(g_ram, &guest.ctx, &guest.runtime);
+        bodies::step();
+    }
+}
+
+/** Kills the person with the guest behind the kill, as the game does. */
+void kill_in_guest() {
+    Guest guest;
+    game_body_hooks().killed(0, kCharacter, game_pose(g_ram, &guest.ctx, &guest.runtime));
+    put(kState, kDead);
+}
+
+/** Looks at the dead person for a while and checks that its bones stay a body on its floor. */
+void looked_at_it_is_a_body() {
+    for (int i = 0; i < 100; ++i) {
+        run_ticks(kViewBit, 1);
+        for (U part = 0; part < kParts; ++part) {
+            assert(distance(0, part) < 1.5f && origin(part)[1] > -0.2f);
+        }
+    }
+}
+
+double cpu_seconds() {
+    return double(std::clock()) / double(CLOCKS_PER_SEC);
+}
+
+/** A bot that no viewport shows is killed and then looked at. Its ragdoll is posed at the kill, and
+ *  the guest is left as it was. A shown bot is posed by its frames alone. */
+void a_bot_killed_unshown_falls_whole() {
+    lay_out();
+    assert(game_register_native_promotions("us-2.0"));
+    assert(game_promote_address(kCalMatrices, cal_matrices));
+    cast(1);
+    bodies::start(kRate);
+    const double begun = cpu_seconds();
+    run_ticks(0, 30);
+    const std::vector<uint8_t> before(g_ram + kCharacter, g_ram + kCharacter + 0x30000);
+    const int posed = g_whole_poses;
+    Guest guest;
+    const std::string text = logged([&] {
+        game_body_hooks().killed(0, kCharacter, game_pose(g_ram, &guest.ctx, &guest.runtime));
+    });
+    assert(text.empty() && bodies::count() == 1);
+    assert(g_whole_poses == posed + 2);
+    assert(before == std::vector<uint8_t>(g_ram + kCharacter, g_ram + kCharacter + 0x30000));
+    assert(get<float>(kFrameStep) == 1.0f);
+    put(kState, kDead);
+    looked_at_it_is_a_body();
+    // A bot that a viewport shows has its poses already, so its kill poses nothing more.
+    put(kState, U{0});
+    bodies::step();
+    run_ticks(kViewBit, 3);
+    const int frames = g_whole_poses;
+    kill_in_guest();
+    assert(bodies::count() == 1 && g_whole_poses == frames);
+    looked_at_it_is_a_body();
+    const double spent = cpu_seconds() - begun;
+    std::printf("bodies: an unshown kill and a shown one took %.3f s of CPU\n", spent);
+    assert(spent < 0.1);
+    bodies::stop();
+    game_promote_clear();
+}
+
+/** A bone too far for the engine is named with the check that refuses it. */
+void a_bone_out_of_reach_is_named() {
+    lay_out();
+    bodies::start(kRate);
+    animate(0);
+    put(kMatrices + 7 * 64 + 48, 5.0e7f); // the left foot
+    game_body_hooks().posed(kObject, kProp);
+    const std::string text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    assert(text.find("by engine_can_hold, length ") != std::string::npos);
+    assert(bodies::count() == 0);
+    bodies::stop();
+}
+
 /** A bone whose child stands absurdly far has no shape. The log names it, the world stays as it
  *  was, and the next death still falls. */
 void a_shapeless_bone_is_refused() {
@@ -356,9 +540,10 @@ void a_shapeless_bone_is_refused() {
     put(kMatrices + 7 * 64 + 48, 1.0e20f); // the left foot
     game_body_hooks().posed(kObject, kProp);
     const auto before = save();
-    const std::string text = logged([] { game_body_hooks().killed(0, kCharacter); });
+    const std::string text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     // Bones count child first, so the left leg follows the chest and both arms.
-    assert(text == "bodies: ragdoll refused at bone 7 (bone7), length inf m\n");
+    assert(text.starts_with("bodies: ragdoll refused at bone 7 (bone7) by motech_ragdoll_enter, "
+                            "length inf m, previous "));
     assert(bodies::count() == 0 && save() == before);
     bodies::step();
     animate(0);
@@ -383,9 +568,10 @@ void a_refused_creation_is_skipped() {
     auto &api = const_cast<MoTechPhysicsApi &>(bodies::plugin());
     const auto create = api.ragdoll_create;
     api.ragdoll_create = refuse_ragdoll;
-    const std::string text = logged([] { game_body_hooks().killed(0, kCharacter); });
+    const std::string text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     api.ragdoll_create = create;
-    assert(text == "bodies: ragdoll of 11 bones refused, no bone fails its check\n");
+    assert(text == "bodies: ragdoll of 11 bones refused by ragdoll_create, every bone passes each "
+                   "check\n");
     assert(bodies::count() == 0 && save() == before);
     bodies::step();
     bodies::stop();
@@ -416,6 +602,9 @@ int main() {
     }
     assert(whole);
     a_broken_character_is_left_alone();
+    a_shared_matrix_moves_once();
+    a_bot_killed_unshown_falls_whole();
+    a_bone_out_of_reach_is_named();
     a_shapeless_bone_is_refused();
     a_refused_creation_is_skipped();
     ragdolls_are_on_by_default();

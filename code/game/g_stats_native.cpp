@@ -80,7 +80,7 @@ void Call::StatsKillMade() {
                             matchTime()};
     dfs_kill(&kill);
     if (const auto killed = game_body_hooks().killed) {
-        killed(arg(0), arg(1));
+        killed(arg(0), arg(1), game_pose(ram, ctx, runtime));
     }
 }
 

@@ -111,6 +111,22 @@ void hand_down(Skeleton &out, uint32_t first, std::span<const Join> joins) {
     }
 }
 
+/** Leaves each matrix with one follower, the bone that owns it when there is one. A closed part may
+ *  name the matrix of a bone, and a matrix that is listed twice would be moved twice. */
+void follow_once(Skeleton &out) {
+    std::vector<Follower> once;
+    for (const Follower &f : out.matrices) {
+        const auto held = std::find_if(once.begin(), once.end(),
+                                       [&](const Follower &o) { return o.matrix == f.matrix; });
+        if (held == once.end()) {
+            once.push_back(f);
+        } else if (out.bones[static_cast<size_t>(f.bone)].matrix == f.matrix) {
+            *held = f;
+        }
+    }
+    out.matrices = std::move(once);
+}
+
 /** The guest address of one matrix of an object. */
 std::optional<uint32_t> matrix_address(uint32_t object, int index) {
     const auto matrices = peek<uint32_t>(object + kObjectMatrices);
@@ -212,6 +228,7 @@ std::optional<Skeleton> read_skeleton(uint32_t model) {
         return {};
     }
     hand_down(out, first, joins);
+    follow_once(out);
     return out;
 }
 
@@ -233,7 +250,8 @@ std::optional<Affine> read_matrix(uint32_t object, int index) {
 std::optional<Affine> placement(uint32_t prop) {
     const auto position = peek<MoTechVec3>(prop + kPropPosition);
     const auto degrees = peek<float>(prop + kPropTurn);
-    if (!position || !degrees || !std::isfinite(*degrees)) {
+    if (!position || !degrees || !std::isfinite(*degrees) || !std::isfinite(position->x) ||
+        !std::isfinite(position->y) || !std::isfinite(position->z)) {
         return {};
     }
     const auto [s, c] = sine_cosine(*degrees);

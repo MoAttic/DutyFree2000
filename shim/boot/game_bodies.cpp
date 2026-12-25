@@ -47,8 +47,13 @@ constexpr size_t kWorldStateBytes = size_t{1} << guest::kMebibyteShift;
 constexpr uint32_t kWorldThreads = 1;
 /** The collision bit of every limb. The bits below it belong to one ragdoll and its ground each. */
 constexpr uint16_t kLimbGroup = 1u << 15;
+/** The farthest a body and an anchor may lie, on one axis, for the engine to hold them. */
+constexpr float kPlaceMost = 1.0e7f, kAnchorMost = 1.0e6f;
 /** Ticks a kill has to turn its character dead, and ticks an unseen pose is kept. */
 constexpr uint32_t kDyingTicks = 60, kPoseTicks = 120;
+/** Ticks a pose stays where its character is. The guest gives no pose while a bot is not shown, and
+ *  an older pose would start a ragdoll where the character no longer stands. */
+constexpr uint32_t kFreshTicks = 6;
 
 /** Places a pose that is given inside another one. */
 MoTechPose within(const MoTechPose &outer, const MoTechPose &inner) {
@@ -68,10 +73,12 @@ MoTechQuat along(MoTechVec3 y) {
     return rotation_of(motech_vec3_cross(y, z), y, z);
 }
 
-/** The last two poses of a living character, which a ragdoll starts from. */
+/** The last two poses of a living character, which a ragdoll starts from, and the last two places
+ *  its prop was heard at. Idle is the age of the poses, quiet that of the places. */
 struct Track {
-    uint32_t object = 0, model = 0, idle = 0;
+    uint32_t object = 0, model = 0, idle = kPoseTicks, quiet = kPoseTicks;
     std::vector<MoTechPose> before, now;
+    MoTechVec3 was{}, at{};
 };
 /** One ragdoll and the character it moves. */
 struct Body {
@@ -236,17 +243,56 @@ uint32_t free_slot() {
     return slot;
 }
 
-/** Reports a ragdoll the physics will not take, with the first bone that fails its check. */
-void report_refusal(const std::vector<MoTechRagdollJoint> &joints, const std::vector<Limb> &limbs) {
+/** Tells whether a point lies within a distance of another on every axis. False for no number. */
+bool within_reach(MoTechVec3 point, float most) {
+    return std::fabs(point.x) <= most && std::fabs(point.y) <= most && std::fabs(point.z) <= most;
+}
+
+/** Names the first check a bone fails, null when it passes every one. */
+const char *failed_check(const std::vector<MoTechRagdollJoint> &joints,
+                         const MoTechRagdollEntry &entry, size_t i) {
+    MoTechRagdollJoint probe = joints[i];
+    const MoTechRagdollEntry one{entry.previous + i, entry.current + i, 1, entry.tick_rate,
+                                 entry.max_spin};
+    if (motech_ragdoll_enter(&one, &probe, 1) != MOTECH_OK) {
+        return "motech_ragdoll_enter";
+    }
+    const MoTechRagdollDesc upto{joints.data(), i + 1};
+    if (motech_ragdoll_validate(&upto) != MOTECH_OK) {
+        return "motech_ragdoll_validate";
+    }
+    if (!within_reach(joints[i].body.position, kPlaceMost)) {
+        return "engine_can_hold";
+    }
+    if (i > 0 && (!within_reach(joints[i].parent_frame.position, kAnchorMost) ||
+                  !within_reach(joints[i].child_frame.position, kAnchorMost))) {
+        return "anchors_fit";
+    }
+    return nullptr;
+}
+
+/** Reports a ragdoll the physics will not take, with the first bone and the check it fails. */
+void report_refusal(const std::vector<MoTechRagdollJoint> &joints, const std::vector<Limb> &limbs,
+                    const MoTechRagdollEntry &entry) {
     for (size_t i = 0; i < joints.size(); ++i) {
-        const MoTechRagdollDesc upto{joints.data(), i + 1};
-        if (motech_ragdoll_validate(&upto) != MOTECH_OK) {
-            (void)std::fprintf(stderr, "bodies: ragdoll refused at bone %zu (%s), length %g m\n", i,
-                               joints[i].bone, double(limbs[i].length));
+        if (const char *check = failed_check(joints, entry, i)) {
+            const MoTechPose &from = entry.previous[i], &to = entry.current[i];
+            (void)std::fprintf(
+                stderr,
+                "bodies: ragdoll refused at bone %zu (%s) by %s, length %g m, previous %g %g %g "
+                "turn %g %g %g %g, current %g %g %g turn %g %g %g %g\n",
+                i, joints[i].bone, check, double(limbs[i].length), double(from.position.x),
+                double(from.position.y), double(from.position.z), double(from.rotation.x),
+                double(from.rotation.y), double(from.rotation.z), double(from.rotation.w),
+                double(to.position.x), double(to.position.y), double(to.position.z),
+                double(to.rotation.x), double(to.rotation.y), double(to.rotation.z),
+                double(to.rotation.w));
             return;
         }
     }
-    (void)std::fprintf(stderr, "bodies: ragdoll of %zu bones refused, no bone fails its check\n",
+    (void)std::fprintf(stderr,
+                       "bodies: ragdoll of %zu bones refused by ragdoll_create, every bone passes "
+                       "each check\n",
                        joints.size());
 }
 
@@ -276,7 +322,7 @@ void raise(Body body, const Track &track, const Skeleton &skeleton, const Affine
         status = plugin().ragdoll_create(g_bodies.world, &desc, &body.ragdoll);
     }
     if (status == MOTECH_ERR_INVALID) {
-        report_refusal(joints, limbs);
+        report_refusal(joints, limbs, entry);
         return;
     }
     require(status, "Cannot create a ragdoll");
@@ -291,9 +337,53 @@ Track *track_of(uint32_t object) {
     return found == g_bodies.tracks.end() ? nullptr : &*found;
 }
 
-/** Hears of a kill. A character that was never drawn has no pose and dies the way the guest shows.
- */
-void on_kill(uint32_t, uint32_t victim) {
+/** Finds the poses of an object, or starts them. */
+Track &track_for(uint32_t object) {
+    if (Track *found = track_of(object)) {
+        return *found;
+    }
+    Track &made = g_bodies.tracks.emplace_back();
+    made.object = object;
+    return made;
+}
+
+/** Notes where the prop of a character stands. */
+void note_place(Track &track, MoTechVec3 at) {
+    track.was = track.quiet <= kFreshTicks ? track.at : at;
+    track.at = at;
+    track.quiet = 0;
+}
+
+/** Poses a character that has no fresh pose, this frame and the one before, where its prop stands
+ *  and where it stood. Empty when the guest cannot pose it. */
+std::optional<Track> posed_now(uint32_t object, const Affine &place, const Track *seen,
+                               const GamePose &pose) {
+    const auto model = peek<uint32_t>(object + kObjectModel);
+    const auto skeleton = model ? read_skeleton(*model) : std::nullopt;
+    if (!skeleton || !pose) {
+        return {};
+    }
+    Affine prior = place;
+    if (seen && seen->quiet <= kFreshTicks) {
+        const bool heard = motech_vec3_length(motech_vec3_sub(seen->at, place.origin)) == 0;
+        prior.origin = heard ? seen->was : seen->at;
+    }
+    Track track;
+    track.object = object;
+    track.model = *model;
+    const auto read = [&](std::vector<MoTechPose> &into, float frames, const Affine &where) {
+        return pose(object, frames, [&] { into = level_poses(object, *skeleton, where); });
+    };
+    if (!read(track.now, 0, place) || !read(track.before, -1, prior) || track.now.empty() ||
+        track.before.size() != track.now.size()) {
+        return {};
+    }
+    return track;
+}
+
+/** Hears of a kill. A character without a fresh pose, as a bot that no viewport shows, is posed
+ *  now. One that cannot be posed dies the way the guest shows. */
+void on_kill(uint32_t, uint32_t victim, const GamePose &pose) {
     const auto prop = peek<uint32_t>(victim + kCharacterProp);
     if (!prop) {
         return;
@@ -302,11 +392,19 @@ void on_kill(uint32_t, uint32_t victim) {
     if (!object) {
         return;
     }
-    const Track *track = track_of(*object);
     const auto place = placement(*prop);
     const bool moving = std::any_of(g_bodies.list.begin(), g_bodies.list.end(),
                                     [&](const Body &b) { return b.character == victim; });
-    if (!track || !place || moving) {
+    if (!place || moving) {
+        return;
+    }
+    const Track *track = track_of(*object);
+    std::optional<Track> made;
+    if (!track || track->idle > kFreshTicks) {
+        made = posed_now(*object, *place, track, pose);
+        track = made ? &*made : nullptr;
+    }
+    if (!track) {
         return;
     }
     const auto skeleton = read_skeleton(track->model);
@@ -333,16 +431,21 @@ void follow(uint32_t object, uint32_t prop) {
     if (poses.empty()) {
         return;
     }
-    Track *track = track_of(object);
-    if (!track) {
-        track = &g_bodies.tracks.emplace_back();
-        track->object = object;
+    Track &track = track_for(object);
+    const bool known =
+        track.model == *model && track.now.size() == poses.size() && track.idle <= kFreshTicks;
+    track.before = known ? std::move(track.now) : poses;
+    track.now = std::move(poses);
+    track.model = *model;
+    track.idle = 0;
+    note_place(track, place->origin);
+}
+
+/** Hears that the guest moved a character without posing it. */
+void on_moved(uint32_t object, uint32_t prop) {
+    if (const auto place = placement(prop)) {
+        note_place(track_for(object), place->origin);
     }
-    const bool known = track->model == *model && track->now.size() == poses.size();
-    track->before = known ? std::move(track->now) : poses;
-    track->now = std::move(poses);
-    track->model = *model;
-    track->idle = 0;
 }
 
 /** Writes the pose of a ragdoll over the pose the guest just made. */
@@ -443,7 +546,7 @@ void start(MoTechTickRate rate) {
     require(plugin().world_create(plugin().self, &config, &g_bodies.world),
             "Cannot open the world");
     g_bodies.rate = rate;
-    game_set_body_hooks({on_kill, on_pose});
+    game_set_body_hooks({on_kill, on_pose, on_moved});
 }
 
 void stop() {
@@ -463,7 +566,10 @@ void step() {
             remove(i);
         }
     }
-    std::erase_if(g_bodies.tracks, [](Track &t) { return ++t.idle > kPoseTicks; });
+    std::erase_if(g_bodies.tracks, [](Track &t) {
+        ++t.idle;
+        return ++t.quiet > kPoseTicks;
+    });
     require(plugin().step(g_bodies.world), "Cannot step the bodies");
 }
 
@@ -488,7 +594,8 @@ void walk(guest::StateIo &io) {
     }
     walk_world(io);
     guest::walk_list(io, g_bodies.tracks, [](guest::StateIo &at, Track &t) {
-        guest::fields(at, t.object, t.model, t.idle);
+        guest::fields(at, t.object, t.model, t.idle, t.quiet, t.was.x, t.was.y, t.was.z, t.at.x,
+                      t.at.y, t.at.z);
         guest::walk_list(at, t.before, walk_pose);
         guest::walk_list(at, t.now, walk_pose);
     });

@@ -3,6 +3,9 @@ extern "C" {
 #include "g_environment.h"
 }
 #include "g_native.h"
+#include <algorithm>
+#include <utility>
+#include <vector>
 
 /** Named numbers of the environment routines: record offsets, limits, masks and frame sizes. */
 namespace {
@@ -425,6 +428,13 @@ constexpr int kModelMatricesOffset = 4;
 constexpr int kPropIdOffset = 4;
 constexpr int kPropTypeOffset = 8;
 constexpr int kPropCharacterOffset = 352;
+/** From a prop: its state bits, and among them one for each viewport that shows it. */
+constexpr int kPropStateOffset = 16;
+constexpr uint32_t kPropViewportBits = 0x0f000000;
+/** The bytes of an object instance and of a prop, as far as calMatrices writes them, and the most
+ *  matrices a model has. */
+constexpr uint32_t kInstanceBytes = 296, kPropBytes = 608;
+constexpr int32_t kMostMatrices = 127;
 constexpr int kCharacterModeOffset = 8;
 constexpr int kPlayerLiveOffset = 1764;
 constexpr uint32_t kCharacterProp = 8;
@@ -454,12 +464,38 @@ bool is_character(const Call &c, uint32_t prop) {
     return c.word(prop + kPropTypeOffset) == kCharacterProp &&
            c.word(c.word(prop + kPropCharacterOffset) + kCharacterModeOffset) != kHeldMode;
 }
+/** Tells whether the guest rebuilds every matrix of a character. For a bot that no viewport shows
+ *  it animates the root alone and still chains every part onto its parent, so the other matrices
+ *  hold the last ones chained once more, far from any body. Bots come after the players. */
+bool is_posed_whole(const Call &c, uint32_t prop) {
+    const uint32_t character = c.word(prop + kPropCharacterOffset);
+    return static_cast<int32_t>(c.word(character)) <
+               static_cast<int32_t>(c.word(c.globals.local_count)) ||
+           (c.word(prop + kPropStateOffset) & kPropViewportBits) != 0;
+}
 /** Tells whether a prop is one of the pickups and specials with an animation. */
 bool is_animated(const Call &c, uint32_t prop) {
     const uint32_t type = c.word(prop + kPropTypeOffset);
     return (type == kPickupProp || type == kSpecialProp) &&
            static_cast<int32_t>(c.word(prop + kPropIdOffset)) < kAnimatedProps;
 }
+/** Keeps runs of guest bytes and puts them back when it goes. */
+class Kept {
+    std::vector<std::pair<uint8_t *, std::vector<uint8_t>>> runs;
+
+  public:
+    Kept() = default;
+    Kept(const Kept &) = delete;
+    Kept &operator=(const Kept &) = delete;
+    void keep(uint8_t *at, size_t size) {
+        runs.emplace_back(at, std::vector<uint8_t>(at, at + size));
+    }
+    ~Kept() {
+        for (const auto &[at, bytes] : runs) {
+            std::copy(bytes.begin(), bytes.end(), at);
+        }
+    }
+};
 /** Sets a run of matrices to the one that changes nothing. */
 void reset_matrices(const Call &c, uint32_t first, int32_t count) {
     for (int32_t i = 0; i < count; ++i) {
@@ -483,12 +519,43 @@ void Call::animUpdate() {
     const bool character = is_character(*this, prop);
     if (matrices && (character || is_animated(*this, prop))) {
         guestCall(ctx->pc + kUpdateBytes, object);
-        if (character && g_body_hooks.posed) {
-            g_body_hooks.posed(object, prop);
+        if (character) {
+            const auto hear = is_posed_whole(*this, prop) ? g_body_hooks.posed : g_body_hooks.moved;
+            if (hear) {
+                hear(object, prop);
+            }
         }
         return;
     }
     if (word(object + kObjectStillOffset) != 1) {
         reset_matrices(*this, matrices, sword(model + kModelMatricesOffset));
     }
+}
+
+/** Runs calMatrices once for a character as if a viewport showed it, so a bot that none shows gets
+ *  every matrix. The object, its prop, its matrices and the frame step go back as they were, so the
+ *  match goes on as if nothing had asked. */
+bool Call::poseWhole(uint32_t object, float frames, const std::function<void()> &read) {
+    const uint32_t model = word(object + kObjectModelOffset),
+                   prop = word(object + kObjectPropOffset),
+                   matrices = word(object + kObjectMatricesOffset);
+    if (!model || !matrices || !prop || !is_character(*this, prop)) {
+        return false;
+    }
+    const int32_t count = sword(model + kModelMatricesOffset);
+    if (count < 1 || count > kMostMatrices) {
+        return false;
+    }
+    float *step = memory<float>(globals.env.updateframesf);
+    const uint32_t bytes = static_cast<uint32_t>(count) * kMatrixBytes;
+    Kept kept;
+    kept.keep(memory<uint8_t>(object, kInstanceBytes), kInstanceBytes);
+    kept.keep(memory<uint8_t>(prop, kPropBytes), kPropBytes);
+    kept.keep(memory<uint8_t>(matrices, bytes), bytes);
+    kept.keep(reinterpret_cast<uint8_t *>(step), sizeof *step);
+    *step *= frames;
+    *memory<uint32_t>(prop + kPropStateOffset) |= kPropViewportBits;
+    guestCall(game_symbol_address("animUpdate") + kUpdateBytes, object);
+    read();
+    return true;
 }
