@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
 #include "vu/vu1_exec.h"
+#include "vu1_fuzz.h"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -11,6 +13,9 @@
 #include <vector>
 
 static std::vector<std::vector<uint8_t>> packets;
+/** The digest of every compared run, folded only in the digest mode. */
+static uint64_t digest = vu1test::kDigestSeed;
+static bool digest_runs = false;
 
 void gif_write(const uint8_t *data, uint32_t nqw, int path) {
     if (path != 1)
@@ -48,18 +53,6 @@ static VU1 fixture(unsigned profile) {
     return v;
 }
 
-/** A repeatable stream of the floats the VU1 treats specially, mixed with random bits. */
-static uint32_t special_word(uint32_t &seed) {
-    static constexpr std::array<uint32_t, 16> kSpecials = {
-        0x7FC00000, 0xFFC00001, 0x7F800000, 0xFF800000, 0x00000001, 0x807FFFFF,
-        0x7F7FFFFF, 0xFF7FFFFF, 0x00800000, 0x80800000, 0x00000000, 0x80000000,
-        0x3F800000, 0xBF800000, 0x5F000000, 0x1F000000};
-    seed ^= seed << 13;
-    seed ^= seed >> 17;
-    seed ^= seed << 5;
-    return (seed & 0x300u) ? kSpecials[seed & 15u] : seed;
-}
-
 /** A state of special values. Odd seeds hold both sticky bits, so the flags are deferred. */
 static VU1 special_fixture(uint32_t seed) {
     VU1 v = fixture(0);
@@ -67,13 +60,13 @@ static VU1 special_fixture(uint32_t seed) {
     uint32_t s = seed * 2654435761u + 1u;
     for (unsigned reg = 1; reg < 32; ++reg)
         for (unsigned lane = 0; lane < 4; ++lane)
-            v.vf[reg][lane] = special_word(s);
+            v.vf[reg][lane] = vu1test::special_word(s, true);
     for (unsigned lane = 0; lane < 4; ++lane)
-        v.acc[lane] = special_word(s);
-    v.q = std::bit_cast<float>(special_word(s));
-    v.i_reg = std::bit_cast<float>(special_word(s));
+        v.acc[lane] = vu1test::special_word(s, true);
+    v.q = std::bit_cast<float>(vu1test::special_word(s, true));
+    v.i_reg = std::bit_cast<float>(vu1test::special_word(s, true));
     for (unsigned i = 0; i < sizeof v.data; i += 4) {
-        const uint32_t word = special_word(s);
+        const uint32_t word = vu1test::special_word(s, true);
         std::memcpy(v.data + i, &word, sizeof word);
     }
     return v;
@@ -88,12 +81,41 @@ static bool compare(const VU1 &input, uint32_t pc, uint64_t limit, bool expected
     auto reference = packets;
     packets.clear();
     const bool matched = vu1_execute_compiled(&compiled, pc, limit);
+    if (digest_runs)
+        digest = vu1test::hash_run(digest, interp, reference);
     if (matched == expected_match && std::memcmp(&interp, &compiled, sizeof interp) == 0 &&
         packets == reference)
         return true;
     std::fprintf(stderr, "VU1 mismatch at entry %u with pair limit %llu\n", pc,
                  (unsigned long long)limit);
     return false;
+}
+
+/**
+ * Run random programs through the checked and the trusted interpreter, which must agree, and fold
+ * every final state and packet into one digest.
+ */
+static bool fuzz(uint32_t seeds, bool non_finite, uint64_t &out) {
+    out = vu1test::kDigestSeed;
+    for (uint32_t seed = 0; seed < seeds; ++seed) {
+        const VU1 input = vu1test::fuzz_machine(seed, non_finite);
+        VU1 checked, trusted;
+        std::memcpy(&checked, &input, sizeof checked);
+        std::memcpy(&trusted, &input, sizeof trusted);
+        packets.clear();
+        vu1_execute(&checked, 0, 512);
+        const auto reference = packets;
+        packets.clear();
+        vu1x::decode_trusted(trusted.micro);
+        vu1x::run_trusted(&trusted, 0, 512, true);
+        if (std::memcmp(&checked, &trusted, sizeof checked) != 0 || packets != reference) {
+            std::fprintf(stderr, "VU1 trusted run differs at seed %u\n", seed);
+            return false;
+        }
+        out = vu1test::hash_run(out, checked, reference);
+    }
+    packets.clear();
+    return true;
 }
 
 static bool replay(const char *path) {
@@ -112,26 +134,35 @@ static bool replay(const char *path) {
     return compare(v, header[0], 2000000, true);
 }
 
-/** Time the interpreter and the compiled path on the trusted route the shim takes. */
+/**
+ * Time the interpreter and the compiled path on the trusted route the shim takes. The best of many
+ * short rounds is the time of a round that nothing else on the host disturbed.
+ */
 static void bench() {
-    constexpr int kRuns = 20000;
+    constexpr int kRuns = 100, kRounds = 600;
     for (const auto &p : vu1_compiled_programs) {
-        VU1 input = fixture(1);
+        VU1 input = vu1test::bench_machine();
         std::memcpy(input.micro + p.entry * 8, p.words.data(), p.words.size_bytes());
         vu1x::decode_trusted(input.micro);
         for (int interp = 1; interp >= 0; --interp) {
-            VU1 v;
-            std::memcpy(&v, &input, sizeof v);
-            const auto start = std::chrono::steady_clock::now();
-            for (int i = 0; i < kRuns; ++i) {
-                vu1x::run_trusted(&v, p.entry, 4096, interp != 0);
-                packets.clear();
+            double best = 1e30;
+            uint64_t pairs = 0;
+            for (int round = 0; round < kRounds; ++round) {
+                VU1 v;
+                std::memcpy(&v, &input, sizeof v);
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < kRuns; ++i) {
+                    vu1x::run_trusted(&v, p.entry, 4096, interp != 0);
+                    packets.clear();
+                }
+                const std::chrono::duration<double, std::nano> took =
+                    std::chrono::steady_clock::now() - start;
+                best = std::min(best, took.count() / static_cast<double>(v.instructions));
+                pairs = v.instructions / kRuns;
             }
-            const std::chrono::duration<double, std::nano> took =
-                std::chrono::steady_clock::now() - start;
-            std::printf("bench %zu pairs %s: %.1f ns per run, %.2f ns per pair\n", p.words.size(),
-                        interp ? "interpreter" : "compiled", took.count() / kRuns,
-                        took.count() / static_cast<double>(v.instructions));
+            std::printf("bench %zu pairs %s: %llu pairs per run, %.2f ns per pair\n",
+                        p.words.size(), interp ? "interpreter" : "compiled",
+                        static_cast<unsigned long long>(pairs), best);
         }
     }
 }
@@ -193,6 +224,27 @@ static int test_main(int argc, char **argv) {
             return 1;
     std::printf("VU1 Stage C %s: %u equivalent runs and %d equivalent captures\n", argv[1],
                 compared, argc - 2);
+    if (synthetic) {
+        uint64_t random = 0;
+        if (!fuzz(48, false, random))
+            return 1;
+        CHECK(random == vu1test::kRandomDigest);
+    }
+    return 0;
+}
+
+/** Print the digests of the long run, which two builds of the VU1 must agree on. */
+static int long_digest() {
+    char synthetic[] = "synthetic";
+    char *argv[] = {synthetic, synthetic, nullptr};
+    digest_runs = true;
+    uint64_t finite = 0, random = 0, all = 0;
+    if (test_main(2, argv) != 0 || !fuzz(48, false, finite) || !fuzz(256, false, random) ||
+        !fuzz(20000, true, all))
+        return 1;
+    std::printf("VU1 digests: runs %016llx, pinned %016llx, finite %016llx, all %016llx\n",
+                static_cast<unsigned long long>(digest), static_cast<unsigned long long>(finite),
+                static_cast<unsigned long long>(random), static_cast<unsigned long long>(all));
     return 0;
 }
 
@@ -202,6 +254,9 @@ int main(int argc, char **argv) {
         bench();
         return 0;
     }
+    // The long run over every special value, to compare two builds of the VU1 by its digest.
+    if (argc == 2 && std::strcmp(argv[1], "digest") == 0)
+        return long_digest();
     test_begin();
     if (argc == 2 && std::strcmp(argv[1], "heavy") == 0) {
         test_disarm();

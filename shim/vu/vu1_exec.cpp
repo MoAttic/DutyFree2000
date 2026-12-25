@@ -26,42 +26,58 @@ template <bool Trusted> const DecodedPair &fetch_pair(const VU1 *v, uint32_t pc)
 }
 
 /** Fetch the pair at pc and run it. */
-template <bool Trusted> const DecodedPair &interp_step(InterpState &s, uint32_t pc) {
+template <bool Trusted>
+[[gnu::always_inline]] inline const DecodedPair &interp_step(InterpState &s, uint32_t pc) {
     const DecodedPair &p = fetch_pair<Trusted>(s.v, pc);
     run_pair(s, p, pc);
     return p;
 }
 
-/** Run with the compiled pairs of program, and interpret the pairs it does not hold. */
+/** The step of the interpreter's run loop, a type so that it inlines into the loop. */
+template <bool Trusted> struct InterpStep {
+    [[gnu::always_inline]] const DecodedPair &operator()(InterpState &s, uint32_t pc) const {
+        return interp_step<Trusted>(s, pc);
+    }
+};
+
+/** Interpret one pair a compiled program does not hold, out of the compiled run loop. */
 template <bool Trusted>
-void run_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledProgram &program) {
-    run_loop(v, pc, max_pairs, [&program](InterpState &s, uint32_t at) -> const DecodedPair & {
-        if (__builtin_expect(at - program.entry < program.words.size(), 1)) {
-            return program.step(s, at);
-        }
-        return interp_step<Trusted>(s, at);
-    });
+[[gnu::noinline]] const DecodedPair &step_outside(InterpState &s, uint32_t pc) {
+    return interp_step<Trusted>(s, pc);
 }
+
+/** The step of the compiled run loop: the pair of the program, or else the interpreter. */
+template <bool Trusted> struct CompiledStep {
+    const VU1CompiledProgram &program;
+    [[gnu::always_inline]] const DecodedPair &operator()(InterpState &s, uint32_t pc) const {
+        if (__builtin_expect(pc - program.entry < program.words.size(), 1)) {
+            return program.step(s, pc);
+        }
+        return step_outside<Trusted>(s, pc);
+    }
+};
 
 } // namespace
 
-void interp_execute(VU1 *v, uint32_t pc, uint64_t max_pairs, bool trusted) {
+// Flatten puts the whole instruction set into the two loops, so the run state stays in host
+// registers from one pair to the next.
+[[gnu::flatten]] void interp_execute(VU1 *v, uint32_t pc, uint64_t max_pairs, bool trusted) {
     if (max_pairs == 0) {
         v->hit_limit = true;
         v->tpc = pc;
     } else if (trusted) {
-        run_loop(v, pc, max_pairs, interp_step<true>);
+        run_loop(v, pc, max_pairs, InterpStep<true>{});
     } else {
-        run_loop(v, pc, max_pairs, interp_step<false>);
+        run_loop(v, pc, max_pairs, InterpStep<false>{});
     }
 }
 
 void execute_compiled(VU1 *v, uint32_t pc, uint64_t max_pairs, const VU1CompiledProgram &program,
                       bool trusted) {
     if (trusted) {
-        run_compiled<true>(v, pc, max_pairs, program);
+        run_loop(v, pc, max_pairs, CompiledStep<true>{program});
     } else {
-        run_compiled<false>(v, pc, max_pairs, program);
+        run_loop(v, pc, max_pairs, CompiledStep<false>{program});
     }
 }
 

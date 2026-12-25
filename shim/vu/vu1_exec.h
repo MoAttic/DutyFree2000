@@ -167,17 +167,17 @@ struct InterpState {
         return (p.pflags & PF_SNAP_FT) ? saved_vf : v->vf[p.l_ft];
     }
 
-    /** Return the clip flags from before the pair. */
+    /** Return the clip flags from before the pair. Only a pair with PF_SNAP_FLAGS may ask. */
     uint32_t clip_snap() const {
         return snap_clip;
     }
 
-    /** Return the status flags from before the pair. */
+    /** Return the status flags from before the pair, as clip_snap does. */
     uint32_t status_snap() const {
         return snap_status;
     }
 
-    /** Return the MAC flags from before the pair. */
+    /** Return the MAC flags from before the pair, as clip_snap does. */
     uint32_t mac_snap() const {
         return snap_mac;
     }
@@ -216,7 +216,8 @@ struct InterpState {
         }
     }
 
-    /** Prepare the state for one pair: take the snapshots its lower half needs. */
+    /** Prepare the state for one pair: take the snapshots its lower half needs. The branch request
+     * is cleared only for a branch pair, the one kind that reads it back. */
     void begin_pair(const DecodedPair &p, uint32_t at) {
         pc = at;
         const uint8_t pf = p.pflags;
@@ -225,7 +226,6 @@ struct InterpState {
             _mm_store_si128(reinterpret_cast<__m128i *>(saved_vf),
                             _mm_load_si128(reinterpret_cast<const __m128i *>(v->vf[snap_reg])));
         }
-        snap_mac = snap_status = snap_clip = 0;
         if (__builtin_expect(pf & PF_SNAP_FLAGS, 0)) {
             flags_sync();
             snap_mac = v->mac;
@@ -235,8 +235,10 @@ struct InterpState {
         if (__builtin_expect(pf & PF_IBIT, 0)) {
             v->i_reg = vin(lo());
         }
-        branch = absolute = false;
-        target = 0;
+        if (__builtin_expect(pf & PF_BRANCH, 0)) {
+            branch = absolute = false;
+            target = 0;
+        }
     }
 };
 

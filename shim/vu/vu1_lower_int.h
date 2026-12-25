@@ -111,28 +111,80 @@ template <class E> inline void lower_xgkick(E &e, const DecodedPair &p) {
     vu1_xgkick(e.vu().data, e.vi(reg_is(p)));
 }
 
-/** Put the integer, branch and kick handlers into a lower table. */
-template <class E> constexpr void fill_int_table(std::array<LowerFn<E>, L_COUNT> &t) {
-    t[L_IADDIU] = &lower_iaddiu<E>;
-    t[L_ISUBIU] = &lower_isubiu<E>;
-    t[L_IADD] = &lower_iadd<E>;
-    t[L_ISUB] = &lower_isub<E>;
-    t[L_IADDI] = &lower_iaddi<E>;
-    t[L_IAND] = &lower_iand<E>;
-    t[L_IOR] = &lower_ior<E>;
-    t[L_B] = &lower_b<E>;
-    t[L_BAL] = &lower_bal<E>;
-    t[L_JR] = &lower_jump<E>;
-    t[L_JALR] = &lower_jump<E>;
-    t[L_IBEQ] = &lower_ibeq<E>;
-    t[L_IBNE] = &lower_ibne<E>;
-    t[L_IBLTZ] = &lower_ibltz<E>;
-    t[L_IBGTZ] = &lower_ibgtz<E>;
-    t[L_IBLEZ] = &lower_iblez<E>;
-    t[L_IBGEZ] = &lower_ibgez<E>;
-    t[L_XTOP] = &lower_xtop<E>;
-    t[L_XITOP] = &lower_xitop<E>;
-    t[L_XGKICK] = &lower_xgkick<E>;
+/** Run an integer ALU, TOP, ITOP or XGKICK op, or report false. */
+template <class E>
+[[gnu::always_inline, gnu::flatten]] inline bool run_lower_alu(E &e, const DecodedPair &p) {
+    switch (p.l_op) {
+    case L_IADDIU:
+        lower_iaddiu(e, p);
+        return true;
+    case L_ISUBIU:
+        lower_isubiu(e, p);
+        return true;
+    case L_IADD:
+        lower_iadd(e, p);
+        return true;
+    case L_ISUB:
+        lower_isub(e, p);
+        return true;
+    case L_IADDI:
+        lower_iaddi(e, p);
+        return true;
+    case L_IAND:
+        lower_iand(e, p);
+        return true;
+    case L_IOR:
+        lower_ior(e, p);
+        return true;
+    case L_XTOP:
+        lower_xtop(e, p);
+        return true;
+    case L_XITOP:
+        lower_xitop(e, p);
+        return true;
+    case L_XGKICK:
+        lower_xgkick(e, p);
+        return true;
+    default:
+        return false;
+    }
+}
+
+/** Run a branch and report true, or report false for any other op. */
+template <class E>
+[[gnu::always_inline, gnu::flatten]] inline bool run_lower_branches(E &e, const DecodedPair &p) {
+    switch (p.l_op) {
+    case L_B:
+        lower_b(e, p);
+        return true;
+    case L_BAL:
+        lower_bal(e, p);
+        return true;
+    case L_JR:
+    case L_JALR:
+        lower_jump(e, p);
+        return true;
+    case L_IBEQ:
+        lower_ibeq(e, p);
+        return true;
+    case L_IBNE:
+        lower_ibne(e, p);
+        return true;
+    case L_IBLTZ:
+        lower_ibltz(e, p);
+        return true;
+    case L_IBGTZ:
+        lower_ibgtz(e, p);
+        return true;
+    case L_IBLEZ:
+        lower_iblez(e, p);
+        return true;
+    case L_IBGEZ:
+        lower_ibgez(e, p);
+        return true;
+    default:
+        return false;
+    }
 }
 
 } // namespace vu1x

@@ -583,7 +583,50 @@ static void test_deferred_flags_and_clean() {
     CHECK(vf(v, 6, 0) == 1.0f && vf(v, 6, 1) == 1.0f && vf(v, 6, 2) == 1.0f && vf(v, 6, 3) == 1.0f);
 }
 
+static void test_nan_order() {
+    // Two NaN operands of opposite sign: the result takes the sign of the first, on every build.
+    VU1 *v = fresh();
+    Prog p;
+    for (int lane = 0; lane < 4; ++lane) {
+        v->vf[1][lane] = 0x7FC00000u;
+        v->vf[2][lane] = 0xFFC00000u;
+        v->acc[lane] = 0xFFC00000u;
+    }
+    p.add(U(ADD, XYZW, 2, 1, 3), NOPL);  // vf1 + vf2
+    p.add(U(ADD, XYZW, 1, 2, 4), NOPL);  // vf2 + vf1
+    p.add(U(MUL, XYZW, 2, 1, 5), NOPL);  // vf1 * vf2
+    p.add(U(MADD, XYZW, 1, 1, 6), NOPL); // the accumulator comes before both
+    p.end();
+    run(v, p);
+    for (int lane = 0; lane < 4; ++lane) {
+        CHECK(v->vf[3][lane] == 0x7F7FFFFFu && v->vf[4][lane] == 0xFF7FFFFFu);
+        CHECK(v->vf[5][lane] == 0x7F7FFFFFu && v->vf[6][lane] == 0xFF7FFFFFu);
+    }
+}
+static void test_clip_history_and_masked_store() {
+    VU1 *v = fresh();
+    Prog p;
+    setv(v, 1, 2, -2, 2, 0);
+    setv(v, 2, -2, 2, -2, 0);
+    setv(v, 3, 9, 9, 9, 1);
+    p.add(U(CLIP, XYZW, 3, 1, 0), NOPL);   // +x, -y, +z
+    p.add(U(CLIP, XYZW, 3, 2, 0), NOPL);   // -x, +y, -z
+    p.add(NOPU, Lw(0x01, X | Z, 0, 1, 7)); // SQ.xz vf1 to qword 7
+    p.add(NOPU, Lw(0x00, Y | W, 4, 0, 7)); // LQ.yw vf4 from qword 7
+    p.end();
+    uint32_t *m = reinterpret_cast<uint32_t *>(v->data + 7 * 16);
+    for (int lane = 0; lane < 4; ++lane)
+        m[lane] = fb(50.0f + lane);
+    setv(v, 4, 1, 1, 1, 1);
+    run(v, p);
+    CHECK(v->clip == ((0x19u << 6) | 0x26u));
+    CHECK(bf(m[0]) == 2 && bf(m[1]) == 51 && bf(m[2]) == 2 && bf(m[3]) == 53);
+    CHECK(vf(v, 4, 0) == 1 && vf(v, 4, 1) == 51 && vf(v, 4, 2) == 1 && vf(v, 4, 3) == 53);
+}
+
 static int test_main() {
+    test_nan_order();
+    test_clip_history_and_masked_store();
     test_fmac();
     test_q_i();
     test_acc();

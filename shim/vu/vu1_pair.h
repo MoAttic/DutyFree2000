@@ -10,14 +10,10 @@
 namespace vu1x {
 
 /** Run both halves of the decoded pair at pc: the upper half first, then the lower half. */
-inline void run_pair(InterpState &s, const DecodedPair &p, uint32_t pc) {
+[[gnu::always_inline]] inline void run_pair(InterpState &s, const DecodedPair &p, uint32_t pc) {
     s.begin_pair(p, pc);
-    if (p.u_op) {
-        interp_upper(s, p);
-    }
-    if (p.l_op) {
-        run_lower(s, p);
-    }
+    interp_upper(s, p);
+    run_lower(s, p);
 }
 
 /** Run one compiled instruction pair and return its decode, which the sequencer reads. Flatten
@@ -38,19 +34,22 @@ inline bool is_straight_line(const DecodedPair &p, const Sequencer &seq) {
 /** Describe what the pair that just ran asked of the pc. */
 inline PairExit exit_of(const InterpState &s, const DecodedPair &p) {
     PairExit x;
-    x.branch = s.branch;
-    x.absolute = s.absolute;
-    x.target = s.target;
     x.ebit = (p.pflags & PF_EBIT) != 0;
-    if (p.l_op == L_BAL || p.l_op == L_JALR) {
-        x.link_reg = reg_it(p);
+    if (p.pflags & PF_BRANCH) {
+        x.branch = s.branch;
+        x.absolute = s.absolute;
+        x.target = s.target;
+        if (p.l_op == L_BAL || p.l_op == L_JALR) {
+            x.link_reg = reg_it(p);
+        }
     }
     return x;
 }
 
 /** Run pairs from pc until the program ends or max_pairs pairs ran, which is not zero. The step
  * runs the pair at pc and returns its decode. */
-template <class Step> void run_loop(VU1 *v, uint32_t pc, uint64_t max_pairs, Step step) {
+template <class Step>
+[[gnu::always_inline]] inline void run_loop(VU1 *v, uint32_t pc, uint64_t max_pairs, Step step) {
     v->hit_limit = false;
     reset_constant_registers(v);
     InterpState s(v);

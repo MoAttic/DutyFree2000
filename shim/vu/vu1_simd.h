@@ -169,8 +169,10 @@ inline void flags_after(VU1 *v, uint32_t mac) {
     v->status = keep | inst | (inst << kStatusLatchShift);
 }
 
-/** Normalise and store each written lane one by one, for results with a special lane. */
-inline void norm4_store_slow(VU1 *v, __m128 vres, const Store &st, bool flags) {
+/** Normalise and store each written lane one by one, for results with a special lane. Kept out of
+ * the run loop, which rarely needs it, and passed st by value so the loop keeps it in registers. */
+[[gnu::noinline, gnu::cold]] inline void norm4_store_slow(VU1 *v, __m128 vres, Store st,
+                                                          bool flags) {
     alignas(kQuadBytes) float tmp[kLanes];
     _mm_store_ps(tmp, vres);
     uint32_t mac = 0;
@@ -217,35 +219,6 @@ inline void fast_flags(VU1 *v, __m128 vres, uint32_t dest) {
     v->mac = z_bits | (s_bits << kMacSignShift);
     const uint32_t inst = (z_bits ? kStatusZ : 0u) | (s_bits ? kStatusS : 0u);
     v->status = (v->status & kStickyStatus) | inst | (inst << kStatusLatchShift);
-}
-
-/** Store a result that has no special lane and report true, or report false and store nothing. */
-inline bool norm4_store_noflags(__m128 vres, const Store &st) {
-    const __m128i bi = _mm_castps_si128(vres);
-    const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[st.dest]));
-    if (__builtin_expect(!_mm_testz_si128(special_lanes(bi), dmask), 0)) {
-        return false;
-    }
-    if (st.write_dst) {
-        store_dest(st, bi, dmask);
-    }
-    return true;
-}
-
-/** Store a result vector with the normalising rules and settle the flags when asked. */
-inline void norm4_store(VU1 *v, __m128 vres, const Store &st, bool flags) {
-    const __m128i bi = _mm_castps_si128(vres);
-    const __m128i dmask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[st.dest]));
-    if (__builtin_expect(_mm_testz_si128(special_lanes(bi), dmask), 1)) {
-        if (st.write_dst) {
-            store_dest(st, bi, dmask);
-        }
-        if (flags) {
-            fast_flags(v, vres, st.dest);
-        }
-        return;
-    }
-    norm4_store_slow(v, vres, st, flags);
 }
 
 } // namespace vu1x

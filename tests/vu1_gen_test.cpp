@@ -89,29 +89,86 @@ std::vector<uint8_t> synthetic_image() {
     return out;
 }
 
-/** A vertex loop of the shape a game runs: transform, clip, divide, convert and store. */
+/**
+ * A vertex loop of the shape a game runs: matrix loads, then for each of 32 vertices a skin by one
+ * bone, a transform, a perspective divide, a clip test, a light, the conversions and the stores,
+ * and one XGKICK. Data memory holds the bones at 0, the matrix and lights at 16, the vertices at 64
+ * (position, normal, texture coordinate, bone) and the output at 512.
+ */
 std::vector<uint8_t> loop_image() {
-    constexpr uint32_t kAll = 15u << 21, kSpecial = 0x40u << 25;
-    const auto reg = [](uint32_t ft, uint32_t fs) { return (ft << 16) | (fs << 11); };
-    const std::vector<std::pair<uint32_t, uint32_t>> pairs = {
-        {(0x08u << 25) | reg(1, 0), kNopU},
-        {(0x08u << 25) | reg(2, 0) | 256u, kNopU},
-        {(0x08u << 25) | reg(3, 0) | 64u, kNopU},
-        {kSpecial | kAll | reg(10, 1) | 0x37Cu, kNopU},                       // LQI
-        {kNopL, kAll | reg(10, 1) | 0x1BCu},                                  // MULAx
-        {kNopL, kAll | reg(10, 2) | 0x0BDu},                                  // MADDAy
-        {kNopL, kAll | reg(10, 3) | 0x0BEu},                                  // MADDAz
-        {kNopL, kAll | reg(0, 4) | (11u << 6) | 0x0Bu},                       // MADDw
-        {kSpecial | kAll | reg(11, 0) | 0x3BCu, kAll | reg(11, 11) | 0x1FFu}, // DIV and CLIP
-        {kSpecial | 0x3BFu, kNopU},                                           // WAITQ
-        {kSpecial | reg(3, 3) | (31u << 6) | 0x32u, kAll | reg(0, 11) | (12u << 6) | 0x1Cu},
-        {kNopL, kAll | reg(13, 12) | 0x17Du},                                       // FTOI4
-        {kSpecial | kAll | reg(2, 13) | 0x37Du, kNopU},                             // SQI
-        {(0x29u << 25) | reg(3, 0) | (static_cast<uint32_t>(-11) & 0x7FFu), kNopU}, // IBNE
-        {kNopL, kNopU},
-        {kNopL, kE | kNopU},
-        {kNopL, kNopU},
+    constexpr uint32_t kX = 8u, kXy = 12u, kXyz = 14u, kAll = 15u;
+    constexpr uint32_t kMulAx = 0x1BCu, kMaddAy = 0x0BDu, kMaddAz = 0x0BEu;
+    constexpr uint32_t kMadd = 0x08u, kMax = 0x10u, kMul = 0x18u, kMulQ = 0x1Cu, kMiniI = 0x1Fu;
+    constexpr uint32_t kAdd = 0x28u, kClip = 0x1FFu, kFtoi0 = 0x17Cu, kFtoi4 = 0x17Du;
+    constexpr uint32_t kLqi = 0x37Cu, kSqi = 0x37Du, kDiv = 0x3BCu, kWaitQ = 0x3BFu;
+    constexpr uint32_t kMtir = 0x3FCu, kXgkick = 0x6FCu, kIadd = 0x30u;
+    const auto up = [](uint32_t op, uint32_t dest, uint32_t ft, uint32_t fs, uint32_t fd = 0) {
+        return (dest << 21) | (ft << 16) | (fs << 11) | (fd << 6) | op;
     };
+    const auto special = [](uint32_t op, uint32_t dest, uint32_t ft, uint32_t fs) {
+        return (0x40u << 25) | (dest << 21) | (ft << 16) | (fs << 11) | op;
+    };
+    const auto low = [](uint32_t op, uint32_t dest, uint32_t it, uint32_t is, int32_t imm) {
+        return (op << 25) | (dest << 21) | (it << 16) | (is << 11) |
+               (static_cast<uint32_t>(imm) & 0x7FFu);
+    };
+    const auto iaddiu = [&low](uint32_t it, int32_t imm) { return low(0x08u, 0, it, 0, imm); };
+    std::vector<std::pair<uint32_t, uint32_t>> pairs = {
+        {iaddiu(7, 64), kNopU},
+        {iaddiu(2, 512), kNopU},
+        {iaddiu(3, 32), kNopU},
+    };
+    for (uint32_t reg = 1; reg <= 9; ++reg)
+        pairs.emplace_back(low(0x00u, kAll, reg, 0, static_cast<int32_t>(15 + reg)), kNopU);
+    pairs.emplace_back(low(0x00u, kAll, 23, 0, 25), kNopU);
+    pairs.emplace_back(0x437F0000u, 0x80000000u | kNopU); // LOI 255
+    const auto loop = static_cast<int32_t>(pairs.size());
+    const std::vector<std::pair<uint32_t, uint32_t>> body = {
+        {special(kLqi, kAll, 10, 7), kNopU},
+        {special(kLqi, kAll, 11, 7), kNopU},
+        {special(kLqi, kAll, 12, 7), kNopU},
+        {special(kLqi, kAll, 13, 7), kNopU},
+        {special(kMtir, 0, 6, 13), kNopU},
+        {low(0x00u, kAll, 14, 6, 0), kNopU},
+        {low(0x00u, kAll, 15, 6, 1), kNopU},
+        {low(0x00u, kAll, 16, 6, 2), kNopU},
+        {low(0x00u, kAll, 17, 6, 3), kNopU},
+        {kNopL, up(kMulAx, kAll, 10, 14)},
+        {kNopL, up(kMaddAy, kAll, 10, 15)},
+        {kNopL, up(kMaddAz, kAll, 10, 16)},
+        {kNopL, up(kMadd + 3, kAll, 0, 17, 18)},
+        {kNopL, up(kMulAx, kAll, 18, 1)},
+        {kNopL, up(kMaddAy, kAll, 18, 2)},
+        {kNopL, up(kMaddAz, kAll, 18, 3)},
+        {kNopL, up(kMadd + 3, kAll, 18, 4, 19)},
+        {special(kDiv, (3u << 2) | 3u, 19, 0), up(kMulAx, kAll, 11, 14)},
+        {kNopL, up(kMaddAy, kAll, 11, 15)},
+        {kNopL, up(kMadd + 2, kAll, 11, 16, 20)},
+        {kNopL, up(kClip, kXyz, 19, 19)},
+        {kNopL, up(kMulAx, kAll, 20, 5)},
+        {kNopL, up(kMaddAy, kAll, 20, 6)},
+        {(0x12u << 25) | 0x3FFFFu, up(kMadd + 2, kAll, 20, 7, 21)},       // FCAND
+        {special(kIadd, 0, 0, 1) | (4u << 6), up(kMax, kAll, 0, 21, 21)}, // IADD vi4
+        {low(0x05u, kX, 4, 2, 128), up(kMul, kAll, 21, 9, 22)},           // ISW
+        {special(kWaitQ, 0, 0, 0), up(kAdd, kAll, 8, 22, 22)},
+        {low(0x1Au, 0, 5, 6, 0), up(kMiniI, kAll, 0, 22, 22)}, // FMAND
+        {kNopL, up(kMulQ, kXyz, 0, 19, 19)},
+        {kNopL, up(kMulQ, kAll, 0, 12, 12)},
+        {kNopL, up(kAdd, kXy, 23, 19, 19)},
+        {kNopL, up(kFtoi4, kAll, 19, 19)},
+        {special(kSqi, kAll, 2, 12), up(kFtoi0, kAll, 22, 22)},
+        {special(kSqi, kAll, 2, 22), kNopU},
+        {special(kSqi, kAll, 2, 19), kNopU},
+        {low(0x09u, 0, 3, 3, 1), kNopU},
+    };
+    pairs.insert(pairs.end(), body.begin(), body.end());
+    const auto branch = static_cast<int32_t>(pairs.size());
+    pairs.emplace_back(low(0x29u, 0, 3, 0, loop - branch - 1), kNopU); // IBNE
+    pairs.emplace_back(kNopL, kNopU);
+    pairs.emplace_back(iaddiu(8, 511), kNopU);
+    pairs.emplace_back(special(kXgkick, 0, 0, 8), kNopU);
+    pairs.emplace_back(kNopL, kE | kNopU);
+    pairs.emplace_back(kNopL, kNopU);
     std::vector<uint8_t> out;
     out.reserve(pairs.size() * 8);
     for (const auto &[lo, hi] : pairs) {

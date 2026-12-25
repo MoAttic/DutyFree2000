@@ -6,12 +6,8 @@
 #pragma once
 #include "vu/vu1_decode.h"
 #include "vu/vu1_simd.h"
-#include <array>
 
 namespace vu1x {
-
-/** Say what a lower handler for environment E looks like. */
-template <class E> using LowerFn = void (*)(E &, const DecodedPair &);
 
 constexpr uint32_t kIntRegBits = 0xFFFFu;
 constexpr uint32_t kFtLaneShift = 2u;
@@ -41,17 +37,15 @@ inline uint32_t offset11(const DecodedPair &p) {
     return static_cast<uint32_t>(static_cast<int32_t>(p.l_imm11));
 }
 
-/** Copy the lanes the dest mask selects from src to dst. */
+/** Copy the lanes the dest mask selects from src to dst, which do not partly overlap. */
 inline void copy_dest_lanes(uint32_t *dst, const uint32_t *src, uint32_t dest) {
-    if (dest == kDestAll) {
-        std::memcpy(dst, src, kLanes * sizeof(uint32_t));
-        return;
+    __m128i lanes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(src));
+    if (dest != kDestAll) {
+        const __m128i old = _mm_loadu_si128(reinterpret_cast<const __m128i *>(dst));
+        const __m128i mask = _mm_load_si128(reinterpret_cast<const __m128i *>(kDestMask[dest]));
+        lanes = _mm_blendv_epi8(old, lanes, mask);
     }
-    for (int i = 0; i < kLanes; ++i) {
-        if (lane_on(dest, i)) {
-            dst[i] = src[i];
-        }
-    }
+    _mm_storeu_si128(reinterpret_cast<__m128i *>(dst), lanes);
 }
 
 /** Load the lanes of a quad word from memory into the ft register, unless ft is zero or dest empty.
@@ -177,22 +171,64 @@ template <class E> inline void lower_mtir(E &e, const DecodedPair &p) {
     e.set_vi(reg_it(p), e.fs_vec(p)[lane_fs(p)] & kIntRegBits);
 }
 
-/** Put the load, store and move handlers into a lower table. */
-template <class E> constexpr void fill_mem_table(std::array<LowerFn<E>, L_COUNT> &t) {
-    t[L_LQ] = &lower_lq<E>;
-    t[L_SQ] = &lower_sq<E>;
-    t[L_LQI] = &lower_lqi<E>;
-    t[L_SQI] = &lower_sqi<E>;
-    t[L_LQD] = &lower_lqd<E>;
-    t[L_SQD] = &lower_sqd<E>;
-    t[L_ILW] = &lower_ilw<E>;
-    t[L_ISW] = &lower_isw<E>;
-    t[L_ILWR] = &lower_ilwr<E>;
-    t[L_ISWR] = &lower_iswr<E>;
-    t[L_MOVE] = &lower_move<E>;
-    t[L_MR32] = &lower_mr32<E>;
-    t[L_MFIR] = &lower_mfir<E>;
-    t[L_MTIR] = &lower_mtir<E>;
+/** Run a load or store and report true, or report false for any other op. */
+template <class E>
+[[gnu::always_inline, gnu::flatten]] inline bool run_lower_memory(E &e, const DecodedPair &p) {
+    switch (p.l_op) {
+    case L_LQ:
+        lower_lq(e, p);
+        return true;
+    case L_SQ:
+        lower_sq(e, p);
+        return true;
+    case L_LQI:
+        lower_lqi(e, p);
+        return true;
+    case L_SQI:
+        lower_sqi(e, p);
+        return true;
+    case L_LQD:
+        lower_lqd(e, p);
+        return true;
+    case L_SQD:
+        lower_sqd(e, p);
+        return true;
+    case L_ILW:
+        lower_ilw(e, p);
+        return true;
+    case L_ISW:
+        lower_isw(e, p);
+        return true;
+    case L_ILWR:
+        lower_ilwr(e, p);
+        return true;
+    case L_ISWR:
+        lower_iswr(e, p);
+        return true;
+    default:
+        return false;
+    }
+}
+
+/** Run a register move and report true, or report false for any other op. */
+template <class E>
+[[gnu::always_inline, gnu::flatten]] inline bool run_lower_moves(E &e, const DecodedPair &p) {
+    switch (p.l_op) {
+    case L_MOVE:
+        lower_move(e, p);
+        return true;
+    case L_MR32:
+        lower_mr32(e, p);
+        return true;
+    case L_MFIR:
+        lower_mfir(e, p);
+        return true;
+    case L_MTIR:
+        lower_mtir(e, p);
+        return true;
+    default:
+        return false;
+    }
 }
 
 } // namespace vu1x

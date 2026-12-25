@@ -152,67 +152,118 @@ template <class E> inline void lower_efu(E &e, const DecodedPair &p) {
     do_efu(&e.vu(), p.l_imm15 & kPairIndexMask, e.fs_vec(p), lane_fs(p));
 }
 
-/** Report an opcode no handler serves, for the first few times only. */
-template <class E> inline void lower_unknown(E &e, const DecodedPair &) {
+/** Write the report of one unserved lower word, for the first few times only. Kept out of the run
+ * loop. */
+[[gnu::noinline]] inline void report_unknown(uint32_t lo) {
     static int reported = 0;
-    const uint32_t lo = e.lo();
     if (reported++ < kReportLimit) {
         (void)std::fprintf(stderr, "vu1: lower opcode 0x%02x not served (word 0x%08x)\n",
                            lo >> kOpcShift, lo);
     }
 }
 
-/** Do nothing, for the empty lower half and the wait ops. */
-template <class E> inline void lower_nop(E &, const DecodedPair &) {}
-
-/** Put the flag handlers into a lower table. */
-template <class E> constexpr void fill_flag_table(std::array<LowerFn<E>, L_COUNT> &t) {
-    t[L_FCEQ] = &lower_fceq<E>;
-    t[L_FCSET] = &lower_fcset<E>;
-    t[L_FCAND] = &lower_fcand<E>;
-    t[L_FCOR] = &lower_fcor<E>;
-    t[L_FSEQ] = &lower_fseq<E>;
-    t[L_FSSET] = &lower_fsset<E>;
-    t[L_FSAND] = &lower_fsand<E>;
-    t[L_FSOR] = &lower_fsor<E>;
-    t[L_FMEQ] = &lower_fmeq<E>;
-    t[L_FMAND] = &lower_fmand<E>;
-    t[L_FMOR] = &lower_fmor<E>;
-    t[L_FCGET] = &lower_fcget<E>;
+/** Report an opcode no handler serves. */
+template <class E> inline void lower_unknown(E &e, const DecodedPair &) {
+    report_unknown(e.lo());
 }
 
-/** Put the divider, random, P and unit handlers into a lower table. */
-template <class E> constexpr void fill_unit_table(std::array<LowerFn<E>, L_COUNT> &t) {
-    t[L_DIV] = &lower_div<E>;
-    t[L_SQRT] = &lower_sqrt<E>;
-    t[L_RSQRT] = &lower_rsqrt<E>;
-    t[L_RNEXT] = &lower_rnext<E>;
-    t[L_RGET] = &lower_rget<E>;
-    t[L_RINIT] = &lower_rinit<E>;
-    t[L_RXOR] = &lower_rxor<E>;
-    t[L_MFP] = &lower_mfp<E>;
-    t[L_EFU] = &lower_efu<E>;
-    t[L_UNKNOWN_OPC] = &lower_unknown<E>;
-}
-
-/** Build the whole lower dispatch table of an environment, with every op filled in. */
-template <class E> constexpr std::array<LowerFn<E>, L_COUNT> make_lower_table() {
-    std::array<LowerFn<E>, L_COUNT> t{};
-    t.fill(&lower_nop<E>);
-    fill_mem_table(t);
-    fill_int_table(t);
-    fill_flag_table(t);
-    fill_unit_table(t);
-    return t;
-}
-
-/** The dispatch table of lower handlers for environment E, indexed by the lower op. */
+/** Run a flag op and report true, or report false for any other op. */
 template <class E>
-inline constexpr std::array<LowerFn<E>, L_COUNT> kLowerTable = make_lower_table<E>();
+[[gnu::always_inline, gnu::flatten]] inline bool run_lower_flags(E &e, const DecodedPair &p) {
+    switch (p.l_op) {
+    case L_FCEQ:
+        lower_fceq(e, p);
+        return true;
+    case L_FCSET:
+        lower_fcset(e, p);
+        return true;
+    case L_FCAND:
+        lower_fcand(e, p);
+        return true;
+    case L_FCOR:
+        lower_fcor(e, p);
+        return true;
+    case L_FSEQ:
+        lower_fseq(e, p);
+        return true;
+    case L_FSSET:
+        lower_fsset(e, p);
+        return true;
+    case L_FSAND:
+        lower_fsand(e, p);
+        return true;
+    case L_FSOR:
+        lower_fsor(e, p);
+        return true;
+    case L_FMEQ:
+        lower_fmeq(e, p);
+        return true;
+    case L_FMAND:
+        lower_fmand(e, p);
+        return true;
+    case L_FMOR:
+        lower_fmor(e, p);
+        return true;
+    case L_FCGET:
+        lower_fcget(e, p);
+        return true;
+    default:
+        return false;
+    }
+}
 
-/** Run the lower half of one decoded pair in environment e. */
-template <class E> inline void run_lower(E &e, const DecodedPair &p) {
-    kLowerTable<E>[p.l_op](e, p);
+/** Run a divider, random, P or unit op, or report false. */
+template <class E>
+[[gnu::always_inline, gnu::flatten]] inline bool run_lower_units(E &e, const DecodedPair &p) {
+    switch (p.l_op) {
+    case L_DIV:
+        lower_div(e, p);
+        return true;
+    case L_SQRT:
+        lower_sqrt(e, p);
+        return true;
+    case L_RSQRT:
+        lower_rsqrt(e, p);
+        return true;
+    case L_RNEXT:
+        lower_rnext(e, p);
+        return true;
+    case L_RGET:
+        lower_rget(e, p);
+        return true;
+    case L_RINIT:
+        lower_rinit(e, p);
+        return true;
+    case L_RXOR:
+        lower_rxor(e, p);
+        return true;
+    case L_MFP:
+        lower_mfp(e, p);
+        return true;
+    case L_EFU:
+        lower_efu(e, p);
+        return true;
+    case L_UNKNOWN_OPC:
+        lower_unknown(e, p);
+        return true;
+    default:
+        return false;
+    }
+}
+
+/**
+ * Run the lower half of one decoded pair in environment e. Switches, not a table of pointers, so
+ * the handlers inline into the run loop. The empty lower half and the wait ops do nothing.
+ */
+template <class E>
+[[gnu::always_inline, gnu::flatten]] inline void run_lower(E &e, const DecodedPair &p) {
+    if (p.l_op == L_NOP) {
+        return;
+    }
+    if (!run_lower_memory(e, p) && !run_lower_moves(e, p) && !run_lower_alu(e, p) &&
+        !run_lower_branches(e, p) && !run_lower_flags(e, p)) {
+        (void)run_lower_units(e, p);
+    }
 }
 
 } // namespace vu1x

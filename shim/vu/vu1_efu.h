@@ -95,7 +95,7 @@ inline void efu_unserved(uint32_t op11) {
 }
 
 /** Run one elementary function op, chosen by op11, on the source register lanes in fs. */
-inline void do_efu(VU1 *v, uint32_t op11, const uint32_t *fs, uint32_t fsf) {
+[[gnu::noinline]] inline void do_efu(VU1 *v, uint32_t op11, const uint32_t *fs, uint32_t fsf) {
     const uint32_t sel = op11 & kLaneSelMask;
     const float one = vin(fs[fsf & kLaneSelMask]);
     if (op11 >= kEsaddOp && op11 <= kErlengOp) {
