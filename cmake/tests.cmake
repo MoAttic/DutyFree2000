@@ -45,6 +45,9 @@ foreach(test IN ITEMS audio_lifecycle audio_clock core core_files game_api game_
   target_compile_options(${test}_test PRIVATE -UNDEBUG)
   add_test(NAME ${test} COMMAND ${test}_test)
 endforeach()
+foreach(test IN ITEMS client core renderer_native native_ui)
+  add_test(NAME ${test}_heavy COMMAND ${test}_test 0 1 heavy)
+endforeach()
 target_include_directories(audio_lifecycle_test PRIVATE code)
 target_include_directories(audio_clock_test PRIVATE code)
 # The whole host audio path on its real threads, against a device whose clock the test drives.
@@ -71,6 +74,10 @@ function(native_vectors name source)
     foreach(version_index RANGE 2)
       add_test(NAME ${name}_${version_index} COMMAND ${name}_test ${version_index} 3)
     endforeach()
+  endif()
+  # The large vectors of every version run whole in a harness test.
+  if(source STREQUAL "game_native_memory_windows")
+    add_test(NAME ${name}_heavy COMMAND ${name}_test 0 1 heavy)
   endif()
 endfunction()
 set(elf_vectors collision_queries rotations_stats level_setup match_awards room_transforms
@@ -196,6 +203,7 @@ target_compile_options(vu1_recomp_test PRIVATE -UNDEBUG -msse4.1 -fno-strict-ali
 target_compile_definitions(vu1_recomp_test PRIVATE TS_VU1_GENERATED="vu1_synthetic_generated.inc")
 target_include_directories(vu1_recomp_test PRIVATE shim code code/game "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME vu1_recomp COMMAND vu1_recomp_test synthetic)
+add_test(NAME vu1_recomp_heavy COMMAND vu1_recomp_test heavy)
 
 target_link_libraries(renderer_test PRIVATE dfs_renderer)
 target_link_libraries(renderer_native_test PRIVATE dfs_renderer)
@@ -229,7 +237,7 @@ add_test(NAME profiler COMMAND profiler_test)
 # running its share of the cases inside the budget.
 set(dfs_case_groups world_mesh=3)
 # The long cases of those tests run whole in a harness test, with no CPU budget.
-set(dfs_heavy_cases gs_texel_lift world_mesh)
+set(dfs_heavy_cases gs_native gs_texel_lift world_mesh)
 foreach(name IN ITEMS display gs_native gs_texel_lift world_mesh)
   dfs_adapter_test(${name} dfs_shim)
   set(groups 1)
@@ -283,7 +291,7 @@ foreach(name IN ITEMS gpu_queue gpu_sizes_rates gs_picture)
   target_link_libraries(${name}_test PRIVATE dfs_renderer dfs_sys)
   add_test(NAME ${name} COMMAND ${name}_test)
 endforeach()
-add_test(NAME gs_picture_heavy COMMAND gs_picture_test heavy)
+add_test(NAME gs_picture_heavy COMMAND gs_picture_test 0 1 heavy)
 target_link_libraries(gpu_queue_test PRIVATE motech_ui)
 set(dfs_gpu_module_tests gs_gpu_bridge=dfs_renderer gs_emit=dfs_shim)
 foreach(spec IN LISTS dfs_gpu_module_tests)
@@ -293,6 +301,7 @@ foreach(spec IN LISTS dfs_gpu_module_tests)
   dfs_adapter_test(${name} ${library})
   add_test(NAME ${name} COMMAND ${name}_test)
 endforeach()
+add_test(NAME gs_gpu_bridge_heavy COMMAND gs_gpu_bridge_test 0 1 heavy)
 if(NOT WIN32)
   add_executable(gpu_cost_test tests/gpu_cost_test.cpp)
   dfs_house(gpu_cost_test)
@@ -374,7 +383,7 @@ set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
   installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
   core_files diagnostics audio_path mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
-  window_input r5900_interp guest_state guest_match bodies gpu_cost gpu_gl profiler)
+  window_input r5900_interp guest_state guest_rollback guest_match bodies gpu_cost gpu_gl profiler)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.

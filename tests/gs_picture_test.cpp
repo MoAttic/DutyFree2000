@@ -10,7 +10,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
-#include <string_view>
 #include <tuple>
 
 using namespace dfs;
@@ -260,10 +259,10 @@ void transfers(sys::Scale scale) {
 }
 
 /** A picture the guest draws once stays whole through a change of the scale and back. */
-void a_resize_keeps_the_picture() {
+void a_resize_keeps_the_picture(std::initializer_list<sys::Scale> scales) {
     fresh({10, 20, 30});
     gs_gpu_draw(sprite(buffer(), {40, 8, 16, 16}, {200, 100, 50}));
-    for (const sys::Scale scale : {sys::Scale{777, 224}, {3, 2}, {1999, 224}, {1, 1}}) {
+    for (const sys::Scale scale : scales) {
         gs_gpu_set_scale(scale);
         sys::GpuDisplay shown;
         CHECK(gs_gpu_present({0, 1, 0, 0, 0, kWide, kHigh, false, 0}, shown));
@@ -500,12 +499,35 @@ int main(int argc, char **argv) {
     test::SoftGpu soft;
     g_soft = &soft;
     sys::set_gpu_enqueue_hook(serve);
-    if (argc > 1 && std::string_view(argv[1]) == "heavy") {
-        test_disarm(); // the large targets do not fit the budget of a unit test
-        odd_sizes();
-        window_heights();
-        ordered_pictures();
-        // The scales of the three odd windows over a frame of 448 rows and a field of 224.
+    CaseGroup cases(argc, argv);
+    cases.run("colors", [] {
+        for (const sys::Scale scale : {sys::Scale{1, 2}, {1, 1}, {3, 2}}) {
+            colors(scale);
+        }
+    });
+    cases.run("bright_alpha", [] { bright_alpha({}); });
+    cases.run("bright_ramp", bright_ramp);
+    cases.run("textures", textures);
+    cases.run("transfers", [] {
+        for (const sys::Scale scale : {sys::Scale{1, 1}, {21, 20}, {3, 2}, {2, 1}}) {
+            transfers(scale);
+        }
+    });
+    cases.run("small_transfers", small_transfers);
+    cases.run("a_resize_keeps_the_picture", [] { a_resize_keeps_the_picture({{3, 2}, {1, 1}}); });
+    cases.run("fields", fields);
+    // The large targets and the many draws do not fit the budget of a unit test.
+    cases.run_heavy("odd_window_scale", [] {
+        colors({777, 448});
+        transfers({777, 448});
+        a_resize_keeps_the_picture({{777, 224}, {3, 2}, {1999, 224}, {1, 1}});
+    });
+    cases.run_heavy("joined_pictures", joined_pictures);
+    cases.run_heavy("odd_sizes", odd_sizes);
+    cases.run_heavy("window_heights", window_heights);
+    cases.run_heavy("ordered_pictures", ordered_pictures);
+    // The scales of the three odd windows over a frame of 448 rows and a field of 224.
+    cases.run_heavy("window_scales", [] {
         for (const int height : {777, 1999, 10984}) {
             for (const int rows : {448, 224}) {
                 colors({height, rows});
@@ -513,21 +535,7 @@ int main(int argc, char **argv) {
                 transfers({height, rows});
             }
         }
-    } else {
-        for (const sys::Scale scale : {sys::Scale{1, 2}, {1, 1}, {3, 2}, {777, 448}}) {
-            colors(scale);
-        }
-        bright_alpha({});
-        bright_ramp();
-        textures();
-        for (const sys::Scale scale : {sys::Scale{1, 1}, {21, 20}, {3, 2}, {777, 448}, {2, 1}}) {
-            transfers(scale);
-        }
-        small_transfers();
-        a_resize_keeps_the_picture();
-        fields();
-        joined_pictures();
-    }
+    });
     gs_gpu_reset();
     sys::set_gpu_enqueue_hook(nullptr);
     return test_finish();

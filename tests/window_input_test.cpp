@@ -173,8 +173,9 @@ static int gameplay_input() {
     SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 1);
     one_frame();
     CHECK(pad_held(0) == 0x0900);
-    CHECK(pad_input(0).axes[0] == 0 && pad_input(0).axes[1] == 255 && pad_input(0).axes[2] == 255 &&
-          pad_input(0).axes[3] == 0);
+    // The move stick sits in a corner, which the engine cuts back to the circle.
+    CHECK(pad_input(0).axes[0] == 0 && pad_input(0).axes[1] == 255 && pad_input(0).axes[2] == 217 &&
+          pad_input(0).axes[3] == 37);
     SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
     SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32767);
     SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0);

@@ -231,6 +231,11 @@ static void hud_scales_with_the_output() {
         assert(tallest > unit / 50 && tallest < unit / 14);
     }
     registry_clear();
+}
+
+/** The text of the HUD keeps sharp edges on a large output, drawn by the software device. */
+static void hud_is_sharp() {
+    registry_clear();
     const sys::Size view{1337, 777};
     NativeQuadSink sink(view);
     MenuRenderer{sink}.fps_hud(view, 984);
@@ -317,7 +322,17 @@ static void gpu_overlay_submission() {
     assert(shown.runs.size() == 1 && shown.quads[0].size() == quads);
     assert(shown.runs[0].key == frame.runs[0].key && shown.runs[0].field_spread == 3.f);
     assert(shown.show.design_width == 320 && shown.show.dest.width == 640);
-    // The software device draws it, sharper on the larger output, and leaves the rest black.
+    registry_clear();
+}
+
+/** The software device draws the overlay, sharper on the larger output, and leaves the rest
+ *  black. */
+static void overlay_is_drawn() {
+    registry_clear();
+    const sys::Size view{320, 240};
+    NativeQuadSink sink(view);
+    MenuRenderer{sink}.fps_hud(view, 60);
+    const auto frame = overlay_frame(sink.submit(), view);
     dfs::test::SoftGpu soft;
     const auto small = soft.show({}, view, {}, &frame);
     const auto large = soft.show({}, {640, 480}, {}, &frame);
@@ -351,21 +366,20 @@ static void build_overlay_follows_the_screen() {
     registry_clear();
 }
 
-static int test_main() {
-    fps_counter_emits_native_quads();
-    odd_views_and_rates();
-    font_registers_once();
-    hud_scales_with_the_output();
-    text_outside_the_font();
-    menu_layout_parity_and_clip();
-    gpu_overlay_submission();
-    build_overlay_follows_the_screen();
-    std::puts("native_ui_test: passed");
-    return 0;
-}
-
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    const int status = test_main();
-    return test_finish() != 0 ? 1 : status;
+    CaseGroup cases(argc, argv);
+    cases.run("fps_counter_emits_native_quads", fps_counter_emits_native_quads);
+    cases.run("odd_views_and_rates", odd_views_and_rates);
+    cases.run("font_registers_once", font_registers_once);
+    cases.run("hud_scales_with_the_output", hud_scales_with_the_output);
+    cases.run("text_outside_the_font", text_outside_the_font);
+    cases.run("menu_layout_parity_and_clip", menu_layout_parity_and_clip);
+    cases.run("gpu_overlay_submission", gpu_overlay_submission);
+    cases.run("build_overlay_follows_the_screen", build_overlay_follows_the_screen);
+    // A canvas of a million pixels does not fit the budget of a unit test.
+    cases.run_heavy("hud_is_sharp", hud_is_sharp);
+    cases.run_heavy("overlay_is_drawn", overlay_is_drawn);
+    std::puts("native_ui_test: passed");
+    return test_finish();
 }

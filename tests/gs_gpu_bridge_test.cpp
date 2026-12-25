@@ -1169,26 +1169,27 @@ void steady_fields() {
     }
 }
 
-int test_main() {
+int test_main(CaseGroup &cases) {
     sys::set_gpu_enqueue_hook(serve);
     g_device = &g_record;
-    blend_table();
-    compare_tables();
-    target_sizes();
-    display_sizes();
-    scissors_meet();
-    clears_and_cache();
-    target_pages();
-    wide_copy();
-    bright_halves();
-    bright_report();
-    state_paths();
-    depth_alias();
-    pending_clear();
-    rates();
-    calls_and_plans();
-    coalesced_calls();
-    steady_fields();
+    cases.run("blend_table", blend_table);
+    cases.run("compare_tables", compare_tables);
+    cases.run("target_sizes", target_sizes);
+    cases.run("display_sizes", display_sizes);
+    cases.run("scissors_meet", scissors_meet);
+    cases.run("clears_and_cache", clears_and_cache);
+    cases.run("target_pages", target_pages);
+    cases.run("wide_copy", wide_copy);
+    cases.run("bright_halves", bright_halves);
+    cases.run("bright_report", bright_report);
+    cases.run("state_paths", state_paths);
+    cases.run("depth_alias", depth_alias);
+    cases.run("pending_clear", pending_clear);
+    cases.run("calls_and_plans", calls_and_plans);
+    // Many fields at many rates and sizes do not fit the budget of a unit test.
+    cases.run_heavy("rates", rates);
+    cases.run_heavy("coalesced_calls", coalesced_calls);
+    cases.run_heavy("steady_fields", steady_fields);
     g_device = nullptr;
     sys::set_gpu_enqueue_hook(nullptr);
     std::printf("gs gpu bridge ok\n");
@@ -1196,8 +1197,9 @@ int test_main() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    const int status = test_main();
+    CaseGroup cases(argc, argv);
+    const int status = test_main(cases);
     return test_finish() != 0 ? 1 : status;
 }

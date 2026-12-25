@@ -68,7 +68,8 @@ static void host_input_reaches_the_guest_pads() {
     pad.axes = {32767, -32768, 3000, 16384};
     frame(options, one, {pad});
     const auto sticks = pad_input(0);
-    assert(sticks.axes[2] == 255 && sticks.axes[3] == 0 && sticks.axes[0] == 128);
+    // The move stick sits in a corner, which the engine cuts back to the circle.
+    assert(sticks.axes[2] == 217 && sticks.axes[3] == 37 && sticks.axes[0] == 128);
     assert(sticks.axes[1] > 175 && sticks.axes[1] < 190);
     options.stick_layout = 1;
     options.invert_look = 1;
@@ -228,12 +229,15 @@ static int test_main() {
     assert(!binding::trigger_down(10157, false) && binding::trigger_down(10158, false));
     assert(binding::trigger_down(10157, true) && !binding::trigger_down(6000, true));
 
-    volumes_follow_the_cvars();
     return 0;
 }
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    const int status = test_main();
+    CaseGroup cases(argc, argv);
+    int status = 0;
+    cases.run("client", [&] { status = test_main(); });
+    // Many mixes of the whole engine do not fit the budget of a unit test.
+    cases.run_heavy("volumes_follow_the_cvars", volumes_follow_the_cvars);
     return test_finish() != 0 ? 1 : status;
 }

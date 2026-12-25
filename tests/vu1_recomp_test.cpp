@@ -139,7 +139,10 @@ static void bench() {
 static int test_main(int argc, char **argv) {
     if (argc < 2)
         return 2;
-    const bool synthetic = std::strcmp(argv[1], "synthetic") == 0;
+    // The harness run takes every seed of special values. The unit run takes one of each flag mode.
+    const bool every_seed = std::strcmp(argv[1], "heavy") == 0;
+    const bool synthetic = every_seed || std::strcmp(argv[1], "synthetic") == 0;
+    const uint32_t seeds = every_seed ? 8 : 2;
     if (vu1_compiled_programs.size() != (synthetic ? 2 : 16))
         return 1;
     unsigned compared = 0;
@@ -173,7 +176,7 @@ static int test_main(int argc, char **argv) {
         }
     }
     // Every pair of every program, alone and as the start of a long run, over special values.
-    for (uint32_t seed = 0; synthetic && seed < 8; ++seed) {
+    for (uint32_t seed = 0; synthetic && seed < seeds; ++seed) {
         VU1 v = special_fixture(seed);
         for (const auto &p : vu1_compiled_programs) {
             VU1 input = v;
@@ -200,6 +203,9 @@ int main(int argc, char **argv) {
         return 0;
     }
     test_begin();
+    if (argc == 2 && std::strcmp(argv[1], "heavy") == 0) {
+        test_disarm();
+    }
     const int status = test_main(argc, argv);
     return test_finish() != 0 ? 1 : status;
 }

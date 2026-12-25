@@ -289,13 +289,15 @@ void no_fixed_count() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
+    CaseGroup cases(argc, argv);
     gs_init();
-    packet_shape();
-    ordering();
-    replay();
-    textured_and_clipped();
-    no_fixed_count();
+    cases.run("packet_shape", packet_shape);
+    cases.run("ordering", ordering);
+    cases.run("replay", replay);
+    cases.run("textured_and_clipped", textured_and_clipped);
+    // Thousands of draws through the raster thread do not fit the budget of a unit test.
+    cases.run_heavy("no_fixed_count", no_fixed_count);
     return test_finish();
 }

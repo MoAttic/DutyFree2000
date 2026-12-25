@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One round trip of the whole state of a match: the guest of real MIPS code, the host side of its
 // kernel, and a world of MoTech with as many ragdolls as it holds. The state goes through the set
-// that a rollback uses. A number of rounds on the command line times it.
+// that a rollback uses. A number of rounds on the command line times it. It runs a whole guest and
+// a physics world, so it is a harness test.
 #include "boot/game_bodies.h"
 #include "boot/game_sim.h"
 #include "dfs_check.h"
@@ -233,10 +234,6 @@ struct Finished {};
 
 int main(int argc, char **argv) {
     const int rounds = argc > 1 ? std::atoi(argv[1]) : 0;
-    test_begin();
-    if (rounds > 0) {
-        test_disarm();
-    }
     auto &diag = dfs::sys::fake_diagnostics();
     diag.native_promote = false;
     diag.realtime = false;

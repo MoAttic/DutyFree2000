@@ -188,7 +188,8 @@ struct NativeVectors {
     }
 };
 
-// Runs the vectors of each game version as one case, so the unit tests can take a version each.
+// Runs the vectors of each game version as one case, so the unit tests can take a version each. A
+// suite with large_vectors also runs those for each version as a long case, in a harness test.
 template <class Suite> int runVectors(int argc, char **argv) {
     CaseGroup cases(argc, argv);
     unsigned tested = 0;
@@ -198,6 +199,9 @@ template <class Suite> int runVectors(int argc, char **argv) {
             continue;
 #endif
         cases.run(versions[i].name, [&] { Suite(i).vectors(); });
+        if constexpr (requires(Suite suite) { suite.large_vectors(); }) {
+            cases.run_heavy(versions[i].name, [&] { Suite(i).large_vectors(); });
+        }
         ++tested;
     }
     assert(tested);

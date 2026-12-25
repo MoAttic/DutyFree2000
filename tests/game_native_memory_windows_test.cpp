@@ -432,9 +432,14 @@ struct MemoryWindows : NativeVectors {
         assert(run(inflate_dynamic, Integer, {}) == 0);
         assert(word_at(state + 20) == 1 && ram[slide] == 65);
     }
-    void vectors() {
+    /** The allocator marks its whole arenas, several megabytes of guest memory. */
+    void large_vectors() {
         dependencies();
         memory();
+        std::printf("%s memory_windows large vectors=%u\n", v.name, calls);
+    }
+    void vectors() {
+        dependencies();
         screen();
         pages();
         editor();
