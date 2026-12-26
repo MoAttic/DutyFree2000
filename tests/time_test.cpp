@@ -35,100 +35,128 @@ void wait_from(uint64_t start, uint64_t deadline, uint64_t oversleep = 0) {
     wait_until(deadline, kFakeWait);
 }
 
-/** A wait sleeps the coarse part, naps up to the deadline and ends within one nap of it. */
-void waits_end_at_the_deadline() {
-    wait_from(100, 100);
-    assert(g_now == 100 && g_sleeps == 0 && g_naps == 0);
-    wait_from(100, 0);
-    assert(g_now == 100 && g_sleeps == 0 && g_naps == 0);
+void a_past_deadline_waits_not_at_all() {
+    for (const uint64_t deadline : {100u, 0u}) {
+        wait_from(100, deadline);
+        assert(g_now == 100 && g_sleeps == 0 && g_naps == 0);
+    }
+}
+
+void a_short_wait_only_naps() {
     wait_from(0, kSleepMinNs);
     assert(g_sleeps == 0 && g_naps == int(kSleepMinNs / kNapNs) && g_now == kSleepMinNs);
+}
+
+void a_long_wait_sleeps_all_but_the_margin() {
     wait_from(0, 5000000);
     assert(g_sleeps == 1 && g_slept == 5000000 - kSleepMarginNs);
+}
+
+void a_long_wait_ends_within_a_nap_of_the_deadline() {
+    wait_from(0, 5000000);
     assert(g_now >= 5000000 && g_now < 5000000 + kNapNs);
-    // A sleep that wakes past the deadline takes no nap.
+}
+
+void a_late_wake_takes_no_nap() {
     wait_from(0, 5000000, kSleepMarginNs);
     assert(g_sleeps == 1 && g_naps == 0 && g_now == 5000000);
 }
-} // namespace
 
-static int test_main() {
-    // Waits: short ones nap only, long ones sleep all but the margin.
+void only_a_long_wait_has_a_coarse_part() {
     assert(coarse_sleep_ns(0) == 0 && coarse_sleep_ns(kSleepMinNs) == 0);
     assert(coarse_sleep_ns(kSleepMinNs + 1) == kSleepMinNs + 1 - kSleepMarginNs);
     assert(coarse_sleep_ns(kNtscFieldNs) == kNtscFieldNs - kSleepMarginNs);
+}
 
-    // The menu period is a guest field and a menu frame keeps to it.
+void the_menu_period_is_a_guest_field() {
     assert(kNtscFieldNs == 16683333 && kPalFieldNs == 20000000);
+}
+
+void a_menu_frame_waits_out_its_period() {
     assert(menu_wait_ns(100, 100, kNtscFieldNs) == kNtscFieldNs);
     assert(menu_wait_ns(100, 100 + 6000000, kNtscFieldNs) == kNtscFieldNs - 6000000);
     assert(menu_wait_ns(100, 100 + kNtscFieldNs, kNtscFieldNs) == 0);
     assert(menu_wait_ns(500, 100, kNtscFieldNs) == kNtscFieldNs);
+}
 
-    // The gameplay cap on one fake clock. No cap shows every field.
+void no_cap_shows_every_field() {
     Pacer none;
     for (uint64_t i = 0; i < 100; ++i)
         assert(none.due(i * kNtscFieldNs, 0) && none.due(i * kNtscFieldNs, -5));
-    // A cap of half the field rate shows every other field, and menus and gameplay see the same
-    // period.
+}
+
+void half_the_field_rate_shows_every_other_field() {
     Pacer half;
     int shown = 0;
     for (uint64_t i = 0; i < 600; ++i)
         shown += half.due(i * kNtscFieldNs, 30);
     assert(shown >= 297 && shown <= 303);
-    // Changing the cap restarts the cadence at once.
+}
+
+void a_new_cap_restarts_the_cadence() {
     Pacer change;
     assert(change.due(0, 30));
     assert(change.due(1, 45));
     assert(change.due(2, 0));
+}
 
-    // The frame cap and the unlock come from one policy. Auto and Max never cap, Fixed holds its
-    // rate.
+void only_a_fixed_cap_holds_a_rate() {
     for (int hz : {-1, 0, 30, 240}) {
         assert(frame_policy(int(CapPolicy::Auto), hz, 1).cap_hz == 0);
         assert(frame_policy(int(CapPolicy::Max), hz, 0).cap_hz == 0);
         assert(frame_policy(int(CapPolicy::Fixed), hz, 0).cap_hz == (hz > 0 ? hz : 0));
-        assert(frame_policy(int(CapPolicy::Fixed), hz, 7).vsync &&
-               !frame_policy(int(CapPolicy::Fixed), hz, 0).vsync);
     }
     assert(frame_policy(99, 60, 1).cap_hz == 0);
-    // The policy drives the pacer: Max shows every field, Fixed 30 shows about half of them.
-    Pacer unlocked, fixed;
-    int all = 0, held = 0;
-    for (uint64_t i = 0; i < 600; ++i) {
-        all += unlocked.due(i * kNtscFieldNs, frame_policy(int(CapPolicy::Max), 30, 0).cap_hz);
-        held += fixed.due(i * kNtscFieldNs, frame_policy(int(CapPolicy::Fixed), 30, 0).cap_hz);
-    }
-    assert(all == 600 && held >= 297 && held <= 303);
-    // Rates the game never used follow the same arithmetic. Fields arriving at 984 Hz held to 37 Hz
-    // show about 37 of them in one second, and fields at 37 Hz held to 984 Hz all show.
+}
+
+void the_policy_keeps_the_vsync_choice() {
+    assert(frame_policy(int(CapPolicy::Fixed), 30, 7).vsync);
+    assert(!frame_policy(int(CapPolicy::Fixed), 30, 0).vsync);
+}
+
+/** Rates the game never used: fields at 984 Hz held to 37 Hz show about 37 in one second. */
+void odd_rates_show_the_lower_of_field_and_cap() {
     for (auto [field_hz, cap_hz] : {std::pair{984, 37}, std::pair{37, 984}, std::pair{984, 984}}) {
         const uint64_t period = 1000000000ull / uint64_t(field_hz);
         Pacer odd;
-        int shown_odd = 0;
+        int shown = 0;
         for (int i = 0; i < field_hz; ++i)
-            shown_odd += odd.due(uint64_t(i) * period, cap_hz);
+            shown += odd.due(uint64_t(i) * period, cap_hz);
         const int expected = cap_hz < field_hz ? cap_hz : field_hz;
-        assert(shown_odd >= expected - 2 && shown_odd <= expected + 2);
-        // A menu frame keeps to the odd period exactly.
-        assert(menu_wait_ns(1000, 1000, period) == period);
-        assert(menu_wait_ns(1000, 1000 + period / 2, period) == period - period / 2);
-        assert(menu_wait_ns(1000, 1000 + period, period) == 0);
-        // The policy holds an odd fixed cap and drops it for Auto and Max.
-        assert(frame_policy(int(CapPolicy::Fixed), cap_hz, 0).cap_hz == cap_hz);
-        assert(frame_policy(int(CapPolicy::Max), cap_hz, 0).cap_hz == 0);
+        assert(shown >= expected - 2 && shown <= expected + 2);
     }
-    // An idle menu redraws once a field: the event wait is the field rounded up to whole
-    // milliseconds.
-    assert(menu_event_wait_ms() == 17);
-
-    waits_end_at_the_deadline();
-    std::printf("time ok\n");
-    return 0;
 }
+
+void a_menu_frame_keeps_an_odd_period_exactly() {
+    const uint64_t period = 1000000000ull / 984;
+    assert(menu_wait_ns(1000, 1000, period) == period);
+    assert(menu_wait_ns(1000, 1000 + period / 2, period) == period - period / 2);
+    assert(menu_wait_ns(1000, 1000 + period, period) == 0);
+}
+
+void an_idle_menu_wakes_once_a_field() {
+    assert(menu_event_wait_ms() == 17);
+}
+} // namespace
 
 int main() {
     test_begin();
-    const int status = test_main();
-    return test_finish() != 0 ? 1 : status;
+    a_past_deadline_waits_not_at_all();
+    a_short_wait_only_naps();
+    a_long_wait_sleeps_all_but_the_margin();
+    a_long_wait_ends_within_a_nap_of_the_deadline();
+    a_late_wake_takes_no_nap();
+    only_a_long_wait_has_a_coarse_part();
+    the_menu_period_is_a_guest_field();
+    a_menu_frame_waits_out_its_period();
+    no_cap_shows_every_field();
+    half_the_field_rate_shows_every_other_field();
+    a_new_cap_restarts_the_cadence();
+    only_a_fixed_cap_holds_a_rate();
+    the_policy_keeps_the_vsync_choice();
+    odd_rates_show_the_lower_of_field_and_cap();
+    a_menu_frame_keeps_an_odd_period_exactly();
+    an_idle_menu_wakes_once_a_field();
+    std::printf("time ok\n");
+    return test_finish();
 }

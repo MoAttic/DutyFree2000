@@ -72,52 +72,92 @@ bool refused(const std::filesystem::path &folder) {
     return false;
 }
 
-int test_main() {
-    const dfs::test::ScratchFolder scratch("df-profile-session");
+/** A fresh fake and a fresh user folder. */
+struct Rig {
+    dfs::test::ScratchFolder scratch{"df-profile-session"};
+    Rig() {
+        g_fake = {};
+    }
+    const std::filesystem::path &path() const {
+        return scratch.path();
+    }
+};
+
+void a_session_is_created_for_the_game_and_commit() {
+    const Rig rig;
+    const dfs::sys::ProfileSession session(rig.path(), "0123abc", 16683333);
+    assert(g_fake.product == "dutyfree2000" && g_fake.commit == "0123abc");
+    assert(g_fake.budget_ns == 16683333 && g_fake.threads == 32 && g_fake.trace_frames == 120);
+    assert(!g_fake.mapped);
+}
+
+void a_session_writes_into_a_folder_of_its_own() {
+    const Rig rig;
+    const dfs::sys::ProfileSession session(rig.path(), "0123abc", 1);
+    assert(g_fake.out_dir == session.folder().string());
+    assert(session.folder().parent_path() == rig.path());
+    assert(std::filesystem::is_directory(session.folder()));
+}
+
+void a_session_binds_the_profiler_once() {
+    const Rig rig;
+    const dfs::sys::ProfileSession session(rig.path(), "0123abc", 1);
+    assert(g_fake.creates == 1 && g_fake.binds == 1 && g_fake.closes == 0);
+}
+
+void a_close_unbinds_and_closes_once() {
+    const Rig rig;
+    const dfs::sys::ProfileSession session(rig.path(), "0123abc", 1);
+    assert(dfs::sys::close_profile());
+    assert(dfs::sys::close_profile()); // nothing runs any more
+    assert(g_fake.unbinds == 1 && g_fake.closes == 1);
+}
+
+void the_end_of_a_session_closes_it() {
+    const Rig rig;
     {
-        const dfs::sys::ProfileSession session(scratch.path(), "0123abc", 16683333);
-        assert(g_fake.creates == 1 && g_fake.binds == 1 && g_fake.closes == 0);
-        assert(g_fake.product == "dutyfree2000" && g_fake.commit == "0123abc");
-        assert(g_fake.budget_ns == 16683333 && g_fake.threads == 32 && g_fake.trace_frames == 120);
-        assert(!g_fake.mapped);
-        assert(g_fake.out_dir == session.folder().string());
-        assert(session.folder().parent_path() == scratch.path());
-        assert(std::filesystem::is_directory(session.folder()));
-        assert(dfs::sys::close_profile());
-        assert(g_fake.unbinds == 1 && g_fake.closes == 1);
-        assert(dfs::sys::close_profile()); // nothing runs any more
+        const dfs::sys::ProfileSession session(rig.path(), "0123abc", 1);
     }
     assert(g_fake.unbinds == 1 && g_fake.closes == 1);
+}
 
-    // The end of the session closes the profile, and a close that fails to unbind says so.
-    {
-        const dfs::sys::ProfileSession session(scratch.path(), "0123abc", 1);
-    }
-    assert(g_fake.unbinds == 2 && g_fake.closes == 2);
+void a_failed_unbind_is_reported() {
+    const Rig rig;
     g_fake.unbind_status = MOTECH_ERR_NOT_FOUND;
-    {
-        const dfs::sys::ProfileSession session(scratch.path(), "0123abc", 1);
-        assert(!dfs::sys::close_profile());
-    }
-    g_fake.unbind_status = MOTECH_OK;
+    const dfs::sys::ProfileSession session(rig.path(), "0123abc", 1);
+    assert(!dfs::sys::close_profile());
+}
 
-    // A profiler that is not made is never bound, and one that is not bound is closed at once.
-    const int binds = g_fake.binds, closes = g_fake.closes;
+void a_profiler_that_is_not_made_is_never_bound() {
+    const Rig rig;
     g_fake.create_status = MOTECH_ERR_IO;
-    assert(refused(scratch.path()));
-    assert(g_fake.binds == binds && g_fake.closes == closes);
-    g_fake.create_status = MOTECH_OK;
+    assert(refused(rig.path()));
+    assert(g_fake.binds == 0 && g_fake.closes == 0);
+}
+
+void a_profiler_that_is_not_bound_is_closed() {
+    const Rig rig;
     g_fake.bind_status = MOTECH_ERR_EXISTS;
-    assert(refused(scratch.path()));
-    assert(g_fake.closes == closes + 1);
-    const int creates = g_fake.creates;
-    assert(refused({}) && g_fake.creates == creates);
-    return 0;
+    assert(refused(rig.path()));
+    assert(g_fake.closes == 1);
+}
+
+void no_user_folder_is_refused() {
+    const Rig rig;
+    assert(refused({}) && g_fake.creates == 0);
 }
 } // namespace
 
 int main() {
     test_begin();
-    const int status = test_main();
-    return test_finish() != 0 ? 1 : status;
+    a_session_is_created_for_the_game_and_commit();
+    a_session_writes_into_a_folder_of_its_own();
+    a_session_binds_the_profiler_once();
+    a_close_unbinds_and_closes_once();
+    the_end_of_a_session_closes_it();
+    a_failed_unbind_is_reported();
+    a_profiler_that_is_not_made_is_never_bound();
+    a_profiler_that_is_not_bound_is_closed();
+    no_user_folder_is_refused();
+    return test_finish();
 }

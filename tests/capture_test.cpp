@@ -113,48 +113,87 @@ size_t files_in(const fs::path &folder) {
     return count;
 }
 
-int test_main() {
+/** A device that answers every readback with the pattern, a presenter that counts, and a folder. */
+struct Rig {
     test::FakeGpu gpu;
-    std::vector<uint32_t> pixels;
-    for (int y = 0; y < kHeight; ++y)
-        for (int x = 0; x < kWidth; ++x)
-            pixels.push_back(pixel(x, y));
-    gpu.answer(std::move(pixels));
-    g_gpu = &gpu;
-    sys::set_gpu_wait_hook(serve);
     CountingPresenter screen;
-    sys::install_presenter(&screen);
-    const test::ScratchFolder scratch("df-capture");
+    test::ScratchFolder scratch{"df-capture"};
 
-    // Every second field is saved until two were, and every field is still shown.
+    Rig() {
+        std::vector<uint32_t> pixels;
+        for (int y = 0; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x)
+                pixels.push_back(pixel(x, y));
+        gpu.answer(std::move(pixels));
+        g_gpu = &gpu;
+        sys::set_gpu_wait_hook(serve);
+        sys::install_presenter(&screen);
+    }
+    ~Rig() {
+        sys::install_presenter(nullptr);
+        sys::set_gpu_wait_hook(nullptr);
+    }
+    std::string file(const char *name) const {
+        return (scratch.path() / name).string();
+    }
+};
+
+void a_capture_holds_every_pixel_of_the_display() {
+    const Rig rig;
+    assert(renderer::capture(rig.file("a.png").c_str(), frame()));
+    check_png(rig.file("a.png"));
+}
+
+void a_capture_is_counted() {
+    const Rig rig;
+    const uint64_t before = renderer::captured();
+    assert(renderer::capture(rig.file("a.png").c_str(), frame()));
+    assert(renderer::captured() == before + 1);
+}
+
+void a_path_that_cannot_open_is_refused() {
+    const Rig rig;
+    const uint64_t before = renderer::captured();
+    assert(!renderer::capture(rig.file("missing/a.png").c_str(), frame()));
+    assert(renderer::captured() == before);
+}
+
+void no_path_and_no_picture_are_refused() {
+    const Rig rig;
+    assert(!renderer::capture(nullptr, frame()));
+    assert(!renderer::capture(rig.file("a.png").c_str(), renderer::Frame{}));
+    assert(files_in(rig.scratch.path()) == 0);
+}
+
+void a_frame_that_names_nothing_is_not_shown() {
+    const Rig rig;
+    renderer::submit(2, renderer::Frame{});
+    assert(rig.screen.presents == 0);
+}
+
+/** The count of saved frames lasts as long as the process, so one method alone submits. */
+void every_second_field_is_saved_until_the_maximum() {
+    const Rig rig;
     auto &diag = sys::fake_diagnostics();
     diag.headless = true;
-    diag.capture_dir = scratch.path().string();
+    diag.capture_dir = rig.scratch.path().string();
     diag.capture_every = 2;
     diag.capture_max = 2;
     for (uint64_t vsync : {1, 2, 3, 4, 6})
         renderer::submit(vsync, frame());
-    assert(screen.presents == 5 && renderer::captured() == 2 && files_in(scratch.path()) == 2);
-    assert(fs::is_regular_file(scratch.path() / "frame_000004.png"));
-    check_png(scratch.path() / "frame_000002.png");
-
-    // A frame that names nothing is neither shown nor saved, and a path that cannot open is refused.
-    renderer::submit(8, renderer::Frame{});
-    assert(screen.presents == 5);
-    const std::string nowhere = (scratch.path() / "missing" / "a.png").string();
-    assert(!renderer::capture(nowhere.c_str(), frame()));
-    assert(!renderer::capture(nullptr, frame()));
-    assert(!renderer::capture(nowhere.c_str(), renderer::Frame{}));
-    assert(renderer::captured() == 2);
-
-    sys::install_presenter(nullptr);
-    sys::set_gpu_wait_hook(nullptr);
-    return 0;
+    assert(rig.screen.presents == 5 && files_in(rig.scratch.path()) == 2);
+    assert(fs::is_regular_file(rig.file("frame_000002.png")));
+    assert(fs::is_regular_file(rig.file("frame_000004.png")));
 }
 } // namespace
 
 int main() {
     test_begin();
-    const int status = test_main();
-    return test_finish() != 0 ? 1 : status;
+    a_capture_holds_every_pixel_of_the_display();
+    a_capture_is_counted();
+    a_path_that_cannot_open_is_refused();
+    no_path_and_no_picture_are_refused();
+    a_frame_that_names_nothing_is_not_shown();
+    every_second_field_is_saved_until_the_maximum();
+    return test_finish();
 }
