@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The PS2 float values that EE COP1 and VU0 macro mode share.
 #include "dfs_check.h"
-#include "vu/ps2_float.h"
+#include "sys/sys_ps2_float.h"
 #include <cassert>
 
 namespace ps = ps2fp;

@@ -55,7 +55,7 @@ endforeach()
 foreach(test IN ITEMS client core renderer_native native_ui)
   add_test(NAME ${test}_heavy COMMAND ${test}_test 0 1 heavy)
 endforeach()
-target_include_directories(ps2_float_test PRIVATE shim)
+target_include_directories(ps2_float_test PRIVATE code)
 target_include_directories(audio_lifecycle_test PRIVATE code)
 target_include_directories(audio_clock_test PRIVATE code)
 # The whole host audio path on its real threads, against a device whose clock the test drives.

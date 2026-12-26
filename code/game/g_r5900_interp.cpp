@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_r5900_interp.h"
-#include "vu/ps2_float.h"
+#include "sys/sys_ps2_float.h"
 #include <bit>
 #include <cstdio>
 #include <stdexcept>
