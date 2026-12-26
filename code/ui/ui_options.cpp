@@ -35,6 +35,8 @@ static constexpr const char *kMainMenuOnly = "Change this from the main menu";
 static constexpr int kFull = 100;
 /** The value a setting shows while the program picks for itself. */
 static constexpr const char *kAutoText = "Auto";
+/** The last fixed cap of the stops that lie 15 Hz apart, in Hz. */
+static constexpr int kLastFineCapHz = 240;
 /** The fixed caps the menu offers, in Hz. */
 static constexpr std::array<int, 19> kCapStops = {30,
                                                   45,
@@ -51,7 +53,7 @@ static constexpr std::array<int, 19> kCapStops = {30,
                                                   195,
                                                   210,
                                                   225,
-                                                  240,
+                                                  kLastFineCapHz,
                                                   500,
                                                   1000,
                                                   dfs::sys::kUnlockedMaxHz};
