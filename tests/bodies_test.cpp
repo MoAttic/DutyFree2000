@@ -135,7 +135,7 @@ void a_kill_falls_and_rests() {
 }
 
 std::vector<uint8_t> save() {
-    std::vector<uint8_t> bytes(2u << 20);
+    std::vector<uint8_t> bytes(8u << 20);
     dfs::guest::StateIo io(dfs::guest::StateIo::Direction::Save, bytes);
     bodies::walk(io);
     assert(io.ok());
@@ -921,11 +921,14 @@ void fade_tick() {
 /** Kills the person, lets its death run and copies it into a corpse. */
 void die_into_corpse(U n) {
     put(kState, U{0});
-    animate(0);
-    bodies::step();
+    // A walking death that has come to rest, as in a_kill_falls_and_rests.
+    for (int i = 0; i < 3; ++i) {
+        animate(0.03f * float(i));
+        bodies::step();
+    }
     kill();
-    for (int i = 0; i < 90; ++i) {
-        animate(0);
+    for (int i = 0; i < 300; ++i) {
+        animate(0.09f);
         bodies::step();
     }
     copy_into_corpse(n);
@@ -943,8 +946,8 @@ float farthest_from(U n, const std::array<std::array<float, 3>, kParts> &pose) {
     float worst = 0;
     for (U part = 0; part < kParts; ++part) {
         const auto at = corpse_origin(n, part);
-        worst = std::max(worst, std::hypot(at[0] - pose[part][0], at[1] - pose[part][1],
-                                           at[2] - pose[part][2]));
+        worst = std::max(
+            worst, std::hypot(at[0] - pose[part][0], at[1] - pose[part][1], at[2] - pose[part][2]));
     }
     return worst;
 }
@@ -967,6 +970,7 @@ void a_corpse_keeps_the_ragdoll_pose(int fade) {
     die_into_corpse(0);
     animate(0);
     const auto lies = pose_of_person();
+    std::printf("bodies: the hips lie at %.2f m before the copy\n", double(lies[0][1]));
     assert(lies[0][1] < 0.6f); // fallen, far from the death pose of the guest
     pose_corpse(0);
     float worst = farthest_from(0, lies);
@@ -1029,8 +1033,8 @@ void a_corpse_lies_ten_minutes_by_default() {
     pose_corpse(0);
     assert(slot_of(0) == kSlots && get<U>(corpse_object(0) + 296 + 12) == 0);
     live_again();
-    // 600 seconds are 35964 ticks of this rate.
-    constexpr int kTenMinutes = 35964;
+    // 600 seconds are 35964.04 ticks of this rate, so they have passed on tick 35965.
+    constexpr int kTenMinutes = 35965;
     for (int tick = 2; tick < kTenMinutes; ++tick) {
         fade_tick();
         bodies::step();

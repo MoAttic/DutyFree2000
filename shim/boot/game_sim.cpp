@@ -158,7 +158,6 @@ int step_world(void *, const MoTechSimInput *input) {
         }
         const bool again = g_sim.any_ran && input->tick <= g_sim.newest_tick;
         k_run_field(again);
-        bodies::keep_corpses(corpse_fade(*g_sim.engine));
         bodies::step();
         if (!again) {
             g_sim.newest_tick = input->tick;
@@ -454,6 +453,7 @@ void start(Engine &engine) {
     const bool footik = number(engine, kFootIkCvar) != 0;
     if (number(engine, kRagdollCvar) != 0) {
         bodies::start(rate_of(audio_vblank_ns()));
+        bodies::keep_corpses(corpse_fade(engine));
     } else if (footik) {
         bodies::open(rate_of(audio_vblank_ns())); // the feet stand on its level
     }

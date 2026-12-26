@@ -41,7 +41,7 @@ void start(MoTechTickRate rate);
 /** Stops listening and frees the world. */
 void stop();
 /** Sets the seconds a corpse lies before the guest fades it: kNeverFade keeps it and 0 keeps the
- *  timing of the console. Call it before each step. */
+ *  timing of the console. Call it after start, with the same value on every machine of a match. */
 void keep_corpses(int seconds);
 /** Moves the ragdolls by one tick, after the guest ran its field. */
 void step();

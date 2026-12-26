@@ -26,7 +26,7 @@ using dfs::sys::WatchedMemory;
 
 namespace {
 /** Bytes for the registers and tables that a digest reads beside the memories. */
-constexpr size_t kCoreBytes = size_t{2} << dfs::guest::kMebibyteShift;
+constexpr size_t kCoreBytes = size_t{6} << dfs::guest::kMebibyteShift;
 /** The lanes a digest runs side by side, and the bytes one step of all lanes takes. */
 constexpr size_t kLanes = 4;
 constexpr size_t kLaneBytes = kLanes * sizeof(uint64_t);

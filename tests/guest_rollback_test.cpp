@@ -90,7 +90,7 @@ uint64_t digest() {
 
 /** The bytes that the bodies take in the state. */
 size_t body_bytes() {
-    std::vector<uint8_t> room(size_t{2} << 20);
+    std::vector<uint8_t> room(size_t{8} << 20);
     dfs::guest::StateIo io(dfs::guest::StateIo::Direction::Save, room);
     walk_bodies(io);
     assert(io.ok());

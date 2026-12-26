@@ -53,7 +53,7 @@ constexpr float kGravity = -9.81f, kMaxSpeed = 32.0f, kMaxSpin = 20.0f, kMaxKick
 constexpr float kRestSpeed = 0.05f, kRestSeconds = 0.5f;
 /** Every bone of every ragdoll and the one body of the level. */
 constexpr uint32_t kWorldBodies = static_cast<uint32_t>(kMaxBodies * kMaxBones + 1);
-constexpr size_t kWorldStateBytes = size_t{1} << guest::kMebibyteShift;
+constexpr size_t kWorldStateBytes = size_t{4} << guest::kMebibyteShift;
 /** The guest thread steps the few ragdolls alone. More threads give equal bits and more waiting. */
 constexpr uint32_t kWorldThreads = 1;
 /** The collision bits of the limbs. A limb touches the level and the limbs of other ragdolls. The
@@ -144,8 +144,8 @@ struct Bodies {
     std::vector<Level> levels;
     std::vector<Blast> blasts;
     std::vector<corpses::Corpse> corpses; // in the order of the deaths
-    int fade = kDefaultCorpseFade;        // the seconds of keep_corpses, which every tick sets
-    bool looked = false;     // the level was read in this tick
+    int fade = kDefaultCorpseFade;        // the seconds of keep_corpses
+    bool looked = false;                  // the level was read in this tick
     MoTechBodyId ground = 0; // the body of the level that stands, zero before it is first read
     uint32_t standing = 0;   // one more than the place of its mesh in levels
 };
@@ -295,8 +295,7 @@ void remove(size_t index) {
 void make_room() {
     const auto found = std::find_if(g_bodies.list.begin(), g_bodies.list.end(),
                                     [](const Body &b) { return b.character != 0; });
-    remove(found == g_bodies.list.end() ? 0
-                                        : static_cast<size_t>(found - g_bodies.list.begin()));
+    remove(found == g_bodies.list.end() ? 0 : static_cast<size_t>(found - g_bodies.list.begin()));
 }
 
 /** Gives the place of a mesh among the levels of the world, which takes it in when it is new. */
@@ -893,9 +892,8 @@ void on_corpse(uint32_t object, uint32_t prop) {
 /** Ages the corpses and hands those whose time has come to the guest to fade. */
 void age_corpses() {
     std::erase_if(g_bodies.corpses, [](const corpses::Corpse &c) { return !corpses::stands(c); });
-    auto held = static_cast<size_t>(
-        std::count_if(g_bodies.corpses.begin(), g_bodies.corpses.end(),
-                      [](const corpses::Corpse &c) { return c.held; }));
+    auto held = static_cast<size_t>(std::count_if(g_bodies.corpses.begin(), g_bodies.corpses.end(),
+                                                  [](const corpses::Corpse &c) { return c.held; }));
     const double lifetime = double(g_bodies.fade) * motech_tick_rate_hz(g_bodies.rate);
     for (corpses::Corpse &corpse : g_bodies.corpses) {
         ++corpse.age;

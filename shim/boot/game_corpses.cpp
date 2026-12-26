@@ -56,7 +56,8 @@ bool stands(const Corpse &corpse) {
         !index || *index >= kRecords) {
         return false;
     }
-    const auto used = peek<uint32_t>(game_corpse_table().used + *index * sizeof(uint32_t));
+    const auto used =
+        peek<uint32_t>(game_corpse_table().used + *index * static_cast<uint32_t>(sizeof(uint32_t)));
     return used && *used != 0;
 }
 
