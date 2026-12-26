@@ -879,8 +879,11 @@ void a_death_follows_its_animation() {
         bodies::stop();
         return apart;
     };
+    lay_out();
+    bodies::start(kRate); // a pose is heard by the listener
     throw_pose({0, 0, 0.8f, 0});
     const float wanted = distance(7, 11);
+    bodies::stop();
     const float kicked = spread(0.8f), still = spread(0);
     std::printf("bodies: feet %.2f m apart for a kicking death, %.2f for a still one, %.2f "
                 "animated\n",
