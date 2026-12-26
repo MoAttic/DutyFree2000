@@ -298,7 +298,7 @@ void Call::createlink() {
     }
     auto &l = *memory<NavLink>(freeLink(*this));
     auto mode = word(sys().linkmode);
-    const auto other_flags = mode == 2 ? kLinkFlagsModeTwo : 1;
+    const uint32_t other_flags = mode == 2 ? kLinkFlagsModeTwo : 1;
     l.flags = mode == 1 ? kLinkFlagsModeOne : other_flags;
     l.from = sword(sys().lastpadnum);
     l.to = sword(sys().curpadnum);

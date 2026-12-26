@@ -274,9 +274,9 @@ void Call::getpropview() {
     }
     auto mode = word(globals.camera);
     bool prop = mode == kCameraPropMode || mode == kCameraPropModeAlt;
-    const auto matrix_offset = mode == kCameraMatrixMode ? 0 : kMatrixLabelAltOffset;
+    const uint32_t matrix_offset = mode == kCameraMatrixMode ? 0 : kMatrixLabelAltOffset;
     auto label = prop ? sys().propLabel : sys().matrixLabel + matrix_offset;
-    const auto matrix_length = mode == kCameraMatrixMode ? kMatrixLabelLength : kAltLabelLength;
+    const uint32_t matrix_length = mode == kCameraMatrixMode ? kMatrixLabelLength : kAltLabelLength;
     unsigned n = prop ? kPropLabelLength : matrix_length;
     std::memcpy(memory<char>(sys().propText, n), memory<char>(label, n), n);
     result(sys().propText);
