@@ -13,7 +13,7 @@
 #   DF_JOLT_DIR               local Jolt Physics checkout at the commit MoTech pins
 #   DF_OZZ_DIR                local ozz-animation checkout at the commit MoTech pins
 #   CUF_THINLTO_CACHE_DIR     shared lld ThinLTO cache (default: the build dir)
-# ccache is used when installed.
+# ccache is used when installed, unless CMAKE_C_COMPILER_LAUNCHER names another launcher.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -25,10 +25,10 @@ jobs() {
     echo "${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
 }
 
-# Use ccache as the compiler launcher when it is installed.
+# Use ccache as the compiler launcher when it is installed and the environment names no launcher of its own.
 setup_ccache() {
     CCACHE_ARGS=()
-    if command -v ccache >/dev/null 2>&1; then
+    if [ -z "${CMAKE_C_COMPILER_LAUNCHER:-}" ] && command -v ccache >/dev/null 2>&1; then
         export CCACHE_DIR="${CCACHE_DIR:-$HOME/.ccache}"
         export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-1G}"
         export CCACHE_COMPILERCHECK="%compiler% -v"

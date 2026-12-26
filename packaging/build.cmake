@@ -112,8 +112,9 @@ if(NOT jobs)
 endif()
 set(common -G Ninja -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
   "-DDF_APP_VERSION=${DF_VERSION}" "-DDF_WORK_DIR=${work_dir}" "-DMOTECH_SOURCE_DIR=${DF_MOTECH_DIR}")
+# A launcher the environment names reaches every configure below by itself.
 find_program(df_ccache ccache)
-if(df_ccache)
+if(df_ccache AND NOT DEFINED ENV{CMAKE_C_COMPILER_LAUNCHER})
   list(APPEND common "-DCMAKE_C_COMPILER_LAUNCHER=${df_ccache}" "-DCMAKE_CXX_COMPILER_LAUNCHER=${df_ccache}")
 endif()
 # Local copies of what the build otherwise fetches, for a build without a network.
