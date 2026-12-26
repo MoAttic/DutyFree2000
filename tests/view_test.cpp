@@ -100,6 +100,44 @@ void odd_output_sizes() {
     dfs_viewSet(1.0f, 0);
 }
 
+// The world is projected and culled exactly as wide as the picture is shown, on every shape from
+// 4 by 3 through 48 by 9 and on tall phones, so no edge of the picture lacks world. Past 32 by 9
+// the picture stops widening and the rest of the output is two equal bars.
+void world_covers_the_picture() {
+    float original[4][4], m[4][4];
+    dfs_viewSet(1.0f, 0);
+    projection(original, 1.0f, 60.0f);
+    const float tan_x = 1.0f / original[0][0];
+    for (auto [w, h] : std::vector<std::pair<int, int>>{{640, 480},
+                                                        {1920, 1200},
+                                                        {1920, 1080},
+                                                        {2560, 1080},
+                                                        {3440, 1440},
+                                                        {3840, 1080},
+                                                        {5760, 1080},
+                                                        {1080, 2340},
+                                                        {1170, 2532},
+                                                        {1440, 3200},
+                                                        {100000, 18750}}) {
+        for (bool widescreen : {false, true}) {
+            const dfs::sys::Rect dest = dfs::sys::fit_output({w, h}, widescreen);
+            const float scale = dfs::sys::view_aspect_scale({w, h}, widescreen);
+            dfs_viewSet(scale, 0);
+            projection(m, 1.0f, 60.0f);
+            // The edge the world is culled at projects onto the edge of the picture.
+            float last[2] = {0, 0};
+            assert(near(dfs_viewTanX(tan_x, last) * m[0][0], 1.0f));
+            if (widescreen)
+                assert(near(scale, float(dest.w) / float(dest.h) * 0.75f, 2e-3f));
+            else
+                assert(scale == 1.0f && dest.w == w && dest.h == h);
+        }
+    }
+    const dfs::sys::Rect triple = dfs::sys::fit_output({5760, 1080}, true);
+    assert(triple.x == 960 && triple.y == 0 && triple.w == 3840 && triple.h == 1080);
+    dfs_viewSet(1.0f, 0);
+}
+
 void fov_override() {
     float original[4][4], m[4][4];
     dfs_viewSet(1.0f, 0);
@@ -239,6 +277,7 @@ void guest_player() {
 static int test_main() {
     widescreen_projection();
     odd_output_sizes();
+    world_covers_the_picture();
     fov_override();
     zoom_fov();
     tan_x_widening();
