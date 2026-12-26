@@ -322,15 +322,8 @@ int main() {
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_DOWN);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_LEFT);
-    // Escape on the dirty panel opens APPLY CHANGES? and Return confirms YES.
+    // The change applies at once, so one Escape leaves the page and one closes the menu.
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
-    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
-    // A second edit answered NO discards it and lands on the parent, so one Escape closes the menu.
-    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
-    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_LEFT);
-    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
-    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_DOWN);
-    key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
     present(test_frame());
     CHECK(returns == 1 && page == OptionsContext::Unavailable);
@@ -346,30 +339,27 @@ int main() {
     focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
     SDL_PushEvent(&focus);
     page = OptionsContext::Pause;
-    // The 1280 by 896 drawable uses zoom 3 with a 30 pixel pause margin.
-    motion(96, 150);
-    click(SDL_BUTTON_RIGHT, 0, 150);
-    click(SDL_BUTTON_LEFT, 96, 150);
+    // The 1280 by 896 drawable uses zoom 3 and a centred 4:3 column that starts at x 42.
+    motion(96, 120);
+    click(SDL_BUTTON_RIGHT, 0, 120);
+    click(SDL_BUTTON_LEFT, 96, 120);
     SDL_Event stick{};
     stick.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
     stick.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTX;
     stick.gaxis.value = 20000;
     SDL_PushEvent(&stick);
-    click(SDL_BUTTON_LEFT, 640, 117);
-    motion(640, 117);
+    click(SDL_BUTTON_LEFT, 700, 90);
+    motion(700, 90);
     SDL_Event dpad{};
     dpad.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     dpad.gbutton.button = SDL_GAMEPAD_BUTTON_DPAD_DOWN;
     SDL_PushEvent(&dpad);
-    click(SDL_BUTTON_LEFT, 640, 117);
-    motion(640, 117);
-    click(SDL_BUTTON_LEFT, 640, 117);
-    // Right click on the dirty panel opens APPLY CHANGES? and a left click on YES applies.
-    // The compact dialog spans 576 by 210 pixels centred at 352, 343, so YES sits at 400, 448.
-    click(SDL_BUTTON_RIGHT, 96, 117);
-    click(SDL_BUTTON_LEFT, 96, 117);
-    click(SDL_BUTTON_LEFT, 400, 448);
-    click(SDL_BUTTON_RIGHT, 96, 117);
+    click(SDL_BUTTON_LEFT, 700, 90);
+    motion(700, 90);
+    click(SDL_BUTTON_LEFT, 700, 90);
+    // The right button leaves the page and then the menu.
+    click(SDL_BUTTON_RIGHT, 96, 90);
+    click(SDL_BUTTON_RIGHT, 96, 90);
     present(test_frame());
     CHECK(returns == 2 && page == OptionsContext::Unavailable);
     if (!settings.load().empty() || !waited || settings.effective().master != 90 ||
@@ -385,9 +375,10 @@ int main() {
         key(SDL_EVENT_KEY_UP, scan);
     };
     page = OptionsContext::Pause;
-    for (int page = 0; page < 2; ++page) {
-        press(SDL_SCANCODE_DOWN);
-        press(SDL_SCANCODE_DOWN);
+    // Controls is the third row of the root page and Buttons the fifth of Controls.
+    for (const int downs : {2, 4}) {
+        for (int i = 0; i < downs; ++i)
+            press(SDL_SCANCODE_DOWN);
         press(SDL_SCANCODE_RETURN);
     }
     auto capture = [&] {
@@ -419,10 +410,8 @@ int main() {
     trigger.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
     ++trigger.gaxis.value;
     SDL_PushEvent(&trigger);
-    // Escape on the dirty Bindings panel opens APPLY CHANGES? and Return confirms YES.
-    press(SDL_SCANCODE_ESCAPE);
-    press(SDL_SCANCODE_RETURN);
-    for (int i = 0; i < 2; ++i)
+    // Each binding is saved as it is captured. One Escape for each level closes the menu.
+    for (int i = 0; i < 3; ++i)
         press(SDL_SCANCODE_ESCAPE);
     present(test_frame());
     CHECK(returns == 3 && page == OptionsContext::Unavailable);

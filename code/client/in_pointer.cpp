@@ -7,7 +7,6 @@
 
 namespace {
 constexpr int kLineUnits = 11;
-constexpr int kMarginUnits = 10;
 constexpr int kLeftUnits = 12;
 constexpr int kTopUnits = 29;
 constexpr int kFooterUnits = 63;
