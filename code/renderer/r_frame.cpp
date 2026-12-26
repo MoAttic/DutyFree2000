@@ -236,8 +236,12 @@ void submit(uint64_t vsync, Frame frame) {
     }
     const auto &diag = dfs::sys::diagnostics();
     static uint32_t saved;
-    if (!diag.capture_dir.empty() && diag.capture_every > 0 && vsync % diag.capture_every == 0 &&
-        saved < diag.capture_max) {
+    // A late host does not show every field, so the capture takes the first field shown in each
+    // interval of capture_every fields. served is the last interval it took.
+    static uint64_t served;
+    const uint64_t interval = diag.capture_every > 0 ? vsync / diag.capture_every : 0;
+    if (!diag.capture_dir.empty() && interval != served && saved < diag.capture_max) {
+        served = interval;
         const char *dir = diag.capture_dir.c_str();
         char name[kCaptureNameChars];
         const bool named = motech_text_format(name, sizeof name, "frame_%06llu.png",

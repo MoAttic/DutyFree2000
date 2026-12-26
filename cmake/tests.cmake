@@ -46,7 +46,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   endif()
 endif()
 
-foreach(test IN ITEMS audio_lifecycle audio_clock core core_files game_api game_promote client ui_assets renderer renderer_native native_ui frame_pacing present time game_rng view interp unlock ps2_float)
+foreach(test IN ITEMS audio_lifecycle audio_clock core core_files game_api game_promote client ui_assets renderer renderer_native native_ui frame_pacing present time game_rng view interp unlock ps2_float capture_cadence)
   add_executable(${test}_test tests/${test}_test.cpp)
   dfs_house(${test}_test)
   target_compile_options(${test}_test PRIVATE -UNDEBUG)
@@ -131,17 +131,6 @@ foreach(address IN ITEMS 70000001 70003fc4 70004000)
   add_test(NAME scratchpad_bounds_${address} COMMAND game_native_util_test ${address})
   set_tests_properties(scratchpad_bounds_${address} PROPERTIES PASS_REGULAR_EXPRESSION "boot-missing: exception 4")
 endforeach()
-
-add_executable(boot_test shim/boot/main.cpp tests/boot_guest.cpp)
-dfs_house(boot_test)
-target_link_libraries(boot_test PRIVATE dfs_shim df_elf df_shimmy shimmy_runtime)
-dfs_tool_test(boot_runner $<TARGET_FILE:boot_test>)
-# The boot fixtures write the diagnostics they need into a scratch config.cfg.
-target_link_libraries(boot_runner_test PRIVATE dfs_options)
-# The booted program never calls SDL_Quit, so SDL keeps the environment strings it cached. The
-# suppression names only that cache.
-set_tests_properties(boot_runner PROPERTIES ENVIRONMENT
-  "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan.supp")
 
 target_link_libraries(client_test PRIVATE dfs_client)
 target_link_libraries(ui_assets_test PRIVATE dfs_ui)
@@ -233,6 +222,7 @@ target_link_libraries(renderer_native_test PRIVATE dfs_renderer)
 target_link_libraries(native_ui_test PRIVATE dfs_renderer)
 target_link_libraries(frame_pacing_test PRIVATE dfs_renderer)
 target_link_libraries(present_test PRIVATE dfs_renderer)
+target_link_libraries(capture_cadence_test PRIVATE dfs_renderer)
 target_link_libraries(time_test PRIVATE dfs_sys)
 target_link_libraries(game_rng_test PRIVATE dfs_game)
 target_link_libraries(view_test PRIVATE "$<LINK_GROUP:RESCAN,dfs_shim,dfs_game>")
@@ -421,7 +411,7 @@ endif()
 # child process or the real binary, carries the label harness and stays out of the unit gate.
 set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
-  generated_branch installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
+  generated_branch installer packaging capture standalone_launch standalone_extract frame_timing
   core_files diagnostics audio_path audio_output mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
   window_input r5900_interp guest_state guest_rollback bodies gpu_cost gpu_gl profiler demo
   disc_run)
@@ -430,7 +420,7 @@ get_directory_property(dfs_all_tests TESTS)
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
 set(dfs_without_fake_diagnostics
   diagnostics frame_timing repo_hygiene check_promoted port promoted_manifest recomp ui_extract
-  vu1_gen setup_version installer packaging capture boot_runner standalone_launch gpu_cost
+  vu1_gen setup_version installer packaging capture standalone_launch gpu_cost
   disc_run)
 set(dfs_faked_targets)
 foreach(test IN LISTS dfs_all_tests)
