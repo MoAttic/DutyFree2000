@@ -106,8 +106,8 @@ class AudioStage {
                 return false;
             }
             for (size_t i = 0; i < count * wide; ++i) {
-                out[done * wide + i] = static_cast<int16_t>(
-                    std::clamp(std::lrintf(shaped_[i] * kScale), kLowest, kHighest));
+                const auto sample = static_cast<int32_t>(std::lrintf(shaped_[i] * kScale));
+                out[done * wide + i] = static_cast<int16_t>(std::clamp(sample, kLowest, kHighest));
             }
             done += count;
         }
@@ -119,8 +119,8 @@ class AudioStage {
     static constexpr size_t kBlock = 512;
     /** Full scale of a 16 bit sample, so a mix passed on keeps every bit. */
     static constexpr float kScale = 32768.0f;
-    static constexpr long kLowest = INT16_MIN;
-    static constexpr long kHighest = INT16_MAX;
+    static constexpr int32_t kLowest = INT16_MIN;
+    static constexpr int32_t kHighest = INT16_MAX;
     /** Frees a MoTech stage. */
     struct Destroy {
         /** Destroys the stage and its delay. */
