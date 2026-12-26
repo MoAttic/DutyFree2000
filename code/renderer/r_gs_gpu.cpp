@@ -186,8 +186,16 @@ void Bridge::flush_pass() {
         pass.clears_depth = pass_.depth ? 1 : 0;
         pass.clear_depth = pass_.depth.value_or(0.0f);
         coalesce(pass_.draws, pass_.vertices, room_);
+        const TargetRec *rec = named(pass_.target);
+        const bool viewed = rec && rec->depth_view != MOTECH_GPU_NO_NAME;
+        if (viewed) {
+            stage_depth_draws();
+        }
         place_vertices();
         list_.pass(pass, room_.draws);
+        if (viewed) {
+            record_depth_pass(*rec, pass_.depth);
+        }
         ++counters.passes;
     }
     pass_.target = MOTECH_GPU_NO_NAME;
@@ -245,6 +253,7 @@ void Bridge::clear(TargetRec &rec, std::optional<uint32_t> color, std::optional<
     }
     if (depth) {
         pass_.depth = depth;
+        rec.depth_tick = ++depth_clock_;
     }
     ++counters.clears;
     ++rec.version;
@@ -295,6 +304,7 @@ void Bridge::grow(TargetRec &rec, int rows) {
         list_.create_target(rec.name, rec.size, true);
     } else {
         list_.resize_target(rec.name, rec.size);
+        resize_depth_view(rec, false);
     }
 }
 
@@ -398,6 +408,7 @@ void Bridge::stretch(TargetRec &rec, sys::Size before) {
     const MoTechGpuDraw corners{pipeline, list_.add_vertices(vertices_), count};
     list_.pass(pass, {&corners, 1});
     list_.destroy_texture(old);
+    resize_depth_view(rec, true);
     ++rec.version;
 }
 
@@ -710,6 +721,9 @@ void Bridge::draw(const GsDraw &draw) {
     if (draw.state.zte) {
         rec.depth_base = draw.target.zbp;
         rec.depth_psm = draw.target.zpsm;
+        if (!draw.target.zmsk) {
+            rec.depth_tick = ++depth_clock_;
+        }
     }
 }
 
@@ -867,6 +881,9 @@ void Bridge::reset() {
     }
     copies_.clear();
     for (const auto &entry : targets_) {
+        if (entry.second.depth_view != MOTECH_GPU_NO_NAME) {
+            list_.destroy_target(entry.second.depth_view);
+        }
         const uint32_t name = entry.second.name;
         if (name == shown_[0] || name == shown_[1]) {
             // A field named this target and may still wait for the host to show it, so the target
@@ -878,6 +895,7 @@ void Bridge::reset() {
     }
     targets_.clear();
     pending_.clear();
+    drop_depth_objects();
     flush_list();
     counters = {};
     plans_ = {};
@@ -946,6 +964,13 @@ std::vector<uint32_t> gs_gpu_vram_needed(int psm, uint32_t bp, uint32_t bw, sys:
     return b.needed(psm, bp, bw, rect);
 }
 
+/** Reads a depth buffer back for the guest. */
+std::vector<uint16_t> gs_gpu_depth_needed(int psm, uint32_t bp, uint32_t bw, sys::Rect rect) {
+    auto &b = bridge::instance();
+    const std::lock_guard guard(b.lock);
+    return b.depth_needed(psm, bp, bw, rect);
+}
+
 /** Ends the field. */
 bool gs_gpu_present(const GsDisplay &display, sys::GpuDisplay &out) {
     auto &b = bridge::instance();
@@ -982,9 +1007,9 @@ void gs_gpu_report(std::FILE *out) {
                    U(c.plan_hits), U(c.plan_misses));
     dfs_write_text(out,
                    "gs gpu: uploads %llu (%llu bytes) target uploads %llu copies %llu "
-                   "readbacks %llu bright %llu\n",
+                   "readbacks %llu depth reads %llu bright %llu\n",
                    U(c.texture_uploads), U(c.texture_bytes), U(c.target_uploads),
-                   U(c.target_copies), U(c.readbacks), U(c.bright));
+                   U(c.target_copies), U(c.readbacks), U(c.depth_reads), U(c.bright));
     dfs_write_text(out,
                    "gs gpu: unsupported_blend=%llu unsupported_mask=%llu unsupported_date=%llu "
                    "unsupported_pabe=%llu unsupported_colclamp=%llu unsupported_alias=%llu "

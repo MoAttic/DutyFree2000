@@ -7,6 +7,7 @@
 // pipeline, and the present marker publishes a display.
 #include "dfs_check.h"
 #include "fakes/fake_gpu.h"
+#include "fakes/soft_gpu.h"
 #include "gs/gs_queue.h"
 #include "gs/gs_state.h"
 #include "renderer/r_gs_gpu.h"
@@ -72,12 +73,8 @@ uint64_t xyz(float x, float y, uint32_t z = 0) {
            static_cast<uint64_t>(z) << 32;
 }
 
-/** Writes the registers every case starts from and forgets what the bridge and the device held. */
-void begin() {
-    dfs::gs::drain();
-    renderer::gs_gpu_reset();
-    sys::gpu_service(g_device.api());
-    g_device.clear();
+/** Writes the registers every case starts from. */
+void begin_registers() {
     std::memset(gs_reg, 0, sizeof gs_reg);
     reg(R_FRAME_1, uint64_t(kFramePages) << 16);
     reg(R_ZBUF_1, 0x40 | 1ull << 32);
@@ -87,6 +84,15 @@ void begin() {
     gs_smode2 = 0;
     gs_dispfb[1] = uint64_t(kFramePages) << 9;
     gs_display[1] = uint64_t(kFrameWidth - 1) << 32 | uint64_t(kFrameHeight - 1) << 44;
+}
+
+/** Forgets what the bridge and the device held and writes the starting registers. */
+void begin() {
+    dfs::gs::drain();
+    renderer::gs_gpu_reset();
+    sys::gpu_service(g_device.api());
+    g_device.clear();
+    begin_registers();
 }
 
 /** Ends the field with a present marker, takes the published display and replays the lists. */
@@ -316,11 +322,64 @@ void present_publishes_display() {
     gs_pmode = 0;
     CHECK(!finish().shown);
 }
+
+// The game copies its Z buffer to memory to find which glows stand behind a wall: a local to host
+// move of the PSMZ16 pages ZBUF names, read through the FIFO. The software device draws here, so
+// the pixels are real.
+void depth_reaches_the_guest() {
+    static dfs::test::SoftGpu soft;
+    static const auto serve = [] { (void)sys::gpu_service(soft.api()); };
+    sys::set_gpu_wait_hook(serve);
+    constexpr uint64_t kZPage = 0x50, kZ16 = 0x32;
+    constexpr int kRead = 64, kHalfRead = kRead / 2;
+    begin_registers();
+    reg(R_ZBUF_1, kZPage | 2ull << 24);
+    const auto wall = [](float right, uint32_t z, int ztst) {
+        reg(R_TEST_1, 1ull << 16 | static_cast<uint64_t>(ztst) << 17);
+        reg(R_PRIM, 6);
+        reg(R_XYZ2, xyz(0, 0, z));
+        reg(R_XYZ2, xyz(right, float(kFrameHeight), z));
+    };
+    const auto field = [&wall] {
+        wall(float(kFrameWidth), 0, 1);
+        wall(float(kHalfRead), 1234, 2);
+        wall(float(kFrameWidth), 500, 2);
+    };
+    const auto read = [] {
+        reg(R_BITBLTBUF, kZPage * 32 | uint64_t(kFramePages) << 16 | kZ16 << 24);
+        reg(R_TRXPOS, 0);
+        reg(R_TRXREG, uint64_t(kRead) | uint64_t(kRead) << 32);
+        reg(R_TRXDIR, 1);
+        std::vector<uint16_t> pixels(size_t(kRead) * size_t(kRead), 0x5555);
+        gs_read_fifo(reinterpret_cast<uint8_t *>(pixels.data()),
+                     uint32_t(pixels.size() * sizeof(uint16_t)));
+        return pixels;
+    };
+    field();
+    // The first read makes the view and answers nearest everywhere.
+    const std::vector<uint16_t> first = read();
+    CHECK(first.front() == 0xFFFF && first.back() == 0xFFFF);
+    field();
+    const std::vector<uint16_t> second = read();
+    size_t wrong = 0;
+    for (int y = 0; y < kRead; ++y) {
+        for (int x = 0; x < kRead; ++x) {
+            wrong += second[size_t(y * kRead + x)] != (x < kHalfRead ? 1234 : 500) ? 1u : 0u;
+        }
+    }
+    CHECK(wrong == 0);
+    CHECK(renderer::gs_gpu_counters().depth_reads == 1);
+    dfs::gs::drain();
+    renderer::gs_gpu_reset();
+    serve();
+    sys::set_gpu_wait_hook(nullptr);
+}
 } // namespace
 
 int main() {
     test_begin();
     gs_init();
+    depth_reaches_the_guest(); // first, while the recording device holds nothing
     sprite_two_triangles();
     strip_gouraud_and_flat();
     fan_keeps_first_vertex();

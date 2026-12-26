@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The private parts of the GS GPU bridge shared by its three sources: the target table and the
- *  recorder in r_gs_gpu.cpp, the pure tables in r_gs_gpu_tables.cpp and the native draws in
- *  r_gs_gpu_native.cpp. Nothing outside code/renderer includes this header. */
+ *  recorder in r_gs_gpu.cpp, the pure tables in r_gs_gpu_tables.cpp, the native draws in
+ *  r_gs_gpu_native.cpp and the depth the guest reads in r_gs_gpu_depth.cpp. Nothing outside code/renderer includes this header. */
 #pragma once
 #include "r_gs_gpu.h"
 #include <array>
@@ -62,6 +62,9 @@ struct TargetRec {
     uint64_t version = 0; /**< Grows with every write, so a copy knows it went stale. */
     std::optional<uint32_t> depth_base; /**< The ZBUF base a depth testing draw named. */
     int depth_psm = kPsmZ32;
+    uint64_t depth_tick = 0; /**< When the depth was last written, to find the latest target. */
+    /** The color target that holds the depth as values, made when the guest first reads it. */
+    uint32_t depth_view = MOTECH_GPU_NO_NAME;
 };
 
 /** Names a cached texture: the registry epoch and the handle of every mip level. */
@@ -101,6 +104,12 @@ struct CopyRec {
     sys::Size size{0, 0};
     uint64_t version = 0;
     bool fresh = false;
+};
+
+/** The objects that bring a scaled depth view down to one pixel per GS pixel. */
+struct DepthProbe {
+    uint32_t texture = MOTECH_GPU_NO_NAME, target = MOTECH_GPU_NO_NAME;
+    sys::Size from{0, 0}, size{0, 0};
 };
 
 /** The pass the recorder has open: the target it draws into, what it clears first and its draws. */
@@ -262,6 +271,8 @@ class Bridge {
     void written(int psm, uint32_t bp, uint32_t bw, sys::Rect rect, std::span<const uint32_t> rgba);
     /** Reads pages of a target back as guest pixels, empty with no owner. */
     std::vector<uint32_t> needed(int psm, uint32_t bp, uint32_t bw, sys::Rect rect);
+    /** Reads a 16 bit depth buffer back, row by row, empty when no target holds it. */
+    std::vector<uint16_t> depth_needed(int psm, uint32_t bp, uint32_t bw, sys::Rect rect);
     /** Ends the field and names the display. */
     bool present(const GsDisplay &display, sys::GpuDisplay &out);
     /** Drops every object and zeroes the counters. */
@@ -302,6 +313,11 @@ class Bridge {
     std::array<uint32_t, 2> shown_{};
     std::array<CachedPlan, kPlanCacheSize> plans_{};
     size_t next_plan_ = 0;
+    uint64_t depth_clock_ = 0;
+    uint32_t depth_ramp_ = MOTECH_GPU_NO_NAME;
+    DepthProbe probe_;
+    std::vector<MoTechGpuDraw> depth_draws_; /**< Room for the draws of one depth pass. */
+    std::vector<MoTechGpuVertex> depth_vertices_;
 
     const CachedPlan &plan_of(const GsDraw &draw, sys::Rect scissor,
                               const MoTechGpuSampler *sampler, float strongest);
@@ -327,6 +343,14 @@ class Bridge {
     bool resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler, uint32_t &alpha);
     uint32_t copy_of(TargetRec &source, sys::Size region, float &uv_scale);
     TargetRec *owner(uint32_t bp, int &row_offset);
+    void stage_depth_draws();
+    void record_depth_pass(const TargetRec &rec, std::optional<float> cleared);
+    void make_depth_ramp();
+    void make_depth_view(TargetRec &rec);
+    void resize_depth_view(const TargetRec &rec, bool depth_lost);
+    TargetRec *depth_owner(uint32_t bp);
+    uint32_t probe_of(const TargetRec &rec, sys::Rect rect);
+    void drop_depth_objects();
     void native_quads(TargetRec &rec, const NativeJob &job);
     void native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &mesh);
 };

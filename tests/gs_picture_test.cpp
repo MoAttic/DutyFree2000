@@ -492,6 +492,152 @@ void ordered_pictures() {
                     static_cast<unsigned long long>(together));
     }
 }
+/** The 16 bit depth format and the base of the Z buffer the cases draw with. */
+constexpr int kZ16 = 0x32;
+constexpr uint32_t kZBase = 0x3000;
+/** ZTST greater or equal and always. */
+constexpr int kAlways = 1, kNearer = 2;
+
+/** A sprite that tests and writes a 16 bit depth. */
+GsDraw solid(sys::Rect at, uint32_t z, int ztst = kNearer) {
+    GsTarget t = buffer();
+    t.zpsm = kZ16;
+    GsDraw d = sprite(t, at, {9, 9, 9}, z);
+    d.state.zte = true;
+    d.state.ztst = ztst;
+    return d;
+}
+
+/** Starts a field the way a game does, with a flat sprite over the whole buffer. */
+void clear_depth(uint32_t z) {
+    gs_gpu_draw(solid({0, 0, kWide, kHigh}, z, kAlways));
+}
+
+/** Reads the whole Z buffer. */
+std::vector<uint16_t> depths() {
+    return gs_gpu_depth_needed(kZ16, kZBase, 1, {0, 0, kWide, kHigh});
+}
+
+/** Says whether every pixel of a rectangle of a depth read holds the value. */
+bool holds(const std::vector<uint16_t> &read, sys::Rect at, uint32_t value) {
+    if (read.size() != size_t(kWide * kHigh)) {
+        return false;
+    }
+    for (int y = at.y; y < at.y + at.h; ++y) {
+        for (int x = at.x; x < at.x + at.w; ++x) {
+            if (read[size_t(y * kWide + x)] != value) {
+                std::fprintf(stderr, "depth at %d,%d is %u and not %u\n", x, y,
+                             unsigned(read[size_t(y * kWide + x)]), value);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/** Arms the depth view: the first read of a Z buffer answers nearest everywhere, so nothing shines
+ *  through a wall whose depth is not known yet. */
+void arm_depth() {
+    fresh({0, 0, 0});
+    clear_depth(0);
+    gs_gpu_draw(solid({0, 0, 16, 16}, 1000));
+    CHECK(holds(depths(), {0, 0, kWide, kHigh}, 0xFFFF));
+}
+
+/** The guest reads back the depth of the walls, which is what hides a glow behind one. */
+void depth_reads(sys::Scale scale) {
+    gs_gpu_set_scale(scale);
+    arm_depth();
+    const sys::Rect all{0, 0, kWide, kHigh}, left{0, 0, 32, kHigh}, right{32, 0, 32, kHigh};
+    // A wall on the left, then a farther one over all of it, which shows on the right only.
+    clear_depth(0);
+    gs_gpu_draw(solid(left, 1000));
+    gs_gpu_draw(solid(all, 500));
+    std::vector<uint16_t> read = depths();
+    CHECK(holds(read, left, 1000) && holds(read, right, 500));
+    // Both bytes of the value come through whole.
+    for (const uint32_t z : {1u, 255u, 256u, 257u, 4095u, 0x1234u, 0x7FFFu, 0x8000u, 0xFFFEu,
+                             0xFFFFu}) {
+        clear_depth(0);
+        gs_gpu_draw(solid(left, z));
+        read = depths();
+        CHECK(holds(read, left, z) && holds(read, right, 0));
+    }
+    // A clear alone reaches the read.
+    clear_depth(7);
+    CHECK(holds(depths(), all, 7));
+    // A cutout that fails its alpha test writes no depth, and neither does a draw with ZMSK.
+    clear_depth(100);
+    GsDraw cut = solid(all, 2000);
+    cut.state.ate = true;
+    cut.state.atst = 0;
+    gs_gpu_draw(cut);
+    GsDraw masked = solid(all, 3000);
+    masked.target.zmsk = true;
+    gs_gpu_draw(masked);
+    CHECK(holds(depths(), all, 100));
+    // A slope reads as the depth at each pixel center.
+    clear_depth(0);
+    GsDraw slope = solid(all, 0);
+    slope.kind = GsPrimitive::Triangle;
+    slope.vertex_count = 3;
+    slope.vertices[1] = slope.vertices[0];
+    slope.vertices[1].x = float(kWide);
+    slope.vertices[1].z = 6400;
+    slope.vertices[2] = slope.vertices[0];
+    slope.vertices[2].y = float(kHigh);
+    gs_gpu_draw(slope);
+    read = depths();
+    CHECK(read.size() == size_t(kWide * kHigh) && std::abs(int(read[10]) - 1050) <= 1 &&
+          std::abs(int(read[size_t(4 * kWide + 40)]) - 4050) <= 1);
+    CHECK(gs_gpu_counters().unsupported_alias == 0 && gs_gpu_counters().depth_reads > 0);
+}
+
+/** A native mesh stores 1 - z / w, and the read gives it at each pixel center under perspective. */
+void depth_of_mesh() {
+    arm_depth();
+    clear_depth(0);
+    // w is z + 1, so the left edge sits at depth 1/2 and the right edge at depth 1/4.
+    const Vertex corners[] = {{-2, -2, 1}, {4, -4, 3}, {-2, 2, 1}, {4, -4, 3}, {4, 4, 3},
+                              {-2, 2, 1}};
+    MaterialDef material;
+    material.depth_test = true;
+    material.depth_write = true;
+    MeshDraw mesh;
+    mesh.mesh = register_mesh(corners);
+    mesh.material = register_material(material);
+    mesh.view_projection[11] = 1.0f;
+    mesh.cull = Cull::None;
+    GsTarget t = buffer();
+    t.zpsm = kZ16;
+    gs_gpu_native_draw(submit_mesh(mesh), t, {});
+    const std::vector<uint16_t> read = depths();
+    CHECK(read.size() == size_t(kWide * kHigh));
+    for (const int x : {0, 13, 32, 63}) {
+        const float depth = 0.5f - 0.25f * (float(x) + 0.5f) / float(kWide);
+        CHECK(read.size() > size_t(x) &&
+              std::abs(float(read[size_t(16 * kWide + x)]) - depth * 65535.0f) <= 2.0f);
+    }
+}
+
+/** What is no depth read of a live Z buffer is left alone or counted. */
+void depth_refusals() {
+    arm_depth();
+    CHECK(gs_gpu_depth_needed(kZ16, 0x100, 1, {0, 0, 8, 8}).empty());
+    CHECK(gs_gpu_counters().unsupported_alias == 0);
+    CHECK(gs_gpu_depth_needed(kZ16, kZBase, 2, {0, 0, 8, 8}).empty());
+    CHECK(gs_gpu_depth_needed(0x30, kZBase, 1, {0, 0, 8, 8}).empty());
+    CHECK(gs_gpu_depth_needed(kZ16, kZBase, 1, {0, 0, 8, 64}).empty());
+    CHECK(gs_gpu_counters().unsupported_alias == 3);
+    // A new scale starts the depth of the targets over, and the view with it.
+    clear_depth(900);
+    CHECK(holds(depths(), {0, 0, kWide, kHigh}, 900));
+    gs_gpu_set_scale({2, 1});
+    GsDraw color = sprite(buffer(), {0, 0, 4, 4}, {1, 2, 3});
+    color.target.zmsk = true;
+    gs_gpu_draw(color);
+    CHECK(holds(depths(), {0, 0, kWide, kHigh}, 0));
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -516,6 +662,13 @@ int main(int argc, char **argv) {
     cases.run("small_transfers", small_transfers);
     cases.run("a_resize_keeps_the_picture", [] { a_resize_keeps_the_picture({{3, 2}, {1, 1}}); });
     cases.run("fields", fields);
+    cases.run("depth_reads", [] {
+        for (const sys::Scale scale : {sys::Scale{1, 1}, {3, 2}, {4, 1}}) {
+            depth_reads(scale);
+        }
+    });
+    cases.run("depth_of_mesh", depth_of_mesh);
+    cases.run("depth_refusals", depth_refusals);
     // The large targets and the many draws do not fit the budget of a unit test.
     cases.run_heavy("odd_window_scale", [] {
         colors({777, 448});

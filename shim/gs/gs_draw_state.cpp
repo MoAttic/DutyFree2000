@@ -70,6 +70,26 @@ bool mirrors_target(int psm) {
 bool in_span(int x, int y, int w, int h) {
     return x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= kGsCoordSpan && y + h <= kGsCoordSpan;
 }
+
+/** Pulls the depth a live GPU target holds for a Z buffer rectangle into local memory. The game
+ *  reads its Z buffer to find which of its glows stand behind a wall. */
+void depth_read(const GsBuffer &buffer, int x, int y, int w, int h) {
+    const auto [psm, bp, bw] = buffer;
+    const std::vector<uint16_t> depth =
+        dfs::renderer::gs_gpu_depth_needed(psm, bp, bw, {x, y, w, h});
+    if (depth.size() < static_cast<size_t>(w) * static_cast<size_t>(h)) {
+        return;
+    }
+    for (int row = 0; row < h; ++row) {
+        for (int col = 0; col < w; ++col) {
+            gs_px_store(buffer, x + col, y + row,
+                        depth[static_cast<size_t>(row) * static_cast<size_t>(w) +
+                              static_cast<size_t>(col)]);
+        }
+    }
+    gs_vram_mark_rect(buffer, {x, y, w, h});
+    ++gs_vram_gen;
+}
 } // namespace
 
 uint64_t gs_lift_lifts, gs_lift_hits;
@@ -461,6 +481,10 @@ uint32_t gs_guest_texel(int ctx, int level, int x, int y) {
 /** Pulls the pixels of a rectangle that a live GPU target owns into local memory. */
 void gs_target_read(const GsBuffer &buffer, int x, int y, int w, int h) {
     const auto [psm, bp, bw] = buffer;
+    if (gs_is_z(psm) && in_span(x, y, w, h)) {
+        depth_read(buffer, x, y, w, h);
+        return;
+    }
     if (!mirrors_target(psm) || !in_span(x, y, w, h)) {
         return;
     }

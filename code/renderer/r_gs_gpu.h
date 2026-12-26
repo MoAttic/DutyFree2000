@@ -87,6 +87,8 @@ struct GsGpuCounters {
         unsupported_colclamp, unsupported_alias, unsupported_texture;
     /** Draws whose pipelines came from the plan cache, and draws that had to plan them. */
     uint64_t plan_hits, plan_misses;
+    /** Readbacks of a depth buffer, which readbacks counts too. */
+    uint64_t depth_reads;
 };
 
 /** Sets the internal resolution of the targets over GS pixels, from the next draw on. The bridge
@@ -105,6 +107,9 @@ void gs_gpu_vram_written(int psm, uint32_t bp, uint32_t bw, sys::Rect rect,
 /** Reads target pages back as 0xAABBGGRR of rect before the guest reads them. Blocks. Empty when
  *  no live target owns the pages. */
 std::vector<uint32_t> gs_gpu_vram_needed(int psm, uint32_t bp, uint32_t bw, sys::Rect rect);
+/** Reads rect of a 16 bit depth buffer before the guest reads it, bp being the base of ZBUF in
+ *  blocks. Blocks. Empty when no live target holds that depth. */
+std::vector<uint16_t> gs_gpu_depth_needed(int psm, uint32_t bp, uint32_t bw, sys::Rect rect);
 /** Ends the field: names the display target and flushes the open pass. False with no display. */
 [[nodiscard]] bool gs_gpu_present(const GsDisplay &display, sys::GpuDisplay &out);
 /** Drops every target and cached texture and zeroes the counters, for a GS reset and the tests. */
