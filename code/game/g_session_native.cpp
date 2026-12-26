@@ -221,9 +221,9 @@ void Call::signonSet() {
     if (profile < 0 || profile >= kSignonSlots) {
         return;
     }
-    auto *flags = memory<uint16_t>(word(session().signonarray) +
-                                   static_cast<uint32_t>(profile) * kSignonBytes +
-                                   kSignonControlsOffset);
+    auto *flags =
+        memory<uint16_t>(word(session().signonarray) +
+                         static_cast<uint32_t>(profile) * kSignonBytes + kSignonControlsOffset);
     dfs_controlFlag(flags, kControlInvertLook, 0);
     dfs_controlFlag(flags, kControlLookAhead, g_auto_lookahead ? 1 : 0);
 }

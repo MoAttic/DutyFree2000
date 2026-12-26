@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
-#include "sys/sys_controls.h"
 #include "native_vectors.h"
+#include "sys/sys_controls.h"
 namespace {
 constexpr uint32_t chrMuzzleFlash[] = {0x0028E348, 0x0028B2B0, 0x0028E670};
 constexpr uint32_t gunChrMuzzleOff[] = {0x002944F0, 0x00291358, 0x002947F8};
