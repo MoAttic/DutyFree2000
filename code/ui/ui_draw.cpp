@@ -77,15 +77,6 @@ constexpr int kQuestionTop = 10;
 constexpr int kCursorRows = 8;
 constexpr int kCursorBodyFirst = 2;
 constexpr int kCursorBodyLast = 6;
-constexpr float kHudSafePercent = 2.5f;
-constexpr float kHudTextDivisor = 27.0f;
-constexpr float kHudTextMin = 14.0f;
-constexpr float kHudOutlineDivisor = 16.0f;
-constexpr float kHudShadowDivisor = 10.0f;
-constexpr uint32_t kHudShadowColor = 0x00000090u;
-constexpr uint32_t kHudOutlineColor = 0x000000e0u;
-constexpr uint32_t kHudInkColor = 0xf4f0d8ffu;
-constexpr int kMenuLineHeightUnits = 9;
 
 /** A color with its alpha cut to a part of itself. */
 constexpr uint32_t faded(uint32_t rgba, float part) {
