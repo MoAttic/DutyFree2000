@@ -70,8 +70,8 @@ std::string closest_mode(Size size, bool exact, SDL_DisplayMode &closest) {
     if (!found) {
         return "Fullscreen resolution is unavailable";
     }
-    const bool inexact = exact && (closest.w != size.w || closest.h != size.h);
-    if (inexact) {
+    const bool moved = closest.w != size.w || closest.h != size.h;
+    if (exact && moved) {
         return "Fullscreen resolution is unavailable";
     }
     return {};

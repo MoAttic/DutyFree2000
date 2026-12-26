@@ -529,8 +529,8 @@ bool gpu_same_pipeline(const MoTechGpuPipeline &a, const MoTechGpuPipeline &b) {
     const bool fog_rgb = a.fog_color[0] == b.fog_color[0] && a.fog_color[1] == b.fog_color[1] &&
                          a.fog_color[2] == b.fog_color[2];
     const bool fog = a.fog == b.fog && fog_rgb;
-    const bool texture =
-        a.textured == b.textured && (!a.textured || gpu_same_sampler(a.sampler, b.sampler));
+    const bool same_texels = !a.textured || gpu_same_sampler(a.sampler, b.sampler);
+    const bool texture = a.textured == b.textured && same_texels;
     const bool state = a.space == b.space && a.one == b.one && fog;
     const bool tested = state && texture && same_tests(a, b);
     return tested && same_blend(a.blend, b.blend);

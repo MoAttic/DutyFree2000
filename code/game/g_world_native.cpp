@@ -140,8 +140,9 @@ void Call::lvIsValidGunCombo() {
 void Call::wind(float *out) {
     bool positional = globals.g_SinTable != 0;
     const uint32_t wind_floats = positional ? kWindPositionalFloats : kWindFloatCount;
-    dfs_wind(out, positional ? memory<float>(arg(0), kVec3Count) : nullptr,
-             memory<float>(globals.weather, wind_floats),
+    float *const position = positional ? memory<float>(arg(0), kVec3Count) : nullptr;
+    float *const weather = memory<float>(globals.weather, wind_floats);
+    dfs_wind(out, position, weather,
              positional ? memory<float>(globals.g_SinTable, kSinTableEntries) : nullptr);
 }
 /** Writes the wind vector at a position. */

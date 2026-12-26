@@ -538,8 +538,8 @@ static void drawMedal(const MedalMatch *m, MedalScores *scores, int slot, int i)
     if (m->elapsed > kDrawAfterSeconds) {
         for (int tries = 0; row[slot] == -1 && tries < kDrawTries; tries++) {
             int candidate = (int)(util_newrnd(m->seed, m->count) % kMedalCount);
-            const int fresh = scores[i][candidate] >= 1 && !used(m, slot, i, candidate);
-            if (fresh && (!slot || row[slot - 1] != -1)) {
+            const int follows = !slot || row[slot - 1] != -1;
+            if (follows && scores[i][candidate] >= 1 && !used(m, slot, i, candidate)) {
                 row[slot] = candidate;
             }
         }
