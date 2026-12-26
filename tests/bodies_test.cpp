@@ -765,6 +765,7 @@ void the_level_follows_the_guest() {
     bodies::start(kRate);
     walk_and_die(0);
     assert(bodies::count() == 1);
+    bodies::step(); // the tick that sees it dead
     put(kState, U{0});
     bodies::step();
     assert(bodies::count() == 0);
