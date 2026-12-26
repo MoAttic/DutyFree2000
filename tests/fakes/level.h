@@ -3,7 +3,6 @@
 // way the game keeps them, so this proves the machinery and not the offsets.
 #pragma once
 #include "ee/guest.h"
-#include "g_promote.h"
 #include "g_public.h"
 #include <array>
 #include <cassert>
