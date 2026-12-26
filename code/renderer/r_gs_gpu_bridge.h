@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The private parts of the GS GPU bridge shared by its three sources: the target table and the
  *  recorder in r_gs_gpu.cpp, the pure tables in r_gs_gpu_tables.cpp, the native draws in
- *  r_gs_gpu_native.cpp and the depth the guest reads in r_gs_gpu_depth.cpp. Nothing outside code/renderer includes this header. */
+ *  r_gs_gpu_native.cpp and the depth the guest reads in r_gs_gpu_depth.cpp. Nothing outside
+ * code/renderer includes this header. */
 #pragma once
 #include "r_gs_gpu.h"
 #include <array>

@@ -556,8 +556,8 @@ void depth_reads(sys::Scale scale) {
     std::vector<uint16_t> read = depths();
     CHECK(holds(read, left, 1000) && holds(read, right, 500));
     // Both bytes of the value come through whole.
-    for (const uint32_t z : {1u, 255u, 256u, 257u, 4095u, 0x1234u, 0x7FFFu, 0x8000u, 0xFFFEu,
-                             0xFFFFu}) {
+    for (const uint32_t z :
+         {1u, 255u, 256u, 257u, 4095u, 0x1234u, 0x7FFFu, 0x8000u, 0xFFFEu, 0xFFFFu}) {
         clear_depth(0);
         gs_gpu_draw(solid(left, z));
         read = depths();
@@ -598,8 +598,8 @@ void depth_of_mesh() {
     arm_depth();
     clear_depth(0);
     // w is z + 1, so the left edge sits at depth 1/2 and the right edge at depth 1/4.
-    const Vertex corners[] = {{-2, -2, 1}, {4, -4, 3}, {-2, 2, 1}, {4, -4, 3}, {4, 4, 3},
-                              {-2, 2, 1}};
+    const Vertex corners[] = {{-2, -2, 1}, {4, -4, 3}, {-2, 2, 1},
+                              {4, -4, 3},  {4, 4, 3},  {-2, 2, 1}};
     MaterialDef material;
     material.depth_test = true;
     material.depth_write = true;
