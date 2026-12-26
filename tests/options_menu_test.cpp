@@ -417,7 +417,7 @@ static void fixed_cap_row() {
     menu.open(OptionsContext::Main);
     enter(menu, 0);
     menu.focus(5);
-    assert(menu.rows()[5].label == "Fixed cap Hz" && menu.rows()[5].enabled);
+    assert(menu.rows()[5].label == "Fixed limit Hz" && menu.rows()[5].enabled);
     std::vector<int> seen = {settings.value.cap_hz};
     while (settings.value.cap_hz != 2000) {
         menu.step(OptionsKey::Right);
