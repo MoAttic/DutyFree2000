@@ -6,11 +6,14 @@
 #include "dfs_check.h"
 #include "fakes/fake_gpu.h"
 #include "renderer/r_gs_gpu.h"
+#include "renderer/r_gs_gpu_bridge.h"
 #include "renderer/r_public.h"
 #include "sys/sys_gpu.h"
+#include "sys/sys_motech.h"
 #include "sys/sys_time.h"
 #include "ui/ui_options.h"
 #include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
 #include <utility>
 
@@ -28,6 +31,11 @@ constexpr SizeCase kHugeWindow = {20000, 10984};
 constexpr int kScales[] = {50, 100, 150, 200};
 constexpr int kNativePercent = 100;
 constexpr int kDoubledPercent = 200;
+/** The NTSC and PAL frames that a split screen shares, and the scales they are cut at. */
+constexpr SizeCase kSplitDisplays[] = {{640, 448}, {640, 512}};
+constexpr int kSplitScales[] = {50, 100, 150, 200, 37, 183};
+/** The views and the columns of two rows, two columns and four quarters. */
+constexpr std::pair<uint32_t, uint32_t> kSplits[] = {{2, 1}, {2, 2}, {4, 2}};
 /** The GS framebuffer width unit in pixels. */
 constexpr int kGsPageWidth = 64;
 /** The size limit a typical GPU reports, and one that no case reaches. */
@@ -82,6 +90,49 @@ void fit_output_matrix() {
         CHECK(wide.x >= 0 && wide.y >= 0 && wide.x + wide.w <= s.w && wide.y + wide.h <= s.h);
         CHECK(wide.x == (s.w - wide.w) / 2 && wide.y == (s.h - wide.h) / 2);
         CHECK(wide.w == s.w || wide.h == s.h); // it fills one axis
+    }
+}
+
+/** Holds one half or quarter view of a GS display against its cell of the MoTech grid. */
+void check_split_view(const MoTechViewportGridLayout &grid, uint32_t view, SizeCase s,
+                      int percent) {
+    MoTechViewportCell cell{};
+    CHECK(motech_viewport_grid_cell(&grid, view, &cell) == MOTECH_OK);
+    const int w = s.w / int(grid.columns);
+    const int h = s.h / int(grid.rows);
+    renderer::GsTarget target{};
+    target.sx0 = int(cell.column) * w;
+    target.sx1 = target.sx0 + w - 1; // the GS counts the last pixel in
+    target.sy0 = int(cell.row) * h;
+    target.sy1 = target.sy0 + h - 1;
+    const sys::Rect got = renderer::bridge::scissor_rect(target, sys::percent_scale(percent));
+    // An edge that falls between two pixels may round to either one.
+    const int slack = w * percent % kNativePercent || h * percent % kNativePercent ? 1 : 0;
+    const MoTechViewportPixels &want = cell.scissor;
+    CHECK(std::abs(got.x - want.px_x) <= slack && std::abs(got.y - want.px_y) <= slack);
+    CHECK(std::abs(got.x + got.w - want.px_x - want.px_w) <= slack);
+    CHECK(std::abs(got.y + got.h - want.px_y - want.px_h) <= slack);
+}
+
+/** Views that share the screen in halves and quarters land on the cells of the MoTech grid, at
+ *  every render scale and at two that no option lists. */
+void split_views_match_the_grid() {
+    for (const SizeCase &s : kSplitDisplays) {
+        for (const int percent : kSplitScales) {
+            const sys::Scale scale = sys::percent_scale(percent);
+            for (const auto &[views, columns] : kSplits) {
+                MoTechViewportGridSpec spec{};
+                spec.area = {0, 0, int32_t(scale.edge(s.w)), int32_t(scale.edge(s.h))};
+                spec.count = views;
+                spec.columns = columns;
+                spec.cell_aspect = sys::kBaseAspect;
+                MoTechViewportGridLayout grid{};
+                CHECK(motech_viewport_grid_plan(&spec, &grid) == MOTECH_OK);
+                for (uint32_t view = 0; view < views; ++view) {
+                    check_split_view(grid, view, s, percent);
+                }
+            }
+        }
     }
 }
 
@@ -330,6 +381,7 @@ int main() {
     test_begin();
     target_size_matrix();
     fit_output_matrix();
+    split_views_match_the_grid();
     bridge_display_matrix();
     scale_change_resizes();
     automatic_scale_follows_the_window();
