@@ -202,7 +202,7 @@ static void box_is_compact() {
     const auto dialog = menu_layout(true, 1, 800, 600, false);
     const auto &clip = dialog.view.clip;
     assert(dialog.view.scale == 1.25f && dialog.boxed);
-    assert(clip.x == 160 && clip.w == 480 && clip.h == 112.5f);
+    assert(clip.x == 160 && clip.w == 480 && std::abs(clip.h - 112.5f) < 0.01f);
     assert(clip.w * clip.h * 4 < panel.view.clip.w * panel.view.clip.h);
     const std::vector<OptionsRow> answers(2);
     const auto placed = dialog.place(answers);

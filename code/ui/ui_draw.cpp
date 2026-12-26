@@ -343,8 +343,9 @@ void title(const Paint &paint, const std::string &text) {
     if (x > 0) {
         paint.r.sink.fill({0, top, x, bottom - top}, kTitleBand);
     }
-    shade<2>(paint.r.sink, {{{x, kTitleBand}, {layout.x(kTitleBandFade), faded(kTitleBand, 0.0f)}}},
-             top, bottom, MOTECH_GPU_OVERLAY_BLEND_SOURCE_OVER);
+    const std::array stops{Stop{x, kTitleBand},
+                           Stop{layout.x(kTitleBandFade), faded(kTitleBand, 0.0f)}};
+    shade(paint.r.sink, stops, {top, bottom, MOTECH_GPU_OVERLAY_BLEND_SOURCE_OVER});
     const float scale = layout.view.scale * menu_title_height / menu_text_height;
     outlined(paint, {layout.x(menu_title_x), layout.y(kTitleLine), scale}, text, kInkTitle,
              kOutlineFocus);
