@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 extern "C" {
 #include <motech/net.h>
@@ -127,7 +128,8 @@ struct Machine {
     std::optional<Match> match;
     uint64_t steps = 0;
 
-    void open(MoTechNetLoopback *network, uint32_t index, uint32_t tier) {
+    void open(MoTechNetLoopback *network, uint32_t index, uint32_t tier,
+              const char *rules = "test") {
         CHECK(motech_net_loopback_api(network, index, &net) == MOTECH_OK);
         MoTechNetConfig config{};
         config.table = MOTECH_TABLE_HEADER(MoTechNetConfig);
@@ -139,9 +141,9 @@ struct Machine {
         dfs::match::Setup setup;
         setup.host = index == 0;
         setup.tier = tier;
-        setup.seed = kSeed;
+        setup.seed = kSeed + index; // a machine that joins has a seed of its own and drops it
         setup.rate = kRate;
-        setup.rules = "test";
+        setup.rules = rules;
         dfs::match::Link link;
         link.net = &net;
         link.host.family = MOTECH_NET_FAMILY_LOOPBACK;
@@ -155,11 +157,13 @@ struct Machine {
 /** What a whole match ended on. */
 struct Ended {
     Digest digest[2];
-    uint64_t equal[2], corrected[2], steps[2];
+    uint64_t equal[2], corrected[2], steps[2], seed[2];
 };
 
-/** Plays a match over a link with a delay and lost datagrams. */
-Ended play(uint32_t tier, uint32_t latency_us) {
+using Network = std::unique_ptr<MoTechNetLoopback, void (*)(MoTechNetLoopback *)>;
+
+/** A link of two endpoints with a delay and lost datagrams. */
+Network link_of(uint32_t latency_us) {
     MoTechNetLoopbackConfig config{};
     config.table = MOTECH_TABLE_HEADER(MoTechNetLoopbackConfig);
     config.seed = 5;
@@ -169,9 +173,13 @@ Ended play(uint32_t tier, uint32_t latency_us) {
     config.endpoint_count = 2;
     MoTechNetLoopback *made = nullptr;
     CHECK(motech_net_loopback_create(&config, &made) == MOTECH_OK);
+    return {made, motech_net_loopback_destroy};
+}
+
+/** Plays a match over the link. */
+Ended play(uint32_t tier, uint32_t latency_us) {
     // The network goes after the machines, also when a match refuses to open.
-    const std::unique_ptr<MoTechNetLoopback, void (*)(MoTechNetLoopback *)> network(
-        made, motech_net_loopback_destroy);
+    const Network network = link_of(latency_us);
     Machine machines[2];
     for (uint32_t i = 0; i < 2; ++i) {
         machines[i].open(network.get(), i, tier);
@@ -193,8 +201,29 @@ Ended play(uint32_t tier, uint32_t latency_us) {
         ended.equal[i] = match.digests_equal();
         ended.corrected[i] = match.corrected();
         ended.steps[i] = machines[i].steps;
+        ended.seed[i] = match.seed();
     }
     return ended;
+}
+
+/** What ends a match before it starts, when the second machine asks with a tier and settings of its
+ *  own. Empty when nothing does. */
+std::string refusal(uint32_t tier, const char *rules) {
+    const Network network = link_of(20000);
+    Machine machines[2];
+    machines[0].open(network.get(), 0, MOTECH_SIM_TIER_LOCKSTEP);
+    machines[1].open(network.get(), 1, tier, rules);
+    for (uint64_t frame = 0; frame < kFrames; ++frame) {
+        motech_net_loopback_advance(network.get(), kTickNs);
+        for (Machine &machine : machines) {
+            try {
+                (void)machine.match->ready();
+            } catch (const std::runtime_error &error) {
+                return error.what();
+            }
+        }
+    }
+    return {};
 }
 
 /** Both machines end every digest where a run without a network does. */
@@ -203,7 +232,17 @@ void check_worlds(const Ended &ended) {
         CHECK(ended.digest[i].held && ended.digest[i].tick >= 89);
         CHECK(ended.digest[i].value == straight(ended.digest[i].tick));
         CHECK(ended.equal[i] >= 2);
+        CHECK(ended.seed[i] == kSeed);
     }
+}
+
+/** Another tier and other settings never meet. */
+void other_settings_never_meet() {
+    const std::string refused =
+        "The match ended: the edition or the settings of the match differ";
+    CHECK(refusal(MOTECH_SIM_TIER_LOCKSTEP, "test").empty());
+    CHECK(refusal(MOTECH_SIM_TIER_LOCKSTEP, "other") == refused);
+    CHECK(refusal(MOTECH_SIM_TIER_ROLLBACK, "test") == refused);
 }
 
 void lockstep_never_runs_a_tick_again() {
@@ -254,5 +293,6 @@ int main() {
     rollback_corrects_every_guess();
     rollback_waits_less();
     a_match_needs_a_tier();
+    other_settings_never_meet();
     return test_finish();
 }

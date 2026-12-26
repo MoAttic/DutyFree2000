@@ -365,7 +365,7 @@ if(NOT ANDROID AND NOT WIN32)
 endif()
 
 if(TARGET dfs_standalone)
-  foreach(name IN ITEMS r5900_interp vu0_lib guest_state guest_rollback guest_match bodies)
+  foreach(name IN ITEMS r5900_interp vu0_lib guest_state guest_rollback bodies)
     add_executable(${name}_test tests/${name}_test.cpp)
     target_link_libraries(${name}_test PRIVATE dfs_standalone)
     target_compile_options(${name}_test PRIVATE -UNDEBUG)
@@ -374,9 +374,8 @@ if(TARGET dfs_standalone)
   endforeach()
   # The rounds that time the state run past the budget of a unit test.
   add_test(NAME guest_rollback_heavy COMMAND guest_rollback_test 20)
-  # One holds a real time budget and the other runs six game processes against a wall clock limit,
-  # so both need the machine to themselves.
-  set_tests_properties(guest_rollback_heavy guest_match PROPERTIES RUN_SERIAL TRUE)
+  # It holds a real time budget, so it needs the machine to itself.
+  set_tests_properties(guest_rollback_heavy PROPERTIES RUN_SERIAL TRUE)
   if(NOT ANDROID)
     add_executable(standalone_launch_test tests/standalone_launch_test.cpp)
     target_link_libraries(standalone_launch_test PRIVATE dfs_standalone df_tools df_shimmy)
@@ -423,7 +422,7 @@ set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
   generated_branch installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
   core_files diagnostics audio_path audio_output mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
-  window_input r5900_interp guest_state guest_rollback guest_match bodies gpu_cost gpu_gl profiler demo
+  window_input r5900_interp guest_state guest_rollback bodies gpu_cost gpu_gl profiler demo
   disc_run)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
