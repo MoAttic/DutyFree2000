@@ -218,7 +218,10 @@ std::string GameAudio::focus(bool focused) {
 bool GameAudio::owns(const char *cvar) const {
     for (size_t i = 0; i < motech_audio_options_count(table_.get()); ++i) {
         const MoTechAudioOptionDesc *desc = motech_audio_options_at(table_.get(), i);
-        if (desc != nullptr && desc->cvar != nullptr && std::strcmp(desc->cvar, cvar) == 0) {
+        // MoTech marks the field nullable, which the NDK compiler keeps through the test. A plain
+        // local drops the mark.
+        const char *saved = desc != nullptr ? desc->cvar : nullptr;
+        if (saved != nullptr && std::strcmp(saved, cvar) == 0) {
             return true;
         }
     }
