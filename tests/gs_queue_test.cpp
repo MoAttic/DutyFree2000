@@ -16,6 +16,7 @@ namespace dfs::sys {
 std::atomic<int> g_hook_runs{0};
 void gpu_run_wait_hook() {
     g_hook_runs.fetch_add(1);
+    g_hook_runs.notify_all();
 }
 } // namespace dfs::sys
 
@@ -91,21 +92,19 @@ void back_pressure() {
     g_gifs_run = 0;
     g_gate_closed = true;
     std::atomic<int> pushed{0};
+    dfs::sys::g_hook_runs = 0;
     std::thread producer([&] {
         for (int i = 0; i < 3; ++i) {
             dfs::gs::push_gif(big, 2);
             pushed.fetch_add(1);
         }
     });
-    // A loaded host may start the producer late, so wait for the two pushes the ring takes before
-    // it looks for the third that must block.
-    for (int wait = 0; wait < 2000 && pushed.load() < 2; ++wait)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    // A producer that waits on the full ring runs the GPU wait hook, so the first run means the
+    // third push is blocked. A loaded host may take any time to get there, so only the CTest
+    // timeout bounds this wait.
+    dfs::sys::g_hook_runs.wait(0);
     CHECK(pushed.load() == 2);
     CHECK(g_gifs_run.load() == 0);
-    // The producer that waits on the full ring runs the GPU wait hook while it waits.
-    CHECK(dfs::sys::g_hook_runs.load() > 0);
     g_gate_closed = false;
     producer.join();
     dfs::gs::drain();
@@ -119,15 +118,11 @@ void drain_serves_the_device() {
     dfs::gs::push_gif(one, 2);
     dfs::sys::g_hook_runs = 0;
     std::thread opener([] {
-        const auto began = std::chrono::steady_clock::now();
-        while (dfs::sys::g_hook_runs.load() == 0 &&
-               std::chrono::steady_clock::now() - began < std::chrono::seconds(2))
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        dfs::sys::g_hook_runs.wait(0);
         g_gate_closed = false;
     });
     dfs::gs::drain();
     opener.join();
-    CHECK(dfs::sys::g_hook_runs.load() > 0);
 }
 
 void restart() {
