@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "options_store.h"
 #include "client/snd_public.h"
-#include "game/g_controls.h"
+#include "sys/sys_controls.h"
 #include <algorithm>
 #include <array>
 #include <charconv>

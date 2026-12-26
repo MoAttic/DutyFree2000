@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "g_controls.h"
 #include "g_native.h"
+#include "sys/sys_controls.h"
 extern "C" {
 #include "g_environment.h"
 #include "g_session.h"

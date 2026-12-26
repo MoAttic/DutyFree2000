@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
-#include "game/g_controls.h"
+#include "sys/sys_controls.h"
 #include "native_vectors.h"
 namespace {
 constexpr uint32_t chrMuzzleFlash[] = {0x0028E348, 0x0028B2B0, 0x0028E670};

@@ -2,8 +2,8 @@
 #include "audio_fake.h"
 #include "client/in_bindings.h"
 #include "client/snd_public.h"
-#include "game/g_controls.h"
 #include "iop/pad.h"
+#include "sys/sys_controls.h"
 #include "ui/options_store.h"
 #include <algorithm>
 #include <cassert>
