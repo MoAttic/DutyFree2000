@@ -53,10 +53,11 @@ inline const ScenarioFloors *find_floors(const char *scenario) {
 /** Names the ceilings a measured window breaks as FloorBreach bits, zero when every one holds. */
 inline uint32_t check_floor(const FloorCeilings &ceiling, uint64_t worst_frame_ns,
                             uint64_t p99_frame_ns, uint64_t hitches, uint64_t underruns) {
-    return (worst_frame_ns > ceiling.worst_frame_ns ? kBreachWorstFrame : 0u) |
-           (p99_frame_ns > ceiling.p99_frame_ns ? kBreachP99Frame : 0u) |
-           (hitches > ceiling.hitches ? kBreachHitches : 0u) |
-           (underruns > ceiling.underruns ? kBreachUnderruns : 0u);
+    const uint32_t worst = worst_frame_ns > ceiling.worst_frame_ns ? kBreachWorstFrame : 0u;
+    const uint32_t p99 = p99_frame_ns > ceiling.p99_frame_ns ? kBreachP99Frame : 0u;
+    const uint32_t hitched = hitches > ceiling.hitches ? kBreachHitches : 0u;
+    const uint32_t underran = underruns > ceiling.underruns ? kBreachUnderruns : 0u;
+    return worst | p99 | hitched | underran;
 }
 /** Checks a telemetry window against a ceiling, taking its worst interval, p99 and hitches. */
 inline uint32_t check_floor(const FloorCeilings &ceiling, const FrameTelemetry::Window &window,
@@ -67,7 +68,8 @@ inline uint32_t check_floor(const FloorCeilings &ceiling, const FrameTelemetry::
 
 /** True when next never sits above old in any ceiling, the only way a ceiling may change. */
 inline bool ceilings_only_move_down(const FloorCeilings &old, const FloorCeilings &next) {
-    return next.worst_frame_ns <= old.worst_frame_ns && next.p99_frame_ns <= old.p99_frame_ns &&
-           next.hitches <= old.hitches && next.underruns <= old.underruns;
+    const bool frames =
+        next.worst_frame_ns <= old.worst_frame_ns && next.p99_frame_ns <= old.p99_frame_ns;
+    return frames && next.hitches <= old.hitches && next.underruns <= old.underruns;
 }
 } // namespace dfs::sys

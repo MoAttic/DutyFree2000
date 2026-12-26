@@ -339,11 +339,15 @@ int dfs_hittestLineCyl(float *hit, float *normal, const Cylinder3 *cylinder,
     }
     float d = (ex * dx + ez * dz) * -inv, s = sqrtf((r + offset) * (r - offset));
     float a = d - s, b = d + s;
-    if ((a < 0 && r * r < a * a + offset * offset) || (b < 0 && r * r < b * b + offset * offset)) {
+    const int hitsNear = a < 0 && r * r < a * a + offset * offset;
+    const int hitsFar = b < 0 && r * r < b * b + offset * offset;
+    if (hitsNear || hitsFar) {
         return 0;
     }
     float y = py + a * dy, y2 = py + b * dy;
-    if ((y > cy + h && y2 > cy + h) || (y < cy && y2 < cy)) {
+    const int above = y > cy + h && y2 > cy + h;
+    const int below = y < cy && y2 < cy;
+    if (above || below) {
         return 0;
     }
     hit[0] = px + a * dx;

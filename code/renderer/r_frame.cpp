@@ -18,8 +18,9 @@ extern "C" {
 namespace dfs::renderer {
 /** A frame names a target on the GPU and holds pixels in both its source and its size. */
 bool Frame::valid() const {
-    return display.target != MOTECH_GPU_NO_NAME && display.source.w > 0 && display.source.h > 0 &&
-           size.w > 0 && size.h > 0;
+    const bool shown =
+        display.target != MOTECH_GPU_NO_NAME && display.source.w > 0 && display.source.h > 0;
+    return shown && size.w > 0 && size.h > 0;
 }
 
 namespace {
@@ -100,8 +101,10 @@ void put32(std::vector<uint8_t> &out, uint32_t value) {
     put32(header, uint32_t(data.size()));
     header.insert(header.end(), type, type + kChunkTypeChars);
     auto crc = crc32_update(0, std::span(header).subspan(sizeof(uint32_t)));
-    if (!put_all(file, header.data(), header.size()) ||
-        (!data.empty() && !put_all(file, data.data(), data.size()))) {
+    if (!put_all(file, header.data(), header.size())) {
+        return false;
+    }
+    if (!data.empty() && !put_all(file, data.data(), data.size())) {
         return false;
     }
     header.clear();
@@ -168,8 +171,10 @@ std::vector<uint8_t> zlib_stored(std::span<const uint8_t> raw) {
     put32(ihdr, static_cast<uint32_t>(w));
     put32(ihdr, static_cast<uint32_t>(h));
     ihdr.insert(ihdr.end(), kIhdrTail.begin(), kIhdrTail.end());
-    return put_all(f, kPngSignature.data(), kPngSignature.size()) && chunk(f, "IHDR", ihdr) &&
-           chunk(f, "IDAT", zlib_stored(rgb_scanlines(pixels, w, h))) && chunk(f, "IEND", {});
+    const bool opened =
+        put_all(f, kPngSignature.data(), kPngSignature.size()) && chunk(f, "IHDR", ihdr);
+    return opened && chunk(f, "IDAT", zlib_stored(rgb_scanlines(pixels, w, h))) &&
+           chunk(f, "IEND", {});
 }
 } // namespace
 

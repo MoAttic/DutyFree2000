@@ -7,7 +7,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#if defined(__aarch64__) || defined(__arm__) || defined(__i386__) || defined(_M_IX86)
+#if defined(__aarch64__) || defined(__arm__)
+#define DFS_ARM_TARGET
+#endif
+#if defined(DFS_ARM_TARGET) || defined(__i386__) || defined(_M_IX86)
 #ifndef SIMDE_ENABLE_NATIVE_ALIASES
 #define SIMDE_ENABLE_NATIVE_ALIASES
 #endif
@@ -163,8 +166,10 @@ inline uint32_t norm(float r, int lane, uint32_t &mac) {
 inline void flags_after(VU1 *v, uint32_t mac) {
     const uint32_t keep = v->status & kStickyStatus;
     v->mac = mac & kMacAll;
-    const uint32_t z = (mac & kMacZMask) ? kStatusZ : 0u, s = (mac & kMacSMask) ? kStatusS : 0u;
-    const uint32_t u = (mac & kMacUMask) ? kStatusU : 0u, o = (mac & kMacOMask) ? kStatusO : 0u;
+    const uint32_t z = (mac & kMacZMask) ? kStatusZ : 0u;
+    const uint32_t s = (mac & kMacSMask) ? kStatusS : 0u;
+    const uint32_t u = (mac & kMacUMask) ? kStatusU : 0u;
+    const uint32_t o = (mac & kMacOMask) ? kStatusO : 0u;
     const uint32_t inst = z | s | u | o;
     v->status = keep | inst | (inst << kStatusLatchShift);
 }
@@ -217,7 +222,9 @@ inline void fast_flags(VU1 *v, __m128 vres, uint32_t dest) {
     const uint32_t z_bits = kRev4[_mm_movemask_ps(_mm_castsi128_ps(is_zero))] & dest;
     const uint32_t s_bits = kRev4[_mm_movemask_ps(vres)] & dest;
     v->mac = z_bits | (s_bits << kMacSignShift);
-    const uint32_t inst = (z_bits ? kStatusZ : 0u) | (s_bits ? kStatusS : 0u);
+    const uint32_t zero = z_bits ? kStatusZ : 0u;
+    const uint32_t sign = s_bits ? kStatusS : 0u;
+    const uint32_t inst = zero | sign;
     v->status = (v->status & kStickyStatus) | inst | (inst << kStatusLatchShift);
 }
 

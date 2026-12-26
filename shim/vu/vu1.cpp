@@ -145,7 +145,8 @@ uint32_t packet_quad_words(const uint8_t *data, uint32_t qa) {
             nreg = kTagNregZero;
         }
         const bool eop = ((lo >> kTagEopShift) & 1u) != 0;
-        const uint32_t body = flg == 0 ? nloop * nreg : flg == 1 ? (nloop * nreg + 1) / 2 : nloop;
+        const uint32_t packed = flg == 1 ? (nloop * nreg + 1) / 2 : nloop;
+        const uint32_t body = flg == 0 ? nloop * nreg : packed;
         n += 1 + body;
         if (eop || n >= kQuadWordCount) {
             break;

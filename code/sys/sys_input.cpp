@@ -251,8 +251,8 @@ bool next_event(Event &out, bool wait) {
     audio_event(event);
     out = {};
     // An event no table knows stays EventType::Other.
-    (void)(translate_window(event, out) || translate_keyboard(event, out) ||
-           translate_mouse(event, out) || translate_gamepad(event, out));
+    const bool keyed = translate_window(event, out) || translate_keyboard(event, out);
+    (void)(keyed || translate_mouse(event, out) || translate_gamepad(event, out));
     return true;
 }
 } // namespace dfs::sys

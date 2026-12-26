@@ -39,7 +39,10 @@ void show_unfaded(uint32_t object, uint32_t unfaded) {
 uint32_t transition(uint32_t first, uint32_t type, std::optional<uint32_t> prop) {
     for (uint32_t i = 0; first != 0 && i < kTransitions; ++i) {
         const uint32_t at = first + i * kTransitionBytes;
-        if (peek<uint32_t>(at) == type && (!prop || peek<uint32_t>(at + kPropWord) == prop)) {
+        if (peek<uint32_t>(at) != type) {
+            continue;
+        }
+        if (!prop || peek<uint32_t>(at + kPropWord) == prop) {
             return at;
         }
     }
@@ -53,8 +56,9 @@ bool stands(const Corpse &corpse) {
     const auto model = peek<uint32_t>(corpse.object + kObjectModel);
     const auto record = peek<uint32_t>(corpse.prop + kPropRecord);
     const auto index = record ? peek<uint32_t>(*record) : std::nullopt;
-    if (type != kCorpseType || object != corpse.object || !corpse.model || model != corpse.model ||
-        !index || *index >= kRecords) {
+    const bool other = type != kCorpseType || object != corpse.object || !corpse.model;
+    const bool unrecorded = !index || *index >= kRecords;
+    if (other || model != corpse.model || unrecorded) {
         return false;
     }
     const auto used =

@@ -262,13 +262,13 @@ AudioState &audio() {
     constexpr uint32_t sample_rate = kAudioRateHz;
     constexpr uint32_t byte_rate = kAudioRateHz * block_align;
     const uint32_t riff_size = riff_overhead + data_bytes;
-    return std::fseek(f, 0, SEEK_SET) == 0 && put_bytes(f, "RIFF", kWavWordBytes) &&
-           put_bytes(f, &riff_size, kWavWordBytes) && put_bytes(f, "WAVEfmt ", kWavTagBytes) &&
-           put_bytes(f, &fmt_size, kWavWordBytes) && put_bytes(f, &pcm, 2) &&
-           put_bytes(f, &channels, 2) && put_bytes(f, &sample_rate, kWavWordBytes) &&
-           put_bytes(f, &byte_rate, kWavWordBytes) && put_bytes(f, &block_align, 2) &&
-           put_bytes(f, &bits, 2) && put_bytes(f, "data", kWavWordBytes) &&
-           put_bytes(f, &data_bytes, kWavWordBytes);
+    bool ok = std::fseek(f, 0, SEEK_SET) == 0 && put_bytes(f, "RIFF", kWavWordBytes);
+    ok = ok && put_bytes(f, &riff_size, kWavWordBytes) && put_bytes(f, "WAVEfmt ", kWavTagBytes);
+    ok = ok && put_bytes(f, &fmt_size, kWavWordBytes) && put_bytes(f, &pcm, 2);
+    ok = ok && put_bytes(f, &channels, 2) && put_bytes(f, &sample_rate, kWavWordBytes);
+    ok = ok && put_bytes(f, &byte_rate, kWavWordBytes) && put_bytes(f, &block_align, 2);
+    ok = ok && put_bytes(f, &bits, 2) && put_bytes(f, "data", kWavWordBytes);
+    return ok && put_bytes(f, &data_bytes, kWavWordBytes);
 }
 
 /** Prints the counters of a report to stderr under a tag. */

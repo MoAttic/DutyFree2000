@@ -261,8 +261,9 @@ template <class E>
     if (p.l_op == L_NOP) {
         return;
     }
-    if (!run_lower_memory(e, p) && !run_lower_moves(e, p) && !run_lower_alu(e, p) &&
-        !run_lower_branches(e, p) && !run_lower_flags(e, p)) {
+    bool handled = run_lower_memory(e, p) || run_lower_moves(e, p) || run_lower_alu(e, p);
+    handled = handled || run_lower_branches(e, p) || run_lower_flags(e, p);
+    if (!handled) {
         (void)run_lower_units(e, p);
     }
 }

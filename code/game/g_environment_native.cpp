@@ -476,8 +476,8 @@ bool is_posed_whole(const Call &c, uint32_t prop) {
 /** Tells whether a prop is one of the pickups and specials with an animation. */
 bool is_animated(const Call &c, uint32_t prop) {
     const uint32_t type = c.word(prop + kPropTypeOffset);
-    return (type == kPickupProp || type == kSpecialProp) &&
-           static_cast<int32_t>(c.word(prop + kPropIdOffset)) < kAnimatedProps;
+    const bool pickup = type == kPickupProp || type == kSpecialProp;
+    return pickup && static_cast<int32_t>(c.word(prop + kPropIdOffset)) < kAnimatedProps;
 }
 /** Keeps runs of guest bytes and puts them back when it goes. */
 class Kept {
@@ -545,7 +545,8 @@ void Call::animUpdate() {
     const uint32_t prop = word(object + kObjectPropOffset),
                    matrices = word(object + kObjectMatricesOffset);
     const bool character = is_character(*this, prop);
-    if (matrices && (character || is_animated(*this, prop))) {
+    const auto moving = [&] { return character || is_animated(*this, prop); };
+    if (matrices && moving()) {
         guestCall(ctx->pc + kUpdateBytes, object);
         tell_rebuilt(*this, object, prop, character);
         return;
@@ -562,7 +563,8 @@ bool Call::poseWhole(uint32_t object, float frames, const std::function<void()> 
     const uint32_t model = word(object + kObjectModelOffset),
                    prop = word(object + kObjectPropOffset),
                    matrices = word(object + kObjectMatricesOffset);
-    if (!model || !matrices || !prop || !is_character(*this, prop)) {
+    const bool absent = !model || !matrices || !prop;
+    if (absent || !is_character(*this, prop)) {
         return false;
     }
     const int32_t count = sword(model + kModelMatricesOffset);

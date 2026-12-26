@@ -88,9 +88,11 @@ class Reader {
 
 /** Checks the header fields of a texture. Throws Invalid when any is out of range. */
 void check_texture_header(const UiTexture &tex, uint32_t colors) {
-    if (tex.width == 0 || tex.height == 0 || tex.width > kMaxTextureSide ||
-        tex.height > kMaxTextureSide || tex.levels == 0 || tex.levels > kMaxMipLevels ||
-        colors > kMaxPaletteColors) {
+    const bool bad_width = tex.width == 0 || tex.width > kMaxTextureSide;
+    const bool bad_height = tex.height == 0 || tex.height > kMaxTextureSide;
+    const bool bad_levels = tex.levels == 0 || tex.levels > kMaxMipLevels;
+    const bool bad_size = bad_width || bad_height;
+    if (bad_size || bad_levels || colors > kMaxPaletteColors) {
         throw Invalid{};
     }
 }

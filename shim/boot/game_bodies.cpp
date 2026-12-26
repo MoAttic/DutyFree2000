@@ -202,7 +202,8 @@ bool within_reach(MoTechVec3 point, float most) {
 /** Ends a limb that no child holds where it meets the level, so a foot or a hand does not start on
  *  the far side of a floor or a wall. */
 void stop_at_level(Limb &limb, MoTechVec3 from) {
-    if (!(limb.length > 0 && limb.length <= kAnchorMost) || !within_reach(from, kPlaceMost)) {
+    const bool anchorable = limb.length > 0 && limb.length <= kAnchorMost;
+    if (!anchorable || !within_reach(from, kPlaceMost)) {
         return; // the checks of the ragdoll name such a bone
     }
     const MoTechRay ray{from, limb.direction, limb.length, kWorldGroup};
@@ -364,9 +365,11 @@ const char *failed_check(const std::vector<MoTechRagdollJoint> &joints,
     if (!within_reach(joints[i].body.position, kPlaceMost)) {
         return "engine_can_hold";
     }
-    if (i > 0 && (!within_reach(joints[i].parent_frame.position, kAnchorMost) ||
-                  !within_reach(joints[i].child_frame.position, kAnchorMost))) {
-        return "anchors_fit";
+    if (i > 0) {
+        if (!within_reach(joints[i].parent_frame.position, kAnchorMost) ||
+            !within_reach(joints[i].child_frame.position, kAnchorMost)) {
+            return "anchors_fit";
+        }
     }
     return nullptr;
 }
@@ -400,7 +403,10 @@ void report_refusal(const std::vector<MoTechRagdollJoint> &joints, const std::ve
  *  oldest one when it may. A character whose shape the physics refuses moves the way the guest
  *  shows, and so does one that gets no place. */
 Body *raise(Body body, const Track &track, const Skeleton &skeleton, bool may_evict) {
-    if (!stand_level() || (!may_evict && g_bodies.list.size() >= kMaxBodies)) {
+    if (!stand_level()) {
+        return nullptr;
+    }
+    if (!may_evict && g_bodies.list.size() >= kMaxBodies) {
         return nullptr;
     }
     const std::vector<Limb> limbs = shape_limbs(skeleton, track.now);
@@ -482,8 +488,8 @@ std::optional<Track> posed_now(uint32_t object, const Affine &place, const Track
     const auto read = [&](std::vector<MoTechPose> &into, float frames, const Affine &where) {
         return pose(object, frames, [&] { into = level_poses(object, *skeleton, where); });
     };
-    if (!read(track.now, 0, place) || !read(track.before, -1, prior) || track.now.empty() ||
-        track.before.size() != track.now.size()) {
+    const bool posed = read(track.now, 0, place) && read(track.before, -1, prior);
+    if (!posed || track.now.empty() || track.before.size() != track.now.size()) {
         return {};
     }
     return track;
@@ -679,7 +685,8 @@ void on_hit(uint32_t shooter, uint32_t victim, uint32_t part) {
     const auto weapon = shooter != victim ? weapon_of(shooter) : std::nullopt;
     const auto from = shooter != victim ? eye_of(shooter) : std::nullopt;
     const auto state = peek<uint32_t>(victim + kCharacterState);
-    if (!weapon || !from || weapon->limb <= 0 || !state || *state == kDeadState) {
+    const bool unarmed = !weapon || !from || weapon->limb <= 0;
+    if (unarmed || !state || *state == kDeadState) {
         return;
     }
     Body *body = body_of(victim);
@@ -707,7 +714,8 @@ void on_hit(uint32_t shooter, uint32_t victim, uint32_t part) {
 /** Hears of an explosion in every tick it lives. A new one throws the ragdolls that lie there. */
 void on_blast(uint32_t particle, const float *centre, float radius) {
     const Blast heard{particle, 0, motech_vec3(centre[0], centre[1], centre[2]), radius};
-    if (!within_reach(heard.centre, kPlaceMost) || !(radius > 0 && radius <= kPlaceMost)) {
+    const bool sized = radius > 0 && radius <= kPlaceMost;
+    if (!within_reach(heard.centre, kPlaceMost) || !sized) {
         return;
     }
     const auto known = std::find_if(g_bodies.blasts.begin(), g_bodies.blasts.end(),
@@ -802,10 +810,10 @@ void blend_over(Body &body) {
 
 /** Tells whether the character a ragdoll left for its corpse is still the dead one. */
 bool shows_former(const Body &body) {
-    return body.former_character != 0 &&
-           peek<uint32_t>(body.former_character + kCharacterState) == kDeadState &&
-           peek<uint32_t>(body.former_character + kCharacterProp) == body.former_prop &&
-           peek<uint32_t>(body.former_prop + kPropObject) == body.former_object;
+    const bool dead = body.former_character != 0 &&
+                      peek<uint32_t>(body.former_character + kCharacterState) == kDeadState &&
+                      peek<uint32_t>(body.former_character + kCharacterProp) == body.former_prop;
+    return dead && peek<uint32_t>(body.former_prop + kPropObject) == body.former_object;
 }
 
 /** Draws the ragdoll of a corpse over the dead character it was copied from. */
@@ -900,7 +908,8 @@ void age_corpses() {
         ++corpse.age;
         const bool due = g_bodies.fade != kNeverFade && double(corpse.age) >= lifetime;
         // The oldest ones come first, so they make room.
-        if (corpse.held && (due || held > kMaxHeldCorpses) && corpses::give_back(corpse)) {
+        const bool crowded = due || held > kMaxHeldCorpses;
+        if (corpse.held && crowded && corpses::give_back(corpse)) {
             corpse.held = false;
             --held;
         }
@@ -929,7 +938,8 @@ bool ended(Body &body) {
     const auto prop = peek<uint32_t>(body.character + kCharacterProp);
     const auto object = prop ? peek<uint32_t>(*prop + kPropObject) : std::nullopt;
     const auto model = object ? peek<uint32_t>(*object + kObjectModel) : std::nullopt;
-    if (!state || prop != body.prop || object != body.object || model != body.model) {
+    const bool other_body = prop != body.prop || object != body.object || model != body.model;
+    if (!state || other_body) {
         return true;
     }
     ++body.since;
@@ -1082,8 +1092,13 @@ size_t count() {
 
 bool moves(uint32_t object) {
     return std::any_of(g_bodies.list.begin(), g_bodies.list.end(), [&](const Body &b) {
-        return b.blend.phase == MOTECH_CHARACTER_DEAD &&
-               (b.object == object || (b.former_object == object && shows_former(b)));
+        if (b.blend.phase != MOTECH_CHARACTER_DEAD) {
+            return false;
+        }
+        if (b.object == object) {
+            return true;
+        }
+        return b.former_object == object && shows_former(b);
     });
 }
 

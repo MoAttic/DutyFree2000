@@ -231,10 +231,9 @@ void dfs_kill(const KillEvent *kill) {
 /** Counts a hit on a body part for the shooter and, for the head, for the victim. */
 void dfs_bodyHit(PlayerStats *from, PlayerStats *to, uint32_t part) {
     if (from && part < kBodyParts) {
-        from->values[part < kBodyLowEnd   ? StatHitsLow
-                     : part < kBodyMidEnd ? StatHitsMid
-                     : part == kBodyHead  ? StatHeadHits
-                                          : StatHitsHigh]++;
+        const int upper = part == kBodyHead ? StatHeadHits : StatHitsHigh;
+        const int middle = part < kBodyMidEnd ? StatHitsMid : upper;
+        from->values[part < kBodyLowEnd ? StatHitsLow : middle]++;
     }
     if (to && part == kBodyHead) {
         to->values[StatHeadTaken]++;

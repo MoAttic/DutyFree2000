@@ -589,8 +589,9 @@ constexpr UtilGlobals globals[] = {
      0x0036da18,
      0x0035eef0},
 };
-static_assert(std::size(globals) == std::size(versions) && versions[0] == "us-2.0" &&
-              versions[1] == "us-1.1" && versions[2] == "eu");
+constexpr bool kVersionsInOrder =
+    versions[0] == "us-2.0" && versions[1] == "us-1.1" && versions[2] == "eu";
+static_assert(std::size(globals) == std::size(versions) && kVersionsInOrder);
 
 /** Runs one native method as a guest function and returns to the caller of the guest. */
 template <void (Call::*method)()>
@@ -611,7 +612,8 @@ bool promotions_fit(const std::vector<game_native_fn> &table, bool enabled) {
         if (enabled && !mapped) {
             return false;
         }
-        if (mapped && slot < table.size() && table[slot] && table[slot] != entry.handler) {
+        const bool held = mapped && slot < table.size() && table[slot];
+        if (held && table[slot] != entry.handler) {
             return false;
         }
     }

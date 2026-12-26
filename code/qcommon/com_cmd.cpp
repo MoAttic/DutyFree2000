@@ -19,7 +19,8 @@ struct Parse {
 /** The command mod: selects one mod by name. */
 void cmd_mod(MoTechConsole *, void *user, int argc, const char *const *argv) {
     auto &parse = *static_cast<Parse *>(user);
-    if (argc != 2 || !parse.launch.mod.empty() || argv[1][0] == '-' || !valid_mod_name(argv[1])) {
+    const bool wrong_form = argc != 2 || !parse.launch.mod.empty();
+    if (wrong_form || argv[1][0] == '-' || !valid_mod_name(argv[1])) {
         parse.valid = false;
         return;
     }

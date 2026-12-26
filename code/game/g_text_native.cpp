@@ -98,7 +98,8 @@ void Call::textHeight() {
 /** Returns the display name of a team for the current game mode. */
 void Call::gameGetTeamName() {
     auto team = arg(0);
-    if (param(kParamModeIndex) == kTeamGameMode && (team == 1 || team == 2)) {
+    const bool has_team = team == 1 || team == 2;
+    if (param(kParamModeIndex) == kTeamGameMode && has_team) {
         result(globals.languages ? languageText(kTeamNameKeyBase + team)
                                  : globals.firstTeam + kTeamNameBytes * (team - 1));
         return;

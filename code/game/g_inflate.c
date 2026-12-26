@@ -277,7 +277,8 @@ int dfs_huffman(Inflate *in, const HuffSource *source, uint32_t *root, uint32_t 
         return 0;
     }
     widthRange(&b);
-    b.step = *bits < b.min ? b.min : *bits > b.max ? b.max : *bits;
+    const unsigned capped = *bits > b.max ? b.max : *bits;
+    b.step = *bits < b.min ? b.min : capped;
     *bits = b.step;
     int unused;
     status = codeSlack(&b, &unused);
@@ -425,8 +426,8 @@ int dfs_codes(Inflate *in, uint32_t literals, uint32_t distances, unsigned bl, u
 
 /** Builds the literal and distance tables of a block and decodes its codes. */
 static int tables(Inflate *in, uint32_t *widths, unsigned nl, unsigned nd, int fixed) {
-    uint32_t lt = 0, dt = 0, bl = fixed ? kFixedLiteralBits : in->literalBits,
-             bd = fixed ? kFixedDistanceBits : in->distanceBits;
+    uint32_t lt = 0, dt = 0, bl = fixed ? kFixedLiteralBits : in->literalBits;
+    uint32_t bd = fixed ? kFixedDistanceBits : in->distanceBits;
     HuffSource literalSource = {widths, nl, kLengthCodeBase, in->lengths, in->lengthExtra};
     int status = dfs_huffman(in, &literalSource, &lt, &bl);
     if (!status) {
@@ -485,9 +486,8 @@ static unsigned repeatRun(Inflate *in, Reader *r, unsigned sym, unsigned *last) 
     if (sym != kRepeatPrevious) {
         *last = 0;
     }
-    unsigned bits = sym == kRepeatPrevious    ? 2
-                    : sym == kRepeatShortZero ? kRepeatShortBits
-                                              : kRepeatLongBits;
+    const unsigned longer = sym == kRepeatShortZero ? kRepeatShortBits : kRepeatLongBits;
+    unsigned bits = sym == kRepeatPrevious ? 2 : longer;
     return (sym == kRepeatLongZero ? kRepeatLongBase : kRepeatShortBase) + take(in, r, bits);
 }
 

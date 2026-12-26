@@ -320,7 +320,8 @@ bool serve_sound_effects(const SoundCall &c, const std::array<uint8_t, kEffectBy
 
 /** Answers the calls of the sound server that only reset the chip or return zero. */
 bool serve_sound_trivial(SoundCall &c) {
-    if (c.fn == 0 || (c.fn >= kFnLowBase && c.fn <= kFnLowLast)) {
+    const bool low = c.fn >= kFnLowBase && c.fn <= kFnLowLast;
+    if (c.fn == 0 || low) {
         if (c.fn == kFnReset) {
             sound_spu_reset();
             c.changed = true;
@@ -338,7 +339,8 @@ bool serve_sound_trivial(SoundCall &c) {
 /** Serves one call of the sound library remote. */
 bool serve_sound(SoundCall &c) {
     std::array<uint8_t, kEffectBytes> eff_in{};
-    if ((c.fn == kFnEffectSet0 || c.fn == kFnEffectSet1) && c.send && c.ssize) {
+    const bool effect_set = c.fn == kFnEffectSet0 || c.fn == kFnEffectSet1;
+    if (effect_set && c.send && c.ssize) {
         std::memcpy(eff_in.data(), ram_ptr(c.send), std::min<size_t>(kEffectBytes, c.ssize));
     }
     for (size_t i = 0; i < c.args.size(); ++i) {

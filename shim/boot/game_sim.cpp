@@ -129,8 +129,8 @@ std::optional<int> fade_of(const char *text) {
     const char *end = text + std::strlen(text);
     int value = 0;
     const auto read = std::from_chars(text, end, value);
-    if (read.ec != std::errc{} || read.ptr != end || value < bodies::kNeverFade ||
-        value > kLongestCorpseFade) {
+    const bool unread = read.ec != std::errc{} || read.ptr != end;
+    if (unread || value < bodies::kNeverFade || value > kLongestCorpseFade) {
         return {};
     }
     return value;
@@ -334,7 +334,8 @@ Engine::Accepts within(unsigned low, unsigned high) {
         const char *end = text + std::strlen(text);
         unsigned value = 0;
         const auto read = std::from_chars(text, end, value);
-        return read.ec == std::errc{} && read.ptr == end && value >= low && value <= high;
+        const bool whole = read.ec == std::errc{} && read.ptr == end;
+        return whole && value >= low && value <= high;
     };
 }
 

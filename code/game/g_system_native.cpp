@@ -236,9 +236,9 @@ void Call::windowSwitch() {
 /** Builds the name of the pad file to read for the current level. */
 void Call::padFileInName() {
     auto level = word(globals.level), mode = word(globals.game_params + kGameParamsModeOffset);
-    bool reduced =
-        level == kReducedPadLevel && ((mode >= 1 && mode <= kReducedModeLast) ||
-                                      mode == kReducedModeFive || mode == kReducedModeSix);
+    const bool low_mode = mode >= 1 && mode <= kReducedModeLast;
+    const bool listed = low_mode || mode == kReducedModeFive || mode == kReducedModeSix;
+    bool reduced = level == kReducedPadLevel && listed;
     nestedCall(
         globals.printString, kPrintFrameBytes,
         {sys().padfileinname, sys().padFormat + (reduced ? 0u : kPadFormatReducedOffset), level});
@@ -269,7 +269,8 @@ void Call::deletepad() {
     const uint32_t count = word(globals.numlinks);
     for (uint32_t i = 0; i < count; ++i) {
         auto &link = *memory<NavLink>(word(globals.levellinks) + i * kNavLinkBytes);
-        if ((link.flags & 1) && (link.from == idx || link.to == idx)) {
+        const bool touches = link.from == idx || link.to == idx;
+        if ((link.flags & 1) && touches) {
             removeLink(*this, link);
         }
     }
@@ -297,7 +298,8 @@ void Call::createlink() {
     }
     auto &l = *memory<NavLink>(freeLink(*this));
     auto mode = word(sys().linkmode);
-    l.flags = mode == 1 ? kLinkFlagsModeOne : mode == 2 ? kLinkFlagsModeTwo : 1;
+    const auto other_flags = mode == 2 ? kLinkFlagsModeTwo : 1;
+    l.flags = mode == 1 ? kLinkFlagsModeOne : other_flags;
     l.from = sword(sys().lastpadnum);
     l.to = sword(sys().curpadnum);
     countLink(*this, l, 1);

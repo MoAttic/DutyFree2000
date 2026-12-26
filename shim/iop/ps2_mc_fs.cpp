@@ -205,10 +205,11 @@ void init(uint8_t *p, unsigned mode, const std::string &leaf, unsigned cluster, 
 bool matches(std::string_view pattern, std::string_view value) {
     size_t p = 0, v = 0, star = std::string_view::npos, retry = 0;
     while (v < value.size()) {
+        const auto fits = [&] { return pattern[p] == '?' || pattern[p] == value[v]; };
         if (p < pattern.size() && pattern[p] == '*') {
             star = p++;
             retry = v;
-        } else if (p < pattern.size() && (pattern[p] == '?' || pattern[p] == value[v])) {
+        } else if (p < pattern.size() && fits()) {
             ++p;
             ++v;
         } else if (star != std::string_view::npos) {
@@ -226,21 +227,22 @@ std::string parent_path(const std::string &s) {
 }
 /** Tells whether the super block holds the geometry that this shim supports. */
 bool header_valid(const uint8_t *s) {
-    return std::memcmp(s, signature, sizeof signature) == 0 &&
-           half(s + kSbPageSize) == kPageDataBytes && half(s + kSbPagesPerCluster) == 2 &&
-           half(s + kSbPagesPerBlock) == kPagesPerBlock &&
-           word(s + kSbClusterCount) == kTotalClusters && word(s + kSbAllocStart) == base &&
-           word(s + kSbAllocEnd) == capacity && word(s + kSbRootCluster) == 0 &&
-           word(s + kSbBackupBlock) == kBackupBlock && word(s + kSbSpareBlock) == kSpareBlock &&
-           s[kSbCardType] == kCardType;
+    bool valid = std::memcmp(s, signature, sizeof signature) == 0 &&
+                 half(s + kSbPageSize) == kPageDataBytes && half(s + kSbPagesPerCluster) == 2;
+    valid = valid && half(s + kSbPagesPerBlock) == kPagesPerBlock &&
+            word(s + kSbClusterCount) == kTotalClusters;
+    valid = valid && word(s + kSbAllocStart) == base && word(s + kSbAllocEnd) == capacity;
+    valid = valid && word(s + kSbRootCluster) == 0 && word(s + kSbBackupBlock) == kBackupBlock;
+    return valid && word(s + kSbSpareBlock) == kSpareBlock && s[kSbCardType] == kCardType;
 }
 /** Tells whether an open call asks for access that the entry mode forbids. */
 bool access_denied(const uint8_t *e, unsigned flags) {
     if (directory(e)) {
         return true;
     }
-    return ((flags & kModeWritable) && !(half(e) & kModeWritable)) ||
-           ((flags & kModeReadable) && !(half(e) & kModeReadable));
+    const bool unwritable = (flags & kModeWritable) && !(half(e) & kModeWritable);
+    const bool unreadable = (flags & kModeReadable) && !(half(e) & kModeReadable);
+    return unwritable || unreadable;
 }
 } // namespace
 
@@ -346,9 +348,11 @@ bool Card::read_chain(unsigned entry, bool dir, unsigned length, unsigned c, Clu
 
 bool Card::check_dots(const Item &item) const {
     auto dot = page(slot(item.entry, 0)), up = page(slot(item.entry, 1));
-    return exists(dot) && directory(dot) && name(dot) == "." && exists(up) && directory(up) &&
-           name(up) == ".." && word(dot + kEntryClusterOffset) == chains.at(item.parent).front() &&
-           word(dot + kEntryIndexOffset) == item.index &&
+    bool dotted = exists(dot) && directory(dot) && name(dot) == ".";
+    dotted = dotted && exists(up) && directory(up);
+    dotted = dotted && name(up) == ".." &&
+             word(dot + kEntryClusterOffset) == chains.at(item.parent).front();
+    return dotted && word(dot + kEntryIndexOffset) == item.index &&
            std::memcmp(up + kEntryClusterOffset, page(slot(item.parent, 0)) + kEntryClusterOffset,
                        kStampBytes) == 0;
 }
@@ -361,8 +365,9 @@ bool Card::queue_children(unsigned entry, unsigned length, std::vector<Item> &pe
             continue;
         }
         auto leaf = name(page(child));
-        if (leaf.empty() || leaf == "." || leaf == ".." ||
-            leaf.find_first_of("/\\:") != std::string::npos || !names.insert(leaf).second) {
+        const bool reserved = leaf.empty() || leaf == "." || leaf == "..";
+        if (reserved || leaf.find_first_of("/\\:") != std::string::npos ||
+            !names.insert(leaf).second) {
             return false;
         }
         pending.push_back({child, entry, i});
@@ -374,8 +379,9 @@ bool Card::validate_entry(const Item &item, ClusterSet &seen, std::vector<Item> 
     auto e = page(item.entry);
     unsigned length = length_of(e);
     bool dir = directory(e);
-    if (!exists(e) || dir == bool(half(e) & kModeFile) || length > capacity * kClusterBytes ||
-        (dir && length < 2)) {
+    const bool stub = dir && length < 2;
+    const bool mistyped = !exists(e) || dir == bool(half(e) & kModeFile);
+    if (mistyped || length > capacity * kClusterBytes || stub) {
         return false;
     }
     if (!read_chain(item.entry, dir, length, word(e + kEntryClusterOffset), seen)) {
@@ -556,7 +562,8 @@ static bool apply_part(std::string &out, const std::string &part) {
 }
 
 std::string Card::absolute(const std::string &path) const {
-    if (!ready || path.empty() || path.find_first_of("\\:") != std::string::npos ||
+    const bool unusable = !ready || path.empty();
+    if (unusable || path.find_first_of("\\:") != std::string::npos ||
         path.find('\0') != std::string::npos) {
         return {};
     }
@@ -637,7 +644,8 @@ int Card::insert(unsigned parent, const std::string &leaf, bool dir) {
     }
     stamp(edit(parent) + kEntryModifiedOffset);
     unsigned n = slot(parent, i);
-    init(edit(n), dir ? kModeDirEntry : kModeFileEntry, leaf, end, dir ? 2 : 0);
+    const auto entry_mode = dir ? kModeDirEntry : kModeFileEntry;
+    init(edit(n), entry_mode, leaf, end, dir ? 2 : 0);
     chains.emplace(n, Chain{});
     if (dir) {
         resize(n, 1);
@@ -714,7 +722,9 @@ int Card::relocate(unsigned n, unsigned parent, unsigned dest, const std::string
 int Card::move(const std::string &from, const std::string &to) {
     auto a = absolute(from), b = absolute(to);
     unsigned n = lookup(a);
-    if (!n || n == root || b.empty() || lookup(b) || busy(n) || b.starts_with(a + "/")) {
+    bool refused = !n || n == root || b.empty();
+    refused = refused || lookup(b) || busy(n);
+    if (refused || b.starts_with(a + "/")) {
         return missing;
     }
     bool moving_cwd = current == a || current.starts_with(a + "/");
@@ -754,7 +764,8 @@ int Card::open(const std::string &path, unsigned flags, int fd) {
         return invalid;
     }
     bool dir = flags & kOpenDirectory;
-    if (!dir && (!(flags & kOpenReadWrite) || fd < 0 || files.contains(fd))) {
+    const bool unopenable = !(flags & kOpenReadWrite) || fd < 0 || files.contains(fd);
+    if (!dir && unopenable) {
         return missing;
     }
     auto s = absolute(path);

@@ -254,12 +254,13 @@ void skip_to_next_event() {
 [[noreturn]] void report_deadlock() {
     for (auto &kv : g_threads) {
         Thread *t = kv.second;
+        const auto pc = t->ctx ? t->ctx->pc : 0;
+        const auto ra = t->ctx ? gpr(t->ctx, kRegRa) : 0;
+        const auto sp = t->ctx ? gpr(t->ctx, kRegSp) : 0;
         dfs_write_text(stderr,
                        "thread %d entry 0x%08x prio %d state %d sema %d wakeups %d pc 0x%08x "
                        "ra 0x%08x sp 0x%08x\n",
-                       t->id, t->entry, t->prio, t->state, t->wait_sema, t->wakeups,
-                       t->ctx ? t->ctx->pc : 0, t->ctx ? gpr(t->ctx, kRegRa) : 0,
-                       t->ctx ? gpr(t->ctx, kRegSp) : 0);
+                       t->id, t->entry, t->prio, t->state, t->wait_sema, t->wakeups, pc, ra, sp);
     }
     for (auto &kv : g_semas) {
         dfs_write_text(stderr, "sema %d count %d max %d waiters %zu\n", kv.first, kv.second.count,
@@ -601,10 +602,12 @@ Thread *kern::best_ready(bool include_cur) {
     Thread *b = nullptr;
     for (auto &kv : g_threads) {
         Thread *t = kv.second;
-        if (t->state != T_READY && !(include_cur && t == g_cur && t->state == T_RUN)) {
+        const bool running = include_cur && t == g_cur && t->state == T_RUN;
+        if (t->state != T_READY && !running) {
             continue;
         }
-        if (!b || t->prio < b->prio || (t->prio == b->prio && t->seq < b->seq)) {
+        const bool older = b && t->prio == b->prio && t->seq < b->seq;
+        if (!b || t->prio < b->prio || older) {
             b = t;
         }
     }

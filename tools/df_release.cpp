@@ -51,8 +51,8 @@ bool all_digits(std::string_view s) {
 
 /** True when the Gregorian calendar gives the year a leap day. */
 bool is_leap_year(int year) {
-    return (year % kLeapYearCycle == 0 && year % kCenturyCycle != 0) ||
-           (year % kLeapCenturyCycle == 0);
+    const bool fourth_year = year % kLeapYearCycle == 0 && year % kCenturyCycle != 0;
+    return fourth_year || (year % kLeapCenturyCycle == 0);
 }
 
 /** The days of a month of a year, counting the leap day. */
@@ -145,9 +145,9 @@ std::string shimmy_file_name(std::string_view ver, ShimmyReleasePlatform platfor
         name[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[i])));
     }
     ShimmyReleaseName parsed;
-    if (shimmy_release_parse(name.c_str(), &parsed) != SHIMMY_REL_OK ||
-        parsed.platform != platform || parsed.arch != arch || parsed.kind != kind ||
-        parsed.ext != ext) {
+    bool refused = shimmy_release_parse(name.c_str(), &parsed) != SHIMMY_REL_OK;
+    refused = refused || parsed.platform != platform || parsed.arch != arch;
+    if (refused || parsed.kind != kind || parsed.ext != ext) {
         throw std::runtime_error("Release name does not follow the naming rules");
     }
     return name;
@@ -155,7 +155,8 @@ std::string shimmy_file_name(std::string_view ver, ShimmyReleasePlatform platfor
 
 /** Cuts the carriage returns and spaces off the end of the line. */
 void trim_line_end(std::string &line) {
-    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+    const auto blank_end = [&] { return line.back() == '\r' || line.back() == ' '; };
+    while (!line.empty() && blank_end()) {
         line.pop_back();
     }
 }
@@ -175,7 +176,8 @@ std::string changelog_entry(std::string line) {
         return std::string();
     }
     std::string desc = m[kChangelogDescGroup];
-    while (!desc.empty() && (desc.back() == '.' || desc.back() == ' ')) {
+    const auto trailing = [&] { return desc.back() == '.' || desc.back() == ' '; };
+    while (!desc.empty() && trailing()) {
         desc.pop_back();
     }
     if (desc.empty()) {
@@ -329,8 +331,8 @@ void release_verify_yarax(const fs::path &root, std::string_view tag, std::strin
         shimmy_yarax_verify(text.c_str(), rf.files.data(), rf.files.size(), &bad);
     if (error != SHIMMY_YARAX_OK) {
         std::string msg = std::string("YARA-X receipt refused: ") + shimmy_yarax_error_text(error);
-        if (error == SHIMMY_YARAX_ERR_HASH || error == SHIMMY_YARAX_ERR_DIGEST ||
-            error == SHIMMY_YARAX_ERR_STATUS || error == SHIMMY_YARAX_ERR_MISSING) {
+        const bool mismatch = error == SHIMMY_YARAX_ERR_HASH || error == SHIMMY_YARAX_ERR_DIGEST;
+        if (mismatch || error == SHIMMY_YARAX_ERR_STATUS || error == SHIMMY_YARAX_ERR_MISSING) {
             msg += " (" + rf.names[bad] + ")";
         }
         throw std::runtime_error(msg);
@@ -347,8 +349,8 @@ void release_verify_attestation(const fs::path &root, std::string_view tag,
     if (error != SHIMMY_ATTEST_OK) {
         std::string msg =
             std::string("Attestation receipt refused: ") + shimmy_attestation_error_text(error);
-        if (error == SHIMMY_ATTEST_ERR_HASH || error == SHIMMY_ATTEST_ERR_DIGEST ||
-            error == SHIMMY_ATTEST_ERR_STATUS || error == SHIMMY_ATTEST_ERR_MISSING) {
+        const bool mismatch = error == SHIMMY_ATTEST_ERR_HASH || error == SHIMMY_ATTEST_ERR_DIGEST;
+        if (mismatch || error == SHIMMY_ATTEST_ERR_STATUS || error == SHIMMY_ATTEST_ERR_MISSING) {
             msg += " (" + rf.names[bad] + ")";
         }
         throw std::runtime_error(msg);

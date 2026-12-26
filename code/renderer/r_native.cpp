@@ -101,10 +101,13 @@ bool mesh_is_valid(std::span<const Vertex> vertices, std::span<const uint32_t> i
 /** Tells whether a stored mesh holds exactly these vertices and indices. */
 bool mesh_equals(const Mesh &m, std::span<const Vertex> vertices,
                  std::span<const uint32_t> indices) {
-    return m.vertices.size() == vertices.size() && m.indices.size() == indices.size() &&
-           !std::memcmp(m.vertices.data(), vertices.data(), vertices.size_bytes()) &&
-           (indices.empty() ||
-            !std::memcmp(m.indices.data(), indices.data(), indices.size_bytes()));
+    const bool sized = m.vertices.size() == vertices.size() && m.indices.size() == indices.size();
+    const bool same_vertices =
+        sized && !std::memcmp(m.vertices.data(), vertices.data(), vertices.size_bytes());
+    if (!same_vertices) {
+        return false;
+    }
+    return indices.empty() || !std::memcmp(m.indices.data(), indices.data(), indices.size_bytes());
 }
 
 /** Finds the handle of an equal mesh under the hash, or kNoMesh. The caller holds the lock. */

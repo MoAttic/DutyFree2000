@@ -125,9 +125,9 @@ std::string cstr_at(const std::vector<uint8_t> &data, size_t offset) {
 
 /** Throws unless the bytes start with an ELF32 little endian header. */
 void check_identity(const std::vector<uint8_t> &data) {
-    bool ok = data.size() >= kHeaderBytes && data[0] == kMagicByte && data[1] == 'E' &&
-              data[2] == 'L' && data[kThirdByte] == 'F' && data[kClassIndex] == kClass32 &&
-              data[kDataIndex] == kDataLittleEndian;
+    bool ok = data.size() >= kHeaderBytes && data[0] == kMagicByte && data[1] == 'E';
+    ok = ok && data[2] == 'L' && data[kThirdByte] == 'F';
+    ok = ok && data[kClassIndex] == kClass32 && data[kDataIndex] == kDataLittleEndian;
     if (!ok) {
         throw std::runtime_error("not an ELF32 little endian file");
     }

@@ -92,7 +92,8 @@ bool add_wall(Mesh &mesh, uint32_t wall) {
     }
     const auto &[x1, y1, z1, top1, x2, y2, z2, top2] = *ends;
     const MoTechVec3 foot1{x1, y1, z1}, head1{x1, top1, z1}, foot2{x2, y2, z2}, head2{x2, top2, z2};
-    if (!holds(foot1) || !holds(head1) || !holds(foot2) || !holds(head2)) {
+    const bool first_edge = holds(foot1) && holds(head1);
+    if (!first_edge || !holds(foot2) || !holds(head2)) {
         return false;
     }
     add(mesh, foot1, head1, foot2, kWallSurface);
@@ -123,17 +124,18 @@ bool add_list(Mesh &mesh, uint32_t list, bool (*record)(Mesh &, uint32_t)) {
 } // namespace
 
 bool same(const Mesh &a, const Mesh &b) {
-    return a.indices == b.indices && a.surfaces == b.surfaces &&
-           a.vertices.size() == b.vertices.size() &&
-           std::memcmp(a.vertices.data(), b.vertices.data(),
-                       a.vertices.size() * sizeof(MoTechVec3)) == 0;
+    const bool same_shape = a.indices == b.indices && a.surfaces == b.surfaces &&
+                            a.vertices.size() == b.vertices.size();
+    return same_shape && std::memcmp(a.vertices.data(), b.vertices.data(),
+                                     a.vertices.size() * sizeof(MoTechVec3)) == 0;
 }
 
 std::optional<Mesh> read_mesh(std::string &why) {
     const GameRoomTable at = game_room_table();
     const auto count = peek<int32_t>(at.count);
     const auto table = peek<uint32_t>(at.rooms);
-    if (!count || !table || *table == 0 || *count < 1 || *count > kMostRooms) {
+    const bool unread = !count || !table || *table == 0;
+    if (unread || *count < 1 || *count > kMostRooms) {
         why = "no rooms stand in guest memory";
         return {};
     }

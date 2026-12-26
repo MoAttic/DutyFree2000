@@ -117,7 +117,8 @@ std::optional<Press> parse_press(const std::string &item) {
 int pad_script(const char *list, const char *window) {
     g_script.clear();
     const bool interactive = window != nullptr && *window != '\0' && std::strcmp(window, "0") != 0;
-    const std::string s = list != nullptr ? list : (interactive ? "" : k_default_list);
+    const char *const fallback = interactive ? "" : k_default_list;
+    const std::string s = list != nullptr ? list : fallback;
     size_t at = 0;
     while (at < s.size()) {
         size_t end = s.find(',', at);

@@ -87,8 +87,9 @@ int dfs_teamScore(ScoreBoard board, int team) {
 
 /** Maps a body number to its head prop number. The body numbers skip unused slots. */
 int dfs_headProp(unsigned body) {
-    if (body == kBodyGapFirst || body == kBodyGapSecond || body == kBodyGapThird ||
-        (body >= kBodyHiddenFirst && body <= kBodyHiddenLast) || body > kBodyLimit) {
+    const int gap = body == kBodyGapFirst || body == kBodyGapSecond || body == kBodyGapThird;
+    const int hidden = body >= kBodyHiddenFirst && body <= kBodyHiddenLast;
+    if (gap || hidden || body > kBodyLimit) {
         return -1;
     }
     return kHeadPropBase + (int)body - (body > kBodyGapFirst) - (body > kBodyGapSecond) -
@@ -97,8 +98,9 @@ int dfs_headProp(unsigned body) {
 
 /** Tells whether a head stays visible given the cheat bits. */
 int dfs_headVisible(unsigned head, unsigned cheats) {
-    return (cheats & kCheatShowHeads) || (head >= kHeadRangeFirst && head <= kHeadRangeLast) ||
-           head == kHeadSingleA || head == kHeadSingleB || head == kHeadSingleC;
+    const int ranged = head >= kHeadRangeFirst && head <= kHeadRangeLast;
+    const int single = head == kHeadSingleA || head == kHeadSingleB || head == kHeadSingleC;
+    return (cheats & kCheatShowHeads) || ranged || single;
 }
 
 /** Finds the table index of the pad with one external reference, or minus one. */
@@ -118,7 +120,9 @@ int dfs_linkIndex(const NavLink *links, int n, int a, int b, int enabled) {
         if (enabled && !(link->flags & 1)) {
             continue;
         }
-        if ((link->from == a && link->to == b) || (link->from == b && link->to == a)) {
+        const int forward = link->from == a && link->to == b;
+        const int backward = link->from == b && link->to == a;
+        if (forward || backward) {
             return i;
         }
     }

@@ -491,43 +491,49 @@ bool gpu_target_drawn(uint32_t name) {
 
 /** Compares every field of two samplers. */
 bool gpu_same_sampler(const MoTechGpuSampler &a, const MoTechGpuSampler &b) {
-    const bool modes = a.texture == b.texture && a.linear == b.linear &&
-                       a.mip_linear == b.mip_linear && a.wrap_u == b.wrap_u &&
-                       a.wrap_v == b.wrap_v && a.function == b.function &&
-                       a.alpha_from_texture == b.alpha_from_texture;
-    const bool limits =
-        a.min_u == b.min_u && a.max_u == b.max_u && a.min_v == b.min_v && a.max_v == b.max_v;
-    return modes && limits && a.lod_bias == b.lod_bias && a.uv_scale == b.uv_scale;
+    const bool image =
+        a.texture == b.texture && a.linear == b.linear && a.mip_linear == b.mip_linear;
+    const bool mapping = a.wrap_u == b.wrap_u && a.wrap_v == b.wrap_v && a.function == b.function;
+    const bool modes = image && mapping && a.alpha_from_texture == b.alpha_from_texture;
+    const bool u_limits = a.min_u == b.min_u && a.max_u == b.max_u;
+    const bool v_limits = a.min_v == b.min_v && a.max_v == b.max_v;
+    const bool sampling = modes && u_limits && v_limits;
+    return sampling && a.lod_bias == b.lod_bias && a.uv_scale == b.uv_scale;
 }
 
 namespace {
 /** True when two blends combine alike. */
 bool same_blend(const MoTechGpuBlend &a, const MoTechGpuBlend &b) {
-    return a.enabled == b.enabled && a.equation == b.equation && a.source == b.source &&
-           a.destination == b.destination && a.constant == b.constant &&
-           a.source_scale == b.source_scale;
+    const bool combine = a.enabled == b.enabled && a.equation == b.equation && a.source == b.source;
+    const bool weights = a.destination == b.destination && a.constant == b.constant &&
+                         a.source_scale == b.source_scale;
+    return combine && weights;
 }
 
 /** True when two pipelines run the same tests and write the same channels and pixels. */
 bool same_tests(const MoTechGpuPipeline &a, const MoTechGpuPipeline &b) {
-    const bool alpha = a.alpha_test == b.alpha_test && a.alpha_compare == b.alpha_compare &&
-                       a.alpha_reference == b.alpha_reference && a.force_alpha == b.force_alpha;
+    const bool alpha_rule = a.alpha_test == b.alpha_test && a.alpha_compare == b.alpha_compare;
+    const bool alpha =
+        alpha_rule && a.alpha_reference == b.alpha_reference && a.force_alpha == b.force_alpha;
     const bool depth = a.depth_test == b.depth_test && a.depth_compare == b.depth_compare &&
                        a.depth_write == b.depth_write;
-    const bool pixels = a.scissor.x == b.scissor.x && a.scissor.y == b.scissor.y &&
-                        a.scissor.width == b.scissor.width && a.scissor.height == b.scissor.height;
-    return alpha && depth && pixels && a.color_mask == b.color_mask;
+    const bool origin = a.scissor.x == b.scissor.x && a.scissor.y == b.scissor.y;
+    const bool extent = a.scissor.width == b.scissor.width && a.scissor.height == b.scissor.height;
+    const bool tests = alpha && depth && origin;
+    return tests && extent && a.color_mask == b.color_mask;
 }
 } // namespace
 
 /** Compares two pipelines the way the GL backend does. */
 bool gpu_same_pipeline(const MoTechGpuPipeline &a, const MoTechGpuPipeline &b) {
-    const bool fog = a.fog == b.fog && a.fog_color[0] == b.fog_color[0] &&
-                     a.fog_color[1] == b.fog_color[1] && a.fog_color[2] == b.fog_color[2];
+    const bool fog_rgb = a.fog_color[0] == b.fog_color[0] && a.fog_color[1] == b.fog_color[1] &&
+                         a.fog_color[2] == b.fog_color[2];
+    const bool fog = a.fog == b.fog && fog_rgb;
     const bool texture =
         a.textured == b.textured && (!a.textured || gpu_same_sampler(a.sampler, b.sampler));
-    return a.space == b.space && a.one == b.one && fog && texture && same_tests(a, b) &&
-           same_blend(a.blend, b.blend);
+    const bool state = a.space == b.space && a.one == b.one && fog;
+    const bool tested = state && texture && same_tests(a, b);
+    return tested && same_blend(a.blend, b.blend);
 }
 
 /** Walks the draws and counts the calls. A call without a vertex is not made. */
@@ -685,8 +691,10 @@ void PresenterThread::Impl::run(const Open &open) {
     Frame frame;
     uint64_t taken = 0;
     for (;;) {
-        wake.wait(guard,
-                  [&] { return stopping || call || submitted != taken || gpu_pending() > 0; });
+        wake.wait(guard, [&] {
+            const bool queued = call || submitted != taken;
+            return stopping || queued || gpu_pending() > 0;
+        });
         if (stopping) {
             break;
         }

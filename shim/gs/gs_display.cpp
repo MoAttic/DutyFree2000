@@ -53,7 +53,8 @@ int field_parity(uint32_t fbp) {
  * is shown as one frame of the two fields, and the decode names the field this buffer holds. */
 bool gs_display_decode(dfs::renderer::GsDisplay &out) {
     const bool en1 = gs_pmode & 1, en2 = (gs_pmode >> 1) & 1;
-    const int ci = en2 ? 1 : (en1 ? 0 : -1);
+    const int first_only = en1 ? 0 : -1;
+    const int ci = en2 ? 1 : first_only;
     if (ci < 0) {
         return false;
     }
@@ -68,7 +69,9 @@ bool gs_display_decode(dfs::renderer::GsDisplay &out) {
               dw = static_cast<int>((dp >> kDisplayWidthShift) & kDisplayWidthMask),
               dh = static_cast<int>((dp >> kDisplayHeightShift) & kDisplayHeightMask);
     const int w = (dw + 1) / (magh + 1), h = (dh + 1) / (magv + 1);
-    if (w <= 0 || h <= 0 || w > kGsCoordSpan || h > kGsCoordSpan || !fbw) {
+    const bool empty = w <= 0 || h <= 0;
+    const bool oversized = w > kGsCoordSpan || h > kGsCoordSpan;
+    if (empty || oversized || !fbw) {
         return false;
     }
     const int scissor_rows =
@@ -78,6 +81,7 @@ bool gs_display_decode(dfs::renderer::GsDisplay &out) {
     const bool fields = (gs_smode2 & kSmode2Interlace) &&
                         scissor_rows * 2 <= h + kFieldScissorSlack &&
                         scissor_rows >= kFieldMinScissor;
-    out = {fbp, fbw, psm, dbx, dby, w, fields ? h / 2 : h, fields, fields ? field_parity(fbp) : 0};
+    const int rows = fields ? h / 2 : h;
+    out = {fbp, fbw, psm, dbx, dby, w, rows, fields, fields ? field_parity(fbp) : 0};
     return true;
 }

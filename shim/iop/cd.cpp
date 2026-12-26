@@ -195,8 +195,9 @@ const char *cd_romver() {
 /** Switches to raw frame reads when the image starts like a raw 2352 byte dump. */
 static void probe_raw_image() {
     uint8_t h[kRawProbeBytes] = {0};
-    if (std::fread(h, 1, sizeof h, g_disc) == sizeof h && h[0] == 0 && h[kRawSyncEndIndex] == 0 &&
-        h[1] == kRawSyncByte) {
+    const bool synced =
+        std::fread(h, 1, sizeof h, g_disc) == sizeof h && h[0] == 0 && h[kRawSyncEndIndex] == 0;
+    if (synced && h[1] == kRawSyncByte) {
         g_sector = kRawFrameBytes;
         g_user = h[kRawModeIndex] == kRawMode1 ? kMode1UserOffsetBytes : kMode2UserOffsetBytes;
     }
@@ -486,7 +487,8 @@ static bool find_loose(const std::string &p, uint32_t *size, uint32_t *lsn, uint
 /** Searches a path like "DIR/NAME.EXT;1" on the disc and fills size and lsn, or returns false. */
 bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date8) {
     const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
-    if (!path || (!g_disc && loose.base.empty())) {
+    const bool no_source = !g_disc && loose.base.empty();
+    if (!path || no_source) {
         return false;
     }
     std::string p = normalize_disc_path(path);
@@ -766,10 +768,13 @@ static constexpr uint32_t kFioOriginCurrent = 1;
 /** Opens the ROMVER file of the console, the only file this server owns. */
 static bool fio_open(const CdCall &c) {
     // Only ROMVER belongs here. Card storage belongs to the memory card RPC server.
+    const auto trailing = [&] {
+        return c.ssize > kFioNameEndOffsetBytes && *ram_ptr(c.send + kFioNameEndOffsetBytes);
+    };
     if (c.ssize < kFioNameEndOffsetBytes ||
         std::memcmp(ram_ptr(c.send + kFioNameOffsetBytes), kFioRomverPath,
                     sizeof kFioRomverPath - 1) != 0 ||
-        (c.ssize > kFioNameEndOffsetBytes && *ram_ptr(c.send + kFioNameEndOffsetBytes))) {
+        trailing()) {
         c.reply(static_cast<uint32_t>(kFioNotFound));
         return true;
     }
@@ -878,8 +883,9 @@ static bool serve_known(uint32_t id, uint32_t fn, const CdCall &c) {
 
 /** Tells whether an id belongs to a CD, file I/O or STREAM server. */
 static bool is_cd_server(uint32_t id) {
-    return id == kServerInit || id == kServerScmd || id == kServerNcmd || id == kServerCallback ||
-           id == kServerSearch || id == kServerQuery || id == kServerFio;
+    const bool command = id == kServerInit || id == kServerScmd || id == kServerNcmd;
+    const bool lookup = id == kServerCallback || id == kServerSearch || id == kServerQuery;
+    return command || lookup || id == kServerFio;
 }
 
 bool cd_serve(const IopCall &rpc) {

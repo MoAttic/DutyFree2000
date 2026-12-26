@@ -200,8 +200,9 @@ void emit_polygon(const ClipVertex *poly, int n, const PolygonFrame &frame,
         const ClipVertex *tri[kCorners] = {&poly[0], &poly[k], &poly[k + 1]};
         bool degenerate = false;
         const bool front = faces_front(*tri[0], *tri[1], *tri[2], degenerate);
-        const bool culled =
-            (frame.cull == Cull::Back && !front) || (frame.cull == Cull::Front && front);
+        const bool culled_back = frame.cull == Cull::Back && !front;
+        const bool culled_front = frame.cull == Cull::Front && front;
+        const bool culled = culled_back || culled_front;
         if (degenerate || culled) {
             continue;
         }
@@ -241,11 +242,15 @@ void append_quad(const Quad &q, const QuadFrame &f, std::vector<MoTechGpuVertex>
         return;
     }
     const Texture *tex = f.texture;
-    const float src_w = q.src_width != 0 ? q.src_width : tex ? float(tex->width) : 0.0f;
-    const float src_h = q.src_height != 0 ? q.src_height : tex ? float(tex->height) : 0.0f;
+    const float texture_w = tex ? float(tex->width) : 0.0f;
+    const float texture_h = tex ? float(tex->height) : 0.0f;
+    const float src_w = q.src_width != 0 ? q.src_width : texture_w;
+    const float src_h = q.src_height != 0 ? q.src_height : texture_h;
     const bool flip_x = q.width < 0, flip_y = q.height < 0;
-    const float u0 = q.src_x + (flip_x ? src_w : 0.0f), u1 = q.src_x + (flip_x ? 0.0f : src_w);
-    const float v0 = q.src_y + (flip_y ? src_h : 0.0f), v1 = q.src_y + (flip_y ? 0.0f : src_h);
+    const float u0 = q.src_x + (flip_x ? src_w : 0.0f);
+    const float u1 = q.src_x + (flip_x ? 0.0f : src_w);
+    const float v0 = q.src_y + (flip_y ? src_h : 0.0f);
+    const float v1 = q.src_y + (flip_y ? 0.0f : src_h);
     const float iw = tex ? 1.0f / float(tex->width) : 0.0f;
     const float ih = tex ? 1.0f / float(tex->height) : 0.0f;
     auto at = [&](float x, float y, float u, float v) {
@@ -326,7 +331,8 @@ void Bridge::native(uint64_t id, const GsTarget &gt) {
     const MaterialDef *material = nd ? renderer::material(nd->material) : nullptr;
     const bool is_mesh = nd && nd->kind == DrawKind::Mesh;
     const Mesh *geometry = is_mesh ? renderer::mesh(nd->mesh.mesh) : nullptr;
-    if (!nd || !material || (is_mesh && !geometry)) {
+    const bool meshless = is_mesh && !geometry;
+    if (!nd || !material || meshless) {
         return;
     }
     sync();

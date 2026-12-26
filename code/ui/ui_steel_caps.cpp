@@ -65,7 +65,8 @@ constexpr auto cap_slice(int width, int outside) {
         pixels{};
     for (int y = 0; y < PromptImage::height; ++y) {
         for (int x = 0; x < width; ++x) {
-            if (x == outside && (y == 0 || y == PromptImage::height - 1)) {
+            const bool end_row = y == 0 || y == PromptImage::height - 1;
+            if (x == outside && end_row) {
                 continue;
             }
             pixels[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)] =
@@ -137,9 +138,10 @@ PromptImage steel_cap(std::string_view label) {
 
 bool blit_prompt(const PromptImage &image, const PromptSurface &surface, int x, int y) {
     const auto [pixels, width, height] = surface;
-    if (width <= 0 || height <= 0 ||
-        static_cast<size_t>(height) > pixels.size() / static_cast<size_t>(width) ||
-        image.width <= 0 || image.width > image.max_width) {
+    const bool no_surface = width <= 0 || height <= 0;
+    const bool bad_image = image.width <= 0 || image.width > image.max_width;
+    if (no_surface || static_cast<size_t>(height) > pixels.size() / static_cast<size_t>(width) ||
+        bad_image) {
         return false;
     }
     for (int sy = 0; sy < image.height; ++sy) {

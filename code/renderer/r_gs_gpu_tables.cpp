@@ -113,12 +113,11 @@ std::optional<MoTechGpuBlend> source_twice(int b, int c, float constant) {
         return std::nullopt;
     }
     const bool takes_destination = b == kTermDestination;
-    return MoTechGpuBlend{1,
-                          takes_destination ? MOTECH_GPU_BLEND_SUBTRACT : MOTECH_GPU_BLEND_ADD,
-                          MOTECH_GPU_FACTOR_ONE,
-                          takes_destination ? MOTECH_GPU_FACTOR_CONSTANT : MOTECH_GPU_FACTOR_ZERO,
-                          constant,
-                          1.0f + constant};
+    const auto equation = takes_destination ? MOTECH_GPU_BLEND_SUBTRACT : MOTECH_GPU_BLEND_ADD;
+    const auto destination =
+        takes_destination ? MOTECH_GPU_FACTOR_CONSTANT : MOTECH_GPU_FACTOR_ZERO;
+    return MoTechGpuBlend{1,           equation, MOTECH_GPU_FACTOR_ONE,
+                          destination, constant, 1.0f + constant};
 }
 
 /** Where a pixel format keeps one channel, and the mask bit of the channel. */
@@ -185,7 +184,8 @@ void split_bright(bridge::PipelinePlan &plan, float strongest) {
     const bool by_constant = blend.source == MOTECH_GPU_FACTOR_CONSTANT;
     const bool sum =
         blend.destination == MOTECH_GPU_FACTOR_ZERO || blend.destination == MOTECH_GPU_FACTOR_ONE;
-    const float weight = by_alpha ? strongest : by_constant ? blend.constant : 0.0f;
+    const float constant_weight = by_constant ? blend.constant : 0.0f;
+    const float weight = by_alpha ? strongest : constant_weight;
     if (!blend.enabled || !sum || weight <= 1.0f) {
         return;
     }
@@ -233,7 +233,8 @@ bool reads_region(uint32_t wrap) {
 
 /** Names a fixed factor of nothing or of all by its plain name. */
 uint32_t plain_factor(uint32_t factor, float constant) {
-    if (!reads_constant(factor) || (constant != 0.0f && constant != 1.0f)) {
+    const bool fraction = constant != 0.0f && constant != 1.0f;
+    if (!reads_constant(factor) || fraction) {
         return factor;
     }
     const bool inverse = factor == MOTECH_GPU_FACTOR_ONE_MINUS_CONSTANT;
@@ -242,8 +243,10 @@ uint32_t plain_factor(uint32_t factor, float constant) {
 
 /** True when a blend writes the fragment as it is. */
 bool keeps_fragment(const MoTechGpuBlend &blend) {
-    return blend.equation == MOTECH_GPU_BLEND_ADD && blend.source == MOTECH_GPU_FACTOR_ONE &&
-           blend.destination == MOTECH_GPU_FACTOR_ZERO && blend.source_scale == 1.0f;
+    const bool adds_fragment =
+        blend.equation == MOTECH_GPU_BLEND_ADD && blend.source == MOTECH_GPU_FACTOR_ONE;
+    return adds_fragment && blend.destination == MOTECH_GPU_FACTOR_ZERO &&
+           blend.source_scale == 1.0f;
 }
 
 /** Clears what no stage of the pipeline reads and writes one way what draws alike. The guest leaves
@@ -454,7 +457,8 @@ void append_stroke(const GsDraw &draw, float scale, float depth_scale,
     const float dx = x1 - x0, dy = y1 - y0;
     const float length = std::sqrt(dx * dx + dy * dy);
     // A point has no direction, so it takes the horizontal one and grows by half on both ends.
-    const float ux = length > 0 ? dx / length : 1.0f, uy = length > 0 ? dy / length : 0.0f;
+    const float ux = length > 0 ? dx / length : 1.0f;
+    const float uy = length > 0 ? dy / length : 0.0f;
     const float grow = length > 0 ? 0.0f : half;
     const float nx = -uy * half, ny = ux * half;
     auto at = [&](float x, float y, const GsVertex &end) {
@@ -547,14 +551,17 @@ MoTechGpuSampler base_sampler(uint32_t texture) {
 /** Folds the TEX0, TEX1 and CLAMP state of a draw into a sampler. The device lists the texture
  *  functions and the wrap modes in the order of the registers. */
 MoTechGpuSampler make_sampler(const GsTexture &texture, uint32_t name, float uv_scale) {
-    if (texture.tfx < 0 || texture.tfx > kTexFunctionMax || texture.wms < 0 ||
-        texture.wms > kWrapMax || texture.wmt < 0 || texture.wmt > kWrapMax) {
+    const bool bad_function = texture.tfx < 0 || texture.tfx > kTexFunctionMax;
+    const bool bad_wrap_u = texture.wms < 0 || texture.wms > kWrapMax;
+    const bool bad_wrap_v = texture.wmt < 0 || texture.wmt > kWrapMax;
+    if (bad_function || bad_wrap_u || bad_wrap_v) {
         throw std::invalid_argument("A texture names a reserved function or wrap mode");
     }
     MoTechGpuSampler sampler = base_sampler(name);
     sampler.linear = texture.mag_linear;
-    sampler.mip_linear = texture.max_level > 0 && (texture.min_filter == kMinNearestMipLinear ||
-                                                   texture.min_filter == kMinLinearMipLinear);
+    const bool mip_blends =
+        texture.min_filter == kMinNearestMipLinear || texture.min_filter == kMinLinearMipLinear;
+    sampler.mip_linear = texture.max_level > 0 && mip_blends;
     sampler.wrap_u = uint32_t(texture.wms);
     sampler.wrap_v = uint32_t(texture.wmt);
     sampler.min_u = texture.minu;
@@ -576,7 +583,8 @@ uint32_t color_mask(const GsTarget &target, Unsupported &lost) {
     const bool full = storage_of(target.fpsm) == Storage::Full;
     for (const ChannelField &field : full ? kFullFields : kHalfFields) {
         const uint32_t value = (target.fbmask >> field.shift) & field.full;
-        partial = partial || (value != 0 && value != field.full);
+        const bool torn = value != 0 && value != field.full;
+        partial = partial || torn;
         held |= value == field.full ? field.bit : 0;
     }
     if (partial) {
@@ -623,8 +631,8 @@ bool replaces(const MoTechGpuPipeline &pipeline) {
                         pipeline.depth_compare == MOTECH_GPU_COMPARE_GREATER;
     const bool covers =
         !pipeline.blend.enabled || pipeline.blend.destination == MOTECH_GPU_FACTOR_ZERO;
-    return covers && nearer && pipeline.depth_test && pipeline.depth_write &&
-           (pipeline.color_mask & kMaskColor) == kMaskColor;
+    const bool occluder = covers && nearer && pipeline.depth_test;
+    return occluder && pipeline.depth_write && (pipeline.color_mask & kMaskColor) == kMaskColor;
 }
 
 /** Plans the pipelines of one draw. */

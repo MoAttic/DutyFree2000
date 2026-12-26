@@ -64,11 +64,14 @@ constexpr float kLodUnit = 16.0f;
 
 /** Tells whether a pixel format is one a GPU target can hold and local memory can mirror. */
 bool mirrors_target(int psm) {
-    return psm == PSMCT32 || psm == PSMCT24 || psm == PSMCT16 || psm == PSMCT16S;
+    const bool deep = psm == PSMCT32 || psm == PSMCT24;
+    return deep || psm == PSMCT16 || psm == PSMCT16S;
 }
 /** Tells whether a rectangle stays inside the address span of the GS. */
 bool in_span(int x, int y, int w, int h) {
-    return x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= kGsCoordSpan && y + h <= kGsCoordSpan;
+    const bool origin = x >= 0 && y >= 0;
+    const bool sized = origin && w > 0 && h > 0;
+    return sized && x + w <= kGsCoordSpan && y + h <= kGsCoordSpan;
 }
 
 /** Pulls the depth a live GPU target holds for a Z buffer rectangle into local memory. The game
@@ -243,7 +246,8 @@ void load_clut(int c, uint64_t tex0) {
         return;
     }
     sync_clut_pages(d);
-    if (!d.csm2 && d.n == kClutEntries && d.cp == PSMCT32 && d.csa == 0) {
+    const bool csm1_wide = !d.csm2 && d.cp == PSMCT32;
+    if (csm1_wide && d.n == kClutEntries && d.csa == 0) {
         load_csm1_wide(c, d);
     } else if (!d.csm2 && d.n == kClut4Entries && d.cp == PSMCT32) {
         load_csm1_narrow(c, d);
@@ -342,9 +346,8 @@ void setup_levels(Tex &t, const Ctx &c) {
     const uint64_t mip1 = REG(c.c ? R_MIPTBP1_2 : R_MIPTBP1_1);
     const uint64_t mip2 = REG(c.c ? R_MIPTBP2_2 : R_MIPTBP2_1);
     for (int i = 0; i <= t.max_level; ++i) {
-        const uint64_t bp =
-            i == 0 ? c.tex0
-                   : (i <= kMipsPerReg ? mip1 : mip2) >> (((i - 1) % kMipsPerReg) * kMipStride);
+        const uint64_t mips = i <= kMipsPerReg ? mip1 : mip2;
+        const uint64_t bp = i == 0 ? c.tex0 : mips >> (((i - 1) % kMipsPerReg) * kMipStride);
         TexLevel &level = t.levels[i];
         level.tbp = static_cast<uint32_t>(field_of(bp, kTex0Tbp));
         level.tbw = std::max<uint32_t>(static_cast<uint32_t>(field_of(bp, kTex0Tbw)), 1);

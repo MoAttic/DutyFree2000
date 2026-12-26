@@ -92,31 +92,35 @@ uint8_t brightness_byte(const TsOptions &options) {
 
 /** Tells whether an option works on every host. */
 bool works_everywhere(int TsOptions::*member) {
-    return member == &TsOptions::widescreen || member == &TsOptions::fov ||
-           member == &TsOptions::unlock || member == &TsOptions::brightness ||
-           member == &TsOptions::render_scale || member == &TsOptions::diag_developer;
+    const bool view = member == &TsOptions::widescreen || member == &TsOptions::fov ||
+                      member == &TsOptions::unlock;
+    const bool picture = member == &TsOptions::brightness || member == &TsOptions::render_scale ||
+                         member == &TsOptions::diag_developer;
+    return view || picture;
 }
 
 /** Tells whether an option belongs to a setting that both host kinds share. */
 bool is_shared_option(const OptionsField &field, const TsOptions &next, int version) {
     const auto member = field.member;
-    const bool shared_page = field.page == Page::Sound || field.page == Page::Players ||
-                             field.page == Page::Gamepad || field.page == Page::Mouse;
-    const bool shared_member = member == &TsOptions::memory_card_1 ||
-                               member == &TsOptions::memory_card_2 ||
-                               member == &TsOptions::walk_mode || member == &TsOptions::fps ||
-                               member == &TsOptions::cursor;
-    return shared_page || shared_member ||
-           (member == &TsOptions::base_version && next.base_version == version);
+    const bool audio_page = field.page == Page::Sound || field.page == Page::Players;
+    const bool shared_page = audio_page || field.page == Page::Gamepad || field.page == Page::Mouse;
+    const bool cards = member == &TsOptions::memory_card_1 || member == &TsOptions::memory_card_2;
+    const bool play = member == &TsOptions::walk_mode || member == &TsOptions::fps ||
+                      member == &TsOptions::cursor;
+    const bool shared_member = cards || play;
+    const bool own_version = member == &TsOptions::base_version && next.base_version == version;
+    return shared_page || shared_member || own_version;
 }
 
 /** Tells whether a desktop host can apply an option. */
 bool desktop_applies(const OptionsField &field, const TsOptions &next) {
     const auto member = field.member;
-    const bool display = member == &TsOptions::display_mode || member == &TsOptions::resolution ||
-                         member == &TsOptions::cap_policy || member == &TsOptions::cap_hz ||
-                         member == &TsOptions::vsync;
-    return display || (member == &TsOptions::filter && next.filter != 0);
+    const bool screen = member == &TsOptions::display_mode || member == &TsOptions::resolution;
+    const bool pacing = member == &TsOptions::cap_policy || member == &TsOptions::cap_hz ||
+                        member == &TsOptions::vsync;
+    const bool display = screen || pacing;
+    const bool filtered = member == &TsOptions::filter && next.filter != 0;
+    return display || filtered;
 }
 
 /** Tells whether a native host can apply an option. */
@@ -444,8 +448,10 @@ std::string apply_shared_options(const Session &s, const TsOptions &next,
                                  const TsOptions &previous) {
     const bool cards_changed = next.memory_card_1 != previous.memory_card_1 ||
                                next.memory_card_2 != previous.memory_card_2;
-    if (cards_changed && (!s.host.slots || !s.host.slots(next.memory_card_1, next.memory_card_2))) {
-        return "Cannot open memory card slot 2";
+    if (cards_changed) {
+        if (!s.host.slots || !s.host.slots(next.memory_card_1, next.memory_card_2)) {
+            return "Cannot open memory card slot 2";
+        }
     }
     return {};
 }

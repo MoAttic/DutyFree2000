@@ -233,8 +233,10 @@ void take_pending(PendingFrame &local) {
 Work wait_for_work(const ANativeWindow *attached, uint64_t &presented) {
     std::unique_lock lock(surface_mutex);
     ready.wait(lock, [&] {
-        return gpu_pending() > 0 || surface != attached ||
-               (!must_wait() && pending_seq != presented);
+        if (gpu_pending() > 0 || surface != attached) {
+            return true;
+        }
+        return !must_wait() && pending_seq != presented;
     });
     Work work;
     work.window = surface;

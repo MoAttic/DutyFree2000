@@ -60,7 +60,9 @@ uint32_t treeEntry(Call &c) {
 /** Saves the cursor of the current page and restores the one of the page it moves to. */
 void changeCursor(Call &c, int delta) {
     auto &pos = c.slot(c.sys().cursorstackpos);
-    if ((delta > 0 && int32_t(pos) >= kCursorStackLimit) || (delta < 0 && int32_t(pos) <= 0)) {
+    const bool past_end = delta > 0 && int32_t(pos) >= kCursorStackLimit;
+    const bool past_start = delta < 0 && int32_t(pos) <= 0;
+    if (past_end || past_start) {
         return;
     }
     auto mouse = c.memory<int32_t>(c.word(c.globals.front) + kFrontMouseOffset, 2);
@@ -272,11 +274,10 @@ void Call::getpropview() {
     }
     auto mode = word(globals.camera);
     bool prop = mode == kCameraPropMode || mode == kCameraPropModeAlt;
-    auto label = prop ? sys().propLabel
-                      : sys().matrixLabel + (mode == kCameraMatrixMode ? 0 : kMatrixLabelAltOffset);
-    unsigned n = prop                        ? kPropLabelLength
-                 : mode == kCameraMatrixMode ? kMatrixLabelLength
-                                             : kAltLabelLength;
+    const auto matrix_offset = mode == kCameraMatrixMode ? 0 : kMatrixLabelAltOffset;
+    auto label = prop ? sys().propLabel : sys().matrixLabel + matrix_offset;
+    const auto matrix_length = mode == kCameraMatrixMode ? kMatrixLabelLength : kAltLabelLength;
+    unsigned n = prop ? kPropLabelLength : matrix_length;
     std::memcpy(memory<char>(sys().propText, n), memory<char>(label, n), n);
     result(sys().propText);
 }

@@ -200,7 +200,8 @@ bool trap_rotate_ready_queue(TrapCall &t) {
     int prio = (int)t.a0;
     std::vector<Thread *> q;
     for (auto &kv : g_threads) {
-        if ((kv.second->state == T_READY || kv.second->state == T_RUN) && kv.second->prio == prio) {
+        const bool alive = kv.second->state == T_READY || kv.second->state == T_RUN;
+        if (alive && kv.second->prio == prio) {
             q.push_back(kv.second);
         }
     }
@@ -288,8 +289,10 @@ bool trap_cancel_wakeup(TrapCall &t) {
 /** Ends the wait of a sleeping or semaphore waiting thread with an error result. */
 bool trap_release_wait(TrapCall &t) {
     auto it = g_threads.find((int)t.a0);
-    if (it != g_threads.end() &&
-        (it->second->state == T_SLEEP || it->second->state == T_WAIT_SEMA)) {
+    const auto waits = [&] {
+        return it->second->state == T_SLEEP || it->second->state == T_WAIT_SEMA;
+    };
+    if (it != g_threads.end() && waits()) {
         // A sleeper keeps the zero its call left, as the program has always seen it.
         if (it->second->state == T_WAIT_SEMA) {
             setr(it->second->ctx, 2, kTrapError);

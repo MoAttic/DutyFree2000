@@ -96,7 +96,9 @@ int accepted(int status) {
 
 /** Takes each axis from the first pair where it moves, else from the second. */
 MoTechSeatVec prefer(MoTechSeatVec first, MoTechSeatVec second) {
-    return {first.x != 0.0f ? first.x : second.x, first.y != 0.0f ? first.y : second.y};
+    const float x = first.x != 0.0f ? first.x : second.x;
+    const float y = first.y != 0.0f ? first.y : second.y;
+    return {x, y};
 }
 } // namespace
 
@@ -182,7 +184,8 @@ uint32_t gamepad_code(int gamepad, int control) {
 
 MoTechInputSource source_of(int code, int gamepad) {
     if (code >= pad) {
-        const int button = code == lt ? left_trigger : code == rt ? right_trigger : code - pad;
+        const int trigger = code == rt ? right_trigger : code - pad;
+        const int button = code == lt ? left_trigger : trigger;
         return {MOTECH_DEVICE_GAMEPAD, MOTECH_INPUT_BUTTON, gamepad_code(gamepad, button)};
     }
     if (code >= wheel_up) {

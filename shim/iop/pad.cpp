@@ -218,8 +218,10 @@ GuestPad guest_pad(unsigned player) {
 
 /** Tells whether a multitap is plugged into the port. */
 bool multitap(unsigned port) {
-    return port == 0 &&
-           (guest_pad(kMultitapPlayerA).connected || guest_pad(kMultitapPlayerB).connected);
+    if (port != 0) {
+        return false;
+    }
+    return guest_pad(kMultitapPlayerA).connected || guest_pad(kMultitapPlayerB).connected;
 }
 
 /** Maps a port and slot pair to the player index that drives it. */
@@ -288,8 +290,10 @@ void refresh_port(const Port &p) {
 
 /** Reports whether an id belongs to the multitap functions. */
 bool is_multitap_id(uint32_t id) {
-    return id == kMtapPortOpen || id == kMtapPortClose || id == kMtapGetConnection ||
-           id == kMtapGetSlotNumber || id == kMtapChangeSlot;
+    const bool port_call = id == kMtapPortOpen || id == kMtapPortClose;
+    const bool query =
+        id == kMtapGetConnection || id == kMtapGetSlotNumber || id == kMtapChangeSlot;
+    return port_call || query;
 }
 
 /** Computes the reply value of one multitap function. */
@@ -309,7 +313,8 @@ bool serve_multitap(const IopCall &rpc) {
     if (rpc.fn != kMtapFunction) {
         shim_missing("multitap function " + std::to_string(rpc.fn) + " is unsupported");
     }
-    if (!rpc.send || !rpc.recv || rpc.ssize < kMtapSendMin || rpc.rsize < kMtapReceiveMin) {
+    const bool unbuffered = !rpc.send || !rpc.recv;
+    if (unbuffered || rpc.ssize < kMtapSendMin || rpc.rsize < kMtapReceiveMin) {
         return true;
     }
     guest::wr32(rpc.recv + kMtapReplyOffset, multitap_value(rpc.id, rpc.send));
@@ -404,8 +409,8 @@ void cmd_get_connection(const PadCall &c) {
     uint32_t port, slot;
     call_port_slot(c, kConnectionPortMin, kCloseSendMin, &port, &slot);
     const auto player = port_player(port, slot);
-    const bool up = port < kPortCount && slot < kSlotCount && guest_pad(player).connected &&
-                    g_ports[port_index(port, slot)].open;
+    const bool in_range = port < kPortCount && slot < kSlotCount;
+    const bool up = in_range && guest_pad(player).connected && g_ports[port_index(port, slot)].open;
     reply_head(c, up ? 1 : 0);
 }
 

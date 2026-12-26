@@ -132,7 +132,8 @@ int read_file(const McCall &c, ps2_mc::Card &card, int fd) {
 /** Serves the write call of an open file with its header taken from the request packet. */
 int write_file(const McCall &c, ps2_mc::Card &card, int fd) {
     uint32_t head = c.arg(kArgHeadSizeOffsetBytes);
-    if (head && (c.ssize < kWriteHeaderBytes || head > c.ssize - kWriteHeaderBytes)) {
+    const bool overrun = c.ssize < kWriteHeaderBytes || head > c.ssize - kWriteHeaderBytes;
+    if (head && overrun) {
         return kMissing;
     }
     return card.write(fd, {ram_ptr(c.send + kWriteHeaderBytes), head},
@@ -260,12 +261,14 @@ bool serve_port_call(const McCall &c, uint32_t fn, ps2_mc::Card &card, unsigned 
 
 /** Tells whether a function number is a call that names a port and a path. */
 bool is_port_call(uint32_t fn) {
-    return fn == kFnInfo || fn == kFnOpen || (fn >= kFnChdir && fn <= kFnMove);
+    const bool path_call = fn >= kFnChdir && fn <= kFnMove;
+    return fn == kFnInfo || fn == kFnOpen || path_call;
 }
 
 /** Tells whether a function number is a call on an open handle. */
 bool is_handle_call(uint32_t fn) {
-    return (fn >= kFnClose && fn <= kFnWrite) || fn == kFnFlush;
+    const bool transfer = fn >= kFnClose && fn <= kFnWrite;
+    return transfer || fn == kFnFlush;
 }
 
 /** Mounts or flushes one slot toward the wanted state and tells whether that worked. */

@@ -87,10 +87,10 @@ uint32_t intersections(const Call &c, QueryBox kind) {
     const uint32_t n = c.word(c.globals.bgNumRooms);
     auto query = c.memory<SceneBounds>(c.arg(0));
     for (uint32_t i = 1; i <= n; ++i) {
+        const uint32_t wall_offset = kind == WallBox ? uint32_t{kWallBoxOffset} : 0u;
         uint32_t p = kind == RoomBox
                          ? c.word(c.globals.levelrooms) + i * kWorldRoomBytes + kWorldRoomMinOffset
-                         : c.word(c.globals.roombb) + i * kRoomBoxBytes +
-                               (kind == WallBox ? uint32_t{kWallBoxOffset} : 0u);
+                         : c.word(c.globals.roombb) + i * kRoomBoxBytes + wall_offset;
         if (dfs_intersects(c.memory<SceneBounds>(p), query, kind)) {
             *c.memory<int32_t>(c.arg(1) + kWordBytes * count++) = static_cast<int32_t>(i);
             if (count == c.arg(2)) {
@@ -125,16 +125,20 @@ void modelview(Call &c, uint32_t source, unsigned mode) {
 int matches(const Call &c, int slot) {
     auto chr = c.arg(0), id = c.arg(1), sub = c.word(chr + kChrBodyOffset),
          cur = c.word(chr + kChrAnimOffset);
-    if ((slot || sub) && !c.word(sub + kSubTargetOffset) &&
-        (id - kAnimRangeStartA < kAnimRangeLength || id - kAnimRangeStartB < kAnimRangeLength)) {
+    const bool holder = slot || sub;
+    const bool ranged =
+        id - kAnimRangeStartA < kAnimRangeLength || id - kAnimRangeStartB < kAnimRangeLength;
+    if (holder && !c.word(sub + kSubTargetOffset) && ranged) {
         id += c.word(chr + kChrVariantOffset) * kAnimRangeLength;
     }
     if (id - kAnimRangeStartC < kAnimRangeLengthC &&
         c.word(c.word(cur + kAnimStateOffset) + kAnimStateFlagOffset) == 1) {
         id += kAnimShiftC;
     }
-    return (slot != 2 && c.word(cur + kAnimSlot1Offset) == id) ||
-           (slot != 1 && c.word(cur + kAnimSlot2Offset) == id);
+    if (slot != 2 && c.word(cur + kAnimSlot1Offset) == id) {
+        return true;
+    }
+    return slot != 1 && c.word(cur + kAnimSlot2Offset) == id;
 }
 
 /** Adds a texture offset to every texture entry of a model part and its children. */
@@ -173,7 +177,8 @@ std::optional<float> floorHeightUnder(const Call &c, uint32_t floor, uint32_t ma
     const bool flat = c.word(floor + kFloorMaskOffset) & kFloorFlatFlag;
     const auto n = c.word(floor);
     auto verts = c.memory<float[kVec3Count]>(floor + kFloorVertexOffset, n);
-    if (!n || (flat && !(verts[0][1] < pos[1])) || !dfs_insideFloor(verts, n, pos)) {
+    const bool above = n && flat && !(verts[0][1] < pos[1]);
+    if (!n || above || !dfs_insideFloor(verts, n, pos)) {
         return std::nullopt;
     }
     if (!flat && n < kVec3Count) {

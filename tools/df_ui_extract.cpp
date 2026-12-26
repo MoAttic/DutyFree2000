@@ -335,7 +335,8 @@ bool can_open_string(uint8_t c) {
 
 /** True when the byte may continue a printable string. */
 bool can_continue_string(uint8_t c) {
-    return can_open_string(c) || c == '\t' || c == '\r' || c == '\n';
+    const bool spacing = c == '\t' || c == '\r' || c == '\n';
+    return can_open_string(c) || spacing;
 }
 
 /** Finds the end of the terminated string that starts at the index, or returns none. */
@@ -515,8 +516,9 @@ void parse_qpm_dimensions(const std::string &line, QpmHeader &header) {
     }
     header.width = static_cast<uint32_t>(std::stoul(w_str));
     header.height = static_cast<uint32_t>(std::stoul(h_str));
-    if (header.width == 0 || header.width > kQpmMaxDimension || header.height == 0 ||
-        header.height > kQpmMaxDimension) {
+    const bool bad_width = header.width == 0 || header.width > kQpmMaxDimension;
+    const bool bad_height = header.height == 0 || header.height > kQpmMaxDimension;
+    if (bad_width || bad_height) {
         throw std::runtime_error("QPM dimensions exceed archive limits");
     }
 }
@@ -542,8 +544,9 @@ void parse_qpm_options(const std::string &magic, const std::vector<std::string> 
         return;
     }
     size_t want_len = (magic == "M8") ? kQpmMippedOptions : kQpmIndexedOptions;
-    if (opts.size() != want_len || opts[0] != kHeaderTerminator || opts[1] != "v" ||
-        opts[2] != std::to_string(kQpmPaletteColors)) {
+    const bool malformed =
+        opts.size() != want_len || opts[0] != kHeaderTerminator || opts[1] != "v";
+    if (malformed || opts[2] != std::to_string(kQpmPaletteColors)) {
         throw std::runtime_error("Invalid indexed QPM header");
     }
     header.colors = kQpmPaletteColors;
@@ -594,8 +597,9 @@ PackEntry parse_pack_entry(const uint8_t *rec, uint32_t start) {
     entry.stored = entry.compressed ? entry.compressed : entry.unpacked;
     size_t nlen =
         nul ? static_cast<size_t>(static_cast<const uint8_t *>(nul) - rec) : kPackNameBytes;
-    if (!nul || nlen == 0 || static_cast<uint64_t>(entry.offset) + entry.stored > start ||
-        (entry.stored > 0 && entry.offset < kPackHeaderBytes)) {
+    const bool unnamed = !nul || nlen == 0;
+    const bool overlaps = entry.stored > 0 && entry.offset < kPackHeaderBytes;
+    if (unnamed || static_cast<uint64_t>(entry.offset) + entry.stored > start || overlaps) {
         throw std::runtime_error("Invalid P4CK entry");
     }
     entry.name.assign(reinterpret_cast<const char *>(rec), nlen);
@@ -614,8 +618,9 @@ std::pair<uint32_t, uint32_t> read_pack_directory_extent(const PackReader &read,
     }
     uint32_t start = read_u32_le(&hdr[kDirStart]);
     uint32_t length = read_u32_le(&hdr[kDirLength]);
-    if (start < kPackHeaderBytes || static_cast<uint64_t>(start) + length != size ||
-        length > kMaxDirectory || (length % kPackEntryBytes) != 0) {
+    const bool outside = start < kPackHeaderBytes || static_cast<uint64_t>(start) + length != size;
+    const bool misshapen = length > kMaxDirectory || (length % kPackEntryBytes) != 0;
+    if (outside || misshapen) {
         throw std::runtime_error(kBadPackDirectory);
     }
     return {start, length};

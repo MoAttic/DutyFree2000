@@ -102,7 +102,8 @@ TickAlpha TickClock::alpha(uint64_t now_ns) const {
     const uint64_t start = tick_start_ns(grid_, rate_);
     const uint64_t len = tick_start_ns(grid_ + 1, rate_) - start;
     const uint64_t at = now_ns > origin_ns_ ? now_ns - origin_ns_ : 0;
-    return {at <= start ? 0 : at - start < len ? at - start : len, len};
+    const uint64_t inside = at - start < len ? at - start : len;
+    return {at <= start ? 0 : inside, len};
 }
 
 /** See the header: the clamped position inside the tick that holds elapsed_ns. */
@@ -111,7 +112,8 @@ double tick_alpha(uint64_t elapsed_ns, bool pal) {
     const uint64_t start = tick_start_ns(tick, pal);
     const uint64_t length = tick_start_ns(tick + 1, pal) - start;
     const double alpha = double(elapsed_ns - start) / double(length);
-    return alpha < 0.0 ? 0.0 : alpha > 1.0 ? 1.0 : alpha;
+    const double capped = alpha > 1.0 ? 1.0 : alpha;
+    return alpha < 0.0 ? 0.0 : capped;
 }
 
 /** See the header: the clamped position inside a tick known by start and length. */
@@ -194,8 +196,9 @@ void Pacer::retarget(uint64_t now_ns, int cap_hz) {
 
 /** Keeps a running estimate of the field interval from calls that look like consecutive fields. */
 void Pacer::learn_field(uint64_t now_ns, uint64_t period) {
-    if (last_ns && now_ns > last_ns && now_ns - last_ns >= period / kEarlySlotDivisor &&
-        now_ns - last_ns <= kFieldLearnMaxPeriods * period) {
+    const bool consecutive =
+        last_ns && now_ns > last_ns && now_ns - last_ns >= period / kEarlySlotDivisor;
+    if (consecutive && now_ns - last_ns <= kFieldLearnMaxPeriods * period) {
         const uint64_t gap = now_ns - last_ns;
         field_ns = field_ns ? (field_ns * kFieldKeepWeight + gap) / kFieldBlendDivisor : gap;
     }

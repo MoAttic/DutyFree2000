@@ -250,8 +250,9 @@ std::optional<Affine> read_matrix(uint32_t object, int index) {
 std::optional<Affine> placement(uint32_t prop) {
     const auto position = peek<MoTechVec3>(prop + kPropPosition);
     const auto degrees = peek<float>(prop + kPropTurn);
-    if (!position || !degrees || !std::isfinite(*degrees) || !std::isfinite(position->x) ||
-        !std::isfinite(position->y) || !std::isfinite(position->z)) {
+    const bool unread = !position || !degrees;
+    const bool adrift = unread || !std::isfinite(*degrees) || !std::isfinite(position->x);
+    if (adrift || !std::isfinite(position->y) || !std::isfinite(position->z)) {
         return {};
     }
     const auto [s, c] = sine_cosine(*degrees);

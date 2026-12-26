@@ -38,7 +38,9 @@ inline constexpr float kZeroLengthSquared = 1e-12f;
 
 /** Clamps a blend factor to [0, 1] and treats NaN as 1 so a bad factor draws the current state. */
 inline float clamp_alpha(float alpha) {
-    return alpha != alpha ? 1.0f : alpha < 0.0f ? 0.0f : alpha > 1.0f ? 1.0f : alpha;
+    const float capped = alpha > 1.0f ? 1.0f : alpha;
+    const float clamped = alpha < 0.0f ? 0.0f : capped;
+    return alpha != alpha ? 1.0f : clamped;
 }
 /** Blends linearly from a at t = 0 to b at t = 1. */
 inline float lerp(float a, float b, float t) {

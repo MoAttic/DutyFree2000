@@ -409,7 +409,8 @@ void describe_media(const char *path, char *key, size_t n, char *label, size_t m
 /** Names the folder an edition extracts into and rejects a destination that cannot hold it. */
 fs::path extraction_target(const char *stage, const char *edition) {
     fs::path root = fs::path(stage).parent_path();
-    if (!edition || !*edition || !root.is_absolute() || root == root.root_path()) {
+    const bool unnamed = !edition || !*edition;
+    if (unnamed || !root.is_absolute() || root == root.root_path()) {
         throw std::runtime_error("Invalid destination. Choose a folder under your user profile.");
     }
     fs::path target = root / edition;
@@ -629,8 +630,8 @@ const char *edition_of(const df::Elf &elf) {
 /** Returns the executable section, or throws when it does not fit the function table. */
 const df::ElfSection &executable_section(const df::Elf &elf) {
     const auto *text = elf.section(".text");
-    if (!text || text->addr != g_ps2RecompiledFunctionTableBase ||
-        text->size > g_ps2RecompiledFunctionTableEnd - text->addr ||
+    const bool misplaced = !text || text->addr != g_ps2RecompiledFunctionTableBase;
+    if (misplaced || text->size > g_ps2RecompiledFunctionTableEnd - text->addr ||
         text->size % kInstructionBytes) {
         throw std::runtime_error("Invalid executable section");
     }
@@ -769,7 +770,9 @@ bool standalone_has_display() {
     }
     const char *wayland = dfs::sys::host_env("WAYLAND_DISPLAY");
     const char *x11 = dfs::sys::host_env("DISPLAY");
-    return (wayland && *wayland) || (x11 && *x11);
+    const bool has_wayland = wayland && *wayland;
+    const bool has_x11 = x11 && *x11;
+    return has_wayland || has_x11;
 #endif
 }
 

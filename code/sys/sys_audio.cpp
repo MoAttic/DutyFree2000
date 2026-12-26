@@ -225,9 +225,11 @@ int apply(void *, const MoTechAudioOutputConfig *config) {
     const uint32_t prior_speakers = out.speakers;
     const bool prior_spatial = out.spatial;
     const uint32_t prior_latency = out.latency;
-    const bool reopen = out.stream != nullptr &&
-                        (prior_key != config->device || prior_speakers != config->speakers ||
-                         prior_spatial != config->spatial || prior_latency != config->latency);
+    const bool layout_changed = prior_speakers != config->speakers ||
+                                prior_spatial != config->spatial ||
+                                prior_latency != config->latency;
+    const bool changed = prior_key != config->device || layout_changed;
+    const bool reopen = out.stream != nullptr && changed;
     out.speakers = config->speakers;
     out.spatial = config->spatial;
     out.key = config->device;
@@ -318,9 +320,9 @@ void follow_default() {
 
 /** Lists the devices anew after a change, and moves off a chosen device that was removed. */
 void audio_event(const SDL_Event &event) {
-    if ((event.type != SDL_EVENT_AUDIO_DEVICE_ADDED &&
-         event.type != SDL_EVENT_AUDIO_DEVICE_REMOVED) ||
-        event.adevice.recording) {
+    const bool unrelated =
+        event.type != SDL_EVENT_AUDIO_DEVICE_ADDED && event.type != SDL_EVENT_AUDIO_DEVICE_REMOVED;
+    if (unrelated || event.adevice.recording) {
         return;
     }
     Output &out = output();

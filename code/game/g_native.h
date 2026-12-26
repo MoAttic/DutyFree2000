@@ -171,8 +171,9 @@ struct Call {
         const uint32_t offset =
             scratch ? address - kScratchBaseAddress : address & kPhysicalAddressMask;
         const uint32_t size = scratch ? PS2Runtime::scratchpadSize : PS2_RAM_SIZE;
-        if ((!scratch && !ram) || offset >= size || offset % alignof(T) ||
-            count > (size - offset) / sizeof(T)) {
+        const bool unmapped = !scratch && !ram;
+        const bool unfit = offset >= size || offset % alignof(T);
+        if (unmapped || unfit || count > (size - offset) / sizeof(T)) {
             if (runtime) {
                 runtime->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
             }
@@ -869,8 +870,9 @@ struct Call {
         }
         const uint32_t player = word(globals.currentplayer);
         const uint32_t offset = player & kPhysicalAddressMask;
-        if (player < kMinPlayerAddressBytes || (player & kWordAlignMask) ||
-            (player >> kRegionShiftBits) == kScratchRegion || offset > PS2_RAM_SIZE - kPlayerSize) {
+        const bool misplaced = player < kMinPlayerAddressBytes || (player & kWordAlignMask);
+        const bool scratch = (player >> kRegionShiftBits) == kScratchRegion;
+        if (misplaced || scratch || offset > PS2_RAM_SIZE - kPlayerSize) {
             return 0;
         }
         return player;

@@ -36,7 +36,8 @@ float dfs_rotateProp(float angle, float frames, float speed, int wrapZero) {
     if (speed > 0) {
         return angle >= kFullTurnDegrees ? angle - kFullTurnDegrees : angle;
     }
-    return (wrapZero ? angle <= 0 : angle < 0) ? angle + kFullTurnDegrees : angle;
+    const int under = wrapZero ? angle <= 0 : angle < 0;
+    return under ? angle + kFullTurnDegrees : angle;
 }
 
 /** Appends one prop and pad pair to a spawn list while the count stays under the limit. */

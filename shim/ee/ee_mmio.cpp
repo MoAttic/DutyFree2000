@@ -161,7 +161,8 @@ static void dma_chain(int ch) {
         c.tadr = s.end ? tadr + kQuadBytes : s.next;
         c.qwc = 0;
         tadr = s.next;
-        if (s.end || (tag.irq && (c.chcr & kChcrTie))) {
+        const bool interrupted = tag.irq && (c.chcr & kChcrTie);
+        if (s.end || interrupted) {
             break;
         }
     }

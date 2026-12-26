@@ -90,7 +90,8 @@ std::vector<std::vector<std::string>> read_tsv(const fs::path &path) {
 /** True when the character may sit in a C identifier, and a digit only after the first place. */
 bool is_identifier_char(char c, bool allow_digit) {
     unsigned char u = static_cast<unsigned char>(c);
-    return u == '_' || std::isalpha(u) || (allow_digit && std::isdigit(u));
+    const bool digit = allow_digit && std::isdigit(u);
+    return u == '_' || std::isalpha(u) || digit;
 }
 
 /** True when the text is a C identifier. */
@@ -157,8 +158,8 @@ std::map<std::string, UnitRange> load_game_ranges(const fs::path &data_dir) {
     std::map<std::string, UnitRange> ranges;
     for (size_t i = 1; i < unit_rows.size(); ++i) {
         const auto &r = unit_rows[i];
-        if (r.size() >= kUnitMinColumns && r[kUnitKindColumn] == "game" &&
-            !r[kUnitStartColumn].empty() && !r[kUnitEndColumn].empty()) {
+        const bool game_row = r.size() >= kUnitMinColumns && r[kUnitKindColumn] == "game";
+        if (game_row && !r[kUnitStartColumn].empty() && !r[kUnitEndColumn].empty()) {
             uint32_t start =
                 static_cast<uint32_t>(std::stoul(r[kUnitStartColumn], nullptr, kHexBase));
             uint32_t end = static_cast<uint32_t>(std::stoul(r[kUnitEndColumn], nullptr, kHexBase));
@@ -241,8 +242,9 @@ class RowChecker {
         if (addr % kInstructionAlign != 0) {
             throw std::runtime_error(symbol + ": unaligned address " + raw);
         }
-        if (addr == 0 || addr >= kMaxAddress ||
-            (versions_[vi] == kRangeVersion && (addr < range.start || addr >= range.end))) {
+        const bool outside = addr < range.start || addr >= range.end;
+        const bool out_of_range = versions_[vi] == kRangeVersion && outside;
+        if (addr == 0 || addr >= kMaxAddress || out_of_range) {
             throw std::runtime_error(symbol + ": address out of range for " + versions_[vi]);
         }
         if (!seen_[vi].insert(addr).second) {

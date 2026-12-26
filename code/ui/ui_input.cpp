@@ -109,8 +109,8 @@ MenuLayout sync_pointer() {
 
 /** Hands a motion, button or wheel event to the pointer over the menu. */
 void pointer_event(const sys::Event &event, const MenuLayout &layout) {
-    if (event.type != Motion && event.type != MouseDown && event.type != MouseUp &&
-        event.type != Wheel) {
+    const bool not_button = event.type != MouseDown && event.type != MouseUp;
+    if (event.type != Motion && not_button && event.type != Wheel) {
         return;
     }
     const sys::Rect area = menu_area(sys::window_size());
@@ -156,7 +156,8 @@ void track_focus(const sys::Event &event) {
         g_menu_focused = false;
         host_input().release_all();
     }
-    if (g_store != nullptr && (event.type == Focus || event.type == Blur)) {
+    const bool focus_changed = event.type == Focus || event.type == Blur;
+    if (g_store != nullptr && focus_changed) {
         g_store->focus_audio(g_menu_focused);
     }
 }
@@ -175,7 +176,8 @@ int pointer_binding_code(const sys::Event &event) {
 /** Reports an event that the menu left alone to the Input plugin. */
 void report_to_game(const sys::Event &event, OptionsContext context) {
     HostInput &input = host_input();
-    if (g_menu_focused && (event.type == KeyDown || event.type == KeyUp)) {
+    const bool keyed = event.type == KeyDown || event.type == KeyUp;
+    if (g_menu_focused && keyed) {
         input.key(event.code, event.type == KeyDown);
     }
     if (!gameplay_mouse(context)) {
@@ -195,8 +197,8 @@ void note_prompt_device(const sys::Event &event, const TsOptions &settings) {
     if (event.type == Devices || event.type == Remap) {
         sync_prompt_devices(settings);
     }
-    if (event.type == KeyDown || event.type == MouseDown || event.type == Wheel ||
-        event.type == Motion) {
+    const bool pressed = event.type == KeyDown || event.type == MouseDown;
+    if (pressed || event.type == Wheel || event.type == Motion) {
         g_prompt_devices.keyboard_mouse();
     }
 }
@@ -372,7 +374,8 @@ binding::Assignment assignment(const TsOptions &options) {
     for (unsigned player = 0; player < out.size(); ++player) {
         const int gamepad = player_controller(options, player) - 1;
         const bool keyboard = options.automatic != 0 ? player == 0 : options.devices[player] == 0;
-        out[player] = {options.plugged[player] && (keyboard || gamepad >= 0), keyboard, gamepad};
+        const bool driven = keyboard || gamepad >= 0;
+        out[player] = {options.plugged[player] && driven, keyboard, gamepad};
     }
     return out;
 }

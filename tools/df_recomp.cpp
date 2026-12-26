@@ -134,7 +134,8 @@ std::string default_git_runner(const fs::path &root, const std::vector<std::stri
 
 /** Copies the text without its trailing line end characters. */
 std::string trim_newline(std::string s) {
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) {
+    const auto ends_line = [&] { return s.back() == '\n' || s.back() == '\r'; };
+    while (!s.empty() && ends_line()) {
         s.pop_back();
     }
     return s;
@@ -226,7 +227,8 @@ bool pump_channel(Channel &c, short revents) {
             c.dst->append(buf, static_cast<size_t>(r));
             return false;
         }
-        return r == 0 || (errno != EINTR && errno != EAGAIN);
+        const bool broken = errno != EINTR && errno != EAGAIN;
+        return r == 0 || broken;
     }
     return (revents & (POLLERR | POLLNVAL)) != 0;
 }
@@ -919,7 +921,8 @@ int run_full_build(const fs::path &repo_root, const fs::path &disc_or_elf, const
 
     const BuildEnv env = read_build_env();
     std::optional<fs::path> disc_out;
-    if (to_lower_ascii(disc.extension().string()) == ".chd" && (!env.no_run || env.keep_disc)) {
+    const bool keeps_disc = !env.no_run || env.keep_disc;
+    if (to_lower_ascii(disc.extension().string()) == ".chd" && keeps_disc) {
         disc_out = tmp_setup / kDiscBinFile;
     }
     run_setup(disc, tmp_setup, want_version, disc_out, repo_root / "data");

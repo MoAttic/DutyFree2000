@@ -144,9 +144,10 @@ void shim_report(FILE *f) {
 
 /** Stops the run with the boot-missing line, the access table and the state report. */
 [[noreturn]] void shim_missing(const std::string &what) {
+    const unsigned long long calls = g_rt ? (unsigned long long)g_rt->guestCalls : 0ull;
+    const unsigned long long traps = g_rt ? (unsigned long long)g_rt->syscalls : 0ull;
     dfs_write_text(stderr, "boot-missing: %s (pc 0x%08x, %llu guest calls, %llu traps)\n",
-                   what.c_str(), g_lastpc, g_rt ? (unsigned long long)g_rt->guestCalls : 0ull,
-                   g_rt ? (unsigned long long)g_rt->syscalls : 0ull);
+                   what.c_str(), g_lastpc, calls, traps);
     shim_dump_trace(kTraceFile);
     shim_report(stderr);
     std::exit(kExitBootMissing);
@@ -676,8 +677,9 @@ game_import_t shim_imports() {
 
 /** Builds the game library API when every import is present and the version promotes. */
 std::optional<game_export_t> GetGameAPI(game_import_t imports) {
-    if (!imports.kernel_trap || !imports.sif_call || !imports.mmio_read || !imports.mmio_write ||
-        !imports.mmio_write128) {
+    const bool lacks_calls = !imports.kernel_trap || !imports.sif_call;
+    const bool lacks_mmio = !imports.mmio_read || !imports.mmio_write || !imports.mmio_write128;
+    if (lacks_calls || lacks_mmio) {
         return std::nullopt;
     }
     if (std::strcmp(game_version(), "unknown") != 0 &&

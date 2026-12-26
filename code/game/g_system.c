@@ -101,10 +101,9 @@ void dfs_zoomTick(Zoom *z, const int32_t *dest, int height) {
 /** Gives the draw distance of a tile for its larger side. */
 float dfs_tileDistance(int w, int h) {
     int size = w > h ? w : h;
-    return size < 2             ? kTileDistanceSmall
-           : size < kTileMedium ? kTileDistanceMedium
-           : size < kTileLarge  ? kTileDistanceLarge
-                                : kTileDistanceHuge;
+    const float large = size < kTileLarge ? kTileDistanceLarge : kTileDistanceHuge;
+    const float medium = size < kTileMedium ? kTileDistanceMedium : large;
+    return size < 2 ? kTileDistanceSmall : medium;
 }
 /** Finds the rectangle that holds every page box. */
 void dfs_bounds(const PageBox *boxes, int count, int *rect) {

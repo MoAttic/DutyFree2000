@@ -6,7 +6,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#if defined(__aarch64__) || defined(__arm__) || defined(__i386__) || defined(_M_IX86)
+#if defined(__aarch64__) || defined(__arm__)
+#define DFS_ARM_TARGET
+#endif
+#if defined(DFS_ARM_TARGET) || defined(__i386__) || defined(_M_IX86)
 #ifndef SIMDE_ENABLE_NATIVE_ALIASES
 #define SIMDE_ENABLE_NATIVE_ALIASES
 #endif

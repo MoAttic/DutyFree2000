@@ -1296,20 +1296,22 @@ struct Cpu {
     }
     /** Tells whether a special operation stores into the register named by rt. */
     static bool cop2WritesRt(unsigned op) {
-        return (op >= kSopItof0 && op <= kSopFtoi15) || op == kSopAbs || op == kSopMove ||
-               op == kSopMr32 || op == kSopMfir;
+        const bool convert = op >= kSopItof0 && op <= kSopFtoi15;
+        const bool transfer = op == kSopAbs || op == kSopMove || op == kSopMr32;
+        return convert || transfer || op == kSopMfir;
     }
     /** Tells whether the operation is a vector add, subtract, multiply, maximum or minimum. */
     static bool cop2IsArithmetic(const VuOp &o) {
         if (!o.special) {
             return o.op <= kVopMini && o.op != kVopOpmsub;
         }
-        return o.op < kVopMaxBc || (o.op >= kVopMulBc && o.op < kVopOpmsub && o.op != kSopAbs);
+        const bool multiply = o.op >= kVopMulBc && o.op < kVopOpmsub && o.op != kSopAbs;
+        return o.op < kVopMaxBc || multiply;
     }
     /** Tells whether the operation takes the Q register as its second operand. */
     static bool cop2UsesQ(unsigned op) {
-        return op == kVopMulq || op == kVopAddq || op == kVopMaddq || op == kVopSubq ||
-               op == kVopMsubq;
+        const bool product = op == kVopMulq || op == kVopMaddq || op == kVopMsubq;
+        return product || op == kVopAddq || op == kVopSubq;
     }
     /** Picks the second operand of a vector operation: a broadcast lane, Q, I or the register. */
     __m128 cop2Operand(const VuOp &o) const {
@@ -1325,16 +1327,20 @@ struct Cpu {
     }
     /** Applies the arithmetic of a vector operation to one lane of its operands. */
     static u32 cop2Word(unsigned op, u32 x, u32 y, u32 acc) {
-        if (op < kVopSubBc || op == kVopAddq || op == kVopAddi || op == kVopAdd) {
+        const bool adds = op == kVopAddq || op == kVopAddi || op == kVopAdd;
+        if (op < kVopSubBc || adds) {
             return ps2fp::add(x, y);
         }
-        if (op < kVopMaddBc || op == kVopSubq || op == kVopSubi || op == kVopSub) {
+        const bool subtracts = op == kVopSubq || op == kVopSubi || op == kVopSub;
+        if (op < kVopMaddBc || subtracts) {
             return ps2fp::sub(x, y);
         }
-        if (op < kVopMsubBc || op == kVopMaddq || op == kVopMaddi || op == kVopMadd) {
+        const bool multiply_adds = op == kVopMaddq || op == kVopMaddi || op == kVopMadd;
+        if (op < kVopMsubBc || multiply_adds) {
             return ps2fp::madd(acc, x, y);
         }
-        if (op < kVopMaxBc || op == kVopMsubq || op == kVopMsubi || op == kVopMsub) {
+        const bool multiply_subtracts = op == kVopMsubq || op == kVopMsubi || op == kVopMsub;
+        if (op < kVopMaxBc || multiply_subtracts) {
             return ps2fp::msub(acc, x, y);
         }
         if (op < kVopMinBc || op == kVopMaxi || op == kVopMax) {

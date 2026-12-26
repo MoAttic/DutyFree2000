@@ -67,7 +67,11 @@ std::optional<DisplaySnapshot> g_prior_display;
 std::string closest_mode(Size size, bool exact, SDL_DisplayMode &closest) {
     const bool found = SDL_GetClosestFullscreenDisplayMode(SDL_GetDisplayForWindow(g_win), size.w,
                                                            size.h, 0, true, &closest);
-    if (!found || (exact && (closest.w != size.w || closest.h != size.h))) {
+    if (!found) {
+        return "Fullscreen resolution is unavailable";
+    }
+    const bool inexact = exact && (closest.w != size.w || closest.h != size.h);
+    if (inexact) {
         return "Fullscreen resolution is unavailable";
     }
     return {};

@@ -50,8 +50,9 @@ bool depth16(int psm) {
  *  inside the rows it holds. */
 bool answers(const TargetRec &rec, int psm, uint32_t bw, sys::Rect rect) {
     const bool formats = depth16(psm) && depth16(rec.depth_psm) && bw == rec.key.width;
-    const bool starts = rect.w > 0 && rect.h > 0 && rect.x >= 0 && rect.y >= 0;
-    return formats && starts && rect.x + rect.w <= int(rec.key.width) * kPixelsPerFbw &&
+    const bool starts = rect.w > 0 && rect.h > 0 && rect.x >= 0;
+    const bool inside_width = formats && starts && rect.y >= 0;
+    return inside_width && rect.x + rect.w <= int(rec.key.width) * kPixelsPerFbw &&
            rect.y + rect.h <= rec.rows;
 }
 } // namespace
@@ -145,7 +146,8 @@ TargetRec *Bridge::depth_owner(uint32_t bp) {
     TargetRec *latest = nullptr;
     for (auto &entry : targets_) {
         TargetRec &rec = entry.second;
-        if (rec.depth_base == bp && (!latest || rec.depth_tick > latest->depth_tick)) {
+        const bool newer = !latest || rec.depth_tick > latest->depth_tick;
+        if (rec.depth_base == bp && newer) {
             latest = &rec;
         }
     }
@@ -157,8 +159,8 @@ TargetRec *Bridge::depth_owner(uint32_t bp) {
 uint32_t Bridge::probe_of(const TargetRec &rec, sys::Rect rect) {
     const sys::Size wanted{rect.w, rect.h};
     DepthProbe &probe = probe_;
-    if (probe.texture != MOTECH_GPU_NO_NAME &&
-        (probe.from.w != rec.size.w || probe.from.h != rec.size.h)) {
+    const bool resized = probe.from.w != rec.size.w || probe.from.h != rec.size.h;
+    if (probe.texture != MOTECH_GPU_NO_NAME && resized) {
         list_.destroy_texture(probe.texture);
         probe.texture = MOTECH_GPU_NO_NAME;
     }

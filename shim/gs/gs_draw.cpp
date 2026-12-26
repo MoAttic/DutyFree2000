@@ -218,9 +218,9 @@ void draw_tex0_written(int ctx, uint64_t tex0) {
     const int storage_bits = (psm == PSMT8H || psm == PSMT4HL || psm == PSMT4HH)
                                  ? kWordBits
                                  : static_cast<int>(gs_psm_bits(psm));
-    if (field_of(REG(ctx ? R_TEX1_2 : R_TEX1_1), kTex1Mtba) &&
-        (psm & kPsmDepthBits) != kPsmDepthBits && tw >= kMipMinLog2 &&
-        tw <= (storage_bits == kWordBits ? kMipMaxLog2Wide : kMipMaxLog2Narrow)) {
+    const auto widest = storage_bits == kWordBits ? kMipMaxLog2Wide : kMipMaxLog2Narrow;
+    const bool mipped = (psm & kPsmDepthBits) != kPsmDepthBits && tw >= kMipMinLog2 && tw <= widest;
+    if (field_of(REG(ctx ? R_TEX1_2 : R_TEX1_1), kTex1Mtba) && mipped) {
         const uint32_t width = 1u << tw;
         uint32_t bp = static_cast<uint32_t>(field_of(tex0, kTex0Tbp)),
                  bw = std::max(1u, width >> kTbwUnitShift);

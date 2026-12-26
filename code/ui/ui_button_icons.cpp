@@ -38,8 +38,8 @@ PromptImage pad_icon(char letter, Rgba8 ink) {
             auto &pixel = image.pixels[static_cast<size_t>(y) * static_cast<size_t>(image.width) +
                                        static_cast<size_t>(x)];
             pixel = radius > kIconInnerRadiusSquared ? kIconRim : kIconFace;
-            const bool in_letter =
-                x >= kLetterFirst && x <= kLetterLast && y >= kLetterFirst && y <= kLetterLast;
+            const bool in_column = x >= kLetterFirst && x <= kLetterLast;
+            const bool in_letter = in_column && y >= kLetterFirst && y <= kLetterLast;
             const int bit = kLetterSide * kLetterSide - 1 -
                             ((y - kLetterFirst) * kLetterSide + (x - kLetterFirst));
             if (in_letter && (glyph & (1u << bit)) != 0u) {

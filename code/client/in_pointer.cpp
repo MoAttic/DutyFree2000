@@ -88,9 +88,10 @@ float menu_left_arrow(const OptionsRow &row) {
 }
 
 bool MenuViewport::operator==(const MenuViewport &other) const {
-    return clip.x == other.clip.x && clip.y == other.clip.y && clip.w == other.clip.w &&
-           clip.h == other.clip.h && width == other.width && height == other.height &&
-           scale == other.scale;
+    const bool same_origin =
+        clip.x == other.clip.x && clip.y == other.clip.y && clip.w == other.clip.w;
+    const bool same_size = clip.h == other.clip.h && width == other.width && height == other.height;
+    return same_origin && same_size && scale == other.scale;
 }
 
 int MenuLayout::x(float units) const {
@@ -178,7 +179,9 @@ std::vector<PlacedRow> MenuLayout::place(const std::vector<OptionsRow> &rows) co
 
 std::optional<MoTechPointerPoint> MenuLayout::map(MoTechPointerPoint window, int window_width,
                                                   int window_height) const {
-    if (window_width <= 0 || window_height <= 0 || view.width <= 0 || view.height <= 0) {
+    const bool no_window = window_width <= 0 || window_height <= 0;
+    const bool no_view = view.width <= 0 || view.height <= 0;
+    if (no_window || no_view) {
         return {};
     }
     const MoTechPointerSurface surface{
@@ -229,8 +232,8 @@ std::vector<MoTechPointerBox> MenuLayout::boxes(const std::vector<OptionsRow> &r
 }
 
 void MenuPointer::target(const MenuLayout &layout, Page screen, size_t selection, bool blocked) {
-    if (view_ == layout.view && screen_ == screen && selection_ == selection &&
-        blocked_ == blocked) {
+    const bool same_place = view_ == layout.view && screen_ == screen;
+    if (same_place && selection_ == selection && blocked_ == blocked) {
         return;
     }
     cancel();
@@ -325,16 +328,16 @@ void MenuPointer::button(PointerMenu &menu, PointerButton button, bool down,
     if (back && !down) {
         return;
     }
-    const auto kind = back   ? MOTECH_POINTER_BACK
-                      : down ? MOTECH_POINTER_PRESS
-                             : MOTECH_POINTER_RELEASE;
+    const auto button_kind = down ? MOTECH_POINTER_PRESS : MOTECH_POINTER_RELEASE;
+    const auto kind = back ? MOTECH_POINTER_BACK : button_kind;
     const auto rows = menu.rows();
     act(menu, gesture({0, kind, MOTECH_POINTER_PRIMARY, *point, 0}, rows, layout), rows);
 }
 
 void MenuPointer::wheel(PointerMenu &menu, int x, int y, std::optional<MoTechPointerPoint> point,
                         const MenuLayout &layout) {
-    if (blocked_ || !point || (x == 0 && y == 0)) {
+    const bool no_motion = x == 0 && y == 0;
+    if (blocked_ || !point || no_motion) {
         return;
     }
     const auto rows = menu.rows();

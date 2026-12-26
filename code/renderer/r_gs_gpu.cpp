@@ -20,15 +20,17 @@ constexpr int kParityMask = 1;
 /** Reads whether a draw is a flat sprite that passes everything, the shape of a buffer clear. */
 bool flat_shape(const GsDraw &draw) {
     const GsPixelState &s = draw.state;
-    return draw.kind == GsPrimitive::Sprite && !draw.texture.enabled && !s.abe && !s.ate &&
-           (!s.zte || s.ztst == kZtstAlways);
+    const bool plain = draw.kind == GsPrimitive::Sprite && !draw.texture.enabled && !s.abe;
+    const bool passes = !s.zte || s.ztst == kZtstAlways;
+    return plain && !s.ate && passes;
 }
 
 /** Says whether the sprite starts at or before the corner of the scissor. */
 bool sprite_from_corner(const GsDraw &draw) {
     const GsVertex &a = draw.vertices[0], &b = draw.vertices[1];
     const GsTarget &t = draw.target;
-    return t.sx0 == 0 && t.sy0 == 0 && std::min(a.x, b.x) <= float(t.sx0) &&
+    const bool corner_scissor = t.sx0 == 0 && t.sy0 == 0;
+    return corner_scissor && std::min(a.x, b.x) <= float(t.sx0) &&
            std::min(a.y, b.y) <= float(t.sy0);
 }
 
@@ -139,10 +141,12 @@ void pick(std::span<const uint32_t> pixels, size_t width, const std::vector<size
 /** True when two keys plan the same pipelines. */
 bool same_key(const PlanKey &a, const PlanKey &b) {
     const bool target = a.fpsm == b.fpsm && a.fbmask == b.fbmask && a.zmsk == b.zmsk;
-    const bool scissor = a.scissor.x == b.scissor.x && a.scissor.y == b.scissor.y &&
-                         a.scissor.w == b.scissor.w && a.scissor.h == b.scissor.h;
+    const bool origin = a.scissor.x == b.scissor.x && a.scissor.y == b.scissor.y;
+    const bool extent = a.scissor.w == b.scissor.w && a.scissor.h == b.scissor.h;
+    const bool scissor = origin && extent;
     const bool texture = a.textured == b.textured && sys::gpu_same_sampler(a.sampler, b.sampler);
-    return target && scissor && texture && a.strongest == b.strongest && a.state == b.state;
+    const bool buffers = target && scissor && texture;
+    return buffers && a.strongest == b.strongest && a.state == b.state;
 }
 
 /** The half of a GS row by which the second field of a frame is drawn higher. */
@@ -176,8 +180,8 @@ void Bridge::settle() {
 /** Closes the open pass into the list. A pass that does nothing is dropped. */
 void Bridge::flush_pass() {
     settle();
-    if (pass_.target != MOTECH_GPU_NO_NAME &&
-        (!pass_.draws.empty() || pass_.color || pass_.depth)) {
+    const bool holds_work = !pass_.draws.empty() || pass_.color || pass_.depth;
+    if (pass_.target != MOTECH_GPU_NO_NAME && holds_work) {
         MoTechGpuPassCommand pass{};
         pass.color = pass_.target;
         pass.depth = pass_.target;
@@ -243,7 +247,9 @@ void Bridge::begin_pass(TargetRec &rec) {
 /** Clears the color, the depth or both at the start of a pass on the target. */
 void Bridge::clear(TargetRec &rec, std::optional<uint32_t> color, std::optional<float> depth) {
     begin_pass(rec);
-    const bool late = !pass_.draws.empty() || (color && pass_.color) || (depth && pass_.depth);
+    const bool color_again = color && pass_.color;
+    const bool depth_again = depth && pass_.depth;
+    const bool late = !pass_.draws.empty() || color_again || depth_again;
     if (late) {
         flush_pass();
         begin_pass(rec);
@@ -502,7 +508,8 @@ uint32_t Bridge::copy_of(TargetRec &source, sys::Size region, float &uv_scale) {
     const sys::Size wanted{int(std::max<int64_t>(scale_.edge(region.w), 1)),
                            int(std::max<int64_t>(scale_.edge(region.h), 1))};
     CopyRec &copy = copies_[source.name];
-    if (copy.name != MOTECH_GPU_NO_NAME && (copy.size.w != wanted.w || copy.size.h != wanted.h)) {
+    const bool resized = copy.size.w != wanted.w || copy.size.h != wanted.h;
+    if (copy.name != MOTECH_GPU_NO_NAME && resized) {
         flush_pass();
         list_.destroy_texture(copy.name);
         copy = {};
@@ -550,8 +557,9 @@ bool Bridge::resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler, uint
     int offset = 0;
     TargetRec *source = owner(t.tbp, offset);
     Storage storage = Storage::Full;
-    if (!source || offset != 0 || source->key.base != t.tbp || source->key.width != t.tbw ||
-        !storage_of_texture(t.psm, storage) || storage != source->key.storage) {
+    bool aliased = !source || offset != 0 || source->key.base != t.tbp;
+    aliased = aliased || source->key.width != t.tbw || !storage_of_texture(t.psm, storage);
+    if (aliased || storage != source->key.storage) {
         ++counters.unsupported_texture;
         return false;
     }
@@ -758,8 +766,9 @@ void Bridge::written(int, uint32_t bp, uint32_t bw, sys::Rect rect,
         throw std::invalid_argument("A target upload names no pixels");
     }
     const int top = rect.y + offset;
-    if (bw != rec->key.width || rect.x < 0 || top < 0 ||
-        rect.x + rect.w > int(rec->key.width) * kPixelsPerFbw || top + rect.h > kGsSpanPixels) {
+    const bool misplaced = bw != rec->key.width || rect.x < 0 || top < 0;
+    const bool too_wide = rect.x + rect.w > int(rec->key.width) * kPixelsPerFbw;
+    if (misplaced || too_wide || top + rect.h > kGsSpanPixels) {
         ++counters.unsupported_alias;
         return;
     }
@@ -796,8 +805,9 @@ std::vector<uint32_t> Bridge::needed(int, uint32_t bp, uint32_t bw, sys::Rect re
     const int top = rect.y + offset;
     // A guest read at another width or past the rows the GPU holds is an alias the target cannot
     // answer. It is counted, and local memory keeps what it has.
-    if (bw != rec->key.width || rect.x < 0 || top < 0 ||
-        rect.x + rect.w > int(rec->key.width) * kPixelsPerFbw || top + rect.h > rec->rows) {
+    const bool misplaced = bw != rec->key.width || rect.x < 0 || top < 0;
+    const bool too_wide = rect.x + rect.w > int(rec->key.width) * kPixelsPerFbw;
+    if (misplaced || too_wide || top + rect.h > rec->rows) {
         ++counters.unsupported_alias;
         return {};
     }
@@ -819,9 +829,10 @@ std::vector<uint32_t> Bridge::needed(int, uint32_t bp, uint32_t bw, sys::Rect re
 
 /** Ends the field: names the display target and hands the recorded list to the device queue. */
 bool Bridge::present(const GsDisplay &display, sys::GpuDisplay &out) {
-    const bool in_span = display.x >= 0 && display.y >= 0 && display.width > 0 &&
-                         display.height > 0 && display.width <= kGsSpanPixels &&
-                         display.height <= kGsSpanPixels && display.fbw > 0;
+    const bool placed = display.x >= 0 && display.y >= 0 && display.width > 0;
+    const bool sized =
+        display.height > 0 && display.width <= kGsSpanPixels && display.height <= kGsSpanPixels;
+    const bool in_span = placed && sized && display.fbw > 0;
     if (!in_span) {
         return false;
     }

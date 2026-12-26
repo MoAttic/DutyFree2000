@@ -70,7 +70,8 @@ std::string boot_file_name(const std::string &v) {
         return to_upper_ascii(v);
     }
     size_t start = cd + kCdromPrefix.size();
-    if (start >= v.size() || (v[start] != '\\' && v[start] != '/')) {
+    const auto separator = [](char c) { return c == '\\' || c == '/'; };
+    if (start >= v.size() || !separator(v[start])) {
         return to_upper_ascii(v);
     }
     std::string tail = v.substr(start + 1);
@@ -381,7 +382,8 @@ void IsoReader::visit_record(const uint8_t *rec, const std::string &prefix, int 
         static_cast<uint64_t>(elba) + extent_sectors > sectors_) {
         throw std::runtime_error("Invalid ISO directory record extent");
     }
-    if (nlen == 1 && (rec[kRecNameOffset] == 0 || rec[kRecNameOffset] == 1)) {
+    const bool dot_name = rec[kRecNameOffset] == 0 || rec[kRecNameOffset] == 1;
+    if (nlen == 1 && dot_name) {
         return;
     }
     std::string name(reinterpret_cast<const char *>(rec + kRecNameOffset), nlen);

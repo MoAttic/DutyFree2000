@@ -96,9 +96,11 @@ uint16_t &flashFlags(Call &c, uint32_t info) {
 }
 /** Tells whether a hand of an actor can hold a gun. */
 bool handAble(Call &c, bool right) {
-    return !c.word(c.arg(0) + kActorMovingOffset) ||
-           (right &&
-            !(c.word(c.globals.game_params + kGameParamsFlagsOffset) & kRightHandBlockedFlag));
+    if (!c.word(c.arg(0) + kActorMovingOffset)) {
+        return true;
+    }
+    return right &&
+           !(c.word(c.globals.game_params + kGameParamsFlagsOffset) & kRightHandBlockedFlag);
 }
 /** Tells whether a hand of an actor currently holds a usable gun. */
 bool handActive(Call &c, bool right) {
@@ -377,8 +379,8 @@ void Call::ilinkIsILinkGame() {
 void Call::memdbRestart() {
     auto &s = session();
     bool dynamic = arg(0) - 1 < 2;
-    uint32_t size =
-        dynamic ? (arg(0) == 2 ? kMemdbLargeBytes : kMemdbMediumBytes) : kMemdbStaticBytes;
+    const uint32_t dynamic_size = arg(0) == 2 ? kMemdbLargeBytes : kMemdbMediumBytes;
+    uint32_t size = dynamic ? dynamic_size : kMemdbStaticBytes;
     auto base = dynamic ? word(s.memdbbuffer) : s.dbuf;
     slot(s.buflen) = size;
     slot(s.curbuf) = slot(s.curbufat) = base;

@@ -164,8 +164,8 @@ static bool guest_in_gameplay() {
     const uint32_t pause = menu_read(v.pause_player);
     // game.c: active levels use gamestate 3 and unpaused pauseplayer (-1); 6 and 100..105 are
     // menus/loading/credits.
-    return state == kRunningState && pause >= kPlayerCount && level != kCreditsLevel &&
-           level < kFirstMenuLevel;
+    const bool playing = state == kRunningState && pause >= kPlayerCount && level != kCreditsLevel;
+    return playing && level < kFirstMenuLevel;
 }
 
 /** The tab set that menu/ingame.c keeps per player, with a pending replacement per tab. */
@@ -178,8 +178,10 @@ static_assert(sizeof(PauseTabs) == kPauseTabsBytes);
 /** Builds the return from the options page of the frontend main menu, or nothing. */
 static dfs::renderer::ReturnToParent main_options_page(const MenuSymbols &v) {
     // front.c: only the active base page, with no dialog or scheduled replacement.
-    if (menu_read(v.front) != v.frontdefs || menu_read(v.frontdefs + kPageActiveOffset) != 1 ||
-        menu_read(v.frontdefs + kPageScheduledOffset) || menu_read(v.pages) != v.audio_video) {
+    const bool other_page =
+        menu_read(v.front) != v.frontdefs || menu_read(v.frontdefs + kPageActiveOffset) != 1;
+    if (other_page || menu_read(v.frontdefs + kPageScheduledOffset) ||
+        menu_read(v.pages) != v.audio_video) {
         return {};
     }
     // pageSet writes the current definition. pageOut decrements before reading its parent.
@@ -308,8 +310,8 @@ static std::optional<df::Elf> load_program(const std::string &path, std::span<ui
 
 /** Starts the pad, the memory card, the graphics and the vector unit. */
 static void start_devices(const dfs::sys::Diagnostics &diag) {
-    pad_init(diag.pad_profile.empty() ? nullptr : diag.pad_profile.c_str(),
-             diag.headless ? nullptr : "1");
+    const char *const script = diag.headless ? nullptr : "1";
+    pad_init(diag.pad_profile.empty() ? nullptr : diag.pad_profile.c_str(), script);
     if (!mc_set_dir(diag.memory_card_dir.empty() ? nullptr : diag.memory_card_dir.c_str())) {
         throw std::runtime_error(
             "Cannot mount mc0.ps2. Check the image and directory permissions.");

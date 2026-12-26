@@ -127,7 +127,8 @@ class AudioRing {
     /** Plays frames from the ring, with the ramp of the fade in or out. */
     size_t play(int16_t *dst, size_t want) {
         size_t made = 0;
-        while (made < want && (state_ == State::kPlaying || plain_ + fade_out_ > 0)) {
+        const auto sounding = [&] { return state_ == State::kPlaying || plain_ + fade_out_ > 0; };
+        while (made < want && sounding()) {
             const float level = next_level();
             for (size_t ch = 0; ch < 2; ++ch) {
                 dst[made * 2 + ch] =
@@ -370,7 +371,12 @@ class ReadAhead {
         std::unique_lock<std::mutex> lock(mutex_);
         std::vector<int16_t> chunk;
         for (;;) {
-            changed_.wait(lock, [&] { return stopping_ || (!ended_ && held() < ahead_); });
+            changed_.wait(lock, [&] {
+                if (stopping_) {
+                    return true;
+                }
+                return !ended_ && held() < ahead_;
+            });
             if (stopping_) {
                 return;
             }

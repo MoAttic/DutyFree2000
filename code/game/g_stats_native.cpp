@@ -73,10 +73,12 @@ void Call::StatsKillMade() {
             : nullptr;
     const auto victimIndex = static_cast<uint32_t>(victim);
     const auto killerIndex = static_cast<uint32_t>(killer);
+    const auto victim_pair = from && to ? pairStat(victimIndex, killerIndex, 1) : nullptr;
+    const auto killer_pair = from && to ? pairStat(killerIndex, victimIndex, 0) : nullptr;
     const KillEvent kill = {from,
                             to,
-                            from && to ? pairStat(victimIndex, killerIndex, 1) : nullptr,
-                            from && to ? pairStat(killerIndex, victimIndex, 0) : nullptr,
+                            victim_pair,
+                            killer_pair,
                             gunStat,
                             from && word(arg(1) + kActorModeOffset) == 2,
                             arg(0) == arg(1),
@@ -136,8 +138,8 @@ void Call::StatsCalcMedals() {
         return;
     }
     int n = playerLimit(), players = localPlayers();
-    if (players < 0 || players > kMaxLocalPlayers || players > n ||
-        word(globals.active_chars) > uint32_t(kMedalActorLimit - players)) {
+    const bool miscounted = players < 0 || players > kMaxLocalPlayers || players > n;
+    if (miscounted || word(globals.active_chars) > uint32_t(kMedalActorLimit - players)) {
         runtime->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
         std::abort();
     }

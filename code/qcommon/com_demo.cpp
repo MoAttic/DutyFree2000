@@ -68,7 +68,9 @@ uint32_t DemoLibrary::number_of(std::string_view name) const {
         return 0;
     }
     const char tens = name[stem_.size()], ones = name[stem_.size() + 1];
-    if (tens < '0' || tens > '9' || ones < '0' || ones > '9') {
+    const bool bad_tens = tens < '0' || tens > '9';
+    const bool bad_ones = ones < '0' || ones > '9';
+    if (bad_tens || bad_ones) {
         return 0;
     }
     return uint32_t(tens - '0') * kTen + uint32_t(ones - '0');

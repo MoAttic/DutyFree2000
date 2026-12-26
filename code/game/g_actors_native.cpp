@@ -149,8 +149,10 @@ void original(Call &c, bool floors) {
                (floors ? kFloorsColumnOffset : 0);
     auto geometry = c.word(row), parts = c.word(row + kWordBytes);
     // Floors and walls have opposite store order for aliased output pointers.
-    *c.memory<uint32_t>(c.arg(floors ? 2 : 1)) = floors ? parts : geometry;
-    *c.memory<uint32_t>(c.arg(floors ? 1 : 2)) = floors ? geometry : parts;
+    const auto first = floors ? parts : geometry;
+    const auto second = floors ? geometry : parts;
+    *c.memory<uint32_t>(c.arg(floors ? 2 : 1)) = first;
+    *c.memory<uint32_t>(c.arg(floors ? 1 : 2)) = second;
 }
 } // namespace
 
