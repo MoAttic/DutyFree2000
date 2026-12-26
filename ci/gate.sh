@@ -12,21 +12,33 @@ cd "$ROOT"
 JOBS=${JOBS:-$(nproc)}
 export JOBS
 
+# Run one step between two lines that carry the UTC clock time, the second with the seconds it took.
+step() {
+    local name=$1 began=$SECONDS
+    shift
+    echo "gate step $name start $(date -u +%H:%M:%SZ)"
+    "$@"
+    echo "gate step $name end $(date -u +%H:%M:%SZ) $((SECONDS - began)) s"
+}
+
+package_linux() {
+    local args=() name variable
+    for name in SHIMMY SDL3 MOTECH JOLT OZZ; do
+        variable=DF_${name}_DIR
+        [ -z "${!variable:-}" ] || args+=("-D$variable=${!variable}")
+    done
+    cmake "-DDF_ROOT=$ROOT" -DDF_PLATFORM=linux -DDF_VERSION=0.0.0 "-DDF_JOBS=$JOBS" \
+        "-DDF_OUTPUT=$ROOT/.scratch/dist/DutyFree2000-0.0.0-linux-x86_64-installer.run" \
+        "-DDF_PORTABLE_DIR=$ROOT/.scratch/dist" "-DDF_WORK_DIR=$ROOT/.scratch/pkg-linux" \
+        "-DDF_DEPS_DIR=$ROOT/.scratch/deps" ${args[@]+"${args[@]}"} -P packaging/build.cmake
+}
+
 # llvm-debug is the Clang build and default is the GCC build.
 for preset in sanitize llvm-debug default headless tidy; do
-    ci/ci.sh "$preset"
+    step "$preset" ci/ci.sh "$preset"
     # The guard builds in the headless tree, so it runs before that tree goes.
-    [ "$preset" != headless ] || ci/ci.sh guard
+    [ "$preset" != headless ] || step guard ci/ci.sh guard
     rm -rf ".scratch/$preset"
 done
-
-args=()
-for name in SHIMMY SDL3 MOTECH JOLT OZZ; do
-    variable=DF_${name}_DIR
-    [ -z "${!variable:-}" ] || args+=("-D$variable=${!variable}")
-done
-cmake "-DDF_ROOT=$ROOT" -DDF_PLATFORM=linux -DDF_VERSION=0.0.0 "-DDF_JOBS=$JOBS" \
-    "-DDF_OUTPUT=$ROOT/.scratch/dist/DutyFree2000-0.0.0-linux-x86_64-installer.run" \
-    "-DDF_PORTABLE_DIR=$ROOT/.scratch/dist" "-DDF_WORK_DIR=$ROOT/.scratch/pkg-linux" \
-    "-DDF_DEPS_DIR=$ROOT/.scratch/deps" ${args[@]+"${args[@]}"} -P packaging/build.cmake
+step package package_linux
 echo "Joined gate passed"
