@@ -346,33 +346,42 @@ const char *OptionsMenu::blocked_reason(const OptionsField &field, const TsOptio
     return "";
 }
 
+/** The value one press leads to. A bar or an endless setting stops at its ends, others wrap. */
+static int pressed_value(const OptionsField &field, int current, int direction) {
+    const int64_t next = int64_t{current} + int64_t{direction} * field.step;
+    const bool stops = field.endless || field.slider;
+    if (next > field.max) {
+        return stops ? field.max : field.min;
+    }
+    if (next < field.min) {
+        return stops ? field.min : field.max;
+    }
+    return static_cast<int>(next);
+}
+
+/** The text a row shows for the value of a field. */
+static std::string value_text(const OptionsField &field, int current) {
+    if (field.member == &TsOptions::fov && current == 0) {
+        return "Original";
+    }
+    if (field.member == &TsOptions::render_scale && current == dfs::sys::kRenderScaleAutomatic) {
+        return kAutoText;
+    }
+    if (field.choices.empty()) {
+        return std::to_string(current);
+    }
+    return field.choices[ix(std::clamp(current, 0, int(field.choices.size()) - 1))];
+}
+
 /** Appends the row of a table field: its value text and the action that steps the value. */
 void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &field,
                                 const TsOptions &options) {
     const int current = options.*field.member;
-    auto value = field.choices.empty() ? std::to_string(current)
-                                       : field.choices[static_cast<size_t>(std::clamp(
-                                             current, 0, int(field.choices.size()) - 1))];
-    if (field.member == &TsOptions::fov && current == 0) {
-        value = "Original";
-    }
-    if (field.member == &TsOptions::render_scale && current == dfs::sys::kRenderScaleAutomatic) {
-        value = kAutoText;
-    }
     const char *const why = blocked_reason(field, options);
-    add(rows, field.label, value,
+    add(rows, field.label, value_text(field, current),
         [this, field = &field](int direction) {
             auto next = store_.effective();
-            int &number = next.*field->member;
-            const int64_t stepped = int64_t{number} + int64_t{direction} * field->step;
-            const bool stops = field->endless || field->slider;
-            if (stepped > field->max) {
-                number = stops ? field->max : field->min;
-            } else if (stepped < field->min) {
-                number = stops ? field->min : field->max;
-            } else {
-                number = static_cast<int>(stepped);
-            }
+            next.*field->member = pressed_value(*field, next.*field->member, direction);
             change(next);
         },
         {*why == '\0', true, why});
@@ -410,27 +419,30 @@ void OptionsMenu::reset_enhanced() {
     change(defaults);
 }
 
+/** Moves a player to the next device of the list and takes it from whoever had it. */
+static void give_device(TsOptions &options, int player, int direction, int count) {
+    int &device = options.devices[ix(player)];
+    device = (std::clamp(device + 1, 0, count) + direction + count + 1) % (count + 1) - 1;
+    for (int other = 0; other < kPlayerCount; ++other) {
+        if (other != player && options.devices[ix(other)] == device) {
+            options.devices[ix(other)] = -1;
+        }
+    }
+}
+
 /** Appends the rows that assign a device and a plug state to each player. */
 void OptionsMenu::add_assign_rows(std::vector<Row> &rows, const TsOptions &options) {
     const bool assignable = context_ == OptionsContext::Main;
+    const char *const manual_why = assignable ? "Set Assignment to Manual" : kMainMenuOnly;
     for (int player = 0; player < kPlayerCount; ++player) {
         const std::string number = std::to_string(player + 1);
         add(rows, "Player " + number, device_name(assigned_device(options, player)),
             [this, player](int direction) {
                 auto next = store_.effective();
-                int &device = next.devices[ix(player)];
-                int count = static_cast<int>(devices_.size());
-                device =
-                    (std::clamp(device + 1, 0, count) + direction + count + 1) % (count + 1) - 1;
-                for (int other = 0; other < kPlayerCount; ++other) {
-                    if (other != player && next.devices[ix(other)] == device) {
-                        next.devices[ix(other)] = -1;
-                    }
-                }
+                give_device(next, player, direction, static_cast<int>(devices_.size()));
                 change(next);
             },
-            {assignable && !options.automatic, true,
-             assignable ? "Set Assignment to Manual" : kMainMenuOnly});
+            {assignable && !options.automatic, true, manual_why});
         add(rows, "Player " + number + " plug", options.plugged[ix(player)] ? "On" : "Off",
             [this, player](int) {
                 auto next = store_.effective();

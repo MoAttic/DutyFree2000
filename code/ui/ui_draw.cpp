@@ -81,9 +81,9 @@ constexpr int kCursorBodyFirst = 2;
 constexpr int kCursorBodyLast = 6;
 
 /** A color with its alpha cut to a part of itself. */
-constexpr uint32_t faded(uint32_t rgba, float part) {
+uint32_t faded(uint32_t rgba, float part) {
     const float alpha = static_cast<float>(rgba & kAlphaMask) * std::clamp(part, 0.0f, 1.0f);
-    return (rgba & ~kAlphaMask) | static_cast<uint32_t>(alpha + 0.5f);
+    return (rgba & ~kAlphaMask) | static_cast<uint32_t>(std::lround(alpha));
 }
 
 /** How far the focus flash stands between its low and its high end, 0 to 1. */
