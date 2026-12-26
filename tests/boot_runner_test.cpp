@@ -130,6 +130,10 @@ int main(int argc, char **argv) {
     for (const auto &[data, expected_code] : cases) {
         dfs::test::write_file(prog, data);
         auto r = df::run_process({"env", data_home, home, exe, prog.filename().string()}, work);
+        if (r.exit_code != expected_code) {
+            std::fprintf(stderr, "exit %d, expected %d\n%s", r.exit_code, expected_code,
+                         r.stderr_data.c_str());
+        }
         assert(r.exit_code == expected_code);
         // The engine boots first, and its seed cvar reaches the generator of the guest.
         assert(r.stderr_data.find("rng seed 7\n") != std::string::npos);

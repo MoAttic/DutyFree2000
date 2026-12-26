@@ -125,6 +125,20 @@ bool GameAudio::off(const Switch &entry) const {
     return motech_cvar_find(cvars_, entry.cvar)->value == 0.0f;
 }
 
+/** Why the game holds a row fixed now, empty when it does not. */
+const char *GameAudio::fixed_reason(std::string_view id) const {
+    if (id == MOTECH_CVAR_S_MUSICVOLUME && off(music_)) {
+        return "Turn Music on";
+    }
+    if (id == MOTECH_CVAR_S_SFXVOLUME && off(sound_)) {
+        return "Turn Sound on";
+    }
+    if (id == MOTECH_CVAR_S_VOICEVOLUME) {
+        return "Speech is mixed with effects. Use Sound volume";
+    }
+    return id == MOTECH_CVAR_S_SPATIAL ? "This game plays in stereo" : "";
+}
+
 /** Builds the row of one option. */
 AudioRow GameAudio::row(const char *id) const {
     const MoTechAudioOptionDesc *desc = motech_audio_options_find(table_.get(), id);
@@ -144,15 +158,8 @@ AudioRow GameAudio::row(const char *id) const {
             out.why = "There is nothing else to choose";
         }
     }
-    const std::string_view name = id;
-    if (name == MOTECH_CVAR_S_MUSICVOLUME && off(music_)) {
-        out.why = "Turn Music on";
-    } else if (name == MOTECH_CVAR_S_SFXVOLUME && off(sound_)) {
-        out.why = "Turn Sound on";
-    } else if (name == MOTECH_CVAR_S_VOICEVOLUME) {
-        out.why = "Speech is mixed with effects. Use Sound volume";
-    } else if (name == MOTECH_CVAR_S_SPATIAL) {
-        out.why = "This game plays in stereo";
+    if (const char *why = fixed_reason(id); *why != '\0') {
+        out.why = why;
     }
     out.enabled = *out.why == '\0';
     return out;

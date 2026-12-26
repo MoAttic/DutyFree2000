@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 /** The output backend of the platform and how it is open now. */
@@ -74,6 +75,7 @@ class GameAudio {
     AudioRow row(const char *id) const;
     std::string choice_text(const MoTechAudioOptionDesc &desc, size_t &count) const;
     bool off(const Switch &entry) const;
+    const char *fixed_reason(std::string_view id) const;
 
     MoTechCvarRegistry *cvars_;
     Report report_;

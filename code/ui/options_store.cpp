@@ -10,6 +10,9 @@
 #include <utility>
 
 namespace {
+/** The error of a settings file that will not write. */
+constexpr const char *kCannotSave = "Cannot save config.cfg";
+
 /** One option as a cvar: its name, the text of its value and the reader of that text. The reader
  *  answers false and changes nothing for a text outside the legal values. */
 struct Slot {
@@ -210,7 +213,7 @@ void OptionsStore::open_audio() {
 /** Saves after a change of an audio option, and keeps the first error. */
 std::string OptionsStore::save_audio(std::string error) {
     if (!engine_->save() && error.empty()) {
-        return "Cannot save config.cfg";
+        return kCannotSave;
     }
     return error;
 }
@@ -248,7 +251,7 @@ void OptionsStore::changed(void *user, const MoTechCvar *cvar, const char *) {
     if (!store.audio_->owns(cvar->name)) {
         store.take_live_change();
     } else if (!store.engine_->save()) {
-        store.engine_->print("Cannot save config.cfg");
+        store.engine_->print(kCannotSave);
     }
 }
 
@@ -309,7 +312,7 @@ std::string OptionsStore::commit(const TsOptions &next) {
         if (restore_) {
             restore_(effective_);
         }
-        return "Cannot save config.cfg";
+        return kCannotSave;
     }
     effective_ = next;
     return {};
