@@ -89,14 +89,17 @@ bool used(const std::vector<Listed> &listed, const std::string &key) {
                        [&](const Listed &one) { return one.key == key; });
 }
 
-/** Lists the default device and then every output the system names now. */
+/** Lists the default device and then every output the system names now. A process without a
+ *  window or an open output, such as the settings read of the boot, gets the default alone and
+ *  starts no sound system for it. */
 const std::vector<Listed> &listed() {
     Output &out = output();
     if (!out.stale) {
         return out.listed;
     }
     out.listed = {{SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, kDefaultDevice}};
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+    const bool hosted = SDL_WasInit(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0;
+    if (hosted && SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         int count = 0;
         SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&count);
         for (int i = 0; ids != nullptr && i < count; ++i) {
@@ -110,7 +113,7 @@ const std::vector<Listed> &listed() {
         SDL_free(ids);
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
     }
-    out.stale = false;
+    out.stale = !hosted;
     return out.listed;
 }
 

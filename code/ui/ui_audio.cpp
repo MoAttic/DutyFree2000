@@ -49,6 +49,14 @@ std::string error_text(const char *id, int status) {
     }
     return std::string(label_of(id)) + " cannot change: " + motech_status_name(status);
 }
+/** A cvar that the table declared. Throws when the registry has none of the name. */
+const MoTechCvar &declared(const MoTechCvarRegistry *cvars, const char *name) {
+    const MoTechCvar *cvar = motech_cvar_find(cvars, name);
+    if (cvar == nullptr) {
+        throw std::logic_error(std::string("No audio cvar is named ") + name);
+    }
+    return *cvar;
+}
 } // namespace
 
 GameAudio::GameAudio(MoTechCvarRegistry *cvars, const AudioHost &host, bool focused, Report report)
@@ -80,7 +88,7 @@ void GameAudio::add_switch(Switch &entry) {
     desc.user = &entry;
     desc.toggle.get = [](void *user) {
         const auto &self = *static_cast<const Switch *>(user);
-        return motech_cvar_find(self.cvars, self.cvar)->value != 0.0f;
+        return declared(self.cvars, self.cvar).value != 0.0f;
     };
     desc.toggle.set = [](void *user, bool on) {
         const auto &self = *static_cast<const Switch *>(user);
@@ -107,13 +115,13 @@ void GameAudio::refused(void *user, const char *id, const char *text, int status
 std::string GameAudio::choice_text(const MoTechAudioOptionDesc &desc, size_t &count) const {
     count = desc.choice.count(desc.user);
     if (std::strcmp(desc.id, MOTECH_CVAR_S_DEVICE) == 0) {
-        const MoTechCvar *saved = motech_cvar_find(cvars_, MOTECH_CVAR_S_DEVICE);
+        const char *saved = declared(cvars_, MOTECH_CVAR_S_DEVICE).string;
         bool listed = false;
         for (size_t i = 0; i < count; ++i) {
-            listed = listed || std::strcmp(desc.choice.key(desc.user, i), saved->string) == 0;
+            listed = listed || std::strcmp(desc.choice.key(desc.user, i), saved) == 0;
         }
         if (!listed) {
-            return std::string(saved->string) + ", not connected";
+            return std::string(saved) + ", not connected";
         }
     }
     const size_t at = desc.choice.get(desc.user);
@@ -122,7 +130,7 @@ std::string GameAudio::choice_text(const MoTechAudioOptionDesc &desc, size_t &co
 
 /** True while a switch of the game is off. */
 bool GameAudio::off(const Switch &entry) const {
-    return motech_cvar_find(cvars_, entry.cvar)->value == 0.0f;
+    return declared(cvars_, entry.cvar).value == 0.0f;
 }
 
 /** Why the game holds a row fixed now, empty when it does not. */
@@ -197,7 +205,7 @@ std::string GameAudio::focus(bool focused) {
 bool GameAudio::owns(const char *cvar) const {
     for (size_t i = 0; i < motech_audio_options_count(table_.get()); ++i) {
         const MoTechAudioOptionDesc *desc = motech_audio_options_at(table_.get(), i);
-        if (desc->cvar != nullptr && std::strcmp(desc->cvar, cvar) == 0) {
+        if (desc != nullptr && desc->cvar != nullptr && std::strcmp(desc->cvar, cvar) == 0) {
             return true;
         }
     }
