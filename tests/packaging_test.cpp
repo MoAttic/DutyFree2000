@@ -304,8 +304,8 @@ int main(int argc, char **argv) {
             for (auto flags : {"CMAKE_C_FLAGS_DEBUG", "CMAKE_CXX_FLAGS_DEBUG"})
                 assert(preset.at("cacheVariables").at(flags) == "-gline-tables-only");
     }
-    for (const char *needle : {"df_prune_tree(\"${work_dir}/runtime\"",
-                               "file(REMOVE_RECURSE \"${work_dir}/setup\")"})
+    for (const char *needle :
+         {"df_prune_tree(\"${work_dir}/runtime\"", "file(REMOVE_RECURSE \"${work_dir}/setup\")"})
         assert(build_cmake.find(needle) != std::string::npos);
     const auto gate = read_str(root / "ci/gate.sh");
     for (const char *needle : {"sanitize llvm-debug default headless tidy",
