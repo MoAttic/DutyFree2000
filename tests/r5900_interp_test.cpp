@@ -4,6 +4,7 @@
 #include "qcommon/com_pack.h"
 #include "shim.h"
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <fstream>
 #include <stdexcept>
@@ -173,6 +174,15 @@ int main() {
     c.vu0_vf[2] = _mm_set1_ps(3);
     run({r(18, 24, 2, 1, 3, 40), r(18, 31, 2, 1, 4, 42), ret, 0});
     assert(c.vu0_vf[3][0] == 5 && c.vu0_vf[3][1] == 0 && c.vu0_vf[4][3] == 6);
+    // COP1 and VU0 run on the PS2 float unit: no infinity from a zero divisor, and a chopped sum.
+    c.f[1] = 1;
+    c.f[2] = 0;
+    run({r(17, 16, 2, 1, 3, 3), ret, 0});
+    assert(std::bit_cast<U>(c.f[3]) == 0x7F7FFFFF);
+    c.vu0_vf[1] = _mm_set1_ps(1);
+    c.vu0_vf[2] = _mm_set1_ps(0x1.8p-24f);
+    run({r(18, 31, 2, 1, 3, 40), ret, 0});
+    assert(c.vu0_vf[3][0] == 1);
 
     // JAL reaches the actual native PowerOf2 with an argument set in the delay slot.
     assert(game_register_native_promotions("us-2.0"));

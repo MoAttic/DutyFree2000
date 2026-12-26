@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_r5900_interp.h"
-#include <algorithm>
+#include "vu/ps2_float.h"
 #include <bit>
-#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 extern "C" {
@@ -378,7 +377,6 @@ constexpr u32 kStatusEie = 0x10000u, kStatusErl = 4u, kStatusExl = 2u;
 
 // Coprocessor 1.
 constexpr u32 kFcr31Reg = 31, kFcr0Revision = 0x2e00;
-constexpr float kInt32LimitF = 2147483648.f;
 
 // MMI shapes.
 constexpr u32 kMmiBankBit = 32, kMmiGroupShift = 5, kMmiGroupStride = 32;
@@ -721,22 +719,21 @@ struct Cpu {
             unsupported();
         }
     }
-    static i32 truncate(float x) {
-        if (x >= kInt32LimitF) {
-            return INT32_MAX;
-        }
-        if (!(x > -kInt32LimitF)) {
-            return INT32_MIN;
-        }
-        return i32(x);
+    /** The register word of a float register, which the guest holds bit for bit. */
+    static u32 bits(float x) {
+        return std::bit_cast<u32>(x);
+    }
+    /** Stores a register word into a float register. */
+    static void set(float &to, u32 word) {
+        to = std::bit_cast<float>(word);
     }
     void cop1() {
         constexpr u32 condition = 1 << 23;
-        float x = c.f[d], y = c.f[t];
+        const u32 x = bits(c.f[d]), y = bits(c.f[t]), acc = bits(c.f_acc);
         auto &z = c.f[h];
         switch (s) {
         case kCop1Mfc1:
-            word(t, std::bit_cast<u32>(x));
+            word(t, x);
             return;
         case kCop1Cfc1:
             word(t, d == kFcr31Reg ? c.fcr31 : kFcr0Revision);
@@ -756,7 +753,7 @@ struct Cpu {
             if (f != kCop1CvtS) {
                 unsupported();
             }
-            z = float(std::bit_cast<i32>(x));
+            set(z, ps2fp::itof(x, 0));
             return;
         case kCop1Single:
             break;
@@ -765,61 +762,61 @@ struct Cpu {
         }
         switch (f) {
         case kCop1Add:
-            z = x + y;
+            set(z, ps2fp::add(x, y));
             break;
         case kCop1Sub:
-            z = x - y;
+            set(z, ps2fp::sub(x, y));
             break;
         case kCop1Mul:
-            z = x * y;
+            set(z, ps2fp::mul(x, y));
             break;
         case kCop1Div:
-            z = x / y;
+            set(z, ps2fp::div(x, y));
             break;
         case kCop1Sqrt:
-            z = std::sqrt(std::abs(y));
+            set(z, ps2fp::sqrt(y));
             break;
         case kCop1Abs:
-            z = std::abs(x);
+            set(z, x & ps2fp::kMagnitude);
             break;
         case kCop1Mov:
-            z = x;
+            set(z, x);
             break;
         case kCop1Neg:
-            z = -x;
+            set(z, x ^ ps2fp::kSign);
             break;
         case kCop1Rsqrt:
-            z = x / std::sqrt(std::abs(y));
+            set(z, ps2fp::rsqrt(x, y));
             break;
         case kCop1Adda:
-            c.f_acc = x + y;
+            set(c.f_acc, ps2fp::add(x, y));
             break;
         case kCop1Suba:
-            c.f_acc = x - y;
+            set(c.f_acc, ps2fp::sub(x, y));
             break;
         case kCop1Mula:
-            c.f_acc = x * y;
+            set(c.f_acc, ps2fp::mul(x, y));
             break;
         case kCop1Madd:
-            z = c.f_acc + x * y;
+            set(z, ps2fp::madd(acc, x, y));
             break;
         case kCop1Msub:
-            z = c.f_acc - x * y;
+            set(z, ps2fp::msub(acc, x, y));
             break;
         case kCop1Madda:
-            c.f_acc += x * y;
+            set(c.f_acc, ps2fp::madd(acc, x, y));
             break;
         case kCop1Msuba:
-            c.f_acc -= x * y;
+            set(c.f_acc, ps2fp::msub(acc, x, y));
             break;
         case kCop1CvtW:
-            z = std::bit_cast<float>(truncate(x));
+            set(z, ps2fp::ftoi(x, 0));
             break;
         case kCop1Max:
-            z = std::max(x, y);
+            set(z, ps2fp::max(x, y));
             break;
         case kCop1Min:
-            z = std::min(x, y);
+            set(z, ps2fp::min(x, y));
             break;
         case kCop1CompareFalse:
         case kCop1CompareEq:
@@ -833,14 +830,14 @@ struct Cpu {
         }
     }
     /** Evaluates the compare of the current COP1 instruction. The false compare never holds. */
-    bool fpCompare(float x, float y) const {
+    bool fpCompare(u32 x, u32 y) const {
         switch (f) {
         case kCop1CompareEq:
-            return x == y;
+            return ps2fp::equal(x, y);
         case kCop1CompareLt:
-            return x < y;
+            return ps2fp::less(x, y);
         case kCop1CompareLe:
-            return x <= y;
+            return !ps2fp::less(y, x);
         default:
             return false;
         }
@@ -1247,16 +1244,16 @@ struct Cpu {
     }
     /** Runs the divide unit operations of the special group. */
     void cop2Divide(const VuOp &o) {
-        auto a = o.x[s & kBcMask], b = o.y[(s >> 2) & kBcMask];
+        const u32 a = bits(o.x[s & kBcMask]), b = bits(o.y[(s >> 2) & kBcMask]);
         switch (o.op) {
         case kSopDiv:
-            c.vu0_q = a / b;
+            set(c.vu0_q, ps2fp::div(a, b));
             break;
         case kSopSqrt:
-            c.vu0_q = std::sqrt(std::abs(b));
+            set(c.vu0_q, ps2fp::sqrt(b));
             break;
         case kSopRsqrt:
-            c.vu0_q = a / std::sqrt(std::abs(b));
+            set(c.vu0_q, ps2fp::rsqrt(a, b));
             break;
         default:
             break;
@@ -1265,11 +1262,12 @@ struct Cpu {
     /** Builds the clipping flags of a point against the guard band and shifts them in. */
     void cop2Clip(const VuOp &o) {
         unsigned clip = 0;
+        const u32 w_abs = bits(o.y[kLaneW]) & ps2fp::kMagnitude;
         for (u32 i = 0; i < kXyzLanes; i++) {
-            if (o.x[i] > std::abs(o.y[kLaneW])) {
+            if (ps2fp::less(w_abs, bits(o.x[i]))) {
                 clip |= 1u << (2 * i);
             }
-            if (o.x[i] < -std::abs(o.y[kLaneW])) {
+            if (ps2fp::less(bits(o.x[i]), w_abs | ps2fp::kSign)) {
                 clip |= 2u << (2 * i);
             }
         }
@@ -1325,29 +1323,38 @@ struct Cpu {
         }
         return o.y;
     }
-    /** Applies the arithmetic of a vector operation to its operands. */
-    __m128 cop2Arithmetic(const VuOp &o, __m128 vb) const {
-        const unsigned op = o.op;
-        const __m128 x = o.x;
+    /** Applies the arithmetic of a vector operation to one lane of its operands. */
+    static u32 cop2Word(unsigned op, u32 x, u32 y, u32 acc) {
         if (op < kVopSubBc || op == kVopAddq || op == kVopAddi || op == kVopAdd) {
-            return _mm_add_ps(x, vb);
+            return ps2fp::add(x, y);
         }
         if (op < kVopMaddBc || op == kVopSubq || op == kVopSubi || op == kVopSub) {
-            return _mm_sub_ps(x, vb);
+            return ps2fp::sub(x, y);
         }
         if (op < kVopMsubBc || op == kVopMaddq || op == kVopMaddi || op == kVopMadd) {
-            return _mm_add_ps(c.vu0_acc, _mm_mul_ps(x, vb));
+            return ps2fp::madd(acc, x, y);
         }
         if (op < kVopMaxBc || op == kVopMsubq || op == kVopMsubi || op == kVopMsub) {
-            return _mm_sub_ps(c.vu0_acc, _mm_mul_ps(x, vb));
+            return ps2fp::msub(acc, x, y);
         }
         if (op < kVopMinBc || op == kVopMaxi || op == kVopMax) {
-            return _mm_blendv_ps(x, vb, _mm_cmplt_ps(x, vb));
+            return ps2fp::max(x, y);
         }
         if (op < kVopMulBc || op == kVopMinii || op == kVopMini) {
-            return _mm_blendv_ps(x, vb, _mm_cmplt_ps(vb, x));
+            return ps2fp::min(x, y);
         }
-        return _mm_mul_ps(x, vb);
+        return ps2fp::mul(x, y);
+    }
+    /** Applies the arithmetic of a vector operation to its operands. */
+    __m128 cop2Arithmetic(const VuOp &o, __m128 vb) const {
+        alignas(kQuadWidth) u32 x[kVecLanes], y[kVecLanes], acc[kVecLanes];
+        _mm_store_si128(reinterpret_cast<__m128i *>(x), _mm_castps_si128(o.x));
+        _mm_store_si128(reinterpret_cast<__m128i *>(y), _mm_castps_si128(vb));
+        _mm_store_si128(reinterpret_cast<__m128i *>(acc), _mm_castps_si128(c.vu0_acc));
+        for (unsigned i = 0; i < kVecLanes; i++) {
+            x[i] = cop2Word(o.op, x[i], y[i], acc[i]);
+        }
+        return _mm_castsi128_ps(_mm_load_si128(reinterpret_cast<const __m128i *>(x)));
     }
     /** Merges a result into the old register value on the lanes the destination mask selects. */
     static __m128 cop2Merge(__m128 old, __m128 vres, unsigned mask) {
@@ -1376,13 +1383,13 @@ struct Cpu {
     float cop2Lane(const VuOp &o, unsigned i) {
         const float a = o.x[i];
         if (o.special && o.op >= kSopItof0 && o.op <= kSopFtoi15) {
-            constexpr int bits[] = {0, 4, 12, 15};
-            float scale = float(1 << bits[o.op & kBcMask]);
-            return o.op < kSopFtoi0 ? float(std::bit_cast<i32>(a)) / scale
-                                    : std::bit_cast<float>(truncate(a * scale));
+            constexpr int fraction[] = {0, 4, 12, 15};
+            const int shift = fraction[o.op & kBcMask];
+            return std::bit_cast<float>(o.op < kSopFtoi0 ? ps2fp::itof(bits(a), shift)
+                                                         : ps2fp::ftoi(bits(a), shift));
         }
         if (o.special && o.op == kSopAbs) {
-            return std::abs(a);
+            return std::bit_cast<float>(bits(a) & ps2fp::kMagnitude);
         }
         if (o.op == kSopMove || o.op == kSopMr32) {
             return o.x[(i + (o.op == kSopMr32)) & kBcMask];
@@ -1391,8 +1398,9 @@ struct Cpu {
             return std::bit_cast<float>(i32(int16_t(c.vi[d & kViMask])));
         }
         if (o.op == kSopOpmula) {
-            float p = o.x[(i + 1) % kXyzLanes] * o.y[(i + 2) % kXyzLanes];
-            return o.acc ? p : c.vu0_acc[i] - p;
+            const u32 x = bits(o.x[(i + 1) % kXyzLanes]), y = bits(o.y[(i + 2) % kXyzLanes]);
+            return std::bit_cast<float>(o.acc ? ps2fp::mul(x, y)
+                                              : ps2fp::msub(bits(c.vu0_acc[i]), x, y));
         }
         unsupported();
     }
