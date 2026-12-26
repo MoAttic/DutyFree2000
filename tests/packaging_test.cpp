@@ -302,7 +302,7 @@ int main(int argc, char **argv) {
                    "${sourceDir}/.scratch/deps");
         if (preset.at("name") == "sanitize")
             for (auto flags : {"CMAKE_C_FLAGS_DEBUG", "CMAKE_CXX_FLAGS_DEBUG"})
-                assert(preset.at("cacheVariables").at(flags) == "-gline-tables-only");
+                assert(preset.at("cacheVariables").at(flags) == "-gline-tables-only -O1");
     }
     for (const char *needle :
          {"df_prune_tree(\"${work_dir}/runtime\"", "file(REMOVE_RECURSE \"${work_dir}/setup\")"})
