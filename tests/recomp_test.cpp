@@ -102,9 +102,9 @@ int main() {
         };
         assert(refuses(mock_git, "Unexpected edits"));
         assert(read_file(repo / last) == "local edit");
-        assert(refuses([](const fs::path &,
-                          const std::vector<std::string> &) { return std::string("other"); },
-                       "Wrong PS2Recomp revision"));
+        assert(refuses(
+            [](const fs::path &, const std::vector<std::string> &) { return std::string("other"); },
+            "Wrong PS2Recomp revision"));
         assert(refuses(
             [&](const fs::path &root, const std::vector<std::string> &args) {
                 return args.back() == "HEAD:" + last ? std::string("changed")

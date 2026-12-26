@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* The generated sources exist only after a build from a disc. This test compiles the branch calls
- * they hold against ps2_runtime.h, and ties those calls to the format texts of the emitter patch. */
+ * they hold against ps2_runtime.h, and ties those calls to the format texts of the emitter patch.
+ */
 #include "df_recomp.h"
 #include "fakes/scratch_folder.h"
 #include "native_table.h"
@@ -59,8 +60,8 @@ std::string render(const std::string &format, const std::vector<std::string> &va
 
 int main(int argc, char **argv) {
     assert(argc == 2);
-    const std::string fixture = dfs::test::read_file(std::filesystem::path(argv[1]) /
-                                                     "tests/generated_branches.inc");
+    const std::string fixture =
+        dfs::test::read_file(std::filesystem::path(argv[1]) / "tests/generated_branches.inc");
     const std::string taken = literal_text(df::kBranchEdits[0].to);
     /* A hexadecimal field takes its digits only, because the format holds the 0x. */
     const std::vector<std::vector<std::string>> calls = {

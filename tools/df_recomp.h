@@ -31,8 +31,8 @@ struct RecompPatch {
 inline constexpr RecompEdit kStubEdits[] = {
     {"return ps2_runtime_calls::isStubName(function.name);", "return false;"}};
 
-/* The emitter writes each branch with the one PS2Runtime::GuestBranch argument of ps2_runtime.h. The
- * first edit is the format text of every taken branch, the other two are the return trace. */
+/* The emitter writes each branch with the one PS2Runtime::GuestBranch argument of ps2_runtime.h.
+ * The first edit is the format text of every taken branch, the other two are the return trace. */
 inline constexpr RecompEdit kBranchEdits[] = {
     {"\"{}if (!runtime->dispatchGuestBranch(rdram, ctx, {}, 0x{:X}u, 0x{:X}u, "
      "PS2Runtime::GuestBranchKind::{}, \\\"{}\\\")) {{\\n\",",
