@@ -27,6 +27,8 @@ constexpr int kRates[] = {61, 144, 240, 500, 984, 1000, 1337, 2000};
 constexpr uint64_t kGuardNs = 500000, kLateNs = 50000, kDrawNs = 100000;
 /** A draw that is slower than the period of a high rate. */
 constexpr uint64_t kSlowDrawNs = 3000000;
+/** The slice the guest kernel waits in while it looks for interrupts. */
+constexpr uint64_t kSliceNs = 1000000;
 /** Ticks of one rate case, one second of NTSC fields. */
 constexpr uint64_t kTicks = 60;
 
@@ -52,14 +54,26 @@ struct FakeClock {
     uint64_t now = 0, late = 0, cost = 0;
     std::vector<uint64_t> drawn;
     std::vector<double> alphas;
-    int run(const sys::IdleSchedule &plan) {
+    int run(const sys::IdleSchedule &plan, uint64_t &slot) {
         return sys::present_between(
-            plan, now, [this](uint64_t until) { return now = std::max(now, until) + late; },
+            plan, slot, [this](uint64_t until) { return now = std::max(now, until) + late; },
             [this](double alpha) {
                 drawn.push_back(now);
                 alphas.push_back(alpha);
                 return now += cost;
             });
+    }
+    /** Waits for the end of the tick as the guest kernel does, one slice at a time. */
+    int tick(uint64_t start, int hz) {
+        const uint64_t end = start + sys::kNtscFieldNs;
+        uint64_t slot = start;
+        int shown = 0;
+        for (now = start; now < end;) {
+            const uint64_t until = std::min(end, now + kSliceNs);
+            shown += run({until, start, sys::kNtscFieldNs, hz, kGuardNs}, slot);
+            now = std::max(now, until);
+        }
+        return shown;
     }
 };
 
@@ -76,8 +90,8 @@ void rate_limits() {
     CHECK(sys::unlocked_present_hz(true, fixed, 60) == 0);
 }
 
-/** Every period that fits a tick is presented, though each wake is late and each draw takes time.
- */
+/** Every period that fits a tick is presented, though the guest waits in slices shorter than the
+ *  period, each wake is late and each draw takes time. */
 void cadence_holds() {
     for (const int hz : kRates) {
         const uint64_t period = sys::kNsPerSecond / uint64_t(hz);
@@ -87,9 +101,7 @@ void cadence_holds() {
         clock.cost = kDrawNs;
         uint64_t shown = 0;
         for (uint64_t tick = 0; tick < kTicks; ++tick) {
-            clock.now = tick * sys::kNtscFieldNs;
-            shown += uint64_t(
-                clock.run({(tick + 1) * sys::kNtscFieldNs, sys::kNtscFieldNs, hz, kGuardNs}));
+            shown += uint64_t(clock.tick(tick * sys::kNtscFieldNs, hz));
         }
         CHECK(shown == per_tick * kTicks);
         CHECK(std::all_of(clock.alphas.begin(), clock.alphas.end(),
@@ -97,20 +109,21 @@ void cadence_holds() {
     }
 }
 
-/** A draw slower than the period runs back to back and still ends at the deadline. A stall is made
- *  up by one present and never by a burst. A tick that is over shows nothing. */
+/** A draw slower than the period runs back to back and ends with the tick. A stall is made up by
+ *  one present and never by a burst. A wait that ends before the next slot shows nothing. */
 void slow_and_late_hosts() {
     constexpr uint64_t period = sys::kNsPerSecond / 2000, stall = 5000000, cost = period / 10;
-    const sys::IdleSchedule plan{sys::kNtscFieldNs, sys::kNtscFieldNs, 2000, kGuardNs};
+    const sys::IdleSchedule plan{sys::kNtscFieldNs, 0, sys::kNtscFieldNs, 2000, kGuardNs};
     FakeClock slow;
     slow.cost = kSlowDrawNs;
-    const int shown = slow.run(plan);
+    uint64_t slot = 0;
+    const int shown = slow.run(plan, slot);
     CHECK(shown >= 5 && shown <= 6);
 
-    uint64_t now = 0;
+    uint64_t now = 0, late_slot = 0;
     std::vector<uint64_t> drawn;
     (void)sys::present_between(
-        plan, 0,
+        plan, late_slot,
         [&](uint64_t until) {
             now = std::max(now, until) + (drawn.empty() ? stall : 0);
             return now;
@@ -125,9 +138,9 @@ void slow_and_late_hosts() {
     }
     CHECK(drawn.size() > 1 && close <= 1);
 
-    FakeClock over;
-    over.now = plan.deadline_ns;
-    CHECK(over.run(plan) == 0);
+    FakeClock early;
+    uint64_t early_slot = 0;
+    CHECK(early.run({period, 0, sys::kNtscFieldNs, 2000, kGuardNs}, early_slot) == 0);
 }
 
 /** The gameplay pacer takes any cap, and one above the highest rate counts as that rate. */

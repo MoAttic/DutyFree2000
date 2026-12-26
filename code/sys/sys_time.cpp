@@ -148,24 +148,24 @@ uint64_t next_extra_present_ns(uint64_t tick_start, uint64_t tick_ns, uint64_t l
     return end > guard_ns && next < end - guard_ns ? next : 0;
 }
 
-/** See the header: the extra presents of one tick on their own cadence. */
-int present_between(const IdleSchedule &plan, uint64_t now_ns,
+/** See the header: the extra presents of one wait, on the cadence of the tick. */
+int present_between(const IdleSchedule &plan, uint64_t &last_ns,
                     const std::function<uint64_t(uint64_t)> &wait,
                     const std::function<uint64_t(double)> &draw) {
     int count = 0;
-    const uint64_t tick_start =
-        plan.deadline_ns > plan.tick_ns ? plan.deadline_ns - plan.tick_ns : 0;
-    uint64_t last = now_ns;
-    while (const uint64_t next = next_extra_present_ns(tick_start, plan.tick_ns, last,
+    while (const uint64_t next = next_extra_present_ns(plan.tick_start_ns, plan.tick_ns, last_ns,
                                                        plan.present_hz, plan.guard_ns)) {
-        const uint64_t at = wait(next);
-        const uint64_t done = draw(alpha_within(at, tick_start, plan.tick_ns));
-        ++count;
-        if (done >= plan.deadline_ns) {
+        if (next >= plan.until_ns) {
             break;
         }
+        const uint64_t at = wait(next);
+        const uint64_t done = draw(alpha_within(at, plan.tick_start_ns, plan.tick_ns));
+        ++count;
         const uint64_t period = kNsPerSecond / uint64_t(plan.present_hz);
-        last = std::max(next, done > period ? done - period : 0);
+        last_ns = std::max(next, done > period ? done - period : 0);
+        if (done >= plan.until_ns) {
+            break;
+        }
     }
     return count;
 }

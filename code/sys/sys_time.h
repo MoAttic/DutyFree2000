@@ -166,19 +166,22 @@ int unlocked_present_hz(bool unlock, int cap_policy, int cap_hz);
 uint64_t next_extra_present_ns(uint64_t tick_start_ns, uint64_t tick_ns, uint64_t last_present_ns,
                                int present_hz, uint64_t guard_ns);
 
-/** The plan of the extra presents inside one guest tick. */
+/** The plan of the extra presents of one wait inside a guest tick. The guest waits for a tick in
+ *  short slices, so the end of a wait and the end of the tick are two different times. */
 struct IdleSchedule {
-    uint64_t deadline_ns;
+    uint64_t until_ns;      /**< The wait ends here, and no present starts at or after it. */
+    uint64_t tick_start_ns; /**< When the picture of the tick was shown. */
     uint64_t tick_ns;
     int present_hz;
     uint64_t guard_ns;
 };
-/** Presents again until the deadline of the plan, as often as its rate allows. now_ns is the time
- *  of the last present. Wait sleeps until a time and returns the time it woke. Draw presents the
- *  picture at an alpha inside the tick and returns the time after it. Each present is timed from
- *  the slot of the one before, so the cost of a draw and a late wake do not add up, and a host that
- *  falls behind makes up one present at most. Returns the count of presents. */
-int present_between(const IdleSchedule &plan, uint64_t now_ns,
+/** Presents again until the wait of the plan ends, as often as its rate allows inside its tick.
+ *  last_ns is the slot of the last present, which the caller keeps from one wait to the next. Wait
+ *  sleeps until a time and returns the time it woke. Draw presents the picture at an alpha inside
+ *  the tick and returns the time after it. Each present is timed from the slot of the one before,
+ * so the cost of a draw and a late wake do not add up, and a host that falls behind makes up one
+ *  present at most. Returns the count of presents. */
+int present_between(const IdleSchedule &plan, uint64_t &last_ns,
                     const std::function<uint64_t(uint64_t until_ns)> &wait,
                     const std::function<uint64_t(double alpha)> &draw);
 

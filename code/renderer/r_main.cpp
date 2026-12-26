@@ -53,6 +53,8 @@ struct Session {
     sys::Size automatic{};
     sys::Size held_size{};
     sys::GpuDisplay held_display{};
+    uint64_t held_at_ns{};   /**< When the held frame was shown. */
+    uint64_t held_slot_ns{}; /**< The slot of its last extra present. */
     PadMemory pad;
 };
 
@@ -550,13 +552,14 @@ void remember_held(Session &s, Frame frame, const TsOptions &options) {
     if (options.unlock) {
         s.held_display = frame.display;
         s.held_size = frame.size;
+        s.held_at_ns = s.held_slot_ns = sys::monotonic_ns();
     } else {
         s.held_size = {};
     }
 }
 
 /** The guest idle: shows the held frame again at the unlocked rate until the next field. */
-void idle_present(uint64_t deadline_ns) {
+void idle_present(uint64_t until_ns) {
     Session &s = session();
     if (!s.store || menu_open(s) || s.held_size.w <= 0) {
         return;
@@ -568,9 +571,9 @@ void idle_present(uint64_t deadline_ns) {
         return;
     }
     const uint64_t tick = s.host.version == kPalVersion ? sys::kPalFieldNs : sys::kNtscFieldNs;
-    const sys::IdleSchedule plan{deadline_ns, tick, hz, host_idle_guard(options, hz)};
+    const sys::IdleSchedule plan{until_ns, s.held_at_ns, tick, hz, host_idle_guard(options, hz)};
     sys::present_between(
-        plan, sys::monotonic_ns(),
+        plan, s.held_slot_ns,
         [](uint64_t until_ns) {
             sys::sleep_until(until_ns);
             return sys::monotonic_ns();
