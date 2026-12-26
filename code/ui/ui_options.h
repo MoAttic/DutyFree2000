@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 /**
- * The options menu model. It stages edits of the canonical options, builds the rows of each page
- * and asks the settings store to apply what the player confirms. The field table below is the one
+ * The options menu model. It builds the rows of each page and asks the settings store to apply
+ * each change at once, so nothing is ever pending. The field table below is the one
  * list of every runtime switch, so the menu, the cvars and the diagnostics all read it.
  */
 #include "client/in_public.h"
+#include "motech/ui.h"
 #include "sys/sys_diagnostics.h"
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <optional>
 #include <string>
 #include <vector>
 
-/** Where the menu was opened from, which decides its style and which rows are editable. */
+/** Where the menu was opened from, which decides its backdrop and which rows are editable. */
 enum class OptionsContext { Unavailable, Main, Pause };
 /** The kind of host the menu runs on. Mobile builds run full screen always, so the Display Mode row
  *  with Windowed and Fullscreen stays hidden. */
@@ -41,6 +41,8 @@ struct TsOptions : InputOptions {
     int diag_gs_display_log{}, diag_cd_log{}, diag_rpc_log{}, diag_sound_log{}, diag_pad_debug{};
     int diag_audio_stats{}, diag_vu1_interpret_only{};
     int diag_checkpoint_limit{}, diag_native_promote{};
+    /** Shows the Developer page. */
+    int diag_developer{};
     /** The seed of the run in decimal digits, 0 for a new one each time. */
     std::string rng_seed = "0";
     std::string diag_capture_dir, diag_gs_log, diag_call_trace, diag_audio_dump;
@@ -61,6 +63,8 @@ struct OptionsField {
     /** The setting has no highest value a player could step over, so the menu stops at both ends.
      */
     bool endless = false;
+    /** The menu shows a bar beside the number. */
+    bool slider = false;
 };
 /** One text setting that the menu cannot edit. The console and the settings file set it. */
 struct OptionsText {
@@ -77,11 +81,15 @@ const std::array<const char *, kBindableActions> &options_actions();
 /** Converts the staged developer switches into the diagnostics the kernel and shims read. */
 dfs::sys::Diagnostics diagnostics_of(const TsOptions &options);
 
-/** The colours and layout of the panel for one context. */
-struct OptionsStyle {
-    uint32_t panel, accent;
-    bool full_screen;
-};
+/** The question a zoombox asks over the page. */
+enum class OptionsBox { None, Quit, Reset, Picture };
+/** How long a new picture waits for an answer before the old one returns, in seconds. */
+constexpr double kPictureSeconds = 15.0;
+/** The longest a focus move, a page change or the opening of the menu takes, in seconds. */
+constexpr double kOptionsPageSeconds = 0.05;
+/** How long a zoombox takes to grow, in seconds. */
+constexpr double kOptionsBoxSeconds = 10.0 / 60.0;
+
 /** The store the menu reads the effective options from and sends confirmed changes to. */
 struct OptionsSettings {
     virtual const TsOptions &effective() const = 0;
@@ -89,7 +97,7 @@ struct OptionsSettings {
     virtual ~OptionsSettings() = default;
 };
 
-/** The staged options menu with its page path, selection and binding capture. */
+/** The options menu with its page path, selection, zoombox, motion and binding capture. */
 class OptionsMenu : public PointerMenu {
   public:
     explicit OptionsMenu(OptionsSettings &store, OptionsPlatform platform = host_options_platform())
@@ -100,21 +108,36 @@ class OptionsMenu : public PointerMenu {
     bool open() const {
         return open_;
     }
+    OptionsContext context() const {
+        return context_;
+    }
     Page page() const {
         return path_.back().page;
     }
+    /** The row in focus: of the zoombox while one is up, else of the page. */
     size_t selected() const {
+        return boxed() ? answer_ : path_.back().selection;
+    }
+    /** The row in focus on the page, which stays behind a zoombox. */
+    size_t page_selected() const {
         return path_.back().selection;
     }
-    OptionsStyle style() const;
+    OptionsBox box() const {
+        return box_;
+    }
+    bool boxed() const {
+        return box_ != OptionsBox::None;
+    }
+    /** The name of the page. */
     std::string title() const;
+    /** The question of the zoombox, with the seconds left where it counts down. */
+    std::string question() const;
+    /** The text of the help line: the last refusal, else why the row in focus is disabled. */
+    std::string help();
+    /** The rows of the zoombox while one is up, else of the page. */
     std::vector<OptionsRow> rows() override;
-    const TsOptions &staged() const {
-        return staged_ ? *staged_ : store_.effective();
-    }
-    bool dirty() const {
-        return staged_ && !(*staged_ == store_.effective());
-    }
+    /** The rows of the page, which stay behind a zoombox. */
+    std::vector<OptionsRow> page_rows();
     const std::string &error() const {
         return error_;
     }
@@ -137,6 +160,24 @@ class OptionsMenu : public PointerMenu {
     void focus(size_t row) override;
     void open(OptionsContext context);
     void close();
+    /** Moves the transitions and the countdown on by an elapsed time in seconds. */
+    void advance(double seconds);
+    /** How much of the page in focus is shown, 0 to 1. */
+    float shown() const;
+    /** How far the menu itself has opened, 0 to 1, which fades the pause scrim in. */
+    float opened() const;
+    /** How far the zoombox has grown, 0 to 1. */
+    float grown() const {
+        return static_cast<float>(zoom_.progress);
+    }
+    /** The row the focus band stands on, between two rows while it moves. */
+    float band() const {
+        return motech_ui_transition_value(&band_);
+    }
+    /** The time the menu has been open, in seconds, which drives the flash of the focus. */
+    double clock() const {
+        return clock_;
+    }
 
   private:
     struct Location {
@@ -146,37 +187,49 @@ class OptionsMenu : public PointerMenu {
     struct Row : OptionsRow {
         std::function<void(int)> action;
     };
-    std::vector<Row> build_rows();
-    void step_back();
-    void activate(OptionsKey key, const Row &entry);
-    /** How a row behaves: whether it answers input and whether the left and right keys adjust it.
-     */
+    /** How a row behaves: whether it answers input and whether the left and right keys adjust it,
+     *  and why not. */
     struct RowFlags {
-        RowFlags(bool enabled_ = true, bool adjustable_ = false)
-            : enabled(enabled_), adjustable(adjustable_) {}
+        RowFlags(bool enabled_ = true, bool adjustable_ = false, const char *why_ = "")
+            : enabled(enabled_), adjustable(adjustable_), why(why_) {}
         bool enabled;
         bool adjustable;
+        const char *why;
     };
     static void add(std::vector<Row> &rows, std::string label, std::string value,
                     std::function<void(int)> action, RowFlags flags = {});
-    bool field_enabled(const OptionsField &field, const TsOptions &options) const;
+    std::vector<Row> build_rows();
+    void step_back();
+    void answer(bool yes);
+    void ask(OptionsBox box);
+    void enter(Page child);
+    void leave();
+    void select(size_t row);
+    void activate(OptionsKey key, const Row &entry);
+    void change(const TsOptions &next);
+    void restore_picture();
+    void reset_enhanced();
+    const char *blocked_reason(const OptionsField &field, const TsOptions &options) const;
     void add_navigation(std::vector<Row> &rows);
     void add_field_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_field_row(std::vector<Row> &rows, const OptionsField &field, const TsOptions &options);
-    void add_enhanced_reset(std::vector<Row> &rows);
     void add_assign_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_gamepad_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_binding_rows(std::vector<Row> &rows, const TsOptions &options);
     int assigned_device(const TsOptions &options, int player) const;
     std::string device_name(int device) const;
-    void stage(const TsOptions &options);
-    void leave();
-    void resolve(bool apply);
     OptionsSettings &store_;
     OptionsPlatform platform_;
-    std::optional<TsOptions> staged_;
-    bool open_ = false, quit_ = false, capture_ = false, confirm_ = false;
+    bool open_ = false, quit_ = false, capture_ = false;
     OptionsContext context_ = OptionsContext::Unavailable;
+    OptionsBox box_ = OptionsBox::None;
+    size_t answer_ = 0;
+    /** The display mode and resolution that return when a new picture is not kept. */
+    int prior_mode_ = 0, prior_resolution_ = 0;
+    double countdown_ = 0.0, clock_ = 0.0;
+    MoTechUiStack stack_{};
+    MoTechUiPage zoom_{};
+    MoTechUiTransition band_{};
     std::vector<Location> path_{{Page::Root}};
     std::vector<std::string> devices_;
     int player_ = 0, scheme_ = 0, action_ = 0, slot_ = 0;

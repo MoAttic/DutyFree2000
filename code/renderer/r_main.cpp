@@ -92,23 +92,29 @@ uint8_t brightness_byte(const TsOptions &options) {
 bool works_everywhere(int TsOptions::*member) {
     return member == &TsOptions::widescreen || member == &TsOptions::fov ||
            member == &TsOptions::unlock || member == &TsOptions::brightness ||
-           member == &TsOptions::render_scale;
+           member == &TsOptions::render_scale || member == &TsOptions::diag_developer;
 }
 
-/** Tells whether an option belongs to a page that both host kinds share. */
+/** Tells whether an option belongs to a setting that both host kinds share. */
 bool is_shared_option(const OptionsField &field, const TsOptions &next, int version) {
     const auto member = field.member;
-    const bool shared_page = field.page == Page::Sound || field.page == Page::Assign ||
-                             field.page == Page::Gamepad || field.page == Page::Mouse ||
-                             field.page == Page::Hardware;
-    return shared_page || member == &TsOptions::walk_mode ||
-           (field.page == Page::Interface && member != &TsOptions::hud) ||
+    const bool shared_page = field.page == Page::Sound || field.page == Page::Players ||
+                             field.page == Page::Gamepad || field.page == Page::Mouse;
+    const bool shared_member =
+        member == &TsOptions::memory_card_1 || member == &TsOptions::memory_card_2 ||
+        member == &TsOptions::walk_mode || member == &TsOptions::fps ||
+        member == &TsOptions::cursor;
+    return shared_page || shared_member ||
            (member == &TsOptions::base_version && next.base_version == version);
 }
 
 /** Tells whether a desktop host can apply an option. */
 bool desktop_applies(const OptionsField &field, const TsOptions &next) {
-    return field.page == Page::Display || (field.member == &TsOptions::filter && next.filter != 0);
+    const auto member = field.member;
+    const bool display = member == &TsOptions::display_mode || member == &TsOptions::resolution ||
+                         member == &TsOptions::cap_policy || member == &TsOptions::cap_hz ||
+                         member == &TsOptions::vsync;
+    return display || (member == &TsOptions::filter && next.filter != 0);
 }
 
 /** Tells whether a native host can apply an option. */
@@ -351,8 +357,7 @@ void host_gameplay_input(Session &, const sys::NativeInput &) {}
 OverlayView host_overlay_view(const Session &, sys::Size, sys::Size output, OptionsMenu *menu) {
     std::optional<MoTechPointerPoint> cursor;
     if (menu && menu->open()) {
-        cursor = ui::cursor(menu_layout(menu->page(), menu->style().full_screen, menu->selected(),
-                                        output.w, output.h));
+        cursor = ui::cursor(menu_layout(menu->boxed(), menu->selected(), output.w, output.h));
     }
     return {output, ui::family(), cursor};
 }
@@ -549,8 +554,12 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
 void run_menu(Session &s, Frame frame, OptionsContext current, const ReturnToParent &back) {
     const uint64_t start = sys::monotonic_ns();
     host_menu_begin(s);
+    uint64_t last = start;
     while (s.menu->open()) {
         const uint64_t frame_start = sys::monotonic_ns();
+        s.menu->advance(static_cast<double>(frame_start - last) /
+                        static_cast<double>(sys::kNsPerSecond));
+        last = frame_start;
         const auto input = render_frame(s, frame.display, frame.size, effective(s), s.menu.get());
         host_menu_step(s, current, input);
         if (s.menu->open()) {

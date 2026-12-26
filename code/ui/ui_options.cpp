@@ -4,7 +4,9 @@
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
 #include <algorithm>
+#include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <span>
 #include <utility>
 
@@ -27,11 +29,20 @@ static constexpr int kActionCount = static_cast<int>(kBindableActions);
 static constexpr int kIdentifyRumblePercent = 100;
 /** The message when a vibration test has no device to run on. */
 static constexpr const char *kNoVibration = "Vibration is unavailable";
+/** Why a player assignment cannot change during a match. */
+static constexpr const char *kMainMenuOnly = "Change this from the main menu";
+/** A full slider, in percent. */
+static constexpr int kFull = 100;
 /** The value a setting shows while the program picks for itself. */
 static constexpr const char *kAutoText = "Auto";
 #define RANGE(page, name, label, initial, min, max, step)                                          \
     {                                                                                              \
         Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}                    \
+    }
+#define SLIDER(page, name, label, initial, min, max, step)                                         \
+    {                                                                                              \
+        Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}, false, false,     \
+            true                                                                                   \
     }
 #define CHOICE(page, name, label, initial, ...)                                                    \
     {                                                                                              \
@@ -42,16 +53,16 @@ static constexpr const char *kAutoText = "Auto";
     }
 #define TOGGLE(page, name, label, initial) CHOICE(page, name, label, initial, "Off", "On")
 #define VOLUME(name, cvar, label)                                                                  \
-    {Page::Sound, cvar, label, &TsOptions::name, 100, 0, 100, 5, {}, true}
+    {Page::Sound, cvar, label, &TsOptions::name, 100, 0, 100, 5, {}, true, false, true}
 
-/** Lists the settings of the Display, Graphics and Interface pages. */
+/** Lists the settings of the Video page. */
 static const std::vector<OptionsField> &video_fields() {
     static const std::vector<OptionsField> rows = {
-        CHOICE(Display, display_mode, "Display Mode", 0, "Windowed", "Borderless", "Fullscreen"),
-        CHOICE(Display, resolution, "Resolution", 0, kAutoText, "640x480", "1280x720", "1920x1080"),
-        {Page::Display,
+        CHOICE(Video, display_mode, "Display mode", 0, "Windowed", "Borderless", "Fullscreen"),
+        CHOICE(Video, resolution, "Resolution", 0, kAutoText, "640x480", "1280x720", "1920x1080"),
+        {Page::Video,
          "render_scale",
-         "Render Scale",
+         "Render scale",
          &TsOptions::render_scale,
          dfs::sys::kRenderScaleAutomatic,
          dfs::sys::kRenderScaleAutomatic,
@@ -60,92 +71,94 @@ static const std::vector<OptionsField> &video_fields() {
          {},
          false,
          true},
-        TOGGLE(Display, unlock, "Frame Rate Unlock", 0),
-        CHOICE(Display, cap_policy, "Frame Cap", 0, kAutoText, "Fixed", "Max"),
-        RANGE(Display, cap_hz, "Fixed Cap Hz", 60, 30, dfs::sys::kFixedCapMenuMaxHz, 15),
-        TOGGLE(Display, vsync, "VSync", 0),
-        RANGE(Graphics, brightness, "Brightness", 100, 0, 100, 5),
-        CHOICE(Graphics, filter, "Texture Filter", 2, "Three Point", "Bilinear", "Nearest"),
-        CHOICE(Graphics, msaa, "MSAA", 0, "Off", "2x", "4x", "8x"),
-        RANGE(Graphics, fov, "Field of View", 0, 0, 110, 5),
-        TOGGLE(Graphics, lighting, "Dynamic Lighting", 1),
-        TOGGLE(Graphics, widescreen, "Widescreen", 0),
-        CHOICE(Interface, hud, "HUD Layout", 0, "Corners", "Centre"),
-        TOGGLE(Interface, fps, "FPS Counter", 0),
-        TOGGLE(Interface, cursor, "Menu Cursor", 0),
+        TOGGLE(Video, unlock, "Frame rate unlock", 0),
+        CHOICE(Video, cap_policy, "Frame cap", 0, kAutoText, "Fixed", "Max"),
+        RANGE(Video, cap_hz, "Fixed cap Hz", 60, 30, dfs::sys::kFixedCapMenuMaxHz, 15),
+        TOGGLE(Video, vsync, "VSync", 0),
+        SLIDER(Video, brightness, "Brightness", 100, 0, 100, 5),
+        CHOICE(Video, filter, "Texture filter", 2, "Three Point", "Bilinear", "Nearest"),
+        CHOICE(Video, msaa, "MSAA", 0, "Off", "2x", "4x", "8x"),
+        RANGE(Video, fov, "Field of view", 0, 0, 110, 5),
+        TOGGLE(Video, lighting, "Dynamic lighting", 1),
+        TOGGLE(Video, widescreen, "Widescreen", 0),
+        CHOICE(Video, hud, "HUD layout", 0, "Corners", "Centre"),
+        TOGGLE(Video, fps, "FPS counter", 0),
+        TOGGLE(Video, cursor, "Menu cursor", 0),
     };
     return rows;
 }
 
-/** Lists the settings of the Sound, Assign, Gamepad, Mouse and Keyboard pages. */
+/** Lists the settings of the Sound, Players, Gamepad, Mouse and Keyboard pages. */
 static const std::vector<OptionsField> &control_fields() {
     static const std::vector<OptionsField> rows = {
-        VOLUME(master, MOTECH_CVAR_S_VOLUME, "Master Volume"),
-        VOLUME(music, MOTECH_CVAR_S_MUSICVOLUME, "Music Volume"),
-        VOLUME(sfx, kSfxVolumeCvar, "SFX Volume"),
-        CHOICE(Assign, automatic, "Assignment", 1, "Manual", "Automatic"),
-        RANGE(Gamepad, look_sensitivity, "Look Sensitivity", 100, 25, 200, 5),
-        TOGGLE(Gamepad, invert_look, "Invert Look", 0),
-        CHOICE(Gamepad, curve, "Look Curve", 0, "Linear", "Precise", "Dynamic"),
-        CHOICE(Gamepad, stick_layout, "Stick Layout", 0, "Default", "Southpaw"),
-        RANGE(Gamepad, move_deadzone, "Move Dead Zone", 12, 0, 50, 1),
-        RANGE(Gamepad, look_deadzone, "Look Dead Zone", 12, 0, 50, 1),
+        VOLUME(master, MOTECH_CVAR_S_VOLUME, "Master volume"),
+        VOLUME(music, MOTECH_CVAR_S_MUSICVOLUME, "Music volume"),
+        VOLUME(sfx, kSfxVolumeCvar, "SFX volume"),
+        CHOICE(Players, automatic, "Assignment", 1, "Manual", "Automatic"),
+        SLIDER(Gamepad, look_sensitivity, "Look sensitivity", 100, 25, 200, 5),
+        TOGGLE(Gamepad, invert_look, "Invert look", 0),
+        CHOICE(Gamepad, curve, "Look curve", 0, "Linear", "Precise", "Dynamic"),
+        CHOICE(Gamepad, stick_layout, "Stick layout", 0, "Default", "Southpaw"),
+        SLIDER(Gamepad, move_deadzone, "Move dead zone", 12, 0, 50, 1),
+        SLIDER(Gamepad, look_deadzone, "Look dead zone", 12, 0, 50, 1),
         TOGGLE(Gamepad, rumble, "Rumble", 1),
-        RANGE(Gamepad, rumble_power, "Rumble Power", 100, 0, 100, 5),
-        RANGE(Mouse, mouse_sensitivity, "Sensitivity", 100, 25, 200, 5),
-        TOGGLE(Mouse, invert_y, "Invert Y", 0),
-        TOGGLE(Mouse, raw_input, "Raw Input", 1),
+        SLIDER(Gamepad, rumble_power, "Rumble power", 100, 0, 100, 5),
+        SLIDER(Mouse, mouse_sensitivity, "Sensitivity", 100, 25, 200, 5),
+        TOGGLE(Mouse, invert_y, "Invert y", 0),
+        TOGGLE(Mouse, raw_input, "Raw input", 1),
         TOGGLE(Mouse, acceleration, "Acceleration", 0),
-        RANGE(Mouse, accel_strength, "Accel Strength", 50, 0, 100, 5),
-        RANGE(Mouse, smoothing, "Smoothing", 0, 0, 100, 5),
-        RANGE(Mouse, vertical_ratio, "Vertical Ratio", 100, 25, 200, 5),
-        CHOICE(Keyboard, walk_mode, "Walk Mode", 0, "Hold", "Toggle"),
-        CHOICE(Keyboard, weapon_wheel, "Weapon Wheel", 0, "Off", "Hold", "Toggle"),
-        TOGGLE(Keyboard, number_keys, "Number Keys", 0),
+        SLIDER(Mouse, accel_strength, "Accel strength", 50, 0, 100, 5),
+        SLIDER(Mouse, smoothing, "Smoothing", 0, 0, 100, 5),
+        SLIDER(Mouse, vertical_ratio, "Vertical ratio", 100, 25, 200, 5),
+        CHOICE(Keyboard, walk_mode, "Walk mode", 0, "Hold", "Toggle"),
+        CHOICE(Keyboard, weapon_wheel, "Weapon wheel", 0, "Off", "Hold", "Toggle"),
+        TOGGLE(Keyboard, number_keys, "Number keys", 0),
     };
     return rows;
 }
 
-/** Lists the settings of the General, Hardware, Enhanced Interface and Cheats pages. */
+/** Lists the settings of the Game and Cheats pages. */
 static const std::vector<OptionsField> &game_fields() {
     static const std::vector<OptionsField> rows = {
-        TOGGLE(General, skip_intro, "Skip Intro", 0),
-        CHOICE(General, base_version, "Base Version", 0, "us-2.0", "us-1.1", "eu"),
-        CHOICE(General, language, "Language", 0, "English", "French", "German", "Spanish",
+        TOGGLE(Game, skip_intro, "Skip intro", 0),
+        CHOICE(Game, base_version, "Base version", 0, "us-2.0", "us-1.1", "eu"),
+        CHOICE(Game, language, "Language", 0, "English", "French", "German", "Spanish",
                "Italian"),
-        CHOICE(General, mod_pack, "Mod Pack", 0, "None"),
-        TOGGLE(Hardware, memory_card_1, "Memory Card Slot 1", 1),
-        TOGGLE(Hardware, memory_card_2, "Memory Card Slot 2", 0),
-        TOGGLE(EnhancedInterface, enhanced_menus, "Enhanced Menus", 0),
-        TOGGLE(Cheats, cheats, "Enable Cheats", 0),
-        TOGGLE(Cheats, unlocks, "Enable Unlocks", 0),
+        CHOICE(Game, mod_pack, "Mod pack", 0, "None"),
+        TOGGLE(Game, memory_card_1, "Memory card slot 1", 1),
+        TOGGLE(Game, memory_card_2, "Memory card slot 2", 0),
+        TOGGLE(Game, enhanced_menus, "Enhanced menus", 0),
+        TOGGLE(Cheats, cheats, "Enable cheats", 0),
+        TOGGLE(Cheats, unlocks, "Enable unlocks", 0),
     };
     return rows;
 }
 
-/** Lists the settings of the Diagnostics page. */
+/** Lists the settings of the Developer page. */
 static const std::vector<OptionsField> &diagnostics_fields() {
     static const std::vector<OptionsField> rows = {
-        TOGGLE(Diagnostics, diag_realtime, "Realtime Clock", 1),
-        TOGGLE(Diagnostics, diag_headless, "Headless", 0),
-        RANGE(Diagnostics, diag_telemetry_fields, "Telemetry Fields", 0, 0, kMaxFields, 100),
-        RANGE(Diagnostics, diag_capture_every, "Capture Every", 60, 0, kMaxFields, 15),
-        RANGE(Diagnostics, diag_capture_max, "Capture Max", 40, 0, kMaxFields, 10),
-        TOGGLE(Diagnostics, diag_gs_display_log, "GS Display Log", 0),
-        TOGGLE(Diagnostics, diag_cd_log, "CD Log", 0),
-        TOGGLE(Diagnostics, diag_rpc_log, "RPC Log", 0),
-        TOGGLE(Diagnostics, diag_sound_log, "Sound Log", 0),
-        TOGGLE(Diagnostics, diag_pad_debug, "Pad Debug", 0),
-        TOGGLE(Diagnostics, diag_audio_stats, "Audio Stats", 0),
-        TOGGLE(Diagnostics, diag_vu1_interpret_only, "VU1 Interpreter Only", 0),
-        RANGE(Diagnostics, diag_checkpoint_limit, "Checkpoint Limit", 0, 0, kMaxInt, 1000000),
-        TOGGLE(Diagnostics, diag_native_promote, "Native Promotion", 1),
+        TOGGLE(Developer, diag_developer, "Developer mode", 0),
+        TOGGLE(Developer, diag_realtime, "Realtime clock", 1),
+        TOGGLE(Developer, diag_headless, "Headless", 0),
+        RANGE(Developer, diag_telemetry_fields, "Telemetry fields", 0, 0, kMaxFields, 100),
+        RANGE(Developer, diag_capture_every, "Capture every", 60, 0, kMaxFields, 15),
+        RANGE(Developer, diag_capture_max, "Capture max", 40, 0, kMaxFields, 10),
+        TOGGLE(Developer, diag_gs_display_log, "GS display log", 0),
+        TOGGLE(Developer, diag_cd_log, "CD log", 0),
+        TOGGLE(Developer, diag_rpc_log, "RPC log", 0),
+        TOGGLE(Developer, diag_sound_log, "Sound log", 0),
+        TOGGLE(Developer, diag_pad_debug, "Pad debug", 0),
+        TOGGLE(Developer, diag_audio_stats, "Audio stats", 0),
+        TOGGLE(Developer, diag_vu1_interpret_only, "VU1 interpreter only", 0),
+        RANGE(Developer, diag_checkpoint_limit, "Checkpoint limit", 0, 0, kMaxInt, 1000000),
+        TOGGLE(Developer, diag_native_promote, "Native promotion", 1),
     };
     return rows;
 }
 #undef VOLUME
 #undef TOGGLE
 #undef CHOICE
+#undef SLIDER
 #undef RANGE
 
 /** Lists every numeric and choice setting once, so the menu and the cvars cannot drift. */
@@ -227,84 +240,51 @@ TsOptions::TsOptions() {
 
 /** Gives the title a page shows, indexed by the page value. */
 static const char *page_name(Page page) {
-    static constexpr const char *names[] = {"Options",
-                                            "Video Options",
-                                            "Display",
-                                            "Graphics",
-                                            "Interface",
-                                            "Sound Options",
-                                            "Control Options",
-                                            "Assign Player Inputs",
-                                            "Configure Input Devices",
-                                            "Gamepad",
-                                            "Mouse",
-                                            "Keyboard",
-                                            "Game Bindings",
-                                            "Game Options",
-                                            "General",
-                                            "Hardware",
-                                            "Enhanced",
-                                            "Cheats",
-                                            "Enhanced Video",
-                                            "Enhanced Interface",
-                                            "Diagnostics",
-                                            "APPLY CHANGES?"};
+    static constexpr const char *names[] = {"Options", "Video", "Sound",  "Controls",
+                                            "Players", "Gamepad", "Mouse", "Keyboard",
+                                            "Buttons", "Game",  "Cheats", "Developer"};
     return names[static_cast<int>(page)];
 }
 
-/** Picks the full screen blue panel for the main menu and the dark overlay for the pause menu. */
-OptionsStyle OptionsMenu::style() const {
-    static constexpr OptionsStyle main_style = {0x122036ff, 0x49cdefff, true};
-    static constexpr OptionsStyle pause_style = {0x161a20e8, 0xe6ad58ff, false};
-    return context_ == OptionsContext::Main ? main_style : pause_style;
+/** Throws when MoTech refuses a transition, which is a mistake of this file. */
+static void moved(int status) {
+    if (status != MOTECH_OK) {
+        throw std::logic_error(std::string("A menu transition was refused: ") +
+                               motech_status_name(status));
+    }
 }
 
-/** Names the current page, with the context on the root page. */
+/** The id of a page on the transition stack. */
+static constexpr uint32_t stack_id(Page page) {
+    return static_cast<uint32_t>(page) + 1;
+}
+
+/** Names the current page. Main menu and pause give the same names. */
 std::string OptionsMenu::title() const {
-    if (page() != Page::Root) {
-        return page_name(page());
-    }
-    return context_ == OptionsContext::Pause ? "Pause Options" : "Main Options";
+    return page_name(page());
 }
 
-/** Keeps an edited copy until the player confirms it, and drops it when it equals the store. */
-void OptionsMenu::stage(const TsOptions &options) {
-    if (options == store_.effective()) {
-        staged_.reset();
-    } else {
-        staged_ = options;
+/** Asks what the zoombox on screen asks. */
+std::string OptionsMenu::question() const {
+    switch (box_) {
+    case OptionsBox::Quit:
+        return "Quit game?";
+    case OptionsBox::Reset:
+        return "Reset to PS2 fidelity?";
+    case OptionsBox::Picture:
+        return "Keep this picture? " + std::to_string(static_cast<int>(std::ceil(countdown_)));
+    case OptionsBox::None:
+        break;
     }
-}
-
-/** Goes up one page, or asks to apply first when edits are staged. */
-void OptionsMenu::leave() {
-    confirm_ = false;
-    if (dirty()) {
-        path_.push_back({Page::Apply});
-    } else {
-        staged_.reset();
-        path_.pop_back();
-    }
-}
-
-/** Closes the apply dialog and sends the staged edits to the store when the player said yes. */
-void OptionsMenu::resolve(bool apply) {
-    path_.pop_back();
-    if (apply && staged_ && dirty()) {
-        error_ = store_.request(*staged_);
-        if (!error_.empty()) {
-            return;
-        }
-    }
-    staged_.reset();
-    path_.pop_back();
+    return {};
 }
 
 /** Appends one row with its label, its value text, its action and its flags. */
 void OptionsMenu::add(std::vector<Row> &rows, std::string label, std::string value,
                       std::function<void(int)> action, RowFlags flags) {
-    rows.push_back(
-        {{std::move(label), std::move(value), flags.enabled, flags.adjustable}, std::move(action)});
+    rows.push_back({{std::move(label), std::move(value), flags.enabled, flags.adjustable, -1,
+                     flags.enabled ? "" : flags.why},
+                    std::move(action)});
 }
 
 /** Finds the device a player uses: the chosen one, or the automatic pick in player order. */
@@ -329,44 +309,45 @@ struct PageChildren {
     Page parent;
     std::span<const Page> children;
 };
-constexpr std::array<Page, 6> kRootChildren = {Page::Video, Page::Sound,    Page::Control,
-                                               Page::Game,  Page::Enhanced, Page::Cheats};
-constexpr std::array<Page, 3> kVideoChildren = {Page::Display, Page::Graphics, Page::Interface};
-constexpr std::array<Page, 3> kControlChildren = {Page::Assign, Page::Configure, Page::Bindings};
-constexpr std::array<Page, 3> kConfigureChildren = {Page::Gamepad, Page::Mouse, Page::Keyboard};
-constexpr std::array<Page, 3> kGameChildren = {Page::General, Page::Hardware, Page::Diagnostics};
-constexpr std::array<Page, 2> kEnhancedChildren = {Page::EnhancedVideo, Page::EnhancedInterface};
-constexpr std::array<PageChildren, 6> kPageTree = {{{Page::Root, kRootChildren},
-                                                    {Page::Video, kVideoChildren},
-                                                    {Page::Control, kControlChildren},
-                                                    {Page::Configure, kConfigureChildren},
-                                                    {Page::Game, kGameChildren},
-                                                    {Page::Enhanced, kEnhancedChildren}}};
+constexpr std::array<Page, 6> kRootChildren = {Page::Video, Page::Sound,  Page::Controls,
+                                               Page::Game,  Page::Cheats, Page::Developer};
+constexpr std::array<Page, 5> kControlChildren = {Page::Players, Page::Gamepad, Page::Mouse,
+                                                  Page::Keyboard, Page::Buttons};
+constexpr std::array<PageChildren, 2> kPageTree = {
+    {{Page::Root, kRootChildren}, {Page::Controls, kControlChildren}}};
 } // namespace
 
-/** Lists the child pages of the current page as rows, and the quit row on the main root page. */
+/** Lists the child pages of the current page as rows, and the quit row on the root page. */
 void OptionsMenu::add_navigation(std::vector<Row> &rows) {
     for (const PageChildren &node : kPageTree) {
         if (node.parent != page()) {
             continue;
         }
         for (Page child : node.children) {
-            add(rows, page_name(child), "", [this, child](int) { path_.push_back({child}); });
+            if (child == Page::Developer && !store_.effective().diag_developer) {
+                continue;
+            }
+            add(rows, std::string(page_name(child)) + "...", "",
+                [this, child](int) { enter(child); });
         }
     }
-    if (page() == Page::Root && context_ == OptionsContext::Main) {
-        add(rows, "QUIT GAME", confirm_ ? "Confirm again" : "", [this](int) {
-            quit_ = confirm_;
-            confirm_ = !confirm_;
-        });
+    if (page() == Page::Root) {
+        add(rows, "Quit game", "", [this](int) { ask(OptionsBox::Quit); });
     }
 }
 
-/** Tells whether a field row answers input on the current page and under the other settings. */
-bool OptionsMenu::field_enabled(const OptionsField &field, const TsOptions &options) const {
-    const bool assignable = context_ == OptionsContext::Main;
-    return (page() != Page::Assign || assignable) && field.min != field.max &&
-           (field.member != &TsOptions::cap_hz || options.cap_policy == 1);
+/** Says why a table field cannot change now, or nothing when it can. */
+const char *OptionsMenu::blocked_reason(const OptionsField &field, const TsOptions &options) const {
+    if (field.page == Page::Players && context_ != OptionsContext::Main) {
+        return kMainMenuOnly;
+    }
+    if (field.min == field.max) {
+        return "There is nothing else to choose";
+    }
+    if (field.member == &TsOptions::cap_hz && options.cap_policy != 1) {
+        return "Set Frame cap to Fixed";
+    }
+    return "";
 }
 
 /** Appends the row of a table field: its value text and the action that steps the value. */
@@ -382,33 +363,27 @@ void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &fiel
     if (field.member == &TsOptions::render_scale && current == dfs::sys::kRenderScaleAutomatic) {
         value = kAutoText;
     }
+    const char *const why = blocked_reason(field, options);
     add(rows, field.label, value,
         [this, field = &field](int direction) {
-            auto next = staged();
+            auto next = store_.effective();
             int &number = next.*field->member;
             const int64_t stepped = int64_t{number} + int64_t{direction} * field->step;
+            const bool stops = field->endless || field->slider;
             if (stepped > field->max) {
-                number = field->endless ? field->max : field->min;
+                number = stops ? field->max : field->min;
             } else if (stepped < field->min) {
-                number = field->endless ? field->min : field->max;
+                number = stops ? field->min : field->max;
             } else {
                 number = static_cast<int>(stepped);
             }
-            stage(next);
+            change(next);
         },
-        {field_enabled(field, options), true});
-}
-
-/** Tells whether a field shows on a page. Enhanced Video and Enhanced Interface also list the
- *  options that live on other pages. */
-static bool listed_on(Page current, const OptionsField &field) {
-    const auto member = field.member;
-    const bool enhanced_video =
-        current == Page::EnhancedVideo &&
-        (member == &TsOptions::widescreen || member == &TsOptions::fov ||
-         member == &TsOptions::unlock || member == &TsOptions::render_scale);
-    const bool enhanced_interface = current == Page::EnhancedInterface && member == &TsOptions::fps;
-    return field.page == current || enhanced_video || enhanced_interface;
+        {*why == '\0', true, why});
+    if (field.slider) {
+        const int span = field.max - field.min;
+        rows.back().level = (std::clamp(current, field.min, field.max) - field.min) * kFull / span;
+    }
 }
 
 /** Appends a row for every table field the current page lists. */
@@ -417,30 +392,26 @@ void OptionsMenu::add_field_rows(std::vector<Row> &rows, const TsOptions &option
         if (platform_ == OptionsPlatform::Mobile && field.member == &TsOptions::display_mode) {
             continue;
         }
-        if (listed_on(page(), field)) {
+        if (field.page == page()) {
             add_field_row(rows, field, options);
         }
     }
 }
 
-/** Appends the row that resets every enhanced setting to the original console fidelity. */
-void OptionsMenu::add_enhanced_reset(std::vector<Row> &rows) {
-    add(rows, "Reset to PS2 Fidelity", confirm_ ? "Confirm again" : "", [this](int) {
-        if (confirm_) {
-            TsOptions defaults;
-            defaults.render_scale = dfs::sys::kRenderScaleNativePercent;
-            const auto current = staged();
-            defaults.base_version = current.base_version;
-            defaults.memory_card_1 = current.memory_card_1;
-            defaults.memory_card_2 = current.memory_card_2;
-            defaults.devices = current.devices;
-            defaults.plugged = current.plugged;
-            defaults.automatic = current.automatic;
-            defaults.bindings = current.bindings;
-            stage(defaults);
-        }
-        confirm_ = !confirm_;
-    });
+/** Puts every enhanced setting back to the original console fidelity. */
+void OptionsMenu::reset_enhanced() {
+    TsOptions defaults;
+    defaults.render_scale = dfs::sys::kRenderScaleNativePercent;
+    const auto &current = store_.effective();
+    defaults.base_version = current.base_version;
+    defaults.memory_card_1 = current.memory_card_1;
+    defaults.memory_card_2 = current.memory_card_2;
+    defaults.devices = current.devices;
+    defaults.plugged = current.plugged;
+    defaults.automatic = current.automatic;
+    defaults.bindings = current.bindings;
+    defaults.diag_developer = current.diag_developer;
+    change(defaults);
 }
 
 /** Appends the rows that assign a device and a plug state to each player. */
@@ -450,7 +421,7 @@ void OptionsMenu::add_assign_rows(std::vector<Row> &rows, const TsOptions &optio
         const std::string number = std::to_string(player + 1);
         add(rows, "Player " + number, device_name(assigned_device(options, player)),
             [this, player](int direction) {
-                auto next = staged();
+                auto next = store_.effective();
                 int &device = next.devices[ix(player)];
                 int count = static_cast<int>(devices_.size());
                 device =
@@ -460,46 +431,47 @@ void OptionsMenu::add_assign_rows(std::vector<Row> &rows, const TsOptions &optio
                         next.devices[ix(other)] = -1;
                     }
                 }
-                stage(next);
+                change(next);
             },
-            {assignable && !options.automatic, true});
-        add(rows, "Player " + number + " Plug", options.plugged[ix(player)] ? "On" : "Off",
+            {assignable && !options.automatic, true,
+             assignable ? "Set Assignment to Manual" : kMainMenuOnly});
+        add(rows, "Player " + number + " plug", options.plugged[ix(player)] ? "On" : "Off",
             [this, player](int) {
-                auto next = staged();
+                auto next = store_.effective();
                 next.plugged[ix(player)] = !next.plugged[ix(player)];
-                stage(next);
+                change(next);
             },
-            {assignable, true});
+            {assignable, true, kMainMenuOnly});
     }
-    add(rows, "Identify Player", std::to_string(player_ + 1),
+    add(rows, "Identify player", std::to_string(player_ + 1),
         [this](int direction) { player_ = (player_ + direction + kPlayerCount) % kPlayerCount; },
-        {assignable, true});
+        {assignable, true, kMainMenuOnly});
     add(
-        rows, "Identify Device", device_name(assigned_device(options, player_)),
+        rows, "Identify device", device_name(assigned_device(options, player_)),
         [this, device = assigned_device(options, player_)](int) {
             error_ = vibrate ? vibrate(device, kIdentifyRumblePercent) : kNoVibration;
         },
-        assignable);
+        {assignable, false, kMainMenuOnly});
     add(
-        rows, "Reset Assignments", "",
+        rows, "Reset assignments", "",
         [this](int) {
-            auto next = staged();
+            auto next = store_.effective();
             next.devices = TsOptions{}.devices;
             next.plugged = TsOptions{}.plugged;
             next.automatic = TsOptions{}.automatic;
-            stage(next);
+            change(next);
         },
-        assignable);
+        {assignable, false, kMainMenuOnly});
 }
 
 /** Appends the gamepad rows that are not table fields: the vibration test. */
 void OptionsMenu::add_gamepad_rows(std::vector<Row> &rows, const TsOptions &options) {
     add(
-        rows, "Test Vibration", "",
+        rows, "Test vibration", "",
         [this, device = assigned_device(options, 0), options](int) {
             error_ = vibrate ? vibrate(device, options.rumble_power) : kNoVibration;
         },
-        options.rumble);
+        {options.rumble != 0, false, "Turn Rumble on"});
 }
 
 /** Gives the text a binding slot shows. A default slot lists the inputs the game binds by
@@ -540,16 +512,16 @@ void OptionsMenu::add_binding_rows(std::vector<Row> &rows, const TsOptions &opti
     add(rows, "Slot", std::to_string(slot_ + 1), [this](int) { slot_ = 1 - slot_; }, {true, true});
     const auto value =
         binding_text(options.bindings[ix(scheme_)][ix(action_)][ix(slot_)], scheme_, action_);
-    add(rows, "Change Binding", capture_ ? "Press an input" : value,
+    add(rows, "Change binding", capture_ ? "Press an input" : value,
         [this](int) { capture_ = true; });
-    add(rows, "Clear Binding", "", [this](int) {
+    add(rows, "Clear binding", "", [this](int) {
         capture_ = true;
         capture(0);
     });
-    add(rows, "Reset Bindings", "", [this](int) {
-        auto next = staged();
+    add(rows, "Reset bindings", "", [this](int) {
+        auto next = store_.effective();
         next.bindings[ix(scheme_)] = TsOptions{}.bindings[ix(scheme_)];
-        stage(next);
+        change(next);
     });
     if (scheme_ == 0) {
         add(rows, "Move", stick_keys(2), {}, false);
@@ -561,39 +533,95 @@ void OptionsMenu::add_binding_rows(std::vector<Row> &rows, const TsOptions &opti
     }
 }
 
-/** Builds the rows of the current page from the staged options. */
+/** Builds the rows of the current page from the options in force. */
 std::vector<OptionsMenu::Row> OptionsMenu::build_rows() {
-    const auto options = staged();
+    const TsOptions options = store_.effective();
     std::vector<Row> rows;
-    if (page() == Page::Apply) {
-        add(rows, "YES", "", [this](int) { resolve(true); });
-        add(rows, "NO", "", [this](int) { resolve(false); });
-        return rows;
-    }
     add_navigation(rows);
     add_field_rows(rows, options);
-    if (page() == Page::Enhanced) {
-        add_enhanced_reset(rows);
+    if (page() == Page::Video) {
+        add(rows, "Reset to PS2 fidelity...", "", [this](int) { ask(OptionsBox::Reset); });
     }
-    if (page() == Page::Assign) {
+    if (page() == Page::Players) {
         add_assign_rows(rows, options);
     }
     if (page() == Page::Gamepad) {
         add_gamepad_rows(rows, options);
     }
-    if (page() == Page::Bindings) {
+    if (page() == Page::Buttons) {
         add_binding_rows(rows, options);
-    }
-    if (page() != Page::Root) {
-        add(rows, dirty() ? "Go Back*" : "Go Back", "", [this](int) { leave(); });
     }
     return rows;
 }
 
-/** Builds the rows of the current page for the pointer layer to draw. */
-std::vector<OptionsRow> OptionsMenu::rows() {
+/** Builds the rows of the page for the pointer layer and the renderer. */
+std::vector<OptionsRow> OptionsMenu::page_rows() {
     auto entries = build_rows();
     return {entries.begin(), entries.end()};
+}
+
+/** Gives the answers while a zoombox is up, else the rows of the page. */
+std::vector<OptionsRow> OptionsMenu::rows() {
+    if (boxed()) {
+        return {{"No", ""}, {"Yes", ""}};
+    }
+    return page_rows();
+}
+
+/** Says why the last change was refused, else why the row in focus is disabled. */
+std::string OptionsMenu::help() {
+    if (!error_.empty()) {
+        return error_;
+    }
+    const auto rows = page_rows();
+    const size_t at = path_.back().selection;
+    return at < rows.size() ? rows[at].why : std::string();
+}
+
+/** Applies options at once. A refusal keeps the old value and shows why. A new display mode or
+ *  resolution asks to be kept. */
+void OptionsMenu::change(const TsOptions &next) {
+    const TsOptions before = store_.effective();
+    if (next == before) {
+        return;
+    }
+    error_ = store_.request(next);
+    const TsOptions &now = store_.effective();
+    if (now.display_mode != before.display_mode || now.resolution != before.resolution) {
+        prior_mode_ = before.display_mode;
+        prior_resolution_ = before.resolution;
+        countdown_ = kPictureSeconds;
+        ask(OptionsBox::Picture);
+    }
+}
+
+/** Puts back the picture that was on screen before the one that was not kept. */
+void OptionsMenu::restore_picture() {
+    TsOptions back = store_.effective();
+    back.display_mode = prior_mode_;
+    back.resolution = prior_resolution_;
+    error_ = store_.request(back);
+}
+
+/** Opens a zoombox with the focus on No. */
+void OptionsMenu::ask(OptionsBox box) {
+    box_ = box;
+    answer_ = 0;
+    moved(motech_ui_page_init(&zoom_, kOptionsBoxSeconds, 0.0));
+    motech_ui_page_open(&zoom_);
+}
+
+/** Closes the zoombox and does what its answer means. Every answer closes it. */
+void OptionsMenu::answer(bool yes) {
+    const OptionsBox box = std::exchange(box_, OptionsBox::None);
+    motech_ui_page_close(&zoom_);
+    if (box == OptionsBox::Quit) {
+        quit_ = yes;
+    } else if (box == OptionsBox::Reset && yes) {
+        reset_enhanced();
+    } else if (box == OptionsBox::Picture && !yes) {
+        restore_picture();
+    }
 }
 
 /** Stores the pressed input in the selected binding slot while a capture is waiting. */
@@ -602,9 +630,9 @@ void OptionsMenu::capture(int code) {
         return;
     }
     capture_ = false;
-    auto next = staged();
+    auto next = store_.effective();
     next.bindings[ix(scheme_)][ix(action_)][ix(slot_)] = code;
-    stage(next);
+    change(next);
 }
 
 /** Turns a key or pad button into the menu key it stands for. */
@@ -641,6 +669,25 @@ OptionsKey options_action(int key) {
     }
 }
 
+/** Goes to a child page, which enters over its parent. */
+void OptionsMenu::enter(Page child) {
+    if (stack_.count == MOTECH_UI_STACK_MAX) {
+        // Only pages on their way out can fill the stack, so this lets them leave.
+        moved(motech_ui_stack_advance(&stack_, kOptionsPageSeconds));
+    }
+    path_.push_back({child});
+    moved(motech_ui_stack_push(&stack_, stack_id(child), kOptionsPageSeconds, kOptionsPageSeconds));
+    motech_ui_transition_start(&band_, 0.0f, 0.0f, 0.0f);
+}
+
+/** Goes back to the parent page, which shows as its child leaves. */
+void OptionsMenu::leave() {
+    moved(motech_ui_stack_pop(&stack_));
+    path_.pop_back();
+    const auto row = static_cast<float>(path_.back().selection);
+    motech_ui_transition_start(&band_, row, row, 0.0f);
+}
+
 /** Opens the menu at its root page, unless it is open or the context is unavailable. */
 void OptionsMenu::open(OptionsContext context) {
     if (open_ || context == OptionsContext::Unavailable) {
@@ -649,22 +696,66 @@ void OptionsMenu::open(OptionsContext context) {
     open_ = true;
     context_ = context;
     path_ = {{Page::Root}};
-    staged_.reset();
+    stack_ = {};
+    clock_ = 0.0;
+    error_.clear();
+    moved(motech_ui_stack_push(&stack_, stack_id(Page::Root), kOptionsPageSeconds,
+                               kOptionsPageSeconds));
+    motech_ui_transition_start(&band_, 0.0f, 0.0f, 0.0f);
 }
 
-/** Closes the menu and drops any staged edit and pending confirmation. */
+/** Closes the menu. A picture that was never answered is not kept. */
 void OptionsMenu::close() {
+    if (box_ == OptionsBox::Picture) {
+        answer(false);
+    }
+    box_ = OptionsBox::None;
     open_ = false;
-    staged_.reset();
-    capture_ = confirm_ = false;
+    capture_ = false;
 }
 
-/** Steps back out of a confirmation, the apply page, a sub page or the menu itself. */
+/** Moves the transitions on and lets an unanswered picture time out. */
+void OptionsMenu::advance(double seconds) {
+    if (!open_ || !(seconds > 0.0)) {
+        return;
+    }
+    clock_ += seconds;
+    moved(motech_ui_stack_advance(&stack_, seconds));
+    moved(motech_ui_page_advance(&zoom_, seconds));
+    motech_ui_transition_advance(&band_, seconds);
+    if (box_ == OptionsBox::Picture) {
+        countdown_ -= seconds;
+        if (countdown_ <= 0.0) {
+            answer(false);
+        }
+    }
+}
+
+/** Reads how much of the page in focus is shown: its own progress less what still covers it. */
+float OptionsMenu::shown() const {
+    for (size_t at = 0; at < stack_.count; ++at) {
+        if (stack_.entries[at].id == stack_id(page())) {
+            return motech_ui_page_value(&stack_.entries[at].page) *
+                   (1.0f - motech_ui_stack_cover(&stack_, at));
+        }
+    }
+    return 0.0f;
+}
+
+/** Reads how far the menu has opened. */
+float OptionsMenu::opened() const {
+    for (size_t at = 0; at < stack_.count; ++at) {
+        if (stack_.entries[at].id == stack_id(Page::Root)) {
+            return motech_ui_page_value(&stack_.entries[at].page);
+        }
+    }
+    return 0.0f;
+}
+
+/** Steps back out of a zoombox, a sub page or the menu itself. */
 void OptionsMenu::step_back() {
-    if (confirm_) {
-        confirm_ = false;
-    } else if (page() == Page::Apply) {
-        path_.pop_back();
+    if (boxed()) {
+        answer(false);
     } else if (path_.size() > 1) {
         leave();
     } else {
@@ -672,15 +763,23 @@ void OptionsMenu::step_back() {
     }
 }
 
+/** Moves the focus to a row and sends the focus band after it. */
+void OptionsMenu::select(size_t row) {
+    if (boxed()) {
+        answer_ = row;
+        return;
+    }
+    motech_ui_transition_start(&band_, band(), static_cast<float>(row),
+                               static_cast<float>(kOptionsPageSeconds));
+    path_.back().selection = row;
+}
+
 /** Runs the action of the selected row and keeps the selection inside the rebuilt rows. */
 void OptionsMenu::activate(OptionsKey key, const Row &entry) {
-    if (key != OptionsKey::Confirm) {
-        confirm_ = false;
-    }
-    if (key == OptionsKey::Confirm || !entry.value.empty()) {
+    if (key == OptionsKey::Confirm || entry.adjustable) {
         entry.action(key == OptionsKey::Left ? -1 : 1);
     }
-    if (!open_ || path_.empty()) {
+    if (!open_) {
         return;
     }
     const auto after = build_rows();
@@ -697,7 +796,7 @@ size_t stepped_selection(size_t selection, OptionsKey key, size_t count) {
 }
 } // namespace
 
-/** Applies one menu key to the selected row, the page path or the pending confirmation. */
+/** Applies one menu key to the selected row, the page path or the zoombox. */
 void OptionsMenu::step(OptionsKey key) {
     if (!open_ || key == OptionsKey::None) {
         return;
@@ -711,29 +810,26 @@ void OptionsMenu::step(OptionsKey key) {
         step_back();
         return;
     }
-    if (confirm_ && (key == OptionsKey::Left || key == OptionsKey::Right)) {
-        confirm_ = false;
+    const size_t count = rows().size();
+    if (count == 0) {
         return;
     }
-    const auto entries = build_rows();
-    if (entries.empty()) {
-        return;
-    }
-    auto &selection = path_.back().selection;
-    selection = std::min(selection, entries.size() - 1);
+    const size_t at = std::min(selected(), count - 1);
     if (key == OptionsKey::Up || key == OptionsKey::Down) {
-        selection = stepped_selection(selection, key, entries.size());
-        confirm_ = false;
-    } else if (entries[selection].enabled) {
-        activate(key, entries[selection]);
+        select(stepped_selection(at, key, count));
+    } else if (boxed()) {
+        if (key == OptionsKey::Confirm) {
+            answer(at == 1);
+        }
+    } else if (const auto entries = build_rows(); entries[at].enabled) {
+        activate(key, entries[at]);
     }
 }
 
 /** Moves the selection to a row the pointer hovers. */
 void OptionsMenu::focus(size_t row) {
-    if (!capture_ && row < build_rows().size() && row != selected()) {
-        path_.back().selection = row;
-        confirm_ = false;
+    if (!capture_ && row != selected() && row < rows().size()) {
+        select(row);
     }
 }
 

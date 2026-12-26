@@ -145,14 +145,10 @@ static void menu_checks() {
     menu.step(OptionsKey::Down);
     menu.step(OptionsKey::Confirm);
     assert(menu.page() == Page::Sound && settings.value.master == 100);
-    assert(menu.rows().back().label == "Go Back");
     menu.step(OptionsKey::Left);
-    assert(settings.value.master == 100 && settings.requests == 0);
-    assert(menu.rows()[0].value == "95" && menu.rows().back().label == "Go Back*");
-    menu.step(OptionsKey::Back);
-    assert(menu.page() == Page::Apply && menu.title() == "APPLY CHANGES?");
-    menu.step(OptionsKey::Confirm);
     assert(settings.value.master == 95 && settings.requests == 1);
+    assert(menu.rows()[0].value == "95" && menu.rows()[0].level == 95);
+    menu.step(OptionsKey::Back);
     assert(menu.page() == Page::Root && menu.selected() == 1);
     menu.step(OptionsKey::Confirm);
     menu.step(OptionsKey::Back);

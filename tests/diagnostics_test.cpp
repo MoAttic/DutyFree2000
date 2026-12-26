@@ -25,13 +25,13 @@ template <class Action> bool fails_fast(Action action) {
 void rows_are_plain() {
     size_t count = 0;
     for (const auto &field : options_fields()) {
-        if (field.page != Page::Diagnostics)
+        if (field.page != Page::Developer)
             continue;
         ++count;
         assert(std::strncmp(field.key, "diag_", 5) == 0);
         assert(field.label && field.label[0] && !std::strchr(field.label, '_'));
     }
-    assert(count == 14);
+    assert(count == 15);
     for (const auto &text : options_texts())
         assert(std::strncmp(text.key, "diag_", 5) == 0 || text.member == &TsOptions::rng_seed);
 }

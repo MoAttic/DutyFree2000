@@ -11,26 +11,16 @@
 enum class Page {
     Root,
     Video,
-    Display,
-    Graphics,
-    Interface,
     Sound,
-    Control,
-    Assign,
-    Configure,
+    Controls,
+    Players,
     Gamepad,
     Mouse,
     Keyboard,
-    Bindings,
+    Buttons,
     Game,
-    General,
-    Hardware,
-    Enhanced,
     Cheats,
-    EnhancedVideo,
-    EnhancedInterface,
-    Diagnostics,
-    Apply
+    Developer
 };
 /** A menu navigation request, from a key, a pad button or a pointer click. */
 enum class OptionsKey { None, Up, Down, Left, Right, Confirm, Back };
@@ -39,6 +29,10 @@ enum class OptionsKey { None, Up, Down, Left, Right, Confirm, Back };
 struct OptionsRow {
     std::string label, value;
     bool enabled = true, adjustable = false;
+    /** The fill of a slider in percent, or below zero for a row that has none. */
+    int level = -1;
+    /** Why a disabled row cannot be changed, for the help line. */
+    std::string why{};
 };
 /** What the pointer needs of a menu: its rows, a way to focus a row and a way to step it. */
 struct PointerMenu {
@@ -62,11 +56,13 @@ struct MenuViewport {
 struct MenuLayout {
     MenuViewport view;
     int margin, left, top, line, visible, first;
+    /** The top of the prompt footer, and the width of its Back prompt, 0 where there is none. */
+    int footer, back_width;
     /** The output pixel under a window point, or nothing when it falls outside the panel. */
     std::optional<MoTechPointerPoint> map(MoTechPointerPoint window, int window_width,
                                           int window_height) const;
     /** The boxes the pointer can hit: one for each visible row, and over it one for the value of a
-     *  row that can be adjusted. */
+     *  row that can be adjusted. The last box is the Back prompt, when the layout has one. */
     std::vector<MoTechPointerBox> boxes(const std::vector<OptionsRow> &rows) const;
     /** The left edge of the value column. */
     int value_left() const;
@@ -75,11 +71,11 @@ struct MenuLayout {
 };
 /** The reference output the menu zoom is measured against, in output pixels. */
 constexpr int menu_reference_width = 340, menu_reference_height = 220;
-/** The APPLY CHANGES? dialog size in zoom units, sized to the title, YES and NO rows and prompts.
- */
-constexpr int apply_dialog_width = 192, apply_dialog_height = 70;
-/** Lays out the menu for a page in an output of the given size. */
-MenuLayout menu_layout(Page page, bool full_screen, size_t selected, int width, int height);
+/** The zoombox size in zoom units, sized to its question, its two answers and the prompts. */
+constexpr int menu_box_width = 192, menu_box_height = 70;
+/** Lays out the rows of a page, or of the zoombox over it, in an output of the given size. The page
+ *  is a centred column no wider than 4:3, so no shape of output moves a row to its edges. */
+MenuLayout menu_layout(bool boxed, size_t selected, int width, int height);
 
 /** The pointer buttons that act on the menu. */
 enum class PointerButton { Left, Right };

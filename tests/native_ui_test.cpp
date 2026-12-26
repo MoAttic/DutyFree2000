@@ -266,13 +266,13 @@ static void menu_layout_parity_and_clip() {
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
     const sys::Size view{640, 480};
-    const auto layout =
-        menu_layout(menu.page(), menu.style().full_screen, menu.selected(), view.w, view.h);
+    const auto layout = menu_layout(menu.boxed(), menu.selected(), view.w, view.h);
+    menu.advance(kOptionsPageSeconds);
 
     Recorder recorded;
     MenuRenderer{recorded}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
     assert(recorded.events.size() > 20 && recorded.events[0].kind == 'f');
-    // The panel is the first quad at the layout clip, in the panel color.
+    // The backdrop is the first quad and covers the whole output.
     NativeQuadSink sink(view);
     MenuRenderer{sink}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
     const auto ids = sink.submit();
@@ -301,6 +301,35 @@ static void menu_layout_parity_and_clip() {
     assert(cut.quad_count() == 0);
 
     registry_clear();
+}
+
+// On wide and tall outputs the backdrop covers the screen and the zoombox frame keeps square
+// corners of one size in units, so nothing is stretched.
+static void menu_never_stretches() {
+    for (const auto &[w, h] : {std::pair{20000, 10984}, {1337, 777}, {419, 1999}}) {
+        Fake settings;
+        OptionsMenu menu(settings);
+        menu.open(OptionsContext::Pause);
+        menu.advance(kOptionsPageSeconds);
+        menu.focus(5);
+        menu.step(OptionsKey::Confirm);
+        menu.advance(kOptionsBoxSeconds);
+        const auto layout = menu_layout(menu.boxed(), menu.selected(), w, h);
+        Recorder recorded;
+        MenuRenderer{recorded}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
+        const MoTechRect backdrop = recorded.events[0].dest;
+        assert(backdrop.x == 0 && backdrop.y == 0 && backdrop.w == float(w) &&
+               backdrop.h == float(h));
+        const float corner = float(4 * layout.view.zoom);
+        const auto corners = std::count_if(
+            recorded.events.begin(), recorded.events.end(), [&](const auto &event) {
+                const auto &at = event.dest;
+                const bool left = at.x == layout.view.clip.x;
+                const bool top = at.y == layout.view.clip.y;
+                return event.kind == 'f' && left && top && at.w == corner && at.h == corner;
+            });
+        assert(corners == 1);
+    }
 }
 
 static void gpu_overlay_submission() {
@@ -375,6 +404,7 @@ int main(int argc, char **argv) {
     cases.run("hud_scales_with_the_output", hud_scales_with_the_output);
     cases.run("text_outside_the_font", text_outside_the_font);
     cases.run("menu_layout_parity_and_clip", menu_layout_parity_and_clip);
+    cases.run("menu_never_stretches", menu_never_stretches);
     cases.run("gpu_overlay_submission", gpu_overlay_submission);
     cases.run("build_overlay_follows_the_screen", build_overlay_follows_the_screen);
     // A canvas of a million pixels does not fit the budget of a unit test.

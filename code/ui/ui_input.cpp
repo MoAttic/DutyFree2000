@@ -90,8 +90,7 @@ void update_devices() {
 
 /** The layout of the current menu page in an output of the given size. */
 MenuLayout current_menu_layout(int width, int height) {
-    return menu_layout(g_menu->page(), g_menu->style().full_screen, g_menu->selected(), width,
-                       height);
+    return menu_layout(g_menu->boxed(), g_menu->selected(), width, height);
 }
 
 /** Retargets the pointer at the menu as it stands and returns the layout it uses. */

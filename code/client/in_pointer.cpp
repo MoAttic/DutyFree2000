@@ -10,8 +10,11 @@ constexpr int kLineUnits = 11;
 constexpr int kMarginUnits = 10;
 constexpr int kLeftUnits = 12;
 constexpr int kTopUnits = 29;
-constexpr int kFooterUnits = 52;
-constexpr int kApplyRows = 2;
+constexpr int kFooterUnits = 63;
+constexpr int kFooterUp = 15;
+constexpr int kBackWidth = 48;
+constexpr float kColumnAspect = 4.0f / 3.0f;
+constexpr int kBoxRows = 2;
 constexpr int kValueArrowInset = 17;
 constexpr int kValueClickLeftUnits = 2;
 constexpr int kRowHighlightLeft = 4;
@@ -22,6 +25,9 @@ constexpr int kRowRightTrim = 16;
 constexpr uint32_t row_id(size_t row, bool value) {
     return (static_cast<uint32_t>(row) << 1u) | (value ? 1u : 0u);
 }
+
+/** The id of the Back prompt, above every row id. */
+constexpr uint32_t kBackId = UINT32_MAX;
 
 /** The row a box id belongs to. */
 constexpr size_t row_of(uint32_t id) {
@@ -62,23 +68,10 @@ int menu_zoom(int width, int height) {
     return std::max(1, static_cast<int>(std::max(fit.w / reference_w, fit.h / reference_h)));
 }
 
-/** The panel inside a margin on every side, empty when the margins leave no area. */
-MoTechViewportRect inset_panel(int width, int height, int margin) {
-    const auto w = static_cast<float>(width);
-    const auto h = static_cast<float>(height);
-    const auto edge = static_cast<float>(margin);
-    MoTechViewportRect panel{};
-    if (motech_viewport_inset(w, h, {edge / w, edge / h, edge / w, edge / h}, &panel) !=
-        MOTECH_OK) {
-        return {edge, edge, 0.0f, 0.0f};
-    }
-    return {std::round(panel.x), std::round(panel.y), std::round(panel.w), std::round(panel.h)};
-}
-
-/** The compact centered APPLY CHANGES? dialog: title, YES and NO rows, then the prompt footer. */
-MenuLayout apply_dialog_layout(int width, int height, int zoom) {
-    const int panel_width = std::min(width, apply_dialog_width * zoom);
-    const int panel_height = std::min(height, apply_dialog_height * zoom);
+/** The centred zoombox: question, two answers, then the prompt footer. */
+MenuLayout box_layout(int width, int height, int zoom) {
+    const int panel_width = std::min(width, menu_box_width * zoom);
+    const int panel_height = std::min(height, menu_box_height * zoom);
     MoTechUiLayout screen{};
     motech_ui_layout_compute(&screen, static_cast<float>(width), static_cast<float>(height), 0.0f,
                              0.0f);
@@ -92,7 +85,9 @@ MenuLayout apply_dialog_layout(int width, int height, int zoom) {
             x + kLeftUnits * zoom,
             y + kTopUnits * zoom,
             kLineUnits * zoom,
-            kApplyRows,
+            kBoxRows,
+            0,
+            y + panel_height - kFooterUp * zoom,
             0};
 }
 } // namespace
@@ -103,22 +98,27 @@ bool MenuViewport::operator==(const MenuViewport &other) const {
            zoom == other.zoom;
 }
 
-MenuLayout menu_layout(Page page, bool full_screen, size_t selected, int width, int height) {
+MenuLayout menu_layout(bool boxed, size_t selected, int width, int height) {
     const int zoom = menu_zoom(width, height);
-    if (page == Page::Apply) {
-        return apply_dialog_layout(width, height, zoom);
+    if (boxed) {
+        return box_layout(width, height, zoom);
     }
-    const int margin = full_screen ? 0 : kMarginUnits * zoom;
-    const MoTechViewportRect panel = inset_panel(width, height, margin);
+    MoTechUiLayout screen{};
+    motech_ui_layout_compute(&screen, static_cast<float>(width), static_cast<float>(height), 0.0f,
+                             kColumnAspect);
+    const int x = static_cast<int>(screen.center.x);
+    const int column = static_cast<int>(screen.center.w);
     const int line = kLineUnits * zoom;
-    const int visible = std::max(1, (static_cast<int>(panel.h) - kFooterUnits * zoom) / line);
-    return {{panel, width, height, zoom},
-            margin,
-            margin + kLeftUnits * zoom,
-            margin + kTopUnits * zoom,
+    const int visible = std::max(1, (height - kFooterUnits * zoom) / line);
+    return {{pixels(x, 0, column, height), width, height, zoom},
+            x,
+            x + kLeftUnits * zoom,
+            kTopUnits * zoom,
             line,
             visible,
-            std::max(0, static_cast<int>(selected) - visible + 1)};
+            std::max(0, static_cast<int>(selected) - visible + 1),
+            height - kFooterUp * zoom,
+            kBackWidth * zoom};
 }
 
 std::optional<MoTechPointerPoint> MenuLayout::map(MoTechPointerPoint window, int window_width,
@@ -159,6 +159,10 @@ std::vector<MoTechPointerBox> MenuLayout::boxes(const std::vector<OptionsRow> &r
                            {},
                            true});
         }
+    }
+    if (back_width > 0) {
+        out.push_back(
+            {kBackId, MOTECH_POINTER_BUTTON, pixels(left, footer, back_width, line), {}, true});
     }
     return out;
 }
@@ -211,6 +215,13 @@ MoTechPointerGesture MenuPointer::gesture(MoTechPointerEvent event,
 /** Does what a gesture means to the menu. */
 void MenuPointer::act(PointerMenu &menu, const MoTechPointerGesture &gesture,
                       const std::vector<OptionsRow> &rows) {
+    if (gesture.id == kBackId) {
+        if (gesture.kind == MOTECH_GESTURE_ACTIVATE) {
+            menu.step(OptionsKey::Back);
+            cancel();
+        }
+        return;
+    }
     const size_t row = row_of(gesture.id);
     switch (gesture.kind) {
     case MOTECH_GESTURE_HOVER:
@@ -276,7 +287,8 @@ void MenuPointer::wheel(PointerMenu &menu, int x, int y, std::optional<MoTechPoi
     const auto rows = menu.rows();
     const auto turned = gesture(
         {0, MOTECH_POINTER_WHEEL, MOTECH_POINTER_PRIMARY, *point, x != 0 ? x : y}, rows, layout);
-    const bool over_row = turned.kind == MOTECH_GESTURE_WHEEL_TURN;
+    const bool over_row =
+        turned.kind == MOTECH_GESTURE_WHEEL_TURN && turned.id != kBackId;
     if (over_row && rows[row_of(turned.id)].enabled && rows[row_of(turned.id)].adjustable) {
         act(menu, turned, rows);
     } else if (y != 0) {

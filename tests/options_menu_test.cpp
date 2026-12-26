@@ -3,6 +3,7 @@
 #include "ui/options_store.h"
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -52,394 +53,259 @@ struct Fake : OptionsSettings {
     }
 };
 
-// Enhanced is a top level category with its own submenus and the same APPLY CHANGES? flow.
-static void enhanced_navigation() {
+/** Focuses a row and confirms it. */
+static void enter(OptionsMenu &menu, size_t row) {
+    menu.focus(row);
+    menu.step(OptionsKey::Confirm);
+}
+
+// Main menu and pause show one title, the same rows and the same pages.
+static void one_options_ui() {
     Fake settings;
     OptionsMenu menu(settings);
-    auto key = [&](OptionsKey value) { menu.step(value); };
-    auto enter = [&](size_t row) {
-        menu.focus(row);
-        key(OptionsKey::Confirm);
-    };
+    std::vector<std::string> seen[2];
+    int at = 0;
     for (auto context : {OptionsContext::Main, OptionsContext::Pause}) {
         menu.open(context);
-        assert(menu.rows()[4].label == "Enhanced" && menu.rows()[5].label == "Cheats");
-        enter(4);
-        assert(menu.page() == Page::Enhanced && menu.title() == "Enhanced");
-        const auto top = menu.rows();
-        assert(top.size() == 4 && top[0].label == "Enhanced Video" &&
-               top[1].label == "Enhanced Interface" && top[2].label == "Reset to PS2 Fidelity" &&
-               top[3].label == "Go Back");
-        enter(0);
-        assert(menu.page() == Page::EnhancedVideo && menu.rows().size() == 5);
-        assert(menu.rows()[0].label == "Render Scale" &&
-               menu.rows()[1].label == "Frame Rate Unlock");
-        assert(menu.rows()[2].label == "Field of View" && menu.rows().back().label == "Go Back");
-        // Widescreen sits in this submenu. Changing it stages and asks before applying.
-        size_t wide = 0;
-        while (menu.rows()[wide].label != "Widescreen")
-            ++wide;
-        menu.focus(wide);
-        key(OptionsKey::Right);
-        assert(menu.staged().widescreen == 1 && menu.dirty() && settings.requests == 0);
-        key(OptionsKey::Back);
-        assert(menu.page() == Page::Apply && menu.title() == "APPLY CHANGES?");
-        enter(1);
-        assert(menu.page() == Page::Enhanced && !menu.dirty() && settings.requests == 0);
-        enter(1);
-        assert(menu.page() == Page::EnhancedInterface && menu.rows().size() == 3 &&
-               menu.rows()[0].label == "FPS Counter" && menu.rows()[1].label == "Enhanced Menus");
-        key(OptionsKey::Back);
-        assert(menu.page() == Page::Enhanced);
-        key(OptionsKey::Back);
-        assert(menu.page() == Page::Root);
-        key(OptionsKey::Back);
-        assert(!menu.open());
+        assert(menu.context() == context && menu.title() == "Options");
+        for (const auto &row : menu.rows())
+            seen[at].push_back(row.label);
+        ++at;
+        menu.close();
     }
-    // The Game category no longer carries Enhanced.
+    const std::vector<std::string> root = {"Video...", "Sound...",  "Controls...",
+                                           "Game...",  "Cheats...", "Quit game"};
+    assert(seen[0] == root && seen[1] == root);
+    settings.value.diag_developer = 1;
     menu.open(OptionsContext::Main);
-    enter(3);
-    assert(menu.page() == Page::Game && menu.rows().size() == 4 &&
-           menu.rows()[2].label == "Diagnostics");
-    key(OptionsKey::Back);
-    key(OptionsKey::Back);
+    assert(menu.rows().size() == 7 && menu.rows()[5].label == "Developer...");
+}
+
+// Twelve pages hold every setting once, and no row only goes back.
+static void twelve_pages() {
+    Fake settings;
+    settings.value.diag_developer = 1;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    auto visit = [&](size_t row, const char *title, size_t rows) {
+        enter(menu, row);
+        assert(menu.title() == title && menu.rows().size() == rows);
+        for (const auto &one : menu.rows())
+            assert(one.label != "Go Back");
+        menu.step(OptionsKey::Back);
+        assert(menu.selected() == row);
+    };
+    visit(0, "Video", 17);
+    visit(1, "Sound", 3);
+    visit(3, "Game", 7);
+    visit(4, "Cheats", 2);
+    visit(5, "Developer", 15);
+    enter(menu, 2);
+    assert(menu.title() == "Controls" && menu.rows().size() == 5);
+    visit(0, "Players", 12);
+    visit(1, "Gamepad", 9);
+    visit(2, "Mouse", 7);
+    visit(3, "Keyboard", 3);
+    visit(4, "Buttons", 9);
+    menu.step(OptionsKey::Back);
+    menu.step(OptionsKey::Back);
     assert(!menu.open() && settings.requests == 0);
 }
 
+// Each change applies at once, one Back leaves each level and nothing is asked.
+static void changes_apply_at_once() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    enter(menu, 1);
+    assert(menu.rows()[0].level == 100 && menu.rows()[0].value == "100");
+    menu.step(OptionsKey::Right);
+    assert(settings.requests == 0);
+    menu.step(OptionsKey::Left);
+    assert(settings.value.master == 95 && settings.requests == 1 && menu.rows()[0].level == 95);
+    settings.refuse = "Sound refused";
+    menu.step(OptionsKey::Left);
+    assert(settings.value.master == 95 && menu.rows()[0].value == "95");
+    assert(menu.error() == "Sound refused" && menu.help() == "Sound refused" && !menu.boxed());
+    settings.refuse.clear();
+    menu.step(OptionsKey::Back);
+    assert(menu.title() == "Options" && menu.error().empty());
+    menu.step(OptionsKey::Back);
+    assert(!menu.open() && settings.value.master == 95);
+}
+
+// A new picture asks to be kept. Back, No and the timeout restore the old one.
+static void picture_is_kept_or_restored() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    enter(menu, 0);
+    for (int way = 0; way < 3; ++way) {
+        menu.focus(1);
+        menu.step(OptionsKey::Right);
+        assert(menu.box() == OptionsBox::Picture && settings.value.resolution == 1);
+        assert(menu.question() == "Keep this picture? 15" && menu.selected() == 0);
+        assert(menu.rows()[0].label == "No" && menu.rows()[1].label == "Yes");
+        if (way == 0) {
+            menu.step(OptionsKey::Back);
+        } else if (way == 1) {
+            menu.step(OptionsKey::Confirm);
+        } else {
+            menu.advance(14.5);
+            assert(menu.question() == "Keep this picture? 1");
+            menu.advance(0.6);
+        }
+        assert(!menu.boxed() && settings.value.resolution == 0 && menu.title() == "Video");
+    }
+    menu.focus(1);
+    menu.step(OptionsKey::Right);
+    menu.step(OptionsKey::Down);
+    menu.step(OptionsKey::Left);
+    menu.step(OptionsKey::Confirm);
+    assert(!menu.boxed() && settings.value.resolution == 1);
+    menu.step(OptionsKey::Right);
+    menu.close();
+    assert(settings.value.resolution == 1);
+}
+
+// Quit and Reset ask in a zoombox whose default is No, in the main menu and in a match.
+static void questions_default_to_no() {
+    for (auto context : {OptionsContext::Main, OptionsContext::Pause}) {
+        Fake settings;
+        settings.value.master = 50;
+        OptionsMenu menu(settings);
+        menu.open(context);
+        enter(menu, 5);
+        assert(menu.box() == OptionsBox::Quit && menu.question() == "Quit game?");
+        menu.step(OptionsKey::Confirm);
+        assert(!menu.boxed() && !menu.take_quit() && menu.selected() == 5);
+        enter(menu, 5);
+        menu.step(OptionsKey::Down);
+        menu.step(OptionsKey::Confirm);
+        assert(menu.take_quit() && !menu.take_quit());
+        enter(menu, 0);
+        enter(menu, 16);
+        assert(menu.box() == OptionsBox::Reset && menu.question() == "Reset to PS2 fidelity?");
+        menu.step(OptionsKey::Back);
+        assert(settings.requests == 0);
+        enter(menu, 16);
+        enter(menu, 1);
+        assert(!menu.boxed() && settings.value.master == 100);
+        assert(settings.value.render_scale == dfs::sys::kRenderScaleNativePercent);
+    }
+}
+
+// Players cannot change during a match, and the help line says why.
+static void match_locks_the_players() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Pause);
+    enter(menu, 2);
+    enter(menu, 0);
+    for (const auto &row : menu.rows())
+        assert(!row.enabled && !row.why.empty());
+    assert(menu.help() == "Change this from the main menu");
+    menu.step(OptionsKey::Right);
+    menu.step(OptionsKey::Confirm);
+    assert(settings.requests == 0 && menu.title() == "Players");
+}
+
+// Page changes finish within 0.05 s and a zoombox within a sixth of a second at every refresh
+// rate, and Back turns a change around from where it stands.
+static void motion_is_short_at_every_rate() {
+    for (const double hz : {37.0, 984.0}) {
+        Fake settings;
+        OptionsMenu menu(settings);
+        menu.open(OptionsContext::Pause);
+        assert(menu.shown() == 0.0f && menu.opened() == 0.0f);
+        double spent = 0.0;
+        while (menu.shown() < 1.0f) {
+            menu.advance(1.0 / hz);
+            spent += 1.0 / hz;
+        }
+        assert(spent < 0.05 + 1.0 / hz && menu.opened() == 1.0f);
+        enter(menu, 1);
+        menu.advance(0.02);
+        const float child = menu.shown();
+        assert(child > 0.0f && child < 1.0f);
+        menu.step(OptionsKey::Back);
+        assert(std::abs(menu.shown() - (1.0f - child)) < 0.001f);
+        menu.advance(0.05);
+        assert(menu.shown() == 1.0f);
+        menu.focus(0);
+        menu.advance(0.05);
+        assert(menu.band() == 0.0f);
+        enter(menu, 5);
+        assert(menu.grown() == 0.0f);
+        menu.advance(kOptionsBoxSeconds / 2);
+        assert(menu.grown() > 0.4f && menu.grown() < 0.6f);
+        menu.advance(kOptionsBoxSeconds);
+        assert(menu.grown() == 1.0f);
+    }
+}
+
+// Pages entered faster than they leave never fill the transition stack.
+static void fast_presses_lose_nothing() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    for (int turn = 0; turn < 4; ++turn) {
+        for (size_t row = 0; row < 5; ++row) {
+            enter(menu, row);
+            assert(menu.title() != "Options");
+            menu.step(OptionsKey::Back);
+        }
+    }
+    assert(menu.open() && menu.title() == "Options");
+}
+
 // The Render Scale starts at the height of the window, goes up without an end and stops at both
-// ends. The reset goes back to the size of the console.
+// ends.
 static void render_scale_row() {
     Fake settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
-    menu.focus(4);
-    menu.step(OptionsKey::Confirm);
-    menu.focus(0);
-    menu.step(OptionsKey::Confirm);
-    assert(menu.page() == Page::EnhancedVideo && menu.rows()[0].label == "Render Scale");
-    assert(menu.rows()[0].value == "Auto");
+    enter(menu, 0);
+    menu.focus(2);
+    assert(menu.rows()[2].label == "Render scale" && menu.rows()[2].value == "Auto");
     menu.step(OptionsKey::Left);
-    assert(menu.rows()[0].value == "Auto" && !menu.dirty());
+    assert(menu.rows()[2].value == "Auto" && settings.requests == 0);
     for (int step = 1; step <= 40; ++step) {
         menu.step(OptionsKey::Right);
-        assert(menu.staged().render_scale == step * 25);
+        assert(settings.value.render_scale == step * 25);
     }
-    assert(menu.rows()[0].value == "1000");
-    menu.close();
+    assert(menu.rows()[2].value == "1000");
     const auto &fields = options_fields();
     const auto field = std::find_if(fields.begin(), fields.end(), [](const OptionsField &one) {
         return one.member == &TsOptions::render_scale;
     });
     assert(field != fields.end() && field->endless && (field->max - field->min) % field->step == 0);
     settings.value.render_scale = field->max;
-    menu.open(OptionsContext::Main);
-    menu.focus(4);
-    menu.step(OptionsKey::Confirm);
-    menu.focus(0);
-    menu.step(OptionsKey::Confirm);
     menu.step(OptionsKey::Right);
-    assert(menu.staged().render_scale == field->max);
-    menu.step(OptionsKey::Back);
-    menu.focus(2);
-    menu.step(OptionsKey::Confirm);
-    menu.step(OptionsKey::Confirm);
-    assert(menu.staged().render_scale == dfs::sys::kRenderScaleNativePercent);
-    menu.close();
+    assert(settings.value.render_scale == field->max);
 }
 
-// The Diagnostics page carries the telemetry switch, which stays off until the player sets it, and
-// stepping it stages a field count that the next apply hands to the diagnostics.
-static void telemetry_switch() {
-    Fake settings;
-    OptionsMenu menu(settings);
-    menu.open(OptionsContext::Main);
-    menu.focus(3);
-    menu.step(OptionsKey::Confirm);
-    assert(menu.page() == Page::Game);
-    menu.focus(2);
-    menu.step(OptionsKey::Confirm);
-    assert(menu.page() == Page::Diagnostics);
-    size_t row = 0;
-    while (row < menu.rows().size() && menu.rows()[row].label != "Telemetry Fields")
-        ++row;
-    assert(row < menu.rows().size());
-    assert(menu.staged().diag_telemetry_fields == 0);
-    menu.focus(row);
-    menu.step(OptionsKey::Right);
-    assert(menu.staged().diag_telemetry_fields > 0 && menu.dirty());
-}
-
-static void staging_checks() {
-    Fake settings;
-    OptionsMenu menu(settings);
-    auto key = [&](OptionsKey value) {
-        assert(menu.open());
-        menu.step(value);
-    };
-    auto enter = [&](size_t row) {
-        menu.focus(row);
-        key(OptionsKey::Confirm);
-    };
-    auto back_label = [&] { return menu.rows().back().label; };
-    menu.open(OptionsContext::Main);
-    assert(back_label() == "QUIT GAME");
-    for (const auto &row : menu.rows())
-        assert(row.label.rfind("Go Back", 0) != 0);
-
-    enter(1);
-    assert(menu.page() == Page::Sound && menu.rows().size() == 4 && back_label() == "Go Back");
-    assert(menu.rows().back().enabled && !menu.rows().back().adjustable);
-    key(OptionsKey::Back);
-    assert(menu.page() == Page::Root && menu.selected() == 1 && settings.requests == 0);
-    enter(1);
-    enter(3);
-    assert(menu.page() == Page::Root && settings.requests == 0);
-    menu.step(OptionsKey::Confirm);
-    assert(menu.page() == Page::Sound);
-    menu.focus(3);
-    key(OptionsKey::Right);
-    key(OptionsKey::Left);
-    assert(menu.page() == Page::Sound && back_label() == "Go Back" && settings.requests == 0);
-
-    menu.focus(0);
-    key(OptionsKey::Left);
-    assert(menu.rows()[0].value == "95" && back_label() == "Go Back*" && menu.dirty());
-    assert(settings.value.master == 100 && menu.staged().master == 95 && settings.requests == 0);
-    key(OptionsKey::Right);
-    assert(menu.rows()[0].value == "100" && back_label() == "Go Back" && !menu.dirty());
-    key(OptionsKey::Left);
-    menu.focus(1);
-    key(OptionsKey::Left);
-    assert(menu.rows()[1].value == "95" && back_label() == "Go Back*");
-    key(OptionsKey::Right);
-    assert(menu.rows()[1].value == "100" && back_label() == "Go Back*");
-    menu.focus(0);
-    key(OptionsKey::Right);
-    assert(back_label() == "Go Back" && !menu.dirty() && menu.staged() == settings.value);
-    assert(settings.requests == 0);
-
-    key(OptionsKey::Left);
-    key(OptionsKey::Back);
-    assert(menu.page() == Page::Apply && menu.title() == "APPLY CHANGES?" && menu.selected() == 0);
-    auto rows = menu.rows();
-    assert(rows.size() == 2 && rows[0].label == "YES" && rows[1].label == "NO");
-    assert(rows[0].enabled && rows[1].enabled && !rows[0].adjustable && !rows[1].adjustable);
-    assert(rows[0].value.empty() && rows[1].value.empty());
-    key(OptionsKey::Left);
-    key(OptionsKey::Right);
-    assert(menu.page() == Page::Apply && menu.selected() == 0 && settings.requests == 0);
-    key(OptionsKey::Back);
-    assert(menu.page() == Page::Sound && menu.selected() == 0 && back_label() == "Go Back*");
-    assert(menu.rows()[0].value == "95" && menu.dirty() && settings.requests == 0);
-
-    enter(3);
-    assert(menu.page() == Page::Apply);
-    key(OptionsKey::Down);
-    assert(menu.selected() == 1);
-    key(OptionsKey::Down);
-    assert(menu.selected() == 0);
-    key(OptionsKey::Up);
-    assert(menu.selected() == 1);
-    key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Root && menu.selected() == 1 && settings.requests == 0);
-    assert(settings.value.master == 100 && !menu.dirty() && menu.staged() == settings.value);
-    key(OptionsKey::Confirm);
-    assert(menu.rows()[0].value == "100" && back_label() == "Go Back");
-
-    key(OptionsKey::Left);
-    key(OptionsKey::Back);
-    key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Root && settings.requests == 1 && settings.value.master == 95);
-    assert(!menu.dirty() && menu.error().empty());
-    key(OptionsKey::Confirm);
-    assert(menu.rows()[0].value == "95" && back_label() == "Go Back");
-
-    settings.refuse = "Display refused";
-    key(OptionsKey::Left);
-    key(OptionsKey::Back);
-    key(OptionsKey::Confirm);
-    assert(settings.requests == 2 && menu.error() == "Display refused" &&
-           settings.value.master == 95);
-    assert(menu.page() == Page::Sound && menu.selected() == 0 && back_label() == "Go Back*");
-    assert(menu.rows()[0].value == "90" && menu.staged().master == 90);
-    settings.refuse.clear();
-    key(OptionsKey::Back);
-    assert(menu.page() == Page::Apply && menu.error().empty());
-    key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Root && settings.requests == 3 && settings.value.master == 90);
-
-    enter(0);
-    enter(0);
-    assert(menu.page() == Page::Display && menu.rows().size() == 8);
-    key(OptionsKey::Right);
-    assert(back_label() == "Go Back*" && settings.value.display_mode == 0);
-    enter(7);
-    assert(menu.page() == Page::Apply);
-    key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Video && settings.value.display_mode == 1 &&
-           settings.requests == 4);
-    assert(back_label() == "Go Back");
-    enter(3);
-    assert(menu.page() == Page::Root && settings.requests == 4);
-
-    enter(1);
-    key(OptionsKey::Left);
-    assert(menu.dirty());
-    menu.close();
-    assert(!menu.open() && !menu.dirty() && settings.requests == 4 && settings.value.master == 90);
-    menu.open(OptionsContext::Main);
-    enter(1);
-    assert(menu.rows()[0].value == "90" && back_label() == "Go Back");
-    key(OptionsKey::Back);
-
-    enter(4);
-    assert(menu.page() == Page::Enhanced && menu.rows()[2].label == "Reset to PS2 Fidelity");
-    enter(2);
-    assert(back_label() == "Go Back" && menu.rows()[2].value == "Confirm again");
-    key(OptionsKey::Confirm);
-    assert(back_label() == "Go Back*" && menu.staged().master == 100 &&
-           settings.value.master == 90);
-    assert(menu.staged().display_mode == 0 && settings.requests == 4);
-    key(OptionsKey::Back);
-    key(OptionsKey::Down);
-    key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Root && settings.requests == 4 && settings.value.master == 90);
-
-    enter(2);
-    enter(2);
-    assert(menu.page() == Page::Bindings && back_label() == "Go Back");
-    enter(3);
-    menu.capture(binding::mouse + 2);
-    assert(menu.rows()[3].value == "MMB" && back_label() == "Go Back*" && settings.requests == 4);
-    assert(settings.value.bindings[0][0][0] == TsOptions::default_binding);
-    key(OptionsKey::Back);
-    key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Control && settings.requests == 5);
-    assert(settings.value.bindings[0][0][0] == binding::mouse + 2);
-    key(OptionsKey::Back);
-    key(OptionsKey::Back);
-    assert(!menu.open());
-
-    menu.open(OptionsContext::Pause);
-    enter(2);
-    enter(0);
-    assert(menu.page() == Page::Assign);
-    rows = menu.rows();
-    for (size_t row = 0; row + 1 < rows.size(); ++row)
-        assert(!rows[row].enabled);
-    assert(rows.back().label == "Go Back" && rows.back().enabled);
-    menu.focus(0);
-    key(OptionsKey::Right);
-    assert(!menu.dirty());
-    enter(rows.size() - 1);
-    assert(menu.page() == Page::Control && settings.requests == 5);
-    enter(0);
-    key(OptionsKey::Back);
-    assert(menu.page() == Page::Control && settings.requests == 5);
-    menu.close();
-}
-
-// On APPLY CHANGES? NO discards and exits to the parent, Back cancels to the panel,
-// and YES applies and exits to the parent.
-static void apply_exit_checks() {
-    Fake settings;
-    OptionsMenu menu(settings, OptionsPlatform::Desktop);
-    auto enter = [&](size_t row) {
-        menu.focus(row);
-        menu.step(OptionsKey::Confirm);
-    };
-    auto go_back = [&] { enter(menu.rows().size() - 1); };
-    menu.open(OptionsContext::Pause);
-    enter(0);
-    enter(0);
-    assert(menu.page() == Page::Display);
-    menu.focus(1);
-    menu.step(OptionsKey::Right);
-    assert(menu.dirty() && menu.staged().resolution == 1 && settings.value.resolution == 0);
-
-    go_back();
-    assert(menu.page() == Page::Apply && menu.selected() == 0);
-    menu.step(OptionsKey::Back);
-    assert(menu.page() == Page::Display && menu.selected() == menu.rows().size() - 1);
-    assert(menu.dirty() && menu.staged().resolution == 1 && settings.requests == 0);
-
-    go_back();
-    menu.step(OptionsKey::Down);
-    assert(menu.page() == Page::Apply && menu.selected() == 1 && menu.rows()[1].label == "NO");
-    menu.step(OptionsKey::Confirm);
-    assert(menu.page() == Page::Video && menu.selected() == 0 && menu.title() == "Video Options");
-    assert(!menu.dirty() && menu.staged() == settings.value && settings.requests == 0);
-    assert(settings.value.resolution == 0 && menu.rows().back().label == "Go Back");
-    enter(0);
-    assert(menu.page() == Page::Display && menu.rows()[1].value == "Auto");
-    go_back();
-    assert(menu.page() == Page::Video && settings.requests == 0);
-    go_back();
-    assert(menu.page() == Page::Root);
-
-    enter(2);
-    enter(1);
-    enter(0);
-    assert(menu.page() == Page::Gamepad);
-    menu.focus(1);
-    menu.step(OptionsKey::Right);
-    assert(menu.dirty() && menu.staged().invert_look == 1);
-    go_back();
-    menu.focus(1);
-    menu.step(OptionsKey::Confirm);
-    assert(menu.page() == Page::Configure && menu.selected() == 0 && !menu.dirty());
-    assert(settings.value.invert_look == 0 && settings.requests == 0);
-
-    enter(0);
-    menu.focus(1);
-    menu.step(OptionsKey::Right);
-    go_back();
-    menu.step(OptionsKey::Confirm);
-    assert(menu.page() == Page::Configure && !menu.dirty());
-    assert(settings.value.invert_look == 1 && settings.requests == 1);
-    menu.close();
-}
-
-// Mobile builds hide the Windowed and Fullscreen display modes with the Display Mode
-// row.
+// Mobile builds hide the Windowed and Fullscreen display modes with the Display mode row.
 static void mobile_display_checks() {
     static_assert(host_options_platform() == OptionsPlatform::Desktop);
     Fake settings;
-    auto display_rows = [&](OptionsPlatform platform) {
+    auto video_rows = [&](OptionsPlatform platform) {
         OptionsMenu menu(settings, platform);
         assert(menu.platform() == platform);
         menu.open(OptionsContext::Main);
         menu.step(OptionsKey::Confirm);
-        menu.step(OptionsKey::Confirm);
-        assert(menu.page() == Page::Display);
         return menu.rows();
     };
-    const auto desktop = display_rows(OptionsPlatform::Desktop);
-    assert(desktop.size() == 8 && desktop[0].label == "Display Mode" &&
-           desktop[0].value == "Windowed");
+    const auto desktop = video_rows(OptionsPlatform::Desktop);
+    assert(desktop[0].label == "Display mode" && desktop[0].value == "Windowed");
     assert(OptionsMenu(settings).platform() == OptionsPlatform::Desktop);
-
     for (int mode = 0; mode < 3; ++mode) {
         settings.value.display_mode = mode;
-        const auto mobile = display_rows(OptionsPlatform::Mobile);
-        assert(mobile.size() == 7 && mobile[0].label == "Resolution");
-        for (size_t row = 0; row + 1 < desktop.size(); ++row)
+        const auto mobile = video_rows(OptionsPlatform::Mobile);
+        assert(mobile.size() == desktop.size() - 1);
+        for (size_t row = 0; row < mobile.size(); ++row)
             assert(mobile[row].label == desktop[row + 1].label);
-        for (const auto &row : mobile) {
-            assert(row.label != "Display Mode");
-            assert(row.value != "Windowed" && row.value != "Fullscreen" &&
-                   row.value != "Borderless");
-        }
     }
-
-    settings.value = {};
-    OptionsMenu menu(settings, OptionsPlatform::Mobile);
-    menu.open(OptionsContext::Main);
-    menu.step(OptionsKey::Confirm);
-    menu.step(OptionsKey::Confirm);
-    menu.step(OptionsKey::Right);
-    assert(menu.staged().resolution == 1 && menu.staged().display_mode == 0);
-    menu.close();
 }
 
 int main(int argc, char **argv) {
@@ -557,11 +423,15 @@ int main(int argc, char **argv) {
     applied = 3;
     restored = 2;
 
-    enhanced_navigation();
-    telemetry_switch();
+    one_options_ui();
+    twelve_pages();
+    changes_apply_at_once();
+    picture_is_kept_or_restored();
+    questions_default_to_no();
+    match_locks_the_players();
+    motion_is_short_at_every_rate();
+    fast_presses_lose_nothing();
     render_scale_row();
-    staging_checks();
-    apply_exit_checks();
     mobile_display_checks();
     Counting counting(store);
     OptionsMenu menu(counting);
@@ -582,55 +452,25 @@ int main(int argc, char **argv) {
             assert(!menu.open());
         }
     }
+
+    // A refused change keeps the old value and the old file, and Back still leaves.
     menu.open(OptionsContext::Main);
-    assert(menu.style().full_screen && menu.title() == "Main Options");
-    assert(menu.rows().size() == 7 && menu.rows()[4].label == "Enhanced" &&
-           menu.rows()[6].label == "QUIT GAME");
-
     key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Video && menu.rows().size() == 4 &&
-           menu.rows()[3].label == "Go Back");
-    key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Display && menu.rows()[0].value == "Windowed");
-    assert(menu.rows().back().label == "Go Back");
-    key(OptionsKey::Right);
-    assert(menu.rows()[0].value == "Borderless" && menu.rows().back().label == "Go Back*");
-    assert(counting.requests == 0 && applied == 3 && store.effective() == next &&
-           read(file) == prior);
-    key(OptionsKey::Back);
-    assert(menu.page() == Page::Apply && menu.title() == "APPLY CHANGES?" &&
-           menu.rows().size() == 2);
+    assert(menu.title() == "Video" && menu.rows()[0].value == "Windowed");
     fail_apply = true;
-    key(OptionsKey::Confirm);
+    key(OptionsKey::Right);
     fail_apply = false;
-    assert(menu.error() == "Display refused" && counting.requests == 1 && applied == 4 &&
-           restored == 3);
-    assert(menu.page() == Page::Display && menu.rows()[0].value == "Borderless");
-    assert(menu.rows().back().label == "Go Back*" && store.effective() == next && runtime == next);
-    assert(read(file) == prior);
+    assert(menu.error() == "Display refused" && !menu.boxed() && counting.requests == 1);
+    assert(applied == 4 && restored == 3 && menu.rows()[0].value == "Windowed");
+    assert(store.effective() == next && runtime == next && read(file) == prior);
     key(OptionsKey::Back);
-    assert(menu.page() == Page::Apply && menu.error().empty());
-    key(OptionsKey::Down);
-    key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Video && counting.requests == 1 && applied == 4);
-    assert(store.effective() == next && read(file) == prior);
-    key(OptionsKey::Confirm);
-    assert(menu.rows()[0].value == "Windowed" && menu.rows().back().label == "Go Back");
-    key(OptionsKey::Back);
-    key(OptionsKey::Back);
-    assert(menu.page() == Page::Root && counting.requests == 1);
-    key(OptionsKey::Up);
-    assert(menu.selected() == 6);
-    key(OptionsKey::Confirm);
-    assert(!menu.take_quit() && menu.rows()[6].value == "Confirm again");
-    key(OptionsKey::Confirm);
-    assert(menu.take_quit() && !menu.take_quit());
+    assert(menu.title() == "Options");
 
     menu.focus(2);
     key(OptionsKey::Confirm);
-    menu.focus(2);
+    menu.focus(4);
     key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Bindings && menu.rows()[0].value == "Keyboard and Mouse");
+    assert(menu.title() == "Buttons" && menu.rows()[0].value == "Keyboard and Mouse");
     assert(menu.rows()[6].value == "WASD" && menu.rows()[7].value == "Mouse or IJKL");
     unsigned current = 0;
     auto action = [&](unsigned index) {
@@ -648,6 +488,7 @@ int main(int argc, char **argv) {
     key(OptionsKey::Confirm);
     menu.capture(binding::mouse + 2);
     assert(menu.rows()[3].value == "MMB");
+    assert(store.effective().bindings[0][15][0] == binding::mouse + 2);
     menu.focus(4);
     key(OptionsKey::Confirm);
     assert(menu.rows()[3].value == "Empty");
@@ -684,74 +525,35 @@ int main(int argc, char **argv) {
     for (int axis = 4; axis < 8; ++axis)
         assert(ram[0x400 + axis] == 128);
 
-    assert(menu.dirty() && menu.rows().back().label == "Go Back*");
-    assert(counting.requests == 1 && store.effective().bindings == next.bindings);
-    key(OptionsKey::Back);
-    assert(menu.page() == Page::Apply && menu.selected() == 0);
-    key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Control && !menu.dirty() && counting.requests == 2 && applied == 5);
-    assert(store.effective().bindings == TsOptions{}.bindings && runtime == store.effective());
     OptionsStore persisted(std::make_shared<dfs::Engine>(directory / "user"));
     assert(persisted.load().empty() && persisted.effective() == store.effective());
-    assert(read(file) != prior);
+    key(OptionsKey::Back);
     key(OptionsKey::Back);
     key(OptionsKey::Back);
     assert(!menu.open());
     pad_host_suppress(false);
     assert(pad_held(0) == ((1 << 14) | (1 << 3)));
-    menu.open(OptionsContext::Pause);
-    assert(!menu.style().full_screen && menu.title() == "Pause Options");
-    assert(menu.rows().size() == 6 && menu.rows().back().label == "Cheats");
-    key(OptionsKey::Down);
-    key(OptionsKey::Down);
-    key(OptionsKey::Confirm);
-    key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Assign);
-    const auto assign = menu.rows();
-    for (size_t row = 0; row + 1 < assign.size(); ++row)
-        assert(!assign[row].enabled);
-    assert(assign.back().label == "Go Back" && assign.back().enabled);
-    menu.focus(assign.size() - 1);
-    key(OptionsKey::Confirm);
-    assert(menu.page() == Page::Control && counting.requests == 2);
-    key(OptionsKey::Back);
-    key(OptionsKey::Back);
-    assert(!menu.open());
 
-    // Selection remains in bounds if a page shrinks row count or receives out-of-range choice
-    // values.
+    // A row count that shrinks and a value out of range keep the selection and the text in bounds.
     {
-        struct OutOfRangeStore : OptionsSettings {
-            TsOptions val{};
-            const TsOptions &effective() const override {
-                return val;
-            }
-            std::string request(const TsOptions &next) override {
-                val = next;
-                return {};
-            }
-        } bad_store;
-        bad_store.val.display_mode = 99;
+        Fake bad_store;
+        bad_store.value.display_mode = 99;
         OptionsMenu safe_menu(bad_store);
         safe_menu.open(OptionsContext::Main);
         safe_menu.step(OptionsKey::Confirm); // Video
-        safe_menu.step(OptionsKey::Confirm); // Display
         assert(safe_menu.rows()[0].value == "Fullscreen");
         safe_menu.close();
 
-        // Bindings page: toggling scheme between KBM (10 rows) and Gamepad (9 rows) keeps selection
-        // valid.
+        // Buttons page: the gamepad scheme has one row less than the keyboard scheme.
         safe_menu.open(OptionsContext::Main);
-        safe_menu.focus(2); // Control
-        safe_menu.step(OptionsKey::Confirm);
-        safe_menu.focus(2); // Bindings
-        safe_menu.step(OptionsKey::Confirm);
-        assert(safe_menu.rows().size() == 10);
-        safe_menu.focus(9); // Go Back
-        assert(safe_menu.selected() == 9);
-        safe_menu.focus(0);                // Scheme
-        safe_menu.step(OptionsKey::Right); // Switch to Gamepad (9 rows)
-        assert(safe_menu.rows().size() == 9 && safe_menu.selected() < safe_menu.rows().size());
+        enter(safe_menu, 2);
+        enter(safe_menu, 4);
+        assert(safe_menu.rows().size() == 9);
+        safe_menu.focus(8);
+        assert(safe_menu.selected() == 8);
+        safe_menu.focus(0);
+        safe_menu.step(OptionsKey::Right);
+        assert(safe_menu.rows().size() == 8 && safe_menu.selected() < safe_menu.rows().size());
         safe_menu.close();
     }
 

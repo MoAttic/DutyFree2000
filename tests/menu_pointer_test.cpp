@@ -23,7 +23,7 @@ struct Harness {
     }
 
     void sync() {
-        layout = menu_layout(menu.page(), menu.style().full_screen, menu.selected(), 800, 600);
+        layout = menu_layout(menu.boxed(), menu.selected(), 800, 600);
         pointer.target(layout, menu.page(), menu.selected(), !menu.open() || menu.capturing());
     }
 
@@ -57,9 +57,13 @@ struct Harness {
     }
 };
 
-// The row boxes of a layout with a number of plain rows.
+// The row boxes of a layout with a number of plain rows, without the Back prompt.
 static std::vector<MoTechPointerBox> plain_boxes(const MenuLayout &layout, size_t count) {
-    return layout.boxes(std::vector<OptionsRow>(count));
+    auto boxes = layout.boxes(std::vector<OptionsRow>(count));
+    if (layout.back_width > 0) {
+        boxes.pop_back();
+    }
+    return boxes;
 }
 
 // The row under a point, or minus one.
@@ -72,7 +76,7 @@ static int row_at(const MenuLayout &layout, MoTechPointerPoint point, size_t cou
 }
 
 static void mapping() {
-    const auto layout = menu_layout(Page::Control, false, 0, 800, 600);
+    const auto layout = menu_layout(false, 0, 800, 600);
     assert(layout.view.zoom == 2 && layout.left == 44 && layout.top == 78);
     const auto mapped = layout.map({30, 39}, 400, 300);
     assert(mapped && std::abs(mapped->x - 60) < 0.01f && std::abs(mapped->y - 78) < 0.01f);
@@ -82,13 +86,13 @@ static void mapping() {
     assert(layout.map({10, 10}, 400, 300) && !layout.map({9, 39}, 400, 300));
     assert(!layout.map({390, 39}, 400, 300) && !layout.map({30, 290}, 400, 300));
     assert(!layout.map({30, 39}, 0, 300));
-    const auto scroll = menu_layout(Page::Assign, false, 10, 800, 148);
+    const auto scroll = menu_layout(false, 10, 800, 148);
     assert(scroll.first > 0 && plain_boxes(scroll, 11).size() == size_t(scroll.visible));
     assert(row_at(scroll, {float(scroll.left), float(scroll.top)}, 11) == scroll.first);
-    assert(menu_layout(Page::Root, true, 0, 800, 600).map({0, 0}, 800, 600));
+    assert(menu_layout(false, 0, 800, 600).map({0, 0}, 800, 600));
     // Outputs no display has still map and hit the row that is drawn there.
     for (const auto &[w, h] : {std::pair{20000, 10984}, {1337, 777}, {419, 1999}}) {
-        const auto odd = menu_layout(Page::Sound, false, 0, w, h);
+        const auto odd = menu_layout(false, 0, w, h);
         for (int row = 0; row < 4; ++row) {
             const float y = float(odd.top + row * odd.line);
             // The window is half the size of its output, as on a dense display.
@@ -98,34 +102,33 @@ static void mapping() {
         std::vector<OptionsRow> rows(4);
         rows[1].adjustable = true;
         const auto boxes = odd.boxes(rows);
-        assert(boxes.size() == 5 && boxes[2].kind == MOTECH_POINTER_STEPPER);
+        assert(boxes.size() == 6 && boxes[2].kind == MOTECH_POINTER_STEPPER);
+        // The page is a centred column no wider than 4:3 on every shape.
+        const auto &clip = odd.view.clip;
+        assert(clip.w <= float(h) * 4.0f / 3.0f + 1.0f);
+        assert(std::abs(clip.x * 2 + clip.w - float(w)) <= 2.0f);
         const float half = boxes[2].rect.x + boxes[2].rect.w / 2;
         assert(float(odd.value_left()) < half && float(odd.value_right()) > half);
     }
 }
 
-// APPLY CHANGES? is a compact centred dialog, never the full options panel.
-static void apply_dialog() {
-    for (const bool full_screen : {false, true}) {
-        const auto panel = menu_layout(Page::Sound, full_screen, 0, 800, 600);
-        const auto dialog = menu_layout(Page::Apply, full_screen, 1, 800, 600);
-        const auto &clip = dialog.view.clip;
-        const auto &whole = panel.view.clip;
-        assert(dialog.view.zoom == 2);
-        assert(clip.x == 208 && clip.y == 230 && clip.w == 384 && clip.h == 140);
-        assert(clip.w * clip.h * 4 < whole.w * whole.h);
-        assert(dialog.margin == 208 && dialog.left == 232 && dialog.top == 288);
-        assert(dialog.visible == 2 && dialog.first == 0 && dialog.line == panel.line);
-        assert(dialog.top - int(clip.y) == panel.top - int(whole.y));
-        assert(int(clip.y + clip.h) - (dialog.top + dialog.visible * dialog.line) == 38);
-        const auto yes = dialog.map({240, 300}, 800, 600);
-        assert(yes && std::abs(yes->x - 240) < 0.01f && std::abs(yes->y - 300) < 0.01f);
-        assert(row_at(dialog, *yes, 2) == 0 && row_at(dialog, {240, 310}, 2) == 1);
-        assert(row_at(dialog, {240, 328}, 2) == -1 && row_at(dialog, {240, 283}, 2) == -1);
-        assert(!dialog.map({200, 300}, 800, 600) && !dialog.map({400, 220}, 800, 600));
-        assert(!dialog.map({400, 380}, 800, 600) && !dialog.map({600, 300}, 800, 600));
-    }
-    const auto small = menu_layout(Page::Apply, false, 0, 300, 60);
+// A zoombox is a compact centred dialog, never the full options panel.
+static void box_is_compact() {
+    const auto panel = menu_layout(false, 0, 800, 600);
+    const auto dialog = menu_layout(true, 1, 800, 600);
+    const auto &clip = dialog.view.clip;
+    assert(dialog.view.zoom == 2);
+    assert(clip.x == 208 && clip.y == 230 && clip.w == 384 && clip.h == 140);
+    assert(clip.w * clip.h * 4 < panel.view.clip.w * panel.view.clip.h);
+    assert(dialog.margin == 208 && dialog.left == 232 && dialog.top == 288);
+    assert(dialog.visible == 2 && dialog.first == 0 && dialog.line == panel.line);
+    assert(dialog.back_width == 0 && plain_boxes(dialog, 2).size() == 2);
+    const auto yes = dialog.map({240, 300}, 800, 600);
+    assert(yes && std::abs(yes->x - 240) < 0.01f && std::abs(yes->y - 300) < 0.01f);
+    assert(row_at(dialog, *yes, 2) == 0 && row_at(dialog, {240, 310}, 2) == 1);
+    assert(row_at(dialog, {240, 328}, 2) == -1 && row_at(dialog, {240, 283}, 2) == -1);
+    assert(!dialog.map({200, 300}, 800, 600) && !dialog.map({400, 220}, 800, 600));
+    const auto small = menu_layout(true, 0, 300, 60);
     assert(small.view.zoom == 1 && small.view.clip.x == 54 && small.view.clip.y == 0);
     assert(small.view.clip.w == 192 && small.view.clip.h == 60);
     assert(row_at(small, {70, 40}, 2) == 1);
@@ -134,78 +137,46 @@ static void apply_dialog() {
 static void dispatch(Harness &h) {
     assert(!h.pointer.visible());
     h.click(PointerButton::Left, h.row(0));
-    assert(h.menu.page() == Page::Root);
+    assert(h.menu.title() == "Options");
     h.motion(h.row(1));
     assert(h.pointer.visible() && h.menu.selected() == 1);
     h.motion(std::nullopt);
     h.click(PointerButton::Right, std::nullopt);
     h.button(PointerButton::Left, true, std::nullopt);
     h.button(PointerButton::Left, false, h.row(1));
-    assert(h.menu.open() && h.menu.page() == Page::Root && h.menu.selected() == 1);
+    assert(h.menu.open() && h.menu.title() == "Options" && h.menu.selected() == 1);
     h.wheel(0, -1, h.row(1));
     assert(h.menu.selected() == 2);
     h.wheel(0, 1, h.row(1));
     assert(h.menu.selected() == 1);
     h.button(PointerButton::Left, true, h.row(1));
-    assert(h.menu.page() == Page::Root);
+    assert(h.menu.title() == "Options");
     h.button(PointerButton::Left, false, h.row(1));
     assert(h.menu.page() == Page::Sound);
     // The left half of a value turns it down on the press, the right half turns it up.
     h.button(PointerButton::Left, true, h.value(0, false));
-    assert(h.menu.staged().master == 95 && h.store.effective().master == 100);
+    assert(h.store.effective().master == 95);
     h.button(PointerButton::Left, false, h.value(0, false));
-    assert(h.menu.staged().master == 95 && h.menu.rows()[3].label == "Go Back*");
     h.click(PointerButton::Left, h.value(0, true));
-    assert(h.menu.staged().master == 100 && h.menu.rows()[3].label == "Go Back" && !h.menu.dirty());
+    assert(h.store.effective().master == 100);
     h.wheel(-1, 0, h.row(0));
-    assert(h.menu.staged().master == 95 && h.store.effective().master == 100);
+    assert(h.store.effective().master == 95);
     h.wheel(0, -1, h.row(1));
-    assert(h.menu.staged().music == 95 && h.menu.selected() == 1);
-    h.click(PointerButton::Left, h.row(0));
-    assert(h.menu.staged().master == 100 && h.menu.rows()[3].label == "Go Back*");
-    assert(h.store.effective() == TsOptions{});
+    assert(h.store.effective().music == 95 && h.menu.selected() == 1);
 }
 
-static void apply(Harness &h, const std::filesystem::path &path) {
-    assert(h.menu.page() == Page::Sound && h.menu.dirty());
+// The Back prompt and the right button both leave one level and ask nothing.
+static void back(Harness &h, const std::filesystem::path &path) {
+    assert(h.menu.page() == Page::Sound);
+    const MoTechPointerPoint prompt{float(h.layout.left + 2), float(h.layout.footer + 2)};
+    h.motion(prompt);
+    h.click(PointerButton::Left, prompt);
+    assert(h.menu.title() == "Options" && h.menu.selected() == 1);
+    h.wheel(0, -1, prompt);
+    assert(h.menu.selected() == 2);
+    h.click(PointerButton::Left, h.row(1));
     h.click(PointerButton::Right, h.row(0));
-    assert(h.menu.page() == Page::Apply && h.menu.rows().size() == 2 && h.menu.selected() == 0);
-    assert(h.store.effective() == TsOptions{});
-    h.click(PointerButton::Right, h.row(0));
-    assert(h.menu.page() == Page::Sound && h.menu.dirty() && h.menu.staged().music == 95);
-    h.motion(h.row(3));
-    assert(h.menu.selected() == 3 && h.menu.rows()[3].label == "Go Back*");
-    h.click(PointerButton::Left, h.row(3));
-    assert(h.menu.page() == Page::Apply);
-    h.motion(h.row(1));
-    assert(h.menu.selected() == 1);
-    h.click(PointerButton::Left, h.row(2));
-    assert(h.menu.page() == Page::Apply);
-    h.wheel(0, 1, h.row(1));
-    assert(h.menu.page() == Page::Apply && h.menu.selected() == 0);
-    h.click(PointerButton::Left, h.row(1));
-    assert(h.menu.page() == Page::Root && h.menu.selected() == 1 && !h.menu.dirty());
-    assert(h.store.effective() == TsOptions{});
-
-    h.click(PointerButton::Left, h.row(1));
-    assert(h.menu.page() == Page::Sound && h.menu.rows()[1].value == "100");
-    h.click(PointerButton::Right, h.row(0));
-    assert(h.menu.page() == Page::Root);
-    h.click(PointerButton::Left, h.row(1));
-    h.click(PointerButton::Left, h.row(3));
-    assert(h.menu.page() == Page::Root);
-
-    h.click(PointerButton::Left, h.row(1));
-    h.wheel(0, -1, h.row(1));
-    assert(h.menu.staged().music == 95 && h.menu.rows()[3].label == "Go Back*");
-    h.button(PointerButton::Left, true, h.row(3));
-    h.menu.step(OptionsKey::Back);
-    h.sync();
-    assert(h.menu.page() == Page::Apply);
-    h.button(PointerButton::Left, false, h.row(0));
-    assert(h.menu.page() == Page::Apply && h.store.effective() == TsOptions{});
-    h.click(PointerButton::Left, h.row(0));
-    assert(h.menu.page() == Page::Root && h.store.effective().music == 95 && !h.menu.dirty());
+    assert(h.menu.title() == "Options");
     OptionsStore reopened(std::make_shared<dfs::Engine>(path / "user"));
     assert(reopened.load().empty() && reopened.effective().music == 95);
 }
@@ -250,19 +221,19 @@ static void gestures(Harness &h) {
 
     // The right button steps back once, on its press.
     h.button(PointerButton::Right, true, h.row(1));
-    assert(h.menu.page() == Page::Root);
+    assert(h.menu.title() == "Options");
     h.button(PointerButton::Right, false, h.row(1));
-    assert(h.menu.open() && h.menu.page() == Page::Root);
+    assert(h.menu.open() && h.menu.title() == "Options");
 }
 
 int main(int argc, char **argv) {
     assert(argc == 2);
     mapping();
-    apply_dialog();
+    box_is_compact();
     const auto path = std::filesystem::path(argv[1]) / "pointer-options";
     Harness harness(path);
     dispatch(harness);
-    apply(harness, path);
+    back(harness, path);
     gestures(harness);
     std::puts("menu_pointer_test: passed");
 }

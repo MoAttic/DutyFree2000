@@ -176,8 +176,7 @@ uint64_t g_marks[2] = {0, 0};
 void draw_menu_overlay(OptionsMenu &menu, NativeQuadSink &sink, sys::Size size,
                        MoTechPromptFamily family, const std::optional<MoTechPointerPoint> &cursor) {
     g_counter.reset();
-    const auto layout =
-        menu_layout(menu.page(), menu.style().full_screen, menu.selected(), size.w, size.h);
+    const auto layout = menu_layout(menu.boxed(), menu.selected(), size.w, size.h);
     MenuRenderer{sink}.draw(menu, layout, family, cursor);
 }
 
