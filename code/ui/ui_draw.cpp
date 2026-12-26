@@ -69,7 +69,7 @@ constexpr float kSliderX = 64.0f, kSliderRight = 320.0f, kSliderDownLine = 14.0f
                 kSliderLines = 6.0f, kSliderSide = 2.0f, kSliderEdgeLine = 1.0f;
 constexpr float kQuestionLine = 3.0f;
 /** The most units a prompt picture takes across, clear of its word. */
-constexpr float kIconRoom = 30.0f;
+constexpr float kIconRoom = 28.0f;
 constexpr float kCursorCell = 2.0f;
 constexpr int kCursorRows = 8;
 constexpr int kCursorBodyFirst = 2;
@@ -183,22 +183,34 @@ struct Stop {
     uint32_t rgba;
 };
 
-/** Draws a band between two heights whose color runs from stop to stop, as one mesh. */
+/** The two heights a shade reaches and how it combines with the picture. */
+struct Strip {
+    int top, bottom;
+    MoTechGpuOverlayBlend blend;
+};
+
+/** The corners of one stop, the indices of one cell and of one of its triangles. */
+constexpr size_t kStopCorners = 2, kTriangleCorners = 3, kCellIndices = 2 * kTriangleCorners;
+
+/** Draws a strip whose color runs from stop to stop, as one mesh. */
 template <size_t N>
-void shade(dfs::ui::QuadSink &sink, const std::array<Stop, N> &stops, int top, int bottom,
-           MoTechGpuOverlayBlend blend) {
-    std::array<MoTechGpuOverlayVertex, 2 * N> vertices{};
-    std::array<uint32_t, 6 * (N - 1)> indices{};
+void shade(dfs::ui::QuadSink &sink, const std::array<Stop, N> &stops, const Strip &strip) {
+    std::array<MoTechGpuOverlayVertex, kStopCorners * N> vertices{};
+    std::array<uint32_t, kCellIndices *(N - 1)> indices{};
     for (size_t i = 0; i < N; ++i) {
-        vertices[2 * i] = corner(stops[i].x, top, stops[i].rgba);
-        vertices[2 * i + 1] = corner(stops[i].x, bottom, stops[i].rgba);
+        vertices[kStopCorners * i] = corner(stops[i].x, strip.top, stops[i].rgba);
+        vertices[kStopCorners * i + 1] = corner(stops[i].x, strip.bottom, stops[i].rgba);
     }
+    auto out = indices.begin();
     for (size_t i = 0; i + 1 < N; ++i) {
-        const auto at = static_cast<uint32_t>(2 * i);
-        const std::array<uint32_t, 6> cell{at, at + 2, at + 1, at + 1, at + 2, at + 3};
-        std::copy(cell.begin(), cell.end(), indices.begin() + static_cast<ptrdiff_t>(6 * i));
+        // Top and bottom of this stop, then top and bottom of the next one.
+        const auto top = static_cast<uint32_t>(kStopCorners * i);
+        const uint32_t bottom = top + 1, next_top = bottom + 1, next_bottom = next_top + 1;
+        for (const uint32_t index : {top, next_top, bottom, bottom, next_top, next_bottom}) {
+            *out++ = index;
+        }
     }
-    sink.mesh(vertices, indices, blend);
+    sink.mesh(vertices, indices, strip.blend);
 }
 
 /** Draws the arrow that points left or right, a triangle of columns. */
@@ -295,11 +307,12 @@ void band(const Paint &paint, Span span, int middle, int row_y) {
     const auto &layout = paint.layout;
     const int top = row_y + layout.length(kBandDownLine * menu_line);
     const uint32_t clear = faded(kFocusBand, 0.0f);
-    shade<3>(paint.r.sink,
-             {{{span.left, clear},
-               {std::clamp(middle, span.left, span.right), faded(kFocusBand, paint.fade)},
-               {span.right, clear}}},
-             top, top + layout.length(kBandLines * menu_line), MOTECH_GPU_OVERLAY_BLEND_ADDITIVE);
+    const std::array stops{
+        Stop{span.left, clear},
+        Stop{std::clamp(middle, span.left, span.right), faded(kFocusBand, paint.fade)},
+        Stop{span.right, clear}};
+    shade(paint.r.sink, stops,
+          {top, top + layout.length(kBandLines * menu_line), MOTECH_GPU_OVERLAY_BLEND_ADDITIVE});
 }
 
 /** Draws the focus band of a page over the whole screen, between two rows while it moves. */
