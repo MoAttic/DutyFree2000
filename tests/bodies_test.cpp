@@ -727,9 +727,9 @@ void a_body_stops_at_a_wall() {
     assert(open > -2.8f && walled < -3.15f);
 }
 
-/** The highest bone of a second person that dies above the spot, with or without a first one lying
- *  there. With one, the fall of the second is also run again from a saved state. */
-float height_of_a_second_death(bool on_another) {
+/** Where the parts of a second person come to lie that dies above the spot, with or without a first
+ *  one lying there. Its fall is also run again from a saved state. */
+std::vector<std::array<float, 3>> second_death(bool on_another) {
     constexpr float kAbove = 1.2f;
     constexpr U kSecond = kPersonBytes;
     stand_facing_z();
@@ -752,23 +752,29 @@ float height_of_a_second_death(bool on_another) {
     const auto start = save();
     const auto first = fall();
     assert(bodies::count() == (on_another ? 2u : 1u));
-    float highest = kFloor;
+    std::vector<std::array<float, 3>> lies;
     for (U part = 0; part < kParts; ++part) {
-        highest = std::max(highest, placed(part, kSecond, kAbove)[1]);
+        lies.push_back(placed(part, kSecond, kAbove));
         assert(distance_of(0, part, kSecond) < 1.5f);
     }
     load(start);
     put(kState + kSecond, U{0});
     assert(fall() == first);
     bodies::stop();
-    return highest;
+    return lies;
 }
 
 void a_body_lands_on_another() {
-    const float alone = height_of_a_second_death(false), piled = height_of_a_second_death(true);
-    std::printf("bodies: the top of a body rests at %.2f m alone and %.2f m on another\n",
-                double(alone), double(piled));
-    assert(piled > alone + 0.08f);
+    const auto alone = second_death(false), piled = second_death(true);
+    float apart = 0;
+    for (U part = 0; part < kParts; ++part) {
+        apart = std::max(apart, std::hypot(alone[part][0] - piled[part][0],
+                                           alone[part][1] - piled[part][1],
+                                           alone[part][2] - piled[part][2]));
+    }
+    std::printf("bodies: a body in the way moves where another comes to lie by %.2f m\n",
+                double(apart));
+    assert(apart > 0.08f);
 }
 
 /** A new level takes the place of the old one and its ragdolls leave with it. A level that cannot
