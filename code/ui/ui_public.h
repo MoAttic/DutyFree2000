@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "sys/sys_overlay.h"
 #include "sys/sys_public.h"
 #include "ui_archive.h"
 #include "ui_button_icons.h"
@@ -26,16 +27,20 @@ class QuadSink {
     virtual void glyph(const MoTechFontQuad &quad, uint32_t rgba) = 0;
     /** Queues one prompt icon from the icon atlas source rectangle to the destination. */
     virtual void icon(dfs::sys::Rect source, dfs::sys::Rect dest) = 0;
+    /** Queues untextured triangles whose color runs between their corners, in draw order with the
+     *  quads. They are not cut, so no cut may be set. */
+    virtual void mesh(std::span<const MoTechGpuOverlayVertex> vertices,
+                      std::span<const uint32_t> indices, MoTechGpuOverlayBlend blend) = 0;
 };
 } // namespace dfs::ui
 
 /** Draws the options menu, its prompts and the frame rate counter into a quad sink. */
 struct MenuRenderer {
     dfs::ui::QuadSink &sink;
-    /** The width in pixels a string takes at a menu scale. */
-    int measure_text(int scale, std::string_view text);
-    /** Draws a string with its top left corner at a point. */
-    void text(int x, int y, int scale, std::string_view text, uint32_t color);
+    /** The width in pixels a row text takes at a menu scale, in pixels per unit. */
+    int measure_text(float scale, std::string_view text);
+    /** Draws a row text with its top left corner at a point. */
+    void text(int x, int y, float scale, std::string_view text, uint32_t color);
     /** Draws the frame rate counter in the top left of the output. Zero draws nothing. */
     void fps_hud(dfs::sys::Size viewport, uint32_t rate);
     /** Draws the backdrop, the page, its footer, any zoombox and the cursor when one is
@@ -47,7 +52,7 @@ struct MenuRenderer {
     /** Draws a string whose line starts at a top edge, at an em size in pixels. */
     void draw_text(MoTechPointerPoint top_left, float em, std::string_view text, uint32_t color);
     /** Draws the back and select prompts, each with its word, for an input family. */
-    void prompts(MoTechPromptFamily family, int x, int y, int scale);
+    void prompts(MoTechPromptFamily family, const MenuLayout &layout);
 };
 
 #ifdef TS_WITH_SDL

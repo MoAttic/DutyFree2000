@@ -8,6 +8,7 @@
 #include "fakes/soft_gpu.h"
 #include "renderer/r_native.h"
 #include "renderer/r_ui.h"
+#include "sys/sys_gpu.h"
 #include "sys/sys_overlay.h"
 #include "ui/ui_public.h"
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <cstdio>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 using namespace dfs::renderer;
@@ -23,7 +25,7 @@ namespace sys = dfs::sys;
 
 namespace {
 struct Event {
-    char kind; // f fill, g glyph, i icon
+    char kind; // f fill, g glyph, i icon, m mesh
     MoTechRect source, dest;
     uint32_t rgba;
     std::optional<MoTechRect> cut;
@@ -58,7 +60,36 @@ struct Recorder final : dfs::ui::QuadSink {
     void icon(sys::Rect source, sys::Rect dest) override {
         events.push_back({'i', floats(source), floats(dest), 0xffffffffu, cut});
     }
+    struct Mesh {
+        std::vector<MoTechGpuOverlayVertex> vertices;
+        std::vector<uint32_t> indices;
+        MoTechGpuOverlayBlend blend;
+    };
+    std::vector<Mesh> meshes;
+    void mesh(std::span<const MoTechGpuOverlayVertex> vertices, std::span<const uint32_t> indices,
+              MoTechGpuOverlayBlend blend) override {
+        meshes.push_back(
+            {{vertices.begin(), vertices.end()}, {indices.begin(), indices.end()}, blend});
+    }
 };
+
+/** The quads of a composed overlay with their source back in texels. */
+std::vector<Quad> flatten(const sys::OverlayFrame &frame) {
+    std::vector<Quad> all;
+    for (const auto &run : frame.runs) {
+        for (const auto &in : run.quads) {
+            Quad q;
+            q.x = in.x, q.y = in.y, q.width = in.width, q.height = in.height;
+            q.src_x = in.u0 * float(run.texture_size.w);
+            q.src_y = in.v0 * float(run.texture_size.h);
+            q.src_width = (in.u1 - in.u0) * float(run.texture_size.w);
+            q.src_height = (in.v1 - in.v0) * float(run.texture_size.h);
+            std::copy(in.color, in.color + sys::kColorChannels, q.color);
+            all.push_back(q);
+        }
+    }
+    return all;
+}
 
 struct Fake : AudioSettings {
     TsOptions value;
@@ -276,19 +307,20 @@ static void menu_layout_parity_and_clip() {
     // The backdrop is the first quad and covers the whole output.
     NativeQuadSink sink(view);
     MenuRenderer{sink}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
-    const auto ids = sink.submit();
-    const auto quads = flatten(ids);
-    assert(ids.size() >= 3);
+    const sys::OverlayFrame frame = sink.compose();
+    const auto quads = flatten(frame);
+    assert(frame.runs.size() >= 5 && sink.quad_count() == 0);
     check_parity(recorded, quads);
     const MoTechRect panel = recorded.events[0].dest;
     assert(quads[0].x == panel.x && quads[0].width == panel.w && quads[0].height == panel.h);
-    // Runs alternate between the untextured fill and the font and icon textures, in the drawn
-    // order.
-    assert(material(draw(ids[0])->material)->texture == kNoTexture);
-    bool textured = false;
-    for (auto id : ids)
-        textured |= material(draw(id)->material)->texture != kNoTexture;
-    assert(textured);
+    // Runs keep the drawn order: the backdrop, then the added focus band, then the title band.
+    assert(frame.runs[0].key == 0 && frame.runs[0].indices.empty());
+    assert(frame.runs[1].blend == MOTECH_GPU_OVERLAY_BLEND_ADDITIVE);
+    assert(frame.runs[1].indices.size() == 12 && frame.runs[1].key == 0);
+    assert(frame.runs[2].blend == MOTECH_GPU_OVERLAY_BLEND_SOURCE_OVER);
+    assert(frame.runs[2].indices.size() == 6);
+    assert(std::any_of(frame.runs.begin(), frame.runs.end(),
+                       [](const auto &run) { return run.key != 0; }));
     // A glyph cut by the panel edge keeps its texels in place.
     NativeQuadSink cut({100, 100});
     const sys::Rect box{10, 10, 20, 20};
@@ -300,8 +332,71 @@ static void menu_layout_parity_and_clip() {
     cut.clip(&box);
     cut.glyph({40, 40, 46, 46, 0, 0, 4 / 256.f, 4 / 144.f}, 0xffffffffu);
     assert(cut.quad_count() == 0);
+    // Triangles are not cut, and the registry cannot draw them.
+    const std::array<MoTechGpuOverlayVertex, 3> corners{};
+    const std::array<uint32_t, 3> triangle{0, 1, 2};
+    bool refused = false;
+    try {
+        cut.mesh(corners, triangle, MOTECH_GPU_OVERLAY_BLEND_ADDITIVE);
+    } catch (const std::logic_error &) {
+        refused = true;
+    }
+    assert(refused);
+    cut.clip(nullptr);
+    cut.mesh(corners, triangle, MOTECH_GPU_OVERLAY_BLEND_ADDITIVE);
+    refused = false;
+    try {
+        cut.submit();
+    } catch (const std::logic_error &) {
+        refused = true;
+    }
+    assert(refused && cut.compose().runs.size() == 1);
 
     registry_clear();
+}
+
+// The focus band is added over the whole screen, gone at both sides and full at the row middle.
+static void focus_band_is_added() {
+    for (const auto &[w, h] : {std::pair{640, 480}, {3440, 1440}, {1080, 2340}}) {
+        Fake settings;
+        OptionsMenu menu(settings);
+        menu.open(OptionsContext::Pause);
+        menu.advance(kOptionsPageSeconds);
+        const auto layout = menu_layout(false, 0, w, h);
+        Recorder recorded;
+        MenuRenderer{recorded}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
+        const auto &band = recorded.meshes.front();
+        assert(band.blend == MOTECH_GPU_OVERLAY_BLEND_ADDITIVE && band.vertices.size() == 6);
+        const auto &left = band.vertices[0], &middle = band.vertices[2], &right = band.vertices[4];
+        assert(left.x == 0 && right.x == float(w) && middle.x > 0 && middle.x < float(w));
+        assert(left.color[3] == 0 && right.color[3] == 0 && middle.color[3] == 1);
+        assert(near(middle.color[0], 0x28 / 255.f) && near(middle.color[2], 0x50 / 255.f));
+        // Nine lines high, from one line below the top of its row.
+        const auto placed = layout.place(menu.page_rows());
+        assert(middle.y == float(placed[0].y + layout.length(menu_line)));
+        assert(band.vertices[3].y - middle.y == float(layout.length(9 * menu_line)));
+    }
+    registry_clear();
+}
+
+// A glyph keeps its width to height ratio on every shape of output.
+static void text_keeps_its_shape() {
+    const auto ratio = [](int w, int h) {
+        const auto layout = menu_layout(false, 0, w, h, false);
+        Recorder recorded;
+        MenuRenderer{recorded}.text(0, 0, layout.view.scale, "H", 0xffffffffu);
+        return recorded.events[0].dest.w / recorded.events[0].dest.h;
+    };
+    const float reference = ratio(1280, 960);
+    for (const auto &[w, h] : {std::pair{1920, 1080},
+                               {3840, 2160},
+                               {3440, 1440},
+                               {5120, 1440},
+                               {1080, 2340},
+                               {1337, 777},
+                               {419, 1999}}) {
+        assert(std::abs(ratio(w, h) / reference - 1.0f) < 0.02f);
+    }
 }
 
 // On wide and tall outputs the backdrop covers the screen and the zoombox frame keeps square
@@ -315,22 +410,46 @@ static void menu_never_stretches() {
         menu.focus(5);
         menu.step(OptionsKey::Confirm);
         menu.advance(kOptionsBoxSeconds);
+        assert(menu.boxed());
         const auto layout = menu_layout(menu.boxed(), menu.selected(), w, h);
         Recorder recorded;
         MenuRenderer{recorded}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
         const MoTechRect backdrop = recorded.events[0].dest;
         assert(backdrop.x == 0 && backdrop.y == 0 && backdrop.w == float(w) &&
                backdrop.h == float(h));
-        const float corner = float(4 * layout.view.zoom);
+        const float corner = menu_box_edge * layout.view.scale;
         const auto corners =
             std::count_if(recorded.events.begin(), recorded.events.end(), [&](const auto &event) {
                 const auto &at = event.dest;
-                const bool left = at.x == layout.view.clip.x;
-                const bool top = at.y == layout.view.clip.y;
-                return event.kind == 'f' && left && top && at.w == corner && at.h == corner;
+                const bool placed = at.x == std::round(layout.view.clip.x) &&
+                                    at.y == std::round(layout.view.clip.y);
+                return event.kind == 'f' && placed && std::abs(at.w - corner) <= 1.0f &&
+                       std::abs(at.h - corner) <= 1.0f;
             });
         assert(corners == 1);
     }
+}
+
+// The blend, the wrap and the triangles of a run reach the device as they are.
+static void overlay_carries_meshes() {
+    sys::OverlayFrame frame;
+    frame.design = {64, 64};
+    sys::OverlayRun run;
+    run.blend = MOTECH_GPU_OVERLAY_BLEND_ADDITIVE;
+    run.repeat = true;
+    const MoTechGpuOverlayVertex at{0, 0, 0, 0, {1, 0, 0, 1}};
+    run.vertices = {at, {64, 0, 1, 0, {1, 0, 0, 1}}, {0, 64, 0, 1, {1, 0, 0, 1}}};
+    run.indices = {0, 1, 2};
+    frame.runs.push_back(run);
+    dfs::test::FakeGpu fake;
+    const sys::GpuCounters before = sys::gpu_counters();
+    sys::gpu_show(fake.api(), {}, {64, 64}, {}, &frame);
+    const auto &shown = fake.shows()[0];
+    assert(shown.runs.size() == 1 && shown.quads[0].empty());
+    assert(shown.runs[0].blend == MOTECH_GPU_OVERLAY_BLEND_ADDITIVE && shown.runs[0].repeat == 1);
+    assert(shown.vertices[0].size() == 3 && shown.vertices[0][1].x == 64);
+    assert(shown.indices[0] == (std::vector<uint32_t>{0, 1, 2}));
+    assert(sys::gpu_counters().vertices - before.vertices == 3);
 }
 
 static void gpu_overlay_submission() {
@@ -406,6 +525,9 @@ int main(int argc, char **argv) {
     cases.run("text_outside_the_font", text_outside_the_font);
     cases.run("menu_layout_parity_and_clip", menu_layout_parity_and_clip);
     cases.run("menu_never_stretches", menu_never_stretches);
+    cases.run("focus_band_is_added", focus_band_is_added);
+    cases.run("text_keeps_its_shape", text_keeps_its_shape);
+    cases.run("overlay_carries_meshes", overlay_carries_meshes);
     cases.run("gpu_overlay_submission", gpu_overlay_submission);
     cases.run("build_overlay_follows_the_screen", build_overlay_follows_the_screen);
     // A canvas of a million pixels does not fit the budget of a unit test.

@@ -31,6 +31,8 @@ struct RecordedShow {
     MoTechGpuShow show{};
     std::vector<MoTechGpuOverlayRun> runs;
     std::vector<std::vector<MoTechGpuOverlayQuad>> quads;
+    std::vector<std::vector<MoTechGpuOverlayVertex>> vertices;
+    std::vector<std::vector<uint32_t>> indices;
 };
 
 /** A device that remembers every command and show. Its size limit is an input, so a test can prove
@@ -161,6 +163,8 @@ class FakeGpu {
             const MoTechGpuOverlayRun &run = show->overlay[i];
             kept.runs.push_back(run);
             kept.quads.emplace_back(run.quads, run.quads + run.quad_count);
+            kept.vertices.emplace_back(run.vertices, run.vertices + run.vertex_count);
+            kept.indices.emplace_back(run.indices, run.indices + run.index_count);
         }
         of_self(self).shows_.push_back(std::move(kept));
         return MOTECH_OK;

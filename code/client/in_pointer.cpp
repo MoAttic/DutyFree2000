@@ -6,19 +6,17 @@
 #include <stdexcept>
 
 namespace {
-constexpr int kLineUnits = 11;
-constexpr int kLeftUnits = 12;
-constexpr int kTopUnits = 29;
-constexpr int kFooterUnits = 63;
-constexpr int kFooterUp = 15;
-constexpr int kBackWidth = 48;
-constexpr float kColumnAspect = 4.0f / 3.0f;
+/** The safe margin at the top and bottom of a tall output, as a part of its height. */
+constexpr float kSafePart = 0.05f;
+/** The line the title band starts on. */
+constexpr float kTitleBandLine = 8.0f;
+/** The lines of a 4:3 page: the first row, the prompts, and how far the help stands above them. */
+constexpr float kFirstRowLine = 32.0f, kPromptLine = 206.0f, kHelpAbovePrompt = 12.0f;
+/** The lines of a zoombox below its answers. */
+constexpr float kBoxFootLines = 6.0f;
 constexpr int kBoxRows = 2;
-constexpr int kValueArrowInset = 17;
-constexpr int kValueClickLeftUnits = 2;
-constexpr int kRowHighlightLeft = 4;
-constexpr int kRowHighlightTop = 2;
-constexpr int kRowRightTrim = 16;
+/** A touch target of 44 pt on a screen whose short side holds 390 pt. */
+constexpr float kTouchPart = 44.0f / 390.0f;
 
 /** A box id holds the row in its upper bits and in the lowest bit whether it is the value box. */
 constexpr uint32_t row_id(size_t row, bool value) {
@@ -33,10 +31,10 @@ constexpr size_t row_of(uint32_t id) {
     return id >> 1u;
 }
 
-/** Turns whole pixels into a MoTech rectangle. */
-MoTechViewportRect pixels(int x, int y, int w, int h) {
-    return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(w),
-            static_cast<float>(h)};
+/** A MoTech rectangle between two pixel edges across and two down. */
+MoTechViewportRect between(int x0, int y0, int x1, int y1) {
+    return {static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x1 - x0),
+            static_cast<float>(y1 - y0)};
 }
 
 /** Passes the result of a MoTech pointer call on, and throws when it is a refusal. A miss is none.
@@ -52,72 +50,130 @@ bool hit(int status) {
     return true;
 }
 
-/** The pixels of one menu unit: how often the reference output fits into an output, at least once.
- */
-int menu_zoom(int width, int height) {
-    constexpr auto reference_w = static_cast<float>(menu_reference_width);
-    constexpr auto reference_h = static_cast<float>(menu_reference_height);
-    MoTechViewportRect fit{};
-    // A closed menu is laid out in an output without an area.
-    if (motech_viewport_fit(static_cast<float>(width), static_cast<float>(height),
-                            reference_w / reference_h, &fit) != MOTECH_OK) {
-        return 1;
-    }
-    // One side of the fit is exact, and it gives the larger of the two quotients.
-    return std::max(1, static_cast<int>(std::max(fit.w / reference_w, fit.h / reference_h)));
-}
-
-/** The centred zoombox: question, two answers, then the prompt footer. */
-MenuLayout box_layout(int width, int height, int zoom) {
-    const int panel_width = std::min(width, menu_box_width * zoom);
-    const int panel_height = std::min(height, menu_box_height * zoom);
-    MoTechUiLayout screen{};
-    motech_ui_layout_compute(&screen, static_cast<float>(width), static_cast<float>(height), 0.0f,
-                             0.0f);
-    const MoTechRect panel = motech_ui_anchor_rect(
-        &screen, MOTECH_ANCHOR_CENTER,
-        {static_cast<float>(panel_width), static_cast<float>(panel_height), 0.0f, 0.0f});
-    const int x = static_cast<int>(panel.x);
-    const int y = static_cast<int>(panel.y);
-    return {{pixels(x, y, panel_width, panel_height), width, height, zoom},
-            x,
-            x + kLeftUnits * zoom,
-            y + kTopUnits * zoom,
-            kLineUnits * zoom,
-            kBoxRows,
-            0,
-            y + panel_height - kFooterUp * zoom,
-            0};
+/** The lines one row takes. */
+float lines_of(const OptionsRow &row, float min_lines) {
+    return std::max(row.level >= 0 ? menu_slider_lines : menu_row_lines, min_lines);
 }
 } // namespace
+
+std::string menu_printable(std::string_view text) {
+    constexpr unsigned char continuation_mask = 0xc0, continuation = 0x80;
+    std::string out;
+    for (const char ch : text) {
+        const auto byte = static_cast<unsigned char>(ch);
+        if (byte >= MOTECH_FONT_FIRST && byte <= MOTECH_FONT_LAST) {
+            out += ch;
+        } else if ((byte & continuation_mask) != continuation) {
+            // One mark for each character, whose further UTF-8 bytes add none.
+            out += '?';
+        }
+    }
+    return out;
+}
+
+float menu_text_width(std::string_view text) {
+    float width = 0.0f;
+    const float em = menu_text_height / motech_font_line_height(1.0f);
+    if (const int status = motech_font_measure(menu_printable(text).c_str(), em, &width);
+        status != MOTECH_OK) {
+        throw std::logic_error(std::string("The font refused a text: ") +
+                               motech_status_name(status));
+    }
+    return width;
+}
+
+float menu_left_arrow(const OptionsRow &row) {
+    const float widest = std::max(menu_text_width(row.value), menu_text_width(row.widest));
+    return menu_value_edge - std::min(widest, menu_value_room) - menu_arrow_width;
+}
 
 bool MenuViewport::operator==(const MenuViewport &other) const {
     return clip.x == other.clip.x && clip.y == other.clip.y && clip.w == other.clip.w &&
            clip.h == other.clip.h && width == other.width && height == other.height &&
-           zoom == other.zoom;
+           scale == other.scale;
 }
 
-MenuLayout menu_layout(bool boxed, size_t selected, int width, int height) {
-    const int zoom = menu_zoom(width, height);
-    if (boxed) {
-        return box_layout(width, height, zoom);
+int MenuLayout::x(float units) const {
+    return static_cast<int>(std::lround(origin_x + units * view.scale));
+}
+
+int MenuLayout::y(float lines) const {
+    return static_cast<int>(std::lround(origin_y + lines * menu_line * view.scale));
+}
+
+int MenuLayout::length(float units) const {
+    return static_cast<int>(std::lround(units * view.scale));
+}
+
+MenuLayout menu_layout(bool boxed, size_t selected, int width, int height, bool touch) {
+    MenuLayout out{};
+    out.selected = selected;
+    out.boxed = boxed;
+    // A closed menu is laid out in an output without an area.
+    if (width <= 0 || height <= 0) {
+        return out;
     }
-    MoTechUiLayout screen{};
-    motech_ui_layout_compute(&screen, static_cast<float>(width), static_cast<float>(height), 0.0f,
-                             kColumnAspect);
-    const int x = static_cast<int>(screen.center.x);
-    const int column = static_cast<int>(screen.center.w);
-    const int line = kLineUnits * zoom;
-    const int visible = std::max(1, (height - kFooterUnits * zoom) / line);
-    return {{pixels(x, 0, column, height), width, height, zoom},
-            x,
-            x + kLeftUnits * zoom,
-            kTopUnits * zoom,
-            line,
-            visible,
-            std::max(0, static_cast<int>(selected) - visible + 1),
-            height - kFooterUp * zoom,
-            kBackWidth * zoom};
+    const auto w = static_cast<float>(width), h = static_cast<float>(height);
+    const float scale = std::min(w / menu_canvas_width, h / menu_canvas_height);
+    const float line = menu_line * scale;
+    if (touch) {
+        out.min_lines = std::min(w, h) * kTouchPart / line;
+    }
+    if (boxed) {
+        const float pitch = std::max(menu_row_lines, out.min_lines);
+        out.top_line = menu_box_answer_line;
+        out.bottom_line = out.top_line + kBoxRows * pitch;
+        const float box_w = menu_box_width * scale;
+        const float box_h = (out.bottom_line + kBoxFootLines) * line;
+        out.origin_x = (w - box_w) / 2;
+        out.origin_y = (h - box_h) / 2;
+        out.help_line = out.prompt_line = out.bottom_line;
+        out.view = {{out.origin_x, out.origin_y, box_w, box_h}, width, height, scale};
+        return out;
+    }
+    const float column = menu_canvas_width * scale;
+    out.origin_x = (w - column) / 2;
+    out.top_line = kFirstRowLine;
+    out.prompt_line = kPromptLine;
+    // An output narrower than 4:3 is taller than the canvas, so its page keeps to the safe edges.
+    if (w * menu_canvas_height < h * menu_canvas_width) {
+        const float lines = h / line;
+        const float safe = lines * kSafePart;
+        const float down = std::max(0.0f, safe - kTitleBandLine);
+        out.origin_y = down * line;
+        out.prompt_line = lines - safe - std::max(menu_row_lines, out.min_lines) - down;
+    }
+    out.help_line = out.prompt_line - kHelpAbovePrompt;
+    out.bottom_line = out.help_line;
+    out.view = {{out.origin_x, 0.0f, column, h}, width, height, scale};
+    return out;
+}
+
+std::vector<PlacedRow> MenuLayout::place(const std::vector<OptionsRow> &rows) const {
+    std::vector<PlacedRow> out;
+    if (rows.empty()) {
+        return out;
+    }
+    const float room = bottom_line - top_line;
+    const size_t at = std::min(selected, rows.size() - 1);
+    const size_t last = std::min(at + 1, rows.size() - 1);
+    size_t first = last;
+    float used = lines_of(rows[last], min_lines);
+    while (first > 0 && used + lines_of(rows[first - 1], min_lines) <= room) {
+        used += lines_of(rows[--first], min_lines);
+    }
+    first = std::min(first, at);
+    float line = top_line;
+    for (size_t row = first; row < rows.size(); ++row) {
+        const float next = line + lines_of(rows[row], min_lines);
+        // The selected row shows even when the output has no room for it.
+        if (next > bottom_line + 0.5f && row > at) {
+            break;
+        }
+        out.push_back({row, y(line), y(next) - y(line)});
+        line = next;
+    }
+    return out;
 }
 
 std::optional<MoTechPointerPoint> MenuLayout::map(MoTechPointerPoint window, int window_width,
@@ -142,36 +198,34 @@ std::optional<MoTechPointerPoint> MenuLayout::map(MoTechPointerPoint window, int
 
 std::vector<MoTechPointerBox> MenuLayout::boxes(const std::vector<OptionsRow> &rows) const {
     std::vector<MoTechPointerBox> out;
-    const int zoom = view.zoom;
-    const int x = left - kRowHighlightLeft * zoom;
-    const int right = x + static_cast<int>(view.clip.w) - kRowRightTrim * zoom;
-    const int value_x = value_left() - kValueClickLeftUnits * zoom;
-    const size_t end = std::min(rows.size(), static_cast<size_t>(first + visible));
-    for (auto row = static_cast<size_t>(first); row < end; ++row) {
-        const int y = top + (static_cast<int>(row) - first) * line - kRowHighlightTop * zoom;
-        out.push_back(
-            {row_id(row, false), MOTECH_POINTER_BUTTON, pixels(x, y, right - x, line), {}, true});
-        if (rows[row].enabled && rows[row].adjustable && right > value_x) {
-            out.push_back({row_id(row, true),
+    const int left = x(boxed ? menu_box_edge : menu_row_left);
+    const int right = x(boxed ? menu_box_width - menu_box_edge : menu_row_right);
+    for (const PlacedRow &placed : place(rows)) {
+        const OptionsRow &row = rows[placed.row];
+        const int bottom = placed.y + placed.height;
+        out.push_back({row_id(placed.row, false),
+                       MOTECH_POINTER_BUTTON,
+                       between(left, placed.y, right, bottom),
+                       {},
+                       true});
+        if (row.enabled && row.adjustable) {
+            out.push_back({row_id(placed.row, true),
                            MOTECH_POINTER_STEPPER,
-                           pixels(value_x, y, right - value_x, line),
+                           between(x(menu_left_arrow(row)), placed.y, right, bottom),
                            {},
                            true});
         }
     }
-    if (back_width > 0) {
+    if (!boxed) {
+        const float pitch = std::max(menu_row_lines, min_lines);
         out.push_back(
-            {kBackId, MOTECH_POINTER_BUTTON, pixels(left, footer, back_width, line), {}, true});
+            {kBackId,
+             MOTECH_POINTER_BUTTON,
+             between(x(menu_back_x), y(prompt_line), x(menu_back_right), y(prompt_line + pitch)),
+             {},
+             true});
     }
     return out;
-}
-
-int MenuLayout::value_left() const {
-    return margin + static_cast<int>(view.clip.w) / 2;
-}
-
-int MenuLayout::value_right() const {
-    return margin + static_cast<int>(view.clip.w) - kValueArrowInset * view.zoom;
 }
 
 void MenuPointer::target(const MenuLayout &layout, Page screen, size_t selection, bool blocked) {

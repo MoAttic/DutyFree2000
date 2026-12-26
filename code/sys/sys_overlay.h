@@ -15,8 +15,8 @@ namespace dfs::sys {
 /** How many channels a vertex color has: red, green, blue and alpha. */
 inline constexpr int kColorChannels = 4;
 
-/** Quads drawn in order with one texture and blend. Key 0 draws untextured with the vertex color
- *  alone. */
+/** Quads and then triangles drawn in order with one texture and blend. Key 0 draws untextured with
+ * the vertex color alone. */
 struct OverlayRun {
     uint64_t key = 0;
     Size texture_size{};
@@ -28,6 +28,13 @@ struct OverlayRun {
      *  is a distance and no coverage. Zero for a plain texture. */
     float field_spread = 0.0f;
     std::vector<MoTechGpuOverlayQuad> quads;
+    /** How the run combines with the pixels below it. */
+    MoTechGpuOverlayBlend blend = MOTECH_GPU_OVERLAY_BLEND_SOURCE_OVER;
+    /** Wraps texture coordinates past 0 to 1 instead of holding them at the edge. */
+    bool repeat = false;
+    /** Triangles drawn after the quads: three indices into the vertices for each. */
+    std::vector<MoTechGpuOverlayVertex> vertices;
+    std::vector<uint32_t> indices;
 };
 
 /** Everything the overlay draws over one frame, in draw order. */

@@ -9,13 +9,13 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 namespace sys = dfs::sys;
 
 namespace {
-constexpr int kMenuLineHeightUnits = 9;
 constexpr float kHudSafePercent = 2.5f;
 constexpr float kHudTextDivisor = 27.0f;
 constexpr float kHudTextMin = 14.0f;
@@ -47,7 +47,7 @@ constexpr uint32_t kBevelLight = 0x6a6a9affu;
 constexpr uint32_t kBevelMiddle = 0x45456dffu;
 constexpr uint32_t kBevelDark = 0x202040ffu;
 /** The period of the focus flash, in seconds. */
-constexpr double kFlashSeconds = 2.133333333;
+constexpr double kFlashSeconds = 2.56;
 /** The parts a nine slice cuts a frame into. */
 constexpr size_t kNineSliceParts = 9;
 constexpr float kFlashRedLow = 128.0f;
@@ -57,25 +57,20 @@ constexpr float kArrowPulseLow = 0.75f;
 constexpr float kBoxStart = 0.1f;
 constexpr unsigned kAlphaMask = 0xffu;
 constexpr unsigned kRedShift = 24;
-constexpr int kStrips = 32;
 constexpr int kPercentFull = 100;
-/* Sizes in menu units. */
-constexpr int kPromptGap = 4;
-constexpr int kPromptStep = 56;
-constexpr int kTitleTop = 8;
-constexpr int kTitleBandTop = 6;
-constexpr int kTitleBandHigh = 22;
-constexpr int kTitleFade = 102;
-constexpr int kBandTop = 2;
-constexpr int kArrowSteps = 5;
-constexpr int kValueInset = 4;
-constexpr int kValueGap = 8;
-constexpr int kSliderLeft = 10;
-constexpr int kSliderRight = 26;
-constexpr int kSliderTop = 2;
-constexpr int kSliderHigh = 5;
-constexpr int kBevel = 4;
-constexpr int kQuestionTop = 10;
+/* Sizes in units across and in field lines down. */
+constexpr float kOutlineAcross = 2.0f, kOutlineDown = 1.0f;
+constexpr float kTitleLine = 10.0f, kTitleBandLine = 8.0f, kTitleBandEndLine = 29.0f;
+constexpr float kTitleBandFade = 192.0f;
+constexpr float kBandDownLine = 1.0f, kBandLines = 9.0f;
+constexpr float kArrowDownLine = 2.0f, kArrowLines = 8.0f;
+constexpr int kArrowSteps = 8;
+constexpr float kSliderX = 64.0f, kSliderRight = 320.0f, kSliderDownLine = 14.0f,
+                kSliderLines = 6.0f, kSliderSide = 2.0f, kSliderEdgeLine = 1.0f;
+constexpr float kQuestionLine = 3.0f;
+/** The most units a prompt picture takes across, clear of its word. */
+constexpr float kIconRoom = 30.0f;
+constexpr float kCursorCell = 2.0f;
 constexpr int kCursorRows = 8;
 constexpr int kCursorBodyFirst = 2;
 constexpr int kCursorBodyLast = 6;
@@ -113,26 +108,10 @@ float em_of_line(float height) {
     return height / motech_font_line_height(1.0f);
 }
 
-/** The text with every character that the font lacks shown as a question mark. */
-std::string printable(std::string_view text) {
-    constexpr unsigned char continuation_mask = 0xc0, continuation = 0x80;
-    std::string out;
-    for (const char ch : text) {
-        const auto byte = static_cast<unsigned char>(ch);
-        if (byte >= MOTECH_FONT_FIRST && byte <= MOTECH_FONT_LAST) {
-            out += ch;
-        } else if ((byte & continuation_mask) != continuation) {
-            // One mark for each character, whose further UTF-8 bytes add none.
-            out += '?';
-        }
-    }
-    return out;
-}
-
 /** The width of a string at an em size, in pixels. */
 float width_of(std::string_view text, float em) {
     float width = 0.0f;
-    accepted(motech_font_measure(printable(text).c_str(), em, &width));
+    accepted(motech_font_measure(menu_printable(text).c_str(), em, &width));
     return width;
 }
 
@@ -162,45 +141,93 @@ bool upload_icon_atlas(dfs::ui::QuadSink &sink) {
 struct Paint {
     MenuRenderer &r;
     const MenuLayout &layout;
-    int zoom;
     /** How much of the page is shown, and how far the focus flash stands. */
     float fade, flash;
 };
 
 /** Where a string starts and the menu scale it is drawn at. */
 struct TextAt {
-    int x, y, scale;
+    int x, y;
+    float scale;
 };
 
 /** Draws a string with the outline of the game around it. */
 void outlined(const Paint &paint, TextAt at, std::string_view text, uint32_t ink,
               uint32_t outline) {
-    const int scale = at.scale, step = paint.zoom;
-    for (const auto &[dx, dy] :
-         {std::pair{-step, 0}, std::pair{step, 0}, std::pair{0, -step}, std::pair{0, step}}) {
-        paint.r.text(at.x + dx, at.y + dy, scale, text, faded(outline, paint.fade));
+    const int dx = paint.layout.length(kOutlineAcross);
+    const int dy = paint.layout.length(kOutlineDown * menu_line);
+    for (const auto &[x, y] :
+         {std::pair{-dx, 0}, std::pair{dx, 0}, std::pair{0, -dy}, std::pair{0, dy}}) {
+        paint.r.text(at.x + x, at.y + y, at.scale, text, faded(outline, paint.fade));
     }
-    paint.r.text(at.x, at.y, scale, text, faded(ink, paint.fade));
+    paint.r.text(at.x, at.y, at.scale, text, faded(ink, paint.fade));
 }
 
-/** Draws the arrow that points left or right, a triangle of one unit columns. */
-void arrow(const Paint &paint, int x, int y, bool left, uint32_t color) {
-    const int z = paint.zoom;
+/** A corner of a mesh at a pixel, with a 0xRRGGBBAA color. */
+MoTechGpuOverlayVertex corner(int x, int y, uint32_t rgba) {
+    constexpr float levels = 255.0f;
+    constexpr unsigned green = 16, blue = 8;
+    return {static_cast<float>(x),
+            static_cast<float>(y),
+            0.0f,
+            0.0f,
+            {static_cast<float>(rgba >> kRedShift) / levels,
+             static_cast<float>((rgba >> green) & kAlphaMask) / levels,
+             static_cast<float>((rgba >> blue) & kAlphaMask) / levels,
+             static_cast<float>(rgba & kAlphaMask) / levels}};
+}
+
+/** One place across a shade and the color it has there. */
+struct Stop {
+    int x;
+    uint32_t rgba;
+};
+
+/** Draws a band between two heights whose color runs from stop to stop, as one mesh. */
+template <size_t N>
+void shade(dfs::ui::QuadSink &sink, const std::array<Stop, N> &stops, int top, int bottom,
+           MoTechGpuOverlayBlend blend) {
+    std::array<MoTechGpuOverlayVertex, 2 * N> vertices{};
+    std::array<uint32_t, 6 * (N - 1)> indices{};
+    for (size_t i = 0; i < N; ++i) {
+        vertices[2 * i] = corner(stops[i].x, top, stops[i].rgba);
+        vertices[2 * i + 1] = corner(stops[i].x, bottom, stops[i].rgba);
+    }
+    for (size_t i = 0; i + 1 < N; ++i) {
+        const auto at = static_cast<uint32_t>(2 * i);
+        const std::array<uint32_t, 6> cell{at, at + 2, at + 1, at + 1, at + 2, at + 3};
+        std::copy(cell.begin(), cell.end(), indices.begin() + static_cast<ptrdiff_t>(6 * i));
+    }
+    sink.mesh(vertices, indices, blend);
+}
+
+/** Draws the arrow that points left or right, a triangle of columns. */
+void arrow(const Paint &paint, float at, int row_y, bool left, uint32_t color) {
+    const auto &layout = paint.layout;
+    const float step = menu_arrow_width / kArrowSteps;
+    const float middle = (kArrowDownLine + kArrowLines / 2) * menu_line * layout.view.scale;
     for (int column = 0; column < kArrowSteps; ++column) {
-        const int inset = left ? kArrowSteps - 1 - column : column;
-        paint.r.sink.fill({x + column * z, y + inset * z, z, (2 * (kArrowSteps - inset) - 1) * z},
+        const int from_tip = left ? column : kArrowSteps - 1 - column;
+        const float half = kArrowLines / 2 * menu_line * layout.view.scale *
+                           (static_cast<float>(from_tip) + 0.5f) / kArrowSteps;
+        const int x = layout.x(at + step * static_cast<float>(column));
+        const int y = row_y + static_cast<int>(std::lround(middle - half));
+        const int end = row_y + static_cast<int>(std::lround(middle + half));
+        paint.r.sink.fill({x, y, layout.x(at + step * static_cast<float>(column + 1)) - x, end - y},
                           faded(color, paint.fade));
     }
 }
 
 /** Draws the bar of a slider with its dark edge and no knob. */
-void slider(const Paint &paint, const OptionsRow &row, int y) {
-    const int z = paint.zoom;
-    const int x = paint.layout.value_left() + kSliderLeft * z;
-    const int width = std::max(0, paint.layout.value_right() - kSliderRight * z - x);
-    const sys::Rect bar{x, y + kSliderTop * z, width, kSliderHigh * z};
+void slider(const Paint &paint, const OptionsRow &row, int row_y) {
+    const auto &layout = paint.layout;
+    const int x = layout.x(kSliderX);
+    const sys::Rect bar{x, row_y + layout.length(kSliderDownLine * menu_line),
+                        layout.x(kSliderRight) - x, layout.length(kSliderLines * menu_line)};
+    const int side = layout.length(kSliderSide), edge = layout.length(kSliderEdgeLine * menu_line);
     auto &sink = paint.r.sink;
-    sink.fill({bar.x - z, bar.y - z, bar.w + 2 * z, bar.h + 2 * z}, faded(kShade, paint.fade));
+    sink.fill({bar.x - side, bar.y - edge, bar.w + 2 * side, bar.h + 2 * edge},
+              faded(kShade, paint.fade));
     sink.fill(bar, faded(kSliderEmpty, paint.fade));
     if (const int filled = bar.w * row.level / kPercentFull; filled > 0) {
         sink.fill({bar.x, bar.y, filled, bar.h}, faded(kSliderFilled, paint.fade));
@@ -210,13 +237,13 @@ void slider(const Paint &paint, const OptionsRow &row, int y) {
     }
 }
 
-/** The text cut to a width, with dots where it was cut. */
-std::string fitted(const Paint &paint, const std::string &text, int width) {
-    if (paint.r.measure_text(paint.zoom, text) <= width) {
+/** The text cut to a width in units, with dots where it was cut. */
+std::string fitted(const std::string &text, float width) {
+    if (menu_text_width(text) <= width) {
         return text;
     }
     std::string cut = text;
-    while (!cut.empty() && paint.r.measure_text(paint.zoom, cut + "...") > width) {
+    while (!cut.empty() && menu_text_width(cut + "...") > width) {
         cut.pop_back();
     }
     return cut + "...";
@@ -224,71 +251,95 @@ std::string fitted(const Paint &paint, const std::string &text, int width) {
 
 /** Draws one menu row: its label, its slider, its value and its arrows. */
 void draw_row(const Paint &paint, const OptionsRow &row, int y, bool selected) {
-    const int z = paint.zoom;
+    const auto &layout = paint.layout;
+    const float scale = layout.view.scale;
     const auto red = static_cast<uint32_t>(kFlashRedLow + kFlashRedSpan * paint.flash);
     const uint32_t label_ink = !row.enabled ? kInkDisabled
                                : selected   ? kInkFocusBase | (red << kRedShift)
                                             : kInkIdle;
     const uint32_t outline = selected ? kOutlineFocus : kOutlineIdle;
-    outlined(paint, {paint.layout.left, y, z}, row.label, label_ink, outline);
+    const float label = layout.boxed ? menu_box_label_x : menu_label_x;
+    outlined(paint, {layout.x(label), y, scale}, row.label, label_ink, outline);
     if (row.level >= 0) {
         slider(paint, row, y);
     }
-    const int end = paint.layout.value_right() - kValueInset * z;
-    const std::string value =
-        fitted(paint, row.value, end - paint.layout.value_left() - kValueGap * z);
-    outlined(paint, {end - paint.r.measure_text(z, value), y, z}, value,
-             row.enabled ? kInkIdle : kInkDisabled, kOutlineIdle);
+    const std::string value = fitted(row.value, menu_value_room);
+    if (!value.empty()) {
+        outlined(paint, {layout.x(menu_value_edge) - paint.r.measure_text(scale, value), y, scale},
+                 value, row.enabled ? kInkIdle : kInkDisabled, kOutlineIdle);
+    }
     if (row.enabled && row.adjustable) {
         const uint32_t color =
             selected ? faded(kArrowFocus, kArrowPulseLow + (1 - kArrowPulseLow) * paint.flash)
                      : kArrowIdle;
-        arrow(paint, paint.layout.value_left(), y, true, color);
-        arrow(paint, paint.layout.value_right(), y, false, color);
+        arrow(paint, menu_left_arrow(row), y, true, color);
+        arrow(paint, menu_right_arrow_x, y, false, color);
     }
 }
 
-/** Draws the focus band over the whole screen, brightest at the middle of the row. */
-void focus_band(const Paint &paint, float row) {
-    const auto &layout = paint.layout;
-    const int width = layout.view.width;
-    const float position = row - static_cast<float>(layout.first);
-    const int y = layout.top +
-                  static_cast<int>(std::lround(position * static_cast<float>(layout.line))) -
-                  kBandTop * paint.zoom;
-    const float middle = std::clamp(static_cast<float>(layout.left + layout.value_right()) / 2,
-                                    1.0f, std::max(1.0f, static_cast<float>(width - 1)));
-    for (int strip = 0; strip < kStrips; ++strip) {
-        const int x0 = width * strip / kStrips, x1 = width * (strip + 1) / kStrips;
-        const float centre = static_cast<float>(x0 + x1) / 2;
-        const float part = centre < middle ? centre / middle
-                                           : (static_cast<float>(width) - centre) /
-                                                 (static_cast<float>(width) - middle);
-        paint.r.sink.fill({x0, y, x1 - x0, layout.line}, faded(kFocusBand, part * paint.fade));
+/** The middle of a row in units: of its label alone, or of the label up to the value edge. */
+float row_middle(const OptionsRow &row) {
+    if (row.value.empty() && row.level < 0) {
+        return menu_label_x + menu_text_width(row.label) / 2;
     }
+    return (menu_label_x + menu_value_edge) / 2;
+}
+
+/** The two sides a focus band reaches. */
+struct Span {
+    int left, right;
+};
+
+/** Adds the focus band to the picture, gone at both sides and full at the middle of the row. */
+void band(const Paint &paint, Span span, int middle, int row_y) {
+    const auto &layout = paint.layout;
+    const int top = row_y + layout.length(kBandDownLine * menu_line);
+    const uint32_t clear = faded(kFocusBand, 0.0f);
+    shade<3>(paint.r.sink,
+             {{{span.left, clear},
+               {std::clamp(middle, span.left, span.right), faded(kFocusBand, paint.fade)},
+               {span.right, clear}}},
+             top, top + layout.length(kBandLines * menu_line), MOTECH_GPU_OVERLAY_BLEND_ADDITIVE);
+}
+
+/** Draws the focus band of a page over the whole screen, between two rows while it moves. */
+void focus_band(const Paint &paint, const std::vector<OptionsRow> &rows,
+                const std::vector<PlacedRow> &placed, float at) {
+    if (placed.empty()) {
+        return;
+    }
+    const float low = static_cast<float>(placed.front().row);
+    const float high = static_cast<float>(placed.back().row);
+    const float stand = std::clamp(at, low, high);
+    const auto first = static_cast<size_t>(stand - low);
+    const size_t next = std::min(first + 1, placed.size() - 1);
+    const float part = stand - std::floor(stand);
+    const float y = static_cast<float>(placed[first].y) +
+                    part * static_cast<float>(placed[next].y - placed[first].y);
+    const size_t row = placed[part < 0.5f ? first : next].row;
+    band(paint, {0, paint.layout.view.width}, paint.layout.x(row_middle(rows[row])),
+         static_cast<int>(std::lround(y)));
 }
 
 /** Draws the title band, solid from the screen edge to the column and then fading out, and the
  *  title on it. */
 void title(const Paint &paint, const std::string &text) {
-    const int z = paint.zoom, x = paint.layout.margin;
-    const int top = kTitleBandTop * z, high = kTitleBandHigh * z;
-    auto &sink = paint.r.sink;
+    const auto &layout = paint.layout;
+    const int top = layout.y(kTitleBandLine), bottom = layout.y(kTitleBandEndLine);
+    const int x = layout.x(0.0f);
     if (x > 0) {
-        sink.fill({0, top, x, high}, kTitleBand);
+        paint.r.sink.fill({0, top, x, bottom - top}, kTitleBand);
     }
-    for (int strip = 0; strip < kStrips; ++strip) {
-        const int x0 = kTitleFade * z * strip / kStrips;
-        const int x1 = kTitleFade * z * (strip + 1) / kStrips;
-        const float part = 1.0f - static_cast<float>(strip) / kStrips;
-        sink.fill({x + x0, top, x1 - x0, high}, faded(kTitleBand, part));
-    }
-    outlined(paint, {paint.layout.left, kTitleTop * z, z * 2}, text, kInkTitle, kOutlineFocus);
+    shade<2>(paint.r.sink, {{{x, kTitleBand}, {layout.x(kTitleBandFade), faded(kTitleBand, 0.0f)}}},
+             top, bottom, MOTECH_GPU_OVERLAY_BLEND_SOURCE_OVER);
+    const float scale = layout.view.scale * menu_title_height / menu_text_height;
+    outlined(paint, {layout.x(menu_title_x), layout.y(kTitleLine), scale}, text, kInkTitle,
+             kOutlineFocus);
 }
 
 /** Draws the zoombox frame: nine parts whose corners keep their shape at every size. */
 void frame(const Paint &paint, const MoTechRect &rect) {
-    const auto edge = static_cast<float>(kBevel * paint.zoom);
+    const float edge = menu_box_edge * paint.layout.view.scale;
     MoTechRect parts[kNineSliceParts];
     motech_ui_nine_slice(rect, {edge, edge, edge, edge}, parts);
     static constexpr std::array<uint32_t, kNineSliceParts> colors = {
@@ -309,33 +360,29 @@ void zoombox(const Paint &paint, const OptionsMenu &menu, const std::vector<Opti
     if (menu.grown() < 1.0f) {
         return;
     }
-    const int z = paint.zoom;
+    const float scale = layout.view.scale;
     const std::string question = menu.question();
-    const int width = static_cast<int>(rest.w);
+    const int middle = layout.x(menu_box_width / 2);
     outlined(paint,
-             {layout.margin + (width - paint.r.measure_text(z, question)) / 2,
-              static_cast<int>(rest.y) + kQuestionTop * z, z},
+             {middle - paint.r.measure_text(scale, question) / 2, layout.y(kQuestionLine), scale},
              question, kInkTitle, kOutlineFocus);
-    for (size_t row = 0; row < answers.size(); ++row) {
-        const int y = layout.top + static_cast<int>(row) * layout.line;
-        const bool selected = row == menu.selected();
+    for (const PlacedRow &placed : layout.place(answers)) {
+        const bool selected = placed.row == menu.selected();
         if (selected) {
-            paint.r.sink.fill(
-                {layout.margin + kBevel * z, y - kBandTop * z, width - 2 * kBevel * z, layout.line},
-                kFocusBand);
+            band(paint, {layout.x(menu_box_edge), layout.x(menu_box_width - menu_box_edge)}, middle,
+                 placed.y);
         }
-        draw_row(paint, answers[row], y, selected);
+        draw_row(paint, answers[placed.row], placed.y, selected);
     }
 }
 
 /** Draws the pointer arrow, a staircase of quads, in the title color with a dark outline. */
-void draw_cursor(dfs::ui::QuadSink &sink, MoTechPointerPoint at, int scale) {
+void draw_cursor(dfs::ui::QuadSink &sink, MoTechPointerPoint at, int cell) {
     const int x = static_cast<int>(at.x), y = static_cast<int>(at.y);
     for (int row = 0; row < kCursorRows; ++row) {
-        sink.fill({x, y + row * scale, (1 + row / 2) * scale, scale}, kOutlineFocus);
+        sink.fill({x, y + row * cell, (1 + row / 2) * cell, cell}, kOutlineFocus);
         if (row >= kCursorBodyFirst && row <= kCursorBodyLast) {
-            sink.fill({x + scale, y + row * scale, std::max(1, row / 2 - 1) * scale, scale},
-                      kInkTitle);
+            sink.fill({x + cell, y + row * cell, std::max(1, row / 2 - 1) * cell, cell}, kInkTitle);
         }
     }
 }
@@ -343,7 +390,7 @@ void draw_cursor(dfs::ui::QuadSink &sink, MoTechPointerPoint at, int scale) {
 
 void MenuRenderer::draw_text(MoTechPointerPoint top_left, float em, std::string_view str,
                              uint32_t color) {
-    const std::string shown = printable(str);
+    const std::string shown = menu_printable(str);
     if (shown.empty()) {
         return;
     }
@@ -356,14 +403,13 @@ void MenuRenderer::draw_text(MoTechPointerPoint top_left, float em, std::string_
     }
 }
 
-int MenuRenderer::measure_text(int scale, std::string_view str) {
-    const float em = em_of_line(static_cast<float>(kMenuLineHeightUnits * scale));
-    return static_cast<int>(std::ceil(width_of(str, em)));
+int MenuRenderer::measure_text(float scale, std::string_view str) {
+    return static_cast<int>(std::ceil(menu_text_width(str) * scale));
 }
 
-void MenuRenderer::text(int x, int y, int scale, std::string_view str, uint32_t color) {
-    draw_text({static_cast<float>(x), static_cast<float>(y)},
-              em_of_line(static_cast<float>(kMenuLineHeightUnits * scale)), str, color);
+void MenuRenderer::text(int x, int y, float scale, std::string_view str, uint32_t color) {
+    draw_text({static_cast<float>(x), static_cast<float>(y)}, em_of_line(menu_text_height * scale),
+              str, color);
 }
 
 void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate) {
@@ -391,49 +437,58 @@ void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate) {
     draw_text({at.x, at.y}, em, label, kHudInkColor);
 }
 
-void MenuRenderer::prompts(MoTechPromptFamily family, int x, int y, int scale) {
+void MenuRenderer::prompts(MoTechPromptFamily family, const MenuLayout &layout) {
     constexpr int cell_width = PromptImage::max_width, cell_height = PromptImage::height;
     if (!sink.icons_ready() && !upload_icon_atlas(sink)) {
         throw std::runtime_error("Cannot register the button prompts");
     }
-    for (const auto &[prompt, word] :
-         {std::pair{MenuPrompt::Back, "Back"}, std::pair{MenuPrompt::Confirm, "Select"}}) {
+    const float scale = layout.view.scale;
+    const int y = layout.y(layout.prompt_line);
+    for (const auto &[prompt, word, at, word_at] :
+         {std::tuple{MenuPrompt::Back, "Back", menu_back_x, menu_back_word_x},
+          std::tuple{MenuPrompt::Confirm, "Select", menu_select_x, menu_select_word_x}}) {
         const int icon_width = button_icon(family, prompt).width;
         const sys::Rect source{static_cast<int>(prompt) * cell_width,
                                static_cast<int>(family) * cell_height, icon_width, cell_height};
-        sink.icon(source, {x, y, icon_width * scale, cell_height * scale});
-        text(x + (icon_width + kPromptGap) * scale, y, scale, word, kInkIdle);
-        x += kPromptStep * scale;
+        // One factor for both sides, as high as the text and no wider than its room.
+        const float grow =
+            std::min(menu_text_height / cell_height, kIconRoom / static_cast<float>(icon_width)) *
+            scale;
+        const int high = static_cast<int>(std::lround(grow * cell_height));
+        sink.icon(source,
+                  {layout.x(at), y + (layout.length(menu_text_height) - high) / 2,
+                   static_cast<int>(std::lround(grow * static_cast<float>(icon_width))), high});
+        text(layout.x(word_at), y, scale, word, kInkIdle);
     }
 }
 
 void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, MoTechPromptFamily family,
                         std::optional<MoTechPointerPoint> cursor) {
-    const int width = layout.view.width, height = layout.view.height, z = layout.view.zoom;
+    const int width = layout.view.width, height = layout.view.height;
+    const float scale = layout.view.scale;
     // A zoombox has its own layout, and the page stays drawn behind it.
     const MenuLayout page =
         menu.boxed() ? menu_layout(false, menu.page_selected(), width, height) : layout;
     const float flash = flash_at(menu.clock());
-    const Paint paint{*this, page, z, menu.shown(), flash};
+    const Paint paint{*this, page, menu.shown(), flash};
     sink.clip(nullptr);
     sink.fill({0, 0, width, height}, menu.context() == OptionsContext::Main
                                          ? kBackdropMain
                                          : faded(kBackdropPause, menu.opened()));
     const auto rows = menu.page_rows();
-    focus_band(paint, menu.band());
+    const auto placed = page.place(rows);
+    focus_band(paint, rows, placed, menu.band());
     title(paint, menu.title());
-    const int count = std::min(page.visible, static_cast<int>(rows.size()) - page.first);
-    for (int offset = 0; offset < count; ++offset) {
-        const size_t index = static_cast<size_t>(page.first) + static_cast<size_t>(offset);
-        draw_row(paint, rows[index], page.top + offset * page.line, index == menu.page_selected());
+    for (const PlacedRow &row : placed) {
+        draw_row(paint, rows[row.row], row.y, row.row == menu.page_selected());
     }
-    const std::string help = menu.help();
-    text(page.left, page.footer - page.line, z, help, faded(kInkIdle, paint.fade));
-    prompts(family, page.left, page.footer, z);
+    text(page.x(menu_label_x), page.y(page.help_line), scale, menu.help(),
+         faded(kInkIdle, paint.fade));
+    prompts(family, page);
     if (menu.boxed()) {
-        zoombox({*this, layout, z, 1.0f, flash}, menu, menu.rows());
+        zoombox({*this, layout, 1.0f, flash}, menu, menu.rows());
     }
     if (cursor) {
-        draw_cursor(sink, *cursor, z);
+        draw_cursor(sink, *cursor, std::max(1, static_cast<int>(std::lround(kCursorCell * scale))));
     }
 }

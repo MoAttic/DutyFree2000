@@ -28,6 +28,8 @@ struct AudioRow {
     const char *why;
     /** The bar of a slider in percent, minus one for a row without one. */
     int level;
+    /** The longest value the row can show. */
+    std::string widest;
 };
 
 /** The audio options table of the game, over the cvars of one engine. */
@@ -74,6 +76,7 @@ class GameAudio {
     void add_switch(Switch &entry);
     AudioRow row(const char *id) const;
     std::string choice_text(const MoTechAudioOptionDesc &desc, size_t &count) const;
+    static std::string widest_choice(const MoTechAudioOptionDesc &desc);
     bool off(const Switch &entry) const;
     const char *fixed_reason(std::string_view id) const;
 

@@ -156,7 +156,7 @@ void count_show(GpuQueue &q, const MoTechGpuShow &show) {
     const bool strip = show.target != MOTECH_GPU_NO_NAME;
     uint64_t vertices = strip ? kStripVertices : 0;
     for (size_t i = 0; i < show.overlay_count; ++i) {
-        vertices += show.overlay[i].quad_count * kQuadVertices;
+        vertices += show.overlay[i].quad_count * kQuadVertices + show.overlay[i].index_count;
     }
     q.draw_calls.fetch_add((strip ? 1u : 0u) + show.overlay_count, std::memory_order_relaxed);
     q.vertices.fetch_add(vertices, std::memory_order_relaxed);
@@ -185,7 +185,7 @@ std::vector<MoTechGpuOverlayRun> overlay_runs(const OverlayFrame *frame) {
     }
     runs.reserve(frame->runs.size());
     for (const OverlayRun &run : frame->runs) {
-        if (run.quads.empty()) {
+        if (run.quads.empty() && run.indices.empty()) {
             continue;
         }
         MoTechGpuOverlayRun out{};
@@ -197,6 +197,12 @@ std::vector<MoTechGpuOverlayRun> overlay_runs(const OverlayFrame *frame) {
         out.field_spread = run.field_spread;
         out.quads = run.quads.data();
         out.quad_count = run.quads.size();
+        out.blend = run.blend;
+        out.repeat = run.repeat ? 1 : 0;
+        out.vertices = run.vertices.data();
+        out.vertex_count = run.vertices.size();
+        out.indices = run.indices.data();
+        out.index_count = run.indices.size();
         runs.push_back(out);
     }
     return runs;

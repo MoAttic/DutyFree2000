@@ -343,27 +343,28 @@ int main() {
     focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
     SDL_PushEvent(&focus);
     page = OptionsContext::Pause;
-    // The 1280 by 896 drawable uses zoom 3 and a centred 4:3 column that starts at x 42.
-    motion(96, 120);
-    click(SDL_BUTTON_RIGHT, 0, 120);
-    click(SDL_BUTTON_LEFT, 96, 120);
+    // The 1280 by 896 drawable has 4 pixels to a field line and a column that starts at x 42.
+    // The second row of a page stands at y 168 to 208.
+    motion(200, 188);
+    click(SDL_BUTTON_RIGHT, 0, 188);
+    click(SDL_BUTTON_LEFT, 200, 188);
     SDL_Event stick{};
     stick.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
     stick.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTX;
     stick.gaxis.value = 20000;
     SDL_PushEvent(&stick);
-    click(SDL_BUTTON_LEFT, 700, 255);
-    motion(700, 255);
+    click(SDL_BUTTON_LEFT, 960, 500);
+    motion(960, 500);
     SDL_Event dpad{};
     dpad.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     dpad.gbutton.button = SDL_GAMEPAD_BUTTON_DPAD_DOWN;
     SDL_PushEvent(&dpad);
-    click(SDL_BUTTON_LEFT, 700, 255);
-    motion(700, 255);
-    click(SDL_BUTTON_LEFT, 700, 255);
+    click(SDL_BUTTON_LEFT, 960, 500);
+    motion(960, 500);
+    click(SDL_BUTTON_LEFT, 960, 500);
     // The right button leaves the page and then the menu.
-    click(SDL_BUTTON_RIGHT, 96, 90);
-    click(SDL_BUTTON_RIGHT, 96, 90);
+    click(SDL_BUTTON_RIGHT, 200, 188);
+    click(SDL_BUTTON_RIGHT, 200, 188);
     present(test_frame());
     CHECK(returns == 2 && page == OptionsContext::Unavailable);
     if (!settings.load().empty() || !waited || settings.audio().rows()[5].value != "90" ||

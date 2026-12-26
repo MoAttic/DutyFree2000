@@ -365,6 +365,21 @@ static std::string value_text(const OptionsField &field, int current) {
     return field.choices[ix(std::clamp(current, 0, int(field.choices.size()) - 1))];
 }
 
+/** The longest text a field can show, which keeps the left arrow of its row still. */
+static std::string widest_text(const OptionsField &field) {
+    std::string widest = value_text(field, field.min);
+    const auto consider = [&widest](std::string text) {
+        if (menu_text_width(text) > menu_text_width(widest)) {
+            widest = std::move(text);
+        }
+    };
+    consider(value_text(field, field.max));
+    for (const char *choice : field.choices) {
+        consider(choice);
+    }
+    return widest;
+}
+
 /** Appends the row of a table field: its value text and the action that steps the value. */
 void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &field,
                                 const TsOptions &options) {
@@ -377,6 +392,7 @@ void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &fiel
             change(next);
         },
         {*why == '\0', true, why});
+    rows.back().widest = widest_text(field);
     if (field.slider) {
         const int span = field.max - field.min;
         rows.back().level = (std::clamp(current, field.min, field.max) - field.min) * kFull / span;
@@ -402,6 +418,7 @@ void OptionsMenu::add_audio_rows(std::vector<Row> &rows) {
             [this, id = row.id](int direction) { error_ = store_.change_audio(id, direction); },
             {row.enabled, true, row.why});
         rows.back().level = row.level;
+        rows.back().widest = std::move(row.widest);
     }
 }
 

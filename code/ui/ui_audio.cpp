@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui_audio.h"
+#include "client/in_pointer.h"
 #include "client/snd_public.h"
 #include <array>
 #include <cmath>
@@ -128,6 +129,18 @@ std::string GameAudio::choice_text(const MoTechAudioOptionDesc &desc, size_t &co
     return at < count ? desc.choice.label(desc.user, at) : "";
 }
 
+/** The longest label a choice row can show. */
+std::string GameAudio::widest_choice(const MoTechAudioOptionDesc &desc) {
+    std::string widest;
+    for (size_t i = 0; i < desc.choice.count(desc.user); ++i) {
+        const std::string label = desc.choice.label(desc.user, i);
+        if (menu_text_width(label) > menu_text_width(widest)) {
+            widest = label;
+        }
+    }
+    return widest;
+}
+
 /** True while a switch of the game is off. */
 bool GameAudio::off(const Switch &entry) const {
     return declared(cvars_, entry.cvar).value == 0.0f;
@@ -153,15 +166,18 @@ AudioRow GameAudio::row(const char *id) const {
     if (desc == nullptr) {
         throw std::logic_error(std::string("The audio table has no option ") + id);
     }
-    AudioRow out{id, label_of(id), {}, true, "", -1};
+    AudioRow out{id, label_of(id), {}, true, "", -1, {}};
     if (desc->kind == MOTECH_AUDIO_OPTION_SLIDER) {
         out.level = static_cast<int>(std::lround(desc->slider.get(desc->user) * kPercent));
         out.value = std::to_string(out.level);
+        out.widest = std::to_string(static_cast<int>(kPercent));
     } else if (desc->kind == MOTECH_AUDIO_OPTION_TOGGLE) {
         out.value = desc->toggle.get(desc->user) ? "On" : "Off";
+        out.widest = "Off";
     } else {
         size_t count = 0;
         out.value = choice_text(*desc, count);
+        out.widest = widest_choice(*desc);
         if (count < 2) {
             out.why = "There is nothing else to choose";
         }

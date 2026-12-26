@@ -32,18 +32,26 @@ class NativeQuadSink final : public ui::QuadSink {
     void glyph(const MoTechFontQuad &quad, uint32_t rgba) override;
     /** Adds one button prompt cut from the icon atlas. */
     void icon(sys::Rect source, sys::Rect dest) override;
+    /** Adds triangles as their own run, which the quads before and after keep their order with.
+     *  Throws while a cut is set. */
+    void mesh(std::span<const MoTechGpuOverlayVertex> vertices, std::span<const uint32_t> indices,
+              MoTechGpuOverlayBlend blend) override;
 
     /** Counts the quads collected so far. */
     size_t quad_count() const;
-    /** Submits each ordered run as one draw and returns the draw ids in order. The sink is empty
-     *  afterwards. */
+    /** Submits each ordered run of quads as one draw and returns the draw ids in order. The sink
+     *  is empty afterwards. Throws when it holds triangles, which the registry cannot draw. */
     std::vector<uint64_t> submit();
+    /** Submits the quads and returns the overlay of everything collected, in draw order. The sink
+     *  is empty afterwards. */
+    sys::OverlayFrame compose();
 
   private:
-    /** One ordered run of quads that share a material. */
+    /** One ordered run of quads that share a material, or one mesh of triangles. */
     struct Run {
         MaterialHandle material;
         std::vector<Quad> quads;
+        std::optional<sys::OverlayRun> mesh;
     };
     /** A source rectangle in texels of the material texture. */
     struct Source {

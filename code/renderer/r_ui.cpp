@@ -306,8 +306,8 @@ void NativeQuadSink::add(MaterialHandle material, const MoTechRect &dest, const 
     quad.x = box.x0, quad.y = box.y0, quad.width = box.x1 - box.x0, quad.height = box.y1 - box.y0;
     quad.src_x = box.sx, quad.src_y = box.sy, quad.src_width = box.sw, quad.src_height = box.sh;
     std::copy(color, color + sys::kColorChannels, quad.color);
-    if (runs_.empty() || runs_.back().material != material) {
-        runs_.push_back({material, {}});
+    if (runs_.empty() || runs_.back().mesh || runs_.back().material != material) {
+        runs_.push_back({material, {}, {}});
     }
     runs_.back().quads.push_back(quad);
 }
@@ -342,6 +342,19 @@ void NativeQuadSink::icon(sys::Rect source, sys::Rect dest) {
         {float(source.x), float(source.y), float(source.w), float(source.h)}, white);
 }
 
+/** Keeps triangles as a run of their own. */
+void NativeQuadSink::mesh(std::span<const MoTechGpuOverlayVertex> vertices,
+                          std::span<const uint32_t> indices, MoTechGpuOverlayBlend blend) {
+    if (clipped_) {
+        throw std::logic_error("A mesh cannot be cut");
+    }
+    sys::OverlayRun run;
+    run.blend = blend;
+    run.vertices.assign(vertices.begin(), vertices.end());
+    run.indices.assign(indices.begin(), indices.end());
+    runs_.push_back({kNoMaterial, {}, std::move(run)});
+}
+
 /** Counts the quads in every run. */
 size_t NativeQuadSink::quad_count() const {
     size_t count = 0;
@@ -353,6 +366,9 @@ size_t NativeQuadSink::quad_count() const {
 
 /** Submits each run to the registry and empties the sink. */
 std::vector<uint64_t> NativeQuadSink::submit() {
+    if (std::any_of(runs_.begin(), runs_.end(), [](const Run &run) { return run.mesh; })) {
+        throw std::logic_error("The registry cannot draw triangles");
+    }
     std::vector<uint64_t> ids;
     for (const auto &run : runs_) {
         if (const uint64_t id =
@@ -362,6 +378,25 @@ std::vector<uint64_t> NativeQuadSink::submit() {
     }
     runs_.clear();
     return ids;
+}
+
+/** Submits the quads and lays the meshes between them. */
+sys::OverlayFrame NativeQuadSink::compose() {
+    sys::OverlayFrame frame;
+    frame.design = design_;
+    for (auto &run : runs_) {
+        if (run.mesh) {
+            frame.runs.push_back(std::move(*run.mesh));
+            continue;
+        }
+        const uint64_t id =
+            submit_quads(run.quads, run.material, float(design_.w), float(design_.h));
+        for (auto &drawn : overlay_frame(std::span(&id, 1), design_).runs) {
+            frame.runs.push_back(std::move(drawn));
+        }
+    }
+    runs_.clear();
+    return frame;
 }
 
 /** Turns draws into overlay runs, skipping a draw whose material is gone. */
@@ -396,6 +431,6 @@ sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request
         g_counter.reset();
         break;
     }
-    return overlay_frame(sink.submit(), request.size);
+    return sink.compose();
 }
 } // namespace dfs::renderer
