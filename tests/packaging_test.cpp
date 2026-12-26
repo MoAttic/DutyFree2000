@@ -307,6 +307,8 @@ int main(int argc, char **argv) {
     for (const char *needle :
          {"df_prune_tree(\"${work_dir}/runtime\"", "file(REMOVE_RECURSE \"${work_dir}/setup\")"})
         assert(build_cmake.find(needle) != std::string::npos);
+    // This build tree holds the objects of its dependencies, not the shared source folder.
+    assert(fs::exists(build / "_deps/joltphysics-build/CMakeFiles"));
     const auto gate = read_str(root / "ci/gate.sh");
     for (const char *needle : {"sanitize llvm-debug default headless tidy",
                                "rm -rf \".scratch/$preset\"", "-DDF_PLATFORM=linux"})

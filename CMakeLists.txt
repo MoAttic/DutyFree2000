@@ -11,14 +11,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(DF_APP_VERSION "0.1.0-unstable" CACHE STRING "Game version")
 include(CTest)
 include(cmake/BuildCache.cmake)
-# FetchContent puts the sources and the build folder of a dependency under one base folder. Build trees
-# share the sources through FETCHCONTENT_BASE_DIR, but the objects of one must never serve another, so
-# every declaration, MoTech's too, gets its build folder inside its own tree.
-include(FetchContent)
-function(FetchContent_Declare name)
-  string(TOLOWER "${name}" lower)
-  _FetchContent_Declare(${name} ${ARGN} BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/${lower}-build")
-endfunction()
+# Every include(FetchContent) below finds cmake/modules/FetchContent.cmake, which keeps the build folder
+# of each dependency inside its own tree while the sources are shared.
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/modules")
 include(cmake/linker.cmake)
 option(DF_BUILD_INSTALLER "Build the native installer" OFF)
 if(DF_BUILD_PROMOTER)
