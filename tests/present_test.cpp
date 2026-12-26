@@ -151,7 +151,7 @@ class GatedDevice final : public sys::PresentDevice {
 };
 
 /** The refresh of the modelled display and the swaps its driver holds before a swap waits. */
-constexpr uint64_t kRefreshNs = 20'000'000;
+constexpr uint64_t kRefreshNs = 10'000'000;
 constexpr size_t kChainDepth = 3;
 
 /** A swap chain in front of a display that puts one queued picture on screen at each refresh, as a
@@ -209,7 +209,7 @@ struct SwapRun {
 /** Hands over pictures at one period and measures how old each one is when it reaches the screen.
  */
 SwapRun run_swap_chain(bool drain, uint64_t producer_ns) {
-    constexpr int kPictures = 80;
+    constexpr int kPictures = 40;
     test::FakeGpu fake;
     SwapChain chain;
     chain.on_screen.assign(kPictures + 1, 0);

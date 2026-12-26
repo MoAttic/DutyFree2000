@@ -634,12 +634,30 @@ struct PresenterThread::Impl {
 
     /** Opens the device and serves it until the stop. */
     void run(const Open &open);
+    /** Moves the pending frame into the one to show. The caller holds the lock. */
+    void take(Frame &frame);
     /** Shows one frame and records its timing. */
     void show(PresentDevice &device, Frame &frame);
 
     GpuCounters counted{};  /**< The totals at the frame before. Presenter thread only. */
     uint64_t logged_at = 0; /**< When a spike was last printed. Presenter thread only. */
 };
+
+/** See the header. */
+void PresenterThread::Impl::take(Frame &frame) {
+    // The swap hands the quad storage back to the slot, so a steady overlay allocates
+    // nothing.
+    frame.display = pending.display;
+    frame.placement = pending.placement;
+    frame.output = pending.output;
+    frame.lists = pending.lists;
+    frame.polled_ns = pending.polled_ns;
+    frame.submitted_ns = pending.submitted_ns;
+    frame.taken_ns = monotonic_ns();
+    frame.has_overlay = pending.has_overlay;
+    frame.overlay.design = pending.overlay.design;
+    frame.overlay.runs.swap(pending.overlay.runs);
+}
 
 /** Serves the device: a call first, then the queued lists, then the newest frame. */
 void PresenterThread::Impl::run(const Open &open) {
@@ -669,18 +687,7 @@ void PresenterThread::Impl::run(const Open &open) {
         const std::function<void()> *work = call;
         const bool fresh = submitted != taken;
         if (fresh) {
-            // The swap hands the quad storage back to the slot, so a steady overlay allocates
-            // nothing.
-            frame.display = pending.display;
-            frame.placement = pending.placement;
-            frame.output = pending.output;
-            frame.lists = pending.lists;
-            frame.polled_ns = pending.polled_ns;
-            frame.submitted_ns = pending.submitted_ns;
-            frame.taken_ns = monotonic_ns();
-            frame.has_overlay = pending.has_overlay;
-            frame.overlay.design = pending.overlay.design;
-            frame.overlay.runs.swap(pending.overlay.runs);
+            take(frame);
             taken = submitted;
         }
         guard.unlock();
