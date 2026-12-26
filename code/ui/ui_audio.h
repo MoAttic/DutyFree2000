@@ -4,7 +4,7 @@
  * The audio options of the game. MoTech owns the table and its engine options. This adds the Music
  * and Sound switches, puts the rows in the order of the game and says why a row cannot change.
  */
-#include "motech/audio_options.h"
+#include "sys/sys_motech.h"
 #include <functional>
 #include <memory>
 #include <string>

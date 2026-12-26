@@ -4,7 +4,6 @@
 #ifdef __ANDROID__
 struct ANativeWindow;
 #endif
-#include "motech/audio_options.h"
 #include "sys_motech.h"
 #include <array>
 #include <cstdint>

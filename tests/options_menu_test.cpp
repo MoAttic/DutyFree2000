@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "audio_fake.h"
+#include "client/snd_public.h"
 #include "iop/pad.h"
 #include "ui/options_store.h"
 #include <algorithm>
