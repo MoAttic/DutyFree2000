@@ -34,8 +34,9 @@ bool hasSuffix(const std::string &text, const std::string &suffix) {
 }
 
 // Shell is the one scripting language the project allows, and only in the top level ci folder.
+// ci/build carries no suffix, since the send of a head runs the lint under that name.
 bool shellAllowed(const std::string &path) {
-    return path.starts_with("ci/") && lower(path).ends_with(".sh");
+    return path == "ci/build" || (path.starts_with("ci/") && lower(path).ends_with(".sh"));
 }
 
 // File suffixes that are scripts or interpreter sources. The interpreter family is built from kPy.
@@ -399,6 +400,7 @@ int selfTestPaths() {
         {"ci/ci.sh", "#!/bin/bash -eu", true},     {"ci/ci.sh", "#!/usr/bin/perl", false},
         {"ci/ci.sh", "# plain comment", true},     {"tools/run.sh", "#!/usr/bin/env bash", false},
         {"code/tool", "#!/bin/sh", false},         {"code/tool.cpp", "// SPDX", true},
+        {"ci/build", "#!/usr/bin/env bash", true}, {"ci/other", "#!/bin/sh", false},
     };
     for (const auto &c : shebangs) {
         if (shebangAllowed(c.path, c.line) != c.ok) {
