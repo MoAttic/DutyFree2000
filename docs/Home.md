@@ -4,6 +4,7 @@ DutyFree2000 is a native port of TimeSplitters for Windows, Linux and Android. Y
 
 - [Phases](Phases.md): how the port moves off the console hardware, and what is built.
 - [Meta](Meta.md): how these pages are kept.
+- [End to end use cases](E2E.md): play use cases that unit tests do not cover.
 
 <!-- cakeunbake:modules:begin -->
 ## Anatomy

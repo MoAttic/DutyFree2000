@@ -1,0 +1,20 @@
+# End to end use cases
+
+Play use cases that span several parts of the program. They are checked by hand or on a machine with a window, not by unit tests.
+
+## Booting a program
+
+- A program that runs to its end exits 0. One that reports a fault exits 3. A missing, empty or cut off program exits 1, and no program exits 2.
+- The boot seeds the random generator from `rng_seed` and pins the generator of the guest.
+- A `config.cfg` with a bad value, or one that is no console script, stops the boot with `Invalid config.cfg`.
+
+## Sound
+
+- A program that plays a tone is heard through the MoTech mixer at the volume the settings file holds.
+
+## Picture and input
+
+- A run without a window and a run in a window save the same picture.
+- With the automatic Render Scale, a window twice the size of the frame saves a picture of that size.
+- With `diag_capture_every` set, a run saves the first field it shows in each interval, even on a slow host.
+- In a window, a key press reaches the pad of the guest.

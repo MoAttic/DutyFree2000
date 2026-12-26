@@ -53,6 +53,16 @@ static std::vector<uint64_t> read_back(std::initializer_list<uint64_t> fields) {
     return read;
 }
 
+/** A host on time shows every field, and the capture takes each multiple of the interval. */
+static void takes_each_multiple_when_every_field_is_shown() {
+    CHECK((read_back({1, 2, 14, 15, 16, 17, 29, 30, 31, 44}) == std::vector<uint64_t>{15, 30}));
+}
+
+/** A late host never shows some fields. The next one it shows is captured in their place, once. */
+static void takes_the_next_shown_field_once_when_a_multiple_is_skipped() {
+    CHECK((read_back({46, 48, 59, 61, 63}) == std::vector<uint64_t>{46, 61}));
+}
+
 int main() {
     test_begin();
     auto &diag = sys::fake_diagnostics();
@@ -63,9 +73,7 @@ int main() {
     sys::install_presenter(&screen);
     sys::set_gpu_wait_hook(serve_device);
 
-    // A host on time shows every field, and the capture takes each multiple of the interval.
-    CHECK((read_back({1, 2, 14, 15, 16, 17, 29, 30, 31, 44}) == std::vector<uint64_t>{15, 30}));
-    // A late host never shows some fields. The next one it shows is captured in their place, once.
-    CHECK((read_back({46, 48, 59, 61, 63}) == std::vector<uint64_t>{46, 61}));
+    takes_each_multiple_when_every_field_is_shown();
+    takes_the_next_shown_field_once_when_a_multiple_is_skipped();
     return test_finish() != 0 ? 1 : 0;
 }
