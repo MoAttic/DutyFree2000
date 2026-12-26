@@ -3,6 +3,7 @@
 # The whole test gate, the same on every host and on GitHub.
 #   ci/ci.sh            repository hygiene
 #   ci/ci.sh guard      the above, then the MoTech guard test on the headless preset
+#   ci/ci.sh changed    the first, then clang-tidy on the files that differ from main, on the tidy preset
 #   ci/ci.sh <preset>   the first, then configure, build and ctest for a CMake preset
 # Presets: default, headless, release, sanitize, tidy.
 # sanitize builds at -O1. ASan checks the accesses left after optimization, so a bad read or write that
@@ -61,7 +62,7 @@ configure_preset() {
     [ -z "${DF_MOTECH_DIR:-}" ] || args+=("-DMOTECH_SOURCE_DIR=$DF_MOTECH_DIR")
     [ -z "${DF_JOLT_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_JOLTPHYSICS=$DF_JOLT_DIR")
     [ -z "${DF_OZZ_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_OZZ=$DF_OZZ_DIR")
-    cmake --preset "$preset" "${args[@]}"
+    cmake --preset "$preset" "${args[@]}" "${@:2}"
 }
 
 # Configure, build and test one CMake preset.
@@ -85,15 +86,33 @@ run_guard() {
     ctest --test-dir "$ROOT/.scratch/headless" --output-on-failure -R '^motech_guard$'
 }
 
+# clang-tidy on the C and C++ files that differ from the merge base with main. A file may include the
+# generated promoted.inc, so that is built first.
+run_changed() {
+    local base n
+    n=$(jobs)
+    base=$(git -c safe.directory="$ROOT" for-each-ref --count=1 --format='%(refname)' \
+        refs/heads/main 'refs/remotes/*/main')
+    if [ -z "$base" ]; then
+        echo "ci/ci.sh: changed compares with main, and this tree has no main branch" >&2
+        return 1
+    fi
+    configure_preset tidy "-DMOTECH_TIDY_BASE=$base"
+    CMAKE_BUILD_PARALLEL_LEVEL="$n" cmake --build --preset tidy --parallel "$n" \
+        --target promoted.inc motech_tidy_changed
+}
+
 main() {
     if [ "$#" -gt 1 ]; then
-        echo "usage: ci/ci.sh [guard|preset]" >&2
+        echo "usage: ci/ci.sh [guard|changed|preset]" >&2
         return 2
     fi
     setup_ccache
     run_hygiene
     if [ "$#" -eq 1 ] && [ "$1" = "guard" ]; then
         run_guard
+    elif [ "$#" -eq 1 ] && [ "$1" = "changed" ]; then
+        run_changed
     elif [ "$#" -eq 1 ]; then
         run_preset "$1"
     fi

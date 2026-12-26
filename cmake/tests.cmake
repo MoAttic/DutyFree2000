@@ -34,6 +34,7 @@ target_compile_definitions(installer_test PRIVATE DF_SHIMMY_DIR="${DF_SHIMMY_DIR
 target_link_libraries(installer_test PRIVATE df_shimmy)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  dfs_tool_test(gate_order "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
   dfs_tool_test(packaging "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
   target_link_libraries(packaging_test PRIVATE df_shimmy)
   target_compile_definitions(packaging_test PRIVATE
