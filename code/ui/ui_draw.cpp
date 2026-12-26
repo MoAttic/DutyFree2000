@@ -47,7 +47,9 @@ constexpr uint32_t kBevelLight = 0x6a6a9affu;
 constexpr uint32_t kBevelMiddle = 0x45456dffu;
 constexpr uint32_t kBevelDark = 0x202040ffu;
 /** The period of the focus flash, in seconds. */
-constexpr double kFlashSeconds = 128.0 / 60.0;
+constexpr double kFlashSeconds = 2.133333333;
+/** The parts a nine slice cuts a frame into. */
+constexpr size_t kNineSliceParts = 9;
 constexpr float kFlashRedLow = 128.0f;
 constexpr float kFlashRedSpan = 127.0f;
 constexpr float kArrowPulseLow = 0.75f;
@@ -287,11 +289,11 @@ void title(const Paint &paint, const std::string &text) {
 /** Draws the zoombox frame: nine parts whose corners keep their shape at every size. */
 void frame(const Paint &paint, const MoTechRect &rect) {
     const auto edge = static_cast<float>(kBevel * paint.zoom);
-    MoTechRect parts[9];
+    MoTechRect parts[kNineSliceParts];
     motech_ui_nine_slice(rect, {edge, edge, edge, edge}, parts);
-    static constexpr std::array<uint32_t, 9> colors = {kBevelLight,  kBevelLight, kBevelMiddle,
-                                                       kBevelLight,  kBoxFill,    kBevelDark,
-                                                       kBevelMiddle, kBevelDark,  kBevelDark};
+    static constexpr std::array<uint32_t, kNineSliceParts> colors = {
+        kBevelLight, kBevelLight,  kBevelMiddle, kBevelLight, kBoxFill,
+        kBevelDark,  kBevelMiddle, kBevelDark,   kBevelDark};
     for (size_t part = 0; part < colors.size(); ++part) {
         paint.r.sink.fill(pixel_rect(parts[part]), colors[part]);
     }

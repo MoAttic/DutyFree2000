@@ -88,7 +88,7 @@ constexpr double kPictureSeconds = 15.0;
 /** The longest a focus move, a page change or the opening of the menu takes, in seconds. */
 constexpr double kOptionsPageSeconds = 0.05;
 /** How long a zoombox takes to grow, in seconds. */
-constexpr double kOptionsBoxSeconds = 10.0 / 60.0;
+constexpr double kOptionsBoxSeconds = 0.166666667;
 
 /** The store the menu reads the effective options from and sends confirmed changes to. */
 struct OptionsSettings {
