@@ -3,6 +3,7 @@
 // memory the way the game lays them out. An offset places a further person beside the first.
 #pragma once
 #include "ee/guest.h"
+#include "fakes/level.h"
 #include "g_public.h"
 #include "ps2_runtime.h"
 #include <array>
@@ -48,8 +49,9 @@ template <class T> T get(U at) {
     return value;
 }
 
-/** Lays the character into guest memory, alive. */
+/** Lays the character into guest memory, alive, on a wide level floor at its feet. */
 inline void lay_out(U offset = 0) {
+    level::lay({level::flat(-40.0f, 60.0f, -54.0f, 46.0f, kFloor)});
     std::memset(g_ram + kCharacter + offset, 0, kPersonBytes);
     put(kCharacter + offset + 3020, kProp + offset);
     put(kState + offset, U{0});

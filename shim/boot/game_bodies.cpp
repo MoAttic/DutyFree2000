@@ -4,6 +4,7 @@
 // arithmetic and square roots are used here, so every machine of a match gets the same bits.
 #include "boot/game_bodies.h"
 #include "boot/game_figure.h"
+#include "boot/game_level.h"
 #include "ee/guest.h"
 #include "ee/guest_parts.h"
 #include "g_public.h"
@@ -38,16 +39,17 @@ constexpr float kDensity = 1000.0f, kLightest = 0.5f, kHeaviest = 25.0f;
 constexpr float kPi = 3.14159265358979f, kHalf = 0.5f;
 constexpr float kSwing = 0.7f, kTwist = 0.35f, kJointFriction = 2.0f;
 constexpr float kFriction = 0.8f, kBounce = 0.05f, kDamping = 0.1f, kSpinDamping = 0.3f;
-constexpr float kGroundReach = 25.0f, kGroundDepth = 0.5f;
 // ---- the world
 constexpr float kGravity = -9.81f, kMaxSpeed = 32.0f, kMaxSpin = 20.0f, kMaxKick = 5.0f;
 constexpr float kRestSpeed = 0.05f, kRestSeconds = 0.5f;
-constexpr uint32_t kWorldBodies = static_cast<uint32_t>(kMaxBodies * (kMaxBones + 1));
+/** Every bone of every ragdoll and the one body of the level. */
+constexpr uint32_t kWorldBodies = static_cast<uint32_t>(kMaxBodies * kMaxBones + 1);
 constexpr size_t kWorldStateBytes = size_t{1} << guest::kMebibyteShift;
 /** The guest thread steps the few ragdolls alone. More threads give equal bits and more waiting. */
 constexpr uint32_t kWorldThreads = 1;
-/** The collision bit of every limb. The bits below it belong to one ragdoll and its ground each. */
-constexpr uint16_t kLimbGroup = 1u << 15;
+/** The collision bits of the level and of the limbs. A limb touches the level and the limbs of
+ * other ragdolls. The engine keeps the bones of one ragdoll apart. */
+constexpr uint16_t kWorldGroup = 1u << 0, kLimbGroup = 1u << 1;
 /** The farthest a body and an anchor may lie, on one axis, for the engine to hold them. */
 constexpr float kPlaceMost = 1.0e7f, kAnchorMost = 1.0e6f;
 /** Ticks a kill has to turn its character dead, and ticks an unseen pose is kept. */
@@ -83,11 +85,15 @@ struct Track {
 };
 /** One ragdoll and the character it moves. */
 struct Body {
-    uint32_t character = 0, prop = 0, object = 0, model = 0, age = 0, slot = 0;
+    uint32_t character = 0, prop = 0, object = 0, model = 0, age = 0;
     bool dead = false; // the guest has put the character into its dead state
     MoTechRagdollId ragdoll = 0;
-    MoTechBodyId ground = 0;
     std::vector<MoTechPose> bones; // each bone as its limb sees it
+};
+/** A level mesh the world holds. It lives as long as the world, since a saved state may name it. */
+struct Level {
+    level::Mesh mesh;
+    MoTechMeshId id = 0;
 };
 /** Everything between two ticks. */
 struct Bodies {
@@ -95,6 +101,9 @@ struct Bodies {
     MoTechTickRate rate{};
     std::vector<Track> tracks;
     std::vector<Body> list;
+    std::vector<Level> levels;
+    MoTechBodyId ground = 0; // the body of the level that stands, zero before the first kill
+    uint32_t standing = 0;   // one more than the place of its mesh in levels
 };
 Bodies g_bodies;
 
@@ -140,27 +149,51 @@ void reach_children(const Skeleton &skeleton, const std::vector<MoTechPose> &pos
     }
 }
 
+/** Tells whether a point lies within a distance of another on every axis. False for no number. */
+bool within_reach(MoTechVec3 point, float most) {
+    return std::fabs(point.x) <= most && std::fabs(point.y) <= most && std::fabs(point.z) <= most;
+}
+
+/** Ends a limb that no child holds where it meets the level, so a foot or a hand does not start on
+ *  the far side of a floor or a wall. */
+void stop_at_level(Limb &limb, MoTechVec3 from) {
+    if (!(limb.length > 0 && limb.length <= kAnchorMost) || !within_reach(from, kPlaceMost)) {
+        return; // the checks of the ragdoll name such a bone
+    }
+    const MoTechRay ray{from, limb.direction, limb.length, kWorldGroup};
+    MoTechRayHit hit{};
+    const int status = plugin().raycast(g_bodies.world, &ray, &hit);
+    require(status, "Cannot look for the level");
+    if (status > 0) {
+        limb.length = hit.distance;
+    }
+}
+
 /** Shapes every bone from its origin towards its farthest child. A bone without a child goes on in
- *  the direction it came from. */
+ *  the direction it came from, as far as the level lets it. */
 std::vector<Limb> shape_limbs(const Skeleton &skeleton, const std::vector<MoTechPose> &poses) {
     std::vector<Limb> limbs(poses.size(), Limb{motech_vec3(0, 1, 0), 0, {}});
     reach_children(skeleton, poses, limbs);
     for (size_t i = 0; i < limbs.size(); ++i) {
         Limb &limb = limbs[i];
         const int parent = skeleton.bones[i].parent;
-        if (limb.length == 0 && parent >= 0) {
-            const Limb &from = limbs[static_cast<size_t>(parent)];
-            limb.direction = from.direction;
-            limb.length = from.length * kLeafShare;
+        if (limb.length == 0) {
+            if (parent >= 0) {
+                const Limb &from = limbs[static_cast<size_t>(parent)];
+                limb.direction = from.direction;
+                limb.length = from.length * kLeafShare;
+            }
+            limb.length = limb.length > 0 ? limb.length : kLoneLimb;
+            stop_at_level(limb, poses[i].position);
         }
-        limb.length = std::max(limb.length > 0 ? limb.length : kLoneLimb, kShortest);
+        limb.length = std::max(limb.length, kShortest);
         const MoTechVec3 half = motech_vec3_scale(limb.direction, limb.length * kHalf);
         limb.body = {motech_vec3_add(poses[i].position, half), along(limb.direction)};
     }
     return limbs;
 }
 
-/** Describes the body of a limb. Its ragdoll later gives it the bit of its own ground. */
+/** Describes the body of a limb. */
 MoTechBodyDesc describe(const Limb &limb) {
     const float radius = std::clamp(limb.length * kThickness, kThinnest, kThickest);
     MoTechBodyDesc desc{};
@@ -175,6 +208,7 @@ MoTechBodyDesc describe(const Limb &limb) {
     desc.damping = kDamping;
     desc.spin_damping = kSpinDamping;
     desc.group = kLimbGroup;
+    desc.mask = kWorldGroup | kLimbGroup;
     desc.fast = 1;
     return desc;
 }
@@ -205,48 +239,60 @@ std::vector<MoTechRagdollJoint> join(const Skeleton &skeleton, const std::vector
     return joints;
 }
 
-/** Lays the ground of a ragdoll at the height its character stands on. The level has no mesh here,
- *  so a body that leaves its floor goes on at the same height. */
-MoTechBodyId lay_ground(const Affine &place, uint32_t slot) {
-    MoTechBodyDesc desc{};
-    desc.shape = MOTECH_SHAPE_BOX;
-    desc.motion = MOTECH_MOTION_FIXED;
-    desc.size = {kGroundReach, kGroundDepth, kGroundReach};
-    desc.position = {place.origin.x, place.origin.y - kGroundDepth, place.origin.z};
-    desc.rotation = motech_quat_identity();
-    desc.friction = kFriction;
-    desc.bounce = kBounce;
-    desc.group = static_cast<uint16_t>(1u << slot);
-    desc.mask = kLimbGroup;
-    MoTechBodyId ground = 0;
-    require(plugin().body_create(g_bodies.world, &desc, &ground), "Cannot lay the ground");
-    return ground;
-}
-
 /** Takes a ragdoll out of the world. */
 void remove(size_t index) {
-    const Body &body = g_bodies.list[index];
-    require(plugin().ragdoll_destroy(g_bodies.world, body.ragdoll), "Cannot remove a ragdoll");
-    require(plugin().body_destroy(g_bodies.world, body.ground), "Cannot remove the ground");
+    require(plugin().ragdoll_destroy(g_bodies.world, g_bodies.list[index].ragdoll),
+            "Cannot remove a ragdoll");
     g_bodies.list.erase(g_bodies.list.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
-/** Finds the lowest slot no ragdoll has. The oldest ragdoll gives way when all are taken. */
-uint32_t free_slot() {
-    if (g_bodies.list.size() >= kMaxBodies) {
-        remove(0);
+/** Gives the place of a mesh among the levels of the world, which takes it in when it is new. */
+uint32_t level_of(level::Mesh &&mesh) {
+    const auto found = std::find_if(g_bodies.levels.begin(), g_bodies.levels.end(),
+                                    [&](const Level &l) { return level::same(l.mesh, mesh); });
+    if (found != g_bodies.levels.end()) {
+        return static_cast<uint32_t>(found - g_bodies.levels.begin());
     }
-    uint32_t slot = 0;
-    while (std::any_of(g_bodies.list.begin(), g_bodies.list.end(),
-                       [&](const Body &b) { return b.slot == slot; })) {
-        ++slot;
-    }
-    return slot;
+    const MoTechLevelMesh desc{mesh.vertices.data(), mesh.indices.data(), mesh.surfaces.data(),
+                               static_cast<uint32_t>(mesh.vertices.size()),
+                               static_cast<uint32_t>(mesh.surfaces.size())};
+    MoTechMeshId id = 0;
+    require(plugin().mesh_create(g_bodies.world, &desc, &id), "Cannot take in the level");
+    g_bodies.levels.push_back({std::move(mesh), id});
+    return static_cast<uint32_t>(g_bodies.levels.size() - 1);
 }
 
-/** Tells whether a point lies within a distance of another on every axis. False for no number. */
-bool within_reach(MoTechVec3 point, float most) {
-    return std::fabs(point.x) <= most && std::fabs(point.y) <= most && std::fabs(point.z) <= most;
+/** Makes the level of the guest the one the world holds. The ragdolls of another level go with it.
+ *  False when the guest's level cannot be read. */
+bool stand_level() {
+    std::string why;
+    auto mesh = level::read_mesh(why);
+    if (!mesh) {
+        dfs_write_text(stderr, "bodies: no ragdoll, %s\n", why.c_str());
+        return false;
+    }
+    if (g_bodies.ground != 0 && level::same(g_bodies.levels[g_bodies.standing - 1].mesh, *mesh)) {
+        return true;
+    }
+    while (!g_bodies.list.empty()) {
+        remove(g_bodies.list.size() - 1);
+    }
+    if (g_bodies.ground != 0) {
+        require(plugin().body_destroy(g_bodies.world, g_bodies.ground), "Cannot remove the level");
+    }
+    const uint32_t place = level_of(std::move(*mesh));
+    MoTechBodyDesc desc{};
+    desc.shape = MOTECH_SHAPE_MESH;
+    desc.motion = MOTECH_MOTION_FIXED;
+    desc.mesh = g_bodies.levels[place].id;
+    desc.rotation = motech_quat_identity();
+    desc.friction = kFriction;
+    desc.bounce = kBounce;
+    desc.group = kWorldGroup;
+    desc.mask = kLimbGroup;
+    require(plugin().body_create(g_bodies.world, &desc, &g_bodies.ground), "Cannot lay the level");
+    g_bodies.standing = place + 1;
+    return true;
 }
 
 /** Names the first check a bone fails, null when it passes every one. */
@@ -299,7 +345,10 @@ void report_refusal(const std::vector<MoTechRagdollJoint> &joints, const std::ve
 
 /** Creates the ragdoll of a character from its last two poses. A character whose shape the physics
  *  refuses dies the way the guest shows. */
-void raise(Body body, const Track &track, const Skeleton &skeleton, const Affine &place) {
+void raise(Body body, const Track &track, const Skeleton &skeleton) {
+    if (!stand_level()) {
+        return;
+    }
     const std::vector<Limb> limbs = shape_limbs(skeleton, track.now);
     std::vector<std::string> names;
     std::vector<MoTechPose> before, now;
@@ -314,10 +363,9 @@ void raise(Body body, const Track &track, const Skeleton &skeleton, const Affine
     const MoTechRagdollEntry entry{before.data(), now.data(), now.size(), g_bodies.rate, kMaxSpin};
     int status = motech_ragdoll_enter(&entry, joints.data(), joints.size());
     if (status == MOTECH_OK) {
-        // Only a ragdoll that can start may take the place of an older one.
-        body.slot = free_slot();
-        for (MoTechRagdollJoint &joint : joints) {
-            joint.body.mask = static_cast<uint16_t>(1u << body.slot);
+        // Only a ragdoll that can start may take the place of the oldest one.
+        if (g_bodies.list.size() >= kMaxBodies) {
+            remove(0);
         }
         const MoTechRagdollDesc desc{joints.data(), joints.size()};
         status = plugin().ragdoll_create(g_bodies.world, &desc, &body.ragdoll);
@@ -327,7 +375,6 @@ void raise(Body body, const Track &track, const Skeleton &skeleton, const Affine
         return;
     }
     require(status, "Cannot create a ragdoll");
-    body.ground = lay_ground(place, body.slot);
     g_bodies.list.push_back(std::move(body));
 }
 
@@ -417,7 +464,7 @@ void on_kill(uint32_t, uint32_t victim, const GamePose &pose) {
     body.prop = *prop;
     body.object = *object;
     body.model = track->model;
-    raise(std::move(body), *track, *skeleton, *place);
+    raise(std::move(body), *track, *skeleton);
 }
 
 /** Notes the pose of a living character. */
@@ -594,6 +641,7 @@ void walk(guest::StateIo &io) {
         return;
     }
     walk_world(io);
+    guest::fields(io, g_bodies.ground, g_bodies.standing);
     guest::walk_list(io, g_bodies.tracks, [](guest::StateIo &at, Track &t) {
         guest::fields(at, t.object, t.model, t.idle, t.quiet, t.was.x, t.was.y, t.was.z, t.at.x,
                       t.at.y, t.at.z);
@@ -601,8 +649,7 @@ void walk(guest::StateIo &io) {
         guest::walk_list(at, t.now, walk_pose);
     });
     guest::walk_list(io, g_bodies.list, [](guest::StateIo &at, Body &b) {
-        guest::fields(at, b.character, b.prop, b.object, b.model, b.age, b.slot, b.dead, b.ragdoll,
-                      b.ground);
+        guest::fields(at, b.character, b.prop, b.object, b.model, b.age, b.dead, b.ragdoll);
         guest::walk_list(at, b.bones, walk_pose);
     });
 }

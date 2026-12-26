@@ -661,6 +661,13 @@ void game_view_after_multiply(uint8_t *ram, uint32_t destination) {
     call.viewWiden(destination);
 }
 
+GameRoomTable game_room_table() {
+    if (active >= std::size(globals)) {
+        return {};
+    }
+    return {globals[active].levelrooms, globals[active].bgNumRooms};
+}
+
 /** Returns the guest address of the current player pointer of the active version. */
 uint32_t game_view_player_pointer() {
     return active < std::size(globals) ? globals[active].currentplayer : 0;

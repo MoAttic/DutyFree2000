@@ -41,6 +41,13 @@ float distance(U a, U b) {
 
 constexpr MoTechTickRate kRate = {60000, 1001 * MOTECH_NS_PER_SECOND};
 
+/** How far two parts of one person stand apart. */
+float distance_of(U a, U b, U offset) {
+    const auto p = origin(a, offset), q = origin(b, offset);
+    return std::sqrt((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) +
+                     (p[2] - q[2]) * (p[2] - q[2]));
+}
+
 void off_changes_nothing() {
     lay_out();
     const std::vector<uint8_t> before(g_ram + kCharacter, g_ram + kCharacter + 0x30000);
@@ -185,8 +192,13 @@ void many_die() {
         game_body_hooks().killed(0, other, {});
     }
     assert(bodies::count() == bodies::kMaxBodies);
-    for (int i = 0; i < 30; ++i) {
+    // All of them lie in one heap, which is the most contacts a world meets. It still steps and
+    // saves.
+    for (int i = 0; i < 90; ++i) {
         bodies::step();
+        if (i % 10 == 0) {
+            (void)save();
+        }
     }
     assert(bodies::count() == bodies::kMaxBodies);
     bodies::stop();
@@ -541,11 +553,13 @@ void a_shapeless_bone_is_refused() {
     animate(0);
     put(kMatrices + 7 * 64 + 48, 1.0e20f); // the left foot
     game_body_hooks().posed(kObject, kProp);
-    const auto before = save();
     const std::string text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     // Bones count child first, so the left leg follows the chest and both arms.
     assert(text.starts_with("bodies: ragdoll refused at bone 7 (bone7) by motech_ragdoll_enter, "
                             "length inf m, previous "));
+    // The refused kill took the level in, and a second one adds nothing.
+    const auto before = save();
+    (void)logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     assert(bodies::count() == 0 && save() == before);
     bodies::step();
     animate(0);
@@ -565,17 +579,218 @@ void a_refused_creation_is_skipped() {
     lay_out();
     bodies::start(kRate);
     animate(0);
-    const auto before = save();
     // The plugin owns a writable table and hands it out as a constant one.
     auto &api = const_cast<MoTechPhysicsApi &>(bodies::plugin());
     const auto create = api.ragdoll_create;
     api.ragdoll_create = refuse_ragdoll;
     const std::string text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    const auto before = save();
+    (void)logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     api.ragdoll_create = create;
     assert(text == "bodies: ragdoll of 11 bones refused by ragdoll_create, every bone passes each "
                    "check\n");
     assert(bodies::count() == 0 && save() == before);
     bodies::step();
+    bodies::stop();
+}
+
+namespace level = dfs::test::level;
+
+/** Where the person stands in the level once it faces along z, so its own axes are the level's. */
+constexpr float kAtX = 10.0f, kAtZ = -4.0f;
+/** A bone origin may sit this far inside a surface, which is the reach of the contact. */
+constexpr float kSink = 0.15f;
+/** The level place of a part of a person. */
+std::array<float, 3> placed(U part, U offset = 0, float raised = 0) {
+    const auto p = origin(part, offset);
+    return {p[0] + kAtX, p[1] + kFloor + raised, p[2] + kAtZ};
+}
+/** Lays a person that faces along z, some way above the floor of the level. */
+void stand_facing_z(U offset = 0, float raised = 0) {
+    lay_out(offset);
+    put(kProp + offset + 80, 0.0f);
+    put(kProp + offset + 48, std::array<float, 3>{kAtX, kFloor + raised, kAtZ});
+}
+/** Lets the person walk forward for three ticks, this far in each, and kills it. */
+void walk_and_die(float pace, U offset = 0) {
+    for (int i = 0; i < 3; ++i) {
+        animate(pace * float(i), offset);
+        bodies::step();
+    }
+    kill(offset);
+}
+
+/** A body that dies over a ramp lies along the ramp, far below where its character stood. */
+void a_body_lies_on_a_slope() {
+    constexpr float kRise = 0.3f, kUnder = 2.0f;
+    const auto height = [&](float z) { return kUnder + kRise * (z - kAtZ); };
+    stand_facing_z();
+    level::lay(
+        {{{{0, height(-12), -12}, {20, height(-12), -12}, {20, height(4), 4}, {0, height(4), 4}}}});
+    bodies::start(kRate);
+    walk_and_die(0);
+    assert(bodies::count() == 1);
+    for (int tick = 0; tick < 300; ++tick) {
+        bodies::step();
+        animate(0);
+        for (U part = 0; part < kParts; ++part) {
+            const auto at = placed(part);
+            assert(at[1] > height(at[2]) - kSink);
+        }
+    }
+    const auto hips = placed(0);
+    std::printf("bodies: on the ramp the hips rest %.2f m above it\n",
+                double(hips[1] - height(hips[2])));
+    assert(hips[1] - height(hips[2]) < 0.4f);
+    bodies::stop();
+}
+
+/** A body thrown down a stair goes down its steps and into none of them. */
+void a_body_falls_down_stairs() {
+    constexpr float kDrop = 0.3f, kDeep = 0.5f, kEdge = -3.8f;
+    const auto height = [&](float z) {
+        const int step = z < kEdge ? 0 : std::min(3, 1 + int((z - kEdge) / kDeep));
+        return kFloor - kDrop * float(step);
+    };
+    std::vector<level::Floor> treads;
+    std::vector<level::Wall> risers;
+    treads.push_back(level::flat(5, 15, -8, kEdge, kFloor));
+    for (int i = 1; i <= 3; ++i) {
+        const float from = kEdge + kDeep * float(i - 1);
+        const float to = i == 3 ? 4.0f : from + kDeep;
+        const float y = kFloor - kDrop * float(i);
+        treads.push_back(level::flat(5, 15, from, to, y));
+        risers.push_back({15, from, 5, from, y, y + kDrop}); // faces down the stair
+    }
+    stand_facing_z();
+    level::lay(treads, risers);
+    bodies::start(kRate);
+    walk_and_die(0.05f);
+    assert(bodies::count() == 1);
+    float lowest = kFloor;
+    for (int tick = 0; tick < 300; ++tick) {
+        bodies::step();
+        animate(0.1f);
+        lowest = kFloor;
+        for (U part = 0; part < kParts; ++part) {
+            const auto at = placed(part);
+            assert(at[1] > height(at[2] + 0.1f) - kSink);
+            lowest = std::min(lowest, at[1]);
+        }
+    }
+    std::printf("bodies: down the stair the lowest bone rests at %.2f m\n", double(lowest));
+    assert(lowest < kFloor - kDrop);
+    bodies::stop();
+}
+
+/** How far along z the bones of a body thrown forward ever get, with a wall ahead or none. */
+float reach_of_a_throw(bool walled) {
+    constexpr float kWallZ = -3.2f;
+    stand_facing_z();
+    std::vector<level::Wall> walls;
+    if (walled) {
+        walls.push_back({5, kWallZ, 15, kWallZ, kFloor, kFloor + 3}); // faces the person
+    }
+    level::lay({level::flat(-40, 60, -54, 46, kFloor)}, walls);
+    bodies::start(kRate);
+    walk_and_die(0.1f);
+    assert(bodies::count() == 1);
+    float farthest = kAtZ;
+    for (int tick = 0; tick < 200; ++tick) {
+        bodies::step();
+        animate(0.2f);
+        for (U part = 0; part < kParts; ++part) {
+            farthest = std::max(farthest, placed(part)[2]);
+        }
+    }
+    bodies::stop();
+    return farthest;
+}
+
+void a_body_stops_at_a_wall() {
+    const float open = reach_of_a_throw(false), walled = reach_of_a_throw(true);
+    std::printf("bodies: a thrown body reaches z %.2f, with a wall at -3.20 only %.2f\n",
+                double(open), double(walled));
+    assert(open > -2.8f && walled < -3.15f);
+}
+
+/** The highest bone of a second person that dies above the spot, with or without a first one lying
+ *  there. With one, the fall of the second is also run again from a saved state. */
+float height_of_a_second_death(bool on_another) {
+    constexpr float kAbove = 1.2f;
+    constexpr U kSecond = kPersonBytes;
+    stand_facing_z();
+    bodies::start(kRate);
+    if (on_another) {
+        walk_and_die(0);
+        for (int tick = 0; tick < 200; ++tick) {
+            bodies::step();
+        }
+    }
+    stand_facing_z(kSecond, kAbove);
+    const auto fall = [&] {
+        walk_and_die(0, kSecond);
+        for (int tick = 0; tick < 300; ++tick) {
+            bodies::step();
+        }
+        animate(0, kSecond);
+        return save();
+    };
+    const auto start = save();
+    const auto first = fall();
+    assert(bodies::count() == (on_another ? 2u : 1u));
+    float highest = kFloor;
+    for (U part = 0; part < kParts; ++part) {
+        highest = std::max(highest, placed(part, kSecond, kAbove)[1]);
+        assert(distance_of(0, part, kSecond) < 1.5f);
+    }
+    load(start);
+    put(kState + kSecond, U{0});
+    assert(fall() == first);
+    bodies::stop();
+    return highest;
+}
+
+void a_body_lands_on_another() {
+    const float alone = height_of_a_second_death(false), piled = height_of_a_second_death(true);
+    std::printf("bodies: the top of a body rests at %.2f m alone and %.2f m on another\n",
+                double(alone), double(piled));
+    assert(piled > alone + 0.08f);
+}
+
+/** A new level takes the place of the old one and its ragdolls leave with it. A level that cannot
+ *  be read gives no ragdoll and says why. */
+void the_level_follows_the_guest() {
+    stand_facing_z();
+    bodies::start(kRate);
+    walk_and_die(0);
+    assert(bodies::count() == 1);
+    put(kState, U{0});
+    bodies::step();
+    assert(bodies::count() == 0);
+    constexpr U kSecond = kPersonBytes;
+    stand_facing_z();
+    walk_and_die(0);
+    stand_facing_z(kSecond);
+    level::lay({level::flat(-40, 60, -54, 46, kFloor - 1)});
+    walk_and_die(0, kSecond);
+    assert(bodies::count() == 1); // the one of the old level left
+    for (int tick = 0; tick < 300; ++tick) {
+        bodies::step();
+    }
+    animate(0, kSecond);
+    assert(placed(0, kSecond)[1] < kFloor - 0.5f);
+
+    put(kState, U{0});
+    animate(0);
+    put(game_room_table().count, int32_t{0});
+    std::string text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    assert(text == "bodies: no ragdoll, no rooms stand in guest memory\n");
+    put(game_room_table().count, int32_t{1});
+    put(level::kRecords, U{0x1000000}); // a floor with corners past every count
+    text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    assert(text == "bodies: no ragdoll, room 1 cannot be read\n");
+    assert(bodies::count() == 1);
     bodies::stop();
 }
 
@@ -609,6 +824,11 @@ int main() {
     a_bone_out_of_reach_is_named();
     a_shapeless_bone_is_refused();
     a_refused_creation_is_skipped();
+    a_body_lies_on_a_slope();
+    a_body_falls_down_stairs();
+    a_body_stops_at_a_wall();
+    a_body_lands_on_another();
+    the_level_follows_the_guest();
     ragdolls_are_on_by_default();
     g_ram = nullptr;
     std::printf("bodies: every check passed\n");

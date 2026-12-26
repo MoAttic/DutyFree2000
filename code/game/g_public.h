@@ -95,5 +95,12 @@ game_import_t shim_imports();
 // matrix multiply with the destination address. A multiply that is not the player's combined matrix
 // changes nothing.
 void game_view_after_multiply(uint8_t *ram, uint32_t destination);
+/** The guest addresses of the pointer to the level room records and of the room count. Both are
+ * zero without an active version. */
+struct GameRoomTable {
+    uint32_t rooms = 0, count = 0;
+};
+/** Where the active version keeps its level rooms. */
+GameRoomTable game_room_table();
 // The guest address of the currentplayer pointer in the active version, for tests.
 uint32_t game_view_player_pointer();
