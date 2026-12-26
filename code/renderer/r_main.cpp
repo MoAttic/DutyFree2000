@@ -574,8 +574,8 @@ void idle_present(uint64_t until_ns) {
     const sys::IdleSchedule plan{until_ns, s.held_at_ns, tick, hz, host_idle_guard(options, hz)};
     sys::present_between(
         plan, s.held_slot_ns,
-        [](uint64_t until_ns) {
-            sys::sleep_until(until_ns);
+        [](uint64_t wake_ns) {
+            sys::sleep_until(wake_ns);
             return sys::monotonic_ns();
         },
         [&](double alpha) {
