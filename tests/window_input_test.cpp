@@ -174,8 +174,9 @@ static int gameplay_input() {
     SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 1);
     one_frame();
     CHECK(pad_held(0) == 0x0900);
-    // The move stick sits in a corner, which the engine cuts back to the circle.
-    CHECK(pad_input(0).axes[0] == 0 && pad_input(0).axes[1] == 255 && pad_input(0).axes[2] == 217 &&
+    // The move stick sits in a corner, which the engine cuts back to the circle. The default look
+    // is inverted, so the right stick pulled down reaches the guest as up.
+    CHECK(pad_input(0).axes[0] == 0 && pad_input(0).axes[1] == 0 && pad_input(0).axes[2] == 217 &&
           pad_input(0).axes[3] == 37);
     SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
     SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32767);
@@ -279,7 +280,7 @@ int main() {
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_UP);
     one_frame();
     fail |= !(pad_input(0).axes[2] == 255 && pad_input(0).axes[3] == 128 &&
-              pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 0 &&
+              pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 255 &&
               !(pad_held(0) & (1u << 14)) && (pad_held(0) & (1u << 4)));
     SDL_Event focus{};
     focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
