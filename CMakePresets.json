@@ -67,8 +67,8 @@
       "inherits": "llvm",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_FLAGS_DEBUG": "-gline-tables-only",
-        "CMAKE_CXX_FLAGS_DEBUG": "-gline-tables-only",
+        "CMAKE_C_FLAGS_DEBUG": "-gline-tables-only -O1",
+        "CMAKE_CXX_FLAGS_DEBUG": "-gline-tables-only -O1",
         "CMAKE_C_FLAGS": "-fsanitize=address,undefined,leak -fno-omit-frame-pointer -fno-sanitize-recover=all",
         "MOTECH_SANITIZE_FLAGS": "-fsanitize=address,undefined,leak;-fno-omit-frame-pointer;-fno-sanitize-recover=all",
         "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined,leak -fno-omit-frame-pointer -fno-sanitize-recover=all",

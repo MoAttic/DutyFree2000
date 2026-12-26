@@ -33,7 +33,7 @@ using namespace dfs::test;
 
 namespace {
 /** The tick whose settled digest ends a run, the second one the machines compare. */
-constexpr uint64_t kLastTick = 59;
+constexpr uint64_t kLastTick = 59, kComparedDigests = 2;
 constexpr uint64_t kPatienceNs =
     120ull * 1000 * 1000 * 1000 * (kSlowBuild ? uint64_t{kSlowBuildFactor} : 1);
 struct Finished {};
@@ -68,6 +68,8 @@ int play(const Role &role) {
     int status = 1;
     const uint64_t start = dfs::sys::monotonic_ns();
     bool open = false;
+    dfs::sim::Settled last{}; // the own digest of the last tick, once it settled
+    uint32_t mixed = 0;
     try {
         auto game = GetGameAPI(shim_imports());
         (void)game->boot(ram.data(), kBase, [&] {
@@ -78,24 +80,27 @@ int play(const Role &role) {
                 open = true;
             }
             dfs::sim::tick();
-            dfs::sim::check();
-            if (dfs::sys::monotonic_ns() - start > kPatienceNs) {
-                throw std::runtime_error("the match took too long");
+            if (const auto newest = dfs::sim::settled();
+                !last.held && newest.held && newest.tick == kLastTick) {
+                last = newest;
+                mixed = get(kMixed);
             }
-            // Both sides stay a little longer, so the slower one ends before this one leaves. It is
-            // at most the lead of the commands behind, and a loaded machine makes every tick slow.
-            const dfs::sim::Settled last = dfs::sim::settled();
-            if (last.held && last.tick == kLastTick) {
+            // A machine leaves once it has compared both digests, which tells it that the other one
+            // reached the last tick too. Until then it goes on running the match, so the other one
+            // keeps hearing from it: a machine that stays silent counts as a lost connection. This
+            // comes before the check, since the other one may leave in the same look at the network.
+            if (last.held && dfs::sim::digests_equal() >= kComparedDigests) {
                 std::printf("world %016llx mixed %08x equal %llu seed %llu again %llu\n",
-                            static_cast<unsigned long long>(last.digest), get(kMixed),
+                            static_cast<unsigned long long>(last.digest), mixed,
                             static_cast<unsigned long long>(dfs::sim::digests_equal()),
                             static_cast<unsigned long long>(game_rng_shared()->seed),
                             static_cast<unsigned long long>(dfs::sim::corrected()));
                 assert(std::fflush(stdout) == 0);
-                constexpr uint64_t kStayTicks = 12, kNsPerUs = 1000;
-                assert(::usleep(static_cast<useconds_t>((dfs::sys::monotonic_ns() - start) /
-                                                        kLastTick * kStayTicks / kNsPerUs)) == 0);
                 throw Finished{};
+            }
+            dfs::sim::check();
+            if (dfs::sys::monotonic_ns() - start > kPatienceNs) {
+                throw std::runtime_error("the match took too long");
             }
         });
     } catch (const Finished &) {
