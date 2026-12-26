@@ -52,6 +52,9 @@ struct ViewRequest {
     int fov;
     bool operator==(const ViewRequest &) const = default;
 };
+/** Gives the size the menu and the frame counter are laid out in. The device maps the overlay onto
+ *  the placed picture, so its design is that picture and nothing in it is stretched. */
+sys::Size overlay_design(sys::Size output, const TsOptions &options);
 /** Finds the label of the first changed option the host cannot apply, as "<label> is unavailable",
  *  empty when all apply. Widescreen, field of view and frame rate unlock apply on desktop and
  * native hosts alike. */

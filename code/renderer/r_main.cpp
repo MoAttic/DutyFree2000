@@ -149,6 +149,12 @@ sys::Presentation presentation(const TsOptions &options) {
     return {options.widescreen != 0, options.filter == kFilterLinear, brightness_byte(options)};
 }
 
+/** The overlay covers the placed picture pixel for pixel. */
+sys::Size overlay_design(sys::Size output, const TsOptions &options) {
+    const sys::Rect placed = sys::fit_output(output, options.widescreen != 0);
+    return {placed.w, placed.h};
+}
+
 /** Works out the scale of the GPU targets: the percent of the option, or one target row for each
  * row the picture has in the output. */
 sys::Scale target_scale(const TsOptions &options, sys::Size output, int rows) {
@@ -517,7 +523,7 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
         return show(display, placement, nullptr);
     }
     OptionsMenu *shown = draw_menu ? menu : nullptr;
-    const auto view = host_overlay_view(s, size, output, shown);
+    const auto view = host_overlay_view(s, size, overlay_design(output, options), shown);
     const auto quads =
         build_overlay(shown, {options.fps != 0, gameplay, view.design, view.family, view.cursor});
     return show(display, placement, &quads);

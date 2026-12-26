@@ -261,6 +261,22 @@ void pipeline_stays_in_limits() {
     }
 }
 
+/** The device maps the overlay onto the picture it places, so both have one size in every output
+ *  and the menu and the counter are never stretched. */
+void overlay_is_not_stretched() {
+    test::FakeGpu fake(16384);
+    for (const sys::Size out : kOutputs) {
+        for (const bool widescreen : {false, true}) {
+            TsOptions options;
+            options.widescreen = widescreen ? 1 : 0;
+            const sys::Size design = renderer::overlay_design(out, options);
+            sys::gpu_show(fake.api(), {}, out, renderer::presentation(options), nullptr);
+            const MoTechGpuRect dest = fake.shows().back().show.dest;
+            CHECK(design.w == dest.width && design.h == dest.height);
+        }
+    }
+}
+
 /** A sink that keeps the bounds of everything the menu draws. */
 struct Bounds final : ui::QuadSink {
     float left = 0, top = 0, right = 0, bottom = 0;
@@ -354,6 +370,7 @@ int main() {
     placement();
     scale_clamp();
     pipeline_stays_in_limits();
+    overlay_is_not_stretched();
     menu_and_hud_fit();
     return test_finish();
 }

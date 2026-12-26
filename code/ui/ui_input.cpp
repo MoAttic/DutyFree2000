@@ -93,10 +93,15 @@ MenuLayout current_menu_layout(int width, int height) {
     return menu_layout(g_menu->boxed(), g_menu->selected(), width, height);
 }
 
+/** The picture inside a surface, which is where the menu is drawn. */
+sys::Rect menu_area(sys::Size surface) {
+    return sys::fit_output(surface, g_store->effective().widescreen != 0);
+}
+
 /** Retargets the pointer at the menu as it stands and returns the layout it uses. */
 MenuLayout sync_pointer() {
-    const auto [width, height] = g_menu->open() ? sys::display().size : sys::Size{};
-    const auto layout = current_menu_layout(width, height);
+    const sys::Rect area = menu_area(g_menu->open() ? sys::display().size : sys::Size{});
+    const auto layout = current_menu_layout(area.w, area.h);
     g_pointer.target(layout, g_menu->page(), g_menu->selected(),
                      !g_menu->open() || g_menu->capturing() || !g_menu_focused);
     return layout;
@@ -108,9 +113,10 @@ void pointer_event(const sys::Event &event, const MenuLayout &layout) {
         event.type != Wheel) {
         return;
     }
-    g_pointer_position = {static_cast<float>(event.x), static_cast<float>(event.y)};
-    const auto [width, height] = sys::window_size();
-    const auto point = layout.map(g_pointer_position, width, height);
+    const sys::Rect area = menu_area(sys::window_size());
+    g_pointer_position = {static_cast<float>(event.x - area.x),
+                          static_cast<float>(event.y - area.y)};
+    const auto point = layout.map(g_pointer_position, area.w, area.h);
     if (event.type == Motion) {
         g_pointer.motion(*g_menu, point, layout);
     } else if (event.type == Wheel) {
@@ -465,8 +471,8 @@ std::optional<MoTechPointerPoint> cursor(const MenuLayout &layout) {
     if (!g_pointer.visible() || g_store->effective().cursor == 0) {
         return {};
     }
-    const auto [w, h] = sys::window_size();
-    return layout.map(g_pointer_position, w, h);
+    const sys::Rect area = menu_area(sys::window_size());
+    return layout.map(g_pointer_position, area.w, area.h);
 }
 
 void attach(OptionsMenu &menu, OptionsSettings &store) {
