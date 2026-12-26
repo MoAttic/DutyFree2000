@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build cache rules, after the CakeUnbakeFramework Build-Caching rules. The ThinLTO cache lives in linker.cmake.
+# Build cache rules, after the CakeUnbake Build-Caching rules. The ThinLTO cache lives in linker.cmake.
 include_guard(GLOBAL)
 
 # Keep a heavy third party static dep out of ThinLTO so ccache shares its native objects with non LTO builds.
