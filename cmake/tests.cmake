@@ -419,7 +419,7 @@ endif()
 # child process or the real binary, carries the label harness and stays out of the unit gate.
 set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
-  generated_branch installerpackaging capture boot_runner standalone_launch standalone_extract frame_timing
+  generated_branch installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
   core_files diagnostics audio_path audio_output mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
   window_input r5900_interp guest_state guest_rollback guest_match bodies gpu_cost gpu_gl profiler demo
   disc_run)
