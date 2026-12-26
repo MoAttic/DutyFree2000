@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+#include "game/g_controls.h"
 #include "native_vectors.h"
 namespace {
 constexpr uint32_t chrMuzzleFlash[] = {0x0028E348, 0x0028B2B0, 0x0028E670};
@@ -169,12 +170,35 @@ struct WeaponsProfiles : NativeVectors {
             assert(run(gunDoesAutoAim, Integer, {p}) == (id == 18));
         }
     }
+#ifndef WITH_GENERATED_TABLE
+    /** A new guest profile holds 0xFD: inverted look and Auto Lookahead. A sign on leaves the look
+     *  to the host, so it is inverted once, and takes Auto Lookahead from the setting. */
+    void controlDefaults() {
+        const auto flags = profiles + 2 * 2936 + 34;
+        for (const bool lookahead : {false, true}) {
+            g_auto_lookahead = lookahead;
+            word(flags - 2, 0x00FD0000);
+            run(signonSet, None, {0, 2});
+            assert(half(flags) == (lookahead ? 0x00FC : 0x00F4));
+        }
+        g_auto_lookahead = false;
+        word(flags - 2, 0x00FD0000);
+        run(signonSet, None, {0, UINT32_MAX});
+        assert(half(flags) == 0x00FD);
+        run(signonSet, None, {0, 2});
+    }
+#endif
     void profilesAndDemo() {
         word(curgamestatus[index], p);
         assert(run(statsGet, Integer, {}) == p);
         word(signonarray[index], profiles);
+        // Flags that a sign on keeps as they are, so the original code gives the same bytes.
+        word(profiles + 2 * 2936 + 32, 0x00F40000);
         run(signonSet, None, {0, 2});
         assert(run(signonGet, Integer, {0}) == 2);
+#ifndef WITH_GENERATED_TABLE
+        controlDefaults();
+#endif
         auto settings = profiles + 2 * 2936 + 128;
         assert(run(settingsGet, Integer, {}) == settings);
         word(settings, 42);

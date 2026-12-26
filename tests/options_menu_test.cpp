@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "audio_fake.h"
+#include "client/in_bindings.h"
 #include "client/snd_public.h"
+#include "game/g_controls.h"
 #include "iop/pad.h"
 #include "ui/options_store.h"
 #include <algorithm>
@@ -105,7 +107,7 @@ static void twelve_pages() {
     enter(menu, 2);
     assert(menu.title() == "Controls" && menu.rows().size() == 5);
     visit(0, "Players", 12);
-    visit(1, "Gamepad", 9);
+    visit(1, "Gamepad", 10);
     visit(2, "Mouse", 7);
     visit(3, "Keyboard", 3);
     visit(4, "Buttons", 9);
@@ -415,6 +417,27 @@ static void console_audio(const fs::path &directory) {
     fake_output() = FakeOutput{};
 }
 
+/** A fresh profile saves the default look choices, and changed ones come back from config.cfg. */
+static void saved_look_choices(const fs::path &directory) {
+    const auto file = directory / "config.cfg";
+    {
+        OptionsStore store(std::make_shared<dfs::Engine>(directory), fake_audio());
+        assert(store.load().empty() && !g_auto_lookahead);
+        auto next = store.effective();
+        assert(next.invert_look == 1 && next.auto_lookahead == 0);
+        next.invert_look = 0;
+        next.auto_lookahead = 1;
+        assert(store.request(next).empty() && g_auto_lookahead);
+        assert(read(file).find("seta invert_look \"0\"") != std::string::npos);
+        assert(read(file).find("seta auto_lookahead \"1\"") != std::string::npos);
+    }
+    g_auto_lookahead = false;
+    OptionsStore reopened(std::make_shared<dfs::Engine>(directory), fake_audio());
+    assert(reopened.load().empty() && g_auto_lookahead);
+    assert(reopened.effective().invert_look == 0 && reopened.effective().auto_lookahead == 1);
+    g_auto_lookahead = false;
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     auto fresh = (fs::path(argv[1]) / "options.XXXXXX").string();
@@ -429,6 +452,9 @@ int main(int argc, char **argv) {
     assert(defaults.display_mode == 0 && defaults.cap_policy == 0 &&
            defaults.render_scale == dfs::sys::kRenderScaleAutomatic);
     assert(defaults.memory_card_1 && !defaults.memory_card_2 && !defaults.cheats);
+    assert(defaults.invert_look == 1 && defaults.auto_lookahead == 0);
+    assert(binding::tuning(defaults).stick_invert_y);
+    saved_look_choices(root / "look");
     int applied = 0, restored = 0;
     bool fail_save = false, fail_apply = false;
     auto engine = std::make_shared<dfs::Engine>(directory / "user");

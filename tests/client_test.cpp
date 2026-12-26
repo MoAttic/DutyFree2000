@@ -75,7 +75,21 @@ static void host_input_reaches_the_guest_pads() {
     options.invert_look = 1;
     frame(options, one, {pad});
     assert(pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 255);
-    options.stick_layout = options.invert_look = 0;
+    options.stick_layout = 0;
+    // The right stick pushed up reaches the guest as down, once.
+    pad.axes = {0, 0, 0, -32768};
+    frame(options, one, {pad});
+    assert(pad_input(0).axes[1] == 255);
+    // The gamepad setting leaves the mouse alone: moving down still reaches the guest as down.
+    frame(options, one, {PadSnapshot{}});
+    input.motion(0, 32);
+    frame(options, one, {PadSnapshot{}});
+    assert(pad_input(0).axes[1] == 255);
+    frame(options, one, {PadSnapshot{}});
+    options.invert_look = 0;
+    pad.axes = {0, 0, 0, -32768};
+    frame(options, one, {pad});
+    assert(pad_input(0).axes[1] == 0);
     input.motion(-16, 32);
     frame(options, one, {PadSnapshot{}});
     assert(pad_input(0).axes[0] == 64 && pad_input(0).axes[1] == 255);

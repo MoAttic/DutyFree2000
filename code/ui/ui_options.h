@@ -34,6 +34,8 @@ OptionsKey options_action(int code);
 struct TsOptions : InputOptions {
     int display_mode{}, resolution{}, render_scale{}, unlock{}, cap_policy{}, cap_hz{}, vsync{};
     int brightness{}, filter{}, msaa{}, fov{}, lighting{}, widescreen{}, hud{}, fps{}, cursor{};
+    /** Recentres the view while walking. */
+    int auto_lookahead{};
     int skip_intro{}, base_version{}, language{}, mod_pack{}, memory_card_1{}, memory_card_2{},
         enhanced_menus{}, cheats{}, unlocks{};
     int diag_realtime{}, diag_headless{}, diag_telemetry_fields{}, diag_capture_every{},

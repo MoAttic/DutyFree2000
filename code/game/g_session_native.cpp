@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "g_controls.h"
 #include "g_native.h"
 extern "C" {
+#include "g_environment.h"
 #include "g_session.h"
 }
 #include <algorithm>
@@ -42,6 +44,10 @@ constexpr int kMineSlotCount = 20;
 constexpr uint32_t kMuzzleFlashClearMask = 3u;
 constexpr uint32_t kSignonBytes = sizeof(Signon);
 constexpr uint32_t kSignonSettingsOffset = offsetof(Signon, settings);
+/** The control option flags of a profile, and the two bits the host decides. */
+constexpr uint32_t kSignonControlsOffset = offsetof(Signon, preferences) + sizeof(uint16_t);
+constexpr uint16_t kControlInvertLook = 1;
+constexpr uint16_t kControlLookAhead = 8;
 constexpr int kNestedFrameBytes = 32;
 constexpr int kNoAutoAimGunA = 6;
 constexpr int kNoAutoAimGunB = 17;
@@ -207,9 +213,19 @@ void Call::signonMemCount() {
                               memory<Signon>(word(session().signonarray), kSignonSlots),
                               memory<uint32_t>(session().signoninfo, kSignonInfoWords)));
 }
-/** Stores the signon slot of a player. */
+/** Stores the signon slot of a player. A sign on also takes the host control choices: the host
+ *  alone inverts the look, so the guest bit is cleared, and Auto Lookahead follows its setting. */
 void Call::signonSet() {
     slot(session().playersignon + arg(0) * kWordBytes) = arg(1);
+    const auto profile = static_cast<int32_t>(arg(1));
+    if (profile < 0 || profile >= kSignonSlots) {
+        return;
+    }
+    auto *flags = memory<uint16_t>(word(session().signonarray) +
+                                   static_cast<uint32_t>(profile) * kSignonBytes +
+                                   kSignonControlsOffset);
+    dfs_controlFlag(flags, kControlInvertLook, 0);
+    dfs_controlFlag(flags, kControlLookAhead, g_auto_lookahead ? 1 : 0);
 }
 /** Returns the signon slot of a player. */
 void Call::signonGet() {

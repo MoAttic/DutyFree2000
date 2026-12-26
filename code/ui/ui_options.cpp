@@ -86,7 +86,8 @@ static const std::vector<OptionsField> &control_fields() {
     static const std::vector<OptionsField> rows = {
         CHOICE(Players, automatic, "Assignment", 1, "Manual", "Automatic"),
         SLIDER(Gamepad, look_sensitivity, "Look sensitivity", 100, 25, 200, 5),
-        TOGGLE(Gamepad, invert_look, "Invert look", 0),
+        TOGGLE(Gamepad, invert_look, "Invert look", 1),
+        TOGGLE(Gamepad, auto_lookahead, "Auto lookahead", 0),
         CHOICE(Gamepad, curve, "Look curve", 0, "Linear", "Precise", "Dynamic"),
         CHOICE(Gamepad, stick_layout, "Stick layout", 0, "Default", "Southpaw"),
         SLIDER(Gamepad, move_deadzone, "Move dead zone", 12, 0, 50, 1),

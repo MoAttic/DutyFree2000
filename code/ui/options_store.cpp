@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "options_store.h"
 #include "client/snd_public.h"
+#include "game/g_controls.h"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -195,6 +196,7 @@ OptionsStore::OptionsStore(std::shared_ptr<dfs::Engine> engine, const AudioHost 
         });
     }
     effective_ = snapshot(*engine_);
+    g_auto_lookahead = effective_.auto_lookahead != 0;
     open_audio();
     engine_->observe(changed, this);
 }
@@ -315,6 +317,7 @@ std::string OptionsStore::commit(const TsOptions &next) {
         return kCannotSave;
     }
     effective_ = next;
+    g_auto_lookahead = effective_.auto_lookahead != 0;
     return {};
 }
 
@@ -351,10 +354,11 @@ std::string OptionsStore::load(const TsOptions &defaults) {
     }
     if (!refusal.empty()) {
         (void)publish(effective_);
-        return refusal;
+    } else {
+        effective_ = next;
     }
-    effective_ = next;
-    return {};
+    g_auto_lookahead = effective_.auto_lookahead != 0;
+    return refusal;
 }
 
 std::string OptionsStore::request(const TsOptions &requested) {
