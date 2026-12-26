@@ -8,6 +8,9 @@
 # DF_FILE_VERSION is the version its file name carries, DF_VERSION when not set. The archive holds
 # the clean game binary, portable.txt, README.txt and LICENSE, in Shimmy's Portable naming. Its LICENSE
 # file ends with the third party notices, since the archive has these four files and no other.
+#
+# Every build tree below shares the dependency sources in DF_DEPS_DIR, inside the work folder when not
+# set. A tree is pruned as soon as no later step reads its objects.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -64,6 +67,16 @@ function(df_run)
   endif()
 endfunction()
 
+# Removes everything a finished build tree holds but the one file a later step reads.
+function(df_prune_tree tree keep)
+  if(NOT EXISTS "${tree}/${keep}")
+    message(FATAL_ERROR "The build left no ${keep} in ${tree}")
+  endif()
+  file(GLOB entries "${tree}/*")
+  list(REMOVE_ITEM entries "${tree}/${keep}")
+  file(REMOVE_RECURSE ${entries})
+endfunction()
+
 # The Portable archive beside the installer: the runtime build's clean game binary, portable.txt,
 # README.txt and LICENSE. Shimmy names and packs it.
 function(df_package_portable game_binary)
@@ -99,6 +112,11 @@ else()
   set(work_dir "${out_dir}/df-pkg-${DF_PLATFORM}-${tmp_suffix}")
 endif()
 file(MAKE_DIRECTORY "${work_dir}")
+if(DEFINED DF_DEPS_DIR AND NOT "${DF_DEPS_DIR}" STREQUAL "")
+  get_filename_component(deps_dir "${DF_DEPS_DIR}" ABSOLUTE)
+else()
+  set(deps_dir "${work_dir}/deps")
+endif()
 
 df_write_versions_inc("${DF_ROOT}/data/versions.json" "${work_dir}/versions.inc")
 df_write_byte_array("${DF_ROOT}/packaging/README.txt" kReadmeBytes readme_decl)
@@ -111,7 +129,8 @@ if(NOT jobs)
   set(jobs 1)
 endif()
 set(common -G Ninja -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
-  "-DDF_APP_VERSION=${DF_VERSION}" "-DDF_WORK_DIR=${work_dir}" "-DMOTECH_SOURCE_DIR=${DF_MOTECH_DIR}")
+  "-DDF_APP_VERSION=${DF_VERSION}" "-DDF_WORK_DIR=${work_dir}" "-DMOTECH_SOURCE_DIR=${DF_MOTECH_DIR}"
+  "-DFETCHCONTENT_BASE_DIR=${deps_dir}")
 # A launcher the environment names reaches every configure below by itself.
 find_program(df_ccache ccache)
 if(df_ccache AND NOT DEFINED ENV{CMAKE_C_COMPILER_LAUNCHER})
@@ -174,7 +193,7 @@ if(NOT DF_PLATFORM STREQUAL "linux")
   find_path(json_dir nlohmann/json.hpp PATHS /usr/include REQUIRED)
   file(COPY "${json_dir}/nlohmann" DESTINATION "${work_dir}")
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/host" -G Ninja -DDF_BUILD_PROMOTER=ON
-    "-DMOTECH_SOURCE_DIR=${DF_MOTECH_DIR}")
+    "-DMOTECH_SOURCE_DIR=${DF_MOTECH_DIR}" "-DFETCHCONTENT_BASE_DIR=${deps_dir}")
   df_run("${CMAKE_COMMAND}" --build "${work_dir}/host" --target df_check_promoted --parallel "${jobs}")
   list(APPEND common -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON "-DDF_HEADERS=${work_dir}"
     "-DDF_PROMOTER=${work_dir}/host/df_check_promoted")
@@ -192,15 +211,25 @@ if(DF_PLATFORM STREQUAL "android")
     df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime-${abi}" --target ${targets} --parallel "${jobs}")
     list(APPEND game_libs "${abi}=${work_dir}/native/${abi}/libdutyfree2000.so")
     list(APPEND extractor_libs "${abi}=${work_dir}/native/${abi}/libdfinstaller.so")
+    # The libraries are in native/, so the tree has nothing left to give.
+    file(READ "${work_dir}/runtime-${abi}/shimmy-path.txt" shimmy)
+    file(REMOVE_RECURSE "${work_dir}/runtime-${abi}")
   endforeach()
-  list(GET android_abis 0 first_abi)
-  file(READ "${work_dir}/runtime-${first_abi}/shimmy-path.txt" shimmy)
 else()
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" ${common}
     "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}")
   df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target ${targets} --parallel "${jobs}")
   file(READ "${work_dir}/runtime/shimmy-path.txt" shimmy)
+  # The installer and the Portable archive read the game binary alone.
+  if(DF_PLATFORM STREQUAL "windows")
+    set(game_binary "dutyfree2000.exe")
+  else()
+    set(game_binary "dutyfree2000")
+  endif()
+  df_prune_tree("${work_dir}/runtime" "${game_binary}")
 endif()
+# The promoter served the runtime configure and build only.
+file(REMOVE_RECURSE "${work_dir}/host")
 
 if(DF_PLATFORM STREQUAL "android")
   if(NOT DEFINED DF_CODE)
@@ -235,12 +264,10 @@ else()
   if(DF_PLATFORM STREQUAL "linux")
     df_run("${abs_out}" --check)
   endif()
+  # The installer is written, so its tree goes before the Portable archive is packed.
+  file(REMOVE_RECURSE "${work_dir}/setup")
   if(DF_PORTABLE_DIR)
-    if(DF_PLATFORM STREQUAL "windows")
-      df_package_portable("${work_dir}/runtime/dutyfree2000.exe")
-    else()
-      df_package_portable("${work_dir}/runtime/dutyfree2000")
-    endif()
+    df_package_portable("${work_dir}/runtime/${game_binary}")
   endif()
 endif()
 file(REMOVE_RECURSE "${work_dir}")

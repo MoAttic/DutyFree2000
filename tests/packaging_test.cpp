@@ -293,6 +293,24 @@ int main(int argc, char **argv) {
     for (const char *needle : {"ShimmyPortableArchive.cmake", "shimmy_portable_archive_build",
                                "DF_PORTABLE_DIR", "NAME_CASE lower", "packaging/PORTABLE.txt"})
         assert(build_cmake.find(needle) != std::string::npos);
+    // Scratch use: the presets share the dependency sources, sanitize keeps line tables only, and
+    // the packaging and the joined gate delete a build tree once nothing reads it.
+    const auto presets = nlohmann::json::parse(read_str(root / "CMakePresets.json"));
+    for (const auto &preset : presets.at("configurePresets")) {
+        if (preset.contains("binaryDir"))
+            assert(preset.at("cacheVariables").at("FETCHCONTENT_BASE_DIR") ==
+                   "${sourceDir}/.scratch/deps");
+        if (preset.at("name") == "sanitize")
+            for (auto flags : {"CMAKE_C_FLAGS_DEBUG", "CMAKE_CXX_FLAGS_DEBUG"})
+                assert(preset.at("cacheVariables").at(flags) == "-gline-tables-only");
+    }
+    for (const char *needle : {"df_prune_tree(\"${work_dir}/runtime\"",
+                               "file(REMOVE_RECURSE \"${work_dir}/setup\")"})
+        assert(build_cmake.find(needle) != std::string::npos);
+    const auto gate = read_str(root / "ci/gate.sh");
+    for (const char *needle : {"sanitize llvm-debug default headless tidy",
+                               "rm -rf \".scratch/$preset\"", "-DDF_PLATFORM=linux"})
+        assert(gate.find(needle) != std::string::npos);
     const auto ci = read_str(root / ".github/workflows/ci.yml");
     for (const char *needle :
          {"-DDF_PORTABLE_DIR=", "windows-x86_64-portable.zip", "linux-x86_64-portable.tar.gz"})
