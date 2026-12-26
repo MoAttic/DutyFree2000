@@ -23,7 +23,12 @@ dfs_tool_test(ui_extract)
 dfs_tool_test(vu1_gen)
 dfs_tool_test(setup_version "${CMAKE_CURRENT_SOURCE_DIR}")
 dfs_tool_test(installer "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_definitions(installer_test PRIVATE DF_SHIMMY_DIR="${DF_SHIMMY_DIR}" DF_SHIMMY_LIB="$<TARGET_FILE:df_shimmy>")
+# The installer test configures a second project, which links this build's shimmy library. That
+# library may hold ThinLTO bitcode or sanitizer calls, so the project takes this build's compilers and
+# linker flags.
+target_compile_definitions(installer_test PRIVATE DF_SHIMMY_DIR="${DF_SHIMMY_DIR}" DF_SHIMMY_LIB="$<TARGET_FILE:df_shimmy>"
+  DF_C_COMPILER="${CMAKE_C_COMPILER}" DF_CXX_COMPILER="${CMAKE_CXX_COMPILER}"
+  DF_EXE_LINKER_FLAGS="${CMAKE_EXE_LINKER_FLAGS}")
 target_link_libraries(installer_test PRIVATE df_shimmy)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -127,11 +132,6 @@ target_link_libraries(boot_runner_test PRIVATE dfs_options)
 # suppression names only that cache.
 set_tests_properties(boot_runner PROPERTIES ENVIRONMENT
   "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan.supp")
-# The installer test configures a second project, which links the sanitized shimmy library and so
-# needs the same linker flags as this build.
-if(CMAKE_EXE_LINKER_FLAGS)
-  set_tests_properties(installer PROPERTIES ENVIRONMENT "LDFLAGS=${CMAKE_EXE_LINKER_FLAGS}")
-endif()
 
 target_link_libraries(client_test PRIVATE dfs_client)
 target_link_libraries(ui_assets_test PRIVATE dfs_ui)

@@ -553,18 +553,10 @@ int main(int argc, char **argv) {
     std::ofstream(work / "assets.inc")
         << "constexpr unsigned char kReadmeBytes[]{0}, kLicenseBytes[]{0}, "
            "kNoticeBytes[]{'n'};\n";
-    // The Shimmy library carries the sanitizer of this build, so the installers link the runtime
-    // too.
-    std::string sanitize_link = "-DCMAKE_EXE_LINKER_FLAGS=";
-#if defined(__SANITIZE_ADDRESS__)
-    sanitize_link += "-fsanitize=address,undefined";
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-    sanitize_link += "-fsanitize=address,undefined";
-#endif
-#endif
     run({"cmake", "-S", (root / "tests/installer").string(), "-B", ".", "-G", "Ninja",
-         "-DDF_SHIMMY_DIR=" DF_SHIMMY_DIR, "-DDF_SHIMMY_LIB=" DF_SHIMMY_LIB, sanitize_link});
+         "-DCMAKE_C_COMPILER=" DF_C_COMPILER, "-DCMAKE_CXX_COMPILER=" DF_CXX_COMPILER,
+         "-DCMAKE_EXE_LINKER_FLAGS=" DF_EXE_LINKER_FLAGS, "-DDF_SHIMMY_DIR=" DF_SHIMMY_DIR,
+         "-DDF_SHIMMY_LIB=" DF_SHIMMY_LIB});
     run({"cmake", "--build", ".", "--parallel", "1"});
     assert(setenv("SHIMMY_GAME_BIN", (work / "payload/linux").c_str(), 1) == 0);
     assert(run({gui.string(), "--version"}).find("0.1.0-beta.2") != std::string::npos);
