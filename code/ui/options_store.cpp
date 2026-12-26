@@ -58,14 +58,21 @@ template <class List> bool split(std::string_view text, List &out, int low, int 
     return true;
 }
 
+/** Tells whether a value inside the range of a field is one the menu can reach. */
+bool offers(const OptionsField &field, int value) {
+    if (!field.stops.empty()) {
+        return std::binary_search(field.stops.begin(), field.stops.end(), value);
+    }
+    return (int64_t(value) - field.min) % field.step == 0;
+}
+
 /** Describes a numeric or choice field of the menu table. */
 Slot field_slot(const OptionsField &field) {
     return {field.key,
             [&field](const TsOptions &options) { return std::to_string(options.*field.member); },
             [&field](TsOptions &options, const char *text) {
                 std::array<int, 1> number{};
-                if (!split(text, number, field.min, field.max) ||
-                    (int64_t(number[0]) - field.min) % field.step != 0) {
+                if (!split(text, number, field.min, field.max) || !offers(field, number[0])) {
                     return false;
                 }
                 options.*field.member = number[0];

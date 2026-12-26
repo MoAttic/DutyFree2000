@@ -133,7 +133,7 @@ int unlocked_present_hz(bool unlock, int cap_policy, int cap_hz) {
         }
         return cap_hz < kUnlockedMaxHz ? cap_hz : kUnlockedMaxHz;
     }
-    return kUnlockedHz;
+    return kUnlockedMaxHz;
 }
 
 /** See the header: the next extra present time, or zero when the tick is full. */

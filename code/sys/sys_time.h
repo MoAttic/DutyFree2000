@@ -142,9 +142,8 @@ double tick_alpha(uint64_t elapsed_ns, bool pal);
  *  [0, 1]. */
 double alpha_within(uint64_t now_ns, uint64_t start_ns, uint64_t length_ns);
 
-/** The rate the host presents at between ticks under Auto and Max, in Hz. */
-inline constexpr int kUnlockedHz = 144;
-/** The highest rate a fixed cap is honoured at, in Hz. */
+/** The highest rate the host presents at between ticks, in Hz. Auto and Max aim at it and a fixed
+ *  cap is honoured up to it. */
 inline constexpr int kUnlockedMaxHz = 2000;
 /** Guest nanoseconds one checkpoint stands for. */
 inline constexpr uint64_t kNsPerCheckpoint = 30;
@@ -155,13 +154,11 @@ inline constexpr uint64_t kNsPerPair = 3;
 /** The guest nanoseconds that a count of checkpoints, calls and instruction pairs stands for. The
  *  work clock runs on these when the guest clock does not follow the wall clock. */
 uint64_t work_ns(uint64_t checkpoints, uint64_t calls, uint64_t pairs);
-/** The highest fixed cap the options menu offers, in Hz. */
-inline constexpr int kFixedCapMenuMaxHz = 240;
 /** The cap at or under which a fixed cap shows one picture per tick, in Hz. */
 inline constexpr int kTickRateHz = 60;
 /** Gives the unlocked presentation rate, zero when the host shows one picture per tick: unlock off,
- *  or a fixed cap at or under the tick rate. Auto and Max aim at kUnlockedHz and a fixed cap above
- *  60 Hz is honoured up to kUnlockedMaxHz. */
+ *  or a fixed cap at or under the tick rate. Auto and Max aim at kUnlockedMaxHz and a fixed cap
+ *  above 60 Hz is honoured up to it. */
 int unlocked_present_hz(bool unlock, int cap_policy, int cap_hz);
 /** Finds when to present again inside the tick that began at tick_start_ns, or zero when the tick
  *  has no room left. The next present must end guard_ns before the next tick begins, so presenting

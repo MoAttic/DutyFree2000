@@ -65,6 +65,9 @@ struct OptionsField {
     bool endless = false;
     /** The menu shows a bar beside the number. */
     bool slider = false;
+    /** The only values the setting takes, rising from min to max, for one whose values are not
+     *  evenly spaced. It is empty for a setting that moves by step. */
+    std::vector<int> stops = {};
 };
 /** One text setting that the menu cannot edit. The console and the settings file set it. */
 struct OptionsText {

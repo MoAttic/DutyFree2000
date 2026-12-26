@@ -98,7 +98,8 @@ static void pacing() {
     options.unlock = 1;
     options.cap_policy = 0;
     const int hz = sys::unlocked_present_hz(options.unlock, options.cap_policy, options.cap_hz);
-    assert(hz > 60);
+    assert(hz == sys::kUnlockedMaxHz);
+    assert(sys::unlocked_present_hz(true, int(sys::CapPolicy::Max), options.cap_hz) == 2000);
     for (bool pal : {false, true}) {
         const uint64_t length = pal ? sys::kPalFieldNs : sys::kNtscFieldNs;
         uint64_t total = 0;

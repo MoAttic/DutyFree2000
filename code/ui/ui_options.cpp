@@ -4,6 +4,7 @@
 #include "sys/sys_time.h"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -34,6 +35,26 @@ static constexpr const char *kMainMenuOnly = "Change this from the main menu";
 static constexpr int kFull = 100;
 /** The value a setting shows while the program picks for itself. */
 static constexpr const char *kAutoText = "Auto";
+/** The fixed caps the menu offers, in Hz. */
+static constexpr std::array<int, 19> kCapStops = {30,
+                                                  45,
+                                                  60,
+                                                  75,
+                                                  90,
+                                                  105,
+                                                  120,
+                                                  135,
+                                                  144,
+                                                  150,
+                                                  165,
+                                                  180,
+                                                  195,
+                                                  210,
+                                                  225,
+                                                  240,
+                                                  500,
+                                                  1000,
+                                                  dfs::sys::kUnlockedMaxHz};
 #define RANGE(page, name, label, initial, min, max, step)                                          \
     {                                                                                              \
         Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}                    \
@@ -66,7 +87,18 @@ static const std::vector<OptionsField> &video_fields() {
          true},
         TOGGLE(Video, unlock, "Frame rate unlock", 0),
         CHOICE(Video, cap_policy, "Frame cap", 0, kAutoText, "Fixed", "Max"),
-        RANGE(Video, cap_hz, "Fixed cap Hz", 60, 30, dfs::sys::kFixedCapMenuMaxHz, 15),
+        {Page::Video,
+         "cap_hz",
+         "Fixed cap Hz",
+         &TsOptions::cap_hz,
+         60,
+         kCapStops.front(),
+         kCapStops.back(),
+         0,
+         {},
+         false,
+         false,
+         {kCapStops.begin(), kCapStops.end()}},
         TOGGLE(Video, vsync, "VSync", 0),
         SLIDER(Video, brightness, "Brightness", 100, 0, 100, 5),
         CHOICE(Video, filter, "Texture filter", 2, "Three Point", "Bilinear", "Nearest"),
@@ -341,6 +373,15 @@ const char *OptionsMenu::blocked_reason(const OptionsField &field, const TsOptio
 
 /** The value one press leads to. A bar or an endless setting stops at its ends, others wrap. */
 static int pressed_value(const OptionsField &field, int current, int direction) {
+    if (!field.stops.empty()) {
+        const auto &stops = field.stops;
+        if (direction > 0) {
+            const auto next = std::upper_bound(stops.begin(), stops.end(), current);
+            return next == stops.end() ? stops.front() : *next;
+        }
+        const auto next = std::lower_bound(stops.begin(), stops.end(), current);
+        return next == stops.begin() ? stops.back() : *std::prev(next);
+    }
     const int64_t next = int64_t{current} + int64_t{direction} * field.step;
     const bool stops = field.endless || field.slider;
     if (next > field.max) {

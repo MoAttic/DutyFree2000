@@ -359,6 +359,35 @@ static void render_scale_row() {
     assert(settings.value.render_scale == field->max);
 }
 
+// The Fixed cap row steps through every stop up to 2000 Hz and wraps at both ends.
+static void fixed_cap_row() {
+    Fake settings;
+    settings.value.cap_policy = 1;
+    assert(settings.value.cap_hz == 60);
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    enter(menu, 0);
+    menu.focus(5);
+    assert(menu.rows()[5].label == "Fixed cap Hz" && menu.rows()[5].enabled);
+    std::vector<int> seen = {settings.value.cap_hz};
+    while (settings.value.cap_hz != 2000) {
+        menu.step(OptionsKey::Right);
+        assert(settings.value.cap_hz > seen.back());
+        seen.push_back(settings.value.cap_hz);
+    }
+    const std::vector<int> up = {60,  75,  90,  105, 120, 135, 144,  150, 165,
+                                 180, 195, 210, 225, 240, 500, 1000, 2000};
+    assert(seen == up && menu.rows()[5].value == "2000");
+    menu.step(OptionsKey::Right);
+    assert(settings.value.cap_hz == 30);
+    menu.step(OptionsKey::Left);
+    assert(settings.value.cap_hz == 2000);
+    for (auto it = up.rbegin() + 1; it != up.rend(); ++it) {
+        menu.step(OptionsKey::Left);
+        assert(settings.value.cap_hz == *it);
+    }
+}
+
 // Mobile builds hide the Windowed and Fullscreen display modes with the Display mode row.
 static void mobile_display_checks() {
     static_assert(host_options_platform() == OptionsPlatform::Desktop);
@@ -495,6 +524,25 @@ int main(int argc, char **argv) {
     OptionsStore reopened(std::make_shared<dfs::Engine>(directory / "user"), fake_audio());
     assert(reopened.load().empty() && reopened.effective() == next);
     assert(store.request(next).empty() && applied == 1);
+    // The settings file takes each cap the menu offers and no value between the stops.
+    {
+        auto caps = std::make_shared<dfs::Engine>(root / "caps");
+        OptionsStore capped(caps, fake_audio());
+        assert(capped.load().empty());
+        for (const int hz : {30, 60, 144, 240, 500, 1000, 2000}) {
+            assert(caps->exec(("seta cap_hz " + std::to_string(hz)).c_str()));
+            assert(capped.effective().cap_hz == hz);
+        }
+        for (const char *bad : {"seta cap_hz 15", "seta cap_hz 143", "seta cap_hz 255",
+                                "seta cap_hz 1500", "seta cap_hz 2001"}) {
+            assert(!caps->exec(bad) && capped.effective().cap_hz == 2000);
+        }
+        TsOptions fastest = capped.effective();
+        fastest.cap_policy = 1;
+        assert(capped.request(fastest).empty());
+        OptionsStore kept(std::make_shared<dfs::Engine>(root / "caps"), fake_audio());
+        assert(kept.load().empty() && kept.effective().cap_hz == 2000);
+    }
     // The boot reads config.cfg into the engine before the window opens. The store made with the
     // window must still hand the saved display to the host.
     {
@@ -563,6 +611,7 @@ int main(int argc, char **argv) {
     motion_is_short_at_every_rate();
     fast_presses_lose_nothing();
     render_scale_row();
+    fixed_cap_row();
     mobile_display_checks();
     Counting counting(store);
     OptionsMenu menu(counting);

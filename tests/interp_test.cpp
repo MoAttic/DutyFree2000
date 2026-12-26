@@ -150,12 +150,12 @@ static void teleport() {
 static void unlocked_pacing() {
     // The rate between ticks: off without Unlock, the cap above 60 Hz, a default otherwise.
     assert(unlocked_present_hz(false, 2, 0) == 0 && unlocked_present_hz(false, 1, 240) == 0);
-    assert(unlocked_present_hz(true, 0, 0) == kUnlockedHz &&
-           unlocked_present_hz(true, 2, 0) == kUnlockedHz);
+    // Auto and Max aim at the 2000 Hz limit, well above 144 Hz.
+    assert(unlocked_present_hz(true, 0, 0) == 2000 && unlocked_present_hz(true, 2, 0) == 2000);
     assert(unlocked_present_hz(true, 1, 240) == 240 &&
            unlocked_present_hz(true, 1, 5000) == kUnlockedMaxHz);
     assert(unlocked_present_hz(true, 1, 60) == 0 && unlocked_present_hz(true, 1, 30) == 0);
-    assert(unlocked_present_hz(true, 1, 0) == kUnlockedHz);
+    assert(unlocked_present_hz(true, 1, 0) == kUnlockedMaxHz);
     // Unlock lifts the gameplay cap.
     assert(frame_policy(int(CapPolicy::Fixed), 30, 1, true).cap_hz == 0);
     assert(frame_policy(int(CapPolicy::Fixed), 30, 1, false).cap_hz == 30);

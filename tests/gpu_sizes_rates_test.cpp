@@ -49,7 +49,7 @@ constexpr int kPalCapHz = 50;
 /** The cap options of the rate matrix: odd ones no table lists, then the declared unlocked ones. */
 constexpr int kOddCapBelow = 37;
 constexpr int kOddCapAbove = 984;
-constexpr int kDeclaredUnlocked[] = {sys::kUnlockedHz, sys::kUnlockedMaxHz};
+constexpr int kDeclaredUnlocked[] = {144, sys::kUnlockedMaxHz};
 
 /** The number of GS framebuffer widths that hold a display of w pixels. */
 int fbw_for(int w) {
