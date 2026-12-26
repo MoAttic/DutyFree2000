@@ -511,10 +511,11 @@ void Call::particleExplosionTick() {
     // From an explosion particle: its radius, centre and the other arguments of its damage.
     constexpr uint32_t kRadius = 12, kCentre = 28, kKind = 932, kFirst = 936, kSecond = 948,
                        kSource = 960, kOwner = 964;
+    constexpr uint32_t kCentreFloats = 3;
     const uint32_t particle = arg(0);
     const float radius = *memory<float>(particle + kRadius);
     if (const auto blasted = g_body_hooks.blasted) {
-        blasted(particle, memory<float>(particle + kCentre, 3), radius);
+        blasted(particle, memory<float>(particle + kCentre, kCentreFloats), radius);
     }
     ctx->f[kFpArg0] = radius;
     nestedCall(game_symbol_address("explosionDamage"), 0,

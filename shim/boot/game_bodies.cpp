@@ -65,8 +65,17 @@ constexpr uint32_t kDyingTicks = 60, kPoseTicks = 120;
 /** Ticks a pose stays where its character is. The guest gives no pose while a bot is not shown, and
  *  an older pose would start a ragdoll where the character no longer stands. */
 constexpr uint32_t kFreshTicks = 6;
-/** A death fades over 45 ticks and its struck limb over 8. A flinch lasts 18 ticks. */
-constexpr MoTechCharacterBlendConfig kBlend{45, 8, 18, 0.15f, 6.0f, 1.0f, 150.0f};
+/** How long a death fades, its struck limb goes limp and a flinch lasts. */
+constexpr uint32_t kDeathTicks = 45, kDeathLimbTicks = 8, kFlinchTicks = 18;
+/** The strength a flinch starts at, and the motors of the drive: their frequency, damping and
+ *  greatest torque in newton meters. */
+constexpr float kFlinchStrength = 0.15f, kDriveHertz = 6.0f, kDriveDamping = 1.0f,
+                kDriveTorque = 150.0f;
+constexpr MoTechCharacterBlendConfig kBlend{kDeathTicks,     kDeathLimbTicks, kFlinchTicks,
+                                            kFlinchStrength, kDriveHertz,     kDriveDamping,
+                                            kDriveTorque};
+/** What a refused call of the blend says. */
+constexpr const char *kNoBlend = "Cannot blend";
 /** A shot comes from this far above the feet of the shooter and may pass the body by this much. */
 constexpr float kEyeHeight = 1.3f, kPast = 0.5f;
 
@@ -611,8 +620,24 @@ const Blast *blast_at(MoTechVec3 place) {
     return nullptr;
 }
 
-/** Hears of a kill. An explosion that reaches the dead throws it, and a shot pushes it with the
- *  weapon of its killer. */
+/** Throws a dying ragdoll. An explosion that reaches it throws it, else a shot pushes it with the
+ *  weapon of its killer. Gives the joint that was struck, -1 when none is known. */
+int32_t strike(const Body &body, uint32_t killer, uint32_t victim) {
+    const auto weapon = killer != victim ? weapon_of(killer) : std::nullopt;
+    const auto from = killer != victim ? eye_of(killer) : std::nullopt;
+    int32_t joint = body.since == 0 ? body.struck : -1; // the hit of this kill came first
+    if (const Blast *blast = blast_at(limbs_of(body)[0].position)) {
+        launch(body, *blast, weapon && weapon->blast > 0 ? weapon->blast : impulse::kWorldBlast);
+    } else if (weapon && from) {
+        if (joint < 0) {
+            joint = shoot(body, *from, body.since == 0 ? body.part : 0, weapon->limb);
+        }
+        shove(body, *from, weapon->speed, weapon->lift);
+    }
+    return joint;
+}
+
+/** Hears of a kill and starts the death of the victim. */
 void on_kill(uint32_t killer, uint32_t victim, const GamePose &pose) {
     Body *body = body_of(victim);
     if (body && body->blend.phase != MOTECH_CHARACTER_ALIVE) {
@@ -624,17 +649,7 @@ void on_kill(uint32_t killer, uint32_t victim, const GamePose &pose) {
     if (!body) {
         return;
     }
-    const auto weapon = killer != victim ? weapon_of(killer) : std::nullopt;
-    const auto from = killer != victim ? eye_of(killer) : std::nullopt;
-    int32_t joint = body->since == 0 ? body->struck : -1; // the hit of this kill came first
-    if (const Blast *blast = blast_at(limbs_of(*body)[0].position)) {
-        launch(*body, *blast, weapon && weapon->blast > 0 ? weapon->blast : impulse::kWorldBlast);
-    } else if (weapon && from) {
-        if (joint < 0) {
-            joint = shoot(*body, *from, body->since == 0 ? body->part : 0, weapon->limb);
-        }
-        shove(*body, *from, weapon->speed, weapon->lift);
-    }
+    const int32_t joint = strike(*body, killer, victim);
     const MoTechCharacterRig rig = rig_of(*body);
     require(motech_character_blend_kill(&body->blend, &rig, joint), "Cannot start a death");
     body->age = 0;
@@ -739,8 +754,8 @@ void lay(const Body &body, const Skeleton &skeleton, const Affine &place) {
     std::vector<float> strengths(limbs.size());
     const MoTechCharacterRig rig = rig_of(body);
     const MoTechCharacterFrame frame = frame_of(body, rig);
-    require(motech_character_blend_pose(&frame, limbs.data(), drawn.data()), "Cannot blend");
-    require(motech_character_blend_strengths(&frame, strengths.data()), "Cannot blend");
+    require(motech_character_blend_pose(&frame, limbs.data(), drawn.data()), kNoBlend);
+    require(motech_character_blend_strengths(&frame, strengths.data()), kNoBlend);
     std::vector<std::optional<Affine>> places(limbs.size());
     for (size_t i = 0; i < limbs.size(); ++i) {
         if (body.blend.phase == MOTECH_CHARACTER_DEAD || strengths[i] < 1) {
@@ -782,7 +797,7 @@ void on_pose(uint32_t object, uint32_t prop) {
 /** Tells whether a blend still wants its ragdoll this tick. */
 bool is_active(const Body &body) {
     const int status = motech_character_blend_active(&body.blend, &kBlend);
-    require(status, "Cannot blend");
+    require(status, kNoBlend);
     return status > 0;
 }
 
@@ -931,7 +946,7 @@ void step() {
     }
     require(plugin().step(g_bodies.world), "Cannot step the bodies");
     for (Body &body : g_bodies.list) {
-        require(motech_character_blend_step(&body.blend, &kBlend), "Cannot blend");
+        require(motech_character_blend_step(&body.blend, &kBlend), kNoBlend);
     }
 }
 
