@@ -26,7 +26,8 @@ std::string read(const fs::path &path) {
 std::string calls(const fs::path &tree, const std::string &finding, bool passes) {
     fs::remove(tree / "calls");
     write(tree / "finding", finding);
-    const std::string command = "cd '" + tree.string() + "' && PATH=\"$PWD/bin:$PATH\" JOBS=1 bash " +
+    const std::string command = "cd '" + tree.string() +
+                                "' && PATH=\"$PWD/bin:$PATH\" JOBS=1 bash " +
                                 "ci/gate.sh >out 2>&1";
     assert((std::system(command.c_str()) == 0) == passes);
     return read(tree / "calls");
