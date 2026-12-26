@@ -45,6 +45,15 @@ MoTechGpuVertex ramped(const MoTechGpuVertex &from, MoTechGpuSpace space) {
 bool depth16(int psm) {
     return psm == kPsmZ16 || psm == kPsmZ16S;
 }
+
+/** Says whether the depth of a target answers a read: both 16 bit, at the width of the target and
+ *  inside the rows it holds. */
+bool answers(const TargetRec &rec, int psm, uint32_t bw, sys::Rect rect) {
+    const bool formats = depth16(psm) && depth16(rec.depth_psm) && bw == rec.key.width;
+    const bool starts = rect.w > 0 && rect.h > 0 && rect.x >= 0 && rect.y >= 0;
+    return formats && starts && rect.x + rect.w <= int(rec.key.width) * kPixelsPerFbw &&
+           rect.y + rect.h <= rec.rows;
+}
 } // namespace
 
 /** Collects the draws of the ordered pass that write depth, pointed at the ramp. It reads the
@@ -204,9 +213,7 @@ std::vector<uint16_t> Bridge::depth_needed(int psm, uint32_t bp, uint32_t bw, sy
     if (!rec) {
         return {};
     }
-    if (rect.w <= 0 || rect.h <= 0 || rect.x < 0 || rect.y < 0 || !depth16(psm) ||
-        !depth16(rec->depth_psm) || bw != rec->key.width ||
-        rect.x + rect.w > int(rec->key.width) * kPixelsPerFbw || rect.y + rect.h > rec->rows) {
+    if (!answers(*rec, psm, bw, rect)) {
         ++counters.unsupported_alias;
         return {};
     }
