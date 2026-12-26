@@ -88,7 +88,7 @@ int play(const Role &role) {
             // A machine leaves once it has compared both digests, which tells it that the other one
             // reached the last tick too. Until then it goes on running the match, so the other one
             // keeps hearing from it: a machine that stays silent counts as a lost connection. This
-            // comes before the check, since the other one may leave in the same look at the network.
+            // comes before the check, as the other one may leave in the same look at the network.
             if (last.held && dfs::sim::digests_equal() >= kComparedDigests) {
                 std::printf("world %016llx mixed %08x equal %llu seed %llu again %llu\n",
                             static_cast<unsigned long long>(last.digest), mixed,
