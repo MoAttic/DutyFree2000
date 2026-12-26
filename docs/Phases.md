@@ -62,6 +62,7 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
   the bodies. `g_ragdoll` is 1, the rest 0.
 - Bodies, built: `g_ragdoll` blends deaths and hits, and `g_footik` stands feet on the level, both in equal bits
   (`shim/boot/game_bodies.h`, `game_feet.h`). `bodies_test`, `feet_test`.
+  Corpses fade after `g_corpsefade` seconds, 600 by default.
 - Saved state, built: `shim/ee/guest_state.h` copies the guest or what changed. `guest_state_test`,
   `guest_rollback_test`.
 - Audio, built: exact frames per tick, one mix thread, 2 s music read ahead, 5 ms dry fade, 6 dB bus

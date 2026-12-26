@@ -3,6 +3,7 @@
 // and one 4 by 4 matrix per part, for row vectors, in the space of the character. Only plain
 // arithmetic and square roots are used here, so every machine of a match gets the same bits.
 #include "boot/game_bodies.h"
+#include "boot/game_corpses.h"
 #include "boot/game_figure.h"
 #include "boot/game_impulse.h"
 #include "boot/game_level.h"
@@ -62,6 +63,8 @@ constexpr uint16_t kLimbGroup = 1u << 1;
 constexpr float kPlaceMost = 1.0e7f, kAnchorMost = 1.0e6f;
 /** Ticks a kill has to turn its character dead, and ticks an unseen pose is kept. */
 constexpr uint32_t kDyingTicks = 60, kPoseTicks = 120;
+/** A corpse stands this near the character it copies, in meters. */
+constexpr float kSameSpot = 0.05f;
 /** Ticks a pose stays where its character is. The guest gives no pose while a bot is not shown, and
  *  an older pose would start a ragdoll where the character no longer stands. */
 constexpr uint32_t kFreshTicks = 6;
@@ -117,6 +120,9 @@ struct Body {
     int32_t struck = -1; // the joint of the last hit
     uint32_t part = 0;   // the body part of that hit
     uint32_t since = 0;  // the ticks since that hit
+    // Once the ragdoll moves a corpse, character is zero and these name the dead one it left, which
+    // shows the same pose until it starts a new life.
+    uint32_t former_character = 0, former_prop = 0, former_object = 0;
 };
 /** An explosion that lives. Quiet counts the ticks since it was last heard. */
 struct Blast {
@@ -137,6 +143,8 @@ struct Bodies {
     std::vector<Body> list;
     std::vector<Level> levels;
     std::vector<Blast> blasts;
+    std::vector<corpses::Corpse> corpses; // in the order of the deaths
+    int fade = kDefaultCorpseFade;        // the seconds of keep_corpses, which every tick sets
     bool looked = false;     // the level was read in this tick
     MoTechBodyId ground = 0; // the body of the level that stands, zero before it is first read
     uint32_t standing = 0;   // one more than the place of its mesh in levels
@@ -282,6 +290,15 @@ void remove(size_t index) {
     g_bodies.list.erase(g_bodies.list.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
+/** Takes out a ragdoll so that a new one gets its place: the oldest one that moves no corpse,
+ *  since a corpse without its ragdoll shows the guest's pose again, else the oldest one. */
+void make_room() {
+    const auto found = std::find_if(g_bodies.list.begin(), g_bodies.list.end(),
+                                    [](const Body &b) { return b.character != 0; });
+    remove(found == g_bodies.list.end() ? 0
+                                        : static_cast<size_t>(found - g_bodies.list.begin()));
+}
+
 /** Gives the place of a mesh among the levels of the world, which takes it in when it is new. */
 uint32_t level_of(level::Mesh &&mesh) {
     const auto found = std::find_if(g_bodies.levels.begin(), g_bodies.levels.end(),
@@ -408,7 +425,7 @@ Body *raise(Body body, const Track &track, const Skeleton &skeleton, bool may_ev
     if (status == MOTECH_OK) {
         // Only a ragdoll that can start may take the place of the oldest one.
         if (g_bodies.list.size() >= kMaxBodies) {
-            remove(0);
+            make_room();
         }
         const MoTechRagdollDesc desc{joints.data(), joints.size()};
         status = plugin().ragdoll_create(g_bodies.world, &desc, &body.ragdoll);
@@ -474,8 +491,9 @@ std::optional<Track> posed_now(uint32_t object, const Affine &place, const Track
 
 /** The ragdoll of a character, null when it has none. */
 Body *body_of(uint32_t character) {
-    const auto found = std::find_if(g_bodies.list.begin(), g_bodies.list.end(),
-                                    [&](const Body &b) { return b.character == character; });
+    const auto found = std::find_if(g_bodies.list.begin(), g_bodies.list.end(), [&](const Body &b) {
+        return character != 0 && b.character == character;
+    });
     return found == g_bodies.list.end() ? nullptr : &*found;
 }
 
@@ -742,9 +760,9 @@ MoTechCharacterFrame frame_of(const Body &body, const MoTechCharacterRig &rig) {
     return {&rig, &kBlend, &body.blend, body.animation.data(), root};
 }
 
-/** Writes the blend of a ragdoll over the pose the guest just made. A dead character takes the
- *  ragdoll, and a living one only where a limb is weak. */
-void lay(const Body &body, const Skeleton &skeleton, const Affine &place) {
+/** Writes the blend of a ragdoll over the pose the guest just made of an object. A dead character
+ *  takes the ragdoll, and a living one only where a limb is weak. */
+void lay(const Body &body, uint32_t object, const Skeleton &skeleton, const Affine &place) {
     const auto back = inverse(place);
     if (!back) {
         return;
@@ -762,7 +780,7 @@ void lay(const Body &body, const Skeleton &skeleton, const Affine &place) {
             places[i] = then(matrix_of(within(drawn[i], body.bones[i])), *back);
         }
     }
-    move_bones(body.object, skeleton, places);
+    move_bones(object, skeleton, places);
 }
 
 /** Takes the pose the guest just made as the target of a ragdoll, and draws the blend over it. */
@@ -779,18 +797,114 @@ void blend_over(Body &body) {
             body.animation[i] = within(poses[i], seen_from(body.bones[i], origin));
         }
     }
-    lay(body, *skeleton, *place);
+    lay(body, body.object, *skeleton, *place);
+}
+
+/** Tells whether the character a ragdoll left for its corpse is still the dead one. */
+bool shows_former(const Body &body) {
+    return body.former_character != 0 &&
+           peek<uint32_t>(body.former_character + kCharacterState) == kDeadState &&
+           peek<uint32_t>(body.former_character + kCharacterProp) == body.former_prop &&
+           peek<uint32_t>(body.former_prop + kPropObject) == body.former_object;
+}
+
+/** Draws the ragdoll of a corpse over the dead character it was copied from. */
+void lay_former(const Body &body) {
+    const auto place = placement(body.former_prop);
+    const auto skeleton = read_skeleton(body.model);
+    if (place && skeleton && skeleton->bones.size() == body.bones.size()) {
+        lay(body, body.former_object, *skeleton, *place);
+    }
 }
 
 /** Hears that the guest rebuilt the matrices of a character. */
 void on_pose(uint32_t object, uint32_t prop) {
     const auto body = std::find_if(g_bodies.list.begin(), g_bodies.list.end(),
                                    [&](const Body &b) { return b.object == object; });
-    if (body == g_bodies.list.end() || body->blend.phase == MOTECH_CHARACTER_ALIVE) {
+    if (body != g_bodies.list.end()) {
+        if (body->blend.phase == MOTECH_CHARACTER_ALIVE) {
+            follow(object, prop);
+        }
+        blend_over(*body);
+        return;
+    }
+    const auto left = std::find_if(g_bodies.list.begin(), g_bodies.list.end(), [&](const Body &b) {
+        return b.former_object == object && shows_former(b);
+    });
+    if (left != g_bodies.list.end()) {
+        lay_former(*left);
+    } else {
         follow(object, prop);
     }
+}
+
+/** Tells whether a ragdoll of a dead character is the one a corpse at a place was copied from. */
+bool copied_to(const Body &body, const corpses::Corpse &corpse, MoTechVec3 at) {
+    if (body.blend.phase != MOTECH_CHARACTER_DEAD || body.character == 0 ||
+        body.model != corpse.model) {
+        return false;
+    }
+    const auto place = placement(body.prop);
+    return place && motech_vec3_length(motech_vec3_sub(place->origin, at)) < kSameSpot;
+}
+
+/** Moves the ragdoll of a dead character on to the corpse the guest copied it into. */
+void follow_corpse(const corpses::Corpse &corpse) {
+    const auto place = placement(corpse.prop);
+    if (!place) {
+        return;
+    }
+    const auto body = std::find_if(g_bodies.list.begin(), g_bodies.list.end(), [&](const Body &b) {
+        return copied_to(b, corpse, place->origin);
+    });
+    if (body == g_bodies.list.end()) {
+        return;
+    }
+    body->former_character = std::exchange(body->character, 0);
+    body->former_prop = std::exchange(body->prop, corpse.prop);
+    body->former_object = std::exchange(body->object, corpse.object);
+}
+
+/** Hears that the guest rebuilt the matrices of a corpse. A new one is held back from its fade
+ *  unless the console's timing is kept, and takes the ragdoll of the character it copies. */
+void on_corpse(uint32_t object, uint32_t prop) {
+    const bool known = std::any_of(
+        g_bodies.corpses.begin(), g_bodies.corpses.end(), [&](const corpses::Corpse &c) {
+            return c.object == object && c.prop == prop && corpses::stands(c);
+        });
+    if (!known) {
+        auto corpse = corpses::read(object, prop);
+        if (!corpse) {
+            return;
+        }
+        std::erase_if(g_bodies.corpses, [&](const corpses::Corpse &c) { return c.prop == prop; });
+        corpse->held = g_bodies.fade != 0 && corpses::take(*corpse);
+        g_bodies.corpses.push_back(*corpse);
+        follow_corpse(*corpse);
+    }
+    const auto body = std::find_if(g_bodies.list.begin(), g_bodies.list.end(), [&](const Body &b) {
+        return b.character == 0 && b.object == object;
+    });
     if (body != g_bodies.list.end()) {
         blend_over(*body);
+    }
+}
+
+/** Ages the corpses and hands those whose time has come to the guest to fade. */
+void age_corpses() {
+    std::erase_if(g_bodies.corpses, [](const corpses::Corpse &c) { return !corpses::stands(c); });
+    auto held = static_cast<size_t>(
+        std::count_if(g_bodies.corpses.begin(), g_bodies.corpses.end(),
+                      [](const corpses::Corpse &c) { return c.held; }));
+    const double lifetime = double(g_bodies.fade) * motech_tick_rate_hz(g_bodies.rate);
+    for (corpses::Corpse &corpse : g_bodies.corpses) {
+        ++corpse.age;
+        const bool due = g_bodies.fade != kNeverFade && double(corpse.age) >= lifetime;
+        // The oldest ones come first, so they make room.
+        if (corpse.held && (due || held > kMaxHeldCorpses) && corpses::give_back(corpse)) {
+            corpse.held = false;
+            --held;
+        }
     }
 }
 
@@ -801,9 +915,17 @@ bool is_active(const Body &body) {
     return status > 0;
 }
 
-/** Tells whether a ragdoll lost its character: it lives again, or the level took its parts away.
- *  A living character keeps its ragdoll as long as its flinch lasts. */
+/** Tells whether a ragdoll lost what it moves: the character lives again, the level took its parts
+ *  away, or the corpse was faded out and deleted. A living character keeps its ragdoll as long as
+ *  its flinch lasts. */
 bool ended(Body &body) {
+    if (body.character == 0) {
+        ++body.since;
+        if (!shows_former(body)) {
+            body.former_character = body.former_prop = body.former_object = 0;
+        }
+        return !corpses::stands({body.prop, body.object, body.model});
+    }
     const auto state = peek<uint32_t>(body.character + kCharacterState);
     const auto prop = peek<uint32_t>(body.character + kCharacterProp);
     const auto object = prop ? peek<uint32_t>(*prop + kPropObject) : std::nullopt;
@@ -859,7 +981,7 @@ void walk_world(guest::StateIo &io) {
 void walk_body(guest::StateIo &io, Body &b) {
     guest::fields(io, b.character, b.prop, b.object, b.model, b.age, b.dead, b.ragdoll, b.struck,
                   b.part, b.since, b.blend.enabled, b.blend.phase, b.blend.dead_ticks,
-                  b.blend.struck);
+                  b.blend.struck, b.former_character, b.former_prop, b.former_object);
     for (uint32_t &left : b.blend.flinch) {
         io.value(left);
     }
@@ -901,7 +1023,7 @@ void open(MoTechTickRate rate) {
 
 void start(MoTechTickRate rate) {
     open(rate);
-    game_set_body_hooks({on_kill, on_pose, on_moved, on_hit, on_blast});
+    game_set_body_hooks({on_kill, on_pose, on_moved, on_hit, on_blast, on_corpse});
 }
 
 std::optional<MoTechCharacterWorld> ground() {
@@ -926,6 +1048,10 @@ void stop() {
     g_bodies = {};
 }
 
+void keep_corpses(int seconds) {
+    g_bodies.fade = seconds;
+}
+
 void step() {
     if (!g_bodies.world) {
         return;
@@ -935,6 +1061,7 @@ void step() {
             remove(i);
         }
     }
+    age_corpses();
     std::erase_if(g_bodies.tracks, [](Track &t) {
         ++t.idle;
         return ++t.quiet > kPoseTicks;
@@ -956,7 +1083,8 @@ size_t count() {
 
 bool moves(uint32_t object) {
     return std::any_of(g_bodies.list.begin(), g_bodies.list.end(), [&](const Body &b) {
-        return b.object == object && b.blend.phase == MOTECH_CHARACTER_DEAD;
+        return b.blend.phase == MOTECH_CHARACTER_DEAD &&
+               (b.object == object || (b.former_object == object && shows_former(b)));
     });
 }
 
@@ -981,6 +1109,9 @@ void walk(guest::StateIo &io) {
     guest::walk_list(io, g_bodies.list, walk_body);
     guest::walk_list(io, g_bodies.blasts, [](guest::StateIo &at, Blast &b) {
         guest::fields(at, b.particle, b.quiet, b.centre.x, b.centre.y, b.centre.z, b.radius);
+    });
+    guest::walk_list(io, g_bodies.corpses, [](guest::StateIo &at, corpses::Corpse &c) {
+        guest::fields(at, c.prop, c.object, c.model, c.age, c.held);
     });
     if (io.loading()) {
         g_bodies.looked = false;

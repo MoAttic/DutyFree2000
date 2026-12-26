@@ -540,6 +540,8 @@ void Call::animUpdate() {
             if (hear) {
                 hear(object, prop);
             }
+        } else if (word(prop + kPropTypeOffset) == kSpecialProp && g_body_hooks.corpse) {
+            g_body_hooks.corpse(object, prop); // the guest gives its corpses this type
         }
         return;
     }

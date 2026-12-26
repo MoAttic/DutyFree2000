@@ -17,6 +17,10 @@ inline constexpr const char *kTierCvar = "sim_tier";
 
 /** The cvar that turns a kill into a ragdoll. Every machine of a match has the same value. */
 inline constexpr const char *kRagdollCvar = "g_ragdoll";
+/** The cvar with the seconds a corpse lies before the guest fades it: -1 never fades it and 0
+ *  keeps the timing of the console. It works with kRagdollCvar on. Every machine of a match has the
+ *  same value. */
+inline constexpr const char *kCorpseFadeCvar = "g_corpsefade";
 /** The cvar that keeps the feet of a character above its floor. A match has it off. */
 inline constexpr const char *kFootIkCvar = "g_footik";
 /** The cvars of a match: 0 plays alone, 1 hosts and 2 joins, then who plays and where. */

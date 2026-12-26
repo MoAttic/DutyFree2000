@@ -24,6 +24,7 @@ extern "C" {
 #include <exception>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -120,6 +121,30 @@ int status_of(guest::StateResult result) {
     return MOTECH_ERR_FORMAT;
 }
 
+/** The longest a corpse fade waits, a day. */
+constexpr int kLongestCorpseFade = 86400;
+
+/** Reads a whole number of seconds that kCorpseFadeCvar takes. Empty for any other text. */
+std::optional<int> fade_of(const char *text) {
+    const char *end = text + std::strlen(text);
+    int value = 0;
+    const auto read = std::from_chars(text, end, value);
+    if (read.ec != std::errc{} || read.ptr != end || value < bodies::kNeverFade ||
+        value > kLongestCorpseFade) {
+        return {};
+    }
+    return value;
+}
+
+/** The value of kCorpseFadeCvar, which its rule has checked. */
+int corpse_fade(const Engine &engine) {
+    const auto value = fade_of(engine.get(kCorpseFadeCvar));
+    if (!value) {
+        throw std::runtime_error(std::string(kCorpseFadeCvar) + " is not a number of seconds");
+    }
+    return *value;
+}
+
 /** Runs one guest field with the pads of the commands. A tick that already ran is not shown. */
 int step_world(void *, const MoTechSimInput *input) {
     return guarded([&]() -> int {
@@ -133,6 +158,7 @@ int step_world(void *, const MoTechSimInput *input) {
         }
         const bool again = g_sim.any_ran && input->tick <= g_sim.newest_tick;
         k_run_field(again);
+        bodies::keep_corpses(corpse_fade(*g_sim.engine));
         bodies::step();
         if (!again) {
             g_sim.newest_tick = input->tick;
@@ -331,7 +357,8 @@ std::unique_ptr<match::Match> open_match(const Engine &engine, unsigned mode, ui
     setup.seed = game_rng_shared()->seed;
     setup.rate = rate_of(audio_vblank_ns());
     setup.rules = std::string(game_version()) + "|ragdoll " + engine.get(kRagdollCvar) +
-                  "|footik " + engine.get(kFootIkCvar);
+                  "|footik " + engine.get(kFootIkCvar) + "|corpsefade " +
+                  engine.get(kCorpseFadeCvar);
     if (!mc_set_slots(false, false)) {
         throw std::runtime_error("Cannot take the memory cards out");
     }
@@ -392,8 +419,11 @@ void declare(Engine &engine) {
         const std::string text = value;
         return text == "0" || text == "1" || text == "3";
     });
-    // The two that change what a tick gives belong to its saved state.
+    // Those that change what a tick gives belong to its saved state.
     engine.declare(kRagdollCvar, "1", within(0, 1), Engine::Reader::Tick);
+    engine.declare(
+        kCorpseFadeCvar, std::to_string(bodies::kDefaultCorpseFade),
+        [](const char *text) { return fade_of(text).has_value(); }, Engine::Reader::Tick);
     engine.declare(kFootIkCvar, "0", within(0, 1), Engine::Reader::Tick);
     engine.declare(kNetModeCvar, "0", within(0, kJoinMode));
     engine.declare(kNetPlayersCvar, "2", within(2, kGuestPlayers));

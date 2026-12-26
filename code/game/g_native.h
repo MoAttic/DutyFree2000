@@ -133,6 +133,7 @@ struct UtilGlobals {
         viewbg, padlinkedit, propedit, turtlecpu, turtlegs, ontext, offtext, frontdefs, front,
         splitmsgs, custompalette, curlightcol, zoomdestframes, hr_routes, hr_openlist,
         hr_closedlist, hr_freelist, guns, ammoinfo, loadbuf, comboFieldBytes;
+    uint32_t spawngroups, corpseDataUsed;
 };
 
 constexpr uint32_t kWorldRoomBytes = sizeof(WorldRoom);

@@ -62,7 +62,17 @@ struct GameBodyHooks {
     /** An explosion that lives this tick, before it damages anything: its particle, its centre and
      *  its radius. */
     void (*blasted)(uint32_t particle, const float *centre, float radius) = nullptr;
+    /** The guest rebuilt every bone matrix of a corpse, the copy of a dead character that it
+     *  leaves behind and fades. */
+    void (*corpse)(uint32_t object, uint32_t prop) = nullptr;
 };
+/** Where the active version keeps what fades a corpse: its spawn transitions, the flags of its
+ *  corpse records, and the override state that shows an object unfaded. All zero without one. */
+struct GameCorpseTable {
+    uint32_t transitions = 0, used = 0, unfaded = 0;
+};
+/** The corpse table of the active version. */
+GameCorpseTable game_corpse_table();
 /** Installs the listener of the characters, or takes it away with an empty one. */
 void game_set_body_hooks(const GameBodyHooks &hooks);
 /** The listener that is installed. */

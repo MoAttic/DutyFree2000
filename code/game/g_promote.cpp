@@ -225,7 +225,9 @@ constexpr UtilGlobals globals[] = {
      0x00366218,
      0x003661A0,
      0x0036FDC0,
-     2},
+     2,
+     0x0036d688,
+     0x0035eb60},
     {{0x0034DEF0, 0x01FC93C0, 0x003A3FF8, 0x003A4360, 0x003770A8, 0x00376EC8, 0x003771C0,
       0x00377288, 0x003A43E4, 0x003A43E8, 0x003A43EC, 0x003A43F0, 0x003A43F4, 0x00377328,
       0x00376EB0, 0x003A43F8, 0x003A30A0, 0x003A40A4, 0x003A3154, 0x003A3158, 0x01FA9E90,
@@ -403,7 +405,9 @@ constexpr UtilGlobals globals[] = {
      0x0035B198,
      0x0035B120,
      0x00364D40,
-     4},
+     4,
+     0x00362708,
+     0x00353990},
     {{0x00359450, 0x01FCD820, 0x003C9BD8, 0x003C9EC0, 0x00382608, 0x00382428, 0x00382720,
       0x003827E8, 0x003C9F3C, 0x003C9F40, 0x003C9F44, 0x003C9F48, 0x003C9F4C, 0x00382888,
       0x00382410, 0x003C9F50, 0x003C8C9C, 0x003C9C8C, 0x003C8D44, 0x003C8D48, 0x01FAE210,
@@ -581,7 +585,9 @@ constexpr UtilGlobals globals[] = {
      0x003665A8,
      0x00366530,
      0x00370180,
-     2},
+     2,
+     0x0036da18,
+     0x0035eef0},
 };
 static_assert(std::size(globals) == std::size(versions) && versions[0] == "us-2.0" &&
               versions[1] == "us-1.1" && versions[2] == "eu");
@@ -666,6 +672,15 @@ GameRoomTable game_room_table() {
         return {};
     }
     return {globals[active].levelrooms, globals[active].bgNumRooms};
+}
+
+GameCorpseTable game_corpse_table() {
+    if (active >= std::size(globals)) {
+        return {};
+    }
+    // The first US release marks no override with 0, the later editions with -1.
+    const uint32_t unfaded = globals[active].system.earlyUS ? 0 : UINT32_MAX;
+    return {globals[active].spawngroups, globals[active].corpseDataUsed, unfaded};
 }
 
 /** Returns the guest address of the current player pointer of the active version. */

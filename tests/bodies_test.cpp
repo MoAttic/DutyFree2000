@@ -821,6 +821,296 @@ void ragdolls_are_on_by_default() {
     assert(std::string(engine.get(dfs::sim::kRagdollCvar)) == "1");
 }
 
+// ---- the corpses the guest copies the dead into, and the fade it gives them
+/** Where the corpses lie: each has its prop, object, record and matrices. */
+constexpr U kCorpses = 0x180000, kCorpseBytes = 0x4000;
+/** The types of a corpse prop, of a free spawn transition and of one that fades a corpse. */
+constexpr U kCorpseType = 4096, kFreeSlot = UINT32_MAX, kFadeSlot = 5;
+constexpr U kSlots = 14, kSlotBytes = 32, kCorpseRecords = 30;
+/** The seconds the console takes to fade a corpse out. */
+constexpr float kConsoleFade = 5.0f;
+
+U corpse_prop(U n) {
+    return kCorpses + n * kCorpseBytes;
+}
+U corpse_object(U n) {
+    return corpse_prop(n) + 0x1000;
+}
+U corpse_matrices(U n) {
+    return corpse_prop(n) + 0x3000;
+}
+U slot_at(U i) {
+    return game_corpse_table().transitions + i * kSlotBytes;
+}
+/** The spawn transition that holds a corpse, or kSlots for none. */
+U slot_of(U n) {
+    for (U i = 0; i < kSlots; ++i) {
+        if (get<U>(slot_at(i)) == kFadeSlot && get<U>(slot_at(i) + 12) == corpse_prop(n)) {
+            return i;
+        }
+    }
+    return kSlots;
+}
+void free_every_slot() {
+    for (U i = 0; i < kSlots; ++i) {
+        put(slot_at(i), kFreeSlot);
+    }
+    for (U i = 0; i < kCorpseRecords; ++i) {
+        put(game_corpse_table().used + i * 4, U{0});
+    }
+}
+
+/** What the guest does when a death animation ends: it copies the dead person into a corpse, gives
+ *  it to a free spawn transition and shows it at the first alpha of its fade. */
+void copy_into_corpse(U n) {
+    const U prop = corpse_prop(n), object = corpse_object(n), record = prop + 0x2000;
+    std::memset(g_ram + prop, 0, kCorpseBytes);
+    std::memcpy(g_ram + prop, g_ram + kProp, 0x100);
+    put(prop + 8, kCorpseType);
+    put(prop + 32, object);
+    put(prop + 352, record);
+    put(record, n);
+    put(game_corpse_table().used + n * 4, U{1});
+    put(object, kModel);
+    put(object + 4, corpse_matrices(n));
+    put(object + 296 + 12, U{120});
+    for (U i = 0; i < kSlots; ++i) {
+        if (get<U>(slot_at(i)) == kFreeSlot) {
+            put(slot_at(i), kFadeSlot);
+            put(slot_at(i) + 12, prop);
+            put(slot_at(i) + 16, 0.0f);
+            return;
+        }
+    }
+    assert(false && "no free spawn transition");
+}
+
+/** The guest rebuilds the matrices of a corpse from the frozen death animation, which here stands
+ *  where the character was copied, and tells the listener. */
+void pose_corpse(U n) {
+    for (U i = 0; i < kParts; ++i) {
+        const auto &p = kPerson[i].place;
+        put(corpse_matrices(n) + i * 64,
+            std::array<float, 16>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, p[0], p[1], p[2], 1});
+    }
+    game_body_hooks().corpse(corpse_object(n), corpse_prop(n));
+}
+std::array<float, 3> corpse_origin(U n, U part) {
+    return get<std::array<float, 3>>(corpse_matrices(n) + part * 64 + 48);
+}
+
+/** The guest's tick of its spawn transitions: a corpse fades for five seconds and is deleted. */
+void fade_tick() {
+    for (U i = 0; i < kSlots; ++i) {
+        const U at = slot_at(i);
+        if (get<U>(at) != kFadeSlot) {
+            continue;
+        }
+        const float time = get<float>(at + 16) + 1.0f / 60.0f;
+        put(at + 16, time);
+        if (time >= kConsoleFade) {
+            const U prop = get<U>(at + 12);
+            put(game_corpse_table().used + get<U>(get<U>(prop + 352)) * 4, U{0});
+            put(get<U>(prop + 32), U{0});
+            put(prop + 8, U{0});
+            put(at, kFreeSlot);
+        }
+    }
+}
+
+/** Kills the person, lets its death run and copies it into a corpse. */
+void die_into_corpse(U n) {
+    put(kState, U{0});
+    animate(0);
+    bodies::step();
+    kill();
+    for (int i = 0; i < 90; ++i) {
+        animate(0);
+        bodies::step();
+    }
+    copy_into_corpse(n);
+}
+
+/** The guest gives the character its next life. */
+void live_again() {
+    put(kState, U{0});
+    animate(0);
+    bodies::step();
+}
+
+/** The farthest a bone of a corpse stands from where a pose had it. */
+float farthest_from(U n, const std::array<std::array<float, 3>, kParts> &pose) {
+    float worst = 0;
+    for (U part = 0; part < kParts; ++part) {
+        const auto at = corpse_origin(n, part);
+        worst = std::max(worst, std::hypot(at[0] - pose[part][0], at[1] - pose[part][1],
+                                           at[2] - pose[part][2]));
+    }
+    return worst;
+}
+
+std::array<std::array<float, 3>, kParts> pose_of_person() {
+    std::array<std::array<float, 3>, kParts> pose{};
+    for (U part = 0; part < kParts; ++part) {
+        pose[part] = origin(part);
+    }
+    return pose;
+}
+
+/** The ragdoll moves on to the corpse, so nothing snaps back to the guest's death pose when the
+ *  fade starts, while the character starts a new life or after it. */
+void a_corpse_keeps_the_ragdoll_pose(int fade) {
+    lay_out();
+    free_every_slot();
+    bodies::start(kRate);
+    bodies::keep_corpses(fade);
+    die_into_corpse(0);
+    animate(0);
+    const auto lies = pose_of_person();
+    assert(lies[0][1] < 0.6f); // fallen, far from the death pose of the guest
+    pose_corpse(0);
+    float worst = farthest_from(0, lies);
+    // Until it lives again the dead character shows the same pose.
+    animate(0);
+    assert(std::fabs(origin(0)[1] - lies[0][1]) < 0.02f);
+    live_again();
+    assert(bodies::count() == 1);
+    assert(origin(0)[1] == 1.0f); // the new life is drawn as the guest animates it
+    for (int tick = 0; tick < 200; ++tick) {
+        fade_tick();
+        pose_corpse(0);
+        worst = std::max(worst, farthest_from(0, lies));
+        bodies::step();
+    }
+    std::printf("bodies: with fade %d the corpse moved %.3f m from the ragdoll pose\n", fade,
+                double(worst));
+    assert(worst < 0.02f && bodies::count() == 1);
+    bodies::stop();
+}
+
+/** With 0 the guest's own fade runs, and the ragdoll leaves when the corpse is deleted. */
+void the_console_timing_is_kept() {
+    lay_out();
+    free_every_slot();
+    bodies::start(kRate);
+    bodies::keep_corpses(0);
+    die_into_corpse(0);
+    pose_corpse(0);
+    assert(slot_of(0) < kSlots && get<U>(corpse_object(0) + 296 + 12) == 120);
+    live_again();
+    int ticks = 0;
+    while (get<U>(corpse_prop(0) + 8) == kCorpseType) {
+        assert(bodies::count() == 1);
+        fade_tick();
+        bodies::step();
+        ++ticks;
+    }
+    assert(ticks >= 298 && ticks <= 300);
+    bodies::step();
+    assert(bodies::count() == 0);
+    bodies::stop();
+}
+
+/** A player who sets nothing has each corpse lie ten minutes and then fade as on the console. */
+void a_corpse_lies_ten_minutes_by_default() {
+    dfs::Engine engine{std::filesystem::temp_directory_path() / "dfs-bodies-corpses"};
+    dfs::sim::declare(engine);
+    assert(std::string(engine.get(dfs::sim::kCorpseFadeCvar)) == "600");
+    assert(engine.set(dfs::sim::kCorpseFadeCvar, "-1"));
+    assert(engine.set(dfs::sim::kCorpseFadeCvar, "0"));
+    assert(!engine.set(dfs::sim::kCorpseFadeCvar, "-2"));
+    assert(!engine.set(dfs::sim::kCorpseFadeCvar, "ten"));
+    assert(std::string(engine.get(dfs::sim::kCorpseFadeCvar)) == "0");
+
+    lay_out();
+    free_every_slot();
+    bodies::start(kRate); // nothing sets the delay
+    die_into_corpse(0);
+    pose_corpse(0);
+    assert(slot_of(0) == kSlots && get<U>(corpse_object(0) + 296 + 12) == 0);
+    live_again();
+    // 600 seconds are 35964 ticks of this rate.
+    constexpr int kTenMinutes = 35964;
+    for (int tick = 2; tick < kTenMinutes; ++tick) {
+        fade_tick();
+        bodies::step();
+    }
+    assert(slot_of(0) == kSlots);
+    bodies::step();
+    assert(slot_of(0) < kSlots && get<float>(slot_at(slot_of(0)) + 16) == 0.0f);
+    for (int tick = 0; tick < 301; ++tick) {
+        fade_tick();
+        bodies::step();
+    }
+    assert(get<U>(corpse_prop(0) + 8) != kCorpseType && bodies::count() == 0);
+    bodies::stop();
+}
+
+/** With -1 the corpses of one character pile up while it lives on, until the guest's records run
+ *  short, when the oldest one fades. */
+void corpses_pile_when_they_never_fade() {
+    lay_out();
+    free_every_slot();
+    bodies::start(kRate);
+    bodies::keep_corpses(bodies::kNeverFade);
+    constexpr U kDeaths = bodies::kMaxHeldCorpses + 1;
+    for (U n = 0; n < kDeaths; ++n) {
+        die_into_corpse(n);
+        pose_corpse(n);
+        live_again();
+        fade_tick();
+        if (n < bodies::kMaxHeldCorpses) {
+            assert(bodies::count() == n + 1 && slot_of(n) == kSlots && slot_of(0) == kSlots);
+        }
+    }
+    // One too many: the oldest one alone went back to fade.
+    assert(slot_of(0) < kSlots);
+    for (U n = 1; n < kDeaths; ++n) {
+        assert(slot_of(n) == kSlots);
+    }
+    for (int tick = 0; tick < 400; ++tick) {
+        fade_tick();
+        bodies::step();
+        for (U n = 1; n < kDeaths; ++n) {
+            pose_corpse(n);
+        }
+    }
+    assert(bodies::count() == bodies::kMaxHeldCorpses);
+    // They lie on one another, and none of them shows the standing pose of the guest.
+    for (U n = 1; n < kDeaths; ++n) {
+        assert(corpse_origin(n, 0)[1] < 0.9f && corpse_origin(n, 3)[1] < 1.2f);
+    }
+    bodies::stop();
+}
+
+/** A saved state from before a corpse appears runs to the same bytes again. */
+void a_corpse_replays() {
+    lay_out();
+    free_every_slot();
+    bodies::start(kRate);
+    bodies::keep_corpses(1);
+    die_into_corpse(0);
+    const std::vector<uint8_t> ram(g_ram + kCorpses, g_ram + kCorpses + kCorpseBytes);
+    const auto slots = get<std::array<U, kSlots * kSlotBytes / 4>>(slot_at(0));
+    const auto start = save();
+    const auto run = [] {
+        pose_corpse(0);
+        put(kState, U{0});
+        for (int i = 0; i < 100; ++i) {
+            bodies::step();
+        }
+        return save();
+    };
+    const auto first = run();
+    assert(slot_of(0) < kSlots); // a second has passed
+    load(start);
+    std::memcpy(g_ram + kCorpses, ram.data(), ram.size());
+    put(slot_at(0), slots);
+    put(kState, kDead);
+    assert(run() == first);
+    bodies::stop();
+}
+
 // ---- blends, pushes and explosions
 constexpr U kKiller = kPersonBytes;
 constexpr int32_t kSpreadWeapon = 30, kNoWeapon = -1;
@@ -1077,6 +1367,12 @@ int main() {
     a_body_lands_on_another();
     the_level_follows_the_guest();
     ragdolls_are_on_by_default();
+    a_corpse_keeps_the_ragdoll_pose(0);
+    a_corpse_keeps_the_ragdoll_pose(bodies::kDefaultCorpseFade);
+    the_console_timing_is_kept();
+    a_corpse_lies_ten_minutes_by_default();
+    corpses_pile_when_they_never_fade();
+    a_corpse_replays();
     g_ram = nullptr;
     std::printf("bodies: every check passed\n");
     return 0;
