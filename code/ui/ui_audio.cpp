@@ -154,10 +154,7 @@ const char *GameAudio::fixed_reason(std::string_view id) const {
     if (id == MOTECH_CVAR_S_SFXVOLUME && off(sound_)) {
         return "Turn Sound on";
     }
-    if (id == MOTECH_CVAR_S_VOICEVOLUME) {
-        return "Speech is mixed with effects. Use Sound volume";
-    }
-    return id == MOTECH_CVAR_S_SPATIAL ? "This game plays in stereo" : "";
+    return id == MOTECH_CVAR_S_VOICEVOLUME ? "Speech is mixed with effects. Use Sound volume" : "";
 }
 
 /** Builds the row of one option. */

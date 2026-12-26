@@ -12,11 +12,8 @@
 
 namespace dfs::sys {
 namespace {
-/** Stereo 16 bit frames take this many bytes each. */
-constexpr int kBytesPerFrame = 4;
 /** The most frames one pull fills, which sizes the stack buffer. */
 constexpr int kPullFrames = 1024;
-constexpr int kChannels = 2;
 /** The device block of each buffer mode in frames, from low delay to safe. The middle one is what
  *  SDL picks by itself at the rate of the game. */
 constexpr std::array<int, MOTECH_AUDIO_LATENCY_COUNT> kBlockFrames = {256, 1024, 2048};
@@ -29,6 +26,8 @@ constexpr size_t kKeyBytes = MOTECH_AUDIO_OPTION_TEXT_MAX - kNumberBytes;
 struct Listed {
     SDL_AudioDeviceID id;
     std::string key;
+    /** The channels of the device, 0 while no sound system ran to ask. */
+    uint32_t channels;
 };
 
 /** The one output of the process. The main thread alone changes it. */
@@ -37,11 +36,14 @@ struct Output {
     bool stale = true;
     std::string key = kDefaultDevice;
     uint32_t speakers = MOTECH_SPEAKERS_AUTO;
+    bool spatial = false;
     uint32_t latency = MOTECH_AUDIO_LATENCY_BALANCED;
     int rate = 0;
     SDL_AudioStream *stream = nullptr;
     /** The device the stream was asked for. */
     SDL_AudioDeviceID asked = 0;
+    /** Shapes what the stream plays. The device callback alone uses it while the stream lives. */
+    AudioStage stage;
 };
 
 /** Built on first use and never destroyed, so the close at exit always finds it. */
@@ -53,24 +55,30 @@ Output &output() {
 std::atomic<void (*)(int16_t *, size_t)> consume{nullptr};
 std::atomic<bool> muted{false};
 
-/** Feeds the SDL stream from the pull function in chunks until the request is met. A muted output
- *  still pulls, so every voice keeps playing. */
-void SDLCALL fill_stream(void *, SDL_AudioStream *stream, int bytes, int) {
+/** Feeds the SDL stream from the pull function through the output stage in chunks until the
+ *  request is met. A muted output still pulls, so every voice keeps playing. */
+void SDLCALL fill_stream(void *context, SDL_AudioStream *stream, int bytes, int) {
     auto fn = consume.load(std::memory_order_acquire);
     if (!fn) {
         return;
     }
-    int16_t samples[kPullFrames * kChannels];
+    AudioStage &stage = *static_cast<AudioStage *>(context);
+    int16_t samples[kPullFrames * kMixChannels];
+    int16_t shaped[kPullFrames * kSurround71Channels];
+    const int frame_bytes = static_cast<int>(stage.channels() * sizeof(int16_t));
     while (bytes > 0) {
-        const int frames = std::min(kPullFrames, (bytes + kBytesPerFrame - 1) / kBytesPerFrame);
+        const int frames = std::min(kPullFrames, (bytes + frame_bytes - 1) / frame_bytes);
         fn(samples, static_cast<size_t>(frames));
-        if (muted.load(std::memory_order_acquire)) {
-            std::memset(samples, 0, static_cast<size_t>(frames) * kBytesPerFrame);
-        }
-        if (!SDL_PutAudioStreamData(stream, samples, frames * kBytesPerFrame)) {
+        if (!stage.apply(samples, shaped, static_cast<size_t>(frames))) {
             break;
         }
-        bytes -= frames * kBytesPerFrame;
+        if (muted.load(std::memory_order_acquire)) {
+            std::memset(shaped, 0, static_cast<size_t>(frames) * static_cast<size_t>(frame_bytes));
+        }
+        if (!SDL_PutAudioStreamData(stream, shaped, frames * frame_bytes)) {
+            break;
+        }
+        bytes -= frames * frame_bytes;
     }
 }
 
@@ -89,6 +97,12 @@ bool used(const std::vector<Listed> &listed, const std::string &key) {
                        [&](const Listed &one) { return one.key == key; });
 }
 
+/** The channels a device plays, 0 when the system does not say. */
+uint32_t channels_of(SDL_AudioDeviceID id) {
+    SDL_AudioSpec spec{};
+    return SDL_GetAudioDeviceFormat(id, &spec, nullptr) ? static_cast<uint32_t>(spec.channels) : 0;
+}
+
 /** Lists the default device and then every output the system names now. A process without a
  *  window or an open output, such as the settings read of the boot, gets the default alone and
  *  starts no sound system for it. */
@@ -97,9 +111,10 @@ const std::vector<Listed> &listed() {
     if (!out.stale) {
         return out.listed;
     }
-    out.listed = {{SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, kDefaultDevice}};
+    out.listed = {{SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, kDefaultDevice, 0}};
     const bool hosted = SDL_WasInit(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0;
     if (hosted && SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        out.listed.front().channels = channels_of(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK);
         int count = 0;
         SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&count);
         for (int i = 0; ids != nullptr && i < count; ++i) {
@@ -108,7 +123,7 @@ const std::vector<Listed> &listed() {
             for (int twin = 2; used(out.listed, key); ++twin) {
                 key = name + " #" + std::to_string(twin);
             }
-            out.listed.push_back({ids[i], std::move(key)});
+            out.listed.push_back({ids[i], std::move(key), channels_of(ids[i])});
         }
         SDL_free(ids);
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
@@ -132,21 +147,34 @@ void stop_stream() {
         SDL_DestroyAudioStream(out.stream);
     }
     out.stream = nullptr;
+    out.stage.close();
 }
 
-/** Opens and starts a stream on the chosen device with the block of the chosen buffer mode. */
+/** How the chosen output is to be opened. */
+MoTechAudioOutputConfig chosen() {
+    const Output &out = output();
+    return {out.key.c_str(), out.speakers, out.spatial, out.latency};
+}
+
+/** Opens and starts a stream on the chosen device with the block of the chosen buffer mode and the
+ *  output stage of the chosen layout. */
 bool start_stream() {
     Output &out = output();
     const Listed *device = find(out.key);
     if (device == nullptr) {
         return false;
     }
+    out.asked = device->id;
+    if (!out.stage.open(audio_stage_layout(chosen(), device->channels),
+                        static_cast<uint32_t>(out.rate))) {
+        return false;
+    }
     const std::string frames = std::to_string(kBlockFrames[out.latency]);
     (void)SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, frames.c_str());
-    const SDL_AudioSpec spec{SDL_AUDIO_S16, kChannels, out.rate};
-    out.asked = device->id;
-    out.stream = SDL_OpenAudioDeviceStream(out.asked, &spec, fill_stream, nullptr);
+    const SDL_AudioSpec spec{SDL_AUDIO_S16, static_cast<int>(out.stage.channels()), out.rate};
+    out.stream = SDL_OpenAudioDeviceStream(out.asked, &spec, fill_stream, &out.stage);
     if (out.stream == nullptr) {
+        out.stage.close();
         return false;
     }
     if (SDL_ResumeAudioStreamDevice(out.stream)) {
@@ -172,29 +200,36 @@ const char *device_label(void *, size_t index) {
     return index == 0 ? kDefaultDeviceLabel : device_key(nullptr, index);
 }
 
-/** The layouts the game renders. */
+/** The layouts the chosen device can play. */
 uint32_t speaker_layouts(void *) {
-    return kPlayedSpeakers;
+    const Listed *device = find(output().key);
+    return layouts_for_channels(device != nullptr ? device->channels : 0);
 }
 
-/** Takes a config, and opens a running output anew when its device or block changed. A refused
- *  config leaves the previous output playing. */
+/** Takes a config, and opens a running output anew when anything about the stream changed. A
+ *  refused config leaves the previous output playing. */
 int apply(void *, const MoTechAudioOutputConfig *config) {
-    if (config == nullptr) {
+    if (config == nullptr || config->device == nullptr) {
         return MOTECH_ERR_INVALID;
     }
-    if (const int status = audio_config_status(*config); status != MOTECH_OK) {
+    const Listed *device = find(config->device);
+    const uint32_t channels = device != nullptr ? device->channels : 0;
+    if (const int status = audio_config_status(*config, channels); status != MOTECH_OK) {
         return status;
     }
-    if (find(config->device) == nullptr) {
+    if (device == nullptr) {
         return MOTECH_ERR_NOT_FOUND;
     }
     Output &out = output();
     const std::string prior_key = out.key;
+    const uint32_t prior_speakers = out.speakers;
+    const bool prior_spatial = out.spatial;
     const uint32_t prior_latency = out.latency;
-    const bool reopen =
-        out.stream != nullptr && (prior_key != config->device || prior_latency != config->latency);
+    const bool reopen = out.stream != nullptr &&
+                        (prior_key != config->device || prior_speakers != config->speakers ||
+                         prior_spatial != config->spatial || prior_latency != config->latency);
     out.speakers = config->speakers;
+    out.spatial = config->spatial;
     out.key = config->device;
     out.latency = config->latency;
     if (!reopen) {
@@ -205,6 +240,8 @@ int apply(void *, const MoTechAudioOutputConfig *config) {
         return MOTECH_OK;
     }
     out.key = prior_key;
+    out.speakers = prior_speakers;
+    out.spatial = prior_spatial;
     out.latency = prior_latency;
     (void)start_stream();
     return MOTECH_ERR_IO;
@@ -214,13 +251,6 @@ int apply(void *, const MoTechAudioOutputConfig *config) {
 int set_muted(void *, bool on) {
     muted.store(on, std::memory_order_release);
     return MOTECH_OK;
-}
-
-/** Moves a running output to the default device. */
-void follow_default() {
-    stop_stream();
-    output().key = kDefaultDevice;
-    (void)start_stream();
 }
 } // namespace
 
@@ -233,10 +263,18 @@ const MoTechAudioOutputApi &audio_output() {
 MoTechAudioOutputConfig audio_opened() {
     Output &out = output();
     // A device that is gone plays nowhere, so the next open uses the default.
-    if (find(out.key) == nullptr) {
+    const Listed *device = find(out.key);
+    if (device == nullptr) {
         out.key = kDefaultDevice;
+        device = find(out.key);
     }
-    return {out.key.c_str(), out.speakers, false, out.latency};
+    // A layout the device cannot play goes back to plain stereo. The options table still holds the
+    // saved value and reports why it is not live.
+    if (audio_config_status(chosen(), device->channels) != MOTECH_OK) {
+        out.speakers = MOTECH_SPEAKERS_AUTO;
+        out.spatial = false;
+    }
+    return chosen();
 }
 
 /** Closes the stream and drops the pull function so no callback runs after it returns. */
@@ -267,6 +305,16 @@ bool audio_open(int rate, void (*pull)(int16_t *, size_t)) {
     audio_close();
     return false;
 }
+
+namespace {
+/** Moves a running output to the default device, which may play fewer layouts. */
+void follow_default() {
+    stop_stream();
+    output().key = kDefaultDevice;
+    (void)audio_opened();
+    (void)start_stream();
+}
+} // namespace
 
 /** Lists the devices anew after a change, and moves off a chosen device that was removed. */
 void audio_event(const SDL_Event &event) {

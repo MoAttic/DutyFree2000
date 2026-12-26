@@ -37,9 +37,6 @@ struct FakeOutput {
                     if (out.refuse != MOTECH_OK) {
                         return out.refuse;
                     }
-                    if (next->spatial) {
-                        return int(MOTECH_ERR_UNSUPPORTED);
-                    }
                     ++out.applies;
                     out.device = next->device;
                     out.config = *next;

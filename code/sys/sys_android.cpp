@@ -7,6 +7,7 @@
 #include "sys_presenter.h"
 #include "sys_public.h"
 #include <aaudio/AAudio.h>
+#include <algorithm>
 #include <android/log.h>
 #include <android/native_window.h>
 #include <array>
@@ -21,7 +22,9 @@
 namespace dfs::sys {
 namespace {
 /** Stereo output. */
-constexpr int32_t kAudioChannels = 2;
+constexpr int32_t kAudioChannels = kMixChannels;
+/** The most frames one pull fills, which sizes the stack buffer. */
+constexpr int32_t kPullFrames = 1024;
 
 /** The AAudio backend of the audio lifecycle. */
 struct AndroidAudio {
@@ -37,6 +40,16 @@ struct AndroidAudio {
 
 /** The buffer mode the next stream opens with. */
 std::atomic<uint32_t> latency_mode{MOTECH_AUDIO_LATENCY_LOW};
+/** The speaker layout and spatial audio the next stream opens with. */
+std::atomic<uint32_t> speaker_choice{MOTECH_SPEAKERS_AUTO};
+std::atomic<bool> spatial_audio{false};
+/** The pull function of the running stream and the stage it feeds. The stream callback alone uses
+ *  them while a stream lives. */
+struct Feed {
+    AudioPull *consume = nullptr;
+    AudioStage stage;
+};
+Feed feed;
 /** True while the output is silenced. */
 std::atomic<bool> muted{false};
 
@@ -45,19 +58,41 @@ constexpr std::array<aaudio_performance_mode_t, MOTECH_AUDIO_LATENCY_COUNT> kMod
     AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, AAUDIO_PERFORMANCE_MODE_NONE,
     AAUDIO_PERFORMANCE_MODE_POWER_SAVING};
 
-/** Hands the stream callback to the pull function and keeps the stream running. A muted output
- *  still pulls, so every voice keeps playing. */
+/** Pulls the mix through the output stage and keeps the stream running. A muted output still
+ *  pulls, so every voice keeps playing. */
 aaudio_data_callback_result_t pull_callback(AAudioStream *, void *context, void *bytes,
                                             int32_t count) {
-    (*static_cast<AudioPull *>(context))(static_cast<int16_t *>(bytes), static_cast<size_t>(count));
+    Feed &from = *static_cast<Feed *>(context);
+    int16_t stereo[kPullFrames * kAudioChannels];
+    auto *out = static_cast<int16_t *>(bytes);
+    for (int32_t done = 0; done < count;) {
+        const int32_t frames = std::min(kPullFrames, count - done);
+        (*from.consume)(stereo, static_cast<size_t>(frames));
+        if (!from.stage.apply(stereo, out + done * kAudioChannels, static_cast<size_t>(frames))) {
+            return AAUDIO_CALLBACK_RESULT_STOP;
+        }
+        done += frames;
+    }
     if (muted.load(std::memory_order_acquire)) {
         std::memset(bytes, 0, static_cast<size_t>(count) * kAudioChannels * sizeof(int16_t));
     }
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
+/** The config the next stream opens with. */
+MoTechAudioOutputConfig chosen() {
+    return {kDefaultDevice, speaker_choice.load(std::memory_order_acquire),
+            spatial_audio.load(std::memory_order_acquire),
+            latency_mode.load(std::memory_order_acquire)};
+}
+
 /** Opens and starts a stereo AAudio stream at a rate in the chosen buffer mode. */
 AAudioStream *AndroidAudio::start(int rate, AudioPull *consume) {
+    if (!feed.stage.open(audio_stage_layout(chosen(), kAudioChannels),
+                         static_cast<uint32_t>(rate))) {
+        return nullptr;
+    }
+    feed.consume = consume;
     AAudioStreamBuilder *builder;
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) {
         return nullptr;
@@ -68,7 +103,7 @@ AAudioStream *AndroidAudio::start(int rate, AudioPull *consume) {
     AAudioStreamBuilder_setPerformanceMode(builder,
                                            kModes[latency_mode.load(std::memory_order_acquire)]);
     // Close waits for callbacks. Never acquire the control mutex here.
-    AAudioStreamBuilder_setDataCallback(builder, pull_callback, consume);
+    AAudioStreamBuilder_setDataCallback(builder, pull_callback, &feed);
     AAudioStream *stream = nullptr;
     auto result = AAudioStreamBuilder_openStream(builder, &stream);
     AAudioStreamBuilder_delete(builder);
@@ -100,29 +135,36 @@ const char *device_label(void *, size_t index) {
     return index == 0 ? kDefaultDeviceLabel : nullptr;
 }
 
-/** The layouts the game renders. */
+/** The layouts the stereo stream of this platform can play. */
 uint32_t speaker_layouts(void *) {
-    return kPlayedSpeakers;
+    return layouts_for_channels(kAudioChannels);
 }
 
-/** Takes a config, and opens a running stream anew when the buffer mode changed. A refused config
- *  leaves the previous output playing. */
+/** Takes a config, and opens a running stream anew when anything about it changed. A refused
+ *  config leaves the previous output playing. */
 int apply(void *, const MoTechAudioOutputConfig *config) {
     if (config == nullptr) {
         return MOTECH_ERR_INVALID;
     }
-    if (const int status = audio_config_status(*config); status != MOTECH_OK) {
+    if (const int status = audio_config_status(*config, kAudioChannels); status != MOTECH_OK) {
         return status;
     }
     if (std::strcmp(config->device, kDefaultDevice) != 0) {
         return MOTECH_ERR_NOT_FOUND;
     }
     const std::lock_guard lock(audio_mutex);
-    const uint32_t prior = latency_mode.exchange(config->latency, std::memory_order_acq_rel);
-    if (prior == config->latency || audio.restart()) {
+    const MoTechAudioOutputConfig prior = chosen();
+    speaker_choice.store(config->speakers, std::memory_order_release);
+    spatial_audio.store(config->spatial, std::memory_order_release);
+    latency_mode.store(config->latency, std::memory_order_release);
+    const bool same = prior.speakers == config->speakers && prior.spatial == config->spatial &&
+                      prior.latency == config->latency;
+    if (same || audio.restart()) {
         return MOTECH_OK;
     }
-    latency_mode.store(prior, std::memory_order_release);
+    speaker_choice.store(prior.speakers, std::memory_order_release);
+    spatial_audio.store(prior.spatial, std::memory_order_release);
+    latency_mode.store(prior.latency, std::memory_order_release);
     // The failed restart left no stream, so this opens the previous one again.
     (void)audio.resume();
     return MOTECH_ERR_IO;
@@ -314,8 +356,7 @@ const MoTechAudioOutputApi &audio_output() {
 }
 
 MoTechAudioOutputConfig audio_opened() {
-    return {kDefaultDevice, MOTECH_SPEAKERS_AUTO, false,
-            latency_mode.load(std::memory_order_acquire)};
+    return chosen();
 }
 
 /** Opens host audio under the control lock. */

@@ -158,18 +158,21 @@ static void sound_page() {
     assert(shown == labels);
     assert((values == std::vector<std::string>{"On", "100", "On", "100", "100", "100", "default",
                                                "Auto", "Off", "Off", "Balanced"}));
-    // Speech is mixed with the effects and the game plays stereo, so two rows say why.
+    // Speech is mixed with the effects, so its row says why.
     for (size_t row = 0; row < labels.size(); ++row) {
         const auto entry = menu.rows()[row];
-        assert(entry.enabled == (row != 4 && row != 8) && entry.enabled == entry.why.empty());
+        assert(entry.enabled == (row != 4) && entry.enabled == entry.why.empty());
     }
     menu.focus(4);
     assert(menu.help() == "Speech is mixed with effects. Use Sound volume");
     menu.step(OptionsKey::Left);
-    menu.focus(8);
-    assert(menu.help() == "This game plays in stereo");
-    menu.step(OptionsKey::Confirm);
     assert(settings.audio_changes == 0);
+    // Spatial audio reaches the output at once, on and off.
+    menu.focus(8);
+    menu.step(OptionsKey::Confirm);
+    assert(menu.rows()[8].value == "On" && fake_output().config.spatial);
+    menu.step(OptionsKey::Confirm);
+    assert(menu.rows()[8].value == "Off" && !fake_output().config.spatial);
     menu.focus(5);
     menu.step(OptionsKey::Left);
     assert(menu.rows()[5].value == "95" && menu.rows()[5].level == 95);
