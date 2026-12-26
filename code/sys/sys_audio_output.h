@@ -10,7 +10,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+
+extern "C" {
 #include <motech/audio_spatial.h>
+}
 
 namespace dfs::sys {
 /** The key and the name of the device that follows the system. */
