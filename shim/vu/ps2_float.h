@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The scalar float unit of the PS2 that the EE COP1 and the VU0 macro mode share. Every value is a
-// register word. A denormal operand reads as a signed zero, there is no infinity or NaN (the largest
-// finite value stands for them), results are chopped, the adder drops the bits that the smaller
-// operand loses in alignment, and the multiplier is one unit low for some operands.
-// The multiplier, divider and square root follow PS2Float.cpp of the PCSX2 project (GPL-3.0+,
-// pull request 12001, Copyright 2002-2024 PCSX2 Dev Team).
+// register word. A denormal operand reads as a signed zero, there is no infinity or NaN (the
+// largest finite value stands for them), results are chopped, the adder drops the bits that the
+// smaller operand loses in alignment, and the multiplier is one unit low for some operands. The
+// multiplier, divider and square root follow PS2Float.cpp of the PCSX2 project (GPL-3.0+, pull
+// request 12001, Copyright 2002-2024 PCSX2 Dev Team).
 #pragma once
 #include <bit>
 #include <cstdint>
