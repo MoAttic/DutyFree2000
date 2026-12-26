@@ -53,7 +53,8 @@ constexpr float kGravity = -9.81f, kMaxSpeed = 32.0f, kMaxSpin = 20.0f, kMaxKick
 constexpr float kRestSpeed = 0.05f, kRestSeconds = 0.5f;
 /** Every bone of every ragdoll and the one body of the level. */
 constexpr uint32_t kWorldBodies = static_cast<uint32_t>(kMaxBodies * kMaxBones + 1);
-constexpr size_t kWorldStateBytes = size_t{4} << guest::kMebibyteShift;
+constexpr size_t kWorldStateMebibytes = 4;
+constexpr size_t kWorldStateBytes = kWorldStateMebibytes << guest::kMebibyteShift;
 /** The guest thread steps the few ragdolls alone. More threads give equal bits and more waiting. */
 constexpr uint32_t kWorldThreads = 1;
 /** The collision bits of the limbs. A limb touches the level and the limbs of other ragdolls. The

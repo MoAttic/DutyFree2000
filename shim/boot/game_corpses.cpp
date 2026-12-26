@@ -19,7 +19,8 @@ constexpr uint32_t kTransitions = 14, kTransitionBytes = 32, kPhaseWord = 4, kLo
                    kColourWord = 28;
 constexpr uint32_t kFreeType = UINT32_MAX, kFadeType = 5;
 /** From an object: the words that override how it is drawn, the last one its alpha. */
-constexpr uint32_t kOverrideStates = 296, kOverrideAlpha = 12;
+constexpr uint32_t kOverrideStates = 296, kOverrideSecondByte = 4, kOverrideThirdByte = 8,
+                   kOverrideAlpha = 12;
 
 /** Writes the words of an object that override how it is drawn so that none does. */
 void show_unfaded(uint32_t object, uint32_t unfaded) {
@@ -28,8 +29,8 @@ void show_unfaded(uint32_t object, uint32_t unfaded) {
         return;
     }
     ::guest::wr32(states, unfaded);
-    ::guest::wr32(states + 4, UINT32_MAX);
-    ::guest::wr32(states + 8, UINT32_MAX);
+    ::guest::wr32(states + kOverrideSecondByte, UINT32_MAX);
+    ::guest::wr32(states + kOverrideThirdByte, UINT32_MAX);
     ::guest::wr32(states + kOverrideAlpha, 0);
 }
 

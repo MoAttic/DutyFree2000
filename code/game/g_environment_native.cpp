@@ -496,6 +496,18 @@ class Kept {
         }
     }
 };
+/** Tells the listener of the characters and corpses that the matrices of an object were rebuilt. */
+void tell_rebuilt(const Call &c, uint32_t object, uint32_t prop, bool character) {
+    if (character) {
+        const auto hear = is_posed_whole(c, prop) ? g_body_hooks.posed : g_body_hooks.moved;
+        if (hear) {
+            hear(object, prop);
+        }
+    } else if (c.word(prop + kPropTypeOffset) == kSpecialProp && g_body_hooks.corpse) {
+        g_body_hooks.corpse(object, prop); // the guest gives its corpses this type
+    }
+}
+
 /** Sets a run of matrices to the one that changes nothing. */
 void reset_matrices(const Call &c, uint32_t first, int32_t count) {
     for (int32_t i = 0; i < count; ++i) {
@@ -535,14 +547,7 @@ void Call::animUpdate() {
     const bool character = is_character(*this, prop);
     if (matrices && (character || is_animated(*this, prop))) {
         guestCall(ctx->pc + kUpdateBytes, object);
-        if (character) {
-            const auto hear = is_posed_whole(*this, prop) ? g_body_hooks.posed : g_body_hooks.moved;
-            if (hear) {
-                hear(object, prop);
-            }
-        } else if (word(prop + kPropTypeOffset) == kSpecialProp && g_body_hooks.corpse) {
-            g_body_hooks.corpse(object, prop); // the guest gives its corpses this type
-        }
+        tell_rebuilt(*this, object, prop, character);
         return;
     }
     if (word(object + kObjectStillOffset) != 1) {
