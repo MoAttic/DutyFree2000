@@ -322,7 +322,7 @@ add_test(NAME match COMMAND match_test)
 # The GPU path: the queue in front of the device, the size and rate matrix, the pictures of GS draws
 # on the software device, the bridge and the emitter, the cost harness and the MoTech checks on the
 # GL driver of the host.
-foreach(name IN ITEMS gpu_queue gpu_sizes_rates gs_picture)
+foreach(name IN ITEMS gpu_queue gpu_sizes_rates gs_picture display_extremes)
   add_executable(${name}_test tests/${name}_test.cpp)
   dfs_house(${name}_test)
   target_compile_options(${name}_test PRIVATE -UNDEBUG)

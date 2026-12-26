@@ -5,6 +5,7 @@
  *  integer so tests drive it with fake clocks. Only sleep_until and sleep_for touch the host. */
 #pragma once
 #include <cstdint>
+#include <functional>
 
 namespace dfs::sys {
 /** Nanoseconds in a second and in a millisecond. */
@@ -143,8 +144,8 @@ double alpha_within(uint64_t now_ns, uint64_t start_ns, uint64_t length_ns);
 
 /** The rate the host presents at between ticks under Auto and Max, in Hz. */
 inline constexpr int kUnlockedHz = 144;
-/** The highest rate a fixed cap above 60 Hz is honoured at, in Hz. */
-inline constexpr int kUnlockedMaxHz = 1000;
+/** The highest rate a fixed cap is honoured at, in Hz. */
+inline constexpr int kUnlockedMaxHz = 2000;
 /** Guest nanoseconds one checkpoint stands for. */
 inline constexpr uint64_t kNsPerCheckpoint = 30;
 /** Guest nanoseconds one guest call stands for. */
@@ -167,6 +168,22 @@ int unlocked_present_hz(bool unlock, int cap_policy, int cap_hz);
  *  never delays the simulation. */
 uint64_t next_extra_present_ns(uint64_t tick_start_ns, uint64_t tick_ns, uint64_t last_present_ns,
                                int present_hz, uint64_t guard_ns);
+
+/** The plan of the extra presents inside one guest tick. */
+struct IdleSchedule {
+    uint64_t deadline_ns;
+    uint64_t tick_ns;
+    int present_hz;
+    uint64_t guard_ns;
+};
+/** Presents again until the deadline of the plan, as often as its rate allows. now_ns is the time
+ *  of the last present. Wait sleeps until a time and returns the time it woke. Draw presents the
+ *  picture at an alpha inside the tick and returns the time after it. Each present is timed from
+ *  the slot of the one before, so the cost of a draw and a late wake do not add up, and a host that
+ *  falls behind makes up one present at most. Returns the count of presents. */
+int present_between(const IdleSchedule &plan, uint64_t now_ns,
+                    const std::function<uint64_t(uint64_t until_ns)> &wait,
+                    const std::function<uint64_t(double alpha)> &draw);
 
 /** Tells how long a menu waits for a window event before it redraws, in whole milliseconds, one
  *  guest field rounded up. */
@@ -195,7 +212,8 @@ class Pacer {
     bool step_grid(uint64_t now_ns, uint64_t period);
 
   public:
-    /** Tells whether the field at now_ns is shown under a cap of cap_hz. */
+    /** Tells whether the field at now_ns is shown under a cap of cap_hz. A cap above
+     *  kUnlockedMaxHz counts as that rate. */
     bool due(uint64_t now_ns, int cap_hz);
 };
 

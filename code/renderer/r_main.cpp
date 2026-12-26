@@ -133,37 +133,6 @@ bool option_available(const OptionsField &field, const TsOptions &next, int vers
 
 /** The interpolation alpha of the picture being presented. */
 std::atomic<double> g_alpha{1.0};
-
-/** The plan of the extra presents inside one guest tick. */
-struct IdleSchedule {
-    uint64_t deadline_ns;
-    uint64_t tick_ns;
-    int present_hz;
-    uint64_t guard_ns;
-};
-
-/** Presents again until the deadline with the tick alpha, as often as present_hz allows. Draw
- *  returns the time after it presented. Returns the count of presents. */
-int present_between(const IdleSchedule &plan, uint64_t now_ns,
-                    const std::function<uint64_t()> &draw) {
-    int count = 0;
-    const uint64_t tick_start =
-        plan.deadline_ns > plan.tick_ns ? plan.deadline_ns - plan.tick_ns : 0;
-    uint64_t last = now_ns;
-    while (const uint64_t next = sys::next_extra_present_ns(tick_start, plan.tick_ns, last,
-                                                            plan.present_hz, plan.guard_ns)) {
-        sys::sleep_until(next);
-        const uint64_t at = sys::monotonic_ns();
-        g_alpha.store(sys::alpha_within(at, tick_start, plan.tick_ns), std::memory_order_relaxed);
-        last = draw();
-        ++count;
-        if (last >= plan.deadline_ns) {
-            break;
-        }
-    }
-    g_alpha.store(1.0, std::memory_order_relaxed);
-    return count;
-}
 } // namespace
 
 /** Places a frame in an output: the fit, the filter and the brightness. The Render Scale sizes the
@@ -599,11 +568,19 @@ void idle_present(uint64_t deadline_ns) {
         return;
     }
     const uint64_t tick = s.host.version == kPalVersion ? sys::kPalFieldNs : sys::kNtscFieldNs;
-    const IdleSchedule plan{deadline_ns, tick, hz, host_idle_guard(options, hz)};
-    present_between(plan, sys::monotonic_ns(), [&] {
-        (void)render_frame(s, s.held_display, s.held_size, options, nullptr);
-        return sys::monotonic_ns();
-    });
+    const sys::IdleSchedule plan{deadline_ns, tick, hz, host_idle_guard(options, hz)};
+    sys::present_between(
+        plan, sys::monotonic_ns(),
+        [](uint64_t until_ns) {
+            sys::sleep_until(until_ns);
+            return sys::monotonic_ns();
+        },
+        [&](double alpha) {
+            g_alpha.store(alpha, std::memory_order_relaxed);
+            (void)render_frame(s, s.held_display, s.held_size, options, nullptr);
+            return sys::monotonic_ns();
+        });
+    g_alpha.store(1.0, std::memory_order_relaxed);
 }
 
 /** Opens the display and the options once. The guest clock and the frame telemetry skip this, as
