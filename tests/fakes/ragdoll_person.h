@@ -3,8 +3,8 @@
 // memory the way the game lays them out. An offset places a further person beside the first.
 #pragma once
 #include "ee/guest.h"
-#include "fakes/level.h"
 #include "g_public.h"
+#include "level.h"
 #include "ps2_runtime.h"
 #include <array>
 #include <cstdint>
