@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Animation plugin and the limbs it keeps above the floor, over a made up character. No
+// The Animation plugin and the feet it stands on a made up level, over a made up character. No
 // character of the game is read here, so this proves the machinery and not the offsets.
+#include "boot/game_bodies.h"
 #include "boot/game_feet.h"
 #include "dfs_check.h"
 #include "ee/guest.h"
+#include "fakes/level.h"
 #include "g_public.h"
 #include "ps2_runtime.h"
 #include <array>
@@ -19,6 +21,10 @@ extern "C" {
 namespace {
 using U = uint32_t;
 namespace feet = dfs::feet;
+namespace bodies = dfs::bodies;
+namespace level = dfs::test::level;
+
+constexpr MoTechTickRate kRate = {60, MOTECH_NS_PER_SECOND};
 
 constexpr U kProp = 0x110000, kObject = 0x111000, kMatrices = 0x112000, kModel = 0x120000;
 constexpr U kPartBytes = 80, kMatrixBytes = 64, kOrigin = 48;
@@ -66,6 +72,7 @@ void animate(float height) {
                                          p[2], 1};
         put(kMatrices + i * kMatrixBytes, m);
     }
+    bodies::step();
     if (const auto posed = game_body_hooks().posed) {
         posed(kObject, kProp);
     }
@@ -106,55 +113,73 @@ void the_plugin_keeps_the_contract() {
     CHECK(report.failed == 0 && report.passed > 0);
 }
 
-/** A foot on the floor or above it leaves every byte alone. */
-void a_standing_character_is_left_alone() {
-    for (const float height : {0.0f, 0.4f, -0.05f}) {
-        const auto before = untouched(height);
-        animate(height);
-        CHECK(matrices() == before);
-    }
+/** The floor of the character, one step up or down under its left leg, which stands at x 0.1. */
+void lay_step(float left) {
+    level::lay({level::flat(-5, 0, -5, 5, 0), level::flat(0, 5, -5, 5, left)});
+    feet::stop();
+    bodies::open(kRate);
+    feet::start();
 }
 
-/** A character that sank bends both knees. The bones keep their lengths and nothing above moves. */
-void sunk_feet_stand_on_the_floor() {
-    constexpr float kDrop = -0.15f;
-    (void)untouched(kDrop);
-    const auto hips = origin(kHips), thigh = origin(kThigh), other = origin(kOtherThigh);
+/** On the floor its animation was made for, a character keeps every byte. */
+void a_character_on_its_floor_is_left_alone() {
+    lay_step(0);
+    const auto before = untouched(0);
+    animate(0);
+    CHECK(matrices() == before);
+}
+
+/** A foot over a step stands as high over the step as it stood over the floor. The knee bends, the
+ *  bones keep their lengths, and the other leg and all above keep their bytes. */
+void a_foot_climbs_a_step() {
+    constexpr float kStep = 0.15f;
+    lay_step(kStep);
+    (void)untouched(0);
+    const auto hips = origin(kHips), thigh = origin(kThigh), other = origin(kOtherFoot);
     const float upper = distance(thigh, origin(kShin)),
                 lower = distance(origin(kShin), origin(kFoot));
-    const float skin = distance(origin(kShin), origin(kSkin));
-    animate(kDrop);
-    CHECK(near(origin(kFoot)[1], 0) && near(origin(kOtherFoot)[1], 0));
+    const float knee = origin(kShin)[2];
+    animate(0);
+    CHECK(near(origin(kFoot)[1], 0.05f + kStep));
     CHECK(near(origin(kFoot)[0], 0.1f) && near(origin(kFoot)[2], 0));
-    CHECK(origin(kHips) == hips);
-    CHECK(distance(origin(kThigh), thigh) < kClose &&
-          distance(origin(kOtherThigh), other) < kClose);
+    CHECK(origin(kHips) == hips && origin(kOtherFoot) == other);
+    CHECK(distance(origin(kThigh), thigh) < kClose);
     CHECK(near(distance(origin(kThigh), origin(kShin)), upper));
     CHECK(near(distance(origin(kShin), origin(kFoot)), lower));
-    CHECK(near(distance(origin(kShin), origin(kSkin)), skin));
-    // Both knees point forward, the straight one as well.
-    CHECK(origin(kShin)[2] > 0.1f && origin(kOtherShin)[2] > 0.1f);
-    std::printf("feet: knees at %.2f and %.2f m\n", double(origin(kShin)[2]),
-                double(origin(kOtherShin)[2]));
+    CHECK(origin(kShin)[2] > knee);
+    std::printf("feet: on a step the foot stands at %.3f m\n", double(origin(kFoot)[1]));
 }
 
-/** The same pose gives the same bytes, whatever was solved before. */
+/** The same pose on the same level gives the same bytes, whatever was solved before. */
 void a_pose_repeats() {
-    animate(-0.15f);
+    lay_step(0.15f);
+    animate(0);
     const auto first = matrices();
-    animate(-0.3f);
+    animate(0.1f);
     CHECK(matrices() != first);
-    animate(-0.15f);
+    animate(0);
     CHECK(matrices() == first);
     feet::stop();
     feet::start();
-    animate(-0.15f);
+    animate(0);
     CHECK(matrices() == first);
+}
+
+/** Without a world, or without a level to read, the animation stays as it is. */
+void no_level_changes_nothing() {
+    lay_step(0.15f);
+    feet::stop();
+    bodies::stop();
+    feet::start();
+    const auto before = untouched(0);
+    animate(0);
+    CHECK(matrices() == before);
 }
 
 int g_heard = 0;
 /** The listener that was there first still hears every pose and gets it back in the end. */
 void the_other_listener_stays() {
+    lay_step(0.15f);
     feet::stop();
     const auto listen = [](U, U) { ++g_heard; };
     game_set_body_hooks({nullptr, listen});
@@ -162,23 +187,24 @@ void the_other_listener_stays() {
     animate(0);
     CHECK(g_heard == 1);
     feet::stop();
-    animate(-0.15f);
-    CHECK(g_heard == 2 && matrices() == untouched(-0.15f));
+    animate(0);
+    CHECK(g_heard == 2 && matrices() == untouched(0));
     game_set_body_hooks({});
 }
 
 /** Broken links and addresses outside memory change nothing. */
 void a_broken_character_is_left_alone() {
-    feet::start();
+    lay_step(0.15f);
     const U first = kModel - kParts * kPartBytes;
     put(first + kFoot * kPartBytes + 3, int8_t{0}); // a circle of parts
-    const auto before = untouched(-0.15f);
-    animate(-0.15f);
+    const auto before = untouched(0);
+    animate(0);
     CHECK(matrices() == before);
     put(kObject, U{0x1FFFFFFC});
-    animate(-0.15f);
+    animate(0);
     CHECK(matrices() == before);
     feet::stop();
+    bodies::stop();
 }
 } // namespace
 
@@ -189,10 +215,10 @@ int main() {
     lay_out();
     the_plugin_keeps_the_contract();
     CHECK(!game_body_hooks().posed);
-    feet::start();
-    a_standing_character_is_left_alone();
-    sunk_feet_stand_on_the_floor();
+    a_character_on_its_floor_is_left_alone();
+    a_foot_climbs_a_step();
     a_pose_repeats();
+    no_level_changes_nothing();
     the_other_listener_stays();
     a_broken_character_is_left_alone();
     CHECK(!game_body_hooks().posed);

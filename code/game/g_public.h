@@ -56,6 +56,12 @@ struct GameBodyHooks {
     void (*posed)(uint32_t object, uint32_t prop) = nullptr;
     /** The guest animated the root alone of a character that no viewport shows. */
     void (*moved)(uint32_t object, uint32_t prop) = nullptr;
+    /** A hit that the guest records, with the guest addresses of the shooter, zero for none, and
+     *  of the target, and the body part the guest names. A killing hit is one too. */
+    void (*hit)(uint32_t shooter, uint32_t victim, uint32_t part) = nullptr;
+    /** An explosion that lives this tick, before it damages anything: its particle, its centre and
+     *  its radius. */
+    void (*blasted)(uint32_t particle, const float *centre, float radius) = nullptr;
 };
 /** Installs the listener of the characters, or takes it away with an empty one. */
 void game_set_body_hooks(const GameBodyHooks &hooks);

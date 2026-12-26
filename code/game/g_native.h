@@ -1023,6 +1023,9 @@ struct Call {
                 dfs_particleRate(localPlayers(), ctx->f[kFpArg0]);
         }
     }
+    /** Tells the listener of an explosion and then runs its damage, which is all that one tick of
+     *  an explosion particle does. */
+    void particleExplosionTick();
     void getlastinusedlist() {
         auto node = *memory<uint32_t>(globals.groups + arg(0) * kWordBytes);
         while (node) {

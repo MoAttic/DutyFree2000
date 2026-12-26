@@ -3,6 +3,7 @@
 // way the game lays them out. No character of the game is read here, so this proves the machinery
 // and not the offsets.
 #include "boot/game_bodies.h"
+#include "boot/game_impulse.h"
 #include "boot/game_sim.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/ragdoll_person.h"
@@ -813,6 +814,222 @@ void ragdolls_are_on_by_default() {
     dfs::sim::declare(engine);
     assert(std::string(engine.get(dfs::sim::kRagdollCvar)) == "1");
 }
+
+// ---- blends, pushes and explosions
+constexpr U kKiller = kPersonBytes;
+constexpr int32_t kSpreadWeapon = 30, kNoWeapon = -1;
+
+/** A victim that faces along z with a killer three meters to its side, holding a weapon. */
+void face_off(int32_t weapon) {
+    lay_out(kKiller);
+    stand_facing_z();
+    put(kProp + kKiller + 48, std::array<float, 3>{kAtX - 3.0f, kFloor, kAtZ});
+    put(kCharacter + kKiller + 260, weapon);
+    bodies::start(kRate);
+    for (int i = 0; i < 3; ++i) {
+        animate(0);
+        bodies::step();
+    }
+}
+void killed_by_killer() {
+    game_body_hooks().killed(kCharacter + kKiller, kCharacter, {});
+    put(kState, kDead);
+}
+/** Runs ticks while the animation stands still. */
+void stand_ticks(int count) {
+    for (int i = 0; i < count; ++i) {
+        animate(0);
+        bodies::step();
+    }
+}
+/** How far the hips moved towards x, away from the killer, after a death with a weapon. */
+float thrown(int32_t weapon) {
+    face_off(weapon);
+    killed_by_killer();
+    stand_ticks(30);
+    const float x = origin(0)[0];
+    bodies::stop();
+    return x;
+}
+
+/** A shot throws the dead away from the killer, and a number that names no weapon does not. */
+void a_shot_throws_the_dead() {
+    const float pushed = thrown(kSpreadWeapon), dropped = thrown(kNoWeapon);
+    std::printf("bodies: a shot carried the hips %.2f m, without one %.2f m\n", double(pushed),
+                double(dropped));
+    assert(pushed > dropped + 0.25f && pushed > 0.25f);
+}
+
+/** A death follows its animation while its strength lasts. */
+void a_death_follows_its_animation() {
+    const auto spread = [](float kick) {
+        lay_out();
+        bodies::start(kRate);
+        for (int i = 0; i < 3; ++i) {
+            throw_pose({});
+            bodies::step();
+        }
+        kill();
+        for (int i = 0; i < 12; ++i) {
+            throw_pose({0, 0, kick, 0});
+            bodies::step();
+        }
+        throw_pose({0, 0, kick, 0});
+        const float apart = distance(7, 11);
+        bodies::stop();
+        return apart;
+    };
+    throw_pose({0, 0, 0.8f, 0});
+    const float wanted = distance(7, 11);
+    const float kicked = spread(0.8f), still = spread(0);
+    std::printf("bodies: feet %.2f m apart for a kicking death, %.2f for a still one, %.2f "
+                "animated\n",
+                double(kicked), double(still), double(wanted));
+    assert(std::fabs(kicked - wanted) < std::fabs(still - wanted));
+}
+
+/** An explosion throws the dead it kills and the dead it finds, each only once. */
+void an_explosion_throws() {
+    const std::array<float, 3> centre = {kAtX, kFloor, kAtZ - 1.0f};
+    const auto heard = [&](U particle) {
+        game_body_hooks().blasted(particle, centre.data(), 4.0f);
+    };
+    face_off(kNoWeapon);
+    heard(0x500000);
+    killed_by_killer();
+    for (int i = 0; i < 20; ++i) {
+        heard(0x500000);
+        stand_ticks(1);
+    }
+    const float flew = origin(0)[2];
+    assert(flew > 0.5f);
+    stand_ticks(300);
+    const float rests = origin(0)[2];
+    heard(0x500000); // another explosion, since the first one was gone for a while
+    stand_ticks(20);
+    std::printf("bodies: a blast carried the hips %.2f m, a second one %.2f m more\n", double(flew),
+                double(origin(0)[2] - rests));
+    assert(origin(0)[2] - rests > 0.2f);
+    bodies::stop();
+}
+
+/** A hit that does not kill pushes a limb of the living, which then blends back to its animation.
+ *  A kill during the flinch takes the same ragdoll. */
+void a_hit_flinches_the_living() {
+    face_off(kSpreadWeapon);
+    const std::vector<uint8_t> animated(g_ram + kMatrices, g_ram + kMatrices + kParts * 64);
+    const auto pose = [] {
+        return std::vector<uint8_t>(g_ram + kMatrices, g_ram + kMatrices + kParts * 64);
+    };
+    game_body_hooks().hit(kCharacter + kKiller, kCharacter, 0);
+    assert(bodies::count() == 1 && !bodies::moves(kObject));
+    stand_ticks(3);
+    animate(0);
+    assert(pose() != animated);
+    stand_ticks(30);
+    animate(0);
+    assert(bodies::count() == 0 && pose() == animated);
+    game_body_hooks().hit(kCharacter + kKiller, kCharacter, 11);
+    stand_ticks(2);
+    killed_by_killer();
+    assert(bodies::count() == 1 && bodies::moves(kObject));
+    stand_ticks(60);
+    assert(bodies::count() == 1);
+    bodies::stop();
+}
+
+/** A rollback through a hit, an explosion and a kill ends on the same bytes. */
+void a_blend_replays() {
+    face_off(kSpreadWeapon);
+    const auto run = [] {
+        const std::array<float, 3> centre = {kAtX, kFloor, kAtZ - 1.0f};
+        for (int i = 0; i < 90; ++i) {
+            if (i == 3) {
+                game_body_hooks().hit(kCharacter + kKiller, kCharacter, 0);
+            }
+            if (i == 20) {
+                game_body_hooks().blasted(0x500000, centre.data(), 4.0f);
+                game_body_hooks().killed(kCharacter + kKiller, kCharacter, {});
+                put(kState, kDead);
+            }
+            animate(0);
+            bodies::step();
+        }
+        return save();
+    };
+    const auto start = save();
+    const auto first = run();
+    load(start);
+    put(kState, U{0});
+    const auto second = run();
+    assert(first == second && first != start);
+    bodies::stop();
+}
+
+/** A row explodes exactly when its bullet does, and every number past the rows names nothing. */
+void the_weapon_rows_agree_with_their_bullets() {
+    for (int32_t number = 0; number < dfs::impulse::kWeaponCount; ++number) {
+        const auto row = dfs::impulse::weapon(number);
+        assert(row && (row->blast > 0) == (row->bullet >= 8 && row->bullet < 19));
+    }
+    assert(dfs::impulse::kWeaponCount == 33);
+    assert(!dfs::impulse::weapon(-1) && !dfs::impulse::weapon(33));
+}
+
+// ---- the guest functions the hits and the explosions are heard from
+constexpr U kBodyPartHit = 0x2211a8, kExplosionTick = 0x29d530, kExplosionDamage = 0x2751c0;
+constexpr U kParticle = 0x500000;
+std::array<uint32_t, 6> g_damage{};
+float g_radius = 0;
+std::array<uint32_t, 3> g_hit{};
+int g_heard_blasts = 0;
+
+void explosion_damage(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    for (size_t i = 0; i < g_damage.size(); ++i) {
+        g_damage[i] = getRegU32(ctx, 4 + static_cast<int>(i));
+    }
+    g_radius = ctx->f[12];
+    ctx->pc = getRegU32(ctx, 31);
+}
+
+/** The guest functions tell the listener, and an explosion still does its damage with the same
+ *  arguments, with a listener and without. */
+void the_guest_is_heard() {
+    lay_out();
+    assert(game_register_native_promotions("us-2.0"));
+    assert(game_promote_address(kExplosionDamage, explosion_damage));
+    put(kParticle + 12, 4.5f);
+    put(kParticle + 932, U{7});
+    put(kParticle + 960, U{9});
+    put(kParticle + 964, U{11});
+    const std::array<uint32_t, 6> wanted = {11, kParticle + 28, 7, kParticle + 936, kParticle + 948,
+                                            9};
+    GameBodyHooks hooks{};
+    hooks.hit = [](uint32_t shooter, uint32_t victim, uint32_t part) {
+        g_hit = {shooter, victim, part};
+    };
+    hooks.blasted = [](uint32_t particle, const float *, float radius) {
+        g_heard_blasts += particle == kParticle && radius == 4.5f ? 1 : 0;
+    };
+    for (const bool listening : {true, false}) {
+        game_set_body_hooks(listening ? hooks : GameBodyHooks{});
+        g_damage = {};
+        Guest guest;
+        guest.ctx.r[4] = _mm_cvtsi32_si128(static_cast<int>(kParticle));
+        game_promote_lookup(kExplosionTick)(g_ram, &guest.ctx, &guest.runtime);
+        assert(g_damage == wanted && g_radius == 4.5f);
+    }
+    assert(g_heard_blasts == 1);
+    game_set_body_hooks(hooks);
+    Guest guest;
+    guest.ctx.r[4] = _mm_cvtsi32_si128(0);
+    guest.ctx.r[5] = _mm_cvtsi32_si128(static_cast<int>(kCharacter));
+    guest.ctx.r[6] = _mm_cvtsi32_si128(3);
+    game_promote_lookup(kBodyPartHit)(g_ram, &guest.ctx, &guest.runtime);
+    assert((g_hit == std::array<uint32_t, 3>{0, kCharacter, 3}));
+    game_set_body_hooks({});
+    game_promote_clear();
+}
 } // namespace
 
 int main() {
@@ -831,6 +1048,13 @@ int main() {
         whole = a_blast_stays_whole(rate, true) && whole;
     }
     assert(whole);
+    a_shot_throws_the_dead();
+    a_death_follows_its_animation();
+    an_explosion_throws();
+    a_hit_flinches_the_living();
+    a_blend_replays();
+    the_weapon_rows_agree_with_their_bullets();
+    the_guest_is_heard();
     a_broken_character_is_left_alone();
     a_shared_matrix_moves_once();
     a_bot_killed_unshown_falls_whole();

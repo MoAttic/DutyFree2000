@@ -507,6 +507,21 @@ void reset_matrices(const Call &c, uint32_t first, int32_t count) {
 }
 } // namespace
 
+void Call::particleExplosionTick() {
+    // From an explosion particle: its radius, centre and the other arguments of its damage.
+    constexpr uint32_t kRadius = 12, kCentre = 28, kKind = 932, kFirst = 936, kSecond = 948,
+                       kSource = 960, kOwner = 964;
+    const uint32_t particle = arg(0);
+    const float radius = *memory<float>(particle + kRadius);
+    if (const auto blasted = g_body_hooks.blasted) {
+        blasted(particle, memory<float>(particle + kCentre, 3), radius);
+    }
+    ctx->f[kFpArg0] = radius;
+    nestedCall(game_symbol_address("explosionDamage"), 0,
+               {word(particle + kOwner), particle + kCentre, word(particle + kKind),
+                particle + kFirst, particle + kSecond, word(particle + kSource)});
+}
+
 /** Rebuilds the matrices of an object from its animation, or resets them when it has none. */
 void Call::animUpdate() {
     const uint32_t object = arg(0), model = word(object + kObjectModelOffset);

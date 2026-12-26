@@ -330,7 +330,8 @@ std::unique_ptr<match::Match> open_match(const Engine &engine, unsigned mode, ui
     setup.passphrase = engine.get(kNetPassphraseCvar);
     setup.seed = game_rng_shared()->seed;
     setup.rate = rate_of(audio_vblank_ns());
-    setup.rules = std::string(game_version()) + "|ragdoll " + engine.get(kRagdollCvar);
+    setup.rules = std::string(game_version()) + "|ragdoll " + engine.get(kRagdollCvar) +
+                  "|footik " + engine.get(kFootIkCvar);
     if (!mc_set_slots(false, false)) {
         throw std::runtime_error("Cannot take the memory cards out");
     }
@@ -420,14 +421,13 @@ void start(Engine &engine) {
     g_sim.local.table = MOTECH_TABLE_HEADER(MoTechController);
     g_sim.local.kind = MOTECH_CONTROLLER_LOCAL_HUMAN;
     g_sim.local.fill = fill_local;
+    const bool footik = number(engine, kFootIkCvar) != 0;
     if (number(engine, kRagdollCvar) != 0) {
         bodies::start(rate_of(audio_vblank_ns()));
+    } else if (footik) {
+        bodies::open(rate_of(audio_vblank_ns())); // the feet stand on its level
     }
-    if (number(engine, kFootIkCvar) != 0) {
-        if (number(engine, kNetModeCvar) != 0) {
-            throw std::runtime_error("g_footik needs net_mode 0, since the solver does not give "
-                                     "equal bits on every machine");
-        }
+    if (footik) {
         feet::start();
     }
     if (const unsigned mode = number(engine, kNetModeCvar); mode != 0) {

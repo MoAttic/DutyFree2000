@@ -49,6 +49,9 @@ void Call::StatsBodyPartHit() {
     auto from = arg(0) && arg(2) < kBodyPartLimit ? row(sword(arg(0))) : nullptr;
     auto to = arg(2) == kBodyPartHead ? row(sword(arg(1))) : nullptr;
     dfs_bodyHit(from, to, arg(2));
+    if (const auto hit = game_body_hooks().hit) {
+        hit(arg(0), arg(1), arg(2));
+    }
 }
 
 /** Records a kill for the killer, the victim and the gun used. */

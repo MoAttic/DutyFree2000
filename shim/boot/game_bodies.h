@@ -1,33 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The dead characters as MoTech ragdolls. A kill builds a ragdoll from the bones the guest
-// animates. While it lasts its pose goes into the bone matrices of that character right after the
-// guest rebuilt them, so the guest draws it like any other pose. Off, no guest byte changes.
+// The dead and the struck characters as MoTech ragdolls, through the MoTech character blend. A
+// kill builds a ragdoll from the bones the guest animates and drives it towards the running death
+// animation with falling strength, the struck limb first, while the weapon or an explosion throws
+// it. A hit that does not kill weakens the struck limb for a moment. The pose goes into the bone
+// matrices of that character right after the guest rebuilt them, so the guest draws it like any
+// other pose. Every value a tick decides is in the saved state. Off, no guest byte changes.
 #pragma once
 #include "sys/sys_motech.h"
 #include "sys/sys_state.h"
 #include <cstddef>
+#include <optional>
 
 extern "C" {
-#include <motech/physics.h>
+#include <motech/character_blend.h>
 }
 
 namespace dfs::bodies {
-/** The most dead characters that move at once. The oldest one gives way. */
+/** The most ragdolls at once. The oldest one gives way to a dead one. */
 inline constexpr size_t kMaxBodies = 14;
+/** The collision bits of the level. */
+inline constexpr uint16_t kWorldGroup = 1u << 0;
 
 /** The Physics plugin of the engine, which lives as long as the process. Throws when it cannot
  *  start. */
 const MoTechPhysicsApi &plugin();
-/** Opens a world at a tick rate and listens for kills. Throws when the world cannot open. */
+/** Opens a world at a tick rate that holds the level and listens for nothing. Throws when the
+ *  world cannot open. */
+void open(MoTechTickRate rate);
+/** Opens a world at a tick rate and listens for hits, kills and explosions. */
 void start(MoTechTickRate rate);
 /** Stops listening and frees the world. */
 void stop();
 /** Moves the ragdolls by one tick, after the guest ran its field. */
 void step();
+/** The world with the level of the guest standing in it, read once in each tick. Empty without a
+ *  world or without a readable level. */
+std::optional<MoTechCharacterWorld> ground();
 /** The ragdolls that move now. */
 size_t count();
-/** Tells whether a ragdoll moves an object. */
+/** Tells whether the ragdoll of a dead character moves an object. */
 bool moves(uint32_t object);
-/** Moves the world, the ragdolls and the poses they start from. */
+/** Moves the world, the ragdolls, their blends and the poses they start from. */
 void walk(guest::StateIo &io);
 } // namespace dfs::bodies

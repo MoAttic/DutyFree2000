@@ -133,6 +133,8 @@ emGetNextPos	em/em.c	0x002B6C20	0x002B3298	0x002B6F88	promoted
 StatsTick	game/stats.c	0x00220BA8	0x0021FE08	0x00220B98	promoted
 StatsKillMade	game/stats.c	0x00220BC8	0x0021FE28	0x00220BB8	promoted
 StatsBodyPartHit	game/stats.c	0x002211A8	0x00220408	0x00221198	promoted
+particleExplosionTick	fx/particle.c	0x0029D530	0x0029A3E8	0x0029D888	promoted
+explosionDamage	prop/prop.c	0x002751C0	0x00272200	0x002754F0	mapped
 StatsCalc	game/stats.c	0x00221468	0x002206C8	0x00221458	promoted
 StatsLifeReset	game/stats.c	0x00224428	0x00223658	0x00224418	promoted
 StatsAddToLife	game/stats.c	0x002244D0	0x00223700	0x002244C0	promoted

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Animation plugin of the engine, and the limbs it keeps above the floor. After the guest poses
-// a living character, a limb whose end sank below the floor of that character is bent until the end
-// lies on it. The solver gives no equal bits on two processors, so a network match refuses it. Off,
-// no guest byte changes.
+// The Animation plugin of the engine, and the feet of the living on the level. After the guest
+// poses a living character, each leg is bent through the MoTech character blend so that its foot
+// stands as high over the step or the slope below as the animation holds it over its own floor. The
+// solver gives equal bits on every processor. Off, no guest byte changes.
 #pragma once
 #include "sys/sys_motech.h"
 

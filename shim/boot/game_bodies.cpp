@@ -4,6 +4,7 @@
 // arithmetic and square roots are used here, so every machine of a match gets the same bits.
 #include "boot/game_bodies.h"
 #include "boot/game_figure.h"
+#include "boot/game_impulse.h"
 #include "boot/game_level.h"
 #include "ee/guest.h"
 #include "ee/guest_parts.h"
@@ -28,6 +29,10 @@ namespace {
 // ---- where the guest keeps a character, the same in all three editions
 /** From a character: its state, its prop, and the state that a dead one has. */
 constexpr uint32_t kCharacterState = 0xa9c, kCharacterProp = 3020;
+/** From a character: the number of the weapon it holds, which the kill statistics count. */
+constexpr uint32_t kCharacterWeapon = 260;
+/** The body part the guest names for a head. */
+constexpr uint32_t kHeadPart = 11;
 constexpr uint32_t kDeadState = 16;
 /** From a prop: its object. */
 constexpr uint32_t kPropObject = 32;
@@ -50,9 +55,9 @@ constexpr uint32_t kWorldBodies = static_cast<uint32_t>(kMaxBodies * kMaxBones +
 constexpr size_t kWorldStateBytes = size_t{1} << guest::kMebibyteShift;
 /** The guest thread steps the few ragdolls alone. More threads give equal bits and more waiting. */
 constexpr uint32_t kWorldThreads = 1;
-/** The collision bits of the level and of the limbs. A limb touches the level and the limbs of
- * other ragdolls. The engine keeps the bones of one ragdoll apart. */
-constexpr uint16_t kWorldGroup = 1u << 0, kLimbGroup = 1u << 1;
+/** The collision bits of the limbs. A limb touches the level and the limbs of other ragdolls. The
+ * engine keeps the bones of one ragdoll apart. */
+constexpr uint16_t kLimbGroup = 1u << 1;
 /** The farthest a body and an anchor may lie, on one axis, for the engine to hold them. */
 constexpr float kPlaceMost = 1.0e7f, kAnchorMost = 1.0e6f;
 /** Ticks a kill has to turn its character dead, and ticks an unseen pose is kept. */
@@ -60,6 +65,10 @@ constexpr uint32_t kDyingTicks = 60, kPoseTicks = 120;
 /** Ticks a pose stays where its character is. The guest gives no pose while a bot is not shown, and
  *  an older pose would start a ragdoll where the character no longer stands. */
 constexpr uint32_t kFreshTicks = 6;
+/** A death fades over 45 ticks and its struck limb over 8. A flinch lasts 18 ticks. */
+constexpr MoTechCharacterBlendConfig kBlend{45, 8, 18, 0.15f, 6.0f, 1.0f, 150.0f};
+/** A shot comes from this far above the feet of the shooter and may pass the body by this much. */
+constexpr float kEyeHeight = 1.3f, kPast = 0.5f;
 
 /** Places a pose that is given inside another one. */
 MoTechPose within(const MoTechPose &outer, const MoTechPose &inner) {
@@ -91,7 +100,20 @@ struct Body {
     uint32_t character = 0, prop = 0, object = 0, model = 0, age = 0;
     bool dead = false; // the guest has put the character into its dead state
     MoTechRagdollId ragdoll = 0;
-    std::vector<MoTechPose> bones; // each bone as its limb sees it
+    std::vector<MoTechPose> bones;     // each bone as its limb sees it
+    std::vector<MoTechPose> animation; // where the running animation puts each limb
+    std::vector<int32_t> parents;
+    std::vector<float> masses;
+    MoTechCharacterBlend blend{};
+    int32_t struck = -1; // the joint of the last hit
+    uint32_t part = 0;   // the body part of that hit
+    uint32_t since = 0;  // the ticks since that hit
+};
+/** An explosion that lives. Quiet counts the ticks since it was last heard. */
+struct Blast {
+    uint32_t particle = 0, quiet = 0;
+    MoTechVec3 centre{};
+    float radius = 0;
 };
 /** A level mesh the world holds. It lives as long as the world, since a saved state may name it. */
 struct Level {
@@ -105,7 +127,9 @@ struct Bodies {
     std::vector<Track> tracks;
     std::vector<Body> list;
     std::vector<Level> levels;
-    MoTechBodyId ground = 0; // the body of the level that stands, zero before the first kill
+    std::vector<Blast> blasts;
+    bool looked = false;     // the level was read in this tick
+    MoTechBodyId ground = 0; // the body of the level that stands, zero before it is first read
     uint32_t standing = 0;   // one more than the place of its mesh in levels
 };
 Bodies g_bodies;
@@ -346,11 +370,12 @@ void report_refusal(const std::vector<MoTechRagdollJoint> &joints, const std::ve
                    joints.size());
 }
 
-/** Creates the ragdoll of a character from its last two poses. A character whose shape the physics
- *  refuses dies the way the guest shows. */
-void raise(Body body, const Track &track, const Skeleton &skeleton) {
-    if (!stand_level()) {
-        return;
+/** Creates the ragdoll of a living character from its last two poses, and takes the place of the
+ *  oldest one when it may. A character whose shape the physics refuses moves the way the guest
+ *  shows, and so does one that gets no place. */
+Body *raise(Body body, const Track &track, const Skeleton &skeleton, bool may_evict) {
+    if (!stand_level() || (!may_evict && g_bodies.list.size() >= kMaxBodies)) {
+        return nullptr;
     }
     const std::vector<Limb> limbs = shape_limbs(skeleton, track.now);
     std::vector<std::string> names;
@@ -363,6 +388,12 @@ void raise(Body body, const Track &track, const Skeleton &skeleton) {
         before.push_back(within(track.before[i], seen_from(track.now[i], limbs[i].body)));
     }
     auto joints = join(skeleton, limbs, track.now, names);
+    body.animation = now;
+    for (const MoTechRagdollJoint &joint : joints) {
+        body.parents.push_back(joint.parent);
+        body.masses.push_back(joint.body.mass);
+    }
+    require(motech_character_blend_init(&body.blend, 1), "Cannot set up a blend");
     const MoTechRagdollEntry entry{before.data(), now.data(), now.size(), g_bodies.rate, kMaxSpin};
     int status = motech_ragdoll_enter(&entry, joints.data(), joints.size());
     if (status == MOTECH_OK) {
@@ -375,10 +406,10 @@ void raise(Body body, const Track &track, const Skeleton &skeleton) {
     }
     if (status == MOTECH_ERR_INVALID) {
         report_refusal(joints, limbs, entry);
-        return;
+        return nullptr;
     }
     require(status, "Cannot create a ragdoll");
-    g_bodies.list.push_back(std::move(body));
+    return &g_bodies.list.emplace_back(std::move(body));
 }
 
 /** Finds the poses of an object. */
@@ -432,22 +463,21 @@ std::optional<Track> posed_now(uint32_t object, const Affine &place, const Track
     return track;
 }
 
-/** Hears of a kill. A character without a fresh pose, as a bot that no viewport shows, is posed
- *  now. One that cannot be posed dies the way the guest shows. */
-void on_kill(uint32_t, uint32_t victim, const GamePose &pose) {
-    const auto prop = peek<uint32_t>(victim + kCharacterProp);
-    if (!prop) {
-        return;
-    }
-    const auto object = peek<uint32_t>(*prop + kPropObject);
-    if (!object) {
-        return;
-    }
-    const auto place = placement(*prop);
-    const bool moving = std::any_of(g_bodies.list.begin(), g_bodies.list.end(),
-                                    [&](const Body &b) { return b.character == victim; });
-    if (!place || moving) {
-        return;
+/** The ragdoll of a character, null when it has none. */
+Body *body_of(uint32_t character) {
+    const auto found = std::find_if(g_bodies.list.begin(), g_bodies.list.end(),
+                                    [&](const Body &b) { return b.character == character; });
+    return found == g_bodies.list.end() ? nullptr : &*found;
+}
+
+/** Makes the ragdoll of a character. A character without a fresh pose, as a bot that no viewport
+ *  shows, is posed now. Null when it cannot be posed or gets no ragdoll. */
+Body *embody(uint32_t character, const GamePose &pose, bool may_evict) {
+    const auto prop = peek<uint32_t>(character + kCharacterProp);
+    const auto object = prop ? peek<uint32_t>(*prop + kPropObject) : std::nullopt;
+    const auto place = object ? placement(*prop) : std::nullopt;
+    if (!place) {
+        return nullptr;
     }
     const Track *track = track_of(*object);
     std::optional<Track> made;
@@ -455,19 +485,208 @@ void on_kill(uint32_t, uint32_t victim, const GamePose &pose) {
         made = posed_now(*object, *place, track, pose);
         track = made ? &*made : nullptr;
     }
-    if (!track) {
-        return;
-    }
-    const auto skeleton = read_skeleton(track->model);
+    const auto skeleton = track ? read_skeleton(track->model) : std::nullopt;
     if (!skeleton || skeleton->bones.size() != track->now.size()) {
-        return;
+        return nullptr;
     }
     Body body;
-    body.character = victim;
+    body.character = character;
     body.prop = *prop;
     body.object = *object;
     body.model = track->model;
-    raise(std::move(body), *track, *skeleton);
+    return raise(std::move(body), *track, *skeleton, may_evict);
+}
+
+/** The body of one bone of a ragdoll. */
+MoTechBodyId bone_of(const Body &body, size_t index) {
+    MoTechBodyId id = 0;
+    const std::string name = "bone" + std::to_string(index);
+    require(plugin().ragdoll_bone(g_bodies.world, body.ragdoll, name.c_str(), &id),
+            "Cannot find a bone");
+    return id;
+}
+
+/** Where the limbs of a ragdoll are now. */
+std::vector<MoTechPose> limbs_of(const Body &body) {
+    std::vector<MoTechPose> limbs(body.bones.size());
+    require(plugin().ragdoll_pose(g_bodies.world, body.ragdoll, limbs.data(), limbs.size()),
+            "Cannot read a ragdoll");
+    return limbs;
+}
+
+/** The rig of a ragdoll. */
+MoTechCharacterRig rig_of(const Body &body) {
+    return {body.parents.data(), static_cast<uint32_t>(body.parents.size())};
+}
+
+/** Where a shot of a character starts. Empty for none. */
+std::optional<MoTechVec3> eye_of(uint32_t character) {
+    const auto prop = character ? peek<uint32_t>(character + kCharacterProp) : std::nullopt;
+    const auto place = prop ? placement(*prop) : std::nullopt;
+    if (!place) {
+        return {};
+    }
+    return motech_vec3_add(place->origin, motech_vec3(0, kEyeHeight, 0));
+}
+
+/** The row of the weapon a character holds. */
+std::optional<impulse::Weapon> weapon_of(uint32_t character) {
+    const auto number = character ? peek<int32_t>(character + kCharacterWeapon) : std::nullopt;
+    return number ? impulse::weapon(*number) : std::nullopt;
+}
+
+/** Shoots a ragdoll from a place, at its head or its first bone, and gives the joint struck. -1
+ *  when the shooter stands inside it. */
+int32_t shoot(const Body &body, MoTechVec3 from, uint32_t part, float magnitude) {
+    const std::vector<MoTechPose> limbs = limbs_of(body);
+    size_t aim = 0;
+    for (size_t i = 1; part == kHeadPart && i < limbs.size(); ++i) {
+        aim = limbs[i].position.y > limbs[aim].position.y ? i : aim;
+    }
+    const MoTechVec3 to = motech_vec3_sub(limbs[aim].position, from);
+    const float far = motech_vec3_length(to);
+    if (!(far > kStraightest && far <= kPlaceMost)) {
+        return -1;
+    }
+    const MoTechRay ray{from, motech_vec3_scale(to, 1.0f / far), far + kPast, kLimbGroup};
+    MoTechRayHit hit{};
+    const int status = plugin().raycast(g_bodies.world, &ray, &hit);
+    require(status, "Cannot aim a shot");
+    const bool own = status > 0 && hit.ragdoll == body.ragdoll;
+    if (magnitude > 0 && own) {
+        require(motech_physics_hit_impulse(&plugin(), g_bodies.world, &ray, magnitude, &hit),
+                "Cannot push a limb");
+    } else if (magnitude > 0) {
+        // Something else is in the way of the ray, and the guest says the shot landed here.
+        require(plugin().body_impulse(g_bodies.world, bone_of(body, aim),
+                                      motech_vec3_scale(ray.direction, magnitude), nullptr),
+                "Cannot push a limb");
+    }
+    return own ? hit.joint : static_cast<int32_t>(aim);
+}
+
+/** Gives the whole of a ragdoll a speed away from a place, a share of it upwards. */
+void shove(const Body &body, MoTechVec3 from, float speed, float lift) {
+    const MoTechVec3 to = motech_vec3_sub(limbs_of(body)[0].position, from);
+    const MoTechVec3 flat = motech_vec3(to.x, 0, to.z);
+    const float far = motech_vec3_length(flat);
+    if (!(speed > 0 && far > kStraightest && far <= kPlaceMost)) {
+        return;
+    }
+    const MoTechVec3 way = motech_vec3_normalize(
+        motech_vec3_add(motech_vec3_scale(flat, 1.0f / far), motech_vec3(0, lift, 0)));
+    for (size_t i = 0; i < body.masses.size(); ++i) {
+        require(plugin().body_impulse(g_bodies.world, bone_of(body, i),
+                                      motech_vec3_scale(way, speed * body.masses[i]), nullptr),
+                "Cannot push a body");
+    }
+}
+
+/** How far a blast throws. */
+float reach_of(const Blast &blast) {
+    return std::clamp(blast.radius * impulse::kBlastReach, impulse::kBlastNearest,
+                      impulse::kBlastFarthest);
+}
+
+/** Throws every bone of a ragdoll away from a blast that reaches it. */
+void launch(const Body &body, const Blast &blast, float strength) {
+    std::vector<MoTechBodyId> bones;
+    for (size_t i = 0; i < body.masses.size(); ++i) {
+        bones.push_back(bone_of(body, i));
+    }
+    const MoTechBlast push{blast.centre, motech_vec3(0, 1, 0), reach_of(blast),
+                           strength,     impulse::kBlastLift,  impulse::kBlastMost};
+    require(
+        motech_physics_blast_impulse(&plugin(), g_bodies.world, &push, bones.data(), bones.size()),
+        "Cannot throw a body");
+}
+
+/** The living explosion that a place lies in, null for none. */
+const Blast *blast_at(MoTechVec3 place) {
+    for (const Blast &blast : g_bodies.blasts) {
+        if (motech_vec3_length(motech_vec3_sub(place, blast.centre)) < reach_of(blast)) {
+            return &blast;
+        }
+    }
+    return nullptr;
+}
+
+/** Hears of a kill. An explosion that reaches the dead throws it, and a shot pushes it with the
+ *  weapon of its killer. */
+void on_kill(uint32_t killer, uint32_t victim, const GamePose &pose) {
+    Body *body = body_of(victim);
+    if (body && body->blend.phase != MOTECH_CHARACTER_ALIVE) {
+        return;
+    }
+    if (!body) {
+        body = embody(victim, pose, true);
+    }
+    if (!body) {
+        return;
+    }
+    const auto weapon = killer != victim ? weapon_of(killer) : std::nullopt;
+    const auto from = killer != victim ? eye_of(killer) : std::nullopt;
+    int32_t joint = body->since == 0 ? body->struck : -1; // the hit of this kill came first
+    if (const Blast *blast = blast_at(limbs_of(*body)[0].position)) {
+        launch(*body, *blast, weapon && weapon->blast > 0 ? weapon->blast : impulse::kWorldBlast);
+    } else if (weapon && from) {
+        if (joint < 0) {
+            joint = shoot(*body, *from, body->since == 0 ? body->part : 0, weapon->limb);
+        }
+        shove(*body, *from, weapon->speed, weapon->lift);
+    }
+    const MoTechCharacterRig rig = rig_of(*body);
+    require(motech_character_blend_kill(&body->blend, &rig, joint), "Cannot start a death");
+    body->age = 0;
+}
+
+/** Hears of a hit. The struck limb is pushed and goes weak for a moment. A hit that kills has its
+ *  kill to say the rest, and the dead are left to their death. */
+void on_hit(uint32_t shooter, uint32_t victim, uint32_t part) {
+    const auto weapon = shooter != victim ? weapon_of(shooter) : std::nullopt;
+    const auto from = shooter != victim ? eye_of(shooter) : std::nullopt;
+    const auto state = peek<uint32_t>(victim + kCharacterState);
+    if (!weapon || !from || weapon->limb <= 0 || !state || *state == kDeadState) {
+        return;
+    }
+    Body *body = body_of(victim);
+    if (body && body->blend.phase != MOTECH_CHARACTER_ALIVE) {
+        return;
+    }
+    if (!body) {
+        body = embody(victim, {}, false);
+    }
+    if (!body) {
+        return;
+    }
+    const int32_t joint = shoot(*body, *from, part, weapon->limb);
+    if (joint < 0) {
+        return;
+    }
+    const MoTechCharacterRig rig = rig_of(*body);
+    require(motech_character_blend_hit(&body->blend, &rig, &kBlend, joint),
+            "Cannot start a flinch");
+    body->struck = joint;
+    body->part = part;
+    body->since = 0;
+}
+
+/** Hears of an explosion in every tick it lives. A new one throws the ragdolls that lie there. */
+void on_blast(uint32_t particle, const float *centre, float radius) {
+    const Blast heard{particle, 0, motech_vec3(centre[0], centre[1], centre[2]), radius};
+    if (!within_reach(heard.centre, kPlaceMost) || !(radius > 0 && radius <= kPlaceMost)) {
+        return;
+    }
+    const auto known = std::find_if(g_bodies.blasts.begin(), g_bodies.blasts.end(),
+                                    [&](const Blast &b) { return b.particle == particle; });
+    if (known != g_bodies.blasts.end()) {
+        *known = heard;
+        return;
+    }
+    g_bodies.blasts.push_back(heard);
+    for (const Body &body : g_bodies.list) {
+        launch(body, heard, impulse::kWorldBlast);
+    }
 }
 
 /** Notes the pose of a living character. */
@@ -499,36 +718,76 @@ void on_moved(uint32_t object, uint32_t prop) {
     }
 }
 
-/** Writes the pose of a ragdoll over the pose the guest just made. */
-void lay(const Body &body) {
-    const auto place = placement(body.prop);
-    const auto back = place ? inverse(*place) : std::nullopt;
-    const auto skeleton = read_skeleton(body.model);
-    if (!back || !skeleton || skeleton->bones.size() != body.bones.size()) {
+/** The blend of a ragdoll with the pose of its animation. */
+MoTechCharacterFrame frame_of(const Body &body, const MoTechCharacterRig &rig) {
+    MoTechBodyId root = 0;
+    if (body.blend.phase == MOTECH_CHARACTER_ALIVE) {
+        root = bone_of(body, 0);
+    }
+    return {&rig, &kBlend, &body.blend, body.animation.data(), root};
+}
+
+/** Writes the blend of a ragdoll over the pose the guest just made. A dead character takes the
+ *  ragdoll, and a living one only where a limb is weak. */
+void lay(const Body &body, const Skeleton &skeleton, const Affine &place) {
+    const auto back = inverse(place);
+    if (!back) {
         return;
     }
-    std::vector<MoTechPose> limbs(body.bones.size());
-    require(plugin().ragdoll_pose(g_bodies.world, body.ragdoll, limbs.data(), limbs.size()),
-            "Cannot read a ragdoll");
-    std::vector<std::optional<Affine>> places;
+    const std::vector<MoTechPose> limbs = limbs_of(body);
+    std::vector<MoTechPose> drawn(limbs.size());
+    std::vector<float> strengths(limbs.size());
+    const MoTechCharacterRig rig = rig_of(body);
+    const MoTechCharacterFrame frame = frame_of(body, rig);
+    require(motech_character_blend_pose(&frame, limbs.data(), drawn.data()), "Cannot blend");
+    require(motech_character_blend_strengths(&frame, strengths.data()), "Cannot blend");
+    std::vector<std::optional<Affine>> places(limbs.size());
     for (size_t i = 0; i < limbs.size(); ++i) {
-        places.emplace_back(then(matrix_of(within(limbs[i], body.bones[i])), *back));
+        if (body.blend.phase == MOTECH_CHARACTER_DEAD || strengths[i] < 1) {
+            places[i] = then(matrix_of(within(drawn[i], body.bones[i])), *back);
+        }
     }
-    move_bones(body.object, *skeleton, places);
+    move_bones(body.object, skeleton, places);
+}
+
+/** Takes the pose the guest just made as the target of a ragdoll, and draws the blend over it. */
+void blend_over(Body &body) {
+    const auto place = placement(body.prop);
+    const auto skeleton = read_skeleton(body.model);
+    if (!place || !skeleton || skeleton->bones.size() != body.bones.size()) {
+        return;
+    }
+    const std::vector<MoTechPose> poses = level_poses(body.object, *skeleton, *place);
+    if (poses.size() == body.bones.size()) {
+        const MoTechPose origin{{0, 0, 0}, motech_quat_identity()};
+        for (size_t i = 0; i < poses.size(); ++i) {
+            body.animation[i] = within(poses[i], seen_from(body.bones[i], origin));
+        }
+    }
+    lay(body, *skeleton, *place);
 }
 
 /** Hears that the guest rebuilt the matrices of a character. */
 void on_pose(uint32_t object, uint32_t prop) {
     const auto body = std::find_if(g_bodies.list.begin(), g_bodies.list.end(),
                                    [&](const Body &b) { return b.object == object; });
-    if (body != g_bodies.list.end()) {
-        lay(*body);
-    } else {
+    if (body == g_bodies.list.end() || body->blend.phase == MOTECH_CHARACTER_ALIVE) {
         follow(object, prop);
+    }
+    if (body != g_bodies.list.end()) {
+        blend_over(*body);
     }
 }
 
-/** Tells whether a ragdoll lost its character: it lives again, or the level took its parts away. */
+/** Tells whether a blend still wants its ragdoll this tick. */
+bool is_active(const Body &body) {
+    const int status = motech_character_blend_active(&body.blend, &kBlend);
+    require(status, "Cannot blend");
+    return status > 0;
+}
+
+/** Tells whether a ragdoll lost its character: it lives again, or the level took its parts away.
+ *  A living character keeps its ragdoll as long as its flinch lasts. */
 bool ended(Body &body) {
     const auto state = peek<uint32_t>(body.character + kCharacterState);
     const auto prop = peek<uint32_t>(body.character + kCharacterProp);
@@ -537,9 +796,21 @@ bool ended(Body &body) {
     if (!state || prop != body.prop || object != body.object || model != body.model) {
         return true;
     }
+    ++body.since;
+    if (body.blend.phase == MOTECH_CHARACTER_ALIVE) {
+        return !is_active(body);
+    }
     body.dead = body.dead || *state == kDeadState;
     ++body.age;
     return body.dead ? *state != kDeadState : body.age > kDyingTicks;
+}
+
+/** Drives a ragdoll towards its animation, as strongly as its blend says. */
+void drive(const Body &body) {
+    const MoTechCharacterRig rig = rig_of(body);
+    const MoTechCharacterFrame frame = frame_of(body, rig);
+    const MoTechCharacterWorld world{&plugin(), g_bodies.world};
+    require(motech_character_blend_apply(&frame, &world, body.ragdoll), "Cannot drive a ragdoll");
 }
 
 /** Moves one pose. */
@@ -568,6 +839,20 @@ void walk_world(guest::StateIo &io) {
                 "Cannot load the bodies");
     }
 }
+
+/** Moves one ragdoll and its blend. */
+void walk_body(guest::StateIo &io, Body &b) {
+    guest::fields(io, b.character, b.prop, b.object, b.model, b.age, b.dead, b.ragdoll, b.struck,
+                  b.part, b.since, b.blend.enabled, b.blend.phase, b.blend.dead_ticks,
+                  b.blend.struck);
+    for (uint32_t &left : b.blend.flinch) {
+        io.value(left);
+    }
+    guest::walk_list(io, b.bones, walk_pose);
+    guest::walk_list(io, b.animation, walk_pose);
+    guest::walk_list(io, b.parents, [](guest::StateIo &at, int32_t &v) { at.value(v); });
+    guest::walk_list(io, b.masses, [](guest::StateIo &at, float &v) { at.value(v); });
+}
 } // namespace
 
 const MoTechPhysicsApi &plugin() {
@@ -579,7 +864,7 @@ const MoTechPhysicsApi &plugin() {
     return *motech_jolt_api(jolt);
 }
 
-void start(MoTechTickRate rate) {
+void open(MoTechTickRate rate) {
     stop();
     MoTechPhysicsConfig config{};
     config.table = MOTECH_TABLE_HEADER(MoTechPhysicsConfig);
@@ -597,7 +882,25 @@ void start(MoTechTickRate rate) {
     require(plugin().world_create(plugin().self, &config, &g_bodies.world),
             "Cannot open the world");
     g_bodies.rate = rate;
-    game_set_body_hooks({on_kill, on_pose, on_moved});
+}
+
+void start(MoTechTickRate rate) {
+    open(rate);
+    game_set_body_hooks({on_kill, on_pose, on_moved, on_hit, on_blast});
+}
+
+std::optional<MoTechCharacterWorld> ground() {
+    if (!g_bodies.world) {
+        return {};
+    }
+    if (!g_bodies.looked) {
+        g_bodies.looked = true;
+        (void)stand_level();
+    }
+    if (g_bodies.ground == 0) {
+        return {};
+    }
+    return MoTechCharacterWorld{&plugin(), g_bodies.world};
 }
 
 void stop() {
@@ -621,7 +924,15 @@ void step() {
         ++t.idle;
         return ++t.quiet > kPoseTicks;
     });
+    std::erase_if(g_bodies.blasts, [](Blast &b) { return ++b.quiet > 1; });
+    g_bodies.looked = false;
+    for (const Body &body : g_bodies.list) {
+        drive(body);
+    }
     require(plugin().step(g_bodies.world), "Cannot step the bodies");
+    for (Body &body : g_bodies.list) {
+        require(motech_character_blend_step(&body.blend, &kBlend), "Cannot blend");
+    }
 }
 
 size_t count() {
@@ -629,8 +940,9 @@ size_t count() {
 }
 
 bool moves(uint32_t object) {
-    return std::any_of(g_bodies.list.begin(), g_bodies.list.end(),
-                       [&](const Body &b) { return b.object == object; });
+    return std::any_of(g_bodies.list.begin(), g_bodies.list.end(), [&](const Body &b) {
+        return b.object == object && b.blend.phase == MOTECH_CHARACTER_DEAD;
+    });
 }
 
 void walk(guest::StateIo &io) {
@@ -651,10 +963,13 @@ void walk(guest::StateIo &io) {
         guest::walk_list(at, t.before, walk_pose);
         guest::walk_list(at, t.now, walk_pose);
     });
-    guest::walk_list(io, g_bodies.list, [](guest::StateIo &at, Body &b) {
-        guest::fields(at, b.character, b.prop, b.object, b.model, b.age, b.dead, b.ragdoll);
-        guest::walk_list(at, b.bones, walk_pose);
+    guest::walk_list(io, g_bodies.list, walk_body);
+    guest::walk_list(io, g_bodies.blasts, [](guest::StateIo &at, Blast &b) {
+        guest::fields(at, b.particle, b.quiet, b.centre.x, b.centre.y, b.centre.z, b.radius);
     });
+    if (io.loading()) {
+        g_bodies.looked = false;
+    }
 }
 } // namespace dfs::bodies
 
