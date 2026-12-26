@@ -683,6 +683,18 @@ void a_body_falls_down_stairs() {
     bodies::stop();
 }
 
+/** A foot that stands just over the floor makes a very short limb, and the ragdoll still starts. */
+void a_foot_on_the_floor_still_falls() {
+    stand_facing_z();
+    // The lowest bones of the person stand half a meter up, so this floor is just under them.
+    level::lay({level::flat(-40, 60, -54, 46, kFloor + 0.47f)});
+    bodies::start(kRate);
+    walk_and_die(0);
+    assert(bodies::count() == 1);
+    bodies::step();
+    bodies::stop();
+}
+
 /** How far along z the bones of a body thrown forward ever get, with a wall ahead or none. */
 float reach_of_a_throw(bool walled) {
     constexpr float kWallZ = -3.2f;
@@ -825,6 +837,7 @@ int main() {
     a_bone_out_of_reach_is_named();
     a_shapeless_bone_is_refused();
     a_refused_creation_is_skipped();
+    a_foot_on_the_floor_still_falls();
     a_body_lies_on_a_slope();
     a_body_falls_down_stairs();
     a_body_stops_at_a_wall();

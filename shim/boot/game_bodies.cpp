@@ -35,6 +35,9 @@ constexpr uint32_t kPropObject = 32;
 // ---- how a limb is shaped, in meters, kilograms and radians
 constexpr float kThinnest = 0.04f, kThickest = 0.14f, kThickness = 0.25f;
 constexpr float kShortest = 0.05f, kLeafShare = 0.5f, kLoneLimb = 0.2f, kStraightest = 0.01f;
+/** Half the straight part of the shortest capsule, which is the least the engine takes of a bone.
+ */
+constexpr float kLeastHalf = 0.02f;
 constexpr float kDensity = 1000.0f, kLightest = 0.5f, kHeaviest = 25.0f;
 constexpr float kPi = 3.14159265358979f, kHalf = 0.5f;
 constexpr float kSwing = 0.7f, kTwist = 0.35f, kJointFriction = 2.0f;
@@ -199,7 +202,7 @@ MoTechBodyDesc describe(const Limb &limb) {
     MoTechBodyDesc desc{};
     desc.shape = MOTECH_SHAPE_CAPSULE;
     desc.motion = MOTECH_MOTION_FREE;
-    desc.size = {radius, std::max(limb.length * kHalf - radius, kStraightest), 0};
+    desc.size = {radius, std::max(limb.length * kHalf - radius, kLeastHalf), 0};
     desc.position = limb.body.position;
     desc.rotation = limb.body.rotation;
     desc.mass = std::clamp(kDensity * kPi * radius * radius * limb.length, kLightest, kHeaviest);
