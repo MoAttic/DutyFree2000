@@ -303,17 +303,22 @@ static void nap() {
 }
 
 /** See the header: a coarse sleep then naps up to the deadline. */
-void sleep_until(uint64_t deadline_ns) {
-    const uint64_t now = monotonic_ns();
+void wait_until(uint64_t deadline_ns, const HostWait &host) {
+    const uint64_t now = host.now();
     if (now >= deadline_ns) {
         return;
     }
     if (const uint64_t coarse = coarse_sleep_ns(deadline_ns - now)) {
-        coarse_sleep(coarse);
+        host.sleep(coarse);
     }
-    while (monotonic_ns() < deadline_ns) {
-        nap();
+    while (host.now() < deadline_ns) {
+        host.nap();
     }
+}
+
+/** See the header: the wait on the clock of this machine. */
+void sleep_until(uint64_t deadline_ns) {
+    wait_until(deadline_ns, {monotonic_ns, coarse_sleep, nap});
 }
 
 /** See the header: a wait relative to now. */

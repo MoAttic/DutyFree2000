@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Tests of the display decode of the GS for the modes the game uses, with the register values the
-// game writes, and of the field the bridge shows for them. With a capture folder on the command
-// line the run saves frames the way the real binary does, and the capture test reads them back.
+// game writes, and of the field the bridge shows for them.
 #include "dfs_check.h"
-#include "fakes/fake_diagnostics.h"
 #include "fakes/fake_gpu.h"
 #include "gs/gs_queue.h"
 #include "gs/gs_state.h"
@@ -46,12 +44,10 @@ static constexpr uint64_t kDispfb16 = 0x11400;
 static constexpr uint64_t kLowPage = 0x00, kHighPage = 0x28, kGradientPage = 0x60;
 // The rows of the frame the gradient fills, and the width of the game frame.
 static constexpr int kGameWidth = 640, kGameRows = 448;
-// The rows of the gradient a unit run draws. A run that saves frames draws every row.
+// The rows of the gradient the test draws.
 static constexpr int kGradientUnitRows = 16;
-static int g_gradient_rows = kGradientUnitRows;
 
-// The device that serves the lists the bridge queues. The fake keeps the unit run free of pixels
-// and the soft device draws them when the run saves frames.
+// The device that serves the lists the bridge queues. The fake keeps the unit run free of pixels.
 static dfs::test::FakeGpu g_fake;
 static sys::HeadlessPresenter g_screen;
 static const MoTechGpuApi *g_device = &g_fake.api();
@@ -69,19 +65,6 @@ static void reg(int id, uint64_t val) {
 
 static uint32_t expand5(uint32_t v) {
     return (v << 3) | (v >> 2);
-}
-
-// With a capture folder, a capture interval and a capture count on the command line the run saves
-// frames the way the real binary does, and the capture test reads them back.
-static void configure_capture(int argc, char **argv) {
-    if (argc != 4)
-        return;
-    test_disarm(); // saving the frames costs more than the unit budget, so the capture test owns it
-    auto &diag = dfs::sys::fake_diagnostics();
-    diag.capture_dir = argv[1];
-    diag.capture_every = static_cast<uint32_t>(std::strtoul(argv[2], nullptr, 10));
-    diag.capture_max = static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 10));
-    g_gradient_rows = kGameRows;
 }
 
 // Fills one frame buffer with a flat color through one sprite, the way the game clears a field.
@@ -102,7 +85,7 @@ static void draw_gradient() {
     reg(R_ZBUF_1, 1ull << 32);
     reg(R_XYOFFSET_1, 0);
     reg(R_PRIM, 6);
-    for (int y = 0; y < g_gradient_rows; ++y) {
+    for (int y = 0; y < kGradientUnitRows; ++y) {
         reg(R_RGBAQ, 0x80000000u | (expand5(uint32_t(y) & 31) << 16));
         reg(R_XYZ2, uint64_t(y) << 20);
         reg(R_XYZ2, (uint64_t(kGameWidth) << 4) | (uint64_t(y + 1) << 20));
@@ -185,7 +168,6 @@ static void game_fields() {
 }
 
 static int test_main(int argc, char **argv) {
-    configure_capture(argc, argv);
     sys::set_gpu_wait_hook(serve_device);
     gs_init();
     if (argc == 2 && std::string_view(argv[1]) == "sizes") {

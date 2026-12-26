@@ -66,13 +66,16 @@ target_compile_options(audio_path_test PRIVATE -UNDEBUG)
 target_link_libraries(audio_path_test PRIVATE dfs_client)
 add_test(NAME audio_path COMMAND audio_path_test)
 if(NOT ANDROID)
-  # The real output backend against the dummy device of SDL.
-  add_executable(audio_output_test tests/audio_output_test.cpp)
+  # The output backend of the desktop against a faked SDL, so it links no SDL.
+  add_executable(audio_output_test tests/audio_output_test.cpp code/sys/sys_audio.cpp)
   dfs_house(audio_output_test)
   target_compile_options(audio_output_test PRIVATE -UNDEBUG)
-  target_link_libraries(audio_output_test PRIVATE dfs_sys)
+  target_compile_definitions(audio_output_test PRIVATE TS_WITH_SDL)
+  target_include_directories(audio_output_test PRIVATE code
+    "$<TARGET_PROPERTY:SDL3::Headers,INTERFACE_INCLUDE_DIRECTORIES>"
+    "$<TARGET_PROPERTY:shimmy_runtime,INTERFACE_INCLUDE_DIRECTORIES>")
+  target_link_libraries(audio_output_test PRIVATE motech_audio motech_core)
   add_test(NAME audio_output COMMAND audio_output_test)
-  set_tests_properties(audio_output PROPERTIES ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
 endif()
 target_link_libraries(core_test PRIVATE dfs_qcommon)
 target_link_libraries(core_files_test PRIVATE dfs_qcommon)
@@ -258,13 +261,19 @@ if(NOT WIN32)
   target_link_libraries(disc_run_test PRIVATE dfs_qcommon)
   add_test(NAME disc_run COMMAND disc_run_test)
 endif()
-# The profile of a run in a build with the profiler, and its absence in every other build.
+# Nothing of the profiler reaches a build without it.
 add_executable(profiler_test tests/profiler_test.cpp)
 dfs_house(profiler_test)
 target_compile_options(profiler_test PRIVATE -UNDEBUG)
-target_link_libraries(profiler_test PRIVATE dfs_qcommon dfs_sys)
-dfs_profile_map(profiler_test)
+target_link_libraries(profiler_test PRIVATE dfs_sys)
 add_test(NAME profiler COMMAND profiler_test)
+# The profile session builds with the profiler seam in, against a faked profiler.
+add_executable(profile_session_test tests/profile_session_test.cpp code/sys/sys_telemetry.cpp)
+dfs_house(profile_session_test)
+target_compile_options(profile_session_test PRIVATE -UNDEBUG -UMOTECH_PROFILE -DMOTECH_PROFILE=1)
+target_include_directories(profile_session_test PRIVATE "${DF_MOTECH_TREE}/plugins/profiler/include")
+target_link_libraries(profile_session_test PRIVATE dfs_sys)
+add_test(NAME profile_session COMMAND profile_session_test)
 # A raster test with many cases runs as several unit tests, each taking an index and a count and
 # running its share of the cases inside the budget.
 set(dfs_case_groups world_mesh=3)
@@ -302,7 +311,9 @@ target_compile_options(gs_queue_test PRIVATE -UNDEBUG)
 target_include_directories(gs_queue_test PRIVATE shim)
 target_link_libraries(gs_queue_test PRIVATE Threads::Threads motech_prompt dfs_report)
 add_test(NAME gs_queue COMMAND gs_queue_test)
-dfs_tool_test(capture $<TARGET_FILE:display_test>)
+dfs_adapter_test(capture dfs_renderer)
+target_link_libraries(capture_test PRIVATE dfs_sys ZLIB::ZLIB)
+add_test(NAME capture COMMAND capture_test)
 
 dfs_adapter_test(feet dfs_shim)
 target_link_libraries(feet_test PRIVATE motech_conformance)
@@ -412,16 +423,16 @@ endif()
 # child process or the real binary, carries the label harness and stays out of the unit gate.
 set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
-  generated_branch installer packaging capture standalone_launch standalone_extract frame_timing
-  core_files diagnostics audio_path audio_output mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
-  window_input r5900_interp guest_state guest_rollback bodies gpu_cost gpu_gl profiler demo
+  generated_branch installer packaging standalone_launch standalone_extract frame_timing
+  core_files diagnostics audio_path mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
+  window_input r5900_interp guest_state guest_rollback bodies gpu_cost gpu_gl demo
   disc_run)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
 set(dfs_without_fake_diagnostics
   diagnostics frame_timing repo_hygiene check_promoted port promoted_manifest recomp ui_extract
-  vu1_gen setup_version installer packaging capture standalone_launch gpu_cost
+  vu1_gen setup_version installer packaging standalone_launch gpu_cost
   disc_run)
 set(dfs_faked_targets)
 foreach(test IN LISTS dfs_all_tests)

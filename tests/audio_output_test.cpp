@@ -1,35 +1,135 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The real output backend of the desktop against the dummy device of SDL: the listed devices,
-// open, mute, a change of the buffer mode, speakers and spatial audio while sound plays, the
-// refused configs, and the MoTech output stage that the mix passes.
+// The output backend of the desktop against a faked SDL: the listed devices, open, mute, a change of
+// the buffer mode, speakers and spatial audio while sound plays, a lost device, the refused configs,
+// and the MoTech output stage that the mix passes. No sound system, thread or wait.
 #include "dfs_check.h"
 #include "sys/sys_audio_output.h"
+#include "sys/sys_internal.h"
 #include "sys/sys_public.h"
+#include <SDL3/SDL.h>
+#include <algorithm>
 #include <array>
-#include <atomic>
 #include <cassert>
-#include <chrono>
+#include <cstdlib>
 #include <cstring>
-#include <thread>
+#include <string>
+#include <vector>
 
 namespace {
-std::atomic<int> pulls{0};
+/** One device of the faked system. */
+struct FakeDevice {
+    SDL_AudioDeviceID id;
+    const char *name;
+    int channels;
+};
 
-/** Hands the device silence and counts the pull. */
+/** The whole faked sound system and what was asked of it. */
+struct FakeSdl {
+    std::vector<FakeDevice> devices{{11, "Speakers", 2}, {12, "Speakers", 6}, {13, "", 2}};
+    bool window = false;
+    int audio_refs = 0;
+    int opens = 0;
+    int refuse_opens = 0;
+    bool refuse_resume = false;
+    bool live = false;
+    SDL_AudioDeviceID asked = 0;
+    SDL_AudioSpec spec{};
+    std::string block;
+    SDL_AudioStreamCallback callback = nullptr;
+    void *user = nullptr;
+    std::vector<int16_t> heard;
+};
+FakeSdl g_sdl;
+int g_stream_tag = 0;
+int g_pulls = 0;
+
+/** Hands the device a steady level and counts the pull. */
 void pull(int16_t *out, size_t frames) {
-    std::memset(out, 0, frames * 2 * sizeof(int16_t));
-    ++pulls;
+    std::fill_n(out, frames * 2, int16_t{1000});
+    ++g_pulls;
 }
 
-/** True once the device asked for sound again, within two seconds. */
-bool plays() {
-    const int before = pulls.load();
-    for (int wait = 0; wait < 200 && pulls.load() == before; ++wait) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+/** Lets the faked device ask for some bytes, as its thread would. */
+void device_asks(int bytes) {
+    g_sdl.heard.clear();
+    g_pulls = 0;
+    assert(g_sdl.live);
+    g_sdl.callback(g_sdl.user, reinterpret_cast<SDL_AudioStream *>(&g_stream_tag), bytes, bytes);
+}
+
+void devices_changed(SDL_EventType type, SDL_AudioDeviceID which) {
+    SDL_Event event{};
+    event.type = type;
+    event.adevice.which = which;
+    dfs::sys::audio_event(event);
+}
+} // namespace
+
+SDL_InitFlags SDL_WasInit(SDL_InitFlags) {
+    return (g_sdl.window ? SDL_INIT_VIDEO : 0) | (g_sdl.audio_refs > 0 ? SDL_INIT_AUDIO : 0);
+}
+bool SDL_InitSubSystem(SDL_InitFlags) {
+    ++g_sdl.audio_refs;
+    return true;
+}
+void SDL_QuitSubSystem(SDL_InitFlags) {
+    --g_sdl.audio_refs;
+}
+bool SDL_GetAudioDeviceFormat(SDL_AudioDeviceID id, SDL_AudioSpec *spec, int *) {
+    spec->channels = 2;
+    for (const FakeDevice &device : g_sdl.devices)
+        if (device.id == id)
+            spec->channels = device.channels;
+    return true;
+}
+SDL_AudioDeviceID *SDL_GetAudioPlaybackDevices(int *count) {
+    *count = int(g_sdl.devices.size());
+    auto *ids = static_cast<SDL_AudioDeviceID *>(
+        std::malloc(g_sdl.devices.size() * sizeof(SDL_AudioDeviceID)));
+    for (size_t i = 0; i < g_sdl.devices.size(); ++i)
+        ids[i] = g_sdl.devices[i].id;
+    return ids;
+}
+const char *SDL_GetAudioDeviceName(SDL_AudioDeviceID id) {
+    for (const FakeDevice &device : g_sdl.devices)
+        if (device.id == id)
+            return device.name;
+    return nullptr;
+}
+void SDL_free(void *memory) {
+    std::free(memory);
+}
+bool SDL_SetHint(const char *, const char *value) {
+    g_sdl.block = value;
+    return true;
+}
+SDL_AudioStream *SDL_OpenAudioDeviceStream(SDL_AudioDeviceID id, const SDL_AudioSpec *spec,
+                                           SDL_AudioStreamCallback callback, void *user) {
+    if (g_sdl.refuse_opens > 0) {
+        --g_sdl.refuse_opens;
+        return nullptr;
     }
-    return pulls.load() != before;
+    ++g_sdl.opens;
+    g_sdl.live = true;
+    g_sdl.asked = id;
+    g_sdl.spec = *spec;
+    g_sdl.callback = callback;
+    g_sdl.user = user;
+    return reinterpret_cast<SDL_AudioStream *>(&g_stream_tag);
+}
+bool SDL_ResumeAudioStreamDevice(SDL_AudioStream *) {
+    return !g_sdl.refuse_resume;
+}
+void SDL_DestroyAudioStream(SDL_AudioStream *) {
+    g_sdl.live = false;
+}
+bool SDL_PutAudioStreamData(SDL_AudioStream *, const void *data, int bytes) {
+    const auto *samples = static_cast<const int16_t *>(data);
+    g_sdl.heard.insert(g_sdl.heard.end(), samples, samples + bytes / 2);
+    return true;
 }
 
+namespace {
 /** Which layout the stage takes, and which configs a device of so many channels refuses. */
 void layouts_follow_the_config() {
     using dfs::sys::audio_config_status;
@@ -77,41 +177,63 @@ void stage_shapes_the_mix() {
     assert(stage.channels() == 0);
 }
 
-/** Runs every check of the backend. */
-int test_main() {
-    layouts_follow_the_config();
-    stage_shapes_the_mix();
-    const MoTechAudioOutputApi &out = dfs::sys::audio_output();
-    assert(out.device_count(out.self) >= 1);
+/** A process without a window or an open output lists the default alone and starts nothing. */
+void the_boot_starts_no_sound_system(const MoTechAudioOutputApi &out) {
+    assert(out.device_count(out.self) == 1 && g_sdl.audio_refs == 0);
     assert(std::strcmp(out.device_key(out.self, 0), "default") == 0);
     assert(std::strcmp(out.device_label(out.self, 0), "System default") == 0);
-    assert((out.speaker_layouts(out.self) & (1u << MOTECH_SPEAKERS_HEADPHONES)) != 0);
+    assert(out.device_key(out.self, 1) == nullptr);
+}
 
-    MoTechAudioOutputConfig config = dfs::sys::audio_opened();
+/** The open, the pull through the stage, mute and a change of the buffer mode. */
+void plays_and_reopens(const MoTechAudioOutputApi &out, MoTechAudioOutputConfig &config) {
+    config = dfs::sys::audio_opened();
     assert(std::strcmp(config.device, "default") == 0 && !config.spatial);
     assert(config.latency == MOTECH_AUDIO_LATENCY_BALANCED);
     // A change before the open is kept for it.
     config.latency = MOTECH_AUDIO_LATENCY_LOW;
-    assert(out.apply(out.self, &config) == MOTECH_OK);
-    assert(dfs::sys::audio_opened().latency == MOTECH_AUDIO_LATENCY_LOW);
+    assert(out.apply(out.self, &config) == MOTECH_OK && g_sdl.opens == 0);
 
-    assert(dfs::sys::audio_open(48000, pull) && plays());
-    assert(out.set_muted(out.self, true) == MOTECH_OK && plays());
+    assert(!dfs::sys::audio_open(0, pull) && !dfs::sys::audio_open(48000, nullptr));
+    assert(dfs::sys::audio_open(48000, pull));
+    assert(g_sdl.asked == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK && g_sdl.block == "256");
+    assert(g_sdl.spec.freq == 48000 && g_sdl.spec.channels == 2);
+    assert(g_sdl.spec.format == SDL_AUDIO_S16);
+    device_asks(3000 * 4);
+    assert(g_pulls == 3 && g_sdl.heard.size() == 3000 * 2 && g_sdl.heard.back() == 1000);
+    // A muted output still pulls, so every voice keeps playing.
+    assert(out.set_muted(out.self, true) == MOTECH_OK);
+    device_asks(100 * 4);
+    assert(g_pulls == 1 && g_sdl.heard == std::vector<int16_t>(200, 0));
     assert(out.set_muted(out.self, false) == MOTECH_OK);
+
     config.latency = MOTECH_AUDIO_LATENCY_SAFE;
-    assert(out.apply(out.self, &config) == MOTECH_OK && plays());
+    assert(out.apply(out.self, &config) == MOTECH_OK);
+    assert(g_sdl.opens == 2 && g_sdl.block == "2048");
+    assert(out.apply(out.self, &config) == MOTECH_OK && g_sdl.opens == 2);
+    device_asks(100 * 4);
+    assert(g_sdl.heard.back() == 1000);
+}
 
-    // The dummy device is stereo. Spatial audio and headphones reopen it while sound plays.
+/** The listed devices, spatial audio on a 5.1 device, the refusals and a lost device. */
+void devices_and_refusals(const MoTechAudioOutputApi &out, MoTechAudioOutputConfig &config) {
+    assert(out.device_count(out.self) == 4);
+    assert(std::strcmp(out.device_key(out.self, 1), "Speakers") == 0);
+    assert(std::strcmp(out.device_key(out.self, 2), "Speakers #2") == 0);
+    assert(std::strcmp(out.device_label(out.self, 3), "Unnamed output") == 0);
     assert(out.speaker_layouts(out.self) == dfs::sys::layouts_for_channels(2));
-    config.spatial = true;
-    assert(out.apply(out.self, &config) == MOTECH_OK && plays());
-    config.speakers = MOTECH_SPEAKERS_HEADPHONES;
-    assert(out.apply(out.self, &config) == MOTECH_OK && plays());
-    assert(dfs::sys::audio_opened().spatial &&
-           dfs::sys::audio_opened().speakers == MOTECH_SPEAKERS_HEADPHONES);
 
+    config.device = "Speakers #2";
+    config.spatial = true;
+    assert(out.apply(out.self, &config) == MOTECH_OK);
+    assert(g_sdl.asked == 12 && g_sdl.spec.channels == 6);
+    assert(out.speaker_layouts(out.self) == dfs::sys::layouts_for_channels(6));
+    device_asks(10 * 12);
+    assert(g_sdl.heard.size() == 60);
+
+    const int opens = g_sdl.opens;
     MoTechAudioOutputConfig bad = config;
-    bad.speakers = MOTECH_SPEAKERS_SURROUND51;
+    bad.speakers = MOTECH_SPEAKERS_SURROUND71;
     assert(out.apply(out.self, &bad) == MOTECH_ERR_UNSUPPORTED);
     bad = config;
     bad.device = "No such device";
@@ -119,10 +241,38 @@ int test_main() {
     bad = config;
     bad.latency = MOTECH_AUDIO_LATENCY_COUNT;
     assert(out.apply(out.self, &bad) == MOTECH_ERR_INVALID);
-    assert(plays() && dfs::sys::audio_opened().latency == MOTECH_AUDIO_LATENCY_SAFE);
+    assert(out.apply(out.self, nullptr) == MOTECH_ERR_INVALID);
+    assert(g_sdl.opens == opens && g_sdl.live);
+
+    // A device that will not open leaves the previous output playing.
+    bad = config;
+    bad.device = "Speakers";
+    g_sdl.refuse_opens = 1;
+    assert(out.apply(out.self, &bad) == MOTECH_ERR_IO);
+    assert(g_sdl.live && g_sdl.asked == 12);
+    assert(std::strcmp(dfs::sys::audio_opened().device, "Speakers #2") == 0);
+
+    g_sdl.devices.erase(g_sdl.devices.begin() + 1);
+    devices_changed(SDL_EVENT_AUDIO_DEVICE_REMOVED, 12);
+    assert(g_sdl.live && g_sdl.asked == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK);
+    assert(std::strcmp(dfs::sys::audio_opened().device, "default") == 0);
+}
+
+/** Runs every check of the backend. */
+int test_main() {
+    layouts_follow_the_config();
+    stage_shapes_the_mix();
+    const MoTechAudioOutputApi &out = dfs::sys::audio_output();
+    MoTechAudioOutputConfig config{};
+    the_boot_starts_no_sound_system(out);
+    plays_and_reopens(out, config);
+    devices_and_refusals(out, config);
 
     dfs::sys::audio_close();
-    assert(!plays());
+    assert(!g_sdl.live && g_sdl.audio_refs == 0);
+    g_sdl.refuse_resume = true;
+    assert(!dfs::sys::audio_open(48000, pull));
+    assert(!g_sdl.live && g_sdl.audio_refs == 0);
     return 0;
 }
 } // namespace

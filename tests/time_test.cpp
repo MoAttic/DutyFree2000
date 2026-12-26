@@ -9,6 +9,49 @@
 
 using namespace dfs::sys;
 
+namespace {
+/** A clock that only its own sleeps move. */
+uint64_t g_now = 0;
+uint64_t g_oversleep = 0;
+uint64_t g_slept = 0;
+int g_sleeps = 0, g_naps = 0;
+const HostWait kFakeWait{[] { return g_now; },
+                         [](uint64_t ns) {
+                             ++g_sleeps;
+                             g_slept += ns;
+                             g_now += ns + g_oversleep;
+                         },
+                         [] {
+                             ++g_naps;
+                             g_now += kNapNs;
+                         }};
+
+/** Waits from a fresh clock that reads start and whose sleeps run long by oversleep. */
+void wait_from(uint64_t start, uint64_t deadline, uint64_t oversleep = 0) {
+    g_now = start;
+    g_oversleep = oversleep;
+    g_slept = 0;
+    g_sleeps = g_naps = 0;
+    wait_until(deadline, kFakeWait);
+}
+
+/** A wait sleeps the coarse part, naps up to the deadline and ends within one nap of it. */
+void waits_end_at_the_deadline() {
+    wait_from(100, 100);
+    assert(g_now == 100 && g_sleeps == 0 && g_naps == 0);
+    wait_from(100, 0);
+    assert(g_now == 100 && g_sleeps == 0 && g_naps == 0);
+    wait_from(0, kSleepMinNs);
+    assert(g_sleeps == 0 && g_naps == int(kSleepMinNs / kNapNs) && g_now == kSleepMinNs);
+    wait_from(0, 5000000);
+    assert(g_sleeps == 1 && g_slept == 5000000 - kSleepMarginNs);
+    assert(g_now >= 5000000 && g_now < 5000000 + kNapNs);
+    // A sleep that wakes past the deadline takes no nap.
+    wait_from(0, 5000000, kSleepMarginNs);
+    assert(g_sleeps == 1 && g_naps == 0 && g_now == 5000000);
+}
+} // namespace
+
 static int test_main() {
     // Waits: short ones nap only, long ones sleep all but the margin.
     assert(coarse_sleep_ns(0) == 0 && coarse_sleep_ns(kSleepMinNs) == 0);
@@ -79,12 +122,7 @@ static int test_main() {
     // milliseconds.
     assert(menu_event_wait_ms() == 17);
 
-    // The real waits land at or after the deadline and never run long by a field.
-    const uint64_t start = monotonic_ns();
-    sleep_for(5000000);
-    const uint64_t spent = monotonic_ns() - start;
-    assert(spent >= 5000000 && spent < 5000000 + kNtscFieldNs * 3);
-    sleep_until(0); // a deadline in the past returns at once
+    waits_end_at_the_deadline();
     std::printf("time ok\n");
     return 0;
 }

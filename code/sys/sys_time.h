@@ -226,6 +226,14 @@ void set_idle_hook(IdleHook hook);
 /** Waits until deadline_ns, running the idle hook first when one is set. */
 void idle_until(uint64_t deadline_ns);
 
+/** The host calls a wait makes, so tests drive it with a fake clock. */
+struct HostWait {
+    uint64_t (*now)();
+    void (*sleep)(uint64_t ns);
+    void (*nap)();
+};
+/** Sleeps the coarse part of the way to deadline_ns on the host and naps the rest. */
+void wait_until(uint64_t deadline_ns, const HostWait &host);
 /** Sleeps until deadline_ns on the monotonic clock. */
 void sleep_until(uint64_t deadline_ns);
 /** Sleeps for ns nanoseconds on the monotonic clock. */
