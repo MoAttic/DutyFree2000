@@ -200,8 +200,9 @@ void slider(const Paint &paint, const OptionsRow &row, int y) {
     auto &sink = paint.r.sink;
     sink.fill({bar.x - z, bar.y - z, bar.w + 2 * z, bar.h + 2 * z}, faded(kShade, paint.fade));
     sink.fill(bar, faded(kSliderEmpty, paint.fade));
-    sink.fill({bar.x, bar.y, bar.w * row.level / kPercentFull, bar.h},
-              faded(kSliderFilled, paint.fade));
+    if (const int filled = bar.w * row.level / kPercentFull; filled > 0) {
+        sink.fill({bar.x, bar.y, filled, bar.h}, faded(kSliderFilled, paint.fade));
+    }
     if (!row.enabled) {
         sink.fill(bar, faded(kShade, paint.fade));
     }
@@ -271,7 +272,9 @@ void title(const Paint &paint, const std::string &text) {
     const int z = paint.zoom, x = paint.layout.margin;
     const int top = kTitleBandTop * z, high = kTitleBandHigh * z;
     auto &sink = paint.r.sink;
-    sink.fill({0, top, x, high}, kTitleBand);
+    if (x > 0) {
+        sink.fill({0, top, x, high}, kTitleBand);
+    }
     for (int strip = 0; strip < kStrips; ++strip) {
         const int x0 = kTitleFade * z * strip / kStrips;
         const int x1 = kTitleFade * z * (strip + 1) / kStrips;

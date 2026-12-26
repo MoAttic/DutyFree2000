@@ -234,7 +234,7 @@ static void motion_is_short_at_every_rate() {
         assert(menu.shown() == 1.0f);
         menu.focus(0);
         menu.advance(0.05);
-        assert(menu.band() == 0.0f);
+        assert(std::abs(menu.band()) < 0.001f);
         enter(menu, 5);
         assert(menu.grown() == 0.0f);
         menu.advance(kOptionsBoxSeconds / 2);

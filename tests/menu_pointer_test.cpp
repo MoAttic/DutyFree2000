@@ -77,15 +77,18 @@ static int row_at(const MenuLayout &layout, MoTechPointerPoint point, size_t cou
 
 static void mapping() {
     const auto layout = menu_layout(false, 0, 800, 600);
-    assert(layout.view.zoom == 2 && layout.left == 44 && layout.top == 78);
-    const auto mapped = layout.map({30, 39}, 400, 300);
-    assert(mapped && std::abs(mapped->x - 60) < 0.01f && std::abs(mapped->y - 78) < 0.01f);
+    assert(layout.view.zoom == 2 && layout.left == 24 && layout.top == 58);
+    const auto mapped = layout.map({30, 29}, 400, 300);
+    assert(mapped && std::abs(mapped->x - 60) < 0.01f && std::abs(mapped->y - 58) < 0.01f);
     assert(row_at(layout, *mapped, 5) == 0);
-    assert(row_at(layout, {60, 73}, 5) == -1 && row_at(layout, {60, 74}, 5) == 0);
-    assert(row_at(layout, {24, 78}, 5) == -1 && row_at(layout, {60, 184}, 5) == -1);
-    assert(layout.map({10, 10}, 400, 300) && !layout.map({9, 39}, 400, 300));
-    assert(!layout.map({390, 39}, 400, 300) && !layout.map({30, 290}, 400, 300));
+    assert(row_at(layout, {60, 53}, 5) == -1 && row_at(layout, {60, 54}, 5) == 0);
+    assert(row_at(layout, {12, 58}, 5) == -1 && row_at(layout, {60, 164}, 5) == -1);
+    assert(!layout.map({401, 39}, 400, 300) && !layout.map({30, 301}, 400, 300));
     assert(!layout.map({30, 39}, 0, 300));
+    // A wide output leaves the sides outside the column.
+    const auto wide = menu_layout(false, 0, 1600, 600);
+    assert(wide.view.clip.x == 400 && wide.view.clip.w == 800);
+    assert(!wide.map({10, 10}, 1600, 600) && wide.map({410, 10}, 1600, 600));
     const auto scroll = menu_layout(false, 10, 800, 148);
     assert(scroll.first > 0 && plain_boxes(scroll, 11).size() == size_t(scroll.visible));
     assert(row_at(scroll, {float(scroll.left), float(scroll.top)}, 11) == scroll.first);
