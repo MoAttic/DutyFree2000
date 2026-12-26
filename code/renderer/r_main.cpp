@@ -100,10 +100,10 @@ bool is_shared_option(const OptionsField &field, const TsOptions &next, int vers
     const auto member = field.member;
     const bool shared_page = field.page == Page::Sound || field.page == Page::Players ||
                              field.page == Page::Gamepad || field.page == Page::Mouse;
-    const bool shared_member =
-        member == &TsOptions::memory_card_1 || member == &TsOptions::memory_card_2 ||
-        member == &TsOptions::walk_mode || member == &TsOptions::fps ||
-        member == &TsOptions::cursor;
+    const bool shared_member = member == &TsOptions::memory_card_1 ||
+                               member == &TsOptions::memory_card_2 ||
+                               member == &TsOptions::walk_mode || member == &TsOptions::fps ||
+                               member == &TsOptions::cursor;
     return shared_page || shared_member ||
            (member == &TsOptions::base_version && next.base_version == version);
 }

@@ -195,9 +195,8 @@ void arrow(const Paint &paint, int x, int y, bool left, uint32_t color) {
     const int z = paint.zoom;
     for (int column = 0; column < kArrowSteps; ++column) {
         const int inset = left ? kArrowSteps - 1 - column : column;
-        paint.r.sink.fill(
-            {x + column * z, y + inset * z, z, (2 * (kArrowSteps - inset) - 1) * z},
-            faded(color, paint.fade));
+        paint.r.sink.fill({x + column * z, y + inset * z, z, (2 * (kArrowSteps - inset) - 1) * z},
+                          faded(color, paint.fade));
     }
 }
 
@@ -268,10 +267,9 @@ void focus_band(const Paint &paint, float row) {
     for (int strip = 0; strip < kStrips; ++strip) {
         const int x0 = width * strip / kStrips, x1 = width * (strip + 1) / kStrips;
         const float centre = static_cast<float>(x0 + x1) / 2;
-        const float part = centre < middle
-                               ? centre / middle
-                               : (static_cast<float>(width) - centre) /
-                                     (static_cast<float>(width) - middle);
+        const float part = centre < middle ? centre / middle
+                                           : (static_cast<float>(width) - centre) /
+                                                 (static_cast<float>(width) - middle);
         paint.r.sink.fill({x0, y, x1 - x0, layout.line}, faded(kFocusBand, part * paint.fade));
     }
 }
@@ -297,9 +295,9 @@ void frame(const Paint &paint, const MoTechRect &rect) {
     const auto edge = static_cast<float>(kBevel * paint.zoom);
     MoTechRect parts[9];
     motech_ui_nine_slice(rect, {edge, edge, edge, edge}, parts);
-    static constexpr std::array<uint32_t, 9> colors = {
-        kBevelLight,  kBevelLight, kBevelMiddle, kBevelLight, kBoxFill,
-        kBevelDark,   kBevelMiddle, kBevelDark,  kBevelDark};
+    static constexpr std::array<uint32_t, 9> colors = {kBevelLight,  kBevelLight, kBevelMiddle,
+                                                       kBevelLight,  kBoxFill,    kBevelDark,
+                                                       kBevelMiddle, kBevelDark,  kBevelDark};
     for (size_t part = 0; part < colors.size(); ++part) {
         paint.r.sink.fill(pixel_rect(parts[part]), colors[part]);
     }
@@ -402,8 +400,8 @@ void MenuRenderer::prompts(MoTechPromptFamily family, int x, int y, int scale) {
     if (!sink.icons_ready() && !upload_icon_atlas(sink)) {
         throw std::runtime_error("Cannot register the button prompts");
     }
-    for (const auto &[prompt, word] : {std::pair{MenuPrompt::Back, "Back"},
-                                       std::pair{MenuPrompt::Confirm, "Select"}}) {
+    for (const auto &[prompt, word] :
+         {std::pair{MenuPrompt::Back, "Back"}, std::pair{MenuPrompt::Confirm, "Select"}}) {
         const int icon_width = button_icon(family, prompt).width;
         const sys::Rect source{static_cast<int>(prompt) * cell_width,
                                static_cast<int>(family) * cell_height, icon_width, cell_height};
@@ -431,8 +429,7 @@ void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, MoTechPromp
     const int count = std::min(page.visible, static_cast<int>(rows.size()) - page.first);
     for (int offset = 0; offset < count; ++offset) {
         const size_t index = static_cast<size_t>(page.first) + static_cast<size_t>(offset);
-        draw_row(paint, rows[index], page.top + offset * page.line,
-                 index == menu.page_selected());
+        draw_row(paint, rows[index], page.top + offset * page.line, index == menu.page_selected());
     }
     const std::string help = menu.help();
     text(page.left, page.footer - page.line, z, help, faded(kInkIdle, paint.fade));

@@ -286,8 +286,7 @@ void MenuPointer::wheel(PointerMenu &menu, int x, int y, std::optional<MoTechPoi
     const auto rows = menu.rows();
     const auto turned = gesture(
         {0, MOTECH_POINTER_WHEEL, MOTECH_POINTER_PRIMARY, *point, x != 0 ? x : y}, rows, layout);
-    const bool over_row =
-        turned.kind == MOTECH_GESTURE_WHEEL_TURN && turned.id != kBackId;
+    const bool over_row = turned.kind == MOTECH_GESTURE_WHEEL_TURN && turned.id != kBackId;
     if (over_row && rows[row_of(turned.id)].enabled && rows[row_of(turned.id)].adjustable) {
         act(menu, turned, rows);
     } else if (y != 0) {

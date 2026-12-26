@@ -6,8 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <stdexcept>
 #include <span>
+#include <stdexcept>
 #include <utility>
 
 /** Largest value of a whole number setting. */
@@ -40,10 +40,7 @@ static constexpr const char *kAutoText = "Auto";
         Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}                    \
     }
 #define SLIDER(page, name, label, initial, min, max, step)                                         \
-    {                                                                                              \
-        Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}, false, false,     \
-            true                                                                                   \
-    }
+    {Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}, false, false, true}
 #define CHOICE(page, name, label, initial, ...)                                                    \
     {                                                                                              \
         Page::page, #name, label, &TsOptions::name, initial, 0,                                    \
@@ -122,8 +119,7 @@ static const std::vector<OptionsField> &game_fields() {
     static const std::vector<OptionsField> rows = {
         TOGGLE(Game, skip_intro, "Skip intro", 0),
         CHOICE(Game, base_version, "Base version", 0, "us-2.0", "us-1.1", "eu"),
-        CHOICE(Game, language, "Language", 0, "English", "French", "German", "Spanish",
-               "Italian"),
+        CHOICE(Game, language, "Language", 0, "English", "French", "German", "Spanish", "Italian"),
         CHOICE(Game, mod_pack, "Mod pack", 0, "None"),
         TOGGLE(Game, memory_card_1, "Memory card slot 1", 1),
         TOGGLE(Game, memory_card_2, "Memory card slot 2", 0),
@@ -240,9 +236,9 @@ TsOptions::TsOptions() {
 
 /** Gives the title a page shows, indexed by the page value. */
 static const char *page_name(Page page) {
-    static constexpr const char *names[] = {"Options", "Video", "Sound",  "Controls",
-                                            "Players", "Gamepad", "Mouse", "Keyboard",
-                                            "Buttons", "Game",  "Cheats", "Developer"};
+    static constexpr const char *names[] = {"Options", "Video",   "Sound",  "Controls",
+                                            "Players", "Gamepad", "Mouse",  "Keyboard",
+                                            "Buttons", "Game",    "Cheats", "Developer"};
     return names[static_cast<int>(page)];
 }
 
@@ -446,14 +442,12 @@ void OptionsMenu::add_assign_rows(std::vector<Row> &rows, const TsOptions &optio
     add(rows, "Identify player", std::to_string(player_ + 1),
         [this](int direction) { player_ = (player_ + direction + kPlayerCount) % kPlayerCount; },
         {assignable, true, kMainMenuOnly});
-    add(
-        rows, "Identify device", device_name(assigned_device(options, player_)),
+    add(rows, "Identify device", device_name(assigned_device(options, player_)),
         [this, device = assigned_device(options, player_)](int) {
             error_ = vibrate ? vibrate(device, kIdentifyRumblePercent) : kNoVibration;
         },
         {assignable, false, kMainMenuOnly});
-    add(
-        rows, "Reset assignments", "",
+    add(rows, "Reset assignments", "",
         [this](int) {
             auto next = store_.effective();
             next.devices = TsOptions{}.devices;
@@ -466,8 +460,7 @@ void OptionsMenu::add_assign_rows(std::vector<Row> &rows, const TsOptions &optio
 
 /** Appends the gamepad rows that are not table fields: the vibration test. */
 void OptionsMenu::add_gamepad_rows(std::vector<Row> &rows, const TsOptions &options) {
-    add(
-        rows, "Test vibration", "",
+    add(rows, "Test vibration", "",
         [this, device = assigned_device(options, 0), options](int) {
             error_ = vibrate ? vibrate(device, options.rumble_power) : kNoVibration;
         },

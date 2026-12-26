@@ -321,8 +321,8 @@ static void menu_never_stretches() {
         assert(backdrop.x == 0 && backdrop.y == 0 && backdrop.w == float(w) &&
                backdrop.h == float(h));
         const float corner = float(4 * layout.view.zoom);
-        const auto corners = std::count_if(
-            recorded.events.begin(), recorded.events.end(), [&](const auto &event) {
+        const auto corners =
+            std::count_if(recorded.events.begin(), recorded.events.end(), [&](const auto &event) {
                 const auto &at = event.dest;
                 const bool left = at.x == layout.view.clip.x;
                 const bool top = at.y == layout.view.clip.y;
