@@ -165,6 +165,10 @@ class GlPresentDevice final : public PresentDevice {
         };
         host.swap = [](void *) { SDL_GL_SwapWindow(g_win); };
         gl_ = create_gl_device(host);
+        finish_ = reinterpret_cast<decltype(&glFinish)>(SDL_GL_GetProcAddress("glFinish"));
+        if (!finish_) {
+            throw std::runtime_error("The GL context has no glFinish");
+        }
         log_context(profile, *motech_gpu_gl_api(gl_.get()));
         note_vsync();
     }
@@ -185,10 +189,15 @@ class GlPresentDevice final : public PresentDevice {
         output_ = output;
         gpu_show(api(), display, output, placement, overlay);
     }
+    /** Waits for the GPU, which keeps the driver from queuing swaps ahead of the screen. */
+    void finish() override {
+        finish_();
+    }
 
   private:
     Size output_{0, 0};
     GlDevice gl_;
+    decltype(&glFinish) finish_ = nullptr;
 };
 
 /** Wakes the presenter thread after a list was queued. */

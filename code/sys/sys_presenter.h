@@ -58,6 +58,10 @@ class PresentDevice {
                       const OverlayFrame *overlay) {
         gpu_show(api(), display, output, placement, overlay);
     }
+    /** Returns once the device has done the frame it showed last. The presenter thread calls it
+     *  after every show and only then takes the next frame, so no frame waits in the driver behind
+     *  the one on its way to the screen. */
+    virtual void finish() = 0;
 };
 
 /** Set by the signal of a status report and taken at a safe boundary. */
@@ -129,8 +133,9 @@ open_desktop_profile(const std::function<bool(MoTechGlProfile)> &open);
  *  is not shown, so the last picture stays instead of a black one.
  *
  *  A producer only copies its frame into a slot, so a slow or blocked show never stalls it, and a
- *  frame nobody got to is replaced by the next one. A device failure after the start ends the
- *  process with the words of the device. */
+ *  frame nobody got to is replaced by the next one. The thread waits for the device to finish each
+ *  show before it takes the slot again, so the frame it takes is the newest one. A device failure
+ * after the start ends the process with the words of the device. */
 class PresenterThread {
   public:
     /** Makes the device, on the presenter thread. */

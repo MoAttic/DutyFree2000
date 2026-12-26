@@ -4,6 +4,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <optional>
@@ -104,6 +105,10 @@ inline constexpr uint64_t kSpikeIntervalNs = 25'000'000;
 /** The frames the timing ring keeps. */
 inline constexpr size_t kFrameRingSize = 512;
 
+/** When the host last emptied its input event queue, zero before the first time. The presenter
+ *  reads it as a frame is handed over, so a report tells how old the newest input poll was. */
+inline std::atomic<uint64_t> g_input_polled_ns{0};
+
 /** One shown frame. The ring fills the interval from the time of the frame before. */
 struct FrameRecord {
     uint64_t at_ns = 0;             /**< When the frame was shown. */
@@ -111,6 +116,10 @@ struct FrameRecord {
     uint64_t work_ns = 0;           /**< Replay and show time of the frame. */
     std::optional<uint64_t> gpu_ns; /**< GPU time of the last finished show, none without one. */
     uint32_t draw_calls = 0, vertices = 0, state_changes = 0, passes = 0;
+    std::optional<uint64_t> input_age_ns; /**< Input poll to hand over, none before a poll. */
+    uint64_t queue_ns = 0;                /**< Hand over to the presenter thread taking it. */
+    uint64_t replay_ns = 0;               /**< Taking it to the start of the show. */
+    uint64_t drain_ns = 0;                /**< The wait for the device after the swap. */
 };
 
 /** The last frames shown, in a fixed array, so recording one never allocates. */
@@ -134,7 +143,8 @@ class FrameRing {
     uint64_t spikes() const noexcept {
         return spikes_;
     }
-    /** Writes one line with the interval and GPU percentiles of the held frames. */
+    /** Writes one line with the interval and GPU percentiles of the held frames, and one with the
+     *  latency of each stage from the input poll to the finished swap. */
     void report(std::FILE *out) const;
 
   private:

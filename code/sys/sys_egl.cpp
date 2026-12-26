@@ -132,6 +132,8 @@ Size EglHost::output() const {
 void EglHost::swap() {
     Impl &e = *impl_;
     e.swapped = e.surface == EGL_NO_SURFACE || eglSwapBuffers(e.display, e.surface);
+    // Waits for the GPU, which keeps the driver from queuing swaps ahead of the screen.
+    reinterpret_cast<void (*)()>(find_function(nullptr, "glFinish"))();
 }
 
 /** Fails fast when the last swap lost its surface. */

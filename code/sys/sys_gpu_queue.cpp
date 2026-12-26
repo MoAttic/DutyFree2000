@@ -595,7 +595,10 @@ struct Frame {
     OverlayFrame overlay;
     bool has_overlay = false;
     Size output{0, 0};
-    uint64_t lists = 0; /**< The lists queued when the frame was handed over. */
+    uint64_t lists = 0;        /**< The lists queued when the frame was handed over. */
+    uint64_t polled_ns = 0;    /**< The last input poll at the hand over, zero before one. */
+    uint64_t submitted_ns = 0; /**< When the frame was handed over. */
+    uint64_t taken_ns = 0;     /**< When the presenter thread took it. */
 };
 } // namespace
 
@@ -672,6 +675,9 @@ void PresenterThread::Impl::run(const Open &open) {
             frame.placement = pending.placement;
             frame.output = pending.output;
             frame.lists = pending.lists;
+            frame.polled_ns = pending.polled_ns;
+            frame.submitted_ns = pending.submitted_ns;
+            frame.taken_ns = monotonic_ns();
             frame.has_overlay = pending.has_overlay;
             frame.overlay.design = pending.overlay.design;
             frame.overlay.runs.swap(pending.overlay.runs);
@@ -713,11 +719,19 @@ void PresenterThread::Impl::show(PresentDevice &device, Frame &frame) {
     device.show(display, frame.output, frame.placement,
                 frame.has_overlay ? &frame.overlay : nullptr);
     const uint64_t end = monotonic_ns();
+    device.finish();
+    const uint64_t drained = monotonic_ns();
     const std::optional<uint64_t> gpu = gpu_time(device.api());
     const GpuCounters now = gpu_counters();
     FrameRecord record;
-    record.at_ns = end;
+    record.at_ns = drained;
     record.work_ns = end - start;
+    if (frame.polled_ns != 0 && frame.polled_ns <= frame.submitted_ns) {
+        record.input_age_ns = frame.submitted_ns - frame.polled_ns;
+    }
+    record.queue_ns = frame.taken_ns - frame.submitted_ns;
+    record.replay_ns = start - frame.taken_ns;
+    record.drain_ns = drained - end;
     record.gpu_ns = gpu;
     record.draw_calls = uint32_t(now.draw_calls - counted.draw_calls);
     record.vertices = uint32_t(now.vertices - counted.vertices);
@@ -734,8 +748,8 @@ void PresenterThread::Impl::show(PresentDevice &device, Frame &frame) {
         record.interval_ns = ring.at(ring.size() - 1).interval_ns;
         spikes = ring.spikes();
     }
-    if (spike && end - logged_at >= kSpikeLogNs) {
-        logged_at = end;
+    if (spike && drained - logged_at >= kSpikeLogNs) {
+        logged_at = drained;
         dfs_write_text(stderr, "%s", present_spike_line(record, spikes).c_str());
     }
 }
@@ -767,6 +781,8 @@ void PresenterThread::submit(const GpuDisplay &display, Size output, Presentatio
         p.pending.display = display;
         p.pending.output = output;
         p.pending.lists = gpu_enqueued();
+        p.pending.polled_ns = g_input_polled_ns.load(std::memory_order_relaxed);
+        p.pending.submitted_ns = monotonic_ns();
         p.pending.placement = placement;
         p.pending.has_overlay = overlay != nullptr;
         if (overlay) {

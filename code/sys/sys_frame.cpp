@@ -35,6 +35,16 @@ unsigned long long wide(uint64_t value) {
 double to_ms(uint64_t ns) {
     return double(ns) / kNsPerMillisecondF;
 }
+
+/** Writes the percentiles of one latency stage, or the word unavailable without a sample. */
+void write_stage(std::FILE *out, const char *name, std::vector<uint64_t> samples) {
+    if (samples.empty()) {
+        dfs_write_text(out, " %s_ms unavailable", name);
+        return;
+    }
+    const FrameStats s = frame_stats(std::move(samples));
+    dfs_write_text(out, " %s_ms p50=%.3f p99=%.3f", name, to_ms(s.p50), to_ms(s.p99));
+}
 } // namespace
 
 /** See the header: percentiles, spikes and spread of a run of frames. */
@@ -106,7 +116,7 @@ bool FrameRing::push(FrameRecord record) noexcept {
 
 /** See the header: one summary line of the held frames. */
 void FrameRing::report(std::FILE *out) const {
-    std::vector<uint64_t> intervals, gpu;
+    std::vector<uint64_t> intervals, gpu, input_age, queued, replay, show, drain;
     uint64_t calls = 0;
     for (size_t i = 0; i < size(); ++i) {
         const FrameRecord &r = at(i);
@@ -117,6 +127,13 @@ void FrameRing::report(std::FILE *out) const {
             gpu.push_back(*r.gpu_ns);
         }
         calls += r.draw_calls;
+        if (r.input_age_ns) {
+            input_age.push_back(*r.input_age_ns);
+        }
+        queued.push_back(r.queue_ns);
+        replay.push_back(r.replay_ns);
+        show.push_back(r.work_ns);
+        drain.push_back(r.drain_ns);
     }
     std::array<char, kGpuTextBytes> gpu_text{"gpu_ms unavailable"};
     if (!gpu.empty()) {
@@ -129,6 +146,13 @@ void FrameRing::report(std::FILE *out) const {
                    "%s draw_calls_per_frame=%llu\n",
                    wide(frames_), wide(spikes_), to_ms(i.p50), to_ms(i.p99), to_ms(i.max),
                    gpu_text.data(), wide(size() ? calls / size() : 0));
+    dfs_write_text(out, "latency:");
+    write_stage(out, "input_age", std::move(input_age));
+    write_stage(out, "queue", std::move(queued));
+    write_stage(out, "replay", std::move(replay));
+    write_stage(out, "show", std::move(show));
+    write_stage(out, "drain", std::move(drain));
+    dfs_write_text(out, "\n");
 }
 
 /** See the header: the process wide telemetry totals. */

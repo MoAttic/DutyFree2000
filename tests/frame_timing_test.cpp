@@ -453,6 +453,7 @@ class TimedDevice final : public dfs::sys::PresentDevice {
     const MoTechGpuApi &api() override {
         return api_;
     }
+    void finish() override {}
 
   private:
     dfs::test::FakeGpu fake_;

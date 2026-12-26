@@ -13,6 +13,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <deque>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -48,6 +49,7 @@ class SlowDevice final : public sys::PresentDevice {
         sys::gpu_show(api(), display, output, placement, overlay);
         height_ = output.h;
     }
+    void finish() override {}
 
   private:
     test::FakeGpu &fake_;
@@ -139,6 +141,7 @@ class GatedDevice final : public sys::PresentDevice {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         sys::gpu_show(api(), display, output, placement, overlay);
     }
+    void finish() override {}
 
   private:
     test::FakeGpu &fake_;
@@ -146,6 +149,126 @@ class GatedDevice final : public sys::PresentDevice {
     std::atomic<int> &entered_;
     std::vector<size_t> &passes_;
 };
+
+/** The refresh of the modelled display and the swaps its driver holds before a swap waits. */
+constexpr uint64_t kRefreshNs = 20'000'000;
+constexpr size_t kChainDepth = 3;
+
+/** A swap chain in front of a display that puts one queued picture on screen at each refresh, as a
+ *  driver does with VSync. */
+struct SwapChain {
+    std::deque<uint64_t> flips;      /**< When the queued pictures reach the screen. */
+    uint64_t last = 0;               /**< The flip time of the newest picture. */
+    size_t deepest = 0;              /**< The most pictures queued at once. */
+    std::vector<uint64_t> on_screen; /**< By picture number, zero for one never shown. */
+};
+
+/** A device over a swap chain. With drain off its finish returns at once, which leaves the queue to
+ *  the driver. With drain on it waits for the chain to empty, as glFinish does after a swap. */
+class SwapDevice final : public sys::PresentDevice {
+  public:
+    SwapDevice(test::FakeGpu &fake, SwapChain &chain, bool drain)
+        : fake_(fake), chain_(chain), drain_(drain) {}
+    const MoTechGpuApi &api() override {
+        return fake_.api();
+    }
+    void show(const sys::GpuDisplay &display, sys::Size output, sys::Presentation placement,
+              const sys::OverlayFrame *overlay) override {
+        sys::gpu_show(api(), display, output, placement, overlay);
+        uint64_t now = sys::monotonic_ns();
+        while (!chain_.flips.empty() && chain_.flips.front() <= now)
+            chain_.flips.pop_front();
+        if (chain_.flips.size() == kChainDepth) {
+            sys::sleep_until(chain_.flips.front());
+            chain_.flips.pop_front();
+            now = sys::monotonic_ns();
+        }
+        chain_.last = std::max((now / kRefreshNs + 1) * kRefreshNs, chain_.last + kRefreshNs);
+        chain_.flips.push_back(chain_.last);
+        chain_.deepest = std::max(chain_.deepest, chain_.flips.size());
+        chain_.on_screen[size_t(output.w)] = chain_.last;
+    }
+    void finish() override {
+        if (drain_ && !chain_.flips.empty())
+            sys::sleep_until(chain_.flips.back());
+    }
+
+  private:
+    test::FakeGpu &fake_;
+    SwapChain &chain_;
+    bool drain_;
+};
+
+/** What one run over the swap chain measured. */
+struct SwapRun {
+    size_t deepest = 0;
+    uint64_t p50 = 0, p99 = 0; /**< Hand over to screen. */
+    size_t shown = 0, aged = 0;
+};
+
+/** Hands over pictures at one period and measures how old each one is when it reaches the screen.
+ */
+SwapRun run_swap_chain(bool drain, uint64_t producer_ns) {
+    constexpr int kPictures = 80;
+    test::FakeGpu fake;
+    SwapChain chain;
+    chain.on_screen.assign(kPictures + 1, 0);
+    std::vector<uint64_t> submitted(kPictures + 1, 0);
+    sys::PresenterThread thread([&] { return std::make_unique<SwapDevice>(fake, chain, drain); });
+    const sys::OverlayFrame overlay{};
+    uint64_t next = sys::monotonic_ns();
+    for (int i = 1; i <= kPictures; ++i) {
+        sys::sleep_until(next += producer_ns);
+        sys::g_input_polled_ns.store(sys::monotonic_ns());
+        submitted[size_t(i)] = sys::monotonic_ns();
+        thread.submit({}, {i, 1}, {}, &overlay);
+    }
+    // The first call may join the show at hand, the second runs after the last picture.
+    thread.call([] {});
+    thread.call([] {});
+    const sys::FrameRing frames = thread.frames();
+    thread.stop();
+
+    SwapRun out;
+    out.deepest = chain.deepest;
+    std::vector<uint64_t> ages;
+    for (size_t i = 1; i <= kPictures; ++i) {
+        if (chain.on_screen[i])
+            ages.push_back(chain.on_screen[i] - submitted[i]);
+    }
+    for (size_t i = 0; i < frames.size(); ++i)
+        out.aged += frames.at(i).input_age_ns.has_value();
+    out.shown = frames.size();
+    const sys::FrameStats stats = sys::frame_stats(std::move(ages));
+    out.p50 = stats.p50;
+    out.p99 = stats.p99;
+    return out;
+}
+
+/** A producer faster than the display fills a swap chain that nobody drains, and each picture then
+ *  waits behind the queued ones. Draining after every swap holds one picture and takes the newest.
+ *  A producer at the display rate is printed for comparison. */
+void draining_the_swap_removes_the_queued_frames() {
+    SwapRun fast_before, fast_after;
+    for (const uint64_t producer : {kRefreshNs / 2, kRefreshNs}) {
+        const SwapRun before = run_swap_chain(false, producer);
+        const SwapRun after = run_swap_chain(true, producer);
+        for (const auto &[name, run] : {std::pair{"queued", before}, std::pair{"drained", after}}) {
+            std::printf("swap chain: producer_ms=%.1f refresh_ms=%.1f %s depth=%zu shown=%zu "
+                        "submit_to_screen_ms p50=%.3f p99=%.3f\n",
+                        double(producer) / 1e6, double(kRefreshNs) / 1e6, name, run.deepest,
+                        run.shown, double(run.p50) / 1e6, double(run.p99) / 1e6);
+        }
+        CHECK(after.deepest == 1);
+        CHECK(after.shown > 0 && after.aged == after.shown);
+        if (producer < kRefreshNs) {
+            fast_before = before;
+            fast_after = after;
+        }
+    }
+    CHECK(fast_before.deepest == kChainDepth);
+    CHECK(fast_before.p50 > fast_after.p50 + kRefreshNs);
+}
 
 /** Queues the making or dropping of a target. */
 void enqueue_target(uint32_t name, bool make) {
@@ -356,6 +479,7 @@ void the_startup_line_tells_the_context_and_the_timer() {
 
 static int test_main() {
     a_slow_presenter_never_stalls_the_guest();
+    draining_the_swap_removes_the_queued_frames();
     calls_and_refusals();
     the_desktop_prefers_opengl_with_timer_queries();
     the_startup_line_tells_the_context_and_the_timer();

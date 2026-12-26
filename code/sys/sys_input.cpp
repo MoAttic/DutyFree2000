@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "sys_frame.h"
 #include "sys_internal.h"
 #include "sys_public.h"
 #include "sys_time.h"
@@ -241,6 +242,8 @@ bool next_event(Event &out, bool wait) {
         out = {};
         if (wait) {
             out.type = EventType::Timeout;
+        } else {
+            g_input_polled_ns.store(monotonic_ns(), std::memory_order_relaxed);
         }
         return wait;
     }
