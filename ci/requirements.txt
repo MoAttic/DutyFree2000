@@ -121,8 +121,8 @@ release apt binutils # readelf and nm in the installer test
 release apt xz-utils # the raw LZMA encoder of the CHD fixtures
 release apt default-jdk-headless
 
-# Pinned sources. cmake/shimmy.cmake and cmake/motech.cmake fetch them, or DF_SHIMMY_DIR, DF_SDL3_DIR and
+# Pinned sources. cmake/shimmy.cmake and cmake/motech_source.cmake fetch them, or DF_SHIMMY_DIR, DF_SDL3_DIR and
 # DF_MOTECH_DIR name local checkouts for an offline build.
 source dep Shimmy=https://github.com/MoAttic/Shimmy.git@2aeedcda10f3827a32d35eb576337f8167c8d29d
 source dep SDL3=https://github.com/libsdl-org/SDL.git@7f3ae3d57459e59943a4ecfefc8f6277ec6bf540
-source dep MoTech=https://github.com/MoAttic/MoTech.git@c22cca7520e0ec6e1bcf36219e6f4a47ef5ffb58
+source dep MoTech=https://github.com/MoAttic/MoTech.git@d681e71f847b71e9800e616434a407ac29d605e4

@@ -252,13 +252,18 @@ void idle_until(uint64_t deadline_ns) {
     sleep_until(deadline_ns);
 }
 
+#ifndef _WIN32
+/** The nanosecond field of the host, whose width differs between the hosts. */
+using HostNanoseconds = decltype(timespec::tv_nsec);
+#endif
+
 /** Sleeps the coarse part of a wait on the host. */
 static void coarse_sleep(uint64_t coarse) {
 #ifdef _WIN32
     Sleep(static_cast<DWORD>(coarse / kNsPerMillisecond));
 #else
     timespec ts{static_cast<time_t>(coarse / kNsPerSecond),
-                static_cast<long>(coarse % kNsPerSecond)};
+                static_cast<HostNanoseconds>(coarse % kNsPerSecond)};
     nanosleep(&ts, nullptr);
 #endif
 }
@@ -268,7 +273,7 @@ static void nap() {
 #ifdef _WIN32
     YieldProcessor();
 #else
-    timespec tiny{0, static_cast<long>(kNapNs)};
+    timespec tiny{0, static_cast<HostNanoseconds>(kNapNs)};
     nanosleep(&tiny, nullptr);
 #endif
 }

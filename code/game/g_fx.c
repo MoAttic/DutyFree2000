@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_fx.h"
 #include "g_util.h"
+#include <stddef.h>
 
 /** Particle scale of the three and four player split screens. */
 static const float kQuarterParticleScale = 0.25f;
@@ -66,14 +67,15 @@ uint32_t dfs_bufferWidth(uint32_t width, uint8_t flags) {
 /** Claims the next palette row of a page that is free for palettes. */
 static int palettePosition(TextureBuffer *buffer, uint32_t *position) {
     int freePage = -1;
-    for (int i = buffer->count - 1; i >= 0; --i) {
+    for (uint32_t left = buffer->count > 0 ? (uint32_t)buffer->count : 0u; left > 0; --left) {
+        const uint32_t i = left - 1u;
         TexturePage *p = buffer->pages + i;
         if ((p->flags & 1) && p->used < kPaletteRowsPerPage) {
-            freePage = i;
+            freePage = (int)i;
             break;
         }
         if (freePage < 0 && !(p->flags & kPageFlagsTaken)) {
-            freePage = i;
+            freePage = (int)i;
         }
     }
     if (freePage < 0) {
@@ -91,6 +93,11 @@ static int pageSpan(const TextureSize *size) {
     int across = size->width > kPageWidthTexels ? size->width / kPageWidthTexels : 1;
     int down = size->height > kPageHeightTexels ? size->height / kPageHeightTexels : 1;
     return across * down;
+}
+
+/** Tells whether the buffer has that many pages from the first one on. */
+static bool pagesFit(int first, int span) {
+    return (size_t)first + (size_t)span <= TexturePageCount;
 }
 
 /** Finds the first free slot of a page that already holds the layout, or minus one. */
@@ -119,7 +126,7 @@ static int reserveShared(TextureBuffer *buffer, const TextureSize *size, uint32_
         if (offset < 0) {
             continue;
         }
-        if (span > TexturePageCount - i) {
+        if (!pagesFit(i, span)) {
             return kReserveDenied;
         }
         *position = (buffer->start + (uint32_t)i) * kSlotsPerPage + (unsigned)offset;
@@ -152,7 +159,7 @@ static int reserve(TextureBuffer *buffer, const TextureSize *size, uint32_t layo
         return shared == kReservePlaced;
     }
     int first = firstFreePage(buffer);
-    if (first < 0 || span > TexturePageCount - first) {
+    if (first < 0 || !pagesFit(first, span)) {
         return 0;
     }
     *position = (buffer->start + (uint32_t)first) * kSlotsPerPage;

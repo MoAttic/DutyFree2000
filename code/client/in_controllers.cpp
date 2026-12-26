@@ -3,6 +3,7 @@
 #include "in_public.h"
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 
@@ -71,8 +72,8 @@ void apply_press_name(Press &press, const std::string &name) {
     }
     const size_t eq = name.find('=');
     if (eq != std::string::npos) {
-        const long value = std::strtol(name.c_str() + eq + 1, nullptr, kDecimal);
-        press.input.axes[axis] = static_cast<uint8_t>(std::clamp<long>(value, 0, kAxisMax));
+        const int64_t value = std::strtol(name.c_str() + eq + 1, nullptr, kDecimal);
+        press.input.axes[axis] = static_cast<uint8_t>(std::clamp<int64_t>(value, 0, kAxisMax));
     }
 }
 

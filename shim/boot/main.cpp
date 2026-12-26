@@ -493,6 +493,9 @@ int android_boot(const std::filesystem::path &directory) {
 #include "df_icons.inc"
 #endif
 
+/** The accent color of the windows, as red, green and blue bytes. */
+static constexpr uint32_t kAccentRgb = 0x2563eb;
+
 /** Describes the program to the installer, the uninstaller and the crash reporter. */
 static const ShimmyGameDescriptor &dutyfree2000_descriptor() {
     static constexpr const char *kPreserved[] = {"memcards",      "mods",        "settings",
@@ -503,7 +506,7 @@ static const ShimmyGameDescriptor &dutyfree2000_descriptor() {
         d.title = "DutyFree2000";
         d.version = DF_APP_VERSION;
         d.executable_name = kGameId;
-        d.accent_rgb = 0x2563eb;
+        d.accent_rgb = kAccentRgb;
 #ifdef DF_HAS_EMBEDDED_ICONS
         d.game_icon_png = kDfGameIconPng;
         d.game_icon_png_size = sizeof(kDfGameIconPng);

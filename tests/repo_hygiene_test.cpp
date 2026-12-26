@@ -4,6 +4,7 @@
 // tree.
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -204,15 +205,15 @@ std::string quotedInclude(const std::string &line) {
 // ---- Shrink only baselines --------------------------------------------------
 
 // Reads the lines of the guard baseline into counts keyed by rule and path.
-std::map<std::string, long> parseGuardBaseline(const std::string &text) {
-    std::map<std::string, long> counts;
+std::map<std::string, int64_t> parseGuardBaseline(const std::string &text) {
+    std::map<std::string, int64_t> counts;
     std::istringstream lines(text);
     std::string line;
     while (std::getline(lines, line)) {
         std::istringstream words(line);
         std::string rule;
         std::string path;
-        long count = 0;
+        int64_t count = 0;
         if (line.empty() || line[0] == '#' || !(words >> rule >> path >> count))
             continue;
         counts[rule + " " + path] = count;

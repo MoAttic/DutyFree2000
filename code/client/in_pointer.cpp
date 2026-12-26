@@ -82,9 +82,9 @@ MenuLayout apply_dialog_layout(int width, int height, int zoom) {
     MoTechUiLayout screen{};
     motech_ui_layout_compute(&screen, static_cast<float>(width), static_cast<float>(height), 0.0f,
                              0.0f);
-    const MoTechRect panel =
-        motech_ui_anchor_rect(&screen, MOTECH_ANCHOR_CENTER, static_cast<float>(panel_width),
-                              static_cast<float>(panel_height), 0.0f, 0.0f);
+    const MoTechRect panel = motech_ui_anchor_rect(
+        &screen, MOTECH_ANCHOR_CENTER,
+        {static_cast<float>(panel_width), static_cast<float>(panel_height), 0.0f, 0.0f});
     const int x = static_cast<int>(panel.x);
     const int y = static_cast<int>(panel.y);
     return {{pixels(x, y, panel_width, panel_height), width, height, zoom},

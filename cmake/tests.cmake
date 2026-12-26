@@ -202,7 +202,7 @@ add_custom_command(
 add_executable(vu1_recomp_test tests/vu1_recomp_test.cpp ${DFS_VU1_SOURCES}
                "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic_generated.inc")
 dfs_house(vu1_recomp_test)
-target_compile_options(vu1_recomp_test PRIVATE -UNDEBUG -msse4.1 -fno-strict-aliasing)
+target_compile_options(vu1_recomp_test PRIVATE -UNDEBUG -msse4.1)
 target_compile_definitions(vu1_recomp_test PRIVATE TS_VU1_GENERATED="vu1_synthetic_generated.inc")
 target_include_directories(vu1_recomp_test PRIVATE shim code code/game "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(vu1_recomp_test PRIVATE dfs_report motech_contracts)
@@ -430,7 +430,7 @@ endforeach()
 foreach(test IN LISTS dfs_all_tests)
   if(test IN_LIST dfs_harness_tests OR test MATCHES "_parity$" OR test MATCHES "_heavy$")
     set_tests_properties(${test} PROPERTIES LABELS harness)
-  else()
+  elseif(NOT test STREQUAL "motech_guard") # MoTech gives its guard a label and a limit of its own
     set_tests_properties(${test} PROPERTIES LABELS unit TIMEOUT 5)
   endif()
 endforeach()

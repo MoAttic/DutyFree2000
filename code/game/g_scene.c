@@ -106,15 +106,16 @@ void dfs_keyFrames(const KeyFrameQuery *query, int *lo, int *hi) {
         *lo = *hi = count - 1;
         return;
     }
-    for (int i = count - 2; i >= 0; i--) {
+    for (uint32_t above = count > 1 ? (uint32_t)count - 1u : 0u; above > 0; above--) {
+        const uint32_t i = above - 1u;
         float t = util_cvtSW(query->keys[i]) / (float)kKeyTicksPerSecond;
         if (t < frame) {
-            *lo = i;
-            *hi = i + 1;
+            *lo = (int)i;
+            *hi = (int)above;
             return;
         }
         if (t == frame) {
-            *lo = *hi = i;
+            *lo = *hi = (int)i;
             return;
         }
     }

@@ -10,7 +10,7 @@ add_library(dfs_generated OBJECT ${TS_GENERATED})
 # Amortize runtime header parsing across the per-function sources.
 set_target_properties(dfs_generated PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 24)
 target_include_directories(dfs_generated PRIVATE code/game "${TS_INC}" "${TS_GEN}")
-target_compile_options(dfs_generated PRIVATE -msse4.1 -O1 -g0 -fno-strict-aliasing -w)
+target_compile_options(dfs_generated PRIVATE -msse4.1 -O1 -g0)
 target_compile_definitions(dfs_generated PRIVATE TS_VERSION="${TS_VERSION}")
 add_executable(dutyfree2000 shim/boot/main.cpp)
 target_link_libraries(dutyfree2000 PRIVATE dfs_generated dfs_shim df_elf df_shimmy)

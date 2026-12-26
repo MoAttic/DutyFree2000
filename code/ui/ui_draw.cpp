@@ -154,8 +154,8 @@ void MenuRenderer::draw_text(MoTechPointerPoint top_left, float em, std::string_
     }
     std::vector<MoTechFontQuad> quads(shown.size());
     size_t count = 0;
-    accepted(motech_font_layout(shown.c_str(), em, top_left.x, top_left.y + motech_font_ascent(em),
-                                quads.data(), quads.size(), &count));
+    const MoTechFontPen pen{em, top_left.x, top_left.y + motech_font_ascent(em)};
+    accepted(motech_font_layout(shown.c_str(), pen, quads.data(), quads.size(), &count));
     for (size_t i = 0; i < count; ++i) {
         sink.glyph(quads[i], color);
     }
@@ -184,7 +184,7 @@ void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate) {
     MoTechUiLayout screen{};
     motech_ui_layout_compute(&screen, width, height, kHudSafePercent, 0.0f);
     const MoTechRect at = motech_ui_anchor_rect(&screen, MOTECH_ANCHOR_TOP_LEFT,
-                                                width_of(label, em), line, 0.0f, 0.0f);
+                                                {width_of(label, em), line, 0.0f, 0.0f});
     // The outline and the drop shadow of the HUD text of the game.
     const float outline = std::max(1.0f, line / kHudOutlineDivisor);
     const float shadow = std::max(1.0f, line / kHudShadowDivisor);

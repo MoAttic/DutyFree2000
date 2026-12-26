@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The shared check macro and the CPU budget every unit test runs under.
 #pragma once
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -16,8 +17,8 @@
  * address sanitizer and a build without optimization run the same code several times slower, which
  * a shared CI runner stretches further, so their budget grows by the same factor.
  */
-inline constexpr long kBudgetUs = 100000;
-inline constexpr long kSlowBuildFactor = 5;
+inline constexpr int64_t kBudgetUs = 100000;
+inline constexpr int64_t kSlowBuildFactor = 5;
 #if defined(__SANITIZE_ADDRESS__) || !defined(__OPTIMIZE__)
 inline constexpr bool kSlowBuild = true;
 #elif defined(__has_feature)
@@ -29,7 +30,7 @@ inline constexpr bool kSlowBuild = false;
 #else
 inline constexpr bool kSlowBuild = false;
 #endif
-inline constexpr long kTestBudgetUs = kSlowBuild ? kBudgetUs * kSlowBuildFactor : kBudgetUs;
+inline constexpr int64_t kTestBudgetUs = kSlowBuild ? kBudgetUs * kSlowBuildFactor : kBudgetUs;
 inline int g_test_failures = 0;
 #define CHECK(cond)                                                                                \
     do {                                                                                           \
@@ -38,6 +39,10 @@ inline int g_test_failures = 0;
             ++g_test_failures;                                                                     \
         }                                                                                          \
     } while (0)
+/** Converts a processor time to milliseconds, in a type that printf knows on every host. */
+inline long long cpu_ms(std::clock_t ticks) {
+    return static_cast<long long>(ticks) * 1000 / static_cast<long long>(CLOCKS_PER_SEC);
+}
 /** Lifts the CPU budget for a run that a harness test drives, such as one that saves images. */
 inline void test_disarm() {
 #if !defined(_WIN32)
@@ -84,9 +89,7 @@ class CaseGroup {
             return;
         const std::clock_t start = std::clock();
         body();
-        std::fprintf(stderr, "case %s %ld ms\n", name,
-                     static_cast<long>(std::clock() - start) * 1000 /
-                         static_cast<long>(CLOCKS_PER_SEC));
+        std::fprintf(stderr, "case %s %lld ms\n", name, cpu_ms(std::clock() - start));
     }
 
     int index_ = 0, count_ = 1, position_ = 0;
@@ -108,8 +111,7 @@ inline void test_begin() {
 }
 /** Reports and returns the process status. Call last in main. */
 inline int test_finish() {
-    std::fprintf(stderr, "test cpu %ld ms\n",
-                 static_cast<long>(std::clock()) * 1000 / static_cast<long>(CLOCKS_PER_SEC));
+    std::fprintf(stderr, "test cpu %lld ms\n", cpu_ms(std::clock()));
     if (g_test_failures)
         std::fprintf(stderr, "%d check(s) failed\n", g_test_failures);
     return g_test_failures ? 1 : 0;

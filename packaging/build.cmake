@@ -111,7 +111,7 @@ if(NOT jobs)
   set(jobs 1)
 endif()
 set(common -G Ninja -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
-  "-DDF_APP_VERSION=${DF_VERSION}" "-DDF_WORK_DIR=${work_dir}")
+  "-DDF_APP_VERSION=${DF_VERSION}" "-DDF_WORK_DIR=${work_dir}" "-DMOTECH_SOURCE_DIR=${DF_MOTECH_DIR}")
 find_program(df_ccache ccache)
 if(df_ccache)
   list(APPEND common "-DCMAKE_C_COMPILER_LAUNCHER=${df_ccache}" "-DCMAKE_CXX_COMPILER_LAUNCHER=${df_ccache}")
@@ -172,7 +172,8 @@ endif()
 if(NOT DF_PLATFORM STREQUAL "linux")
   find_path(json_dir nlohmann/json.hpp PATHS /usr/include REQUIRED)
   file(COPY "${json_dir}/nlohmann" DESTINATION "${work_dir}")
-  df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/host" -G Ninja -DDF_BUILD_PROMOTER=ON)
+  df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/host" -G Ninja -DDF_BUILD_PROMOTER=ON
+    "-DMOTECH_SOURCE_DIR=${DF_MOTECH_DIR}")
   df_run("${CMAKE_COMMAND}" --build "${work_dir}/host" --target df_check_promoted --parallel "${jobs}")
   list(APPEND common -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON "-DDF_HEADERS=${work_dir}"
     "-DDF_PROMOTER=${work_dir}/host/df_check_promoted")
@@ -186,8 +187,7 @@ if(DF_PLATFORM STREQUAL "android")
   foreach(abi IN LISTS android_abis)
     df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime-${abi}" ${common} "-DANDROID_ABI=${abi}"
       "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${work_dir}/native/${abi}"
-      "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}"
-      "-DMOTECH_SOURCE_DIR=${DF_MOTECH_DIR}")
+      "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}")
     df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime-${abi}" --target ${targets} --parallel "${jobs}")
     list(APPEND game_libs "${abi}=${work_dir}/native/${abi}/libdutyfree2000.so")
     list(APPEND extractor_libs "${abi}=${work_dir}/native/${abi}/libdfinstaller.so")
@@ -196,8 +196,7 @@ if(DF_PLATFORM STREQUAL "android")
   file(READ "${work_dir}/runtime-${first_abi}/shimmy-path.txt" shimmy)
 else()
   df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime" ${common}
-    "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}"
-      "-DMOTECH_SOURCE_DIR=${DF_MOTECH_DIR}")
+    "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}")
   df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime" --target ${targets} --parallel "${jobs}")
   file(READ "${work_dir}/runtime/shimmy-path.txt" shimmy)
 endif()

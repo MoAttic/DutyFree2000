@@ -5,6 +5,7 @@
 #include "boot/game_bodies.h"
 #include "boot/game_sim.h"
 #include "client/in_public.h"
+#include "dfs_check.h"
 #include "ee/guest_state.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/guest_program.h"
@@ -33,7 +34,8 @@ using namespace dfs::test;
 namespace {
 /** The tick whose settled digest ends a run, the second one the machines compare. */
 constexpr uint64_t kLastTick = 59;
-constexpr uint64_t kPatienceNs = 120ull * 1000 * 1000 * 1000;
+constexpr uint64_t kPatienceNs =
+    120ull * 1000 * 1000 * 1000 * (kSlowBuild ? uint64_t{kSlowBuildFactor} : 1);
 struct Finished {};
 
 /** The part a process plays, taken from its command line. */

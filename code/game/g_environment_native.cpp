@@ -311,7 +311,7 @@ void Call::soundLoad() {
         return;
     }
     const uint32_t file = word(entry + kSoundFileOffset);
-    const int32_t size = static_cast<int32_t>(nestedCall(e.fileSize, 32, {file}));
+    const int32_t size = static_cast<int32_t>(nestedCall(e.fileSize, kFileSizeFrameBytes, {file}));
     nestedCall(e.fileLoadTo, kSdFrameBytes, {file, e.scratchbuffer, static_cast<uint32_t>(size)});
     int32_t len = size - kSoundHeaderBytes;
     if (len < 0) {

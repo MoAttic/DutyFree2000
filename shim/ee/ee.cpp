@@ -16,6 +16,7 @@
 #include "sys/sys_time.h"
 #include <cctype>
 #include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -50,7 +51,7 @@ static constexpr int kDecimalBase = 10;
  * of the name file. Tells whether the line holds both. */
 static bool parse_syscall_line(const char *line, int &number, std::string &name) {
     char *end = nullptr;
-    const long value = std::strtol(line, &end, kDecimalBase);
+    const int64_t value = std::strtol(line, &end, kDecimalBase);
     if (end == line || value < INT_MIN || value > INT_MAX) {
         return false;
     }
@@ -687,8 +688,15 @@ std::optional<game_export_t> GetGameAPI(game_import_t imports) {
 }
 
 namespace {
-/** Clears the global runtime and memory pointers when a boot ends. */
+/** Names the runtime and the memory of a boot for as long as it runs. */
 struct BootBinding {
+    /** Points the shim at the runtime of the boot and at its memory. */
+    explicit BootBinding(PS2Runtime &runtime) {
+        g_rt = &runtime;
+        g_ram = runtime.rdram;
+    }
+    BootBinding(const BootBinding &) = delete;
+    BootBinding &operator=(const BootBinding &) = delete;
     /** Drops the pointers of the finished boot. */
     ~BootBinding() {
         g_rt = nullptr;
@@ -725,9 +733,7 @@ int game_export_t::boot(uint8_t *rdram, uint32_t entry, const GuestDriver &drive
     }
     PS2Runtime rt(host);
     rt.rdram = rdram;
-    g_rt = &rt;
-    g_ram = rdram;
-    BootBinding unbind;
+    const BootBinding binding(rt);
     k_start(&ctx, fn);
     while (k_alive()) {
         drive();

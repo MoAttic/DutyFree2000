@@ -30,6 +30,7 @@ constexpr int kArg7 = 7;
 constexpr int kClockBytes = 8;
 constexpr int kCrcTableEntries = 256;
 constexpr float kDegreesPerHalfTurn = 180.0f;
+constexpr int kFileSizeFrameBytes = 32;
 constexpr int kFirstArgRegister = 4;
 constexpr int kFpArg0 = 12;
 constexpr int kFpArg1 = 13;
@@ -51,6 +52,7 @@ constexpr int kPlayerStatsRowCount = 14;
 constexpr int kQuaternionAxisZ = 3;
 constexpr int kRegionShiftBits = 28;
 constexpr int kReturnAddressRegister = 31;
+constexpr uint32_t kScratchBaseAddress = 0x70000000u;
 constexpr int kScratchRegion = 7;
 constexpr int kSlerpFrameBytes = 96;
 constexpr int kStackPointerRegister = 29;
@@ -164,8 +166,9 @@ struct Call {
     template <typename T> T *memory(uint32_t address, uint32_t count = 1) const {
         // Native code needs the same contiguous scratchpad as EE loads and DMA.
         // Validate the whole span before returning a pointer, without wrapping.
-        const bool scratch = (address >> 28) == 7;
-        const uint32_t offset = scratch ? address - 0x70000000u : address & 0x1fffffffu;
+        const bool scratch = (address >> kRegionShiftBits) == kScratchRegion;
+        const uint32_t offset =
+            scratch ? address - kScratchBaseAddress : address & kPhysicalAddressMask;
         const uint32_t size = scratch ? PS2Runtime::scratchpadSize : PS2_RAM_SIZE;
         if ((!scratch && !ram) || offset >= size || offset % alignof(T) ||
             count > (size - offset) / sizeof(T)) {
@@ -689,7 +692,7 @@ struct Call {
     Row *matrix(int i) const {
         return memory<Row>(arg(i), kVec4Count);
     }
-    float *vec(int i, unsigned n = 4) const {
+    float *vec(int i, unsigned n = kVec4Count) const {
         return memory<float>(arg(i), n);
     }
     uint64_t *seed() const {
@@ -1056,7 +1059,7 @@ struct Call {
         if (static_cast<int32_t>(arg(1)) >= playerLimit()) {
             return nullptr;
         }
-        return memory<float>(globals.stats + arg(1) * StatsStride + offset + arg(0) * 4);
+        return memory<float>(globals.stats + arg(1) * StatsStride + offset + arg(0) * kWordBytes);
     }
     float *gunStat() const {
         return static_cast<int32_t>(arg(2)) < kGunCount

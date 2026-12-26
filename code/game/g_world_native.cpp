@@ -44,9 +44,11 @@ constexpr int kWindFloatCount = 13;
 constexpr int kWindPositionalFloats = 16;
 } // namespace
 
-/** Reads one word of guest memory. */
+/** Reads one word of guest memory, whatever type the guest or a native routine wrote there. */
 uint32_t Call::word(uint32_t address) const {
-    return *memory<uint32_t>(address);
+    uint32_t value;
+    std::memcpy(&value, memory<uint32_t>(address), sizeof value);
+    return value;
 }
 /** Returns the cheats that are allowed, selected and unlocked. */
 uint32_t Call::cheats() const {

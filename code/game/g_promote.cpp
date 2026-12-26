@@ -586,6 +586,7 @@ constexpr UtilGlobals globals[] = {
 static_assert(std::size(globals) == std::size(versions) && versions[0] == "us-2.0" &&
               versions[1] == "us-1.1" && versions[2] == "eu");
 
+/** Runs one native method as a guest function and returns to the caller of the guest. */
 template <void (Call::*method)()>
 void invoke(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime) {
     Call call{ram, ctx, runtime, globals[active]};

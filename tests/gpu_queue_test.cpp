@@ -281,7 +281,7 @@ void text_is_sharp() {
         const sys::Size size{int(em) * 3, int(em) * 2};
         MoTechFontQuad placed[4]{};
         size_t count = 0;
-        CHECK(motech_font_layout("Rg8", em, em / 4, em * 1.4f, placed, 4, &count) == MOTECH_OK);
+        CHECK(motech_font_layout("Rg8", {em, em / 4, em * 1.4f}, placed, 4, &count) == MOTECH_OK);
         sys::OverlayFrame frame;
         frame.design = size;
         frame.runs.resize(1);

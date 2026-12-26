@@ -84,7 +84,11 @@ Rgba8 face_ink(MoTechPromptFamily family, int button) {
 /** Draws the cap of the button that does a menu action, with the label MoTech gives it. */
 PromptImage action_icon(MoTechPromptFamily family, MoTechPromptGlyph glyph, int button) {
     if (family == MOTECH_PROMPT_KEYBOARD) {
-        return steel_cap(motech_prompt_label(family, glyph));
+        const char *key = motech_prompt_label(family, glyph);
+        if (key == nullptr) {
+            throw std::logic_error("The keyboard lacks the label of a menu action");
+        }
+        return steel_cap(key);
     }
     const char *label = motech_prompt_physical_label(family, button);
     if (label == nullptr) {

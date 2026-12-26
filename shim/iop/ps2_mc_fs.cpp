@@ -2,6 +2,7 @@
 #include "iop/ps2_mc_fs.h"
 #include "sys/sys_public.h"
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <ctime>
 #include <set>
@@ -86,7 +87,8 @@ constexpr unsigned kTableNameOffset = 32;
 /** Offsets in the info block of setinfo. */
 constexpr unsigned kInfoModeOffset = 20, kInfoModifiedOffset = 8;
 /** Offset of the time zone of the console from UTC, in seconds. */
-constexpr long kConsoleZoneSeconds = 9L * 3600;
+constexpr int64_t kConsoleZoneHours = 9, kSecondsPerHour = 3600;
+constexpr int64_t kConsoleZoneSeconds = kConsoleZoneHours * kSecondsPerHour;
 constexpr int kEpochYear = 1900;
 /** Offsets of the time stamp fields, in bytes. */
 constexpr unsigned kStampMinute = 2, kStampHour = 3, kStampDay = 4, kStampMonth = 5, kStampYear = 6;
@@ -112,7 +114,7 @@ void put(uint8_t *p, unsigned x) {
 }
 /** Writes the current console time as a card time stamp. */
 void stamp(uint8_t *p) {
-    auto t = std::time(nullptr) + kConsoleZoneSeconds;
+    const auto t = std::time(nullptr) + static_cast<std::time_t>(kConsoleZoneSeconds);
     std::tm now{};
 #ifdef _WIN32
     gmtime_s(&now, &t);
@@ -128,14 +130,19 @@ void stamp(uint8_t *p) {
     put16(p + kStampYear, static_cast<unsigned>(now.tm_year + kEpochYear));
 }
 
+/** The values of one byte, and the bits of a column code. */
+constexpr unsigned kByteValues = 256;
+constexpr unsigned kColumnParityBit = 0x80, kColumnAddressShift = 4, kLastColumn = 7;
+
 // Each set bit contributes its column address and its complement. Odd byte
 // parity contributes the same pair for the row within the 128-byte quarter.
 constexpr auto columns = [] {
-    std::array<uint8_t, 256> codes{};
-    for (unsigned i = 0; i < 256; ++i) {
-        for (unsigned bit = 0; bit < 8; ++bit) {
+    std::array<uint8_t, kByteValues> codes{};
+    for (unsigned i = 0; i < kByteValues; ++i) {
+        for (unsigned bit = 0; bit < kByteBits; ++bit) {
             if (i & (1u << bit)) {
-                codes[i] ^= static_cast<uint8_t>(0x80 | (bit << 4) | (7 - bit));
+                codes[i] ^= static_cast<uint8_t>(kColumnParityBit | (bit << kColumnAddressShift) |
+                                                 (kLastColumn - bit));
             }
         }
     }

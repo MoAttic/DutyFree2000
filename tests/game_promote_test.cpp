@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
+#include "game_native.h"
 #include "ps2_runtime.h"
 #include <cassert>
-
-extern "C" void native_entry(uint8_t *, R5900Context *, PS2Runtime *);
 
 constexpr uint32_t first = 0x00202d88;
 constexpr uint32_t last = 0x00202ff0;

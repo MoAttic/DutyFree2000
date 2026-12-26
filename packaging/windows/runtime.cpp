@@ -8,8 +8,9 @@
 // The assembler names are spelled out because 32 bit Windows adds an underscore to a C name, and
 // the linker defines these two without it.
 extern "C" {
-extern const uint8_t _binary_dutyfree2000_exe_gz_start[] asm("_binary_dutyfree2000_exe_gz_start");
-extern const uint8_t _binary_dutyfree2000_exe_gz_end[] asm("_binary_dutyfree2000_exe_gz_end");
+extern const uint8_t
+    _binary_dutyfree2000_exe_gz_start[] __asm__("_binary_dutyfree2000_exe_gz_start");
+extern const uint8_t _binary_dutyfree2000_exe_gz_end[] __asm__("_binary_dutyfree2000_exe_gz_end");
 }
 
 namespace {

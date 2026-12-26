@@ -22,7 +22,7 @@ constexpr double kNsPerMillisecondF = 1e6;
 constexpr double kNsPerSecondF = 1e9;
 constexpr double kPercent = 100.0;
 /** Room for one formatted line of the report. */
-constexpr size_t kLineBytes = 512;
+constexpr size_t kLineBytes = 4096;
 
 /** Converts nanoseconds to milliseconds. */
 double to_ms(uint64_t ns) {

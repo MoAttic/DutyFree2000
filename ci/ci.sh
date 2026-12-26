@@ -68,6 +68,10 @@ run_preset() {
     n=$(jobs)
     configure_preset "$preset"
     cmake --build --preset "$preset" --parallel "$n"
+    # Every clang-tidy check and the analyzer, held to the baseline of the guard.
+    if [ "$preset" = tidy ]; then
+        CMAKE_BUILD_PARALLEL_LEVEL="$n" cmake --build --preset tidy --target motech_tidy_full
+    fi
     JOBS="$n" "$ROOT/ci/cache.sh" "$ROOT/.scratch/$preset"
     if command -v ccache >/dev/null 2>&1; then ccache -s; fi
 }

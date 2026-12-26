@@ -146,6 +146,11 @@ inline void compressedMap(std::vector<Hunk> &map, View header, View stream, unsi
     check(crc == be(header, 10, 2));
 }
 
+/** Names the size type in the signature of puff. It is 32 bits wide on Windows and 64 on Linux. */
+template <class Size>
+Size sizeTypeOf(int (*inflate)(unsigned char *, Size *, const unsigned char *, Size *));
+using PuffSize = decltype(sizeTypeOf(&puff));
+
 inline void decode(View src, Bytes &dest, bool lzma) {
     if (lzma) {
         // MAME uses raw LZMA1 with lc=3, lp=0, pb=2 and no end marker.
@@ -161,9 +166,9 @@ inline void decode(View src, Bytes &dest, bool lzma) {
               (status == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK ||
                status == LZMA_STATUS_FINISHED_WITH_MARK));
     } else {
-        // Windows has a 32 bit long. Both sizes are bounded by one hunk.
-        unsigned long in = static_cast<unsigned long>(src.size());
-        unsigned long out = static_cast<unsigned long>(dest.size());
+        // Both sizes are bounded by one hunk, so they fit the narrow type too.
+        auto in = static_cast<PuffSize>(src.size());
+        auto out = static_cast<PuffSize>(dest.size());
         check(puff(dest.data(), &out, src.data(), &in) == 0 && in == src.size() &&
               out == dest.size());
     }

@@ -1,16 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# MoTech at one pinned commit. The game links its runtime modules on every platform. The guard is a
-# host tool for the tests, so a cross build and a build without tests leave it out.
-set(MOTECH_SOURCE_DIR "" CACHE PATH "Explicit local MoTech source tree")
-set(MOTECH_GIT_REPOSITORY "https://github.com/MoAttic/MoTech.git" CACHE STRING
-    "Where FetchContent gets MoTech when no local tree is found")
-set(MOTECH_GIT_TAG "00fdaf5abb3a87bd7216f3e2122370dbb1da00c9")
-if(NOT MOTECH_SOURCE_DIR STREQUAL "")
-  if(NOT EXISTS "${MOTECH_SOURCE_DIR}/CMakeLists.txt")
-    message(FATAL_ERROR "MOTECH_SOURCE_DIR has no CMakeLists.txt: ${MOTECH_SOURCE_DIR}")
-  endif()
-  set(_motech_dir "${MOTECH_SOURCE_DIR}")
-endif()
+# The MoTech modules. The game links its runtime modules on every platform. The guard is a host tool for
+# the tests, so a cross build and a build without tests leave it out.
+include(${CMAKE_CURRENT_LIST_DIR}/motech_source.cmake)
 
 # The profiler. A profile build marks its zones, times its functions with XRay and audits its heap. A
 # release never carries any of it, and MoTech refuses the option there.
@@ -44,16 +35,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 else()
   set(MOTECH_BUILD_GUARD OFF)
 endif()
-if(_motech_dir)
-  add_subdirectory("${_motech_dir}" "${CMAKE_BINARY_DIR}/motech")
-else()
-  include(FetchContent)
-  FetchContent_Declare(motech GIT_REPOSITORY "${MOTECH_GIT_REPOSITORY}" GIT_TAG "${MOTECH_GIT_TAG}")
-  set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
-  FetchContent_MakeAvailable(motech)
-  unset(CMAKE_DISABLE_PRECOMPILE_HEADERS)
-  set(_motech_dir "${motech_SOURCE_DIR}")
-endif()
+add_subdirectory("${DF_MOTECH_TREE}" "${CMAKE_BINARY_DIR}/motech")
 # The physics, the network and the animation of the game are plugins of the same MoTech tree. Set
 # FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS and FETCHCONTENT_SOURCE_DIR_OZZ to local copies of the two
 # libraries behind them to build offline.
@@ -66,10 +48,10 @@ foreach(library IN ITEMS JOLTPHYSICS=DF_JOLT_DIR OZZ=DF_OZZ_DIR)
   endif()
 endforeach()
 foreach(plugin IN ITEMS jolt netudp ozz)
-  add_subdirectory("${_motech_dir}/plugins/${plugin}" "${CMAKE_BINARY_DIR}/motech-${plugin}" EXCLUDE_FROM_ALL)
+  add_subdirectory("${DF_MOTECH_TREE}/plugins/${plugin}" "${CMAKE_BINARY_DIR}/motech-${plugin}" EXCLUDE_FROM_ALL)
 endforeach()
 if(MOTECH_PROFILE)
-  add_subdirectory("${_motech_dir}/plugins/profiler" "${CMAKE_BINARY_DIR}/motech-profiler" EXCLUDE_FROM_ALL)
+  add_subdirectory("${DF_MOTECH_TREE}/plugins/profiler" "${CMAKE_BINARY_DIR}/motech-profiler" EXCLUDE_FROM_ALL)
 endif()
 
 # The tracked config names every tree, the profile, the boundary marker and the baseline.
