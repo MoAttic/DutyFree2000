@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# df_shared_source over a repository in the scratch folder that git finds under an https address: one commit
+# without its history, fetched once and then only read. Run with cmake -DWORK=<scratch folder> -P.
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/shared_source.cmake")
+if(NOT WORK)
+  message(FATAL_ERROR "WORK is required")
+endif()
+find_package(Git QUIET REQUIRED)
+file(REMOVE_RECURSE "${WORK}")
+set(origin "${WORK}/origin")
+set(url "https://sources.invalid/lib.git")
+file(MAKE_DIRECTORY "${origin}" "${WORK}/shared")
+
+function(git)
+  execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${origin}" ${ARGN} OUTPUT_VARIABLE said
+    OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+  set(said "${said}" PARENT_SCOPE)
+endfunction()
+function(expect found wanted text)
+  if(NOT "${found}" STREQUAL "${wanted}")
+    message(FATAL_ERROR "shared source: ${text}: found '${found}', wanted '${wanted}'")
+  endif()
+endfunction()
+
+git(init --quiet)
+git(config uploadpack.allowAnySHA1InWant true)
+foreach(number IN ITEMS 1 2 3)
+  file(WRITE "${origin}/file" "${number}")
+  git(add file)
+  git(-c user.name=t -c user.email=t@sources.invalid commit --quiet -m ${number})
+  git(rev-parse HEAD)
+  set(commit${number} "${said}")
+endforeach()
+set(ENV{GIT_CONFIG_COUNT} 1)
+set(ENV{GIT_CONFIG_KEY_0} "url.file://${origin}.insteadOf")
+set(ENV{GIT_CONFIG_VALUE_0} "${url}")
+
+set(ENV{SHARED_SOURCES} "")
+df_shared_source(found lib GIT_REPOSITORY "${url}" GIT_TAG "${commit2}")
+expect("${found}" "" "no folder is named")
+
+set(ENV{SHARED_SOURCES} "${WORK}/shared")
+df_shared_source(found lib GIT_REPOSITORY "${url}" GIT_TAG "${commit2}" SOURCE_SUBDIR media)
+expect("${found}" "${WORK}/shared/lib-${commit2}" "the source has the folder of its pin")
+file(READ "${found}/file" body)
+expect("${body}" "2" "the source is the pinned commit and not the newest")
+execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${found}" rev-list --count HEAD OUTPUT_VARIABLE count
+  OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+expect("${count}" "1" "the history stays away")
+
+df_shared_source(found lib GIT_REPOSITORY "${url}" GIT_TAG v1.0)
+expect("${found}" "" "a tag can move, so it is not shared")
+df_shared_source(found lib GIT_REPOSITORY "${origin}" GIT_TAG "${commit2}")
+expect("${found}" "" "a repository on this machine is not shared")
+
+# A commit nobody has stops the configure and leaves nothing behind.
+file(WRITE "${WORK}/refused.cmake" "include(\"${CMAKE_CURRENT_LIST_DIR}/../cmake/shared_source.cmake\")
+df_shared_source(found lib GIT_REPOSITORY \"${url}\" GIT_TAG 0123456789012345678901234567890123456789)\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${WORK}/refused.cmake" RESULT_VARIABLE refused ERROR_VARIABLE why)
+if(refused EQUAL 0 OR NOT why MATCHES "source lib: could not fetch")
+  message(FATAL_ERROR "shared source: a missing commit is refused: ${refused} ${why}")
+endif()
+file(GLOB laid RELATIVE "${WORK}/shared" LIST_DIRECTORIES TRUE "${WORK}/shared/*" "${WORK}/shared/.*")
+list(REMOVE_DUPLICATES laid)
+expect("${laid}" "lib-${commit2}" "only the finished source lies in the folder")
+
+# With the origin gone the second build still finds what the first one fetched, and another commit is not there.
+file(REMOVE_RECURSE "${origin}")
+df_shared_source(found lib GIT_REPOSITORY "${url}" GIT_TAG "${commit2}")
+expect("${found}" "${WORK}/shared/lib-${commit2}" "a source that is there needs no repository")
+set(FETCHCONTENT_FULLY_DISCONNECTED ON)
+df_shared_source(found lib GIT_REPOSITORY "${url}" GIT_TAG "${commit3}")
+expect("${found}" "" "a build without a network fetches nothing")
+file(REMOVE_RECURSE "${WORK}")
+message(STATUS "shared source: ok")

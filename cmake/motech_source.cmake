@@ -14,8 +14,8 @@ if(NOT MOTECH_SOURCE_DIR STREQUAL "")
 else()
   include(FetchContent)
   # The cmake folder of MoTech has no CMakeLists.txt, so this fetches the tree and builds nothing.
-  FetchContent_Declare(motech GIT_REPOSITORY "${MOTECH_GIT_REPOSITORY}" GIT_TAG "${MOTECH_GIT_TAG}"
+  FetchContent_Declare(MoTech GIT_REPOSITORY "${MOTECH_GIT_REPOSITORY}" GIT_TAG "${MOTECH_GIT_TAG}"
     SOURCE_SUBDIR cmake)
-  FetchContent_MakeAvailable(motech)
+  FetchContent_MakeAvailable(MoTech)
   set(DF_MOTECH_TREE "${motech_SOURCE_DIR}")
 endif()

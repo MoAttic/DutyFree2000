@@ -4,6 +4,8 @@ dfs_house(repo_hygiene_test)
 add_test(NAME repo_hygiene COMMAND repo_hygiene_test
          WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
+add_test(NAME shared_source COMMAND "${CMAKE_COMMAND}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/shared-source-test"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_source_test.cmake")
 add_test(NAME check_promoted COMMAND df_check_promoted
          "${CMAKE_CURRENT_SOURCE_DIR}/data/promoted.tsv"
          --data-dir "${CMAKE_CURRENT_SOURCE_DIR}/data")
