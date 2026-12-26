@@ -405,7 +405,7 @@ int main(int argc, char **argv) {
     const int rounds = argc > 1 ? std::atoi(argv[1]) : 10;
     a_command_keeps_the_pad();
     const dfs::sys::WatchedMemory ram(PS2_RAM_SIZE);
-    load_program(ram.data());
+    load_program(ram.data(), true);
     k_set_core({r5900_interpret, r5900_resume});
     shim_set_limit(UINT64_MAX);
     k_init();
