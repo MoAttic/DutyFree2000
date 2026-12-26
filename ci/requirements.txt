@@ -125,4 +125,4 @@ release apt default-jdk-headless
 # DF_MOTECH_DIR name local checkouts for an offline build.
 source dep Shimmy=https://github.com/MoAttic/Shimmy.git@2aeedcda10f3827a32d35eb576337f8167c8d29d
 source dep SDL3=https://github.com/libsdl-org/SDL.git@7f3ae3d57459e59943a4ecfefc8f6277ec6bf540
-source dep MoTech=https://github.com/MoAttic/MoTech.git@ca15d9e6a26bcc70f3f8ce7fe7e5914b34256e31
+source dep MoTech=https://github.com/MoAttic/MoTech.git@5a890e47b66ac26f92826940b78d42179eb444d6
