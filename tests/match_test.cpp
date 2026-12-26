@@ -236,13 +236,19 @@ void check_worlds(const Ended &ended) {
     }
 }
 
-/** Another tier and other settings never meet. */
-void other_settings_never_meet() {
-    const std::string refused =
-        "The match ended: the edition or the settings of the match differ";
+/** What a host says to a machine whose match differs from its own. */
+constexpr const char *kDiffers = "The match ended: the edition or the settings of the match differ";
+
+void the_same_tier_and_settings_are_not_refused() {
     CHECK(refusal(MOTECH_SIM_TIER_LOCKSTEP, "test").empty());
-    CHECK(refusal(MOTECH_SIM_TIER_LOCKSTEP, "other") == refused);
-    CHECK(refusal(MOTECH_SIM_TIER_ROLLBACK, "test") == refused);
+}
+
+void other_settings_never_meet() {
+    CHECK(refusal(MOTECH_SIM_TIER_LOCKSTEP, "other") == kDiffers);
+}
+
+void another_tier_never_meets() {
+    CHECK(refusal(MOTECH_SIM_TIER_ROLLBACK, "test") == kDiffers);
 }
 
 void lockstep_never_runs_a_tick_again() {
@@ -285,6 +291,18 @@ void a_match_needs_a_tier() {
     }
     CHECK(refused);
 }
+/** The sockets of both sides prove the passphrase of the setup, so a wrong one never meets. */
+void the_sockets_get_the_passphrase() {
+    dfs::match::Setup setup;
+    setup.passphrase = "red door";
+    for (const bool host : {true, false}) {
+        setup.host = host;
+        const MoTechNetConfig config = dfs::match::net_config(setup);
+        CHECK(config.passphrase == setup.passphrase.c_str());
+        CHECK(config.passphrase_size == setup.passphrase.size());
+        CHECK((config.options & MOTECH_NET_OPTION_OPEN_MATCH) == 0);
+    }
+}
 } // namespace
 
 int main() {
@@ -293,6 +311,9 @@ int main() {
     rollback_corrects_every_guess();
     rollback_waits_less();
     a_match_needs_a_tier();
+    the_same_tier_and_settings_are_not_refused();
     other_settings_never_meet();
+    another_tier_never_meets();
+    the_sockets_get_the_passphrase();
     return test_finish();
 }

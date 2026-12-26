@@ -40,6 +40,9 @@ struct Setup {
         rules; /**< What has to be equal, such as the edition. Different rules never meet. */
 };
 
+/** The settings of the sockets of a match. They point into the setup, so it has to outlive them. */
+MoTechNetConfig net_config(const Setup &setup);
+
 /** An open transport and the clock of the session. Both outlive the match. */
 struct Link {
     const MoTechNetApi *net = nullptr;

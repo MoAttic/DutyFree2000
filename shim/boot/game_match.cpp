@@ -85,6 +85,19 @@ struct Match::Parts {
     }
 };
 
+MoTechNetConfig net_config(const Setup &setup) {
+    MoTechNetConfig config{};
+    config.table = MOTECH_TABLE_HEADER(MoTechNetConfig);
+    config.role = setup.host ? MOTECH_NET_HOST : MOTECH_NET_CLIENT;
+    const bool six = !setup.host && setup.address.find("::") != std::string::npos;
+    config.options = six ? MOTECH_NET_OPTION_IPV6 : MOTECH_NET_OPTION_IPV4;
+    config.max_peers = setup.host ? setup.players : 1;
+    config.port = setup.host ? setup.port : uint16_t{0};
+    config.passphrase = setup.passphrase.c_str();
+    config.passphrase_size = static_cast<uint16_t>(setup.passphrase.size());
+    return config;
+}
+
 /** Checks who plays before anything opens. */
 Match::Match(const Setup &setup)
     : parts_(std::make_unique<Parts>()), host_(setup.host), tier_(setup.tier),
@@ -130,15 +143,7 @@ void Match::open_ring(const Setup &setup, const MoTechSimOps &sim) {
 Link Match::open_transport(const Setup &setup) {
     require(motech_netudp_create(&parts_->transport), kNoNetwork);
     require(motech_netudp_api(parts_->transport, &parts_->net), kNoNetwork);
-    MoTechNetConfig config{};
-    config.table = MOTECH_TABLE_HEADER(MoTechNetConfig);
-    config.role = host_ ? MOTECH_NET_HOST : MOTECH_NET_CLIENT;
-    const bool six = !host_ && setup.address.find("::") != std::string::npos;
-    config.options = six ? MOTECH_NET_OPTION_IPV6 : MOTECH_NET_OPTION_IPV4;
-    config.max_peers = host_ ? players_ : 1;
-    config.port = host_ ? setup.port : uint16_t{0};
-    config.passphrase = setup.passphrase.c_str();
-    config.passphrase_size = static_cast<uint16_t>(setup.passphrase.size());
+    const MoTechNetConfig config = net_config(setup);
     require(parts_->net.open(parts_->net.self, &config), kNoNetwork);
     Link link;
     link.net = &parts_->net;
