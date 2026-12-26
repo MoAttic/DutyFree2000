@@ -7,6 +7,7 @@
 // square root follow PS2Float.cpp of the PCSX2 project (GPL-3.0+, pull request 12001, Copyright
 // 2002-2024 PCSX2 Dev Team).
 #pragma once
+#include <array>
 #include <bit>
 #include <cstdint>
 
@@ -48,12 +49,19 @@ constexpr uint32_t pack(uint32_t sign, int e, uint32_t mantissa) {
                  : sign | (static_cast<uint32_t>(e) << kFractionBits) | (mantissa & kFraction);
 }
 
+// The layout of the double that carries an exact result.
+constexpr int kWordBits = 32;
+constexpr int kDoubleFractionBits = 52;
+constexpr uint64_t kDoubleExponentMask = 0x7FF;
+constexpr int kDoubleBias = 1023;
+
 /** Chops an exact result that a double holds to a register word. */
 constexpr uint32_t chop(double r) {
     const uint64_t bits = std::bit_cast<uint64_t>(r);
-    const uint32_t sign = static_cast<uint32_t>(bits >> 32) & kSign;
-    const int e = static_cast<int>((bits >> 52) & 0x7FF) - 1023 + kBias;
-    return pack(sign, e, static_cast<uint32_t>(bits >> 29));
+    const uint32_t sign = static_cast<uint32_t>(bits >> kWordBits) & kSign;
+    const int e =
+        static_cast<int>((bits >> kDoubleFractionBits) & kDoubleExponentMask) - kDoubleBias + kBias;
+    return pack(sign, e, static_cast<uint32_t>(bits >> (kDoubleFractionBits - kFractionBits)));
 }
 
 /** The value of an operand word. */
@@ -61,25 +69,37 @@ constexpr double value(uint32_t a) {
     return static_cast<double>(std::bit_cast<float>(a));
 }
 
+/** A partial product, with the bit that completes its two's complement when it is negative. */
 struct BoothTerm {
     uint32_t data;
     uint32_t negate;
 };
 
+/** The two words a carry save adder leaves. */
 struct Carried {
     uint32_t lo;
     uint32_t hi;
 };
 
+// The three bit windows of a radix 4 Booth digit: which double a, which negate it, and the last
+// that is not zero.
+constexpr uint32_t kBoothWindowMask = 7u;
+constexpr uint32_t kBoothPlusTwoWindow = 3;
+constexpr uint32_t kBoothMinusTwoWindow = 4;
+constexpr uint32_t kBoothLastNonzeroWindow = 6;
+/** The partial products of a 24 bit multiplier. */
+constexpr uint32_t kBoothTermCount = 8;
+
 /** One radix 4 Booth partial product of a by the digit of b at position bit. */
 constexpr BoothTerm booth(uint32_t a, uint32_t b, uint32_t bit) {
-    const uint32_t test = (bit ? b >> (bit * 2 - 1) : b << 1) & 7u;
+    const uint32_t test = (bit ? b >> (bit * 2 - 1) : b << 1) & kBoothWindowMask;
     a <<= (bit * 2);
-    a += (test == 3 || test == 4) ? a : 0u;
-    const uint32_t neg = (test >= 4 && test <= 6) ? ~0u : 0u;
+    a += (test == kBoothPlusTwoWindow || test == kBoothMinusTwoWindow) ? a : 0u;
+    const uint32_t neg =
+        (test >= kBoothMinusTwoWindow && test <= kBoothLastNonzeroWindow) ? ~0u : 0u;
     const uint32_t pos = 1u << (bit * 2);
     a ^= (neg & (0u - pos));
-    a &= (test >= 1 && test <= 6) ? ~0u : 0u;
+    a &= (test >= 1 && test <= kBoothLastNonzeroWindow) ? ~0u : 0u;
     return {a, neg & pos};
 }
 
@@ -89,37 +109,57 @@ constexpr Carried add3(uint32_t a, uint32_t b, uint32_t c) {
     return {u ^ c, ((u & c) | (a & b)) << 1};
 }
 
+// The bits of the tree that the hardware leaves out of the fifth and sixth partial products, the
+// two of the sixth that it adds back later, the low bits it drops before the last sum and the one
+// bit of the product that the sum can change.
+constexpr uint32_t kFifthTermSkippedMask = 0x7FFu;
+constexpr uint32_t kSixthTermSkippedMask = 0xFFFu;
+constexpr uint32_t kSixthTermHighBit = 0x800u;
+constexpr uint32_t kSixthTermLowBit = 0x400u;
+constexpr uint32_t kDroppedSumMask = 0x7FFFu;
+constexpr uint32_t kProductErrorBit = 0x8000u;
+
+/** Every partial product of a by b, from the lowest digit up. */
+constexpr std::array<BoothTerm, kBoothTermCount> booth_terms(uint32_t a, uint32_t b) {
+    std::array<BoothTerm, kBoothTermCount> terms{};
+    for (uint32_t i = 0; i < kBoothTermCount; ++i) {
+        terms[i] = booth(a, b, i);
+    }
+    return terms;
+}
+
 /** The product of two 24 bit mantissas as the hardware tree sums it: some low bits are never added,
  * which can take one from bit 15 of the exact product. */
 constexpr uint64_t mul_mantissa(uint32_t a, uint32_t b) {
     const uint64_t full = static_cast<uint64_t>(a) * static_cast<uint64_t>(b);
-    const BoothTerm b0 = booth(a, b, 0), b1 = booth(a, b, 1), b2 = booth(a, b, 2),
-                    b3 = booth(a, b, 3), b4 = booth(a, b, 4), b5 = booth(a, b, 5),
-                    b6 = booth(a, b, 6);
-    BoothTerm b7 = booth(a, b, 7);
+    auto [b0, b1, b2, b3, b4, b5, b6, b7] = booth_terms(a, b);
     const Carried t0 = add3(b1.data, b2.data, b3.data);
-    Carried t1 = add3(b4.data & ~0x7ffu, b5.data & ~0xfffu, b6.data);
-    t1.hi |= b6.negate | (b5.data & 0x800u);
-    b7.data |= (b5.data & 0x400u) + b5.negate;
+    Carried t1 = add3(b4.data & ~kFifthTermSkippedMask, b5.data & ~kSixthTermSkippedMask, b6.data);
+    t1.hi |= b6.negate | (b5.data & kSixthTermHighBit);
+    b7.data |= (b5.data & kSixthTermLowBit) + b5.negate;
     const Carried t2 = add3(b0.data, t0.lo, t0.hi);
     const Carried t3 = add3(b7.data, t1.lo, t1.hi);
     const Carried t4 = add3(t2.hi, t3.lo, t3.hi);
     Carried t5 = add3(t2.lo, t4.lo, t4.hi);
     t5.hi += b7.negate;
-    t5.lo &= ~0x7fffu;
-    t5.hi &= ~0x7fffu;
+    t5.lo &= ~kDroppedSumMask;
+    t5.hi &= ~kDroppedSumMask;
     const uint32_t low = t5.lo + t5.hi;
-    return full - ((low ^ full) & 0x8000u);
+    return full - ((low ^ full) & kProductErrorBit);
 }
 
-/** The digit the divider and the root pick from their redundant remainder. */
+/** The bits below the binary point of the redundant remainder. */
+constexpr int kRemainderPointBits = 24;
+
+/** The digit the divider and the root pick from their redundant remainder: one from a quarter up,
+ * minus one below minus a half. */
 constexpr int quotient_digit(uint32_t sum, uint32_t carry) {
-    constexpr uint32_t low = (1u << 24) - 1;
+    constexpr uint32_t low = (1u << kRemainderPointBits) - 1;
     const int32_t test = static_cast<int32_t>(((sum & ~low) + carry) | (sum & low));
-    if (test >= 1 << 23) {
+    if (test >= static_cast<int32_t>(kHidden)) {
         return 1;
     }
-    return test < static_cast<int32_t>(~0u << 24) ? -1 : 0;
+    return test < static_cast<int32_t>(~0u << kRemainderPointBits) ? -1 : 0;
 }
 
 /** The remainder of the digit recurrence in carry save form. */
@@ -231,7 +271,7 @@ constexpr uint32_t div(uint32_t a, uint32_t b) {
         digit = rest.step(digit, divisor);
     }
     int e = exponent(a) - exponent(b) + kBias - 1;
-    if (quotient >= (1u << 24)) {
+    if (quotient > (kHidden | kFraction)) {
         ++e;
         quotient >>= 1;
     }
@@ -252,8 +292,8 @@ constexpr uint32_t sqrt(uint32_t a) {
     uint32_t root = 0;
     int digit = 1;
     for (int i = 0; i < detail::kDigits; ++i) {
-        const uint32_t term = root + (static_cast<uint32_t>(digit) << (24 - i));
-        root += static_cast<uint32_t>(digit) << (25 - i);
+        const uint32_t term = root + (static_cast<uint32_t>(digit) << (detail::kDigits - 1 - i));
+        root += static_cast<uint32_t>(digit) << (detail::kDigits - i);
         digit = rest.step(digit, term);
     }
     return detail::pack(0, (exponent(a) + kBias) >> 1, root >> 2);
@@ -280,10 +320,12 @@ constexpr uint32_t ftoi(uint32_t a, int fraction) {
     return v <= -limit ? kSign : static_cast<uint32_t>(static_cast<int32_t>(v));
 }
 
+/** a == b. Both zeros and every denormal are equal. */
 constexpr bool equal(uint32_t a, uint32_t b) {
     return detail::order(operand(a)) == detail::order(operand(b));
 }
 
+/** a < b. */
 constexpr bool less(uint32_t a, uint32_t b) {
     return detail::order(operand(a)) < detail::order(operand(b));
 }
