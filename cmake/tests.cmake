@@ -76,6 +76,13 @@ target_link_libraries(game_api_test PRIVATE dfs_shim)
 target_sources(game_promote_test PRIVATE tests/game_native.c)
 target_link_libraries(game_promote_test PRIVATE dfs_shim)
 
+# The branch calls as the patched PS2Recomp writes them, compiled and linked without a disc.
+add_executable(generated_branch_test tests/generated_branch_test.cpp)
+dfs_house(generated_branch_test)
+target_compile_options(generated_branch_test PRIVATE -UNDEBUG)
+target_link_libraries(generated_branch_test PRIVATE dfs_shim df_tools)
+add_test(NAME generated_branch COMMAND generated_branch_test "${CMAKE_CURRENT_SOURCE_DIR}")
+
 function(native_vectors name source)
   add_executable(${name}_test tests/${source}_test.cpp)
   dfs_house(${name}_test)
@@ -412,7 +419,7 @@ endif()
 # child process or the real binary, carries the label harness and stays out of the unit gate.
 set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
-  installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
+  generated_branch installerpackaging capture boot_runner standalone_launch standalone_extract frame_timing
   core_files diagnostics audio_path audio_output mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
   window_input r5900_interp guest_state guest_rollback guest_match bodies gpu_cost gpu_gl profiler demo
   disc_run)

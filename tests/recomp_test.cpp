@@ -3,6 +3,7 @@
 #include "fakes/scratch_folder.h"
 #include <cassert>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,57 +58,59 @@ int main() {
         }
     }
 
-    // Test PS2Recomp fallback patch and safe reuse.
+    // Test that every patched file is edited once and reused as it is.
     {
         fs::path repo = tmp / "ps2recomp";
-        fs::path src = repo / df::kPs2RecompSource;
-        fs::create_directories(src.parent_path());
-        const std::string exp = "if (selected) return true;\n";
-        const std::string fallback = "return ps2_runtime_calls::isStubName(function.name);";
-        const std::string original = exp + fallback;
-        write_file(src, original);
-        std::vector<std::string> responses = {
-            df::kPs2RecompRef, original, df::kPs2RecompRef, original, df::kPs2RecompRef, original};
-        size_t idx = 0;
-        df::GitRunner mock_git = [&](const fs::path &, const std::vector<std::string> &) {
-            assert(idx < responses.size());
-            return responses[idx++];
+        std::map<std::string, std::string> pinned;
+        std::map<std::string, std::string> patched;
+        for (const df::RecompPatch &patch : df::kPs2RecompPatches) {
+            std::string &before = pinned[patch.source];
+            std::string &after = patched[patch.source];
+            for (const df::RecompEdit &edit : patch.edits) {
+                before += std::string(edit.from) + "\n";
+                after += std::string(edit.to) + "\n";
+            }
+            fs::create_directories((repo / patch.source).parent_path());
+            write_file(repo / patch.source, before);
+        }
+        df::GitRunner mock_git = [&](const fs::path &, const std::vector<std::string> &args) {
+            if (args.front() == "rev-parse") {
+                return std::string(df::kPs2RecompRef);
+            }
+            return pinned.at(args.back().substr(std::string_view("HEAD:").size()));
         };
         for (int i = 0; i < 2; ++i) {
             df::prepare_recomp(repo, "unused", mock_git);
-            assert(read_file(src) == exp + "return false;");
-        }
-        write_file(src, std::string_view("local edit"));
-        bool threw = false;
-        try {
-            df::prepare_recomp(repo, "unused", mock_git);
-        } catch (const std::exception &e) {
-            threw = true;
-            assert(std::string(e.what()).find("Unexpected edits") != std::string::npos);
-        }
-        assert(threw);
-        assert(read_file(src) == "local edit");
-    }
-
-    // Test wrong revision or changed selector stops before writing.
-    {
-        fs::path repo = tmp / "ps2recomp";
-        std::vector<std::string> responses = {"other", df::kPs2RecompRef, "changed"};
-        size_t idx = 0;
-        df::GitRunner mock_git = [&](const fs::path &, const std::vector<std::string> &) {
-            assert(idx < responses.size());
-            return responses[idx++];
-        };
-        for (const char *err : {"Wrong PS2Recomp revision", "stub selector changed"}) {
-            bool threw = false;
-            try {
-                df::prepare_recomp(repo, "unused", mock_git);
-            } catch (const std::exception &e) {
-                threw = true;
-                assert(std::string(e.what()).find(err) != std::string::npos);
+            for (const auto &[source, text] : patched) {
+                assert(read_file(repo / source) == text);
             }
-            assert(threw);
         }
+
+        // A local edit of the last file, a wrong revision or a changed text stop before any write.
+        const std::string first = df::kPs2RecompPatches[0].source;
+        const std::string last = df::kPs2RecompPatches[1].source;
+        write_file(repo / first, pinned.at(first));
+        write_file(repo / last, std::string_view("local edit"));
+        auto refuses = [&](const df::GitRunner &git, std::string_view why) {
+            try {
+                df::prepare_recomp(repo, "unused", git);
+            } catch (const std::exception &e) {
+                return std::string_view(e.what()).find(why) != std::string_view::npos &&
+                       read_file(repo / first) == pinned.at(first);
+            }
+            return false;
+        };
+        assert(refuses(mock_git, "Unexpected edits"));
+        assert(read_file(repo / last) == "local edit");
+        assert(refuses([](const fs::path &,
+                          const std::vector<std::string> &) { return std::string("other"); },
+                       "Wrong PS2Recomp revision"));
+        assert(refuses(
+            [&](const fs::path &root, const std::vector<std::string> &args) {
+                return args.back() == "HEAD:" + last ? std::string("changed")
+                                                     : mock_git(root, args);
+            },
+            "patched text changed"));
     }
 
     return 0;

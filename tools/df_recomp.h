@@ -5,7 +5,9 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -13,8 +15,38 @@ namespace df {
 
 /** The pinned PS2Recomp commit that the setup builds. */
 inline constexpr const char *kPs2RecompRef = "a25c97a4284aab547cbf6f50758238c8cf4ac827";
-/** The PS2Recomp source file whose stub selector the setup patches. */
-inline constexpr const char *kPs2RecompSource = "ps2xRecomp/src/lib/ps2_recompiler.cpp";
+/** One text of a pinned PS2Recomp source file and the text the setup puts in its place. */
+struct RecompEdit {
+    std::string_view from;
+    std::string_view to;
+};
+
+/** A pinned PS2Recomp source file and the edits the setup makes to it. */
+struct RecompPatch {
+    const char *source;
+    std::span<const RecompEdit> edits;
+};
+
+/** Recompiles the functions that the upstream selector would stub out. */
+inline constexpr RecompEdit kStubEdits[] = {
+    {"return ps2_runtime_calls::isStubName(function.name);", "return false;"}};
+
+/* The emitter writes each branch with the one PS2Runtime::GuestBranch argument of ps2_runtime.h. The
+ * first edit is the format text of every taken branch, the other two are the return trace. */
+inline constexpr RecompEdit kBranchEdits[] = {
+    {"\"{}if (!runtime->dispatchGuestBranch(rdram, ctx, {}, 0x{:X}u, 0x{:X}u, "
+     "PS2Runtime::GuestBranchKind::{}, \\\"{}\\\")) {{\\n\",",
+     "\"{}if (!runtime->dispatchGuestBranch(rdram, ctx, {{{}, 0x{:X}u, 0x{:X}u, "
+     "PS2Runtime::GuestBranchKind::{}, \\\"{}\\\"}})) {{\\n\","},
+    {"\"(void)runtime->dispatchGuestBranch(rdram, ctx, \" << jumpTargetExpression",
+     "\"(void)runtime->dispatchGuestBranch(rdram, ctx, {\" << jumpTargetExpression"},
+    {"\"u, 0u, PS2Runtime::GuestBranchKind::Return, \\\"JR $ra\\\");\\n\";",
+     "\"u, 0u, PS2Runtime::GuestBranchKind::Return, \\\"JR $ra\\\"});\\n\";"}};
+
+/** Every change the setup makes to the pinned PS2Recomp source. */
+inline constexpr RecompPatch kPs2RecompPatches[] = {
+    {"ps2xRecomp/src/lib/ps2_recompiler.cpp", kStubEdits},
+    {"ps2xRecomp/src/lib/control_flow_emitter.cpp", kBranchEdits}};
 
 /** The exit code and the captured output of a finished child process. */
 struct ProcessResult {
@@ -48,7 +80,7 @@ size_t extract_syscalls(const std::filesystem::path &elf_path,
 /** Runs git in a folder with the arguments and returns what it prints. */
 using GitRunner =
     std::function<std::string(const std::filesystem::path &, const std::vector<std::string> &)>;
-/** Fetches the pinned PS2Recomp source into the root and patches its stub selector. */
+/** Fetches the pinned PS2Recomp source into the root and patches it. */
 void prepare_recomp(const std::filesystem::path &root, const std::string &repo,
                     const GitRunner &git_runner = nullptr);
 

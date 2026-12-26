@@ -58,8 +58,6 @@ constexpr const char *kRecompTarget = "ps2_recomp";
 constexpr const char *kReleaseFlag = "-DCMAKE_BUILD_TYPE=Release";
 constexpr const char *kRuntimeMacros = "ps2_runtime_macros.h";
 constexpr const char *kDefaultRecompRepo = "https://github.com/ran-j/PS2Recomp.git";
-constexpr const char *kStubSelector = "return ps2_runtime_calls::isStubName(function.name);";
-constexpr const char *kPatchedSelector = "return false;";
 constexpr const char *kBootFileKey = "boot_file";
 constexpr const char *kDiscIdKey = "disc_id";
 
@@ -327,6 +325,49 @@ void run_checked(const std::vector<std::string> &args, const char *what) {
     if (run_process(args, std::nullopt, true).exit_code != 0) {
         throw std::runtime_error(std::string(what) + " failed");
     }
+}
+
+/** Applies the edits of one patch to the pinned text. Each old text must occur exactly once. */
+std::string apply_edits(std::string text, const RecompPatch &patch) {
+    for (const RecompEdit &edit : patch.edits) {
+        const size_t pos = text.find(edit.from);
+        if (pos == std::string::npos ||
+            text.find(edit.from, pos + edit.from.size()) != std::string::npos) {
+            throw std::runtime_error(std::string("PS2Recomp patched text changed in ") +
+                                     patch.source + ". Review the pinned source.");
+        }
+        text.replace(pos, edit.from.size(), edit.to);
+    }
+    return text;
+}
+
+/** Returns the text to write for one patch, or none when the file already holds it. Throws when the
+ * file holds anything but the pinned or the patched text. */
+std::optional<std::string> patched_source(const fs::path &root, const RecompPatch &patch,
+                                          const GitRunner &git) {
+    const std::string original = git(root, {"show", std::string("HEAD:") + patch.source});
+    std::string patched = apply_edits(original, patch);
+    const fs::path path = root / patch.source;
+    std::string current;
+    if (dfs::sys::read_file(path, current) != dfs::sys::Read::ok) {
+        throw std::runtime_error("Cannot read " + path.string() + kFreshDirectoryHint);
+    }
+    if (current == patched) {
+        return std::nullopt;
+    }
+    if (current != original) {
+        throw std::runtime_error("Unexpected edits in " + path.string() + kFreshDirectoryHint);
+    }
+    return patched;
+}
+
+/** Replaces one source file with the text. */
+void write_source(const fs::path &path, const std::string &text) {
+    std::ofstream out(path, std::ios::binary);
+    if (!out) {
+        throw std::runtime_error(kCannotWrite + path.string());
+    }
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
 }
 
 /** Lists the symbol names that the PS2Recomp config stubs out, in override order. */
@@ -813,32 +854,15 @@ void prepare_recomp(const fs::path &root, const std::string &repo, const GitRunn
         throw std::runtime_error("Wrong PS2Recomp revision in " + root.string() +
                                  kFreshDirectoryHint);
     }
-    std::string original = git(root, {"show", std::string("HEAD:") + kPs2RecompSource});
-    const std::string selector = kStubSelector;
-    size_t pos = original.find(selector);
-    if (pos == std::string::npos ||
-        original.find(selector, pos + selector.size()) != std::string::npos) {
-        throw std::runtime_error("PS2Recomp stub selector changed. Review the pinned source.");
+    std::vector<std::pair<fs::path, std::string>> pending;
+    for (const RecompPatch &patch : kPs2RecompPatches) {
+        if (auto patched = patched_source(root, patch, git)) {
+            pending.emplace_back(root / patch.source, std::move(*patched));
+        }
     }
-    std::string patched = original;
-    patched.replace(pos, selector.size(), kPatchedSelector);
-
-    fs::path path = root / kPs2RecompSource;
-    std::string current;
-    if (dfs::sys::read_file(path, current) != dfs::sys::Read::ok) {
-        throw std::runtime_error("Cannot read " + path.string() + kFreshDirectoryHint);
+    for (const auto &[path, text] : pending) {
+        write_source(path, text);
     }
-    if (current == patched) {
-        return;
-    }
-    if (current != original) {
-        throw std::runtime_error("Unexpected edits in " + path.string() + kFreshDirectoryHint);
-    }
-    std::ofstream out(path, std::ios::binary);
-    if (!out) {
-        throw std::runtime_error(kCannotWrite + path.string());
-    }
-    out.write(patched.data(), static_cast<std::streamsize>(patched.size()));
 }
 
 std::pair<std::string, nlohmann::ordered_json>
