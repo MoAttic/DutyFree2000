@@ -8,6 +8,7 @@
 #include "client/in_public.h"
 #include "motech/ui.h"
 #include "sys/sys_diagnostics.h"
+#include "ui/ui_audio.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -33,7 +34,6 @@ OptionsKey options_action(int code);
 struct TsOptions : InputOptions {
     int display_mode{}, resolution{}, render_scale{}, unlock{}, cap_policy{}, cap_hz{}, vsync{};
     int brightness{}, filter{}, msaa{}, fov{}, lighting{}, widescreen{}, hud{}, fps{}, cursor{};
-    int master{}, music{}, sfx{};
     int skip_intro{}, base_version{}, language{}, mod_pack{}, memory_card_1{}, memory_card_2{},
         enhanced_menus{}, cheats{}, unlocks{};
     int diag_realtime{}, diag_headless{}, diag_telemetry_fields{}, diag_capture_every{},
@@ -58,8 +58,6 @@ struct OptionsField {
     int TsOptions::*member;
     int initial, min, max, step;
     std::vector<const char *> choices;
-    /** The menu shows a percent and the cvar holds it as a fraction, such as 0.65. */
-    bool fraction = false;
     /** The setting has no highest value a player could step over, so the menu stops at both ends.
      */
     bool endless = false;
@@ -94,6 +92,14 @@ constexpr double kOptionsBoxSeconds = 0.166666667;
 struct OptionsSettings {
     virtual const TsOptions &effective() const = 0;
     virtual std::string request(const TsOptions &) = 0;
+    /** The audio options, which the Sound page lists. */
+    virtual const GameAudio &audio() const = 0;
+    /** Moves an audio option one press and saves it. Returns an error text, empty on success. */
+    virtual std::string change_audio(const char *id, int direction) = 0;
+    /** Puts the volumes and switches back to the defaults and saves them. */
+    virtual std::string reset_audio() = 0;
+    /** Tells the audio options that the window gained or lost focus. */
+    virtual void focus_audio(bool focused) = 0;
     virtual ~OptionsSettings() = default;
 };
 
@@ -213,6 +219,7 @@ class OptionsMenu : public PointerMenu {
     void add_navigation(std::vector<Row> &rows);
     void add_field_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_field_row(std::vector<Row> &rows, const OptionsField &field, const TsOptions &options);
+    void add_audio_rows(std::vector<Row> &rows);
     void add_assign_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_gamepad_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_binding_rows(std::vector<Row> &rows, const TsOptions &options);

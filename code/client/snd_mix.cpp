@@ -88,6 +88,50 @@ struct EnginePlugin {
     std::unique_ptr<MoTechSoftMixer, MixerDelete> mixer;
     MoTechAudioApi table{};
     const MoTechCvar *master = nullptr, *music = nullptr, *sfx = nullptr;
+    const MoTechCvar *music_on = nullptr, *sound_on = nullptr;
+    /** A voice of the engine that still plays, with the class and gain it asked for. */
+    struct Played {
+        int voice = 0;
+        uint32_t audio_class = 0;
+        float gain = 0.0f;
+    };
+    std::array<Played, MOTECH_AUDIO_MAX_VOICES> played{};
+
+    /** True while the switch of a class is on. */
+    bool heard(uint32_t audio_class) const {
+        const MoTechCvar *on = audio_class == MOTECH_AUDIO_MUSIC ? music_on : sound_on;
+        return on == nullptr || on->value != 0.0f;
+    }
+
+    /** Gives every live voice its own gain or silence, as its switch stands, and forgets the
+     *  voices that ended. The caller holds the lock. */
+    void apply_switches(const MoTechAudioApi &api) {
+        for (Played &one : played) {
+            if (one.voice != 0 &&
+                api.set_gain(api.self, one.voice, heard(one.audio_class) ? one.gain : 0.0f) ==
+                    MOTECH_ERR_NOT_FOUND) {
+                one.voice = 0;
+            }
+        }
+    }
+
+    /** Remembers a voice that started. The caller holds the lock. */
+    void remember(const MoTechAudioApi &api, int voice, const MoTechPlayDesc &desc) {
+        apply_switches(api);
+        const auto free = std::ranges::find(played, 0, &Played::voice);
+        if (free == played.end()) {
+            throw std::logic_error("More voices play than the mixer holds");
+        }
+        *free = {voice, desc.audio_class, desc.gain};
+        apply_switches(api);
+    }
+
+    /** Mixes the live voices under their switches. The caller holds the lock. */
+    int mix(int16_t *out, size_t frames) {
+        const MoTechAudioApi &api = *motech_soft_mixer_api(mixer.get());
+        apply_switches(api);
+        return api.mix_frames(api.self, out, frames);
+    }
 
     /** Runs a call on the mixer's own table under the lock. */
     template <class Call> int locked(Call &&call) {
@@ -98,8 +142,14 @@ struct EnginePlugin {
 
 /** Starts a sound of the engine. */
 int plugin_play(void *self, const MoTechPlayDesc *desc) {
-    return static_cast<EnginePlugin *>(self)->locked(
-        [&](const MoTechAudioApi &api) { return api.play_pcm(api.self, desc); });
+    auto &plugin = *static_cast<EnginePlugin *>(self);
+    return plugin.locked([&](const MoTechAudioApi &api) {
+        const int voice = api.play_pcm(api.self, desc);
+        if (voice > 0) {
+            plugin.remember(api, voice, *desc);
+        }
+        return voice;
+    });
 }
 
 /** Stops a sound of the engine. */
@@ -110,14 +160,25 @@ int plugin_stop(void *self, int voice) {
 
 /** Sets the gain of a sound of the engine. */
 int plugin_gain(void *self, int voice, float gain) {
-    return static_cast<EnginePlugin *>(self)->locked(
-        [&](const MoTechAudioApi &api) { return api.set_gain(api.self, voice, gain); });
+    auto &plugin = *static_cast<EnginePlugin *>(self);
+    return plugin.locked([&](const MoTechAudioApi &api) {
+        const int status = api.set_gain(api.self, voice, gain);
+        if (status == MOTECH_OK) {
+            for (auto &one : plugin.played) {
+                if (one.voice == voice) {
+                    one.gain = gain;
+                }
+            }
+            plugin.apply_switches(api);
+        }
+        return status;
+    });
 }
 
 /** Mixes the sounds of the engine. */
 int plugin_mix(void *self, int16_t *out, size_t frames) {
-    return static_cast<EnginePlugin *>(self)->locked(
-        [&](const MoTechAudioApi &api) { return api.mix_frames(api.self, out, frames); });
+    auto &plugin = *static_cast<EnginePlugin *>(self);
+    return plugin.locked([&](const MoTechAudioApi &) { return plugin.mix(out, frames); });
 }
 
 /** Everything the sound owns: the audio thread, its queue, the output ring and the counters. */
@@ -387,8 +448,7 @@ void AudioState::render(int16_t *out, size_t frames, std::unique_lock<std::mutex
     {
         const std::lock_guard<std::mutex> engine_lock(plugin.mutex);
         if (plugin.mixer && motech_soft_mixer_active_voices(plugin.mixer.get()) > 0) {
-            const MoTechAudioApi &api = *motech_soft_mixer_api(plugin.mixer.get());
-            accepted(api.mix_frames(api.self, engine_bus.data(), frames));
+            accepted(plugin.mix(engine_bus.data(), frames));
         }
     }
     engine->render(scratch.data(), frames, engine_bus.data(), wait);
@@ -461,6 +521,11 @@ float cvar_gain(const MoTechCvar *cvar) {
     return cvar != nullptr ? std::clamp(cvar->value, 0.0f, 1.0f) : 1.0f;
 }
 
+/** The gain of a volume under its switch. */
+float switched_gain(const MoTechCvar *on, const MoTechCvar *volume) {
+    return on != nullptr && on->value == 0.0f ? 0.0f : cvar_gain(volume);
+}
+
 /** Reads the cores' master volume registers as gains. */
 StereoLevel read_master_gain(unsigned core) {
     int16_t left = 0;
@@ -489,7 +554,8 @@ Snapshot take_snapshot() {
     regs.stream_gain = {s15_gain(static_cast<uint16_t>(volume & kHalfWordMask)),
                         s15_gain(static_cast<uint16_t>(volume >> kHalfWordBits))};
     const EnginePlugin &plugin = audio().plugin;
-    regs.volumes = {cvar_gain(plugin.sfx), cvar_gain(plugin.music), cvar_gain(plugin.master)};
+    regs.volumes = {switched_gain(plugin.sound_on, plugin.sfx),
+                    switched_gain(plugin.music_on, plugin.music), cvar_gain(plugin.master)};
     return regs;
 }
 
@@ -581,22 +647,40 @@ uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &h
     return blk[1];
 }
 
+void audio_declare_cvars(MoTechCvarRegistry *cvars) {
+    for (const char *name : kAudioCvars) {
+        if (motech_cvar_register(cvars, name, "1", MOTECH_CVAR_ARCHIVE) == nullptr) {
+            throw std::runtime_error(std::string("Cannot register ") + name);
+        }
+    }
+}
+
+void audio_retune() {
+    AudioState &a = audio();
+    const std::lock_guard<std::mutex> lock(a.mutex);
+    a.ring.retune();
+}
+
 const MoTechAudioApi &audio_plugin(MoTechCvarRegistry *cvars) {
     AudioState &a = audio();
     a.stop_thread();
     EnginePlugin &plugin = a.plugin;
-    plugin.mixer.reset(motech_soft_mixer_create(kAudioRateHz, cvars));
-    plugin.master = plugin.music = plugin.sfx = nullptr;
+    plugin.master = plugin.music = plugin.sfx = plugin.music_on = plugin.sound_on = nullptr;
+    plugin.played = {};
     if (cvars != nullptr) {
-        plugin.sfx = motech_cvar_register(cvars, kSfxVolumeCvar, "1", MOTECH_CVAR_ARCHIVE);
-        plugin.master =
-            motech_cvar_register(cvars, MOTECH_CVAR_S_VOLUME, "0.8", MOTECH_CVAR_ARCHIVE);
-        plugin.music =
-            motech_cvar_register(cvars, MOTECH_CVAR_S_MUSICVOLUME, "0.25", MOTECH_CVAR_ARCHIVE);
+        // First, so the mixer keeps the defaults of the game over its own.
+        audio_declare_cvars(cvars);
     }
-    if (!plugin.mixer || (cvars != nullptr && (plugin.sfx == nullptr || plugin.master == nullptr ||
-                                               plugin.music == nullptr))) {
+    plugin.mixer.reset(motech_soft_mixer_create(kAudioRateHz, cvars));
+    if (!plugin.mixer) {
         throw std::runtime_error("Cannot create the audio mixer");
+    }
+    if (cvars != nullptr) {
+        plugin.master = motech_cvar_find(cvars, MOTECH_CVAR_S_VOLUME);
+        plugin.sfx = motech_cvar_find(cvars, MOTECH_CVAR_S_SFXVOLUME);
+        plugin.music = motech_cvar_find(cvars, MOTECH_CVAR_S_MUSICVOLUME);
+        plugin.music_on = motech_cvar_find(cvars, kMusicSwitchCvar);
+        plugin.sound_on = motech_cvar_find(cvars, kSoundSwitchCvar);
     }
     plugin.table = {&plugin, plugin_play, plugin_stop, plugin_gain, plugin_mix};
     if (device_open()) {

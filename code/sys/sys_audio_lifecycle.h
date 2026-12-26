@@ -58,6 +58,17 @@ template <class Backend> class AudioLifecycle {
         return stream != nullptr;
     }
 
+    /** Opens a running stream anew, so the backend takes changed settings. A stopped stream stays
+     *  stopped. False when it would not start, and then none runs. */
+    bool restart() {
+        if (!stream) {
+            return true;
+        }
+        release();
+        stream = Backend::start(audio_rate, &consume);
+        return stream != nullptr;
+    }
+
     /** Stops the stream and forgets the open request. */
     void close() {
         release();

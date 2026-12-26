@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "audio_fake.h"
 #include "client/in_events.h"
 #include "client/in_public.h"
 #include "sys/sys_gpu.h"
@@ -321,15 +322,18 @@ int main() {
     page = OptionsContext::Main;
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_DOWN);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_RETURN);
+    // Master volume is the sixth row of the Sound page.
+    for (int row = 0; row < 5; ++row)
+        key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_DOWN);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_LEFT);
     // The change applies at once, so one Escape leaves the page and one closes the menu.
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
     key(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_ESCAPE);
     present(test_frame());
     CHECK(returns == 1 && page == OptionsContext::Unavailable);
-    OptionsStore settings(std::make_shared<dfs::Engine>(directory / "user"));
-    fail |= !settings.load().empty() || settings.effective().master != 95 || !pad_suppressed() ||
-            !waited;
+    OptionsStore settings(std::make_shared<dfs::Engine>(directory / "user"), fake_audio());
+    fail |= !settings.load().empty() || settings.audio().rows()[5].value != "95" ||
+            !pad_suppressed() || !waited;
 
     // Start the pause scenario with a fresh SDL event batch.
     SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
@@ -348,24 +352,25 @@ int main() {
     stick.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTX;
     stick.gaxis.value = 20000;
     SDL_PushEvent(&stick);
-    click(SDL_BUTTON_LEFT, 700, 90);
-    motion(700, 90);
+    click(SDL_BUTTON_LEFT, 700, 255);
+    motion(700, 255);
     SDL_Event dpad{};
     dpad.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     dpad.gbutton.button = SDL_GAMEPAD_BUTTON_DPAD_DOWN;
     SDL_PushEvent(&dpad);
-    click(SDL_BUTTON_LEFT, 700, 90);
-    motion(700, 90);
-    click(SDL_BUTTON_LEFT, 700, 90);
+    click(SDL_BUTTON_LEFT, 700, 255);
+    motion(700, 255);
+    click(SDL_BUTTON_LEFT, 700, 255);
     // The right button leaves the page and then the menu.
     click(SDL_BUTTON_RIGHT, 96, 90);
     click(SDL_BUTTON_RIGHT, 96, 90);
     present(test_frame());
     CHECK(returns == 2 && page == OptionsContext::Unavailable);
-    if (!settings.load().empty() || !waited || settings.effective().master != 90 ||
-        settings.effective().music != 100) {
-        std::fprintf(stderr, "Pause pointer scenario: menu ran %d, master %d, music %d\n", waited,
-                     settings.effective().master, settings.effective().music);
+    if (!settings.load().empty() || !waited || settings.audio().rows()[5].value != "90" ||
+        settings.audio().rows()[1].value != "100") {
+        std::fprintf(stderr, "Pause pointer scenario: menu ran %d, master %s, music %s\n", waited,
+                     settings.audio().rows()[5].value.c_str(),
+                     settings.audio().rows()[1].value.c_str());
         fail = 1;
     }
     // Capture through the live menu and sample the saved bindings without reopening the window.

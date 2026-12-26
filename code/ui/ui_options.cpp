@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui_options.h"
-#include "client/snd_public.h"
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
 #include <algorithm>
@@ -40,7 +39,7 @@ static constexpr const char *kAutoText = "Auto";
         Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}                    \
     }
 #define SLIDER(page, name, label, initial, min, max, step)                                         \
-    {Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}, false, false, true}
+    {Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}, false, true}
 #define CHOICE(page, name, label, initial, ...)                                                    \
     {                                                                                              \
         Page::page, #name, label, &TsOptions::name, initial, 0,                                    \
@@ -49,8 +48,6 @@ static constexpr const char *kAutoText = "Auto";
         }                                                                                          \
     }
 #define TOGGLE(page, name, label, initial) CHOICE(page, name, label, initial, "Off", "On")
-#define VOLUME(name, cvar, label)                                                                  \
-    {Page::Sound, cvar, label, &TsOptions::name, 100, 0, 100, 5, {}, true, false, true}
 
 /** Lists the settings of the Video page. */
 static const std::vector<OptionsField> &video_fields() {
@@ -66,7 +63,6 @@ static const std::vector<OptionsField> &video_fields() {
          kRenderScaleLast,
          kRenderScaleStep,
          {},
-         false,
          true},
         TOGGLE(Video, unlock, "Frame rate unlock", 0),
         CHOICE(Video, cap_policy, "Frame cap", 0, kAutoText, "Fixed", "Max"),
@@ -85,12 +81,9 @@ static const std::vector<OptionsField> &video_fields() {
     return rows;
 }
 
-/** Lists the settings of the Sound, Players, Gamepad, Mouse and Keyboard pages. */
+/** Lists the settings of the Players, Gamepad, Mouse and Keyboard pages. */
 static const std::vector<OptionsField> &control_fields() {
     static const std::vector<OptionsField> rows = {
-        VOLUME(master, MOTECH_CVAR_S_VOLUME, "Master volume"),
-        VOLUME(music, MOTECH_CVAR_S_MUSICVOLUME, "Music volume"),
-        VOLUME(sfx, kSfxVolumeCvar, "SFX volume"),
         CHOICE(Players, automatic, "Assignment", 1, "Manual", "Automatic"),
         SLIDER(Gamepad, look_sensitivity, "Look sensitivity", 100, 25, 200, 5),
         TOGGLE(Gamepad, invert_look, "Invert look", 0),
@@ -151,7 +144,6 @@ static const std::vector<OptionsField> &diagnostics_fields() {
     };
     return rows;
 }
-#undef VOLUME
 #undef TOGGLE
 #undef CHOICE
 #undef SLIDER
@@ -403,6 +395,16 @@ void OptionsMenu::add_field_rows(std::vector<Row> &rows, const TsOptions &option
     }
 }
 
+/** Appends the rows of the audio options table. */
+void OptionsMenu::add_audio_rows(std::vector<Row> &rows) {
+    for (AudioRow &row : store_.audio().rows()) {
+        add(rows, row.label, std::move(row.value),
+            [this, id = row.id](int direction) { error_ = store_.change_audio(id, direction); },
+            {row.enabled, true, row.why});
+        rows.back().level = row.level;
+    }
+}
+
 /** Puts every enhanced setting back to the original console fidelity. */
 void OptionsMenu::reset_enhanced() {
     TsOptions defaults;
@@ -417,6 +419,9 @@ void OptionsMenu::reset_enhanced() {
     defaults.bindings = current.bindings;
     defaults.diag_developer = current.diag_developer;
     change(defaults);
+    if (auto error = store_.reset_audio(); !error.empty()) {
+        error_ = std::move(error);
+    }
 }
 
 /** Moves a player to the next device of the list and takes it from whoever had it. */
@@ -544,6 +549,9 @@ std::vector<OptionsMenu::Row> OptionsMenu::build_rows() {
     std::vector<Row> rows;
     add_navigation(rows);
     add_field_rows(rows, options);
+    if (page() == Page::Sound) {
+        add_audio_rows(rows);
+    }
     if (page() == Page::Video) {
         add(rows, "Reset to PS2 fidelity...", "", [this](int) { ask(OptionsBox::Reset); });
     }

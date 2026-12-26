@@ -165,7 +165,7 @@ static void volumes_follow_the_cvars() {
     const auto level = [&](const char *master, const char *music, const char *sfx) {
         assert(motech_cvar_set(cvars, MOTECH_CVAR_S_VOLUME, master) == MOTECH_OK);
         assert(motech_cvar_set(cvars, MOTECH_CVAR_S_MUSICVOLUME, music) == MOTECH_OK);
-        assert(motech_cvar_set(cvars, kSfxVolumeCvar, sfx) == MOTECH_OK);
+        assert(motech_cvar_set(cvars, MOTECH_CVAR_S_SFXVOLUME, sfx) == MOTECH_OK);
         // 1500 frames cross the end of the bus, so the voices must follow the cursor around it.
         std::vector<int16_t> out(1500 * 2);
         audio_render_frames(out.data(), 1500);
@@ -179,6 +179,11 @@ static void volumes_follow_the_cvars() {
     assert(std::abs(level("0.5", "1", "1") - full / 2) <= 1);
     assert(std::abs(level("1", "1", "0.25") - full / 4) <= 1);
     assert(level("0", "1", "1") == 0 && level("1", "1", "0") == 0);
+    assert(level("1", "0", "1") == full);
+    // The Sound switch silences the sound chip and keeps its volume.
+    assert(motech_cvar_set(cvars, kSoundSwitchCvar, "0") == MOTECH_OK);
+    assert(level("1", "0", "1") == 0);
+    assert(motech_cvar_set(cvars, kSoundSwitchCvar, "1") == MOTECH_OK);
     assert(level("1", "0", "1") == full);
     audio_plugin(nullptr);
     motech_cvar_registry_destroy(cvars);

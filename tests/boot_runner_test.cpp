@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "audio_fake.h"
 #include "df_elf.h"
 #include "df_recomp.h"
 #include "fakes/scratch_folder.h"
@@ -113,7 +114,7 @@ int main(int argc, char **argv) {
     options.rng_seed = "7";
     const fs::path user = work / "xdg" / "TimeSplitters" / "Recomp" / "user";
     {
-        OptionsStore store(std::make_shared<dfs::Engine>(user));
+        OptionsStore store(std::make_shared<dfs::Engine>(user), fake_audio());
         assert(store.request(options).empty());
     }
     const std::string data_home = "XDG_DATA_HOME=" + (work / "xdg").string();
@@ -135,10 +136,13 @@ int main(int argc, char **argv) {
         assert(r.stderr_data.find("guest rng pinned to ") != std::string::npos);
     }
     // A program that plays a sound hears it through the MoTech mixer at the volume of the file.
-    options.master = 50;
     options.diag_audio_stats = 1;
     {
-        OptionsStore store(std::make_shared<dfs::Engine>(user));
+        OptionsStore store(std::make_shared<dfs::Engine>(user), fake_audio());
+        assert(store.load().empty());
+        for (int press = 0; press < 10; ++press) {
+            assert(store.change_audio(MOTECH_CVAR_S_VOLUME, -1).empty());
+        }
         assert(store.request(options).empty());
     }
     dfs::test::write_file(prog, concat(header, segment, "+"));
@@ -169,7 +173,7 @@ int main(int argc, char **argv) {
         options.render_scale = one.render_scale;
         options.diag_capture_dir = frames.string();
         {
-            OptionsStore store(std::make_shared<dfs::Engine>(user));
+            OptionsStore store(std::make_shared<dfs::Engine>(user), fake_audio());
             assert(store.request(options).empty());
         }
         // The driver behind the window keeps memory at exit, which no code of ours owns.

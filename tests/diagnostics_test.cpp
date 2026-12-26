@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The diagnostics come from the cvars of the engine and its config.cfg and from nowhere else.
+#include "audio_fake.h"
 #include "dfs_check.h"
 #include "sys/sys_diagnostics.h"
 #include "ui/options_store.h"
@@ -56,13 +57,13 @@ void config_carries_every_switch(const std::filesystem::path &user) {
     options.diag_capture_dir = "frames";
     options.diag_region = "eu";
     options.diag_pad_profile = "0:10:start";
-    OptionsStore saver(std::make_shared<dfs::Engine>(user));
+    OptionsStore saver(std::make_shared<dfs::Engine>(user), fake_audio());
     assert(saver.request(options).empty());
     std::ifstream file(user / "config.cfg");
     const std::string text(std::istreambuf_iterator<char>(file), {});
     assert(text.find("seta diag_headless \"1\"") != std::string::npos);
     assert(text.find("seta diag_capture_dir \"frames\"") != std::string::npos);
-    OptionsStore reader(std::make_shared<dfs::Engine>(user));
+    OptionsStore reader(std::make_shared<dfs::Engine>(user), fake_audio());
     assert(reader.load().empty());
     const TsOptions &loaded = reader.effective();
     assert(loaded == options);
@@ -75,7 +76,7 @@ void config_carries_every_switch(const std::filesystem::path &user) {
 
 void bad_values_are_refused(const std::filesystem::path &user) {
     auto engine = std::make_shared<dfs::Engine>(user);
-    OptionsStore store(engine);
+    OptionsStore store(engine, fake_audio());
     for (const char *bad : {"diag_headless 2", "diag_realtime true", "diag_region jp",
                             "g_rngSeed -1", "diag_telemetry_fields -1", "diag_telemetry_fields 5"})
         assert(!engine->exec(bad));

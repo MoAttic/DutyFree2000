@@ -161,8 +161,19 @@ void sound_clock_run(size_t frames);
 void audio_upload(uint32_t spu_addr, const void *src, size_t size);
 /** Starts the mixer on a disc and arranges for host audio to close at exit. */
 void audio_init(AudioDisc disc = {});
-/** The cvar with the volume of the effects, from zero to one, beside the two that MoTech names. */
-inline constexpr const char *kSfxVolumeCvar = "s_sfxvolume";
+/** The cvar of the Music switch: 0 silences the music and keeps its volume. */
+inline constexpr const char *kMusicSwitchCvar = "s_music";
+/** The cvar of the Sound switch: 0 silences effects and speech and keeps their volumes. */
+inline constexpr const char *kSoundSwitchCvar = "s_sound";
+/** The saved volumes and switches of the game, which all start at 1. */
+inline constexpr std::array<const char *, 6> kAudioCvars = {
+    MOTECH_CVAR_S_VOLUME,      MOTECH_CVAR_S_SFXVOLUME, MOTECH_CVAR_S_MUSICVOLUME,
+    MOTECH_CVAR_S_VOICEVOLUME, kMusicSwitchCvar,        kSoundSwitchCvar};
+/** Registers the volumes and switches at the defaults of the game. A second call keeps the values.
+ *  Throws when the registry refuses one. */
+void audio_declare_cvars(MoTechCvarRegistry *cvars);
+/** Lets the output ring size itself again after the device was opened anew. */
+void audio_retune();
 /**
  * Creates the MoTech mixer and returns its table, the Audio plugin of the engine. The mixer adds
  * the volume cvars to the registry and reads them at every mix. Without a registry every volume

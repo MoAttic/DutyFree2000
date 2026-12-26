@@ -5,6 +5,7 @@
 // and no blend, alias or texture the GPU path had to skip. Every other unsupported counter is
 // printed for the record. A run with no disc is reported as skipped. The disc is extracted once
 // into the shared data folder, and a run that passes removes its run folder.
+#include "audio_fake.h"
 #include "disc_extract.h"
 #include "fakes/report_reader.h"
 #include "sys/sys_time.h"
@@ -56,7 +57,8 @@ void write_scratch_settings(const std::filesystem::path &scratch, size_t fields)
     options.diag_realtime = 1;
     options.diag_headless = 0;
     options.diag_telemetry_fields = int(fields);
-    OptionsStore store(std::make_shared<dfs::Engine>(scratch / "xdg/TimeSplitters/Recomp/user"));
+    OptionsStore store(std::make_shared<dfs::Engine>(scratch / "xdg/TimeSplitters/Recomp/user"),
+                       fake_audio());
     assert(store.request(options).empty());
 }
 

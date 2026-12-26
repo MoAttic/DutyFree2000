@@ -83,6 +83,10 @@ class AudioRing {
     size_t count() const {
         return count_;
     }
+    /** Forgets the largest block, so the next pulls size the ring for a device opened anew. */
+    void retune() {
+        block_ = 0;
+    }
     /** The largest block the device asked for. */
     size_t block() const {
         return block_;

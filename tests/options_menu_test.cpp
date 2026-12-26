@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "audio_fake.h"
 #include "iop/pad.h"
 #include "ui/options_store.h"
 #include <algorithm>
@@ -24,7 +25,7 @@ static std::string read(const fs::path &path) {
     return {std::istreambuf_iterator<char>(stream), {}};
 }
 
-struct Counting : OptionsSettings {
+struct Counting : AudioSettings {
     OptionsStore &store;
     int requests = 0;
     explicit Counting(OptionsStore &inner) : store(inner) {}
@@ -37,7 +38,7 @@ struct Counting : OptionsSettings {
     }
 };
 
-struct Fake : OptionsSettings {
+struct Fake : AudioSettings {
     TsOptions value;
     int requests = 0;
     std::string refuse;
@@ -96,7 +97,7 @@ static void twelve_pages() {
         assert(menu.selected() == row);
     };
     visit(0, "Video", 17);
-    visit(1, "Sound", 3);
+    visit(1, "Sound", 11);
     visit(3, "Game", 7);
     visit(4, "Cheats", 2);
     visit(5, "Developer", 15);
@@ -117,21 +118,91 @@ static void changes_apply_at_once() {
     Fake settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
-    enter(menu, 1);
-    assert(menu.rows()[0].level == 100 && menu.rows()[0].value == "100");
+    enter(menu, 0);
+    menu.focus(7);
+    assert(menu.rows()[7].label == "Brightness" && menu.rows()[7].level == 100);
     menu.step(OptionsKey::Right);
     assert(settings.requests == 0);
     menu.step(OptionsKey::Left);
-    assert(settings.value.master == 95 && settings.requests == 1 && menu.rows()[0].level == 95);
-    settings.refuse = "Sound refused";
+    assert(settings.value.brightness == 95 && settings.requests == 1 && menu.rows()[7].level == 95);
+    settings.refuse = "Picture refused";
     menu.step(OptionsKey::Left);
-    assert(settings.value.master == 95 && menu.rows()[0].value == "95");
-    assert(menu.error() == "Sound refused" && menu.help() == "Sound refused" && !menu.boxed());
+    assert(settings.value.brightness == 95 && menu.rows()[7].value == "95");
+    assert(menu.error() == "Picture refused" && menu.help() == "Picture refused" && !menu.boxed());
     settings.refuse.clear();
     menu.step(OptionsKey::Back);
     assert(menu.title() == "Options" && menu.error().empty());
     menu.step(OptionsKey::Back);
-    assert(!menu.open() && settings.value.master == 95);
+    assert(!menu.open() && settings.value.brightness == 95);
+}
+
+// The Sound page lists the audio table in the order of the game, and each change is live.
+static void sound_page() {
+    fake_output() = FakeOutput{};
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    enter(menu, 1);
+    const std::vector<std::string> labels = {
+        "Music",         "Music volume",       "Sound",         "Sound volume",
+        "Voice volume",  "Master volume",      "Output device", "Speakers",
+        "Spatial audio", "Mute in background", "Buffer"};
+    std::vector<std::string> shown, values;
+    for (const auto &row : menu.rows()) {
+        shown.push_back(row.label);
+        values.push_back(row.value);
+    }
+    assert(shown == labels);
+    assert((values == std::vector<std::string>{"On", "100", "On", "100", "100", "100", "default",
+                                               "Auto", "Off", "Off", "Balanced"}));
+    // Speech is mixed with the effects and the game plays stereo, so two rows say why.
+    for (size_t row = 0; row < labels.size(); ++row) {
+        const auto entry = menu.rows()[row];
+        assert(entry.enabled == (row != 4 && row != 8) && entry.enabled == entry.why.empty());
+    }
+    menu.focus(4);
+    assert(menu.help() == "Speech is mixed with effects. Use Sound volume");
+    menu.step(OptionsKey::Left);
+    menu.focus(8);
+    assert(menu.help() == "This game plays in stereo");
+    menu.step(OptionsKey::Confirm);
+    assert(settings.audio_changes == 0);
+    menu.focus(5);
+    menu.step(OptionsKey::Left);
+    assert(menu.rows()[5].value == "95" && menu.rows()[5].level == 95);
+    // A switch that is off keeps its volume and disables its row.
+    for (const size_t entry : {size_t{0}, size_t{2}}) {
+        menu.focus(entry);
+        menu.step(OptionsKey::Confirm);
+        assert(menu.rows()[entry].value == "Off" && !menu.rows()[entry + 1].enabled);
+        assert(menu.rows()[entry + 1].value == "100");
+        menu.step(OptionsKey::Confirm);
+        assert(menu.rows()[entry].value == "On" && menu.rows()[entry + 1].enabled);
+    }
+    menu.focus(6);
+    menu.step(OptionsKey::Right);
+    assert(menu.rows()[6].value == "Speakers" && fake_output().device == "Speakers");
+    menu.focus(10);
+    menu.step(OptionsKey::Right);
+    assert(menu.rows()[10].value == "Safe");
+    assert(fake_output().config.latency == MOTECH_AUDIO_LATENCY_SAFE);
+    // A refused change keeps the old value and says why.
+    fake_output().refuse = MOTECH_ERR_IO;
+    menu.step(OptionsKey::Left);
+    assert(menu.rows()[10].value == "Safe" && menu.help().starts_with("Buffer cannot change: "));
+    fake_output().refuse = MOTECH_OK;
+    // Mute in background follows the focus.
+    menu.focus(9);
+    menu.step(OptionsKey::Confirm);
+    assert(!fake_output().muted);
+    settings.focus_audio(false);
+    assert(fake_output().muted);
+    settings.focus_audio(true);
+    assert(!fake_output().muted);
+    // One device leaves nothing to choose.
+    fake_output().devices = {"default"};
+    assert(!menu.rows()[6].enabled && menu.rows()[6].why == "There is nothing else to choose");
+    fake_output() = FakeOutput{};
 }
 
 // A new picture asks to be kept. Back, No and the timeout restore the old one.
@@ -172,7 +243,7 @@ static void picture_is_kept_or_restored() {
 static void questions_default_to_no() {
     for (auto context : {OptionsContext::Main, OptionsContext::Pause}) {
         Fake settings;
-        settings.value.master = 50;
+        assert(settings.table.nudge(MOTECH_CVAR_S_VOLUME, -1).empty() && settings.shown(5) == "95");
         OptionsMenu menu(settings);
         menu.open(context);
         enter(menu, 5);
@@ -187,10 +258,10 @@ static void questions_default_to_no() {
         enter(menu, 16);
         assert(menu.box() == OptionsBox::Reset && menu.question() == "Reset to PS2 fidelity?");
         menu.step(OptionsKey::Back);
-        assert(settings.requests == 0);
+        assert(settings.requests == 0 && settings.shown(5) == "95");
         enter(menu, 16);
         enter(menu, 1);
-        assert(!menu.boxed() && settings.value.master == 100);
+        assert(!menu.boxed() && settings.shown(5) == "100");
         assert(settings.value.render_scale == dfs::sys::kRenderScaleNativePercent);
     }
 }
@@ -308,6 +379,41 @@ static void mobile_display_checks() {
     }
 }
 
+// A console change of an audio option is live, saved and listed, and a bad value is undone. The
+// saved name of an absent device survives, and a bad saved value refuses the load.
+static void console_audio(const fs::path &directory) {
+    fake_output() = FakeOutput{};
+    const auto file = directory / "config.cfg";
+    auto engine = std::make_shared<dfs::Engine>(directory);
+    {
+        OptionsStore store(engine, fake_audio());
+        assert(store.load().empty());
+        assert(engine->exec("s_musicvolume 0.25") && store.audio().rows()[1].value == "25");
+        assert(read(file).find("seta s_musicvolume \"0.25\"") != std::string::npos);
+        assert(engine->exec("s_musicvolume 1.5") && store.audio().rows()[1].value == "25");
+        assert(read(file).find("seta s_musicvolume \"0.25\"") != std::string::npos);
+        assert(store.change_audio(kSoundSwitchCvar, 1).empty());
+        assert(read(file).find("seta s_sound \"0\"") != std::string::npos);
+        assert(store.reset_audio().empty() && store.audio().rows()[1].value == "100");
+        assert(store.change_audio(MOTECH_CVAR_S_DEVICE, 1).empty());
+        assert(read(file).find("seta s_device \"Speakers\"") != std::string::npos);
+    }
+    fake_output() = FakeOutput{};
+    fake_output().devices = {"default"};
+    {
+        OptionsStore store(std::make_shared<dfs::Engine>(directory), fake_audio());
+        assert(store.load().empty());
+        assert(store.audio().rows()[6].value == "Speakers, not connected");
+        assert(store.change_audio(MOTECH_CVAR_S_VOLUME, -1).empty());
+        assert(read(file).find("seta s_device \"Speakers\"") != std::string::npos);
+    }
+    fake_output() = FakeOutput{};
+    std::ofstream(file) << "seta s_latency \"turbo\"\n";
+    OptionsStore store(std::make_shared<dfs::Engine>(directory), fake_audio());
+    assert(store.load().starts_with("Buffer cannot change: "));
+    fake_output() = FakeOutput{};
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     auto fresh = (fs::path(argv[1]) / "options.XXXXXX").string();
@@ -321,13 +427,12 @@ int main(int argc, char **argv) {
     const TsOptions defaults;
     assert(defaults.display_mode == 0 && defaults.cap_policy == 0 &&
            defaults.render_scale == dfs::sys::kRenderScaleAutomatic);
-    assert(defaults.master == 100 && defaults.music == 100 && defaults.sfx == 100);
     assert(defaults.memory_card_1 && !defaults.memory_card_2 && !defaults.cheats);
     int applied = 0, restored = 0;
     bool fail_save = false, fail_apply = false;
     auto engine = std::make_shared<dfs::Engine>(directory / "user");
     OptionsStore store(
-        engine,
+        engine, fake_audio(),
         [&](const TsOptions &next, const TsOptions &) -> std::string {
             ++applied;
             runtime = next;
@@ -348,7 +453,7 @@ int main(int argc, char **argv) {
     store.observe({640, 480, 0, false});
     assert(store.observed().width == 640);
     auto next = defaults;
-    next.music = 65;
+    next.fov = 65;
     next.devices = {0, 2, -1, 3};
     next.plugged[1] = false;
     next.bindings[0][3] = {42, 40};
@@ -357,12 +462,10 @@ int main(int argc, char **argv) {
     assert(runtime == next && store.effective() == next);
     auto prior = read(file);
     for (const char *bad :
-         {"seta s_musicvolume 5.5", "seta s_musicvolume 0.07", "seta s_musicvolume 65",
-          "seta s_musicvolume 0.650", "seta s_musicvolume .5", "seta s_musicvolume -0.5",
-          "seta s_musicvolume 0.x5", "seta s_musicvolume \"\"", "seta s_volume 1.05",
+         {"seta fov 5.5", "seta fov 7", "seta fov 115", "seta fov -5", "seta fov \"\"",
           "seta devices 0", "seta devices \"0 1 2 3 4\"", "seta bind_key_start \"1\""})
         assert(!engine->exec(bad) && store.effective() == next && applied == 1);
-    OptionsStore reopened(std::make_shared<dfs::Engine>(directory / "user"));
+    OptionsStore reopened(std::make_shared<dfs::Engine>(directory / "user"), fake_audio());
     assert(reopened.load().empty() && reopened.effective() == next);
     assert(store.request(next).empty() && applied == 1);
     // The boot reads config.cfg into the engine before the window opens. The store made with the
@@ -374,16 +477,16 @@ int main(int argc, char **argv) {
         fullscreen.display_mode = 2;
         // A desktop refuses a change of this one, so a load must not count it as a change.
         fullscreen.diag_audio_stats = 1;
-        OptionsStore writer(booted);
+        OptionsStore writer(booted, fake_audio());
         assert(writer.load().empty() && writer.request(fullscreen).empty());
         auto again = std::make_shared<dfs::Engine>(saved);
         {
-            OptionsStore early(again);
+            OptionsStore early(again, fake_audio());
             assert(early.load().empty());
         }
         int shown = -1, before = -1;
         OptionsStore window(
-            again,
+            again, fake_audio(),
             [&](const TsOptions &to, const TsOptions &from) -> std::string {
                 shown = to.display_mode;
                 before = from.display_mode;
@@ -397,7 +500,7 @@ int main(int argc, char **argv) {
         fs::remove_all(saved);
     }
     auto refused = next;
-    refused.music = 25;
+    refused.fov = 25;
     fail_apply = true;
     assert(store.request(refused) == "Display refused");
     fail_apply = false;
@@ -411,21 +514,22 @@ int main(int argc, char **argv) {
     assert(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);
 
     // A console command changes the live option, applies it and saves it, and a refusal undoes it.
-    assert(engine->exec("s_musicvolume 0.25") && applied == 4 && runtime.music == 25);
-    assert(store.effective().music == 25 &&
-           read(file).find("seta s_musicvolume \"0.25\"") != std::string::npos);
+    assert(engine->exec("fov 25") && applied == 4 && runtime.fov == 25);
+    assert(store.effective().fov == 25 && read(file).find("seta fov \"25\"") != std::string::npos);
     fail_apply = true;
-    assert(engine->exec("s_musicvolume 0.3") && store.effective().music == 25);
+    assert(engine->exec("fov 30") && store.effective().fov == 25);
     fail_apply = false;
-    assert(applied == 5 && restored == 3 && runtime.music == 25);
-    assert(std::string(engine->get("s_musicvolume")) == "0.25");
-    assert(engine->exec("s_musicvolume 0.65") && store.effective() == next && read(file) == prior);
+    assert(applied == 5 && restored == 3 && runtime.fov == 25);
+    assert(std::string(engine->get("fov")) == "25");
+    assert(engine->exec("fov 65") && store.effective() == next && read(file) == prior);
+    console_audio(root / "audio");
     applied = 3;
     restored = 2;
 
     one_options_ui();
     twelve_pages();
     changes_apply_at_once();
+    sound_page();
     picture_is_kept_or_restored();
     questions_default_to_no();
     match_locks_the_players();
@@ -525,7 +629,7 @@ int main(int argc, char **argv) {
     for (int axis = 4; axis < 8; ++axis)
         assert(ram[0x400 + axis] == 128);
 
-    OptionsStore persisted(std::make_shared<dfs::Engine>(directory / "user"));
+    OptionsStore persisted(std::make_shared<dfs::Engine>(directory / "user"), fake_audio());
     assert(persisted.load().empty() && persisted.effective() == store.effective());
     key(OptionsKey::Back);
     key(OptionsKey::Back);

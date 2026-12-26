@@ -226,6 +226,41 @@ std::vector<int16_t> &wave() {
     return samples;
 }
 
+/** A switch silences the live voices of its classes at once, and they play on behind it. */
+void switches_silence_engine_voices() {
+    sound_reset();
+    audio_reset();
+    MoTechCvarRegistry *cvars = motech_cvar_registry_create();
+    const MoTechAudioApi &engine = audio_plugin(cvars);
+    static const MoTechPcm pcm{wave().data(), kWavePeriod, 2, kAudioRateHz};
+    for (const uint32_t kind : {MOTECH_AUDIO_SFX, MOTECH_AUDIO_MUSIC, MOTECH_AUDIO_VOICE}) {
+        const bool music = kind == MOTECH_AUDIO_MUSIC;
+        const MoTechPlayDesc play{&pcm, kind, 1.0f, 0.0f, true};
+        const int voice = engine.play_pcm(engine.self, &play);
+        CHECK(voice > 0);
+        const auto loud = [&] {
+            std::vector<int16_t> out(kWavePeriod * 2);
+            CHECK(engine.mix_frames(engine.self, out.data(), kWavePeriod) == int(kWavePeriod));
+            return std::ranges::any_of(out, [](int16_t sample) { return sample != 0; });
+        };
+        const auto set = [&](const char *name, const char *value) {
+            CHECK(motech_cvar_set(cvars, name, value) == MOTECH_OK);
+        };
+        CHECK(loud());
+        set(music ? kMusicSwitchCvar : kSoundSwitchCvar, "0");
+        CHECK(!loud());
+        CHECK(engine.set_gain(engine.self, voice, 0.5f) == MOTECH_OK);
+        CHECK(!loud());
+        set(music ? kMusicSwitchCvar : kSoundSwitchCvar, "1");
+        set(music ? kSoundSwitchCvar : kMusicSwitchCvar, "0");
+        CHECK(loud());
+        set(music ? kSoundSwitchCvar : kMusicSwitchCvar, "1");
+        CHECK(engine.stop_voice(engine.self, voice) == MOTECH_OK);
+    }
+    audio_plugin(nullptr);
+    motech_cvar_registry_destroy(cvars);
+}
+
 /**
  * Two loud voices under a loud wave on the left, rendered in blocks of the size one tick at a rate
  * owes. No sample may reach full scale and the wave must keep its shape at every block size.
@@ -383,5 +418,6 @@ int main() {
     dry_ring_fades(44100);
     reader_keeps_ahead();
     refuses_bad_input();
+    switches_silence_engine_voices();
     return test_finish();
 }

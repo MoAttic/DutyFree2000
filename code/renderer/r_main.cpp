@@ -502,7 +502,9 @@ void init_options(Session &s) {
     if (!s.engine) {
         throw std::logic_error("The renderer opened without an engine");
     }
-    s.store = std::make_unique<OptionsStore>(s.engine, apply_options, restore_options);
+    s.store = std::make_unique<OptionsStore>(s.engine,
+                                             AudioHost{&sys::audio_output(), sys::audio_opened()},
+                                             apply_options, restore_options);
     s.menu = std::make_unique<OptionsMenu>(*s.store);
     TsOptions defaults;
     defaults.base_version = s.host.version;

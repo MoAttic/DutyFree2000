@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "audio_fake.h"
 #include "qcommon/com_pack.h"
 #include "ui/options_store.h"
 #include <cassert>
@@ -25,10 +26,10 @@ static std::shared_ptr<dfs::Engine> open(const fs::path &install) {
 static void settings_survive_pack_wipe(const fs::path &root) {
     const auto install = root / "write";
     dfs::write_pack(install / "packs" / "us-2.0", "us-2.0", "d");
-    OptionsStore store(open(install));
+    OptionsStore store(open(install), fake_audio());
     assert(store.load().empty());
     TsOptions next;
-    next.music = 40;
+    next.fov = 40;
     assert(store.request(next).empty());
     assert(fs::is_regular_file(install / "user" / "config.cfg"));
     assert(!fs::exists(install / "config.cfg"));
@@ -36,8 +37,8 @@ static void settings_survive_pack_wipe(const fs::path &root) {
 
     fs::remove_all(install / "packs");
     dfs::write_pack(install / "packs" / "eu-1.0", "eu-1.0", "e");
-    OptionsStore reopened(open(install));
-    assert(reopened.load().empty() && reopened.effective().music == 40);
+    OptionsStore reopened(open(install), fake_audio());
+    assert(reopened.load().empty() && reopened.effective().fov == 40);
 }
 
 // Only user/mods supplies mods. A mods folder inside a pack is ignored.
@@ -74,27 +75,26 @@ static void user_mods_only(const fs::path &root) {
 // Settings left in a pack folder or the root and the older settings.json are never read or touched.
 static void no_fallback(const fs::path &root) {
     TsOptions saved;
-    saved.music = 35;
-    OptionsStore first(open(root / "first"));
+    saved.fov = 35;
+    OptionsStore first(open(root / "first"), fake_audio());
     assert(first.request(saved).empty());
     const auto text = get(root / "first/user/config.cfg");
-    const std::string json = "{\"music\": 35}";
+    const std::string json = "{\"fov\": 35}";
 
     for (const char *where : {"", "packs/us-2.0", "us-2.0"}) {
         const auto install = root / (std::string("old-") + (*where ? where : "root"));
         dfs::write_pack(install / where, "us-2.0", "d");
         put(install / where / "config.cfg", text);
         put(install / "user/settings.json", json);
-        OptionsStore store(open(install));
-        assert(store.load().empty() && store.effective().music == TsOptions{}.music);
+        OptionsStore store(open(install), fake_audio());
+        assert(store.load().empty() && store.effective().fov == TsOptions{}.fov);
 
         auto changed = saved;
-        changed.music = 10;
+        changed.fov = 10;
         assert(store.request(changed).empty());
         assert(get(install / where / "config.cfg") == text);
         assert(get(install / "user/settings.json") == json);
-        assert(get(install / "user/config.cfg").find("seta s_musicvolume \"0.10\"") !=
-               std::string::npos);
+        assert(get(install / "user/config.cfg").find("seta fov \"10\"") != std::string::npos);
     }
 }
 

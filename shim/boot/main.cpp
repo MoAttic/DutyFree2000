@@ -262,7 +262,7 @@ static std::shared_ptr<dfs::Engine> open_engine() {
 /** Runs the settings file once and installs the diagnostics every shim reads. Fails fast on a bad
  *  file. */
 static bool install_diagnostics(const std::shared_ptr<dfs::Engine> &engine) {
-    OptionsStore store(engine);
+    OptionsStore store(engine, {&dfs::sys::audio_output(), dfs::sys::audio_opened()});
     if (const auto error = store.load(); !error.empty()) {
         dfs_write_text(stderr, "%s\n", error.c_str());
         return false;

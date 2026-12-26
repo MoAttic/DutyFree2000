@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Frame timing: the display cap never changes the simulation rate, presents stay smooth, spikes are
 // caught, and a real realtime boot of a dump keeps its frame time inside bounds when one is given.
+#include "audio_fake.h"
 #include "fakes/fake_gpu.h"
 #include "fakes/report_reader.h"
 #include "fakes/scratch_folder.h"
@@ -756,7 +757,8 @@ void write_scratch_settings(const std::filesystem::path &scratch, size_t fields)
     options.diag_realtime = 1;
     options.diag_headless = 1;
     options.diag_telemetry_fields = static_cast<int>(fields);
-    OptionsStore store(std::make_shared<dfs::Engine>(scratch / "xdg/TimeSplitters/Recomp/user"));
+    OptionsStore store(std::make_shared<dfs::Engine>(scratch / "xdg/TimeSplitters/Recomp/user"),
+                       fake_audio());
     assert(store.request(options).empty());
 }
 

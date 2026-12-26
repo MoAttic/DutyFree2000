@@ -25,8 +25,8 @@ class OptionsStore : public OptionsSettings {
     };
     /** Declares every option on the engine and follows its changes. Apply and restore come as a
      *  pair or not at all. */
-    explicit OptionsStore(std::shared_ptr<dfs::Engine> engine, Apply apply = {},
-                          Restore restore = {});
+    OptionsStore(std::shared_ptr<dfs::Engine> engine, const AudioHost &host, Apply apply = {},
+                 Restore restore = {});
     /** Stops following the engine. */
     ~OptionsStore() override;
     OptionsStore(const OptionsStore &) = delete;
@@ -39,6 +39,16 @@ class OptionsStore : public OptionsSettings {
     void observe(Observed observed) {
         observed_ = observed;
     }
+    /** The audio options over the cvars of the engine. */
+    const GameAudio &audio() const override {
+        return *audio_;
+    }
+    /** Moves an audio option one press and saves it. */
+    std::string change_audio(const char *id, int direction) override;
+    /** Puts the volumes and switches back and saves them. */
+    std::string reset_audio() override;
+    /** Tells the audio options that the window gained or lost focus. */
+    void focus_audio(bool focused) override;
     /** What the host last reported. */
     Observed observed() const {
         return observed_;
@@ -54,11 +64,18 @@ class OptionsStore : public OptionsSettings {
     bool publish(const TsOptions &options);
     std::string apply(const TsOptions &next);
     std::string commit(const TsOptions &next);
+    void open_audio();
+    void reset_audio_cvars();
+    std::string save_audio(std::string error);
 
     std::shared_ptr<dfs::Engine> engine_;
     Apply apply_;
     Restore restore_;
     TsOptions effective_;
+    AudioHost host_;
+    /** Watches cvars of the engine, so it goes before the engine does. */
+    std::unique_ptr<GameAudio> audio_;
+    bool focused_ = true;
     Observed observed_{};
     bool busy_ = false;
 };

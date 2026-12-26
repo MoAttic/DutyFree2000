@@ -150,6 +150,9 @@ void track_focus(const sys::Event &event) {
         g_menu_focused = false;
         host_input().release_all();
     }
+    if (g_store != nullptr && (event.type == Focus || event.type == Blur)) {
+        g_store->focus_audio(g_menu_focused);
+    }
 }
 
 /** The binding code a mouse button or wheel event stands for, or zero. */

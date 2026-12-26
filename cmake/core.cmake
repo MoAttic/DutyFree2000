@@ -17,7 +17,7 @@ add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sy
   code/sys/sys_motech.cpp code/sys/sys_state.cpp code/sys/sys_watch.cpp
   code/sys/sys_gpu_queue.cpp code/sys/sys_headless.cpp)
 target_include_directories(dfs_sys PUBLIC code)
-target_link_libraries(dfs_sys PUBLIC dfs_report Threads::Threads motech_core motech_gpu motech_prompt motech_viewport PRIVATE shimmy_runtime)
+target_link_libraries(dfs_sys PUBLIC dfs_report Threads::Threads motech_audio motech_core motech_gpu motech_prompt motech_viewport PRIVATE shimmy_runtime)
 if(MOTECH_PROFILE)
   target_link_libraries(dfs_sys PRIVATE motech_profiler)
 endif()

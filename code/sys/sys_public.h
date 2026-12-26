@@ -4,6 +4,7 @@
 #ifdef __ANDROID__
 struct ANativeWindow;
 #endif
+#include "motech/audio_options.h"
 #include "sys_motech.h"
 #include <array>
 #include <cstdint>
@@ -46,6 +47,11 @@ std::filesystem::path resolve_preferences_dir(const std::filesystem::path &exe_d
 [[nodiscard]] bool audio_open(int rate, void (*pull)(int16_t *, size_t));
 /** Stops host audio and forgets the pull function. Safe to call when audio never opened. */
 void audio_close();
+/** The output backend of this platform for the MoTech audio options. */
+const MoTechAudioOutputApi &audio_output();
+/** How the output is open, or how the next open makes it. The device key lives until the next
+ *  change. */
+MoTechAudioOutputConfig audio_opened();
 /** Names a keyboard scan code for the menus, empty for a code that has no name. */
 std::string key_name(int code);
 

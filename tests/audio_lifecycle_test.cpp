@@ -77,6 +77,19 @@ static int test_main() {
     assert(audio.resume() && FakeAudio::starts == 7);
     audio.close();
     assert(FakeAudio::stops == 5 && pulls == 5);
+
+    // A restart opens a running stream anew and leaves a stopped one stopped.
+    assert(audio.restart() && FakeAudio::starts == 7);
+    assert(audio.open(48000, pull) && audio.restart());
+    assert(FakeAudio::starts == 9 && FakeAudio::stops == 6);
+    audio.suspend();
+    assert(audio.restart() && FakeAudio::starts == 9);
+    assert(audio.resume() && FakeAudio::starts == 10);
+    FakeAudio::fail = true;
+    assert(!audio.restart());
+    FakeAudio::fail = false;
+    assert(audio.resume() && FakeAudio::starts == 12);
+    audio.close();
     return 0;
 }
 

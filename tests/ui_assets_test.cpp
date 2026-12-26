@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "audio_fake.h"
 #include "dfs_check.h"
 #include "ui/ui_public.h"
 #include <algorithm>
@@ -128,7 +129,7 @@ static void blit_checks() {
 }
 
 static void menu_checks() {
-    struct Settings : OptionsSettings {
+    struct Settings : AudioSettings {
         TsOptions value;
         int requests = 0;
         const TsOptions &effective() const override {
@@ -144,15 +145,16 @@ static void menu_checks() {
     menu.open(OptionsContext::Pause);
     menu.step(OptionsKey::Down);
     menu.step(OptionsKey::Confirm);
-    assert(menu.page() == Page::Sound && settings.value.master == 100);
+    assert(menu.page() == Page::Sound && menu.rows()[5].value == "100");
+    menu.focus(5);
     menu.step(OptionsKey::Left);
-    assert(settings.value.master == 95 && settings.requests == 1);
-    assert(menu.rows()[0].value == "95" && menu.rows()[0].level == 95);
+    assert(settings.audio_changes == 1 && settings.requests == 0);
+    assert(menu.rows()[5].value == "95" && menu.rows()[5].level == 95);
     menu.step(OptionsKey::Back);
     assert(menu.page() == Page::Root && menu.selected() == 1);
     menu.step(OptionsKey::Confirm);
     menu.step(OptionsKey::Back);
-    assert(menu.page() == Page::Root && settings.requests == 1);
+    assert(menu.page() == Page::Root && settings.requests == 0);
 }
 
 static int test_main(int argc, char **argv) {

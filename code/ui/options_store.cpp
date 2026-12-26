@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "options_store.h"
+#include "client/snd_public.h"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -51,45 +52,6 @@ template <class List> bool split(std::string_view text, List &out, int low, int 
     }
     out = parsed;
     return true;
-}
-
-constexpr int kPercent = 100;
-constexpr int kTen = 10;
-
-/** Writes a percent as a fraction of one with two decimals, such as 0.65. */
-std::string fraction_text(int percent) {
-    const int part = percent % kPercent;
-    return std::to_string(percent / kPercent) + (part < kTen ? ".0" : ".") + std::to_string(part);
-}
-
-/** Reads a plain decimal fraction as a whole percent. False when it is none. */
-bool read_fraction(std::string_view text, int &percent) {
-    constexpr size_t max_digits = 3;
-    const size_t dot = std::min(text.find('.'), text.size());
-    std::string digits(text.substr(0, dot));
-    std::string part(text.substr(std::min(dot + 1, text.size())));
-    if (digits.empty() || part.size() > 2 || digits.size() + part.size() > max_digits) {
-        return false;
-    }
-    digits += part.append(2 - part.size(), '0');
-    const char *const end = digits.data() + digits.size();
-    const auto [next, error] = std::from_chars(digits.data(), end, percent);
-    return error == std::errc() && next == end && percent >= 0;
-}
-
-/** Describes a percent whose cvar holds a fraction of one. */
-Slot fraction_slot(const OptionsField &field) {
-    return {field.key,
-            [&field](const TsOptions &options) { return fraction_text(options.*field.member); },
-            [&field](TsOptions &options, const char *text) {
-                int percent = 0;
-                if (!read_fraction(text, percent) || percent < field.min || percent > field.max ||
-                    (percent - field.min) % field.step != 0) {
-                    return false;
-                }
-                options.*field.member = percent;
-                return true;
-            }};
 }
 
 /** Describes a numeric or choice field of the menu table. */
@@ -148,7 +110,7 @@ Slot binding_slot(size_t scheme, size_t action) {
 std::vector<Slot> build_slots() {
     std::vector<Slot> all;
     for (const auto &field : options_fields()) {
-        all.push_back(field.fraction ? fraction_slot(field) : field_slot(field));
+        all.push_back(field_slot(field));
     }
     for (const auto &entry : options_texts()) {
         all.push_back(text_slot(entry));
@@ -215,8 +177,10 @@ std::optional<dfs::ModPack> OptionsStore::select_mod(const std::filesystem::path
     return pack;
 }
 
-OptionsStore::OptionsStore(std::shared_ptr<dfs::Engine> engine, Apply apply, Restore restore)
-    : engine_(std::move(engine)), apply_(std::move(apply)), restore_(std::move(restore)) {
+OptionsStore::OptionsStore(std::shared_ptr<dfs::Engine> engine, const AudioHost &host, Apply apply,
+                           Restore restore)
+    : engine_(std::move(engine)), apply_(std::move(apply)), restore_(std::move(restore)),
+      host_(host) {
     if (!engine_ || bool(apply_) != bool(restore_)) {
         throw std::invalid_argument("Options need an engine, and apply requires restore");
     }
@@ -228,6 +192,7 @@ OptionsStore::OptionsStore(std::shared_ptr<dfs::Engine> engine, Apply apply, Res
         });
     }
     effective_ = snapshot(*engine_);
+    open_audio();
     engine_->observe(changed, this);
 }
 
@@ -235,11 +200,55 @@ OptionsStore::~OptionsStore() {
     engine_->unobserve(changed, this);
 }
 
-/** Hears every cvar change of the engine. */
-void OptionsStore::changed(void *user, const MoTechCvar *, const char *) {
+/** Builds the audio options over the values the cvars hold now. */
+void OptionsStore::open_audio() {
+    audio_ = std::make_unique<GameAudio>(
+        engine_->cvars(), host_, focused_,
+        [engine = engine_.get()](const std::string &line) { engine->print(line); });
+}
+
+/** Saves after a change of an audio option, and keeps the first error. */
+std::string OptionsStore::save_audio(std::string error) {
+    if (!engine_->save() && error.empty()) {
+        return "Cannot save config.cfg";
+    }
+    return error;
+}
+
+std::string OptionsStore::change_audio(const char *id, int direction) {
+    const Busy busy(busy_);
+    auto error = audio_->nudge(id, direction);
+    if (!error.empty()) {
+        return error;
+    }
+    // The device opens anew with its own block, which the output ring then follows.
+    audio_retune();
+    return save_audio({});
+}
+
+std::string OptionsStore::reset_audio() {
+    const Busy busy(busy_);
+    return save_audio(audio_->reset());
+}
+
+void OptionsStore::focus_audio(bool focused) {
+    focused_ = focused;
+    if (const auto error = audio_->focus(focused); !error.empty()) {
+        engine_->print(error);
+    }
+}
+
+/** Hears every cvar change of the engine. A console change of an audio option is already live, so
+ *  it only has to be saved. */
+void OptionsStore::changed(void *user, const MoTechCvar *cvar, const char *) {
     auto &store = *static_cast<OptionsStore *>(user);
-    if (!store.busy_) {
+    if (store.busy_) {
+        return;
+    }
+    if (!store.audio_->owns(cvar->name)) {
         store.take_live_change();
+    } else if (!store.engine_->save()) {
+        store.engine_->print("Cannot save config.cfg");
     }
 }
 
@@ -259,6 +268,15 @@ void OptionsStore::take_live_change() {
     } catch (const std::exception &error) {
         (void)publish(effective_);
         engine_->print(error.what());
+    }
+}
+
+/** Puts the volumes and switches back to their defaults. */
+void OptionsStore::reset_audio_cvars() {
+    for (const char *name : kAudioCvars) {
+        if (motech_cvar_reset(engine_->cvars(), name) != MOTECH_OK) {
+            throw std::logic_error(std::string("Cannot reset ") + name);
+        }
     }
 }
 
@@ -300,6 +318,10 @@ std::string OptionsStore::commit(const TsOptions &next) {
 std::string OptionsStore::load(const TsOptions &defaults) {
     const Busy busy(busy_);
     std::string refusal;
+    // The table reads the cvars once the settings file ran, so the saved name of an absent device
+    // survives. The volumes and switches start over from their defaults, as every setting does.
+    audio_.reset();
+    reset_audio_cvars();
     if (!publish(defaults)) {
         refusal = "Invalid settings value";
     } else {
@@ -309,6 +331,10 @@ std::string OptionsStore::load(const TsOptions &defaults) {
         } else if (loaded == dfs::ConfigLoad::Invalid) {
             refusal = "Invalid config.cfg";
         }
+    }
+    open_audio();
+    if (refusal.empty()) {
+        refusal = audio_->refusal();
     }
     const auto next = snapshot(*engine_);
     if (refusal.empty()) {

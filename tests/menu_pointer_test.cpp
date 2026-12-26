@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "audio_fake.h"
 #include "client/in_pointer.h"
 #include "ui/options_store.h"
 #include <cassert>
@@ -14,7 +15,7 @@ struct Harness {
     MenuLayout layout{};
 
     explicit Harness(const std::filesystem::path &path)
-        : store(std::make_shared<dfs::Engine>(path / "user")) {
+        : store(std::make_shared<dfs::Engine>(path / "user"), fake_audio()) {
         std::filesystem::remove_all(path);
         std::filesystem::create_directories(path);
         assert(store.load().empty());
@@ -157,15 +158,16 @@ static void dispatch(Harness &h) {
     h.button(PointerButton::Left, false, h.row(1));
     assert(h.menu.page() == Page::Sound);
     // The left half of a value turns it down on the press, the right half turns it up.
-    h.button(PointerButton::Left, true, h.value(0, false));
-    assert(h.store.effective().master == 95);
-    h.button(PointerButton::Left, false, h.value(0, false));
-    h.click(PointerButton::Left, h.value(0, true));
-    assert(h.store.effective().master == 100);
-    h.wheel(-1, 0, h.row(0));
-    assert(h.store.effective().master == 95);
-    h.wheel(0, -1, h.row(1));
-    assert(h.store.effective().music == 95 && h.menu.selected() == 1);
+    h.button(PointerButton::Left, true, h.value(5, false));
+    assert(h.store.audio().rows()[5].value == "95");
+    h.button(PointerButton::Left, false, h.value(5, false));
+    h.click(PointerButton::Left, h.value(5, true));
+    assert(h.store.audio().rows()[5].value == "100");
+    h.wheel(-1, 0, h.row(5));
+    assert(h.store.audio().rows()[5].value == "95");
+    h.motion(h.row(1));
+    h.wheel(-1, 0, h.row(1));
+    assert(h.store.audio().rows()[1].value == "95" && h.menu.selected() == 1);
 }
 
 // The Back prompt and the right button both leave one level and ask nothing.
@@ -180,8 +182,8 @@ static void back(Harness &h, const std::filesystem::path &path) {
     h.click(PointerButton::Left, h.row(1));
     h.click(PointerButton::Right, h.row(0));
     assert(h.menu.title() == "Options");
-    OptionsStore reopened(std::make_shared<dfs::Engine>(path / "user"));
-    assert(reopened.load().empty() && reopened.effective().music == 95);
+    OptionsStore reopened(std::make_shared<dfs::Engine>(path / "user"), fake_audio());
+    assert(reopened.load().empty() && reopened.audio().rows()[1].value == "95");
 }
 
 static void gestures(Harness &h) {

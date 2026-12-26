@@ -2,6 +2,7 @@
 // The options menu and the frame counter as native quads: emission through the registry, one
 // distance field font texture, layout parity with what the menu code draws, and GPU overlay
 // submission with no CPU framebuffer in the path.
+#include "audio_fake.h"
 #include "dfs_check.h"
 #include "fakes/fake_gpu.h"
 #include "fakes/soft_gpu.h"
@@ -59,7 +60,7 @@ struct Recorder final : dfs::ui::QuadSink {
     }
 };
 
-struct Fake : OptionsSettings {
+struct Fake : AudioSettings {
     TsOptions value;
     const TsOptions &effective() const override {
         return value;

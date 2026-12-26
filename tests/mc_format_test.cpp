@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "audio_fake.h"
 #include "iop/mc.h"
 #include "iop/ps2_mc_fs.h"
 #include "sys/sys_public.h"
@@ -280,9 +281,9 @@ int main(int argc, char **argv) {
     auto temp = (fs::path(argv[1]) / "images.XXXXXX").string();
     assert(mkdtemp(temp.data()));
     fs::path root = temp, cards = root / "cards", profile = root / "profile";
-    OptionsStore options(std::make_shared<dfs::Engine>(profile / "user"));
+    OptionsStore options(std::make_shared<dfs::Engine>(profile / "user"), fake_audio());
     TsOptions next;
-    next.music = 65;
+    next.fov = 65;
     assert(options.request(next).empty());
     auto settings = load(profile / "user" / "config.cfg");
     lifecycle(cards);
@@ -291,7 +292,7 @@ int main(int argc, char **argv) {
     raw_and_corruption(cards);
     assert(load(profile / "user" / "config.cfg") == settings);
     auto before = load(cards / "mc0.ps2");
-    next.music = 50;
+    next.fov = 50;
     assert(options.request(next).empty() && load(cards / "mc0.ps2") == before);
 
     // Windows defaults memcards under LOCALAPPDATA/DutyFree2000/memcards so read-only Program Files

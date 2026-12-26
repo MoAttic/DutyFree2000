@@ -56,6 +56,15 @@ dfs_house(audio_path_test)
 target_compile_options(audio_path_test PRIVATE -UNDEBUG)
 target_link_libraries(audio_path_test PRIVATE dfs_client)
 add_test(NAME audio_path COMMAND audio_path_test)
+if(NOT ANDROID)
+  # The real output backend against the dummy device of SDL.
+  add_executable(audio_output_test tests/audio_output_test.cpp)
+  dfs_house(audio_output_test)
+  target_compile_options(audio_output_test PRIVATE -UNDEBUG)
+  target_link_libraries(audio_output_test PRIVATE dfs_sys)
+  add_test(NAME audio_output COMMAND audio_output_test)
+  set_tests_properties(audio_output PROPERTIES ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
+endif()
 target_link_libraries(core_test PRIVATE dfs_qcommon)
 target_link_libraries(core_files_test PRIVATE dfs_qcommon)
 target_link_libraries(game_api_test PRIVATE dfs_shim)
@@ -404,7 +413,7 @@ endif()
 set(dfs_harness_tests
   repo_hygiene check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
   installer packaging capture boot_runner standalone_launch standalone_extract frame_timing
-  core_files diagnostics audio_path mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
+  core_files diagnostics audio_path audio_output mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
   window_input r5900_interp guest_state guest_rollback guest_match bodies gpu_cost gpu_gl profiler demo
   disc_run)
 get_directory_property(dfs_all_tests TESTS)
