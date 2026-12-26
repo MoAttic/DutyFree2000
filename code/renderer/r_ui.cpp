@@ -420,7 +420,7 @@ sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request
     g_marks[0] = g_marks[1];
     g_marks[1] = next_draw_id();
     NativeQuadSink sink(request.size);
-    switch (overlay(menu && menu->open(), request.fps, request.in_gameplay)) {
+    switch (overlay(menu && menu->visible(), request.fps, request.in_gameplay)) {
     case Overlay::Menu:
         draw_menu_overlay(*menu, sink, request.size, request.family, request.cursor);
         break;

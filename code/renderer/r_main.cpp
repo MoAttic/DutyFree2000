@@ -513,7 +513,7 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     apply_view(s, output, options);
     // Read at every present, so a resized window has its scale at the next field.
     gs_gpu_set_scale(target_scale(options, output, display.rows));
-    const bool draw_menu = menu && menu->open();
+    const bool draw_menu = menu && menu->visible();
     const bool gameplay = in_gameplay(s);
     const auto placement = presentation(options);
     // The display stays on the GPU and brightness is a shader factor. A menu or counter rides
@@ -529,19 +529,19 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     return show(display, placement, &quads);
 }
 
-/** Runs the options menu until it closes, drawing the held frame behind it. */
+/** Runs the options menu until it has left the screen, drawing the held frame behind it. */
 void run_menu(Session &s, Frame frame, OptionsContext current, const ReturnToParent &back) {
     const uint64_t start = sys::monotonic_ns();
     host_menu_begin(s);
     uint64_t last = start;
-    while (s.menu->open()) {
+    while (s.menu->visible()) {
         const uint64_t frame_start = sys::monotonic_ns();
         s.menu->advance(static_cast<double>(frame_start - last) /
                         static_cast<double>(sys::kNsPerSecond));
         last = frame_start;
         const auto input = render_frame(s, frame.display, frame.size, effective(s), s.menu.get());
         host_menu_step(s, current, input);
-        if (s.menu->open()) {
+        if (s.menu->visible()) {
             host_menu_pace(frame_start);
         }
     }
@@ -635,7 +635,7 @@ void present(Frame frame) {
         s.menu->open(current);
     }
     const auto &options = effective(s);
-    if (menu_open(s)) {
+    if (s.menu && s.menu->visible()) {
         run_menu(s, frame, current, back);
         return;
     }

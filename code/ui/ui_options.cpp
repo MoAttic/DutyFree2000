@@ -85,11 +85,11 @@ static const std::vector<OptionsField> &video_fields() {
          kRenderScaleStep,
          {},
          true},
-        TOGGLE(Video, unlock, "Frame rate unlock", 0),
-        CHOICE(Video, cap_policy, "Frame cap", 0, kAutoText, "Fixed", "Max"),
+        TOGGLE(Video, unlock, "Unlock frame limit", 0),
+        CHOICE(Video, cap_policy, "Frame limit", 0, kAutoText, "Fixed", "Max"),
         {Page::Video,
          "cap_hz",
-         "Fixed cap Hz",
+         "Fixed limit Hz",
          &TsOptions::cap_hz,
          60,
          kCapStops.front(),
@@ -99,7 +99,7 @@ static const std::vector<OptionsField> &video_fields() {
          false,
          false,
          {kCapStops.begin(), kCapStops.end()}},
-        TOGGLE(Video, vsync, "VSync", 0),
+        CHOICE(Video, vsync, "Sync", 0, "Off", "VSync"),
         SLIDER(Video, brightness, "Brightness", 100, 0, 100, 5),
         CHOICE(Video, filter, "Texture filter", 2, "Three Point", "Bilinear", "Nearest"),
         CHOICE(Video, msaa, "MSAA", 0, "Off", "2x", "4x", "8x"),
@@ -366,7 +366,7 @@ const char *OptionsMenu::blocked_reason(const OptionsField &field, const TsOptio
         return "There is nothing else to choose";
     }
     if (field.member == &TsOptions::cap_hz && options.cap_policy != 1) {
-        return "Set Frame cap to Fixed";
+        return "Set Frame limit to Fixed";
     }
     return "";
 }
@@ -679,7 +679,7 @@ void OptionsMenu::restore_picture() {
 void OptionsMenu::ask(OptionsBox box) {
     box_ = box;
     answer_ = 0;
-    moved(motech_ui_page_init(&zoom_, kOptionsBoxSeconds, 0.0));
+    moved(motech_ui_page_init(&zoom_, kOptionsBoxSeconds, kOptionsPageSeconds));
     motech_ui_page_open(&zoom_);
 }
 
@@ -741,15 +741,20 @@ OptionsKey options_action(int key) {
     }
 }
 
-/** Goes to a child page, which enters over its parent. */
-void OptionsMenu::enter(Page child) {
+/** Puts a page on top of the transition stack. A page still on its way out turns back. */
+void OptionsMenu::push_page(Page next) {
     if (stack_.count == MOTECH_UI_STACK_MAX) {
         // Only pages on their way out can fill the stack, so this lets them leave.
         moved(motech_ui_stack_advance(&stack_, kOptionsPageSeconds));
     }
-    path_.push_back({child});
-    moved(motech_ui_stack_push(&stack_, stack_id(child), kOptionsPageSeconds, kOptionsPageSeconds));
+    moved(motech_ui_stack_push(&stack_, stack_id(next), kOptionsPageSeconds, kOptionsPageSeconds));
     motech_ui_transition_start(&band_, 0.0f, 0.0f, 0.0f);
+}
+
+/** Goes to a child page, which enters over its parent. */
+void OptionsMenu::enter(Page child) {
+    path_.push_back({child});
+    push_page(child);
 }
 
 /** Goes back to the parent page, which shows as its child leaves. */
@@ -768,27 +773,27 @@ void OptionsMenu::open(OptionsContext context) {
     open_ = true;
     context_ = context;
     path_ = {{Page::Root}};
-    stack_ = {};
+    zoom_ = {};
     clock_ = 0.0;
     error_.clear();
-    moved(motech_ui_stack_push(&stack_, stack_id(Page::Root), kOptionsPageSeconds,
-                               kOptionsPageSeconds));
-    motech_ui_transition_start(&band_, 0.0f, 0.0f, 0.0f);
+    push_page(Page::Root);
 }
 
-/** Closes the menu. A picture that was never answered is not kept. */
+/** Closes the menu, whose pages then exit. A picture that was never answered is not kept. */
 void OptionsMenu::close() {
     if (box_ == OptionsBox::Picture) {
         answer(false);
     }
     box_ = OptionsBox::None;
+    zoom_ = {};
     open_ = false;
     capture_ = false;
+    motech_ui_stack_close(&stack_);
 }
 
 /** Moves the transitions on and lets an unanswered picture time out. */
 void OptionsMenu::advance(double seconds) {
-    if (!open_ || !(seconds > 0.0)) {
+    if (!visible() || !(seconds > 0.0)) {
         return;
     }
     clock_ += seconds;

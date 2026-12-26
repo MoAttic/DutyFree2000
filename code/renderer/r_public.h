@@ -56,7 +56,7 @@ struct ViewRequest {
  *  the placed picture, so its design is that picture and nothing in it is stretched. */
 sys::Size overlay_design(sys::Size output, const TsOptions &options);
 /** Finds the label of the first changed option the host cannot apply, as "<label> is unavailable",
- *  empty when all apply. Widescreen, field of view and frame rate unlock apply on desktop and
+ *  empty when all apply. Widescreen, field of view and the frame limit unlock apply on desktop and
  * native hosts alike. */
 std::string unavailable_option(const TsOptions &next, const TsOptions &previous, int version,
                                bool native);

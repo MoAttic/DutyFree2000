@@ -75,7 +75,7 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
 
 ## RNG and interpolation milestones
 
-These stand under the Phase 4 tick clock and every replay. Widescreen and frame rate unlock belong here.
+These stand under the Phase 4 tick clock and every replay. Widescreen and the frame limit unlock belong here.
 
 - Milestone A, one seedable random seam. Every draw and reseed of the game generator goes through
   `code/game/g_rng.h`. The cvar `g_rngSeed` pins
@@ -85,7 +85,7 @@ These stand under the Phase 4 tick clock and every replay. Widescreen and frame 
 - Milestone B, one timing module. Every wait, frame cap, unlock and menu period goes through `code/sys/sys_time.h`.
   Done: the gameplay cap (`Pacer`), menu period (`menu_wait_ns`), guest idle wait (`sleep_for`), cap and vsync
   unlock (`frame_policy`) and menu event wait (`menu_event_wait_ms`). `tests/time_test.cpp` uses a fake clock.
-- Milestone C, interpolation with widescreen and unlock. The options Widescreen, Field of View and Frame Rate Unlock
+- Milestone C, interpolation with widescreen and unlock. The options Widescreen, Field of View and Unlock Frame Limit
   apply on desktop and native hosts. Built so far:
   - Hor plus: `dfs_matrixPerspective` widens the horizontal axis by the output aspect over 4 by 3 (16 by 9 up to 32 by
     9) and keeps the vertical field. The host passes it through `dfs_viewSet`. The next player matrix multiply widens

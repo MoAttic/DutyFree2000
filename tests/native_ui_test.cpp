@@ -511,7 +511,14 @@ static void build_overlay_follows_the_screen() {
     for (int i = 0; i < 40; ++i)
         build_overlay(&menu, {true, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt});
     assert(draw_count() < 3 * shown.runs.size() + 3);
+    // A closed menu is drawn until it has exited, and then no more.
+    const OverlayRequest closing{false, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt};
+    menu.advance(0.05);
     menu.close();
+    menu.advance(0.02);
+    assert(!build_overlay(&menu, closing).empty());
+    menu.advance(0.05);
+    assert(build_overlay(&menu, closing).empty());
     registry_clear();
 }
 

@@ -143,6 +143,8 @@ struct Paint {
     const MenuLayout &layout;
     /** How much of the page is shown, and how far the focus flash stands. */
     float fade, flash;
+    /** How much of the chrome that pages share is shown, below 1 only while the menu leaves. */
+    float chrome;
 };
 
 /** Where a string starts and the menu scale it is drawn at. */
@@ -213,6 +215,22 @@ void shade(dfs::ui::QuadSink &sink, const std::array<Stop, N> &stops, const Stri
     sink.mesh(vertices, indices, strip.blend);
 }
 
+/** The colors of the nine parts of a frame, row by row. */
+using NineColors = std::array<uint32_t, kNineSliceParts>;
+
+/** Draws a rectangle as nine parts whose borders keep their width at every size. A part with no
+ *  alpha is not drawn. */
+void nine_slice(dfs::ui::QuadSink &sink, const MoTechRect &rect, const MoTechInsets &borders,
+                const NineColors &colors) {
+    MoTechRect parts[kNineSliceParts];
+    motech_ui_nine_slice(rect, borders, parts);
+    for (size_t part = 0; part < colors.size(); ++part) {
+        if ((colors[part] & kAlphaMask) != 0) {
+            sink.fill(pixel_rect(parts[part]), colors[part]);
+        }
+    }
+}
+
 /** Draws the arrow that points left or right, a triangle of columns. */
 void arrow(const Paint &paint, float at, int row_y, bool left, uint32_t color) {
     const auto &layout = paint.layout;
@@ -238,9 +256,14 @@ void slider(const Paint &paint, const OptionsRow &row, int row_y) {
                         layout.x(kSliderRight) - x, layout.length(kSliderLines * menu_line)};
     const int side = layout.length(kSliderSide), edge = layout.length(kSliderEdgeLine * menu_line);
     auto &sink = paint.r.sink;
-    sink.fill({bar.x - side, bar.y - edge, bar.w + 2 * side, bar.h + 2 * edge},
-              faded(kShade, paint.fade));
-    sink.fill(bar, faded(kSliderEmpty, paint.fade));
+    const MoTechRect trough{static_cast<float>(bar.x - side), static_cast<float>(bar.y - edge),
+                            static_cast<float>(bar.w + 2 * side),
+                            static_cast<float>(bar.h + 2 * edge)};
+    const auto across = static_cast<float>(side), down = static_cast<float>(edge);
+    const uint32_t shaded = faded(kShade, paint.fade);
+    nine_slice(sink, trough, {across, down, across, down},
+               {shaded, shaded, shaded, shaded, faded(kSliderEmpty, paint.fade), shaded, shaded,
+                shaded, shaded});
     if (const int filled = bar.w * row.level / kPercentFull; filled > 0) {
         sink.fill({bar.x, bar.y, filled, bar.h}, faded(kSliderFilled, paint.fade));
     }
@@ -261,17 +284,23 @@ std::string fitted(const std::string &text, float width) {
     return cut + "...";
 }
 
+/** The color of a row label: greyed when disabled, else flashing while in focus. */
+uint32_t label_ink(const Paint &paint, const OptionsRow &row, bool selected) {
+    if (!row.enabled) {
+        return kInkDisabled;
+    }
+    const auto red = static_cast<uint32_t>(kFlashRedLow + kFlashRedSpan * paint.flash);
+    return selected ? kInkFocusBase | (red << kRedShift) : kInkIdle;
+}
+
 /** Draws one menu row: its label, its slider, its value and its arrows. */
 void draw_row(const Paint &paint, const OptionsRow &row, int y, bool selected) {
     const auto &layout = paint.layout;
     const float scale = layout.view.scale;
-    const auto red = static_cast<uint32_t>(kFlashRedLow + kFlashRedSpan * paint.flash);
-    const uint32_t label_ink = !row.enabled ? kInkDisabled
-                               : selected   ? kInkFocusBase | (red << kRedShift)
-                                            : kInkIdle;
     const uint32_t outline = selected ? kOutlineFocus : kOutlineIdle;
     const float label = layout.boxed ? menu_box_label_x : menu_label_x;
-    outlined(paint, {layout.x(label), y, scale}, row.label, label_ink, outline);
+    outlined(paint, {layout.x(label), y, scale}, row.label, label_ink(paint, row, selected),
+             outline);
     if (row.level >= 0) {
         slider(paint, row, y);
     }
@@ -340,37 +369,35 @@ void title(const Paint &paint, const std::string &text) {
     const auto &layout = paint.layout;
     const int top = layout.y(kTitleBandLine), bottom = layout.y(kTitleBandEndLine);
     const int x = layout.x(0.0f);
+    const uint32_t solid = faded(kTitleBand, paint.chrome);
     if (x > 0) {
-        paint.r.sink.fill({0, top, x, bottom - top}, kTitleBand);
+        paint.r.sink.fill({0, top, x, bottom - top}, solid);
     }
-    const std::array stops{Stop{x, kTitleBand},
-                           Stop{layout.x(kTitleBandFade), faded(kTitleBand, 0.0f)}};
+    const std::array stops{Stop{x, solid}, Stop{layout.x(kTitleBandFade), faded(kTitleBand, 0.0f)}};
     shade(paint.r.sink, stops, {top, bottom, MOTECH_GPU_OVERLAY_BLEND_SOURCE_OVER});
     const float scale = layout.view.scale * menu_title_height / menu_text_height;
     outlined(paint, {layout.x(menu_title_x), layout.y(kTitleLine), scale}, text, kInkTitle,
              kOutlineFocus);
 }
 
-/** Draws the zoombox frame: nine parts whose corners keep their shape at every size. */
-void frame(const Paint &paint, const MoTechRect &rect) {
-    const float edge = menu_box_edge * paint.layout.view.scale;
-    MoTechRect parts[kNineSliceParts];
-    motech_ui_nine_slice(rect, {edge, edge, edge, edge}, parts);
-    static constexpr std::array<uint32_t, kNineSliceParts> colors = {
-        kBevelLight, kBevelLight,  kBevelMiddle, kBevelLight, kBoxFill,
-        kBevelDark,  kBevelMiddle, kBevelDark,   kBevelDark};
-    for (size_t part = 0; part < colors.size(); ++part) {
-        paint.r.sink.fill(pixel_rect(parts[part]), colors[part]);
-    }
+/** Draws the zoombox frame at a part of its size, with corners that keep their shape. */
+void frame(const Paint &paint, float grown) {
+    const auto &layout = paint.layout;
+    const MoTechRect rest{layout.view.clip.x, layout.view.clip.y, layout.view.clip.w,
+                          layout.view.clip.h};
+    const float part = kBoxStart + (1.0f - kBoxStart) * grown;
+    const float edge = menu_box_edge * layout.view.scale;
+    static constexpr NineColors colors = {kBevelLight,  kBevelLight, kBevelMiddle,
+                                          kBevelLight,  kBoxFill,    kBevelDark,
+                                          kBevelMiddle, kBevelDark,  kBevelDark};
+    nine_slice(paint.r.sink, motech_ui_expand_rect(rest, part, part), {edge, edge, edge, edge},
+               colors);
 }
 
 /** Draws the zoombox: its frame as it grows, then its question and answers at full size. */
 void zoombox(const Paint &paint, const OptionsMenu &menu, const std::vector<OptionsRow> &answers) {
     const auto &layout = paint.layout;
-    const MoTechRect rest{layout.view.clip.x, layout.view.clip.y, layout.view.clip.w,
-                          layout.view.clip.h};
-    const float part = kBoxStart + (1.0f - kBoxStart) * menu.grown();
-    frame(paint, motech_ui_expand_rect(rest, part, part));
+    frame(paint, menu.grown());
     if (menu.grown() < 1.0f) {
         return;
     }
@@ -484,10 +511,12 @@ void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, MoTechPromp
     const MenuLayout page =
         menu.boxed() ? menu_layout(false, menu.page_selected(), width, height) : layout;
     const float flash = flash_at(menu.clock());
-    const Paint paint{*this, page, menu.shown(), flash};
+    // The backdrop of the main menu and the shared chrome stay solid until the menu itself leaves.
+    const float chrome = menu.open() ? 1.0f : menu.opened();
+    const Paint paint{*this, page, menu.shown(), flash, chrome};
     sink.clip(nullptr);
     sink.fill({0, 0, width, height}, menu.context() == OptionsContext::Main
-                                         ? kBackdropMain
+                                         ? faded(kBackdropMain, chrome)
                                          : faded(kBackdropPause, menu.opened()));
     const auto rows = menu.page_rows();
     const auto placed = page.place(rows);
@@ -498,9 +527,15 @@ void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, MoTechPromp
     }
     text(page.x(menu_label_x), page.y(page.help_line), scale, menu.help(),
          faded(kInkIdle, paint.fade));
-    prompts(family, page);
+    // A closed menu takes no input, so it offers none while it leaves.
+    if (menu.open()) {
+        prompts(family, page);
+    }
     if (menu.boxed()) {
-        zoombox({*this, layout, 1.0f, flash}, menu, menu.rows());
+        zoombox({*this, layout, 1.0f, flash, 1.0f}, menu, menu.rows());
+    } else if (menu.grown() > 0.0f) {
+        const MenuLayout box = menu_layout(true, 0, width, height);
+        frame({*this, box, 1.0f, flash, 1.0f}, menu.grown());
     }
     if (cursor) {
         draw_cursor(sink, *cursor, std::max(1, static_cast<int>(std::lround(kCursorCell * scale))));

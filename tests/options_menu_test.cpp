@@ -321,6 +321,52 @@ static void motion_is_short_at_every_rate() {
     }
 }
 
+// A closed menu takes no input and stays visible while it exits. Opening it again turns it back
+// from where it stands, and an answered zoombox shrinks away.
+static void menu_and_box_exit() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    assert(!menu.visible());
+    menu.open(OptionsContext::Pause);
+    menu.advance(0.05);
+    menu.step(OptionsKey::Back);
+    assert(!menu.open() && menu.visible() && menu.opened() == 1.0f);
+    menu.advance(0.02);
+    const float leaving = menu.opened();
+    assert(menu.visible() && leaving > 0.0f && leaving < 1.0f);
+    menu.open(OptionsContext::Pause);
+    assert(menu.open() && std::abs(menu.opened() - leaving) < 0.001f);
+    menu.advance(0.05);
+    assert(menu.opened() == 1.0f);
+    enter(menu, 5);
+    menu.advance(kOptionsBoxSeconds);
+    menu.step(OptionsKey::Back);
+    assert(!menu.boxed() && menu.grown() == 1.0f);
+    menu.advance(0.02);
+    assert(menu.grown() > 0.0f && menu.grown() < 1.0f);
+    menu.advance(0.05);
+    assert(menu.grown() == 0.0f);
+    menu.close();
+    menu.advance(0.05);
+    assert(!menu.visible() && menu.opened() == 0.0f);
+}
+
+// The rows that pace the picture say Frame limit, and one Sync row chooses the wait for the
+// display.
+static void frame_limit_and_sync_rows() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    enter(menu, 0);
+    const auto rows = menu.rows();
+    assert(rows[3].label == "Unlock frame limit" && rows[4].label == "Frame limit");
+    assert(rows[5].label == "Fixed limit Hz" && rows[5].why == "Set Frame limit to Fixed");
+    assert(rows[6].label == "Sync" && rows[6].value == "Off");
+    menu.focus(6);
+    menu.step(OptionsKey::Right);
+    assert(settings.value.vsync == 1 && menu.rows()[6].value == "VSync");
+}
+
 // Pages entered faster than they leave never fill the transition stack.
 static void fast_presses_lose_nothing() {
     Fake settings;
@@ -613,6 +659,8 @@ int main(int argc, char **argv) {
     match_locks_the_players();
     motion_is_short_at_every_rate();
     fast_presses_lose_nothing();
+    menu_and_box_exit();
+    frame_limit_and_sync_rows();
     render_scale_row();
     fixed_cap_row();
     mobile_display_checks();

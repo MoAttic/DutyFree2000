@@ -90,7 +90,7 @@ enum class OptionsBox { None, Quit, Reset, Picture };
 constexpr double kPictureSeconds = 15.0;
 /** The longest a focus move, a page change or the opening of the menu takes, in seconds. */
 constexpr double kOptionsPageSeconds = 0.05;
-/** How long a zoombox takes to grow, in seconds. */
+/** How long a zoombox takes to grow, in seconds. It leaves as fast as a page does. */
 constexpr double kOptionsBoxSeconds = 0.166666667;
 
 /** The store the menu reads the effective options from and sends confirmed changes to. */
@@ -118,6 +118,10 @@ class OptionsMenu : public PointerMenu {
     }
     bool open() const {
         return open_;
+    }
+    /** Whether anything of the menu is on screen: open, or still on its way out. */
+    bool visible() const {
+        return open_ || stack_.count > 0;
     }
     OptionsContext context() const {
         return context_;
@@ -177,7 +181,7 @@ class OptionsMenu : public PointerMenu {
     float shown() const;
     /** How far the menu itself has opened, 0 to 1, which fades the pause scrim in. */
     float opened() const;
-    /** How far the zoombox has grown, 0 to 1. */
+    /** How far the zoombox has grown, 0 to 1. It falls back to 0 after an answer. */
     float grown() const {
         return static_cast<float>(zoom_.progress);
     }
@@ -215,6 +219,7 @@ class OptionsMenu : public PointerMenu {
     void ask(OptionsBox box);
     void enter(Page child);
     void leave();
+    void push_page(Page next);
     void select(size_t row);
     void activate(OptionsKey key, const Row &entry);
     void change(const TsOptions &next);
