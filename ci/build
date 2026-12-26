@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The lint of every send: repository hygiene and then motech_guard. ci/ci.sh holds both steps.
+exec "$(dirname "${BASH_SOURCE[0]}")/ci.sh" guard
