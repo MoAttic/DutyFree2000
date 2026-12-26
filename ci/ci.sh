@@ -5,6 +5,8 @@
 #   ci/ci.sh guard      the above, then the MoTech guard test on the headless preset
 #   ci/ci.sh <preset>   the first, then configure, build and ctest for a CMake preset
 # Presets: default, headless, release, sanitize, tidy.
+# sanitize builds at -O1. ASan checks the accesses left after optimization, so a bad read or write that
+# the compiler removes as unused goes unreported. UBSan adds its checks before optimization.
 # Optional environment:
 #   JOBS                      build width (default: all cores)
 #   DF_SHIMMY_DIR             local Shimmy checkout for offline builds
