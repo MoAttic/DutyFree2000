@@ -4,6 +4,7 @@
 // keep the picture, the menu and the frame counter inside them, and no GPU object outgrows the
 // limit of its device.
 #include "audio_fake.h"
+#include "client/in_pointer.h"
 #include "dfs_check.h"
 #include "fakes/fake_gpu.h"
 #include "renderer/r_gs_gpu.h"
@@ -308,18 +309,18 @@ void menu_and_hud_fit() {
         const auto layout = menu_layout(false, 0, out.w, out.h, false);
         CHECK(!layout.place(menu.page_rows()).empty());
         Bounds page;
-        renderer::MenuRenderer{page}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
+        MenuRenderer{page}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
         CHECK(page.quads > 0 && page.within(out));
         Bounds hud;
-        renderer::MenuRenderer{hud}.fps_hud(out, 2000);
+        MenuRenderer{hud}.fps_hud(out, 2000);
         CHECK(hud.quads > 0 && hud.within(out));
     }
     for (const sys::Size out : kDegenerate) {
         const auto layout = menu_layout(false, 0, out.w, out.h, false);
         CHECK(std::isfinite(layout.view.scale));
         Bounds drawn;
-        renderer::MenuRenderer{drawn}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
-        renderer::MenuRenderer{drawn}.fps_hud(out, 2000);
+        MenuRenderer{drawn}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
+        MenuRenderer{drawn}.fps_hud(out, 2000);
         CHECK(std::isfinite(drawn.right) && std::isfinite(drawn.bottom));
     }
 }
