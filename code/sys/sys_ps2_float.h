@@ -168,7 +168,8 @@ struct Remainder {
     uint32_t carry;
     /** Adds or takes away the term the last digit calls for and returns the next digit. */
     constexpr int step(int digit, uint32_t term) {
-        const uint32_t add = digit > 0 ? ~term : digit < 0 ? term : 0u;
+        const uint32_t taken = digit < 0 ? term : 0u;
+        const uint32_t add = digit > 0 ? ~term : taken;
         const uint32_t in = carry + (digit > 0 ? 1u : 0u);
         const uint32_t u = sum ^ in;
         const uint32_t next_carry = ((sum & in) | (u & add)) << 1;
