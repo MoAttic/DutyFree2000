@@ -12,14 +12,26 @@ cd "$ROOT"
 JOBS=${JOBS:-$(nproc)}
 export JOBS
 
-# Run one step between two lines that carry the UTC clock time, the second with the seconds it took.
+# The user and system seconds of every process this shell has waited for. The builtin runs in this
+# shell, since a subshell would count its own children only.
+processor_seconds() {
+    times >.scratch/gate-times
+    cpu=$(awk -F'[ms ]+' 'NR == 2 { printf "%d", $1 * 60 + $2 + $3 * 60 + $4 }' .scratch/gate-times)
+}
+
+# Run one step between two lines that carry the UTC clock time, the second with the seconds it took
+# and the processor seconds it used.
 step() {
-    local name=$1 began=$SECONDS
+    local name=$1 began=$SECONDS cpu cpu_began
     shift
+    processor_seconds
+    cpu_began=$cpu
     echo "gate step $name start $(date -u +%H:%M:%SZ)"
     "$@"
-    echo "gate step $name end $(date -u +%H:%M:%SZ) $((SECONDS - began)) s"
+    processor_seconds
+    echo "gate step $name end $(date -u +%H:%M:%SZ) $((SECONDS - began)) s $((cpu - cpu_began)) cpu s"
 }
+mkdir -p .scratch
 
 package_linux() {
     local args=() name variable
