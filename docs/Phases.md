@@ -60,9 +60,8 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
 - Simulation step, built: one engine tick is one guest field, fed by one MoTech command per player
   (`shim/boot/game_sim.h`). `sim_tier` picks a tier, `net_mode` a match in it and `g_ragdoll`
   the bodies. `g_ragdoll` is 1, the rest 0.
-- Animation, built: the MoTech ozz plugin. `g_footik` bends a limb whose end sank below the floor of its character
-  (`shim/boot/game_feet.h`). Its solver gives no equal bits on two processors, so a match MUST have it off.
-  `feet_test`.
+- Bodies, built: `g_ragdoll` blends deaths and hits, and `g_footik` stands feet on the level, both in equal bits
+  (`shim/boot/game_bodies.h`, `game_feet.h`). `bodies_test`, `feet_test`.
 - Saved state, built: `shim/ee/guest_state.h` copies the guest or what changed. `guest_state_test`,
   `guest_rollback_test`.
 - Audio, built: exact frames per tick, one mix thread, 2 s music read ahead, 5 ms dry fade, 6 dB bus
