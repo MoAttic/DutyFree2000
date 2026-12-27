@@ -645,6 +645,8 @@ int main(int argc, char **argv) {
     test::SoftGpu soft;
     g_soft = &soft;
     sys::set_gpu_enqueue_hook(serve);
+    // The device tells its limits before any case, or the first one scales against an assumed limit.
+    sys::gpu_note_limits(soft.api());
     CaseGroup cases(argc, argv);
     cases.run("colors", [] {
         for (const sys::Scale scale : {sys::Scale{1, 2}, {1, 1}, {3, 2}}) {
