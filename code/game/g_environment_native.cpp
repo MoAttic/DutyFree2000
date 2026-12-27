@@ -10,10 +10,8 @@ extern "C" {
 /** Named numbers of the environment routines: record offsets, limits, masks and frame sizes. */
 namespace {
 constexpr int kAdpcmBlockBytes = 16;
-constexpr int kAdpcmPadMask = 0x3f;
 constexpr int kBagSpawnLimit = 6;
 constexpr int kBaseEntryBytes = 8;
-constexpr int kChineseFanSpeed = 7;
 constexpr int kControlsWeaponChangeOffset = 88;
 constexpr int kCorpseFlagsOffset = 16;
 constexpr int kDoorActivateOffset = 28;
@@ -22,11 +20,8 @@ constexpr int kDoorLockedOffset = 20;
 constexpr int kDoorOpenOffset = 24;
 constexpr int kDropSpawnLimit = 20;
 constexpr int kEscortLimit = 5;
-constexpr int kFanSpeed = 5;
 constexpr int kHealthSpawnLimit = 25;
 constexpr int kInstanceWordCount = 8;
-constexpr int kMallFan2Speed = 10;
-constexpr int kMallFanSpeed = 4;
 constexpr int kOptionMaskAutoAim = 128;
 constexpr int kOptionMaskCrouch = 4;
 constexpr int kOptionMaskLookAhead = 8;
@@ -35,27 +30,12 @@ constexpr int kOverrideFlagsIndex = 3;
 constexpr int kOverrideStateCount = 4;
 constexpr int kOverrideStatesOffset = 296;
 constexpr int kPlayerControlsOffset = 24;
-constexpr float kPoleSpeed = 1.5f;
 constexpr int kPortalFlagsOffset = 22;
-constexpr int kPropAngleAOffset = 72;
-constexpr int kPropAngleBOffset = 76;
-constexpr int kPropAngleCOffset = 88;
 constexpr int kPropEntryBytes = 28;
 constexpr int kPropFlagCanNotPush = 16;
 constexpr int kPropFlagCanPush = 8;
 constexpr int kPropFlagsOffset = 24;
-constexpr int kScannerStateOffset = 140;
-constexpr float kSciFiFanSpeed = 2.5f;
-constexpr int kSdCommandSync = 0x80f0;
-constexpr int kSdCommandTransfer = 0x80d0;
-constexpr int kSdFrameBytes = 32;
-constexpr int kSdRemoteFrameBytes = 48;
 constexpr int kSoundBatchLimit = 200;
-constexpr uint32_t kSoundEntryBytes = 36u;
-constexpr int kSoundFileOffset = 4;
-constexpr int kSoundHeaderBytes = 64;
-constexpr int kSoundSizeOffset = 32;
-constexpr int kSoundSpuAddressOffset = 24;
 constexpr uint32_t kSpawnEntryBytes = 8u;
 constexpr uint32_t kSoundBufferBytes = sizeof(SoundBuffer);
 constexpr uint32_t kSoundCommandBytes = sizeof(SoundCommand);
@@ -72,11 +52,6 @@ uint32_t propFlags(Call &c) {
 /** Returns the door body address of the door the call names. */
 uint32_t door(Call &c) {
     return c.word(c.word(c.globals.env.doors + kWordBytes * c.arg(0)) + kDoorBodyOffset);
-}
-/** Advances one prop angle by a speed scaled to the frame time. */
-void rotate(Call &c, unsigned offset, float speed, bool wrapZero = false) {
-    auto angle = c.memory<float>(c.arg(0) + offset);
-    *angle = dfs_rotateProp(*angle, *c.memory<float>(c.globals.env.updateframesf), speed, wrapZero);
 }
 /** Appends a spawn point to a pickup table up to its limit. */
 void spawn(Call &c, uint32_t table, uint32_t size, int limit) {
@@ -157,39 +132,6 @@ void Call::specialEnd() {
     if (!word(sys().restart)) {
         slot(globals.env.levelspecials) = 0;
     }
-}
-/** Spins a scanner prop and resets its state word. */
-void Call::scannerPropTick() {
-    slot(arg(0) + kScannerStateOffset) = 2;
-    rotate(*this, kPropAngleAOffset, 0.5f);
-}
-/** Spins a ceiling fan prop. */
-void Call::fanPropTick() {
-    rotate(*this, kPropAngleBOffset, kFanSpeed);
-}
-/** Spins the shadow of a fan prop. */
-void Call::fanshadowPropTick() {
-    rotate(*this, kPropAngleBOffset, kFanSpeed);
-}
-/** Spins a science fiction fan prop. */
-void Call::fanscifiPropTick() {
-    rotate(*this, kPropAngleAOffset, -kSciFiFanSpeed);
-}
-/** Spins a Chinese level fan prop with wrapping. */
-void Call::fanChinesePropTick() {
-    rotate(*this, kPropAngleBOffset, -kChineseFanSpeed, true);
-}
-/** Spins the first mall fan prop with wrapping. */
-void Call::mallfan1PropTick() {
-    rotate(*this, kPropAngleCOffset, -kMallFanSpeed, true);
-}
-/** Spins the second mall fan prop with wrapping. */
-void Call::mallfan2PropTick() {
-    rotate(*this, kPropAngleCOffset, -kMallFan2Speed, true);
-}
-/** Spins a pole prop. */
-void Call::polePropTick() {
-    rotate(*this, kPropAngleBOffset, kPoleSpeed);
 }
 
 /** Adds a spawn point to the weapon pickup list. */
@@ -303,43 +245,6 @@ void Call::soundBatchAdd() {
 void Call::soundBatchReset() {
     slot(globals.env.soundbatchlen) = 0;
 }
-/** Loads one sound file into the sound buffer through the host transfer. */
-void Call::soundLoad() {
-    const auto &e = globals.env;
-    const uint32_t entry = e.sounds + arg(0) * kSoundEntryBytes;
-    if (word(entry + kSoundSpuAddressOffset)) {
-        return;
-    }
-    const uint32_t file = word(entry + kSoundFileOffset);
-    const int32_t size = static_cast<int32_t>(nestedCall(e.fileSize, kFileSizeFrameBytes, {file}));
-    nestedCall(e.fileLoadTo, kSdFrameBytes, {file, e.scratchbuffer, static_cast<uint32_t>(size)});
-    int32_t len = size - kSoundHeaderBytes;
-    if (len < 0) {
-        len = 0;
-    }
-    const uint32_t data = e.scratchbuffer + kSoundHeaderBytes;
-    if (len >= kAdpcmBlockBytes) {
-        while (len & kAdpcmPadMask) {
-            std::memcpy(memory<uint8_t>(data + static_cast<uint32_t>(len), kAdpcmBlockBytes),
-                        memory<uint8_t>(data + static_cast<uint32_t>(len - kAdpcmBlockBytes),
-                                        kAdpcmBlockBytes),
-                        kAdpcmBlockBytes);
-            len += kAdpcmBlockBytes;
-        }
-    }
-    const uint32_t iop_buf = word(e.ioploadbuf);
-    nestedCall(e.sceSdTransToIOP, kSdFrameBytes, {data, iop_buf, static_cast<uint32_t>(len), 1});
-    auto *buf = memory<SoundBuffer>(word(e.thissoundbuf));
-    const uint32_t spu_addr = buf->current;
-    slot(entry + kSoundSpuAddressOffset) = spu_addr;
-    slot(entry + kSoundSizeOffset) = static_cast<uint32_t>(len);
-    buf->current += static_cast<uint32_t>(len);
-    buf->remaining -= static_cast<uint32_t>(len);
-    // Synchronous host SPU transfer completes immediately; skip the PS2 hardware busy loop.
-    nestedCall(e.sceSdRemote, kSdRemoteFrameBytes,
-               {1, kSdCommandTransfer, 1, 0, iop_buf, spu_addr, static_cast<uint32_t>(len)});
-    nestedCall(e.sceSdRemote, kSdFrameBytes, {1, kSdCommandSync, 1, 1});
-}
 
 /** Resets the object instance counters. */
 void Call::obRestart() {
@@ -422,7 +327,6 @@ void Call::zbtestAdvanceDrawPtr() {
 namespace {
 constexpr int kObjectModelOffset = 0;
 constexpr int kObjectMatricesOffset = 4;
-constexpr int kObjectStillOffset = 96;
 constexpr int kObjectPropOffset = 244;
 constexpr int kModelMatricesOffset = 4;
 constexpr int kPropIdOffset = 4;
@@ -444,12 +348,16 @@ constexpr int32_t kAnimatedProps = 80;
 constexpr uint32_t kHeldMode = 3;
 constexpr int kMatrixFloats = 16;
 constexpr uint32_t kMatrixBytes = kMatrixFloats * sizeof(float);
-constexpr int kMatrixDiagonal = 5;
 /** calMatrices stands right behind animUpdate in every edition. */
 constexpr uint32_t kUpdateBytes = 272;
 
 GameBodyHooks g_body_hooks;
+game_native_fn g_body_runner;
 } // namespace
+
+void game_set_body_runner(game_native_fn runner) {
+    g_body_runner = runner;
+}
 
 void game_set_body_hooks(const GameBodyHooks &hooks) {
     g_body_hooks = hooks;
@@ -507,16 +415,6 @@ void tell_rebuilt(const Call &c, uint32_t object, uint32_t prop, bool character)
         g_body_hooks.corpse(object, prop); // the guest gives its corpses this type
     }
 }
-
-/** Sets a run of matrices to the one that changes nothing. */
-void reset_matrices(const Call &c, uint32_t first, int32_t count) {
-    for (int32_t i = 0; i < count; ++i) {
-        float *m = c.memory<float>(first + static_cast<uint32_t>(i) * kMatrixBytes, kMatrixFloats);
-        for (int k = 0; k < kMatrixFloats; ++k) {
-            m[k] = k % kMatrixDiagonal == 0 ? 1.0f : 0.0f;
-        }
-    }
-}
 } // namespace
 
 void Call::particleExplosionTick() {
@@ -535,24 +433,25 @@ void Call::particleExplosionTick() {
                 particle + kFirst, particle + kSecond, word(particle + kSource)});
 }
 
-/** Rebuilds the matrices of an object from its animation, or resets them when it has none. */
+void Call::runBody() {
+    g_body_runner(ram, ctx, runtime);
+}
+
+/** Runs the guest animUpdate, then tells the body listener when it rebuilt the matrices of a
+ *  moving character or prop from its animation. */
 void Call::animUpdate() {
     const uint32_t object = arg(0), model = word(object + kObjectModelOffset);
-    if (!model || !word(word(globals.currentplayer) + kPlayerLiveOffset) ||
-        !word(model + kModelMatricesOffset)) {
-        return;
-    }
-    const uint32_t prop = word(object + kObjectPropOffset),
-                   matrices = word(object + kObjectMatricesOffset);
-    const bool character = is_character(*this, prop);
-    const auto moving = [&] { return character || is_animated(*this, prop); };
-    if (matrices && moving()) {
-        guestCall(ctx->pc + kUpdateBytes, object);
+    const bool modelled = model && word(model + kModelMatricesOffset);
+    const bool live = word(word(globals.currentplayer) + kPlayerLiveOffset) != 0;
+    const bool placed = word(object + kObjectMatricesOffset) != 0;
+    const bool drawn = modelled && live && placed;
+    const uint32_t prop = drawn ? word(object + kObjectPropOffset) : 0;
+    const bool character = drawn && is_character(*this, prop);
+    const bool animated = drawn && is_animated(*this, prop);
+    const bool rebuilds = character || animated;
+    runBody();
+    if (rebuilds) {
         tell_rebuilt(*this, object, prop, character);
-        return;
-    }
-    if (word(object + kObjectStillOffset) != 1) {
-        reset_matrices(*this, matrices, sword(model + kModelMatricesOffset));
     }
 }
 

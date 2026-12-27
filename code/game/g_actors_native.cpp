@@ -10,12 +10,9 @@ extern "C" {
 
 /** Named numbers of the actor routines: record offsets, strides, flags and parameter slots. */
 namespace {
-constexpr int kActorAimAngleOffset = 2972;
-constexpr int kActorAngleOffset = 80;
 constexpr int kActorBodyOffset = 352;
 constexpr int kActorMovingOffset = 484;
 constexpr int kActorPadOffset = 684;
-constexpr int kActorPositionOffset = 48;
 constexpr int kActorTargetOffset = 2788;
 constexpr int kBaseEntryBytes = 8;
 constexpr int kBitIndexMask = 31;
@@ -32,18 +29,11 @@ constexpr int kClockMonthIndex = 6;
 constexpr int kClockYearIndex = 7;
 constexpr int kConditionScoreOffset = 12;
 constexpr int kFloorsColumnOffset = 8;
-constexpr int kMatrixDim = 4;
 constexpr int kModeWithBases = 6;
-constexpr int kNavPadAngleOffset = 24;
 constexpr int kNavPadBytes = 28;
-constexpr int kNavPadPositionOffset = 12;
-constexpr int kPadHighFlagsMask = 0x180;
-constexpr int kPadLinkedFlag = 0x200;
-constexpr int kPadLowFlagsMask = 0x60;
 constexpr uint32_t kPadOneNoTextOffset = 8u;
 constexpr int kPadOneRadiusOffset = 12;
 constexpr int kPadPrintFrameBytes = 112;
-constexpr int kPadSideFlagsMask = 0x1e0;
 constexpr int kParamChallengeIndex = 17;
 constexpr int kParamFlagsIndex = 20;
 constexpr int kParamModeIndex = 18;
@@ -61,7 +51,6 @@ constexpr int kRtcPrintFrameBytes = 32;
 constexpr int kScoreFlagTrackLosses = 16;
 constexpr int kScoreModeMax = 7;
 constexpr int kScoreModeTeams = 3;
-constexpr int kSideVectorOffsetBytes = 304;
 constexpr int kStatsFrameBytes = 64;
 constexpr int kStoryCheatClass = 7;
 constexpr int kTargetKind256 = 256;
@@ -123,24 +112,6 @@ int linkIndex(Call &c, int a, int b, bool enabled) {
                        c.memory<NavLink>(c.word(c.globals.levellinks), static_cast<uint32_t>(n)), n,
                        a, b, enabled)
                  : -1;
-}
-
-/** The four facing tests: front of an actor, a pad, an aim target and the side. */
-enum Facing { Front, Pad, Aim, Side };
-/** Writes whether a target lies inside the forward cone of an actor for one facing kind. */
-void facing(Call &c, uint32_t origin, uint32_t target, uint32_t angle, Facing kind) {
-    float axis[kVec3Count], matrix[kMatrixDim][kMatrixDim];
-    // Side uses the second vector. Each entry loads its own radians constant.
-    std::memcpy(
-        axis,
-        c.memory<float>(c.globals.enemyForward + (kind == Side ? kSideVectorOffsetBytes : 0),
-                        kVec3Count),
-        sizeof axis);
-    float pi = *c.memory<float>(c.globals.enemyPi + static_cast<uint32_t>(kWordBytes * kind));
-    dfs_matrixAxis(c.trig(), matrix, 1, *c.memory<float>(angle) * pi / kDegreesPerHalfTurn);
-    util_matrixVecRot(matrix, axis);
-    c.result(dfs_inCone(c.memory<float>(origin, kVec3Count), c.memory<float>(target, kVec3Count),
-                        axis, c.ctx->f[kFpArg0], kind != Side));
 }
 
 /** Copies the original walls or floors geometry and parts words to the output pointers. */
@@ -291,30 +262,6 @@ void Call::linkEnable() {
 void Call::linkDisable() {
     linkAt(*this, arg(0))->flags &= ~1u;
 }
-/** Finds the pad that pairs with a position and flag set. */
-void Call::findTwinPlugPad() {
-    result(Navigation{*this}.twin(point(0), arg(1), sarg(2)));
-}
-/** Links every tile pad to its opposite twin and counts the new links. */
-void Call::padLinkTileSetPads() {
-    Navigation nav{*this};
-    for (int i = 0; i < nav.count; ++i) {
-        auto &p = nav.pads[i];
-        if (!(p.flags & kPadSideFlagsMask) || (p.flags & kPadLinkedFlag)) {
-            continue;
-        }
-        auto opposite = ((p.flags & kPadHighFlagsMask) >> 2) | ((p.flags & kPadLowFlagsMask) << 2);
-        int j = nav.twin(p.pos, opposite, p.hall);
-        if (j < 0) {
-            continue;
-        }
-        auto &count = *memory<uint32_t>(globals.numlinks);
-        *linkAt(*this, count++) = {1, i, j, 0, 0};
-        nav.pads[j].flags |= kPadLinkedFlag;
-        p.flags |= kPadLinkedFlag;
-        ++*memory<uint32_t>(globals.numactivehalllinks);
-    }
-}
 
 /** Returns the index of another enemy standing on a pad. */
 void Call::enemyOnPad() {
@@ -353,29 +300,6 @@ void Call::enemyGetTargetPad() {
         break;
     }
     result(-1);
-}
-/** Tests whether a target is in front of an actor. */
-void Call::checkInFront() {
-    facing(*this, arg(0) + kActorPositionOffset, arg(1), arg(0) + kActorAngleOffset, Front);
-}
-/** Tests whether a target is in front of a pad. */
-void Call::checkInFrontOfPad() {
-    auto pad = word(globals.levelpads) + arg(0) * kNavPadStride;
-    facing(*this, pad + kNavPadPositionOffset, arg(1), pad + kNavPadAngleOffset, Pad);
-}
-/** Compares the direction between two points with a limit and returns it. */
-void Call::checkInFrontOfDir() {
-    float d = dfs_direction(point(0), point(1));
-    ctx->f[0] = d > ctx->f[kFpArg0] ? d : -1.0f;
-}
-/** Tests whether a target is in front of the aim of an actor. */
-void Call::checkAimingFront() {
-    facing(*this, arg(1) + kActorPositionOffset, arg(0) + kActorPositionOffset,
-           word(arg(1) + kActorBodyOffset) + kActorAimAngleOffset, Aim);
-}
-/** Tests whether a target is to the side of an actor. */
-void Call::checkSide() {
-    facing(*this, arg(0) + kActorPositionOffset, arg(1), arg(0) + kActorAngleOffset, Side);
 }
 
 /** Returns whether the control panel prop is activated. */

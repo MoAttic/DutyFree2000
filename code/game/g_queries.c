@@ -13,37 +13,6 @@ enum { kCheatCount = 15, kCheatSetMode = 7 };
 /** The last row and column of a matrix. */
 enum { kMatrixW = 3 };
 
-/** Tells whether a query box overlaps a box on the axes the kind of query looks at. */
-int dfs_intersects(const SceneBounds *box, const SceneBounds *query, QueryBox kind) {
-    for (int axis = 0; axis < MathVectorSize; ++axis) {
-        if (query->max[axis] < box->min[axis]) {
-            return 0;
-        }
-        if (axis == 1 && kind == FloorXZ) {
-            continue;
-        }
-        float lower = axis == 1 && kind == FloorBox ? query->max[axis] : query->min[axis];
-        if (box->max[axis] < lower) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-/** Tells whether a point lies inside a floor polygon on the ground plane. */
-int dfs_insideFloor(const float vertices[][QueryVertexWords], unsigned n, const float *pos) {
-    int inside = 0;
-    for (unsigned i = 0, j = n - 1; i < n; j = i++) {
-        const float *a = vertices[j], *b = vertices[i];
-        int above = pos[2] <= b[2];
-        if ((pos[2] <= a[2]) != above &&
-            (((a[0] - b[0]) * (b[2] - pos[2]) >= (b[0] - pos[0]) * (a[2] - b[2])) == above)) {
-            inside ^= 1;
-        }
-    }
-    return inside;
-}
-
 /** Multiplies two matrices into the model view matrix. */
 void dfs_modelview(float out[MathMatrixSize][MathMatrixSize],
                    const float left[MathMatrixSize][MathMatrixSize],

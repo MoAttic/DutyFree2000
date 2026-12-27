@@ -60,6 +60,4 @@ int dfs_linkIndex(const NavLink *links, int n, int a, int b, int enabled);
 int dfs_hallCount(const NavPad *pads, int n, int hall);
 int dfs_twin(const NavPad *pads, int n, const NavTwinQuery *query);
 float dfs_direction(const float *a, const float *b);
-int dfs_inCone(const float *from, const float *to, const float *axis, float threshold,
-               int normalize);
 int dfs_bestScore(unsigned condition, int score, int previous);

@@ -42,9 +42,6 @@ static const float kTileDistanceMedium = 15.0f;
 static const float kTileDistanceLarge = 19.0f;
 static const float kTileDistanceHuge = 50.0f;
 
-/** The degrees of a full turn. */
-static const float kFullTurnDegrees = 360.0f;
-
 _Static_assert(sizeof(GameWindow) == kWindowBytes && sizeof(PageBox) == kPageBoxBytes &&
                    sizeof(GameMemory) == kGameMemoryBytes,
                "guest layouts");
@@ -62,27 +59,6 @@ int dfs_check(const uint8_t *p, int early) {
     return memcmp(p, marker(early), kMarkerBytes) == 0;
 }
 
-/** Sets the window back to the screen window. */
-void dfs_windowReset(GameWindow *w) {
-    w->x = w->sx;
-    w->y = w->sy;
-    w->scaleX = util_ratio((float)w->x.size, (float)w->sx.size);
-    w->scaleY = util_ratio((float)w->y.size, (float)w->sy.size);
-    w->wideX = w->wideY = 0;
-}
-/** Builds an axis from its bounds. */
-static Axis axis(int32_t lo, int32_t hi) {
-    int32_t size = (int32_t)((uint32_t)hi - (uint32_t)lo + 1u);
-    return (Axis){lo, hi, (int32_t)((uint32_t)lo + (uint32_t)hi + 1u) >> 1, size, size >> 1};
-}
-/** Sets the window to the edges given for a number of local players. */
-void dfs_windowSet(GameWindow *w, const WindowEdges *edges, int players) {
-    w->x = axis(edges->x, edges->right);
-    w->y = axis(edges->y, edges->bottom);
-    w->scaleX = util_ratio((float)w->x.size, (float)w->sx.size);
-    w->scaleY = util_ratio((float)w->y.size, (float)w->sy.size);
-    w->wideX = w->wideY = players >= 2;
-}
 /** Sets the height of a zoom from its width. */
 void dfs_zoom(Zoom *z, int height) {
     z->height = (int32_t)((uint32_t)z->width * (uint32_t)height) / kScreenWidth;
@@ -133,43 +109,4 @@ void dfs_setVariable(GameVariable *v, int value) {
         value = v->flags & 1 ? v->min : v->max;
     }
     v->value = value;
-}
-/** Moves a position by the steps of the pad buttons that are held. */
-void dfs_translate(float *v, uint32_t buttons, const float *steps) {
-    if (buttons & kPadModifier) {
-        if (buttons & kPadUp) {
-            v[1] += steps[kStepIncreaseY];
-        }
-        if (buttons & kPadDown) {
-            v[1] -= steps[kStepDecreaseY];
-        }
-    } else {
-        if (buttons & kPadUp) {
-            v[0] -= steps[kStepDecreaseX];
-        }
-        if (buttons & kPadDown) {
-            v[0] += steps[kStepIncreaseX];
-        }
-    }
-    if (buttons & kPadRight) {
-        v[2] += steps[kStepIncreaseZ];
-    }
-    if (buttons & kPadLeft) {
-        v[2] -= steps[kStepDecreaseZ];
-    }
-}
-/** Turns an angle in degrees by the pad buttons that are held and wraps it to a full turn. */
-void dfs_rotate(float *v, uint32_t buttons) {
-    if (buttons & kPadRight) {
-        *v += 1;
-    }
-    if (buttons & kPadLeft) {
-        *v -= 1;
-    }
-    if (*v < 0) {
-        *v += kFullTurnDegrees;
-    }
-    if (*v >= kFullTurnDegrees) {
-        *v -= kFullTurnDegrees;
-    }
 }

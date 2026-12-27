@@ -13,7 +13,6 @@ typedef struct {
 
 uint32_t dfs_viewportFlags(unsigned players);
 uint32_t dfs_corpseFlags(uint32_t flags);
-float dfs_rotateProp(float angle, float frames, float speed, int wrapZero);
 void dfs_addSpawn(uint32_t *entry, int32_t *count, int limit, uint32_t prop, uint32_t pad);
 void dfs_controlFlag(uint16_t *flags, uint16_t mask, int enabled);
 void dfs_resetBuffer(SoundBuffer *buffer);

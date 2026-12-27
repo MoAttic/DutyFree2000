@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 extern "C" {
-#include "g_collision.h"
 #include "g_fx.h"
-#include "g_geometry.h"
 #include "g_joy.h"
 #include "g_level.h"
 #include "g_math.h"
@@ -26,18 +24,13 @@ constexpr int kArg3 = 3;
 constexpr int kArg4 = 4;
 constexpr int kArg5 = 5;
 constexpr int kArg6 = 6;
-constexpr int kArg7 = 7;
 constexpr int kClockBytes = 8;
 constexpr int kCrcTableEntries = 256;
 constexpr float kDegreesPerHalfTurn = 180.0f;
-constexpr int kFileSizeFrameBytes = 32;
 constexpr int kFirstArgRegister = 4;
 constexpr int kFpArg0 = 12;
 constexpr int kFpArg1 = 13;
 constexpr int kFpArg2 = 14;
-constexpr int kFpArg3 = 15;
-constexpr int kFpArg4 = 16;
-constexpr int kFpArg5 = 17;
 constexpr int kGameParamsFlagsOffset = 80;
 constexpr int kGameParamsModeOffset = 72;
 constexpr int kGunCount = 33;
@@ -45,16 +38,13 @@ constexpr int kJoyControllerCount = 8;
 constexpr int kLevelCount = 37;
 constexpr int kListNextOffset = 68;
 constexpr uint32_t kMinPlayerAddressBytes = 0x00100000u;
-constexpr int kParticleRateOffset = 44;
 constexpr int kParticleViewmaskOffset = 48;
 constexpr float kPiRadians = 3.14159265f;
 constexpr int kPlayerStatsRowCount = 14;
-constexpr int kQuaternionAxisZ = 3;
 constexpr int kRegionShiftBits = 28;
 constexpr int kReturnAddressRegister = 31;
 constexpr uint32_t kScratchBaseAddress = 0x70000000u;
 constexpr int kScratchRegion = 7;
-constexpr int kSlerpFrameBytes = 96;
 constexpr int kStackPointerRegister = 29;
 constexpr int kTextureBufferLimit = 512;
 constexpr int kTextureFormatWordIndex = 9;
@@ -62,7 +52,6 @@ constexpr int kTextureSizeCount = 28;
 constexpr int kTextureWordCount = 10;
 constexpr int kVec3Count = 3;
 constexpr int kVec4Count = 4;
-constexpr int kWallSegmentFloatCount = 8;
 constexpr int kWordAlignMask = 3;
 constexpr int kWordBytes = 4;
 
@@ -216,16 +205,12 @@ struct Call {
     void doorClose();
     void corpsePropTick();
     void animUpdate();
+    void StatsBodyPartHit();
+    void StatsKillMade();
+    /** Runs the guest code of the function a hook stands on. */
+    void runBody();
     bool poseWhole(uint32_t object, float frames, const std::function<void()> &read);
     void specialEnd();
-    void scannerPropTick();
-    void fanPropTick();
-    void fanshadowPropTick();
-    void fanscifiPropTick();
-    void fanChinesePropTick();
-    void mallfan1PropTick();
-    void mallfan2PropTick();
-    void polePropTick();
     void enemyAddToWeaponList();
     void enemyAddToBagList();
     void enemyAddToHealthList();
@@ -249,7 +234,6 @@ struct Call {
     void soundSetChannel();
     void soundBatchAdd();
     void soundBatchReset();
-    void soundLoad();
     void obRestart();
     void obLoadSetClip();
     void obInstDelete();
@@ -345,10 +329,8 @@ struct Call {
     void memAllocAlign64();
     void memFree();
     void windowMake();
-    void windowSet();
     void windowSave();
     void windowSwitch();
-    void windowRestart();
     void windowReset();
     void AllocMem();
     void AllocReset();
@@ -358,7 +340,6 @@ struct Call {
     void inflate_fixed();
     void inflate_dynamic();
     void FlushOut();
-    void gvGetStringValue();
     void gvSetValue();
     void frontGetPageSize();
     void frontGetBox();
@@ -388,8 +369,6 @@ struct Call {
     void notdone();
     void padFileInName();
     void padFileOutName();
-    void editTranslate();
-    void editRotate();
     void deletelink();
     void deletepad();
     void newlink();
@@ -454,27 +433,19 @@ struct Call {
     void bgRoomGetLevel();
     void bgTileSetRoomNums();
     void bgTileSetTextureNums();
-    void bgRoomBBIntersection();
-    void bgFloorBBIntersection();
-    void bgFloorBBIntersectionXZ();
-    void bgWallBBIntersection();
-    void bgPortalBBIntersection();
     void bgGetNeighbours();
     void bgGetFloors();
     void bgGetWalls();
     void bgGetGlass();
     void bgGetVolume();
-    void moveFindFloorHeight();
     void anim_LoadMatrix();
     void anim_SetMatrixArray();
-    void anim_SetModelview();
     void anim_PopModelview();
     void anim_GetModelview();
     void curAnim();
     void curAnimSlot1();
     void curAnimSlot2();
     void curAnimComplete();
-    void curAnimSpeed();
     void obRelocate();
     void partSetTextureOffset();
     void obSetTexList();
@@ -505,15 +476,8 @@ struct Call {
     void padTogglePadFlag();
     void linkEnable();
     void linkDisable();
-    void findTwinPlugPad();
-    void padLinkTileSetPads();
     void enemyOnPad();
     void enemyGetTargetPad();
-    void checkInFront();
-    void checkInFrontOfPad();
-    void checkInFrontOfDir();
-    void checkAimingFront();
-    void checkSide();
     void propControlPanelActivated();
     void propGetOriginalWalls();
     void propGetOriginalFloors();
@@ -528,23 +492,11 @@ struct Call {
     void cheatsArcade();
     void cheatsStory();
     void padNumFromExtref();
-    void StatsCalcMedals();
-    void bgVolumeTransform();
-    void bgFloorTransform();
-    void bgWallTransform();
-    void bgGlassTransform();
-    void bgRoombbTransform();
-    void bgPortalTransform();
-    void bgRoomInitBB();
-    void bgPortalInitBB();
     void bgTileSetPortalNums();
     void bglightRestart();
     void bglightReset();
     void bglightAdd();
-    void obCalcChunkBounds();
     void texinfoRelocate();
-    void getKeyFrames();
-    void calGlobalMatrices();
     void calGlobalMatricesNode(uint32_t parts, uint32_t matrices, int32_t idx, int32_t parent);
     void calDoubleFillets();
     void calDoubleFilletTrans();
@@ -558,12 +510,7 @@ struct Call {
     void fillets(uint32_t index, bool translation);
     void textMetric(unsigned offset);
     void StatsTick();
-    void StatsBodyPartHit();
-    void StatsKillMade();
-    void StatsCalc();
     void StatsLifeReset();
-    void StatsAddToLife();
-    void StatsGetOverallLifestats();
     void StatsGetAward();
     void StatsGetNumAwards();
     uint32_t word(uint32_t address) const;
@@ -582,18 +529,13 @@ struct Call {
     void lvGetGunComboNums();
     void lvIsValidGunCombo();
     void wind(float *out);
-    void weatherGetWindAtPosition();
-    void weatherCalcWindStrengthInDir();
     void decalGetRoomFromProp();
     void decalGetBulletTexScaleCol();
-    void disconnect();
     RoomView *views(uint32_t player, uint32_t room, uint32_t n);
     void isroomvisible();
     void isRoomVisibleByAnyPlayer();
     void bgIsAnyRoomsVisibleByPlayer();
     WorldRoom *rooms(uint32_t n);
-    void bgRoomBBIntersectionNumRooms();
-    void bgCalcRoomArray();
     void UnlockCombo() {
         result(0);
     }
@@ -602,9 +544,6 @@ struct Call {
     }
     void joyNum() {
         result(joy_count(memory<JoyController>(globals.controllers, kJoyControllerCount)));
-    }
-    void joyFixVal() {
-        ctx->f[0] = joy_fix(static_cast<int32_t>(arg(0)), ctx->f[kFpArg0]);
     }
     void joyBut() {
         result(joy_buttons(controller()));
@@ -624,9 +563,6 @@ struct Call {
     void joySetCentreZone() {
         controller()->centre = ctx->f[kFpArg0];
     }
-    void joyGetAxis() {
-        ctx->f[0] = joy_axis(controller(), arg(1));
-    }
     void joySetShock() {
         joy_shock(controller(), static_cast<int32_t>(arg(1)), static_cast<int32_t>(arg(2)));
     }
@@ -641,9 +577,6 @@ struct Call {
     }
     void joyButLOCAL() {
         result(joy_buttons(controller(true)));
-    }
-    void joyGetAxisLOCAL() {
-        ctx->f[0] = joy_axis(controller(true), arg(1));
     }
 
     void bufferAdd(uint32_t bits, unsigned width) {
@@ -677,17 +610,6 @@ struct Call {
     }
     void BuffRemovefloat() {
         ctx->f[0] = std::bit_cast<float>(bufferRemove(kWordBytes));
-    }
-
-    void calcfloorheight() {
-        ctx->f[0] =
-            move_floor_height(point(0), point(1), point(2), ctx->f[kFpArg0], ctx->f[kFpArg1]);
-    }
-    void DistFromWallSq() {
-        // f12 is the unused height. The normal limit is in f13.
-        ctx->f[0] = move_wall_distance_sq(point(0), vec(1, kWallSegmentFloatCount),
-                                          arg(2) ? vec(2, 2) : nullptr, ctx->f[kFpArg1],
-                                          *memory<float>(globals.wall_backface));
     }
 
     using Row = float[kVec4Count];
@@ -726,79 +648,17 @@ struct Call {
         result(util_PowerOf2(arg(0)));
     }
 
-    void matrixTrans() {
-        util_matrixTrans(matrix(0), ctx->f[kFpArg0], ctx->f[kFpArg1], ctx->f[kFpArg2]);
-    }
-    void matrixScale() {
-        float s = ctx->f[kFpArg0];
-        util_matrixScaleSet(matrix(0), s, s, s);
-    }
-    void matrixScaleSet() {
-        util_matrixScaleSet(matrix(0), ctx->f[kFpArg0], ctx->f[kFpArg1], ctx->f[kFpArg2]);
-    }
     void matrixSetTrans() {
         util_matrixSetTrans(matrix(0), ctx->f[kFpArg0], ctx->f[kFpArg1], ctx->f[kFpArg2]);
-    }
-    void matrixDoScaleX() {
-        util_matrixDoScaleX(matrix(0), ctx->f[kFpArg0]);
-    }
-    void matrixOrtho() {
-        auto f = ctx->f + kFpArg0;
-        const OrthoSpec spec = {f[0], f[1], f[2], f[kArg3], f[kArg4], f[kArg5]};
-        util_matrixOrtho(matrix(0), &spec);
     }
     void matrixVecMul() {
         util_matrixVecMul(matrix(0), vec(1, kVec3Count));
     }
-    void matrixVecRot() {
-        util_matrixVecRot(matrix(0), vec(1, kVec3Count));
-    }
-    void matrixVecTrans() {
-        util_matrixVecTrans(matrix(0), vec(1, kVec3Count));
-    }
-    void matrixVec3Mul4() {
-        util_matrixVec3Mul4(matrix(0), vec(1, kVec3Count), vec(2));
-    }
-    void matrixVecMulAligned() {
-        util_matrixVecMul(matrix(0), vec(1));
-    }
-    void matrixVecRotAligned() {
-        util_matrixVecRot(matrix(0), vec(1));
-    }
-    void matrixVec3Mul4Aligned() {
-        // VU loads both operands before the store, even for in-place calls.
-        float out[kVec4Count];
-        util_matrixVec3Mul4(matrix(0), vec(1), out);
-        std::memcpy(vec(2), out, sizeof out);
-    }
-    void matrixToQuaternion() {
-        util_matrixToQuaternion(vec(0), matrix(1));
-    }
-    void matrixToQuaternionNew() {
-        float out[kVec4Count];
-        util_matrixToQuaternion(out, matrix(1));
-        std::memcpy(vec(0), out, sizeof out);
-    }
     void calInbetweenMatrix() {
         util_calInbetweenMatrix(matrix(1), matrix(2));
     }
-    void matrixLerp() {
-        util_matrixLerp(matrix(0), matrix(1), matrix(2), ctx->f[kFpArg0]);
-    }
-    void quaternionToMatrix() {
-        util_quaternionToMatrix(matrix(0), vec(1));
-    }
-    void quaternionLerp() {
-        util_quaternionLerp(vec(0), vec(1), vec(2), ctx->f[kFpArg0]);
-    }
-    void quaternionMul() {
-        util_quaternionMul(vec(0), vec(1), vec(2));
-    }
     void quaternionInvert() {
         util_quaternionInvert(vec(0), vec(1));
-    }
-    void quaternionNormalise() {
-        util_quaternionNormalise(vec(0));
     }
 
     float *point(int i) const {
@@ -806,18 +666,6 @@ struct Call {
     }
     float spill(unsigned i) const {
         return memory<float>(getRegU32(ctx, kStackPointerRegister), 2 * i + 1)[size_t{2} * i];
-    }
-    void matrixLook() {
-        auto f = ctx->f + kFpArg0;
-        const LookSpec look{
-            {f[0], f[1], f[2]}, {f[kArg3], f[kArg4], f[kArg5]}, {f[kArg6], f[kArg7], spill(0)}};
-        dfs_matrixLook(matrix(0), &look);
-    }
-    void matrixLookAt() {
-        dfs_matrixLookAt(matrix(0), point(1), point(2), point(kArg3));
-        // The look at is the view state of the next camTick. The last one before it is the view of
-        // that tick.
-        dfs::sys::live_camera().capture(&matrix(0)[0][0]);
     }
     float guestTrig(uint32_t target, float angle) {
         R5900Context nested = *ctx;
@@ -838,26 +686,6 @@ struct Call {
                 globals.arcsine,
                 globals.arccosine};
     }
-    void matrixRotX() {
-        dfs_matrixAxis(trig(), matrix(0), 0, ctx->f[kFpArg0]);
-    }
-    void matrixRotY() {
-        dfs_matrixAxis(trig(), matrix(0), 1, ctx->f[kFpArg0]);
-    }
-    void matrixRotZ() {
-        dfs_matrixAxis(trig(), matrix(0), 2, ctx->f[kFpArg0]);
-    }
-    void matrixRotZXY() {
-        dfs_matrixRotZXY(trig(), matrix(0), ctx->f[kFpArg0], ctx->f[kFpArg1], ctx->f[kFpArg2]);
-    }
-    void matrixTransRotY() {
-        dfs_matrixAxis(trig(), matrix(0), 1, ctx->f[kFpArg3]);
-        matrixSetTrans();
-    }
-    void matrixTransRotZXY() {
-        dfs_matrixRotZXY(trig(), matrix(0), ctx->f[kFpArg3], ctx->f[kFpArg4], ctx->f[kFpArg5]);
-        matrixSetTrans();
-    }
     // The camera player record, from currentplayer. Offsets are from the CamPlayer layout in cam.c,
     // the same in all three versions.
     static constexpr uint32_t kPlayerTanY = 0xfc, kPlayerTanX = 0x100, kPlayerFov = 0x104,
@@ -877,18 +705,31 @@ struct Call {
         }
         return player;
     }
+    // The guest builds the projection from an aspect, widened by the host scale, and a vertical
+    // field of view, replaced by the override when one is set.
     void matrixPerspective() {
-        const PerspectiveSpec spec{ctx->f[kFpArg0], ctx->f[kFpArg1], ctx->f[kFpArg2],
-                                   ctx->f[kFpArg3]};
-        dfs_matrixPerspective(trig(), matrix(0), &spec);
+        const uint32_t out = arg(0);
+        const float fovy = ctx->f[kFpArg1];
+        const float degrees = fovy * kDegreesPerHalfTurn / kPiRadians;
+        ctx->f[kFpArg0] *= dfs_viewAspectScale();
+        if (dfs_viewFovOverride() > 0) {
+            ctx->f[kFpArg1] = dfs_viewFov(degrees) * kPiRadians / kDegreesPerHalfTurn;
+        }
+        runBody();
         // The guest takes tanY from the player fov right after this call, so a fov override goes
         // there too. The scope or weapon zoom field the game asked for is scaled by the override
         // over 60, never flattened to it.
         const uint32_t player = viewPlayer();
-        if (dfs_viewFovOverride() > 0 && player && word(player + kPlayerProjection) == arg(0)) {
-            *memory<float>(player + kPlayerFov) =
-                dfs_viewFov(ctx->f[kFpArg1] * kDegreesPerHalfTurn / kPiRadians);
+        if (dfs_viewFovOverride() > 0 && player && word(player + kPlayerProjection) == out) {
+            *memory<float>(player + kPlayerFov) = dfs_viewFov(degrees);
         }
+    }
+    void matrixLookAt() {
+        const uint32_t out = arg(0);
+        runBody();
+        // The look at is the view state of the next camTick. The last one before it is the view of
+        // that tick.
+        dfs::sys::live_camera().capture(&memory<Row>(out, kVec4Count)[0][0]);
     }
     // Called after every guest matrix multiply. camTick ends by writing the combined matrix of the
     // current player, after it has set tanX, so that multiply is where the horizontal tangent gets
@@ -911,29 +752,6 @@ struct Call {
             last_player = player;
             return;
         }
-    }
-    void matrixroll() {
-        dfs_matrixroll(trig(), matrix(0), point(1), ctx->f[kFpArg0]);
-    }
-    void matrix2Euler() {
-        dfs_matrix2Euler(trig(), matrix(0), point(1));
-    }
-    void rot2fquat() {
-        dfs_rot2fquat(trig(), point(0), vec(1));
-    }
-    void quaternionSlerp() {
-        dfs_quaternionSlerp(trig(), vec(0), vec(1), vec(2), ctx->f[kFpArg0]);
-    }
-    void quaternionSlerp2() {
-        // The endpoint loads qt from the incoming guest frame before initializing it.
-        float t = ctx->f[kFpArg0];
-        uint32_t sp = getRegU32(ctx, kStackPointerRegister) - kSlerpFrameBytes;
-        auto frame = memory<float>(sp, kVec4Count);
-        R5900Context nested = *ctx;
-        nested.r[kStackPointerRegister] = _mm_cvtsi32_si128(static_cast<int32_t>(sp));
-        Call local{ram, &nested, runtime, globals};
-        const QuaternionBlend blend{vec(0), vec(1), vec(2), t, frame};
-        dfs_quaternionSlerp2(local.trig(), &blend);
     }
 
     uint32_t nestedCall(uint32_t target, uint32_t frame, std::initializer_list<uint32_t> args) {
@@ -1012,18 +830,9 @@ struct Call {
     void particleGetScale() {
         ctx->f[0] = dfs_particleScale(localPlayers());
     }
-    void particleGetNum() {
-        result(dfs_particleCount(localPlayers(), sarg(0)));
-    }
     void particleSetViewmask() {
         if (arg(0)) {
             *memory<uint32_t>(arg(0) + kParticleViewmaskOffset) = arg(1);
-        }
-    }
-    void particleUpdateRate() {
-        if (arg(0)) {
-            *memory<int32_t>(arg(0) + kParticleRateOffset) =
-                dfs_particleRate(localPlayers(), ctx->f[kFpArg0]);
         }
     }
     /** Tells the listener of an explosion and then runs its damage, which is all that one tick of
@@ -1097,16 +906,6 @@ struct Call {
             *p = ctx->f[kFpArg0];
         }
     }
-    void StatsAddGun() {
-        if (auto p = gunStat()) {
-            *p += ctx->f[kFpArg0];
-        }
-    }
-    void StatsAddChar() {
-        if (auto p = charStat()) {
-            *p += ctx->f[kFpArg0];
-        }
-    }
     void StatsResetStruct() {
         dfs_resetStatsRow(memory<PlayerStats>(arg(0)),
                           *memory<float>(globals.stat_limit - kWordBytes));
@@ -1142,15 +941,6 @@ struct Call {
     void StatsGet() {
         auto value = stat();
         ctx->f[0] = value ? *value : 0.0f;
-    }
-    void StatsGetMax() {
-        result(dfs_statExtreme(column(), sarg(1), -1.0f, true));
-    }
-    void StatsGetMin() {
-        result(dfs_statExtreme(column(), sarg(1), *memory<float>(globals.stat_limit), false));
-    }
-    void StatsGetAverage() {
-        ctx->f[0] = dfs_statAverage(column(), sarg(1));
     }
     void camSetMode() {
         *memory<uint32_t>(globals.camera) = arg(0);
@@ -1189,21 +979,6 @@ struct Call {
         float cosine = guestTrig(globals.cosine, half);
         dfs_axisQuaternion(q, axis, cosine, guestTrig(globals.sine, half));
     }
-    void rotx2fquat() {
-        axisQuaternion(1);
-    }
-    void roty2fquat() {
-        axisQuaternion(2);
-    }
-    void rotz2fquat() {
-        axisQuaternion(kQuaternionAxisZ);
-    }
-    void v3Normalize() {
-        dfs_v3Normalize(point(0), point(1));
-    }
-    void v3NormalizeFaster() {
-        dfs_v3NormalizeFaster(point(0), point(1));
-    }
     void bcd2int() {
         result(dfs_bcd2int(sarg(0)));
     }
@@ -1228,94 +1003,7 @@ struct Call {
     float *circleNormal() const {
         return arg(0) ? vec(0, 2) : nullptr;
     }
-    void hittestMoveCircleToPoint() {
-        auto f = ctx->f + kFpArg0;
-        const CircleSweep sweep{f[0], f[1], f[2], f[kArg3], f[kArg4]};
-        const Point2 point{f[kArg5], f[kArg6]};
-        ctx->f[0] = dfs_hittestMoveCircleToPoint(&sweep, &point, circleNormal());
-    }
-    void hittestMoveCircleToLine() {
-        auto f = ctx->f + kFpArg0;
-        const CircleSweep sweep{f[0], f[1], f[2], f[kArg3], f[kArg4]};
-        const Point2 a{f[kArg5], f[kArg6]};
-        const Point2 b{f[kArg7], spill(0)};
-        ctx->f[0] = dfs_hittestMoveCircleToLine(&sweep, &a, &b, circleNormal());
-    }
-    void hittestMoveCircleToCircle() {
-        auto f = ctx->f + kFpArg0;
-        const CircleSweep sweep{f[0], f[1], f[2], f[kArg3], f[kArg4]};
-        const Circle2 other{f[kArg5], f[kArg6], f[kArg7]};
-        ctx->f[0] = dfs_hittestMoveCircleToCircle(&sweep, &other, circleNormal());
-    }
-    void hittestLineBox() {
-        result(dfs_hittestLineBox(point(0), point(1), point(2), point(kArg3)));
-    }
-    void hittestLineTri() {
-        const Ray3 ray{point(0), point(1)};
-        const Triangle3 tri{point(2), point(kArg3), point(kArg4)};
-        result(dfs_hittestLineTri(&ray, &tri, optionalPoint(kArg5), optionalPoint(kArg6)));
-    }
-    void hittestLinePoly() {
-        auto n = arg(kArg4);
-        if (!n) {
-            runtime->SignalException(ctx, EXCEPTION_ADDRESS_ERROR);
-            std::abort();
-        }
-        auto indices = memory<uint8_t>(arg(kArg3), n);
-        unsigned last = 0;
-        for (unsigned i = 0; i < n; ++i) {
-            if (indices[i] > last) {
-                last = indices[i];
-            }
-        }
-        const Ray3 ray{point(0), point(1)};
-        const Polygon3 poly{memory<float[kVec3Count]>(arg(2), last + 1), indices,
-                            static_cast<int>(n), point(kArg5)};
-        result(dfs_hittestLinePoly(&ray, &poly, optionalPoint(kArg6), optionalPoint(kArg7)));
-    }
-    void hittestLineCyl() {
-        auto f = ctx->f + kFpArg0;
-        const Cylinder3 cylinder{f[0], f[1], f[2], f[kArg3], f[kArg4]};
-        const CylinderSweep sweep{f[kArg5], f[kArg6], f[kArg7], spill(0), spill(1), spill(2)};
-        result(dfs_hittestLineCyl(point(0), point(1), &cylinder, &sweep));
-    }
-    void HitTestLineCylinder() {
-        const Ray3 ray{point(0), point(1)};
-        const LineSegment3 axis{point(2), point(kArg3)};
-        result(dfs_HitTestLineCylinder(&ray, &axis, ctx->f[kFpArg0], optionalPoint(kArg4),
-                                       optionalPoint(kArg5)));
-    }
-    void HitTestDistanceLineSegmentToLineSegmentSquared() {
-        const LineSegment3 first{point(0), point(1)};
-        const LineSegment3 second{point(2), point(kArg3)};
-        ctx->f[0] = dfs_HitTestDistanceLineSegmentToLineSegmentSquared(
-            &first, &second, optionalPoint(kArg4), optionalPoint(kArg5));
-    }
     float *optionalPoint(int i) const {
         return arg(i) ? point(i) : nullptr;
-    }
-    void hittestBoxBox() {
-        result(geom_boxBox(point(0), point(1), point(2), point(kArg3)));
-    }
-    void HitTestLineSphere() {
-        const Ray3 ray{point(0), point(1)};
-        result(geom_lineSphere(&ray, point(2), ctx->f[kFpArg0], optionalPoint(kArg3),
-                               optionalPoint(kArg4)));
-    }
-    void HitTestLineBox() {
-        const Ray3 ray{point(0), point(1)};
-        const Box3 box{point(2), point(kArg3)};
-        result(geom_lineBox(&ray, &box, optionalPoint(kArg4), optionalPoint(kArg5)));
-    }
-    void HitTestDistancePointToLineSquared() {
-        ctx->f[0] = geom_pointLine(point(0), point(1), point(2), optionalPoint(kArg3));
-    }
-    void HitTestDistancePointToLineSegmentSquared() {
-        ctx->f[0] = geom_pointSegment(point(0), point(1), point(2), optionalPoint(kArg3));
-    }
-    void HitTestDistanceLineSegmentToPlane() {
-        const LineSegment3 segment{point(0), point(1)};
-        ctx->f[0] = geom_segmentPlane(&segment, point(2), point(kArg3), optionalPoint(kArg4),
-                                      optionalPoint(kArg5));
     }
 };

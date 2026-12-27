@@ -36,18 +36,8 @@ constexpr uint32_t crcCalc[] = {0x002B3D00, 0x002B0378, 0x002B4068};
 constexpr uint32_t crcCheck[] = {0x002B3D50, 0x002B03C8, 0x002B40B8};
 constexpr uint32_t PowerOf2[] = {0x002B48C0, 0x002B0F38, 0x002B4C28};
 constexpr uint32_t matrixSetTrans[] = {0x002B4E98, 0x002B1510, 0x002B5200};
-constexpr uint32_t matrixDoScaleX[] = {0x002B4EE8, 0x002B1560, 0x002B5250};
-constexpr uint32_t matrixOrtho[] = {0x002B5368, 0x002B19E0, 0x002B56D0};
-constexpr uint32_t matrixVecMul[] = {0x002B5428, 0x002B1AA0, 0x002B5790};
-constexpr uint32_t matrixVec3Mul4[] = {0x002B54F8, 0x002B1B70, 0x002B5860};
-constexpr uint32_t matrixVecRot[] = {0x002B55A0, 0x002B1C18, 0x002B5908};
-constexpr uint32_t matrixVecTrans[] = {0x002B5660, 0x002B1CD8, 0x002B59C8};
-constexpr uint32_t matrixLerp[] = {0x002B5D80, 0x002B23F8, 0x002B60E8};
-constexpr uint32_t quaternionToMatrix[] = {0x002B3F90, 0x002B0608, 0x002B42F8};
-constexpr uint32_t quaternionLerp[] = {0x002B4608, 0x002B0C80, 0x002B4970};
-constexpr uint32_t quaternionMul[] = {0x002B4678, 0x002B0CF0, 0x002B49E0};
+constexpr uint32_t calInbetweenMatrix[] = {0x002B5C08, 0x002B2280, 0x002B5F70};
 constexpr uint32_t quaternionInvert[] = {0x002B4780, 0x002B0DF8, 0x002B4AE8};
-constexpr uint32_t quaternionNormalise[] = {0x002B47B0, 0x002B0E28, 0x002B4B18};
 constexpr uint32_t newrnd2[] = {0x002B6888, 0x002B2F00, 0x002B6BF0};
 constexpr uint32_t newrnd[] = {0x002B68D0, 0x002B2F48, 0x002B6C38};
 constexpr uint32_t newrndseed[] = {0x002B68F8, 0x002B2F70, 0x002B6C60};
@@ -136,55 +126,23 @@ static void vectors(unsigned index, bool native) {
     run(newrndseed, 123456);
     assert(word(version.seed) == 123457);
 
-    constexpr unsigned m = 0x100, v = 0x200, out = 0x300;
-    run(matrixOrtho, m, 0, 0, {-1, 0, -1, 8, 2, 6});
-    assert(word(m) == 0x7fffffff && word(m + 48) == UINT32_MAX);
-    run(matrixOrtho, m, 0, 0, {0, 0, 4, 8, 2, 6});
-    expect(m, {.5f, 0, 0, 0, 0, .25f, 0, 0, 0, 0, -.5f, 0, -1, -1, -2, 1});
+    constexpr unsigned m = 0x100, out = 0x300;
+    put(m, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
     run(matrixSetTrans, m | 0x80000000, 0, 0, {3, 4, 5});
     expect(m + 48, {3, 4, 5, 1});
-    run(matrixDoScaleX, m, 0, 0, {2});
-    expect(m, {1, 0, 0, 0, 0, .25f, 0, 0, 0, 0, -.5f, 0, 6, 4, 5, 1});
-    put(v, {1, 8, 6, 7});
-    run(matrixVec3Mul4, m, v, out);
-    expect(out, {7, 6, 2, 1});
-    run(matrixVecMul, m, v);
-    expect(v, {7, 6, 2, 7});
-    run(matrixVecRot, m, v);
-    expect(v, {7, 1.5f, -1, 7});
-    run(matrixVecTrans, m, v);
-    expect(v, {13, 5.5f, 4, 7});
-    put(v, {0, 0, 1, 0});
-    run(quaternionToMatrix, out, v);
-    expect(out, {-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
-    if (native) {
-        // Tomb passes scratch memory to quaternionToMatrix. Exercise both
-        // ends of the window through EE stores, promoted code and EE loads.
-        constexpr uint32_t input = 0x70000000, output = 0x70003fc0;
-        for (unsigned i = 0; i < 16; i += 4)
-            runtime.Store32(ram.data(), &ctx, input + i, word(v + i));
-        run(quaternionToMatrix, output, input);
-        for (unsigned i = 0; i < 64; i += 4)
-            assert(runtime.Load32(ram.data(), &ctx, output + i) == word(out + i));
-    }
-    run(matrixLerp, m, out, v, {.5f});
-    expect(v, {0, 0, 0, 0, 0, -.375f, 0, 0, 0, 0, .25f, 0, 3, 2, 2.5f, 1});
     put(m, {1, 2, 3, 4});
-    put(v, {5, 6, 7, 8});
-    run(quaternionLerp, m, v, out, {.25f});
-    expect(out, {2, 3, 4, 5});
-    run(quaternionMul, out, m, v);
-    expect(out, {24, 48, 48, -6});
     run(quaternionInvert, out, m);
     expect(out, {-1, -2, -3, 4});
-    put(v, {0, 0, 0, -2});
-    run(quaternionNormalise, v);
-    expect(v, {0, 0, 0, -1});
-    put(v, {0, 0, 0, 0});
-    run(quaternionNormalise, v);
-    expect(v, {0, 0, 0, 0});
-    run(quaternionToMatrix, out, v);
-    expect(out, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+    if (native) {
+        // The guest passes scratch memory to matrix routines. Exercise both
+        // ends of the window through EE stores, promoted code and EE loads.
+        constexpr uint32_t input = 0x70000000, output = 0x70003fc0;
+        for (unsigned i = 0; i < 64; i += 4)
+            runtime.Store32(ram.data(), &ctx, input + i, word(m + i));
+        run(calInbetweenMatrix, 0, input, output, {0});
+        for (unsigned i = 0; i < 64; i += 4)
+            assert(runtime.Load32(ram.data(), &ctx, output + i) == word(m + i));
+    }
     std::printf("%s native=%d vectors=%u\n", version.name, native, calls);
 }
 
@@ -200,10 +158,10 @@ static int test_main(int argc, char **argv) {
         ctx.r[5] = _mm_cvtsi32_si128(5);
         uint32_t target = crcCalc[0];
         if (std::string_view(argv[1]) != "overrun") {
-            target = quaternionToMatrix[0];
+            target = calInbetweenMatrix[0];
             const uint32_t address = std::strtoul(argv[1], nullptr, 16);
-            ctx.r[4] = _mm_cvtsi32_si128(address);
             ctx.r[5] = _mm_cvtsi32_si128(0x1000);
+            ctx.r[6] = _mm_cvtsi32_si128(address);
         }
         runtime.dispatchGuestBranch(
             ram.data(), &ctx, {target, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "overrun"});

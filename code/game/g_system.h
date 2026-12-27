@@ -49,19 +49,10 @@ typedef struct {
     uint32_t flags, display, change, name;
 } GameVariable;
 
-/** The edges of a window in screen pixels. */
-typedef struct {
-    int x, y, right, bottom;
-} WindowEdges;
-
 void dfs_mark(uint8_t *p, int early);
 int dfs_check(const uint8_t *p, int early);
-void dfs_windowReset(GameWindow *w);
-void dfs_windowSet(GameWindow *w, const WindowEdges *edges, int players);
 void dfs_zoom(Zoom *z, int height);
 void dfs_zoomTick(Zoom *z, const int32_t *dest, int height);
 float dfs_tileDistance(int w, int h);
 void dfs_bounds(const PageBox *boxes, int count, int *rect);
 void dfs_setVariable(GameVariable *v, int value);
-void dfs_translate(float *v, uint32_t buttons, const float *steps);
-void dfs_rotate(float *v, uint32_t buttons);

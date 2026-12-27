@@ -171,22 +171,6 @@ int dfs_twin(const NavPad *pads, int n, const NavTwinQuery *query) {
     return best;
 }
 
-/** Tells whether the direction between two points lies inside a cone around an axis. */
-int dfs_inCone(const float *from, const float *to, const float *axis, float threshold,
-               int normalize) {
-    float d[NavPositionAxes];
-    for (int i = 0; i < NavPositionAxes; ++i) {
-        d[i] = to[i] - from[i];
-    }
-    if (normalize) {
-        float inv = 1.0f / distance3(d);
-        for (int i = 0; i < NavPositionAxes; ++i) {
-            d[i] *= inv;
-        }
-    }
-    return dfs_direction(d, axis) > threshold;
-}
-
 /** Compares a new score with the previous best under one of the guest condition codes. */
 int dfs_bestScore(unsigned condition, int score, int previous) {
     if (condition < 2) {

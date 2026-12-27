@@ -8,27 +8,18 @@ constexpr uint32_t leveltextures[] = {0x003AEA2C, 0x003A3098, 0x003C8C94};
 constexpr uint32_t roomseals[] = {0x01FC4828, 0x01FBCE40, 0x01FC12A8};
 constexpr uint32_t proptable[] = {0x003590C0, 0x0034DEF0, 0x00359450};
 constexpr uint32_t bgRoomGetLevel[] = {0x00256FA0, 0x002544B0, 0x002572D0};
-constexpr uint32_t bgRoomBBIntersection[] = {0x00256FD0, 0x002544E0, 0x00257300};
-constexpr uint32_t bgFloorBBIntersection[] = {0x002570D0, 0x002545E0, 0x00257400};
-constexpr uint32_t bgFloorBBIntersectionXZ[] = {0x002571C8, 0x002546D8, 0x002574F8};
-constexpr uint32_t bgWallBBIntersection[] = {0x002572B0, 0x002547C0, 0x002575E0};
-constexpr uint32_t bgPortalBBIntersection[] = {0x002573B0, 0x002548C0, 0x002576E0};
 constexpr uint32_t bgGetNeighbours[] = {0x00257520, 0x00254A30, 0x00257850};
 constexpr uint32_t bgGetFloors[] = {0x002575F0, 0x00254B00, 0x00257920};
 constexpr uint32_t bgGetWalls[] = {0x00257608, 0x00254B18, 0x00257938};
 constexpr uint32_t bgGetGlass[] = {0x00257620, 0x00254B30, 0x00257950};
 constexpr uint32_t bgGetVolume[] = {0x00257638, 0x00254B48, 0x00257968};
-constexpr uint32_t moveFindFloorHeight[] = {0x0027C578, 0x00279540, 0x0027C8A0};
-constexpr uint32_t anim_LoadMatrix[] = {0x00215700, 0x00214D48, 0x002156F8};
 constexpr uint32_t anim_SetMatrixArray[] = {0x00215718, 0x00214D60, 0x00215710};
-constexpr uint32_t anim_SetModelview[] = {0x00215720, 0x00214D68, 0x00215718};
 constexpr uint32_t anim_PopModelview[] = {0x002157E8, 0x00214E30, 0x002157E0};
 constexpr uint32_t anim_GetModelview[] = {0x00215800, 0x00214E48, 0x002157F8};
 constexpr uint32_t curAnim[] = {0x00215820, 0x00214E68, 0x00215818};
 constexpr uint32_t curAnimSlot1[] = {0x00215A10, 0x00214F00, 0x00215A08};
 constexpr uint32_t curAnimSlot2[] = {0x00215A88, 0x00214F78, 0x00215A80};
 constexpr uint32_t curAnimComplete[] = {0x00215B00, 0x00214FF0, 0x00215AF8};
-constexpr uint32_t curAnimSpeed[] = {0x00215B20, 0x00215010, 0x00215B18};
 constexpr uint32_t obRelocate[] = {0x0025E930, 0x0025BCE0, 0x0025EC60};
 constexpr uint32_t partSetTextureOffset[] = {0x00260128, 0x0025D4D8, 0x00260458};
 constexpr uint32_t obSetTexList[] = {0x00260220, 0x0025D5D0, 0x00260550};
@@ -41,7 +32,6 @@ constexpr uint32_t GetChallengeTimeLeft[] = {0x0021F318, 0x0021E668, 0x0021F308}
 constexpr uint32_t cheatsReset[] = {0x00225680, 0x002248B0, 0x00225670};
 constexpr uint32_t bgNumVolumes[] = {0x003AEA5C, 0x003A30C8, 0x003C8CC4};
 constexpr uint32_t levelvolumes[] = {0x003AEA38, 0x003A30A4, 0x003C8CA0};
-constexpr uint32_t lastfloorheight[] = {0x003AF9C4, 0x003A404C, 0x003C9C2C};
 constexpr uint32_t animMTX[] = {0x01FB37B0, 0x01FABEB0, 0x01FB0230};
 constexpr uint32_t animMTXarray[] = {0x003AFE7C, 0x003A4574, 0x003CA07C};
 constexpr uint32_t animMTX_stackpos[] = {0x003AE538, 0x003A26D0, 0x003C8788};
@@ -80,16 +70,6 @@ struct RoomQueries : NativeVectors {
         assert(run(bgGetFloors, Integer, {1}) == f);
         assert(run(bgGetWalls, Integer, {1}) == g);
         assert(run(bgGetGlass, Integer, {1}) == h);
-        put(a, {0, 0, 0, 2, 2, 2});
-        put(c + 64, {2, 2, 2, 3, 3, 3});
-        put(c + 108, {1, 1, 1, 2, 2, 2});
-        put(d + 48, {0, 0, 0, 1, 1, 1, 3, 3, 3, 4, 4, 4});
-        put(d + 96, {1, 1, 1, 2, 2, 2, 0, 0, 0, 1, 1, 1});
-        assert(run(bgRoomBBIntersection, Integer, {a, b, 1}) == 1 && word_at(b) == 1);
-        assert(run(bgRoomBBIntersection, Integer, {a, b, 3}) == 2 && word_at(b + 4) == 2);
-        assert(run(bgFloorBBIntersection, Integer, {a, b, 2}) == 1 && word_at(b) == 2);
-        assert(run(bgFloorBBIntersectionXZ, Integer, {a, b, 2}) == 2);
-        assert(run(bgWallBBIntersection, Integer, {a, b, 2}) == 1 && word_at(b) == 2);
         word(portaldata[index], d);
         word(levelportals[index], f);
         word(bgNumPortals[index], 2);
@@ -105,32 +85,11 @@ struct RoomQueries : NativeVectors {
         word(e + 12, 2);
         assert(run(bgGetNeighbours, Integer, {1, b, 2}) == 1 && word_at(b) == 3);
         assert(run(bgGetNeighbours, Integer, {1, b, 3}) == 2 && word_at(b + 4) == 4);
-        assert(run(bgPortalBBIntersection, Integer, {a, b, 3}) == 3 && word_at(b + 8) == 4);
-        assert(run(bgPortalBBIntersection, Integer, {a, b, 1}) == 1 && word_at(b) == 1);
         word(bgNumVolumes[index], 2);
         word(levelvolumes[index], h);
         word(h + 44, 42);
         assert(run(bgGetVolume, Integer, {42}) == h + 44);
         assert(run(bgGetVolume, Integer, {43}) == 0);
-    }
-    void movement() {
-        put(lastfloorheight[index] - 4, {-999});
-        word(a, b);
-        word(a + 4, c);
-        word(a + 8, 0);
-        word(b, 3);
-        word(b + 4, 0x100002);
-        put(b + 8, {0, 4, 0, 6, 4, 0, 0, 4, 6});
-        word(c, 3);
-        word(c + 4, 0);
-        put(c + 8, {0, 1, 0, 6, 7, 0, 0, 1, 6});
-        put(d, {1, 5, 1});
-        assert(run(moveFindFloorHeight, Float, {a, 2, d, e}) == bits(4) && word_at(e) == b);
-        assert(run(moveFindFloorHeight, Float, {a, 1, d, e}) == bits(2) && word_at(e) == c);
-        put(d, {1, 4, 1});
-        assert(run(moveFindFloorHeight, Float, {a, 2, d, 0}) == bits(2));
-        put(d, {4, 5, 4});
-        assert(run(moveFindFloorHeight, Float, {a, 2, d, e}) == bits(-999) && !word_at(e));
     }
     void animation() {
         word(animMTX_stackpos[index], 0);
@@ -139,12 +98,7 @@ struct RoomQueries : NativeVectors {
         put(a + 64, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1});
         run(anim_SetMatrixArray, None, {a});
         assert(word_at(animMTXarray[index]) == a);
-        run(anim_SetModelview, None, {a, 0});
-        run(anim_LoadMatrix, None, {1});
-        assert(run(anim_GetModelview, Integer, {}) == animMTX[index] + 64);
-        expect(animMTX[index] + 112, {11, 20, 31, 1});
-        run(anim_SetModelview, None, {a + 64, 1});
-        run(anim_SetModelview, None, {a, 3});
+        word(animMTX_stackpos[index], 2);
         assert(run(anim_GetModelview, Integer, {}) == animMTX[index] + 128);
         run(anim_PopModelview, None, {});
         assert(word_at(animMTX_stackpos[index]) == 1 && !word_at(animMTX_offset[index]));
@@ -168,9 +122,6 @@ struct RoomQueries : NativeVectors {
         assert(run(curAnimComplete, Integer, {c}) == 17);
         word(c + 160, 0);
         assert(run(curAnimComplete, Integer, {c}) == 9);
-        put(c + 140, {-1});
-        run(curAnimSpeed, None, {c}, {-2.5f});
-        expect(c + 140, {-2.5f});
     }
     void objects() {
         word(a, 2);
@@ -261,7 +212,6 @@ struct RoomQueries : NativeVectors {
     }
     void vectors() {
         spatial();
-        movement();
         animation();
         objects();
         tiles();

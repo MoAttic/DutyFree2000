@@ -5,8 +5,6 @@
 enum { TextureOrderSlots = 32, TexturePageCount = 512 };
 
 float dfs_particleScale(int players);
-int32_t dfs_particleCount(int players, int32_t count);
-int32_t dfs_particleRate(int players, float rate);
 
 /** One texture size class with its occupancy mask and the order its slots are tried in. */
 typedef struct {

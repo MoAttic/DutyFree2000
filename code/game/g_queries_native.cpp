@@ -17,7 +17,6 @@ constexpr int kAnimSlot1CompleteOffset = 152;
 constexpr int kAnimSlot1Offset = 96;
 constexpr int kAnimSlot2CompleteOffset = 216;
 constexpr int kAnimSlot2Offset = 160;
-constexpr int kAnimSpeedOffset = 140;
 constexpr int kAnimStateFlagOffset = 12;
 constexpr int kAnimStateOffset = 88;
 constexpr int kChallengeConditionBytes = 20;
@@ -33,8 +32,6 @@ constexpr int kChrVariantOffset = 344;
 constexpr int kConditionScoreFlag = 8;
 constexpr int kConditionTimeOffset = 16;
 constexpr int kFirstRoomProp = 513;
-constexpr int kFloorFlatFlag = 0x100000;
-constexpr int kFloorMaskOffset = 4;
 constexpr int kFloorVertexOffset = 8;
 constexpr int kGlassResource = 4;
 constexpr int kMatrixBytes = 64;
@@ -69,9 +66,7 @@ constexpr int kTileTextureBaseOffset = 40;
 constexpr int kTileVolumeCountOffset = 28;
 constexpr int kTileVolumesOffset = 12;
 constexpr int kVolumeBytes = 44;
-constexpr int kWallBoxOffset = 24;
 constexpr int kWallsResource = 3;
-constexpr uint32_t kWorldRoomMinOffset = offsetof(WorldRoom, min);
 } // namespace
 
 namespace {
@@ -79,26 +74,6 @@ namespace {
 uint32_t resource(const Call &c, unsigned field) {
     return c.memory<WorldRoom>(c.word(c.globals.levelrooms) + c.arg(0) * kWorldRoomBytes)
         ->resources[field];
-}
-
-/** Collects the rooms whose boxes overlap a query box into a guest array up to a limit. */
-uint32_t intersections(const Call &c, QueryBox kind) {
-    uint32_t count = 0;
-    const uint32_t n = c.word(c.globals.bgNumRooms);
-    auto query = c.memory<SceneBounds>(c.arg(0));
-    for (uint32_t i = 1; i <= n; ++i) {
-        const uint32_t wall_offset = kind == WallBox ? uint32_t{kWallBoxOffset} : 0u;
-        uint32_t p = kind == RoomBox
-                         ? c.word(c.globals.levelrooms) + i * kWorldRoomBytes + kWorldRoomMinOffset
-                         : c.word(c.globals.roombb) + i * kRoomBoxBytes + wall_offset;
-        if (dfs_intersects(c.memory<SceneBounds>(p), query, kind)) {
-            *c.memory<int32_t>(c.arg(1) + kWordBytes * count++) = static_cast<int32_t>(i);
-            if (count == c.arg(2)) {
-                break;
-            }
-        }
-    }
-    return count;
 }
 
 /** Applies one modelview stack operation chosen by the mode bits. */
@@ -167,25 +142,6 @@ void setTextureList(Call &c, uint32_t model, uint32_t list, uint32_t offset) {
     *c.memory<uint32_t>(model + kModelListOffset) = list;
 }
 
-/** Returns the height of one floor under a position, or nothing when the floor does not apply. */
-std::optional<float> floorHeightUnder(const Call &c, uint32_t floor, uint32_t mask,
-                                      const float *pos) {
-    const auto allowed = *c.memory<uint16_t>(floor + kFloorMaskOffset);
-    if (allowed && !(allowed & mask)) {
-        return std::nullopt;
-    }
-    const bool flat = c.word(floor + kFloorMaskOffset) & kFloorFlatFlag;
-    const auto n = c.word(floor);
-    auto verts = c.memory<float[kVec3Count]>(floor + kFloorVertexOffset, n);
-    const bool above = n && flat && !(verts[0][1] < pos[1]);
-    if (!n || above || !dfs_insideFloor(verts, n, pos)) {
-        return std::nullopt;
-    }
-    if (!flat && n < kVec3Count) {
-        verts = c.memory<float[kVec3Count]>(floor + kFloorVertexOffset, kVec3Count);
-    }
-    return flat ? verts[0][1] : move_floor_height(verts[0], verts[1], verts[2], pos[0], pos[2]);
-}
 } // namespace
 
 /** Renumbers the rooms, portals and volumes of a tile by its base index. */
@@ -248,22 +204,6 @@ void Call::bgGetWalls() {
 void Call::bgGetGlass() {
     result(resource(*this, kGlassResource));
 }
-/** Lists the rooms whose bounds overlap a box. */
-void Call::bgRoomBBIntersection() {
-    result(intersections(*this, RoomBox));
-}
-/** Lists the rooms whose floor bounds overlap a box. */
-void Call::bgFloorBBIntersection() {
-    result(intersections(*this, FloorBox));
-}
-/** Lists the rooms whose floor bounds overlap a box on the horizontal plane. */
-void Call::bgFloorBBIntersectionXZ() {
-    result(intersections(*this, FloorXZ));
-}
-/** Lists the rooms whose wall bounds overlap a box. */
-void Call::bgWallBBIntersection() {
-    result(intersections(*this, WallBox));
-}
 /** Finds the level volume with a given id. */
 void Call::bgGetVolume() {
     const uint32_t n = word(globals.bgNumVolumes);
@@ -276,30 +216,6 @@ void Call::bgGetVolume() {
     result(0);
 }
 
-/** Lists the rooms behind the portals whose bounds overlap a box. */
-void Call::bgPortalBBIntersection() {
-    const uint32_t n = word(globals.bgNumPortals), limit = arg(2);
-    uint32_t count = 0;
-    auto query = memory<SceneBounds>(arg(0));
-    for (uint32_t i = 1; i <= n && count < limit; ++i) {
-        if (!dfs_intersects(memory<SceneBounds>(word(globals.portaldata) + i * kPortalBoxBytes),
-                            query, RoomBox)) {
-            continue;
-        }
-        auto pair = memory<uint32_t>(word(word(globals.levelportals) + i * kWordBytes), 2);
-        const uint32_t previous = count;
-        for (int k = 0; k < 2 && count < limit; ++k) {
-            uint32_t j = 0;
-            while (j < previous && word(arg(1) + kWordBytes * j) != pair[k]) {
-                ++j;
-            }
-            if (j == previous) {
-                *memory<uint32_t>(arg(1) + kWordBytes * count++) = pair[k];
-            }
-        }
-    }
-    result(count);
-}
 /** Lists the rooms next to a room without duplicates. */
 void Call::bgGetNeighbours() {
     auto list = resource(*this, 1);
@@ -320,28 +236,6 @@ void Call::bgGetNeighbours() {
     result(count);
 }
 
-/** Finds the highest floor under a position and reports which floor it is. */
-void Call::moveFindFloorHeight() {
-    float best = *memory<float>(globals.lastfloorheight - kWordBytes);
-    uint32_t selected = 0;
-    auto pos = point(2);
-    for (auto p = arg(0);; p += kWordBytes) {
-        const auto floor = word(p);
-        if (!floor) {
-            break;
-        }
-        const auto y = floorHeightUnder(*this, floor, arg(1), pos);
-        if (y && best < *y && *y < pos[1]) {
-            selected = floor;
-            best = *y;
-        }
-    }
-    if (arg(kArg3)) {
-        *memory<uint32_t>(arg(kArg3)) = selected;
-    }
-    ctx->f[0] = best;
-}
-
 /** Loads one matrix of the animation array into the modelview stack. */
 void Call::anim_LoadMatrix() {
     modelview(*this, word(globals.animMTXarray) + kMatrixBytes * arg(0), 2);
@@ -349,10 +243,6 @@ void Call::anim_LoadMatrix() {
 /** Sets the animation matrix array. */
 void Call::anim_SetMatrixArray() {
     *memory<uint32_t>(globals.animMTXarray) = arg(0);
-}
-/** Applies a modelview stack operation to a matrix. */
-void Call::anim_SetModelview() {
-    modelview(*this, arg(0), arg(1));
 }
 /** Pops one matrix off the modelview stack. */
 void Call::anim_PopModelview() {
@@ -380,10 +270,6 @@ void Call::curAnimSlot2() {
 void Call::curAnimComplete() {
     result(word(arg(0) + (word(arg(0) + kAnimSlot2Offset) ? kAnimSlot2CompleteOffset
                                                           : kAnimSlot1CompleteOffset)));
-}
-/** Sets the playback speed of the animation of a character. */
-void Call::curAnimSpeed() {
-    *memory<float>(arg(0) + kAnimSpeedOffset) = ctx->f[kFpArg0];
 }
 
 /** Relocates the parts of an object by an offset. */

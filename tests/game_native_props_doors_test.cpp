@@ -13,14 +13,6 @@ constexpr uint32_t doorOpen[] = {0x0026C180, 0x00269260, 0x0026C4B0};
 constexpr uint32_t doorClose[] = {0x0026C1A8, 0x00269288, 0x0026C4D8};
 constexpr uint32_t corpsePropTick[] = {0x0026ECB8, 0x0026BD98, 0x0026EFE8};
 constexpr uint32_t specialEnd[] = {0x00277BE0, 0x00274BE0, 0x00277F08};
-constexpr uint32_t scannerPropTick[] = {0x00279058, 0x00276058, 0x00279380};
-constexpr uint32_t fanPropTick[] = {0x002790A0, 0x002760A0, 0x002793C8};
-constexpr uint32_t fanshadowPropTick[] = {0x002790E0, 0x002760E0, 0x00279408};
-constexpr uint32_t fanscifiPropTick[] = {0x00279120, 0x00276120, 0x00279448};
-constexpr uint32_t fanChinesePropTick[] = {0x00279168, 0x00276168, 0x00279490};
-constexpr uint32_t mallfan1PropTick[] = {0x002791B0, 0x002761B0, 0x002794D8};
-constexpr uint32_t mallfan2PropTick[] = {0x002791F8, 0x002761F8, 0x00279520};
-constexpr uint32_t polePropTick[] = {0x0027A4D8, 0x00277478, 0x0027A800};
 constexpr uint32_t enemyAddToWeaponList[] = {0x002C7D78, 0x002C43C8, 0x002C80E0};
 constexpr uint32_t enemyAddToBagList[] = {0x002C7DB0, 0x002C4400, 0x002C8118};
 constexpr uint32_t enemyAddToHealthList[] = {0x002C7DE8, 0x002C4438, 0x002C8150};
@@ -133,21 +125,6 @@ struct Environment : NativeVectors {
             assert(word_at(p + 16) == (f ^ 1));
         }
         word(updateframesf[index], bits(2));
-        auto tick = [&](const uint32_t *fn, unsigned offset, float start, float end) {
-            word(p + offset, bits(start));
-            run(fn, None, {p});
-            assert(word_at(p + offset) == bits(end));
-        };
-        tick(scannerPropTick, 72, 359, 0);
-        assert(word_at(p + 140) == 2);
-        tick(fanPropTick, 76, 355, 5);
-        tick(fanshadowPropTick, 76, 23, 33);
-        tick(fanscifiPropTick, 72, 5, 0);
-        tick(fanscifiPropTick, 72, 2, 357);
-        tick(fanChinesePropTick, 76, 14, 360);
-        tick(mallfan1PropTick, 88, 7, 359);
-        tick(mallfan2PropTick, 88, 90, 70);
-        tick(polePropTick, 76, 359, 2);
     }
     void actors() {
         auto add = [&](const uint32_t *fn, unsigned table, unsigned count, unsigned limit) {

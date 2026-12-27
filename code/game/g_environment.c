@@ -10,9 +10,6 @@ enum { kViewportMaxPlayers = 4, kViewportFlagShift = 24 };
 /** The corpse flag bit that selects clearing instead of setting the low bit. */
 enum { kCorpseFlagClear = 0x100 };
 
-/** Prop rotation: one full turn in degrees. */
-static const float kFullTurnDegrees = 360.0f;
-
 /** Word slots of a guest instance and an item record that the helpers touch. */
 enum { kInstanceOwnerSlot = 7, kInstanceStateSlot = 6, kItemNextSlot = 1, kDepthLevels = 3 };
 
@@ -28,16 +25,6 @@ uint32_t dfs_viewportFlags(unsigned players) {
 /** Toggles the low corpse bit according to the clear bit of the flags. */
 uint32_t dfs_corpseFlags(uint32_t flags) {
     return flags & kCorpseFlagClear ? flags & ~1u : flags | 1;
-}
-
-/** Advances a prop rotation by its speed and wraps it into one turn. */
-float dfs_rotateProp(float angle, float frames, float speed, int wrapZero) {
-    angle += frames * speed;
-    if (speed > 0) {
-        return angle >= kFullTurnDegrees ? angle - kFullTurnDegrees : angle;
-    }
-    const int under = wrapZero ? angle <= 0 : angle < 0;
-    return under ? angle + kFullTurnDegrees : angle;
 }
 
 /** Appends one prop and pad pair to a spawn list while the count stays under the limit. */

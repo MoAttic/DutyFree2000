@@ -49,16 +49,6 @@ float dfs_particleScale(int players) {
     return 1.0f;
 }
 
-/** Applies the split screen particle scale to a count. */
-int32_t dfs_particleCount(int players, int32_t count) {
-    return util_cvtWS(dfs_particleScale(players) * util_cvtSW(count));
-}
-
-/** Applies the split screen particle scale to an emission rate. */
-int32_t dfs_particleRate(int players, float rate) {
-    return dfs_particleCount(players, util_cvtWS(rate));
-}
-
 /** Gives the width of a buffer entry in its page units. */
 uint32_t dfs_bufferWidth(uint32_t width, uint8_t flags) {
     return width > kBufferWidthLimit ? width >> kBufferWidthShift : 1 + (flags & 1u);

@@ -32,33 +32,6 @@ void dfs_resetStats(PlayerStats *rows, float limit) {
     }
 }
 
-/** Reads one entry of a statistics column, zero past its limit. */
-static float statValue(StatColumn column, int i) {
-    return i < column.limit ? column.first[(size_t)i * (StatsStride / sizeof(float))] : 0.0f;
-}
-
-/** Finds the player with the highest or lowest value, or gives -1 when none beats the start. */
-int dfs_statExtreme(StatColumn column, int count, float best, int maximum) {
-    int index = -1;
-    for (int i = 0; i < count; ++i) {
-        float value = statValue(column, i);
-        if (maximum ? value > best : value < best) {
-            best = value;
-            index = i;
-        }
-    }
-    return index;
-}
-
-/** Gives the average of a statistics column over a number of players. */
-float dfs_statAverage(StatColumn column, int count) {
-    float sum = 0;
-    for (int i = 0; i < count; ++i) {
-        sum += statValue(column, i);
-    }
-    return util_ratio(sum, (float)count);
-}
-
 /** Gives how many players the match counts for a mode. */
 int32_t dfs_playerLimit(int32_t mode, uint32_t flags, int32_t players, int32_t active) {
     if (mode == kFixedModeFirst || mode == kFixedModeSecond || (flags & kFixedFlag)) {

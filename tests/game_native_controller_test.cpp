@@ -22,20 +22,16 @@ constexpr Version versions[] = {
     {"eu", 0x3cd370, 0x31cac0, 0x31e2e8, 0x3c89b0, 0x3c9c38},
 };
 constexpr uint32_t joyNum[] = {0x00202FF0, 0x00202D88, 0x00202FF0};
-constexpr uint32_t joyFixVal[] = {0x00203088, 0x00202E20, 0x00203088};
 constexpr uint32_t joyBut[] = {0x00203860, 0x00203600, 0x00203860};
 constexpr uint32_t joyNewBut[] = {0x002038E8, 0x00203688, 0x002038E8};
 constexpr uint32_t joyReleaseBut[] = {0x00203968, 0x00203708, 0x00203968};
 constexpr uint32_t joyClearButs[] = {0x002039E8, 0x00203788, 0x002039E8};
 constexpr uint32_t joyClearAll[] = {0x00203A88, 0x00203828, 0x00203A88};
-constexpr uint32_t joySetCentreZone[] = {0x00203B30, 0x002038D0, 0x00203B30};
-constexpr uint32_t joyGetAxis[] = {0x00203BB8, 0x00203958, 0x00203BB8};
 constexpr uint32_t joySetShock[] = {0x00203CC0, 0x00203A60, 0x00203CC0};
 constexpr uint32_t joyGetShockLeft[] = {0x00203D70, 0x00203B10, 0x00203D70};
 constexpr uint32_t joyGetShockRight[] = {0x00203DF0, 0x00203B90, 0x00203DF0};
 constexpr uint32_t joyNewButLOCAL[] = {0x00203E70, 0x00203C10, 0x00203E70};
 constexpr uint32_t joyButLOCAL[] = {0x00203EA0, 0x00203C40, 0x00203EA0};
-constexpr uint32_t joyGetAxisLOCAL[] = {0x00203EE0, 0x00203C80, 0x00203EE0};
 constexpr uint32_t BuffAddu8[] = {0x00204060, 0x00203E00, 0x00204060};
 constexpr uint32_t BuffAddu16[] = {0x00204088, 0x00203E28, 0x00204088};
 constexpr uint32_t BuffAddu32[] = {0x002040B8, 0x00203E58, 0x002040B8};
@@ -44,8 +40,6 @@ constexpr uint32_t BuffRemoveu8[] = {0x00204118, 0x00203EB8, 0x00204118};
 constexpr uint32_t BuffRemoveu16[] = {0x00204140, 0x00203EE0, 0x00204140};
 constexpr uint32_t BuffRemoveu32[] = {0x00204170, 0x00203F10, 0x00204170};
 constexpr uint32_t BuffRemovefloat[] = {0x002041A0, 0x00203F40, 0x002041A0};
-constexpr uint32_t calcfloorheight[] = {0x0027C4A8, 0x00279470, 0x0027C7D0};
-constexpr uint32_t DistFromWallSq[] = {0x0027CB68, 0x00279B30, 0x0027CE90};
 
 enum Return { None, Integer, Float };
 static void vectors(unsigned index) {
@@ -163,22 +157,10 @@ static void vectors(unsigned index) {
     assert(run(joyGetShockRight, Integer, {2}) == 37);
     run(joySetShock, None, {2, 0xffffffff, 128});
     assert(ram[pad + 321] == 255 && ram[pad + 320] == 127);
-    run(joySetCentreZone, None, {2}, {0.25f});
-    expect(pad + 316, {0.25f});
-    for (unsigned val : {0u, 96u, 128u, 159u, 192u, 255u})
-        for (float centre : {0.0f, 0.25f, 1.0f})
-            run(joyFixVal, Float, {val}, {centre});
-    assert(run(joyFixVal, Float, {96}, {0.25f}) == bits(0));
-    assert(run(joyFixVal, Float, {255}, {0.25f}) == bits(1));
     unsigned values[] = {255, 0, 96, 0};
-    float axes[] = {1, -0.0f, -1, 1, 0};
     for (unsigned i = 0; i < 4; ++i) {
         word(pad + 300 + 4 * i, values[i]);
         word(local + 300 + 4 * i, 128);
-    }
-    for (unsigned i = 0; i <= 4; ++i) {
-        assert(run(joyGetAxis, Float, {2, i}) == bits(axes[i]));
-        assert(run(joyGetAxisLOCAL, Float, {2, i}) == bits(i & 1 ? -0.0f : 0.0f));
     }
     run(joyClearAll, None, {2});
     assert(word_at(pad + 340) == 0xffff && word_at(pad + 292) == 0x10000);
@@ -205,33 +187,6 @@ static void vectors(unsigned index) {
         assert(word_at(cursor) == data + 11);
     }
 
-    constexpr unsigned a = 0x300, b = 0x400, c = 0x500, normal = 0x600;
-    put(a, {0, 1, 0});
-    put(b, {2, 5, 0});
-    put(c, {0, 7, 2});
-    assert(run(calcfloorheight, Float, {a, b, c}, {1, 1}) == bits(6));
-    put(c, {0.3f, -4.1f, 2.9f});
-    run(calcfloorheight, Float, {a, b, c}, {1.3f, -5.7f});
-    run(calcfloorheight, Float, {a, b, b}, {0, 0});
-    put(v.backface, {12345});
-    put(b, {0, 0, 0, 0, 0, 4, 0, 0});
-    put(a, {2, 5, -2});
-    put(normal, {9, 9});
-    assert(run(DistFromWallSq, Float, {a, b, normal}, {0, 4}) == bits(4));
-    expect(normal, {9, 9});
-    assert(run(DistFromWallSq, Float, {a, b, normal}, {0, 5}) == bits(4));
-    expect(normal, {0, -1});
-    put(a, {5, 5, -2});
-    assert(run(DistFromWallSq, Float, {a, b, 0}, {0, 10}) == bits(5));
-    put(a, {-1, 5, -2});
-    assert(run(DistFromWallSq, Float, {a, b, 0}, {0, 10}) == bits(5));
-    put(a, {1, 5, 2});
-    assert(run(DistFromWallSq, Float, {a, b, normal}, {0, 10}) == bits(12345));
-    put(b, {0, -1, 0, 1, 0, 2, 0, 5});
-    run(DistFromWallSq, Float, {a, b, normal}, {0, 10});
-    expect(normal, {0.8f, -0.6f});
-    put(b, {0, 0, 0, 0, 0, 0, 0, 0});
-    run(DistFromWallSq, Float, {a, b, normal}, {0, 10});
     std::printf("%s controller vectors=%u\n", v.name, calls);
 }
 static int test_main(int argc, char **argv) {

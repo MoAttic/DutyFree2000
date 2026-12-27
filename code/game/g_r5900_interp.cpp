@@ -1705,12 +1705,12 @@ struct Cpu {
         }
         return false;
     }
-    /** Runs until the guest reaches the resume address. */
-    void run(u32 resume) {
+    /** Runs until the guest reaches the resume address. Without lookup the first instruction runs
+     * even where a native routine stands. */
+    void run(u32 resume, bool lookup = true) {
         c.r[0] = _mm_setzero_si128();
         u32 promote_count = 0;
         const game_native_fn *promote = game_promote_table(&promote_count);
-        bool lookup = true;
         while (!rt.stopRequested) {
             u32 pc = c.pc, physical = pc & kPhysMask;
             if ((pc & kInsnAlignMask) || physical >= PS2_RAM_SIZE) {
@@ -1746,6 +1746,10 @@ struct Cpu {
  * stops. */
 void r5900_interpret(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     Cpu{ram, *ctx, *rt}.run(getRegU32(ctx, kRaReg));
+}
+
+void r5900_interpret_body(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
+    Cpu{ram, *ctx, *rt}.run(getRegU32(ctx, kRaReg), false);
 }
 
 /** Goes on with a guest thread at the context program counter. A thread ends at address zero, which

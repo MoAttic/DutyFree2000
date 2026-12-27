@@ -26,8 +26,6 @@ typedef struct {
 
 int joy_count(const JoyController *ports);
 uint32_t joy_player(uint32_t player, int level, int local_count);
-float joy_fix(int value, float centre);
-float joy_axis(const JoyController *pad, unsigned axis);
 uint32_t joy_buttons(const JoyController *pad);
 void joy_clear(JoyController *pad, uint32_t mask);
 void joy_clear_all(JoyController *pad);

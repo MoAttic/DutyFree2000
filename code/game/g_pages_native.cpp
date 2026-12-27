@@ -18,18 +18,13 @@ constexpr int kConcatFrameBytes = 48;
 constexpr int kCursorBytes = 12;
 constexpr int kCursorStackLimit = 10;
 constexpr int kDefaultCursorType = 16;
-constexpr int kDisplayEntryBytes = 8;
-constexpr float kFixedPointOne = 65536.0f;
 constexpr int kFrontEndLevel = 102;
 constexpr int kFrontMouseOffset = 32;
 constexpr int kFrontPageBoxesOffset = 8;
 constexpr int kFrontPageCountOffset = 12;
 constexpr int kFrontPageSelectOffset = 28;
 constexpr int kFrontPageValueOffset = 24;
-constexpr int kGvFormatNamelessOffset = 8;
-constexpr int kGvFormatValueOffset = 16;
 constexpr int kHalfWordBits = 16;
-constexpr int kLanguageKeyLimit = 1246;
 constexpr int kMatrixLabelAltOffset = 8;
 constexpr int kMatrixLabelLength = 7;
 constexpr int kMtreeBoxIdOffset = 8;
@@ -39,7 +34,6 @@ constexpr int kMusicVolumeShiftBits = 4;
 constexpr int kPlayerPropViewOffset = 904;
 constexpr int kPlayerSavedViewOffset = 384;
 constexpr int kPropLabelLength = 9;
-constexpr int kSecondArgRegister = 5;
 constexpr int kSoundBack = 142;
 constexpr int kSoundForward = 143;
 constexpr int kSoundOff = 151;
@@ -47,7 +41,6 @@ constexpr int kSoundOn = 150;
 constexpr int kSoundStopFrameBytes = 32;
 constexpr int kStreamVolumeFade = 176;
 constexpr int kStreamVolumeImmediate = 192;
-constexpr int kThirdArgRegister = 6;
 constexpr int kVafmtFrameBytes = 48;
 constexpr int kZoomDestCount = 3;
 } // namespace
@@ -82,38 +75,6 @@ void volume(Call &c, uint32_t vol, bool immediate) {
                 (vol << kHalfWordBits) | vol);
 }
 } // namespace
-/** Returns the text of a game variable, formatting numbers through the guest formatter. */
-void Call::gvGetStringValue() {
-    auto &v = *memory<GameVariable>(arg(0));
-    if (v.display) {
-        for (auto p = v.display; word(p + kWordBytes); p += kDisplayEntryBytes) {
-            if (int32_t(word(p)) != v.value) {
-                continue;
-            }
-            auto key = word(p + kWordBytes);
-            return result(!sys().earlyUS && int32_t(key) < kLanguageKeyLimit ? languageText(key)
-                                                                             : key);
-        }
-    }
-    auto format = sys().gvFormat + (v.name ? 0 : kGvFormatNamelessOffset);
-    if (!(v.flags & 2)) {
-        return result(nestedCall(globals.vafmt, kVafmtFrameBytes,
-                                 {format + kGvFormatValueOffset, uint32_t(v.value), v.name}));
-    }
-    // The EE passes the promoted double in one 64-bit argument register.
-    auto nested = *ctx;
-    nested.pc = globals.vafmt;
-    nested.r[kStackPointerRegister] = _mm_cvtsi32_si128(
-        static_cast<int32_t>(getRegU32(ctx, kStackPointerRegister) - kVafmtFrameBytes));
-    nested.r[kFirstArgRegister] = _mm_cvtsi32_si128(static_cast<int32_t>(format));
-    nested.r[kSecondArgRegister] =
-        _mm_cvtsi64_si128(std::bit_cast<int64_t>(double(float(v.value) / kFixedPointOne)));
-    nested.r[kThirdArgRegister] = _mm_cvtsi32_si128(static_cast<int32_t>(v.name));
-    runtime->dispatchGuestBranch(ram, &nested,
-                                 {nested.pc, ctx->pc, getRegU32(ctx, kReturnAddressRegister),
-                                  PS2Runtime::GuestBranchKind::DirectCall, "vafmt"});
-    result(getRegU32(&nested, 2));
-}
 /** Sets a game variable and runs its change handler. */
 void Call::gvSetValue() {
     auto v = memory<GameVariable>(arg(0));

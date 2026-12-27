@@ -79,8 +79,6 @@ typedef struct {
     const float *first;
     int32_t limit;
 } StatColumn;
-int dfs_statExtreme(StatColumn column, int count, float best, int maximum);
-float dfs_statAverage(StatColumn column, int count);
 void dfs_timePause(int32_t *paused, int pause);
 int dfs_bulletGetGroupType(int32_t type);
 int dfs_bulletTypeExplosive(int32_t type);

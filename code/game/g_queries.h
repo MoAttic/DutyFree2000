@@ -7,8 +7,6 @@ enum { QueryPartWords = 20, QueryCheatWords = 3, QueryVertexWords = 3 };
 
 /** The kind of box test an intersection query makes. */
 typedef enum { RoomBox, FloorBox, FloorXZ, WallBox } QueryBox;
-int dfs_intersects(const SceneBounds *box, const SceneBounds *query, QueryBox kind);
-int dfs_insideFloor(const float vertices[][QueryVertexWords], unsigned n, const float *pos);
 void dfs_modelview(float out[MathMatrixSize][MathMatrixSize],
                    const float left[MathMatrixSize][MathMatrixSize],
                    const float right[MathMatrixSize][MathMatrixSize]);

@@ -16,27 +16,48 @@ extern "C" {
 #include <vector>
 
 // The guest function table the promoted dispatch is built against. No guest code runs here.
-PS2Runtime::RecompiledFunction g_ps2RecompiledFunctionTable[] = {nullptr, nullptr};
-const uint32_t g_ps2RecompiledFunctionTableBase = 4;
-const uint32_t g_ps2RecompiledFunctionTableEnd = 12;
+constexpr uint32_t kTextBase = 0x200000, kTextEnd = 0x300000;
+PS2Runtime::RecompiledFunction g_ps2RecompiledFunctionTable[(kTextEnd - kTextBase) / 4]{};
+const uint32_t g_ps2RecompiledFunctionTableBase = kTextBase;
+const uint32_t g_ps2RecompiledFunctionTableEnd = kTextEnd;
 
 namespace {
 constexpr float kPi = 3.14159265f;
 
-float host_trig(void *, uint32_t target, float x) {
-    return target == 1 ? std::sin(x) : std::cos(x);
-}
-GuestTrig trig() {
-    return {nullptr, host_trig, 1, 2, 3, 4};
-}
 bool near(float a, float b, float eps = 1e-5f) {
     return std::fabs(a - b) <= eps * (1.0f + std::fabs(b));
 }
 
+constexpr uint32_t kMatrixPerspective = 0x002B5258, kMatrix = 0x00700000;
+
+/** Stands in for the guest matrixPerspective: the cot of half the field of view, over the aspect.
+ */
+void guest_perspective(uint8_t *ram, R5900Context *ctx, PS2Runtime *) {
+    const float cot = 1.0f / std::tan(ctx->f[13] * 0.5f);
+    float m[4][4] = {};
+    m[0][0] = cot / ctx->f[12];
+    m[1][1] = cot;
+    std::memcpy(ram + getRegU32(ctx, 4), m, sizeof m);
+    ctx->pc = getRegU32(ctx, 31);
+}
+
+/** Runs the promoted matrixPerspective on a guest memory, as the game calls it. */
+void perspective(std::vector<uint8_t> &ram, float aspect, float fov_degrees) {
+    static PS2Runtime runtime{shim_imports()};
+    assert(game_register_native_promotions("us-2.0"));
+    game_set_body_runner(guest_perspective);
+    R5900Context ctx{};
+    ctx.r[4] = _mm_cvtsi32_si128(static_cast<int>(kMatrix));
+    ctx.f[12] = aspect;
+    ctx.f[13] = fov_degrees * kPi / 180.0f;
+    game_promote_lookup(kMatrixPerspective)(ram.data(), &ctx, &runtime);
+}
+
 // m[0][0] is cot(fov / 2) over the aspect, m[1][1] is cot(fov / 2).
 void projection(float m[4][4], float aspect, float fov_degrees) {
-    const PerspectiveSpec spec{aspect, fov_degrees * kPi / 180.0f, 1.0f, 100.0f};
-    dfs_matrixPerspective(trig(), m, &spec);
+    static std::vector<uint8_t> ram(PS2_RAM_SIZE);
+    perspective(ram, aspect, fov_degrees);
+    std::memcpy(m, ram.data() + kMatrix, 16 * sizeof(float));
 }
 
 void widescreen_projection() {
@@ -62,11 +83,6 @@ void widescreen_projection() {
         projection(m, 1.0f, 60.0f);
         assert(near(m[0][0] * (float(w) / float(h)), original[1][1] * 4.0f / 3.0f, 1e-3f));
     }
-    // The depth terms never change with the view.
-    float depth[4][4];
-    projection(depth, 1.0f, 60.0f);
-    assert(near(depth[2][2], original[2][2]) && near(depth[3][2], original[3][2]) &&
-           depth[2][3] == -1.0f);
     // Widescreen off, and a narrow output, leave the original view.
     assert(dfs::sys::view_aspect_scale({1920, 1080}, false) == 1.0f);
     assert(dfs::sys::view_aspect_scale({-4, 0}, true) == 1.0f);
@@ -272,6 +288,22 @@ void guest_player() {
     }
     dfs_viewSet(1.0f, 0);
 }
+
+/** The guest reads tanY from the player fov right after, so an override goes there too. */
+void player_takes_the_override() {
+    assert(game_promote_select("us-2.0"));
+    std::vector<uint8_t> ram(PS2_RAM_SIZE, 0);
+    const uint32_t player = 0x00800000;
+    auto put = [&](uint32_t at, uint32_t value) { std::memcpy(ram.data() + at, &value, 4); };
+    put(game_view_player_pointer(), player);
+    put(player + 0x6e0, kMatrix);
+    dfs_viewSet(1.0f, 90);
+    perspective(ram, 1.0f, 60.0f);
+    float fov = 0;
+    std::memcpy(&fov, ram.data() + player + 0x104, sizeof fov);
+    assert(near(fov, 90.0f));
+    dfs_viewSet(1.0f, 0);
+}
 } // namespace
 
 static int test_main() {
@@ -282,6 +314,7 @@ static int test_main() {
     zoom_fov();
     tan_x_widening();
     guest_player();
+    player_takes_the_override();
     std::puts("view ok");
     return 0;
 }

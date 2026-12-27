@@ -13,8 +13,6 @@ namespace {
 constexpr uint32_t kNavLinkBytes = sizeof(NavLink);
 constexpr uint32_t kNavPadStride = sizeof(NavPad);
 constexpr int kAlign64Mask = 63;
-constexpr int kEditHeldButtonMask = 8;
-constexpr int kEditStepCount = 6;
 constexpr uint32_t kEightByteMask = 7u;
 constexpr int kEightByteRoundUp = 7;
 constexpr int kEternalArenaBytes = 0x72b000;
@@ -96,12 +94,6 @@ void allocate(Call &c, bool align) {
 /** Returns the window state record of the guest. */
 GameWindow &windowState(Call &c) {
     return *c.memory<GameWindow>(c.sys().window);
-}
-/** Returns the pressed edit buttons of the first controller. */
-uint32_t editButtons(Call &c) {
-    auto pad = c.controllerFor(0, false);
-    auto buttons = joy_buttons(pad);
-    return pad->pressed || (buttons & kEditHeldButtonMask) ? buttons : 0;
 }
 /** Returns the first unused navigation link record, growing the table when none is free. */
 uint32_t freeLink(Call &c) {
@@ -211,18 +203,9 @@ void Call::windowMake() {
     w.sx = {0, kScreenLastX, kScreenHalfWidth, kScreenWidth, kScreenHalfWidth};
     w.sy = {0, h - 1, h / 2, h, h / 2};
 }
-/** Resets the window state. */
-void Call::windowRestart() {
-    dfs_windowReset(&windowState(*this));
-}
 /** Resets the window state through the restart routine. */
 void Call::windowReset() {
-    windowRestart();
-}
-/** Sets the window layout for the local players. */
-void Call::windowSet() {
-    const WindowEdges edges = {(int)arg(0), (int)arg(1), (int)arg(2), (int)arg(kArg3)};
-    dfs_windowSet(&windowState(*this), &edges, sword(globals.local_count));
+    nestedCall(game_symbol_address("windowRestart"), 0, {});
 }
 /** Saves the window state for a later switch. */
 void Call::windowSave() {
@@ -249,15 +232,6 @@ void Call::padFileOutName() {
     nestedCall(globals.printString, kPrintFrameBytes,
                {sys().padfileoutname, sys().padFormat + kPadFormatOutOffset, word(globals.level)});
     result(sys().padfileoutname);
-}
-/** Moves a point by the edit buttons and step sizes. */
-void Call::editTranslate() {
-    dfs_translate(memory<float>(arg(0), kVec3Count), editButtons(*this),
-                  memory<float>(sys().editSteps, kEditStepCount));
-}
-/** Rotates a value by the edit buttons. */
-void Call::editRotate() {
-    dfs_rotate(memory<float>(arg(0)), editButtons(*this));
 }
 /** Deletes a navigation link. */
 void Call::deletelink() {

@@ -14,12 +14,6 @@ enum { kJoyPortCount = 8, kJoyConnectedState = 99, kJoyRemoteBase = 4, kJoyPlaye
 /** Stick bytes: the centre byte, the upper range and the scale of the lower half. */
 enum { kJoyCentreByte = 128, kJoyShockLimit = 127, kJoyAllButtons = 0xffff };
 
-/** Scale that turns the lower half of a stick byte into minus one to zero. */
-static const float kJoyLowerScale = 0.0078125f;
-
-/** Largest positive offset from the centre byte. */
-static const float kJoyUpperRange = 127.0f;
-
 _Static_assert(sizeof(JoyController) == kJoyStrideBytes, "controller stride");
 _Static_assert(offsetof(JoyController, buttons) == kJoyButtonOffset, "button offset");
 _Static_assert(offsetof(JoyController, cleared) == kJoyClearOffset, "clear mask offset");
@@ -40,32 +34,6 @@ uint32_t joy_player(uint32_t player, int level, int local_count) {
         return player + (unsigned)kJoyRemoteBase - (uint32_t)local_count;
     }
     return player;
-}
-
-/** Turns a raw stick byte into a value from minus one to one with the dead zone removed. */
-float joy_fix(int value, float centre) {
-    float delta = (float)(int32_t)((uint32_t)value - (unsigned)kJoyCentreByte);
-    float f = value < kJoyCentreByte ? delta * kJoyLowerScale : delta / kJoyUpperRange;
-    if (centre > 0.0f) {
-        if (f < -centre) {
-            return util_ratio(f + centre, 1.0f - centre);
-        }
-        if (f > centre) {
-            return util_ratio(f - centre, 1.0f - centre);
-        }
-        return 0.0f;
-    }
-    return f;
-}
-
-/** Reads one stick axis in the order the game expects, flipping the odd ones. */
-float joy_axis(const JoyController *pad, unsigned axis) {
-    static const unsigned channel[] = {0, 2, 1, 3};
-    if (axis >= JoyAxisCount) {
-        return 0.0f;
-    }
-    float f = joy_fix(pad->axes[channel[axis]], pad->centre);
-    return axis & 1 ? -f : f;
 }
 
 /** Gives the held buttons without the ones the game cleared. */

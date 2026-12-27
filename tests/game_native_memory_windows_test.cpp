@@ -16,7 +16,6 @@ constexpr uint32_t memAlloc[] = {0x00201C38, 0x00201C88, 0x00201C38};
 constexpr uint32_t memAllocAlign64[] = {0x00201D38, 0x00201D88, 0x00201D38};
 constexpr uint32_t memFree[] = {0x00201DD0, 0x00201E20, 0x00201DD0};
 constexpr uint32_t windowMake[] = {0x0020C328, 0x0020C0D0, 0x0020C328};
-constexpr uint32_t windowSet[] = {0x0020C420, 0x0020C1C8, 0x0020C420};
 constexpr uint32_t windowSave[] = {0x0020C518, 0x0020C2C0, 0x0020C518};
 constexpr uint32_t windowSwitch[] = {0x0020C5D0, 0x0020C378, 0x0020C5D0};
 constexpr uint32_t windowRestart[] = {0x0020C378, 0x0020C120, 0x0020C378};
@@ -29,7 +28,6 @@ constexpr uint32_t inflate_stored[] = {0x0021B2E0, 0x0021A7D0, 0x0021B2D8};
 constexpr uint32_t inflate_fixed[] = {0x0021B4E0, 0x0021A9D0, 0x0021B4D8};
 constexpr uint32_t inflate_dynamic[] = {0x0021B660, 0x0021AB50, 0x0021B658};
 constexpr uint32_t FlushOut[] = {0x0021BE88, 0x0021B378, 0x0021BE80};
-constexpr uint32_t gvGetStringValue[] = {0x0022C1D0, 0x0022B398, 0x0022C4F0};
 constexpr uint32_t gvSetValue[] = {0x0022C308, 0x0022B4A0, 0x0022C628};
 constexpr uint32_t frontGetPageSize[] = {0x0022C3B0, 0x0022B548, 0x0022C6D0};
 constexpr uint32_t frontGetBox[] = {0x0022C470, 0x0022B608, 0x0022C790};
@@ -59,8 +57,6 @@ constexpr uint32_t toggleinvincible[] = {0x0020D750, 0x0020D4A0, 0x0020D750};
 constexpr uint32_t notdone[] = {0x0020D808, 0x0020D558, 0x0020D808};
 constexpr uint32_t padFileInName[] = {0x00264058, 0x002612C0, 0x00264388};
 constexpr uint32_t padFileOutName[] = {0x002640E8, 0x00261350, 0x00264418};
-constexpr uint32_t editTranslate[] = {0x00265C40, 0x00262EA8, 0x00265F70};
-constexpr uint32_t editRotate[] = {0x00265DC0, 0x00263028, 0x002660F0};
 constexpr uint32_t deletelink[] = {0x00264738, 0x002619A0, 0x00264A68};
 constexpr uint32_t deletepad[] = {0x00264798, 0x00261A00, 0x00264AC8};
 constexpr uint32_t newlink[] = {0x00264868, 0x00261AD0, 0x00264B98};
@@ -108,7 +104,6 @@ constexpr uint32_t actingsound[] = {0x01FC12F8, 0x01FB99C8, 0x01FBDD78};
 constexpr uint32_t playercontrollers[] = {0x0031DF68, 0x00312CA8, 0x0031E2E8};
 constexpr uint32_t controllers[] = {0x0031C740, 0x00311480, 0x0031CAC0};
 constexpr uint32_t lvlevelnum[] = {0x003AE760, 0x003A2A30, 0x003C89B0};
-constexpr uint32_t lvnumplayers[] = {0x003AE764, 0x003A2A34, 0x003C89B4};
 constexpr uint32_t currentplayer[] = {0x003AFA24, 0x003A40A4, 0x003C9C8C};
 constexpr uint32_t levelpads[] = {0x003AEADC, 0x003A3154, 0x003C8D44};
 constexpr uint32_t levellinks[] = {0x003AEAE0, 0x003A3158, 0x003C8D48};
@@ -121,6 +116,9 @@ constexpr uint32_t printString[] = {0x002E5838, 0x002E12D8, 0x002E5BB8};
 constexpr uint32_t concatenate[] = {0x002E5B5C, 0x002E15FC, 0x002E5EDC};
 constexpr uint32_t soundBuffer[] = {0x01FB2000, 0x01FAA700, 0x01FAEA80};
 uint32_t rpc;
+/** How often the made up guest windowRestart ran. */
+static unsigned restarts;
+
 struct MemoryWindows : NativeVectors {
     using NativeVectors::NativeVectors;
     static constexpr uint32_t data = 0x600000, player = 0x602000, page = 0x604000, boxes = 0x605000,
@@ -196,15 +194,26 @@ struct MemoryWindows : NativeVectors {
     void screen() {
         auto w = window[index];
         run(windowMake, None, {});
-        run(windowRestart, None, {});
-        assert(word_at(w + 32) == (index == 2 ? 256 : 224));
+        word(w + 12, 640);
         run(windowSave, None, {});
-        word(lvnumplayers[index], 2);
-        run(windowSet, None, {4, 8, 323, 119});
-        assert(word_at(w + 12) == 320 && word_at(w + 88) == 1);
+        word(w + 12, 320);
         run(windowSwitch, None, {});
         assert(word_at(w + 12) == 640 && word_at(windowsave[index] + 12) == 320);
+#ifndef WITH_GENERATED_TABLE
+        // windowReset restarts the windows through the guest routine.
+        g_ps2RecompiledFunctionTable[(windowRestart[index] - 0x200000) / 4] =
+            [](uint8_t *, R5900Context *ctx, PS2Runtime *) {
+                ++restarts;
+                ctx->pc = getRegU32(ctx, 31);
+            };
+#endif
+        const unsigned before = restarts;
         run(windowReset, None, {});
+#ifndef WITH_GENERATED_TABLE
+        assert(restarts == before + 1);
+#else
+        (void)before;
+#endif
     }
     void pages() {
         word(front[index], player);
@@ -216,7 +225,6 @@ struct MemoryWindows : NativeVectors {
         word(data + 64, 2);
         word(data + 68, data + 96);
         run(gvSetValue, None, {data, 8});
-        assert(run(gvGetStringValue, Integer, {data}) == data + 96);
         word(data + 12, 1);
         run(gvSetValue, None, {data, 10});
         assert(word_at(data) == 7);
@@ -312,11 +320,6 @@ struct MemoryWindows : NativeVectors {
         word(controllers[index] + 288, 0x3008);
         word(controllers[index] + 292, 1);
         word(controllers[index] + 340, 0);
-        put(data, {0, 0, 0, 359});
-        run(editTranslate, None, {data});
-        expect(data, {-0.01f, 0, 0.01f});
-        run(editRotate, None, {data + 12});
-        expect(data + 12, {0});
         word(levelpads[index], pads);
         word(levellinks[index], links);
         word(numlinks[index], 0);

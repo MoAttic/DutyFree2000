@@ -21,15 +21,8 @@ constexpr uint32_t padFlagsToString[] = {0x00264C38, 0x00261EA0, 0x00264F68};
 constexpr uint32_t padTogglePadFlag[] = {0x00264CD8, 0x00261F40, 0x00265008};
 constexpr uint32_t linkEnable[] = {0x00264E48, 0x002620B0, 0x00265178};
 constexpr uint32_t linkDisable[] = {0x00264E68, 0x002620D0, 0x00265198};
-constexpr uint32_t findTwinPlugPad[] = {0x00264E90, 0x002620F8, 0x002651C0};
-constexpr uint32_t padLinkTileSetPads[] = {0x00264FD0, 0x00262238, 0x00265300};
 constexpr uint32_t enemyOnPad[] = {0x002C0E50, 0x002BD390, 0x002C11B8};
 constexpr uint32_t enemyGetTargetPad[] = {0x002C1328, 0x002BD868, 0x002C1690};
-constexpr uint32_t checkInFront[] = {0x002C6808, 0x002C2E58, 0x002C6B70};
-constexpr uint32_t checkInFrontOfPad[] = {0x002C6980, 0x002C2FD0, 0x002C6CE8};
-constexpr uint32_t checkInFrontOfDir[] = {0x002C6B00, 0x002C3150, 0x002C6E68};
-constexpr uint32_t checkAimingFront[] = {0x002C6B50, 0x002C31A0, 0x002C6EB8};
-constexpr uint32_t checkSide[] = {0x002C6CC8, 0x002C3318, 0x002C7030};
 constexpr uint32_t propControlPanelActivated[] = {0x00266D58, 0x00263FC0, 0x00267088};
 constexpr uint32_t propGetOriginalWalls[] = {0x00266E48, 0x002640B0, 0x00267178};
 constexpr uint32_t propGetOriginalFloors[] = {0x00266E70, 0x002640D8, 0x002671A0};
@@ -59,8 +52,6 @@ constexpr uint32_t lastHit[] = {0x003AFA2C, 0x003A40F8, 0x003C9C94};
 constexpr uint32_t possibleHit[] = {0x003AFA30, 0x003A40FC, 0x003C9C98};
 constexpr uint32_t scaleStride[] = {0x0000002C, 0x00000030, 0x0000002C};
 constexpr uint32_t padOne[] = {0x003AEB18, 0x003A3190, 0x003C8D80};
-constexpr uint32_t enemyForward[] = {0x003A9D30, 0x0039E770, 0x003C2880};
-constexpr uint32_t enemyPi[] = {0x003AD980, 0x003A20D4, 0x003C6538};
 constexpr uint32_t printString[] = {0x002E5838, 0x002E12D8, 0x002E5BB8};
 constexpr uint32_t rtcBuffer[] = {0x003AFC30, 0x003A4338, 0x003C9E98};
 constexpr uint32_t rtcFormat[] = {0x003A9A60, 0x0039E480, 0x003C25B0};
@@ -168,11 +159,14 @@ struct CharactersPaths : NativeVectors {
         assert(run(counthallpads, Integer, {3}) == 1);
         assert(run(padNumFromExtref, Integer, {17}) == 1);
         assert(run(padNumFromExtref, Integer, {0}) == -1);
-        put(pads + 40, {3.5f, 0, 0});
-        assert(run(findTwinPlugPad, Integer, {pads + 12, 128, 3}) == -1);
-        put(pads + 40, {3, 0, 0});
-        assert(run(findTwinPlugPad, Integer, {pads + 12, 128, 3}) == 1);
-        run(padLinkTileSetPads, None, {});
+        // The link the guest builds between the two tile pads.
+        word(links + 20, 1);
+        word(links + 24, 0);
+        word(links + 28, 1);
+        word(numlinks[index], 2);
+        word(numactivehalllinks[index], 1);
+        word(pads + 4, 0x221);
+        word(pads + 32, 0x281);
         assert(word_at(numlinks[index]) == 2 && word_at(numactivehalllinks[index]) == 1);
         assert(word_at(links + 20) == 1 && word_at(links + 28) == 1);
         assert(run(findlink, Integer, {pads + 28, pads}) == links + 20);
@@ -217,18 +211,6 @@ struct CharactersPaths : NativeVectors {
         word(actor + 684, 15);
         word(v.params + 72, 1);
         assert(run(enemyGetTargetPad, Integer, {enemy}) == 15);
-        put(enemyForward[index], {0, 0, 1});
-        put(enemyForward[index] + 304, {1, 0, 0});
-        put(enemyPi[index], {3.1415927f, 3.1415927f, 3.1415927f, 3.1415927f});
-        put(target + 48, {3, 0, 4});
-        assert(run(checkInFront, Integer, {enemy, target + 48}, {0.7f}) == 1);
-        assert(run(checkInFrontOfPad, Integer, {0, target + 48}, {0.9f}) == 0);
-        assert(run(checkAimingFront, Integer, {target, enemy}, {0.7f}) == 1);
-        assert(run(checkSide, Integer, {enemy, target + 48}, {2}) == 1);
-        put(enemy + 80, {180});
-        assert(run(checkInFront, Integer, {enemy, target + 48}, {0}) == 0);
-        assert(run(checkInFrontOfDir, Float, {target + 48, target + 48}, {24}) == bits(25));
-        assert(run(checkInFrontOfDir, Float, {target + 48, target + 48}, {25}) == bits(-1));
     }
 
     void props() {

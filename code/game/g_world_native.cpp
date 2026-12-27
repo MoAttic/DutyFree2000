@@ -3,19 +3,7 @@
 
 /** Named numbers of the world routines: record offsets, strides, cheat bits and table sizes. */
 namespace {
-constexpr int kActorAttachedOffset = 0x11c0;
-constexpr uint32_t kActorStrideBytes = 0x1210u;
-constexpr int kAttachedBulletCount = 20;
 constexpr int kBossLevel = 100;
-constexpr int kBoxFloatCount = 6;
-constexpr int kBulletFlareOffset = 208;
-constexpr int kBulletGlowOffset = 204;
-constexpr int kBulletOwnerOffset = 108;
-constexpr int kBulletPropAltOffset = 116;
-constexpr int kBulletPropOffset = 112;
-constexpr int kBulletSmokeOffset = 144;
-constexpr int kBulletSparkOffset = 140;
-constexpr int kBulletTrailOffset = 96;
 constexpr int kChallengeDefBytes = 64;
 constexpr int kChallengeInlinePresetOffset = 28;
 constexpr int kChallengeModeFlag = 32;
@@ -33,7 +21,6 @@ constexpr int kMmfileTuneOffset = 8;
 constexpr int kParamChallengeIndex = 17;
 constexpr int kParamFlagsIndex = 20;
 constexpr int kParamModeIndex = 18;
-constexpr int kParticleActiveOffset = 20;
 constexpr int kPresetCheatIndex = 17;
 constexpr int kPropKindMoving = 256;
 constexpr int kPropKindOffset = 8;
@@ -145,17 +132,6 @@ void Call::wind(float *out) {
     dfs_wind(out, position, weather,
              positional ? memory<float>(globals.g_SinTable, kSinTableEntries) : nullptr);
 }
-/** Writes the wind vector at a position. */
-void Call::weatherGetWindAtPosition() {
-    wind(memory<float>(arg(2), kVec3Count));
-}
-/** Returns the strength of the wind along a direction. */
-void Call::weatherCalcWindStrengthInDir() {
-    float vector[kVec3Count];
-    wind(vector);
-    ctx->f[0] =
-        dfs_strength(vector, globals.g_SinTable ? memory<float>(arg(2), kVec3Count) : nullptr);
-}
 /** Returns the room a decal on a prop belongs to. */
 void Call::decalGetRoomFromProp() {
     result(word(arg(0) + kPropKindOffset) == kPropKindMoving ? word(globals.s_MovingPropRoom)
@@ -169,61 +145,7 @@ void Call::decalGetBulletTexScaleCol() {
     dfs_decalStyle(arg(0), static_cast<int>(cheats() & kCheatDecalMask), &out, &rng);
 }
 
-namespace {
-/** Clears a bullet from the attached bullet list of its owner. */
-void detachFromOwner(Call &c, uint32_t address, int32_t owner) {
-    auto attached = c.memory<uint32_t>(c.word(c.globals.chrinfo) +
-                                           static_cast<uint32_t>(owner) * kActorStrideBytes +
-                                           kActorAttachedOffset,
-                                       kAttachedBulletCount);
-    for (int i = 0; i < kAttachedBulletCount; i++) {
-        if (attached[i] == address) {
-            attached[i] = 0;
-        }
-    }
-}
-
-/** Releases the effect a bullet holds in one slot and clears the slot. */
-void releaseBulletSlot(Call &c, uint32_t address, uint32_t offset) {
-    auto slot = c.memory<uint32_t>(address + offset);
-    if (!*slot) {
-        return;
-    }
-    if (offset == kBulletGlowOffset || offset == kBulletFlareOffset) {
-        *c.memory<int32_t>(*slot + kParticleRateOffset) = dfs_particleRate(c.localPlayers(), 0);
-        *c.memory<uint32_t>(*slot + kParticleActiveOffset) = 0;
-    } else {
-        c.guestCall(offset == kBulletPropOffset || offset == kBulletPropAltOffset
-                        ? c.globals.particleFree
-                        : c.globals.propDelete,
-                    *slot);
-    }
-    *slot = 0;
-}
-} // namespace
-
-/** Detaches a bullet from its owner, its effects and the bullet lists. */
-void Call::disconnect() {
-    uint32_t base = word(globals.bullets), address = base + arg(0) * BulletStride;
-    auto node = memory<BulletLinks>(address + kWordBytes);
-    const int32_t owner = sword(address + kBulletOwnerOffset);
-    if (owner >= 0) {
-        detachFromOwner(*this, address, owner);
-    }
-    for (uint32_t offset : std::initializer_list<uint32_t>{
-             kBulletTrailOffset, kBulletSmokeOffset, kBulletSparkOffset, kBulletGlowOffset,
-             kBulletFlareOffset, kBulletPropOffset, kBulletPropAltOffset}) {
-        releaseBulletSlot(*this, address, offset);
-    }
-    auto links = [&](int32_t i) {
-        return i < 0 ? nullptr
-                     : memory<BulletLinks>(word(globals.bullets) + kWordBytes +
-                                           (uint32_t)i * BulletStride);
-    };
-    dfs_unlinkBullet(node, links(node->prev), links(node->next),
-                     memory<int32_t>(globals.head + arg(1) * kWordBytes),
-                     memory<int32_t>(globals.tail + arg(1) * kWordBytes));
-}
+namespace {} // namespace
 
 /** Returns the room views of one player starting at a room. */
 RoomView *Call::views(uint32_t player, uint32_t room, uint32_t n) {
@@ -253,25 +175,4 @@ void Call::bgIsAnyRoomsVisibleByPlayer() {
 /** Returns the level room records from the first room on. */
 WorldRoom *Call::rooms(uint32_t n) {
     return memory<WorldRoom>(word(globals.levelrooms) + kWorldRoomBytes, n);
-}
-/** Counts the rooms whose bounds overlap a box. */
-void Call::bgRoomBBIntersectionNumRooms() {
-    const int32_t n = sword(globals.bgNumRooms);
-    if (n <= 0) {
-        return result(0);
-    }
-    auto box = memory<float>(arg(0), kBoxFloatCount);
-    result(
-        dfs_roomIntersections(rooms(static_cast<uint32_t>(n)), n, box, box + kVec3Count, nullptr));
-}
-/** Fills the room array from the bounds in the float registers. */
-void Call::bgCalcRoomArray() {
-    const int32_t n = sword(globals.bgNumRooms);
-    if (n <= 0) {
-        return;
-    }
-    float min[] = {ctx->f[kFpArg0], ctx->f[kFpArg2], ctx->f[kFpArg4]},
-          max[] = {ctx->f[kFpArg1], ctx->f[kFpArg3], ctx->f[kFpArg5]};
-    const auto count = static_cast<uint32_t>(n);
-    dfs_roomIntersections(rooms(count), n, min, max, memory<int32_t>(arg(0), count));
 }

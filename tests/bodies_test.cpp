@@ -431,6 +431,16 @@ void cal_matrices(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     ctx->pc = getRegU32(ctx, 31);
 }
 
+/** Stands in for the guest code of animUpdate, which calls calMatrices for a character. */
+void anim_update_body(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime) {
+    cal_matrices(ram, ctx, runtime);
+}
+
+/** Stands in for guest code that the test does not look at: it only returns. */
+void return_to_caller(uint8_t *, R5900Context *ctx, PS2Runtime *) {
+    ctx->pc = getRegU32(ctx, 31);
+}
+
 /** A guest inside one call, with the person laid out as a character. */
 struct Guest {
     PS2Runtime runtime{shim_imports()};
@@ -459,6 +469,7 @@ void cast(U index) {
 
 /** Runs ticks of animUpdate while some viewports show the person, its prop running on. */
 void run_ticks(U views, int count) {
+    game_set_body_runner(anim_update_body);
     const game_native_fn update = game_promote_lookup(kAnimUpdate);
     assert(update);
     for (int i = 0; i < count; ++i) {
@@ -1301,6 +1312,7 @@ void the_guest_is_heard() {
     lay_out();
     assert(game_register_native_promotions("us-2.0"));
     assert(game_promote_address(kExplosionDamage, explosion_damage));
+    game_set_body_runner(return_to_caller);
     put(kParticle + 12, 4.5f);
     put(kParticle + 932, U{7});
     put(kParticle + 960, U{9});

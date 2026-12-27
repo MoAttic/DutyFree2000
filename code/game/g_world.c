@@ -99,26 +99,6 @@ int dfs_anyVisible(const RoomView *views, const int32_t *mask, int count) {
     return 0;
 }
 
-/** Counts the rooms that a box overlaps and marks them in the mask. */
-int dfs_roomIntersections(const WorldRoom *rooms, int count, const float *min, const float *max,
-                          int32_t *mask) {
-    int total = 0;
-    for (int i = 0; i < count; i++) {
-        int hit = 1;
-        for (int j = 0; j < MathVectorSize; j++) {
-            if (max[j] < rooms[i].min[j] || rooms[i].max[j] < min[j]) {
-                hit = 0;
-                break;
-            }
-        }
-        if (mask) {
-            mask[i] = hit;
-        }
-        total += hit;
-    }
-    return total;
-}
-
 /** Reads the sine table at a phase and frequency, moved by an offset. */
 static float sample(const float *sine, double phase, float freq, int offset) {
     double index = phase * (double)freq * (double)kPhaseToIndex + 0.5;
@@ -147,11 +127,6 @@ void dfs_wind(float *wind, const float *pos, const float *weather, const float *
         wind[i] *= a > 0 ? a : 0;
         wind[i] *= b > 0 ? b : 0;
     }
-}
-
-/** Gives the wind strength along a direction, or along the Z axis without one. */
-float dfs_strength(const float *wind, const float *dir) {
-    return dir ? wind[0] * dir[0] + wind[1] * dir[1] + wind[2] * dir[2] : wind[2];
 }
 
 /** Gives the texture of a decal type from a random draw. */
@@ -187,24 +162,6 @@ void dfs_decalStyle(uint32_t type, int paint, const DecalOutput *out, const Deca
     *out->scale = decalScale(type, paint);
     *out->color = decalColor(type);
     *out->tex = util_newrnd(random->seed, random->count) % 2 + kDecalPaintTextureBase;
-}
-
-/** Removes a bullet from its list and joins its neighbors. */
-void dfs_unlinkBullet(BulletLinks *node, BulletLinks *prev, BulletLinks *next, int32_t *head,
-                      int32_t *tail) {
-    int32_t a = node->prev, b = node->next;
-    if (next) {
-        next->prev = a;
-        node->prev = -1;
-    } else {
-        *tail = a;
-    }
-    if (prev) {
-        prev->next = b;
-        node->next = -1;
-    } else {
-        *head = b;
-    }
 }
 
 /** Gives the rank rule of a challenge, or -1 when the guest setup decides. */

@@ -10,7 +10,7 @@ add_library(dfs_shim STATIC
   shim/boot/game_figure.cpp shim/boot/game_feet.cpp shim/boot/game_level.cpp shim/boot/game_demo.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
-  shim/vu/vif.cpp shim/vu/vu0_lib.cpp ${DFS_VU1_SOURCES})
+  shim/vu/vif.cpp shim/ee/guest_libc.cpp ${DFS_VU1_SOURCES})
 target_include_directories(dfs_shim PUBLIC shim)
 # The GS queue test builds the queue source alone, and the queue names the sys GPU types.
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/code")
