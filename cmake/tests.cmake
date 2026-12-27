@@ -166,9 +166,11 @@ function(native_vectors name source)
       add_test(NAME ${name}_${version_index} COMMAND ${name}_test ${version_index} 3)
     endforeach()
   endif()
-  # The large vectors of every version run as one more unit test.
+  # The large vectors run as one more unit test per version, so each process fits the CPU budget.
   if(source STREQUAL "game_native_memory_windows")
-    add_test(NAME ${name}_heavy COMMAND ${name}_test 0 1 heavy)
+    foreach(version_index RANGE 2)
+      add_test(NAME ${name}_heavy_${version_index} COMMAND ${name}_test ${version_index} 3 heavy)
+    endforeach()
   endif()
 endfunction()
 set(elf_vectors collision_queries rotations_stats level_setup match_awards room_transforms
