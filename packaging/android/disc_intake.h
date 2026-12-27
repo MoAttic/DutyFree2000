@@ -5,14 +5,8 @@
 #include "intake.h"
 #include <filesystem>
 #include <functional>
-#include <string>
-#ifdef __ANDROID__
-#include <jni.h>
-#endif
-// The kit header declares its C functions with no extern "C" of its own.
-extern "C" {
 #include <shimmy/pick_file.h>
-}
+#include <string>
 
 namespace dfs::android {
 
