@@ -16,6 +16,39 @@ namespace {
 /** The bytes read from a command at a time. */
 constexpr size_t kPipeReadBytes = 4096;
 
+/** The status of a child that could not start git, as a shell reports it. */
+constexpr int kExecFailedStatus = 127;
+
+/** Turns this child process into git, with its output in the pipe. It never returns. */
+[[noreturn]] void becomeGit(int out, bool quiet, char *const *argv) {
+    const int sink = quiet ? open("/dev/null", O_WRONLY) : STDERR_FILENO;
+    const bool wired = dup2(out, STDOUT_FILENO) >= 0 && dup2(sink, STDERR_FILENO) >= 0;
+    if (wired) {
+        execvp("git", argv);
+    }
+    _exit(kExecFailedStatus);
+}
+
+/** Everything a descriptor gives until it ends, or nothing when a read fails. */
+std::optional<std::string> drain(int from) {
+    std::string text;
+    char buffer[kPipeReadBytes];
+    ssize_t got = 0;
+    bool more = true;
+    while (more) {
+        got = read(from, buffer, sizeof buffer);
+        if (got > 0) {
+            text.append(buffer, static_cast<size_t>(got));
+        }
+        const bool interrupted = got < 0 && errno == EINTR;
+        more = got > 0 || interrupted;
+    }
+    if (got < 0) {
+        return std::nullopt;
+    }
+    return text;
+}
+
 /** What git printed, or nothing when it did not succeed. The working tree is trusted, so a
  *  container user that differs from the checkout owner still reads the index. No shell runs. */
 std::optional<std::string> readGit(std::vector<std::string> args, bool quiet) {
@@ -32,35 +65,18 @@ std::optional<std::string> readGit(std::vector<std::string> args, bool quiet) {
     }
     const pid_t child = fork();
     if (child == 0) {
-        const int sink = quiet ? open("/dev/null", O_WRONLY) : STDERR_FILENO;
-        const bool wired = dup2(ends[1], STDOUT_FILENO) >= 0 && dup2(sink, STDERR_FILENO) >= 0;
-        if (wired) {
-            execvp("git", argv.data());
-        }
-        _exit(127);
+        becomeGit(ends[1], quiet, argv.data());
     }
     close(ends[1]);
     if (child < 0) {
         close(ends[0]);
         return std::nullopt;
     }
-    std::string text;
-    char buffer[kPipeReadBytes];
-    ssize_t got = 0;
-    bool more = true;
-    while (more) {
-        got = read(ends[0], buffer, sizeof buffer);
-        if (got > 0) {
-            text.append(buffer, static_cast<size_t>(got));
-        }
-        const bool interrupted = got < 0 && errno == EINTR;
-        more = got > 0 || interrupted;
-    }
+    auto text = drain(ends[0]);
     close(ends[0]);
     int status = 0;
     const bool waited = waitpid(child, &status, 0) == child;
-    const bool complete = got == 0 && waited;
-    const bool succeeded = complete && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    const bool succeeded = waited && WIFEXITED(status) && WEXITSTATUS(status) == 0;
     if (!succeeded) {
         return std::nullopt;
     }
