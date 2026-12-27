@@ -10,9 +10,17 @@ namespace dfs::intake {
 namespace {
 
 constexpr const char *kTitle = "DutyFree2000";
-constexpr int kWidth = 480, kHeight = 120;
 /** The left edge, the width, the height and the top of the progress bar, and the text top. */
 constexpr float kBarLeft = 24, kBarWidth = 432, kBarHeight = 20, kBarTop = 60, kTextTop = 32;
+/** The progress window holds the bar with the same margin on both sides. */
+constexpr int kWidth = static_cast<int>(kBarWidth + 2 * kBarLeft);
+constexpr int kHeight = static_cast<int>(kBarTop + 3 * kBarHeight);
+/** The percent of a finished extraction. */
+constexpr int kDonePercent = 100;
+/** The colors of the progress window: behind everything, the filled bar and the frame. */
+constexpr SDL_Color kBackground{0x10, 0x10, 0x14, SDL_ALPHA_OPAQUE};
+constexpr SDL_Color kAccent{0x25, 0x63, 0xeb, SDL_ALPHA_OPAQUE};
+constexpr SDL_Color kFrame{0xff, 0xff, 0xff, SDL_ALPHA_OPAQUE};
 /** How long one wait for an event of the file dialog lasts, in milliseconds. */
 constexpr int kWaitMs = 100;
 
@@ -65,6 +73,11 @@ bool still_open() {
     }
     return open;
 }
+
+/** Sets the color the renderer draws with. */
+void use_color(const SDL_Color &color) {
+    SDL_SetRenderDrawColor(g_renderer, color.r, color.g, color.b, color.a);
+}
 } // namespace
 
 /** Asks the player for a disc image. Empty when they cancel. Throws when no window opens. */
@@ -92,14 +105,14 @@ bool show_progress(int percent, const std::string &step) {
     if (!still_open()) {
         return false;
     }
-    const float share = static_cast<float>(std::clamp(percent, 0, 100)) / 100;
+    const float share = static_cast<float>(std::clamp(percent, 0, kDonePercent)) / kDonePercent;
     const SDL_FRect frame{kBarLeft, kBarTop, kBarWidth, kBarHeight};
     const SDL_FRect fill{kBarLeft, kBarTop, kBarWidth * share, kBarHeight};
-    SDL_SetRenderDrawColor(g_renderer, 0x10, 0x10, 0x14, SDL_ALPHA_OPAQUE);
+    use_color(kBackground);
     SDL_RenderClear(g_renderer);
-    SDL_SetRenderDrawColor(g_renderer, 0x25, 0x63, 0xeb, SDL_ALPHA_OPAQUE);
+    use_color(kAccent);
     SDL_RenderFillRect(g_renderer, &fill);
-    SDL_SetRenderDrawColor(g_renderer, 0xff, 0xff, 0xff, SDL_ALPHA_OPAQUE);
+    use_color(kFrame);
     SDL_RenderRect(g_renderer, &frame);
     SDL_RenderDebugText(g_renderer, kBarLeft, kTextTop, step.c_str());
     SDL_RenderPresent(g_renderer);

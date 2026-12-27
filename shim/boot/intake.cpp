@@ -14,13 +14,16 @@ namespace fs = std::filesystem;
 /** Thrown when the player closes the progress window. */
 struct CancelledByPlayer {};
 
+/** The folder of the data folder that holds the editions. */
+constexpr const char *kPacksFolder = "packs";
+
 /** The folders of one edition: the installed one, the one being built and the one set aside. */
 struct EditionFolders {
     fs::path target, stage, previous;
 
     EditionFolders(const fs::path &root, const std::string &edition)
-        : target(root / "packs" / edition), stage(root / "packs" / (edition + ".stage")),
-          previous(root / "packs" / (edition + ".previous")) {}
+        : target(root / kPacksFolder / edition), stage(root / kPacksFolder / (edition + ".stage")),
+          previous(root / kPacksFolder / (edition + ".previous")) {}
 };
 
 /** Clears what an interrupted intake left. A folder set aside with nothing in its place returns. */
