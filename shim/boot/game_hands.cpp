@@ -29,6 +29,10 @@ constexpr uint32_t kHolder = 188, kHolderMatrix = 192, kGripBits = 196;
 /** From an object: its bone table, and in that the matrices of the head and of the left hand. */
 constexpr uint32_t kObjectBones = 92, kHeadMatrix = 20, kLeftHandMatrix = 24;
 constexpr size_t kLeft = 0, kRight = 1;
+/** The types of a held prop by the grip the guest gives them, and the grip bits of the two hands,
+ *  one of which a side grip needs. */
+constexpr int32_t kSideGrip = 16, kSideGripToo = 32, kDownGrip = 64, kPlainGrip = 1,
+                  kPlainGripToo = 2048, kEitherHandGrip = 3;
 
 /** A gun is turned in full up to 20 degrees from the aim and not at all past 40, by the cosines. */
 constexpr float kFullCosine = 0.93969262f, kNoCosine = 0.76604444f;
@@ -101,16 +105,16 @@ std::optional<Arm> arm_of(const figure::Skeleton &skeleton, size_t end) {
  *  of the hand. Empty for a type that the guest gives no grip. */
 std::optional<MoTechVec3> barrel_of(int32_t type, int32_t grips) {
     switch (type) {
-    case 16:
-    case 32:
-        if ((grips & 3) == 0) {
+    case kSideGrip:
+    case kSideGripToo:
+        if ((grips & kEitherHandGrip) == 0) {
             return {};
         }
         return motech_vec3(1, 0, 0);
-    case 64:
+    case kDownGrip:
         return motech_vec3(0, -1, 0);
-    case 1:
-    case 2048:
+    case kPlainGrip:
+    case kPlainGripToo:
         return motech_vec3(0, 0, 1);
     default:
         return {};
@@ -144,7 +148,8 @@ std::optional<Gun> gun_of(const Posed &posed, uint32_t character, size_t side) {
 std::optional<MoTechVec3> aim_of(uint32_t character, const figure::Affine &place) {
     const auto pitch = peek<float>(character + kAimPitch);
     const auto heading = peek<float>(character + kHeading);
-    if (!pitch || !heading || !std::isfinite(*pitch) || !std::isfinite(*heading)) {
+    const bool unread = !pitch || !heading;
+    if (unread || !std::isfinite(*pitch) || !std::isfinite(*heading)) {
         return {};
     }
     const auto [up, level] = figure::sine_cosine(*pitch);
