@@ -15,19 +15,23 @@ namespace {
 using figure::peek;
 // ---- where the guest keeps a character, the same in all three editions
 constexpr uint32_t kPropCharacter = 352, kCharacterState = 0xa9c, kDeadState = 16;
-constexpr uint32_t kAimPitch = 2968, kHeading = 2972;
+constexpr uint32_t kHeading = 2972;
 /** From a player record: the prop of its character. From a prop: its turn in degrees. */
 constexpr uint32_t kPlayerProp = 384, kPropTurn = 80;
-// ---- the pad: the right stick looks, the left one moves, R1 fires and cross confirms
-constexpr size_t kLookX = 0, kLookY = 1, kMoveX = 2, kMoveY = 3;
+// ---- the pad: the right stick looks, the left one moves, R1 fires and cross confirms. The look
+// stick stays level, since the guest aims the height of a shot by itself.
+constexpr size_t kLookX = 0, kMoveX = 2, kMoveY = 3;
 constexpr uint16_t kFire = 1u << 11, kCross = 1u << 14;
 // ---- how it plays, in meters, degrees and ticks
 constexpr size_t kMostCharacters = 32;
 constexpr uint32_t kForgetTicks = 30, kShownTicks = 6;
-constexpr float kEyes = 1.5f, kChest = 1.1f, kRange = 40.0f, kNear = 5.0f;
-constexpr float kAimYaw = 6.0f, kAimPitchMost = 8.0f, kWalkYaw = 45.0f;
+constexpr float kRange = 40.0f, kNear = 5.0f, kAimYaw = 6.0f, kWalkYaw = 45.0f;
 /** The error that pushes the look stick all the way, and the least push the guest heeds. */
-constexpr float kFullYaw = 45.0f, kFullPitch = 40.0f, kLeastPush = 0.3f, kOnTarget = 1.0f;
+constexpr float kFullYaw = 45.0f, kLeastPush = 0.3f, kOnTarget = 1.0f;
+/** A player who neither moved nor turned this long is taken for dead. The guest keeps no flag of
+ *  that which the host knows, and a press of fire and cross brings the player back. */
+constexpr uint32_t kFrozenTicks = 120;
+constexpr float kFrozenStep = 0.02f, kFrozenTurn = 0.2f;
 /** The trigger is let go between shots, which single shot weapons need. */
 constexpr uint32_t kShotPeriod = 12, kShotHeld = 8, kRevivePeriod = 60, kReviveHeld = 6;
 /** A walk that gains less than this in one window is stuck, and then it steps aside. */
@@ -44,8 +48,8 @@ struct Stand {
     MoTechVec3 at{};
     bool shown = false, dead = false;
 };
-/** One look axis: the push of the last tick, the angle it was read at, and how the angle has
- *  followed the pushes so far. It starts from a right or an up push turning the angle down. */
+/** The look stick: the push of the last tick, the heading it was read at, and how the heading has
+ *  followed the pushes so far. It starts from a right push turning the heading down. */
 struct Look {
     float push = 0, angle = 0, follows = -1.0f;
 };
@@ -56,7 +60,10 @@ struct State {
     uint32_t tick = 0, pushed = 0, aside = 0, shots = 0;
     float side = 1.0f;
     MoTechVec3 mark{};
-    Look yaw{}, pitch{};
+    Look yaw{};
+    uint32_t frozen = 0;
+    float facing = 0;
+    MoTechVec3 stood{};
     PlayerPointer player = nullptr;
 };
 State g_state;
@@ -100,20 +107,20 @@ uint8_t stick(float push) {
 }
 
 /** The push that closes an angle error, none once it is closed. */
-float push_for(float error, float full) {
+float push_for(float error) {
     if (std::fabs(error) < kOnTarget) {
         return 0;
     }
-    const float push = std::clamp(std::fabs(error) / full, kLeastPush, 1.0f);
+    const float push = std::clamp(std::fabs(error) / kFullYaw, kLeastPush, 1.0f);
     return std::copysign(push, error);
 }
 
-/** Gives the push that closes the error of one look axis, and learns from the last push which
+/** Gives the push that closes the error of the heading, and learns from the last push which
  *  way the angle follows it. */
-float look(Look &axis, float angle, float error, float full) {
+float look(Look &axis, float angle, float error) {
     axis.follows += std::remainder(angle - axis.angle, kTurn) * axis.push;
     axis.angle = angle;
-    axis.push = std::copysign(1.0f, axis.follows) * push_for(error, full);
+    axis.push = std::copysign(1.0f, axis.follows) * push_for(error);
     return axis.push;
 }
 
@@ -151,17 +158,12 @@ void walk_to(PadInput &pad, const Stand &self, const Stand &target, float yaw_er
 /** Aims at a target, walks to it and fires when it is shown and on the sight. */
 void hunt(PadInput &pad, const Stand &self, const Stand &target) {
     const float heading = peek<float>(self.character + kHeading).value_or(0);
-    const float pitch = peek<float>(self.character + kAimPitch).value_or(0);
     const float east = target.at.x - self.at.x, north = target.at.z - self.at.z;
     const float range = std::hypot(east, north);
-    const float rise = target.at.y + kChest - (self.at.y + kEyes);
     const float yaw_error = std::remainder(std::atan2(east, north) * kDegrees - heading, kTurn);
-    const float pitch_error = std::remainder(std::atan2(rise, range) * kDegrees - pitch, kTurn);
-    pad.axes[kLookX] = stick(look(g_state.yaw, heading, yaw_error, kFullYaw));
-    pad.axes[kLookY] = stick(look(g_state.pitch, pitch, pitch_error, kFullPitch));
+    pad.axes[kLookX] = stick(look(g_state.yaw, heading, yaw_error));
     walk_to(pad, self, target, yaw_error);
-    const bool sighted = std::fabs(yaw_error) <= kAimYaw && std::fabs(pitch_error) <= kAimPitchMost;
-    const bool fire = target.shown && sighted && range <= kRange;
+    const bool fire = target.shown && std::fabs(yaw_error) <= kAimYaw && range <= kRange;
     if (fire && g_state.tick % kShotPeriod < kShotHeld) {
         pad.buttons = static_cast<uint16_t>(pad.buttons | kFire);
         ++g_state.shots;
@@ -169,13 +171,13 @@ void hunt(PadInput &pad, const Stand &self, const Stand &target) {
     if (g_state.tick % kReportTicks == 0) {
         const float turn = peek<float>(self.prop + kPropTurn).value_or(0);
         dfs_write_text(stderr,
-                       "botplayer: at %.1f %.1f %.1f heading %.0f turn %.0f pitch %.0f target "
-                       "%.1f m yaw error %.0f shown %d fire ticks %u\n",
+                       "botplayer: at %.1f %.1f %.1f heading %.0f turn %.0f target %.1f m yaw "
+                       "error %.0f shown %d fire ticks %u frozen %u\n",
                        static_cast<double>(self.at.x), static_cast<double>(self.at.y),
                        static_cast<double>(self.at.z), static_cast<double>(heading),
-                       static_cast<double>(turn), static_cast<double>(pitch),
-                       static_cast<double>(range), static_cast<double>(yaw_error),
-                       target.shown ? 1 : 0, g_state.shots);
+                       static_cast<double>(turn), static_cast<double>(range),
+                       static_cast<double>(yaw_error), target.shown ? 1 : 0, g_state.shots,
+                       g_state.frozen);
     }
 }
 
@@ -207,6 +209,19 @@ Others find_others(const Stand &self) {
         }
     }
     return others;
+}
+
+/** Presses fire and cross now and then while player one neither moves nor turns. */
+void revive(PadInput &pad, const Stand &self) {
+    const float facing = peek<float>(self.character + kHeading).value_or(0);
+    const bool still = level_distance(self.at, g_state.stood) < kFrozenStep &&
+                       std::fabs(facing - g_state.facing) < kFrozenTurn;
+    g_state.frozen = still ? g_state.frozen + 1 : 0;
+    g_state.stood = self.at;
+    g_state.facing = facing;
+    if (g_state.frozen >= kFrozenTicks && g_state.tick % kRevivePeriod < kReviveHeld) {
+        pad.buttons = static_cast<uint16_t>(pad.buttons | kFire | kCross);
+    }
 }
 
 /** Ages what was heard by one tick. */
@@ -263,14 +278,9 @@ void drive(PadInput &pad) {
         return;
     }
     pad = PadInput{};
-    if (self->dead) {
-        if (g_state.tick % kRevivePeriod < kReviveHeld) {
-            pad.buttons = static_cast<uint16_t>(kFire | kCross);
-        }
-        return;
-    }
     if (others.target) {
         hunt(pad, *self, *others.target);
     }
+    revive(pad, *self);
 }
 } // namespace dfs::botplayer

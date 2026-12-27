@@ -14,7 +14,7 @@ namespace botplayer = dfs::botplayer;
 constexpr U kSelf = 0x100000, kEnemy = 0x102000, kSelfProp = 0x110000, kEnemyProp = 0x111000;
 constexpr U kPointer = 0x120000, kPlayer = 0x121000;
 constexpr U kMemory = 0x200000;
-constexpr uint16_t kFire = 1u << 11;
+constexpr uint16_t kFire = 1u << 11, kCross = 1u << 14;
 
 U player_pointer() {
     return kPointer;
@@ -45,7 +45,6 @@ PadInput tick(bool enemy_shown) {
 /** It fires at a shown enemy straight ahead and walks to one that is far. */
 void fires_ahead() {
     stand(kEnemy, kEnemyProp, 0, 10);
-    put(kSelf + 2968, -2.0f); // the chest of an enemy at this range is a little below the eyes
     botplayer::start(player_pointer);
     const PadInput pad = tick(true);
     CHECK((pad.buttons & kFire) != 0);
@@ -71,6 +70,24 @@ void holds_without_sight() {
     put(kEnemy + 0xa9c, U{16});
     const PadInput pad = tick(true);
     CHECK(pad.buttons == 0 && pad.axes[3] == kStickCenterByte);
+}
+
+/** A player who stays frozen gets fire and cross pressed, and a moving one does not. */
+void revives_the_frozen() {
+    stand(kEnemy, kEnemyProp, 10, 0);
+    botplayer::start(player_pointer);
+    int presses = 0;
+    for (int i = 0; i < 100; ++i) {
+        presses += (tick(true).buttons & kCross) != 0;
+    }
+    CHECK(presses == 0);
+    for (int i = 0; i < 200; ++i) {
+        presses += (tick(true).buttons & kCross) != 0;
+    }
+    CHECK(presses > 0);
+    put(kSelfProp + 48, 1.0f);
+    CHECK((tick(true).buttons & kCross) == 0);
+    put(kSelfProp + 48, 0.0f);
 }
 
 /** A menu, where one preview character or none is heard, keeps the pad it had. So does a stopped
@@ -100,6 +117,7 @@ int main() {
     fires_ahead();
     turns_to_the_side();
     holds_without_sight();
+    revives_the_frozen();
     leaves_menus_alone();
     return test_finish();
 }
