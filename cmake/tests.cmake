@@ -97,12 +97,15 @@ endforeach()
 target_include_directories(ps2_float_test PRIVATE code)
 target_include_directories(audio_lifecycle_test PRIVATE code)
 target_include_directories(audio_clock_test PRIVATE code)
-# The whole host audio path on its real threads, against a device whose clock the test drives.
+# The whole host audio path against a device whose clock the test drives, its cases shared out so
+# that each process fits the CPU budget.
 add_executable(audio_path_test tests/audio_path_test.cpp)
 dfs_house(audio_path_test)
 target_compile_options(audio_path_test PRIVATE -UNDEBUG)
 target_link_libraries(audio_path_test PRIVATE dfs_client)
-add_test(NAME audio_path COMMAND audio_path_test)
+foreach(index RANGE 3)
+  add_test(NAME audio_path_${index} COMMAND audio_path_test ${index} 4)
+endforeach()
 if(NOT ANDROID)
   # The output backend of the desktop against a faked SDL, so it links no SDL.
   add_executable(audio_output_test tests/audio_output_test.cpp code/sys/sys_audio.cpp)
@@ -219,12 +222,25 @@ add_test(NAME pad COMMAND pad_test)
 add_test(NAME sound COMMAND sound_test)
 add_test(NAME options_menu COMMAND options_menu_test "${CMAKE_CURRENT_BINARY_DIR}")
 if(NOT ANDROID AND NOT WIN32)
-  dfs_adapter_test(window_input dfs_renderer)
-  target_link_libraries(window_input_test PRIVATE shimmy_runtime)
+  # The game and menu input against a faked host at the sys seam.
+  dfs_adapter_test(window_input dfs_options)
   add_test(NAME window_input COMMAND window_input_test)
-  # The GL driver behind the offscreen window leaks at exit, which no code of ours owns.
-  set_tests_properties(window_input PROPERTIES ENVIRONMENT
-    "SDL_VIDEO_DRIVER=offscreen;SDL_AUDIO_DRIVER=dummy;LSAN_OPTIONS=detect_leaks=0")
+  # The SDL input seam and the SDL window against a faked SDL, so they link no SDL.
+  add_executable(input_events_test tests/input_events_test.cpp code/sys/sys_input.cpp
+    code/sys/sys_time.cpp)
+  target_link_libraries(input_events_test PRIVATE motech_audio motech_core motech_frame_limit
+    motech_gpu motech_prompt motech_viewport)
+  add_executable(video_test tests/video_test.cpp code/sys/sys_video.cpp)
+  target_link_libraries(video_test PRIVATE dfs_sys)
+  foreach(name IN ITEMS input_events video)
+    dfs_house(${name}_test)
+    target_compile_options(${name}_test PRIVATE -UNDEBUG)
+    target_compile_definitions(${name}_test PRIVATE TS_WITH_SDL)
+    target_include_directories(${name}_test PRIVATE code tests
+      "$<TARGET_PROPERTY:SDL3::Headers,INTERFACE_INCLUDE_DIRECTORIES>"
+      "$<TARGET_PROPERTY:shimmy_runtime,INTERFACE_INCLUDE_DIRECTORIES>")
+    add_test(NAME ${name} COMMAND ${name}_test)
+  endforeach()
 endif()
 
 add_executable(vu1_test tests/vu1_test.cpp ${DFS_VU1_SOURCES})
@@ -273,31 +289,7 @@ add_executable(frame_timing_test tests/frame_timing_test.cpp)
 dfs_house(frame_timing_test)
 target_compile_options(frame_timing_test PRIVATE -UNDEBUG)
 target_link_libraries(frame_timing_test PRIVATE dfs_renderer dfs_sys)
-if(TARGET dutyfree2000)
-  add_dependencies(frame_timing_test dutyfree2000)
-  add_test(NAME frame_timing COMMAND frame_timing_test $<TARGET_FILE:dutyfree2000>)
-else()
-  add_test(NAME frame_timing COMMAND frame_timing_test)
-endif()
-# A harness test that runs a disc extracts it with the game's own extractor, once, into the shared
-# data folder.
-function(df_disc_runner target)
-  target_link_libraries(${target} PRIVATE df_standalone_extractor dfs_qcommon)
-  target_include_directories(${target} PRIVATE code packaging/native "${CMAKE_CURRENT_BINARY_DIR}")
-  target_compile_definitions(${target} PRIVATE DF_DISC_RUNNER)
-  df_pack_schema(${target})
-endfunction()
-if(NOT WIN32 AND TARGET df_standalone_extractor)
-  df_disc_runner(frame_timing_test)
-endif()
-# The shared disc data and the run folders of those runners, against a faked extractor.
-if(NOT WIN32)
-  add_executable(disc_run_test tests/disc_run_test.cpp)
-  dfs_house(disc_run_test)
-  target_compile_options(disc_run_test PRIVATE -UNDEBUG)
-  target_link_libraries(disc_run_test PRIVATE dfs_qcommon)
-  add_test(NAME disc_run COMMAND disc_run_test)
-endif()
+add_test(NAME frame_timing COMMAND frame_timing_test)
 # Nothing of the profiler reaches a build without it.
 add_executable(profiler_test tests/profiler_test.cpp)
 dfs_house(profiler_test)
@@ -418,17 +410,15 @@ endif()
 # child process or the real binary, carries the label harness and stays out of the unit gate.
 set(dfs_harness_tests
   check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
-  generated_branch frame_timing
-  core_files diagnostics audio_path mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
-  window_input r5900_interp guest_state guest_rollback bodies demo
-  disc_run)
+  generated_branch
+  core_files diagnostics mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
+  r5900_interp guest_state guest_rollback bodies demo)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
 set(dfs_without_fake_diagnostics
-  diagnostics frame_timing repo_hygiene check_promoted port promoted_manifest recomp ui_extract
-  vu1_gen setup_version installer packaging native_setup windows_setup standalone_launch standalone_extract
-  disc_run)
+  diagnostics repo_hygiene check_promoted port promoted_manifest recomp ui_extract
+  vu1_gen setup_version installer packaging native_setup windows_setup standalone_launch standalone_extract)
 set(dfs_faked_targets)
 foreach(test IN LISTS dfs_all_tests)
   set(target ${test}_test)

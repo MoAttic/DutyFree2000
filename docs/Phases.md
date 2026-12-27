@@ -16,8 +16,8 @@ Phases 3 and 4 move off PS2 hardware shims in vertical slices, each proven by te
 
 The `diag_telemetry_fields` option ends a run after N fields. It prints one `telemetry:` line for the first 600 fields
 and one for the steady state. Each line holds the worst, p99 and p50 of CPU time, render time, frame interval and GPU
-time. It also counts hitches above 1.5 field periods and catch up bursts. A last line counts audio underruns. `frame_timing_test` runs it on the disc in `DF_DISC_PATH`, with
-`DF_FRAMESTATS_FIELDS` for the length and `DF_TELEMETRY_OUT` for the lines.
+time. It also counts hitches above 1.5 field periods and catch up bursts. A last line counts audio underruns.
+`frame_timing_test` proves the report on fake clocks and no test boots a disc.
 
 ## Phase 3: native renderer, world and UI
 

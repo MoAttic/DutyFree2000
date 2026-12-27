@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The harness frame time floors: a checked in ceiling per scenario for the startup window and the
-// steady state. A run that goes above a ceiling fails frame_timing_test. Ceilings only move down:
+// The frame time floors: a checked in ceiling per scenario for the startup window and the steady
+// state. A run that goes above a ceiling fails frame_timing_test. Ceilings only move down:
 // lower one when a run proves a better number, never raise one to hide a regression. Pure data and
 // comparisons, nothing here touches a device.
 #pragma once
@@ -31,11 +31,9 @@ enum FloorBreach : uint32_t {
 
 inline constexpr uint64_t kMs = 1'000'000;
 
-// boot_realtime is the disc boot with windowless video and dummy audio. The two synthetic scenarios
-// drive the fake clock of frame_timing_test, so their ceilings sit just over the modelled wake
-// jitter and present cost.
+// The scenarios drive the fake clock of frame_timing_test, so their ceilings sit just over the
+// modelled wake jitter and present cost.
 inline constexpr ScenarioFloors kHarnessFloors[] = {
-    {"boot_realtime", {40 * kMs, 20 * kMs, 20, 10}, {40 * kMs, 20 * kMs, 20, 10}},
     {"synthetic_cap60", {22 * kMs, 22 * kMs, 0, 0}, {22 * kMs, 22 * kMs, 0, 0}},
     {"synthetic_stall250", {300 * kMs, 22 * kMs, 2, 0}, {22 * kMs, 22 * kMs, 0, 0}},
 };

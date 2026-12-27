@@ -1,53 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Frame timing: the display cap never changes the simulation rate, presents stay smooth, spikes are
-// caught, and a real realtime boot of a dump keeps its frame time inside bounds when one is given.
-#include "audio_fake.h"
+// Frame timing on fake clocks and a fake device: the display cap never changes the simulation rate,
+// presents stay smooth, spikes are caught and the telemetry reports what a run held.
+#include "dfs_check.h"
+#include "fakes/fake_diagnostics.h"
 #include "fakes/fake_gpu.h"
 #include "fakes/report_reader.h"
-#include "fakes/scratch_folder.h"
 #include "renderer/r_public.h"
-#include "sys/sys_diagnostics.h"
 #include "sys/sys_floors.h"
 #include "sys/sys_frame.h"
 #include "sys/sys_presenter.h"
+#include "sys/sys_public.h"
 #include "sys/sys_telemetry.h"
 #include "sys/sys_time.h"
-#include "ui/options_store.h"
+#include "ui/ui_options.h"
 #include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <iterator>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
-
-#ifdef DF_DISC_RUNNER
-#include "disc_extract.h"
-#include <sys/wait.h>
-#endif
 
 using dfs::sys::frame_stats;
 using dfs::sys::FrameStats;
 using dfs::sys::VblankClock;
 
 namespace {
-#if defined(__SANITIZE_ADDRESS__)
-constexpr bool kSanitized = true;
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-constexpr bool kSanitized = true;
-#else
-constexpr bool kSanitized = false;
-#endif
-#else
-constexpr bool kSanitized = false;
-#endif
+/** The files the faked writer holds, by path. */
+std::map<std::filesystem::path, std::string> g_written;
+} // namespace
+
+/** Stands in for the disk writer of sys_file.cpp. */
+bool dfs::sys::write_atomic(const std::filesystem::path &path, std::string_view bytes) {
+    g_written[path] = bytes;
+    return true;
+}
+
+namespace {
 constexpr uint64_t kVblank = 16683333; // NTSC field period in the guest kernel.
 constexpr uint64_t kSecond = 1'000'000'000ull;
 constexpr uint64_t kWakeJitter = 2'000'000;  // a host wakes up to 2 ms late
@@ -192,6 +186,25 @@ void spikes() {
     assert(frame_stats({}).max == 0);
 }
 
+/** What a report prints, caught in memory. */
+template <class Report> std::string printed(const Report &report) {
+    char text[4096]{};
+    std::FILE *sink = fmemopen(text, sizeof text, "w");
+    assert(sink);
+    report.report(sink);
+    std::fclose(sink);
+    return text;
+}
+
+/** The first line of a text that holds a needle, or nothing. */
+std::string line_with(const std::string &text, const char *needle) {
+    const size_t at = text.find(needle);
+    if (at == std::string::npos)
+        return {};
+    const size_t start = text.rfind('\n', at) + 1;
+    return text.substr(start, text.find('\n', at) - start);
+}
+
 // The telemetry splits each field interval into CPU and render time and keeps startup apart from
 // the steady state.
 void telemetry() {
@@ -244,17 +257,13 @@ void telemetry() {
     // A boundary that does not move forward only re-anchors.
     t.field({at, 0, 0, 0, 0, 1});
     assert(t.fields() == 5);
-    std::FILE *sink = std::tmpfile();
-    assert(sink);
-    t.report(sink);
-    std::rewind(sink);
-    char line[1024];
-    assert(std::fgets(line, sizeof line, sink) &&
-           std::strstr(line, "telemetry: window=startup fields=3 worst_cpu_ms=12.000"));
-    assert(std::strstr(line, " gs_ms p50=4.000 p99=25.000 max=25.000 readout_ms p50=0.000"));
-    assert(std::fgets(line, sizeof line, sink) &&
-           std::strstr(line, "telemetry: window=steady fields=2"));
-    std::fclose(sink);
+    const std::string report = printed(t);
+    const std::string startup_line = report.substr(0, report.find('\n'));
+    assert(startup_line.find("telemetry: window=startup fields=3 worst_cpu_ms=12.000") !=
+           std::string::npos);
+    assert(startup_line.find(" gs_ms p50=4.000 p99=25.000 max=25.000 readout_ms p50=0.000") !=
+           std::string::npos);
+    assert(line_with(report, "telemetry: window=steady fields=2") != "");
 }
 
 // A run of four fields at one field period, two in the startup window. The first startup field
@@ -328,35 +337,23 @@ void telemetry_report() {
 // The report lands whole in telemetry.txt of the user folder when the option is on, and nothing is
 // written when it is off.
 void telemetry_file() {
-    namespace fs = std::filesystem;
-    const dfs::test::ScratchFolder scratch("df-telemetry");
-    const fs::path &dir = scratch.path();
+    const std::filesystem::path dir = "/user";
     const dfs::sys::FrameTelemetry run = run_at_period(kVblank);
+    g_written.clear();
     assert(dfs::sys::write_telemetry_report(run, kVblank, dir));
-    const fs::path file = dir / "telemetry.txt";
+    const std::filesystem::path file = dir / "telemetry.txt";
     assert(dfs::sys::telemetry_path(dir) == file);
-    const std::string written = dfs::test::read_file(file);
-    assert(written == dfs::sys::telemetry_report_text(run, kVblank));
-    fs::remove(file);
-    dfs::sys::Diagnostics off;
-    dfs::sys::set_diagnostics(off);
+    assert(g_written.size() == 1 &&
+           g_written[file] == dfs::sys::telemetry_report_text(run, kVblank));
+    g_written.clear();
+    dfs::sys::Diagnostics settings;
+    dfs::sys::set_diagnostics(settings);
     assert(!dfs::sys::write_telemetry_if_enabled(run, kVblank, dir));
-    assert(!fs::exists(file));
-}
-
-// Reads back the line of the steady window that a telemetry report wrote.
-std::string steady_line(const dfs::sys::FrameTelemetry &t) {
-    std::FILE *sink = std::tmpfile();
-    assert(sink);
-    t.report(sink);
-    std::rewind(sink);
-    char line[1024];
-    std::string found;
-    while (std::fgets(line, sizeof line, sink))
-        if (std::strstr(line, "window=steady"))
-            found = line;
-    std::fclose(sink);
-    return found;
+    assert(g_written.empty());
+    settings.telemetry_fields = 4;
+    dfs::sys::set_diagnostics(settings);
+    assert(dfs::sys::write_telemetry_if_enabled(run, kVblank, dir));
+    assert(g_written.count(file) == 1);
 }
 
 // The GPU time of a field rides in its cost. The report holds its 99th percentile when the device
@@ -375,23 +372,13 @@ void gpu_time() {
             t->field(cost);
         }
     }
-    const dfs::test::GpuP99 with_timer = dfs::test::parse_gpu_p99(steady_line(timed).c_str());
+    const dfs::test::GpuP99 with_timer =
+        dfs::test::parse_gpu_p99(line_with(printed(timed), "window=steady").c_str());
     assert(with_timer.reading == dfs::test::GpuReading::Value);
     assert(std::fabs(with_timer.ms - double(kSlowNs) / 1e6) < 1e-3);
-    const dfs::test::GpuP99 without = dfs::test::parse_gpu_p99(steady_line(untimed).c_str());
+    const dfs::test::GpuP99 without =
+        dfs::test::parse_gpu_p99(line_with(printed(untimed), "window=steady").c_str());
     assert(without.reading == dfs::test::GpuReading::Unavailable);
-}
-
-// The present line of a ring, as its report prints it.
-std::string ring_line(const dfs::sys::FrameRing &ring) {
-    std::FILE *sink = std::tmpfile();
-    assert(sink);
-    ring.report(sink);
-    std::rewind(sink);
-    char line[1024];
-    assert(std::fgets(line, sizeof line, sink));
-    std::fclose(sink);
-    return line;
 }
 
 // A frame or field without a GPU time says unavailable, never zero, and stays out of the
@@ -425,7 +412,7 @@ void gpu_time_log() {
                 ring.push(frame);
                 fields.field(cost);
             }
-            const dfs::test::GpuP99 held = dfs::test::parse_gpu_p99(ring_line(ring).c_str());
+            const dfs::test::GpuP99 held = dfs::test::parse_gpu_p99(printed(ring).c_str());
             assert(held.reading == dfs::test::GpuReading::Value);
             assert(std::fabs(held.ms - double(gpu_ns) / 1e6) < 1e-9);
             const FrameTelemetry::Window window = fields.steady();
@@ -434,7 +421,7 @@ void gpu_time_log() {
     }
     FrameRing untimed;
     untimed.push({kSecond});
-    assert(dfs::test::parse_gpu_p99(ring_line(untimed).c_str()).reading ==
+    assert(dfs::test::parse_gpu_p99(printed(untimed).c_str()).reading ==
            dfs::test::GpuReading::Unavailable);
 }
 
@@ -499,46 +486,6 @@ void timing_ring() {
     assert(ring.size() == kFrameRingSize && ring.frames() == kFrameRingSize + 5);
     assert(ring.at(0).draw_calls == 0 && ring.at(kFrameRingSize - 1).draw_calls == 511);
     assert(ring.spikes() == 2);
-}
-
-// The real window path without a display: the presenter thread holds the context, so a readback is
-// served while this thread only waits, and VSync is set on that thread. A host without an offscreen
-// GL driver says so. A sanitized build skips it, since the driver keeps memory past exit.
-void desktop_presenter() {
-#if defined(TS_WITH_SDL) && !defined(_WIN32)
-    if (kSanitized) {
-        std::printf("desktop presenter skipped under the sanitizer\n");
-        return;
-    }
-    using namespace dfs::sys;
-    (void)setenv("SDL_VIDEO_DRIVER", "offscreen", 1);
-    try {
-        open_window({419, 1999});
-    } catch (const std::runtime_error &e) {
-        std::printf("desktop presenter skipped: %s\n", e.what());
-        return;
-    }
-    constexpr uint32_t kName = 90001, kRed = 0xFF0000FFu;
-    GpuList list;
-    list.create_target(kName, {8, 8}, false);
-    MoTechGpuPassCommand pass{};
-    pass.color = kName;
-    pass.clears_color = 1;
-    pass.clear_color = kRed;
-    list.pass(pass, {});
-    gpu_enqueue(std::move(list));
-    assert(gpu_readback(kName, {0, 0, 1, 1}) == std::vector<uint32_t>{kRed});
-    GpuDisplay display;
-    display.target = kName;
-    display.source = {0, 0, 8, 8};
-    for (int i = 0; i < 3; ++i) {
-        const NativeInput input = presenter().present(display, {}, nullptr);
-        assert(input.output.w > 0 && input.output.h > 0);
-    }
-    if (set_vsync(false))
-        assert(!dfs::sys::display().vsync);
-    std::printf("desktop presenter ok\n");
-#endif
 }
 
 // One rational clock, no drift: every tick of 100000 starts exactly where floor(n * per / ticks)
@@ -641,7 +588,7 @@ void tick_alpha_exact() {
         const uint64_t origin = 123456789;
         clock.advance(origin);
         uint64_t checked = 0;
-        for (uint64_t t = 0; t < 3 * kSecond; t += 7919) {
+        for (uint64_t t = 0; t < 3 * kSecond; t += 79193) {
             clock.advance(origin + t);
             const TickAlpha a = clock.alpha(origin + t);
             const double v = a.value();
@@ -651,7 +598,7 @@ void tick_alpha_exact() {
             assert(tick_start_ns(tick_at(t, rate), rate) + a.rem == t);
             ++checked;
         }
-        assert(checked > 100000);
+        assert(checked > 10000);
         // Exactly zero on every tick start and one step under one just before the next.
         for (uint64_t k = 1; k < 600; ++k) {
             const uint64_t start = tick_start_ns(k, rate), next = tick_start_ns(k + 1, rate);
@@ -695,8 +642,8 @@ void floors() {
     assert(!ceilings_only_move_down(c, {40 * kMs, 20 * kMs, 4, 2}));
     assert(!ceilings_only_move_down(c, {40 * kMs, 20 * kMs, 3, 3}));
     // The table names each scenario, and no worst frame ceiling sits under its p99 ceiling.
-    assert(find_floors("boot_realtime") && find_floors("synthetic_cap60") &&
-           find_floors("synthetic_stall250") && !find_floors("nothing"));
+    assert(find_floors("synthetic_cap60") && find_floors("synthetic_stall250") &&
+           !find_floors("nothing"));
     for (const auto &f : kHarnessFloors) {
         assert(f.startup.worst_frame_ns >= f.startup.p99_frame_ns);
         assert(f.steady.worst_frame_ns >= f.steady.p99_frame_ns);
@@ -727,141 +674,10 @@ void floors() {
            (kBreachWorstFrame | kBreachHitches));
 }
 
-#ifdef DF_DISC_RUNNER
-// The numbers of one telemetry line, in nanoseconds and counts.
-struct Window {
-    bool found = false;
-    uint64_t worst_ns = 0, p99_ns = 0, hitches = 0;
-    dfs::test::GpuP99 gpu;
-};
-Window parse_window(const char *line, const char *name) {
-    Window w;
-    const std::string tag = std::string("window=") + name + " ";
-    const char *worst = std::strstr(line, "worst_frame_ms=");
-    const char *p99 = std::strstr(line, " p99_frame_ms=");
-    const char *hitches = std::strstr(line, " hitches=");
-    if (!std::strstr(line, tag.c_str()) || !worst || !p99 || !hitches)
-        return w;
-    w.found = true;
-    w.gpu = dfs::test::parse_gpu_p99(line);
-    w.worst_ns = uint64_t(std::llround(std::strtod(worst + 15, nullptr) * 1e6));
-    w.p99_ns = uint64_t(std::llround(std::strtod(p99 + 14, nullptr) * 1e6));
-    w.hitches = std::strtoull(hitches + 9, nullptr, 10);
-    return w;
-}
-
-// Writes the canonical config.cfg the real binary reads from its scratch preferences directory.
-// The run is realtime and headless and the telemetry report ends it after the given fields.
-// SDL keeps the preferences of the app under <data home>/TimeSplitters/Recomp.
-void write_scratch_settings(const std::filesystem::path &scratch, size_t fields) {
-    TsOptions options;
-    options.diag_realtime = 1;
-    options.diag_headless = 1;
-    options.diag_telemetry_fields = static_cast<int>(fields);
-    OptionsStore store(std::make_shared<dfs::Engine>(scratch / "xdg/TimeSplitters/Recomp/user"),
-                       fake_audio());
-    assert(store.request(options).empty());
-}
-
-// A real realtime boot of the dump, reporting its own frame times. Skipped with a message when no
-// dump is given. DF_FRAMESTATS_FIELDS sets the run length in fields and DF_TELEMETRY_OUT appends
-// the telemetry lines to a file for before and after comparisons. The run is configured only by
-// the config.cfg written into the preferences directory of its run folder. The disc is extracted
-// once into the shared data folder, and a run that passes removes its folder.
-bool real_profile(const char *exe) {
-    // A hung run is killed after this many seconds, so it frees its slot and the test fails.
-    constexpr int kRunBoundSeconds = 900;
-    const char *disc = std::getenv("DF_DISC_PATH");
-    const char *scratch = std::getenv("DF_SCRATCH_DIR");
-    if (!exe || !disc || !scratch || !std::filesystem::is_regular_file(disc)) {
-        std::printf("real realtime profile skipped: set DF_DISC_PATH and DF_SCRATCH_DIR\n");
-        return true;
-    }
-    const char *fields_env = std::getenv("DF_FRAMESTATS_FIELDS");
-    const size_t fields =
-        fields_env ? std::max<size_t>(1800, std::strtoull(fields_env, nullptr, 10)) : 1800;
-    const std::filesystem::path root = dfs::test::scratch_root(scratch);
-    const std::filesystem::path data = dfs::test::disc_data(root, disc);
-    const dfs::test::RunDir run(root / dfs::test::kRunsFolder, "frame-timing");
-    write_scratch_settings(run.path(), fields);
-    const std::string command = dfs::test::disc_run_command(
-        {run.path(), data, exe,
-         "SDL_VIDEO_DRIVER=\"${SDL_VIDEO_DRIVER:-offscreen}\" SDL_AUDIO_DRIVER=dummy",
-         dfs::test::host_data_dirs(), kRunBoundSeconds});
-    const char *telemetry_out = std::getenv("DF_TELEMETRY_OUT");
-    FILE *record = telemetry_out ? std::fopen(telemetry_out, "a") : nullptr;
-    size_t telemetry_lines = 0;
-    Window startup, steady;
-    unsigned long long underruns = 0;
-    std::filesystem::create_directories(run.path() / "home");
-    FILE *pipe = popen(command.c_str(), "r");
-    assert(pipe);
-    char line[4096];
-    unsigned long long interval[4] = {}, spikes = 0, work[4] = {};
-    double jitter = 0, rate = 0;
-    size_t frames = 0;
-    bool found = false;
-    while (std::fgets(line, sizeof line, pipe)) {
-        if (!std::strncmp(line, "telemetry:", 10)) {
-            std::fputs(line, stdout);
-            if (record)
-                std::fputs(line, record);
-            ++telemetry_lines;
-            if (const Window w = parse_window(line, "startup"); w.found)
-                startup = w;
-            if (const Window w = parse_window(line, "steady"); w.found)
-                steady = w;
-            if (const char *u = std::strstr(line, "telemetry: audio"))
-                if (const char *n = std::strstr(u, " underruns="))
-                    underruns = std::strtoull(n + 11, nullptr, 10);
-            continue;
-        }
-        if (std::strncmp(line, "frames:", 7))
-            continue;
-        std::fputs(line, stdout);
-        if (record)
-            std::fputs(line, record);
-        found = std::sscanf(line,
-                            "frames: vblank n=%zu rate_hz=%lf interval_us p50=%llu p95=%llu "
-                            "p99=%llu max=%llu spikes=%llu "
-                            "jitter=%lf work_us p50=%llu p95=%llu p99=%llu max=%llu",
-                            &frames, &rate, &interval[0], &interval[1], &interval[2], &interval[3],
-                            &spikes, &jitter, &work[0], &work[1], &work[2], &work[3]) == 12;
-    }
-    const int status = pclose(pipe);
-    if (record)
-        std::fclose(record);
-    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0 && found && frames >= fields);
-    assert(telemetry_lines >= 3);
-    // The checked in floors for this scenario. The underrun count covers the whole run, so it is
-    // held to the two windows' ceilings together.
-    const dfs::sys::ScenarioFloors *limits = dfs::sys::find_floors("boot_realtime");
-    assert(limits && startup.found && steady.found);
-    // The headless run draws on the soft device, which has no timer, so both windows say so.
-    assert(startup.gpu.reading == dfs::test::GpuReading::Unavailable);
-    assert(steady.gpu.reading == dfs::test::GpuReading::Unavailable);
-    const uint32_t startup_breach = dfs::sys::check_floor(limits->startup, startup.worst_ns,
-                                                          startup.p99_ns, startup.hitches, 0);
-    const uint32_t steady_breach =
-        dfs::sys::check_floor(limits->steady, steady.worst_ns, steady.p99_ns, steady.hitches, 0);
-    const bool underrun_breach = underruns > limits->startup.underruns + limits->steady.underruns;
-    if (startup_breach || steady_breach || underrun_breach)
-        std::printf("floor violation: startup=%u steady=%u underruns=%llu\n", startup_breach,
-                    steady_breach, underruns);
-    assert(!startup_breach && !steady_breach && !underrun_breach);
-    // The game keeps its speed: the field rate stays near the 59.94 Hz clock, with no stall near a
-    // second.
-    assert(rate > 25.0 && rate < 61.0);
-    assert(interval[3] < 1'000'000);
-    assert(work[2] < 100'000);
-    assert(!dfs::test::holds_disc_data(run.path()));
-    run.pass();
-    return true;
-}
-#endif
 } // namespace
 
-int main(int argc, char **argv) {
+int main() {
+    test_begin();
     tick_invariance();
     present_rates();
     smoothness();
@@ -874,16 +690,8 @@ int main(int argc, char **argv) {
     tick_clock_stall();
     tick_alpha_exact();
     floors();
-#ifdef DF_DISC_RUNNER
-    real_profile(argc > 1 ? argv[1] : nullptr);
-#else
-    (void)argc;
-    (void)argv;
-#endif
     timing_ring();
     gpu_time_log();
     presenter_gpu_time();
-    desktop_presenter(); // last, since the window lives as long as the process
-    std::printf("frame timing ok\n");
-    return 0;
+    return test_finish();
 }

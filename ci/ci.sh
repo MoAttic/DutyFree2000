@@ -46,7 +46,8 @@ setup_ccache() {
 
 # ---- Game specific steps ----------------------------------------------------
 
-# The tests that link SDL video or the installer window, which a build without windowing packages changes.
+# The host input and frame timing tests. Both fake their host, so this preset proves the build without
+# windowing packages and runs them.
 HEADLESS_TESTS='^(window_input|frame_timing)$'
 
 # Build and run the repository hygiene gate.

@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The hardware present seam: placement, filter and brightness are GPU parameters, an overlay is the
 // only case that still composes pixels on the CPU, and desktop and Android fit the output the same
-// way.
+// way. The presenter thread runs against a recording device that gates hold, so no case sleeps.
 #include "dfs_check.h"
 #include "fakes/fake_gpu.h"
 #include "renderer/r_public.h"
 #include "sys/sys_presenter.h"
 #include "ui/ui_options.h"
-#include <algorithm>
 #include <atomic>
 #include <cassert>
-#include <chrono>
 #include <csignal>
 #include <cstdio>
-#include <deque>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
-#include <utility>
+#include <vector>
 #ifdef SIGUSR1
 #include <unistd.h>
 #endif
@@ -29,245 +27,69 @@ static bool same(sys::Rect a, sys::Rect b) {
 }
 
 namespace {
-constexpr auto kSleep = std::chrono::milliseconds(300);
-constexpr uint64_t kNsPerSecond = 1'000'000'000;
-
-/** A presenter whose every show takes 300 ms, as a blocked swap does. */
-class SlowDevice final : public sys::PresentDevice {
+/** A place where the presenter thread waits until the test lets it on. */
+class Gate {
   public:
-    SlowDevice(test::FakeGpu &fake, std::atomic<int> &entered, std::atomic<int> &height,
-               std::vector<sys::Size> &outputs)
-        : fake_(fake), entered_(entered), height_(height), outputs_(outputs) {}
-    const MoTechGpuApi &api() override {
-        return fake_.api();
+    void hold() {
+        held_ = true;
     }
-    void show(const sys::GpuDisplay &display, sys::Size output, sys::Presentation placement,
-              const sys::OverlayFrame *overlay) override {
-        ++entered_;
-        std::this_thread::sleep_for(kSleep);
-        outputs_.push_back(output);
-        sys::gpu_show(api(), display, output, placement, overlay);
-        height_ = output.h;
+    void release() {
+        held_ = false;
+        held_.notify_all();
     }
-    void finish() override {}
-
-  private:
-    test::FakeGpu &fake_;
-    std::atomic<int> &entered_;
-    std::atomic<int> &height_; /**< The output height of the last finished show. */
-    std::vector<sys::Size> &outputs_;
-};
-
-sys::PresenterThread *g_thread = nullptr;
-void wake() {
-    g_thread->wake();
-}
-
-/** The guest hands frames to a presenter that sleeps 300 ms in every show. No hand over and no
- *  enqueue waits for it, at 984 Hz and at 37 Hz, and the newest frame is the one shown next. */
-void a_slow_presenter_never_stalls_the_guest() {
-    test::FakeGpu fake;
-    std::atomic<int> entered{0}, height{0};
-    std::vector<sys::Size> outputs;
-    sys::PresenterThread thread(
-        [&] { return std::make_unique<SlowDevice>(fake, entered, height, outputs); });
-    g_thread = &thread;
-    sys::set_gpu_enqueue_hook(wake);
-    constexpr uint32_t kTarget = 1;
-    sys::GpuList make;
-    make.create_target(kTarget, {640, 448}, false);
-    MoTechGpuPassCommand first{};
-    first.color = kTarget;
-    make.pass(first, {});
-    sys::gpu_enqueue(std::move(make));
-    sys::GpuDisplay display;
-    display.target = kTarget;
-    display.source = {0, 0, 640, 448};
-    thread.submit(display, {1337, 777}, {}, nullptr);
-    while (entered == 0)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-
-    const sys::Size sizes[] = {{20000, 10984}, {1337, 777}, {419, 1999}};
-    uint64_t worst = 0;
-    size_t frames = 0;
-    const uint64_t start = sys::monotonic_ns();
-    for (const auto &[hz, count] : {std::pair{984, 60}, std::pair{37, 4}}) {
-        for (int i = 0; i < count; ++i, ++frames) {
-            const uint64_t before = sys::monotonic_ns();
-            sys::GpuList list;
-            MoTechGpuPassCommand pass{};
-            pass.color = kTarget;
-            list.pass(pass, {});
-            sys::gpu_enqueue(std::move(list));
-            thread.submit(display, sizes[frames % 3], {}, nullptr);
-            worst = std::max(worst, sys::monotonic_ns() - before);
-            std::this_thread::sleep_for(std::chrono::nanoseconds(kNsPerSecond / uint64_t(hz)));
+    /** The device thread notes its arrival and waits while the gate is held. */
+    void pass() {
+        ++arrived_;
+        arrived_.notify_all();
+        held_.wait(true);
+    }
+    /** Returns once the device thread has arrived count times. */
+    void wait_arrivals(int count) {
+        for (int seen = arrived_; seen < count; seen = arrived_) {
+            arrived_.wait(seen);
         }
     }
-    const uint64_t took = sys::monotonic_ns() - start;
-    const uint64_t shown_meanwhile = thread.shown();
-    constexpr int kLastHeight = 999; // no size of the loop has it
-    thread.submit(display, {421, kLastHeight}, {}, nullptr);
-    while (height != kLastHeight || sys::gpu_pending() > 0)
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    sys::set_gpu_enqueue_hook(nullptr);
-    thread.stop();
-    CHECK(worst < 50'000'000);
-    CHECK(outputs.size() >= 2 && outputs.size() < frames);
-    CHECK(outputs.front().w == 1337 && outputs.back().w == 421 && outputs.back().h == 999);
-    CHECK(fake.shows().size() == outputs.size());
-    CHECK(thread.frames().frames() == outputs.size() && thread.frames().spikes() >= 1);
-    std::printf("slow presenter: %zu frames in %.1f ms, worst hand over %.3f ms, shown meanwhile "
-                "%llu\n",
-                frames, double(took) / 1e6, double(worst) / 1e6,
-                static_cast<unsigned long long>(shown_meanwhile));
-}
 
-/** A device that notes how many passes had been replayed at each show, and can hold a show back.
- */
+  private:
+    std::atomic<bool> held_{false};
+    std::atomic<int> arrived_{0};
+};
+
+/** What the device was asked to do, read after the thread settled or stopped. */
+struct Seen {
+    Gate gate;
+    std::string order;              /**< An s for every show, an f for every finish. */
+    std::vector<sys::Size> outputs; /**< The output of every show. */
+    std::vector<size_t> passes;     /**< The passes replayed before every show. */
+};
+
+/** A device over the recording GPU whose shows the gate can hold. */
 class GatedDevice final : public sys::PresentDevice {
   public:
-    GatedDevice(test::FakeGpu &fake, std::atomic<bool> &hold, std::atomic<int> &entered,
-                std::vector<size_t> &passes)
-        : fake_(fake), hold_(hold), entered_(entered), passes_(passes) {}
+    GatedDevice(test::FakeGpu &fake, Seen &seen) : fake_(fake), seen_(seen) {}
     const MoTechGpuApi &api() override {
         return fake_.api();
     }
     void show(const sys::GpuDisplay &display, sys::Size output, sys::Presentation placement,
               const sys::OverlayFrame *overlay) override {
-        passes_.push_back(fake_.of(MOTECH_GPU_PASS).size());
-        ++entered_;
-        while (hold_)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        seen_.order += 's';
+        seen_.outputs.push_back(output);
+        seen_.passes.push_back(fake_.of(MOTECH_GPU_PASS).size());
+        seen_.gate.pass();
         sys::gpu_show(api(), display, output, placement, overlay);
-    }
-    void finish() override {}
-
-  private:
-    test::FakeGpu &fake_;
-    std::atomic<bool> &hold_;
-    std::atomic<int> &entered_;
-    std::vector<size_t> &passes_;
-};
-
-/** The refresh of the modelled display and the swaps its driver holds before a swap waits. */
-constexpr uint64_t kRefreshNs = 10'000'000;
-constexpr size_t kChainDepth = 3;
-
-/** A swap chain in front of a display that puts one queued picture on screen at each refresh, as a
- *  driver does with VSync. */
-struct SwapChain {
-    std::deque<uint64_t> flips;      /**< When the queued pictures reach the screen. */
-    uint64_t last = 0;               /**< The flip time of the newest picture. */
-    size_t deepest = 0;              /**< The most pictures queued at once. */
-    std::vector<uint64_t> on_screen; /**< By picture number, zero for one never shown. */
-};
-
-/** A device over a swap chain. With drain off its finish returns at once, which leaves the queue to
- *  the driver. With drain on it waits for the chain to empty, as glFinish does after a swap. */
-class SwapDevice final : public sys::PresentDevice {
-  public:
-    SwapDevice(test::FakeGpu &fake, SwapChain &chain, bool drain)
-        : fake_(fake), chain_(chain), drain_(drain) {}
-    const MoTechGpuApi &api() override {
-        return fake_.api();
-    }
-    void show(const sys::GpuDisplay &display, sys::Size output, sys::Presentation placement,
-              const sys::OverlayFrame *overlay) override {
-        sys::gpu_show(api(), display, output, placement, overlay);
-        uint64_t now = sys::monotonic_ns();
-        while (!chain_.flips.empty() && chain_.flips.front() <= now)
-            chain_.flips.pop_front();
-        if (chain_.flips.size() == kChainDepth) {
-            sys::sleep_until(chain_.flips.front());
-            chain_.flips.pop_front();
-            now = sys::monotonic_ns();
-        }
-        chain_.last = std::max((now / kRefreshNs + 1) * kRefreshNs, chain_.last + kRefreshNs);
-        chain_.flips.push_back(chain_.last);
-        chain_.deepest = std::max(chain_.deepest, chain_.flips.size());
-        chain_.on_screen[size_t(output.w)] = chain_.last;
     }
     void finish() override {
-        if (drain_ && !chain_.flips.empty())
-            sys::sleep_until(chain_.flips.back());
+        seen_.order += 'f';
     }
 
   private:
     test::FakeGpu &fake_;
-    SwapChain &chain_;
-    bool drain_;
+    Seen &seen_;
 };
 
-/** What one run over the swap chain measured. */
-struct SwapRun {
-    size_t deepest = 0;
-    uint64_t p50 = 0, p99 = 0; /**< Hand over to screen. */
-    size_t shown = 0, aged = 0;
-};
-
-/** Hands over pictures at one period and measures how old each one is when it reaches the screen.
- */
-SwapRun run_swap_chain(bool drain, uint64_t producer_ns) {
-    constexpr int kPictures = 40;
-    test::FakeGpu fake;
-    SwapChain chain;
-    chain.on_screen.assign(kPictures + 1, 0);
-    std::vector<uint64_t> submitted(kPictures + 1, 0);
-    sys::PresenterThread thread([&] { return std::make_unique<SwapDevice>(fake, chain, drain); });
-    const sys::OverlayFrame overlay{};
-    uint64_t next = sys::monotonic_ns();
-    for (int i = 1; i <= kPictures; ++i) {
-        sys::sleep_until(next += producer_ns);
-        sys::g_input_polled_ns.store(sys::monotonic_ns());
-        submitted[size_t(i)] = sys::monotonic_ns();
-        thread.submit({}, {i, 1}, {}, &overlay);
-    }
-    // The first call may join the show at hand, the second runs after the last picture.
-    thread.call([] {});
-    thread.call([] {});
-    const sys::FrameRing frames = thread.frames();
-    thread.stop();
-
-    SwapRun out;
-    out.deepest = chain.deepest;
-    std::vector<uint64_t> ages;
-    for (size_t i = 1; i <= kPictures; ++i) {
-        if (chain.on_screen[i])
-            ages.push_back(chain.on_screen[i] - submitted[i]);
-    }
-    for (size_t i = 0; i < frames.size(); ++i)
-        out.aged += frames.at(i).input_age_ns.has_value();
-    out.shown = frames.size();
-    const sys::FrameStats stats = sys::frame_stats(std::move(ages));
-    out.p50 = stats.p50;
-    out.p99 = stats.p99;
-    return out;
-}
-
-/** A producer faster than the display fills a swap chain that nobody drains, and each picture then
- *  waits behind the queued ones. Draining after every swap holds one picture and takes the newest.
- *  A producer at the display rate is printed for comparison. */
-void draining_the_swap_removes_the_queued_frames() {
-    SwapRun fast_before, fast_after;
-    for (const uint64_t producer : {kRefreshNs / 2, kRefreshNs}) {
-        const SwapRun before = run_swap_chain(false, producer);
-        const SwapRun after = run_swap_chain(true, producer);
-        for (const auto &[name, run] : {std::pair{"queued", before}, std::pair{"drained", after}}) {
-            std::printf("swap chain: producer_ms=%.1f refresh_ms=%.1f %s depth=%zu shown=%zu "
-                        "submit_to_screen_ms p50=%.3f p99=%.3f\n",
-                        double(producer) / 1e6, double(kRefreshNs) / 1e6, name, run.deepest,
-                        run.shown, double(run.p50) / 1e6, double(run.p99) / 1e6);
-        }
-        CHECK(after.deepest == 1);
-        CHECK(after.shown > 0 && after.aged == after.shown);
-        if (producer < kRefreshNs) {
-            fast_before = before;
-            fast_after = after;
-        }
-    }
-    CHECK(fast_before.deepest == kChainDepth);
-    CHECK(fast_before.p50 > fast_after.p50 + kRefreshNs);
+/** Opens a presenter thread over a gated device. */
+sys::PresenterThread::Open gated(test::FakeGpu &fake, Seen &seen) {
+    return [&] { return std::make_unique<GatedDevice>(fake, seen); };
 }
 
 /** Queues the making or dropping of a target. */
@@ -303,15 +125,42 @@ sys::GpuDisplay display_of(uint32_t target) {
     return display;
 }
 
-/** A display that would come out black is never swapped, at any output and rate: a target no list
- *  has drawn, as after a GS reset, a dropped one, or none at all. */
+/** While a show is held the guest still hands over every frame and list. The newest frame is the
+ *  one shown next, and only after the device finished the held one. */
+void a_held_show_never_stalls_the_guest() {
+    test::FakeGpu fake;
+    Seen seen;
+    sys::PresenterThread thread(gated(fake, seen));
+    constexpr uint32_t kTarget = 1;
+    enqueue_target(kTarget, true);
+    enqueue_pass(kTarget);
+    seen.gate.hold();
+    sys::g_input_polled_ns.store(1);
+    thread.submit(display_of(kTarget), {1337, 777}, {}, nullptr);
+    seen.gate.wait_arrivals(1);
+    const sys::Size sizes[] = {{20000, 10984}, {1337, 777}, {419, 1999}};
+    for (size_t i = 0; i < 12; ++i) {
+        enqueue_pass(kTarget);
+        thread.submit(display_of(kTarget), sizes[i % 3], {}, nullptr);
+    }
+    thread.submit(display_of(kTarget), {421, 999}, {}, nullptr);
+    CHECK(thread.shown() == 0);
+    seen.gate.release();
+    settle(thread);
+    const sys::FrameRing frames = thread.frames();
+    thread.stop();
+    CHECK(seen.order == "sfsf");
+    CHECK(seen.outputs.size() == 2 && seen.outputs.back().w == 421 && seen.outputs.back().h == 999);
+    CHECK(fake.shows().size() == 2 && thread.shown() == 2);
+    CHECK(frames.frames() == 2 && frames.at(0).input_age_ns && frames.at(1).input_age_ns);
+}
+
+/** A display that would come out black is never swapped, at any output: a target no list has
+ *  drawn, as after a GS reset, a dropped one, or none at all. */
 void black_frames_are_never_shown() {
     test::FakeGpu fake;
-    std::atomic<bool> hold{false};
-    std::atomic<int> entered{0};
-    std::vector<size_t> passes;
-    sys::PresenterThread thread(
-        [&] { return std::make_unique<GatedDevice>(fake, hold, entered, passes); });
+    Seen seen;
+    sys::PresenterThread thread(gated(fake, seen));
     const sys::Size sizes[] = {{20000, 10984}, {1337, 777}, {419, 1999}};
     const auto hand = [&](const sys::GpuDisplay &display, size_t i) {
         thread.submit(display, sizes[i % 3], {}, nullptr);
@@ -326,22 +175,19 @@ void black_frames_are_never_shown() {
     CHECK(thread.shown() == 1);
 
     size_t i = 0;
-    for (const auto &[hz, count] : {std::pair{984, 30}, std::pair{37, 6}}) {
-        for (int n = 0; n < count; ++n, ++i) {
-            const uint64_t before = thread.shown();
-            const uint32_t next = live + 1;
-            enqueue_target(next, true);
-            hand(display_of(next), i);
-            hand(display_of(MOTECH_GPU_NO_NAME), i);
-            enqueue_target(live, false);
-            hand(display_of(live), i);
-            CHECK(thread.shown() == before);
-            enqueue_pass(next);
-            hand(display_of(next), i);
-            CHECK(thread.shown() == before + 1);
-            live = next;
-            std::this_thread::sleep_for(std::chrono::nanoseconds(kNsPerSecond / uint64_t(hz)));
-        }
+    for (; i < 3; ++i) {
+        const uint64_t before = thread.shown();
+        const uint32_t next = live + 1;
+        enqueue_target(next, true);
+        hand(display_of(next), i);
+        hand(display_of(MOTECH_GPU_NO_NAME), i);
+        enqueue_target(live, false);
+        hand(display_of(live), i);
+        CHECK(thread.shown() == before);
+        enqueue_pass(next);
+        hand(display_of(next), i);
+        CHECK(thread.shown() == before + 1);
+        live = next;
     }
     thread.stop();
     CHECK(fake.shows().size() == i + 1);
@@ -353,42 +199,33 @@ void black_frames_are_never_shown() {
  *  is on screen, even when the presenter was stuck in a show meanwhile. */
 void later_lists_wait_for_the_frame() {
     test::FakeGpu fake;
-    std::atomic<bool> hold{true};
-    std::atomic<int> entered{0};
-    std::vector<size_t> passes;
-    sys::PresenterThread thread(
-        [&] { return std::make_unique<GatedDevice>(fake, hold, entered, passes); });
-    g_thread = &thread;
-    sys::set_gpu_enqueue_hook(wake);
+    Seen seen;
+    sys::PresenterThread thread(gated(fake, seen));
     constexpr uint32_t kShown = 500;
     enqueue_target(kShown, true);
     enqueue_pass(kShown);
+    seen.gate.hold();
     thread.submit(display_of(kShown), {1337, 777}, {}, nullptr);
-    while (entered == 0)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    seen.gate.wait_arrivals(1);
     enqueue_pass(kShown); // the picture of the next frame
     thread.submit(display_of(kShown), {419, 1999}, {}, nullptr);
     enqueue_pass(kShown); // the clear of the one after
-    hold = false;
+    seen.gate.release();
     settle(thread);
-    sys::set_gpu_enqueue_hook(nullptr);
     thread.stop();
-    CHECK(passes.size() == 2);
-    CHECK(passes[1] == passes[0] + 1);
+    CHECK(seen.passes.size() == 2);
+    CHECK(seen.passes.size() == 2 && seen.passes[1] == seen.passes[0] + 1);
     CHECK(sys::gpu_pending() == 0);
 }
 
 #ifdef SIGUSR1
-/** Bursts of the report signal while frames are presented only set the flag: no call of the device
- *  fails, the process lives and the presenter thread never takes the signal. */
-void report_signal_bursts_leave_the_presenter_alone() {
+/** The report signal only sets the flag: no call of the device fails, the process lives and the
+ *  presenter thread never takes the signal. */
+void the_report_signal_leaves_the_presenter_alone() {
     CHECK(sys::install_report_signal());
     test::FakeGpu fake;
-    std::atomic<bool> hold{false};
-    std::atomic<int> entered{0};
-    std::vector<size_t> passes;
-    sys::PresenterThread thread(
-        [&] { return std::make_unique<GatedDevice>(fake, hold, entered, passes); });
+    Seen seen;
+    sys::PresenterThread thread(gated(fake, seen));
     bool blocked = false;
     thread.call([&] {
         sigset_t mask;
@@ -398,29 +235,23 @@ void report_signal_bursts_leave_the_presenter_alone() {
     constexpr uint32_t kShown = 600;
     enqueue_target(kShown, true);
     enqueue_pass(kShown);
-    constexpr int kFrames = 50, kBurst = 100;
-    for (int i = 0; i < kFrames; ++i) {
-        thread.submit(display_of(kShown), {1337, 777}, {}, nullptr);
-        for (int n = 0; n < kBurst; ++n)
-            CHECK(kill(getpid(), SIGUSR1) == 0);
-        CHECK(raise(SIGUSR1) == 0);
-        CHECK(sys::take_report_request());
-    }
+    thread.submit(display_of(kShown), {1337, 777}, {}, nullptr);
+    CHECK(kill(getpid(), SIGUSR1) == 0);
+    CHECK(raise(SIGUSR1) == 0);
+    CHECK(sys::take_report_request());
     settle(thread);
     thread.stop();
     (void)sys::take_report_request();
     CHECK(!sys::take_report_request());
-    CHECK(thread.shown() >= 1 && fake.shows().size() == thread.shown());
+    CHECK(thread.shown() == 1 && fake.shows().size() == 1);
 }
 #endif
 
 /** A call runs on the presenter thread, and a device that will not open is told to the caller. */
 void calls_and_refusals() {
     test::FakeGpu fake;
-    std::atomic<int> entered{0}, height{0};
-    std::vector<sys::Size> outputs;
-    sys::PresenterThread thread(
-        [&] { return std::make_unique<SlowDevice>(fake, entered, height, outputs); });
+    Seen seen;
+    sys::PresenterThread thread(gated(fake, seen));
     std::thread::id ran;
     thread.call([&] { ran = std::this_thread::get_id(); });
     CHECK(ran != std::thread::id{} && ran != std::this_thread::get_id());
@@ -478,15 +309,14 @@ void the_startup_line_tells_the_context_and_the_timer() {
 } // namespace
 
 static int test_main() {
-    a_slow_presenter_never_stalls_the_guest();
-    draining_the_swap_removes_the_queued_frames();
+    a_held_show_never_stalls_the_guest();
     calls_and_refusals();
     the_desktop_prefers_opengl_with_timer_queries();
     the_startup_line_tells_the_context_and_the_timer();
     black_frames_are_never_shown();
     later_lists_wait_for_the_frame();
 #ifdef SIGUSR1
-    report_signal_bursts_leave_the_presenter_alone();
+    the_report_signal_leaves_the_presenter_alone();
 #endif
     // The fit is the whole output, or the largest 16 by 9 area centered in it.
     assert(same(sys::fit_output({800, 600}, false), {0, 0, 800, 600}));

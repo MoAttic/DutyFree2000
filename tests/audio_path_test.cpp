@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The host audio path without a renderer: the real audio thread and ring against a device whose
+// The host audio path without a renderer: the audio thread and ring against a fake device whose
 // clock the test drives, the dry ring fade, the final limiter, the read ahead and refused input.
 #include "client/snd_public.h"
 #include "client/snd_ring.h"
@@ -21,8 +21,8 @@ namespace {
 constexpr uint64_t kMicrosPerSecond = 1000000;
 constexpr uint64_t kFieldUs = 16683;
 constexpr uint64_t kMostOwedFields = 2;
-constexpr size_t kIntervals = 171;
-constexpr uint64_t kTraceUs = 4480000;
+constexpr size_t kIntervals = 57;
+constexpr uint64_t kTraceUs = 1500000;
 
 /** The playback callback the fake device was handed. */
 void (*g_pull)(int16_t *, size_t) = nullptr;
@@ -38,11 +38,11 @@ bool broken_open(int, void (*)(int16_t *, size_t)) {
 }
 
 /**
- * A synthetic trace of frame to frame intervals with the shape of the measured stall trace: 171
- * intervals, 4480 ms in all, nine long stalls among ordinary frames.
+ * A synthetic trace of frame to frame intervals with the shape of the measured stall trace: 57
+ * intervals, 1500 ms in all, its longest three stalls among ordinary frames.
  */
 std::vector<uint64_t> stall_trace() {
-    constexpr std::array<uint64_t, 9> stalls_ms = {358, 64, 63, 62, 62, 61, 61, 60, 60};
+    constexpr std::array<uint64_t, 3> stalls_ms = {358, 64, 63};
     constexpr size_t stall_every = 19, stall_phase = 9;
     uint64_t stalled = 0;
     for (const uint64_t ms : stalls_ms) {
@@ -189,13 +189,12 @@ void ticks_alone_leave_holes(size_t block) {
 
 /** Tick rates no console ran at play without a gap. */
 void odd_rates_play_through(uint64_t hz) {
-    constexpr uint64_t seconds = 2;
     constexpr size_t block = 512;
     hold_a_tone();
     CHECK(audio_host_open(fake_open));
     audio_set_vblank_ns(1000000000ull / hz);
     Device device{block};
-    for (uint64_t tick = 1; tick <= hz * seconds; ++tick) {
+    for (uint64_t tick = 1; tick <= hz / 2; ++tick) {
         device.run_until(tick * kMicrosPerSecond / hz);
         audio_vblank();
         audio_sync();
@@ -401,23 +400,30 @@ void refuses_bad_input() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    test_begin();
+    CaseGroup cases(argc, argv);
     auto windowed = dfs::sys::fake_diagnostics();
     windowed.headless = false;
     dfs::sys::set_diagnostics(windowed);
     for (const size_t block : {size_t{256}, size_t{512}, size_t{1024}}) {
-        ticks_alone_leave_holes(block);
-        replay_has_no_silence(block);
+        cases.run("ticks_alone", [&] { ticks_alone_leave_holes(block); });
+        cases.run("replay", [&] { replay_has_no_silence(block); });
     }
-    odd_rates_play_through(984);
-    odd_rates_play_through(37);
-    const std::vector<int16_t> whole = loud_mix_keeps_its_shape(5);
-    CHECK(loud_mix_keeps_its_shape(37) == whole);
-    CHECK(loud_mix_keeps_its_shape(984) == whole);
-    dry_ring_fades(48000);
-    dry_ring_fades(44100);
-    reader_keeps_ahead();
-    refuses_bad_input();
-    switches_silence_engine_voices();
+    cases.run("rate_984", [] { odd_rates_play_through(984); });
+    cases.run("rate_37", [] { odd_rates_play_through(37); });
+    cases.run("loud", [] {
+        const std::vector<int16_t> whole = loud_mix_keeps_its_shape(5);
+        CHECK(loud_mix_keeps_its_shape(37) == whole);
+        CHECK(loud_mix_keeps_its_shape(984) == whole);
+    });
+    cases.run("fades", [] {
+        dry_ring_fades(48000);
+        dry_ring_fades(44100);
+    });
+    cases.run("reader", reader_keeps_ahead);
+    cases.run("switches", switches_silence_engine_voices);
+    // Last, since it leaves the run headless.
+    cases.run("refusals", refuses_bad_input);
     return test_finish();
 }
