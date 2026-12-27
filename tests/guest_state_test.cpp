@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Saves, loads and steps a whole guest. The guest is a small program of real MIPS code. It runs on
 // the real interpreter and kernel: a main thread that mixes the pads into memory, a worker that
-// waits on a semaphore, and a vertical blank handler that signals it. The disc is a folder of the
+// waits on a semaphore, and a vertical blank handler that signals it. The disc image is on the
 // fake disk. Each process boots the guest and runs one share of the cases.
 #include "boot/game_sim.h"
 #include "client/snd_public.h"
@@ -12,6 +12,7 @@
 #include "fakes/guest_program.h"
 #include "g_r5900_interp.h"
 #include "gs/gs_state.h"
+#include "iop/cd.h"
 #include "iop/pad.h"
 #include "shim.h"
 #include "sys/sys_public.h"
@@ -251,13 +252,12 @@ void a_foreign_buffer_is_filled_whole(uint64_t &tick) {
     guest_watch(false);
 }
 
-/** A file read by the system reaches watched memory and counts as a change. */
+/** A read of the disc image by the system reaches watched memory and counts as a change. */
 void a_disc_read_counts(uint64_t &tick) {
     const std::string content(300 * 2048, 'd');
-    fake_disk().put("/disc/DATA.BIN", content);
-    assert(cd_open("/disc"));
-    uint32_t size = 0, lsn = 0;
-    assert(cd_find_file("DATA.BIN", &size, &lsn, nullptr) && size == content.size());
+    fake_disk().put("/disc.iso", content);
+    cd_set_region("us"); // the image holds no boot file that names one
+    assert(cd_open("/disc.iso"));
     constexpr U kInto = 0x900000 + 100;
     std::vector<uint8_t> before(kGuestStateBytes), slot(kGuestStateBytes), full(kGuestStateBytes);
     guest_watch(true);
@@ -266,7 +266,7 @@ void a_disc_read_counts(uint64_t &tick) {
     assert(guest_save_changed(before) == StateResult::Ok);
     slot = before;
     assert(guest_save_changed(slot) == StateResult::Ok);
-    assert(cd_read_sectors(lsn, 300, g_ram + kInto) == 300);
+    assert(cd_read_sectors(0, 300, g_ram + kInto) == 300);
     assert(g_ram[kInto] == 'd' && g_ram[kInto + content.size() - 1] == 'd');
     assert(guest_save_changed(slot) == StateResult::Ok);
     assert(guest_save(full) == StateResult::Ok && slot == full && slot != before);
