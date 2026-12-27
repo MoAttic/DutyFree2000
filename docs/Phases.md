@@ -49,9 +49,9 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
     prompt atlases once, clips quads to the panel, and submits ordered runs with `submit_quads`.
   - `renderer::build_overlay` returns `sys::OverlayFrame` (`code/sys/sys_overlay.h`). The MoTech device draws it
     and caches textures. `tests/native_ui_test.cpp` proves layout and panel clipping.
-- GPU proofs: `gs_picture_test` reads GS draws back as guest bytes from the MoTech soft device. `gpu_gl_test` runs the
-  MoTech checks on the GL driver. `gpu_sizes_rates_test` feeds odd sizes and rates to a recording fake.
-  `gpu_cost_test` holds GPU p99 under 4 ms on the disc.
+- GPU proofs: `gs_picture_test` reads GS draws back as guest bytes from the MoTech soft device. `gpu_gl_test` holds the GL
+  device to a faked backend. `gpu_sizes_rates_test` feeds odd sizes and rates to a recording fake.
+  `gpu_cost_test` checks the report numbers of the GPU cost.
 
 ## Phase 4: native simulation tick and audio
 

@@ -4,7 +4,7 @@ add_library(dfs_shim STATIC
   shim/ee/guest.h
   shim/ee/ee.cpp shim/ee/ee_mmio.cpp shim/ee/ee_state.h shim/ee/kernel.cpp shim/ee/kernel_trap.cpp shim/ee/kernel_state.h shim/ee/guest_state.cpp shim/ee/rpc.cpp
   shim/gs/gs.cpp shim/gs/gs_display.cpp shim/gs/gs_draw.cpp shim/gs/gs_draw_state.cpp
-  shim/gs/gs_native.cpp shim/gs/gs_queue.cpp
+  shim/gs/gs_native.cpp shim/gs/gs_queue.cpp shim/gs/gs_queue_host.cpp
   shim/boot/game_mod.cpp shim/boot/game_sim.cpp shim/boot/game_bodies.cpp shim/boot/game_match.cpp
   shim/boot/game_corpses.cpp
   shim/boot/game_figure.cpp shim/boot/game_feet.cpp shim/boot/game_level.cpp shim/boot/game_demo.cpp

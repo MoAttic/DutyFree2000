@@ -21,6 +21,9 @@ add_library(df_tools STATIC
 target_include_directories(df_tools PUBLIC tools code packaging/native)
 target_link_libraries(df_tools PUBLIC df_elf dfs_qcommon df_chd_codecs PRIVATE df_shimmy nlohmann_json::nlohmann_json ZLIB::ZLIB)
 
+# The repository hygiene gate. ci/ci.sh builds it alone, so it stands on the standard library.
+add_executable(df_hygiene tools/df_hygiene.cpp)
+dfs_house(df_hygiene)
 add_executable(df_tool tools/df_tool.cpp)
 target_link_libraries(df_tool PRIVATE df_tools)
 target_compile_definitions(df_tool PRIVATE DF_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

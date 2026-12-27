@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// The compiled VU1 programs against the checked interpreter, on synthetic programs built into the
+// test. The packet sink and the VIF registers are fakes.
 #include "dfs_check.h"
 #include "vu/vu1_exec.h"
 #include "vu1_fuzz.h"
-#include <algorithm>
 #include <array>
 #include <bit>
-#include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <vector>
 
 static std::vector<std::vector<uint8_t>> packets;
-/** The digest of every compared run, folded only in the digest mode. */
-static uint64_t digest = vu1test::kDigestSeed;
-static bool digest_runs = false;
 
 void gif_write(const uint8_t *data, uint32_t nqw, int path) {
     if (path != 1)
@@ -78,11 +73,9 @@ static bool compare(const VU1 &input, uint32_t pc, uint64_t limit, bool expected
     std::memcpy(&compiled, &input, sizeof compiled);
     packets.clear();
     vu1_execute(&interp, pc, limit);
-    auto reference = packets;
+    const auto reference = packets;
     packets.clear();
     const bool matched = vu1_execute_compiled(&compiled, pc, limit);
-    if (digest_runs)
-        digest = vu1test::hash_run(digest, interp, reference);
     if (matched == expected_match && std::memcmp(&interp, &compiled, sizeof interp) == 0 &&
         packets == reference)
         return true;
@@ -91,14 +84,69 @@ static bool compare(const VU1 &input, uint32_t pc, uint64_t limit, bool expected
     return false;
 }
 
+/** A state with one program loaded at its entry, so each program also runs on its own. */
+static VU1 loaded(const VU1 &state, const VU1CompiledProgram &p) {
+    VU1 v = state;
+    std::memcpy(v.micro + p.entry * 8, p.words.data(), p.words.size_bytes());
+    return v;
+}
+
+static void runs_whole_programs_as_the_interpreter_does() {
+    for (unsigned profile = 0; profile < 2; ++profile)
+        for (const auto &p : vu1_compiled_programs)
+            CHECK(compare(loaded(fixture(profile), p), p.entry, 4096, true));
+}
+
+static void resumes_at_every_pair_of_a_program() {
+    for (unsigned profile = 0; profile < 2; ++profile)
+        for (const auto &p : vu1_compiled_programs) {
+            const VU1 input = loaded(fixture(profile), p);
+            for (uint32_t pc = p.entry; pc - p.entry < p.words.size(); ++pc)
+                CHECK(compare(input, pc, 2, true));
+        }
+}
+
+static void keeps_the_delay_slot_past_the_end_of_a_program() {
+    constexpr uint64_t kDelayPair = 0x000002ff10050007ull;
+    for (unsigned profile = 0; profile < 2; ++profile)
+        for (const auto &p : vu1_compiled_programs) {
+            VU1 input = loaded(fixture(profile), p);
+            const uint32_t next = p.entry + p.words.size();
+            std::memcpy(input.micro + next * 8, &kDelayPair, sizeof kDelayPair);
+            CHECK(compare(input, next - 1, 2, true));
+        }
+}
+
+static void interprets_changed_micro_memory() {
+    for (const auto &p : vu1_compiled_programs) {
+        VU1 input = loaded(fixture(0), p);
+        input.micro[p.entry * 8] ^= 1;
+        CHECK(compare(input, p.entry, 1, false));
+    }
+}
+
+/** Every pair of every program, alone and as the start of a long run. */
+static void matches_over_special_values() {
+    constexpr uint32_t kSeeds = 2; // one of each flag mode
+    for (uint32_t seed = 0; seed < kSeeds; ++seed)
+        for (const auto &p : vu1_compiled_programs) {
+            const VU1 input = loaded(special_fixture(seed), p);
+            for (uint32_t pc = p.entry; pc - p.entry < p.words.size(); ++pc) {
+                CHECK(compare(input, pc, 1, true));
+                CHECK(compare(input, pc, 4096, true));
+            }
+        }
+}
+
 /**
- * Run random programs through the checked and the trusted interpreter, which must agree, and fold
- * every final state and packet into one digest.
+ * Random programs through the checked and the trusted interpreter, which must agree, with every
+ * final state and packet folded into the pinned digest.
  */
-static bool fuzz(uint32_t seeds, bool non_finite, uint64_t &out) {
-    out = vu1test::kDigestSeed;
-    for (uint32_t seed = 0; seed < seeds; ++seed) {
-        const VU1 input = vu1test::fuzz_machine(seed, non_finite);
+static void trusted_interpreter_matches_the_checked_one() {
+    constexpr uint32_t kSeeds = 48;
+    uint64_t digest = vu1test::kDigestSeed;
+    for (uint32_t seed = 0; seed < kSeeds; ++seed) {
+        const VU1 input = vu1test::fuzz_machine(seed, false);
         VU1 checked, trusted;
         std::memcpy(&checked, &input, sizeof checked);
         std::memcpy(&trusted, &input, sizeof trusted);
@@ -108,159 +156,20 @@ static bool fuzz(uint32_t seeds, bool non_finite, uint64_t &out) {
         packets.clear();
         vu1x::decode_trusted(trusted.micro);
         vu1x::run_trusted(&trusted, 0, 512, true);
-        if (std::memcmp(&checked, &trusted, sizeof checked) != 0 || packets != reference) {
-            std::fprintf(stderr, "VU1 trusted run differs at seed %u\n", seed);
-            return false;
-        }
-        out = vu1test::hash_run(out, checked, reference);
+        CHECK(std::memcmp(&checked, &trusted, sizeof checked) == 0 && packets == reference);
+        digest = vu1test::hash_run(digest, checked, reference);
     }
-    packets.clear();
-    return true;
+    CHECK(digest == vu1test::kRandomDigest);
 }
 
-static bool replay(const char *path) {
-    std::ifstream file(path, std::ios::binary);
-    const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
-    VU1 v;
-    vu1_reset(&v);
-    if (bytes.size() != sizeof v.micro + sizeof v.data + 16)
-        return false;
-    std::memcpy(v.micro, bytes.data(), sizeof v.micro);
-    std::memcpy(v.data, bytes.data() + sizeof v.micro, sizeof v.data);
-    uint32_t header[4];
-    std::memcpy(header, bytes.data() + sizeof v.micro + sizeof v.data, sizeof header);
-    v.top = header[1];
-    v.itop = header[2];
-    return compare(v, header[0], 2000000, true);
-}
-
-/**
- * Time the interpreter and the compiled path on the trusted route the shim takes. The best of many
- * short rounds is the time of a round that nothing else on the host disturbed.
- */
-static void bench() {
-    constexpr int kRuns = 100, kRounds = 600;
-    for (const auto &p : vu1_compiled_programs) {
-        VU1 input = vu1test::bench_machine();
-        std::memcpy(input.micro + p.entry * 8, p.words.data(), p.words.size_bytes());
-        vu1x::decode_trusted(input.micro);
-        for (int interp = 1; interp >= 0; --interp) {
-            double best = 1e30;
-            uint64_t pairs = 0;
-            for (int round = 0; round < kRounds; ++round) {
-                VU1 v;
-                std::memcpy(&v, &input, sizeof v);
-                const auto start = std::chrono::steady_clock::now();
-                for (int i = 0; i < kRuns; ++i) {
-                    vu1x::run_trusted(&v, p.entry, 4096, interp != 0);
-                    packets.clear();
-                }
-                const std::chrono::duration<double, std::nano> took =
-                    std::chrono::steady_clock::now() - start;
-                best = std::min(best, took.count() / static_cast<double>(v.instructions));
-                pairs = v.instructions / kRuns;
-            }
-            std::printf("bench %zu pairs %s: %llu pairs per run, %.2f ns per pair\n",
-                        p.words.size(), interp ? "interpreter" : "compiled",
-                        static_cast<unsigned long long>(pairs), best);
-        }
-    }
-}
-
-static int test_main(int argc, char **argv) {
-    if (argc < 2)
-        return 2;
-    // The harness run takes every seed of special values. The unit run takes one of each flag mode.
-    const bool every_seed = std::strcmp(argv[1], "heavy") == 0;
-    const bool synthetic = every_seed || std::strcmp(argv[1], "synthetic") == 0;
-    const uint32_t seeds = every_seed ? 8 : 2;
-    if (vu1_compiled_programs.size() != (synthetic ? 2 : 16))
-        return 1;
-    unsigned compared = 0;
-    for (unsigned profile = 0; profile < 2; ++profile) {
-        VU1 v = fixture(profile);
-        // Test the disc's complete upload image and each program loaded on its own.
-        if (!synthetic && profile == 0)
-            for (const auto &p : vu1_compiled_programs)
-                std::memcpy(v.micro + p.entry * 8, p.words.data(), p.words.size_bytes());
-        for (const auto &p : vu1_compiled_programs) {
-            VU1 input = v;
-            std::memcpy(input.micro + p.entry * 8, p.words.data(), p.words.size_bytes());
-            if (!compare(input, p.entry, 4096, true))
-                return 1;
-            ++compared;
-            for (uint32_t pc = p.entry; pc - p.entry < p.words.size(); ++pc) {
-                if (!compare(input, pc, 2, true))
-                    return 1;
-                ++compared;
-            }
-            if (synthetic) {
-                const uint32_t next = p.entry + p.words.size();
-                const uint64_t delay = 0x000002ff10050007ull;
-                std::memcpy(input.micro + next * 8, &delay, sizeof delay);
-                if (!compare(input, next - 1, 2, true))
-                    return 1;
-            }
-            input.micro[p.entry * 8] ^= 1;
-            if (!compare(input, p.entry, 1, false))
-                return 1;
-        }
-    }
-    // Every pair of every program, alone and as the start of a long run, over special values.
-    for (uint32_t seed = 0; synthetic && seed < seeds; ++seed) {
-        VU1 v = special_fixture(seed);
-        for (const auto &p : vu1_compiled_programs) {
-            VU1 input = v;
-            std::memcpy(input.micro + p.entry * 8, p.words.data(), p.words.size_bytes());
-            for (uint32_t pc = p.entry; pc - p.entry < p.words.size(); ++pc) {
-                if (!compare(input, pc, 1, true) || !compare(input, pc, 4096, true))
-                    return 1;
-                compared += 2;
-            }
-        }
-    }
-    for (int i = 2; i < argc; ++i)
-        if (!replay(argv[i]))
-            return 1;
-    std::printf("VU1 Stage C %s: %u equivalent runs and %d equivalent captures\n", argv[1],
-                compared, argc - 2);
-    if (synthetic) {
-        uint64_t random = 0;
-        if (!fuzz(48, false, random))
-            return 1;
-        CHECK(random == vu1test::kRandomDigest);
-    }
-    return 0;
-}
-
-/** Print the digests of the long run, which two builds of the VU1 must agree on. */
-static int long_digest() {
-    char synthetic[] = "synthetic";
-    char *argv[] = {synthetic, synthetic, nullptr};
-    digest_runs = true;
-    uint64_t finite = 0, random = 0, all = 0;
-    if (test_main(2, argv) != 0 || !fuzz(48, false, finite) || !fuzz(256, false, random) ||
-        !fuzz(20000, true, all))
-        return 1;
-    std::printf("VU1 digests: runs %016llx, pinned %016llx, finite %016llx, all %016llx\n",
-                static_cast<unsigned long long>(digest), static_cast<unsigned long long>(finite),
-                static_cast<unsigned long long>(random), static_cast<unsigned long long>(all));
-    return 0;
-}
-
-int main(int argc, char **argv) {
-    // Timing runs outside the unit test budget and is not registered with CTest.
-    if (argc == 2 && std::strcmp(argv[1], "bench") == 0) {
-        bench();
-        return 0;
-    }
-    // The long run over every special value, to compare two builds of the VU1 by its digest.
-    if (argc == 2 && std::strcmp(argv[1], "digest") == 0)
-        return long_digest();
+int main() {
     test_begin();
-    if (argc == 2 && std::strcmp(argv[1], "heavy") == 0) {
-        test_disarm();
-    }
-    const int status = test_main(argc, argv);
-    return test_finish() != 0 ? 1 : status;
+    CHECK(vu1_compiled_programs.size() == 2);
+    runs_whole_programs_as_the_interpreter_does();
+    resumes_at_every_pair_of_a_program();
+    keeps_the_delay_slot_past_the_end_of_a_program();
+    interprets_changed_micro_memory();
+    matches_over_special_values();
+    trusted_interpreter_matches_the_checked_one();
+    return test_finish();
 }

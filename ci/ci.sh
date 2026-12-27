@@ -47,14 +47,14 @@ setup_ccache() {
 # ---- Game specific steps ----------------------------------------------------
 
 # The tests that link SDL video or the installer window, which a build without windowing packages changes.
-HEADLESS_TESTS='^(window_input|gpu_gl|gpu_cost|frame_timing|installer|packaging|standalone_launch|standalone_extract)$'
+HEADLESS_TESTS='^(window_input|frame_timing|installer|packaging|standalone_launch|standalone_extract)$'
 
-# Build and run the repository hygiene test.
+# Build and run the repository hygiene gate.
 run_hygiene() {
     local out="$ROOT/.scratch/ci"
     mkdir -p "$out"
-    g++ -std=c++20 tests/repo_hygiene_test.cpp -o "$out/repo_hygiene_test"
-    "$out/repo_hygiene_test"
+    g++ -std=c++20 tools/df_hygiene.cpp -o "$out/df_hygiene"
+    "$out/df_hygiene"
 }
 
 # Configure one CMake preset with the shared cache and offline arguments.

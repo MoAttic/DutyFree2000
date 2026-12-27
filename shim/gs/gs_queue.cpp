@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The GS raster queue: one producer, one raster thread, a bounded ring of one field of data.
 #include "gs/gs_queue.h"
+#include "gs/gs_queue_host.h"
 #include "sys/sys_report.h"
 #include "sys/sys_time.h"
 #include <atomic>
-#include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -26,8 +25,6 @@ constexpr size_t kQuadwordBytes = 16;
 constexpr size_t kKindCount = 4;
 // The kinds the stats report. The barrier kind does no work, so it is left out.
 constexpr size_t kReportedKinds = kKindCount - 1;
-// How long a waiting producer sleeps before it runs the GPU wait hook again.
-constexpr auto kHookPoll = std::chrono::milliseconds(1);
 
 /** The kinds of work the guest thread hands to the raster thread. */
 enum class Kind : uint8_t { Gif, Priv, Present, Barrier };
@@ -46,10 +43,10 @@ struct Queue {
     std::mutex lock;
     std::condition_variable wake_raster, wake_producer;
     std::vector<Item> pending, spare;
+    std::vector<Item> work; /**< The items the raster thread runs. It alone touches them. */
     size_t in_flight_bytes = 0;
     uint64_t pushed = 0, done = 0;
     bool running = false, stopping = false;
-    std::thread *raster = nullptr;
     Sink sink{};
     std::atomic<uint32_t> interrupts{0};
     std::atomic<uint64_t> busy_ns{0};
@@ -65,7 +62,7 @@ struct Queue {
  *  queue and runs the sys GPU wait hook, so a host whose guest thread owns the GPU serves the
  *  device while it waits and the raster thread can finish a readback it blocks on. */
 template <class Done> void wait_serving(Queue &q, std::unique_lock<std::mutex> &guard, Done done) {
-    while (!q.wake_producer.wait_for(guard, kHookPoll, done)) {
+    while (!host::wait_producer(q.wake_producer, guard, done)) {
         guard.unlock();
         sys::gpu_run_wait_hook();
         guard.lock();
@@ -83,13 +80,6 @@ Queue &queue() {
 [[noreturn]] void fatal(const char *message) {
     dfs_write_text(stderr, "gs queue: %s\n", message);
     std::abort();
-}
-
-/** Reads the steady clock in nanoseconds, for the busy time counters. */
-uint64_t now_ns() {
-    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                     std::chrono::steady_clock::now().time_since_epoch())
-                                     .count());
 }
 
 /** Hands one item to the sink the way its kind says. */
@@ -110,48 +100,13 @@ void run_item(const Sink &sink, const Item &item) {
     }
 }
 
-/** Runs the raster thread: takes every pending item in order and counts the time it took. */
+/** Runs the raster thread until the queue stops with nothing left to run. */
 void raster_main() {
     Queue &q = queue();
-    std::vector<Item> work;
-    for (;;) {
-        {
-            std::unique_lock<std::mutex> guard(q.lock);
-            q.wake_raster.wait(guard, [&] { return !q.pending.empty() || q.stopping; });
-            if (q.pending.empty()) {
-                return;
-            }
-            work.swap(q.pending);
-        }
-        const uint64_t start = now_ns();
-        size_t bytes = 0;
-        for (const Item &item : work) {
-            const uint64_t began = now_ns();
-            run_item(q.sink, item);
-            const uint64_t took = now_ns() - began;
-            const size_t k = static_cast<size_t>(item.kind);
-            q.kind_ns[k].fetch_add(took, std::memory_order_relaxed);
-            q.kind_items[k].fetch_add(1, std::memory_order_relaxed);
-            if (took > q.kind_max_ns[k].load(std::memory_order_relaxed)) {
-                q.kind_max_ns[k].store(took, std::memory_order_relaxed);
-            }
-            bytes += item.data.size();
-        }
-        q.gif_bytes.fetch_add(bytes, std::memory_order_relaxed);
-        q.busy_ns.fetch_add(now_ns() - start, std::memory_order_relaxed);
-        {
-            std::lock_guard<std::mutex> guard(q.lock);
-            q.done += work.size();
-            q.in_flight_bytes -= bytes;
-            for (Item &item : work) {
-                if (q.spare.size() < kSpareBuffers && item.data.capacity()) {
-                    q.spare.push_back(std::move(item));
-                }
-            }
-        }
-        work.clear();
-        q.wake_producer.notify_all();
-    }
+    do {
+        std::unique_lock<std::mutex> guard(q.lock);
+        q.wake_raster.wait(guard, [&] { return !q.pending.empty() || q.stopping; });
+    } while (run_pending());
 }
 
 /** Appends one item, waiting while the ring is full. A single item larger than the ring is taken
@@ -167,9 +122,9 @@ uint64_t enqueue(Kind kind, int path, uint32_t offset, uint64_t value,
         return q.in_flight_bytes == 0 || q.in_flight_bytes + payload.size() <= kRingBytes;
     };
     if (!room()) {
-        const uint64_t waited_from = now_ns();
+        const uint64_t waited_from = host::now_ns();
         wait_serving(q, guard, room);
-        q.blocked_ns.fetch_add(now_ns() - waited_from, std::memory_order_relaxed);
+        q.blocked_ns.fetch_add(host::now_ns() - waited_from, std::memory_order_relaxed);
         q.blocked_count.fetch_add(1, std::memory_order_relaxed);
     }
     Item item;
@@ -189,6 +144,46 @@ uint64_t enqueue(Kind kind, int path, uint32_t offset, uint64_t value,
     return sequence;
 }
 } // namespace
+
+bool run_pending() {
+    Queue &q = queue();
+    {
+        std::lock_guard<std::mutex> guard(q.lock);
+        if (q.pending.empty()) {
+            return false;
+        }
+        q.work.swap(q.pending);
+    }
+    const uint64_t start = host::now_ns();
+    size_t bytes = 0;
+    for (const Item &item : q.work) {
+        const uint64_t began = host::now_ns();
+        run_item(q.sink, item);
+        const uint64_t took = host::now_ns() - began;
+        const size_t k = static_cast<size_t>(item.kind);
+        q.kind_ns[k].fetch_add(took, std::memory_order_relaxed);
+        q.kind_items[k].fetch_add(1, std::memory_order_relaxed);
+        if (took > q.kind_max_ns[k].load(std::memory_order_relaxed)) {
+            q.kind_max_ns[k].store(took, std::memory_order_relaxed);
+        }
+        bytes += item.data.size();
+    }
+    q.gif_bytes.fetch_add(bytes, std::memory_order_relaxed);
+    q.busy_ns.fetch_add(host::now_ns() - start, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> guard(q.lock);
+        q.done += q.work.size();
+        q.in_flight_bytes -= bytes;
+        for (Item &item : q.work) {
+            if (q.spare.size() < kSpareBuffers && item.data.capacity()) {
+                q.spare.push_back(std::move(item));
+            }
+        }
+    }
+    q.work.clear();
+    q.wake_producer.notify_all();
+    return true;
+}
 
 void set_sink(const Sink &sink) {
     Queue &q = queue();
@@ -215,7 +210,7 @@ void start() {
     q.pushed = q.done = 0;
     q.in_flight_bytes = 0;
     q.running = true;
-    q.raster = new std::thread(raster_main);
+    host::start_raster(raster_main);
 }
 
 bool running() {
@@ -239,10 +234,8 @@ void stop() {
         q.stopping = true;
     }
     q.wake_raster.notify_all();
-    q.raster->join();
-    delete q.raster;
+    host::join_raster();
     std::lock_guard<std::mutex> guard(q.lock);
-    q.raster = nullptr;
     q.running = false;
 }
 

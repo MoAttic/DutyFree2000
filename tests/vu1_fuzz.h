@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The random machines and programs of the VU1 parity tests, the machine the benchmark runs, and the
-// digest of a finished run. No game byte is used.
+// The random machines and programs of the VU1 parity tests and the digest of a finished run. No
+// game byte is used.
 #pragma once
 #include "vu/vu1.h"
 #include <array>
@@ -113,46 +113,6 @@ inline VU1 fuzz_machine(uint32_t index, bool non_finite) {
         for (unsigned copy = 0; copy < 2048; copy += 256)
             std::memcpy(v.micro + static_cast<size_t>(copy + i) * 8, words, sizeof words);
     }
-    return v;
-}
-
-/** The data the vertex loop reads: bones, a matrix, lights, 32 vertices and a GIF tag. */
-inline VU1 bench_machine() {
-    VU1 v;
-    vu1_reset(&v);
-    const auto quad = [&v](unsigned at, float x, float y, float z, float w) {
-        const float q[4] = {x, y, z, w};
-        std::memcpy(v.data + static_cast<size_t>(at) * 16, q, sizeof q);
-    };
-    for (unsigned bone = 0; bone < 4; ++bone) {
-        const float s = 1.0f + 0.01f * static_cast<float>(bone);
-        quad(bone * 4, s, 0.01f, 0.02f, 0);
-        quad(bone * 4 + 1, -0.01f, s, 0.03f, 0);
-        quad(bone * 4 + 2, -0.02f, -0.03f, s, 0);
-        quad(bone * 4 + 3, 0.1f, 0.2f, 0.3f, 1);
-    }
-    quad(16, 1.2f, 0, 0, 0);
-    quad(17, 0, 1.6f, 0, 0);
-    quad(18, 0, 0, 1.01f, 1);
-    quad(19, 0, 0, 3.5f, 4);
-    quad(20, 0.5f, 0.1f, 0.3f, 0);
-    quad(21, 0.6f, 0.7f, 0.2f, 0);
-    quad(22, 0.4f, 0.5f, 0.8f, 0);
-    quad(23, 40, 40, 50, 128);
-    quad(24, 200, 190, 180, 0);
-    quad(25, 2048, 2048, 0, 0);
-    uint32_t seed = 12345;
-    const auto unit = [&seed] { return static_cast<float>(next(seed) % 2001u) / 1000.0f - 1.0f; };
-    for (unsigned k = 0; k < 32; ++k) {
-        const unsigned at = 64 + k * 4;
-        quad(at, unit(), unit(), unit(), 1);
-        quad(at + 1, unit(), unit(), unit(), 0);
-        quad(at + 2, unit(), unit(), 1, 0);
-        const uint32_t bone[4] = {(k % 4) * 4, 0, 0, 0};
-        std::memcpy(v.data + static_cast<size_t>(at + 3) * 16, bone, sizeof bone);
-    }
-    const uint64_t tag[2] = {32ull | (1ull << 15) | (3ull << 60), 0x512ull};
-    std::memcpy(v.data + static_cast<size_t>(511) * 16, tag, sizeof tag);
     return v;
 }
 
