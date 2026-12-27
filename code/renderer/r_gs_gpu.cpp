@@ -189,6 +189,7 @@ void Bridge::flush_pass() {
         pass.clear_color = pass_.color.value_or(0);
         pass.clears_depth = pass_.depth ? 1 : 0;
         pass.clear_depth = pass_.depth.value_or(0.0f);
+        place_flat_draws();
         coalesce(pass_.draws, pass_.vertices, room_);
         const TargetRec *rec = named(pass_.target);
         const bool viewed = rec && rec->depth_view != MOTECH_GPU_NO_NAME;
@@ -207,6 +208,117 @@ void Bridge::flush_pass() {
     pass_.depth.reset();
     pass_.draws.clear();
     pass_.vertices.clear();
+    pass_.flat.clear();
+    pass_.boxes.clear();
+}
+
+/** The picture of the shown display in a target, in its pixels. */
+FlatFrame Bridge::flat_frame(const TargetRec &rec) const {
+    const float factor = scale_.factor();
+    const bool anchored = rec.world_until > field_ && anchor_sides.load(std::memory_order_acquire);
+    return {float(shown_size_.w) * factor, float(std::min(shown_size_.h, rec.rows)) * factor,
+            factor, anchored};
+}
+
+/** Keeps a 2D draw of a display sized buffer for placing. A copy of a buffer covers what it was
+ *  taken from, and an untextured fill that reaches two edges clears or fades the screen, so both
+ *  stay as they are. */
+void Bridge::note_flat(const TargetRec &rec, const GsDraw &draw, const FlatDraw &flat) {
+    const bool copy = draw.texture.enabled && draw.texture.levels[0] == kNoTexture;
+    const bool stretched = squeeze.load(std::memory_order_acquire) < 1.0f;
+    if (!stretched || rec.key.width != shown_fbw_ || copy || !screen_space(draw)) {
+        return;
+    }
+    const std::span<const MoTechGpuVertex> added =
+        std::span(pass_.vertices).subspan(flat.first, flat.end - flat.first);
+    FlatBox box{added[0].x, added[0].y, added[0].x, added[0].y};
+    for (const MoTechGpuVertex &v : added) {
+        box = {std::min(box.x0, v.x), std::min(box.y0, v.y), std::max(box.x1, v.x),
+               std::max(box.y1, v.y)};
+    }
+    const FlatFrame frame = flat_frame(rec);
+    if (!flat.textured && (covers_width(box, frame) || covers_height(box, frame))) {
+        return;
+    }
+    pass_.flat.push_back(flat);
+    pass_.boxes.push_back(box);
+}
+
+/** Compresses the 2D draws of the pass around the anchors of their elements. */
+void Bridge::place_flat_draws() {
+    const float kept = squeeze.load(std::memory_order_acquire);
+    const TargetRec *rec = named(pass_.target);
+    if (kept >= 1.0f || pass_.flat.empty() || !rec) {
+        return;
+    }
+    const FlatFrame frame = flat_frame(*rec);
+    const std::vector<FlatPlace> places = place_flat(pass_.boxes, frame);
+    for (size_t i = 0; i < places.size(); ++i) {
+        const float anchor = places[i].anchor;
+        for (uint32_t v = pass_.flat[i].first; v < pass_.flat[i].end; ++v) {
+            pass_.vertices[v].x = anchor + (pass_.vertices[v].x - anchor) * kept;
+        }
+    }
+    squeeze_scissors(places, kept, frame.width);
+    if (rec->world_until <= field_) {
+        add_bars(places, kept, frame);
+    }
+}
+
+/** Moves the scissor of a placed draw with it. A scissor over the whole width stays, since it cuts
+ *  nothing the guest did not cut. */
+void Bridge::squeeze_scissors(const std::vector<FlatPlace> &places, float kept, float width) {
+    for (MoTechGpuDraw &draw : pass_.draws) {
+        const auto past = std::upper_bound(
+            pass_.flat.begin(), pass_.flat.end(), draw.first_vertex,
+            [](uint32_t vertex, const FlatDraw &flat) { return vertex < flat.first; });
+        if (past == pass_.flat.begin() || draw.first_vertex >= std::prev(past)->end) {
+            continue;
+        }
+        auto &scissor = draw.pipeline.scissor;
+        if (scissor.x <= 0 && float(scissor.x + scissor.width) >= width) {
+            continue;
+        }
+        const float anchor = places[size_t(std::prev(past) - pass_.flat.begin())].anchor;
+        const float left = anchor + (float(scissor.x) - anchor) * kept;
+        const float right = anchor + (float(scissor.x + scissor.width) - anchor) * kept;
+        scissor.x = int(std::lround(left));
+        scissor.width = int(std::lround(right)) - scissor.x;
+    }
+}
+
+/** Paints the two sides black under a textured backdrop that no longer covers them. */
+void Bridge::add_bars(const std::vector<FlatPlace> &places, float kept, const FlatFrame &frame) {
+    size_t at = pass_.draws.size();
+    for (size_t i = 0; i < places.size(); ++i) {
+        if (places[i].backdrop && pass_.flat[i].textured) {
+            at = std::min(at, pass_.flat[i].at);
+        }
+    }
+    if (at == pass_.draws.size()) {
+        return;
+    }
+    const float side = frame.width * (1.0f - kept) * 0.5f;
+    const sys::Rect all{0, 0, int(std::ceil(frame.width)), int(std::ceil(frame.height))};
+    const MoTechGpuPipeline pipeline = base_pipeline(MOTECH_GPU_SPACE_TARGET, all);
+    for (const float x : {0.0f, frame.width - side}) {
+        vertices_.clear();
+        for (const auto &[s, t] : {std::pair{0.0f, 0.0f},
+                                   {1.0f, 0.0f},
+                                   {0.0f, 1.0f},
+                                   {1.0f, 0.0f},
+                                   {1.0f, 1.0f},
+                                   {0.0f, 1.0f}}) {
+            MoTechGpuVertex v{};
+            v.x = x + s * side;
+            v.y = t * frame.height;
+            v.w = v.q = v.a = 1.0f;
+            vertices_.push_back(v);
+        }
+        const auto count = uint32_t(vertices_.size());
+        const MoTechGpuDraw bar{pipeline, add_vertices(vertices_), count};
+        pass_.draws.insert(pass_.draws.begin() + std::ptrdiff_t(at), bar);
+    }
 }
 
 /** Appends the vertices of the ordered draws to the list and points the draws at them. Draws that
@@ -649,6 +761,7 @@ void Bridge::record(const GsDraw &draw, const PipelinePlan &plan) {
     vertices_.clear();
     append_vertices(draw, scale_, vertices_);
     const auto count = uint32_t(vertices_.size());
+    FlatDraw flat{uint32_t(pass_.vertices.size()), 0, 0, plan.main.textured != 0};
     const uint32_t whole = plan.failing || !plan.half_alpha ? add_vertices(vertices_) : 0;
     uint32_t first = whole;
     if (plan.half_alpha) {
@@ -657,7 +770,10 @@ void Bridge::record(const GsDraw &draw, const PipelinePlan &plan) {
         }
         first = add_vertices(vertices_);
     }
+    flat.end = uint32_t(pass_.vertices.size());
     add_draw(plan.main, first, count);
+    flat.at = pass_.draws.size() - 1;
+    note_flat(*named(pass_.target), draw, flat);
     if (plan.second) {
         ++counters.bright;
         pass_.second.push_back({*plan.second, first, count});
@@ -724,6 +840,9 @@ void Bridge::draw(const GsDraw &draw) {
         begin_pass(rec);
         const bool lifted = fields_ && draw.target.half_row && scale_.above(kWovenScale);
         record(lifted ? lowered(draw) : draw, cached.plan);
+        if (world_space(draw)) {
+            rec.world_until = field_ + kWorldFields;
+        }
     }
     ++rec.version;
     if (draw.state.zte) {
@@ -868,6 +987,8 @@ bool Bridge::present(const GsDisplay &display, sys::GpuDisplay &out) {
     shown_[size_t(out.parity)] = rec.name;
     age_retired();
     flush_list();
+    shown_fbw_ = display.fbw;
+    shown_size_ = {display.x + display.width, display.y + display.height};
     return true;
 }
 
@@ -912,6 +1033,8 @@ void Bridge::reset() {
     plans_ = {};
     next_plan_ = 0;
     shown_ = {};
+    shown_fbw_ = 0;
+    shown_size_ = {0, 0};
     reserved_ = {0, 0};
     fields_ = false;
 }
@@ -937,6 +1060,15 @@ void gs_gpu_set_scale(sys::Scale scale) {
     const int common = std::gcd(scale.num, scale.den);
     scale = {scale.num / common, scale.den / common};
     bridge::instance().wanted_scale.store(bridge::pack_scale(scale), std::memory_order_release);
+}
+
+/** Hands the 2D placing to the raster thread, which takes it over at its next pass. */
+void gs_gpu_set_layout(float squeeze, bool corners) {
+    if (!(squeeze > 0.0f && squeeze <= 1.0f)) {
+        throw std::out_of_range("A 2D draw keeps some of its width and no more than all of it");
+    }
+    bridge::instance().squeeze.store(squeeze, std::memory_order_release);
+    bridge::instance().anchor_sides.store(corners, std::memory_order_release);
 }
 
 /** Records one primitive. */

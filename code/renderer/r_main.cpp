@@ -96,7 +96,7 @@ bool works_everywhere(int TsOptions::*member) {
     const bool view = member == &TsOptions::widescreen || member == &TsOptions::fov ||
                       member == &TsOptions::frame_limit;
     const bool picture = member == &TsOptions::brightness || member == &TsOptions::render_scale ||
-                         member == &TsOptions::diag_developer;
+                         member == &TsOptions::diag_developer || member == &TsOptions::hud;
     return view || picture;
 }
 
@@ -517,6 +517,8 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     apply_view(s, output, options);
     // Read at every present, so a resized window has its scale at the next field.
     gs_gpu_set_scale(target_scale(options, output, display.rows));
+    const float widened = sys::view_aspect_scale(output, options.widescreen != 0);
+    gs_gpu_set_layout(gs_2d_squeeze(widened), options.hud == 0);
     const bool draw_menu = menu && menu->visible();
     const bool gameplay = in_gameplay(s);
     const auto placement = presentation(options);

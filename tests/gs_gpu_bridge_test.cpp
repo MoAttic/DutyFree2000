@@ -565,6 +565,142 @@ void clears_and_cache() {
     CHECK(g_record.draws()[0].pipeline.sampler.mip_linear);
 }
 
+/** The columns a recorded draw covers. */
+struct Columns {
+    float x0, x1;
+};
+Columns columns_of(const test::RecordedDraw &draw) {
+    Columns c{draw.vertices[0].x, draw.vertices[0].x};
+    for (const MoTechGpuVertex &v : draw.vertices) {
+        c = {std::min(c.x0, v.x), std::max(c.x1, v.x)};
+    }
+    return c;
+}
+
+bool covers(const test::RecordedDraw &draw, float x0, float x1) {
+    const Columns c = columns_of(draw);
+    return std::fabs(c.x0 - x0) < 0.01f && std::fabs(c.x1 - x1) < 0.01f;
+}
+
+/** A triangle in perspective behind a depth test, as the world is drawn. */
+GsDraw world(const GsTarget &t) {
+    GsDraw d{};
+    d.kind = GsPrimitive::Triangle;
+    d.vertex_count = 3;
+    d.vertices[0] = vertex(0, 0);
+    d.vertices[1] = vertex(600, 0);
+    d.vertices[2] = vertex(0, 400);
+    d.vertices[1].q = 0.5f;
+    d.vertices[1].z = 100;
+    d.target = t;
+    d.state = plain();
+    d.state.zte = true;
+    d.state.ztst = 2;
+    return d;
+}
+
+/** Records one field over a shown display and returns its draws, one per primitive. */
+std::vector<test::RecordedDraw> field_at(float aspect_scale, bool corners,
+                                         const std::vector<GsDraw> &draws) {
+    const GsTarget t = make_target();
+    gs_gpu_set_layout(gs_2d_squeeze(aspect_scale), corners);
+    (void)show_field(t, 640, 448);
+    g_record.clear();
+    std::vector<test::RecordedDraw> out;
+    for (const GsDraw &d : draws) {
+        gs_gpu_draw(d);
+    }
+    (void)show_field(t, 640, 448);
+    gs_gpu_set_layout(1.0f, true);
+    // The device may have been handed neighbors as one call, so split them back into primitives.
+    for (const test::RecordedDraw &call : g_record.draws()) {
+        const size_t each = call.pipeline.textured || call.vertices.size() % 6 == 0 ? 6 : 3;
+        for (size_t i = 0; i < call.vertices.size(); i += each) {
+            test::RecordedDraw one = call;
+            one.vertices.assign(call.vertices.begin() + std::ptrdiff_t(i),
+                                call.vertices.begin() + std::ptrdiff_t(i + each));
+            out.push_back(one);
+        }
+    }
+    return out;
+}
+
+/** Counts the recorded primitives that cover the columns. */
+int at_columns(const std::vector<test::RecordedDraw> &draws, float x0, float x1) {
+    return int(std::count_if(draws.begin(), draws.end(),
+                             [&](const test::RecordedDraw &d) { return covers(d, x0, x1); }));
+}
+
+/** The view scales of 16:9, 21:9 and 32:9, which a 48:9 output is held to. */
+constexpr float kWide = 4.0f / 3.0f, kCinema = (64.0f / 27.0f) * 0.75f, kSuper = 8.0f / 3.0f;
+
+void flat_squeeze_factor() {
+    for (const float same : {1.0f, kWide, (1366.0f / 768.0f) * 0.75f}) {
+        CHECK(gs_2d_squeeze(same) == 1.0f);
+    }
+    CHECK(std::fabs(gs_2d_squeeze(kCinema) - 0.75f) < 0.001f);
+    CHECK(std::fabs(gs_2d_squeeze(kSuper) - 0.5f) < 0.001f);
+    CHECK(throws([] { gs_gpu_set_layout(0.0f, true); }));
+    CHECK(throws([] { gs_gpu_set_layout(1.5f, true); }));
+}
+
+void flat_hud_anchors() {
+    fresh();
+    const GsTarget t = make_target();
+    const GsPixelState s = plain();
+    // Two glyphs of one badge at the left, a centre mark, and an ammo count at the right.
+    const std::vector<GsDraw> hud{world(t), sprite(t, 20, 20, 36, 36, s),
+                                  sprite(t, 40, 20, 56, 36, s), sprite(t, 312, 216, 328, 232, s),
+                                  sprite(t, 580, 400, 620, 420, s)};
+    const auto same = field_at(kWide, true, hud);
+    CHECK(at_columns(same, 20, 36) == 1 && at_columns(same, 580, 620) == 1);
+    CHECK(at_columns(same, 0, 600) == 1);
+    const auto wide = field_at(kSuper, true, hud);
+    CHECK(at_columns(wide, 0, 600) == 1);
+    CHECK(at_columns(wide, 10, 18) == 1 && at_columns(wide, 20, 28) == 1);
+    CHECK(at_columns(wide, 316, 324) == 1 && at_columns(wide, 610, 630) == 1);
+    const auto centred = field_at(kSuper, false, hud);
+    CHECK(at_columns(centred, 170, 178) == 1 && at_columns(centred, 450, 470) == 1);
+    const auto cinema = field_at(kCinema, true, hud);
+    CHECK(at_columns(cinema, 15, 27) == 1 && at_columns(cinema, 595, 625) == 1);
+}
+
+void flat_menu_pillarbox() {
+    fresh();
+    const GsTarget t = make_target();
+    const GsPixelState s = plain();
+    const std::vector<uint32_t> art(16 * 16, 0xFFFFFFFFu);
+    GsDraw backdrop = sprite(t, 0, 0, 640, 448, s);
+    backdrop.texture = texture_of(register_texture(16, 16, art), 16, 16);
+    backdrop.vertices[0].uv = backdrop.vertices[1].uv = true;
+    backdrop.vertices[1].s = backdrop.vertices[1].t = 16;
+    const GsDraw fade = sprite(t, 0, 100, 640, 120, s);
+    const GsDraw item = sprite(t, 40, 200, 140, 220, s);
+    // With no world behind it the screen keeps one 16 by 9 box, with black at both sides.
+    const auto draws = field_at(kSuper, true, {backdrop, item, fade});
+    CHECK(draws.size() == 5);
+    CHECK(at_columns(draws, 0, 160) == 1 && at_columns(draws, 480, 640) == 1);
+    CHECK(at_columns(draws, 160, 480) == 1 && at_columns(draws, 180, 230) == 1);
+    CHECK(at_columns(draws, 0, 640) == 1);
+    CHECK(draws[0].vertices[0].r == 0.0f && draws[1].vertices[0].r == 0.0f);
+    const auto same = field_at(kWide, true, {backdrop, item, fade});
+    CHECK(same.size() == 3 && at_columns(same, 0, 640) == 2 && at_columns(same, 40, 140) == 1);
+}
+
+void flat_scissor_follows() {
+    fresh();
+    GsTarget radar = make_target();
+    radar.sx0 = 20;
+    radar.sx1 = 83;
+    const auto draws =
+        field_at(kSuper, true, {world(make_target()), sprite(radar, 20, 20, 84, 84, plain())});
+    CHECK(at_columns(draws, 10, 42) == 1);
+    const auto placed = std::find_if(draws.begin(), draws.end(),
+                                     [](const test::RecordedDraw &d) { return covers(d, 10, 42); });
+    CHECK(placed != draws.end() && placed->pipeline.scissor.x == 10 &&
+          placed->pipeline.scissor.width == 32);
+}
+
 void target_pages() {
     fresh();
     const GsTarget main = make_target();
@@ -1192,6 +1328,10 @@ int test_main(CaseGroup &cases) {
     // Many fields at many rates and sizes do not fit the budget of a unit test.
     cases.run_heavy("rates", rates);
     cases.run_heavy("coalesced_calls", coalesced_calls);
+    cases.run("flat_squeeze_factor", flat_squeeze_factor);
+    cases.run("flat_hud_anchors", flat_hud_anchors);
+    cases.run("flat_menu_pillarbox", flat_menu_pillarbox);
+    cases.run("flat_scissor_follows", flat_scissor_follows);
     cases.run_heavy("steady_fields", steady_fields);
     g_device = nullptr;
     sys::set_gpu_enqueue_hook(nullptr);

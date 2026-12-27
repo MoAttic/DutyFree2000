@@ -66,6 +66,7 @@ struct TargetRec {
     uint64_t depth_tick = 0; /**< When the depth was last written, to find the latest target. */
     /** The color target that holds the depth as values, made when the guest first reads it. */
     uint32_t depth_view = MOTECH_GPU_NO_NAME;
+    uint64_t world_until = 0; /**< Holds world draws for the displays before this one. */
 };
 
 /** Names a cached texture: the registry epoch and the handle of every mip level. */
@@ -99,6 +100,10 @@ struct RetiredTarget {
     int presents;
 };
 
+/** The displays a world draw marks its target for. A frame that runs past a vsync draws its HUD
+ *  a field after its world. */
+inline constexpr uint64_t kWorldFields = 2;
+
 /** The view of a target the device holds as a texture, until the target is written again. */
 struct CopyRec {
     uint32_t name = MOTECH_GPU_NO_NAME;
@@ -113,6 +118,43 @@ struct DepthProbe {
     sys::Size from{0, 0}, size{0, 0};
 };
 
+/** The columns and rows a 2D draw covers, in target pixels. */
+struct FlatBox {
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
+/** The picture the 2D draws of a pass are placed in, in target pixels. */
+struct FlatFrame {
+    float width = 0, height = 0;
+    float slack = 0;       /**< How far short of an edge still reaches it, one GS pixel. */
+    bool anchored = false; /**< Elements at the sides hold to their edge. */
+};
+
+/** Where one 2D draw goes: the column that stays put, and whether its element covers the whole
+ *  picture. */
+struct FlatPlace {
+    float anchor = 0;
+    bool backdrop = false;
+};
+
+/** Says whether a draw is placed on the screen: no perspective and nothing of the world over it. */
+bool screen_space(const GsDraw &draw);
+/** Says whether a draw is a depth tested triangle in perspective. */
+bool world_space(const GsDraw &draw);
+/** Says whether a box reaches the left and the right edge of the frame. */
+bool covers_width(const FlatBox &box, const FlatFrame &frame);
+/** Says whether a box reaches the top and the bottom edge of the frame. */
+bool covers_height(const FlatBox &box, const FlatFrame &frame);
+/** Joins touching boxes into elements and places each element, one result per box. */
+std::vector<FlatPlace> place_flat(std::span<const FlatBox> boxes, const FlatFrame &frame);
+
+/** One recorded 2D draw: its vertices and the draw of the pass it starts at. */
+struct FlatDraw {
+    uint32_t first = 0, end = 0;
+    size_t at = 0;
+    bool textured = false;
+};
+
 /** The pass the recorder has open: the target it draws into, what it clears first and its draws. */
 struct OpenPass {
     uint32_t target = MOTECH_GPU_NO_NAME;
@@ -125,6 +167,8 @@ struct OpenPass {
     /** The second halves of bright draws. They wait as long as every draw replaces its pixels, so
      *  that the device can still join neighbors into one call. */
     std::vector<MoTechGpuDraw> second;
+    std::vector<FlatDraw> flat; /**< The 2D draws to place, in the order of their vertices. */
+    std::vector<FlatBox> boxes; /**< The box of each of them. */
 };
 
 /** The pixels a draw can touch, right and bottom excluded. */
@@ -256,7 +300,9 @@ inline constexpr size_t kPlanCacheSize = 16;
 class Bridge {
   public:
     std::mutex lock;
-    std::atomic<uint64_t> wanted_scale; /**< The scale asked for, packed by pack_scale. */
+    std::atomic<uint64_t> wanted_scale;   /**< The scale asked for, packed by pack_scale. */
+    std::atomic<float> squeeze{1.0f};     /**< The share of its width a 2D draw keeps. */
+    std::atomic<bool> anchor_sides{true}; /**< Gameplay elements at the sides hold to them. */
     GsGpuCounters counters{};
 
     /** Starts at the scale of the guest. */
@@ -312,6 +358,8 @@ class Bridge {
     sys::Size reserved_{0, 0}; /**< The most GS columns and rows of any target or copy. */
     bool fields_ = false;      /**< The last display was one of two fields. */
     std::array<uint32_t, 2> shown_{};
+    uint32_t shown_fbw_ = 0; /**< The buffer width of the last display, none before the first. */
+    sys::Size shown_size_{0, 0}; /**< Its columns and rows from the buffer corner, in GS pixels. */
     std::array<CachedPlan, kPlanCacheSize> plans_{};
     size_t next_plan_ = 0;
     uint64_t depth_clock_ = 0;
@@ -327,6 +375,11 @@ class Bridge {
     void reserve(int columns, int rows);
     void settle();
     void record(const GsDraw &draw, const PipelinePlan &plan);
+    void note_flat(const TargetRec &rec, const GsDraw &draw, const FlatDraw &flat);
+    FlatFrame flat_frame(const TargetRec &rec) const;
+    void place_flat_draws();
+    void squeeze_scissors(const std::vector<FlatPlace> &places, float kept, float width);
+    void add_bars(const std::vector<FlatPlace> &places, float kept, const FlatFrame &frame);
     void ensure_rows(TargetRec &rec, int rows);
     void grow(TargetRec &rec, int rows);
     TargetRec *named(uint32_t name);

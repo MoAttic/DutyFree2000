@@ -68,6 +68,8 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
 - Audio, built: exact frames per tick, one mix thread, 2 s music read ahead, 5 ms dry fade, 6 dB bus
   headroom and a -0.3 dBFS limiter. `audio_path_test`.
 - Viewport, built: the frame fit, the menu, the HUD safe area and all text run on MoTech modules at any output size.
+  Past 16:9 the guest's 2D draws keep their 16:9 shape. In gameplay with HUD layout Corners they
+  anchor to the edges, and every other screen stays in the centred box. `gs_gpu_bridge_test`.
 - Host mix, built: the SPU2 voices, the stream music and the MoTech mixer, the Audio plugin of the engine, are three
   buses. `s_volume`, `s_musicvolume` and `s_sfxvolume` apply from the next tick. `client_test`.
 - Harness floors, built: `code/sys/sys_floors.h` holds per scenario startup and steady ceilings for worst frame, p99,

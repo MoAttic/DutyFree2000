@@ -95,6 +95,13 @@ struct GsGpuCounters {
  *  lowers it until every target fits the device. Fails fast on a scale that is not above zero. Any
  *  thread. */
 void gs_gpu_set_scale(sys::Scale scale);
+/** The share of its stretched width a 2D draw keeps at a view aspect scale, which is the placed
+ *  aspect over 4 by 3. One up to 16 by 9. */
+[[nodiscard]] float gs_2d_squeeze(float aspect_scale);
+/** Sets how the 2D draws are placed: the share of the width they keep, and whether in gameplay an
+ *  element in a side third anchors to that edge instead of the centre. Fails fast on a share that
+ *  is not above zero and at most one. Any thread. */
+void gs_gpu_set_layout(float squeeze, bool corners);
 /** Records one primitive. Raster thread. */
 void gs_gpu_draw(const GsDraw &draw);
 /** Records the quads or mesh of a native draw id into the current target. Raster thread. */
