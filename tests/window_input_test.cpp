@@ -146,8 +146,8 @@ void frame(OptionsContext context = OptionsContext::Unavailable) {
         while (input.poll(input.self, &event)) {
             binding::pads().handle(event);
         }
-        binding::pads().commit();
     });
+    binding::pads().commit();
 }
 
 /** The menu loop: one host event at a time until the queue is empty. */
@@ -167,9 +167,6 @@ void keys_drive_the_sticks_and_buttons() {
     key_down(26); // W
     key_down(binding::Space);
     frame();
-    std::fprintf(stderr, "first frame held %04x axes %d %d %d %d\n", pad_held(0),
-                 pad_input(0).axes[0], pad_input(0).axes[1], pad_input(0).axes[2],
-                 pad_input(0).axes[3]);
     CHECK(pad_input(0).axes[3] == 0 && pad_input(0).axes[2] == 128 && (pad_held(0) & (1u << 14)));
     CHECK(g_host.mouse_captured);
     key_up(binding::Space);
