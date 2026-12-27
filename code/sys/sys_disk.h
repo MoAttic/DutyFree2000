@@ -24,4 +24,9 @@ void make_folder(const std::filesystem::path &path);
 std::filesystem::path real_path(const std::filesystem::path &path);
 /** Removes a file or a folder with all it holds. False when the host refuses. */
 [[nodiscard]] bool remove_tree(const std::filesystem::path &path);
+/** Makes a folder and every folder above it. False when the host refuses. */
+[[nodiscard]] bool make_folders(const std::filesystem::path &path);
+/** The file of the running program with every link resolved, or nothing when the host cannot
+ *  tell it. */
+std::filesystem::path executable_path();
 } // namespace dfs::sys

@@ -2,7 +2,7 @@
 // The profile session of a run against a faked MoTech profiler: what it is created with, when it is
 // bound and closed, and what is refused. No profiler thread, clock or wait.
 #include "dfs_check.h"
-#include "fakes/scratch_folder.h"
+#include "fakes/fake_disk.h"
 #include "sys/sys_telemetry.h"
 #include <cassert>
 #include <cstring>
@@ -72,14 +72,14 @@ bool refused(const std::filesystem::path &folder) {
     return false;
 }
 
-/** A fresh fake and a fresh user folder. */
+/** A fresh fake profiler and an empty fake disk. */
 struct Rig {
-    dfs::test::ScratchFolder scratch{"df-profile-session"};
     Rig() {
         g_fake = {};
+        dfs::test::fake_disk().clear();
     }
-    const std::filesystem::path &path() const {
-        return scratch.path();
+    std::filesystem::path path() const {
+        return "/home/player";
     }
 };
 
@@ -96,7 +96,20 @@ void a_session_writes_into_a_folder_of_its_own() {
     const dfs::sys::ProfileSession session(rig.path(), "0123abc", 1);
     assert(g_fake.out_dir == session.folder().string());
     assert(session.folder().parent_path() == rig.path());
-    assert(std::filesystem::is_directory(session.folder()));
+    assert(dfs::test::fake_disk().folders.contains(session.folder().string()));
+}
+
+void the_function_map_beside_the_program_is_passed_on() {
+    const Rig rig;
+    dfs::test::fake_disk().put("/app/dutyfree2000.map", "map");
+    const dfs::sys::ProfileSession session(rig.path(), "0123abc", 1);
+    assert(g_fake.mapped);
+}
+
+void a_folder_that_cannot_be_made_is_refused() {
+    const Rig rig;
+    dfs::test::fake_disk().put(rig.path(), "a file");
+    assert(refused(rig.path()) && g_fake.creates == 0);
 }
 
 void a_session_binds_the_profiler_once() {
@@ -152,6 +165,8 @@ int main() {
     test_begin();
     a_session_is_created_for_the_game_and_commit();
     a_session_writes_into_a_folder_of_its_own();
+    the_function_map_beside_the_program_is_passed_on();
+    a_folder_that_cannot_be_made_is_refused();
     a_session_binds_the_profiler_once();
     a_close_unbinds_and_closes_once();
     the_end_of_a_session_closes_it();

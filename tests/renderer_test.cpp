@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+#include "fakes/fake_disk.h"
 #include "fakes/fake_gpu.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
@@ -7,7 +8,6 @@
 #include "ui/ui_public.h"
 #include <cassert>
 #include <cstring>
-#include <fstream>
 #include <utility>
 #include <vector>
 
@@ -175,13 +175,12 @@ static int test_main() {
     assert(captured() == 0 && capture(path, frame_of(1, {0, 0, 2, 1}, {2, 1})) && captured() == 1);
     dfs::sys::set_gpu_enqueue_hook(nullptr);
     g_pixel_device = nullptr;
-    std::ifstream file(path, std::ios::binary);
-    std::vector<unsigned char> bytes(std::istreambuf_iterator<char>{file}, {});
+    const std::string saved = dfs::test::fake_disk().text(path);
+    const std::vector<unsigned char> bytes(saved.begin(), saved.end());
     assert(bytes.size() > 54 && bytes[0] == 137 && bytes[19] == 2 && bytes[23] == 1);
     // The first stored deflate block starts with filter zero, then red and blue.
     assert(bytes[48] == 0 && bytes[49] == 255 && !bytes[50] && !bytes[51]);
     assert(!bytes[52] && !bytes[53] && bytes[54] == 255);
-    std::filesystem::remove(path);
     return 0;
 }
 

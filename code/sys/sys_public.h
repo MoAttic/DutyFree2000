@@ -34,6 +34,8 @@ enum class Read { ok, missing, error };
 Read read_file(const std::filesystem::path &path, std::string &out);
 /** Replaces a file so a reader sees the old bytes or the new ones and never a torn mix. */
 [[nodiscard]] bool write_atomic(const std::filesystem::path &path, std::string_view bytes);
+/** Writes a file in place inside a folder that is already there. False when the host refuses. */
+[[nodiscard]] bool write_file(const std::filesystem::path &path, std::string_view bytes);
 /** Finds the folder holding the running program, empty when the host does not expose one. */
 std::filesystem::path executable_dir();
 /** Returns base_dir when the install is portable, so settings travel with it, else empty. */

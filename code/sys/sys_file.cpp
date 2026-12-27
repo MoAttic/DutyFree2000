@@ -25,9 +25,7 @@ std::filesystem::path executable_dir() {
 #elif defined(__ANDROID__)
     return {};
 #else
-    std::error_code ec;
-    auto exe = std::filesystem::canonical("/proc/self/exe", ec);
-    return ec ? std::filesystem::path{} : exe.parent_path();
+    return executable_path().parent_path();
 #endif
 }
 

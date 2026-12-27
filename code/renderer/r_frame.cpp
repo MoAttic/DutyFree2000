@@ -3,6 +3,7 @@
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_headless.h"
 #include "sys/sys_presenter.h"
+#include "sys/sys_public.h"
 #include "sys/sys_report.h"
 #include <algorithm>
 #include <array>
@@ -88,28 +89,14 @@ void put32(std::vector<uint8_t> &out, uint32_t value) {
     }
 }
 
-/** Writes every byte and answers false on a short write. */
-[[nodiscard]] bool put_all(FILE *file, const void *data, size_t size) {
-    return std::fwrite(data, 1, size, file) == size;
-}
-
-/** Writes one PNG chunk: its length, its type, its data and the CRC of type and data. False when
- *  the file refuses a part of it. */
-[[nodiscard]] bool chunk(FILE *file, const char (&type)[kChunkTypeChars + 1],
-                         const std::vector<uint8_t> &data) {
-    std::vector<uint8_t> header;
-    put32(header, uint32_t(data.size()));
-    header.insert(header.end(), type, type + kChunkTypeChars);
-    auto crc = crc32_update(0, std::span(header).subspan(sizeof(uint32_t)));
-    if (!put_all(file, header.data(), header.size())) {
-        return false;
-    }
-    if (!data.empty() && !put_all(file, data.data(), data.size())) {
-        return false;
-    }
-    header.clear();
-    put32(header, crc32_update(crc, data));
-    return put_all(file, header.data(), header.size());
+/** Appends one PNG chunk: its length, its type, its data and the CRC of type and data. */
+void chunk(std::vector<uint8_t> &png, const char (&type)[kChunkTypeChars + 1],
+           const std::vector<uint8_t> &data) {
+    put32(png, uint32_t(data.size()));
+    const size_t typed = png.size();
+    png.insert(png.end(), type, type + kChunkTypeChars);
+    png.insert(png.end(), data.begin(), data.end());
+    put32(png, crc32_update(0, std::span(png).subspan(typed)));
 }
 
 /** Takes the byte of a value that sits shift bits up. */
@@ -164,17 +151,17 @@ std::vector<uint8_t> zlib_stored(std::span<const uint8_t> raw) {
     return z;
 }
 
-/** Writes the pixels as a PNG of RGB scanlines in stored deflate blocks. False on a failed
- *  write. */
-[[nodiscard]] bool write_png(FILE *f, std::span<const uint32_t> pixels, int w, int h) {
+/** The pixels as a PNG of RGB scanlines in stored deflate blocks. */
+std::vector<uint8_t> png_bytes(std::span<const uint32_t> pixels, int w, int h) {
     std::vector<uint8_t> ihdr;
     put32(ihdr, static_cast<uint32_t>(w));
     put32(ihdr, static_cast<uint32_t>(h));
     ihdr.insert(ihdr.end(), kIhdrTail.begin(), kIhdrTail.end());
-    const bool opened =
-        put_all(f, kPngSignature.data(), kPngSignature.size()) && chunk(f, "IHDR", ihdr);
-    return opened && chunk(f, "IDAT", zlib_stored(rgb_scanlines(pixels, w, h))) &&
-           chunk(f, "IEND", {});
+    std::vector<uint8_t> png(kPngSignature.begin(), kPngSignature.end());
+    chunk(png, "IHDR", ihdr);
+    chunk(png, "IDAT", zlib_stored(rgb_scanlines(pixels, w, h)));
+    chunk(png, "IEND", {});
+    return png;
 }
 } // namespace
 
@@ -217,12 +204,9 @@ bool capture(const char *path, Frame frame) {
     // This is the thread of the host, so the wait also serves the device.
     const std::vector<uint32_t> pixels =
         sys::gpu_readback(frame.display.target, frame.display.source, sys::GpuWait::Serve);
-    FILE *f = std::fopen(path, "wb");
-    if (!f) {
-        return false;
-    }
-    const bool written = write_png(f, pixels, frame.display.source.w, frame.display.source.h);
-    if (std::fclose(f) != 0 || !written) {
+    const std::vector<uint8_t> png =
+        png_bytes(pixels, frame.display.source.w, frame.display.source.h);
+    if (!sys::write_file(path, {reinterpret_cast<const char *>(png.data()), png.size()})) {
         return false;
     }
     ++count;

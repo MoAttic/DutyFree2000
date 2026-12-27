@@ -6,6 +6,7 @@
 #include "boot/game_impulse.h"
 #include "boot/game_sim.h"
 #include "dfs_check.h"
+#include "fakes/captured_log.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/ragdoll_person.h"
 #include "g_promote.h"
@@ -18,7 +19,6 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
-#include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
 
@@ -379,27 +379,6 @@ void a_broken_character_is_left_alone() {
     bodies::stop();
 }
 
-/** Runs a step and gives what it wrote to stderr. */
-template <class Step> std::string logged(Step &&step) {
-    // The log is captured in memory, so no file is made.
-    std::FILE *file = ::fdopen(::memfd_create("bodies-log", MFD_CLOEXEC), "w+b");
-    assert(file);
-    assert(std::fflush(stderr) == 0);
-    const int kept = ::dup(STDERR_FILENO);
-    assert(kept >= 0 && ::dup2(::fileno(file), STDERR_FILENO) >= 0);
-    step();
-    assert(std::fflush(stderr) == 0);
-    assert(::dup2(kept, STDERR_FILENO) >= 0);
-    assert(::close(kept) == 0);
-    assert(std::fseek(file, 0, SEEK_SET) == 0);
-    std::array<char, 512> text{};
-    const size_t size = std::fread(text.data(), 1, text.size() - 1, file);
-    assert(std::fclose(file) == 0);
-    std::printf("%s", text.data());
-    assert(std::fflush(stdout) == 0); // a failed check after this must not lose the log
-    return {text.data(), size};
-}
-
 /** A closed part may name the matrix of a bone, as a part of a bot does with a thigh. That matrix
  *  must move once, so the leg keeps its length. */
 void a_shared_matrix_moves_once() {
@@ -542,7 +521,7 @@ void a_bot_killed_unshown_falls_whole() {
     const std::vector<uint8_t> before(g_ram + kCharacter, g_ram + kCharacter + 0x30000);
     const int posed = g_whole_poses;
     Guest guest;
-    const std::string text = logged([&] {
+    const std::string text = dfs::test::logged([&] {
         game_body_hooks().killed(0, kCharacter, game_pose(g_ram, &guest.ctx, &guest.runtime));
     });
     assert(text.empty() && bodies::count() == 1);
@@ -570,7 +549,7 @@ void a_bone_out_of_reach_is_named() {
     animate(0);
     put(kMatrices + 7 * 64 + 48, 5.0e7f); // the left foot
     game_body_hooks().posed(kObject, kProp);
-    const std::string text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    const std::string text = dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     assert(text.find("by engine_can_hold, length ") != std::string::npos);
     assert(bodies::count() == 0);
     bodies::stop();
@@ -584,13 +563,13 @@ void a_shapeless_bone_is_refused() {
     animate(0);
     put(kMatrices + 7 * 64 + 48, 1.0e20f); // the left foot
     game_body_hooks().posed(kObject, kProp);
-    const std::string text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    const std::string text = dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     // Bones count child first, so the left leg follows the chest and both arms.
     assert(text.starts_with("bodies: ragdoll refused at bone 7 (bone7) by motech_ragdoll_enter, "
                             "length inf m, previous "));
     // The refused kill took the level in, and a second one adds nothing.
     const auto before = save();
-    (void)logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    (void)dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     assert(bodies::count() == 0 && save() == before);
     bodies::step();
     animate(0);
@@ -614,9 +593,9 @@ void a_refused_creation_is_skipped() {
     auto &api = const_cast<MoTechPhysicsApi &>(bodies::plugin());
     const auto create = api.ragdoll_create;
     api.ragdoll_create = refuse_ragdoll;
-    const std::string text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    const std::string text = dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     const auto before = save();
-    (void)logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    (void)dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     api.ragdoll_create = create;
     assert(text == "bodies: ragdoll of 11 bones refused by ragdoll_create, every bone passes each "
                    "check\n");
@@ -840,11 +819,11 @@ void the_level_follows_the_guest() {
     put(kState, U{0});
     animate(0);
     put(game_room_table().count, int32_t{0});
-    std::string text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    std::string text = dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     assert(text == "bodies: no ragdoll, no rooms stand in guest memory\n");
     put(game_room_table().count, int32_t{1});
     put(level::kRecords, U{0x1000000}); // a floor with corners past every count
-    text = logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    text = dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
     assert(text == "bodies: no ragdoll, room 1 cannot be read\n");
     assert(bodies::count() == 1);
     bodies::stop();

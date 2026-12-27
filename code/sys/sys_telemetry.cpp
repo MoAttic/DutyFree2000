@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_telemetry.h"
 #include "sys_diagnostics.h"
+#include "sys_disk.h"
 #include "sys_public.h"
 #include "sys_report.h"
 #include <array>
@@ -8,7 +9,6 @@
 #include <stdexcept>
 #if MOTECH_PROFILE
 #include <ctime>
-#include <system_error>
 #include <unistd.h>
 #include <utility>
 extern "C" {
@@ -121,9 +121,7 @@ std::filesystem::path make_profile_folder(const std::filesystem::path &user_dir)
     }
     auto folder = user_dir / (kProfileFolderName + std::to_string(std::time(nullptr)) + "-" +
                               std::to_string(getpid()));
-    std::error_code error;
-    std::filesystem::create_directories(folder, error);
-    if (error) {
+    if (!make_folders(folder)) {
         throw std::runtime_error("Cannot make the profile folder " + folder.string());
     }
     return folder;
@@ -131,10 +129,9 @@ std::filesystem::path make_profile_folder(const std::filesystem::path &user_dir)
 
 /** Finds the function map that the build wrote beside the program, or an empty path. */
 std::filesystem::path find_function_map() {
-    std::error_code error;
-    auto map = std::filesystem::read_symlink("/proc/self/exe", error);
+    auto map = executable_path();
     map += ".map";
-    if (error || !std::filesystem::is_regular_file(map, error)) {
+    if (!is_file(map)) {
         dfs_write_text(stderr, "profile: no function map %s, so no function is timed\n",
                        map.c_str());
         return {};

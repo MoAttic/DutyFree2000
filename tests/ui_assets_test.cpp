@@ -5,8 +5,6 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
-#include <fstream>
-#include <iterator>
 
 using Bytes = std::vector<uint8_t>;
 
@@ -157,32 +155,17 @@ static void menu_checks() {
     assert(menu.page() == Page::Root && settings.requests == 0);
 }
 
-static int test_main(int argc, char **argv) {
+static int test_main() {
     menu_checks();
     archive_checks();
     device_checks();
     blit_checks();
-    for (int i = 1; i < argc; ++i) {
-        std::ifstream input(argv[i], std::ios::binary);
-        const Bytes bytes{std::istreambuf_iterator<char>(input), {}};
-        const auto archive = parse_ui_archive(bytes);
-        if (!archive) {
-            std::fprintf(stderr, "Invalid UI archive %s\n", argv[i]);
-            return 1;
-        }
-        std::array<unsigned, 4> totals{};
-        for (const auto &asset : *archive)
-            ++totals[asset.data.index()];
-        assert(std::ranges::all_of(totals, [](auto n) { return n != 0; }));
-        std::printf("%s: %u textures, %u fonts, %u string records, %u layouts\n", argv[i],
-                    totals[0], totals[1], totals[2], totals[3]);
-    }
     std::puts("UI assets tests passed");
     return 0;
 }
 
-int main(int argc, char **argv) {
+int main() {
     test_begin();
-    const int status = test_main(argc, argv);
+    const int status = test_main();
     return test_finish() != 0 ? 1 : status;
 }

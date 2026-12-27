@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Which shown fields a capture run reads back, against a fake GPU and a fake presenter. The capture
-// folder does not exist, so every due field costs one readback on the fake and no file.
+// folder is not on the fake disk, so every due field costs one readback on the fake and no file.
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/fake_gpu.h"

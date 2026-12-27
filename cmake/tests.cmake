@@ -39,6 +39,9 @@ dfs_tool_test(check_promoted)
 dfs_tool_test(ci_requirements)
 target_include_directories(ci_requirements_test PRIVATE "${_df_committed_dir}")
 dfs_tool_test(vu1_gen)
+# The build step that writes the made up VU1 images.
+add_executable(vu1_images tests/vu1_images.cpp)
+dfs_house(vu1_images)
 # The tool tests that read and write files hold every one of them in the fake host.
 foreach(name IN ITEMS recomp ui_extract setup_version)
   dfs_tool_test(${name})
@@ -276,9 +279,9 @@ add_test(NAME vu1 COMMAND vu1_test)
 
 add_custom_command(
   OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic.bin" "${CMAKE_CURRENT_BINARY_DIR}/vu1_loop.bin"
-  COMMAND vu1_gen_test "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic.bin"
+  COMMAND vu1_images "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic.bin"
           "${CMAKE_CURRENT_BINARY_DIR}/vu1_loop.bin"
-  DEPENDS vu1_gen_test
+  DEPENDS vu1_images
   VERBATIM)
 add_custom_command(
   OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vu1_synthetic_generated.inc"
@@ -298,11 +301,13 @@ target_link_libraries(vu1_recomp_test PRIVATE dfs_report motech_contracts)
 add_test(NAME vu1_recomp COMMAND vu1_recomp_test)
 
 target_link_libraries(renderer_test PRIVATE dfs_renderer)
+target_sources(renderer_test PRIVATE tests/fakes/fake_disk.cpp)
 target_link_libraries(renderer_native_test PRIVATE dfs_renderer)
 target_link_libraries(native_ui_test PRIVATE dfs_renderer)
 target_link_libraries(frame_pacing_test PRIVATE dfs_renderer)
 target_link_libraries(present_test PRIVATE dfs_renderer)
 target_link_libraries(capture_cadence_test PRIVATE dfs_renderer)
+target_sources(capture_cadence_test PRIVATE tests/fakes/fake_disk.cpp)
 target_link_libraries(time_test PRIVATE dfs_sys)
 target_link_libraries(game_rng_test PRIVATE dfs_game)
 target_link_libraries(view_test PRIVATE "$<LINK_GROUP:RESCAN,dfs_shim,dfs_game>")
@@ -325,7 +330,8 @@ target_compile_options(profiler_test PRIVATE -UNDEBUG)
 target_link_libraries(profiler_test PRIVATE dfs_sys)
 add_test(NAME profiler COMMAND profiler_test)
 # The profile session builds with the profiler seam in, against a faked profiler.
-add_executable(profile_session_test tests/profile_session_test.cpp code/sys/sys_telemetry.cpp)
+add_executable(profile_session_test tests/profile_session_test.cpp code/sys/sys_telemetry.cpp
+  tests/fakes/fake_disk.cpp)
 dfs_house(profile_session_test)
 target_compile_options(profile_session_test PRIVATE -UNDEBUG -UMOTECH_PROFILE -DMOTECH_PROFILE=1)
 target_include_directories(profile_session_test PRIVATE "${DF_MOTECH_TREE}/plugins/profiler/include")
@@ -369,7 +375,7 @@ target_compile_options(gs_queue_test PRIVATE -UNDEBUG)
 target_include_directories(gs_queue_test PRIVATE shim)
 target_link_libraries(gs_queue_test PRIVATE Threads::Threads motech_prompt dfs_report)
 add_test(NAME gs_queue COMMAND gs_queue_test)
-dfs_adapter_test(capture dfs_renderer)
+dfs_adapter_test(capture dfs_renderer tests/fakes/fake_disk.cpp)
 target_link_libraries(capture_test PRIVATE dfs_sys ZLIB::ZLIB)
 add_test(NAME capture COMMAND capture_test)
 

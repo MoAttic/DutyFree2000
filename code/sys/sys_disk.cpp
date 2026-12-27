@@ -182,6 +182,27 @@ bool write_atomic(const std::filesystem::path &path, std::string_view bytes) {
     return replace_file(path, bytes);
 }
 
+bool write_file(const fs::path &path, std::string_view bytes) {
+    FILE *file = std::fopen(path.string().c_str(), "wb");
+    if (!file) {
+        return false;
+    }
+    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    return std::fclose(file) == 0 && written;
+}
+
+bool make_folders(const fs::path &path) {
+    std::error_code error;
+    fs::create_directories(path, error);
+    return !error;
+}
+
+fs::path executable_path() {
+    std::error_code error;
+    auto program = fs::canonical("/proc/self/exe", error);
+    return error ? fs::path{} : program;
+}
+
 Asset open_asset(const std::filesystem::path &root, std::string_view path) {
     if (!valid_asset_path(path)) {
         throw std::invalid_argument("Invalid asset path");

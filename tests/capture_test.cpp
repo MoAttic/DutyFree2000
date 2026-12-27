@@ -3,8 +3,8 @@
 // PNG holds and what is refused.
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
+#include "fakes/fake_disk.h"
 #include "fakes/fake_gpu.h"
-#include "fakes/scratch_folder.h"
 #include "renderer/r_public.h"
 #include "sys/sys_presenter.h"
 #include <cassert>
@@ -71,7 +71,7 @@ uint32_t be32(const std::string &data, size_t at) {
 
 /** Checks the chunks, their CRCs and every pixel of a saved frame. */
 void check_png(const fs::path &path) {
-    const std::string data = test::read_file(path);
+    const std::string data = test::fake_disk().text(path);
     assert(data.size() > 8 && std::memcmp(data.data(), "\x89PNG\r\n\x1a\n", 8) == 0);
     size_t offset = 8;
     std::string kind, packed;
@@ -109,20 +109,17 @@ void check_png(const fs::path &path) {
     }
 }
 
-size_t files_in(const fs::path &folder) {
-    size_t count = 0;
-    for (const auto &entry : fs::directory_iterator(folder))
-        count += entry.is_regular_file() ? 1 : 0;
-    return count;
-}
+/** The folder the captures of a test go to. */
+const fs::path kCaptures = "/captures";
 
-/** A device that answers every readback with the pattern, a presenter that counts, and a folder. */
+/** A device that answers every readback with the pattern, a presenter that counts, and an empty folder. */
 struct Rig {
     test::FakeGpu gpu;
     CountingPresenter screen;
-    test::ScratchFolder scratch{"df-capture"};
 
     Rig() {
+        test::fake_disk().clear();
+        test::fake_disk().make_folders(kCaptures);
         std::vector<uint32_t> pixels;
         for (int y = 0; y < kHeight; ++y)
             for (int x = 0; x < kWidth; ++x)
@@ -137,7 +134,7 @@ struct Rig {
         sys::set_gpu_wait_hook(nullptr);
     }
     std::string file(const char *name) const {
-        return (scratch.path() / name).string();
+        return (kCaptures / name).string();
     }
 };
 
@@ -165,7 +162,7 @@ void no_path_and_no_picture_are_refused() {
     const Rig rig;
     assert(!renderer::capture(nullptr, frame()));
     assert(!renderer::capture(rig.file("a.png").c_str(), renderer::Frame{}));
-    assert(files_in(rig.scratch.path()) == 0);
+    assert(test::fake_disk().files.empty());
 }
 
 void a_frame_that_names_nothing_is_not_shown() {
@@ -179,14 +176,14 @@ void every_second_field_is_saved_until_the_maximum() {
     const Rig rig;
     auto &diag = sys::fake_diagnostics();
     diag.headless = true;
-    diag.capture_dir = rig.scratch.path().string();
+    diag.capture_dir = kCaptures.string();
     diag.capture_every = 2;
     diag.capture_max = 2;
     for (uint64_t vsync : {1, 2, 3, 4, 6})
         renderer::submit(vsync, frame());
-    assert(rig.screen.presents == 5 && files_in(rig.scratch.path()) == 2);
-    assert(fs::is_regular_file(rig.file("frame_000002.png")));
-    assert(fs::is_regular_file(rig.file("frame_000004.png")));
+    assert(rig.screen.presents == 5 && test::fake_disk().files.size() == 2);
+    assert(test::fake_disk().has(rig.file("frame_000002.png")));
+    assert(test::fake_disk().has(rig.file("frame_000004.png")));
 }
 } // namespace
 

@@ -193,6 +193,31 @@ bool write_atomic(const fs::path &path, std::string_view bytes) {
     return true;
 }
 
+bool write_file(const fs::path &path, std::string_view bytes) {
+    const std::string name = dfs::test::key(path);
+    if (path_kind(path) == MOTECH_FS_DIR ||
+        !fake_disk().folders.contains(dfs::test::parent_of(name))) {
+        return false;
+    }
+    fake_disk().files[name] = std::string(bytes);
+    return true;
+}
+
+bool make_folders(const fs::path &path) {
+    for (auto folder = fs::path(dfs::test::key(path)); folder.has_relative_path();
+         folder = folder.parent_path()) {
+        if (fake_disk().files.contains(folder.generic_string())) {
+            return false;
+        }
+    }
+    fake_disk().make_folders(path);
+    return true;
+}
+
+fs::path executable_path() {
+    return fake_disk().program;
+}
+
 Asset open_asset(const fs::path &root, std::string_view path) {
     if (!valid_asset_path(path)) {
         throw std::invalid_argument("Invalid asset path");
