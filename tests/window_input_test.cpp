@@ -167,6 +167,9 @@ void keys_drive_the_sticks_and_buttons() {
     key_down(26); // W
     key_down(binding::Space);
     frame();
+    std::fprintf(stderr, "first frame held %04x axes %d %d %d %d\n", pad_held(0),
+                 pad_input(0).axes[0], pad_input(0).axes[1], pad_input(0).axes[2],
+                 pad_input(0).axes[3]);
     CHECK(pad_input(0).axes[3] == 0 && pad_input(0).axes[2] == 128 && (pad_held(0) & (1u << 14)));
     CHECK(g_host.mouse_captured);
     key_up(binding::Space);
@@ -201,17 +204,17 @@ void pads_and_the_mouse_reach_the_guest() {
     tilt(kLeftY, -32768);
     tilt(kRightX, -32768);
     tilt(kRightY, 32767);
-    tilt(kRightTrigger, -8000);
+    tilt(kRightTrigger, 12384); // a pad trigger reads 0 at rest and 32767 pressed
     frame();
     CHECK(pad_held(0) == 0x0900);
     CHECK(axes_are(0, 0, 217, 37));
-    tilt(kRightTrigger, -32768);
+    tilt(kRightTrigger, 0);
     tilt(kLeftTrigger, 32767);
     hold(kLeftShoulder, false);
     hold(kRightShoulder, true);
     frame();
     CHECK(pad_held(0) == 0x0600);
-    tilt(kLeftTrigger, -32768);
+    tilt(kLeftTrigger, 0);
     hold(kRightShoulder, false);
     hold(kSouth, true);
     key_down(4);  // A
