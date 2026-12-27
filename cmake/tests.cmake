@@ -83,27 +83,25 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
   # The native setup: its own sources, a fake host and a fake Shimmy.
   add_executable(native_setup_test tests/native_setup_test.cpp tests/fakes/fake_host.cpp
-    packaging/native/install.cpp packaging/linux/runtime.cpp code/qcommon/com_sha256.c)
+    packaging/native/install.cpp packaging/native/program_files.cpp packaging/linux/runtime.cpp
+    code/qcommon/com_sha256.c)
   dfs_house(native_setup_test)
   target_compile_options(native_setup_test PRIVATE -UNDEBUG)
   target_include_directories(native_setup_test BEFORE PRIVATE "${_df_synth_dir}")
   target_include_directories(native_setup_test PRIVATE code packaging/native "${DF_SHIMMY_DIR}/include")
   target_compile_definitions(native_setup_test PRIVATE
-    DF_GUI_INSTALLER DF_SHIMMY_BUNDLE DF_INSTALLER_VERSION="0.1.0-beta.2")
-  df_pack_schema(native_setup_test)
+    DF_SHIMMY_BUNDLE DF_INSTALLER_VERSION="0.1.0-beta.2")
   target_link_libraries(native_setup_test PRIVATE df_chd_codecs ZLIB::ZLIB)
   add_test(NAME native_setup COMMAND native_setup_test)
 
   # The Windows install step, which takes the place of the Linux one, against a faked unpacker.
   add_executable(windows_setup_test tests/windows_setup_test.cpp tests/fakes/fake_host.cpp
-    packaging/native/install.cpp packaging/windows/runtime.cpp code/qcommon/com_sha256.c)
+    packaging/native/program_files.cpp packaging/windows/runtime.cpp)
   dfs_house(windows_setup_test)
   target_compile_options(windows_setup_test PRIVATE -UNDEBUG)
   target_include_directories(windows_setup_test BEFORE PRIVATE "${_df_synth_dir}")
   target_include_directories(windows_setup_test PRIVATE code packaging/native "${DF_SHIMMY_DIR}/include")
   target_compile_definitions(windows_setup_test PRIVATE DF_INSTALLER_VERSION="0.1.0-beta.2")
-  df_pack_schema(windows_setup_test)
-  target_link_libraries(windows_setup_test PRIVATE df_chd_codecs)
   add_test(NAME windows_setup COMMAND windows_setup_test)
 endif()
 
@@ -461,6 +459,14 @@ if(TARGET dfs_standalone)
       target_link_libraries(${name}_test PRIVATE motech_core)
       add_test(NAME ${name} COMMAND ${name}_test)
     endforeach()
+    # The disc intake of Android, against a faked phone, disc reader and host.
+    add_executable(disc_intake_test tests/disc_intake_test.cpp tests/fakes/fake_host.cpp
+      shim/boot/intake.cpp packaging/android/disc_intake.cpp)
+    dfs_house(disc_intake_test)
+    target_compile_options(disc_intake_test PRIVATE -UNDEBUG)
+    target_include_directories(disc_intake_test PRIVATE tests code shim shim/boot packaging/android
+      packaging/native "${DF_SHIMMY_DIR}/include")
+    add_test(NAME disc_intake COMMAND disc_intake_test)
   endif()
 endif()
 
@@ -471,7 +477,8 @@ get_directory_property(dfs_all_tests TESTS)
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
 set(dfs_without_fake_diagnostics
   diagnostics repo_hygiene check_promoted ci_requirements port recomp ui_extract
-  vu1_gen setup_version installer packaging native_setup windows_setup standalone_launch standalone_extract)
+  vu1_gen setup_version installer packaging native_setup windows_setup standalone_launch standalone_extract
+  disc_intake)
 set(dfs_faked_targets)
 foreach(test IN LISTS dfs_all_tests)
   set(target ${test}_test)

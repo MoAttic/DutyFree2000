@@ -21,8 +21,6 @@ if(NOT DEFINED DF_PLATFORM OR NOT DEFINED DF_OUTPUT OR NOT DF_VERSION)
   message(FATAL_ERROR "Set DF_PLATFORM, DF_OUTPUT and DF_VERSION")
 endif()
 
-include("${DF_ROOT}/cmake/pack_schema.cmake")
-
 function(df_json_escape input out_var)
   string(REPLACE "\\" "\\\\" s "${input}")
   string(REPLACE "\"" "\\\"" s "${s}")
@@ -178,7 +176,6 @@ elseif(DF_PLATFORM STREQUAL "android")
   endif()
   list(APPEND common "-DCMAKE_TOOLCHAIN_FILE=${ndk}/build/cmake/android.toolchain.cmake"
     -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static)
-  list(APPEND targets dfinstaller)
 else()
   message(FATAL_ERROR "Unknown DF_PLATFORM: ${DF_PLATFORM}")
 endif()
@@ -203,14 +200,12 @@ if(DF_PLATFORM STREQUAL "android")
   # One universal APK carrying 64-bit and 32-bit ARM and x86 ABIs.
   set(android_abis arm64-v8a armeabi-v7a x86_64 x86)
   set(game_libs "")
-  set(extractor_libs "")
   foreach(abi IN LISTS android_abis)
     df_run("${CMAKE_COMMAND}" -S "${DF_ROOT}" -B "${work_dir}/runtime-${abi}" ${common} "-DANDROID_ABI=${abi}"
       "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${work_dir}/native/${abi}"
       "-DDF_SHIMMY_DIR=${DF_SHIMMY_DIR}" "-DDF_SDL3_DIR=${DF_SDL3_DIR}")
     df_run("${CMAKE_COMMAND}" --build "${work_dir}/runtime-${abi}" --target ${targets} --parallel "${jobs}")
     list(APPEND game_libs "${abi}=${work_dir}/native/${abi}/libdutyfree2000.so")
-    list(APPEND extractor_libs "${abi}=${work_dir}/native/${abi}/libdfinstaller.so")
     # The libraries are in native/, so the tree has nothing left to give.
     file(READ "${work_dir}/runtime-${abi}/shimmy-path.txt" shimmy)
     file(REMOVE_RECURSE "${work_dir}/runtime-${abi}")
@@ -248,13 +243,9 @@ if(DF_PLATFORM STREQUAL "android")
     VERSION_NAME "${DF_VERSION}" VERSION_CODE "${DF_CODE}"
     GAME_ID dutyfree2000 TITLE DutyFree2000
     PACKAGE_ID org.dutyfree2000
-    MEDIA_LABEL "TimeSplitters disc image" MEDIA_EXTENSIONS iso bin chd
-    LOGO_PNG "${DF_ROOT}/assets/dutyfree2000-title.png"
     ICON_PNG "${DF_ROOT}/assets/dutyfree2000-game-icon.png"
-    EXTRACTOR_LIBRARY dfinstaller EXTRACTOR_NATIVE_LIBS ${extractor_libs}
     GAME_ACTIVITY NATIVE GAME_NATIVE_LIBRARY dutyfree2000
     GAME_NATIVE_LIBS ${game_libs}
-    DATA_DIR edition DATA_MARKER_FILE disc.bin PACK_SCHEMA_VERSION "${DF_PACK_SCHEMA_VERSION}"
     GAME_ASSETS "LICENSE=${DF_ROOT}/LICENSE" "README.txt=${DF_ROOT}/packaging/README.txt"
       "THIRD_PARTY.txt=${DF_ROOT}/packaging/THIRD_PARTY.txt")
 else()

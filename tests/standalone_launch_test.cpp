@@ -52,6 +52,15 @@ size_t at(const std::vector<fs::path> &dirs, const fs::path &folder) {
     return static_cast<size_t>(std::find(dirs.begin(), dirs.end(), folder) - dirs.begin());
 }
 
+void an_edition_is_found_only_when_it_boots() {
+    fake::reset();
+    CHECK(!standalone_has_edition("/data/files"));
+    fake::put_edition("/data/files/packs/eu", "SLES_500.78");
+    CHECK(standalone_has_edition("/data/files"));
+    fake::state.packs["/data/files/packs/eu"] = dfs::PackState::NeedsDisc;
+    CHECK(!standalone_has_edition("/data/files"));
+}
+
 void search_tries_the_folders_in_order() {
     fake::reset();
     const auto dirs = standalone_search_dirs(search_options());
@@ -162,6 +171,7 @@ void the_display_follows_the_environment() {
 int main() {
     test_begin();
     command_line_reads_the_standalone_options();
+    an_edition_is_found_only_when_it_boots();
     search_tries_the_folders_in_order();
     an_explicit_folder_boots_its_edition();
     an_incomplete_pack_is_passed_over();

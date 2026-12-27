@@ -18,7 +18,7 @@ namespace {
 constexpr size_t kMaxRuntimeBytes = size_t{1} << 30;
 } // namespace
 
-void installer::install_runtime(const fs::path &stage, const fs::path &) {
+void installer::install_runtime(const fs::path &root) {
     uint8_t *raw = nullptr;
     size_t size = 0;
     const auto status = shimmy_payload_decompress(
@@ -32,5 +32,5 @@ void installer::install_runtime(const fs::path &stage, const fs::path &) {
     }
     std::unique_ptr<uint8_t, decltype(&shimmy_payload_free)> game(raw, &shimmy_payload_free);
     const char *first = reinterpret_cast<const char *>(game.get());
-    write_runtime(stage / "dutyfree2000.exe", first, first + size);
+    write_runtime(root / "dutyfree2000.exe", first, first + size);
 }

@@ -439,6 +439,15 @@ std::vector<fs::path> standalone_search_dirs(const StandaloneOptions &options) {
     return candidates;
 }
 
+/** Tells whether a data folder holds an edition that boots. */
+bool standalone_has_edition(const fs::path &directory) {
+    StandaloneOptions options{};
+    options.explicit_dir = directory;
+    const auto dirs = standalone_search_dirs(options);
+    return std::any_of(dirs.begin(), dirs.end(),
+                       [](const fs::path &dir) { return find_bootable(dir) != nullptr; });
+}
+
 /** Boots the edition in a folder, or names the data it needs when none is there. */
 int standalone_launch(char *program, int (*boot)(const dfs::Launch &), fs::path dir) {
     StandaloneOptions options{};

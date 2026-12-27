@@ -6,6 +6,7 @@
 #include "install.h"
 #include <cstdlib>
 #include <cstring>
+#include <shimmy/paths.h>
 #include <shimmy/payload.h>
 #include <string>
 
@@ -25,7 +26,7 @@ ShimmyPayloadStatus g_payload = SHIMMY_PAYLOAD_OK;
 /** The message of a refused install step, or an empty text. */
 std::string step() {
     try {
-        installer::install_runtime("/stage", "/games/eu");
+        installer::install_runtime("/stage");
     } catch (const std::exception &e) {
         return e.what();
     }
@@ -50,6 +51,9 @@ void a_damaged_installer_writes_no_game() {
 } // namespace
 
 extern "C" {
+bool shimmy_paths_binary_path(char *, size_t) {
+    return false;
+}
 ShimmyPayloadStatus shimmy_payload_decompress(const uint8_t *packed, size_t size, size_t,
                                               uint8_t **out, size_t *out_size) {
     if (g_payload != SHIMMY_PAYLOAD_OK)

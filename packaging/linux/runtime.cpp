@@ -9,8 +9,8 @@ extern const char _binary_dutyfree2000_start[], _binary_dutyfree2000_end[];
 }
 #endif
 
-void installer::install_runtime(const fs::path &stage, const fs::path &destination) {
-    const auto binary = stage / "dutyfree2000";
+void installer::install_runtime(const fs::path &root) {
+    const auto binary = root / "dutyfree2000";
 #ifdef DF_SHIMMY_BUNDLE
     const char *bundled = std::getenv("SHIMMY_GAME_BIN");
     if (!bundled || !*bundled || !df::host::is_file(bundled)) {
@@ -25,12 +25,10 @@ void installer::install_runtime(const fs::path &stage, const fs::path &destinati
 
     ShimmyGameDescriptor game{};
     game.title = "DutyFree2000";
-    auto path = stage / "DutyFree2000.desktop";
-    auto exe = fs::absolute(destination / "dutyfree2000");
-    fs::path icon;
-#ifdef DF_GUI_INSTALLER
-    icon = fs::absolute(destination.parent_path() / "dutyfree2000.png");
-#endif
+    auto path = root / "DutyFree2000.desktop";
+    auto exe = fs::absolute(binary);
+    // The setup window saves the game icon here.
+    auto icon = fs::absolute(root / "dutyfree2000.png");
     char error[512]{};
     if (!shimmy_desktop_write_linux_desktop_entry(path.c_str(), &game, exe.c_str(), nullptr,
                                                   icon.c_str(), error, sizeof error)) {

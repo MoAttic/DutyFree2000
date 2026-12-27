@@ -2,24 +2,8 @@
 #include "install.h"
 #include "disc.h"
 #include "qcommon/com_pack.h"
-#include "uninstall.h"
-
-#ifdef DF_GUI_INSTALLER
-#include "assets.inc"
-#include <shimmy/paths.h>
-#endif
 
 namespace installer {
-
-#ifndef DF_EXTRACTOR_ONLY
-void write_runtime(const fs::path &binary, const char *first, const char *last) {
-    auto game = output(binary);
-    game->write(first, static_cast<std::streamsize>(reinterpret_cast<std::uintptr_t>(last) -
-                                                    reinterpret_cast<std::uintptr_t>(first)));
-    game->flush();
-    *output(binary.parent_path() / "version.txt") << DF_INSTALLER_VERSION << '\n';
-}
-#endif
 
 /** Copies a disc image that needs no expansion, reporting the share copied. */
 static void copy_image(const fs::path &source, const fs::path &image, const Progress &progress) {
@@ -75,87 +59,6 @@ std::string extract(const fs::path &source, const fs::path &stage, const Progres
     return version;
 }
 
-#ifndef DF_EXTRACTOR_ONLY
-/** Throws when an edition folder holds anything that is not a user file. */
-static void require_only_saves(const fs::path &destination) {
-    for (const auto &entry : df::host::list(destination)) {
-        auto name = entry.filename();
-        if (std::find(std::begin(installer::saves), std::end(installer::saves), name) ==
-            std::end(installer::saves)) {
-            throw std::runtime_error("This version already exists. Move its folder to reinstall.");
-        }
-    }
-}
-
-/** Moves an existing edition folder aside and returns where it went, or nothing when none exists.
- */
-static fs::path set_aside(const fs::path &root, const fs::path &destination,
-                          const std::string &version, bool replace_existing) {
-    if (!df::host::exists(destination)) {
-        return {};
-    }
-    if (!df::host::is_dir(destination)) {
-        throw std::runtime_error("Invalid edition folder. Choose another location.");
-    }
-    const bool installed = df::host::is_file(destination / "version.json") ||
-                           df::host::is_file(destination / "dutyfree2000") ||
-                           df::host::is_file(destination / "dutyfree2000.exe");
-    if (!replace_existing || !installed) {
-        require_only_saves(destination);
-    }
-    auto backup = root / (".previous-" + version);
-    if (df::host::exists(backup)) {
-        throw std::runtime_error("Previous edition folder exists. Move it before retrying.");
-    }
-    df::host::rename(destination, backup);
-    return backup;
-}
-
-/** Restores user files left by an earlier uninstall on reinstall. */
-static void restore_saves(const fs::path &backup, const fs::path &stage) {
-    for (auto name : installer::saves) {
-        if (df::host::exists(backup / name)) {
-            df::host::copy_tree(backup / name, stage / name);
-        }
-    }
-}
-
-std::string install(const fs::path &source, const fs::path &root, bool replace_existing,
-                    const Progress &progress, const std::string &expected) {
-    df::host::make_dirs(root);
-    auto stage = root / ".extracting";
-    if (!df::host::make_dir(stage)) {
-        throw std::runtime_error(
-            "Setup directory busy. Close setup and clear .extracting before retrying.");
-    }
-    fs::path backup;
-    fs::path destination;
-    try {
-        auto version = extract(source, stage, progress, expected);
-        if (progress) {
-            progress(89, "Installing DutyFree2000");
-        }
-        destination = root / version;
-        backup = set_aside(root, destination, version, replace_existing);
-        install_runtime(stage, destination);
-        if (!backup.empty()) {
-            restore_saves(backup, stage);
-        }
-        df::host::rename(stage, destination);
-        if (!backup.empty()) {
-            df::host::remove_all(backup);
-        }
-        return version;
-    } catch (...) {
-        if (!backup.empty() && !df::host::exists(destination) && df::host::exists(backup)) {
-            df::host::rename_back(backup, destination);
-        }
-        df::host::remove_all(stage);
-        throw;
-    }
-}
-#endif
-
 std::string validate_disc(const fs::path &path) {
     if (path.empty()) {
         throw std::runtime_error("No disc selected. Browse for a TimeSplitters disc image.");
@@ -175,30 +78,5 @@ std::string validate_disc(const fs::path &path) {
         throw std::runtime_error("Cannot read disc image. Choose a complete and readable file.");
     }
 }
-
-#ifdef DF_GUI_INSTALLER
-void write_bundled_files(const fs::path &root) {
-#ifdef _WIN32
-    auto path = root / "Uninstall.exe";
-#else
-    auto path = root / "uninstall-dutyfree2000";
-#endif
-    char self[SHIMMY_PATHS_MAX]{};
-    if (!shimmy_paths_binary_path(self, sizeof self)) {
-        throw std::runtime_error("Cannot locate setup.");
-    }
-    df::host::copy_file(self, path);
-    *output(root / "version.txt") << DF_INSTALLER_VERSION << '\n';
-    auto r = output(root / "README.txt");
-    r->write(reinterpret_cast<const char *>(kReadmeBytes), sizeof kReadmeBytes);
-    r->flush();
-    auto l = output(root / "LICENSE");
-    l->write(reinterpret_cast<const char *>(kLicenseBytes), sizeof kLicenseBytes);
-    l->flush();
-    auto n = output(root / "THIRD_PARTY.txt");
-    n->write(reinterpret_cast<const char *>(kNoticeBytes), sizeof kNoticeBytes);
-    n->flush();
-}
-#endif
 
 } // namespace installer

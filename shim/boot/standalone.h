@@ -41,6 +41,8 @@ StandaloneArgs standalone_parse_args(int argc, char **argv);
 bool standalone_has_display();
 /** Lists the folders that may hold the disc data, in the order the search tries them. */
 std::vector<std::filesystem::path> standalone_search_dirs(const StandaloneOptions &options);
+/** Tells whether a data folder holds an edition that boots. */
+bool standalone_has_edition(const std::filesystem::path &directory);
 /** Boots the edition in a folder, or names the data it needs when none is there. */
 int standalone_launch(char *program, int (*boot)(const dfs::Launch &),
                       std::filesystem::path directory = {});

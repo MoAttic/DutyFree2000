@@ -88,22 +88,14 @@ verify_android() {
     "$tools/zipalign" -c -P 16 4 "$apk"
     "$tools/apksigner" verify --verbose "$apk"
     listing=$(unzip -l "$apk")
-    for entry in lib/arm64-v8a/libdfinstaller.so lib/arm64-v8a/libdutyfree2000.so \
-        lib/x86_64/libdfinstaller.so lib/x86_64/libdutyfree2000.so; do
+    for entry in lib/arm64-v8a/libdutyfree2000.so lib/x86_64/libdutyfree2000.so; do
         holds "$listing" "$entry" "the APK"
     done
     lacks "$listing" assets/game-template.apk "the APK"
-    text=$(unzip -p "$apk" assets/shimmy-game.properties)
-    holds "$text" dataDir=edition "the APK properties"
-    holds "$text" dataMarkerFile=disc.bin "the APK properties"
-    unzip -o -j "$apk" lib/arm64-v8a/libdfinstaller.so lib/arm64-v8a/libdutyfree2000.so
-    text=$(readelf -d libdfinstaller.so)
-    lacks "$text" libSDL "the extractor library"
-    text=$(nm -D libdfinstaller.so)
-    holds "$text" nativeExtractMediaSet "the extractor library"
+    unzip -o -j "$apk" lib/arm64-v8a/libdutyfree2000.so
     text=$(nm -DC libdutyfree2000.so)
     for symbol in " T ANativeActivity_onCreate" " T android_boot(" " T standalone_bind(" \
-        " T r5900_interpret(" " T dfs::sys::presenter("; do
+        " T r5900_interpret(" " T dfs::sys::presenter(" " T dfs::android::take_in_disc("; do
         holds "$text" "$symbol" "the game library"
     done
 }

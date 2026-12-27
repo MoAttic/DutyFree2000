@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "boot/standalone.h"
+#include "disc_intake.h"
 #include "sys/sys_public.h"
 #include <algorithm>
 #include <android/input.h>
@@ -7,6 +8,7 @@
 #include <android/looper.h>
 #include <android/native_activity.h>
 #include <android/native_window.h>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +18,8 @@
 #include <shimmy/crash.h>
 #include <stdexcept>
 #include <thread>
+#include <unistd.h>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -53,6 +57,9 @@ struct AndroidApp {
     fs::path root;
     std::mutex mu;
     bool started = false;
+    ANativeActivity *activity = nullptr;
+    std::vector<std::string> messages; // Waiting for the thread of the screen.
+    int message_pipe[2]{-1, -1};
     uint16_t key_buttons = 0, axis_buttons = 0;
     dfs::sys::NativeInput input;
 };
@@ -75,6 +82,56 @@ uint32_t refresh_mhz(ANativeActivity *act) {
     return hz > 0.0F ? static_cast<uint32_t>(std::lround(hz * 1000.0F)) : 0;
 }
 
+// Hands a text to the thread of the screen, which alone may show it.
+void say(AndroidApp *app, const std::string &text) {
+    std::lock_guard lock(app->mu);
+    app->messages.push_back(text);
+    const char wake = 0;
+    if (write(app->message_pipe[1], &wake, 1) != 1) {
+        app->messages.pop_back();
+    }
+}
+
+// The file picker and the messages of the running Activity.
+dfs::android::Phone phone_of(AndroidApp *app) {
+    dfs::android::Phone phone;
+    phone.open_picker = [app](const std::string &destination) {
+        std::lock_guard lock(app->mu);
+        if (!app->activity)
+            return SHIMMY_PICK_FILE_UNAVAILABLE;
+        return shimmy_android_pick_file_open(app->activity->vm, app->activity->clazz,
+                                             destination.c_str());
+    };
+    phone.picker_state = [app] {
+        std::lock_guard lock(app->mu);
+        // The player closed the game while the picker was open.
+        if (!app->activity)
+            return SHIMMY_PICK_FILE_CANCELLED;
+        return shimmy_android_pick_file_state(app->activity->vm, app->activity->clazz);
+    };
+    phone.wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); };
+    phone.say = [app](const std::string &text) { say(app, text); };
+    return phone;
+}
+
+// Takes in the disc data when there is none, then runs the game. The game ends with the Activity
+// when the player picks no disc.
+void run_game(AndroidApp *app) {
+    if (!standalone_has_edition(app->root) &&
+        dfs::android::take_in_disc(app->root, phone_of(app)).status !=
+            dfs::intake::Status::Extracted) {
+        std::lock_guard lock(app->mu);
+        app->started = false;
+        if (app->activity)
+            ANativeActivity_finish(app->activity);
+        return;
+    }
+    if (android_boot(app->root))
+        throw std::runtime_error("DutyFree2000 boot failed");
+    std::lock_guard lock(app->mu);
+    app->started = false;
+}
+
 void on_window_created(ANativeActivity *act, ANativeWindow *win) {
     auto *app = static_cast<AndroidApp *>(act->instance);
     if (!app)
@@ -95,12 +152,7 @@ void on_window_created(ANativeActivity *act, ANativeWindow *win) {
     dfs::sys::android_surface(win);
     if (!launch)
         return;
-    std::thread([app] {
-        if (android_boot(app->root / "edition"))
-            throw std::runtime_error("DutyFree2000 boot failed");
-        std::lock_guard lock(app->mu);
-        app->started = false;
-    }).detach();
+    std::thread(run_game, app).detach();
 }
 
 void on_window_destroyed(ANativeActivity *act, ANativeWindow *window) {
@@ -252,6 +304,11 @@ void on_destroy(ANativeActivity *act) {
         if (clear)
             dfs::sys::android_surface(nullptr);
     }
+    if (auto *app = static_cast<AndroidApp *>(act->instance)) {
+        std::lock_guard lock(app->mu);
+        if (app->activity == act)
+            app->activity = nullptr;
+    }
     act->instance = nullptr;
 }
 
@@ -275,6 +332,27 @@ void show_toast(ANativeActivity *activity, const char *text) {
         env->ExceptionClear();
 }
 
+// Runs on the thread of the screen for each text a game thread handed over.
+int on_message(int fd, int, void *data) {
+    auto *app = static_cast<AndroidApp *>(data);
+    char wake = 0;
+    if (read(fd, &wake, 1) != 1)
+        return 1;
+    std::string text;
+    ANativeActivity *activity = nullptr;
+    {
+        std::lock_guard lock(app->mu);
+        if (app->messages.empty())
+            return 1;
+        text = std::move(app->messages.front());
+        app->messages.erase(app->messages.begin());
+        activity = app->activity;
+    }
+    if (activity)
+        show_toast(activity, text.c_str());
+    return 1;
+}
+
 } // namespace
 
 extern "C" void ANativeActivity_onCreate(ANativeActivity *activity, void *, size_t) {
@@ -291,7 +369,12 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity *activity, void *, size
         dfs::sys::android_preferences(app->root);
         watch_crashes(app->root);
         dfs::sys::apply_low_end_env_hints();
+        if (pipe(app->message_pipe) ||
+            ALooper_addFd(ALooper_forThread(), app->message_pipe[0], ALOOPER_POLL_CALLBACK,
+                          ALOOPER_EVENT_INPUT, on_message, app) != 1)
+            std::abort();
     }
+    app->activity = activity;
     activity->instance = app;
     activity->callbacks->onNativeWindowCreated = on_window_created;
     activity->callbacks->onNativeWindowDestroyed = on_window_destroyed;

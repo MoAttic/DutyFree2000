@@ -99,10 +99,11 @@ void package_files_carry_art_notices_and_schema() {
     CHECK(dfs::test::kTitlePngSha256 ==
           "60c143ffdddbb48741cafe4319070ef33befeb39504ae8b160317eb78bf30012");
     const auto package = committed("packaging/build.cmake");
-    for (auto option : {"shimmy_android_apk", "GAME_ACTIVITY NATIVE", "DATA_DIR edition",
-                        "DATA_MARKER_FILE disc.bin", "PACKAGE_ID org.dutyfree2000",
-                        "EXTRACTOR_LIBRARY dfinstaller", "ICON_PNG"})
+    for (auto option :
+         {"shimmy_android_apk", "GAME_ACTIVITY NATIVE", "PACKAGE_ID org.dutyfree2000", "ICON_PNG"})
         CHECK(package.find(option) != std::string::npos);
+    for (auto gone : {"EXTRACTOR_LIBRARY", "MEDIA_LABEL", "DATA_DIR", "dfinstaller"})
+        CHECK(package.find(gone) == std::string::npos);
     CHECK(committed("assets/dutyfree2000-game-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
     // Every package carries the notices of the libraries inside the game, and one schema of a pack.
     const auto notices = committed("packaging/THIRD_PARTY.txt");
