@@ -8,7 +8,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -31,33 +30,38 @@ std::optional<std::string> readGit(std::vector<std::string> args, bool quiet) {
     if (pipe2(ends, O_CLOEXEC) != 0) {
         return std::nullopt;
     }
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
-    if (quiet) {
-        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    const pid_t child = fork();
+    if (child == 0) {
+        const int sink = quiet ? open("/dev/null", O_WRONLY) : STDERR_FILENO;
+        const bool wired = dup2(ends[1], STDOUT_FILENO) >= 0 && dup2(sink, STDERR_FILENO) >= 0;
+        if (wired) {
+            execvp("git", argv.data());
+        }
+        _exit(127);
     }
-    pid_t child = 0;
-    const int spawned = posix_spawnp(&child, "git", &actions, nullptr, argv.data(), environ);
-    posix_spawn_file_actions_destroy(&actions);
     close(ends[1]);
-    if (spawned != 0) {
+    if (child < 0) {
         close(ends[0]);
         return std::nullopt;
     }
     std::string text;
     char buffer[kPipeReadBytes];
     ssize_t got = 0;
-    do {
+    bool more = true;
+    while (more) {
         got = read(ends[0], buffer, sizeof buffer);
         if (got > 0) {
             text.append(buffer, static_cast<size_t>(got));
         }
-    } while (got > 0 || (got < 0 && errno == EINTR));
+        const bool interrupted = got < 0 && errno == EINTR;
+        more = got > 0 || interrupted;
+    }
     close(ends[0]);
     int status = 0;
     const bool waited = waitpid(child, &status, 0) == child;
-    if (got < 0 || !waited || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    const bool complete = got == 0 && waited;
+    const bool succeeded = complete && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (!succeeded) {
         return std::nullopt;
     }
     return text;
