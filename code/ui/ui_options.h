@@ -32,13 +32,27 @@ constexpr OptionsPlatform host_options_platform() {
 /** Maps a bound key or button code to the menu action it triggers. */
 OptionsKey options_action(int code);
 /** The values of the Frame Limit setting: Auto, a numeric cap in Hz, or Unlimited just above the
- *  highest cap, so that the values rise in menu order. */
+ *  highest number, so that the values rise in menu order. */
 inline constexpr int kFrameLimitAuto = 0;
-inline constexpr int kFrameLimitUnlimited = static_cast<int>(MOTECH_FRAME_LIMIT_MAX_HZ) + 1;
+inline constexpr int kFrameLimitUnlimited = static_cast<int>(MOTECH_FRAME_LIMIT_HZ_RANGE) + 1;
 /** Turns a Frame Limit setting into the MoTech choice. */
 MoTechFrameLimit frame_limit_of(int value);
 /** Turns a MoTech choice into the Frame Limit setting. */
 int frame_limit_value(MoTechFrameLimit limit);
+/** The base version of the European game, whose console runs at the PAL rate. */
+inline constexpr int kPalBaseVersion = 2;
+/** The field rates of the two consoles, in hertz. */
+inline constexpr uint32_t kNtscConsoleHz = 60, kPalConsoleHz = 50;
+/** The active monitor as the host detected it. */
+struct MonitorModes {
+    std::vector<MoTechDisplayMode> modes;
+    /** The refresh rate in millihertz, zero when the host does not report one. */
+    uint32_t current_mhz = 0;
+};
+/** The Frame Limit values the menu offers on a monitor, rising from Auto to Unlimited. */
+std::vector<int> frame_limit_stops(const MonitorModes &monitor, int base_version);
+/** The Resolution values the menu offers on a monitor, rising from Auto. */
+std::vector<int> resolution_stops(const MonitorModes &monitor);
 /** Every player setting and developer switch as plain values. The cvars of the engine hold them. */
 struct TsOptions : InputOptions {
     int display_mode{}, resolution{}, render_scale{};
@@ -110,6 +124,8 @@ constexpr double kOptionsBoxSeconds = 0.166666667;
 struct OptionsSettings {
     virtual const TsOptions &effective() const = 0;
     virtual std::string request(const TsOptions &) = 0;
+    /** The modes of the active monitor, which the Video page lists. */
+    virtual MonitorModes monitor() const = 0;
     /** The audio options, which the Sound page lists. */
     virtual const GameAudio &audio() const = 0;
     /** Moves an audio option one press and saves it. Returns an error text, empty on success. */
@@ -241,7 +257,8 @@ class OptionsMenu : public PointerMenu {
     const char *blocked_reason(const OptionsField &field) const;
     void add_navigation(std::vector<Row> &rows);
     void add_field_rows(std::vector<Row> &rows, const TsOptions &options);
-    void add_field_row(std::vector<Row> &rows, const OptionsField &field, const TsOptions &options);
+    void add_field_row(std::vector<Row> &rows, const OptionsField &field, const TsOptions &options,
+                       const MonitorModes &monitor);
     void add_audio_rows(std::vector<Row> &rows);
     void add_assign_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_gamepad_rows(std::vector<Row> &rows, const TsOptions &options);

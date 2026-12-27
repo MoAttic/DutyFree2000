@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Frame Limit on a fake clock and a fake display: Auto holds the refresh of the display, a
-// numeric cap is honoured up to 2000 Hz and Unlimited is uncapped only when a player picks it.
+// numeric cap is honoured at any rate and Unlimited presents back to back.
 // Widescreen, field of view and the Frame Limit are accepted on every host.
 #include "dfs_check.h"
 #include "renderer/r_public.h"
+#include "sys/sys_display_modes.h"
 #include "sys/sys_interp.h"
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
@@ -83,7 +84,7 @@ void auto_display_cap() {
     CHECK(cap_of(options, 143998) == 143998);
     CHECK(cap_of(limited(kFrameLimitAuto, MOTECH_SYNC_VSYNC), k60) == k60);
     CHECK(cap_of(limited(kFrameLimitAuto, MOTECH_SYNC_VRR), k60) == 57000);
-    CHECK(cap_of(options, 5000000) == 2000000);
+    CHECK(cap_of(options, 5000000) == 5000000);
     CHECK(!renderer::frame_cap_mhz(options, 0));
     for (const bool pal : {false, true}) {
         const Shown at60 = run(options, k60, pal);
@@ -96,14 +97,14 @@ void auto_display_cap() {
     CHECK(vrr.count >= 569 && vrr.count <= 572);
 }
 
-/** A numeric cap is that number on every display and in every Sync mode, up to 2000 Hz. */
-void fixed_up_to_2000() {
-    for (const int hz : {30, 60, 144, 240, 984, 2000}) {
+/** A numeric cap is that number on every display and in every Sync mode. */
+void fixed_at_any_rate() {
+    for (const int hz : {30, 60, 144, 240, 984, 2000, 5000}) {
         for (const auto sync : {MOTECH_SYNC_OFF, MOTECH_SYNC_VSYNC, MOTECH_SYNC_VRR}) {
             CHECK(cap_of(limited(hz, sync), k60) == uint32_t(hz) * 1000);
         }
     }
-    CHECK(!renderer::frame_cap_mhz(limited(2002), k60));
+    CHECK(!renderer::frame_cap_mhz(limited(kFrameLimitUnlimited + 1), k60));
     CHECK(!renderer::frame_cap_mhz(limited(-1), k60));
     const Shown top = run(limited(2000), k60);
     CHECK(top.count == kPerTickAtCeiling * kTicks);
@@ -113,13 +114,35 @@ void fixed_up_to_2000() {
     CHECK(half >= 299 && half <= 301);
 }
 
-/** The default is Unlimited: uncapped up to the engine ceiling on any display. */
+/** The default is Unlimited: no cap on any display, so presents follow each other with no wait. */
 void unlimited_by_default() {
     const TsOptions defaults;
     CHECK(defaults.frame_limit == kFrameLimitUnlimited);
-    CHECK(cap_of(defaults, k60) == 2000000);
-    CHECK(cap_of(defaults, 0) == 2000000);
-    CHECK(run(defaults, k60).count == kPerTickAtCeiling * kTicks);
+    CHECK(renderer::frame_cap_mhz(defaults, k60) == std::optional<uint32_t>(0));
+    CHECK(renderer::frame_cap_mhz(defaults, 0) == std::optional<uint32_t>(0));
+    constexpr uint64_t kDrawNs = 1000000;
+    uint64_t now = 0, last = 0;
+    const sys::IdleSchedule plan{sys::kNtscFieldNs, 0, sys::kNtscFieldNs, 0, kGuardNs};
+    const int shown = sys::present_between(
+        plan, last,
+        [&](uint64_t wake) {
+            now = std::max(now, wake);
+            return now;
+        },
+        [&](double) { return now += kDrawNs; });
+    CHECK(shown == 17);
+}
+
+/** The menu offers the caps of the monitor, the console rate of the version and Unlimited. */
+void stops_follow_the_monitor() {
+    const MonitorModes monitor{{{1920, 1080, 144000}}, 144000};
+    const std::vector<int> ntsc{kFrameLimitAuto,     36, 48, 60, 72, 144, 288, 432, 576,
+                                kFrameLimitUnlimited};
+    CHECK(frame_limit_stops(monitor, 0) == ntsc);
+    const std::vector<int> pal{kFrameLimitAuto, 50, kFrameLimitUnlimited};
+    CHECK(frame_limit_stops({}, kPalBaseVersion) == pal);
+    const std::vector<int> sizes{sys::kResolutionAuto, sys::resolution_value({1920, 1080})};
+    CHECK(resolution_stops(monitor) == sizes);
 }
 
 /** The two MoTech rows are the only pacing settings. */
@@ -157,7 +180,7 @@ void acceptance() {
                     CHECK(renderer::unavailable_option(base, next, version, native).empty());
                 }
             }
-            for (const int stop : field(&TsOptions::frame_limit).stops) {
+            for (const int stop : frame_limit_stops({{}, k144}, version)) {
                 CHECK(renderer::unavailable_option(limited(stop), base, version, native).empty());
             }
             // All three at once, as the menu applies a staged change.
@@ -228,8 +251,9 @@ void interpolated_camera() {
 int main() {
     test_begin();
     auto_display_cap();
-    fixed_up_to_2000();
+    fixed_at_any_rate();
     unlimited_by_default();
+    stops_follow_the_monitor();
     one_setting_each();
     acceptance();
     view_request();

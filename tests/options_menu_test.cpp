@@ -6,6 +6,7 @@
 #include "iop/pad.h"
 #include "sys/sys_controls.h"
 #include "sys/sys_disk.h"
+#include "sys/sys_display_modes.h"
 #include "ui/options_store.h"
 #include <algorithm>
 #include <cassert>
@@ -215,13 +216,15 @@ static void sound_page() {
 // A new picture asks to be kept. Back, No and the timeout restore the old one.
 static void picture_is_kept_or_restored() {
     Fake settings;
+    settings.screen = {{{1280, 720, 60000}, {1920, 1080, 60000}}, 60000};
+    const int small = dfs::sys::resolution_value({1280, 720});
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
     enter(menu, 0);
     for (int way = 0; way < 3; ++way) {
         menu.focus(1);
         menu.step(OptionsKey::Right);
-        assert(menu.box() == OptionsBox::Picture && settings.value.resolution == 1);
+        assert(menu.box() == OptionsBox::Picture && settings.value.resolution == small);
         assert(menu.question() == "Keep this picture? 15" && menu.selected() == 0);
         assert(menu.rows()[0].label == "No" && menu.rows()[1].label == "Yes");
         if (way == 0) {
@@ -240,10 +243,11 @@ static void picture_is_kept_or_restored() {
     menu.step(OptionsKey::Down);
     menu.step(OptionsKey::Left);
     menu.step(OptionsKey::Confirm);
-    assert(!menu.boxed() && settings.value.resolution == 1);
+    assert(!menu.boxed() && settings.value.resolution == small);
+    assert(menu.rows()[1].value == "1280x720");
     menu.step(OptionsKey::Right);
     menu.close();
-    assert(settings.value.resolution == 1);
+    assert(settings.value.resolution == small);
 }
 
 // Quit and Reset ask in a zoombox whose default is No, in the main menu and in a match.
@@ -411,16 +415,17 @@ static void render_scale_row() {
     assert(settings.value.render_scale == field->max);
 }
 
-// The Frame Limit row starts at Unlimited, steps from Auto through the numeric caps and wraps at both
-// ends.
+// The Frame Limit row starts at Unlimited, steps from Auto through the numeric caps and wraps at
+// both ends.
 static void frame_limit_row() {
     Fake settings;
+    settings.screen = {{{1920, 1080, 144000}}, 144000};
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
     enter(menu, 0);
     menu.focus(4);
-    const std::vector<std::string> labels = {"Auto",   "60 Hz",   "120 Hz",  "144 Hz",   "240 Hz",
-                                             "500 Hz", "1000 Hz", "2000 Hz", "Unlimited"};
+    const std::vector<std::string> labels = {"Auto",   "36 Hz",  "48 Hz",  "60 Hz",  "72 Hz",
+                                             "144 Hz", "288 Hz", "432 Hz", "576 Hz", "Unlimited"};
     for (const auto &label : labels) {
         menu.step(OptionsKey::Right);
         assert(menu.rows()[4].value == label);
@@ -433,7 +438,7 @@ static void frame_limit_row() {
     settings.value.frame_limit = 90;
     assert(menu.rows()[4].value == "90 Hz");
     menu.step(OptionsKey::Right);
-    assert(settings.value.frame_limit == 120);
+    assert(settings.value.frame_limit == 144);
 }
 
 // Mobile builds hide the Windowed and Fullscreen display modes with the Display mode row.
@@ -583,11 +588,16 @@ int main() {
             assert(capped.effective().frame_limit == value);
         }
         for (const char *bad :
-             {"seta r_frameLimit 0", "seta r_frameLimit 2001", "seta r_frameLimit 060",
-              "seta r_frameLimit max", "seta r_sync adaptive", "seta r_sync 1"}) {
+             {"seta r_frameLimit 0", "seta r_frameLimit 4294968", "seta r_frameLimit 060",
+              "seta r_frameLimit max", "seta screen_size 1", "seta screen_size 0x720",
+              "seta screen_size 01280x720", "seta screen_size 1280x", "seta r_sync adaptive",
+              "seta r_sync 1"}) {
             assert(!caps->exec(bad));
         }
         assert(capped.effective().frame_limit == kFrameLimitUnlimited);
+        assert(caps->exec("seta screen_size 3440x1440"));
+        assert(capped.effective().resolution == dfs::sys::resolution_value({3440, 1440}));
+        assert(caps->exec("seta screen_size auto") && capped.effective().resolution == 0);
         assert(caps->exec("seta r_sync vrr") && capped.effective().sync == MOTECH_SYNC_VRR);
         TsOptions fastest = capped.effective();
         fastest.frame_limit = 2000;

@@ -465,6 +465,11 @@ uint32_t display_refresh_mhz() {
     return g_refresh_mhz.load(std::memory_order_acquire);
 }
 
+/** See the header: the activity reads the refresh rate alone and lists no modes. */
+std::vector<MoTechDisplayMode> display_modes() {
+    return {};
+}
+
 /** Stores the pad state the next frame reports. */
 void android_input(NativeInput value) {
     std::lock_guard lock(surface_mutex);

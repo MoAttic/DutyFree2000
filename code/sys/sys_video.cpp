@@ -393,6 +393,24 @@ uint32_t display_refresh_mhz() {
         std::lround(mode->refresh_rate * float(MOTECH_MILLIHERTZ_PER_HERTZ)));
 }
 
+/** See the header: the fullscreen modes of the display that holds the window. */
+std::vector<MoTechDisplayMode> display_modes() {
+    std::vector<MoTechDisplayMode> modes;
+    if (!g_win) {
+        return modes;
+    }
+    int count = 0;
+    const std::unique_ptr<SDL_DisplayMode *, decltype(&SDL_free)> listed(
+        SDL_GetFullscreenDisplayModes(SDL_GetDisplayForWindow(g_win), &count), SDL_free);
+    for (int i = 0; listed && i < count; ++i) {
+        const SDL_DisplayMode &mode = *listed.get()[i];
+        const auto mhz = std::lround(mode.refresh_rate * float(MOTECH_MILLIHERTZ_PER_HERTZ));
+        modes.push_back({static_cast<uint32_t>(mode.w), static_cast<uint32_t>(mode.h),
+                         static_cast<uint32_t>(std::max(mhz, 0L))});
+    }
+    return modes;
+}
+
 /** Turns VSync on or off on the thread that holds the context. */
 bool set_vsync(bool enabled) {
     bool done = false;

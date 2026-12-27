@@ -35,6 +35,8 @@ class OptionsStore : public OptionsSettings {
     std::string load(const TsOptions &defaults = {});
     /** Applies and saves a requested change and returns an error text, empty on success. */
     std::string request(const TsOptions &requested) override;
+    /** The modes of the display that holds the window. */
+    MonitorModes monitor() const override;
     /** Records what the host reported. */
     void observe(Observed observed) {
         observed_ = observed;

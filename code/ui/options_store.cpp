@@ -2,12 +2,16 @@
 #include "options_store.h"
 #include "client/snd_public.h"
 #include "sys/sys_controls.h"
+#include "sys/sys_display_modes.h"
+#include "sys/sys_public.h"
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -104,6 +108,44 @@ Slot frame_limit_slot(const OptionsField &field) {
             }};
 }
 
+/** The saved text of a Resolution value: "auto" or the width, an x and the height. */
+std::string resolution_key(int value) {
+    if (value == dfs::sys::kResolutionAuto) {
+        return "auto";
+    }
+    const auto size = dfs::sys::resolution_size(value);
+    return std::to_string(size.w) + "x" + std::to_string(size.h);
+}
+
+/** Describes the Resolution setting, which takes any size, listed by the monitor or not. */
+Slot resolution_slot(const OptionsField &field) {
+    return {field.key, [](const TsOptions &options) { return resolution_key(options.resolution); },
+            [](TsOptions &options, const char *text) {
+                if (std::string_view(text) == "auto") {
+                    options.resolution = dfs::sys::kResolutionAuto;
+                    return true;
+                }
+                const char *const end = text + std::strlen(text);
+                dfs::sys::Size size{};
+                const auto wide = std::from_chars(text, end, size.w);
+                if (wide.ec != std::errc() || wide.ptr == end || *wide.ptr != 'x') {
+                    return false;
+                }
+                const auto tall = std::from_chars(wide.ptr + 1, end, size.h);
+                const bool fits = size.w > 0 && size.w <= dfs::sys::kResolutionWidthMax &&
+                                  size.h > 0 && size.h <= dfs::sys::kResolutionHeightMax;
+                if (tall.ec != std::errc() || tall.ptr != end || !fits) {
+                    return false;
+                }
+                const int value = dfs::sys::resolution_value(size);
+                if (resolution_key(value) != text) {
+                    return false;
+                }
+                options.resolution = value;
+                return true;
+            }};
+}
+
 /** Describes a numeric or choice field of the menu table. */
 Slot field_slot(const OptionsField &field) {
     return {field.key,
@@ -163,6 +205,8 @@ std::vector<Slot> build_slots() {
             all.push_back(sync_slot(field));
         } else if (field.member == &TsOptions::frame_limit) {
             all.push_back(frame_limit_slot(field));
+        } else if (field.member == &TsOptions::resolution) {
+            all.push_back(resolution_slot(field));
         } else {
             all.push_back(field_slot(field));
         }
@@ -410,6 +454,10 @@ std::string OptionsStore::load(const TsOptions &defaults) {
     }
     g_auto_lookahead = effective_.auto_lookahead != 0;
     return refusal;
+}
+
+MonitorModes OptionsStore::monitor() const {
+    return {dfs::sys::display_modes(), dfs::sys::display_refresh_mhz()};
 }
 
 std::string OptionsStore::request(const TsOptions &requested) {

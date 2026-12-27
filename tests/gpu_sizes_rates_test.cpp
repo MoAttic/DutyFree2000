@@ -50,7 +50,7 @@ constexpr int kPalCapHz = 50;
  * tick rate. */
 constexpr int kOddCapBelow = 37;
 constexpr int kOddCapAbove = 984;
-constexpr int kDeclaredAbove[] = {144, static_cast<int>(MOTECH_FRAME_LIMIT_MAX_HZ)};
+constexpr int kDeclaredAbove[] = {144, 2000};
 /** The refresh of the modelled display, in millihertz. */
 constexpr uint32_t kDisplayMhz = 60000;
 

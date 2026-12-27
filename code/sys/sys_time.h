@@ -165,7 +165,8 @@ struct IdleSchedule {
  *  sleeps until a time and returns the time it woke. Draw presents the picture at an alpha inside
  *  the tick and returns the time after it. Each present is timed from the slot of the one before,
  * so the cost of a draw and a late wake do not add up, and a host that falls behind makes up one
- *  present at most. Returns the count of presents. */
+ *  present at most. A cap of MOTECH_FRAME_LIMIT_UNCAPPED presents back to back until the wait or
+ *  the room of the tick ends. Returns the count of presents. */
 int present_between(const IdleSchedule &plan, uint64_t &last_ns,
                     const std::function<uint64_t(uint64_t until_ns)> &wait,
                     const std::function<uint64_t(double alpha)> &draw);

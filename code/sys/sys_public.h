@@ -5,12 +5,16 @@
 struct ANativeWindow;
 #endif
 #include "sys_motech.h"
+extern "C" {
+#include <motech/frame_limit.h>
+}
 #include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace dfs::sys {
 /** Reads the host monotonic clock so every wait and frame cap shares one time base, in nanoseconds.
@@ -165,6 +169,8 @@ std::filesystem::path preferences();
 /** The refresh rate of the active display in millihertz, zero when the host does not report one.
  */
 uint32_t display_refresh_mhz();
+/** The modes of the active display, empty when the host does not list them. */
+std::vector<MoTechDisplayMode> display_modes();
 /** The window state the options menu reads: size in pixels, fullscreen mode and VSync. */
 struct Display {
     Size size;

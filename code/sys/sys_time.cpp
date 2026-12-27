@@ -137,10 +137,31 @@ uint64_t next_extra_present_ns(uint64_t tick_start, uint64_t tick_ns, uint64_t l
     return end > clear && next < end - clear ? next : 0;
 }
 
+/** Presents with no cap: one draw after another until the wait or the room of the tick ends. */
+static int present_back_to_back(const IdleSchedule &plan, uint64_t &last_ns,
+                                const std::function<uint64_t(uint64_t)> &wait,
+                                const std::function<uint64_t(double)> &draw) {
+    const uint64_t room = plan.tick_ns > plan.guard_ns ? plan.tick_ns - plan.guard_ns : 0;
+    const uint64_t end = std::min(plan.until_ns, plan.tick_start_ns + room);
+    int count = 0;
+    while (std::max(last_ns, plan.tick_start_ns) < end) {
+        const uint64_t at = wait(std::max(last_ns, plan.tick_start_ns));
+        if (at >= end) {
+            break;
+        }
+        last_ns = draw(alpha_within(at, plan.tick_start_ns, plan.tick_ns));
+        ++count;
+    }
+    return count;
+}
+
 /** See the header: the extra presents of one wait, on the cadence of the tick. */
 int present_between(const IdleSchedule &plan, uint64_t &last_ns,
                     const std::function<uint64_t(uint64_t)> &wait,
                     const std::function<uint64_t(double)> &draw) {
+    if (plan.cap_mhz == MOTECH_FRAME_LIMIT_UNCAPPED) {
+        return present_back_to_back(plan, last_ns, wait, draw);
+    }
     int count = 0;
     while (const uint64_t next = next_extra_present_ns(plan.tick_start_ns, plan.tick_ns, last_ns,
                                                        plan.cap_mhz, plan.guard_ns)) {

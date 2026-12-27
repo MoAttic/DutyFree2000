@@ -23,8 +23,6 @@ namespace {
 /** The brightness option runs from 0 to this value, and the shader factor from 0 to 255. */
 constexpr int kBrightnessMax = 100;
 constexpr int kByteMax = 255;
-/** The base game version that runs on the PAL field. */
-constexpr int kPalVersion = 2;
 /** The time left clear of the next tick when an extra present is scheduled, in nanoseconds. */
 constexpr uint64_t kIdleGuardNs = 500000;
 /** The resting value of a stick axis. */
@@ -186,7 +184,7 @@ ViewRequest view_request(sys::Size output, const TsOptions &options) {
     return {sys::view_aspect_scale(output, options.widescreen != 0), std::max(options.fov, 0)};
 }
 
-/** Turns the display options into a window request from the Resolution row table. VRR swaps with
+/** Turns the display options into a window request from the Resolution value. VRR swaps with
  *  VSync, and its Auto cap stays under the refresh so the display follows the picture. */
 sys::Display display_request(sys::Size automatic, const TsOptions &options) {
     return {sys::display_mode_size(options.resolution, automatic), options.display_mode,
@@ -577,7 +575,7 @@ void idle_present(uint64_t until_ns) {
     if (!cap) {
         return;
     }
-    const uint64_t tick = s.host.version == kPalVersion ? sys::kPalFieldNs : sys::kNtscFieldNs;
+    const uint64_t tick = s.host.version == kPalBaseVersion ? sys::kPalFieldNs : sys::kNtscFieldNs;
     const sys::IdleSchedule plan{until_ns, s.held_at_ns, tick, *cap, kIdleGuardNs};
     sys::present_between(
         plan, s.held_slot_ns,

@@ -176,6 +176,19 @@ const SDL_DisplayMode *SDL_GetCurrentDisplayMode(SDL_DisplayID) {
     }();
     return &mode;
 }
+SDL_DisplayMode **SDL_GetFullscreenDisplayModes(SDL_DisplayID, int *count) {
+    static SDL_DisplayMode modes[2] = {};
+    modes[0].w = 3440;
+    modes[0].h = 1440;
+    modes[0].refresh_rate = 143.998F;
+    modes[1].w = 1920;
+    modes[1].h = 1080;
+    auto **listed = static_cast<SDL_DisplayMode **>(std::malloc(2 * sizeof(SDL_DisplayMode *)));
+    listed[0] = &modes[0];
+    listed[1] = &modes[1];
+    *count = 2;
+    return listed;
+}
 bool SDL_GetClosestFullscreenDisplayMode(SDL_DisplayID, int w, int h, float, bool,
                                          SDL_DisplayMode *closest) {
     *closest = {};
@@ -202,7 +215,9 @@ bool SDL_ShowSimpleMessageBox(SDL_MessageBoxFlags, const char *, const char *, S
 char *SDL_GetPrefPath(const char *, const char *) {
     return nullptr;
 }
-void SDL_free(void *) {}
+void SDL_free(void *memory) {
+    std::free(memory);
+}
 void SDL_CleanupTLS() {}
 bool shimmy_video_fullscreen(SDL_Window *, bool on, const SDL_DisplayMode *mode) {
     g_sdl.fullscreen_calls.push_back(!on ? "windowed" : mode ? "exclusive" : "desktop");
@@ -219,6 +234,7 @@ using namespace dfs;
 
 void the_display_is_closed_before_the_window() {
     CHECK(!sys::window_open() && sys::display_refresh_mhz() == 0);
+    CHECK(sys::display_modes().empty());
     bool refused = false;
     try {
         (void)sys::presenter();
@@ -236,6 +252,9 @@ void the_window_falls_back_to_es_and_hands_the_context_over() {
     CHECK(input.output.w == 838 && input.output.h == 3998);
     CHECK(sys::presenter().output().w == 838);
     CHECK(sys::display_refresh_mhz() == 59940);
+    const auto modes = sys::display_modes();
+    CHECK(modes.size() == 2 && modes[0].width == 3440 && modes[0].height == 1440);
+    CHECK(modes[0].refresh_mhz == 143998 && modes[1].refresh_mhz == 0);
     // VSync is set on the thread that holds the context.
     CHECK(sys::display().vsync);
     CHECK(sys::set_vsync(false));

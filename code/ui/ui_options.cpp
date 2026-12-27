@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui_options.h"
+#include "sys/sys_display_modes.h"
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
 #include <algorithm>
@@ -35,12 +36,41 @@ static constexpr const char *kMainMenuOnly = "Change this from the main menu";
 static constexpr int kFull = 100;
 /** The value a setting shows while the program picks for itself. */
 static constexpr const char *kAutoText = "Auto";
-/** Lists the Frame Limit values the menu offers, from the MoTech selector. */
-static std::vector<int> frame_limit_stops() {
+/** See the header: the MoTech choices of the monitor as setting values. */
+std::vector<int> frame_limit_stops(const MonitorModes &monitor, int base_version) {
+    const uint32_t console = base_version == kPalBaseVersion ? kPalConsoleHz : kNtscConsoleHz;
+    std::vector<MoTechFrameLimit> choices(monitor.modes.size() + MOTECH_DISPLAY_MODE_LIMITS_EXTRA);
+    size_t count = 0;
+    const MoTechDisplayMonitor detected{monitor.modes.data(), monitor.modes.size(),
+                                        monitor.current_mhz, console};
+    if (motech_display_mode_frame_limits(&detected, choices.data(), choices.size(), &count) !=
+        MOTECH_OK) {
+        throw std::logic_error("Cannot list the Frame Limit choices");
+    }
     std::vector<int> stops;
-    MoTechFrameLimit limit{};
-    for (size_t at = 0; motech_frame_limit_choice(at, &limit) == MOTECH_OK; ++at) {
-        stops.push_back(frame_limit_value(limit));
+    for (size_t at = 0; at < count; ++at) {
+        stops.push_back(frame_limit_value(choices[at]));
+    }
+    return stops;
+}
+
+/** See the header: Auto and each size of the monitor that a value holds. */
+std::vector<int> resolution_stops(const MonitorModes &monitor) {
+    std::vector<int> stops{dfs::sys::kResolutionAuto};
+    if (monitor.modes.empty()) {
+        return stops;
+    }
+    std::vector<MoTechDisplaySize> sizes(monitor.modes.size());
+    size_t count = 0;
+    if (motech_display_mode_sizes(monitor.modes.data(), monitor.modes.size(), sizes.data(),
+                                  sizes.size(), &count) != MOTECH_OK) {
+        throw std::logic_error("Cannot list the sizes of the display");
+    }
+    for (size_t at = 0; at < count; ++at) {
+        const auto [width, height] = sizes[at];
+        if (width <= dfs::sys::kResolutionWidthMax && height <= dfs::sys::kResolutionHeightMax) {
+            stops.push_back(dfs::sys::resolution_value({int(width), int(height)}));
+        }
     }
     return stops;
 }
@@ -84,7 +114,15 @@ int frame_limit_value(MoTechFrameLimit limit) {
 static const std::vector<OptionsField> &video_fields() {
     static const std::vector<OptionsField> rows = {
         CHOICE(Video, display_mode, "Display mode", 0, "Windowed", "Borderless", "Fullscreen"),
-        CHOICE(Video, resolution, "Resolution", 0, kAutoText, "640x480", "1280x720", "1920x1080"),
+        {Page::Video,
+         "screen_size",
+         "Resolution",
+         &TsOptions::resolution,
+         dfs::sys::kResolutionAuto,
+         dfs::sys::kResolutionAuto,
+         std::numeric_limits<int>::max(),
+         0,
+         {}},
         {Page::Video,
          "render_scale",
          "Render scale",
@@ -113,10 +151,7 @@ static const std::vector<OptionsField> &video_fields() {
          kFrameLimitAuto,
          kFrameLimitUnlimited,
          0,
-         {},
-         false,
-         false,
-         frame_limit_stops()},
+         {}},
         SLIDER(Video, brightness, "Brightness", 100, 0, 100, 5),
         CHOICE(Video, filter, "Texture filter", 2, "Three Point", "Bilinear", "Nearest"),
         CHOICE(Video, msaa, "MSAA", 0, "Off", "2x", "4x", "8x"),
@@ -420,6 +455,13 @@ static std::string value_text(const OptionsField &field, int current) {
         moved(motech_frame_limit_label(frame_limit_of(current), label, sizeof(label)));
         return label;
     }
+    if (field.member == &TsOptions::resolution) {
+        if (current == dfs::sys::kResolutionAuto) {
+            return kAutoText;
+        }
+        const auto size = dfs::sys::resolution_size(current);
+        return std::to_string(size.w) + "x" + std::to_string(size.h);
+    }
     if (field.choices.empty()) {
         return std::to_string(current);
     }
@@ -445,14 +487,24 @@ static std::string widest_text(const OptionsField &field) {
 }
 
 /** Appends the row of a table field: its value text and the action that steps the value. */
-void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &field,
-                                const TsOptions &options) {
+void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &table,
+                                const TsOptions &options, const MonitorModes &monitor) {
+    OptionsField field = table;
+    if (field.member == &TsOptions::resolution) {
+        field.stops = resolution_stops(monitor);
+    } else if (field.member == &TsOptions::frame_limit) {
+        field.stops = frame_limit_stops(monitor, options.base_version);
+    }
+    if (!field.stops.empty()) {
+        field.min = field.stops.front();
+        field.max = field.stops.back();
+    }
     const int current = options.*field.member;
     const char *const why = blocked_reason(field);
     add(rows, field.label, value_text(field, current),
-        [this, field = &field](int direction) {
+        [this, field](int direction) {
             auto next = store_.effective();
-            next.*field->member = pressed_value(*field, next.*field->member, direction);
+            next.*field.member = pressed_value(field, next.*field.member, direction);
             change(next);
         },
         {*why == '\0', true, why});
@@ -465,12 +517,13 @@ void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &fiel
 
 /** Appends a row for every table field the current page lists. */
 void OptionsMenu::add_field_rows(std::vector<Row> &rows, const TsOptions &options) {
+    const MonitorModes monitor = store_.monitor();
     for (const auto &field : options_fields()) {
         if (platform_ == OptionsPlatform::Mobile && field.member == &TsOptions::display_mode) {
             continue;
         }
         if (field.page == page()) {
-            add_field_row(rows, field, options);
+            add_field_row(rows, field, options, monitor);
         }
     }
 }

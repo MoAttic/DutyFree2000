@@ -5,6 +5,7 @@
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
 #include "renderer/r_ui.h"
+#include "sys/sys_display_modes.h"
 #include "ui/ui_public.h"
 #include <cassert>
 #include <cstring>
@@ -67,7 +68,7 @@ static int test_main() {
     auto plan = layout(source, {800, 600}, options);
     assert(plan.destination.w == 800 && plan.destination.h == 600);
     assert(!plan.linear && plan.brightness == 255);
-    options.resolution = 3;
+    options.resolution = dfs::sys::resolution_value({1920, 1080});
     options.display_mode = 2;
     options.sync = MOTECH_SYNC_VSYNC;
     display = display_request(source, options);
@@ -87,12 +88,8 @@ static int test_main() {
     auto beyond = layout(source, {16384, 4096}, options).destination;
     assert(beyond.x == (16384 - 14563) / 2 && beyond.w == 14563 && beyond.h == 4096);
 
-    // Out-of-range resolution, brightness, and zero/negative output sizes stay clamped.
+    // Out-of-range brightness and zero or negative output sizes stay clamped.
     TsOptions extreme;
-    extreme.resolution = 99;
-    assert(display_request(source, extreme).size.w == 1920);
-    extreme.resolution = -5;
-    assert(display_request(source, extreme).size.w == 640);
     extreme.brightness = 150;
     assert(layout(source, {800, 600}, extreme).brightness == 255);
     extreme.brightness = -20;

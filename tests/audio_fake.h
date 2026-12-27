@@ -79,6 +79,13 @@ struct AudioSettings : OptionsSettings {
     Registry registry;
     GameAudio table{registry.cvars, fake_audio(), true, [](const std::string &) {}};
     int audio_changes = 0;
+    /** The monitor the Video page lists. */
+    MonitorModes screen;
+
+    /** Serves the menu from the fake monitor. */
+    MonitorModes monitor() const override {
+        return screen;
+    }
 
     /** Serves the menu from the real table. */
     const GameAudio &audio() const override {
