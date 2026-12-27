@@ -14,6 +14,7 @@
 #include <cstring>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <new>
 #include <utility>
 #include <vector>
@@ -29,18 +30,19 @@ thread_local bool g_counting = false;
 uint64_t g_allocations = 0;
 } // namespace
 
-/** Every allocation of the test goes through here, so a steady field can be held to none. */
-void *operator new(std::size_t size) {
+/** Every allocation of the test goes through here, so a steady field can be held to none. None of
+ *  the three is inlined, or GCC reads a delete as a free of what new returned and refuses it. */
+[[gnu::noinline]] void *operator new(std::size_t size) {
     g_allocations += g_counting ? 1u : 0u;
     if (void *at = std::malloc(size > 0 ? size : 1)) {
         return at;
     }
     throw std::bad_alloc();
 }
-void operator delete(void *at) noexcept {
+[[gnu::noinline]] void operator delete(void *at) noexcept {
     std::free(at);
 }
-void operator delete(void *at, std::size_t) noexcept {
+[[gnu::noinline]] void operator delete(void *at, std::size_t) noexcept {
     std::free(at);
 }
 
@@ -70,8 +72,9 @@ bool throws(const std::function<void()> &call) {
     return false;
 }
 
-/** Starts a scene: drops every object and starts the recording over. */
-void fresh(test::FakeGpu &device = g_record) {
+/** Starts a scene: drops every object and starts the recording over. Not inlined, or GCC sees the
+ *  device of a caller's frame kept in g_device and refuses it. The next scene replaces it. */
+[[gnu::noinline]] void fresh(test::FakeGpu &device = g_record) {
     g_device = &g_record;
     gs_gpu_set_scale({});
     registry_clear();
@@ -327,12 +330,12 @@ void target_sizes() {
 /** One display at a size: the target is the width in whole 64 pixel units and the source rectangle
  *  lands at the scale. */
 void display_at(uint32_t fbw, int w, int h) {
-    test::FakeGpu fake;
+    const auto fake = std::make_unique<test::FakeGpu>();
     g_device = &g_record;
     gs_gpu_set_scale({});
     registry_clear();
     gs_gpu_reset();
-    g_device = &fake;
+    g_device = fake.get();
     for (int percent : {100, 200}) {
         const sys::Scale scale = sys::percent_scale(percent);
         gs_gpu_set_scale(scale);
@@ -347,11 +350,11 @@ void display_at(uint32_t fbw, int w, int h) {
         CHECK(out.source.x + out.source.w <= size.w && out.source.y + out.source.h <= size.h);
         if (percent == 100) {
             // The device holds the width in whole 64 pixel units, at the height of the display.
-            CHECK(fake.size_of(out.target).width == int(fbw) * 64 &&
-                  fake.size_of(out.target).height == h);
+            CHECK(fake->size_of(out.target).width == int(fbw) * 64 &&
+                  fake->size_of(out.target).height == h);
         }
     }
-    const auto resized = fake.of(MOTECH_GPU_RESIZE_TARGET);
+    const auto resized = fake->of(MOTECH_GPU_RESIZE_TARGET);
     CHECK(resized.size() == 1 && resized[0].as.target.width == int(fbw) * 128 &&
           resized[0].as.target.height == h * 2);
     g_device = &g_record;

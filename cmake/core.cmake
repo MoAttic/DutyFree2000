@@ -3,7 +3,7 @@ find_package(Threads REQUIRED)
 include(${CMAKE_CURRENT_LIST_DIR}/lint.cmake)
 # The house flags, for the test targets. Production targets are on the strict list in cmake/lint.cmake.
 function(dfs_house target)
-  target_compile_options(${target} PRIVATE -Wall -Wextra)
+  target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endfunction()
 # The VU1 interpreter sources, shared by the shim and the VU1 unit tests. The vu1_*.h files hold the
 # instruction families and the tables, so only the translation units are listed.

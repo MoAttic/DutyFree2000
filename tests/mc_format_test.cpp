@@ -250,7 +250,6 @@ void format_beside_another() {
     auto first = cards / "mc0.ps2", second = cards / "mc1.ps2";
     fake_disk().put(second, std::string(8388608, '\xff'));
     assert(mc_set_dir(cards.c_str()) && mc_set_slots(true, true));
-    const unsigned free = info(0);
     auto isolated = load(second);
     start();
     assert(call(0x11) == 0);

@@ -464,8 +464,9 @@ void presenter_gpu_time() {
         thread.call([] {});
         const FrameRing frames = thread.frames();
         assert(frames.size() == ++shown);
-        const std::optional<uint64_t> expected = ns ? std::optional(ns) : std::nullopt;
-        assert(frames.at(shown - 1).gpu_ns == expected && thread.gpu_ns() == expected);
+        const std::optional<uint64_t> sample = frames.at(shown - 1).gpu_ns;
+        assert(sample.has_value() == (ns != 0) && sample.value_or(0) == ns);
+        assert(thread.gpu_ns() == sample);
     }
 }
 

@@ -29,7 +29,7 @@ constexpr uint32_t bgNumRooms[] = {0x003AEA54, 0x003A30C0, 0x003C8CBC};
 struct RoomTransforms : NativeVectors {
     using NativeVectors::NativeVectors;
     static constexpr uint32_t a = 0x500000, b = 0x501000, c = 0x502000, d = 0x503000, e = 0x504000,
-                              f = 0x505000, g = 0x506000, h = 0x507000;
+                              h = 0x507000;
     void scene() {
         word(levelrooms[index], h + 256);
         word(bgNumRooms[index], 1);

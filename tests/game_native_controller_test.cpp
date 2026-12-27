@@ -52,12 +52,6 @@ static void vectors(unsigned index) {
         std::memcpy(&x, &ram[p], 4);
         return x;
     };
-    auto put = [&](unsigned p, std::initializer_list<float> values) {
-        std::memcpy(&ram[p], values.begin(), values.size() * 4);
-    };
-    auto expect = [&](unsigned p, std::initializer_list<float> values) {
-        assert(!std::memcmp(&ram[p], values.begin(), values.size() * 4));
-    };
     auto run = [&](const uint32_t *addresses, Return kind, std::initializer_list<uint32_t> args,
                    std::initializer_list<float> floats = {}) {
         ++calls;

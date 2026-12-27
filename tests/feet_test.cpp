@@ -43,8 +43,8 @@ constexpr Part kPerson[] = {
     {0, 6, 5, 7, -1, {-0.1f, 0.45f, 0}},    {0, 7, 6, -1, -1, {-0.1f, 0.05f, 0}},
 };
 constexpr U kParts = std::size(kPerson);
-constexpr U kHips = 0, kThigh = 1, kShin = 2, kFoot = 3, kSkin = 4;
-constexpr U kOtherThigh = 5, kOtherShin = 6, kOtherFoot = 7;
+constexpr U kHips = 0, kThigh = 1, kShin = 2, kFoot = 3;
+constexpr U kOtherFoot = 7;
 
 template <class T> void put(U at, T value) {
     std::memcpy(g_ram + at, &value, sizeof value);
