@@ -97,7 +97,7 @@ run_guard() {
 }
 
 # clang-tidy on the C and C++ files that differ from the merge base with main. A file may include the
-# generated promoted.inc, so that is built first.
+# generated promoted.inc or vu1_synthetic_generated.inc, so those are built first.
 run_changed() {
     local base n
     n=$(jobs)
@@ -109,7 +109,7 @@ run_changed() {
     fi
     configure_preset tidy "-DMOTECH_TIDY_BASE=$base"
     CMAKE_BUILD_PARALLEL_LEVEL="$n" cmake --build --preset tidy --parallel "$n" \
-        --target promoted.inc motech_tidy_changed
+        --target promoted.inc vu1_synthetic_generated.inc motech_tidy_changed
 }
 
 main() {
