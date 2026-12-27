@@ -602,11 +602,7 @@ struct Staged {
 /** Moves the setup files out of the temporary folder into the folder of their version. */
 Staged stage_setup_files(const fs::path &tmp_setup, const fs::path &work_dir,
                          const fs::path &disc) {
-    nlohmann::json vjson;
-    {
-        std::ifstream vf(tmp_setup / kVersionFile);
-        vf >> vjson;
-    }
+    const nlohmann::json vjson = nlohmann::json::parse(read_text(tmp_setup / kVersionFile));
     Staged staged;
     staged.version = vjson.at("version").get<std::string>();
     staged.elf_name = vjson.at(kDiscIdKey).get<std::string>();
