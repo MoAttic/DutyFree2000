@@ -132,9 +132,10 @@ Slot resolution_slot(const OptionsField &field) {
                     return false;
                 }
                 const auto tall = std::from_chars(wide.ptr + 1, end, size.h);
-                const bool fits = size.w > 0 && size.w <= dfs::sys::kResolutionWidthMax &&
-                                  size.h > 0 && size.h <= dfs::sys::kResolutionHeightMax;
-                if (tall.ec != std::errc() || tall.ptr != end || !fits) {
+                const bool wide_fits = size.w > 0 && size.w <= dfs::sys::kResolutionWidthMax;
+                const bool tall_fits = size.h > 0 && size.h <= dfs::sys::kResolutionHeightMax;
+                const bool read = tall.ec == std::errc() && tall.ptr == end;
+                if (!read || !wide_fits || !tall_fits) {
                     return false;
                 }
                 const int value = dfs::sys::resolution_value(size);

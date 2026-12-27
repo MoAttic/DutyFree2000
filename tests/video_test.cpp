@@ -184,6 +184,9 @@ SDL_DisplayMode **SDL_GetFullscreenDisplayModes(SDL_DisplayID, int *count) {
     modes[1].w = 1920;
     modes[1].h = 1080;
     auto **listed = static_cast<SDL_DisplayMode **>(std::malloc(2 * sizeof(SDL_DisplayMode *)));
+    if (!listed) {
+        return nullptr;
+    }
     listed[0] = &modes[0];
     listed[1] = &modes[1];
     *count = 2;
