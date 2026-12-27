@@ -9,9 +9,7 @@
 #include <string_view>
 #include <vector>
 
-#ifndef WITH_GENERATED_TABLE
 #include "native_table.h"
-#endif
 
 // Independent addresses from the three Decomp maps and the next-axis
 // table referenced by both matrix conversions in each ELF.
@@ -86,20 +84,10 @@ static int test_main(int argc, char **argv) {
     unsigned tested = 0;
     for (unsigned i = 0; i < std::size(versions); ++i) {
         auto name = versions[i].name;
-#ifdef WITH_GENERATED_TABLE
-        if (std::string_view(name) != TS_VERSION)
-            continue;
-        dfs::sys::fake_diagnostics().native_promote = false;
-        assert(game_register_native_promotions(name));
-        auto generated = vectors(i, false);
-#endif
         cases.run(name, [&] {
             dfs::sys::fake_diagnostics().native_promote = true;
             assert(game_register_native_promotions(name));
             auto native = vectors(i, true);
-#ifdef WITH_GENERATED_TABLE
-            assert(generated == native);
-#endif
             (void)native;
         });
         ++tested;

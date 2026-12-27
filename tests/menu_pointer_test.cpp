@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "audio_fake.h"
 #include "client/in_pointer.h"
+#include "dfs_check.h"
+#include "fakes/fake_disk.h"
 #include "ui/options_store.h"
 #include <algorithm>
 #include <cassert>
@@ -17,8 +19,7 @@ struct Harness {
 
     explicit Harness(const std::filesystem::path &path)
         : store(std::make_shared<dfs::Engine>(path / "user"), fake_audio()) {
-        std::filesystem::remove_all(path);
-        std::filesystem::create_directories(path);
+        dfs::test::fake_disk().make_folders(path);
         assert(store.load().empty());
         menu.open(OptionsContext::Pause);
         sync();
@@ -308,17 +309,17 @@ static void gestures(Harness &h) {
     assert(h.menu.open() && h.menu.title() == "Options");
 }
 
-int main(int argc, char **argv) {
-    assert(argc == 2);
+int main() {
+    test_begin();
     nothing_stretches();
     touch_rows();
     mapping();
     arrows_stay();
     box_is_compact();
-    const auto path = std::filesystem::path(argv[1]) / "pointer-options";
+    const std::filesystem::path path = "/pointer-options";
     Harness harness(path);
     dispatch(harness);
     back(harness, path);
     gestures(harness);
-    std::puts("menu_pointer_test: passed");
+    return test_finish();
 }

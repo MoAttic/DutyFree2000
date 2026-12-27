@@ -209,7 +209,12 @@ Asset open_image(const fs::path &path) {
 }
 
 bool is_folder(const fs::path &path) {
-    return fs::is_directory(path);
+    std::error_code error;
+    return fs::is_directory(path, error);
+}
+
+fs::path real_path(const fs::path &path) {
+    return fs::canonical(path);
 }
 
 MoTechFsKind path_kind(const fs::path &path) {

@@ -131,7 +131,6 @@ struct MemoryWindows : NativeVectors {
         word(gv_playsound[index], 0);
         for (int i = 0; i < 4; i++)
             word(actingsound[index] + i * 4, UINT32_MAX);
-#ifndef WITH_GENERATED_TABLE
         auto attach = [&](const uint32_t *address, game_native_fn fn) {
             g_ps2RecompiledFunctionTable[(address[index] - 0x200000) / 4] = fn;
         };
@@ -166,7 +165,6 @@ struct MemoryWindows : NativeVectors {
             uint16_t mask = (1u << i) - 1;
             std::memcpy(&ram[mask_bits[index] + 2 * i], &mask, 2);
         }
-#endif
     }
     void memory() {
         constexpr unsigned pool = 0x800000, level = pool + 0x72b000;
@@ -199,21 +197,15 @@ struct MemoryWindows : NativeVectors {
         word(w + 12, 320);
         run(windowSwitch, None, {});
         assert(word_at(w + 12) == 640 && word_at(windowsave[index] + 12) == 320);
-#ifndef WITH_GENERATED_TABLE
         // windowReset restarts the windows through the guest routine.
         g_ps2RecompiledFunctionTable[(windowRestart[index] - 0x200000) / 4] =
             [](uint8_t *, R5900Context *ctx, PS2Runtime *) {
                 ++restarts;
                 ctx->pc = getRegU32(ctx, 31);
             };
-#endif
         const unsigned before = restarts;
         run(windowReset, None, {});
-#ifndef WITH_GENERATED_TABLE
         assert(restarts == before + 1);
-#else
-        (void)before;
-#endif
     }
     void pages() {
         word(front[index], player);
@@ -293,10 +285,8 @@ struct MemoryWindows : NativeVectors {
         assert(!word_at(cammode[index]));
         word(currentplayer[index], player);
         word(player + 384, 1);
-#ifndef WITH_GENERATED_TABLE
         std::memcpy(&ram[propLabel[index]], "abcdefgh", 9);
         std::memcpy(&ram[matrixLabel[index]], "ijklmn", 7);
-#endif
         for (unsigned mode : {4, 9}) {
             run(cyclepropview, None, {});
             assert(word_at(cammode[index]) == mode);
@@ -356,9 +346,6 @@ struct MemoryWindows : NativeVectors {
         assert(rpc == 176 && word_at(soundBuffer[index]) == 0x1fff1fff);
     }
     void inflate() {
-#ifdef WITH_GENERATED_TABLE
-        compareScratchpad = true;
-#endif
         auto state = spadalloc[index];
         constexpr uint32_t input = data + 1024, slide = 0x1500000, output = 0x1600000;
         run(AllocReset, None, {});
@@ -410,12 +397,10 @@ struct MemoryWindows : NativeVectors {
         word(input, 31);
         assert(run(inflate_dynamic, Integer, {}) == 1);
         // Two one-bit symbols in each tree. Emit one literal followed by end-of-block.
-#ifndef WITH_GENERATED_TABLE
         word(lbits[index], 9);
         word(dbits[index], 6);
         for (unsigned i = 0; i < 19; i++)
             word(border[index] + i * 4, i);
-#endif
         word(state + 8, 0);
         word(state + 12, 64);
         std::memset(&ram[input], 0, 64);

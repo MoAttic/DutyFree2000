@@ -72,7 +72,6 @@ struct CharactersPaths : NativeVectors {
                               data = 0x509000;
 
     void dependencies() {
-#ifndef WITH_GENERATED_TABLE
         g_ps2RecompiledFunctionTable[(statsGetPlayer[index] - 0x200000) / 4] =
             [](uint8_t *, R5900Context *c, PS2Runtime *) {
                 for (unsigned i = 0; i < std::size(versions); ++i)
@@ -97,7 +96,6 @@ struct CharactersPaths : NativeVectors {
         word(padOne[index] + 12, bits(100));
         word(rtcFormat[index], '%');
         std::memcpy(&ram[rtcInvalid[index]], "Invalid", 8);
-#endif
     }
 
     void characters() {

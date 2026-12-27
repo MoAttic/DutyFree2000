@@ -116,7 +116,6 @@ struct RoomTransforms : NativeVectors {
         word(a, 65);
         word(b + 33 * 10 + 4, 8 + (11 << 16));
         ram[b + 33 * 10 + 8] = 0;
-#ifndef WITH_GENERATED_TABLE
         g_ps2RecompiledFunctionTable[(textSize[index] - 0x200000) / 4] =
             [](uint8_t *mem, R5900Context *ctx, PS2Runtime *) {
                 assert(getRegU32(ctx, 6) == a);
@@ -125,7 +124,6 @@ struct RoomTransforms : NativeVectors {
                 std::memcpy(mem + getRegU32(ctx, 5), &height, 4);
                 ctx->pc = getRegU32(ctx, 31);
             };
-#endif
         assert(run(textWidth, Integer, {a}) == 5);
         assert(run(textHeight, Integer, {a}) == 11);
     }
@@ -143,14 +141,6 @@ struct RoomTransforms : NativeVectors {
         assert(run(gameGetTeamName, Integer, {2}) != 0);
         auto empty = run(gameFormatTime, Integer, {0});
         assert(empty != 0 && run(gameFormatBagTagTime, Integer, {0}) == empty);
-#ifdef WITH_GENERATED_TABLE
-        word(v.params + 72, 0);
-        run(gameGetTeamName, Integer, {1});
-        for (unsigned ticks : {1u, 49u, 50u, 59u, 60u, 61u, 5444u, 30000000u, -61u}) {
-            run(gameFormatTime, Integer, {ticks});
-            run(gameFormatBagTagTime, Integer, {ticks});
-        }
-#endif
     }
     void vectors() {
         scene();

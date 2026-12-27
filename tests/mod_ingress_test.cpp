@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "dfs_check.h"
+#include "fakes/fake_disk.h"
 #include "iop/cd.h"
+#include "sys/sys_disk.h"
 #include "ui/options_store.h"
 #include <cassert>
 #include <cstdlib>
@@ -7,6 +10,7 @@
 
 namespace fs = std::filesystem;
 using dfs::ModPack;
+using dfs::test::fake_disk;
 
 uint8_t *g_ram = nullptr;
 [[noreturn]] void shim_missing(const std::string &what) {
@@ -17,7 +21,7 @@ void k_call_guest(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {
 }
 
 static void write_file(const fs::path &file, std::string_view bytes) {
-    assert(dfs::sys::write_atomic(file, bytes));
+    fake_disk().put(file, bytes);
 }
 
 static void manifests(const fs::path &root) {
@@ -41,10 +45,10 @@ static void manifests(const fs::path &root) {
     write_file(root / "bad/mod.json", valid + std::string(4096, ' '));
     write_file(root / "z/mod.json", R"({"name":"z"})");
     write_file(root / "a_1-x/mod.json", R"( { "name" : "a_1-x" } )");
-    fs::create_directory_symlink("z", root / "alias");
-    fs::create_directory(root / "link");
+    fake_disk().link(root / "alias");
+    fake_disk().make_folders(root / "link");
     write_file(root / "outside", R"({"name":"link"})");
-    fs::create_symlink("../outside", root / "link/mod.json");
+    fake_disk().link(root / "link/mod.json");
     // A file no lookup could ask for refuses its whole pack and is named.
     write_file(root / "upper/mod.json", R"({"name":"upper"})");
     write_file(root / "upper/pak/BIG.PAK", "x");
@@ -86,7 +90,7 @@ static ModPack selection(const fs::path &root) {
         refusal = error.what();
     }
     assert(refusal.find("a_1-x/PAK/BIG.PAK") != refusal.npos);
-    fs::remove_all(root / mod / "PAK");
+    assert(dfs::sys::remove_tree(root / mod / "PAK"));
     auto pack = OptionsStore::select_mod(root, launch->mod);
     assert(pack && pack->name() == mod && !pack->lookup("mod.json"));
     return *pack;
@@ -94,8 +98,8 @@ static ModPack selection(const fs::path &root) {
 
 static void traversal(const fs::path &dir, const ModPack &pack) {
     auto root = dir / "mods" / pack.name();
-    fs::create_directory_symlink("../../disc", root / "redirect");
-    fs::create_symlink("../../disc/base", root / "link");
+    fake_disk().link(root / "redirect");
+    fake_disk().link(root / "link");
     for (auto path : {"", ".", "..", "../disc/base", "/base", "c:/base", "a//b", "a/", "a/./b",
                       "a/../b", "a\\..\\base", "redirect/base", "link"}) {
         try {
@@ -174,12 +178,13 @@ static void image(const fs::path &dir, const ModPack &pack) {
 }
 
 int main() {
-    char dir[] = "mods.XXXXXX";
-    assert(mkdtemp(dir));
-    auto root = fs::path(dir) / "mods";
+    test_begin();
+    const fs::path dir = "/ingress";
+    const auto root = dir / "mods";
+    fake_disk().make_folders(root);
     manifests(root);
     auto pack = selection(root);
     assets(dir, pack);
     image(dir, pack);
-    fs::remove_all(dir);
+    return test_finish();
 }

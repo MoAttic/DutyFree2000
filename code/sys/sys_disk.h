@@ -20,6 +20,8 @@ void make_folder(const std::filesystem::path &path);
 /** Adds the names inside a folder. False when the folder cannot be read to its end. */
 [[nodiscard]] bool list_names(const std::filesystem::path &path,
                               std::vector<std::filesystem::path> &names);
+/** The absolute path with every link resolved. Throws when nothing is at the path. */
+std::filesystem::path real_path(const std::filesystem::path &path);
 /** Removes a file or a folder with all it holds. False when the host refuses. */
 [[nodiscard]] bool remove_tree(const std::filesystem::path &path);
 } // namespace dfs::sys

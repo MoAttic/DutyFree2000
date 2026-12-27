@@ -10,12 +10,7 @@
 #include <cstdlib>
 #include <string_view>
 #include <vector>
-#ifdef WITH_GENERATED_TABLE
-#include <elf.h>
-#include <fstream>
-#else
 #include "native_table.h"
-#endif
 
 struct Version {
     const char *name;
@@ -36,21 +31,6 @@ static void vectors(unsigned index) {
     std::vector<uint8_t> ram(PS2_RAM_SIZE);
     PS2Runtime runtime(shim_imports());
     constexpr unsigned sp = 0x100000;
-#ifdef WITH_GENERATED_TABLE
-    // Load the verified setup ELF for guest libm and collision constants.
-    std::ifstream elf(TEST_ELF, std::ios::binary);
-    Elf32_Ehdr header{};
-    assert(elf.read(reinterpret_cast<char *>(&header), sizeof header));
-    assert(header.e_phnum == 1 && header.e_phentsize == sizeof(Elf32_Phdr));
-    Elf32_Phdr segment{};
-    elf.seekg(header.e_phoff);
-    assert(elf.read(reinterpret_cast<char *>(&segment), sizeof segment));
-    assert(segment.p_type == PT_LOAD && segment.p_vaddr < ram.size() &&
-           segment.p_filesz <= ram.size() - segment.p_vaddr);
-    elf.seekg(segment.p_offset);
-    assert(elf.read(reinterpret_cast<char *>(&ram[segment.p_vaddr]), segment.p_filesz));
-    auto reference = ram;
-#else
     // The synthetic table supplies only the two guest math dependencies.
     g_ps2RecompiledFunctionTable[(v.cosine - 0x200000) / 4] = [](uint8_t *, R5900Context *c,
                                                                  PS2Runtime *) {
@@ -62,7 +42,6 @@ static void vectors(unsigned index) {
         c->f[0] = std::sin(c->f[12]);
         c->pc = getRegU32(c, 31);
     };
-#endif
     unsigned calls = 0;
     constexpr unsigned a = 0x100, b = 0x200;
     auto run = [&](const uint32_t *addresses, Return kind, std::initializer_list<uint32_t> args,
@@ -105,27 +84,7 @@ static void vectors(unsigned index) {
                 return static_cast<int64_t>(std::bit_cast<uint32_t>(ctx.f[0]));
             return int64_t{};
         };
-#ifdef WITH_GENERATED_TABLE
-        std::memcpy(reference.data(), ram.data(), 0x900);
-        std::memcpy(&reference[sp], &ram[sp], 24);
-        auto expected = dispatch(false, reference);
-#endif
         auto result = dispatch(true, ram);
-#ifdef WITH_GENERATED_TABLE
-        // Private stack frames below sp are scratch. Compare every caller-visible byte.
-        if (expected != result || std::memcmp(ram.data(), reference.data(), sp - 4096) ||
-            std::memcmp(&ram[sp], &reference[sp], ram.size() - sp)) {
-            std::fprintf(stderr, "%s vector %u pc=%x generated=%lld native=%lld\n", v.name, calls,
-                         target, (long long)expected, (long long)result);
-            for (unsigned j = 0; j < ram.size(); j++)
-                if ((j < sp - 4096 || j >= sp) && ram[j] != reference[j]) {
-                    std::fprintf(stderr, "RAM %x generated=%x native=%x\n", j, reference[j],
-                                 ram[j]);
-                    break;
-                }
-            std::abort();
-        }
-#endif
         return result;
     };
     assert(run(bcd2int, Integer, {0x59}) == 59);
@@ -148,10 +107,6 @@ static int test_main(int argc, char **argv) {
     CaseGroup cases(argc, argv);
     unsigned tested = 0;
     for (unsigned i = 0; i < std::size(versions); ++i) {
-#ifdef WITH_GENERATED_TABLE
-        if (std::string_view(versions[i].name) != TS_VERSION)
-            continue;
-#endif
         cases.run(versions[i].name, [&] { vectors(i); });
         ++tested;
     }

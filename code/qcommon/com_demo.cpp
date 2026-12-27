@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Finds and reads the demo files of the selected mod and of the user.
 #include "com_demo.h"
+#include "sys/sys_asset.h"
+#include "sys/sys_disk.h"
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
@@ -43,10 +45,14 @@ DemoLibrary::DemoLibrary(std::string stem, fs::path user_dir, std::optional<ModP
             }
         }
     }
-    if (fs::is_directory(user_dir_)) {
-        for (const auto &entry : fs::directory_iterator(user_dir_)) {
-            if (fs::is_regular_file(entry.symlink_status())) {
-                found_.push_back(number_of(entry.path().filename().string()));
+    if (sys::is_folder(user_dir_)) {
+        std::vector<fs::path> names;
+        if (!sys::list_names(user_dir_, names)) {
+            throw std::runtime_error("Cannot list the demo folder " + user_dir_.string());
+        }
+        for (const auto &name : names) {
+            if (sys::path_kind(user_dir_ / name) == MOTECH_FS_FILE) {
+                found_.push_back(number_of(name.string()));
             }
         }
     }

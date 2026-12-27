@@ -2,6 +2,8 @@
 // The editable pack: manifest, health check and the layered file lookup over MoTechVfs.
 #include "com_pack.h"
 #include "com_fs.h"
+#include "sys/sys_asset.h"
+#include "sys/sys_disk.h"
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <utility>
@@ -52,8 +54,7 @@ PackCheck check_pack(const fs::path &root, const std::vector<std::string> &requi
         return result;
     }
     for (const char *dir : pack_dirs) {
-        std::error_code error;
-        if (!fs::is_directory(root / dir, error)) {
+        if (!sys::is_folder(root / dir)) {
             result.missing.push_back(dir);
         }
     }
@@ -83,7 +84,7 @@ std::string pack_prompt(PackState state) {
 
 PackLayers::PackLayers(const fs::path &root, const fs::path &user_root) {
     // The player may reach the pack through a link. Below it, MoTech follows none.
-    const auto base = fs::canonical(root);
+    const auto base = sys::real_path(root);
     auto files = std::make_shared<Vfs>();
     if (!files->add(MOTECH_PACK_BASE_DIR, base)) {
         throw std::runtime_error("Cannot open the pack folder");

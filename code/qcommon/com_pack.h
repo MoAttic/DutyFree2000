@@ -13,7 +13,6 @@
 // one. Settings, mods and saves live only under <root>/user. A pack folder never holds them. No
 // layer count or path count has a cap.
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -56,20 +55,6 @@ void write_pack(const std::filesystem::path &root, std::string_view edition,
     auto out = create(root / pack_manifest_name);
     *out << pack_manifest_text(edition, sha256);
     out->flush();
-}
-
-/** Writes pack.json and the standard editable directories. Existing files are left in place. */
-inline void write_pack(const std::filesystem::path &root, std::string_view edition,
-                       std::string_view sha256) {
-    write_pack(
-        root, edition, sha256,
-        [](const std::filesystem::path &dir) { std::filesystem::create_directories(dir); },
-        [](const std::filesystem::path &file) {
-            auto out = std::make_unique<std::ofstream>();
-            out->exceptions(std::ios::badbit | std::ios::failbit);
-            out->open(file, std::ios::binary);
-            return out;
-        });
 }
 
 /** Reads pack.json from a pack root. Empty when it is missing, malformed or for another game. */

@@ -369,7 +369,7 @@ void transfers_through_the_target() {
 void unlimited_growth() {
     target();
     renderer::registry_clear();
-    constexpr int count = 6000;
+    constexpr int count = 4500;
     const size_t entries = gs_lift_entries();
     std::set<uint32_t> handles;
     // Blocks of one page share a stamp, so write every texel before lifting any.

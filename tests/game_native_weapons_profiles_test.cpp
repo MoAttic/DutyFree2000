@@ -170,7 +170,6 @@ struct WeaponsProfiles : NativeVectors {
             assert(run(gunDoesAutoAim, Integer, {p}) == (id == 18));
         }
     }
-#ifndef WITH_GENERATED_TABLE
     /** A new guest profile holds 0xFD: inverted look and Auto Lookahead. A sign on leaves the look
      *  to the host, so it is inverted once, and takes Auto Lookahead from the setting. */
     void controlDefaults() {
@@ -187,7 +186,6 @@ struct WeaponsProfiles : NativeVectors {
         assert(half(flags) == 0x00FD);
         run(signonSet, None, {0, 2});
     }
-#endif
     void profilesAndDemo() {
         word(curgamestatus[index], p);
         assert(run(statsGet, Integer, {}) == p);
@@ -196,9 +194,7 @@ struct WeaponsProfiles : NativeVectors {
         word(profiles + 2 * 2936 + 32, 0x00F40000);
         run(signonSet, None, {0, 2});
         assert(run(signonGet, Integer, {0}) == 2);
-#ifndef WITH_GENERATED_TABLE
         controlDefaults();
-#endif
         auto settings = profiles + 2 * 2936 + 128;
         assert(run(settingsGet, Integer, {}) == settings);
         word(settings, 42);
@@ -217,14 +213,12 @@ struct WeaponsProfiles : NativeVectors {
         assert(run(signonFileGetFree, Integer, {profiles}) == 5);
         assert(run(signonGetFree, Integer, {}) == 5);
         assert(run(signonFileSize, Integer, {}) == 0xb798);
-#ifndef WITH_GENERATED_TABLE
         g_ps2RecompiledFunctionTable[(unlockedEx[index] - 0x200000) / 4] =
             [](uint8_t *mem, R5900Context *c, PS2Runtime *) {
                 assert(!getRegU32(c, 5));
                 c->r[2] = _mm_cvtsi32_si128(mem[getRegU32(c, 4)] == 1);
                 c->pc = getRegU32(c, 31);
             };
-#endif
         word(unlock_playable_chrs[index] + 16, 2);
         ram[pcarray[index] + 1] = 1;
         assert(run(chrPlayable, Integer, {1}) == 1);
@@ -336,11 +330,7 @@ struct WeaponsProfiles : NativeVectors {
             assert(width == 4 && address == (mode ? 0x10000810u : 0x10000800u));
             assert(value == (mode ? 131u : 0u));
         };
-#ifdef WITH_GENERATED_TABLE
-        constexpr unsigned perReset = 4;
-#else
         constexpr unsigned perReset = 2;
-#endif
         run(timeMake, None, {});
         assert(writes == perReset);
         modePC = timeTickRetrace[index] + 36;

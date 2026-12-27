@@ -153,6 +153,14 @@ bool list_names(const fs::path &path, std::vector<fs::path> &names) {
     return true;
 }
 
+fs::path real_path(const fs::path &path) {
+    if (path_kind(path) == MOTECH_FS_MISSING) {
+        throw fs::filesystem_error("No such file", path,
+                                   std::make_error_code(std::errc::no_such_file_or_directory));
+    }
+    return fs::path(dfs::test::key(path));
+}
+
 bool remove_tree(const fs::path &path) {
     const std::string root = dfs::test::key(path);
     dfs::test::erase_tree(fake_disk().files, root);

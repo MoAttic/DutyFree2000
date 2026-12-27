@@ -183,11 +183,7 @@ struct Environment : NativeVectors {
         assert(word_at(thissoundbuf[index]) == b);
         auto before = runtime.guestCalls;
         run(soundCreateBuffer, None, {2, 123, 456});
-#ifdef WITH_GENERATED_TABLE
-        assert(runtime.guestCalls - before == 2);
-#else
         assert(runtime.guestCalls - before == 1);
-#endif
         assert(word_at(b) == 123 && word_at(b + 4) == 333 && word_at(b + 8) == 123 &&
                word_at(b + 12) == 333);
         word(b + 8, 200);

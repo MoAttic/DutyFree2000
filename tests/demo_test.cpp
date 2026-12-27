@@ -3,7 +3,7 @@
 // of the mod and user folders. No game byte is used.
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
-#include "fakes/scratch_folder.h"
+#include "fakes/fake_disk.h"
 #include "g_demo.h"
 #include "g_public.h"
 extern "C" {
@@ -19,7 +19,7 @@ extern "C" {
 
 namespace demo = dfs::demo;
 namespace fs = std::filesystem;
-using dfs::test::write_file;
+using dfs::test::fake_disk;
 
 namespace {
 /** Guest functions and data of the American release that the hooks use. */
@@ -275,16 +275,15 @@ void joypad_tick(Guest &g) {
 void folders(const fs::path &dir) {
     const auto mods = dir / "mods";
     const auto user = dir / "demos";
-    fs::create_directories(mods / "pack/game/demos");
-    fs::create_directories(user);
-    write_file(mods / "pack/mod.json", R"({"name":"pack"})");
-    write_file(mods / "pack/game/demos/demo01.raw", "mod one");
-    write_file(mods / "pack/game/demos/demo12.raw", "mod twelve");
-    write_file(mods / "pack/game/demos/paldemo30.raw", "other edition");
-    write_file(user / "demo01.raw", "user one");
-    write_file(user / "demo08.raw", "user eight");
+    fake_disk().make_folders(user);
+    fake_disk().put(mods / "pack/mod.json", R"({"name":"pack"})");
+    fake_disk().put(mods / "pack/game/demos/demo01.raw", "mod one");
+    fake_disk().put(mods / "pack/game/demos/demo12.raw", "mod twelve");
+    fake_disk().put(mods / "pack/game/demos/paldemo30.raw", "other edition");
+    fake_disk().put(user / "demo01.raw", "user one");
+    fake_disk().put(user / "demo08.raw", "user eight");
     for (auto name : {"demo9.raw", "demo00.raw", "demo100.raw", "demo0a.raw", "demo10.bak"}) {
-        write_file(user / name, "ignored");
+        fake_disk().put(user / name, "ignored");
     }
     const dfs::DemoLibrary library("demo", user, dfs::ModPack::load(mods, "pack"));
     CHECK((library.found() == std::vector<uint32_t>{1, 8, 12}));
@@ -302,6 +301,7 @@ void folders(const fs::path &dir) {
 } // namespace
 
 int main() {
+    test_begin();
     dfs::sys::fake_diagnostics().native_promote = false;
     provide<kDemoStart>();
     provide<kDemoLoad>();
@@ -321,7 +321,6 @@ int main() {
     two_players_are_not_recorded(g);
     attract_cycle(g);
     joypad_tick(g);
-    const dfs::test::ScratchFolder scratch("demo");
-    folders(scratch.path());
+    folders("/demo");
     return test_finish();
 }

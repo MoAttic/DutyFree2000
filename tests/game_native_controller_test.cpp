@@ -8,9 +8,7 @@
 #include <cstdlib>
 #include <string_view>
 #include <vector>
-#ifndef WITH_GENERATED_TABLE
 #include "native_table.h"
-#endif
 
 struct Version {
     const char *name;
@@ -45,9 +43,6 @@ enum Return { None, Integer, Float };
 static void vectors(unsigned index) {
     auto v = versions[index];
     std::vector<uint8_t> ram(PS2_RAM_SIZE);
-#ifdef WITH_GENERATED_TABLE
-    std::vector<uint8_t> reference;
-#endif
     PS2Runtime runtime(shim_imports());
     constexpr unsigned sp = 0x100000;
     unsigned calls = 0;
@@ -100,26 +95,7 @@ static void vectors(unsigned index) {
                 return static_cast<int64_t>(std::bit_cast<uint32_t>(ctx.f[0]));
             return int64_t{};
         };
-#ifdef WITH_GENERATED_TABLE
-        reference = ram;
-        auto expected = dispatch(false, reference);
-#endif
         auto result = dispatch(true, ram);
-#ifdef WITH_GENERATED_TABLE
-        // Private stack frames below sp are scratch. Compare every caller-visible byte.
-        if (expected != result || std::memcmp(ram.data(), reference.data(), sp - 4096) ||
-            std::memcmp(&ram[sp], &reference[sp], ram.size() - sp)) {
-            std::fprintf(stderr, "%s vector %u pc=%x generated=%lld native=%lld\n", v.name, calls,
-                         target, (long long)expected, (long long)result);
-            for (unsigned j = 0; j < ram.size(); j++)
-                if ((j < sp - 4096 || j >= sp) && ram[j] != reference[j]) {
-                    std::fprintf(stderr, "RAM %x generated=%x native=%x\n", j, reference[j],
-                                 ram[j]);
-                    break;
-                }
-            std::abort();
-        }
-#endif
         return result;
     };
     auto bits = [](float x) { return std::bit_cast<uint32_t>(x); };
@@ -193,10 +169,6 @@ static int test_main(int argc, char **argv) {
     CaseGroup cases(argc, argv);
     unsigned tested = 0;
     for (unsigned i = 0; i < std::size(versions); ++i) {
-#ifdef WITH_GENERATED_TABLE
-        if (std::string_view(versions[i].name) != TS_VERSION)
-            continue;
-#endif
         cases.run(versions[i].name, [&] { vectors(i); });
         ++tested;
     }

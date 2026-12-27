@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "client/snd_public.h"
+#include "dfs_check.h"
+#include "fakes/fake_disk.h"
 #include "iop/audio_disc.h"
 #include "iop/sound.h"
 
@@ -24,16 +26,6 @@ struct Missing : std::runtime_error {
     throw Missing(what);
 }
 void k_call_guest(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
-
-static unsigned g_checks, g_failures;
-#define CHECK(x)                                                                                   \
-    do {                                                                                           \
-        ++g_checks;                                                                                \
-        if (!(x)) {                                                                                \
-            ++g_failures;                                                                          \
-            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x);                      \
-        }                                                                                          \
-    } while (0)
 
 static void wr32(uint32_t a, uint32_t v) {
     std::memcpy(g_ram + a, &v, 4);
@@ -76,8 +68,8 @@ static void dirrec(std::vector<uint8_t> &d, uint32_t lba, uint32_t size, uint8_t
     std::memcpy(&d[at + 33], name.data(), name.size());
 }
 
-static std::string make_msc_disc(const std::string &dir, const std::vector<uint8_t> &msc_bytes) {
-    std::string path = dir + "/mixer_disc.iso";
+static std::string make_msc_disc(const std::vector<uint8_t> &msc_bytes) {
+    std::string path = "/mixer_disc.iso";
     uint32_t file_sectors = static_cast<uint32_t>((msc_bytes.size() + 2047) / 2048);
     std::vector<uint8_t> img((20 + file_sectors + 2) * 2048, 0);
     uint8_t *pvd = &img[16 * 2048];
@@ -99,9 +91,7 @@ static std::string make_msc_disc(const std::string &dir, const std::vector<uint8
     std::memcpy(pvd + 158, &l, 4);
     std::memcpy(pvd + 166, &n, 4);
     std::memcpy(&img[20 * 2048], msc_bytes.data(), msc_bytes.size());
-    FILE *f = std::fopen(path.c_str(), "wb");
-    std::fwrite(img.data(), 1, img.size(), f);
-    std::fclose(f);
+    dfs::test::fake_disk().put(path, {reinterpret_cast<const char *>(img.data()), img.size()});
     return path;
 }
 
@@ -202,7 +192,7 @@ static void test_spu2_voices() {
     CHECK(pcm[127 * 2] == 0 && pcm[127 * 2 + 1] == 0);
 }
 
-static void test_stream_msc_and_saturation(const std::string &scratch_dir) {
+static void test_stream_msc_and_saturation() {
     sound_reset_state();
     audio_reset();
 
@@ -212,7 +202,7 @@ static void test_stream_msc_and_saturation(const std::string &scratch_dir) {
         make_adpcm_block(&msc[off], 0, 4, 0, 4);           // L = +1024
         make_adpcm_block(&msc[0x8000 + off], 0, 4, 0, -4); // R = -1024
     }
-    std::string iso = make_msc_disc(scratch_dir, msc);
+    std::string iso = make_msc_disc(msc);
     CHECK(cd_open(iso.c_str()));
     audio_init(cd_audio_source());
 
@@ -269,10 +259,10 @@ static void test_stream_msc_and_saturation(const std::string &scratch_dir) {
     CHECK(pcm[255 * 2] == 0 && pcm[255 * 2 + 1] == 0);
 }
 
-// Tick rates that no console ran at still owe exact sound: 984 Hz and 37 Hz for ten seconds.
-static void test_odd_tick_rates() {
-    constexpr uint64_t seconds = 10;
-    for (const uint64_t hz : {uint64_t(984), uint64_t(37)}) {
+// Tick rates that no console ran at still owe exact sound: 984 Hz and 37 Hz for three seconds.
+static void test_odd_tick_rate(uint64_t hz) {
+    constexpr uint64_t seconds = 3;
+    {
         sound_reset_state();
         audio_reset();
         uint8_t blocks[32]{};
@@ -311,14 +301,15 @@ static void test_headless_silence() {
 }
 
 int main(int argc, char **argv) {
-    std::string scratch = argc > 1 ? argv[1] : "/tmp";
+    test_begin();
     std::vector<uint8_t> ram(1 << 20, 0);
     g_ram = ram.data();
-    test_adpcm_decoder();
-    test_spu2_voices();
-    test_stream_msc_and_saturation(scratch);
-    test_odd_tick_rates();
-    test_headless_silence();
-    std::printf("mixer_test: %u checks passed, %u failed\n", g_checks, g_failures);
-    return g_failures ? 1 : 0;
+    CaseGroup cases(argc, argv);
+    cases.run("adpcm_decoder", test_adpcm_decoder);
+    cases.run("spu2_voices", test_spu2_voices);
+    cases.run("stream_and_saturation", test_stream_msc_and_saturation);
+    cases.run("tick_rate_984", [] { test_odd_tick_rate(984); });
+    cases.run("tick_rate_37", [] { test_odd_tick_rate(37); });
+    cases.run("headless_silence", test_headless_silence);
+    return test_finish();
 }

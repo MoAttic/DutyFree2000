@@ -12,14 +12,12 @@ extern "C" {
 #include <string_view>
 #include <vector>
 
-#ifndef WITH_GENERATED_TABLE
 #include "native_table.h"
 
 static void fallback(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     ctx->r[2] = _mm_cvtsi32_si128(42);
     ctx->pc = getRegU32(ctx, 31);
 }
-#endif
 
 // Independent expectations from the three Decomp symbol maps.
 struct Version {
@@ -170,19 +168,12 @@ static int test_main(int argc, char **argv) {
     assert(!game_register_native_promotions("unknown"));
     for (unsigned i = 0; i < std::size(versions); ++i) {
         auto name = versions[i].name;
-#ifdef WITH_GENERATED_TABLE
-        if (std::string_view(name) != TS_VERSION)
-            continue;
-#endif
         dfs::sys::fake_diagnostics().native_promote = true;
         assert(game_register_native_promotions(name));
         assert(game_promote_lookup(PowerOf2[i]));
         dfs::sys::fake_diagnostics().native_promote = false;
         assert(game_register_native_promotions(name));
         assert(!game_promote_lookup(PowerOf2[i]));
-#ifdef WITH_GENERATED_TABLE
-        vectors(i, false);
-#else
         auto target = PowerOf2[i];
         g_ps2RecompiledFunctionTable[(target - g_ps2RecompiledFunctionTableBase) / 4] = fallback;
         R5900Context ctx;
@@ -191,7 +182,6 @@ static int test_main(int argc, char **argv) {
         assert(runtime.dispatchGuestBranch(
             ram, &ctx, {target, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "fallback"}));
         assert(getRegU32(&ctx, 2) == 42);
-#endif
         dfs::sys::fake_diagnostics().native_promote = true;
         assert(game_register_native_promotions(name));
         vectors(i, true);

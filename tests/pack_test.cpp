@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "qcommon/com_pack.h"
+#include "dfs_check.h"
+#include "fakes/fake_disk.h"
+#include "fakes/fake_pack.h"
+#include "sys/sys_disk.h"
 #include <cassert>
-#include <cstdlib>
-#include <fstream>
-#include <iostream>
 
 namespace fs = std::filesystem;
+using dfs::test::fake_disk;
+using dfs::test::put_pack;
 
 static void put(const fs::path &path, const std::string &text) {
-    fs::create_directories(path.parent_path());
-    std::ofstream(path, std::ios::binary) << text;
+    fake_disk().put(path, text);
 }
 
 static std::string get(const fs::path &path) {
-    std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), {}};
+    return fake_disk().text(path);
 }
 
 static void manifest_checks(const fs::path &root) {
     const auto pack = root / "manifest";
-    dfs::write_pack(pack, "us-2.0", "abc123");
+    put_pack(pack, "us-2.0", "abc123");
     for (const char *dir : dfs::pack_dirs)
-        assert(fs::is_directory(pack / dir));
+        assert(dfs::sys::is_folder(pack / dir));
     assert(get(pack / "pack.json") ==
            "{\"game\":\"dutyfree2000\",\"edition\":\"us-2.0\",\"sha256\":\"abc123\"}\n");
     auto manifest = dfs::read_pack_manifest(pack);
@@ -29,7 +29,7 @@ static void manifest_checks(const fs::path &root) {
            manifest->sha256 == "abc123");
     // Writing again keeps every file the player placed in the pack.
     put(pack / "textures/wall.png", "png");
-    dfs::write_pack(pack, "us-2.0", "abc123");
+    put_pack(pack, "us-2.0", "abc123");
     assert(get(pack / "textures/wall.png") == "png");
 
     const auto bad = root / "bad-manifest";
@@ -44,7 +44,7 @@ static void manifest_checks(const fs::path &root) {
 
 static void layer_checks(const fs::path &root) {
     const auto pack = root / "layers", user = root / "layers-user";
-    dfs::write_pack(pack, "eu", "d");
+    put_pack(pack, "eu", "d");
     put(pack / "textures/a.png", "base");
     put(pack / "textures/only-base.png", "base");
     // Expansions apply by name and mods apply after every expansion.
@@ -54,7 +54,7 @@ static void layer_checks(const fs::path &root) {
     put(user / "mods/zed/textures/a.png", "zed");
     put(user / "mods/alpha/textures/a.png", "alpha");
     put(user / "mods/alpha/textures/mod-only.png", "alpha");
-    fs::create_directories(user / "mods/not a name");
+    fake_disk().make_folders(user / "mods/not a name");
     put(user / "mods/not a name/textures/a.png", "bad");
 
     dfs::PackLayers layers(pack, user);
@@ -71,15 +71,17 @@ static void layer_checks(const fs::path &root) {
     assert(text("../escape") == "none" && text("/etc/passwd") == "none");
     // A pack path is lowercase, and a link inside a layer never counts as a file.
     assert(text("textures/A.png") == "none");
-    fs::create_symlink("a.png", user / "mods/zed/textures/only-base.png");
+    fake_disk().link(user / "mods/zed/textures/only-base.png");
     assert(text("textures/only-base.png") == "base");
     // The same tree resolves the same way every time.
     dfs::PackLayers again(pack, user);
     assert(again.layers() == layers.layers());
+}
 
-    // No cap: many layers and many files all resolve, and the last layer wins.
+// No cap: many layers and many files all resolve, and the last layer wins.
+static void many_layers(const fs::path &root) {
     const auto many = root / "many", many_user = root / "many-user";
-    dfs::write_pack(many, "us-2.0", "d");
+    put_pack(many, "us-2.0", "d");
     constexpr int count = 300;
     for (int i = 0; i < count; ++i) {
         std::string name = "m" +
@@ -111,7 +113,7 @@ static void state_checks(const fs::path &root) {
     assert(dfs::check_pack(root / "absent").state == dfs::PackState::NeedsDisc);
 
     const auto good = root / "good";
-    dfs::write_pack(good, "us-2.0", "d");
+    put_pack(good, "us-2.0", "d");
     put(good / "textures/hud.png", "png");
     assert(dfs::check_pack(good).state == dfs::PackState::Ready);
     assert(dfs::pack_prompt(dfs::PackState::Ready).empty());
@@ -128,7 +130,7 @@ static void state_checks(const fs::path &root) {
 
     // A removed standard directory is missing assets, and saves in the tree are not touched.
     put(good / "memcards/card1.bin", "save");
-    fs::remove_all(good / "models");
+    assert(dfs::sys::remove_tree(good / "models"));
     check = dfs::check_pack(good);
     assert(check.state == dfs::PackState::MissingAssets && check.missing.size() == 1 &&
            check.missing[0] == "models");
@@ -136,13 +138,13 @@ static void state_checks(const fs::path &root) {
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 2);
-    auto fresh = (fs::path(argv[1]) / "pack.XXXXXX").string();
-    assert(mkdtemp(fresh.data()));
-    const fs::path root = fresh;
-    manifest_checks(root);
-    layer_checks(root);
-    state_checks(root);
-    fs::remove_all(root);
-    std::cout << "pack_test: passed\n";
+    test_begin();
+    const fs::path root = "/pack";
+    fake_disk().make_folders(root);
+    CaseGroup cases(argc, argv);
+    cases.run("manifest", [&] { manifest_checks(root); });
+    cases.run("layers", [&] { layer_checks(root); });
+    cases.run("many_layers", [&] { many_layers(root); });
+    cases.run("state", [&] { state_checks(root); });
+    return test_finish();
 }

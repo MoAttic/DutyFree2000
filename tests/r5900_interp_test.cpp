@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "boot/standalone.h"
+#include "dfs_check.h"
 #include "g_r5900_interp.h"
-#include "qcommon/com_pack.h"
 #include "shim.h"
 #include <algorithm>
 #include <bit>
 #include <cassert>
-#include <fstream>
 #include <stdexcept>
 #include <vector>
 
@@ -25,29 +23,6 @@ static void nested(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     rt->dispatchGuestBranch(ram, ctx,
                             {callee, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "nested"});
 }
-static void test_edition_launch() {
-    namespace fs = std::filesystem;
-    auto original = fs::current_path();
-    auto dir = original / "edition test";
-    fs::create_directory(dir);
-    char name[] = "dutyfree2000";
-    auto boot = [](const dfs::Launch &args) {
-        assert(std::string_view(args.elf) == "SLES_500.78");
-        assert(std::string_view(args.names) == "-");
-        assert(std::string_view(args.disc) == "disc.bin" && fs::exists(args.disc));
-        return 17;
-    };
-    std::ofstream(dir / "disc.bin") << "test";
-    assert(standalone_launch(name, boot, dir) == 3);
-    std::ofstream(dir / "SLES_500.78") << "test";
-    // An install without its pack is asked for the disc again and does not boot.
-    assert(standalone_launch(name, boot, dir) == 3);
-    dfs::write_pack(dir, "eu", "test");
-    assert(standalone_launch(name, boot, dir) == 17);
-    fs::current_path(original);
-    fs::remove_all(dir);
-}
-
 static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
     R5900Context main;
     g_ram = ram;
@@ -102,7 +77,7 @@ static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
 }
 
 int main() {
-    test_edition_launch();
+    test_begin();
     std::vector<uint8_t> ram(PS2_RAM_SIZE);
     auto imports = shim_imports();
     imports.kernel_trap = [](int n, R5900Context *c) {
@@ -210,4 +185,5 @@ int main() {
         failed = true;
     }
     assert(failed);
+    return test_finish();
 }

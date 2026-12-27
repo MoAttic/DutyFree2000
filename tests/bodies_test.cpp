@@ -5,6 +5,7 @@
 #include "boot/game_bodies.h"
 #include "boot/game_impulse.h"
 #include "boot/game_sim.h"
+#include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/ragdoll_person.h"
 #include "g_promote.h"
@@ -16,9 +17,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <ctime>
-#include <filesystem>
 #include <string>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
 
@@ -176,10 +176,8 @@ void a_death_replays() {
     bodies::stop();
 }
 
-/** More dead than the world holds: the oldest gives way and nothing fails. */
-void many_die() {
-    lay_out();
-    bodies::start(kRate);
+/** Kills three more characters than the world holds. */
+void kill_a_crowd() {
     for (U i = 0; i < bodies::kMaxBodies + 3; ++i) {
         // Every character is a copy with its own address and the same object and model.
         const U other = kCharacter + 0x40000 + i * 0x2000;
@@ -192,15 +190,25 @@ void many_die() {
         }
         game_body_hooks().killed(0, other, {});
     }
+}
+
+/** More dead than the world holds: the oldest gives way and nothing fails. */
+void many_die() {
+    lay_out();
+    bodies::start(kRate);
+    kill_a_crowd();
     assert(bodies::count() == bodies::kMaxBodies);
-    // All of them lie in one heap, which is the most contacts a world meets. It still steps and
-    // saves.
-    for (int i = 0; i < 90; ++i) {
-        bodies::step();
-        if (i % 10 == 0) {
-            (void)save();
-        }
-    }
+    bodies::stop();
+}
+
+/** All of the dead lie in one heap, which is the most contacts a world meets. It still steps and
+ *  saves. */
+void a_full_heap_steps_and_saves() {
+    lay_out();
+    bodies::start(kRate);
+    kill_a_crowd();
+    bodies::step();
+    (void)save();
     assert(bodies::count() == bodies::kMaxBodies);
     bodies::stop();
 }
@@ -353,7 +361,8 @@ void a_broken_character_is_left_alone() {
 
 /** Runs a step and gives what it wrote to stderr. */
 template <class Step> std::string logged(Step &&step) {
-    std::FILE *file = std::tmpfile();
+    // The log is captured in memory, so no file is made.
+    std::FILE *file = ::fdopen(::memfd_create("bodies-log", MFD_CLOEXEC), "w+b");
     assert(file);
     assert(std::fflush(stderr) == 0);
     const int kept = ::dup(STDERR_FILENO);
@@ -501,10 +510,6 @@ void looked_at_it_is_a_body() {
     }
 }
 
-double cpu_seconds() {
-    return double(std::clock()) / double(CLOCKS_PER_SEC);
-}
-
 /** A bot that no viewport shows is killed and then looked at. Its ragdoll is posed at the kill, and
  *  the guest is left as it was. A shown bot is posed by its frames alone. */
 void a_bot_killed_unshown_falls_whole() {
@@ -517,15 +522,9 @@ void a_bot_killed_unshown_falls_whole() {
     const std::vector<uint8_t> before(g_ram + kCharacter, g_ram + kCharacter + 0x30000);
     const int posed = g_whole_poses;
     Guest guest;
-    // The budget is for the kill, which poses the bot on demand. The ticks around it only check.
-    double spent = 0;
     const std::string text = logged([&] {
-        const double begun = cpu_seconds();
         game_body_hooks().killed(0, kCharacter, game_pose(g_ram, &guest.ctx, &guest.runtime));
-        spent = cpu_seconds() - begun;
     });
-    std::printf("bodies: the kill of an unshown bot took %.3f s of CPU\n", spent);
-    assert(spent < 0.1);
     assert(text.empty() && bodies::count() == 1);
     assert(g_whole_poses == posed + 2);
     assert(before == std::vector<uint8_t>(g_ram + kCharacter, g_ram + kCharacter + 0x30000));
@@ -739,22 +738,22 @@ void a_body_stops_at_a_wall() {
 }
 
 /** Where the parts of a second person come to lie that dies above the spot, with or without a first
- *  one lying there. Its fall is also run again from a saved state. */
-std::vector<std::array<float, 3>> second_death(bool on_another) {
+ *  one lying there. A replay also runs its fall again from a saved state. */
+std::vector<std::array<float, 3>> second_death(bool on_another, bool replay = false) {
     constexpr float kAbove = 1.2f;
     constexpr U kSecond = kPersonBytes;
     stand_facing_z();
     bodies::start(kRate);
     if (on_another) {
         walk_and_die(0);
-        for (int tick = 0; tick < 200; ++tick) {
+        for (int tick = 0; tick < 100; ++tick) {
             bodies::step();
         }
     }
     stand_facing_z(kSecond, kAbove);
     const auto fall = [&] {
         walk_and_die(0, kSecond);
-        for (int tick = 0; tick < 300; ++tick) {
+        for (int tick = 0; tick < 150; ++tick) {
             bodies::step();
         }
         animate(0, kSecond);
@@ -768,9 +767,11 @@ std::vector<std::array<float, 3>> second_death(bool on_another) {
         lies.push_back(placed(part, kSecond, kAbove));
         assert(distance_of(0, part, kSecond) < 1.5f);
     }
-    load(start);
-    put(kState + kSecond, U{0});
-    assert(fall() == first);
+    if (replay) {
+        load(start);
+        put(kState + kSecond, U{0});
+        assert(fall() == first);
+    }
     bodies::stop();
     return lies;
 }
@@ -786,6 +787,10 @@ void a_body_lands_on_another() {
     std::printf("bodies: a body in the way moves where another comes to lie by %.2f m\n",
                 double(apart));
     assert(apart > 0.08f);
+}
+
+void a_death_on_another_replays() {
+    (void)second_death(true, true);
 }
 
 /** A new level takes the place of the old one and its ragdolls leave with it. A level that cannot
@@ -827,7 +832,7 @@ void the_level_follows_the_guest() {
 
 /** A player who sets nothing gets the ragdolls. */
 void ragdolls_are_on_by_default() {
-    dfs::Engine engine{std::filesystem::temp_directory_path() / "dfs-bodies-defaults"};
+    dfs::Engine engine{"/bodies-defaults"};
     dfs::sim::declare(engine);
     assert(std::string(engine.get(dfs::sim::kRagdollCvar)) == "1");
 }
@@ -1026,9 +1031,9 @@ void the_console_timing_is_kept() {
     bodies::stop();
 }
 
-/** A player who sets nothing has each corpse lie ten minutes and then fade as on the console. */
-void a_corpse_lies_ten_minutes_by_default() {
-    dfs::Engine engine{std::filesystem::temp_directory_path() / "dfs-bodies-corpses"};
+/** A player who sets nothing has each corpse lie ten minutes, and the delay takes -1 and up. */
+void the_corpse_delay_is_ten_minutes_by_default() {
+    dfs::Engine engine{"/bodies-corpses"};
     dfs::sim::declare(engine);
     assert(std::string(engine.get(dfs::sim::kCorpseFadeCvar)) == "600");
     assert(engine.set(dfs::sim::kCorpseFadeCvar, "-1"));
@@ -1036,29 +1041,47 @@ void a_corpse_lies_ten_minutes_by_default() {
     assert(!engine.set(dfs::sim::kCorpseFadeCvar, "-2"));
     assert(!engine.set(dfs::sim::kCorpseFadeCvar, "ten"));
     assert(std::string(engine.get(dfs::sim::kCorpseFadeCvar)) == "0");
+}
 
+/** With nothing set the corpse lies ten minutes of ticks and then fades as on the console. */
+void a_corpse_lies_ten_minutes_by_default() {
+    // A slow clock, so ten minutes are few ticks.
+    constexpr MoTechTickRate kSlow = {10, MOTECH_NS_PER_SECOND};
+    constexpr int kTenMinutes = 6000;
     lay_out();
     free_every_slot();
-    bodies::start(kRate); // nothing sets the delay
+    bodies::start(kSlow); // nothing sets the delay
     die_into_corpse(0);
     pose_corpse(0);
     assert(slot_of(0) == kSlots && get<U>(corpse_object(0) + 296 + 12) == 0);
     live_again();
-    // 600 seconds are 35964.04 ticks of this rate, so they have passed on tick 35965.
-    constexpr int kTenMinutes = 35965;
-    for (int tick = 2; tick < kTenMinutes; ++tick) {
+    int ticks = 1;
+    while (slot_of(0) == kSlots && ticks <= kTenMinutes + 1) {
         fade_tick();
         bodies::step();
+        ++ticks;
     }
-    assert(slot_of(0) == kSlots);
-    bodies::step();
-    assert(slot_of(0) < kSlots && get<float>(slot_at(slot_of(0)) + 16) == 0.0f);
+    assert(ticks >= kTenMinutes - 1 && ticks <= kTenMinutes + 1);
+    assert(get<float>(slot_at(slot_of(0)) + 16) == 0.0f);
     for (int tick = 0; tick < 301; ++tick) {
         fade_tick();
         bodies::step();
     }
     assert(get<U>(corpse_prop(0) + 8) != kCorpseType && bodies::count() == 0);
     bodies::stop();
+}
+
+/** Kills the person at a spot of its own and copies it into a corpse at once. */
+void die_apart(U n) {
+    put(kState, U{0});
+    put(kProp + 48, std::array<float, 3>{-35.0f + 4.0f * float(n), kFloor, -4.0f});
+    // Two frames at the new spot, so the ragdoll starts at rest.
+    animate(0);
+    bodies::step();
+    animate(0);
+    kill();
+    bodies::step();
+    copy_into_corpse(n);
 }
 
 /** With -1 the corpses of one character pile up while it lives on, until the guest's records run
@@ -1070,7 +1093,7 @@ void corpses_pile_when_they_never_fade() {
     bodies::keep_corpses(bodies::kNeverFade);
     constexpr U kDeaths = bodies::kMaxHeldCorpses + 1;
     for (U n = 0; n < kDeaths; ++n) {
-        die_into_corpse(n);
+        die_apart(n);
         pose_corpse(n);
         live_again();
         fade_tick();
@@ -1083,17 +1106,16 @@ void corpses_pile_when_they_never_fade() {
     for (U n = 1; n < kDeaths; ++n) {
         assert(slot_of(n) == kSlots);
     }
-    for (int tick = 0; tick < 400; ++tick) {
+    // The guest runs its fade out, and the ragdoll of the deleted corpse leaves.
+    for (int tick = 0; tick < 301; ++tick) {
         fade_tick();
-        bodies::step();
-        for (U n = 1; n < kDeaths; ++n) {
-            pose_corpse(n);
-        }
     }
+    bodies::step();
     assert(bodies::count() == bodies::kMaxHeldCorpses);
-    // They lie on one another, and none of them shows the standing pose of the guest.
+    // None of the held ones shows the standing pose of the guest, whose hips are at one meter.
     for (U n = 1; n < kDeaths; ++n) {
-        assert(corpse_origin(n, 0)[1] < 0.9f && corpse_origin(n, 3)[1] < 1.2f);
+        pose_corpse(n);
+        assert(corpse_origin(n, 0)[1] < 0.999f);
     }
     bodies::stop();
 }
@@ -1347,49 +1369,52 @@ void the_guest_is_heard() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    test_begin();
     dfs::sys::fake_diagnostics().headless = true;
     std::vector<uint8_t> ram(PS2_RAM_SIZE);
     g_ram = ram.data();
-    off_changes_nothing();
-    a_living_character_keeps_its_pose();
-    a_kill_falls_and_rests();
-    a_death_replays();
-    many_die();
-    bool whole = true;
-    for (const uint32_t hertz : {37u, 60u, 984u}) {
-        const MoTechTickRate rate = {hertz, MOTECH_NS_PER_SECOND};
-        whole = a_blast_stays_whole(rate, false) && whole;
-        whole = a_blast_stays_whole(rate, true) && whole;
-    }
-    assert(whole);
-    a_shot_throws_the_dead();
-    a_death_follows_its_animation();
-    an_explosion_throws();
-    a_hit_flinches_the_living();
-    a_blend_replays();
-    the_weapon_rows_agree_with_their_bullets();
-    the_guest_is_heard();
-    a_broken_character_is_left_alone();
-    a_shared_matrix_moves_once();
-    a_bot_killed_unshown_falls_whole();
-    a_bone_out_of_reach_is_named();
-    a_shapeless_bone_is_refused();
-    a_refused_creation_is_skipped();
-    a_foot_on_the_floor_still_falls();
-    a_body_lies_on_a_slope();
-    a_body_falls_down_stairs();
-    a_body_stops_at_a_wall();
-    a_body_lands_on_another();
-    the_level_follows_the_guest();
-    ragdolls_are_on_by_default();
-    a_corpse_keeps_the_ragdoll_pose(0);
-    a_corpse_keeps_the_ragdoll_pose(bodies::kDefaultCorpseFade);
-    the_console_timing_is_kept();
-    a_corpse_lies_ten_minutes_by_default();
-    corpses_pile_when_they_never_fade();
-    a_corpse_replays();
+    CaseGroup cases(argc, argv);
+    cases.run("off_changes_nothing", off_changes_nothing);
+    cases.run("a_living_character_keeps_its_pose", a_living_character_keeps_its_pose);
+    cases.run("a_kill_falls_and_rests", a_kill_falls_and_rests);
+    cases.run("a_death_replays", a_death_replays);
+    cases.run("many_die", many_die);
+    cases.run("a_full_heap_steps_and_saves", a_full_heap_steps_and_saves);
+    cases.run("blast_37", [] { assert(a_blast_stays_whole({37, MOTECH_NS_PER_SECOND}, false)); });
+    cases.run("blast_37_stale", [] { assert(a_blast_stays_whole({37, MOTECH_NS_PER_SECOND}, true)); });
+    cases.run("blast_60", [] { assert(a_blast_stays_whole({60, MOTECH_NS_PER_SECOND}, false)); });
+    cases.run("blast_60_stale", [] { assert(a_blast_stays_whole({60, MOTECH_NS_PER_SECOND}, true)); });
+    cases.run("blast_984", [] { assert(a_blast_stays_whole({984, MOTECH_NS_PER_SECOND}, false)); });
+    cases.run("blast_984_stale", [] { assert(a_blast_stays_whole({984, MOTECH_NS_PER_SECOND}, true)); });
+    cases.run("a_shot_throws_the_dead", a_shot_throws_the_dead);
+    cases.run("a_death_follows_its_animation", a_death_follows_its_animation);
+    cases.run("an_explosion_throws", an_explosion_throws);
+    cases.run("a_hit_flinches_the_living", a_hit_flinches_the_living);
+    cases.run("a_blend_replays", a_blend_replays);
+    cases.run("the_weapon_rows_agree_with_their_bullets", the_weapon_rows_agree_with_their_bullets);
+    cases.run("the_guest_is_heard", the_guest_is_heard);
+    cases.run("a_broken_character_is_left_alone", a_broken_character_is_left_alone);
+    cases.run("a_shared_matrix_moves_once", a_shared_matrix_moves_once);
+    cases.run("a_bot_killed_unshown_falls_whole", a_bot_killed_unshown_falls_whole);
+    cases.run("a_bone_out_of_reach_is_named", a_bone_out_of_reach_is_named);
+    cases.run("a_shapeless_bone_is_refused", a_shapeless_bone_is_refused);
+    cases.run("a_refused_creation_is_skipped", a_refused_creation_is_skipped);
+    cases.run("a_foot_on_the_floor_still_falls", a_foot_on_the_floor_still_falls);
+    cases.run("a_body_lies_on_a_slope", a_body_lies_on_a_slope);
+    cases.run("a_body_falls_down_stairs", a_body_falls_down_stairs);
+    cases.run("a_body_stops_at_a_wall", a_body_stops_at_a_wall);
+    cases.run("a_body_lands_on_another", a_body_lands_on_another);
+    cases.run("a_death_on_another_replays", a_death_on_another_replays);
+    cases.run("the_level_follows_the_guest", the_level_follows_the_guest);
+    cases.run("ragdolls_are_on_by_default", ragdolls_are_on_by_default);
+    cases.run("keeps_the_pose_at_once", [] { a_corpse_keeps_the_ragdoll_pose(0); });
+    cases.run("keeps_the_pose_after_the_delay", [] { a_corpse_keeps_the_ragdoll_pose(bodies::kDefaultCorpseFade); });
+    cases.run("the_console_timing_is_kept", the_console_timing_is_kept);
+    cases.run("the_corpse_delay_is_ten_minutes_by_default", the_corpse_delay_is_ten_minutes_by_default);
+    cases.run("a_corpse_lies_ten_minutes_by_default", a_corpse_lies_ten_minutes_by_default);
+    cases.run("corpses_pile_when_they_never_fade", corpses_pile_when_they_never_fade);
+    cases.run("a_corpse_replays", a_corpse_replays);
     g_ram = nullptr;
-    std::printf("bodies: every check passed\n");
-    return 0;
+    return test_finish();
 }

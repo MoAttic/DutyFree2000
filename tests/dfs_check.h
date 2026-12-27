@@ -43,13 +43,6 @@ inline int g_test_failures = 0;
 inline long long cpu_ms(std::clock_t ticks) {
     return static_cast<long long>(ticks) * 1000 / static_cast<long long>(CLOCKS_PER_SEC);
 }
-/** Lifts the CPU budget for a run that a harness test drives, such as one that saves images. */
-inline void test_disarm() {
-#if !defined(_WIN32)
-    itimerval off{{0, 0}, {0, 0}};
-    setitimer(ITIMER_PROF, &off, nullptr);
-#endif
-}
 /**
  * Runs a heavy test as numbered cases, and this process runs one share of them. The command line
  * picks the share as an index and a count. A case runs when its position modulo the count equals
@@ -59,7 +52,7 @@ class CaseGroup {
   public:
     /**
      * Reads the share from the command line. A third word, heavy, picks the long cases instead,
-     * which run whole in a harness test with no CPU budget.
+     * which run as one more unit test.
      */
     CaseGroup(int argc, char **argv) {
         if (argc >= 3) {
@@ -71,14 +64,12 @@ class CaseGroup {
             std::fprintf(stderr, "case group %d of %d is not valid\n", index_, count_);
             std::exit(2);
         }
-        if (heavy_)
-            test_disarm();
     }
     /** Runs a case of the unit share and reports the CPU time it took. */
     template <class Case> void run(const char *name, Case &&body) {
         step(name, false, body);
     }
-    /** Runs a long case, which only the harness share runs. */
+    /** Runs a long case, which only the heavy share runs. */
     template <class Case> void run_heavy(const char *name, Case &&body) {
         step(name, true, body);
     }

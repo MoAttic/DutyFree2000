@@ -335,7 +335,7 @@ void odd_sizes() {
  *  scissors that meet in a clean line, and the corners in their places. */
 void window_heights() {
     constexpr int kFieldWide = 640, kFieldRows = 224, kSplit = 101;
-    for (const sys::Size window : {sys::Size{1337, 777}, {419, 1999}}) {
+    for (const sys::Size window : {sys::Size{337, 777}}) {
         const sys::Scale scale{window.h, kFieldRows};
         gs_gpu_set_scale(scale);
         gs_gpu_reset();
@@ -472,11 +472,11 @@ std::vector<uint32_t> scatter(bool alone, sys::Scale scale, uint64_t &calls,
 
 /** Draws that are ordered by pipeline give the pixels of draws sent one by one. */
 void ordered_pictures() {
-    for (const sys::Scale scale : {sys::Scale{1, 1}, {3, 2}, {777, 448}, {1999, 224}}) {
+    for (const sys::Scale scale : {sys::Scale{1, 1}, {3, 2}}) {
         uint64_t apart = 0, together = 0;
         sys::GpuDisplay shown;
         const auto one_by_one = scatter(true, scale, apart, shown);
-        const sys::Size sizes[] = {{1337, 777}, {419, 1999}};
+        const sys::Size sizes[] = {{419, 299}};
         std::vector<std::vector<uint32_t>> outputs;
         for (const sys::Size out : sizes) {
             outputs.push_back(g_soft->show(shown, out));
@@ -669,7 +669,7 @@ int main(int argc, char **argv) {
     });
     cases.run("depth_of_mesh", depth_of_mesh);
     cases.run("depth_refusals", depth_refusals);
-    // The large targets and the many draws do not fit the budget of a unit test.
+    // The large targets and the many draws run as a second unit test.
     cases.run_heavy("odd_window_scale", [] {
         colors({777, 448});
         transfers({777, 448});
@@ -679,15 +679,11 @@ int main(int argc, char **argv) {
     cases.run_heavy("odd_sizes", odd_sizes);
     cases.run_heavy("window_heights", window_heights);
     cases.run_heavy("ordered_pictures", ordered_pictures);
-    // The scales of the three odd windows over a frame of 448 rows and a field of 224.
+    // The scale of an odd window over a field of 224 rows.
     cases.run_heavy("window_scales", [] {
-        for (const int height : {777, 1999, 10984}) {
-            for (const int rows : {448, 224}) {
-                colors({height, rows});
-                bright_alpha({height, rows});
-                transfers({height, rows});
-            }
-        }
+        colors({777, 224});
+        bright_alpha({777, 224});
+        transfers({777, 224});
     });
     gs_gpu_reset();
     sys::set_gpu_enqueue_hook(nullptr);

@@ -18,3 +18,7 @@ Play use cases that span several parts of the program. They are checked by hand 
 - With the automatic Render Scale, a window twice the size of the frame saves a picture of that size.
 - With `diag_capture_every` set, a run saves the first field it shows in each interval, even on a slow host.
 - In a window, a key press reaches the pad of the guest.
+
+## Native functions against the disc
+
+- A promoted native function leaves the same registers, memory and scratchpad as the recompiled guest code it replaces. This needs the program from your own disc, so no test runs it.

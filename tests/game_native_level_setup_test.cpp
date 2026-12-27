@@ -37,7 +37,6 @@ constexpr uint32_t emGetNextPos[] = {0x002B6C20, 0x002B3298, 0x002B6F88};
 struct LevelSetup : NativeVectors {
     using NativeVectors::NativeVectors;
     void vectors() {
-#ifndef WITH_GENERATED_TABLE
         g_ps2RecompiledFunctionTable[(compareNames[index] - 0x200000) / 4] =
             [](uint8_t *mem, R5900Context *c, PS2Runtime *) {
                 auto bytes = reinterpret_cast<char *>(mem);
@@ -51,7 +50,6 @@ struct LevelSetup : NativeVectors {
             c->r[2] = _mm_cvtsi32_si128(std::atoi(reinterpret_cast<char *>(mem + getRegU32(c, 4))));
             c->pc = getRegU32(c, 31);
         };
-#endif
         constexpr unsigned a = 0x100, b = 0x200, c = 0x300;
         word(v.players, 2);
         word(v.active, 1);

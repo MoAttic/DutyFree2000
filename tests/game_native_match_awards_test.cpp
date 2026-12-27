@@ -47,9 +47,7 @@ struct MatchAwards : NativeVectors {
         word(v.params + 72, 0);
         word(v.params + 80, 0);
         word(gameframe[index], 120);
-#ifndef WITH_GENERATED_TABLE
         put(frameSeconds[index], {index == 2 ? 1.0f / 50 : 1.0f / 60});
-#endif
         std::memset(&ram[v.stats], 0, 1368 * 2);
         word(a, 0);
         word(b, 1);
@@ -84,13 +82,11 @@ struct MatchAwards : NativeVectors {
             word(a + 16, 0);
             assert(run(gameModeDisplayRank, Integer, {}) == (id != 0 && id != 17));
         }
-#ifndef WITH_GENERATED_TABLE
         g_ps2RecompiledFunctionTable[(bossCheckParm[index] - 0x200000) / 4] =
             [](uint8_t *, R5900Context *ctx, PS2Runtime *) {
                 ctx->r[2] = _mm_setzero_si128();
                 ctx->pc = getRegU32(ctx, 31);
             };
-#endif
         word(lvlevelnum[index], 5);
         auto info = lvinfo[index];
         word(info, index == 1 ? a : 1);
@@ -124,12 +120,6 @@ struct MatchAwards : NativeVectors {
         assert(word_at(temporary[index] + 16) == 11);
         cheats(128);
         assert(run(lvGetGunComboNums, Integer, {}) == gunpresets[index] + 340);
-#ifdef WITH_GENERATED_TABLE
-        cheats(0);
-        word(v.params + 80, 0);
-        word(v.params + 72, 1);
-        assert(run(lvGetGunComboNums, Integer, {}) == temporary[index]);
-#endif
     }
     void cheats(unsigned mask) {
         for (auto p : {allowedcheats[index], selectedcheats[index], unlockedcheats[index]})

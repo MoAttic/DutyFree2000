@@ -10,12 +10,7 @@
 #include <cstdlib>
 #include <string_view>
 #include <vector>
-#ifdef WITH_GENERATED_TABLE
-#include <elf.h>
-#include <fstream>
-#else
 #include "native_table.h"
-#endif
 
 struct Version {
     const char *name;
@@ -39,33 +34,8 @@ struct NativeVectors {
     game_import_t imports = shim_imports();
     PS2Runtime runtime;
     static constexpr unsigned sp = 0x100000;
-#ifdef WITH_GENERATED_TABLE
-    std::vector<uint8_t> reference;
-    bool compareScratchpad = false;
-    std::vector<uint64_t> scratchpad() {
-        std::vector<uint64_t> words;
-        if (compareScratchpad)
-            for (unsigned p = 0x70000000; p < 0x70004000; p += 8)
-                words.push_back(imports.mmio_read(p, 8, nullptr));
-        return words;
-    }
-#endif
     explicit NativeVectors(unsigned i)
         : index(i), v(versions[i]), ram(PS2_RAM_SIZE), runtime(imports) {
-#ifdef WITH_GENERATED_TABLE
-        // Load the verified setup ELF for guest libm and data.
-        std::ifstream elf(TEST_ELF, std::ios::binary);
-        Elf32_Ehdr header{};
-        assert(elf.read(reinterpret_cast<char *>(&header), sizeof header));
-        assert(header.e_phnum == 1 && header.e_phentsize == sizeof(Elf32_Phdr));
-        Elf32_Phdr segment{};
-        elf.seekg(header.e_phoff);
-        assert(elf.read(reinterpret_cast<char *>(&segment), sizeof segment));
-        assert(segment.p_type == PT_LOAD && segment.p_vaddr < ram.size() &&
-               segment.p_filesz <= ram.size() - segment.p_vaddr);
-        elf.seekg(segment.p_offset);
-        assert(elf.read(reinterpret_cast<char *>(&ram[segment.p_vaddr]), segment.p_filesz));
-#else
         // The synthetic table supplies only the guest math dependencies.
         g_ps2RecompiledFunctionTable[(v.cosine - 0x200000) / 4] = [](uint8_t *, R5900Context *c,
                                                                      PS2Runtime *) {
@@ -87,7 +57,6 @@ struct NativeVectors {
             c->f[0] = std::acos(c->f[12]);
             c->pc = getRegU32(c, 31);
         };
-#endif
     }
     unsigned calls = 0;
     void word(unsigned p, uint32_t x) {
@@ -149,38 +118,7 @@ struct NativeVectors {
                 return static_cast<int64_t>(std::bit_cast<uint32_t>(ctx.f[0]));
             return int64_t{};
         };
-#ifdef WITH_GENERATED_TABLE
-        reference = ram;
-        auto initial = scratchpad();
-        auto expected = dispatch(false, reference);
-        auto generated = scratchpad();
-        for (unsigned j = 0; j < initial.size(); ++j)
-            imports.mmio_write(0x70000000 + 8 * j, 8, initial[j], nullptr);
-#endif
         auto result = dispatch(true, ram);
-#ifdef WITH_GENERATED_TABLE
-        // Private stack frames below sp are scratch. Compare every caller-visible byte.
-        auto native = scratchpad();
-        for (unsigned j = 0; j < generated.size(); ++j)
-            if (generated[j] != native[j]) {
-                std::fprintf(stderr, "%s pc=%x scratchpad %x generated=%llx native=%llx\n", v.name,
-                             target, 0x70000000 + 8 * j, (unsigned long long)generated[j],
-                             (unsigned long long)native[j]);
-                std::abort();
-            }
-        if (expected != result || std::memcmp(ram.data(), reference.data(), sp - 4096) ||
-            std::memcmp(&ram[sp], &reference[sp], ram.size() - sp)) {
-            std::fprintf(stderr, "%s vector %u pc=%x generated=%lld native=%lld\n", v.name, calls,
-                         target, (long long)expected, (long long)result);
-            for (unsigned j = 0; j < ram.size(); j++)
-                if ((j < sp - 4096 || j >= sp) && ram[j] != reference[j]) {
-                    std::fprintf(stderr, "RAM %x generated=%x native=%x\n", j, reference[j],
-                                 ram[j]);
-                    break;
-                }
-            std::abort();
-        }
-#endif
         return result;
     }
     static uint32_t bits(float x) {
@@ -189,15 +127,11 @@ struct NativeVectors {
 };
 
 // Runs the vectors of each game version as one case, so the unit tests can take a version each. A
-// suite with large_vectors also runs those for each version as a long case, in a harness test.
+// suite with large_vectors also runs those for each version as a long case.
 template <class Suite> int runVectors(int argc, char **argv) {
     CaseGroup cases(argc, argv);
     unsigned tested = 0;
     for (unsigned i = 0; i < std::size(versions); ++i) {
-#ifdef WITH_GENERATED_TABLE
-        if (std::string_view(versions[i].name) != TS_VERSION)
-            continue;
-#endif
         cases.run(versions[i].name, [&] { Suite(i).vectors(); });
         if constexpr (requires(Suite suite) { suite.large_vectors(); }) {
             cases.run_heavy(versions[i].name, [&] { Suite(i).large_vectors(); });
