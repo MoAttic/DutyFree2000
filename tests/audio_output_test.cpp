@@ -86,6 +86,7 @@ SDL_AudioDeviceID *SDL_GetAudioPlaybackDevices(int *count) {
     *count = int(g_sdl.devices.size());
     auto *ids = static_cast<SDL_AudioDeviceID *>(
         std::malloc(g_sdl.devices.size() * sizeof(SDL_AudioDeviceID)));
+    assert(ids != nullptr);
     for (size_t i = 0; i < g_sdl.devices.size(); ++i)
         ids[i] = g_sdl.devices[i].id;
     return ids;
