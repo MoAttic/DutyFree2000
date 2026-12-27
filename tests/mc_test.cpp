@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Memory card RPC packets with stub guest memory.
+#include "dfs_check.h"
+#include "fakes/fake_disk.h"
 #include "iop/mc.h"
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -20,16 +19,6 @@ static std::vector<uint32_t> g_calls;
 void k_call_guest(uint32_t addr, uint32_t, uint32_t, uint32_t, uint32_t) {
     g_calls.push_back(addr);
 }
-static int g_fail, g_ok;
-#define CHECK(c)                                                                                   \
-    do {                                                                                           \
-        if (c)                                                                                     \
-            ++g_ok;                                                                                \
-        else {                                                                                     \
-            ++g_fail;                                                                              \
-            std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c);                       \
-        }                                                                                          \
-    } while (0)
 static uint32_t R(uint32_t a) {
     uint32_t v;
     std::memcpy(&v, g_ram + a, 4);
@@ -57,14 +46,19 @@ static int32_t card_open(const char *n, uint32_t flags) {
     return call(2);
 }
 
-int main(int argc, char **argv) {
-    std::string work = argc > 1 ? argv[1] : "/tmp";
-    static uint8_t ram[0x400000];
-    g_ram = ram;
-    std::string card = work + "/mc.XXXXXX";
-    CHECK(mkdtemp(card.data()));
+/** The card folder of every case, on the fake disk. */
+static const std::string card = "/cards";
+
+/** Mounts a new card in slot one. */
+static void new_card() {
     CHECK(mc_set_dir(card.c_str()));
     mc_reset_state();
+}
+
+/** The probe, the information call and the calls on files and folders. */
+static void file_calls() {
+    uint8_t *ram = g_ram;
+    int fd = -1;
     CHECK(!mc_serve({0x80000100, 1, S, 4, RV, 4, 0, 0}));
     // init: result 0 and versions above the 0x205 and 0x206 the program wants
     call(0xfe);
@@ -86,7 +80,7 @@ int main(int argc, char **argv) {
     // make a directory, open and write a file, close, list, read back
     CHECK(card_open("/BESLUS-TEST", 0x40) == 0);
     CHECK(card_open("/BESLUS-TEST", 0x40) == 0); // already there
-    int fd = card_open("/BESLUS-TEST/data", 0x203);
+    fd = card_open("/BESLUS-TEST/data", 0x203);
     CHECK(fd >= 0);
     std::memcpy(ram + 0x5000, "0123456789abcdefghij", 20);
     // a write of 20 bytes at an address with a 16 byte head: head 3 bytes inline, then 17 at the
@@ -186,6 +180,16 @@ int main(int argc, char **argv) {
     fd = (int)R(RV);
     W(S, (uint32_t)fd);
     CHECK(call(3) == 0);
+}
+
+/** Refused paths, deletion and the format calls. */
+static void removal_and_format() {
+    uint8_t *ram = g_ram;
+    CHECK(card_open("/BESLUS-TEST", 0x40) == 0);
+    int fd = card_open("/BESLUS-TEST/renamed", 0x203);
+    CHECK(fd >= 0);
+    W(S, (uint32_t)fd);
+    CHECK(call(3) == 0);
     // Missing file, escape from the root, delete, free entries, and format state.
     CHECK(card_open("/BESLUS-TEST/none", 1) < 0);
     CHECK(card_open("../../etc/passwd", 1) < 0);
@@ -208,6 +212,13 @@ int main(int argc, char **argv) {
     CHECK(call(0x10) == 0);
     W(S + 0x1c, 0x3000);
     CHECK(call(1) == 0 && R(0x3090) == 1);
+}
+
+/** The second slot, ejected cards, a mount that fails and a function the server lacks. */
+static void two_slots() {
+    uint8_t *ram = g_ram;
+    auto &disk = dfs::test::fake_disk();
+    W(S + 0x1c, 0x3000);
     CHECK(mc_set_slots(true, true));
     W(S + 4, 1);
     CHECK(call(1) == 0 && R(0x3090) == 1);
@@ -216,7 +227,7 @@ int main(int argc, char **argv) {
     W(S + 8, 0x40);
     name("/SLOT-TWO");
     CHECK(call(2) == 0);
-    CHECK(std::filesystem::file_size(card + "/mc1.ps2") == 8650752);
+    CHECK(disk.text(card + "/mc1.ps2").size() == 8650752);
     CHECK(card_open("/SLOT-TWO", 1) < 0);
     W(S, 0);
     W(S + 8, 0);
@@ -245,19 +256,13 @@ int main(int argc, char **argv) {
     CHECK(call(3) == -4);
     // Atomic rollback in mc_set_slots when slot 1 fails to mount after slot 0 mounts.
     CHECK(mc_set_slots(false, false));
-    {
-        std::filesystem::remove(card + "/mc1.ps2");
-        FILE *bad = std::fopen((card + "/mc1.ps2").c_str(), "wb");
-        CHECK(bad != nullptr);
-        std::fputs("corrupt", bad);
-        std::fclose(bad);
-    }
+    disk.put(card + "/mc1.ps2", "corrupt");
     CHECK(!mc_set_slots(true, true));
     W(S + 4, 0);
     W(S + 8, 0);
     W(S + 0x1c, 0x3000);
     CHECK(call(1) == -10); // slot 0 rolled back cleanly
-    std::filesystem::remove(card + "/mc1.ps2");
+    disk.files.erase(card + "/mc1.ps2");
     CHECK(mc_set_slots(true, false));
     bool thrown = false;
     try {
@@ -266,7 +271,24 @@ int main(int argc, char **argv) {
         thrown = true;
     }
     CHECK(thrown);
-    std::filesystem::remove_all(card);
-    std::printf("mc_test: %d checks passed, %d failed\n", g_ok, g_fail);
-    return g_fail ? 1 : 0;
+}
+
+int main(int argc, char **argv) {
+    test_begin();
+    static uint8_t ram[0x400000];
+    g_ram = ram;
+    CaseGroup group(argc, argv);
+    const auto run = [&](const char *name, void (*body)()) {
+        group.run(name, [&] {
+            new_card();
+            body();
+            // Every file of the run is a card image in the card folder.
+            for (const auto &[path, bytes] : dfs::test::fake_disk().files)
+                CHECK(path.starts_with(card + "/"));
+        });
+    };
+    run("file calls", file_calls);
+    run("removal and format", removal_and_format);
+    run("two slots", two_slots);
+    return test_finish();
 }

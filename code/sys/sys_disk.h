@@ -11,6 +11,8 @@
 namespace dfs::sys {
 /** Tells what lives at a host path without following a link. */
 MoTechFsKind path_kind(const std::filesystem::path &path);
+/** True for a regular file, following links. False when the host cannot tell. */
+bool is_file(const std::filesystem::path &path);
 /** The size of a file, or nothing when the host cannot tell it. */
 std::optional<std::uintmax_t> file_bytes(const std::filesystem::path &path);
 /** Makes one folder when its parent is there. path_kind tells whether it now exists. */

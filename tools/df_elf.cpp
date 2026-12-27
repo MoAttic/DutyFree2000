@@ -2,7 +2,6 @@
 #include "df_elf.h"
 #include <algorithm>
 #include <cstring>
-#include <fstream>
 #include <sstream>
 #include <stdexcept>
 
@@ -380,16 +379,6 @@ uint32_t read_u32_be(const uint8_t *p) {
     return (static_cast<uint32_t>(p[0]) << kThreeByteBits) |
            (static_cast<uint32_t>(p[1]) << kHalfBits) | (static_cast<uint32_t>(p[2]) << kByteBits) |
            static_cast<uint32_t>(p[kThirdByte]);
-}
-
-Elf Elf::from_file(const std::filesystem::path &path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("cannot open ELF: " + path.string());
-    }
-    std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)),
-                             std::istreambuf_iterator<char>());
-    return Elf(std::move(buf));
 }
 
 Elf::Elf(std::vector<uint8_t> bytes) : data_(std::move(bytes)) {

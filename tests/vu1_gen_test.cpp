@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_vu1.h"
+#include "dfs_check.h"
 #include <cassert>
 #include <cstdint>
 #include <fstream>
@@ -193,6 +194,7 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    test_begin();
     // Test MPG chunk unpacking.
     std::vector<uint8_t> first;
     push_u32(first, 0);
@@ -267,5 +269,5 @@ int main(int argc, char **argv) {
         assert(std::string(e.what()).find("Invalid VU1 program range") != std::string::npos);
     }
     assert(threw);
-    return 0;
+    return test_finish();
 }

@@ -59,8 +59,6 @@ struct ElfSymbol {
 /** A 32 bit little endian ELF file held in memory with its segments, sections and symbols. */
 class Elf {
   public:
-    /** Reads the whole file and parses it. Throws when the file is missing or is not ELF32. */
-    static Elf from_file(const std::filesystem::path &path);
     /** Parses ELF bytes. Throws when the header, a table or a section name is invalid. */
     explicit Elf(std::vector<uint8_t> bytes);
 

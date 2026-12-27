@@ -3,7 +3,8 @@
 #include "df_elf.h"
 #include "df_ui_extract.h"
 #include "df_versions.h"
-#include "fakes/scratch_folder.h"
+#include "dfs_check.h"
+#include "fakes/fake_host.h"
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -19,6 +20,14 @@
 namespace fs = std::filesystem;
 
 namespace {
+
+void write_file(const fs::path &path, std::string_view bytes) {
+    df::host::fake_disk().put(path, std::string(bytes));
+}
+
+void write_file(const fs::path &path, const std::vector<uint8_t> &bytes) {
+    write_file(path, {reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+}
 
 void push_u32(std::vector<uint8_t> &out, uint32_t v) {
     for (int i = 0; i < 4; ++i)
@@ -240,6 +249,7 @@ std::vector<uint8_t> make_ui_raw_disc(const std::vector<uint8_t> &elf,
 } // namespace
 
 int main() {
+    test_begin();
     std::vector<uint8_t> indexed = to_bytes("Q8\n2 2\n255 v 256\n");
     indexed.resize(indexed.size() + 1024, 0);
     indexed.insert(indexed.end(), {0, 1, 2, 3});
@@ -329,9 +339,7 @@ int main() {
 
     // End-to-end write_ui_archive from native CHD without external chdman.
     {
-        const dfs::test::ScratchFolder scratch("df-ui-extract");
-        const fs::path &tmp = scratch.path();
-        fs::create_directories(tmp / "data");
+        const fs::path tmp = "/w";
 
         const uint32_t base_addr = 0x00100000u;
         auto elf = make_ui_elf(base_addr);
@@ -341,7 +349,7 @@ int main() {
             std::ostringstream vf;
             vf << "{\"versions\":{\"us-1.1\":{\"name\":\"Test\",\"disc_id\":\"SLUS_200.90\","
                << "\"elf_size\":" << elf.size() << ",\"sha256\":\"" << elf_sha << "\"}}}\n";
-            dfs::test::write_file(tmp / "data/versions.json", vf.str());
+            write_file(tmp / "data/versions.json", vf.str());
         }
         {
             std::ostringstream sf;
@@ -352,7 +360,7 @@ int main() {
                 sf << "us-1.1\tdata\t" << syms[i] << "\t0x" << std::hex
                    << (base_addr + 0x80u + i * 10u) << "\t0xa" << std::dec << "\n";
             }
-            dfs::test::write_file(tmp / "data/ui_symbols.tsv", sf.str());
+            write_file(tmp / "data/ui_symbols.tsv", sf.str());
         }
 
         const std::array<const char *, 5> ftex = {"font09", "font07", "newsfont", "squarefont",
@@ -365,17 +373,18 @@ int main() {
         auto raw_disc = make_ui_raw_disc(elf, pak);
         auto chd_bytes = fixture::image(raw_disc, fixture::Format::Cdzl);
         fs::path chd_path = tmp / "ui_test.chd";
-        dfs::test::write_file(chd_path, chd_bytes);
+        write_file(chd_path, chd_bytes);
 
         fs::path out_tsui = tmp / "out.tsui";
         size_t records = df::write_ui_archive(chd_path, out_tsui, "us-1.1", tmp / "data");
         assert(records >= 11); // 5 font metrics + >=1 string + 5 font textures
-        assert(fs::is_regular_file(out_tsui));
-        assert(dfs::test::read_file(out_tsui).starts_with("TSUI"));
+        assert(df::host::fake_disk().text(out_tsui).starts_with("TSUI"));
+        // The scratch folder of the write is gone and only the inputs and the archive remain.
+        assert(df::host::fake_disk().files.size() == 4);
 
         // Corrupt CHD rejected cleanly.
         fs::path bad_chd = tmp / "bad.chd";
-        dfs::test::write_file(bad_chd, std::string_view("NOT_A_CHD"));
+        write_file(bad_chd, std::string_view("NOT_A_CHD"));
         bool threw = false;
         try {
             (void)df::write_ui_archive(bad_chd, tmp / "bad.tsui", std::nullopt, tmp / "data");
@@ -385,5 +394,5 @@ int main() {
         }
         assert(threw);
     }
-    return 0;
+    return test_finish();
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_vu1.h"
-#include <fstream>
+#include "df_versions.h"
 #include <iomanip>
 #include <map>
 #include <sstream>
@@ -104,10 +104,7 @@ size_t append_mpg_block(std::span<const uint8_t> data, size_t offset, uint32_t w
 /** Parses the units file into the dig ranges of the VU1 programs. */
 std::vector<UnitRow> read_unit_rows(const fs::path &units_path) {
     std::vector<UnitRow> rows;
-    std::ifstream in(units_path);
-    if (!in) {
-        throw std::runtime_error("cannot open units file: " + units_path.string());
-    }
+    std::istringstream in(read_text(units_path));
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') {

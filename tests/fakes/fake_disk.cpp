@@ -112,6 +112,10 @@ MoTechFsKind path_kind(const fs::path &path) {
     return fake_disk().files.contains(name) ? MOTECH_FS_FILE : MOTECH_FS_MISSING;
 }
 
+bool is_file(const fs::path &path) {
+    return path_kind(path) == MOTECH_FS_FILE;
+}
+
 std::optional<std::uintmax_t> file_bytes(const fs::path &path) {
     if (path_kind(path) != MOTECH_FS_FILE) {
         return std::nullopt;
@@ -169,6 +173,12 @@ Read read_file(const fs::path &path, std::string &out) {
 bool write_atomic(const fs::path &path, std::string_view bytes) {
     if (path_kind(path) == MOTECH_FS_DIR) {
         return false;
+    }
+    for (auto folder = fs::path(dfs::test::key(path)).parent_path(); folder.has_relative_path();
+         folder = folder.parent_path()) {
+        if (fake_disk().files.contains(folder.generic_string())) {
+            return false;
+        }
     }
     fake_disk().links.erase(dfs::test::key(path));
     fake_disk().put(path, bytes);

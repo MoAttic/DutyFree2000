@@ -2,12 +2,12 @@
 #include "df_recomp.h"
 #include "chd.h"
 #include "df_vu1.h"
+#include "host.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_public.h"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
-#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -45,7 +45,6 @@ constexpr std::string_view kKlibSuffix = "klib.s";
 constexpr int kAddressHexDigits = 8;
 constexpr std::array<uint8_t, 4> kElfMagic = {0x7f, 'E', 'L', 'F'};
 
-constexpr const char *kCannotWrite = "cannot write ";
 constexpr const char *kFreshDirectoryHint = ". Use a fresh work directory.";
 constexpr const char *kCmake = "cmake";
 constexpr const char *kBuildDir = "build";
@@ -102,10 +101,10 @@ bool is_units_filler(const std::string &line) {
 
 /** Finds the address range of klib.s in the units file, or returns none when it has no row. */
 std::optional<std::pair<uint32_t, uint32_t>> klib_range_from_units(const fs::path &units_path) {
-    std::ifstream in(units_path);
-    if (!in) {
+    if (!host::is_file(units_path)) {
         return std::nullopt;
     }
+    std::istringstream in(read_text(units_path));
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') {
@@ -350,10 +349,10 @@ std::optional<std::string> patched_source(const fs::path &root, const RecompPatc
     const std::string original = git(root, {"show", std::string("HEAD:") + patch.source});
     std::string patched = apply_edits(original, patch);
     const fs::path path = root / patch.source;
-    std::string current;
-    if (dfs::sys::read_file(path, current) != dfs::sys::Read::ok) {
+    if (!host::is_file(path)) {
         throw std::runtime_error("Cannot read " + path.string() + kFreshDirectoryHint);
     }
+    const std::string current = read_text(path);
     if (current == patched) {
         return std::nullopt;
     }
@@ -363,13 +362,11 @@ std::optional<std::string> patched_source(const fs::path &root, const RecompPatc
     return patched;
 }
 
-/** Replaces one source file with the text. */
-void write_source(const fs::path &path, const std::string &text) {
-    std::ofstream out(path, std::ios::binary);
-    if (!out) {
-        throw std::runtime_error(kCannotWrite + path.string());
-    }
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+/** Replaces one file of the host with the bytes. Throws when it cannot. */
+void write_bytes(const fs::path &path, std::string_view bytes) {
+    auto out = host::create(path);
+    out->write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    out->flush();
 }
 
 /** Lists the symbol names that the PS2Recomp config stubs out, in override order. */
@@ -478,7 +475,7 @@ OpenDisc open_chd(const fs::path &input_path, const std::optional<fs::path> &dis
     disc.chd = std::make_unique<chd::Image>(input_path);
     if (disc_out) {
         disc.bin = fs::absolute(*disc_out);
-        fs::create_directories(disc.bin.parent_path());
+        host::make_dirs(disc.bin.parent_path());
         if (!disc.chd->expand(disc.bin)) {
             throw std::runtime_error("Invalid CHD image: " + input_path.string());
         }
@@ -504,27 +501,19 @@ OpenDisc open_disc(const fs::path &input_path, const std::optional<fs::path> &di
     return disc;
 }
 
-/** Reads a whole file into memory. */
-std::vector<uint8_t> read_file_bytes(const fs::path &path) {
-    std::ifstream f(path, std::ios::binary);
-    return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)),
-                                std::istreambuf_iterator<char>());
-}
-
 /** True when the file starts with the ELF magic. */
 bool starts_with_elf_magic(const fs::path &path) {
     std::array<uint8_t, kElfMagic.size()> head{};
-    std::ifstream f(path, std::ios::binary);
-    f.read(reinterpret_cast<char *>(head.data()), static_cast<std::streamsize>(head.size()));
+    auto f = host::open_read(path);
+    f->exceptions(std::ios::badbit); // a file shorter than the magic is no ELF
+    f->read(reinterpret_cast<char *>(head.data()), static_cast<std::streamsize>(head.size()));
     return head == kElfMagic;
 }
 
 /** Generates the VU1 source include from the program ELF and writes it to the output folder. */
 void compile_vu1(const fs::path &elf_path, const fs::path &out_dir, const fs::path &data_dir) {
-    Elf elf = Elf::from_file(elf_path);
-    std::string source = vu1_generate(vu1_extract(elf, data_dir / "units.tsv"));
-    std::ofstream vf(out_dir / kVu1Include);
-    vf << source;
+    Elf elf(read_bytes(elf_path));
+    write_bytes(out_dir / kVu1Include, vu1_generate(vu1_extract(elf, data_dir / "units.tsv")));
 }
 
 /** Finds the disc file of the first boot id that the disc holds. Throws when none is present. */
@@ -745,20 +734,18 @@ const VersionInfo &detect_program(const std::vector<VersionInfo> &versions,
 nlohmann::ordered_json write_program_files(const std::vector<uint8_t> &data,
                                            const fs::path &out_dir, const VersionInfo &info,
                                            const std::optional<std::vector<IsoFile>> &disc_files) {
-    fs::create_directories(out_dir);
+    host::make_dirs(out_dir);
     if (disc_files) {
-        std::ofstream t(out_dir / kFilesTsv);
+        std::ostringstream t;
         for (const auto &f : *disc_files) {
             t << f.path << "\t" << f.lba << "\t" << f.size << "\n";
         }
+        write_bytes(out_dir / kFilesTsv, t.str());
     }
-    std::ofstream ef(out_dir / info.disc_id, std::ios::binary);
-    ef.write(reinterpret_cast<const char *>(data.data()),
-             static_cast<std::streamsize>(data.size()));
+    write_bytes(out_dir / info.disc_id, {reinterpret_cast<const char *>(data.data()), data.size()});
     nlohmann::ordered_json meta = info.raw;
     meta["version"] = info.id;
-    std::ofstream mf(out_dir / kVersionFile);
-    mf << meta.dump(2) << "\n";
+    write_bytes(out_dir / kVersionFile, meta.dump(2) + "\n");
     return meta;
 }
 
@@ -802,25 +789,23 @@ generate_config_from_symbols(const std::vector<ElfSymbol> &symbols, const std::s
         }
     }
     std::vector<std::string> over = stub_names(names);
-    fs::create_directories(fs::absolute(toml_path).parent_path());
-    std::ofstream out(toml_path);
-    if (!out) {
-        throw std::runtime_error(kCannotWrite + toml_path.string());
-    }
+    host::make_dirs(fs::absolute(toml_path).parent_path());
+    std::ostringstream out;
     write_config(out, elf_path, outdir, over);
+    write_bytes(toml_path, out.str());
     return {names.size(), over.size(), names.size() - over.size()};
 }
 
 std::tuple<size_t, size_t, size_t> generate_config(const fs::path &elf_path, const fs::path &outdir,
                                                    const fs::path &toml_path) {
-    Elf elf = Elf::from_file(elf_path);
+    Elf elf(read_bytes(elf_path));
     return generate_config_from_symbols(elf.symbols(), elf_path.string(), outdir.string(),
                                         toml_path);
 }
 
 size_t extract_syscalls(const fs::path &elf_path, const fs::path &out_path,
                         const std::optional<fs::path> &units_path) {
-    Elf elf = Elf::from_file(elf_path);
+    Elf elf(read_bytes(elf_path));
     auto rng = elf.mdebug_unit_range(kKlibSuffix);
     if (!rng && units_path && units_path->string() != "-") {
         rng = klib_range_from_units(*units_path);
@@ -831,22 +816,20 @@ size_t extract_syscalls(const fs::path &elf_path, const fs::path &out_path,
 
     auto rows = elf.syscalls(*rng, elf.symbols());
 
-    fs::create_directories(fs::absolute(out_path).parent_path());
-    std::ofstream out(out_path);
-    if (!out) {
-        throw std::runtime_error(kCannotWrite + out_path.string());
-    }
+    host::make_dirs(fs::absolute(out_path).parent_path());
+    std::ostringstream out;
     out << "number\tname\taddress\n";
     for (const auto &r : rows) {
         write_syscall_row(out, r);
     }
+    write_bytes(out_path, out.str());
     return rows.size();
 }
 
 void prepare_recomp(const fs::path &root, const std::string &repo, const GitRunner &git_runner) {
     GitRunner git = git_runner ? git_runner : default_git_runner;
-    if (!fs::exists(root)) {
-        fs::create_directories(root);
+    if (!host::exists(root)) {
+        host::make_dirs(root);
         git(root, {"init", "-q"});
         git(root, {"fetch", "--depth=1", repo, kPs2RecompRef});
         git(root, {"checkout", "-q", "--detach", kPs2RecompRef});
@@ -863,7 +846,7 @@ void prepare_recomp(const fs::path &root, const std::string &repo, const GitRunn
         }
     }
     for (const auto &[path, text] : pending) {
-        write_source(path, text);
+        write_bytes(path, text);
     }
 }
 
@@ -885,11 +868,11 @@ void run_setup(const fs::path &input_path, const fs::path &out_dir,
                const std::optional<std::string> &want_version,
                const std::optional<fs::path> &disc_out, const fs::path &data_dir) {
     auto versions = load_versions(data_dir / "versions.json");
-    if (!fs::is_regular_file(input_path)) {
+    if (!host::is_file(input_path)) {
         throw std::runtime_error("input file does not exist: " + input_path.string());
     }
     if (starts_with_elf_magic(input_path)) {
-        auto data = read_file_bytes(input_path);
+        auto data = read_bytes(input_path);
         auto [vid, meta] =
             verify_and_write_program(data, out_dir, want_version, versions, std::nullopt);
         compile_vu1(out_dir / meta.at(kDiscIdKey).get<std::string>(), out_dir, data_dir);

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "chd.h"
 #include "chd_fixture.h"
+#include "committed_files.h"
 #include "df_recomp.h"
 #include "df_versions.h"
-#include "fakes/scratch_folder.h"
+#include "dfs_check.h"
+#include "fakes/fake_host.h"
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -18,6 +20,16 @@
 namespace fs = std::filesystem;
 
 namespace {
+
+using df::host::fake_disk;
+
+void write_file(const fs::path &path, std::string_view bytes) {
+    fake_disk().put(path, std::string(bytes));
+}
+
+void write_file(const fs::path &path, const std::vector<uint8_t> &bytes) {
+    write_file(path, {reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+}
 
 void push_u16(std::vector<uint8_t> &b, uint16_t v) {
     b.push_back(static_cast<uint8_t>(v & 0xFFu));
@@ -85,7 +97,7 @@ void make_iso(const fs::path &path,
     for (const auto &[lba, padded] : sectors) {
         std::memcpy(&img[lba * 2048], padded.data(), padded.size());
     }
-    dfs::test::write_file(path, img);
+    write_file(path, img);
 }
 
 std::vector<uint8_t>
@@ -270,14 +282,15 @@ void make_synthetic_elf(const fs::path &path, uint32_t base_addr, uint32_t klib_
     wr(mdebug);
     wr(shstr);
     wr(shdrs);
-    dfs::test::write_file(path, whole);
+    write_file(path, whole);
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
-    fs::path root = (argc > 1) ? fs::path(argv[1]) : fs::current_path();
-    fs::path data_dir = root / "data";
+int main() {
+    test_begin();
+    const fs::path data_dir = "/repo/data";
+    write_file(data_dir / "versions.json", dfs::test::kVersionsJson);
 
     auto reg = df::load_versions(data_dir / "versions.json");
     assert(reg.size() == 3);
@@ -298,8 +311,8 @@ int main(int argc, char **argv) {
         df::parse_system_cnf("BOOT2 = cdrom0:\\SLUS_200.90;1\nVER = 1.10\nVMODE = NTSC\n");
     assert(cnf_us["boot_file"] == "SLUS_200.90" && cnf_us["ver"] == "1.10");
 
-    const dfs::test::ScratchFolder scratch("df-setup-version");
-    const fs::path &tmp = scratch.path();
+    const fs::path tmp = "/w";
+    fake_disk().make_folder(tmp);
 
     // Setup detection & rejection.
     {
@@ -326,8 +339,9 @@ int main(int argc, char **argv) {
         auto [vid, meta] = df::verify_and_write_program(
             beu, out_eu, std::nullopt, mock, std::vector<df::IsoFile>{{"SYSTEM.CNF", 18, 40}});
         assert(vid == "eu" && meta.at("disc_id") == "SLES_500.78");
-        assert(fs::is_regular_file(out_eu / "SLES_500.78"));
-        const std::string meta_text = dfs::test::read_file(out_eu / "version.json");
+        assert(fake_disk().files.count(out_eu / "SLES_500.78"));
+        assert(fake_disk().text(out_eu / "files.tsv") == "SYSTEM.CNF\t18\t40\n");
+        const std::string meta_text = fake_disk().text(out_eu / "version.json");
         assert(nlohmann::json::parse(meta_text).at("romver") == "0200EC20040614");
 
         auto [vid2, meta2] = df::verify_and_write_program(b11, tmp / "out_11", "us-1.1", mock);
@@ -367,7 +381,7 @@ int main(int argc, char **argv) {
                          fixture::Format::Cdlz}) {
             auto chd_bytes = fixture::image(raw_disc, fmt);
             fs::path chd_path = tmp / ("synthetic_" + std::to_string(fmt_idx) + ".chd");
-            dfs::test::write_file(chd_path, chd_bytes);
+            write_file(chd_path, chd_bytes);
             {
                 chd::Image img(chd_path);
                 assert(img.prepare());
@@ -402,7 +416,7 @@ int main(int argc, char **argv) {
                 assert(std::string(e.what()).find("unknown program sha256") != std::string::npos);
             }
             assert(threw);
-            assert(fs::is_regular_file(expanded));
+            assert(fake_disk().files.count(expanded));
             df::IsoReader exp_iso(expanded);
             assert(exp_iso.files().size() == 2);
             ++fmt_idx;
@@ -410,7 +424,7 @@ int main(int argc, char **argv) {
 
         // Corrupt CHD rejected cleanly without invoking any subprocess.
         fs::path bad_chd = tmp / "corrupt.chd";
-        dfs::test::write_file(bad_chd, std::string_view("NOT_A_CHD_HEADER"));
+        write_file(bad_chd, std::string_view("NOT_A_CHD_HEADER"));
         threw = false;
         try {
             df::run_setup(bad_chd, tmp / "out_corrupt", std::nullopt, std::nullopt, data_dir);
@@ -430,13 +444,13 @@ int main(int argc, char **argv) {
         fs::path toml_p = tmp / (tag + ".toml");
         auto [total, over_n, rec_n] = df::generate_config(elf_p, tmp / (tag + "_gen"), toml_p);
         assert(total == 4 && over_n == 1 && rec_n == 3);
-        const std::string txt = dfs::test::read_file(toml_p);
+        const std::string txt = fake_disk().text(toml_p);
         assert(txt.find("stubs = [\"sceSifInitRpc\"]") != std::string::npos);
 
         fs::path sc_p = tmp / (tag + "_syscalls.tsv");
         size_t n = df::extract_syscalls(elf_p, sc_p);
         assert(n == 3);
-        std::istringstream sf(dfs::test::read_file(sc_p));
+        std::istringstream sf(fake_disk().text(sc_p));
         std::vector<std::string> rows;
         std::string line;
         while (std::getline(sf, line))
@@ -447,5 +461,5 @@ int main(int argc, char **argv) {
         assert(rows[3].rfind("75\tGetOsdConfigParam\t", 0) == 0);
     }
 
-    return 0;
+    return test_finish();
 }

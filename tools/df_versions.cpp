@@ -8,7 +8,7 @@ extern "C" {
 }
 #include <algorithm>
 #include <cstring>
-#include <fstream>
+#include <iterator>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
@@ -94,7 +94,7 @@ std::optional<fs::path> cue_file_target(const std::string &trimmed, const fs::pa
         return std::nullopt;
     }
     fs::path cand = base_dir / trimmed.substr(q1 + 1, q2 - q1 - 1);
-    if (!fs::is_regular_file(cand)) {
+    if (!host::is_file(cand)) {
         return std::nullopt;
     }
     return cand;
@@ -136,6 +136,19 @@ std::string sha256_file(const fs::path &path) {
     return sha256_hex(buf.data(), buf.size());
 }
 
+std::string read_text(const fs::path &path) {
+    if (!host::is_file(path)) {
+        throw std::runtime_error("cannot open " + path.string());
+    }
+    auto in = host::open_read(path);
+    return {std::istreambuf_iterator<char>(*in), std::istreambuf_iterator<char>()};
+}
+
+std::vector<uint8_t> read_bytes(const fs::path &path) {
+    const std::string text = read_text(path);
+    return {text.begin(), text.end()};
+}
+
 std::string to_upper_ascii(std::string_view s) {
     std::string out(s);
     for (char &c : out) {
@@ -157,11 +170,7 @@ std::string to_lower_ascii(std::string_view s) {
 }
 
 std::vector<VersionInfo> load_versions(const fs::path &path) {
-    std::ifstream in(path);
-    if (!in) {
-        throw std::runtime_error("cannot open versions registry: " + path.string());
-    }
-    nlohmann::ordered_json root = nlohmann::ordered_json::parse(in);
+    nlohmann::ordered_json root = nlohmann::ordered_json::parse(read_text(path));
     const auto &vers = root.at("versions");
     std::vector<VersionInfo> out;
     for (auto it = vers.begin(); it != vers.end(); ++it) {
@@ -236,10 +245,10 @@ std::vector<std::string> candidate_disc_ids(const std::vector<VersionInfo> &vers
 
 fs::path resolve_cue_bin(const fs::path &cue_path) {
     fs::path base_dir = fs::absolute(cue_path).parent_path();
-    std::ifstream in(cue_path);
-    if (!in) {
+    if (!host::is_file(cue_path)) {
         throw std::runtime_error("cannot locate binary for cue sheet " + cue_path.string());
     }
+    std::istringstream in(read_text(cue_path));
     std::string line;
     while (std::getline(in, line)) {
         if (auto target = cue_file_target(trim_ws(line), base_dir)) {
@@ -248,7 +257,7 @@ fs::path resolve_cue_bin(const fs::path &cue_path) {
     }
     fs::path sib = cue_path;
     sib.replace_extension(".bin");
-    if (fs::is_regular_file(sib)) {
+    if (host::is_file(sib)) {
         return sib;
     }
     throw std::runtime_error("cannot locate binary for cue sheet " + cue_path.string());
@@ -268,18 +277,17 @@ std::string generate_versions_inc(const std::vector<VersionInfo> &versions) {
 }
 
 IsoReader::IsoReader(const fs::path &image_path) {
-    file_.open(image_path, std::ios::binary);
-    if (!file_) {
+    if (!host::is_file(image_path)) {
         throw std::runtime_error("cannot open disc image: " + image_path.string());
     }
-    file_.seekg(0, std::ios::end);
-    uint64_t total_size = static_cast<uint64_t>(file_.tellg());
-    file_.seekg(0, std::ios::beg);
+    const uint64_t total_size = host::size(image_path);
+    file_ = host::open_read(image_path);
+    file_->exceptions(std::ios::badbit); // a short read is told by its count
 
     uint8_t head[kProbeBytes]{};
-    file_.read(reinterpret_cast<char *>(head), sizeof head);
-    std::tie(sector_size_, user_off_) = image_layout(head, file_.gcount());
-    file_.clear();
+    file_->read(reinterpret_cast<char *>(head), sizeof head);
+    std::tie(sector_size_, user_off_) = image_layout(head, file_->gcount());
+    file_->clear();
     sectors_ = total_size / sector_size_;
     init();
 }
@@ -316,9 +324,10 @@ std::vector<uint8_t> IsoReader::read_sector(uint32_t lba) {
         return buf;
     }
     std::vector<uint8_t> buf(kIsoSectorBytes);
-    file_.seekg(static_cast<std::streamoff>(static_cast<uint64_t>(lba) * sector_size_ + user_off_));
-    file_.read(reinterpret_cast<char *>(buf.data()), kIsoSectorBytes);
-    if (file_.gcount() != kIsoSectorBytes) {
+    file_->seekg(
+        static_cast<std::streamoff>(static_cast<uint64_t>(lba) * sector_size_ + user_off_));
+    file_->read(reinterpret_cast<char *>(buf.data()), kIsoSectorBytes);
+    if (file_->gcount() != kIsoSectorBytes) {
         throw std::runtime_error("Truncated ISO sector");
     }
     return buf;

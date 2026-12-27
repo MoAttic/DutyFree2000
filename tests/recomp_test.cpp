@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_recomp.h"
-#include "fakes/scratch_folder.h"
+#include "dfs_check.h"
+#include "fakes/fake_host.h"
 #include <cassert>
 #include <filesystem>
 #include <map>
@@ -9,12 +10,11 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using dfs::test::read_file;
-using dfs::test::write_file;
+using df::host::fake_disk;
 
 int main() {
-    const dfs::test::ScratchFolder scratch("df-recomp");
-    const fs::path &tmp = scratch.path();
+    test_begin();
+    const fs::path tmp = "/w";
 
     // Test explicit SIF selector generation.
     {
@@ -45,7 +45,7 @@ int main() {
             size_t unique = (tc.names.size() == 2) ? 2 : 3;
             assert(total == unique && over == tc.expected.size() &&
                    rec == unique - tc.expected.size());
-            std::string body = read_file(cfg);
+            std::string body = fake_disk().text(cfg);
             std::string want = "stubs = [";
             for (size_t i = 0; i < tc.expected.size(); ++i) {
                 if (i)
@@ -70,8 +70,7 @@ int main() {
                 before += std::string(edit.from) + "\n";
                 after += std::string(edit.to) + "\n";
             }
-            fs::create_directories((repo / patch.source).parent_path());
-            write_file(repo / patch.source, before);
+            fake_disk().put(repo / patch.source, before);
         }
         df::GitRunner mock_git = [&](const fs::path &, const std::vector<std::string> &args) {
             if (args.front() == "rev-parse") {
@@ -82,26 +81,26 @@ int main() {
         for (int i = 0; i < 2; ++i) {
             df::prepare_recomp(repo, "unused", mock_git);
             for (const auto &[source, text] : patched) {
-                assert(read_file(repo / source) == text);
+                assert(fake_disk().text(repo / source) == text);
             }
         }
 
         // A local edit of the last file, a wrong revision or a changed text stop before any write.
         const std::string first = df::kPs2RecompPatches[0].source;
         const std::string last = df::kPs2RecompPatches[1].source;
-        write_file(repo / first, pinned.at(first));
-        write_file(repo / last, std::string_view("local edit"));
+        fake_disk().put(repo / first, pinned.at(first));
+        fake_disk().put(repo / last, "local edit");
         auto refuses = [&](const df::GitRunner &git, std::string_view why) {
             try {
                 df::prepare_recomp(repo, "unused", git);
             } catch (const std::exception &e) {
                 return std::string_view(e.what()).find(why) != std::string_view::npos &&
-                       read_file(repo / first) == pinned.at(first);
+                       fake_disk().text(repo / first) == pinned.at(first);
             }
             return false;
         };
         assert(refuses(mock_git, "Unexpected edits"));
-        assert(read_file(repo / last) == "local edit");
+        assert(fake_disk().text(repo / last) == "local edit");
         assert(refuses(
             [](const fs::path &, const std::vector<std::string> &) { return std::string("other"); },
             "Wrong PS2Recomp revision"));
@@ -113,5 +112,5 @@ int main() {
             "patched text changed"));
     }
 
-    return 0;
+    return test_finish();
 }

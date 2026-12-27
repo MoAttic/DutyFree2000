@@ -283,19 +283,16 @@ bool Card::check_ecc(bool &blank) const {
 bool Card::mount(std::filesystem::path path) {
     *this = Card{};
     location = std::move(path);
-    std::error_code ec;
-    auto size = std::filesystem::file_size(location, ec);
-    if (ec == std::errc::no_such_file_or_directory) {
+    const auto found = dfs::sys::read_file(location, image);
+    if (found == dfs::sys::Read::missing) {
         return format(true) == 0;
     }
-    if (ec ||
+    const uintmax_t size = image.size();
+    if (found != dfs::sys::Read::ok ||
         (size != uintmax_t{pages} * kRawPageBytes && size != uintmax_t{pages} * kPageDataBytes)) {
         return false;
     }
     stride = static_cast<unsigned>(size / pages);
-    if (dfs::sys::read_file(location, image) != dfs::sys::Read::ok || image.size() != size) {
-        return false;
-    }
     if (erased(page(0), image.size())) {
         return true;
     }

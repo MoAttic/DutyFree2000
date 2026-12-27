@@ -4,11 +4,11 @@
 #include "df_elf.h"
 #include "df_recomp.h"
 #include "df_versions.h"
+#include "host.h"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <iomanip>
 #include <iterator>
 #include <map>
@@ -258,10 +258,7 @@ std::vector<uint8_t> encode_widget_table(std::span<const uint8_t> items) {
 /** Reads the symbol rows of one version from the symbols file. */
 std::vector<SymRow> read_symbol_rows(const fs::path &symbols_path, const std::string &version) {
     std::vector<SymRow> symbols;
-    std::ifstream in(symbols_path);
-    if (!in) {
-        throw std::runtime_error("cannot open " + symbols_path.string());
-    }
+    std::istringstream in(read_text(symbols_path));
     std::string line;
     const std::string prefix = version + "\t";
     while (std::getline(in, line)) {
@@ -643,7 +640,8 @@ std::vector<uint8_t> read_pack_texture(const PackReader &read, const PackEntry &
 void write_archive_file(const fs::path &path, const std::vector<UiRecord> &records) {
     std::vector<uint8_t> header(kArchiveMagic.begin(), kArchiveMagic.end());
     append_u32_le(header, static_cast<uint32_t>(records.size()));
-    std::ofstream out(path, std::ios::binary);
+    const auto file = host::create(path);
+    std::ostream &out = *file;
     out.write(reinterpret_cast<const char *>(header.data()),
               static_cast<std::streamsize>(header.size()));
     for (const auto &r : records) {
@@ -657,6 +655,7 @@ void write_archive_file(const fs::path &path, const std::vector<UiRecord> &recor
         out.write(reinterpret_cast<const char *>(r.payload.data()),
                   static_cast<std::streamsize>(r.payload.size()));
     }
+    out.flush();
 }
 
 /** Removes a scratch folder when it goes out of scope. */
@@ -664,8 +663,7 @@ struct ScratchDir {
     fs::path dir;
     /** Deletes the folder and what it holds, ignoring any failure. */
     ~ScratchDir() {
-        std::error_code ec;
-        fs::remove_all(dir, ec);
+        host::remove_all(dir);
     }
 };
 
@@ -822,9 +820,9 @@ size_t write_ui_archive(const fs::path &disc_path, const fs::path &output_path,
                         const fs::path &data_dir) {
     check_output_path(disc_path, output_path);
     fs::path parent = fs::absolute(output_path).parent_path();
-    fs::create_directories(parent);
+    host::make_dirs(parent);
     fs::path scratch = parent / (".tsui-tmp-" + std::to_string(std::random_device{}()));
-    fs::create_directories(scratch);
+    host::make_dirs(scratch);
     ScratchDir cleanup{scratch};
 
     DiscImage disc = open_disc_image(disc_path);
@@ -850,7 +848,7 @@ size_t write_ui_archive(const fs::path &disc_path, const fs::path &output_path,
 
     fs::path temp = scratch / output_path.filename();
     write_archive_file(temp, records);
-    fs::rename(temp, output_path);
+    host::rename(temp, output_path);
     return records.size();
 }
 

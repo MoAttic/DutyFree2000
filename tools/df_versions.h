@@ -2,8 +2,9 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
+#include <istream>
 #include <map>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
@@ -36,6 +37,10 @@ struct VersionInfo {
 std::string sha256_hex(const void *data, size_t size);
 /** The SHA-256 hex digest of the whole file. Throws when the file cannot be opened. */
 std::string sha256_file(const std::filesystem::path &path);
+/** The bytes of a file of the host. Throws when there is no file to read. */
+std::vector<uint8_t> read_bytes(const std::filesystem::path &path);
+/** The same as one text. */
+std::string read_text(const std::filesystem::path &path);
 /** Copies the text with its ASCII letters in upper case. */
 std::string to_upper_ascii(std::string_view s);
 /** Copies the text with its ASCII letters in lower case. */
@@ -93,7 +98,7 @@ class IsoReader {
                       std::vector<uint32_t> &visited);
 
     chd::Image *chd_ = nullptr;
-    std::ifstream file_;
+    std::unique_ptr<std::istream> file_;
     uint32_t sector_size_ = kIsoSectorBytes;
     uint32_t user_off_ = 0;
     uint64_t sectors_ = 0;

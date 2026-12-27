@@ -235,6 +235,11 @@ MoTechFsKind path_kind(const fs::path &path) {
 #endif
 }
 
+bool is_file(const fs::path &path) {
+    std::error_code error;
+    return fs::is_regular_file(path, error);
+}
+
 std::optional<std::uintmax_t> file_bytes(const fs::path &path) {
     std::error_code error;
     const auto bytes = fs::file_size(path, error);

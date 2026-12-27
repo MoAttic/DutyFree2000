@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Unit tests of the CD, file I/O and STREAM servers (shim/iop/cd.cpp). The disc is a small ISO 9660
 // image made here. No game byte is used. The guest memory and the guest calls are stubs.
+#include "dfs_check.h"
+#include "fakes/fake_disk.h"
 #include "iop/cd.h"
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -27,16 +27,6 @@ inline uint8_t *ram_ptr(uint32_t a) {
     return g_ram + (a & 0x1FFFFFFFu);
 }
 
-static int g_fail, g_ok;
-#define CHECK(c)                                                                                   \
-    do {                                                                                           \
-        if (c)                                                                                     \
-            ++g_ok;                                                                                \
-        else {                                                                                     \
-            ++g_fail;                                                                              \
-            std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c);                       \
-        }                                                                                          \
-    } while (0)
 static uint32_t R(uint32_t a) {
     uint32_t v;
     std::memcpy(&v, ram_ptr(a), 4);
@@ -72,8 +62,8 @@ static void dirrec(std::vector<uint8_t> &d, uint32_t lba, uint32_t size, uint8_t
 
 // sector 16 volume descriptor, 17 root directory, 18 directory PAK, 20 and 21 a file of two
 // sectors, 22 a small file
-static std::string make_disc(const char *dir) {
-    std::string path = std::string(dir) + "/disc.iso";
+static std::string make_disc() {
+    const std::string path = "/disc/game.iso";
     std::vector<uint8_t> img(30 * 2048, 0);
     for (size_t i = 0; i < img.size(); ++i)
         img[i] = (uint8_t)(i / 2048 + 1); // each sector filled with its own number plus one
@@ -102,17 +92,15 @@ static std::string make_disc(const char *dir) {
     uint32_t l = 17, n = 2048;
     std::memcpy(pvd + 156 + 2, &l, 4);
     std::memcpy(pvd + 156 + 10, &n, 4);
-    FILE *f = std::fopen(path.c_str(), "wb");
-    std::fwrite(img.data(), 1, img.size(), f);
-    std::fclose(f);
+    dfs::test::fake_disk().put(path, {reinterpret_cast<const char *>(img.data()), img.size()});
     return path;
 }
 
-int main(int argc, char **argv) {
-    std::string work = argc > 1 ? argv[1] : "/tmp";
+int main() {
+    test_begin();
     static uint8_t ram[0x2000000];
     g_ram = ram;
-    std::string disc = make_disc(work.c_str());
+    const std::string disc = make_disc();
     CHECK(cd_open(disc.c_str()));
     cd_reset_state();
 
@@ -281,7 +269,7 @@ int main(int argc, char **argv) {
               tail[4 * 2048 - 1] == 0);
     }
 
-    std::remove(disc.c_str());
-    std::printf("cd_test: %d checks passed, %d failed\n", g_ok, g_fail);
-    return g_fail ? 1 : 0;
+    // Nothing wrote to the disk: the image is still the only file.
+    CHECK(dfs::test::fake_disk().files.size() == 1);
+    return test_finish();
 }

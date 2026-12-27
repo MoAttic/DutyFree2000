@@ -150,7 +150,7 @@ int cmd_vu1_recomp(const std::vector<std::string> &args) {
     std::vector<df::Vu1Program> progs;
     if (elf_path) {
         fs::path units_path = path_flag(parsed, kUnitsFlag, default_repo_root() / "data/units.tsv");
-        progs = df::vu1_extract(df::Elf::from_file(*elf_path), units_path);
+        progs = df::vu1_extract(df::Elf(df::read_bytes(*elf_path)), units_path);
     } else {
         progs = read_image_programs(images);
     }

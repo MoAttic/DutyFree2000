@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "sys_disk.h"
 #include "sys_public.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -35,13 +36,11 @@ std::filesystem::path resolve_portable_dir(const std::filesystem::path &base_dir
     if (base_dir.empty()) {
         return {};
     }
-    std::error_code ec;
-    if (std::filesystem::is_regular_file(base_dir / "portable.txt", ec)) {
+    if (is_file(base_dir / "portable.txt")) {
         return base_dir;
     }
     // Shimmy marks the selected folder. Each edition runs one level below it.
-    if (std::filesystem::is_regular_file(base_dir / "version.json", ec) &&
-        std::filesystem::is_regular_file(base_dir.parent_path() / "portable.txt", ec)) {
+    if (is_file(base_dir / "version.json") && is_file(base_dir.parent_path() / "portable.txt")) {
         return base_dir;
     }
     return {};

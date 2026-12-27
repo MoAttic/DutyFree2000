@@ -37,10 +37,13 @@ endfunction()
 dfs_tool_test(port)
 target_include_directories(port_test PRIVATE "${_df_committed_dir}")
 dfs_tool_test(check_promoted)
-dfs_tool_test(recomp)
-dfs_tool_test(ui_extract)
 dfs_tool_test(vu1_gen)
-dfs_tool_test(setup_version "${CMAKE_CURRENT_SOURCE_DIR}")
+# The tool tests that read and write files hold every one of them in the fake host.
+foreach(name IN ITEMS recomp ui_extract setup_version)
+  dfs_tool_test(${name})
+  target_sources(${name}_test PRIVATE tests/fakes/fake_host.cpp)
+endforeach()
+target_include_directories(setup_version_test PRIVATE "${_df_committed_dir}")
 # The release tooling and the package files, with the release folder held in memory.
 dfs_tool_test(installer "${CMAKE_CURRENT_SOURCE_DIR}")
 target_sources(installer_test PRIVATE tests/fakes/fake_host.cpp)
@@ -203,9 +206,17 @@ function(dfs_adapter_test name library)
   target_link_libraries(${name}_test PRIVATE ${library})
 endfunction()
 
-foreach(name IN ITEMS mc mc_format)
-  dfs_adapter_test(${name} dfs_shim)
-  add_test(NAME ${name} COMMAND ${name}_test "${CMAKE_CURRENT_BINARY_DIR}")
+# A memory card is 8 MiB, so the cases of its tests run as unit tests of their own.
+set(dfs_card_cases mc=3 mc_format=8)
+foreach(spec IN LISTS dfs_card_cases)
+  string(REPLACE "=" ";" spec_parts "${spec}")
+  list(GET spec_parts 0 name)
+  list(GET spec_parts 1 cases)
+  dfs_adapter_test(${name} dfs_shim tests/fakes/fake_disk.cpp)
+  math(EXPR last_case "${cases} - 1")
+  foreach(index RANGE ${last_case})
+    add_test(NAME ${name}_${index} COMMAND ${name}_test ${index} ${cases})
+  endforeach()
 endforeach()
 
 foreach(name IN ITEMS pad options_menu)
@@ -219,10 +230,10 @@ dfs_adapter_test(sound dfs_client shim/iop/sound.cpp)
 target_compile_definitions(sound_test PRIVATE SOUND_TEST)
 dfs_adapter_test(demo dfs_shim)
 add_test(NAME demo COMMAND demo_test)
-foreach(name IN ITEMS mod_ingress cd)
-  dfs_adapter_test(${name} dfs_options shim/iop/cd.cpp)
-  add_test(NAME ${name} COMMAND ${name}_test "${CMAKE_CURRENT_BINARY_DIR}")
-endforeach()
+dfs_adapter_test(mod_ingress dfs_options shim/iop/cd.cpp)
+add_test(NAME mod_ingress COMMAND mod_ingress_test "${CMAKE_CURRENT_BINARY_DIR}")
+dfs_adapter_test(cd dfs_options shim/iop/cd.cpp tests/fakes/fake_disk.cpp)
+add_test(NAME cd COMMAND cd_test)
 dfs_adapter_test(user_bucket dfs_options)
 add_test(NAME user_bucket COMMAND user_bucket_test "${CMAKE_CURRENT_BINARY_DIR}")
 dfs_adapter_test(pack dfs_qcommon)
@@ -434,9 +445,7 @@ endif()
 # arms its own 100 ms CPU budget inside the test. A harness test touches the disk, the disc, a
 # child process or the real binary, carries the label harness and stays out of the unit gate.
 set(dfs_harness_tests
-  recomp ui_extract vu1_gen setup_version
-  mc mc_format cd mixer mod_ingress user_bucket pack menu_pointer
-  r5900_interp bodies demo)
+  mixer mod_ingress user_bucket pack menu_pointer r5900_interp bodies demo)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
