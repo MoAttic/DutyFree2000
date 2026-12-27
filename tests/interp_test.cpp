@@ -4,6 +4,7 @@
 #include "dfs_check.h"
 #include "sys/sys_interp.h"
 #include "sys/sys_time.h"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -147,56 +148,46 @@ static void teleport() {
     assert(teleported(a, nan, false));
 }
 
-static void unlocked_pacing() {
-    // The rate between ticks: off without Unlock, the cap above 60 Hz, a default otherwise.
-    assert(unlocked_present_hz(false, 2, 0) == 0 && unlocked_present_hz(false, 1, 240) == 0);
-    // Auto and Max aim at the 2000 Hz limit, well above 144 Hz.
-    assert(unlocked_present_hz(true, 0, 0) == 2000 && unlocked_present_hz(true, 2, 0) == 2000);
-    assert(unlocked_present_hz(true, 1, 240) == 240 &&
-           unlocked_present_hz(true, 1, 5000) == kUnlockedMaxHz);
-    assert(unlocked_present_hz(true, 1, 60) == 0 && unlocked_present_hz(true, 1, 30) == 0);
-    assert(unlocked_present_hz(true, 1, 0) == kUnlockedMaxHz);
-    // Unlock lifts the gameplay cap.
-    assert(frame_policy(int(CapPolicy::Fixed), 30, 1, true).cap_hz == 0);
-    assert(frame_policy(int(CapPolicy::Fixed), 30, 1, false).cap_hz == 30);
-
+static void extra_present_pacing() {
     // One tick on a fake clock: the presents land one period apart, end before the guard, and never
     // pass the tick.
     for (int hz : {75, 120, 144, 240}) {
         for (bool pal : {false, true}) {
             const uint64_t tick = pal ? kPalFieldNs : kNtscFieldNs, start = 1000000000;
-            const uint64_t period = 1000000000ull / hz, guard = 500000;
+            const uint64_t period = cap_period_ns(uint32_t(hz) * 1000), guard = 500000;
+            const uint64_t clear = std::max(guard, period);
             uint64_t last = start;
             int extra = 0;
-            while (uint64_t next = next_extra_present_ns(start, tick, last, hz, guard)) {
-                assert(next == last + period && next + guard < start + tick);
+            while (uint64_t next =
+                       next_extra_present_ns(start, tick, last, uint32_t(hz) * 1000, guard)) {
+                assert(next == last + period && next + clear < start + tick);
                 last = next;
                 ++extra;
             }
-            // The tick holds as many extra presents as fit before the guard, so 144 Hz gives an
-            // NTSC tick two.
-            const int expected = int((tick - guard - 1) / period);
+            // The tick holds the presents that fit one period before the next tick, so the cap
+            // holds across ticks.
+            const int expected = int((tick - clear - 1) / period);
             assert(extra == expected);
         }
     }
     // Presenting above 60 Hz really happens: 144 Hz gives at least two presents in every NTSC tick.
     uint64_t last = 0;
     int shown = 1;
-    while (uint64_t next = next_extra_present_ns(0, kNtscFieldNs, last, 144, 500000)) {
+    while (uint64_t next = next_extra_present_ns(0, kNtscFieldNs, last, 144000, 500000)) {
         last = next;
         ++shown;
     }
-    assert(shown >= 2);
+    assert(shown == 2);
     // No rate, no tick, or no room: nothing more to present.
     assert(next_extra_present_ns(0, kNtscFieldNs, 0, 0, 0) == 0);
-    assert(next_extra_present_ns(0, 0, 0, 144, 0) == 0);
-    assert(next_extra_present_ns(0, kNtscFieldNs, kNtscFieldNs - 1000, 144, 500000) == 0);
-    assert(next_extra_present_ns(0, 400000, 0, 144, 500000) == 0);
+    assert(next_extra_present_ns(0, 0, 0, 144000, 0) == 0);
+    assert(next_extra_present_ns(0, kNtscFieldNs, kNtscFieldNs - 1000, 144000, 500000) == 0);
+    assert(next_extra_present_ns(0, 400000, 0, 144000, 500000) == 0);
     // A late present is measured from itself, a present from before the tick from the tick start.
-    assert(next_extra_present_ns(1000, kNtscFieldNs, 5000000, 144, 0) ==
-           5000000 + 1000000000ull / 144);
-    assert(next_extra_present_ns(10000000, kNtscFieldNs, 0, 144, 0) ==
-           10000000 + 1000000000ull / 144);
+    assert(next_extra_present_ns(1000, kNtscFieldNs, 5000000, 144000, 0) ==
+           5000000 + cap_period_ns(144000));
+    assert(next_extra_present_ns(10000000, kNtscFieldNs, 0, 144000, 0) ==
+           10000000 + cap_period_ns(144000));
 }
 
 // A view matrix as the guest look at writes it, for an eye and a yaw about the up axis.
@@ -345,7 +336,7 @@ static int test_main() {
     alpha();
     interpolation();
     teleport();
-    unlocked_pacing();
+    extra_present_pacing();
     std::puts("interp ok");
     return 0;
 }

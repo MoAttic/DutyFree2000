@@ -149,6 +149,8 @@ void android_paused(bool paused);
 uint64_t android_wait_resumed();
 /** Hands the host the window to draw into, or null when the window is gone. */
 void android_surface(ANativeWindow *window);
+/** Stores the refresh rate of the display, which the activity reads from the system. */
+void android_refresh(uint32_t refresh_mhz);
 /** Stores the pad state the next presented frame reports to the game. */
 void android_input(NativeInput input);
 /** Silences host audio while the activity is in the background. */
@@ -158,6 +160,9 @@ void audio_resume();
 #endif
 /** Finds the folder that holds settings and saves, empty when the host has none. */
 std::filesystem::path preferences();
+/** The refresh rate of the active display in millihertz, zero when the host does not report one.
+ */
+uint32_t display_refresh_mhz();
 /** The window state the options menu reads: size in pixels, fullscreen mode and VSync. */
 struct Display {
     Size size;

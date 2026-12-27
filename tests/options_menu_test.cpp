@@ -99,7 +99,7 @@ static void twelve_pages() {
         menu.step(OptionsKey::Back);
         assert(menu.selected() == row);
     };
-    visit(0, "Video", 17);
+    visit(0, "Video", 15);
     visit(1, "Sound", 11);
     visit(3, "Game", 7);
     visit(4, "Cheats", 2);
@@ -122,15 +122,15 @@ static void changes_apply_at_once() {
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
     enter(menu, 0);
-    menu.focus(7);
-    assert(menu.rows()[7].label == "Brightness" && menu.rows()[7].level == 100);
+    menu.focus(5);
+    assert(menu.rows()[5].label == "Brightness" && menu.rows()[5].level == 100);
     menu.step(OptionsKey::Right);
     assert(settings.requests == 0);
     menu.step(OptionsKey::Left);
-    assert(settings.value.brightness == 95 && settings.requests == 1 && menu.rows()[7].level == 95);
+    assert(settings.value.brightness == 95 && settings.requests == 1 && menu.rows()[5].level == 95);
     settings.refuse = "Picture refused";
     menu.step(OptionsKey::Left);
-    assert(settings.value.brightness == 95 && menu.rows()[7].value == "95");
+    assert(settings.value.brightness == 95 && menu.rows()[5].value == "95");
     assert(menu.error() == "Picture refused" && menu.help() == "Picture refused" && !menu.boxed());
     settings.refuse.clear();
     menu.step(OptionsKey::Back);
@@ -261,11 +261,11 @@ static void questions_default_to_no() {
         menu.step(OptionsKey::Confirm);
         assert(menu.take_quit() && !menu.take_quit());
         enter(menu, 0);
-        enter(menu, 16);
+        enter(menu, 14);
         assert(menu.box() == OptionsBox::Reset && menu.question() == "Reset to PS2 fidelity?");
         menu.step(OptionsKey::Back);
         assert(settings.requests == 0 && settings.shown(5) == "95");
-        enter(menu, 16);
+        enter(menu, 14);
         enter(menu, 1);
         assert(!menu.boxed() && settings.shown(5) == "100");
         assert(settings.value.render_scale == dfs::sys::kRenderScaleNativePercent);
@@ -359,12 +359,14 @@ static void frame_limit_and_sync_rows() {
     menu.open(OptionsContext::Main);
     enter(menu, 0);
     const auto rows = menu.rows();
-    assert(rows[3].label == "Unlock frame limit" && rows[4].label == "Frame limit");
-    assert(rows[5].label == "Fixed limit Hz" && rows[5].why == "Set Frame limit to Fixed");
-    assert(rows[6].label == "Sync" && rows[6].value == "Off");
-    menu.focus(6);
+    assert(rows[3].label == "Sync" && rows[3].value == "Off");
+    assert(rows[4].label == "Frame Limit" && rows[4].value == "Auto" && rows[4].enabled);
+    assert(rows[5].label == "Brightness");
+    menu.focus(3);
     menu.step(OptionsKey::Right);
-    assert(settings.value.vsync == 1 && menu.rows()[6].value == "VSync");
+    assert(settings.value.sync == MOTECH_SYNC_VSYNC && menu.rows()[3].value == "VSync");
+    menu.step(OptionsKey::Right);
+    assert(settings.value.sync == MOTECH_SYNC_VRR && menu.rows()[3].value == "VRR");
 }
 
 // Pages entered faster than they leave never fill the transition stack.
@@ -408,33 +410,26 @@ static void render_scale_row() {
     assert(settings.value.render_scale == field->max);
 }
 
-// The Fixed cap row steps through every stop up to 2000 Hz and wraps at both ends.
-static void fixed_cap_row() {
+// The Frame Limit row steps from Auto through the numeric caps to Unlimited and wraps at both ends.
+static void frame_limit_row() {
     Fake settings;
-    settings.value.cap_policy = 1;
-    assert(settings.value.cap_hz == 60);
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
     enter(menu, 0);
-    menu.focus(5);
-    assert(menu.rows()[5].label == "Fixed limit Hz" && menu.rows()[5].enabled);
-    std::vector<int> seen = {settings.value.cap_hz};
-    while (settings.value.cap_hz != 2000) {
+    menu.focus(4);
+    const std::vector<std::string> labels = {"60 Hz",   "120 Hz",  "144 Hz",    "240 Hz", "500 Hz",
+                                             "1000 Hz", "2000 Hz", "Unlimited", "Auto"};
+    for (const auto &label : labels) {
         menu.step(OptionsKey::Right);
-        assert(settings.value.cap_hz > seen.back());
-        seen.push_back(settings.value.cap_hz);
+        assert(menu.rows()[4].value == label);
     }
-    const std::vector<int> up = {60,  75,  90,  105, 120, 135, 144,  150, 165,
-                                 180, 195, 210, 225, 240, 500, 1000, 2000};
-    assert(seen == up && menu.rows()[5].value == "2000");
-    menu.step(OptionsKey::Right);
-    assert(settings.value.cap_hz == 30);
     menu.step(OptionsKey::Left);
-    assert(settings.value.cap_hz == 2000);
-    for (auto it = up.rbegin() + 1; it != up.rend(); ++it) {
-        menu.step(OptionsKey::Left);
-        assert(settings.value.cap_hz == *it);
-    }
+    assert(settings.value.frame_limit == kFrameLimitUnlimited);
+    // A cap the settings file holds and the menu does not list steps to its neighbours.
+    settings.value.frame_limit = 90;
+    assert(menu.rows()[4].value == "90 Hz");
+    menu.step(OptionsKey::Right);
+    assert(settings.value.frame_limit == 120);
 }
 
 // Mobile builds hide the Windowed and Fullscreen display modes with the Display mode row.
@@ -527,7 +522,8 @@ int main(int argc, char **argv) {
 
     TsOptions runtime;
     const TsOptions defaults;
-    assert(defaults.display_mode == 0 && defaults.cap_policy == 0 &&
+    assert(defaults.display_mode == 0 && defaults.frame_limit == kFrameLimitAuto &&
+           defaults.sync == MOTECH_SYNC_OFF &&
            defaults.render_scale == dfs::sys::kRenderScaleAutomatic);
     assert(defaults.memory_card_1 && !defaults.memory_card_2 && !defaults.cheats);
     assert(defaults.invert_look == 1 && defaults.auto_lookahead == 0);
@@ -573,24 +569,30 @@ int main(int argc, char **argv) {
     OptionsStore reopened(std::make_shared<dfs::Engine>(directory / "user"), fake_audio());
     assert(reopened.load().empty() && reopened.effective() == next);
     assert(store.request(next).empty() && applied == 1);
-    // The settings file takes each cap the menu offers and no value between the stops.
+    // The settings file takes the Sync and Frame Limit texts of MoTech and no other text.
     {
         auto caps = std::make_shared<dfs::Engine>(root / "caps");
         OptionsStore capped(caps, fake_audio());
         assert(capped.load().empty());
-        for (const int hz : {30, 60, 144, 240, 500, 1000, 2000}) {
-            assert(caps->exec(("seta cap_hz " + std::to_string(hz)).c_str()));
-            assert(capped.effective().cap_hz == hz);
+        for (const auto &[text, value] :
+             {std::pair{"auto", kFrameLimitAuto}, std::pair{"90", 90}, std::pair{"2000", 2000},
+              std::pair{"unlimited", kFrameLimitUnlimited}}) {
+            assert(caps->exec((std::string("seta r_frameLimit ") + text).c_str()));
+            assert(capped.effective().frame_limit == value);
         }
-        for (const char *bad : {"seta cap_hz 15", "seta cap_hz 143", "seta cap_hz 255",
-                                "seta cap_hz 1500", "seta cap_hz 2001"}) {
-            assert(!caps->exec(bad) && capped.effective().cap_hz == 2000);
+        for (const char *bad :
+             {"seta r_frameLimit 0", "seta r_frameLimit 2001", "seta r_frameLimit 060",
+              "seta r_frameLimit max", "seta r_sync adaptive", "seta r_sync 1"}) {
+            assert(!caps->exec(bad));
         }
+        assert(capped.effective().frame_limit == kFrameLimitUnlimited);
+        assert(caps->exec("seta r_sync vrr") && capped.effective().sync == MOTECH_SYNC_VRR);
         TsOptions fastest = capped.effective();
-        fastest.cap_policy = 1;
+        fastest.frame_limit = 2000;
         assert(capped.request(fastest).empty());
         OptionsStore kept(std::make_shared<dfs::Engine>(root / "caps"), fake_audio());
-        assert(kept.load().empty() && kept.effective().cap_hz == 2000);
+        assert(kept.load().empty() && kept.effective().frame_limit == 2000);
+        assert(kept.effective().sync == MOTECH_SYNC_VRR);
     }
     // The boot reads config.cfg into the engine before the window opens. The store made with the
     // window must still hand the saved display to the host.
@@ -662,7 +664,7 @@ int main(int argc, char **argv) {
     menu_and_box_exit();
     frame_limit_and_sync_rows();
     render_scale_row();
-    fixed_cap_row();
+    frame_limit_row();
     mobile_display_checks();
     Counting counting(store);
     OptionsMenu menu(counting);

@@ -52,6 +52,8 @@ struct Feed {
 Feed feed;
 /** True while the output is silenced. */
 std::atomic<bool> muted{false};
+/** The refresh rate of the display in millihertz, zero until the activity reads it. */
+std::atomic<uint32_t> g_refresh_mhz{0};
 
 /** The AAudio performance mode of each buffer mode, from low delay to safe. */
 constexpr std::array<aaudio_performance_mode_t, MOTECH_AUDIO_LATENCY_COUNT> kModes = {
@@ -444,6 +446,16 @@ void android_surface(ANativeWindow *window) {
     if (previous) {
         ANativeWindow_release(previous);
     }
+}
+
+/** Stores the refresh rate the activity read. */
+void android_refresh(uint32_t refresh_mhz) {
+    g_refresh_mhz.store(refresh_mhz, std::memory_order_release);
+}
+
+/** Returns the rate the activity stored. */
+uint32_t display_refresh_mhz() {
+    return g_refresh_mhz.load(std::memory_order_acquire);
 }
 
 /** Stores the pad state the next frame reports. */

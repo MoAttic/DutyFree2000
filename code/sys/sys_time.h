@@ -4,6 +4,7 @@
  *  the guest kernel idle wait, the menu loop, and the gameplay frame cap. The arithmetic is pure
  *  integer so tests drive it with fake clocks. Only sleep_until and sleep_for touch the host. */
 #pragma once
+#include "motech/frame_limit.h"
 #include <cstdint>
 #include <functional>
 
@@ -22,19 +23,6 @@ inline constexpr uint64_t kSleepMinNs = 2000000;
 inline constexpr uint64_t kNapNs = 200000;
 /** Returns the coarse part of a wait of wait_ns, zero when it is too short to sleep. */
 uint64_t coarse_sleep_ns(uint64_t wait_ns);
-
-/** The frame cap option: Auto follows the display, Fixed holds cap_hz, Max never skips a field. */
-enum class CapPolicy : int { Auto = 0, Fixed = 1, Max = 2 };
-/** What the options ask of the frame loop: a cap in Hz, zero for none, and whether the display
- * holds the frame to its refresh. Menus and gameplay both read it, so the cap and the unlock cannot
- *  disagree. */
-struct FramePolicy {
-    int cap_hz;
-    bool vsync;
-};
-/** Turns the cap options into one policy. With unlock set, the gameplay cap is gone and every field
- *  is shown. */
-FramePolicy frame_policy(int cap_policy, int cap_hz, int vsync, bool unlock = false);
 
 /** The simulation clock rate. A tick is one guest field. A rate is ticks per per_ns nanoseconds,
  *  kept as two integers: NTSC is 60000 ticks per 1001 s, PAL is 50 per 1 s. The start time of tick
@@ -142,9 +130,6 @@ double tick_alpha(uint64_t elapsed_ns, bool pal);
  *  [0, 1]. */
 double alpha_within(uint64_t now_ns, uint64_t start_ns, uint64_t length_ns);
 
-/** The highest rate the host presents at between ticks, in Hz. Auto and Max aim at it and a fixed
- *  cap is honoured up to it. */
-inline constexpr int kUnlockedMaxHz = 2000;
 /** Guest nanoseconds one checkpoint stands for. */
 inline constexpr uint64_t kNsPerCheckpoint = 30;
 /** Guest nanoseconds one guest call stands for. */
@@ -154,17 +139,15 @@ inline constexpr uint64_t kNsPerPair = 3;
 /** The guest nanoseconds that a count of checkpoints, calls and instruction pairs stands for. The
  *  work clock runs on these when the guest clock does not follow the wall clock. */
 uint64_t work_ns(uint64_t checkpoints, uint64_t calls, uint64_t pairs);
-/** The cap at or under which a fixed cap shows one picture per tick, in Hz. */
-inline constexpr int kTickRateHz = 60;
-/** Gives the unlocked presentation rate, zero when the host shows one picture per tick: unlock off,
- *  or a fixed cap at or under the tick rate. Auto and Max aim at kUnlockedMaxHz and a fixed cap
- *  above 60 Hz is honoured up to it. */
-int unlocked_present_hz(bool unlock, int cap_policy, int cap_hz);
+/** The time between two pictures at a cap in millihertz, rounded up so that a schedule is never
+ *  faster than its cap. */
+uint64_t cap_period_ns(uint32_t cap_mhz);
 /** Finds when to present again inside the tick that began at tick_start_ns, or zero when the tick
- *  has no room left. The next present must end guard_ns before the next tick begins, so presenting
- *  never delays the simulation. */
+ *  has no room left or cap_mhz is zero. The next present must end guard_ns before the next tick
+ *  begins, so presenting never delays the simulation, and it stays a whole period before that tick,
+ *  so the picture of the next tick never exceeds the cap. */
 uint64_t next_extra_present_ns(uint64_t tick_start_ns, uint64_t tick_ns, uint64_t last_present_ns,
-                               int present_hz, uint64_t guard_ns);
+                               uint32_t cap_mhz, uint64_t guard_ns);
 
 /** The plan of the extra presents of one wait inside a guest tick. The guest waits for a tick in
  *  short slices, so the end of a wait and the end of the tick are two different times. */
@@ -172,7 +155,7 @@ struct IdleSchedule {
     uint64_t until_ns;      /**< The wait ends here, and no present starts at or after it. */
     uint64_t tick_start_ns; /**< When the picture of the tick was shown. */
     uint64_t tick_ns;
-    int present_hz;
+    uint32_t cap_mhz;
     uint64_t guard_ns;
 };
 /** Presents again until the wait of the plan ends, as often as its rate allows inside its tick.
@@ -193,28 +176,28 @@ int menu_event_wait_ms();
  *  one period apart. */
 uint64_t menu_wait_ns(uint64_t frame_start_ns, uint64_t now_ns, uint64_t period_ns);
 
-/** The gameplay frame cap. Call due once per guest field. A cap of zero or less never skips a
- *  field. */
+/** The gameplay frame cap over the guest fields. Call due once per field. A cap at or above the
+ *  field rate shows every field, a cap that is a whole number of fields shows every Nth one, and
+ *  any other cap follows the MoTech frame pacer. */
 class Pacer {
-    uint64_t next_ns = 0;
     uint64_t last_ns = 0, field_ns = 0;
-    int hz = 0, every = 0, counted = 0;
+    uint32_t cap = 0;
+    int every = 0, counted = 0;
+    MoTechFramePacer grid{};
 
     /** Restarts the cadence for a new cap. */
-    void retarget(uint64_t now_ns, int cap_hz);
+    void retarget(uint64_t now_ns, uint32_t cap_mhz);
     /** Learns the field interval from the spacing of the calls. */
     void learn_field(uint64_t now_ns, uint64_t period);
     /** Tells how many whole fields one cap period spans, zero when it is not a whole number. */
     int whole_fields(uint64_t period) const;
     /** Shows every Nth field and tells whether this one is shown. */
-    bool step_fields(uint64_t now_ns, uint64_t period, int fields);
-    /** Follows a time grid for a cap that is not a whole number of fields. */
-    bool step_grid(uint64_t now_ns, uint64_t period);
+    bool step_fields(int fields);
 
   public:
-    /** Tells whether the field at now_ns is shown under a cap of cap_hz. A cap above
-     *  kUnlockedMaxHz counts as that rate. */
-    bool due(uint64_t now_ns, int cap_hz);
+    /** Tells whether the field at now_ns is shown under a cap of cap_mhz millihertz. A cap of zero
+     *  never skips a field. */
+    bool due(uint64_t now_ns, uint32_t cap_mhz);
 };
 
 /** The hook the host runs when the guest idles with no thread ready, such as presenting again above

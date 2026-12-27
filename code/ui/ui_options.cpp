@@ -35,26 +35,34 @@ static constexpr const char *kMainMenuOnly = "Change this from the main menu";
 static constexpr int kFull = 100;
 /** The value a setting shows while the program picks for itself. */
 static constexpr const char *kAutoText = "Auto";
-/** The fixed caps the menu offers, in Hz. */
-static constexpr std::array<int, 19> kCapStops = {30,
-                                                  45,
-                                                  60,
-                                                  75,
-                                                  90,
-                                                  105,
-                                                  120,
-                                                  135,
-                                                  144,
-                                                  150,
-                                                  165,
-                                                  180,
-                                                  195,
-                                                  210,
-                                                  225,
-                                                  4 * dfs::sys::kTickRateHz,
-                                                  500,
-                                                  1000,
-                                                  dfs::sys::kUnlockedMaxHz};
+/** Lists the Frame Limit values the menu offers, from the MoTech selector. */
+static std::vector<int> frame_limit_stops() {
+    std::vector<int> stops;
+    MoTechFrameLimit limit{};
+    for (size_t at = 0; motech_frame_limit_choice(at, &limit) == MOTECH_OK; ++at) {
+        stops.push_back(frame_limit_value(limit));
+    }
+    return stops;
+}
+
+MoTechFrameLimit frame_limit_of(int value) {
+    if (value == kFrameLimitAuto) {
+        return {MOTECH_FRAME_LIMIT_AUTO, 0};
+    }
+    if (value == kFrameLimitUnlimited) {
+        return {MOTECH_FRAME_LIMIT_UNLIMITED, 0};
+    }
+    return {MOTECH_FRAME_LIMIT_FIXED, static_cast<uint32_t>(value)};
+}
+
+int frame_limit_value(MoTechFrameLimit limit) {
+    if (limit.kind == MOTECH_FRAME_LIMIT_AUTO) {
+        return kFrameLimitAuto;
+    }
+    return limit.kind == MOTECH_FRAME_LIMIT_UNLIMITED ? kFrameLimitUnlimited
+                                                      : static_cast<int>(limit.hz);
+}
+
 #define RANGE(page, name, label, initial, min, max, step)                                          \
     {                                                                                              \
         Page::page, #name, label, &TsOptions::name, initial, min, max, step, {}                    \
@@ -85,21 +93,28 @@ static const std::vector<OptionsField> &video_fields() {
          kRenderScaleStep,
          {},
          true},
-        TOGGLE(Video, unlock, "Unlock frame limit", 0),
-        CHOICE(Video, cap_policy, "Frame limit", 0, kAutoText, "Fixed", "Max"),
         {Page::Video,
-         "cap_hz",
-         "Fixed limit Hz",
-         &TsOptions::cap_hz,
-         60,
-         kCapStops.front(),
-         kCapStops.back(),
+         MOTECH_CVAR_R_SYNC,
+         MOTECH_SYNC_ROW_LABEL,
+         &TsOptions::sync,
+         MOTECH_SYNC_OFF,
+         MOTECH_SYNC_OFF,
+         MOTECH_SYNC_COUNT - 1,
+         1,
+         {motech_sync_mode_label(MOTECH_SYNC_OFF), motech_sync_mode_label(MOTECH_SYNC_VSYNC),
+          motech_sync_mode_label(MOTECH_SYNC_VRR)}},
+        {Page::Video,
+         MOTECH_CVAR_R_FRAMELIMIT,
+         MOTECH_FRAME_LIMIT_ROW_LABEL,
+         &TsOptions::frame_limit,
+         kFrameLimitAuto,
+         kFrameLimitAuto,
+         kFrameLimitUnlimited,
          0,
          {},
          false,
          false,
-         {kCapStops.begin(), kCapStops.end()}},
-        CHOICE(Video, vsync, "Sync", 0, "Off", "VSync"),
+         frame_limit_stops()},
         SLIDER(Video, brightness, "Brightness", 100, 0, 100, 5),
         CHOICE(Video, filter, "Texture filter", 2, "Three Point", "Bilinear", "Nearest"),
         CHOICE(Video, msaa, "MSAA", 0, "Off", "2x", "4x", "8x"),
@@ -267,10 +282,10 @@ static const char *page_name(Page page) {
     return names[static_cast<int>(page)];
 }
 
-/** Throws when MoTech refuses a transition, which is a mistake of this file. */
+/** Throws when MoTech refuses a call, which is a mistake of this file. */
 static void moved(int status) {
     if (status != MOTECH_OK) {
-        throw std::logic_error(std::string("A menu transition was refused: ") +
+        throw std::logic_error(std::string("A MoTech call of the menu was refused: ") +
                                motech_status_name(status));
     }
 }
@@ -358,15 +373,12 @@ void OptionsMenu::add_navigation(std::vector<Row> &rows) {
 }
 
 /** Says why a table field cannot change now, or nothing when it can. */
-const char *OptionsMenu::blocked_reason(const OptionsField &field, const TsOptions &options) const {
+const char *OptionsMenu::blocked_reason(const OptionsField &field) const {
     if (field.page == Page::Players && context_ != OptionsContext::Main) {
         return kMainMenuOnly;
     }
     if (field.min == field.max) {
         return "There is nothing else to choose";
-    }
-    if (field.member == &TsOptions::cap_hz && options.cap_policy != 1) {
-        return "Set Frame limit to Fixed";
     }
     return "";
 }
@@ -401,6 +413,11 @@ static std::string value_text(const OptionsField &field, int current) {
     if (field.member == &TsOptions::render_scale && current == dfs::sys::kRenderScaleAutomatic) {
         return kAutoText;
     }
+    if (field.member == &TsOptions::frame_limit) {
+        char label[MOTECH_FRAME_LIMIT_TEXT_MAX] = {};
+        moved(motech_frame_limit_label(frame_limit_of(current), label, sizeof(label)));
+        return label;
+    }
     if (field.choices.empty()) {
         return std::to_string(current);
     }
@@ -419,6 +436,9 @@ static std::string widest_text(const OptionsField &field) {
     for (const char *choice : field.choices) {
         consider(choice);
     }
+    for (const int stop : field.stops) {
+        consider(value_text(field, stop));
+    }
     return widest;
 }
 
@@ -426,7 +446,7 @@ static std::string widest_text(const OptionsField &field) {
 void OptionsMenu::add_field_row(std::vector<Row> &rows, const OptionsField &field,
                                 const TsOptions &options) {
     const int current = options.*field.member;
-    const char *const why = blocked_reason(field, options);
+    const char *const why = blocked_reason(field);
     add(rows, field.label, value_text(field, current),
         [this, field = &field](int direction) {
             auto next = store_.effective();

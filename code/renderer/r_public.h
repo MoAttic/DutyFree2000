@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -56,29 +57,33 @@ struct ViewRequest {
  *  the placed picture, so its design is that picture and nothing in it is stretched. */
 sys::Size overlay_design(sys::Size output, const TsOptions &options);
 /** Finds the label of the first changed option the host cannot apply, as "<label> is unavailable",
- *  empty when all apply. Widescreen, field of view and the frame limit unlock apply on desktop and
+ *  empty when all apply. Widescreen, field of view and the Frame Limit apply on desktop and
  * native hosts alike. */
 std::string unavailable_option(const TsOptions &next, const TsOptions &previous, int version,
                                bool native);
 /** Works out the view the game is asked to draw for an output. */
 ViewRequest view_request(sys::Size output, const TsOptions &options);
 /** Tells how far the picture being presented sits between the current and the next tick, in [0, 1].
- *  One outside an unlocked idle present. A host that draws interpolated state reads it for each
+ *  One outside an extra idle present. A host that draws interpolated state reads it for each
  *  present. */
 double interpolation_alpha();
 /** Writes the camera view matrix (16 floats, row major, the layout the guest look at writes)
  *  blended between the last two guest ticks at interpolation_alpha. A teleport or camera cut draws
  *  the current view. False before the first tick. */
 bool interpolated_view(float out[sys::kMatrixFloats]);
-/** Turns the Resolution, Display Mode and VSync options into a window request. */
+/** Turns the Resolution, Display Mode and Sync options into a window request. */
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
+/** The cap in millihertz that Sync and Frame Limit give on a display, or nothing when MoTech
+ *  refuses the choice, as Auto does on a display that reports no refresh rate. */
+std::optional<uint32_t> frame_cap_mhz(const TsOptions &options, uint32_t display_mhz);
 /** The gameplay frame cap from the options, over the timing module's pacer. */
 class FramePacer {
     sys::Pacer pacer;
 
   public:
-    /** Tells whether the field at now_ns is shown under the cap the options ask for. */
-    bool due(uint64_t now_ns, const TsOptions &options);
+    /** Tells whether the field at now_ns is shown under the cap the options ask for on a display.
+     *  A display with no cap shows every field. */
+    bool due(uint64_t now_ns, const TsOptions &options, uint32_t display_mhz);
 };
 /** Counts presented frames per second over half second windows for the frame counter. */
 class FpsCounter {

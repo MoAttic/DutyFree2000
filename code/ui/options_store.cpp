@@ -66,6 +66,44 @@ bool offers(const OptionsField &field, int value) {
     return (int64_t(value) - field.min) % field.step == 0;
 }
 
+/** Describes the Sync setting in the text MoTech saves. */
+Slot sync_slot(const OptionsField &field) {
+    return {field.key,
+            [](const TsOptions &options) {
+                return std::string(motech_sync_mode_key(static_cast<MoTechSyncMode>(options.sync)));
+            },
+            [](TsOptions &options, const char *text) {
+                MoTechSyncMode mode{};
+                if (motech_sync_mode_parse(text, &mode) != MOTECH_OK) {
+                    return false;
+                }
+                options.sync = mode;
+                return true;
+            }};
+}
+
+/** Describes the Frame Limit setting in the text MoTech saves, which takes any numeric cap in its
+ *  range, listed by the menu or not. */
+Slot frame_limit_slot(const OptionsField &field) {
+    return {field.key,
+            [](const TsOptions &options) {
+                char text[MOTECH_FRAME_LIMIT_TEXT_MAX] = {};
+                if (motech_frame_limit_key(frame_limit_of(options.frame_limit), text,
+                                           sizeof(text)) != MOTECH_OK) {
+                    throw std::logic_error("The Frame Limit holds a bad value");
+                }
+                return std::string(text);
+            },
+            [](TsOptions &options, const char *text) {
+                MoTechFrameLimit limit{};
+                if (motech_frame_limit_parse(text, &limit) != MOTECH_OK) {
+                    return false;
+                }
+                options.frame_limit = frame_limit_value(limit);
+                return true;
+            }};
+}
+
 /** Describes a numeric or choice field of the menu table. */
 Slot field_slot(const OptionsField &field) {
     return {field.key,
@@ -121,7 +159,13 @@ Slot binding_slot(size_t scheme, size_t action) {
 std::vector<Slot> build_slots() {
     std::vector<Slot> all;
     for (const auto &field : options_fields()) {
-        all.push_back(field_slot(field));
+        if (field.member == &TsOptions::sync) {
+            all.push_back(sync_slot(field));
+        } else if (field.member == &TsOptions::frame_limit) {
+            all.push_back(frame_limit_slot(field));
+        } else {
+            all.push_back(field_slot(field));
+        }
     }
     for (const auto &entry : options_texts()) {
         all.push_back(text_slot(entry));
@@ -356,7 +400,7 @@ std::string OptionsStore::load(const TsOptions &defaults) {
         effective_ = next;
         effective_.display_mode = defaults.display_mode;
         effective_.resolution = defaults.resolution;
-        effective_.vsync = defaults.vsync;
+        effective_.sync = defaults.sync;
         refusal = apply(next);
     }
     if (!refusal.empty()) {

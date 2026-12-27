@@ -21,7 +21,7 @@
 using namespace dfs;
 
 namespace {
-/** Unlocked rates, common and odd, up to the highest one. */
+/** Caps above the tick rate, common and odd, up to the highest one. */
 constexpr int kRates[] = {61, 144, 240, 500, 984, 1000, 1337, 2000};
 /** The idle guard of the host, a late wake and the cost of one draw. */
 constexpr uint64_t kGuardNs = 500000, kLateNs = 50000, kDrawNs = 100000;
@@ -70,32 +70,19 @@ struct FakeClock {
         int shown = 0;
         for (now = start; now < end;) {
             const uint64_t until = std::min(end, now + kSliceNs);
-            shown += run({until, start, sys::kNtscFieldNs, hz, kGuardNs}, slot);
+            shown += run({until, start, sys::kNtscFieldNs, uint32_t(hz) * 1000, kGuardNs}, slot);
             now = std::max(now, until);
         }
         return shown;
     }
 };
 
-/** The rate the options give: unchanged up to the highest, none at or under the tick rate. */
-void rate_limits() {
-    constexpr int fixed = int(sys::CapPolicy::Fixed);
-    for (const int hz : kRates) {
-        CHECK(sys::unlocked_present_hz(true, fixed, hz) == hz);
-    }
-    for (const int hz : {2001, 100000, INT_MAX}) {
-        CHECK(sys::unlocked_present_hz(true, fixed, hz) == 2000);
-    }
-    CHECK(sys::unlocked_present_hz(true, fixed, 37) == 0);
-    CHECK(sys::unlocked_present_hz(true, fixed, 60) == 0);
-}
-
 /** Every period that fits a tick is presented, though the guest waits in slices shorter than the
  *  period, each wake is late and each draw takes time. */
 void cadence_holds() {
     for (const int hz : kRates) {
-        const uint64_t period = sys::kNsPerSecond / uint64_t(hz);
-        const uint64_t per_tick = (sys::kNtscFieldNs - kGuardNs - 1) / period;
+        const uint64_t period = sys::cap_period_ns(uint32_t(hz) * 1000);
+        const uint64_t per_tick = (sys::kNtscFieldNs - std::max(kGuardNs, period) - 1) / period;
         FakeClock clock;
         clock.late = kLateNs;
         clock.cost = kDrawNs;
@@ -113,7 +100,7 @@ void cadence_holds() {
  *  one present and never by a burst. A wait that ends before the next slot shows nothing. */
 void slow_and_late_hosts() {
     constexpr uint64_t period = sys::kNsPerSecond / 2000, stall = 5000000, cost = period / 10;
-    const sys::IdleSchedule plan{sys::kNtscFieldNs, 0, sys::kNtscFieldNs, 2000, kGuardNs};
+    const sys::IdleSchedule plan{sys::kNtscFieldNs, 0, sys::kNtscFieldNs, 2000000, kGuardNs};
     FakeClock slow;
     slow.cost = kSlowDrawNs;
     uint64_t slot = 0;
@@ -140,16 +127,16 @@ void slow_and_late_hosts() {
 
     FakeClock early;
     uint64_t early_slot = 0;
-    CHECK(early.run({period, 0, sys::kNtscFieldNs, 2000, kGuardNs}, early_slot) == 0);
+    CHECK(early.run({period, 0, sys::kNtscFieldNs, 2000000, kGuardNs}, early_slot) == 0);
 }
 
-/** The gameplay pacer takes any cap, and one above the highest rate counts as that rate. */
+/** The gameplay pacer shows every field under a cap above the field rate. */
 void pacer_caps() {
-    for (const int cap : {144, 240, 500, 984, 1000, 2000, 100000, INT_MAX}) {
+    for (const uint32_t cap : {144, 240, 500, 984, 1000, 2000}) {
         sys::Pacer pacer;
         uint64_t shown = 0;
         for (uint64_t i = 1; i <= kTicks; ++i) {
-            shown += pacer.due(i * sys::kNtscFieldNs, cap) ? 1 : 0;
+            shown += pacer.due(i * sys::kNtscFieldNs, cap * 1000) ? 1 : 0;
         }
         CHECK(shown == kTicks);
     }
@@ -157,7 +144,7 @@ void pacer_caps() {
     sys::Pacer half;
     uint64_t shown = 0;
     for (uint64_t i = 1; i <= 2000; ++i) {
-        shown += half.due(i * field, 1000) ? 1 : 0;
+        shown += half.due(i * field, 1000000) ? 1 : 0;
     }
     CHECK(shown >= 999 && shown <= 1001);
 }
@@ -363,7 +350,6 @@ void menu_and_hud_fit() {
 /** Runs every case inside the budget. */
 int main() {
     test_begin();
-    rate_limits();
     cadence_holds();
     slow_and_late_hosts();
     pacer_caps();

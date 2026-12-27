@@ -57,6 +57,24 @@ struct AndroidApp {
     dfs::sys::NativeInput input;
 };
 
+// Reads the refresh rate of the default display in millihertz. Zero when the system does not say.
+uint32_t refresh_mhz(ANativeActivity *act) {
+    JNIEnv *env = act->env;
+    jclass activity = env->GetObjectClass(act->clazz);
+    jobject manager =
+        env->CallObjectMethod(act->clazz, env->GetMethodID(activity, "getWindowManager",
+                                                           "()Landroid/view/WindowManager;"));
+    jobject display = env->CallObjectMethod(manager, env->GetMethodID(env->GetObjectClass(manager),
+                                                                      "getDefaultDisplay",
+                                                                      "()Landroid/view/Display;"));
+    const float hz = env->CallFloatMethod(
+        display, env->GetMethodID(env->GetObjectClass(display), "getRefreshRate", "()F"));
+    env->DeleteLocalRef(display);
+    env->DeleteLocalRef(manager);
+    env->DeleteLocalRef(activity);
+    return hz > 0.0F ? static_cast<uint32_t>(std::lround(hz * 1000.0F)) : 0;
+}
+
 void on_window_created(ANativeActivity *act, ANativeWindow *win) {
     auto *app = static_cast<AndroidApp *>(act->instance);
     if (!app)
@@ -73,6 +91,7 @@ void on_window_created(ANativeActivity *act, ANativeWindow *win) {
             launch = true;
         }
     }
+    dfs::sys::android_refresh(refresh_mhz(act));
     dfs::sys::android_surface(win);
     if (!launch)
         return;

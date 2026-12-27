@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Frame Limit on a fake clock and a fake display: Auto holds the refresh of the display, a
+// numeric cap is honoured up to 2000 Hz and Unlimited is uncapped only when a player picks it.
+// Widescreen, field of view and the Frame Limit are accepted on every host.
+#include "dfs_check.h"
+#include "renderer/r_public.h"
+#include "sys/sys_interp.h"
+#include "sys/sys_public.h"
+#include "sys/sys_time.h"
+#include "ui/ui_options.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace dfs;
+
+namespace {
+/** The fields of one run, ten seconds of NTSC. */
+constexpr uint64_t kTicks = 600;
+/** The time the host leaves clear of the next tick. */
+constexpr uint64_t kGuardNs = 500000;
+/** Extra presents of one NTSC tick at 2000 Hz, and the field itself. */
+constexpr size_t kPerTickAtCeiling = 33;
+/** The displays of the cases, in millihertz. */
+constexpr uint32_t k60 = 60000, k144 = 144000;
+
+/** The pictures one run puts on screen: each field the cap admits and each extra present that fits
+ *  its tick, as the host loop schedules them. */
+struct Shown {
+    size_t count = 0;
+    uint64_t shortest_gap = UINT64_MAX;
+};
+
+Shown run(const TsOptions &options, uint32_t display_mhz, bool pal = false) {
+    renderer::FramePacer pacer;
+    Shown shown;
+    uint64_t previous = 0;
+    const auto put = [&](uint64_t at) {
+        if (shown.count++ != 0) {
+            shown.shortest_gap = std::min(shown.shortest_gap, at - previous);
+        }
+        previous = at;
+    };
+    const auto cap = renderer::frame_cap_mhz(options, display_mhz);
+    for (uint64_t tick = 0; tick < kTicks; ++tick) {
+        const uint64_t start = sys::tick_start_ns(tick, pal);
+        const uint64_t length = sys::tick_start_ns(tick + 1, pal) - start;
+        if (!pacer.due(start, options, display_mhz)) {
+            continue;
+        }
+        put(start);
+        uint64_t last = start;
+        while (const uint64_t next =
+                   sys::next_extra_present_ns(start, length, last, cap.value_or(0), kGuardNs)) {
+            put(next);
+            last = next;
+        }
+    }
+    return shown;
+}
+
+/** Options with one Frame Limit and one Sync mode. */
+TsOptions limited(int frame_limit, MoTechSyncMode sync = MOTECH_SYNC_OFF) {
+    TsOptions options;
+    options.frame_limit = frame_limit;
+    options.sync = sync;
+    return options;
+}
+
+/** The cap of some options on a display, zero when there is none. */
+uint32_t cap_of(const TsOptions &options, uint32_t display_mhz) {
+    return renderer::frame_cap_mhz(options, display_mhz).value_or(0);
+}
+
+/** Auto follows the display, and no picture comes sooner than one refresh after the last. */
+void auto_display_cap() {
+    const TsOptions options;
+    CHECK(options.frame_limit == kFrameLimitAuto);
+    CHECK(cap_of(options, k60) == k60);
+    CHECK(cap_of(options, 143998) == 143998);
+    CHECK(cap_of(limited(kFrameLimitAuto, MOTECH_SYNC_VSYNC), k60) == k60);
+    CHECK(cap_of(limited(kFrameLimitAuto, MOTECH_SYNC_VRR), k60) == 57000);
+    CHECK(cap_of(options, 5000000) == 2000000);
+    CHECK(!renderer::frame_cap_mhz(options, 0));
+    for (const bool pal : {false, true}) {
+        const Shown at60 = run(options, k60, pal);
+        CHECK(at60.count == kTicks);
+    }
+    const Shown at144 = run(options, k144);
+    CHECK(at144.count == 2 * kTicks);
+    CHECK(at144.shortest_gap >= sys::cap_period_ns(k144));
+    const Shown vrr = run(limited(kFrameLimitAuto, MOTECH_SYNC_VRR), k60);
+    CHECK(vrr.count >= 569 && vrr.count <= 572);
+}
+
+/** A numeric cap is that number on every display and in every Sync mode, up to 2000 Hz. */
+void fixed_up_to_2000() {
+    for (const int hz : {30, 60, 144, 240, 984, 2000}) {
+        for (const auto sync : {MOTECH_SYNC_OFF, MOTECH_SYNC_VSYNC, MOTECH_SYNC_VRR}) {
+            CHECK(cap_of(limited(hz, sync), k60) == uint32_t(hz) * 1000);
+        }
+    }
+    CHECK(!renderer::frame_cap_mhz(limited(2002), k60));
+    CHECK(!renderer::frame_cap_mhz(limited(-1), k60));
+    const Shown top = run(limited(2000), k60);
+    CHECK(top.count == kPerTickAtCeiling * kTicks);
+    CHECK(top.shortest_gap >= sys::cap_period_ns(2000000));
+    CHECK(run(limited(240), k60).count == 4 * kTicks);
+    const size_t half = run(limited(30), k60).count;
+    CHECK(half >= 299 && half <= 301);
+}
+
+/** Unlimited is uncapped up to the engine ceiling, and only a player who picks it gets it. */
+void unlimited_opt_in() {
+    const TsOptions defaults;
+    CHECK(defaults.frame_limit != kFrameLimitUnlimited);
+    CHECK(run(defaults, k60).count == kTicks);
+    const TsOptions opted = limited(kFrameLimitUnlimited);
+    CHECK(cap_of(opted, k60) == 2000000);
+    CHECK(cap_of(opted, 0) == 2000000);
+    CHECK(run(opted, k60).count == kPerTickAtCeiling * kTicks);
+}
+
+/** The two MoTech rows are the only pacing settings. */
+void one_setting_each() {
+    int sync = 0, frame_limit = 0;
+    for (const auto &field : options_fields()) {
+        sync += std::strcmp(field.key, MOTECH_CVAR_R_SYNC) == 0 ? 1 : 0;
+        frame_limit += std::strcmp(field.key, MOTECH_CVAR_R_FRAMELIMIT) == 0 ? 1 : 0;
+        for (const char *old : {"unlock", "cap_policy", "cap_hz", "vsync"}) {
+            CHECK(std::strcmp(field.key, old) != 0);
+        }
+    }
+    CHECK(sync == 1 && frame_limit == 1);
+}
+
+const OptionsField &field(int TsOptions::*member) {
+    const auto &fields = options_fields();
+    return *std::find_if(fields.begin(), fields.end(),
+                         [member](const OptionsField &one) { return one.member == member; });
+}
+
+void acceptance() {
+    const TsOptions base;
+    for (bool native : {false, true}) {
+        for (int version : {0, 1, 2}) {
+            // Each of the three options changes alone to values the menu offers, with no error.
+            for (auto member : {&TsOptions::widescreen, &TsOptions::fov}) {
+                const auto &f = field(member);
+                for (int value = f.min; value <= f.max; value += f.step) {
+                    TsOptions next = base;
+                    next.*member = value;
+                    CHECK(renderer::unavailable_option(next, base, version, native).empty());
+                    CHECK(renderer::unavailable_option(base, next, version, native).empty());
+                }
+            }
+            for (const int stop : field(&TsOptions::frame_limit).stops) {
+                CHECK(renderer::unavailable_option(limited(stop), base, version, native).empty());
+            }
+            // All three at once, as the menu applies a staged change.
+            TsOptions all = base;
+            all.widescreen = 1;
+            all.fov = 95;
+            all.frame_limit = kFrameLimitUnlimited;
+            CHECK(renderer::unavailable_option(all, base, version, native).empty());
+            // An option the host cannot apply still names itself.
+            TsOptions bad = base;
+            bad.msaa = 4;
+            CHECK(renderer::unavailable_option(bad, base, version, native) ==
+                  std::string(field(&TsOptions::msaa).label) + " is unavailable");
+            CHECK(renderer::unavailable_option(base, base, version, native).empty());
+        }
+    }
+    // The range of the field of view row allows zero for the original and up to 110.
+    const auto &fov = field(&TsOptions::fov);
+    CHECK(fov.min == 0 && fov.max == 110 && fov.initial == 0);
+    // A view of any shape is accepted with no error, widescreen included.
+    TsOptions wide;
+    wide.widescreen = 1;
+    for (auto [w, h] : {std::pair{20000, 10984}, std::pair{1337, 777}, std::pair{419, 1999}}) {
+        const float scale = sys::view_aspect_scale({w, h}, true);
+        CHECK(scale >= 1.0f && scale <= 32.0f / 9.0f * 0.75f + 1e-3f);
+        CHECK(renderer::unavailable_option(wide, TsOptions{}, 2, true).empty());
+    }
+}
+
+void view_request() {
+    TsOptions options;
+    auto request = renderer::view_request({1920, 1080}, options);
+    CHECK(request.aspect_scale == 1.0f && request.fov == 0);
+    options.widescreen = 1;
+    options.fov = 90;
+    request = renderer::view_request({1920, 1080}, options);
+    CHECK(request.aspect_scale > 1.33f && request.aspect_scale < 1.34f && request.fov == 90);
+    // Ultrawide widens more, and the output keeps its shape from 4 by 3 up to 32 by 9.
+    const auto ultra = renderer::view_request({3440, 1440}, options);
+    CHECK(ultra.aspect_scale > 1.79f && ultra.aspect_scale < 1.80f);
+    CHECK(renderer::view_request({5120, 1440}, options).aspect_scale > 2.6f);
+    // A narrow window letterboxes to 16 by 9 and gets the 16 by 9 widening.
+    CHECK(renderer::view_request({800, 600}, options).aspect_scale == request.aspect_scale);
+    options.fov = -10;
+    CHECK(renderer::view_request({1920, 1080}, options).fov == 0);
+}
+
+/** The native renderer reads the camera view at the alpha of the present: the current tick when
+ *  idle, none before a tick. */
+void interpolated_camera() {
+    CHECK(renderer::interpolation_alpha() == 1.0);
+    float view[16];
+    sys::live_camera().reset();
+    CHECK(!renderer::interpolated_view(view));
+    float first[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float second[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -4, 0, 0, 1};
+    sys::live_camera().capture(first);
+    sys::live_camera().tick();
+    sys::live_camera().capture(second);
+    sys::live_camera().tick();
+    CHECK(renderer::interpolated_view(view) && view[12] == -4.0f);
+    sys::live_camera().reset();
+}
+} // namespace
+
+int main() {
+    test_begin();
+    auto_display_cap();
+    fixed_up_to_2000();
+    unlimited_opt_in();
+    one_setting_each();
+    acceptance();
+    view_request();
+    interpolated_camera();
+    std::puts("frame_limit done");
+    return test_finish();
+}

@@ -6,6 +6,7 @@
  * list of every runtime switch, so the menu, the cvars and the diagnostics all read it.
  */
 #include "client/in_public.h"
+#include "motech/frame_limit.h"
 #include "motech/ui.h"
 #include "sys/sys_diagnostics.h"
 #include "ui/ui_audio.h"
@@ -30,9 +31,21 @@ constexpr OptionsPlatform host_options_platform() {
 }
 /** Maps a bound key or button code to the menu action it triggers. */
 OptionsKey options_action(int code);
+/** The values of the Frame Limit setting: Auto, a numeric cap in Hz, or Unlimited just above the
+ *  highest cap, so that the values rise in menu order. */
+inline constexpr int kFrameLimitAuto = 0;
+inline constexpr int kFrameLimitUnlimited = static_cast<int>(MOTECH_FRAME_LIMIT_MAX_HZ) + 1;
+/** Turns a Frame Limit setting into the MoTech choice. */
+MoTechFrameLimit frame_limit_of(int value);
+/** Turns a MoTech choice into the Frame Limit setting. */
+int frame_limit_value(MoTechFrameLimit limit);
 /** Every player setting and developer switch as plain values. The cvars of the engine hold them. */
 struct TsOptions : InputOptions {
-    int display_mode{}, resolution{}, render_scale{}, unlock{}, cap_policy{}, cap_hz{}, vsync{};
+    int display_mode{}, resolution{}, render_scale{};
+    /** A MoTechSyncMode value. */
+    int sync{};
+    /** See kFrameLimitAuto and kFrameLimitUnlimited. */
+    int frame_limit{};
     int brightness{}, filter{}, msaa{}, fov{}, lighting{}, widescreen{}, hud{}, fps{}, cursor{};
     /** Recentres the view while walking. */
     int auto_lookahead{};
@@ -225,7 +238,7 @@ class OptionsMenu : public PointerMenu {
     void change(const TsOptions &next);
     void restore_picture();
     void reset_enhanced();
-    const char *blocked_reason(const OptionsField &field, const TsOptions &options) const;
+    const char *blocked_reason(const OptionsField &field) const;
     void add_navigation(std::vector<Row> &rows);
     void add_field_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_field_row(std::vector<Row> &rows, const OptionsField &field, const TsOptions &options);

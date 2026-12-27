@@ -50,6 +50,7 @@ struct Session {
     FramePacer pacer;
     bool opened = false;
     bool display_changed = false;
+    bool told_no_cap = false; /**< The player heard that the display gives no refresh rate. */
     sys::Size automatic{};
     sys::Size held_size{};
     sys::GpuDisplay held_display{};
@@ -93,7 +94,7 @@ uint8_t brightness_byte(const TsOptions &options) {
 /** Tells whether an option works on every host. */
 bool works_everywhere(int TsOptions::*member) {
     const bool view = member == &TsOptions::widescreen || member == &TsOptions::fov ||
-                      member == &TsOptions::unlock;
+                      member == &TsOptions::frame_limit;
     const bool picture = member == &TsOptions::brightness || member == &TsOptions::render_scale ||
                          member == &TsOptions::diag_developer;
     return view || picture;
@@ -116,17 +117,14 @@ bool is_shared_option(const OptionsField &field, const TsOptions &next, int vers
 bool desktop_applies(const OptionsField &field, const TsOptions &next) {
     const auto member = field.member;
     const bool screen = member == &TsOptions::display_mode || member == &TsOptions::resolution;
-    const bool pacing = member == &TsOptions::cap_policy || member == &TsOptions::cap_hz ||
-                        member == &TsOptions::vsync;
-    const bool display = screen || pacing;
+    const bool display = screen || member == &TsOptions::sync;
     const bool filtered = member == &TsOptions::filter && next.filter != 0;
     return display || filtered;
 }
 
 /** Tells whether a native host can apply an option. */
 bool native_applies(int TsOptions::*member) {
-    return member == &TsOptions::cap_policy || member == &TsOptions::cap_hz ||
-           member == &TsOptions::filter;
+    return member == &TsOptions::filter;
 }
 
 /** Tells whether a host of the given kind can apply a changed option. */
@@ -188,19 +186,27 @@ ViewRequest view_request(sys::Size output, const TsOptions &options) {
     return {sys::view_aspect_scale(output, options.widescreen != 0), std::max(options.fov, 0)};
 }
 
-/** Turns the display options into a window request from the Resolution row table. */
+/** Turns the display options into a window request from the Resolution row table. VRR swaps with
+ *  VSync, and its Auto cap stays under the refresh so the display follows the picture. */
 sys::Display display_request(sys::Size automatic, const TsOptions &options) {
-    const auto policy =
-        sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync, options.unlock != 0);
     return {sys::display_mode_size(options.resolution, automatic), options.display_mode,
-            policy.vsync};
+            options.sync != MOTECH_SYNC_OFF};
+}
+
+/** See the header: the MoTech cap of the two options. */
+std::optional<uint32_t> frame_cap_mhz(const TsOptions &options, uint32_t display_mhz) {
+    uint32_t cap = 0;
+    if (motech_frame_limit_cap(static_cast<MoTechSyncMode>(options.sync),
+                               frame_limit_of(options.frame_limit), display_mhz,
+                               &cap) != MOTECH_OK) {
+        return std::nullopt;
+    }
+    return cap;
 }
 
 /** Asks the pacer whether this field is shown under the cap the options give. */
-bool FramePacer::due(uint64_t now_ns, const TsOptions &options) {
-    const auto policy =
-        sys::frame_policy(options.cap_policy, options.cap_hz, options.vsync, options.unlock != 0);
-    return pacer.due(now_ns, policy.cap_hz);
+bool FramePacer::due(uint64_t now_ns, const TsOptions &options, uint32_t display_mhz) {
+    return pacer.due(now_ns, frame_cap_mhz(options, display_mhz).value_or(0));
 }
 
 /** Reads the interpolation alpha of the picture being presented. */
@@ -260,7 +266,7 @@ void host_open_display(Session &s, Frame frame) {
     sys::open_window(s.automatic);
 }
 
-/** Applies the resolution, display mode and VSync changes to the window. */
+/** Applies the resolution, display mode and Sync changes to the window. */
 std::string apply_display(const Session &s, const TsOptions &next, const TsOptions &previous) {
     const auto request = display_request(s.automatic, next);
     if (next.resolution != previous.resolution || next.display_mode != previous.display_mode) {
@@ -269,8 +275,8 @@ std::string apply_display(const Session &s, const TsOptions &next, const TsOptio
             return error;
         }
     }
-    if (next.vsync != previous.vsync && !sys::set_vsync(request.vsync)) {
-        return "VSync is unavailable";
+    if (next.sync != previous.sync && !sys::set_vsync(request.vsync)) {
+        return "Sync is unavailable";
     }
     return {};
 }
@@ -278,7 +284,7 @@ std::string apply_display(const Session &s, const TsOptions &next, const TsOptio
 /** Checks and applies the display options of a change, saving the window so it can be undone. */
 std::string host_apply_display(Session &s, const TsOptions &next, const TsOptions &previous) {
     if (next.display_mode != previous.display_mode || next.resolution != previous.resolution ||
-        next.vsync != previous.vsync) {
+        next.sync != previous.sync) {
         sys::save_display();
         s.display_changed = true;
     }
@@ -343,10 +349,6 @@ OverlayView host_overlay_view(const Session &, sys::Size, sys::Size output, Opti
     return {output, ui::family(), cursor};
 }
 
-/** Keeps a whole present period clear of the next tick when VSync holds the present. */
-uint64_t host_idle_guard(const TsOptions &options, int hz) {
-    return options.vsync ? sys::kNsPerSecond / uint64_t(hz) : kIdleGuardNs;
-}
 #else
 /** True on a host that takes a fixed output and reads the pad from the presenter. */
 constexpr bool kNativeHost = true;
@@ -436,10 +438,6 @@ OverlayView host_overlay_view(const Session &, sys::Size frame_size, sys::Size, 
     return {frame_size, MOTECH_PROMPT_PLAYSTATION, std::nullopt};
 }
 
-/** Keeps a fixed margin clear of the next tick, because the swap does not block the guest. */
-uint64_t host_idle_guard(const TsOptions &, int) {
-    return kIdleGuardNs;
-}
 #endif
 
 /** Mounts the memory cards a change asks for and returns the error text when a slot will not open.
@@ -559,31 +557,26 @@ void run_menu(Session &s, Frame frame, OptionsContext current, const ReturnToPar
     s.pacer = {};
 }
 
-/** Keeps the display for the idle presents when unlock is on, and forgets it otherwise. */
-void remember_held(Session &s, Frame frame, const TsOptions &options) {
-    if (options.unlock) {
-        s.held_display = frame.display;
-        s.held_size = frame.size;
-        s.held_at_ns = s.held_slot_ns = sys::monotonic_ns();
-    } else {
-        s.held_size = {};
-    }
+/** Keeps the display for the idle presents. */
+void remember_held(Session &s, Frame frame) {
+    s.held_display = frame.display;
+    s.held_size = frame.size;
+    s.held_at_ns = s.held_slot_ns = sys::monotonic_ns();
 }
 
-/** The guest idle: shows the held frame again at the unlocked rate until the next field. */
+/** The guest idle: shows the held frame again up to the frame cap until the next field. */
 void idle_present(uint64_t until_ns) {
     Session &s = session();
     if (!s.store || menu_open(s) || s.held_size.w <= 0) {
         return;
     }
     const auto &options = s.store->effective();
-    const int hz =
-        sys::unlocked_present_hz(options.unlock != 0, options.cap_policy, options.cap_hz);
-    if (hz <= 0) {
+    const auto cap = frame_cap_mhz(options, sys::display_refresh_mhz());
+    if (!cap) {
         return;
     }
     const uint64_t tick = s.host.version == kPalVersion ? sys::kPalFieldNs : sys::kNtscFieldNs;
-    const sys::IdleSchedule plan{until_ns, s.held_at_ns, tick, hz, host_idle_guard(options, hz)};
+    const sys::IdleSchedule plan{until_ns, s.held_at_ns, tick, *cap, kIdleGuardNs};
     sys::present_between(
         plan, s.held_slot_ns,
         [](uint64_t wake_ns) {
@@ -645,10 +638,16 @@ void present(Frame frame) {
         run_menu(s, frame, current, back);
         return;
     }
-    if (!s.pacer.due(sys::monotonic_ns(), options)) {
+    const uint32_t display_mhz = sys::display_refresh_mhz();
+    if (!s.told_no_cap && s.engine && !frame_cap_mhz(options, display_mhz)) {
+        s.told_no_cap = true;
+        s.engine->print("The display reports no refresh rate, so Auto shows each game frame once. "
+                        "Set Frame Limit to a number for more.");
+    }
+    if (!s.pacer.due(sys::monotonic_ns(), options, display_mhz)) {
         return;
     }
-    remember_held(s, frame, options);
+    remember_held(s, frame);
     host_gameplay_input(s, render_frame(s, frame.display, frame.size, options, nullptr));
 }
 

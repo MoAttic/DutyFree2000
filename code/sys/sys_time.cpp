@@ -29,12 +29,6 @@ uint64_t coarse_sleep_ns(uint64_t wait_ns) {
     return wait_ns > kSleepMinNs ? wait_ns - kSleepMarginNs : 0;
 }
 
-/** See the header: only a fixed cap without unlock holds a cap. */
-FramePolicy frame_policy(int cap_policy, int cap_hz, int vsync, bool unlock) {
-    const bool fixed = cap_policy == static_cast<int>(CapPolicy::Fixed) && cap_hz > 0 && !unlock;
-    return {fixed ? cap_hz : 0, vsync != 0};
-}
-
 /** See the header: the two guest fields map to their exact rates. */
 TickRate tick_rate_for_period(uint64_t period_ns) noexcept {
     if (period_ns == kPalFieldNs) {
@@ -124,30 +118,23 @@ double alpha_within(uint64_t now_ns, uint64_t start_ns, uint64_t length_ns) {
     return now_ns <= start_ns ? 0.0 : double(now_ns - start_ns) / double(length_ns);
 }
 
-/** See the header: zero unless unlock asks for extra presents. */
-int unlocked_present_hz(bool unlock, int cap_policy, int cap_hz) {
-    if (!unlock) {
-        return 0;
-    }
-    if (cap_policy == static_cast<int>(CapPolicy::Fixed) && cap_hz > 0) {
-        if (cap_hz <= kTickRateHz) {
-            return 0;
-        }
-        return cap_hz < kUnlockedMaxHz ? cap_hz : kUnlockedMaxHz;
-    }
-    return kUnlockedMaxHz;
+/** See the header: the period of a cap, rounded up. */
+uint64_t cap_period_ns(uint32_t cap_mhz) {
+    const uint64_t scale = kNsPerSecond * MOTECH_MILLIHERTZ_PER_HERTZ;
+    return (scale + cap_mhz - 1) / cap_mhz;
 }
 
 /** See the header: the next extra present time, or zero when the tick is full. */
 uint64_t next_extra_present_ns(uint64_t tick_start, uint64_t tick_ns, uint64_t last_present_ns,
-                               int present_hz, uint64_t guard_ns) {
-    if (present_hz <= 0 || tick_ns == 0) {
+                               uint32_t cap_mhz, uint64_t guard_ns) {
+    if (cap_mhz == 0 || tick_ns == 0) {
         return 0;
     }
-    const uint64_t period = kNsPerSecond / uint64_t(present_hz);
+    const uint64_t period = cap_period_ns(cap_mhz);
     const uint64_t next = (last_present_ns < tick_start ? tick_start : last_present_ns) + period;
     const uint64_t end = tick_start + tick_ns;
-    return end > guard_ns && next < end - guard_ns ? next : 0;
+    const uint64_t clear = std::max(guard_ns, period);
+    return end > clear && next < end - clear ? next : 0;
 }
 
 /** See the header: the extra presents of one wait, on the cadence of the tick. */
@@ -156,14 +143,14 @@ int present_between(const IdleSchedule &plan, uint64_t &last_ns,
                     const std::function<uint64_t(double)> &draw) {
     int count = 0;
     while (const uint64_t next = next_extra_present_ns(plan.tick_start_ns, plan.tick_ns, last_ns,
-                                                       plan.present_hz, plan.guard_ns)) {
+                                                       plan.cap_mhz, plan.guard_ns)) {
         if (next >= plan.until_ns) {
             break;
         }
         const uint64_t at = wait(next);
         const uint64_t done = draw(alpha_within(at, plan.tick_start_ns, plan.tick_ns));
         ++count;
-        const uint64_t period = kNsPerSecond / uint64_t(plan.present_hz);
+        const uint64_t period = cap_period_ns(plan.cap_mhz);
         last_ns = std::max(next, done > period ? done - period : 0);
         if (done >= plan.until_ns) {
             break;
@@ -187,9 +174,9 @@ uint64_t menu_wait_ns(uint64_t frame_start_ns, uint64_t now_ns, uint64_t period_
 }
 
 /** Starts the cadence over for a new cap so the first field is shown at once. */
-void Pacer::retarget(uint64_t now_ns, int cap_hz) {
-    hz = cap_hz;
-    next_ns = now_ns;
+void Pacer::retarget(uint64_t now_ns, uint32_t cap_mhz) {
+    cap = cap_mhz;
+    grid = {now_ns, true};
     last_ns = 0;
     every = 0;
 }
@@ -216,50 +203,42 @@ int Pacer::whole_fields(uint64_t period) const {
 /** Counts fields so a cap that is a whole number of fields, such as 30 on a 59.94 Hz game, shows
  *  every Nth field. A time grid would drift against the fields and slip a field now and then, which
  *  is a visible hitch. */
-bool Pacer::step_fields(uint64_t now_ns, uint64_t period, int fields) {
+bool Pacer::step_fields(int fields) {
     if (++counted < fields) {
         return false;
     }
     counted = 0;
-    next_ns = now_ns + period;
     return true;
 }
 
-/** Follows the time grid. A field that arrives a little early still takes its slot, so host wakeup
- *  jitter cannot push a frame to the following field and make the cadence stutter. */
-bool Pacer::step_grid(uint64_t now_ns, uint64_t period) {
-    const uint64_t slot_ns = now_ns + period / kEarlySlotDivisor;
-    if (slot_ns < next_ns) {
-        return false;
-    }
-    // Keep the original cadence across late uploads. Consume missed slots at once.
-    next_ns += (1 + (slot_ns - next_ns) / period) * period;
-    return true;
-}
-
-/** See the header: decides per field whether it is shown under a cap. */
-bool Pacer::due(uint64_t now_ns, int cap_hz) {
-    if (cap_hz <= 0) {
-        hz = 0;
+/** See the header: decides per field whether it is shown under a cap. A field that arrives a little
+ *  early still takes its slot, so host wakeup jitter cannot push a picture to the following field.
+ */
+bool Pacer::due(uint64_t now_ns, uint32_t cap_mhz) {
+    if (cap_mhz == 0) {
+        cap = 0;
         return true;
     }
-    cap_hz = std::min(cap_hz, kUnlockedMaxHz);
-    if (hz != cap_hz) {
-        retarget(now_ns, cap_hz);
+    if (cap != cap_mhz) {
+        retarget(now_ns, cap_mhz);
     }
-    const uint64_t period = kNsPerSecond / uint64_t(hz);
+    const uint64_t period = cap_period_ns(cap);
     learn_field(now_ns, period);
     if (field_ns) {
+        // A new field is never a duplicate, so a cap at the field rate or above shows them all.
+        if (double(period) < double(field_ns) * kFieldRatioHigh) {
+            return true;
+        }
         const int fields = whole_fields(period);
         if (fields != every) {
             every = fields;
             counted = fields - 1;
         }
         if (fields) {
-            return step_fields(now_ns, period, fields);
+            return step_fields(fields);
         }
     }
-    return step_grid(now_ns, period);
+    return motech_frame_pacer_admit(&grid, now_ns + period / kEarlySlotDivisor, cap) == 1;
 }
 
 namespace {

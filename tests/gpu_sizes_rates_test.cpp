@@ -46,10 +46,13 @@ constexpr uint64_t kTicks = 60;
 /** The guest fields of the two video standards, as rates the cap options use. */
 constexpr int kNtscCapHz = 60;
 constexpr int kPalCapHz = 50;
-/** The cap options of the rate matrix: odd ones no table lists, then the declared unlocked ones. */
+/** The cap options of the rate matrix: odd ones no table lists, then the declared ones above the
+ * tick rate. */
 constexpr int kOddCapBelow = 37;
 constexpr int kOddCapAbove = 984;
-constexpr int kDeclaredUnlocked[] = {144, sys::kUnlockedMaxHz};
+constexpr int kDeclaredAbove[] = {144, static_cast<int>(MOTECH_FRAME_LIMIT_MAX_HZ)};
+/** The refresh of the modelled display, in millihertz. */
+constexpr uint32_t kDisplayMhz = 60000;
 
 /** The number of GS framebuffer widths that hold a display of w pixels. */
 int fbw_for(int w) {
@@ -304,20 +307,18 @@ struct Counts {
 Counts run_ticks(const TsOptions &options, bool pal, uint64_t ticks) {
     test::FakeGpu fake(kTypicalMaxSide);
     renderer::FramePacer pacer;
-    const int present_hz =
-        sys::unlocked_present_hz(options.unlock != 0, options.cap_policy, options.cap_hz);
+    const uint32_t cap = renderer::frame_cap_mhz(options, kDisplayMhz).value_or(0);
     for (uint64_t tick = 0; tick < ticks; ++tick) {
         const uint64_t start = sys::tick_start_ns(tick, pal);
         const uint64_t length = sys::tick_start_ns(tick + 1, pal) - start;
         sys::gpu_enqueue({});
         (void)sys::gpu_service(fake.api());
-        if (!pacer.due(start, options)) {
+        if (!pacer.due(start, options, kDisplayMhz)) {
             continue;
         }
         sys::gpu_show(fake.api(), {}, {1, 1}, {}, nullptr);
         uint64_t last = start;
-        while (const uint64_t next =
-                   sys::next_extra_present_ns(start, length, last, present_hz, 0)) {
+        while (const uint64_t next = sys::next_extra_present_ns(start, length, last, cap, 0)) {
             (void)sys::gpu_service(fake.api());
             sys::gpu_show(fake.api(), {}, {1, 1}, {}, nullptr);
             last = next;
@@ -331,19 +332,17 @@ uint64_t grid_count(int hz, bool pal, uint64_t ticks) {
     return uint64_t(hz) * sys::tick_start_ns(ticks, pal) / sys::kNsPerSecond;
 }
 
-/** The options of a fixed cap, with or without the unlock. */
-TsOptions fixed_cap(int hz, bool unlock) {
+/** The options of a numeric Frame Limit. */
+TsOptions fixed_cap(int hz) {
     TsOptions options;
-    options.cap_policy = int(sys::CapPolicy::Fixed);
-    options.cap_hz = hz;
-    options.unlock = unlock ? 1 : 0;
+    options.frame_limit = hz;
     return options;
 }
 
 /** A cap under the tick rate shows the grid of its own rate and still replays every list, because
  *  a field the cap skips is replayed all the same. */
 void cap_below_tick_rate() {
-    const Counts odd = run_ticks(fixed_cap(kOddCapBelow, false), false, kTicks);
+    const Counts odd = run_ticks(fixed_cap(kOddCapBelow), false, kTicks);
     const uint64_t want = grid_count(kOddCapBelow, false, kTicks);
     CHECK(odd.lists == kTicks);
     CHECK(odd.shows + 1 >= want && odd.shows <= want + 1);
@@ -351,27 +350,27 @@ void cap_below_tick_rate() {
 
 /** The guest fields themselves show once per tick and replay once per tick. */
 void guest_fields() {
-    const Counts ntsc = run_ticks(fixed_cap(kNtscCapHz, false), false, kTicks);
-    const Counts pal = run_ticks(fixed_cap(kPalCapHz, false), true, kTicks);
+    const Counts ntsc = run_ticks(fixed_cap(kNtscCapHz), false, kTicks);
+    const Counts pal = run_ticks(fixed_cap(kPalCapHz), true, kTicks);
     CHECK(ntsc.shows == kTicks && ntsc.lists == kTicks);
     CHECK(pal.shows == kTicks && pal.lists == kTicks);
 }
 
 /** Presents above the tick rate: every tick shows once at its start and then once per period that
- *  fits inside it, so the count follows the formula of the pacer and never falls under the grid. */
-void unlocked_rates() {
-    for (const int hz : {kOddCapAbove, kDeclaredUnlocked[0], kDeclaredUnlocked[1]}) {
-        const Counts counts = run_ticks(fixed_cap(hz, true), false, kTicks);
-        const uint64_t period = sys::kNsPerSecond / uint64_t(hz);
+ *  ends a period before the next tick, so the count never passes the cap. */
+void rates_above_tick() {
+    for (const int hz : {kOddCapAbove, kDeclaredAbove[0], kDeclaredAbove[1]}) {
+        const Counts counts = run_ticks(fixed_cap(hz), false, kTicks);
+        const uint64_t period = sys::cap_period_ns(uint32_t(hz) * 1000);
         uint64_t want = 0;
         for (uint64_t tick = 0; tick < kTicks; ++tick) {
             const uint64_t length =
                 sys::tick_start_ns(tick + 1, false) - sys::tick_start_ns(tick, false);
-            want += 1 + (length - 1) / period;
+            want += 1 + (length - period - 1) / period;
         }
         CHECK(counts.lists == kTicks);
         CHECK(counts.shows == want);
-        CHECK(counts.shows + 1 >= grid_count(hz, false, kTicks));
+        CHECK(counts.shows <= grid_count(hz, false, kTicks) + 1);
     }
 }
 } // namespace
@@ -388,6 +387,6 @@ int main() {
     huge_sizes_fail_fast();
     cap_below_tick_rate();
     guest_fields();
-    unlocked_rates();
+    rates_above_tick();
     return test_finish();
 }

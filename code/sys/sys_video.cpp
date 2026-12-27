@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "motech/frame_limit.h"
 #include "sys_display_modes.h"
 #include "sys_gpu.h"
 #include "sys_overlay.h"
@@ -7,6 +8,7 @@
 #include "sys_report.h"
 #include <SDL3/SDL_opengl.h>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -372,6 +374,19 @@ Display display() {
             SDL_GetWindowFullscreenMode(g_win) ? kModeFullscreenExclusive : kModeFullscreenDesktop;
     }
     return {size, mode, g_vsync.load(std::memory_order_acquire)};
+}
+
+/** See the header: the current mode of the display that holds the window. */
+uint32_t display_refresh_mhz() {
+    if (!g_win) {
+        return 0;
+    }
+    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_win));
+    if (!mode || mode->refresh_rate <= 0.0F) {
+        return 0;
+    }
+    return static_cast<uint32_t>(
+        std::lround(mode->refresh_rate * float(MOTECH_MILLIHERTZ_PER_HERTZ)));
 }
 
 /** Turns VSync on or off on the thread that holds the context. */

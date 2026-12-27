@@ -75,24 +75,25 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
 
 ## RNG and interpolation milestones
 
-These stand under the Phase 4 tick clock and every replay. Widescreen and the frame limit unlock belong here.
+These stand under the Phase 4 tick clock and every replay. Widescreen and the Frame Limit belong here.
 
 - Milestone A, one seedable random seam. Every draw and reseed of the game generator goes through
   `code/game/g_rng.h`. The cvar `g_rngSeed` pins
   the seed through MoTech, so a run replays the same draws. Done. The promoted dispatch
   (`newrndseed`, `newrnd`, `newrnd2`) calls the seam, proven by `game_native_util_test`. Interpreted guest draws
   stay outside it until promoted.
-- Milestone B, one timing module. Every wait, frame cap, unlock and menu period goes through `code/sys/sys_time.h`.
-  Done: the gameplay cap (`Pacer`), menu period (`menu_wait_ns`), guest idle wait (`sleep_for`), cap and vsync
-  unlock (`frame_policy`) and menu event wait (`menu_event_wait_ms`). `tests/time_test.cpp` uses a fake clock.
-- Milestone C, interpolation with widescreen and unlock. The options Widescreen, Field of View and Unlock Frame Limit
+- Milestone B, one timing module. Every wait, frame cap and menu period goes through `code/sys/sys_time.h`.
+  Done: the gameplay cap (`Pacer`), menu period (`menu_wait_ns`), guest idle wait (`sleep_for`), the cap
+  period (`cap_period_ns`) and menu event wait (`menu_event_wait_ms`). `tests/time_test.cpp` uses a fake clock.
+- Milestone C, interpolation with widescreen and the Frame Limit. The options Widescreen, Field of View and Frame Limit
   apply on desktop and native hosts. Built so far:
   - Hor plus: `dfs_matrixPerspective` widens the horizontal axis by the output aspect over 4 by 3 (16 by 9 up to 32 by
     9) and keeps the vertical field. The host passes it through `dfs_viewSet`. The next player matrix multiply widens
     `tanX` to match, so culling follows the picture. A set Field of View replaces `tanY` and `tanX`. `view_test`.
   - Tick grid: `sys_time` holds the exact tick starts and alpha. `code/sys/sys_interp.h` blends camera and transform
-    poses with a teleport snap guard. `tests/interp_test.cpp` and `tests/unlock_test.cpp` prove the math and pacing.
-  - Unlock: the host presents the held frame again above 60 Hz while the guest idles. It ends before the next tick.
+    poses with a teleport snap guard. `tests/interp_test.cpp` and `tests/frame_limit_test.cpp` prove the math and pacing.
+  - Frame Limit: the host presents the held frame again up to the cap while the guest idles. It ends one cap period
+    before the next tick, so the picture never exceeds the cap.
   - Open: guest records still draw the guest way until each record type feeds `submit_mesh` from interpolated poses.
 
 - First light sits in Phase 1: the disc boots over PS2 shims, draws a picture and takes input.

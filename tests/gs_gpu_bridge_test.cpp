@@ -22,6 +22,8 @@ using namespace dfs;
 using namespace dfs::renderer;
 
 namespace {
+/** The cap at or under which a run shows one picture per tick, in Hz. */
+constexpr int kTickRateHz = 60;
 /** Counts the heap allocations of the thread while a count is open. */
 thread_local bool g_counting = false;
 uint64_t g_allocations = 0;
@@ -843,15 +845,15 @@ void coalesced_calls() {
                 append_run(recorded, fake);
                 CHECK(recorded.size() == sent.size() && sys::gpu_call_count(recorded) == calls);
                 const uint64_t start = uint64_t(tick) * sys::kNtscFieldNs;
-                if (hz <= sys::kTickRateHz) {
-                    if (pacer.due(start, hz)) {
+                if (hz <= kTickRateHz) {
+                    if (pacer.due(start, uint32_t(hz) * 1000)) {
                         sys::gpu_show(fake.api(), out, size, {}, nullptr);
                     }
                     continue;
                 }
                 uint64_t last = start;
-                while (const uint64_t next =
-                           sys::next_extra_present_ns(start, sys::kNtscFieldNs, last, hz, 0)) {
+                while (const uint64_t next = sys::next_extra_present_ns(
+                           start, sys::kNtscFieldNs, last, uint32_t(hz) * 1000, 0)) {
                     last = next;
                     sys::gpu_show(fake.api(), out, size, {}, nullptr);
                 }
@@ -893,15 +895,15 @@ void rates() {
             const uint64_t start = uint64_t(tick) * sys::kNtscFieldNs;
             gs_gpu_draw(sprite(t, 1, 1, 9, 9, plain()));
             const sys::GpuDisplay out = show_field(t, 640, 448);
-            if (hz > sys::kTickRateHz) {
+            if (hz > kTickRateHz) {
                 uint64_t last = start;
                 for (shows += 1; uint64_t next = sys::next_extra_present_ns(
-                                     start, sys::kNtscFieldNs, last, hz, 0);
+                                     start, sys::kNtscFieldNs, last, uint32_t(hz) * 1000, 0);
                      ++shows) {
                     last = next;
                     sys::gpu_show(fake.api(), out, {640, 448}, {}, nullptr);
                 }
-            } else if (pacer.due(start, hz)) {
+            } else if (pacer.due(start, uint32_t(hz) * 1000)) {
                 ++shows;
                 sys::gpu_show(fake.api(), out, {640, 448}, {}, nullptr);
             }
@@ -909,9 +911,8 @@ void rates() {
         const double expected = std::floor(double(hz) * kTicks * double(sys::kNtscFieldNs) / 1e9);
         CHECK(fake.replays() == size_t(kTicks));
         CHECK(std::fabs(double(shows) - expected) <=
-              double(kTicks) * (hz > sys::kTickRateHz ? 1 : 0) + 1);
-        CHECK(hz > sys::kTickRateHz ? fake.shows().size() >= size_t(kTicks)
-                                    : shows <= size_t(kTicks));
+              double(kTicks) * (hz > kTickRateHz ? 1 : 0) + 1);
+        CHECK(hz > kTickRateHz ? fake.shows().size() >= size_t(kTicks) : shows <= size_t(kTicks));
     }
 }
 
@@ -1109,15 +1110,17 @@ void play_field(const Scene &scene, const Steady &c, int field, sys::Pacer &pace
                             scene.width,    scene.height,   true, field & 1};
     CHECK(gs_gpu_present(display, out));
     const sys::Size output{c.width, c.height};
-    if (c.hz <= sys::kTickRateHz) {
-        if (pacer.due(start, c.hz)) {
+    if (c.hz <= kTickRateHz) {
+        if (pacer.due(start, uint32_t(c.hz) * 1000)) {
             sys::gpu_show(g_uncounted, out, output, {}, nullptr);
         }
         return;
     }
     uint64_t last = start;
-    for (uint64_t next = sys::next_extra_present_ns(start, sys::kNtscFieldNs, last, c.hz, 0); next;
-         next = sys::next_extra_present_ns(start, sys::kNtscFieldNs, last, c.hz, 0)) {
+    for (uint64_t next =
+             sys::next_extra_present_ns(start, sys::kNtscFieldNs, last, uint32_t(c.hz) * 1000, 0);
+         next; next = sys::next_extra_present_ns(start, sys::kNtscFieldNs, last,
+                                                 uint32_t(c.hz) * 1000, 0)) {
         last = next;
         sys::gpu_show(g_uncounted, out, output, {}, nullptr);
     }

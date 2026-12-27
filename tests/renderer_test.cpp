@@ -69,7 +69,7 @@ static int test_main() {
     assert(!plan.linear && plan.brightness == 255);
     options.resolution = 3;
     options.display_mode = 2;
-    options.vsync = 1;
+    options.sync = MOTECH_SYNC_VSYNC;
     display = display_request(source, options);
     assert(display.size.w == 1920 && display.size.h == 1080 && display.mode == 2 && display.vsync);
     options.widescreen = 1;

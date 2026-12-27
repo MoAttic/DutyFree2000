@@ -57,8 +57,8 @@ enum Mode { Auto, Hz30, Hz60, Hz120, Unlocked };
 
 TsOptions options_for(Mode mode) {
     TsOptions options;
-    options.cap_policy = mode == Auto ? 0 : mode == Unlocked ? 2 : 1;
-    options.cap_hz = mode == Hz30 ? 30 : mode == Hz60 ? 60 : 120;
+    const int caps[] = {kFrameLimitAuto, 30, 60, 120, kFrameLimitUnlimited};
+    options.frame_limit = caps[mode];
     return options;
 }
 
@@ -94,7 +94,7 @@ Run drive(Mode mode, uint64_t duration_ns, uint64_t stall_at = 0, uint64_t stall
                 run.vblank_gaps.push_back(now - last_vblank);
             last_vblank = now;
         }
-        if (owed && pacer.due(now, options)) {
+        if (owed && pacer.due(now, options, 60000)) {
             ++run.presents;
             if (last_present)
                 run.present_gaps.push_back(now - last_present);

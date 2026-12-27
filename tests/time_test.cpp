@@ -82,36 +82,22 @@ void a_menu_frame_waits_out_its_period() {
 void no_cap_shows_every_field() {
     Pacer none;
     for (uint64_t i = 0; i < 100; ++i)
-        assert(none.due(i * kNtscFieldNs, 0) && none.due(i * kNtscFieldNs, -5));
+        assert(none.due(i * kNtscFieldNs, 0) && none.due(i * kNtscFieldNs, 0));
 }
 
 void half_the_field_rate_shows_every_other_field() {
     Pacer half;
     int shown = 0;
     for (uint64_t i = 0; i < 600; ++i)
-        shown += half.due(i * kNtscFieldNs, 30);
+        shown += half.due(i * kNtscFieldNs, 30000);
     assert(shown >= 297 && shown <= 303);
 }
 
 void a_new_cap_restarts_the_cadence() {
     Pacer change;
-    assert(change.due(0, 30));
-    assert(change.due(1, 45));
+    assert(change.due(0, 30000));
+    assert(change.due(1, 45000));
     assert(change.due(2, 0));
-}
-
-void only_a_fixed_cap_holds_a_rate() {
-    for (int hz : {-1, 0, 30, 240}) {
-        assert(frame_policy(int(CapPolicy::Auto), hz, 1).cap_hz == 0);
-        assert(frame_policy(int(CapPolicy::Max), hz, 0).cap_hz == 0);
-        assert(frame_policy(int(CapPolicy::Fixed), hz, 0).cap_hz == (hz > 0 ? hz : 0));
-    }
-    assert(frame_policy(99, 60, 1).cap_hz == 0);
-}
-
-void the_policy_keeps_the_vsync_choice() {
-    assert(frame_policy(int(CapPolicy::Fixed), 30, 7).vsync);
-    assert(!frame_policy(int(CapPolicy::Fixed), 30, 0).vsync);
 }
 
 /** Rates the game never used: fields at 984 Hz held to 37 Hz show about 37 in one second. */
@@ -121,7 +107,7 @@ void odd_rates_show_the_lower_of_field_and_cap() {
         Pacer odd;
         int shown = 0;
         for (int i = 0; i < field_hz; ++i)
-            shown += odd.due(uint64_t(i) * period, cap_hz);
+            shown += odd.due(uint64_t(i) * period, uint32_t(cap_hz) * 1000);
         const int expected = cap_hz < field_hz ? cap_hz : field_hz;
         assert(shown >= expected - 2 && shown <= expected + 2);
     }
@@ -152,8 +138,6 @@ int main() {
     no_cap_shows_every_field();
     half_the_field_rate_shows_every_other_field();
     a_new_cap_restarts_the_cadence();
-    only_a_fixed_cap_holds_a_rate();
-    the_policy_keeps_the_vsync_choice();
     odd_rates_show_the_lower_of_field_and_cap();
     a_menu_frame_keeps_an_odd_period_exactly();
     an_idle_menu_wakes_once_a_field();
