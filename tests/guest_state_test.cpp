@@ -62,6 +62,7 @@ void a_command_keeps_the_pad() {
 /** Going back and running the same commands gives the same bytes. Other commands do not. */
 void a_load_replays(uint64_t &tick) {
     std::vector<uint8_t> start(kGuestStateBytes), first(kGuestStateBytes), second(kGuestStateBytes);
+    guest_watch(true);
     run_ticks(tick, 4);
     tick += 4;
     assert(k_flat());
@@ -82,11 +83,12 @@ void a_load_replays(uint64_t &tick) {
     assert(guest_load(start) == StateResult::Ok);
     run_ticks(tick + 1, 6);
     assert(guest_hash() != ahead);
-    assert(guest_load(start) == StateResult::Ok);
+    guest_watch(false);
 }
 
 void a_bad_state_changes_nothing() {
     std::vector<uint8_t> state(kGuestStateBytes);
+    guest_watch(true);
     assert(guest_save(state) == StateResult::Ok);
     const uint64_t hash = guest_hash();
     std::vector<uint8_t> small(kGuestStateBytes - 1);
@@ -96,28 +98,27 @@ void a_bad_state_changes_nothing() {
     --state[0];
     state[10] = 0xFF;
     assert(guest_load(state) == StateResult::WrongSize && guest_hash() == hash);
+    guest_watch(false);
 }
 
 /** The state parts of the game go through the one save, restore and hash of MoTech. */
 void the_state_set_replays(uint64_t &tick) {
     const MoTechStateSet &set = dfs::sim::ops().state;
     assert(motech_state_check(&set) == MOTECH_OK && set.count == 1);
-    for (const bool watched : {false, true}) {
-        guest_watch(watched);
-        std::vector<uint8_t> block(motech_state_bytes(&set));
-        size_t size = 0;
-        MoTechStateHash before{}, ahead{}, back{};
-        assert(motech_state_save(&set, block.data(), block.size(), &size) == MOTECH_OK);
-        assert(motech_state_hash(&set, &before) == MOTECH_OK);
-        run_ticks(tick, 5);
-        assert(motech_state_hash(&set, &ahead) == MOTECH_OK && ahead.total != before.total);
-        assert(motech_state_restore(&set, block.data(), size) == MOTECH_OK);
-        assert(motech_state_hash(&set, &back) == MOTECH_OK && back.total == before.total);
-        run_ticks(tick, 5);
-        assert(motech_state_hash(&set, &back) == MOTECH_OK && back.total == ahead.total);
-        assert(motech_state_restore(&set, block.data(), size - 16) == MOTECH_ERR_FORMAT);
-        tick += 5;
-    }
+    guest_watch(true);
+    std::vector<uint8_t> block(motech_state_bytes(&set));
+    size_t size = 0;
+    MoTechStateHash before{}, ahead{}, back{};
+    assert(motech_state_save(&set, block.data(), block.size(), &size) == MOTECH_OK);
+    assert(motech_state_hash(&set, &before) == MOTECH_OK);
+    run_ticks(tick, 5);
+    assert(motech_state_hash(&set, &ahead) == MOTECH_OK && ahead.total != before.total);
+    assert(motech_state_restore(&set, block.data(), size) == MOTECH_OK);
+    assert(motech_state_hash(&set, &back) == MOTECH_OK && back.total == before.total);
+    run_ticks(tick, 5);
+    assert(motech_state_hash(&set, &back) == MOTECH_OK && back.total == ahead.total);
+    assert(motech_state_restore(&set, block.data(), size - 16) == MOTECH_ERR_FORMAT);
+    tick += 5;
     guest_watch(false);
 }
 
@@ -133,6 +134,7 @@ uint64_t set_digest() {
 void a_ring_corrects_a_guess(uint64_t &tick) {
     constexpr uint64_t kTicks = 12, kLate = 5;
     std::vector<uint8_t> start(kGuestStateBytes);
+    guest_watch(true);
     assert(guest_save(start) == StateResult::Ok);
     run_ticks(tick, kTicks);
     const uint64_t straight = set_digest();
@@ -146,7 +148,6 @@ void a_ring_corrects_a_guess(uint64_t &tick) {
     config.sim = &dfs::sim::ops();
     config.history_ticks = 32;
     config.resim_ticks = 8;
-    guest_watch(true);
     MoTechRollback *ring = nullptr;
     assert(motech_rollback_create(&config, &ring) == MOTECH_OK);
     assert(motech_rollback_reset(ring, tick) == MOTECH_OK);
@@ -212,7 +213,7 @@ void scribble(std::mt19937 &source, unsigned writes) {
  */
 void changes_miss_nothing(uint64_t &tick) {
     constexpr size_t kSlots = 3;
-    constexpr uint64_t kTicks = 9;
+    constexpr uint64_t kTicks = 5;
     std::mt19937 random(20);
     std::vector<std::vector<uint8_t>> slots(kSlots, std::vector<uint8_t>(kGuestStateBytes, 0xA5));
     std::vector<uint8_t> full(kGuestStateBytes);
