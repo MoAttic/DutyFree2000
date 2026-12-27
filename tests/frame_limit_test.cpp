@@ -78,8 +78,7 @@ uint32_t cap_of(const TsOptions &options, uint32_t display_mhz) {
 
 /** Auto follows the display, and no picture comes sooner than one refresh after the last. */
 void auto_display_cap() {
-    const TsOptions options;
-    CHECK(options.frame_limit == kFrameLimitAuto);
+    const TsOptions options = limited(kFrameLimitAuto);
     CHECK(cap_of(options, k60) == k60);
     CHECK(cap_of(options, 143998) == 143998);
     CHECK(cap_of(limited(kFrameLimitAuto, MOTECH_SYNC_VSYNC), k60) == k60);
@@ -114,15 +113,13 @@ void fixed_up_to_2000() {
     CHECK(half >= 299 && half <= 301);
 }
 
-/** Unlimited is uncapped up to the engine ceiling, and only a player who picks it gets it. */
-void unlimited_opt_in() {
+/** The default is Unlimited: uncapped up to the engine ceiling on any display. */
+void unlimited_by_default() {
     const TsOptions defaults;
-    CHECK(defaults.frame_limit != kFrameLimitUnlimited);
-    CHECK(run(defaults, k60).count == kTicks);
-    const TsOptions opted = limited(kFrameLimitUnlimited);
-    CHECK(cap_of(opted, k60) == 2000000);
-    CHECK(cap_of(opted, 0) == 2000000);
-    CHECK(run(opted, k60).count == kPerTickAtCeiling * kTicks);
+    CHECK(defaults.frame_limit == kFrameLimitUnlimited);
+    CHECK(cap_of(defaults, k60) == 2000000);
+    CHECK(cap_of(defaults, 0) == 2000000);
+    CHECK(run(defaults, k60).count == kPerTickAtCeiling * kTicks);
 }
 
 /** The two MoTech rows are the only pacing settings. */
@@ -232,7 +229,7 @@ int main() {
     test_begin();
     auto_display_cap();
     fixed_up_to_2000();
-    unlimited_opt_in();
+    unlimited_by_default();
     one_setting_each();
     acceptance();
     view_request();

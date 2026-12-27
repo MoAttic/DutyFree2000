@@ -109,7 +109,7 @@ static const std::vector<OptionsField> &video_fields() {
          MOTECH_CVAR_R_FRAMELIMIT,
          MOTECH_FRAME_LIMIT_ROW_LABEL,
          &TsOptions::frame_limit,
-         kFrameLimitAuto,
+         kFrameLimitUnlimited,
          kFrameLimitAuto,
          kFrameLimitUnlimited,
          0,

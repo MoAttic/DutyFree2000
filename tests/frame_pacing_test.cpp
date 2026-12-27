@@ -8,6 +8,7 @@ static int test_main() {
     dfs::renderer::FramePacer pacer;
     TsOptions options;
     // Auto on a display that reports no refresh rate skips no field.
+    options.frame_limit = kFrameLimitAuto;
     assert(pacer.due(0, options, 0) && pacer.due(0, options, 0));
     options.frame_limit = 60;
     constexpr uint64_t tick = 16683333; // NTSC field period in the guest kernel.

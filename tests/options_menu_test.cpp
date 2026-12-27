@@ -361,7 +361,7 @@ static void frame_limit_and_sync_rows() {
     enter(menu, 0);
     const auto rows = menu.rows();
     assert(rows[3].label == "Sync" && rows[3].value == "Off");
-    assert(rows[4].label == "Frame Limit" && rows[4].value == "Auto" && rows[4].enabled);
+    assert(rows[4].label == "Frame Limit" && rows[4].value == "Unlimited" && rows[4].enabled);
     assert(rows[5].label == "Brightness");
     menu.focus(3);
     menu.step(OptionsKey::Right);
@@ -411,19 +411,22 @@ static void render_scale_row() {
     assert(settings.value.render_scale == field->max);
 }
 
-// The Frame Limit row steps from Auto through the numeric caps to Unlimited and wraps at both ends.
+// The Frame Limit row starts at Unlimited, steps from Auto through the numeric caps and wraps at both
+// ends.
 static void frame_limit_row() {
     Fake settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
     enter(menu, 0);
     menu.focus(4);
-    const std::vector<std::string> labels = {"60 Hz",   "120 Hz",  "144 Hz",    "240 Hz", "500 Hz",
-                                             "1000 Hz", "2000 Hz", "Unlimited", "Auto"};
+    const std::vector<std::string> labels = {"Auto",   "60 Hz",   "120 Hz",  "144 Hz",   "240 Hz",
+                                             "500 Hz", "1000 Hz", "2000 Hz", "Unlimited"};
     for (const auto &label : labels) {
         menu.step(OptionsKey::Right);
         assert(menu.rows()[4].value == label);
     }
+    menu.step(OptionsKey::Right);
+    assert(settings.value.frame_limit == kFrameLimitAuto);
     menu.step(OptionsKey::Left);
     assert(settings.value.frame_limit == kFrameLimitUnlimited);
     // A cap the settings file holds and the menu does not list steps to its neighbours.
@@ -520,7 +523,7 @@ int main() {
 
     TsOptions runtime;
     const TsOptions defaults;
-    assert(defaults.display_mode == 0 && defaults.frame_limit == kFrameLimitAuto &&
+    assert(defaults.display_mode == 0 && defaults.frame_limit == kFrameLimitUnlimited &&
            defaults.sync == MOTECH_SYNC_OFF &&
            defaults.render_scale == dfs::sys::kRenderScaleAutomatic);
     assert(defaults.memory_card_1 && !defaults.memory_card_2 && !defaults.cheats);
