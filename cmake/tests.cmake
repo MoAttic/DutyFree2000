@@ -28,27 +28,57 @@ dfs_tool_test(recomp)
 dfs_tool_test(ui_extract)
 dfs_tool_test(vu1_gen)
 dfs_tool_test(setup_version "${CMAKE_CURRENT_SOURCE_DIR}")
+# The release tooling and the package files, with the release folder held in memory.
 dfs_tool_test(installer "${CMAKE_CURRENT_SOURCE_DIR}")
-# The installer test configures a second project, which links this build's shimmy library. That
-# library may hold ThinLTO bitcode or sanitizer calls, so the project takes this build's compilers and
-# linker flags.
-target_compile_definitions(installer_test PRIVATE DF_SHIMMY_DIR="${DF_SHIMMY_DIR}" DF_SHIMMY_LIB="$<TARGET_FILE:df_shimmy>"
-  DF_C_COMPILER="${CMAKE_C_COMPILER}" DF_CXX_COMPILER="${CMAKE_CXX_COMPILER}"
-  DF_EXE_LINKER_FLAGS="${CMAKE_EXE_LINKER_FLAGS}")
+target_sources(installer_test PRIVATE tests/fakes/fake_host.cpp)
 target_link_libraries(installer_test PRIVATE df_shimmy)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # The child of the process runner is faked at the system calls.
+  target_compile_definitions(installer_test PRIVATE DF_WRAP_PROCESS)
+  target_link_options(installer_test PRIVATE
+    -Wl,--wrap=fork,--wrap=waitpid,--wrap=poll,--wrap=__poll_chk,--wrap=read)
+endif()
+
+# Editions whose program is their own key, for the tests of the setup and of the standalone game.
+set(_df_synth_dir "${CMAKE_CURRENT_BINARY_DIR}/synthetic-standalone")
+file(MAKE_DIRECTORY "${_df_synth_dir}")
+string(SHA256 _df_sha_us20 "us-2.0")
+string(SHA256 _df_sha_us11 "us-1.1")
+string(SHA256 _df_sha_eu "eu")
+file(CONFIGURE OUTPUT "${_df_synth_dir}/editions.inc" CONTENT
+  "{\"us-2.0\", \"${_df_sha_us20}\", \"SLUS_200.90\"},\n{\"us-1.1\", \"${_df_sha_us11}\", \"SLUS_200.90\"},\n{\"eu\", \"${_df_sha_eu}\", \"SLES_500.78\"},\n")
+file(CONFIGURE OUTPUT "${_df_synth_dir}/versions.inc" CONTENT
+  "{\"us-2.0\", \"SLUS_200.90\", 6, \"${_df_sha_us20}\", \"{\\\"version\\\":\\\"us-2.0\\\"}\\n\", \"TimeSplitters (USA) (v2.00)\"},\n{\"us-1.1\", \"SLUS_200.90\", 6, \"${_df_sha_us11}\", \"{\\\"version\\\":\\\"us-1.1\\\"}\\n\", \"TimeSplitters (USA) (v1.10)\"},\n{\"eu\", \"SLES_500.78\", 2, \"${_df_sha_eu}\", \"{\\\"version\\\":\\\"eu\\\"}\\n\", \"TimeSplitters (Europe)\"},\n")
+file(CONFIGURE OUTPUT "${_df_synth_dir}/assets.inc" CONTENT
+  "constexpr unsigned char kReadmeBytes[]{'R'}, kLicenseBytes[]{'L'}, kNoticeBytes[]{'n'};\n")
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   dfs_tool_test(gate_order "${CMAKE_CURRENT_SOURCE_DIR}")
-  dfs_tool_test(packaging "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
-  target_link_libraries(packaging_test PRIVATE df_shimmy)
-  target_compile_definitions(packaging_test PRIVATE
-    DF_PACKAGE_SLUG="${dfs_package}"
-    DF_STREAMING_APPS_DIR="${_df_streaming_apps_dir}")
-  add_dependencies(packaging_test dutyfree2000_launcher)
-  if(TARGET dfs_standalone AND TARGET dutyfree2000)
-    add_dependencies(packaging_test dutyfree2000)
-    target_compile_definitions(packaging_test PRIVATE DF_HAS_STANDALONE_DEB=1)
-  endif()
+  # The launcher runs inside the test, against a fake host and a fake exec.
+  dfs_tool_test(packaging "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_sources(packaging_test PRIVATE packaging/linux/launch.cpp tests/fakes/fake_host.cpp)
+  target_include_directories(packaging_test PRIVATE packaging/linux)
+  set_source_files_properties(packaging/linux/launch.cpp TARGET_DIRECTORY packaging_test
+    PROPERTIES COMPILE_DEFINITIONS "main=launcher_main;DF_PACKAGE_SLUG=\"dutyfree2000\"")
+
+  # The native setup: its own sources, a fake host and a fake Shimmy.
+  add_executable(native_setup_test tests/native_setup_test.cpp tests/fakes/fake_host.cpp
+    packaging/native/install.cpp packaging/native/setup.cpp packaging/linux/runtime.cpp
+    packaging/windows/runtime.cpp code/qcommon/com_sha256.c)
+  dfs_house(native_setup_test)
+  target_compile_options(native_setup_test PRIVATE -UNDEBUG)
+  target_include_directories(native_setup_test BEFORE PRIVATE "${_df_synth_dir}")
+  target_include_directories(native_setup_test PRIVATE code packaging/native "${DF_SHIMMY_DIR}/include")
+  target_compile_definitions(native_setup_test PRIVATE
+    DF_GUI_INSTALLER DF_SHIMMY_BUNDLE DF_INSTALLER_VERSION="0.1.0-beta.2")
+  set_source_files_properties(packaging/native/setup.cpp TARGET_DIRECTORY native_setup_test
+    PROPERTIES COMPILE_DEFINITIONS main=setup_main)
+  # Both runtimes define the one install step, so the Windows one takes its own name here.
+  set_source_files_properties(packaging/windows/runtime.cpp TARGET_DIRECTORY native_setup_test
+    PROPERTIES COMPILE_DEFINITIONS install_runtime=install_windows_runtime)
+  df_pack_schema(native_setup_test)
+  target_link_libraries(native_setup_test PRIVATE df_chd_codecs ZLIB::ZLIB)
+  add_test(NAME native_setup COMMAND native_setup_test)
 endif()
 
 foreach(test IN ITEMS audio_lifecycle audio_clock core core_files game_api game_promote client ui_assets renderer renderer_native native_ui frame_pacing present time game_rng view interp frame_limit ps2_float capture_cadence)
@@ -362,41 +392,20 @@ if(TARGET dfs_standalone)
   # It holds a real time budget, so it needs the machine to itself.
   set_tests_properties(guest_rollback_heavy PROPERTIES RUN_SERIAL TRUE)
   if(NOT ANDROID)
-    add_executable(standalone_launch_test tests/standalone_launch_test.cpp)
-    target_link_libraries(standalone_launch_test PRIVATE dfs_standalone df_tools df_shimmy)
-    target_compile_options(standalone_launch_test PRIVATE -UNDEBUG)
-    dfs_house(standalone_launch_test)
-    add_dependencies(standalone_launch_test dutyfree2000)
-    add_test(NAME standalone_launch COMMAND standalone_launch_test
-             $<TARGET_FILE:dutyfree2000> "${CMAKE_CURRENT_BINARY_DIR}")
-
-    set(_df_synth_dir "${CMAKE_CURRENT_BINARY_DIR}/synthetic-standalone")
-    file(MAKE_DIRECTORY "${_df_synth_dir}")
-    string(SHA256 _df_sha_us20 "us-2.0")
-    string(SHA256 _df_sha_us11 "us-1.1")
-    string(SHA256 _df_sha_eu "eu")
-    file(CONFIGURE OUTPUT "${_df_synth_dir}/editions.inc" CONTENT
-      "{\"us-2.0\", \"${_df_sha_us20}\", \"SLUS_200.90\"},\n{\"us-1.1\", \"${_df_sha_us11}\", \"SLUS_200.90\"},\n{\"eu\", \"${_df_sha_eu}\", \"SLES_500.78\"},\n")
-    file(CONFIGURE OUTPUT "${_df_synth_dir}/versions.inc" CONTENT
-      "{\"us-2.0\", \"SLUS_200.90\", 6, \"${_df_sha_us20}\", \"{\\\"version\\\":\\\"us-2.0\\\"}\\n\", \"TimeSplitters (USA) (v2.00)\"},\n{\"us-1.1\", \"SLUS_200.90\", 6, \"${_df_sha_us11}\", \"{\\\"version\\\":\\\"us-1.1\\\"}\\n\", \"TimeSplitters (USA) (v1.10)\"},\n{\"eu\", \"SLES_500.78\", 2, \"${_df_sha_eu}\", \"{\\\"version\\\":\\\"eu\\\"}\\n\", \"TimeSplitters (Europe)\"},\n")
-    add_executable(standalone_extract_test
-      tests/standalone_extract_test.cpp
-      shim/boot/standalone.cpp
-      code/game/g_r5900_interp.cpp
-      packaging/native/install.cpp)
-    target_include_directories(standalone_extract_test BEFORE PRIVATE "${_df_synth_dir}")
-    target_include_directories(standalone_extract_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" packaging/native)
-    target_compile_definitions(standalone_extract_test PRIVATE
-      DF_EXTRACTOR_ONLY
-      DF_HAS_EMBEDDED_ICONS=1
-      DF_PACKAGE_SLUG="timesplitters"
-      DF_APP_VERSION="${DF_APP_VERSION}")
-    target_compile_options(standalone_extract_test PRIVATE -UNDEBUG -ffp-contract=off)
-    df_pack_schema(standalone_extract_test)
-    target_link_libraries(standalone_extract_test PRIVATE
-      dfs_shim df_elf df_chd_codecs df_shimmy df_tools ZLIB::ZLIB)
-    dfs_house(standalone_extract_test)
-    add_test(NAME standalone_extract COMMAND standalone_extract_test "${CMAKE_CURRENT_BINARY_DIR}")
+    foreach(name IN ITEMS standalone_launch standalone_extract)
+      add_executable(${name}_test tests/${name}_test.cpp tests/fakes/fake_host.cpp
+        shim/boot/standalone.cpp)
+      dfs_house(${name}_test)
+      target_compile_options(${name}_test PRIVATE -UNDEBUG)
+      target_include_directories(${name}_test BEFORE PRIVATE "${_df_synth_dir}")
+      target_include_directories(${name}_test PRIVATE tests code shim shim/boot packaging/native
+        "${CMAKE_CURRENT_BINARY_DIR}" "${DF_SHIMMY_DIR}/include")
+      target_compile_definitions(${name}_test PRIVATE DF_HAS_EMBEDDED_ICONS=1
+        DF_PACKAGE_SLUG="timesplitters" DF_APP_VERSION="${DF_APP_VERSION}")
+      df_pack_schema(${name}_test)
+      target_link_libraries(${name}_test PRIVATE motech_core)
+      add_test(NAME ${name} COMMAND ${name}_test)
+    endforeach()
   endif()
 endif()
 
@@ -405,7 +414,7 @@ endif()
 # child process or the real binary, carries the label harness and stays out of the unit gate.
 set(dfs_harness_tests
   check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
-  generated_branch installer packaging standalone_launch standalone_extract frame_timing
+  generated_branch frame_timing
   core_files diagnostics audio_path mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
   window_input r5900_interp guest_state guest_rollback bodies demo
   disc_run)
@@ -414,7 +423,7 @@ get_directory_property(dfs_all_tests TESTS)
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
 set(dfs_without_fake_diagnostics
   diagnostics frame_timing repo_hygiene check_promoted port promoted_manifest recomp ui_extract
-  vu1_gen setup_version installer packaging standalone_launch
+  vu1_gen setup_version installer packaging native_setup standalone_launch standalone_extract
   disc_run)
 set(dfs_faked_targets)
 foreach(test IN LISTS dfs_all_tests)

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "df_recomp.h"
 #include <algorithm>
+#include <array>
 #include <cassert>
-#include <fstream>
+#include <cstdint>
+#include <string>
+#include <vector>
 #include <zlib.h>
 
 namespace fixture {
@@ -30,14 +32,54 @@ inline Bytes deflateRaw(const Bytes &data) {
     return out;
 }
 
-inline Bytes lzmaRaw(const Bytes &data, const std::filesystem::path &dir) {
-    // Independent test encoder only. No compression tools run during installation.
-    std::ofstream(dir / "channel", std::ios::binary)
-        .write(reinterpret_cast<const char *>(data.data()), data.size());
-    auto result = df::run_process(
-        {"xz", "--format=raw", "--lzma1=lc=3,lp=0,pb=2,dict=64KiB", "-c", "channel"}, dir);
-    assert(result.exit_code == 0);
-    return {result.stdout_data.begin(), result.stdout_data.end()};
+// Independent test encoder only: LZMA1 with lc=3, lp=0, pb=2 that writes every byte as a literal.
+inline Bytes lzmaRaw(const Bytes &data) {
+    std::array<uint16_t, 4> isMatch{};
+    std::vector<uint16_t> literals(0x300 * 8, 1024);
+    isMatch.fill(1024);
+    Bytes out;
+    uint64_t low = 0, pending = 1;
+    uint32_t range = 0xffffffff;
+    uint8_t cache = 0;
+    auto shift = [&] {
+        if (static_cast<uint32_t>(low) < 0xff000000u || (low >> 32)) {
+            uint8_t next = cache;
+            do {
+                out.push_back(static_cast<uint8_t>(next + (low >> 32)));
+                next = 0xff;
+            } while (--pending);
+            cache = static_cast<uint8_t>(low >> 24);
+        }
+        ++pending;
+        low = (low & 0x00ffffff) << 8;
+    };
+    auto bit = [&](uint16_t &probability, unsigned value) {
+        const uint32_t bound = (range >> 11) * probability;
+        if (value) {
+            low += bound;
+            range -= bound;
+            probability -= probability >> 5;
+        } else {
+            range = bound;
+            probability += (2048 - probability) >> 5;
+        }
+        for (; range < (1u << 24); range <<= 8)
+            shift();
+    };
+    unsigned previous = 0;
+    for (size_t at = 0; at < data.size(); ++at) {
+        bit(isMatch[at & 3], 0);
+        uint16_t *context = &literals[0x300 * (previous >> 5)];
+        for (unsigned symbol = 1, i = 8; i-- > 0;) {
+            const unsigned value = (data[at] >> i) & 1;
+            bit(context[symbol], value);
+            symbol = symbol * 2 + value;
+        }
+        previous = data[at];
+    }
+    for (int i = 0; i < 5; ++i)
+        shift();
+    return out;
 }
 
 inline unsigned crc16(const Bytes &bytes) {
@@ -52,7 +94,7 @@ inline unsigned crc16(const Bytes &bytes) {
 
 enum class Format { V4Raw, V4Zlib, V5Raw, Cdzl, Cdlz };
 
-inline Bytes image(const Bytes &disc, Format format, const std::filesystem::path &work) {
+inline Bytes image(const Bytes &disc, Format format) {
     constexpr unsigned frames = 4, size = 2448 * frames, count = 6;
     bool v4 = format == Format::V4Raw || format == Format::V4Zlib;
     bool cd = format == Format::Cdzl || format == Format::Cdlz;
@@ -123,7 +165,7 @@ inline Bytes image(const Bytes &disc, Format format, const std::filesystem::path
             }
         }
         if (cd) {
-            auto data = format == Format::Cdlz ? lzmaRaw(channel, work) : deflateRaw(channel);
+            auto data = format == Format::Cdlz ? lzmaRaw(channel) : deflateRaw(channel);
             Bytes packed(3);
             put(packed, 1, data.size(), 2);
             packed.insert(packed.end(), data.begin(), data.end());

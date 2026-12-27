@@ -77,6 +77,18 @@ inline bool forbidden(const std::string &original) {
     return false;
 }
 
+/** Why a tracked file of this name may not be in the repository, or an empty string. Fonts are
+ *  downloaded by nobody and shipped by nobody, and Shimmy writes the Windows resources. */
+inline std::string refusedFile(const std::string &original) {
+    const std::string path = lower(original);
+    if (hasSuffix(path, ".ttf") || hasSuffix(path, ".otf"))
+        return "remove tracked font";
+    if (path.starts_with("packaging/windows/") &&
+        (hasSuffix(path, ".rc") || hasSuffix(path, ".manifest")))
+        return "remove Windows resource file";
+    return "";
+}
+
 /** A shebang line is only accepted on an allowed shell script, and only for a POSIX shell. */
 inline bool shebangAllowed(const std::string &path, const std::string &firstLine) {
     if (!firstLine.starts_with("#!"))
@@ -397,6 +409,10 @@ inline bool checkSource(const std::string &path, const std::string &text, std::o
 inline bool check(const Repository &repository, const std::string &path, std::ostream &err) {
     if (forbidden(path)) {
         err << path << ": remove tracked script\n";
+        return false;
+    }
+    if (const std::string reason = refusedFile(path); !reason.empty()) {
+        err << path << ": " << reason << '\n';
         return false;
     }
     const auto text = repository.read(path);

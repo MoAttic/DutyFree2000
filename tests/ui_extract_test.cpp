@@ -363,7 +363,7 @@ int main() {
         }
         auto pak = make_multi_pak(pak_files);
         auto raw_disc = make_ui_raw_disc(elf, pak);
-        auto chd_bytes = fixture::image(raw_disc, fixture::Format::Cdzl, tmp);
+        auto chd_bytes = fixture::image(raw_disc, fixture::Format::Cdzl);
         fs::path chd_path = tmp / "ui_test.chd";
         dfs::test::write_file(chd_path, chd_bytes);
 

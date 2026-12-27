@@ -365,7 +365,7 @@ int main(int argc, char **argv) {
         int fmt_idx = 0;
         for (auto fmt : {fixture::Format::V4Zlib, fixture::Format::V5Raw, fixture::Format::Cdzl,
                          fixture::Format::Cdlz}) {
-            auto chd_bytes = fixture::image(raw_disc, fmt, tmp);
+            auto chd_bytes = fixture::image(raw_disc, fmt);
             fs::path chd_path = tmp / ("synthetic_" + std::to_string(fmt_idx) + ".chd");
             dfs::test::write_file(chd_path, chd_bytes);
             {

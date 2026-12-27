@@ -216,6 +216,14 @@ void names_each_violation_of_a_tracked_file() {
     CHECK(job.status == 1 && job.err.find("job a needs container") != std::string::npos);
 }
 
+void refuses_fonts_and_windows_resources() {
+    CHECK(judge_with("assets/a.TTF", "x").err == "assets/a.TTF: remove tracked font\n");
+    CHECK(judge_with("assets/a.otf", "x").err == "assets/a.otf: remove tracked font\n");
+    for (const char *path : {"packaging/windows/a.rc", "packaging/windows/a.manifest"})
+        CHECK(judge_with(path, "x").err == std::string(path) + ": remove Windows resource file\n");
+    CHECK(judge_with("docs/a.manifest", "x").status == 0);
+}
+
 void skips_the_text_of_a_binary_file() {
     CHECK(judge_with("assets/a.bin", std::string("\0", 1) + kPy + "thon").status == 0);
 }
@@ -260,6 +268,7 @@ int main() {
     passes_a_clean_repository();
     fails_when_nothing_can_be_listed();
     names_each_violation_of_a_tracked_file();
+    refuses_fonts_and_windows_resources();
     skips_the_text_of_a_binary_file();
     fails_on_a_tracked_file_it_cannot_read();
     compares_each_baseline_with_the_index_and_two_commits();

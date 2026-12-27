@@ -45,6 +45,15 @@ static void manifests(const fs::path &root) {
     fs::create_directory(root / "link");
     write_file(root / "outside", R"({"name":"link"})");
     fs::create_symlink("../outside", root / "link/mod.json");
+    // A file no lookup could ask for refuses its whole pack and is named.
+    write_file(root / "upper/mod.json", R"({"name":"upper"})");
+    write_file(root / "upper/pak/BIG.PAK", "x");
+    try {
+        ModPack::load(root, "upper");
+        assert(false);
+    } catch (const std::invalid_argument &refused) {
+        assert(std::strstr(refused.what(), "upper/pak/BIG.PAK is not a lowercase pack path"));
+    }
     assert((ModPack::discover(root) == std::vector<std::string>{"a_1-x", "z"}));
     assert(!OptionsStore::select_mod(root, ""));
     try {

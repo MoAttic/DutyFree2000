@@ -47,7 +47,7 @@ setup_ccache() {
 # ---- Game specific steps ----------------------------------------------------
 
 # The tests that link SDL video or the installer window, which a build without windowing packages changes.
-HEADLESS_TESTS='^(window_input|frame_timing|installer|packaging|standalone_launch|standalone_extract)$'
+HEADLESS_TESTS='^(window_input|frame_timing)$'
 
 # Build and run the repository hygiene gate.
 run_hygiene() {
