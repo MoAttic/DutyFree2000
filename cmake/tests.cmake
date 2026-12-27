@@ -59,7 +59,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(packaging_test PRIVATE packaging/linux/launch.cpp tests/fakes/fake_host.cpp)
   target_include_directories(packaging_test PRIVATE packaging/linux)
   set_source_files_properties(packaging/linux/launch.cpp TARGET_DIRECTORY packaging_test
-    PROPERTIES COMPILE_DEFINITIONS "main=launcher_main;DF_PACKAGE_SLUG=\"dutyfree2000\"")
+    PROPERTIES COMPILE_DEFINITIONS "main=launcher_main;DF_PACKAGE_SLUG=\"dutyfree2000\""
+    COMPILE_OPTIONS -Wno-missing-declarations)
 
   # The native setup: its own sources, a fake host and a fake Shimmy.
   add_executable(native_setup_test tests/native_setup_test.cpp tests/fakes/fake_host.cpp
@@ -72,7 +73,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions(native_setup_test PRIVATE
     DF_GUI_INSTALLER DF_SHIMMY_BUNDLE DF_INSTALLER_VERSION="0.1.0-beta.2")
   set_source_files_properties(packaging/native/setup.cpp TARGET_DIRECTORY native_setup_test
-    PROPERTIES COMPILE_DEFINITIONS main=setup_main)
+    PROPERTIES COMPILE_DEFINITIONS main=setup_main COMPILE_OPTIONS -Wno-missing-declarations)
   # Both runtimes define the one install step, so the Windows one takes its own name here.
   set_source_files_properties(packaging/windows/runtime.cpp TARGET_DIRECTORY native_setup_test
     PROPERTIES COMPILE_DEFINITIONS install_runtime=install_windows_runtime)

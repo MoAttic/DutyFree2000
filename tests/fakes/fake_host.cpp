@@ -169,7 +169,7 @@ void rename(const fs::path &from, const fs::path &to) {
 
 void rename_back(const fs::path &from, const fs::path &to) noexcept {
     try {
-        rename(from, to);
+        host::rename(from, to);
     } catch (const std::exception &) {
     }
 }

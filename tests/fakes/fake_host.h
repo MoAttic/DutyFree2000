@@ -26,11 +26,11 @@ struct FakeDisk {
     bool has(const std::filesystem::path &path) const;
     /** Makes a folder and the folders above it. */
     void make_folder(const std::filesystem::path &path) {
-        make_dirs(path);
+        df::host::make_dirs(path);
     }
     /** Removes a tree. */
     void remove_tree(const std::filesystem::path &path) {
-        remove_all(path);
+        df::host::remove_all(path);
     }
     /** Empties the host. */
     void clear() {
