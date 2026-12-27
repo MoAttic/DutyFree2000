@@ -19,6 +19,10 @@ Play use cases that span several parts of the program. They are checked by hand 
 - With `diag_capture_every` set, a run saves the first field it shows in each interval, even on a slow host.
 - In a window, a key press reaches the pad of the guest.
 
+## Ragdolls
+
+- With as many ragdolls as the world holds lying in one heap, the game goes on stepping. The heap costs too much for a unit test.
+
 ## Native functions against the disc
 
 - A promoted native function leaves the same registers, memory and scratchpad as the recompiled guest code it replaces. This needs the program from your own disc, so no test runs it.

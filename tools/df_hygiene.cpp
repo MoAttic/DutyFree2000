@@ -103,9 +103,9 @@ int main() {
     try {
         return dfs::hygiene::run(GitRepository(), std::cout, std::cerr);
     } catch (const std::exception &error) {
-        std::fprintf(stderr, "df_hygiene: %s\n", error.what());
+        (void)std::fprintf(stderr, "df_hygiene: %s\n", error.what());
     } catch (...) {
-        std::fprintf(stderr, "df_hygiene: an unknown error\n");
+        (void)std::fprintf(stderr, "df_hygiene: an unknown error\n");
     }
     return 1;
 }

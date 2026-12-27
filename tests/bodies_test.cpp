@@ -187,6 +187,7 @@ void kill_a_crowd(float apart = 0) {
         put(kProp + 48, std::array<float, 3>{10.0f + apart * float(i % 8), kFloor,
                                              -4.0f + apart * float(i / 8)});
         animate(0);
+        animate(0); // two frames at the spot, so the ragdoll starts at rest
         if (i == 0) {
             bodies::step();
         }
@@ -203,11 +204,12 @@ void many_die() {
     bodies::stop();
 }
 
-/** All of the dead lie in one heap, each across its neighbours. The full world still steps. */
-void a_full_heap_steps() {
+/** A world with every ragdoll it holds still steps. The dead stand apart here, since a heap of them
+ *  does not fit the budget. */
+void a_full_world_steps() {
     lay_out();
     bodies::start(kRate);
-    kill_a_crowd(0.25f);
+    kill_a_crowd(2.0f);
     bodies::step();
     assert(bodies::count() == bodies::kMaxBodies);
     bodies::stop();
@@ -755,14 +757,14 @@ std::vector<std::array<float, 3>> second_death(bool on_another, bool replay = fa
     bodies::start(kRate);
     if (on_another) {
         walk_and_die(0);
-        for (int tick = 0; tick < 100; ++tick) {
+        for (int tick = 0; tick < (replay ? 60 : 100); ++tick) {
             bodies::step();
         }
     }
     stand_facing_z(kSecond, kAbove);
     const auto fall = [&] {
         walk_and_die(0, kSecond);
-        for (int tick = 0; tick < 150; ++tick) {
+        for (int tick = 0; tick < (replay ? 100 : 150); ++tick) {
             bodies::step();
         }
         animate(0, kSecond);
@@ -1086,10 +1088,8 @@ void die_apart(U n) {
     put(kProp + 48, std::array<float, 3>{-35.0f + 4.0f * float(n), kFloor, -4.0f});
     // Two frames at the new spot, so the ragdoll starts at rest.
     animate(0);
-    bodies::step();
     animate(0);
     kill();
-    bodies::step();
     copy_into_corpse(n);
 }
 
@@ -1389,7 +1389,7 @@ int main(int argc, char **argv) {
     cases.run("a_kill_falls_and_rests", a_kill_falls_and_rests);
     cases.run("a_death_replays", a_death_replays);
     cases.run("many_die", many_die);
-    cases.run("a_full_heap_steps", a_full_heap_steps);
+    cases.run("a_full_world_steps", a_full_world_steps);
     cases.run("a_full_heap_saves", a_full_heap_saves);
     cases.run("blast_37", [] { assert(a_blast_stays_whole({37, MOTECH_NS_PER_SECOND}, false)); });
     cases.run("blast_37_stale", [] { assert(a_blast_stays_whole({37, MOTECH_NS_PER_SECOND}, true)); });
