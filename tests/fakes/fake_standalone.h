@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Everything shim/boot/standalone.cpp asks of the engine and of Shimmy, faked for a unit test. A
-// test includes this once, in its only source file.
+// Everything the standalone launch asks of the engine, the disc reader, the intake window and
+// Shimmy, faked for a unit test. A test includes this once, in its only source file.
 #pragma once
+#include "boot/intake.h"
 #include "boot/standalone.h"
 #include "editions.h"
 #include "fake_host.h"
@@ -12,9 +13,8 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <functional>
 #include <map>
-#include <shimmy/firstrun.h>
+#include <optional>
 #include <shimmy/paths.h>
 #include <string>
 #include <vector>
@@ -28,29 +28,22 @@ struct Boot {
     size_t stack = 0;
 };
 
-/** The first run options Shimmy was handed, copied while they were alive. */
-struct FirstRun {
-    int calls = 0;
-    std::string install_dir, media, xdg_data_home, home;
-    bool media_force = false;
-    std::vector<std::string> extra_dirs;
-    ShimmyFirstRunDisplay display = SHIMMY_FIRSTRUN_DISPLAY_AUTO;
-    ShimmyFirstRunGuiFn gui_runner = nullptr;
-};
-
 /** The answers of the fakes and the record of what they were asked. */
 struct State {
     std::map<std::string, std::string> env;
     std::string messages;
     std::vector<Boot> boots;
     std::map<std::filesystem::path, dfs::PackState> packs;
-    FirstRun run;
-    /** Answers a first run, with the descriptor and the options still alive. */
-    std::function<ShimmyFirstRunStatus(const ShimmyGameDescriptor &, const ShimmyFirstRunOptions &,
-                                       ShimmyFirstRunResult &)>
-        first_run;
     std::string disc_edition = "eu";
     std::vector<std::string> extracted;
+    /** Why the extraction fails, or empty when it does not. */
+    std::string extract_error;
+    /** What the player picks, one for each time they are asked. Then they cancel. */
+    std::vector<std::filesystem::path> picks;
+    size_t asked = 0;
+    bool window_fails = false, closes_window = false;
+    std::vector<std::string> errors;
+    int progress_closed = 0;
 };
 
 /** The one record of the fakes of this test. */
@@ -115,9 +108,31 @@ std::string extract(const std::filesystem::path &source, const std::filesystem::
     fake::state.extracted = {source.string(), stage.string(), expected};
     if (progress)
         progress(50, "Extracting game files");
+    if (!fake::state.extract_error.empty())
+        throw std::runtime_error(fake::state.extract_error);
+    fake::put_edition(stage, expected == "eu" ? "SLES_500.78" : "SLUS_200.90");
     return expected;
 }
 } // namespace installer
+
+namespace dfs::intake {
+std::optional<std::filesystem::path> pick_disc() {
+    if (fake::state.window_fails)
+        throw std::runtime_error("Cannot open a window.");
+    if (fake::state.asked >= fake::state.picks.size())
+        return std::nullopt;
+    return fake::state.picks[fake::state.asked++];
+}
+bool show_progress(int, const std::string &) {
+    return !fake::state.closes_window;
+}
+void close_progress() {
+    ++fake::state.progress_closed;
+}
+void show_error(const std::string &message) {
+    fake::state.errors.push_back(message);
+}
+} // namespace dfs::intake
 
 extern "C" {
 void dfs_write_text(FILE *, const char *format, ...) {
@@ -148,27 +163,5 @@ bool shimmy_paths_resolve_user_with(const ShimmyGameDescriptor *desc, const char
         return false;
     std::snprintf(out->user_dir, sizeof out->user_dir, "%s/%s", env->xdg_data_home, desc->id);
     return true;
-}
-const char *shimmy_firstrun_root(const ShimmyPaths *paths) {
-    return paths->source == SHIMMY_USER_ROOT_PORTABLE ? paths->install_dir : paths->user_dir;
-}
-ShimmyFirstRunStatus shimmy_firstrun_ensure(const ShimmyGameDescriptor *desc,
-                                            const ShimmyFirstRunOptions *opts,
-                                            ShimmyFirstRunResult *result) {
-    const auto text = [](const char *value) { return std::string(value ? value : ""); };
-    fake::FirstRun &run = fake::state.run;
-    ++run.calls;
-    run.install_dir = text(opts->install_dir);
-    run.media = text(opts->media_path);
-    run.media_force = opts->media_force;
-    run.xdg_data_home = text(opts->env->xdg_data_home);
-    run.home = text(opts->env->home);
-    run.extra_dirs.assign(opts->extra_scan_dirs,
-                          opts->extra_scan_dirs + opts->extra_scan_dir_count);
-    run.display = opts->display;
-    run.gui_runner = opts->gui_runner;
-    *result = ShimmyFirstRunResult{};
-    return fake::state.first_run ? fake::state.first_run(*desc, *opts, *result)
-                                 : SHIMMY_FIRSTRUN_CANCELLED;
 }
 }

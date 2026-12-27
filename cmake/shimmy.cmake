@@ -65,9 +65,11 @@ if(NOT DF_BUILD_INSTALLER)
     set(SDL_OPENGL ON CACHE BOOL "OpenGL contexts for the GPU device" FORCE)
     set(SDL_OPENGLES ON CACHE BOOL "OpenGL ES contexts for the GPU device" FORCE)
   endif()
-  # Static SDL3 with only what the game uses: no camera, sensor, tray, dialog, power, GPU API,
+  # Static SDL3 with only what the game uses: no camera, sensor, tray, power, GPU API,
   # test library, tests, install rules, OSS, SNDIO, JACK or OpenVR.
-  shimmy_configure_lean_sdl3()
+  shimmy_configure_lean_sdl3(KEEP SDL_DIALOG)
+  # The game data intake of the standalone game picks a disc image with the system file dialog.
+  set(SDL_DIALOG ON CACHE BOOL "The file dialog of the game data intake" FORCE)
   # The pin is the commit of tag release-3.2.28. A git checkout has no REVISION.txt, so SDL would run git describe
   # at configure time and bake its answer into SDL_revision.h, and that differs between worktrees. The revision is
   # fixed from the tag, written as git describe writes it on the tagged commit (SDL-<version>-<tag>).

@@ -12,23 +12,10 @@
 #include <filesystem>
 #include <string_view>
 #include <vector>
-extern "C" {
-#include <motech/text.h>
-}
 
 #ifndef __ANDROID__
-#include "editions.h"
-#include "install.h"
-#include "uninstall.h"
-#include <shimmy/firstrun.h>
+#include "intake.h"
 #include <shimmy/paths.h>
-#ifdef DF_HAS_EMBEDDED_ICONS
-#include "df_icons.inc"
-#endif
-#endif
-
-#ifndef DF_APP_VERSION
-#define DF_APP_VERSION "0.1.0-unstable"
 #endif
 
 namespace {
@@ -43,8 +30,6 @@ constexpr const char *kGameId = "dutyfree2000";
 #ifndef __ANDROID__
 /** Bytes of the buffer a path error message is written to. */
 constexpr size_t kErrorBytes = 256;
-/** The color of the accent of the setup window. */
-constexpr uint32_t kAccentRgb = 0x2563eb;
 #endif
 /** Bytes of stack the boot thread runs on. */
 constexpr size_t kStackBytes = size_t(512) << 20;
@@ -142,7 +127,9 @@ DataRoot resolve_data_root(const StandaloneOptions &options, const ShimmyPathEnv
                                                            &paths, error, sizeof error)) {
         return {};
     }
-    return {fs::path(shimmy_firstrun_root(&paths)), paths.source == SHIMMY_USER_ROOT_STANDARD};
+    const bool portable = paths.source == SHIMMY_USER_ROOT_PORTABLE;
+    return {fs::path(portable ? paths.install_dir : paths.user_dir),
+            paths.source == SHIMMY_USER_ROOT_STANDARD};
 }
 
 /** The process environment, with the folders a caller of standalone_launch chose instead. */
@@ -259,145 +246,6 @@ int no_data_exit(const fs::path &target) {
 }
 
 #ifndef __ANDROID__
-/** Copies text into a caller buffer when the caller gave one. */
-void copy_text(char *out, size_t cap, const char *text) {
-    if (out && cap > 0) {
-        motech_text_message(out, cap, "%s", text);
-    }
-}
-
-/** Runs an action and copies the message of an exception it throws into the error buffer. */
-template <class Action> bool attempt_cb(char *error, size_t cap, Action action) {
-    try {
-        action();
-        return true;
-    } catch (const std::exception &e) {
-        copy_text(error, cap, e.what());
-        return false;
-    }
-}
-
-/** Writes the edition key and label of a disc image into the caller buffers, or throws. */
-void describe_media(const char *path, char *key, size_t n, char *label, size_t m) {
-    auto id = installer::validate_disc(path ? path : "");
-    for (const auto &edition : installer::versions) {
-        if (id == edition.key) {
-            copy_text(key, n, edition.key);
-            copy_text(label, m, edition.name);
-            return;
-        }
-    }
-    throw std::runtime_error("Unsupported edition. Choose another TimeSplitters disc.");
-}
-
-/** Names the folder an edition extracts into and rejects a destination that cannot hold it. */
-fs::path extraction_target(const char *stage, const char *edition) {
-    fs::path root = fs::path(stage).parent_path();
-    const bool unnamed = !edition || !*edition;
-    if (unnamed || !root.is_absolute() || root == root.root_path()) {
-        throw std::runtime_error("Invalid destination. Choose a folder under your user profile.");
-    }
-    fs::path target = root / edition;
-    if (df::host::exists(target) && !df::host::is_dir(target)) {
-        throw std::runtime_error("Invalid edition folder. Choose another location.");
-    }
-    return target;
-}
-
-/** Extracts a disc image into the stage folder of an edition and reports progress to Shimmy. */
-void extract_media(const char *source, const char *stage, const char *edition,
-                   ShimmyProgressFn report, void *data) {
-    const fs::path target = extraction_target(stage, edition);
-    dfs_write_text(stderr, "DutyFree2000: extracting %s into %s...\n",
-                   fs::path(source).filename().string().c_str(), target.string().c_str());
-    installer::extract(
-        source, stage,
-        [&](int value, const std::string &step) {
-            if (report) {
-                report(value, step.c_str(), data);
-            }
-        },
-        edition);
-}
-
-/**
- * What Shimmy needs to find, validate and extract a TimeSplitters disc. Shimmy's first run does the
- * discovery, the atomic extraction, the saves and the setup window.
- */
-struct Game {
-    std::array<ShimmyEdition, std::size(installer::versions)> gui_editions{};
-    std::vector<std::string> keep_storage;
-    std::vector<const char *> keep;
-    ShimmyGameDescriptor desc{};
-
-    Game() {
-        for (size_t i = 0; i < gui_editions.size(); ++i) {
-            gui_editions[i] = {installer::versions[i].key, installer::versions[i].name};
-        }
-        for (auto name : installer::saves) {
-            keep_storage.emplace_back(name);
-            for (const auto &edition : installer::versions) {
-                keep_storage.emplace_back(std::string(edition.key) + "/" + name);
-            }
-        }
-        keep.reserve(keep_storage.size());
-        for (const auto &p : keep_storage) {
-            keep.push_back(p.c_str());
-        }
-
-        desc.id = kGameId;
-        desc.title = "DutyFree2000";
-        desc.version = DF_APP_VERSION;
-        desc.executable_name = kGameId;
-        desc.accent_rgb = kAccentRgb;
-        desc.media_label = "TimeSplitters disc image";
-        desc.media_filter = "*.chd;*.iso;*.bin";
-#ifdef DF_HAS_EMBEDDED_ICONS
-        desc.installer_icon_png = kDfInstallerIconPng;
-        desc.installer_icon_png_size = sizeof(kDfInstallerIconPng);
-        desc.game_icon_png = kDfGameIconPng;
-        desc.game_icon_png_size = sizeof(kDfGameIconPng);
-        desc.title_banner_png = kDfTitleBannerPng;
-        desc.title_banner_png_size = sizeof(kDfTitleBannerPng);
-#endif
-        desc.editions = gui_editions.data();
-        desc.edition_count = gui_editions.size();
-        desc.pack_schema_version = DF_PACK_SCHEMA_VERSION;
-        desc.preserved_user_paths = keep.data();
-        desc.preserved_user_path_count = keep.size();
-        desc.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
-
-        desc.validate_media = [](const char *path, char *key, size_t n, char *label, size_t m,
-                                 char *error, size_t cap, void *) {
-            return attempt_cb(error, cap, [&] { describe_media(path, key, n, label, m); });
-        };
-
-        desc.extract_media = [](const char *source, const char *stage, const char *edition,
-                                ShimmyProgressFn report, void *data, char *error, size_t cap,
-                                void *) {
-            return attempt_cb(error, cap,
-                              [&] { extract_media(source, stage, edition, report, data); });
-        };
-    }
-};
-
-/** Answers true when a folder holds an edition the game can boot, and names it in ready_dir. */
-bool assets_ready(const char *, char *ready_dir, size_t cap, void *userdata) {
-    const auto &options = *static_cast<const StandaloneOptions *>(userdata);
-    for (const auto &candidate : standalone_search_dirs(options)) {
-        if (find_bootable(candidate)) {
-            const std::string name = candidate.string();
-            if (motech_text_format(ready_dir, cap, "%s", name.c_str()) == MOTECH_OK) {
-                return true;
-            }
-            dfs_write_text(stderr, "DutyFree2000: the data folder name is too long: %s\n",
-                           name.c_str());
-            return false;
-        }
-    }
-    return false;
-}
-
 /**
  * Names the disc image to extract. An explicit disc always extracts. A disc from the environment is
  * used when nothing is ready.
@@ -410,88 +258,56 @@ std::string requested_media(const StandaloneOptions &options) {
 }
 
 /** Names the folder a system package may ship its disc data in, which its package slug names. */
-std::vector<std::string> package_data_dirs([[maybe_unused]] const StandaloneOptions &options,
-                                           [[maybe_unused]] const DataRoot &data) {
-    std::vector<std::string> dirs;
+std::vector<fs::path> package_data_dirs([[maybe_unused]] const StandaloneOptions &options,
+                                        [[maybe_unused]] const DataRoot &data) {
+    std::vector<fs::path> dirs;
 #ifndef _WIN32
     const std::string slug = resolve_slug(options);
     if (data.standard && is_own_slug(slug)) {
-        dirs.push_back((data.path.parent_path() / slug).string());
+        dirs.push_back(data.path.parent_path() / slug);
     }
 #endif
     return dirs;
 }
 
-/** Tells whether the first run may show its window. */
-bool first_run_display(const StandaloneOptions &options) {
+/** Tells whether the intake may show its window. */
+bool may_show_window(const StandaloneOptions &options) {
     if (options.no_dialog) {
         return false;
     }
     return options.has_display.has_value() ? *options.has_display : standalone_has_display();
 }
 
-/** Boots the edition the first run left ready, or says it has no boot image. */
-int boot_ready(char *program, int (*boot)(const dfs::Launch &),
-               const ShimmyFirstRunResult &result) {
-    if (!result.launch) {
-        return 0;
-    }
-    if (auto rc = boot_candidate(program, boot, result.ready_dir)) {
+/** Boots the edition an intake extracted, or says it has no boot image. */
+int boot_extracted(char *program, int (*boot)(const dfs::Launch &), const fs::path &folder) {
+    if (auto rc = boot_candidate(program, boot, folder)) {
         return *rc;
     }
     dfs_write_text(stderr, "DutyFree2000: the disc data in %s has no boot image.\n",
-                   result.ready_dir);
+                   folder.string().c_str());
     return 1;
 }
 
-/** Reports a failed first run, or tells that no disc data exists when it names no root. */
-int first_run_error(const ShimmyFirstRunResult &result, const DataRoot &data) {
-    if (!result.root[0]) {
-        return no_data_exit(data.path);
-    }
-    dfs_write_text(stderr, "DutyFree2000: %s\n", result.err);
-    return 1;
-}
-
-/** Finds or extracts the disc data with Shimmy's first run, then boots the edition it leaves. */
-int first_run_launch(char *program, int (*boot)(const dfs::Launch &),
-                     const StandaloneOptions &options) {
-    Game game;
-    const ShimmyPathEnv env = path_env(options);
-    const DataRoot data = resolve_data_root(options, env);
-    const std::string install = resolve_exe_dir(options).string();
-    const std::string media = requested_media(options);
-    const std::vector<std::string> extra = package_data_dirs(options, data);
-    std::vector<const char *> extra_dirs;
-    for (const auto &dir : extra) {
-        extra_dirs.push_back(dir.c_str());
-    }
-
-    ShimmyFirstRunOptions run{};
-    run.install_dir = install.empty() ? nullptr : install.c_str();
-    run.env = &env;
-    run.media_path = media.empty() ? nullptr : media.c_str();
-    run.media_force = !options.disc_path.empty();
-    run.extra_scan_dirs = extra_dirs.data();
-    run.extra_scan_dir_count = extra_dirs.size();
-    run.ready = assets_ready;
-    run.ready_userdata = const_cast<StandaloneOptions *>(&options);
-    run.display =
-        first_run_display(options) ? SHIMMY_FIRSTRUN_DISPLAY_YES : SHIMMY_FIRSTRUN_DISPLAY_NO;
-    run.gui_runner = options.gui_runner;
-
-    ShimmyFirstRunResult result;
-    switch (shimmy_firstrun_ensure(&game.desc, &run, &result)) {
-    case SHIMMY_FIRSTRUN_READY:
-    case SHIMMY_FIRSTRUN_EXTRACTED:
-    case SHIMMY_FIRSTRUN_WIZARD:
-        return boot_ready(program, boot, result);
-    case SHIMMY_FIRSTRUN_CANCELLED:
+/** Takes in the game data from a disc image, then boots the edition it leaves. */
+int intake_launch(char *program, int (*boot)(const dfs::Launch &),
+                  const StandaloneOptions &options) {
+    const DataRoot data = resolve_data_root(options, path_env(options));
+    const dfs::intake::Request request{data.path, requested_media(options),
+                                       package_data_dirs(options, data), may_show_window(options)};
+    const dfs::intake::Result result = dfs::intake::run(request);
+    switch (result.status) {
+    case dfs::intake::Status::Extracted:
+        return boot_extracted(program, boot, result.folder);
+    case dfs::intake::Status::Cancelled:
         return 0;
-    case SHIMMY_FIRSTRUN_NO_MEDIA:
+    case dfs::intake::Status::Failed:
+        dfs_write_text(stderr, "DutyFree2000: %s\n", result.error.c_str());
+        return 1;
+    case dfs::intake::Status::NoMedia:
+        if (!result.error.empty()) {
+            dfs_write_text(stderr, "DutyFree2000: %s\n", result.error.c_str());
+        }
         return no_data_exit(data.path);
-    case SHIMMY_FIRSTRUN_ERROR:
-        return first_run_error(result, data);
     }
     return 1;
 }
@@ -630,18 +446,22 @@ int standalone_launch(char *program, int (*boot)(const dfs::Launch &), fs::path 
     return standalone_launch(program, boot, options);
 }
 
-/** Runs the first run or the search of the options and boots the edition it finds. */
+/** Boots the edition the search finds. Without one, takes in the data from a disc image. */
 int standalone_launch(char *program, int (*boot)(const dfs::Launch &),
                       const StandaloneOptions &options) {
-#ifndef __ANDROID__
-    if (options.explicit_dir.empty()) {
-        return first_run_launch(program, boot, options);
-    }
-#endif
-    for (const auto &candidate : standalone_search_dirs(options)) {
-        if (auto rc = boot_candidate(program, boot, candidate)) {
-            return *rc;
+    // A disc the player names is extracted even when an edition is ready.
+    const bool forced = options.explicit_dir.empty() && !options.disc_path.empty();
+    if (!forced) {
+        for (const auto &candidate : standalone_search_dirs(options)) {
+            if (auto rc = boot_candidate(program, boot, candidate)) {
+                return *rc;
+            }
         }
     }
+#ifndef __ANDROID__
+    if (options.explicit_dir.empty()) {
+        return intake_launch(program, boot, options);
+    }
+#endif
     return no_data_exit({});
 }

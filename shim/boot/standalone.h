@@ -5,9 +5,6 @@
 #include <optional>
 #include <string>
 #include <vector>
-#ifndef __ANDROID__
-#include <shimmy/shimmy.h>
-#endif
 
 namespace df {
 class Elf;
@@ -34,9 +31,6 @@ struct StandaloneOptions {
     std::optional<std::string> slug;
     std::optional<std::string> disc_env;
     std::optional<bool> has_display;
-#ifndef __ANDROID__
-    int (*gui_runner)(const ShimmyGameDescriptor *desc) = nullptr;
-#endif
 };
 
 /** Binds the function table to the program: the edition, the executable section and syscalls. */
@@ -50,7 +44,7 @@ std::vector<std::filesystem::path> standalone_search_dirs(const StandaloneOption
 /** Boots the edition in a folder, or names the data it needs when none is there. */
 int standalone_launch(char *program, int (*boot)(const dfs::Launch &),
                       std::filesystem::path directory = {});
-/** Runs the first run or the search of the options and boots the edition it finds. */
+/** Boots the edition the search finds. Without one, takes in the data from a disc image. */
 int standalone_launch(char *program, int (*boot)(const dfs::Launch &),
                       const StandaloneOptions &options);
 #ifdef __ANDROID__

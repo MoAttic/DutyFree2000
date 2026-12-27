@@ -444,14 +444,13 @@ if(TARGET dfs_standalone)
   if(NOT ANDROID)
     foreach(name IN ITEMS standalone_launch standalone_extract)
       add_executable(${name}_test tests/${name}_test.cpp tests/fakes/fake_host.cpp
-        shim/boot/standalone.cpp)
+        shim/boot/standalone.cpp shim/boot/intake.cpp)
       dfs_house(${name}_test)
       target_compile_options(${name}_test PRIVATE -UNDEBUG)
       target_include_directories(${name}_test BEFORE PRIVATE "${_df_synth_dir}")
       target_include_directories(${name}_test PRIVATE tests code shim shim/boot packaging/native
         "${CMAKE_CURRENT_BINARY_DIR}" "${DF_SHIMMY_DIR}/include")
-      target_compile_definitions(${name}_test PRIVATE DF_HAS_EMBEDDED_ICONS=1
-        DF_PACKAGE_SLUG="timesplitters" DF_APP_VERSION="${DF_APP_VERSION}")
+      target_compile_definitions(${name}_test PRIVATE DF_PACKAGE_SLUG="timesplitters")
       df_pack_schema(${name}_test)
       target_link_libraries(${name}_test PRIVATE motech_core)
       add_test(NAME ${name} COMMAND ${name}_test)
