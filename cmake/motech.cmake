@@ -59,3 +59,10 @@ endif()
 if(MOTECH_BUILD_GUARD)
   motech_enable_guardrails(CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/tools/motech_guard.cfg")
 endif()
+
+# Each unit test alone within 100 ms of processor time, judged by the script MoTech shares.
+if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+  add_custom_target(unit_duration_gate
+    COMMAND sh "${DF_MOTECH_TREE}/ci/unit-duration-gate.sh" "${CMAKE_BINARY_DIR}"
+    USES_TERMINAL VERBATIM)
+endif()

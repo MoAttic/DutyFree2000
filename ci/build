@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The lint of every send: repository hygiene and then motech_guard. ci/ci.sh holds both steps.
-exec "$(dirname "${BASH_SOURCE[0]}")/ci.sh" guard
+# The local gate of every send: repository hygiene, motech_guard and then the 100 ms CPU time gate of
+# every unit test. ci/ci.sh holds each step.
+set -euo pipefail
+ci="$(dirname "${BASH_SOURCE[0]}")/ci.sh"
+"$ci" guard
+exec "$ci" duration

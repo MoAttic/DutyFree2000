@@ -315,10 +315,7 @@ std::vector<fs::path> release_assets(const fs::path &root, std::string_view tag)
         paths.push_back(p);
     }
 
-    auto sums = host::open_read(root / "SHA256SUMS");
-    const std::string have((std::istreambuf_iterator<char>(*sums)),
-                           std::istreambuf_iterator<char>());
-    if (have != release_checksums(root, tag)) {
+    if (read_text(root / "SHA256SUMS") != release_checksums(root, tag)) {
         throw std::runtime_error("Release checksum mismatch");
     }
     return paths;

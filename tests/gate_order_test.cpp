@@ -12,6 +12,6 @@ int main(int argc, char **argv) {
     const std::string gate{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     // The first failing step ends the script, so the order of this list is the order of refusal.
     assert(gate.find("\nset -euo pipefail\n") != std::string::npos);
-    assert(gate.find("\nall=(lint guard changed sanitize default headless tidy package)\n") !=
+    assert(gate.find("\nall=(lint guard changed sanitize default headless tidy duration package)\n") !=
            std::string::npos);
 }

@@ -141,7 +141,9 @@ std::string read_text(const fs::path &path) {
         throw std::runtime_error("cannot open " + path.string());
     }
     auto in = host::open_read(path);
-    return {std::istreambuf_iterator<char>(*in), std::istreambuf_iterator<char>()};
+    std::ostringstream text;
+    text << in->rdbuf();
+    return std::move(text).str();
 }
 
 std::vector<uint8_t> read_bytes(const fs::path &path) {

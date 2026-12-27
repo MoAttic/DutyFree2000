@@ -4,6 +4,7 @@
 #   ci/ci.sh            repository hygiene
 #   ci/ci.sh guard      the above, then the MoTech guard test on the headless preset
 #   ci/ci.sh changed    the first, then clang-tidy on the files that differ from main, on the tidy preset
+#   ci/ci.sh duration   the first, then every unit test of a release build alone within 100 ms of CPU time
 #   ci/ci.sh <preset>   the first, then configure, build and ctest for a CMake preset
 # Presets: default, headless, release, sanitize, tidy.
 # Each build runs the tests only it can fail. default (GCC) and sanitize (Clang) run them all. headless runs
@@ -97,6 +98,14 @@ run_guard() {
     ctest --test-dir "$ROOT/.scratch/headless" --output-on-failure -R '^motech_guard$'
 }
 
+# Build the release preset and hold every unit test to the processor time gate. Like the guard it needs no
+# windowing package, so it runs on any host that sends.
+run_duration() {
+    configure_preset release -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
+    cmake --build --preset release --parallel "$(jobs)"
+    cmake --build --preset release --target unit_duration_gate
+}
+
 # clang-tidy on the C and C++ files that differ from the merge base with main. A file may include the
 # generated promoted.inc or vu1_synthetic_generated.inc, so those are built first.
 run_changed() {
@@ -115,7 +124,7 @@ run_changed() {
 
 main() {
     if [ "$#" -gt 1 ]; then
-        echo "usage: ci/ci.sh [guard|changed|preset]" >&2
+        echo "usage: ci/ci.sh [guard|changed|duration|preset]" >&2
         return 2
     fi
     setup_ccache
@@ -124,6 +133,8 @@ main() {
         run_guard
     elif [ "$#" -eq 1 ] && [ "$1" = "changed" ]; then
         run_changed
+    elif [ "$#" -eq 1 ] && [ "$1" = "duration" ]; then
+        run_duration
     elif [ "$#" -eq 1 ]; then
         run_preset "$1"
     fi
