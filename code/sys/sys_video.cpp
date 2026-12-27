@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "motech/frame_limit.h"
 #include "sys_display_modes.h"
 #include "sys_gpu.h"
 #include "sys_overlay.h"
 #include "sys_presenter.h"
 #include "sys_public.h"
 #include "sys_report.h"
+#include "sys_time.h"
 #include <SDL3/SDL_opengl.h>
 #include <atomic>
 #include <cmath>
