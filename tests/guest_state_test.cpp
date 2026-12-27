@@ -102,7 +102,7 @@ void a_command_keeps_the_pad() {
 
 /** Going back and running the same commands gives the same digest. Other commands do not. */
 void a_load_replays(uint64_t &tick) {
-    std::vector<uint8_t> start(kGuestStateBytes);
+    Room start;
     guest_watch(true);
     run_ticks(tick, 4);
     tick += 4;
@@ -127,7 +127,7 @@ void a_load_replays(uint64_t &tick) {
 
 /** A replay ends on the same bytes. */
 void a_replay_has_the_same_bytes(uint64_t &tick) {
-    std::vector<uint8_t> start(kGuestStateBytes), first(kGuestStateBytes);
+    Room start, first;
     run_ticks(tick, 2);
     tick += 2;
     assert(guest_save(start) == StateResult::Ok);
@@ -308,7 +308,7 @@ void both_digests_agree(uint64_t &tick) {
 
 /** A buffer that someone else wrote is never trusted. */
 void a_foreign_buffer_is_filled_whole(uint64_t &tick) {
-    std::vector<uint8_t> slot(kGuestStateBytes), other(kGuestStateBytes), full(kGuestStateBytes);
+    Room slot, other, full;
     guest_watch(true);
     assert(guest_save_changed(slot) == StateResult::Ok);
     run_ticks(tick++, 1);
@@ -327,12 +327,12 @@ void a_disc_read_counts(uint64_t &tick) {
     cd_set_region("us"); // the image holds no boot file that names one
     assert(cd_open("/disc.iso"));
     constexpr U kInto = 0x900000 + 100;
-    std::vector<uint8_t> before(kGuestStateBytes), slot(kGuestStateBytes), full(kGuestStateBytes);
+    Room before, slot, full;
     guest_watch(true);
     run_ticks(tick++, 1);
     g_ram[kInto] = 1;
     assert(guest_save_changed(before) == StateResult::Ok);
-    slot = before;
+    std::copy(before.begin(), before.end(), slot.begin());
     assert(guest_save_changed(slot) == StateResult::Ok);
     assert(cd_read_sectors(0, 300, g_ram + kInto) == 300);
     assert(g_ram[kInto] == 'd' && g_ram[kInto + content.size() - 1] == 'd');
@@ -345,7 +345,7 @@ void a_disc_read_counts(uint64_t &tick) {
 /** Fields replayed from a save of changes end on the same digest and the same bytes. */
 void fields_replay(uint64_t &tick) {
     constexpr uint64_t kFields = 6;
-    std::vector<uint8_t> start(kGuestStateBytes), first(kGuestStateBytes), second(kGuestStateBytes);
+    Room start, first, second;
     guest_watch(true);
     run_ticks(tick++, 1);
     assert(guest_save_changed(start) == StateResult::Ok);

@@ -29,6 +29,8 @@ bool near(float a, float b, float eps = 1e-5f) {
 }
 
 constexpr uint32_t kMatrixPerspective = 0x002B5258, kMatrix = 0x00700000;
+/** The bytes of a player record that the cases clear, past every field they read. */
+constexpr uint32_t kPlayerBytes = 0x1000;
 
 /** Stands in for the guest matrixPerspective: the cot of half the field of view, over the aspect.
  */
@@ -53,9 +55,15 @@ void perspective(std::vector<uint8_t> &ram, float aspect, float fov_degrees) {
     game_promote_lookup(kMatrixPerspective)(ram.data(), &ctx, &runtime);
 }
 
+/** The one guest memory of this test. A second one would not fit the CPU budget. */
+std::vector<uint8_t> &guest_ram() {
+    static std::vector<uint8_t> ram(PS2_RAM_SIZE);
+    return ram;
+}
+
 // m[0][0] is cot(fov / 2) over the aspect, m[1][1] is cot(fov / 2).
 void projection(float m[4][4], float aspect, float fov_degrees) {
-    static std::vector<uint8_t> ram(PS2_RAM_SIZE);
+    std::vector<uint8_t> &ram = guest_ram();
     perspective(ram, aspect, fov_degrees);
     std::memcpy(m, ram.data() + kMatrix, 16 * sizeof(float));
 }
@@ -252,10 +260,11 @@ void tan_x_widening() {
 void guest_player() {
     for (const char *version : {"us-2.0", "us-1.1", "eu"}) {
         assert(game_promote_select(version));
-        std::vector<uint8_t> ram(PS2_RAM_SIZE, 0);
+        std::vector<uint8_t> &ram = guest_ram();
         const uint32_t player = 0x00800000, combined = 0x00900000,
                        pointer = game_view_player_pointer();
         assert(pointer && pointer < PS2_RAM_SIZE);
+        std::memset(ram.data() + player, 0, kPlayerBytes);
         auto word = [&](uint32_t address) -> uint32_t & {
             return *reinterpret_cast<uint32_t *>(ram.data() + address);
         };
@@ -292,8 +301,9 @@ void guest_player() {
 /** The guest reads tanY from the player fov right after, so an override goes there too. */
 void player_takes_the_override() {
     assert(game_promote_select("us-2.0"));
-    std::vector<uint8_t> ram(PS2_RAM_SIZE, 0);
+    std::vector<uint8_t> &ram = guest_ram();
     const uint32_t player = 0x00800000;
+    std::memset(ram.data() + player, 0, kPlayerBytes);
     auto put = [&](uint32_t at, uint32_t value) { std::memcpy(ram.data() + at, &value, 4); };
     put(game_view_player_pointer(), player);
     put(player + 0x6e0, kMatrix);
