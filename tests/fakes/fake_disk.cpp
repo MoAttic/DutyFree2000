@@ -74,10 +74,11 @@ int seek_stream(void *cookie, off64_t *offset, int whence) {
 }
 
 /** The open files. The disk owns them, since the product keeps a disc open until the end and the
- *  leak check of the address sanitizer does not look behind the cookie of a stream. */
+ *  leak check of the address sanitizer does not look behind the cookie of a stream. The list is
+ *  never destroyed, since a static stream of the product closes after it would be gone. */
 std::list<Stream> &open_streams() {
-    static std::list<Stream> streams;
-    return streams;
+    static std::list<Stream> *const streams = new std::list<Stream>;
+    return *streams;
 }
 
 int close_stream(void *cookie) {
