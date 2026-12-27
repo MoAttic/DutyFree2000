@@ -19,7 +19,7 @@ static std::string get(const fs::path &path) {
     return fake_disk().text(path);
 }
 
-static std::shared_ptr<dfs::Engine> open(const fs::path &install) {
+static std::shared_ptr<dfs::Engine> open_engine(const fs::path &install) {
     return std::make_shared<dfs::Engine>(install / "user");
 }
 
@@ -27,7 +27,7 @@ static std::shared_ptr<dfs::Engine> open(const fs::path &install) {
 static void settings_survive_pack_wipe(const fs::path &root) {
     const auto install = root / "write";
     put_pack(install / "packs" / "us-2.0", "us-2.0", "d");
-    OptionsStore store(open(install), fake_audio());
+    OptionsStore store(open_engine(install), fake_audio());
     assert(store.load().empty());
     TsOptions next;
     next.fov = 40;
@@ -38,7 +38,7 @@ static void settings_survive_pack_wipe(const fs::path &root) {
 
     assert(dfs::sys::remove_tree(install / "packs"));
     put_pack(install / "packs" / "eu-1.0", "eu-1.0", "e");
-    OptionsStore reopened(open(install), fake_audio());
+    OptionsStore reopened(open_engine(install), fake_audio());
     assert(reopened.load().empty() && reopened.effective().fov == 40);
 }
 
@@ -77,7 +77,7 @@ static void user_mods_only(const fs::path &root) {
 static void no_fallback(const fs::path &root) {
     TsOptions saved;
     saved.fov = 35;
-    OptionsStore first(open(root / "first"), fake_audio());
+    OptionsStore first(open_engine(root / "first"), fake_audio());
     assert(first.request(saved).empty());
     const auto text = get(root / "first/user/config.cfg");
     const std::string json = "{\"fov\": 35}";
@@ -87,7 +87,7 @@ static void no_fallback(const fs::path &root) {
         put_pack(install / where, "us-2.0", "d");
         put(install / where / "config.cfg", text);
         put(install / "user/settings.json", json);
-        OptionsStore store(open(install), fake_audio());
+        OptionsStore store(open_engine(install), fake_audio());
         assert(store.load().empty() && store.effective().fov == TsOptions{}.fov);
 
         auto changed = saved;

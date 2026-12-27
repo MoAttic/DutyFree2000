@@ -128,7 +128,7 @@ struct Machine {
     std::optional<Match> match;
     uint64_t steps = 0;
 
-    void open(MoTechNetLoopback *network, uint32_t index, uint32_t tier,
+    void join(MoTechNetLoopback *network, uint32_t index, uint32_t tier,
               const char *rules = "test") {
         CHECK(motech_net_loopback_api(network, index, &net) == MOTECH_OK);
         MoTechNetConfig config{};
@@ -182,7 +182,7 @@ Ended play(uint32_t tier, uint32_t latency_us) {
     const Network network = link_of(latency_us);
     Machine machines[2];
     for (uint32_t i = 0; i < 2; ++i) {
-        machines[i].open(network.get(), i, tier);
+        machines[i].join(network.get(), i, tier);
     }
     for (uint64_t frame = 0; frame < kFrames; ++frame) {
         motech_net_loopback_advance(network.get(), kTickNs);
@@ -211,8 +211,8 @@ Ended play(uint32_t tier, uint32_t latency_us) {
 std::string refusal(uint32_t tier, const char *rules) {
     const Network network = link_of(20000);
     Machine machines[2];
-    machines[0].open(network.get(), 0, MOTECH_SIM_TIER_LOCKSTEP);
-    machines[1].open(network.get(), 1, tier, rules);
+    machines[0].join(network.get(), 0, MOTECH_SIM_TIER_LOCKSTEP);
+    machines[1].join(network.get(), 1, tier, rules);
     for (uint64_t frame = 0; frame < kFrames; ++frame) {
         motech_net_loopback_advance(network.get(), kTickNs);
         for (Machine &machine : machines) {

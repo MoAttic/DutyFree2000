@@ -13,7 +13,7 @@
 namespace fs = std::filesystem;
 
 /** Reads a file through the table. Returns the status and fills the text on success. */
-static int read(const MoTechFs &table, const char *path, size_t max, std::string &out) {
+static int table_read(const MoTechFs &table, const char *path, size_t max, std::string &out) {
     void *data = nullptr;
     size_t size = 0;
     const int status = table.read(table.self, path, max, &data, &size);
@@ -29,21 +29,21 @@ static void table_checks(const fs::path &root) {
     const dfs::sys::HostFs files(root);
     const MoTechFs &table = *files.table();
     std::string out = "prior";
-    assert(read(table, "file", 9, out) == MOTECH_ERR_NOT_FOUND && out == "prior");
+    assert(table_read(table, "file", 9, out) == MOTECH_ERR_NOT_FOUND && out == "prior");
     assert(table.write(table.self, "file", "a\0b", 3) == MOTECH_OK);
-    assert(read(table, "file", 3, out) == MOTECH_OK && out == std::string("a\0b", 3));
-    assert(read(table, "file", 2, out) == MOTECH_ERR_FORMAT);
+    assert(table_read(table, "file", 3, out) == MOTECH_OK && out == std::string("a\0b", 3));
+    assert(table_read(table, "file", 2, out) == MOTECH_ERR_FORMAT);
     assert(table.write(table.self, "file", "", 0) == MOTECH_OK);
-    assert(read(table, "file", 0, out) == MOTECH_OK && out.empty());
+    assert(table_read(table, "file", 0, out) == MOTECH_OK && out.empty());
     assert(table.mkdir(table.self, "dir") == MOTECH_OK && table.mkdir(table.self, "dir") == 0);
     assert(table.mkdir(table.self, "file") == MOTECH_ERR_IO);
     assert(table.kind(table.self, "dir") == MOTECH_FS_DIR);
     assert(table.write(table.self, "dir", "x", 1) == MOTECH_ERR_IO);
-    assert(read(table, "dir", 9, out) == MOTECH_ERR_IO);
+    assert(table_read(table, "dir", 9, out) == MOTECH_ERR_IO);
     // A link is seen as a link and never read or replaced.
     dfs::test::fake_disk().link(root / "link");
     assert(table.kind(table.self, "link") == MOTECH_FS_SYMLINK);
-    assert(read(table, "link", 9, out) == MOTECH_ERR_INVALID);
+    assert(table_read(table, "link", 9, out) == MOTECH_ERR_INVALID);
     assert(table.write(table.self, "link", "x", 1) == MOTECH_ERR_INVALID);
     assert(!motech_fs_contained(&table, ".", "link/below"));
     int count = 0;

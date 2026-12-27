@@ -120,7 +120,7 @@ fs::path fresh(const std::string &key = "eu") {
     return "/media/game.iso";
 }
 
-std::string read(const fs::path &path) {
+std::string disk_text(const fs::path &path) {
     return fake_disk().text(path);
 }
 
@@ -149,16 +149,16 @@ void every_disc_format_extracts_every_edition() {
             CHECK(version == key);
             // An expanded disc is the plain ISO. A raw BIN is kept as it is.
             const bool raw_bin = name.ends_with(".bin");
-            CHECK(read("/stage/disc.bin") == (raw_bin ? text_of(bytes) : iso));
-            CHECK(read("/stage/" + boot) == key);
-            CHECK(read("/stage/PAK/asset-MISC.PAK") == std::string(2048, 'a') + "bc");
-            CHECK(read("/stage/pack.json") == "{\"game\":\"dutyfree2000\",\"edition\":\"" + key +
-                                                  "\",\"sha256\":\"" +
-                                                  installer::versions[key == "us-2.0"   ? 0
-                                                                      : key == "us-1.1" ? 1
-                                                                                        : 2]
-                                                      .digest +
-                                                  "\"}\n");
+            CHECK(disk_text("/stage/disc.bin") == (raw_bin ? text_of(bytes) : iso));
+            CHECK(disk_text("/stage/" + boot) == key);
+            CHECK(disk_text("/stage/PAK/asset-MISC.PAK") == std::string(2048, 'a') + "bc");
+            CHECK(disk_text("/stage/pack.json") == "{\"game\":\"dutyfree2000\",\"edition\":\"" +
+                                                       key + "\",\"sha256\":\"" +
+                                                       installer::versions[key == "us-2.0"   ? 0
+                                                                           : key == "us-1.1" ? 1
+                                                                                             : 2]
+                                                           .digest +
+                                                       "\"}\n");
             CHECK(fake_disk().folders.count("/stage/textures"));
         }
     }
@@ -215,7 +215,7 @@ void disc_selection_is_validated() {
     CHECK(installer::validate_disc(disc) == "us-1.1");
     CHECK(refusal([] { installer::validate_disc(""); }).starts_with("No disc selected"));
     CHECK(!refusal([] { installer::validate_disc("/media/missing.iso"); }).empty());
-    fake_disk().put("/media/game.zip", read(disc));
+    fake_disk().put("/media/game.zip", disk_text(disc));
     CHECK(!refusal([] { installer::validate_disc("/media/game.zip"); }).empty());
     fake_disk().put(
         "/media/GAME.CHD",
@@ -227,10 +227,10 @@ void install_writes_the_edition_folder() {
     const fs::path disc = fresh();
     setenv("SHIMMY_GAME_BIN", "/bundle/dutyfree2000", 1);
     CHECK(installer::install(disc, "/games") == "eu");
-    CHECK(read("/games/eu/dutyfree2000") == kRuntime);
+    CHECK(disk_text("/games/eu/dutyfree2000") == kRuntime);
     CHECK(fake_disk().runnable.count("/games/eu/dutyfree2000"));
-    CHECK(read("/games/eu/version.txt") == "0.1.0-beta.2\n");
-    CHECK(read("/games/eu/disc.bin") == read(disc));
+    CHECK(disk_text("/games/eu/version.txt") == "0.1.0-beta.2\n");
+    CHECK(disk_text("/games/eu/disc.bin") == disk_text(disc));
     CHECK(g_shimmy.entry_exec == "/games/eu/dutyfree2000");
     CHECK(g_shimmy.entry_icon == "/games/dutyfree2000.png");
     CHECK(fake_disk().runnable.count("/games/eu/DutyFree2000.desktop"));
@@ -244,23 +244,24 @@ void install_keeps_user_files_and_refuses_to_overwrite() {
     fake_disk().put("/games/eu/memcards/mc0.ps2", "save");
     fake_disk().put("/games/eu/options.cfg", "options");
     CHECK(installer::install(disc, "/games") == "eu");
-    CHECK(read("/games/eu/memcards/mc0.ps2") == "save");
-    CHECK(read("/games/eu/options.cfg") == "options");
+    CHECK(disk_text("/games/eu/memcards/mc0.ps2") == "save");
+    CHECK(disk_text("/games/eu/options.cfg") == "options");
     CHECK(!fake_disk().has("/games/.previous-eu"));
 
     // An installed edition is replaced only when the caller asks.
     CHECK(refusal([&] { installer::install(disc, "/games"); }).find("already exists") !=
           std::string::npos);
-    CHECK(read("/games/eu/memcards/mc0.ps2") == "save");
+    CHECK(disk_text("/games/eu/memcards/mc0.ps2") == "save");
     fake_disk().put("/games/eu/stale.bin", "old");
     CHECK(installer::install(disc, "/games", true) == "eu");
-    CHECK(read("/games/eu/memcards/mc0.ps2") == "save" && !fake_disk().has("/games/eu/stale.bin"));
+    CHECK(disk_text("/games/eu/memcards/mc0.ps2") == "save" &&
+          !fake_disk().has("/games/eu/stale.bin"));
 
     // A folder with foreign files and no install is never replaced.
     fake_disk().remove_tree("/games/eu");
     fake_disk().put("/games/eu/holiday.jpg", "photo");
     CHECK(!refusal([&] { installer::install(disc, "/games", true); }).empty());
-    CHECK(read("/games/eu/holiday.jpg") == "photo");
+    CHECK(disk_text("/games/eu/holiday.jpg") == "photo");
 
     fake_disk().make_folder("/games/.extracting");
     CHECK(refusal([&] { installer::install(disc, "/games"); }).find("Setup directory busy") == 0);
@@ -271,7 +272,7 @@ void a_failed_install_puts_the_previous_folder_back() {
     fake_disk().put("/games/eu/memcards/mc0.ps2", "save");
     unsetenv("SHIMMY_GAME_BIN");
     CHECK(refusal([&] { installer::install(disc, "/games"); }).find("Missing bundled game") == 0);
-    CHECK(read("/games/eu/memcards/mc0.ps2") == "save");
+    CHECK(disk_text("/games/eu/memcards/mc0.ps2") == "save");
     CHECK(!fake_disk().has("/games/.extracting") && !fake_disk().has("/games/.previous-eu"));
 }
 
@@ -287,11 +288,11 @@ void command_line_installs_with_the_bundled_files() {
     const fs::path disc = fresh();
     setenv("SHIMMY_GAME_BIN", "/bundle/dutyfree2000", 1);
     CHECK(run_main({"setup", disc.string(), "/games"}) == 0);
-    CHECK(read("/games/eu/dutyfree2000") == kRuntime);
-    CHECK(read("/games/dutyfree2000.png") == "GAMEICON");
-    CHECK(read("/games/uninstall-dutyfree2000") == "setup program");
-    CHECK(read("/games/README.txt") == "R" && read("/games/LICENSE") == "L");
-    CHECK(read("/games/THIRD_PARTY.txt") == "n");
+    CHECK(disk_text("/games/eu/dutyfree2000") == kRuntime);
+    CHECK(disk_text("/games/dutyfree2000.png") == "GAMEICON");
+    CHECK(disk_text("/games/uninstall-dutyfree2000") == "setup program");
+    CHECK(disk_text("/games/README.txt") == "R" && disk_text("/games/LICENSE") == "L");
+    CHECK(disk_text("/games/THIRD_PARTY.txt") == "n");
     CHECK(run_main({"setup", disc.string(), "/games"}) == 1);
 }
 
@@ -331,7 +332,7 @@ void window_callbacks_validate_extract_and_register() {
             disc.c_str(), "/games/.stage", "eu",
             [](int, const char *, void *count) { ++*static_cast<int *>(count); }, &reports, err,
             sizeof err, game.userdata));
-        CHECK(reports > 0 && read("/games/.stage/SLES_500.78") == "eu");
+        CHECK(reports > 0 && disk_text("/games/.stage/SLES_500.78") == "eu");
         for (const auto &[stage, edition] : std::vector<std::pair<const char *, const char *>>{
                  {"relative/.stage", "eu"}, {"/.stage", "eu"}, {"/games/.stage", ""}}) {
             CHECK(!game.extract_media(disc.c_str(), stage, edition, nullptr, nullptr, err,
@@ -345,8 +346,8 @@ void window_callbacks_validate_extract_and_register() {
 
         fake_disk().make_folder("/games/eu");
         CHECK(game.install_binary(&game, "/games", "eu", err, sizeof err, game.userdata));
-        CHECK(read("/games/eu/dutyfree2000") == kRuntime);
-        CHECK(read("/games/uninstall-dutyfree2000") == "setup program");
+        CHECK(disk_text("/games/eu/dutyfree2000") == kRuntime);
+        CHECK(disk_text("/games/uninstall-dutyfree2000") == "setup program");
         CHECK(game.register_shortcuts(&game, "/games", "", "/games/icon.png", true, true, err,
                                       sizeof err, game.userdata));
         CHECK(g_shimmy.registered == "/games/eu/dutyfree2000");

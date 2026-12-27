@@ -23,6 +23,7 @@ endforeach()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS port.json data/versions.json
              tests/generated_branches.inc ci/requirements.txt)
 configure_file(tests/committed_files.h.in "${_df_committed_dir}/committed_files.h" @ONLY)
+include("${CMAKE_CURRENT_SOURCE_DIR}/tests/committed_release.cmake")
 
 function(dfs_tool_test name)
   add_executable(${name}_test tests/${name}_test.cpp)
@@ -45,7 +46,8 @@ foreach(name IN ITEMS recomp ui_extract setup_version)
 endforeach()
 target_include_directories(setup_version_test PRIVATE "${_df_committed_dir}")
 # The release tooling and the package files, with the release folder held in memory.
-dfs_tool_test(installer "${CMAKE_CURRENT_SOURCE_DIR}")
+dfs_tool_test(installer)
+target_include_directories(installer_test PRIVATE "${_df_committed_dir}")
 target_sources(installer_test PRIVATE tests/fakes/fake_host.cpp)
 target_link_libraries(installer_test PRIVATE df_shimmy)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -69,11 +71,12 @@ file(CONFIGURE OUTPUT "${_df_synth_dir}/assets.inc" CONTENT
   "constexpr unsigned char kReadmeBytes[]{'R'}, kLicenseBytes[]{'L'}, kNoticeBytes[]{'n'};\n")
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  dfs_tool_test(gate_order "${CMAKE_CURRENT_SOURCE_DIR}")
+  dfs_tool_test(gate_order)
+  target_include_directories(gate_order_test PRIVATE "${_df_committed_dir}")
   # The launcher runs inside the test, against a fake host and a fake exec.
-  dfs_tool_test(packaging "${CMAKE_CURRENT_SOURCE_DIR}")
+  dfs_tool_test(packaging)
   target_sources(packaging_test PRIVATE packaging/linux/launch.cpp tests/fakes/fake_host.cpp)
-  target_include_directories(packaging_test PRIVATE packaging/linux)
+  target_include_directories(packaging_test PRIVATE packaging/linux "${_df_committed_dir}")
 
   # The native setup: its own sources, a fake host and a fake Shimmy.
   add_executable(native_setup_test tests/native_setup_test.cpp tests/fakes/fake_host.cpp
@@ -206,6 +209,7 @@ endforeach()
 foreach(name IN ITEMS pad options_menu)
   dfs_adapter_test(${name} dfs_options shim/iop/pad.cpp)
 endforeach()
+target_sources(options_menu_test PRIVATE tests/fakes/fake_disk.cpp)
 dfs_adapter_test(diagnostics dfs_options tests/fakes/fake_disk.cpp)
 add_test(NAME diagnostics COMMAND diagnostics_test)
 dfs_adapter_test(menu_pointer dfs_options tests/fakes/fake_disk.cpp)
@@ -239,7 +243,7 @@ endforeach()
 add_test(NAME version COMMAND version_test)
 add_test(NAME pad COMMAND pad_test)
 add_test(NAME sound COMMAND sound_test)
-add_test(NAME options_menu COMMAND options_menu_test "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME options_menu COMMAND options_menu_test)
 if(NOT ANDROID AND NOT WIN32)
   # The game and menu input against a faked host at the sys seam.
   dfs_adapter_test(window_input dfs_options)

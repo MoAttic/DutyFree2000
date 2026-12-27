@@ -345,7 +345,7 @@ void depth_reaches_the_guest() {
         wall(float(kHalfRead), 1234, 2);
         wall(float(kFrameWidth), 500, 2);
     };
-    const auto read = [] {
+    const auto read_back = [] {
         reg(R_BITBLTBUF, kZPage * 32 | uint64_t(kFramePages) << 16 | kZ16 << 24);
         reg(R_TRXPOS, 0);
         reg(R_TRXREG, uint64_t(kRead) | uint64_t(kRead) << 32);
@@ -357,10 +357,10 @@ void depth_reaches_the_guest() {
     };
     field();
     // The first read makes the view and answers nearest everywhere.
-    const std::vector<uint16_t> first = read();
+    const std::vector<uint16_t> first = read_back();
     CHECK(first.front() == 0xFFFF && first.back() == 0xFFFF);
     field();
-    const std::vector<uint16_t> second = read();
+    const std::vector<uint16_t> second = read_back();
     size_t wrong = 0;
     for (int y = 0; y < kRead; ++y) {
         for (int x = 0; x < kRead; ++x) {

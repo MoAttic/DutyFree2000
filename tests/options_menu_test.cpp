@@ -2,17 +2,19 @@
 #include "audio_fake.h"
 #include "client/in_bindings.h"
 #include "client/snd_public.h"
+#include "fakes/fake_disk.h"
 #include "iop/pad.h"
 #include "sys/sys_controls.h"
+#include "sys/sys_disk.h"
 #include "ui/options_store.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 #include <iostream>
 
 namespace fs = std::filesystem;
+using dfs::test::fake_disk;
 
 uint8_t *g_ram;
 void (*k_vblank_hook)() = nullptr;
@@ -23,9 +25,8 @@ uint64_t k_vblank_count() {
     std::abort();
 }
 
-static std::string read(const fs::path &path) {
-    std::ifstream stream(path);
-    return {std::istreambuf_iterator<char>(stream), {}};
+static std::string saved_text(const fs::path &path) {
+    return fake_disk().text(path);
 }
 
 struct Counting : AudioSettings {
@@ -465,14 +466,14 @@ static void console_audio(const fs::path &directory) {
         OptionsStore store(engine, fake_audio());
         assert(store.load().empty());
         assert(engine->exec("s_musicvolume 0.25") && store.audio().rows()[1].value == "25");
-        assert(read(file).find("seta s_musicvolume \"0.25\"") != std::string::npos);
+        assert(saved_text(file).find("seta s_musicvolume \"0.25\"") != std::string::npos);
         assert(engine->exec("s_musicvolume 1.5") && store.audio().rows()[1].value == "25");
-        assert(read(file).find("seta s_musicvolume \"0.25\"") != std::string::npos);
+        assert(saved_text(file).find("seta s_musicvolume \"0.25\"") != std::string::npos);
         assert(store.change_audio(kSoundSwitchCvar, 1).empty());
-        assert(read(file).find("seta s_sound \"0\"") != std::string::npos);
+        assert(saved_text(file).find("seta s_sound \"0\"") != std::string::npos);
         assert(store.reset_audio().empty() && store.audio().rows()[1].value == "100");
         assert(store.change_audio(MOTECH_CVAR_S_DEVICE, 1).empty());
-        assert(read(file).find("seta s_device \"Speakers\"") != std::string::npos);
+        assert(saved_text(file).find("seta s_device \"Speakers\"") != std::string::npos);
     }
     fake_output() = FakeOutput{};
     fake_output().devices = {"default"};
@@ -481,10 +482,10 @@ static void console_audio(const fs::path &directory) {
         assert(store.load().empty());
         assert(store.audio().rows()[6].value == "Speakers, not connected");
         assert(store.change_audio(MOTECH_CVAR_S_VOLUME, -1).empty());
-        assert(read(file).find("seta s_device \"Speakers\"") != std::string::npos);
+        assert(saved_text(file).find("seta s_device \"Speakers\"") != std::string::npos);
     }
     fake_output() = FakeOutput{};
-    std::ofstream(file) << "seta s_latency \"turbo\"\n";
+    fake_disk().put(file, "seta s_latency \"turbo\"\n");
     OptionsStore store(std::make_shared<dfs::Engine>(directory), fake_audio());
     assert(store.load().starts_with("Buffer cannot change: "));
     fake_output() = FakeOutput{};
@@ -501,8 +502,8 @@ static void saved_look_choices(const fs::path &directory) {
         next.invert_look = 0;
         next.auto_lookahead = 1;
         assert(store.request(next).empty() && g_auto_lookahead);
-        assert(read(file).find("seta invert_look \"0\"") != std::string::npos);
-        assert(read(file).find("seta auto_lookahead \"1\"") != std::string::npos);
+        assert(saved_text(file).find("seta invert_look \"0\"") != std::string::npos);
+        assert(saved_text(file).find("seta auto_lookahead \"1\"") != std::string::npos);
     }
     g_auto_lookahead = false;
     OptionsStore reopened(std::make_shared<dfs::Engine>(directory), fake_audio());
@@ -511,13 +512,10 @@ static void saved_look_choices(const fs::path &directory) {
     g_auto_lookahead = false;
 }
 
-int main(int argc, char **argv) {
-    assert(argc == 2);
-    auto fresh = (fs::path(argv[1]) / "options.XXXXXX").string();
-    assert(mkdtemp(fresh.data()));
-    const fs::path root = fresh;
+int main() {
+    const fs::path root = "/options";
     const auto directory = root / "profile";
-    const auto displaced = root / "prior";
+    dfs::test::FakeDisk kept_disk;
     const auto file = directory / "user" / "config.cfg";
 
     TsOptions runtime;
@@ -538,8 +536,10 @@ int main(int argc, char **argv) {
             ++applied;
             runtime = next;
             if (fail_save) {
-                fs::rename(directory, displaced);
-                std::ofstream(directory) << "Block directory creation";
+                // A file where the folder was blocks every write below it.
+                kept_disk = fake_disk();
+                assert(dfs::sys::remove_tree(directory));
+                fake_disk().put(directory, "Block directory creation");
             }
             return fail_apply ? "Display refused" : "";
         },
@@ -547,8 +547,7 @@ int main(int argc, char **argv) {
             ++restored;
             runtime = previous;
             if (fail_save) {
-                fs::remove(directory);
-                fs::rename(displaced, directory);
+                fake_disk() = kept_disk;
             }
         });
     store.observe({640, 480, 0, false});
@@ -561,7 +560,7 @@ int main(int argc, char **argv) {
     next.bindings[1][4] = {1035, 0};
     assert(store.request(next).empty() && applied == 1 && restored == 0);
     assert(runtime == next && store.effective() == next);
-    auto prior = read(file);
+    auto prior = saved_text(file);
     for (const char *bad :
          {"seta fov 5.5", "seta fov 7", "seta fov 115", "seta fov -5", "seta fov \"\"",
           "seta devices 0", "seta devices \"0 1 2 3 4\"", "seta bind_key_start \"1\""})
@@ -623,31 +622,33 @@ int main(int argc, char **argv) {
             },
             [](const TsOptions &) {});
         assert(window.load().empty() && shown == 2 && before == 0);
-        fs::remove_all(saved);
+        assert(dfs::sys::remove_tree(saved));
     }
     auto refused = next;
     refused.fov = 25;
     fail_apply = true;
     assert(store.request(refused) == "Display refused");
     fail_apply = false;
-    assert(applied == 2 && restored == 1 && read(file) == prior);
+    assert(applied == 2 && restored == 1 && saved_text(file) == prior);
     assert(runtime == next && store.effective() == next);
     fail_save = true;
     assert(store.request(refused) == "Cannot save config.cfg");
     fail_save = false;
-    assert(applied == 3 && restored == 2 && read(file) == prior);
+    assert(applied == 3 && restored == 2 && saved_text(file) == prior);
     assert(runtime == next && store.effective() == next);
-    assert(std::distance(fs::directory_iterator(directory), fs::directory_iterator{}) == 1);
+    std::vector<fs::path> names;
+    assert(dfs::sys::list_names(directory, names) && names.size() == 1);
 
     // A console command changes the live option, applies it and saves it, and a refusal undoes it.
     assert(engine->exec("fov 25") && applied == 4 && runtime.fov == 25);
-    assert(store.effective().fov == 25 && read(file).find("seta fov \"25\"") != std::string::npos);
+    assert(store.effective().fov == 25 &&
+           saved_text(file).find("seta fov \"25\"") != std::string::npos);
     fail_apply = true;
     assert(engine->exec("fov 30") && store.effective().fov == 25);
     fail_apply = false;
     assert(applied == 5 && restored == 3 && runtime.fov == 25);
     assert(std::string(engine->get("fov")) == "25");
-    assert(engine->exec("fov 65") && store.effective() == next && read(file) == prior);
+    assert(engine->exec("fov 65") && store.effective() == next && saved_text(file) == prior);
     console_audio(root / "audio");
     applied = 3;
     restored = 2;
@@ -695,7 +696,7 @@ int main(int argc, char **argv) {
     fail_apply = false;
     assert(menu.error() == "Display refused" && !menu.boxed() && counting.requests == 1);
     assert(applied == 4 && restored == 3 && menu.rows()[0].value == "Windowed");
-    assert(store.effective() == next && runtime == next && read(file) == prior);
+    assert(store.effective() == next && runtime == next && saved_text(file) == prior);
     key(OptionsKey::Back);
     assert(menu.title() == "Options");
 
@@ -790,6 +791,5 @@ int main(int argc, char **argv) {
         safe_menu.close();
     }
 
-    assert(fs::remove_all(root));
     std::cout << "options_menu_test: passed\n";
 }

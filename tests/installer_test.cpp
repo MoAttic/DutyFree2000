@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The release tooling and the package files of the repository. The release folder is held in memory
-// and every tool is faked, so no child process runs. The repository files are only read.
+// and every tool is faked, so no child process runs. The repository files are compiled in.
+#include "committed_release.h"
 #include "df_recomp.h"
 #include "df_release.h"
 #include "df_versions.h"
@@ -10,7 +11,6 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -27,6 +27,7 @@
 
 namespace fs = std::filesystem;
 using df::host::fake_disk;
+using dfs::test::committed;
 
 namespace {
 
@@ -34,11 +35,6 @@ const std::string kTag = "v1.2.3-rc.1";
 const std::string kRepo = "MoAttic/DutyFree2000";
 const fs::path kDist = "/dist";
 const fs::path kRules = "/rules/core.yar";
-
-std::string read_str(const fs::path &p) {
-    std::ifstream in(p, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
 
 bool throws(const std::function<void()> &action) {
     try {
@@ -97,29 +93,30 @@ std::vector<std::string> workflow_checksum_names(const std::string &workflow,
     return out;
 }
 
-void package_files_carry_art_notices_and_schema(const fs::path &root) {
-    const auto title = read_str(root / "assets/dutyfree2000-title.png");
+void package_files_carry_art_notices_and_schema() {
+    const auto title = committed("assets/dutyfree2000-title.png");
     CHECK(title.starts_with("\x89PNG\r\n\x1a\n"));
-    CHECK(df::sha256_hex(title.data(), title.size()) ==
+    CHECK(dfs::test::kTitlePngSha256 ==
           "60c143ffdddbb48741cafe4319070ef33befeb39504ae8b160317eb78bf30012");
-    const auto package = read_str(root / "packaging/build.cmake");
+    const auto package = committed("packaging/build.cmake");
     for (auto option : {"shimmy_android_apk", "GAME_ACTIVITY NATIVE", "DATA_DIR edition",
                         "DATA_MARKER_FILE disc.bin", "PACKAGE_ID org.dutyfree2000",
                         "EXTRACTOR_LIBRARY dfinstaller", "ICON_PNG"})
         CHECK(package.find(option) != std::string::npos);
-    CHECK(read_str(root / "assets/dutyfree2000-game-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
+    CHECK(committed("assets/dutyfree2000-game-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
     // Every package carries the notices of the libraries inside the game, and one schema of a pack.
-    const auto notices = read_str(root / "packaging/THIRD_PARTY.txt");
+    const auto notices = committed("packaging/THIRD_PARTY.txt");
     for (const char *owner : {"Jorrit Rouwe", "Loup Vaillant", "Guillaume Blanc"})
         CHECK(notices.find(owner) != std::string::npos);
     for (const char *use : {"kNoticeBytes", "THIRD_PARTY.txt=", "portable/LICENSE"})
         CHECK(package.find(use) != std::string::npos);
-    const auto manifest = nlohmann::json::parse(read_str(root / "packaging/install-manifest.json"));
+    const auto manifest = nlohmann::json::parse(committed("packaging/install-manifest.json"));
     CHECK(manifest.at("pack_schema_version") == 1 && manifest.at("user_bucket") == "user");
 }
 
-void versions_registry_lists_the_three_editions(const fs::path &root) {
-    fake_disk().put(root / "data/versions.json", read_str(root / "data/versions.json"));
+void versions_registry_lists_the_three_editions() {
+    const fs::path root = "/repo";
+    fake_disk().put(root / "data/versions.json", committed("data/versions.json"));
     const auto versions = df::load_versions(root / "data/versions.json");
     CHECK(versions.size() == 3);
     if (versions.size() != 3)
@@ -132,7 +129,7 @@ void versions_registry_lists_the_three_editions(const fs::path &root) {
     }
 }
 
-void release_names_follow_the_naming_rules(const fs::path &root) {
+void release_names_follow_the_naming_rules() {
     auto names = df::release_names(kTag);
     CHECK(names.size() == 7);
     const std::string base = "DutyFree2000-1.2.3-rc.1-";
@@ -159,7 +156,7 @@ void release_names_follow_the_naming_rules(const fs::path &root) {
     // The workflow's SHA256SUMS command lists exactly these files in the sorted order the release
     // check reads.
     std::sort(sorted_names.begin(), sorted_names.end());
-    CHECK(workflow_checksum_names(read_str(root / ".github/workflows/release.yml"), "1.2.3-rc.1") ==
+    CHECK(workflow_checksum_names(committed(".github/workflows/release.yml"), "1.2.3-rc.1") ==
           sorted_names);
     // Nightly tags have no leading digit, so the file name takes a zero base version.
     CHECK(df::release_names("nightly")["linux"] ==
@@ -418,15 +415,11 @@ ssize_t __wrap_read(int fd, void *buffer, size_t size) {
 }
 #endif
 
-int main(int argc, char **argv) {
+int main() {
     test_begin();
-    CHECK(argc >= 2);
-    if (argc < 2)
-        return test_finish();
-    const fs::path root = argv[1];
-    package_files_carry_art_notices_and_schema(root);
-    versions_registry_lists_the_three_editions(root);
-    release_names_follow_the_naming_rules(root);
+    package_files_carry_art_notices_and_schema();
+    versions_registry_lists_the_three_editions();
+    release_names_follow_the_naming_rules();
     release_tags_are_checked();
     changelog_keeps_features_and_fixes();
     scan_runs_yara_on_every_file_and_writes_a_receipt();

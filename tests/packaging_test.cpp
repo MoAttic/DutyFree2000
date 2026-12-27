@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The launcher of a system package, and the package rules of the repository. The launcher runs in
-// this process against a fake host and a fake exec. The repository files are only read, and no
+// this process against a fake host and a fake exec. The repository files are compiled in, and no
 // build tool, package tool or program starts.
+#include "committed_release.h"
 #include "dfs_check.h"
 #include "fakes/fake_host.h"
 #include "launch.h"
 #include "launch_process.h"
 #include "toolkit_name.h"
 #include <cstring>
-#include <fstream>
 #include <iostream>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -21,6 +21,8 @@ namespace fs = std::filesystem;
 using df::host::fake_disk;
 
 namespace {
+
+using dfs::test::committed;
 
 /** The process of the fake launcher, and the program it started. */
 struct FakeProcess {
@@ -158,11 +160,6 @@ void refusals_exit_2_with_their_reason() {
     CHECK(help.status == 0 && help.out.starts_with("usage: dutyfree2000"));
 }
 
-std::string read_str(const fs::path &p) {
-    std::ifstream in(p, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
-
 bool holds(const std::string &text, const std::string &needle) {
     return text.find(needle) != std::string::npos;
 }
@@ -173,8 +170,8 @@ std::string filled(std::string text, const std::string &name, const std::string 
     return text;
 }
 
-void the_readme_credits_and_names_the_game(const fs::path &root) {
-    const auto readme = read_str(root / "README.md");
+void the_readme_credits_and_names_the_game() {
+    const auto readme = committed("README.md");
     CHECK(holds(readme, "<img src=\"assets/dutyfree2000-title.png\""));
     CHECK(holds(readme,
                 "<sup>Free font by <a href=\"https://chequered.ink/\">Chequered Ink</a></sup>"));
@@ -184,8 +181,8 @@ void the_readme_credits_and_names_the_game(const fs::path &root) {
     CHECK(!holds(readme, "Install portable mode"));
 }
 
-void the_android_activity_pauses_audio_and_reads_no_pointer(const fs::path &root) {
-    const auto source = read_str(root / "packaging/android/activity.cpp");
+void the_android_activity_pauses_audio_and_reads_no_pointer() {
+    const auto source = committed("packaging/android/activity.cpp");
     CHECK(holds(source, "AINPUT_SOURCE_CLASS_JOYSTICK"));
     for (const char *absent :
          {"AMotionEvent_getX(", "AMotionEvent_getY(", "AMOTION_EVENT_ACTION_UP"})
@@ -209,33 +206,33 @@ void the_android_activity_pauses_audio_and_reads_no_pointer(const fs::path &root
     }
 }
 
-void the_package_build_publishes_installers_and_archives(const fs::path &root) {
-    CHECK(holds(read_str(root / "packaging/native/setup.h"), "shimmy_installer_main"));
-    const auto targets = read_str(root / "cmake/installer.cmake");
+void the_package_build_publishes_installers_and_archives() {
+    CHECK(holds(committed("packaging/native/setup.h"), "shimmy_installer_main"));
+    const auto targets = committed("cmake/installer.cmake");
     CHECK(holds(targets, "shimmy_add_win32_manifest_and_icon"));
     CHECK(holds(targets, "shimmy_add_run_bundle"));
-    const auto build = read_str(root / "packaging/build.cmake");
+    const auto build = committed("packaging/build.cmake");
     for (const char *needle :
          {"ShimmyPortableArchive.cmake", "shimmy_portable_archive_build", "DF_PORTABLE_DIR",
           "NAME_CASE lower", "packaging/PORTABLE.txt", "df_prune_tree(\"${work_dir}/runtime\"",
           "file(REMOVE_RECURSE \"${work_dir}/setup\")"})
         CHECK(holds(build, needle));
-    CHECK(holds(read_str(root / "cmake/shimmy.cmake"), "shimmy_patch_sdl3_wayland"));
-    const auto ci = read_str(root / ".github/workflows/ci.yml");
+    CHECK(holds(committed("cmake/shimmy.cmake"), "shimmy_patch_sdl3_wayland"));
+    const auto ci = committed(".github/workflows/ci.yml");
     for (const char *needle : {"-DDF_PORTABLE_DIR=", "ci/verify-dist.sh dist \"$file_ver\""})
         CHECK(holds(ci, needle));
-    const auto verify = read_str(root / "ci/verify-dist.sh");
+    const auto verify = committed("ci/verify-dist.sh");
     for (const char *needle : {"-windows-x86_64-portable.zip", "-linux-x86_64-portable.tar.gz"})
         CHECK(holds(verify, needle));
-    const auto release = read_str(root / ".github/workflows/release.yml");
+    const auto release = committed(".github/workflows/release.yml");
     for (const char *needle :
          {"windows-x86_64-portable.zip", "linux-x86_64-portable.tar.gz", "dist/*.zip",
           "dist/*.tar.gz", "attest-build-provenance", "SHA256SUMS", "release scan"})
         CHECK(holds(release, needle));
 }
 
-void the_presets_share_sources_and_the_gate_prunes_trees(const fs::path &root) {
-    const auto presets = nlohmann::json::parse(read_str(root / "CMakePresets.json"));
+void the_presets_share_sources_and_the_gate_prunes_trees() {
+    const auto presets = nlohmann::json::parse(committed("CMakePresets.json"));
     for (const auto &preset : presets.at("configurePresets")) {
         if (preset.contains("binaryDir"))
             CHECK(preset.at("cacheVariables").at("FETCHCONTENT_BASE_DIR") ==
@@ -244,7 +241,7 @@ void the_presets_share_sources_and_the_gate_prunes_trees(const fs::path &root) {
             for (auto flags : {"CMAKE_C_FLAGS_DEBUG", "CMAKE_CXX_FLAGS_DEBUG"})
                 CHECK(preset.at("cacheVariables").at(flags) == "-gline-tables-only -O1");
     }
-    const auto gate = read_str(root / "ci/gate.sh");
+    const auto gate = committed("ci/gate.sh");
     for (const char *needle :
          {"sanitize default headless tidy", "rm -rf \".scratch/$preset\"", "-DDF_PLATFORM=linux"})
         CHECK(holds(gate, needle));
@@ -258,8 +255,8 @@ void assert_png_600x900(const std::string &bytes) {
     CHECK(bytes.size() >= sizeof(kHeader) && !std::memcmp(bytes.data(), kHeader, sizeof(kHeader)));
 }
 
-void the_system_package_installs_its_files(const fs::path &root) {
-    const auto install = read_str(root / "cmake/install.cmake");
+void the_system_package_installs_its_files() {
+    const auto install = committed("cmake/install.cmake");
     for (const char *needle :
          {"RENAME \"${dfs_package}\" COMPONENT deb", "RENAME launch COMPONENT deb",
           "file(CREATE_LINK \\\"../${_df_prog_deb}/${dfs_package}\\\"",
@@ -270,24 +267,24 @@ void the_system_package_installs_its_files(const fs::path &root) {
           "DESTINATION \"share/doc/${dfs_package}\""})
         CHECK(holds(install, needle));
     CHECK(!holds(install, "disc.bin"));
-    const auto package = read_str(root / "cmake/package.cmake");
+    const auto package = committed("cmake/package.cmake");
     for (const char *needle :
          {"CPACK_DEBIAN_PACKAGE_SECTION games", "CPACK_DEBIAN_PACKAGE_PRIORITY optional",
           "CPACK_DEBIAN_PACKAGE_HOMEPAGE \"https://github.com/MoAttic/DutyFree2000\"",
           "CPACK_DEBIAN_PACKAGE_RECOMMENDS", "libwayland-client0"})
         CHECK(holds(package, needle));
     // A Debian version sorts a prerelease before its final and counts the commits of a checkout.
-    const auto version = read_str(root / "cmake/package_version.cmake");
+    const auto version = committed("cmake/package_version.cmake");
     for (const char *needle :
          {"set(version \"${CMAKE_MATCH_1}~${CMAKE_MATCH_2}\")",
           "set(${out} \"${base}+${count}.g${sha}\" PARENT_SCOPE)", "--is-shallow-repository",
           "is a shallow clone", "describe --tags --long --abbrev=7 --match \"v[0-9]*\" HEAD"})
         CHECK(holds(version, needle));
 
-    const auto port = nlohmann::json::parse(read_str(root / "port.json")).at("install");
+    const auto port = nlohmann::json::parse(committed("port.json")).at("install");
     CHECK(port.at("package") == "dutyfree2000" && port.at("product") == "DutyFree2000");
     CHECK(port.at("title") == "TimeSplitters");
-    const auto desktop = read_str(root / "packaging/linux/app.desktop.in");
+    const auto desktop = committed("packaging/linux/app.desktop.in");
     for (const char *needle :
          {"Type=Application\n", "Name=@DF_DESKTOP_NAME@\n", "GenericName=Game\n",
           "Exec=/usr/lib/games/@DF_PACKAGE_SLUG@/launch\n", "Icon=@DF_PACKAGE_SLUG@\n",
@@ -296,7 +293,7 @@ void the_system_package_installs_its_files(const fs::path &root) {
     CHECK(!names_toolkit(desktop.c_str()));
 
     // The declaration of a streaming App, as the package fills it for the arcade door.
-    auto declared = read_str(root / "packaging/linux/app.json.in");
+    auto declared = committed("packaging/linux/app.json.in");
     declared = filled(declared, "@DF_STREAMING_APP_NAME@", "TimeSplitters");
     declared = filled(declared, "@DF_PACKAGE_SLUG@", "timesplitters");
     const auto app = nlohmann::json::parse(declared);
@@ -309,12 +306,12 @@ void the_system_package_installs_its_files(const fs::path &root) {
     CHECK(app.at("Art").size() == 1 &&
           app.at("Art").at("Portrait") == "/usr/share/pixmaps/timesplitters-cover.png");
 
-    assert_png_600x900(read_str(root / "assets/dutyfree2000-cover.png"));
-    const auto copyright = read_str(root / "packaging/linux/copyright");
+    assert_png_600x900(committed("assets/dutyfree2000-cover.png"));
+    const auto copyright = committed("packaging/linux/copyright");
     CHECK(holds(copyright,
                 "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/"));
     CHECK(holds(copyright, "License: GPL-3.0-or-later"));
-    const auto license = read_str(root / "LICENSE");
+    const auto license = committed("LICENSE");
     CHECK(holds(license, "Version 3, 29 June 2007") &&
           holds(license, "END OF TERMS AND CONDITIONS"));
 }
@@ -344,20 +341,16 @@ void exec(std::vector<std::string> args) {
 }
 } // namespace df::process
 
-int main(int argc, char **argv) {
+int main() {
     test_begin();
-    CHECK(argc >= 2);
-    if (argc < 2)
-        return test_finish();
     the_installed_game_is_started_with_the_user_folders();
     the_override_names_the_game_and_gets_every_argument();
     a_version_folder_is_started_from_its_run_folder();
     refusals_exit_2_with_their_reason();
-    const fs::path root = argv[1];
-    the_readme_credits_and_names_the_game(root);
-    the_android_activity_pauses_audio_and_reads_no_pointer(root);
-    the_package_build_publishes_installers_and_archives(root);
-    the_presets_share_sources_and_the_gate_prunes_trees(root);
-    the_system_package_installs_its_files(root);
+    the_readme_credits_and_names_the_game();
+    the_android_activity_pauses_audio_and_reads_no_pointer();
+    the_package_build_publishes_installers_and_archives();
+    the_presets_share_sources_and_the_gate_prunes_trees();
+    the_system_package_installs_its_files();
     return test_finish();
 }
