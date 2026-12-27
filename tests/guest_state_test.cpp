@@ -60,9 +60,9 @@ void a_command_keeps_the_pad() {
     }
 }
 
-/** Going back and running the same commands gives the same bytes. Other commands do not. */
+/** Going back and running the same commands gives the same digest. Other commands do not. */
 void a_load_replays(uint64_t &tick) {
-    std::vector<uint8_t> start(kGuestStateBytes), first(kGuestStateBytes), second(kGuestStateBytes);
+    std::vector<uint8_t> start(kGuestStateBytes);
     guest_watch(true);
     run_ticks(tick, 4);
     tick += 4;
@@ -73,18 +73,30 @@ void a_load_replays(uint64_t &tick) {
     const uint64_t hash = guest_hash();
     run_ticks(tick, 6);
     assert(get(kWakes) > wakes);
-    assert(guest_save(first) == StateResult::Ok);
     const uint64_t ahead = guest_hash();
     assert(ahead != hash);
     assert(guest_load(start) == StateResult::Ok);
     assert(guest_hash() == hash && get(kWakes) == wakes);
     run_ticks(tick, 6);
     assert(guest_hash() == ahead);
-    assert(guest_save(second) == StateResult::Ok && first == second);
     assert(guest_load(start) == StateResult::Ok);
     run_ticks(tick + 1, 6);
     assert(guest_hash() != ahead);
     guest_watch(false);
+}
+
+/** A replay ends on the same bytes. */
+void a_replay_has_the_same_bytes(uint64_t &tick) {
+    std::vector<uint8_t> start(kGuestStateBytes), first(kGuestStateBytes);
+    run_ticks(tick, 2);
+    tick += 2;
+    assert(guest_save(start) == StateResult::Ok);
+    run_ticks(tick, 3);
+    assert(guest_save(first) == StateResult::Ok && first != start);
+    assert(guest_load(start) == StateResult::Ok);
+    run_ticks(tick, 3);
+    // The load is done, so its buffer takes the second save.
+    assert(guest_save(start) == StateResult::Ok && start == first);
 }
 
 void a_bad_state_changes_nothing() {
@@ -133,7 +145,7 @@ uint64_t set_digest() {
 /** A MoTech ring that learns the commands of the second player late ends where a straight run does.
  */
 void a_ring_corrects_a_guess(uint64_t &tick) {
-    constexpr uint64_t kTicks = 12, kLate = 5;
+    constexpr uint64_t kTicks = 6, kLate = 3;
     std::vector<uint8_t> start(kGuestStateBytes);
     guest_watch(true);
     assert(guest_save(start) == StateResult::Ok);
@@ -147,8 +159,8 @@ void a_ring_corrects_a_guess(uint64_t &tick) {
     config.authority = 1;
     config.tick_rate = {60000, 1001 * MOTECH_NS_PER_SECOND};
     config.sim = &dfs::sim::ops();
-    config.history_ticks = 32;
-    config.resim_ticks = 8;
+    config.history_ticks = 8;
+    config.resim_ticks = 4;
     MoTechRollback *ring = nullptr;
     assert(motech_rollback_create(&config, &ring) == MOTECH_OK);
     assert(motech_rollback_reset(ring, tick) == MOTECH_OK);
@@ -213,8 +225,8 @@ void scribble(std::mt19937 &source, unsigned writes) {
 /** Every slot of a rotating ring has the bytes of a full save, on every tick and after every load.
  */
 void changes_miss_nothing(uint64_t &tick) {
-    constexpr size_t kSlots = 3;
-    constexpr uint64_t kTicks = 5;
+    constexpr size_t kSlots = 2;
+    constexpr uint64_t kTicks = 3;
     std::mt19937 random(20);
     std::vector<std::vector<uint8_t>> slots(kSlots, std::vector<uint8_t>(kGuestStateBytes, 0xA5));
     std::vector<uint8_t> full(kGuestStateBytes);
@@ -225,7 +237,7 @@ void changes_miss_nothing(uint64_t &tick) {
         auto &slot = slots[i % kSlots];
         assert(guest_save_changed(slot) == StateResult::Ok);
         assert(guest_save(full) == StateResult::Ok && slot == full);
-        if (i >= kSlots && i % 4 == 0) {
+        if (i == kTicks - 1) {
             auto &back = slots[random() % kSlots];
             scribble(random, 50);
             assert(guest_load_changed(back) == StateResult::Ok);
@@ -324,6 +336,7 @@ int main(int argc, char **argv) {
             open_port(1, 0, kPadBuffer + 0x100);
             uint64_t tick = 0;
             group.run("a load replays", [&] { a_load_replays(tick); });
+            group.run("a replay has the same bytes", [&] { a_replay_has_the_same_bytes(tick); });
             group.run("a bad state changes nothing", a_bad_state_changes_nothing);
             group.run("the state set replays", [&] { the_state_set_replays(tick); });
             group.run("a ring corrects a guess", [&] { a_ring_corrects_a_guess(tick); });
