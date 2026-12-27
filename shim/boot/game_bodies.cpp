@@ -3,6 +3,7 @@
 // and one 4 by 4 matrix per part, for row vectors, in the space of the character. Only plain
 // arithmetic and square roots are used here, so every machine of a match gets the same bits.
 #include "boot/game_bodies.h"
+#include "boot/game_botplayer.h"
 #include "boot/game_corpses.h"
 #include "boot/game_figure.h"
 #include "boot/game_impulse.h"
@@ -732,6 +733,7 @@ void on_blast(uint32_t particle, const float *centre, float radius) {
 
 /** Notes the pose of a living character. */
 void follow(uint32_t object, uint32_t prop) {
+    botplayer::heard(prop, true);
     const auto model = peek<uint32_t>(object + kObjectModel);
     const auto place = placement(prop);
     if (!model || !place) {
@@ -754,6 +756,7 @@ void follow(uint32_t object, uint32_t prop) {
 
 /** Hears that the guest moved a character without posing it. */
 void on_moved(uint32_t object, uint32_t prop) {
+    botplayer::heard(prop, false);
     if (const auto place = placement(prop)) {
         note_place(track_for(object), place->origin);
     }

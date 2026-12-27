@@ -3,6 +3,7 @@
 // commands. A match over the network runs the same callbacks with the commands of everyone.
 #include "boot/game_sim.h"
 #include "boot/game_bodies.h"
+#include "boot/game_botplayer.h"
 #include "boot/game_feet.h"
 #include "boot/game_match.h"
 #include "client/in_public.h"
@@ -206,7 +207,11 @@ MoTechSharedRandom *shared_random(void *) {
 /** Fills the command of a local player from the host pad, at the field the tick will show. */
 int fill_local(void *, MoTechParticipantId player, uint64_t tick, MoTechMoveCmd *out) {
     return guarded([&] {
-        *out = command_of(pad_input(k_vblank_count() + 1, player), tick);
+        PadInput pad = pad_input(k_vblank_count() + 1, player);
+        if (player == 0) {
+            botplayer::drive(pad);
+        }
+        *out = command_of(pad, tick);
         return int{MOTECH_OK};
     });
 }
@@ -365,6 +370,15 @@ std::unique_ptr<match::Match> open_match(const Engine &engine, unsigned mode, ui
     return std::make_unique<match::Match>(setup, ops());
 }
 
+/** Lets the host steer player one. It hears the characters through the ragdolls, and a match
+ *  with other machines takes no such player. */
+void start_botplayer(const Engine &engine) {
+    if (number(engine, kRagdollCvar) == 0 || number(engine, kNetModeCvar) != 0) {
+        throw std::runtime_error("g_botplayer needs g_ragdoll 1 and net_mode 0");
+    }
+    botplayer::start();
+}
+
 /** Creates the ring of a tier. */
 MoTechRollback *create_ring(uint32_t tier) {
     MoTechRollbackConfig config{};
@@ -425,6 +439,7 @@ void declare(Engine &engine) {
         kCorpseFadeCvar, std::to_string(bodies::kDefaultCorpseFade),
         [](const char *text) { return fade_of(text).has_value(); }, Engine::Reader::Tick);
     engine.declare(kFootIkCvar, "0", within(0, 1), Engine::Reader::Tick);
+    engine.declare(botplayer::kCvar, "0", within(0, 1));
     engine.declare(kNetModeCvar, "0", within(0, kJoinMode));
     engine.declare(kNetPlayersCvar, "2", within(2, kGuestPlayers));
     engine.declare(kNetSeatsCvar, "1", within(1, kGuestPlayers));
@@ -460,6 +475,9 @@ void start(Engine &engine) {
     }
     if (footik) {
         feet::start();
+    }
+    if (number(engine, botplayer::kCvar) != 0) {
+        start_botplayer(engine);
     }
     if (const unsigned mode = number(engine, kNetModeCvar); mode != 0) {
         g_sim.match = open_match(engine, mode, tier);
@@ -512,6 +530,7 @@ uint64_t ticks() {
 
 void stop() {
     guest_watch(false);
+    botplayer::stop();
     feet::stop();
     bodies::stop();
     g_sim = Sim{};
