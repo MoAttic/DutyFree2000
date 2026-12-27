@@ -72,6 +72,22 @@ void holds_without_sight() {
     CHECK(pad.buttons == 0 && pad.axes[3] == kStickCenterByte);
 }
 
+/** One that dies at the side holds the view without a shot or a step, and then the hold ends. */
+void watches_a_fall() {
+    put(kEnemy + 0xa9c, U{0});
+    stand(kEnemy, kEnemyProp, 10, 0);
+    botplayer::start(player_pointer);
+    tick(false);
+    put(kEnemy + 0xa9c, U{16});
+    for (int i = 0; i < 90; ++i) {
+        const PadInput pad = tick(false);
+        CHECK(pad.axes[0] < kStickCenterByte && pad.axes[3] == kStickCenterByte);
+        CHECK((pad.buttons & kFire) == 0);
+    }
+    CHECK(tick(false).axes[0] == kStickCenterByte);
+    put(kEnemy + 0xa9c, U{0});
+}
+
 /** A player who stays frozen gets fire and cross pressed, and a moving one does not. */
 void revives_the_frozen() {
     stand(kEnemy, kEnemyProp, 10, 0);
@@ -117,6 +133,7 @@ int main() {
     fires_ahead();
     turns_to_the_side();
     holds_without_sight();
+    watches_a_fall();
     revives_the_frozen();
     leaves_menus_alone();
     return test_finish();

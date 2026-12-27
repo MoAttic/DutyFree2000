@@ -36,11 +36,15 @@ constexpr float kFrozenStep = 0.02f, kFrozenTurn = 0.2f;
 constexpr uint32_t kShotPeriod = 12, kShotHeld = 8, kRevivePeriod = 60, kReviveHeld = 6;
 /** A walk that gains less than this in one window is stuck, and then it steps aside. */
 constexpr uint32_t kStuckWindow = 45, kSideTicks = 40, kReportTicks = 120;
+/** A character that dies this near holds the view this long, so that its fall is seen. */
+constexpr uint32_t kWatchTicks = 90;
+constexpr float kWatchRange = 15.0f;
 constexpr float kStuckGain = 0.3f, kDegrees = 57.2957795f, kTurn = 360.0f;
 
 /** One character the guest animates. */
 struct Seen {
     uint32_t prop = 0, age = kForgetTicks, unshown = kShownTicks;
+    bool living = false;
 };
 /** Where a living or dead character stands now. */
 struct Stand {
@@ -65,6 +69,8 @@ struct State {
     float facing = 0;
     MoTechVec3 stood{};
     PlayerPointer player = nullptr;
+    uint32_t watching = 0;
+    MoTechVec3 fall{};
 };
 State g_state;
 
@@ -155,12 +161,25 @@ void walk_to(PadInput &pad, const Stand &self, const Stand &target, float yaw_er
     watch_stuck(self.at);
 }
 
+/** The turn that faces a place, in degrees from the heading. */
+float yaw_to(const Stand &self, MoTechVec3 at, float heading) {
+    const float east = at.x - self.at.x, north = at.z - self.at.z;
+    return std::remainder(std::atan2(east, north) * kDegrees - heading, kTurn);
+}
+
+/** Turns to where a character fell and stands there, with no step and no shot. */
+void watch_fall(PadInput &pad, const Stand &self) {
+    --g_state.watching;
+    g_state.pushed = 0;
+    const float heading = peek<float>(self.character + kHeading).value_or(0);
+    pad.axes[kLookX] = stick(look(g_state.yaw, heading, yaw_to(self, g_state.fall, heading)));
+}
+
 /** Aims at a target, walks to it and fires when it is shown and on the sight. */
 void hunt(PadInput &pad, const Stand &self, const Stand &target) {
     const float heading = peek<float>(self.character + kHeading).value_or(0);
-    const float east = target.at.x - self.at.x, north = target.at.z - self.at.z;
-    const float range = std::hypot(east, north);
-    const float yaw_error = std::remainder(std::atan2(east, north) * kDegrees - heading, kTurn);
+    const float range = level_distance(self.at, target.at);
+    const float yaw_error = yaw_to(self, target.at, heading);
     pad.axes[kLookX] = stick(look(g_state.yaw, heading, yaw_error));
     walk_to(pad, self, target, yaw_error);
     const bool fire = target.shown && std::fabs(yaw_error) <= kAimYaw && range <= kRange;
@@ -195,15 +214,27 @@ struct Others {
     std::optional<Stand> target;
 };
 
-/** Picks the living character to hunt and tells whether any other one is heard. */
+/** Starts to watch a character that lived a tick ago and has died near player one. */
+void note_death(Seen &seen, const Stand &stand, MoTechVec3 from) {
+    const bool died = seen.living && stand.dead;
+    seen.living = !stand.dead;
+    if (died && g_state.watching == 0 && level_distance(stand.at, from) <= kWatchRange) {
+        g_state.watching = kWatchTicks;
+        g_state.fall = stand.at;
+    }
+}
+
+/** Picks the living character to hunt, notes who died and tells whether any other one is heard.
+ */
 Others find_others(const Stand &self) {
     Others others;
-    for (const Seen &seen : g_state.seen) {
+    for (Seen &seen : g_state.seen) {
         const auto stand = stand_of(seen);
         if (!stand || stand->prop == self.prop) {
             continue;
         }
         others.any = true;
+        note_death(seen, *stand, self.at);
         if (!stand->dead && better(*stand, others.target, self.at)) {
             others.target = stand;
         }
@@ -278,7 +309,9 @@ void drive(PadInput &pad) {
         return;
     }
     pad = PadInput{};
-    if (others.target) {
+    if (g_state.watching > 0) {
+        watch_fall(pad, *self);
+    } else if (others.target) {
         hunt(pad, *self, *others.target);
     }
     revive(pad, *self);
