@@ -176,14 +176,16 @@ void a_death_replays() {
     bodies::stop();
 }
 
-/** Kills three more characters than the world holds. */
-void kill_a_crowd() {
+/** Kills three more characters than the world holds, all on one spot or apart in rows of eight. */
+void kill_a_crowd(float apart = 0) {
     for (U i = 0; i < bodies::kMaxBodies + 3; ++i) {
         // Every character is a copy with its own address and the same object and model.
         const U other = kCharacter + 0x40000 + i * 0x2000;
         std::memset(g_ram + other, 0, 0x2000);
         put(other + 3020, kProp);
         put(other + 0xa9c, kDead);
+        put(kProp + 48, std::array<float, 3>{10.0f + apart * float(i % 8), kFloor,
+                                             -4.0f + apart * float(i / 8)});
         animate(0);
         if (i == 0) {
             bodies::step();
@@ -201,11 +203,11 @@ void many_die() {
     bodies::stop();
 }
 
-/** All of the dead lie in one heap, which is the most contacts a world meets. It still steps. */
+/** All of the dead lie in one heap, each across its neighbours. The full world still steps. */
 void a_full_heap_steps() {
     lay_out();
     bodies::start(kRate);
-    kill_a_crowd();
+    kill_a_crowd(0.25f);
     bodies::step();
     assert(bodies::count() == bodies::kMaxBodies);
     bodies::stop();
