@@ -56,27 +56,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   dfs_tool_test(gate_order "${CMAKE_CURRENT_SOURCE_DIR}")
   # The launcher runs inside the test, against a fake host and a fake exec.
   dfs_tool_test(packaging "${CMAKE_CURRENT_SOURCE_DIR}")
-  target_sources(packaging_test PRIVATE packaging/linux/launch.cpp tests/fakes/fake_host.cpp)
+  target_sources(packaging_test PRIVATE tests/fakes/launcher_main.cpp tests/fakes/fake_host.cpp)
   target_include_directories(packaging_test PRIVATE packaging/linux)
-  set_source_files_properties(packaging/linux/launch.cpp TARGET_DIRECTORY packaging_test
-    PROPERTIES COMPILE_DEFINITIONS "main=launcher_main;DF_PACKAGE_SLUG=\"dutyfree2000\""
-    COMPILE_OPTIONS -Wno-missing-declarations)
 
   # The native setup: its own sources, a fake host and a fake Shimmy.
   add_executable(native_setup_test tests/native_setup_test.cpp tests/fakes/fake_host.cpp
-    packaging/native/install.cpp packaging/native/setup.cpp packaging/linux/runtime.cpp
-    packaging/windows/runtime.cpp code/qcommon/com_sha256.c)
+    packaging/native/install.cpp packaging/linux/runtime.cpp tests/fakes/setup_main.cpp
+    tests/fakes/windows_runtime.cpp code/qcommon/com_sha256.c)
   dfs_house(native_setup_test)
   target_compile_options(native_setup_test PRIVATE -UNDEBUG)
   target_include_directories(native_setup_test BEFORE PRIVATE "${_df_synth_dir}")
   target_include_directories(native_setup_test PRIVATE code packaging/native "${DF_SHIMMY_DIR}/include")
   target_compile_definitions(native_setup_test PRIVATE
     DF_GUI_INSTALLER DF_SHIMMY_BUNDLE DF_INSTALLER_VERSION="0.1.0-beta.2")
-  set_source_files_properties(packaging/native/setup.cpp TARGET_DIRECTORY native_setup_test
-    PROPERTIES COMPILE_DEFINITIONS main=setup_main COMPILE_OPTIONS -Wno-missing-declarations)
-  # Both runtimes define the one install step, so the Windows one takes its own name here.
-  set_source_files_properties(packaging/windows/runtime.cpp TARGET_DIRECTORY native_setup_test
-    PROPERTIES COMPILE_DEFINITIONS install_runtime=install_windows_runtime)
   df_pack_schema(native_setup_test)
   target_link_libraries(native_setup_test PRIVATE df_chd_codecs ZLIB::ZLIB)
   add_test(NAME native_setup COMMAND native_setup_test)
