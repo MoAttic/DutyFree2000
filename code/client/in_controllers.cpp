@@ -156,6 +156,10 @@ void pad_host_button(unsigned button, bool down) {
     }
 }
 
+void pad_host_commit(const MoTechTickInput &input) {
+    g_host[g_player].buttons = static_cast<uint16_t>(input.active_in_window);
+}
+
 void pad_host_axis(unsigned axis, int value) {
     if (axis < kAxisCount) {
         g_host[g_player].axes[axis] = static_cast<uint8_t>(std::clamp(value, 0, kAxisMax));

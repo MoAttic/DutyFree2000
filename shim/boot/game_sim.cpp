@@ -204,9 +204,15 @@ MoTechSharedRandom *shared_random(void *) {
     return game_rng_shared();
 }
 
+/** Gives the exact rate of a field period. */
+MoTechTickRate rate_of(uint64_t field_ns) {
+    return field_ns == kPalFieldNs ? kPalRate : kNtscRate;
+}
+
 /** Fills the command of a local player from the host pad, at the field the tick will show. */
 int fill_local(void *, MoTechParticipantId player, uint64_t tick, MoTechMoveCmd *out) {
     return guarded([&] {
+        binding::pads().commit(player, rate_of(g_sim.field_ns));
         PadInput pad = pad_input(k_vblank_count() + 1, player);
         if (player == 0) {
             botplayer::drive(pad);
@@ -251,11 +257,6 @@ void advance_ring(uint64_t tick, uint64_t mask, const MoTechMoveCmd *cmds) {
     require(motech_rollback_advance(ring), "Cannot step the match");
 }
 
-/** Gives the exact rate of a field period. */
-MoTechTickRate rate_of(uint64_t field_ns) {
-    return field_ns == kPalFieldNs ? kPalRate : kNtscRate;
-}
-
 /** Lets the engine follow a guest that switched between the two video standards. */
 void follow_rate() {
     const uint64_t field_ns = audio_vblank_ns();
@@ -267,6 +268,7 @@ void follow_rate() {
 
 /** Reads the pad of a seat for a tick of a match. Tick zero shows the first field. */
 MoTechMoveCmd read_seat(uint32_t seat, uint64_t tick) {
+    binding::pads().commit(seat, rate_of(g_sim.field_ns));
     return command_of(pad_input(tick + 1, seat), tick);
 }
 

@@ -32,6 +32,8 @@ constexpr int kKeyDigitZero = 39;
 constexpr int kKeyFunctionBase = 58;
 constexpr int kFunctionKeys = 12;
 constexpr unsigned kGamepadShift = 8;
+/** The accumulator button of the walk key, after the buttons of the guest pad. */
+constexpr unsigned kWalkButton = kBindableActions;
 /** The codes MoTech gives the first function key and the arrows, and the first code past its own.
  */
 constexpr uint32_t kCodeF1 = 0x121, kCodeUp = 0x111, kCodeDown = 0x112, kCodeLeft = 0x113,
@@ -289,6 +291,15 @@ PlayerMap::PlayerMap() : map_(motech_input_create()) {
     look_stick_ = {axis("look stick x", 1), axis("look stick y", 1)};
     move_stick_ = {axis("move stick x", 1), axis("move stick y", 1)};
     motion_ = {axis("mouse x", 0), axis("mouse y", 0)};
+    reset_ticks();
+}
+
+void PlayerMap::reset_ticks() {
+    ticks_.reset(motech_tick_input_create());
+    if (!ticks_) {
+        throw std::runtime_error("Cannot create a tick accumulator");
+    }
+    input_ = {};
 }
 
 /** Binds one code of an action when the player holds its device. */
@@ -323,6 +334,7 @@ void PlayerMap::bind(const InputOptions &options, const Devices &devices) {
     bind_action(walk_, devices, walk);
     bind_sticks(options, devices);
     bind_mouse(devices);
+    reset_ticks();
 }
 
 /** Binds the stick axes to their keys and to the sticks of the gamepad. */
@@ -365,12 +377,30 @@ void PlayerMap::bind_mouse(const Devices &devices) {
     mouse_ = {};
 }
 
+void PlayerMap::record(unsigned button, int action) {
+    const int status = motech_tick_input_record(ticks_.get(), button,
+                                                motech_input_action_down(map_.get(), action));
+    // A full accumulator keeps the old level, so the next event records it again.
+    if (status != MOTECH_ERR_FULL) {
+        accepted(status);
+    }
+}
+
 void PlayerMap::handle(const MoTechInputEvent &event) {
     motech_input_handle_event(map_.get(), &event);
+    for (size_t i = 0; i < actions_.size(); ++i) {
+        record(static_cast<unsigned>(i), actions_[i]);
+    }
+    record(kWalkButton, walk_);
 }
 
 void PlayerMap::begin_frame() {
     motech_input_begin_frame(map_.get());
+}
+
+void PlayerMap::commit(MoTechTickRate rate) {
+    accepted(motech_tick_input_commit(ticks_.get(), rate, &input_));
+    walking_ = walking_ != (((input_.pressed_in_window >> kWalkButton) & 1u) != 0u);
 }
 
 MoTechSeatVec PlayerMap::pair(const std::array<int, 2> &axes) const {
@@ -378,11 +408,11 @@ MoTechSeatVec PlayerMap::pair(const std::array<int, 2> &axes) const {
             motech_input_axis_value(map_.get(), axes[1])};
 }
 
-void PlayerMap::present(const InputOptions &options, bool use_mouse) {
-    for (size_t i = 0; i < actions_.size(); ++i) {
-        pad_host_button(static_cast<unsigned>(i),
-                        motech_input_action_down(map_.get(), actions_[i]));
-    }
+void PlayerMap::present_buttons() const {
+    pad_host_commit(input_);
+}
+
+void PlayerMap::present_sticks(const InputOptions &options, bool use_mouse) {
     const MoTechSeatTuning tune = tuning(options);
     const MoTechSeatVec look_raw = pair(look_stick_);
     MoTechSeatVec look = motech_seat_look_shape(&tune, look_raw.x, look_raw.y);
@@ -401,8 +431,8 @@ void PlayerMap::present(const InputOptions &options, bool use_mouse) {
 
     const MoTechSeatVec move_raw = pair(move_stick_);
     MoTechSeatVec move = prefer(pair(move_keys_), motech_seat_move(&tune, move_raw.x, move_raw.y));
-    walking_ = walking_ != motech_input_action_pressed(map_.get(), walk_);
-    if (options.walk_mode != 0 ? walking_ : motech_input_action_down(map_.get(), walk_)) {
+    const bool walk_held = ((input_.active_in_window >> kWalkButton) & 1u) != 0u;
+    if (options.walk_mode != 0 ? walking_ : walk_held) {
         move = {move.x * kWalkScale, move.y * kWalkScale};
     }
     const std::array<float, kStickAxisCount> out = {look.x, look.y, move.x, move.y};
@@ -447,23 +477,27 @@ void Pads::begin_frame() {
     }
 }
 
-void Pads::present(const InputOptions &options, bool use_mouse) {
+void Pads::present_later(const InputOptions &options, bool use_mouse) {
+    asked_ = Asked{options, use_mouse};
+    fresh_sticks_.fill(true);
     for (size_t i = 0; i < players_.size(); ++i) {
         pad_host_player(static_cast<unsigned>(i), devices_[i].connected);
-        if (devices_[i].connected) {
-            players_[i].present(options, use_mouse);
-        }
     }
 }
 
-void Pads::present_later(const InputOptions &options, bool use_mouse) {
-    asked_ = Asked{options, use_mouse};
-}
-
-void Pads::commit() {
-    if (asked_) {
-        present(asked_->options, asked_->use_mouse);
-        asked_.reset();
+void Pads::commit(unsigned player, MoTechTickRate rate) {
+    if (player >= players_.size() || !devices_[player].connected) {
+        return;
+    }
+    players_[player].commit(rate);
+    if (!asked_) {
+        return;
+    }
+    pad_host_player(player, true);
+    players_[player].present_buttons();
+    if (fresh_sticks_[player]) {
+        players_[player].present_sticks(asked_->options, asked_->use_mouse);
+        fresh_sticks_[player] = false;
     }
 }
 

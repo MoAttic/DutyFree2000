@@ -28,6 +28,9 @@ PadInput pad_input(uint64_t frame, unsigned player = 0);
 uint16_t pad_held(uint64_t vsync);
 /** Sets one button of the current host player. */
 void pad_host_button(unsigned button, bool down);
+/** Sets every button of the current host player from the committed input of a field: what is held
+ *  and what was pressed since the last commit. */
+void pad_host_commit(const MoTechTickInput &input);
 /** Sets one axis of the current host player, clamped to a byte. */
 void pad_host_axis(unsigned axis, int value);
 /** Clears every host player and returns to player one. */

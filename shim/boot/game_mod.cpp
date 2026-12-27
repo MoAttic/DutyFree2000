@@ -45,10 +45,8 @@ void mod_reseed(void *self, uint64_t seed) {
     }
 }
 
-/** Writes the guest pads from the events this tick began with, then steps the guest by one field.
- */
+/** Steps the guest by one field. */
 void mod_tick(void *, double) {
-    binding::pads().commit();
     dfs::sim::tick();
 }
 /** The draw hook. The guest draws inside its own field, so nothing is left to do here. */

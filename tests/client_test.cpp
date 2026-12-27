@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <vector>
 
+constexpr MoTechTickRate kFieldRate = {60000, 1001 * MOTECH_NS_PER_SECOND};
+
 // Hands the queue of the Input plugin to the guest pads, as the engine does.
 static void frame(const InputOptions &options, const binding::Assignment &devices,
                   const std::vector<PadSnapshot> &gamepads, bool use_mouse = true) {
@@ -24,7 +26,9 @@ static void frame(const InputOptions &options, const binding::Assignment &device
     MoTechInputEvent event{};
     while (api.poll(api.self, &event) == 1)
         pads.handle(event);
-    pads.present(options, use_mouse);
+    pads.present_later(options, use_mouse);
+    for (unsigned player = 0; player < kInputPlayers; ++player)
+        pads.commit(player, kFieldRate);
     input.end_frame();
 }
 

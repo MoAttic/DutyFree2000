@@ -31,6 +31,7 @@ extern "C" {
 #include <motech/sim.h>
 #include <motech/state.h>
 #include <motech/status.h>
+#include <motech/tick_input.h>
 #include <motech/ui.h>
 #include <motech/viewport.h>
 }

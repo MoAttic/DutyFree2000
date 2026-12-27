@@ -138,8 +138,8 @@ void tilt(int axis, int16_t value) {
     g_host.pads.at(0).axes[size_t(axis)] = value;
 }
 
-/** One turn of the main loop in gameplay: the events, then the tick that hears them. */
-void frame(OptionsContext context = OptionsContext::Unavailable) {
+/** One host poll in gameplay: the events, which the engine hands to the guest pads. */
+void poll(OptionsContext context = OptionsContext::Unavailable) {
     dfs::ui::pump(context, [] {
         const MoTechInputApi &input = host_input().api();
         MoTechInputEvent event;
@@ -147,7 +147,20 @@ void frame(OptionsContext context = OptionsContext::Unavailable) {
             binding::pads().handle(event);
         }
     });
-    binding::pads().commit();
+}
+
+/** One PS2 field: each player commits its buttons before the guest reads its pad. */
+void field() {
+    constexpr MoTechTickRate rate = {60000, 1001 * MOTECH_NS_PER_SECOND};
+    for (unsigned player = 0; player < kInputPlayers; ++player) {
+        binding::pads().commit(player, rate);
+    }
+}
+
+/** One turn of the main loop in gameplay: the events, then the field that hears them. */
+void frame(OptionsContext context = OptionsContext::Unavailable) {
+    poll(context);
+    field();
 }
 
 /** The menu loop: one host event at a time until the queue is empty. */
@@ -249,6 +262,45 @@ void pads_and_the_mouse_reach_the_guest() {
     CHECK(pad_held(0) == 0x0800);
     mouse(EventType::MouseUp, 1);
     frame();
+}
+
+// A press and its release reach the host within one field, well under 16 ms.
+void clicks_shorter_than_a_field_reach_one_field() {
+    constexpr uint16_t kFire = 1u << 11, kAim = 1u << 10, kAction = 1u << 14, kMenu = 1u << 3;
+    const auto seen_once = [](uint16_t bit) {
+        field();
+        CHECK(pad_held(0) == bit);
+        field();
+        CHECK(pad_held(0) == 0);
+    };
+    frame();
+    click(1, 0, 0);
+    poll();
+    seen_once(kFire);
+    // The release arrives in a later poll, and the host polls again, before the field.
+    mouse(EventType::MouseDown, 1);
+    poll();
+    mouse(EventType::MouseUp, 1);
+    poll();
+    poll();
+    seen_once(kFire);
+    click(3, 0, 0);
+    poll();
+    seen_once(kAim);
+    press(binding::Space);
+    poll();
+    seen_once(kAction);
+    press(binding::Esc);
+    poll();
+    seen_once(kMenu);
+    // One click in every field is seen by every field.
+    for (int i = 0; i < 8; ++i) {
+        click(1, 0, 0);
+        frame();
+        CHECK(pad_held(0) == kFire);
+    }
+    frame();
+    CHECK(pad_held(0) == 0);
 }
 
 void a_guest_menu_takes_the_keys_without_the_mouse() {
@@ -390,6 +442,7 @@ int main() {
     test_begin();
     keys_drive_the_sticks_and_buttons();
     pads_and_the_mouse_reach_the_guest();
+    clicks_shorter_than_a_field_reach_one_field();
     Settings settings;
     OptionsMenu menu(settings);
     dfs::ui::attach(menu, settings);

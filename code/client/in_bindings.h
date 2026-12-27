@@ -119,12 +119,16 @@ class PlayerMap {
     PlayerMap();
     /** Binds the devices of the player as the options say. Everything reads as released after. */
     void bind(const InputOptions &options, const Devices &devices);
-    /** Feeds one event of the engine. */
+    /** Feeds one event of the engine and records the button levels it leaves. */
     void handle(const MoTechInputEvent &event);
-    /** Forgets the edges and the mouse motion of the last frame. */
+    /** Forgets the mouse motion of the last frame. */
     void begin_frame();
-    /** Writes the buttons and sticks to the guest pad of the player that is selected. */
-    void present(const InputOptions &options, bool use_mouse);
+    /** Commits the buttons of the next simulation field, which lasts one tick of the rate. */
+    void commit(MoTechTickRate rate);
+    /** Writes the committed buttons to the guest pad of the player that is selected. */
+    void present_buttons() const;
+    /** Writes the sticks to the guest pad of the player that is selected. */
+    void present_sticks(const InputOptions &options, bool use_mouse);
 
   private:
     /** Frees a MoTech input map. */
@@ -133,6 +137,16 @@ class PlayerMap {
             motech_input_destroy(map);
         }
     };
+    /** Frees a tick accumulator. */
+    struct DeleteTicks {
+        void operator()(MoTechTickAccumulator *ticks) const {
+            motech_tick_input_destroy(ticks);
+        }
+    };
+    /** Starts the tick accumulator over, with every button up. */
+    void reset_ticks();
+    /** Records the level of one action as a button of the accumulator. */
+    void record(unsigned button, int action);
     /** The value of two axes that belong together. */
     MoTechSeatVec pair(const std::array<int, 2> &axes) const;
     void bind_action(int action, const Devices &devices, int code);
@@ -140,6 +154,8 @@ class PlayerMap {
     void bind_mouse(const Devices &devices);
 
     std::unique_ptr<MoTechInputMap, Delete> map_;
+    std::unique_ptr<MoTechTickAccumulator, DeleteTicks> ticks_;
+    MoTechTickInput input_{};
     std::array<int, kBindableActions> actions_{};
     int walk_ = 0;
     std::array<int, 2> look_keys_{}, move_keys_{}, look_stick_{}, move_stick_{}, motion_{};
@@ -160,14 +176,12 @@ class Pads {
     void handle(const MoTechInputEvent &event);
     /** Starts a frame of input. */
     void begin_frame();
-    /** Writes every connected player to its guest pad. */
-    void present(const InputOptions &options, bool use_mouse);
-    /** Asks the next commit to present, since the events of the frame reach the maps at the top of
-     *  the next tick. */
+    /** Asks the commits to present, since the events of the frame reach the maps at the top of the
+     *  next tick. Plugs the connected players in at once. */
     void present_later(const InputOptions &options, bool use_mouse);
-    /** Presents once if present_later asked for it. The game module calls it when a tick has handed
-     *  over its events. */
-    void commit();
+    /** Commits the buttons of one player for the field that is about to read its pad, and writes
+     *  them to the guest pad. The simulation calls it once for each player and field. */
+    void commit(unsigned player, MoTechTickRate rate);
 
   private:
     /** What present_later was asked for. */
@@ -178,6 +192,7 @@ class Pads {
     std::array<PlayerMap, kInputPlayers> players_;
     std::optional<InputOptions> options_;
     std::optional<Asked> asked_;
+    std::array<bool, kInputPlayers> fresh_sticks_{};
     Assignment devices_{};
 };
 /** The one set of guest pads of the process. */
