@@ -119,6 +119,7 @@ void package_files_carry_art_notices_and_schema(const fs::path &root) {
 }
 
 void versions_registry_lists_the_three_editions(const fs::path &root) {
+    fake_disk().put(root / "data/versions.json", read_str(root / "data/versions.json"));
     const auto versions = df::load_versions(root / "data/versions.json");
     CHECK(versions.size() == 3);
     if (versions.size() != 3)

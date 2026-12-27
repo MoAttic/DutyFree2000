@@ -207,7 +207,7 @@ function(dfs_adapter_test name library)
 endfunction()
 
 # A memory card is 8 MiB, so the cases of its tests run as unit tests of their own.
-set(dfs_card_cases mc=3 mc_format=8)
+set(dfs_card_cases mc=4 mc_format=10)
 foreach(spec IN LISTS dfs_card_cases)
   string(REPLACE "=" ";" spec_parts "${spec}")
   list(GET spec_parts 0 name)

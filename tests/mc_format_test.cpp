@@ -180,11 +180,8 @@ void save_files() {
     assert(fat(image, 7) == 0xffffffff);
 }
 
-/** A moved file after a remount, deletion, and the format of one card beside another. */
-void remount_and_delete() {
-    auto first = cards / "mc0.ps2", second = cards / "mc1.ps2";
-    assert(mc_set_dir(cards.c_str()) && mc_set_slots(true, true));
-    const unsigned free = info(0);
+/** Saves two files in a folder of the first card. */
+void save_two_parts() {
     assert(open_file(0, "/save", 0x40) == 0);
     int fd = open_file(0, "/save/part1", 0x203);
     assert(fd >= 0);
@@ -194,6 +191,20 @@ void remount_and_delete() {
     assert(open_file(0, "/save/part2", 0x203) >= 0);
     start(word(memory + result));
     assert(call(3) == 0);
+}
+
+/** Moves the first part out of the folder. */
+void move_first_part() {
+    start(0, "/save/part1");
+    set(16, buffer);
+    std::strcpy(reinterpret_cast<char *>(memory + buffer), "/moved");
+    assert(call(0x13) == 0);
+}
+
+/** A listing, a move and a read of the moved file after a remount. */
+void move_and_remount() {
+    assert(mc_set_dir(cards.c_str()) && mc_set_slots(true, true));
+    save_two_parts();
     start(0, "/save/part?");
     set(12, 1);
     set(16, buffer);
@@ -201,13 +212,10 @@ void remount_and_delete() {
     set(8, 1);
     assert(call(0xd) == 1 && !std::strcmp(reinterpret_cast<char *>(memory + buffer + 32), "part2"));
     assert(call(0xd) == 0);
-    start(0, "/save/part1");
-    set(16, buffer);
-    std::strcpy(reinterpret_cast<char *>(memory + buffer), "/moved");
-    assert(call(0x13) == 0);
+    move_first_part();
     assert(mc_set_dir(cards.c_str()) && mc_set_slots(true, true));
     assert(open_file(0, "/save/part1", 1) < 0);
-    fd = open_file(0, "/moved", 1);
+    int fd = open_file(0, "/moved", 1);
     assert(fd >= 0);
     std::memset(memory + buffer, 0, count);
     start(fd);
@@ -217,6 +225,15 @@ void remount_and_delete() {
     for (int i = 0; i < count; ++i)
         assert(memory[buffer + i] == uint8_t(i * 37));
     assert(call(6) < 0 && call(3) == 0);
+}
+
+/** Deleting every file gives back its clusters. */
+void delete_all() {
+    auto first = cards / "mc0.ps2";
+    assert(mc_set_dir(cards.c_str()));
+    const unsigned free = info(0);
+    save_two_parts();
+    move_first_part();
     start(0, "/moved");
     assert(call(0xf) == 0);
     auto deleted = load(first);
@@ -226,6 +243,13 @@ void remount_and_delete() {
     assert(call(0xf) == 0);
     start(0, "/save");
     assert(call(0xf) == 0 && info(0) == free);
+}
+
+/** The format of one card leaves the card beside it alone. */
+void format_beside_another() {
+    auto first = cards / "mc0.ps2", second = cards / "mc1.ps2";
+    assert(mc_set_dir(cards.c_str()) && mc_set_slots(true, true));
+    const unsigned free = info(0);
     auto isolated = load(second);
     start();
     assert(call(0x11) == 0);
@@ -422,7 +446,9 @@ int main(int argc, char **argv) {
     test_begin();
     CaseGroup group(argc, argv);
     group.run("save files", save_files);
-    group.run("remount and delete", remount_and_delete);
+    group.run("move and remount", move_and_remount);
+    group.run("delete all", delete_all);
+    group.run("format beside another", format_beside_another);
     group.run("damaged parity card", damaged_parity_card);
     group.run("damaged raw card", damaged_raw_card);
     group.run("long chains", long_chains);

@@ -214,10 +214,9 @@ static void removal_and_format() {
     CHECK(call(1) == 0 && R(0x3090) == 1);
 }
 
-/** The second slot, ejected cards, a mount that fails and a function the server lacks. */
+/** The second slot and ejected cards. */
 static void two_slots() {
     uint8_t *ram = g_ram;
-    auto &disk = dfs::test::fake_disk();
     W(S + 0x1c, 0x3000);
     CHECK(mc_set_slots(true, true));
     W(S + 4, 1);
@@ -227,7 +226,7 @@ static void two_slots() {
     W(S + 8, 0x40);
     name("/SLOT-TWO");
     CHECK(call(2) == 0);
-    CHECK(disk.text(card + "/mc1.ps2").size() == 8650752);
+    CHECK(dfs::test::fake_disk().text(card + "/mc1.ps2").size() == 8650752);
     CHECK(card_open("/SLOT-TWO", 1) < 0);
     W(S, 0);
     W(S + 8, 0);
@@ -254,6 +253,11 @@ static void two_slots() {
     CHECK(call(0xa) == -4);
     W(S, 1);
     CHECK(call(3) == -4);
+}
+
+/** A mount that fails and a function the server lacks. */
+static void failed_mount() {
+    auto &disk = dfs::test::fake_disk();
     // Atomic rollback in mc_set_slots when slot 1 fails to mount after slot 0 mounts.
     CHECK(mc_set_slots(false, false));
     disk.put(card + "/mc1.ps2", "corrupt");
@@ -290,5 +294,6 @@ int main(int argc, char **argv) {
     run("file calls", file_calls);
     run("removal and format", removal_and_format);
     run("two slots", two_slots);
+    run("failed mount", failed_mount);
     return test_finish();
 }
