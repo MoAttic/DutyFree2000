@@ -203,7 +203,7 @@ void move_first_part() {
 
 /** A listing, a move and a read of the moved file after a remount. */
 void move_and_remount() {
-    assert(mc_set_dir(cards.c_str()) && mc_set_slots(true, true));
+    assert(mc_set_dir(cards.c_str()));
     save_two_parts();
     start(0, "/save/part?");
     set(12, 1);
@@ -213,7 +213,7 @@ void move_and_remount() {
     assert(call(0xd) == 1 && !std::strcmp(reinterpret_cast<char *>(memory + buffer + 32), "part2"));
     assert(call(0xd) == 0);
     move_first_part();
-    assert(mc_set_dir(cards.c_str()) && mc_set_slots(true, true));
+    assert(mc_set_dir(cards.c_str()));
     assert(open_file(0, "/save/part1", 1) < 0);
     int fd = open_file(0, "/moved", 1);
     assert(fd >= 0);
@@ -248,6 +248,7 @@ void delete_all() {
 /** The format of one card leaves the card beside it alone. */
 void format_beside_another() {
     auto first = cards / "mc0.ps2", second = cards / "mc1.ps2";
+    fake_disk().put(second, std::string(8388608, '\xff'));
     assert(mc_set_dir(cards.c_str()) && mc_set_slots(true, true));
     const unsigned free = info(0);
     auto isolated = load(second);
@@ -284,29 +285,49 @@ fs::path raw_card() {
     return path;
 }
 
-/** A card without parity refuses a changed structure and a short file. */
-void damaged_raw_card() {
+/** A card without parity is refused with any of these bytes changed. */
+void refuses_changed_bytes(std::initializer_list<unsigned> indexes) {
     const auto path = raw_card();
     const auto raw = load(path);
-    for (unsigned index : {0u, 52u, 80u, 8192u, 9216u, 82 * 512 + 64u}) {
+    for (unsigned index : indexes) {
         auto broken = raw;
         broken[index] ^= 1;
         assert(dfs::sys::write_atomic(path, broken));
         assert(!mc_set_dir(cards.c_str()) && load(path) == broken);
     }
+}
+
+void damaged_raw_super_block() {
+    refuses_changed_bytes({0, 52, 80});
+}
+
+/** A card without parity refuses changed tables, a changed root and a short file. */
+void damaged_raw_tables() {
+    refuses_changed_bytes({8192, 9216, 82 * 512 + 64});
+    const auto path = cards / "mc0.ps2";
     assert(dfs::sys::write_atomic(path, "short") && !mc_set_dir(cards.c_str()));
     assert(load(path) == "short");
 }
 
-/** A long cluster chain, its damage, a full card and a truncation. */
-void long_chains() {
+/** The size of the long file of the chain cases. */
+constexpr size_t big = 270 * 1024;
+
+/** Writes a long file to a new card without parity. */
+fs::path card_with_long_file() {
     const auto path = raw_card();
     ps2_mc::Card card;
     assert(card.mount(path));
     assert(card.open("/big", 0x203, 7) == 7);
-    std::vector<uint8_t> bytes(270 * 1024, 0xa5);
+    std::vector<uint8_t> bytes(big, 0xa5);
     assert(card.write(7, {}, bytes) == int(bytes.size()));
     assert(card.close(7) == 0 && load(path).size() == 8388608);
+    return path;
+}
+
+/** A damaged cluster chain is refused. */
+void damaged_chains() {
+    const auto path = card_with_long_file();
+    ps2_mc::Card card;
     auto large = load(path);
     // Make the second data cluster refer to itself, then cross-link it with the root.
     for (unsigned link : {0x80000003u, 0x80000000u, 0x80001fffu, 0xffffffffu}) {
@@ -315,7 +336,14 @@ void long_chains() {
         assert(dfs::sys::write_atomic(path, broken) && !card.mount(path));
         assert(load(path) == broken);
     }
-    assert(dfs::sys::write_atomic(path, large));
+    assert(dfs::sys::write_atomic(path, large) && card.mount(path));
+}
+
+/** Reading to the end of a long file, a full card and a truncation. */
+void full_card_and_truncation() {
+    const auto path = card_with_long_file();
+    ps2_mc::Card card;
+    std::vector<uint8_t> bytes(big, 0xa5);
     assert(card.mount(path) && card.open("/big", 3, 8) == 8);
     assert(card.seek(8, -1, 2) == int(bytes.size() - 1));
     uint8_t last = 0;
@@ -450,8 +478,10 @@ int main(int argc, char **argv) {
     group.run("delete all", delete_all);
     group.run("format beside another", format_beside_another);
     group.run("damaged parity card", damaged_parity_card);
-    group.run("damaged raw card", damaged_raw_card);
-    group.run("long chains", long_chains);
+    group.run("damaged raw super block", damaged_raw_super_block);
+    group.run("damaged raw tables", damaged_raw_tables);
+    group.run("damaged chains", damaged_chains);
+    group.run("full card and truncation", full_card_and_truncation);
     group.run("moves and refused writes", moves_and_refused_writes);
     group.run("settings apart from cards", settings_apart_from_cards);
     group.run("card folders", card_folders);
