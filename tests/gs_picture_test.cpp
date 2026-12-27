@@ -677,8 +677,9 @@ int main(int argc, char **argv) {
     });
     cases.run_heavy("joined_pictures", joined_pictures);
     cases.run_heavy("odd_sizes", odd_sizes);
-    cases.run_heavy("window_heights", window_heights);
+    // A share holds every third case. This order puts the two longest cases in different shares.
     cases.run_heavy("ordered_pictures", ordered_pictures);
+    cases.run_heavy("window_heights", window_heights);
     // The scale of an odd window over a field of 224 rows.
     cases.run_heavy("window_scales", [] {
         colors({777, 224});
