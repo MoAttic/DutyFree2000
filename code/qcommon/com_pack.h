@@ -45,16 +45,31 @@ inline std::string pack_manifest_text(std::string_view edition, std::string_view
            "\",\"sha256\":\"" + std::string(sha256) + "\"}\n";
 }
 
+/** Writes pack.json and the standard editable directories through the calls of the caller. The
+ *  second call returns a pointer to the stream that replaces a file. */
+template <class MakeDirs, class Create>
+void write_pack(const std::filesystem::path &root, std::string_view edition,
+                std::string_view sha256, MakeDirs make_dirs, Create create) {
+    for (const char *dir : pack_dirs) {
+        make_dirs(root / dir);
+    }
+    auto out = create(root / pack_manifest_name);
+    *out << pack_manifest_text(edition, sha256);
+    out->flush();
+}
+
 /** Writes pack.json and the standard editable directories. Existing files are left in place. */
 inline void write_pack(const std::filesystem::path &root, std::string_view edition,
                        std::string_view sha256) {
-    for (const char *dir : pack_dirs) {
-        std::filesystem::create_directories(root / dir);
-    }
-    std::ofstream out;
-    out.exceptions(std::ios::badbit | std::ios::failbit);
-    out.open(root / pack_manifest_name, std::ios::binary);
-    out << pack_manifest_text(edition, sha256);
+    write_pack(
+        root, edition, sha256,
+        [](const std::filesystem::path &dir) { std::filesystem::create_directories(dir); },
+        [](const std::filesystem::path &file) {
+            auto out = std::make_unique<std::ofstream>();
+            out->exceptions(std::ios::badbit | std::ios::failbit);
+            out->open(file, std::ios::binary);
+            return out;
+        });
 }
 
 /** Reads pack.json from a pack root. Empty when it is missing, malformed or for another game. */

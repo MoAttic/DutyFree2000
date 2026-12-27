@@ -10,10 +10,10 @@ include("${DF_MOTECH_TREE}/cmake/MoTechSafety.cmake")
 # Every target below takes the profile. A new target joins this list and never the baseline.
 set(DFS_STRICT_TARGETS dfs_report dfs_sys dfs_renderer dfs_client dfs_ui dfs_qcommon dfs_shim dfs_standalone dfs_game df_tools df_tool
   df_elf df_check_promoted dfs_options df_standalone_extractor dutyfree2000 dutyfree2000_launcher
-  dutyfree2000-setup dfinstaller)
+  dutyfree2000-setup dfinstaller df_host)
 
 # What clang-tidy reads. The other files need Android, Windows or the payload of a package to compile.
-set(DFS_TIDY_FILES code shim tools packaging/native/install.cpp
+set(DFS_TIDY_FILES code shim tools packaging/native/install.cpp packaging/native/host.cpp
   ":(exclude)code/sys/sys_android.cpp" ":(exclude)code/sys/sys_egl.cpp")
 
 # Put the profile into every strict target that exists. A build with the guard also gets the targets

@@ -38,9 +38,9 @@ inline size_t bytes(const uint8_t *first, const uint8_t *last) {
 
 inline void write_icon(const fs::path &root) {
     auto icon = output(root / "dutyfree2000.png");
-    icon.write(reinterpret_cast<const char *>(_binary_game_png_start),
-               static_cast<std::streamsize>(bytes(_binary_game_png_start, _binary_game_png_end)));
-    icon.close();
+    icon->write(reinterpret_cast<const char *>(_binary_game_png_start),
+                static_cast<std::streamsize>(bytes(_binary_game_png_start, _binary_game_png_end)));
+    icon->flush();
 }
 
 inline int run_setup(int argc, char **argv) {
@@ -101,7 +101,7 @@ inline int run_setup(int argc, char **argv) {
                 throw std::runtime_error(
                     "Invalid destination. Choose an edition folder under your profile.");
             auto target = root / edition;
-            if (fs::exists(target) && !installer::directory(target))
+            if (df::host::exists(target) && !df::host::is_dir(target))
                 throw std::runtime_error("Invalid edition folder. Choose another location.");
             extract(
                 source, stage,

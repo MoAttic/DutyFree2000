@@ -24,7 +24,7 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
   endif()
   set_property(TARGET shimmy PROPERTY INTERFACE_LINK_LIBRARIES "${_df_shimmy_extra_libs}")
 endif()
-add_library(codecs STATIC "${pkg}/native/codecs/LzmaDec.c" "${pkg}/native/codecs/puff.c"
+add_library(codecs STATIC "${pkg}/native/codecs/LzmaDec.c" "${pkg}/native/codecs/puff.c" "${pkg}/native/host.cpp"
   "${root}/code/qcommon/com_sha256.c")
 target_include_directories(codecs PUBLIC "${root}/code")
 foreach(target setup gui-setup windows-setup)

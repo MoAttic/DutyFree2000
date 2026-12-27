@@ -55,9 +55,11 @@ if(NOT ANDROID)
   target_link_libraries(df_standalone_extractor PRIVATE df_chd_codecs dfs_qcommon)
 endif()
 
-add_library(dfs_standalone STATIC shim/boot/standalone.cpp code/game/g_r5900_interp.cpp)
+add_library(dfs_standalone STATIC shim/boot/standalone.cpp shim/boot/standalone_bind.cpp
+  code/game/g_r5900_interp.cpp)
 target_include_directories(dfs_standalone PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" packaging/native)
-target_link_libraries(dfs_standalone PUBLIC dfs_shim PRIVATE df_elf)
+include(cmake/codecs.cmake)
+target_link_libraries(dfs_standalone PUBLIC dfs_shim PRIVATE df_elf df_host)
 include(cmake/pack_schema.cmake)
 df_pack_schema(dfs_standalone)
 target_compile_options(dfs_standalone PRIVATE -ffp-contract=off)

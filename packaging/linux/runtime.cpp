@@ -13,15 +13,15 @@ void installer::install_runtime(const fs::path &stage, const fs::path &destinati
     const auto binary = stage / "dutyfree2000";
 #ifdef DF_SHIMMY_BUNDLE
     const char *bundled = std::getenv("SHIMMY_GAME_BIN");
-    if (!bundled || !*bundled || !fs::is_regular_file(bundled)) {
+    if (!bundled || !*bundled || !df::host::is_file(bundled)) {
         throw std::runtime_error("Missing bundled game binary. Re-download the installer.");
     }
-    fs::copy_file(bundled, binary, fs::copy_options::overwrite_existing);
-    std::ofstream(binary.parent_path() / "version.txt") << DF_INSTALLER_VERSION << '\n';
+    df::host::copy_file(bundled, binary);
+    *installer::output(binary.parent_path() / "version.txt") << DF_INSTALLER_VERSION << '\n';
 #else
     write_runtime(binary, _binary_dutyfree2000_start, _binary_dutyfree2000_end);
 #endif
-    fs::permissions(binary, fs::perms::owner_exec, fs::perm_options::add);
+    df::host::add_owner_exec(binary);
 
     ShimmyGameDescriptor game{};
     game.title = "DutyFree2000";
@@ -36,5 +36,5 @@ void installer::install_runtime(const fs::path &stage, const fs::path &destinati
                                                   icon.c_str(), error, sizeof error)) {
         throw std::runtime_error(error);
     }
-    fs::permissions(path, fs::perms::owner_exec, fs::perm_options::add);
+    df::host::add_owner_exec(path);
 }

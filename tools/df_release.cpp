@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "df_release.h"
 #include "df_versions.h"
-#include "sys/sys_public.h"
+#include "host.h"
 #include <algorithm>
 #include <cctype>
 #include <regex>
@@ -297,8 +297,8 @@ std::vector<fs::path> release_assets(const fs::path &root, std::string_view tag)
     std::sort(expected.begin(), expected.end());
 
     std::vector<std::string> actual;
-    for (const auto &ent : fs::directory_iterator(root)) {
-        actual.push_back(ent.path().filename().string());
+    for (const auto &entry : host::list(root)) {
+        actual.push_back(entry.filename().string());
     }
     std::sort(actual.begin(), actual.end());
     if (actual != expected) {
@@ -309,15 +309,16 @@ std::vector<fs::path> release_assets(const fs::path &root, std::string_view tag)
     paths.reserve(expected.size());
     for (const auto &name : expected) {
         fs::path p = root / name;
-        if (fs::is_symlink(p) || !fs::is_regular_file(p) || fs::file_size(p) == 0) {
+        if (host::is_link(p) || !host::is_file(p) || host::size(p) == 0) {
             throw std::runtime_error("Missing or invalid release file");
         }
         paths.push_back(p);
     }
 
-    std::string have;
-    if (dfs::sys::read_file(root / "SHA256SUMS", have) != dfs::sys::Read::ok ||
-        have != release_checksums(root, tag)) {
+    auto sums = host::open_read(root / "SHA256SUMS");
+    const std::string have((std::istreambuf_iterator<char>(*sums)),
+                           std::istreambuf_iterator<char>());
+    if (have != release_checksums(root, tag)) {
         throw std::runtime_error("Release checksum mismatch");
     }
     return paths;
@@ -403,14 +404,14 @@ std::string release_notes(const fs::path &root, std::string_view tag,
 std::string release_scan(const fs::path &root, std::string_view tag, const fs::path &rules,
                          const ToolRunner &runner) {
     ToolRunner run = runner ? runner : default_runner;
-    if (!fs::is_regular_file(rules) || fs::file_size(rules) == 0) {
+    if (!host::is_file(rules) || host::size(rules) == 0) {
         throw std::runtime_error("Missing or empty YARA-X rules file");
     }
     auto paths = release_assets(root, tag);
     // Each file is scanned on its own so a match or an error names the file.
     for (const auto &p : paths) {
         ProcessResult r =
-            run({"yr", "scan", fs::canonical(rules).string(), fs::canonical(p).string()}, root);
+            run({"yr", "scan", host::canonical(rules).string(), host::canonical(p).string()}, root);
         if (r.exit_code != 0) {
             throw std::runtime_error("YARA-X scan failed for " + p.filename().string() + ": " +
                                      r.stderr_data);
@@ -435,9 +436,9 @@ std::string release_attest(const fs::path &root, std::string_view tag, std::stri
     }
     auto paths = release_assets(root, tag);
     for (const auto &p : paths) {
-        ProcessResult r = run(
-            {"gh", "attestation", "verify", fs::canonical(p).string(), "--repo", std::string(repo)},
-            root);
+        ProcessResult r = run({"gh", "attestation", "verify", host::canonical(p).string(), "--repo",
+                               std::string(repo)},
+                              root);
         if (r.exit_code != 0) {
             throw std::runtime_error("Attestation did not verify for " + p.filename().string() +
                                      ": " + r.stderr_data);

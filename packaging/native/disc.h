@@ -10,7 +10,6 @@ extern "C" {
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -36,7 +35,7 @@ using Directory = std::map<std::string, Entry>;
 
 class Disc {
     chd::Image *compressed = nullptr;
-    std::ifstream input;
+    std::unique_ptr<std::istream> input;
     unsigned stride = 2048, offset = 0;
     uint64_t sectors = 0;
 
@@ -51,12 +50,12 @@ class Disc {
             return result;
         }
         std::string data(file.size, '\0');
-        input.seekg(static_cast<std::streamoff>(uint64_t(file.sector) * stride + offset));
+        input->seekg(static_cast<std::streamoff>(uint64_t(file.sector) * stride + offset));
         for (size_t pos = 0; pos < file.size; pos += 2048) {
             if (pos && stride != 2048)
-                input.ignore(static_cast<std::streamsize>(stride - 2048));
-            input.read(data.data() + pos,
-                       static_cast<std::streamsize>(std::min<size_t>(2048, file.size - pos)));
+                input->ignore(static_cast<std::streamsize>(stride - 2048));
+            input->read(data.data() + pos,
+                        static_cast<std::streamsize>(std::min<size_t>(2048, file.size - pos)));
         }
         return data;
     }
@@ -89,16 +88,14 @@ class Disc {
     }
 
   public:
-    explicit Disc(const fs::path &path) {
-        input.exceptions(std::ios::badbit | std::ios::failbit);
-        input.open(path, std::ios::binary);
+    explicit Disc(const fs::path &path) : input(df::host::open_read(path)) {
         char head[16]{};
-        input.read(head, sizeof head);
+        input->read(head, sizeof head);
         if (!std::memcmp(head, "\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\0", 12)) {
             stride = 2352;
             offset = head[15] == 1 ? 16 : 24;
         }
-        sectors = fs::file_size(path) / stride;
+        sectors = df::host::size(path) / stride;
     }
 
     explicit Disc(chd::Image &image) : compressed(&image), sectors(image.sector_count()) {}
@@ -132,7 +129,7 @@ class Disc {
 
     template <class Report> std::string extract(const fs::path &stage, Report report) {
         auto [v, elf, packs] = identify();
-        fs::create_directory(stage / "PAK");
+        df::host::make_dir(stage / "PAK");
         uint64_t bytes = 0;
         for (const auto &[name, e] : packs)
             if (name.ends_with(".PAK"))
@@ -150,19 +147,19 @@ class Disc {
             const auto size = e.size;
             while (e.size) {
                 unsigned chunk = std::min(e.size, 1024u * 1024u);
-                out << read({e.sector, chunk});
+                *out << read({e.sector, chunk});
                 e.sector += chunk / 2048;
                 e.size -= chunk;
                 report(name, size - e.size, size, total - e.size, bytes);
             }
-            out.close();
+            out->flush();
         }
         auto program = output(stage / v.boot);
-        program << elf;
-        program.close();
+        *program << elf;
+        program->flush();
         auto metadata = output(stage / "version.json");
-        metadata << v.json;
-        metadata.close();
+        *metadata << v.json;
+        metadata->flush();
         return v.key;
     }
 };

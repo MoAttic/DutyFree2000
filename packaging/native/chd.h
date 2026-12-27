@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "codecs/LzmaDec.h"
+#include "host.h"
 extern "C" {
 #include "codecs/puff.h"
 }
@@ -9,7 +10,6 @@ extern "C" {
 #include <charconv>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <span>
 #include <stdexcept>
@@ -179,7 +179,7 @@ struct Track {
 };
 
 class Image {
-    std::ifstream input;
+    std::unique_ptr<std::istream> input;
     uint64_t length;
     unsigned size, frames;
     Track data{};
@@ -189,8 +189,8 @@ class Image {
     Bytes read(uint64_t at, unsigned n) {
         check(at <= length && n <= length - at);
         Bytes bytes(n);
-        input.seekg(static_cast<std::streamoff>(at));
-        input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(n));
+        input->seekg(static_cast<std::streamoff>(at));
+        input->read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(n));
         return bytes;
     }
 
@@ -320,10 +320,8 @@ class Image {
     }
 
   public:
-    explicit Image(const std::filesystem::path &path) : length(std::filesystem::file_size(path)) {
-        input.exceptions(std::ios::badbit | std::ios::failbit);
-        input.open(path, std::ios::binary);
-    }
+    explicit Image(const std::filesystem::path &path)
+        : input(df::host::open_read(path)), length(df::host::size(path)) {}
 
     unsigned sector_count() const {
         return data.count;
@@ -379,17 +377,15 @@ class Image {
                 const std::function<void(unsigned, unsigned)> &progress = {}) {
         if (!prepare())
             return false;
-        std::ofstream iso;
-        iso.exceptions(std::ios::badbit | std::ios::failbit);
-        iso.open(dest, std::ios::binary);
+        auto iso = df::host::create(dest);
         unsigned done = 0;
         sectors(0, data.count * 2048, [&](const char *block, unsigned count) {
-            iso.write(block, static_cast<std::streamsize>(count));
+            iso->write(block, static_cast<std::streamsize>(count));
             ++done;
             if (progress && (done % frames == 0 || done == data.count))
                 progress(done, data.count);
         });
-        iso.close();
+        iso->flush();
         return true;
     }
 };

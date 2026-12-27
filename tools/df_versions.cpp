@@ -2,6 +2,7 @@
 #include "df_versions.h"
 #include "chd.h"
 #include "df_elf.h"
+#include "host.h"
 extern "C" {
 #include "qcommon/com_sha256.h"
 }
@@ -126,11 +127,11 @@ std::string sha256_hex(const void *data, size_t size) {
 }
 
 std::string sha256_file(const fs::path &path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    if (!host::is_file(path)) {
         throw std::runtime_error("cannot open file for sha256: " + path.string());
     }
-    std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)),
+    auto in = host::open_read(path);
+    std::vector<uint8_t> buf((std::istreambuf_iterator<char>(*in)),
                              std::istreambuf_iterator<char>());
     return sha256_hex(buf.data(), buf.size());
 }
