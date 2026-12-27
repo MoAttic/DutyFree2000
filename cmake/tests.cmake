@@ -56,13 +56,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   dfs_tool_test(gate_order "${CMAKE_CURRENT_SOURCE_DIR}")
   # The launcher runs inside the test, against a fake host and a fake exec.
   dfs_tool_test(packaging "${CMAKE_CURRENT_SOURCE_DIR}")
-  target_sources(packaging_test PRIVATE tests/fakes/launcher_main.cpp tests/fakes/fake_host.cpp)
+  target_sources(packaging_test PRIVATE packaging/linux/launch.cpp tests/fakes/fake_host.cpp)
   target_include_directories(packaging_test PRIVATE packaging/linux)
 
   # The native setup: its own sources, a fake host and a fake Shimmy.
   add_executable(native_setup_test tests/native_setup_test.cpp tests/fakes/fake_host.cpp
-    packaging/native/install.cpp packaging/linux/runtime.cpp tests/fakes/setup_main.cpp
-    tests/fakes/windows_runtime.cpp code/qcommon/com_sha256.c)
+    packaging/native/install.cpp packaging/linux/runtime.cpp code/qcommon/com_sha256.c)
   dfs_house(native_setup_test)
   target_compile_options(native_setup_test PRIVATE -UNDEBUG)
   target_include_directories(native_setup_test BEFORE PRIVATE "${_df_synth_dir}")
@@ -72,6 +71,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   df_pack_schema(native_setup_test)
   target_link_libraries(native_setup_test PRIVATE df_chd_codecs ZLIB::ZLIB)
   add_test(NAME native_setup COMMAND native_setup_test)
+
+  # The Windows install step, which takes the place of the Linux one, against a faked unpacker.
+  add_executable(windows_setup_test tests/windows_setup_test.cpp tests/fakes/fake_host.cpp
+    packaging/native/install.cpp packaging/windows/runtime.cpp code/qcommon/com_sha256.c)
+  dfs_house(windows_setup_test)
+  target_compile_options(windows_setup_test PRIVATE -UNDEBUG)
+  target_include_directories(windows_setup_test BEFORE PRIVATE "${_df_synth_dir}")
+  target_include_directories(windows_setup_test PRIVATE code packaging/native "${DF_SHIMMY_DIR}/include")
+  target_compile_definitions(windows_setup_test PRIVATE DF_INSTALLER_VERSION="0.1.0-beta.2")
+  df_pack_schema(windows_setup_test)
+  target_link_libraries(windows_setup_test PRIVATE df_chd_codecs)
+  add_test(NAME windows_setup COMMAND windows_setup_test)
 endif()
 
 foreach(test IN ITEMS audio_lifecycle audio_clock core core_files game_api game_promote client ui_assets renderer renderer_native native_ui frame_pacing present time game_rng view interp frame_limit ps2_float capture_cadence)
@@ -416,7 +427,7 @@ get_directory_property(dfs_all_tests TESTS)
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
 set(dfs_without_fake_diagnostics
   diagnostics frame_timing repo_hygiene check_promoted port promoted_manifest recomp ui_extract
-  vu1_gen setup_version installer packaging native_setup standalone_launch standalone_extract
+  vu1_gen setup_version installer packaging native_setup windows_setup standalone_launch standalone_extract
   disc_run)
 set(dfs_faked_targets)
 foreach(test IN LISTS dfs_all_tests)

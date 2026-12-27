@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "launch.h"
 #include "../native/host.h"
 #include "launch_process.h"
 #include <algorithm>
@@ -178,7 +179,7 @@ fs::path disc_image(const std::vector<std::string> &pos, const fs::path &user) {
 
 } // namespace
 
-int main(int argc, char **argv) {
+int df::launcher::run(int argc, char **argv) {
     try {
         if (const char *override_bin = df::process::env("DUTYFREE2000_BIN");
             override_bin && *override_bin) {

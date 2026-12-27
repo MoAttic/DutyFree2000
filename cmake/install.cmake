@@ -31,6 +31,7 @@ include("${DF_PACKAGING_ROOT}/cmake/package_version.cmake")
 df_package_version(DF_PACKAGE_VERSION "${DF_APP_VERSION}" "${DF_PACKAGING_ROOT}" "${DF_PACKAGE_VERSION}")
 
 add_executable(dutyfree2000_launcher "${DF_PACKAGING_ROOT}/packaging/linux/launch.cpp"
+  "${DF_PACKAGING_ROOT}/packaging/linux/launch_main.cpp"
   "${DF_PACKAGING_ROOT}/packaging/linux/launch_process.cpp"
   "${DF_PACKAGING_ROOT}/packaging/native/host.cpp")
 set_target_properties(dutyfree2000_launcher PROPERTIES OUTPUT_NAME "${dfs_package}-launcher")

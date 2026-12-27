@@ -4,6 +4,7 @@
 // build tool, package tool or program starts.
 #include "dfs_check.h"
 #include "fakes/fake_host.h"
+#include "launch.h"
 #include "launch_process.h"
 #include "toolkit_name.h"
 #include <cstring>
@@ -18,8 +19,6 @@
 
 namespace fs = std::filesystem;
 using df::host::fake_disk;
-
-int launcher_main(int argc, char **argv);
 
 namespace {
 
@@ -56,7 +55,7 @@ Launched launch(std::vector<std::string> words, const std::string &typed = "") {
     g_process.started.clear();
     Launched result;
     try {
-        result.status = launcher_main(static_cast<int>(words.size()), argv.data());
+        result.status = df::launcher::run(static_cast<int>(words.size()), argv.data());
     } catch (const Replaced &) {
         result.command = g_process.started;
     }

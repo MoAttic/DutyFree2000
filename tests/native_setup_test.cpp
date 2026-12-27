@@ -7,6 +7,7 @@
 #include "disc.h"
 #include "fakes/fake_host.h"
 #include "install.h"
+#include "setup.h"
 #include "uninstall.h"
 #include <algorithm>
 #include <cstdlib>
@@ -14,17 +15,11 @@
 #include <functional>
 #include <shimmy/desktop.h>
 #include <shimmy/paths.h>
-#include <shimmy/payload.h>
 #include <string>
 #include <vector>
 
 namespace fs = std::filesystem;
 using df::host::fake_disk;
-
-int setup_main(int argc, char **argv);
-namespace installer {
-void install_windows_runtime(const fs::path &stage, const fs::path &destination);
-}
 
 // The linker defines these from the embedded files. Each pair brackets one short text.
 asm(".section .rodata\n"
@@ -35,9 +30,6 @@ asm(".section .rodata\n"
     ".globl _binary_installer_png_end\n_binary_installer_png_end:\n"
     ".globl _binary_game_png_start\n_binary_game_png_start:\n.ascii \"GAMEICON\"\n"
     ".globl _binary_game_png_end\n_binary_game_png_end:\n"
-    ".globl _binary_dutyfree2000_exe_gz_start\n_binary_dutyfree2000_exe_gz_start:\n"
-    ".ascii \"PACKED\"\n"
-    ".globl _binary_dutyfree2000_exe_gz_end\n_binary_dutyfree2000_exe_gz_end:\n"
     ".previous\n");
 
 namespace {
@@ -47,7 +39,6 @@ struct FakeShimmy {
     std::vector<std::string> argv;
     std::function<void(const ShimmyGameDescriptor &)> window;
     std::string entry_exec, entry_icon, registered, launched;
-    ShimmyPayloadStatus payload = SHIMMY_PAYLOAD_OK;
 } g_shimmy;
 
 const std::string kRuntime = "synthetic runtime";
@@ -284,24 +275,12 @@ void a_failed_install_puts_the_previous_folder_back() {
     CHECK(!fake_disk().has("/games/.extracting") && !fake_disk().has("/games/.previous-eu"));
 }
 
-void windows_runtime_unpacks_the_payload() {
-    fresh();
-    fake_disk().make_folder("/stage");
-    installer::install_windows_runtime("/stage", "/games/eu");
-    CHECK(read("/stage/dutyfree2000.exe") == "unpacked PACKED");
-    CHECK(read("/stage/version.txt") == "0.1.0-beta.2\n");
-    g_shimmy.payload = SHIMMY_PAYLOAD_ERR_CHECKSUM;
-    CHECK(refusal([] {
-              installer::install_windows_runtime("/stage", "/games/eu");
-          }).find("The installer is damaged") == 0);
-}
-
 int run_main(std::vector<std::string> args) {
     std::vector<char *> argv;
     for (auto &arg : args)
         argv.push_back(arg.data());
     argv.push_back(nullptr);
-    return setup_main(static_cast<int>(args.size()), argv.data());
+    return installer::run_command(static_cast<int>(args.size()), argv.data());
 }
 
 void command_line_installs_with_the_bundled_files() {
@@ -414,24 +393,6 @@ bool shimmy_desktop_launch_binary(const char *binary, const char *, char *, size
     g_shimmy.launched = binary;
     return true;
 }
-ShimmyPayloadStatus shimmy_payload_decompress(const uint8_t *packed, size_t size, size_t,
-                                              uint8_t **out, size_t *out_size) {
-    if (g_shimmy.payload != SHIMMY_PAYLOAD_OK)
-        return g_shimmy.payload;
-    const std::string bytes = "unpacked " + std::string(packed, packed + size);
-    *out = static_cast<uint8_t *>(std::malloc(bytes.size()));
-    if (!*out)
-        return SHIMMY_PAYLOAD_ERR_NOMEM;
-    std::memcpy(*out, bytes.data(), bytes.size());
-    *out_size = bytes.size();
-    return SHIMMY_PAYLOAD_OK;
-}
-void shimmy_payload_free(void *p) {
-    std::free(p);
-}
-const char *shimmy_payload_status_string(ShimmyPayloadStatus) {
-    return "checksum";
-}
 }
 
 int main() {
@@ -443,7 +404,6 @@ int main() {
     install_writes_the_edition_folder();
     install_keeps_user_files_and_refuses_to_overwrite();
     a_failed_install_puts_the_previous_folder_back();
-    windows_runtime_unpacks_the_payload();
     command_line_installs_with_the_bundled_files();
     other_command_lines_open_the_window_or_the_uninstaller();
     window_callbacks_validate_extract_and_register();
