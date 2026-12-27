@@ -256,11 +256,18 @@ void format_beside_another() {
     assert(call(0x11) == 0);
     assert(mc_set_dir(cards.c_str()) && info(0, false) == 0);
     assert(open_file(0, "/lost", 0x203) < 0);
-    start();
-    assert(call(0x10) == 0 && info(0) == free);
-    layout(load(first));
     assert(load(second) == isolated);
     assert(fake_disk().files.size() == 2);
+}
+
+/** An erased card takes a new file system when the guest formats it. */
+void format_an_erased_card() {
+    auto first = cards / "mc0.ps2";
+    fake_disk().put(first, std::string(8650752, '\xff'));
+    assert(mc_set_dir(cards.c_str()) && info(0, false) == 0);
+    start();
+    assert(call(0x10) == 0 && info(0) == 8000);
+    layout(load(first));
 }
 
 /** A card with parity refuses a changed bit and keeps the file as it is. */
@@ -477,6 +484,7 @@ int main(int argc, char **argv) {
     group.run("move and remount", move_and_remount);
     group.run("delete all", delete_all);
     group.run("format beside another", format_beside_another);
+    group.run("format an erased card", format_an_erased_card);
     group.run("damaged parity card", damaged_parity_card);
     group.run("damaged raw super block", damaged_raw_super_block);
     group.run("damaged raw tables", damaged_raw_tables);
