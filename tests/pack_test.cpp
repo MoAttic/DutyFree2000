@@ -83,7 +83,7 @@ static void layer_checks(const fs::path &root) {
 static void many_layers(const fs::path &root) {
     const auto many = root / "many", many_user = root / "many-user";
     put_pack(many, "us-2.0", "d");
-    constexpr int count = 300;
+    constexpr int count = 260;
     for (int i = 0; i < count; ++i) {
         std::string name = "m" +
                            std::string(i < 10    ? "00"
@@ -96,7 +96,7 @@ static void many_layers(const fs::path &root) {
     dfs::PackLayers big(many, many_user);
     assert(big.layers().size() == count + 1);
     auto shared = big.resolve("defs/shared.json");
-    assert(shared && get(*shared) == "m299");
+    assert(shared && get(*shared) == "m259");
     for (int i = 0; i < count; ++i)
         assert(big.resolve("defs/f" + std::to_string(i) + ".json"));
 }

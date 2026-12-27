@@ -201,15 +201,22 @@ void many_die() {
     bodies::stop();
 }
 
-/** All of the dead lie in one heap, which is the most contacts a world meets. It still steps and
- *  saves. */
-void a_full_heap_steps_and_saves() {
+/** All of the dead lie in one heap, which is the most contacts a world meets. It still steps. */
+void a_full_heap_steps() {
     lay_out();
     bodies::start(kRate);
     kill_a_crowd();
     bodies::step();
-    (void)save();
     assert(bodies::count() == bodies::kMaxBodies);
+    bodies::stop();
+}
+
+/** A full world still saves. */
+void a_full_heap_saves() {
+    lay_out();
+    bodies::start(kRate);
+    kill_a_crowd();
+    assert(!save().empty() && bodies::count() == bodies::kMaxBodies);
     bodies::stop();
 }
 
@@ -1380,7 +1387,8 @@ int main(int argc, char **argv) {
     cases.run("a_kill_falls_and_rests", a_kill_falls_and_rests);
     cases.run("a_death_replays", a_death_replays);
     cases.run("many_die", many_die);
-    cases.run("a_full_heap_steps_and_saves", a_full_heap_steps_and_saves);
+    cases.run("a_full_heap_steps", a_full_heap_steps);
+    cases.run("a_full_heap_saves", a_full_heap_saves);
     cases.run("blast_37", [] { assert(a_blast_stays_whole({37, MOTECH_NS_PER_SECOND}, false)); });
     cases.run("blast_37_stale", [] { assert(a_blast_stays_whole({37, MOTECH_NS_PER_SECOND}, true)); });
     cases.run("blast_60", [] { assert(a_blast_stays_whole({60, MOTECH_NS_PER_SECOND}, false)); });
