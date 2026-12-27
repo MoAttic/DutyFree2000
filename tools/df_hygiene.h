@@ -83,8 +83,8 @@ inline std::string refusedFile(const std::string &original) {
     const std::string path = lower(original);
     if (hasSuffix(path, ".ttf") || hasSuffix(path, ".otf"))
         return "remove tracked font";
-    if (path.starts_with("packaging/windows/") &&
-        (hasSuffix(path, ".rc") || hasSuffix(path, ".manifest")))
+    const bool resource = hasSuffix(path, ".rc") || hasSuffix(path, ".manifest");
+    if (resource && path.starts_with("packaging/windows/"))
         return "remove Windows resource file";
     return "";
 }
