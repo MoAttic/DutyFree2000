@@ -47,13 +47,6 @@
       }
     },
     {
-      "name": "llvm-debug",
-      "inherits": "llvm",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
-      }
-    },
-    {
       "name": "llvm-thinlto",
       "inherits": "llvm",
       "cacheVariables": {
@@ -98,10 +91,6 @@
       "configurePreset": "release"
     },
     {
-      "name": "llvm-debug",
-      "configurePreset": "llvm-debug"
-    },
-    {
       "name": "llvm-thinlto",
       "configurePreset": "llvm-thinlto"
     },
@@ -126,10 +115,6 @@
     {
       "name": "release",
       "configurePreset": "release"
-    },
-    {
-      "name": "llvm-debug",
-      "configurePreset": "llvm-debug"
     },
     {
       "name": "llvm-thinlto",

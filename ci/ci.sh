@@ -6,6 +6,9 @@
 #   ci/ci.sh changed    the first, then clang-tidy on the files that differ from main, on the tidy preset
 #   ci/ci.sh <preset>   the first, then configure, build and ctest for a CMake preset
 # Presets: default, headless, release, sanitize, tidy.
+# Each build runs the tests only it can fail. default (GCC) and sanitize (Clang) run them all. headless runs
+# the tests whose program changes without the windowing packages. tidy is the Clang build that sanitize
+# already tests, so it runs none.
 # sanitize builds at -O1. ASan checks the accesses left after optimization, so a bad read or write that
 # the compiler removes as unused goes unreported. UBSan adds its checks before optimization.
 # Optional environment:
@@ -43,6 +46,9 @@ setup_ccache() {
 
 # ---- Game specific steps ----------------------------------------------------
 
+# The tests that link SDL video or the installer window, which a build without windowing packages changes.
+HEADLESS_TESTS='^(window_input|gpu_gl|gpu_cost|frame_timing|installer|packaging|standalone_launch|standalone_extract)$'
+
 # Build and run the repository hygiene test.
 run_hygiene() {
     local out="$ROOT/.scratch/ci"
@@ -75,7 +81,11 @@ run_preset() {
     if [ "$preset" = tidy ]; then
         CMAKE_BUILD_PARALLEL_LEVEL="$n" cmake --build --preset tidy --target motech_tidy_full
     fi
-    JOBS="$n" "$ROOT/ci/cache.sh" "$ROOT/.scratch/$preset"
+    case $preset in
+    tidy) ;;
+    headless) JOBS="$n" "$ROOT/ci/cache.sh" "$ROOT/.scratch/$preset" HEAD~1 -R "$HEADLESS_TESTS" ;;
+    *) JOBS="$n" "$ROOT/ci/cache.sh" "$ROOT/.scratch/$preset" ;;
+    esac
     if command -v ccache >/dev/null 2>&1; then ccache -s; fi
 }
 
