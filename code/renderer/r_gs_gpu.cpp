@@ -220,13 +220,19 @@ FlatFrame Bridge::flat_frame(const TargetRec &rec) const {
             factor, anchored};
 }
 
-/** Keeps a 2D draw of a display sized buffer for placing. A copy of a buffer covers what it was
- *  taken from, and an untextured fill that reaches two edges clears or fades the screen, so both
- *  stay as they are. */
-void Bridge::note_flat(const TargetRec &rec, const GsDraw &draw, const FlatDraw &flat) {
+/** Marks a target that a world draw went into, and keeps a 2D draw of a display sized buffer for
+ *  placing. A copy of a buffer covers what it was taken from, and an untextured fill that reaches
+ *  two edges clears or fades the screen, so both stay as they are. */
+void Bridge::note_layout(TargetRec &rec, const GsDraw &draw, const FlatDraw &flat) {
+    if (world_space(draw)) {
+        rec.world_until = field_ + kWorldFields;
+        return;
+    }
     const bool copy = draw.texture.enabled && draw.texture.levels[0] == kNoTexture;
     const bool stretched = squeeze.load(std::memory_order_acquire) < 1.0f;
-    if (!stretched || rec.key.width != shown_fbw_ || copy || !screen_space(draw)) {
+    const bool display_sized = rec.key.width == shown_fbw_;
+    const bool placeable = stretched && display_sized;
+    if (!placeable || copy || !screen_space(draw)) {
         return;
     }
     const std::span<const MoTechGpuVertex> added =
@@ -237,7 +243,8 @@ void Bridge::note_flat(const TargetRec &rec, const GsDraw &draw, const FlatDraw 
                std::max(box.y1, v.y)};
     }
     const FlatFrame frame = flat_frame(rec);
-    if (!flat.textured && (covers_width(box, frame) || covers_height(box, frame))) {
+    const bool spans = covers_width(box, frame) || covers_height(box, frame);
+    if (!flat.textured && spans) {
         return;
     }
     pass_.flat.push_back(flat);
@@ -773,7 +780,7 @@ void Bridge::record(const GsDraw &draw, const PipelinePlan &plan) {
     flat.end = uint32_t(pass_.vertices.size());
     add_draw(plan.main, first, count);
     flat.at = pass_.draws.size() - 1;
-    note_flat(*named(pass_.target), draw, flat);
+    note_layout(*named(pass_.target), draw, flat);
     if (plan.second) {
         ++counters.bright;
         pass_.second.push_back({*plan.second, first, count});
@@ -840,9 +847,6 @@ void Bridge::draw(const GsDraw &draw) {
         begin_pass(rec);
         const bool lifted = fields_ && draw.target.half_row && scale_.above(kWovenScale);
         record(lifted ? lowered(draw) : draw, cached.plan);
-        if (world_space(draw)) {
-            rec.world_until = field_ + kWorldFields;
-        }
     }
     ++rec.version;
     if (draw.state.zte) {

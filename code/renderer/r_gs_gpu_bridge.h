@@ -375,7 +375,7 @@ class Bridge {
     void reserve(int columns, int rows);
     void settle();
     void record(const GsDraw &draw, const PipelinePlan &plan);
-    void note_flat(const TargetRec &rec, const GsDraw &draw, const FlatDraw &flat);
+    void note_layout(TargetRec &rec, const GsDraw &draw, const FlatDraw &flat);
     FlatFrame flat_frame(const TargetRec &rec) const;
     void place_flat_draws();
     void squeeze_scissors(const std::vector<FlatPlace> &places, float kept, float width);

@@ -34,7 +34,8 @@ bool flat_to_screen(const GsDraw &draw) {
     }
     const GsVertex &first = draw.vertices[0];
     return std::all_of(draw.vertices, draw.vertices + draw.vertex_count, [&](const GsVertex &v) {
-        return v.z == first.z && (v.uv || v.q == first.q);
+        const bool unbent = v.uv || v.q == first.q;
+        return v.z == first.z && unbent;
     });
 }
 

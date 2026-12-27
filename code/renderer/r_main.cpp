@@ -95,9 +95,9 @@ uint8_t brightness_byte(const TsOptions &options) {
 bool works_everywhere(int TsOptions::*member) {
     const bool view = member == &TsOptions::widescreen || member == &TsOptions::fov ||
                       member == &TsOptions::frame_limit;
-    const bool picture = member == &TsOptions::brightness || member == &TsOptions::render_scale ||
-                         member == &TsOptions::diag_developer || member == &TsOptions::hud;
-    return view || picture;
+    const bool picture = member == &TsOptions::brightness || member == &TsOptions::render_scale;
+    const bool overlay = member == &TsOptions::diag_developer || member == &TsOptions::hud;
+    return view || picture || overlay;
 }
 
 /** Tells whether an option belongs to a setting that both host kinds share. */
