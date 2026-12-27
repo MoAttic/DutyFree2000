@@ -224,9 +224,10 @@ float geom_segmentPlane(const LineSegment3 *segment, const float *plane, const f
     difference(b, segment->end, plane);
     dist[0] = dot(a, normal);
     dist[1] = dot(b, normal);
-    const int behind = dist[0] <= 0 && dist[1] <= 0;
-    const int ahead = dist[0] >= 0 && dist[1] >= 0;
-    if (behind || ahead) {
+    if (dist[0] <= 0 && dist[1] <= 0) {
+        return nearerEndHit(segment, normal, dist, segmentHit, planeHit);
+    }
+    if (dist[0] >= 0 && dist[1] >= 0) {
         return nearerEndHit(segment, normal, dist, segmentHit, planeHit);
     }
     crossingHit(segment, dist, segmentHit, planeHit);

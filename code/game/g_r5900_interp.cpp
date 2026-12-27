@@ -1325,22 +1325,22 @@ struct Cpu {
         }
         return o.y;
     }
+    /** Tells whether the operation is one of three named ones. */
+    static bool cop2IsOneOf(unsigned op, unsigned first, unsigned second, unsigned third) {
+        return op == first || op == second || op == third;
+    }
     /** Applies the arithmetic of a vector operation to one lane of its operands. */
     static u32 cop2Word(unsigned op, u32 x, u32 y, u32 acc) {
-        const bool adds = op == kVopAddq || op == kVopAddi || op == kVopAdd;
-        if (op < kVopSubBc || adds) {
+        if (op < kVopSubBc || cop2IsOneOf(op, kVopAddq, kVopAddi, kVopAdd)) {
             return ps2fp::add(x, y);
         }
-        const bool subtracts = op == kVopSubq || op == kVopSubi || op == kVopSub;
-        if (op < kVopMaddBc || subtracts) {
+        if (op < kVopMaddBc || cop2IsOneOf(op, kVopSubq, kVopSubi, kVopSub)) {
             return ps2fp::sub(x, y);
         }
-        const bool multiply_adds = op == kVopMaddq || op == kVopMaddi || op == kVopMadd;
-        if (op < kVopMsubBc || multiply_adds) {
+        if (op < kVopMsubBc || cop2IsOneOf(op, kVopMaddq, kVopMaddi, kVopMadd)) {
             return ps2fp::madd(acc, x, y);
         }
-        const bool multiply_subtracts = op == kVopMsubq || op == kVopMsubi || op == kVopMsub;
-        if (op < kVopMaxBc || multiply_subtracts) {
+        if (op < kVopMaxBc || cop2IsOneOf(op, kVopMsubq, kVopMsubi, kVopMsub)) {
             return ps2fp::msub(acc, x, y);
         }
         if (op < kVopMinBc || op == kVopMaxi || op == kVopMax) {
