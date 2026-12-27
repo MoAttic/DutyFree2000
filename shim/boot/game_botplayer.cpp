@@ -243,7 +243,7 @@ void drive(PadInput &pad) {
     pad = PadInput{};
     if (self->dead) {
         if (g_state.tick % kRevivePeriod < kReviveHeld) {
-            pad.buttons = kFire | kCross;
+            pad.buttons = static_cast<uint16_t>(kFire | kCross);
         }
         return;
     }

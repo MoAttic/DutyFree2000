@@ -4,7 +4,7 @@
 // AI of the guest and it changes no guest byte. It hears the characters through the listener of the
 // ragdolls, so it needs them on.
 #pragma once
-#include "in_public.h"
+#include "client/in_public.h"
 #include <cstdint>
 
 namespace dfs::botplayer {
