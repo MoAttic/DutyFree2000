@@ -35,8 +35,10 @@ namespace {
 std::map<std::filesystem::path, std::string> g_written;
 } // namespace
 
-/** Stands in for the disk writer of sys_file.cpp. */
-bool dfs::sys::write_atomic(const std::filesystem::path &path, std::string_view bytes) {
+/** Takes the place of dfs::sys::write_atomic, which the linker wraps under its mangled name. */
+extern "C" bool
+__wrap__ZN3dfs3sys12write_atomicERKNSt10filesystem7__cxx114pathESt17basic_string_viewIcSt11char_traitsIcEE(
+    const std::filesystem::path &path, std::string_view bytes) {
     g_written[path] = bytes;
     return true;
 }

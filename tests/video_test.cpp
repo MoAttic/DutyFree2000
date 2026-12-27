@@ -53,6 +53,17 @@ const MoTechGpuApi *motech_gpu_gl_api(const MoTechGpuGl *) {
 }
 }
 
+// The clock and the processor check of sys_core.cpp, which would pull in the SDL clock.
+namespace dfs::sys {
+uint64_t monotonic_ns() {
+    static uint64_t now = 0;
+    return now += 1000;
+}
+bool processor_ready() {
+    return true;
+}
+} // namespace dfs::sys
+
 bool SDL_Init(SDL_InitFlags) {
     return true;
 }
