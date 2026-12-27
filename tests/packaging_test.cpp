@@ -223,7 +223,8 @@ void the_package_build_publishes_installers_and_archives(const fs::path &root) {
     CHECK(holds(read_str(root / "cmake/shimmy.cmake"), "shimmy_patch_sdl3_wayland"));
     const auto ci = read_str(root / ".github/workflows/ci.yml");
     for (const char *needle :
-         {"-DDF_PORTABLE_DIR=", "windows-x86_64-portable.zip", "linux-x86_64-portable.tar.gz"})
+         {"-DDF_PORTABLE_DIR=", "windows-x86_64-portable.zip", "linux-x86_64-portable.tar.gz",
+          "ci/verify-dist.sh dist \"$file_ver\""})
         CHECK(holds(ci, needle));
     const auto release = read_str(root / ".github/workflows/release.yml");
     for (const char *needle :

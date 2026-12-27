@@ -192,13 +192,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Trust the workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Cache ccache
-        uses: actions/cache@v4
-        with:
-          path: ~/.ccache
-          key: ccache-test-headless-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'code/**', 'tools/**', 'tests/installer_test.cpp') }}
-          restore-keys: |
-            ccache-test-headless-
       - name: Cache Android build-tools
         uses: actions/cache@v4
         with:
@@ -218,23 +211,10 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag || 'v0.0.0' }}
         run: |
           set -euo pipefail
-          export CCACHE_DIR="$HOME/.ccache"
-          export CCACHE_COMPILERCHECK="%compiler% -v"
-          export CCACHE_NOHASHDIR=1
-          export CCACHE_BASEDIR="$PWD"
           ver="${RELEASE_TAG#v}"
           file_ver="$ver"
           case "$ver" in
             nightly) file_ver="0.0.0-nightly" ;;
             nightly-*) file_ver="0.0.0-nightly.${ver#nightly-}" ;;
           esac
-          mkdir -p verify-dist
-          cp "dist/DutyFree2000-${file_ver}-windows-x86_64-installer.exe" verify-dist/DutyFree2000-0.0.0-windows-x86_64-installer.exe
-          cp "dist/DutyFree2000-${file_ver}-windows-x86_64-portable.zip" verify-dist/DutyFree2000-0.0.0-windows-x86_64-portable.zip
-          cp "dist/DutyFree2000-${file_ver}-linux-x86_64-installer.run" verify-dist/DutyFree2000-0.0.0-linux-x86_64-installer.run
-          cp "dist/DutyFree2000-${file_ver}-linux-x86_64-portable.tar.gz" verify-dist/DutyFree2000-0.0.0-linux-x86_64-portable.tar.gz
-          chmod +x verify-dist/DutyFree2000-0.0.0-linux-x86_64-installer.run
-          cp "dist/DutyFree2000-${file_ver}-android-universal-installer.apk" verify-dist/DutyFree2000-0.0.0-android-universal-installer.apk
-          cmake --preset headless -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build --preset headless --target installer_test --parallel "$(nproc)"
-          .scratch/headless/installer_test "$PWD" verify-dist
+          ci/verify-dist.sh dist "$file_ver"
