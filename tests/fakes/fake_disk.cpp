@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Stands in for sys_disk.cpp. The test executable defines every symbol of that object, so the
-// linker never pulls the real one from the library. An open file is a stream over the bytes in
-// memory, and it fills the buffer of a reader the way the system does: a write into a protected
-// block fails instead of faulting.
+// linker never pulls the real one from the library. No call touches a disk.
 #include "fake_disk.h"
 #include "sys/sys_asset.h"
 #include "sys/sys_disk.h"
 #include "sys/sys_public.h"
 #include <algorithm>
-#include <cerrno>
 #include <cstdio>
-#include <cstring>
-#include <list>
 #include <stdexcept>
-#include <sys/types.h>
-#include <sys/uio.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -38,64 +32,21 @@ std::string parent_of(const std::string &name) {
     return parent.empty() ? "." : parent;
 }
 
-/** An open file: its own copy of the bytes and the place of the next read. */
-struct Stream {
-    std::string bytes;
-    size_t at = 0;
-};
-
-ssize_t read_stream(void *cookie, char *into, size_t size) {
-    auto &stream = *static_cast<Stream *>(cookie);
-    const size_t count =
-        std::min(size, stream.bytes.size() - std::min(stream.at, stream.bytes.size()));
-    if (count == 0) {
-        return 0;
-    }
-    iovec to{into, count};
-    iovec from{stream.bytes.data() + stream.at, count};
-    const ssize_t moved = process_vm_readv(getpid(), &to, 1, &from, 1, 0);
-    if (moved > 0) {
-        stream.at += static_cast<size_t>(moved);
-    }
-    return moved;
-}
-
-int seek_stream(void *cookie, off64_t *offset, int whence) {
-    auto &stream = *static_cast<Stream *>(cookie);
-    const off64_t base = whence == SEEK_SET   ? 0
-                         : whence == SEEK_CUR ? static_cast<off64_t>(stream.at)
-                                              : static_cast<off64_t>(stream.bytes.size());
-    if (base + *offset < 0) {
-        return -1;
-    }
-    stream.at = static_cast<size_t>(base + *offset);
-    *offset = base + *offset;
-    return 0;
-}
-
-/** The open files. The disk owns them, since the product keeps a disc open until the end and the
- *  leak check of the address sanitizer does not look behind the cookie of a stream. The list is
- *  never destroyed, since a static stream of the product closes after it would be gone. */
-std::list<Stream> &open_streams() {
-    static std::list<Stream> *const streams = new std::list<Stream>;
-    return *streams;
-}
-
-int close_stream(void *cookie) {
-    open_streams().remove_if([cookie](const Stream &stream) { return &stream == cookie; });
-    return 0;
-}
-
-/** Opens a file of the fake disk for reading, or null when there is none. */
+/** Opens a file of the fake disk for reading, or null when there is none. The stream reads a memory
+ *  file, so the system fills the buffer of a reader as it does from a disc. */
 sys::Asset open_bytes(const std::string &name) {
     const auto found = fake_disk().files.find(name);
     if (found == fake_disk().files.end()) {
         return {nullptr, std::fclose};
     }
-    Stream &stream = open_streams().emplace_back(Stream{found->second});
-    FILE *file = fopencookie(&stream, "rb", {read_stream, nullptr, seek_stream, close_stream});
+    const std::string &bytes = found->second;
+    const int fd = memfd_create("fake-disk", MFD_CLOEXEC);
+    if (fd < 0 || pwrite(fd, bytes.data(), bytes.size(), 0) != static_cast<ssize_t>(bytes.size())) {
+        throw std::runtime_error("Cannot hold a fake file in memory");
+    }
+    FILE *file = fdopen(fd, "rb");
     if (file == nullptr) {
-        close_stream(&stream);
+        close(fd);
     }
     return {file, std::fclose};
 }

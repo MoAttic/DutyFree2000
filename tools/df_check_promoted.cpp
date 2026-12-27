@@ -5,7 +5,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -311,7 +310,9 @@ std::string load_text(const fs::path &path) {
     if (!in) {
         throw std::runtime_error("cannot open " + path.string());
     }
-    return {std::istreambuf_iterator<char>(in), {}};
+    std::string text;
+    std::getline(in, text, '\0');
+    return text;
 }
 } // namespace
 
