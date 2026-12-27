@@ -159,8 +159,10 @@ void hunt(PadInput &pad, const Stand &self, const Stand &target) {
         dfs_write_text(stderr,
                        "botplayer: at %.1f %.1f %.1f heading %.0f pitch %.0f target %.1f m yaw "
                        "error %.0f shown %d fire ticks %u\n",
-                       self.at.x, self.at.y, self.at.z, heading, pitch, range, yaw_error,
-                       target.shown ? 1 : 0, g_state.shots);
+                       static_cast<double>(self.at.x), static_cast<double>(self.at.y),
+                       static_cast<double>(self.at.z), static_cast<double>(heading),
+                       static_cast<double>(pitch), static_cast<double>(range),
+                       static_cast<double>(yaw_error), target.shown ? 1 : 0, g_state.shots);
     }
 }
 
