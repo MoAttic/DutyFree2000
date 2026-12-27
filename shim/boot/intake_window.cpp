@@ -18,9 +18,12 @@ constexpr int kHeight = static_cast<int>(kBarTop + 3 * kBarHeight);
 /** The percent of a finished extraction. */
 constexpr int kDonePercent = 100;
 /** The colors of the progress window: behind everything, the filled bar and the frame. */
-constexpr SDL_Color kBackground{0x10, 0x10, 0x14, SDL_ALPHA_OPAQUE};
-constexpr SDL_Color kAccent{0x25, 0x63, 0xeb, SDL_ALPHA_OPAQUE};
-constexpr SDL_Color kFrame{0xff, 0xff, 0xff, SDL_ALPHA_OPAQUE};
+constexpr uint32_t kBackgroundRgb = 0x101014;
+constexpr uint32_t kAccentRgb = 0x2563eb;
+constexpr uint32_t kFrameRgb = 0xffffff;
+/** Where red and green sit in a 0xRRGGBB color, in bits. */
+constexpr int kRedShiftBits = 16;
+constexpr int kGreenShiftBits = 8;
 /** How long one wait for an event of the file dialog lasts, in milliseconds. */
 constexpr int kWaitMs = 100;
 
@@ -75,8 +78,10 @@ bool still_open() {
 }
 
 /** Sets the color the renderer draws with. */
-void use_color(const SDL_Color &color) {
-    SDL_SetRenderDrawColor(g_renderer, color.r, color.g, color.b, color.a);
+void use_color(uint32_t rgb) {
+    SDL_SetRenderDrawColor(g_renderer, static_cast<Uint8>(rgb >> kRedShiftBits),
+                           static_cast<Uint8>(rgb >> kGreenShiftBits), static_cast<Uint8>(rgb),
+                           SDL_ALPHA_OPAQUE);
 }
 } // namespace
 
@@ -108,11 +113,11 @@ bool show_progress(int percent, const std::string &step) {
     const float share = static_cast<float>(std::clamp(percent, 0, kDonePercent)) / kDonePercent;
     const SDL_FRect frame{kBarLeft, kBarTop, kBarWidth, kBarHeight};
     const SDL_FRect fill{kBarLeft, kBarTop, kBarWidth * share, kBarHeight};
-    use_color(kBackground);
+    use_color(kBackgroundRgb);
     SDL_RenderClear(g_renderer);
-    use_color(kAccent);
+    use_color(kAccentRgb);
     SDL_RenderFillRect(g_renderer, &fill);
-    use_color(kFrame);
+    use_color(kFrameRgb);
     SDL_RenderRect(g_renderer, &frame);
     SDL_RenderDebugText(g_renderer, kBarLeft, kTextTop, step.c_str());
     SDL_RenderPresent(g_renderer);
