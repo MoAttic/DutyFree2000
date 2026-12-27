@@ -310,8 +310,8 @@ int main(int argc, char **argv) {
     // This build tree holds the objects of its dependencies, not the shared source folder.
     assert(fs::exists(build / "_deps/joltphysics-build/CMakeFiles"));
     const auto gate = read_str(root / "ci/gate.sh");
-    for (const char *needle : {"sanitize default headless tidy",
-                               "rm -rf \".scratch/$preset\"", "-DDF_PLATFORM=linux"})
+    for (const char *needle :
+         {"sanitize default headless tidy", "rm -rf \".scratch/$preset\"", "-DDF_PLATFORM=linux"})
         assert(gate.find(needle) != std::string::npos);
     const auto ci = read_str(root / ".github/workflows/ci.yml");
     for (const char *needle :

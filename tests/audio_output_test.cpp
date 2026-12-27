@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The output backend of the desktop against a faked SDL: the listed devices, open, mute, a change of
-// the buffer mode, speakers and spatial audio while sound plays, a lost device, the refused configs,
-// and the MoTech output stage that the mix passes. No sound system, thread or wait.
+// The output backend of the desktop against a faked SDL: the listed devices, open, mute, a change
+// of the buffer mode, speakers and spatial audio while sound plays, a lost device, the refused
+// configs, and the MoTech output stage that the mix passes. No sound system, thread or wait.
 #include "dfs_check.h"
 #include "sys/sys_audio_output.h"
 #include "sys/sys_internal.h"
