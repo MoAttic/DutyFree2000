@@ -59,8 +59,12 @@ class Room {
         delete[] data_;
 #endif
     }
-    uint8_t *begin() { return data_; }
-    uint8_t *end() { return data_ + kGuestStateBytes; }
+    uint8_t *begin() {
+        return data_;
+    }
+    uint8_t *end() {
+        return data_ + kGuestStateBytes;
+    }
     bool operator==(const Room &other) const {
         return std::memcmp(data_, other.data_, kGuestStateBytes) == 0;
     }
@@ -100,8 +104,24 @@ void a_command_keeps_the_pad() {
     }
 }
 
-/** Going back and running the same commands gives the same digest. Other commands do not. */
+/** Gives every guest memory its own pages before anything reads it. A running game has them, and a
+ * full load over pages that were only read faults on each one, which costs a third of the CPU
+ * budget. */
+void settle_guest_memory() {
+#if defined(__linux__)
+    const std::span<uint8_t> memories[] = {
+        {g_ram, PS2_RAM_SIZE},
+        {reinterpret_cast<uint8_t *>(gs_vram), kGsVramWords * sizeof(uint32_t)},
+        sound_spu_memory()};
+    for (const auto memory : memories) {
+        assert(madvise(memory.data(), memory.size(), MADV_POPULATE_WRITE) == 0);
+    }
+#endif
+}
+
+/** Going back and running the same commands gives the same digest. */
 void a_load_replays(uint64_t &tick) {
+    settle_guest_memory();
     Room start;
     guest_watch(true);
     run_ticks(tick, 4);
@@ -119,6 +139,19 @@ void a_load_replays(uint64_t &tick) {
     assert(guest_hash() == hash && get(kWakes) == wakes);
     run_ticks(tick, 6);
     assert(guest_hash() == ahead);
+    guest_watch(false);
+}
+
+/** Going back and running other commands gives another digest. */
+void other_commands_after_a_load_differ(uint64_t &tick) {
+    settle_guest_memory();
+    Room start;
+    guest_watch(true);
+    run_ticks(tick, 4);
+    tick += 4;
+    assert(guest_save(start) == StateResult::Ok);
+    run_ticks(tick, 6);
+    const uint64_t ahead = guest_hash();
     assert(guest_load(start) == StateResult::Ok);
     run_ticks(tick + 1, 6);
     assert(guest_hash() != ahead);
@@ -127,6 +160,7 @@ void a_load_replays(uint64_t &tick) {
 
 /** A replay ends on the same bytes. */
 void a_replay_has_the_same_bytes(uint64_t &tick) {
+    settle_guest_memory();
     Room start, first;
     run_ticks(tick, 2);
     tick += 2;
@@ -140,16 +174,18 @@ void a_replay_has_the_same_bytes(uint64_t &tick) {
 }
 
 void a_bad_state_changes_nothing() {
-    std::vector<uint8_t> state(kGuestStateBytes);
+    Room state;
     guest_watch(true);
     assert(guest_save(state) == StateResult::Ok);
     const uint64_t hash = guest_hash();
-    std::vector<uint8_t> small(kGuestStateBytes - 1);
+    // A save checks the size first, so the start of the same room is a buffer too small.
+    const std::span<uint8_t> small(state.begin(), kGuestStateBytes - 1);
     assert(guest_save(small) == StateResult::TooSmall);
-    ++state[0];
+    uint8_t *const bytes = state.begin();
+    ++bytes[0];
     assert(guest_load(state) == StateResult::WrongVersion && guest_hash() == hash);
-    --state[0];
-    state[10] = 0xFF;
+    --bytes[0];
+    bytes[10] = 0xFF;
     assert(guest_load(state) == StateResult::WrongSize && guest_hash() == hash);
     guest_watch(false);
 }
@@ -200,9 +236,10 @@ void a_ring_corrects_a_guess(uint64_t &tick) {
     config.authority = 1;
     config.tick_rate = {60000, 1001 * MOTECH_NS_PER_SECOND};
     config.sim = &dfs::sim::ops();
-    // Every tick held for a correction costs the ring one more whole guest state.
-    config.history_ticks = 3;
-    config.resim_ticks = 2;
+    // Every tick held for a correction costs the ring one more whole guest state, and a command
+    // that is one tick late needs no more than one tick run again.
+    config.history_ticks = 2;
+    config.resim_ticks = 1;
     MoTechRollback *ring = nullptr;
     assert(motech_rollback_create(&config, &ring) == MOTECH_OK);
     assert(motech_rollback_reset(ring, tick) == MOTECH_OK);
@@ -264,33 +301,50 @@ void scribble(std::mt19937 &source, unsigned writes) {
     sound_spu_write(random() % (2u << 20), &sound, sizeof sound);
 }
 
-/** What a case over a rotating ring compares with a full save. Both comparisons in one process do not
- * fit the CPU budget, so each is a case of its own over the same ticks. */
-enum class Compare { EveryTick, AfterALoad };
+/** The ticks and the slots of a rotating ring of saves. */
+constexpr unsigned kRingTicks = 3, kRingSlots = 2;
 
-/** Every slot of a rotating ring has the bytes of a full save, on every tick and after a load. */
-void changes_miss_nothing(uint64_t &tick, Compare compare) {
-    constexpr size_t kSlots = 2;
-    constexpr uint64_t kTicks = 3;
+/** Runs one tick of the ring and writes over the guest. */
+void ring_tick(uint64_t &tick, std::mt19937 &random) {
+    run_ticks(tick++, 1);
+    scribble(random, 1 + static_cast<unsigned>(random() % 200));
+}
+
+/** The save of one tick of a rotating ring has the bytes of a full save. A case for every tick in
+ * one process does not fit the CPU budget, so each tick is a case of its own that runs the ring up
+ * to it. */
+void a_save_of_changes_misses_nothing(uint64_t &tick, unsigned checked) {
     std::mt19937 random(20);
-    std::array<Room, kSlots> slots{{Room(0xA5), Room(0xA5)}};
-    Room full;
+    // A save that is the first into its slot starts from a dirty one, so a byte it leaves out
+    // shows.
+    Room slot(checked < kRingSlots ? 0xA5 : 0), other;
     guest_watch(true);
-    for (uint64_t i = 0; i < kTicks; ++i) {
-        run_ticks(tick++, 1);
-        scribble(random, 1 + static_cast<unsigned>(random() % 200));
-        auto &slot = slots[i % kSlots];
-        assert(guest_save_changed(slot) == StateResult::Ok);
-        if (compare == Compare::EveryTick) {
-            assert(guest_save(full) == StateResult::Ok && slot == full);
-        }
+    for (unsigned i = 0; i <= checked; ++i) {
+        ring_tick(tick, random);
+        auto &turn = i % kRingSlots == checked % kRingSlots ? slot : other;
+        assert(guest_save_changed(turn) == StateResult::Ok);
     }
-    if (compare == Compare::AfterALoad) {
-        auto &back = slots[random() % kSlots];
-        scribble(random, 50);
-        assert(guest_load_changed(back) == StateResult::Ok);
-        assert(guest_save(full) == StateResult::Ok && back == full);
+    // The other slot has had its turn, so it takes the full save.
+    assert(guest_save(other) == StateResult::Ok && slot == other);
+    guest_watch(false);
+}
+
+/** A slot of a rotating ring that is loaded leaves the guest with the bytes it holds. */
+void a_load_of_changes_misses_nothing(uint64_t &tick) {
+    std::mt19937 random(20);
+    std::array<Room, kRingSlots> slots{{Room(), Room()}};
+    guest_watch(true);
+    for (unsigned i = 0; i < kRingTicks; ++i) {
+        ring_tick(tick, random);
+        assert(guest_save_changed(slots[i % kRingSlots]) == StateResult::Ok);
     }
+    const size_t picked = random() % kRingSlots;
+    auto &back = slots[picked];
+    auto &other = slots[1 - picked];
+    scribble(random, 50);
+    assert(guest_load_changed(back) == StateResult::Ok);
+    // The other slot is not loaded, so it takes the full save.
+    assert(guest_save(other) == StateResult::Ok && back == other);
     guest_watch(false);
 }
 
@@ -306,46 +360,76 @@ void both_digests_agree(uint64_t &tick) {
     assert(guest_hash() == watched);
 }
 
-/** A buffer that someone else wrote is never trusted. */
-void a_foreign_buffer_is_filled_whole(uint64_t &tick) {
-    Room slot, other, full;
+/** Saves a slot and then another one a tick later, and then someone else writes the first. */
+void write_over_a_slot(uint64_t &tick, Room &slot, Room &other) {
     guest_watch(true);
     assert(guest_save_changed(slot) == StateResult::Ok);
     run_ticks(tick++, 1);
     assert(guest_save_changed(other) == StateResult::Ok);
     std::fill(slot.begin(), slot.end(), uint8_t{0});
+}
+
+/** A load of a buffer that someone else wrote is refused and changes nothing. */
+void a_refused_load_changes_nothing(uint64_t &tick) {
+    Room slot, other;
+    write_over_a_slot(tick, slot, other);
     assert(guest_load_changed(slot) == StateResult::WrongSize);
-    assert(guest_save(full) == StateResult::Ok && full == other);
-    assert(guest_save_changed(slot) == StateResult::Ok && slot == full);
+    // The refused buffer takes the full save.
+    assert(guest_save(slot) == StateResult::Ok && slot == other);
+    guest_watch(false);
+}
+
+/** A save into a buffer that someone else wrote fills it whole. */
+void a_foreign_buffer_is_filled_whole(uint64_t &tick) {
+    Room slot, other;
+    write_over_a_slot(tick, slot, other);
+    assert(guest_save_changed(slot) == StateResult::Ok);
+    // The later slot has had its turn, so it takes the full save.
+    assert(guest_save(other) == StateResult::Ok && slot == other);
+    guest_watch(false);
+}
+
+/** Where the disc read of the cases below lands, inside the watched memory. */
+constexpr U kInto = 0x900000 + 100;
+
+/** Saves two slots, reads the disc image into memory and saves the second slot again. */
+void read_the_disc_between_saves(uint64_t &tick, Room &before, Room &slot) {
+    const std::string content(300 * 2048, 'd');
+    fake_disk().put("/disc.iso", content);
+    cd_set_region("us"); // the image holds no boot file that names one
+    assert(cd_open("/disc.iso"));
+    guest_watch(true);
+    run_ticks(tick++, 1);
+    g_ram[kInto] = 1;
+    assert(guest_save_changed(before) == StateResult::Ok);
+    assert(guest_save_changed(slot) == StateResult::Ok);
+    assert(cd_read_sectors(0, 300, g_ram + kInto) == 300);
+    assert(g_ram[kInto] == 'd' && g_ram[kInto + content.size() - 1] == 'd');
+    assert(guest_save_changed(slot) == StateResult::Ok);
+}
+
+/** A load of the slot from before a read of the disc image takes the read back. */
+void a_load_undoes_a_disc_read(uint64_t &tick) {
+    Room before, slot;
+    read_the_disc_between_saves(tick, before, slot);
+    assert(slot != before);
+    assert(guest_load_changed(before) == StateResult::Ok && g_ram[kInto] == 1);
     guest_watch(false);
 }
 
 /** A read of the disc image by the system reaches watched memory and counts as a change. */
 void a_disc_read_counts(uint64_t &tick) {
-    const std::string content(300 * 2048, 'd');
-    fake_disk().put("/disc.iso", content);
-    cd_set_region("us"); // the image holds no boot file that names one
-    assert(cd_open("/disc.iso"));
-    constexpr U kInto = 0x900000 + 100;
-    Room before, slot, full;
-    guest_watch(true);
-    run_ticks(tick++, 1);
-    g_ram[kInto] = 1;
-    assert(guest_save_changed(before) == StateResult::Ok);
-    std::copy(before.begin(), before.end(), slot.begin());
-    assert(guest_save_changed(slot) == StateResult::Ok);
-    assert(cd_read_sectors(0, 300, g_ram + kInto) == 300);
-    assert(g_ram[kInto] == 'd' && g_ram[kInto + content.size() - 1] == 'd');
-    assert(guest_save_changed(slot) == StateResult::Ok);
-    assert(guest_save(full) == StateResult::Ok && slot == full && slot != before);
-    assert(guest_load_changed(before) == StateResult::Ok && g_ram[kInto] == 1);
+    Room before, slot;
+    read_the_disc_between_saves(tick, before, slot);
+    // The slot from before the read has had its turn, so it takes the full save.
+    assert(guest_save(before) == StateResult::Ok && slot == before);
     guest_watch(false);
 }
 
 /** Fields replayed from a save of changes end on the same digest and the same bytes. */
 void fields_replay(uint64_t &tick) {
     constexpr uint64_t kFields = 6;
-    Room start, first, second;
+    Room start, first;
     guest_watch(true);
     run_ticks(tick++, 1);
     assert(guest_save_changed(start) == StateResult::Ok);
@@ -360,7 +444,8 @@ void fields_replay(uint64_t &tick) {
         run_ticks(tick + i, 1);
         assert(guest_hash() == digests[i]);
     }
-    assert(guest_save(second) == StateResult::Ok && first == second);
+    // The load is done, so its buffer takes the second save.
+    assert(guest_save(start) == StateResult::Ok && first == start);
     tick += kFields;
     guest_watch(false);
 }
@@ -392,17 +477,26 @@ int main(int argc, char **argv) {
             open_port(1, 0, kPadBuffer + 0x100);
             uint64_t tick = 0;
             group.run("a load replays", [&] { a_load_replays(tick); });
+            group.run("other commands after a load differ",
+                      [&] { other_commands_after_a_load_differ(tick); });
             group.run("a replay has the same bytes", [&] { a_replay_has_the_same_bytes(tick); });
             group.run("a bad state changes nothing", a_bad_state_changes_nothing);
             group.run("the state set replays", [&] { the_state_set_replays(tick); });
             group.run("a ring corrects a guess", [&] { a_ring_corrects_a_guess(tick); });
-            group.run("changes miss nothing",
-                      [&] { changes_miss_nothing(tick, Compare::EveryTick); });
+            group.run("the first save of changes misses nothing",
+                      [&] { a_save_of_changes_misses_nothing(tick, 0); });
+            group.run("a second slot misses nothing",
+                      [&] { a_save_of_changes_misses_nothing(tick, 1); });
+            group.run("a save over an older one misses nothing",
+                      [&] { a_save_of_changes_misses_nothing(tick, 2); });
             group.run("a load of changes misses nothing",
-                      [&] { changes_miss_nothing(tick, Compare::AfterALoad); });
+                      [&] { a_load_of_changes_misses_nothing(tick); });
             group.run("both digests agree", [&] { both_digests_agree(tick); });
+            group.run("a refused load changes nothing",
+                      [&] { a_refused_load_changes_nothing(tick); });
             group.run("a foreign buffer is filled whole",
                       [&] { a_foreign_buffer_is_filled_whole(tick); });
+            group.run("a load undoes a disc read", [&] { a_load_undoes_a_disc_read(tick); });
             group.run("a disc read counts", [&] { a_disc_read_counts(tick); });
             group.run("fields replay", [&] { fields_replay(tick); });
             throw Finished{};
