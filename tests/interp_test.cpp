@@ -184,8 +184,8 @@ static void extra_present_pacing() {
     assert(next_extra_present_ns(0, kNtscFieldNs, kNtscFieldNs - 1000, 144000, 500000) == 0);
     assert(next_extra_present_ns(0, 400000, 0, 144000, 500000) == 0);
     // A late present is measured from itself, a present from before the tick from the tick start.
-    assert(next_extra_present_ns(1000, kNtscFieldNs, 5000000, 144000, 0) ==
-           5000000 + cap_period_ns(144000));
+    assert(next_extra_present_ns(1000, kNtscFieldNs, 2000000, 144000, 0) ==
+           2000000 + cap_period_ns(144000));
     assert(next_extra_present_ns(10000000, kNtscFieldNs, 0, 144000, 0) ==
            10000000 + cap_period_ns(144000));
 }

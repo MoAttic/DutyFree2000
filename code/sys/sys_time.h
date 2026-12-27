@@ -4,9 +4,11 @@
  *  the guest kernel idle wait, the menu loop, and the gameplay frame cap. The arithmetic is pure
  *  integer so tests drive it with fake clocks. Only sleep_until and sleep_for touch the host. */
 #pragma once
-#include "motech/frame_limit.h"
 #include <cstdint>
 #include <functional>
+extern "C" {
+#include <motech/frame_limit.h>
+}
 
 namespace dfs::sys {
 /** Nanoseconds in a second and in a millisecond. */

@@ -6,9 +6,9 @@
  * list of every runtime switch, so the menu, the cvars and the diagnostics all read it.
  */
 #include "client/in_public.h"
-#include "motech/frame_limit.h"
 #include "motech/ui.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_time.h"
 #include "ui/ui_audio.h"
 #include <array>
 #include <cstdint>
