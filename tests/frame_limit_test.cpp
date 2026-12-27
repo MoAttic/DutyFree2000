@@ -34,6 +34,7 @@ struct Shown {
     uint64_t shortest_gap = UINT64_MAX;
 };
 
+/** Runs ten seconds of fields under the options on a display. */
 Shown run(const TsOptions &options, uint32_t display_mhz, bool pal = false) {
     renderer::FramePacer pacer;
     Shown shown;
@@ -137,12 +138,14 @@ void one_setting_each() {
     CHECK(sync == 1 && frame_limit == 1);
 }
 
+/** The table row of a setting. */
 const OptionsField &field(int TsOptions::*member) {
     const auto &fields = options_fields();
     return *std::find_if(fields.begin(), fields.end(),
                          [member](const OptionsField &one) { return one.member == member; });
 }
 
+/** Widescreen, field of view and every Frame Limit apply on every host. */
 void acceptance() {
     const TsOptions base;
     for (bool native : {false, true}) {
@@ -187,6 +190,7 @@ void acceptance() {
     }
 }
 
+/** The view follows the shape of the output and the field of view. */
 void view_request() {
     TsOptions options;
     auto request = renderer::view_request({1920, 1080}, options);
@@ -223,6 +227,7 @@ void interpolated_camera() {
 }
 } // namespace
 
+/** Runs every case inside the budget. */
 int main() {
     test_begin();
     auto_display_cap();

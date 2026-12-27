@@ -45,6 +45,7 @@ static std::vector<int> frame_limit_stops() {
     return stops;
 }
 
+/** See the header: every value between the two ends is a numeric cap. */
 MoTechFrameLimit frame_limit_of(int value) {
     if (value == kFrameLimitAuto) {
         return {MOTECH_FRAME_LIMIT_AUTO, 0};
@@ -55,6 +56,7 @@ MoTechFrameLimit frame_limit_of(int value) {
     return {MOTECH_FRAME_LIMIT_FIXED, static_cast<uint32_t>(value)};
 }
 
+/** See the header: the inverse of frame_limit_of. */
 int frame_limit_value(MoTechFrameLimit limit) {
     if (limit.kind == MOTECH_FRAME_LIMIT_AUTO) {
         return kFrameLimitAuto;
