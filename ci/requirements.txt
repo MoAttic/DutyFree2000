@@ -49,6 +49,9 @@ build apt libxkbcommon-dev
 build apt libdbus-1-dev
 build apt libfreetype-dev
 build apt libfontconfig-dev
+build apt libpipewire-0.3-dev # SDL drops an audio backend whose headers are missing, with no error
+build apt libpulse-dev
+build apt libasound2-dev
 
 # The Clang presets: sanitize, tidy and the ThinLTO release.
 llvm toolchain llvm=23
@@ -103,6 +106,9 @@ linux apt libxkbcommon-dev
 linux apt libdbus-1-dev
 linux apt libfreetype-dev
 linux apt libfontconfig-dev
+linux apt libpipewire-0.3-dev
+linux apt libpulse-dev
+linux apt libasound2-dev
 
 # The universal APK. The host g++ builds the promoter.
 android toolchain android-cmdline-tools=11076708
