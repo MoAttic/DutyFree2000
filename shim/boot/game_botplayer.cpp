@@ -16,6 +16,8 @@ using figure::peek;
 // ---- where the guest keeps a character, the same in all three editions
 constexpr uint32_t kPropCharacter = 352, kCharacterState = 0xa9c, kDeadState = 16;
 constexpr uint32_t kAimPitch = 2968, kHeading = 2972;
+/** From a player record: the prop of its character. From a prop: its turn in degrees. */
+constexpr uint32_t kPlayerProp = 384, kPropTurn = 80;
 // ---- the pad: the right stick looks, the left one moves, R1 fires and cross confirms
 constexpr size_t kLookX = 0, kLookY = 1, kMoveX = 2, kMoveY = 3;
 constexpr uint16_t kFire = 1u << 11, kCross = 1u << 14;
@@ -38,9 +40,14 @@ struct Seen {
 };
 /** Where a living or dead character stands now. */
 struct Stand {
-    uint32_t character = 0;
+    uint32_t prop = 0, character = 0;
     MoTechVec3 at{};
     bool shown = false, dead = false;
+};
+/** One look axis: the push of the last tick, the angle it was read at, and how the angle has
+ *  followed the pushes so far. It starts from a right or an up push turning the angle down. */
+struct Look {
+    float push = 0, angle = 0, follows = -1.0f;
 };
 /** Everything the controller remembers between two ticks. */
 struct State {
@@ -49,6 +56,8 @@ struct State {
     uint32_t tick = 0, pushed = 0, aside = 0, shots = 0;
     float side = 1.0f;
     MoTechVec3 mark{};
+    Look yaw{}, pitch{};
+    PlayerPointer player = nullptr;
 };
 State g_state;
 
@@ -64,14 +73,8 @@ std::optional<Stand> stand_of(const Seen &seen) {
         return {};
     }
     const auto state = peek<uint32_t>(*character + kCharacterState);
-    return Stand{*character, place->origin, seen.unshown < kShownTicks,
+    return Stand{seen.prop, *character, place->origin, seen.unshown < kShownTicks,
                  state && *state == kDeadState};
-}
-
-/** Tells whether a character is player one, whose number is zero. */
-bool is_self(const Stand &stand) {
-    const auto number = peek<int32_t>(stand.character);
-    return number && *number == 0;
 }
 
 /** The flat distance between two places. */
@@ -103,6 +106,15 @@ float push_for(float error, float full) {
     }
     const float push = std::clamp(std::fabs(error) / full, kLeastPush, 1.0f);
     return std::copysign(push, error);
+}
+
+/** Gives the push that closes the error of one look axis, and learns from the last push which
+ *  way the angle follows it. */
+float look(Look &axis, float angle, float error, float full) {
+    axis.follows += std::remainder(angle - axis.angle, kTurn) * axis.push;
+    axis.angle = angle;
+    axis.push = std::copysign(1.0f, axis.follows) * push_for(error, full);
+    return axis.push;
 }
 
 /** Steps aside for a while when the walk forward gains no ground. */
@@ -145,9 +157,8 @@ void hunt(PadInput &pad, const Stand &self, const Stand &target) {
     const float rise = target.at.y + kChest - (self.at.y + kEyes);
     const float yaw_error = std::remainder(std::atan2(east, north) * kDegrees - heading, kTurn);
     const float pitch_error = std::remainder(std::atan2(rise, range) * kDegrees - pitch, kTurn);
-    // A right push turns the heading down, and an up push raises the aim.
-    pad.axes[kLookX] = stick(-push_for(yaw_error, kFullYaw));
-    pad.axes[kLookY] = stick(-push_for(pitch_error, kFullPitch));
+    pad.axes[kLookX] = stick(look(g_state.yaw, heading, yaw_error, kFullYaw));
+    pad.axes[kLookY] = stick(look(g_state.pitch, pitch, pitch_error, kFullPitch));
     walk_to(pad, self, target, yaw_error);
     const bool sighted = std::fabs(yaw_error) <= kAimYaw && std::fabs(pitch_error) <= kAimPitchMost;
     const bool fire = target.shown && sighted && range <= kRange;
@@ -156,38 +167,46 @@ void hunt(PadInput &pad, const Stand &self, const Stand &target) {
         ++g_state.shots;
     }
     if (g_state.tick % kReportTicks == 0) {
+        const float turn = peek<float>(self.prop + kPropTurn).value_or(0);
         dfs_write_text(stderr,
-                       "botplayer: at %.1f %.1f %.1f heading %.0f pitch %.0f target %.1f m yaw "
-                       "error %.0f shown %d fire ticks %u\n",
+                       "botplayer: at %.1f %.1f %.1f heading %.0f turn %.0f pitch %.0f target "
+                       "%.1f m yaw error %.0f shown %d fire ticks %u\n",
                        static_cast<double>(self.at.x), static_cast<double>(self.at.y),
                        static_cast<double>(self.at.z), static_cast<double>(heading),
-                       static_cast<double>(pitch), static_cast<double>(range),
-                       static_cast<double>(yaw_error), target.shown ? 1 : 0, g_state.shots);
+                       static_cast<double>(turn), static_cast<double>(pitch),
+                       static_cast<double>(range), static_cast<double>(yaw_error),
+                       target.shown ? 1 : 0, g_state.shots);
     }
 }
 
-/** Finds player one among the characters heard lately. */
+/** Reads player one from the record of the current player. Empty in menus, which have no prop.
+ */
 std::optional<Stand> find_self() {
-    for (const Seen &seen : g_state.seen) {
-        const auto stand = stand_of(seen);
-        if (stand && is_self(*stand)) {
-            return stand;
-        }
-    }
-    return {};
+    const auto player = peek<uint32_t>(g_state.player());
+    const auto prop = player ? peek<uint32_t>(*player + kPlayerProp) : std::nullopt;
+    return prop && *prop ? stand_of(Seen{*prop, 0, kShownTicks}) : std::nullopt;
 }
 
-/** Picks the living character to hunt. */
-std::optional<Stand> find_target(MoTechVec3 from) {
+/** What the characters heard lately, other than player one, hold. */
+struct Others {
+    bool any = false;
     std::optional<Stand> target;
+};
+
+/** Picks the living character to hunt and tells whether any other one is heard. */
+Others find_others(const Stand &self) {
+    Others others;
     for (const Seen &seen : g_state.seen) {
         const auto stand = stand_of(seen);
-        const bool enemy = stand && !stand->dead && !is_self(*stand);
-        if (enemy && better(*stand, target, from)) {
-            target = stand;
+        if (!stand || stand->prop == self.prop) {
+            continue;
+        }
+        others.any = true;
+        if (!stand->dead && better(*stand, others.target, self.at)) {
+            others.target = stand;
         }
     }
-    return target;
+    return others;
 }
 
 /** Ages what was heard by one tick. */
@@ -199,8 +218,9 @@ void age() {
 }
 } // namespace
 
-void start() {
+void start(PlayerPointer player) {
     g_state = State{};
+    g_state.player = player;
     g_state.running = true;
 }
 
@@ -237,9 +257,9 @@ void drive(PadInput &pad) {
     }
     ++g_state.tick;
     const auto self = find_self();
-    const auto target = self ? find_target(self->at) : std::nullopt;
+    const Others others = self ? find_others(*self) : Others{};
     age();
-    if (!self) {
+    if (!others.any) {
         return;
     }
     pad = PadInput{};
@@ -249,8 +269,8 @@ void drive(PadInput &pad) {
         }
         return;
     }
-    if (target) {
-        hunt(pad, *self, *target);
+    if (others.target) {
+        hunt(pad, *self, *others.target);
     }
 }
 } // namespace dfs::botplayer

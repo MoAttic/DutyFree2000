@@ -376,7 +376,7 @@ void start_botplayer(const Engine &engine) {
     if (number(engine, kRagdollCvar) == 0 || number(engine, kNetModeCvar) != 0) {
         throw std::runtime_error("g_botplayer needs g_ragdoll 1 and net_mode 0");
     }
-    botplayer::start();
+    botplayer::start(game_view_player_pointer);
 }
 
 /** Creates the ring of a tier. */
