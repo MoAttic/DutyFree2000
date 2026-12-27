@@ -198,6 +198,8 @@ bool presenter_started = false;
 /** The GPU time of the last present in nanoseconds, and whether the device had a timer. */
 std::atomic<uint64_t> gpu_ns{0};
 std::atomic<bool> gpu_timer{false};
+/** The displays swapped onto the window since the process started. */
+std::atomic<uint64_t> swaps{0};
 
 /** Says whether the window is missing or the activity paused, so presenting has to wait. The
  *  caller holds the surface lock. */
@@ -272,6 +274,7 @@ void presenter_loop() {
             gpu_show(device, work.frame.display, out, work.frame.presentation,
                      work.frame.overlay.empty() ? nullptr : &work.frame.overlay);
             egl.require_shown();
+            swaps.fetch_add(1, std::memory_order_release);
             const auto time = gpu_time(device);
             gpu_timer.store(time.has_value(), std::memory_order_release);
             gpu_ns.store(time.value_or(0), std::memory_order_release);
@@ -334,6 +337,10 @@ class AndroidPresenter final : public Presenter {
     /** Reads the window size the last frame reported, zero before the first frame. */
     Size output() const override {
         return output_;
+    }
+    /** Counts the displays the presenter thread swapped. */
+    uint64_t presented() const override {
+        return swaps.load(std::memory_order_acquire);
     }
     /** Reports what handing over the last display cost. */
     uint64_t last_present_ns() const override {

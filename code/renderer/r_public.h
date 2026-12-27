@@ -85,19 +85,20 @@ class FramePacer {
      *  A display with no cap shows every field. */
     bool due(uint64_t now_ns, const TsOptions &options, uint32_t display_mhz);
 };
-/** Counts presented frames per second over half second windows for the frame counter. */
+/** Measures swapped frames per second over half second windows for the frame counter. */
 class FpsCounter {
     uint64_t window_start_ns = 0;
     uint64_t last_ns = 0;
-    uint32_t frames = 0;
+    uint64_t window_start_presented = 0;
     uint32_t displayed = 0;
 
-    /** Starts a new counting window at now_ns. */
-    void restart_window(uint64_t now_ns);
+    /** Starts a new counting window at now_ns, when presented displays had been swapped. */
+    void restart_window(uint64_t now_ns, uint64_t presented);
 
   public:
-    /** Records a frame at now_ns and returns the rate to show, zero while there is none yet. */
-    uint32_t sample(uint64_t now_ns);
+    /** Reads the presenter's count of swapped displays at now_ns and returns the rate to show, zero
+     *  while there is none yet. Calling it more often than the screen swaps does not raise it. */
+    uint32_t sample(uint64_t now_ns, uint64_t presented);
     /** Forgets the counting window and the shown rate. */
     void reset();
 };

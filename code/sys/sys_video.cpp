@@ -257,6 +257,10 @@ class SdlPresenter final : public Presenter {
     Size output() const override {
         return window_open() ? drawable_size() : Size{0, 0};
     }
+    /** Counts the displays the presenter thread swapped. */
+    uint64_t presented() const override {
+        return g_presenter->shown();
+    }
     /** Reports what handing over the last display cost. */
     uint64_t last_present_ns() const override {
         return last_present_ns_;

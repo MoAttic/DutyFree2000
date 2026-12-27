@@ -530,8 +530,8 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     }
     OptionsMenu *shown = draw_menu ? menu : nullptr;
     const auto view = host_overlay_view(s, size, overlay_design(output, options), shown);
-    const auto quads =
-        build_overlay(shown, {options.fps != 0, gameplay, view.design, view.family, view.cursor});
+    const auto quads = build_overlay(shown, {options.fps != 0, gameplay, view.design, view.family,
+                                             view.cursor, sys::presenter().presented()});
     return show(display, placement, &quads);
 }
 

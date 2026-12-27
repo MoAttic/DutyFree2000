@@ -78,6 +78,7 @@ struct OverlayRequest {
     sys::Size size;
     MoTechPromptFamily family;
     std::optional<MoTechPointerPoint> cursor;
+    uint64_t presented; /**< Displays the presenter has swapped, which the counter measures. */
 };
 
 /** Builds the overlay for this frame: the options menu when it is open, else the frame counter

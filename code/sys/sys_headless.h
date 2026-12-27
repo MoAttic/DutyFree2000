@@ -32,7 +32,7 @@ class HeadlessPresenter final : public Presenter {
         return *motech_gpu_soft_api(soft_.get());
     }
     /** How many displays were shown. */
-    uint64_t presents() const {
+    uint64_t presented() const override {
         return presents_;
     }
 

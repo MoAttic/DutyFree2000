@@ -30,7 +30,7 @@ void serve() {
 /** A display that only counts what it was shown. */
 class CountingPresenter final : public sys::Presenter {
   public:
-    int presents = 0;
+    uint64_t presents = 0;
     sys::NativeInput present(const sys::GpuDisplay &, sys::Presentation,
                              const sys::OverlayFrame *) override {
         ++presents;
@@ -38,6 +38,9 @@ class CountingPresenter final : public sys::Presenter {
     }
     sys::Size output() const override {
         return {kWidth, kHeight};
+    }
+    uint64_t presented() const override {
+        return presents;
     }
     uint64_t last_present_ns() const override {
         return 0;

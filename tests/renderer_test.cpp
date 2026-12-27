@@ -120,29 +120,49 @@ static int test_main() {
         registry_clear();
     }
 
-    // Smoothed FPS counter averages across a 500 ms window and ignores single-frame spikes and
-    // pauses.
+    // The counter measures the swaps the presenter reports, not the frames handed to it. Each case
+    // hands a frame over every submit_ns while the screen swaps every swap_ns: fixed rates, then
+    // unlimited ones whose submits outrun the screen.
+    constexpr uint64_t kStartNs = 1000000000ULL;
+    struct Cadence {
+        uint64_t submit_ns, swap_ns;
+        uint32_t rate;
+    };
+    for (const Cadence cadence :
+         {Cadence{16666667ULL, 16666667ULL, 60}, Cadence{6944444ULL, 6944444ULL, 144},
+          Cadence{1111111ULL, 4200000ULL, 238}, Cadence{16666667ULL, 4166667ULL, 240}}) {
+        FpsCounter measured;
+        uint32_t rate = 0;
+        for (uint64_t at = 0; at <= 1600000000ULL; at += cadence.submit_ns)
+            rate = measured.sample(kStartNs + at, at / cadence.swap_ns);
+        assert(rate + 2 >= cadence.rate && rate <= cadence.rate + 2);
+    }
+
+    // The warm up estimate, a single hitch, a pause and a reset.
     FpsCounter counter;
     constexpr uint64_t tick60 = 16666667ULL;
-    assert(counter.sample(1000000000ULL) == 0);
+    uint64_t swaps = 100;
+    assert(counter.sample(kStartNs, swaps) == 0);
     uint32_t rate = 0;
-    for (uint64_t i = 1; i <= 30; ++i)
-        rate = counter.sample(1000000000ULL + i * tick60);
+    for (uint64_t i = 1; i <= 6; ++i)
+        rate = counter.sample(kStartNs + i * tick60, ++swaps);
     assert(rate == 60);
-    // A single 2 ms burst followed by 33 ms frames must not spike to 450 FPS.
-    uint64_t t = 1000000000ULL + 30 * tick60;
-    t += 2000000ULL;
-    assert(counter.sample(t) == 60);
+    for (uint64_t i = 7; i <= 30; ++i)
+        rate = counter.sample(kStartNs + i * tick60, ++swaps);
+    assert(rate == 60);
+    // A single 2 ms swap must not spike the shown rate.
+    uint64_t t = kStartNs + 30 * tick60 + 2000000ULL;
+    assert(counter.sample(t, ++swaps) == 60);
     for (int i = 0; i < 16; ++i) {
         t += 33333333ULL;
-        rate = counter.sample(t);
+        rate = counter.sample(t, ++swaps);
     }
     assert(rate >= 29 && rate <= 34);
-    // Pause gap over 1 s resets the window without reporting 1 FPS.
+    // A pause over 1 s restarts the window without reporting 1 FPS.
     t += 3000000000ULL;
-    assert(counter.sample(t) == rate);
+    assert(counter.sample(t, ++swaps) == rate);
     counter.reset();
-    assert(counter.sample(t + tick60) == 0);
+    assert(counter.sample(t + tick60, ++swaps) == 0);
 
     // A capture reads the display back from the device, so the device here holds the two pixels.
     dfs::test::FakeGpu device;

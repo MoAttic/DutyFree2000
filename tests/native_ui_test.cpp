@@ -499,20 +499,21 @@ static void build_overlay_follows_the_screen() {
     OptionsMenu menu(settings);
     // Nothing is shown outside gameplay or without the counter, and the registry keeps no draws for
     // it.
-    assert(build_overlay(&menu, {false, true, {320, 240}, MOTECH_PROMPT_KEYBOARD, std::nullopt})
+    assert(build_overlay(&menu, {false, true, {320, 240}, MOTECH_PROMPT_KEYBOARD, std::nullopt, 0})
                .empty());
-    assert(build_overlay(nullptr, {true, false, {320, 240}, MOTECH_PROMPT_KEYBOARD, std::nullopt})
-               .empty());
+    assert(
+        build_overlay(nullptr, {true, false, {320, 240}, MOTECH_PROMPT_KEYBOARD, std::nullopt, 0})
+            .empty());
     menu.open(OptionsContext::Main);
     const auto shown =
-        build_overlay(&menu, {true, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt});
+        build_overlay(&menu, {true, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt, 0});
     assert(!shown.empty() && shown.design.w == 640 && shown.design.h == 480);
     // Draws from earlier calls are released, so storage follows what is on screen.
     for (int i = 0; i < 40; ++i)
-        build_overlay(&menu, {true, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt});
+        build_overlay(&menu, {true, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt, 0});
     assert(draw_count() < 3 * shown.runs.size() + 3);
     // A closed menu is drawn until it has exited, and then no more.
-    const OverlayRequest closing{false, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt};
+    const OverlayRequest closing{false, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt, 0};
     menu.advance(0.05);
     menu.close();
     menu.advance(0.02);

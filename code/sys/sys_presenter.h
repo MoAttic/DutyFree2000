@@ -26,6 +26,9 @@ class Presenter {
                                 const OverlayFrame *overlay) = 0;
     /** The output in pixels, zero before the first frame. */
     virtual Size output() const = 0;
+    /** Displays swapped onto the screen since the presenter opened. A handed over display that a
+     *  newer one replaced before its swap is not counted. */
+    virtual uint64_t presented() const = 0;
     /** Host time the display cost in the last present, for the telemetry. */
     virtual uint64_t last_present_ns() const = 0;
     /** GPU time of the last present, none when the device has no timer. */

@@ -45,8 +45,8 @@ bool crossed_above(int previous, int now, int mark) {
 }
 
 /** Computes the rounded frames per second over an elapsed time. */
-uint32_t rate_over(uint32_t frames, uint64_t elapsed_ns) {
-    return static_cast<uint32_t>((uint64_t(frames) * kNsPerSecond + elapsed_ns / 2) / elapsed_ns);
+uint32_t rate_over(uint64_t frames, uint64_t elapsed_ns) {
+    return static_cast<uint32_t>((frames * kNsPerSecond + elapsed_ns / 2) / elapsed_ns);
 }
 
 /** What the sinks registered, kept so a frame does not hash an atlas again. Valid for one registry
@@ -181,8 +181,8 @@ void draw_menu_overlay(OptionsMenu &menu, NativeQuadSink &sink, sys::Size size,
 }
 
 /** Draws the frame counter into the sink once it has a rate to show. */
-void draw_fps_overlay(NativeQuadSink &sink, sys::Size size) {
-    const uint32_t rate = g_counter.sample(sys::monotonic_ns());
+void draw_fps_overlay(NativeQuadSink &sink, sys::Size size, uint64_t presented) {
+    const uint32_t rate = g_counter.sample(sys::monotonic_ns(), presented);
     if (rate > 0) {
         MenuRenderer{sink}.fps_hud(size, rate);
     }
@@ -220,36 +220,35 @@ OptionsKey menu_key_from_native(uint16_t pressed, int prev_lx, int prev_ly, int 
     return OptionsKey::None;
 }
 
-/** Starts a counting window at now_ns with no frames in it. */
-void FpsCounter::restart_window(uint64_t now_ns) {
+/** Starts a counting window at now_ns from the swaps counted so far. */
+void FpsCounter::restart_window(uint64_t now_ns, uint64_t presented) {
     window_start_ns = now_ns;
     last_ns = now_ns;
-    frames = 0;
+    window_start_presented = presented;
 }
 
-/** Counts a frame and returns the rate to show: the last full window, or the warm up estimate
- *  before the first window completes. */
-uint32_t FpsCounter::sample(uint64_t now_ns) {
+/** Returns the rate to show: the swaps of the last full window over its length, or the warm up
+ *  estimate before the first window completes. */
+uint32_t FpsCounter::sample(uint64_t now_ns, uint64_t presented) {
     if (window_start_ns == 0) {
-        restart_window(now_ns);
+        restart_window(now_ns, presented);
         return displayed;
     }
     if (now_ns <= last_ns) {
         return displayed;
     }
     if (now_ns - last_ns > kFpsPauseResetNs) {
-        restart_window(now_ns);
+        restart_window(now_ns, presented);
         return displayed;
     }
     last_ns = now_ns;
-    ++frames;
+    const uint64_t swaps = presented - window_start_presented;
     const uint64_t elapsed = now_ns - window_start_ns;
     if (elapsed >= kFpsWindowNs) {
-        displayed = rate_over(frames, elapsed);
-        window_start_ns = now_ns;
-        frames = 0;
+        displayed = rate_over(swaps, elapsed);
+        restart_window(now_ns, presented);
     } else if (displayed == 0 && elapsed >= kFpsWarmupNs) {
-        return rate_over(frames, elapsed);
+        return rate_over(swaps, elapsed);
     }
     return displayed;
 }
@@ -258,7 +257,7 @@ uint32_t FpsCounter::sample(uint64_t now_ns) {
 void FpsCounter::reset() {
     window_start_ns = 0;
     last_ns = 0;
-    frames = 0;
+    window_start_presented = 0;
     displayed = 0;
 }
 
@@ -425,7 +424,7 @@ sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request
         draw_menu_overlay(*menu, sink, request.size, request.family, request.cursor);
         break;
     case Overlay::Fps:
-        draw_fps_overlay(sink, request.size);
+        draw_fps_overlay(sink, request.size, request.presented);
         break;
     case Overlay::None:
         g_counter.reset();

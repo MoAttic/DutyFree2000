@@ -28,6 +28,9 @@ class NoPresenter final : public sys::Presenter {
     sys::Size output() const override {
         return {};
     }
+    uint64_t presented() const override {
+        return 0;
+    }
     uint64_t last_present_ns() const override {
         return 0;
     }
