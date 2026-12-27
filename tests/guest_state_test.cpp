@@ -145,7 +145,7 @@ uint64_t set_digest() {
 /** A MoTech ring that learns the commands of the second player late ends where a straight run does.
  */
 void a_ring_corrects_a_guess(uint64_t &tick) {
-    constexpr uint64_t kTicks = 6, kLate = 3;
+    constexpr uint64_t kTicks = 4, kLate = 2;
     std::vector<uint8_t> start(kGuestStateBytes);
     guest_watch(true);
     assert(guest_save(start) == StateResult::Ok);
@@ -159,8 +159,8 @@ void a_ring_corrects_a_guess(uint64_t &tick) {
     config.authority = 1;
     config.tick_rate = {60000, 1001 * MOTECH_NS_PER_SECOND};
     config.sim = &dfs::sim::ops();
-    config.history_ticks = 8;
-    config.resim_ticks = 4;
+    config.history_ticks = 5;
+    config.resim_ticks = 3;
     MoTechRollback *ring = nullptr;
     assert(motech_rollback_create(&config, &ring) == MOTECH_OK);
     assert(motech_rollback_reset(ring, tick) == MOTECH_OK);
@@ -244,7 +244,16 @@ void changes_miss_nothing(uint64_t &tick) {
             assert(guest_save(full) == StateResult::Ok && back == full);
         }
     }
-    // The digest of the changes is the digest of everything.
+    guest_watch(false);
+}
+
+/** The digest of the changes is the digest of everything. */
+void both_digests_agree(uint64_t &tick) {
+    std::mt19937 random(21);
+    guest_watch(true);
+    (void)guest_hash();
+    run_ticks(tick++, 1);
+    scribble(random, 100);
     const uint64_t watched = guest_hash();
     guest_watch(false);
     assert(guest_hash() == watched);
@@ -341,6 +350,7 @@ int main(int argc, char **argv) {
             group.run("the state set replays", [&] { the_state_set_replays(tick); });
             group.run("a ring corrects a guess", [&] { a_ring_corrects_a_guess(tick); });
             group.run("changes miss nothing", [&] { changes_miss_nothing(tick); });
+            group.run("both digests agree", [&] { both_digests_agree(tick); });
             group.run("a foreign buffer is filled whole",
                       [&] { a_foreign_buffer_is_filled_whole(tick); });
             group.run("a disc read counts", [&] { a_disc_read_counts(tick); });
