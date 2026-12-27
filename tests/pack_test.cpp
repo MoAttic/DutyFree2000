@@ -2,6 +2,7 @@
 #include "dfs_check.h"
 #include "fakes/fake_disk.h"
 #include "fakes/fake_pack.h"
+#include "sys/sys_asset.h"
 #include "sys/sys_disk.h"
 #include <cassert>
 
