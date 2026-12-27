@@ -19,6 +19,11 @@ Play use cases that span several parts of the program. They are checked by hand 
 - With `diag_capture_every` set, a run saves the first field it shows in each interval, even on a slow host.
 - In a window, a key press reaches the pad of the guest.
 
+## The build's own scripts
+
+- `ci/deps.sh` reads all of `ci/requirements.txt` before it installs anything. A bad tool name stops it, names its line and installs nothing.
+- With `SHARED_SOURCES` set, a source pinned by commit is fetched once without its history, and a later build reads it with no repository. A commit nobody has stops the configure and leaves nothing behind.
+
 ## Ragdolls
 
 - With as many ragdolls as the world holds lying in one heap, the game goes on stepping. The heap costs too much for a unit test.

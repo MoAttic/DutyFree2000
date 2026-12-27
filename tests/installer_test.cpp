@@ -359,7 +359,7 @@ struct FakeChild {
 void both_pipes_of_a_child_are_drained_together() {
     g_child = {};
     g_child.active = true;
-    const auto result = df::run_process({"tool"});
+    const auto result = df::collect_output({"tool"});
     g_child.active = false;
     CHECK(result.exit_code == 7);
     CHECK(result.stdout_data == "abc" && result.stderr_data == "123");

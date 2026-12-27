@@ -4,16 +4,12 @@ dfs_house(repo_hygiene_test)
 target_compile_options(repo_hygiene_test PRIVATE -UNDEBUG)
 add_test(NAME repo_hygiene COMMAND repo_hygiene_test)
 
-if(CMAKE_HOST_UNIX)
-  add_test(NAME ci_deps COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/ci/deps_test.sh")
-endif()
-
-add_test(NAME shared_source COMMAND "${CMAKE_COMMAND}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/shared-source-test"
-  -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_source_test.cmake")
+add_test(NAME shared_source COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_source_test.cmake")
 # Committed files that a test holds rules over are compiled into it, so it opens nothing.
 set(_df_committed_dir "${CMAKE_CURRENT_BINARY_DIR}/committed-files")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/port.json" _df_port_json)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/versions.json" _df_versions_json)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/ci/requirements.txt" _df_requirements)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated_branches.inc" _df_generated_branches)
 file(GLOB _df_game_headers CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
      "${CMAKE_CURRENT_SOURCE_DIR}/code/*/g_public.h")
@@ -23,7 +19,7 @@ foreach(header IN LISTS _df_game_headers)
   list(APPEND _df_game_header_folders "${folder}")
 endforeach()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS port.json data/versions.json
-             tests/generated_branches.inc)
+             tests/generated_branches.inc ci/requirements.txt)
 configure_file(tests/committed_files.h.in "${_df_committed_dir}/committed_files.h" @ONLY)
 
 function(dfs_tool_test name)
@@ -37,6 +33,8 @@ endfunction()
 dfs_tool_test(port)
 target_include_directories(port_test PRIVATE "${_df_committed_dir}")
 dfs_tool_test(check_promoted)
+dfs_tool_test(ci_requirements)
+target_include_directories(ci_requirements_test PRIVATE "${_df_committed_dir}")
 dfs_tool_test(vu1_gen)
 # The tool tests that read and write files hold every one of them in the fake host.
 foreach(name IN ITEMS recomp ui_extract setup_version)
@@ -450,7 +448,7 @@ get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
 set(dfs_without_fake_diagnostics
-  diagnostics repo_hygiene check_promoted port recomp ui_extract
+  diagnostics repo_hygiene check_promoted ci_requirements port recomp ui_extract
   vu1_gen setup_version installer packaging native_setup windows_setup standalone_launch standalone_extract)
 set(dfs_faked_targets)
 foreach(test IN LISTS dfs_all_tests)

@@ -6,6 +6,7 @@
 namespace dfs::test {
 inline constexpr std::string_view kPortJson = R"repo(@_df_port_json@)repo";
 inline constexpr std::string_view kVersionsJson = R"repo(@_df_versions_json@)repo";
+inline constexpr std::string_view kRequirements = R"repo(@_df_requirements@)repo";
 inline constexpr std::string_view kGeneratedBranches = R"repo(@_df_generated_branches@)repo";
 /** The source folders that hold g_public.h, each followed by a semicolon. */
 inline constexpr std::string_view kGameHeaderFolders = "@_df_game_header_folders@;";

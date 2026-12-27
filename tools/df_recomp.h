@@ -59,7 +59,7 @@ struct ProcessResult {
 std::vector<std::string> split_tab_fields(const std::string &line);
 
 /** Runs a child process and waits for it. Captures its output unless it inherits the console. */
-ProcessResult run_process(const std::vector<std::string> &args,
+ProcessResult collect_output(const std::vector<std::string> &args,
                           const std::optional<std::filesystem::path> &cwd = std::nullopt,
                           bool inherit_stdio = false);
 

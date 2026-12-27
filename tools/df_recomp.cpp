@@ -124,7 +124,7 @@ std::optional<std::pair<uint32_t, uint32_t>> klib_range_from_units(const fs::pat
 std::string default_git_runner(const fs::path &root, const std::vector<std::string> &args) {
     std::vector<std::string> cmd = {"git", "-C", root.string()};
     cmd.insert(cmd.end(), args.begin(), args.end());
-    auto res = run_process(cmd);
+    auto res = collect_output(cmd);
     if (res.exit_code != 0) {
         throw std::runtime_error("git command failed: " + res.stderr_data);
     }
@@ -323,7 +323,7 @@ ProcessResult run_posix(const std::vector<std::string> &args, const std::optiona
 
 /** Runs a child on the console and throws when it does not exit with zero. */
 void run_checked(const std::vector<std::string> &args, const char *what) {
-    if (run_process(args, std::nullopt, true).exit_code != 0) {
+    if (collect_output(args, std::nullopt, true).exit_code != 0) {
         throw std::runtime_error(std::string(what) + " failed");
     }
 }
@@ -761,7 +761,7 @@ std::vector<std::string> split_tab_fields(const std::string &line) {
     }
 }
 
-ProcessResult run_process(const std::vector<std::string> &args, const std::optional<fs::path> &cwd,
+ProcessResult collect_output(const std::vector<std::string> &args, const std::optional<fs::path> &cwd,
                           bool inherit_stdio) {
     if (args.empty()) {
         throw std::runtime_error("empty command");
@@ -771,7 +771,7 @@ ProcessResult run_process(const std::vector<std::string> &args, const std::optio
 #else
     (void)cwd;
     (void)inherit_stdio;
-    throw std::runtime_error("run_process is supported on POSIX hosts");
+    throw std::runtime_error("collect_output is supported on POSIX hosts");
 #endif
 }
 
@@ -916,7 +916,7 @@ int run_full_build(const fs::path &repo_root, const fs::path &disc_or_elf, const
         return 0;
     }
     const Layout &lay = staged.layout;
-    return run_process({(lay.rt / "dutyfree2000").string(), (lay.user / staged.elf_name).string(),
+    return collect_output({(lay.rt / "dutyfree2000").string(), (lay.user / staged.elf_name).string(),
                         lay.syscalls.string(), staged.run_disc.string()},
                        lay.run, true)
         .exit_code;

@@ -79,7 +79,7 @@ bool valid_yyyymmdd(std::string_view s) {
 
 /** Runs a tool for real and returns what it printed. */
 ProcessResult default_runner(const std::vector<std::string> &cmd, const fs::path &cwd) {
-    return run_process(cmd, cwd, false);
+    return collect_output(cmd, cwd, false);
 }
 
 /** The lines of a receipt: the hash and name of each release file with a status word. */

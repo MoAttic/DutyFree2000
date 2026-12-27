@@ -176,18 +176,15 @@ void a_death_replays() {
     bodies::stop();
 }
 
-/** Kills three more characters than the world holds, all on one spot or apart in rows of eight. */
-void kill_a_crowd(float apart = 0) {
+/** Kills three more characters than the world holds. */
+void kill_a_crowd() {
     for (U i = 0; i < bodies::kMaxBodies + 3; ++i) {
         // Every character is a copy with its own address and the same object and model.
         const U other = kCharacter + 0x40000 + i * 0x2000;
         std::memset(g_ram + other, 0, 0x2000);
         put(other + 3020, kProp);
         put(other + 0xa9c, kDead);
-        put(kProp + 48, std::array<float, 3>{10.0f + apart * float(i % 8), kFloor,
-                                             -4.0f + apart * float(i / 8)});
         animate(0);
-        animate(0); // two frames at the spot, so the ragdoll starts at rest
         if (i == 0) {
             bodies::step();
         }
@@ -204,12 +201,20 @@ void many_die() {
     bodies::stop();
 }
 
-/** A world with every ragdoll it holds still steps. The dead stand apart here, since a heap of them
- *  does not fit the budget. */
+/** A world with every ragdoll it holds still steps. The dead stand apart here, each with a prop and
+ *  an object of its own, since a heap of them does not fit the budget. */
 void a_full_world_steps() {
-    lay_out();
     bodies::start(kRate);
-    kill_a_crowd(2.0f);
+    for (U i = 0; i < bodies::kMaxBodies; ++i) {
+        const U at = i * kPersonBytes;
+        lay_out(at);
+        put(kProp + at + 48, std::array<float, 3>{-35.0f + 4.0f * float(i % 16), kFloor,
+                                                  -40.0f + 4.0f * float(i / 16)});
+        // Two frames at the spot, so the ragdoll starts at rest.
+        animate(0, at);
+        animate(0, at);
+        kill(at);
+    }
     bodies::step();
     assert(bodies::count() == bodies::kMaxBodies);
     bodies::stop();
