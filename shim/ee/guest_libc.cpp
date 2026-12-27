@@ -67,8 +67,8 @@ void compare_up_to(const Call &call, uint32_t count) {
             call.fault();
         }
         if (a[i] != b[i] || a[i] == 0) {
-            call.result(static_cast<uint32_t>(static_cast<int32_t>(a[i]) -
-                                              static_cast<int32_t>(b[i])));
+            call.result(
+                static_cast<uint32_t>(static_cast<int32_t>(a[i]) - static_cast<int32_t>(b[i])));
             return;
         }
     }

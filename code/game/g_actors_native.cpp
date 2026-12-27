@@ -60,7 +60,6 @@ constexpr int kTargetKindOffset = 8;
 constexpr int kWallsFloorsRowBytes = 16;
 constexpr uint32_t kActorScoreBytes = sizeof(ActorScore);
 constexpr uint32_t kNavLinkBytes = sizeof(NavLink);
-constexpr uint32_t kNavPadStride = sizeof(NavPad);
 } // namespace
 
 namespace {

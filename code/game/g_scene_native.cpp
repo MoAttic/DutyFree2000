@@ -11,7 +11,6 @@ namespace {
 constexpr int kBgLightLimit = 300;
 constexpr int kByteRange = 256;
 constexpr int kByteSignLimit = 128;
-constexpr int kFloorVertexOffset = 8;
 constexpr int kLaneW = 3;
 constexpr int kMatrixBytes = 64;
 constexpr uint32_t kMatrixBytesUnsigned = 64u;
@@ -26,15 +25,12 @@ constexpr int kPartLeftChild = 3;
 constexpr int kPartLightCountOffset = 6;
 constexpr int kPartLightListOffset = 16;
 constexpr int kPartRightChild = 4;
-constexpr int kPortalBoxBytes = 48;
-constexpr int kRoomBoxBytes = 48;
 constexpr int kTexinfoBytes = 16;
 constexpr int kTexinfoFlagsOffset = 12;
 constexpr int kTexinfoRelocateFlag = 0x10000000;
 constexpr int kTilePortalBaseOffset = 36;
 constexpr int kTileRoomCountOffset = 16;
 constexpr int kTranslationRow = 3;
-constexpr int kWallsResource = 3;
 constexpr uint32_t kWordBytesUnsigned = 4u;
 } // namespace
 

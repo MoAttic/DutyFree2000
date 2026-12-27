@@ -41,7 +41,6 @@ constexpr int kSoundOn = 150;
 constexpr int kSoundStopFrameBytes = 32;
 constexpr int kStreamVolumeFade = 176;
 constexpr int kStreamVolumeImmediate = 192;
-constexpr int kVafmtFrameBytes = 48;
 constexpr int kZoomDestCount = 3;
 } // namespace
 

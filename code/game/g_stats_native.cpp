@@ -3,12 +3,9 @@
 
 /** Named numbers of the stats routines: parameter slots, record offsets and table sizes. */
 namespace {
-constexpr int kActorGunOffset = 260;
 constexpr int kAwardColumnCount = 3;
 constexpr int kAwardRowBytes = 12;
 constexpr int kAwardRowCount = 4;
-constexpr int kParamFlagsIndex = 20;
-constexpr int kParamModeIndex = 18;
 } // namespace
 
 /** Returns the stats row of a player, or null when the index is beyond the player limit. */

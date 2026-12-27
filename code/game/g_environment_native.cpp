@@ -9,7 +9,6 @@ extern "C" {
 
 /** Named numbers of the environment routines: record offsets, limits, masks and frame sizes. */
 namespace {
-constexpr int kAdpcmBlockBytes = 16;
 constexpr int kBagSpawnLimit = 6;
 constexpr int kBaseEntryBytes = 8;
 constexpr int kControlsWeaponChangeOffset = 88;
