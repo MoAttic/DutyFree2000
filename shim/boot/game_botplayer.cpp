@@ -25,7 +25,7 @@ constexpr uint32_t kForgetTicks = 30, kShownTicks = 6;
 constexpr float kEyes = 1.5f, kChest = 1.1f, kRange = 40.0f, kNear = 5.0f;
 constexpr float kAimYaw = 6.0f, kAimPitchMost = 8.0f, kWalkYaw = 45.0f;
 /** The error that pushes the look stick all the way, and the least push the guest heeds. */
-constexpr float kFullYaw = 60.0f, kFullPitch = 40.0f, kLeastPush = 0.3f, kOnTarget = 1.0f;
+constexpr float kFullYaw = 45.0f, kFullPitch = 40.0f, kLeastPush = 0.3f, kOnTarget = 1.0f;
 /** The trigger is let go between shots, which single shot weapons need. */
 constexpr uint32_t kShotPeriod = 12, kShotHeld = 8, kRevivePeriod = 60, kReviveHeld = 6;
 /** A walk that gains less than this in one window is stuck, and then it steps aside. */
