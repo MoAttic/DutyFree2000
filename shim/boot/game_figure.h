@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A character of the guest as bones: the tree of parts in front of its model, and one 4 by 4 matrix
-// per part, for row vectors, in the space of the character. The ragdolls and the foot solver read
-// and write the bones here. Only plain arithmetic and square roots are used, so every machine gets
-// the same bits.
+// per part, for row vectors, in the space of the character. The ragdolls and the foot and arm
+// solvers read and write the bones here. Only plain arithmetic and square roots are used, so every
+// machine gets the same bits.
 #pragma once
 #include "ee/guest.h"
 #include "ps2_runtime.h"
@@ -10,9 +10,11 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 extern "C" {
+#include <motech/animation.h>
 #include <motech/physics.h>
 }
 
@@ -70,6 +72,20 @@ struct Skeleton {
 std::optional<Skeleton> read_skeleton(uint32_t model);
 /** Reads one matrix of an object. Empty when it lies outside memory or holds no numbers. */
 std::optional<Affine> read_matrix(uint32_t object, int index);
+/** Gives the sine and the cosine of an angle in degrees, equal on every processor. */
+std::pair<float, float> sine_cosine(float degrees);
+/** Reads the bones of an object in the space of the character. Empty when one cannot be read. */
+std::vector<MoTechPose> read_bones(uint32_t object, const Skeleton &skeleton);
+/** The parent of each bone. */
+std::vector<int32_t> parents_of(const Skeleton &skeleton);
+/** Gives every bone in the space of its parent. */
+std::vector<MoTechTransform> local_pose(const Skeleton &skeleton,
+                                        const std::vector<MoTechPose> &bones);
+/** Gives every bone of a pose in the space of the character. */
+std::vector<MoTechPose> place_pose(const Skeleton &skeleton,
+                                   const std::vector<MoTechTransform> &pose);
+/** Marks a bone and all that hang on it. */
+void mark_below(const Skeleton &skeleton, size_t start, std::vector<bool> &moved);
 /** Where a prop stands in the level. */
 std::optional<Affine> placement(uint32_t prop);
 /** Moves bones of an object to new places in the space of the character. Every matrix moves with

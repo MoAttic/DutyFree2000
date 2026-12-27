@@ -373,6 +373,9 @@ dfs_adapter_test(feet dfs_shim)
 target_link_libraries(feet_test PRIVATE motech_conformance)
 add_test(NAME feet COMMAND feet_test)
 
+dfs_adapter_test(hands dfs_shim)
+add_test(NAME hands COMMAND hands_test)
+
 # Two machines of a match over the simulated network, in both tiers.
 dfs_adapter_test(match dfs_shim)
 target_link_libraries(match_test PRIVATE motech_net)

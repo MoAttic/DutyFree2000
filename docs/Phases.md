@@ -60,8 +60,8 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
 - Simulation step, built: one engine tick is one guest field, fed by one MoTech command per player
   (`shim/boot/game_sim.h`). `sim_tier` picks a tier, `net_mode` a match in it and `g_ragdoll`
   the bodies. `g_ragdoll` is 1, the rest 0.
-- Bodies, built: `g_ragdoll` blends deaths and hits, and `g_footik` stands feet on the level, both in equal bits
-  (`shim/boot/game_bodies.h`, `game_feet.h`). `bodies_test`, `feet_test`.
+- Bodies, built: `g_ragdoll` blends deaths and hits, `g_footik` plants feet and aims guns, in equal bits
+  (`game_bodies`, `game_feet`, `game_hands`). Tests: `bodies`, `feet`, `hands`.
   Corpses fade after `g_corpsefade` seconds, 600 by default.
 - Saved state, built: `shim/ee/guest_state.h` copies the guest or what changed. `guest_state_test`,
   `guest_rollback_test`.

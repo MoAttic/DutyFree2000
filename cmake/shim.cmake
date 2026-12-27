@@ -7,7 +7,8 @@ add_library(dfs_shim STATIC
   shim/gs/gs_native.cpp shim/gs/gs_queue.cpp shim/gs/gs_queue_host.cpp
   shim/boot/game_mod.cpp shim/boot/game_sim.cpp shim/boot/game_bodies.cpp shim/boot/game_match.cpp
   shim/boot/game_corpses.cpp
-  shim/boot/game_figure.cpp shim/boot/game_feet.cpp shim/boot/game_level.cpp shim/boot/game_demo.cpp
+  shim/boot/game_figure.cpp shim/boot/game_feet.cpp shim/boot/game_hands.cpp
+  shim/boot/game_level.cpp shim/boot/game_demo.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
   shim/vu/vif.cpp shim/ee/guest_libc.cpp ${DFS_VU1_SOURCES})
@@ -30,7 +31,7 @@ endif()
 target_link_libraries(dfs_shim PUBLIC dfs_renderer dfs_game motech_participant motech_rollback motech_physics motech_animation motech_character_blend motech_session
                       PRIVATE motech_jolt motech_ozz motech_netudp)
 # Every machine of a match computes the same bits, so no two operations fuse into one.
-set_source_files_properties(shim/boot/game_bodies.cpp shim/boot/game_figure.cpp shim/boot/game_feet.cpp shim/boot/game_level.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+set_source_files_properties(shim/boot/game_bodies.cpp shim/boot/game_figure.cpp shim/boot/game_feet.cpp shim/boot/game_hands.cpp shim/boot/game_level.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 if(WIN32)
   target_link_libraries(dfs_shim PRIVATE shell32 ole32 uuid)
 endif()

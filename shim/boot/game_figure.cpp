@@ -26,25 +26,6 @@ MoTechVec3 turn(const Affine &m, MoTechVec3 v) {
         motech_vec3_scale(m.z, v.z));
 }
 
-/** The sine and the cosine of an angle in degrees, by their series. The library functions may
- * differ between two machines of a match. */
-std::pair<float, float> sine_cosine(float degrees) {
-    constexpr double turn_degrees = 360.0, half_turn = 180.0;
-    constexpr double half_turn_radians = 3.14159265358979323846;
-    constexpr int terms = 12;
-    const auto whole = static_cast<double>(degrees);
-    const double reduced = whole - turn_degrees * std::floor((whole + half_turn) / turn_degrees);
-    const double angle = reduced * half_turn_radians / half_turn;
-    double sine = 0, cosine = 0, term = 1;
-    for (int n = 0; n < 2 * terms; ++n) {
-        // The four phases of the series: +cos, +sin, -cos, -sin.
-        const double signed_term = (n / 2) % 2 == 0 ? term : -term;
-        (n % 2 == 0 ? cosine : sine) += signed_term;
-        term *= angle / (n + 1);
-    }
-    return {static_cast<float>(sine), static_cast<float>(cosine)};
-}
-
 /** Where a walk over the parts stands. */
 struct Visit {
     int part, bone;
@@ -244,6 +225,89 @@ std::optional<Affine> read_matrix(uint32_t object, int index) {
                            (*m)[r * kMatrixRow + 2]);
     };
     return Affine{row(0), row(1), row(2), row(kOriginRow)};
+}
+
+/** By their series, since the library functions may differ between two machines of a match. */
+std::pair<float, float> sine_cosine(float degrees) {
+    constexpr double turn_degrees = 360.0, half_turn = 180.0;
+    constexpr double half_turn_radians = 3.14159265358979323846;
+    constexpr int terms = 12;
+    const auto whole = static_cast<double>(degrees);
+    const double reduced = whole - turn_degrees * std::floor((whole + half_turn) / turn_degrees);
+    const double angle = reduced * half_turn_radians / half_turn;
+    double sine = 0, cosine = 0, term = 1;
+    for (int n = 0; n < 2 * terms; ++n) {
+        // The four phases of the series: +cos, +sin, -cos, -sin.
+        const double signed_term = (n / 2) % 2 == 0 ? term : -term;
+        (n % 2 == 0 ? cosine : sine) += signed_term;
+        term *= angle / (n + 1);
+    }
+    return {static_cast<float>(sine), static_cast<float>(cosine)};
+}
+
+std::vector<MoTechPose> read_bones(uint32_t object, const Skeleton &skeleton) {
+    std::vector<MoTechPose> bones;
+    for (const Bone &bone : skeleton.bones) {
+        const auto m = read_matrix(object, bone.matrix);
+        if (!m || !inverse(*m)) {
+            return {};
+        }
+        bones.push_back(pose_of(*m));
+    }
+    return bones;
+}
+
+std::vector<int32_t> parents_of(const Skeleton &skeleton) {
+    std::vector<int32_t> parents;
+    for (const Bone &bone : skeleton.bones) {
+        parents.push_back(bone.parent);
+    }
+    return parents;
+}
+
+std::vector<MoTechTransform> local_pose(const Skeleton &skeleton,
+                                        const std::vector<MoTechPose> &bones) {
+    std::vector<MoTechTransform> pose;
+    for (size_t i = 0; i < bones.size(); ++i) {
+        const int parent = skeleton.bones[i].parent;
+        if (parent < 0) {
+            pose.push_back({bones[i].position, bones[i].rotation, {1, 1, 1}});
+            continue;
+        }
+        const MoTechPose &from = bones[static_cast<size_t>(parent)];
+        const MoTechQuat back = motech_quat_inverse(from.rotation);
+        pose.push_back({motech_quat_rotate(back, motech_vec3_sub(bones[i].position, from.position)),
+                        motech_quat_normalize(motech_quat_mul(back, bones[i].rotation)),
+                        {1, 1, 1}});
+    }
+    return pose;
+}
+
+std::vector<MoTechPose> place_pose(const Skeleton &skeleton,
+                                   const std::vector<MoTechTransform> &pose) {
+    std::vector<MoTechPose> bones;
+    for (size_t i = 0; i < pose.size(); ++i) {
+        const int parent = skeleton.bones[i].parent;
+        if (parent < 0) {
+            bones.push_back({pose[i].position, pose[i].rotation});
+            continue;
+        }
+        const MoTechPose &from = bones[static_cast<size_t>(parent)];
+        bones.push_back(
+            {motech_vec3_add(from.position, motech_quat_rotate(from.rotation, pose[i].position)),
+             motech_quat_normalize(motech_quat_mul(from.rotation, pose[i].rotation))});
+    }
+    return bones;
+}
+
+void mark_below(const Skeleton &skeleton, size_t start, std::vector<bool> &moved) {
+    moved[start] = true;
+    for (size_t i = start + 1; i < moved.size(); ++i) {
+        const int parent = skeleton.bones[i].parent;
+        if (parent >= 0 && moved[static_cast<size_t>(parent)]) {
+            moved[i] = true;
+        }
+    }
 }
 
 /** Where a prop stands in the level. */

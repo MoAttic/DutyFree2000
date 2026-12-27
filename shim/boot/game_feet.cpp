@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Feet on stairs and slopes through the MoTech character blend. The origin of a character is where
-// its animation puts the floor, and the level below says where the floor is.
+// The inverse kinematics of the living through the MoTech character blend. The origin of a
+// character is where its animation puts the floor, and the level below says where the floor is.
+// The arms and the head follow the aim in game_hands.
 #include "boot/game_feet.h"
 #include "boot/game_bodies.h"
 #include "boot/game_figure.h"
+#include "boot/game_hands.h"
 #include "g_public.h"
 #include <optional>
 #include <stdexcept>
@@ -67,56 +69,6 @@ std::vector<Limb> limbs_of(const Skeleton &skeleton) {
     return limbs;
 }
 
-/** Reads the bones of an object in the space of the character. Empty when one cannot be read. */
-std::vector<MoTechPose> read_bones(uint32_t object, const Skeleton &skeleton) {
-    std::vector<MoTechPose> bones;
-    for (const figure::Bone &bone : skeleton.bones) {
-        const auto m = figure::read_matrix(object, bone.matrix);
-        if (!m || !figure::inverse(*m)) {
-            return {};
-        }
-        bones.push_back(figure::pose_of(*m));
-    }
-    return bones;
-}
-
-/** Gives every bone in the space of its parent. */
-std::vector<MoTechTransform> local_pose(const Skeleton &skeleton,
-                                        const std::vector<MoTechPose> &bones) {
-    std::vector<MoTechTransform> pose;
-    for (size_t i = 0; i < bones.size(); ++i) {
-        const int parent = skeleton.bones[i].parent;
-        if (parent < 0) {
-            pose.push_back({bones[i].position, bones[i].rotation, {1, 1, 1}});
-            continue;
-        }
-        const MoTechPose &from = bones[static_cast<size_t>(parent)];
-        const MoTechQuat back = motech_quat_inverse(from.rotation);
-        pose.push_back({motech_quat_rotate(back, motech_vec3_sub(bones[i].position, from.position)),
-                        motech_quat_normalize(motech_quat_mul(back, bones[i].rotation)),
-                        {1, 1, 1}});
-    }
-    return pose;
-}
-
-/** Gives every bone of a pose in the space of the character. */
-std::vector<MoTechPose> place_pose(const Skeleton &skeleton,
-                                   const std::vector<MoTechTransform> &pose) {
-    std::vector<MoTechPose> bones;
-    for (size_t i = 0; i < pose.size(); ++i) {
-        const int parent = skeleton.bones[i].parent;
-        if (parent < 0) {
-            bones.push_back({pose[i].position, pose[i].rotation});
-            continue;
-        }
-        const MoTechPose &from = bones[static_cast<size_t>(parent)];
-        bones.push_back(
-            {motech_vec3_add(from.position, motech_quat_rotate(from.rotation, pose[i].position)),
-             motech_quat_normalize(motech_quat_mul(from.rotation, pose[i].rotation))});
-    }
-    return bones;
-}
-
 /** Describes the leg of a limb. The ray below the foot gives the target. */
 MoTechTwoBoneIk leg_of(const Limb &limb, const std::vector<MoTechPose> &bones) {
     const MoTechPose &middle = bones[limb.middle];
@@ -141,61 +93,58 @@ MoTechTwoBoneIk leg_of(const Limb &limb, const std::vector<MoTechPose> &bones) {
     return ik;
 }
 
-/** Marks a bone and all that hang on it. */
-void mark_below(const Skeleton &skeleton, size_t start, std::vector<bool> &moved) {
-    moved[start] = true;
-    for (size_t i = start + 1; i < moved.size(); ++i) {
-        const int parent = skeleton.bones[i].parent;
-        if (parent >= 0 && moved[static_cast<size_t>(parent)]) {
-            moved[i] = true;
-        }
-    }
-}
-
 /** Tells whether a limb is a leg: it hangs down to near the floor of its character. */
 bool is_leg(const Limb &limb, const std::vector<MoTechPose> &bones) {
     const float foot = bones[limb.end].position.y;
     return foot < kFootHigh && bones[limb.start].position.y - foot > kLegDrop;
 }
 
-/** Stands the feet of a living character on the level under them. */
-void plant(uint32_t object, uint32_t prop) {
-    const auto model = figure::peek<uint32_t>(object + figure::kObjectModel);
-    const auto skeleton = model ? figure::read_skeleton(*model) : std::nullopt;
-    const auto place = figure::placement(prop);
-    const auto world = place && skeleton ? bodies::ground() : std::nullopt;
+/** Stands the feet of a living character on the level under them. Without a level they stay. */
+void plant(const Skeleton &skeleton, const Affine &place, std::vector<MoTechPose> &bones,
+           std::vector<bool> &moved) {
+    const auto world = bodies::ground();
     if (!world) {
         return;
     }
-    std::vector<MoTechPose> bones = read_bones(object, *skeleton);
-    if (bones.empty()) {
-        return;
-    }
-    std::vector<int32_t> parents;
-    for (const figure::Bone &bone : skeleton->bones) {
-        parents.push_back(bone.parent);
-    }
+    const std::vector<int32_t> parents = figure::parents_of(skeleton);
     MoTechCharacterBlend living{};
     require(motech_character_blend_init(&living, 1), "Cannot set up a blend");
-    std::vector<bool> moved(bones.size());
-    for (const Limb &limb : limbs_of(*skeleton)) {
+    for (const Limb &limb : limbs_of(skeleton)) {
         if (!is_leg(limb, bones)) {
             continue;
         }
-        std::vector<MoTechTransform> pose = local_pose(*skeleton, bones);
+        std::vector<MoTechTransform> pose = figure::local_pose(skeleton, bones);
         const MoTechCharacterFigure figure{parents.data(), pose.data(), pose.size()};
         const MoTechCharacterFoot foot{
-            leg_of(limb, bones), figure::pose_of(*place), motech_vec3(0, 1, 0), kAbove, kBelow,
+            leg_of(limb, bones), figure::pose_of(place), motech_vec3(0, 1, 0), kAbove, kBelow,
             bodies::kWorldGroup};
         const int status = motech_character_blend_foot(&living, &figure, &foot, &*world);
         require(status, "Cannot plant a foot");
-        const std::vector<MoTechPose> stood = place_pose(*skeleton, pose);
+        const std::vector<MoTechPose> stood = figure::place_pose(skeleton, pose);
         const MoTechVec3 by = motech_vec3_sub(stood[limb.end].position, bones[limb.end].position);
         if (motech_vec3_length(by) > kMoved) {
             bones = stood;
-            mark_below(*skeleton, limb.start, moved);
+            figure::mark_below(skeleton, limb.start, moved);
         }
     }
+}
+
+/** Turns the weapons of a living character to its aim and stands its feet on the level, then
+ *  writes the bones that moved. */
+void correct(uint32_t object, uint32_t prop) {
+    const auto model = figure::peek<uint32_t>(object + figure::kObjectModel);
+    const auto skeleton = model ? figure::read_skeleton(*model) : std::nullopt;
+    const auto place = figure::placement(prop);
+    if (!skeleton || !place) {
+        return;
+    }
+    std::vector<MoTechPose> bones = figure::read_bones(object, *skeleton);
+    if (bones.empty()) {
+        return;
+    }
+    std::vector<bool> moved(bones.size());
+    hands::aim({object, prop, *skeleton, *place}, bones, moved);
+    plant(*skeleton, *place, bones, moved);
     std::vector<std::optional<Affine>> places(bones.size());
     bool any = false;
     for (size_t i = 0; i < bones.size(); ++i) {
@@ -215,7 +164,7 @@ void on_pose(uint32_t object, uint32_t prop) {
         g_feet.before.posed(object, prop);
     }
     if (!bodies::moves(object)) {
-        plant(object, prop);
+        correct(object, prop);
     }
 }
 } // namespace
