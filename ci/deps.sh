@@ -65,6 +65,11 @@ requirements() {
         pinned[$2, name] = substr($3, index($3, "=") + 1)
         next
     }
+    # A program the machine of a build must hold. The build scheduler reads it, and nothing is installed for it.
+    $2 == "tool" {
+        if ($3 !~ /^[a-z][a-z0-9+-]*$/) bad("bad tool name " $3)
+        next
+    }
     { bad("unknown kind " $2) }
     END {
         if (failed) exit 1

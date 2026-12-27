@@ -1,6 +1,7 @@
 # Every package, tool, toolchain pin and source pin the builds need, one entry per line: role kind item.
-# kind is apt (a Debian 13 package), llvm (a tool or runtime of the pinned LLVM), toolchain (name=version) or
-# dep (name=repository@commit). ci/deps.sh installs the roles of this file and refuses a line it cannot read.
+# kind is apt (a Debian 13 package), llvm (a tool or runtime of the pinned LLVM), tool (a program the machine of
+# a build must already hold), toolchain (name=version) or dep (name=repository@commit). ci/deps.sh installs the
+# roles of this file and refuses a line it cannot read.
 # Tools of Essential packages (tar, gzip, dpkg, findutils) are part of every Debian system and are not listed.
 
 # The first step of every workflow job, before the checkout brings this file in. Every other role builds on it.
@@ -13,6 +14,11 @@ base apt unzip
 format llvm clang-format
 
 # The default, headless, sanitize and tidy presets with every test.
+# A build goes only to a machine that holds these.
+build tool cmake
+build tool ninja
+build tool gcc
+build tool g++
 build apt cmake
 build apt ninja-build
 build apt g++
