@@ -218,7 +218,8 @@ enum class EventType {
 /** One event with the fields its type uses and zero in the rest. */
 struct Event {
     EventType type{};
-    int code{}, value{}, x{}, y{}, dx{}, dy{};
+    int code{}, value{}, x{}, y{};
+    float dx{}, dy{}; /**< Mouse travel in raw counts, or wheel clicks. */
     bool repeat{};
 };
 /** Takes the next event. With wait, an idle menu returns a Timeout event after one guest field so

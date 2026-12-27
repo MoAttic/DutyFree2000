@@ -85,9 +85,23 @@ float axis_position(int16_t raw);
 MoTechSeatTuning tuning(const InputOptions &options);
 /** True when a trigger at a raw position is pressed, given whether it was pressed before. */
 bool trigger_down(int16_t raw, bool was_down);
-/** Turns relative mouse motion into the look vector the right stick presents, smoothed over the
- * last one. */
-MoTechSeatVec mouse_look(const InputOptions &options, MoTechSeatVec motion, MoTechSeatVec last);
+/** The degrees one mouse count asks for on each look axis. Direct view angles take the same
+ * scale as the stick. */
+MoTechStickSensitivity mouse_scale(const InputOptions &options);
+/** How the guest reads its right stick, at its tick rate. */
+MoTechStickProfile look_stick_profile(MoTechTickRate rate);
+
+/** The mouse of one player as the right stick of the guest. */
+class MouseStick {
+  public:
+    /** Takes the counts of one tick and gives the stick levels of that tick. The turn that no
+     * level has made yet stays for later ticks. */
+    MoTechStickLevels tick(const InputOptions &options, MoTechSeatVec counts, MoTechTickRate rate);
+
+  private:
+    MoTechMouseStick turn_{};
+    MoTechSeatVec smoothed_{};
+};
 
 /** The devices one player holds: the keyboard with the mouse, and one gamepad or minus one. */
 struct Devices {
@@ -129,7 +143,7 @@ class PlayerMap {
     std::array<int, kBindableActions> actions_{};
     int walk_ = 0;
     std::array<int, 2> look_keys_{}, move_keys_{}, look_stick_{}, move_stick_{}, motion_{};
-    MoTechSeatVec mouse_look_{};
+    MouseStick mouse_{};
     bool walking_ = false;
 };
 

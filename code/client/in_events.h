@@ -36,7 +36,7 @@ class HostInput {
     /** Reports a mouse button. */
     void mouse_button(int button, bool down);
     /** Reports relative mouse motion. */
-    void motion(int dx, int dy);
+    void motion(float dx, float dy);
     /** Reports one wheel click, which counts as pressed for one frame. */
     void wheel(bool up);
     /** Reports the state of a gamepad, counted from zero. */

@@ -175,6 +175,12 @@ int plugin_gain(void *self, int voice, float gain) {
     });
 }
 
+/** Holds or releases the gameplay sounds of the engine. */
+int plugin_hold(void *self, bool held) {
+    return static_cast<EnginePlugin *>(self)->locked(
+        [&](const MoTechAudioApi &api) { return api.set_gameplay_hold(api.self, held); });
+}
+
 /** Mixes the sounds of the engine. */
 int plugin_mix(void *self, int16_t *out, size_t frames) {
     auto &plugin = *static_cast<EnginePlugin *>(self);
@@ -682,7 +688,8 @@ const MoTechAudioApi &audio_plugin(MoTechCvarRegistry *cvars) {
         plugin.music_on = motech_cvar_find(cvars, kMusicSwitchCvar);
         plugin.sound_on = motech_cvar_find(cvars, kSoundSwitchCvar);
     }
-    plugin.table = {&plugin, plugin_play, plugin_stop, plugin_gain, plugin_mix};
+    plugin.table = {&plugin,     plugin_play, plugin_stop,
+                    plugin_gain, plugin_mix,  plugin_hold};
     if (device_open()) {
         a.start_thread();
     }

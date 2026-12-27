@@ -46,9 +46,8 @@ void HostInput::mouse_button(int number, bool down) {
     }
 }
 
-void HostInput::motion(int dx, int dy) {
-    queue_.push_back({MOTECH_INPUT_MOTION, MOTECH_DEVICE_MOUSE, 0, 0.0f, static_cast<float>(dx),
-                      static_cast<float>(dy)});
+void HostInput::motion(float dx, float dy) {
+    queue_.push_back({MOTECH_INPUT_MOTION, MOTECH_DEVICE_MOUSE, 0, 0.0f, dx, dy});
 }
 
 void HostInput::wheel(bool up) {

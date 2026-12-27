@@ -110,7 +110,7 @@ void click(int button, int x, int y) {
     mouse(EventType::MouseDown, button, x, y);
     mouse(EventType::MouseUp, button, x, y);
 }
-void motion(int x, int y, int dx = 0, int dy = 0) {
+void motion(int x, int y, float dx = 0, float dy = 0) {
     Event e;
     e.type = EventType::Motion;
     e.x = x;
@@ -218,10 +218,10 @@ void pads_and_the_mouse_reach_the_guest() {
     key_down(22); // S
     key_down(21); // R
     mouse(EventType::MouseDown, 1);
-    motion(0, 0, 32, -32);
+    motion(0, 0, 400, -400);
     frame();
     CHECK(pad_held(0) == 0xc800);
-    CHECK(axes_are(255, 0, 0, 255));
+    CHECK(axes_are(255, 1, 0, 255)); // the mouse gives 127 steps to either side
     g_host.pads.clear();
     g_host.infos.clear();
     push(EventType::Devices);

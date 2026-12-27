@@ -82,17 +82,22 @@ static void host_input_reaches_the_guest_pads() {
     assert(pad_input(0).axes[1] == 255);
     // The gamepad setting leaves the mouse alone: moving down still reaches the guest as down.
     frame(options, one, {PadSnapshot{}});
-    input.motion(0, 32);
+    input.motion(0, 400);
     frame(options, one, {PadSnapshot{}});
     assert(pad_input(0).axes[1] == 255);
+    binding::pads().release();
     frame(options, one, {PadSnapshot{}});
     options.invert_look = 0;
     pad.axes = {0, 0, 0, -32768};
     frame(options, one, {pad});
     assert(pad_input(0).axes[1] == 0);
+    binding::pads().release();
     input.motion(-16, 32);
     frame(options, one, {PadSnapshot{}});
-    assert(pad_input(0).axes[0] == 64 && pad_input(0).axes[1] == 255);
+    assert(pad_input(0).axes[0] == 81 && pad_input(0).axes[1] == 186);
+    // What no level has turned yet reaches the guest on the next tick.
+    frame(options, one, {PadSnapshot{}});
+    assert(pad_input(0).axes[0] == 90 && pad_input(0).axes[1] == 128);
     frame(options, one, {PadSnapshot{}});
     assert(pad_input(0).axes[0] == 128 && pad_input(0).axes[1] == 128);
     // Walking halves the move: while the key is held, or from one press to the next.
@@ -129,6 +134,85 @@ static void host_input_reaches_the_guest_pads() {
     input.mute({});
     binding::pads().release();
     pad_clear();
+}
+
+/** The options and devices of one player with a mouse at its default scale. */
+static InputOptions mouse_options(binding::Assignment &devices) {
+    InputOptions options{};
+    options.look_sensitivity = options.mouse_sensitivity = options.vertical_ratio = 100;
+    devices = {};
+    devices[0] = {true, true, -1};
+    pad_clear();
+    host_input().release_all();
+    binding::pads().release();
+    return options;
+}
+
+/** The degrees the guest turns in one NTSC tick at a right stick byte, as the profile says. */
+static double guest_turn(uint8_t byte) {
+    const MoTechStickProfile profile = binding::look_stick_profile({60000, 1001000000000ull});
+    const double travel = std::abs(byte - 128) / static_cast<double>(profile.axis_steps);
+    const double used =
+        (travel - profile.inner_deadzone) / (profile.outer_cap - profile.inner_deadzone);
+    const double full = profile.max_degrees_per_second * 1001.0 / 60000.0;
+    const double turn = full * std::pow(std::clamp(used, 0.0, 1.0), profile.curve_exponent);
+    return byte < 128 ? -turn : turn;
+}
+
+static void one_count_moves_past_the_dead_zone() {
+    binding::Assignment one{};
+    const InputOptions options = mouse_options(one);
+    for (const float count : {1.0f, -1.0f}) {
+        host_input().motion(count, 0);
+        frame(options, one, {});
+        assert(guest_turn(pad_input(0).axes[0]) * double{count} > 0 && pad_input(0).axes[1] == 128);
+        frame(options, one, {});
+        assert(pad_input(0).axes[0] == 128);
+    }
+    // Parts of a count add up, so none is cut.
+    for (int part = 0; part < 4; ++part) {
+        host_input().motion(0.25f, 0);
+        frame(options, one, {});
+    }
+    assert(pad_input(0).axes[0] > 128);
+}
+
+/** The degrees the guest turns in one second of a mouse that reports at rate_hz. */
+static double turned_in_a_second(int rate_hz) {
+    constexpr int ticks = 60, counts = 720;
+    binding::Assignment one{};
+    const InputOptions options = mouse_options(one);
+    double turned = 0;
+    for (int tick = 0, report = 0; tick < ticks; ++tick) {
+        for (; report < (tick + 1) * rate_hz / ticks; ++report) {
+            host_input().motion(static_cast<float>(counts) / static_cast<float>(rate_hz), 0);
+        }
+        frame(options, one, {});
+        turned += guest_turn(pad_input(0).axes[0]);
+    }
+    return turned;
+}
+
+static void yaw_is_linear_at_every_report_rate() {
+    binding::Assignment one{};
+    const double asked = 720 * binding::mouse_scale(mouse_options(one)).x_degrees_per_count;
+    for (const int rate_hz : {60, 144}) {
+        assert(std::abs(turned_in_a_second(rate_hz) - asked) < 0.05);
+    }
+}
+
+static void a_free_mouse_leaves_the_stick_at_rest() {
+    binding::Assignment one{};
+    const InputOptions options = mouse_options(one);
+    // A flick leaves a turn waiting, which must not survive the release of the mouse.
+    host_input().motion(1000, -1000);
+    frame(options, one, {});
+    assert(pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 1);
+    frame(options, one, {}, false);
+    assert(pad_input(0).axes[0] == 128 && pad_input(0).axes[1] == 128);
+    frame(options, one, {});
+    assert(pad_input(0).axes[0] == 128 && pad_input(0).axes[1] == 128);
+    binding::pads().release();
 }
 
 // A console bind names a key as MoTech does, so the plugin has to report that code.
@@ -203,6 +287,22 @@ static void volumes_follow_the_cvars() {
     motech_cvar_registry_destroy(cvars);
 }
 
+// A gameplay hold silences the sounds of the engine and keeps their place.
+static void a_gameplay_hold_silences_engine_sounds() {
+    const MoTechAudioApi &api = audio_plugin(nullptr);
+    static int16_t samples[] = {1000, 1000, 1000, 1000};
+    static const MoTechPcm pcm{samples, 4, 1, kAudioRateHz};
+    const MoTechPlayDesc play{&pcm, MOTECH_AUDIO_SFX, 1.0f, 0.0f, true};
+    assert(api.play_pcm(api.self, &play) > 0);
+    std::array<int16_t, 8> out{};
+    for (const bool held : {true, false}) {
+        assert(api.set_gameplay_hold(api.self, held) == MOTECH_OK);
+        assert(api.mix_frames(api.self, out.data(), 4) == 4);
+        assert((out[0] == 0) == held);
+    }
+    audio_plugin(nullptr);
+}
+
 static int test_main() {
     pad_clear();
     assert(pad_script("3:2:start+lx=255") == 1);
@@ -219,6 +319,9 @@ static int test_main() {
     assert(binding::defaults(1, 14)[0] == binding::pad);
 
     host_input_reaches_the_guest_pads();
+    one_count_moves_past_the_dead_zone();
+    yaw_is_linear_at_every_report_rate();
+    a_free_mouse_leaves_the_stick_at_rest();
     keys_have_console_names();
 
     sound_reset();
@@ -256,6 +359,7 @@ int main(int argc, char **argv) {
     CaseGroup cases(argc, argv);
     int status = 0;
     cases.run("client", [&] { status = test_main(); });
+    cases.run("gameplay_hold", a_gameplay_hold_silences_engine_sounds);
     // Many mixes of the whole engine do not fit the budget of a unit test.
     cases.run_heavy("volumes_follow_the_cvars", volumes_follow_the_cvars);
     return test_finish() != 0 ? 1 : status;

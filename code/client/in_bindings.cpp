@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Key and pad bindings: the defaults, their menu names and the MoTech input map of each guest pad.
 #include "in_public.h"
+#include "snd_public.h"
 #include "sys/sys_public.h"
+#include "sys/sys_time.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -13,8 +15,15 @@ constexpr int kKeyLetterLast = 29;
 constexpr float kPercent = 100.0f;
 constexpr float kWalkScale = 0.5f;
 constexpr float kAxisRange = 32767.0f;
-constexpr float kLookDeadband = 0.005f;
-constexpr float kMouseCounts = 3200.0f;
+constexpr double kDegreesPerCount = 0.022;
+/** The right stick of the guest. The travel it ignores sits just under the least push the guest
+ * is known to heed. The curve, the turn speed and the flick carry are not measured on the disc. */
+constexpr int kStickSteps = 127;
+constexpr double kStickDeadZone = 37.0 / kStickSteps;
+constexpr double kStickOuterCap = 1.0;
+constexpr double kStickCurve = 1.0;
+constexpr double kTurnDegreesPerSecond = 180.0;
+constexpr double kFlickCarryDegrees = 18.0;
 constexpr float kSmoothingDivisor = 110.0f;
 constexpr float kByteCenter = 128.0f;
 constexpr float kBytePositiveRange = 127.0f;
@@ -223,26 +232,44 @@ bool trigger_down(int16_t raw, bool was_down) {
     return motech_seat_trigger_down(&tune, axis_position(raw), was_down);
 }
 
-/** The mouse counts of one axis as a stick position, with the acceleration of the options. */
-static float mouse_position(const InputOptions &options, float counts) {
-    const float value = counts * static_cast<float>(options.mouse_sensitivity) / kMouseCounts;
-    if (options.acceleration == 0) {
-        return value;
-    }
-    return value * (1.0f + std::min(std::abs(value), 1.0f) *
-                               static_cast<float>(options.accel_strength) / kPercent);
+MoTechStickSensitivity mouse_scale(const InputOptions &options) {
+    constexpr double percent = kPercent;
+    const double x = kDegreesPerCount * options.mouse_sensitivity / percent;
+    const double ratio = options.vertical_ratio / (options.invert_y != 0 ? -percent : percent);
+    return {x, x * ratio};
 }
 
-MoTechSeatVec mouse_look(const InputOptions &options, MoTechSeatVec motion, MoTechSeatVec last) {
-    const float ratio =
-        static_cast<float>(options.vertical_ratio) / (options.invert_y != 0 ? -kPercent : kPercent);
-    const float smoothing = static_cast<float>(options.smoothing) / kSmoothingDivisor;
-    const auto settle = [smoothing](float value, float before) {
-        const float smoothed = value * (1 - smoothing) + before * smoothing;
-        return std::abs(smoothed) < kLookDeadband ? 0.0f : smoothed;
-    };
-    return {settle(mouse_position(options, motion.x), last.x),
-            settle(mouse_position(options, motion.y) * ratio, last.y)};
+MoTechStickProfile look_stick_profile(MoTechTickRate rate) {
+    return {kStickDeadZone,     kStickOuterCap, kStickCurve, kTurnDegreesPerSecond,
+            kFlickCarryDegrees, rate,           kStickSteps};
+}
+
+/** Speeds up a fast motion as the options say, in full from the turn of one tick at full speed. */
+static double accelerated(const InputOptions &options, double counts, double degrees_per_count,
+                          double full_tick_degrees) {
+    if (options.acceleration == 0) {
+        return counts;
+    }
+    const double used = std::min(std::abs(counts * degrees_per_count) / full_tick_degrees, 1.0);
+    return counts * (1.0 + used * options.accel_strength / double{kPercent});
+}
+
+MoTechStickLevels MouseStick::tick(const InputOptions &options, MoTechSeatVec counts,
+                                   MoTechTickRate rate) {
+    const float keep = static_cast<float>(options.smoothing) / kSmoothingDivisor;
+    smoothed_ = {counts.x * (1 - keep) + smoothed_.x * keep,
+                 counts.y * (1 - keep) + smoothed_.y * keep};
+    const MoTechStickSensitivity scale = mouse_scale(options);
+    const MoTechStickProfile profile = look_stick_profile(rate);
+    const double full = profile.max_degrees_per_second * static_cast<double>(rate.period_ns) /
+                        static_cast<double>(rate.ticks) / static_cast<double>(MOTECH_NS_PER_SECOND);
+    accepted(motech_mouse_to_stick_add(
+        &turn_, &scale,
+        accelerated(options, double{smoothed_.x}, scale.x_degrees_per_count, full),
+        accelerated(options, double{smoothed_.y}, scale.y_degrees_per_count, full)));
+    MoTechStickLevels levels{};
+    accepted(motech_mouse_to_stick_sample(&turn_, &profile, &levels));
+    return levels;
 }
 
 PlayerMap::PlayerMap() : map_(motech_input_create()) {
@@ -335,7 +362,7 @@ void PlayerMap::bind_mouse(const Devices &devices) {
                                             1.0f, 0.0f));
         }
     }
-    mouse_look_ = {};
+    mouse_ = {};
 }
 
 void PlayerMap::handle(const MoTechInputEvent &event) {
@@ -362,9 +389,15 @@ void PlayerMap::present(const InputOptions &options, bool use_mouse) {
     const float gain = static_cast<float>(options.look_sensitivity) / kPercent;
     // A key wins over the stick of the same axis.
     look = motech_seat_look_scale(&tune, prefer(pair(look_keys_), {look.x * gain, look.y * gain}));
-    mouse_look_ = use_mouse ? mouse_look(options, pair(motion_), mouse_look_) : MoTechSeatVec{};
-    // The mouse takes over each look axis it moves.
-    look = prefer(mouse_look_, look);
+    MoTechStickLevels levels{};
+    if (use_mouse) {
+        const dfs::sys::TickRate rate =
+            dfs::sys::tick_rate(audio_vblank_ns() == dfs::sys::kPalFieldNs);
+        levels = mouse_.tick(options, pair(motion_), {rate.ticks, rate.per_ns});
+    } else {
+        // A turn that waits must not reach the guest once the mouse is free.
+        mouse_ = {};
+    }
 
     const MoTechSeatVec move_raw = pair(move_stick_);
     MoTechSeatVec move = prefer(pair(move_keys_), motech_seat_move(&tune, move_raw.x, move_raw.y));
@@ -375,6 +408,13 @@ void PlayerMap::present(const InputOptions &options, bool use_mouse) {
     const std::array<float, kStickAxisCount> out = {look.x, look.y, move.x, move.y};
     for (size_t i = 0; i < out.size(); ++i) {
         pad_host_axis(static_cast<unsigned>(i), axis_byte(out[i]));
+    }
+    // The mouse takes over each look axis it moves.
+    const std::array<int32_t, 2> turned = {levels.x, levels.y};
+    for (size_t i = 0; i < turned.size(); ++i) {
+        if (turned[i] != 0) {
+            pad_host_axis(static_cast<unsigned>(i), static_cast<int>(kByteCenter) + turned[i]);
+        }
     }
 }
 

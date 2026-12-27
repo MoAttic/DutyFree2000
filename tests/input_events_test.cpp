@@ -148,11 +148,11 @@ void window_key_and_mouse_events_are_mapped() {
     SDL_Event motion = of(SDL_EVENT_MOUSE_MOTION);
     motion.motion.x = 30;
     motion.motion.y = 40;
-    motion.motion.xrel = -2;
-    motion.motion.yrel = 3;
+    motion.motion.xrel = -0.25f;
+    motion.motion.yrel = 3.5f;
     out = translated(motion);
-    CHECK(out.type == EventType::Motion && out.x == 30 && out.y == 40 && out.dx == -2 &&
-          out.dy == 3);
+    CHECK(out.type == EventType::Motion && out.x == 30 && out.y == 40 && out.dx == -0.25f &&
+          out.dy == 3.5f);
     SDL_Event button = of(SDL_EVENT_MOUSE_BUTTON_DOWN);
     button.button.button = 3;
     button.button.x = 5;

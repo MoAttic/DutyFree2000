@@ -133,8 +133,8 @@ bool translate_mouse(const SDL_Event &event, Event &out) {
                0,
                int(g_input.x),
                int(g_input.y),
-               int(event.motion.xrel),
-               int(event.motion.yrel)};
+               event.motion.xrel,
+               event.motion.yrel};
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -144,8 +144,8 @@ bool translate_mouse(const SDL_Event &event, Event &out) {
     case SDL_EVENT_MOUSE_WHEEL: {
         const int direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
         out.type = Wheel;
-        out.dx = direction * static_cast<int>(event.wheel.x);
-        out.dy = direction * static_cast<int>(event.wheel.y);
+        out.dx = static_cast<float>(direction * static_cast<int>(event.wheel.x));
+        out.dy = static_cast<float>(direction * static_cast<int>(event.wheel.y));
         out.x = int(event.wheel.mouse_x);
         out.y = int(event.wheel.mouse_y);
         return true;

@@ -120,7 +120,8 @@ void pointer_event(const sys::Event &event, const MenuLayout &layout) {
     if (event.type == Motion) {
         g_pointer.motion(*g_menu, point, layout);
     } else if (event.type == Wheel) {
-        g_pointer.wheel(*g_menu, event.dx, event.dy, point, layout);
+        g_pointer.wheel(*g_menu, static_cast<int>(event.dx), static_cast<int>(event.dy), point,
+                        layout);
     } else if (event.code == kLeftButton || event.code == kRightButton) {
         const auto button = event.code == kLeftButton ? PointerButton::Left : PointerButton::Right;
         g_pointer.button(*g_menu, button, event.type == MouseDown, point, layout);

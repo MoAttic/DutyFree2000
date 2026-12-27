@@ -19,6 +19,7 @@ extern "C" {
 #include <motech/fs.h>
 #include <motech/input.h>
 #include <motech/look.h>
+#include <motech/mouse_to_stick.h>
 #include <motech/pack.h>
 #include <motech/participant.h>
 #include <motech/plugin.h>
