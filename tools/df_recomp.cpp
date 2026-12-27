@@ -761,8 +761,8 @@ std::vector<std::string> split_tab_fields(const std::string &line) {
     }
 }
 
-ProcessResult collect_output(const std::vector<std::string> &args, const std::optional<fs::path> &cwd,
-                          bool inherit_stdio) {
+ProcessResult collect_output(const std::vector<std::string> &args,
+                             const std::optional<fs::path> &cwd, bool inherit_stdio) {
     if (args.empty()) {
         throw std::runtime_error("empty command");
     }
@@ -916,9 +916,10 @@ int run_full_build(const fs::path &repo_root, const fs::path &disc_or_elf, const
         return 0;
     }
     const Layout &lay = staged.layout;
-    return collect_output({(lay.rt / "dutyfree2000").string(), (lay.user / staged.elf_name).string(),
-                        lay.syscalls.string(), staged.run_disc.string()},
-                       lay.run, true)
+    return collect_output({(lay.rt / "dutyfree2000").string(),
+                           (lay.user / staged.elf_name).string(), lay.syscalls.string(),
+                           staged.run_disc.string()},
+                          lay.run, true)
         .exit_code;
 }
 

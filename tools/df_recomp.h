@@ -60,8 +60,8 @@ std::vector<std::string> split_tab_fields(const std::string &line);
 
 /** Runs a child process and waits for it. Captures its output unless it inherits the console. */
 ProcessResult collect_output(const std::vector<std::string> &args,
-                          const std::optional<std::filesystem::path> &cwd = std::nullopt,
-                          bool inherit_stdio = false);
+                             const std::optional<std::filesystem::path> &cwd = std::nullopt,
+                             bool inherit_stdio = false);
 
 /** Writes the PS2Recomp config for a symbol list. Returns the symbol, stub and kept counts. */
 std::tuple<size_t, size_t, size_t>

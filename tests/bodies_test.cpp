@@ -201,12 +201,16 @@ void many_die() {
     bodies::stop();
 }
 
+/** How far past the first person the people of a full world stand. */
+constexpr U kFarPeople = 0x900000;
+
 /** A world with every ragdoll it holds still steps. The dead stand apart here, each with a prop and
  *  an object of its own, since a heap of them does not fit the budget. */
 void a_full_world_steps() {
     bodies::start(kRate);
     for (U i = 0; i < bodies::kMaxBodies; ++i) {
-        const U at = i * kPersonBytes;
+        // Past the globals of the guest and the records of the level.
+        const U at = kFarPeople + i * kPersonBytes;
         lay_out(at);
         put(kProp + at + 48, std::array<float, 3>{-35.0f + 4.0f * float(i % 16), kFloor,
                                                   -40.0f + 4.0f * float(i / 16)});
@@ -1397,11 +1401,14 @@ int main(int argc, char **argv) {
     cases.run("a_full_world_steps", a_full_world_steps);
     cases.run("a_full_heap_saves", a_full_heap_saves);
     cases.run("blast_37", [] { assert(a_blast_stays_whole({37, MOTECH_NS_PER_SECOND}, false)); });
-    cases.run("blast_37_stale", [] { assert(a_blast_stays_whole({37, MOTECH_NS_PER_SECOND}, true)); });
+    cases.run("blast_37_stale",
+              [] { assert(a_blast_stays_whole({37, MOTECH_NS_PER_SECOND}, true)); });
     cases.run("blast_60", [] { assert(a_blast_stays_whole({60, MOTECH_NS_PER_SECOND}, false)); });
-    cases.run("blast_60_stale", [] { assert(a_blast_stays_whole({60, MOTECH_NS_PER_SECOND}, true)); });
+    cases.run("blast_60_stale",
+              [] { assert(a_blast_stays_whole({60, MOTECH_NS_PER_SECOND}, true)); });
     cases.run("blast_984", [] { assert(a_blast_stays_whole({984, MOTECH_NS_PER_SECOND}, false)); });
-    cases.run("blast_984_stale", [] { assert(a_blast_stays_whole({984, MOTECH_NS_PER_SECOND}, true)); });
+    cases.run("blast_984_stale",
+              [] { assert(a_blast_stays_whole({984, MOTECH_NS_PER_SECOND}, true)); });
     cases.run("a_shot_throws_the_dead", a_shot_throws_the_dead);
     cases.run("a_death_follows_its_animation", a_death_follows_its_animation);
     cases.run("an_explosion_throws", an_explosion_throws);
@@ -1424,9 +1431,11 @@ int main(int argc, char **argv) {
     cases.run("the_level_follows_the_guest", the_level_follows_the_guest);
     cases.run("ragdolls_are_on_by_default", ragdolls_are_on_by_default);
     cases.run("keeps_the_pose_at_once", [] { a_corpse_keeps_the_ragdoll_pose(0); });
-    cases.run("keeps_the_pose_after_the_delay", [] { a_corpse_keeps_the_ragdoll_pose(bodies::kDefaultCorpseFade); });
+    cases.run("keeps_the_pose_after_the_delay",
+              [] { a_corpse_keeps_the_ragdoll_pose(bodies::kDefaultCorpseFade); });
     cases.run("the_console_timing_is_kept", the_console_timing_is_kept);
-    cases.run("the_corpse_delay_is_ten_minutes_by_default", the_corpse_delay_is_ten_minutes_by_default);
+    cases.run("the_corpse_delay_is_ten_minutes_by_default",
+              the_corpse_delay_is_ten_minutes_by_default);
     cases.run("a_corpse_lies_ten_minutes_by_default", a_corpse_lies_ten_minutes_by_default);
     cases.run("corpses_pile_when_they_never_fade", corpses_pile_when_they_never_fade);
     cases.run("a_corpse_replays", a_corpse_replays);

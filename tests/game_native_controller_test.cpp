@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
+#include "native_table.h"
 #include "ps2_runtime.h"
 #include <bit>
 #include <cassert>
@@ -8,7 +9,6 @@
 #include <cstdlib>
 #include <string_view>
 #include <vector>
-#include "native_table.h"
 
 struct Version {
     const char *name;
