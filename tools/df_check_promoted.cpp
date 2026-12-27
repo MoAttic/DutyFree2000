@@ -314,6 +314,22 @@ std::string load_text(const fs::path &path) {
     std::getline(in, text, '\0');
     return text;
 }
+
+/** Checks the manifest of the files and writes the symbol table when a path asks for it. */
+df::PromotedTable check_files(const fs::path &manifest, const fs::path &data_dir,
+                              const std::optional<fs::path> &emit) {
+    const std::string rows = load_text(manifest);
+    const std::string versions = load_text(data_dir / "versions.json");
+    const std::string units = load_text(data_dir / "units.tsv");
+    auto table = df::check_promoted({rows, versions, units});
+    if (emit) {
+        std::ofstream out(*emit);
+        if (!(out << table.source)) {
+            throw std::runtime_error("cannot write " + emit->string());
+        }
+    }
+    return table;
+}
 } // namespace
 
 /** Checks the promoted manifest and writes the symbol table when asked. Exits 1 on a defect. */
@@ -341,16 +357,7 @@ int main(int argc, char **argv) {
         manifest = data_dir / "promoted.tsv";
     }
     try {
-        const std::string rows = load_text(manifest);
-        const std::string versions = load_text(data_dir / "versions.json");
-        const std::string units = load_text(data_dir / "units.tsv");
-        const auto summary = df::check_promoted({rows, versions, units});
-        if (emit) {
-            std::ofstream out(*emit);
-            if (!(out << summary.source)) {
-                throw std::runtime_error("cannot write " + emit->string());
-            }
-        }
+        const auto summary = check_files(manifest, data_dir, emit);
         std::cout << "check_promoted: " << summary.symbol_count << " symbols across "
                   << summary.version_count << " versions\n";
         return 0;
