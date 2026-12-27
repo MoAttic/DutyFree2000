@@ -224,8 +224,8 @@ bool Pacer::due(uint64_t now_ns, uint32_t cap_mhz) {
     }
     const uint64_t period = cap_period_ns(cap);
     // A second call right after the last one is the same field again.
-    const bool fresh =
-        !last_ns || (now_ns > last_ns && now_ns - last_ns >= period / kEarlySlotDivisor);
+    const bool later = now_ns > last_ns && now_ns - last_ns >= period / kEarlySlotDivisor;
+    const bool fresh = !last_ns || later;
     learn_field(now_ns, period);
     if (field_ns) {
         // A new field is never a duplicate, so a cap at the field rate or above shows them all.
