@@ -155,6 +155,11 @@ struct FlatDraw {
     bool textured = false;
 };
 
+/** Takes out the 2D draws of an effect over the world, such as the damage flash: a mesh that spills
+ *  past both sides of the frame. It keeps the whole width and joins no element. */
+void drop_overlays(std::span<const MoTechGpuVertex> vertices, const FlatFrame &frame,
+                   std::vector<FlatDraw> &flat, std::vector<FlatBox> &boxes);
+
 /** The pass the recorder has open: the target it draws into, what it clears first and its draws. */
 struct OpenPass {
     uint32_t target = MOTECH_GPU_NO_NAME;

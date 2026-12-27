@@ -9,6 +9,7 @@
 #include "renderer/r_native.h"
 #include "sys/sys_time.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -704,6 +705,53 @@ void flat_scissor_follows() {
           placed->pipeline.scissor.width == 32);
 }
 
+/** A damage flash: a fan of flat triangles around the middle that spills past both sides. */
+std::vector<GsDraw> flash(const GsTarget &t) {
+    constexpr std::array<std::pair<float, float>, 8> rim{{{800, 224},
+                                                          {660, 448},
+                                                          {320, 448},
+                                                          {-20, 448},
+                                                          {-160, 224},
+                                                          {-20, 0},
+                                                          {320, 0},
+                                                          {660, 0}}};
+    std::vector<GsDraw> fan;
+    for (size_t i = 0; i < rim.size(); ++i) {
+        GsDraw d{};
+        d.kind = GsPrimitive::Triangle;
+        d.vertex_count = 3;
+        d.vertices[0] = vertex(320, 224);
+        d.vertices[1] = vertex(rim[i].first, rim[i].second);
+        d.vertices[2] = vertex(rim[(i + 1) % rim.size()].first, rim[(i + 1) % rim.size()].second);
+        d.target = t;
+        d.state = plain();
+        fan.push_back(d);
+    }
+    return fan;
+}
+
+void flat_hud_through_flash() {
+    fresh();
+    const GsTarget t = make_target();
+    const GsPixelState s = plain();
+    std::vector<GsDraw> draws{world(t), sprite(t, 20, 20, 56, 36, s),
+                              sprite(t, 580, 400, 620, 420, s)};
+    const std::vector<GsDraw> fan = flash(t);
+    draws.insert(draws.end(), fan.begin(), fan.end());
+    // The HUD stays where it is without the flash, and the flash keeps the whole width.
+    for (const bool corners : {true, false}) {
+        const auto wide = field_at(kSuper, corners, draws);
+        CHECK(at_columns(wide, corners ? 10.0f : 170.0f, corners ? 28.0f : 188.0f) == 1);
+        CHECK(at_columns(wide, corners ? 610.0f : 450.0f, corners ? 630.0f : 470.0f) == 1);
+        Columns reach{320, 320};
+        for (const test::RecordedDraw &d : wide) {
+            const Columns c = columns_of(d);
+            reach = {std::min(reach.x0, c.x0), std::max(reach.x1, c.x1)};
+        }
+        CHECK(reach.x0 == -160.0f && reach.x1 == 800.0f);
+    }
+}
+
 void target_pages() {
     fresh();
     const GsTarget main = make_target();
@@ -1335,6 +1383,7 @@ int test_main(CaseGroup &cases) {
     cases.run("flat_hud_anchors", flat_hud_anchors);
     cases.run("flat_menu_pillarbox", flat_menu_pillarbox);
     cases.run("flat_scissor_follows", flat_scissor_follows);
+    cases.run("flat_hud_through_flash", flat_hud_through_flash);
     cases.run_heavy("steady_fields", steady_fields);
     g_device = nullptr;
     sys::set_gpu_enqueue_hook(nullptr);

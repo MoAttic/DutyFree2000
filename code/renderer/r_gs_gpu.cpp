@@ -259,6 +259,10 @@ void Bridge::place_flat_draws() {
         return;
     }
     const FlatFrame frame = flat_frame(*rec);
+    const bool over_world = rec->world_until > field_;
+    if (over_world) {
+        drop_overlays(pass_.vertices, frame, pass_.flat, pass_.boxes);
+    }
     const std::vector<FlatPlace> places = place_flat(pass_.boxes, frame);
     for (size_t i = 0; i < places.size(); ++i) {
         const float anchor = places[i].anchor;
@@ -267,7 +271,7 @@ void Bridge::place_flat_draws() {
         }
     }
     squeeze_scissors(places, kept, frame.width);
-    if (rec->world_until <= field_) {
+    if (!over_world) {
         add_bars(places, kept, frame);
     }
 }

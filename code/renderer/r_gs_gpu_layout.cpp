@@ -62,6 +62,35 @@ bool near(const FlatBox &a, const FlatBox &b, float gap) {
     return across && a.y0 <= b.y1 + gap && b.y0 <= a.y1 + gap;
 }
 
+/** A corner of a 2D draw. */
+struct Corner {
+    float x, y;
+    size_t draw;
+};
+
+/** Joins the draws that share a corner, as the triangles of one fan or strip do. */
+std::vector<size_t> meshes_of(std::span<const MoTechGpuVertex> vertices,
+                              std::span<const FlatDraw> flat) {
+    std::vector<Corner> corners;
+    for (size_t i = 0; i < flat.size(); ++i) {
+        for (uint32_t v = flat[i].first; v < flat[i].end; ++v) {
+            corners.push_back({vertices[v].x, vertices[v].y, i});
+        }
+    }
+    std::sort(corners.begin(), corners.end(), [](const Corner &a, const Corner &b) {
+        return std::pair(a.x, a.y) < std::pair(b.x, b.y);
+    });
+    std::vector<size_t> parent(flat.size());
+    std::iota(parent.begin(), parent.end(), size_t{0});
+    for (size_t i = 1; i < corners.size(); ++i) {
+        const Corner &a = corners[i - 1], &b = corners[i];
+        if (std::pair(a.x, a.y) == std::pair(b.x, b.y)) {
+            parent[root_of(parent, b.draw)] = root_of(parent, a.draw);
+        }
+    }
+    return parent;
+}
+
 /** The column that stays put when the element of a box is compressed. */
 float anchor_of(const FlatBox &box, const FlatFrame &frame) {
     const float side = frame.width * kSideShare, middle = frame.width * 0.5f;
@@ -89,6 +118,27 @@ bool covers_width(const FlatBox &box, const FlatFrame &frame) {
 
 bool covers_height(const FlatBox &box, const FlatFrame &frame) {
     return box.y0 <= frame.slack && box.y1 >= frame.height - frame.slack;
+}
+
+void drop_overlays(std::span<const MoTechGpuVertex> vertices, const FlatFrame &frame,
+                   std::vector<FlatDraw> &flat, std::vector<FlatBox> &boxes) {
+    std::vector<size_t> parent = meshes_of(vertices, flat);
+    std::vector<FlatBox> whole(boxes);
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        join(whole[root_of(parent, i)], boxes[i]);
+    }
+    size_t left = 0;
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        const FlatBox &mesh = whole[root_of(parent, i)];
+        const bool spills = mesh.x0 < -frame.slack && mesh.x1 > frame.width + frame.slack;
+        if (!spills) {
+            flat[left] = flat[i];
+            boxes[left] = boxes[i];
+            ++left;
+        }
+    }
+    flat.resize(left);
+    boxes.resize(left);
 }
 
 std::vector<FlatPlace> place_flat(std::span<const FlatBox> boxes, const FlatFrame &frame) {
