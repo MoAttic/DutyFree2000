@@ -10,6 +10,9 @@
 #include <string_view>
 #include <tuple>
 #include <vector>
+#ifndef _WIN32
+#include <sys/types.h>
+#endif
 
 namespace df {
 
@@ -62,6 +65,11 @@ std::vector<std::string> split_tab_fields(const std::string &line);
 ProcessResult collect_output(const std::vector<std::string> &args,
                              const std::optional<std::filesystem::path> &cwd = std::nullopt,
                              bool inherit_stdio = false);
+
+#ifndef _WIN32
+/** Reads both pipes of a started child until each one ends, closes them and waits for the child. */
+ProcessResult drain_child(pid_t pid, int out_fd, int err_fd);
+#endif
 
 /** Writes the PS2Recomp config for a symbol list. Returns the symbol, stub and kept counts. */
 std::tuple<size_t, size_t, size_t>

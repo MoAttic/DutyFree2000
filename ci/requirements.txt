@@ -6,6 +6,7 @@
 
 # The first step of every workflow job, before the checkout brings this file in. Every other role builds on it.
 base apt ca-certificates
+base apt cmake # ci/deps.sh reads this file with ci/requirements.cmake
 base apt curl
 base apt git
 base apt unzip

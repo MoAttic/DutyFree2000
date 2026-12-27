@@ -29,7 +29,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Install checkout tools
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake curl git unzip
       - uses: actions/checkout@v4
       - name: Trust the workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -48,7 +48,7 @@ jobs:
         preset: [default, headless, sanitize, tidy]
     steps:
       - name: Install checkout tools
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake curl git unzip
       - uses: actions/checkout@v4
       - name: Trust the workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -70,7 +70,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Install checkout tools
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake curl git unzip
       - uses: actions/checkout@v4
       - name: Trust the workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -91,7 +91,7 @@ jobs:
         platform: [windows, windows-x86, linux, android]
     steps:
       - name: Install checkout tools
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake curl git unzip
       - uses: actions/checkout@v4
       - name: Trust the workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -188,7 +188,7 @@ jobs:
       ANDROID_HOME: /usr/local/lib/android-sdk
     steps:
       - name: Install checkout tools
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake curl git unzip
       - uses: actions/checkout@v4
       - name: Trust the workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"

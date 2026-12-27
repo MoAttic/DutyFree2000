@@ -287,6 +287,13 @@ int exit_code_of(int status) {
     return 1;
 }
 
+/** Waits for a child and returns its exit code. */
+int wait_for_child(pid_t pid) {
+    int status = 0;
+    waitpid(pid, &status, 0);
+    return exit_code_of(status);
+}
+
 /** Forks the child, collects its output when asked and waits for it. */
 ProcessResult run_posix(const std::vector<std::string> &args, const std::optional<fs::path> &cwd,
                         bool inherit_stdio) {
@@ -305,18 +312,12 @@ ProcessResult run_posix(const std::vector<std::string> &args, const std::optiona
     if (pid == 0) {
         run_child(args, cwd, inherit_stdio ? nullptr : &pipes);
     }
-    ProcessResult result;
-    if (!inherit_stdio) {
-        close(pipes.out[1]);
-        close(pipes.err[1]);
-        std::array<Channel, kChannelCount> chans = {
-            {{pipes.out[0], &result.stdout_data}, {pipes.err[0], &result.stderr_data}}};
-        drain_channels(chans);
+    if (inherit_stdio) {
+        return {wait_for_child(pid), {}, {}};
     }
-    int status = 0;
-    waitpid(pid, &status, 0);
-    result.exit_code = exit_code_of(status);
-    return result;
+    close(pipes.out[1]);
+    close(pipes.err[1]);
+    return drain_child(pid, pipes.out[0], pipes.err[0]);
 }
 
 #endif
@@ -760,6 +761,17 @@ std::vector<std::string> split_tab_fields(const std::string &line) {
         pos = tab + 1;
     }
 }
+
+#ifndef _WIN32
+ProcessResult drain_child(pid_t pid, int out_fd, int err_fd) {
+    ProcessResult result;
+    std::array<Channel, kChannelCount> chans = {
+        {{out_fd, &result.stdout_data}, {err_fd, &result.stderr_data}}};
+    drain_channels(chans);
+    result.exit_code = wait_for_child(pid);
+    return result;
+}
+#endif
 
 ProcessResult collect_output(const std::vector<std::string> &args,
                              const std::optional<fs::path> &cwd, bool inherit_stdio) {

@@ -347,24 +347,28 @@ void notes_hold_the_changelog_and_a_link_free_scan_table() {
 }
 
 #ifdef DF_WRAP_PROCESS
-/** A child that exists only here: two pipes that each offer several chunks. */
+/** A started child that exists only here: two pipes that each offer several chunks. */
+constexpr pid_t kFakeChildPid = 4242;
+constexpr int kFakeOutFd = 1000;
+constexpr int kFakeErrFd = 1001;
 struct FakeChild {
     bool active = false;
-    int out_fd = -1;
     std::vector<std::string> out{"a", "b", "c"}, err{"1", "2", "3"};
     size_t out_at = 0, err_at = 0;
     std::string order;
+    std::vector<int> closed;
 } g_child;
 
 void both_pipes_of_a_child_are_drained_together() {
     g_child = {};
     g_child.active = true;
-    const auto result = df::collect_output({"tool"});
+    const auto result = df::drain_child(kFakeChildPid, kFakeOutFd, kFakeErrFd);
     g_child.active = false;
     CHECK(result.exit_code == 7);
     CHECK(result.stdout_data == "abc" && result.stderr_data == "123");
     // A child that fills one pipe blocks, so the other pipe is read before the first one ends.
     CHECK(g_child.order == "oeoeoe");
+    CHECK((g_child.closed == std::vector<int>{kFakeOutFd, kFakeErrFd}));
 }
 #endif
 
@@ -372,25 +376,26 @@ void both_pipes_of_a_child_are_drained_together() {
 
 #ifdef DF_WRAP_PROCESS
 extern "C" {
-pid_t __real_fork();
 pid_t __real_waitpid(pid_t, int *, int);
 int __real_poll(pollfd *, nfds_t, int);
 ssize_t __real_read(int, void *, size_t);
+int __real_close(int);
 
-pid_t __wrap_fork() {
-    return g_child.active ? 4242 : __real_fork();
-}
 pid_t __wrap_waitpid(pid_t pid, int *status, int options) {
     if (!g_child.active)
         return __real_waitpid(pid, status, options);
     *status = 7 << 8;
     return pid;
 }
+int __wrap_close(int fd) {
+    if (!g_child.active)
+        return __real_close(fd);
+    g_child.closed.push_back(fd);
+    return 0;
+}
 int __wrap_poll(pollfd *fds, nfds_t count, int timeout) {
     if (!g_child.active)
         return __real_poll(fds, count, timeout);
-    if (g_child.out_fd < 0)
-        g_child.out_fd = fds[0].fd;
     for (nfds_t i = 0; i < count; ++i)
         fds[i].revents = POLLIN;
     return static_cast<int>(count);
@@ -401,7 +406,7 @@ int __wrap___poll_chk(pollfd *fds, nfds_t count, int timeout, size_t) {
 ssize_t __wrap_read(int fd, void *buffer, size_t size) {
     if (!g_child.active)
         return __real_read(fd, buffer, size);
-    const bool out = fd == g_child.out_fd;
+    const bool out = fd == kFakeOutFd;
     auto &chunks = out ? g_child.out : g_child.err;
     size_t &at = out ? g_child.out_at : g_child.err_at;
     if (at == chunks.size())

@@ -4,7 +4,9 @@ dfs_house(repo_hygiene_test)
 target_compile_options(repo_hygiene_test PRIVATE -UNDEBUG)
 add_test(NAME repo_hygiene COMMAND repo_hygiene_test)
 
-add_test(NAME shared_source COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_source_test.cmake")
+# The build's own CMake scripts are tested on fakes while this configure runs, so no test starts cmake.
+include("${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_source_test.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/tests/requirements_test.cmake")
 # Committed files that a test holds rules over are compiled into it, so it opens nothing.
 set(_df_committed_dir "${CMAKE_CURRENT_BINARY_DIR}/committed-files")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/port.json" _df_port_json)
@@ -47,10 +49,10 @@ dfs_tool_test(installer "${CMAKE_CURRENT_SOURCE_DIR}")
 target_sources(installer_test PRIVATE tests/fakes/fake_host.cpp)
 target_link_libraries(installer_test PRIVATE df_shimmy)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  # The child of the process runner is faked at the system calls.
+  # The pipes and the child the process runner drains are faked at the system calls.
   target_compile_definitions(installer_test PRIVATE DF_WRAP_PROCESS)
   target_link_options(installer_test PRIVATE
-    -Wl,--wrap=fork,--wrap=waitpid,--wrap=poll,--wrap=__poll_chk,--wrap=read)
+    -Wl,--wrap=close,--wrap=waitpid,--wrap=poll,--wrap=__poll_chk,--wrap=read)
 endif()
 
 # Editions whose program is their own key, for the tests of the setup and of the standalone game.

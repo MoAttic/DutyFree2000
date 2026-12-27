@@ -44,7 +44,7 @@ jobs:
       should_release: ${{ steps.resolve.outputs.should_release }}
     steps:
       - name: Install checkout tools
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake curl git
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -132,7 +132,7 @@ jobs:
       attestations: write
     steps:
       - name: Install checkout tools
-        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake curl git unzip
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
