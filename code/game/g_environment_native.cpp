@@ -423,7 +423,7 @@ void Call::particleExplosionTick() {
     constexpr uint32_t kCentreFloats = 3;
     const uint32_t particle = arg(0);
     const float radius = *memory<float>(particle + kRadius);
-    if (const auto blasted = g_body_hooks.blasted) {
+    if (const auto blasted = g_body_hooks.blasted; blasted && !game_demo_replaying(ram)) {
         blasted(particle, memory<float>(particle + kCentre, kCentreFloats), radius);
     }
     ctx->f[kFpArg0] = radius;
@@ -449,7 +449,7 @@ void Call::animUpdate() {
     const bool animated = drawn && is_animated(*this, prop);
     const bool rebuilds = character || animated;
     runBody();
-    if (rebuilds) {
+    if (rebuilds && !game_demo_replaying(ram)) {
         tell_rebuilt(*this, object, prop, character);
     }
 }

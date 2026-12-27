@@ -24,7 +24,7 @@ float Call::matchTime() {
 void Call::StatsBodyPartHit() {
     const uint32_t shooter = arg(0), target = arg(1), part = arg(2);
     runBody();
-    if (const auto hit = game_body_hooks().hit) {
+    if (const auto hit = game_body_hooks().hit; hit && !game_demo_replaying(ram)) {
         hit(shooter, target, part);
     }
 }
@@ -33,7 +33,7 @@ void Call::StatsBodyPartHit() {
 void Call::StatsKillMade() {
     const uint32_t killer = arg(0), victim = arg(1);
     runBody();
-    if (const auto killed = game_body_hooks().killed) {
+    if (const auto killed = game_body_hooks().killed; killed && !game_demo_replaying(ram)) {
         killed(killer, victim, game_pose(ram, ctx, runtime));
     }
 }

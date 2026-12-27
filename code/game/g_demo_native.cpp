@@ -310,6 +310,18 @@ bool hook(uint32_t address, game_native_fn handler) {
 }
 } // namespace
 
+bool game_demo_replaying(const uint8_t *ram) {
+    const std::string_view version = game_version();
+    for (const auto &edition : kEditions) {
+        if (version == edition.version) {
+            uint32_t mode = 0;
+            std::memcpy(&mode, ram + edition.replaymode, sizeof mode);
+            return mode == kReplayPlay;
+        }
+    }
+    return false;
+}
+
 bool game_set_demo_hooks(const GameDemoHooks &hooks) {
     g_demo = State{};
     g_demo.hooks = hooks;

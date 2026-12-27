@@ -75,6 +75,9 @@ struct GameCorpseTable {
 GameCorpseTable game_corpse_table();
 /** Installs the listener of the characters, or takes it away with an empty one. */
 void game_set_body_hooks(const GameBodyHooks &hooks);
+/** Tells whether the guest is playing a recorded demo. A replay repeats the console's simulation,
+ *  so no listener that could change guest state runs while one plays. */
+bool game_demo_replaying(const uint8_t *ram);
 /** Gives the hooks that stand on a guest function the way to run its guest code. The host that
  *  interprets the guest sets it before the first frame. */
 void game_set_body_runner(game_native_fn runner);

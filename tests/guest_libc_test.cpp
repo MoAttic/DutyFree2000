@@ -10,13 +10,18 @@ namespace {
 
 constexpr uint32_t kText = 0x1000, kOther = 0x1080;
 
-/** One guest memory holding "hello" at kText, and the registers of a call. */
+/** The bytes from kText on that the tests read and write. */
+constexpr size_t kUsed = 0x100;
+
+/** One guest memory holding "hello" at kText, and the registers of a call. The methods share the
+ *  memory block, since zeroing all of guest memory for each would cost most of the CPU budget. */
 struct Guest {
-    std::vector<uint8_t> ram = std::vector<uint8_t>(PS2_RAM_SIZE);
+    std::vector<uint8_t> &ram;
     R5900Context ctx{};
     PS2Runtime rt{game_import_t{}};
 
-    Guest() {
+    explicit Guest(std::vector<uint8_t> &memory) : ram(memory) {
+        std::memset(ram.data() + kText, 0, kUsed);
         std::memcpy(ram.data() + kText, "hello", 6);
     }
     void call(void (*routine)(uint8_t *, R5900Context *, PS2Runtime *), uint32_t a, uint32_t b = 0,
@@ -90,11 +95,12 @@ void find_byte_gives_zero_for_a_missing_byte(Guest &g) {
 } // namespace
 
 static int test_main() {
+    std::vector<uint8_t> memory(PS2_RAM_SIZE);
     for (auto *test : {copy_moves_the_bytes, fill_sets_the_bytes, compare_orders_two_strings,
                        compare_bounded_stops_at_the_count, copy_text_copies_the_terminator,
                        copy_text_bounded_pads_with_zeros, text_length_counts_to_the_terminator,
                        find_byte_gives_the_address, find_byte_gives_zero_for_a_missing_byte}) {
-        Guest guest;
+        Guest guest(memory);
         test(guest);
     }
     return 0;
