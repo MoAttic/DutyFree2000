@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <list>
 #include <stdexcept>
 #include <sys/types.h>
 #include <sys/uio.h>
@@ -72,8 +73,15 @@ int seek_stream(void *cookie, off64_t *offset, int whence) {
     return 0;
 }
 
+/** The open files. The disk owns them, since the product keeps a disc open until the end and the
+ *  leak check of the address sanitizer does not look behind the cookie of a stream. */
+std::list<Stream> &open_streams() {
+    static std::list<Stream> streams;
+    return streams;
+}
+
 int close_stream(void *cookie) {
-    delete static_cast<Stream *>(cookie);
+    open_streams().remove_if([cookie](const Stream &stream) { return &stream == cookie; });
     return 0;
 }
 
@@ -83,10 +91,10 @@ sys::Asset open_bytes(const std::string &name) {
     if (found == fake_disk().files.end()) {
         return {nullptr, std::fclose};
     }
-    auto *stream = new Stream{found->second};
-    FILE *file = fopencookie(stream, "rb", {read_stream, nullptr, seek_stream, close_stream});
+    Stream &stream = open_streams().emplace_back(Stream{found->second});
+    FILE *file = fopencookie(&stream, "rb", {read_stream, nullptr, seek_stream, close_stream});
     if (file == nullptr) {
-        delete stream;
+        close_stream(&stream);
     }
     return {file, std::fclose};
 }
