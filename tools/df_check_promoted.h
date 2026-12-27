@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include <filesystem>
-#include <optional>
+#include <cstddef>
 #include <string>
-#include <vector>
+#include <string_view>
 
 namespace df {
 
-/** How many symbols and versions a checked manifest holds. */
-struct PromotedSummary {
-    size_t symbol_count = 0;
-    size_t version_count = 0;
+/** The texts the check reads: the manifest, the versions registry and the units file. */
+struct PromotedSources {
+    std::string_view manifest;
+    std::string_view versions;
+    std::string_view units;
 };
 
-/**
- * Checks the promoted symbol manifest against the versions registry and the units file of the data
- * folder, and writes the symbol table source to the emit path when one is given. Throws on the
- * first defect of the manifest.
- */
-PromotedSummary
-check_and_emit_promoted(const std::filesystem::path &manifest_path,
-                        const std::filesystem::path &data_dir,
-                        const std::optional<std::filesystem::path> &emit_path = std::nullopt);
+/** How many symbols and versions a checked manifest holds, and the symbol table source. */
+struct PromotedTable {
+    size_t symbol_count = 0;
+    size_t version_count = 0;
+    std::string source;
+};
+
+/** Checks the promoted symbol manifest against the registry. Throws on the first defect. */
+PromotedTable check_promoted(const PromotedSources &sources);
 
 } // namespace df

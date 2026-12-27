@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The MoTech file table and the settings file on the real disk: missing, large, linked and refused.
+// The MoTech file table and the settings file over the fake disk: missing, large, linked and
+// refused.
+#include "dfs_check.h"
+#include "fakes/fake_disk.h"
 #include "qcommon/com_public.h"
 #include <cassert>
 #include <cstdlib>
@@ -38,7 +41,7 @@ static void table_checks(const fs::path &root) {
     assert(table.write(table.self, "dir", "x", 1) == MOTECH_ERR_IO);
     assert(read(table, "dir", 9, out) == MOTECH_ERR_IO);
     // A link is seen as a link and never read or replaced.
-    fs::create_symlink("file", root / "link");
+    dfs::test::fake_disk().link(root / "link");
     assert(table.kind(table.self, "link") == MOTECH_FS_SYMLINK);
     assert(read(table, "link", 9, out) == MOTECH_ERR_INVALID);
     assert(table.write(table.self, "link", "x", 1) == MOTECH_ERR_INVALID);
@@ -53,7 +56,8 @@ static void table_checks(const fs::path &root) {
     // A file and a link are no folder that is merely absent.
     assert(table.list(table.self, "file", visit, &count) == MOTECH_ERR_IO);
     assert(table.list(table.self, "link", visit, &count) == MOTECH_ERR_IO && count == 3);
-    assert(table.remove_all(table.self, "dir") == MOTECH_OK && !fs::exists(root / "dir"));
+    assert(table.remove_all(table.self, "dir") == MOTECH_OK &&
+           !dfs::test::fake_disk().has(root / "dir"));
 }
 
 static void config_checks(const fs::path &user) {
@@ -65,16 +69,16 @@ static void config_checks(const fs::path &user) {
     assert(std::string_view(engine.get("volume")) == "7");
     assert(dfs::sys::write_atomic(user / "config.cfg", "seta volume x\n"));
     assert(engine.load() == dfs::ConfigLoad::Invalid);
-    fs::remove(user / "config.cfg");
-    fs::create_symlink("elsewhere", user / "config.cfg");
+    dfs::test::fake_disk().files.erase((user / "config.cfg").string());
+    dfs::test::fake_disk().link(user / "config.cfg");
     assert(engine.load() == dfs::ConfigLoad::Unreadable && !engine.save());
 }
 
 int main() {
-    char dir[] = "profile.XXXXXX";
-    assert(mkdtemp(dir));
-    table_checks(dir);
-    config_checks(fs::path(dir) / "user");
-    fs::remove_all(dir);
-    return 0;
+    test_begin();
+    const fs::path root = "/profile";
+    dfs::test::fake_disk().make_folders(root);
+    table_checks(root);
+    config_checks(root / "user");
+    return test_finish();
 }

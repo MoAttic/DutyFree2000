@@ -13,7 +13,7 @@ set(DFS_VU1_SOURCES
 # The report writer stands alone, so a target that builds a few sources can link it without sys.
 add_library(dfs_report STATIC code/sys/sys_report.c)
 target_include_directories(dfs_report PUBLIC code)
-add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sys/sys_input.cpp code/sys/sys_core.cpp code/sys/sys_diagnostics.cpp code/sys/sys_file.cpp code/sys/sys_frame.cpp code/sys/sys_telemetry.cpp code/sys/sys_time.cpp code/sys/sys_viewport.cpp
+add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sys/sys_input.cpp code/sys/sys_core.cpp code/sys/sys_diagnostics.cpp code/sys/sys_disk.cpp code/sys/sys_file.cpp code/sys/sys_frame.cpp code/sys/sys_telemetry.cpp code/sys/sys_time.cpp code/sys/sys_viewport.cpp
   code/sys/sys_motech.cpp code/sys/sys_state.cpp code/sys/sys_watch.cpp
   code/sys/sys_gpu_queue.cpp code/sys/sys_headless.cpp)
 target_include_directories(dfs_sys PUBLIC code)

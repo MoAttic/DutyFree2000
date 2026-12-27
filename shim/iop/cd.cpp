@@ -205,17 +205,18 @@ static void probe_raw_image() {
 
 /** Opens an image file and reserves loose sector addresses behind it. */
 static bool open_image(const char *path) {
-    g_disc = std::fopen(path, "rb");
+    g_disc = dfs::sys::open_image(path).release();
     if (!g_disc) {
         return false;
     }
     probe_raw_image();
     if (loose.mod) {
-        auto bytes = std::filesystem::file_size(path);
-        if (bytes / g_sector >= UINT32_MAX - 1) {
+        // Every later read seeks first, so the place the stream is left at does not matter.
+        const auto bytes = fseeko64(g_disc, 0, SEEK_END) ? -1 : ftello64(g_disc);
+        if (bytes < 0 || static_cast<uint64_t>(bytes) / g_sector >= UINT32_MAX - 1) {
             return false;
         }
-        loose.next = static_cast<uint32_t>(bytes / g_sector + 1);
+        loose.next = static_cast<uint32_t>(static_cast<uint64_t>(bytes) / g_sector + 1);
     }
     return true;
 }
@@ -250,7 +251,7 @@ bool cd_open(const char *path, CdModLookup mod) {
     loose.mod = std::move(mod);
     g_sector = kSectorBytes;
     g_user = 0;
-    if (std::filesystem::is_directory(path)) {
+    if (dfs::sys::is_folder(path)) {
         loose.base = path;
     } else if (!open_image(path)) {
         return false;

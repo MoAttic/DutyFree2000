@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// The folder and file facts of the host disk, which the MoTech file table is built from. read_file
+// and write_atomic of sys_public.h and the opens of sys_asset.h are in sys_disk.cpp as well.
+#include "sys_motech.h"
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <vector>
+
+namespace dfs::sys {
+/** Tells what lives at a host path without following a link. */
+MoTechFsKind path_kind(const std::filesystem::path &path);
+/** The size of a file, or nothing when the host cannot tell it. */
+std::optional<std::uintmax_t> file_bytes(const std::filesystem::path &path);
+/** Makes one folder when its parent is there. path_kind tells whether it now exists. */
+void make_folder(const std::filesystem::path &path);
+/** Adds the names inside a folder. False when the folder cannot be read to its end. */
+[[nodiscard]] bool list_names(const std::filesystem::path &path,
+                              std::vector<std::filesystem::path> &names);
+/** Removes a file or a folder with all it holds. False when the host refuses. */
+[[nodiscard]] bool remove_tree(const std::filesystem::path &path);
+} // namespace dfs::sys

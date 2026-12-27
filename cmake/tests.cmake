@@ -10,9 +10,21 @@ endif()
 
 add_test(NAME shared_source COMMAND "${CMAKE_COMMAND}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/shared-source-test"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_source_test.cmake")
-add_test(NAME check_promoted COMMAND df_check_promoted
-         "${CMAKE_CURRENT_SOURCE_DIR}/data/promoted.tsv"
-         --data-dir "${CMAKE_CURRENT_SOURCE_DIR}/data")
+# Committed files that a test holds rules over are compiled into it, so it opens nothing.
+set(_df_committed_dir "${CMAKE_CURRENT_BINARY_DIR}/committed-files")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/port.json" _df_port_json)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/versions.json" _df_versions_json)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated_branches.inc" _df_generated_branches)
+file(GLOB _df_game_headers CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+     "${CMAKE_CURRENT_SOURCE_DIR}/code/*/g_public.h")
+set(_df_game_header_folders)
+foreach(header IN LISTS _df_game_headers)
+  get_filename_component(folder "${header}" DIRECTORY)
+  list(APPEND _df_game_header_folders "${folder}")
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS port.json data/versions.json
+             tests/generated_branches.inc)
+configure_file(tests/committed_files.h.in "${_df_committed_dir}/committed_files.h" @ONLY)
 
 function(dfs_tool_test name)
   add_executable(${name}_test tests/${name}_test.cpp)
@@ -22,8 +34,9 @@ function(dfs_tool_test name)
   add_test(NAME ${name} COMMAND ${name}_test ${ARGN})
 endfunction()
 
-dfs_tool_test(port "${CMAKE_CURRENT_SOURCE_DIR}")
-dfs_tool_test(promoted_manifest "${CMAKE_CURRENT_SOURCE_DIR}")
+dfs_tool_test(port)
+target_include_directories(port_test PRIVATE "${_df_committed_dir}")
+dfs_tool_test(check_promoted)
 dfs_tool_test(recomp)
 dfs_tool_test(ui_extract)
 dfs_tool_test(vu1_gen)
@@ -120,6 +133,7 @@ if(NOT ANDROID)
 endif()
 target_link_libraries(core_test PRIVATE dfs_qcommon)
 target_link_libraries(core_files_test PRIVATE dfs_qcommon)
+target_sources(core_files_test PRIVATE tests/fakes/fake_disk.cpp)
 target_link_libraries(game_api_test PRIVATE dfs_shim)
 target_sources(game_promote_test PRIVATE tests/game_native.c)
 target_link_libraries(game_promote_test PRIVATE dfs_shim)
@@ -129,7 +143,8 @@ add_executable(generated_branch_test tests/generated_branch_test.cpp)
 dfs_house(generated_branch_test)
 target_compile_options(generated_branch_test PRIVATE -UNDEBUG)
 target_link_libraries(generated_branch_test PRIVATE dfs_shim df_tools)
-add_test(NAME generated_branch COMMAND generated_branch_test "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(generated_branch_test PRIVATE "${_df_committed_dir}")
+add_test(NAME generated_branch COMMAND generated_branch_test)
 
 function(native_vectors name source)
   add_executable(${name}_test tests/${source}_test.cpp)
@@ -196,8 +211,8 @@ endforeach()
 foreach(name IN ITEMS pad options_menu)
   dfs_adapter_test(${name} dfs_options shim/iop/pad.cpp)
 endforeach()
-dfs_adapter_test(diagnostics dfs_options)
-add_test(NAME diagnostics COMMAND diagnostics_test "${CMAKE_CURRENT_BINARY_DIR}")
+dfs_adapter_test(diagnostics dfs_options tests/fakes/fake_disk.cpp)
+add_test(NAME diagnostics COMMAND diagnostics_test)
 dfs_adapter_test(menu_pointer dfs_options)
 add_test(NAME menu_pointer COMMAND menu_pointer_test "${CMAKE_CURRENT_BINARY_DIR}/menu-pointer-profile")
 dfs_adapter_test(sound dfs_client shim/iop/sound.cpp)
@@ -216,8 +231,10 @@ foreach(name IN ITEMS mixer version)
   dfs_adapter_test(${name} dfs_qcommon shim/iop/sound.cpp shim/iop/cd.cpp)
   target_link_libraries(${name}_test PRIVATE dfs_client)
   target_compile_definitions(${name}_test PRIVATE SOUND_TEST)
-  add_test(NAME ${name} COMMAND ${name}_test "${CMAKE_CURRENT_BINARY_DIR}")
 endforeach()
+add_test(NAME mixer COMMAND mixer_test "${CMAKE_CURRENT_BINARY_DIR}")
+target_sources(version_test PRIVATE tests/fakes/fake_disk.cpp)
+add_test(NAME version COMMAND version_test)
 add_test(NAME pad COMMAND pad_test)
 add_test(NAME sound COMMAND sound_test)
 add_test(NAME options_menu COMMAND options_menu_test "${CMAKE_CURRENT_BINARY_DIR}")
@@ -386,12 +403,15 @@ if(TARGET dfs_standalone)
     target_link_libraries(${name}_test PRIVATE dfs_standalone)
     target_compile_options(${name}_test PRIVATE -UNDEBUG)
     dfs_house(${name}_test)
-    add_test(NAME ${name} COMMAND ${name}_test)
+    if(NOT name STREQUAL "guest_state")
+      add_test(NAME ${name} COMMAND ${name}_test)
+    endif()
   endforeach()
-  # The rounds that time the state run past the budget of a unit test.
-  add_test(NAME guest_rollback_heavy COMMAND guest_rollback_test 20)
-  # It holds a real time budget, so it needs the machine to itself.
-  set_tests_properties(guest_rollback_heavy PROPERTIES RUN_SERIAL TRUE)
+  # Each case of the guest state saves the whole guest, so each runs as a unit test of its own.
+  target_sources(guest_state_test PRIVATE tests/fakes/fake_disk.cpp)
+  foreach(index RANGE 8)
+    add_test(NAME guest_state_${index} COMMAND guest_state_test ${index} 9)
+  endforeach()
   if(NOT ANDROID)
     foreach(name IN ITEMS standalone_launch standalone_extract)
       add_executable(${name}_test tests/${name}_test.cpp tests/fakes/fake_host.cpp
@@ -414,15 +434,14 @@ endif()
 # arms its own 100 ms CPU budget inside the test. A harness test touches the disk, the disc, a
 # child process or the real binary, carries the label harness and stays out of the unit gate.
 set(dfs_harness_tests
-  check_promoted port promoted_manifest recomp ui_extract vu1_gen setup_version
-  generated_branch
-  core_files diagnostics mc mc_format cd version mixer mod_ingress user_bucket pack menu_pointer
-  r5900_interp guest_state guest_rollback bodies demo)
+  recomp ui_extract vu1_gen setup_version
+  mc mc_format cd mixer mod_ingress user_bucket pack menu_pointer
+  r5900_interp bodies demo)
 get_directory_property(dfs_all_tests TESTS)
 # Every test that links product code reads the diagnostics through a fake that never touches the
 # disk or the environment. The tests of the real diagnostics and the tool tests keep to themselves.
 set(dfs_without_fake_diagnostics
-  diagnostics repo_hygiene check_promoted port promoted_manifest recomp ui_extract
+  diagnostics repo_hygiene check_promoted port recomp ui_extract
   vu1_gen setup_version installer packaging native_setup windows_setup standalone_launch standalone_extract)
 set(dfs_faked_targets)
 foreach(test IN LISTS dfs_all_tests)

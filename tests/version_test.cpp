@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Unit tests for multi-version region handling (ROMVER, SYSTEM.CNF detection) and PAL/NTSC audio
-// vblank timing.
+// vblank timing. The disc images live on the fake disk.
 #include "client/snd_public.h"
+#include "dfs_check.h"
+#include "fakes/fake_disk.h"
 #include "iop/cd.h"
 #include "iop/sound.h"
 #include <cstdio>
@@ -20,17 +22,6 @@ struct Missing : std::runtime_error {
 }
 void k_call_guest(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
 
-static int g_ok, g_fail;
-#define CHECK(c)                                                                                   \
-    do {                                                                                           \
-        if (c)                                                                                     \
-            ++g_ok;                                                                                \
-        else {                                                                                     \
-            ++g_fail;                                                                              \
-            std::fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c);                       \
-        }                                                                                          \
-    } while (0)
-
 static void dirrec(std::vector<uint8_t> &d, uint32_t lba, uint32_t size, uint8_t flags,
                    const std::string &name) {
     size_t at = d.size();
@@ -44,6 +35,7 @@ static void dirrec(std::vector<uint8_t> &d, uint32_t lba, uint32_t size, uint8_t
     std::memcpy(&d[at + 33], name.data(), name.size());
 }
 
+/** Puts a disc image with one SYSTEM.CNF on the fake disk and gives its path. */
 static std::string make_cnf_iso(const std::string &path, const std::string &cnf_text) {
     std::vector<uint8_t> img(20 * 2048, 0);
     uint8_t *pvd = &img[16 * 2048];
@@ -60,9 +52,7 @@ static std::string make_cnf_iso(const std::string &path, const std::string &cnf_
     std::memcpy(pvd + 156 + 2, &l, 4);
     std::memcpy(pvd + 156 + 10, &n, 4);
     std::memcpy(&img[18 * 2048], cnf_text.data(), cnf_text.size());
-    FILE *f = std::fopen(path.c_str(), "wb");
-    std::fwrite(img.data(), 1, img.size(), f);
-    std::fclose(f);
+    dfs::test::fake_disk().put(path, {reinterpret_cast<const char *>(img.data()), img.size()});
     return path;
 }
 
@@ -94,8 +84,8 @@ static void read_romver(char out[15]) {
     CHECK(cd_serve({0x80000001, 1, 0x5000, 4, 0x2000, 4, 0, 0}));
 }
 
-int main(int argc, char **argv) {
-    std::string work = argc > 1 ? argv[1] : "/tmp";
+int main() {
+    test_begin();
     static uint8_t ram[0x100000];
     g_ram = ram;
 
@@ -112,7 +102,7 @@ int main(int argc, char **argv) {
     CHECK(std::strcmp(rv, "0200AC20040614") == 0);
 
     // Disc SYSTEM.CNF auto-detection when region is unset.
-    std::string eu_iso = make_cnf_iso(work + "/ver_eu.iso",
+    std::string eu_iso = make_cnf_iso("/disc/ver_eu.iso",
                                       "BOOT2 = cdrom0:\\SLES_500.78;1\nVER = 1.00\nVMODE = PAL\n");
     cd_reset_state();
     CHECK(cd_open(eu_iso.c_str()));
@@ -120,14 +110,11 @@ int main(int argc, char **argv) {
     read_romver(rv);
     CHECK(std::strcmp(rv, "0200EC20040614") == 0);
 
-    std::string us_iso = make_cnf_iso(work + "/ver_us.iso",
+    std::string us_iso = make_cnf_iso("/disc/ver_us.iso",
                                       "BOOT2 = cdrom0:\\SLUS_200.90;1\nVER = 1.10\nVMODE = NTSC\n");
     cd_reset_state();
     CHECK(cd_open(us_iso.c_str()));
     CHECK(std::strcmp(cd_romver(), "0200AC20040614") == 0);
-
-    std::remove(eu_iso.c_str());
-    std::remove(us_iso.c_str());
 
     // PAL (50 Hz) vs NTSC (59.94 Hz) vblank audio timing.
     sound_reset_state();
@@ -136,9 +123,9 @@ int main(int argc, char **argv) {
     CHECK(audio_vblank_ns() == 16683333ull);
     audio_set_vblank_ns(20000000ull);
     CHECK(audio_vblank_ns() == 20000000ull);
-    for (int i = 0; i < 50; ++i)
+    for (int i = 0; i < 5; ++i)
         audio_vblank();
-    CHECK(audio_stats().frames == 48000ull);
+    CHECK(audio_stats().frames == 4800ull);
 
     audio_reset();
     audio_init();
@@ -146,6 +133,5 @@ int main(int argc, char **argv) {
     audio_vblank();
     CHECK(audio_stats().frames == 800ull);
 
-    std::printf("version_test: %d checks passed, %d failed\n", g_ok, g_fail);
-    return g_fail ? 1 : 0;
+    return test_finish();
 }

@@ -2,10 +2,10 @@
 /* The generated sources exist only after a build from a disc. This test compiles the branch calls
  * they hold against ps2_runtime.h, and ties those calls to the format texts of the emitter patch.
  */
+#include "committed_files.h"
 #include "df_recomp.h"
-#include "fakes/scratch_folder.h"
+#include "dfs_check.h"
 #include "native_table.h"
-#include <cassert>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,16 +52,15 @@ std::string render(const std::string &format, const std::vector<std::string> &va
             out.push_back(format[i]);
         }
     }
-    assert(next == values.size());
+    CHECK(next == values.size());
     return out;
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
-    assert(argc == 2);
-    const std::string fixture =
-        dfs::test::read_file(std::filesystem::path(argv[1]) / "tests/generated_branches.inc");
+int main() {
+    test_begin();
+    const std::string_view fixture = dfs::test::kGeneratedBranches;
     const std::string taken = literal_text(df::kBranchEdits[0].to);
     /* A hexadecimal field takes its digits only, because the format holds the 0x. */
     const std::vector<std::vector<std::string>> calls = {
@@ -70,12 +69,12 @@ int main(int argc, char **argv) {
         {"    ", "jumpTarget", "200000", "200008", "IndirectCall", "JALR"},
         {"    ", "jumpTarget", "200000", "0", "IndirectJump", "JR"}};
     for (const auto &values : calls) {
-        assert(fixture.find(render(taken, values)) != std::string::npos);
+        CHECK(fixture.find(render(taken, values)) != std::string_view::npos);
     }
     /* The return trace is streamed: its head, the target and the address, then its tail. */
     const std::string_view head = df::kBranchEdits[1].to;
     const std::string trace = literal_text(head.substr(0, head.find(" << "))) +
                               "jumpTarget, 0x200000" + literal_text(df::kBranchEdits[2].to);
-    assert(fixture.find(trace) != std::string::npos);
-    return 0;
+    CHECK(fixture.find(trace) != std::string_view::npos);
+    return test_finish();
 }

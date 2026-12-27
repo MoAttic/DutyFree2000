@@ -2,14 +2,12 @@
 // The diagnostics come from the cvars of the engine and its config.cfg and from nowhere else.
 #include "audio_fake.h"
 #include "dfs_check.h"
+#include "fakes/fake_disk.h"
 #include "sys/sys_diagnostics.h"
 #include "ui/options_store.h"
 #include <cassert>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -59,8 +57,7 @@ void config_carries_every_switch(const std::filesystem::path &user) {
     options.diag_pad_profile = "0:10:start";
     OptionsStore saver(std::make_shared<dfs::Engine>(user), fake_audio());
     assert(saver.request(options).empty());
-    std::ifstream file(user / "config.cfg");
-    const std::string text(std::istreambuf_iterator<char>(file), {});
+    const std::string text = dfs::test::fake_disk().text(user / "config.cfg");
     assert(text.find("seta diag_headless \"1\"") != std::string::npos);
     assert(text.find("seta diag_capture_dir \"frames\"") != std::string::npos);
     OptionsStore reader(std::make_shared<dfs::Engine>(user), fake_audio());
@@ -96,21 +93,13 @@ void install_once() {
 }
 } // namespace
 
-static int test_main(const std::filesystem::path &scratch) {
+int main() {
+    test_begin();
+    const std::filesystem::path user = "/profile";
     rows_are_plain();
     defaults_match_the_contract();
-    std::filesystem::remove_all(scratch);
-    config_carries_every_switch(scratch);
-    bad_values_are_refused(scratch);
-    std::filesystem::remove_all(scratch);
+    config_carries_every_switch(user);
+    bad_values_are_refused(user);
     install_once();
-    std::cout << "diagnostics_test: passed\n";
-    return 0;
-}
-
-int main(int argc, char **argv) {
-    assert(argc == 2);
-    test_begin();
-    const int status = test_main(std::filesystem::path(argv[1]) / "diagnostics-user");
-    return test_finish() != 0 ? 1 : status;
+    return test_finish();
 }

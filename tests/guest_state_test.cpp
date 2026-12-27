@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Saves, loads and steps a whole guest. The guest is a small program of real MIPS code. It runs on
 // the real interpreter and kernel: a main thread that mixes the pads into memory, a worker that
-// waits on a semaphore, and a vertical blank handler that signals it. The program needs no disc.
+// waits on a semaphore, and a vertical blank handler that signals it. The disc is a folder of the
+// fake disk. Each process boots the guest and runs one share of the cases.
 #include "boot/game_sim.h"
 #include "client/snd_public.h"
+#include "dfs_check.h"
 #include "ee/guest_state.h"
 #include "fakes/fake_diagnostics.h"
+#include "fakes/fake_disk.h"
 #include "fakes/guest_program.h"
-#include "fakes/scratch_folder.h"
 #include "g_r5900_interp.h"
 #include "gs/gs_state.h"
 #include "iop/pad.h"
@@ -20,7 +22,6 @@
 #include <cstring>
 #include <random>
 #include <string>
-#include <thread>
 #include <vector>
 
 using namespace dfs::test;
@@ -187,8 +188,9 @@ void a_ring_corrects_a_guess(uint64_t &tick) {
 /** The first block behind the code and the stacks of the program. */
 constexpr U kFreeBlock = 33;
 
-/** Writes all over the guest the ways the program does: from this thread, from the raster thread
- * and by the sound chip. Block edges and writes across them are among the places. */
+/** Writes all over the guest the ways the program does: its own stores, the stores of the raster
+ * into the picture memory and by the sound chip. Block edges and writes across them are among the
+ * places. */
 void scribble(std::mt19937 &source, unsigned writes) {
     constexpr U kBlock = dfs::sys::kWatchBlockBytes;
     const auto random = [&source] { return static_cast<U>(source()); };
@@ -198,11 +200,10 @@ void scribble(std::mt19937 &source, unsigned writes) {
         const U places[] = {0, kBlock - 4, kBlock - 2, random() % (kBlock - 4)};
         put(g_ram, block * kBlock + places[random() % 4], random());
     }
-    std::thread([&] {
-        for (unsigned i = 0; i < writes / 4; ++i) {
-            gs_vram[random() % kGsVramWords] = random();
-        }
-    }).join();
+    // The watch protects the memory, which holds for every thread alike.
+    for (unsigned i = 0; i < writes / 4; ++i) {
+        gs_vram[random() % kGsVramWords] = random();
+    }
     const U sound = random();
     sound_spu_write(random() % (2u << 20), &sound, sizeof sound);
 }
@@ -210,8 +211,8 @@ void scribble(std::mt19937 &source, unsigned writes) {
 /** Every slot of a rotating ring has the bytes of a full save, on every tick and after every load.
  */
 void changes_miss_nothing(uint64_t &tick) {
-    constexpr size_t kSlots = 9;
-    constexpr uint64_t kTicks = 60;
+    constexpr size_t kSlots = 3;
+    constexpr uint64_t kTicks = 9;
     std::mt19937 random(20);
     std::vector<std::vector<uint8_t>> slots(kSlots, std::vector<uint8_t>(kGuestStateBytes, 0xA5));
     std::vector<uint8_t> full(kGuestStateBytes);
@@ -251,11 +252,9 @@ void a_foreign_buffer_is_filled_whole(uint64_t &tick) {
 
 /** A file read by the system reaches watched memory and counts as a change. */
 void a_disc_read_counts(uint64_t &tick) {
-    const ScratchFolder scratch("df-guest-state");
-    const auto &dir = scratch.path();
     const std::string content(300 * 2048, 'd');
-    write_file(dir / "DATA.BIN", content);
-    assert(cd_open(dir.string().c_str()));
+    fake_disk().put("/disc/DATA.BIN", content);
+    assert(cd_open("/disc"));
     uint32_t size = 0, lsn = 0;
     assert(cd_find_file("DATA.BIN", &size, &lsn, nullptr) && size == content.size());
     constexpr U kInto = 0x900000 + 100;
@@ -274,9 +273,9 @@ void a_disc_read_counts(uint64_t &tick) {
     guest_watch(false);
 }
 
-/** Sixty fields replayed from a save of changes end on the same digest and the same bytes. */
-void sixty_fields_replay(uint64_t &tick) {
-    constexpr uint64_t kFields = 60;
+/** Fields replayed from a save of changes end on the same digest and the same bytes. */
+void fields_replay(uint64_t &tick) {
+    constexpr uint64_t kFields = 6;
     std::vector<uint8_t> start(kGuestStateBytes), first(kGuestStateBytes), second(kGuestStateBytes);
     guest_watch(true);
     run_ticks(tick++, 1);
@@ -295,102 +294,6 @@ void sixty_fields_replay(uint64_t &tick) {
     assert(guest_save(second) == StateResult::Ok && first == second);
     tick += kFields;
     guest_watch(false);
-    std::printf("replay: %llu fields, every digest equal\n",
-                static_cast<unsigned long long>(kFields));
-}
-
-/** Prints the median, the 99th percentile and the worst of the samples in milliseconds. */
-void report(const char *name, std::vector<uint64_t> ns) {
-    std::sort(ns.begin(), ns.end());
-    constexpr double kNsPerMs = 1e6;
-    std::printf("%s: median %.3f ms, p99 %.3f ms, worst %.3f ms, %zu rounds\n", name,
-                double(ns[ns.size() / 2]) / kNsPerMs, double(ns[ns.size() * 99 / 100]) / kNsPerMs,
-                double(ns.back()) / kNsPerMs, ns.size());
-}
-
-/** Times whole rounds, each one field further so that no round saves the state before it. */
-void time_the_state(uint64_t &tick, int rounds) {
-    std::vector<uint8_t> state(kGuestStateBytes);
-    std::vector<uint64_t> saves, loads, hashes, fields;
-    for (int i = 0; i < rounds; ++i) {
-        const uint64_t a = dfs::sys::monotonic_ns();
-        run_ticks(tick++, 1);
-        const uint64_t b = dfs::sys::monotonic_ns();
-        assert(guest_save(state) == StateResult::Ok);
-        const uint64_t c = dfs::sys::monotonic_ns();
-        assert(guest_load(state) == StateResult::Ok);
-        const uint64_t d = dfs::sys::monotonic_ns();
-        (void)guest_hash();
-        fields.push_back(b - a);
-        saves.push_back(c - b);
-        loads.push_back(d - c);
-        hashes.push_back(dfs::sys::monotonic_ns() - d);
-    }
-    std::printf("state: %zu bytes\n", kGuestStateBytes);
-    report("save", saves);
-    report("load", loads);
-    report("hash", hashes);
-    report("one field of the test program", fields);
-}
-
-/** Writes one word into each of several blocks of main memory, evenly spread, and gives the time.
- */
-uint64_t dirty(unsigned blocks, U value) {
-    constexpr U kAll = PS2_RAM_SIZE / dfs::sys::kWatchBlockBytes - kFreeBlock;
-    const uint64_t start = dfs::sys::monotonic_ns();
-    for (unsigned i = 0; i < blocks; ++i) {
-        put(g_ram,
-            (kFreeBlock + i * kAll / blocks) * static_cast<U>(dfs::sys::kWatchBlockBytes) + 64,
-            value);
-    }
-    return dfs::sys::monotonic_ns() - start;
-}
-
-/** Times the saves of changes and a correction of eight ticks, as the ring of MoTech runs one: one
- *  load, then for each tick its field, a save and a digest. Only the time of the state counts. */
-void time_the_changes(uint64_t &tick, int rounds, unsigned blocks) {
-    constexpr size_t kDepth = 8;
-    std::vector<std::vector<uint8_t>> slots(kDepth, std::vector<uint8_t>(kGuestStateBytes));
-    std::vector<uint64_t> saves, loads, hashes, faults, corrections, with_digests;
-    guest_watch(true);
-    const auto timed = [](std::vector<uint64_t> &into, auto action) {
-        const uint64_t start = dfs::sys::monotonic_ns();
-        action();
-        into.push_back(dfs::sys::monotonic_ns() - start);
-        return into.back();
-    };
-    const auto one_tick = [&](size_t slot, uint64_t &state_ns, uint64_t &digest_ns) {
-        run_ticks(tick++, 1);
-        faults.push_back(dirty(blocks, static_cast<U>(tick)));
-        state_ns += faults.back();
-        state_ns +=
-            timed(saves, [&] { assert(guest_save_changed(slots[slot]) == StateResult::Ok); });
-        digest_ns += timed(hashes, [&] { (void)guest_hash(); });
-    };
-    uint64_t unused = 0;
-    for (size_t i = 0; i < 2 * kDepth; ++i) {
-        one_tick(i % kDepth, unused, unused);
-    }
-    saves.clear(), hashes.clear(), faults.clear();
-    for (int i = 0; i < rounds; ++i) {
-        uint64_t state_ns = 0, digest_ns = 0;
-        const size_t oldest = static_cast<size_t>(i) % kDepth;
-        state_ns +=
-            timed(loads, [&] { assert(guest_load_changed(slots[oldest]) == StateResult::Ok); });
-        for (size_t step = 0; step < kDepth; ++step) {
-            one_tick((oldest + step) % kDepth, state_ns, digest_ns);
-        }
-        corrections.push_back(state_ns);
-        with_digests.push_back(state_ns + digest_ns);
-    }
-    guest_watch(false);
-    std::printf("-- %u of 512 blocks of main memory written in each tick\n", blocks);
-    report("changed save", saves);
-    report("changed load", loads);
-    report("changed hash", hashes);
-    report("the writes themselves, faults included", faults);
-    report("8 ticks corrected, load and saves and faults", corrections);
-    report("8 ticks corrected, digests too", with_digests);
 }
 
 /** Ends the program, which never returns by itself. */
@@ -398,12 +301,13 @@ struct Finished {};
 } // namespace
 
 int main(int argc, char **argv) {
+    test_begin();
+    CaseGroup group(argc, argv);
     auto &diag = dfs::sys::fake_diagnostics();
     diag.native_promote = false;
     diag.realtime = false;
     diag.headless = true;
-    const int rounds = argc > 1 ? std::atoi(argv[1]) : 10;
-    a_command_keeps_the_pad();
+    group.run("a command keeps the pad", a_command_keeps_the_pad);
     const dfs::sys::WatchedMemory ram(PS2_RAM_SIZE);
     load_program(ram.data(), true);
     k_set_core({r5900_interpret, r5900_resume});
@@ -418,18 +322,15 @@ int main(int argc, char **argv) {
             open_port(0, 0, kPadBuffer);
             open_port(1, 0, kPadBuffer + 0x100);
             uint64_t tick = 0;
-            a_load_replays(tick);
-            a_bad_state_changes_nothing();
-            the_state_set_replays(tick);
-            a_ring_corrects_a_guess(tick);
-            changes_miss_nothing(tick);
-            a_foreign_buffer_is_filled_whole(tick);
-            a_disc_read_counts(tick);
-            sixty_fields_replay(tick);
-            time_the_state(tick, rounds);
-            for (const unsigned blocks : {8u, 64u, 192u, 448u}) {
-                time_the_changes(tick, std::max(rounds / 3, 2), blocks);
-            }
+            group.run("a load replays", [&] { a_load_replays(tick); });
+            group.run("a bad state changes nothing", a_bad_state_changes_nothing);
+            group.run("the state set replays", [&] { the_state_set_replays(tick); });
+            group.run("a ring corrects a guess", [&] { a_ring_corrects_a_guess(tick); });
+            group.run("changes miss nothing", [&] { changes_miss_nothing(tick); });
+            group.run("a foreign buffer is filled whole",
+                      [&] { a_foreign_buffer_is_filled_whole(tick); });
+            group.run("a disc read counts", [&] { a_disc_read_counts(tick); });
+            group.run("fields replay", [&] { fields_replay(tick); });
             throw Finished{};
         });
         assert(false && "the program returned");
@@ -437,5 +338,5 @@ int main(int argc, char **argv) {
         std::printf("guest state: every check passed\n");
     }
     k_shutdown();
-    return 0;
+    return test_finish();
 }

@@ -2,10 +2,13 @@
 #include "df_check_promoted.h"
 #include <cctype>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -67,12 +70,9 @@ std::vector<std::string> split_tabs(const std::string &line) {
     return fields;
 }
 
-/** Reads a tab separated file into rows and skips the blank lines and the comment lines. */
-std::vector<std::vector<std::string>> read_tsv(const fs::path &path) {
-    std::ifstream in(path);
-    if (!in) {
-        throw std::runtime_error("cannot open " + path.string());
-    }
+/** Reads a tab separated text into rows and skips the blank lines and the comment lines. */
+std::vector<std::vector<std::string>> read_tsv(std::string_view text) {
+    std::istringstream in{std::string(text)};
     std::vector<std::vector<std::string>> rows;
     std::string line;
     while (std::getline(in, line)) {
@@ -139,12 +139,8 @@ bool parse_hex_addr(const std::string &raw, uint32_t &out) {
 }
 
 /** The version ids of the versions registry in file order. */
-std::vector<std::string> load_version_ids(const fs::path &data_dir) {
-    std::ifstream vstream(data_dir / "versions.json");
-    if (!vstream) {
-        throw std::runtime_error("cannot open versions.json");
-    }
-    nlohmann::ordered_json vjson = nlohmann::ordered_json::parse(vstream);
+std::vector<std::string> load_version_ids(std::string_view registry) {
+    nlohmann::ordered_json vjson = nlohmann::ordered_json::parse(registry);
     std::vector<std::string> versions;
     for (auto it = vjson.at("versions").begin(); it != vjson.at("versions").end(); ++it) {
         versions.push_back(it.key());
@@ -153,8 +149,8 @@ std::vector<std::string> load_version_ids(const fs::path &data_dir) {
 }
 
 /** The address range of every game unit of the units file by unit name. */
-std::map<std::string, UnitRange> load_game_ranges(const fs::path &data_dir) {
-    auto unit_rows = read_tsv(data_dir / "units.tsv");
+std::map<std::string, UnitRange> load_game_ranges(std::string_view units) {
+    auto unit_rows = read_tsv(units);
     std::map<std::string, UnitRange> ranges;
     for (size_t i = 1; i < unit_rows.size(); ++i) {
         const auto &r = unit_rows[i];
@@ -259,12 +255,9 @@ class RowChecker {
 };
 
 /** Writes the versions list and the symbol table of the checked entries as source text. */
-void write_symbols(const fs::path &path, const std::vector<std::string> &versions,
-                   const std::vector<Entry> &entries) {
-    std::ofstream out(path);
-    if (!out) {
-        throw std::runtime_error("cannot write " + path.string());
-    }
+std::string symbol_source(const std::vector<std::string> &versions,
+                          const std::vector<Entry> &entries) {
+    std::ostringstream out;
     out << "constexpr std::string_view versions[] = {";
     for (size_t i = 0; i < versions.size(); ++i) {
         if (i) {
@@ -289,15 +282,15 @@ void write_symbols(const fs::path &path, const std::vector<std::string> &version
             << "},\n";
     }
     out << "}};\n";
+    return out.str();
 }
 
 } // namespace
 
-PromotedSummary check_and_emit_promoted(const fs::path &manifest_path, const fs::path &data_dir,
-                                        const std::optional<fs::path> &emit_path) {
-    std::vector<std::string> versions = load_version_ids(data_dir);
-    auto ranges = load_game_ranges(data_dir);
-    auto manifest_rows = read_tsv(manifest_path);
+PromotedTable check_promoted(const PromotedSources &sources) {
+    std::vector<std::string> versions = load_version_ids(sources.versions);
+    auto ranges = load_game_ranges(sources.units);
+    auto manifest_rows = read_tsv(sources.manifest);
     check_header(manifest_rows, versions);
 
     RowChecker checker(versions, ranges);
@@ -305,15 +298,23 @@ PromotedSummary check_and_emit_promoted(const fs::path &manifest_path, const fs:
     for (size_t ri = 1; ri < manifest_rows.size(); ++ri) {
         entries.push_back(checker.check(manifest_rows[ri]));
     }
-    if (emit_path) {
-        write_symbols(*emit_path, versions, entries);
-    }
-    return PromotedSummary{entries.size(), versions.size()};
+    return PromotedTable{entries.size(), versions.size(), symbol_source(versions, entries)};
 }
 
 } // namespace df
 
 #ifdef DF_CHECK_PROMOTED_MAIN
+namespace {
+/** The text of a file. Throws when it cannot be opened. */
+std::string load_text(const fs::path &path) {
+    std::ifstream in(path);
+    if (!in) {
+        throw std::runtime_error("cannot open " + path.string());
+    }
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+} // namespace
+
 /** Checks the promoted manifest and writes the symbol table when asked. Exits 1 on a defect. */
 int main(int argc, char **argv) {
     fs::path manifest;
@@ -339,7 +340,16 @@ int main(int argc, char **argv) {
         manifest = data_dir / "promoted.tsv";
     }
     try {
-        auto summary = df::check_and_emit_promoted(manifest, data_dir, emit);
+        const std::string rows = load_text(manifest);
+        const std::string versions = load_text(data_dir / "versions.json");
+        const std::string units = load_text(data_dir / "units.tsv");
+        const auto summary = df::check_promoted({rows, versions, units});
+        if (emit) {
+            std::ofstream out(*emit);
+            if (!(out << summary.source)) {
+                throw std::runtime_error("cannot write " + emit->string());
+            }
+        }
         std::cout << "check_promoted: " << summary.symbol_count << " symbols across "
                   << summary.version_count << " versions\n";
         return 0;
