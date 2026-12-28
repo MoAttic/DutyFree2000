@@ -139,7 +139,7 @@ struct EnginePlugin {
 
 /** Starts a sound of the engine. Music is refused, since only the music transport plays it. */
 int plugin_play(void *self, const MoTechPlayDesc *desc) {
-    if (desc != nullptr && desc->audio_class == MOTECH_AUDIO_MUSIC) {
+    if (desc == nullptr || desc->audio_class == MOTECH_AUDIO_MUSIC) {
         return MOTECH_ERR_INVALID;
     }
     auto &plugin = *static_cast<EnginePlugin *>(self);

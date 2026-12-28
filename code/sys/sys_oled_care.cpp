@@ -69,6 +69,9 @@ int show_with_care(const MoTechGpuApi &device, const MoTechGpuShow &show, uint32
         return status;
     }
     const MoTechGpuApi *filtered = motech_oled_care_api(care.filter.get());
+    if (filtered == nullptr) {
+        return MOTECH_ERR_INVALID;
+    }
     return filtered->show(filtered->self, &show);
 }
 } // namespace dfs::sys

@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace df::level {
 namespace {
@@ -20,7 +21,7 @@ namespace fs = std::filesystem;
 constexpr uint32_t kMaxFileBytes = 64u * 1024u * 1024u;
 constexpr size_t kPackHeadBytes = 12;
 /** The most bytes of decoded texels of one level. */
-constexpr size_t kMaxAlbedoBytes = 256u * 1024u * 1024u;
+constexpr size_t kMaxAlbedoBytes = 256ull * 1024ull * 1024ull;
 /** The folder of the stage that takes the light scenes and albedo files. */
 constexpr const char *kLevelsFolder = "levels";
 
@@ -117,7 +118,7 @@ struct Index {
 /** Opens a pack and notes what it holds. Other files are not packs. */
 void index_pack(const fs::path &path, Index &index, ExportReport &report) {
     const uint64_t size = host::size(path);
-    if (size < kPackHeadBytes) {
+    if (size < kPackHeadBytes || !std::in_range<size_t>(size)) {
         return;
     }
     Pack pack{host::open_read(path), {}};
@@ -127,7 +128,7 @@ void index_pack(const fs::path &path, Index &index, ExportReport &report) {
         return;
     }
     try {
-        pack.entries = p4ck::directory(read, size);
+        pack.entries = p4ck::directory(read, static_cast<size_t>(size));
     } catch (const std::ios_base::failure &) {
         throw;
     } catch (const std::runtime_error &e) {

@@ -244,7 +244,7 @@ MoTechVec3 lightmap_texel(const MoTechLightImage &image, uint32_t x, uint32_t y)
                 static_cast<float>(at[2]) * kByteScale * scale};
     }
     const uint8_t *at = image.bytes + index * kRgba16fBytes;
-    return {half_value(at), half_value(at + kHalfBytes), half_value(at + 2 * kHalfBytes)};
+    return {half_value(at), half_value(at + kHalfBytes), half_value(at + size_t{2} * kHalfBytes)};
 }
 
 std::optional<MoTechVec3> sample_lightmap(const LightLevel &level, uint32_t room, uint32_t surface,

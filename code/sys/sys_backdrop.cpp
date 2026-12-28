@@ -8,7 +8,8 @@
 
 namespace dfs::sys {
 namespace {
-/** The mesh cells along the shorter side of the output. The mist is soft, so this is fine enough. */
+/** The mesh cells along the shorter side of the output. The mist is soft, so this is fine enough.
+ */
 constexpr int kCellsAcross = 32;
 /** How many mist features lie along the shorter side. */
 constexpr float kFeatures = 2.6f;
@@ -113,8 +114,8 @@ Color mist_at(float x, float y, float z) {
     const float qx = fbm(x, y, z) - 0.5f;
     const float qy = fbm(x + kBendShiftAcross, y + kBendShiftDown, z) - 0.5f;
     const float body = fbm(x + kSwirl * qx * 2.0f, y + kSwirl * qy * 2.0f, z);
-    const float vein = fbm(x - kSwirl * qy * 2.0f + kVeinShiftAcross,
-                           y + kSwirl * qx * 2.0f + kVeinShiftDown, z);
+    const float vein =
+        fbm(x - kSwirl * qy * 2.0f + kVeinShiftAcross, y + kSwirl * qx * 2.0f + kVeinShiftDown, z);
     const Color purple = blend(kDeep, kPurple, ramp(kPurpleLowLevel, kPurpleHighLevel, body));
     return blend(purple, kTeal, kTealShare * ramp(kTealLowLevel, kTealHighLevel, vein));
 }
@@ -135,8 +136,7 @@ MoTechGpuVertex corner(float x, float y, Color c) {
 void add_cell(std::vector<MoTechGpuVertex> &out,
               const std::array<MoTechGpuVertex, kCellCorners> &c) {
     const auto &[top_left, top_right, bottom_left, bottom_right] = c;
-    out.insert(out.end(),
-               {top_left, top_right, bottom_left, top_right, bottom_right, bottom_left});
+    out.insert(out.end(), {top_left, top_right, bottom_left, top_right, bottom_right, bottom_left});
 }
 
 /** The pipeline of an untextured, unblended draw over the whole target. */
@@ -193,9 +193,10 @@ std::array<std::vector<MoTechGpuVertex>, 2> picture(Rect dest, Weave weave) {
         const float top = down[j], bottom = down[j + 1];
         const bool woven = weave.rows > 0;
         const int row =
-            woven ? std::min(static_cast<int>((top + bottom) * 0.5f * static_cast<float>(weave.rows)),
-                             weave.rows - 1)
-                  : 0;
+            woven
+                ? std::min(static_cast<int>((top + bottom) * 0.5f * static_cast<float>(weave.rows)),
+                           weave.rows - 1)
+                : 0;
         const size_t field = woven && ((weave.first_row + row) & 1) != weave.parity ? 1 : 0;
         const float held =
             woven ? (static_cast<float>(row) + 0.5f) / static_cast<float>(weave.rows) : 0.0f;

@@ -224,7 +224,7 @@ FlatFrame Bridge::flat_frame(const TargetRec &rec) const {
     // clear of the sides.
     const float share = over_world ? safe_share.load(std::memory_order_acquire) : 0.0f;
     const bool centred = squeeze.load(std::memory_order_acquire) < 1.0f && !corners;
-    return {width,   height, factor, over_world && corners, centred ? 0.0f : width * share,
+    return {width,         height, factor, over_world && corners, centred ? 0.0f : width * share,
             height * share};
 }
 

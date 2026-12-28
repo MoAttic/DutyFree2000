@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The menu backdrop: a moving purple and teal mist over the whole output, shaded on the corners of
- *  a fine mesh, with the menu picture of the guest laid over it. The mist is one continuous function
- *  of place and time, so no output size or shape has a seam, a border or a stretched texture. */
+ *  a fine mesh, with the menu picture of the guest laid over it. The mist is one continuous
+ * function of place and time, so no output size or shape has a seam, a border or a stretched
+ * texture. */
 #pragma once
 #include "sys_gpu.h"
 #include <cstdint>

@@ -3,9 +3,9 @@
 // a kill the body follows its death clip, on the ground and in the air, to the release mark of the
 // clip. There a ragdoll is built from the bones the guest animates and driven towards the running
 // death animation with falling strength, the struck limb first, while the weapon or an explosion
-// throws it. A hit that does not kill weakens the struck limb for a moment. The pose goes into the bone
-// matrices of that character right after the guest rebuilt them, so the guest draws it like any
-// other pose. A dead character leaves a corpse, a copy that the guest fades while the character
+// throws it. A hit that does not kill weakens the struck limb for a moment. The pose goes into the
+// bone matrices of that character right after the guest rebuilt them, so the guest draws it like
+// any other pose. A dead character leaves a corpse, a copy that the guest fades while the character
 // starts a new life, and the ragdoll goes on to move that copy. Every value a tick decides is in
 // the saved state. Off, no guest byte changes.
 #pragma once

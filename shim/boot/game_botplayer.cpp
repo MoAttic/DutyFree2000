@@ -305,7 +305,7 @@ void drive(PadInput &pad) {
     const auto self = find_self();
     const Others others = self ? find_others(*self) : Others{};
     age();
-    if (!others.any) {
+    if (!self || !others.any) {
         return;
     }
     pad = PadInput{};

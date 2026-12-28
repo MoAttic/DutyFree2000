@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <span>
 
 namespace dfs::renderer {
 namespace bridge {
@@ -17,14 +18,20 @@ constexpr float kGapShare = 1.0f / 40.0f;
 /** The share of the picture width of the band at each side that an element anchors from. */
 constexpr float kSideShare = 1.0f / 3.0f;
 
+/** The vertices the draw holds, never more than its array. */
+std::span<const GsVertex> vertices_of(const GsDraw &draw) {
+    const std::span<const GsVertex> all(draw.vertices);
+    return all.first(std::min(static_cast<size_t>(draw.vertex_count), all.size()));
+}
+
 /** Says whether no depth test can hide the draw behind the world. */
 bool in_front(const GsDraw &draw) {
     if (!draw.state.zte || draw.state.ztst == kZtstAlways) {
         return true;
     }
     const uint32_t nearest = depth_max(draw.target.zpsm);
-    return std::all_of(draw.vertices, draw.vertices + draw.vertex_count,
-                       [nearest](const GsVertex &v) { return v.z >= nearest; });
+    return std::ranges::all_of(vertices_of(draw),
+                               [nearest](const GsVertex &v) { return v.z >= nearest; });
 }
 
 /** Says whether the vertices lie in one plane that faces the screen, so no perspective bends it. */
@@ -33,7 +40,7 @@ bool flat_to_screen(const GsDraw &draw) {
         return true;
     }
     const GsVertex &first = draw.vertices[0];
-    return std::all_of(draw.vertices, draw.vertices + draw.vertex_count, [&](const GsVertex &v) {
+    return std::ranges::all_of(vertices_of(draw), [&](const GsVertex &v) {
         const bool unbent = v.uv || v.q == first.q;
         return v.z == first.z && unbent;
     });
@@ -178,8 +185,7 @@ std::vector<FlatPlace> place_flat(std::span<const FlatBox> boxes, const FlatFram
     for (size_t i = 0; i < boxes.size(); ++i) {
         const size_t root = root_of(parent, i);
         const FlatBox &element = whole[root];
-        const bool backdrop_element =
-            covers_width(element, frame) && covers_height(element, frame);
+        const bool backdrop_element = covers_width(element, frame) && covers_height(element, frame);
         placed[i] = {anchor_of(element, frame), backdrop_element};
         if (!backdrop_element) {
             placed[i].shift_x = inward(element.x0, element.x1, frame.width, frame.inset_x);

@@ -112,7 +112,8 @@ void check_png(const fs::path &path) {
 /** The folder the captures of a test go to. */
 const fs::path kCaptures = "/captures";
 
-/** A device that answers every readback with the pattern, a presenter that counts, and an empty folder. */
+/** A device that answers every readback with the pattern, a presenter that counts, and an empty
+ * folder. */
 struct Rig {
     test::FakeGpu gpu;
     CountingPresenter screen;

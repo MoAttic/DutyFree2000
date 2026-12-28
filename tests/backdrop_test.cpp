@@ -61,8 +61,8 @@ void the_mist_fills_every_shape() {
         int black = 0, jumps = 0;
         for (int y = 0; y < size.h; ++y) {
             for (int x = 0; x < size.w; ++x) {
-                const size_t at = static_cast<size_t>(y) * static_cast<size_t>(size.w) +
-                                  static_cast<size_t>(x);
+                const size_t at =
+                    static_cast<size_t>(y) * static_cast<size_t>(size.w) + static_cast<size_t>(x);
                 black += shown[at] == kBlack ? 1 : 0;
                 jumps += x > 0 && apart(shown[at], shown[at - 1]) > kJump ? 1 : 0;
                 jumps += y > 0 && apart(shown[at], shown[at - static_cast<size_t>(size.w)]) > kJump

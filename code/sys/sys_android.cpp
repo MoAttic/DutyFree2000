@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_audio_lifecycle.h"
 #include "sys_audio_output.h"
-#include "sys_egl.h"
 #include "sys_backdrop.h"
+#include "sys_egl.h"
 #include "sys_gpu.h"
 #include "sys_overlay.h"
 #include "sys_presenter.h"

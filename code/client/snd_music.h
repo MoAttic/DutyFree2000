@@ -76,7 +76,7 @@ class MscDecoder {
      *  true before the end. */
     std::vector<int16_t> decode(const std::function<bool()> &stop) {
         std::vector<int16_t> out;
-        out.reserve(track_frames(size_) * kChannels);
+        out.reserve(static_cast<size_t>(track_frames(size_) * kChannels));
         uint32_t off = 0;
         for (uint32_t half = pair_half_at(size_, off); half != 0; half = pair_half_at(size_, off)) {
             if (stop() || !read_pair(off, half)) {
@@ -122,16 +122,17 @@ class MscDecoder {
 inline std::vector<int16_t> to_mix_rate(std::span<const int16_t> source) {
     const uint64_t count = source.size() / kChannels;
     const uint64_t frames = count * kResampleDen / kResampleNum;
-    std::vector<int16_t> out(frames * kChannels);
+    std::vector<int16_t> out(static_cast<size_t>(frames * kChannels));
     for (uint64_t i = 0; i < frames; ++i) {
         const uint64_t at = i * kResampleNum;
         const uint64_t from = at / kResampleDen;
         const uint64_t to = from + 1 == count ? 0 : from + 1;
         const float part = static_cast<float>(at % kResampleDen) / static_cast<float>(kResampleDen);
         for (size_t ch = 0; ch < kChannels; ++ch) {
-            const auto prev = static_cast<float>(source[from * kChannels + ch]);
-            const auto next = static_cast<float>(source[to * kChannels + ch]);
-            out[i * kChannels + ch] =
+            const auto prev =
+                static_cast<float>(source[static_cast<size_t>(from * kChannels) + ch]);
+            const auto next = static_cast<float>(source[static_cast<size_t>(to * kChannels) + ch]);
+            out[static_cast<size_t>(i * kChannels) + ch] =
                 static_cast<int16_t>(std::lround(prev + (next - prev) * part));
         }
     }
@@ -233,7 +234,11 @@ class SongLoader {
             if (stopping_) {
                 return;
             }
-            const SongRequest request = *std::exchange(wanted_, std::nullopt);
+            const std::optional<SongRequest> next = std::exchange(wanted_, std::nullopt);
+            if (!next) {
+                continue;
+            }
+            const SongRequest &request = *next;
             const uint64_t generation = generation_;
             lock.unlock();
             std::unique_ptr<Song> song =

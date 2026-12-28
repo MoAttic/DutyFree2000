@@ -65,8 +65,8 @@ constexpr size_t kWorldStateBytes = kWorldStateMebibytes << guest::kMebibyteShif
 /** The most threads that step the world, the guest thread included. Any number gives equal bits,
  * and a heap of ragdolls that falls at once needs them to stay near its tick. */
 constexpr uint32_t kMostThreads = 4;
-/** A cluster of dead ragdolls is put to sleep when each has lain this long, in seconds, with no bone
- * faster than this, in meters a second. Two ragdolls whose roots lie this near, in meters, may
+/** A cluster of dead ragdolls is put to sleep when each has lain this long, in seconds, with no
+ * bone faster than this, in meters a second. Two ragdolls whose roots lie this near, in meters, may
  * touch and belong to one cluster. Each ragdoll that has lain long enough asks for this again after
  * this many seconds, since a look at every bone in every tick costs as much as the sleep saves. */
 constexpr float kSettleSeconds = 3.0f, kSettleSpeed = 0.5f, kClusterReach = 4.0f;
@@ -780,10 +780,9 @@ void release(const Body &body, const Shot &shot) {
     const MoTechCharacterRig rig = rig_of(body);
     const MoTechCharacterFrame frame = frame_of(body, rig);
     const MoTechCharacterWorld world{&plugin(), g_bodies.world};
-    const MoTechCharacterRelease way{bones.data(), static_cast<uint32_t>(bones.size()),
-                                     state_of(bones[0]).velocity,
-                                     motech_vec3_scale(tip_of(body, shot), kTopple),
-                                     motech_vec3(0, 1, 0)};
+    const MoTechCharacterRelease way{
+        bones.data(), static_cast<uint32_t>(bones.size()), state_of(bones[0]).velocity,
+        motech_vec3_scale(tip_of(body, shot), kTopple), motech_vec3(0, 1, 0)};
     require(motech_character_blend_release(&frame, &world, &way), "Cannot release a ragdoll");
 }
 
@@ -804,9 +803,8 @@ void fall(const Dying &death, const GamePose &pose) {
 
 /** The death of a character that still follows its clip, null when it has none. */
 const Dying *dying_of(uint32_t character) {
-    const auto found =
-        std::find_if(g_bodies.dying.begin(), g_bodies.dying.end(),
-                     [&](const Dying &d) { return d.character == character; });
+    const auto found = std::find_if(g_bodies.dying.begin(), g_bodies.dying.end(),
+                                    [&](const Dying &d) { return d.character == character; });
     return found == g_bodies.dying.end() ? nullptr : &*found;
 }
 
@@ -1088,11 +1086,12 @@ bool copied_to(const Body &body, const corpses::Corpse &corpse, MoTechVec3 at) {
 
 /** Makes the ragdoll of a death that the guest copies into a corpse before its release. */
 void fall_copied(const corpses::Corpse &corpse, MoTechVec3 at) {
-    const auto found = std::find_if(g_bodies.dying.begin(), g_bodies.dying.end(), [&](const Dying &d) {
-        const auto place = placement(d.prop);
-        return d.model == corpse.model && place &&
-               motech_vec3_length(motech_vec3_sub(place->origin, at)) < kSameSpot;
-    });
+    const auto found =
+        std::find_if(g_bodies.dying.begin(), g_bodies.dying.end(), [&](const Dying &d) {
+            const auto place = placement(d.prop);
+            return d.model == corpse.model && place &&
+                   motech_vec3_length(motech_vec3_sub(place->origin, at)) < kSameSpot;
+        });
     if (found != g_bodies.dying.end()) {
         fall(*found, {});
         g_bodies.dying.erase(found);
@@ -1371,9 +1370,9 @@ void open(MoTechTickRate rate) {
     require(motech_physics_seconds_to_ticks(rate, static_cast<double>(kSettleSeconds),
                                             &g_bodies.settle),
             "Cannot time the rest of the dead");
-    require(motech_physics_seconds_to_ticks(rate, static_cast<double>(kSettleAgain),
-                                            &g_bodies.again),
-            "Cannot time the rest of the dead");
+    require(
+        motech_physics_seconds_to_ticks(rate, static_cast<double>(kSettleAgain), &g_bodies.again),
+        "Cannot time the rest of the dead");
 }
 
 void start(MoTechTickRate rate) {
@@ -1454,23 +1453,22 @@ size_t count() {
 
 size_t asleep() {
     return static_cast<size_t>(
-        std::count_if(g_bodies.list.begin(), g_bodies.list.end(), [](const Body &b) {
-            return state_of(bone_of(b, 0)).resting == 1;
-        }));
+        std::count_if(g_bodies.list.begin(), g_bodies.list.end(),
+                      [](const Body &b) { return state_of(bone_of(b, 0)).resting == 1; }));
 }
 
 bool moves(uint32_t object) {
     const bool follows = std::any_of(g_bodies.dying.begin(), g_bodies.dying.end(),
                                      [&](const Dying &d) { return d.object == object; });
     return follows || std::any_of(g_bodies.list.begin(), g_bodies.list.end(), [&](const Body &b) {
-        if (b.blend.phase != MOTECH_CHARACTER_DEAD) {
-            return false;
-        }
-        if (b.object == object) {
-            return true;
-        }
-        return b.former_object == object && shows_former(b);
-    });
+               if (b.blend.phase != MOTECH_CHARACTER_DEAD) {
+                   return false;
+               }
+               if (b.object == object) {
+                   return true;
+               }
+               return b.former_object == object && shows_former(b);
+           });
 }
 
 void walk(guest::StateIo &io) {

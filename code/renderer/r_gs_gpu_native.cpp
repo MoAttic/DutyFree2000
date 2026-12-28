@@ -330,6 +330,20 @@ void Bridge::native_quads(TargetRec &rec, const NativeJob &job, const NativeDraw
     add_draw(pipeline, first, uint32_t(vertices_.size()));
 }
 
+namespace {
+/** Corner i of a mesh, in index order when it has indices, with the colors of the draw. */
+Vertex mesh_vertex(const MeshDraw &md, const Mesh &geometry, size_t i) {
+    const size_t at = geometry.indices.empty() ? i : geometry.indices[i];
+    Vertex v = geometry.vertices[at];
+    if (!md.colors.empty()) {
+        v.r = md.colors[at][0];
+        v.g = md.colors[at][1];
+        v.b = md.colors[at][2];
+    }
+    return v;
+}
+} // namespace
+
 /** Records a native mesh in clip space, clipped at the near plane and culled by the material. It is
  *  a world draw, so the 2D draws over it are placed as over one of the guest, and the depth it
  *  writes is the depth the guest reads. */
@@ -345,16 +359,7 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const MeshDraw &m
                              units_for(job.samplers.texture.has_value(), material.blend)};
     const size_t count =
         geometry.indices.empty() ? geometry.vertices.size() : geometry.indices.size();
-    auto vertex = [&](size_t i) {
-        const size_t at = geometry.indices.empty() ? i : geometry.indices[i];
-        Vertex v = geometry.vertices[at];
-        if (!md.colors.empty()) {
-            v.r = md.colors[at][0];
-            v.g = md.colors[at][1];
-            v.b = md.colors[at][2];
-        }
-        return v;
-    };
+    auto vertex = [&](size_t i) { return mesh_vertex(md, geometry, i); };
     vertices_.clear();
     for (size_t i = 0; i + kCorners - 1 < count; i += kCorners) {
         ClipVertex a[kClipCapacity] = {to_clip(matrix, vertex(i)), to_clip(matrix, vertex(i + 1)),

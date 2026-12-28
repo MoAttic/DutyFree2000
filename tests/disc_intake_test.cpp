@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The disc intake of the Android game: when the file picker opens, what each end of it does and what
-// the player is told. The phone, the disc reader and the host files are faked.
+// The disc intake of the Android game: when the file picker opens, what each end of it does and
+// what the player is told. The phone, the disc reader and the host files are faked.
 #include "dfs_check.h"
 #include "disc_intake.h"
 #include "fakes/fake_host.h"

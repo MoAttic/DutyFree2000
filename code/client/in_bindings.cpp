@@ -266,8 +266,7 @@ MoTechStickLevels MouseStick::tick(const InputOptions &options, MoTechSeatVec co
     const double full = profile.max_degrees_per_second * static_cast<double>(rate.period_ns) /
                         static_cast<double>(rate.ticks) / static_cast<double>(MOTECH_NS_PER_SECOND);
     accepted(motech_mouse_to_stick_add(
-        &turn_, &scale,
-        accelerated(options, double{smoothed_.x}, scale.x_degrees_per_count, full),
+        &turn_, &scale, accelerated(options, double{smoothed_.x}, scale.x_degrees_per_count, full),
         accelerated(options, double{smoothed_.y}, scale.y_degrees_per_count, full)));
     MoTechStickLevels levels{};
     accepted(motech_mouse_to_stick_sample(&turn_, &profile, &levels));

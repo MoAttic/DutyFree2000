@@ -73,8 +73,7 @@ Entry parse_entry(const uint8_t *record, uint32_t directory_start) {
     const uint32_t compressed = word(record + kEntryCompressed);
     entry.compressed = compressed != 0;
     entry.stored = entry.compressed ? compressed : entry.unpacked;
-    const size_t length =
-        nul ? static_cast<size_t>(static_cast<const uint8_t *>(nul) - record) : 0;
+    const size_t length = nul ? static_cast<size_t>(static_cast<const uint8_t *>(nul) - record) : 0;
     const bool overlaps = entry.stored > 0 && entry.offset < kHeaderBytes;
     const bool outside = static_cast<uint64_t>(entry.offset) + entry.stored > directory_start;
     if (length == 0 || outside || overlaps) {
@@ -107,8 +106,8 @@ size_t deflate_start(std::span<const uint8_t> stream) {
     const uint8_t flags = stream[kGzipFlagAt];
     size_t at = kGzipHeaderBytes;
     if (flags & kGzipExtra) {
-        at += kGzipExtraLengthBytes +
-              (stream[at] | static_cast<size_t>(stream[at + 1]) << kByteBits);
+        at +=
+            kGzipExtraLengthBytes + (stream[at] | static_cast<size_t>(stream[at + 1]) << kByteBits);
     }
     if (flags & kGzipName) {
         at = skip_text(stream, at);

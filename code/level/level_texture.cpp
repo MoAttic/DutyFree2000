@@ -100,9 +100,9 @@ AlbedoTexture decode_albedo(std::span<const uint8_t> data) {
         const size_t row = size_t{std::min(y, source.height - 1)} * source.width;
         for (uint32_t x = 0; x < texture.width; ++x, out += qpm::kColorBytes) {
             const size_t at = row + std::min(x, source.width - 1);
-            const uint8_t *color = source.colors
-                                       ? &source.palette[source.pixels[at] * qpm::kColorBytes]
-                                       : &source.pixels[at * qpm::kColorBytes];
+            const uint8_t *color =
+                source.colors ? &source.palette[size_t{source.pixels[at]} * qpm::kColorBytes]
+                              : &source.pixels[at * qpm::kColorBytes];
             put_texel(color, out);
         }
     }

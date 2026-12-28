@@ -5,6 +5,7 @@
 #include "uninstall.h"
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <stdexcept>
 
 namespace dfs::intake {
@@ -12,7 +13,7 @@ namespace {
 namespace fs = std::filesystem;
 
 /** Thrown when the player closes the progress window. */
-struct CancelledByPlayer {};
+struct CancelledByPlayer : std::exception {};
 
 /** The folder of the data folder that holds the editions. */
 constexpr const char *kPacksFolder = "packs";

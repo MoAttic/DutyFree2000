@@ -42,8 +42,8 @@ float distance(U a, U b) {
 
 constexpr MoTechTickRate kRate = {60000, 1001 * MOTECH_NS_PER_SECOND};
 
-/** Runs a death up to and through its release, while the clip walks towards the pose of the release,
- *  which stands two paces forward. */
+/** Runs a death up to and through its release, while the clip walks towards the pose of the
+ * release, which stands two paces forward. */
 void follow_clip(float pace = 0, U offset = 0) {
     bodies::step();
     for (int tick = 1; tick <= kClipTicks; ++tick) {
@@ -156,8 +156,8 @@ float leap(int tick) {
     return 0.08f * float(tick) - 0.002f * float(tick * tick);
 }
 
-/** A dying body stands where its clip has it, in the air too, until the release. Its ragdoll goes on
- *  from there with the motion of the clip. A victim that lives again before that never falls. */
+/** A dying body stands where its clip has it, in the air too, until the release. Its ragdoll goes
+ * on from there with the motion of the clip. A victim that lives again before that never falls. */
 void a_death_follows_its_clip_into_the_air() {
     lay_out();
     bodies::start(kRate);
@@ -1615,8 +1615,7 @@ int main(int argc, char **argv) {
     cases.run("a_corpse_lies_ten_minutes_by_default", a_corpse_lies_ten_minutes_by_default);
     cases.run("corpses_pile_when_they_never_fade", corpses_pile_when_they_never_fade);
     cases.run("a_corpse_replays", a_corpse_replays);
-    cases.run("a_longer_tick_takes_more_collision_steps",
-              a_longer_tick_takes_more_collision_steps);
+    cases.run("a_longer_tick_takes_more_collision_steps", a_longer_tick_takes_more_collision_steps);
     g_ram = nullptr;
     return test_finish();
 }

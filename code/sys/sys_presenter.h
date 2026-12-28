@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The one host display seam. SDL and Android each implement it. */
 #pragma once
-#include "sys_frame.h"
 #include "sys_backdrop.h"
+#include "sys_frame.h"
 #include "sys_gpu.h"
 #include "sys_overlay.h"
 #include "sys_public.h"

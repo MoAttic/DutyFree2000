@@ -128,13 +128,7 @@ bool translate_mouse(const SDL_Event &event, Event &out) {
     using enum EventType;
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION:
-        out = {Motion,
-               0,
-               0,
-               int(g_input.x),
-               int(g_input.y),
-               event.motion.xrel,
-               event.motion.yrel};
+        out = {Motion, 0, 0, int(g_input.x), int(g_input.y), event.motion.xrel, event.motion.yrel};
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The program files the setup writes: the game, its uninstaller and the package texts.
-#include "install.h"
 #include "assets.inc"
+#include "install.h"
 #include <cstdint>
 #include <shimmy/paths.h>
 #include <stdexcept>
