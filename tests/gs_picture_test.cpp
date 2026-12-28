@@ -401,13 +401,13 @@ void joined_pictures() {
         std::vector<std::vector<uint32_t>> outputs;
         const sys::Size sizes[] = {{20000, 10984}, {1337, 777}, {419, 1999}};
         for (const sys::Size out : sizes) {
-            outputs.push_back(g_soft->show(shown, out, {out.w / 3, out.h / 3, 32, 32}));
+            outputs.push_back(g_soft->show(shown, out, sys::Rect{out.w / 3, out.h / 3, 32, 32}));
         }
         const auto joined = overlapping(false, scale, together, shown);
         CHECK(joined.size() == size_t(kWide * kHigh) && joined == unjoined);
         for (size_t i = 0; i < std::size(sizes); ++i) {
             const sys::Size out = sizes[i];
-            CHECK(outputs[i] == g_soft->show(shown, out, {out.w / 3, out.h / 3, 32, 32}));
+            CHECK(outputs[i] == g_soft->show(shown, out, sys::Rect{out.w / 3, out.h / 3, 32, 32}));
         }
         // The clear of fresh() is a clear of the pass and no draw call.
         CHECK(apart == 6 && together == 1);
