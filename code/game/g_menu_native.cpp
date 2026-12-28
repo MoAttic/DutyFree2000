@@ -35,6 +35,8 @@ constexpr int kSplitMessageBytes = 260;
 namespace {
 /** The clock and the two scroll pairs of the front end lie one after the other from frontbgtime. */
 constexpr uint32_t kWaveFloats = 5;
+constexpr uint32_t kWaveClockIndex = 0, kLowerScrollXIndex = 1, kLowerScrollYIndex = 2,
+                   kUpperScrollXIndex = 3, kUpperScrollYIndex = 4;
 /** The wave phase of the last wallpaper drawn, until the host takes it. */
 std::mutex g_wallpaper_lock;
 std::optional<dfs::sys::CloudPhase> g_wallpaper;
@@ -51,11 +53,11 @@ void Call::frontfxBgGfx() {
     const float *wave = memory<float>(sys().frontbgtime, kWaveFloats);
     {
         const std::lock_guard guard(g_wallpaper_lock);
-        g_wallpaper = dfs::sys::CloudPhase{wave[0],
-                                           wave[1],
-                                           wave[2],
-                                           wave[3],
-                                           wave[4],
+        g_wallpaper = dfs::sys::CloudPhase{wave[kWaveClockIndex],
+                                           wave[kLowerScrollXIndex],
+                                           wave[kLowerScrollYIndex],
+                                           wave[kUpperScrollXIndex],
+                                           wave[kUpperScrollYIndex],
                                            static_cast<int>(sys().screenHeight)};
     }
     runBody();
@@ -70,9 +72,13 @@ constexpr uint32_t kImageHeightOffset = 2, kImagePixelsOffset = 20, kImageColors
 constexpr uint8_t kPalettedImage = 1;
 constexpr uint32_t kPaletteColors = 256, kColorBytes = 4, kAlphaByte = 3;
 
+/** The bits of a color index that keep their place in the console palette, and the two that swap. */
+constexpr uint32_t kKeptIndexBits = 0xE7u, kLowSwapIndexBit = 0x08u, kHighSwapIndexBit = 0x10u;
+
 /** The place in the console palette of a color index: the console swaps index bits 3 and 4. */
 constexpr uint32_t palette_slot(uint32_t index) {
-    return (index & 0xE7u) | ((index & 0x08u) << 1u) | ((index & 0x10u) >> 1u);
+    return (index & kKeptIndexBits) | ((index & kLowSwapIndexBit) << 1u) |
+           ((index & kHighSwapIndexBit) >> 1u);
 }
 } // namespace
 

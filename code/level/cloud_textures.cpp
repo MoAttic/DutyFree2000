@@ -13,6 +13,9 @@ namespace {
 constexpr std::array<const char *, 2> kNames{"textures/misc/clouds.qpm", "textures/misc/back1.qpm"};
 /** The most bytes of one of the textures, packed or not. */
 constexpr uint32_t kMaxTextureBytes = 4u * 1024u * 1024u;
+/** Where the channels of a texel lie, and the alpha byte of a disc color. */
+constexpr uint32_t kGreenShiftBits = 8u, kBlueShiftBits = 16u, kAlphaShiftBits = 24u;
+constexpr size_t kAlphaByteIndex = 3;
 
 /** The largest level of a texture as the host draws it, seam taken out. */
 dfs::sys::CloudTexture decode_layer(std::span<const uint8_t> data) {
@@ -28,12 +31,13 @@ dfs::sys::CloudTexture decode_layer(std::span<const uint8_t> data) {
         const uint8_t *color = source.colors
                                    ? &source.palette[size_t{source.pixels[at]} * qpm::kColorBytes]
                                    : &source.pixels[at * qpm::kColorBytes];
-        out.texels[at] = uint32_t{color[0]} | uint32_t{color[1]} << 8u | uint32_t{color[2]} << 16u;
-        alpha[at] = color[3];
+        out.texels[at] = uint32_t{color[0]} | uint32_t{color[1]} << kGreenShiftBits |
+                         uint32_t{color[2]} << kBlueShiftBits;
+        alpha[at] = color[kAlphaByteIndex];
     }
     dfs::sys::tile_alpha(alpha, out.width, out.height);
     for (size_t at = 0; at < count; ++at) {
-        out.texels[at] |= uint32_t{alpha[at]} << 24u;
+        out.texels[at] |= uint32_t{alpha[at]} << kAlphaShiftBits;
     }
     return out;
 }

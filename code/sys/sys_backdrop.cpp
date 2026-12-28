@@ -31,8 +31,9 @@ constexpr float kFullColor = 128.0f;
 constexpr float kSpeedXX = 1.0f, kSpeedXY = 0.7f, kSpeedYX = 1.5f, kSpeedYY = 0.9f;
 /** The wave clock repeats after this many seconds, since every speed is a tenth of a whole one. */
 constexpr double kWaveLoopSeconds = 20.0 * std::numbers::pi;
-/** The scroll of each layer in texture sizes a millisecond: 0.0008 and 0.00035 a tick at 60 Hz. */
-constexpr double kScrollLower = 0.0008 * 60.0 / 1000.0, kScrollUpper = 0.00035 * 60.0 / 1000.0;
+/** The scroll of each layer in texture sizes a second: the 0.0008 and 0.00035 that
+ *  frontfxBgTick adds on each of its sixty ticks a second. */
+constexpr double kLowerScrollPerSecond = 0.048, kUpperScrollPerSecond = 0.021;
 constexpr double kMsPerSecond = 1000.0;
 /** The sideways offset of the lower layer that frontfxBgTick sets. */
 constexpr float kLowerOffset = 0.2f;
@@ -44,10 +45,28 @@ struct Layer {
     float xx, xy, yx, yy;
     float amp_x, amp_y;
 };
+/** The vertex colors of both layers. */
+constexpr uint32_t kLowerColourRgba = 0x1515256Fu, kUpperColourRgba = 0x1F1F2F5Fu;
+/** The grid cells one texture copy of each layer spans across and down. */
+constexpr int kLowerAcrossCells = 9, kLowerDownCells = 4;
+constexpr int kUpperAcrossCells = 16, kUpperDownCells = 8;
+/** The radians a pixel of the two waves of each layer, in the order of frontfxBgGfx. */
+constexpr float kLowerXxRadians = 0.1f, kLowerXyRadians = 0.15f;
+constexpr float kLowerYxRadians = 0.12f, kLowerYyRadians = 0.07f;
+constexpr float kUpperXxRadians = 0.15f, kUpperXyRadians = 0.07f;
+constexpr float kUpperYxRadians = 0.08f, kUpperYyRadians = 0.12f;
+/** The amplitude of each wave of a layer in pixels. */
+constexpr float kLowerAcrossPixels = 7.0f, kLowerDownPixels = 5.0f;
+constexpr float kUpperAcrossPixels = 4.0f, kUpperDownPixels = 2.0f;
 constexpr std::array<Layer, kCloudLayers> kLayers{{
-    {0x1515256Fu, 9, 4, 0.1f, 0.15f, 0.12f, 0.07f, 7.0f, 5.0f},
-    {0x1F1F2F5Fu, 16, 8, 0.15f, 0.07f, 0.08f, 0.12f, 4.0f, 2.0f},
+    {kLowerColourRgba, kLowerAcrossCells, kLowerDownCells, kLowerXxRadians, kLowerXyRadians,
+     kLowerYxRadians, kLowerYyRadians, kLowerAcrossPixels, kLowerDownPixels},
+    {kUpperColourRgba, kUpperAcrossCells, kUpperDownCells, kUpperXxRadians, kUpperXyRadians,
+     kUpperYxRadians, kUpperYyRadians, kUpperAcrossPixels, kUpperDownPixels},
 }};
+/** Where the channels lie in a console color, red on top, and in a texel. */
+constexpr uint32_t kRedShiftBits = 24u, kGreenShiftBits = 16u, kBlueShiftBits = 8u;
+constexpr uint32_t kByteMask = 0xFFu, kTexelAlphaShiftBits = 24u;
 
 /** The two triangles of a cell given its corners row by row. */
 void add_cell(std::vector<MoTechGpuVertex> &out,
@@ -206,13 +225,23 @@ constexpr float kWispShare = 0.3f;
 struct Spread {
     float share, alpha;
 };
+constexpr float kTroughShare = 0.2f, kMiddleShare = 0.5f, kUpperShare = 0.75f;
+constexpr float kHighShare = 0.9f, kCrestShare = 0.98f;
+constexpr float kTroughAlpha = 2.0f, kMiddleAlpha = 40.0f, kUpperAlpha = 80.0f;
+constexpr float kHighAlpha = 112.0f, kCrestAlpha = 144.0f, kPeakAlpha = 180.0f;
 constexpr std::array<Spread, 7> kSpread{{{0.0f, 0.0f},
-                                         {0.2f, 2.0f},
-                                         {0.5f, 40.0f},
-                                         {0.75f, 80.0f},
-                                         {0.9f, 112.0f},
-                                         {0.98f, 144.0f},
-                                         {1.0f, 180.0f}}};
+                                         {kTroughShare, kTroughAlpha},
+                                         {kMiddleShare, kMiddleAlpha},
+                                         {kUpperShare, kUpperAlpha},
+                                         {kHighShare, kHighAlpha},
+                                         {kCrestShare, kCrestAlpha},
+                                         {1.0f, kPeakAlpha}}};
+/** The share of the weight of one size of noise that the next finer size takes. */
+constexpr float kOctaveWeightShare = 0.55f;
+/** The slope of the ease curve 3t^2 - 2t^3. */
+constexpr float kEaseSlope = 3.0f;
+/** The seeds of the two made layers. */
+constexpr uint32_t kLowerSeed = 1u, kUpperSeed = 11u;
 constexpr uint32_t kWhiteRgb = 0x00FFFFFFu;
 constexpr uint32_t kHashAcross = 0x8da6b343u, kHashDown = 0xd8163841u, kHashSeed = 0xcb1ab31fu;
 constexpr uint32_t kHashStir = 0x5bd1e995u;
@@ -220,8 +249,9 @@ constexpr uint32_t kHashStirShiftBits = 13u, kHashFoldShiftBits = 15u;
 constexpr uint32_t kValueMask = 0xFFFFu;
 constexpr float kValueLevels = 65535.0f;
 
-/** A fixed value from 0 to 1 for every point of a repeating lattice. */
+/** A value for every point of a repeating lattice. */
 using Lattice = std::array<float, size_t{kSmokeLattice} * kSmokeLattice>;
+/** A fixed value from 0 to 1 for every point, which the seed picks. */
 Lattice make_lattice(uint32_t seed) {
     Lattice out{};
     for (uint32_t y = 0; y < kSmokeLattice; ++y) {
@@ -237,7 +267,7 @@ Lattice make_lattice(uint32_t seed) {
 
 /** A share eased at both ends. */
 float smooth(float t) {
-    return t * t * (3.0f - 2.0f * t);
+    return t * t * (kEaseSlope - (kEaseSlope - 1.0f) * t);
 }
 
 /** Smooth noise that repeats every `cells` cells, which is a power of two. */
@@ -287,7 +317,7 @@ CloudTexture make_smoke(uint32_t seed) {
                 const float ridge = 1.0f - std::fabs(2.0f * n - 1.0f);
                 wisp += weight * ridge * ridge * ridge;
                 total += weight;
-                weight *= 0.55f;
+                weight *= kOctaveWeightShare;
             }
             const float level = (sum * (1.0f - kWispShare) + wisp * kWispShare) / total;
             ranked.emplace_back(level, ranked.size());
@@ -297,14 +327,54 @@ CloudTexture make_smoke(uint32_t seed) {
     for (size_t rank = 0; rank < ranked.size(); ++rank) {
         const float share = static_cast<float>(rank) / static_cast<float>(ranked.size() - 1);
         const auto alpha = static_cast<uint32_t>(std::lround(spread_alpha(share)));
-        out.texels[ranked[rank].second] = kWhiteRgb | (alpha << 24u);
+        out.texels[ranked[rank].second] = kWhiteRgb | (alpha << kTexelAlphaShiftBits);
     }
     return out;
+}
+
+// The wave grid.
+
+/** What every corner of one layer's grid is placed by. */
+struct WaveGrid {
+    const Layer &layer;
+    Rect area;            /**< Where the console picture lies in the target. */
+    float step_x, step_y; /**< The cells, in console pixels. */
+    float scale_x, scale_y;
+    float time, scroll_x, scroll_y;
+    float half_texel_s, half_texel_t; /**< The console samples half a texel on. */
+};
+
+/** The corner of a column and a row, displaced by the two waves of its layer. */
+MoTechGpuVertex wave_corner(const WaveGrid &grid, int column, int row) {
+    const Layer &l = grid.layer;
+    const float x = static_cast<float>(column) * grid.step_x - l.amp_x * kReach;
+    const float y = static_cast<float>(row) * grid.step_y - l.amp_y * kReach;
+    const float t = grid.time;
+    const float dx =
+        (std::sin(x * l.xx + t * kSpeedXX) + std::sin(y * l.yx + t * kSpeedYX)) * l.amp_x;
+    const float dy =
+        (std::sin(x * l.xy + t * kSpeedXY) + std::sin(y * l.yy + t * kSpeedYY)) * l.amp_y;
+    const auto channel = [&](uint32_t shift) {
+        return static_cast<float>((l.colour >> shift) & kByteMask) / kFullColor;
+    };
+    MoTechGpuVertex v{};
+    v.x = static_cast<float>(grid.area.x) + (x + dx) * grid.scale_x;
+    v.y = static_cast<float>(grid.area.y) + (y + dy) * grid.scale_y;
+    v.w = v.q = 1.0f;
+    v.r = channel(kRedShiftBits);
+    v.g = channel(kGreenShiftBits);
+    v.b = channel(kBlueShiftBits);
+    v.a = channel(0u);
+    v.s = static_cast<float>(column) / static_cast<float>(l.repeat_x) + grid.scroll_x +
+          grid.half_texel_s;
+    v.t = static_cast<float>(row) / static_cast<float>(l.repeat_y) + grid.scroll_y +
+          grid.half_texel_t;
+    return v;
 }
 } // namespace
 
 const CloudPair &smoke_layers() {
-    static const CloudPair layers{make_smoke(1u), make_smoke(11u)};
+    static const CloudPair layers{make_smoke(kLowerSeed), make_smoke(kUpperSeed)};
     return layers;
 }
 
@@ -313,8 +383,8 @@ CloudPhase phase_at(uint64_t ms, int field_height) {
     CloudPhase at;
     at.time = static_cast<float>(std::fmod(t / kMsPerSecond, kWaveLoopSeconds));
     at.scroll_x1 = kLowerOffset;
-    at.scroll_y1 = static_cast<float>(std::fmod(t * kScrollLower, 1.0));
-    at.scroll_y2 = static_cast<float>(std::fmod(t * kScrollUpper, 1.0));
+    at.scroll_y1 = static_cast<float>(std::fmod(t / kMsPerSecond * kLowerScrollPerSecond, 1.0));
+    at.scroll_y2 = static_cast<float>(std::fmod(t / kMsPerSecond * kUpperScrollPerSecond, 1.0));
     at.field_height = field_height;
     return at;
 }
@@ -322,8 +392,10 @@ CloudPhase phase_at(uint64_t ms, int field_height) {
 std::vector<MoTechGpuVertex> wave_mesh(size_t layer, Size size, Rect picture_area,
                                        const CloudPhase &at, const CloudTexture &texture) {
     std::vector<MoTechGpuVertex> out;
-    const bool drawn = size.w > 0 && size.h > 0 && picture_area.w > 0 && picture_area.h > 0;
-    if (!drawn || at.field_height <= 0 || texture.width <= 0 || texture.height <= 0) {
+    const bool sized = size.w > 0 && size.h > 0;
+    const bool placed = picture_area.w > 0 && picture_area.h > 0;
+    const bool textured = texture.width > 0 && texture.height > 0 && at.field_height > 0;
+    if (!(sized && placed && textured)) {
         return out;
     }
     const Layer &l = kLayers.at(layer);
@@ -342,38 +414,22 @@ std::vector<MoTechGpuVertex> wave_mesh(size_t layer, Size size, Rect picture_are
     const int j0 = static_cast<int>(std::floor(top / step_y));
     const int i1 = static_cast<int>(std::ceil((right + l.amp_x * 2.0f * kReach) / step_x));
     const int j1 = static_cast<int>(std::ceil((bottom + l.amp_y * 2.0f * kReach) / step_y));
-    const float scroll_x = layer == 0 ? at.scroll_x1 : at.scroll_x2;
-    const float scroll_y = layer == 0 ? at.scroll_y1 : at.scroll_y2;
-    const auto channel = [&](uint32_t shift) {
-        return static_cast<float>((l.colour >> shift) & 0xFFu) / kFullColor;
-    };
-    const float t = at.time;
-    const auto corner = [&](int i, int j) {
-        const float x = static_cast<float>(i) * step_x - l.amp_x * kReach;
-        const float y = static_cast<float>(j) * step_y - l.amp_y * kReach;
-        const float dx =
-            (std::sin(x * l.xx + t * kSpeedXX) + std::sin(y * l.yx + t * kSpeedYX)) * l.amp_x;
-        const float dy =
-            (std::sin(x * l.xy + t * kSpeedXY) + std::sin(y * l.yy + t * kSpeedYY)) * l.amp_y;
-        MoTechGpuVertex v{};
-        v.x = static_cast<float>(picture_area.x) + (x + dx) * sx;
-        v.y = static_cast<float>(picture_area.y) + (y + dy) * sy;
-        v.w = v.q = 1.0f;
-        v.r = channel(24u);
-        v.g = channel(16u);
-        v.b = channel(8u);
-        v.a = channel(0u);
-        // The console samples half a texel on.
-        v.s = static_cast<float>(i) / static_cast<float>(l.repeat_x) + scroll_x +
-              0.5f / static_cast<float>(texture.width);
-        v.t = static_cast<float>(j) / static_cast<float>(l.repeat_y) + scroll_y +
-              0.5f / static_cast<float>(texture.height);
-        return v;
-    };
+    const WaveGrid grid{l,
+                        picture_area,
+                        step_x,
+                        step_y,
+                        sx,
+                        sy,
+                        at.time,
+                        layer == 0 ? at.scroll_x1 : at.scroll_x2,
+                        layer == 0 ? at.scroll_y1 : at.scroll_y2,
+                        0.5f / static_cast<float>(texture.width),
+                        0.5f / static_cast<float>(texture.height)};
     out.reserve(static_cast<size_t>(i1 - i0) * static_cast<size_t>(j1 - j0) * kCellVertices);
     for (int j = j0; j < j1; ++j) {
         for (int i = i0; i < i1; ++i) {
-            add_cell(out, {corner(i, j), corner(i + 1, j), corner(i, j + 1), corner(i + 1, j + 1)});
+            add_cell(out, {wave_corner(grid, i, j), wave_corner(grid, i + 1, j),
+                           wave_corner(grid, i, j + 1), wave_corner(grid, i + 1, j + 1)});
         }
     }
     return out;

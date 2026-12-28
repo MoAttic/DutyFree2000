@@ -17,6 +17,8 @@ inline constexpr int kPalFieldLines = 256;
 inline constexpr float kCloudFullAlpha = 128.0f;
 /** The share of a side over which tile_alpha spreads the step across an edge. */
 inline constexpr int kTileBandShare = 8;
+/** The largest value of one byte of alpha. */
+inline constexpr float kMaxAlphaByte = 255.0f;
 
 /**
  * Takes the step out of a layer where it repeats: along every row and then every column, half of
@@ -35,7 +37,7 @@ inline void tile_alpha(std::span<uint8_t> plane, int width, int height) {
                 const float part = half * (1.0f - static_cast<float>(k) / static_cast<float>(band));
                 const auto moved = [](uint8_t value, float by) {
                     return static_cast<uint8_t>(
-                        std::clamp(static_cast<float>(value) + by + 0.5f, 0.0f, 255.0f));
+                        std::clamp(static_cast<float>(value) + by + 0.5f, 0.0f, kMaxAlphaByte));
                 };
                 at(k) = moved(at(k), -part);
                 at(length - 1 - k) = moved(at(length - 1 - k), part);
