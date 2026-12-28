@@ -224,11 +224,13 @@ struct Strip {
     uint32_t flip = 0;
 };
 
-/** The albedo coordinate of one vertex, the first two floats of its texture record. */
+/** The albedo coordinate of one vertex, the first two floats of its texture record. The PS2 has no
+ *  infinity or NaN, so a few vertices of the disc hold its largest numbers, which a host reads as
+ *  one of the two. Such a value places no texel and reads as 0. */
 std::array<float, 2> read_uv1(const Blob &file, uint64_t at) {
-    const std::array<float, 2> uv{file.f32(at), file.f32(at + sizeof(float))};
-    if (!std::isfinite(uv[0]) || !std::isfinite(uv[1])) {
-        throw Refused("level vertex has an unusable texture coordinate");
+    std::array<float, 2> uv{file.f32(at), file.f32(at + sizeof(float))};
+    for (float &value : uv) {
+        value = std::isfinite(value) ? value : 0.0f;
     }
     return uv;
 }

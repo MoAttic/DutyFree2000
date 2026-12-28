@@ -111,7 +111,8 @@ void put_set(Bytes &out, size_t part, size_t set, const std::vector<Chunk> &chun
 
 /** A level file of these rooms with the texture numbers 70 and 71. 70 clamps s, 71 is nearest. */
 Bytes level_file(const std::vector<Room> &rooms) {
-    Bytes out(16);
+    Bytes out;
+    grow(out, 16);
     const uint32_t textures = grow(out, 3 * 16);
     put(out, textures, 70);
     put(out, textures + 4, 1);
@@ -202,9 +203,21 @@ void uv1_comes_from_the_disc() {
     const Scene seam = decode(level_file({{part}}), {});
     assert(seam.surfaces.size() == 1 && seam.surfaces[0].vertices.size() == 8);
     assert((seam.materials == std::map<uint32_t, uint32_t>{{71, df::level::kNearest}}));
-    Room room = plain_room();
-    room[0].opaque[0].strips[0].shift = std::numeric_limits<float>::infinity();
-    assert(refused(level_file({room})));
+}
+
+/** The disc holds PS2 floats past the range of a host float, which keep their level. */
+void uv1_past_the_host_range_reads_as_zero() {
+    constexpr float kHostInfinity = std::numeric_limits<float>::infinity();
+    constexpr float kHostNan = std::numeric_limits<float>::quiet_NaN();
+    for (const float beyond : {kHostInfinity, -kHostInfinity, kHostNan}) {
+        Room room = plain_room();
+        room[0].opaque[0].strips[0].shift = beyond;
+        const Scene scene = decode(level_file({room}), {});
+        assert(scene.surfaces.size() == 1 && scene.surfaces[0].vertices.size() == 4);
+        for (const auto &v : scene.surfaces[0].vertices) {
+            assert(v.uv1[0] == 0.0f && v.uv1[1] == 0.0f);
+        }
+    }
 }
 
 /** A 3 by 2 indexed texture whose color i is (i, i + 1, i + 2) with the alpha of the GS. */
@@ -425,6 +438,7 @@ void the_levels_of_the_packs_are_written() {
 int main() {
     surfaces_and_uv2_are_fixed();
     uv1_comes_from_the_disc();
+    uv1_past_the_host_range_reads_as_zero();
     textures_decode_to_rgba();
     surfaces_split_where_they_must();
     a_light_scene_round_trips();
