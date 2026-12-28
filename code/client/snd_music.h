@@ -3,8 +3,8 @@
 // resampled from 44.1 kHz to the mix rate and played by the MoTech music transport. That keeps at
 // most one track current, fades on every change and loops the song at one exact frame.
 #pragma once
-#include "motech/music.h"
 #include "snd_public.h"
+#include "snd_ring.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -25,6 +25,11 @@
 #include <vector>
 
 #include "sys/sys_report.h"
+
+// The MoTech headers carry no linkage marker of their own.
+extern "C" {
+#include <motech/music.h>
+}
 
 namespace dfs::client {
 /** The mix is stereo. */

@@ -10,6 +10,7 @@
 #include <vector>
 
 using dfs::client::Music;
+using dfs::client::StereoLevel;
 
 namespace {
 /** The bytes of a test track: five ADPCM blocks a side, 140 source frames. */
@@ -20,7 +21,7 @@ constexpr uint64_t kLoop = 152;
 constexpr size_t kRamp = kAudioRateHz * MOTECH_MUSIC_DECLICK_MS / 1000;
 /** The sectors of the test disc: a steady quiet track, a steady loud one and one that moves. */
 constexpr uint32_t kQuiet = 1, kLoud = 2, kMoving = 3, kMissing = 4;
-constexpr int kQuietLevel = 1024, kLoudLevel = 2048;
+constexpr int kQuietLevel = 1024, kLoudLevel = 1792;
 
 /** A track whose block at index holds nibble(index) on the left and its negative on the right. */
 template <class Nibble> std::vector<uint8_t> track(Nibble &&nibble) {
