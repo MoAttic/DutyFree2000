@@ -309,21 +309,25 @@ void IsoReader::init() {
     walk(root_lba, root_sz, "", 0, visited);
 }
 
+std::vector<uint8_t> IsoReader::read_chd(uint32_t lba, uint32_t size, const char *truncated) {
+    std::vector<uint8_t> out;
+    out.reserve(size);
+    chd_->sectors(lba, size, [&](const char *block, unsigned count) {
+        out.insert(out.end(), reinterpret_cast<const uint8_t *>(block),
+                   reinterpret_cast<const uint8_t *>(block) + count);
+    });
+    if (out.size() != size) {
+        throw std::runtime_error(truncated);
+    }
+    return out;
+}
+
 std::vector<uint8_t> IsoReader::read_sector(uint32_t lba) {
     if (lba >= sectors_) {
         throw std::runtime_error("ISO sector exceeds image");
     }
     if (chd_) {
-        std::vector<uint8_t> buf;
-        buf.reserve(kIsoSectorBytes);
-        chd_->sectors(lba, kIsoSectorBytes, [&](const char *block, unsigned count) {
-            buf.insert(buf.end(), reinterpret_cast<const uint8_t *>(block),
-                       reinterpret_cast<const uint8_t *>(block) + count);
-        });
-        if (buf.size() != kIsoSectorBytes) {
-            throw std::runtime_error("Truncated ISO sector");
-        }
-        return buf;
+        return read_chd(lba, kIsoSectorBytes, "Truncated ISO sector");
     }
     std::vector<uint8_t> buf(kIsoSectorBytes);
     file_->seekg(
@@ -341,16 +345,7 @@ std::vector<uint8_t> IsoReader::read_extent(uint32_t lba, uint32_t size) {
         throw std::runtime_error("ISO extent exceeds image");
     }
     if (chd_) {
-        std::vector<uint8_t> out;
-        out.reserve(size);
-        chd_->sectors(lba, size, [&](const char *block, unsigned n) {
-            out.insert(out.end(), reinterpret_cast<const uint8_t *>(block),
-                       reinterpret_cast<const uint8_t *>(block) + n);
-        });
-        if (out.size() != size) {
-            throw std::runtime_error("Truncated ISO extent");
-        }
-        return out;
+        return read_chd(lba, size, "Truncated ISO extent");
     }
     std::vector<uint8_t> out(count * kIsoSectorBytes);
     for (uint64_t i = 0; i < count; ++i) {

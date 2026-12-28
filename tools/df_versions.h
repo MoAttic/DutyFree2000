@@ -90,6 +90,8 @@ class IsoReader {
     void init();
     /** Reads the user data of one sector. Throws when the sector is past the image. */
     std::vector<uint8_t> read_sector(uint32_t lba);
+    /** Reads a byte range of the CHD image. Throws the given message when the image ends early. */
+    std::vector<uint8_t> read_chd(uint32_t lba, uint32_t size, const char *truncated);
     /** Lists a directory extent and the directories below it into the file list. */
     void walk(uint32_t lba, uint32_t size, const std::string &prefix, int depth,
               std::vector<uint32_t> &visited);
