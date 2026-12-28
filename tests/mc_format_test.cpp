@@ -66,10 +66,12 @@ std::string load(const fs::path &p) {
     return bytes;
 }
 
+/** The last image whose pages count as checked. */
+std::string passed;
+
 // Independent parity checks use complementary masks for each column bit. A page that is the same as
 // in the last image that passed has passed already.
 void verify_ecc(const std::string &image) {
-    static std::string passed;
     assert(image.size() == 8650752);
     constexpr unsigned masks[] = {0x55, 0x33, 0x0f, 0xaa, 0xcc, 0xf0};
     for (size_t off = 0; off < image.size(); off += 528) {
@@ -133,13 +135,19 @@ void write_pattern(int fd) {
     assert(call(6) == count);
 }
 
+/** A new card has the whole layout, and the second slot has none until it is asked for. */
+void a_new_card() {
+    assert(mc_set_dir(cards.c_str()));
+    layout(load(cards / "mc0.ps2"));
+    assert(!fake_disk().has(cards / "mc1.ps2"));
+}
+
 /** Saves on two cards, with what a save costs and when it reaches the file. */
 void save_files() {
-    auto first = cards / "mc0.ps2", second = cards / "mc1.ps2";
+    auto first = cards / "mc0.ps2";
     assert(mc_set_dir(cards.c_str()));
-    auto initial = load(first);
-    layout(initial);
-    assert(!fake_disk().has(second));
+    // "a new card" checks every page of such a card, so only the pages a save changes are checked.
+    passed = load(first);
     assert(mc_set_slots(true, true));
     unsigned free = info(0);
     assert(free == 8000 && info(1) == free);
@@ -479,6 +487,7 @@ void card_folders() {
 int main(int argc, char **argv) {
     test_begin();
     CaseGroup group(argc, argv);
+    group.run("a new card", a_new_card);
     group.run("save files", save_files);
     group.run("move and remount", move_and_remount);
     group.run("delete all", delete_all);

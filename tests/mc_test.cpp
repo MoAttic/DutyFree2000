@@ -214,7 +214,7 @@ static void removal_and_format() {
     CHECK(call(1) == 0 && R(0x3090) == 1);
 }
 
-/** The second slot and ejected cards. */
+/** The second slot takes its own card. */
 static void two_slots() {
     uint8_t *ram = g_ram;
     W(S + 0x1c, 0x3000);
@@ -234,6 +234,13 @@ static void two_slots() {
     W(S + 0x10, 0x7600);
     name("/*");
     CHECK(call(0xd) == 0);
+}
+
+/** Ejected cards and the descriptors that name none. */
+static void ejected_cards() {
+    std::memset(g_ram + S, 0, 0x30);
+    W(S + 0x1c, 0x3000);
+    CHECK(mc_set_slots(true, true));
     CHECK(mc_set_slots(true, false));
     W(S, 0);
     W(S + 4, 1);
@@ -294,6 +301,7 @@ int main(int argc, char **argv) {
     run("file calls", file_calls);
     run("removal and format", removal_and_format);
     run("two slots", two_slots);
+    run("ejected cards", ejected_cards);
     run("failed mount", failed_mount);
     return test_finish();
 }
