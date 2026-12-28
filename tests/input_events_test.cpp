@@ -9,7 +9,6 @@
 #include <SDL3/SDL.h>
 #include <deque>
 #include <set>
-#include <shimmy/runtime.h>
 #include <string>
 #include <vector>
 
@@ -42,12 +41,6 @@ void audio_event(const SDL_Event &) {
 }
 } // namespace dfs::sys
 
-void shimmy_input_event(ShimmyInput *input, const SDL_Event *event) {
-    if (event->type == SDL_EVENT_MOUSE_MOTION) {
-        input->x = event->motion.x;
-        input->y = event->motion.y;
-    }
-}
 bool SDL_PollEvent(SDL_Event *event) {
     if (g_sdl.events.empty())
         return false;

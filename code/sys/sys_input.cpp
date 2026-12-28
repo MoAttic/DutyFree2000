@@ -5,7 +5,7 @@
 #include "sys_time.h"
 #ifdef TS_WITH_SDL
 #include <algorithm>
-#include <shimmy/runtime.h>
+#include <SDL3/SDL.h>
 #include <stdexcept>
 #include <vector>
 
@@ -17,7 +17,6 @@ constexpr int kMaxMaskButtons = 30;
 constexpr uint32_t kRumbleMs = 250;
 
 std::vector<SDL_Gamepad *> g_controllers;
-ShimmyInput g_input{};
 
 /** Finds the open gamepad at a one based index, or null when there is none. */
 SDL_Gamepad *controller(int index) {
@@ -128,7 +127,7 @@ bool translate_mouse(const SDL_Event &event, Event &out) {
     using enum EventType;
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION:
-        out = {Motion, 0, 0, int(g_input.x), int(g_input.y), event.motion.xrel, event.motion.yrel};
+        out = {Motion, 0, 0, int(event.motion.x), int(event.motion.y), event.motion.xrel, event.motion.yrel};
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -241,7 +240,6 @@ bool next_event(Event &out, bool wait) {
         }
         return wait;
     }
-    shimmy_input_event(&g_input, &event);
     audio_event(event);
     out = {};
     // An event no table knows stays EventType::Other.
