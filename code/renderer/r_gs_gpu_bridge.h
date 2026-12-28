@@ -126,8 +126,8 @@ struct FlatBox {
 /** The picture the 2D draws of a pass are placed in, in target pixels. */
 struct FlatFrame {
     float width = 0, height = 0;
-    float slack = 0;       /**< How far short of an edge still reaches it, one GS pixel. */
-    bool anchored = false; /**< Elements at the sides hold to their edge. */
+    float slack = 0;                /**< How far short of an edge still reaches it, one GS pixel. */
+    bool anchored = false;          /**< Elements at the sides hold to their edge. */
     float inset_x = 0, inset_y = 0; /**< How far elements at the edges move in, for a safe zone. */
 };
 

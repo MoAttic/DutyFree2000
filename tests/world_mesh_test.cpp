@@ -196,7 +196,8 @@ void dedup() {
     CHECK(submit_mesh(make_draw(a, kNoMaterial)) == 0);
     CHECK(submit_mesh(make_draw(99, mat)) == 0 && next_draw_id() == next);
     const uint64_t id = submit_mesh(make_draw(a, mat));
-    CHECK(id == next && draw(id) && draw(id)->kind == DrawKind::Mesh && draw(id)->meshes.front().mesh == a);
+    CHECK(id == next && draw(id) && draw(id)->kind == DrawKind::Mesh &&
+          draw(id)->meshes.front().mesh == a);
     registry_clear();
     CHECK(mesh_count() == 0 && mesh(a) == nullptr && draw(id) == nullptr);
 }

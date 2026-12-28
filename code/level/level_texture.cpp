@@ -79,8 +79,7 @@ std::vector<AlbedoTexture> read_albedo(std::span<const uint8_t> file) {
         if (!sized || (texture.flags & ~kAllFlags) != 0) {
             throw std::runtime_error("albedo file holds a texture that cannot be sampled");
         }
-        const auto texels =
-            take(rest, size_t{texture.width} * texture.height * qpm::kColorBytes);
+        const auto texels = take(rest, size_t{texture.width} * texture.height * qpm::kColorBytes);
         texture.rgba.assign(texels.begin(), texels.end());
         textures.push_back(std::move(texture));
     }

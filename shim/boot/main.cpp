@@ -10,8 +10,8 @@
 #include "df_elf.h"
 extern "C" {
 #include "g_math.h"
-#include "g_public.h"
 }
+#include "g_public.h"
 #include "iop/audio_disc.h"
 #include "iop/cd.h"
 #include "iop/mc.h"

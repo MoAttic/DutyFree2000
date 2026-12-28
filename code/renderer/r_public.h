@@ -138,7 +138,8 @@ struct RoomColor {
 /** Starts a tick of the guest and says whether the host draws the rooms of the level in play. */
 bool rooms_take();
 /** Takes the camera, as MeshDraw takes it, and the room colors of the view drawn next. */
-void rooms_view(const float (&view_projection)[sys::kMatrixFloats], std::span<const RoomColor> colors);
+void rooms_view(const float (&view_projection)[sys::kMatrixFloats],
+                std::span<const RoomColor> colors);
 /** The native draw of one pass of one room, zero for none. */
 uint64_t rooms_draw(uint32_t room, uint32_t pass);
 /** The callbacks the present loop needs from the program that owns the guest. */

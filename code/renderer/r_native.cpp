@@ -196,9 +196,8 @@ uint64_t submit_mesh(const MeshDraw &draw) {
 uint64_t submit_meshes(std::vector<MeshDraw> draws) {
     auto &r = registry();
     std::lock_guard guard(r.lock);
-    const bool valid = std::all_of(draws.begin(), draws.end(), [&r](const MeshDraw &draw) {
-        return draw_is_valid(r, draw);
-    });
+    const bool valid = std::all_of(draws.begin(), draws.end(),
+                                   [&r](const MeshDraw &draw) { return draw_is_valid(r, draw); });
     if (draws.empty() || !valid) {
         return 0;
     }

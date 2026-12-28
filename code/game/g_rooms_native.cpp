@@ -61,8 +61,7 @@ bool planes_of(const float *projection, GameRoomShot &shot) {
     const float scale = projection[kDepthScale], offset = projection[kDepthOffset];
     shot.near_plane = offset / (scale - 1.0f);
     shot.far_plane = offset / (scale + 1.0f);
-    return std::isfinite(shot.far_plane) && shot.near_plane > 0 &&
-           shot.far_plane > shot.near_plane;
+    return std::isfinite(shot.far_plane) && shot.near_plane > 0 && shot.far_plane > shot.near_plane;
 }
 
 /** Copies the combined matrix of the guest with its clip depth moved from -w..w to 0..w. */

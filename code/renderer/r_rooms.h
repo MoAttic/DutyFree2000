@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The world space draw path of Baked and Dynamic lighting, beside the screen space vertices of the
- *  GS path. It turns the light scene of a level into world space meshes, one for each room, pass and
- *  material, and submits those of one room as one native draw that the guest packet stream names.
- *  Baked draws the albedo times the lightmap and adds the live lights over it. Dynamic lights every
- *  vertex. Lamps that never change are worked out once, when the level is built. No shadow is cast
- *  and no fog is drawn. */
+ *  GS path. It turns the light scene of a level into world space meshes, one for each room, pass
+ * and material, and submits those of one room as one native draw that the guest packet stream
+ * names. Baked draws the albedo times the lightmap and adds the live lights over it. Dynamic lights
+ * every vertex. Lamps that never change are worked out once, when the level is built. No shadow is
+ * cast and no fog is drawn. */
 #pragma once
 #include "r_lighting.h"
 #include "r_native.h"
@@ -22,12 +22,12 @@ struct LiveLight {
 /** The surfaces of one room that share a pass, a texture and a lightmap. */
 struct RoomMesh {
     uint32_t room, pass;
-    MeshHandle mesh;                      /**< World positions with uv1 and uv2. */
-    MaterialHandle lit = kNoMaterial;     /**< The albedo times the lightmap, or none. */
-    MaterialHandle albedo = kNoMaterial;  /**< The albedo times the color of a vertex. */
-    MaterialHandle added = kNoMaterial;   /**< The albedo times a color, added over lit. */
-    std::vector<Rgb> fixed{};             /**< The lamps that the bake holds. */
-    std::vector<LiveLight> live{};        /**< The lights that stay live in every mode. */
+    MeshHandle mesh;                     /**< World positions with uv1 and uv2. */
+    MaterialHandle lit = kNoMaterial;    /**< The albedo times the lightmap, or none. */
+    MaterialHandle albedo = kNoMaterial; /**< The albedo times the color of a vertex. */
+    MaterialHandle added = kNoMaterial;  /**< The albedo times a color, added over lit. */
+    std::vector<Rgb> fixed{};            /**< The lamps that the bake holds. */
+    std::vector<LiveLight> live{};       /**< The lights that stay live in every mode. */
 };
 
 /** The geometry of one level. Its handles are dead after registry_clear. */
@@ -37,7 +37,7 @@ struct RoomWorld {
 
 /** How one view is drawn. */
 struct RoomFrame {
-    int mode = MOTECH_LIGHT_BACKEND_BAKED; /**< Baked or Dynamic. */
+    int mode = MOTECH_LIGHT_BACKEND_BAKED;          /**< Baked or Dynamic. */
     float view_projection[sys::kMatrixFloats] = {}; /**< As MeshDraw takes it. */
     std::vector<RoomScale> rooms; /**< The animated color of each room. A room not named is full. */
 };
@@ -54,8 +54,8 @@ uint64_t submit_room(const RoomWorld &world, const RoomFrame &frame, uint32_t ro
 class RoomPath {
   public:
     /** Starts a tick: frees the draws of three ticks ago and says whether the host draws the rooms
-     *  of this level under this choice. The level is read when it or the choice changes. why is set to
-     *  the reason once, when a level cannot be drawn, and is empty otherwise. */
+     *  of this level under this choice. The level is read when it or the choice changes. why is set
+     * to the reason once, when a level cannot be drawn, and is empty otherwise. */
     bool take(const LightChoice &choice, uint32_t level, const LightFiles &files, std::string &why);
     /** Takes the camera and the room colors of the view that is drawn next. */
     void view(std::span<const float, sys::kMatrixFloats> view_projection,

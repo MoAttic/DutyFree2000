@@ -35,10 +35,10 @@ const MoTechLightVertex kSquare[] = {{{-1, -1, 0.5f}, {0, 0, 1}, {0, 0}, {0, 0}}
                                      {{1, 1, 0.5f}, {0, 0, 1}, {1, 1}, {1, 1}},
                                      {{-1, 1, 0.5f}, {0, 0, 1}, {0, 1}, {0, 1}}};
 const uint32_t kIndices[] = {0, 1, 2, 0, 2, 3};
-const MoTechLightSurface kOpaque{
-    kRoom, 0, kTexture, MOTECH_SURFACE_DEFAULT, 4, 6, kSquare, kIndices};
-const MoTechLightSurface kGlass{
-    kRoom, 0, kTexture, MOTECH_SURFACE_RECEIVE_SHADOW, 4, 6, kSquare, kIndices};
+const MoTechLightSurface kOpaque{kRoom, 0, kTexture, MOTECH_SURFACE_DEFAULT,
+                                 4,     6, kSquare,  kIndices};
+const MoTechLightSurface kGlass{kRoom, 0, kTexture, MOTECH_SURFACE_RECEIVE_SHADOW,
+                                4,     6, kSquare,  kIndices};
 
 /** A light from +z that gives a facing surface `level` of irradiance. */
 MoTechLight sun(float level) {

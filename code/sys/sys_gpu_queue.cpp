@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "sys_oled_care.h"
 #include "sys_backdrop.h"
 #include "sys_gpu.h"
+#include "sys_oled_care.h"
 #include "sys_presenter.h"
 #include "sys_report.h"
 #include <algorithm>

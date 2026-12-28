@@ -252,8 +252,7 @@ void emit_polygon(const ClipVertex *poly, int n, const PolygonFrame &frame,
         for (const ClipVertex *c : tri) {
             const VertexSpec spec{map.ax * c->p[0] + map.bx * c->p[kLast],
                                   map.ay * c->p[1] + map.by * c->p[kLast],
-                                  frame.depth.w_share * c->p[kLast] +
-                                      frame.depth.z_share * c->p[2],
+                                  frame.depth.w_share * c->p[kLast] + frame.depth.z_share * c->p[2],
                                   c->p[kLast],
                                   c->u,
                                   c->v,
@@ -300,8 +299,8 @@ void append_quad(const Quad &q, const QuadFrame &f, std::vector<MoTechGpuVertex>
     const float iw = tex ? 1.0f / float(tex->width) : 0.0f;
     const float ih = tex ? 1.0f / float(tex->height) : 0.0f;
     auto at = [&](float x, float y, float u, float v) {
-        const VertexSpec spec{x * f.scale, y * f.scale, 1.0f,    1.0f, u * iw,
-                              v * ih,      q.color,     0.0f,    0.0f};
+        const VertexSpec spec{x * f.scale, y * f.scale, 1.0f, 1.0f, u * iw,
+                              v * ih,      q.color,     0.0f, 0.0f};
         return make_vertex(spec, f.units);
     };
     const MoTechGpuVertex tl = at(lo_x, lo_y, u0, v0), tr = at(hi_x, lo_y, u1, v0);
@@ -315,8 +314,7 @@ void Bridge::native_quads(TargetRec &rec, const NativeJob &job, const NativeDraw
     const GsTarget &gt = job.target;
     const MaterialDef &material = job.material;
     const Texture *tex = job.samplers.texture ? texture(material.texture) : nullptr;
-    const QuadFrame frame{nd, gt, tex, scale_.factor(),
-                          units_for(tex != nullptr, material.blend)};
+    const QuadFrame frame{nd, gt, tex, scale_.factor(), units_for(tex != nullptr, material.blend)};
     vertices_.clear();
     vertices_.reserve(nd.quads.size() * kQuadVertices);
     for (const Quad &q : nd.quads) {

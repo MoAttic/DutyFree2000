@@ -107,8 +107,7 @@ void fill_guest(const Edition &edition) {
                                       {-1, 0, 0, 100, 100},
                                       {24, 639, 0, 640, 100}};
     for (uint32_t room = 1; room <= kRooms; ++room) {
-        std::memcpy(g_ram.data() + kViews + room * kRoomViewBytes, views[room - 1],
-                    kRoomViewBytes);
+        std::memcpy(g_ram.data() + kViews + room * kRoomViewBytes, views[room - 1], kRoomViewBytes);
         put(kLights + room * kRoomLightBytes + kRoomLightCur, 0xFFFFFFFFu);
     }
     put(kLights + 2 * kRoomLightBytes + kRoomLightCur, 0xFF330000u);
@@ -136,7 +135,8 @@ void check_shot(const GameRoomShot &shot) {
     assert(near(z, kFar) && near(w, kFar));
     assert((shot.rooms == std::vector<uint32_t>{1, 5}));
     assert(shot.lights.size() == kRooms);
-    assert(shot.lights[0].room == 1 && shot.lights[0].scale[0] == 1 && shot.lights[0].scale[2] == 1);
+    assert(shot.lights[0].room == 1 && shot.lights[0].scale[0] == 1 &&
+           shot.lights[0].scale[2] == 1);
     assert(shot.lights[1].room == 2 && shot.lights[1].scale[0] == 1);
     assert(near(shot.lights[1].scale[1], 0.2f) && shot.lights[1].scale[2] == 0);
 }
@@ -222,8 +222,8 @@ void the_host_room_goes_into_the_draw_list() {
     assert(get(g_edition->dballoc) == kPacketBytes);
     assert(get(g_edition->gfxtag) == kTags + 16);
     assert(get(kTags) == (3u | 0x30u << 24) && get(kTags + 4) == kPackets);
-    const uint32_t expected[] = {0x6c028000, 0x8001,     0x10000000, 0xE, 0, 2, 1, 0x7e, 0,
-                                 0x140007fc, 0x11000000, 0};
+    const uint32_t expected[] = {0x6c028000, 0x8001, 0x10000000, 0xE,        0,          2,
+                                 1,          0x7e,   0,          0x140007fc, 0x11000000, 0};
     assert(std::memcmp(g_ram.data() + kPackets, expected, sizeof expected) == 0);
     // A room the host draws nothing of, and the prop lists past the rooms of the level, add none.
     tick_drawing(2, 0);

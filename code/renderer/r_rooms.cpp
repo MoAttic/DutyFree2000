@@ -95,7 +95,8 @@ using MeshKey = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>;
 bool gather(const LightLevel &level, const MoTechLightSurface &source,
             std::map<MeshKey, Gathered> &meshes) {
     const MoTechLightBinding *binding =
-        level.bake ? motech_light_bake_find(level.bake.get(), source.room, source.surface) : nullptr;
+        level.bake ? motech_light_bake_find(level.bake.get(), source.room, source.surface)
+                   : nullptr;
     const uint32_t pass =
         (source.flags & MOTECH_SURFACE_CAST_SHADOW) != 0 ? kOpaquePass : kTranslucentPass;
     Gathered &mesh =
@@ -152,7 +153,8 @@ std::vector<TextureHandle> register_lightmaps(const LightLevel &level) {
 bool add_mesh(const MeshKey &key, const Gathered &vertices, const LevelTextures &textures,
               RoomWorld &world) {
     const auto &[room, pass, material, image] = key;
-    const Albedo albedo = material == df::level::kNoMaterial ? Albedo{} : textures.albedos.at(material);
+    const Albedo albedo =
+        material == df::level::kNoMaterial ? Albedo{} : textures.albedos.at(material);
     const Blend blend = pass == kOpaquePass ? Blend::Opaque : Blend::Alpha;
     RoomMesh mesh{room, pass, register_mesh(vertices.vertices, vertices.indices)};
     mesh.albedo = room_material(albedo, blend, pass, kNoTexture);
@@ -208,7 +210,8 @@ void light_mesh(const MoTechLightScene &scene, const Gathered &gathered, RoomMes
 }
 
 /** The colors of the live lights of a mesh in the room colors of this frame. */
-std::vector<Rgb> live_colors(const RoomMesh &mesh, const RoomFrame &frame, std::vector<Rgb> colors) {
+std::vector<Rgb> live_colors(const RoomMesh &mesh, const RoomFrame &frame,
+                             std::vector<Rgb> colors) {
     for (const LiveLight &light : mesh.live) {
         const auto room = std::find_if(frame.rooms.begin(), frame.rooms.end(),
                                        [&light](const auto &r) { return r.room == light.group; });

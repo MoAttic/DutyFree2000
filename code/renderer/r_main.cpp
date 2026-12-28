@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "sys/sys_backdrop.h"
 #include "client/in_public.h"
 #include "r_gs_gpu.h"
 #include "r_lighting.h"
-#include "r_rooms.h"
 #include "r_public.h"
+#include "r_rooms.h"
 #include "r_ui.h"
+#include "sys/sys_backdrop.h"
 #include "sys/sys_display_modes.h"
 #include "sys/sys_frame.h"
 #include "sys/sys_interp.h"
@@ -706,7 +706,8 @@ bool rooms_take() {
     return taken;
 }
 
-void rooms_view(const float (&view_projection)[sys::kMatrixFloats], std::span<const RoomColor> colors) {
+void rooms_view(const float (&view_projection)[sys::kMatrixFloats],
+                std::span<const RoomColor> colors) {
     std::vector<RoomScale> rooms;
     rooms.reserve(colors.size());
     for (const RoomColor &color : colors) {
