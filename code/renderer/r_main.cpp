@@ -19,6 +19,7 @@
 #include <functional>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace dfs::renderer {
@@ -116,8 +117,9 @@ bool works_everywhere(int TsOptions::*member) {
 /** Tells whether an option belongs to a setting that both host kinds share. */
 bool is_shared_option(const OptionsField &field, const TsOptions &next, int version) {
     const auto member = field.member;
-    const bool audio_page = field.page == Page::Sound || field.page == Page::Players;
-    const bool shared_page = audio_page || field.page == Page::Gamepad || field.page == Page::Mouse;
+    const bool pad_page = field.page == Page::Gamepad || field.page == Page::Sticks;
+    const bool mouse_page = field.page == Page::Mouse || field.page == Page::Motion;
+    const bool shared_page = field.page == Page::Players || pad_page || mouse_page;
     const bool cards = member == &TsOptions::memory_card_1 || member == &TsOptions::memory_card_2;
     const bool play = member == &TsOptions::walk_mode || member == &TsOptions::fps ||
                       member == &TsOptions::cursor;
@@ -274,7 +276,7 @@ void shape_picture(const Session &s, sys::Size output, const TsOptions &options)
 struct OverlayView {
     sys::Size design;
     MoTechPromptFamily family;
-    std::optional<MoTechPointerPoint> cursor;
+    std::optional<DrawnCursor> cursor;
 };
 
 #ifdef TS_WITH_SDL
@@ -377,9 +379,9 @@ void host_gameplay_input(Session &, const sys::NativeInput &) {}
 /** Picks the overlay design for the window, which covers the whole output, with the mouse cursor
  *  while a menu shows. */
 OverlayView host_overlay_view(const Session &, sys::Size, sys::Size output, OptionsMenu *menu) {
-    std::optional<MoTechPointerPoint> cursor;
+    std::optional<DrawnCursor> cursor;
     if (menu && menu->open()) {
-        cursor = ui::cursor(menu_layout(menu->boxed(), menu->selected(), output.w, output.h));
+        cursor = ui::cursor(menu_layout(menu->part(), menu->selected(), output.w, output.h));
     }
     return {output, ui::family(), cursor};
 }
@@ -439,8 +441,6 @@ void host_menu_step(Session &s, OptionsContext, const sys::NativeInput &input) {
     pad.prev_ly = input.axes[kLeftStickY];
     if (key != OptionsKey::None)
         s.menu->step(key);
-    if (s.menu->take_quit())
-        std::exit(0);
 }
 
 /** Holds the menu to one guest field per frame. */
@@ -500,6 +500,15 @@ std::string apply_lighting(const Session &s, const TsOptions &next, const TsOpti
                             light_files(site->folder), site->networked);
 }
 
+/** Holds a change of the cursor style against the pictures there are. */
+std::string apply_cursor(const TsOptions &next, const TsOptions &previous) {
+    const bool same = next.cursor == previous.cursor;
+    if (same || next.cursor == kCursorNone || sys::menu_cursor(next.cursor) != nullptr) {
+        return {};
+    }
+    return "Cursor " + std::to_string(next.cursor + 1) + " has no pictures yet";
+}
+
 /** Mounts the memory cards a change asks for and returns the error text when a slot will not open.
  * The next present takes the Render Scale over. */
 std::string apply_shared_options(const Session &s, const TsOptions &next,
@@ -533,6 +542,9 @@ std::string apply_options(const TsOptions &next, const TsOptions &previous) {
     if (auto error = apply_lighting(s, next, previous); !error.empty()) {
         return error;
     }
+    if (auto error = apply_cursor(next, previous); !error.empty()) {
+        return error;
+    }
     if (auto error = host_apply_display(s, next, previous); !error.empty()) {
         return error;
     }
@@ -562,6 +574,7 @@ void init_options(Session &s) {
                                              AudioHost{&sys::audio_output(), sys::audio_opened()},
                                              apply_options, restore_options);
     s.menu = std::make_unique<OptionsMenu>(*s.store);
+    s.menu->play = s.host.menu_sound;
     TsOptions defaults;
     defaults.base_version = s.host.version;
     // The run already drew from its seed, so the reload must not pass through another one.

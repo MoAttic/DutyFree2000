@@ -4,6 +4,7 @@
 #include "client/snd_public.h"
 #include "fakes/fake_disk.h"
 #include "iop/pad.h"
+#include "menu_art_fake.h"
 #include "sys/sys_controls.h"
 #include "sys/sys_disk.h"
 #include "sys/sys_display_modes.h"
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <utility>
 
 namespace fs = std::filesystem;
 using dfs::test::fake_disk;
@@ -65,55 +67,82 @@ static void enter(OptionsMenu &menu, size_t row) {
     menu.step(OptionsKey::Confirm);
 }
 
-// Main menu and pause show one title, the same rows and the same pages.
+/** Opens a page from the first tab: flips to a tab and enters one of its rows. */
+static void visit(OptionsMenu &menu, size_t tab, size_t row) {
+    for (size_t at = 0; at < tab; ++at)
+        menu.step(OptionsKey::Right);
+    enter(menu, row);
+}
+
+static std::vector<std::string> labels_of(OptionsMenu &menu) {
+    std::vector<std::string> labels;
+    for (const auto &row : menu.rows())
+        labels.push_back(row.label);
+    return labels;
+}
+
+using Labels = std::vector<std::string>;
+
+// Main menu and pause show the same tabs with the same pages, and none of them quits the game.
 static void one_options_ui() {
     Fake settings;
     OptionsMenu menu(settings);
-    std::vector<std::string> seen[2];
-    int at = 0;
+    const std::vector<std::pair<std::string, Labels>> tabs = {
+        {"VIDEO", {"Display...", "Graphics...", "HUD..."}},
+        {"SOUND", {"Volume...", "Output..."}},
+        {"CONTROLS",
+         {"Players...", "Ports...", "Gamepad...", "Sticks...", "Mouse...", "Mouse motion...",
+          "Keyboard...", "Buttons..."}},
+        {"GAME", {"Edition...", "Memory cards...", "Bodies..."}},
+        {"CHEATS", {"Cheats..."}}};
     for (auto context : {OptionsContext::Main, OptionsContext::Pause}) {
         menu.open(context);
-        assert(menu.context() == context && menu.title() == "Options");
-        for (const auto &row : menu.rows())
-            seen[at].push_back(row.label);
-        ++at;
+        for (const auto &[name, pages] : tabs) {
+            assert(menu.title() == name && menu.part() == MenuPart::Tab);
+            assert(labels_of(menu) == pages);
+            menu.step(OptionsKey::Right);
+        }
+        assert(menu.context() == context && menu.title() == "VIDEO");
+        menu.step(OptionsKey::Left);
+        assert(menu.title() == "CHEATS");
         menu.close();
     }
-    const std::vector<std::string> root = {"Video...", "Sound...",  "Controls...",
-                                           "Game...",  "Cheats...", "Quit game"};
-    assert(seen[0] == root && seen[1] == root);
     settings.value.diag_developer = 1;
     menu.open(OptionsContext::Main);
-    assert(menu.rows().size() == 7 && menu.rows()[5].label == "Developer...");
+    menu.step(OptionsKey::Left);
+    assert(menu.title() == "DEVELOPER");
+    assert((labels_of(menu) == Labels{"Runtime...", "Capture...", "Logs..."}));
 }
 
-// Twelve pages hold every setting once, and no row only goes back.
-static void twelve_pages() {
+// Every setting has one page, no page is longer than a 4:3 screen, and nothing quits the game or
+// only goes back.
+static void every_page_fits() {
     Fake settings;
     settings.value.diag_developer = 1;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
-    auto visit = [&](size_t row, const char *title, size_t rows) {
-        enter(menu, row);
-        assert(menu.title() == title && menu.rows().size() == rows);
-        for (const auto &one : menu.rows())
-            assert(one.label != "Go Back");
-        menu.step(OptionsKey::Back);
-        assert(menu.selected() == row);
-    };
-    visit(0, "Video", 18);
-    visit(1, "Sound", 11);
-    visit(3, "Game", 9);
-    visit(4, "Cheats", 2);
-    visit(5, "Developer", 15);
-    enter(menu, 2);
-    assert(menu.title() == "Controls" && menu.rows().size() == 5);
-    visit(0, "Players", 12);
-    visit(1, "Gamepad", 10);
-    visit(2, "Mouse", 7);
-    visit(3, "Keyboard", 3);
-    visit(4, "Buttons", 9);
-    menu.step(OptionsKey::Back);
+    size_t pages = 0, rows = 0;
+    for (int tab = 0; tab < 6; ++tab) {
+        const size_t links = menu.rows().size();
+        for (size_t row = 0; row < links; ++row, ++pages) {
+            enter(menu, row);
+            const auto shown = menu.rows();
+            assert(menu.part() == MenuPart::Page && !shown.empty());
+            for (const auto &one : shown)
+                assert(one.label != "Go Back" && one.label.find("Quit") == std::string::npos);
+            for (const size_t at : {size_t{0}, shown.size() - 1}) {
+                const auto layout = menu_layout(MenuPart::Page, at, 640, 480, false);
+                assert(layout.place(shown).size() == shown.size());
+            }
+            rows += shown.size();
+            menu.step(OptionsKey::Back);
+            assert(menu.part() == MenuPart::Tab && menu.selected() == row);
+        }
+        assert(menu_layout(MenuPart::Tab, 0, 640, 480, false).place(menu.rows()).size() == links);
+        menu.step(OptionsKey::Right);
+    }
+    // The field table, the 11 rows of the audio table and 24 rows that are in neither.
+    assert(pages == 20 && rows == options_fields().size() + 11 + 24);
     menu.step(OptionsKey::Back);
     assert(!menu.open() && settings.requests == 0);
 }
@@ -136,32 +165,110 @@ static void changes_apply_at_once() {
     assert(menu.error() == "Picture refused" && menu.help() == "Picture refused" && !menu.boxed());
     settings.refuse.clear();
     menu.step(OptionsKey::Back);
-    assert(menu.title() == "Options" && menu.error().empty());
+    assert(menu.part() == MenuPart::Tab && menu.error().empty());
     menu.step(OptionsKey::Back);
     assert(!menu.open() && settings.value.brightness == 95);
 }
 
-// The Sound page lists the audio table in the order of the game, and each change is live.
-static void sound_page() {
+/** Runs one press and gives the sounds it played. */
+static std::vector<int> heard(OptionsMenu &menu, OptionsKey key) {
+    std::vector<int> out;
+    menu.play = [&out](MenuCue cue) { out.push_back(static_cast<int>(cue)); };
+    menu.step(key);
+    menu.play = nullptr;
+    return out;
+}
+
+using Sounds = std::vector<int>;
+
+// Every press plays the one sound the game has for it, also when it repeats.
+static void presses_are_heard() {
+    const Sounds move{140}, change{141}, back{142}, none{};
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Pause);
+    for (int i = 0; i < 10; ++i)
+        assert(heard(menu, OptionsKey::Right) == move &&
+               heard(menu, OptionsKey::Down) == (menu.rows().size() > 1 ? move : none));
+    assert(menu.title() == "VIDEO");
+    menu.focus(1);
+    assert(heard(menu, OptionsKey::Confirm) == move && menu.page() == Page::Graphics);
+    assert(heard(menu, OptionsKey::Down) == move && heard(menu, OptionsKey::Right) == change);
+    settings.refuse = "No";
+    assert(heard(menu, OptionsKey::Right) == back);
+    settings.refuse.clear();
+    // The question opens in silence, and either answer plays the sound of the cursor.
+    menu.focus(6);
+    assert(heard(menu, OptionsKey::Left) == none && heard(menu, OptionsKey::Confirm) == none);
+    assert(menu.boxed() && heard(menu, OptionsKey::Down) == move);
+    assert(heard(menu, OptionsKey::Confirm) == move && !menu.boxed());
+    menu.step(OptionsKey::Confirm);
+    assert(heard(menu, OptionsKey::Back) == move && !menu.boxed());
+    assert(heard(menu, OptionsKey::Back) == back && menu.part() == MenuPart::Tab);
+    // A locked row sounds like going back.
+    menu.step(OptionsKey::Right);
+    menu.step(OptionsKey::Right);
+    menu.step(OptionsKey::Confirm);
+    assert(menu.page() == Page::Players && heard(menu, OptionsKey::Confirm) == back);
+    assert(heard(menu, OptionsKey::Left) == back);
+    menu.step(OptionsKey::Back);
+    // A binding: the wait, the input, the clearing and a wait that is given up.
+    enter(menu, 7);
+    menu.focus(3);
+    assert(heard(menu, OptionsKey::Confirm) == move && menu.capturing());
+    Sounds caught;
+    menu.play = [&caught](MenuCue cue) { caught.push_back(static_cast<int>(cue)); };
+    menu.capture(binding::mouse + 2);
+    assert(caught == change);
+    menu.focus(4);
+    assert(heard(menu, OptionsKey::Confirm) == move);
+    menu.focus(3);
+    menu.step(OptionsKey::Confirm);
+    assert(heard(menu, OptionsKey::Down) == none && heard(menu, OptionsKey::Back) == back);
+    menu.step(OptionsKey::Back);
+    // The game plays its own sound for the menu that closes.
+    assert(heard(menu, OptionsKey::Back) == none && !menu.open());
+}
+
+// A value with no room beside its label is cut, and the help line shows it whole.
+static void long_values_show_in_the_help() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    const std::string pad(40, 'W');
+    menu.devices({pad});
+    menu.open(OptionsContext::Main);
+    visit(menu, 2, 0);
+    menu.focus(0);
+    assert(menu.help().empty());
+    settings.value.automatic = 0;
+    settings.value.devices = {0, -1, -1, -1};
+    menu.focus(1);
+    assert(menu.rows()[1].enabled && menu.help() == pad);
+}
+
+/** The rows of the page in focus as label and value. */
+static std::vector<std::pair<std::string, std::string>> shown_on(OptionsMenu &menu) {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto &row : menu.rows())
+        out.emplace_back(row.label, row.value);
+    return out;
+}
+
+// The two pages of the Sound tab list the audio table, and each change is live.
+static void sound_pages() {
     fake_output() = FakeOutput{};
     Fake settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
-    enter(menu, 1);
-    const std::vector<std::string> labels = {
-        "Music",         "Music volume",       "Sound",         "Sound volume",
-        "Voice volume",  "Master volume",      "Output device", "Speakers",
-        "Spatial audio", "Mute in background", "Buffer"};
-    std::vector<std::string> shown, values;
-    for (const auto &row : menu.rows()) {
-        shown.push_back(row.label);
-        values.push_back(row.value);
-    }
-    assert(shown == labels);
-    assert((values == std::vector<std::string>{"On", "100", "On", "100", "100", "100", "default",
-                                               "Auto", "Off", "Off", "Balanced"}));
+    visit(menu, 1, 0);
+    using Rows = std::vector<std::pair<std::string, std::string>>;
+    assert((shown_on(menu) == Rows{{"Music", "On"},
+                                   {"Music volume", "100"},
+                                   {"Sound", "On"},
+                                   {"Sound volume", "100"},
+                                   {"Voice volume", "100"}}));
     // Speech is mixed with the effects, so its row says why.
-    for (size_t row = 0; row < labels.size(); ++row) {
+    for (size_t row = 0; row < 5; ++row) {
         const auto entry = menu.rows()[row];
         assert(entry.enabled == (row != 4) && entry.enabled == entry.why.empty());
     }
@@ -169,15 +276,6 @@ static void sound_page() {
     assert(menu.help() == "Speech is mixed with effects. Use Sound volume");
     menu.step(OptionsKey::Left);
     assert(settings.audio_changes == 0);
-    // Spatial audio reaches the output at once, on and off.
-    menu.focus(8);
-    menu.step(OptionsKey::Confirm);
-    assert(menu.rows()[8].value == "On" && fake_output().config.spatial);
-    menu.step(OptionsKey::Confirm);
-    assert(menu.rows()[8].value == "Off" && !fake_output().config.spatial);
-    menu.focus(5);
-    menu.step(OptionsKey::Left);
-    assert(menu.rows()[5].value == "95" && menu.rows()[5].level == 95);
     // A switch that is off keeps its volume and disables its row.
     for (const size_t entry : {size_t{0}, size_t{2}}) {
         menu.focus(entry);
@@ -187,20 +285,36 @@ static void sound_page() {
         menu.step(OptionsKey::Confirm);
         assert(menu.rows()[entry].value == "On" && menu.rows()[entry + 1].enabled);
     }
-    menu.focus(6);
+    menu.step(OptionsKey::Back);
+    enter(menu, 1);
+    assert((shown_on(menu) == Rows{{"Master volume", "100"},
+                                   {"Output device", "default"},
+                                   {"Speakers", "Auto"},
+                                   {"Spatial audio", "Off"},
+                                   {"Mute in background", "Off"},
+                                   {"Buffer", "Balanced"}}));
+    menu.step(OptionsKey::Left);
+    assert(menu.rows()[0].value == "95" && menu.rows()[0].level == 95);
+    menu.focus(1);
     menu.step(OptionsKey::Right);
-    assert(menu.rows()[6].value == "Speakers" && fake_output().device == "Speakers");
-    menu.focus(10);
+    assert(menu.rows()[1].value == "Speakers" && fake_output().device == "Speakers");
+    // Spatial audio reaches the output at once, on and off.
+    menu.focus(3);
+    menu.step(OptionsKey::Confirm);
+    assert(menu.rows()[3].value == "On" && fake_output().config.spatial);
+    menu.step(OptionsKey::Confirm);
+    assert(menu.rows()[3].value == "Off" && !fake_output().config.spatial);
+    menu.focus(5);
     menu.step(OptionsKey::Right);
-    assert(menu.rows()[10].value == "Safe");
+    assert(menu.rows()[5].value == "Safe");
     assert(fake_output().config.latency == MOTECH_AUDIO_LATENCY_SAFE);
     // A refused change keeps the old value and says why.
     fake_output().refuse = MOTECH_ERR_IO;
     menu.step(OptionsKey::Left);
-    assert(menu.rows()[10].value == "Safe" && menu.help().starts_with("Buffer cannot change: "));
+    assert(menu.rows()[5].value == "Safe" && menu.help().starts_with("Buffer cannot change: "));
     fake_output().refuse = MOTECH_OK;
     // Mute in background follows the focus.
-    menu.focus(9);
+    menu.focus(4);
     menu.step(OptionsKey::Confirm);
     assert(!fake_output().muted);
     settings.focus_audio(false);
@@ -209,7 +323,7 @@ static void sound_page() {
     assert(!fake_output().muted);
     // One device leaves nothing to choose.
     fake_output().devices = {"default"};
-    assert(!menu.rows()[6].enabled && menu.rows()[6].why == "There is nothing else to choose");
+    assert(!menu.rows()[1].enabled && menu.rows()[1].why == "There is nothing else to choose");
     fake_output() = FakeOutput{};
 }
 
@@ -236,7 +350,7 @@ static void picture_is_kept_or_restored() {
             assert(menu.question() == "Keep this picture? 1");
             menu.advance(0.6);
         }
-        assert(!menu.boxed() && settings.value.resolution == 0 && menu.title() == "Video");
+        assert(!menu.boxed() && settings.value.resolution == 0 && menu.page() == Page::Display);
     }
     menu.focus(1);
     menu.step(OptionsKey::Right);
@@ -250,27 +364,23 @@ static void picture_is_kept_or_restored() {
     assert(settings.value.resolution == small);
 }
 
-// Quit and Reset ask in a zoombox whose default is No, in the main menu and in a match.
-static void questions_default_to_no() {
+// Reset asks in a zoombox whose default is No, in the main menu and in a match.
+static void reset_defaults_to_no() {
     for (auto context : {OptionsContext::Main, OptionsContext::Pause}) {
         Fake settings;
         assert(settings.table.nudge(MOTECH_CVAR_S_VOLUME, -1).empty() && settings.shown(5) == "95");
         OptionsMenu menu(settings);
         menu.open(context);
-        enter(menu, 5);
-        assert(menu.box() == OptionsBox::Quit && menu.question() == "Quit game?");
-        menu.step(OptionsKey::Confirm);
-        assert(!menu.boxed() && !menu.take_quit() && menu.selected() == 5);
-        enter(menu, 5);
-        menu.step(OptionsKey::Down);
-        menu.step(OptionsKey::Confirm);
-        assert(menu.take_quit() && !menu.take_quit());
-        enter(menu, 0);
-        enter(menu, 17);
+        enter(menu, 1);
+        enter(menu, 6);
         assert(menu.box() == OptionsBox::Reset && menu.question() == "Reset to PS2 fidelity?");
+        assert(menu.part() == MenuPart::Box && menu.page_part() == MenuPart::Page);
+        menu.step(OptionsKey::Confirm);
+        assert(!menu.boxed() && menu.selected() == 6);
+        menu.step(OptionsKey::Confirm);
         menu.step(OptionsKey::Back);
         assert(settings.requests == 0 && settings.shown(5) == "95");
-        enter(menu, 17);
+        enter(menu, 6);
         enter(menu, 1);
         assert(!menu.boxed() && settings.shown(5) == "100");
         assert(settings.value.render_scale == dfs::sys::kRenderScaleNativePercent);
@@ -282,14 +392,13 @@ static void match_locks_the_players() {
     Fake settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Pause);
-    enter(menu, 2);
-    enter(menu, 0);
+    visit(menu, 2, 0);
     for (const auto &row : menu.rows())
         assert(!row.enabled && !row.why.empty());
     assert(menu.help() == "Change this from the main menu");
     menu.step(OptionsKey::Right);
     menu.step(OptionsKey::Confirm);
-    assert(settings.requests == 0 && menu.title() == "Players");
+    assert(settings.requests == 0 && menu.page() == Page::Players);
 }
 
 // Page changes finish within 0.05 s and a zoombox within a sixth of a second at every refresh
@@ -314,10 +423,15 @@ static void motion_is_short_at_every_rate() {
         assert(std::abs(menu.shown() - (1.0f - child)) < 0.001f);
         menu.advance(0.05);
         assert(menu.shown() == 1.0f);
-        menu.focus(0);
+        // A tab that flips in starts at nothing, and the menu around it stays.
+        menu.step(OptionsKey::Right);
+        assert(menu.shown() == 0.0f && menu.opened() == 1.0f);
         menu.advance(0.05);
-        assert(std::abs(menu.band()) < 0.001f);
-        enter(menu, 5);
+        assert(menu.shown() == 1.0f);
+        menu.step(OptionsKey::Left);
+        enter(menu, 1);
+        menu.advance(0.05);
+        enter(menu, 6);
         assert(menu.grown() == 0.0f);
         menu.advance(kOptionsBoxSeconds / 2);
         assert(menu.grown() > 0.4f && menu.grown() < 0.6f);
@@ -343,7 +457,8 @@ static void menu_and_box_exit() {
     assert(menu.open() && std::abs(menu.opened() - leaving) < 0.001f);
     menu.advance(0.05);
     assert(menu.opened() == 1.0f);
-    enter(menu, 5);
+    enter(menu, 1);
+    enter(menu, 6);
     menu.advance(kOptionsBoxSeconds);
     menu.step(OptionsKey::Back);
     assert(!menu.boxed() && menu.grown() == 1.0f);
@@ -379,14 +494,16 @@ static void fast_presses_lose_nothing() {
     Fake settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
+    menu.step(OptionsKey::Right);
+    menu.step(OptionsKey::Right);
     for (int turn = 0; turn < 4; ++turn) {
-        for (size_t row = 0; row < 5; ++row) {
+        for (size_t row = 0; row < 8; ++row) {
             enter(menu, row);
-            assert(menu.title() != "Options");
+            assert(menu.part() == MenuPart::Page);
             menu.step(OptionsKey::Back);
         }
     }
-    assert(menu.open() && menu.title() == "Options");
+    assert(menu.open() && menu.title() == "CONTROLS");
 }
 
 // The Render Scale starts at the height of the window, goes up without an end and stops at both
@@ -449,6 +566,7 @@ static void mobile_display_checks() {
         OptionsMenu menu(settings, platform);
         assert(menu.platform() == platform);
         menu.open(OptionsContext::Main);
+        assert(menu.selected() == 0);
         menu.step(OptionsKey::Confirm);
         return menu.rows();
     };
@@ -610,21 +728,36 @@ static void fancy_rows() {
     Fake settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
-    enter(menu, 3);
-    assert(menu.rows()[7].label == "Ragdolls" && menu.rows()[7].value == "On");
-    assert(menu.rows()[8].label == "Corpse fade" && menu.rows()[8].value == "600 s");
+    visit(menu, 3, 2);
+    assert(menu.rows()[0].label == "Ragdolls" && menu.rows()[0].value == "On");
+    assert(menu.rows()[1].label == "Corpse fade" && menu.rows()[1].value == "600 s");
     settings.value.corpse_fade = kCorpseNeverFades;
-    assert(menu.rows()[8].value == "Never");
-    menu.focus(8);
+    assert(menu.rows()[1].value == "Never");
+    menu.focus(1);
     menu.step(OptionsKey::Right);
-    assert(settings.value.corpse_fade == 0 && menu.rows()[8].value == "Console");
+    assert(settings.value.corpse_fade == 0 && menu.rows()[1].value == "Console");
     settings.value.corpse_fade = 45;
-    assert(menu.rows()[8].value == "45 s");
+    assert(menu.rows()[1].value == "45 s");
     menu.step(OptionsKey::Right);
     assert(settings.value.corpse_fade == 60);
 }
 
+/** The cursor row starts at the cursor of the system and offers two styles. */
+static void cursor_row() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    enter(menu, 2);
+    menu.focus(2);
+    assert(menu.rows()[2].label == "Mouse cursor" && settings.value.cursor == kCursorNone);
+    for (const char *name : {"Cursor 1", "Cursor 2", "None"}) {
+        menu.step(OptionsKey::Right);
+        assert(menu.rows()[2].value == name);
+    }
+}
+
 int main() {
+    use_fake_art();
     const fs::path root = "/options";
     const auto directory = root / "profile";
     dfs::test::FakeDisk kept_disk;
@@ -788,11 +921,13 @@ int main() {
     restored = 2;
 
     one_options_ui();
-    twelve_pages();
+    every_page_fits();
     changes_apply_at_once();
-    sound_page();
+    presses_are_heard();
+    long_values_show_in_the_help();
+    sound_pages();
     picture_is_kept_or_restored();
-    questions_default_to_no();
+    reset_defaults_to_no();
     match_locks_the_players();
     motion_is_short_at_every_rate();
     fast_presses_lose_nothing();
@@ -802,6 +937,8 @@ int main() {
     frame_limit_row();
     mobile_display_checks();
     fancy_rows();
+    cursor_row();
+    assert(options_action(binding::Y) == OptionsKey::Back);
     Counting counting(store);
     OptionsMenu menu(counting);
     auto key = [&](OptionsKey value) {
@@ -825,7 +962,7 @@ int main() {
     // A refused change keeps the old value and the old file, and Back still leaves.
     menu.open(OptionsContext::Main);
     key(OptionsKey::Confirm);
-    assert(menu.title() == "Video" && menu.rows()[0].value == "Windowed");
+    assert(menu.page() == Page::Display && menu.rows()[0].value == "Windowed");
     fail_apply = true;
     key(OptionsKey::Right);
     fail_apply = false;
@@ -833,14 +970,18 @@ int main() {
     assert(applied == 4 && restored == 3 && menu.rows()[0].value == "Windowed");
     assert(store.effective() == next && runtime == next && saved_text(file) == prior);
     key(OptionsKey::Back);
-    assert(menu.title() == "Options");
+    assert(menu.part() == MenuPart::Tab);
 
-    menu.focus(2);
-    key(OptionsKey::Confirm);
-    menu.focus(4);
-    key(OptionsKey::Confirm);
-    assert(menu.title() == "Buttons" && menu.rows()[0].value == "Keyboard and Mouse");
-    assert(menu.rows()[6].value == "WASD" && menu.rows()[7].value == "Mouse or IJKL");
+    visit(menu, 2, 6);
+    assert(menu.page() == Page::Keyboard);
+    assert(menu.rows()[3].value == "WASD" && menu.rows()[4].value == "Mouse or IJKL");
+    key(OptionsKey::Back);
+    enter(menu, 3);
+    assert(menu.page() == Page::Sticks);
+    assert(menu.rows()[4].value == "Left Stick" && menu.rows()[5].value == "Right Stick");
+    key(OptionsKey::Back);
+    enter(menu, 7);
+    assert(menu.page() == Page::Buttons && menu.rows()[0].value == "Keyboard");
     unsigned current = 0;
     auto action = [&](unsigned index) {
         menu.focus(1);
@@ -867,7 +1008,6 @@ int main() {
     menu.focus(0);
     key(OptionsKey::Right);
     assert(menu.rows()[0].value == "Gamepad");
-    assert(menu.rows()[6].value == "Left Stick" && menu.rows()[7].value == "Right Stick");
     assert(action(8) == "LB" && action(9) == "RB");
     assert(action(10) == "LT" && action(11) == "RT");
     menu.focus(3);
@@ -898,31 +1038,18 @@ int main() {
     assert(persisted.load().empty() && persisted.effective() == store.effective());
     key(OptionsKey::Back);
     key(OptionsKey::Back);
-    key(OptionsKey::Back);
     assert(!menu.open());
     pad_host_suppress(false);
     assert(pad_held(0) == ((1 << 14) | (1 << 3)));
 
-    // A row count that shrinks and a value out of range keep the selection and the text in bounds.
+    // A value out of range keeps its text in bounds.
     {
         Fake bad_store;
         bad_store.value.display_mode = 99;
         OptionsMenu safe_menu(bad_store);
         safe_menu.open(OptionsContext::Main);
-        safe_menu.step(OptionsKey::Confirm); // Video
+        safe_menu.step(OptionsKey::Confirm);
         assert(safe_menu.rows()[0].value == "Fullscreen");
-        safe_menu.close();
-
-        // Buttons page: the gamepad scheme has one row less than the keyboard scheme.
-        safe_menu.open(OptionsContext::Main);
-        enter(safe_menu, 2);
-        enter(safe_menu, 4);
-        assert(safe_menu.rows().size() == 9);
-        safe_menu.focus(8);
-        assert(safe_menu.selected() == 8);
-        safe_menu.focus(0);
-        safe_menu.step(OptionsKey::Right);
-        assert(safe_menu.rows().size() == 8 && safe_menu.selected() < safe_menu.rows().size());
         safe_menu.close();
     }
 

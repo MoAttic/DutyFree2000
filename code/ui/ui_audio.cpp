@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui_audio.h"
-#include "client/in_pointer.h"
 #include "client/snd_public.h"
+#include "sys/sys_menu_art.h"
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -15,12 +15,12 @@ constexpr float kPercent = 100.0f;
 /** The value of a switch that is on, and of a volume at its default. */
 constexpr float kOn = 1.0f;
 
-/** One row of the Sound page: the option and the name the game gives it. */
+/** One row of the Sound tab: the option and the name the game gives it. */
 struct Entry {
     const char *id;
     const char *label;
 };
-/** The Sound page in menu order. */
+/** The options of the Sound tab in menu order. */
 constexpr std::array<Entry, 11> kPage = {{{kMusicSwitchCvar, "Music"},
                                           {MOTECH_CVAR_S_MUSICVOLUME, "Music volume"},
                                           {kSoundSwitchCvar, "Sound"},
@@ -40,7 +40,7 @@ const char *label_of(std::string_view id) {
             return entry.label;
         }
     }
-    throw std::logic_error("The Sound page has no option " + std::string(id));
+    throw std::logic_error("The Sound tab has no option " + std::string(id));
 }
 
 /** The error of a change of an option, empty when the status is none. */
@@ -134,7 +134,10 @@ std::string GameAudio::widest_choice(const MoTechAudioOptionDesc &desc) {
     std::string widest;
     for (size_t i = 0; i < desc.choice.count(desc.user); ++i) {
         const std::string label = desc.choice.label(desc.user, i);
-        if (menu_text_width(label) > menu_text_width(widest)) {
+        const auto width = [](const std::string &text) {
+            return dfs::sys::menu_text_width(dfs::sys::MenuFace::Large, text);
+        };
+        if (width(label) > width(widest)) {
             widest = label;
         }
     }

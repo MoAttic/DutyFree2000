@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "p4ck.h"
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <stdexcept>
@@ -172,6 +173,33 @@ uint32_t crc32(std::span<const uint8_t> bytes) {
     return ~crc;
 }
 
+std::vector<uint8_t> inflate(std::span<const uint8_t> deflated, size_t unpacked) {
+    std::vector<uint8_t> out(unpacked + 1);
+    // Both sizes are bounded by the caller, so they fit the narrow type too.
+    auto produced = static_cast<PuffSize>(out.size());
+    auto consumed = static_cast<PuffSize>(deflated.size());
+    const PuffSize available = consumed;
+    const int status = puff(out.data(), &produced, deflated.data(), &consumed);
+    if (status != 0 || produced != unpacked || consumed != available) {
+        throw std::runtime_error(kBadStream);
+    }
+    out.resize(unpacked);
+    return out;
+}
+
+std::vector<uint8_t> file(const Reader &read, const std::vector<Entry> &entries,
+                          std::string_view name, size_t most) {
+    const auto found = std::find_if(entries.begin(), entries.end(),
+                                    [&](const Entry &entry) { return entry.name == name; });
+    if (found == entries.end()) {
+        throw std::runtime_error("The pack holds no " + std::string(name));
+    }
+    if (found->stored > most || found->unpacked > most) {
+        throw std::runtime_error("Too large: " + std::string(name));
+    }
+    return unpack(read(found->offset, found->stored), *found);
+}
+
 std::vector<uint8_t> unpack(std::vector<uint8_t> stored, const Entry &entry) {
     if (stored.size() != entry.stored) {
         throw std::runtime_error(kBadEntry);
@@ -180,16 +208,9 @@ std::vector<uint8_t> unpack(std::vector<uint8_t> stored, const Entry &entry) {
         return stored;
     }
     const size_t start = deflate_start(stored);
-    std::vector<uint8_t> out(static_cast<size_t>(entry.unpacked) + 1);
-    // Both sizes are bounded by the caller, so they fit the narrow type too.
-    auto produced = static_cast<PuffSize>(out.size());
-    auto consumed = static_cast<PuffSize>(stored.size() - start - kGzipTrailerBytes);
-    const PuffSize available = consumed;
-    const int status = puff(out.data(), &produced, stored.data() + start, &consumed);
-    if (status != 0 || produced != entry.unpacked || consumed != available) {
-        throw std::runtime_error(kBadStream);
-    }
-    out.resize(entry.unpacked);
+    const std::span<const uint8_t> stream(stored);
+    std::vector<uint8_t> out =
+        inflate(stream.subspan(start, stored.size() - start - kGzipTrailerBytes), entry.unpacked);
     const uint8_t *trailer = stored.data() + stored.size() - kGzipTrailerBytes;
     if (word(trailer) != crc32(out) || word(trailer + sizeof(uint32_t)) != entry.unpacked) {
         throw std::runtime_error(kBadStream);

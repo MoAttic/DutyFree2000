@@ -2,6 +2,7 @@
 #include "dfs_check.h"
 #include "fakes/fake_disk.h"
 #include "fakes/fake_gpu.h"
+#include "menu_art_fake.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
 #include "renderer/r_ui.h"
@@ -21,6 +22,7 @@ static void test_native_menu_keys() {
     assert(menu_key_from_native(1u << 7, 128, 128, 128, 128) == OptionsKey::Left);
     assert(menu_key_from_native(1u << 5, 128, 128, 128, 128) == OptionsKey::Right);
     assert(menu_key_from_native(1u << 14, 128, 128, 128, 128) == OptionsKey::Confirm);
+    assert(menu_key_from_native(1u << 12, 128, 128, 128, 128) == OptionsKey::Back);
     assert(menu_key_from_native(1u << 13, 128, 128, 128, 128) == OptionsKey::Back);
     assert(menu_key_from_native(0, 128, 128, 128, 30) == OptionsKey::Up);
     assert(menu_key_from_native(0, 128, 30, 128, 20) == OptionsKey::None);
@@ -120,6 +122,7 @@ static int test_main() {
     {
         // The counter becomes quads of the overlay.
         registry_clear();
+        use_fake_art();
         NativeQuadSink sink({320, 240});
         MenuRenderer{sink}.fps_hud({320, 240}, 60, 0.0f);
         const auto ids = sink.submit();

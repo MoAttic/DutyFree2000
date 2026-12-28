@@ -19,7 +19,7 @@ constexpr int kLastLeftStickAxis = 1;
 constexpr int kPercentFull = 100;
 constexpr uint16_t kRumbleFull = 65535;
 constexpr float kRumbleLowStep = 257.0f;
-constexpr const char *kKeyboardDeviceName = "Keyboard and Mouse";
+constexpr const char *kKeyboardDeviceName = "Keyboard";
 
 OptionsMenu *g_menu = nullptr;
 OptionsSettings *g_store = nullptr;
@@ -92,7 +92,7 @@ void update_devices() {
 
 /** The layout of the current menu page in an output of the given size. */
 MenuLayout current_menu_layout(int width, int height) {
-    return menu_layout(g_menu->boxed(), g_menu->selected(), width, height);
+    return menu_layout(g_menu->part(), g_menu->selected(), width, height);
 }
 
 /** The picture inside a surface, which is where the menu is drawn. */
@@ -132,7 +132,7 @@ void pointer_event(const sys::Event &event, const MenuLayout &layout) {
 
 /** Shows the host cursor only where the menu asks for it and does not draw its own. */
 void sync_cursor() {
-    sys::cursor(g_pointer.visible() && g_store->effective().cursor == 0);
+    sys::cursor(g_pointer.visible() && g_store->effective().cursor == kCursorNone);
 }
 
 /** True while the game captures the mouse: the window has the focus and no menu of the host or the
@@ -316,9 +316,6 @@ bool step_menu(const sys::Event &event, const MenuLayout &layout, OptionsKey key
     }
     sync_pointer();
     sync_cursor();
-    if (g_menu->take_quit()) {
-        std::exit(0);
-    }
     return was_open;
 }
 
@@ -481,12 +478,15 @@ MoTechPromptFamily family() {
     return g_prompt_devices.menu_family();
 }
 
-std::optional<MoTechPointerPoint> cursor(const MenuLayout &layout) {
-    if (!g_pointer.visible() || g_store->effective().cursor == 0) {
+std::optional<DrawnCursor> cursor(const MenuLayout &layout) {
+    const int style = g_store->effective().cursor;
+    if (!g_pointer.visible() || style == kCursorNone) {
         return {};
     }
     const sys::Rect area = menu_area(sys::window_size());
-    return layout.map(g_pointer_position, area.w, area.h);
+    const sys::MenuImage *sheet = sys::menu_cursor(style);
+    const auto at = layout.map(g_pointer_position, area.w, area.h);
+    return at && sheet != nullptr ? std::optional(DrawnCursor{*at, sheet}) : std::nullopt;
 }
 
 void attach(OptionsMenu &menu, OptionsSettings &store) {

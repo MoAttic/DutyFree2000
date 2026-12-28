@@ -7,6 +7,7 @@
 #include "client/in_pointer.h"
 #include "dfs_check.h"
 #include "fakes/fake_gpu.h"
+#include "menu_art_fake.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
 #include "renderer/r_ui.h"
@@ -288,17 +289,14 @@ struct Bounds final : ui::QuadSink {
     void fill(sys::Rect r, uint32_t) override {
         add(float(r.x), float(r.y), float(r.x + r.w), float(r.y + r.h));
     }
-    void glyph(const MoTechFontQuad &q, uint32_t) override {
-        add(q.x0, q.y0, q.x1, q.y1);
+    void shape(const sys::MenuRect &, const sys::MenuRect &to, uint32_t) override {
+        add(to.x, to.y, to.x + to.w, to.y + to.h);
     }
-    void icon(sys::Rect, sys::Rect dest) override {
+    void picture(const sys::MenuImage &, const sys::MenuRect &, sys::Rect dest, uint32_t) override {
         fill(dest, 0);
     }
-    void mesh(std::span<const MoTechGpuOverlayVertex> vertices, std::span<const uint32_t>,
-              MoTechGpuOverlayBlend) override {
-        for (const auto &v : vertices) {
-            add(v.x, v.y, v.x, v.y);
-        }
+    void icon(sys::Rect, sys::Rect dest, uint32_t) override {
+        fill(dest, 0);
     }
     bool within(sys::Size out) const {
         return left >= -1.0f && top >= -1.0f && right <= float(out.w) + 1.0f &&
@@ -325,7 +323,7 @@ void menu_and_hud_fit() {
     menu.open(OptionsContext::Pause);
     menu.advance(kOptionsPageSeconds);
     for (const sys::Size out : kOutputs) {
-        const auto layout = menu_layout(false, 0, out.w, out.h, false);
+        const auto layout = menu_layout(menu.part(), 0, out.w, out.h, false);
         CHECK(!layout.place(menu.page_rows()).empty());
         Bounds page;
         MenuRenderer{page}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
@@ -335,7 +333,7 @@ void menu_and_hud_fit() {
         CHECK(hud.quads > 0 && hud.within(out));
     }
     for (const sys::Size out : kDegenerate) {
-        const auto layout = menu_layout(false, 0, out.w, out.h, false);
+        const auto layout = menu_layout(menu.part(), 0, out.w, out.h, false);
         CHECK(std::isfinite(layout.view.scale));
         Bounds drawn;
         MenuRenderer{drawn}.fps_hud(out, 2000, 0.0f);
@@ -353,6 +351,7 @@ void menu_and_hud_fit() {
 /** Runs every case inside the budget. */
 int main() {
     test_begin();
+    use_fake_art();
     cadence_holds();
     slow_and_late_hosts();
     pacer_caps();

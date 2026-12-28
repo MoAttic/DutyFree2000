@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "sys/sys_menu_art.h"
 #include "sys/sys_motech.h"
 #include <array>
 #include <cstdint>
@@ -8,21 +9,39 @@
 #include <string_view>
 #include <vector>
 
-/** The pages of the options menu. Add a page as one new line so merges stay clean. */
+/** The tabs of the options menu and then their pages. Add one as a new line so merges stay clean.
+ */
 enum class Page {
-    Root,
     Video,
     Sound,
     Controls,
-    Players,
-    Gamepad,
-    Mouse,
-    Keyboard,
-    Buttons,
     Game,
     Cheats,
-    Developer
+    Developer,
+    Display,
+    Graphics,
+    Hud,
+    Volume,
+    Output,
+    Players,
+    Ports,
+    Gamepad,
+    Sticks,
+    Mouse,
+    Motion,
+    Keyboard,
+    Buttons,
+    Edition,
+    Cards,
+    Bodies,
+    Unlocks,
+    Runtime,
+    Capture,
+    Logs
 };
+/** What the menu shows: a tab with the list of its pages, a page of settings, or the box of a
+ *  question over either. */
+enum class MenuPart { Tab, Page, Box };
 /** A menu navigation request, from a key, a pad button or a pointer click. */
 enum class OptionsKey { None, Up, Down, Left, Right, Confirm, Back };
 
@@ -49,30 +68,37 @@ struct PointerMenu {
     virtual ~PointerMenu() = default;
 };
 
-/* The menu is laid out on a canvas of 640 by 480 units, the 4:3 picture of the game. Heights are
- * given in its field lines, of which 224 fill the canvas. One scale turns units into pixels on both
- * axes, so no shape of output stretches anything. */
+/* The menu is laid out on a canvas of 640 by 480 units, the 4:3 picture of the game, where the
+ * pause menu of the game has its places. Heights are given in its field lines, of which 224 fill
+ * the canvas. One scale turns units into pixels on both axes, so no shape of output stretches
+ * anything. */
 inline constexpr float menu_canvas_width = 640.0f, menu_canvas_height = 480.0f;
 /** The height of one field line, in units. */
-inline constexpr float menu_line = menu_canvas_height / 224.0f;
-/** The line height of row text, in units, and of the page title. */
-inline constexpr float menu_text_height = 10.0f * menu_line, menu_title_height = 16.0f * menu_line;
-/** The columns of a page, in units from its left edge. */
-inline constexpr float menu_title_x = 32.0f, menu_label_x = 64.0f, menu_value_edge = 540.0f,
-                       menu_right_arrow_x = 556.0f, menu_arrow_width = 32.0f,
-                       menu_value_room = 300.0f;
-/** The reach of a row under the pointer, in units from the left edge of the page. */
-inline constexpr float menu_row_left = 32.0f, menu_row_right = 588.0f;
-/** The prompts: where each picture and word start, and the right edge of the Back prompt. */
-inline constexpr float menu_back_x = 32.0f, menu_back_word_x = 64.0f, menu_select_x = 165.0f,
-                       menu_select_word_x = 197.0f, menu_back_right = 160.0f;
+inline constexpr float menu_line = dfs::sys::kMenuLine;
+/** The lines the tab name, the Back hint and the first row of a tab and of a page start on. */
+inline constexpr float menu_tab_line = 26.0f, menu_hint_line = 42.0f, menu_link_line = 68.0f,
+                       menu_setting_line = 88.0f;
+/** The lines of the font of the hints and of the arrows. */
+inline constexpr float menu_small_lines = 12.0f, menu_arrow_lines = 8.0f;
+/** The middle of a page, and the columns of its settings, in units from its left edge. */
+inline constexpr float menu_middle = menu_canvas_width / 2;
+inline constexpr float menu_label_x = 128.0f, menu_value_edge = 512.0f, menu_right_arrow_x = 528.0f,
+                       menu_arrow_width = 32.0f;
+/** The arrows beside the name of a tab, a third of the canvas from the middle. */
+inline constexpr float menu_tab_left_x = menu_middle - menu_canvas_width / 3 - 28.0f,
+                       menu_tab_right_x = menu_middle + menu_canvas_width / 3 + 12.0f;
+/** The bar of a slider: its columns, and its lines below the top of its row. */
+inline constexpr float menu_slider_x = 128.0f, menu_slider_right = 384.0f, menu_slider_line = 16.0f,
+                       menu_slider_height = 6.0f;
+/** The reach of a row and of the Back hint under the pointer, in units. */
+inline constexpr float menu_row_left = 96.0f, menu_row_right = 568.0f, menu_hint_left = 240.0f,
+                       menu_hint_right = 400.0f;
 /** The field lines of a plain row and of a row with a bar under its label. */
-inline constexpr float menu_row_lines = 10.0f, menu_slider_lines = 22.0f;
-/** The width of the zoombox in units, and where its answers start, in units and lines. */
-inline constexpr float menu_box_width = 384.0f, menu_box_label_x = 24.0f;
-inline constexpr float menu_box_answer_line = 16.0f;
-/** The inset of the zoombox frame, in units. */
-inline constexpr float menu_box_edge = 8.0f;
+inline constexpr float menu_row_lines = 14.0f, menu_slider_lines = 28.0f;
+/** The question box: its width in units, and the lines its question and its answers start on. */
+inline constexpr float menu_box_width = 336.0f, menu_question_line = 7.0f, menu_answer_line = 22.0f;
+/** The border of its frame, in units across and in lines down. */
+inline constexpr float menu_box_edge = 8.0f, menu_box_edge_lines = 4.0f;
 
 /** True on a host that is used by touch, whose rows are at least 44 pt high. */
 #ifdef __ANDROID__
@@ -81,10 +107,8 @@ inline constexpr bool menu_touch_host = true;
 inline constexpr bool menu_touch_host = false;
 #endif
 
-/** The text with every character that the menu font lacks shown as a question mark. */
-std::string menu_printable(std::string_view text);
-/** The width of a row text in units. */
-float menu_text_width(std::string_view text);
+/** The units the value of a row may take, clear of its label and of its left arrow. */
+float menu_value_room(const OptionsRow &row);
 /** Where the left arrow of a row starts, in units, clear of the widest value of the row. */
 float menu_left_arrow(const OptionsRow &row);
 
@@ -96,9 +120,11 @@ struct MenuViewport {
     bool operator==(const MenuViewport &other) const;
 };
 
-/** A row that is on screen: its index, its top and its pitch in output pixels. */
+/** A row that is on screen: its index, its first field line, and its top and its pitch in output
+ *  pixels. */
 struct PlacedRow {
     size_t row;
+    float line;
     int y, height;
 };
 
@@ -107,12 +133,12 @@ struct MenuLayout {
     MenuViewport view;
     /** The output pixel of unit 0 across and of line 0 down. */
     float origin_x, origin_y;
-    /** The lines the rows may use, and the lines of the help and of the prompts. */
-    float top_line, bottom_line, help_line, prompt_line;
+    /** The lines the rows may use, and the line of the help. */
+    float top_line, bottom_line, help_line;
     /** The least lines of one row, more than none on a touch host. */
     float min_lines;
     size_t selected;
-    bool boxed;
+    MenuPart part;
     /** The output pixel of a place in units across. */
     int x(float units) const;
     /** The output pixel of a place in field lines down. */
@@ -124,14 +150,14 @@ struct MenuLayout {
     /** The output pixel under a window point, or nothing when it falls outside the menu. */
     std::optional<MoTechPointerPoint> map(MoTechPointerPoint window, int window_width,
                                           int window_height) const;
-    /** The boxes the pointer can hit: one for each row on screen, and over it one for the value of
-     *  a row that can be adjusted. The last box is the Back prompt, outside a zoombox. */
+    /** The boxes the pointer can hit: one for each row on screen, and over it one for what turns
+     *  the value of a row that can be adjusted: its bar, or its value between the arrows. A tab
+     * adds its two arrows and a page adds the Back hint. */
     std::vector<MoTechPointerBox> boxes(const std::vector<OptionsRow> &rows) const;
 };
-/** Lays out the rows of a page, or of the zoombox over it, in an output of the given size. The page
- *  is a centred column of 640 units. A wider output leaves room at the sides and a narrower one
- *  fills its width and leaves room below. */
-MenuLayout menu_layout(bool boxed, size_t selected, int width, int height,
+/** Lays out a part of the menu in an output of the given size. The canvas is centred across. A
+ *  wider output leaves room at the sides, and a narrower one gives the rows the room below. */
+MenuLayout menu_layout(MenuPart part, size_t selected, int width, int height,
                        bool touch = menu_touch_host);
 
 /** The pointer buttons that act on the menu. */
@@ -167,7 +193,7 @@ class MenuPointer {
              const std::vector<OptionsRow> &rows);
 
     std::optional<MenuViewport> view_;
-    Page screen_ = Page::Root;
+    Page screen_ = Page::Video;
     size_t selection_ = 0;
     bool blocked_ = true, visible_ = false;
     MoTechPointerState state_{};

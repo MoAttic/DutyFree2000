@@ -8,13 +8,13 @@
 namespace {
 /** The safe margin at the top and bottom of a tall output, as a part of its height. */
 constexpr float kSafePart = 0.05f;
-/** The line the title band starts on. */
-constexpr float kTitleBandLine = 8.0f;
-/** The lines of a 4:3 page: the first row, the prompts, and how far the help stands above them. */
-constexpr float kFirstRowLine = 32.0f, kPromptLine = 206.0f, kHelpAbovePrompt = 12.0f;
-/** The lines of a zoombox below its answers. */
+/** The line of the help on a 4:3 page, and the lines the rows keep clear of it. */
+constexpr float kHelpLine = 206.0f, kHelpGap = 4.0f;
+/** The lines of a question box below its answers. */
 constexpr float kBoxFootLines = 6.0f;
 constexpr int kBoxRows = 2;
+/** The units between a value and what stands left of it, and the least room a value has. */
+constexpr float kValueGap = 8.0f, kValueLeast = 64.0f;
 /** A touch target of 44 pt on a screen whose short side holds 390 pt. */
 constexpr float kTouchPart = 44.0f / 390.0f;
 
@@ -23,8 +23,8 @@ constexpr uint32_t row_id(size_t row, bool value) {
     return (static_cast<uint32_t>(row) << 1u) | (value ? 1u : 0u);
 }
 
-/** The id of the Back prompt, above every row id. */
-constexpr uint32_t kBackId = UINT32_MAX;
+/** The ids of the Back hint and of the arrows of a tab, above every row id. */
+constexpr uint32_t kBackId = UINT32_MAX, kTabRightId = kBackId - 1, kTabLeftId = kBackId - 2;
 
 /** The row a box id belongs to. */
 constexpr size_t row_of(uint32_t id) {
@@ -56,35 +56,16 @@ float lines_of(const OptionsRow &row, float min_lines) {
 }
 } // namespace
 
-std::string menu_printable(std::string_view text) {
-    constexpr unsigned char continuation_mask = 0xc0, continuation = 0x80;
-    std::string out;
-    for (const char ch : text) {
-        const auto byte = static_cast<unsigned char>(ch);
-        if (byte >= MOTECH_FONT_FIRST && byte <= MOTECH_FONT_LAST) {
-            out += ch;
-        } else if ((byte & continuation_mask) != continuation) {
-            // One mark for each character, whose further UTF-8 bytes add none.
-            out += '?';
-        }
-    }
-    return out;
-}
-
-float menu_text_width(std::string_view text) {
-    float width = 0.0f;
-    const float em = menu_text_height / motech_font_line_height(1.0f);
-    if (const int status = motech_font_measure(menu_printable(text).c_str(), em, &width);
-        status != MOTECH_OK) {
-        throw std::logic_error(std::string("The font refused a text: ") +
-                               motech_status_name(status));
-    }
-    return width;
+float menu_value_room(const OptionsRow &row) {
+    const float label = dfs::sys::menu_text_width(dfs::sys::MenuFace::Large, row.label);
+    const float left = menu_label_x + label + kValueGap + menu_arrow_width;
+    return std::max(menu_value_edge - left, kValueLeast);
 }
 
 float menu_left_arrow(const OptionsRow &row) {
-    const float widest = std::max(menu_text_width(row.value), menu_text_width(row.widest));
-    return menu_value_edge - std::min(widest, menu_value_room) - menu_arrow_width;
+    const float widest = std::max(dfs::sys::menu_text_width(dfs::sys::MenuFace::Large, row.value),
+                                  dfs::sys::menu_text_width(dfs::sys::MenuFace::Large, row.widest));
+    return menu_value_edge - std::min(widest, menu_value_room(row)) - menu_arrow_width;
 }
 
 bool MenuViewport::operator==(const MenuViewport &other) const {
@@ -106,47 +87,51 @@ int MenuLayout::length(float units) const {
     return static_cast<int>(std::lround(units * view.scale));
 }
 
-MenuLayout menu_layout(bool boxed, size_t selected, int width, int height, bool touch) {
+/** Lays the question box out in the middle of the output. */
+static void place_box(MenuLayout &out, float width, float height) {
+    const float line = menu_line * out.view.scale;
+    out.top_line = menu_answer_line;
+    out.bottom_line = out.top_line + kBoxRows * std::max(menu_row_lines, out.min_lines);
+    out.help_line = out.bottom_line;
+    const float w = menu_box_width * out.view.scale;
+    const float h = (out.bottom_line + kBoxFootLines) * line;
+    out.origin_x = (width - w) / 2;
+    out.origin_y = (height - h) / 2;
+    out.view.clip = {out.origin_x, out.origin_y, w, h};
+}
+
+MenuLayout menu_layout(MenuPart part, size_t selected, int width, int height, bool touch) {
     MenuLayout out{};
     out.selected = selected;
-    out.boxed = boxed;
+    out.part = part;
+    const auto w = static_cast<float>(width), h = static_cast<float>(height);
+    MoTechViewportRect canvas{};
     // A closed menu is laid out in an output without an area.
-    if (width <= 0 || height <= 0) {
+    if (motech_viewport_fit(w, h, menu_canvas_width / menu_canvas_height, &canvas) != MOTECH_OK) {
         return out;
     }
-    const auto w = static_cast<float>(width), h = static_cast<float>(height);
-    const float scale = std::min(w / menu_canvas_width, h / menu_canvas_height);
+    const float scale = canvas.w / menu_canvas_width;
     const float line = menu_line * scale;
     if (touch) {
         out.min_lines = std::min(w, h) * kTouchPart / line;
     }
-    if (boxed) {
-        const float pitch = std::max(menu_row_lines, out.min_lines);
-        out.top_line = menu_box_answer_line;
-        out.bottom_line = out.top_line + kBoxRows * pitch;
-        const float box_w = menu_box_width * scale;
-        const float box_h = (out.bottom_line + kBoxFootLines) * line;
-        out.origin_x = (w - box_w) / 2;
-        out.origin_y = (h - box_h) / 2;
-        out.help_line = out.prompt_line = out.bottom_line;
-        out.view = {{out.origin_x, out.origin_y, box_w, box_h}, width, height, scale};
+    out.view = {{canvas.x, 0.0f, canvas.w, h}, width, height, scale};
+    if (part == MenuPart::Box) {
+        place_box(out, w, h);
         return out;
     }
-    const float column = menu_canvas_width * scale;
-    out.origin_x = (w - column) / 2;
-    out.top_line = kFirstRowLine;
-    out.prompt_line = kPromptLine;
-    // An output narrower than 4:3 is taller than the canvas, so its page keeps to the safe edges.
-    if (w * menu_canvas_height < h * menu_canvas_width) {
-        const float lines = h / line;
-        const float safe = lines * kSafePart;
-        const float down = std::max(0.0f, safe - kTitleBandLine);
+    out.origin_x = canvas.x;
+    out.top_line = part == MenuPart::Tab ? menu_link_line : menu_setting_line;
+    out.help_line = kHelpLine;
+    // The canvas leaves room above and below in an output narrower than 4:3. The page starts at the
+    // safe edge there and its help stands at the other one.
+    if (canvas.y > 0.0f) {
+        const float lines = h / line, safe = lines * kSafePart;
+        const float down = std::max(0.0f, safe - menu_tab_line);
         out.origin_y = down * line;
-        out.prompt_line = lines - safe - std::max(menu_row_lines, out.min_lines) - down;
+        out.help_line = lines - safe - menu_small_lines - down;
     }
-    out.help_line = out.prompt_line - kHelpAbovePrompt;
-    out.bottom_line = out.help_line;
-    out.view = {{out.origin_x, 0.0f, column, h}, width, height, scale};
+    out.bottom_line = out.help_line - kHelpGap;
     return out;
 }
 
@@ -171,7 +156,7 @@ std::vector<PlacedRow> MenuLayout::place(const std::vector<OptionsRow> &rows) co
         if (next > bottom_line + 0.5f && row > at) {
             break;
         }
-        out.push_back({row, y(line), y(next) - y(line)});
+        out.push_back({row, line, y(line), y(next) - y(line)});
         line = next;
     }
     return out;
@@ -199,34 +184,48 @@ std::optional<MoTechPointerPoint> MenuLayout::map(MoTechPointerPoint window, int
     return point;
 }
 
+/** The box over what turns the value of a row: the bar of a slider, else the value and its arrows.
+ */
+static MoTechViewportRect turning_box(const MenuLayout &layout, const OptionsRow &row,
+                                      const PlacedRow &placed) {
+    const int bottom = placed.y + placed.height;
+    if (row.level >= 0) {
+        return between(layout.x(menu_slider_x), placed.y + placed.height / 2,
+                       layout.x(menu_slider_right), bottom);
+    }
+    return between(layout.x(menu_left_arrow(row)), placed.y,
+                   layout.x(menu_right_arrow_x + menu_arrow_width), bottom);
+}
+
 std::vector<MoTechPointerBox> MenuLayout::boxes(const std::vector<OptionsRow> &rows) const {
     std::vector<MoTechPointerBox> out;
+    const bool boxed = part == MenuPart::Box;
     const int left = x(boxed ? menu_box_edge : menu_row_left);
     const int right = x(boxed ? menu_box_width - menu_box_edge : menu_row_right);
+    const auto button = [&](uint32_t id, const MoTechViewportRect &rect) {
+        out.push_back({id, MOTECH_POINTER_BUTTON, rect, {}, true});
+    };
     for (const PlacedRow &placed : place(rows)) {
         const OptionsRow &row = rows[placed.row];
-        const int bottom = placed.y + placed.height;
-        out.push_back({row_id(placed.row, false),
-                       MOTECH_POINTER_BUTTON,
-                       between(left, placed.y, right, bottom),
-                       {},
-                       true});
+        button(row_id(placed.row, false), between(left, placed.y, right, placed.y + placed.height));
         if (row.enabled && row.adjustable) {
             out.push_back({row_id(placed.row, true),
                            MOTECH_POINTER_STEPPER,
-                           between(x(menu_left_arrow(row)), placed.y, right, bottom),
+                           turning_box(*this, row, placed),
                            {},
                            true});
         }
     }
-    if (!boxed) {
-        const float pitch = std::max(menu_row_lines, min_lines);
-        out.push_back(
-            {kBackId,
-             MOTECH_POINTER_BUTTON,
-             between(x(menu_back_x), y(prompt_line), x(menu_back_right), y(prompt_line + pitch)),
-             {},
-             true});
+    const float pitch = std::max(menu_row_lines, min_lines);
+    if (part == MenuPart::Page) {
+        button(kBackId, between(x(menu_hint_left), y(menu_hint_line), x(menu_hint_right),
+                                y(menu_hint_line + pitch)));
+    } else if (part == MenuPart::Tab) {
+        const int top = y(menu_tab_line), bottom = y(menu_tab_line + pitch);
+        button(kTabLeftId,
+               between(x(menu_tab_left_x), top, x(menu_tab_left_x + menu_arrow_width), bottom));
+        button(kTabRightId,
+               between(x(menu_tab_right_x), top, x(menu_tab_right_x + menu_arrow_width), bottom));
     }
     return out;
 }
@@ -268,12 +267,27 @@ MoTechPointerGesture MenuPointer::gesture(MoTechPointerEvent event,
     return out;
 }
 
+/** The key a box beside the rows stands for, or none for the box of a row. */
+static OptionsKey key_of(uint32_t id) {
+    switch (id) {
+    case kBackId:
+        return OptionsKey::Back;
+    case kTabLeftId:
+        return OptionsKey::Left;
+    case kTabRightId:
+        return OptionsKey::Right;
+    default:
+        return OptionsKey::None;
+    }
+}
+
 /** Does what a gesture means to the menu. */
 void MenuPointer::act(PointerMenu &menu, const MoTechPointerGesture &gesture,
                       const std::vector<OptionsRow> &rows) {
-    if (gesture.id == kBackId) {
+    if (const OptionsKey key = key_of(gesture.id);
+        key != OptionsKey::None && gesture.kind != MOTECH_GESTURE_BACK) {
         if (gesture.kind == MOTECH_GESTURE_ACTIVATE) {
-            menu.step(OptionsKey::Back);
+            menu.step(key);
             cancel();
         }
         return;
@@ -284,10 +298,9 @@ void MenuPointer::act(PointerMenu &menu, const MoTechPointerGesture &gesture,
         menu.focus(row);
         return;
     case MOTECH_GESTURE_ACTIVATE:
-        if (rows[row].enabled) {
-            menu.focus(row);
-            menu.step(OptionsKey::Confirm);
-        }
+        // A locked row says why, and the menu answers with the sound of a refusal.
+        menu.focus(row);
+        menu.step(OptionsKey::Confirm);
         break;
     case MOTECH_GESTURE_TURN:
     case MOTECH_GESTURE_WHEEL_TURN:
@@ -343,7 +356,8 @@ void MenuPointer::wheel(PointerMenu &menu, int x, int y, std::optional<MoTechPoi
     const auto rows = menu.rows();
     const auto turned = gesture(
         {0, MOTECH_POINTER_WHEEL, MOTECH_POINTER_PRIMARY, *point, x != 0 ? x : y}, rows, layout);
-    const bool over_row = turned.kind == MOTECH_GESTURE_WHEEL_TURN && turned.id != kBackId;
+    const bool over_row =
+        turned.kind == MOTECH_GESTURE_WHEEL_TURN && key_of(turned.id) == OptionsKey::None;
     if (over_row && rows[row_of(turned.id)].enabled && rows[row_of(turned.id)].adjustable) {
         act(menu, turned, rows);
     } else if (y != 0) {

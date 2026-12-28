@@ -9,7 +9,7 @@
 #include "client/in_events.h"
 #include "client/snd_public.h"
 #include "df_elf.h"
-#include "game_clouds.h"
+#include "game_menu_art.h"
 extern "C" {
 #include "g_math.h"
 }
@@ -106,15 +106,19 @@ struct MenuSymbols {
     uint32_t level, state, pause_player;
     uint32_t front, frontdefs, pages, tree, position, audio_video, page_out;
     uint32_t igmparms, main_setup, prefs, setup, exit_menu;
+    uint32_t fonts, sound_start, sound_send, sound_empty, tick;
 };
 // Decomp symbol_addrs.txt, in the same order as the settings version selector.
 static constexpr MenuSymbols menus[] = {
-    {0x003ae760, 0x003ae59c, 0x003afe78, 0x003ae7f4, 0x00352da0, 0x01fc01d0, 0x01fc1308, 0x003aff2c,
-     0x00353cd8, 0x00230148, 0x01fb3240, 0x0032aad0, 0x0032a980, 0x0032a7d8, 0x00212ae8},
-    {0x003a2a30, 0x003a276c, 0x003a4570, 0x003a2b14, 0x00347b98, 0x01fb88e0, 0x01fb99d8, 0x003a4624,
-     0x00348ad0, 0x0022f1c0, 0x01fab940, 0x0031f820, 0x0031f6d0, 0x0031f528, 0x00212138},
-    {0x003c89b0, 0x003c87ec, 0x003ca078, 0x003c8a5c, 0x00353138, 0x01fbcc50, 0x01fbdd88, 0x003ca134,
-     0x00354070, 0x00230468, 0x01fafcc0, 0x0032ae50, 0x0032ad00, 0x0032ab58, 0x00212ae8},
+    {0x003ae760, 0x003ae59c, 0x003afe78, 0x003ae7f4, 0x00352da0, 0x01fc01d0, 0x01fc1308,
+     0x003aff2c, 0x00353cd8, 0x00230148, 0x01fb3240, 0x0032aad0, 0x0032a980, 0x0032a7d8,
+     0x00212ae8, 0x003198a8, 0x00205518, 0x00204950, 0x002049b8, 0x003afc4c},
+    {0x003a2a30, 0x003a276c, 0x003a4570, 0x003a2b14, 0x00347b98, 0x01fb88e0, 0x01fb99d8,
+     0x003a4624, 0x00348ad0, 0x0022f1c0, 0x01fab940, 0x0031f820, 0x0031f6d0, 0x0031f528,
+     0x00212138, 0x0030e0d0, 0x002052b8, 0x002046f0, 0x00204758, 0x003a4354},
+    {0x003c89b0, 0x003c87ec, 0x003ca078, 0x003c8a5c, 0x00353138, 0x01fbcc50, 0x01fbdd88,
+     0x003ca134, 0x00354070, 0x00230468, 0x01fafcc0, 0x0032ae50, 0x0032ad00, 0x0032ab58,
+     0x00212ae8, 0x00319c28, 0x00205518, 0x00204950, 0x002049b8, 0x003c9eb4},
 };
 
 /** The index of the edition in the menu symbols. */
@@ -138,6 +142,32 @@ template <class T = uint32_t> static T menu_read(uint32_t address) {
     T value;
     std::memcpy(&value, ram_ptr(address), sizeof(value));
     return value;
+}
+
+/** Sends the sounds that wait in the queue of the game, which only a running game sends itself, and
+ *  empties it so that the game does not send them again. */
+static void send_menu_sounds(const MenuSymbols &v) {
+    k_call_guest(v.sound_send, 0);
+    k_call_guest(v.sound_empty, 0);
+}
+
+/** Plays a sound of the game while the menu holds it still. The game refuses a sound it has played
+ *  in the same tick, and a held game stays in one tick, so each sound gets a tick number of its own
+ *  for as long as it starts. Every machine of a networked match holds the same guest memory, so
+ *  there the menu is silent. */
+static void play_menu_sound(MenuCue cue) {
+    if (dfs::sim::networked()) {
+        return;
+    }
+    const auto &v = menus[options_version()];
+    const uint32_t tick = menu_read(v.tick);
+    static bool odd = false;
+    odd = !odd;
+    const uint32_t other = tick - (odd ? 1u : 2u);
+    std::memcpy(ram_ptr(v.tick), &other, sizeof other);
+    k_call_guest(v.sound_start, static_cast<uint32_t>(cue));
+    std::memcpy(ram_ptr(v.tick), &tick, sizeof tick);
+    send_menu_sounds(v);
 }
 
 /** Tells which options menu the guest shows, if any. */
@@ -245,19 +275,26 @@ static dfs::renderer::ReturnToParent pause_options_page(const MenuSymbols &v) {
     tabs.current = parent;
     tabs.previous = tab;
     tabs.timer = 0;
-    return [address, tabs] { std::memcpy(ram_ptr(address), &tabs, sizeof(tabs)); };
+    return [address, tabs] {
+        std::memcpy(ram_ptr(address), &tabs, sizeof(tabs));
+        play_menu_sound(MenuCue::Back);
+    };
 }
 
-/** Builds the return from the options page the guest shows in a context, or nothing. */
+/** Builds the return from the options page the guest shows in a context, or nothing. The game
+ * played a sound for the page that opens, so that one is sent before the menu holds the game. */
 static dfs::renderer::ReturnToParent guest_options_page(OptionsContext context) {
     const auto &v = menus[options_version()];
+    dfs::renderer::ReturnToParent back;
     if (context == OptionsContext::Main) {
-        return main_options_page(v);
+        back = main_options_page(v);
+    } else if (context == OptionsContext::Pause) {
+        back = pause_options_page(v);
     }
-    if (context == OptionsContext::Pause) {
-        return pause_options_page(v);
+    if (back && !dfs::sim::networked()) {
+        send_menu_sounds(v);
     }
-    return {};
+    return back;
 }
 #endif
 
@@ -355,6 +392,14 @@ static void heard_room_view(const GameRoomShot &shot) {
     dfs::renderer::rooms_view(shot.view_projection, colors);
 }
 
+/** Opens the sound, and makes the menu art with it so that the first menu opens without a wait. */
+static void open_host() {
+    audio_host_open();
+    if (game_menu_clouds() != nullptr) {
+        (void)dfs::sys::menu_art();
+    }
+}
+
 /** Gives the guest its view. The view reaches guest memory, so in a match every machine keeps the
  *  one the game was made with. */
 static void set_guest_view(float aspect_scale, int fov) {
@@ -375,10 +420,10 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
     g_data_folder = std::filesystem::path(program).parent_path();
     dfs::renderer::use_engine(std::move(engine));
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
-                              mc_set_slots, [] { audio_host_open(); }, guest_options_page,
-                              guest_in_gameplay, set_guest_view, dfs::sim::apply_bodies,
-                              guest_light_site, game_take_menu_wallpaper, game_menu_clouds,
-                              dfs::look::late});
+                              mc_set_slots, open_host, guest_options_page, guest_in_gameplay,
+                              set_guest_view, dfs::sim::apply_bodies, guest_light_site,
+                              game_take_menu_wallpaper, game_menu_clouds, dfs::look::late,
+                              play_menu_sound});
     game_set_room_hooks({dfs::renderer::rooms_take, heard_room_view, dfs::renderer::rooms_draw});
 #endif
 }
@@ -513,6 +558,13 @@ static int boot(const dfs::Launch &args) {
         }
     } audio;
     configure_renderer(diag, engine, args.elf);
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
+    if (options_supported()) {
+        game_use_menu_art(df::level::read_letter_tables(
+            [&elf](uint32_t address, uint32_t size) { return elf->view(address, size); },
+            menus[options_version()].fonts));
+    }
+#endif
     select_region(diag, args.elf);
     if (!open_disc(args, disc_lookup(mod))) {
         return 1;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The options menu and the frame counter as native Quad batches. Textures and materials register
- *  once through the renderer registry, the MoTech font atlas included, and each ordered run of
+ *  once through the renderer registry, the letters of the disc included, and each ordered run of
  *  quads is submitted as one draw. The presentation layer then draws the runs on the GPU, so a
  * frame with an overlay composes no pixels on the CPU. */
 #pragma once
@@ -28,37 +28,31 @@ class NativeQuadSink final : public ui::QuadSink {
     void clip(const sys::Rect *rect) override;
     /** Adds a solid rectangle of a 0xRRGGBBAA color. */
     void fill(sys::Rect rect, uint32_t rgba) override;
-    /** Adds one glyph cut from the font atlas, which registers with the first one. */
-    void glyph(const MoTechFontQuad &quad, uint32_t rgba) override;
+    /** Adds one letter or arrow cut from the distance field, which registers with the first one. */
+    void shape(const sys::MenuRect &source, const sys::MenuRect &dest, uint32_t rgba) override;
+    /** Adds a part of a picture, which registers with its first use. */
+    void picture(const sys::MenuImage &image, const sys::MenuRect &source, sys::Rect dest,
+                 uint32_t rgba) override;
     /** Adds one button prompt cut from the icon atlas. */
-    void icon(sys::Rect source, sys::Rect dest) override;
-    /** Adds triangles as their own run, which the quads before and after keep their order with.
-     *  Throws while a cut is set. */
-    void mesh(std::span<const MoTechGpuOverlayVertex> vertices, std::span<const uint32_t> indices,
-              MoTechGpuOverlayBlend blend) override;
+    void icon(sys::Rect source, sys::Rect dest, uint32_t rgba) override;
 
     /** Counts the quads collected so far. */
     size_t quad_count() const;
     /** Submits each ordered run of quads as one draw and returns the draw ids in order. The sink
-     *  is empty afterwards. Throws when it holds triangles, which the registry cannot draw. */
+     *  is empty afterwards. */
     std::vector<uint64_t> submit();
     /** Submits the quads and returns the overlay of everything collected, in draw order. The sink
      *  is empty afterwards. */
     sys::OverlayFrame compose();
 
   private:
-    /** One ordered run of quads that share a material, or one mesh of triangles. */
+    /** One ordered run of quads that share a material. */
     struct Run {
         MaterialHandle material;
         std::vector<Quad> quads;
-        std::optional<sys::OverlayRun> mesh;
     };
-    /** A source rectangle in texels of the material texture. */
-    struct Source {
-        float x, y, w, h;
-    };
-    /** Adds one quad of a material, cut to the clip when one is set. */
-    void add(MaterialHandle material, const MoTechRect &dest, const Source &source,
+    /** Adds one quad of a material, cut to the clip when one is set. The source is in texels. */
+    void add(MaterialHandle material, const sys::MenuRect &dest, const sys::MenuRect &source,
              const float color[sys::kColorChannels]);
 
     sys::Size design_;
@@ -77,7 +71,7 @@ struct OverlayRequest {
     bool in_gameplay;
     sys::Size size;
     MoTechPromptFamily family;
-    std::optional<MoTechPointerPoint> cursor;
+    std::optional<DrawnCursor> cursor;
     uint64_t presented; /**< Displays the presenter has swapped, which the counter measures. */
     float safe_percent = 0.0f; /**< The HUD safe zone of the player. */
 };

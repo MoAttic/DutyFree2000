@@ -17,7 +17,7 @@ struct AudioHost {
     MoTechAudioOutputConfig opened;
 };
 
-/** One row of the Sound page. */
+/** One row of the Sound tab. */
 struct AudioRow {
     /** The id of the option in the table. */
     const char *id;
@@ -44,7 +44,7 @@ class GameAudio {
     GameAudio(const GameAudio &) = delete;
     GameAudio &operator=(const GameAudio &) = delete;
 
-    /** The rows of the Sound page in menu order. */
+    /** The rows of the Sound tab in menu order. */
     std::vector<AudioRow> rows() const;
     /** Moves an option one press. Returns an error text, empty on success. */
     std::string nudge(const char *id, int direction);

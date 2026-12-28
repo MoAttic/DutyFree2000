@@ -37,6 +37,9 @@ inline constexpr int kFrameLimitAuto = 0;
 inline constexpr int kFrameLimitUnlimited = static_cast<int>(MOTECH_FRAME_LIMIT_HZ_RANGE) + 1;
 /** The corpse fade that never fades a corpse, so they pile up, and the longest timed one. */
 inline constexpr int kCorpseNeverFades = -1, kCorpseFadeMax = 86400;
+/** The cursor styles are counted from zero. This choice after them leaves the cursor of the system.
+ */
+inline constexpr int kCursorNone = 2;
 /** Turns a Frame Limit setting into the MoTech choice. */
 MoTechFrameLimit frame_limit_of(int value);
 /** Turns a MoTech choice into the Frame Limit setting. */
@@ -62,7 +65,9 @@ struct TsOptions : InputOptions {
     int sync{};
     /** See kFrameLimitAuto and kFrameLimitUnlimited. */
     int frame_limit{};
-    int brightness{}, filter{}, msaa{}, fov{}, widescreen{}, hud{}, fps{}, cursor{};
+    int brightness{}, filter{}, msaa{}, fov{}, widescreen{}, hud{}, fps{};
+    /** A cursor style of dfs::sys::menu_cursor, or kCursorNone. */
+    int cursor{};
     /** A MoTechLightBackend value, and whether characters cast real shadows. */
     int lighting_mode{}, shadows{};
     /** A MoTechOledCareMode value. */
@@ -81,7 +86,7 @@ struct TsOptions : InputOptions {
     int diag_gs_display_log{}, diag_cd_log{}, diag_rpc_log{}, diag_sound_log{}, diag_pad_debug{};
     int diag_audio_stats{}, diag_vu1_interpret_only{};
     int diag_checkpoint_limit{}, diag_native_promote{};
-    /** Shows the Developer page. */
+    /** Shows the Developer tab. */
     int diag_developer{};
     /** The seed of the run in decimal digits, 0 for a new one each time. */
     std::string rng_seed = "0";
@@ -123,10 +128,14 @@ const std::array<const char *, kBindableActions> &options_actions();
 dfs::sys::Diagnostics diagnostics_of(const TsOptions &options);
 
 /** The question a zoombox asks over the page. */
-enum class OptionsBox { None, Quit, Reset, Picture };
+enum class OptionsBox { None, Reset, Picture };
+/** The sounds of the menu by their number in the sound table of the game: the cursor moves, a tab
+ *  flips, a page opens or a question is answered, then a value changes, then a page closes or a
+ *  press is refused. */
+enum class MenuCue { Move = 140, Change = 141, Back = 142 };
 /** How long a new picture waits for an answer before the old one returns, in seconds. */
 constexpr double kPictureSeconds = 15.0;
-/** The longest a focus move, a page change or the opening of the menu takes, in seconds. */
+/** The longest a tab flip, a page change or the opening of the menu takes, in seconds. */
 constexpr double kOptionsPageSeconds = 0.05;
 /** How long a zoombox takes to grow, in seconds. It leaves as fast as a page does. */
 constexpr double kOptionsBoxSeconds = 0.166666667;
@@ -135,9 +144,9 @@ constexpr double kOptionsBoxSeconds = 0.166666667;
 struct OptionsSettings {
     virtual const TsOptions &effective() const = 0;
     virtual std::string request(const TsOptions &) = 0;
-    /** The modes of the active monitor, which the Video page lists. */
+    /** The modes of the active monitor, which the Display page lists. */
     virtual MonitorModes monitor() const = 0;
-    /** The audio options, which the Sound page lists. */
+    /** The audio options, which the Volume and Output pages list. */
     virtual const GameAudio &audio() const = 0;
     /** Moves an audio option one press and saves it. Returns an error text, empty on success. */
     virtual std::string change_audio(const char *id, int direction) = 0;
@@ -148,7 +157,7 @@ struct OptionsSettings {
     virtual ~OptionsSettings() = default;
 };
 
-/** The options menu with its page path, selection, zoombox, motion and binding capture. */
+/** The options menu: its tabs, their pages, the zoombox, the motion and the binding capture. */
 class OptionsMenu : public PointerMenu {
   public:
     explicit OptionsMenu(OptionsSettings &store, OptionsPlatform platform = host_options_platform())
@@ -166,8 +175,17 @@ class OptionsMenu : public PointerMenu {
     OptionsContext context() const {
         return context_;
     }
+    /** The page of settings, or the tab while none is open. */
     Page page() const {
         return path_.back().page;
+    }
+    /** What stands on the page, which stays behind a zoombox. */
+    MenuPart page_part() const {
+        return path_.size() > 1 ? MenuPart::Page : MenuPart::Tab;
+    }
+    /** What takes the input. */
+    MenuPart part() const {
+        return boxed() ? MenuPart::Box : page_part();
     }
     /** The row in focus: of the zoombox while one is up, else of the page. */
     size_t selected() const {
@@ -183,11 +201,12 @@ class OptionsMenu : public PointerMenu {
     bool boxed() const {
         return box_ != OptionsBox::None;
     }
-    /** The name of the page. */
+    /** The name of the tab. */
     std::string title() const;
     /** The question of the zoombox, with the seconds left where it counts down. */
     std::string question() const;
-    /** The text of the help line: the last refusal, else why the row in focus is disabled. */
+    /** The text of the help line: the last refusal, else why the row in focus is locked, else its
+     *  value when the row has no room for it. */
     std::string help();
     /** The rows of the zoombox while one is up, else of the page. */
     std::vector<OptionsRow> rows() override;
@@ -199,7 +218,6 @@ class OptionsMenu : public PointerMenu {
     void error(std::string text) {
         error_ = std::move(text);
     }
-    bool take_quit();
     bool capturing() const {
         return capture_;
     }
@@ -211,6 +229,8 @@ class OptionsMenu : public PointerMenu {
         devices_ = std::move(devices);
     }
     std::function<std::string(int, int)> vibrate;
+    /** Plays a sound of the game. */
+    std::function<void(MenuCue)> play;
     void step(OptionsKey key) override;
     void focus(size_t row) override;
     void open(OptionsContext context);
@@ -224,10 +244,6 @@ class OptionsMenu : public PointerMenu {
     /** How far the zoombox has grown, 0 to 1. It falls back to 0 after an answer. */
     float grown() const {
         return static_cast<float>(zoom_.progress);
-    }
-    /** The row the focus band stands on, between two rows while it moves. */
-    float band() const {
-        return motech_ui_transition_value(&band_);
     }
     /** The time the menu has been open, in seconds, which drives the flash of the focus. */
     double clock() const {
@@ -245,7 +261,7 @@ class OptionsMenu : public PointerMenu {
     /** How a row behaves: whether it answers input and whether the left and right keys adjust it,
      *  and why not. */
     struct RowFlags {
-        RowFlags(bool enabled_ = true, bool adjustable_ = false, const char *why_ = "")
+        constexpr RowFlags(bool enabled_ = true, bool adjustable_ = false, const char *why_ = "")
             : enabled(enabled_), adjustable(adjustable_), why(why_) {}
         bool enabled;
         bool adjustable;
@@ -255,10 +271,13 @@ class OptionsMenu : public PointerMenu {
                     std::function<void(int)> action, RowFlags flags = {});
     std::vector<Row> build_rows();
     void step_back();
+    void bind(int code);
     void answer(bool yes);
     void ask(OptionsBox box);
     void enter(Page child);
     void leave();
+    void flip(int direction);
+    void sound(MenuCue cue) const;
     void push_page(Page next);
     void select(size_t row);
     void activate(OptionsKey key, const Row &entry);
@@ -266,19 +285,21 @@ class OptionsMenu : public PointerMenu {
     void restore_picture();
     void reset_enhanced();
     const char *blocked_reason(const OptionsField &field) const;
-    void add_navigation(std::vector<Row> &rows);
+    void add_links(std::vector<Row> &rows);
     void add_field_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_field_row(std::vector<Row> &rows, const OptionsField &field, const TsOptions &options,
                        const MonitorModes &monitor);
     void add_audio_rows(std::vector<Row> &rows);
-    void add_assign_rows(std::vector<Row> &rows, const TsOptions &options);
+    void add_player_rows(std::vector<Row> &rows, const TsOptions &options);
+    void add_port_rows(std::vector<Row> &rows, const TsOptions &options);
+    void add_fixed_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_gamepad_rows(std::vector<Row> &rows, const TsOptions &options);
     void add_binding_rows(std::vector<Row> &rows, const TsOptions &options);
     int assigned_device(const TsOptions &options, int player) const;
     std::string device_name(int device) const;
     OptionsSettings &store_;
     OptionsPlatform platform_;
-    bool open_ = false, quit_ = false, capture_ = false;
+    bool open_ = false, capture_ = false;
     OptionsContext context_ = OptionsContext::Unavailable;
     OptionsBox box_ = OptionsBox::None;
     size_t answer_ = 0;
@@ -287,8 +308,9 @@ class OptionsMenu : public PointerMenu {
     double countdown_ = 0.0, clock_ = 0.0;
     MoTechUiStack stack_{};
     MoTechUiPage zoom_{};
-    MoTechUiTransition band_{};
-    std::vector<Location> path_{{Page::Root}};
+    /** How far the tab in focus has flipped in. */
+    MoTechUiTransition flip_{};
+    std::vector<Location> path_{{Page::Video}};
     std::vector<std::string> devices_;
     int player_ = 0, scheme_ = 0, action_ = 0, slot_ = 0;
     std::string error_;

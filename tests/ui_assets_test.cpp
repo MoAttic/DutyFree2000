@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "audio_fake.h"
 #include "dfs_check.h"
+#include "menu_art_fake.h"
 #include "ui/ui_public.h"
 #include <algorithm>
 #include <cassert>
@@ -141,21 +142,22 @@ static void menu_checks() {
     } settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Pause);
+    menu.step(OptionsKey::Right);
     menu.step(OptionsKey::Down);
     menu.step(OptionsKey::Confirm);
-    assert(menu.page() == Page::Sound && menu.rows()[5].value == "100");
-    menu.focus(5);
+    assert(menu.page() == Page::Output && menu.rows()[0].value == "100");
     menu.step(OptionsKey::Left);
     assert(settings.audio_changes == 1 && settings.requests == 0);
-    assert(menu.rows()[5].value == "95" && menu.rows()[5].level == 95);
+    assert(menu.rows()[0].value == "95" && menu.rows()[0].level == 95);
     menu.step(OptionsKey::Back);
-    assert(menu.page() == Page::Root && menu.selected() == 1);
+    assert(menu.page() == Page::Sound && menu.selected() == 1);
     menu.step(OptionsKey::Confirm);
     menu.step(OptionsKey::Back);
-    assert(menu.page() == Page::Root && settings.requests == 0);
+    assert(menu.page() == Page::Sound && settings.requests == 0);
 }
 
 static int test_main() {
+    use_fake_art();
     menu_checks();
     archive_checks();
     device_checks();

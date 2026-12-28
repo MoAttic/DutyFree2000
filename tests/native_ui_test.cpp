@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The options menu and the frame counter as native quads: emission through the registry, one
-// distance field font texture, layout parity with what the menu code draws, and GPU overlay
+// distance field for every letter, layout parity with what the menu code draws, and GPU overlay
 // submission with no CPU framebuffer in the path.
 #include "audio_fake.h"
 #include "dfs_check.h"
 #include "fakes/fake_gpu.h"
 #include "fakes/soft_gpu.h"
+#include "menu_art_fake.h"
 #include "renderer/r_native.h"
 #include "renderer/r_ui.h"
 #include "sys/sys_gpu.h"
@@ -15,9 +16,12 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace dfs::renderer;
@@ -25,20 +29,20 @@ namespace sys = dfs::sys;
 
 namespace {
 struct Event {
-    char kind; // f fill, g glyph, i icon, m mesh
-    MoTechRect source, dest;
+    char kind; // f fill, s shape, p picture, i icon
+    sys::MenuRect source, dest;
     uint32_t rgba;
-    std::optional<MoTechRect> cut;
+    std::optional<sys::MenuRect> cut;
 };
 
-MoTechRect floats(sys::Rect r) {
+sys::MenuRect floats(sys::Rect r) {
     return {float(r.x), float(r.y), float(r.w), float(r.h)};
 }
 
 // What the menu code asks for, in order, before any registry or GPU is involved.
 struct Recorder final : dfs::ui::QuadSink {
     std::vector<Event> events;
-    std::optional<MoTechRect> cut;
+    std::optional<sys::MenuRect> cut;
     bool icons = false;
     bool use_icons(std::span<const uint32_t>, sys::Size) override {
         return icons = true;
@@ -47,29 +51,27 @@ struct Recorder final : dfs::ui::QuadSink {
         return icons;
     }
     void clip(const sys::Rect *rect) override {
-        cut = rect ? std::optional<MoTechRect>(floats(*rect)) : std::nullopt;
+        cut = rect ? std::optional<sys::MenuRect>(floats(*rect)) : std::nullopt;
     }
     void fill(sys::Rect rect, uint32_t rgba) override {
         events.push_back({'f', {}, floats(rect), rgba, cut});
     }
-    void glyph(const MoTechFontQuad &q, uint32_t rgba) override {
-        const MoTechRect source{q.u0 * 256.f, q.v0 * 144.f, (q.u1 - q.u0) * 256.f,
-                                (q.v1 - q.v0) * 144.f};
-        events.push_back({'g', source, {q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0}, rgba, cut});
+    void shape(const sys::MenuRect &source, const sys::MenuRect &dest, uint32_t rgba) override {
+        events.push_back({'s', source, dest, rgba, cut});
     }
-    void icon(sys::Rect source, sys::Rect dest) override {
-        events.push_back({'i', floats(source), floats(dest), 0xffffffffu, cut});
+    void picture(const sys::MenuImage &, const sys::MenuRect &source, sys::Rect dest,
+                 uint32_t rgba) override {
+        events.push_back({'p', source, floats(dest), rgba, cut});
     }
-    struct Mesh {
-        std::vector<MoTechGpuOverlayVertex> vertices;
-        std::vector<uint32_t> indices;
-        MoTechGpuOverlayBlend blend;
-    };
-    std::vector<Mesh> meshes;
-    void mesh(std::span<const MoTechGpuOverlayVertex> vertices, std::span<const uint32_t> indices,
-              MoTechGpuOverlayBlend blend) override {
-        meshes.push_back(
-            {{vertices.begin(), vertices.end()}, {indices.begin(), indices.end()}, blend});
+    void icon(sys::Rect source, sys::Rect dest, uint32_t rgba) override {
+        events.push_back({'i', floats(source), floats(dest), rgba, cut});
+    }
+    /** The events of a kind. */
+    std::vector<Event> of(char kind) const {
+        std::vector<Event> out;
+        std::copy_if(events.begin(), events.end(), std::back_inserter(out),
+                     [&](const Event &event) { return event.kind == kind; });
+        return out;
     }
 };
 
@@ -116,7 +118,7 @@ bool near(float a, float b) {
     return std::abs(a - b) <= 0.01f;
 }
 
-bool inside(const Quad &q, MoTechRect r) {
+bool inside(const Quad &q, sys::MenuRect r) {
     return q.x >= r.x - 0.01f && q.y >= r.y - 0.01f && q.x + q.width <= r.x + r.w + 0.01f &&
            q.y + q.height <= r.y + r.h + 0.01f;
 }
@@ -150,10 +152,8 @@ void check_parity(const Recorder &recorded, const std::vector<Quad> &quads) {
                 assert(near(q.src_width, e.source.w) && near(q.src_height, e.source.h));
             }
         }
-        if (e.kind == 'f' || e.kind == 'g') {
-            assert(q.color[0] == float(e.rgba >> 24) / 255.f &&
-                   q.color[3] == float(e.rgba & 255u) / 255.f);
-        }
+        assert(q.color[0] == float(e.rgba >> 24) / 255.f &&
+               q.color[3] == float(e.rgba & 255u) / 255.f);
     }
     assert(next == quads.size());
 }
@@ -179,16 +179,14 @@ static void fps_counter_emits_native_quads() {
            def->filter == Filter::Linear);
     check_parity(recorded, flatten(ids));
 
-    // The face is the last pass: the first glyph sits in the corner of the safe area, 2.5 percent
-    // in.
+    // The face is the last pass: the first letter sits in the corner of the safe area, 2.5 percent
+    // in. Its quad reaches past the ink by the spread of the distance field, at the scale of the
+    // text.
     const Quad &face = d->quads[25];
-    MoTechFontGlyph six{};
-    assert(motech_font_glyph('6', &six) == MOTECH_OK);
-    // The quad reaches past the ink by the spread of the distance field, at the scale of the text.
-    const float spread = float(MOTECH_FONT_SDF_SPREAD) * face.width / float(six.w);
-    assert(face.x + spread >= 8.f && face.x + spread < 12.f);
-    assert(face.y + spread >= 6.f && face.y + spread < 12.f);
-    assert(near(face.src_x, six.x) && near(face.src_width, six.w));
+    const float spread = float(kFakeClear) * face.width / float(kFakeWide + 2 * kFakeClear);
+    assert(face.x + spread >= 7.f && face.x + spread < 9.f);
+    assert(face.y + spread >= 5.f && face.y + spread < 7.f);
+    assert(near(face.src_x, 0) && near(face.src_width, float(kFakeWide + 2 * kFakeClear)));
     registry_clear();
 }
 
@@ -229,12 +227,9 @@ static void font_registers_once() {
         const auto drawn = sink.submit();
         ids.insert(ids.end(), drawn.begin(), drawn.end());
     }
-    // One atlas serves every size, and it is the distance field of MoTech.
+    // One field serves every size, and it is the one of the disc.
     assert(ids.size() == 3 && texture_count() == 1 && material_count() == 1);
-    const Texture *atlas = texture(0);
-    assert(atlas->width == MOTECH_FONT_ATLAS_W && atlas->height == MOTECH_FONT_ATLAS_H);
-    for (size_t i = 0; i < atlas->texels.size(); i += 97)
-        assert(atlas->texels[i] >> 24 == motech_font_atlas()[i]);
+    assert(texture(0)->texels == sys::menu_art().field.texels);
     // After a clear no handle from before is kept alive by the cache.
     registry_clear();
     NativeQuadSink again({320, 240});
@@ -251,8 +246,8 @@ static void hud_scales_with_the_output() {
         Recorder recorded;
         MenuRenderer{recorded}.fps_hud(view, 37, 0.0f);
         const float unit = float(std::min(view.w, view.h));
-        const MoTechRect safe{view.w * 0.025f - unit / 100, view.h * 0.025f - unit / 100,
-                              view.w * 0.95f + unit / 50, view.h * 0.95f + unit / 50};
+        const sys::MenuRect safe{view.w * 0.025f - unit / 100, view.h * 0.025f - unit / 100,
+                                 view.w * 0.95f + unit / 50, view.h * 0.95f + unit / 50};
         float tallest = 0;
         for (const auto &e : recorded.events) {
             assert(e.dest.x >= safe.x && e.dest.y >= safe.y);
@@ -280,16 +275,46 @@ static void hud_is_sharp() {
     registry_clear();
 }
 
-// A name from a device can hold any bytes. Each character the font lacks shows as one mark.
+// A name from a device can hold any bytes. An accented letter shows as its base letter, and each
+// other character the font lacks as one mark.
 static void text_outside_the_font() {
-    Recorder marks, odd;
-    MenuRenderer{marks}.text(0, 0, 1, "a??", 0xffffffffu);
-    MenuRenderer{odd}.text(0, 0, 1, "a\xc2\xae\t", 0xffffffffu);
-    assert(marks.events.size() == 3 && odd.events.size() == 3);
-    MenuRenderer empty{odd};
-    empty.text(0, 0, 1, "", 0xffffffffu);
-    assert(odd.events.size() == 3 && empty.measure_text(1, "") == 0);
-    assert(empty.measure_text(2, "Wide") > empty.measure_text(1, "Wide"));
+    using sys::MenuFace;
+    const auto letters = [](MenuFace face, std::string_view text) {
+        std::vector<const sys::MenuLetter *> out;
+        for (const auto &placed : sys::menu_letters(face, text))
+            out.push_back(placed.letter);
+        return out;
+    };
+    assert(letters(MenuFace::Large, "a\xe2\x82\xac\t") == letters(MenuFace::Large, "a??"));
+    assert(letters(MenuFace::Large, "\xc3\x89t\xc3\xa9\xc3\xbf") ==
+           letters(MenuFace::Large, "Etey"));
+    assert(letters(MenuFace::Large, "\xc3") == letters(MenuFace::Large, "?"));
+    // The small fonts keep the percent sign where the dollar sign belongs.
+    assert(letters(MenuFace::Small, "%")[0] == &sys::menu_art().fonts[1].letters['$' - 32]);
+    assert(letters(MenuFace::Small, "$") == letters(MenuFace::Small, "?"));
+    assert(letters(MenuFace::Large, "%")[0] == &sys::menu_art().fonts[2].letters['%' - 32]);
+    // The game measures one unit less than its advances.
+    assert(sys::menu_text_width(MenuFace::Small, "ab") == 2 * (kFakeLetter + kFakeBearing) - 1);
+    assert(sys::menu_text_width(MenuFace::Small, "") == 0);
+    // Pairs of letters stand as the kerning table says, and only between two letters.
+    auto art = fake_art();
+    art.fonts[2].letters['A' - 32].row = 1;
+    art.fonts[2].letters['V' - 32].column = 2;
+    art.fonts[2].kerning[sys::kKernSide + 2] = -3;
+    sys::use_menu_art({[art] { return art; }, {}});
+    assert(sys::menu_text_width(MenuFace::Large, "AV") == 2 * (kFakeLetter + kFakeBearing) - 4);
+    assert(sys::menu_letters(MenuFace::Large, "AV")[1].x == kFakeLetter + kFakeBearing - 3);
+    assert(sys::menu_text_width(MenuFace::Large, "VA") == 2 * (kFakeLetter + kFakeBearing) - 1);
+    // Without a source there is no second font.
+    sys::use_menu_art({});
+    bool refused = false;
+    try {
+        (void)sys::menu_art();
+    } catch (const std::logic_error &) {
+        refused = true;
+    }
+    assert(refused);
+    use_fake_art();
 }
 
 // The main menu lies on the backdrop of the host, so it fills no screen of its own.
@@ -299,7 +324,7 @@ static void main_menu_leaves_the_backdrop_to_the_host() {
     menu.open(OptionsContext::Main);
     menu.advance(kOptionsPageSeconds);
     Recorder recorded;
-    MenuRenderer{recorded}.draw(menu, menu_layout(menu.boxed(), menu.selected(), 640, 480),
+    MenuRenderer{recorded}.draw(menu, menu_layout(menu.part(), menu.selected(), 640, 480),
                                 MOTECH_PROMPT_KEYBOARD, std::nullopt);
     assert(!recorded.events.empty());
     assert(std::none_of(recorded.events.begin(), recorded.events.end(), [](const auto &event) {
@@ -314,93 +339,97 @@ static void menu_layout_parity_and_clip() {
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Pause);
     const sys::Size view{640, 480};
-    const auto layout = menu_layout(menu.boxed(), menu.selected(), view.w, view.h);
+    const auto layout = menu_layout(menu.part(), menu.selected(), view.w, view.h);
     menu.advance(kOptionsPageSeconds);
 
     Recorder recorded;
     MenuRenderer{recorded}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
     assert(recorded.events.size() > 20 && recorded.events[0].kind == 'f');
-    // The backdrop is the first quad and covers the whole output.
+    // The backdrop is the first quad: the whole match, darkened by half.
     NativeQuadSink sink(view);
     MenuRenderer{sink}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
     const sys::OverlayFrame frame = sink.compose();
     const auto quads = flatten(frame);
-    assert(frame.runs.size() >= 5 && sink.quad_count() == 0);
+    assert(frame.runs.size() >= 2 && sink.quad_count() == 0);
     check_parity(recorded, quads);
-    const MoTechRect panel = recorded.events[0].dest;
-    assert(quads[0].x == panel.x && quads[0].width == panel.w && quads[0].height == panel.h);
-    // Runs keep the drawn order: the backdrop, then the added focus band, then the title band.
-    assert(frame.runs[0].key == 0 && frame.runs[0].indices.empty());
-    assert(frame.runs[1].blend == MOTECH_GPU_OVERLAY_BLEND_ADDITIVE);
-    assert(frame.runs[1].indices.size() == 12 && frame.runs[1].key == 0);
-    assert(frame.runs[2].blend == MOTECH_GPU_OVERLAY_BLEND_SOURCE_OVER);
-    assert(frame.runs[2].indices.size() == 6);
-    assert(std::any_of(frame.runs.begin(), frame.runs.end(),
-                       [](const auto &run) { return run.key != 0; }));
-    // A glyph cut by the panel edge keeps its texels in place.
+    const sys::MenuRect dark = recorded.events[0].dest;
+    assert(dark.x == 0 && dark.y == 0 && dark.w == 640 && dark.h == 480);
+    assert(recorded.events[0].rgba == 0x00000080u);
+    // Nothing else is a plain rectangle: no title band and no band behind the row in focus.
+    assert(recorded.of('f').size() == 1);
+    assert(std::all_of(frame.runs.begin(), frame.runs.end(), [](const auto &run) {
+        return run.indices.empty() && run.blend == MOTECH_GPU_OVERLAY_BLEND_SOURCE_OVER;
+    }));
+    // A letter cut by an edge keeps its texels in place.
     NativeQuadSink cut({100, 100});
     const sys::Rect box{10, 10, 20, 20};
     cut.clip(&box);
-    cut.glyph({6, 10, 14, 18, 0, 0, 4 / 256.f, 4 / 144.f}, 0xffffffffu);
+    cut.shape({0, 0, 4, 4}, {6, 10, 8, 8}, 0xffffffffu);
     const auto cut_ids = cut.submit();
     const Quad &q = draw(cut_ids[0])->quads[0];
     assert(q.x == 10.f && q.width == 4.f && q.src_x == 2.f && q.src_width == 2.f);
     cut.clip(&box);
-    cut.glyph({40, 40, 46, 46, 0, 0, 4 / 256.f, 4 / 144.f}, 0xffffffffu);
+    cut.shape({0, 0, 4, 4}, {40, 40, 6, 6}, 0xffffffffu);
     assert(cut.quad_count() == 0);
-    // Triangles are not cut, and the registry cannot draw them.
-    const std::array<MoTechGpuOverlayVertex, 3> corners{};
-    const std::array<uint32_t, 3> triangle{0, 1, 2};
-    bool refused = false;
-    try {
-        cut.mesh(corners, triangle, MOTECH_GPU_OVERLAY_BLEND_ADDITIVE);
-    } catch (const std::logic_error &) {
-        refused = true;
-    }
-    assert(refused);
-    cut.clip(nullptr);
-    cut.mesh(corners, triangle, MOTECH_GPU_OVERLAY_BLEND_ADDITIVE);
-    refused = false;
-    try {
-        cut.submit();
-    } catch (const std::logic_error &) {
-        refused = true;
-    }
-    assert(refused && cut.compose().runs.size() == 1);
-
     registry_clear();
 }
 
-// The focus band is added over the whole screen, gone at both sides and full at the row middle.
-static void focus_band_is_added() {
-    for (const auto &[w, h] : {std::pair{640, 480}, {3440, 1440}, {1080, 2340}}) {
-        Fake settings;
-        OptionsMenu menu(settings);
-        menu.open(OptionsContext::Pause);
-        menu.advance(kOptionsPageSeconds);
-        const auto layout = menu_layout(false, 0, w, h);
-        Recorder recorded;
-        MenuRenderer{recorded}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
-        const auto &band = recorded.meshes.front();
-        assert(band.blend == MOTECH_GPU_OVERLAY_BLEND_ADDITIVE && band.vertices.size() == 6);
-        const auto &left = band.vertices[0], &middle = band.vertices[2], &right = band.vertices[4];
-        assert(left.x == 0 && right.x == float(w) && middle.x > 0 && middle.x < float(w));
-        assert(left.color[3] == 0 && right.color[3] == 0 && middle.color[3] == 1);
-        assert(near(middle.color[0], 0x28 / 255.f) && near(middle.color[2], 0x50 / 255.f));
-        // Nine lines high, from one line below the top of its row.
-        const auto placed = layout.place(menu.page_rows());
-        assert(middle.y == float(placed[0].y + layout.length(menu_line)));
-        assert(band.vertices[3].y - middle.y == float(layout.length(9 * menu_line)));
-    }
+/** Opens a page of the first tab and draws it once it stands. */
+static Recorder drawn_page(OptionsMenu &menu, size_t row, sys::Size size) {
+    menu.open(OptionsContext::Pause);
+    menu.focus(row);
+    menu.step(OptionsKey::Confirm);
+    menu.advance(kOptionsPageSeconds);
+    Recorder out;
+    MenuRenderer{out}.draw(menu, menu_layout(menu.part(), menu.selected(), size.w, size.h),
+                           MOTECH_PROMPT_KEYBOARD, std::nullopt);
+    return out;
+}
+
+// The places and colors of the pause menu of the game: a green tab between blinking arrows, rows
+// in the middle, and on a page the Back hint in place of the arrows.
+static void tabs_and_pages_look_like_the_game() {
+    const auto count = [](const Recorder &from, uint32_t rgba) {
+        const auto shapes = from.of('s');
+        return std::count_if(shapes.begin(), shapes.end(),
+                             [&](const Event &event) { return event.rgba == rgba; });
+    };
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Pause);
+    menu.advance(kOptionsPageSeconds);
+    Recorder tab;
+    MenuRenderer{tab}.draw(menu, menu_layout(menu.part(), 0, 640, 480), MOTECH_PROMPT_KEYBOARD,
+                           std::nullopt);
+    // VIDEO has five letters, and both arrows are half as bright in the first half of a blink.
+    assert(count(tab, 0x00ff00ffu) == 5 && count(tab, 0x00ff0080u) == 2);
+    assert(tab.of('i').empty());
+    menu.advance(0.6);
+    Recorder later;
+    MenuRenderer{later}.draw(menu, menu_layout(menu.part(), 0, 640, 480), MOTECH_PROMPT_KEYBOARD,
+                             std::nullopt);
+    assert(count(later, 0x00ff00ffu) == 7);
+    // The name stands in the middle at line 26, and the first row at line 68.
+    const auto shapes = tab.of('s');
+    const auto face = std::find_if(shapes.begin(), shapes.end(),
+                                   [](const Event &event) { return event.rgba == 0x00ff00ffu; });
+    const float border = float(kFakeClear) * float(kFakeLetter) / float(kFakeWide);
+    assert(std::abs(face->dest.x + border - (320 - 54 / 2.f)) <= 1.f);
+    menu.close();
+    menu.advance(1.0);
+    const Recorder page = drawn_page(menu, 0, {640, 480});
+    assert(count(page, 0x00ff00ffu) == 5 && page.of('i').size() == 1);
+    // Display has one bar: its edge and its two parts, beside the darkened match.
+    assert(page.of('f').size() == 4);
     registry_clear();
 }
 
-// A glyph keeps its width to height ratio on every shape of output.
+// A letter keeps its width to height ratio on every shape of output.
 static void text_keeps_its_shape() {
     const auto ratio = [](int w, int h) {
-        const auto layout = menu_layout(false, 0, w, h, false);
+        const auto layout = menu_layout(MenuPart::Page, 0, w, h, false);
         Recorder recorded;
-        MenuRenderer{recorded}.text(0, 0, layout.view.scale, "H", 0xffffffffu);
+        MenuRenderer{recorded}.text(sys::MenuFace::Large, 0, 0, layout.view.scale, "H", ~0u);
         return recorded.events[0].dest.w / recorded.events[0].dest.h;
     };
     const float reference = ratio(1280, 960);
@@ -411,39 +440,64 @@ static void text_keeps_its_shape() {
                                {1080, 2340},
                                {1337, 777},
                                {419, 1999}}) {
-        assert(std::abs(ratio(w, h) / reference - 1.0f) < 0.02f);
+        assert(std::abs(ratio(w, h) / reference - 1.0f) < 0.001f);
     }
 }
 
-// On wide and tall outputs the backdrop covers the screen and the zoombox frame keeps square
-// corners of one size in units, so nothing is stretched.
+// On wide and tall outputs the match is dark to every edge and the frame of a question keeps its
+// corners, so nothing is stretched.
 static void menu_never_stretches() {
     for (const auto &[w, h] : {std::pair{20000, 10984}, {1337, 777}, {419, 1999}}) {
         Fake settings;
         OptionsMenu menu(settings);
         menu.open(OptionsContext::Pause);
-        menu.advance(kOptionsPageSeconds);
-        menu.focus(5);
+        menu.focus(1);
+        menu.step(OptionsKey::Confirm);
+        menu.focus(6);
         menu.step(OptionsKey::Confirm);
         menu.advance(kOptionsBoxSeconds);
         assert(menu.boxed());
-        const auto layout = menu_layout(menu.boxed(), menu.selected(), w, h);
+        const auto layout = menu_layout(menu.part(), menu.selected(), w, h);
         Recorder recorded;
         MenuRenderer{recorded}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
-        const MoTechRect backdrop = recorded.events[0].dest;
-        assert(backdrop.x == 0 && backdrop.y == 0 && backdrop.w == float(w) &&
-               backdrop.h == float(h));
-        const float corner = menu_box_edge * layout.view.scale;
-        const auto corners =
-            std::count_if(recorded.events.begin(), recorded.events.end(), [&](const auto &event) {
-                const auto &at = event.dest;
-                const bool placed = at.x == std::round(layout.view.clip.x) &&
-                                    at.y == std::round(layout.view.clip.y);
-                return event.kind == 'f' && placed && std::abs(at.w - corner) <= 1.0f &&
-                       std::abs(at.h - corner) <= 1.0f;
-            });
-        assert(corners == 1);
+        const sys::MenuRect dark = recorded.events[0].dest;
+        assert(dark.x == 0 && dark.y == 0 && dark.w == float(w) && dark.h == float(h));
+        // Eight parts of the frame: a corner is eight units by four lines of the disc picture.
+        const auto parts = recorded.of('p');
+        assert(parts.size() == 8);
+        for (const size_t corner : {0, 2, 5, 7}) {
+            assert(parts[corner].source.w == 8 && parts[corner].source.h == 8);
+            assert(std::abs(parts[corner].dest.w - 8 * layout.view.scale) <= 1.0f);
+            assert(std::abs(parts[corner].dest.h - 4 * menu_line * layout.view.scale) <= 1.0f);
+        }
     }
+    registry_clear();
+}
+
+// The cursor has its tip on the pointer, comes from the size next above it on screen and has
+// another picture over something to press.
+static void cursor_is_drawn() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Pause);
+    menu.advance(kOptionsPageSeconds);
+    const auto shown = [&](int w, int h, MoTechPointerPoint at) {
+        Recorder out;
+        const DrawnCursor cursor{at, sys::menu_cursor(0)};
+        MenuRenderer{out}.draw(menu, menu_layout(menu.part(), 0, w, h), MOTECH_PROMPT_KEYBOARD,
+                               cursor);
+        assert(out.events.back().kind == 'p');
+        return out.events.back();
+    };
+    const Event small = shown(640, 480, {10, 10});
+    assert(small.dest.w == 32 && small.dest.x == 8 && small.dest.y == 8);
+    assert(small.source.x == 0 && small.source.y == 192 && small.source.w == 32);
+    // The first row of the tab stands at line 68.
+    const Event over = shown(1280, 960, {640, 2 * 70 * menu_line});
+    assert(over.dest.w == 64 && over.source.x == 128 && over.source.y == 128);
+    assert(shown(3840, 2160, {1, 1}).source.w == 128);
+    assert(sys::menu_cursor(1) == nullptr);
+    registry_clear();
 }
 
 // The blend, the wrap and the triangles of a run reach the device as they are.
@@ -477,7 +531,7 @@ static void gpu_overlay_submission() {
     const auto frame = overlay_frame(sink.submit(), view);
     assert(frame.runs.size() == 1 && frame.runs[0].quads.size() == quads && frame.runs[0].key != 0);
     assert(frame.runs[0].texels == texture(0)->texels.data() && frame.runs[0].linear);
-    assert(frame.runs[0].field_spread == float(MOTECH_FONT_SDF_SPREAD));
+    assert(frame.runs[0].field_spread == float(kFakeClear));
     assert(frame.runs[0].quads[0].u1 > frame.runs[0].quads[0].u0);
 
     // The device gets the quads of the frame as they are, with the spread of the field.
@@ -485,7 +539,8 @@ static void gpu_overlay_submission() {
     sys::gpu_show(fake.api(), {}, {640, 480}, {}, &frame);
     const auto &shown = fake.shows()[0];
     assert(shown.runs.size() == 1 && shown.quads[0].size() == quads);
-    assert(shown.runs[0].key == frame.runs[0].key && shown.runs[0].field_spread == 3.f);
+    assert(shown.runs[0].key == frame.runs[0].key &&
+           shown.runs[0].field_spread == float(kFakeClear));
     assert(shown.show.design_width == 320 && shown.show.dest.width == 640);
     registry_clear();
 }
@@ -541,6 +596,7 @@ static void build_overlay_follows_the_screen() {
 
 int main(int argc, char **argv) {
     test_begin();
+    use_fake_art();
     CaseGroup cases(argc, argv);
     cases.run("fps_counter_emits_native_quads", fps_counter_emits_native_quads);
     cases.run("odd_views_and_rates", odd_views_and_rates);
@@ -549,7 +605,8 @@ int main(int argc, char **argv) {
     cases.run("text_outside_the_font", text_outside_the_font);
     cases.run("menu_layout_parity_and_clip", menu_layout_parity_and_clip);
     cases.run("menu_never_stretches", menu_never_stretches);
-    cases.run("focus_band_is_added", focus_band_is_added);
+    cases.run("tabs_and_pages_look_like_the_game", tabs_and_pages_look_like_the_game);
+    cases.run("cursor_is_drawn", cursor_is_drawn);
     cases.run("text_keeps_its_shape", text_keeps_its_shape);
     cases.run("overlay_carries_meshes", overlay_carries_meshes);
     cases.run("gpu_overlay_submission", gpu_overlay_submission);

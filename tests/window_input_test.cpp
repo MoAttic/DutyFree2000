@@ -6,6 +6,7 @@
 #include "client/in_events.h"
 #include "client/in_public.h"
 #include "dfs_check.h"
+#include "menu_art_fake.h"
 #include "sys/sys_public.h"
 #include "ui/ui_public.h"
 #include <deque>
@@ -372,15 +373,14 @@ void a_guest_menu_takes_the_keys_without_the_mouse() {
 
 void the_menu_owns_the_devices(OptionsMenu &menu, Settings &settings) {
     menu.open(OptionsContext::Main);
+    press(binding::Right);
     press(binding::Down);
     press(binding::Enter);
     key_down(26); // W, which the game must not see
     frame(OptionsContext::Main);
-    CHECK(menu.page() == Page::Sound);
+    CHECK(menu.page() == Page::Output);
     CHECK(pad_suppressed() && pad_held(0) == 0 && !g_host.mouse_captured);
-    // Master volume is the sixth row of the Sound page.
-    for (int row = 0; row < 5; ++row)
-        press(binding::Down);
+    // Master volume is the first row of the Output page.
     press(binding::Left);
     // The change applies at once, so one Escape leaves the page and one closes the menu.
     press(binding::Esc);
@@ -392,33 +392,51 @@ void the_menu_owns_the_devices(OptionsMenu &menu, Settings &settings) {
 void the_pointer_works_the_menu(OptionsMenu &menu, Settings &settings) {
     menu.open(OptionsContext::Pause);
     push(EventType::Focus);
-    // The second row of a page stands at y 168 to 208.
-    motion(200, 188);
-    click(3, 0, 188);
-    click(1, 200, 188);
+    // A unit is 1.87 pixels and the canvas starts at x 42. The right arrow of the tab is at x 1090
+    // and y 120, the second page of the tab at y 348, and the bar of the first row from x 281 to
+    // 759 at y 428.
+    motion(640, 300);
+    click(1, 1090, 120);
+    click(3, 0, 348);
+    click(1, 640, 348);
     push(EventType::Axis, kLeftX, 20000);
-    click(1, 960, 500);
-    motion(960, 500);
+    click(1, 330, 428);
+    motion(330, 428);
     push(EventType::Button, kDpadDown);
-    click(1, 960, 500);
-    motion(960, 500);
-    click(1, 960, 500);
+    click(1, 330, 428);
+    motion(330, 428);
+    click(1, 330, 428);
     // The right button leaves the page and then the menu.
-    click(3, 200, 188);
-    click(3, 200, 188);
+    click(3, 640, 348);
+    click(3, 640, 348);
     deliver(menu, OptionsContext::Pause);
     CHECK(!menu.open());
     CHECK(settings.shown(5) == "90" && settings.shown(1) == "100");
 }
 
+/** The menu draws its own cursor in a style that has pictures, and the system shows none then. */
+void the_menu_draws_its_cursor(OptionsMenu &menu, Settings &settings) {
+    const auto shown = [&](int style) {
+        settings.value.cursor = style;
+        motion(640, 300);
+        deliver(menu, OptionsContext::Pause);
+        return dfs::ui::cursor(menu_layout(menu.part(), menu.selected(), 1194, 896));
+    };
+    menu.open(OptionsContext::Pause);
+    CHECK(!shown(kCursorNone) && g_host.cursor_shown);
+    const auto drawn = shown(0);
+    CHECK(drawn && drawn->sheet == dfs::sys::menu_cursor(0) && !g_host.cursor_shown);
+    settings.value.cursor = kCursorNone;
+    menu.close();
+}
+
 void bindings_are_captured_and_played(OptionsMenu &menu, Settings &settings) {
     menu.open(OptionsContext::Pause);
-    // Controls is the third row of the root page and Buttons the fifth of Controls.
-    for (const int downs : {2, 4}) {
-        for (int i = 0; i < downs; ++i)
-            press(binding::Down);
-        press(binding::Enter);
-    }
+    // Controls is the third tab and Buttons its last page.
+    press(binding::Right);
+    press(binding::Right);
+    press(binding::Up);
+    press(binding::Enter);
     const auto capture = [] {
         press(binding::Down);
         press(binding::Down);
@@ -440,8 +458,8 @@ void bindings_are_captured_and_played(OptionsMenu &menu, Settings &settings) {
     push(EventType::Axis, kLeftTrigger, 10157); // one short of 31 percent
     push(EventType::Axis, kRightTrigger, 10158);
     // One Escape for each level closes the menu.
-    for (int i = 0; i < 3; ++i)
-        press(binding::Esc);
+    press(binding::Esc);
+    press(binding::Esc);
     deliver(menu, OptionsContext::Pause);
     CHECK(!menu.open());
     CHECK(settings.value.bindings[0][0][0] == binding::mouse + 2);
@@ -476,6 +494,7 @@ void prompts_rumble_and_a_broken_queue(OptionsMenu &menu) {
 
 int main() {
     test_begin();
+    use_fake_art();
     keys_drive_the_sticks_and_buttons();
     pads_and_the_mouse_reach_the_guest();
     clicks_shorter_than_a_field_reach_one_field();
@@ -486,6 +505,7 @@ int main() {
     a_guest_menu_takes_the_keys_without_the_mouse();
     the_menu_owns_the_devices(menu, settings);
     the_pointer_works_the_menu(menu, settings);
+    the_menu_draws_its_cursor(menu, settings);
     bindings_are_captured_and_played(menu, settings);
     prompts_rumble_and_a_broken_queue(menu);
     return test_finish();

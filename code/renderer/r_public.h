@@ -168,6 +168,8 @@ struct Host {
     const sys::CloudPair *(*menu_clouds)() = nullptr;
     /** The rotation from the view of the last tick to the view of the mouse now. */
     MoTechLookRotation (*late_look)() = nullptr;
+    /** Plays a sound of the menu while the game stands still. */
+    void (*menu_sound)(MenuCue) = nullptr;
 };
 /** Installs the host callbacks. Call before the first present. */
 void configure(Host host);

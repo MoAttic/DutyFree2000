@@ -7,6 +7,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace df::p4ck {
@@ -34,6 +35,15 @@ std::vector<Entry> directory(const Reader &read, size_t size);
  * and checksum. Throws std::runtime_error when the stored bytes are no such stream.
  */
 std::vector<uint8_t> unpack(std::vector<uint8_t> stored, const Entry &entry);
+
+/** The bytes of a deflate stream that must unpack to exactly this size. Throws std::runtime_error
+ *  when it does not. */
+std::vector<uint8_t> inflate(std::span<const uint8_t> deflated, size_t unpacked);
+
+/** The bytes of the named entry. Throws std::runtime_error when the pack lacks it, when it is
+ *  larger than most bytes or when it does not unpack. */
+std::vector<uint8_t> file(const Reader &read, const std::vector<Entry> &entries,
+                          std::string_view name, size_t most);
 
 /** The CRC-32 of gzip. */
 uint32_t crc32(std::span<const uint8_t> bytes);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_ui.h"
 #include <algorithm>
+#include <map>
 #include <stdexcept>
 
 namespace dfs::renderer {
@@ -12,6 +13,7 @@ constexpr unsigned kPadUp = 1u << 4u;
 constexpr unsigned kPadRight = 1u << 5u;
 constexpr unsigned kPadDown = 1u << 6u;
 constexpr unsigned kPadLeft = 1u << 7u;
+constexpr unsigned kPadTriangle = 1u << 12u;
 constexpr unsigned kPadCircle = 1u << 13u;
 constexpr unsigned kPadCross = 1u << 14u;
 /** A stick below the low mark or above the high mark counts as a push. */
@@ -54,7 +56,8 @@ uint32_t rate_over(uint64_t frames, uint64_t elapsed_ns) {
 struct UiTextures {
     uint64_t epoch = 0;
     MaterialHandle fill = kNoMaterial;
-    MaterialHandle font = kNoMaterial;
+    /** The distance field and the pictures of the menu art, by the picture they come from. */
+    std::map<const sys::MenuImage *, MaterialHandle> pictures;
     MaterialHandle icons = kNoMaterial;
     sys::Size icons_size{};
 };
@@ -64,7 +67,7 @@ UiTextures &textures() {
     static UiTextures cache;
     const uint64_t epoch = registry_epoch();
     if (cache.epoch != epoch) {
-        cache = {epoch, kNoMaterial, kNoMaterial, kNoMaterial, {}};
+        cache = {epoch, kNoMaterial, {}, kNoMaterial, {}};
     }
     return cache;
 }
@@ -82,33 +85,29 @@ void color_of(uint32_t rgba, float out[sys::kColorChannels]) {
     out[sys::kColorChannels - 1] = float(rgba & kChannelMask) / kChannelLevels;
 }
 
-/** Turns whole pixels into a MoTech rectangle. */
-MoTechRect floats(const sys::Rect &rect) {
+/** Turns whole pixels into a rectangle. */
+sys::MenuRect floats(const sys::Rect &rect) {
     return {float(rect.x), float(rect.y), float(rect.w), float(rect.h)};
 }
 
-/** The material of the MoTech font atlas, whose alpha is the distance field. Registers it once. */
-MaterialHandle font_material() {
-    auto &cache = textures();
-    if (cache.font != kNoMaterial) {
-        return cache.font;
+/** The material of a picture. Registers it once. */
+MaterialHandle picture_material(const sys::MenuImage &image) {
+    auto &made = textures().pictures;
+    if (const auto at = made.find(&image); at != made.end()) {
+        return at->second;
     }
-    constexpr uint32_t white = 0x00ffffffu;
-    constexpr unsigned alpha_shift_bits = 24;
-    const std::span<const uint8_t> field(motech_font_atlas(),
-                                         size_t(MOTECH_FONT_ATLAS_W) * MOTECH_FONT_ATLAS_H);
-    std::vector<uint32_t> texels(field.size());
-    std::transform(field.begin(), field.end(), texels.begin(),
-                   [](uint8_t d) { return white | (uint32_t(d) << alpha_shift_bits); });
-    const auto atlas = register_texture(MOTECH_FONT_ATLAS_W, MOTECH_FONT_ATLAS_H, texels);
-    if (atlas != kNoTexture) {
-        cache.font =
-            register_material({atlas, Blend::Alpha, Filter::Linear, Wrap::Clamp, false, false});
+    const auto texture =
+        register_texture(uint32_t(image.width), uint32_t(image.height), image.texels);
+    MaterialHandle material = kNoMaterial;
+    if (texture != kNoTexture) {
+        material =
+            register_material({texture, Blend::Alpha, Filter::Linear, Wrap::Clamp, false, false});
     }
-    if (cache.font == kNoMaterial) {
-        throw std::runtime_error("Cannot register the font");
+    if (material == kNoMaterial) {
+        throw std::runtime_error("Cannot register a picture of the menus");
     }
-    return cache.font;
+    made.emplace(&image, material);
+    return material;
 }
 
 /** A quad placed by its edges with the texel rectangle it samples. */
@@ -158,8 +157,10 @@ sys::OverlayRun overlay_run(const NativeDraw &native, const MaterialDef &def) {
         run.texture_size = {int(tex->width), int(tex->height)};
         run.texels = tex->texels.data();
         run.linear = def.filter == Filter::Linear;
-        if (native.material == textures().font) {
-            run.field_spread = static_cast<float>(MOTECH_FONT_SDF_SPREAD);
+        const auto &made = textures().pictures;
+        const auto field = made.empty() ? made.end() : made.find(&sys::menu_art().field);
+        if (field != made.end() && field->second == native.material) {
+            run.field_spread = sys::menu_art().spread;
         }
     }
     run.quads.reserve(native.quads.size());
@@ -174,9 +175,9 @@ uint64_t g_marks[2] = {0, 0};
 
 /** Draws the options menu into the sink and restarts the frame counter. */
 void draw_menu_overlay(OptionsMenu &menu, NativeQuadSink &sink, sys::Size size,
-                       MoTechPromptFamily family, const std::optional<MoTechPointerPoint> &cursor) {
+                       MoTechPromptFamily family, const std::optional<DrawnCursor> &cursor) {
     g_counter.reset();
-    const auto layout = menu_layout(menu.boxed(), menu.selected(), size.w, size.h);
+    const auto layout = menu_layout(menu.part(), menu.selected(), size.w, size.h);
     MenuRenderer{sink}.draw(menu, layout, family, cursor);
 }
 
@@ -215,7 +216,7 @@ OptionsKey menu_key_from_native(uint16_t pressed, int prev_lx, int prev_ly, int 
     if (pressed & (kPadCross | kPadStart)) {
         return OptionsKey::Confirm;
     }
-    if (pressed & (kPadCircle | kPadSelect)) {
+    if (pressed & (kPadTriangle | kPadCircle | kPadSelect)) {
         return OptionsKey::Back;
     }
     return OptionsKey::None;
@@ -292,8 +293,8 @@ void NativeQuadSink::clip(const sys::Rect *rect) {
 }
 
 /** Adds one quad to the current run, or starts a new run when the material changes. */
-void NativeQuadSink::add(MaterialHandle material, const MoTechRect &dest, const Source &source,
-                         const float color[sys::kColorChannels]) {
+void NativeQuadSink::add(MaterialHandle material, const sys::MenuRect &dest,
+                         const sys::MenuRect &source, const float color[sys::kColorChannels]) {
     if (material == kNoMaterial || dest.w <= 0 || dest.h <= 0) {
         return;
     }
@@ -306,8 +307,8 @@ void NativeQuadSink::add(MaterialHandle material, const MoTechRect &dest, const 
     quad.x = box.x0, quad.y = box.y0, quad.width = box.x1 - box.x0, quad.height = box.y1 - box.y0;
     quad.src_x = box.sx, quad.src_y = box.sy, quad.src_width = box.sw, quad.src_height = box.sh;
     std::copy(color, color + sys::kColorChannels, quad.color);
-    if (runs_.empty() || runs_.back().mesh || runs_.back().material != material) {
-        runs_.push_back({material, {}, {}});
+    if (runs_.empty() || runs_.back().material != material) {
+        runs_.push_back({material, {}});
     }
     runs_.back().quads.push_back(quad);
 }
@@ -323,36 +324,26 @@ void NativeQuadSink::fill(sys::Rect rect, uint32_t rgba) {
     add(cache.fill, floats(rect), {0, 0, 0, 0}, color);
 }
 
-/** Adds a glyph quad sampled from the font atlas. */
-void NativeQuadSink::glyph(const MoTechFontQuad &quad, uint32_t rgba) {
-    constexpr auto atlas_w = static_cast<float>(MOTECH_FONT_ATLAS_W);
-    constexpr auto atlas_h = static_cast<float>(MOTECH_FONT_ATLAS_H);
+/** Adds a quad sampled from the distance field of the menu art. */
+void NativeQuadSink::shape(const sys::MenuRect &source, const sys::MenuRect &dest, uint32_t rgba) {
     float color[sys::kColorChannels];
     color_of(rgba, color);
-    add(font_material(), {quad.x0, quad.y0, quad.x1 - quad.x0, quad.y1 - quad.y0},
-        {quad.u0 * atlas_w, quad.v0 * atlas_h, (quad.u1 - quad.u0) * atlas_w,
-         (quad.v1 - quad.v0) * atlas_h},
-        color);
+    add(picture_material(sys::menu_art().field), dest, source, color);
+}
+
+/** Adds a quad sampled from a picture. */
+void NativeQuadSink::picture(const sys::MenuImage &image, const sys::MenuRect &source,
+                             sys::Rect dest, uint32_t rgba) {
+    float color[sys::kColorChannels];
+    color_of(rgba, color);
+    add(picture_material(image), floats(dest), source, color);
 }
 
 /** Adds a prompt icon quad sampled from the icon atlas. */
-void NativeQuadSink::icon(sys::Rect source, sys::Rect dest) {
-    const float white[sys::kColorChannels] = {1, 1, 1, 1};
-    add(textures().icons, floats(dest),
-        {float(source.x), float(source.y), float(source.w), float(source.h)}, white);
-}
-
-/** Keeps triangles as a run of their own. */
-void NativeQuadSink::mesh(std::span<const MoTechGpuOverlayVertex> vertices,
-                          std::span<const uint32_t> indices, MoTechGpuOverlayBlend blend) {
-    if (clipped_) {
-        throw std::logic_error("A mesh cannot be cut");
-    }
-    sys::OverlayRun run;
-    run.blend = blend;
-    run.vertices.assign(vertices.begin(), vertices.end());
-    run.indices.assign(indices.begin(), indices.end());
-    runs_.push_back({kNoMaterial, {}, std::move(run)});
+void NativeQuadSink::icon(sys::Rect source, sys::Rect dest, uint32_t rgba) {
+    float color[sys::kColorChannels];
+    color_of(rgba, color);
+    add(textures().icons, floats(dest), floats(source), color);
 }
 
 /** Counts the quads in every run. */
@@ -366,9 +357,6 @@ size_t NativeQuadSink::quad_count() const {
 
 /** Submits each run to the registry and empties the sink. */
 std::vector<uint64_t> NativeQuadSink::submit() {
-    if (std::any_of(runs_.begin(), runs_.end(), [](const Run &run) { return run.mesh; })) {
-        throw std::logic_error("The registry cannot draw triangles");
-    }
     std::vector<uint64_t> ids;
     for (const auto &run : runs_) {
         if (const uint64_t id =
@@ -380,23 +368,9 @@ std::vector<uint64_t> NativeQuadSink::submit() {
     return ids;
 }
 
-/** Submits the quads and lays the meshes between them. */
+/** Submits the quads and turns them into an overlay. */
 sys::OverlayFrame NativeQuadSink::compose() {
-    sys::OverlayFrame frame;
-    frame.design = design_;
-    for (auto &run : runs_) {
-        if (run.mesh) {
-            frame.runs.push_back(std::move(*run.mesh));
-            continue;
-        }
-        const uint64_t id =
-            submit_quads(run.quads, run.material, float(design_.w), float(design_.h));
-        for (auto &drawn : overlay_frame(std::span(&id, 1), design_).runs) {
-            frame.runs.push_back(std::move(drawn));
-        }
-    }
-    runs_.clear();
-    return frame;
+    return overlay_frame(submit(), design_);
 }
 
 /** Turns draws into overlay runs, skipping a draw whose material is gone. */

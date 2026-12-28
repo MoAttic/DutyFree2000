@@ -5,15 +5,21 @@
 #include "level/level_export.h"
 #include "level/level_scene.h"
 #include "level/level_texture.h"
+#include "level/menu_textures.h"
 #include "level/p4ck.h"
+#include "level/png.h"
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <map>
+#include <span>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -456,28 +462,209 @@ void the_clouds_are_read_from_their_pack() {
                                         bytes.begin() + static_cast<std::ptrdiff_t>(offset + size));
         });
     };
-    const auto layers = df::level::read_clouds(read_of(held), held.size());
+    const auto layers =
+        df::level::read_clouds(df::level::pack_textures(read_of(held), held.size()));
     assert(layers[0].width == 16 && layers[0].texels[0] == 0xAAFFFFFFu);
     assert(layers[1].texels[100] == 0xC1FFFFFFu);
     const std::string short_of = pack({{"textures/misc/clouds.qpm", cloud_texture(1)}});
     const std::string odd = pack({{"textures/misc/clouds.qpm", indexed_texture(128)},
                                   {"textures/misc/back1.qpm", cloud_texture(1)}});
     try {
-        (void)df::level::read_clouds(read_of(odd), odd.size());
+        (void)df::level::read_clouds(df::level::pack_textures(read_of(odd), odd.size()));
         assert(false);
     } catch (const std::runtime_error &) {
     }
     try {
-        (void)df::level::read_clouds(read_of(short_of), short_of.size());
+        (void)df::level::read_clouds(df::level::pack_textures(read_of(short_of), short_of.size()));
         assert(false);
     } catch (const std::runtime_error &) {
     }
+}
+
+/** A texture of 32 by 16 texels with full color, solid in a rectangle and clear around it. */
+Bytes box_texture(int left, int top, int right, int bottom) {
+    const std::string head = "Q6\n32 16\n255\n";
+    Bytes out(head.begin(), head.end());
+    for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 32; ++x) {
+            const bool solid = x >= left && x < right && y >= top && y < bottom;
+            out.insert(out.end(), {255, 255, 255, static_cast<uint8_t>(solid ? 128 : 0)});
+        }
+    }
+    return out;
+}
+
+/** Puts a number into a program, lowest byte first. */
+void poke(Bytes &program, size_t at, uint32_t value, size_t bytes = 4) {
+    for (size_t i = 0; i < bytes; ++i) {
+        program[at + i] = static_cast<uint8_t>(value >> (8 * i));
+    }
+}
+
+/** The letters of the menus come from the tables of the program and the textures of the pack, as a
+ *  field of distances whose edge lies where the letter ends. */
+void the_menu_letters_are_read_from_the_disc() {
+    // Three fonts share one letter table, one spacing table and one kerning table.
+    constexpr uint32_t base = 0x1000, letters = 0x100, spacing = 0x600, kerning = 0xC00;
+    Bytes program(0x1000);
+    for (uint32_t face = 0; face < 3; ++face) {
+        poke(program, face * 24, base + letters);
+        poke(program, face * 24 + 4, base + spacing);
+        poke(program, face * 24 + 8, base + kerning);
+    }
+    for (uint32_t at = 0; at < 95; ++at) {
+        const uint32_t to = letters + at * 10;
+        poke(program, to, 2, 2);
+        poke(program, to + 2, 1, 2);
+        poke(program, to + 4, 11, 2); // the last column and row, so the letter is 10 by 8
+        poke(program, to + 6, 8, 2);
+        poke(program, to + 8, 3, 1);
+        poke(program, spacing + at * 12, at % 11);
+        poke(program, spacing + at * 12 + 4, at % 7);
+        poke(program, spacing + at * 12 + 8, static_cast<uint32_t>(-2));
+    }
+    poke(program, kerning + 4, static_cast<uint32_t>(-4));
+    const auto tables = df::level::read_letter_tables(
+        [&](uint32_t address, uint32_t size) {
+            return std::span<const uint8_t>(program).subspan(address - base, size);
+        },
+        base);
+    assert(tables[2].kerning[1] == -4 && tables[1].letters[12].column == 1);
+    assert(tables[1].letters[12].row == 5 && tables[0].letters[5].bearing == -2);
+    const std::map<std::string, Bytes, std::less<>> files = {
+        {"textures/misc/font09.qpm", box_texture(4, 3, 10, 7)},
+        {"textures/misc/font07.qpm", box_texture(4, 3, 10, 7)},
+        {"textures/misc/newsfont.qpm", box_texture(4, 3, 10, 7)},
+        {"textures/misc/mm_cursor21.qpm", box_texture(8, 4, 24, 12)},
+        {"textures/misc/mm_cursor22.qpm", box_texture(8, 4, 24, 12)},
+        {"textures/misc/mm_edge.qpm", box_texture(0, 0, 32, 16)}};
+    const auto read = [&files](std::string_view name) { return files.find(name)->second; };
+    const auto art = df::level::read_menu_art(read, tables);
+    assert(art.frame.width == 32 && art.frame.texels[0] == 0xffffffffu && art.spread == 4.0f);
+    assert(art.fonts[2].letters[0].width == 10 && art.fonts[2].letters[0].shape.source.w == 0);
+    const auto &shape = art.fonts[2].letters[1].shape;
+    // Two texels a unit, two clear units around the letter, and three lines down.
+    assert(shape.source.w == 28 && shape.place.w == 14 && shape.place.x == -2);
+    assert(std::abs(shape.place.y - (3 * dfs::sys::kMenuLine - 2)) < 0.001f);
+    assert(std::abs(shape.source.h - 2 * shape.place.h) < 0.001f);
+    const auto level = [&](float x, float y) {
+        // A place in units from the top left of the letter, whose solid part is 2..8 by 2..6.
+        const auto column = static_cast<size_t>(shape.source.x + (x + 2) * 2);
+        const auto line = static_cast<size_t>(shape.source.y + (y * dfs::sys::kMenuLine + 2) * 2);
+        return art.field.texels[line * static_cast<size_t>(art.field.width) + column] >> 24;
+    };
+    assert(level(5, 4) == 255 && level(-1.5f, 4) == 0 && level(5, -0.5f) == 0);
+    assert(level(1.75f, 4) < 128 && level(1.75f, 4) > 64 && level(2.25f, 4) > 127);
+    // An arrow has two rows for each line.
+    assert(art.left_arrow.place.w == 36);
+    assert(std::abs(art.left_arrow.place.h - (8 * dfs::sys::kMenuLine + 4)) <= 0.5f);
+    // A letter outside its texture is a broken disc.
+    auto broken = tables;
+    broken[1].letters[9].x = 30;
+    bool refused = false;
+    try {
+        (void)df::level::read_menu_art(read, broken);
+    } catch (const std::runtime_error &) {
+        refused = true;
+    }
+    assert(refused);
+}
+
+/** Appends a chunk of a PNG file. */
+void add_chunk(Bytes &out, std::string_view type, const Bytes &data) {
+    const auto word = [&out](uint32_t value) {
+        for (int shift = 24; shift >= 0; shift -= 8) {
+            out.push_back(static_cast<uint8_t>(value >> shift));
+        }
+    };
+    word(static_cast<uint32_t>(data.size()));
+    Bytes typed(type.begin(), type.end());
+    typed.insert(typed.end(), data.begin(), data.end());
+    out.insert(out.end(), typed.begin(), typed.end());
+    word(df::p4ck::crc32(typed));
+}
+
+/** A PNG file of filtered lines in one stored block. */
+Bytes png_file(uint8_t width, uint8_t height, const Bytes &lines, uint8_t color = 6) {
+    Bytes out = {137, 80, 78, 71, 13, 10, 26, 10};
+    add_chunk(out, "IHDR", {0, 0, 0, width, 0, 0, 0, height, 8, color, 0, 0, 0});
+    const auto size = static_cast<uint16_t>(lines.size());
+    Bytes packed = {0x78, 1, 1};
+    for (const uint16_t half : {size, static_cast<uint16_t>(~size)}) {
+        packed.insert(packed.end(), {static_cast<uint8_t>(half), static_cast<uint8_t>(half >> 8)});
+    }
+    packed.insert(packed.end(), lines.begin(), lines.end());
+    packed.insert(packed.end(), 4, 0);
+    add_chunk(out, "IDAT", packed);
+    add_chunk(out, "IEND", {});
+    return out;
+}
+
+/** A cursor picture is a PNG file with any filter, and nothing else is taken. */
+void cursor_pictures_are_decoded() {
+    const Bytes lines = {1, 10, 20, 30, 40, 1, 1, 1, 1,  // left
+                         2, 1,  1,  1,  1,  1, 1, 1, 1,  // up
+                         3, 0,  0,  0,  0,  0, 0, 0, 0,  // average
+                         4, 1,  1,  1,  1,  1, 1, 1, 1}; // Paeth
+    const auto picture = df::png::decode(png_file(2, 4, lines));
+    assert(picture.width == 2 && picture.height == 4);
+    assert(picture.rgba[4] == 11 && picture.rgba[8] == 11 && picture.rgba[12] == 12);
+    assert(picture.rgba[16] == 5 && picture.rgba[20] == 8);
+    assert(picture.rgba[24] == 6 && picture.rgba[28] == 9);
+    Bytes torn = png_file(2, 4, lines);
+    torn[40] ^= 1;
+    for (const Bytes &bad : {torn, png_file(2, 4, lines, 2), png_file(2, 5, lines), Bytes{1, 2}}) {
+        bool refused = false;
+        try {
+            (void)df::png::decode(bad);
+        } catch (const std::runtime_error &) {
+            refused = true;
+        }
+        assert(refused);
+    }
+    // A sheet holds both pictures in three sizes, and a clear texel gives no color to its size.
+    Bytes half;
+    for (int y = 0; y < 128; ++y) {
+        half.push_back(0);
+        for (int x = 0; x < 128; ++x) {
+            const bool solid = x % 2 == 0;
+            half.insert(half.end(), {static_cast<uint8_t>(solid ? 200 : 0), 0, 0,
+                                     static_cast<uint8_t>(solid ? 255 : 0)});
+        }
+    }
+    // One stored block holds fewer bytes than the picture, so the file has two.
+    const auto file = [&] {
+        Bytes out = {137, 80, 78, 71, 13, 10, 26, 10};
+        add_chunk(out, "IHDR", {0, 0, 0, 128, 0, 0, 0, 128, 8, 6, 0, 0, 0});
+        Bytes packed = {0x78, 1};
+        for (size_t at = 0; at < half.size();) {
+            const size_t size = std::min<size_t>(half.size() - at, 65535);
+            packed.push_back(at + size == half.size() ? 1 : 0);
+            for (const size_t word : {size, ~size}) {
+                packed.insert(packed.end(),
+                              {static_cast<uint8_t>(word), static_cast<uint8_t>(word >> 8)});
+            }
+            packed.insert(packed.end(), half.begin() + static_cast<std::ptrdiff_t>(at),
+                          half.begin() + static_cast<std::ptrdiff_t>(at + size));
+            at += size;
+        }
+        packed.insert(packed.end(), 4, 0);
+        add_chunk(out, "IDAT", packed);
+        add_chunk(out, "IEND", {});
+        return out;
+    }();
+    const auto sheet = df::level::cursor_sheet(file, file);
+    assert(sheet.width == 256 && sheet.height == 224);
+    assert(sheet.texels[0] == 0xff0000c8u && sheet.texels[129] == 0);
+    assert(sheet.texels[size_t{128} * 256] == 0x7f0000c8u);
 }
 
 } // namespace
 
 int main() {
     the_clouds_are_read_from_their_pack();
+    the_menu_letters_are_read_from_the_disc();
+    cursor_pictures_are_decoded();
     surfaces_and_uv2_are_fixed();
     uv1_comes_from_the_disc();
     uv1_past_the_host_range_reads_as_zero();
