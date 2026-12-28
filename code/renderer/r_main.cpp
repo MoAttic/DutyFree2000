@@ -790,6 +790,10 @@ void present(Frame frame) {
         run_menu(s, frame, current, back);
         return;
     }
+    if (s.host.menu_waits && s.host.menu_waits()) {
+        s.held_size = {};
+        return;
+    }
     const uint32_t display_mhz = sys::display_refresh_mhz();
     if (!s.told_no_cap && s.engine && !frame_cap_mhz(options, display_mhz)) {
         s.told_no_cap = true;

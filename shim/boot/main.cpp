@@ -97,6 +97,11 @@ constexpr uint32_t kPageScheduledOffset = 24;
 constexpr uint32_t kPageTreeEntries = 16;
 /** Bytes of one entry of the page tree. */
 constexpr uint32_t kPageTreeEntryBytes = 8;
+/** The byte offset in a page definition of the function that draws it. The game skips a zero. */
+constexpr uint32_t kPageDrawOffset = 4;
+/** The frames the game draws until the first one without its pause menu is on screen: the one it is
+ *  at, the one it builds and the two of its double buffer. */
+constexpr int kBareFrames = 4;
 /** The byte offset inside a page tree entry of the parent page. */
 constexpr uint32_t kPageTreeParentOffset = 4;
 } // namespace
@@ -107,18 +112,19 @@ struct MenuSymbols {
     uint32_t front, frontdefs, pages, tree, position, audio_video, page_out;
     uint32_t igmparms, main_setup, prefs, setup, exit_menu;
     uint32_t fonts, sound_start, sound_send, sound_empty, tick;
+    uint32_t pause_page;
 };
 // Decomp symbol_addrs.txt, in the same order as the settings version selector.
 static constexpr MenuSymbols menus[] = {
     {0x003ae760, 0x003ae59c, 0x003afe78, 0x003ae7f4, 0x00352da0, 0x01fc01d0, 0x01fc1308,
      0x003aff2c, 0x00353cd8, 0x00230148, 0x01fb3240, 0x0032aad0, 0x0032a980, 0x0032a7d8,
-     0x00212ae8, 0x003198a8, 0x00205518, 0x00204950, 0x002049b8, 0x003afc4c},
+     0x00212ae8, 0x003198a8, 0x00205518, 0x00204950, 0x002049b8, 0x003afc4c, 0x0032ab10},
     {0x003a2a30, 0x003a276c, 0x003a4570, 0x003a2b14, 0x00347b98, 0x01fb88e0, 0x01fb99d8,
      0x003a4624, 0x00348ad0, 0x0022f1c0, 0x01fab940, 0x0031f820, 0x0031f6d0, 0x0031f528,
-     0x00212138, 0x0030e0d0, 0x002052b8, 0x002046f0, 0x00204758, 0x003a4354},
+     0x00212138, 0x0030e0d0, 0x002052b8, 0x002046f0, 0x00204758, 0x003a4354, 0x0031f860},
     {0x003c89b0, 0x003c87ec, 0x003ca078, 0x003c8a5c, 0x00353138, 0x01fbcc50, 0x01fbdd88,
      0x003ca134, 0x00354070, 0x00230468, 0x01fafcc0, 0x0032ae50, 0x0032ad00, 0x0032ab58,
-     0x00212ae8, 0x00319c28, 0x00205518, 0x00204950, 0x002049b8, 0x003c9eb4},
+     0x00212ae8, 0x00319c28, 0x00205518, 0x00204950, 0x002049b8, 0x003c9eb4, 0x0032ae90},
 };
 
 /** The index of the edition in the menu symbols. */
@@ -281,6 +287,49 @@ static dfs::renderer::ReturnToParent pause_options_page(const MenuSymbols &v) {
     };
 }
 
+/** The function that draws the pause menu of the game, while it is taken away. */
+static uint32_t g_pause_drawer = 0;
+
+/** Gives the pause menu of the game its drawing function back. */
+static void draw_pause_menu(const MenuSymbols &v) {
+    if (g_pause_drawer != 0) {
+        std::memcpy(ram_ptr(v.pause_page + kPageDrawOffset), &g_pause_drawer,
+                    sizeof g_pause_drawer);
+        g_pause_drawer = 0;
+    }
+}
+
+/** Says whether the frame on screen is the match without the pause menu of the game, which would
+ *  show through the options. The game draws the menu, and its own darkening, in one function, so it
+ *  goes without that one for a few frames. It counts each frame it draws in its tick number,
+ * however often the screen shows one. Every machine of a networked match holds the same guest
+ * memory, so there the menu stays. */
+static bool bare_match(const MenuSymbols &v) {
+    static uint32_t last_tick = 0;
+    static int frames = 0;
+    if (dfs::sim::networked()) {
+        return true;
+    }
+    const uint32_t tick = menu_read(v.tick);
+    if (g_pause_drawer == 0) {
+        const uint32_t none = 0;
+        g_pause_drawer = menu_read(v.pause_page + kPageDrawOffset);
+        std::memcpy(ram_ptr(v.pause_page + kPageDrawOffset), &none, sizeof none);
+        last_tick = tick;
+        frames = 0;
+    }
+    if (tick != last_tick) {
+        last_tick = tick;
+        ++frames;
+    }
+    return frames >= kBareFrames;
+}
+
+/** Says whether the options wait for the match alone, so the picture on screen stays till then. */
+static bool guest_menu_waits() {
+    return g_pause_drawer != 0;
+}
+
 /** Builds the return from the options page the guest shows in a context, or nothing. The game
  * played a sound for the page that opens, so that one is sent before the menu holds the game. */
 static dfs::renderer::ReturnToParent guest_options_page(OptionsContext context) {
@@ -290,7 +339,11 @@ static dfs::renderer::ReturnToParent guest_options_page(OptionsContext context) 
         back = main_options_page(v);
     } else if (context == OptionsContext::Pause) {
         back = pause_options_page(v);
+        if (back && !bare_match(v)) {
+            return {};
+        }
     }
+    draw_pause_menu(v);
     if (back && !dfs::sim::networked()) {
         send_menu_sounds(v);
     }
@@ -422,8 +475,10 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
                               mc_set_slots, open_host, guest_options_page, guest_in_gameplay,
                               set_guest_view, dfs::sim::apply_bodies, guest_light_site,
+                              mc_set_slots, open_host, guest_options_page, guest_in_gameplay,
+                              set_guest_view, dfs::sim::apply_bodies, guest_light_site,
                               game_take_menu_wallpaper, game_menu_clouds, dfs::look::late,
-                              play_menu_sound});
+                              play_menu_sound, guest_menu_waits});
     game_set_room_hooks({dfs::renderer::rooms_take, heard_room_view, dfs::renderer::rooms_draw});
 #endif
 }

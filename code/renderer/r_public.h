@@ -171,6 +171,9 @@ struct Host {
     MoTechLookRotation (*late_look)() = nullptr;
     /** Plays a sound of the menu while the game stands still. */
     void (*menu_sound)(MenuCue) = nullptr;
+    /** Says whether the options menu that was asked for waits for the match without the menu of the
+     *  game. The picture on screen stays until it opens. */
+    bool (*menu_waits)() = nullptr;
 };
 /** Installs the host callbacks. Call before the first present. */
 void configure(Host host);
