@@ -94,10 +94,12 @@ bool works_everywhere(int TsOptions::*member) {
     const bool view = member == &TsOptions::widescreen || member == &TsOptions::fov ||
                       member == &TsOptions::frame_limit;
     const bool picture = member == &TsOptions::brightness || member == &TsOptions::render_scale;
-    const bool overlay = member == &TsOptions::diag_developer || member == &TsOptions::hud ||
-                         member == &TsOptions::hud_safe_zone || member == &TsOptions::oled_care;
+    const bool overlay = member == &TsOptions::diag_developer || member == &TsOptions::hud;
+    const bool screen = member == &TsOptions::hud_safe_zone || member == &TsOptions::oled_care;
     const bool bodies = member == &TsOptions::ragdoll || member == &TsOptions::corpse_fade;
-    return view || picture || overlay || bodies;
+    const bool drawn = view || picture;
+    const bool added = screen || bodies;
+    return drawn || overlay || added;
 }
 
 /** Tells whether an option belongs to a setting that both host kinds share. */

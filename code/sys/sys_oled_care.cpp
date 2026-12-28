@@ -43,8 +43,9 @@ int show_with_care(const MoTechGpuApi &device, const MoTechGpuShow &show, uint32
     }
     quads = std::max(quads, (vertices + kVerticesPerQuad - 1) / kVerticesPerQuad);
     thread_local Care care;
-    if (!care.filter || care.device != device.self || show.overlay_count > care.runs ||
-        quads > care.quads) {
+    const bool other = !care.filter || care.device != device.self;
+    const bool outgrown = show.overlay_count > care.runs || quads > care.quads;
+    if (other || outgrown) {
         const size_t run_room = std::bit_ceil(std::max(show.overlay_count, kMinRuns));
         const size_t quad_room = std::bit_ceil(std::max(quads, kMinQuads));
         MoTechOledHealthFilter *made = nullptr;

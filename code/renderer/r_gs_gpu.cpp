@@ -240,7 +240,8 @@ void Bridge::note_layout(TargetRec &rec, const GsDraw &draw, const FlatDraw &fla
     const bool stretched = squeeze.load(std::memory_order_acquire) < 1.0f;
     const bool display_sized = rec.key.width == shown_fbw_;
     const bool inset = safe_share.load(std::memory_order_acquire) > 0.0f;
-    const bool placeable = (stretched || inset) && display_sized;
+    const bool moves = stretched || inset;
+    const bool placeable = moves && display_sized;
     if (!placeable || copy || !screen_space(draw)) {
         return;
     }
@@ -265,7 +266,8 @@ void Bridge::place_flat_draws() {
     const float kept = squeeze.load(std::memory_order_acquire);
     const TargetRec *rec = named(pass_.target);
     const bool inset = safe_share.load(std::memory_order_acquire) > 0.0f;
-    if ((kept >= 1.0f && !inset) || pass_.flat.empty() || !rec) {
+    const bool stays = kept >= 1.0f && !inset;
+    if (stays || pass_.flat.empty() || !rec) {
         return;
     }
     const FlatFrame frame = flat_frame(*rec);
