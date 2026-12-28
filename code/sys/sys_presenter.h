@@ -60,7 +60,7 @@ class PresentDevice {
     /** Shows a display in an output. */
     virtual void show(const GpuDisplay &display, Size output, Presentation placement,
                       const OverlayFrame *overlay) {
-        gpu_show(api(), display, output, placement, overlay, &backdrop_);
+        backdrop_.show(api(), display, output, placement, overlay);
     }
     /** Returns once the device has done the frame it showed last. The presenter thread calls it
      *  after every show and only then takes the next frame, so no frame waits in the driver behind

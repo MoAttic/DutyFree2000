@@ -446,9 +446,20 @@ size_t gpu_pending() {
     return queue().pending.load(std::memory_order_acquire);
 }
 
+namespace {
+/** One show as its caller asked for it. */
+struct ShowCall {
+    const GpuDisplay &display;
+    Size output;
+    Presentation placement;
+    const OverlayFrame *overlay;
+    BackdropCache *backdrop; /**< Null when the caller keeps no backdrop. */
+};
+
 /** Fills the show of a display and hands it to the device. */
-void gpu_show(const MoTechGpuApi &device, const GpuDisplay &display, Size output,
-              Presentation placement, const OverlayFrame *overlay, BackdropCache *backdrop) {
+void show_call(const MoTechGpuApi &device, const ShowCall &call) {
+    const auto &[display, output, placement, asked, backdrop] = call;
+    const OverlayFrame *overlay = asked;
     if (output.w < 1 || output.h < 1) {
         return;
     }
@@ -472,7 +483,9 @@ void gpu_show(const MoTechGpuApi &device, const GpuDisplay &display, Size output
     OverlayFrame moved;
     if (misted) {
         // The show clips to its destination, so the mist is composed first and shown whole.
-        const Size size = compose_backdrop(device, *backdrop, display, source, output, placement);
+        GpuDisplay now = display;
+        now.source = source;
+        const Size size = backdrop->compose(device, now, output, placement);
         show.target = kBackdropTarget;
         show.other_field = MOTECH_GPU_NO_NAME;
         show.source = {0, 0, size.w, size.h};
@@ -495,6 +508,17 @@ void gpu_show(const MoTechGpuApi &device, const GpuDisplay &display, Size output
     }
     require(device, show_with_care(device, show, placement.oled_care), "show a display");
     count_show(queue(), show);
+}
+} // namespace
+
+void gpu_show(const MoTechGpuApi &device, const GpuDisplay &display, Size output,
+              Presentation placement, const OverlayFrame *overlay) {
+    show_call(device, {display, output, placement, overlay, nullptr});
+}
+
+void BackdropCache::show(const MoTechGpuApi &device, const GpuDisplay &display, Size output,
+                         Presentation placement, const OverlayFrame *overlay) {
+    show_call(device, {display, output, placement, overlay, this});
 }
 
 /** Looks the name up among the targets of the replayed lists. */

@@ -54,7 +54,7 @@ class SoftGpu {
             const auto &gpu = *static_cast<const SoftGpu *>(self);
             return gpu.api().error(gpu.api().self);
         };
-        sys::gpu_show(capturing, display, output, placement, overlay, &backdrop_);
+        backdrop_.show(capturing, display, output, placement, overlay);
         if (status != MOTECH_OK) {
             throw std::runtime_error("The show was not captured");
         }

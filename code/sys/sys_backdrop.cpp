@@ -26,29 +26,52 @@ constexpr float kSameShape = 1.005f;
 constexpr size_t kCellVertices = 6;
 constexpr uint32_t kAllChannels = 0xFu;
 constexpr float kMsPerSecond = 1000.0f;
+constexpr size_t kCellCorners = 4;
+/** The multipliers and shifts that scatter the lattice points, and the levels of one value. */
+constexpr uint32_t kHashAcross = 0x8da6b343u, kHashDown = 0xd8163841u, kHashThrough = 0xcb1ab31fu;
+constexpr uint32_t kHashStir = 0x5bd1e995u;
+constexpr uint32_t kHashStirShiftBits = 13u, kHashFoldShiftBits = 15u;
+constexpr uint32_t kValueMask = 0xFFFFu;
+constexpr float kValueLevels = 65535.0f;
+/** The slope of the ease curve 3t^2 - 2t^3. */
+constexpr float kEaseSlope = 3.0f;
+/** Where the second and third noise fields are read, apart from the first. */
+constexpr float kBendShiftAcross = 5.2f, kBendShiftDown = 1.3f;
+constexpr float kVeinShiftAcross = 8.3f, kVeinShiftDown = 2.8f;
+/** The noise levels between which the purple and the teal come in. */
+constexpr float kPurpleLowLevel = 0.36f, kPurpleHighLevel = 0.70f;
+constexpr float kTealLowLevel = 0.48f, kTealHighLevel = 0.76f;
+constexpr float kTealShare = 0.85f;
 
+/** A color as levels from 0 to 1. */
 struct Color {
     float r, g, b;
 };
-constexpr Color kDeep{0.030f, 0.018f, 0.075f};
-constexpr Color kPurple{0.255f, 0.085f, 0.430f};
-constexpr Color kTeal{0.015f, 0.300f, 0.345f};
+/** The channel levels of the three colors of the mist. */
+constexpr float kDeepRedLevel = 0.030f, kDeepGreenLevel = 0.018f, kDeepBlueLevel = 0.075f;
+constexpr float kPurpleRedLevel = 0.255f, kPurpleGreenLevel = 0.085f, kPurpleBlueLevel = 0.430f;
+constexpr float kTealRedLevel = 0.015f, kTealGreenLevel = 0.300f, kTealBlueLevel = 0.345f;
+constexpr Color kDeep{kDeepRedLevel, kDeepGreenLevel, kDeepBlueLevel};
+constexpr Color kPurple{kPurpleRedLevel, kPurpleGreenLevel, kPurpleBlueLevel};
+constexpr Color kTeal{kTealRedLevel, kTealGreenLevel, kTealBlueLevel};
 
 /** A fixed value from 0 to 1 for one lattice point. */
 float lattice(int x, int y, int z) {
-    uint32_t h = static_cast<uint32_t>(x & kLatticeMask) * 0x8da6b343u ^
-                 static_cast<uint32_t>(y & kLatticeMask) * 0xd8163841u ^
-                 static_cast<uint32_t>(z & kLatticeMask) * 0xcb1ab31fu;
-    h = (h ^ (h >> 13u)) * 0x5bd1e995u;
-    return static_cast<float>((h ^ (h >> 15u)) & 0xFFFFu) / 65535.0f;
+    uint32_t h = static_cast<uint32_t>(x & kLatticeMask) * kHashAcross ^
+                 static_cast<uint32_t>(y & kLatticeMask) * kHashDown ^
+                 static_cast<uint32_t>(z & kLatticeMask) * kHashThrough;
+    h = (h ^ (h >> kHashStirShiftBits)) * kHashStir;
+    return static_cast<float>((h ^ (h >> kHashFoldShiftBits)) & kValueMask) / kValueLevels;
 }
 
+/** The value at a share of the way from a to b. */
 float mix(float a, float b, float t) {
     return a + (b - a) * t;
 }
 
+/** A share eased at both ends. */
 float smooth(float t) {
-    return t * t * (3.0f - 2.0f * t);
+    return t * t * (kEaseSlope - (kEaseSlope - 1.0f) * t);
 }
 
 /** Smooth noise between the lattice points. */
@@ -80,6 +103,7 @@ float ramp(float low, float high, float value) {
     return smooth(std::clamp((value - low) / (high - low), 0.0f, 1.0f));
 }
 
+/** The color at a share of the way from a to b. */
 Color blend(Color a, Color b, float t) {
     return {mix(a.r, b.r, t), mix(a.g, b.g, t), mix(a.b, b.b, t)};
 }
@@ -87,11 +111,12 @@ Color blend(Color a, Color b, float t) {
 /** The color of the mist at a place, in feature units, and a time in lattice steps. */
 Color mist_at(float x, float y, float z) {
     const float qx = fbm(x, y, z) - 0.5f;
-    const float qy = fbm(x + 5.2f, y + 1.3f, z) - 0.5f;
+    const float qy = fbm(x + kBendShiftAcross, y + kBendShiftDown, z) - 0.5f;
     const float body = fbm(x + kSwirl * qx * 2.0f, y + kSwirl * qy * 2.0f, z);
-    const float vein = fbm(x - kSwirl * qy * 2.0f + 8.3f, y + kSwirl * qx * 2.0f + 2.8f, z);
-    const Color purple = blend(kDeep, kPurple, ramp(0.36f, 0.70f, body));
-    return blend(purple, kTeal, 0.85f * ramp(0.48f, 0.76f, vein));
+    const float vein = fbm(x - kSwirl * qy * 2.0f + kVeinShiftAcross,
+                           y + kSwirl * qx * 2.0f + kVeinShiftDown, z);
+    const Color purple = blend(kDeep, kPurple, ramp(kPurpleLowLevel, kPurpleHighLevel, body));
+    return blend(purple, kTeal, kTealShare * ramp(kTealLowLevel, kTealHighLevel, vein));
 }
 
 /** A corner in target space. */
@@ -107,8 +132,11 @@ MoTechGpuVertex corner(float x, float y, Color c) {
 }
 
 /** The two triangles of a cell given its corners row by row. */
-void add_cell(std::vector<MoTechGpuVertex> &out, const std::array<MoTechGpuVertex, 4> &c) {
-    out.insert(out.end(), {c[0], c[1], c[2], c[1], c[3], c[2]});
+void add_cell(std::vector<MoTechGpuVertex> &out,
+              const std::array<MoTechGpuVertex, kCellCorners> &c) {
+    const auto &[top_left, top_right, bottom_left, bottom_right] = c;
+    out.insert(out.end(),
+               {top_left, top_right, bottom_left, top_right, bottom_right, bottom_left});
 }
 
 /** The pipeline of an untextured, unblended draw over the whole target. */
@@ -233,57 +261,80 @@ Rect menu_part(Rect source, Size placed) {
     return {source.x + (source.w - width) / 2, source.y, width, source.h};
 }
 
-Size compose_backdrop(const MoTechGpuApi &device, BackdropCache &cache, const GpuDisplay &display,
-                      Rect source, Size output, Presentation placement) {
+namespace {
+/** What the menu picture of one show is taken from. */
+struct Picture {
+    const GpuDisplay &display;
+    Rect part;   /**< The part of the display target that is shown. */
+    bool woven;  /**< Whether the rows come from two fields. */
+    bool linear; /**< Whether the picture is filtered. */
+};
+
+/** Copies the fields of the picture to textures and adds the draws that lay it on the mist. */
+void add_picture(GpuList &list, std::vector<MoTechGpuDraw> &draws, const Picture &from,
+                 Size target) {
+    const Rect part = from.part;
+    list.create_texture(kBackdropField, {part.w, part.h}, 1);
+    list.copy_target(from.display.target, kBackdropField, part);
+    if (from.woven) {
+        list.create_texture(kBackdropOtherField, {part.w, part.h}, 1);
+        list.copy_target(from.display.other_field, kBackdropOtherField, part);
+    }
+    const Weave weave{from.woven ? part.h : 0, part.y, from.display.parity & 1};
+    const auto halves = picture(fit_output(target, false), weave);
+    const std::array textures{kBackdropField, kBackdropOtherField};
+    for (size_t i = 0; i < halves.size(); ++i) {
+        if (!halves[i].empty()) {
+            draws.push_back({added(textures[i], from.linear), list.add_vertices(halves[i]),
+                             static_cast<uint32_t>(halves[i].size())});
+        }
+    }
+}
+
+/** Says whether the display has a picture to lay on the mist. */
+bool has_picture(const GpuDisplay &display, Presentation placement) {
+    const bool wanted = placement.backdrop == Backdrop::Behind;
+    const bool named = display.target != MOTECH_GPU_NO_NAME;
+    const bool sized = display.source.w > 0 && display.source.h > 0;
+    return wanted && named && sized;
+}
+} // namespace
+
+Size BackdropCache::compose(const MoTechGpuApi &device, const GpuDisplay &display, Size output,
+                            Presentation placement) {
     const Scale scale = fit_scale({}, output, gpu_surface_side());
     const Size size{static_cast<int>(scale.edge(output.w)), static_cast<int>(scale.edge(output.h))};
     GpuList list;
-    if (cache.target.w == 0) {
+    if (target_.w == 0) {
         list.create_target(kBackdropTarget, size, false);
-    } else if (cache.target.w != size.w || cache.target.h != size.h) {
+    } else if (target_.w != size.w || target_.h != size.h) {
         list.resize_target(kBackdropTarget, size);
     }
     const std::vector<MoTechGpuVertex> mist = mist_mesh(size, placement.backdrop_ms);
     std::vector<MoTechGpuDraw> draws{
         {solid(), list.add_vertices(mist), static_cast<uint32_t>(mist.size())}};
-    const bool behind = placement.backdrop == Backdrop::Behind &&
-                        display.target != MOTECH_GPU_NO_NAME && source.w > 0 && source.h > 0;
+    const bool behind = has_picture(display, placement);
     const bool woven = behind && display.other_field != MOTECH_GPU_NO_NAME;
     if (behind) {
         const Rect placed = fit_output(output, placement.widescreen);
-        const Rect part = menu_part(source, {placed.w, placed.h});
-        list.create_texture(kBackdropField, {part.w, part.h}, 1);
-        list.copy_target(display.target, kBackdropField, part);
-        if (woven) {
-            list.create_texture(kBackdropOtherField, {part.w, part.h}, 1);
-            list.copy_target(display.other_field, kBackdropOtherField, part);
-        }
-        const Weave weave{woven ? part.h : 0, part.y, display.parity & 1};
-        const auto halves = picture(fit_output(size, false), weave);
-        const std::array textures{kBackdropField, kBackdropOtherField};
-        for (size_t i = 0; i < halves.size(); ++i) {
-            if (!halves[i].empty()) {
-                draws.push_back({added(textures[i], placement.linear),
-                                 list.add_vertices(halves[i]),
-                                 static_cast<uint32_t>(halves[i].size())});
-            }
-        }
+        const Rect part = menu_part(display.source, {placed.w, placed.h});
+        add_picture(list, draws, {display, part, woven, placement.linear}, size);
     }
     MoTechGpuPassCommand pass{};
     pass.color = kBackdropTarget;
     list.pass(pass, draws);
     if (behind) {
         list.destroy_texture(kBackdropField);
-        if (woven) {
-            list.destroy_texture(kBackdropOtherField);
-        }
+    }
+    if (woven) {
+        list.destroy_texture(kBackdropOtherField);
     }
     const MoTechGpuList table = list.table();
     if (device.replay(device.self, &table) != MOTECH_OK) {
         throw std::runtime_error(std::string("The GPU could not compose the backdrop: ") +
                                  device.error(device.self));
     }
-    cache.target = size;
+    target_ = size;
     return size;
 }
 

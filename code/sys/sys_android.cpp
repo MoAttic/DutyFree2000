@@ -273,8 +273,8 @@ void presenter_loop() {
         (void)gpu_service(device);
         if (work.show && work.window) {
             const Size out = egl.output();
-            gpu_show(device, work.frame.display, out, work.frame.presentation,
-                     work.frame.overlay.empty() ? nullptr : &work.frame.overlay, &backdrop);
+            backdrop.show(device, work.frame.display, out, work.frame.presentation,
+                          work.frame.overlay.empty() ? nullptr : &work.frame.overlay);
             egl.require_shown();
             swaps.fetch_add(1, std::memory_order_release);
             const auto time = gpu_time(device);

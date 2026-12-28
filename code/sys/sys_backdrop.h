@@ -16,9 +16,22 @@ inline constexpr uint32_t kBackdropTarget = 0xFFFF0001u;
 inline constexpr uint32_t kBackdropField = 0xFFFF0001u;
 inline constexpr uint32_t kBackdropOtherField = 0xFFFF0002u;
 
-/** What one device holds for the composed picture. Its owner keeps it as long as the device. */
-struct BackdropCache {
-    Size target{0, 0}; /**< The size of the target, zero before it exists. */
+/** What one device holds for the composed picture. Its owner keeps it as long as the device, and
+ *  shows through it, since only it can show a display with a backdrop. */
+class BackdropCache {
+  public:
+    /** Shows a display in an output as gpu_show does, with the backdrop the presentation asks. */
+    void show(const MoTechGpuApi &device, const GpuDisplay &display, Size output,
+              Presentation placement, const OverlayFrame *overlay);
+
+    /** Composes the mist, and over it the menu picture when the backdrop lies behind one, into the
+     *  backdrop target. The source of the display is the part of its target to show. Returns the
+     *  size composed. */
+    Size compose(const MoTechGpuApi &device, const GpuDisplay &display, Size output,
+                 Presentation placement);
+
+  private:
+    Size target_{0, 0}; /**< The size of the target, zero before it exists. */
 };
 
 /** The mist that covers a size in pixels at a time, as triangles in target space. */
@@ -27,11 +40,6 @@ std::vector<MoTechGpuVertex> mist_mesh(Size size, uint32_t ms);
 /** The part of a widescreen picture that holds the 4 by 3 menu. The game narrows its 2D drawing
  *  into the middle of a wider picture, and what spills past it is cut away. */
 Rect menu_part(Rect source, Size placed);
-
-/** Composes the mist, and over it the menu picture when the backdrop lies behind one, into the
- *  backdrop target. source is the part of the display target to show. Returns the size composed. */
-Size compose_backdrop(const MoTechGpuApi &device, BackdropCache &cache, const GpuDisplay &display,
-                      Rect source, Size output, Presentation placement);
 
 /** Moves an overlay laid out for the placed picture to the same place on the whole output. */
 OverlayFrame on_output(const OverlayFrame &overlay, Rect placed, Size output);
