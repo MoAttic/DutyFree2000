@@ -5,6 +5,7 @@
 #   ci/ci.sh guard      the above, then the MoTech guard test on the headless preset
 #   ci/ci.sh changed    the first, then clang-tidy on the files that differ from main, on the tidy preset
 #   ci/ci.sh duration   the first, then every unit test of a release build alone within 100 ms of CPU time
+#   ci/ci.sh send       the first, then the guard and the CPU time gate from one release build tree
 #   ci/ci.sh <preset>   the first, then configure, build and ctest for a CMake preset
 # Presets: default, headless, release, sanitize, tidy.
 # Each build runs the tests only it can fail. default (GCC) and sanitize (Clang) run them all. headless runs
@@ -58,11 +59,14 @@ setup_ccache() {
 # windowing packages and runs them.
 HEADLESS_TESTS='^(window_input|frame_timing)$'
 
-# Build and run the repository hygiene gate.
+# Build and run the repository hygiene gate. The compile goes through the launcher the environment names,
+# which caches a compile and not a link, so the two are separate calls.
 run_hygiene() {
-    local out="$ROOT/.scratch/ci"
+    local out="$ROOT/.scratch/ci" launcher=()
     mkdir -p "$out"
-    g++ -std=c++20 tools/df_hygiene.cpp -o "$out/df_hygiene"
+    IFS=';' read -ra launcher <<<"${CMAKE_CXX_COMPILER_LAUNCHER:-}"
+    ${launcher[@]+"${launcher[@]}"} g++ -std=c++20 -c tools/df_hygiene.cpp -o "$out/df_hygiene.o"
+    g++ "$out/df_hygiene.o" -o "$out/df_hygiene"
     "$out/df_hygiene"
 }
 
@@ -98,19 +102,41 @@ run_preset() {
     if command -v ccache >/dev/null 2>&1; then ccache -s; fi
 }
 
-# Build the MoTech guard binary and run its CTest entry on the headless preset.
-run_guard() {
-    configure_preset headless
-    cmake --build --preset headless --target motech_guard --parallel "$(jobs)"
-    ctest --test-dir "$ROOT/.scratch/headless" --output-on-failure -R '^motech_guard$'
+# Build the MoTech guard binary of a configured preset and run its CTest entry.
+guard_in() {
+    local preset=$1
+    cmake --build --preset "$preset" --target motech_guard --parallel "$(jobs)"
+    ctest --test-dir "$ROOT/.scratch/$preset" --output-on-failure --no-tests=error -R '^motech_guard$'
 }
 
-# Build the release preset and hold every unit test to the processor time gate. Like the guard it needs no
-# windowing package, so it runs on any host that sends.
-run_duration() {
+run_guard() {
+    configure_preset headless
+    guard_in headless
+}
+
+# The release tree the CPU time gate runs in. Like the guard it needs no windowing package, so it runs on any
+# host that sends.
+configure_timed() {
     configure_preset release -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
+}
+
+# Build the configured release tree and hold every unit test to the processor time gate.
+time_units() {
     cmake --build --preset release --parallel "$(jobs)"
     cmake --build --preset release --target unit_duration_gate
+}
+
+run_duration() {
+    configure_timed
+    time_units
+}
+
+# The guard reads the sources and its tracked config, not the preset, so it runs from the release tree and no
+# second tree is configured. It still runs first, so what it refuses ends before the long build.
+run_send() {
+    configure_timed
+    guard_in release
+    time_units
 }
 
 # clang-tidy on the C and C++ files that differ from the merge base with main. A file may include the
@@ -131,7 +157,7 @@ run_changed() {
 
 main() {
     if [ "$#" -gt 1 ]; then
-        echo "usage: ci/ci.sh [guard|changed|duration|preset]" >&2
+        echo "usage: ci/ci.sh [guard|changed|duration|send|preset]" >&2
         return 2
     fi
     setup_ccache
@@ -142,6 +168,8 @@ main() {
         run_changed
     elif [ "$#" -eq 1 ] && [ "$1" = "duration" ]; then
         run_duration
+    elif [ "$#" -eq 1 ] && [ "$1" = "send" ]; then
+        run_send
     elif [ "$#" -eq 1 ]; then
         run_preset "$1"
     fi

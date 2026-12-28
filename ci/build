@@ -3,6 +3,4 @@
 # The local gate of every send: repository hygiene, motech_guard and then the 100 ms CPU time gate of
 # every unit test. ci/ci.sh holds each step.
 set -euo pipefail
-ci="$(dirname "${BASH_SOURCE[0]}")/ci.sh"
-"$ci" guard
-exec "$ci" duration
+exec "$(dirname "${BASH_SOURCE[0]}")/ci.sh" send
