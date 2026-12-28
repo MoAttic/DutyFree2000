@@ -20,21 +20,19 @@ DutyFree2000 is a game preservation and modernization project for *TimeSplitters
 
 Runs natively on **Linux**, **Windows**, and **Android**.
 
-**Modernization**
-* Widescreen support
-* Custom resolution and render scaling
-* Keyboard, mouse, and gamepad support
-* Full control rebinding
-* Native PS2 memory card saves
-* Multi edition disc support (USA v2.00, USA v1.10, Europe)
-* ISO, BIN, and CHD disc images
-* Experimental mod support (`mods/`)
-* Custom demos: record a single player level (it plays as a demo level) with `seta g_demoRecord 8` in `config.cfg`, keep files in `user/demos/` or a mod's `game/demos/`, and play one with `seta g_demoPlay 8`
+* Widescreen, custom resolution, render scaling, and frame limit
+* Keyboard, mouse, and gamepad with full rebinding
+* PS2 memory card saves
+* USA v2.00, USA v1.10, and Europe discs as ISO, BIN, or CHD
+* Experimental mods (`user/mods/`)
+* [Demo recording and playback](docs/Demos.md) for single player levels
 
 ## Install
 
-1. Download the [installer](https://github.com/MoAttic/DutyFree2000/releases) for Windows, Linux, or Android.
-2. Install, start DutyFree2000 and select your *TimeSplitters* disc image when it asks.
+1. Download from [Releases](https://github.com/MoAttic/DutyFree2000/releases):
+   * **Windows or Linux:** the installer, or the portable archive to unpack.
+   * **Android:** the APK.
+2. Install it, start DutyFree2000, and select your *TimeSplitters* disc image when it asks. The game extracts it once.
 3. Adjust **Options** in the game.
 
 For project milestones, see [ROADMAP.md](ROADMAP.md).
