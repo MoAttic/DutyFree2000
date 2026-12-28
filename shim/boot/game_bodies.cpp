@@ -884,10 +884,10 @@ bool passed(Dying &death) {
         return true; // the victim lives again
     }
     death.dead = death.dead || *state == kDeadState;
-    uint32_t release_at = 0;
-    require(motech_death_release_ticks(&kDeathMarks, *clip, g_bodies.rate, &release_at),
+    MoTechDeathStage stage = MOTECH_DEATH_CLIP;
+    require(motech_death_stage(&kDeathMarks, *clip, g_bodies.rate, death.ticks, &stage),
             "Cannot time a death");
-    if (death.ticks < release_at) {
+    if (stage == MOTECH_DEATH_CLIP) {
         ++death.ticks;
         return false;
     }
@@ -913,9 +913,11 @@ void on_hit(uint32_t shooter, uint32_t victim, uint32_t part) {
     const auto from = shooter != victim ? eye_of(shooter) : std::nullopt;
     const auto state = peek<uint32_t>(victim + kCharacterState);
     const bool unarmed = !weapon || !from || weapon->limb <= 0;
-    const bool done = !state || *state == kDeadState || dying_of(victim);
-    if (unarmed || done) {
+    if (unarmed || !state || *state == kDeadState) {
         return;
+    }
+    if (dying_of(victim)) {
+        return; // the kill said the rest
     }
     Body *body = body_of(victim);
     if (body && body->blend.phase != MOTECH_CHARACTER_ALIVE) {
