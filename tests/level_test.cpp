@@ -694,9 +694,12 @@ void the_cursors_of_the_packs_are_written() {
     disk.put("/stage/models/cursor_brick.obj", "edited");
     disk.put("/stage/textures/cursor_brick_clay.png", "edited");
     disk.files.erase("/stage/textures/cursor_brick_hollow.png");
+    // A write that broke off before left this.
+    disk.put("/stage/textures/cursor_brick_hollow.png.part", "half");
     assert(df::level::export_cursors("/stage").empty());
     assert(disk.text("/stage/models/cursor_brick.obj") == "edited");
-    assert(disk.has("/stage/textures/cursor_brick_hollow.png"));
+    assert(df::png::decode(read("textures/cursor_brick_hollow.png")).rgba[0] == texture.rgba[0]);
+    assert(!disk.has("/stage/textures/cursor_brick_hollow.png.part"));
 }
 
 } // namespace

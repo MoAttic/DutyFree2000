@@ -47,15 +47,20 @@ TextureReader open_pack(const fs::path &path) {
         static_cast<size_t>(host::size(path)));
 }
 
-/** Writes a file unless it is there. */
+/** Writes a file unless it is there. It gets its name once it is whole, so that a start after a
+ *  broken write makes it again. */
 void write_new(const fs::path &path, std::string_view bytes) {
     if (host::exists(path)) {
         return;
     }
     host::make_dirs(path.parent_path());
-    auto out = host::create(path);
+    fs::path part = path;
+    part += ".part";
+    auto out = host::create(part);
     out->write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     out->flush();
+    out.reset(); // Windows moves no open file.
+    host::rename(part, path);
 }
 
 /** Says whether a pack lacks a file of a cursor. */
