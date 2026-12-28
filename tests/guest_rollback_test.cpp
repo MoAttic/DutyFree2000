@@ -100,6 +100,7 @@ void everyone_falls(uint64_t &tick) {
     for (U i = 0; i < g_people; ++i) {
         person::kill(offset_of(i));
     }
+    run_ticks(tick, person::kClipTicks + 1);
     assert(bodies::count() == g_people);
     run_ticks(tick, 2);
 }

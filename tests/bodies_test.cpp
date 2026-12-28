@@ -42,6 +42,27 @@ float distance(U a, U b) {
 
 constexpr MoTechTickRate kRate = {60000, 1001 * MOTECH_NS_PER_SECOND};
 
+/** Runs a death up to and through its release, while the clip walks towards the pose of the release,
+ *  which stands two paces forward. */
+void follow_clip(float pace = 0, U offset = 0) {
+    bodies::step();
+    for (int tick = 1; tick <= kClipTicks; ++tick) {
+        animate(pace * float(2 + tick - kClipTicks), offset);
+        bodies::step();
+    }
+}
+
+/** Lets the person walk forward, this far in each tick, kills it and follows its clip to the
+ *  release. */
+void walk_and_die(float pace, U offset = 0) {
+    for (int i = 0; i < 3; ++i) {
+        animate(pace * float(i - kClipTicks), offset);
+        bodies::step();
+    }
+    kill(offset);
+    follow_clip(pace, offset);
+}
+
 /** How far two parts of one person stand apart. */
 float distance_of(U a, U b, U offset) {
     const auto p = origin(a, offset), q = origin(b, offset);
@@ -79,15 +100,11 @@ void a_living_character_keeps_its_pose() {
 void a_kill_falls_and_rests() {
     lay_out();
     bodies::start(kRate);
-    for (int i = 0; i < 3; ++i) {
-        animate(0.03f * float(i));
-        bodies::step();
-    }
-    kill();
+    walk_and_die(0.03f);
     assert(bodies::count() == 1);
     animate(0.09f);
-    // The first pose is where the animation stood.
-    assert(std::fabs(origin(0)[1] - 1.0f) < 0.02f && std::fabs(origin(0)[2] - 0.06f) < 0.03f);
+    // The first pose goes on from where the clip stood.
+    assert(std::fabs(origin(0)[1] - 1.0f) < 0.02f && std::fabs(origin(0)[2] - 0.09f) < 0.03f);
     constexpr std::array<std::array<U, 2>, 7> joined = {
         {{0, 2}, {2, 3}, {2, 4}, {4, 5}, {0, 6}, {6, 7}, {2, 8}}};
     float worst_stretch = 0, fastest = 0;
@@ -131,6 +148,55 @@ void a_kill_falls_and_rests() {
     assert(bodies::count() == 0);
     animate(0);
     assert(origin(0)[1] == 1.0f);
+    bodies::stop();
+}
+
+/** A clip that leaps: how high it has every bone, this many ticks after the death. */
+float leap(int tick) {
+    return 0.08f * float(tick) - 0.002f * float(tick * tick);
+}
+
+/** A dying body stands where its clip has it, in the air too, until the release. Its ragdoll goes on
+ *  from there with the motion of the clip. A victim that lives again before that never falls. */
+void a_death_follows_its_clip_into_the_air() {
+    lay_out();
+    bodies::start(kRate);
+    for (int i = -2; i <= 0; ++i) {
+        animate(0.02f * float(i));
+        bodies::step();
+    }
+    put(kAnimation, U{580});
+    kill();
+    for (int tick = 1; tick <= kClipTicks; ++tick) {
+        bodies::step();
+        animate(0.02f * float(tick), 0, leap(tick));
+        assert(bodies::count() == 0 && bodies::moves(kObject));
+        for (U part = 0; part < kParts; ++part) {
+            assert(origin(part)[1] == kPerson[part].place[1] + leap(tick));
+            assert(origin(part)[2] == kPerson[part].place[2] + 0.02f * float(tick));
+        }
+    }
+    bodies::step();
+    assert(bodies::count() == 1);
+    animate(0.02f * float(kClipTicks + 1), 0, leap(kClipTicks + 1));
+    const auto released = origin(0);
+    assert(released[1] > 1.6f && std::fabs(released[1] - 1.0f - leap(kClipTicks)) < 0.06f);
+    assert(std::fabs(released[2] - 0.02f * float(kClipTicks + 1)) < 0.03f);
+    for (int tick = 0; tick < 300; ++tick) {
+        bodies::step();
+        animate(0.5f);
+    }
+    std::printf("bodies: released at %.2f m up, the hips came to rest at %.2f m\n",
+                double(released[1]), double(origin(0)[1]));
+    assert(origin(0)[1] < 0.5f);
+    put(kState, U{0});
+    bodies::step();
+    animate(0);
+    kill();
+    bodies::step();
+    put(kState, U{0});
+    follow_clip();
+    assert(bodies::count() == 0 && !bodies::moves(kObject));
     bodies::stop();
 }
 
@@ -192,11 +258,27 @@ void kill_a_crowd() {
     }
 }
 
+int no_step(MoTechPhysicsWorld *) {
+    return MOTECH_OK;
+}
+
+/** Releases the crowd without a step of the physics, since a heap of them does not fit the budget.
+ */
+void release_the_crowd() {
+    // The plugin owns a writable table and hands it out as a constant one.
+    auto &api = const_cast<MoTechPhysicsApi &>(bodies::plugin());
+    const auto step = api.step;
+    api.step = no_step;
+    follow_clip();
+    api.step = step;
+}
+
 /** More dead than the world holds: the oldest gives way and nothing fails. */
 void many_die() {
     lay_out();
     bodies::start(kRate);
     kill_a_crowd();
+    release_the_crowd();
     assert(bodies::count() == bodies::kMaxBodies);
     bodies::stop();
 }
@@ -219,7 +301,12 @@ void a_full_world_steps() {
         animate(0, at);
         kill(at);
     }
-    bodies::step();
+    for (int tick = 0; tick <= kClipTicks; ++tick) {
+        for (U i = 0; i < bodies::kMaxBodies; ++i) {
+            animate(0, kFarPeople + i * kPersonBytes);
+        }
+        bodies::step();
+    }
     assert(bodies::count() == bodies::kMaxBodies);
     bodies::stop();
 }
@@ -229,6 +316,7 @@ void a_full_heap_saves() {
     lay_out();
     bodies::start(kRate);
     kill_a_crowd();
+    release_the_crowd();
     assert(!save().empty() && bodies::count() == bodies::kMaxBodies);
     bodies::stop();
 }
@@ -330,6 +418,7 @@ bool a_blast_stays_whole(MoTechTickRate rate, bool stale_join) {
             put(kProp + 48, std::array<float, 3>{10.0f + 0.3f * float(tick), kFloor, -4.0f});
         }
         throw_pose({2.5f + wave, wave, 1.4f * wave, 3.0f}, stale_join && tick > 0);
+        const bool ragdoll = bodies::count() == 1;
         for (const auto &[a, b] : joined) {
             const auto &p = kPerson[a].place, &q = kPerson[b].place;
             const float rest = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
@@ -341,7 +430,9 @@ bool a_blast_stays_whole(MoTechTickRate rate, bool stale_join) {
             }
             worst_reach = std::max(worst_reach, distance(0, part));
         }
-        worst_join = std::max(worst_join, stale_join ? distance(1, 2) : join_gap());
+        if (ragdoll) {
+            worst_join = std::max(worst_join, stale_join ? distance(1, 2) : join_gap());
+        }
         bodies::step();
     }
     std::printf("bodies: blast at %.0f Hz%s, joints gave %.3f m, reach %.2f m, join gap %.3f\n",
@@ -360,6 +451,7 @@ void a_broken_character_is_left_alone() {
         animate(0);
         bodies::step();
         game_body_hooks().killed(0, kCharacter, {});
+        follow_clip();
         assert(bodies::count() == 0);
         bodies::stop();
     };
@@ -536,10 +628,24 @@ void a_bot_killed_unshown_falls_whole() {
     run_ticks(kViewBit, 3);
     const int frames = g_whole_poses;
     kill_in_guest();
-    assert(bodies::count() == 1 && g_whole_poses == frames);
+    assert(bodies::count() == 0 && g_whole_poses == frames);
+    run_ticks(kViewBit, kClipTicks + 1);
+    assert(bodies::count() == 1 && g_whole_poses == frames + kClipTicks + 1);
     looked_at_it_is_a_body();
     bodies::stop();
     game_promote_clear();
+}
+
+/** Kills the person and lets the guest keep its pose, a planted fault and all, to the release,
+ *  which says what it refuses. */
+std::string refused_death() {
+    return dfs::test::logged([] {
+        game_body_hooks().killed(0, kCharacter, {});
+        for (int tick = 0; tick <= kClipTicks; ++tick) {
+            bodies::step();
+            game_body_hooks().posed(kObject, kProp);
+        }
+    });
 }
 
 /** A bone too far for the engine is named with the check that refuses it. */
@@ -549,7 +655,7 @@ void a_bone_out_of_reach_is_named() {
     animate(0);
     put(kMatrices + 7 * 64 + 48, 5.0e7f); // the left foot
     game_body_hooks().posed(kObject, kProp);
-    const std::string text = dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    const std::string text = refused_death();
     assert(text.find("by engine_can_hold, length ") != std::string::npos);
     assert(bodies::count() == 0);
     bodies::stop();
@@ -563,18 +669,18 @@ void a_shapeless_bone_is_refused() {
     animate(0);
     put(kMatrices + 7 * 64 + 48, 1.0e20f); // the left foot
     game_body_hooks().posed(kObject, kProp);
-    const std::string text = dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    const std::string text = refused_death();
     // Bones count child first, so the left leg follows the chest and both arms.
     assert(text.starts_with("bodies: ragdoll refused at bone 7 (bone7) by motech_ragdoll_enter, "
                             "length inf m, previous "));
     // The refused kill took the level in, and a second one adds nothing.
-    const auto before = save();
-    (void)dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
-    assert(bodies::count() == 0 && save() == before);
-    bodies::step();
+    const size_t before = save().size();
+    (void)refused_death();
+    assert(bodies::count() == 0 && save().size() == before);
     animate(0);
     animate(0);
     kill();
+    follow_clip();
     assert(bodies::count() == 1);
     bodies::step();
     bodies::stop();
@@ -593,13 +699,13 @@ void a_refused_creation_is_skipped() {
     auto &api = const_cast<MoTechPhysicsApi &>(bodies::plugin());
     const auto create = api.ragdoll_create;
     api.ragdoll_create = refuse_ragdoll;
-    const std::string text = dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
-    const auto before = save();
-    (void)dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    const std::string text = refused_death();
+    const size_t before = save().size();
+    (void)refused_death();
     api.ragdoll_create = create;
     assert(text == "bodies: ragdoll of 11 bones refused by ragdoll_create, every bone passes each "
                    "check\n");
-    assert(bodies::count() == 0 && save() == before);
+    assert(bodies::count() == 0 && save().size() == before);
     bodies::step();
     bodies::stop();
 }
@@ -621,15 +727,6 @@ void stand_facing_z(U offset = 0, float raised = 0) {
     put(kProp + offset + 80, 0.0f);
     put(kProp + offset + 48, std::array<float, 3>{kAtX, kFloor + raised, kAtZ});
 }
-/** Lets the person walk forward for three ticks, this far in each, and kills it. */
-void walk_and_die(float pace, U offset = 0) {
-    for (int i = 0; i < 3; ++i) {
-        animate(pace * float(i), offset);
-        bodies::step();
-    }
-    kill(offset);
-}
-
 /** A body that dies over a ramp lies along the ramp, far below where its character stood. */
 void a_body_lies_on_a_slope() {
     constexpr float kRise = 0.3f, kUnder = 2.0f;
@@ -878,11 +975,11 @@ void the_level_follows_the_guest() {
     put(kState, U{0});
     animate(0);
     put(game_room_table().count, int32_t{0});
-    std::string text = dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    std::string text = refused_death();
     assert(text == "bodies: no ragdoll, no rooms stand in guest memory\n");
     put(game_room_table().count, int32_t{1});
     put(level::kRecords, U{0x1000000}); // a floor with corners past every count
-    text = dfs::test::logged([] { game_body_hooks().killed(0, kCharacter, {}); });
+    text = refused_death();
     assert(text == "bodies: no ragdoll, room 1 cannot be read\n");
     assert(bodies::count() == 1);
     bodies::stop();
@@ -1235,7 +1332,7 @@ void stand_ticks(int count) {
 float thrown(int32_t weapon) {
     face_off(weapon);
     killed_by_killer();
-    stand_ticks(30);
+    stand_ticks(kClipTicks + 30);
     const float x = origin(0)[0];
     bodies::stop();
     return x;
@@ -1255,7 +1352,7 @@ void an_unpushed_death_tips_over() {
     const auto before = origin(3);
     game_body_hooks().killed(kCharacter, kCharacter, {});
     put(kState, kDead);
-    stand_ticks(15);
+    stand_ticks(kClipTicks + 15);
     animate(0);
     const float moved = std::hypot(origin(3)[0] - before[0], origin(3)[2] - before[2]);
     std::printf("bodies: an unpushed death tipped by %.3f m in 15 ticks\n", double(moved));
@@ -1273,6 +1370,10 @@ void a_death_follows_its_animation() {
             bodies::step();
         }
         kill();
+        for (int i = 0; i <= kClipTicks; ++i) {
+            throw_pose({});
+            bodies::step();
+        }
         for (int i = 0; i < 12; ++i) {
             throw_pose({0, 0, kick, 0});
             bodies::step();
@@ -1303,7 +1404,7 @@ void an_explosion_throws() {
     face_off(kNoWeapon);
     heard(0x500000);
     killed_by_killer();
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < kClipTicks + 20; ++i) {
         heard(0x500000);
         stand_ticks(1);
     }
@@ -1338,7 +1439,9 @@ void a_hit_flinches_the_living() {
     game_body_hooks().hit(kCharacter + kKiller, kCharacter, 11);
     stand_ticks(2);
     killed_by_killer();
-    assert(bodies::count() == 1 && bodies::moves(kObject));
+    // The flinch ends with the kill, so the clip shows as the guest draws it.
+    animate(0);
+    assert(bodies::count() == 0 && bodies::moves(kObject) && pose() == animated);
     stand_ticks(60);
     assert(bodies::count() == 1);
     bodies::stop();
@@ -1467,6 +1570,7 @@ int main(int argc, char **argv) {
     cases.run("a_living_character_keeps_its_pose", a_living_character_keeps_its_pose);
     cases.run("a_kill_falls_and_rests", a_kill_falls_and_rests);
     cases.run("a_death_replays", a_death_replays);
+    cases.run("a_death_follows_its_clip_into_the_air", a_death_follows_its_clip_into_the_air);
     cases.run("many_die", many_die);
     cases.run("a_full_world_steps", a_full_world_steps);
     cases.run("a_full_heap_saves", a_full_heap_saves);

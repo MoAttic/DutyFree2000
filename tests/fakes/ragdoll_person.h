@@ -17,6 +17,10 @@ constexpr U kCharacter = 0x100000, kProp = 0x110000, kObject = 0x111000, kMatric
 constexpr U kModel = 0x120000, kState = kCharacter + 0xa9c;
 /** The bytes one person takes, from its character on. */
 constexpr U kPersonBytes = 0x30000;
+/** Where the number of the playing animation lies. */
+constexpr U kAnimation = kObject + 96;
+/** The ticks a death follows its clip at the NTSC rate, 0.4 s. The step after them releases it. */
+constexpr int kClipTicks = 24;
 /** The state of a dead character. */
 constexpr U kDead = 16;
 constexpr float kFloor = 3.0f, kTurn = 90.0f;
@@ -70,12 +74,12 @@ inline void lay_out(U offset = 0) {
 }
 
 /** What the guest does in each frame: it rebuilds every matrix from the animation, which here walks
- *  forward at a speed, and then the game tells the listener. */
-inline void animate(float forward, U offset = 0) {
+ *  forward at a speed and may leave the ground, and then the game tells the listener. */
+inline void animate(float forward, U offset = 0, float raised = 0) {
     for (U i = 0; i < kParts; ++i) {
         const auto &p = kPerson[i].place;
         const std::array<float, 16> m = {
-            1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, p[0], p[1], p[2] + forward, 1};
+            1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, p[0], p[1] + raised, p[2] + forward, 1};
         put(kMatrices + offset + i * 64, m);
     }
     if (const auto posed = game_body_hooks().posed) {

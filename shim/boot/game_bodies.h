@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The dead and the struck characters as MoTech ragdolls, through the MoTech character blend. A
-// kill builds a ragdoll from the bones the guest animates and drives it towards the running death
-// animation with falling strength, the struck limb first, while the weapon or an explosion throws
-// it. A hit that does not kill weakens the struck limb for a moment. The pose goes into the bone
+// The dead and the struck characters as MoTech ragdolls, through the MoTech character blend. After
+// a kill the body follows its death clip, on the ground and in the air, to the release mark of the
+// clip. There a ragdoll is built from the bones the guest animates and driven towards the running
+// death animation with falling strength, the struck limb first, while the weapon or an explosion
+// throws it. A hit that does not kill weakens the struck limb for a moment. The pose goes into the bone
 // matrices of that character right after the guest rebuilt them, so the guest draws it like any
 // other pose. A dead character leaves a corpse, a copy that the guest fades while the character
 // starts a new life, and the ragdoll goes on to move that copy. Every value a tick decides is in
@@ -58,7 +59,8 @@ std::optional<MoTechCharacterWorld> ground();
 size_t count();
 /** The ragdolls among them that sleep and cost the step nothing. */
 size_t asleep();
-/** Tells whether the ragdoll of a dead character moves an object. */
+/** Tells whether the death of a character has an object: its clip up to the release, and its
+ *  ragdoll after it. */
 bool moves(uint32_t object);
 /** Moves the world, the ragdolls, their blends and the poses they start from. */
 void walk(guest::StateIo &io);

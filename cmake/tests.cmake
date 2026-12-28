@@ -463,8 +463,8 @@ if(TARGET dfs_standalone)
   endforeach()
   # Each case of the ragdolls runs as a unit test of its own.
   target_sources(bodies_test PRIVATE tests/fakes/fake_disk.cpp)
-  foreach(index RANGE 44)
-    add_test(NAME bodies_${index} COMMAND bodies_test ${index} 45)
+  foreach(index RANGE 45)
+    add_test(NAME bodies_${index} COMMAND bodies_test ${index} 46)
   endforeach()
   # Each case of the guest state saves the whole guest, so each runs as a unit test of its own.
   target_sources(guest_state_test PRIVATE tests/fakes/fake_disk.cpp)

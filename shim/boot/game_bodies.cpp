@@ -25,6 +25,7 @@
 #include <vector>
 
 extern "C" {
+#include <motech/death_handoff.h>
 #include <motech_jolt.h>
 }
 
@@ -41,6 +42,8 @@ constexpr uint32_t kHeadPart = 11;
 constexpr uint32_t kDeadState = 16;
 /** From a prop: its object. */
 constexpr uint32_t kPropObject = 32;
+/** From an object: the number of the animation that plays. */
+constexpr uint32_t kObjectAnimation = 96;
 
 // ---- how a limb is shaped, in meters, kilograms and radians
 constexpr float kThinnest = 0.04f, kThickest = 0.14f, kThickness = 0.25f;
@@ -89,6 +92,9 @@ constexpr float kFlinchStrength = 0.15f, kDriveHertz = 6.0f, kDriveDamping = 1.0
 constexpr MoTechCharacterBlendConfig kBlend{kDeathTicks,     kDeathLimbTicks, kFlinchTicks,
                                             kFlinchStrength, kDriveHertz,     kDriveDamping,
                                             kDriveTorque};
+/** The release marks of the death clips. data/death_clips.tsv lists the clips and none has a mark
+ *  yet, so each one lets go at the time MoTech gives a clip without one. */
+constexpr MoTechDeathProfile kDeathMarks{nullptr, 0};
 /** The speed, in meters a second, that the highest bone gets at a death so that no body stays
  *  standing. */
 constexpr float kTopple = 0.6f;
@@ -146,6 +152,24 @@ struct Blast {
     MoTechVec3 centre{};
     float radius = 0;
 };
+/** Where a killer stood and what they held as they killed. */
+struct Shot {
+    bool seen = false; // another character killed, and from is where the shot started
+    MoTechVec3 from{};
+    int32_t weapon = -1;
+};
+/** A death that still follows its clip. Its ragdoll is made at the release mark, and is thrown by
+ *  what the kill found. */
+struct Dying {
+    uint32_t character = 0, prop = 0, object = 0, model = 0;
+    uint32_t ticks = 0; // since the tick of the death
+    bool dead = false;  // the guest has put the character into its dead state
+    Shot shot;
+    int32_t struck = -1; // the joint of the hit that killed
+    uint32_t part = 0;   // the body part of that hit
+    bool blasted = false;
+    Blast blast; // the explosion that reached it, when blasted
+};
 /** A level mesh the world holds. It lives as long as the world, since a saved state may name it. */
 struct Level {
     level::Mesh mesh;
@@ -159,6 +183,7 @@ struct Bodies {
     bool listening = false;
     std::vector<Track> tracks;
     std::vector<Body> list;
+    std::vector<Dying> dying; // in the order of the deaths
     std::vector<Level> levels;
     std::vector<Blast> blasts;
     std::vector<corpses::Corpse> corpses; // in the order of the deaths
@@ -694,10 +719,15 @@ void launch(Body &body, const Blast &blast, float strength) {
     }
 }
 
+/** Tells whether an explosion reaches a place. */
+bool reaches(const Blast &blast, MoTechVec3 place) {
+    return motech_vec3_length(motech_vec3_sub(place, blast.centre)) < reach_of(blast);
+}
+
 /** The living explosion that a place lies in, null for none. */
 const Blast *blast_at(MoTechVec3 place) {
     for (const Blast &blast : g_bodies.blasts) {
-        if (motech_vec3_length(motech_vec3_sub(place, blast.centre)) < reach_of(blast)) {
+        if (reaches(blast, place)) {
             return &blast;
         }
     }
@@ -706,17 +736,17 @@ const Blast *blast_at(MoTechVec3 place) {
 
 /** Throws a dying ragdoll. An explosion that reaches it throws it, else a shot pushes it with the
  *  weapon of its killer. Gives the joint that was struck, -1 when none is known. */
-int32_t strike(Body &body, uint32_t killer, uint32_t victim) {
-    const auto weapon = killer != victim ? weapon_of(killer) : std::nullopt;
-    const auto from = killer != victim ? eye_of(killer) : std::nullopt;
-    int32_t joint = body.since == 0 ? body.struck : -1; // the hit of this kill came first
-    if (const Blast *blast = blast_at(limbs_of(body)[0].position)) {
+int32_t strike(Body &body, const Dying &death) {
+    const auto weapon = impulse::weapon(death.shot.weapon);
+    int32_t joint = death.struck; // the hit of this kill came first
+    const Blast *blast = death.blasted ? &death.blast : blast_at(limbs_of(body)[0].position);
+    if (blast) {
         launch(body, *blast, weapon && weapon->blast > 0 ? weapon->blast : impulse::kWorldBlast);
-    } else if (weapon && from) {
+    } else if (weapon && death.shot.seen) {
         if (joint < 0) {
-            joint = shoot(body, *from, body.since == 0 ? body.part : 0, weapon->limb);
+            joint = shoot(body, death.shot.from, death.part, weapon->limb);
         }
-        shove(body, *from, weapon->speed, weapon->lift);
+        shove(body, death.shot.from, weapon->speed, weapon->lift);
     }
     return joint;
 }
@@ -727,10 +757,10 @@ MoTechVec3 flat(MoTechVec3 v) {
 }
 
 /** The way a dying body tips: away from its killer, else along the floor by the way it stands. */
-MoTechVec3 tip_of(const Body &body, uint32_t killer, uint32_t victim) {
+MoTechVec3 tip_of(const Body &body, const Shot &shot) {
     const MoTechPose &root = body.animation[0];
-    if (const auto from = killer != victim ? eye_of(killer) : std::nullopt) {
-        const MoTechVec3 away = flat(motech_vec3_sub(root.position, *from));
+    if (shot.seen) {
+        const MoTechVec3 away = flat(motech_vec3_sub(root.position, shot.from));
         if (within_reach(away, kPlaceMost) && motech_vec3_length(away) > kStraightest) {
             return motech_vec3_normalize(away);
         }
@@ -741,31 +771,8 @@ MoTechVec3 tip_of(const Body &body, uint32_t killer, uint32_t victim) {
     return motech_vec3_normalize(motech_vec3_length(x) > motech_vec3_length(z) ? x : z);
 }
 
-/** The velocity of a character in its last two poses. Zero when they are old. */
-MoTechVec3 motion_of(const Body &body) {
-    const Track *track = track_of(body.object);
-    const bool fresh = track && track->idle <= kFreshTicks;
-    const bool paired = fresh && !track->now.empty() && track->before.size() == track->now.size();
-    if (!paired) {
-        return motech_vec3(0, 0, 0);
-    }
-    const auto hz = static_cast<float>(motech_tick_rate_hz(g_bodies.rate));
-    return motech_vec3_scale(motech_vec3_sub(track->now[0].position, track->before[0].position), hz);
-}
-
-/** The velocity a dying ragdoll goes on with. One that flinched was pinned at rest, so it takes
- *  the motion of its character. A new one already has the motion it started with. */
-MoTechVec3 carried(const Body &body, MoTechBodyId root, bool flinched) {
-    if (flinched) {
-        return motion_of(body);
-    }
-    MoTechBodyState state{};
-    require(plugin().body_state(g_bodies.world, root, &state), "Cannot read a bone");
-    return state.velocity;
-}
-
-/** Lets a dying ragdoll go where its character is, with the motion it had, and tips it over. */
-void release(const Body &body, uint32_t killer, uint32_t victim, bool flinched) {
+/** Lets a new ragdoll go where its character is, with the motion of its clip, and tips it over. */
+void release(const Body &body, const Shot &shot) {
     std::vector<MoTechBodyId> bones;
     for (size_t i = 0; i < body.bones.size(); ++i) {
         bones.push_back(bone_of(body, i));
@@ -774,30 +781,124 @@ void release(const Body &body, uint32_t killer, uint32_t victim, bool flinched) 
     const MoTechCharacterFrame frame = frame_of(body, rig);
     const MoTechCharacterWorld world{&plugin(), g_bodies.world};
     const MoTechCharacterRelease way{bones.data(), static_cast<uint32_t>(bones.size()),
-                                     carried(body, bones[0], flinched),
-                                     motech_vec3_scale(tip_of(body, killer, victim), kTopple),
+                                     state_of(bones[0]).velocity,
+                                     motech_vec3_scale(tip_of(body, shot), kTopple),
                                      motech_vec3(0, 1, 0)};
     require(motech_character_blend_release(&frame, &world, &way), "Cannot release a ragdoll");
 }
 
-/** Hears of a kill and starts the death of the victim. */
-void on_kill(uint32_t killer, uint32_t victim, const GamePose &pose) {
-    Body *body = body_of(victim);
-    if (body && body->blend.phase != MOTECH_CHARACTER_ALIVE) {
-        return;
-    }
-    const bool flinched = body != nullptr;
-    if (!body) {
-        body = embody(victim, pose, true);
-    }
+/** Makes the ragdoll of a death at its release, from the last two poses of its clip, and throws
+ *  it. A character that cannot be posed keeps the death the guest shows. */
+void fall(const Dying &death, const GamePose &pose) {
+    Body *body = embody(death.character, pose, true);
     if (!body) {
         return;
     }
-    release(*body, killer, victim, flinched); // before the pushes, which add to the motion it gives
-    const int32_t joint = strike(*body, killer, victim);
+    release(*body, death.shot); // before the pushes, which add to the motion it gives
+    const int32_t joint = strike(*body, death);
     const MoTechCharacterRig rig = rig_of(*body);
     require(motech_character_blend_kill(&body->blend, &rig, joint), "Cannot start a death");
-    body->age = 0;
+    body->age = death.ticks;
+    body->dead = death.dead;
+}
+
+/** The death of a character that still follows its clip, null when it has none. */
+const Dying *dying_of(uint32_t character) {
+    const auto found =
+        std::find_if(g_bodies.dying.begin(), g_bodies.dying.end(),
+                     [&](const Dying &d) { return d.character == character; });
+    return found == g_bodies.dying.end() ? nullptr : &*found;
+}
+
+/** What a kill finds of its killer. A character that killed themself has none. */
+Shot shot_of(uint32_t killer, uint32_t victim) {
+    Shot shot;
+    if (killer == victim) {
+        return shot;
+    }
+    const auto eye = eye_of(killer);
+    const auto number = killer ? peek<int32_t>(killer + kCharacterWeapon) : std::nullopt;
+    shot.seen = eye.has_value();
+    shot.from = eye.value_or(motech_vec3(0, 0, 0));
+    shot.weapon = number.value_or(-1);
+    return shot;
+}
+
+/** Holds a death until its release, while the guest plays its clip. A character that no viewport
+ *  shows has no clip to follow, so it falls at once. */
+void hold(Dying death, const GamePose &pose) {
+    const auto prop = peek<uint32_t>(death.character + kCharacterProp);
+    const auto object = prop ? peek<uint32_t>(*prop + kPropObject) : std::nullopt;
+    const auto model = object ? peek<uint32_t>(*object + kObjectModel) : std::nullopt;
+    if (!model) {
+        return;
+    }
+    death.prop = *prop;
+    death.object = *object;
+    death.model = *model;
+    const Track *track = track_of(*object);
+    if (!track || track->idle > kFreshTicks) {
+        fall(death, pose);
+        return;
+    }
+    if (const Blast *blast = blast_at(track->now[0].position)) {
+        death.blasted = true;
+        death.blast = *blast;
+    }
+    g_bodies.dying.push_back(death);
+}
+
+/** Hears of a kill and starts the death of the victim. A flinch ends here, so the clip shows. */
+void on_kill(uint32_t killer, uint32_t victim, const GamePose &pose) {
+    const Body *body = body_of(victim);
+    if ((body && body->blend.phase != MOTECH_CHARACTER_ALIVE) || dying_of(victim)) {
+        return;
+    }
+    Dying death;
+    death.character = victim;
+    death.shot = shot_of(killer, victim);
+    if (body) {
+        if (body->since == 0) {
+            death.struck = body->struck;
+            death.part = body->part;
+        }
+        remove(static_cast<size_t>(body - g_bodies.list.data()));
+    }
+    hold(death, pose);
+}
+
+/** Moves a death by one tick. True once it is over: its ragdoll took it, or its victim is gone. */
+bool passed(Dying &death) {
+    const auto state = peek<uint32_t>(death.character + kCharacterState);
+    const auto prop = peek<uint32_t>(death.character + kCharacterProp);
+    const auto object = prop ? peek<uint32_t>(*prop + kPropObject) : std::nullopt;
+    const auto model = object ? peek<uint32_t>(*object + kObjectModel) : std::nullopt;
+    const auto clip = object ? peek<uint32_t>(*object + kObjectAnimation) : std::nullopt;
+    const bool same = prop == death.prop && object == death.object && model == death.model;
+    if (!state || !same || !clip || (death.dead && *state != kDeadState)) {
+        return true;
+    }
+    death.dead = death.dead || *state == kDeadState;
+    uint32_t release_at = 0;
+    require(motech_death_release_ticks(&kDeathMarks, *clip, g_bodies.rate, &release_at),
+            "Cannot time a death");
+    if (death.ticks < release_at) {
+        ++death.ticks;
+        return false;
+    }
+    fall(death, {});
+    return true;
+}
+
+/** Moves every death that follows its clip by one tick. */
+void follow_clips() {
+    for (size_t i = 0; i < g_bodies.dying.size();) {
+        if (passed(g_bodies.dying[i])) {
+            g_bodies.dying.erase(g_bodies.dying.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            ++i;
+        }
+    }
 }
 
 /** Hears of a hit. The struck limb is pushed and goes weak for a moment. A hit that kills has its
@@ -807,7 +908,7 @@ void on_hit(uint32_t shooter, uint32_t victim, uint32_t part) {
     const auto from = shooter != victim ? eye_of(shooter) : std::nullopt;
     const auto state = peek<uint32_t>(victim + kCharacterState);
     const bool unarmed = !weapon || !from || weapon->limb <= 0;
-    if (unarmed || !state || *state == kDeadState) {
+    if (unarmed || !state || *state == kDeadState || dying_of(victim)) {
         return;
     }
     Body *body = body_of(victim);
@@ -848,6 +949,13 @@ void on_blast(uint32_t particle, const float *centre, float radius) {
     g_bodies.blasts.push_back(heard);
     for (Body &body : g_bodies.list) {
         launch(body, heard, impulse::kWorldBlast);
+    }
+    for (Dying &death : g_bodies.dying) {
+        const Track *track = track_of(death.object);
+        if (track && !track->now.empty() && reaches(heard, track->now[0].position)) {
+            death.blasted = true;
+            death.blast = heard;
+        }
     }
 }
 
@@ -970,12 +1078,26 @@ bool copied_to(const Body &body, const corpses::Corpse &corpse, MoTechVec3 at) {
     return place && motech_vec3_length(motech_vec3_sub(place->origin, at)) < kSameSpot;
 }
 
+/** Makes the ragdoll of a death that the guest copies into a corpse before its release. */
+void fall_copied(const corpses::Corpse &corpse, MoTechVec3 at) {
+    const auto found = std::find_if(g_bodies.dying.begin(), g_bodies.dying.end(), [&](const Dying &d) {
+        const auto place = placement(d.prop);
+        return d.model == corpse.model && place &&
+               motech_vec3_length(motech_vec3_sub(place->origin, at)) < kSameSpot;
+    });
+    if (found != g_bodies.dying.end()) {
+        fall(*found, {});
+        g_bodies.dying.erase(found);
+    }
+}
+
 /** Moves the ragdoll of a dead character on to the corpse the guest copied it into. */
 void follow_corpse(const corpses::Corpse &corpse) {
     const auto place = placement(corpse.prop);
     if (!place) {
         return;
     }
+    fall_copied(corpse, place->origin);
     const auto body = std::find_if(g_bodies.list.begin(), g_bodies.list.end(), [&](const Body &b) {
         return copied_to(b, corpse, place->origin);
     });
@@ -1174,6 +1296,19 @@ void walk_world(guest::StateIo &io) {
     }
 }
 
+/** Moves one explosion. */
+void walk_blast(guest::StateIo &io, Blast &b) {
+    guest::fields(io, b.particle, b.quiet, b.centre.x, b.centre.y, b.centre.z, b.radius);
+}
+
+/** Moves one death that follows its clip. */
+void walk_dying(guest::StateIo &io, Dying &d) {
+    guest::fields(io, d.character, d.prop, d.object, d.model, d.ticks, d.dead, d.shot.seen,
+                  d.shot.from.x, d.shot.from.y, d.shot.from.z, d.shot.weapon, d.struck, d.part,
+                  d.blasted);
+    walk_blast(io, d.blast);
+}
+
 /** Moves one ragdoll and its blend. */
 void walk_body(guest::StateIo &io, Body &b) {
     guest::fields(io, b.character, b.prop, b.object, b.model, b.age, b.dead, b.ragdoll, b.struck,
@@ -1294,6 +1429,7 @@ void step() {
     });
     std::erase_if(g_bodies.blasts, [](Blast &b) { return ++b.quiet > 1; });
     g_bodies.looked = false;
+    follow_clips(); // after the poses aged, so a ragdoll starts from the ones of this tick
     for (const Body &body : g_bodies.list) {
         drive(body);
     }
@@ -1316,7 +1452,9 @@ size_t asleep() {
 }
 
 bool moves(uint32_t object) {
-    return std::any_of(g_bodies.list.begin(), g_bodies.list.end(), [&](const Body &b) {
+    const bool follows = std::any_of(g_bodies.dying.begin(), g_bodies.dying.end(),
+                                     [&](const Dying &d) { return d.object == object; });
+    return follows || std::any_of(g_bodies.list.begin(), g_bodies.list.end(), [&](const Body &b) {
         if (b.blend.phase != MOTECH_CHARACTER_DEAD) {
             return false;
         }
@@ -1346,9 +1484,8 @@ void walk(guest::StateIo &io) {
         guest::walk_list(at, t.now, walk_pose);
     });
     guest::walk_list(io, g_bodies.list, walk_body);
-    guest::walk_list(io, g_bodies.blasts, [](guest::StateIo &at, Blast &b) {
-        guest::fields(at, b.particle, b.quiet, b.centre.x, b.centre.y, b.centre.z, b.radius);
-    });
+    guest::walk_list(io, g_bodies.dying, walk_dying);
+    guest::walk_list(io, g_bodies.blasts, walk_blast);
     guest::walk_list(io, g_bodies.corpses, [](guest::StateIo &at, corpses::Corpse &c) {
         guest::fields(at, c.prop, c.object, c.model, c.age, c.held);
     });

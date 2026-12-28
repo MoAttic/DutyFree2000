@@ -22,6 +22,7 @@ Play use cases that span several parts of the program. They are checked by hand 
 ## Ragdolls
 
 - With as many ragdolls as the world holds lying in one heap, the game goes on stepping. The heap costs too much for a unit test.
+- A killed character plays its death animation from your disc for 0.4 s, in the air too, and then falls as a ragdoll. This needs the animations of the disc, so no test runs it.
 
 ## Native functions against the disc
 

@@ -11,6 +11,8 @@
 #   mode1: a character of mode 1 plays 577 or 579 on either skeleton and no other rule applies.
 # Weapon 0 and below, except -1, takes the facing set without the facing test.
 # release_s is the mark at which a ragdoll takes over, in seconds. "none" means no mark is authored, so MoTech releases at 0.4 s.
+# The port reads the clip that plays and holds its marks in kDeathMarks of shim/boot/game_bodies.cpp.
+# A mark written here goes there too.
 # Nobody has watched these clips or measured their length. That needs the animation data of the disc.
 clip_m	clip_f	name_m	name_f	picked_by	release_s
 471	-	splatback_m0	-	none	none
