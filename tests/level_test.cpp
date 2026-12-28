@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The light scene of a level, from made up level files and packs held in memory.
 #include "fakes/fake_host.h"
+#include "level/cloud_textures.h"
 #include "level/level_export.h"
 #include "level/level_scene.h"
 #include "level/level_texture.h"
@@ -433,9 +434,50 @@ void the_levels_of_the_packs_are_written() {
     assert(!disk.has("/stage/levels/level8.light_scene.bin"));
 }
 
+/** A white 16 by 16 indexed texture whose color i has alpha i. */
+Bytes cloud_texture(uint8_t first) {
+    const std::string head = "Q8\n16 16\n255 v 256\n";
+    Bytes out(head.begin(), head.end());
+    for (int i = 0; i < 256; ++i) {
+        out.insert(out.end(), {255, 255, 255, static_cast<uint8_t>(i)});
+    }
+    out.insert(out.end(), size_t{16} * 16, first);
+    return out;
+}
+
+/** The two wallpaper layers come from the front end pack, in the order the console draws them,
+ *  with their alpha as the console holds it. */
+void the_clouds_are_read_from_their_pack() {
+    const std::string held = pack({{"textures/misc/back1.qpm", cloud_texture(193)},
+                                   {"textures/misc/clouds.qpm", cloud_texture(170)}});
+    const auto read_of = [](const std::string &bytes) {
+        return df::p4ck::Reader([&bytes](size_t offset, size_t size) {
+            return std::vector<uint8_t>(bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+                                        bytes.begin() + static_cast<std::ptrdiff_t>(offset + size));
+        });
+    };
+    const auto layers = df::level::read_clouds(read_of(held), held.size());
+    assert(layers[0].width == 16 && layers[0].texels[0] == 0xAAFFFFFFu);
+    assert(layers[1].texels[100] == 0xC1FFFFFFu);
+    const std::string short_of = pack({{"textures/misc/clouds.qpm", cloud_texture(1)}});
+    const std::string odd = pack({{"textures/misc/clouds.qpm", indexed_texture(128)},
+                                  {"textures/misc/back1.qpm", cloud_texture(1)}});
+    try {
+        (void)df::level::read_clouds(read_of(odd), odd.size());
+        assert(false);
+    } catch (const std::runtime_error &) {
+    }
+    try {
+        (void)df::level::read_clouds(read_of(short_of), short_of.size());
+        assert(false);
+    } catch (const std::runtime_error &) {
+    }
+}
+
 } // namespace
 
 int main() {
+    the_clouds_are_read_from_their_pack();
     surfaces_and_uv2_are_fixed();
     uv1_comes_from_the_disc();
     uv1_past_the_host_range_reads_as_zero();

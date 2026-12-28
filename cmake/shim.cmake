@@ -9,7 +9,7 @@ add_library(dfs_shim STATIC
   shim/boot/game_corpses.cpp
   shim/boot/game_figure.cpp shim/boot/game_feet.cpp shim/boot/game_hands.cpp
   shim/boot/game_botplayer.cpp
-  shim/boot/game_level.cpp shim/boot/game_demo.cpp
+  shim/boot/game_level.cpp shim/boot/game_demo.cpp shim/boot/game_clouds.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
   shim/vu/vif.cpp shim/ee/guest_libc.cpp ${DFS_VU1_SOURCES})

@@ -209,6 +209,26 @@ struct MemoryWindows : NativeVectors {
         run(windowReset, None, {});
         assert(restarts == before + 1);
     }
+    /** The wallpaper notes where its waves stand and the game still draws it. */
+    void wallpaper() {
+        constexpr uint32_t waves[] = {0x003AE7B0, 0x003A2AA8, 0x003C8A18};
+        const float values[] = {1.5f, 0.2f, 0.25f, 0.0f, 0.5f};
+        for (unsigned i = 0; i < 5; ++i) {
+            word(waves[index] + 4 * i, bits(values[i]));
+        }
+        static unsigned bodies;
+        game_set_body_runner([](uint8_t *, R5900Context *ctx, PS2Runtime *) {
+            ++bodies;
+            ctx->pc = getRegU32(ctx, 31);
+        });
+        const unsigned before = bodies;
+        assert(!game_take_menu_wallpaper());
+        run(frontfxBgGfx, None, {});
+        const auto at = game_take_menu_wallpaper();
+        assert(bodies == before + 1 && at && !game_take_menu_wallpaper());
+        assert(at->time == 1.5f && at->scroll_x1 == 0.2f && at->scroll_y1 == 0.25f);
+        assert(at->scroll_y2 == 0.5f && at->field_height == (index == 2 ? 256 : 224));
+    }
     void pages() {
         word(front[index], player);
         word(data + 4, 2);
@@ -229,9 +249,7 @@ struct MemoryWindows : NativeVectors {
         word(boxes, 3 | (5 << 16));
         word(boxes + 4, 8 | (10 << 16));
         word(boxes + 32, 31);
-        assert(!game_take_menu_wallpaper());
-        run(frontfxBgGfx, None, {});
-        assert(game_take_menu_wallpaper() && !game_take_menu_wallpaper());
+        wallpaper();
         run(frontGetPageSize, None, {page, page + 32});
         assert(word_at(page + 40) == 11 && word_at(page + 44) == 15);
         assert(run(frontGetBox, Integer, {page, 31}) == boxes + 24);

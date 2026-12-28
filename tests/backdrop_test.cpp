@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The menu backdrop on the software device: the mist covers every shape of output without a black
-// pixel or a jump, the menu picture lies on it unstretched at 4 by 3, black lets the mist through,
-// and the overlay stays where the placed picture had it.
+// The menu backdrop on the software device: the two cloud layers cover every shape of output in the
+// dark slate palette of the console, the menu picture lies on them unstretched at 4 by 3 with its
+// black kept black, and the overlay stays where the placed picture had it.
 #include "dfs_check.h"
 #include "fakes/soft_gpu.h"
 #include "sys/sys_backdrop.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <numbers>
 #include <vector>
 
 using namespace dfs;
@@ -17,7 +19,7 @@ constexpr uint32_t kBlack = 0xFF000000u, kWhite = 0xFFFFFFFFu, kRed = 0xFF0000FF
                    kGreen = 0xFF00FF00u;
 /** A portrait phone, the console shape, a wide screen and an ultrawide one, all small. */
 constexpr sys::Size kShapes[] = {{54, 100}, {72, 54}, {96, 54}, {126, 54}};
-/** The most two neighboring mist pixels differ in one channel. */
+/** The most two neighboring pixels of the clouds differ in one channel. */
 constexpr int kJump = 40;
 
 const MoTechGpuApi *g_api = nullptr;
@@ -35,11 +37,35 @@ void queue_target(uint32_t name, sys::Size size, uint32_t left, uint32_t right) 
     sys::gpu_enqueue(std::move(list));
 }
 
-sys::Presentation misted(sys::Backdrop backdrop, bool widescreen) {
+/** A smooth white layer of varying alpha that repeats, so any seam in the drawing shows as a
+ *  jump. The level is its mean alpha in the console units. */
+sys::CloudTexture waves_of(int side, int level) {
+    sys::CloudTexture out{side, side, {}};
+    for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+            const auto turn = [&](int v) {
+                return std::sin(2.0f * std::numbers::pi_v<float> * static_cast<float>(v) /
+                                static_cast<float>(side));
+            };
+            const auto alpha =
+                static_cast<uint32_t>(level + static_cast<int>(30.0f * turn(x) * turn(y)));
+            out.texels.push_back(0x00FFFFFFu | (alpha << 24u));
+        }
+    }
+    return out;
+}
+
+const sys::CloudPair &smooth_pair() {
+    static const sys::CloudPair pair{waves_of(16, 90), waves_of(16, 100)};
+    return pair;
+}
+
+sys::Presentation smoky(sys::Backdrop backdrop, bool widescreen) {
     sys::Presentation placement;
     placement.widescreen = widescreen;
     placement.backdrop = backdrop;
-    placement.backdrop_ms = 1234;
+    placement.clouds = &smooth_pair();
+    placement.clouds_at = sys::phase_at(1234, sys::kNtscFieldLines);
     return placement;
 }
 
@@ -53,11 +79,11 @@ int apart(uint32_t a, uint32_t b) {
                      std::abs(channel(a, 16) - channel(b, 16))});
 }
 
-/** Every pixel of every shape is mist, and no two neighbors jump. */
-void the_mist_fills_every_shape() {
+/** Every pixel of every shape is cloud, and no two neighbors jump. */
+void the_clouds_fill_every_shape() {
     for (const sys::Size size : kShapes) {
         test::SoftGpu soft;
-        const auto shown = soft.show({}, size, misted(sys::Backdrop::Alone, true));
+        const auto shown = soft.show({}, size, smoky(sys::Backdrop::Alone, true));
         int black = 0, jumps = 0;
         for (int y = 0; y < size.h; ++y) {
             for (int x = 0; x < size.w; ++x) {
@@ -70,31 +96,85 @@ void the_mist_fills_every_shape() {
                              : 0;
             }
         }
-        if (black != 0 || jumps != 0) {
-            std::fprintf(stderr, "%dx%d black %d jumps %d first %08x %08x %08x\n", size.w, size.h,
-                         black, jumps, shown[0], shown[1], shown[shown.size() / 2]);
-        }
         CHECK(black == 0 && jumps == 0);
     }
 }
 
-/** The mist moves with time and repeats after its loop. */
-void the_mist_moves() {
-    const auto first = sys::mist_mesh({64, 64}, 0);
-    const auto later = sys::mist_mesh({64, 64}, 4000);
-    const auto looped = sys::mist_mesh({64, 64}, sys::kMistLoopMs);
-    CHECK(first.size() == later.size() && first.size() == looped.size() && !first.empty());
-    bool moved = false, same = true;
-    for (size_t i = 0; i < first.size(); ++i) {
-        moved = moved || first[i].r != later[i].r;
-        same = same && first[i].r == looped[i].r && first[i].b == looped[i].b;
+/** The smoke of a host without a disc is dark slate: blue leads, and no teal or bright purple. */
+void the_smoke_is_dark_slate() {
+    test::SoftGpu soft;
+    auto placement = smoky(sys::Backdrop::Alone, true);
+    placement.clouds = nullptr;
+    const auto shown = soft.show({}, {96, 54}, placement);
+    int teal = 0, bright = 0, purple = 0, darkest = 255, lightest = 0;
+    for (const uint32_t pixel : shown) {
+        const int r = channel(pixel, 0), g = channel(pixel, 8), b = channel(pixel, 16);
+        teal += g > r + 2 ? 1 : 0;
+        purple += r > g + 2 ? 1 : 0;
+        bright += std::max({r, g, b}) > 100 ? 1 : 0;
+        darkest = std::min(darkest, b);
+        lightest = std::max(lightest, b);
     }
-    CHECK(moved && same);
-    CHECK(sys::mist_mesh({0, 4}, 0).empty());
+    CHECK(teal == 0 && purple == 0 && bright == 0);
+    CHECK(darkest < 20 && lightest > 50);
+    const auto &smoke = sys::smoke_layers();
+    CHECK(smoke[0].width == 256 && smoke[0].texels != smoke[1].texels);
+    // The last column runs on into the first as smoothly as two neighbors inside.
+    int across = 0, inside = 0;
+    for (int y = 0; y < smoke[0].height; ++y) {
+        const size_t row = static_cast<size_t>(y) * 256;
+        across += std::abs(channel(smoke[0].texels[row], 24) - channel(smoke[0].texels[row + 255], 24));
+        inside +=
+            std::abs(channel(smoke[0].texels[row + 127], 24) - channel(smoke[0].texels[row + 128], 24));
+    }
+    CHECK(across < inside * 2 + 256);
 }
 
-/** Black in the picture keeps the mist, white stays white, and the picture is 4 by 3. */
-void the_menu_lies_on_the_mist() {
+/** A step across the edges of a layer is taken out, and its middle keeps its values. */
+void an_edge_step_is_taken_out() {
+    constexpr int kSide = 64;
+    std::vector<uint8_t> plane(size_t{kSide} * kSide);
+    for (int y = 0; y < kSide; ++y) {
+        for (int x = 0; x < kSide; ++x) {
+            plane[static_cast<size_t>(y * kSide + x)] = static_cast<uint8_t>(40 + x + y);
+        }
+    }
+    sys::tile_alpha(plane, kSide, kSide);
+    for (int i = 0; i < kSide; ++i) {
+        CHECK(std::abs(plane[static_cast<size_t>(i * kSide)] -
+                       plane[static_cast<size_t>(i * kSide + kSide - 1)]) <= 1);
+        CHECK(std::abs(plane[static_cast<size_t>(i)] -
+                       plane[static_cast<size_t>((kSide - 1) * kSide + i)]) <= 1);
+    }
+    CHECK(plane[static_cast<size_t>(32 * kSide + 32)] == 104);
+}
+
+/** The layers move with their phase, at the speeds of the console, and repeat. */
+void the_clouds_move() {
+    const sys::Rect area{0, 0, 72, 54};
+    const auto &layer = smooth_pair()[0];
+    const auto at = [&](uint64_t ms) {
+        return sys::wave_mesh(0, {72, 54}, area, sys::phase_at(ms, sys::kNtscFieldLines), layer);
+    };
+    const auto first = at(0), later = at(4000);
+    CHECK(first.size() == later.size() && !first.empty());
+    bool moved = false;
+    for (size_t i = 0; i < first.size(); ++i) {
+        moved = moved || (first[i].x != later[i].x && first[i].t != later[i].t);
+    }
+    CHECK(moved);
+    const auto second = sys::phase_at(1000, sys::kPalFieldLines);
+    CHECK(std::fabs(second.scroll_y1 - 0.048f) < 1e-6f);
+    CHECK(std::fabs(second.scroll_y2 - 0.021f) < 1e-6f);
+    CHECK(second.scroll_x1 == 0.2f && second.scroll_x2 == 0.0f);
+    CHECK(second.field_height == sys::kPalFieldLines);
+    CHECK(sys::phase_at(62832, sys::kNtscFieldLines).time < 0.001f);
+    CHECK(sys::wave_mesh(0, {0, 4}, area, second, layer).empty());
+}
+
+/** Black in the picture stays black, white stays white, the rest is cloud, and the picture is 4
+ *  by 3. */
+void the_menu_lies_on_the_clouds() {
     for (const sys::Size size : kShapes) {
         test::SoftGpu soft;
         g_api = &soft.api();
@@ -104,19 +184,35 @@ void the_menu_lies_on_the_mist() {
         sys::GpuDisplay display;
         display.target = kTarget;
         display.source = {0, 0, 64, 48};
-        const auto alone = soft.show({}, size, misted(sys::Backdrop::Alone, false));
-        const auto shown = soft.show(display, size, misted(sys::Backdrop::Behind, false));
+        const auto alone = soft.show({}, size, smoky(sys::Backdrop::Alone, false));
+        const auto shown = soft.show(display, size, smoky(sys::Backdrop::Behind, false));
         const sys::Rect dest = sys::fit_output(size, false);
         const auto at = [&](const std::vector<uint32_t> &pixels, int x, int y) {
             return pixels[static_cast<size_t>(y) * static_cast<size_t>(size.w) +
                           static_cast<size_t>(x)];
         };
         const int middle = dest.y + dest.h / 2;
-        CHECK(at(shown, dest.x + dest.w / 4, middle) == at(alone, dest.x + dest.w / 4, middle));
+        CHECK(at(shown, dest.x + dest.w / 4, middle) == kBlack);
         CHECK(at(shown, dest.x + dest.w * 3 / 4, middle) == kWhite);
-        CHECK(at(shown, 0, 0) == at(alone, 0, 0));
-        CHECK(at(shown, size.w - 1, size.h - 1) == at(alone, size.w - 1, size.h - 1));
+        // Past the picture the clouds are as without it.
+        if (dest.x > 0 || dest.y > 0) {
+            CHECK(at(shown, 0, 0) == at(alone, 0, 0));
+            CHECK(at(shown, size.w - 1, size.h - 1) == at(alone, size.w - 1, size.h - 1));
+        }
     }
+}
+
+/** Another pair of layers takes the place of the first on the device. */
+void new_layers_replace_the_old() {
+    test::SoftGpu soft;
+    const sys::Size size{72, 54};
+    const auto placement = smoky(sys::Backdrop::Alone, false);
+    const auto first = soft.show({}, size, placement);
+    static const sys::CloudPair dim{waves_of(8, 35), waves_of(8, 40)};
+    auto other = placement;
+    other.clouds = &dim;
+    CHECK(soft.show({}, size, other) != first);
+    CHECK(soft.show({}, size, placement) == first);
 }
 
 /** A widescreen picture shows only the middle where the game drew its menu. */
@@ -141,7 +237,7 @@ void fields_weave() {
     display.other_field = kOther;
     display.source = {0, 0, 40, 30};
     const sys::Size size{40, 30};
-    const auto shown = soft.show(display, size, misted(sys::Backdrop::Behind, false));
+    const auto shown = soft.show(display, size, smoky(sys::Backdrop::Behind, false));
     const auto column = [&](int y) { return shown[static_cast<size_t>(y * size.w + size.w / 2)]; };
     CHECK(channel(column(14), 0) > channel(column(14), 8));
     CHECK(channel(column(15), 8) > channel(column(15), 0));
@@ -166,7 +262,7 @@ void a_backdrop_needs_its_cache() {
     test::SoftGpu soft;
     bool refused = false;
     try {
-        sys::gpu_show(soft.api(), {}, {8, 8}, misted(sys::Backdrop::Alone, true), nullptr);
+        sys::gpu_show(soft.api(), {}, {8, 8}, smoky(sys::Backdrop::Alone, true), nullptr);
     } catch (const std::logic_error &) {
         refused = true;
     }
@@ -176,9 +272,12 @@ void a_backdrop_needs_its_cache() {
 
 int main() {
     test_begin();
-    the_mist_fills_every_shape();
-    the_mist_moves();
-    the_menu_lies_on_the_mist();
+    the_clouds_fill_every_shape();
+    the_smoke_is_dark_slate();
+    an_edge_step_is_taken_out();
+    the_clouds_move();
+    the_menu_lies_on_the_clouds();
+    new_layers_replace_the_old();
     a_wide_picture_keeps_its_middle();
     fields_weave();
     the_overlay_stays_in_place();

@@ -3,134 +3,51 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace dfs::sys {
 namespace {
-/** The mesh cells along the shorter side of the output. The mist is soft, so this is fine enough.
- */
-constexpr int kCellsAcross = 32;
-/** How many mist features lie along the shorter side. */
-constexpr float kFeatures = 2.6f;
-/** Lattice steps the mist takes through time each second. */
-constexpr float kDriftPerSecond = 0.125f;
-constexpr int kOctaves = 3;
-/** The noise lattice repeats after this many steps, which also closes the time loop. */
-constexpr int kLatticeMask = 255;
-/** How far the noise bends its own coordinates, which makes the swirl. */
-constexpr float kSwirl = 1.7f;
 /** The share of the menu picture that fades out at each edge, so it leaves no border. */
 constexpr float kFeather = 0.035f;
 /** A widescreen picture a hair wider than 4 by 3, from whole pixels, is the same shape. */
 constexpr float kSameShape = 1.005f;
 constexpr size_t kCellVertices = 6;
 constexpr uint32_t kAllChannels = 0xFu;
-constexpr float kMsPerSecond = 1000.0f;
 constexpr size_t kCellCorners = 4;
-/** The multipliers and shifts that scatter the lattice points, and the levels of one value. */
-constexpr uint32_t kHashAcross = 0x8da6b343u, kHashDown = 0xd8163841u, kHashThrough = 0xcb1ab31fu;
-constexpr uint32_t kHashStir = 0x5bd1e995u;
-constexpr uint32_t kHashStirShiftBits = 13u, kHashFoldShiftBits = 15u;
-constexpr uint32_t kValueMask = 0xFFFFu;
-constexpr float kValueLevels = 65535.0f;
-/** The slope of the ease curve 3t^2 - 2t^3. */
-constexpr float kEaseSlope = 3.0f;
-/** Where the second and third noise fields are read, apart from the first. */
-constexpr float kBendShiftAcross = 5.2f, kBendShiftDown = 1.3f;
-constexpr float kVeinShiftAcross = 8.3f, kVeinShiftDown = 2.8f;
-/** The noise levels between which the purple and the teal come in. */
-constexpr float kPurpleLowLevel = 0.36f, kPurpleHighLevel = 0.70f;
-constexpr float kTealLowLevel = 0.48f, kTealHighLevel = 0.76f;
-constexpr float kTealShare = 0.85f;
+constexpr uint32_t kOpaqueBlack = 0xFF000000u;
+constexpr float kByteMax = 255.0f;
 
-/** A color as levels from 0 to 1. */
-struct Color {
-    float r, g, b;
+/** The width of the console picture, and the cells its wave grid has across and down it. */
+constexpr float kGuestWidth = 640.0f;
+constexpr float kColumns = 15.0f, kRows = 7.0f;
+/** The grid reaches this many amplitudes past the picture, as each wave adds two sines. */
+constexpr float kReach = 2.0f;
+/** The console vertex colors are of 128 for full. */
+constexpr float kFullColor = 128.0f;
+/** The radians a second that the x and y waves of both layers turn. */
+constexpr float kSpeedXX = 1.0f, kSpeedXY = 0.7f, kSpeedYX = 1.5f, kSpeedYY = 0.9f;
+/** The wave clock repeats after this many seconds, since every speed is a tenth of a whole one. */
+constexpr double kWaveLoopSeconds = 20.0 * std::numbers::pi;
+/** The scroll of each layer in texture sizes a millisecond: 0.0008 and 0.00035 a tick at 60 Hz. */
+constexpr double kScrollLower = 0.0008 * 60.0 / 1000.0, kScrollUpper = 0.00035 * 60.0 / 1000.0;
+constexpr double kMsPerSecond = 1000.0;
+/** The sideways offset of the lower layer that frontfxBgTick sets. */
+constexpr float kLowerOffset = 0.2f;
+
+/** What frontfxBgGfx gives one layer. */
+struct Layer {
+    uint32_t colour; /**< Red in the top byte. */
+    int repeat_x, repeat_y;
+    float xx, xy, yx, yy;
+    float amp_x, amp_y;
 };
-/** The channel levels of the three colors of the mist. */
-constexpr float kDeepRedLevel = 0.030f, kDeepGreenLevel = 0.018f, kDeepBlueLevel = 0.075f;
-constexpr float kPurpleRedLevel = 0.255f, kPurpleGreenLevel = 0.085f, kPurpleBlueLevel = 0.430f;
-constexpr float kTealRedLevel = 0.015f, kTealGreenLevel = 0.300f, kTealBlueLevel = 0.345f;
-constexpr Color kDeep{kDeepRedLevel, kDeepGreenLevel, kDeepBlueLevel};
-constexpr Color kPurple{kPurpleRedLevel, kPurpleGreenLevel, kPurpleBlueLevel};
-constexpr Color kTeal{kTealRedLevel, kTealGreenLevel, kTealBlueLevel};
-
-/** A fixed value from 0 to 1 for one lattice point. */
-float lattice(int x, int y, int z) {
-    uint32_t h = static_cast<uint32_t>(x & kLatticeMask) * kHashAcross ^
-                 static_cast<uint32_t>(y & kLatticeMask) * kHashDown ^
-                 static_cast<uint32_t>(z & kLatticeMask) * kHashThrough;
-    h = (h ^ (h >> kHashStirShiftBits)) * kHashStir;
-    return static_cast<float>((h ^ (h >> kHashFoldShiftBits)) & kValueMask) / kValueLevels;
-}
-
-/** The value at a share of the way from a to b. */
-float mix(float a, float b, float t) {
-    return a + (b - a) * t;
-}
-
-/** A share eased at both ends. */
-float smooth(float t) {
-    return t * t * (kEaseSlope - (kEaseSlope - 1.0f) * t);
-}
-
-/** Smooth noise between the lattice points. */
-float noise(float x, float y, float z) {
-    const float fx = std::floor(x), fy = std::floor(y), fz = std::floor(z);
-    const int ix = static_cast<int>(fx), iy = static_cast<int>(fy), iz = static_cast<int>(fz);
-    const float u = smooth(x - fx), v = smooth(y - fy), w = smooth(z - fz);
-    const auto plane = [&](int k) {
-        return mix(mix(lattice(ix, iy, k), lattice(ix + 1, iy, k), u),
-                   mix(lattice(ix, iy + 1, k), lattice(ix + 1, iy + 1, k), u), v);
-    };
-    return mix(plane(iz), plane(iz + 1), w);
-}
-
-/** Noise of several sizes, from 0 to 1. */
-float fbm(float x, float y, float z) {
-    float sum = 0.0f, weight = 0.5f, total = 0.0f;
-    for (int octave = 0; octave < kOctaves; ++octave) {
-        const auto grow = static_cast<float>(1 << octave);
-        sum += weight * noise(x * grow, y * grow, z * grow);
-        total += weight;
-        weight *= 0.5f;
-    }
-    return sum / total;
-}
-
-/** How far value stands from low to high, eased, 0 to 1. */
-float ramp(float low, float high, float value) {
-    return smooth(std::clamp((value - low) / (high - low), 0.0f, 1.0f));
-}
-
-/** The color at a share of the way from a to b. */
-Color blend(Color a, Color b, float t) {
-    return {mix(a.r, b.r, t), mix(a.g, b.g, t), mix(a.b, b.b, t)};
-}
-
-/** The color of the mist at a place, in feature units, and a time in lattice steps. */
-Color mist_at(float x, float y, float z) {
-    const float qx = fbm(x, y, z) - 0.5f;
-    const float qy = fbm(x + kBendShiftAcross, y + kBendShiftDown, z) - 0.5f;
-    const float body = fbm(x + kSwirl * qx * 2.0f, y + kSwirl * qy * 2.0f, z);
-    const float vein =
-        fbm(x - kSwirl * qy * 2.0f + kVeinShiftAcross, y + kSwirl * qx * 2.0f + kVeinShiftDown, z);
-    const Color purple = blend(kDeep, kPurple, ramp(kPurpleLowLevel, kPurpleHighLevel, body));
-    return blend(purple, kTeal, kTealShare * ramp(kTealLowLevel, kTealHighLevel, vein));
-}
-
-/** A corner in target space. */
-MoTechGpuVertex corner(float x, float y, Color c) {
-    MoTechGpuVertex v{};
-    v.x = x;
-    v.y = y;
-    v.w = v.q = v.a = 1.0f;
-    v.r = c.r;
-    v.g = c.g;
-    v.b = c.b;
-    return v;
-}
+constexpr std::array<Layer, kCloudLayers> kLayers{{
+    {0x1515256Fu, 9, 4, 0.1f, 0.15f, 0.12f, 0.07f, 7.0f, 5.0f},
+    {0x1F1F2F5Fu, 16, 8, 0.15f, 0.07f, 0.08f, 0.12f, 4.0f, 2.0f},
+}};
 
 /** The two triangles of a cell given its corners row by row. */
 void add_cell(std::vector<MoTechGpuVertex> &out,
@@ -139,24 +56,22 @@ void add_cell(std::vector<MoTechGpuVertex> &out,
     out.insert(out.end(), {top_left, top_right, bottom_left, top_right, bottom_right, bottom_left});
 }
 
-/** The pipeline of an untextured, unblended draw over the whole target. */
-MoTechGpuPipeline solid() {
+/** A textured draw over the target, mixed with what lies below by its alpha. */
+MoTechGpuPipeline mixed(uint32_t texture, bool linear, MoTechGpuWrap wrap) {
     MoTechGpuPipeline p{};
     p.space = MOTECH_GPU_SPACE_TARGET;
     p.one = 1.0f;
     p.color_mask = kAllChannels;
-    p.force_alpha = 1;
-    return p;
-}
-
-/** Adds the texture to what lies below, so black leaves the mist as it is. */
-MoTechGpuPipeline added(uint32_t texture, bool linear) {
-    MoTechGpuPipeline p = solid();
-    p.blend = {1, MOTECH_GPU_BLEND_ADD, MOTECH_GPU_FACTOR_ONE, MOTECH_GPU_FACTOR_ONE, 0.0f, 1.0f};
+    p.blend = {1,
+               MOTECH_GPU_BLEND_ADD,
+               MOTECH_GPU_FACTOR_SOURCE_ALPHA,
+               MOTECH_GPU_FACTOR_ONE_MINUS_SOURCE_ALPHA,
+               0.0f,
+               1.0f};
     p.textured = 1;
     p.sampler.texture = texture;
     p.sampler.linear = linear ? 1 : 0;
-    p.sampler.wrap_u = p.sampler.wrap_v = MOTECH_GPU_WRAP_CLAMP;
+    p.sampler.wrap_u = p.sampler.wrap_v = wrap;
     p.sampler.function = MOTECH_GPU_TEX_MODULATE;
     p.sampler.uv_scale = 1.0f;
     return p;
@@ -183,8 +98,9 @@ struct Weave {
     int rows = 0, first_row = 0, parity = 0;
 };
 
-/** The menu picture as triangles. A woven picture takes every row from the texture of its field,
- *  the first list for the rows of the parity and the second for the others. */
+/** The menu picture as triangles that fade out at its edges. A woven picture takes every row from
+ *  the texture of its field, the first list for the rows of the parity and the second for the
+ *  others. */
 std::array<std::vector<MoTechGpuVertex>, 2> picture(Rect dest, Weave weave) {
     std::array<std::vector<MoTechGpuVertex>, 2> out;
     const std::vector<float> down = breaks(weave.rows);
@@ -202,10 +118,11 @@ std::array<std::vector<MoTechGpuVertex>, 2> picture(Rect dest, Weave weave) {
             woven ? (static_cast<float>(row) + 0.5f) / static_cast<float>(weave.rows) : 0.0f;
         for (size_t i = 0; i + 1 < across.size(); ++i) {
             const auto at = [&](float u, float v) {
-                const float level = edge_fade(u) * edge_fade(v);
-                auto c = corner(static_cast<float>(dest.x) + u * static_cast<float>(dest.w),
-                                static_cast<float>(dest.y) + v * static_cast<float>(dest.h),
-                                {level, level, level});
+                MoTechGpuVertex c{};
+                c.x = static_cast<float>(dest.x) + u * static_cast<float>(dest.w);
+                c.y = static_cast<float>(dest.y) + v * static_cast<float>(dest.h);
+                c.w = c.q = c.r = c.g = c.b = 1.0f;
+                c.a = edge_fade(u) * edge_fade(v);
                 c.s = u;
                 c.t = woven ? held : v;
                 return c;
@@ -216,34 +133,247 @@ std::array<std::vector<MoTechGpuVertex>, 2> picture(Rect dest, Weave weave) {
     }
     return out;
 }
-} // namespace
 
-std::vector<MoTechGpuVertex> mist_mesh(Size size, uint32_t ms) {
-    std::vector<MoTechGpuVertex> out;
-    if (size.w < 1 || size.h < 1) {
-        return out;
+/** What the menu picture of one show is taken from. */
+struct Picture {
+    const GpuDisplay &display;
+    Rect part;   /**< The part of the display target that is shown. */
+    bool woven;  /**< Whether the rows come from two fields. */
+    bool linear; /**< Whether the picture is filtered. */
+};
+
+/** Copies the fields of the picture to textures and adds the draws that lay it on the clouds. */
+void add_picture(GpuList &list, std::vector<MoTechGpuDraw> &draws, const Picture &from,
+                 Size target) {
+    const Rect part = from.part;
+    list.create_texture(kBackdropField, {part.w, part.h}, 1);
+    list.copy_target(from.display.target, kBackdropField, part);
+    if (from.woven) {
+        list.create_texture(kBackdropOtherField, {part.w, part.h}, 1);
+        list.copy_target(from.display.other_field, kBackdropOtherField, part);
     }
-    const int shorter = std::min(size.w, size.h);
-    const int cell = std::max(1, (shorter + kCellsAcross - 1) / kCellsAcross);
-    const int columns = (size.w + cell - 1) / cell, rows = (size.h + cell - 1) / cell;
-    const float z = static_cast<float>(ms % kMistLoopMs) / kMsPerSecond * kDriftPerSecond;
-    const float unit = kFeatures / static_cast<float>(shorter);
-    std::vector<MoTechGpuVertex> points;
-    points.reserve(static_cast<size_t>(columns + 1) * static_cast<size_t>(rows + 1));
-    for (int j = 0; j <= rows; ++j) {
-        for (int i = 0; i <= columns; ++i) {
-            const auto x = static_cast<float>(std::min(i * cell, size.w));
-            const auto y = static_cast<float>(std::min(j * cell, size.h));
-            points.push_back(corner(x, y, mist_at(x * unit, y * unit, z)));
+    const Weave weave{from.woven ? part.h : 0, part.y, from.display.parity & 1};
+    const auto halves = picture(fit_output(target, false), weave);
+    const std::array textures{kBackdropField, kBackdropOtherField};
+    for (size_t i = 0; i < halves.size(); ++i) {
+        if (!halves[i].empty()) {
+            draws.push_back({mixed(textures[i], from.linear, MOTECH_GPU_WRAP_CLAMP),
+                             list.add_vertices(halves[i]),
+                             static_cast<uint32_t>(halves[i].size())});
         }
     }
-    out.reserve(static_cast<size_t>(columns) * static_cast<size_t>(rows) * kCellVertices);
-    const auto stride = static_cast<size_t>(columns) + 1;
-    for (int j = 0; j < rows; ++j) {
-        for (int i = 0; i < columns; ++i) {
-            const size_t top = static_cast<size_t>(j) * stride + static_cast<size_t>(i);
-            const size_t bottom = top + stride;
-            add_cell(out, {points[top], points[top + 1], points[bottom], points[bottom + 1]});
+}
+
+/** Says whether the display has a picture to lay on the clouds. */
+bool has_picture(const GpuDisplay &display, Presentation placement) {
+    const bool wanted = placement.backdrop == Backdrop::Behind;
+    const bool named = display.target != MOTECH_GPU_NO_NAME;
+    const bool sized = display.source.w > 0 && display.source.h > 0;
+    return wanted && named && sized;
+}
+
+/** The names of the two layer textures on the device. */
+constexpr std::array<uint32_t, kCloudLayers> kCloudNames{kBackdropClouds, kBackdropCloudsUpper};
+
+/** Puts the layers on the device, over those of another pair. */
+void upload_clouds(GpuList &list, const CloudPair &clouds, bool replace) {
+    for (size_t i = 0; i < kCloudLayers; ++i) {
+        const CloudTexture &layer = clouds[i];
+        const Size size{layer.width, layer.height};
+        if (replace) {
+            list.destroy_texture(kCloudNames[i]);
+        }
+        list.create_texture(kCloudNames[i], size, 1);
+        list.upload_texture(kCloudNames[i], 0, size, layer.texels);
+    }
+}
+
+// The made smoke.
+
+/** The side of a made layer, a power of two. */
+constexpr int kSmokeSide = 256;
+/** The lattice cells a layer has across, and how often each finer size doubles them. */
+constexpr int kSmokeCells = 8;
+constexpr int kSmokeOctaves = 4;
+/** The widest lattice, which the finest size reaches. */
+constexpr int kSmokeLattice = kSmokeCells << (kSmokeOctaves - 1);
+/** How far the broad noise bends the fine noise, in lattice cells of the broadest size. */
+constexpr float kSwirl = 1.2f;
+/** The share of a layer that its thin wisps add. */
+constexpr float kWispShare = 0.3f;
+/** How alpha spreads over a made layer: the alpha below which each share of the texels lies, much
+ *  like the disc clouds, with deep troughs and crests a little past full. */
+struct Spread {
+    float share, alpha;
+};
+constexpr std::array<Spread, 7> kSpread{{{0.0f, 0.0f},
+                                         {0.2f, 2.0f},
+                                         {0.5f, 40.0f},
+                                         {0.75f, 80.0f},
+                                         {0.9f, 112.0f},
+                                         {0.98f, 144.0f},
+                                         {1.0f, 180.0f}}};
+constexpr uint32_t kWhiteRgb = 0x00FFFFFFu;
+constexpr uint32_t kHashAcross = 0x8da6b343u, kHashDown = 0xd8163841u, kHashSeed = 0xcb1ab31fu;
+constexpr uint32_t kHashStir = 0x5bd1e995u;
+constexpr uint32_t kHashStirShiftBits = 13u, kHashFoldShiftBits = 15u;
+constexpr uint32_t kValueMask = 0xFFFFu;
+constexpr float kValueLevels = 65535.0f;
+
+/** A fixed value from 0 to 1 for every point of a repeating lattice. */
+using Lattice = std::array<float, size_t{kSmokeLattice} * kSmokeLattice>;
+Lattice make_lattice(uint32_t seed) {
+    Lattice out{};
+    for (uint32_t y = 0; y < kSmokeLattice; ++y) {
+        for (uint32_t x = 0; x < kSmokeLattice; ++x) {
+            uint32_t h = x * kHashAcross ^ y * kHashDown ^ seed * kHashSeed;
+            h = (h ^ (h >> kHashStirShiftBits)) * kHashStir;
+            out[y * kSmokeLattice + x] =
+                static_cast<float>((h ^ (h >> kHashFoldShiftBits)) & kValueMask) / kValueLevels;
+        }
+    }
+    return out;
+}
+
+/** A share eased at both ends. */
+float smooth(float t) {
+    return t * t * (3.0f - 2.0f * t);
+}
+
+/** Smooth noise that repeats every `cells` cells, which is a power of two. */
+float noise(const Lattice &lattice, float x, float y, int cells) {
+    const float fx = std::floor(x), fy = std::floor(y);
+    const int mask = cells - 1;
+    const int x0 = static_cast<int>(fx) & mask, y0 = static_cast<int>(fy) & mask;
+    const int x1 = (x0 + 1) & mask, y1 = (y0 + 1) & mask;
+    const float u = smooth(x - fx), v = smooth(y - fy);
+    const auto at = [&](int i, int j) {
+        return lattice[static_cast<size_t>(j) * kSmokeLattice + static_cast<size_t>(i)];
+    };
+    const float top = std::lerp(at(x0, y0), at(x1, y0), u);
+    return std::lerp(top, std::lerp(at(x0, y1), at(x1, y1), u), v);
+}
+
+/** The alpha of a texel that has this share of the others below it. */
+float spread_alpha(float share) {
+    size_t i = 1;
+    while (i + 1 < kSpread.size() && kSpread[i].share < share) {
+        ++i;
+    }
+    const Spread &from = kSpread[i - 1], &to = kSpread[i];
+    return std::lerp(from.alpha, to.alpha, (share - from.share) / (to.share - from.share));
+}
+
+/** One made layer: billows with dark troughs, bent by broad noise and laced with thin wisps. The
+ *  place is in cells of the broadest size, and every term repeats with the layer. */
+CloudTexture make_smoke(uint32_t seed) {
+    const Lattice body = make_lattice(seed), across = make_lattice(seed + 1),
+                  down = make_lattice(seed + 2);
+    CloudTexture out{kSmokeSide, kSmokeSide, std::vector<uint32_t>(size_t{kSmokeSide} * kSmokeSide)};
+    constexpr float kStep = static_cast<float>(kSmokeCells) / kSmokeSide;
+    std::vector<std::pair<float, size_t>> ranked;
+    ranked.reserve(out.texels.size());
+    for (int y = 0; y < kSmokeSide; ++y) {
+        for (int x = 0; x < kSmokeSide; ++x) {
+            const float px = static_cast<float>(x) * kStep, py = static_cast<float>(y) * kStep;
+            const float bx = px + kSwirl * (noise(across, px, py, kSmokeCells) - 0.5f);
+            const float by = py + kSwirl * (noise(down, px, py, kSmokeCells) - 0.5f);
+            float sum = 0.0f, wisp = 0.0f, weight = 0.5f, total = 0.0f;
+            for (int octave = 0; octave < kSmokeOctaves; ++octave) {
+                const int grow = 1 << octave;
+                const float n = noise(body, bx * static_cast<float>(grow),
+                                      by * static_cast<float>(grow), kSmokeCells * grow);
+                sum += weight * n;
+                const float ridge = 1.0f - std::fabs(2.0f * n - 1.0f);
+                wisp += weight * ridge * ridge * ridge;
+                total += weight;
+                weight *= 0.55f;
+            }
+            const float level = (sum * (1.0f - kWispShare) + wisp * kWispShare) / total;
+            ranked.emplace_back(level, ranked.size());
+        }
+    }
+    std::sort(ranked.begin(), ranked.end());
+    for (size_t rank = 0; rank < ranked.size(); ++rank) {
+        const float share = static_cast<float>(rank) / static_cast<float>(ranked.size() - 1);
+        const auto alpha = static_cast<uint32_t>(std::lround(spread_alpha(share)));
+        out.texels[ranked[rank].second] = kWhiteRgb | (alpha << 24u);
+    }
+    return out;
+}
+} // namespace
+
+const CloudPair &smoke_layers() {
+    static const CloudPair layers{make_smoke(1u), make_smoke(11u)};
+    return layers;
+}
+
+CloudPhase phase_at(uint64_t ms, int field_height) {
+    const auto t = static_cast<double>(ms);
+    CloudPhase at;
+    at.time = static_cast<float>(std::fmod(t / kMsPerSecond, kWaveLoopSeconds));
+    at.scroll_x1 = kLowerOffset;
+    at.scroll_y1 = static_cast<float>(std::fmod(t * kScrollLower, 1.0));
+    at.scroll_y2 = static_cast<float>(std::fmod(t * kScrollUpper, 1.0));
+    at.field_height = field_height;
+    return at;
+}
+
+std::vector<MoTechGpuVertex> wave_mesh(size_t layer, Size size, Rect picture_area,
+                                       const CloudPhase &at, const CloudTexture &texture) {
+    std::vector<MoTechGpuVertex> out;
+    const bool drawn = size.w > 0 && size.h > 0 && picture_area.w > 0 && picture_area.h > 0;
+    if (!drawn || at.field_height <= 0 || texture.width <= 0 || texture.height <= 0) {
+        return out;
+    }
+    const Layer &l = kLayers.at(layer);
+    const auto lines = static_cast<float>(at.field_height);
+    const float sx = static_cast<float>(picture_area.w) / kGuestWidth;
+    const float sy = static_cast<float>(picture_area.h) / lines;
+    const float step_x = (kGuestWidth + l.amp_x * 2.0f * kReach) / kColumns;
+    const float step_y = (lines + l.amp_y * 2.0f * kReach) / kRows;
+    // The grid of the console starts two amplitudes before the picture. It goes on both ways until
+    // no displaced corner can uncover the output.
+    const float left = -static_cast<float>(picture_area.x) / sx;
+    const float top = -static_cast<float>(picture_area.y) / sy;
+    const float right = static_cast<float>(size.w - picture_area.x) / sx;
+    const float bottom = static_cast<float>(size.h - picture_area.y) / sy;
+    const int i0 = static_cast<int>(std::floor(left / step_x));
+    const int j0 = static_cast<int>(std::floor(top / step_y));
+    const int i1 = static_cast<int>(std::ceil((right + l.amp_x * 2.0f * kReach) / step_x));
+    const int j1 = static_cast<int>(std::ceil((bottom + l.amp_y * 2.0f * kReach) / step_y));
+    const float scroll_x = layer == 0 ? at.scroll_x1 : at.scroll_x2;
+    const float scroll_y = layer == 0 ? at.scroll_y1 : at.scroll_y2;
+    const auto channel = [&](uint32_t shift) {
+        return static_cast<float>((l.colour >> shift) & 0xFFu) / kFullColor;
+    };
+    const float t = at.time;
+    const auto corner = [&](int i, int j) {
+        const float x = static_cast<float>(i) * step_x - l.amp_x * kReach;
+        const float y = static_cast<float>(j) * step_y - l.amp_y * kReach;
+        const float dx =
+            (std::sin(x * l.xx + t * kSpeedXX) + std::sin(y * l.yx + t * kSpeedYX)) * l.amp_x;
+        const float dy =
+            (std::sin(x * l.xy + t * kSpeedXY) + std::sin(y * l.yy + t * kSpeedYY)) * l.amp_y;
+        MoTechGpuVertex v{};
+        v.x = static_cast<float>(picture_area.x) + (x + dx) * sx;
+        v.y = static_cast<float>(picture_area.y) + (y + dy) * sy;
+        v.w = v.q = 1.0f;
+        v.r = channel(24u);
+        v.g = channel(16u);
+        v.b = channel(8u);
+        v.a = channel(0u);
+        // The console samples half a texel on.
+        v.s = static_cast<float>(i) / static_cast<float>(l.repeat_x) + scroll_x +
+              0.5f / static_cast<float>(texture.width);
+        v.t = static_cast<float>(j) / static_cast<float>(l.repeat_y) + scroll_y +
+              0.5f / static_cast<float>(texture.height);
+        return v;
+    };
+    out.reserve(static_cast<size_t>(i1 - i0) * static_cast<size_t>(j1 - j0) * kCellVertices);
+    for (int j = j0; j < j1; ++j) {
+        for (int i = i0; i < i1; ++i) {
+            add_cell(out, {corner(i, j), corner(i + 1, j), corner(i, j + 1), corner(i + 1, j + 1)});
         }
     }
     return out;
@@ -262,45 +392,6 @@ Rect menu_part(Rect source, Size placed) {
     return {source.x + (source.w - width) / 2, source.y, width, source.h};
 }
 
-namespace {
-/** What the menu picture of one show is taken from. */
-struct Picture {
-    const GpuDisplay &display;
-    Rect part;   /**< The part of the display target that is shown. */
-    bool woven;  /**< Whether the rows come from two fields. */
-    bool linear; /**< Whether the picture is filtered. */
-};
-
-/** Copies the fields of the picture to textures and adds the draws that lay it on the mist. */
-void add_picture(GpuList &list, std::vector<MoTechGpuDraw> &draws, const Picture &from,
-                 Size target) {
-    const Rect part = from.part;
-    list.create_texture(kBackdropField, {part.w, part.h}, 1);
-    list.copy_target(from.display.target, kBackdropField, part);
-    if (from.woven) {
-        list.create_texture(kBackdropOtherField, {part.w, part.h}, 1);
-        list.copy_target(from.display.other_field, kBackdropOtherField, part);
-    }
-    const Weave weave{from.woven ? part.h : 0, part.y, from.display.parity & 1};
-    const auto halves = picture(fit_output(target, false), weave);
-    const std::array textures{kBackdropField, kBackdropOtherField};
-    for (size_t i = 0; i < halves.size(); ++i) {
-        if (!halves[i].empty()) {
-            draws.push_back({added(textures[i], from.linear), list.add_vertices(halves[i]),
-                             static_cast<uint32_t>(halves[i].size())});
-        }
-    }
-}
-
-/** Says whether the display has a picture to lay on the mist. */
-bool has_picture(const GpuDisplay &display, Presentation placement) {
-    const bool wanted = placement.backdrop == Backdrop::Behind;
-    const bool named = display.target != MOTECH_GPU_NO_NAME;
-    const bool sized = display.source.w > 0 && display.source.h > 0;
-    return wanted && named && sized;
-}
-} // namespace
-
 Size BackdropCache::compose(const MoTechGpuApi &device, const GpuDisplay &display, Size output,
                             Presentation placement) {
     const Scale scale = fit_scale({}, output, gpu_surface_side());
@@ -311,9 +402,20 @@ Size BackdropCache::compose(const MoTechGpuApi &device, const GpuDisplay &displa
     } else if (target_.w != size.w || target_.h != size.h) {
         list.resize_target(kBackdropTarget, size);
     }
-    const std::vector<MoTechGpuVertex> mist = mist_mesh(size, placement.backdrop_ms);
-    std::vector<MoTechGpuDraw> draws{
-        {solid(), list.add_vertices(mist), static_cast<uint32_t>(mist.size())}};
+    // Texel alpha keeps the console units, where full is 128.
+    const CloudPair &clouds = placement.clouds ? *placement.clouds : smoke_layers();
+    if (clouds_ != &clouds) {
+        upload_clouds(list, clouds, clouds_ != nullptr);
+    }
+    std::vector<MoTechGpuDraw> draws;
+    const Rect area = fit_output(size, false);
+    for (size_t i = 0; i < kCloudLayers; ++i) {
+        const auto mesh = wave_mesh(i, size, area, placement.clouds_at, clouds[i]);
+        auto pipeline = mixed(kCloudNames[i], true, MOTECH_GPU_WRAP_REPEAT);
+        pipeline.sampler.alpha_from_texture = 1;
+        pipeline.one = kCloudFullAlpha / kByteMax;
+        draws.push_back({pipeline, list.add_vertices(mesh), static_cast<uint32_t>(mesh.size())});
+    }
     const bool behind = has_picture(display, placement);
     const bool woven = behind && display.other_field != MOTECH_GPU_NO_NAME;
     if (behind) {
@@ -323,6 +425,8 @@ Size BackdropCache::compose(const MoTechGpuApi &device, const GpuDisplay &displa
     }
     MoTechGpuPassCommand pass{};
     pass.color = kBackdropTarget;
+    pass.clears_color = 1;
+    pass.clear_color = kOpaqueBlack;
     list.pass(pass, draws);
     if (behind) {
         list.destroy_texture(kBackdropField);
@@ -336,6 +440,7 @@ Size BackdropCache::compose(const MoTechGpuApi &device, const GpuDisplay &displa
                                  device.error(device.self));
     }
     target_ = size;
+    clouds_ = &clouds;
     return size;
 }
 

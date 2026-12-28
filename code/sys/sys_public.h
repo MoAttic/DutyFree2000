@@ -4,6 +4,7 @@
 #ifdef __ANDROID__
 struct ANativeWindow;
 #endif
+#include "sys_clouds.h"
 #include "sys_motech.h"
 extern "C" {
 #include <motech/frame_limit.h>
@@ -129,11 +130,11 @@ constexpr Scale fit_scale(Scale wanted, Size gs, int limit) {
     const int longest = gs.w > gs.h ? gs.w : gs.h;
     return wanted.edge(longest) <= limit ? wanted : Scale{limit, longest};
 }
-/** The mist the host draws over the whole output on the menus. */
+/** The smoke the host draws over the whole output on the menus. */
 enum class Backdrop : uint8_t {
     None,   /**< The picture alone, on black. */
-    Behind, /**< The 4 by 3 menu picture of the guest over the mist. */
-    Alone   /**< The mist with only the overlay on it, for a menu of the host. */
+    Behind, /**< The smoke around the 4 by 3 menu picture of the guest, which draws its own. */
+    Alone   /**< The smoke with only the overlay on it, for a menu of the host. */
 };
 /** How the host puts a frame on screen. Scaling, filtering and brightness happen on the GPU, not in
  *  the pixels. */
@@ -144,7 +145,8 @@ struct Presentation {
     bool operator==(const Presentation &) const = default;
     uint32_t oled_care = 0; /**< The MoTechOledCareMode of the show. */
     Backdrop backdrop = Backdrop::None;
-    uint32_t backdrop_ms = 0; /**< The time of the mist. */
+    CloudPhase clouds_at{};   /**< Where the waves of the smoke stand. */
+    const CloudPair *clouds = nullptr; /**< The layers of the disc, or null for made smoke. */
 };
 /** What a presenter reports back after each frame: the pad as the game reads it and the window. */
 struct NativeInput {

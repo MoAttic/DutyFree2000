@@ -159,8 +159,11 @@ struct Host {
     /** Says where the lighting of the level in play is. Nothing when the program cannot tell, and
      *  then Lighting stays Authentic. */
     std::optional<LightSite> (*light_site)() = nullptr;
-    /** Says whether the guest drew a menu wallpaper since the last call. */
-    bool (*menu_wallpaper)() = nullptr;
+    /** Where the waves of the menu wallpaper stand, when the guest drew one since the last call. */
+    std::optional<sys::CloudPhase> (*menu_wallpaper)() = nullptr;
+    /** The two cloud layers of the disc, or null when no disc holds them. The layers stay for the
+     *  whole run. */
+    const sys::CloudPair *(*menu_clouds)() = nullptr;
 };
 /** Installs the host callbacks. Call before the first present. */
 void configure(Host host);

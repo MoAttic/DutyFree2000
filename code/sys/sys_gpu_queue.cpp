@@ -463,8 +463,8 @@ void show_call(const MoTechGpuApi &device, const ShowCall &call) {
     if (output.w < 1 || output.h < 1) {
         return;
     }
-    const bool misted = placement.backdrop != Backdrop::None;
-    if (misted && !backdrop) {
+    const bool smoky = placement.backdrop != Backdrop::None;
+    if (smoky && !backdrop) {
         throw std::logic_error("A backdrop needs the cache of its device");
     }
     MoTechGpuShow show{};
@@ -481,8 +481,8 @@ void show_call(const MoTechGpuApi &device, const ShowCall &call) {
     show.parity = uint32_t(display.parity & 1);
     Rect dest = fit_output(output, placement.widescreen);
     OverlayFrame moved;
-    if (misted) {
-        // The show clips to its destination, so the mist is composed first and shown whole.
+    if (smoky) {
+        // The show clips to its destination, so the smoke is composed first and shown whole.
         GpuDisplay now = display;
         now.source = source;
         const Size size = backdrop->compose(device, now, output, placement);
@@ -498,7 +498,7 @@ void show_call(const MoTechGpuApi &device, const ShowCall &call) {
     }
     const std::vector<MoTechGpuOverlayRun> runs = overlay_runs(overlay);
     show.dest = gpu_rect(dest);
-    show.linear = placement.linear || misted ? 1 : 0;
+    show.linear = placement.linear || smoky ? 1 : 0;
     show.brightness = float(placement.brightness) / float(kBrightnessFull);
     if (!runs.empty()) {
         show.design_width = overlay->design.w;

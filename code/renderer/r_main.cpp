@@ -59,6 +59,7 @@ struct Session {
     uint64_t held_slot_ns{}; /**< The slot of its last extra present. */
     PadMemory pad;
     int wallpaper_fields{}; /**< The fields the backdrop stays without a new wallpaper. */
+    sys::CloudPhase wallpaper_at{}; /**< Where the waves stood at the last wallpaper. */
     RoomPath rooms;         /**< The rooms drawn in place of the guest. */
 };
 
@@ -577,7 +578,7 @@ sys::NativeInput show(const sys::GpuDisplay &display, const sys::Presentation &p
     return input;
 }
 
-/** The mist the screen needs: under the options of the main menu, or behind a wallpaper page. */
+/** The smoke the screen needs: under the options of the main menu, or around a wallpaper page. */
 sys::Backdrop backdrop_for(const Session &s, const OptionsMenu *shown, bool gameplay) {
     if (shown) {
         return shown->context() == OptionsContext::Main ? sys::Backdrop::Alone
@@ -598,8 +599,16 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     const bool gameplay = in_gameplay(s);
     auto placement = presentation(options);
     placement.backdrop = backdrop_for(s, draw_menu ? menu : nullptr, gameplay);
-    placement.backdrop_ms =
-        static_cast<uint32_t>(sys::monotonic_ns() / kNsPerMs % sys::kMistLoopMs);
+    if (placement.backdrop != sys::Backdrop::None) {
+        // A wallpaper page brings the phase of the guest. A menu of the host has none, so the
+        // waves run on the host clock at the speed of the front end.
+        const int lines =
+            s.host.version == kPalBaseVersion ? sys::kPalFieldLines : sys::kNtscFieldLines;
+        placement.clouds_at = placement.backdrop == sys::Backdrop::Behind
+                                  ? s.wallpaper_at
+                                  : sys::phase_at(sys::monotonic_ns() / kNsPerMs, lines);
+        placement.clouds = s.host.menu_clouds ? s.host.menu_clouds() : nullptr;
+    }
     // The display stays on the GPU and brightness is a shader factor. A menu or counter rides
     // along as native quads, which the presenter draws over the placed display, so no pixel is
     // composed on the CPU.
@@ -746,7 +755,8 @@ void present(Frame frame) {
     if (!host_display_open(s)) {
         open_session(s, frame);
     }
-    if (s.host.menu_wallpaper && s.host.menu_wallpaper()) {
+    if (const auto at = s.host.menu_wallpaper ? s.host.menu_wallpaper() : std::nullopt) {
+        s.wallpaper_at = *at;
         s.wallpaper_fields = kWallpaperHoldFields;
     } else if (s.wallpaper_fields > 0) {
         --s.wallpaper_fields;

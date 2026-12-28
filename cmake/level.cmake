@@ -7,7 +7,8 @@ target_include_directories(df_p4ck PUBLIC code)
 target_link_libraries(df_p4ck PRIVATE df_chd_codecs)
 
 add_library(df_level STATIC
-  code/level/level_scene.cpp code/level/level_texture.cpp code/level/level_export.cpp)
+  code/level/level_scene.cpp code/level/level_texture.cpp code/level/level_export.cpp
+  code/level/cloud_textures.cpp)
 target_include_directories(df_level PUBLIC code)
 target_link_libraries(df_level PUBLIC motech_light_scene PRIVATE df_p4ck df_host)
 if(ANDROID)

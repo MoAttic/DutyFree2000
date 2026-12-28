@@ -3,6 +3,7 @@
 extern "C" {
 #include "g_promote.h"
 }
+#include "sys/sys_clouds.h"
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -11,8 +12,9 @@ extern "C" {
 
 struct R5900Context;
 
-/** Says whether the front end asked for its wallpaper since the last call, and forgets it. */
-bool game_take_menu_wallpaper();
+/** Where the waves of the front end wallpaper stood when it was last drawn, if it was drawn since
+ *  the last call. The call forgets it. */
+std::optional<dfs::sys::CloudPhase> game_take_menu_wallpaper();
 
 struct IopCall;
 

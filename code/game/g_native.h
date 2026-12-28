@@ -63,6 +63,7 @@ struct SystemGlobals {
         zoomtiledest, numactivepads, numactiveintlinks, linkmode, curpadnum, lastpadnum,
         padfileinname, padfileoutname, spadalloc, mask_bits, border, cplens, cplext, cpdist, cpdext,
         lbits, dbits, exit, propLabel, matrixLabel, padFormat, editSteps, gvFormat, memMark,
+        frontbgtime, /**< The wave clock of the front end, then its two scroll pairs, as floats. */
         screenHeight;
     bool earlyUS;
 };
@@ -424,6 +425,7 @@ struct Call {
     void gvDispIndex();
     void frontRestart();
     void frontfxBgGfx();
+    void imageLoad();
     void splitMessageClear();
     void mmDialogsSetCurLightCol();
     void mmDialogsGetCurLightColRGB();
