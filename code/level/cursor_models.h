@@ -49,8 +49,9 @@ std::string write_obj(const std::vector<ModelTriangle> &model);
  *  without a color is white. Throws std::runtime_error for a line that does not hold. */
 std::vector<ModelTriangle> read_obj(std::string_view text);
 
-/** Texels as the pixels of a PNG picture, and the other way. */
+/** Texels as the pixels of a PNG picture. */
 png::Picture png_picture(const dfs::sys::MenuImage &image);
+/** The pixels of a PNG picture as texels. */
 dfs::sys::MenuImage menu_image(const png::Picture &picture);
 
 /** Reads the open files of a cursor. */

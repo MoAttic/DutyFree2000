@@ -3,7 +3,6 @@
 // in its colors, each times its cover, and once in white, which leaves the cover itself.
 #include "r_cursor.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <span>
 #include <stdexcept>
@@ -118,6 +117,7 @@ std::vector<MoTechGpuVertex> in_grey(std::vector<MoTechGpuVertex> vertices, floa
 /** The draws of one pass. */
 class Pass {
   public:
+    /** Records into a list, which outlives it. */
     explicit Pass(sys::GpuList &list) : list_(list) {}
     /** Adds triangles, if there are any. */
     void add(const MoTechGpuPipeline &pipeline, std::span<const MoTechGpuVertex> vertices) {
@@ -139,6 +139,7 @@ class Pass {
 /** Records everything that draws one cursor sheet. */
 class CursorRun {
   public:
+    /** Draws a painting, which outlives it, with samples for each side of a pixel. */
     CursorRun(const CursorPainting &painting, int samples)
         : painting_(painting), side_(kSide * samples) {}
 
@@ -195,12 +196,13 @@ class CursorRun {
     };
     /** Blurs a texture along one axis: the sum of its copies, each moved by whole texels. */
     void soften(uint32_t name, sys::Size size, Step step) {
-        std::array<float, 2 * kBlurReach + 1> weights{};
+        const auto weight = [](int texels) {
+            const float far = float(texels) / kBlurWidth;
+            return std::exp(-0.5f * far * far);
+        };
         float sum = 0.0f;
         for (int i = -kBlurReach; i <= kBlurReach; ++i) {
-            const float far = float(i) / kBlurWidth;
-            weights[size_t(i + kBlurReach)] = std::exp(-0.5f * far * far);
-            sum += weights[size_t(i + kBlurReach)];
+            sum += weight(i);
         }
         const float wide = float(size.w) / float(side_), high = float(size.h) / float(side_);
         MoTechGpuPipeline adds = textured(name);
@@ -210,7 +212,7 @@ class CursorRun {
         for (int i = -kBlurReach; i <= kBlurReach; ++i) {
             pass.add(adds,
                      corners_of({0, 0, wide, high, float(i) * step.s, float(i) * step.t, 1, 1},
-                                weights[size_t(i + kBlurReach)] / sum));
+                                weight(i) / sum));
         }
         MoTechGpuPassCommand how{};
         how.color = kCanvasTarget;

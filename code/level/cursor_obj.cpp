@@ -19,6 +19,7 @@ constexpr size_t kMaxFaces = 16384;
 /** The numbered lines of one kind in an OBJ file. A line that is there is not written again. */
 class NumberedLines {
   public:
+    /** Starts without a line of a kind such as v. */
     explicit NumberedLines(const char *kind) : kind_(kind) {}
     /** The number of a line, counted from one. */
     size_t number(std::span<const float> values) {

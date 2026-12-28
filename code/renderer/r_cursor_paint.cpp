@@ -33,27 +33,35 @@ constexpr uint32_t kByte = 255u, kGreenShift = 8u, kBlueShift = 16u, kAlphaShift
 /** The pieces a smooth step is drawn in. */
 constexpr int kSteps = 4;
 
+/** The dot product. */
 float dot(const Vec3 &a, const Vec3 &b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
+/** The difference. */
 Vec3 minus(const Vec3 &a, const Vec3 &b) {
     return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
+/** The vector scaled. */
 Vec3 times(const Vec3 &a, float scale) {
     return {a[0] * scale, a[1] * scale, a[2] * scale};
 }
+/** The product of each pair of numbers. */
 Vec3 times(const Vec3 &a, const Vec3 &b) {
     return {a[0] * b[0], a[1] * b[1], a[2] * b[2]};
 }
+/** The sum. */
 Vec3 plus(const Vec3 &a, const Vec3 &b) {
     return {a[0] + b[0], a[1] + b[1], a[2] + b[2]};
 }
+/** The vector at length one. */
 Vec3 unit(const Vec3 &a) {
     return times(a, 1.0f / std::sqrt(dot(a, a)));
 }
+/** The cross product. */
 Vec3 cross(const Vec3 &a, const Vec3 &b) {
     return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
+/** Turns by a rotation. */
 Vec3 turn(const Matrix &m, const Vec3 &v) {
     return {dot(m[0], v), dot(m[1], v), dot(m[2], v)};
 }
@@ -122,9 +130,13 @@ class Camera {
                 spots.push_back(spot(corner.place));
             }
         }
-        const Spot first =
-            *std::min_element(spots.begin(), spots.end(),
-                              [](const Spot &a, const Spot &b) { return a.x + a.y < b.x + b.y; });
+        if (spots.empty()) {
+            throw std::runtime_error("The model of a cursor is empty");
+        }
+        Spot first = spots.front();
+        for (const Spot &at : spots) {
+            first = at.x + at.y < first.x + first.y ? at : first;
+        }
         float reach = 0.0f;
         for (const Spot &at : spots) {
             reach = std::max({reach, at.x - first.x, at.y - first.y});
@@ -228,6 +240,7 @@ std::vector<Spot> hull(std::vector<Spot> spots) {
 /** The outline of a cursor with the direction into it from every side. */
 class Outline {
   public:
+    /** Takes the corners in order around it. */
     explicit Outline(std::vector<Spot> corners) : corners_(std::move(corners)) {
         for (size_t i = 0; i < corners_.size(); ++i) {
             const Spot a = corners_[i], b = corner(i + 1);
@@ -235,6 +248,7 @@ class Outline {
             inward_.push_back({-(b.y - a.y) / length, (b.x - a.x) / length});
         }
     }
+    /** The count of sides, which is that of corners. */
     size_t sides() const {
         return corners_.size();
     }
@@ -274,6 +288,7 @@ struct Line {
     float strength, solid, gone;
 };
 
+/** The triangles of a line. */
 Vertices line_inside(const Outline &outline, const Line &line) {
     std::vector<float> stops{0.0f};
     for (int step = 0; step <= kSteps; ++step) {
@@ -319,6 +334,7 @@ void add_glow(Vertices &out, const Ray &a, const Ray &b, const Vec3 &color) {
     }
 }
 
+/** The glow along every side and around every corner. */
 Vertices glow_around(const Outline &outline, const Vec3 &color) {
     Vertices out;
     for (size_t i = 0; i < outline.sides(); ++i) {
@@ -465,6 +481,7 @@ std::vector<Facet> facets_of(const std::vector<ModelTriangle> &shard) {
 struct FacetLight {
     Vec3 fixed, texture;
 };
+/** Lights a facet by the sun of the pose. */
 FacetLight light_of(const Facet &facet) {
     const Vec3 sun = unit(kShardSun), half = unit(plus(sun, {0, 0, -1}));
     const float facing = std::clamp(dot(facet.normal, sun), -1.0f, 1.0f);
@@ -498,33 +515,36 @@ void add_crease(Vertices &out, Spot a, Spot b, float strength) {
     }
 }
 
-/** The lines where two facets of one side meet. */
-Vertices creases(const std::vector<Facet> &facets, const Camera &camera, bool near) {
+/** The corners that two facets share. */
+std::vector<Vec3> shared_corners(const Facet &one, const Facet &other) {
     constexpr float kSame = 1e-4f;
-    const auto meets = [](const Vec3 &a, const Vec3 &b) {
-        const Vec3 gap = minus(a, b);
-        return dot(gap, gap) < kSame * kSame;
-    };
-    Vertices out;
-    const auto add_between = [&](const Facet &one, const Facet &other) {
-        std::vector<Vec3> shared;
-        for (const auto &a : one.placed.corners) {
-            for (const auto &b : other.placed.corners) {
-                if (meets(a.place, b.place)) {
-                    shared.push_back(a.place);
-                }
+    std::vector<Vec3> out;
+    for (const auto &a : one.placed.corners) {
+        for (const auto &b : other.placed.corners) {
+            const Vec3 gap = minus(a.place, b.place);
+            if (dot(gap, gap) < kSame * kSame) {
+                out.push_back(a.place);
             }
         }
-        if (shared.size() == 2) {
-            add_crease(out, camera.spot(shared[0]), camera.spot(shared[1]),
-                       kCreaseStrength * (near ? 1.0f : kFarCreaseShare));
+    }
+    return out;
+}
+
+/** The lines where two facets of one side meet. The far ones are fainter. */
+Vertices creases(const std::vector<Facet> &facets, const Camera &camera, bool near) {
+    std::vector<const Facet *> side;
+    for (const Facet &facet : facets) {
+        if (facet.near == near) {
+            side.push_back(&facet);
         }
-    };
-    for (size_t i = 0; i < facets.size(); ++i) {
+    }
+    const float strength = kCreaseStrength * (near ? 1.0f : kFarCreaseShare);
+    Vertices out;
+    for (size_t i = 0; i < side.size(); ++i) {
         for (size_t j = 0; j < i; ++j) {
-            const bool shown = facets[i].near == near && facets[j].near == near;
-            if (shown && facets[i].plane != facets[j].plane) {
-                add_between(facets[j], facets[i]);
+            const auto shared = shared_corners(*side[j], *side[i]);
+            if (shared.size() == 2 && side[i]->plane != side[j]->plane) {
+                add_crease(out, camera.spot(shared[0]), camera.spot(shared[1]), strength);
             }
         }
     }
@@ -613,30 +633,35 @@ using Cell = std::vector<Vec3>;
 /** A number that changes evenly over the model. A cut runs where it is zero. */
 using Level = std::function<float(const Vec3 &)>;
 
+/** The two parts of a cell on both sides of where the level is zero. A part may be empty. */
+std::array<Cell, 2> halves(const Cell &cell, const Level &level) {
+    constexpr float kOnCut = 1e-7f;
+    Cell low, high;
+    for (size_t i = 0; i < cell.size(); ++i) {
+        const Vec3 &a = cell[i], &b = cell[(i + 1) % cell.size()];
+        const float at = level(a), next = level(b);
+        if (at <= kOnCut) {
+            low.push_back(a);
+        }
+        if (at >= -kOnCut) {
+            high.push_back(a);
+        }
+        if (std::min(at, next) < -kOnCut && std::max(at, next) > kOnCut) {
+            const Vec3 between = plus(a, times(minus(b, a), at / (at - next)));
+            low.push_back(between);
+            high.push_back(between);
+        }
+    }
+    return {std::move(low), std::move(high)};
+}
+
 /** Cuts every cell in two where the level is zero. */
 void cut(std::vector<Cell> &cells, const Level &level) {
-    constexpr float kOnCut = 1e-7f;
     std::vector<Cell> out;
     for (const Cell &cell : cells) {
-        Cell low, high;
-        for (size_t i = 0; i < cell.size(); ++i) {
-            const Vec3 &a = cell[i], &b = cell[(i + 1) % cell.size()];
-            const float at = level(a), next = level(b);
-            if (at <= kOnCut) {
-                low.push_back(a);
-            }
-            if (at >= -kOnCut) {
-                high.push_back(a);
-            }
-            if (std::min(at, next) < -kOnCut && std::max(at, next) > kOnCut) {
-                const Vec3 between = plus(a, times(minus(b, a), at / (at - next)));
-                low.push_back(between);
-                high.push_back(between);
-            }
-        }
-        for (Cell *part : {&low, &high}) {
-            if (part->size() > 2) {
-                out.push_back(std::move(*part));
+        for (Cell &part : halves(cell, level)) {
+            if (part.size() > 2) {
+                out.push_back(std::move(part));
             }
         }
     }
@@ -655,6 +680,7 @@ void cut_steps(std::vector<Cell> &cells, const Level &level, float from, float t
 /** Paints the faces of the brick. */
 class BrickPainter {
   public:
+    /** Paints with a camera and the textures of the painting, which both outlive it. */
     BrickPainter(const Camera &camera, const std::vector<PaintTexture> &textures)
         : camera_(camera), textures_(textures), sun_(turn_back(kBrickPose, unit(kBrickSun))) {}
 

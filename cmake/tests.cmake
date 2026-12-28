@@ -426,12 +426,20 @@ add_test(NAME match COMMAND match_test)
 # The GPU path: the queue in front of the device, the size and rate matrix, the pictures of GS draws
 # on the software device, the bridge and the emitter, the report numbers of the GPU cost and the GL
 # device against a faked backend.
-foreach(name IN ITEMS backdrop cursor gpu_queue gpu_sizes_rates gs_picture display_extremes gpu_cost gpu_gl rooms)
+foreach(name IN ITEMS backdrop gpu_queue gpu_sizes_rates gs_picture display_extremes gpu_cost gpu_gl rooms)
   add_executable(${name}_test tests/${name}_test.cpp)
   dfs_house(${name}_test)
   target_compile_options(${name}_test PRIVATE -UNDEBUG)
   target_link_libraries(${name}_test PRIVATE dfs_renderer dfs_sys)
   add_test(NAME ${name} COMMAND ${name}_test)
+endforeach()
+# The cursors of the menus. Each one is drawn as a unit test of its own.
+add_executable(cursor_test tests/cursor_test.cpp)
+dfs_house(cursor_test)
+target_compile_options(cursor_test PRIVATE -UNDEBUG)
+target_link_libraries(cursor_test PRIVATE dfs_renderer dfs_sys)
+foreach(index RANGE 3)
+  add_test(NAME cursor_${index} COMMAND cursor_test ${index} 4)
 endforeach()
 foreach(index RANGE 2)
   add_test(NAME gs_picture_heavy_${index} COMMAND gs_picture_test ${index} 3 heavy)

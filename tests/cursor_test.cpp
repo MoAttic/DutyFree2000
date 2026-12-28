@@ -32,7 +32,7 @@ template <class Work> bool refuses(Work &&work) {
 }
 
 void models_are_read_from_the_disc_layout() {
-    const Bytes file = model_file({{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}, {2, 1, 0}},
+    const Bytes file = model_file({{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}, {0, 2, 0}},
                                    {{5, 5, 5}, {6, 5, 5}, {5, 6, 5}}});
     const auto model = df::level::read_model(file);
     CHECK(model.size() == 4 && model[0].part == 1);
@@ -140,18 +140,23 @@ void the_device_does_the_drawing() {
     auto narrow = test::made_brick();
     narrow.textures[1] = test::dotted(16, 16, ~0u, ~0u);
     CHECK(refuses([&] { (void)paint_brick(narrow); }));
+    CHECK(refuses([&] { (void)paint_brick({{}, test::made_brick().textures}); }));
 }
 } // namespace
 
-int main() {
-    models_are_read_from_the_disc_layout();
-    models_come_back_from_their_open_files();
+int main(int argc, char **argv) {
+    test_begin();
+    CaseGroup cases(argc, argv);
     test::SoftGpu soft;
     g_device = &soft.api();
     sys::set_gpu_enqueue_hook(serve);
-    the_brick_is_drawn();
-    the_crystal_is_drawn();
-    the_device_does_the_drawing();
+    cases.run("files", [] {
+        models_are_read_from_the_disc_layout();
+        models_come_back_from_their_open_files();
+    });
+    cases.run("brick", the_brick_is_drawn);
+    cases.run("crystal", the_crystal_is_drawn);
+    cases.run("device", the_device_does_the_drawing);
     sys::set_gpu_enqueue_hook(nullptr);
-    return g_test_failures == 0 ? 0 : 1;
+    return test_finish();
 }
