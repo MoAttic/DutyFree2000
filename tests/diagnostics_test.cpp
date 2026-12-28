@@ -24,7 +24,7 @@ template <class Action> bool fails_fast(Action action) {
 void rows_are_plain() {
     size_t count = 0;
     for (const auto &field : options_fields()) {
-        if (field.page != Page::Developer)
+        if (field.page != Page::Runtime && field.page != Page::Capture && field.page != Page::Logs)
             continue;
         ++count;
         assert(std::strncmp(field.key, "diag_", 5) == 0);

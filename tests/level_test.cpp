@@ -516,8 +516,10 @@ void the_menu_letters_are_read_from_the_disc() {
         const uint32_t to = letters + at * 10;
         poke(program, to, 2, 2);
         poke(program, to + 2, 1, 2);
-        poke(program, to + 4, 11, 2); // the last column and row, so the letter is 10 by 8
-        poke(program, to + 6, 8, 2);
+        // The last column and row. The space and the letter looked at are 10 by 8 texels, and the
+        // others one, so that the test stays short.
+        poke(program, to + 4, at < 2 ? 11 : 2, 2);
+        poke(program, to + 6, at < 2 ? 8 : 1, 2);
         poke(program, to + 8, 3, 1);
         poke(program, spacing + at * 12, at % 11);
         poke(program, spacing + at * 12 + 4, at % 7);
@@ -560,7 +562,7 @@ void the_menu_letters_are_read_from_the_disc() {
     assert(std::abs(art.left_arrow.place.h - (8 * dfs::sys::kMenuLine + 4)) <= 0.5f);
     // A letter outside its texture is a broken disc.
     auto broken = tables;
-    broken[1].letters[9].x = 30;
+    broken[1].letters[9].x = 32;
     bool refused = false;
     try {
         (void)df::level::read_menu_art(read, broken);
