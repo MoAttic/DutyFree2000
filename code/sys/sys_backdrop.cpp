@@ -414,6 +414,9 @@ std::vector<MoTechGpuVertex> wave_mesh(size_t layer, Size size, Rect picture_are
     const int j0 = static_cast<int>(std::floor(top / step_y));
     const int i1 = static_cast<int>(std::ceil((right + l.amp_x * 2.0f * kReach) / step_x));
     const int j1 = static_cast<int>(std::ceil((bottom + l.amp_y * 2.0f * kReach) / step_y));
+    const bool lower = layer == 0;
+    const float scroll_x = lower ? at.scroll_x1 : at.scroll_x2;
+    const float scroll_y = lower ? at.scroll_y1 : at.scroll_y2;
     const WaveGrid grid{l,
                         picture_area,
                         step_x,
@@ -421,8 +424,8 @@ std::vector<MoTechGpuVertex> wave_mesh(size_t layer, Size size, Rect picture_are
                         sx,
                         sy,
                         at.time,
-                        layer == 0 ? at.scroll_x1 : at.scroll_x2,
-                        layer == 0 ? at.scroll_y1 : at.scroll_y2,
+                        scroll_x,
+                        scroll_y,
                         0.5f / static_cast<float>(texture.width),
                         0.5f / static_cast<float>(texture.height)};
     out.reserve(static_cast<size_t>(i1 - i0) * static_cast<size_t>(j1 - j0) * kCellVertices);
