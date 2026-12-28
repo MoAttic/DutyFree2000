@@ -366,9 +366,10 @@ bool game_set_demo_hooks(const GameDemoHooks &hooks) {
     g_demo.armed = bool(g_demo.hooks.recorded);
     bool ok = true;
     if (g_demo.hooks.load) {
-        ok = !g_demo.hooks.cycle.empty() && hook(g_demo.at->demo_load, hook_demo_load) &&
-             hook(g_demo.at->playback_tick, hook_playback_tick) &&
-             hook(g_demo.at->replay_tick, hook_replay_tick);
+        const bool loads =
+            !g_demo.hooks.cycle.empty() && hook(g_demo.at->demo_load, hook_demo_load);
+        const bool cycles = loads && hook(g_demo.at->playback_tick, hook_playback_tick);
+        ok = cycles && hook(g_demo.at->replay_tick, hook_replay_tick);
     }
     if (ok && g_demo.armed) {
         ok = hook(g_demo.at->replay_reset, hook_replay_reset) &&

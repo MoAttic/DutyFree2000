@@ -19,7 +19,7 @@ constexpr uint32_t kPitchByHand = 1;
 /** The move state in which the guest walks the player to a turret and turns the view itself. */
 constexpr uint32_t kMovedByGuest = 6;
 /** The field of view of a player without a scope, in degrees. */
-constexpr float kNormalFov = 60.0f;
+constexpr int kNormalFovDegrees = 60;
 /** The degrees of one unit of a turn, which is 1/2^32 of a full turn. */
 constexpr double kDegreesPerUnit = 360.0 / 4294967296.0;
 /** A recorded turn keeps the upper half of each angle, the yaw in the high half of its word. */
@@ -77,7 +77,8 @@ GameView Call::playerView(uint32_t player) {
     // The guest zooms by the field of view, and an override of it scales both.
     return {playerController(player), *memory<float>(player + kPlayerHeading),
             *memory<float>(player + kPlayerPitch),
-            *memory<float>(player + kPlayerFov) / dfs_viewFov(kNormalFov)};
+            *memory<float>(player + kPlayerFov) /
+                dfs_viewFov(static_cast<float>(kNormalFovDegrees))};
 }
 
 /** Turns the view of a player by what its mouse did since the last player tick. */
