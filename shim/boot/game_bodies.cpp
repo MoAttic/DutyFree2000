@@ -79,6 +79,9 @@ constexpr float kFlinchStrength = 0.15f, kDriveHertz = 6.0f, kDriveDamping = 1.0
 constexpr MoTechCharacterBlendConfig kBlend{kDeathTicks,     kDeathLimbTicks, kFlinchTicks,
                                             kFlinchStrength, kDriveHertz,     kDriveDamping,
                                             kDriveTorque};
+/** The speed, in meters a second, that the highest bone gets at a death so that no body stays
+ *  standing. */
+constexpr float kTopple = 0.6f;
 /** What a refused call of the blend says. */
 constexpr const char *kNoBlend = "Cannot blend";
 /** A shot comes from this far above the feet of the shooter and may pass the body by this much. */
@@ -554,6 +557,15 @@ MoTechCharacterRig rig_of(const Body &body) {
     return {body.parents.data(), static_cast<uint32_t>(body.parents.size())};
 }
 
+/** The blend of a ragdoll with the pose of its animation. */
+MoTechCharacterFrame frame_of(const Body &body, const MoTechCharacterRig &rig) {
+    MoTechBodyId root = 0;
+    if (body.blend.phase == MOTECH_CHARACTER_ALIVE) {
+        root = bone_of(body, 0);
+    }
+    return {&rig, &kBlend, &body.blend, body.animation.data(), root};
+}
+
 /** Where a shot of a character starts. Empty for none. */
 std::optional<MoTechVec3> eye_of(uint32_t character) {
     const auto prop = character ? peek<uint32_t>(character + kCharacterProp) : std::nullopt;
@@ -663,6 +675,53 @@ int32_t strike(const Body &body, uint32_t killer, uint32_t victim) {
     return joint;
 }
 
+/** The part of a vector along the floor. */
+MoTechVec3 flat(MoTechVec3 v) {
+    return motech_vec3(v.x, 0, v.z);
+}
+
+/** The way a dying body tips: away from its killer, else along the floor by the way it stands. */
+MoTechVec3 tip_of(const Body &body, uint32_t killer, uint32_t victim) {
+    const MoTechPose &root = body.animation[0];
+    if (const auto from = killer != victim ? eye_of(killer) : std::nullopt) {
+        const MoTechVec3 away = flat(motech_vec3_sub(root.position, *from));
+        if (within_reach(away, kPlaceMost) && motech_vec3_length(away) > kStraightest) {
+            return motech_vec3_normalize(away);
+        }
+    }
+    // The two axes stand at right angles, so the longer one along the floor is never short.
+    const MoTechVec3 x = flat(motech_quat_rotate(root.rotation, motech_vec3(1, 0, 0)));
+    const MoTechVec3 z = flat(motech_quat_rotate(root.rotation, motech_vec3(0, 0, 1)));
+    return motech_vec3_normalize(motech_vec3_length(x) > motech_vec3_length(z) ? x : z);
+}
+
+/** The velocity of a character in its last two poses. Zero when they are old. */
+MoTechVec3 motion_of(const Body &body) {
+    const Track *track = track_of(body.object);
+    if (!track || track->idle > kFreshTicks || track->now.empty() ||
+        track->before.size() != track->now.size()) {
+        return motech_vec3(0, 0, 0);
+    }
+    const auto hz = static_cast<float>(motech_tick_rate_hz(g_bodies.rate));
+    return motech_vec3_scale(motech_vec3_sub(track->now[0].position, track->before[0].position), hz);
+}
+
+/** Lets a dying ragdoll go where its character is, with the motion it had, and tips it over. */
+void release(const Body &body, uint32_t killer, uint32_t victim) {
+    std::vector<MoTechBodyId> bones;
+    for (size_t i = 0; i < body.bones.size(); ++i) {
+        bones.push_back(bone_of(body, i));
+    }
+    const MoTechCharacterRig rig = rig_of(body);
+    const MoTechCharacterFrame frame = frame_of(body, rig);
+    const MoTechCharacterWorld world{&plugin(), g_bodies.world};
+    const MoTechCharacterRelease way{bones.data(), static_cast<uint32_t>(bones.size()),
+                                     motion_of(body),
+                                     motech_vec3_scale(tip_of(body, killer, victim), kTopple),
+                                     motech_vec3(0, 1, 0)};
+    require(motech_character_blend_release(&frame, &world, &way), "Cannot release a ragdoll");
+}
+
 /** Hears of a kill and starts the death of the victim. */
 void on_kill(uint32_t killer, uint32_t victim, const GamePose &pose) {
     Body *body = body_of(victim);
@@ -675,6 +734,7 @@ void on_kill(uint32_t killer, uint32_t victim, const GamePose &pose) {
     if (!body) {
         return;
     }
+    release(*body, killer, victim); // before the pushes, which add to the motion it gives
     const int32_t joint = strike(*body, killer, victim);
     const MoTechCharacterRig rig = rig_of(*body);
     require(motech_character_blend_kill(&body->blend, &rig, joint), "Cannot start a death");
@@ -761,15 +821,6 @@ void on_moved(uint32_t object, uint32_t prop) {
     if (const auto place = placement(prop)) {
         note_place(track_for(object), place->origin);
     }
-}
-
-/** The blend of a ragdoll with the pose of its animation. */
-MoTechCharacterFrame frame_of(const Body &body, const MoTechCharacterRig &rig) {
-    MoTechBodyId root = 0;
-    if (body.blend.phase == MOTECH_CHARACTER_ALIVE) {
-        root = bone_of(body, 0);
-    }
-    return {&rig, &kBlend, &body.blend, body.animation.data(), root};
 }
 
 /** Writes the blend of a ragdoll over the pose the guest just made of an object. A dead character

@@ -1190,6 +1190,20 @@ void a_shot_throws_the_dead() {
     assert(pushed > dropped + 0.25f && pushed > 0.25f);
 }
 
+/** A death that no shot and no blast pushes still tips over, so no character stays standing. */
+void an_unpushed_death_tips_over() {
+    face_off(kNoWeapon);
+    const auto before = origin(3);
+    game_body_hooks().killed(kCharacter, kCharacter, {});
+    put(kState, kDead);
+    stand_ticks(15);
+    animate(0);
+    const float moved = std::hypot(origin(3)[0] - before[0], origin(3)[2] - before[2]);
+    std::printf("bodies: an unpushed death tipped by %.3f m in 15 ticks\n", double(moved));
+    assert(moved > 0.03f);
+    bodies::stop();
+}
+
 /** A death follows its animation while its strength lasts. */
 void a_death_follows_its_animation() {
     const auto spread = [](float kick) {
@@ -1399,6 +1413,7 @@ int main(int argc, char **argv) {
     cases.run("blast_984_stale",
               [] { assert(a_blast_stays_whole({984, MOTECH_NS_PER_SECOND}, true)); });
     cases.run("a_shot_throws_the_dead", a_shot_throws_the_dead);
+    cases.run("an_unpushed_death_tips_over", an_unpushed_death_tips_over);
     cases.run("a_death_follows_its_animation", a_death_follows_its_animation);
     cases.run("an_explosion_throws", an_explosion_throws);
     cases.run("a_hit_flinches_the_living", a_hit_flinches_the_living);
