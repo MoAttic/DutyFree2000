@@ -27,13 +27,12 @@ void serve() {
 }
 
 /** A square over the whole view, facing +z, with uv2 across its own lightmap. */
-const MoTechLightVertex kSquare[] = {{{-1, -1, 0.5f}, {0, 0, 1}, {0, 0}},
-                                     {{1, -1, 0.5f}, {0, 0, 1}, {1, 0}},
-                                     {{1, 1, 0.5f}, {0, 0, 1}, {1, 1}},
-                                     {{-1, 1, 0.5f}, {0, 0, 1}, {0, 1}}};
+const MoTechLightVertex kSquare[] = {{{-1, -1, 0.5f}, {0, 0, 1}, {0, 0}, {0, 0}},
+                                     {{1, -1, 0.5f}, {0, 0, 1}, {0, 0}, {1, 0}},
+                                     {{1, 1, 0.5f}, {0, 0, 1}, {0, 0}, {1, 1}},
+                                     {{-1, 1, 0.5f}, {0, 0, 1}, {0, 0}, {0, 1}}};
 const uint32_t kIndices[] = {0, 1, 2, 0, 2, 3};
-const MoTechLightSurface kSurface{kRoom,    0, 0, MOTECH_SURFACE_DEFAULT, 4, 6, kSquare,
-                                  kIndices};
+const MoTechLightSurface kSurface{kRoom, 0, 0, MOTECH_SURFACE_DEFAULT, 4, 6, kSquare, kIndices};
 
 /** A light from +z that gives a facing surface `level` of irradiance. */
 MoTechLight sun(float level) {
@@ -46,8 +45,7 @@ MoTechLight sun(float level) {
 }
 
 std::string scene_bytes(std::span<const MoTechLightSceneLight> lights) {
-    const MoTechLightScene scene{&kSurface, lights.data(), 1,
-                                 static_cast<uint32_t>(lights.size())};
+    const MoTechLightScene scene{&kSurface, lights.data(), 1, static_cast<uint32_t>(lights.size())};
     size_t size = 0;
     CHECK(motech_light_scene_write(&scene, MOTECH_LIGHT_FILE_BINARY, nullptr, 0, &size) ==
           MOTECH_OK);
@@ -61,13 +59,12 @@ std::string scene_bytes(std::span<const MoTechLightSceneLight> lights) {
 /** A 4 by 2 RGBM8 atlas at range 2: blue on the left, and on the right the rectangle of the
  *  square, which holds 0.5 red and 0.25 green. */
 std::string bake_bytes() {
-    static const uint8_t texels[] = {0,   0,   255, 255, 0,   0,   255, 255,
-                                     255, 128, 0,   64,  255, 128, 0,   64,
-                                     0,   0,   255, 255, 0,   0,   255, 255,
-                                     255, 128, 0,   64,  255, 128, 0,   64};
+    static const uint8_t texels[] = {0,   0,   255, 255, 0,  0,  255, 255, 255, 128, 0,
+                                     64,  255, 128, 0,   64, 0,  0,   255, 255, 0,   0,
+                                     255, 255, 255, 128, 0,  64, 255, 128, 0,   64};
     const MoTechLightImage image{MOTECH_LIGHT_ENCODING_RGBM8, 4, 2, sizeof(texels), 2, texels};
-    const MoTechLightBinding binding{kRoom, 0, 0, 2, 0, 2, 2,
-                                     motech_light_surface_layout(&kSurface)};
+    const MoTechLightBinding binding{kRoom, 0, 0, 2,
+                                     0,     2, 2, motech_light_surface_layout(&kSurface)};
     const MoTechLightBake bake{&image, &binding, 1, 1};
     size_t size = 0;
     CHECK(motech_light_bake_write(&bake, MOTECH_LIGHT_FILE_BINARY, nullptr, 0, &size) == MOTECH_OK);
@@ -79,7 +76,8 @@ std::string bake_bytes() {
 }
 
 LightLevel level_of(std::span<const MoTechLightSceneLight> lights, bool baked = true) {
-    std::map<std::string, std::string> files{{"levels/level7.light_scene.bin", scene_bytes(lights)}};
+    std::map<std::string, std::string> files{
+        {"levels/level7.light_scene.bin", scene_bytes(lights)}};
     if (baked) {
         files["levels/level7.light_bake.bin"] = bake_bytes();
     }
@@ -137,8 +135,8 @@ bool middle_is(int r, int g, int b) {
     const auto pixels = gs_gpu_vram_needed(0, 0, 1, {kWide / 2, kHigh / 2, 1, 1});
     const uint32_t pixel = pixels.empty() ? 0 : pixels[0];
     const int got[] = {int(pixel & 255), int(pixel >> 8 & 255), int(pixel >> 16 & 255)};
-    const bool same = std::abs(got[0] - r) <= 2 && std::abs(got[1] - g) <= 2 &&
-                      std::abs(got[2] - b) <= 2;
+    const bool same =
+        std::abs(got[0] - r) <= 2 && std::abs(got[1] - g) <= 2 && std::abs(got[2] - b) <= 2;
     if (!same) {
         std::fprintf(stderr, "pixel is %d %d %d and not %d %d %d\n", got[0], got[1], got[2], r, g,
                      b);

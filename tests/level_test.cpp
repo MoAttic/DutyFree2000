@@ -3,6 +3,7 @@
 #include "fakes/fake_host.h"
 #include "level/level_export.h"
 #include "level/level_scene.h"
+#include "level/level_texture.h"
 #include "level/p4ck.h"
 #include <algorithm>
 #include <array>
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,8 @@ using Vec = std::array<float, 3>;
 struct Strip {
     std::vector<Vec> corners;
     bool flip = false;
+    /** Added to every uv1, which is otherwise the x and z of the corner. */
+    float shift = 0;
 };
 struct Chunk {
     int texture = 0;
@@ -72,9 +76,11 @@ void put_set(Bytes &out, size_t part, size_t set, const std::vector<Chunk> &chun
     const uint32_t list = grow(out, (chunks.size() + 1) * 24);
     const uint32_t heads = grow(out, packets * 16);
     const uint32_t positions = grow(out, corners * 12);
+    const uint32_t coords = grow(out, corners * 16);
     put(out, part + 8 + set * 4, list);
     put(out, part + 20 + set * 24, heads);
     put(out, part + 24 + set * 24, positions);
+    put(out, part + 28 + set * 24, coords);
     uint32_t packet = 0, corner = 0;
     size_t record = list;
     for (const auto &chunk : chunks) {
@@ -92,6 +98,8 @@ void put_set(Bytes &out, size_t part, size_t set, const std::vector<Chunk> &chun
                 for (size_t a = 0; a < 3; ++a) {
                     put_float(out, positions + corner * 12 + a * 4, v[a]);
                 }
+                put_float(out, coords + corner * 16, v[0] + strip.shift);
+                put_float(out, coords + corner * 16 + 4, v[2] + strip.shift);
                 ++corner;
             }
         }
@@ -101,12 +109,14 @@ void put_set(Bytes &out, size_t part, size_t set, const std::vector<Chunk> &chun
     put(out, record + 20, UINT32_MAX);
 }
 
-/** A level file of these rooms with the texture numbers 70 and 71. */
+/** A level file of these rooms with the texture numbers 70 and 71. 70 clamps s, 71 is nearest. */
 Bytes level_file(const std::vector<Room> &rooms) {
     Bytes out(16);
     const uint32_t textures = grow(out, 3 * 16);
     put(out, textures, 70);
+    put(out, textures + 4, 1);
     put(out, textures + 16, 71);
+    put(out, textures + 28, 0x20000000u);
     put(out, textures + 32, UINT32_MAX);
     const uint32_t table = grow(out, (rooms.size() + 2) * 44);
     put(out, 0, textures);
@@ -176,6 +186,57 @@ void surfaces_and_uv2_are_fixed() {
     const auto file = level_file({plain_room(), plain_room(3)});
     assert(encode(decode(file, {}), MOTECH_LIGHT_FILE_BINARY) ==
            encode(decode(file, {}), MOTECH_LIGHT_FILE_BINARY));
+}
+
+void uv1_comes_from_the_disc() {
+    const Scene scene = decode(level_file({plain_room()}), {});
+    for (const auto &v : scene.surfaces[0].vertices) {
+        assert(v.uv1[0] == v.position.x && v.uv1[1] == v.position.z);
+    }
+    assert((scene.materials == std::map<uint32_t, uint32_t>{{70, df::level::kClampS}}));
+    // Two strips on the same places with other uv1 are one place with two vertices each.
+    Strip shifted = floor_quad();
+    shifted.shift = 8;
+    shifted.corners = {{4, 0, 0}, {4, 0, 2}, {8, 0, 0}, {8, 0, 2}};
+    const Part part{{{1, {floor_quad(), shifted}}}, {}, {}};
+    const Scene seam = decode(level_file({{part}}), {});
+    assert(seam.surfaces.size() == 1 && seam.surfaces[0].vertices.size() == 8);
+    assert((seam.materials == std::map<uint32_t, uint32_t>{{71, df::level::kNearest}}));
+    Room room = plain_room();
+    room[0].opaque[0].strips[0].shift = std::numeric_limits<float>::infinity();
+    assert(refused(level_file({room})));
+}
+
+/** A 3 by 2 indexed texture whose color i is (i, i + 1, i + 2) with the alpha of the GS. */
+Bytes indexed_texture(uint8_t alpha) {
+    const std::string head = "Q8\n3 2\n255 v 256\n";
+    Bytes out(head.begin(), head.end());
+    for (int i = 0; i < 256; ++i) {
+        out.insert(out.end(), {static_cast<uint8_t>(i), static_cast<uint8_t>(i + 1),
+                               static_cast<uint8_t>(i + 2), alpha});
+    }
+    out.insert(out.end(), {0, 10, 20, 30, 40, 50});
+    return out;
+}
+
+void textures_decode_to_rgba() {
+    const auto texture = df::level::decode_albedo(indexed_texture(128));
+    assert(texture.width == 4 && texture.height == 2 && texture.rgba.size() == 32);
+    const Bytes first_row{0, 1, 2, 255, 10, 11, 12, 255, 20, 21, 22, 255, 20, 21, 22, 255};
+    assert(std::equal(first_row.begin(), first_row.end(), texture.rgba.begin()));
+    assert(texture.rgba[16] == 30 && texture.rgba[28] == 50);
+    assert(df::level::decode_albedo(indexed_texture(64)).rgba[3] == 128);
+    assert(df::level::decode_albedo(indexed_texture(255)).rgba[3] == 255);
+    const std::string head = "Q6\n1 1\n255\n";
+    Bytes direct(head.begin(), head.end());
+    direct.insert(direct.end(), {9, 8, 7, 0});
+    assert((df::level::decode_albedo(direct).rgba == Bytes{9, 8, 7, 0}));
+    direct.pop_back();
+    try {
+        (void)df::level::decode_albedo(direct);
+        assert(false);
+    } catch (const std::runtime_error &) {
+    }
 }
 
 void surfaces_split_where_they_must() {
@@ -301,30 +362,45 @@ void the_levels_of_the_packs_are_written() {
     const Bytes level = level_file({plain_room()});
     Bytes damaged = gzip(level);
     damaged.back() ^= 1;
+    Room other = plain_room();
+    other[0].opaque[0].texture = 1;
     const auto size = static_cast<uint32_t>(level.size());
     disk.put("/stage/PAK/asset-L1.PAK", pack({{"bg/level1/level1.raw", level},
                                               {"textures/x.qpm", {1}},
                                               {"bg/level2/level3.raw", {1}}}));
     disk.put("/stage/PAK/asset-L2.PAK", pack({{"bg/level5/level5.raw", gzip(level), size},
                                               {"bg/level6/level6.raw", damaged, size},
-                                              {"bg/level7/level7.raw", {1, 2, 3}}}));
+                                              {"bg/level7/level7.raw", {1, 2, 3}},
+                                              {"bg/level8/level8.raw", level_file({other})}}));
+    // A level finds its textures in any pack, and the first pack that holds one wins.
     disk.put("/stage/PAK/asset-MISC.PAK", "not a pack at all");
+    disk.put("/stage/PAK/asset-TEX.PAK", pack({{"Textures/0070.qpm", indexed_texture(128)}}));
     disk.put("/stage/PAK/asset-TORN.PAK", pack({{"a", {1}}}) + "x");
     const auto report = df::level::export_lighting("/stage");
-    assert(report.levels == 2 && report.refused.size() == 3);
-    assert(report.refused[0].starts_with("level 6: Invalid compressed P4CK entry"));
-    assert(report.refused[1].starts_with("level 7: "));
-    assert(report.refused[2] == "asset-TORN.PAK: Invalid P4CK directory");
+    assert(report.levels == 2 && report.refused.size() == 4);
+    assert(report.refused[0] == "asset-TORN.PAK: Invalid P4CK directory");
+    assert(report.refused[1].starts_with("level 6: Invalid compressed P4CK entry"));
+    assert(report.refused[2].starts_with("level 7: "));
+    assert(report.refused[3] == "level 8: texture 71 is in no pack");
     const std::string binary = disk.text("/stage/levels/level1.light_scene.bin");
     assert(!binary.empty() && binary == disk.text("/stage/levels/level5.light_scene.bin"));
     assert(disk.text("/stage/levels/level1.light_scene.json").starts_with("{"));
+    const std::string albedo = disk.text("/stage/levels/level1.albedo.bin");
+    const auto texture = df::level::decode_albedo(indexed_texture(128));
+    // Magic, version, count, then material, flags, width and height before the texels.
+    assert(albedo.size() == 12 + 16 + texture.rgba.size() && albedo.starts_with("DFAL"));
+    assert(albedo[4] == 1 && albedo[8] == 1 && albedo[12] == 70 && albedo[16] == 1);
+    assert(albedo[20] == 4 && albedo[24] == 2);
     assert(!disk.has("/stage/levels/level6.light_scene.bin"));
+    assert(!disk.has("/stage/levels/level8.light_scene.bin"));
 }
 
 } // namespace
 
 int main() {
     surfaces_and_uv2_are_fixed();
+    uv1_comes_from_the_disc();
+    textures_decode_to_rgba();
     surfaces_split_where_they_must();
     a_light_scene_round_trips();
     live_rooms_stay_out_of_the_bake();

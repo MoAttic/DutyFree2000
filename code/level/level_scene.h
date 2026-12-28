@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Turns one level background file of the disc (bg/levelN/levelN.raw) into the static surfaces and
-// lights of a MoTech light scene. The record layouts are those of the TimeSplitters decompilation:
+// lights of a MoTech light scene, with the albedo coordinate uv1 of the disc and a lightmap
+// coordinate uv2 of its own. The record layouts are those of the TimeSplitters decompilation:
 // BgRoom, ObModel, ObPart, ObGeometry, ObVifChunk and Light.
 //
 // Torches and flares are not here. The game queues them anew every frame, so no level file holds
 // them. Props placed by the level setup are not decoded, so neither are their lights.
 #pragma once
 #include <cstdint>
+#include <map>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -32,7 +34,8 @@ inline constexpr uint32_t kMaxLevelLights = 300;
 /**
  * One flat surface of a room: connected triangles of one plane, material and pass that do not
  * overlap, so uv2 maps each point of the surface to one place. material is the texture number of
- * the disc.
+ * the disc. uv1 counts in widths and heights of that texture padded to powers of two, so 1.0 is one
+ * repeat. Corners of one place that differ in uv1 are separate vertices.
  */
 struct Surface {
     uint32_t room = 0;
@@ -47,6 +50,8 @@ struct Surface {
 struct Scene {
     std::vector<Surface> surfaces;
     std::vector<MoTechLightSceneLight> lights;
+    /** The SamplerFlag bits of every material that a surface names. */
+    std::map<uint32_t, uint32_t> materials;
     uint32_t dropped_lights = 0;
 };
 

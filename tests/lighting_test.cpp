@@ -41,8 +41,9 @@ MoTechLight lamp() {
     return light;
 }
 
-const MoTechLightVertex kFloor[] = {
-    {{0, 0, 0}, {0, 1, 0}, {0, 0}}, {{1, 0, 0}, {0, 1, 0}, {1, 0}}, {{0, 0, 1}, {0, 1, 0}, {0, 1}}};
+const MoTechLightVertex kFloor[] = {{{0, 0, 0}, {0, 1, 0}, {0, 0}, {0, 0}},
+                                    {{1, 0, 0}, {0, 1, 0}, {0, 0}, {1, 0}},
+                                    {{0, 0, 1}, {0, 1, 0}, {0, 0}, {0, 1}}};
 const uint32_t kTriangle[] = {0, 1, 2};
 const MoTechLightSurface kSurface{1, 0, 0, MOTECH_SURFACE_DEFAULT, 3, 3, kFloor, kTriangle};
 

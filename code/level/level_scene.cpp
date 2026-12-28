@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Surfaces and uv2 are worked out in integers, and each uv2 is one division of two small integers,
-// so every machine builds the same layout from the same disc.
+// so every machine builds the same layout from the same disc. uv1 is copied from the disc.
 #include "level_scene.h"
+#include "level_texture.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +23,7 @@ enum Size : uint32_t {
     kPacketBytes = 16,
     kTextureBytes = 16,
     kVertexBytes = 12,
+    kCoordBytes = 16,
     kLightBytes = 152
 };
 
@@ -34,6 +37,10 @@ enum Field : uint32_t {
     kPartGeometry = 20,
     kGeometryPackets = 0,
     kGeometryPositions = 4,
+    kGeometryCoords = 8,
+    kTextureClampS = 4,
+    kTextureClampT = 8,
+    kTextureFlags = 12,
     kChunkTexture = 0,
     kChunkFirstPacket = 4,
     kChunkPackets = 8,
@@ -80,6 +87,10 @@ constexpr uint32_t kByteMask = 0xffu;
 constexpr uint32_t kRedShift = 24;
 constexpr uint32_t kGreenShift = 16;
 constexpr uint32_t kBlueShift = 8;
+/** A texture list entry with these flag bits is embedded in the file, or sampled without a filter.
+ */
+constexpr uint32_t kEmbeddedTexture = 0x10000000u;
+constexpr uint32_t kNearestTexture = 0x20000000u;
 
 /** The bounds checked bytes of a level file. Offsets count from its start, as on the disc. */
 class Blob {
@@ -138,29 +149,43 @@ using Point = std::array<int32_t, kAxes>;
 /** One triangle of a room with its grid corners and its unscaled normal. */
 struct Triangle {
     std::array<MoTechVec3, kCorners> position{};
+    std::array<std::array<float, 2>, kCorners> uv1{};
     std::array<Point, kCorners> grid{};
     std::array<int64_t, kAxes> normal{};
     uint32_t material = kNoMaterial;
     uint32_t flags = 0;
 };
 
+/** One entry of the texture list of a level: the texture number and how it is sampled. */
+struct TextureEntry {
+    uint32_t number = 0;
+    uint32_t flags = 0;
+};
+
 /** What the decoding of one level gathers. */
 struct Level {
     Blob file;
-    std::vector<uint32_t> textures;
+    std::vector<TextureEntry> textures;
     const std::set<uint32_t> &live_rooms;
     Scene scene;
     uint32_t triangles = 0;
 };
 
-/** The texture numbers of the level, in the order its chunks index them. */
-std::vector<uint32_t> read_textures(const Blob &file) {
-    std::vector<uint32_t> textures;
+/** The texture list of the level, in the order its chunks index it. */
+std::vector<TextureEntry> read_textures(const Blob &file) {
+    std::vector<TextureEntry> textures;
     for (uint64_t at = file.offset(kFileTextures); file.s32(at) >= 0; at += kTextureBytes) {
         if (textures.size() == kMaxTextures) {
             throw Refused("level texture list has no end");
         }
-        textures.push_back(file.u32(at));
+        const uint32_t bits = file.u32(at + kTextureFlags);
+        if (bits & kEmbeddedTexture) {
+            throw Refused("level texture is embedded in the level file");
+        }
+        const uint32_t flags = (file.u32(at + kTextureClampS) ? uint32_t{kClampS} : 0u) |
+                               (file.u32(at + kTextureClampT) ? uint32_t{kClampT} : 0u) |
+                               (bits & kNearestTexture ? uint32_t{kNearest} : 0u);
+        textures.push_back({file.u32(at), flags});
     }
     return textures;
 }
@@ -194,12 +219,23 @@ bool place(Triangle &t) {
 /** One strip: where its vertices start, how many there are and which way it first winds. */
 struct Strip {
     uint64_t vertices = 0;
+    uint64_t coords = 0;
     uint32_t count = 0;
     uint32_t flip = 0;
 };
 
+/** The albedo coordinate of one vertex, the first two floats of its texture record. */
+std::array<float, 2> read_uv1(const Blob &file, uint64_t at) {
+    const std::array<float, 2> uv{file.f32(at), file.f32(at + sizeof(float))};
+    if (!std::isfinite(uv[0]) || !std::isfinite(uv[1])) {
+        throw Refused("level vertex has an unusable texture coordinate");
+    }
+    return uv;
+}
+
 /** Adds the triangles of one strip, wound as the collision builder of the game winds them. */
-void add_strip(Level &level, const Strip &strip, const Triangle &proto, std::vector<Triangle> &out) {
+void add_strip(Level &level, const Strip &strip, const Triangle &proto,
+               std::vector<Triangle> &out) {
     uint32_t flip = strip.flip;
     for (uint32_t i = 0; i + 2 < strip.count; ++i, flip ^= 1u) {
         if (++level.triangles > kMaxTriangles) {
@@ -209,6 +245,7 @@ void add_strip(Level &level, const Strip &strip, const Triangle &proto, std::vec
         Triangle t = proto;
         for (uint32_t c = 0; c < kCorners; ++c) {
             t.position[c] = level.file.vec3(strip.vertices + uint64_t{corner[c]} * kVertexBytes);
+            t.uv1[c] = read_uv1(level.file, strip.coords + uint64_t{corner[c]} * kCoordBytes);
         }
         if (place(t)) {
             out.push_back(t);
@@ -227,7 +264,10 @@ void add_chunk(Level &level, uint64_t chunk, uint64_t geometry, uint32_t flags,
         if (static_cast<size_t>(texture) >= level.textures.size()) {
             throw Refused("level chunk names a texture past the list");
         }
-        proto.material = level.textures[static_cast<size_t>(texture)];
+        const TextureEntry &entry = level.textures[static_cast<size_t>(texture)];
+        proto.material = entry.number;
+        // The game loads a number once, so the first entry that is drawn decides its sampling.
+        level.scene.materials.try_emplace(entry.number, entry.flags);
     }
     const uint32_t packets = file.u32(chunk + kChunkPackets);
     const uint32_t total = file.u32(chunk + kChunkVertices);
@@ -235,6 +275,8 @@ void add_chunk(Level &level, uint64_t chunk, uint64_t geometry, uint32_t flags,
                       uint64_t{file.u32(chunk + kChunkFirstPacket)} * kPacketBytes;
     uint64_t vertices = file.offset(geometry + kGeometryPositions) +
                         uint64_t{file.u32(chunk + kChunkStart)} * kVertexBytes;
+    uint64_t coords = file.offset(geometry + kGeometryCoords) +
+                      uint64_t{file.u32(chunk + kChunkStart)} * kCoordBytes;
     uint64_t used = 0;
     for (uint32_t i = 0;; ++i, packet += kPacketBytes) {
         if (i == packets) {
@@ -246,8 +288,9 @@ void add_chunk(Level &level, uint64_t chunk, uint64_t geometry, uint32_t flags,
         if (used > total) {
             throw Refused("level strip is longer than its chunk");
         }
-        add_strip(level, {vertices, count, (head >> kStripFlipBit) & 1u}, proto, out);
+        add_strip(level, {vertices, coords, count, (head >> kStripFlipBit) & 1u}, proto, out);
         vertices += uint64_t{count} * kVertexBytes;
+        coords += uint64_t{count} * kCoordBytes;
         if (head & kStripEnd) {
             return;
         }
@@ -420,9 +463,9 @@ MoTechVec3 unit_normal(const Triangle &t) {
 void unwrap(Surface &surface, const std::vector<Point> &points, uint32_t axis) {
     for (uint32_t side = 0; side < 2; ++side) {
         const uint32_t a = (axis + 1 + side) % kAxes;
-        const auto [low, high] = std::minmax_element(
-            points.begin(), points.end(),
-            [a](const Point &l, const Point &r) { return l[a] < r[a]; });
+        const auto [low, high] =
+            std::minmax_element(points.begin(), points.end(),
+                                [a](const Point &l, const Point &r) { return l[a] < r[a]; });
         const int32_t base = (*low)[a];
         const auto extent = static_cast<float>((*high)[a] - base);
         for (size_t i = 0; i < points.size(); ++i) {
@@ -431,20 +474,26 @@ void unwrap(Surface &surface, const std::vector<Point> &points, uint32_t axis) {
     }
 }
 
-/** The corners of a surface found so far, by their grid point. */
+/** A corner of a surface: its grid point and the bits of its uv1. */
+using Corner = std::pair<Point, std::array<uint32_t, 2>>;
+
+/** The corners of a surface found so far, by their grid point and uv1. */
 struct Corners {
-    std::map<Point, uint32_t> index;
+    std::map<Corner, uint32_t> index;
     std::vector<Point> points;
 };
 
 /** Adds the corners of one triangle to a surface. */
 void add_corners(Surface &surface, Corners &corners, const Triangle &t, const MoTechVec3 &normal) {
     for (uint32_t c = 0; c < kCorners; ++c) {
-        const auto [at, added] = corners.index.try_emplace(
-            t.grid[c], static_cast<uint32_t>(corners.points.size()));
+        const std::array<float, 2> uv1 = t.uv1[c];
+        const Corner key{t.grid[c],
+                         {std::bit_cast<uint32_t>(uv1[0]), std::bit_cast<uint32_t>(uv1[1])}};
+        const auto [at, added] =
+            corners.index.try_emplace(key, static_cast<uint32_t>(corners.points.size()));
         if (added) {
             corners.points.push_back(t.grid[c]);
-            surface.vertices.push_back({t.position[c], normal, {0, 0}});
+            surface.vertices.push_back({t.position[c], normal, {uv1[0], uv1[1]}, {0, 0}});
         }
         surface.indices.push_back(at->second);
     }
@@ -525,10 +574,9 @@ std::vector<uint8_t> encode(const Scene &scene, MoTechLightFileFormat format) {
     std::vector<MoTechLightSurface> surfaces;
     surfaces.reserve(scene.surfaces.size());
     for (const Surface &s : scene.surfaces) {
-        surfaces.push_back({s.room, s.surface, s.material, s.flags,
-                            static_cast<uint32_t>(s.vertices.size()),
-                            static_cast<uint32_t>(s.indices.size()), s.vertices.data(),
-                            s.indices.data()});
+        surfaces.push_back(
+            {s.room, s.surface, s.material, s.flags, static_cast<uint32_t>(s.vertices.size()),
+             static_cast<uint32_t>(s.indices.size()), s.vertices.data(), s.indices.data()});
     }
     const MoTechLightScene view{surfaces.data(), scene.lights.data(),
                                 static_cast<uint32_t>(surfaces.size()),

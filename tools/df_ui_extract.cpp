@@ -6,6 +6,7 @@
 #include "df_versions.h"
 #include "host.h"
 #include "level/p4ck.h"
+#include "level/qpm.h"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -43,9 +44,7 @@ constexpr std::array<const char *, 5> kLanguages = {"english", "french", "italia
                                                     "spanish"};
 
 constexpr const char *kQpmExtension = ".qpm";
-constexpr const char *kBadQpmHeader = "Invalid QPM dimensions or type";
 constexpr std::string_view kArchiveMagic = "TSUI";
-constexpr const char *kHeaderTerminator = "255";
 constexpr const char *kDataKind = "data";
 
 constexpr uint32_t kByteMask = 0xFFu;
@@ -75,17 +74,6 @@ constexpr uint8_t kDeleteCode = 0x7f;
 
 constexpr size_t kWidgetBytes = 32;
 
-constexpr size_t kQpmScanBytes = 128;
-constexpr size_t kQpmLineCount = 3;
-constexpr size_t kQpmDimensionDigits = 4;
-constexpr size_t kQpmLevelDigits = 2;
-constexpr uint32_t kQpmMaxDimension = 4096;
-constexpr uint32_t kQpmPaletteColors = 256;
-constexpr size_t kQpmIndexedOptions = 3;
-constexpr size_t kQpmMippedOptions = 4;
-constexpr size_t kQpmLevelOption = 3;
-constexpr uint32_t kQpmPaletteEntryBytes = 4;
-constexpr uint32_t kQpmDirectPixelBytes = 4;
 constexpr size_t kQpmOutputHeaderBytes = 16;
 
 /** Where one widget field starts in a source widget and whether it is 32 bits wide. */
@@ -125,15 +113,6 @@ struct SymbolIndex {
     std::map<uint32_t, uint32_t> items_at;
 };
 
-/** The parsed header of a QPM texture. */
-struct QpmHeader {
-    uint32_t width = 0;
-    uint32_t height = 0;
-    uint32_t levels = 1;
-    uint32_t colors = 0;
-    size_t pixel_offset = 0;
-};
-
 /** Appends a little endian 16 bit value. */
 void append_u16_le(std::vector<uint8_t> &out, uint16_t v) {
     out.push_back(static_cast<uint8_t>(v & kByteMask));
@@ -163,16 +142,6 @@ std::string hex_name(const std::string &prefix, uint32_t addr) {
     std::ostringstream nm;
     nm << prefix << std::hex << std::setfill('0') << std::setw(kHexNameDigits) << addr;
     return nm.str();
-}
-
-/** The number of bits that the value needs, zero for zero. */
-unsigned bit_length_u32(uint32_t x) {
-    unsigned n = 0;
-    while (x > 0) {
-        x >>= 1;
-        ++n;
-    }
-    return n;
 }
 
 /** Encodes strings as a count followed by a length and the bytes of each string. */
@@ -429,113 +398,6 @@ std::vector<UiRecord> extract_program_assets(const std::vector<uint8_t> &elf_byt
     return out;
 }
 
-/** Reads the three header lines of a QPM texture and moves the position past them. */
-std::array<std::string, kQpmLineCount> read_qpm_lines(std::span<const uint8_t> data, size_t &pos) {
-    size_t scan_limit = std::min<size_t>(data.size(), kQpmScanBytes);
-    std::array<std::string, kQpmLineCount> lines;
-    for (std::string &line : lines) {
-        size_t nl = pos;
-        while (nl < scan_limit && data[nl] != '\n') {
-            ++nl;
-        }
-        if (nl >= scan_limit) {
-            throw std::runtime_error("Truncated QPM header");
-        }
-        line.assign(reinterpret_cast<const char *>(&data[pos]), nl - pos);
-        pos = nl + 1;
-    }
-    return lines;
-}
-
-/** True when the text is one to the given count of decimal digits. */
-bool only_decimal(const std::string &s, size_t max_len) {
-    return !s.empty() && s.size() <= max_len &&
-           std::all_of(s.begin(), s.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
-}
-
-/** Reads the width and height of the dimensions line. Throws on any other shape. */
-void parse_qpm_dimensions(const std::string &line, QpmHeader &header) {
-    std::istringstream ds(line);
-    std::string w_str, h_str, extra;
-    if (!(ds >> w_str >> h_str) || (ds >> extra)) {
-        throw std::runtime_error(kBadQpmHeader);
-    }
-    if (!only_decimal(w_str, kQpmDimensionDigits) || !only_decimal(h_str, kQpmDimensionDigits)) {
-        throw std::runtime_error(kBadQpmHeader);
-    }
-    header.width = static_cast<uint32_t>(std::stoul(w_str));
-    header.height = static_cast<uint32_t>(std::stoul(h_str));
-    const bool bad_width = header.width == 0 || header.width > kQpmMaxDimension;
-    const bool bad_height = header.height == 0 || header.height > kQpmMaxDimension;
-    if (bad_width || bad_height) {
-        throw std::runtime_error("QPM dimensions exceed archive limits");
-    }
-}
-
-/** Splits the options line at its blanks. */
-std::vector<std::string> split_words(const std::string &line) {
-    std::istringstream ls(line);
-    std::vector<std::string> words;
-    std::string tok;
-    while (ls >> tok) {
-        words.push_back(tok);
-    }
-    return words;
-}
-
-/** Reads the level and color counts from the options line of a texture of the given type. */
-void parse_qpm_options(const std::string &magic, const std::vector<std::string> &opts,
-                       QpmHeader &header) {
-    if (magic == "Q6") {
-        if (opts.size() != 1 || opts[0] != kHeaderTerminator) {
-            throw std::runtime_error("Invalid Q6 header");
-        }
-        return;
-    }
-    size_t want_len = (magic == "M8") ? kQpmMippedOptions : kQpmIndexedOptions;
-    const bool malformed =
-        opts.size() != want_len || opts[0] != kHeaderTerminator || opts[1] != "v";
-    if (malformed || opts[2] != std::to_string(kQpmPaletteColors)) {
-        throw std::runtime_error("Invalid indexed QPM header");
-    }
-    header.colors = kQpmPaletteColors;
-    if (magic != "M8") {
-        return;
-    }
-    if (!only_decimal(opts[kQpmLevelOption], kQpmLevelDigits)) {
-        throw std::runtime_error("Invalid M8 level count");
-    }
-    header.levels = static_cast<uint32_t>(std::stoul(opts[kQpmLevelOption]));
-}
-
-/** Parses and checks the three header lines of a QPM texture. */
-QpmHeader parse_qpm_header(std::span<const uint8_t> data) {
-    QpmHeader header;
-    const auto lines = read_qpm_lines(data, header.pixel_offset);
-    const std::string &magic = lines[0];
-    if (magic != "Q8" && magic != "M8" && magic != "Q6") {
-        throw std::runtime_error(kBadQpmHeader);
-    }
-    parse_qpm_dimensions(lines[1], header);
-    parse_qpm_options(magic, split_words(lines[2]), header);
-    if (header.levels == 0 ||
-        header.levels > bit_length_u32(std::min(header.width, header.height))) {
-        throw std::runtime_error("QPM mip levels exceed the image");
-    }
-    return header;
-}
-
-/** The byte count of the palette and every mip level that the header promises. */
-size_t qpm_expected_bytes(const QpmHeader &header) {
-    size_t expected = static_cast<size_t>(kQpmPaletteEntryBytes) * header.colors;
-    const uint32_t pixel_bytes = header.colors ? 1u : kQpmDirectPixelBytes;
-    for (uint32_t i = 0; i < header.levels; ++i) {
-        expected += static_cast<size_t>(header.width >> i) *
-                    static_cast<size_t>(header.height >> i) * pixel_bytes;
-    }
-    return expected;
-}
-
 /** Reads and decodes the texture of one pack entry. Names the entry in any failure. */
 std::vector<uint8_t> read_pack_texture(const PackReader &read, const p4ck::Entry &entry) {
     try {
@@ -689,18 +551,15 @@ void check_output_path(const fs::path &disc_path, const fs::path &output_path) {
 } // namespace
 
 std::vector<uint8_t> decode_qpm_texture(std::span<const uint8_t> data) {
-    const QpmHeader header = parse_qpm_header(data);
-    if (data.size() - header.pixel_offset != qpm_expected_bytes(header)) {
-        throw std::runtime_error("QPM pixel or CLUT length differs from header");
-    }
+    const qpm::Texture texture = qpm::parse(data);
     std::vector<uint8_t> out;
-    out.reserve(kQpmOutputHeaderBytes + data.size() - header.pixel_offset);
-    append_u32_le(out, header.width);
-    append_u32_le(out, header.height);
-    append_u32_le(out, header.levels);
-    append_u32_le(out, header.colors);
-    out.insert(out.end(), data.begin() + static_cast<std::ptrdiff_t>(header.pixel_offset),
-               data.end());
+    out.reserve(kQpmOutputHeaderBytes + texture.palette.size() + texture.pixels.size());
+    append_u32_le(out, texture.width);
+    append_u32_le(out, texture.height);
+    append_u32_le(out, texture.levels);
+    append_u32_le(out, texture.colors);
+    append_bytes(out, texture.palette);
+    append_bytes(out, texture.pixels);
     return out;
 }
 
