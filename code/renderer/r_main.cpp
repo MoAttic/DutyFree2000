@@ -764,6 +764,27 @@ void use_engine(std::shared_ptr<Engine> engine) {
     session().engine = std::move(engine);
 }
 
+namespace {
+/** Keeps where the waves of the wallpaper stand, and how long the backdrop still stays for it. */
+void note_wallpaper(Session &s) {
+    if (const auto at = s.host.menu_wallpaper ? s.host.menu_wallpaper() : std::nullopt) {
+        s.wallpaper_at = *at;
+        s.wallpaper_fields = kWallpaperHoldFields;
+    } else if (s.wallpaper_fields > 0) {
+        --s.wallpaper_fields;
+    }
+}
+
+/** Tells the player once that Auto has no refresh rate to go by. */
+void tell_no_cap(Session &s, const TsOptions &options, uint32_t display_mhz) {
+    if (!s.told_no_cap && s.engine && !frame_cap_mhz(options, display_mhz)) {
+        s.told_no_cap = true;
+        s.engine->print("The display reports no refresh rate, so Auto shows each game frame once. "
+                        "Set Frame Limit to a number for more.");
+    }
+}
+} // namespace
+
 /** Shows a frame: the one loop of every host. It opens the display, opens or runs the menu, holds
  *  the frame cap and presents. It runs inside a tick, so it never pumps the input of the game. */
 void present(Frame frame) {
@@ -774,12 +795,7 @@ void present(Frame frame) {
     if (!host_display_open(s)) {
         open_session(s, frame);
     }
-    if (const auto at = s.host.menu_wallpaper ? s.host.menu_wallpaper() : std::nullopt) {
-        s.wallpaper_at = *at;
-        s.wallpaper_fields = kWallpaperHoldFields;
-    } else if (s.wallpaper_fields > 0) {
-        --s.wallpaper_fields;
-    }
+    note_wallpaper(s);
     const auto current = menu_context(s);
     auto back = s.menu && s.host.options_page ? s.host.options_page(current) : ReturnToParent{};
     if (back) {
@@ -795,11 +811,7 @@ void present(Frame frame) {
         return;
     }
     const uint32_t display_mhz = sys::display_refresh_mhz();
-    if (!s.told_no_cap && s.engine && !frame_cap_mhz(options, display_mhz)) {
-        s.told_no_cap = true;
-        s.engine->print("The display reports no refresh rate, so Auto shows each game frame once. "
-                        "Set Frame Limit to a number for more.");
-    }
+    tell_no_cap(s, options, display_mhz);
     if (!s.pacer.due(sys::monotonic_ns(), options, display_mhz)) {
         return;
     }
