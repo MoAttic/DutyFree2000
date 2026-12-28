@@ -22,6 +22,8 @@ constexpr const char *kNoScene = "No lighting data for this level";
 constexpr const char *kNoBakeAnywhere = "No level has baked lighting yet";
 constexpr const char *kNoSceneAnywhere = "No level has lighting data yet";
 constexpr const char *kNoAlbedo = "No textures for this level yet";
+constexpr const char *kNoLamp = "The lamps of this level give no light";
+constexpr const char *kNoLampAnywhere = "No level has a lamp that gives light";
 /** The levels that can have lighting data are numbered below the menus of the guest. */
 constexpr uint32_t kLevelNumbers = 100;
 
@@ -134,6 +136,15 @@ std::string load_albedo(const std::string &file, LightLevel &level) {
     }
     return {};
 }
+
+/** Tells whether any lamp of a scene sends out light. A scene of dark lamps would draw its rooms
+ *  black, and the lamps of a retail disc carry no intensity. */
+bool gives_light(const MoTechLightScene &scene) {
+    const std::span lamps{scene.lights, scene.light_count};
+    return std::any_of(lamps.begin(), lamps.end(), [](const MoTechLightSceneLight &lamp) {
+        return (lamp.light.flags & MOTECH_LIGHT_DISABLED) == 0 && lamp.light.intensity > 0;
+    });
+}
 } // namespace
 
 bool light_is_live(const MoTechLightSceneLight &entry, const LightChoice &choice) {
@@ -151,7 +162,10 @@ std::string missing_lighting(const LightLevel &level, const LightChoice &choice)
     if (!level.scene) {
         return kNoScene;
     }
-    return level.albedo.empty() ? std::string(kNoAlbedo) : std::string();
+    if (level.albedo.empty()) {
+        return kNoAlbedo;
+    }
+    return gives_light(*level.scene) ? std::string() : std::string(kNoLamp);
 }
 
 std::string load_light_level(uint32_t number, const LightFiles &files, LightLevel &out) {
@@ -195,6 +209,7 @@ std::string level_refusal(uint32_t number, const LightChoice &choice, const Ligh
  *  data of a level is named over data that is only missing. */
 std::string folder_refusal(const LightChoice &choice, const LightFiles &files) {
     std::string broken;
+    bool dark = false;
     for (uint32_t number = 0; number < kLevelNumbers; ++number) {
         // The bake is asked for first, so a folder without one is not read through.
         if (needs_bake(choice) && !files(level_name(number) + ".light_bake.bin")) {
@@ -202,15 +217,20 @@ std::string folder_refusal(const LightChoice &choice, const LightFiles &files) {
         }
         LightLevel loaded;
         const auto error = load_light_level(number, files, loaded);
-        if (error.empty() && missing_lighting(loaded, choice).empty()) {
+        const auto missing = error.empty() ? missing_lighting(loaded, choice) : std::string();
+        if (error.empty() && missing.empty()) {
             return {};
         }
+        dark = dark || missing == kNoLamp;
         if (broken.empty()) {
             broken = error;
         }
     }
     if (!broken.empty()) {
         return broken;
+    }
+    if (dark) {
+        return kNoLampAnywhere;
     }
     return needs_bake(choice) ? kNoBakeAnywhere : kNoSceneAnywhere;
 }

@@ -47,9 +47,9 @@ const MoTechLightVertex kFloor[] = {{{0, 0, 0}, {0, 1, 0}, {0, 0}, {0, 0}},
 const uint32_t kTriangle[] = {0, 1, 2};
 const MoTechLightSurface kSurface{1, 0, 0, MOTECH_SURFACE_DEFAULT, 3, 3, kFloor, kTriangle};
 
-/** A scene of one floor with a static lamp and the lamp of a live room. */
-std::string scene_bytes() {
-    const MoTechLightSceneLight lights[] = {{lamp(), 0}, {lamp(), kLiveRoom}};
+/** A scene of one floor with a static lamp and the lamp of a live room, both of `first`. */
+std::string scene_bytes(const MoTechLight &first = lamp()) {
+    const MoTechLightSceneLight lights[] = {{first, 0}, {first, kLiveRoom}};
     const MoTechLightScene scene{&kSurface, lights, 1, 2};
     size_t size = 0;
     CHECK(motech_light_scene_write(&scene, MOTECH_LIGHT_FILE_BINARY, nullptr, 0, &size) ==
@@ -158,6 +158,23 @@ void menu_asks_the_folder() {
     CHECK(menu_refusal(kBaked, broken).empty());
 }
 
+/** A retail disc gives its lamps no intensity, and its rooms would be drawn black. */
+void dark_lamps_are_refused() {
+    MoTechLight dark = lamp();
+    dark.intensity = 0;
+    Files files = lit_files();
+    files["levels/level7.light_scene.bin"] = scene_bytes(dark);
+    CHECK(refusal(kBaked, files) == "The lamps of this level give no light");
+    CHECK(refusal(kDynamic, files) == "The lamps of this level give no light");
+    CHECK(menu_refusal(kBaked, files) == "No level has a lamp that gives light");
+    CHECK(menu_refusal(kDynamic, files) == "No level has a lamp that gives light");
+    // One level with a lamp that shines is enough for the menu.
+    files["levels/level9.light_scene.bin"] = scene_bytes();
+    files["levels/level9.light_bake.bin"] = bake_bytes();
+    files["levels/level9.albedo.bin"] = albedo_bytes();
+    CHECK(menu_refusal(kBaked, files).empty() && menu_refusal(kDynamic, files).empty());
+}
+
 bool near(MoTechVec3 a, MoTechVec3 b) {
     return std::fabs(a.x - b.x) < 0.01f && std::fabs(a.y - b.y) < 0.01f &&
            std::fabs(a.z - b.z) < 0.01f;
@@ -240,6 +257,7 @@ int main() {
     authentic_fallback();
     missing_data_is_refused();
     menu_asks_the_folder();
+    dark_lamps_are_refused();
     lightmap_is_sampled();
     room_lights_compose();
     shadows_switch();
