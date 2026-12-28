@@ -19,8 +19,8 @@ constexpr uint32_t kViews = 4;
 constexpr uint32_t kRoomLightStride = 28, kRoomLightCur = 24;
 /** The shifts of the colour channels of that result, and the value of a full channel. */
 constexpr uint32_t kRedShift = 24, kGreenShift = 16, kBlueShift = 8, kChannelMax = 255;
-/** The side of a matrix and its cells. */
-constexpr int kSide = 4, kCells = kSide * kSide;
+/** The side of a matrix, and the columns that hold the clip depth and the clip w. */
+constexpr int kSide = 4, kDepthColumn = 2, kWColumn = 3;
 /** The cells of a projection that hold its depth scale and depth offset. */
 constexpr int kDepthScale = 10, kDepthOffset = 14;
 /** The share that takes a clip depth of -w to w over to 0 to w. */
@@ -51,13 +51,13 @@ bool planes_of(const float *projection, GameRoomShot &shot) {
 }
 
 /** Copies the combined matrix of the guest with its clip depth moved from -w..w to 0..w. */
-void native_clip(const float *combined, float (&out)[kCells]) {
-    for (int cell = 0; cell < kCells; ++cell) {
+void native_clip(const float *combined, float (&out)[kGameMatrixCells]) {
+    for (int cell = 0; cell < kGameMatrixCells; ++cell) {
         out[cell] = combined[cell];
     }
     for (int row = 0; row < kSide; ++row) {
-        float &depth = out[row * kSide + 2];
-        depth = (depth + out[row * kSide + 3]) * kHalf;
+        float &depth = out[row * kSide + kDepthColumn];
+        depth = (depth + out[row * kSide + kWColumn]) * kHalf;
     }
 }
 } // namespace
@@ -93,8 +93,8 @@ bool Call::shotCamera(GameRoomShot &shot) const {
     if (!projection || !combined || shot.player >= kViews) {
         return false;
     }
-    native_clip(memory<float>(combined, kCells), shot.view_projection);
-    return planes_of(memory<float>(projection, kCells), shot);
+    native_clip(memory<float>(combined, kGameMatrixCells), shot.view_projection);
+    return planes_of(memory<float>(projection, kGameMatrixCells), shot);
 }
 
 /** Fills the rooms that bgGfx draws for the player of a shot, and the light of every room. */

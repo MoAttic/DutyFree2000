@@ -73,17 +73,21 @@ struct GameCorpseTable {
 };
 /** The corpse table of the active version. */
 GameCorpseTable game_corpse_table();
+/** The red, green and blue channels of a guest colour. */
+inline constexpr int kGameColourChannels = 3;
+/** The cells of a guest matrix of four rows and four columns. */
+inline constexpr int kGameMatrixCells = 16;
 /** The share of each colour channel that the animated light of a room leaves this frame. */
 struct GameRoomLight {
     uint32_t room = 0;
-    float scale[3] = {1, 1, 1};
+    float scale[kGameColourChannels] = {1, 1, 1};
 };
 /** What the view of one player shows in this tick. */
 struct GameRoomShot {
     uint32_t player = 0, level = 0; /**< The level is the number of its background file. */
     /** Row major for row vectors, clip = [x y z 1] * m, with depth 0 at the near plane and w at
      *  the far plane, as a MoTech clip space draw takes it. */
-    float view_projection[16] = {};
+    float view_projection[kGameMatrixCells] = {};
     float near_plane = 0, far_plane = 0;
     std::vector<uint32_t> rooms;       /**< The rooms the guest draws for this view. */
     std::vector<GameRoomLight> lights; /**< Every room of the level, empty without room lights. */
