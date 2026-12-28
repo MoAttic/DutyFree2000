@@ -109,7 +109,7 @@ static int test_main() {
         // The counter becomes quads of the overlay.
         registry_clear();
         NativeQuadSink sink({320, 240});
-        MenuRenderer{sink}.fps_hud({320, 240}, 60);
+        MenuRenderer{sink}.fps_hud({320, 240}, 60, 0.0f);
         const auto ids = sink.submit();
         assert(!ids.empty());
         const auto overlay = overlay_frame(ids, {320, 240});

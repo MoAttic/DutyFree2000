@@ -328,14 +328,14 @@ void menu_and_hud_fit() {
         MenuRenderer{page}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);
         CHECK(page.quads > 0 && page.within(out));
         Bounds hud;
-        MenuRenderer{hud}.fps_hud(out, 2000);
+        MenuRenderer{hud}.fps_hud(out, 2000, 0.0f);
         CHECK(hud.quads > 0 && hud.within(out));
     }
     for (const sys::Size out : kDegenerate) {
         const auto layout = menu_layout(false, 0, out.w, out.h, false);
         CHECK(std::isfinite(layout.view.scale));
         Bounds drawn;
-        MenuRenderer{drawn}.fps_hud(out, 2000);
+        MenuRenderer{drawn}.fps_hud(out, 2000, 0.0f);
         // No host hands the menu an output without an area: it lays out nothing and is not drawn.
         if (out.w > 0 && out.h > 0) {
             MenuRenderer{drawn}.draw(menu, layout, MOTECH_PROMPT_KEYBOARD, std::nullopt);

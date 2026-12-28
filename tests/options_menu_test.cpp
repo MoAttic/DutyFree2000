@@ -266,11 +266,11 @@ static void questions_default_to_no() {
         menu.step(OptionsKey::Confirm);
         assert(menu.take_quit() && !menu.take_quit());
         enter(menu, 0);
-        enter(menu, 14);
+        enter(menu, 17);
         assert(menu.box() == OptionsBox::Reset && menu.question() == "Reset to PS2 fidelity?");
         menu.step(OptionsKey::Back);
         assert(settings.requests == 0 && settings.shown(5) == "95");
-        enter(menu, 14);
+        enter(menu, 17);
         enter(menu, 1);
         assert(!menu.boxed() && settings.shown(5) == "100");
         assert(settings.value.render_scale == dfs::sys::kRenderScaleNativePercent);

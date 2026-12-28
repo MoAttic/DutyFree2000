@@ -163,12 +163,12 @@ static void fps_counter_emits_native_quads() {
     registry_clear();
     const sys::Size view{320, 240};
     Recorder recorded;
-    MenuRenderer{recorded}.fps_hud(view, 60);
+    MenuRenderer{recorded}.fps_hud(view, 60, 0.0f);
     // "60 FPS" has five visible glyphs, drawn in an outline of four offsets, a shadow and the face.
     assert(recorded.events.size() == 30);
 
     NativeQuadSink sink(view);
-    MenuRenderer{sink}.fps_hud(view, 60);
+    MenuRenderer{sink}.fps_hud(view, 60, 0.0f);
     assert(sink.quad_count() == 30);
     const auto ids = sink.submit();
     assert(ids.size() == 1 && sink.quad_count() == 0);
@@ -201,9 +201,9 @@ static void odd_views_and_rates() {
     for (int i = 0; i < 3; ++i) {
         const sys::Size view = views[i];
         Recorder recorded;
-        MenuRenderer{recorded}.fps_hud(view, rates[i]);
+        MenuRenderer{recorded}.fps_hud(view, rates[i], 0.0f);
         NativeQuadSink sink(view);
-        MenuRenderer{sink}.fps_hud(view, rates[i]);
+        MenuRenderer{sink}.fps_hud(view, rates[i], 0.0f);
         assert(sink.quad_count() == recorded.events.size());
         const auto ids = sink.submit();
         if (recorded.events.empty()) {
@@ -225,7 +225,7 @@ static void font_registers_once() {
     std::vector<uint64_t> ids;
     for (const sys::Size view : {sys::Size{320, 240}, {640, 480}, {419, 1999}}) {
         NativeQuadSink sink(view);
-        MenuRenderer{sink}.fps_hud(view, 144);
+        MenuRenderer{sink}.fps_hud(view, 144, 0.0f);
         const auto drawn = sink.submit();
         ids.insert(ids.end(), drawn.begin(), drawn.end());
     }
@@ -238,7 +238,7 @@ static void font_registers_once() {
     // After a clear no handle from before is kept alive by the cache.
     registry_clear();
     NativeQuadSink again({320, 240});
-    MenuRenderer{again}.fps_hud({320, 240}, 60);
+    MenuRenderer{again}.fps_hud({320, 240}, 60, 0.0f);
     const auto e = again.submit();
     assert(!e.empty() && texture_count() == 1 && material(draw(e[0])->material)->texture == 0);
     registry_clear();
@@ -249,7 +249,7 @@ static void font_registers_once() {
 static void hud_scales_with_the_output() {
     for (const sys::Size view : {sys::Size{20000, 10984}, {1337, 777}, {419, 1999}, {640, 480}}) {
         Recorder recorded;
-        MenuRenderer{recorded}.fps_hud(view, 37);
+        MenuRenderer{recorded}.fps_hud(view, 37, 0.0f);
         const float unit = float(std::min(view.w, view.h));
         const MoTechRect safe{view.w * 0.025f - unit / 100, view.h * 0.025f - unit / 100,
                               view.w * 0.95f + unit / 50, view.h * 0.95f + unit / 50};
@@ -270,7 +270,7 @@ static void hud_is_sharp() {
     registry_clear();
     const sys::Size view{1337, 777};
     NativeQuadSink sink(view);
-    MenuRenderer{sink}.fps_hud(view, 984);
+    MenuRenderer{sink}.fps_hud(view, 984, 0.0f);
     const sys::OverlayFrame hud = overlay_frame(sink.submit(), view);
     const std::vector<uint32_t> canvas = dfs::test::SoftGpu().show({}, view, {}, &hud);
     const auto ink = std::count(canvas.begin(), canvas.end(), 0xffd8f0f4u);
@@ -456,7 +456,7 @@ static void gpu_overlay_submission() {
     registry_clear();
     const sys::Size view{320, 240};
     NativeQuadSink sink(view);
-    MenuRenderer{sink}.fps_hud(view, 60);
+    MenuRenderer{sink}.fps_hud(view, 60, 0.0f);
     const size_t quads = sink.quad_count();
     const auto frame = overlay_frame(sink.submit(), view);
     assert(frame.runs.size() == 1 && frame.runs[0].quads.size() == quads && frame.runs[0].key != 0);
@@ -480,7 +480,7 @@ static void overlay_is_drawn() {
     registry_clear();
     const sys::Size view{320, 240};
     NativeQuadSink sink(view);
-    MenuRenderer{sink}.fps_hud(view, 60);
+    MenuRenderer{sink}.fps_hud(view, 60, 0.0f);
     const auto frame = overlay_frame(sink.submit(), view);
     dfs::test::SoftGpu soft;
     const auto small = soft.show({}, view, {}, &frame);
