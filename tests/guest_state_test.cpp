@@ -99,7 +99,7 @@ void a_command_keeps_the_pad() {
         PadInput pad;
         pad.buttons = static_cast<uint16_t>(value * 257);
         std::fill_n(pad.axes, kStickAxisCount, static_cast<uint8_t>(value));
-        pad.look = {value * -0x01020304, value * 0x00010203};
+        pad.look = {value * -0x00708090, value * 0x00010203};
         const PadInput back = dfs::sim::pad_of(dfs::sim::command_of(pad, 1));
         assert(back.buttons == pad.buttons && back.look == pad.look &&
                std::equal(pad.axes, pad.axes + kStickAxisCount, back.axes));
