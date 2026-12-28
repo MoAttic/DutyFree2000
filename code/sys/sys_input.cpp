@@ -4,8 +4,8 @@
 #include "sys_public.h"
 #include "sys_time.h"
 #ifdef TS_WITH_SDL
-#include <algorithm>
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <stdexcept>
 #include <vector>
 
@@ -127,7 +127,8 @@ bool translate_mouse(const SDL_Event &event, Event &out) {
     using enum EventType;
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION:
-        out = {Motion, 0, 0, int(event.motion.x), int(event.motion.y), event.motion.xrel, event.motion.yrel};
+        out = {Motion,           0, 0, int(event.motion.x), int(event.motion.y), event.motion.xrel,
+               event.motion.yrel};
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
