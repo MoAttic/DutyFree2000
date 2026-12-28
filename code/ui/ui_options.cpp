@@ -36,6 +36,8 @@ static constexpr const char *kNoVibration = "Vibration is unavailable";
 static constexpr const char *kMainMenuOnly = "Change this from the main menu";
 /** The seconds a corpse lies by default. */
 static constexpr int kCorpseFadeDefault = 600;
+/** The number an endless setting keeps room for beside its arrows. */
+static constexpr int kWideNumber = 9999;
 /** A full slider, in percent. */
 static constexpr int kFull = 100;
 /** The value a setting shows while the program picks for itself. */
@@ -532,7 +534,7 @@ static std::string widest_text(const OptionsField &field) {
             widest = std::move(text);
         }
     };
-    consider(value_text(field, field.max));
+    consider(value_text(field, field.endless ? std::min(field.max, kWideNumber) : field.max));
     for (const char *choice : field.choices) {
         consider(choice);
     }

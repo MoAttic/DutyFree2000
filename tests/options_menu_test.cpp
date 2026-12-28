@@ -515,6 +515,8 @@ static void render_scale_row() {
     enter(menu, 0);
     menu.focus(2);
     assert(menu.rows()[2].label == "Render scale" && menu.rows()[2].value == "Auto");
+    // It has no highest value, and still its arrow stands clear of its label.
+    assert(menu.rows()[2].widest.size() == 4);
     menu.step(OptionsKey::Left);
     assert(menu.rows()[2].value == "Auto" && settings.requests == 0);
     for (int step = 1; step <= 40; ++step) {
