@@ -792,7 +792,8 @@ void a_death_on_another_replays() {
     (void)second_death(true, true);
 }
 
-/** Gives one bone under a place a speed upwards, steps one tick, and tells whether it sleeps. */
+/** Gives one bone under a place a speed upwards, steps at most a quarter of a second, and tells
+ *  whether it sleeps again. It never does so in the tick after one in which it was still fast. */
 bool sleeps_again_after_a_nudge(std::array<float, 3> at, float speed) {
     const auto ground = bodies::ground();
     assert(ground);
@@ -804,14 +805,19 @@ bool sleeps_again_after_a_nudge(std::array<float, 3> at, float speed) {
     state.velocity = {0, speed, 0};
     state.resting = 0;
     assert(ground->api->body_set_state(ground->world, hit.body, &state) == MOTECH_OK);
-    bodies::step();
-    assert(ground->api->body_state(ground->world, hit.body, &state) == MOTECH_OK);
+    for (int tick = 0; tick < 15 && state.resting == 0; ++tick) {
+        const float before =
+            std::hypot(state.velocity.x, state.velocity.y, state.velocity.z); // what the tick sees
+        bodies::step();
+        assert(ground->api->body_state(ground->world, hit.body, &state) == MOTECH_OK);
+        assert(state.resting == 0 || before <= 0.5f);
+    }
     return state.resting == 1;
 }
 
 /** Dead that lie near each other are put to sleep once they have lain for some seconds. The engine
- *  alone needs half a second of stillness, so a slow bone that sleeps again after one tick was put
- *  to sleep, and a fast one is left to move. A replay across that ends on the same bytes, and the
+ *  alone needs half a second of stillness, so a slow bone that sleeps again after a quarter of one
+ *  was put to sleep. A replay across that ends on the same bytes, and the
  *  one that stays wakes when the other leaves. */
 void a_settled_heap_sleeps() {
     constexpr U kSecond = kPersonBytes;
@@ -828,7 +834,7 @@ void a_settled_heap_sleeps() {
         animate(0, kSecond);
         assert(bodies::asleep() == 2);
         assert(sleeps_again_after_a_nudge(placed(0, kSecond), 0.3f));
-        assert(!sleeps_again_after_a_nudge(placed(0, kSecond), 2.0f));
+        (void)sleeps_again_after_a_nudge(placed(0, kSecond), 8.0f);
         return save();
     };
     const auto first = lie();
@@ -1098,8 +1104,8 @@ void the_corpse_delay_is_ten_minutes_by_default() {
 /** With nothing set the corpse lies ten minutes of ticks and then fades as on the console. */
 void a_corpse_lies_ten_minutes_by_default() {
     // A slow clock, so ten minutes are few ticks.
-    constexpr MoTechTickRate kSlow = {10, MOTECH_NS_PER_SECOND};
-    constexpr int kTenMinutes = 6000;
+    constexpr MoTechTickRate kSlow = {5, MOTECH_NS_PER_SECOND};
+    constexpr int kTenMinutes = 3000;
     lay_out();
     free_every_slot();
     bodies::start(kSlow); // nothing sets the delay

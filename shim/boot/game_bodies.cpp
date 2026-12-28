@@ -64,8 +64,10 @@ constexpr size_t kWorldStateBytes = kWorldStateMebibytes << guest::kMebibyteShif
 constexpr uint32_t kMostThreads = 4;
 /** A cluster of dead ragdolls is put to sleep when each has lain this long, in seconds, with no bone
  * faster than this, in meters a second. Two ragdolls whose roots lie this near, in meters, may
- * touch and belong to one cluster. */
+ * touch and belong to one cluster. Each ragdoll that has lain long enough asks for this again after
+ * this many seconds, since a look at every bone in every tick costs as much as the sleep saves. */
 constexpr float kSettleSeconds = 3.0f, kSettleSpeed = 0.5f, kClusterReach = 4.0f;
+constexpr float kSettleAgain = 0.25f;
 /** The collision bits of the limbs. A limb touches the level and the limbs of other ragdolls. The
  * engine keeps the bones of one ragdoll apart. */
 constexpr uint16_t kLimbGroup = 1u << 1;
@@ -153,7 +155,7 @@ struct Level {
 struct Bodies {
     MoTechPhysicsWorld *world = nullptr;
     MoTechTickRate rate{};
-    uint32_t settle = 0; // the ticks of kSettleSeconds
+    uint32_t settle = 0, again = 0; // the ticks of kSettleSeconds and kSettleAgain
     bool listening = false;
     std::vector<Track> tracks;
     std::vector<Body> list;
@@ -1126,9 +1128,17 @@ void settle_cluster(const std::vector<size_t> &names, size_t name) {
  * heap only as a whole and only when all of its bones are still together, which among hundreds of
  * bones one twitch or another never lets happen. */
 void settle() {
-    std::vector<MoTechVec3> roots;
+    bool due = false;
     for (Body &body : g_bodies.list) {
         body.lain = lies(body) ? body.lain + 1 : 0;
+        const bool asks = body.lain >= g_bodies.settle && body.lain % g_bodies.again == 0;
+        due = due || asks;
+    }
+    if (!due) {
+        return;
+    }
+    std::vector<MoTechVec3> roots;
+    for (const Body &body : g_bodies.list) {
         roots.push_back(limbs_of(body)[0].position);
     }
     const std::vector<size_t> names = clusters(roots);
@@ -1204,7 +1214,8 @@ void open(MoTechTickRate rate) {
     config.gravity = {0, kGravity, 0};
     config.max_bodies = kWorldBodies;
     config.max_ragdolls = kMaxBodies;
-    config.threads = std::clamp(std::thread::hardware_concurrency(), 1u, kMostThreads);    config.max_speed = kMaxSpeed;
+    config.threads = std::clamp(std::thread::hardware_concurrency(), 1u, kMostThreads);
+    config.max_speed = kMaxSpeed;
     config.max_spin = kMaxSpin;
     config.max_kick = kMaxKick;
     config.rest_speed = kRestSpeed;
@@ -1215,6 +1226,8 @@ void open(MoTechTickRate rate) {
             "Cannot open the world");
     g_bodies.rate = rate;
     require(motech_physics_seconds_to_ticks(rate, kSettleSeconds, &g_bodies.settle),
+            "Cannot time the rest of the dead");
+    require(motech_physics_seconds_to_ticks(rate, kSettleAgain, &g_bodies.again),
             "Cannot time the rest of the dead");
 }
 
