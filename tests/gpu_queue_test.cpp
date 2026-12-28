@@ -192,7 +192,7 @@ void queue_run(uint32_t name, bool joined) {
         const float red = float(i) / 8.0f;
         for (const auto &[x, y] : {std::pair{a, a}, std::pair{b, a}, std::pair{a, b},
                                    std::pair{b, a}, std::pair{b, b}, std::pair{a, b}}) {
-            vertices.push_back({x, y, z, 1, 0, 0, 1, red, 1 - red, 0.5f, 0.5f, 1});
+            vertices.push_back({x, y, z, 1, 0, 0, 1, red, 1 - red, 0.5f, 0.5f, 1, 0, 0});
         }
     }
     MoTechGpuPipeline p{};
