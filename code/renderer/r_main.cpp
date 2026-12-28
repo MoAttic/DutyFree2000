@@ -706,7 +706,7 @@ bool rooms_take() {
     return taken;
 }
 
-void rooms_view(const float (&view_projection)[16], std::span<const RoomColor> colors) {
+void rooms_view(const float (&view_projection)[sys::kMatrixFloats], std::span<const RoomColor> colors) {
     std::vector<RoomScale> rooms;
     rooms.reserve(colors.size());
     for (const RoomColor &color : colors) {

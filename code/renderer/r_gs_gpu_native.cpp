@@ -216,6 +216,16 @@ DepthMap depth_map(const std::optional<GuestDepth> &guest, int zpsm) {
     return {1.0f - guest->near_z / largest, guest->span / largest};
 }
 
+/** The span map of a mesh in a target of a size. The guest draws the other field half a row
+ *  higher, so a mesh is raised with it unless the guest draws are moved back down to share rows. */
+SpanMap field_map(const GsTarget &gt, float target_w, float target_h, bool lowered) {
+    SpanMap map = span_map(gt, target_w, target_h);
+    if (gt.half_row && !lowered) {
+        map.by += 1.0f / target_h;
+    }
+    return map;
+}
+
 /** How a clipped polygon becomes triangles: the culling, the span map, the depth map and the color
  *  units. */
 struct PolygonFrame {
@@ -331,14 +341,8 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const MeshDraw &m
     const MaterialDef &material = job.material;
     float matrix[kMatrixCells];
     multiply(md.model, md.view_projection, matrix);
-    const float target_h = float(rec.rows);
-    SpanMap map = span_map(gt, float(rec.key.width) * float(kPixelsPerFbw), target_h);
-    // The guest draws the other field half a row higher. Where its draws are moved back down to
-    // share rows, a native draw already lands there.
-    const bool lifted = fields_ && scale_.above(kWovenScale);
-    if (gt.half_row && !lifted) {
-        map.by += 1.0f / target_h;
-    }
+    const SpanMap map = field_map(gt, float(rec.key.width) * float(kPixelsPerFbw), float(rec.rows),
+                                  fields_ && scale_.above(kWovenScale));
     const PolygonFrame frame{md.cull, map, depth_map(md.guest_depth, gt.zpsm),
                              units_for(job.samplers.texture.has_value(), material.blend)};
     const size_t count =

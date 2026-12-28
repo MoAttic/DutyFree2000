@@ -17,7 +17,8 @@ constexpr uint32_t kNoImage = UINT32_MAX;
 /** The guest stores Z = 32768 - 32767 * z / w for z / w from -1 to 1 (windowGfx of window.c). Over
  *  a clip depth of 0 to w that is 65535 - 65534 * z / w. One step farther, so that a decal that the
  *  guest lays on a wall still passes its depth test against it. */
-constexpr GuestDepth kGuestDepth{65534.0f, 65534.0f};
+constexpr float kNearDepthUnits = 65534.0f, kDepthSpanUnits = 65534.0f;
+constexpr GuestDepth kGuestDepth{kNearDepthUnits, kDepthSpanUnits};
 
 /** The byte of a linear value, cut at what a target holds. */
 uint32_t byte_of(float value) {
@@ -112,6 +113,53 @@ bool gather(const LightLevel &level, const MoTechLightSurface &source,
         mesh.indices.push_back(first + index);
     }
     return true;
+}
+
+/** Gathers every surface of a level into the meshes they are drawn as. */
+std::string gather_level(const LightLevel &level, const std::map<uint32_t, Albedo> &albedos,
+                         std::map<MeshKey, Gathered> &meshes) {
+    for (const auto &surface : std::span{level.scene->surfaces, level.scene->surface_count}) {
+        const bool textured = surface.material != df::level::kNoMaterial;
+        if (textured && !albedos.contains(surface.material)) {
+            return "The textures of this level do not match it";
+        }
+        if (!gather(level, surface, meshes)) {
+            return "A surface of room " + std::to_string(surface.room) + " cannot be drawn";
+        }
+    }
+    return {};
+}
+
+/** Registers the lightmaps of the bake of a level, none without a bake. */
+std::vector<TextureHandle> register_lightmaps(const LightLevel &level) {
+    std::vector<TextureHandle> lightmaps;
+    if (level.bake) {
+        for (const auto &image : std::span{level.bake->images, level.bake->image_count}) {
+            lightmaps.push_back(register_lightmap(image));
+        }
+    }
+    return lightmaps;
+}
+
+/** Registers one gathered mesh with its materials and appends it, its lights not yet worked out.
+ *  False when the registry refuses any part of it. */
+bool add_mesh(const MeshKey &key, const Gathered &vertices,
+              const std::map<uint32_t, Albedo> &albedos,
+              const std::vector<TextureHandle> &lightmaps, RoomWorld &world) {
+    const auto &[room, pass, material, image] = key;
+    const Albedo albedo = material == df::level::kNoMaterial ? Albedo{} : albedos.at(material);
+    const Blend blend = pass == kOpaquePass ? Blend::Opaque : Blend::Alpha;
+    RoomMesh mesh{room, pass, register_mesh(vertices.vertices, vertices.indices)};
+    mesh.albedo = room_material(albedo, blend, pass, kNoTexture);
+    mesh.added = room_material(albedo, Blend::Add, pass, kNoTexture);
+    if (image != kNoImage) {
+        mesh.lit = room_material(albedo, blend, pass, lightmaps[image]);
+    }
+    const bool plain =
+        mesh.mesh != kNoMesh && mesh.albedo != kNoMaterial && mesh.added != kNoMaterial;
+    const bool lit = image == kNoImage || mesh.lit != kNoMaterial;
+    world.meshes.push_back(std::move(mesh));
+    return plain && lit;
 }
 
 /** Adds what one light sends back from each vertex of a mesh. */
@@ -215,45 +263,21 @@ std::string build_room_world(const LightLevel &level, RoomWorld &out) {
     if (!level.scene) {
         return "No lighting data for this level";
     }
-    std::vector<TextureHandle> lightmaps;
-    if (level.bake) {
-        for (const auto &image : std::span{level.bake->images, level.bake->image_count}) {
-            lightmaps.push_back(register_lightmap(image));
-        }
-    }
     std::map<uint32_t, Albedo> albedos;
     for (const auto &texture : level.albedo) {
         albedos[texture.material] = {register_albedo(texture), texture.flags};
     }
     std::map<MeshKey, Gathered> gathered;
-    for (const auto &surface : std::span{level.scene->surfaces, level.scene->surface_count}) {
-        const bool plain = surface.material == df::level::kNoMaterial;
-        if (!plain && !albedos.contains(surface.material)) {
-            return "The textures of this level do not match it";
-        }
-        if (!gather(level, surface, gathered)) {
-            return "A surface of room " + std::to_string(surface.room) + " cannot be drawn";
-        }
+    if (auto error = gather_level(level, albedos, gathered); !error.empty()) {
+        return error;
     }
+    const std::vector<TextureHandle> lightmaps = register_lightmaps(level);
     RoomWorld world;
     for (const auto &[key, vertices] : gathered) {
-        const auto &[room, pass, material, image] = key;
-        const Albedo albedo = material == df::level::kNoMaterial ? Albedo{} : albedos.at(material);
-        const Blend blend = pass == kOpaquePass ? Blend::Opaque : Blend::Alpha;
-        RoomMesh mesh{room, pass, register_mesh(vertices.vertices, vertices.indices)};
-        mesh.albedo = room_material(albedo, blend, pass, kNoTexture);
-        mesh.added = room_material(albedo, Blend::Add, pass, kNoTexture);
-        if (image != kNoImage) {
-            mesh.lit = room_material(albedo, blend, pass, lightmaps[image]);
+        if (!add_mesh(key, vertices, albedos, lightmaps, world)) {
+            return "A surface of room " + std::to_string(std::get<0>(key)) + " cannot be drawn";
         }
-        const bool drawable = mesh.mesh != kNoMesh && mesh.albedo != kNoMaterial &&
-                              mesh.added != kNoMaterial &&
-                              (image == kNoImage || mesh.lit != kNoMaterial);
-        if (!drawable) {
-            return "A surface of room " + std::to_string(room) + " cannot be drawn";
-        }
-        light_mesh(*level.scene, vertices, mesh);
-        world.meshes.push_back(std::move(mesh));
+        light_mesh(*level.scene, vertices, world.meshes.back());
     }
     out = std::move(world);
     return {};
