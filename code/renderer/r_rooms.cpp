@@ -75,6 +75,12 @@ MaterialHandle room_material(const Albedo &albedo, Blend blend, uint32_t pass,
     return register_material(def);
 }
 
+/** The textures of a level: its albedos by material number and its lightmaps by image. */
+struct LevelTextures {
+    std::map<uint32_t, Albedo> albedos;
+    std::vector<TextureHandle> lightmaps;
+};
+
 /** The vertices that are being gathered into one mesh. */
 struct Gathered {
     std::vector<Vertex> vertices;
@@ -143,17 +149,16 @@ std::vector<TextureHandle> register_lightmaps(const LightLevel &level) {
 
 /** Registers one gathered mesh with its materials and appends it, its lights not yet worked out.
  *  False when the registry refuses any part of it. */
-bool add_mesh(const MeshKey &key, const Gathered &vertices,
-              const std::map<uint32_t, Albedo> &albedos,
-              const std::vector<TextureHandle> &lightmaps, RoomWorld &world) {
+bool add_mesh(const MeshKey &key, const Gathered &vertices, const LevelTextures &textures,
+              RoomWorld &world) {
     const auto &[room, pass, material, image] = key;
-    const Albedo albedo = material == df::level::kNoMaterial ? Albedo{} : albedos.at(material);
+    const Albedo albedo = material == df::level::kNoMaterial ? Albedo{} : textures.albedos.at(material);
     const Blend blend = pass == kOpaquePass ? Blend::Opaque : Blend::Alpha;
     RoomMesh mesh{room, pass, register_mesh(vertices.vertices, vertices.indices)};
     mesh.albedo = room_material(albedo, blend, pass, kNoTexture);
     mesh.added = room_material(albedo, Blend::Add, pass, kNoTexture);
     if (image != kNoImage) {
-        mesh.lit = room_material(albedo, blend, pass, lightmaps[image]);
+        mesh.lit = room_material(albedo, blend, pass, textures.lightmaps[image]);
     }
     const bool plain =
         mesh.mesh != kNoMesh && mesh.albedo != kNoMaterial && mesh.added != kNoMaterial;
@@ -263,18 +268,18 @@ std::string build_room_world(const LightLevel &level, RoomWorld &out) {
     if (!level.scene) {
         return "No lighting data for this level";
     }
-    std::map<uint32_t, Albedo> albedos;
+    LevelTextures textures;
     for (const auto &texture : level.albedo) {
-        albedos[texture.material] = {register_albedo(texture), texture.flags};
+        textures.albedos[texture.material] = {register_albedo(texture), texture.flags};
     }
     std::map<MeshKey, Gathered> gathered;
-    if (auto error = gather_level(level, albedos, gathered); !error.empty()) {
+    if (auto error = gather_level(level, textures.albedos, gathered); !error.empty()) {
         return error;
     }
-    const std::vector<TextureHandle> lightmaps = register_lightmaps(level);
+    textures.lightmaps = register_lightmaps(level);
     RoomWorld world;
     for (const auto &[key, vertices] : gathered) {
-        if (!add_mesh(key, vertices, albedos, lightmaps, world)) {
+        if (!add_mesh(key, vertices, textures, world)) {
             return "A surface of room " + std::to_string(std::get<0>(key)) + " cannot be drawn";
         }
         light_mesh(*level.scene, vertices, world.meshes.back());
