@@ -35,7 +35,7 @@ class BackdropCache {
                  Presentation placement);
 
   private:
-    Size target_{0, 0}; /**< The size of the target, zero before it exists. */
+    Size target_{0, 0};                 /**< The size of the target, zero before it exists. */
     const CloudPair *clouds_ = nullptr; /**< The layers on the device, null before the first. */
 };
 

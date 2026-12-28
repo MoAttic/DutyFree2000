@@ -47,9 +47,8 @@ dfs::sys::CloudPair read_clouds(const p4ck::Reader &read, size_t size) {
     const std::vector<p4ck::Entry> entries = p4ck::directory(read, size);
     dfs::sys::CloudPair out;
     for (size_t i = 0; i < kNames.size(); ++i) {
-        const auto found = std::find_if(entries.begin(), entries.end(), [&](const p4ck::Entry &e) {
-            return e.name == kNames[i];
-        });
+        const auto found = std::find_if(entries.begin(), entries.end(),
+                                        [&](const p4ck::Entry &e) { return e.name == kNames[i]; });
         if (found == entries.end()) {
             throw std::runtime_error(std::string("The pack holds no ") + kNames[i]);
         }

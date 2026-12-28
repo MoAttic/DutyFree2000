@@ -145,7 +145,7 @@ struct Presentation {
     bool operator==(const Presentation &) const = default;
     uint32_t oled_care = 0; /**< The MoTechOledCareMode of the show. */
     Backdrop backdrop = Backdrop::None;
-    CloudPhase clouds_at{};   /**< Where the waves of the smoke stand. */
+    CloudPhase clouds_at{};            /**< Where the waves of the smoke stand. */
     const CloudPair *clouds = nullptr; /**< The layers of the disc, or null for made smoke. */
 };
 /** What a presenter reports back after each frame: the pad as the game reads it and the window. */

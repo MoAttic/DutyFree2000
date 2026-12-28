@@ -123,9 +123,10 @@ void the_smoke_is_dark_slate() {
     int across = 0, inside = 0;
     for (int y = 0; y < smoke[0].height; ++y) {
         const size_t row = static_cast<size_t>(y) * 256;
-        across += std::abs(channel(smoke[0].texels[row], 24) - channel(smoke[0].texels[row + 255], 24));
-        inside +=
-            std::abs(channel(smoke[0].texels[row + 127], 24) - channel(smoke[0].texels[row + 128], 24));
+        across +=
+            std::abs(channel(smoke[0].texels[row], 24) - channel(smoke[0].texels[row + 255], 24));
+        inside += std::abs(channel(smoke[0].texels[row + 127], 24) -
+                           channel(smoke[0].texels[row + 128], 24));
     }
     CHECK(across < inside * 2 + 256);
 }

@@ -1,0 +1,26 @@
+{
+  "problemMatcher": [
+    {
+      "owner": "cc",
+      "pattern": [
+        {
+          "regexp": "^(?:\\.\\./)*([^\\s:][^:]*):(\\d+):(\\d+):\\s+(?:fatal\\s+)?(error):\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      ]
+    },
+    {
+      "owner": "link",
+      "pattern": [
+        {
+          "regexp": "^(.*(?:ld|ld\\.lld|CMake Error)[^:]*):\\s*(?:error:\\s*)?(.*(?:undefined|error|Error).*)$",
+          "message": 2
+        }
+      ]
+    }
+  ]
+}

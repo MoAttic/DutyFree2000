@@ -299,7 +299,8 @@ float spread_alpha(float share) {
 CloudTexture make_smoke(uint32_t seed) {
     const Lattice body = make_lattice(seed), across = make_lattice(seed + 1),
                   down = make_lattice(seed + 2);
-    CloudTexture out{kSmokeSide, kSmokeSide, std::vector<uint32_t>(size_t{kSmokeSide} * kSmokeSide)};
+    CloudTexture out{kSmokeSide, kSmokeSide,
+                     std::vector<uint32_t>(size_t{kSmokeSide} * kSmokeSide)};
     constexpr float kStep = static_cast<float>(kSmokeCells) / kSmokeSide;
     std::vector<std::pair<float, size_t>> ranked;
     ranked.reserve(out.texels.size());

@@ -121,6 +121,9 @@ jobs:
             linux) ci/deps.sh linux ;;
             android) ci/deps.sh android ;;
           esac
+      # Compiler errors become annotations, which the run page shows without the job log.
+      - name: Annotate compiler errors
+        run: echo "::add-matcher::.github/cc-problem-matcher.json"
       - name: Build ${{ matrix.platform }} installer and portable archive
         shell: bash
         env:

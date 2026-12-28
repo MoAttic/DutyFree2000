@@ -58,9 +58,9 @@ struct Session {
     uint64_t held_at_ns{};   /**< When the held frame was shown. */
     uint64_t held_slot_ns{}; /**< The slot of its last extra present. */
     PadMemory pad;
-    int wallpaper_fields{}; /**< The fields the backdrop stays without a new wallpaper. */
+    int wallpaper_fields{};         /**< The fields the backdrop stays without a new wallpaper. */
     sys::CloudPhase wallpaper_at{}; /**< Where the waves stood at the last wallpaper. */
-    RoomPath rooms;         /**< The rooms drawn in place of the guest. */
+    RoomPath rooms;                 /**< The rooms drawn in place of the guest. */
 };
 
 /** A wallpaper page draws every few fields at most, so the backdrop outlasts a gap this long. */

@@ -53,12 +53,10 @@ void Call::frontfxBgGfx() {
     const float *wave = memory<float>(sys().frontbgtime, kWaveFloats);
     {
         const std::lock_guard guard(g_wallpaper_lock);
-        g_wallpaper = dfs::sys::CloudPhase{wave[kWaveClockIndex],
-                                           wave[kLowerScrollXIndex],
-                                           wave[kLowerScrollYIndex],
-                                           wave[kUpperScrollXIndex],
-                                           wave[kUpperScrollYIndex],
-                                           static_cast<int>(sys().screenHeight)};
+        g_wallpaper =
+            dfs::sys::CloudPhase{wave[kWaveClockIndex],    wave[kLowerScrollXIndex],
+                                 wave[kLowerScrollYIndex], wave[kUpperScrollXIndex],
+                                 wave[kUpperScrollYIndex], static_cast<int>(sys().screenHeight)};
     }
     runBody();
 }
@@ -72,7 +70,8 @@ constexpr uint32_t kImageHeightOffset = 2, kImagePixelsOffset = 20, kImageColors
 constexpr uint8_t kPalettedImage = 1;
 constexpr uint32_t kPaletteColors = 256, kColorBytes = 4, kAlphaByte = 3;
 
-/** The bits of a color index that keep their place in the console palette, and the two that swap. */
+/** The bits of a color index that keep their place in the console palette, and the two that swap.
+ */
 constexpr uint32_t kKeptIndexBits = 0xE7u, kLowSwapIndexBit = 0x08u, kHighSwapIndexBit = 0x10u;
 
 /** The place in the console palette of a color index: the console swaps index bits 3 and 4. */
@@ -113,8 +112,8 @@ void Call::imageLoad() {
         if (alpha[i] == alpha_of[pixels[i]]) {
             continue;
         }
-        const auto nearest = std::min_element(
-            alpha_of.begin(), alpha_of.end(), [&](uint8_t a, uint8_t b) {
+        const auto nearest =
+            std::min_element(alpha_of.begin(), alpha_of.end(), [&](uint8_t a, uint8_t b) {
                 return std::abs(a - alpha[i]) < std::abs(b - alpha[i]);
             });
         pixels[i] = static_cast<uint8_t>(nearest - alpha_of.begin());
