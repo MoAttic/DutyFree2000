@@ -295,7 +295,8 @@ void add_cursor(MenuImage &sheet, std::span<const uint8_t> file, int column) {
         const int step = side / size;
         for (int at = 0; at < size * size; ++at) {
             const int x = at % size, y = at / size;
-            sheet.texels[static_cast<size_t>((top + y) * sheet.width + column + x)] =
+            const auto row = static_cast<size_t>(top + y) * static_cast<size_t>(sheet.width);
+            sheet.texels[row + static_cast<size_t>(column + x)] =
                 mean_texel(picture, x * step, y * step, step);
         }
         top += size;
@@ -322,7 +323,7 @@ LetterTables read_letter_tables(const ProgramReader &program, uint32_t fonts) {
             // The program names the last texel of each side.
             letter.width = number<uint16_t>(glyph, kLetterRight) + 1 - letter.x;
             letter.height = number<uint16_t>(glyph, kLetterBottom) + 1 - letter.y;
-            letter.down = number<int8_t>(glyph, kLetterDown);
+            letter.down = static_cast<int>(number<int8_t>(glyph, kLetterDown));
             letter.column = number<uint32_t>(space, 0);
             letter.row = number<uint32_t>(space, kSpacingRow);
             letter.bearing = number<int32_t>(space, kSpacingBearing);
