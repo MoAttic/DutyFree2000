@@ -321,6 +321,18 @@ static void start_devices(const dfs::sys::Diagnostics &diag) {
 }
 
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
+/** The data folder of the edition in play, which holds its program. */
+static std::filesystem::path g_data_folder;
+
+/** Says which level the guest runs and where its lighting data is. A level of the guest bears the
+ *  number of its background file. */
+static std::optional<dfs::renderer::LightSite> guest_light_site() {
+    if (!options_supported()) {
+        return std::nullopt;
+    }
+    return dfs::renderer::LightSite{menu_read(menus[options_version()].level), g_data_folder};
+}
+
 /** Gives the guest its view. The view reaches guest memory, so in a match every machine keeps the
  *  one the game was made with. */
 static void set_guest_view(float aspect_scale, int fov) {
@@ -332,16 +344,18 @@ static void set_guest_view(float aspect_scale, int fov) {
 
 /** Hands the renderer the guest hooks of the options menu and opens it headless on request. */
 static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &diag,
-                               [[maybe_unused]] std::shared_ptr<dfs::Engine> engine) {
+                               [[maybe_unused]] std::shared_ptr<dfs::Engine> engine,
+                               [[maybe_unused]] const std::string &program) {
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     if (diag.headless) {
         dfs::renderer::open_headless();
     }
+    g_data_folder = std::filesystem::path(program).parent_path();
     dfs::renderer::use_engine(std::move(engine));
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
                               mc_set_slots, [] { audio_host_open(); }, guest_options_page,
-                              guest_in_gameplay, set_guest_view,
-                              dfs::sim::apply_bodies});
+                              guest_in_gameplay, set_guest_view, dfs::sim::apply_bodies,
+                              guest_light_site});
 #endif
 }
 
@@ -474,7 +488,7 @@ static int boot(const dfs::Launch &args) {
             audio_shutdown();
         }
     } audio;
-    configure_renderer(diag, engine);
+    configure_renderer(diag, engine, args.elf);
     select_region(diag, args.elf);
     if (!open_disc(args, disc_lookup(mod))) {
         return 1;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client/in_public.h"
 #include "r_gs_gpu.h"
+#include "r_lighting.h"
 #include "r_public.h"
 #include "r_ui.h"
 #include "sys/sys_display_modes.h"
@@ -97,7 +98,8 @@ bool works_everywhere(int TsOptions::*member) {
     const bool overlay = member == &TsOptions::diag_developer || member == &TsOptions::hud;
     const bool screen = member == &TsOptions::hud_safe_zone || member == &TsOptions::oled_care;
     const bool bodies = member == &TsOptions::ragdoll || member == &TsOptions::corpse_fade;
-    const bool drawn = view || picture;
+    const bool lit = member == &TsOptions::lighting_mode || member == &TsOptions::shadows;
+    const bool drawn = view || picture || lit;
     const bool added = screen || bodies;
     return drawn || overlay || added;
 }
@@ -458,6 +460,27 @@ OverlayView host_overlay_view(const Session &, sys::Size frame_size, sys::Size, 
 
 #endif
 
+/** Holds a change of Lighting or Shadows against the lighting data of the level in play. */
+std::string apply_lighting(const Session &s, const TsOptions &next, const TsOptions &previous) {
+    if (next.lighting_mode == previous.lighting_mode && next.shadows == previous.shadows) {
+        return {};
+    }
+    const auto site = s.host.light_site ? s.host.light_site() : std::nullopt;
+    if (!site) {
+        return "Lighting is unavailable";
+    }
+    const LightFiles files = [&site](const std::string &name) -> std::optional<std::string> {
+        std::string bytes;
+        if (sys::read_file(site->folder / name, bytes) != sys::Read::ok) {
+            return std::nullopt;
+        }
+        return bytes;
+    };
+    return lighting_refusal({next.lighting_mode, next.shadows != 0},
+                            {previous.lighting_mode, previous.shadows != 0}, site->level, files,
+                            kGsDrawsLighting);
+}
+
 /** Mounts the memory cards a change asks for and returns the error text when a slot will not open.
  * The next present takes the Render Scale over. */
 std::string apply_shared_options(const Session &s, const TsOptions &next,
@@ -486,6 +509,9 @@ std::string apply_options(const TsOptions &next, const TsOptions &previous) {
     s.display_changed = false;
     if (auto error = unavailable_option(next, previous, s.host.version, kNativeHost);
         !error.empty()) {
+        return error;
+    }
+    if (auto error = apply_lighting(s, next, previous); !error.empty()) {
         return error;
     }
     if (auto error = host_apply_display(s, next, previous); !error.empty()) {

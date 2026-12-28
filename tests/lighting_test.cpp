@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The lighting seam: Authentic is kept, Baked and Dynamic are refused without their data, lightmaps
+// are sampled, room lights stay live and shadows switch. Scenes and bakes are made up in memory.
+#include "dfs_check.h"
+#include "renderer/r_lighting.h"
+#include <cmath>
+#include <map>
+
+using namespace dfs;
+
+namespace {
+using renderer::compose_lighting;
+using renderer::LightChoice;
+using renderer::LightFrame;
+using renderer::LightFrameInput;
+using renderer::lighting_refusal;
+using renderer::LightLevel;
+
+constexpr uint32_t kLevel = 7, kLiveRoom = 3;
+constexpr LightChoice kAuthentic{MOTECH_LIGHT_BACKEND_AUTHENTIC, false};
+constexpr LightChoice kBaked{MOTECH_LIGHT_BACKEND_BAKED, false};
+constexpr LightChoice kDynamic{MOTECH_LIGHT_BACKEND_TRACED, false};
+
+using Files = std::map<std::string, std::string>;
+
+renderer::LightFiles reader(const Files &files) {
+    return [&files](const std::string &name) -> std::optional<std::string> {
+        const auto at = files.find(name);
+        return at == files.end() ? std::nullopt : std::optional(at->second);
+    };
+}
+
+/** A lamp above the floor, white and of one intensity. */
+MoTechLight lamp() {
+    MoTechLight light{};
+    light.type = MOTECH_LIGHT_POINT;
+    light.position = {0, 4, 0};
+    light.color = {1, 1, 1};
+    light.intensity = 1;
+    light.attenuation = {1, 0, 0, 20};
+    return light;
+}
+
+const MoTechLightVertex kFloor[] = {
+    {{0, 0, 0}, {0, 1, 0}, {0, 0}}, {{1, 0, 0}, {0, 1, 0}, {1, 0}}, {{0, 0, 1}, {0, 1, 0}, {0, 1}}};
+const uint32_t kTriangle[] = {0, 1, 2};
+const MoTechLightSurface kSurface{1, 0, 0, MOTECH_SURFACE_DEFAULT, 3, 3, kFloor, kTriangle};
+
+/** A scene of one floor with a static lamp and the lamp of a live room. */
+std::string scene_bytes() {
+    const MoTechLightSceneLight lights[] = {{lamp(), 0}, {lamp(), kLiveRoom}};
+    const MoTechLightScene scene{&kSurface, lights, 1, 2};
+    size_t size = 0;
+    CHECK(motech_light_scene_write(&scene, MOTECH_LIGHT_FILE_BINARY, nullptr, 0, &size) ==
+          MOTECH_OK);
+    std::string out(size, '\0');
+    CHECK(motech_light_scene_write(&scene, MOTECH_LIGHT_FILE_BINARY,
+                                   reinterpret_cast<uint8_t *>(out.data()), size,
+                                   &size) == MOTECH_OK);
+    return out;
+}
+
+/** A 2 by 2 RGBM8 bake of the floor: red, green on top, blue, white below, at range 2. */
+std::string bake_bytes(uint64_t layout = motech_light_surface_layout(&kSurface)) {
+    static const uint8_t texels[] = {255, 0, 0,   255, 0,   255, 0,   255,
+                                     0,   0, 255, 255, 255, 255, 255, 255};
+    const MoTechLightImage image{MOTECH_LIGHT_ENCODING_RGBM8, 2, 2, sizeof(texels), 2, texels};
+    const MoTechLightBinding binding{1, 0, 0, 0, 0, 2, 2, layout};
+    const MoTechLightBake bake{&image, &binding, 1, 1};
+    size_t size = 0;
+    CHECK(motech_light_bake_write(&bake, MOTECH_LIGHT_FILE_BINARY, nullptr, 0, &size) == MOTECH_OK);
+    std::string out(size, '\0');
+    CHECK(motech_light_bake_write(&bake, MOTECH_LIGHT_FILE_BINARY,
+                                  reinterpret_cast<uint8_t *>(out.data()), size,
+                                  &size) == MOTECH_OK);
+    return out;
+}
+
+Files lit_files() {
+    return {{"levels/level7.light_scene.bin", scene_bytes()},
+            {"levels/level7.light_bake.bin", bake_bytes()}};
+}
+
+std::string refusal(const LightChoice &next, const Files &files, bool draws = true,
+                    const LightChoice &previous = kAuthentic) {
+    return lighting_refusal(next, previous, kLevel, reader(files), draws);
+}
+
+/** Authentic always comes back, and composes no light of its own. */
+void authentic_fallback() {
+    CHECK(refusal(kAuthentic, {}, false, kBaked).empty());
+    CHECK(refusal({kAuthentic.mode, true}, {}, false, {kBaked.mode, true}).empty());
+    CHECK(refusal({kAuthentic.mode, true}, {}) == "Shadows need Baked or Dynamic lighting");
+    LightFrame frame;
+    CHECK(compose_lighting(LightLevel{}, {kAuthentic.mode, true}, {}, frame).empty());
+    CHECK(frame.toggles == MOTECH_LIGHTING_BAKED && frame.lights.empty() &&
+          frame.plan.tile_count == 0);
+    CHECK(compose_lighting(LightLevel{}, {9, false}, {}, frame) == "Unknown lighting mode");
+}
+
+/** A level without its data is refused, and so is a renderer that draws none of it. */
+void missing_data_is_refused() {
+    CHECK(refusal(kBaked, {}) == "No baked lighting for this level yet");
+    CHECK(refusal(kDynamic, {}) == "No lighting data for this level");
+    Files scene_only{{"levels/level7.light_scene.bin", scene_bytes()}};
+    CHECK(refusal(kBaked, scene_only) == "No baked lighting for this level yet");
+    CHECK(refusal(kDynamic, scene_only).empty());
+    CHECK(refusal(kBaked, lit_files()).empty());
+    CHECK(refusal(kBaked, lit_files(), false) ==
+          "This renderer cannot draw Baked or Dynamic lighting yet");
+    Files broken = lit_files();
+    broken["levels/level7.light_bake.bin"] = "no bake";
+    CHECK(refusal(kBaked, broken) == "The baked lighting of this level is broken");
+    broken["levels/level7.light_bake.bin"] = bake_bytes(1);
+    CHECK(refusal(kBaked, broken) == "The baked lighting does not match this level");
+    broken["levels/level7.light_scene.bin"] = "no scene";
+    CHECK(refusal(kDynamic, broken) == "The lighting data of this level is broken");
+    LightLevel level;
+    CHECK(!renderer::load_light_level(kLevel, reader(broken), level).empty());
+    CHECK(!level.scene && !level.bake);
+}
+
+bool near(MoTechVec3 a, MoTechVec3 b) {
+    return std::fabs(a.x - b.x) < 0.01f && std::fabs(a.y - b.y) < 0.01f &&
+           std::fabs(a.z - b.z) < 0.01f;
+}
+
+LightLevel lit_level() {
+    const Files files = lit_files();
+    LightLevel level;
+    CHECK(renderer::load_light_level(kLevel, reader(files), level).empty());
+    CHECK(level.scene && level.bake);
+    return level;
+}
+
+/** Texel centers give their texel, the middle blends all four and the edges do not bleed. */
+void lightmap_is_sampled() {
+    const LightLevel level = lit_level();
+    const auto at = [&level](float u, float v) {
+        const float uv[2] = {u, v};
+        const auto color = renderer::sample_lightmap(level, 1, 0, uv);
+        CHECK(color.has_value());
+        return color.value_or(MoTechVec3{});
+    };
+    CHECK(near(at(0.25f, 0.25f), {2, 0, 0}));
+    CHECK(near(at(0.75f, 0.25f), {0, 2, 0}));
+    CHECK(near(at(0, 1), {0, 0, 2}));
+    CHECK(near(at(0.5f, 0.5f), {1, 1, 1}));
+    const float uv[2] = {0, 0};
+    CHECK(!renderer::sample_lightmap(level, 2, 0, uv));
+    CHECK(!renderer::sample_lightmap(LightLevel{}, 1, 0, uv));
+}
+
+/** Baked keeps the room and effect lights live in the room's color; Dynamic lights everything. */
+void room_lights_compose() {
+    const LightLevel level = lit_level();
+    const renderer::RoomScale rooms[] = {{kLiveRoom, {0.5f, 0.25f, 0}}};
+    MoTechLight flash = lamp();
+    flash.flags = MOTECH_LIGHT_EFFECT;
+    LightFrameInput input;
+    input.rooms = rooms;
+    input.effects = {&flash, 1};
+    LightFrame frame;
+    CHECK(compose_lighting(level, kBaked, input, frame).empty());
+    CHECK(frame.lights.size() == 2 && near(frame.lights[0].color, {0.5f, 0.25f, 0}));
+    CHECK(frame.lights[1].flags == MOTECH_LIGHT_EFFECT);
+    CHECK((frame.toggles & MOTECH_LIGHTING_BAKED) != 0);
+    CHECK(compose_lighting(level, kDynamic, input, frame).empty());
+    CHECK(frame.lights.size() == 3 && near(frame.lights[0].color, {1, 1, 1}));
+    CHECK((frame.toggles & MOTECH_LIGHTING_BAKED) == 0);
+    CHECK(compose_lighting(level, kBaked, {}, frame) == "No color for the light of room 3");
+    CHECK(frame.lights.size() == 3);
+    CHECK(compose_lighting(LightLevel{}, kBaked, input, frame) ==
+          "No baked lighting for this level yet");
+}
+
+/** Shadows on plans a tile for each live light and body, off plans none. */
+void shadows_switch() {
+    const LightLevel level = lit_level();
+    const renderer::RoomScale rooms[] = {{kLiveRoom, {1, 1, 1}}};
+    const MoTechShadowCaster body{{1, 1, 1}, 0.5f, 1, {0, 0, 0}};
+    const MoTechVec3 eye{3, 2, 3};
+    LightFrameInput input;
+    input.rooms = rooms;
+    input.casters = {&body, 1};
+    input.eyes = {&eye, 1};
+    input.budget = {512, 256, 64, 4, 2, 10};
+    LightFrame frame;
+    CHECK(compose_lighting(level, {kBaked.mode, true}, input, frame).empty());
+    CHECK(frame.plan.tile_count == 1 && (frame.toggles & MOTECH_LIGHTING_SHADOWS) != 0);
+    CHECK(compose_lighting(level, kBaked, input, frame).empty());
+    CHECK(frame.plan.tile_count == 0 && (frame.toggles & MOTECH_LIGHTING_SHADOWS) == 0);
+    input.eyes = {};
+    CHECK(compose_lighting(level, {kBaked.mode, true}, input, frame) ==
+          "The shadows of this frame were refused");
+}
+} // namespace
+
+/** Runs every case inside the budget. */
+int main() {
+    test_begin();
+    authentic_fallback();
+    missing_data_is_refused();
+    lightmap_is_sampled();
+    room_lights_compose();
+    shadows_switch();
+    return test_finish();
+}

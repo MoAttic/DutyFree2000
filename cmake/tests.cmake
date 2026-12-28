@@ -132,6 +132,12 @@ target_link_libraries(audio_path_test PRIVATE dfs_client)
 foreach(index RANGE 3)
   add_test(NAME audio_path_${index} COMMAND audio_path_test ${index} 4)
 endforeach()
+# The lighting seam against light scenes and bakes held in memory.
+add_executable(lighting_test tests/lighting_test.cpp)
+dfs_house(lighting_test)
+target_compile_options(lighting_test PRIVATE -UNDEBUG)
+target_link_libraries(lighting_test PRIVATE dfs_renderer)
+add_test(NAME lighting COMMAND lighting_test)
 # The stream music against a disc held in memory.
 add_executable(music_test tests/music_test.cpp)
 dfs_house(music_test)

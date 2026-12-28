@@ -210,21 +210,16 @@ void acceptance() {
     }
 }
 
-/** The HUD and body settings apply on every host. No renderer draws the lighting modes yet. */
+/** The HUD, body and lighting settings pass on every host. The level in play decides the last. */
 void fancy_availability() {
     const TsOptions base;
     for (bool native : {false, true}) {
-        for (auto member : {&TsOptions::hud_safe_zone, &TsOptions::oled_care, &TsOptions::ragdoll,
-                            &TsOptions::corpse_fade}) {
+        for (auto member :
+             {&TsOptions::hud_safe_zone, &TsOptions::oled_care, &TsOptions::ragdoll,
+              &TsOptions::corpse_fade, &TsOptions::lighting_mode, &TsOptions::shadows}) {
             TsOptions next = base;
             next.*member = base.*member == 0 ? 1 : 0;
             CHECK(renderer::unavailable_option(next, base, 1, native).empty());
-        }
-        for (auto member : {&TsOptions::lighting_mode, &TsOptions::shadows}) {
-            TsOptions next = base;
-            next.*member = 1;
-            CHECK(renderer::unavailable_option(next, base, 1, native) ==
-                  std::string(field(member).label) + " is unavailable");
         }
     }
 }

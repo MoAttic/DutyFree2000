@@ -27,6 +27,13 @@ Play use cases that span several parts of the program. They are checked by hand 
 
 - A promoted native function leaves the same registers, memory and scratchpad as the recompiled guest code it replaces. This needs the program from your own disc, so no test runs it.
 
+## Lighting option
+
+This needs your own disc and a window, so no test runs it.
+
+- Choosing Baked or Dynamic keeps Authentic, leaves the picture unchanged and says why on the help line.
+- Turning Shadows on over Authentic is refused the same way.
+
 ## Light scenes of the levels
 
 These need your own disc, so no test runs them. The unit tests use made up level files.

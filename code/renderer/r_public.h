@@ -7,6 +7,7 @@
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -58,7 +59,7 @@ struct ViewRequest {
 sys::Size overlay_design(sys::Size output, const TsOptions &options);
 /** Finds the label of the first changed option the host cannot apply, as "<label> is unavailable",
  *  empty when all apply. Widescreen, field of view and the Frame Limit apply on desktop and
- * native hosts alike. */
+ * native hosts alike. Lighting and Shadows pass here, and the level in play decides them. */
 std::string unavailable_option(const TsOptions &next, const TsOptions &previous, int version,
                                bool native);
 /** Works out the view the game is asked to draw for an output. */
@@ -121,6 +122,11 @@ void submit(uint64_t vsync, Frame frame);
 
 /** The function the options menu runs when it closes to hand control back to its parent. */
 using ReturnToParent = std::function<void()>;
+/** The level in play and the data folder that holds its lighting. */
+struct LightSite {
+    uint32_t level;
+    std::filesystem::path folder;
+};
 /** The callbacks the present loop needs from the program that owns the guest. */
 struct Host {
     OptionsContext (*context)();    /**< Which options menu the guest allows now. */
@@ -135,6 +141,9 @@ struct Host {
     /** Turns the ragdolls on or off and sets the corpse fade in seconds, at once. Returns why it
      *  cannot, empty when done. */
     std::string (*bodies)(bool ragdoll, int corpse_fade) = nullptr;
+    /** Says where the lighting of the level in play is. Nothing when the program cannot tell, and
+     *  then Lighting stays Authentic. */
+    std::optional<LightSite> (*light_site)() = nullptr;
 };
 /** Installs the host callbacks. Call before the first present. */
 void configure(Host host);
