@@ -89,27 +89,24 @@ struct EnginePlugin {
     MoTechAudioApi table{};
     const MoTechCvar *master = nullptr, *music = nullptr, *sfx = nullptr;
     const MoTechCvar *music_on = nullptr, *sound_on = nullptr;
-    /** A voice of the engine that still plays, with the class and gain it asked for. */
+    /** A voice of the engine that still plays, with the gain it asked for. */
     struct Played {
         int voice = 0;
-        uint32_t audio_class = 0;
         float gain = 0.0f;
     };
     std::array<Played, MOTECH_AUDIO_MAX_VOICES> played{};
 
-    /** True while the switch of a class is on. */
-    bool heard(uint32_t audio_class) const {
-        const MoTechCvar *on = audio_class == MOTECH_AUDIO_MUSIC ? music_on : sound_on;
-        return on == nullptr || on->value != 0.0f;
+    /** True while the Sound switch is on. Music plays through no voice. */
+    bool heard() const {
+        return sound_on == nullptr || sound_on->value != 0.0f;
     }
 
-    /** Gives every live voice its own gain or silence, as its switch stands, and forgets the
+    /** Gives every live voice its own gain or silence, as the switch stands, and forgets the
      *  voices that ended. The caller holds the lock. */
     void apply_switches(const MoTechAudioApi &api) {
         for (Played &one : played) {
-            if (one.voice != 0 &&
-                api.set_gain(api.self, one.voice, heard(one.audio_class) ? one.gain : 0.0f) ==
-                    MOTECH_ERR_NOT_FOUND) {
+            if (one.voice != 0 && api.set_gain(api.self, one.voice, heard() ? one.gain : 0.0f) ==
+                                      MOTECH_ERR_NOT_FOUND) {
                 one.voice = 0;
             }
         }
@@ -122,7 +119,7 @@ struct EnginePlugin {
         if (free == played.end()) {
             throw std::logic_error("More voices play than the mixer holds");
         }
-        *free = {voice, desc.audio_class, desc.gain};
+        *free = {voice, desc.gain};
         apply_switches(api);
     }
 
@@ -140,8 +137,11 @@ struct EnginePlugin {
     }
 };
 
-/** Starts a sound of the engine. */
+/** Starts a sound of the engine. Music is refused, since only the music transport plays it. */
 int plugin_play(void *self, const MoTechPlayDesc *desc) {
+    if (desc != nullptr && desc->audio_class == MOTECH_AUDIO_MUSIC) {
+        return MOTECH_ERR_INVALID;
+    }
     auto &plugin = *static_cast<EnginePlugin *>(self);
     return plugin.locked([&](const MoTechAudioApi &api) {
         const int voice = api.play_pcm(api.self, desc);
@@ -551,7 +551,6 @@ Snapshot take_snapshot() {
     }
     const StreamCursor &music = sound_clock().stream;
     const uint32_t volume = sound_stream_volume();
-    regs.stream_playing = sound_stream_playing();
     regs.stream_state = sound_stream_state();
     regs.stream_epoch = music.seen_epoch;
     regs.stream_lsn = music.disc_lsn;
@@ -688,8 +687,7 @@ const MoTechAudioApi &audio_plugin(MoTechCvarRegistry *cvars) {
         plugin.music_on = motech_cvar_find(cvars, kMusicSwitchCvar);
         plugin.sound_on = motech_cvar_find(cvars, kSoundSwitchCvar);
     }
-    plugin.table = {&plugin,     plugin_play, plugin_stop,
-                    plugin_gain, plugin_mix,  plugin_hold};
+    plugin.table = {&plugin, plugin_play, plugin_stop, plugin_gain, plugin_mix, plugin_hold};
     if (device_open()) {
         a.start_thread();
     }

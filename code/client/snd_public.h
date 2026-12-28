@@ -21,6 +21,10 @@ inline constexpr size_t kSpuRamBytes = 2u << 20;
 inline constexpr uint64_t kDefaultVblankNs = dfs::client::TickCadence::kNtscFieldNs;
 /** A stream file shorter than this holds no music. */
 inline constexpr uint32_t kStreamMinBytes = 32u;
+/** The states of the stream as the guest sets them. */
+inline constexpr unsigned kStreamStopped = 0;
+inline constexpr unsigned kStreamPaused = 1;
+inline constexpr unsigned kStreamPlaying = 2;
 
 /** The registers of one SPU2 voice the guest wrote, plus the key on and key off event counters. */
 struct SoundVoiceState {

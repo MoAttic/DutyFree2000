@@ -37,7 +37,6 @@ struct Volumes {
 struct Snapshot {
     std::array<std::array<SoundVoiceState, kSoundVoices>, kSoundCores> voices{};
     std::array<StereoLevel, kSoundCores> master{};
-    bool stream_playing = false;
     unsigned stream_state = 0;
     uint64_t stream_epoch = 0;
     uint32_t stream_lsn = 0;
@@ -189,7 +188,6 @@ class Engine {
 
     /** Renders frames into out. The engine bus holds the frames of the engine's own sounds. */
     void render(int16_t *out, size_t frames, const int16_t *engine_bus, bool wait) {
-        const bool music = regs_.stream_playing && regs_.stream_size >= kStreamMinBytes;
         if (seek_) {
             seek_ = false;
             report_.track = regs_.track;
@@ -198,7 +196,7 @@ class Engine {
         for (size_t f = 0; f < frames; ++f) {
             std::array<StereoLevel, dfs::client::kBusCount> buses{};
             const StereoLevel spu = mix_spu();
-            const StereoLevel str = music ? music_.frame(regs_.stream_gain, wait) : StereoLevel{};
+            const StereoLevel str = music_.frame(regs_.stream_state, regs_.stream_gain, wait);
             const float sfx = regs_.volumes.sfx * regs_.volumes.master;
             const float song = regs_.volumes.music * regs_.volumes.master;
             buses[kBusSpu] = {spu.left * sfx, spu.right * sfx};

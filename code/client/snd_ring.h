@@ -1,20 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The buffers of the audio path: the ring between the audio thread and the device callback, the
-// final limiter that sums the buses and the thread that reads music ahead.
+// The buffers of the audio path: the ring between the audio thread and the device callback and the
+// final limiter that sums the buses.
 #pragma once
 #include "snd_clock.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <memory>
-#include <mutex>
 #include <span>
-#include <thread>
-#include <utility>
 #include <vector>
 
 namespace dfs::client {
@@ -290,119 +284,4 @@ class Limiter {
     uint32_t hold_ = 0;
 };
 
-/**
- * A thread that keeps decoded music ahead of the mixer. A source appends stereo samples each time
- * it is asked and returns false at its end.
- */
-class ReadAhead {
-  public:
-    /** Appends the next stereo samples of a track. False when no more follow. */
-    using Source = std::function<bool(std::vector<int16_t> &)>;
-
-    /** Keeps at least ahead frames buffered while the source has more. */
-    explicit ReadAhead(size_t ahead_frames) : ahead_(ahead_frames) {}
-    ReadAhead(const ReadAhead &) = delete;
-    ReadAhead &operator=(const ReadAhead &) = delete;
-    /** Ends the thread. */
-    ~ReadAhead() {
-        stop();
-    }
-
-    /** Drops what is buffered and reads the new source. An empty source reads nothing. */
-    void open(Source source) {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        source_ = source ? std::make_shared<Source>(std::move(source)) : nullptr;
-        pcm_.clear();
-        head_ = 0;
-        ++generation_;
-        ended_ = !source_;
-        if (source_ && !thread_.joinable()) {
-            stopping_ = false;
-            thread_ = std::thread([this] { run(); });
-        }
-        changed_.notify_all();
-    }
-
-    /** Takes up to frames stereo frames. With wait set it first waits until they are all there or
-     *  the source has ended. */
-    size_t read(int16_t *dst, size_t frames, bool wait) {
-        std::unique_lock<std::mutex> lock(mutex_);
-        if (wait) {
-            changed_.wait(lock, [&] { return ended_ || held() >= frames; });
-        }
-        const size_t take = std::min(frames, held());
-        std::copy_n(pcm_.begin() + static_cast<std::ptrdiff_t>(head_), take * 2, dst);
-        head_ += take * 2;
-        if (head_ > pcm_.size() / 2) {
-            pcm_.erase(pcm_.begin(), pcm_.begin() + static_cast<std::ptrdiff_t>(head_));
-            head_ = 0;
-        }
-        changed_.notify_all();
-        return take;
-    }
-
-    /** The frames buffered now. */
-    size_t buffered() const {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        return held();
-    }
-
-    /** Ends the thread and drops the source. */
-    void stop() {
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            stopping_ = true;
-            changed_.notify_all();
-        }
-        if (thread_.joinable()) {
-            thread_.join();
-        }
-        open({});
-    }
-
-  private:
-    /** The frames buffered. The caller holds the lock. */
-    size_t held() const {
-        return (pcm_.size() - head_) / 2;
-    }
-
-    /** Asks the source for more whenever the buffer holds less than it should. */
-    void run() {
-        std::unique_lock<std::mutex> lock(mutex_);
-        std::vector<int16_t> chunk;
-        for (;;) {
-            changed_.wait(lock, [&] {
-                if (stopping_) {
-                    return true;
-                }
-                return !ended_ && held() < ahead_;
-            });
-            if (stopping_) {
-                return;
-            }
-            const std::shared_ptr<Source> source = source_;
-            const uint64_t generation = generation_;
-            lock.unlock();
-            chunk.clear();
-            const bool more = (*source)(chunk);
-            lock.lock();
-            if (generation == generation_) {
-                pcm_.insert(pcm_.end(), chunk.begin(), chunk.end());
-                ended_ = !more;
-                changed_.notify_all();
-            }
-        }
-    }
-
-    size_t ahead_;
-    mutable std::mutex mutex_;
-    std::condition_variable changed_;
-    std::shared_ptr<Source> source_;
-    std::vector<int16_t> pcm_;
-    size_t head_ = 0;
-    uint64_t generation_ = 0;
-    bool ended_ = true;
-    bool stopping_ = false;
-    std::thread thread_;
-};
 } // namespace dfs::client

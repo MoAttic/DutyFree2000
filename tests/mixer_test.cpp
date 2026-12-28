@@ -214,21 +214,22 @@ static void test_stream_msc_and_saturation() {
     wr32(0x1000, 0);
     CHECK(stream_call(0x8050));
 
+    // The music fades in and out over 5 ms, 240 frames, so the last frame of a render tells.
     std::vector<int16_t> pcm(256 * 2, 0);
     audio_render_frames(pcm.data(), 256);
-    CHECK(pcm[10 * 2] > 400 && pcm[10 * 2 + 1] < -400);
+    CHECK(pcm[255 * 2] > 400 && pcm[255 * 2 + 1] < -400);
 
     // Pause -> silence.
     wr32(0x1000, 0);
     CHECK(stream_call(0x8070));
-    audio_render_frames(pcm.data(), 64);
-    CHECK(pcm[10 * 2] == 0 && pcm[10 * 2 + 1] == 0);
+    audio_render_frames(pcm.data(), 256);
+    CHECK(pcm[255 * 2] == 0 && pcm[255 * 2 + 1] == 0);
 
     // Resume -> non-zero audio continues.
     wr32(0x1000, 0);
     CHECK(stream_call(0x8060));
-    audio_render_frames(pcm.data(), 64);
-    CHECK(pcm[10 * 2] > 400 && pcm[10 * 2 + 1] < -400);
+    audio_render_frames(pcm.data(), 256);
+    CHECK(pcm[255 * 2] > 400 && pcm[255 * 2 + 1] < -400);
 
     // Limiter test: three loud SPU2 voices on top of STREAM exceed full scale after the headroom.
     CHECK(sd_call(0x8010, 0x0980, 0x3fff));

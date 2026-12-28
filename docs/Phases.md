@@ -49,9 +49,7 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
     prompt atlases once, clips quads to the panel, and submits ordered runs with `submit_quads`.
   - `renderer::build_overlay` returns `sys::OverlayFrame` (`code/sys/sys_overlay.h`). The MoTech device draws it
     and caches textures. `tests/native_ui_test.cpp` proves layout and panel clipping.
-- GPU proofs: `gs_picture_test` reads GS draws back as guest bytes from the MoTech soft device. `gpu_gl_test` holds the GL
-  device to a faked backend. `gpu_sizes_rates_test` feeds odd sizes and rates to a recording fake.
-  `gpu_cost_test` checks the report numbers of the GPU cost.
+- GPU proofs: `gs_picture_test`, `gpu_gl_test`, `gpu_sizes_rates_test` and `gpu_cost_test`.
 
 ## Phase 4: native simulation tick and audio
 
@@ -65,8 +63,10 @@ time. It also counts hitches above 1.5 field periods and catch up bursts. A last
   Corpses fade after `g_corpsefade` seconds, 600 by default.
 - Saved state, built: `shim/ee/guest_state.h` copies the guest or what changed. `guest_state_test`,
   `guest_rollback_test`.
-- Audio, built: exact frames per tick, one mix thread, 2 s music read ahead, 5 ms dry fade, 6 dB bus
-  headroom and a -0.3 dBFS limiter. `audio_path_test`.
+- Audio, built: exact frames per tick, one mix thread, 5 ms dry fade, 6 dB bus headroom and a -0.3 dBFS
+  limiter. `audio_path_test`.
+- Music, built: one MoTech transport track, decoded whole, faded over 5 ms and looped at one exact frame.
+  `music_test`.
 - Viewport, built: the frame fit, the menu, the HUD safe area and all text run on MoTech modules at any output size.
   Past 16:9 the guest's 2D draws keep their 16:9 shape. In gameplay with HUD layout Corners they
   anchor to the edges, and every other screen stays in the centred box. `gs_gpu_bridge_test`.
@@ -85,8 +85,7 @@ These stand under the Phase 4 tick clock and every replay. Widescreen and the Fr
   (`newrndseed`, `newrnd`, `newrnd2`) calls the seam, proven by `game_native_util_test`. Interpreted guest draws
   stay outside it until promoted.
 - Milestone B, one timing module. Every wait, frame cap and menu period goes through `code/sys/sys_time.h`.
-  Done: the gameplay cap (`Pacer`), menu period (`menu_wait_ns`), guest idle wait (`sleep_for`), the cap
-  period (`cap_period_ns`) and menu event wait (`menu_event_wait_ms`). `tests/time_test.cpp` uses a fake clock.
+  Done. `tests/time_test.cpp` proves it on a fake clock.
 - Milestone C, interpolation with widescreen and the Frame Limit. The options Widescreen, Field of View and Frame Limit
   apply on desktop and native hosts. Built so far:
   - Hor plus: `dfs_matrixPerspective` widens the horizontal axis by the output aspect over 4 by 3 (16 by 9 up to 32 by

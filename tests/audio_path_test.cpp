@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The host audio path without a renderer: the audio thread and ring against a fake device whose
-// clock the test drives, the dry ring fade, the final limiter, the read ahead and refused input.
+// clock the test drives, the dry ring fade, the final limiter and refused input.
 #include "client/snd_public.h"
 #include "client/snd_ring.h"
 #include "dfs_check.h"
@@ -14,7 +14,6 @@
 #include <vector>
 
 using dfs::client::AudioRing;
-using dfs::client::ReadAhead;
 using dfs::client::TickCadence;
 
 namespace {
@@ -225,15 +224,16 @@ std::vector<int16_t> &wave() {
     return samples;
 }
 
-/** A switch silences the live voices of its classes at once, and they play on behind it. */
+/** The Sound switch silences the live voices at once and a music voice is refused. */
 void switches_silence_engine_voices() {
     sound_reset();
     audio_reset();
     MoTechCvarRegistry *cvars = motech_cvar_registry_create();
     const MoTechAudioApi &engine = audio_plugin(cvars);
     static const MoTechPcm pcm{wave().data(), kWavePeriod, 2, kAudioRateHz};
-    for (const uint32_t kind : {MOTECH_AUDIO_SFX, MOTECH_AUDIO_MUSIC, MOTECH_AUDIO_VOICE}) {
-        const bool music = kind == MOTECH_AUDIO_MUSIC;
+    const MoTechPlayDesc song{&pcm, MOTECH_AUDIO_MUSIC, 1.0f, 0.0f, true};
+    CHECK(engine.play_pcm(engine.self, &song) == MOTECH_ERR_INVALID);
+    for (const uint32_t kind : {MOTECH_AUDIO_SFX, MOTECH_AUDIO_VOICE}) {
         const MoTechPlayDesc play{&pcm, kind, 1.0f, 0.0f, true};
         const int voice = engine.play_pcm(engine.self, &play);
         CHECK(voice > 0);
@@ -246,14 +246,14 @@ void switches_silence_engine_voices() {
             CHECK(motech_cvar_set(cvars, name, value) == MOTECH_OK);
         };
         CHECK(loud());
-        set(music ? kMusicSwitchCvar : kSoundSwitchCvar, "0");
+        set(kSoundSwitchCvar, "0");
         CHECK(!loud());
         CHECK(engine.set_gain(engine.self, voice, 0.5f) == MOTECH_OK);
         CHECK(!loud());
-        set(music ? kMusicSwitchCvar : kSoundSwitchCvar, "1");
-        set(music ? kSoundSwitchCvar : kMusicSwitchCvar, "0");
+        set(kSoundSwitchCvar, "1");
+        set(kMusicSwitchCvar, "0");
         CHECK(loud());
-        set(music ? kSoundSwitchCvar : kMusicSwitchCvar, "1");
+        set(kMusicSwitchCvar, "1");
         CHECK(engine.stop_voice(engine.self, voice) == MOTECH_OK);
     }
     audio_plugin(nullptr);
@@ -347,31 +347,6 @@ void dry_ring_fades(uint32_t rate) {
     CHECK(ring.longest_hole() == ring.silent_frames());
 }
 
-/** The reader holds two seconds ahead of what was taken. */
-void reader_keeps_ahead() {
-    constexpr size_t ahead = 2 * 44100;
-    ReadAhead reader(ahead);
-    int16_t next = 0;
-    reader.open([&next](std::vector<int16_t> &out) {
-        for (int i = 0; i < 1000; ++i) {
-            ++next;
-            out.push_back(next);
-            out.push_back(next);
-        }
-        return true;
-    });
-    std::vector<int16_t> taken(2 * ahead);
-    CHECK(reader.read(taken.data(), ahead, true) == ahead);
-    bool in_order = true;
-    for (size_t f = 0; f < ahead; ++f) {
-        in_order = in_order && taken[f * 2] == static_cast<int16_t>(f + 1);
-    }
-    CHECK(in_order);
-    CHECK(reader.read(taken.data(), ahead, true) == ahead);
-    reader.open({});
-    CHECK(reader.read(taken.data(), ahead, true) == 0);
-}
-
 template <class Error, class Call> bool refuses(Call &&call) {
     try {
         call();
@@ -421,7 +396,6 @@ int main(int argc, char **argv) {
         dry_ring_fades(48000);
         dry_ring_fades(44100);
     });
-    cases.run("reader", reader_keeps_ahead);
     cases.run("switches", switches_silence_engine_voices);
     // Last, since it leaves the run headless.
     cases.run("refusals", refuses_bad_input);

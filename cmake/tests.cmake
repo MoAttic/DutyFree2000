@@ -126,6 +126,12 @@ target_link_libraries(audio_path_test PRIVATE dfs_client)
 foreach(index RANGE 3)
   add_test(NAME audio_path_${index} COMMAND audio_path_test ${index} 4)
 endforeach()
+# The stream music against a disc held in memory.
+add_executable(music_test tests/music_test.cpp)
+dfs_house(music_test)
+target_compile_options(music_test PRIVATE -UNDEBUG)
+target_link_libraries(music_test PRIVATE dfs_client)
+add_test(NAME music COMMAND music_test)
 if(NOT ANDROID)
   # The output backend of the desktop against a faked SDL, so it links no SDL.
   add_executable(audio_output_test tests/audio_output_test.cpp code/sys/sys_audio.cpp)
