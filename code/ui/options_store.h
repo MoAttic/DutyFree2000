@@ -66,6 +66,7 @@ class OptionsStore : public OptionsSettings {
     bool publish(const TsOptions &options);
     std::string apply(const TsOptions &next);
     std::string commit(const TsOptions &next);
+    std::string take_saved_lighting(TsOptions &next, const TsOptions &defaults);
     void open_audio();
     void reset_audio_cvars();
     std::string save_audio(std::string error);

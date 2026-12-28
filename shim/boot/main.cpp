@@ -154,19 +154,26 @@ static OptionsContext guest_options_context() {
     return OptionsContext::Unavailable;
 }
 
+/** The level the guest has in play, paused or not. Nothing in the menus, at boot and while loading.
+ */
+static std::optional<uint32_t> guest_level() {
+    const auto &v = menus[options_version()];
+    const uint32_t level = menu_read(v.level);
+    // game.c: active levels use gamestate 3; 6 and 100..105 are menus/loading/credits.
+    const bool playable = level < kFirstMenuLevel && level != kCreditsLevel;
+    if (menu_read(v.state) != kRunningState || !playable) {
+        return std::nullopt;
+    }
+    return level;
+}
+
 /** Tells whether the guest runs a level that is not paused. */
 static bool guest_in_gameplay() {
     if (!options_supported()) {
         return false;
     }
-    const auto &v = menus[options_version()];
-    const uint32_t level = menu_read(v.level);
-    const uint32_t state = menu_read(v.state);
-    const uint32_t pause = menu_read(v.pause_player);
-    // game.c: active levels use gamestate 3 and unpaused pauseplayer (-1); 6 and 100..105 are
-    // menus/loading/credits.
-    const bool playing = state == kRunningState && pause >= kPlayerCount && level != kCreditsLevel;
-    return playing && level < kFirstMenuLevel;
+    // game.c: an unpaused level has pauseplayer -1.
+    return guest_level() && menu_read(menus[options_version()].pause_player) >= kPlayerCount;
 }
 
 /** The tab set that menu/ingame.c keeps per player, with a pending replacement per tab. */
@@ -325,7 +332,7 @@ static void start_devices(const dfs::sys::Diagnostics &diag) {
 /** The data folder of the edition in play, which holds its program. */
 static std::filesystem::path g_data_folder;
 
-/** Says which level the guest runs and where its lighting data is. A level of the guest bears the
+/** Says which level the guest runs, if any, and where the lighting data is. A level bears the
  *  number of its background file: bgReset of the decompilation (bg.c) loads bg/levelN/levelN.raw
  *  with N taken from lvlevelnum, which is the address read here. Level 100, the map maker, is built
  *  from tiles and has no such file. */
@@ -333,8 +340,7 @@ static std::optional<dfs::renderer::LightSite> guest_light_site() {
     if (!options_supported()) {
         return std::nullopt;
     }
-    return dfs::renderer::LightSite{menu_read(menus[options_version()].level), g_data_folder,
-                                    dfs::sim::networked()};
+    return dfs::renderer::LightSite{guest_level(), g_data_folder, dfs::sim::networked()};
 }
 
 /** Gives the renderer the camera and the room colors of a view of the guest. */

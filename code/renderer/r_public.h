@@ -122,9 +122,9 @@ void submit(uint64_t vsync, Frame frame);
 
 /** The function the options menu runs when it closes to hand control back to its parent. */
 using ReturnToParent = std::function<void()>;
-/** The level in play and the data folder that holds its lighting. */
+/** The level in play and the data folder that holds the lighting. */
 struct LightSite {
-    uint32_t level;
+    std::optional<uint32_t> level; /**< Nothing in the menus, at boot and while loading. */
     std::filesystem::path folder;
     bool networked = false; /**< A networked match, which draws Authentic lighting. */
 };

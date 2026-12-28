@@ -110,8 +110,7 @@ Slot frame_limit_slot(const OptionsField &field) {
 
 /** Describes the Corpse fade setting, which takes any number of seconds, listed or not. */
 Slot corpse_fade_slot(const OptionsField &field) {
-    return {field.key,
-            [](const TsOptions &options) { return std::to_string(options.corpse_fade); },
+    return {field.key, [](const TsOptions &options) { return std::to_string(options.corpse_fade); },
             [](TsOptions &options, const char *text) {
                 std::array<int, 1> number{};
                 if (!split(text, number, kCorpseNeverFades, kCorpseFadeMax)) {
@@ -433,6 +432,28 @@ std::string OptionsStore::commit(const TsOptions &next) {
     return {};
 }
 
+/** Holds the saved Lighting of a load against the host, which still draws the default one. A
+ * refused choice goes back to the default in next and in the cvars, and the other settings stay. */
+std::string OptionsStore::take_saved_lighting(TsOptions &next, const TsOptions &defaults) {
+    effective_.lighting_mode = defaults.lighting_mode;
+    effective_.shadows = defaults.shadows;
+    std::string refusal;
+    if (next.lighting_mode != defaults.lighting_mode) {
+        TsOptions lit = effective_;
+        lit.lighting_mode = next.lighting_mode;
+        lit.shadows = next.shadows;
+        refusal = apply(lit);
+        if (!refusal.empty()) {
+            next.lighting_mode = defaults.lighting_mode;
+            next.shadows = defaults.shadows;
+            (void)publish(next);
+        }
+    }
+    effective_.lighting_mode = next.lighting_mode;
+    effective_.shadows = next.shadows;
+    return refusal;
+}
+
 std::string OptionsStore::load(const TsOptions &defaults) {
     const Busy busy(busy_);
     std::string refusal;
@@ -454,7 +475,8 @@ std::string OptionsStore::load(const TsOptions &defaults) {
     if (refusal.empty()) {
         refusal = audio_->refusal();
     }
-    const auto next = snapshot(*engine_);
+    auto next = snapshot(*engine_);
+    std::string unlit;
     if (refusal.empty()) {
         // A load meets a window that still shows the defaults, whatever the engine held before.
         // Every other setting is in force as it stands, so it does not count as a change.
@@ -462,6 +484,7 @@ std::string OptionsStore::load(const TsOptions &defaults) {
         effective_.display_mode = defaults.display_mode;
         effective_.resolution = defaults.resolution;
         effective_.sync = defaults.sync;
+        unlit = take_saved_lighting(next, defaults);
         refusal = apply(next);
     }
     if (!refusal.empty()) {
@@ -470,7 +493,7 @@ std::string OptionsStore::load(const TsOptions &defaults) {
         effective_ = next;
     }
     g_auto_lookahead = effective_.auto_lookahead != 0;
-    return refusal;
+    return refusal.empty() ? unlit : refusal;
 }
 
 MonitorModes OptionsStore::monitor() const {

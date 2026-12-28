@@ -49,11 +49,13 @@ std::string load_light_level(uint32_t number, const LightFiles &files, LightLeve
 /** Says what the level lacks for a choice other than Authentic, empty when it has all of it. */
 std::string missing_lighting(const LightLevel &level, const LightChoice &choice);
 
-/** Says why the choice cannot replace the previous one for a level, empty when it can. Authentic
- *  is always given back. A networked match keeps the GS path, since the draw lists live in guest
- *  memory that every machine must hold alike. */
-std::string lighting_refusal(const LightChoice &next, const LightChoice &previous, uint32_t level,
-                             const LightFiles &files, bool networked);
+/** Says why the choice cannot replace the previous one, empty when it can. Authentic is always
+ *  given back. A networked match keeps the GS path, since the draw lists live in guest memory that
+ *  every machine must hold alike. With a level in play that level must have the data of the choice,
+ *  and with none, as in the main menu and at boot, one level of the data folder must. */
+std::string lighting_refusal(const LightChoice &next, const LightChoice &previous,
+                             std::optional<uint32_t> level, const LightFiles &files,
+                             bool networked);
 
 /** Tells whether a light of a scene is lit live under a choice other than Authentic. */
 bool light_is_live(const MoTechLightSceneLight &entry, const LightChoice &choice);

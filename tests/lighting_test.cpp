@@ -132,6 +132,32 @@ void missing_data_is_refused() {
     CHECK(!level.scene && !level.bake && level.albedo.empty());
 }
 
+/** The refusal with no level in play, as in the main menu and at boot. */
+std::string menu_refusal(const LightChoice &next, const Files &files) {
+    return lighting_refusal(next, kAuthentic, std::nullopt, reader(files), false);
+}
+
+/** With no level in play one level of the folder must have what the choice needs. */
+void menu_asks_the_folder() {
+    CHECK(menu_refusal(kBaked, {}) == "No level has baked lighting yet");
+    CHECK(menu_refusal(kDynamic, {}) == "No level has lighting data yet");
+    CHECK(menu_refusal(kBaked, lit_files()).empty());
+    CHECK(menu_refusal(kDynamic, lit_files()).empty());
+    CHECK(menu_refusal({kBaked.mode, true}, lit_files()) == "Character shadows are not drawn yet");
+    Files unbaked = lit_files();
+    unbaked.erase("levels/level7.light_bake.bin");
+    CHECK(menu_refusal(kBaked, unbaked) == "No level has baked lighting yet");
+    CHECK(menu_refusal(kDynamic, unbaked).empty());
+    Files broken = lit_files();
+    broken["levels/level7.light_bake.bin"] = "no bake";
+    CHECK(menu_refusal(kBaked, broken) == "The baked lighting of this level is broken");
+    // A good level makes up for a broken one before it.
+    broken["levels/level9.light_scene.bin"] = scene_bytes();
+    broken["levels/level9.light_bake.bin"] = bake_bytes();
+    broken["levels/level9.albedo.bin"] = albedo_bytes();
+    CHECK(menu_refusal(kBaked, broken).empty());
+}
+
 bool near(MoTechVec3 a, MoTechVec3 b) {
     return std::fabs(a.x - b.x) < 0.01f && std::fabs(a.y - b.y) < 0.01f &&
            std::fabs(a.z - b.z) < 0.01f;
@@ -213,6 +239,7 @@ int main() {
     test_begin();
     authentic_fallback();
     missing_data_is_refused();
+    menu_asks_the_folder();
     lightmap_is_sampled();
     room_lights_compose();
     shadows_switch();

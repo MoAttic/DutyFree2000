@@ -19,7 +19,16 @@ constexpr int kHalfBias = 15, kHalfScale = kHalfBias + static_cast<int>(kHalfMan
 
 constexpr const char *kNoBake = "No baked lighting for this level yet";
 constexpr const char *kNoScene = "No lighting data for this level";
+constexpr const char *kNoBakeAnywhere = "No level has baked lighting yet";
+constexpr const char *kNoSceneAnywhere = "No level has lighting data yet";
 constexpr const char *kNoAlbedo = "No textures for this level yet";
+/** The levels that can have lighting data are numbered below the menus of the guest. */
+constexpr uint32_t kLevelNumbers = 100;
+
+/** The name of the lighting files of a level in the data folder, without its ending. */
+std::string level_name(uint32_t number) {
+    return "levels/level" + std::to_string(number);
+}
 
 /** Tells whether a choice reads the bake. */
 bool needs_bake(const LightChoice &choice) {
@@ -146,7 +155,7 @@ std::string missing_lighting(const LightLevel &level, const LightChoice &choice)
 }
 
 std::string load_light_level(uint32_t number, const LightFiles &files, LightLevel &out) {
-    const std::string name = "levels/level" + std::to_string(number);
+    const std::string name = level_name(number);
     const auto scene_file = files(name + ".light_scene.bin");
     if (!scene_file) {
         return {};
@@ -172,8 +181,44 @@ std::string load_light_level(uint32_t number, const LightFiles &files, LightLeve
     return {};
 }
 
-std::string lighting_refusal(const LightChoice &next, const LightChoice &previous, uint32_t level,
-                             const LightFiles &files, bool networked) {
+namespace {
+/** Says why a level cannot be drawn under the choice, empty when it can. */
+std::string level_refusal(uint32_t number, const LightChoice &choice, const LightFiles &files) {
+    LightLevel loaded;
+    if (auto error = load_light_level(number, files, loaded); !error.empty()) {
+        return error;
+    }
+    return missing_lighting(loaded, choice);
+}
+
+/** Says why no level of the data folder can be drawn under the choice, empty when one can. Broken
+ *  data of a level is named over data that is only missing. */
+std::string folder_refusal(const LightChoice &choice, const LightFiles &files) {
+    std::string broken;
+    for (uint32_t number = 0; number < kLevelNumbers; ++number) {
+        // The bake is asked for first, so a folder without one is not read through.
+        if (needs_bake(choice) && !files(level_name(number) + ".light_bake.bin")) {
+            continue;
+        }
+        LightLevel loaded;
+        const auto error = load_light_level(number, files, loaded);
+        if (error.empty() && missing_lighting(loaded, choice).empty()) {
+            return {};
+        }
+        if (broken.empty()) {
+            broken = error;
+        }
+    }
+    if (!broken.empty()) {
+        return broken;
+    }
+    return needs_bake(choice) ? kNoBakeAnywhere : kNoSceneAnywhere;
+}
+} // namespace
+
+std::string lighting_refusal(const LightChoice &next, const LightChoice &previous,
+                             std::optional<uint32_t> level, const LightFiles &files,
+                             bool networked) {
     if (next.mode == MOTECH_LIGHT_BACKEND_AUTHENTIC) {
         // Shadows stay as they were on the way back, but cannot be turned on over Authentic.
         const bool turned_on = next.shadows && !previous.shadows;
@@ -182,11 +227,8 @@ std::string lighting_refusal(const LightChoice &next, const LightChoice &previou
     if (networked) {
         return "A networked match draws Authentic lighting";
     }
-    LightLevel loaded;
-    if (auto error = load_light_level(level, files, loaded); !error.empty()) {
-        return error;
-    }
-    if (auto error = missing_lighting(loaded, next); !error.empty()) {
+    auto error = level ? level_refusal(*level, next, files) : folder_refusal(next, files);
+    if (!error.empty()) {
         return error;
     }
     return next.shadows ? std::string("Character shadows are not drawn yet") : std::string();

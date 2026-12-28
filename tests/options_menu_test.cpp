@@ -553,9 +553,9 @@ static void fancy_settings(const fs::path &directory) {
         assert(store.request(chosen).empty());
         // A console command takes any number of seconds, and no value outside the range.
         assert(engine->exec("seta g_corpsefade 45") && store.effective().corpse_fade == 45);
-        for (const char *bad : {"seta g_corpsefade -2", "seta g_corpsefade 86401",
-                                "seta hud_safe_zone 16", "seta oled_care 3",
-                                "seta lighting_mode 3", "seta shadows 2", "seta g_ragdoll 2"}) {
+        for (const char *bad :
+             {"seta g_corpsefade -2", "seta g_corpsefade 86401", "seta hud_safe_zone 16",
+              "seta oled_care 3", "seta lighting_mode 3", "seta shadows 2", "seta g_ragdoll 2"}) {
             assert(!engine->exec(bad));
         }
         chosen = store.effective();
@@ -574,6 +574,35 @@ static void fancy_settings(const fs::path &directory) {
     }
     OptionsStore reopened(std::make_shared<dfs::Engine>(directory), fake_audio());
     assert(reopened.load().empty() && reopened.effective() == chosen);
+}
+
+/** A load holds the saved Lighting against the host and rolls back nothing else when refused. */
+static void saved_lighting(const fs::path &directory) {
+    TsOptions saved;
+    {
+        OptionsStore writer(std::make_shared<dfs::Engine>(directory), fake_audio());
+        assert(writer.load().empty());
+        saved = writer.effective();
+        saved.lighting_mode = MOTECH_LIGHT_BACKEND_BAKED;
+        saved.hud_safe_zone = 5;
+        assert(writer.request(saved).empty());
+    }
+    for (const bool baked : {true, false}) {
+        int restored = 0;
+        OptionsStore store(
+            std::make_shared<dfs::Engine>(directory), fake_audio(),
+            [&](const TsOptions &next, const TsOptions &previous) {
+                const bool turned_on = next.lighting_mode != previous.lighting_mode;
+                return std::string(!baked && turned_on ? "Not baked" : "");
+            },
+            [&](const TsOptions &) { ++restored; });
+        assert(store.load() == (baked ? "" : "Not baked"));
+        TsOptions expected = saved;
+        if (!baked) {
+            expected.lighting_mode = MOTECH_LIGHT_BACKEND_AUTHENTIC;
+        }
+        assert(store.effective() == expected && restored == (baked ? 0 : 1));
+    }
 }
 
 /** The new rows name their values, and a lying corpse can stay for ever. */
@@ -611,6 +640,7 @@ int main() {
     assert(binding::tuning(defaults).stick_invert_y);
     saved_look_choices(root / "look");
     fancy_settings(root / "fancy");
+    saved_lighting(root / "lit");
     int applied = 0, restored = 0;
     bool fail_save = false, fail_apply = false;
     auto engine = std::make_shared<dfs::Engine>(directory / "user");
