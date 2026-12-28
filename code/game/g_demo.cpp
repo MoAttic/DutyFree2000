@@ -39,7 +39,7 @@ Record take_record(std::string_view &in) {
         axis = take<uint8_t>(in);
     }
     r.seed = take<uint32_t>(in);
-    r.trailing = take<uint32_t>(in);
+    r.look = take<uint32_t>(in);
     return r;
 }
 } // namespace
@@ -64,7 +64,7 @@ std::string serialize(const Demo &demo) {
             put(out, axis);
         }
         put(out, r.seed);
-        put(out, r.trailing);
+        put(out, r.look);
     }
     return out;
 }

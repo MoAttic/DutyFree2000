@@ -28,18 +28,22 @@ close in order. Stable first light needs all five and the frame time floors.
   pins the seed through MoTech. The promoted `newrndseed`, `newrnd` and `newrnd2` call it: `game_native_util_test`.
   Interpreted guest draws stay outside it until promoted.
 - Milestone B, one timing module. Done. Every wait, frame cap and menu period goes through `code/sys/sys_time.h`.
-  `sys::TickClock` keeps an exact rate, 60000 ticks per 1001 s in the USA and 50 per 1 s in PAL. `time_test`.
-- Milestone C, display timing off. Open. The host display drives nothing: `sys::VblankClock` wraps the tick clock.
-  `deliver_field` in `shim/ee/kernel.cpp` still starts the picture (`gs_vblank`) and the sound (`audio_vblank`) from the
-  guest vblank. Both move to the tick, and the guest vblank becomes an event of it.
-- Milestone D, native mouse look. Open. `MouseStick::tick` in `code/client/in_bindings.cpp` turns mouse counts into
-  a stick with `motech_mouse_to_stick`. The view moves to `motech_look` and that bridge goes.
+  `sys::SimClock` is the MoTech step clock at an exact rate, 60000 ticks per 1001 s in the USA and 50 per 1 s in PAL.
+  `time_test`, `frame_timing_test`.
+- Milestone C, display timing off. Done. The host display drives nothing. `sys::SimClock` decides when a tick runs, and
+  `start_tick` in `shim/ee/kernel.cpp` starts the picture, the pads and the sound. The guest vblank is an event that the
+  tick raises after them. The kernel holds the rate, and input and simulation read it there. `frame_timing_test`.
+- Milestone D, native mouse look. Done. `binding::MouseLook` (`code/client/in_look.h`) turns a `motech_look` at every
+  input poll, and the hook on `playerTick` adds the turn to the two view angles of the guest. A spawn, a teleport or a
+  camera cut resets it. The turn travels in the MoTech command and in a recorded demo. `look_test`.
 - Milestone E, interpolation with Widescreen, Field of View and Frame Limit on desktop and native hosts. Built so far:
   - Hor plus: `dfs_matrixPerspective` widens the horizontal axis by the output aspect over 4 by 3 and keeps the
     vertical field. `dfs_viewSet` passes it and `tanX` follows, so culling matches the picture. `view_test`.
   - Tick grid: `code/sys/sys_interp.h` blends camera and transform poses with a teleport snap guard. `interp_test`.
   - Frame Limit: the host presents the held frame again up to the cap while the guest idles. It ends one cap period
     before the next tick. `frame_limit_test`.
+  - Late look: `renderer::interpolated_view` turns the view by what the mouse did since the tick, as a rotation. Guest
+    records do not read it yet, so a picture between two ticks shows the view of the tick.
   - Open: guest records still draw the guest way until each record type feeds `submit_mesh` from interpolated poses.
 - Viewport, built: the frame fit, the menu, the HUD safe area and all text run on MoTech modules at any output size.
   Past 4:3 the guest's 2D draws keep their shape in a centred box, or at the edges with HUD layout Corners.

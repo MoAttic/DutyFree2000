@@ -20,6 +20,8 @@ inline constexpr size_t kRecordBytes = 26;
 inline constexpr uint32_t kMaxPlayers = 4;
 /** The seed playback gives the random generator. */
 inline constexpr uint32_t kSeed = 1;
+/** Where the look word sits in a record. */
+inline constexpr size_t kLookOffset = 22;
 /** Stick axes of one record. */
 inline constexpr size_t kAxes = 4;
 /** The most bytes of a demo file. */
@@ -32,7 +34,7 @@ struct Record {
     uint16_t oldbuts = 0, buts = 0, newbuts = 0, relbuts = 0;
     std::array<uint8_t, kAxes> axes{};
     uint32_t seed = 0;
-    uint32_t trailing = 0; /**< Playback reads this word and drops it. */
+    uint32_t look = 0; /**< The turn of the view by the mouse. The guest skips this word. */
     bool operator==(const Record &) const = default;
 };
 

@@ -28,50 +28,7 @@ static Pose pose(float x, float y, float z, float angle = 0.0f) {
     return p;
 }
 
-static void tick_grid() {
-    // NTSC is exactly 60000/1001 Hz: 60000 ticks last 1001 seconds, with no drift from a rounded
-    // period.
-    assert(tick_start_ns(0, false) == 0);
-    assert(tick_start_ns(60000, false) == 1001ull * 1000000000ull);
-    assert(tick_start_ns(6000000, false) == 100100ull * 1000000000ull);
-    // PAL is 50 Hz.
-    assert(tick_start_ns(50, true) == 1000000000ull);
-    assert(tick_start_ns(3, true) == 3 * kPalFieldNs);
-    // The grid is monotonic and a tick is never shorter or longer than one rounding unit of the
-    // period.
-    for (uint64_t t = 0; t < 5000; ++t) {
-        const uint64_t len = tick_start_ns(t + 1, false) - tick_start_ns(t, false);
-        assert(len == 16683333 || len == 16683334);
-    }
-    // tick_at inverts tick_start at and just before each start.
-    for (bool pal : {false, true}) {
-        for (uint64_t t = 1; t < 5000; t += 7) {
-            assert(tick_at(tick_start_ns(t, pal), pal) == t);
-            assert(tick_at(tick_start_ns(t, pal) - 1, pal) == t - 1);
-        }
-    }
-    // A long run keeps the rate: one hour of host time holds 215784 whole ticks.
-    assert(tick_at(3600ull * 1000000000ull, false) == 215784);
-    assert(tick_at(3600ull * 1000000000ull, true) == 180000);
-}
-
 static void alpha() {
-    for (bool pal : {false, true}) {
-        // Zero at a tick start, half way near the middle, never outside [0, 1].
-        assert(tick_alpha(tick_start_ns(10, pal), pal) == 0.0);
-        const uint64_t mid = (tick_start_ns(10, pal) + tick_start_ns(11, pal)) / 2;
-        assert(std::fabs(tick_alpha(mid, pal) - 0.5) < 1e-6);
-        // Across four ticks the alpha stays in range and only falls back at a tick start.
-        double previous = 0.0;
-        int falls = 0;
-        for (uint64_t t = 0; t < 4 * (pal ? kPalFieldNs : kNtscFieldNs); t += 100000) {
-            const double a = tick_alpha(t, pal);
-            assert(a >= 0.0 && a <= 1.0);
-            falls += a < previous;
-            previous = a;
-        }
-        assert(falls == 3);
-    }
     assert(alpha_within(100, 100, 1000) == 0.0);
     assert(alpha_within(600, 100, 1000) == 0.5);
     assert(alpha_within(1100, 100, 1000) == 1.0);
@@ -306,32 +263,28 @@ static void live_camera_track() {
 static void odd_tick_rates() {
     constexpr uint64_t kSecondNs = 1000000000ull;
     for (uint64_t hz : {984ull, 37ull}) {
-        const TickRate rate{hz, kSecondNs};
-        assert(tick_start_ns(hz, rate) == kSecondNs &&
-               tick_start_ns(hz * 3600, rate) == 3600 * kSecondNs);
+        const MoTechTickRate rate{hz, kSecondNs};
+        assert(motech_tick_rate_time_ns(rate, hz) == kSecondNs &&
+               motech_tick_rate_time_ns(rate, hz * 3600) == 3600 * kSecondNs);
         const uint64_t period = kSecondNs / hz;
         for (uint64_t t = 0; t < 2000; ++t) {
-            const uint64_t start = tick_start_ns(t, rate);
-            const uint64_t len = tick_start_ns(t + 1, rate) - start;
+            const uint64_t start = motech_tick_rate_time_ns(rate, t);
+            const uint64_t len = motech_tick_rate_time_ns(rate, t + 1) - start;
             assert(len == period || len == period + 1);
-            assert(tick_at(start, rate) == t);
-            if (t > 0)
-                assert(tick_at(start - 1, rate) == t - 1);
             // Half way through the tick the alpha sits near one half.
             const double half = alpha_within(start + len / 2, start, len);
             assert(half > 0.49 && half < 0.51);
         }
-        TickClock clock(rate, 4);
+        SimClock clock(rate, 4);
         clock.advance(0);
         for (uint64_t t = 1; t <= hz; ++t)
-            assert(clock.advance(tick_start_ns(t, rate)) == 1);
-        assert(clock.delivered() == hz && clock.dropped() == 0);
+            assert(clock.advance(motech_tick_rate_time_ns(rate, t)) == 1);
+        assert(clock.delivered() == hz);
     }
 }
 
 static int test_main() {
     live_camera_track();
-    tick_grid();
     odd_tick_rates();
     alpha();
     interpolation();

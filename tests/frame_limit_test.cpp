@@ -48,8 +48,8 @@ Shown run(const TsOptions &options, uint32_t display_mhz, bool pal = false) {
     };
     const auto cap = renderer::frame_cap_mhz(options, display_mhz);
     for (uint64_t tick = 0; tick < kTicks; ++tick) {
-        const uint64_t start = sys::tick_start_ns(tick, pal);
-        const uint64_t length = sys::tick_start_ns(tick + 1, pal) - start;
+        const uint64_t start = motech_tick_rate_time_ns(sys::tick_rate(pal), tick);
+        const uint64_t length = motech_tick_rate_time_ns(sys::tick_rate(pal), tick + 1) - start;
         if (!pacer.due(start, options, display_mhz)) {
             continue;
         }

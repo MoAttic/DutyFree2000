@@ -30,51 +30,6 @@ struct FrameStats {
  *  median. */
 FrameStats frame_stats(std::vector<uint64_t> frame_ns, double spike_factor = kSpikeFactor);
 
-/** The fixed rate clock of the simulation, a TickClock from sys_time. It fires on a wall clock
- *  cadence whatever the display does, so the time one frame takes to draw or present never changes
- *  how fast the game runs. A stall past max_catch_up drops wall time, never a tick. */
-class VblankClock {
-  public:
-    /** Starts a clock of one field period that owes at most max_catch_up fields at once. */
-    VblankClock(uint64_t period_ns, uint32_t max_catch_up) noexcept
-        : period_(period_ns), clock_(tick_rate_for_period(period_ns), max_catch_up) {}
-    /** Changes the field period, ignoring zero. */
-    void set_period(uint64_t period_ns) {
-        if (period_ns) {
-            period_ = period_ns;
-            clock_.set_rate(tick_rate_for_period(period_ns));
-        }
-    }
-    /** Reads the field period in nanoseconds. */
-    uint64_t period() const {
-        return period_;
-    }
-    /** Counts the whole vblanks owed at now_ns, at most max_catch_up. */
-    uint32_t due(uint64_t now_ns) {
-        return clock_.advance(now_ns);
-    }
-    /** Gives the wall time of the next vblank, zero before the first call to due. */
-    uint64_t next() const {
-        return clock_.next_ns();
-    }
-    /** Tells where now_ns sits inside the current field. */
-    TickAlpha alpha(uint64_t now_ns) const {
-        return clock_.alpha(now_ns);
-    }
-    /** Moves the schedule by time the guest was not running, such as a pause. */
-    void skip(uint64_t ns) {
-        clock_.skip(ns);
-    }
-    /** Forgets the anchor so the next call to due starts a new grid. */
-    void restart() {
-        clock_.restart();
-    }
-
-  private:
-    uint64_t period_;
-    TickClock clock_;
-};
-
 /** Records frame to frame intervals and the cost of the work done at each frame. */
 class FrameProfile {
   public:

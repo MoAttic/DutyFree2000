@@ -276,9 +276,9 @@ static void test_odd_tick_rate(uint64_t hz) {
         for (const auto &entry : queue)
             sound_command(entry.type, entry.reg, entry.value);
         const uint64_t period = 1000000000ull / hz;
-        audio_set_vblank_ns(period);
+        audio_set_tick_ns(period);
         for (uint64_t tick = 0; tick < hz * seconds; ++tick)
-            audio_vblank();
+            audio_tick();
         const auto &stats = audio_stats();
         CHECK(stats.frames == hz * seconds * 48000 * period / 1000000000ull);
         // Every frame after the first carries the tone, so no block was lost or played twice.
@@ -292,8 +292,8 @@ static void test_headless_silence() {
     audio_reset();
     CHECK(!audio_host_open());
     CHECK(!audio_host_is_open());
-    audio_vblank();
-    audio_vblank();
+    audio_tick();
+    audio_tick();
     const AudioStats &st = audio_stats();
     CHECK(!st.host_open);
     CHECK(st.host_frames_queued == 0);

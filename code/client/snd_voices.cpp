@@ -354,7 +354,7 @@ void sound_clock_run(size_t frames) {
     }
 }
 
-void audio_set_vblank_ns(uint64_t ns) {
+void audio_set_tick_ns(uint64_t ns) {
     if (ns == 0) {
         return;
     }
@@ -363,7 +363,7 @@ void audio_set_vblank_ns(uint64_t ns) {
     clock.cadence = dfs::client::TickCadence::for_period_ns(kAudioRateHz, ns);
 }
 
-uint64_t audio_vblank_ns() {
+uint64_t audio_tick_ns() {
     return sound_clock().vblank_ns;
 }
 
@@ -384,7 +384,7 @@ void walk_mixer(dfs::guest::StateIo &io) {
     fields(io, period, remainder, clock.vblank_count);
     if (io.loading()) {
         if (period != clock.vblank_ns) {
-            audio_set_vblank_ns(period);
+            audio_set_tick_ns(period);
         }
         clock.cadence.resume_at(remainder);
         clock.rebased = true;

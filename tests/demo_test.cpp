@@ -97,6 +97,7 @@ demo::Demo sample(uint8_t players) {
         r.relbuts = 0x1718;
         r.axes = {1, 2, 3, 4};
         r.seed = 0xA1A2A3A4;
+        r.look = 0xB1B2B3B4;
         out.records.push_back(r);
     }
     return out;
@@ -116,7 +117,7 @@ void format() {
     const auto bytes = demo::serialize(made);
     CHECK(bytes.size() == 112 + 4 * 26);
     const std::string first("\x02\x01\x04\x03\x02\x01\x12\x11\x14\x13\x16\x15\x18\x17"
-                            "\x01\x02\x03\x04\xA4\xA3\xA2\xA1\x00\x00\x00\x00",
+                            "\x01\x02\x03\x04\xA4\xA3\xA2\xA1\xB4\xB3\xB2\xB1",
                             26);
     CHECK(bytes.substr(112, 26) == first);
     CHECK(demo::parse(bytes) == made);
@@ -211,6 +212,31 @@ void record_and_load(Guest &g) {
     CHECK(g.word(kReplayMode) == 1 && g.word(kReplayPlayers) == 1);
     CHECK(g.word(kReplayPointer) == kHeap + 112);
     CHECK(*g.seed() == demo::kSeed + 1);
+}
+
+/** The turn of the mouse is in the record that playback reads next, and the guest still plays it.
+ */
+void the_mouse_is_recorded(Guest &g) {
+    std::string written;
+    GameDemoHooks hooks;
+    hooks.load = [&](uint32_t) { return std::optional(written); };
+    hooks.cycle = {8};
+    hooks.recorded = [&](const std::string &bytes) { written = bytes; };
+    CHECK(game_set_demo_hooks(hooks));
+    game_set_look_hooks({[](uint32_t controller) {
+        return GameLookTurn{controller == 1 ? 0x00120000 : 0, -0x00030000};
+    }});
+    g.set(kReplayMode, 0);
+    play_level(g);
+    game_finish_demo_recording();
+    const auto recording = demo::parse(written);
+    CHECK(recording.records.size() == 3 && recording.records[0].look == 0x0012FFFD);
+    g.call(kDemoLoad, 8);
+    g_calls.clear();
+    g.call(kReplayTick);
+    CHECK(g_calls == std::vector<uint32_t>{kReplayTick});
+    game_set_look_hooks({});
+    g.set(kReplayMode, 0);
 }
 
 void two_players_are_not_recorded(Guest &g) {
@@ -315,9 +341,11 @@ int main() {
     provide<kJoyBut>();
     provide<kMemAlloc>();
     CHECK(game_promote_select("us-2.0"));
+    game_set_body_runner(guest<kReplayTick>); // the one hooked function that runs its own body
     format();
     Guest g;
     record_and_load(g);
+    the_mouse_is_recorded(g);
     two_players_are_not_recorded(g);
     attract_cycle(g);
     joypad_tick(g);

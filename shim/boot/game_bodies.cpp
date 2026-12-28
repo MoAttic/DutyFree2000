@@ -1344,7 +1344,7 @@ uint32_t collision_steps(MoTechTickRate rate) {
     // The fewest steps of a tick that are no longer than an NTSC field. A longer one lets bones
     // pass a floor, and each one more costs a heap of ragdolls its share of the tick again.
     const uint64_t length = rate.period_ns * sys::kNtscRate.ticks;
-    const uint64_t unit = rate.ticks * sys::kNtscRate.per_ns;
+    const uint64_t unit = rate.ticks * sys::kNtscRate.period_ns;
     return static_cast<uint32_t>((length + unit - 1) / unit);
 }
 

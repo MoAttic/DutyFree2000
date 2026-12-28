@@ -1031,7 +1031,7 @@ void gs_priv_write(uint32_t off, uint64_t v) {
 
 /** Guest thread: raises the vsync event and, on a display field, hands the finished frame to the
  *  host and queues the readout of this field. */
-void gs_vblank(bool display) {
+void gs_tick(bool display) {
     gs_csr.fetch_or(kCsrVsyncBit);
     if (!(g_guest.imr & kImrVsyncMask)) {
         k_intc_raise(0);

@@ -130,6 +130,7 @@ constexpr uint32_t kWorldRoomBytes = sizeof(WorldRoom);
 constexpr uint32_t kRoomViewBytes = sizeof(RoomView);
 
 struct GameRoomShot;
+struct GameView;
 
 /** The address of a named guest symbol in the active version, zero when it has none. */
 uint32_t game_symbol_address(std::string_view name);
@@ -953,9 +954,12 @@ struct Call {
         auto value = stat();
         ctx->f[0] = value ? *value : 0.0f;
     }
-    void camSetMode() {
-        *memory<uint32_t>(globals.camera) = arg(0);
-    }
+    void playerTick();
+    void playerSetStartPos();
+    void camSetMode();
+    uint32_t playerController(uint32_t player);
+    GameView playerView(uint32_t player);
+    void turnView(uint32_t player);
     void camGetMode() {
         result(*memory<uint32_t>(globals.camera));
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "in_look.h"
 #include "sys/sys_motech.h"
 #include <array>
 #include <cstdint>
@@ -85,24 +86,6 @@ float axis_position(int16_t raw);
 MoTechSeatTuning tuning(const InputOptions &options);
 /** True when a trigger at a raw position is pressed, given whether it was pressed before. */
 bool trigger_down(int16_t raw, bool was_down);
-/** The degrees one mouse count asks for on each look axis. Direct view angles take the same
- * scale as the stick. */
-MoTechStickSensitivity mouse_scale(const InputOptions &options);
-/** How the guest reads its right stick, at its tick rate. */
-MoTechStickProfile look_stick_profile(MoTechTickRate rate);
-
-/** The mouse of one player as the right stick of the guest. */
-class MouseStick {
-  public:
-    /** Takes the counts of one tick and gives the stick levels of that tick. The turn that no
-     * level has made yet stays for later ticks. */
-    MoTechStickLevels tick(const InputOptions &options, MoTechSeatVec counts, MoTechTickRate rate);
-
-  private:
-    MoTechMouseStick turn_{};
-    MoTechSeatVec smoothed_{};
-};
-
 /** The devices one player holds: the keyboard with the mouse, and one gamepad or minus one. */
 struct Devices {
     bool connected = false, keyboard = false;
@@ -128,7 +111,13 @@ class PlayerMap {
     /** Writes the committed buttons to the guest pad of the player that is selected. */
     void present_buttons() const;
     /** Writes the sticks to the guest pad of the player that is selected. */
-    void present_sticks(const InputOptions &options, bool use_mouse);
+    void present_sticks(const InputOptions &options);
+    /** Writes what the mouse turns the view by in this tick. A free mouse turns nothing. */
+    void present_look(const InputOptions &options, bool use_mouse, MoTechTickRate rate);
+    /** The mouse look, for the simulation and the late picture. */
+    MouseLook &look() {
+        return mouse_;
+    }
 
   private:
     /** Frees a MoTech input map. */
@@ -159,7 +148,7 @@ class PlayerMap {
     std::array<int, kBindableActions> actions_{};
     int walk_ = 0;
     std::array<int, 2> look_keys_{}, move_keys_{}, look_stick_{}, move_stick_{}, motion_{};
-    MouseStick mouse_{};
+    MouseLook mouse_;
     bool walking_ = false;
 };
 
@@ -182,6 +171,12 @@ class Pads {
     /** Commits the buttons of one player for the field that is about to read its pad, and writes
      *  them to the guest pad. The simulation calls it once for each player and field. */
     void commit(unsigned player, MoTechTickRate rate);
+    /** The mouse look of a player. */
+    MouseLook &look(unsigned player) {
+        return players_.at(player).look();
+    }
+    /** Starts the look of every player again, since the camera cut away or back. */
+    void cut_looks();
 
   private:
     /** What present_later was asked for. */
@@ -192,7 +187,7 @@ class Pads {
     std::array<PlayerMap, kInputPlayers> players_;
     std::optional<InputOptions> options_;
     std::optional<Asked> asked_;
-    std::array<bool, kInputPlayers> fresh_sticks_{};
+    std::array<bool, kInputPlayers> fresh_{};
     Assignment devices_{};
 };
 /** The one set of guest pads of the process. */

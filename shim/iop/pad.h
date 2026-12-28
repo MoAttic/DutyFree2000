@@ -21,5 +21,12 @@ struct GuestPad {
 /** Sets the pad the guest reads for a player from the next field on. The server reads nothing else,
  *  so a step that runs again sees the same pads. */
 void pad_feed(unsigned player, const GuestPad &pad);
+/** Takes what the view of the player on a guest controller has to turn since the last call. A turn
+ *  that no player tick takes for a while is dropped, so a pause never ends in a jump. */
+LookTurn pad_take_look(uint32_t controller);
+/** Drops what waits for every player, since the guest placed or cut a view. */
+void pad_drop_looks();
+/** The player on a guest controller, or kGuestPlayers for one that nobody holds. */
+unsigned pad_player(uint32_t controller);
 /** Refreshes the pad buffers of every open port for the new field. */
 void pad_tick();

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 extern "C" {
@@ -81,6 +82,8 @@ class Match {
     uint64_t seed() const {
         return info_.match_seed;
     }
+    /** The seat of this machine that plays a player, nothing for a player of another one. */
+    std::optional<unsigned> seat_of(unsigned player) const;
     /** The digests of other machines that were equal to the own one. */
     uint64_t digests_equal() const {
         return equal_;

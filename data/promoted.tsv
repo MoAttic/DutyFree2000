@@ -97,6 +97,8 @@ StatsGet	game/stats.c	0x00223EE8	0x00223118	0x00223ED8	promoted
 StatsGetMax	game/stats.c	0x00221298	0x002204F8	0x00221288	mapped
 StatsGetMin	game/stats.c	0x00221338	0x00220598	0x00221328	mapped
 StatsGetAverage	game/stats.c	0x002213D8	0x00220638	0x002213C8	mapped
+playerTick	player/player.c	0x00281248	0x0027E1F0	0x00281570	promoted
+playerSetStartPos	player/player.c	0x0027F138	0x0027C100	0x0027F460	promoted
 camSetMode	cam/cam.c	0x0027E310	0x0027B2D8	0x0027E638	promoted
 camGetMode	cam/cam.c	0x0027E318	0x0027B2E0	0x0027E640	promoted
 timePause	util/timer.c	0x002B6818	0x002B2E90	0x002B6B80	promoted

@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 using dfs::test::fake_disk;
 
 uint8_t *g_ram;
-void (*k_vblank_hook)() = nullptr;
+void (*k_tick_hook)() = nullptr;
 uint64_t k_vblank_count() {
     return 0;
 }

@@ -25,6 +25,8 @@ See `code/sys/sys_video.cpp`, `code/sys/sys_file.cpp` and `packaging/android/act
 The Europe edition names the file `paldemo08.raw`. Numbers run from 1 to 99, and 1 to 7 replace disc demos.
 Recording needs `g_rngSeed`, `sim_tier` and `net_mode` at 0. See `shim/boot/game_demo.cpp`.
 
+The recording holds the buttons, the sticks and the turns of the mouse.
+
 ## Play
 
 Add `seta g_demoPlay 8` to `user/config.cfg` to play demo 8 at start.

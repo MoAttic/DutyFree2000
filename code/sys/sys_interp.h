@@ -185,6 +185,21 @@ inline void view_from_pose(const Pose &p, float *out) {
     out[kMatrixFloats - 1] = 1.0f;
 }
 
+/** How many cells a rotation inside camera space has. */
+inline constexpr int kLateCells = 9;
+/** Turns a view matrix inside the space of its camera, as a true rotation. The rotation is column
+ *  major with x right, y up and z back, which are the axes of the guest camera as well. */
+inline void turn_view(const float (&rotation)[kLateCells], float *view) {
+    for (int row = 0; row < kMatrixSide; ++row) {
+        float *at = view + row * kMatrixSide;
+        const float from[kPositionComponents] = {at[0], at[1], at[2]};
+        for (int axis = 0; axis < kPositionComponents; ++axis) {
+            at[axis] = rotation[axis] * from[0] + rotation[kPositionComponents + axis] * from[1] +
+                       rotation[2 * kPositionComponents + axis] * from[2];
+        }
+    }
+}
+
 /** The live camera. The guest thread captures each look at as it runs and commits the last one at
  *  the end of every guest tick, so the track always holds the previous and current tick.
  *  Presentation reads the blend at the tick alpha. A commit with no new capture since the last one

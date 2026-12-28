@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -210,6 +211,20 @@ struct Port {
 };
 Port g_ports[kPortTableSize];
 GuestPad g_pads[kGuestPlayers];
+
+/** The fields a turn of the view waits for a player tick. A late frame of the guest spans a few. */
+constexpr uint32_t kMostWaitingFields = 8;
+/** What the view of a player still has to turn, and the fields since a player tick took it. */
+struct WaitingLook {
+    LookTurn turn;
+    uint32_t fields = 0;
+};
+WaitingLook g_looks[kGuestPlayers];
+
+/** Adds two angles, which wrap at a full turn. */
+int32_t add_angles(int32_t a, int32_t b) {
+    return static_cast<int32_t>(static_cast<uint32_t>(a) + static_cast<uint32_t>(b));
+}
 
 /** The pad of a player, unplugged for a player that does not exist. */
 GuestPad guest_pad(unsigned player) {
@@ -473,7 +488,7 @@ bool serve_ports(const PadCall &c, uint32_t cmd) {
 } // namespace
 
 int pad_init(const char *list, const char *window) {
-    k_vblank_hook = pad_tick;
+    k_tick_hook = pad_tick;
     return pad_script(list, window);
 }
 
@@ -482,6 +497,34 @@ void pad_feed(unsigned player, const GuestPad &pad) {
         shim_missing("pad player " + std::to_string(player));
     }
     g_pads[player] = pad;
+    WaitingLook &look = g_looks[player];
+    if (++look.fields > kMostWaitingFields) {
+        look = {{}, kMostWaitingFields};
+    }
+    look.turn = {add_angles(look.turn.yaw, pad.input.look.yaw),
+                 add_angles(look.turn.pitch, pad.input.look.pitch)};
+}
+
+unsigned pad_player(uint32_t controller) {
+    constexpr uint32_t kSlotMask = kSlotCount - 1;
+    if (controller >= kPortTableSize) {
+        return kGuestPlayers;
+    }
+    return port_player(controller >> kSlotStrideShift, controller & kSlotMask);
+}
+
+LookTurn pad_take_look(uint32_t controller) {
+    const unsigned player = pad_player(controller);
+    if (player >= kGuestPlayers) {
+        return {};
+    }
+    return std::exchange(g_looks[player], {}).turn;
+}
+
+void pad_drop_looks() {
+    for (WaitingLook &look : g_looks) {
+        look.turn = {};
+    }
 }
 
 void walk_pad(dfs::guest::StateIo &io) {
@@ -489,7 +532,11 @@ void walk_pad(dfs::guest::StateIo &io) {
         dfs::guest::fields(io, p.open, p.buf, p.port, p.slot);
     }
     for (GuestPad &p : g_pads) {
-        dfs::guest::fields(io, p.connected, p.input.buttons, p.input.axes);
+        dfs::guest::fields(io, p.connected, p.input.buttons, p.input.axes, p.input.look.yaw,
+                           p.input.look.pitch);
+    }
+    for (WaitingLook &look : g_looks) {
+        dfs::guest::fields(io, look.turn.yaw, look.turn.pitch, look.fields);
     }
 }
 

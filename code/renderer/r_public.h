@@ -4,6 +4,7 @@
 #pragma once
 #include "sys/sys_gpu.h"
 #include "sys/sys_interp.h"
+#include "sys/sys_motech.h"
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
 #include <cstdint>
@@ -70,7 +71,8 @@ ViewRequest view_request(sys::Size output, const TsOptions &options);
 double interpolation_alpha();
 /** Writes the camera view matrix (16 floats, row major, the layout the guest look at writes)
  *  blended between the last two guest ticks at interpolation_alpha. A teleport or camera cut draws
- *  the current view. False before the first tick. */
+ *  the current view. What the mouse turned since the tick turns it further. False before the first
+ *  tick. */
 bool interpolated_view(float out[sys::kMatrixFloats]);
 /** Turns the Resolution, Display Mode and Sync options into a window request. */
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
@@ -164,6 +166,8 @@ struct Host {
     /** The two cloud layers of the disc, or null when no disc holds them. The layers stay for the
      *  whole run. */
     const sys::CloudPair *(*menu_clouds)() = nullptr;
+    /** The rotation from the view of the last tick to the view of the mouse now. */
+    MoTechLookRotation (*late_look)() = nullptr;
 };
 /** Installs the host callbacks. Call before the first present. */
 void configure(Host host);

@@ -120,17 +120,17 @@ int main() {
     sound_reset_state();
     audio_reset();
     audio_init();
-    CHECK(audio_vblank_ns() == 16683333ull);
-    audio_set_vblank_ns(20000000ull);
-    CHECK(audio_vblank_ns() == 20000000ull);
+    CHECK(audio_tick_ns() == 16683333ull);
+    audio_set_tick_ns(20000000ull);
+    CHECK(audio_tick_ns() == 20000000ull);
     for (int i = 0; i < 5; ++i)
-        audio_vblank();
+        audio_tick();
     CHECK(audio_stats().frames == 4800ull);
 
     audio_reset();
     audio_init();
-    CHECK(audio_vblank_ns() == 16683333ull);
-    audio_vblank();
+    CHECK(audio_tick_ns() == 16683333ull);
+    audio_tick();
     CHECK(audio_stats().frames == 800ull);
 
     return test_finish();

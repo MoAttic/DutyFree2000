@@ -78,6 +78,7 @@ MoTechMoveCmd command(uint64_t tick, unsigned player) {
     PadInput pad;
     pad.buttons = static_cast<uint16_t>((tick * 37 + player * 5) & 0xFFFF);
     pad.axes[2] = static_cast<uint8_t>(tick * 11 + player);
+    pad.look.yaw = static_cast<int32_t>(tick * 1000003);
     return dfs::sim::command_of(pad, tick);
 }
 
@@ -98,8 +99,9 @@ void a_command_keeps_the_pad() {
         PadInput pad;
         pad.buttons = static_cast<uint16_t>(value * 257);
         std::fill_n(pad.axes, kStickAxisCount, static_cast<uint8_t>(value));
+        pad.look = {value * -0x01020304, value * 0x00010203};
         const PadInput back = dfs::sim::pad_of(dfs::sim::command_of(pad, 1));
-        assert(back.buttons == pad.buttons &&
+        assert(back.buttons == pad.buttons && back.look == pad.look &&
                std::equal(pad.axes, pad.axes + kStickAxisCount, back.axes));
     }
 }

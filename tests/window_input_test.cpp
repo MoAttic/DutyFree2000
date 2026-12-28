@@ -242,7 +242,9 @@ void pads_and_the_mouse_reach_the_guest() {
     motion(0, 0, 400, -400);
     frame();
     CHECK(pad_held(0) == 0xc800);
-    CHECK(axes_are(255, 1, 0, 255)); // the mouse gives 127 steps to either side
+    // The mouse turns the view to the right and up, and the right stick keeps what the pad said.
+    CHECK(axes_are(0, 0, 0, 255));
+    CHECK(pad_input(0).look.yaw < 0 && pad_input(0).look.pitch > 0);
     g_host.pads.clear();
     g_host.infos.clear();
     push(EventType::Devices);

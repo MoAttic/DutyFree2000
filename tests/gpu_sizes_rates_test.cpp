@@ -332,8 +332,8 @@ Counts run_ticks(const TsOptions &options, bool pal, uint64_t ticks) {
     renderer::FramePacer pacer;
     const uint32_t cap = renderer::frame_cap_mhz(options, kDisplayMhz).value_or(0);
     for (uint64_t tick = 0; tick < ticks; ++tick) {
-        const uint64_t start = sys::tick_start_ns(tick, pal);
-        const uint64_t length = sys::tick_start_ns(tick + 1, pal) - start;
+        const uint64_t start = motech_tick_rate_time_ns(sys::tick_rate(pal), tick);
+        const uint64_t length = motech_tick_rate_time_ns(sys::tick_rate(pal), tick + 1) - start;
         sys::gpu_enqueue({});
         (void)sys::gpu_service(fake.api());
         if (!pacer.due(start, options, kDisplayMhz)) {
@@ -352,7 +352,7 @@ Counts run_ticks(const TsOptions &options, bool pal, uint64_t ticks) {
 
 /** The count of whole presents a rate holds in the time of ticks: floor(hz times the span). */
 uint64_t grid_count(int hz, bool pal, uint64_t ticks) {
-    return uint64_t(hz) * sys::tick_start_ns(ticks, pal) / sys::kNsPerSecond;
+    return uint64_t(hz) * motech_tick_rate_time_ns(sys::tick_rate(pal), ticks) / sys::kNsPerSecond;
 }
 
 /** The options of a numeric Frame Limit. */
@@ -387,8 +387,8 @@ void rates_above_tick() {
         const uint64_t period = sys::cap_period_ns(uint32_t(hz) * 1000);
         uint64_t want = 0;
         for (uint64_t tick = 0; tick < kTicks; ++tick) {
-            const uint64_t length =
-                sys::tick_start_ns(tick + 1, false) - sys::tick_start_ns(tick, false);
+            const uint64_t length = motech_tick_rate_time_ns(sys::tick_rate(false), tick + 1) -
+                                    motech_tick_rate_time_ns(sys::tick_rate(false), tick);
             want += 1 + (length - period - 1) / period;
         }
         CHECK(counts.lists == kTicks);

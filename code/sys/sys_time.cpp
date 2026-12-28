@@ -3,6 +3,8 @@
 #include "sys_public.h"
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
+#include <string>
 #include <time.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -29,85 +31,60 @@ uint64_t coarse_sleep_ns(uint64_t wait_ns) {
     return wait_ns > kSleepMinNs ? wait_ns - kSleepMarginNs : 0;
 }
 
-/** See the header: the two guest fields map to their exact rates. */
-TickRate tick_rate_for_period(uint64_t period_ns) noexcept {
-    if (period_ns == kPalFieldNs) {
-        return kPalRate;
+/** Throws when the step clock refused a call, which only a wrong rate can make it do. */
+static void stepped(int status) {
+    if (status != MOTECH_OK) {
+        throw std::logic_error(std::string("Simulation clock: ") + motech_status_name(status));
     }
-    if (period_ns == kNtscFieldNs) {
-        return kNtscRate;
+}
+
+void SimClock::set_rate(MoTechTickRate rate) {
+    if (!motech_tick_rate_equal(rate, clock_.rate)) {
+        clock_.rate = rate;
+        restart();
     }
-    return {1, period_ns ? period_ns : 1};
 }
 
-// floor(tick * per_ns / ticks) split by whole multiples of ticks so nothing overflows: the
-// remainder is under ticks and per_ns is at most 1.001e12.
-/** See the header: the start of a tick on the exact grid. */
-uint64_t tick_start_ns(uint64_t tick, TickRate rate) {
-    return tick / rate.ticks * rate.per_ns + tick % rate.ticks * rate.per_ns / rate.ticks;
-}
-
-/** See the header: the grid of a video standard. */
-uint64_t tick_start_ns(uint64_t tick, bool pal) {
-    return tick_start_ns(tick, tick_rate(pal));
-}
-
-/** See the header: the tick that holds a time. */
-uint64_t tick_at(uint64_t elapsed_ns, TickRate rate) {
-    // The largest tick whose start, rounded down, is at or before elapsed_ns, that is
-    // floor(((elapsed_ns + 1) * ticks - 1) / per_ns).
-    const uint64_t x = elapsed_ns + 1;
-    const uint64_t whole = x / rate.per_ns, part = x % rate.per_ns;
-    return whole * rate.ticks + (part ? (part * rate.ticks - 1) / rate.per_ns : -1ull);
-}
-
-/** See the header: the tick of a time on a video standard. */
-uint64_t tick_at(uint64_t elapsed_ns, bool pal) {
-    return tick_at(elapsed_ns, tick_rate(pal));
-}
-
-/** See the header: owes whole ticks and drops wall time past the catch up limit. */
-uint32_t TickClock::advance(uint64_t now_ns) {
+uint32_t SimClock::advance(uint64_t now_ns) {
     if (!anchored_) {
+        stepped(motech_step_clock_init(&clock_, clock_.rate));
         anchored_ = true;
-        origin_ns_ = now_ns;
-        grid_ = delivered_ = 0;
+        last_ns_ = now_ns;
         return 0;
     }
-    if (now_ns <= origin_ns_) {
+    if (now_ns <= last_ns_) {
         return 0;
     }
-    const uint64_t reached = tick_at(now_ns - origin_ns_, rate_);
-    if (reached <= grid_) {
-        return 0;
+    stepped(motech_step_clock_add(&clock_, static_cast<double>(now_ns - last_ns_) /
+                                               static_cast<double>(kNsPerSecond)));
+    last_ns_ = now_ns;
+    uint32_t run = 0;
+    while (run < max_catch_up_ && motech_step_clock_take(&clock_)) {
+        ++run;
     }
-    const uint64_t owed = reached - grid_;
-    const uint32_t run = owed > max_catch_up_ ? max_catch_up_ : static_cast<uint32_t>(owed);
-    delivered_ += run;
-    grid_ = reached; // the surplus owed - run is wall time dropped, the phase stays on the grid
+    (void)motech_step_clock_drop(&clock_); // what a stall owes past the limit never runs
     return run;
 }
 
-/** See the header: the position of a time inside the current tick. */
-TickAlpha TickClock::alpha(uint64_t now_ns) const {
+uint64_t SimClock::next_ns() const {
     if (!anchored_) {
-        return {0, 1};
+        return 0;
     }
-    const uint64_t start = tick_start_ns(grid_, rate_);
-    const uint64_t len = tick_start_ns(grid_ + 1, rate_) - start;
-    const uint64_t at = now_ns > origin_ns_ ? now_ns - origin_ns_ : 0;
-    const uint64_t inside = at - start < len ? at - start : len;
-    return {at <= start ? 0 : inside, len};
+    constexpr double kHalf = 0.5;
+    const uint64_t held = clock_.elapsed_ns + (clock_.sub_ns >= kHalf ? 1 : 0);
+    const uint64_t start = motech_tick_rate_time_ns(clock_.rate, clock_.steps + 1);
+    return last_ns_ + (start > held ? start - held : 0);
 }
 
-/** See the header: the clamped position inside the tick that holds elapsed_ns. */
-double tick_alpha(uint64_t elapsed_ns, bool pal) {
-    const uint64_t tick = tick_at(elapsed_ns, pal);
-    const uint64_t start = tick_start_ns(tick, pal);
-    const uint64_t length = tick_start_ns(tick + 1, pal) - start;
-    const double alpha = double(elapsed_ns - start) / double(length);
-    const double capped = alpha > 1.0 ? 1.0 : alpha;
-    return alpha < 0.0 ? 0.0 : capped;
+void SimClock::skip(uint64_t ns) {
+    if (anchored_) {
+        last_ns_ += ns;
+    }
+}
+
+void SimClock::restart() {
+    clock_ = {clock_.rate, 0, 0, 0.0};
+    anchored_ = false;
 }
 
 /** See the header: the clamped position inside a tick known by start and length. */

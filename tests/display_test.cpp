@@ -190,7 +190,7 @@ static int test_main(int argc, char **argv) {
     const uint64_t lists = renderer::gs_gpu_counters().lists;
     for (int frame = 0; frame < 3; ++frame) {
         ++g_fields;
-        gs_vblank();
+        gs_tick();
         dfs::gs::drain();
     }
     CHECK(renderer::gs_gpu_counters().lists > lists);

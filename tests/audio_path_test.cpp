@@ -135,7 +135,7 @@ void replay_has_no_silence(size_t block) {
             next_field = now + kFieldUs;
         }
         for (uint64_t i = 0; i < owed; ++i) {
-            audio_vblank();
+            audio_tick();
             audio_sync();
         }
     }
@@ -191,11 +191,11 @@ void odd_rates_play_through(uint64_t hz) {
     constexpr size_t block = 512;
     hold_a_tone();
     CHECK(audio_host_open(fake_open));
-    audio_set_vblank_ns(1000000000ull / hz);
+    audio_set_tick_ns(1000000000ull / hz);
     Device device{block};
     for (uint64_t tick = 1; tick <= hz / 2; ++tick) {
         device.run_until(tick * kMicrosPerSecond / hz);
-        audio_vblank();
+        audio_tick();
         audio_sync();
     }
     const AudioStats &stats = audio_stats();
@@ -360,9 +360,9 @@ void refuses_bad_input() {
     sound_reset();
     audio_reset();
     CHECK(refuses<std::invalid_argument>([] { audio_render_frames(nullptr, SIZE_MAX); }));
-    const uint64_t period = audio_vblank_ns();
-    audio_set_vblank_ns(0);
-    CHECK(audio_vblank_ns() == period);
+    const uint64_t period = audio_tick_ns();
+    audio_set_tick_ns(0);
+    CHECK(audio_tick_ns() == period);
     CHECK(!audio_host_open(broken_open));
     CHECK(!audio_host_is_open());
     CHECK(audio_host_open(fake_open));

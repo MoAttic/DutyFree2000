@@ -237,11 +237,11 @@ void audio_shutdown();
 /** Moves the sound by the frames one guest tick owes and tells the audio thread about the tick. A
  *  tick that is stepped again is not heard, but its voices still move. Without a device the call
  *  returns once the audio thread has rendered the tick. */
-void audio_vblank(bool heard = true);
+void audio_tick(bool heard = true);
 /** Sets the guest field period the tick cadence follows. Zero is ignored. */
-void audio_set_vblank_ns(uint64_t ns);
+void audio_set_tick_ns(uint64_t ns);
 /** The guest field period in nanoseconds. */
-uint64_t audio_vblank_ns();
+uint64_t audio_tick_ns();
 /** Opens a playback device at a rate and calls pull for the frames it needs. */
 using AudioDeviceOpen = bool (*)(int rate, void (*pull)(int16_t *, size_t));
 /** Opens the host device unless the diagnostics ask for headless. True when it is open. Without

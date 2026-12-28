@@ -230,7 +230,13 @@ double interpolation_alpha() {
 
 /** Blends the live camera at the interpolation alpha. */
 bool interpolated_view(float out[sys::kMatrixFloats]) {
-    return sys::live_camera().view_at(static_cast<float>(interpolation_alpha()), out);
+    if (!sys::live_camera().view_at(static_cast<float>(interpolation_alpha()), out)) {
+        return false;
+    }
+    if (const auto late = session().host.late_look) {
+        sys::turn_view(late().m, out);
+    }
+    return true;
 }
 
 namespace {

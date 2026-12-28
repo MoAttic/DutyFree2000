@@ -112,6 +112,36 @@ struct GameRoomHooks {
 };
 /** Installs the room hooks, or takes them away with empty ones. */
 void game_set_room_hooks(const GameRoomHooks &hooks);
+/** What the view of a player turns in one tick, in 1/2^32 of a full turn. A positive yaw turns left
+ *  and a positive pitch looks up. */
+struct GameLookTurn {
+    int32_t yaw = 0, pitch = 0;
+};
+/** The view of a player: the guest controller that drives it, its angles in degrees and the share
+ *  of the normal field of view it shows, which a scope makes smaller. */
+struct GameView {
+    uint32_t controller = 0;
+    float heading = 0, pitch = 0, zoom = 1;
+};
+/** Lets the host turn the view of a player beside its sticks. Empty members leave the view to the
+ *  guest, and then no guest byte changes. */
+struct GameLookHooks {
+    /** Gives what the view of the player on a controller turns before its tick, and forgets it. */
+    GameLookTurn (*take)(uint32_t controller) = nullptr;
+    /** Hears the view after the tick of a player. */
+    void (*settled)(const GameView &view) = nullptr;
+    /** Hears that a player spawned or was moved to a start. */
+    void (*placed)(const GameView &view) = nullptr;
+    /** Hears that the camera cut to another mode, as for a scene or a death. */
+    void (*cut)() = nullptr;
+};
+/** Installs the look hooks, or takes them away with empty ones. */
+void game_set_look_hooks(const GameLookHooks &hooks);
+/** Takes the turn of a controller for a recorded tick. Gives the word its demo record holds, and
+ *  the next player tick turns by exactly that. */
+uint32_t game_look_record(uint32_t controller);
+/** Gives the next player tick the turn of a demo record. */
+void game_look_replay(uint32_t record);
 /** Installs the listener of the characters, or takes it away with an empty one. */
 void game_set_body_hooks(const GameBodyHooks &hooks);
 /** Tells whether the guest is playing a recorded demo. A replay repeats the console's simulation,

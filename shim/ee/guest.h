@@ -6,7 +6,7 @@
 
 // The guest interface used by the kernel and IOP servers.
 extern uint8_t *g_ram;
-extern void (*k_vblank_hook)();
+extern void (*k_tick_hook)();
 uint64_t k_vblank_count();
 /** Stops the run with exit 78 and a boot-missing line naming the call the shim does not serve. */
 [[noreturn]] void shim_missing(const std::string &what);

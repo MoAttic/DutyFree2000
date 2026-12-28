@@ -6,11 +6,13 @@
 /** The byte a stick axis reads at rest, halfway through its range. */
 inline constexpr uint8_t kStickCenterByte = 128;
 
-/** The buttons and sticks of one PS2 pad: a button mask and four axes centered at rest. */
+/** The buttons and sticks of one PS2 pad: a button mask and four axes centered at rest. The mouse
+ *  is no part of the pad. It turns the view by the look. */
 struct PadInput {
     uint16_t buttons = 0;
     uint8_t axes[kStickAxisCount] = {kStickCenterByte, kStickCenterByte, kStickCenterByte,
                                      kStickCenterByte};
+    LookTurn look{};
 };
 /** Loads the scripted press list and returns its press count. Null uses the built in list. */
 int pad_script(const char *list, const char *window = nullptr);
@@ -33,6 +35,8 @@ void pad_host_button(unsigned button, bool down);
 void pad_host_commit(const MoTechTickInput &input);
 /** Sets one axis of the current host player, clamped to a byte. */
 void pad_host_axis(unsigned axis, int value);
+/** Sets what the view of the current host player turns by in the next tick. */
+void pad_host_look(LookTurn turn);
 /** Clears every host player and returns to player one. */
 void pad_host_clear();
 /** Makes the menu own the pad so the guest reads nothing. */

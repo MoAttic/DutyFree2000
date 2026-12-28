@@ -3,6 +3,7 @@
 #include "boot/game_bodies.h"
 #include "boot/game_demo.h"
 #include "boot/game_feet.h"
+#include "boot/game_look.h"
 #include "boot/game_mod.h"
 #include "boot/game_sim.h"
 #include "client/in_events.h"
@@ -376,7 +377,8 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
                               mc_set_slots, [] { audio_host_open(); }, guest_options_page,
                               guest_in_gameplay, set_guest_view, dfs::sim::apply_bodies,
-                              guest_light_site, game_take_menu_wallpaper, game_menu_clouds});
+                              guest_light_site, game_take_menu_wallpaper, game_menu_clouds,
+                              dfs::look::late});
     game_set_room_hooks({dfs::renderer::rooms_take, heard_room_view, dfs::renderer::rooms_draw});
 #endif
 }

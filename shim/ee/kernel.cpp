@@ -94,9 +94,10 @@ game_native_fn g_entry = nullptr;
 uint64_t g_frame_stats_limit = 0;
 dfs::sys::FrameProfile g_profile;
 dfs::sys::FrameTelemetry g_telemetry(dfs::sys::kNtscFieldNs);
-dfs::sys::VblankClock g_vclock(dfs::sys::kNtscFieldNs, kMaxOwedFields);
-// The field period starts at the NTSC rate. SetGsCrt switches PAL to its own period.
-uint64_t g_vblank_ns = dfs::sys::kNtscFieldNs;
+// The simulation runs at the NTSC rate until SetGsCrt asks for the PAL one. The clock decides when
+// a field starts, and the vertical blank interrupt follows from it.
+MoTechTickRate g_tick_rate = dfs::sys::kNtscRate;
+dfs::sys::SimClock g_sim_clock(dfs::sys::kNtscRate, kMaxOwedFields);
 
 bool await_grant();
 [[noreturn]] void leave_guest();
@@ -326,27 +327,39 @@ void record_field_stats(uint64_t host_start, uint64_t audio_start) {
     }
 }
 
-/** Shows one owed field: converts it when last, then raises its interrupt. */
-void deliver_field(uint32_t index, uint32_t owed) {
-    auto &telemetry = dfs::sys::telemetry_counters();
+/** Starts what a tick of the simulation shows, reads and plays: the picture, the pads and the
+ * sound. Returns when the sound began, for the telemetry. */
+uint64_t start_tick(bool shown) {
     ++g_vblanks;
-    const uint64_t host_start = dfs::sys::monotonic_ns();
     MOTECH_PROFILE_BEGIN(show_zone, "Field Show", MOTECH_PROFILE_TAG_RENDER, MOTECH_PROFILE_CPU);
-    gs_vblank(index + 1 == owed && !g_silent);
+    gs_tick(shown && !g_silent);
     MOTECH_PROFILE_END(show_zone);
-    if (k_vblank_hook) {
-        k_vblank_hook();
+    if (k_tick_hook) {
+        k_tick_hook();
     }
-    const uint64_t audio_start = telemetry.on ? dfs::sys::monotonic_ns() : 0;
+    const uint64_t audio_start = dfs::sys::telemetry_counters().on ? dfs::sys::monotonic_ns() : 0;
     MOTECH_PROFILE_BEGIN(sound_zone, "Field Sound", MOTECH_PROFILE_TAG_AUDIO, MOTECH_PROFILE_CPU);
-    audio_vblank(!g_silent);
+    audio_tick(!g_silent);
     MOTECH_PROFILE_END(sound_zone);
+    return audio_start;
+}
+
+/** Raises the vertical blank of the guest and sets its end. It is an event that a tick causes and
+ * it starts nothing on the host. */
+void raise_vblank(uint64_t now) {
+    k_intc_raise(kCauseVblankOn);
+    g_next_vbloff = now + kVblankOffDelayNs;
+}
+
+/** Runs one owed tick of the real time clock. Only the last one shows a picture. */
+void run_owed_tick(uint32_t index, uint32_t owed) {
+    const uint64_t host_start = dfs::sys::monotonic_ns();
+    const uint64_t audio_start = start_tick(index + 1 == owed);
     if (g_frame_stats) {
         record_field_stats(host_start, audio_start);
     }
-    k_intc_raise(kCauseVblankOn);
-    g_next_vbloff = k_now_ns() + kVblankOffDelayNs;
-    // Each owed field reaches the guest as its own interrupt.
+    raise_vblank(k_now_ns());
+    // Each owed tick reaches the guest as its own interrupt.
     if (index + 1 < owed) {
         drain_pending_intc();
     }
@@ -385,16 +398,13 @@ bool await_grant() {
 }
 
 /**
- * Delivers the fields of the real time clock. The guest clock is a fixed rate wall clock. A frame
+ * Runs the ticks that the simulation clock owes. It is a fixed rate wall clock. A frame
  * that was slow to draw or show owes the fields it missed, up to a small bound, so the game keeps
  * its speed whatever the display costs. Only the last owed field is converted and shown.
  */
-void deliver_realtime_fields(uint64_t now) {
-    if (g_vclock.next() == 0) {
-        g_vclock.due(now);
-    }
-    const uint32_t owed = g_vclock.due(now);
-    g_next_vblank = g_vclock.next();
+void run_realtime_ticks(uint64_t now) {
+    const uint32_t owed = g_sim_clock.advance(now);
+    g_next_vblank = g_sim_clock.next_ns();
     auto &telemetry = dfs::sys::telemetry_counters();
     if (owed && telemetry.on) {
         telemetry.gs_ns += dfs::gs::take_busy_ns();
@@ -404,29 +414,23 @@ void deliver_realtime_fields(uint64_t now) {
         if (i > 0) {
             (void)await_grant();
         }
-        deliver_field(i, owed);
+        run_owed_tick(i, owed);
     }
 }
 
-/** Delivers one field of the work clock. */
-void deliver_stepped_field(uint64_t now) {
-    g_next_vblank += g_vblank_ns;
-    ++g_vblanks;
-    g_next_vbloff = now + kVblankOffDelayNs;
-    gs_vblank(!g_silent);
-    if (k_vblank_hook) {
-        k_vblank_hook();
-    }
-    audio_vblank(!g_silent);
-    k_intc_raise(kCauseVblankOn);
+/** Runs one tick of the work clock. */
+void run_stepped_tick(uint64_t now) {
+    g_next_vblank += dfs::sys::tick_ns(g_tick_rate);
+    (void)start_tick(true);
+    raise_vblank(now);
 }
 
 /** Tells whether a field of either clock is due. */
 bool field_due(uint64_t now) {
-    if (g_realtime && g_vclock.next() == 0) {
-        g_vclock.due(now);
+    if (g_realtime && g_sim_clock.next_ns() == 0) {
+        (void)g_sim_clock.advance(now); // anchors
     }
-    return now >= (g_realtime ? g_vclock.next() : g_next_vblank);
+    return now >= (g_realtime ? g_sim_clock.next_ns() : g_next_vblank);
 }
 
 /** Delivers every field that is due, each one once the host side granted it. */
@@ -437,9 +441,9 @@ void deliver_due_fields() {
             return;
         }
         if (g_realtime) {
-            deliver_realtime_fields(k_now_ns());
+            run_realtime_ticks(k_now_ns());
         } else {
-            deliver_stepped_field(now);
+            run_stepped_tick(now);
         }
     }
 }
@@ -472,7 +476,7 @@ void deliver() {
     }
     uint64_t now = k_now_ns();
     if (g_next_vblank == 0) {
-        g_next_vblank = now + g_vblank_ns;
+        g_next_vblank = now + dfs::sys::tick_ns(g_tick_rate);
     }
     raise_vblank_off(now);
     deliver_due_fields();
@@ -503,7 +507,7 @@ kern::Thread::~Thread() {
     delete ctx;
 }
 
-void (*k_vblank_hook)() = nullptr;
+void (*k_tick_hook)() = nullptr;
 
 /** Removes host menu time from the guest clock so a paused menu does not advance it. */
 void k_exclude_host_menu_time(uint64_t ns) {
@@ -513,13 +517,14 @@ void k_exclude_host_menu_time(uint64_t ns) {
     }
 }
 
-/** Switches the field period of the clock, for example from NTSC to PAL. */
-void k_set_vblank_ns(uint64_t ns) {
-    if (ns) {
-        g_vblank_ns = ns;
-        g_vclock.set_period(ns);
-        g_telemetry.set_period(ns);
-    }
+void k_set_tick_rate(MoTechTickRate rate) {
+    g_tick_rate = rate;
+    g_sim_clock.set_rate(rate);
+    g_telemetry.set_period(dfs::sys::tick_ns(rate));
+}
+
+MoTechTickRate k_tick_rate() {
+    return g_tick_rate;
 }
 
 /**
@@ -989,7 +994,8 @@ void walk_kernel(dfs::guest::StateIo &io) {
                          [](dfs::guest::StateIo &at, int &cause) { at.value(cause); });
     fields(io, g_next_thread, g_next_sema, g_next_alarm, g_next_handler, g_seq, g_front_seq, g_mask,
            g_dmac_en, g_stat, g_pending_intc, g_pending_dmac, g_gp_default, g_skip, g_ck,
-           g_next_vblank, g_next_vbloff, g_vblanks, g_vblank_ns, g_flat_tries);
+           g_next_vblank, g_next_vbloff, g_vblanks, g_tick_rate.ticks, g_tick_rate.period_ns,
+           g_flat_tries);
 }
 
 /** Stops the raster thread and frees every guest thread. */
@@ -1020,8 +1026,8 @@ void k_init() {
     g_frame_stats_limit = diag.telemetry_fields;
     dfs::sys::telemetry_counters() = {};
     dfs::sys::telemetry_counters().on = g_frame_stats;
-    g_telemetry = dfs::sys::FrameTelemetry(g_vblank_ns);
-    g_vclock.restart();
+    g_telemetry = dfs::sys::FrameTelemetry(dfs::sys::tick_ns(g_tick_rate));
+    g_sim_clock.restart();
     g_realtime = diag.realtime;
     gs_lockstep(!g_realtime);
 #ifdef _WIN32

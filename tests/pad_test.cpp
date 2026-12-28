@@ -11,7 +11,7 @@
 #include <string>
 
 uint8_t *g_ram;
-void (*k_vblank_hook)() = nullptr;
+void (*k_tick_hook)() = nullptr;
 static uint64_t g_v;
 uint64_t k_vblank_count() {
     return g_v;
@@ -55,11 +55,35 @@ static void tick() {
     pad_tick();
 }
 
+/** The turn of the view waits beside the pad for the tick of its player, which takes it once. */
+static void looks_wait_for_the_player() {
+    PadInput input;
+    input.look = {100, -7};
+    for (unsigned player = 0; player < kGuestPlayers; ++player) {
+        pad_feed(player, {player < 2, input});
+    }
+    pad_feed(0, {true, input});
+    CHECK((pad_take_look(0) == LookTurn{200, -14}) && pad_take_look(0) == LookTurn{});
+    // Without a multitap the second controller is the first slot of the second port.
+    CHECK(pad_player(4) == 1 && pad_player(1) == kGuestPlayers && pad_player(8) == kGuestPlayers);
+    CHECK((pad_take_look(4) == LookTurn{100, -7}) && pad_take_look(1) == LookTurn{});
+    pad_feed(0, {true, input});
+    pad_drop_looks();
+    CHECK(pad_take_look(0) == LookTurn{});
+    // A turn that no player takes for long is dropped.
+    pad_feed(0, {true, input});
+    for (int field = 0; field < 9; ++field) {
+        pad_feed(0, {true, {}});
+    }
+    CHECK(pad_take_look(0) == LookTurn{});
+}
+
 static int test_main() {
     static uint8_t ram[0x100000];
     g_ram = ram;
     CHECK(pad_init("10:5:start,12:20:cross+up,100:1:l1") == 3);
-    CHECK(k_vblank_hook == pad_tick);
+    CHECK(k_tick_hook == pad_tick);
+    looks_wait_for_the_player();
     CHECK(pad_held(9) == 0 && pad_held(10) == 0x8 && pad_held(14) == (0x8 | 0x4000 | 0x10) &&
           pad_held(15) == (0x4000 | 0x10) && pad_held(32) == 0 && pad_held(100) == 0x400);
     CHECK(pad_init("bad,1:2:nobutton,3:4") == 0);

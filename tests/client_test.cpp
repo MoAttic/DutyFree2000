@@ -32,6 +32,11 @@ static void frame(const InputOptions &options, const binding::Assignment &device
     input.end_frame();
 }
 
+/** Tells whether an angle is what so many counts turn at a sensitivity of 100. */
+static bool turned(int32_t units, double counts) {
+    return std::abs(units * 360.0 / 4294967296.0 - counts * 0.022) < 1e-6;
+}
+
 static void host_input_reaches_the_guest_pads() {
     constexpr int space = 44, key_w = 26, key_a = 4, key_d = 7, key_l = 15;
     InputOptions options{};
@@ -84,11 +89,11 @@ static void host_input_reaches_the_guest_pads() {
     pad.axes = {0, 0, 0, -32768};
     frame(options, one, {pad});
     assert(pad_input(0).axes[1] == 255);
-    // The gamepad setting leaves the mouse alone: moving down still reaches the guest as down.
+    // The gamepad setting leaves the mouse alone: moving down still looks down.
     frame(options, one, {PadSnapshot{}});
     input.motion(0, 400);
     frame(options, one, {PadSnapshot{}});
-    assert(pad_input(0).axes[1] == 255);
+    assert(pad_input(0).axes[1] == 128 && pad_input(0).look.pitch < 0);
     binding::pads().release();
     frame(options, one, {PadSnapshot{}});
     options.invert_look = 0;
@@ -96,14 +101,14 @@ static void host_input_reaches_the_guest_pads() {
     frame(options, one, {pad});
     assert(pad_input(0).axes[1] == 0);
     binding::pads().release();
+    // The mouse turns the view in its own tick while the pad keeps its stick.
+    pad.axes = {0, 0, 32767, 0};
     input.motion(-16, 32);
+    frame(options, one, {pad});
+    assert(pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 128);
+    assert(turned(pad_input(0).look.yaw, 16) && turned(pad_input(0).look.pitch, -32));
     frame(options, one, {PadSnapshot{}});
-    assert(pad_input(0).axes[0] == 81 && pad_input(0).axes[1] == 186);
-    // What no level has turned yet reaches the guest on the next tick.
-    frame(options, one, {PadSnapshot{}});
-    assert(pad_input(0).axes[0] == 90 && pad_input(0).axes[1] == 128);
-    frame(options, one, {PadSnapshot{}});
-    assert(pad_input(0).axes[0] == 128 && pad_input(0).axes[1] == 128);
+    assert(pad_input(0).axes[0] == 128 && pad_input(0).look == LookTurn{});
     // Walking halves the move: while the key is held, or from one press to the next.
     pad.axes = {32767, 0, 0, 0};
     input.key(binding::walk, true);
@@ -152,70 +157,31 @@ static InputOptions mouse_options(binding::Assignment &devices) {
     return options;
 }
 
-/** The degrees the guest turns in one NTSC tick at a right stick byte, as the profile says. */
-static double guest_turn(uint8_t byte) {
-    const MoTechStickProfile profile = binding::look_stick_profile({60000, 1001000000000ull});
-    const double travel = std::abs(byte - 128) / static_cast<double>(profile.axis_steps);
-    const double used =
-        (travel - profile.inner_deadzone) / (profile.outer_cap - profile.inner_deadzone);
-    const double full = profile.max_degrees_per_second * 1001.0 / 60000.0;
-    const double turn = full * std::pow(std::clamp(used, 0.0, 1.0), profile.curve_exponent);
-    return byte < 128 ? -turn : turn;
-}
-
-static void one_count_moves_past_the_dead_zone() {
+/** A slow picture may run two ticks on the input of one frame. Only the first turns the view. */
+static void a_frame_of_two_ticks_turns_once() {
     binding::Assignment one{};
     const InputOptions options = mouse_options(one);
-    for (const float count : {1.0f, -1.0f}) {
-        host_input().motion(count, 0);
-        frame(options, one, {});
-        assert(guest_turn(pad_input(0).axes[0]) * double{count} > 0 && pad_input(0).axes[1] == 128);
-        frame(options, one, {});
-        assert(pad_input(0).axes[0] == 128);
-    }
-    // Parts of a count add up, so none is cut.
-    for (int part = 0; part < 4; ++part) {
-        host_input().motion(0.25f, 0);
-        frame(options, one, {});
-    }
-    assert(pad_input(0).axes[0] > 128);
+    host_input().motion(10, 0);
+    frame(options, one, {});
+    assert(turned(pad_input(0).look.yaw, -10));
+    binding::pads().commit(0, kFieldRate);
+    assert(pad_input(0).look == LookTurn{});
 }
 
-/** The degrees the guest turns in one second of a mouse that reports at rate_hz. */
-static double turned_in_a_second(int rate_hz) {
-    constexpr int ticks = 60, counts = 720;
+static void a_free_mouse_turns_nothing() {
     binding::Assignment one{};
     const InputOptions options = mouse_options(one);
-    double turned = 0;
-    for (int tick = 0, report = 0; tick < ticks; ++tick) {
-        for (; report < (tick + 1) * rate_hz / ticks; ++report) {
-            host_input().motion(static_cast<float>(counts) / static_cast<float>(rate_hz), 0);
-        }
-        frame(options, one, {});
-        turned += guest_turn(pad_input(0).axes[0]);
-    }
-    return turned;
-}
-
-static void yaw_is_linear_at_every_report_rate() {
-    binding::Assignment one{};
-    const double asked = 720 * binding::mouse_scale(mouse_options(one)).x_degrees_per_count;
-    for (const int rate_hz : {60, 144}) {
-        assert(std::abs(turned_in_a_second(rate_hz) - asked) < 0.05);
-    }
-}
-
-static void a_free_mouse_leaves_the_stick_at_rest() {
-    binding::Assignment one{};
-    const InputOptions options = mouse_options(one);
-    // A flick leaves a turn waiting, which must not survive the release of the mouse.
     host_input().motion(1000, -1000);
-    frame(options, one, {});
-    assert(pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 1);
     frame(options, one, {}, false);
-    assert(pad_input(0).axes[0] == 128 && pad_input(0).axes[1] == 128);
+    assert(pad_input(0).look == LookTurn{} && pad_input(0).axes[0] == 128);
     frame(options, one, {});
-    assert(pad_input(0).axes[0] == 128 && pad_input(0).axes[1] == 128);
+    assert(pad_input(0).look == LookTurn{});
+    // The menu owns the devices, so the guest reads no turn.
+    host_input().motion(10, 0);
+    frame(options, one, {});
+    pad_host_suppress(true);
+    assert(pad_input(0).look == LookTurn{});
+    pad_host_suppress(false);
     binding::pads().release();
 }
 
@@ -323,9 +289,8 @@ static int test_main() {
     assert(binding::defaults(1, 14)[0] == binding::pad);
 
     host_input_reaches_the_guest_pads();
-    one_count_moves_past_the_dead_zone();
-    yaw_is_linear_at_every_report_rate();
-    a_free_mouse_leaves_the_stick_at_rest();
+    a_frame_of_two_ticks_turns_once();
+    a_free_mouse_turns_nothing();
     keys_have_console_names();
 
     sound_reset();
@@ -347,8 +312,8 @@ static int test_main() {
     assert(stereo[2] > 200 && stereo[3] == 0);
     assert(!sound_voice_keys(0) && sound_voice_endx(0) == 1);
     audio_reset();
-    audio_set_vblank_ns(20000000);
-    audio_vblank();
+    audio_set_tick_ns(20000000);
+    audio_tick();
     assert(audio_stats().frames == 960);
 
     assert(binding::axis_position(32767) == 1.0f && binding::axis_position(-32768) == -1.0f);

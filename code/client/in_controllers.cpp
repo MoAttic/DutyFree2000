@@ -166,6 +166,10 @@ void pad_host_axis(unsigned axis, int value) {
     }
 }
 
+void pad_host_look(LookTurn turn) {
+    g_host[g_player].look = turn;
+}
+
 void pad_host_clear() {
     for (auto &input : g_host) {
         input = {};

@@ -812,7 +812,7 @@ void audio_render_frames(int16_t *out_stereo, size_t frames) {
     audio_sync();
 }
 
-void audio_vblank(bool heard) {
+void audio_tick(bool heard) {
     AudioState &a = audio();
     if (!a.inited) {
         audio_init();

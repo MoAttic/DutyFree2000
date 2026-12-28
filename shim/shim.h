@@ -5,6 +5,7 @@
 #include "ee/guest.h"
 #include "iop/cd.h"
 #include "ps2_runtime.h"
+#include "sys/sys_motech.h"
 #include "vu/vu1.h"
 #include <cstdint>
 #include <string>
@@ -22,7 +23,10 @@ uint64_t shim_work_ns(); // the nanoseconds of guest work done so far
 
 // kernel.cpp: threads, semaphores, alarms, interrupts, the clock
 uint64_t k_now_ns();
-void k_set_vblank_ns(uint64_t ns);
+/** Sets the rate of the simulation, which the video mode of the program picks. */
+void k_set_tick_rate(MoTechTickRate rate);
+/** The rate of the simulation: the fields of the guest. */
+MoTechTickRate k_tick_rate();
 void k_exclude_host_menu_time(uint64_t ns); // host time the guest clock must not count
 void k_init();
 void k_shutdown();
@@ -84,7 +88,7 @@ uint64_t gs_priv_read(uint32_t off);
 void gs_priv_write(uint32_t off, uint64_t v);
 // The field ends. The display state always advances. The frame is only converted and shown when
 // display is set.
-void gs_vblank(bool display = true);
+void gs_tick(bool display = true);
 // A stream of quad words for the GIF. path is 1 (VU1 XGKICK), 2 (VIF1 DIRECT), 3 (DMA channel 2).
 void gif_write(const uint8_t *q, uint32_t nqw, int path);
 uint32_t gif_stat();

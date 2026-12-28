@@ -95,6 +95,7 @@ struct State {
     demo::Demo recording;
     uint32_t character = 0;
     bool armed = false, active = false;
+    bool host_file = false; // the demo that plays came from the host, so its look words are ours
 };
 State g_demo;
 /** The handlers use the guest helpers of Call, which reads no global of this table. */
@@ -188,6 +189,7 @@ demo::Record read_record(Call &c, const DemoSymbols &at, uint32_t player) {
             static_cast<uint8_t>(c.word(base + kAxesOffset + i * uint32_t(sizeof(int32_t))));
     }
     r.seed = static_cast<uint32_t>(*c.memory<uint64_t>(at.seed));
+    r.look = game_look_record(pad);
     return r;
 }
 
@@ -214,6 +216,32 @@ void record_tick(Call &c, const DemoSymbols &at) {
     if (recording.records.size() >= kMaxRecords) {
         flush_recording();
     }
+}
+
+/** The look word of the record that playback reads next. Zero past the end, for a demo of the disc
+ *  and for one of more players, which no recorder of the host writes. */
+uint32_t next_look(const Call &c, const DemoSymbols &at) {
+    const uint32_t next = c.word(at.replayptr);
+    const bool plays = g_demo.host_file && c.word(at.replayend) == 0;
+    const bool held = next + demo::kRecordBytes <= c.word(at.replaybuf) + c.word(at.replaybuflen);
+    if (!plays || !held || c.word(at.replaynumplayers) != 1) {
+        return 0;
+    }
+    uint32_t look = 0;
+    std::memcpy(&look, c.memory<uint8_t>(next + uint32_t(demo::kLookOffset), sizeof look),
+                sizeof look);
+    return look;
+}
+
+/** replayTick: the guest plays the record of a tick, and the view turns by its look word. */
+void hook_replay_tick(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime) {
+    Call c{ram, ctx, runtime, kNoGlobals};
+    const DemoSymbols &at = *g_demo.at;
+    if (c.word(at.replaymode) == kReplayPlay) {
+        game_look_replay(next_look(c, at));
+    }
+    c.runBody();
+    finish_call(c);
 }
 
 /** joyTick: polls the controllers as the game does, then records what the tick read. */
@@ -247,6 +275,7 @@ void play_host_file(Call &c, const DemoSymbols &at, const std::string &bytes) {
     }
     std::copy(bytes.begin(), bytes.end(), c.memory<uint8_t>(buf, size));
     c.slot(at.demoheader) = buf;
+    g_demo.host_file = true;
     c.nestedCall(at.replay_reset, 0, {kReplayPlay, players, buf, size});
 }
 
@@ -260,6 +289,7 @@ void play_disc_file(Call &c, const DemoSymbols &at, uint32_t number) {
                                  " is on neither the disc nor a demos folder");
     }
     c.slot(at.demoheader) = buf;
+    g_demo.host_file = false;
     c.nestedCall(at.replay_reset, 0, {kReplayPlay, c.word(buf), buf, c.word(size_word)});
 }
 
@@ -337,7 +367,8 @@ bool game_set_demo_hooks(const GameDemoHooks &hooks) {
     bool ok = true;
     if (g_demo.hooks.load) {
         ok = !g_demo.hooks.cycle.empty() && hook(g_demo.at->demo_load, hook_demo_load) &&
-             hook(g_demo.at->playback_tick, hook_playback_tick);
+             hook(g_demo.at->playback_tick, hook_playback_tick) &&
+             hook(g_demo.at->replay_tick, hook_replay_tick);
     }
     if (ok && g_demo.armed) {
         ok = hook(g_demo.at->replay_reset, hook_replay_reset) &&

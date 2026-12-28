@@ -5,10 +5,9 @@
 #include "boot/game_bodies.h"
 #include "boot/game_botplayer.h"
 #include "boot/game_feet.h"
+#include "boot/game_look.h"
 #include "boot/game_match.h"
 #include "client/in_public.h"
-#include "client/snd_clock.h"
-#include "client/snd_public.h"
 #include "ee/guest_state.h"
 #include "g_public.h"
 extern "C" {
@@ -42,10 +41,6 @@ constexpr int kAxisScale = 256;
 /** The settings a ring starts from. */
 constexpr uint32_t kHistoryTicks = MOTECH_ROLLBACK_HISTORY_USUAL_TICKS;
 constexpr uint32_t kResimTicks = MOTECH_ROLLBACK_RESIM_USUAL_TICKS;
-/** The two field rates of the console as exact integers. */
-constexpr MoTechTickRate kNtscRate = {60000, 1001 * MOTECH_NS_PER_SECOND};
-constexpr MoTechTickRate kPalRate = {50, MOTECH_NS_PER_SECOND};
-constexpr uint64_t kPalFieldNs = dfs::client::TickCadence::kPalFieldNs;
 /** How long a match rests before it looks at the network again, and how many ticks it may fall
  *  behind the clock before it stops catching up. */
 constexpr uint64_t kNetRestNs = dfs::sys::kNsPerMillisecond;
@@ -82,7 +77,7 @@ struct Sim {
     bool any_ran = false;
     std::exception_ptr failure;
     Engine *engine = nullptr;
-    uint64_t field_ns = 0; // the field period the tick rate of the engine follows
+    MoTechTickRate rate{}; // the rate the engine follows, none before the start
 };
 Sim g_sim;
 
@@ -204,15 +199,10 @@ MoTechSharedRandom *shared_random(void *) {
     return game_rng_shared();
 }
 
-/** Gives the exact rate of a field period. */
-MoTechTickRate rate_of(uint64_t field_ns) {
-    return field_ns == kPalFieldNs ? kPalRate : kNtscRate;
-}
-
 /** Fills the command of a local player from the host pad, at the field the tick will show. */
 int fill_local(void *, MoTechParticipantId player, uint64_t tick, MoTechMoveCmd *out) {
     return guarded([&] {
-        binding::pads().commit(player, rate_of(g_sim.field_ns));
+        binding::pads().commit(player, g_sim.rate);
         PadInput pad = pad_input(k_vblank_count() + 1, player);
         if (player == 0) {
             botplayer::drive(pad);
@@ -259,22 +249,22 @@ void advance_ring(uint64_t tick, uint64_t mask, const MoTechMoveCmd *cmds) {
 
 /** Lets the engine follow a guest that switched between the two video standards. */
 void follow_rate() {
-    const uint64_t field_ns = audio_vblank_ns();
-    if (field_ns != g_sim.field_ns) {
-        g_sim.engine->set_tick_rate(rate_of(field_ns));
-        g_sim.field_ns = field_ns;
+    const MoTechTickRate rate = k_tick_rate();
+    if (!motech_tick_rate_equal(rate, g_sim.rate)) {
+        g_sim.engine->set_tick_rate(rate);
+        g_sim.rate = rate;
     }
 }
 
 /** Reads the pad of a seat for a tick of a match. Tick zero shows the first field. */
 MoTechMoveCmd read_seat(uint32_t seat, uint64_t tick) {
-    binding::pads().commit(seat, rate_of(g_sim.field_ns));
+    binding::pads().commit(seat, g_sim.rate);
     return command_of(pad_input(tick + 1, seat), tick);
 }
 
 /** Runs the next tick of a match once its time has come and every command is here. */
 void run_match_tick() {
-    const uint64_t tick_ns = g_sim.field_ns, now = dfs::sys::monotonic_ns();
+    const uint64_t tick_ns = dfs::sys::tick_ns(g_sim.rate), now = dfs::sys::monotonic_ns();
     if (!g_sim.match->ready()) {
         dfs::sys::idle_until(now + kNetRestNs);
         return;
@@ -362,7 +352,7 @@ std::unique_ptr<match::Match> open_match(const Engine &engine, unsigned mode, ui
     setup.address = engine.get(kNetAddressCvar);
     setup.passphrase = engine.get(kNetPassphraseCvar);
     setup.seed = game_rng_shared()->seed;
-    setup.rate = rate_of(audio_vblank_ns());
+    setup.rate = k_tick_rate();
     setup.rules = std::string(game_version()) + "|ragdoll " + engine.get(kRagdollCvar) +
                   "|footik " + engine.get(kFootIkCvar) + "|corpsefade " +
                   engine.get(kCorpseFadeCvar);
@@ -381,13 +371,18 @@ void start_botplayer(const Engine &engine) {
     botplayer::start(game_view_player_pointer);
 }
 
+/** The seat of this machine that plays a player. Alone, every player has its own. */
+std::optional<unsigned> seat_of(unsigned player) {
+    return g_sim.match ? g_sim.match->seat_of(player) : player;
+}
+
 /** Creates the ring of a tier. */
 MoTechRollback *create_ring(uint32_t tier) {
     MoTechRollbackConfig config{};
     config.table = MOTECH_TABLE_HEADER(MoTechRollbackConfig);
     config.tier = tier;
     config.authority = 1;
-    config.tick_rate = rate_of(audio_vblank_ns());
+    config.tick_rate = k_tick_rate();
     config.sim = &ops();
     config.history_ticks = kHistoryTicks;
     config.resim_ticks = tier == MOTECH_SIM_TIER_ROLLBACK ? kResimTicks : 0;
@@ -409,11 +404,11 @@ std::string apply_bodies(bool ragdoll, int corpse_fade) {
             return "The bot player needs Ragdolls on";
         }
         if (ragdoll) {
-            bodies::start(rate_of(audio_vblank_ns()));
+            bodies::start(k_tick_rate());
         } else {
             bodies::retire();
             if (number(*g_sim.engine, kFootIkCvar) != 0) {
-                bodies::open(rate_of(audio_vblank_ns())); // the feet stand on its level
+                bodies::open(k_tick_rate()); // the feet stand on its level
             }
         }
     }
@@ -427,6 +422,9 @@ MoTechMoveCmd command_of(const PadInput &pad, uint64_t tick) {
     MoTechMoveCmd cmd{};
     cmd.tick = static_cast<uint32_t>(tick);
     cmd.buttons = pad.buttons;
+    // The two angles are the turn of this tick, since the guest turns its view by the sticks too.
+    cmd.yaw = static_cast<uint32_t>(pad.look.yaw);
+    cmd.pitch = static_cast<uint32_t>(pad.look.pitch);
     for (size_t axis = 0; axis < kStickAxisCount; ++axis) {
         cmd.axes[axis] = static_cast<int16_t>((pad.axes[axis] - kStickCenterByte) * kAxisScale);
     }
@@ -436,6 +434,7 @@ MoTechMoveCmd command_of(const PadInput &pad, uint64_t tick) {
 PadInput pad_of(const MoTechMoveCmd &cmd) {
     PadInput pad;
     pad.buttons = static_cast<uint16_t>(cmd.buttons);
+    pad.look = {static_cast<int32_t>(cmd.yaw), static_cast<int32_t>(cmd.pitch)};
     for (size_t axis = 0; axis < kStickAxisCount; ++axis) {
         pad.axes[axis] = static_cast<uint8_t>(cmd.axes[axis] / kAxisScale + kStickCenterByte);
     }
@@ -496,14 +495,15 @@ void start(Engine &engine) {
     g_sim.local.fill = fill_local;
     const bool footik = number(engine, kFootIkCvar) != 0;
     if (number(engine, kRagdollCvar) != 0) {
-        bodies::start(rate_of(audio_vblank_ns()));
+        bodies::start(k_tick_rate());
         bodies::keep_corpses(corpse_fade(engine));
     } else if (footik) {
-        bodies::open(rate_of(audio_vblank_ns())); // the feet stand on its level
+        bodies::open(k_tick_rate()); // the feet stand on its level
     }
     if (footik) {
         feet::start();
     }
+    look::start(seat_of);
     if (number(engine, botplayer::kCvar) != 0) {
         start_botplayer(engine);
     }
@@ -559,6 +559,7 @@ uint64_t ticks() {
 void stop() {
     guest_watch(false);
     botplayer::stop();
+    look::stop();
     feet::stop();
     bodies::stop();
     g_sim = Sim{};

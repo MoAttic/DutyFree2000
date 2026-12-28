@@ -333,6 +333,15 @@ bool Match::step(const ReadSeat &read) {
     return stepped == 1;
 }
 
+std::optional<unsigned> Match::seat_of(unsigned player) const {
+    for (unsigned seat = 0; seat < seats_; ++seat) {
+        if (info_.seat_participants[seat] == player) {
+            return seat;
+        }
+    }
+    return std::nullopt;
+}
+
 uint64_t Match::corrected() const {
     MoTechRollbackStats stats{};
     stats.table = MOTECH_TABLE_HEADER(MoTechRollbackStats);

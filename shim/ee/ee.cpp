@@ -348,12 +348,12 @@ void trap_ok(R5900Context *c) {
     setv0(c, 0);
 }
 
-/** Sets the field period of the video mode and tells the audio clock. */
+/** Sets the simulation to the rate of the video mode and tells the audio clock. */
 void trap_set_gs_crt(R5900Context *c) {
     uint32_t omode = gpr(c, kRegA1);
-    uint64_t ns = (omode == kOmodePal) ? dfs::sys::kPalFieldNs : dfs::sys::kNtscFieldNs;
-    k_set_vblank_ns(ns);
-    audio_set_vblank_ns(ns);
+    const MoTechTickRate rate = dfs::sys::tick_rate(omode == kOmodePal);
+    k_set_tick_rate(rate);
+    audio_set_tick_ns(dfs::sys::tick_ns(rate));
     setv0(c, 0);
 }
 

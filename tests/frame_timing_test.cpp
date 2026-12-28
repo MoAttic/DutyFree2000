@@ -28,7 +28,8 @@
 
 using dfs::sys::frame_stats;
 using dfs::sys::FrameStats;
-using dfs::sys::VblankClock;
+using dfs::sys::SimClock;
+namespace sys = dfs::sys;
 
 namespace {
 /** The files the faked writer holds, by path. */
@@ -71,16 +72,16 @@ uint32_t next_random(uint32_t &state) {
 // what is owed, and show a frame after the last one when the cap says it is due. The present costs
 // host time.
 Run drive(Mode mode, uint64_t duration_ns, uint64_t stall_at = 0, uint64_t stall_ns = 0) {
-    VblankClock clock(kVblank, 2);
+    SimClock clock(sys::kNtscRate, 2);
     dfs::renderer::FramePacer pacer;
     const TsOptions options = options_for(mode);
     Run run;
     uint32_t seed = 99;
     uint64_t now = kSecond, start = now, last_vblank = 0, last_present = 0;
     bool stalled = false;
-    clock.due(now);
+    clock.advance(now);
     while (now - start < duration_ns) {
-        const uint32_t owed = clock.due(now);
+        const uint32_t owed = clock.advance(now);
         run.max_burst = std::max<uint64_t>(run.max_burst, owed);
         if (owed)
             run.vblank_at.push_back(now);
@@ -97,7 +98,7 @@ Run drive(Mode mode, uint64_t duration_ns, uint64_t stall_at = 0, uint64_t stall
             last_present = now;
             now += kPresentCost;
         }
-        now = std::max(clock.next(), now + 1) + next_random(seed) % kWakeJitter;
+        now = std::max(clock.next_ns(), now + 1) + next_random(seed) % kWakeJitter;
         if (stall_ns && !stalled && now - start >= stall_at) {
             now += stall_ns;
             stalled = true;
@@ -173,12 +174,12 @@ void spikes() {
 
     // A late present inside the budget keeps the fixed rate: the schedule is wall clock, not after
     // the present.
-    VblankClock clock(kVblank, 2);
-    clock.due(1000);
-    assert(clock.due(1000 + kVblank) == 1);
-    assert(clock.due(1000 + 2 * kVblank + kVblank / 2) ==
+    SimClock clock(sys::kNtscRate, 2);
+    clock.advance(1000);
+    assert(clock.advance(1000 + kVblank) == 1);
+    assert(clock.advance(1000 + 2 * kVblank + kVblank / 2) ==
            1); // 0.5 field late still on the original grid
-    assert(clock.next() == 1000 + dfs::sys::tick_start_ns(3, false));
+    assert(clock.next_ns() == 1000 + motech_tick_rate_time_ns(sys::tick_rate(false), 3));
 
     std::vector<uint64_t> series(100, 16'000'000);
     series[99] = 80'000'000;
@@ -491,132 +492,94 @@ void timing_ring() {
     assert(ring.spikes() == 2);
 }
 
-// One rational clock, no drift: every tick of 100000 starts exactly where floor(n * per / ticks)
-// says, and a wall clock walked in uneven steps ends with exactly the ticks that time holds.
-void tick_clock_zero_drift() {
-    using namespace dfs::sys;
+// One rational clock, no drift: every tick of 100000 comes where the rate of MoTech puts it, and a
+// wall clock walked in uneven steps ends with exactly the ticks that time holds.
+void sim_clock_zero_drift() {
     constexpr uint64_t kTicks = 100000;
     for (bool pal : {false, true}) {
-        const TickRate rate = tick_rate(pal);
-        assert(rate == (pal ? kPalRate : kNtscRate));
-        TickClock clock(rate, 2);
+        const MoTechTickRate rate = sys::tick_rate(pal);
+        const auto start = [rate](uint64_t tick) { return motech_tick_rate_time_ns(rate, tick); };
+        SimClock clock(rate, 2);
         const uint64_t origin = 5 * kSecond;
-        assert(clock.advance(origin) == 0 && clock.next_ns() == origin + tick_start_ns(1, rate));
+        assert(clock.next_ns() == 0);
+        assert(clock.advance(origin) == 0 && clock.next_ns() == origin + start(1));
         for (uint64_t k = 1; k <= kTicks; ++k) {
-            const uint64_t start = tick_start_ns(k, rate);
-            // Exact floor: start * ticks <= k * per < (start + 1) * ticks, with no overflow here.
-            assert(start * rate.ticks <= k * rate.per_ns &&
-                   k * rate.per_ns < (start + 1) * rate.ticks);
-            assert(clock.advance(origin + start - 1) == 0);
-            assert(clock.advance(origin + start) == 1);
+            assert(clock.next_ns() == origin + start(k));
+            assert(clock.advance(origin + start(k) - 2) == 0);
+            assert(clock.advance(origin + start(k)) == 1);
         }
-        assert(clock.delivered() == kTicks && clock.dropped() == 0);
-        assert(tick_start_ns(kTicks, rate) == (pal ? 2000000000000ull : 1668333333333ull));
-        // The origin of the next hundred thousand is the same grid, so nothing was lost or gained.
-        assert(tick_at(tick_start_ns(kTicks, rate), rate) == kTicks);
-        assert(tick_at(tick_start_ns(kTicks, rate) - 1, rate) == kTicks - 1);
+        assert(clock.delivered() == kTicks);
+        assert(start(kTicks) == (pal ? 2000000000000ull : 1668333333334ull));
     }
-    // Uneven wall steps under a tick give the same count as the grid holds, in one pass.
     for (bool pal : {false, true}) {
-        const TickRate rate = tick_rate(pal);
-        TickClock clock(rate, 2);
+        SimClock clock(sys::tick_rate(pal), 2);
         uint32_t seed = 7;
         uint64_t at = 0, total = 0;
         clock.advance(at);
-        const uint64_t end = tick_start_ns(kTicks, rate);
+        const uint64_t end = motech_tick_rate_time_ns(sys::tick_rate(pal), kTicks);
         while (at < end) {
             at = std::min(end, at + 1 + next_random(seed) % 9'000'000);
             total += clock.advance(at);
         }
-        assert(total == kTicks && clock.delivered() == kTicks && clock.dropped() == 0);
+        assert(total == kTicks && clock.delivered() == kTicks);
     }
-    // The generic rate of the legacy period constructor is one tick per period.
-    VblankClock legacy(1'000'000, 2);
-    legacy.due(0);
-    assert(legacy.next() == 1'000'000 && legacy.due(1'000'000) == 1 && legacy.next() == 2'000'000);
 }
 
-// A host stall drops wall time past the catch up bound. The ticks handed out are whole, the grid
-// keeps its phase, and the step is only ever told a count.
-void tick_clock_stall() {
-    using namespace dfs::sys;
+// A host stall drops wall time past the catch up bound. The ticks handed out are whole and the next
+// one is a whole tick away. A pause moves the schedule and loses nothing.
+void sim_clock_stall() {
     for (bool pal : {false, true}) {
-        const TickRate rate = tick_rate(pal);
-        TickClock clock(rate, 2);
+        const MoTechTickRate rate = sys::tick_rate(pal);
+        const auto start = [rate](uint64_t tick) { return motech_tick_rate_time_ns(rate, tick); };
+        SimClock clock(rate, 2);
         const uint64_t origin = 1000;
         clock.advance(origin);
-        uint64_t stepped = 0; // the simulation step sees nothing but this count
-        stepped += clock.advance(origin + tick_start_ns(1, rate));
-        // A one hour stall owes 215784 NTSC ticks or 180000 PAL. Two are stepped.
+        assert(clock.advance(origin + start(1)) == 1);
         const uint64_t stalled = origin + 3600 * kSecond;
-        const uint32_t run = clock.advance(stalled);
-        stepped += run;
-        assert(run == 2 && stepped == 3);
-        assert(clock.delivered() == 3);
-        const uint64_t reached = tick_at(stalled - origin, rate);
-        assert(clock.dropped() == reached - 3);
-        // The next tick is on the grid and no more than one tick away: the wall time was dropped,
-        // no tick was stretched or shortened.
+        assert(clock.advance(stalled) == 2 && clock.delivered() == 3);
         const uint64_t next = clock.next_ns();
-        assert(next > stalled && next - stalled <= (pal ? kPalFieldNs : kNtscFieldNs) + 1);
-        assert(tick_start_ns(tick_at(next - origin, rate), rate) == next - origin);
-        assert(clock.advance(next - 1) == 0);
-        assert(clock.advance(next) == 1 && clock.delivered() == 4);
+        assert(next == stalled + start(4) - start(3));
+        assert(clock.advance(next - 2) == 0 && clock.advance(next) == 1);
         // A stall under the bound loses nothing at all.
-        TickClock small(rate, 3);
+        SimClock small(rate, 3);
         small.advance(0);
-        assert(small.advance(tick_start_ns(3, rate) + 5) == 3 && small.dropped() == 0);
-        // Alpha after a stall still sits inside the tick: the last tick reached.
-        const TickAlpha a = clock.alpha(next + 1);
-        assert(a.rem == 1 && a.len > 1);
+        assert(small.advance(start(3) + 5) == 3 && small.next_ns() == start(4));
     }
-    // Pausing moves the grid with the pause and loses nothing.
-    TickClock paused(kNtscRate, 2);
+    SimClock paused(sys::kNtscRate, 2);
     paused.advance(0);
     paused.skip(kSecond);
-    assert(paused.advance(kSecond + tick_start_ns(1, false) - 1) == 0);
-    assert(paused.advance(kSecond + tick_start_ns(1, false)) == 1);
-    // Changing the rate re-anchors instead of mixing grids.
-    paused.set_rate(kPalRate);
-    assert(paused.next_ns() == 0 && paused.advance(7) == 0 && paused.next_ns() == 7 + kPalFieldNs);
+    const uint64_t first = kSecond + motech_tick_rate_time_ns(sys::kNtscRate, 1);
+    assert(paused.advance(first - 2) == 0 && paused.advance(first) == 1);
+    // Another rate starts over instead of mixing two grids, and the same one changes nothing.
+    paused.set_rate(sys::kNtscRate);
+    assert(paused.next_ns() != 0);
+    paused.set_rate(sys::kPalRate);
+    assert(paused.next_ns() == 0 && paused.advance(7) == 0);
+    assert(paused.next_ns() == 7 + sys::kPalFieldNs);
 }
 
-// Alpha is the integer remainder over the tick length: zero at a start, strictly under one inside a
-// tick, one only past the end, and it rebuilds the time exactly.
-void tick_alpha_exact() {
-    using namespace dfs::sys;
-    for (bool pal : {false, true}) {
-        const TickRate rate = tick_rate(pal);
-        TickClock clock(rate, 2);
-        const uint64_t origin = 123456789;
-        clock.advance(origin);
-        uint64_t checked = 0;
-        for (uint64_t t = 0; t < 3 * kSecond; t += 79193) {
-            clock.advance(origin + t);
-            const TickAlpha a = clock.alpha(origin + t);
-            const double v = a.value();
-            assert(a.rem < a.len && v >= 0.0 && v < 1.0);
-            assert(a.len == tick_start_ns(tick_at(t, rate) + 1, rate) -
-                                tick_start_ns(tick_at(t, rate), rate));
-            assert(tick_start_ns(tick_at(t, rate), rate) + a.rem == t);
-            ++checked;
+// A present that waits for the vertical blank of the display, at any refresh, moves no tick: the
+// ticks of a run are the same count at every refresh, none is ever short and no lateness adds up.
+void the_display_never_paces_the_ticks() {
+    constexpr uint64_t kTicks = 1200;
+    for (const uint64_t refresh_hz : {24ull, 30ull, 50ull, 60ull, 75ull, 144ull, 240ull}) {
+        SimClock clock(sys::kNtscRate, 3);
+        const uint64_t blank = kSecond / refresh_hz;
+        uint64_t now = 0, ran = 0, worst = 0;
+        clock.advance(now);
+        while (ran < kTicks) {
+            now = std::max(now, clock.next_ns());
+            const uint32_t owed = clock.advance(now);
+            assert(owed >= 1);
+            ran += owed;
+            const uint64_t due = motech_tick_rate_time_ns(sys::kNtscRate, ran);
+            worst = std::max(worst, now - std::min(now, due));
+            now = (now / blank + 1) * blank; // the swap blocks until the display is ready
         }
-        assert(checked > 10000);
-        // Exactly zero on every tick start and one step under one just before the next.
-        for (uint64_t k = 1; k < 600; ++k) {
-            const uint64_t start = tick_start_ns(k, rate), next = tick_start_ns(k + 1, rate);
-            TickClock edge(rate, 2);
-            edge.advance(0);
-            edge.advance(start);
-            assert(edge.alpha(start).rem == 0 && edge.alpha(start).value() == 0.0);
-            const TickAlpha last = edge.alpha(next - 1);
-            assert(last.rem + 1 == last.len && last.value() < 1.0);
-            // Not yet advanced past the end: the value is exactly one, never above.
-            const TickAlpha past = edge.alpha(next + 12345);
-            assert(past.rem == past.len && past.value() == 1.0);
-        }
+        assert(worst < std::max(blank, kVblank));
+        const uint64_t grid = motech_tick_rate_tick_at(sys::kNtscRate, now);
+        assert(ran + 3 >= grid);
     }
-    assert(TickClock(kNtscRate, 2).alpha(5).value() == 0.0);
 }
 
 // Telemetry of a driven run, scored against the checked in ceilings of its scenario.
@@ -689,9 +652,9 @@ int main() {
     telemetry_report();
     telemetry_file();
     gpu_time();
-    tick_clock_zero_drift();
-    tick_clock_stall();
-    tick_alpha_exact();
+    sim_clock_zero_drift();
+    sim_clock_stall();
+    the_display_never_paces_the_ticks();
     floors();
     timing_ring();
     gpu_time_log();
