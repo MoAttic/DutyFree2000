@@ -1225,9 +1225,11 @@ void open(MoTechTickRate rate) {
     require(plugin().world_create(plugin().self, &config, &g_bodies.world),
             "Cannot open the world");
     g_bodies.rate = rate;
-    require(motech_physics_seconds_to_ticks(rate, kSettleSeconds, &g_bodies.settle),
+    require(motech_physics_seconds_to_ticks(rate, static_cast<double>(kSettleSeconds),
+                                            &g_bodies.settle),
             "Cannot time the rest of the dead");
-    require(motech_physics_seconds_to_ticks(rate, kSettleAgain, &g_bodies.again),
+    require(motech_physics_seconds_to_ticks(rate, static_cast<double>(kSettleAgain),
+                                            &g_bodies.again),
             "Cannot time the rest of the dead");
 }
 
