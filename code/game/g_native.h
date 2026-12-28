@@ -128,6 +128,8 @@ struct UtilGlobals {
 constexpr uint32_t kWorldRoomBytes = sizeof(WorldRoom);
 constexpr uint32_t kRoomViewBytes = sizeof(RoomView);
 
+struct GameRoomShot;
+
 /** The address of a named guest symbol in the active version, zero when it has none. */
 uint32_t game_symbol_address(std::string_view name);
 
@@ -430,6 +432,10 @@ struct Call {
     void hr_findroutetohall();
     void gunSetAmmoToMax();
     void makeInt();
+    void bgGfx();
+    void propGfxRoomPreproc();
+    bool shotCamera(GameRoomShot &shot) const;
+    void shotRooms(GameRoomShot &shot);
     void bgRoomGetLevel();
     void bgTileSetRoomNums();
     void bgTileSetTextureNums();

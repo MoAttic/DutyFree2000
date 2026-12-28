@@ -325,7 +325,9 @@ static void start_devices(const dfs::sys::Diagnostics &diag) {
 static std::filesystem::path g_data_folder;
 
 /** Says which level the guest runs and where its lighting data is. A level of the guest bears the
- *  number of its background file. */
+ *  number of its background file: bgReset of the decompilation (bg.c) loads bg/levelN/levelN.raw
+ *  with N taken from lvlevelnum, which is the address read here. Level 100, the map maker, is built
+ *  from tiles and has no such file. */
 static std::optional<dfs::renderer::LightSite> guest_light_site() {
     if (!options_supported()) {
         return std::nullopt;

@@ -2,9 +2,10 @@
 /** The seam between the Lighting option and a renderer. Authentic is the PS2 vertex lighting of the
  *  GS path and needs nothing here. Baked and Dynamic read the light scene of the level: its
  *  lightmap, the lights that stay live and the shadows they cast. The GS path gets screen space
- *  vertices only. r_rooms.h draws the rooms of a level in world space, but nothing gives it the
- *  camera or the visible rooms of the guest or keeps the guest from drawing its own, so both are
- *  still refused. */
+ *  vertices only. r_rooms.h draws the rooms of a level in world space, and the room hooks of
+ *  g_public.h can give it the camera and the visible rooms of the guest and keep the guest from
+ *  drawing its own. Nothing joins the two: no draw shows a surface's own texture under its light,
+ *  so both are still refused. */
 #pragma once
 #include <cstdint>
 #include <functional>

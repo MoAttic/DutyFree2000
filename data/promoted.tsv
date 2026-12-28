@@ -194,6 +194,7 @@ bgGetFloors	bg/bg.c	0x002575F0	0x00254B00	0x00257920	promoted
 bgGetWalls	bg/bg.c	0x00257608	0x00254B18	0x00257938	promoted
 bgGetGlass	bg/bg.c	0x00257620	0x00254B30	0x00257950	promoted
 bgGetVolume	bg/bg.c	0x00257638	0x00254B48	0x00257968	promoted
+bgGfx	bg/bg.c	0x00256830	0x00253D40	0x00256B60	promoted
 moveFindFloorHeight	move/move.c	0x0027C578	0x00279540	0x0027C8A0	mapped
 anim_LoadMatrix	anim/anim.c	0x00215700	0x00214D48	0x002156F8	promoted
 anim_SetMatrixArray	anim/anim.c	0x00215718	0x00214D60	0x00215710	promoted
@@ -253,6 +254,7 @@ propSetOb	prop/prop.c	0x002671C0	0x00264428	0x002674F0	promoted
 propSetHandler	prop/prop.c	0x002671E0	0x00264448	0x00267510	promoted
 getPropType	prop/prop.c	0x00267200	0x00264468	0x00267530	promoted
 propNeedsWallsFloorsCalculating	prop/prop.c	0x002684B8	0x00265720	0x002687E8	promoted
+propGfxRoomPreproc	prop/prop.c	0x0026FD40	0x0026CE20	0x00270070	promoted
 rtcFormatTime	util/rtc.c	0x002B3C90	0x002B0308	0x002B3FF8	promoted
 challengeIsBestScore	game/challenge.c	0x0021F088	0x0021E418	0x0021F078	promoted
 cheatsChrSelect	game/cheats.c	0x002255A8	0x002247D8	0x00225598	promoted

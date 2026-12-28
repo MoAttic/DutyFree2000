@@ -73,6 +73,32 @@ struct GameCorpseTable {
 };
 /** The corpse table of the active version. */
 GameCorpseTable game_corpse_table();
+/** The share of each colour channel that the animated light of a room leaves this frame. */
+struct GameRoomLight {
+    uint32_t room = 0;
+    float scale[3] = {1, 1, 1};
+};
+/** What the view of one player shows in this tick. */
+struct GameRoomShot {
+    uint32_t player = 0, level = 0; /**< The level is the number of its background file. */
+    /** Row major for row vectors, clip = [x y z 1] * m, with depth 0 at the near plane and w at
+     *  the far plane, as a MoTech clip space draw takes it. */
+    float view_projection[16] = {};
+    float near_plane = 0, far_plane = 0;
+    std::vector<uint32_t> rooms;       /**< The rooms the guest draws for this view. */
+    std::vector<GameRoomLight> lights; /**< Every room of the level, empty without room lights. */
+};
+/** Lets the host draw the rooms of a level in place of the guest. Empty members leave the guest
+ *  drawing them, and then no guest byte changes. */
+struct GameRoomHooks {
+    /** Says whether the host draws the rooms of the level in play. The guest then leaves its room
+     *  geometry out, and still draws everything that stands in a room. */
+    bool (*takes_rooms)() = nullptr;
+    /** Hears each view whose rooms the host takes, before the guest draws it. */
+    void (*view)(const GameRoomShot &shot) = nullptr;
+};
+/** Installs the room hooks, or takes them away with empty ones. */
+void game_set_room_hooks(const GameRoomHooks &hooks);
 /** Installs the listener of the characters, or takes it away with an empty one. */
 void game_set_body_hooks(const GameBodyHooks &hooks);
 /** Tells whether the guest is playing a recorded demo. A replay repeats the console's simulation,
