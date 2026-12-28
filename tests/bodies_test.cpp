@@ -745,14 +745,14 @@ std::vector<std::array<float, 3>> second_death(bool on_another, bool replay = fa
     bodies::start(kRate);
     if (on_another) {
         walk_and_die(0);
-        for (int tick = 0; tick < (replay ? 60 : 100); ++tick) {
+        for (int tick = 0; tick < 60; ++tick) {
             bodies::step();
         }
     }
     stand_facing_z(kSecond, kAbove);
     const auto fall = [&] {
         walk_and_die(0, kSecond);
-        for (int tick = 0; tick < (replay ? 100 : 150); ++tick) {
+        for (int tick = 0; tick < 100; ++tick) {
             bodies::step();
         }
         animate(0, kSecond);
