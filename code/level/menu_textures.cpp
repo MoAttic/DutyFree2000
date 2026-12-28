@@ -323,7 +323,7 @@ LetterTables read_letter_tables(const ProgramReader &program, uint32_t fonts) {
             // The program names the last texel of each side.
             letter.width = number<uint16_t>(glyph, kLetterRight) + 1 - letter.x;
             letter.height = number<uint16_t>(glyph, kLetterBottom) + 1 - letter.y;
-            letter.down = static_cast<int>(number<int8_t>(glyph, kLetterDown));
+            letter.down = number<int8_t>(glyph, kLetterDown);
             letter.column = number<uint32_t>(space, 0);
             letter.row = number<uint32_t>(space, kSpacingRow);
             letter.bearing = number<int32_t>(space, kSpacingBearing);

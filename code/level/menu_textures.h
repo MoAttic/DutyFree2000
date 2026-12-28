@@ -19,7 +19,7 @@ using ProgramReader = std::function<std::span<const uint8_t>(uint32_t address, u
 struct LetterRecord {
     int x = 0, y = 0, width = 0, height = 0;
     /** The lines from the top of the text to the top of the letter. */
-    int down = 0;
+    int8_t down = 0;
     int bearing = 0;
     size_t row = 0, column = 0;
 };
