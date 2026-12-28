@@ -152,10 +152,12 @@ template <class T = uint32_t> static T menu_read(uint32_t address) {
 }
 
 /** Sends the sounds that wait in the queue of the game, which only a running game sends itself, and
- *  empties it so that the game does not send them again. */
+ *  empties it so that the game does not send them again. The mixer reads the sound chip once in a
+ *  tick, and a held game has none, so it gets a tick here. */
 static void send_menu_sounds(const MenuSymbols &v) {
     k_call_guest(v.sound_send, 0);
     k_call_guest(v.sound_empty, 0);
+    audio_tick();
 }
 
 /** Plays a sound of the game while the menu holds it still. The game refuses a sound it has played
