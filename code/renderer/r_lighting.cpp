@@ -65,20 +65,6 @@ float half_value(const uint8_t *at) {
                       static_cast<int>(std::max(exponent, 1u)) - kHalfScale);
 }
 
-/** The irradiance of one texel of an RGBM8 or RGBA16F image. */
-MoTechVec3 texel(const MoTechLightImage &image, uint32_t x, uint32_t y) {
-    const size_t index = size_t{y} * image.width + x;
-    if (image.encoding == MOTECH_LIGHT_ENCODING_RGBM8) {
-        const uint8_t *at = image.bytes + index * kRgbm8Bytes;
-        const float scale = static_cast<float>(at[kChannels]) * kByteScale * image.range;
-        return {static_cast<float>(at[0]) * kByteScale * scale,
-                static_cast<float>(at[1]) * kByteScale * scale,
-                static_cast<float>(at[2]) * kByteScale * scale};
-    }
-    const uint8_t *at = image.bytes + index * kRgba16fBytes;
-    return {half_value(at), half_value(at + kHalfBytes), half_value(at + 2 * kHalfBytes)};
-}
-
 /** The two texels around a coordinate along one side of a rectangle, and the share of the second.
  */
 struct Taps {
@@ -189,6 +175,19 @@ std::string lighting_refusal(const LightChoice &next, const LightChoice &previou
     return {};
 }
 
+MoTechVec3 lightmap_texel(const MoTechLightImage &image, uint32_t x, uint32_t y) {
+    const size_t index = size_t{y} * image.width + x;
+    if (image.encoding == MOTECH_LIGHT_ENCODING_RGBM8) {
+        const uint8_t *at = image.bytes + index * kRgbm8Bytes;
+        const float scale = static_cast<float>(at[kChannels]) * kByteScale * image.range;
+        return {static_cast<float>(at[0]) * kByteScale * scale,
+                static_cast<float>(at[1]) * kByteScale * scale,
+                static_cast<float>(at[2]) * kByteScale * scale};
+    }
+    const uint8_t *at = image.bytes + index * kRgba16fBytes;
+    return {half_value(at), half_value(at + kHalfBytes), half_value(at + 2 * kHalfBytes)};
+}
+
 std::optional<MoTechVec3> sample_lightmap(const LightLevel &level, uint32_t room, uint32_t surface,
                                           const float (&uv2)[2]) {
     if (!level.bake) {
@@ -205,9 +204,10 @@ std::optional<MoTechVec3> sample_lightmap(const LightLevel &level, uint32_t room
     }
     const Taps x = taps(uv[0], image.width, binding->x, binding->width);
     const Taps y = taps(uv[1], image.height, binding->y, binding->height);
-    const MoTechVec3 top = mix(texel(image, x.low, y.low), texel(image, x.high, y.low), x.share);
+    const MoTechVec3 top =
+        mix(lightmap_texel(image, x.low, y.low), lightmap_texel(image, x.high, y.low), x.share);
     const MoTechVec3 bottom =
-        mix(texel(image, x.low, y.high), texel(image, x.high, y.high), x.share);
+        mix(lightmap_texel(image, x.low, y.high), lightmap_texel(image, x.high, y.high), x.share);
     return mix(top, bottom, y.share);
 }
 

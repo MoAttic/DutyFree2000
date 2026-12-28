@@ -5,6 +5,7 @@
 #pragma once
 #include "sys/sys_interp.h"
 #include "sys/sys_overlay.h"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -114,6 +115,10 @@ struct MeshDraw {
     float model[sys::kMatrixFloats] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float view_projection[sys::kMatrixFloats] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     Cull cull = Cull::Back;
+    /** The colors of this draw, one for each vertex of the mesh, in place of the mesh's own. Empty
+     *  keeps those. They live as long as the draw, so a color that changes every frame registers no
+     *  mesh. */
+    std::vector<std::array<float, 3>> colors;
 };
 
 /** What a submitted draw holds. */
@@ -134,7 +139,8 @@ struct NativeDraw {
 uint64_t submit_quads(std::span<const Quad> quads, MaterialHandle material, float ref_width,
                       float ref_height);
 /** Records a mesh draw with the same id counter as submit_quads, so the two interleave and
- *  release_draws_before frees both. Returns 0 for an unregistered mesh or material. */
+ *  release_draws_before frees both. Returns 0 for an unregistered mesh or material, or colors that
+ *  are not one for each vertex. */
 uint64_t submit_mesh(const MeshDraw &draw);
 /** Looks up a kept draw by id, null for a released or unknown id. */
 const NativeDraw *draw(uint64_t id);

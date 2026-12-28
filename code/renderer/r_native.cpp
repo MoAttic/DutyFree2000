@@ -179,6 +179,9 @@ uint64_t submit_mesh(const MeshDraw &draw) {
     if (draw.mesh >= r.meshes.size() || draw.material >= r.materials.size()) {
         return 0;
     }
+    if (!draw.colors.empty() && draw.colors.size() != r.meshes[draw.mesh].vertices.size()) {
+        return 0;
+    }
     auto d = std::make_unique<NativeDraw>();
     d->kind = DrawKind::Mesh;
     d->material = draw.material;

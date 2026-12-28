@@ -2,7 +2,9 @@
 /** The seam between the Lighting option and a renderer. Authentic is the PS2 vertex lighting of the
  *  GS path and needs nothing here. Baked and Dynamic read the light scene of the level: its
  *  lightmap, the lights that stay live and the shadows they cast. The GS path gets screen space
- *  vertices only, so it cannot draw either, and both are refused. */
+ *  vertices only. r_rooms.h draws the rooms of a level in world space, but nothing gives it the
+ *  camera or the visible rooms of the guest or keeps the guest from drawing its own, so both are
+ *  still refused. */
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -47,6 +49,9 @@ std::string load_light_level(uint32_t number, const LightFiles &files, LightLeve
  *  is always given back. draws says whether the renderer can show Baked and Dynamic light. */
 std::string lighting_refusal(const LightChoice &next, const LightChoice &previous, uint32_t level,
                              const LightFiles &files, bool draws);
+
+/** The linear irradiance of one texel of an RGBM8 or RGBA16F image. */
+MoTechVec3 lightmap_texel(const MoTechLightImage &image, uint32_t x, uint32_t y);
 
 /** The linear irradiance of the lightmap of a surface at its uv2, filtered over the four nearest
  *  texels of the surface. Nothing without a bake that binds the surface. */

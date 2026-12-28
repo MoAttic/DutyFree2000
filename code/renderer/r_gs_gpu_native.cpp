@@ -299,8 +299,15 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &geome
         units_for(sampler != nullptr, material.blend)};
     const size_t count =
         geometry.indices.empty() ? geometry.vertices.size() : geometry.indices.size();
-    auto vertex = [&](size_t i) -> const Vertex & {
-        return geometry.vertices[geometry.indices.empty() ? i : geometry.indices[i]];
+    auto vertex = [&](size_t i) {
+        const size_t at = geometry.indices.empty() ? i : geometry.indices[i];
+        Vertex v = geometry.vertices[at];
+        if (!nd.mesh.colors.empty()) {
+            v.r = nd.mesh.colors[at][0];
+            v.g = nd.mesh.colors[at][1];
+            v.b = nd.mesh.colors[at][2];
+        }
+        return v;
     };
     vertices_.clear();
     for (size_t i = 0; i + kCorners - 1 < count; i += kCorners) {
