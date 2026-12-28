@@ -698,8 +698,9 @@ MoTechVec3 tip_of(const Body &body, uint32_t killer, uint32_t victim) {
 /** The velocity of a character in its last two poses. Zero when they are old. */
 MoTechVec3 motion_of(const Body &body) {
     const Track *track = track_of(body.object);
-    if (!track || track->idle > kFreshTicks || track->now.empty() ||
-        track->before.size() != track->now.size()) {
+    const bool fresh = track && track->idle <= kFreshTicks;
+    const bool paired = fresh && !track->now.empty() && track->before.size() == track->now.size();
+    if (!paired) {
         return motech_vec3(0, 0, 0);
     }
     const auto hz = static_cast<float>(motech_tick_rate_hz(g_bodies.rate));
