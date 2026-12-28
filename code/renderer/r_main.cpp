@@ -228,7 +228,8 @@ namespace {
 sys::Size known_output() {
     sys::Size output = sys::presenter().output();
 #ifdef TS_WITH_SDL
-    if ((output.w <= 0 || output.h <= 0) && sys::window_open()) {
+    const bool unseen = output.w <= 0 || output.h <= 0;
+    if (unseen && sys::window_open()) {
         output = sys::display().size;
     }
 #endif

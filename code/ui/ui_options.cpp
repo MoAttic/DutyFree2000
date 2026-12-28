@@ -111,6 +111,9 @@ int frame_limit_value(MoTechFrameLimit limit) {
         }                                                                                          \
     }
 #define TOGGLE(page, name, label, initial) CHOICE(page, name, label, initial, "Off", "On")
+/** A toggle saved under a key that is not the name of its member. */
+#define KEYED_TOGGLE(page, key, name, label, initial)                                              \
+    {Page::page, key, label, &TsOptions::name, initial, 0, 1, 1, {"Off", "On"}}
 
 /** Lists the settings of the Video page. */
 static const std::vector<OptionsField> &video_fields() {
@@ -163,15 +166,7 @@ static const std::vector<OptionsField> &video_fields() {
         TOGGLE(Video, shadows, "Shadows", 0),
         // The key is not the member name: every settings file holds the old key with Off, which
         // was its default and no choice of the player.
-        {Page::Video,
-         "widescreen_view",
-         "Widescreen",
-         &TsOptions::widescreen,
-         1,
-         0,
-         1,
-         1,
-         {"Off", "On"}},
+        KEYED_TOGGLE(Video, "widescreen_view", widescreen, "Widescreen", 1),
         CHOICE(Video, hud, "HUD layout", 0, "Corners", "Centre"),
         TOGGLE(Video, fps, "FPS counter", 0),
         TOGGLE(Video, cursor, "Menu cursor", 0),
@@ -259,6 +254,7 @@ static const std::vector<OptionsField> &diagnostics_fields() {
     };
     return rows;
 }
+#undef KEYED_TOGGLE
 #undef TOGGLE
 #undef CHOICE
 #undef SLIDER
