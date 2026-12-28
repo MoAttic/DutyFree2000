@@ -750,7 +750,7 @@ static void cursor_row() {
     enter(menu, 2);
     menu.focus(2);
     assert(menu.rows()[2].label == "Mouse cursor" && menu.rows()[2].value == "None");
-    for (const char *name : {"Cursor 1", "Cursor 2", "None"}) {
+    for (const char *name : {"Time Crystal", "Brick", "None"}) {
         menu.step(OptionsKey::Right);
         assert(menu.rows()[2].value == name);
     }

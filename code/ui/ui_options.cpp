@@ -180,7 +180,7 @@ static const std::vector<OptionsField> &video_fields() {
          0,
          kCursorNone,
          1,
-         {"Cursor 1", "Cursor 2", "None"}},
+         {"Time Crystal", "Brick", "None"}},
         SLIDER(Hud, hud_safe_zone, "HUD safe zone", 0, 0, int(MOTECH_VIEWPORT_MAX_SAFE_PERCENT), 1),
         CHOICE(Hud, oled_care, "OLED care", MOTECH_OLED_CARE_OFF, "Off", "Gentle", "Strong"),
     };

@@ -506,7 +506,7 @@ std::string apply_cursor(const TsOptions &next, const TsOptions &previous) {
     if (same || next.cursor == kCursorNone || sys::menu_cursor(next.cursor) != nullptr) {
         return {};
     }
-    return "Cursor " + std::to_string(next.cursor + 1) + " has no pictures yet";
+    return "This cursor has no pictures yet";
 }
 
 /** Mounts the memory cards a change asks for and returns the error text when a slot will not open.
