@@ -22,7 +22,7 @@ struct Rest {
     MoTechVec3 place;
     MoTechQuat turn;
 };
-static_assert(sizeof(Rest) == 7 * sizeof(float));
+static_assert(sizeof(Rest) == sizeof(MoTechVec3) + sizeof(MoTechQuat));
 /** The bones of an arm from the trunk to the hand. A shorter one lacks the first or the last. */
 constexpr std::array<uint32_t, 4> kArm = {MOTECH_ANATOMY_CLAVICLE, MOTECH_ANATOMY_SHOULDER,
                                           MOTECH_ANATOMY_ELBOW, MOTECH_ANATOMY_WRIST};
@@ -105,7 +105,7 @@ bool read_rest(uint32_t object, uint32_t table, const Skeleton &skeleton, std::v
     const auto slot = peek<uint32_t>(object + kObjectSkeleton);
     const auto pose = slot ? peek<uint32_t>(*slot + kSkeletonPose) : std::nullopt;
     const auto matrices = peek<uint32_t>(table + kBoneMatrices);
-    if (!pose || *pose == 0 || !matrices || *matrices == 0) {
+    if (pose.value_or(0) == 0 || matrices.value_or(0) == 0) {
         return false;
     }
     std::vector<MoTechPose> placed;
