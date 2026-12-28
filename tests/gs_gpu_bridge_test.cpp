@@ -636,15 +636,18 @@ int at_columns(const std::vector<test::RecordedDraw> &draws, float x0, float x1)
                              [&](const test::RecordedDraw &d) { return covers(d, x0, x1); }));
 }
 
-/** The view scales of 16:9, 21:9 and 32:9, which a 48:9 output is held to. */
-constexpr float kWide = 4.0f / 3.0f, kCinema = (64.0f / 27.0f) * 0.75f, kSuper = 8.0f / 3.0f;
+/** The view scales of 4:3, of a picture twice as wide, and of 16:9, 21:9 and 32:9, which a 48:9
+ *  output is held to. */
+constexpr float kBase = 1.0f, kHalf = 2.0f, kWide = 4.0f / 3.0f, kCinema = (64.0f / 27.0f) * 0.75f,
+                kSuper = 8.0f / 3.0f;
 
 void flat_squeeze_factor() {
-    for (const float same : {1.0f, kWide, (1366.0f / 768.0f) * 0.75f}) {
+    for (const float same : {1.0f, 1.001f}) {
         CHECK(gs_2d_squeeze(same) == 1.0f);
     }
-    CHECK(std::fabs(gs_2d_squeeze(kCinema) - 0.75f) < 0.001f);
-    CHECK(std::fabs(gs_2d_squeeze(kSuper) - 0.5f) < 0.001f);
+    CHECK(std::fabs(gs_2d_squeeze(kWide) - 0.75f) < 0.001f);
+    CHECK(std::fabs(gs_2d_squeeze(kCinema) - 0.5625f) < 0.001f);
+    CHECK(std::fabs(gs_2d_squeeze(kSuper) - 0.375f) < 0.001f);
     CHECK(throws([] { gs_gpu_set_layout(0.0f, true, 0.0f); }));
     CHECK(throws([] { gs_gpu_set_layout(1.5f, true, 0.0f); }));
     CHECK(throws([] { gs_gpu_set_layout(1.0f, true, 16.0f); }));
@@ -658,16 +661,16 @@ void flat_hud_anchors() {
     const std::vector<GsDraw> hud{world(t), sprite(t, 20, 20, 36, 36, s),
                                   sprite(t, 40, 20, 56, 36, s), sprite(t, 312, 216, 328, 232, s),
                                   sprite(t, 580, 400, 620, 420, s)};
-    const auto same = field_at(kWide, true, hud);
+    const auto same = field_at(kBase, true, hud);
     CHECK(at_columns(same, 20, 36) == 1 && at_columns(same, 580, 620) == 1);
     CHECK(at_columns(same, 0, 600) == 1);
-    const auto wide = field_at(kSuper, true, hud);
+    const auto wide = field_at(kHalf, true, hud);
     CHECK(at_columns(wide, 0, 600) == 1);
     CHECK(at_columns(wide, 10, 18) == 1 && at_columns(wide, 20, 28) == 1);
     CHECK(at_columns(wide, 316, 324) == 1 && at_columns(wide, 610, 630) == 1);
-    const auto centred = field_at(kSuper, false, hud);
+    const auto centred = field_at(kHalf, false, hud);
     CHECK(at_columns(centred, 170, 178) == 1 && at_columns(centred, 450, 470) == 1);
-    const auto cinema = field_at(kCinema, true, hud);
+    const auto cinema = field_at(kWide, true, hud);
     CHECK(at_columns(cinema, 15, 27) == 1 && at_columns(cinema, 595, 625) == 1);
 }
 
@@ -679,11 +682,11 @@ void flat_hud_safe_zone() {
                                   sprite(t, 40, 20, 56, 36, s), sprite(t, 312, 216, 328, 232, s),
                                   sprite(t, 580, 400, 620, 420, s)};
     // A tenth of each side moves the corners in by 64 columns and leaves the centre mark.
-    const auto inset = field_at(kWide, true, hud, 10.0f);
+    const auto inset = field_at(kBase, true, hud, 10.0f);
     CHECK(at_columns(inset, 84, 100) == 1 && at_columns(inset, 104, 120) == 1);
     CHECK(at_columns(inset, 312, 328) == 1 && at_columns(inset, 516, 556) == 1);
     // Squeezed into the middle, the elements are already clear of the sides.
-    const auto centred = field_at(kSuper, false, hud, 10.0f);
+    const auto centred = field_at(kHalf, false, hud, 10.0f);
     CHECK(at_columns(centred, 170, 178) == 1 && at_columns(centred, 450, 470) == 1);
 }
 
@@ -698,14 +701,18 @@ void flat_menu_pillarbox() {
     backdrop.vertices[1].s = backdrop.vertices[1].t = 16;
     const GsDraw fade = sprite(t, 0, 100, 640, 120, s);
     const GsDraw item = sprite(t, 40, 200, 140, 220, s);
-    // With no world behind it the screen keeps one 16 by 9 box, with black at both sides.
-    const auto draws = field_at(kSuper, true, {backdrop, item, fade});
+    // With no world behind it the screen keeps one 4 by 3 box, with black at both sides.
+    const auto full_hd = field_at(kWide, true, {backdrop, item, fade});
+    CHECK(full_hd.size() == 5);
+    CHECK(at_columns(full_hd, 0, 80) == 1 && at_columns(full_hd, 560, 640) == 1);
+    CHECK(at_columns(full_hd, 110, 185) >= 1);
+    const auto draws = field_at(kHalf, true, {backdrop, item, fade});
     CHECK(draws.size() == 5);
     CHECK(at_columns(draws, 0, 160) == 1 && at_columns(draws, 480, 640) == 1);
     CHECK(at_columns(draws, 160, 480) == 1 && at_columns(draws, 180, 230) == 1);
     CHECK(at_columns(draws, 0, 640) == 1);
     CHECK(draws[0].vertices[0].r == 0.0f && draws[1].vertices[0].r == 0.0f);
-    const auto same = field_at(kWide, true, {backdrop, item, fade});
+    const auto same = field_at(kBase, true, {backdrop, item, fade});
     CHECK(same.size() == 3 && at_columns(same, 0, 640) == 2 && at_columns(same, 40, 140) == 1);
 }
 
@@ -715,7 +722,7 @@ void flat_scissor_follows() {
     radar.sx0 = 20;
     radar.sx1 = 83;
     const auto draws =
-        field_at(kSuper, true, {world(make_target()), sprite(radar, 20, 20, 84, 84, plain())});
+        field_at(kHalf, true, {world(make_target()), sprite(radar, 20, 20, 84, 84, plain())});
     CHECK(at_columns(draws, 10, 42) == 1);
     const auto placed = std::find_if(draws.begin(), draws.end(),
                                      [](const test::RecordedDraw &d) { return covers(d, 10, 42); });
@@ -758,7 +765,7 @@ void flat_hud_through_flash() {
     draws.insert(draws.end(), fan.begin(), fan.end());
     // The HUD stays where it is without the flash, and the flash keeps the whole width.
     for (const bool corners : {true, false}) {
-        const auto wide = field_at(kSuper, corners, draws);
+        const auto wide = field_at(kHalf, corners, draws);
         CHECK(at_columns(wide, corners ? 10.0f : 170.0f, corners ? 28.0f : 188.0f) == 1);
         CHECK(at_columns(wide, corners ? 610.0f : 450.0f, corners ? 630.0f : 470.0f) == 1);
         Columns reach{320, 320};

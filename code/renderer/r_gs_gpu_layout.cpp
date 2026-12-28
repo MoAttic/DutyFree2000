@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Where the 2D draws of the guest sit in a picture wider than 16 by 9. The guest places them for a
-// 16 by 9 frame, and the wider frame stretches them. Only the columns are compressed back, around
+// Where the 2D draws of the guest sit in a picture wider than 4 by 3. The guest places them for a
+// 4 by 3 frame, and the wider frame stretches them. Only the columns are compressed back, around
 // an anchor. World draws are left alone, since the projection already widens them.
 #include "r_gs_gpu_bridge.h"
 #include <algorithm>
@@ -191,10 +191,8 @@ std::vector<FlatPlace> place_flat(std::span<const FlatBox> boxes, const FlatFram
 } // namespace bridge
 
 float gs_2d_squeeze(float aspect_scale) {
-    // 16 by 9 over 4 by 3, the widest view scale the guest 2D is laid out for.
-    constexpr float kKept = 4.0f / 3.0f;
-    // A mode such as 1366 by 768 is a 16 by 9 screen that is a hair wider.
+    // A fitted area a hair wider than 4 by 3, from whole pixels, is the same shape.
     constexpr float kSameShape = 1.005f;
-    return aspect_scale > kKept * kSameShape ? kKept / aspect_scale : 1.0f;
+    return aspect_scale > kSameShape ? 1.0f / aspect_scale : 1.0f;
 }
 } // namespace dfs::renderer

@@ -223,9 +223,15 @@ bool interpolated_view(float out[sys::kMatrixFloats]) {
 }
 
 namespace {
-/** Reads the output of the presenter, with a 16 by 9 stand in until a frame has shown. */
+/** Reads the output of the presenter. Until a frame has shown it is the open window, and before
+ *  that a 16 by 9 stand in. */
 sys::Size known_output() {
-    const sys::Size output = sys::presenter().output();
+    sys::Size output = sys::presenter().output();
+#ifdef TS_WITH_SDL
+    if ((output.w <= 0 || output.h <= 0) && sys::window_open()) {
+        output = sys::display().size;
+    }
+#endif
     return output.w > 0 && output.h > 0 ? output : sys::kAssumedOutput;
 }
 
@@ -236,6 +242,14 @@ void apply_view(const Session &s, sys::Size output, const TsOptions &options) {
     }
     const auto view = view_request(output, options);
     s.host.view(view.aspect_scale, view.fov);
+}
+
+/** Shapes what the game draws to an output: the widening of the world and the 2D layout. */
+void shape_picture(const Session &s, sys::Size output, const TsOptions &options) {
+    apply_view(s, output, options);
+    const float widened = sys::view_aspect_scale(output, options.widescreen != 0);
+    gs_gpu_set_layout(gs_2d_squeeze(widened), options.hud == 0,
+                      static_cast<float>(options.hud_safe_zone));
 }
 
 /** How the overlay is sized and styled for a host: its design space, prompt family and cursor. */
@@ -264,8 +278,8 @@ bool host_display_open(const Session &) {
 }
 
 /** Opens the window sized from the first frame. */
-void host_open_display(Session &s, Frame frame) {
-    s.automatic = sys::automatic_window_size(frame.size);
+void host_open_display(Session &s, Frame) {
+    s.automatic = sys::kAutomaticWindow;
     sys::open_window(s.automatic);
 }
 
@@ -529,12 +543,9 @@ sys::NativeInput show(const sys::GpuDisplay &display, const sys::Presentation &p
 sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::Size size,
                               const TsOptions &options, OptionsMenu *menu) {
     const sys::Size output = known_output();
-    apply_view(s, output, options);
-    // Read at every present, so a resized window has its scale at the next field.
+    // Read at every present, so a resized window has its shape and scale at the next field.
+    shape_picture(s, output, options);
     gs_gpu_set_scale(target_scale(options, output, display.rows));
-    const float widened = sys::view_aspect_scale(output, options.widescreen != 0);
-    gs_gpu_set_layout(gs_2d_squeeze(widened), options.hud == 0,
-                      static_cast<float>(options.hud_safe_zone));
     const bool draw_menu = menu && menu->visible();
     const bool gameplay = in_gameplay(s);
     const auto placement = presentation(options);
@@ -617,6 +628,7 @@ void open_session(Session &s, Frame frame) {
     s.opened = true;
     host_open_display(s, frame);
     init_options(s);
+    shape_picture(s, known_output(), effective(s));
     sys::set_idle_hook(idle_present);
     if (s.host.on_open) {
         s.host.on_open();
@@ -629,7 +641,10 @@ void open_session(Session &s, Frame frame) {
 
 /** Installs the host callbacks. */
 void configure(Host callbacks) {
-    session().host = callbacks;
+    Session &s = session();
+    s.host = callbacks;
+    // The game draws its first field before there is a window, so it starts with the default shape.
+    shape_picture(s, sys::kAssumedOutput, s.defaults);
 }
 
 /** Keeps the engine for the options, which open with the first frame. */

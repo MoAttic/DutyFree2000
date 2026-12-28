@@ -96,7 +96,7 @@ struct GsGpuCounters {
  *  thread. */
 void gs_gpu_set_scale(sys::Scale scale);
 /** The share of its stretched width a 2D draw keeps at a view aspect scale, which is the placed
- *  aspect over 4 by 3. One up to 16 by 9. */
+ *  aspect over 4 by 3. One for a 4 by 3 picture. */
 [[nodiscard]] float gs_2d_squeeze(float aspect_scale);
 /** Says how the 2D draws of the guest are placed: the share of its width each keeps, whether
  *  elements at the sides hold to them, and the percent of each dimension that the elements at the

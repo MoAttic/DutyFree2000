@@ -79,8 +79,9 @@ inline constexpr size_t kNativeStickAxes = 4;
 inline constexpr int kNativeStickCenter = 128;
 /** How many axes one gamepad reports. */
 inline constexpr size_t kPadAxisCount = 6;
-/** Places the displayed frame in an output: the whole output, or with widescreen the largest area
- *  centered in it that is no narrower than 16 by 9 and no wider than 32 by 9. */
+/** Places the displayed frame in an output, as the largest area centered in it that keeps a shape
+ *  the game draws: 4 by 3, or with widescreen no narrower than 16 by 9 and no wider than 32 by 9.
+ */
 Rect fit_output(Size output, bool widescreen);
 /** Tells how much wider than the original 4 by 3 the picture is shown, so the game can widen its
  *  horizontal view and the stretched frame keeps true shapes. One with Widescreen off. */
@@ -131,7 +132,7 @@ constexpr Scale fit_scale(Scale wanted, Size gs, int limit) {
 /** How the host puts a frame on screen. Scaling, filtering and brightness happen on the GPU, not in
  *  the pixels. */
 struct Presentation {
-    bool widescreen = false;              /**< Fit the frame to a 16 by 9 area. */
+    bool widescreen = true;               /**< Fit 16 to 32 by 9, or else 4 by 3. */
     bool linear = false;                  /**< Filter the frame instead of sampling. */
     uint8_t brightness = kBrightnessFull; /**< Shader factor, full leaves it as is. */
     bool operator==(const Presentation &) const = default;

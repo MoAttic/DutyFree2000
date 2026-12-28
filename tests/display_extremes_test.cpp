@@ -156,11 +156,13 @@ bool centered_inside(sys::Rect r, sys::Size out) {
            r.x == (w - r.w) / 2 && r.y == (h - r.h) / 2;
 }
 
-/** The picture fills the output, or with Widescreen the largest area from 16:9 to 32:9. */
+/** The picture is the largest 4:3 area, or with Widescreen the largest from 16:9 to 32:9. */
 void placement() {
     for (const sys::Size out : kOutputs) {
-        const sys::Rect whole = sys::fit_output(out, false);
-        CHECK(whole.x == 0 && whole.y == 0 && whole.w == out.w && whole.h == out.h);
+        const sys::Rect base = sys::fit_output(out, false);
+        CHECK(centered_inside(base, out));
+        CHECK(base.w == out.w || base.h == out.h);
+        CHECK(std::abs(base.w - base.h * double(sys::kBaseAspect)) <= 2.0);
         const sys::Rect wide = sys::fit_output(out, true);
         const double want = std::clamp(double(out.w) / out.h, kWide, kUltrawide);
         CHECK(centered_inside(wide, out));
@@ -240,7 +242,8 @@ void pipeline_stays_in_limits() {
             CHECK(size.width >= 1 && size.width <= side && size.height <= side);
             sys::gpu_show(fake.api(), shown, out, {}, nullptr);
             const MoTechGpuRect dest = fake.shows().back().show.dest;
-            CHECK(dest.width == out.w && dest.height == out.h);
+            const sys::Rect placed = sys::fit_output(out, true);
+            CHECK(dest.width == placed.w && dest.height == placed.h);
         }
         CHECK(renderer::gs_gpu_counters().unsupported_texture == 0);
         renderer::gs_gpu_reset();

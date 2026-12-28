@@ -65,8 +65,20 @@ static int test_main() {
     const dfs::sys::Size source{640, 448};
     auto display = display_request(source, options);
     assert(display.size.w == 640 && display.size.h == 448 && !display.vsync);
+    // Widescreen is on from the start, and off keeps the 4 by 3 picture unstretched.
+    assert(options.widescreen == 1);
     auto plan = layout(source, {800, 600}, options);
+    assert(plan.destination.y == 75 && plan.destination.h == 450);
+    options.widescreen = 0;
+    plan = layout(source, {800, 600}, options);
     assert(plan.destination.w == 800 && plan.destination.h == 600);
+    // The game hears the default 16 by 9 shape before it draws its first field.
+    static float told = 0.0f;
+    Host host{};
+    host.view = [](float aspect_scale, int) { told = aspect_scale; };
+    configure(host);
+    assert(told > 1.33f && told < 1.34f);
+    configure({});
     assert(!plan.linear && plan.brightness == 255);
     options.resolution = dfs::sys::resolution_value({1920, 1080});
     options.display_mode = 2;

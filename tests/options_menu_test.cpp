@@ -12,6 +12,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 
 namespace fs = std::filesystem;
@@ -711,6 +712,24 @@ int main() {
             },
             [](const TsOptions &) {});
         assert(window.load().empty() && shown == 2 && before == 0);
+        assert(dfs::sys::remove_tree(saved));
+    }
+    // A settings file from before Widescreen was the default holds it off under the old key, which
+    // no longer counts. A choice under the new key is kept.
+    {
+        const auto saved = directory / "older";
+        OptionsStore fresh(std::make_shared<dfs::Engine>(saved), fake_audio());
+        assert(fresh.load().empty() && fresh.effective().widescreen == 1);
+        TsOptions narrow = fresh.effective();
+        narrow.fov = 25;
+        assert(fresh.request(narrow).empty());
+        std::ofstream(saved / "config.cfg", std::ios::app) << "seta widescreen \"0\"\n";
+        OptionsStore older(std::make_shared<dfs::Engine>(saved), fake_audio());
+        assert(older.load().empty() && older.effective().widescreen == 1);
+        narrow.widescreen = 0;
+        assert(older.request(narrow).empty());
+        OptionsStore chosen(std::make_shared<dfs::Engine>(saved), fake_audio());
+        assert(chosen.load().empty() && chosen.effective().widescreen == 0);
         assert(dfs::sys::remove_tree(saved));
     }
     auto refused = next;

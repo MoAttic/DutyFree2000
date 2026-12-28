@@ -72,6 +72,10 @@ using dfs::sys::EventType;
 /** Menu settings held in memory over the real audio table. */
 struct Settings : AudioSettings {
     TsOptions value;
+    /** The clicks are placed for a menu that fills the 4 by 3 area of this drawable. */
+    Settings() {
+        value.widescreen = 0;
+    }
     const TsOptions &effective() const override {
         return value;
     }

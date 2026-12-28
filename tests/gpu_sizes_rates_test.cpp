@@ -83,12 +83,14 @@ void target_size_matrix() {
     CHECK(thin.w == kGsPageWidth * kScales[0] / kNativePercent && thin.h == 1);
 }
 
-/** The fitted output is the whole output, or the largest 16 by 9 area centered, at any size. */
+/** The fitted output is the largest 4 by 3 or 16 by 9 area centered, at any size. */
 void fit_output_matrix() {
     for (const SizeCase &s : {kGsDisplays[0], kGsDisplays[1], kHugeWindow}) {
         const sys::Size out{s.w, s.h};
-        const sys::Rect whole = sys::fit_output(out, false);
-        CHECK(whole.x == 0 && whole.y == 0 && whole.w == s.w && whole.h == s.h);
+        const sys::Rect base = sys::fit_output(out, false);
+        CHECK(base.x == (s.w - base.w) / 2 && base.y == (s.h - base.h) / 2);
+        CHECK(base.w == s.w || base.h == s.h);
+        CHECK(std::abs(base.w * 3 - base.h * 4) <= 4);
         const sys::Rect wide = sys::fit_output(out, true);
         CHECK(wide.x >= 0 && wide.y >= 0 && wide.x + wide.w <= s.w && wide.y + wide.h <= s.h);
         CHECK(wide.x == (s.w - wide.w) / 2 && wide.y == (s.h - wide.h) / 2);
@@ -185,13 +187,14 @@ void bridge_display_matrix() {
             CHECK(shown.source.x == 0 && shown.source.y == 0);
             CHECK(shown.source.w == s.w * percent / kNativePercent);
             CHECK(shown.source.h == s.h * percent / kNativePercent);
-            const sys::Rect dest = sys::fit_output({s.w, s.h}, false);
+            const sys::Rect dest{0, 0, s.w, s.h};
+            const sys::Rect placed = sys::fit_output({s.w, s.h}, false);
             CHECK(nearest_source(0, dest.w, shown.source.w) <= shown.source.w / dest.w);
             CHECK(nearest_source(dest.w - 1, dest.w, shown.source.w) == shown.source.w - 1);
             CHECK(nearest_source(dest.h - 1, dest.h, shown.source.h) == shown.source.h - 1);
-            sys::gpu_show(fake.api(), shown, {s.w, s.h}, {}, nullptr);
-            CHECK(fake.shows().size() == 1 && fake.shows()[0].show.dest.width == s.w);
-            CHECK(fake.shows()[0].show.dest.height == s.h &&
+            sys::gpu_show(fake.api(), shown, {s.w, s.h}, {false}, nullptr);
+            CHECK(fake.shows().size() == 1 && fake.shows()[0].show.dest.width == placed.w);
+            CHECK(fake.shows()[0].show.dest.height == placed.h &&
                   fake.shows()[0].show.target == shown.target);
         }
     }
@@ -239,12 +242,13 @@ void automatic_scale_follows_the_window() {
             name = shown.target;
             const MoTechGpuRect size = fake.size_of(name);
             CHECK(size.width <= side && size.height <= side);
-            const bool fits = int64_t(kField.w) * window.h <= int64_t(side) * kField.h;
-            CHECK(fits ? size.height == window.h : size.width == side);
+            const int placed = sys::fit_output({window.w, window.h}, true).h;
+            const bool fits = int64_t(kField.w) * placed <= int64_t(side) * kField.h;
+            CHECK(fits ? size.height == placed : size.width == side);
             CHECK(shown.source.w == size.width && shown.source.h == size.height);
             CHECK(shown.rows == kField.h);
             sys::gpu_show(fake.api(), shown, {window.w, window.h}, {}, nullptr);
-            CHECK(fake.shows().back().show.dest.height == window.h);
+            CHECK(fake.shows().back().show.dest.height == placed);
         }
     }
     // A target that comes later and is larger lowers the scale of the ones before it.

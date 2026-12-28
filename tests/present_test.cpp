@@ -318,8 +318,10 @@ static int test_main() {
 #ifdef SIGUSR1
     the_report_signal_leaves_the_presenter_alone();
 #endif
-    // The fit is the whole output, or the largest 16 by 9 area centered in it.
+    // The fit is the largest 4 by 3 area, or with Widescreen 16 by 9, centered in the output.
     assert(same(sys::fit_output({800, 600}, false), {0, 0, 800, 600}));
+    assert(same(sys::fit_output({1920, 1080}, false), {240, 0, 1440, 1080}));
+    assert(same(sys::fit_output({3440, 1440}, false), {760, 0, 1920, 1440}));
     assert(same(sys::fit_output({800, 600}, true), {0, 75, 800, 450}));
     // Ultrawide up to 32 by 9 fills the output, so the game widens its view to the same shape.
     assert(same(sys::fit_output({2560, 1080}, true), {0, 0, 2560, 1080}));
@@ -334,7 +336,7 @@ static int test_main() {
     assert(same(sys::fit_output({20000, 11984}, true), {0, 367, 20000, 11250}));
     assert(same(sys::fit_output({1337, 777}, true), {0, 12, 1337, 752}));
     assert(same(sys::fit_output({419, 1999}, true), {0, 882, 419, 235}));
-    assert(same(sys::fit_output({419, 1999}, false), {0, 0, 419, 1999}));
+    assert(same(sys::fit_output({419, 1999}, false), {0, 842, 419, 314}));
     // Every 16 by 9 height comes out whole, whatever the float division rounds to.
     for (int k = 1; k < 1300; ++k)
         assert(same(sys::fit_output({16 * k, 16 * k}, true),
@@ -362,7 +364,9 @@ static int test_main() {
     // Presentation holds only what the GPU needs.
     options = {};
     auto p = renderer::presentation(options);
-    assert(!p.widescreen && !p.linear && p.brightness == 255);
+    assert(p.widescreen && !p.linear && p.brightness == 255);
+    options.widescreen = false;
+    assert(!renderer::presentation(options).widescreen);
     options.widescreen = true;
     options.filter = 1;
     options.brightness = 50;
@@ -379,15 +383,16 @@ static int test_main() {
     options.brightness = 80;
     assert(renderer::presentation(options).brightness ==
            renderer::layout({640, 448}, {800, 600}, options).brightness);
-    assert((sys::Presentation{} == sys::Presentation{false, false, 255}));
+    assert((sys::Presentation{} == sys::Presentation{true, false, 255}));
 
     // Render Scale is the internal resolution of the GS targets. By itself it gives a field of 224
     // rows one target row for each row of the picture in the window, whatever the window.
     options = {};
     constexpr int kFieldRows = 224;
     for (sys::Size out : {sys::Size{1337, 777}, {419, 1999}, {20000, 10984}}) {
+        options.widescreen = false;
         const sys::Scale scale = renderer::target_scale(options, out, kFieldRows);
-        assert(scale.edge(kFieldRows) == out.h);
+        assert(scale.edge(kFieldRows) == sys::fit_output(out, false).h);
         options.widescreen = true;
         const sys::Scale fitted = renderer::target_scale(options, out, kFieldRows);
         assert(fitted.edge(kFieldRows) == sys::fit_output(out, true).h);

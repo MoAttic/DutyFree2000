@@ -154,7 +154,8 @@ void world_covers_the_picture() {
             if (widescreen)
                 assert(near(scale, float(dest.w) / float(dest.h) * 0.75f, 2e-3f));
             else
-                assert(scale == 1.0f && dest.w == w && dest.h == h);
+                assert(scale == 1.0f && (dest.w == w || dest.h == h) &&
+                       std::abs(dest.w * 3 - dest.h * 4) <= 4);
         }
     }
     const dfs::sys::Rect triple = dfs::sys::fit_output({5760, 1080}, true);

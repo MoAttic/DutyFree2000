@@ -6,7 +6,7 @@
 
 namespace dfs::sys {
 namespace {
-/** The narrowest and the widest picture that Widescreen shows. */
+/** The narrowest and widest picture of Widescreen. Without it the picture is 4 by 3. */
 constexpr float kWideAspect = 16.0f / 9.0f, kUltrawideAspect = 32.0f / 9.0f;
 /** The rounding of a float edge that still counts as the whole pixel above it. */
 constexpr float kEdgeSlack = 0.01f;
@@ -23,12 +23,14 @@ Rect fit_output(Size output, bool widescreen) {
     const auto h = static_cast<float>(all.h);
     float aspect = 0.0f;
     // An output without an area has no aspect, and nothing is shown in it.
-    if (!widescreen || motech_viewport_aspect(w, h, &aspect) != MOTECH_OK) {
+    if (motech_viewport_aspect(w, h, &aspect) != MOTECH_OK) {
         return all;
     }
+    // The picture is never stretched: it keeps a shape the game draws, centered in the output.
+    const float shape =
+        widescreen ? std::clamp(aspect, kWideAspect, kUltrawideAspect) : kBaseAspect;
     MoTechViewportRect fit{};
-    if (motech_viewport_fit(w, h, std::clamp(aspect, kWideAspect, kUltrawideAspect), &fit) !=
-        MOTECH_OK) {
+    if (motech_viewport_fit(w, h, shape, &fit) != MOTECH_OK) {
         return all;
     }
     const Rect dest{0, 0, std::min(whole(fit.w), all.w), std::min(whole(fit.h), all.h)};

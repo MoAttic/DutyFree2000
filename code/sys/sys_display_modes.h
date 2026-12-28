@@ -7,24 +7,22 @@
 #include <algorithm>
 
 namespace dfs::sys {
-/** The width of the largest automatic window, in pixels. */
+/** The width of the automatic window, in pixels. */
 inline constexpr int kWidth720Pixels = 1280;
 /** The width of the assumed output, in pixels. */
 inline constexpr int kWidth1080Pixels = 1920;
 /** The height of the assumed output, in pixels. */
 inline constexpr int kHeight1080Pixels = 1080;
-/** The height the automatic window never grows past, in pixels. */
-inline constexpr int kAutomaticLimitHeightPixels = 896;
-/** The largest window the automatic mode opens, in pixels. */
-inline constexpr Size kAutomaticWindowLimit{kWidth720Pixels, kAutomaticLimitHeightPixels};
-/** How many times the frame size the automatic window starts at. */
-inline constexpr int kAutomaticWindowFactor = 2;
+/** The height of the automatic window, in pixels. */
+inline constexpr int kHeight720Pixels = 720;
+/** The window the automatic mode opens, 16 by 9 so the first picture fills it. */
+inline constexpr Size kAutomaticWindow{kWidth720Pixels, kHeight720Pixels};
 /** The vertical field of view the game draws with when none is asked for, in degrees. */
 inline constexpr float kDefaultFovDegrees = 60.0f;
 /** The output assumed for the view request until a window size is known. */
 inline constexpr Size kAssumedOutput{kWidth1080Pixels, kHeight1080Pixels};
 
-/** The Resolution value that follows the frame size. */
+/** The Resolution value that keeps the automatic window. */
 inline constexpr int kResolutionAuto = 0;
 /** The bits of a Resolution value that hold the height, under the width. */
 inline constexpr int kResolutionHeightBits = 16;
@@ -42,10 +40,5 @@ inline constexpr Size resolution_size(int value) {
 /** Picks the window size of a Resolution value, with the automatic size for Auto. */
 inline Size display_mode_size(int value, Size automatic) {
     return value == kResolutionAuto ? automatic : resolution_size(value);
-}
-/** Sizes the first window from the first frame so a small frame opens at a usable size. */
-inline Size automatic_window_size(Size frame) {
-    return {std::min(kAutomaticWindowLimit.w, frame.w * kAutomaticWindowFactor),
-            std::min(kAutomaticWindowLimit.h, frame.h * kAutomaticWindowFactor)};
 }
 } // namespace dfs::sys

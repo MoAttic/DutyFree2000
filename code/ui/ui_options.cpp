@@ -161,7 +161,17 @@ static const std::vector<OptionsField> &video_fields() {
         CHOICE(Video, lighting_mode, "Lighting", MOTECH_LIGHT_BACKEND_AUTHENTIC, "Authentic",
                "Baked", "Dynamic"),
         TOGGLE(Video, shadows, "Shadows", 0),
-        TOGGLE(Video, widescreen, "Widescreen", 0),
+        // The key is not the member name: every settings file holds the old key with Off, which
+        // was its default and no choice of the player.
+        {Page::Video,
+         "widescreen_view",
+         "Widescreen",
+         &TsOptions::widescreen,
+         1,
+         0,
+         1,
+         1,
+         {"Off", "On"}},
         CHOICE(Video, hud, "HUD layout", 0, "Corners", "Centre"),
         TOGGLE(Video, fps, "FPS counter", 0),
         TOGGLE(Video, cursor, "Menu cursor", 0),

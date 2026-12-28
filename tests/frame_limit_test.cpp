@@ -232,6 +232,8 @@ void fancy_availability() {
 /** The view follows the shape of the output and the field of view. */
 void view_request() {
     TsOptions options;
+    CHECK(options.widescreen == 1);
+    options.widescreen = 0;
     auto request = renderer::view_request({1920, 1080}, options);
     CHECK(request.aspect_scale == 1.0f && request.fov == 0);
     options.widescreen = 1;
