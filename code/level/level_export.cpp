@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "level_export.h"
 #include "host.h"
+#include "level_light.h"
 #include "level_scene.h"
 #include "level_texture.h"
 #include "pack_file.h"
@@ -147,10 +148,12 @@ void export_level(const fs::path &root, const Index &index, uint32_t number, con
     const auto binary = encode(scene, MOTECH_LIGHT_FILE_BINARY);
     const auto json = encode(scene, MOTECH_LIGHT_FILE_JSON);
     const auto albedo = encode_albedo(albedo_of(index, scene));
+    const auto ambient = encode_ambient(scene.ambient);
     const std::string name = "level" + std::to_string(number);
     write_file(root / kLevelsFolder / (name + ".light_scene.bin"), binary);
     write_file(root / kLevelsFolder / (name + ".light_scene.json"), json);
     write_file(root / kLevelsFolder / (name + ".albedo.bin"), albedo);
+    write_file(root / kLevelsFolder / (name + ".ambient.bin"), ambient);
 }
 
 } // namespace

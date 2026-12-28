@@ -2,6 +2,7 @@
 // Surfaces and uv2 are worked out in integers, and each uv2 is one division of two small integers,
 // so every machine builds the same layout from the same disc. uv1 is copied from the disc.
 #include "level_scene.h"
+#include "level_light.h"
 #include "level_texture.h"
 #include <algorithm>
 #include <array>
@@ -24,6 +25,7 @@ enum Size : uint32_t {
     kTextureBytes = 16,
     kVertexBytes = 12,
     kCoordBytes = 16,
+    kColorBytes = 4,
     kLightBytes = 152
 };
 
@@ -38,6 +40,7 @@ enum Field : uint32_t {
     kGeometryPackets = 0,
     kGeometryPositions = 4,
     kGeometryCoords = 8,
+    kGeometryColors = 12,
     kTextureClampS = 4,
     kTextureClampT = 8,
     kTextureFlags = 12,
@@ -50,8 +53,7 @@ enum Field : uint32_t {
     kLightDirectional = 6,
     kLightPosition = 68,
     kLightDirection = 128,
-    kLightColour = 140,
-    kLightIntensity = 148
+    kLightColour = 140
 };
 
 /** Limits that bound the work a broken file can ask for. */
@@ -77,8 +79,8 @@ constexpr double kGrid = 64.0;
 constexpr int64_t kPlaneSlack = 1;
 /** The game lights a point up to this far from a light. */
 constexpr float kLightRange = 20.0f;
-/** The game scales the brightness byte by one part in 256. */
-constexpr float kIntensityScale = 1.0f / 256.0f;
+/** The GS shows a texture as it is under a vertex color byte of 128. */
+constexpr float kVertexScale = 1.0f / 128.0f;
 constexpr float kColourScale = 1.0f / 255.0f;
 /** A light that faces one way lights the half space ahead of it. */
 constexpr float kHalfSpace = 1.57079632679f;
@@ -150,6 +152,7 @@ using Point = std::array<int32_t, kAxes>;
 struct Triangle {
     std::array<MoTechVec3, kCorners> position{};
     std::array<std::array<float, 2>, kCorners> uv1{};
+    std::array<MoTechVec3, kCorners> color{};
     std::array<Point, kCorners> grid{};
     std::array<int64_t, kAxes> normal{};
     uint32_t material = kNoMaterial;
@@ -220,6 +223,7 @@ bool place(Triangle &t) {
 struct Strip {
     uint64_t vertices = 0;
     uint64_t coords = 0;
+    uint64_t colors = 0;
     uint32_t count = 0;
     uint32_t flip = 0;
 };
@@ -235,6 +239,13 @@ std::array<float, 2> read_uv1(const Blob &file, uint64_t at) {
     return uv;
 }
 
+/** The color of one vertex, a byte each of red, green, blue and alpha. */
+MoTechVec3 read_color(const Blob &file, uint64_t at) {
+    return {static_cast<float>(file.u8(at)) * kVertexScale,
+            static_cast<float>(file.u8(at + 1)) * kVertexScale,
+            static_cast<float>(file.u8(at + 2)) * kVertexScale};
+}
+
 /** Adds the triangles of one strip, wound as the collision builder of the game winds them. */
 void add_strip(Level &level, const Strip &strip, const Triangle &proto,
                std::vector<Triangle> &out) {
@@ -248,6 +259,7 @@ void add_strip(Level &level, const Strip &strip, const Triangle &proto,
         for (uint32_t c = 0; c < kCorners; ++c) {
             t.position[c] = level.file.vec3(strip.vertices + uint64_t{corner[c]} * kVertexBytes);
             t.uv1[c] = read_uv1(level.file, strip.coords + uint64_t{corner[c]} * kCoordBytes);
+            t.color[c] = read_color(level.file, strip.colors + uint64_t{corner[c]} * kColorBytes);
         }
         if (place(t)) {
             out.push_back(t);
@@ -279,6 +291,8 @@ void add_chunk(Level &level, uint64_t chunk, uint64_t geometry, uint32_t flags,
                         uint64_t{file.u32(chunk + kChunkStart)} * kVertexBytes;
     uint64_t coords = file.offset(geometry + kGeometryCoords) +
                       uint64_t{file.u32(chunk + kChunkStart)} * kCoordBytes;
+    uint64_t colors = file.offset(geometry + kGeometryColors) +
+                      uint64_t{file.u32(chunk + kChunkStart)} * kColorBytes;
     uint64_t used = 0;
     for (uint32_t i = 0;; ++i, packet += kPacketBytes) {
         if (i == packets) {
@@ -290,9 +304,11 @@ void add_chunk(Level &level, uint64_t chunk, uint64_t geometry, uint32_t flags,
         if (used > total) {
             throw Refused("level strip is longer than its chunk");
         }
-        add_strip(level, {vertices, coords, count, (head >> kStripFlipBit) & 1u}, proto, out);
+        const uint32_t flip = (head >> kStripFlipBit) & 1u;
+        add_strip(level, {vertices, coords, colors, count, flip}, proto, out);
         vertices += uint64_t{count} * kVertexBytes;
         coords += uint64_t{count} * kCoordBytes;
+        colors += uint64_t{count} * kColorBytes;
         if (head & kStripEnd) {
             return;
         }
@@ -333,7 +349,8 @@ MoTechLight read_light(const Blob &file, uint64_t at) {
     light.color = {static_cast<float>((colour >> kRedShift) & kByteMask) * kColourScale,
                    static_cast<float>((colour >> kGreenShift) & kByteMask) * kColourScale,
                    static_cast<float>((colour >> kBlueShift) & kByteMask) * kColourScale};
-    light.intensity = static_cast<float>(file.u8(at + kLightIntensity)) * kIntensityScale;
+    // Every lamp of the disc has a brightness byte of 0, so derive_light sets the intensity.
+    light.intensity = 0;
     light.attenuation = {1.0f, 0.0f, 0.0f, kLightRange};
     if (!motech_light_valid(&light)) {
         throw Refused("level light holds an unusable value");
@@ -496,6 +513,7 @@ void add_corners(Surface &surface, Corners &corners, const Triangle &t, const Mo
         if (added) {
             corners.points.push_back(t.grid[c]);
             surface.vertices.push_back({t.position[c], normal, {uv1[0], uv1[1]}, {0, 0}});
+            surface.colors.push_back(t.color[c]);
         }
         surface.indices.push_back(at->second);
     }
@@ -563,6 +581,7 @@ Scene decode(std::span<const uint8_t> file, const std::set<uint32_t> &live_rooms
     for (uint32_t room = 1;; ++room) {
         const uint32_t model = level.file.u32(rooms + uint64_t{room} * kRoomBytes);
         if (model == 0) {
+            derive_light(level.scene);
             return std::move(level.scene);
         }
         if (room > kMaxRooms) {

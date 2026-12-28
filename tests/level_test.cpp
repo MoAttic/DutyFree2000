@@ -4,6 +4,7 @@
 #include "fakes/fake_host.h"
 #include "level/cloud_textures.h"
 #include "level/level_export.h"
+#include "level/level_light.h"
 #include "level/level_scene.h"
 #include "level/level_texture.h"
 #include "level/menu_textures.h"
@@ -35,6 +36,8 @@ struct Strip {
     bool flip = false;
     /** Added to every uv1, which is otherwise the x and z of the corner. */
     float shift = 0;
+    /** The vertex color of each corner as the disc packs it, red first. */
+    std::vector<uint32_t> colors{};
 };
 struct Chunk {
     int texture = 0;
@@ -85,10 +88,12 @@ void put_set(Bytes &out, size_t part, size_t set, const std::vector<Chunk> &chun
     const uint32_t heads = grow(out, packets * 16);
     const uint32_t positions = grow(out, corners * 12);
     const uint32_t coords = grow(out, corners * 16);
+    const uint32_t colors = grow(out, corners * 4);
     put(out, part + 8 + set * 4, list);
     put(out, part + 20 + set * 24, heads);
     put(out, part + 24 + set * 24, positions);
     put(out, part + 28 + set * 24, coords);
+    put(out, part + 32 + set * 24, colors);
     uint32_t packet = 0, corner = 0;
     size_t record = list;
     for (const auto &chunk : chunks) {
@@ -102,7 +107,10 @@ void put_set(Bytes &out, size_t part, size_t set, const std::vector<Chunk> &chun
             const uint32_t end = s + 1 == chunk.strips.size() ? 0x8000u : 0u;
             put(out, heads + packet++ * 16,
                 static_cast<uint32_t>(strip.corners.size()) | end | (strip.flip ? 0x10000u : 0u));
-            for (const auto &v : strip.corners) {
+            for (size_t c = 0; c < strip.corners.size(); ++c) {
+                const Vec &v = strip.corners[c];
+                put(out, colors + corner * 4,
+                    c < strip.colors.size() ? strip.colors[c] : 0x80404040u);
                 for (size_t a = 0; a < 3; ++a) {
                     put_float(out, positions + corner * 12 + a * 4, v[a]);
                 }
@@ -294,10 +302,78 @@ void a_light_scene_round_trips() {
         const MoTechLight &point = read->lights[0].light, &spot = read->lights[1].light;
         assert(point.type == MOTECH_LIGHT_POINT && point.position.y == 2);
         assert(point.color.x == 1.0f && point.color.y == 128.0f / 255.0f && point.color.z > 0);
-        assert(point.intensity == 0.5f && point.attenuation.range == 20.0f);
+        assert(point.intensity >= 0.0f && point.attenuation.range == 20.0f);
         assert(spot.type == MOTECH_LIGHT_SPOT && spot.direction.y == -1.0f);
         motech_light_scene_free(read);
     }
+}
+
+/** The vertex colors of a floor under a white lamp of one intensity. */
+std::vector<uint32_t> lit_colors(const Scene &flat, const Lamp &lamp, float base, float intensity) {
+    std::vector<uint32_t> colors;
+    for (const auto &v : flat.surfaces[0].vertices) {
+        const float x = lamp.position[0] - v.position.x, y = lamp.position[1] - v.position.y,
+                    z = lamp.position[2] - v.position.z;
+        const float distance = std::sqrt(x * x + y * y + z * z), share = distance / 20.0f;
+        const float window = 1.0f - share * share * share * share;
+        const float lit = base + intensity * window * window * y / distance;
+        const auto byte = static_cast<uint32_t>(std::lround(lit * 128.0f));
+        colors.push_back(byte | byte << 8 | byte << 16);
+    }
+    return colors;
+}
+
+/** A lamp gets its brightness from the vertex colors, and a room the rest as ambient light. */
+void light_comes_from_the_vertex_colors() {
+    // Two of the four corners lie far from the lamp and so hold close to the base alone.
+    const Strip floor{{{0, 0, 0}, {0, 0, 2}, {14, 0, 0}, {14, 0, 2}}};
+    const Lamp lamp{false, {0, 1, 1}, {0, -1, 0}, 0xffffff00u, 0};
+    Room room{{{{0, {floor}}}, {}, {lamp}}};
+    const Scene flat = decode(level_file({room}), {});
+    room[0].opaque[0].strips[0].colors = lit_colors(flat, lamp, 0.25f, 1.0f);
+    const Scene scene = decode(level_file({room}), {});
+    assert(scene.lights[0].light.intensity > 0.8f && scene.lights[0].light.intensity < 1.2f);
+    assert(scene.ambient.size() == 1 && scene.ambient[0].room == 1);
+    assert(std::fabs(scene.ambient[0].color.x - 0.25f) < 0.05f);
+
+    // A room that no lamp reaches holds the mean of its vertex colors.
+    Room dark = plain_room();
+    dark[0].lamps.clear();
+    dark[0].opaque[0].strips[0].colors = {0x00ff8040u, 0x00ff8040u, 0x00ff8040u, 0x00ff8040u};
+    const Scene outdoor = decode(level_file({dark}), {});
+    const MoTechVec3 color = outdoor.ambient[0].color;
+    assert(color.x == 0.5f && color.y == 1.0f && color.z == 255.0f / 128.0f);
+}
+
+void an_ambient_file_round_trips() {
+    const std::vector<df::level::RoomAmbient> rooms{{1, {0.5f, 0.25f, 0}}, {4, {1, 1, 1}}};
+    const Bytes bytes = df::level::encode_ambient(rooms);
+    const auto read = df::level::read_ambient(bytes);
+    assert(read.size() == 2 && read[1].room == 4 && read[0].color.y == 0.25f);
+    const auto refused_file = [](const Bytes &file) {
+        try {
+            (void)df::level::read_ambient(file);
+        } catch (const std::runtime_error &) {
+            return true;
+        }
+        return false;
+    };
+    Bytes bad = bytes;
+    bad.pop_back();
+    assert(refused_file(bad));
+    bad = bytes;
+    bad.push_back(0);
+    assert(refused_file(bad));
+    bad = bytes;
+    bad[0] = 'X';
+    assert(refused_file(bad));
+    bad = bytes;
+    bad[4] = 2; // another version
+    assert(refused_file(bad));
+    bad = bytes;
+    bad[19] = 0xbf; // a negative red
+    assert(refused_file(bad));
+    assert(refused_file(df::level::encode_ambient(std::vector{rooms[1], rooms[0]})));
 }
 
 void live_rooms_stay_out_of_the_bake() {
@@ -407,6 +483,7 @@ void the_levels_of_the_packs_are_written() {
     assert(!binary.empty() && binary == disk.text("/stage/levels/level5.light_scene.bin"));
     assert(disk.text("/stage/levels/level1.light_scene.json").starts_with("{"));
     const std::string albedo = disk.text("/stage/levels/level1.albedo.bin");
+    const std::string ambient = disk.text("/stage/levels/level1.ambient.bin");
     const auto texture = df::level::decode_albedo(indexed_texture(128));
     // Magic, version, count, then material, flags, width and height before the texels.
     assert(albedo.size() == 12 + 16 + texture.rgba.size() && albedo.starts_with("DFAL"));
@@ -437,6 +514,7 @@ void the_levels_of_the_packs_are_written() {
     bad = bytes;
     bad[20] = 3; // a width that is no power of two
     assert(refused(bad));
+    assert(df::level::read_ambient(Bytes{ambient.begin(), ambient.end()}).size() == 1);
     assert(!disk.has("/stage/levels/level6.light_scene.bin"));
     assert(!disk.has("/stage/levels/level8.light_scene.bin"));
 }
@@ -714,6 +792,8 @@ int main() {
     textures_decode_to_rgba();
     surfaces_split_where_they_must();
     a_light_scene_round_trips();
+    light_comes_from_the_vertex_colors();
+    an_ambient_file_round_trips();
     live_rooms_stay_out_of_the_bake();
     a_level_keeps_three_hundred_lights();
     corrupt_records_are_refused();
