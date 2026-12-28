@@ -340,7 +340,8 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
     dfs::renderer::use_engine(std::move(engine));
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
                               mc_set_slots, [] { audio_host_open(); }, guest_options_page,
-                              guest_in_gameplay, set_guest_view});
+                              guest_in_gameplay, set_guest_view,
+                              dfs::sim::apply_bodies});
 #endif
 }
 

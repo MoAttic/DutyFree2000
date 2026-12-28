@@ -94,8 +94,10 @@ bool works_everywhere(int TsOptions::*member) {
     const bool view = member == &TsOptions::widescreen || member == &TsOptions::fov ||
                       member == &TsOptions::frame_limit;
     const bool picture = member == &TsOptions::brightness || member == &TsOptions::render_scale;
-    const bool overlay = member == &TsOptions::diag_developer || member == &TsOptions::hud;
-    return view || picture || overlay;
+    const bool overlay = member == &TsOptions::diag_developer || member == &TsOptions::hud ||
+                         member == &TsOptions::hud_safe_zone || member == &TsOptions::oled_care;
+    const bool bodies = member == &TsOptions::ragdoll || member == &TsOptions::corpse_fade;
+    return view || picture || overlay || bodies;
 }
 
 /** Tells whether an option belongs to a setting that both host kinds share. */
@@ -146,7 +148,8 @@ Layout layout(sys::Size, sys::Size output, const TsOptions &options) {
 
 /** Reduces the options to what the GPU needs to put a frame on screen. */
 sys::Presentation presentation(const TsOptions &options) {
-    return {options.widescreen != 0, options.filter == kFilterLinear, brightness_byte(options)};
+    return {options.widescreen != 0, options.filter == kFilterLinear, brightness_byte(options),
+            static_cast<uint32_t>(options.oled_care)};
 }
 
 /** The overlay covers the placed picture pixel for pixel. */
@@ -449,6 +452,14 @@ std::string apply_shared_options(const Session &s, const TsOptions &next,
             return "Cannot open memory card slot 2";
         }
     }
+    const bool bodies_changed =
+        next.ragdoll != previous.ragdoll || next.corpse_fade != previous.corpse_fade;
+    if (bodies_changed) {
+        if (!s.host.bodies) {
+            return "Ragdolls are unavailable";
+        }
+        return s.host.bodies(next.ragdoll != 0, next.corpse_fade);
+    }
     return {};
 }
 
@@ -472,6 +483,10 @@ void restore_options(const TsOptions &previous) {
     host_restore_display(s);
     if (s.host.slots) {
         s.host.slots(previous.memory_card_1, previous.memory_card_2);
+    }
+    if (s.host.bodies) {
+        // The old choice was in force, so a refusal here can only repeat the one being undone.
+        (void)s.host.bodies(previous.ragdoll != 0, previous.corpse_fade);
     }
     host_options_restored(s);
 }
@@ -516,7 +531,8 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     // Read at every present, so a resized window has its scale at the next field.
     gs_gpu_set_scale(target_scale(options, output, display.rows));
     const float widened = sys::view_aspect_scale(output, options.widescreen != 0);
-    gs_gpu_set_layout(gs_2d_squeeze(widened), options.hud == 0);
+    gs_gpu_set_layout(gs_2d_squeeze(widened), options.hud == 0,
+                      static_cast<float>(options.hud_safe_zone));
     const bool draw_menu = menu && menu->visible();
     const bool gameplay = in_gameplay(s);
     const auto placement = presentation(options);
@@ -529,7 +545,8 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     OptionsMenu *shown = draw_menu ? menu : nullptr;
     const auto view = host_overlay_view(s, size, overlay_design(output, options), shown);
     const auto quads = build_overlay(shown, {options.fps != 0, gameplay, view.design, view.family,
-                                             view.cursor, sys::presenter().presented()});
+                                             view.cursor, sys::presenter().presented(),
+                                             static_cast<float>(options.hud_safe_zone)});
     return show(display, placement, &quads);
 }
 

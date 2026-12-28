@@ -35,6 +35,8 @@ OptionsKey options_action(int code);
  *  highest number, so that the values rise in menu order. */
 inline constexpr int kFrameLimitAuto = 0;
 inline constexpr int kFrameLimitUnlimited = static_cast<int>(MOTECH_FRAME_LIMIT_HZ_RANGE) + 1;
+/** The corpse fade that never fades a corpse, so they pile up, and the longest timed one. */
+inline constexpr int kCorpseNeverFades = -1, kCorpseFadeMax = 86400;
 /** Turns a Frame Limit setting into the MoTech choice. */
 MoTechFrameLimit frame_limit_of(int value);
 /** Turns a MoTech choice into the Frame Limit setting. */
@@ -60,7 +62,16 @@ struct TsOptions : InputOptions {
     int sync{};
     /** See kFrameLimitAuto and kFrameLimitUnlimited. */
     int frame_limit{};
-    int brightness{}, filter{}, msaa{}, fov{}, lighting{}, widescreen{}, hud{}, fps{}, cursor{};
+    int brightness{}, filter{}, msaa{}, fov{}, widescreen{}, hud{}, fps{}, cursor{};
+    /** A MoTechLightBackend value, and whether characters cast real shadows. */
+    int lighting_mode{}, shadows{};
+    /** A MoTechOledCareMode value. */
+    int oled_care{};
+    /** The percent of each dimension the HUD keeps clear on every side. */
+    int hud_safe_zone{};
+    /** Whether kills turn into ragdolls, and the seconds a corpse lies: kCorpseNeverFades keeps
+     *  it and 0 fades it as the console does. */
+    int ragdoll{}, corpse_fade{};
     /** Recentres the view while walking. */
     int auto_lookahead{};
     int skip_intro{}, base_version{}, language{}, mod_pack{}, memory_card_1{}, memory_card_2{},

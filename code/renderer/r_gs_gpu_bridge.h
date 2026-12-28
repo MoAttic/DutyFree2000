@@ -128,6 +128,7 @@ struct FlatFrame {
     float width = 0, height = 0;
     float slack = 0;       /**< How far short of an edge still reaches it, one GS pixel. */
     bool anchored = false; /**< Elements at the sides hold to their edge. */
+    float inset_x = 0, inset_y = 0; /**< How far elements at the edges move in, for a safe zone. */
 };
 
 /** Where one 2D draw goes: the column that stays put, and whether its element covers the whole
@@ -135,6 +136,7 @@ struct FlatFrame {
 struct FlatPlace {
     float anchor = 0;
     bool backdrop = false;
+    float shift_x = 0, shift_y = 0; /**< The move into the safe zone. */
 };
 
 /** Says whether a draw is placed on the screen: no perspective and nothing of the world over it. */
@@ -308,6 +310,7 @@ class Bridge {
     std::atomic<uint64_t> wanted_scale;   /**< The scale asked for, packed by pack_scale. */
     std::atomic<float> squeeze{1.0f};     /**< The share of its width a 2D draw keeps. */
     std::atomic<bool> anchor_sides{true}; /**< Gameplay elements at the sides hold to them. */
+    std::atomic<float> safe_share{0.0f};  /**< The share of each dimension kept clear. */
     GsGpuCounters counters{};
 
     /** Starts at the scale of the guest. */
@@ -383,7 +386,7 @@ class Bridge {
     void note_layout(TargetRec &rec, const GsDraw &draw, const FlatDraw &flat);
     FlatFrame flat_frame(const TargetRec &rec) const;
     void place_flat_draws();
-    void squeeze_scissors(const std::vector<FlatPlace> &places, float kept, float width);
+    void squeeze_scissors(const std::vector<FlatPlace> &places, float kept, const FlatFrame &frame);
     void add_bars(const std::vector<FlatPlace> &places, float kept, const FlatFrame &frame);
     void ensure_rows(TargetRec &rec, int rows);
     void grow(TargetRec &rec, int rows);

@@ -42,7 +42,7 @@ struct MenuRenderer {
     /** Draws a row text with its top left corner at a point. */
     void text(int x, int y, float scale, std::string_view text, uint32_t color);
     /** Draws the frame rate counter in the top left of the output. Zero draws nothing. */
-    void fps_hud(dfs::sys::Size viewport, uint32_t rate);
+    void fps_hud(dfs::sys::Size viewport, uint32_t rate, float safe_percent);
     /** Draws the backdrop, the page, its footer, any zoombox and the cursor when one is
      *  given. */
     void draw(OptionsMenu &menu, const MenuLayout &layout, MoTechPromptFamily family,

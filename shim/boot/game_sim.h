@@ -7,6 +7,7 @@
 #include "sys/sys_motech.h"
 #include "sys/sys_state.h"
 #include <cstdint>
+#include <string>
 
 struct PadInput;
 
@@ -31,6 +32,10 @@ inline constexpr const char *kNetPortCvar = "net_port";
 inline constexpr const char *kNetAddressCvar = "net_address";
 /** The passphrase of a match. It is never written to the settings file. */
 inline constexpr const char *kNetPassphraseCvar = "net_passphrase";
+
+/** Turns the ragdolls on or off and sets the corpse fade of the running simulation. Before start
+ *  there is nothing to do, since start reads the cvars. Returns why it cannot, empty when done. */
+std::string apply_bodies(bool ragdoll, int corpse_fade);
 
 /** Turns the pad of a player into the command of a tick. */
 MoTechMoveCmd command_of(const PadInput &pad, uint64_t tick);

@@ -453,7 +453,7 @@ void MenuRenderer::text(int x, int y, float scale, std::string_view str, uint32_
               str, color);
 }
 
-void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate) {
+void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate, float safe_percent) {
     const auto width = static_cast<float>(viewport.w);
     const auto height = static_cast<float>(viewport.h);
     float unit = 0.0f;
@@ -464,7 +464,8 @@ void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate) {
     const float line = std::max(kHudTextMin, unit / kHudTextDivisor);
     const float em = em_of_line(line);
     MoTechUiLayout screen{};
-    motech_ui_layout_compute(&screen, width, height, kHudSafePercent, 0.0f);
+    motech_ui_layout_compute(&screen, width, height, std::max(safe_percent, kHudSafePercent),
+                             0.0f);
     const MoTechRect at = motech_ui_anchor_rect(&screen, MOTECH_ANCHOR_TOP_LEFT,
                                                 {width_of(label, em), line, 0.0f, 0.0f});
     // The outline and the drop shadow of the HUD text of the game.

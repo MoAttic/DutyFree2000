@@ -108,6 +108,20 @@ Slot frame_limit_slot(const OptionsField &field) {
             }};
 }
 
+/** Describes the Corpse fade setting, which takes any number of seconds, listed or not. */
+Slot corpse_fade_slot(const OptionsField &field) {
+    return {field.key,
+            [](const TsOptions &options) { return std::to_string(options.corpse_fade); },
+            [](TsOptions &options, const char *text) {
+                std::array<int, 1> number{};
+                if (!split(text, number, kCorpseNeverFades, kCorpseFadeMax)) {
+                    return false;
+                }
+                options.corpse_fade = number[0];
+                return true;
+            }};
+}
+
 /** The saved text of a Resolution value: "auto" or the width, an x and the height. */
 std::string resolution_key(int value) {
     if (value == dfs::sys::kResolutionAuto) {
@@ -208,6 +222,8 @@ std::vector<Slot> build_slots() {
             all.push_back(frame_limit_slot(field));
         } else if (field.member == &TsOptions::resolution) {
             all.push_back(resolution_slot(field));
+        } else if (field.member == &TsOptions::corpse_fade) {
+            all.push_back(corpse_fade_slot(field));
         } else {
             all.push_back(field_slot(field));
         }

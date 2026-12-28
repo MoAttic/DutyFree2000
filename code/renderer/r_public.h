@@ -132,6 +132,9 @@ struct Host {
     bool (*in_gameplay)() = nullptr; /**< Says whether the guest is in a level. */
     /** Hands the game its view: the horizontal widening and the field of view of ViewRequest. */
     void (*view)(float aspect_scale, int fov) = nullptr;
+    /** Turns the ragdolls on or off and sets the corpse fade in seconds, at once. Returns why it
+     *  cannot, empty when done. */
+    std::string (*bodies)(bool ragdoll, int corpse_fade) = nullptr;
 };
 /** Installs the host callbacks. Call before the first present. */
 void configure(Host host);

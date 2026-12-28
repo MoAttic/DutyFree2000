@@ -181,10 +181,11 @@ void draw_menu_overlay(OptionsMenu &menu, NativeQuadSink &sink, sys::Size size,
 }
 
 /** Draws the frame counter into the sink once it has a rate to show. */
-void draw_fps_overlay(NativeQuadSink &sink, sys::Size size, uint64_t presented) {
+void draw_fps_overlay(NativeQuadSink &sink, sys::Size size, uint64_t presented,
+                      float safe_percent) {
     const uint32_t rate = g_counter.sample(sys::monotonic_ns(), presented);
     if (rate > 0) {
-        MenuRenderer{sink}.fps_hud(size, rate);
+        MenuRenderer{sink}.fps_hud(size, rate, safe_percent);
     }
 }
 } // namespace
@@ -424,7 +425,7 @@ sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request
         draw_menu_overlay(*menu, sink, request.size, request.family, request.cursor);
         break;
     case Overlay::Fps:
-        draw_fps_overlay(sink, request.size, request.presented);
+        draw_fps_overlay(sink, request.size, request.presented, request.safe_percent);
         break;
     case Overlay::None:
         g_counter.reset();

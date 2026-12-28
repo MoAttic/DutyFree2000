@@ -102,6 +102,15 @@ float anchor_of(const FlatBox &box, const FlatFrame &frame) {
     }
     return middle;
 }
+/** How far a box at an edge of the frame moves in, toward its middle. A box in the middle, or
+ *  one across it, stays. */
+float inward(float low, float high, float length, float inset) {
+    const float side = length * kSideShare, middle = length * 0.5f;
+    if (low < side && high <= middle) {
+        return inset;
+    }
+    return high > length - side && low >= middle ? -inset : 0.0f;
+}
 } // namespace
 
 bool screen_space(const GsDraw &draw) {
@@ -169,8 +178,13 @@ std::vector<FlatPlace> place_flat(std::span<const FlatBox> boxes, const FlatFram
     for (size_t i = 0; i < boxes.size(); ++i) {
         const size_t root = root_of(parent, i);
         const FlatBox &element = whole[root];
-        placed[i] = {anchor_of(element, frame),
-                     covers_width(element, frame) && covers_height(element, frame)};
+        const bool backdrop_element =
+            covers_width(element, frame) && covers_height(element, frame);
+        placed[i] = {anchor_of(element, frame), backdrop_element};
+        if (!backdrop_element) {
+            placed[i].shift_x = inward(element.x0, element.x1, frame.width, frame.inset_x);
+            placed[i].shift_y = inward(element.y0, element.y1, frame.height, frame.inset_y);
+        }
     }
     return placed;
 }

@@ -32,6 +32,8 @@ static constexpr int kIdentifyRumblePercent = 100;
 static constexpr const char *kNoVibration = "Vibration is unavailable";
 /** Why a player assignment cannot change during a match. */
 static constexpr const char *kMainMenuOnly = "Change this from the main menu";
+/** The seconds a corpse lies by default. */
+static constexpr int kCorpseFadeDefault = 600;
 /** A full slider, in percent. */
 static constexpr int kFull = 100;
 /** The value a setting shows while the program picks for itself. */
@@ -156,11 +158,16 @@ static const std::vector<OptionsField> &video_fields() {
         CHOICE(Video, filter, "Texture filter", 2, "Three Point", "Bilinear", "Nearest"),
         CHOICE(Video, msaa, "MSAA", 0, "Off", "2x", "4x", "8x"),
         RANGE(Video, fov, "Field of view", 0, 0, 110, 5),
-        TOGGLE(Video, lighting, "Dynamic lighting", 1),
+        CHOICE(Video, lighting_mode, "Lighting", MOTECH_LIGHT_BACKEND_AUTHENTIC, "Authentic",
+               "Baked", "Dynamic"),
+        TOGGLE(Video, shadows, "Shadows", 0),
         TOGGLE(Video, widescreen, "Widescreen", 0),
         CHOICE(Video, hud, "HUD layout", 0, "Corners", "Centre"),
         TOGGLE(Video, fps, "FPS counter", 0),
         TOGGLE(Video, cursor, "Menu cursor", 0),
+        SLIDER(Video, hud_safe_zone, "HUD safe zone", 0, 0, int(MOTECH_VIEWPORT_MAX_SAFE_PERCENT),
+               1),
+        CHOICE(Video, oled_care, "OLED care", MOTECH_OLED_CARE_OFF, "Off", "Gentle", "Strong"),
     };
     return rows;
 }
@@ -202,6 +209,19 @@ static const std::vector<OptionsField> &game_fields() {
         TOGGLE(Game, memory_card_1, "Memory card slot 1", 1),
         TOGGLE(Game, memory_card_2, "Memory card slot 2", 0),
         TOGGLE(Game, enhanced_menus, "Enhanced menus", 0),
+        {Page::Game, "g_ragdoll", "Ragdolls", &TsOptions::ragdoll, 1, 0, 1, 1, {"Off", "On"}},
+        {Page::Game,
+         "g_corpsefade",
+         "Corpse fade",
+         &TsOptions::corpse_fade,
+         kCorpseFadeDefault,
+         kCorpseNeverFades,
+         kCorpseFadeMax,
+         0,
+         {},
+         false,
+         false,
+         {kCorpseNeverFades, 0, 30, 60, 300, kCorpseFadeDefault, 1800, 3600}},
         TOGGLE(Cheats, cheats, "Enable cheats", 0),
         TOGGLE(Cheats, unlocks, "Enable unlocks", 0),
     };
@@ -455,6 +475,12 @@ static std::string value_text(const OptionsField &field, int current) {
         moved(motech_frame_limit_label(frame_limit_of(current), label, sizeof(label)));
         return label;
     }
+    if (field.member == &TsOptions::corpse_fade) {
+        if (current == kCorpseNeverFades) {
+            return "Never";
+        }
+        return current == 0 ? "Console" : std::to_string(current) + " s";
+    }
     if (field.member == &TsOptions::resolution) {
         if (current == dfs::sys::kResolutionAuto) {
             return kAutoText;
@@ -552,6 +578,9 @@ void OptionsMenu::reset_enhanced() {
     defaults.automatic = current.automatic;
     defaults.bindings = current.bindings;
     defaults.diag_developer = current.diag_developer;
+    // The bodies are a choice of the game and no part of the picture, so they stay as they are.
+    defaults.ragdoll = current.ragdoll;
+    defaults.corpse_fade = current.corpse_fade;
     change(defaults);
     if (auto error = store_.reset_audio(); !error.empty()) {
         error_ = std::move(error);

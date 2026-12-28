@@ -43,6 +43,10 @@ void stop();
 /** Sets the seconds a corpse lies before the guest fades it: kNeverFade keeps it and 0 keeps the
  *  timing of the console. Call it after start, with the same value on every machine of a match. */
 void keep_corpses(int seconds);
+/** Tells whether kills turn into ragdolls now. */
+bool listening();
+/** Hands every held corpse back to its fade and stops the ragdolls. */
+void retire();
 /** Moves the ragdolls by one tick, after the guest ran its field. */
 void step();
 /** The world with the level of the guest standing in it, read once in each tick. Empty without a

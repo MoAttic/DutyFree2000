@@ -141,6 +141,7 @@ struct Level {
 struct Bodies {
     MoTechPhysicsWorld *world = nullptr;
     MoTechTickRate rate{};
+    bool listening = false;
     std::vector<Track> tracks;
     std::vector<Body> list;
     std::vector<Level> levels;
@@ -1036,6 +1037,20 @@ void open(MoTechTickRate rate) {
 void start(MoTechTickRate rate) {
     open(rate);
     game_set_body_hooks({on_kill, on_pose, on_moved, on_hit, on_blast, on_corpse});
+    g_bodies.listening = true;
+}
+
+bool listening() {
+    return g_bodies.listening;
+}
+
+void retire() {
+    for (const corpses::Corpse &corpse : g_bodies.corpses) {
+        if (corpse.held && corpses::stands(corpse)) {
+            (void)corpses::give_back(corpse); // a full guest keeps the corpse lying
+        }
+    }
+    stop();
 }
 
 std::optional<MoTechCharacterWorld> ground() {

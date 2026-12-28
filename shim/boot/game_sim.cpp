@@ -397,6 +397,32 @@ MoTechRollback *create_ring(uint32_t tier) {
 }
 } // namespace
 
+std::string apply_bodies(bool ragdoll, int corpse_fade) {
+    if (!g_sim.engine) {
+        return {};
+    }
+    if (g_sim.match || g_sim.ring) {
+        return "Ragdolls cannot change in a match";
+    }
+    if (ragdoll != bodies::listening()) {
+        if (!ragdoll && number(*g_sim.engine, botplayer::kCvar) != 0) {
+            return "The bot player needs Ragdolls on";
+        }
+        if (ragdoll) {
+            bodies::start(rate_of(audio_vblank_ns()));
+        } else {
+            bodies::retire();
+            if (number(*g_sim.engine, kFootIkCvar) != 0) {
+                bodies::open(rate_of(audio_vblank_ns())); // the feet stand on its level
+            }
+        }
+    }
+    if (ragdoll) {
+        bodies::keep_corpses(corpse_fade);
+    }
+    return {};
+}
+
 MoTechMoveCmd command_of(const PadInput &pad, uint64_t tick) {
     MoTechMoveCmd cmd{};
     cmd.tick = static_cast<uint32_t>(tick);

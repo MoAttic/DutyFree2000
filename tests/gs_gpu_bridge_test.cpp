@@ -605,9 +605,10 @@ GsDraw world(const GsTarget &t) {
 
 /** Records one field over a shown display and returns its draws, one per primitive. */
 std::vector<test::RecordedDraw> field_at(float aspect_scale, bool corners,
-                                         const std::vector<GsDraw> &draws) {
+                                         const std::vector<GsDraw> &draws,
+                                         float safe_percent = 0.0f) {
     const GsTarget t = make_target();
-    gs_gpu_set_layout(gs_2d_squeeze(aspect_scale), corners);
+    gs_gpu_set_layout(gs_2d_squeeze(aspect_scale), corners, safe_percent);
     (void)show_field(t, 640, 448);
     g_record.clear();
     std::vector<test::RecordedDraw> out;
@@ -615,7 +616,7 @@ std::vector<test::RecordedDraw> field_at(float aspect_scale, bool corners,
         gs_gpu_draw(d);
     }
     (void)show_field(t, 640, 448);
-    gs_gpu_set_layout(1.0f, true);
+    gs_gpu_set_layout(1.0f, true, 0.0f);
     // The device may have been handed neighbors as one call, so split them back into primitives.
     for (const test::RecordedDraw &call : g_record.draws()) {
         const size_t each = call.pipeline.textured || call.vertices.size() % 6 == 0 ? 6 : 3;
@@ -644,8 +645,9 @@ void flat_squeeze_factor() {
     }
     CHECK(std::fabs(gs_2d_squeeze(kCinema) - 0.75f) < 0.001f);
     CHECK(std::fabs(gs_2d_squeeze(kSuper) - 0.5f) < 0.001f);
-    CHECK(throws([] { gs_gpu_set_layout(0.0f, true); }));
-    CHECK(throws([] { gs_gpu_set_layout(1.5f, true); }));
+    CHECK(throws([] { gs_gpu_set_layout(0.0f, true, 0.0f); }));
+    CHECK(throws([] { gs_gpu_set_layout(1.5f, true, 0.0f); }));
+    CHECK(throws([] { gs_gpu_set_layout(1.0f, true, 16.0f); }));
 }
 
 void flat_hud_anchors() {
@@ -667,6 +669,22 @@ void flat_hud_anchors() {
     CHECK(at_columns(centred, 170, 178) == 1 && at_columns(centred, 450, 470) == 1);
     const auto cinema = field_at(kCinema, true, hud);
     CHECK(at_columns(cinema, 15, 27) == 1 && at_columns(cinema, 595, 625) == 1);
+}
+
+void flat_hud_safe_zone() {
+    fresh();
+    const GsTarget t = make_target();
+    const GsPixelState s = plain();
+    const std::vector<GsDraw> hud{world(t), sprite(t, 20, 20, 36, 36, s),
+                                  sprite(t, 40, 20, 56, 36, s), sprite(t, 312, 216, 328, 232, s),
+                                  sprite(t, 580, 400, 620, 420, s)};
+    // A tenth of each side moves the corners in by 64 columns and leaves the centre mark.
+    const auto inset = field_at(kWide, true, hud, 10.0f);
+    CHECK(at_columns(inset, 84, 100) == 1 && at_columns(inset, 104, 120) == 1);
+    CHECK(at_columns(inset, 312, 328) == 1 && at_columns(inset, 516, 556) == 1);
+    // Squeezed into the middle, the elements are already clear of the sides.
+    const auto centred = field_at(kSuper, false, hud, 10.0f);
+    CHECK(at_columns(centred, 170, 178) == 1 && at_columns(centred, 450, 470) == 1);
 }
 
 void flat_menu_pillarbox() {
@@ -1381,6 +1399,7 @@ int test_main(CaseGroup &cases) {
     cases.run_heavy("coalesced_calls", coalesced_calls);
     cases.run("flat_squeeze_factor", flat_squeeze_factor);
     cases.run("flat_hud_anchors", flat_hud_anchors);
+    cases.run("flat_hud_safe_zone", flat_hud_safe_zone);
     cases.run("flat_menu_pillarbox", flat_menu_pillarbox);
     cases.run("flat_scissor_follows", flat_scissor_follows);
     cases.run("flat_hud_through_flash", flat_hud_through_flash);

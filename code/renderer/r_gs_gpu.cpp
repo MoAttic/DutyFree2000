@@ -2,6 +2,7 @@
 // The GS GPU bridge: the target table, the texture cache and the recorder that turns decoded GS
 // primitives into lists for the device thread. Raster thread only, except the scale.
 #include "r_gs_gpu_bridge.h"
+#include "sys/sys_motech.h"
 #include "sys/sys_report.h"
 #include <algorithm>
 #include <cmath>
@@ -215,9 +216,16 @@ void Bridge::flush_pass() {
 /** The picture of the shown display in a target, in its pixels. */
 FlatFrame Bridge::flat_frame(const TargetRec &rec) const {
     const float factor = scale_.factor();
-    const bool anchored = rec.world_until > field_ && anchor_sides.load(std::memory_order_acquire);
-    return {float(shown_size_.w) * factor, float(std::min(shown_size_.h, rec.rows)) * factor,
-            factor, anchored};
+    const bool over_world = rec.world_until > field_;
+    const bool corners = anchor_sides.load(std::memory_order_acquire);
+    const float width = float(shown_size_.w) * factor;
+    const float height = float(std::min(shown_size_.h, rec.rows)) * factor;
+    // Only the HUD over a world moves into the safe zone. Squeezed into the middle it is already
+    // clear of the sides.
+    const float share = over_world ? safe_share.load(std::memory_order_acquire) : 0.0f;
+    const bool centred = squeeze.load(std::memory_order_acquire) < 1.0f && !corners;
+    return {width,   height, factor, over_world && corners, centred ? 0.0f : width * share,
+            height * share};
 }
 
 /** Marks a target that a world draw went into, and keeps a 2D draw of a display sized buffer for
@@ -231,7 +239,8 @@ void Bridge::note_layout(TargetRec &rec, const GsDraw &draw, const FlatDraw &fla
     const bool copy = draw.texture.enabled && draw.texture.levels[0] == kNoTexture;
     const bool stretched = squeeze.load(std::memory_order_acquire) < 1.0f;
     const bool display_sized = rec.key.width == shown_fbw_;
-    const bool placeable = stretched && display_sized;
+    const bool inset = safe_share.load(std::memory_order_acquire) > 0.0f;
+    const bool placeable = (stretched || inset) && display_sized;
     if (!placeable || copy || !screen_space(draw)) {
         return;
     }
@@ -255,7 +264,8 @@ void Bridge::note_layout(TargetRec &rec, const GsDraw &draw, const FlatDraw &fla
 void Bridge::place_flat_draws() {
     const float kept = squeeze.load(std::memory_order_acquire);
     const TargetRec *rec = named(pass_.target);
-    if (kept >= 1.0f || pass_.flat.empty() || !rec) {
+    const bool inset = safe_share.load(std::memory_order_acquire) > 0.0f;
+    if ((kept >= 1.0f && !inset) || pass_.flat.empty() || !rec) {
         return;
     }
     const FlatFrame frame = flat_frame(*rec);
@@ -265,20 +275,23 @@ void Bridge::place_flat_draws() {
     }
     const std::vector<FlatPlace> places = place_flat(pass_.boxes, frame);
     for (size_t i = 0; i < places.size(); ++i) {
-        const float anchor = places[i].anchor;
+        const FlatPlace &place = places[i];
         for (uint32_t v = pass_.flat[i].first; v < pass_.flat[i].end; ++v) {
-            pass_.vertices[v].x = anchor + (pass_.vertices[v].x - anchor) * kept;
+            pass_.vertices[v].x =
+                place.anchor + (pass_.vertices[v].x - place.anchor) * kept + place.shift_x;
+            pass_.vertices[v].y += place.shift_y;
         }
     }
-    squeeze_scissors(places, kept, frame.width);
-    if (!over_world) {
+    squeeze_scissors(places, kept, frame);
+    if (!over_world && kept < 1.0f) {
         add_bars(places, kept, frame);
     }
 }
 
-/** Moves the scissor of a placed draw with it. A scissor over the whole width stays, since it cuts
- *  nothing the guest did not cut. */
-void Bridge::squeeze_scissors(const std::vector<FlatPlace> &places, float kept, float width) {
+/** Moves the scissor of a placed draw with it. A scissor over the whole width or height stays in
+ *  that direction, since it cuts nothing the guest did not cut. */
+void Bridge::squeeze_scissors(const std::vector<FlatPlace> &places, float kept,
+                              const FlatFrame &frame) {
     for (MoTechGpuDraw &draw : pass_.draws) {
         const auto past = std::upper_bound(
             pass_.flat.begin(), pass_.flat.end(), draw.first_vertex,
@@ -287,12 +300,17 @@ void Bridge::squeeze_scissors(const std::vector<FlatPlace> &places, float kept, 
             continue;
         }
         auto &scissor = draw.pipeline.scissor;
-        if (scissor.x <= 0 && float(scissor.x + scissor.width) >= width) {
+        const FlatPlace &place = places[size_t(std::prev(past) - pass_.flat.begin())];
+        if (scissor.y > 0 || float(scissor.y + scissor.height) < frame.height) {
+            scissor.y += int(std::lround(place.shift_y));
+        }
+        if (scissor.x <= 0 && float(scissor.x + scissor.width) >= frame.width) {
             continue;
         }
-        const float anchor = places[size_t(std::prev(past) - pass_.flat.begin())].anchor;
-        const float left = anchor + (float(scissor.x) - anchor) * kept;
-        const float right = anchor + (float(scissor.x + scissor.width) - anchor) * kept;
+        const float anchor = place.anchor;
+        const float left = anchor + (float(scissor.x) - anchor) * kept + place.shift_x;
+        const float right =
+            anchor + (float(scissor.x + scissor.width) - anchor) * kept + place.shift_x;
         scissor.x = int(std::lround(left));
         scissor.width = int(std::lround(right)) - scissor.x;
     }
@@ -1071,12 +1089,17 @@ void gs_gpu_set_scale(sys::Scale scale) {
 }
 
 /** Hands the 2D placing to the raster thread, which takes it over at its next pass. */
-void gs_gpu_set_layout(float squeeze, bool corners) {
+void gs_gpu_set_layout(float squeeze, bool corners, float safe_percent) {
     if (!(squeeze > 0.0f && squeeze <= 1.0f)) {
         throw std::out_of_range("A 2D draw keeps some of its width and no more than all of it");
     }
     bridge::instance().squeeze.store(squeeze, std::memory_order_release);
+    MoTechNormInsets insets{};
+    if (motech_viewport_safe_insets(safe_percent, &insets) != MOTECH_OK) {
+        throw std::out_of_range("A safe zone is from 0 to 15 percent");
+    }
     bridge::instance().anchor_sides.store(corners, std::memory_order_release);
+    bridge::instance().safe_share.store(insets.left, std::memory_order_release);
 }
 
 /** Records one primitive. */

@@ -79,6 +79,7 @@ struct OverlayRequest {
     MoTechPromptFamily family;
     std::optional<MoTechPointerPoint> cursor;
     uint64_t presented; /**< Displays the presenter has swapped, which the counter measures. */
+    float safe_percent = 0.0f; /**< The HUD safe zone of the player. */
 };
 
 /** Builds the overlay for this frame: the options menu when it is open, else the frame counter

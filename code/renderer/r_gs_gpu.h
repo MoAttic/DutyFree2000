@@ -98,10 +98,10 @@ void gs_gpu_set_scale(sys::Scale scale);
 /** The share of its stretched width a 2D draw keeps at a view aspect scale, which is the placed
  *  aspect over 4 by 3. One up to 16 by 9. */
 [[nodiscard]] float gs_2d_squeeze(float aspect_scale);
-/** Sets how the 2D draws are placed: the share of the width they keep, and whether in gameplay an
- *  element in a side third anchors to that edge instead of the centre. Fails fast on a share that
- *  is not above zero and at most one. Any thread. */
-void gs_gpu_set_layout(float squeeze, bool corners);
+/** Says how the 2D draws of the guest are placed: the share of its width each keeps, whether
+ *  elements at the sides hold to them, and the percent of each dimension that the elements at the
+ *  edges of a gameplay picture move in by. */
+void gs_gpu_set_layout(float squeeze, bool corners, float safe_percent);
 /** Records one primitive. Raster thread. */
 void gs_gpu_draw(const GsDraw &draw);
 /** Records the quads or mesh of a native draw id into the current target. Raster thread. */

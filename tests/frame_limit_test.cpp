@@ -210,6 +210,25 @@ void acceptance() {
     }
 }
 
+/** The HUD and body settings apply on every host. No renderer draws the lighting modes yet. */
+void fancy_availability() {
+    const TsOptions base;
+    for (bool native : {false, true}) {
+        for (auto member : {&TsOptions::hud_safe_zone, &TsOptions::oled_care, &TsOptions::ragdoll,
+                            &TsOptions::corpse_fade}) {
+            TsOptions next = base;
+            next.*member = base.*member == 0 ? 1 : 0;
+            CHECK(renderer::unavailable_option(next, base, 1, native).empty());
+        }
+        for (auto member : {&TsOptions::lighting_mode, &TsOptions::shadows}) {
+            TsOptions next = base;
+            next.*member = 1;
+            CHECK(renderer::unavailable_option(next, base, 1, native) ==
+                  std::string(field(member).label) + " is unavailable");
+        }
+    }
+}
+
 /** The view follows the shape of the output and the field of view. */
 void view_request() {
     TsOptions options;
@@ -256,6 +275,7 @@ int main() {
     stops_follow_the_monitor();
     one_setting_each();
     acceptance();
+    fancy_availability();
     view_request();
     interpolated_camera();
     std::puts("frame_limit done");

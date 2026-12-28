@@ -1366,6 +1366,15 @@ void the_guest_is_heard() {
 }
 } // namespace
 
+/** Before the simulation starts its cvars decide, and a retired world hears no kill. */
+void the_ragdolls_stop_and_start() {
+    assert(dfs::sim::apply_bodies(false, 0).empty() && !dfs::bodies::listening());
+    dfs::bodies::start({60, MOTECH_NS_PER_SECOND});
+    assert(dfs::bodies::listening());
+    dfs::bodies::retire();
+    assert(!dfs::bodies::listening() && dfs::bodies::count() == 0);
+}
+
 int main(int argc, char **argv) {
     test_begin();
     dfs::sys::fake_diagnostics().headless = true;
@@ -1373,6 +1382,7 @@ int main(int argc, char **argv) {
     g_ram = ram.data();
     CaseGroup cases(argc, argv);
     cases.run("off_changes_nothing", off_changes_nothing);
+    cases.run("the_ragdolls_stop_and_start", the_ragdolls_stop_and_start);
     cases.run("a_living_character_keeps_its_pose", a_living_character_keeps_its_pose);
     cases.run("a_kill_falls_and_rests", a_kill_falls_and_rests);
     cases.run("a_death_replays", a_death_replays);

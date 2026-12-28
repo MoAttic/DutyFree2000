@@ -101,9 +101,9 @@ static void twelve_pages() {
         menu.step(OptionsKey::Back);
         assert(menu.selected() == row);
     };
-    visit(0, "Video", 15);
+    visit(0, "Video", 18);
     visit(1, "Sound", 11);
-    visit(3, "Game", 7);
+    visit(3, "Game", 9);
     visit(4, "Cheats", 2);
     visit(5, "Developer", 15);
     enter(menu, 2);
@@ -520,6 +520,81 @@ static void saved_look_choices(const fs::path &directory) {
     g_auto_lookahead = false;
 }
 
+/** The settings that MonkeyWars adds start at the console look, survive a reopen and roll back. */
+static void fancy_settings(const fs::path &directory) {
+    const auto file = directory / "config.cfg";
+    const TsOptions defaults;
+    assert(defaults.sync == MOTECH_SYNC_OFF && defaults.frame_limit == kFrameLimitUnlimited);
+    assert(defaults.lighting_mode == MOTECH_LIGHT_BACKEND_AUTHENTIC && defaults.shadows == 0);
+    assert(defaults.oled_care == MOTECH_OLED_CARE_OFF && defaults.hud_safe_zone == 0);
+    assert(defaults.ragdoll == 1 && defaults.corpse_fade == 600);
+    bool refuse = false;
+    int restored = 0;
+    TsOptions chosen;
+    {
+        auto engine = std::make_shared<dfs::Engine>(directory);
+        OptionsStore store(
+            engine, fake_audio(),
+            [&](const TsOptions &, const TsOptions &) {
+                return std::string(refuse ? "Refused" : "");
+            },
+            [&](const TsOptions &) { ++restored; });
+        assert(store.load().empty() && store.effective() == defaults);
+        for (const int sync : {MOTECH_SYNC_VSYNC, MOTECH_SYNC_VRR, MOTECH_SYNC_OFF}) {
+            chosen = store.effective();
+            chosen.sync = sync;
+            assert(store.request(chosen).empty() && store.effective().sync == sync);
+        }
+        chosen.sync = MOTECH_SYNC_VRR;
+        chosen.oled_care = MOTECH_OLED_CARE_STRONG;
+        chosen.hud_safe_zone = 15;
+        chosen.ragdoll = 0;
+        chosen.corpse_fade = kCorpseNeverFades;
+        assert(store.request(chosen).empty());
+        // A console command takes any number of seconds, and no value outside the range.
+        assert(engine->exec("seta g_corpsefade 45") && store.effective().corpse_fade == 45);
+        for (const char *bad : {"seta g_corpsefade -2", "seta g_corpsefade 86401",
+                                "seta hud_safe_zone 16", "seta oled_care 3",
+                                "seta lighting_mode 3", "seta shadows 2", "seta g_ragdoll 2"}) {
+            assert(!engine->exec(bad));
+        }
+        chosen = store.effective();
+        const auto saved = saved_text(file);
+        refuse = true;
+        const std::vector<int TsOptions::*> members = {
+            &TsOptions::lighting_mode, &TsOptions::shadows, &TsOptions::oled_care,
+            &TsOptions::hud_safe_zone, &TsOptions::ragdoll, &TsOptions::corpse_fade};
+        for (const auto member : members) {
+            auto next = chosen;
+            next.*member = member == &TsOptions::corpse_fade ? 0 : (chosen.*member == 0 ? 1 : 0);
+            assert(store.request(next) == "Refused" && store.effective() == chosen);
+            assert(saved_text(file) == saved);
+        }
+        assert(restored == int(members.size()));
+    }
+    OptionsStore reopened(std::make_shared<dfs::Engine>(directory), fake_audio());
+    assert(reopened.load().empty() && reopened.effective() == chosen);
+}
+
+/** The new rows name their values, and a lying corpse can stay for ever. */
+static void fancy_rows() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    enter(menu, 3);
+    assert(menu.rows()[7].label == "Ragdolls" && menu.rows()[7].value == "On");
+    assert(menu.rows()[8].label == "Corpse fade" && menu.rows()[8].value == "600 s");
+    settings.value.corpse_fade = kCorpseNeverFades;
+    assert(menu.rows()[8].value == "Never");
+    menu.focus(8);
+    menu.step(OptionsKey::Right);
+    assert(settings.value.corpse_fade == 0 && menu.rows()[8].value == "Console");
+    settings.value.corpse_fade = 45;
+    assert(menu.rows()[8].value == "45 s");
+    menu.step(OptionsKey::Right);
+    assert(settings.value.corpse_fade == 60);
+}
+
 int main() {
     const fs::path root = "/options";
     const auto directory = root / "profile";
@@ -535,6 +610,7 @@ int main() {
     assert(defaults.invert_look == 1 && defaults.auto_lookahead == 0);
     assert(binding::tuning(defaults).stick_invert_y);
     saved_look_choices(root / "look");
+    fancy_settings(root / "fancy");
     int applied = 0, restored = 0;
     bool fail_save = false, fail_apply = false;
     auto engine = std::make_shared<dfs::Engine>(directory / "user");
@@ -680,6 +756,7 @@ int main() {
     render_scale_row();
     frame_limit_row();
     mobile_display_checks();
+    fancy_rows();
     Counting counting(store);
     OptionsMenu menu(counting);
     auto key = [&](OptionsKey value) {

@@ -135,6 +135,7 @@ struct Presentation {
     bool linear = false;                  /**< Filter the frame instead of sampling. */
     uint8_t brightness = kBrightnessFull; /**< Shader factor, full leaves it as is. */
     bool operator==(const Presentation &) const = default;
+    uint32_t oled_care = 0; /**< The MoTechOledCareMode of the show. */
 };
 /** What a presenter reports back after each frame: the pad as the game reads it and the window. */
 struct NativeInput {

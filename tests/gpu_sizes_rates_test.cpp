@@ -296,6 +296,25 @@ void huge_sizes_fail_fast() {
     }
 }
 
+/** OLED care dims the show and moves it by a few pixels, and Off leaves it as it was. */
+void oled_care_shows() {
+    test::FakeGpu fake(kTypicalMaxSide);
+    const sys::Size window{1920, 1080};
+    sys::GpuDisplay display;
+    display.source = {0, 0, 640, 448};
+    sys::Presentation placement;
+    placement.brightness = 255;
+    sys::gpu_show(fake.api(), display, window, placement, nullptr);
+    placement.oled_care = MOTECH_OLED_CARE_STRONG;
+    sys::gpu_show(fake.api(), display, window, placement, nullptr);
+    const MoTechGpuShow plain = fake.shows().at(0).show, cared = fake.shows().at(1).show;
+    CHECK(plain.brightness == 1.0f && std::fabs(cared.brightness - 0.85f) < 0.001f);
+    CHECK(cared.dest.width == plain.dest.width && cared.dest.height == plain.dest.height);
+    const int dx = std::abs(cared.dest.x - plain.dest.x);
+    const int dy = std::abs(cared.dest.y - plain.dest.y);
+    CHECK(dx <= 4 && dy <= 4 && std::max(dx, dy) == 4);
+}
+
 /** Totals one run: the lists that reached the device and the pictures it showed. */
 struct Counts {
     size_t lists = 0, shows = 0;
@@ -385,6 +404,7 @@ int main() {
     scale_change_resizes();
     automatic_scale_follows_the_window();
     huge_sizes_fail_fast();
+    oled_care_shows();
     cap_below_tick_rate();
     guest_fields();
     rates_above_tick();
