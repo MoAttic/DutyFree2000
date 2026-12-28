@@ -55,6 +55,7 @@ These need your own disc, so no test runs them. The unit tests use made up files
 These need your own disc, so no test runs them. The unit tests use made up level files.
 
 - Setting up from a disc writes `levels/levelN.light_scene.bin` and `.json` for each story and arcade level, and prints no `no lighting data for` line.
+- Each of those levels also gets `levels/levelN.ambient.bin`, and its rooms draw lit in Baked and Dynamic, outdoor rooms with no lamp nearby too.
 - Setting up twice from one disc writes the same bytes, on every machine.
 - Each surface of a room faces into the room.
 - Torches and flares are not in a light scene. The game queues them anew every frame, so no level file holds them.

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
-#include <numbers>
 #include <tuple>
 
 namespace dfs::renderer {
@@ -137,6 +136,17 @@ std::string gather_level(const LightLevel &level, const std::map<uint32_t, Albed
     return {};
 }
 
+/** Gives a mesh the ambient light of its room. False for a room that has none. */
+bool take_ambient(const LightLevel &level, RoomMesh &mesh) {
+    const auto room = std::find_if(level.ambient.begin(), level.ambient.end(),
+                                   [&mesh](const auto &r) { return r.room == mesh.room; });
+    if (room == level.ambient.end()) {
+        return false;
+    }
+    mesh.ambient = {room->color.x, room->color.y, room->color.z};
+    return true;
+}
+
 /** Registers the lightmaps of the bake of a level, none without a bake. */
 std::vector<TextureHandle> register_lightmaps(const LightLevel &level) {
     std::vector<TextureHandle> lightmaps;
@@ -179,7 +189,8 @@ void add_light(const Gathered &mesh, const MoTechLight &light, std::vector<Rgb> 
         }
         const MoTechVec3 n = mesh.normals[i], to = sample.to_light;
         const float facing = n.x * to.x + n.y * to.y + n.z * to.z;
-        const float share = std::max(facing, 0.0f) * std::numbers::inv_pi_v<float>;
+        // A facing lamp of intensity one shows a texture as it is, as the baker has it.
+        const float share = std::max(facing, 0.0f);
         const Rgb sent{sample.radiance.x, sample.radiance.y, sample.radiance.z};
         std::transform(sent.begin(), sent.end(), colors[i].begin(), colors[i].begin(),
                        [share](float from, float sum) { return sum + from * share; });
@@ -190,7 +201,7 @@ void add_light(const Gathered &mesh, const MoTechLight &light, std::vector<Rgb> 
 void light_mesh(const MoTechLightScene &scene, const Gathered &gathered, RoomMesh &mesh) {
     constexpr LightChoice kBaked{MOTECH_LIGHT_BACKEND_BAKED, false};
     constexpr LightChoice kDynamic{MOTECH_LIGHT_BACKEND_TRACED, false};
-    mesh.fixed.assign(gathered.vertices.size(), Rgb{});
+    mesh.fixed.assign(gathered.vertices.size(), mesh.ambient);
     std::map<uint32_t, std::vector<Rgb>> live;
     for (const auto &entry : std::span{scene.lights, scene.light_count}) {
         if (!light_is_live(entry, kDynamic)) {
@@ -259,7 +270,7 @@ void draws_of(const RoomMesh &mesh, const RoomFrame &frame, std::vector<MeshDraw
     if (mesh.lit == kNoMaterial) {
         return;
     }
-    auto colors = live_colors(mesh, frame, std::vector<Rgb>(mesh.fixed.size(), Rgb{}));
+    auto colors = live_colors(mesh, frame, std::vector<Rgb>(mesh.fixed.size(), mesh.ambient));
     if (is_lit(colors)) {
         draw.material = mesh.added;
         draw.colors = std::move(colors);
@@ -285,6 +296,9 @@ std::string build_room_world(const LightLevel &level, RoomWorld &out) {
     for (const auto &[key, vertices] : gathered) {
         if (!add_mesh(key, vertices, textures, world)) {
             return "A surface of room " + std::to_string(std::get<0>(key)) + " cannot be drawn";
+        }
+        if (!take_ambient(level, world.meshes.back())) {
+            return "The lighting data of this level does not match it";
         }
         light_mesh(*level.scene, vertices, world.meshes.back());
     }

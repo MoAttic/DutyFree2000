@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_lighting.h"
+#include "level/level_light.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -22,8 +23,7 @@ constexpr const char *kNoScene = "No lighting data for this level";
 constexpr const char *kNoBakeAnywhere = "No level has baked lighting yet";
 constexpr const char *kNoSceneAnywhere = "No level has lighting data yet";
 constexpr const char *kNoAlbedo = "No textures for this level yet";
-constexpr const char *kNoLamp = "The lamps of this level give no light";
-constexpr const char *kNoLampAnywhere = "No level has a lamp that gives light";
+constexpr const char *kBrokenScene = "The lighting data of this level is broken";
 /** The levels that can have lighting data are numbered below the menus of the guest. */
 constexpr uint32_t kLevelNumbers = 100;
 
@@ -137,13 +137,14 @@ std::string load_albedo(const std::string &file, LightLevel &level) {
     return {};
 }
 
-/** Tells whether any lamp of a scene sends out light. A scene of dark lamps would draw its rooms
- *  black, and the lamps of a retail disc carry no intensity. */
-bool gives_light(const MoTechLightScene &scene) {
-    const std::span lamps{scene.lights, scene.light_count};
-    return std::any_of(lamps.begin(), lamps.end(), [](const MoTechLightSceneLight &lamp) {
-        return (lamp.light.flags & MOTECH_LIGHT_DISABLED) == 0 && lamp.light.intensity > 0;
-    });
+/** Reads the ambient light of the rooms of a level. */
+std::string load_ambient(const std::string &file, LightLevel &level) {
+    try {
+        level.ambient = df::level::read_ambient({bytes_of(file), file.size()});
+    } catch (const std::runtime_error &) {
+        return kBrokenScene;
+    }
+    return {};
 }
 } // namespace
 
@@ -159,13 +160,10 @@ std::string missing_lighting(const LightLevel &level, const LightChoice &choice)
     if (needs_bake(choice) && !level.bake) {
         return kNoBake;
     }
-    if (!level.scene) {
+    if (!level.scene || level.ambient.empty()) {
         return kNoScene;
     }
-    if (level.albedo.empty()) {
-        return kNoAlbedo;
-    }
-    return gives_light(*level.scene) ? std::string() : std::string(kNoLamp);
+    return level.albedo.empty() ? std::string(kNoAlbedo) : std::string();
 }
 
 std::string load_light_level(uint32_t number, const LightFiles &files, LightLevel &out) {
@@ -178,9 +176,14 @@ std::string load_light_level(uint32_t number, const LightFiles &files, LightLeve
     MoTechLightScene *scene = nullptr;
     if (motech_light_scene_read(bytes_of(*scene_file), scene_file->size(), MOTECH_LIGHT_FILE_BINARY,
                                 &scene) != MOTECH_OK) {
-        return "The lighting data of this level is broken";
+        return kBrokenScene;
     }
     level.scene.reset(scene);
+    if (const auto ambient_file = files(name + ".ambient.bin")) {
+        if (auto error = load_ambient(*ambient_file, level); !error.empty()) {
+            return error;
+        }
+    }
     if (const auto bake_file = files(name + ".light_bake.bin")) {
         if (auto error = load_bake(*bake_file, level); !error.empty()) {
             return error;
@@ -209,7 +212,6 @@ std::string level_refusal(uint32_t number, const LightChoice &choice, const Ligh
  *  data of a level is named over data that is only missing. */
 std::string folder_refusal(const LightChoice &choice, const LightFiles &files) {
     std::string broken;
-    bool dark = false;
     for (uint32_t number = 0; number < kLevelNumbers; ++number) {
         // The bake is asked for first, so a folder without one is not read through.
         if (needs_bake(choice) && !files(level_name(number) + ".light_bake.bin")) {
@@ -217,20 +219,15 @@ std::string folder_refusal(const LightChoice &choice, const LightFiles &files) {
         }
         LightLevel loaded;
         const auto error = load_light_level(number, files, loaded);
-        const auto missing = error.empty() ? missing_lighting(loaded, choice) : std::string();
-        if (error.empty() && missing.empty()) {
+        if (error.empty() && missing_lighting(loaded, choice).empty()) {
             return {};
         }
-        dark = dark || missing == kNoLamp;
         if (broken.empty()) {
             broken = error;
         }
     }
     if (!broken.empty()) {
         return broken;
-    }
-    if (dark) {
-        return kNoLampAnywhere;
     }
     return needs_bake(choice) ? kNoBakeAnywhere : kNoSceneAnywhere;
 }

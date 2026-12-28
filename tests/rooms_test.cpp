@@ -3,11 +3,11 @@
 // the GS bridge onto the software device, and the guest reads the color and the depth back.
 #include "dfs_check.h"
 #include "fakes/soft_gpu.h"
+#include "level/level_light.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_rooms.h"
 #include <cstdlib>
 #include <map>
-#include <numbers>
 
 using namespace dfs;
 using namespace dfs::renderer;
@@ -46,7 +46,7 @@ MoTechLight sun(float level) {
     light.type = MOTECH_LIGHT_DIRECTIONAL;
     light.direction = {0, 0, -1};
     light.color = {1, 1, 1};
-    light.intensity = level * std::numbers::pi_v<float>;
+    light.intensity = level;
     return light;
 }
 
@@ -90,6 +90,13 @@ std::string albedo_bytes(std::array<uint8_t, 4> color, uint32_t material = kText
     return {bytes.begin(), bytes.end()};
 }
 
+/** An ambient file of one grey for one room. */
+std::string ambient_bytes(float grey, uint32_t room = kRoom) {
+    const df::level::RoomAmbient ambient{room, {grey, grey, grey}};
+    const auto bytes = df::level::encode_ambient({&ambient, 1});
+    return {bytes.begin(), bytes.end()};
+}
+
 using Files = std::map<std::string, std::string>;
 
 LightFiles reader(const Files &files) {
@@ -104,11 +111,13 @@ struct Made {
     std::span<const MoTechLightSceneLight> lights{};
     std::array<uint8_t, 4> color{255, 255, 255, 255};
     bool baked = true;
+    float ambient = 0;
 };
 
 Files files_of(const Made &made) {
     Files files{{"levels/level7.light_scene.bin", scene_bytes(made.surface, made.lights)},
-                {"levels/level7.albedo.bin", albedo_bytes(made.color)}};
+                {"levels/level7.albedo.bin", albedo_bytes(made.color)},
+                {"levels/level7.ambient.bin", ambient_bytes(made.ambient)}};
     if (made.baked) {
         files["levels/level7.light_bake.bin"] = bake_bytes(made.surface);
     }
@@ -190,6 +199,15 @@ void dynamic_lights_the_vertices() {
     CHECK(show({.lights = lights, .color = {255, 128, 255, 255}, .baked = false}, kDynamic.mode) ==
           1);
     CHECK(middle_is(128, 64, 128));
+}
+
+/** A room with no lamp near it is lit by its ambient light, in both modes. */
+void ambient_light_lights_a_room_without_lamps() {
+    CHECK(show({.baked = false, .ambient = 0.5f}, kDynamic.mode) == 1);
+    CHECK(middle_is(128, 128, 128));
+    // Baked adds it over the lightmap.
+    CHECK(show({.ambient = 0.25f}, kBaked.mode) == 2);
+    CHECK(middle_is(192, 128, 64));
 }
 
 /** A surface of the translucent pass blends over what is there and writes no depth. */
@@ -274,6 +292,13 @@ void refusals() {
     CHECK(world.meshes.empty());
 
     files = files_of({});
+    files["levels/level7.ambient.bin"] = ambient_bytes(0, kOtherRoom);
+    LightLevel unmatched;
+    CHECK(load_light_level(kLevel, reader(files), unmatched).empty());
+    CHECK(build_room_world(unmatched, world) ==
+          "The lighting data of this level does not match it");
+
+    files = files_of({});
     LightLevel good;
     CHECK(load_light_level(kLevel, reader(files), good).empty());
     CHECK(build_room_world(good, world).empty());
@@ -297,6 +322,7 @@ int main() {
     sys::gpu_note_limits(soft.api());
     baked_multiplies_the_albedo_by_the_lightmap();
     dynamic_lights_the_vertices();
+    ambient_light_lights_a_room_without_lamps();
     glass_blends_in_its_own_pass();
     depth_is_that_of_the_guest();
     lightmaps_keep_draws_apart();

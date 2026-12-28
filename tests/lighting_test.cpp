@@ -2,6 +2,7 @@
 // The lighting seam: Authentic is kept, Baked and Dynamic are refused without their data, lightmaps
 // are sampled, room lights stay live and shadows switch. Scenes and bakes are made up in memory.
 #include "dfs_check.h"
+#include "level/level_light.h"
 #include "renderer/r_lighting.h"
 #include <cmath>
 #include <map>
@@ -83,8 +84,15 @@ std::string albedo_bytes() {
     return {bytes.begin(), bytes.end()};
 }
 
+std::string ambient_bytes() {
+    const df::level::RoomAmbient room{1, {0.5f, 0.5f, 0.5f}};
+    const auto bytes = df::level::encode_ambient({&room, 1});
+    return {bytes.begin(), bytes.end()};
+}
+
 Files lit_files() {
     return {{"levels/level7.light_scene.bin", scene_bytes()},
+            {"levels/level7.ambient.bin", ambient_bytes()},
             {"levels/level7.light_bake.bin", bake_bytes()},
             {"levels/level7.albedo.bin", albedo_bytes()}};
 }
@@ -112,6 +120,11 @@ void missing_data_is_refused() {
     CHECK(refusal(kDynamic, {}) == "No lighting data for this level");
     Files scene_only{{"levels/level7.light_scene.bin", scene_bytes()}};
     CHECK(refusal(kBaked, scene_only) == "No baked lighting for this level yet");
+    // An export without the ambient light of the rooms lacks lighting data.
+    CHECK(refusal(kDynamic, scene_only) == "No lighting data for this level");
+    scene_only["levels/level7.ambient.bin"] = "no ambient light";
+    CHECK(refusal(kDynamic, scene_only) == "The lighting data of this level is broken");
+    scene_only["levels/level7.ambient.bin"] = ambient_bytes();
     CHECK(refusal(kDynamic, scene_only) == "No textures for this level yet");
     scene_only["levels/level7.albedo.bin"] = albedo_bytes();
     CHECK(refusal(kDynamic, scene_only).empty());
@@ -155,24 +168,8 @@ void menu_asks_the_folder() {
     broken["levels/level9.light_scene.bin"] = scene_bytes();
     broken["levels/level9.light_bake.bin"] = bake_bytes();
     broken["levels/level9.albedo.bin"] = albedo_bytes();
+    broken["levels/level9.ambient.bin"] = ambient_bytes();
     CHECK(menu_refusal(kBaked, broken).empty());
-}
-
-/** A retail disc gives its lamps no intensity, and its rooms would be drawn black. */
-void dark_lamps_are_refused() {
-    MoTechLight dark = lamp();
-    dark.intensity = 0;
-    Files files = lit_files();
-    files["levels/level7.light_scene.bin"] = scene_bytes(dark);
-    CHECK(refusal(kBaked, files) == "The lamps of this level give no light");
-    CHECK(refusal(kDynamic, files) == "The lamps of this level give no light");
-    CHECK(menu_refusal(kBaked, files) == "No level has a lamp that gives light");
-    CHECK(menu_refusal(kDynamic, files) == "No level has a lamp that gives light");
-    // One level with a lamp that shines is enough for the menu.
-    files["levels/level9.light_scene.bin"] = scene_bytes();
-    files["levels/level9.light_bake.bin"] = bake_bytes();
-    files["levels/level9.albedo.bin"] = albedo_bytes();
-    CHECK(menu_refusal(kBaked, files).empty() && menu_refusal(kDynamic, files).empty());
 }
 
 bool near(MoTechVec3 a, MoTechVec3 b) {
@@ -257,7 +254,6 @@ int main() {
     authentic_fallback();
     missing_data_is_refused();
     menu_asks_the_folder();
-    dark_lamps_are_refused();
     lightmap_is_sampled();
     room_lights_compose();
     shadows_switch();
