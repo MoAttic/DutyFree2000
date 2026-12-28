@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One round trip of the whole state of a match: the guest of real MIPS code, the host side of its
 // kernel, and a world of MoTech with two ragdolls. The state goes through the set that a rollback
-// uses.
+// uses. The bytes and the replay are cases of their own, since each saves the whole state.
 #include "boot/game_bodies.h"
 #include "boot/game_sim.h"
 #include "dfs_check.h"
@@ -97,36 +97,59 @@ void everyone_falls(uint64_t &tick) {
     run_ticks(tick, 2);
 }
 
-/** A restore gives back every byte, and the same commands then end on the same digest. */
-void a_round_trip_is_exact(uint64_t &tick) {
+/** A restore gives back every byte that was saved. */
+void a_restore_gives_back_every_byte(uint64_t &tick) {
     guest_watch(true);
     Block start, again;
     start.save();
-    const uint64_t before = digest(), first_tick = tick;
     const auto hips = person::origin(0, offset_of(0));
+    const U wakes = get(kWakes);
+
+    run_ticks(tick, 3);
+    assert(get(kWakes) > wakes);
+    assert(person::origin(0, offset_of(0)) != hips); // the ragdolls moved the guest
+    start.restore();
+    assert(bodies::count() == kPeople && get(kWakes) == wakes);
+    assert(person::origin(0, offset_of(0)) == hips);
+    again.save();
+    assert(start == again);
+    guest_watch(false);
+}
+
+/** The same commands from a restored state end on the same digest. */
+void a_replay_ends_the_same(uint64_t &tick) {
+    guest_watch(true);
+    Block start;
+    start.save();
+    const uint64_t before = digest(), first_tick = tick;
     const U wakes = get(kWakes);
 
     run_ticks(tick, 3);
     const uint64_t ahead = digest();
     assert(ahead != before && get(kWakes) > wakes);
-    assert(person::origin(0, offset_of(0)) != hips); // the ragdolls moved the guest
     start.restore();
     assert(digest() == before && bodies::count() == kPeople && get(kWakes) == wakes);
-    assert(person::origin(0, offset_of(0)) == hips);
-    again.save();
-    assert(start == again);
     tick = first_tick;
     run_ticks(tick, 3);
     assert(digest() == ahead);
     guest_watch(false);
 }
 
+/** Runs a case on a match in which everyone has just fallen. */
+template <class Case> void in_a_fallen_match(Case &&body) {
+    uint64_t tick = 0;
+    everyone_falls(tick);
+    body(tick);
+    bodies::stop();
+}
+
 /** Ends the program, which never returns by itself. */
 struct Finished {};
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
+    CaseGroup cases(argc, argv);
     auto &diag = dfs::sys::fake_diagnostics();
     diag.native_promote = false;
     diag.realtime = false;
@@ -144,10 +167,8 @@ int main() {
         (void)game->boot(ram.data(), kBase, [&] {
             open_port(0, 0, kPadBuffer);
             open_port(1, 0, kSecondPad);
-            uint64_t tick = 0;
-            everyone_falls(tick);
-            a_round_trip_is_exact(tick);
-            bodies::stop();
+            cases.run("bytes", [] { in_a_fallen_match(a_restore_gives_back_every_byte); });
+            cases.run("replay", [] { in_a_fallen_match(a_replay_ends_the_same); });
             throw Finished{};
         });
         assert(false && "the program returned");
