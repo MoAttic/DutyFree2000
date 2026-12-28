@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <stdexcept>
 #include <utility>
 
 namespace dfs::renderer {
@@ -18,18 +19,11 @@ constexpr int kHalfBias = 15, kHalfScale = kHalfBias + static_cast<int>(kHalfMan
 
 constexpr const char *kNoBake = "No baked lighting for this level yet";
 constexpr const char *kNoScene = "No lighting data for this level";
+constexpr const char *kNoAlbedo = "No textures for this level yet";
 
 /** Tells whether a choice reads the bake. */
 bool needs_bake(const LightChoice &choice) {
     return choice.mode == MOTECH_LIGHT_BACKEND_BAKED;
-}
-
-/** Says what the level lacks for a choice other than Authentic, empty when it has all of it. */
-std::string missing_part(const LightLevel &level, const LightChoice &choice) {
-    if (needs_bake(choice) && !level.bake) {
-        return kNoBake;
-    }
-    return level.scene ? std::string() : std::string(kNoScene);
 }
 
 /** The bytes of a file as MoTech takes them. */
@@ -86,20 +80,11 @@ MoTechVec3 mix(MoTechVec3 a, MoTechVec3 b, float share) {
     return {std::lerp(a.x, b.x, share), std::lerp(a.y, b.y, share), std::lerp(a.z, b.z, share)};
 }
 
-/** Tells whether a light of the scene is lit live in a mode other than Authentic. */
-bool is_live(const MoTechLightSceneLight &entry, const LightChoice &choice) {
-    if ((entry.light.flags & MOTECH_LIGHT_DISABLED) != 0) {
-        return false;
-    }
-    return !needs_bake(choice) || entry.group != 0 ||
-           (entry.light.flags & MOTECH_LIGHT_EFFECT) != 0;
-}
-
 /** Adds the live lights of the scene, those of a room in its color of this frame. */
 std::string add_scene_lights(const MoTechLightScene &scene, const LightChoice &choice,
                              std::span<const RoomScale> rooms, std::vector<MoTechLight> &out) {
     for (const auto &entry : std::span{scene.lights, scene.light_count}) {
-        if (!is_live(entry, choice)) {
+        if (!light_is_live(entry, choice)) {
             continue;
         }
         MoTechLight light = entry.light;
@@ -131,7 +116,34 @@ std::string plan_shadows(const LightFrameInput &input, LightFrame &frame) {
                ? std::string()
                : "The shadows of this frame were refused";
 }
+/** Reads the albedo textures of a level. */
+std::string load_albedo(const std::string &file, LightLevel &level) {
+    try {
+        level.albedo = df::level::read_albedo({bytes_of(file), file.size()});
+    } catch (const std::runtime_error &) {
+        return "The textures of this level are broken";
+    }
+    return {};
+}
 } // namespace
+
+bool light_is_live(const MoTechLightSceneLight &entry, const LightChoice &choice) {
+    if ((entry.light.flags & MOTECH_LIGHT_DISABLED) != 0) {
+        return false;
+    }
+    return !needs_bake(choice) || entry.group != 0 ||
+           (entry.light.flags & MOTECH_LIGHT_EFFECT) != 0;
+}
+
+std::string missing_lighting(const LightLevel &level, const LightChoice &choice) {
+    if (needs_bake(choice) && !level.bake) {
+        return kNoBake;
+    }
+    if (!level.scene) {
+        return kNoScene;
+    }
+    return level.albedo.empty() ? std::string(kNoAlbedo) : std::string();
+}
 
 std::string load_light_level(uint32_t number, const LightFiles &files, LightLevel &out) {
     const std::string name = "levels/level" + std::to_string(number);
@@ -151,28 +163,33 @@ std::string load_light_level(uint32_t number, const LightFiles &files, LightLeve
             return error;
         }
     }
+    if (const auto albedo_file = files(name + ".albedo.bin")) {
+        if (auto error = load_albedo(*albedo_file, level); !error.empty()) {
+            return error;
+        }
+    }
     out = std::move(level);
     return {};
 }
 
 std::string lighting_refusal(const LightChoice &next, const LightChoice &previous, uint32_t level,
-                             const LightFiles &files, bool draws) {
+                             const LightFiles &files, bool networked) {
     if (next.mode == MOTECH_LIGHT_BACKEND_AUTHENTIC) {
         // Shadows stay as they were on the way back, but cannot be turned on over Authentic.
         const bool turned_on = next.shadows && !previous.shadows;
         return turned_on ? "Shadows need Baked or Dynamic lighting" : std::string();
     }
+    if (networked) {
+        return "A networked match draws Authentic lighting";
+    }
     LightLevel loaded;
     if (auto error = load_light_level(level, files, loaded); !error.empty()) {
         return error;
     }
-    if (auto error = missing_part(loaded, next); !error.empty()) {
+    if (auto error = missing_lighting(loaded, next); !error.empty()) {
         return error;
     }
-    if (!draws) {
-        return "This renderer cannot draw Baked or Dynamic lighting yet";
-    }
-    return {};
+    return next.shadows ? std::string("Character shadows are not drawn yet") : std::string();
 }
 
 MoTechVec3 lightmap_texel(const MoTechLightImage &image, uint32_t x, uint32_t y) {
@@ -220,7 +237,7 @@ std::string compose_lighting(const LightLevel &level, const LightChoice &choice,
         return "Unknown lighting mode";
     }
     if (backend != MOTECH_LIGHT_BACKEND_AUTHENTIC) {
-        if (auto error = missing_part(level, choice); !error.empty()) {
+        if (auto error = missing_lighting(level, choice); !error.empty()) {
             return error;
         }
         if (auto error = add_scene_lights(*level.scene, choice, input.rooms, frame.lights);

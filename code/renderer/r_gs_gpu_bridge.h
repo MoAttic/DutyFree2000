@@ -227,13 +227,17 @@ struct Span {
     int first, count;
 };
 
-/** What a native draw records besides the target record: the GS target it draws into, the draw, its
- *  material and the sampler of its texture, null for an untextured one. */
+/** The samplers of a material: of its texture and of its lightmap, empty for what it lacks. */
+struct NativeSamplers {
+    std::optional<MoTechGpuSampler> texture, lightmap;
+};
+
+/** What a native draw records besides the target record: the GS target it draws into, its material
+ *  and the samplers of it. */
 struct NativeJob {
     const GsTarget &target;
-    const NativeDraw &draw;
     const MaterialDef &material;
-    const MoTechGpuSampler *sampler;
+    const NativeSamplers &samplers;
 };
 
 /** The bits of the color mask of a pipeline. */
@@ -413,8 +417,9 @@ class Bridge {
     TargetRec *depth_owner(uint32_t bp);
     uint32_t probe_of(const TargetRec &rec, sys::Rect rect);
     void drop_depth_objects();
-    void native_quads(TargetRec &rec, const NativeJob &job);
-    void native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &mesh);
+    NativeSamplers samplers_of(const MaterialDef &material);
+    void native_quads(TargetRec &rec, const NativeJob &job, const NativeDraw &draw);
+    void native_mesh(TargetRec &rec, const NativeJob &job, const MeshDraw &draw, const Mesh &mesh);
 };
 
 /** Packs a scale into one word, so another thread can hand it over at once. */

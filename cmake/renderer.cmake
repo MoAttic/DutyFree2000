@@ -4,4 +4,4 @@ add_library(dfs_renderer STATIC
   code/renderer/r_gs_gpu.cpp code/renderer/r_gs_gpu_tables.cpp code/renderer/r_gs_gpu_native.cpp
   code/renderer/r_gs_gpu_depth.cpp code/renderer/r_gs_gpu_layout.cpp
   code/renderer/r_lighting.cpp code/renderer/r_rooms.cpp)
-target_link_libraries(dfs_renderer PUBLIC dfs_options dfs_sys motech_light_scene)
+target_link_libraries(dfs_renderer PUBLIC dfs_options dfs_sys motech_light_scene df_level)

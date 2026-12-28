@@ -391,6 +391,31 @@ void the_levels_of_the_packs_are_written() {
     assert(albedo.size() == 12 + 16 + texture.rgba.size() && albedo.starts_with("DFAL"));
     assert(albedo[4] == 1 && albedo[8] == 1 && albedo[12] == 70 && albedo[16] == 1);
     assert(albedo[20] == 4 && albedo[24] == 2);
+    // The renderer reads back what was written, and nothing that is cut, long or another file.
+    const std::vector<uint8_t> bytes(albedo.begin(), albedo.end());
+    const auto read = df::level::read_albedo(bytes);
+    assert(read.size() == 1 && read[0].material == 70 && read[0].flags == 1);
+    assert(read[0].width == 4 && read[0].height == 2 && read[0].rgba == texture.rgba);
+    const auto refused = [](std::vector<uint8_t> file) {
+        try {
+            (void)df::level::read_albedo(file);
+        } catch (const std::runtime_error &) {
+            return true;
+        }
+        return false;
+    };
+    std::vector<uint8_t> bad = bytes;
+    bad.pop_back();
+    assert(refused(bad));
+    bad = bytes;
+    bad.push_back(0);
+    assert(refused(bad));
+    bad = bytes;
+    bad[0] = 'X';
+    assert(refused(bad));
+    bad = bytes;
+    bad[20] = 3; // a width that is no power of two
+    assert(refused(bad));
     assert(!disk.has("/stage/levels/level6.light_scene.bin"));
     assert(!disk.has("/stage/levels/level8.light_scene.bin"));
 }

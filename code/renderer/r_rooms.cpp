@@ -2,13 +2,22 @@
 #include "r_rooms.h"
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numbers>
+#include <tuple>
 
 namespace dfs::renderer {
 namespace {
 constexpr float kByteMax = 255.0f;
+constexpr uint32_t kByteBits = 8, kTexelBytes = 4;
 constexpr uint32_t kGreenShift = 8, kBlueShift = 16;
 constexpr uint32_t kOpaqueAlpha = 0xff000000u;
+/** The image of a mesh that no lightmap binds. */
+constexpr uint32_t kNoImage = UINT32_MAX;
+/** The guest stores Z = 32768 - 32767 * z / w for z / w from -1 to 1 (windowGfx of window.c). Over
+ *  a clip depth of 0 to w that is 65535 - 65534 * z / w. One step farther, so that a decal that the
+ *  guest lays on a wall still passes its depth test against it. */
+constexpr GuestDepth kGuestDepth{65534.0f, 65534.0f};
 
 /** The byte of a linear value, cut at what a target holds. */
 uint32_t byte_of(float value) {
@@ -29,62 +38,137 @@ TextureHandle register_lightmap(const MoTechLightImage &image) {
     return register_texture(image.width, image.height, texels);
 }
 
-/** A material that tests depth, so a nearer surface stays in front. */
-MaterialHandle depth_material(TextureHandle texture, Blend blend) {
-    const bool writes = blend == Blend::Opaque;
-    return register_material({texture, blend, Filter::Linear, Wrap::Clamp, true, writes});
+/** Registers the RGBA8 texels of one albedo texture. */
+TextureHandle register_albedo(const df::level::AlbedoTexture &albedo) {
+    std::vector<uint32_t> texels(size_t{albedo.width} * albedo.height);
+    for (size_t i = 0; i < texels.size(); ++i) {
+        for (uint32_t c = 0; c < kTexelBytes; ++c) {
+            texels[i] |= uint32_t{albedo.rgba[i * kTexelBytes + c]} << (c * kByteBits);
+        }
+    }
+    return register_texture(albedo.width, albedo.height, texels);
 }
 
-/** Registers one surface, its uv2 moved into the rectangle that its lightmap gives it. */
-bool add_surface(const LightLevel &level, const MoTechLightSurface &source,
-                 std::span<const TextureHandle> lightmaps, RoomWorld &world) {
+/** One albedo texture of the level as the device takes it. */
+struct Albedo {
+    TextureHandle texture = kNoTexture;
+    uint32_t flags = 0;
+};
+
+/** The material of one pass over an albedo. It tests depth, and the opaque pass writes it. */
+MaterialHandle room_material(const Albedo &albedo, Blend blend, uint32_t pass,
+                             TextureHandle lightmap) {
+    const auto wraps = [&albedo](uint32_t clamp) {
+        return (albedo.flags & clamp) != 0 ? Wrap::Clamp : Wrap::Repeat;
+    };
+    MaterialDef def;
+    def.texture = albedo.texture;
+    def.blend = blend;
+    def.filter = (albedo.flags & df::level::kNearest) != 0 ? Filter::Nearest : Filter::Linear;
+    def.wrap = wraps(df::level::kClampS);
+    def.wrap_v = wraps(df::level::kClampT);
+    def.depth_test = true;
+    def.depth_write = blend == Blend::Opaque && pass == kOpaquePass;
+    def.lightmap = lightmap;
+    def.cutout = blend == Blend::Opaque;
+    return register_material(def);
+}
+
+/** The vertices that are being gathered into one mesh. */
+struct Gathered {
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices;
+    std::vector<MoTechVec3> normals;
+};
+
+/** A room, a pass, a material tag and a lightmap image. */
+using MeshKey = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>;
+
+/** Adds one surface to the mesh of its key, its uv2 moved into the rectangle of its lightmap. */
+bool gather(const LightLevel &level, const MoTechLightSurface &source,
+            std::map<MeshKey, Gathered> &meshes) {
     const MoTechLightBinding *binding =
         level.bake ? motech_light_bake_find(level.bake.get(), source.room, source.surface) : nullptr;
-    RoomSurface surface{source.room, kNoMesh, kNoMaterial, {}, {}};
-    std::vector<Vertex> vertices;
-    vertices.reserve(source.vertex_count);
+    const uint32_t pass =
+        (source.flags & MOTECH_SURFACE_CAST_SHADOW) != 0 ? kOpaquePass : kTranslucentPass;
+    Gathered &mesh =
+        meshes[{source.room, pass, source.material, binding ? binding->image : kNoImage}];
+    const auto first = static_cast<uint32_t>(mesh.vertices.size());
     for (const MoTechLightVertex &from : std::span{source.vertices, source.vertex_count}) {
-        Vertex v{from.position.x, from.position.y, from.position.z};
+        Vertex v{from.position.x, from.position.y, from.position.z, from.uv1[0], from.uv1[1]};
         if (binding) {
             float uv[2];
             const MoTechLightImage &image = level.bake->images[binding->image];
             if (!motech_light_binding_uv(binding, &image, from.uv2, uv)) {
                 return false;
             }
-            v.u = uv[0];
-            v.v = uv[1];
+            v.u2 = uv[0];
+            v.v2 = uv[1];
         }
-        vertices.push_back(v);
-        surface.points.push_back(from.position);
-        surface.normals.push_back(from.normal);
+        mesh.vertices.push_back(v);
+        mesh.normals.push_back(from.normal);
     }
-    surface.mesh = register_mesh(vertices, {source.indices, source.index_count});
-    if (binding) {
-        surface.lightmap = depth_material(lightmaps[binding->image], Blend::Opaque);
+    for (const uint32_t index : std::span{source.indices, source.index_count}) {
+        mesh.indices.push_back(first + index);
     }
-    const bool textured = !binding || surface.lightmap != kNoMaterial;
-    const bool registered = surface.mesh != kNoMesh && textured;
-    world.surfaces.push_back(std::move(surface));
-    return registered;
+    return true;
 }
 
-/** The light that the live lights send back from each vertex of a surface. */
-std::vector<Rgb> vertex_light(const RoomSurface &surface, std::span<const MoTechLight> lights) {
-    std::vector<Rgb> colors(surface.points.size(), Rgb{});
+/** Adds what one light sends back from each vertex of a mesh. */
+void add_light(const Gathered &mesh, const MoTechLight &light, std::vector<Rgb> &colors) {
     for (size_t i = 0; i < colors.size(); ++i) {
-        for (const MoTechLight &light : lights) {
-            MoTechLightSample sample{};
-            if (!motech_light_sample(&light, surface.points[i], &sample)) {
-                continue;
-            }
-            const MoTechVec3 n = surface.normals[i], to = sample.to_light;
-            const float facing = n.x * to.x + n.y * to.y + n.z * to.z;
-            const float share = std::max(facing, 0.0f) * std::numbers::inv_pi_v<float>;
-            const Rgb sent{sample.radiance.x, sample.radiance.y, sample.radiance.z};
-            std::transform(sent.begin(), sent.end(), colors[i].begin(), colors[i].begin(),
-                           [share](float from, float sum) { return sum + from * share; });
+        const Vertex &at = mesh.vertices[i];
+        MoTechLightSample sample{};
+        if (!motech_light_sample(&light, {at.x, at.y, at.z}, &sample)) {
+            continue;
         }
-        for (float &channel : colors[i]) {
+        const MoTechVec3 n = mesh.normals[i], to = sample.to_light;
+        const float facing = n.x * to.x + n.y * to.y + n.z * to.z;
+        const float share = std::max(facing, 0.0f) * std::numbers::inv_pi_v<float>;
+        const Rgb sent{sample.radiance.x, sample.radiance.y, sample.radiance.z};
+        std::transform(sent.begin(), sent.end(), colors[i].begin(), colors[i].begin(),
+                       [share](float from, float sum) { return sum + from * share; });
+    }
+}
+
+/** Works out the light of every lamp of the scene on a mesh. */
+void light_mesh(const MoTechLightScene &scene, const Gathered &gathered, RoomMesh &mesh) {
+    constexpr LightChoice kBaked{MOTECH_LIGHT_BACKEND_BAKED, false};
+    constexpr LightChoice kDynamic{MOTECH_LIGHT_BACKEND_TRACED, false};
+    mesh.fixed.assign(gathered.vertices.size(), Rgb{});
+    std::map<uint32_t, std::vector<Rgb>> live;
+    for (const auto &entry : std::span{scene.lights, scene.light_count}) {
+        if (!light_is_live(entry, kDynamic)) {
+            continue;
+        }
+        if (!light_is_live(entry, kBaked)) {
+            add_light(gathered, entry.light, mesh.fixed);
+            continue;
+        }
+        auto &colors = live[entry.group];
+        colors.resize(gathered.vertices.size(), Rgb{});
+        add_light(gathered, entry.light, colors);
+    }
+    for (auto &[group, colors] : live) {
+        mesh.live.push_back({group, std::move(colors)});
+    }
+}
+
+/** The colors of the live lights of a mesh in the room colors of this frame. */
+std::vector<Rgb> live_colors(const RoomMesh &mesh, const RoomFrame &frame, std::vector<Rgb> colors) {
+    for (const LiveLight &light : mesh.live) {
+        const auto room = std::find_if(frame.rooms.begin(), frame.rooms.end(),
+                                       [&light](const auto &r) { return r.room == light.group; });
+        const MoTechVec3 scale = room == frame.rooms.end() ? MoTechVec3{1, 1, 1} : room->scale;
+        const Rgb scales{scale.x, scale.y, scale.z};
+        for (size_t i = 0; i < colors.size(); ++i) {
+            for (size_t c = 0; c < kRgbFloats; ++c) {
+                colors[i][c] += light.colors[i][c] * scales[c];
+            }
+        }
+    }
+    for (Rgb &color : colors) {
+        for (float &channel : color) {
             channel = std::min(channel, 1.0f);
         }
     }
@@ -98,29 +182,32 @@ bool is_lit(const std::vector<Rgb> &colors) {
     });
 }
 
-/** The draws of one surface: its lightmap or its vertex light, then the light added over that. */
-std::vector<MeshDraw> draws_of(const RoomWorld &world, const RoomSurface &surface,
-                               const LightFrame &frame, const RoomView &view) {
+/** Appends the draws of one mesh: its albedo times its lightmap with the live lights added over
+ *  it, or its albedo lit at the vertices. A mesh that no lightmap binds is unlit in Baked. */
+void draws_of(const RoomMesh &mesh, const RoomFrame &frame, std::vector<MeshDraw> &out) {
     MeshDraw draw;
-    draw.mesh = surface.mesh;
+    draw.mesh = mesh.mesh;
     draw.cull = Cull::None;
-    std::copy(std::begin(view.view_projection), std::end(view.view_projection),
+    draw.guest_depth = kGuestDepth;
+    std::copy(std::begin(frame.view_projection), std::end(frame.view_projection),
               std::begin(draw.view_projection));
-    const bool baked = (frame.toggles & MOTECH_LIGHTING_BAKED) != 0;
-    auto colors = vertex_light(surface, frame.lights);
-    if (!baked || surface.lightmap == kNoMaterial) {
-        draw.material = world.flat;
-        draw.colors = std::move(colors);
-        return {draw};
+    if (frame.mode != MOTECH_LIGHT_BACKEND_BAKED) {
+        draw.material = mesh.albedo;
+        draw.colors = live_colors(mesh, frame, mesh.fixed);
+        out.push_back(std::move(draw));
+        return;
     }
-    draw.material = surface.lightmap;
-    std::vector<MeshDraw> draws{draw};
+    draw.material = mesh.lit == kNoMaterial ? mesh.albedo : mesh.lit;
+    out.push_back(draw);
+    if (mesh.lit == kNoMaterial) {
+        return;
+    }
+    auto colors = live_colors(mesh, frame, std::vector<Rgb>(mesh.fixed.size(), Rgb{}));
     if (is_lit(colors)) {
-        draw.material = world.added;
+        draw.material = mesh.added;
         draw.colors = std::move(colors);
-        draws.push_back(std::move(draw));
+        out.push_back(std::move(draw));
     }
-    return draws;
 }
 } // namespace
 
@@ -134,41 +221,90 @@ std::string build_room_world(const LightLevel &level, RoomWorld &out) {
             lightmaps.push_back(register_lightmap(image));
         }
     }
-    RoomWorld world;
-    world.flat = depth_material(kNoTexture, Blend::Opaque);
-    world.added = depth_material(kNoTexture, Blend::Add);
+    std::map<uint32_t, Albedo> albedos;
+    for (const auto &texture : level.albedo) {
+        albedos[texture.material] = {register_albedo(texture), texture.flags};
+    }
+    std::map<MeshKey, Gathered> gathered;
     for (const auto &surface : std::span{level.scene->surfaces, level.scene->surface_count}) {
-        if (!add_surface(level, surface, lightmaps, world)) {
+        const bool plain = surface.material == df::level::kNoMaterial;
+        if (!plain && !albedos.contains(surface.material)) {
+            return "The textures of this level do not match it";
+        }
+        if (!gather(level, surface, gathered)) {
             return "A surface of room " + std::to_string(surface.room) + " cannot be drawn";
         }
+    }
+    RoomWorld world;
+    for (const auto &[key, vertices] : gathered) {
+        const auto &[room, pass, material, image] = key;
+        const Albedo albedo = material == df::level::kNoMaterial ? Albedo{} : albedos.at(material);
+        const Blend blend = pass == kOpaquePass ? Blend::Opaque : Blend::Alpha;
+        RoomMesh mesh{room, pass, register_mesh(vertices.vertices, vertices.indices)};
+        mesh.albedo = room_material(albedo, blend, pass, kNoTexture);
+        mesh.added = room_material(albedo, Blend::Add, pass, kNoTexture);
+        if (image != kNoImage) {
+            mesh.lit = room_material(albedo, blend, pass, lightmaps[image]);
+        }
+        const bool drawable = mesh.mesh != kNoMesh && mesh.albedo != kNoMaterial &&
+                              mesh.added != kNoMaterial &&
+                              (image == kNoImage || mesh.lit != kNoMaterial);
+        if (!drawable) {
+            return "A surface of room " + std::to_string(room) + " cannot be drawn";
+        }
+        light_mesh(*level.scene, vertices, mesh);
+        world.meshes.push_back(std::move(mesh));
     }
     out = std::move(world);
     return {};
 }
 
-std::string submit_rooms(const RoomWorld &world, const RoomLighting &lighting, const RoomView &view,
-                         std::vector<uint64_t> &ids) {
-    if (lighting.choice.mode == MOTECH_LIGHT_BACKEND_AUTHENTIC) {
-        return "Authentic lighting is drawn by the GS path";
-    }
-    LightFrame frame;
-    if (auto error = compose_lighting(lighting.level, lighting.choice, lighting.input, frame); !error.empty()) {
-        return error;
-    }
-    std::vector<uint64_t> submitted;
-    for (const RoomSurface &surface : world.surfaces) {
-        if (std::find(view.rooms.begin(), view.rooms.end(), surface.room) == view.rooms.end()) {
-            continue;
-        }
-        for (const MeshDraw &draw : draws_of(world, surface, frame, view)) {
-            const uint64_t id = submit_mesh(draw);
-            if (id == 0) {
-                return "The geometry of this level is no longer registered";
-            }
-            submitted.push_back(id);
+uint64_t submit_room(const RoomWorld &world, const RoomFrame &frame, uint32_t room, uint32_t pass) {
+    std::vector<MeshDraw> draws;
+    for (const RoomMesh &mesh : world.meshes) {
+        if (mesh.room == room && mesh.pass == pass) {
+            draws_of(mesh, frame, draws);
         }
     }
-    ids.insert(ids.end(), submitted.begin(), submitted.end());
-    return {};
+    return submit_meshes(std::move(draws));
+}
+
+bool RoomPath::take(const LightChoice &choice, uint32_t level, const LightFiles &files,
+                    std::string &why) {
+    why.clear();
+    // The guest sends the list of a tick as late as the next one, and the raster thread holds a
+    // field of packets, so a draw of three ticks ago has been drawn.
+    release_draws_before(marks_[0], DrawKind::Mesh);
+    marks_ = {marks_[1], next_draw_id()};
+    if (choice.mode == MOTECH_LIGHT_BACKEND_AUTHENTIC) {
+        return false;
+    }
+    const Built wanted{level, choice.mode, registry_epoch()};
+    if (built_ != wanted) {
+        built_ = wanted;
+        world_ = {};
+        frame_ = {};
+        frame_.mode = choice.mode;
+        LightLevel loaded;
+        why = load_light_level(level, files, loaded);
+        if (why.empty()) {
+            why = missing_lighting(loaded, choice);
+        }
+        if (why.empty()) {
+            why = build_room_world(loaded, world_);
+        }
+        ready_ = why.empty();
+    }
+    return ready_;
+}
+
+void RoomPath::view(std::span<const float, sys::kMatrixFloats> view_projection,
+                    std::vector<RoomScale> rooms) {
+    std::copy(view_projection.begin(), view_projection.end(), std::begin(frame_.view_projection));
+    frame_.rooms = std::move(rooms);
+}
+
+uint64_t RoomPath::draw(uint32_t room, uint32_t pass) const {
+    return ready_ ? submit_room(world_, frame_, room, pass) : 0;
 }
 } // namespace dfs::renderer

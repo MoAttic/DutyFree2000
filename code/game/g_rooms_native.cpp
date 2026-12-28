@@ -2,8 +2,11 @@
 // The hooks on the room draw of the guest. They read what the view of a player shows and, when the
 // host draws the rooms itself, leave the room geometry out of the guest's draw lists. The guest
 // records, from the TimeSplitters decompilation: CamPlayer (cam.c), RoomData and roomlightTick
-// (bg.c, roomlight.c), and propGfxRoomPreproc (prop.c), which skips the room props while viewbg is
-// zero. Every other prop of a room is still drawn.
+// (bg.c, roomlight.c), propGfxRoomPreproc (prop.c), which skips the room props while viewbg is
+// zero, and propGfxRoom, which bgGfx calls once for each pass of each room it draws. Every other
+// prop of a room is still drawn. The host's rooms go into the draw list of the guest as packets
+// of the shape dlLabel (dl.c) appends: a DMA ref tag at gfxtag to a VIF unpack of one A+D write,
+// which the VU1 kicks to the GS.
 #include "g_native.h"
 #include "g_public.h"
 #include <cmath>
@@ -26,7 +29,19 @@ constexpr int kDepthScale = 10, kDepthOffset = 14;
 /** The share that takes a clip depth of -w to w over to 0 to w. */
 constexpr float kHalf = 0.5f;
 
+/** The bytes of a packet, and of a DMA tag. A ref tag holds its quadword count and its kind. */
+constexpr uint32_t kPacketBytes = 48, kDmaTagBytes = 16, kRefTag = 0x30;
+constexpr uint32_t kTagKindByte = 3, kTagAddress = 4;
+/** The words of a packet: the VIF unpack of two quadwords, a GIF tag of one A+D write with end of
+ *  packet, the write of R_NATIVE_DRAW, and the VU1 kick that sends it. */
+constexpr uint32_t kUnpackTwo = 0x6c028000, kGifLoopOnce = 0x8001, kGifOneRegister = 0x10000000,
+                   kGifAd = 0xE, kNativeDrawRegister = 0x7e, kKick = 0x140007fc,
+                   kFlush = 0x11000000;
+constexpr uint32_t kWordBits = 32;
+
 GameRoomHooks g_room_hooks;
+/** Whether the view bgGfx draws was heard by the host, so that its rooms can be named. */
+bool g_view_heard;
 /** Whether the host draws the rooms of the views whose draw lists were last built. The camera hook
  *  reads it, so one decision covers both halves of a tick. */
 bool g_rooms_taken;
@@ -123,6 +138,48 @@ void Call::bgGfx() {
         shot.level = word(globals.level);
         shotRooms(shot);
         g_room_hooks.view(shot);
+        g_view_heard = true;
+    }
+    runBody();
+    g_view_heard = false;
+}
+
+/** Appends a packet that names a native draw to the draw list of the guest, taking the room for
+ *  it as memdbAlloc does. */
+void Call::kickNativeDraw(uint64_t id) {
+    const uint32_t packet = word(session().curbufat);
+    slot(session().curbufat) = packet + kPacketBytes;
+    slot(session().dballoc) += kPacketBytes;
+    const uint32_t words[] = {kUnpackTwo,
+                              kGifLoopOnce,
+                              kGifOneRegister,
+                              kGifAd,
+                              0,
+                              static_cast<uint32_t>(id),
+                              static_cast<uint32_t>(id >> kWordBits),
+                              kNativeDrawRegister,
+                              0,
+                              kKick,
+                              kFlush,
+                              0};
+    static_assert(sizeof words == kPacketBytes);
+    std::memcpy(memory<uint8_t>(packet, kPacketBytes), words, sizeof words);
+    const uint32_t tag = word(session().gfxtag);
+    *memory<uint16_t>(tag) = kPacketBytes / kDmaTagBytes;
+    *memory<uint8_t>(tag + kTagKindByte) = kRefTag;
+    slot(tag + kTagAddress) = packet;
+    slot(session().gfxtag) = tag + kDmaTagBytes;
+}
+
+/** Names the host's draw of a room where the guest would draw it, then lets the guest draw the
+ *  props that stand in it. */
+void Call::propGfxRoom() {
+    const uint32_t room = arg(0);
+    const bool level_room = room >= 1 && sword(globals.bgNumRooms) >= sarg(0);
+    if (g_view_heard && g_room_hooks.room && level_room) {
+        if (const uint64_t id = g_room_hooks.room(room, arg(1))) {
+            kickNativeDraw(id);
+        }
     }
     runBody();
 }

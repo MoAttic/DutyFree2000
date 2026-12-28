@@ -77,20 +77,27 @@ std::string bake_bytes(uint64_t layout = motech_light_surface_layout(&kSurface))
     return out;
 }
 
-Files lit_files() {
-    return {{"levels/level7.light_scene.bin", scene_bytes()},
-            {"levels/level7.light_bake.bin", bake_bytes()}};
+std::string albedo_bytes() {
+    const df::level::AlbedoTexture white{0, 0, 1, 1, {255, 255, 255, 255}};
+    const auto bytes = df::level::encode_albedo({&white, 1});
+    return {bytes.begin(), bytes.end()};
 }
 
-std::string refusal(const LightChoice &next, const Files &files, bool draws = true,
+Files lit_files() {
+    return {{"levels/level7.light_scene.bin", scene_bytes()},
+            {"levels/level7.light_bake.bin", bake_bytes()},
+            {"levels/level7.albedo.bin", albedo_bytes()}};
+}
+
+std::string refusal(const LightChoice &next, const Files &files, bool networked = false,
                     const LightChoice &previous = kAuthentic) {
-    return lighting_refusal(next, previous, kLevel, reader(files), draws);
+    return lighting_refusal(next, previous, kLevel, reader(files), networked);
 }
 
 /** Authentic always comes back, and composes no light of its own. */
 void authentic_fallback() {
-    CHECK(refusal(kAuthentic, {}, false, kBaked).empty());
-    CHECK(refusal({kAuthentic.mode, true}, {}, false, {kBaked.mode, true}).empty());
+    CHECK(refusal(kAuthentic, {}, true, kBaked).empty());
+    CHECK(refusal({kAuthentic.mode, true}, {}, true, {kBaked.mode, true}).empty());
     CHECK(refusal({kAuthentic.mode, true}, {}) == "Shadows need Baked or Dynamic lighting");
     LightFrame frame;
     CHECK(compose_lighting(LightLevel{}, {kAuthentic.mode, true}, {}, frame).empty());
@@ -99,17 +106,21 @@ void authentic_fallback() {
     CHECK(compose_lighting(LightLevel{}, {9, false}, {}, frame) == "Unknown lighting mode");
 }
 
-/** A level without its data is refused, and so is a renderer that draws none of it. */
+/** A level without its data is refused, and so are a networked match and shadows. */
 void missing_data_is_refused() {
     CHECK(refusal(kBaked, {}) == "No baked lighting for this level yet");
     CHECK(refusal(kDynamic, {}) == "No lighting data for this level");
     Files scene_only{{"levels/level7.light_scene.bin", scene_bytes()}};
     CHECK(refusal(kBaked, scene_only) == "No baked lighting for this level yet");
+    CHECK(refusal(kDynamic, scene_only) == "No textures for this level yet");
+    scene_only["levels/level7.albedo.bin"] = albedo_bytes();
     CHECK(refusal(kDynamic, scene_only).empty());
     CHECK(refusal(kBaked, lit_files()).empty());
-    CHECK(refusal(kBaked, lit_files(), false) ==
-          "This renderer cannot draw Baked or Dynamic lighting yet");
+    CHECK(refusal({kBaked.mode, true}, lit_files()) == "Character shadows are not drawn yet");
+    CHECK(refusal(kBaked, lit_files(), true) == "A networked match draws Authentic lighting");
     Files broken = lit_files();
+    broken["levels/level7.albedo.bin"] = "no textures";
+    CHECK(refusal(kBaked, broken) == "The textures of this level are broken");
     broken["levels/level7.light_bake.bin"] = "no bake";
     CHECK(refusal(kBaked, broken) == "The baked lighting of this level is broken");
     broken["levels/level7.light_bake.bin"] = bake_bytes(1);
@@ -118,7 +129,7 @@ void missing_data_is_refused() {
     CHECK(refusal(kDynamic, broken) == "The lighting data of this level is broken");
     LightLevel level;
     CHECK(!renderer::load_light_level(kLevel, reader(broken), level).empty());
-    CHECK(!level.scene && !level.bake);
+    CHECK(!level.scene && !level.bake && level.albedo.empty());
 }
 
 bool near(MoTechVec3 a, MoTechVec3 b) {

@@ -136,6 +136,13 @@ TextureHandle find_texture(const Registry &r, uint64_t hash, uint32_t width, uin
     }
     return kNoTexture;
 }
+/** Says whether a mesh draw names what the registry holds. The caller holds the lock. */
+bool draw_is_valid(const Registry &r, const MeshDraw &draw) {
+    if (draw.mesh >= r.meshes.size() || draw.material >= r.materials.size()) {
+        return false;
+    }
+    return draw.colors.empty() || draw.colors.size() == r.meshes[draw.mesh].vertices.size();
+}
 } // namespace
 
 /** Stores a mesh once however often it is registered. */
@@ -176,16 +183,28 @@ size_t mesh_count() {
 uint64_t submit_mesh(const MeshDraw &draw) {
     auto &r = registry();
     std::lock_guard guard(r.lock);
-    if (draw.mesh >= r.meshes.size() || draw.material >= r.materials.size()) {
-        return 0;
-    }
-    if (!draw.colors.empty() && draw.colors.size() != r.meshes[draw.mesh].vertices.size()) {
+    if (!draw_is_valid(r, draw)) {
         return 0;
     }
     auto d = std::make_unique<NativeDraw>();
     d->kind = DrawKind::Mesh;
-    d->material = draw.material;
-    d->mesh = draw;
+    d->meshes.push_back(draw);
+    return push_draw(r, std::move(d));
+}
+
+/** Records several mesh draws under one id. */
+uint64_t submit_meshes(std::vector<MeshDraw> draws) {
+    auto &r = registry();
+    std::lock_guard guard(r.lock);
+    const bool valid = std::all_of(draws.begin(), draws.end(), [&r](const MeshDraw &draw) {
+        return draw_is_valid(r, draw);
+    });
+    if (draws.empty() || !valid) {
+        return 0;
+    }
+    auto d = std::make_unique<NativeDraw>();
+    d->kind = DrawKind::Mesh;
+    d->meshes = std::move(draws);
     return push_draw(r, std::move(d));
 }
 
@@ -221,7 +240,10 @@ const Texture *texture(TextureHandle handle) {
 MaterialHandle register_material(const MaterialDef &def) {
     auto &r = registry();
     std::lock_guard guard(r.lock);
-    if (def.texture != kNoTexture && def.texture >= r.textures.size()) {
+    const auto held = [&r](TextureHandle handle) {
+        return handle == kNoTexture || handle < r.textures.size();
+    };
+    if (!held(def.texture) || !held(def.lightmap)) {
         return kNoMaterial;
     }
     for (size_t i = 0; i < r.materials.size(); ++i) {
@@ -318,11 +340,19 @@ uint64_t next_draw_id() {
     return r.next_id;
 }
 
-/** Frees the oldest draws below a mark. */
-void release_draws_before(uint64_t mark) {
+/** Frees the draws of a kind below a mark. The freed slots at the front leave the queue. */
+void release_draws_before(uint64_t mark, DrawKind kind) {
     auto &r = registry();
     std::lock_guard guard(r.lock);
-    while (!r.draws.empty() && r.first_id < mark) {
+    const uint64_t kept = r.draws.size();
+    const uint64_t below = mark > r.first_id ? std::min(mark - r.first_id, kept) : 0;
+    for (uint64_t i = 0; i < below; ++i) {
+        auto &slot = r.draws[static_cast<size_t>(i)];
+        if (slot && slot->kind == kind) {
+            slot.reset();
+        }
+    }
+    while (!r.draws.empty() && !r.draws.front()) {
         r.draws.pop_front();
         ++r.first_id;
     }
@@ -335,6 +365,7 @@ void release_draws_before(uint64_t mark) {
 size_t draw_count() {
     auto &r = registry();
     std::lock_guard guard(r.lock);
-    return r.draws.size();
+    return static_cast<size_t>(
+        std::count_if(r.draws.begin(), r.draws.end(), [](const auto &d) { return d != nullptr; }));
 }
 } // namespace dfs::renderer

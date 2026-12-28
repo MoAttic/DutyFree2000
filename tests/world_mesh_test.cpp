@@ -196,7 +196,7 @@ void dedup() {
     CHECK(submit_mesh(make_draw(a, kNoMaterial)) == 0);
     CHECK(submit_mesh(make_draw(99, mat)) == 0 && next_draw_id() == next);
     const uint64_t id = submit_mesh(make_draw(a, mat));
-    CHECK(id == next && draw(id) && draw(id)->kind == DrawKind::Mesh && draw(id)->mesh.mesh == a);
+    CHECK(id == next && draw(id) && draw(id)->kind == DrawKind::Mesh && draw(id)->meshes.front().mesh == a);
     registry_clear();
     CHECK(mesh_count() == 0 && mesh(a) == nullptr && draw(id) == nullptr);
 }
@@ -237,13 +237,16 @@ void unlimited_growth() {
     const MeshHandle h = register_mesh(big);
     CHECK(h == MeshHandle(kMeshes) && mesh(h)->vertices.size() == big.size());
     CHECK(register_mesh(big) == h);
-    // Release works on mesh draws as it does on quads.
+    // Each kind is released on its own, so mesh draws stay when the quads go, and the other way.
     const uint64_t mark = ids[ids.size() / 2];
-    release_draws_before(mark);
+    release_draws_before(mark, DrawKind::Quads);
+    CHECK(draw(ids.front()) != nullptr && draw_count() > kMeshes);
+    release_draws_before(mark, DrawKind::Mesh);
     CHECK(draw(ids.front()) == nullptr && draw(mark) != nullptr &&
-          draw(mark)->mesh.mesh != kNoMesh);
+          draw(mark)->meshes.front().mesh != kNoMesh);
     CHECK(draw(ids.back()) != nullptr);
-    release_draws_before(next_draw_id());
+    release_draws_before(next_draw_id(), DrawKind::Mesh);
+    release_draws_before(next_draw_id(), DrawKind::Quads);
     CHECK(draw_count() == 0 && mesh_count() == kMeshes + 1);
 }
 
@@ -367,7 +370,8 @@ void order_with_guest() {
     const uint32_t first = test::hash_draws(drawn);
     // A replay records the same triangles, and released ids record nothing.
     CHECK(test::hash_draws(play(steps)) == first);
-    release_draws_before(next_draw_id());
+    release_draws_before(next_draw_id(), DrawKind::Mesh);
+    release_draws_before(next_draw_id(), DrawKind::Quads);
     drawn = play(steps);
     CHECK(drawn.size() == 2 && gs_gpu_counters().native_draws == 0);
     // A mesh the registry lost records nothing either.

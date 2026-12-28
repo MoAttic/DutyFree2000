@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The seam between the Lighting option and a renderer. Authentic is the PS2 vertex lighting of the
  *  GS path and needs nothing here. Baked and Dynamic read the light scene of the level: its
- *  lightmap, the lights that stay live and the shadows they cast. The GS path gets screen space
- *  vertices only. r_rooms.h draws the rooms of a level in world space, and the room hooks of
- *  g_public.h can give it the camera and the visible rooms of the guest and keep the guest from
- *  drawing its own. Nothing joins the two: no draw shows a surface's own texture under its light,
- *  so both are still refused. */
+ *  albedo textures, its lightmap, the lights that stay live and the shadows they cast. r_rooms.h
+ *  draws the rooms of a level in world space in place of the guest, through the room hooks of
+ *  g_public.h. */
 #pragma once
+#include "level/level_scene.h"
+#include "level/level_texture.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -21,9 +21,6 @@ extern "C" {
 }
 
 namespace dfs::renderer {
-/** Whether the GS path can put Baked or Dynamic light on screen. */
-inline constexpr bool kGsDrawsLighting = false;
-
 /** Reads a file of the data folder by its name there, or nothing when it cannot. */
 using LightFiles = std::function<std::optional<std::string>(const std::string &name)>;
 
@@ -33,23 +30,33 @@ struct LightChoice {
     bool shadows;
 };
 
-/** The light scene of one level and its bake. A file the data folder lacks leaves its part null. */
+/** The light scene of one level, its bake and its textures. A file the data folder lacks leaves its
+ *  part null or empty. */
 struct LightLevel {
     std::unique_ptr<MoTechLightScene, decltype(&motech_light_scene_free)> scene{
         nullptr, motech_light_scene_free};
     std::unique_ptr<MoTechLightBake, decltype(&motech_light_bake_free)> bake{
         nullptr, motech_light_bake_free};
+    std::vector<df::level::AlbedoTexture> albedo;
 };
 
-/** Reads levels/levelN.light_scene.bin and levels/levelN.light_bake.bin into an empty level.
+/** Reads levels/levelN.light_scene.bin, levels/levelN.light_bake.bin and levels/levelN.albedo.bin
+ *  into an empty level.
  *  Returns why a file that is there cannot be used, empty when done: it is broken, the bake was
  *  made for another scene or its format cannot be sampled. A refused level stays empty. */
 std::string load_light_level(uint32_t number, const LightFiles &files, LightLevel &out);
 
+/** Says what the level lacks for a choice other than Authentic, empty when it has all of it. */
+std::string missing_lighting(const LightLevel &level, const LightChoice &choice);
+
 /** Says why the choice cannot replace the previous one for a level, empty when it can. Authentic
- *  is always given back. draws says whether the renderer can show Baked and Dynamic light. */
+ *  is always given back. A networked match keeps the GS path, since the draw lists live in guest
+ *  memory that every machine must hold alike. */
 std::string lighting_refusal(const LightChoice &next, const LightChoice &previous, uint32_t level,
-                             const LightFiles &files, bool draws);
+                             const LightFiles &files, bool networked);
+
+/** Tells whether a light of a scene is lit live under a choice other than Authentic. */
+bool light_is_live(const MoTechLightSceneLight &entry, const LightChoice &choice);
 
 /** The linear irradiance of one texel of an RGBM8 or RGBA16F image. */
 MoTechVec3 lightmap_texel(const MoTechLightImage &image, uint32_t x, uint32_t y);

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <stdexcept>
 
 namespace df::level {
 namespace {
@@ -16,6 +17,9 @@ constexpr uint32_t kAlphaChannel = 3;
 /** The GS takes this alpha as opaque. */
 constexpr uint32_t kOpaqueAlpha = 128;
 constexpr uint32_t kByteMax = 255;
+/** The widest and tallest texture a file may name, and the flags a texture may carry. */
+constexpr uint32_t kMaxSide = 4096;
+constexpr uint32_t kAllFlags = kClampS | kClampT | kNearest;
 
 /** Appends a little endian 32 bit word. */
 void put_u32(std::vector<uint8_t> &out, uint32_t value) {
@@ -31,7 +35,60 @@ void put_texel(const uint8_t *color, uint8_t *out) {
     out[kAlphaChannel] = static_cast<uint8_t>(std::min(alpha, kByteMax));
 }
 
+/** Takes the next bytes of a file. */
+std::span<const uint8_t> take(std::span<const uint8_t> &rest, size_t count) {
+    if (count > rest.size()) {
+        throw std::runtime_error("albedo file ends early");
+    }
+    const auto taken = rest.first(count);
+    rest = rest.subspan(count);
+    return taken;
+}
+
+/** Takes a little endian 32 bit word. */
+uint32_t take_u32(std::span<const uint8_t> &rest) {
+    const auto bytes = take(rest, kWordBytes);
+    uint32_t value = 0;
+    for (uint32_t i = 0; i < kWordBytes; ++i) {
+        value |= uint32_t{bytes[i]} << (i * kByteBits);
+    }
+    return value;
+}
+
+/** Says whether a side is one the file may name. */
+bool sampled_side(uint32_t side) {
+    return std::has_single_bit(side) && side <= kMaxSide;
+}
+
 } // namespace
+
+std::vector<AlbedoTexture> read_albedo(std::span<const uint8_t> file) {
+    std::span<const uint8_t> rest = file;
+    const auto magic = take(rest, kMagic.size());
+    if (!std::equal(magic.begin(), magic.end(), kMagic.begin()) || take_u32(rest) != kVersion) {
+        throw std::runtime_error("no albedo file of this version");
+    }
+    std::vector<AlbedoTexture> textures;
+    for (uint32_t left = take_u32(rest); left > 0; --left) {
+        AlbedoTexture texture;
+        texture.material = take_u32(rest);
+        texture.flags = take_u32(rest);
+        texture.width = take_u32(rest);
+        texture.height = take_u32(rest);
+        const bool sized = sampled_side(texture.width) && sampled_side(texture.height);
+        if (!sized || (texture.flags & ~kAllFlags) != 0) {
+            throw std::runtime_error("albedo file holds a texture that cannot be sampled");
+        }
+        const auto texels =
+            take(rest, size_t{texture.width} * texture.height * qpm::kColorBytes);
+        texture.rgba.assign(texels.begin(), texels.end());
+        textures.push_back(std::move(texture));
+    }
+    if (!rest.empty()) {
+        throw std::runtime_error("albedo file holds more than its textures");
+    }
+    return textures;
+}
 
 AlbedoTexture decode_albedo(std::span<const uint8_t> data) {
     const qpm::Texture source = qpm::parse(data);

@@ -3,6 +3,7 @@
 #include "client/in_public.h"
 #include "r_gs_gpu.h"
 #include "r_lighting.h"
+#include "r_rooms.h"
 #include "r_public.h"
 #include "r_ui.h"
 #include "sys/sys_display_modes.h"
@@ -58,6 +59,7 @@ struct Session {
     uint64_t held_slot_ns{}; /**< The slot of its last extra present. */
     PadMemory pad;
     int wallpaper_fields{}; /**< The fields the backdrop stays without a new wallpaper. */
+    RoomPath rooms;         /**< The rooms drawn in place of the guest. */
 };
 
 /** A wallpaper page draws every few fields at most, so the backdrop outlasts a gap this long. */
@@ -466,6 +468,17 @@ OverlayView host_overlay_view(const Session &, sys::Size frame_size, sys::Size, 
 
 #endif
 
+/** Reads the files of the data folder that holds the lighting. */
+LightFiles light_files(const std::filesystem::path &folder) {
+    return [folder](const std::string &name) -> std::optional<std::string> {
+        std::string bytes;
+        if (sys::read_file(folder / name, bytes) != sys::Read::ok) {
+            return std::nullopt;
+        }
+        return bytes;
+    };
+}
+
 /** Holds a change of Lighting or Shadows against the lighting data of the level in play. */
 std::string apply_lighting(const Session &s, const TsOptions &next, const TsOptions &previous) {
     if (next.lighting_mode == previous.lighting_mode && next.shadows == previous.shadows) {
@@ -475,16 +488,9 @@ std::string apply_lighting(const Session &s, const TsOptions &next, const TsOpti
     if (!site) {
         return "Lighting is unavailable";
     }
-    const LightFiles files = [&site](const std::string &name) -> std::optional<std::string> {
-        std::string bytes;
-        if (sys::read_file(site->folder / name, bytes) != sys::Read::ok) {
-            return std::nullopt;
-        }
-        return bytes;
-    };
     return lighting_refusal({next.lighting_mode, next.shadows != 0},
-                            {previous.lighting_mode, previous.shadows != 0}, site->level, files,
-                            kGsDrawsLighting);
+                            {previous.lighting_mode, previous.shadows != 0}, site->level,
+                            light_files(site->folder), site->networked);
 }
 
 /** Mounts the memory cards a change asks for and returns the error text when a slot will not open.
@@ -683,6 +689,35 @@ void open_session(Session &s, Frame frame) {
     }
 }
 } // namespace
+
+bool rooms_take() {
+    Session &s = session();
+    const auto site = s.host.light_site ? s.host.light_site() : std::nullopt;
+    if (!s.store || !site || site->networked) {
+        return false;
+    }
+    const auto &options = s.store->effective();
+    std::string why;
+    const bool taken = s.rooms.take({options.lighting_mode, options.shadows != 0}, site->level,
+                                    light_files(site->folder), why);
+    if (!why.empty() && s.engine) {
+        s.engine->print(why + ". The game draws its own rooms.");
+    }
+    return taken;
+}
+
+void rooms_view(const float (&view_projection)[16], std::span<const RoomColor> colors) {
+    std::vector<RoomScale> rooms;
+    rooms.reserve(colors.size());
+    for (const RoomColor &color : colors) {
+        rooms.push_back({color.room, {color.scale[0], color.scale[1], color.scale[2]}});
+    }
+    session().rooms.view(view_projection, std::move(rooms));
+}
+
+uint64_t rooms_draw(uint32_t room, uint32_t pass) {
+    return session().rooms.draw(room, pass);
+}
 
 /** Installs the host callbacks. */
 void configure(Host callbacks) {

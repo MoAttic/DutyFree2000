@@ -10,6 +10,7 @@
 #include "df_elf.h"
 extern "C" {
 #include "g_math.h"
+#include "g_public.h"
 }
 #include "iop/audio_disc.h"
 #include "iop/cd.h"
@@ -332,7 +333,18 @@ static std::optional<dfs::renderer::LightSite> guest_light_site() {
     if (!options_supported()) {
         return std::nullopt;
     }
-    return dfs::renderer::LightSite{menu_read(menus[options_version()].level), g_data_folder};
+    return dfs::renderer::LightSite{menu_read(menus[options_version()].level), g_data_folder,
+                                    dfs::sim::networked()};
+}
+
+/** Gives the renderer the camera and the room colors of a view of the guest. */
+static void heard_room_view(const GameRoomShot &shot) {
+    std::vector<dfs::renderer::RoomColor> colors;
+    colors.reserve(shot.lights.size());
+    for (const GameRoomLight &light : shot.lights) {
+        colors.push_back({light.room, {light.scale[0], light.scale[1], light.scale[2]}});
+    }
+    dfs::renderer::rooms_view(shot.view_projection, colors);
 }
 
 /** Gives the guest its view. The view reaches guest memory, so in a match every machine keeps the
@@ -358,6 +370,7 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
                               mc_set_slots, [] { audio_host_open(); }, guest_options_page,
                               guest_in_gameplay, set_guest_view, dfs::sim::apply_bodies,
                               guest_light_site, game_take_menu_wallpaper});
+    game_set_room_hooks({dfs::renderer::rooms_take, heard_room_view, dfs::renderer::rooms_draw});
 #endif
 }
 

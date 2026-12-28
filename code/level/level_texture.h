@@ -33,6 +33,11 @@ struct AlbedoTexture {
  */
 AlbedoTexture decode_albedo(std::span<const uint8_t> qpm);
 
+/**
+ * The textures of an albedo file. Throws std::runtime_error when the bytes are no such file.
+ */
+std::vector<AlbedoTexture> read_albedo(std::span<const uint8_t> file);
+
 /** The bytes of an albedo file of these textures. */
 std::vector<uint8_t> encode_albedo(std::span<const AlbedoTexture> textures);
 

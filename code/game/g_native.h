@@ -435,6 +435,8 @@ struct Call {
     void makeInt();
     void bgGfx();
     void propGfxRoomPreproc();
+    void propGfxRoom();
+    void kickNativeDraw(uint64_t id);
     bool shotCamera(GameRoomShot &shot) const;
     void shotRooms(GameRoomShot &shot);
     void bgRoomGetLevel();

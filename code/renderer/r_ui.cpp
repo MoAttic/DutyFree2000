@@ -416,7 +416,7 @@ sys::OverlayFrame overlay_frame(std::span<const uint64_t> ids, sys::Size design)
 /** Builds the menu or counter overlay and releases the draws of two calls ago. */
 sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request) {
     // This call's draws live until the call after next, then the registry frees them.
-    release_draws_before(g_marks[0]);
+    release_draws_before(g_marks[0], DrawKind::Quads);
     g_marks[0] = g_marks[1];
     g_marks[1] = next_draw_id();
     NativeQuadSink sink(request.size);

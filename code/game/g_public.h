@@ -103,6 +103,10 @@ struct GameRoomHooks {
     bool (*takes_rooms)() = nullptr;
     /** Hears each view whose rooms the host takes, before the guest draws it. */
     void (*view)(const GameRoomShot &shot) = nullptr;
+    /** Names the native draw of one pass of a room of the view last heard, zero for none. The guest
+     *  draw list gets a packet that names it where the guest would draw the room, so it lands in
+     *  the same target with the same scissor. Pass 0 is opaque and pass 1 translucent. */
+    uint64_t (*room)(uint32_t room, uint32_t pass) = nullptr;
 };
 /** Installs the room hooks, or takes them away with empty ones. */
 void game_set_room_hooks(const GameRoomHooks &hooks);

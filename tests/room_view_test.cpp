@@ -7,6 +7,8 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <optional>
+#include <utility>
 #include <vector>
 
 // The guest function table the promoted dispatch is built against. No guest code runs here.
@@ -20,14 +22,15 @@ namespace {
 struct Edition {
     const char *name;
     uint32_t gfx, preproc, viewbg, currentplayer, level, rooms, roomdata, roomlights;
+    uint32_t room, gfxtag, curbufat, dballoc;
 };
 constexpr Edition kEditions[] = {
     {"us-2.0", 0x00256830, 0x0026FD40, 0x003AE4A4, 0x003AFA24, 0x003AE760, 0x003AEA54, 0x00357330,
-     0x003AFB1C},
+     0x003AFB1C, 0x0026FE08, 0x003ADB90, 0x003AFE14, 0x003AE280},
     {"us-1.1", 0x00253D40, 0x0026CE20, 0x003A250C, 0x003A40A4, 0x003A2A30, 0x003A30C0, 0x0034C140,
-     0x003A4238},
+     0x003A4238, 0x0026CEE0, 0x003A22A8, 0x003A4514, 0x003A22F4},
     {"eu", 0x00256B60, 0x00270070, 0x003C86F4, 0x003C9C8C, 0x003C89B0, 0x003C8CBC, 0x003576C0,
-     0x003C9D84},
+     0x003C9D84, 0x00270138, 0x003C6710, 0x003CA014, 0x003C84D4},
 };
 /** The faked records: a player, its two matrices, the room views and the room lights. */
 constexpr uint32_t kPlayer = 0x00700000, kProjection = 0x00701000, kCombined = 0x00701100,
@@ -36,6 +39,8 @@ constexpr uint32_t kPlayerProjection = 0x6E0, kPlayerCombined = 0x6E8;
 constexpr uint32_t kRoomViewBytes = 20, kRoomLightBytes = 28, kRoomLightCur = 24;
 constexpr uint32_t kLevel = 7, kRooms = 5, kPlayerIndex = 1;
 constexpr float kNear = 0.5f, kFar = 200.0f;
+/** Where the draw list of the faked guest takes its tags and its packets. */
+constexpr uint32_t kTags = 0x00710000, kPackets = 0x00711000, kPacketBytes = 48;
 
 /** The one guest memory of this test. A second one would not fit the CPU budget. */
 std::vector<uint8_t> g_ram(PS2_RAM_SIZE);
@@ -44,6 +49,10 @@ bool g_takes;
 /** What viewbg held while each guest body ran, and the views the host heard. */
 std::vector<uint32_t> g_body_saw;
 std::vector<GameRoomShot> g_shots;
+/** The room and pass the next guest body draws as bgGfx does, and the rooms the host was asked
+ *  for. */
+std::optional<std::pair<uint32_t, uint32_t>> g_draws_room;
+std::vector<std::pair<uint32_t, uint32_t>> g_asked;
 
 void put(uint32_t address, uint32_t value) {
     std::memcpy(g_ram.data() + address, &value, sizeof value);
@@ -55,15 +64,20 @@ uint32_t get(uint32_t address) {
     return value;
 }
 
+void call(uint32_t address, uint32_t first = 0, uint32_t second = 0) {
+    static PS2Runtime runtime{shim_imports()};
+    R5900Context ctx{};
+    ctx.r[4] = _mm_cvtsi32_si128(static_cast<int>(first));
+    ctx.r[5] = _mm_cvtsi32_si128(static_cast<int>(second));
+    game_promote_lookup(address)(g_ram.data(), &ctx, &runtime);
+}
+
 void guest_body(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     g_body_saw.push_back(get(g_edition->viewbg));
     ctx->pc = getRegU32(ctx, 31);
-}
-
-void call(uint32_t address) {
-    static PS2Runtime runtime{shim_imports()};
-    R5900Context ctx{};
-    game_promote_lookup(address)(g_ram.data(), &ctx, &runtime);
+    if (const auto draws = std::exchange(g_draws_room, std::nullopt)) {
+        call(g_edition->room, draws->first, draws->second);
+    }
 }
 
 /** Builds one view of a level as the guest holds it just before it draws it. */
@@ -182,6 +196,46 @@ void views_without_a_camera_tell_nothing() {
     tick();
     assert(g_shots.empty());
 }
+uint64_t names_room(uint32_t room, uint32_t pass) {
+    g_asked.push_back({room, pass});
+    return room == 1 ? 0x100000002ull : 0;
+}
+
+/** Runs one tick in which the guest draws one pass of one room. */
+void tick_drawing(uint32_t room, uint32_t pass) {
+    g_asked.clear();
+    put(g_edition->gfxtag, kTags);
+    put(g_edition->curbufat, kPackets);
+    put(g_edition->dballoc, 0);
+    call(g_edition->preproc);
+    g_draws_room = {room, pass};
+    call(g_edition->gfx);
+}
+
+/** A room the host names gets a packet in the draw list, of the shape dlLabel appends. */
+void the_host_room_goes_into_the_draw_list() {
+    game_set_room_hooks({takes, heard, names_room});
+    g_takes = true;
+    tick_drawing(1, 1);
+    assert((g_asked == std::vector<std::pair<uint32_t, uint32_t>>{{1, 1}}));
+    assert(get(g_edition->curbufat) == kPackets + kPacketBytes);
+    assert(get(g_edition->dballoc) == kPacketBytes);
+    assert(get(g_edition->gfxtag) == kTags + 16);
+    assert(get(kTags) == (3u | 0x30u << 24) && get(kTags + 4) == kPackets);
+    const uint32_t expected[] = {0x6c028000, 0x8001,     0x10000000, 0xE, 0, 2, 1, 0x7e, 0,
+                                 0x140007fc, 0x11000000, 0};
+    assert(std::memcmp(g_ram.data() + kPackets, expected, sizeof expected) == 0);
+    // A room the host draws nothing of, and the prop lists past the rooms of the level, add none.
+    tick_drawing(2, 0);
+    assert(g_asked.size() == 1 && get(g_edition->gfxtag) == kTags);
+    tick_drawing(209, 0);
+    assert(g_asked.empty() && get(g_edition->curbufat) == kPackets);
+    // Outside a view the host heard, the guest draws its props and nothing is named.
+    g_takes = false;
+    tick_drawing(1, 0);
+    assert(g_asked.empty() && get(g_edition->gfxtag) == kTags);
+    g_takes = true;
+}
 } // namespace
 
 static int test_main() {
@@ -194,6 +248,8 @@ static int test_main() {
             guest_draws_its_rooms();
         }
         host_takes_the_rooms();
+        the_host_room_goes_into_the_draw_list();
+        game_set_room_hooks({takes, heard});
     }
     views_without_a_camera_tell_nothing();
     game_set_room_hooks({});

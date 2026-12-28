@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -40,6 +41,13 @@ struct MaterialDef {
     Wrap wrap = Wrap::Clamp;
     bool depth_test = false;
     bool depth_write = false;
+    /** How v is sampled outside its edges. Empty takes wrap. */
+    std::optional<Wrap> wrap_v{};
+    /** A second texture that multiplies the color, read at u2 and v2. kNoTexture for none. It is
+     *  sampled linearly and clamped. */
+    TextureHandle lightmap = kNoTexture;
+    /** Drops the texels of no alpha in an opaque draw, as a fence or a grate has them. */
+    bool cutout = false;
     /** Compares every field. */
     bool operator==(const MaterialDef &) const = default;
 };
@@ -73,14 +81,16 @@ struct Quad {
     float color[sys::kColorChannels] = {1, 1, 1, 1};
 };
 
-/** A world vertex: position, texture coordinate in 0 to 1 of the material's texture, and color. */
+/** A world vertex: position, texture coordinate in 0 to 1 of the material's texture, color and the
+ *  coordinate in 0 to 1 of its lightmap. */
 struct Vertex {
     float x = 0, y = 0, z = 0;
     float u = 0, v = 0;
     float r = 1, g = 1, b = 1, a = 1;
+    float u2 = 0, v2 = 0;
 };
-/** How many floats one world vertex holds: position, texture coordinate and color. */
-inline constexpr size_t kVertexFloats = 9;
+/** How many floats one world vertex holds: position, texture coordinates and color. */
+inline constexpr size_t kVertexFloats = 11;
 static_assert(sizeof(Vertex) == kVertexFloats * sizeof(float), "Vertex is compared as bytes");
 
 /** Names a registered mesh. */
@@ -110,6 +120,12 @@ using Rgb = std::array<float, kRgbFloats>;
 /** Which faces are dropped. Front faces wind counter clockwise in clip space seen with y up. */
 enum class Cull : uint8_t { None, Back, Front };
 
+/** The depth a guest gives a point: z = near_z - span * (clip z / clip w), in units of its depth
+ *  buffer. */
+struct GuestDepth {
+    float near_z, span;
+};
+
 /** One mesh draw. Matrices are 16 floats, row major, for row vectors: clip = [x y z 1] * model *
  *  view_projection, the layout `sys::view_from_pose` writes. Clip depth runs 0 at the near plane to
  *  w at the far plane. The draw uses the material's texture, blend and depth flags. Depth is tested
@@ -124,19 +140,22 @@ struct MeshDraw {
      *  keeps those. They live as long as the draw, so a color that changes every frame registers no
      *  mesh. */
     std::vector<Rgb> colors;
+    /** Stores the depth the guest would, so native and guest geometry hide each other. Empty stores
+     *  the depth of the clip space. */
+    std::optional<GuestDepth> guest_depth{};
 };
 
 /** What a submitted draw holds. */
 enum class DrawKind : uint8_t { Quads, Mesh };
 
-/** One submitted draw: its id, material and either its quads or its mesh draw. */
+/** One submitted draw: its id and either its quads with their material or its mesh draws. */
 struct NativeDraw {
     uint64_t id = 0;
     DrawKind kind = DrawKind::Quads;
     MaterialHandle material = kNoMaterial;
     float ref_width = 0, ref_height = 0;
     std::vector<Quad> quads;
-    MeshDraw mesh; // set when kind is Mesh
+    std::vector<MeshDraw> meshes; // set when kind is Mesh, drawn in order
 };
 
 /** Copies the quads into an owned draw and returns its id, which grows by one per draw and is never
@@ -147,13 +166,17 @@ uint64_t submit_quads(std::span<const Quad> quads, MaterialHandle material, floa
  *  release_draws_before frees both. Returns 0 for an unregistered mesh or material, or colors that
  *  are not one for each vertex. */
 uint64_t submit_mesh(const MeshDraw &draw);
+/** Records mesh draws that one id stands for. Returns 0 for none, or when submit_mesh would refuse
+ *  one of them, and records nothing then. */
+uint64_t submit_meshes(std::vector<MeshDraw> draws);
 /** Looks up a kept draw by id, null for a released or unknown id. */
 const NativeDraw *draw(uint64_t id);
 /** Reads the id the next draw will take. A caller keeps it as a mark and releases older draws a
  *  frame or two later. */
 uint64_t next_draw_id();
-/** Frees every draw with an id below mark. A replay that names a released id draws nothing. */
-void release_draws_before(uint64_t mark);
+/** Frees every draw of a kind with an id below mark. A replay that names a released id draws
+ *  nothing. The two kinds live by different clocks, so one never frees the other. */
+void release_draws_before(uint64_t mark, DrawKind kind);
 /** Counts the draws still kept. */
 size_t draw_count();
 } // namespace dfs::renderer

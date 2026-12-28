@@ -32,8 +32,12 @@ Play use cases that span several parts of the program. They are checked by hand 
 
 This needs your own disc and a window, so no test runs it.
 
-- Choosing Baked or Dynamic keeps Authentic, leaves the picture unchanged and says why on the help line.
-- Turning Shadows on over Authentic is refused the same way.
+- In a level with its light scene, textures and bake, Baked draws the rooms with their textures times the lightmap, and Dynamic lights them at their corners.
+- Room edges meet the props, decals and glass of the guest with no gap, mirror image or flicker, at every Render Scale and in split screen.
+- In a level that lacks a file, and in the main menu, the choice keeps Authentic and says why on the help line.
+- A level without the files that is entered with Baked or Dynamic on draws its own rooms and says why once in the console.
+- Turning Shadows on is refused, since no character shadow is drawn yet.
+- The picture has no fog on the host's rooms.
 
 ## Light scenes of the levels
 

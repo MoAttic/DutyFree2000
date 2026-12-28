@@ -213,7 +213,7 @@ void replay() {
     CHECK(gs_native_draws == again + 2 && gs_gpu_counters().native_draws == 2);
     CHECK(second.size() == first.size());
     // A released id reaches the bridge and draws nothing, so the two guest sprites stay.
-    release_draws_before(next_draw_id());
+    release_draws_before(next_draw_id(), DrawKind::Quads);
     target();
     play(steps);
     const std::vector<Drawn> released = finish();

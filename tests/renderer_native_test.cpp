@@ -61,9 +61,9 @@ static int test_main() {
     assert(submit_quads({}, m, 320, 240) == 0 && submit_quads(quads, 777777, 320, 240) == 0);
     assert(submit_quads(quads, m, 0, 240) == 0);
     assert(draw_count() == 2);
-    release_draws_before(d2);
+    release_draws_before(d2, DrawKind::Quads);
     assert(!draw(d1) && draw(d2) && draw_count() == 1);
-    release_draws_before(next_draw_id());
+    release_draws_before(next_draw_id(), DrawKind::Quads);
     assert(draw_count() == 0 && !draw(d2));
     const uint64_t later = submit_quads(quads, m, 320, 240);
     assert(later > d2 && draw(later));
@@ -93,7 +93,7 @@ static int test_main() {
         assert(passes[0].as.pass.color == shown.target);
         assert(fake.size_of(shown.target).width == 320 && fake.size_of(shown.target).height == 240);
         // A released id records nothing.
-        release_draws_before(next_draw_id());
+        release_draws_before(next_draw_id(), DrawKind::Quads);
         gs_gpu_native_draw(later, screen, GsPixelState{});
         assert(gs_gpu_counters().native_draws == 1);
         gs_gpu_reset();
@@ -132,7 +132,7 @@ static void no_fixed_counts() {
     for (int i = 0; i < 10000; ++i)
         assert(submit_quads(quads, m, 320, 240));
     assert(draw_count() == 10001);
-    release_draws_before(oldest + 1);
+    release_draws_before(oldest + 1, DrawKind::Quads);
     assert(!draw(oldest) && draw_count() == 10000);
     registry_clear();
 }

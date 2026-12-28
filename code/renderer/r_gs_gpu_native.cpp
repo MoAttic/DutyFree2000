@@ -40,6 +40,7 @@ constexpr int kNearPlane = 0, kWPlane = 1;
 struct VertexSpec {
     float x, y, z, w, s, t;
     const float *color;
+    float u2, v2;
 };
 
 /** Picks the units of a draw. */
@@ -64,13 +65,15 @@ MoTechGpuVertex make_vertex(const VertexSpec &spec, const Units &units) {
     v.g = spec.color[1] * units.rgb;
     v.b = spec.color[2] * units.rgb;
     v.a = spec.color[kLast] * units.alpha;
+    v.u2 = spec.u2;
+    v.v2 = spec.v2;
     return v;
 }
 
 /** Builds the pipeline a material and a target give a native draw. */
-MoTechGpuPipeline native_pipeline(const MaterialDef &material, const GsTarget &gt,
-                                  sys::Rect scissor, const MoTechGpuSampler *sampler,
-                                  MoTechGpuSpace space) {
+MoTechGpuPipeline native_pipeline(const NativeJob &job, sys::Rect scissor, MoTechGpuSpace space) {
+    const MaterialDef &material = job.material;
+    const GsTarget &gt = job.target;
     MoTechGpuPipeline p = base_pipeline(space, scissor);
     Unsupported ignored;
     p.color_mask = color_mask(gt, ignored);
@@ -83,15 +86,22 @@ MoTechGpuPipeline native_pipeline(const MaterialDef &material, const GsTarget &g
         p.alpha_test = 1;
         p.alpha_compare = MOTECH_GPU_COMPARE_GREATER;
         p.color_mask &= ~kMaskAlpha;
+    } else if (material.cutout) {
+        p.alpha_test = 1;
+        p.alpha_compare = MOTECH_GPU_COMPARE_GREATER;
     }
     if (space == MOTECH_GPU_SPACE_CLIP && material.depth_test) {
         p.depth_test = 1;
         p.depth_compare = MOTECH_GPU_COMPARE_GREATER_EQUAL;
     }
     p.depth_write = material.depth_write && !gt.zmsk;
-    if (sampler) {
+    if (job.samplers.texture) {
         p.textured = 1;
-        p.sampler = *sampler;
+        p.sampler = *job.samplers.texture;
+    }
+    if (job.samplers.lightmap) {
+        p.lightmapped = 1;
+        p.lightmap = *job.samplers.lightmap;
     }
     return p;
 }
@@ -113,6 +123,7 @@ void multiply(const float *a, const float *b, float *out) {
 struct ClipVertex {
     float p[kDim];
     float u, v, color[kDim];
+    float u2, v2;
 };
 
 /** Moves a vertex into clip space. */
@@ -127,6 +138,8 @@ ClipVertex to_clip(const float *m, const Vertex &v) {
     c.color[1] = v.g;
     c.color[2] = v.b;
     c.color[kLast] = v.a;
+    c.u2 = v.u2;
+    c.v2 = v.v2;
     return c;
 }
 
@@ -139,6 +152,8 @@ ClipVertex mix_clip(const ClipVertex &a, const ClipVertex &b, float t) {
     }
     c.u = a.u + (b.u - a.u) * t;
     c.v = a.v + (b.v - a.v) * t;
+    c.u2 = a.u2 + (b.u2 - a.u2) * t;
+    c.v2 = a.v2 + (b.v2 - a.v2) * t;
     return c;
 }
 
@@ -185,10 +200,28 @@ SpanMap span_map(const GsTarget &gt, float target_w, float target_h) {
             1.0f - (2.0f * float(gt.sy0) + span_h) / target_h};
 }
 
-/** How a clipped polygon becomes triangles: the culling, the span map and the color units. */
+/** How clip depth becomes the stored depth: z = w_share * w + z_share * z. The identity keeps the
+ *  depth of the clip space. */
+struct DepthMap {
+    float w_share = 0, z_share = 1;
+};
+
+/** The map that stores what the guest stores for the same point, in a depth buffer of a format. The
+ *  device stores 1 - z / w. */
+DepthMap depth_map(const std::optional<GuestDepth> &guest, int zpsm) {
+    if (!guest) {
+        return {};
+    }
+    const float largest = float(depth_max(zpsm));
+    return {1.0f - guest->near_z / largest, guest->span / largest};
+}
+
+/** How a clipped polygon becomes triangles: the culling, the span map, the depth map and the color
+ *  units. */
 struct PolygonFrame {
     Cull cull;
     SpanMap map;
+    DepthMap depth;
     Units units;
 };
 
@@ -209,11 +242,14 @@ void emit_polygon(const ClipVertex *poly, int n, const PolygonFrame &frame,
         for (const ClipVertex *c : tri) {
             const VertexSpec spec{map.ax * c->p[0] + map.bx * c->p[kLast],
                                   map.ay * c->p[1] + map.by * c->p[kLast],
-                                  c->p[2],
+                                  frame.depth.w_share * c->p[kLast] +
+                                      frame.depth.z_share * c->p[2],
                                   c->p[kLast],
                                   c->u,
                                   c->v,
-                                  c->color};
+                                  c->color,
+                                  c->u2,
+                                  c->v2};
             out.push_back(make_vertex(spec, frame.units));
         }
     }
@@ -254,7 +290,8 @@ void append_quad(const Quad &q, const QuadFrame &f, std::vector<MoTechGpuVertex>
     const float iw = tex ? 1.0f / float(tex->width) : 0.0f;
     const float ih = tex ? 1.0f / float(tex->height) : 0.0f;
     auto at = [&](float x, float y, float u, float v) {
-        const VertexSpec spec{x * f.scale, y * f.scale, 1.0f, 1.0f, u * iw, v * ih, q.color};
+        const VertexSpec spec{x * f.scale, y * f.scale, 1.0f,    1.0f, u * iw,
+                              v * ih,      q.color,     0.0f,    0.0f};
         return make_vertex(spec, f.units);
     };
     const MoTechGpuVertex tl = at(lo_x, lo_y, u0, v0), tr = at(hi_x, lo_y, u1, v0);
@@ -264,48 +301,55 @@ void append_quad(const Quad &q, const QuadFrame &f, std::vector<MoTechGpuVertex>
 } // namespace
 
 /** Records the quads of a native draw as triangles in target space. */
-void Bridge::native_quads(TargetRec &rec, const NativeJob &job) {
+void Bridge::native_quads(TargetRec &rec, const NativeJob &job, const NativeDraw &nd) {
     const GsTarget &gt = job.target;
     const MaterialDef &material = job.material;
-    const MoTechGpuSampler *sampler = job.sampler;
-    const Texture *tex = sampler ? texture(material.texture) : nullptr;
-    const QuadFrame frame{job.draw, gt, tex, scale_.factor(),
+    const Texture *tex = job.samplers.texture ? texture(material.texture) : nullptr;
+    const QuadFrame frame{nd, gt, tex, scale_.factor(),
                           units_for(tex != nullptr, material.blend)};
     vertices_.clear();
-    vertices_.reserve(job.draw.quads.size() * kQuadVertices);
-    for (const Quad &q : job.draw.quads) {
+    vertices_.reserve(nd.quads.size() * kQuadVertices);
+    for (const Quad &q : nd.quads) {
         append_quad(q, frame, vertices_);
     }
     if (vertices_.empty()) {
         return;
     }
     const MoTechGpuPipeline pipeline =
-        native_pipeline(material, gt, scissor_rect(gt, scale_), sampler, MOTECH_GPU_SPACE_TARGET);
+        native_pipeline(job, scissor_rect(gt, scale_), MOTECH_GPU_SPACE_TARGET);
     begin_pass(rec);
     const uint32_t first = add_vertices(vertices_);
     add_draw(pipeline, first, uint32_t(vertices_.size()));
 }
 
-/** Records a native mesh in clip space, clipped at the near plane and culled by the material. */
-void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &geometry) {
+/** Records a native mesh in clip space, clipped at the near plane and culled by the material. It is
+ *  a world draw, so the 2D draws over it are placed as over one of the guest, and the depth it
+ *  writes is the depth the guest reads. */
+void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const MeshDraw &md,
+                         const Mesh &geometry) {
     const GsTarget &gt = job.target;
     const MaterialDef &material = job.material;
-    const MoTechGpuSampler *sampler = job.sampler;
-    const NativeDraw &nd = job.draw;
     float matrix[kMatrixCells];
-    multiply(nd.mesh.model, nd.mesh.view_projection, matrix);
-    const PolygonFrame frame{
-        nd.mesh.cull, span_map(gt, float(rec.key.width) * float(kPixelsPerFbw), float(rec.rows)),
-        units_for(sampler != nullptr, material.blend)};
+    multiply(md.model, md.view_projection, matrix);
+    const float target_h = float(rec.rows);
+    SpanMap map = span_map(gt, float(rec.key.width) * float(kPixelsPerFbw), target_h);
+    // The guest draws the other field half a row higher. Where its draws are moved back down to
+    // share rows, a native draw already lands there.
+    const bool lifted = fields_ && scale_.above(kWovenScale);
+    if (gt.half_row && !lifted) {
+        map.by += 1.0f / target_h;
+    }
+    const PolygonFrame frame{md.cull, map, depth_map(md.guest_depth, gt.zpsm),
+                             units_for(job.samplers.texture.has_value(), material.blend)};
     const size_t count =
         geometry.indices.empty() ? geometry.vertices.size() : geometry.indices.size();
     auto vertex = [&](size_t i) {
         const size_t at = geometry.indices.empty() ? i : geometry.indices[i];
         Vertex v = geometry.vertices[at];
-        if (!nd.mesh.colors.empty()) {
-            v.r = nd.mesh.colors[at][0];
-            v.g = nd.mesh.colors[at][1];
-            v.b = nd.mesh.colors[at][2];
+        if (!md.colors.empty()) {
+            v.r = md.colors[at][0];
+            v.g = md.colors[at][1];
+            v.b = md.colors[at][2];
         }
         return v;
     };
@@ -326,20 +370,51 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const Mesh &geome
         return;
     }
     const MoTechGpuPipeline pipeline =
-        native_pipeline(material, gt, scissor_rect(gt, scale_), sampler, MOTECH_GPU_SPACE_CLIP);
+        native_pipeline(job, scissor_rect(gt, scale_), MOTECH_GPU_SPACE_CLIP);
     begin_pass(rec);
     const uint32_t first = add_vertices(vertices_);
     add_draw(pipeline, first, uint32_t(vertices_.size()));
+    rec.world_until = field_ + kWorldFields;
+    if (pipeline.depth_test || pipeline.depth_write) {
+        rec.depth_base = gt.zbp;
+        rec.depth_psm = gt.zpsm;
+        if (pipeline.depth_write) {
+            rec.depth_tick = ++depth_clock_;
+        }
+    }
+}
+
+/** Uploads the textures of a material and names how each is sampled. */
+NativeSamplers Bridge::samplers_of(const MaterialDef &material) {
+    const auto sampled = [this](TextureHandle handle, bool linear) {
+        std::array<TextureHandle, kMaxLevels> levels;
+        levels.fill(kNoTexture);
+        levels[0] = handle;
+        MoTechGpuSampler sampler = base_sampler(texture_of(levels, 1).name);
+        sampler.linear = linear;
+        return sampler;
+    };
+    const auto wrap_of = [](Wrap wrap) {
+        return wrap == Wrap::Repeat ? MOTECH_GPU_WRAP_REPEAT : MOTECH_GPU_WRAP_CLAMP;
+    };
+    NativeSamplers out;
+    if (material.texture != kNoTexture) {
+        out.texture = sampled(material.texture, material.filter == Filter::Linear);
+        out.texture->wrap_u = wrap_of(material.wrap);
+        out.texture->wrap_v = wrap_of(material.wrap_v.value_or(material.wrap));
+    }
+    if (material.lightmap != kNoTexture) {
+        out.lightmap = sampled(material.lightmap, true);
+        out.lightmap->wrap_u = out.lightmap->wrap_v = MOTECH_GPU_WRAP_CLAMP;
+        out.lightmap->alpha_from_texture = 0;
+    }
+    return out;
 }
 
 /** Records the draw of a registered id into the current target. A released id draws nothing. */
 void Bridge::native(uint64_t id, const GsTarget &gt) {
     const NativeDraw *nd = renderer::draw(id);
-    const MaterialDef *material = nd ? renderer::material(nd->material) : nullptr;
-    const bool is_mesh = nd && nd->kind == DrawKind::Mesh;
-    const Mesh *geometry = is_mesh ? renderer::mesh(nd->mesh.mesh) : nullptr;
-    const bool meshless = is_mesh && !geometry;
-    if (!nd || !material || meshless) {
+    if (!nd) {
         return;
     }
     sync();
@@ -350,23 +425,20 @@ void Bridge::native(uint64_t id, const GsTarget &gt) {
     }
     ++counters.native_draws;
     ++rec.version;
-    MoTechGpuSampler sampler{};
-    const MoTechGpuSampler *use = nullptr;
-    if (material->texture != kNoTexture) {
-        std::array<TextureHandle, kMaxLevels> levels;
-        levels.fill(kNoTexture);
-        levels[0] = material->texture;
-        sampler = base_sampler(texture_of(levels, 1).name);
-        sampler.linear = material->filter == Filter::Linear;
-        sampler.wrap_u = sampler.wrap_v =
-            material->wrap == Wrap::Repeat ? MOTECH_GPU_WRAP_REPEAT : MOTECH_GPU_WRAP_CLAMP;
-        use = &sampler;
+    if (nd->kind == DrawKind::Quads) {
+        if (const MaterialDef *material = renderer::material(nd->material)) {
+            const NativeSamplers samplers = samplers_of(*material);
+            native_quads(rec, {gt, *material, samplers}, *nd);
+        }
+        return;
     }
-    const NativeJob job{gt, *nd, *material, use};
-    if (is_mesh) {
-        native_mesh(rec, job, *geometry);
-    } else {
-        native_quads(rec, job);
+    for (const MeshDraw &md : nd->meshes) {
+        const MaterialDef *material = renderer::material(md.material);
+        const Mesh *geometry = renderer::mesh(md.mesh);
+        if (material && geometry) {
+            const NativeSamplers samplers = samplers_of(*material);
+            native_mesh(rec, {gt, *material, samplers}, md, *geometry);
+        }
     }
 }
 } // namespace dfs::renderer::bridge
