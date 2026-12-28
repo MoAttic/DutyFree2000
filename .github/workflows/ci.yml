@@ -61,15 +61,24 @@ jobs:
             ccache-test-${{ matrix.preset }}-
       - name: Install dependencies
         run: ci/deps.sh build llvm
-      # The names of failed tests become annotations, which the run page shows without the job log.
+      # Each failed test becomes an annotation with its output, which the run page shows without the job log.
       - name: Gate (${{ matrix.preset }})
         shell: bash
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/gate.log"
           if ! ci/ci.sh "${{ matrix.preset }}" 2>&1 | tee "$log"; then
-            sed -n '/tests FAILED:/,/Errors while running/p' "$log" | grep -E '^[[:space:]]*[0-9]+ - ' |
-              head -n 9 | sed 's/^[[:space:]]*/::error::failed test /' || true
+            awk '
+              function flush() { if (message != "") print message; message = "" }
+              /Test +#[0-9]+:/ {
+                flush()
+                if ($0 !~ / Passed | Skipped /) { message = "::error::" $0; lines = 0 }
+                next
+              }
+              /Start +[0-9]+:|tests passed|^$/ { flush(); next }
+              message != "" && lines < 8 { message = message "%0A" $0; lines++ }
+              END { flush() }
+            ' "$log" | head -n 9 || true
             exit 1
           fi
 
