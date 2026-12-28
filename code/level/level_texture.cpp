@@ -17,6 +17,7 @@ constexpr uint32_t kAlphaChannel = 3;
 constexpr uint32_t kOpaqueAlpha = 128;
 constexpr uint32_t kByteMax = 255;
 
+/** Appends a little endian 32 bit word. */
 void put_u32(std::vector<uint8_t> &out, uint32_t value) {
     for (uint32_t i = 0; i < kWordBytes; ++i) {
         out.push_back(static_cast<uint8_t>(value >> (i * kByteBits)));
