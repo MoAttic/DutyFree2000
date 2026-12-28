@@ -144,6 +144,8 @@ struct Host {
     /** Says where the lighting of the level in play is. Nothing when the program cannot tell, and
      *  then Lighting stays Authentic. */
     std::optional<LightSite> (*light_site)() = nullptr;
+    /** Says whether the guest drew a menu wallpaper since the last call. */
+    bool (*menu_wallpaper)() = nullptr;
 };
 /** Installs the host callbacks. Call before the first present. */
 void configure(Host host);

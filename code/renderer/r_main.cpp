@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "sys/sys_backdrop.h"
 #include "client/in_public.h"
 #include "r_gs_gpu.h"
 #include "r_lighting.h"
@@ -56,7 +57,12 @@ struct Session {
     uint64_t held_at_ns{};   /**< When the held frame was shown. */
     uint64_t held_slot_ns{}; /**< The slot of its last extra present. */
     PadMemory pad;
+    int wallpaper_fields{}; /**< The fields the backdrop stays without a new wallpaper. */
 };
+
+/** A wallpaper page draws every few fields at most, so the backdrop outlasts a gap this long. */
+constexpr int kWallpaperHoldFields = 6;
+constexpr uint64_t kNsPerMs = 1000000ULL;
 
 /** The one session of the process. */
 Session &session() {
@@ -336,7 +342,7 @@ void host_pump_input(Session &s, OptionsContext context) {
     if (!s.engine) {
         throw std::logic_error("The input opened without an engine");
     }
-    ui::pump(context, [&s] { s.engine->pump_input(); });
+    ui::pump(context, in_gameplay(s), [&s] { s.engine->pump_input(); });
 }
 
 /** Starts a menu session with nothing to reset. */
@@ -565,6 +571,15 @@ sys::NativeInput show(const sys::GpuDisplay &display, const sys::Presentation &p
     return input;
 }
 
+/** The mist the screen needs: under the options of the main menu, or behind a wallpaper page. */
+sys::Backdrop backdrop_for(const Session &s, const OptionsMenu *shown, bool gameplay) {
+    if (shown) {
+        return shown->context() == OptionsContext::Main ? sys::Backdrop::Alone
+                                                        : sys::Backdrop::None;
+    }
+    return s.wallpaper_fields > 0 && !gameplay ? sys::Backdrop::Behind : sys::Backdrop::None;
+}
+
 /** Draws one frame through the presenter with the overlay the screen needs, and returns what the
  *  host reported. */
 sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::Size size,
@@ -575,7 +590,10 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     gs_gpu_set_scale(target_scale(options, output, display.rows));
     const bool draw_menu = menu && menu->visible();
     const bool gameplay = in_gameplay(s);
-    const auto placement = presentation(options);
+    auto placement = presentation(options);
+    placement.backdrop = backdrop_for(s, draw_menu ? menu : nullptr, gameplay);
+    placement.backdrop_ms =
+        static_cast<uint32_t>(sys::monotonic_ns() / kNsPerMs % sys::kMistLoopMs);
     // The display stays on the GPU and brightness is a shader factor. A menu or counter rides
     // along as native quads, which the presenter draws over the placed display, so no pixel is
     // composed on the CPU.
@@ -688,6 +706,11 @@ void present(Frame frame) {
     Session &s = session();
     if (!host_display_open(s)) {
         open_session(s, frame);
+    }
+    if (s.host.menu_wallpaper && s.host.menu_wallpaper()) {
+        s.wallpaper_fields = kWallpaperHoldFields;
+    } else if (s.wallpaper_fields > 0) {
+        --s.wallpaper_fields;
     }
     const auto current = menu_context(s);
     auto back = s.menu && s.host.options_page ? s.host.options_page(current) : ReturnToParent{};

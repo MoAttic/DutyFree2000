@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+#include "g_public.h"
 #include "iop/iop_call.h"
 #include "native_vectors.h"
 #include "shim.h"
@@ -29,6 +30,7 @@ constexpr uint32_t inflate_fixed[] = {0x0021B4E0, 0x0021A9D0, 0x0021B4D8};
 constexpr uint32_t inflate_dynamic[] = {0x0021B660, 0x0021AB50, 0x0021B658};
 constexpr uint32_t FlushOut[] = {0x0021BE88, 0x0021B378, 0x0021BE80};
 constexpr uint32_t gvSetValue[] = {0x0022C308, 0x0022B4A0, 0x0022C628};
+constexpr uint32_t frontfxBgGfx[] = {0x0022BD10, 0x0022AEE0, 0x0022C030};
 constexpr uint32_t frontGetPageSize[] = {0x0022C3B0, 0x0022B548, 0x0022C6D0};
 constexpr uint32_t frontGetBox[] = {0x0022C470, 0x0022B608, 0x0022C790};
 constexpr uint32_t frontPageSet[] = {0x0022CEB0, 0x0022C048, 0x0022D1D0};
@@ -227,6 +229,9 @@ struct MemoryWindows : NativeVectors {
         word(boxes, 3 | (5 << 16));
         word(boxes + 4, 8 | (10 << 16));
         word(boxes + 32, 31);
+        assert(!game_take_menu_wallpaper());
+        run(frontfxBgGfx, None, {});
+        assert(game_take_menu_wallpaper() && !game_take_menu_wallpaper());
         run(frontGetPageSize, None, {page, page + 32});
         assert(word_at(page + 40) == 11 && word_at(page + 44) == 15);
         assert(run(frontGetBox, Integer, {page, 31}) == boxes + 24);

@@ -11,6 +11,9 @@ extern "C" {
 
 struct R5900Context;
 
+/** Says whether the front end asked for its wallpaper since the last call, and forgets it. */
+bool game_take_menu_wallpaper();
+
 struct IopCall;
 
 /** The host services the game calls. Addresses in a SIF call are guest addresses, including the

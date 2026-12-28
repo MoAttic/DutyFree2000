@@ -423,6 +423,7 @@ struct Call {
     void frontGet();
     void gvDispIndex();
     void frontRestart();
+    void frontfxBgGfx();
     void splitMessageClear();
     void mmDialogsSetCurLightCol();
     void mmDialogsGetCurLightColRGB();

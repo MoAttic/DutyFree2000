@@ -24,8 +24,6 @@ constexpr float kHudShadowDivisor = 10.0f;
 constexpr uint32_t kHudShadowColor = 0x00000090u;
 constexpr uint32_t kHudOutlineColor = 0x000000e0u;
 constexpr uint32_t kHudInkColor = 0xf4f0d8ffu;
-/** The backdrop of the main menu: the mean colour of the PS2 wallpaper, until that is drawn. */
-constexpr uint32_t kBackdropMain = 0x1d1d2effu;
 /** The pause backdrop, rgba(6, 6, 14, 0.72) over the frozen game and its HUD. */
 constexpr uint32_t kBackdropPause = 0x06060eb8u;
 constexpr uint32_t kInkIdle = 0xc7c7c7ffu;
@@ -512,13 +510,14 @@ void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, MoTechPromp
     const MenuLayout page =
         menu.boxed() ? menu_layout(false, menu.page_selected(), width, height) : layout;
     const float flash = flash_at(menu.clock());
-    // The backdrop of the main menu and the shared chrome stay solid until the menu itself leaves.
+    // The shared chrome stays solid until the menu itself leaves.
     const float chrome = menu.open() ? 1.0f : menu.opened();
     const Paint paint{*this, page, menu.shown(), flash, chrome};
     sink.clip(nullptr);
-    sink.fill({0, 0, width, height}, menu.context() == OptionsContext::Main
-                                         ? faded(kBackdropMain, chrome)
-                                         : faded(kBackdropPause, menu.opened()));
+    // The main menu lies on the backdrop of the host, and the pause menu on the frozen game.
+    if (menu.context() != OptionsContext::Main) {
+        sink.fill({0, 0, width, height}, faded(kBackdropPause, menu.opened()));
+    }
     const auto rows = menu.page_rows();
     const auto placed = page.place(rows);
     focus_band(paint, rows, placed, menu.band());

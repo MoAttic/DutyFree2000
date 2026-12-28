@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The software device of MoTech for tests that need pixels. No window and no GL. */
 #pragma once
+#include "sys/sys_backdrop.h"
 #include "sys/sys_gpu.h"
 #include "sys/sys_overlay.h"
 #include <memory>
@@ -45,11 +46,15 @@ class SoftGpu {
             with.capture = &gpu.capture_;
             return gpu.api().show(gpu.api().self, &with);
         };
+        capturing.replay = [](void *self, const MoTechGpuList *list) {
+            const auto &gpu = *static_cast<const SoftGpu *>(self);
+            return gpu.api().replay(gpu.api().self, list);
+        };
         capturing.error = [](void *self) {
             const auto &gpu = *static_cast<const SoftGpu *>(self);
             return gpu.api().error(gpu.api().self);
         };
-        sys::gpu_show(capturing, display, output, placement, overlay);
+        sys::gpu_show(capturing, display, output, placement, overlay, &backdrop_);
         if (status != MOTECH_OK) {
             throw std::runtime_error("The show was not captured");
         }
@@ -65,5 +70,6 @@ class SoftGpu {
   private:
     std::unique_ptr<MoTechGpuSoft, void (*)(MoTechGpuSoft *)> soft_;
     MoTechGpuReadback capture_{};
+    sys::BackdropCache backdrop_;
 };
 } // namespace dfs::test

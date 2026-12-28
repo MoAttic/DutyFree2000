@@ -4,6 +4,8 @@ extern "C" {
 #include "g_menu.h"
 }
 #include "g_native.h"
+#include "g_public.h"
+#include <atomic>
 
 /** Named numbers of the menu routines: view modes, record sizes, masks and sector sizes. */
 constexpr int kAmmoCountsOffset = 620;
@@ -23,6 +25,20 @@ constexpr int kSectorBase = 16;
 constexpr int kSectorBytes = 2048;
 constexpr int kSectorCount = 12;
 constexpr int kSplitMessageBytes = 260;
+
+namespace {
+/** Set when the front end drew a page with its wallpaper. */
+std::atomic<bool> g_wallpaper{false};
+} // namespace
+
+bool game_take_menu_wallpaper() {
+    return g_wallpaper.exchange(false, std::memory_order_acq_rel);
+}
+
+/** Stands in for the two cloud layers of the front end. The host draws its own backdrop there. */
+void Call::frontfxBgGfx() {
+    g_wallpaper.store(true, std::memory_order_release);
+}
 
 /** Returns the menu text word that shows a setting as on or off. */
 void Call::menuText(bool enabled) {

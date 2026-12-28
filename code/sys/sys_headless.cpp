@@ -20,7 +20,7 @@ NativeInput HeadlessPresenter::present(const GpuDisplay &display, Presentation p
             throw std::invalid_argument("The display has no size");
         }
     }
-    gpu_show(device(), display, output_, placement, overlay);
+    gpu_show(device(), display, output_, placement, overlay, &backdrop_);
     ++presents_;
     NativeInput input;
     input.output = output_;

@@ -3,6 +3,7 @@
  * so the guest reads real pixels back, and it checks every show. The picture itself is computed
  * only when something reads it. */
 #pragma once
+#include "sys_backdrop.h"
 #include "sys_presenter.h"
 #include <memory>
 
@@ -37,6 +38,7 @@ class HeadlessPresenter final : public Presenter {
     }
 
   private:
+    BackdropCache backdrop_;
     std::unique_ptr<MoTechGpuSoft, void (*)(MoTechGpuSoft *)> soft_;
     Size output_{0, 0};
     uint64_t presents_ = 0;

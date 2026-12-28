@@ -19,6 +19,7 @@ struct FakeHost {
     std::vector<dfs::sys::PadState> pads;
     std::vector<dfs::sys::PadInfo> infos;
     bool mouse_captured = false;
+    bool cursor_shown = false;
     bool queue_broken = false;
     std::vector<std::string> rumbles;
 };
@@ -52,7 +53,9 @@ bool rumble(int index, uint16_t low, uint16_t high) {
 std::string key_name(int code) {
     return "key" + std::to_string(code);
 }
-void cursor(bool) {}
+void cursor(bool visible) {
+    g_host.cursor_shown = visible;
+}
 void relative_mouse(bool enabled) {
     g_host.mouse_captured = enabled;
 }
@@ -144,7 +147,8 @@ void tilt(int axis, int16_t value) {
 
 /** One host poll in gameplay: the events, which the engine hands to the guest pads. */
 void poll(OptionsContext context = OptionsContext::Unavailable) {
-    dfs::ui::pump(context, [] {
+    // Unavailable is what the game reports in a level, where the helpers play.
+    dfs::ui::pump(context, context == OptionsContext::Unavailable, [] {
         const MoTechInputApi &input = host_input().api();
         MoTechInputEvent event;
         while (input.poll(input.self, &event)) {
@@ -307,6 +311,32 @@ void clicks_shorter_than_a_field_reach_one_field() {
     CHECK(pad_held(0) == 0);
 }
 
+// A title, intro or loading screen has no menu, but it is no level either: the mouse stays free
+// and its cursor shows once it moves, until a pad is used.
+void a_screen_outside_a_level_keeps_the_mouse_free() {
+    const auto title = [] {
+        dfs::ui::pump(OptionsContext::Unavailable, false, [] {
+            const MoTechInputApi &input = host_input().api();
+            MoTechInputEvent event;
+            while (input.poll(input.self, &event)) {
+                binding::pads().handle(event);
+            }
+        });
+    };
+    frame();
+    CHECK(g_host.mouse_captured);
+    title();
+    CHECK(!g_host.mouse_captured);
+    push(EventType::Motion);
+    title();
+    CHECK(!g_host.mouse_captured && g_host.cursor_shown);
+    push(EventType::Button, kSouth);
+    title();
+    CHECK(!g_host.cursor_shown);
+    frame();
+    CHECK(g_host.mouse_captured && !g_host.cursor_shown);
+}
+
 void a_guest_menu_takes_the_keys_without_the_mouse() {
     const struct {
         int key;
@@ -450,6 +480,7 @@ int main() {
     Settings settings;
     OptionsMenu menu(settings);
     dfs::ui::attach(menu, settings);
+    a_screen_outside_a_level_keeps_the_mouse_free();
     a_guest_menu_takes_the_keys_without_the_mouse();
     the_menu_owns_the_devices(menu, settings);
     the_pointer_works_the_menu(menu, settings);

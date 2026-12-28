@@ -147,11 +147,13 @@ struct GpuCounters {
 /** Reads the totals. Any thread. */
 GpuCounters gpu_counters();
 
+struct BackdropCache;
 /** Shows a display in an output, placed, filtered and dimmed by the presentation, with the overlay
  *  over it. Device thread only. An output without pixels shows nothing. A display from before a
  *  change of the Render Scale is shown at the scale its target has now. */
 void gpu_show(const MoTechGpuApi &device, const GpuDisplay &display, Size output,
-              Presentation placement, const OverlayFrame *overlay);
+              Presentation placement, const OverlayFrame *overlay,
+              BackdropCache *backdrop = nullptr);
 /** Reads the GPU time of the last finished show, none while there is none. */
 std::optional<uint64_t> gpu_time(const MoTechGpuApi &device);
 

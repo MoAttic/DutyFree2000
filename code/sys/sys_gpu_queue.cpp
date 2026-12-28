@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_oled_care.h"
+#include "sys_backdrop.h"
 #include "sys_gpu.h"
 #include "sys_presenter.h"
 #include "sys_report.h"
@@ -447,23 +448,44 @@ size_t gpu_pending() {
 
 /** Fills the show of a display and hands it to the device. */
 void gpu_show(const MoTechGpuApi &device, const GpuDisplay &display, Size output,
-              Presentation placement, const OverlayFrame *overlay) {
+              Presentation placement, const OverlayFrame *overlay, BackdropCache *backdrop) {
     if (output.w < 1 || output.h < 1) {
         return;
     }
-    const std::vector<MoTechGpuOverlayRun> runs = overlay_runs(overlay);
+    const bool misted = placement.backdrop != Backdrop::None;
+    if (misted && !backdrop) {
+        throw std::logic_error("A backdrop needs the cache of its device");
+    }
     MoTechGpuShow show{};
     show.table = MOTECH_TABLE_HEADER(MoTechGpuShow);
     show.target = display.target;
     show.other_field = display.other_field;
+    Rect source;
     {
         auto &q = queue();
         const std::lock_guard serving(q.service);
-        show.source = gpu_rect(source_now(display, q.targets));
+        source = source_now(display, q.targets);
     }
+    show.source = gpu_rect(source);
     show.parity = uint32_t(display.parity & 1);
-    show.dest = gpu_rect(fit_output(output, placement.widescreen));
-    show.linear = placement.linear ? 1 : 0;
+    Rect dest = fit_output(output, placement.widescreen);
+    OverlayFrame moved;
+    if (misted) {
+        // The show clips to its destination, so the mist is composed first and shown whole.
+        const Size size = compose_backdrop(device, *backdrop, display, source, output, placement);
+        show.target = kBackdropTarget;
+        show.other_field = MOTECH_GPU_NO_NAME;
+        show.source = {0, 0, size.w, size.h};
+        show.parity = 0;
+        if (overlay) {
+            moved = on_output(*overlay, dest, output);
+            overlay = &moved;
+        }
+        dest = {0, 0, output.w, output.h};
+    }
+    const std::vector<MoTechGpuOverlayRun> runs = overlay_runs(overlay);
+    show.dest = gpu_rect(dest);
+    show.linear = placement.linear || misted ? 1 : 0;
     show.brightness = float(placement.brightness) / float(kBrightnessFull);
     if (!runs.empty()) {
         show.design_width = overlay->design.w;

@@ -2,6 +2,7 @@
 #include "sys_audio_lifecycle.h"
 #include "sys_audio_output.h"
 #include "sys_egl.h"
+#include "sys_backdrop.h"
 #include "sys_gpu.h"
 #include "sys_overlay.h"
 #include "sys_presenter.h"
@@ -264,6 +265,7 @@ void presenter_loop() {
     EglHost egl;
     const GlDevice gl = create_gl_device(egl.table());
     const MoTechGpuApi &device = *motech_gpu_gl_api(gl.get());
+    BackdropCache backdrop;
     uint64_t presented = 0;
     for (;;) {
         Work work = wait_for_work(egl.window(), presented);
@@ -272,7 +274,7 @@ void presenter_loop() {
         if (work.show && work.window) {
             const Size out = egl.output();
             gpu_show(device, work.frame.display, out, work.frame.presentation,
-                     work.frame.overlay.empty() ? nullptr : &work.frame.overlay);
+                     work.frame.overlay.empty() ? nullptr : &work.frame.overlay, &backdrop);
             egl.require_shown();
             swaps.fetch_add(1, std::memory_order_release);
             const auto time = gpu_time(device);

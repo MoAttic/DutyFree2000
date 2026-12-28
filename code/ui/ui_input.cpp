@@ -27,6 +27,8 @@ MenuPointer g_pointer;
 MenuDevices g_prompt_devices;
 MoTechPointerPoint g_pointer_position{};
 bool g_menu_focused = true;
+/** Whether the mouse was used last, which is when a menu of the game shows its cursor. */
+bool g_mouse_awake = false;
 
 /** What an event means to the menu: the navigation it asks for and the binding code it carries. */
 struct Translated {
@@ -198,6 +200,11 @@ void note_prompt_device(const sys::Event &event, const TsOptions &settings) {
     if (event.type == Devices || event.type == Remap) {
         sync_prompt_devices(settings);
     }
+    if (event.type == Motion || event.type == MouseDown || event.type == Wheel) {
+        g_mouse_awake = true;
+    } else if (event.type == KeyDown || event.type == Button) {
+        g_mouse_awake = false;
+    }
     const bool pressed = event.type == KeyDown || event.type == MouseDown;
     if (pressed || event.type == Wheel || event.type == Motion) {
         g_prompt_devices.keyboard_mouse();
@@ -233,6 +240,7 @@ Translated translate_axis(const sys::Event &event, const TsOptions &settings) {
     if (axis_moved(event, settings)) {
         g_pointer.hide();
         g_prompt_devices.gamepad();
+        g_mouse_awake = false;
     }
     return out;
 }
@@ -392,7 +400,7 @@ void hold_pads() {
 
 /** Sends what the devices did through the engine. The guest pads are written when the next tick has
  *  heard it. */
-void write_pads(OptionsContext context, const std::function<void()> &drain) {
+void write_pads(OptionsContext context, bool playing, const std::function<void()> &drain) {
     pad_host_clear();
     pad_host_suppress(false);
     const auto &options = g_store != nullptr ? g_store->effective() : default_options();
@@ -402,7 +410,9 @@ void write_pads(OptionsContext context, const std::function<void()> &drain) {
     if (!use_mouse) {
         input.release_mouse();
     }
-    sys::relative_mouse(use_mouse && options.raw_input != 0);
+    // A menu or title screen of the game keeps the cursor free and shows it once the mouse moves.
+    sys::relative_mouse(use_mouse && playing && options.raw_input != 0);
+    sys::cursor(!playing && g_mouse_awake);
     if (pads.bind(options, assignment(options))) {
         input.replay();
     }
@@ -437,7 +447,7 @@ void guest_rumble(unsigned player, uint8_t small, uint8_t large) {
 }
 } // namespace
 
-void pump(OptionsContext context, const std::function<void()> &drain) {
+void pump(OptionsContext context, bool playing, const std::function<void()> &drain) {
     sys::Event event;
     bool owned = g_menu != nullptr && g_menu->open();
     while (sys::next_event(event, false)) {
@@ -446,7 +456,7 @@ void pump(OptionsContext context, const std::function<void()> &drain) {
     if (owned) {
         hold_pads();
     } else {
-        write_pads(context, drain);
+        write_pads(context, playing, drain);
     }
 }
 

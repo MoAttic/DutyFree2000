@@ -2,6 +2,7 @@
 /** The one host display seam. SDL and Android each implement it. */
 #pragma once
 #include "sys_frame.h"
+#include "sys_backdrop.h"
 #include "sys_gpu.h"
 #include "sys_overlay.h"
 #include "sys_public.h"
@@ -59,12 +60,15 @@ class PresentDevice {
     /** Shows a display in an output. */
     virtual void show(const GpuDisplay &display, Size output, Presentation placement,
                       const OverlayFrame *overlay) {
-        gpu_show(api(), display, output, placement, overlay);
+        gpu_show(api(), display, output, placement, overlay, &backdrop_);
     }
     /** Returns once the device has done the frame it showed last. The presenter thread calls it
      *  after every show and only then takes the next frame, so no frame waits in the driver behind
      *  the one on its way to the screen. */
     virtual void finish() = 0;
+
+  protected:
+    BackdropCache backdrop_; /**< What the device holds for the menu backdrop. */
 };
 
 /** Set by the signal of a status report and taken at a safe boundary. */

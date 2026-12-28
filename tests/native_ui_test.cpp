@@ -292,11 +292,27 @@ static void text_outside_the_font() {
     assert(empty.measure_text(2, "Wide") > empty.measure_text(1, "Wide"));
 }
 
-static void menu_layout_parity_and_clip() {
-    registry_clear();
+// The main menu lies on the backdrop of the host, so it fills no screen of its own.
+static void main_menu_leaves_the_backdrop_to_the_host() {
     Fake settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
+    menu.advance(kOptionsPageSeconds);
+    Recorder recorded;
+    MenuRenderer{recorded}.draw(menu, menu_layout(menu.boxed(), menu.selected(), 640, 480),
+                                MOTECH_PROMPT_KEYBOARD, std::nullopt);
+    assert(!recorded.events.empty());
+    assert(std::none_of(recorded.events.begin(), recorded.events.end(), [](const auto &event) {
+        return event.dest.w == 640.0f && event.dest.h == 480.0f;
+    }));
+}
+
+static void menu_layout_parity_and_clip() {
+    main_menu_leaves_the_backdrop_to_the_host();
+    registry_clear();
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Pause);
     const sys::Size view{640, 480};
     const auto layout = menu_layout(menu.boxed(), menu.selected(), view.w, view.h);
     menu.advance(kOptionsPageSeconds);

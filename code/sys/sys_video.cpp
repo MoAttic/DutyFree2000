@@ -193,7 +193,7 @@ class GlPresentDevice final : public PresentDevice {
     void show(const GpuDisplay &display, Size output, Presentation placement,
               const OverlayFrame *overlay) override {
         output_ = output;
-        gpu_show(api(), display, output, placement, overlay);
+        gpu_show(api(), display, output, placement, overlay, &backdrop_);
     }
     /** Waits for the GPU, which keeps the driver from queuing swaps ahead of the screen. */
     void finish() override {

@@ -302,6 +302,7 @@ getthirdpersonview	menu/debugmenu.c	0x0020D598	0x0020D2E8	0x0020D598	promoted
 frontSet	front/front.c	0x0022CB20	0x0022BCB8	0x0022CE40	promoted
 frontGet	front/front.c	0x0022CB40	0x0022BCD8	0x0022CE60	promoted
 gvDispIndex	front/front.c	0x0022C378	0x0022B510	0x0022C698	promoted
+frontfxBgGfx	front/frontfx.c	0x0022BD10	0x0022AEE0	0x0022C030	promoted
 frontRestart	front/front.c	0x0022CA70	0x0022BC08	0x0022CD90	promoted
 splitMessageClear	front/front_mpg.c	0x00230AE0	0x0022FB40	0x00230E00	promoted
 mmDialogsSetCurLightCol	mapmaker/mm_dialogs.c	0x0024FAC0	0x0024D1F0	0x0024FE00	promoted
