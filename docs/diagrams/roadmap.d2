@@ -1,18 +1,22 @@
 direction: down
 
-p1: Phase 1 First light
+first: First light (Port Gate 1)
+timing: Display timing off
+mouse: Native mouse look
 horplus: Hor plus widescreen and stabilized FPS
 stable: Stable first light
 pack: Editable pack and top level Enhanced Options
-p2: Phase 2 Clean Canonical Port Rewrite and 1.0
+native: Clean Canonical Port Rewrite and 1.0 (Port Gate 2)
 rollback: Rollback Netcode
-shim: Hardware Shim Removal
+shim: Hardware Shim Removal (Phases 3 to 6)
 modding: Sandboxed Modding
 
-p1 -> horplus
+first -> timing
+timing -> mouse
+mouse -> horplus
 horplus -> stable
 stable -> pack
-pack -> p2
-p2 -> rollback
+pack -> native
+native -> rollback
 rollback -> shim
 shim -> modding
