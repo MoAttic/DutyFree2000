@@ -426,10 +426,13 @@ void a_disc_read_counts(uint64_t &tick) {
     guest_watch(false);
 }
 
-/** Fields replayed from a save of changes end on the same digest and the same bytes. */
-void fields_replay(uint64_t &tick) {
-    constexpr uint64_t kFields = 6;
-    Room start, first;
+/** The fields each replay runs. */
+constexpr uint64_t kFields = 6;
+
+/** Fields replayed from a save of changes end on the same digest. The bytes are a case of their
+ * own, since both checks in one process do not fit the CPU budget. */
+void fields_replay_the_digests(uint64_t &tick) {
+    Room start;
     guest_watch(true);
     run_ticks(tick++, 1);
     assert(guest_save_changed(start) == StateResult::Ok);
@@ -438,11 +441,28 @@ void fields_replay(uint64_t &tick) {
         run_ticks(tick + i, 1);
         digests.push_back(guest_hash());
     }
-    assert(guest_save(first) == StateResult::Ok);
     assert(guest_load_changed(start) == StateResult::Ok);
     for (uint64_t i = 0; i < kFields; ++i) {
         run_ticks(tick + i, 1);
         assert(guest_hash() == digests[i]);
+    }
+    tick += kFields;
+    guest_watch(false);
+}
+
+/** Fields replayed from a save of changes end on the same bytes. */
+void fields_replay_the_bytes(uint64_t &tick) {
+    Room start, first;
+    guest_watch(true);
+    run_ticks(tick++, 1);
+    assert(guest_save_changed(start) == StateResult::Ok);
+    for (uint64_t i = 0; i < kFields; ++i) {
+        run_ticks(tick + i, 1);
+    }
+    assert(guest_save(first) == StateResult::Ok);
+    assert(guest_load_changed(start) == StateResult::Ok);
+    for (uint64_t i = 0; i < kFields; ++i) {
+        run_ticks(tick + i, 1);
     }
     // The load is done, so its buffer takes the second save.
     assert(guest_save(start) == StateResult::Ok && first == start);
@@ -498,7 +518,8 @@ int main(int argc, char **argv) {
                       [&] { a_foreign_buffer_is_filled_whole(tick); });
             group.run("a load undoes a disc read", [&] { a_load_undoes_a_disc_read(tick); });
             group.run("a disc read counts", [&] { a_disc_read_counts(tick); });
-            group.run("fields replay", [&] { fields_replay(tick); });
+            group.run("fields replay the digests", [&] { fields_replay_the_digests(tick); });
+            group.run("fields replay the bytes", [&] { fields_replay_the_bytes(tick); });
             throw Finished{};
         });
         assert(false && "the program returned");

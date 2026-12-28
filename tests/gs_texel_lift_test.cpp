@@ -375,8 +375,10 @@ void unlimited_growth() {
     // Blocks of one page share a stamp, so write every texel before lifting any.
     for (int i = 0; i < count; ++i)
         gs_px_write({PSMCT32, uint32_t(i), 1}, 0, 0, 0x01000000u | uint32_t(i));
+    // Each TEX0 goes straight into its register while the raster thread is idle. A CT32 texture
+    // loads no CLUT, and a hand over to that thread for every texture does not fit the CPU budget.
     for (int i = 0; i < count; ++i) {
-        reg(R_TEX0_1, tex0(i, 1, PSMCT32, 0, 0));
+        gs_reg[R_TEX0_1] = tex0(i, 1, PSMCT32, 0, 0);
         const uint32_t handle = gs_lift_handle(0, 0);
         handles.insert(handle);
         const renderer::Texture *t = renderer::texture(handle);
@@ -388,7 +390,7 @@ void unlimited_growth() {
     // all of them are still found, with no new registration
     const uint64_t lifts = gs_lift_lifts;
     for (int i = 0; i < count; i += 7) {
-        reg(R_TEX0_1, tex0(i, 1, PSMCT32, 0, 0));
+        gs_reg[R_TEX0_1] = tex0(i, 1, PSMCT32, 0, 0);
         CHECK(handles.count(gs_lift_handle(0, 0)) == 1);
     }
     CHECK(gs_lift_lifts == lifts);
