@@ -1,0 +1,40 @@
+# Death clips of TimeSplitters. Source: Decomp c33da12, src/chr/chr.c chrSelectDeathAnim and src/anim/anim.c (clip names). Numbers and names only, no game byte.
+# clip_m plays on skeleton 0 and clip_f, 21 higher, on skeleton 1. Names are the file names without ".raw".
+# picked_by gives the first rule of chrSelectDeathAnim that leads to the clip. The rules apply in this order:
+#   none: killed with no weapon (weapon -1). A fatal fall ends this way too.
+#   pad: the character stands on a pad with flag 2.
+#   close: weapons 8 to 18 from the front.
+#   part: the hit part is 3, 5, 4 or 6.
+#   facing: a point 100 units back along the shot is in front of the character.
+#   behind: that point is not in front.
+#   running: facing or behind, and a running character swaps to it one time in five.
+#   mode1: a character of mode 1 plays 577 or 579 on either skeleton and no other rule applies.
+# Weapon 0 and below, except -1, takes the facing set without the facing test.
+# release_s is the mark at which a ragdoll takes over, in seconds. "none" means no mark is authored, so MoTech releases at 0.4 s.
+# Nobody has watched these clips or measured their length. That needs the animation data of the disc.
+clip_m	clip_f	name_m	name_f	picked_by	release_s
+471	-	splatback_m0	-	none	none
+566	587	back_head2_m0	backhead2_f0	behind	none
+567	588	backshot_m0	backshot_f0	behind	none
+568	589	blindshooting_m0	blindshooting_f0	facing	none
+569	590	gutwrithe_f0_m0	gutwrithe_f0	facing	none
+570	591	db1_m0	sholdershot_f0	pad,facing	none
+571	592	db2_m0	ouch_f0	pad,facing	none
+572	593	de1_m0	shootingdeath_f0	close	none
+573	594	de2_m0	blownup1_f0	close	none
+574	595	de3_m0	blownup2_f0	close	none
+575	596	de4_m0	rockettoum_f0	close	none
+576	597	dh1_m0	rockettogroin_f0	facing	none
+577	598	dh2_m0	neckshot_f0	facing,mode1	none
+578	599	dh3_m0	sh_f0	pad,facing	none
+579	600	dh4_m0	sitdown_f0	facing,mode1	none
+580	601	dr1_m0	deathrun_f0	running	none
+581	602	ds1_m0	shotshoulder_f0	facing	none
+582	603	leftarm_m0	leftarm_f0	part3	none
+583	604	leftleg_m0	leftleg_f0	part5	none
+584	605	rightarm_m0	rightarm_f0	part4	none
+585	606	rightleg_m0	rightleg_f0	part6	none
+# Loaded and accepted by the dying state as a finished death, with no rule in the C source that picks them.
+472	-	splatfront_m0	-	unpicked	none
+-	509	-	splatback_f0	unpicked	none
+-	510	-	splatfront_f0	unpicked	none
