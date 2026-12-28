@@ -189,6 +189,7 @@ bool bind(const Tie &tie, MoTechRagdollJoint &joint) {
     const MoTechVec3 y = {0, 1, 0}; // the way a body lies
     const MoTechVec3 above = motech_quat_rotate(place.parent.rotation, y);
     const MoTechVec3 rest = motech_quat_rotate(place.child.rotation, y);
+    place.bone = rest;
     if (motech_joint_stance(&trunk, above, &place) != MOTECH_OK) {
         return false;
     }

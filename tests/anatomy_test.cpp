@@ -328,6 +328,7 @@ void no_joint_goes_the_wrong_way(const char *name, const Turns &turns) {
     config.max_kick = kKick;
     config.rest_speed = 0.05f;
     config.rest_seconds = 0.5f;
+    config.state_bytes = 65536;
     config.collision_steps = 1;
     MoTechPhysicsWorld *world = nullptr;
     CHECK(api.world_create(api.self, &config, &world) == MOTECH_OK);
