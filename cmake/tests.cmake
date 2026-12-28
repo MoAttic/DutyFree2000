@@ -455,9 +455,10 @@ if(TARGET dfs_standalone)
       add_test(NAME ${name} COMMAND ${name}_test)
     endif()
   endforeach()
-  # The saved bytes and the replay each save the whole state, so each runs as a unit test of its own.
-  foreach(index RANGE 1)
-    add_test(NAME guest_rollback_${index} COMMAND guest_rollback_test ${index} 2)
+  # The saved bytes, the replay and the heap of ragdolls each run as a unit test of their own, so
+  # each fits the CPU budget.
+  foreach(index RANGE 2)
+    add_test(NAME guest_rollback_${index} COMMAND guest_rollback_test ${index} 3)
   endforeach()
   # Each case of the ragdolls runs as a unit test of its own.
   target_sources(bodies_test PRIVATE tests/fakes/fake_disk.cpp)

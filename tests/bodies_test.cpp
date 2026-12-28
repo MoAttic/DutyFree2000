@@ -1389,6 +1389,14 @@ void the_ragdolls_stop_and_start() {
     assert(!dfs::bodies::listening() && dfs::bodies::count() == 0);
 }
 
+/** NTSC takes one collision step a tick and PAL, a longer field, two. */
+void a_longer_tick_takes_more_collision_steps() {
+    assert(dfs::bodies::collision_steps({60000, 1001 * MOTECH_NS_PER_SECOND}) == 1);
+    assert(dfs::bodies::collision_steps({50, MOTECH_NS_PER_SECOND}) == 2);
+    assert(dfs::bodies::collision_steps({984, MOTECH_NS_PER_SECOND}) == 1);
+    assert(dfs::bodies::collision_steps({30, MOTECH_NS_PER_SECOND}) == 2);
+}
+
 int main(int argc, char **argv) {
     test_begin();
     dfs::sys::fake_diagnostics().headless = true;
@@ -1443,6 +1451,8 @@ int main(int argc, char **argv) {
     cases.run("a_corpse_lies_ten_minutes_by_default", a_corpse_lies_ten_minutes_by_default);
     cases.run("corpses_pile_when_they_never_fade", corpses_pile_when_they_never_fade);
     cases.run("a_corpse_replays", a_corpse_replays);
+    cases.run("a_longer_tick_takes_more_collision_steps",
+              a_longer_tick_takes_more_collision_steps);
     g_ram = nullptr;
     return test_finish();
 }

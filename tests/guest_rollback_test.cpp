@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One round trip of the whole state of a match: the guest of real MIPS code, the host side of its
-// kernel, and a world of MoTech with two ragdolls. The state goes through the set that a rollback
-// uses. The bytes and the replay are cases of their own, since each saves the whole state.
+// kernel, and a world of MoTech with two ragdolls or a heap of them. The state goes through the set
+// that a rollback uses. The bytes and the replay are cases of their own, since each saves the whole
+// state, and the heap is one since it costs more physics time.
 #include "boot/game_bodies.h"
 #include "boot/game_sim.h"
 #include "dfs_check.h"
@@ -30,13 +31,19 @@ constexpr MoTechTickRate kRate = {60000, 1001 * MOTECH_NS_PER_SECOND};
 constexpr U kFirstPerson = 0x300000;
 /** Two are enough to show that every body comes back, and each costs physics time. */
 constexpr U kPeople = 2;
+/** A heap on one spot, small enough to leave a loaded runner room in the budget. */
+constexpr U kHeap = 8;
+/** The ticks a rollback runs again to correct a guess. */
+constexpr unsigned kCorrection = 8;
 constexpr U offset_of(U index) {
     return kFirstPerson + index * person::kPersonBytes;
 }
+/** The people of the running case. */
+U g_people = kPeople;
 
 /** Runs one tick: every person takes its pose, then the guest and the bodies step. */
 void run_tick(uint64_t tick) {
-    for (U i = 0; i < kPeople; ++i) {
+    for (U i = 0; i < g_people; ++i) {
         person::animate(0.01f * float(tick), offset_of(i));
     }
     MoTechMoveCmd cmds[MOTECH_PARTICIPANT_MAX]{};
@@ -83,17 +90,17 @@ uint64_t digest() {
     return hash.total;
 }
 
-/** Lays the people, lets them live for two ticks and kills them all. */
+/** Lays the people on one spot, lets them live for two ticks and kills them all. */
 void everyone_falls(uint64_t &tick) {
-    for (U i = 0; i < kPeople; ++i) {
+    for (U i = 0; i < g_people; ++i) {
         person::lay_out(offset_of(i));
     }
     bodies::start(kRate);
     run_ticks(tick, 2);
-    for (U i = 0; i < kPeople; ++i) {
+    for (U i = 0; i < g_people; ++i) {
         person::kill(offset_of(i));
     }
-    assert(bodies::count() == kPeople);
+    assert(bodies::count() == g_people);
     run_ticks(tick, 2);
 }
 
@@ -135,8 +142,17 @@ void a_replay_ends_the_same(uint64_t &tick) {
     guest_watch(false);
 }
 
+/** A heap of ragdolls runs the ticks of a correction inside the budget. They pile: all died in one
+ * pose on one spot, so only pushing each other can set them apart. */
+void a_heap_runs_a_correction(uint64_t &tick) {
+    run_ticks(tick, kCorrection);
+    assert(bodies::count() == kHeap);
+    assert(person::origin(0, offset_of(0)) != person::origin(0, offset_of(kHeap - 1)));
+}
+
 /** Runs a case on a match in which everyone has just fallen. */
-template <class Case> void in_a_fallen_match(Case &&body) {
+template <class Case> void in_a_fallen_match(Case &&body, U people = kPeople) {
+    g_people = people;
     uint64_t tick = 0;
     everyone_falls(tick);
     body(tick);
@@ -169,6 +185,7 @@ int main(int argc, char **argv) {
             open_port(1, 0, kSecondPad);
             cases.run("bytes", [] { in_a_fallen_match(a_restore_gives_back_every_byte); });
             cases.run("replay", [] { in_a_fallen_match(a_replay_ends_the_same); });
+            cases.run("heap", [] { in_a_fallen_match(a_heap_runs_a_correction, kHeap); });
             throw Finished{};
         });
         assert(false && "the program returned");

@@ -33,6 +33,8 @@ inline constexpr uint16_t kWorldGroup = 1u << 0;
 /** The Physics plugin of the engine, which lives as long as the process. Throws when it cannot
  *  start. */
 const MoTechPhysicsApi &plugin();
+/** The collision steps a world takes in one tick at a rate. */
+uint32_t collision_steps(MoTechTickRate rate);
 /** Opens a world at a tick rate that holds the level and listens for nothing. Throws when the
  *  world cannot open. */
 void open(MoTechTickRate rate);

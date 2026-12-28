@@ -12,6 +12,7 @@
 #include "ee/guest_parts.h"
 #include "g_public.h"
 #include "sys/sys_report.h"
+#include "sys/sys_time.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -1078,6 +1079,14 @@ const MoTechPhysicsApi &plugin() {
     return *motech_jolt_api(jolt);
 }
 
+uint32_t collision_steps(MoTechTickRate rate) {
+    // The fewest steps of a tick that are no longer than an NTSC field. A longer one lets bones
+    // pass a floor, and each one more costs a heap of ragdolls its share of the tick again.
+    const uint64_t length = rate.period_ns * sys::kNtscRate.ticks;
+    const uint64_t unit = rate.ticks * sys::kNtscRate.per_ns;
+    return static_cast<uint32_t>((length + unit - 1) / unit);
+}
+
 void open(MoTechTickRate rate) {
     stop();
     MoTechPhysicsConfig config{};
@@ -1093,6 +1102,7 @@ void open(MoTechTickRate rate) {
     config.rest_speed = kRestSpeed;
     config.rest_seconds = kRestSeconds;
     config.state_bytes = kWorldStateBytes;
+    config.collision_steps = collision_steps(rate);
     require(plugin().world_create(plugin().self, &config, &g_bodies.world),
             "Cannot open the world");
     g_bodies.rate = rate;
