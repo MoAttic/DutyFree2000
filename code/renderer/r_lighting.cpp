@@ -9,6 +9,8 @@ namespace dfs::renderer {
 namespace {
 constexpr uint32_t kRgbm8Bytes = 4, kRgba16fBytes = 8, kChannels = 3;
 constexpr float kByteScale = 1.0f / 255.0f;
+/** The size of a half float, and the bits of its low byte. */
+constexpr uint32_t kHalfBytes = 2, kLowByteBits = 8;
 /** The fields of a half float. */
 constexpr uint32_t kHalfMantissaBits = 10, kHalfMantissaMask = 0x3ff, kHalfExponentMask = 0x1f;
 /** The power of two of a half float: its exponent bias, plus its mantissa bits. */
@@ -55,7 +57,7 @@ std::string load_bake(const std::string &file, LightLevel &level) {
 
 /** The value of a half float that is finite and not negative, as a valid bake holds them. */
 float half_value(const uint8_t *at) {
-    const uint32_t half = at[0] | static_cast<uint32_t>(at[1]) << 8;
+    const uint32_t half = at[0] | static_cast<uint32_t>(at[1]) << kLowByteBits;
     const uint32_t exponent = (half >> kHalfMantissaBits) & kHalfExponentMask;
     const uint32_t mantissa = half & kHalfMantissaMask;
     const uint32_t whole = exponent == 0 ? mantissa : mantissa | (1u << kHalfMantissaBits);
@@ -74,7 +76,7 @@ MoTechVec3 texel(const MoTechLightImage &image, uint32_t x, uint32_t y) {
                 static_cast<float>(at[2]) * kByteScale * scale};
     }
     const uint8_t *at = image.bytes + index * kRgba16fBytes;
-    return {half_value(at), half_value(at + 2), half_value(at + 4)};
+    return {half_value(at), half_value(at + kHalfBytes), half_value(at + 2 * kHalfBytes)};
 }
 
 /** The two texels around a coordinate along one side of a rectangle, and the share of the second.
