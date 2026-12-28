@@ -47,7 +47,13 @@ enum Gzip {
 };
 
 constexpr uint32_t kByteBits = 8;
+constexpr uint32_t kByteMask = 0xffu;
 constexpr uint32_t kCrcPolynomial = 0xedb88320u;
+
+/** The size type of puff, which differs between platforms. */
+template <class Size>
+Size size_type_of(int (*)(unsigned char *, Size *, const unsigned char *, Size *));
+using PuffSize = decltype(size_type_of(&puff));
 
 /** The little endian word at a position of the bytes. */
 uint32_t word(const uint8_t *bytes) {
@@ -89,8 +95,13 @@ size_t skip_text(std::span<const uint8_t> stream, size_t at) {
 /** The position of the deflate data of a gzip stream, after its optional header fields. */
 size_t deflate_start(std::span<const uint8_t> stream) {
     const bool sized = stream.size() >= kGzipHeaderBytes + kGzipTrailerBytes;
-    if (!sized || stream[0] != kGzipMagic0 || stream[1] != kGzipMagic1 ||
-        stream[2] != kGzipDeflate || (stream[kGzipFlagAt] & kGzipReserved) != 0) {
+    if (!sized) {
+        throw std::runtime_error(kBadStream);
+    }
+    const bool gzip = stream[0] == kGzipMagic0 && stream[1] == kGzipMagic1;
+    const bool deflated = stream[2] == kGzipDeflate;
+    const bool reserved = (stream[kGzipFlagAt] & kGzipReserved) != 0;
+    if (!gzip || !deflated || reserved) {
         throw std::runtime_error(kBadStream);
     }
     const uint8_t flags = stream[kGzipFlagAt];
@@ -157,7 +168,7 @@ uint32_t crc32(std::span<const uint8_t> bytes) {
     }
     uint32_t crc = ~0u;
     for (const uint8_t byte : bytes) {
-        crc = table[(crc ^ byte) & 0xffu] ^ (crc >> kByteBits);
+        crc = table[(crc ^ byte) & kByteMask] ^ (crc >> kByteBits);
     }
     return ~crc;
 }
@@ -171,9 +182,10 @@ std::vector<uint8_t> unpack(std::vector<uint8_t> stored, const Entry &entry) {
     }
     const size_t start = deflate_start(stored);
     std::vector<uint8_t> out(static_cast<size_t>(entry.unpacked) + 1);
-    unsigned long produced = out.size();
-    unsigned long consumed = stored.size() - start - kGzipTrailerBytes;
-    const unsigned long available = consumed;
+    // Both sizes are bounded by the caller, so they fit the narrow type too.
+    auto produced = static_cast<PuffSize>(out.size());
+    auto consumed = static_cast<PuffSize>(stored.size() - start - kGzipTrailerBytes);
+    const PuffSize available = consumed;
     const int status = puff(out.data(), &produced, stored.data() + start, &consumed);
     if (status != 0 || produced != entry.unpacked || consumed != available) {
         throw std::runtime_error(kBadStream);

@@ -191,20 +191,24 @@ bool place(Triangle &t) {
     return t.normal != std::array<int64_t, kAxes>{};
 }
 
-/**
- * Adds the triangles of one strip of count vertices that starts at an offset, wound as the
- * collision builder of the game winds them.
- */
-void add_strip(Level &level, uint64_t vertices, uint32_t count, uint32_t flip,
-               const Triangle &proto, std::vector<Triangle> &out) {
-    for (uint32_t i = 0; i + 2 < count; ++i, flip ^= 1u) {
+/** One strip: where its vertices start, how many there are and which way it first winds. */
+struct Strip {
+    uint64_t vertices = 0;
+    uint32_t count = 0;
+    uint32_t flip = 0;
+};
+
+/** Adds the triangles of one strip, wound as the collision builder of the game winds them. */
+void add_strip(Level &level, const Strip &strip, const Triangle &proto, std::vector<Triangle> &out) {
+    uint32_t flip = strip.flip;
+    for (uint32_t i = 0; i + 2 < strip.count; ++i, flip ^= 1u) {
         if (++level.triangles > kMaxTriangles) {
             throw Refused("level holds too many triangles");
         }
         const std::array<uint32_t, kCorners> corner{i, i + 1 + flip, i + 2 - flip};
         Triangle t = proto;
         for (uint32_t c = 0; c < kCorners; ++c) {
-            t.position[c] = level.file.vec3(vertices + uint64_t{corner[c]} * kVertexBytes);
+            t.position[c] = level.file.vec3(strip.vertices + uint64_t{corner[c]} * kVertexBytes);
         }
         if (place(t)) {
             out.push_back(t);
@@ -242,7 +246,7 @@ void add_chunk(Level &level, uint64_t chunk, uint64_t geometry, uint32_t flags,
         if (used > total) {
             throw Refused("level strip is longer than its chunk");
         }
-        add_strip(level, vertices, count, (head >> kStripFlipBit) & 1u, proto, out);
+        add_strip(level, {vertices, count, (head >> kStripFlipBit) & 1u}, proto, out);
         vertices += uint64_t{count} * kVertexBytes;
         if (head & kStripEnd) {
             return;
@@ -427,6 +431,25 @@ void unwrap(Surface &surface, const std::vector<Point> &points, uint32_t axis) {
     }
 }
 
+/** The corners of a surface found so far, by their grid point. */
+struct Corners {
+    std::map<Point, uint32_t> index;
+    std::vector<Point> points;
+};
+
+/** Adds the corners of one triangle to a surface. */
+void add_corners(Surface &surface, Corners &corners, const Triangle &t, const MoTechVec3 &normal) {
+    for (uint32_t c = 0; c < kCorners; ++c) {
+        const auto [at, added] = corners.index.try_emplace(
+            t.grid[c], static_cast<uint32_t>(corners.points.size()));
+        if (added) {
+            corners.points.push_back(t.grid[c]);
+            surface.vertices.push_back({t.position[c], normal, {0, 0}});
+        }
+        surface.indices.push_back(at->second);
+    }
+}
+
 /** Builds one surface from its triangles, sharing the corners that meet on the grid. */
 Surface build(const std::vector<Triangle> &all, const std::vector<uint32_t> &members) {
     const Triangle &seed = all[members.front()];
@@ -434,20 +457,11 @@ Surface build(const std::vector<Triangle> &all, const std::vector<uint32_t> &mem
     surface.material = seed.material;
     surface.flags = seed.flags;
     const MoTechVec3 normal = unit_normal(seed);
-    std::map<Point, uint32_t> index;
-    std::vector<Point> points;
+    Corners corners;
     for (const uint32_t m : members) {
-        for (uint32_t c = 0; c < kCorners; ++c) {
-            const auto [at, added] =
-                index.try_emplace(all[m].grid[c], static_cast<uint32_t>(points.size()));
-            if (added) {
-                points.push_back(all[m].grid[c]);
-                surface.vertices.push_back({all[m].position[c], normal, {0, 0}});
-            }
-            surface.indices.push_back(at->second);
-        }
+        add_corners(surface, corners, all[m], normal);
     }
-    unwrap(surface, points, dominant_axis(seed));
+    unwrap(surface, corners.points, dominant_axis(seed));
     return surface;
 }
 

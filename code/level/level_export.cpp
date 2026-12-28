@@ -17,6 +17,8 @@ namespace fs = std::filesystem;
 
 constexpr uint32_t kMaxLevelBytes = 64u * 1024u * 1024u;
 constexpr size_t kPackHeadBytes = 12;
+/** The folder of the stage that takes the light scenes. */
+constexpr const char *kLevelsFolder = "levels";
 
 /** The level number of a pack entry that is a level background file. */
 std::optional<uint32_t> level_of(std::string name) {
@@ -71,8 +73,8 @@ void export_level(const fs::path &root, const p4ck::Reader &read, const p4ck::En
     const auto binary = encode(scene, MOTECH_LIGHT_FILE_BINARY);
     const auto json = encode(scene, MOTECH_LIGHT_FILE_JSON);
     const std::string name = "level" + std::to_string(number) + ".light_scene";
-    write(root / "levels" / (name + ".bin"), binary);
-    write(root / "levels" / (name + ".json"), json);
+    write(root / kLevelsFolder / (name + ".bin"), binary);
+    write(root / kLevelsFolder / (name + ".json"), json);
 }
 
 /** Exports the levels of one pack that no earlier pack held. Other files are not packs. */
@@ -118,7 +120,7 @@ ExportReport export_lighting(const fs::path &root) {
     ExportReport report;
     std::vector<fs::path> packs = host::list(root / "PAK");
     std::sort(packs.begin(), packs.end());
-    host::make_dirs(root / "levels");
+    host::make_dirs(root / kLevelsFolder);
     std::set<uint32_t> seen;
     for (const fs::path &pack : packs) {
         export_pack(root, pack, seen, report);
