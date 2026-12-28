@@ -457,12 +457,11 @@ static void heard_room_view(const GameRoomShot &shot) {
     dfs::renderer::rooms_view(shot.view_projection, colors);
 }
 
-/** Opens the sound, and makes the menu art with it so that the first menu opens without a wait. */
+/** Opens the sound, and makes the menu art and the cursors with it so that the first menu opens
+ * without a wait. */
 static void open_host() {
     audio_host_open();
-    if (game_menu_clouds() != nullptr) {
-        (void)dfs::sys::menu_art();
-    }
+    game_make_menu_art();
 }
 
 /** Gives the guest its view. The view reaches guest memory, so in a match every machine keeps the
@@ -625,9 +624,11 @@ static int boot(const dfs::Launch &args) {
     configure_renderer(diag, engine, args.elf);
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     if (options_supported()) {
-        game_use_menu_art(df::level::read_letter_tables(
-            [&elf](uint32_t address, uint32_t size) { return elf->view(address, size); },
-            menus[options_version()].fonts));
+        game_use_menu_art(
+            df::level::read_letter_tables(
+                [&elf](uint32_t address, uint32_t size) { return elf->view(address, size); },
+                menus[options_version()].fonts),
+            std::filesystem::absolute(args.elf).parent_path());
     }
 #endif
     select_region(diag, args.elf);

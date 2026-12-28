@@ -7,9 +7,11 @@
 #include "editions.h"
 #include "fake_host.h"
 #include "install.h"
+#include "level/cursor_files.h"
 #include "qcommon/com_pack.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_report.h"
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -35,6 +37,8 @@ struct State {
     std::vector<Boot> boots;
     std::map<std::filesystem::path, dfs::PackState> packs;
     std::string disc_edition = "eu";
+    /** The folders whose missing cursor files can be written, and those that were. */
+    std::vector<std::filesystem::path> curable, cured;
     std::vector<std::string> extracted;
     /** Why the extraction fails, or empty when it does not. */
     std::string extract_error;
@@ -96,6 +100,18 @@ const char *host_env(const char *name) {
 }
 } // namespace sys
 } // namespace dfs
+
+namespace df::level {
+std::vector<std::string> export_cursors(const std::filesystem::path &root) {
+    auto &curable = fake::state.curable;
+    if (std::find(curable.begin(), curable.end(), root) == curable.end()) {
+        return {"ob/brick/brick.raw: the disc has no asset-OB.PAK"};
+    }
+    fake::state.cured.push_back(root);
+    fake::state.packs[root] = dfs::PackState::Ready;
+    return {};
+}
+} // namespace df::level
 
 namespace installer {
 std::string validate_disc(const std::filesystem::path &path) {

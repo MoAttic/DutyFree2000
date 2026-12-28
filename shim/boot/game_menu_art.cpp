@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "game_menu_art.h"
-#include "df_menu_pictures.inc"
 #include "iop/cd.h"
 #include "level/cloud_textures.h"
+#include "level/cursor_models.h"
+#include "qcommon/com_pack.h"
+#include "renderer/r_cursor.h"
+#include "sys/sys_disk.h"
+#include "sys/sys_report.h"
 #include <algorithm>
 #include <array>
 #include <optional>
-#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -73,30 +76,47 @@ std::optional<df::level::TextureReader> front_end_textures() {
         };
 }
 
-/** The pictures of a cursor style: the cursor, and the cursor over something to press. */
-constexpr std::array<std::pair<const char *, const char *>, 2> kCursors = {
-    {{"cursor1.png", "cursor1_hover.png"}, {"cursor2.png", "cursor2_hover.png"}}};
+/** One cursor style: the pictures a mod replaces it with, at rest and over something to press, the
+ *  open files of the pack that hold its model, and what paints the model. */
+struct CursorStyle {
+    const char *plain, *over;
+    const df::level::CursorFiles &files;
+    dfs::renderer::CursorPainting (*paint)(const df::level::CursorModel &model);
+};
+constexpr std::array<CursorStyle, 2> kCursors = {
+    {{"textures/ui/cursor1.png", "textures/ui/cursor1_hover.png", df::level::kCrystalFiles,
+      dfs::renderer::paint_crystal},
+     {"textures/ui/cursor2.png", "textures/ui/cursor2_hover.png", df::level::kBrickFiles,
+      dfs::renderer::paint_brick}}};
 
-/** A picture from a mod that has it, and else the one inside the program. */
-std::optional<std::vector<uint8_t>> picture(const char *name) {
-    if (auto own = loose_file(std::string("textures/ui/") + name)) {
-        return own;
+/** Reads an open file from the mod in use, and else from the layers of the pack. */
+std::vector<uint8_t> open_file(const dfs::PackLayers &pack, std::string_view name) {
+    if (auto own = loose_file(std::string(name))) {
+        return std::move(*own);
     }
-    const auto built_in = std::ranges::find(kMenuPictures, std::string_view(name), &Picture::name);
-    if (built_in == std::end(kMenuPictures)) {
-        return std::nullopt;
+    const auto path = pack.resolve(name);
+    std::string bytes;
+    if (!path || dfs::sys::read_file(*path, bytes) != dfs::sys::Read::ok) {
+        throw std::runtime_error("The game files have no " + std::string(name) +
+                                 ". Supply your disc again to restore it.");
     }
-    return std::vector<uint8_t>(built_in->bytes.begin(), built_in->bytes.end());
+    return {bytes.begin(), bytes.end()};
 }
 
-/** The sheet of a cursor style, or nothing when a picture of it is missing. */
-std::optional<dfs::sys::MenuImage> cursor(int style) {
-    const auto &[plain, over] = kCursors.at(static_cast<size_t>(style));
-    const auto normal = picture(plain), hover = picture(over);
-    if (!normal || !hover) {
+/** The sheet of a cursor style: from the mod that has both of its pictures, and else drawn on the
+ *  GPU from the open files of the pack. Nothing for a program that runs without a pack. */
+std::optional<dfs::sys::MenuImage> cursor(const std::filesystem::path &folder, int style) {
+    const CursorStyle &chosen = kCursors.at(static_cast<size_t>(style));
+    const auto normal = loose_file(chosen.plain), hover = loose_file(chosen.over);
+    if (normal && hover) {
+        return df::level::cursor_sheet(*normal, *hover);
+    }
+    if (!dfs::read_pack_manifest(folder)) {
         return std::nullopt;
     }
-    return df::level::cursor_sheet(*normal, *hover);
+    const dfs::PackLayers pack(folder);
+    const auto read = [&pack](std::string_view name) { return open_file(pack, name); };
+    return dfs::renderer::render_cursor(chosen.paint(df::level::load_cursor(read, chosen.files)));
 }
 } // namespace
 
@@ -111,7 +131,20 @@ const dfs::sys::CloudPair *game_menu_clouds() {
     return layers ? &*layers : nullptr;
 }
 
-void game_use_menu_art(const df::level::LetterTables &tables) {
+void game_make_menu_art() {
+    if (game_menu_clouds() == nullptr) {
+        return;
+    }
+    (void)dfs::sys::menu_art();
+    for (size_t style = 0; style < kCursors.size(); ++style) {
+        if (dfs::sys::menu_cursor(static_cast<int>(style)) == nullptr) {
+            dfs_write_text(stderr, "This program has no pack with %s, so the system cursor shows\n",
+                           kCursors[style].files.model);
+        }
+    }
+}
+
+void game_use_menu_art(const df::level::LetterTables &tables, const std::filesystem::path &folder) {
     dfs::sys::use_menu_art({[tables] {
                                 const auto textures = front_end_textures();
                                 if (!textures) {
@@ -119,5 +152,5 @@ void game_use_menu_art(const df::level::LetterTables &tables) {
                                 }
                                 return df::level::read_menu_art(*textures, tables);
                             },
-                            cursor});
+                            [folder](int style) { return cursor(folder, style); }});
 }

@@ -744,15 +744,15 @@ static void fancy_rows() {
     assert(settings.value.corpse_fade == 60);
 }
 
-/** The cursor row starts at None, the cursor of the system, and offers two styles. */
+/** The cursor row starts at the crystal and offers the brick and the cursor of the system. */
 static void cursor_row() {
     Fake settings;
     OptionsMenu menu(settings);
     menu.open(OptionsContext::Main);
     enter(menu, 2);
     menu.focus(2);
-    assert(menu.rows()[2].label == "Mouse cursor" && menu.rows()[2].value == "None");
-    for (const char *name : {"Time Crystal", "Brick", "None"}) {
+    assert(menu.rows()[2].label == "Mouse cursor" && menu.rows()[2].value == "Time Crystal");
+    for (const char *name : {"Brick", "None", "Time Crystal"}) {
         menu.step(OptionsKey::Right);
         assert(menu.rows()[2].value == name);
     }

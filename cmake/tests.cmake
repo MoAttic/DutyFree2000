@@ -426,7 +426,7 @@ add_test(NAME match COMMAND match_test)
 # The GPU path: the queue in front of the device, the size and rate matrix, the pictures of GS draws
 # on the software device, the bridge and the emitter, the report numbers of the GPU cost and the GL
 # device against a faked backend.
-foreach(name IN ITEMS backdrop gpu_queue gpu_sizes_rates gs_picture display_extremes gpu_cost gpu_gl rooms)
+foreach(name IN ITEMS backdrop cursor gpu_queue gpu_sizes_rates gs_picture display_extremes gpu_cost gpu_gl rooms)
   add_executable(${name}_test tests/${name}_test.cpp)
   dfs_house(${name}_test)
   target_compile_options(${name}_test PRIVATE -UNDEBUG)

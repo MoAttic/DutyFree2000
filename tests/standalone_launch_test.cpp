@@ -127,6 +127,18 @@ void an_incomplete_pack_is_passed_over() {
     CHECK(fake::state.messages.find("needs the disc (/data)") != std::string::npos);
 }
 
+void a_pack_from_before_the_cursors_writes_them_once() {
+    fake::reset();
+    fake::put_edition("/data/packs/eu", "SLES_500.78");
+    fake::state.packs["/data/packs/eu"] = dfs::PackState::MissingAssets;
+    CHECK(!standalone_has_edition("/data"));
+    CHECK(fake::state.messages.find("no mouse cursor from ob/brick") != std::string::npos);
+    CHECK(fake::state.messages.find("missing assets (/data/packs/eu)") != std::string::npos);
+    fake::state.curable = {"/data/packs/eu"};
+    CHECK(standalone_has_edition("/data") && standalone_has_edition("/data"));
+    CHECK(fake::state.cured.size() == 1);
+}
+
 void a_read_only_system_folder_boots_without_being_written() {
     fake::reset();
     fake::put_edition("/sys-share/timesplitters/packs/us-2.0", "SLUS_200.90");
@@ -175,6 +187,7 @@ int main() {
     search_tries_the_folders_in_order();
     an_explicit_folder_boots_its_edition();
     an_incomplete_pack_is_passed_over();
+    a_pack_from_before_the_cursors_writes_them_once();
     a_read_only_system_folder_boots_without_being_written();
     no_data_exits_3_and_tells_where_to_put_the_disc();
     the_display_follows_the_environment();

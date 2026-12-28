@@ -112,7 +112,71 @@ Picture read_header(const Chunk &header) {
             "The PNG file has a side of 0 or above 1024 pixels");
     return out;
 }
+/** Appends a number, its highest byte first. */
+void put_word(std::vector<uint8_t> &out, uint32_t value) {
+    for (size_t i = kWordBytes; i > 0; --i) {
+        out.push_back(static_cast<uint8_t>(value >> (kByteBits * (i - 1))));
+    }
+}
+
+/** Appends a chunk with its length and checksum. */
+void put_chunk(std::vector<uint8_t> &out, std::string_view type, std::span<const uint8_t> data) {
+    put_word(out, static_cast<uint32_t>(data.size()));
+    const size_t typed = out.size();
+    out.insert(out.end(), type.begin(), type.end());
+    out.insert(out.end(), data.begin(), data.end());
+    put_word(out, p4ck::crc32(std::span<const uint8_t>(out).subspan(typed)));
+}
+
+/** The checksum at the end of a zlib stream. */
+uint32_t adler32(std::span<const uint8_t> bytes) {
+    constexpr uint32_t kModulus = 65521, kHighShift = 16;
+    uint32_t low = 1, high = 0;
+    for (const uint8_t byte : bytes) {
+        low = (low + byte) % kModulus;
+        high = (high + low) % kModulus;
+    }
+    return high << kHighShift | low;
+}
+
+/** A zlib stream of stored blocks. */
+std::vector<uint8_t> store(std::span<const uint8_t> bytes) {
+    constexpr size_t kBlockBytes = 65535;
+    std::vector<uint8_t> out{0x78, 0x01};
+    for (size_t at = 0; at < bytes.size();) {
+        const size_t size = std::min(bytes.size() - at, kBlockBytes);
+        out.push_back(at + size == bytes.size() ? 1 : 0);
+        for (const size_t half : {size, ~size}) {
+            out.push_back(static_cast<uint8_t>(half));
+            out.push_back(static_cast<uint8_t>(half >> kByteBits));
+        }
+        const auto block = bytes.subspan(at, size);
+        out.insert(out.end(), block.begin(), block.end());
+        at += size;
+    }
+    put_word(out, adler32(bytes));
+    return out;
+}
 } // namespace
+
+std::vector<uint8_t> encode(const Picture &picture) {
+    std::vector<uint8_t> header;
+    put_word(header, picture.width);
+    put_word(header, picture.height);
+    header.insert(header.end(), kRgba8.begin(), kRgba8.end());
+    std::vector<uint8_t> lines;
+    const size_t line = size_t{picture.width} * kPixelBytes;
+    for (size_t y = 0; y < picture.height; ++y) {
+        const auto row = std::span<const uint8_t>(picture.rgba).subspan(y * line, line);
+        lines.push_back(kNone);
+        lines.insert(lines.end(), row.begin(), row.end());
+    }
+    std::vector<uint8_t> out(kSignature.begin(), kSignature.end());
+    put_chunk(out, "IHDR", header);
+    put_chunk(out, "IDAT", store(lines));
+    put_chunk(out, "IEND", {});
+    return out;
+}
 
 Picture decode(std::span<const uint8_t> file) {
     require(file.size() >= kSignature.size() &&

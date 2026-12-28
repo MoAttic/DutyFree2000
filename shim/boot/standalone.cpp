@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "standalone.h"
 #include "host.h"
+#include "level/cursor_files.h"
 #include "qcommon/com_pack.h"
 #include "standalone_editions.h"
 #include "sys/sys_diagnostics.h"
@@ -197,6 +198,24 @@ void push_system_dirs(std::vector<fs::path> &out, const StandaloneOptions &optio
 #endif
 #endif
 
+/** Checks the pack in a folder. One from before the cursors were open files writes them once from
+ *  its own copy of the disc packs. */
+dfs::PackCheck checked_pack(const fs::path &folder) {
+    const std::vector<std::string> required = df::level::cursor_files();
+    auto check = dfs::check_pack(folder, required);
+    if (check.state != dfs::PackState::MissingAssets) {
+        return check;
+    }
+    try {
+        for (const auto &reason : df::level::export_cursors(folder)) {
+            dfs_write_text(stderr, "DutyFree2000: no mouse cursor from %s\n", reason.c_str());
+        }
+    } catch (const std::exception &e) {
+        dfs_write_text(stderr, "DutyFree2000: cannot write the mouse cursors: %s\n", e.what());
+    }
+    return dfs::check_pack(folder, required);
+}
+
 /** Finds the edition a folder holds a complete install of, or none. */
 const Edition *find_bootable(const fs::path &candidate) {
     if (!df::host::is_file(candidate / "disc.bin")) {
@@ -208,7 +227,7 @@ const Edition *find_bootable(const fs::path &candidate) {
         }
         // An older or incomplete install never boots. The search moves on and the player is asked
         // to supply the disc again. Saves and settings stay where they are.
-        if (auto check = dfs::check_pack(candidate); check.state != dfs::PackState::Ready) {
+        if (auto check = checked_pack(candidate); check.state != dfs::PackState::Ready) {
             dfs_write_text(stderr, "DutyFree2000: %s (%s)\n", dfs::pack_prompt(check.state).c_str(),
                            candidate.string().c_str());
             return nullptr;

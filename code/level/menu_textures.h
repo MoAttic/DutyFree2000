@@ -34,6 +34,9 @@ using LetterTables = std::array<LetterTable, dfs::sys::kMenuFaces>;
 /** Reads the letter tables behind the font table of a program at an address. */
 LetterTables read_letter_tables(const ProgramReader &program, uint32_t fonts);
 
+/** The largest level of a texture as RGBA texels with full alpha at 255. */
+dfs::sys::MenuImage read_picture(const TextureReader &read, const char *name);
+
 /** Makes the art of the menus from the textures of the disc. squarefont is not read: the menus use
  *  it for nothing, and version 2.00 keeps accent marks where its capitals J to Z were. */
 dfs::sys::MenuArt read_menu_art(const TextureReader &read, const LetterTables &tables);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The one kind of PNG the cursors use: 8 bits a channel, red, green, blue and alpha, not
-// interlaced.
+// The one kind of PNG the cursors and the open pack use: 8 bits a channel, red, green, blue and
+// alpha, not interlaced.
 #pragma once
 #include <cstdint>
 #include <span>
@@ -20,5 +20,7 @@ struct Picture {
 
 /** Decodes a picture. Throws std::runtime_error when it is broken or of another kind. */
 Picture decode(std::span<const uint8_t> file);
+/** The file of a picture, stored without compression. */
+std::vector<uint8_t> encode(const Picture &picture);
 
 } // namespace df::png

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The light scene of a level, from made up level files and packs held in memory.
+#include "cursor_fixture.h"
 #include "fakes/fake_host.h"
 #include "level/cloud_textures.h"
 #include "level/level_export.h"
@@ -661,6 +662,43 @@ void cursor_pictures_are_decoded() {
     assert(sheet.texels[size_t{128} * 256] == 0x7f0000c8u);
 }
 
+/** The setup writes the open cursor files that a pack lacks and leaves the others alone. */
+void the_cursors_of_the_packs_are_written() {
+    auto &disk = df::host::fake_disk();
+    disk.clear();
+    const auto model = dfs::test::model_file(
+        {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}}, {{5, 5, 5}, {6, 5, 5}, {5, 6, 5}}});
+    disk.put("/stage/PAK/asset-MISC.PAK", pack({{"textures/0781.qpm", indexed_texture(128)},
+                                                {"textures/0708.qpm", indexed_texture(128)},
+                                                {"textures/0709.qpm", indexed_texture(128)}}));
+    auto refused = df::level::export_cursors("/stage");
+    assert(refused.size() == 2 && refused[1].ends_with("the disc has no asset-OB.PAK"));
+    disk.put("/stage/PAK/asset-OB.PAK",
+             pack({{"ob/brick/brick.raw", model}, {"ob/defend/crystals.raw", model}}));
+    assert(df::level::export_cursors("/stage").empty());
+    for (const std::string &file : df::level::cursor_files()) {
+        assert(disk.has(std::filesystem::path("/stage") / file));
+    }
+    const auto read = [&disk](std::string_view name) {
+        const std::string bytes = disk.text("/stage/" + std::string(name));
+        return Bytes(bytes.begin(), bytes.end());
+    };
+    // The brick is the whole model, and the crystal the one piece that stands apart.
+    const auto brick = df::level::load_cursor(read, df::level::kBrickFiles);
+    assert(brick.triangles.size() == 3 && brick.textures.size() == 2);
+    const auto shard = df::level::load_cursor(read, df::level::kCrystalFiles);
+    assert(shard.triangles.size() == 1 && shard.triangles[0].corners[0].place[0] == 5.0f);
+    const auto texture = df::level::decode_albedo(indexed_texture(128));
+    assert(df::png::decode(read("textures/cursor_crystal.png")).rgba[0] == texture.rgba[0]);
+    // An edit stays, and a file that is gone comes back.
+    disk.put("/stage/models/cursor_brick.obj", "edited");
+    disk.put("/stage/textures/cursor_brick_clay.png", "edited");
+    disk.files.erase("/stage/textures/cursor_brick_hollow.png");
+    assert(df::level::export_cursors("/stage").empty());
+    assert(disk.text("/stage/models/cursor_brick.obj") == "edited");
+    assert(disk.has("/stage/textures/cursor_brick_hollow.png"));
+}
+
 } // namespace
 
 int main() {
@@ -677,4 +715,5 @@ int main() {
     a_level_keeps_three_hundred_lights();
     corrupt_records_are_refused();
     the_levels_of_the_packs_are_written();
+    the_cursors_of_the_packs_are_written();
 }

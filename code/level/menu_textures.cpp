@@ -77,24 +77,6 @@ struct Plane {
     }
 };
 
-/** The largest level of a texture as RGBA texels with full alpha at 255. */
-MenuImage decode(const TextureReader &read, const char *name) {
-    const std::vector<uint8_t> file = read(name);
-    const qpm::Texture source = qpm::parse(file);
-    MenuImage out{static_cast<int>(source.width), static_cast<int>(source.height), {}};
-    out.texels.resize(size_t{source.width} * source.height);
-    for (size_t at = 0; at < out.texels.size(); ++at) {
-        const uint8_t *color = source.colors
-                                   ? &source.palette[size_t{source.pixels[at]} * qpm::kColorBytes]
-                                   : &source.pixels[at * qpm::kColorBytes];
-        const float alpha = static_cast<float>(color[kAlphaByte]) / kFullAlpha;
-        const auto level = static_cast<uint32_t>(std::lround(std::min(alpha, 1.0f) * float(kByte)));
-        out.texels[at] = uint32_t{color[0]} | uint32_t{color[1]} << kGreenShift |
-                         uint32_t{color[2]} << kBlueShift | level << kAlphaShift;
-    }
-    return out;
-}
-
 /** The alpha of a part of a picture, 0 to 1. Throws when the part leaves the picture. */
 Plane alpha_of(const MenuImage &image, const LetterRecord &part) {
     const auto fits = [](int start, int length, int whole) {
@@ -304,6 +286,23 @@ void add_cursor(MenuImage &sheet, std::span<const uint8_t> file, int column) {
 }
 } // namespace
 
+MenuImage read_picture(const TextureReader &read, const char *name) {
+    const std::vector<uint8_t> file = read(name);
+    const qpm::Texture source = qpm::parse(file);
+    MenuImage out{static_cast<int>(source.width), static_cast<int>(source.height), {}};
+    out.texels.resize(size_t{source.width} * source.height);
+    for (size_t at = 0; at < out.texels.size(); ++at) {
+        const uint8_t *color = source.colors
+                                   ? &source.palette[size_t{source.pixels[at]} * qpm::kColorBytes]
+                                   : &source.pixels[at * qpm::kColorBytes];
+        const float alpha = static_cast<float>(color[kAlphaByte]) / kFullAlpha;
+        const auto level = static_cast<uint32_t>(std::lround(std::min(alpha, 1.0f) * float(kByte)));
+        out.texels[at] = uint32_t{color[0]} | uint32_t{color[1]} << kGreenShift |
+                         uint32_t{color[2]} << kBlueShift | level << kAlphaShift;
+    }
+    return out;
+}
+
 LetterTables read_letter_tables(const ProgramReader &program, uint32_t fonts) {
     LetterTables out;
     constexpr auto letters = static_cast<uint32_t>(dfs::sys::kLetters);
@@ -336,7 +335,7 @@ MenuArt read_menu_art(const TextureReader &read, const LetterTables &tables) {
     MenuArt out;
     Field field;
     for (size_t face = 0; face < tables.size(); ++face) {
-        const MenuImage texture = decode(read, kFontTextures[face]);
+        const MenuImage texture = read_picture(read, kFontTextures[face]);
         out.fonts[face].kerning = tables[face].kerning;
         for (size_t at = 0; at < dfs::sys::kLetters; ++at) {
             const LetterRecord &from = tables[face].letters[at];
@@ -353,13 +352,13 @@ MenuArt read_menu_art(const TextureReader &read, const LetterTables &tables) {
     for (const auto &[name, shape] :
          {std::pair{kLeftArrow, &out.left_arrow}, std::pair{kRightArrow, &out.right_arrow}}) {
         // The game draws a picture at half as many lines as it has rows.
-        const MenuImage arrow = decode(read, name);
+        const MenuImage arrow = read_picture(read, name);
         *shape =
             field.add(alpha_of(arrow, whole(arrow)), {0, 0, 1.0f, dfs::sys::kMenuLine / 2}, 0.0f);
     }
     out.field = field.take();
     out.spread = kSpread;
-    out.frame = decode(read, kFrame);
+    out.frame = read_picture(read, kFrame);
     return out;
 }
 

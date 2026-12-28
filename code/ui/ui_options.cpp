@@ -185,7 +185,7 @@ static const std::vector<OptionsField> &hud_fields() {
          "cursor_style",
          "Mouse cursor",
          &TsOptions::cursor,
-         kCursorNone,
+         0,
          0,
          kCursorNone,
          1,

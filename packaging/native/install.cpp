@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "install.h"
 #include "disc.h"
+#include "level/cursor_files.h"
 #include "level/level_export.h"
 #include "qcommon/com_pack.h"
 #include <iostream>
@@ -64,6 +65,10 @@ std::string extract(const fs::path &source, const fs::path &stage, const Progres
     // Nothing reads the lighting data to play, so a level that is refused does not stop the setup.
     for (const auto &reason : df::level::export_lighting(stage).refused) {
         std::cerr << "DutyFree2000: no lighting data for " << reason << '\n';
+    }
+    // The launch refuses a pack without these and says so.
+    for (const auto &reason : df::level::export_cursors(stage)) {
+        std::cerr << "DutyFree2000: no mouse cursor from " << reason << '\n';
     }
     return version;
 }

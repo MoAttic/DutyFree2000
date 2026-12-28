@@ -130,9 +130,15 @@ void pointer_event(const sys::Event &event, const MenuLayout &layout) {
     }
 }
 
+/** The sheet of the cursor the menu draws, or null when the cursor of the system shows. */
+const sys::MenuImage *own_cursor() {
+    const int style = g_store->effective().cursor;
+    return style == kCursorNone ? nullptr : sys::menu_cursor(style);
+}
+
 /** Shows the host cursor only where the menu asks for it and does not draw its own. */
 void sync_cursor() {
-    sys::cursor(g_pointer.visible() && g_store->effective().cursor == kCursorNone);
+    sys::cursor(g_pointer.visible() && own_cursor() == nullptr);
 }
 
 /** True while the game captures the mouse: the window has the focus and no menu of the host or the
@@ -479,12 +485,11 @@ MoTechPromptFamily family() {
 }
 
 std::optional<DrawnCursor> cursor(const MenuLayout &layout) {
-    const int style = g_store->effective().cursor;
-    if (!g_pointer.visible() || style == kCursorNone) {
+    if (!g_pointer.visible()) {
         return {};
     }
     const sys::Rect area = menu_area(sys::window_size());
-    const sys::MenuImage *sheet = sys::menu_cursor(style);
+    const sys::MenuImage *sheet = own_cursor();
     const auto at = layout.map(g_pointer_position, area.w, area.h);
     return at && sheet != nullptr ? std::optional(DrawnCursor{*at, sheet}) : std::nullopt;
 }
