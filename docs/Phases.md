@@ -84,8 +84,8 @@ Near 75% decomp, a console mode and a deterministic level and mode loader tie in
 - Simulation step, built: one engine tick is one guest field, fed by one MoTech command per player
   (`shim/boot/game_sim.h`). `sim_tier` picks a tier, `net_mode` a match in it and `g_ragdoll` the bodies.
   `g_ragdoll` is 1, the rest 0.
-- Bodies, built: `g_ragdoll` blends deaths and hits, `g_footik` plants feet and aims guns. Tests: `bodies`, `feet`,
-  `hands`. Corpses fade after `g_corpsefade` seconds, 600 by default.
+- Bodies, built: `g_ragdoll` blends deaths and hits, `g_footik` plants feet and aims guns. Tests: `bodies`, `anatomy`,
+  `feet`, `hands`. `game_anatomy.h` reads which joint each bone is, so no knee or elbow bends the wrong way. Corpses fade after `g_corpsefade` seconds, 600 by default.
 - Saved state, built: `shim/ee/guest_state.h` copies the guest or what changed. `guest_state_test`,
   `guest_rollback_test`.
 - Audio, built: exact frames per tick, one mix thread, 5 ms dry fade, 6 dB bus headroom and a -0.3 dBFS

@@ -306,8 +306,8 @@ MoTechBodyDesc describe(const Limb &limb) {
     return desc;
 }
 
-/** Joins every limb to its parent at the origin of its bone, the way its anatomy lets it bend. A bone
- *  that cannot be bound keeps no anatomy, so the checks of the ragdoll name it. */
+/** Joins every limb to its parent at the origin of its bone, the way its anatomy lets it bend. A
+ * bone that cannot be bound keeps no anatomy, so the checks of the ragdoll name it. */
 std::vector<MoTechRagdollJoint> join(const Skeleton &skeleton, const std::vector<Limb> &limbs,
                                      const std::vector<anatomy::Bone> &body,
                                      const std::vector<MoTechPose> &poses,

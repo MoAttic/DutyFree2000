@@ -28,6 +28,9 @@ constexpr std::array<uint32_t, 4> kArm = {MOTECH_ANATOMY_CLAVICLE, MOTECH_ANATOM
                                           MOTECH_ANATOMY_ELBOW, MOTECH_ANATOMY_WRIST};
 constexpr size_t kLeastLimb = 2;
 constexpr float kNoTurn = 1e-6f;
+/** The farthest an elbow or a knee may rest past straight, as a sine. The guest rests them bent, so
+ *  one that rests bent the other way is read wrong. */
+constexpr float kRestBack = 0.1f;
 
 /** The bone that owns the matrix which the bone table names at a place. */
 std::optional<size_t> named(uint32_t table, uint32_t place, const Skeleton &skeleton) {
@@ -124,6 +127,24 @@ bool read_rest(uint32_t object, uint32_t table, const Skeleton &skeleton, std::v
     }
     return true;
 }
+
+/** Counts a bone of the back or a collar bone from its rest. Those bones are short and lean while
+ *  the body stands straight. */
+void lean(MoTechJointPlace &place, MoTechVec3 rest) {
+    if (place.anatomy == MOTECH_ANATOMY_SPINE || place.anatomy == MOTECH_ANATOMY_CLAVICLE) {
+        const float along = motech_vec3_dot(place.bend, rest);
+        place.along = rest;
+        place.bend =
+            motech_vec3_normalize(motech_vec3_sub(place.bend, motech_vec3_scale(rest, along)));
+    }
+}
+
+/** Tells whether an elbow or a knee rests bent the way it was bound. */
+bool rests_right(const MoTechJointPlace &place, MoTechVec3 rest) {
+    const bool hinge =
+        place.anatomy == MOTECH_ANATOMY_ELBOW || place.anatomy == MOTECH_ANATOMY_KNEE;
+    return !hinge || motech_vec3_dot(rest, place.bend) >= -kRestBack;
+}
 } // namespace
 
 std::optional<std::vector<Bone>> read(uint32_t object, const Skeleton &skeleton, std::string &why) {
@@ -162,13 +183,17 @@ bool bind(const Tie &tie, MoTechRagdollJoint &joint) {
     MoTechJointPlace place{};
     place.anatomy = bone.anatomy;
     place.parent = figure::within(upper_rest, figure::seen_from(upper, tie.limbs[tie.parent]));
-    place.child =
-        figure::within({pivot, bone.rest}, figure::seen_from(lower, tie.limbs[tie.bone]));
+    place.child = figure::within({pivot, bone.rest}, figure::seen_from(lower, tie.limbs[tie.bone]));
     place.pivot = pivot;
     const MoTechTrunk trunk{{bone.side, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    const MoTechVec3 along = motech_quat_rotate(place.parent.rotation, motech_vec3(0, 1, 0));
-    return motech_joint_stance(&trunk, along, &place) == MOTECH_OK &&
-           motech_joint_bind(&place, &joint) == MOTECH_OK &&
+    const MoTechVec3 y = {0, 1, 0}; // the way a body lies
+    const MoTechVec3 above = motech_quat_rotate(place.parent.rotation, y);
+    const MoTechVec3 rest = motech_quat_rotate(place.child.rotation, y);
+    if (motech_joint_stance(&trunk, above, &place) != MOTECH_OK) {
+        return false;
+    }
+    lean(place, rest);
+    return rests_right(place, rest) && motech_joint_bind(&place, &joint) == MOTECH_OK &&
            motech_joint_settle(&tie.limbs[tie.parent], &tie.limbs[tie.bone], &joint) == MOTECH_OK;
 }
 } // namespace dfs::anatomy

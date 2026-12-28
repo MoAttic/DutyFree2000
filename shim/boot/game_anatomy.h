@@ -33,6 +33,7 @@ struct Tie {
 std::optional<std::vector<Bone>> read(uint32_t object, const figure::Skeleton &skeleton,
                                       std::string &why);
 /** Binds a bone to its parent by its anatomy, in the rest pose, and fits the joint to the pose the
- *  ragdoll starts from. False when the bone has no shape, which leaves the joint without anatomy. */
+ *  ragdoll starts from. False when the bone has no shape or rests bent the wrong way.
+ */
 bool bind(const Tie &tie, MoTechRagdollJoint &joint);
 } // namespace dfs::anatomy

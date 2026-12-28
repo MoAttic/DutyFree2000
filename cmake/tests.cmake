@@ -402,6 +402,11 @@ dfs_adapter_test(feet dfs_shim)
 target_link_libraries(feet_test PRIVATE motech_conformance)
 add_test(NAME feet COMMAND feet_test)
 
+dfs_adapter_test(anatomy dfs_shim)
+foreach(index RANGE 4)
+  add_test(NAME anatomy_${index} COMMAND anatomy_test ${index} 5)
+endforeach()
+
 dfs_adapter_test(hands dfs_shim)
 add_test(NAME hands COMMAND hands_test)
 
