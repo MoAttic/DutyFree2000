@@ -3,6 +3,7 @@
 // letters and pictures of the disc and the places and colors of the pause menu of the game.
 #include "client/in_pointer.h"
 #include "sys/sys_public.h"
+#include "sys/sys_time.h"
 #include "ui_public.h"
 #include <algorithm>
 #include <array>
@@ -45,11 +46,15 @@ constexpr uint32_t kShade = 0x00000080u;
 constexpr uint32_t kBoxFill = 0x000028ffu;
 constexpr uint32_t kWhite = 0xffffffffu;
 /** The period of the focus flash and of the blinking tab arrows, 128 and 64 ticks, in seconds. */
-constexpr double kFlashSeconds = 128.0 / 60.0, kBlinkSeconds = 64.0 / 60.0;
+constexpr double kFieldSeconds =
+    static_cast<double>(sys::kNtscFieldNs) / static_cast<double>(sys::kNsPerSecond);
+constexpr double kFlashSeconds = 128.0 * kFieldSeconds, kBlinkSeconds = 64.0 * kFieldSeconds;
 constexpr float kFlashRedLow = 128.0f, kFlashRedSpan = 127.0f;
 constexpr float kArrowPulseLow = 0.75f, kArrowBlinkLow = 0.5f;
 /** A zoombox starts at this part of its size. */
 constexpr float kBoxStart = 0.1f;
+/** The parts of the frame picture along one side. */
+constexpr float kFrameCells = 3.0f;
 /** The parts a nine slice cuts a frame into, and the one in its middle. */
 constexpr size_t kNineSliceParts = 9, kMiddlePart = 4;
 constexpr unsigned kAlphaMask = 0xffu;
@@ -152,9 +157,9 @@ void outlined(const Paint &paint, MenuFace face, Place at, std::string_view text
     const float scale = layout.view.scale;
     for (const auto &[right, down] :
          {std::pair{-dx, 0}, std::pair{dx, 0}, std::pair{0, -dy}, std::pair{0, dy}}) {
-        paint.r.text(face, x + right, y + down, scale, text, faded(inks.edge, paint.fade));
+        paint.r.text(face, {x + right, y + down, scale}, text, faded(inks.edge, paint.fade));
     }
-    paint.r.text(face, x, y, scale, text, faded(inks.face, paint.fade));
+    paint.r.text(face, {x, y, scale}, text, faded(inks.face, paint.fade));
 }
 
 /** Draws an outlined text around a middle. */
@@ -202,8 +207,14 @@ std::string fitted(const std::string &text, float width) {
 /** The colors of a row label: gray when locked, and flashing with a blue edge while in focus. */
 Inks label_inks(const Paint &paint, const OptionsRow &row, bool selected) {
     const auto red = static_cast<uint32_t>(kFlashRedLow + kFlashRedSpan * paint.flash);
-    const uint32_t ready = selected ? kInkFocusBase | (red << kRedShift) : kInkIdle;
-    return {row.enabled ? ready : kInkLocked, selected ? kOutlineFocus : kBlack};
+    Inks inks{kInkIdle, kBlack};
+    if (selected) {
+        inks = {kInkFocusBase | (red << kRedShift), kOutlineFocus};
+    }
+    if (!row.enabled) {
+        inks.face = kInkLocked;
+    }
+    return inks;
 }
 
 /** Draws the value of a row between its arrows, or alone over a bar. */
@@ -252,11 +263,11 @@ void frame(const Paint &paint, float grown) {
     const float down = menu_box_edge_lines * menu_line * layout.view.scale;
     const sys::MenuImage &image = sys::menu_art().frame;
     const auto width = static_cast<float>(image.width), height = static_cast<float>(image.height);
+    const float column = width / kFrameCells, row = height / kFrameCells;
     MoTechRect to[kNineSliceParts], from[kNineSliceParts];
     motech_ui_nine_slice(motech_ui_expand_rect({clip.x, clip.y, clip.w, clip.h}, part, part),
                          {across, down, across, down}, to);
-    motech_ui_nine_slice({0, 0, width, height}, {width / 3, height / 3, width / 3, height / 3},
-                         from);
+    motech_ui_nine_slice({0, 0, width, height}, {column, row, column, row}, from);
     for (size_t at = 0; at < kNineSliceParts; ++at) {
         const sys::Rect dest = pixel_rect(to[at].x, to[at].y, to[at].w, to[at].h);
         if (at == kMiddlePart) {
@@ -304,11 +315,11 @@ bool pressable(const std::vector<MoTechPointerBox> &boxes, MoTechPointerPoint at
 }
 } // namespace
 
-void MenuRenderer::text(MenuFace face, int x, int y, float scale, std::string_view str,
-                        uint32_t color) {
+void MenuRenderer::text(MenuFace face, TextAt at, std::string_view str, uint32_t color) {
     for (const sys::PlacedLetter &placed : sys::menu_letters(face, str)) {
         draw_shape(sink, placed.letter->shape,
-                   {static_cast<float>(x) + placed.x * scale, static_cast<float>(y)}, scale, color);
+                   {static_cast<float>(at.x) + placed.x * at.scale, static_cast<float>(at.y)},
+                   at.scale, color);
     }
 }
 
@@ -331,12 +342,12 @@ void MenuRenderer::fps_hud(sys::Size viewport, uint32_t rate, float safe_percent
     const int outline = std::max(1, static_cast<int>(std::lround(line / kHudOutlineDivisor)));
     const int shadow = std::max(1, static_cast<int>(std::lround(line / kHudShadowDivisor)));
     const int x = static_cast<int>(std::lround(at.x)), y = static_cast<int>(std::lround(at.y));
-    text(MenuFace::Small, x + shadow, y + shadow, scale, label, kHudShadowColor);
-    text(MenuFace::Small, x - outline, y, scale, label, kHudOutlineColor);
-    text(MenuFace::Small, x + outline, y, scale, label, kHudOutlineColor);
-    text(MenuFace::Small, x, y - outline, scale, label, kHudOutlineColor);
-    text(MenuFace::Small, x, y + outline, scale, label, kHudOutlineColor);
-    text(MenuFace::Small, x, y, scale, label, kHudInkColor);
+    text(MenuFace::Small, {x + shadow, y + shadow, scale}, label, kHudShadowColor);
+    text(MenuFace::Small, {x - outline, y, scale}, label, kHudOutlineColor);
+    text(MenuFace::Small, {x + outline, y, scale}, label, kHudOutlineColor);
+    text(MenuFace::Small, {x, y - outline, scale}, label, kHudOutlineColor);
+    text(MenuFace::Small, {x, y + outline, scale}, label, kHudOutlineColor);
+    text(MenuFace::Small, {x, y, scale}, label, kHudInkColor);
 }
 
 /** Draws the Back hint of a page: the button of the input family and its word, centred. */

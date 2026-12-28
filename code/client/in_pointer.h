@@ -189,8 +189,7 @@ class MenuPointer {
   private:
     MoTechPointerGesture gesture(MoTechPointerEvent event, const std::vector<OptionsRow> &rows,
                                  const MenuLayout &layout);
-    void act(PointerMenu &menu, const MoTechPointerGesture &gesture,
-             const std::vector<OptionsRow> &rows);
+    void act(PointerMenu &menu, const MoTechPointerGesture &gesture);
 
     std::optional<MenuViewport> view_;
     Page screen_ = Page::Video;

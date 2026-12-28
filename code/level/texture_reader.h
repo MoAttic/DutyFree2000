@@ -13,7 +13,7 @@ namespace df::level {
 /** The pack of the disc that holds the textures of the front end. */
 inline constexpr const char *kFrontEndPack = "PAK/MISC.PAK";
 /** The most bytes of one of its textures, packed or not. */
-inline constexpr size_t kMaxTextureBytes = size_t{4} * 1024 * 1024;
+inline constexpr uint32_t kMaxTextureBytes = 4u * 1024u * 1024u;
 
 /** Reads the bytes of a texture by its path, such as textures/misc/font07.qpm. Throws
  *  std::runtime_error when there is none. */

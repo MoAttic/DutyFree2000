@@ -429,7 +429,7 @@ static void text_keeps_its_shape() {
     const auto ratio = [](int w, int h) {
         const auto layout = menu_layout(MenuPart::Page, 0, w, h, false);
         Recorder recorded;
-        MenuRenderer{recorded}.text(sys::MenuFace::Large, 0, 0, layout.view.scale, "H", ~0u);
+        MenuRenderer{recorded}.text(sys::MenuFace::Large, {0, 0, layout.view.scale}, "H", ~0u);
         return recorded.events[0].dest.w / recorded.events[0].dest.h;
     };
     const float reference = ratio(1280, 960);

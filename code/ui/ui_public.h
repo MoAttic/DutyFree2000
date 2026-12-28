@@ -42,12 +42,17 @@ struct DrawnCursor {
     const dfs::sys::MenuImage *sheet;
 };
 
+/** Where the line of a text starts in output pixels, and the pixels of one unit. */
+struct TextAt {
+    int x, y;
+    float scale;
+};
+
 /** Draws the options menu, its Back hint and the frame rate counter into a quad sink. */
 struct MenuRenderer {
     dfs::ui::QuadSink &sink;
-    /** Draws a text of the disc whose line starts at a point, at a scale in pixels per unit. */
-    void text(dfs::sys::MenuFace face, int x, int y, float scale, std::string_view text,
-              uint32_t color);
+    /** Draws a text in a font of the disc. */
+    void text(dfs::sys::MenuFace face, TextAt at, std::string_view text, uint32_t color);
     /** Draws the frame rate counter in the top left of the output. Zero draws nothing. */
     void fps_hud(dfs::sys::Size viewport, uint32_t rate, float safe_percent);
     /** Draws the backdrop, the tab or its page, any zoombox and the cursor when one is given. */

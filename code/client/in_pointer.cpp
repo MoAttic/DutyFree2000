@@ -282,8 +282,7 @@ static OptionsKey key_of(uint32_t id) {
 }
 
 /** Does what a gesture means to the menu. */
-void MenuPointer::act(PointerMenu &menu, const MoTechPointerGesture &gesture,
-                      const std::vector<OptionsRow> &rows) {
+void MenuPointer::act(PointerMenu &menu, const MoTechPointerGesture &gesture) {
     if (const OptionsKey key = key_of(gesture.id);
         key != OptionsKey::None && gesture.kind != MOTECH_GESTURE_BACK) {
         if (gesture.kind == MOTECH_GESTURE_ACTIVATE) {
@@ -326,8 +325,7 @@ void MenuPointer::motion(PointerMenu &menu, std::optional<MoTechPointerPoint> po
     if (point) {
         const auto rows = menu.rows();
         act(menu,
-            gesture({0, MOTECH_POINTER_MOVE, MOTECH_POINTER_PRIMARY, *point, 0}, rows, layout),
-            rows);
+            gesture({0, MOTECH_POINTER_MOVE, MOTECH_POINTER_PRIMARY, *point, 0}, rows, layout));
     }
 }
 
@@ -344,7 +342,7 @@ void MenuPointer::button(PointerMenu &menu, PointerButton button, bool down,
     const auto button_kind = down ? MOTECH_POINTER_PRESS : MOTECH_POINTER_RELEASE;
     const auto kind = back ? MOTECH_POINTER_BACK : button_kind;
     const auto rows = menu.rows();
-    act(menu, gesture({0, kind, MOTECH_POINTER_PRIMARY, *point, 0}, rows, layout), rows);
+    act(menu, gesture({0, kind, MOTECH_POINTER_PRIMARY, *point, 0}, rows, layout));
 }
 
 void MenuPointer::wheel(PointerMenu &menu, int x, int y, std::optional<MoTechPointerPoint> point,
@@ -359,7 +357,7 @@ void MenuPointer::wheel(PointerMenu &menu, int x, int y, std::optional<MoTechPoi
     const bool over_row =
         turned.kind == MOTECH_GESTURE_WHEEL_TURN && key_of(turned.id) == OptionsKey::None;
     if (over_row && rows[row_of(turned.id)].enabled && rows[row_of(turned.id)].adjustable) {
-        act(menu, turned, rows);
+        act(menu, turned);
     } else if (y != 0) {
         menu.step(y > 0 ? OptionsKey::Up : OptionsKey::Down);
     }

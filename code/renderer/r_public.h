@@ -18,6 +18,7 @@
 struct TsOptions;
 enum class OptionsContext;
 enum class OptionsKey;
+enum class MenuCue;
 
 namespace dfs {
 class Engine;

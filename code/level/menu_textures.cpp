@@ -46,6 +46,8 @@ constexpr int kReach = kSpread * kSamplesPerTexel;
 constexpr int kFieldWidth = 1024;
 constexpr float kEdgeLevel = 127.5f;
 constexpr float kInside = 0.5f;
+/** The texels that a resampled one is made from. */
+constexpr size_t kCurveTexels = 4;
 
 /** Reads a little endian number out of a record. */
 template <class T> T number(std::span<const uint8_t> bytes, size_t at) {
@@ -68,10 +70,10 @@ struct Plane {
     }
     /** The number at a place, zero outside the grid. */
     float or_zero(int x, int y) const {
-        const bool outside = x < 0 || y < 0 || x >= width || y >= height;
-        return outside ? 0.0f
-                       : values[static_cast<size_t>(y) * static_cast<size_t>(width) +
-                                static_cast<size_t>(x)];
+        const bool across = x >= 0 && x < width, down = y >= 0 && y < height;
+        return !across || !down ? 0.0f
+                                : values[static_cast<size_t>(y) * static_cast<size_t>(width) +
+                                         static_cast<size_t>(x)];
     }
 };
 
@@ -95,9 +97,10 @@ MenuImage decode(const TextureReader &read, const char *name) {
 
 /** The alpha of a part of a picture, 0 to 1. Throws when the part leaves the picture. */
 Plane alpha_of(const MenuImage &image, const LetterRecord &part) {
-    const bool starts = part.x >= 0 && part.y >= 0 && part.width >= 0 && part.height >= 0;
-    const bool ends = part.x + part.width <= image.width && part.y + part.height <= image.height;
-    if (!starts || !ends) {
+    const auto fits = [](int start, int length, int whole) {
+        return start >= 0 && length >= 0 && start + length <= whole;
+    };
+    if (!fits(part.x, part.width, image.width) || !fits(part.y, part.height, image.height)) {
         throw std::runtime_error("A letter lies outside the texture of its font");
     }
     Plane out(part.width, part.height);
@@ -112,11 +115,13 @@ Plane alpha_of(const MenuImage &image, const LetterRecord &part) {
     return out;
 }
 
-/** The four weights of a smooth curve through the texels around a place between two of them. */
-std::array<float, 4> curve(float part) {
+/** The weights of the four texels around a place on the smooth curve of Catmull and Rom through
+ * them. They add up to 1, and their middle lies on the place. */
+std::array<float, kCurveTexels> curve(float part) {
     const float square = part * part, cube = square * part;
-    return {-0.5f * cube + square - 0.5f * part, 1.5f * cube - 2.5f * square + 1.0f,
-            -1.5f * cube + 2.0f * square + 0.5f * part, 0.5f * cube - 0.5f * square};
+    const float before = 0.5f * (2.0f * square - part - cube), after = 0.5f * (cube - square);
+    const float next = part + before - 2.0f * after;
+    return {before, 1.0f - before - next - after, next, after};
 }
 
 /** Resamples each row of a grid and turns rows into columns, so two calls resample both sides. A
@@ -169,7 +174,8 @@ Plane signed_distance(const Plane &shape) {
         for (int x = 0; x < shape.width; ++x) {
             const bool inside = shape.or_zero(x, y) >= kInside;
             const Plane &down = inside ? to_outside : to_inside;
-            float square = float(kReach) * float(kReach);
+            // One sample past the reach, so a place deep inside or far outside ends the field.
+            float square = float(kReach + 1) * float(kReach + 1);
             const int last = std::min(x + kReach, shape.width - 1);
             for (int near = std::max(x - kReach, 0); near <= last; ++near) {
                 const auto across = static_cast<float>(near - x);
@@ -259,8 +265,25 @@ LetterRecord whole(const MenuImage &image) {
     return out;
 }
 
-/** Copies a picture into a column of the sheet, once in every size. Each size averages the texels
- *  of the one before, weighted by their alpha. */
+/** The mean of a square of texels of a cursor picture, whose colors count by their alpha. */
+uint32_t mean_texel(const png::Picture &picture, int left, int top, int side) {
+    std::array<uint32_t, kAlphaByte + 1> sum{};
+    for (int part = 0; part < side * side; ++part) {
+        const int x = left + part % side, y = top + part / side;
+        const auto at = static_cast<size_t>(y) * picture.width + static_cast<size_t>(x);
+        const uint8_t *from = &picture.rgba[at * sum.size()];
+        for (size_t i = 0; i < kAlphaByte; ++i) {
+            sum[i] += uint32_t{from[i]} * from[kAlphaByte];
+        }
+        sum[kAlphaByte] += from[kAlphaByte];
+    }
+    const uint32_t alpha = std::max(sum[kAlphaByte], 1u);
+    const uint32_t level = sum[kAlphaByte] / static_cast<uint32_t>(side * side);
+    return sum[0] / alpha | sum[1] / alpha << kGreenShift | sum[2] / alpha << kBlueShift |
+           level << kAlphaShift;
+}
+
+/** Copies a picture into a column of the sheet, once in every size. */
 void add_cursor(MenuImage &sheet, std::span<const uint8_t> file, int column) {
     const png::Picture picture = png::decode(file);
     constexpr int side = dfs::sys::kCursorSides.front();
@@ -271,21 +294,9 @@ void add_cursor(MenuImage &sheet, std::span<const uint8_t> file, int column) {
     for (const int size : dfs::sys::kCursorSides) {
         const int step = side / size;
         for (int at = 0; at < size * size; ++at) {
-            std::array<uint32_t, kAlphaByte + 1> sum{};
-            for (int part = 0; part < step * step; ++part) {
-                const int x = at % size * step + part % step, y = at / size * step + part / step;
-                const uint8_t *from = &picture.rgba[static_cast<size_t>(y * side + x) * sum.size()];
-                for (size_t i = 0; i < kAlphaByte; ++i) {
-                    sum[i] += uint32_t{from[i]} * from[kAlphaByte];
-                }
-                sum[kAlphaByte] += from[kAlphaByte];
-            }
-            const uint32_t alpha = std::max(sum[kAlphaByte], 1u);
-            const uint32_t level = sum[kAlphaByte] / static_cast<uint32_t>(step * step);
-            sheet
-                .texels[static_cast<size_t>((top + at / size) * sheet.width + column + at % size)] =
-                sum[0] / alpha | sum[1] / alpha << kGreenShift | sum[2] / alpha << kBlueShift |
-                level << kAlphaShift;
+            const int x = at % size, y = at / size;
+            sheet.texels[static_cast<size_t>((top + y) * sheet.width + column + x)] =
+                mean_texel(picture, x * step, y * step, step);
         }
         top += size;
     }

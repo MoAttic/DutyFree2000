@@ -271,6 +271,7 @@ class OptionsMenu : public PointerMenu {
                     std::function<void(int)> action, RowFlags flags = {});
     std::vector<Row> build_rows();
     void step_back();
+    void step_rows(OptionsKey key);
     void bind(int code);
     void answer(bool yes);
     void ask(OptionsBox box);

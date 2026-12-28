@@ -117,7 +117,7 @@ int frame_limit_value(MoTechFrameLimit limit) {
 #define KEYED_TOGGLE(page, key, name, label, initial)                                              \
     {Page::page, key, label, &TsOptions::name, initial, 0, 1, 1, {"Off", "On"}}
 
-/** Lists the settings of the pages of the Video tab. */
+/** Lists the settings of the Display and Graphics pages. */
 static const std::vector<OptionsField> &video_fields() {
     static const std::vector<OptionsField> rows = {
         CHOICE(Display, display_mode, "Display mode", 0, "Windowed", "Borderless", "Fullscreen"),
@@ -169,6 +169,13 @@ static const std::vector<OptionsField> &video_fields() {
         // The key is not the member name: every settings file holds the old key with Off, which
         // was its default and no choice of the player.
         KEYED_TOGGLE(Graphics, "widescreen_view", widescreen, "Widescreen", 1),
+    };
+    return rows;
+}
+
+/** Lists the settings of the HUD page. */
+static const std::vector<OptionsField> &hud_fields() {
+    static const std::vector<OptionsField> rows = {
         CHOICE(Hud, hud, "HUD layout", 0, "Corners", "Centre"),
         TOGGLE(Hud, fps, "FPS counter", 0),
         // The key is not the member name: older files hold a switch under it.
@@ -275,8 +282,8 @@ static const std::vector<OptionsField> &diagnostics_fields() {
 const std::vector<OptionsField> &options_fields() {
     static const std::vector<OptionsField> fields = [] {
         std::vector<OptionsField> all;
-        for (const auto *group :
-             {&video_fields(), &control_fields(), &game_fields(), &diagnostics_fields()}) {
+        for (const auto *group : {&video_fields(), &hud_fields(), &control_fields(), &game_fields(),
+                                  &diagnostics_fields()}) {
             all.insert(all.end(), group->begin(), group->end());
         }
         return all;
@@ -425,22 +432,10 @@ std::span<const Page> pages_of(Page tab) {
     static constexpr std::array game = {Edition, Cards, Bodies};
     static constexpr std::array cheats = {Unlocks};
     static constexpr std::array developer = {Runtime, Page::Capture, Logs};
-    switch (tab) {
-    case Video:
-        return video;
-    case Sound:
-        return sound;
-    case Controls:
-        return controls;
-    case Game:
-        return game;
-    case Cheats:
-        return cheats;
-    case Developer:
-        return developer;
-    default:
-        return {};
-    }
+    static constexpr std::array<std::span<const Page>, 6> tabs = {video, sound,  controls,
+                                                                  game,  cheats, developer};
+    const auto at = static_cast<size_t>(tab);
+    return at < tabs.size() ? tabs[at] : std::span<const Page>{};
 }
 
 /** True for an option of the Volume page. The Output page lists the others. */
@@ -762,32 +757,21 @@ std::vector<OptionsMenu::Row> OptionsMenu::build_rows() {
     std::vector<Row> rows;
     add_links(rows);
     add_field_rows(rows, options);
-    switch (page()) {
-    case Page::Volume:
-    case Page::Output:
+    const Page at = page();
+    if (at == Page::Volume || at == Page::Output) {
         add_audio_rows(rows);
-        break;
-    case Page::Graphics:
+    } else if (at == Page::Graphics) {
         add(rows, "Reset to PS2 fidelity...", "", [this](int) { ask(OptionsBox::Reset); });
-        break;
-    case Page::Players:
+    } else if (at == Page::Players) {
         add_player_rows(rows, options);
-        break;
-    case Page::Ports:
+    } else if (at == Page::Ports) {
         add_port_rows(rows, options);
-        break;
-    case Page::Gamepad:
+    } else if (at == Page::Gamepad) {
         add_gamepad_rows(rows, options);
-        break;
-    case Page::Sticks:
-    case Page::Keyboard:
+    } else if (at == Page::Sticks || at == Page::Keyboard) {
         add_fixed_rows(rows, options);
-        break;
-    case Page::Buttons:
+    } else if (at == Page::Buttons) {
         add_binding_rows(rows, options);
-        break;
-    default:
-        break;
     }
     return rows;
 }
@@ -890,37 +874,25 @@ void OptionsMenu::capture(int code) {
 
 /** Turns a key or pad button into the menu key it stands for. */
 OptionsKey options_action(int key) {
-    switch (key) {
-    case binding::Up:
-        return OptionsKey::Up;
-    case binding::Down:
-        return OptionsKey::Down;
-    case binding::Left:
-        return OptionsKey::Left;
-    case binding::Right:
-        return OptionsKey::Right;
-    case binding::KeypadEnter:
-    case binding::Enter:
-    case binding::Space:
-        return OptionsKey::Confirm;
-    case binding::Esc:
-        return OptionsKey::Back;
-    case binding::DUp:
-        return OptionsKey::Up;
-    case binding::DDown:
-        return OptionsKey::Down;
-    case binding::DLeft:
-        return OptionsKey::Left;
-    case binding::DRight:
-        return OptionsKey::Right;
-    case binding::A:
-        return OptionsKey::Confirm;
-    case binding::B:
-    case binding::Y:
-        return OptionsKey::Back;
-    default:
-        return OptionsKey::None;
-    }
+    using enum OptionsKey;
+    static constexpr auto keys =
+        std::to_array<std::pair<int, OptionsKey>>({{binding::Up, Up},
+                                                   {binding::Down, Down},
+                                                   {binding::Left, Left},
+                                                   {binding::Right, Right},
+                                                   {binding::KeypadEnter, Confirm},
+                                                   {binding::Enter, Confirm},
+                                                   {binding::Space, Confirm},
+                                                   {binding::Esc, Back},
+                                                   {binding::DUp, Up},
+                                                   {binding::DDown, Down},
+                                                   {binding::DLeft, Left},
+                                                   {binding::DRight, Right},
+                                                   {binding::A, Confirm},
+                                                   {binding::B, Back},
+                                                   {binding::Y, Back}});
+    const auto found = std::ranges::find(keys, key, &std::pair<int, OptionsKey>::first);
+    return found == keys.end() ? None : found->second;
 }
 
 /** Puts a page on top of the transition stack. A page still on its way out turns back. */
@@ -1021,10 +993,13 @@ float OptionsMenu::opened() const {
     return 0.0f;
 }
 
-/** Steps back out of a zoombox, a page or the menu itself. The game plays its own sound for a menu
- *  that closes, when it has the control back. */
+/** Steps back out of a wait for an input, a zoombox, a page or the menu itself. The game plays its
+ * own sound for a menu that closes, when it has the control back. */
 void OptionsMenu::step_back() {
-    if (boxed()) {
+    if (capture_) {
+        capture_ = false;
+        sound(MenuCue::Back);
+    } else if (boxed()) {
         answer(false);
         sound(MenuCue::Move);
     } else if (path_.size() > 1) {
@@ -1078,17 +1053,15 @@ void OptionsMenu::step(OptionsKey key) {
         return;
     }
     error_.clear();
-    if (capture_) {
-        if (key == OptionsKey::Back) {
-            capture_ = false;
-            sound(MenuCue::Back);
-        }
-        return;
-    }
     if (key == OptionsKey::Back) {
         step_back();
-        return;
+    } else if (!capture_) {
+        step_rows(key);
     }
+}
+
+/** Applies a key other than Back to the tab or to the rows. */
+void OptionsMenu::step_rows(OptionsKey key) {
     const bool across = key == OptionsKey::Left || key == OptionsKey::Right;
     if (across && part() == MenuPart::Tab) {
         flip(key == OptionsKey::Left ? -1 : 1);
@@ -1098,13 +1071,11 @@ void OptionsMenu::step(OptionsKey key) {
     const size_t at = std::min(selected(), count - 1);
     if (key == OptionsKey::Up || key == OptionsKey::Down) {
         select(stepped_selection(at, key, count));
-    } else if (boxed()) {
-        if (key == OptionsKey::Confirm) {
-            answer(at == 1);
-            sound(MenuCue::Move);
-        }
-    } else {
+    } else if (!boxed()) {
         activate(key, build_rows()[at]);
+    } else if (key == OptionsKey::Confirm) {
+        answer(at == 1);
+        sound(MenuCue::Move);
     }
 }
 
