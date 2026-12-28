@@ -19,6 +19,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -57,8 +58,13 @@ constexpr float kRestSpeed = 0.05f, kRestSeconds = 0.5f;
 constexpr uint32_t kWorldBodies = static_cast<uint32_t>(kMaxBodies * kMaxBones + 1);
 constexpr size_t kWorldStateMebibytes = 4;
 constexpr size_t kWorldStateBytes = kWorldStateMebibytes << guest::kMebibyteShift;
-/** The guest thread steps the few ragdolls alone. More threads give equal bits and more waiting. */
-constexpr uint32_t kWorldThreads = 1;
+/** The most threads that step the world, the guest thread included. Any number gives equal bits,
+ * and a heap of ragdolls that falls at once needs them to stay near its tick. */
+constexpr uint32_t kMostThreads = 4;
+/** A cluster of dead ragdolls is put to sleep when each has lain this long, in seconds, with no bone
+ * faster than this, in meters a second. Two ragdolls whose roots lie this near, in meters, may
+ * touch and belong to one cluster. */
+constexpr float kSettleSeconds = 3.0f, kSettleSpeed = 0.5f, kClusterReach = 4.0f;
 /** The collision bits of the limbs. A limb touches the level and the limbs of other ragdolls. The
  * engine keeps the bones of one ragdoll apart. */
 constexpr uint16_t kLimbGroup = 1u << 1;
@@ -126,6 +132,7 @@ struct Body {
     int32_t struck = -1; // the joint of the last hit
     uint32_t part = 0;   // the body part of that hit
     uint32_t since = 0;  // the ticks since that hit
+    uint32_t lain = 0;   // the ticks it has lain dead and undisturbed
     // Once the ragdoll moves a corpse, character is zero and these name the dead one it left, which
     // shows the same pose until it starts a new life.
     uint32_t former_character = 0, former_prop = 0, former_object = 0;
@@ -145,6 +152,7 @@ struct Level {
 struct Bodies {
     MoTechPhysicsWorld *world = nullptr;
     MoTechTickRate rate{};
+    uint32_t settle = 0; // the ticks of kSettleSeconds
     bool listening = false;
     std::vector<Track> tracks;
     std::vector<Body> list;
@@ -291,11 +299,58 @@ std::vector<MoTechRagdollJoint> join(const Skeleton &skeleton, const std::vector
     return joints;
 }
 
-/** Takes a ragdoll out of the world. */
+/** The body of one bone of a ragdoll. */
+MoTechBodyId bone_of(const Body &body, size_t index) {
+    MoTechBodyId id = 0;
+    const std::string name = "bone" + std::to_string(index);
+    require(plugin().ragdoll_bone(g_bodies.world, body.ragdoll, name.c_str(), &id),
+            "Cannot find a bone");
+    return id;
+}
+
+/** Where the limbs of a ragdoll are now. */
+std::vector<MoTechPose> limbs_of(const Body &body) {
+    std::vector<MoTechPose> limbs(body.bones.size());
+    require(plugin().ragdoll_pose(g_bodies.world, body.ragdoll, limbs.data(), limbs.size()),
+            "Cannot read a ragdoll");
+    return limbs;
+}
+
+MoTechBodyState state_of(MoTechBodyId id) {
+    MoTechBodyState state{};
+    require(plugin().body_state(g_bodies.world, id, &state), "Cannot read a bone");
+    return state;
+}
+
+/** Puts every bone of a ragdoll to sleep where it lies, or wakes it. */
+void rest(const Body &body, bool asleep) {
+    for (size_t i = 0; i < body.bones.size(); ++i) {
+        const MoTechBodyId id = bone_of(body, i);
+        MoTechBodyState state = state_of(id);
+        if (state.resting != (asleep ? 1u : 0u)) {
+            state.resting = asleep ? 1 : 0;
+            require(plugin().body_set_state(g_bodies.world, id, &state), "Cannot rest a bone");
+        }
+    }
+}
+
+/** Tells whether two ragdolls with these roots lie near enough to touch. */
+bool may_touch(MoTechVec3 a, MoTechVec3 b) {
+    return motech_vec3_length(motech_vec3_sub(a, b)) <= kClusterReach;
+}
+
+/** Takes a ragdoll out of the world. The ones that may lie on it wake up and fall. */
 void remove(size_t index) {
+    const MoTechVec3 root = limbs_of(g_bodies.list[index])[0].position;
     require(plugin().ragdoll_destroy(g_bodies.world, g_bodies.list[index].ragdoll),
             "Cannot remove a ragdoll");
     g_bodies.list.erase(g_bodies.list.begin() + static_cast<std::ptrdiff_t>(index));
+    for (Body &other : g_bodies.list) {
+        if (may_touch(root, limbs_of(other)[0].position)) {
+            other.lain = 0;
+            rest(other, false);
+        }
+    }
 }
 
 /** Takes out a ragdoll so that a new one gets its place: the oldest one that moves no corpse,
@@ -536,23 +591,6 @@ Body *embody(uint32_t character, const GamePose &pose, bool may_evict) {
     return raise(std::move(body), *track, *skeleton, may_evict);
 }
 
-/** The body of one bone of a ragdoll. */
-MoTechBodyId bone_of(const Body &body, size_t index) {
-    MoTechBodyId id = 0;
-    const std::string name = "bone" + std::to_string(index);
-    require(plugin().ragdoll_bone(g_bodies.world, body.ragdoll, name.c_str(), &id),
-            "Cannot find a bone");
-    return id;
-}
-
-/** Where the limbs of a ragdoll are now. */
-std::vector<MoTechPose> limbs_of(const Body &body) {
-    std::vector<MoTechPose> limbs(body.bones.size());
-    require(plugin().ragdoll_pose(g_bodies.world, body.ragdoll, limbs.data(), limbs.size()),
-            "Cannot read a ragdoll");
-    return limbs;
-}
-
 /** The rig of a ragdoll. */
 MoTechCharacterRig rig_of(const Body &body) {
     return {body.parents.data(), static_cast<uint32_t>(body.parents.size())};
@@ -637,16 +675,19 @@ float reach_of(const Blast &blast) {
 }
 
 /** Throws every bone of a ragdoll away from a blast that reaches it. */
-void launch(const Body &body, const Blast &blast, float strength) {
+void launch(Body &body, const Blast &blast, float strength) {
     std::vector<MoTechBodyId> bones;
     for (size_t i = 0; i < body.masses.size(); ++i) {
         bones.push_back(bone_of(body, i));
     }
     const MoTechBlast push{blast.centre, motech_vec3(0, 1, 0), reach_of(blast),
                            strength,     impulse::kBlastLift,  impulse::kBlastMost};
-    require(
-        motech_physics_blast_impulse(&plugin(), g_bodies.world, &push, bones.data(), bones.size()),
-        "Cannot throw a body");
+    const int thrown =
+        motech_physics_blast_impulse(&plugin(), g_bodies.world, &push, bones.data(), bones.size());
+    require(thrown, "Cannot throw a body");
+    if (thrown > 0) {
+        body.lain = 0;
+    }
 }
 
 /** The living explosion that a place lies in, null for none. */
@@ -661,7 +702,7 @@ const Blast *blast_at(MoTechVec3 place) {
 
 /** Throws a dying ragdoll. An explosion that reaches it throws it, else a shot pushes it with the
  *  weapon of its killer. Gives the joint that was struck, -1 when none is known. */
-int32_t strike(const Body &body, uint32_t killer, uint32_t victim) {
+int32_t strike(Body &body, uint32_t killer, uint32_t victim) {
     const auto weapon = killer != victim ? weapon_of(killer) : std::nullopt;
     const auto from = killer != victim ? eye_of(killer) : std::nullopt;
     int32_t joint = body.since == 0 ? body.struck : -1; // the hit of this kill came first
@@ -801,7 +842,7 @@ void on_blast(uint32_t particle, const float *centre, float radius) {
         return;
     }
     g_bodies.blasts.push_back(heard);
-    for (const Body &body : g_bodies.list) {
+    for (Body &body : g_bodies.list) {
         launch(body, heard, impulse::kWorldBlast);
     }
 }
@@ -1028,6 +1069,61 @@ void drive(const Body &body) {
     require(motech_character_blend_apply(&frame, &world, body.ragdoll), "Cannot drive a ragdoll");
 }
 
+/** Tells whether a dead ragdoll has done its death and only lies there. */
+bool lies(const Body &body) {
+    return body.blend.phase == MOTECH_CHARACTER_DEAD && !is_active(body);
+}
+
+/** Puts a cluster to sleep, unless a bone of it still moves. */
+void sleep(const std::vector<const Body *> &cluster) {
+    bool awake = false;
+    for (const Body *body : cluster) {
+        for (size_t i = 0; i < body->bones.size(); ++i) {
+            const MoTechBodyState state = state_of(bone_of(*body, i));
+            if (motech_vec3_length(state.velocity) > kSettleSpeed) {
+                return;
+            }
+            awake = awake || state.resting == 0;
+        }
+    }
+    for (size_t i = 0; awake && i < cluster.size(); ++i) {
+        rest(*cluster[i], true);
+    }
+}
+
+/** Puts to sleep each cluster of near ragdolls that have all lain long enough. The engine sleeps a
+ * heap only as a whole and only when all of its bones are still together, which among hundreds of
+ * bones one twitch or another never lets happen. */
+void settle() {
+    std::vector<MoTechVec3> roots;
+    std::vector<size_t> group;
+    for (Body &body : g_bodies.list) {
+        body.lain = lies(body) ? body.lain + 1 : 0;
+        roots.push_back(limbs_of(body)[0].position);
+        group.push_back(group.size());
+    }
+    for (size_t i = 0; i < roots.size(); ++i) {
+        for (size_t j = 0; j < i; ++j) {
+            if (group[i] != group[j] && may_touch(roots[i], roots[j])) {
+                std::replace(group.begin(), group.end(), size_t{group[j]}, size_t{group[i]});
+            }
+        }
+    }
+    for (size_t name = 0; name < roots.size(); ++name) {
+        std::vector<const Body *> cluster;
+        bool long_enough = true;
+        for (size_t i = 0; i < roots.size(); ++i) {
+            if (group[i] == name) {
+                cluster.push_back(&g_bodies.list[i]);
+                long_enough = long_enough && g_bodies.list[i].lain >= g_bodies.settle;
+            }
+        }
+        if (long_enough && !cluster.empty()) {
+            sleep(cluster);
+        }
+    }
+}
+
 /** Moves one pose. */
 void walk_pose(guest::StateIo &io, MoTechPose &pose) {
     guest::fields(io, pose.position.x, pose.position.y, pose.position.z, pose.rotation.x,
@@ -1058,7 +1154,7 @@ void walk_world(guest::StateIo &io) {
 /** Moves one ragdoll and its blend. */
 void walk_body(guest::StateIo &io, Body &b) {
     guest::fields(io, b.character, b.prop, b.object, b.model, b.age, b.dead, b.ragdoll, b.struck,
-                  b.part, b.since, b.blend.enabled, b.blend.phase, b.blend.dead_ticks,
+                  b.part, b.since, b.lain, b.blend.enabled, b.blend.phase, b.blend.dead_ticks,
                   b.blend.struck, b.former_character, b.former_prop, b.former_object);
     for (uint32_t &left : b.blend.flinch) {
         io.value(left);
@@ -1095,8 +1191,7 @@ void open(MoTechTickRate rate) {
     config.gravity = {0, kGravity, 0};
     config.max_bodies = kWorldBodies;
     config.max_ragdolls = kMaxBodies;
-    config.threads = kWorldThreads;
-    config.max_speed = kMaxSpeed;
+    config.threads = std::clamp(std::thread::hardware_concurrency(), 1u, kMostThreads);    config.max_speed = kMaxSpeed;
     config.max_spin = kMaxSpin;
     config.max_kick = kMaxKick;
     config.rest_speed = kRestSpeed;
@@ -1106,6 +1201,8 @@ void open(MoTechTickRate rate) {
     require(plugin().world_create(plugin().self, &config, &g_bodies.world),
             "Cannot open the world");
     g_bodies.rate = rate;
+    require(motech_physics_seconds_to_ticks(rate, kSettleSeconds, &g_bodies.settle),
+            "Cannot time the rest of the dead");
 }
 
 void start(MoTechTickRate rate) {
@@ -1172,6 +1269,7 @@ void step() {
     for (const Body &body : g_bodies.list) {
         drive(body);
     }
+    settle();
     require(plugin().step(g_bodies.world), "Cannot step the bodies");
     for (Body &body : g_bodies.list) {
         require(motech_character_blend_step(&body.blend, &kBlend), kNoBlend);
@@ -1180,6 +1278,13 @@ void step() {
 
 size_t count() {
     return g_bodies.list.size();
+}
+
+size_t asleep() {
+    return static_cast<size_t>(
+        std::count_if(g_bodies.list.begin(), g_bodies.list.end(), [](const Body &b) {
+            return state_of(bone_of(b, 0)).resting == 1;
+        }));
 }
 
 bool moves(uint32_t object) {

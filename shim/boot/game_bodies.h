@@ -56,6 +56,8 @@ void step();
 std::optional<MoTechCharacterWorld> ground();
 /** The ragdolls that move now. */
 size_t count();
+/** The ragdolls among them that sleep and cost the step nothing. */
+size_t asleep();
 /** Tells whether the ragdoll of a dead character moves an object. */
 bool moves(uint32_t object);
 /** Moves the world, the ragdolls, their blends and the poses they start from. */

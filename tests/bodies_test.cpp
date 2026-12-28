@@ -792,6 +792,59 @@ void a_death_on_another_replays() {
     (void)second_death(true, true);
 }
 
+/** Gives one bone under a place a speed upwards, steps one tick, and tells whether it sleeps. */
+bool sleeps_again_after_a_nudge(std::array<float, 3> at, float speed) {
+    const auto ground = bodies::ground();
+    assert(ground);
+    const MoTechRay ray{{at[0], at[1] + 2.0f, at[2]}, {0, -1, 0}, 4.0f, 1u << 1};
+    MoTechRayHit hit{};
+    assert(ground->api->raycast(ground->world, &ray, &hit) == 1);
+    MoTechBodyState state{};
+    assert(ground->api->body_state(ground->world, hit.body, &state) == MOTECH_OK);
+    state.velocity = {0, speed, 0};
+    state.resting = 0;
+    assert(ground->api->body_set_state(ground->world, hit.body, &state) == MOTECH_OK);
+    bodies::step();
+    assert(ground->api->body_state(ground->world, hit.body, &state) == MOTECH_OK);
+    return state.resting == 1;
+}
+
+/** Dead that lie near each other are put to sleep once they have lain for some seconds. The engine
+ *  alone needs half a second of stillness, so a slow bone that sleeps again after one tick was put
+ *  to sleep, and a fast one is left to move. A replay across that ends on the same bytes, and the
+ *  one that stays wakes when the other leaves. */
+void a_settled_heap_sleeps() {
+    constexpr U kSecond = kPersonBytes;
+    stand_facing_z();
+    bodies::start(kRate);
+    walk_and_die(0);
+    stand_facing_z(kSecond, 1.2f);
+    walk_and_die(0, kSecond);
+    const auto start = save();
+    const auto lie = [] {
+        for (int tick = 0; tick < 300; ++tick) {
+            bodies::step();
+        }
+        animate(0, kSecond);
+        assert(bodies::asleep() == 2);
+        assert(sleeps_again_after_a_nudge(placed(0, kSecond), 0.3f));
+        assert(!sleeps_again_after_a_nudge(placed(0, kSecond), 2.0f));
+        return save();
+    };
+    const auto first = lie();
+    load(start);
+    assert(bodies::asleep() == 0);
+    assert(lie() == first);
+    for (int tick = 0; tick < 100; ++tick) {
+        bodies::step();
+    }
+    assert(bodies::asleep() == 2);
+    put(kState, U{0}); // the first one lives again and takes its ragdoll along
+    bodies::step();
+    assert(bodies::count() == 1 && bodies::asleep() == 0);
+    bodies::stop();
+}
+
 /** A new level takes the place of the old one and its ragdolls leave with it. A level that cannot
  *  be read gives no ragdoll and says why. */
 void the_level_follows_the_guest() {
@@ -1440,6 +1493,7 @@ int main(int argc, char **argv) {
     cases.run("a_body_stops_at_a_wall", a_body_stops_at_a_wall);
     cases.run("a_body_lands_on_another", a_body_lands_on_another);
     cases.run("a_death_on_another_replays", a_death_on_another_replays);
+    cases.run("a_settled_heap_sleeps", a_settled_heap_sleeps);
     cases.run("the_level_follows_the_guest", the_level_follows_the_guest);
     cases.run("ragdolls_are_on_by_default", ragdolls_are_on_by_default);
     cases.run("keeps_the_pose_at_once", [] { a_corpse_keeps_the_ragdoll_pose(0); });
