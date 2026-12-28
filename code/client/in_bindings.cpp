@@ -235,7 +235,7 @@ bool trigger_down(int16_t raw, bool was_down) {
 }
 
 MoTechStickSensitivity mouse_scale(const InputOptions &options) {
-    constexpr double percent = kPercent;
+    constexpr double percent = static_cast<double>(kPercent);
     const double x = kDegreesPerCount * options.mouse_sensitivity / percent;
     const double ratio = options.vertical_ratio / (options.invert_y != 0 ? -percent : percent);
     return {x, x * ratio};
