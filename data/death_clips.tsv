@@ -1,5 +1,7 @@
-# Death clips of TimeSplitters. Source: Decomp c33da12, src/chr/chr.c chrSelectDeathAnim and src/anim/anim.c (clip names). Numbers and names only, no game byte.
-# clip_m plays on skeleton 0 and clip_f, 21 higher, on skeleton 1. Names are the file names without ".raw".
+# Death clips of TimeSplitters. Source: Decomp c33da12, src/chr/chr.c chrSelectDeathAnim and src/anim/anim.c (clip names).
+# The times are measured on the clips of the us-2.0 disc, posed at 60 Hz. Numbers and names only, no game byte.
+# skeleton 0 is male and 1 female. A female clip is 21 higher than its male one, and 38 higher for 471 and 472.
+# Names are the file names without ".raw".
 # picked_by gives the first rule of chrSelectDeathAnim that leads to the clip. The rules apply in this order:
 #   none: killed with no weapon (weapon -1). A fatal fall ends this way too.
 #   pad: the character stands on a pad with flag 2.
@@ -10,33 +12,53 @@
 #   running: facing or behind, and a running character swaps to it one time in five.
 #   mode1: a character of mode 1 plays 577 or 579 on either skeleton and no other rule applies.
 # Weapon 0 and below, except -1, takes the facing set without the facing test.
-# release_s is the mark at which a ragdoll takes over, in seconds. "none" means no mark is authored, so MoTech releases at 0.4 s.
-# The port reads the clip that plays and holds its marks in kDeathMarks of shim/boot/game_bodies.cpp.
-# A mark written here goes there too.
-# Nobody has watched these clips or measured their length. That needs the animation data of the disc.
-clip_m	clip_f	name_m	name_f	picked_by	release_s
-471	-	splatback_m0	-	none	none
-566	587	back_head2_m0	backhead2_f0	behind	none
-567	588	backshot_m0	backshot_f0	behind	none
-568	589	blindshooting_m0	blindshooting_f0	facing	none
-569	590	gutwrithe_f0_m0	gutwrithe_f0	facing	none
-570	591	db1_m0	sholdershot_f0	pad,facing	none
-571	592	db2_m0	ouch_f0	pad,facing	none
-572	593	de1_m0	shootingdeath_f0	close	none
-573	594	de2_m0	blownup1_f0	close	none
-574	595	de3_m0	blownup2_f0	close	none
-575	596	de4_m0	rockettoum_f0	close	none
-576	597	dh1_m0	rockettogroin_f0	facing	none
-577	598	dh2_m0	neckshot_f0	facing,mode1	none
-578	599	dh3_m0	sh_f0	pad,facing	none
-579	600	dh4_m0	sitdown_f0	facing,mode1	none
-580	601	dr1_m0	deathrun_f0	running	none
-581	602	ds1_m0	shotshoulder_f0	facing	none
-582	603	leftarm_m0	leftarm_f0	part3	none
-583	604	leftleg_m0	leftleg_f0	part5	none
-584	605	rightarm_m0	rightarm_f0	part4	none
-585	606	rightleg_m0	rightleg_f0	part6	none
-# Loaded and accepted by the dying state as a finished death, with no rule in the C source that picks them.
-472	-	splatfront_m0	-	unpicked	none
--	509	-	splatback_f0	unpicked	none
--	510	-	splatfront_f0	unpicked	none
+#   unpicked: the dying state takes the clip as a finished death, but no rule of the C source picks it.
+# seconds is the length of the clip as the guest plays it. It plays 599 at twice its speed.
+# down_s is when the hips and the chest come within 0.15 m of where they lie at the end, and stay there.
+# release_s is the mark at which a ragdoll takes over: 0.1 s before down_s, so the ragdoll makes the landing.
+# kDeathMarks of shim/boot/game_bodies.cpp holds the same marks, and a unit test compares the two.
+clip	skeleton	name	picked_by	seconds	down_s	release_s
+471	0	splatback_m0	none	1.60	1.27	1.17
+472	0	splatfront_m0	unpicked	2.00	0.47	0.37
+509	1	splatback_f0	unpicked	1.60	1.23	1.13
+510	1	splatfront_f0	unpicked	2.00	0.47	0.37
+566	0	back_head2_m0	behind	6.00	1.17	1.07
+567	0	backshot_m0	behind	2.70	1.68	1.58
+568	0	blindshooting_m0	facing	3.08	1.95	1.85
+569	0	gutwrithe_f0_m0	facing	1.75	0.65	0.55
+570	0	db1_m0	pad,facing	1.95	0.72	0.62
+571	0	db2_m0	pad,facing	1.97	1.10	1.00
+572	0	de1_m0	close	2.85	1.15	1.05
+573	0	de2_m0	close	1.75	0.97	0.87
+574	0	de3_m0	close	2.03	0.67	0.57
+575	0	de4_m0	close	2.12	1.08	0.98
+576	0	dh1_m0	facing	5.55	3.40	3.30
+577	0	dh2_m0	facing,mode1	2.97	0.73	0.63
+578	0	dh3_m0	pad,facing	5.72	3.80	3.70
+579	0	dh4_m0	facing,mode1	3.08	2.07	1.97
+580	0	dr1_m0	running	2.65	1.77	1.67
+581	0	ds1_m0	facing	2.13	0.95	0.85
+582	0	leftarm_m0	part3	4.20	3.47	3.37
+583	0	leftleg_m0	part5	2.80	1.88	1.78
+584	0	rightarm_m0	part4	4.20	3.47	3.37
+585	0	rightleg_m0	part6	2.80	1.88	1.78
+587	1	backhead2_f0	behind	6.00	1.15	1.05
+588	1	backshot_f0	behind	3.00	1.68	1.58
+589	1	blindshooting_f0	facing	3.08	1.93	1.83
+590	1	gutwrithe_f0	facing	4.40	1.70	1.60
+591	1	sholdershot_f0	pad,facing	2.17	0.93	0.83
+592	1	ouch_f0	pad,facing	2.33	0.87	0.77
+593	1	shootingdeath_f0	close	2.33	1.08	0.98
+594	1	blownup1_f0	close	3.08	1.20	1.10
+595	1	blownup2_f0	close	2.10	0.65	0.55
+596	1	rockettoum_f0	close	1.73	0.75	0.65
+597	1	rockettogroin_f0	facing	2.12	1.05	0.95
+598	1	neckshot_f0	facing,mode1	5.90	4.18	4.08
+599	1	sh_f0	pad,facing	5.22	3.73	3.62
+600	1	sitdown_f0	facing,mode1	3.08	2.03	1.93
+601	1	deathrun_f0	running	2.65	1.75	1.65
+602	1	shotshoulder_f0	facing	1.70	0.62	0.52
+603	1	leftarm_f0	part3	4.20	3.42	3.32
+604	1	leftleg_f0	part5	2.80	1.85	1.75
+605	1	rightarm_f0	part4	4.20	3.43	3.33
+606	1	rightleg_f0	part6	2.80	1.85	1.75

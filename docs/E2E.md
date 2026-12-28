@@ -22,8 +22,8 @@ Play use cases that span several parts of the program. They are checked by hand 
 ## Ragdolls
 
 - With as many ragdolls as the world holds lying in one heap, the game goes on stepping. The heap costs too much for a unit test.
-- A killed character plays its death animation from your disc for 0.4 s, in the air too, and then falls as a ragdoll. This needs the animations of the disc, so no test runs it.
 - Shot from every side, exploded and dropped down stairs, no male or female character bends a knee, an elbow, a hip, a shoulder, the back or the neck the wrong way. The unit tests prove it on a made up skeleton, and only the disc holds the real two.
+- A killed character plays its death animation from your disc up to the `release_s` of that clip in `data/death_clips.tsv`, in the air too, and then falls as a ragdoll. One that an explosion reaches is thrown after 0.4 s. This needs the animations of the disc, so no test runs it.
 
 ## Native functions against the disc
 

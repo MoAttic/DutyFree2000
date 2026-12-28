@@ -16,6 +16,7 @@
 
 extern "C" {
 #include <motech/character_blend.h>
+#include <motech/death_handoff.h>
 }
 
 namespace dfs::bodies {
@@ -34,6 +35,8 @@ inline constexpr uint16_t kWorldGroup = 1u << 0;
 /** The Physics plugin of the engine, which lives as long as the process. Throws when it cannot
  *  start. */
 const MoTechPhysicsApi &plugin();
+/** The release marks of the death clips, as data/death_clips.tsv lists them. */
+const MoTechDeathProfile &death_marks();
 /** The collision steps a world takes in one tick at a rate. */
 uint32_t collision_steps(MoTechTickRate rate);
 /** Opens a world at a tick rate that holds the level and listens for nothing. Throws when the

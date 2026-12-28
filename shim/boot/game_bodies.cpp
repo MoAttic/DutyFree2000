@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
@@ -84,8 +85,10 @@ constexpr float kSameSpot = 0.05f;
 /** Ticks a pose stays where its character is. The guest gives no pose while a bot is not shown, and
  *  an older pose would start a ragdoll where the character no longer stands. */
 constexpr uint32_t kFreshTicks = 6;
-/** How long a death fades, its struck limb goes limp and a flinch lasts. */
-constexpr uint32_t kDeathTicks = 45, kDeathLimbTicks = 8, kFlinchTicks = 18;
+/** How long a death fades, its struck limb goes limp and a flinch lasts. A ragdoll lands 0.1 s
+ * after its release, so the fades leave the body and even the struck limb most of its strength
+ * there. */
+constexpr uint32_t kDeathTicks = 75, kDeathLimbTicks = 30, kFlinchTicks = 18;
 /** The strength a flinch starts at, and the motors of the drive: their frequency, damping and
  *  greatest torque in newton meters. */
 constexpr float kFlinchStrength = 0.15f, kDriveHertz = 6.0f, kDriveDamping = 1.0f,
@@ -93,9 +96,20 @@ constexpr float kFlinchStrength = 0.15f, kDriveHertz = 6.0f, kDriveDamping = 1.0
 constexpr MoTechCharacterBlendConfig kBlend{kDeathTicks,     kDeathLimbTicks, kFlinchTicks,
                                             kFlinchStrength, kDriveHertz,     kDriveDamping,
                                             kDriveTorque};
-/** The release marks of the death clips. data/death_clips.tsv lists the clips and none has a mark
- *  yet, so each one lets go at the time MoTech gives a clip without one. */
-constexpr MoTechDeathProfile kDeathMarks{nullptr, 0};
+/** The release marks of the death clips, just before each body is down for good. They are the
+ *  release_s of data/death_clips.tsv, which says how they were measured. */
+constexpr MoTechDeathMark kReleases[] = {
+    {471, 1.17}, {472, 0.37}, {509, 1.13}, {510, 0.37}, {566, 1.07}, {567, 1.58}, {568, 1.85},
+    {569, 0.55}, {570, 0.62}, {571, 1.00}, {572, 1.05}, {573, 0.87}, {574, 0.57}, {575, 0.98},
+    {576, 3.30}, {577, 0.63}, {578, 3.70}, {579, 1.97}, {580, 1.67}, {581, 0.85}, {582, 3.37},
+    {583, 1.78}, {584, 3.37}, {585, 1.78}, {587, 1.05}, {588, 1.58}, {589, 1.83}, {590, 1.60},
+    {591, 0.83}, {592, 0.77}, {593, 0.98}, {594, 1.10}, {595, 0.55}, {596, 0.65}, {597, 0.95},
+    {598, 4.08}, {599, 3.62}, {600, 1.93}, {601, 1.65}, {602, 0.52}, {603, 3.32}, {604, 1.75},
+    {605, 3.33}, {606, 1.75},
+};
+constexpr MoTechDeathProfile kDeathMarks{kReleases, std::size(kReleases)};
+/** No marks, for a body that lets go at the time MoTech gives a clip without one. */
+constexpr MoTechDeathProfile kNoMarks{nullptr, 0};
 /** The speed, in meters a second, that the highest bone gets at a death so that no body stays
  *  standing. */
 constexpr float kTopple = 0.6f;
@@ -747,6 +761,14 @@ const Blast *blast_at(MoTechVec3 place) {
     return nullptr;
 }
 
+/** The share of its push that a shot still gives a body released this many ticks after its death. A
+ *  clip that runs on past the time of one without a mark shows the push itself. */
+float push_share(uint32_t ticks) {
+    uint32_t whole = 0;
+    require(motech_death_release_ticks(&kNoMarks, 0, g_bodies.rate, &whole), "Cannot time a push");
+    return ticks > whole ? static_cast<float>(whole) / static_cast<float>(ticks) : 1.0f;
+}
+
 /** Throws a dying ragdoll. An explosion that reaches it throws it, else a shot pushes it with the
  *  weapon of its killer. Gives the joint that was struck, -1 when none is known. */
 int32_t strike(Body &body, const Dying &death) {
@@ -756,10 +778,11 @@ int32_t strike(Body &body, const Dying &death) {
     if (blast) {
         launch(body, *blast, weapon && weapon->blast > 0 ? weapon->blast : impulse::kWorldBlast);
     } else if (weapon && death.shot.seen) {
+        const float share = push_share(death.ticks);
         if (joint < 0) {
-            joint = shoot(body, death.shot.from, death.part, weapon->limb);
+            joint = shoot(body, death.shot.from, death.part, weapon->limb * share);
         }
-        shove(body, death.shot.from, weapon->speed, weapon->lift);
+        shove(body, death.shot.from, weapon->speed * share, weapon->lift);
     }
     return joint;
 }
@@ -879,6 +902,18 @@ void on_kill(uint32_t killer, uint32_t victim, const GamePose &pose) {
     hold(death, pose);
 }
 
+/** Tells whether a death still follows its clip. An explosion throws the body, so it does not wait
+ *  for the clip to land. Once no viewport shows the clip, its last pose is the last one a ragdoll
+ *  can start from, so the body lets go while that pose is fresh. */
+bool follows(const Dying &death, uint32_t clip) {
+    const MoTechDeathProfile &marks = death.blasted ? kNoMarks : kDeathMarks;
+    MoTechDeathStage stage = MOTECH_DEATH_CLIP;
+    require(motech_death_stage(&marks, clip, g_bodies.rate, death.ticks, &stage),
+            "Cannot time a death");
+    const Track *track = track_of(death.object);
+    return stage == MOTECH_DEATH_CLIP && track && track->idle < kFreshTicks;
+}
+
 /** Moves a death by one tick. True once it is over: its ragdoll took it, or its victim is gone. */
 bool passed(Dying &death) {
     const auto state = peek<uint32_t>(death.character + kCharacterState);
@@ -895,10 +930,7 @@ bool passed(Dying &death) {
         return true; // the victim lives again
     }
     death.dead = death.dead || *state == kDeadState;
-    MoTechDeathStage stage = MOTECH_DEATH_CLIP;
-    require(motech_death_stage(&kDeathMarks, *clip, g_bodies.rate, death.ticks, &stage),
-            "Cannot time a death");
-    if (stage == MOTECH_DEATH_CLIP) {
+    if (follows(death, *clip)) {
         ++death.ticks;
         return false;
     }
@@ -1353,6 +1385,10 @@ const MoTechPhysicsApi &plugin() {
     return *motech_jolt_api(jolt);
 }
 
+const MoTechDeathProfile &death_marks() {
+    return kDeathMarks;
+}
+
 uint32_t collision_steps(MoTechTickRate rate) {
     // The fewest steps of a tick that are no longer than an NTSC field. A longer one lets bones
     // pass a floor, and each one more costs a heap of ragdolls its share of the tick again.
@@ -1363,6 +1399,7 @@ uint32_t collision_steps(MoTechTickRate rate) {
 
 void open(MoTechTickRate rate) {
     stop();
+    require(motech_death_profile_check(&kDeathMarks), "Cannot use the release marks");
     MoTechPhysicsConfig config{};
     config.table = MOTECH_TABLE_HEADER(MoTechPhysicsConfig);
     config.tick_rate = rate;

@@ -11,6 +11,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/tests/requirements_test.cmake")
 set(_df_committed_dir "${CMAKE_CURRENT_BINARY_DIR}/committed-files")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/port.json" _df_port_json)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/versions.json" _df_versions_json)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/death_clips.tsv" _df_death_clips)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/ci/requirements.txt" _df_requirements)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tests/generated_branches.inc" _df_generated_branches)
 file(GLOB _df_game_headers CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -20,7 +21,7 @@ foreach(header IN LISTS _df_game_headers)
   get_filename_component(folder "${header}" DIRECTORY)
   list(APPEND _df_game_header_folders "${folder}")
 endforeach()
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS port.json data/versions.json
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS port.json data/versions.json data/death_clips.tsv
              tests/generated_branches.inc ci/requirements.txt)
 configure_file(tests/committed_files.h.in "${_df_committed_dir}/committed_files.h" @ONLY)
 include("${CMAKE_CURRENT_SOURCE_DIR}/tests/committed_release.cmake")
@@ -472,8 +473,9 @@ if(TARGET dfs_standalone)
   endforeach()
   # Each case of the ragdolls runs as a unit test of its own.
   target_sources(bodies_test PRIVATE tests/fakes/fake_disk.cpp)
-  foreach(index RANGE 45)
-    add_test(NAME bodies_${index} COMMAND bodies_test ${index} 46)
+  target_include_directories(bodies_test PRIVATE "${_df_committed_dir}")
+  foreach(index RANGE 50)
+    add_test(NAME bodies_${index} COMMAND bodies_test ${index} 51)
   endforeach()
   # Each case of the guest state saves the whole guest, so each runs as a unit test of its own.
   target_sources(guest_state_test PRIVATE tests/fakes/fake_disk.cpp)

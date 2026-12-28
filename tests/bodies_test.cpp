@@ -5,6 +5,7 @@
 #include "boot/game_bodies.h"
 #include "boot/game_impulse.h"
 #include "boot/game_sim.h"
+#include "committed_files.h"
 #include "dfs_check.h"
 #include "fakes/captured_log.h"
 #include "fakes/fake_diagnostics.h"
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -165,7 +167,6 @@ void a_death_follows_its_clip_into_the_air() {
         animate(0.02f * float(i));
         bodies::step();
     }
-    put(kAnimation, U{580});
     kill();
     for (int tick = 1; tick <= kClipTicks; ++tick) {
         bodies::step();
@@ -1346,6 +1347,107 @@ void a_shot_throws_the_dead() {
     assert(pushed > dropped + 0.25f && pushed > 0.25f);
 }
 
+// ---- the release marks of the death clips
+/** A clip that has a mark well past the time of a clip without one. */
+constexpr U kMarkedClip = 580;
+
+/** The ticks a death follows the marked clip. */
+int marked_ticks() {
+    U ticks = 0;
+    assert(motech_death_release_ticks(&bodies::death_marks(), kMarkedClip, kRate, &ticks) ==
+           MOTECH_OK);
+    assert(ticks > U{kClipTicks} + 10);
+    return static_cast<int>(ticks);
+}
+
+/** The game and data/death_clips.tsv hold the same marks in the same order, and MoTech takes them.
+ */
+void the_marks_agree_with_the_clip_table() {
+    const MoTechDeathProfile &marks = bodies::death_marks();
+    assert(motech_death_profile_check(&marks) == MOTECH_OK);
+    std::istringstream table{std::string(dfs::test::kDeathClips)};
+    size_t rows = 0;
+    for (std::string line; std::getline(table, line);) {
+        if (line.empty() || line.front() < '0' || line.front() > '9') {
+            continue; // a remark or the names of the columns
+        }
+        assert(rows < marks.mark_count);
+        const MoTechDeathMark &mark = marks.marks[rows++];
+        assert(std::stoul(line) == mark.clip);
+        assert(std::stod(line.substr(line.rfind('\t') + 1)) == mark.release_seconds);
+    }
+    assert(rows == marks.mark_count && rows > 0);
+}
+
+/** A clip with a mark keeps the body past the time of a clip without one, up to its mark. */
+void a_marked_clip_keeps_the_body_to_its_mark() {
+    face_off(kNoWeapon);
+    put(kAnimation, kMarkedClip);
+    killed_by_killer();
+    stand_ticks(marked_ticks());
+    assert(bodies::count() == 0 && bodies::moves(kObject));
+    stand_ticks(1);
+    assert(bodies::count() == 1);
+    bodies::stop();
+}
+
+/** An explosion takes a body from its clip: at the time of a clip without a mark when it killed,
+ *  and at once when it comes later. */
+void an_explosion_takes_a_body_from_its_clip() {
+    const std::array<float, 3> centre = {kAtX, kFloor, kAtZ - 1.0f};
+    face_off(kNoWeapon);
+    put(kAnimation, kMarkedClip);
+    game_body_hooks().blasted(0x500000, centre.data(), 4.0f);
+    killed_by_killer();
+    stand_ticks(kClipTicks);
+    assert(bodies::count() == 0);
+    stand_ticks(1);
+    assert(bodies::count() == 1);
+    bodies::stop();
+    face_off(kNoWeapon);
+    put(kAnimation, kMarkedClip);
+    killed_by_killer();
+    stand_ticks(kClipTicks + 5);
+    assert(bodies::count() == 0);
+    game_body_hooks().blasted(0x500000, centre.data(), 4.0f);
+    stand_ticks(1);
+    assert(bodies::count() == 1);
+    bodies::stop();
+}
+
+/** A clip that no viewport shows any more gives its body up while its last pose is fresh. */
+void an_unseen_clip_gives_its_body_up() {
+    face_off(kNoWeapon);
+    put(kAnimation, kMarkedClip);
+    killed_by_killer();
+    stand_ticks(10);
+    for (int i = 0; i < 5; ++i) { // the tenth tick aged the pose once
+        assert(bodies::count() == 0);
+        bodies::step();
+    }
+    assert(bodies::count() == 1);
+    bodies::stop();
+}
+
+/** A shot pushes a body less the longer its clip ran, since the clip showed the push. */
+void a_late_release_is_pushed_less() {
+    const auto pushed = [](U clip, int ticks) {
+        face_off(kSpreadWeapon);
+        put(kAnimation, clip);
+        killed_by_killer();
+        stand_ticks(ticks + 1);
+        const float from = origin(0)[0];
+        stand_ticks(10);
+        const float x = origin(0)[0] - from;
+        bodies::stop();
+        return x;
+    };
+    const float early = pushed(0, kClipTicks), late = pushed(kMarkedClip, marked_ticks());
+    std::printf("bodies: a shot carried a body %.2f m at 0.4 s and %.2f m at its mark\n",
+                double(early), double(late));
+    assert(late > 0.02f && late < 0.8f * early);
+}
+
 /** A death that no shot and no blast pushes still tips over, so no character stays standing. */
 void an_unpushed_death_tips_over() {
     face_off(kNoWeapon);
@@ -1616,6 +1718,11 @@ int main(int argc, char **argv) {
     cases.run("corpses_pile_when_they_never_fade", corpses_pile_when_they_never_fade);
     cases.run("a_corpse_replays", a_corpse_replays);
     cases.run("a_longer_tick_takes_more_collision_steps", a_longer_tick_takes_more_collision_steps);
+    cases.run("the_marks_agree_with_the_clip_table", the_marks_agree_with_the_clip_table);
+    cases.run("a_marked_clip_keeps_the_body_to_its_mark", a_marked_clip_keeps_the_body_to_its_mark);
+    cases.run("an_explosion_takes_a_body_from_its_clip", an_explosion_takes_a_body_from_its_clip);
+    cases.run("an_unseen_clip_gives_its_body_up", an_unseen_clip_gives_its_body_up);
+    cases.run("a_late_release_is_pushed_less", a_late_release_is_pushed_less);
     g_ram = nullptr;
     return test_finish();
 }
