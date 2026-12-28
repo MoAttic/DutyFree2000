@@ -61,8 +61,17 @@ jobs:
             ccache-test-${{ matrix.preset }}-
       - name: Install dependencies
         run: ci/deps.sh build llvm
+      # The names of failed tests become annotations, which the run page shows without the job log.
       - name: Gate (${{ matrix.preset }})
-        run: ci/ci.sh "${{ matrix.preset }}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/gate.log"
+          if ! ci/ci.sh "${{ matrix.preset }}" 2>&1 | tee "$log"; then
+            sed -n '/tests FAILED:/,/Errors while running/p' "$log" | grep -E '^[[:space:]]*[0-9]+ - ' |
+              head -n 9 | sed 's/^[[:space:]]*/::error::failed test /' || true
+            exit 1
+          fi
 
   guard:
     runs-on: ubuntu-24.04
@@ -144,31 +153,41 @@ jobs:
             nightly-*) file_ver="0.0.0-nightly.${ver#nightly-}" ;;
           esac
           mkdir -p dist
+          # The matcher drops the path of a file from a dependency checkout, so each compiler error also
+          # becomes an annotation that carries its whole line.
+          log="$RUNNER_TEMP/installer.log"
+          package() {
+            if ! cmake "$@" 2>&1 | tee "$log"; then
+              grep -E ':[0-9]+:[0-9]+: (fatal )?error: ' "$log" | sort -u | head -n 9 |
+                sed 's/^/::error::compiler /' || true
+              exit 1
+            fi
+          }
           case "${{ matrix.platform }}" in
             windows)
               out="dist/DutyFree2000-${file_ver}-windows-x86_64-installer.exe"
-              cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=windows -DDF_ARCH=x86_64 -DDF_OUTPUT="$PWD/$out" \
+              package -DDF_ROOT="$PWD" -DDF_PLATFORM=windows -DDF_ARCH=x86_64-DDF_OUTPUT="$PWD/$out" \
                 -DDF_PORTABLE_DIR="$PWD/dist" -DDF_FILE_VERSION="$file_ver" \
                 -DDF_WORK_DIR="$PWD/.scratch/pkg-windows" \
                 -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
               ;;
             windows-x86)
               out="dist/DutyFree2000-${file_ver}-windows-x86-installer.exe"
-              cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=windows -DDF_ARCH=x86 -DDF_OUTPUT="$PWD/$out" \
+              package -DDF_ROOT="$PWD" -DDF_PLATFORM=windows -DDF_ARCH=x86-DDF_OUTPUT="$PWD/$out" \
                 -DDF_PORTABLE_DIR="$PWD/dist" -DDF_FILE_VERSION="$file_ver" \
                 -DDF_WORK_DIR="$PWD/.scratch/pkg-windows-x86" \
                 -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
               ;;
             linux)
               out="dist/DutyFree2000-${file_ver}-linux-x86_64-installer.run"
-              cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=linux -DDF_OUTPUT="$PWD/$out" \
+              package -DDF_ROOT="$PWD" -DDF_PLATFORM=linux-DDF_OUTPUT="$PWD/$out" \
                 -DDF_PORTABLE_DIR="$PWD/dist" -DDF_FILE_VERSION="$file_ver" \
                 -DDF_WORK_DIR="$PWD/.scratch/pkg-linux" \
                 -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
               ;;
             android)
               out="dist/DutyFree2000-${file_ver}-android-universal-installer.apk"
-              cmake -DDF_ROOT="$PWD" -DDF_PLATFORM=android -DDF_OUTPUT="$PWD/$out" \
+              package -DDF_ROOT="$PWD" -DDF_PLATFORM=android-DDF_OUTPUT="$PWD/$out" \
                 -DDF_WORK_DIR="$PWD/.scratch/pkg-android" \
                 -DDF_ANDROID_TEST_KEY=ON \
                 -DDF_VERSION="$ver" -DDF_CODE="$VERSION_CODE" -DDF_JOBS="$(nproc)" -P packaging/build.cmake
