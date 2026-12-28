@@ -851,7 +851,8 @@ void hold(Dying death, const GamePose &pose) {
 /** Hears of a kill and starts the death of the victim. A flinch ends here, so the clip shows. */
 void on_kill(uint32_t killer, uint32_t victim, const GamePose &pose) {
     const Body *body = body_of(victim);
-    if ((body && body->blend.phase != MOTECH_CHARACTER_ALIVE) || dying_of(victim)) {
+    const bool fallen = body && body->blend.phase != MOTECH_CHARACTER_ALIVE;
+    if (fallen || dying_of(victim)) {
         return;
     }
     Dying death;
@@ -875,7 +876,8 @@ bool passed(Dying &death) {
     const auto model = object ? peek<uint32_t>(*object + kObjectModel) : std::nullopt;
     const auto clip = object ? peek<uint32_t>(*object + kObjectAnimation) : std::nullopt;
     const bool same = prop == death.prop && object == death.object && model == death.model;
-    if (!state || !same || !clip || (death.dead && *state != kDeadState)) {
+    const bool gone = !state || !same || !clip;
+    if (gone || (death.dead && *state != kDeadState)) {
         return true;
     }
     death.dead = death.dead || *state == kDeadState;
@@ -908,7 +910,8 @@ void on_hit(uint32_t shooter, uint32_t victim, uint32_t part) {
     const auto from = shooter != victim ? eye_of(shooter) : std::nullopt;
     const auto state = peek<uint32_t>(victim + kCharacterState);
     const bool unarmed = !weapon || !from || weapon->limb <= 0;
-    if (unarmed || !state || *state == kDeadState || dying_of(victim)) {
+    const bool done = !state || *state == kDeadState || dying_of(victim);
+    if (unarmed || done) {
         return;
     }
     Body *body = body_of(victim);
