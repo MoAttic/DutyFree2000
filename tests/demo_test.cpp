@@ -51,6 +51,9 @@ template <uint32_t address> void guest(uint8_t *, R5900Context *ctx, PS2Runtime 
     ctx->pc = 0;
 }
 
+/** The one hooked function that runs its own body. */
+constexpr game_native_fn kReplayBody = guest<kReplayTick>;
+
 template <uint32_t address> void provide() {
     g_ps2RecompiledFunctionTable[(address - g_ps2RecompiledFunctionTableBase) / 4] = guest<address>;
 }
@@ -341,7 +344,7 @@ int main() {
     provide<kJoyBut>();
     provide<kMemAlloc>();
     CHECK(game_promote_select("us-2.0"));
-    game_set_body_runner(guest<kReplayTick>); // the one hooked function that runs its own body
+    game_set_body_runner(kReplayBody);
     format();
     Guest g;
     record_and_load(g);

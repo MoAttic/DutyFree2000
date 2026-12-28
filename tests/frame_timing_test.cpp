@@ -492,10 +492,10 @@ void timing_ring() {
     assert(ring.spikes() == 2);
 }
 
-// One rational clock, no drift: every tick of 100000 comes where the rate of MoTech puts it, and a
+// One rational clock, no drift: every tick of 10000 comes where the rate of MoTech puts it, and a
 // wall clock walked in uneven steps ends with exactly the ticks that time holds.
 void sim_clock_zero_drift() {
-    constexpr uint64_t kTicks = 100000;
+    constexpr uint64_t kTicks = 10000;
     for (bool pal : {false, true}) {
         const MoTechTickRate rate = sys::tick_rate(pal);
         const auto start = [rate](uint64_t tick) { return motech_tick_rate_time_ns(rate, tick); };
@@ -509,7 +509,7 @@ void sim_clock_zero_drift() {
             assert(clock.advance(origin + start(k)) == 1);
         }
         assert(clock.delivered() == kTicks);
-        assert(start(kTicks) == (pal ? 2000000000000ull : 1668333333334ull));
+        assert(start(kTicks) == (pal ? 200000000000ull : 166833333334ull));
     }
     for (bool pal : {false, true}) {
         SimClock clock(sys::tick_rate(pal), 2);

@@ -52,6 +52,7 @@ int32_t units_of(double radians) {
 struct Scale {
     double x, y;
 };
+/** Reads the degrees of a count from the options. */
 Scale mouse_degrees(const InputOptions &options) {
     const double x = kDegreesPerCount * options.mouse_sensitivity / kPercent;
     return {x, x * options.vertical_ratio / kPercent};

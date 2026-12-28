@@ -106,6 +106,7 @@ void the_options_shape_the_turn() {
                -2.0 * static_cast<double>(full) * kDegreesPerCount, 1e-4));
     with = options();
     with.smoothing = 55;
+    look.release();
     CHECK(near(degrees(tick(look, with, 100).yaw), -50 * kDegreesPerCount));
     look.release();
     CHECK(near(degrees(tick(look, with, 0).yaw), 0));
