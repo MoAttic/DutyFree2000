@@ -161,25 +161,25 @@ void pixels_on_screen() {
     (void)sys::gpu_service(soft.api());
     sys::GpuDisplay display;
     display.target = kTarget;
-    display.source = {0, 0, 16, 16};
-    CHECK(soft.show(display, {16, 16})[5] == 0xFF604020u);
+    display.source = {0, 0, 16, 9};
+    CHECK(soft.show(display, {16, 9})[5] == 0xFF604020u);
     sys::Presentation dim;
     dim.brightness = 0;
-    CHECK(soft.show(display, {16, 16}, dim)[5] == kBlack);
+    CHECK(soft.show(display, {16, 9}, dim)[5] == kBlack);
     const uint32_t texels[4] = {0xFFFFFFFFu, 0x00FFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
     sys::OverlayFrame frame;
-    frame.design = {16, 16};
+    frame.design = {16, 9};
     frame.runs.resize(2);
     frame.runs[0].quads = {{2, 2, 6, 6, 0, 0, 0, 0, {1, 0, 0, 1}}};
     frame.runs[1].key = 1;
     frame.runs[1].texture_size = {2, 2};
     frame.runs[1].texels = texels;
     frame.runs[1].quads = {{0, 0, 2, 2, 0, 0, 1, 1, {0.5f, 0.25f, 1, 1}}};
-    const auto first = soft.show(display, {16, 16}, {}, &frame);
+    const auto first = soft.show(display, {16, 9}, {}, &frame);
     CHECK(first[2 * 16 + 2] == kRed && first[7 * 16 + 7] == kRed);
     CHECK(first[8 * 16 + 8] == 0xFF604020u && first[0] == 0xFFFF4080u && first[1] == 0xFF604020u);
     frame.runs[1].texels = nullptr;
-    CHECK(soft.show(display, {16, 16}, {}, &frame) == first);
+    CHECK(soft.show(display, {16, 9}, {}, &frame) == first);
 }
 
 /** Eight overlapping sprites of one blend with a depth test and write, recorded once as a draw for

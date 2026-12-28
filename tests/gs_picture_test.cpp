@@ -306,13 +306,13 @@ void fields() {
     CHECK(after.source.w == kWide / 2);
 }
 
-/** The first and the last pixel of a display of any size land on the corners of an output of any
- *  size. */
+/** The first and the last pixel of a display of any size land on the corners of the area it is
+ *  shown in. */
 void odd_sizes() {
     struct Shape {
         sys::Size display, output;
     };
-    for (const Shape &s : {Shape{{1337, 777}, {1337, 777}}, Shape{{419, 1999}, {419, 1999}},
+    for (const Shape &s : {Shape{{1337, 777}, {1382, 777}}, Shape{{419, 1999}, {3554, 1999}},
                            Shape{{1337, 777}, {20000, 10984}}}) {
         const uint32_t fbw = uint32_t(s.display.w + 63) / 64;
         const GsTarget t = buffer(0, s.display.w, s.display.h, fbw);
@@ -326,8 +326,10 @@ void odd_sizes() {
         const auto pixel = [&](int x, int y) {
             return g_soft->show(shown, s.output, sys::Rect{x, y, 1, 1})[0];
         };
-        CHECK(is(pixel(0, 0), {200, 0, 0}) && is(pixel(s.output.w / 2, 0), {10, 20, 30}));
-        CHECK(is(pixel(s.output.w - 1, s.output.h - 1), {0, 200, 0}));
+        const sys::Rect dest = sys::fit_output(s.output, true);
+        CHECK(is(pixel(dest.x, dest.y), {200, 0, 0}));
+        CHECK(is(pixel(dest.x + dest.w / 2, dest.y), {10, 20, 30}));
+        CHECK(is(pixel(dest.x + dest.w - 1, dest.y + dest.h - 1), {0, 200, 0}));
     }
 }
 
@@ -335,7 +337,7 @@ void odd_sizes() {
  *  scissors that meet in a clean line, and the corners in their places. */
 void window_heights() {
     constexpr int kFieldWide = 640, kFieldRows = 224, kSplit = 101;
-    for (const sys::Size window : {sys::Size{337, 777}}) {
+    for (const sys::Size window : {sys::Size{1382, 777}}) {
         const sys::Scale scale{window.h, kFieldRows};
         gs_gpu_set_scale(scale);
         gs_gpu_reset();
