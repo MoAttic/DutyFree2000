@@ -253,7 +253,7 @@ static double accelerated(const InputOptions &options, double counts, double deg
         return counts;
     }
     const double used = std::min(std::abs(counts * degrees_per_count) / full_tick_degrees, 1.0);
-    return counts * (1.0 + used * options.accel_strength / double{kPercent});
+    return counts * (1.0 + used * options.accel_strength / static_cast<double>(kPercent));
 }
 
 MoTechStickLevels MouseStick::tick(const InputOptions &options, MoTechSeatVec counts,
@@ -266,8 +266,9 @@ MoTechStickLevels MouseStick::tick(const InputOptions &options, MoTechSeatVec co
     const double full = profile.max_degrees_per_second * static_cast<double>(rate.period_ns) /
                         static_cast<double>(rate.ticks) / static_cast<double>(MOTECH_NS_PER_SECOND);
     accepted(motech_mouse_to_stick_add(
-        &turn_, &scale, accelerated(options, double{smoothed_.x}, scale.x_degrees_per_count, full),
-        accelerated(options, double{smoothed_.y}, scale.y_degrees_per_count, full)));
+        &turn_, &scale,
+        accelerated(options, static_cast<double>(smoothed_.x), scale.x_degrees_per_count, full),
+        accelerated(options, static_cast<double>(smoothed_.y), scale.y_degrees_per_count, full)));
     MoTechStickLevels levels{};
     accepted(motech_mouse_to_stick_sample(&turn_, &profile, &levels));
     return levels;
