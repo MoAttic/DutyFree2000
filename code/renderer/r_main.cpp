@@ -699,7 +699,8 @@ bool rooms_take() {
     const auto &options = s.store->effective();
     std::string why;
     // With no level in play there are no rooms to take, and the path only releases its old draws.
-    const int mode = site->level ? options.lighting_mode : MOTECH_LIGHT_BACKEND_AUTHENTIC;
+    const int mode =
+        site->level ? options.lighting_mode : static_cast<int>(MOTECH_LIGHT_BACKEND_AUTHENTIC);
     const bool taken = s.rooms.take({mode, options.shadows != 0}, site->level.value_or(0),
                                     light_files(site->folder), why);
     if (!why.empty() && s.engine) {
