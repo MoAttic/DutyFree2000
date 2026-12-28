@@ -37,6 +37,10 @@ std::optional<Affine> inverse(const Affine &m);
 MoTechQuat rotation_of(MoTechVec3 x, MoTechVec3 y, MoTechVec3 z);
 /** Gives the matrix of a pose. */
 Affine matrix_of(const MoTechPose &pose);
+/** Places a pose that is given inside another one. */
+MoTechPose within(const MoTechPose &outer, const MoTechPose &inner);
+/** Gives a pose as another one sees it. */
+MoTechPose seen_from(const MoTechPose &outer, const MoTechPose &pose);
 /** Gives the pose of a matrix, without its scale. */
 MoTechPose pose_of(const Affine &m);
 

@@ -14,6 +14,8 @@
 namespace dfs::test::person {
 using U = uint32_t;
 constexpr U kCharacter = 0x100000, kProp = 0x110000, kObject = 0x111000, kMatrices = 0x112000;
+/** Its bone table, the matrix of each bone, its skeleton and the rest pose of that. */
+constexpr U kBones = 0x121000, kBoneMatrices = 0x121100, kSkeleton = 0x121200, kRest = 0x121300;
 constexpr U kModel = 0x120000, kState = kCharacter + 0xa9c;
 /** The bytes one person takes, from its character on. */
 constexpr U kPersonBytes = 0x30000;
@@ -53,6 +55,33 @@ template <class T> T get(U at) {
     return value;
 }
 
+/** The bones in the order the guest walks them, children first. The skin is none. */
+constexpr std::array<U, kParts - 1> kWalk = {0, 2, 3, 4, 5, 8, 9, 6, 7, 10, 11};
+/** The parts that the bone table names: the head, the left and the right hand. */
+constexpr U kHead = 3, kLeftHand = 5, kRightHand = 9;
+
+/** Lays out what the guest knows of the anatomy: which matrix is which bone, and the pose the model
+ *  was bound in, which stands upright with its arms out. */
+inline void lay_anatomy(U offset = 0) {
+    put(kObject + offset + 88, kSkeleton + offset);
+    put(kObject + offset + 92, kBones + offset);
+    put(kSkeleton + offset + 4, kRest + offset);
+    put(kBones + offset, kBoneMatrices + offset);
+    put(kBones + offset + 20, kHead);
+    put(kBones + offset + 24, kLeftHand);
+    put(kBones + offset + 28, kRightHand);
+    for (U i = 0; i < kWalk.size(); ++i) {
+        const Part &p = kPerson[kWalk[i]];
+        // The skin is no bone, so what hangs on it hangs on the hips.
+        const int parent = p.parent == 1 ? 0 : p.parent;
+        const auto from = parent < 0 ? std::array<float, 3>{} : kPerson[parent].place;
+        put(kBoneMatrices + offset + i * 4, U(p.matrix));
+        put(kRest + offset + i * 28,
+            std::array<float, 7>{p.place[0] - from[0], p.place[1] - from[1], p.place[2] - from[2],
+                                 0, 0, 0, 1});
+    }
+}
+
 /** Lays the character into guest memory, alive, on a wide level floor at its feet. */
 inline void lay_out(U offset = 0) {
     level::lay({level::flat(-40.0f, 60.0f, -54.0f, 46.0f, kFloor)});
@@ -66,6 +95,7 @@ inline void lay_out(U offset = 0) {
     put(kObject + offset + 4, kMatrices + offset);
     put(kModel + offset, kParts);
     put(kModel + offset + 4, kParts);
+    lay_anatomy(offset);
     for (U i = 0; i < kParts; ++i) {
         const Part &p = kPerson[i];
         const U at = kModel + offset - kParts * 80 + i * 80;

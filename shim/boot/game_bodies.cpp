@@ -3,6 +3,7 @@
 // and one 4 by 4 matrix per part, for row vectors, in the space of the character. Only plain
 // arithmetic and square roots are used here, so every machine of a match gets the same bits.
 #include "boot/game_bodies.h"
+#include "boot/game_anatomy.h"
 #include "boot/game_botplayer.h"
 #include "boot/game_corpses.h"
 #include "boot/game_figure.h"
@@ -53,7 +54,7 @@ constexpr float kShortest = 0.05f, kLeafShare = 0.5f, kLoneLimb = 0.2f, kStraigh
 constexpr float kLeastHalf = 0.02f;
 constexpr float kDensity = 1000.0f, kLightest = 0.5f, kHeaviest = 25.0f;
 constexpr float kPi = 3.14159265358979f, kHalf = 0.5f;
-constexpr float kSwing = 0.7f, kTwist = 0.35f, kJointFriction = 2.0f;
+constexpr float kJointFriction = 2.0f;
 constexpr float kFriction = 0.8f, kBounce = 0.05f, kDamping = 0.1f, kSpinDamping = 0.3f;
 // ---- the world
 constexpr float kGravity = -9.81f, kMaxSpeed = 32.0f, kMaxSpin = 20.0f, kMaxKick = 5.0f;
@@ -103,17 +104,6 @@ constexpr const char *kNoBlend = "Cannot blend";
 /** A shot comes from this far above the feet of the shooter and may pass the body by this much. */
 constexpr float kEyeHeight = 1.3f, kPast = 0.5f;
 
-/** Places a pose that is given inside another one. */
-MoTechPose within(const MoTechPose &outer, const MoTechPose &inner) {
-    return {motech_vec3_add(outer.position, motech_quat_rotate(outer.rotation, inner.position)),
-            motech_quat_normalize(motech_quat_mul(outer.rotation, inner.rotation))};
-}
-/** Gives a pose as another one sees it. */
-MoTechPose seen_from(const MoTechPose &outer, const MoTechPose &pose) {
-    const MoTechQuat back = motech_quat_inverse(outer.rotation);
-    return {motech_quat_rotate(back, motech_vec3_sub(pose.position, outer.position)),
-            motech_quat_normalize(motech_quat_mul(back, pose.rotation))};
-}
 /** Gives a rotation whose y axis is a direction of length one. */
 MoTechQuat along(MoTechVec3 y) {
     const MoTechVec3 aside = std::fabs(y.x) < kHalf ? motech_vec3(1, 0, 0) : motech_vec3(0, 0, 1);
@@ -257,9 +247,23 @@ void stop_at_level(Limb &limb, MoTechVec3 from) {
     }
 }
 
-/** Shapes every bone from its origin towards its farthest child. A bone without a child goes on in
- *  the direction it came from, as far as the level lets it. */
-std::vector<Limb> shape_limbs(const Skeleton &skeleton, const std::vector<MoTechPose> &poses) {
+/** The way a bone without a child goes now. At rest a head goes up and any other bone goes on along
+ *  its parent, and the bone has turned since then. */
+MoTechVec3 leaf_direction(const std::vector<anatomy::Bone> &body, size_t bone, size_t parent,
+                          const std::vector<MoTechPose> &poses, MoTechVec3 parent_direction) {
+    const MoTechQuat back = motech_quat_inverse(poses[parent].rotation);
+    const MoTechVec3 along =
+        body[bone].anatomy == MOTECH_ANATOMY_NECK
+            ? motech_vec3(0, 1, 0)
+            : motech_quat_rotate(body[parent].rest, motech_quat_rotate(back, parent_direction));
+    const MoTechVec3 held = motech_quat_rotate(motech_quat_inverse(body[bone].rest), along);
+    return motech_vec3_normalize(motech_quat_rotate(poses[bone].rotation, held));
+}
+
+/** Shapes every bone from its origin towards its farthest child. A bone without a child goes the
+ *  way its anatomy says, as far as the level lets it. */
+std::vector<Limb> shape_limbs(const Skeleton &skeleton, const std::vector<anatomy::Bone> &body,
+                              const std::vector<MoTechPose> &poses) {
     std::vector<Limb> limbs(poses.size(), Limb{motech_vec3(0, 1, 0), 0, {}});
     reach_children(skeleton, poses, limbs);
     for (size_t i = 0; i < limbs.size(); ++i) {
@@ -267,8 +271,9 @@ std::vector<Limb> shape_limbs(const Skeleton &skeleton, const std::vector<MoTech
         const int parent = skeleton.bones[i].parent;
         if (limb.length == 0) {
             if (parent >= 0) {
-                const Limb &from = limbs[static_cast<size_t>(parent)];
-                limb.direction = from.direction;
+                const auto above = static_cast<size_t>(parent);
+                const Limb &from = limbs[above];
+                limb.direction = leaf_direction(body, i, above, poses, from.direction);
                 limb.length = from.length * kLeafShare;
             }
             limb.length = limb.length > 0 ? limb.length : kLoneLimb;
@@ -301,28 +306,30 @@ MoTechBodyDesc describe(const Limb &limb) {
     return desc;
 }
 
-/** Joins every limb to its parent at the origin of its bone. */
+/** Joins every limb to its parent at the origin of its bone, the way its anatomy lets it bend. A bone
+ *  that cannot be bound keeps no anatomy, so the checks of the ragdoll name it. */
 std::vector<MoTechRagdollJoint> join(const Skeleton &skeleton, const std::vector<Limb> &limbs,
+                                     const std::vector<anatomy::Bone> &body,
                                      const std::vector<MoTechPose> &poses,
                                      const std::vector<std::string> &names) {
+    std::vector<MoTechPose> places;
+    for (const Limb &limb : limbs) {
+        places.push_back(limb.body);
+    }
     std::vector<MoTechRagdollJoint> joints(limbs.size());
     for (size_t i = 0; i < limbs.size(); ++i) {
         MoTechRagdollJoint &joint = joints[i];
         joint.bone = names[i].c_str();
         joint.parent = skeleton.bones[i].parent;
-        joint.kind = MOTECH_JOINT_BALL;
         joint.body = describe(limbs[i]);
-        joint.swing = kSwing;
-        joint.twist_min = -kTwist;
-        joint.twist_max = kTwist;
         joint.friction_torque = kJointFriction;
-        // The twist axis is x, so x lies along the limb.
-        const Affine frame = matrix_of({{0, 0, 0}, limbs[i].body.rotation});
-        const MoTechPose anchor{poses[i].position, rotation_of(frame.y, frame.z, frame.x)};
-        joint.child_frame = seen_from(limbs[i].body, anchor);
-        joint.parent_frame = joint.parent >= 0
-                                 ? seen_from(limbs[static_cast<size_t>(joint.parent)].body, anchor)
-                                 : joint.child_frame;
+        if (joint.parent < 0) {
+            continue;
+        }
+        const anatomy::Tie tie{i, static_cast<size_t>(joint.parent), body, poses, places};
+        if (!anatomy::bind(tie, joint)) {
+            joint.anatomy = 0;
+        }
     }
     return joints;
 }
@@ -499,7 +506,13 @@ Body *raise(Body body, const Track &track, const Skeleton &skeleton, bool may_ev
     if (!may_evict && g_bodies.list.size() >= kMaxBodies) {
         return nullptr;
     }
-    const std::vector<Limb> limbs = shape_limbs(skeleton, track.now);
+    std::string why;
+    const auto known = anatomy::read(body.object, skeleton, why);
+    if (!known) {
+        dfs_write_text(stderr, "bodies: no ragdoll, %s\n", why.c_str());
+        return nullptr;
+    }
+    const std::vector<Limb> limbs = shape_limbs(skeleton, *known, track.now);
     std::vector<std::string> names;
     std::vector<MoTechPose> before, now;
     for (size_t i = 0; i < limbs.size(); ++i) {
@@ -509,7 +522,7 @@ Body *raise(Body body, const Track &track, const Skeleton &skeleton, bool may_ev
         now.push_back(limbs[i].body);
         before.push_back(within(track.before[i], seen_from(track.now[i], limbs[i].body)));
     }
-    auto joints = join(skeleton, limbs, track.now, names);
+    auto joints = join(skeleton, limbs, *known, track.now, names);
     body.animation = now;
     for (const MoTechRagdollJoint &joint : joints) {
         body.parents.push_back(joint.parent);

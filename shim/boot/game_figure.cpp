@@ -171,6 +171,17 @@ MoTechQuat rotation_of(MoTechVec3 x, MoTechVec3 y, MoTechVec3 z) {
     }
     return motech_quat_normalize(q);
 }
+/** Places a pose that is given inside another one. */
+MoTechPose within(const MoTechPose &outer, const MoTechPose &inner) {
+    return {motech_vec3_add(outer.position, motech_quat_rotate(outer.rotation, inner.position)),
+            motech_quat_normalize(motech_quat_mul(outer.rotation, inner.rotation))};
+}
+/** Gives a pose as another one sees it. */
+MoTechPose seen_from(const MoTechPose &outer, const MoTechPose &pose) {
+    const MoTechQuat back = motech_quat_inverse(outer.rotation);
+    return {motech_quat_rotate(back, motech_vec3_sub(pose.position, outer.position)),
+            motech_quat_normalize(motech_quat_mul(back, pose.rotation))};
+}
 /** Gives the pose of a matrix, without its scale. */
 MoTechPose pose_of(const Affine &m) {
     const MoTechVec3 x = motech_vec3_normalize(m.x);
