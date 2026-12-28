@@ -706,8 +706,19 @@ MoTechVec3 motion_of(const Body &body) {
     return motech_vec3_scale(motech_vec3_sub(track->now[0].position, track->before[0].position), hz);
 }
 
+/** The velocity a dying ragdoll goes on with. One that flinched was pinned at rest, so it takes
+ *  the motion of its character. A new one already has the motion it started with. */
+MoTechVec3 carried(const Body &body, MoTechBodyId root, bool flinched) {
+    if (flinched) {
+        return motion_of(body);
+    }
+    MoTechBodyState state{};
+    require(plugin().body_state(g_bodies.world, root, &state), "Cannot read a bone");
+    return state.velocity;
+}
+
 /** Lets a dying ragdoll go where its character is, with the motion it had, and tips it over. */
-void release(const Body &body, uint32_t killer, uint32_t victim) {
+void release(const Body &body, uint32_t killer, uint32_t victim, bool flinched) {
     std::vector<MoTechBodyId> bones;
     for (size_t i = 0; i < body.bones.size(); ++i) {
         bones.push_back(bone_of(body, i));
@@ -716,7 +727,7 @@ void release(const Body &body, uint32_t killer, uint32_t victim) {
     const MoTechCharacterFrame frame = frame_of(body, rig);
     const MoTechCharacterWorld world{&plugin(), g_bodies.world};
     const MoTechCharacterRelease way{bones.data(), static_cast<uint32_t>(bones.size()),
-                                     motion_of(body),
+                                     carried(body, bones[0], flinched),
                                      motech_vec3_scale(tip_of(body, killer, victim), kTopple),
                                      motech_vec3(0, 1, 0)};
     require(motech_character_blend_release(&frame, &world, &way), "Cannot release a ragdoll");
@@ -728,13 +739,14 @@ void on_kill(uint32_t killer, uint32_t victim, const GamePose &pose) {
     if (body && body->blend.phase != MOTECH_CHARACTER_ALIVE) {
         return;
     }
+    const bool flinched = body != nullptr;
     if (!body) {
         body = embody(victim, pose, true);
     }
     if (!body) {
         return;
     }
-    release(*body, killer, victim); // before the pushes, which add to the motion it gives
+    release(*body, killer, victim, flinched); // before the pushes, which add to the motion it gives
     const int32_t joint = strike(*body, killer, victim);
     const MoTechCharacterRig rig = rig_of(*body);
     require(motech_character_blend_kill(&body->blend, &rig, joint), "Cannot start a death");
