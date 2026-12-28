@@ -877,8 +877,11 @@ bool passed(Dying &death) {
     const auto clip = object ? peek<uint32_t>(*object + kObjectAnimation) : std::nullopt;
     const bool same = prop == death.prop && object == death.object && model == death.model;
     const bool gone = !state || !same || !clip;
-    if (gone || (death.dead && *state != kDeadState)) {
+    if (gone) {
         return true;
+    }
+    if (death.dead && *state != kDeadState) {
+        return true; // the victim lives again
     }
     death.dead = death.dead || *state == kDeadState;
     uint32_t release_at = 0;
