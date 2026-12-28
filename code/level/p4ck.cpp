@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "p4ck.h"
+#include <array>
+#include <cstring>
+#include <stdexcept>
+#include <string_view>
+
+extern "C" {
+#include "codecs/puff.h"
+}
+
+namespace df::p4ck {
+namespace {
+
+constexpr std::string_view kMagic = "P4CK";
+constexpr const char *kBadDirectory = "Invalid P4CK directory";
+constexpr const char *kBadEntry = "Invalid P4CK entry";
+constexpr const char *kBadStream = "Invalid compressed P4CK entry";
+constexpr size_t kHeaderBytes = 12;
+constexpr size_t kEntryBytes = 60;
+constexpr size_t kNameBytes = 48;
+constexpr size_t kMaxDirectory = 8UL * 1024UL * 1024UL;
+
+/** Byte positions of the fields of the pack header and of a directory entry. */
+enum Field {
+    kDirStart = 4,
+    kDirLength = 8,
+    kEntryOffset = 48,
+    kEntryUnpacked = 52,
+    kEntryCompressed = 56
+};
+
+/** The fixed parts of a gzip stream. */
+enum Gzip {
+    kGzipHeaderBytes = 10,
+    kGzipTrailerBytes = 8,
+    kGzipMagic0 = 0x1f,
+    kGzipMagic1 = 0x8b,
+    kGzipDeflate = 8,
+    kGzipHeaderCrc = 2,
+    kGzipExtra = 4,
+    kGzipName = 8,
+    kGzipComment = 16,
+    kGzipReserved = 0xe0,
+    kGzipFlagAt = 3,
+    kGzipExtraLengthBytes = 2
+};
+
+constexpr uint32_t kByteBits = 8;
+constexpr uint32_t kCrcPolynomial = 0xedb88320u;
+
+/** The little endian word at a position of the bytes. */
+uint32_t word(const uint8_t *bytes) {
+    uint32_t value = 0;
+    for (uint32_t i = 0; i < sizeof value; ++i) {
+        value |= static_cast<uint32_t>(bytes[i]) << (i * kByteBits);
+    }
+    return value;
+}
+
+/** Decodes one directory entry whose data must end before the directory. */
+Entry parse_entry(const uint8_t *record, uint32_t directory_start) {
+    const void *nul = std::memchr(record, 0, kNameBytes);
+    Entry entry;
+    entry.offset = word(record + kEntryOffset);
+    entry.unpacked = word(record + kEntryUnpacked);
+    const uint32_t compressed = word(record + kEntryCompressed);
+    entry.compressed = compressed != 0;
+    entry.stored = entry.compressed ? compressed : entry.unpacked;
+    const size_t length =
+        nul ? static_cast<size_t>(static_cast<const uint8_t *>(nul) - record) : 0;
+    const bool overlaps = entry.stored > 0 && entry.offset < kHeaderBytes;
+    const bool outside = static_cast<uint64_t>(entry.offset) + entry.stored > directory_start;
+    if (length == 0 || outside || overlaps) {
+        throw std::runtime_error(kBadEntry);
+    }
+    entry.name.assign(reinterpret_cast<const char *>(record), length);
+    return entry;
+}
+
+/** The position after a zero terminated header field that starts at a position. */
+size_t skip_text(std::span<const uint8_t> stream, size_t at) {
+    while (at < stream.size() && stream[at] != 0) {
+        ++at;
+    }
+    return at + 1;
+}
+
+/** The position of the deflate data of a gzip stream, after its optional header fields. */
+size_t deflate_start(std::span<const uint8_t> stream) {
+    const bool sized = stream.size() >= kGzipHeaderBytes + kGzipTrailerBytes;
+    if (!sized || stream[0] != kGzipMagic0 || stream[1] != kGzipMagic1 ||
+        stream[2] != kGzipDeflate || (stream[kGzipFlagAt] & kGzipReserved) != 0) {
+        throw std::runtime_error(kBadStream);
+    }
+    const uint8_t flags = stream[kGzipFlagAt];
+    size_t at = kGzipHeaderBytes;
+    if (flags & kGzipExtra) {
+        at += kGzipExtraLengthBytes +
+              (stream[at] | static_cast<size_t>(stream[at + 1]) << kByteBits);
+    }
+    if (flags & kGzipName) {
+        at = skip_text(stream, at);
+    }
+    if (flags & kGzipComment) {
+        at = skip_text(stream, at);
+    }
+    if (flags & kGzipHeaderCrc) {
+        at += kGzipHeaderCrc;
+    }
+    if (at + kGzipTrailerBytes > stream.size()) {
+        throw std::runtime_error(kBadStream);
+    }
+    return at;
+}
+
+} // namespace
+
+bool is_pack(std::span<const uint8_t> head) {
+    return head.size() >= kMagic.size() &&
+           std::memcmp(head.data(), kMagic.data(), kMagic.size()) == 0;
+}
+
+std::vector<Entry> directory(const Reader &read, size_t size) {
+    if (size < kHeaderBytes) {
+        throw std::runtime_error(kBadDirectory);
+    }
+    const auto header = read(0, kHeaderBytes);
+    if (header.size() != kHeaderBytes || !is_pack(header)) {
+        throw std::runtime_error(kBadDirectory);
+    }
+    const uint32_t start = word(&header[kDirStart]);
+    const uint32_t length = word(&header[kDirLength]);
+    const bool outside = start < kHeaderBytes || static_cast<uint64_t>(start) + length != size;
+    if (outside || length > kMaxDirectory || length % kEntryBytes != 0) {
+        throw std::runtime_error(kBadDirectory);
+    }
+    const auto records = read(start, length);
+    if (records.size() != length) {
+        throw std::runtime_error(kBadDirectory);
+    }
+    std::vector<Entry> entries;
+    for (size_t at = 0; at < records.size(); at += kEntryBytes) {
+        entries.push_back(parse_entry(&records[at], start));
+    }
+    return entries;
+}
+
+uint32_t crc32(std::span<const uint8_t> bytes) {
+    std::array<uint32_t, 1u << kByteBits> table{};
+    for (uint32_t i = 0; i < table.size(); ++i) {
+        uint32_t value = i;
+        for (uint32_t bit = 0; bit < kByteBits; ++bit) {
+            value = (value & 1u) ? kCrcPolynomial ^ (value >> 1) : value >> 1;
+        }
+        table[i] = value;
+    }
+    uint32_t crc = ~0u;
+    for (const uint8_t byte : bytes) {
+        crc = table[(crc ^ byte) & 0xffu] ^ (crc >> kByteBits);
+    }
+    return ~crc;
+}
+
+std::vector<uint8_t> unpack(std::vector<uint8_t> stored, const Entry &entry) {
+    if (stored.size() != entry.stored) {
+        throw std::runtime_error(kBadEntry);
+    }
+    if (!entry.compressed) {
+        return stored;
+    }
+    const size_t start = deflate_start(stored);
+    std::vector<uint8_t> out(static_cast<size_t>(entry.unpacked) + 1);
+    unsigned long produced = out.size();
+    unsigned long consumed = stored.size() - start - kGzipTrailerBytes;
+    const unsigned long available = consumed;
+    const int status = puff(out.data(), &produced, stored.data() + start, &consumed);
+    if (status != 0 || produced != entry.unpacked || consumed != available) {
+        throw std::runtime_error(kBadStream);
+    }
+    out.resize(entry.unpacked);
+    const uint8_t *trailer = stored.data() + stored.size() - kGzipTrailerBytes;
+    if (word(trailer) != crc32(out) || word(trailer + sizeof(uint32_t)) != entry.unpacked) {
+        throw std::runtime_error(kBadStream);
+    }
+    return out;
+}
+
+} // namespace df::p4ck

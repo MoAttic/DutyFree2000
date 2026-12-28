@@ -26,3 +26,13 @@ Play use cases that span several parts of the program. They are checked by hand 
 ## Native functions against the disc
 
 - A promoted native function leaves the same registers, memory and scratchpad as the recompiled guest code it replaces. This needs the program from your own disc, so no test runs it.
+
+## Light scenes of the levels
+
+These need your own disc, so no test runs them. The unit tests use made up level files.
+
+- Setting up from a disc writes `levels/levelN.light_scene.bin` and `.json` for each story and arcade level, and prints no `no lighting data for` line.
+- Setting up twice from one disc writes the same bytes, on every machine.
+- Each surface of a room faces into the room.
+- Torches and flares are not in a light scene. The game queues them anew every frame, so no level file holds them.
+- Lights of props that the level setup places are not in a light scene, and Map Maker levels get none.

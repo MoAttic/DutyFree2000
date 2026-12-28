@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "install.h"
 #include "disc.h"
+#include "level/level_export.h"
 #include "qcommon/com_pack.h"
+#include <iostream>
 
 namespace installer {
 
@@ -56,6 +58,13 @@ std::string extract(const fs::path &source, const fs::path &stage, const Progres
     dfs::write_pack(
         stage, version, digest, [](const fs::path &dir) { df::host::make_dirs(dir); },
         [](const fs::path &file) { return df::host::create(file); });
+    if (progress) {
+        progress(88, "Building lighting data");
+    }
+    // Nothing reads the lighting data to play, so a level that is refused does not stop the setup.
+    for (const auto &reason : df::level::export_lighting(stage).refused) {
+        std::cerr << "DutyFree2000: no lighting data for " << reason << '\n';
+    }
     return version;
 }
 

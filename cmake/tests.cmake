@@ -48,6 +48,12 @@ foreach(name IN ITEMS recomp ui_extract setup_version)
   target_sources(${name}_test PRIVATE tests/fakes/fake_host.cpp)
 endforeach()
 target_include_directories(setup_version_test PRIVATE "${_df_committed_dir}")
+# Level files and packs made up in memory, so it needs no disc.
+add_executable(level_test tests/level_test.cpp tests/fakes/fake_host.cpp)
+dfs_house(level_test)
+target_compile_options(level_test PRIVATE -UNDEBUG)
+target_link_libraries(level_test PRIVATE df_level df_p4ck df_host)
+add_test(NAME level COMMAND level_test)
 # The release tooling and the package files, with the release folder held in memory.
 dfs_tool_test(installer)
 target_include_directories(installer_test PRIVATE "${_df_committed_dir}")
@@ -91,7 +97,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_include_directories(native_setup_test PRIVATE code packaging/native "${DF_SHIMMY_DIR}/include")
   target_compile_definitions(native_setup_test PRIVATE
     DF_SHIMMY_BUNDLE DF_INSTALLER_VERSION="0.1.0-beta.2")
-  target_link_libraries(native_setup_test PRIVATE df_chd_codecs ZLIB::ZLIB)
+  target_link_libraries(native_setup_test PRIVATE df_chd_codecs df_level ZLIB::ZLIB)
   add_test(NAME native_setup COMMAND native_setup_test)
 
   # The Windows install step, which takes the place of the Linux one, against a faked unpacker.

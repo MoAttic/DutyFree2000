@@ -5,6 +5,7 @@
 #include "df_recomp.h"
 #include "df_versions.h"
 #include "host.h"
+#include "level/p4ck.h"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -18,7 +19,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
-#include <zlib.h>
 
 namespace fs = std::filesystem;
 
@@ -27,7 +27,6 @@ namespace df {
 namespace {
 
 constexpr size_t kMaxEntry = 64UL * 1024UL * 1024UL;
-constexpr size_t kMaxDirectory = 8UL * 1024UL * 1024UL;
 
 /** The texture name and the symbol name of one font. */
 struct FontName {
@@ -44,9 +43,7 @@ constexpr std::array<const char *, 5> kLanguages = {"english", "french", "italia
                                                     "spanish"};
 
 constexpr const char *kQpmExtension = ".qpm";
-constexpr const char *kBadPackDirectory = "Invalid P4CK directory";
 constexpr const char *kBadQpmHeader = "Invalid QPM dimensions or type";
-constexpr std::string_view kPackMagic = "P4CK";
 constexpr std::string_view kArchiveMagic = "TSUI";
 constexpr const char *kHeaderTerminator = "255";
 constexpr const char *kDataKind = "data";
@@ -58,7 +55,6 @@ constexpr uint32_t kThreeByteBits = 24;
 constexpr size_t kWordBytes = 4;
 constexpr int kHexBase = 16;
 constexpr int kHexNameDigits = 8;
-constexpr int kGzipWrapperBits = 16;
 
 constexpr uint32_t kKindTexture = 1;
 constexpr uint32_t kKindFont = 2;
@@ -92,10 +88,6 @@ constexpr uint32_t kQpmPaletteEntryBytes = 4;
 constexpr uint32_t kQpmDirectPixelBytes = 4;
 constexpr size_t kQpmOutputHeaderBytes = 16;
 
-constexpr size_t kPackHeaderBytes = 12;
-constexpr size_t kPackEntryBytes = 60;
-constexpr size_t kPackNameBytes = 48;
-
 /** Where one widget field starts in a source widget and whether it is 32 bits wide. */
 struct WidgetField {
     size_t offset;
@@ -119,15 +111,6 @@ enum FontWord { kFontGlyphs, kFontExtra, kFontGrid, kFontHeight, kFontUnused, kF
 /** Column positions in a row of the UI symbol file. */
 enum SymbolColumn { kColVersion, kColKind, kColName, kColAddr, kColSize };
 
-/** Byte positions of the fields in the pack header and in a pack directory entry. */
-enum PackOffset {
-    kDirStart = 4,
-    kDirLength = 8,
-    kEntryOffset = 48,
-    kEntryUnpacked = 52,
-    kEntryCompressed = 56
-};
-
 /** One row of the UI symbol table: its kind, name, address and size. */
 struct SymRow {
     std::string kind;
@@ -149,15 +132,6 @@ struct QpmHeader {
     uint32_t levels = 1;
     uint32_t colors = 0;
     size_t pixel_offset = 0;
-};
-
-/** One entry of a P4CK directory. */
-struct PackEntry {
-    std::string name;
-    uint32_t offset;
-    uint32_t unpacked;
-    uint32_t compressed;
-    uint32_t stored;
 };
 
 /** Appends a little endian 16 bit value. */
@@ -189,28 +163,6 @@ std::string hex_name(const std::string &prefix, uint32_t addr) {
     std::ostringstream nm;
     nm << prefix << std::hex << std::setfill('0') << std::setw(kHexNameDigits) << addr;
     return nm.str();
-}
-
-/** Inflates a gzip stream and checks that it yields exactly the expected byte count. */
-std::vector<uint8_t> inflate_gzip_exact(std::span<const uint8_t> src, size_t expected) {
-    z_stream zs{};
-    if (inflateInit2(&zs, kGzipWrapperBits + MAX_WBITS) != Z_OK) {
-        throw std::runtime_error("zlib init failed");
-    }
-    std::vector<uint8_t> out(expected + 1);
-    zs.next_in = const_cast<Bytef *>(src.data());
-    zs.avail_in = static_cast<uInt>(src.size());
-    zs.next_out = out.data();
-    zs.avail_out = static_cast<uInt>(out.size());
-    int ret = inflate(&zs, Z_FINISH);
-    size_t produced = zs.total_out;
-    uInt leftover = zs.avail_in;
-    inflateEnd(&zs);
-    if (ret != Z_STREAM_END || leftover != 0 || produced != expected) {
-        throw std::runtime_error("Invalid compressed P4CK texture");
-    }
-    out.resize(expected);
-    return out;
 }
 
 /** The number of bits that the value needs, zero for zero. */
@@ -584,53 +536,10 @@ size_t qpm_expected_bytes(const QpmHeader &header) {
     return expected;
 }
 
-/** Reads one directory entry of a P4CK pack and checks that its extent lies in the pack. */
-PackEntry parse_pack_entry(const uint8_t *rec, uint32_t start) {
-    const void *nul = std::memchr(rec, 0, kPackNameBytes);
-    PackEntry entry{};
-    entry.offset = read_u32_le(rec + kEntryOffset);
-    entry.unpacked = read_u32_le(rec + kEntryUnpacked);
-    entry.compressed = read_u32_le(rec + kEntryCompressed);
-    entry.stored = entry.compressed ? entry.compressed : entry.unpacked;
-    size_t nlen =
-        nul ? static_cast<size_t>(static_cast<const uint8_t *>(nul) - rec) : kPackNameBytes;
-    const bool unnamed = !nul || nlen == 0;
-    const bool overlaps = entry.stored > 0 && entry.offset < kPackHeaderBytes;
-    if (unnamed || static_cast<uint64_t>(entry.offset) + entry.stored > start || overlaps) {
-        throw std::runtime_error("Invalid P4CK entry");
-    }
-    entry.name.assign(reinterpret_cast<const char *>(rec), nlen);
-    return entry;
-}
-
-/** Reads the pack header and returns the start and the length of its directory. */
-std::pair<uint32_t, uint32_t> read_pack_directory_extent(const PackReader &read, size_t size) {
-    if (size < kPackHeaderBytes) {
-        throw std::runtime_error(kBadPackDirectory);
-    }
-    auto hdr = read(0, kPackHeaderBytes);
-    if (hdr.size() != kPackHeaderBytes ||
-        std::memcmp(hdr.data(), kPackMagic.data(), kPackMagic.size()) != 0) {
-        throw std::runtime_error(kBadPackDirectory);
-    }
-    uint32_t start = read_u32_le(&hdr[kDirStart]);
-    uint32_t length = read_u32_le(&hdr[kDirLength]);
-    const bool outside = start < kPackHeaderBytes || static_cast<uint64_t>(start) + length != size;
-    const bool misshapen = length > kMaxDirectory || (length % kPackEntryBytes) != 0;
-    if (outside || misshapen) {
-        throw std::runtime_error(kBadPackDirectory);
-    }
-    return {start, length};
-}
-
 /** Reads and decodes the texture of one pack entry. Names the entry in any failure. */
-std::vector<uint8_t> read_pack_texture(const PackReader &read, const PackEntry &entry) {
-    auto raw = read(entry.offset, entry.stored);
-    if (entry.compressed) {
-        raw = inflate_gzip_exact(raw, entry.unpacked);
-    }
+std::vector<uint8_t> read_pack_texture(const PackReader &read, const p4ck::Entry &entry) {
     try {
-        return decode_qpm_texture(raw);
+        return decode_qpm_texture(p4ck::unpack(read(entry.offset, entry.stored), entry));
     } catch (const std::exception &err) {
         throw std::runtime_error(entry.name + ": " + err.what());
     }
@@ -797,12 +706,9 @@ std::vector<uint8_t> decode_qpm_texture(std::span<const uint8_t> data) {
 
 std::vector<std::pair<std::string, std::vector<uint8_t>>>
 extract_pack_textures(const PackReader &read, size_t size) {
-    auto [start, length] = read_pack_directory_extent(read, size);
-    auto directory = read(start, length);
     std::set<std::string> seen;
     std::vector<std::pair<std::string, std::vector<uint8_t>>> out;
-    for (size_t off = 0; off < directory.size(); off += kPackEntryBytes) {
-        PackEntry entry = parse_pack_entry(&directory[off], start);
+    for (const p4ck::Entry &entry : p4ck::directory(read, size)) {
         if (!entry.name.ends_with(kQpmExtension) || entry.unpacked == 0) {
             continue;
         }

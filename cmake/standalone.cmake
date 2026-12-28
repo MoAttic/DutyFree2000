@@ -52,7 +52,7 @@ endif()
 include(cmake/codecs.cmake)
 add_library(df_standalone_extractor STATIC packaging/native/install.cpp)
 target_include_directories(df_standalone_extractor PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" code packaging/native)
-target_link_libraries(df_standalone_extractor PRIVATE df_chd_codecs dfs_qcommon)
+target_link_libraries(df_standalone_extractor PRIVATE df_chd_codecs df_level dfs_qcommon)
 
 add_library(dfs_standalone STATIC shim/boot/standalone.cpp shim/boot/standalone_bind.cpp
   code/game/g_r5900_interp.cpp)

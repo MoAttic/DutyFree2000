@@ -19,7 +19,7 @@ add_library(df_tools STATIC
   tools/df_ui_extract.cpp
   tools/df_release.cpp)
 target_include_directories(df_tools PUBLIC tools code packaging/native)
-target_link_libraries(df_tools PUBLIC df_elf dfs_qcommon df_chd_codecs PRIVATE df_shimmy nlohmann_json::nlohmann_json ZLIB::ZLIB)
+target_link_libraries(df_tools PUBLIC df_elf dfs_qcommon df_chd_codecs df_p4ck PRIVATE df_shimmy nlohmann_json::nlohmann_json ZLIB::ZLIB)
 
 # The repository hygiene gate. ci/ci.sh builds it alone, so it stands on the standard library.
 add_executable(df_hygiene tools/df_hygiene.cpp)
