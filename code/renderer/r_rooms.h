@@ -31,6 +31,13 @@ struct RoomView {
     std::span<const uint32_t> rooms;           /**< The rooms that are seen. */
 };
 
+/** How a view is lit in this frame. */
+struct RoomLighting {
+    const LightLevel &level;
+    LightChoice choice;
+    LightFrameInput input;
+};
+
 /** Registers the surfaces and lightmaps of a level. Returns why it cannot, empty when done, and
  *  leaves out alone then. */
 std::string build_room_world(const LightLevel &level, RoomWorld &out);
@@ -39,7 +46,6 @@ std::string build_room_world(const LightLevel &level, RoomWorld &out);
  *  caller draws in order. Baked draws the lightmap and adds the live lights over it, Dynamic lights
  *  every vertex. Authentic is refused: it is the PS2 vertex lighting of the GS path. Returns why it
  *  cannot, empty when done, and leaves ids alone then. */
-std::string submit_rooms(const RoomWorld &world, const LightLevel &level, const LightChoice &choice,
-                         const LightFrameInput &input, const RoomView &view,
+std::string submit_rooms(const RoomWorld &world, const RoomLighting &lighting, const RoomView &view,
                          std::vector<uint64_t> &ids);
 } // namespace dfs::renderer

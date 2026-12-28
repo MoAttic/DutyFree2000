@@ -125,7 +125,7 @@ size_t show(const LightLevel &level, const LightChoice &choice, const LightFrame
     CHECK(build_room_world(level, world).empty());
     CHECK(world.surfaces.size() == 1 && world.surfaces[0].room == kRoom);
     std::vector<uint64_t> ids;
-    CHECK(submit_rooms(world, level, choice, input, view_of(rooms), ids).empty());
+    CHECK(submit_rooms(world, {level, choice, input}, view_of(rooms), ids).empty());
     for (const uint64_t id : ids) {
         gs_gpu_native_draw(id, target(), {});
     }
@@ -191,17 +191,17 @@ void refusals() {
     CHECK(world.surfaces.empty());
     CHECK(build_room_world(level, world).empty());
     std::vector<uint64_t> ids;
-    CHECK(submit_rooms(world, level, kAuthentic, {}, view_of(rooms), ids) ==
+    CHECK(submit_rooms(world, {level, kAuthentic, {}}, view_of(rooms), ids) ==
           "Authentic lighting is drawn by the GS path");
-    CHECK(submit_rooms(world, unbaked, kBaked, {}, view_of(rooms), ids) ==
+    CHECK(submit_rooms(world, {unbaked, kBaked, {}}, view_of(rooms), ids) ==
           "No baked lighting for this level yet");
-    CHECK(submit_rooms(world, level, kBaked, {}, view_of(rooms), ids) ==
+    CHECK(submit_rooms(world, {level, kBaked, {}}, view_of(rooms), ids) ==
           "No color for the light of room 3");
     registry_clear();
     const RoomScale colors[] = {{kRoom, {1, 1, 1}}};
     LightFrameInput input;
     input.rooms = colors;
-    CHECK(submit_rooms(world, level, kBaked, input, view_of(rooms), ids) ==
+    CHECK(submit_rooms(world, {level, kBaked, input}, view_of(rooms), ids) ==
           "The geometry of this level is no longer registered");
     CHECK(ids.empty());
     MeshDraw short_colors;

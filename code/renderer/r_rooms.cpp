@@ -62,16 +62,15 @@ bool add_surface(const LightLevel &level, const MoTechLightSurface &source,
     if (binding) {
         surface.lightmap = depth_material(lightmaps[binding->image], Blend::Opaque);
     }
-    const bool registered =
-        surface.mesh != kNoMesh && (!binding || surface.lightmap != kNoMaterial);
+    const bool textured = !binding || surface.lightmap != kNoMaterial;
+    const bool registered = surface.mesh != kNoMesh && textured;
     world.surfaces.push_back(std::move(surface));
     return registered;
 }
 
 /** The light that the live lights send back from each vertex of a surface. */
-std::vector<std::array<float, 3>> vertex_light(const RoomSurface &surface,
-                                               std::span<const MoTechLight> lights) {
-    std::vector<std::array<float, 3>> colors(surface.points.size(), {0, 0, 0});
+std::vector<Rgb> vertex_light(const RoomSurface &surface, std::span<const MoTechLight> lights) {
+    std::vector<Rgb> colors(surface.points.size(), Rgb{});
     for (size_t i = 0; i < colors.size(); ++i) {
         for (const MoTechLight &light : lights) {
             MoTechLightSample sample{};
@@ -81,9 +80,9 @@ std::vector<std::array<float, 3>> vertex_light(const RoomSurface &surface,
             const MoTechVec3 n = surface.normals[i], to = sample.to_light;
             const float facing = n.x * to.x + n.y * to.y + n.z * to.z;
             const float share = std::max(facing, 0.0f) * std::numbers::inv_pi_v<float>;
-            colors[i][0] += sample.radiance.x * share;
-            colors[i][1] += sample.radiance.y * share;
-            colors[i][2] += sample.radiance.z * share;
+            const Rgb sent{sample.radiance.x, sample.radiance.y, sample.radiance.z};
+            std::transform(sent.begin(), sent.end(), colors[i].begin(), colors[i].begin(),
+                           [share](float from, float sum) { return sum + from * share; });
         }
         for (float &channel : colors[i]) {
             channel = std::min(channel, 1.0f);
@@ -93,9 +92,10 @@ std::vector<std::array<float, 3>> vertex_light(const RoomSurface &surface,
 }
 
 /** Tells whether any vertex takes light. */
-bool is_lit(const std::vector<std::array<float, 3>> &colors) {
-    return std::any_of(colors.begin(), colors.end(),
-                       [](const auto &c) { return c[0] > 0 || c[1] > 0 || c[2] > 0; });
+bool is_lit(const std::vector<Rgb> &colors) {
+    return std::any_of(colors.begin(), colors.end(), [](const Rgb &color) {
+        return std::any_of(color.begin(), color.end(), [](float value) { return value > 0; });
+    });
 }
 
 /** The draws of one surface: its lightmap or its vertex light, then the light added over that. */
@@ -146,14 +146,13 @@ std::string build_room_world(const LightLevel &level, RoomWorld &out) {
     return {};
 }
 
-std::string submit_rooms(const RoomWorld &world, const LightLevel &level, const LightChoice &choice,
-                         const LightFrameInput &input, const RoomView &view,
+std::string submit_rooms(const RoomWorld &world, const RoomLighting &lighting, const RoomView &view,
                          std::vector<uint64_t> &ids) {
-    if (choice.mode == MOTECH_LIGHT_BACKEND_AUTHENTIC) {
+    if (lighting.choice.mode == MOTECH_LIGHT_BACKEND_AUTHENTIC) {
         return "Authentic lighting is drawn by the GS path";
     }
     LightFrame frame;
-    if (auto error = compose_lighting(level, choice, input, frame); !error.empty()) {
+    if (auto error = compose_lighting(lighting.level, lighting.choice, lighting.input, frame); !error.empty()) {
         return error;
     }
     std::vector<uint64_t> submitted;

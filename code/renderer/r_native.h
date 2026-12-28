@@ -102,6 +102,11 @@ const Mesh *mesh(MeshHandle handle);
 /** Counts the registered meshes. */
 size_t mesh_count();
 
+/** How many floats one color of red, green and blue holds. */
+inline constexpr size_t kRgbFloats = 3;
+/** A color of red, green and blue, 1 being full. */
+using Rgb = std::array<float, kRgbFloats>;
+
 /** Which faces are dropped. Front faces wind counter clockwise in clip space seen with y up. */
 enum class Cull : uint8_t { None, Back, Front };
 
@@ -118,7 +123,7 @@ struct MeshDraw {
     /** The colors of this draw, one for each vertex of the mesh, in place of the mesh's own. Empty
      *  keeps those. They live as long as the draw, so a color that changes every frame registers no
      *  mesh. */
-    std::vector<std::array<float, 3>> colors;
+    std::vector<Rgb> colors;
 };
 
 /** What a submitted draw holds. */
