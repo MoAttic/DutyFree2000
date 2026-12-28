@@ -103,15 +103,15 @@ bool name_legs(const Skeleton &skeleton, std::vector<Bone> &body) {
  *  has no such pose. */
 bool read_rest(uint32_t object, uint32_t table, const Skeleton &skeleton, std::vector<Bone> &body) {
     const auto slot = peek<uint32_t>(object + kObjectSkeleton);
-    const auto pose = slot ? peek<uint32_t>(*slot + kSkeletonPose) : std::nullopt;
-    const auto matrices = peek<uint32_t>(table + kBoneMatrices);
-    if (pose.value_or(0) == 0 || matrices.value_or(0) == 0) {
+    const uint32_t pose = slot ? peek<uint32_t>(*slot + kSkeletonPose).value_or(0) : 0;
+    const uint32_t matrices = peek<uint32_t>(table + kBoneMatrices).value_or(0);
+    if (pose == 0 || matrices == 0) {
         return false;
     }
     std::vector<MoTechPose> placed;
     for (uint32_t i = 0; i < body.size(); ++i) {
-        const auto matrix = peek<int32_t>(*matrices + i * static_cast<uint32_t>(sizeof(int32_t)));
-        const auto rest = peek<Rest>(*pose + i * static_cast<uint32_t>(sizeof(Rest)));
+        const auto matrix = peek<int32_t>(matrices + i * static_cast<uint32_t>(sizeof(int32_t)));
+        const auto rest = peek<Rest>(pose + i * static_cast<uint32_t>(sizeof(Rest)));
         if (matrix != skeleton.bones[i].matrix || !rest) {
             return false;
         }

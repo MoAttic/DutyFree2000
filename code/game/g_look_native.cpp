@@ -84,8 +84,8 @@ GameView Call::playerView(uint32_t player) {
 /** Turns the view of a player by what its mouse did since the last player tick. */
 void Call::turnView(uint32_t player) {
     GameLookTurn turn;
-    if (g_demo_turn) {
-        turn = *std::exchange(g_demo_turn, std::nullopt);
+    if (const auto demo = std::exchange(g_demo_turn, std::nullopt)) {
+        turn = *demo;
     } else if (g_look_hooks.take && !game_demo_replaying(ram)) {
         turn = g_look_hooks.take(playerController(player));
     }

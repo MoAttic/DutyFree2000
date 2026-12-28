@@ -5,6 +5,7 @@
  *  drive it directly. */
 #pragma once
 #include <cmath>
+#include <cstddef>
 #include <mutex>
 
 namespace dfs::sys {
@@ -191,7 +192,7 @@ inline constexpr int kLateCells = 9;
  *  major with x right, y up and z back, which are the axes of the guest camera as well. */
 inline void turn_view(const float (&rotation)[kLateCells], float *view) {
     for (int row = 0; row < kMatrixSide; ++row) {
-        float *at = view + row * kMatrixSide;
+        float *at = view + static_cast<std::ptrdiff_t>(row) * kMatrixSide;
         const float from[kPositionComponents] = {at[0], at[1], at[2]};
         for (int axis = 0; axis < kPositionComponents; ++axis) {
             at[axis] = rotation[axis] * from[0] + rotation[kPositionComponents + axis] * from[1] +
