@@ -30,7 +30,8 @@ inline void tile_alpha(std::span<uint8_t> plane, int width, int height) {
         const int band = length / kTileBandShare;
         for (int line = 0; line < lines; ++line) {
             const auto at = [&](int i) -> uint8_t & {
-                return plane[static_cast<size_t>(line * stride + i * step)];
+                return plane[static_cast<size_t>(line) * static_cast<size_t>(stride) +
+                             static_cast<size_t>(i) * static_cast<size_t>(step)];
             };
             const float half = static_cast<float>(at(0) - at(length - 1)) * 0.5f;
             for (int k = 0; k < band; ++k) {
