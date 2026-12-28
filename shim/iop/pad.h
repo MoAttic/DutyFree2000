@@ -4,7 +4,7 @@
 #include "iop/iop_call.h"
 
 /**
- * Starts the pad server and hooks its refresh to the vertical blank. The list is a script of frame
+ * Starts the pad server and hooks its refresh to the tick. The list is a script of frame
  * based entries `from:hold:input`, with `+` for buttons and axes `lx=0..255`, `ly=0..255`,
  * `rx=0..255` and `ry=0..255`. It returns the number of entries.
  */

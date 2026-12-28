@@ -16,7 +16,7 @@ Phase numbers are those of [CakeUnbake](https://github.com/MoAttic/CakeUnbake/bl
 
 - Decompilation, Recompilation Cleanup, and Native Shims (0.1-unstable, in progress). Simultaneous matching decompilation across USA v2.00, USA v1.10, and Europe in [TimeSplittersDecomp](https://github.com/MoAttic/TimeSplittersDecomp), recompilation cleanup, PS2 hardware shims (EE, VU, GS, SPU2, CD, IOP), and Linux, Windows, and Android installers.
 - First light (after Port Gate 1). An authentic disc copy boots over the PS2 hardware shims, renders the first visible picture, and takes basic input.
-- Display timing off and native mouse look (next). The tick clock starts picture and sound instead of the guest vblank, and the mouse turns the view directly instead of through an emulated stick.
+- Display timing off and native mouse look (done). The tick clock starts picture and sound instead of the guest vblank, and the mouse turns the view directly instead of through an emulated stick.
 - Hor plus widescreen and stabilized FPS (in progress). Widescreen that widens the view with the output aspect, a rational tick clock, smooth audio pacing, and pose interpolation.
 - Stable first light (current priority). Strictly after display timing, mouse look, widescreen and stabilized FPS. Checked in frame time floors prove hitch free startup and steady gameplay.
 - 1.0 Native Port (1.0, planned, Port Gate 2). 100% matching decompilation of all three regional disc editions feeding a clean 64-bit native port with widescreen, custom resolution, rebindable controls, gamepad support, PS2 memory card saves, and mod overrides.
