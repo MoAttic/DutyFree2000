@@ -5,7 +5,7 @@ include_guard(GLOBAL)
 set(MOTECH_SOURCE_DIR "" CACHE PATH "Explicit local MoTech source tree")
 set(MOTECH_GIT_REPOSITORY "https://github.com/MoAttic/MoTech.git" CACHE STRING
     "Where FetchContent gets MoTech when no local tree is found")
-set(MOTECH_GIT_TAG "fe45912e08da3e8a160b0fde3f92299f28e15c0b")
+set(MOTECH_GIT_TAG "666c969f97ace497cc3831bec4c9eceb8c36dfd0")
 if(NOT MOTECH_SOURCE_DIR STREQUAL "")
   if(NOT EXISTS "${MOTECH_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "MOTECH_SOURCE_DIR has no CMakeLists.txt: ${MOTECH_SOURCE_DIR}")
