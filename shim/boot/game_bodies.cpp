@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -316,6 +317,7 @@ std::vector<MoTechPose> limbs_of(const Body &body) {
     return limbs;
 }
 
+/** Where a bone is, how fast it goes and whether it sleeps. */
 MoTechBodyState state_of(MoTechBodyId id) {
     MoTechBodyState state{};
     require(plugin().body_state(g_bodies.world, id, &state), "Cannot read a bone");
@@ -1091,36 +1093,47 @@ void sleep(const std::vector<const Body *> &cluster) {
     }
 }
 
+/** Names the cluster of each ragdoll. Two whose roots may touch share a name. */
+std::vector<size_t> clusters(const std::vector<MoTechVec3> &roots) {
+    std::vector<size_t> names(roots.size());
+    std::iota(names.begin(), names.end(), size_t{0});
+    for (size_t i = 0; i < roots.size(); ++i) {
+        for (size_t j = 0; j < i; ++j) {
+            if (may_touch(roots[i], roots[j])) {
+                std::replace(names.begin(), names.end(), size_t{names[j]}, size_t{names[i]});
+            }
+        }
+    }
+    return names;
+}
+
+/** Puts one cluster to sleep once each of its ragdolls has lain long enough. */
+void settle_cluster(const std::vector<size_t> &names, size_t name) {
+    std::vector<const Body *> cluster;
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (names[i] != name) {
+            continue;
+        }
+        if (g_bodies.list[i].lain < g_bodies.settle) {
+            return;
+        }
+        cluster.push_back(&g_bodies.list[i]);
+    }
+    sleep(cluster);
+}
+
 /** Puts to sleep each cluster of near ragdolls that have all lain long enough. The engine sleeps a
  * heap only as a whole and only when all of its bones are still together, which among hundreds of
  * bones one twitch or another never lets happen. */
 void settle() {
     std::vector<MoTechVec3> roots;
-    std::vector<size_t> group;
     for (Body &body : g_bodies.list) {
         body.lain = lies(body) ? body.lain + 1 : 0;
         roots.push_back(limbs_of(body)[0].position);
-        group.push_back(group.size());
     }
-    for (size_t i = 0; i < roots.size(); ++i) {
-        for (size_t j = 0; j < i; ++j) {
-            if (group[i] != group[j] && may_touch(roots[i], roots[j])) {
-                std::replace(group.begin(), group.end(), size_t{group[j]}, size_t{group[i]});
-            }
-        }
-    }
-    for (size_t name = 0; name < roots.size(); ++name) {
-        std::vector<const Body *> cluster;
-        bool long_enough = true;
-        for (size_t i = 0; i < roots.size(); ++i) {
-            if (group[i] == name) {
-                cluster.push_back(&g_bodies.list[i]);
-                long_enough = long_enough && g_bodies.list[i].lain >= g_bodies.settle;
-            }
-        }
-        if (long_enough && !cluster.empty()) {
-            sleep(cluster);
-        }
+    const std::vector<size_t> names = clusters(roots);
+    for (size_t name = 0; name < names.size(); ++name) {
+        settle_cluster(names, name);
     }
 }
 
