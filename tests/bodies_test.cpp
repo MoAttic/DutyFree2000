@@ -1104,8 +1104,8 @@ void the_corpse_delay_is_ten_minutes_by_default() {
 /** With nothing set the corpse lies ten minutes of ticks and then fades as on the console. */
 void a_corpse_lies_ten_minutes_by_default() {
     // A slow clock, so ten minutes are few ticks.
-    constexpr MoTechTickRate kSlow = {5, MOTECH_NS_PER_SECOND};
-    constexpr int kTenMinutes = 3000;
+    constexpr MoTechTickRate kSlow = {10, MOTECH_NS_PER_SECOND};
+    constexpr int kTenMinutes = 6000;
     lay_out();
     free_every_slot();
     bodies::start(kSlow); // nothing sets the delay
