@@ -3,7 +3,7 @@
 # A text file is held whole. A PNG is held as its signature and IHDR, the first 24 bytes.
 set(_df_release_texts
   .github/workflows/ci.yml .github/workflows/release.yml CMakePresets.json LICENSE README.md
-  ci/gate.sh ci/verify-dist.sh cmake/install.cmake cmake/installer.cmake cmake/package.cmake
+  ci/ci.sh ci/gate.sh ci/verify-dist.shcmake/install.cmake cmake/installer.cmake cmake/package.cmake
   cmake/package_version.cmake cmake/shimmy.cmake data/versions.json packaging/THIRD_PARTY.txt
   packaging/android/activity.cpp packaging/build.cmake packaging/install-manifest.json
   packaging/linux/app.desktop.in packaging/linux/app.json.in packaging/linux/copyright

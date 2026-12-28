@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ci/gate.sh runs its cheap checks first. This holds the script as committed and runs nothing.
+// ci/gate.sh runs its cheap checks first, and ci/ci.sh leaves a configured ccache alone. This holds the
+// scripts as committed and runs nothing.
 #include "committed_release.h"
 #include <cassert>
 #include <string>
@@ -11,4 +12,15 @@ int main() {
     assert(
         gate.find("\nall=(lint guard changed sanitize default headless tidy duration package)\n") !=
         std::string::npos);
+
+    // The cache folder, size and compiler check are set only when no ccache configuration names a folder.
+    const std::string ci = dfs::test::committed("ci/ci.sh");
+    const auto probe = ci.find("if grep -q '^(default) cache_dir ' <<<\"$config\"; then\n");
+    assert(probe != std::string::npos);
+    const auto end = ci.find("\n        fi\n", probe);
+    assert(end != std::string::npos);
+    for (const char* name : {"export CCACHE_DIR=", "export CCACHE_MAXSIZE=", "export CCACHE_COMPILERCHECK="}) {
+        const auto set = ci.find(name);
+        assert(set > probe && set < end && ci.find(name, set + 1) == std::string::npos);
+    }
 }
