@@ -17,7 +17,7 @@
 # the compiler removes as unused goes unreported. UBSan adds its checks before optimization.
 # Optional environment:
 #   JOBS                      build width (default: all cores)
-#   BENCH_REPEATS             runs of each setting of threads (default: 5)
+#   BENCH_REPEATS             runs of each setting of threads (default: 10)
 #   DF_SHIMMY_DIR             local Shimmy checkout for offline builds
 #   DF_SDL3_DIR               local SDL3 checkout for offline builds (with DF_SHIMMY_DIR the configure is offline)
 #   DF_MOTECH_DIR             local MoTech checkout at the pinned commit for offline builds
@@ -100,9 +100,15 @@ run_tsan() {
 
 # Time the made up game of the thread tests on 1, 2, 4 and all cores against one thread on one core. The settings
 # take turns, so a busy moment of the machine does not fall on one of them alone. The lines go to
-# .scratch/threads/bench.jsonl, each with the number of cores in front.
+# .scratch/threads/bench.jsonl, each with the number of cores in front and the seconds of processor time that its cores
+# were busy, this run included. What is left after the time of the run itself is the work of other programs.
+busy_ticks() {
+    awk -v cores="$1" 'BEGIN { split(cores, list, ","); for (i in list) wanted["cpu" list[i]] }
+        $1 in wanted { busy += $2 + $3 + $4 + $7 + $8 + $9 } END { print busy }' /proc/stat
+}
 run_threads() {
-    local n repeat cores clock mode allowed out="$ROOT/.scratch/threads"
+    local n repeat cores clock mode allowed chosen before line ticks out="$ROOT/.scratch/threads"
+    ticks=$(getconf CLK_TCK)
     n=$(jobs)
     configure_timed
     cmake --build --preset release --parallel "$n" --target thread_bench
@@ -110,15 +116,17 @@ run_threads() {
     : >"$out/bench.jsonl"
     mapfile -t allowed < <(taskset -cp $$ | sed 's/.*: //' | tr ',' '\n' |
         while IFS=- read -r from to; do seq "$from" "${to:-$from}"; done)
-    for repeat in $(seq "${BENCH_REPEATS:-5}"); do
+    for repeat in $(seq "${BENCH_REPEATS:-10}"); do
         for clock in free paced; do
             for mode in one-1 many-1 many-2 many-4 "many-${#allowed[@]}"; do
                 cores=${mode#*-}
-                [ "$cores" -le "${#allowed[@]}" ] || continue
-                printf '{"repeat":%s,"cores":%s,"load":"%s","run":%s}\n' "$repeat" "$cores" \
-                    "$(cut -d' ' -f1 /proc/loadavg)" \
-                    "$(taskset -c "$(IFS=,; echo "${allowed[*]:0:cores}")" \
-                        "$ROOT/.scratch/release/thread_bench" "${mode%-*}" "$clock" 400 140000 2300)" |
+                # With one thread the raster runs only when the guest waits for it, which the console clock never asks.
+                if [ "$cores" -gt "${#allowed[@]}" ] || [ "$clock-$mode" = paced-one-1 ]; then continue; fi
+                chosen=$(IFS=,; echo "${allowed[*]:0:cores}")
+                before=$(busy_ticks "$chosen")
+                line=$(taskset -c "$chosen" "$ROOT/.scratch/release/thread_bench" "${mode%-*}" "$clock" 300 140000 2300)
+                printf '{"repeat":%s,"cores":%s,"busy_s":%s,"run":%s}\n' "$repeat" "$cores" \
+                    "$(awk "BEGIN { print ($(busy_ticks "$chosen") - $before) / $ticks }")" "$line" |
                     tee -a "$out/bench.jsonl"
             done
         done

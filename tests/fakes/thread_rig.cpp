@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <sched.h>
 #include <stdexcept>
 #include <string>
 
@@ -60,8 +61,14 @@ bool wrap_wait_producer(std::condition_variable &wake, std::unique_lock<std::mut
     guard.lock();
     return done();
 }
+// The C++ library counts every processor of the machine. A run held to some of them stands for a
+// machine with that many.
 unsigned wrap_processors() {
-    return g_one_thread ? 1 : real_processors();
+    cpu_set_t allowed;
+    if (g_one_thread || sched_getaffinity(0, sizeof allowed, &allowed) != 0) {
+        return g_one_thread ? 1 : real_processors();
+    }
+    return static_cast<unsigned>(CPU_COUNT(&allowed));
 }
 }
 

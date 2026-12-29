@@ -144,7 +144,8 @@ void measure(ThreadRig &rig, uint64_t fields) {
     print_threads(from, to, fields);
     const std::vector<uint64_t> queued = rig.display().queue_ns();
     print_times("queue", queued.empty() ? std::vector<uint64_t>{0} : queued);
-    std::printf("}\n");
+    std::printf(",\"process_cpu_s\":%.3f}\n",
+                static_cast<double>(dfs::sys::process_cpu_ns()) / kNsPerS);
 }
 } // namespace
 
