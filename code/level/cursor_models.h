@@ -7,6 +7,7 @@
 #include "sys/sys_menu_art.h"
 #include "texture_reader.h"
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -15,17 +16,20 @@
 
 namespace df::level {
 
+/** The numbers of a place or of a color, and the corners of a triangle. */
+inline constexpr size_t kModelAxes = 3, kTriangleCorners = 3;
+
 /** One corner of a model, in the units and the axes of the disc, where y points up. */
 struct ModelCorner {
-    std::array<float, 3> place{};
+    std::array<float, kModelAxes> place{};
     /** Where it reads its texture, in widths and heights, v up. */
     std::array<float, 2> uv{};
     /** The color of the disc, where 1 leaves a texel as it is. */
-    std::array<float, 3> tint{};
+    std::array<float, kModelAxes> tint{};
 };
 /** One triangle of a model. */
 struct ModelTriangle {
-    std::array<ModelCorner, 3> corners;
+    std::array<ModelCorner, kTriangleCorners> corners;
     uint32_t part = 0; /**< The part of the object file it belongs to, counted from zero. */
 };
 /** A model with the textures its cursor is painted with. */

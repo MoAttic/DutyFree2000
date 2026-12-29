@@ -578,6 +578,20 @@ static std::shared_ptr<dfs::Engine> open_game_engine() {
     return install_diagnostics(engine) ? engine : nullptr;
 }
 
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
+/** Gives the menus the letters of the program and the cursors of the pack it lies in. */
+static void offer_menu_art(const df::Elf &elf, const std::string &path) {
+    if (!options_supported()) {
+        return;
+    }
+    game_use_menu_art(
+        df::level::read_letter_tables(
+            [&elf](uint32_t address, uint32_t size) { return elf.view(address, size); },
+            menus[options_version()].fonts),
+        std::filesystem::absolute(path).parent_path());
+}
+#endif
+
 /** Boots the program the launch names and returns the exit status. */
 static int boot(const dfs::Launch &args) {
 #if MOTECH_PROFILE
@@ -623,13 +637,7 @@ static int boot(const dfs::Launch &args) {
     } audio;
     configure_renderer(diag, engine, args.elf);
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
-    if (options_supported()) {
-        game_use_menu_art(
-            df::level::read_letter_tables(
-                [&elf](uint32_t address, uint32_t size) { return elf->view(address, size); },
-                menus[options_version()].fonts),
-            std::filesystem::absolute(args.elf).parent_path());
-    }
+    offer_menu_art(*elf, args.elf);
 #endif
     select_region(diag, args.elf);
     if (!open_disc(args, disc_lookup(mod))) {

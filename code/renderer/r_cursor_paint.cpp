@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <stdexcept>
@@ -14,10 +15,11 @@
 namespace dfs::renderer {
 namespace {
 using df::level::CursorModel;
+using df::level::kModelAxes;
 using df::level::ModelTriangle;
 using sys::MenuImage;
-using Vec3 = std::array<float, 3>;
-using Matrix = std::array<Vec3, 3>;
+using Vec3 = std::array<float, kModelAxes>;
+using Matrix = std::array<Vec3, kModelAxes>;
 using Vertices = std::vector<MoTechGpuVertex>;
 
 /** A place on the canvas in pixels, y down. */
@@ -37,7 +39,7 @@ constexpr int kSteps = 4;
 float dot(const Vec3 &a, const Vec3 &b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
-/** The difference. */
+/** Takes the second vector from the first. */
 Vec3 minus(const Vec3 &a, const Vec3 &b) {
     return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
@@ -49,9 +51,13 @@ Vec3 times(const Vec3 &a, float scale) {
 Vec3 times(const Vec3 &a, const Vec3 &b) {
     return {a[0] * b[0], a[1] * b[1], a[2] * b[2]};
 }
-/** The sum. */
+/** Adds one vector to another. */
 Vec3 plus(const Vec3 &a, const Vec3 &b) {
     return {a[0] + b[0], a[1] + b[1], a[2] + b[2]};
+}
+/** The middle of a triangle. */
+Vec3 middle_of(const Vec3 &a, const Vec3 &b, const Vec3 &c) {
+    return times(plus(plus(a, b), c), 1.0f / float(df::level::kTriangleCorners));
 }
 /** The vector at length one. */
 Vec3 unit(const Vec3 &a) {
@@ -75,8 +81,9 @@ constexpr Vec3 bytes(float r, float g, float b) {
 }
 /** The smooth step from 0 at one value to 1 at another. */
 float smooth(float x, float from, float to) {
+    constexpr float kLevelEnds = 3.0f; // The factor of the cubic that is level at both ends.
     const float t = std::clamp((x - from) / (to - from), 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
+    return t * t * (kLevelEnds - 2.0f * t);
 }
 /** The place a share of the way along a step. */
 float along(float from, float to, int step, int steps = kSteps) {
@@ -108,9 +115,10 @@ MoTechGpuVertex flat(Spot at, const Vec3 &color, float alpha) {
     v.r = color[0], v.g = color[1], v.b = color[2], v.a = alpha;
     return v;
 }
+constexpr size_t kQuadCorners = 4;
 /** Adds the two triangles of four corners that go around. */
-void add_quad(Vertices &out, const std::array<MoTechGpuVertex, 4> &c) {
-    out.insert(out.end(), {c[0], c[1], c[2], c[0], c[2], c[3]});
+void add_quad(Vertices &out, const std::array<MoTechGpuVertex, kQuadCorners> &c) {
+    out.insert(out.end(), {c[0], c[1], c[2], c[0], c[2], c.back()});
 }
 
 // The camera.
@@ -390,14 +398,15 @@ void finish(CursorPainting &out, const std::vector<ModelTriangle> &model, const 
 
 // The crystal.
 
-constexpr Matrix kShardPose{
+constexpr Matrix kShardPose = {
     {{0.3799f, 0.6058f, -0.6991f}, {-0.0859f, 0.7756f, 0.6254f}, {0.921f, -0.1775f, 0.3467f}}};
 constexpr float kShardDistance = 2.2f;
-constexpr Vec3 kShardSun{-0.45f, -0.66f, -0.60f};
+constexpr Vec3 kShardSun = {-0.45f, -0.66f, -0.60f};
 constexpr Vec3 kShardDeep = bytes(26, 14, 74);
-constexpr Vec3 kNearTone{0.98f, 0.90f, 1.10f}, kFarTone{0.98f, 0.94f, 1.12f};
+constexpr Vec3 kNearTone = {0.98f, 0.90f, 1.10f};
+constexpr Vec3 kFarTone = {0.98f, 0.94f, 1.12f};
 constexpr Vec3 kShine = bytes(236, 232, 255), kFleck = bytes(232, 236, 255);
-constexpr Vec3 kCrease = bytes(246, 240, 255);
+constexpr Vec3 kCrease = bytes(0xF6, 0xF0, 0xFF);
 constexpr float kShardGain = 1.30f, kShardBase = 0.22f, kShineStrength = 0.55f, kShinePower = 22.0f;
 constexpr float kLightMiddle = 0.55f, kLightSpan = 0.75f;
 constexpr float kFleckStrength = 0.85f, kFleckFrom = 150.0f, kFleckTo = 235.0f;
@@ -407,7 +416,7 @@ constexpr float kCreaseStrength = 0.95f, kFarCreaseShare = 0.45f;
 constexpr float kCreaseSolid = 0.2f, kCreaseGone = 0.95f;
 /** Two facets whose normals agree this well are one. */
 constexpr float kSameFacet = 0.985f;
-constexpr Finish kShardFinish{
+constexpr Finish kShardFinish = {
     bytes(38, 24, 84), bytes(226, 196, 255), bytes(170, 112, 255), 1.35f, 1.2f, 0.10f};
 /** The textures of the crystal painting. */
 constexpr int kSheenTexture = 0, kFleckTexture = 1;
@@ -417,7 +426,7 @@ MenuImage flecks(const MenuImage &quartz) {
     MenuImage out = mirrored(quartz, {0, quartz.width}, 1.0f);
     for (uint32_t &value : out.texels) {
         const Vec3 color = color_of(value);
-        const float mean = (color[0] + color[1] + color[2]) / 3.0f * kByteMax;
+        const float mean = (color[0] + color[1] + color[2]) / float(color.size()) * kByteMax;
         value = texel({1, 1, 1}, smooth(mean, kFleckFrom, kFleckTo));
     }
     return out;
@@ -435,7 +444,7 @@ struct Facet {
 /** The middle of the different corners of a model. */
 Vec3 middle(const std::vector<ModelTriangle> &model) {
     constexpr float kSame = 1e5f;
-    std::map<std::array<long, 3>, Vec3> corners;
+    std::map<std::array<int64_t, kModelAxes>, Vec3> corners;
     for (const ModelTriangle &t : model) {
         for (const auto &corner : t.corners) {
             const Vec3 &p = corner.place;
@@ -463,7 +472,7 @@ std::vector<Facet> facets_of(const std::vector<ModelTriangle> &shard) {
         }
         const auto &[a, b, c] = facet.placed.corners;
         Vec3 normal = unit(cross(minus(b.place, a.place), minus(c.place, a.place)));
-        const Vec3 at = times(plus(plus(a.place, b.place), c.place), 1.0f / 3.0f);
+        const Vec3 at = middle_of(a.place, b.place, c.place);
         normal = dot(normal, at) < 0.0f ? times(normal, -1.0f) : normal;
         facet.near = dot(normal, minus(eye, a.place)) > 0.0f;
         facet.normal = turn(kShardPose, normal);
@@ -590,10 +599,10 @@ PaintGroup shard_side(const std::vector<Facet> &facets, const Camera &camera,
 
 // The brick.
 
-constexpr Matrix kBrickPose{
+constexpr Matrix kBrickPose = {
     {{-0.1456f, -0.7004f, 0.6988f}, {0.8777f, -0.4174f, -0.2354f}, {0.4565f, 0.5791f, 0.6755f}}};
 constexpr float kBrickDistance = 0.6f;
-constexpr Vec3 kBrickSun{-0.30f, -0.62f, -0.72f};
+constexpr Vec3 kBrickSun = {-0.30f, -0.62f, -0.72f};
 /** Half the width and length of the brick and of its hollow, and where its front, the floor of the
  *  hollow and its back lie. */
 constexpr float kHalfWidth = 0.094531f, kHalfLength = 0.189844f;
@@ -609,12 +618,14 @@ constexpr float kShadowEdge = 0.004f, kCornerShade = 0.014f;
 constexpr float kWornSolid = 0.0012f, kWornGone = 0.0050f, kLipGone = 0.003f;
 constexpr float kCornerDark = 0.74f, kWornStrength = 0.38f, kLipStrength = 0.45f;
 constexpr Vec3 kWorn = bytes(255, 190, 160), kLip = bytes(44, 14, 16);
-constexpr Vec3 kBurntTone{0.74f, 0.56f, 0.60f};
+constexpr Vec3 kBurntTone = {0.74f, 0.56f, 0.60f};
 constexpr float kSalmonTone = 1.04f, kSalmonFrom = 0.45f, kSalmonTo = 0.85f;
 constexpr float kClayContrast = 1.45f, kOrangeContrast = 1.5f, kBurntContrast = 0.35f;
 /** The columns of the hollow texture with the light, the orange and the burnt clay. */
-constexpr Columns kSalmonColumns{2, 35}, kOrangeColumns{41, 44}, kBurntColumns{90, 38};
-constexpr Finish kBrickFinish{
+constexpr Columns kSalmonColumns = {2, 35};
+constexpr Columns kOrangeColumns = {41, 44};
+constexpr Columns kBurntColumns = {90, 38};
+constexpr Finish kBrickFinish = {
     bytes(40, 14, 22), bytes(84, 255, 96), bytes(84, 255, 96), 0.8f, 1.1f, 0.10f};
 
 /** The faces of the brick by how they are painted. */
@@ -625,8 +636,9 @@ constexpr int kClayPaint = 0, kOrangePaint = 1, kBurntPaint = 2, kSalmonPaint = 
 struct Shading {
     float shadow, sun;
 };
-constexpr Shading kClayShading{0.50f, 0.72f}, kRimShading{0.50f, 0.50f},
-    kFloorShading{0.46f, 0.52f};
+constexpr Shading kClayShading = {0.50f, 0.72f};
+constexpr Shading kRimShading = {0.50f, 0.50f};
+constexpr Shading kFloorShading = {0.46f, 0.52f};
 
 /** A flat polygon without dents, in the space of the model. */
 using Cell = std::vector<Vec3>;
@@ -691,7 +703,7 @@ class BrickPainter {
         if (dot(normal, minus(camera_.eye(), a.place)) < 0.0f) {
             normal = times(normal, -1.0f);
         }
-        const Vec3 middle = times(plus(plus(a.place, b.place), c.place), 1.0f / 3.0f);
+        const Vec3 middle = middle_of(a.place, b.place, c.place);
         const Clay clay = clay_of(middle, normal);
         std::vector<Cell> cells{{a.place, b.place, c.place}};
         if (clay == Clay::Floor || clay == Clay::Wall) {
@@ -734,7 +746,8 @@ class BrickPainter {
     }
     /** Where the way to the sun from a place in the hollow leaves it. */
     Vec3 way_out(const Vec3 &p) const {
-        return plus(p, times(sun_, (p[2] - kFront) / std::max(-sun_[2], 1e-3f)));
+        constexpr float kLeastSlope = 1e-3f; // A sun that is level or behind stays finite.
+        return plus(p, times(sun_, (p[2] - kFront) / std::max(-sun_[2], kLeastSlope)));
     }
     /** Cuts the hollow where a shadow ends and where the shade of a corner does. */
     void cut_hollow(std::vector<Cell> &cells) const {
@@ -822,8 +835,9 @@ class BrickPainter {
     void add_wear(const Vec3 &p, Clay clay) {
         const float wide = kHalfWidth - std::abs(p[0]), tall = kHalfLength - std::abs(p[1]);
         const float deep = std::min(p[2] - kFront, kBack - p[2]);
-        const float edge =
-            std::min(clay == Clay::Side ? tall : wide, clay == Clay::Rim ? tall : deep);
+        const float first = clay == Clay::Side ? tall : wide;
+        const float second = clay == Clay::Rim ? tall : deep;
+        const float edge = std::min(first, second);
         worn_.push_back(
             camera_.vertex(p, times(kWorn, kPaintRange),
                            kWornStrength * (1.0f - smooth(edge, kWornSolid, kWornGone))));

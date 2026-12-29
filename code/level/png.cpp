@@ -142,7 +142,9 @@ uint32_t adler32(std::span<const uint8_t> bytes) {
 /** A zlib stream of stored blocks. */
 std::vector<uint8_t> store(std::span<const uint8_t> bytes) {
     constexpr size_t kBlockBytes = 65535;
-    std::vector<uint8_t> out{0x78, 0x01};
+    // Deflate with a window of 32 KiB, no preset dictionary and the fastest level.
+    constexpr std::array<uint8_t, 2> kZlibStart = {0x78, 0x01};
+    std::vector<uint8_t> out(kZlibStart.begin(), kZlibStart.end());
     for (size_t at = 0; at < bytes.size();) {
         const size_t size = std::min(bytes.size() - at, kBlockBytes);
         out.push_back(at + size == bytes.size() ? 1 : 0);

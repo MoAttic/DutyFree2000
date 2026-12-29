@@ -62,9 +62,9 @@ void take_numbers(std::istream &words, std::span<float> out) {
 }
 
 /** The element an index names. A negative one counts from the end. */
-template <class T> const T &named(const std::vector<T> &from, long index) {
-    const auto count = static_cast<long>(from.size());
-    const long at = index < 0 ? count + index : index - 1;
+template <class T> const T &named(const std::vector<T> &from, int64_t index) {
+    const auto count = static_cast<int64_t>(from.size());
+    const int64_t at = index < 0 ? count + index : index - 1;
     require(index != 0 && at >= 0 && at < count);
     return from[static_cast<size_t>(at)];
 }
@@ -96,7 +96,7 @@ class ObjMesh {
         ModelCorner &made = places_.emplace_back();
         take_numbers(words, made.place);
         made.tint.fill(1.0f);
-        std::array<float, 3> tint{};
+        std::array<float, kModelAxes> tint{};
         if (words >> tint[0] >> tint[1] >> tint[2]) {
             made.tint = tint;
         }
@@ -104,7 +104,7 @@ class ObjMesh {
     /** The corner a face names, such as 3, 3/2 or 3/2/1. */
     ModelCorner corner(const std::string &word) const {
         std::istringstream in(word);
-        long place = 0, coord = 0;
+        int64_t place = 0, coord = 0;
         require(static_cast<bool>(in >> place));
         ModelCorner out = named(places_, place);
         if (in.peek() == '/') {
@@ -143,8 +143,8 @@ std::string write_obj(const std::vector<ModelTriangle> &model) {
     for (const ModelTriangle &t : model) {
         faces += 'f';
         for (const ModelCorner &c : t.corners) {
-            const std::array<float, 6> place{c.place[0], c.place[1], c.place[2],
-                                             c.tint[0],  c.tint[1],  c.tint[2]};
+            const std::array<float, kModelAxes + kModelAxes> place{
+                c.place[0], c.place[1], c.place[2], c.tint[0], c.tint[1], c.tint[2]};
             faces += ' ' + std::to_string(places.number(place)) + '/' +
                      std::to_string(coords.number(c.uv));
         }

@@ -57,7 +57,7 @@ float finite(float value) {
 /** Reads one vertex. */
 ModelCorner read_corner(std::span<const uint8_t> file, const Geometry &from, uint64_t vertex) {
     ModelCorner out;
-    out.place = record<std::array<float, 3>>(file, from.places + vertex * kPlaceBytes);
+    out.place = record<std::array<float, kModelAxes>>(file, from.places + vertex * kPlaceBytes);
     std::transform(out.place.begin(), out.place.end(), out.place.begin(), finite);
     out.uv = record<std::array<float, 2>>(file, from.coords + vertex * kCoordBytes);
     out.uv = {finite(out.uv[0]), 1.0f - finite(out.uv[1])};
@@ -123,11 +123,11 @@ void add_set(std::span<const uint8_t> file, uint32_t part, uint32_t set, Gathere
 }
 
 /** A corner on the grid that welds corners. */
-using Weld = std::array<long, 3>;
+using Weld = std::array<int64_t, kModelAxes>;
 
 /** The corners of a triangle on the grid. */
-std::array<Weld, 3> welded(const ModelTriangle &t) {
-    std::array<Weld, 3> out{};
+std::array<Weld, kTriangleCorners> welded(const ModelTriangle &t) {
+    std::array<Weld, kTriangleCorners> out{};
     for (size_t c = 0; c < out.size(); ++c) {
         for (size_t axis = 0; axis < out[c].size(); ++axis) {
             out[c][axis] = std::lround(t.corners[c].place[axis] * kWeld);
@@ -183,7 +183,7 @@ class Pieces {
 
 bool has_area(const ModelTriangle &t) {
     const auto &[a, b, c] = t.corners;
-    std::array<float, 3> u{}, v{};
+    std::array<float, kModelAxes> u{}, v{};
     for (size_t i = 0; i < u.size(); ++i) {
         u[i] = b.place[i] - a.place[i];
         v[i] = c.place[i] - a.place[i];

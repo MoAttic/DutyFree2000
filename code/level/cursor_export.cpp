@@ -67,7 +67,8 @@ void write_new(const fs::path &path, std::string_view bytes) {
 bool lacks(const fs::path &root, const CursorFiles &files) {
     bool out = !host::exists(root / files.model);
     for (const char *texture : files.textures) {
-        out = out || (texture != nullptr && !host::exists(root / texture));
+        const bool absent = texture != nullptr && !host::exists(root / texture);
+        out = out || absent;
     }
     return out;
 }
