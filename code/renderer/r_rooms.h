@@ -25,7 +25,7 @@ struct RoomMesh {
     MeshHandle mesh;                     /**< World positions with uv1 and uv2. */
     MaterialHandle lit = kNoMaterial;    /**< The albedo times the lightmap, added, or none. */
     MaterialHandle albedo = kNoMaterial; /**< The albedo times the color of a vertex. */
-    Rgb ambient{};                       /**< The light of the room that no lamp explains. */
+    Rgb ambient{};                       /**< The light of the room without lamps and sun. */
     std::vector<Rgb> fixed{};            /**< That light and the lamps that the bake holds. */
     std::vector<LiveLight> live{};       /**< The lights that stay live in every mode. */
 };

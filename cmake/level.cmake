@@ -8,7 +8,7 @@ target_link_libraries(df_p4ck PRIVATE df_chd_codecs)
 
 add_library(df_level STATIC
   code/level/level_scene.cpp code/level/level_texture.cpp code/level/level_export.cpp
-  code/level/level_light.cpp
+  code/level/level_light.cpp code/level/level_shade.cpp
   code/level/cloud_textures.cpp code/level/menu_textures.cpp
   code/level/cursor_models.cpp code/level/cursor_obj.cpp code/level/cursor_export.cpp
   code/level/open_export.cpp code/level/open_kinds.cpp code/level/pack_file.cpp

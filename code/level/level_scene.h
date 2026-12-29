@@ -49,7 +49,7 @@ struct Surface {
     std::vector<MoTechVec3> colors;
 };
 
-/** The light of a room that no lamp of the scene explains. */
+/** The light of a room that no lamp and no sun of the scene explains. */
 struct RoomAmbient {
     uint32_t room = 0;
     MoTechVec3 color{};
@@ -69,10 +69,14 @@ struct Scene {
 /**
  * Decodes a level file. live_rooms are the rooms whose light the game animates with roomlightSet.
  * The lights of such a room take its number as their group and stay out of the static bake. All
- * other lights take group 0. The intensity of each light and the ambient light of each room come
- * from the vertex colors, as level_light.h tells. Throws Refused for any record that does not hold.
+ * other lights take group 0. The intensity of each light, the sun, which is the last light, and the
+ * ambient light of each room come from the vertex colors, as level_light.h tells. Throws Refused
+ * for any record that does not hold.
  */
 Scene decode(std::span<const uint8_t> file, const std::set<uint32_t> &live_rooms);
+
+/** The surfaces as MoTech takes them. They borrow the scene. */
+std::vector<MoTechLightSurface> surfaces_of(const Scene &scene);
 
 /** The bytes of the scene in a file form of MoTech. Throws Refused when it does not fit one. */
 std::vector<uint8_t> encode(const Scene &scene, MoTechLightFileFormat format);

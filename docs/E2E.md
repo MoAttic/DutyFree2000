@@ -33,7 +33,7 @@ Play use cases that span several parts of the program. They are checked by hand 
 
 This needs your own disc and a window, so no test runs it.
 
-- In a level with its light scene, textures and bake, Baked draws the rooms with their textures times the lightmap, and Dynamic lights them at their corners.
+- In a level with its light scene, textures and bake, Baked draws the rooms with their textures times the lightmap, and Dynamic lights them at their corners. Both show the shadows of the sun.
 - Room edges meet the props, decals and glass of the guest with no gap, mirror image or flicker, at every Render Scale and in split screen.
 - In a level that lacks a file, and in the main menu, the choice keeps Authentic and says why on the help line.
 - A level without the files that is entered with Baked or Dynamic on draws its own rooms and says why once in the console.
@@ -56,6 +56,7 @@ These need your own disc, so no test runs them. The unit tests use made up level
 
 - Setting up from a disc writes `levels/levelN.light_scene.bin` and `.json` for each story and arcade level, and prints no `no lighting data for` line.
 - Each of those levels also gets `levels/levelN.ambient.bin`, and its rooms draw lit in Baked and Dynamic, outdoor rooms with no lamp nearby too.
+- The last light of an outdoor level is its sun. On 1935 Tomb the ground is as bright as in Authentic, the pillars cast shadows the way Authentic's do, and rooms below ground get no sun.
 - Setting up twice from one disc writes the same bytes, on every machine.
 - Each surface of a room faces into the room.
 - Torches and flares are not in a light scene. The game queues them anew every frame, so no level file holds them.

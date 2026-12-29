@@ -591,7 +591,7 @@ Scene decode(std::span<const uint8_t> file, const std::set<uint32_t> &live_rooms
     }
 }
 
-std::vector<uint8_t> encode(const Scene &scene, MoTechLightFileFormat format) {
+std::vector<MoTechLightSurface> surfaces_of(const Scene &scene) {
     std::vector<MoTechLightSurface> surfaces;
     surfaces.reserve(scene.surfaces.size());
     for (const Surface &s : scene.surfaces) {
@@ -599,6 +599,11 @@ std::vector<uint8_t> encode(const Scene &scene, MoTechLightFileFormat format) {
             {s.room, s.surface, s.material, s.flags, static_cast<uint32_t>(s.vertices.size()),
              static_cast<uint32_t>(s.indices.size()), s.vertices.data(), s.indices.data()});
     }
+    return surfaces;
+}
+
+std::vector<uint8_t> encode(const Scene &scene, MoTechLightFileFormat format) {
+    const std::vector<MoTechLightSurface> surfaces = surfaces_of(scene);
     const MoTechLightScene view{surfaces.data(), scene.lights.data(),
                                 static_cast<uint32_t>(surfaces.size()),
                                 static_cast<uint32_t>(scene.lights.size())};

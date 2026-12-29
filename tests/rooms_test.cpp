@@ -49,6 +49,20 @@ const MoTechLightSurface kStacked{kRoom, 0,  kTexture, MOTECH_SURFACE_DEFAULT,
 const MoTechLightSurface kTwoSided{kRoom, 0,  kTexture, MOTECH_SURFACE_DEFAULT,
                                    4,     12, kSquare,  kBothSides};
 
+/** The square with a larger one behind it as the eye sees it, which stands in the way of a light
+ * from +z. */
+const MoTechLightVertex kScreened[] = {kSquare[0],
+                                       kSquare[1],
+                                       kSquare[2],
+                                       kSquare[3],
+                                       {{-2, -2, 0.9f}, {0, 0, 1}, {0, 0}, {0, 0}},
+                                       {{2, -2, 0.9f}, {0, 0, 1}, {1, 0}, {1, 0}},
+                                       {{2, 2, 0.9f}, {0, 0, 1}, {1, 1}, {1, 1}},
+                                       {{-2, 2, 0.9f}, {0, 0, 1}, {0, 1}, {0, 1}}};
+const uint32_t kScreenedIndices[] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+const MoTechLightSurface kShaded{kRoom, 0,  kTexture,  MOTECH_SURFACE_DEFAULT,
+                                 8,     12, kScreened, kScreenedIndices};
+
 /** A light from +z that gives a facing surface `level` of irradiance. */
 MoTechLight sun(float level) {
     MoTechLight light{};
@@ -213,6 +227,28 @@ void dynamic_lights_the_vertices() {
     CHECK(middle_is(128, 64, 128));
 }
 
+/** A sun lights no vertex behind a wall, where the ambient light stays. */
+void a_sun_casts_shadows_on_the_vertices() {
+    const MoTechLightSceneLight lights[] = {{sun(1.0f), 0}};
+    const Made made{
+        .lights = lights, .color = {128, 128, 128, 255}, .baked = false, .ambient = 0.5f};
+    CHECK(show(made, kDynamic.mode) == 1);
+    CHECK(middle_is(128, 128, 128));
+    CHECK(show({.surface = kShaded,
+                .lights = lights,
+                .color = {128, 128, 128, 255},
+                .baked = false,
+                .ambient = 0.5f},
+               kDynamic.mode) == 1);
+    CHECK(middle_is(64, 64, 64));
+    MoTechLightSceneLight through[] = {{sun(1.0f), 0}};
+    through[0].light.flags = MOTECH_LIGHT_NO_SHADOW;
+    CHECK(
+        show({.surface = kShaded, .lights = through, .color = {128, 128, 128, 255}, .baked = false},
+             kDynamic.mode) == 1);
+    CHECK(middle_is(128, 128, 128));
+}
+
 /** A room with no lamp near it is lit by its ambient light, in both modes. */
 void ambient_light_lights_a_room_without_lamps() {
     CHECK(show({.baked = false, .ambient = 0.5f}, kDynamic.mode) == 1);
@@ -342,6 +378,7 @@ int main() {
     sys::gpu_note_limits(soft.api());
     baked_multiplies_the_albedo_by_the_lightmap();
     dynamic_lights_the_vertices();
+    a_sun_casts_shadows_on_the_vertices();
     ambient_light_lights_a_room_without_lamps();
     overlapping_surfaces_add_their_light_once();
     glass_blends_in_its_own_pass();

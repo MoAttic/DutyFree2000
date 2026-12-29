@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_rooms.h"
+#include "level/level_shade.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -92,6 +93,7 @@ struct Gathered {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<MoTechVec3> normals;
+    std::vector<MoTechVec3> insides;     /**< Each vertex, moved a little into a triangle of it. */
     std::map<Corners, size_t> triangles; /**< Where the indices of each triangle start. */
 };
 
@@ -115,6 +117,25 @@ void add_triangle(Gathered &mesh, const std::array<uint32_t, kCorners> &triangle
 
 /** A room, a pass, a material tag and a lightmap image. */
 using MeshKey = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>;
+
+/** Moves the corners of one triangle a little into it, those that no triangle before it moved. */
+void move_inside(const MoTechLightSurface &source, uint32_t triangle,
+                 std::span<MoTechVec3> insides) {
+    const auto corner = [&](uint32_t c) -> const MoTechVec3 & {
+        return source.vertices[source.indices[triangle + c]].position;
+    };
+    constexpr auto kCount = static_cast<float>(kCorners);
+    const MoTechVec3 &a = corner(0), &b = corner(1), &c = corner(2);
+    const MoTechVec3 middle{(a.x + b.x + c.x) / kCount, (a.y + b.y + c.y) / kCount,
+                            (a.z + b.z + c.z) / kCount};
+    for (uint32_t i = 0; i < kCorners; ++i) {
+        const MoTechVec3 &from = corner(i);
+        MoTechVec3 &inside = insides[source.indices[triangle + i]];
+        if (inside.x == from.x && inside.y == from.y && inside.z == from.z) {
+            inside = df::level::inside_corner(from, middle);
+        }
+    }
+}
 
 /** Adds one surface to the mesh of its key, its uv2 moved into the rectangle of its lightmap. */
 bool gather(const LightLevel &level, const MoTechLightSurface &source,
@@ -140,8 +161,10 @@ bool gather(const LightLevel &level, const MoTechLightSurface &source,
         }
         mesh.vertices.push_back(v);
         mesh.normals.push_back(from.normal);
+        mesh.insides.push_back(from.position);
     }
     for (uint32_t i = 0; i + kCorners <= source.index_count; i += kCorners) {
+        move_inside(source, i, std::span{mesh.insides}.subspan(first));
         add_triangle(mesh, {first + source.indices[i], first + source.indices[i + 1],
                             first + source.indices[i + 2]});
     }
@@ -204,8 +227,15 @@ bool add_mesh(const MeshKey &key, const Gathered &vertices, const LevelTextures 
     return plain && lit;
 }
 
+/** Tells whether the level stands in the way of a light. Only a sun has such a shadow, since a
+ *  lamp reaches no further than its room. */
+bool is_shaded(const MoTechLight &light) {
+    return light.type == MOTECH_LIGHT_DIRECTIONAL && (light.flags & MOTECH_LIGHT_NO_SHADOW) == 0;
+}
+
 /** Adds what one light sends back from each vertex of a mesh. */
-void add_light(const Gathered &mesh, const MoTechLight &light, std::vector<Rgb> &colors) {
+void add_light(const Gathered &mesh, const MoTechLight &light, const df::level::Shade &shade,
+               std::vector<Rgb> &colors) {
     for (size_t i = 0; i < colors.size(); ++i) {
         const Vertex &at = mesh.vertices[i];
         MoTechLightSample sample{};
@@ -215,7 +245,10 @@ void add_light(const Gathered &mesh, const MoTechLight &light, std::vector<Rgb> 
         const MoTechVec3 n = mesh.normals[i], to = sample.to_light;
         const float facing = n.x * to.x + n.y * to.y + n.z * to.z;
         // A facing lamp of intensity one shows a texture as it is, as the baker has it.
-        const float share = std::max(facing, 0.0f);
+        float share = std::max(facing, 0.0f);
+        if (share > 0.0f && is_shaded(light)) {
+            share *= shade.sun_share(light, mesh.insides[i], n);
+        }
         const Rgb sent{sample.radiance.x, sample.radiance.y, sample.radiance.z};
         std::transform(sent.begin(), sent.end(), colors[i].begin(), colors[i].begin(),
                        [share](float from, float sum) { return sum + from * share; });
@@ -223,7 +256,8 @@ void add_light(const Gathered &mesh, const MoTechLight &light, std::vector<Rgb> 
 }
 
 /** Works out the light of every lamp of the scene on a mesh. */
-void light_mesh(const MoTechLightScene &scene, const Gathered &gathered, RoomMesh &mesh) {
+void light_mesh(const MoTechLightScene &scene, const df::level::Shade &shade,
+                const Gathered &gathered, RoomMesh &mesh) {
     constexpr LightChoice kBaked{MOTECH_LIGHT_BACKEND_BAKED, false};
     constexpr LightChoice kDynamic{MOTECH_LIGHT_BACKEND_TRACED, false};
     mesh.fixed.assign(gathered.vertices.size(), mesh.ambient);
@@ -233,12 +267,12 @@ void light_mesh(const MoTechLightScene &scene, const Gathered &gathered, RoomMes
             continue;
         }
         if (!light_is_live(entry, kBaked)) {
-            add_light(gathered, entry.light, mesh.fixed);
+            add_light(gathered, entry.light, shade, mesh.fixed);
             continue;
         }
         auto &colors = live[entry.group];
         colors.resize(gathered.vertices.size(), Rgb{});
-        add_light(gathered, entry.light, colors);
+        add_light(gathered, entry.light, shade, colors);
     }
     for (auto &[group, colors] : live) {
         mesh.live.push_back({group, std::move(colors)});
@@ -305,6 +339,7 @@ std::string build_room_world(const LightLevel &level, RoomWorld &out) {
         return error;
     }
     textures.lightmaps = register_lightmaps(level);
+    const df::level::Shade shade({level.scene->surfaces, level.scene->surface_count});
     RoomWorld world;
     for (const auto &[key, vertices] : gathered) {
         if (!add_mesh(key, vertices, textures, world)) {
@@ -313,7 +348,7 @@ std::string build_room_world(const LightLevel &level, RoomWorld &out) {
         if (!take_ambient(level, world.meshes.back())) {
             return "The lighting data of this level does not match it";
         }
-        light_mesh(*level.scene, vertices, world.meshes.back());
+        light_mesh(*level.scene, shade, vertices, world.meshes.back());
     }
     out = std::move(world);
     return {};

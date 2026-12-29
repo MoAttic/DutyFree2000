@@ -6,6 +6,7 @@
 #include "level/level_export.h"
 #include "level/level_light.h"
 #include "level/level_scene.h"
+#include "level/level_shade.h"
 #include "level/level_texture.h"
 #include "level/menu_textures.h"
 #include "level/p4ck.h"
@@ -343,6 +344,94 @@ void light_comes_from_the_vertex_colors() {
     const Scene outdoor = decode(level_file({dark}), {});
     const MoTechVec3 color = outdoor.ambient[0].color;
     assert(color.x == 0.5f && color.y == 1.0f && color.z == 255.0f / 128.0f);
+}
+
+/** Adds a parallelogram that faces along u cross v. */
+void add_quad(Scene &scene, MoTechVec3 at, MoTechVec3 u, MoTechVec3 v) {
+    df::level::Surface surface;
+    surface.room = 1;
+    surface.surface = static_cast<uint32_t>(scene.surfaces.size());
+    surface.flags = MOTECH_SURFACE_DEFAULT;
+    MoTechVec3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+    const float length = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+    n = {n.x / length, n.y / length, n.z / length};
+    for (const auto &[a, b] : {std::pair{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}}) {
+        surface.vertices.push_back(
+            {{at.x + u.x * a + v.x * b, at.y + u.y * a + v.y * b, at.z + u.z * a + v.z * b},
+             n,
+             {a, b},
+             {a, b}});
+        surface.colors.push_back({0.5f, 0.5f, 0.5f});
+    }
+    surface.indices = {0, 1, 2, 0, 2, 3};
+    scene.surfaces.push_back(std::move(surface));
+}
+
+/** A paved yard with two walls that cross in the middle, open to the sky. Its faces look up and to
+ * all four sides, so only one sun explains their light. */
+Scene yard() {
+    Scene scene;
+    for (int x = 0; x < 8; ++x) {
+        for (int z = 0; z < 8; ++z) {
+            add_quad(scene, {static_cast<float>(x), 0, static_cast<float>(z)}, {0, 0, 1},
+                     {1, 0, 0});
+        }
+    }
+    for (int i = 0; i < 8; ++i) {
+        const auto at = static_cast<float>(i);
+        add_quad(scene, {4, 0, at}, {0, 0, 1}, {0, 2, 0});
+        add_quad(scene, {4, 0, at}, {0, 2, 0}, {0, 0, 1});
+        add_quad(scene, {at, 0, 4}, {1, 0, 0}, {0, 2, 0});
+        add_quad(scene, {at, 0, 4}, {0, 2, 0}, {1, 0, 0});
+    }
+    return scene;
+}
+
+/** Lights the vertex colors of a scene the way Authentic was lit, with a sun and its shadows. */
+void paint(Scene &scene, const MoTechLight &sun) {
+    const df::level::Shade shade(df::level::surfaces_of(scene));
+    for (auto &surface : scene.surfaces) {
+        for (size_t v = 0; v < surface.vertices.size(); ++v) {
+            const MoTechLightVertex &at = surface.vertices[v];
+            const float facing = -(at.normal.x * sun.direction.x + at.normal.y * sun.direction.y +
+                                   at.normal.z * sun.direction.z);
+            const MoTechVec3 from =
+                df::level::inside_corner(at.position, surface.vertices[(v + 2) % 4].position);
+            const float lit = std::max(facing, 0.0f) * shade.sun_share(sun, from, at.normal);
+            surface.colors[v] = {0.5f + sun.color.x * lit, 0.5f + sun.color.y * lit,
+                                 0.5f + sun.color.z * lit};
+        }
+    }
+}
+
+/** The sun of an outdoor level comes back from the vertex colors with its direction and color, and
+ *  the light in its shadow is the ambient light. */
+void a_sun_comes_from_the_vertex_colors() {
+    MoTechLight sun{};
+    sun.type = MOTECH_LIGHT_DIRECTIONAL;
+    sun.direction = {0.6f, -0.8f, 0};
+    sun.color = {1.0f, 0.75f, 0.5f};
+    sun.intensity = 1;
+    Scene scene = yard();
+    paint(scene, sun);
+    df::level::derive_light(scene);
+    assert(scene.lights.size() == 1 && scene.lights[0].group == 0);
+    const MoTechLight &found = scene.lights[0].light;
+    assert(found.type == MOTECH_LIGHT_DIRECTIONAL && motech_light_valid(&found));
+    assert(found.direction.x * 0.6f - found.direction.y * 0.8f > 0.97f);
+    assert(std::fabs(found.intensity - 1.0f) < 0.2f);
+    assert(found.color.x == 1.0f && std::fabs(found.color.z - 0.5f) < 0.05f);
+    assert(std::fabs(scene.ambient[0].color.x - 0.5f) < 0.1f);
+
+    // The same colors under a roof show no sun, and neither do even colors in the open.
+    Scene roofed = yard();
+    paint(roofed, sun);
+    add_quad(roofed, {-50, 6, -50}, {100, 0, 0}, {0, 0, 100});
+    df::level::derive_light(roofed);
+    assert(roofed.lights.empty());
+    Scene even = yard();
+    df::level::derive_light(even);
+    assert(even.lights.empty() && std::fabs(even.ambient[0].color.x - 0.5f) < 0.001f);
 }
 
 void an_ambient_file_round_trips() {
@@ -793,6 +882,7 @@ int main() {
     surfaces_split_where_they_must();
     a_light_scene_round_trips();
     light_comes_from_the_vertex_colors();
+    a_sun_comes_from_the_vertex_colors();
     an_ambient_file_round_trips();
     live_rooms_stay_out_of_the_bake();
     a_level_keeps_three_hundred_lights();
