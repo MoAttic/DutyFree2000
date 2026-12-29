@@ -29,7 +29,7 @@ constexpr uint64_t kRoundFields = 45, kRounds = 3, kVolumeFields = 3;
 /** Starts a sound of the engine that loops, which the mixer thread plays under the volumes. */
 int start_engine_sound(const MoTechAudioApi &engine) {
     constexpr size_t kPeriod = 480;
-    static const std::vector<int16_t> wave = [] {
+    static std::vector<int16_t> wave = [] {
         std::vector<int16_t> samples;
         for (size_t i = 0; i < kPeriod; ++i) {
             samples.push_back(i < kPeriod / 2 ? int16_t{2000} : int16_t{-2000});
