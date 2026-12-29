@@ -69,33 +69,40 @@ bool near(const FlatBox &a, const FlatBox &b, float gap) {
     return across && a.y0 <= b.y1 + gap && b.y0 <= a.y1 + gap;
 }
 
-/** A corner of a 2D draw. */
-struct Corner {
-    float x, y;
-    size_t draw;
-};
+/** Makes each of so many draws an element of its own. */
+void part(std::vector<size_t> &parent, size_t count) {
+    parent.resize(count);
+    std::iota(parent.begin(), parent.end(), size_t{0});
+}
+
+/** Fills in the box of each element at its root. */
+void enclose(std::span<const FlatBox> boxes, FlatRoom &room) {
+    room.whole.assign(boxes.begin(), boxes.end());
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        join(room.whole[root_of(room.parent, i)], boxes[i]);
+    }
+}
 
 /** Joins the draws that share a corner, as the triangles of one fan or strip do. */
-std::vector<size_t> meshes_of(std::span<const MoTechGpuVertex> vertices,
-                              std::span<const FlatDraw> flat) {
-    std::vector<Corner> corners;
+void join_meshes(std::span<const MoTechGpuVertex> vertices, std::span<const FlatDraw> flat,
+                 FlatRoom &room) {
+    std::vector<FlatCorner> &corners = room.corners;
+    corners.clear();
     for (size_t i = 0; i < flat.size(); ++i) {
         for (uint32_t v = flat[i].first; v < flat[i].end; ++v) {
             corners.push_back({vertices[v].x, vertices[v].y, i});
         }
     }
-    std::sort(corners.begin(), corners.end(), [](const Corner &a, const Corner &b) {
+    std::sort(corners.begin(), corners.end(), [](const FlatCorner &a, const FlatCorner &b) {
         return std::pair(a.x, a.y) < std::pair(b.x, b.y);
     });
-    std::vector<size_t> parent(flat.size());
-    std::iota(parent.begin(), parent.end(), size_t{0});
+    part(room.parent, flat.size());
     for (size_t i = 1; i < corners.size(); ++i) {
-        const Corner &a = corners[i - 1], &b = corners[i];
+        const FlatCorner &a = corners[i - 1], &b = corners[i];
         if (std::pair(a.x, a.y) == std::pair(b.x, b.y)) {
-            parent[root_of(parent, b.draw)] = root_of(parent, a.draw);
+            room.parent[root_of(room.parent, b.draw)] = root_of(room.parent, a.draw);
         }
     }
-    return parent;
 }
 
 /** The column that stays put when the element of a box is compressed. */
@@ -137,15 +144,12 @@ bool covers_height(const FlatBox &box, const FlatFrame &frame) {
 }
 
 void drop_overlays(std::span<const MoTechGpuVertex> vertices, const FlatFrame &frame,
-                   std::vector<FlatDraw> &flat, std::vector<FlatBox> &boxes) {
-    std::vector<size_t> parent = meshes_of(vertices, flat);
-    std::vector<FlatBox> whole(boxes);
-    for (size_t i = 0; i < boxes.size(); ++i) {
-        join(whole[root_of(parent, i)], boxes[i]);
-    }
+                   std::vector<FlatDraw> &flat, std::vector<FlatBox> &boxes, FlatRoom &room) {
+    join_meshes(vertices, flat, room);
+    enclose(boxes, room);
     size_t left = 0;
     for (size_t i = 0; i < boxes.size(); ++i) {
-        const FlatBox &mesh = whole[root_of(parent, i)];
+        const FlatBox &mesh = room.whole[root_of(room.parent, i)];
         const bool spills = mesh.x0 < -frame.slack && mesh.x1 > frame.width + frame.slack;
         if (!spills) {
             flat[left] = flat[i];
@@ -157,9 +161,9 @@ void drop_overlays(std::span<const MoTechGpuVertex> vertices, const FlatFrame &f
     boxes.resize(left);
 }
 
-std::vector<FlatPlace> place_flat(std::span<const FlatBox> boxes, const FlatFrame &frame) {
-    std::vector<size_t> parent(boxes.size()), order(boxes.size());
-    std::iota(parent.begin(), parent.end(), size_t{0});
+void place_flat(std::span<const FlatBox> boxes, const FlatFrame &frame, FlatRoom &room) {
+    std::vector<size_t> &parent = room.parent, &order = room.order;
+    part(parent, boxes.size());
     order = parent;
     std::sort(order.begin(), order.end(),
               [&](size_t a, size_t b) { return boxes[a].x0 < boxes[b].x0; });
@@ -177,14 +181,11 @@ std::vector<FlatPlace> place_flat(std::span<const FlatBox> boxes, const FlatFram
             }
         }
     }
-    std::vector<FlatBox> whole(boxes.begin(), boxes.end());
+    enclose(boxes, room);
+    std::vector<FlatPlace> &placed = room.places;
+    placed.resize(boxes.size());
     for (size_t i = 0; i < boxes.size(); ++i) {
-        join(whole[root_of(parent, i)], boxes[i]);
-    }
-    std::vector<FlatPlace> placed(boxes.size());
-    for (size_t i = 0; i < boxes.size(); ++i) {
-        const size_t root = root_of(parent, i);
-        const FlatBox &element = whole[root];
+        const FlatBox &element = room.whole[root_of(parent, i)];
         const bool backdrop_element = covers_width(element, frame) && covers_height(element, frame);
         placed[i] = {anchor_of(element, frame), backdrop_element};
         if (!backdrop_element) {
@@ -192,7 +193,6 @@ std::vector<FlatPlace> place_flat(std::span<const FlatBox> boxes, const FlatFram
             placed[i].shift_y = inward(element.y0, element.y1, frame.height, frame.inset_y);
         }
     }
-    return placed;
 }
 } // namespace bridge
 

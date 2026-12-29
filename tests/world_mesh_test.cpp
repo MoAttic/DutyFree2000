@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 using namespace dfs;
@@ -713,6 +714,25 @@ void redraw_refuses_what_is_not_kept() {
     CHECK(show_field(plain).view_tick == 0);
 }
 
+/** A mesh is let go once the last frame that shows it is, though the room of its pass is reused. */
+void redraw_lets_old_meshes_go() {
+    registry_clear();
+    gs_gpu_reset();
+    const MaterialHandle mat = material_of();
+    const uint64_t first = submit_mesh(ticked(quad_mesh(10, 5, 0, 0, 1, 1), mat));
+    const std::weak_ptr<const NativeDraw> seen = share_draw(first);
+    (void)show_field(first);
+    (void)show_field(first);
+    release_draws_before(next_draw_id(), DrawKind::Mesh);
+    CHECK(!seen.expired());
+    const uint64_t next = submit_mesh(ticked(quad_mesh(20, 5, 0, 0, 1, 1), mat, kTick + 1));
+    for (int field = 0; field < 4; ++field) {
+        CHECK(!seen.expired());
+        (void)show_field(next);
+    }
+    CHECK(seen.expired());
+}
+
 /** The mark of a world seen at the tick with the camera of make_draw. */
 uint64_t world_mark() {
     const MeshDraw seen = ticked(kNoMesh, kNoMaterial);
@@ -855,6 +875,7 @@ int test_main(int argc, char **argv) {
     cases.run("redraw_brings_a_mesh_into_view", redraw_brings_a_mesh_into_view);
     cases.run("redraw_weaves_both_fields", redraw_weaves_both_fields);
     cases.run("redraw_refuses_what_is_not_kept", redraw_refuses_what_is_not_kept);
+    cases.run("redraw_lets_old_meshes_go", redraw_lets_old_meshes_go);
     cases.run("redraw_moves_the_world_of_the_guest", redraw_moves_the_world_of_the_guest);
     cases.run("redraw_cuts_the_world_at_the_near_plane", redraw_cuts_the_world_at_the_near_plane);
     sys::set_gpu_enqueue_hook(nullptr);

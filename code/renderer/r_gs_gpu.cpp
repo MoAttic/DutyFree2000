@@ -276,9 +276,10 @@ void Bridge::place_flat_draws() {
     const FlatFrame frame = flat_frame(*rec);
     const bool over_world = rec->world_until > field_;
     if (over_world) {
-        drop_overlays(pass_.vertices, frame, pass_.flat, pass_.boxes);
+        drop_overlays(pass_.vertices, frame, pass_.flat, pass_.boxes, flat_room_);
     }
-    const std::vector<FlatPlace> places = place_flat(pass_.boxes, frame);
+    place_flat(pass_.boxes, frame, flat_room_);
+    const std::span<const FlatPlace> places = flat_room_.places;
     for (size_t i = 0; i < places.size(); ++i) {
         const FlatPlace &place = places[i];
         for (uint32_t v = pass_.flat[i].first; v < pass_.flat[i].end; ++v) {
@@ -295,7 +296,7 @@ void Bridge::place_flat_draws() {
 
 /** Moves the scissor of a placed draw with it. A scissor over the whole width or height stays in
  *  that direction, since it cuts nothing the guest did not cut. */
-void Bridge::squeeze_scissors(const std::vector<FlatPlace> &places, float kept,
+void Bridge::squeeze_scissors(std::span<const FlatPlace> places, float kept,
                               const FlatFrame &frame) {
     for (MoTechGpuDraw &draw : pass_.draws) {
         const auto past = std::upper_bound(
@@ -322,7 +323,7 @@ void Bridge::squeeze_scissors(const std::vector<FlatPlace> &places, float kept,
 }
 
 /** Paints the two sides black under a textured backdrop that no longer covers them. */
-void Bridge::add_bars(const std::vector<FlatPlace> &places, float kept, const FlatFrame &frame) {
+void Bridge::add_bars(std::span<const FlatPlace> places, float kept, const FlatFrame &frame) {
     size_t at = pass_.draws.size();
     for (size_t i = 0; i < places.size(); ++i) {
         if (places[i].backdrop && pass_.flat[i].textured) {
@@ -450,7 +451,7 @@ void Bridge::grow(TargetRec &rec, int rows) {
     rec.rows = rows;
     rec.size = gs_target_size(rec.key.width, rows, scale_);
     flush_pass();
-    rec.recording = {}; // its passes were placed in the old size
+    rec.recording.stop(); // its passes were placed in the old size
     if (rec.name == MOTECH_GPU_NO_NAME) {
         rec.name = next_name_++;
         list_.create_target(rec.name, rec.size, true);
@@ -529,7 +530,7 @@ void Bridge::apply_scale() {
 /** Resizes a target and stretches its picture along, since the guest may never draw it again. The
  *  device alone would leave the old pixels in the corner. The depth starts over at the farthest. */
 void Bridge::stretch(TargetRec &rec, sys::Size before) {
-    rec.recording = {}; // its passes were placed in the old size
+    rec.recording.stop(); // its passes were placed in the old size
     const uint32_t old = next_name_++;
     list_.create_texture(old, before, 1);
     list_.copy_target(rec.name, old, {0, 0, before.w, before.h});
@@ -577,6 +578,7 @@ void Bridge::reserve(int columns, int rows) {
 void Bridge::drop_textures() {
     flush_pass();
     forget_kept();
+    pass_room_.clear(); // the next level may need far less
     for (const auto &entry : textures_) {
         list_.destroy_texture(entry.second.name);
     }
@@ -935,7 +937,7 @@ void Bridge::written(int, uint32_t bp, uint32_t bw, sys::Rect rect,
     const Span down = span_of(scale_, top, rect.h, rec->size.h);
     const sys::Rect placed{across.first, down.first, across.count, down.count};
     flush_pass();
-    rec->recording = {}; // a redraw would lose these pixels
+    rec->recording.stop(); // a redraw would lose these pixels
     centers_of(scale_, rect.x, rect.w, across, columns_);
     centers_of(scale_, top, rect.h, down, rows_);
     if (stretch_keeps(columns_, across) && stretch_keeps(rows_, down)) {

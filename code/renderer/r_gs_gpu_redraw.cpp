@@ -91,6 +91,52 @@ uint64_t newest_tick(const Recording &recording) {
 }
 } // namespace
 
+/** Takes the smallest idle storage that holds the pass without growing. When none does, the largest
+ *  idle one grows, so a field that repeats soon finds all of its storage. */
+std::shared_ptr<const KeptPass> PassRoom::keep(const MoTechGpuPassCommand &command,
+                                               const OpenPass &pass) {
+    const auto fits = [&pass](const KeptPass &room) {
+        const bool drawn = room.draws.capacity() >= pass.draws.size() &&
+                           room.vertices.capacity() >= pass.vertices.size();
+        return drawn && room.meshes.capacity() >= pass.meshes.size() &&
+               room.worlds.capacity() >= pass.worlds.size();
+    };
+    std::shared_ptr<KeptPass> best;
+    bool best_fits = false;
+    for (const auto &idle : passes_) {
+        // The room holds one share, and the best so far a second one.
+        if (idle.use_count() > 1) {
+            continue;
+        }
+        const bool fitting = fits(*idle);
+        const bool larger = best && idle->vertices.capacity() > best->vertices.capacity();
+        const bool better = fitting == best_fits ? larger != fitting : fitting;
+        if (!best || better) {
+            best = idle;
+            best_fits = fitting;
+        }
+    }
+    if (!best) {
+        best = passes_.emplace_back(std::make_shared<KeptPass>());
+    }
+    best->command = command;
+    best->draws = pass.draws;
+    best->vertices = pass.vertices;
+    best->meshes = pass.meshes;
+    best->worlds = pass.worlds;
+    return best;
+}
+
+/** Empties what the idle passes share and keeps its storage. */
+void PassRoom::let_go() {
+    for (const auto &pass : passes_) {
+        if (pass.use_count() == 1) {
+            pass->meshes.clear();
+            pass->worlds.clear();
+        }
+    }
+}
+
 /** Something that can turn is drawn, so the passes are kept from now on. */
 void Bridge::turn_soon() {
     turning_until_ = field_ + kRecordedFields;
@@ -114,39 +160,41 @@ void Bridge::keep_pass(const MoTechGpuPassCommand &pass) {
     }
     Recording &recording = rec->recording;
     if (pass.clears_color && pass.clears_depth) {
-        recording = {{}, field_};
+        recording.start(field_);
     }
     const bool started = recording.since && *recording.since + kRecordedFields > field_;
     if (turning_until_ <= field_ || !started) {
-        recording = {};
+        recording.stop();
         return;
     }
-    recording.passes.push_back(std::make_shared<const KeptPass>(
-        KeptPass{pass, pass_.draws, pass_.vertices, pass_.meshes, pass_.worlds}));
+    recording.passes.push_back(pass_room_.keep(pass, pass_));
 }
 
 /** Keeps the recording of the field that is shown now, and the one of its other field. Returns the
  *  newest tick of its meshes, zero when nothing in it can turn. */
 uint64_t Bridge::keep_frame(const sys::GpuDisplay &display, const TargetRec &rec) {
     KeptFrame &kept = kept_[size_t(display.field % kept_.size())];
-    kept = {};
+    kept.clear();
+    pass_room_.let_go();
     const uint64_t tick = newest_tick(rec.recording);
     if (tick == 0) {
         return 0;
     }
     kept.field = display.field;
-    kept.shown = {rec.size, rec.recording.passes};
+    kept.shown.keep(rec.size, rec.recording);
     if (const TargetRec *other = named(display.other_field)) {
-        kept.other = {other->size, other->recording.passes};
+        kept.other.keep(other->size, other->recording);
     }
     return tick;
 }
 
 /** Drops every kept frame and recording, before an object they name leaves the device. */
 void Bridge::forget_kept() {
-    kept_ = {};
+    for (KeptFrame &kept : kept_) {
+        kept.clear();
+    }
     for (auto &entry : targets_) {
-        entry.second.recording = {};
+        entry.second.recording.stop();
     }
 }
 

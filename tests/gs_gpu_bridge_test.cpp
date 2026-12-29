@@ -28,13 +28,14 @@ namespace {
 constexpr int kTickRateHz = 60;
 /** Counts the heap allocations of the thread while a count is open. */
 thread_local bool g_counting = false;
-uint64_t g_allocations = 0;
+uint64_t g_allocations = 0, g_allocated_bytes = 0;
 } // namespace
 
 /** Every allocation of the test goes through here, so a steady field can be held to none. None of
  *  the three is inlined, or GCC reads a delete as a free of what new returned and refuses it. */
 [[gnu::noinline]] void *operator new(std::size_t size) {
     g_allocations += g_counting ? 1u : 0u;
+    g_allocated_bytes += g_counting ? size : 0u;
     if (void *at = std::malloc(size > 0 ? size : 1)) {
         return at;
     }
@@ -1226,9 +1227,10 @@ uint64_t stream_of(const test::FakeGpu &device, uint64_t out) {
 
 /** What a steady field draws with, made once. */
 struct Scene {
-    GsTarget main, side;
+    GsTarget main, side, other; /**< Other is the buffer of the second field of a world. */
     GsTexture texture;
     uint64_t quads = 0, mesh = 0;
+    uint64_t turning = 0, world = 0, still = 0; /**< A mesh that knows its tick and the marks. */
     int width = 0, height = 0;
     std::vector<uint32_t> upload = std::vector<uint32_t>(size_t(16) * 16, 0xFF336699u);
 };
@@ -1255,6 +1257,16 @@ Scene make_scene(int width, int height) {
     mesh.cull = Cull::None;
     scene.mesh = submit_mesh(mesh);
     CHECK(scene.quads != 0 && scene.mesh != 0);
+    scene.other = make_target(width, height, 0x3800, scene.main.fbw);
+    sys::TickView seen{1, {}};
+    sys::view_from_pose({}, seen.view);
+    mesh.tick_view = seen;
+    scene.turning = submit_mesh(mesh);
+    // A projection of one to one with its planes at 1 and 100.
+    constexpr float kFar = 100.0f, kDepth = kFar / (kFar - 1.0f);
+    scene.world = submit_mark(
+        WorldMark{seen, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, kDepth, 1, 0, 0, -kDepth, 0}, 1.0f, kFar});
+    scene.still = submit_mark({});
     return scene;
 }
 
@@ -1307,24 +1319,76 @@ void draw_field(const Scene &scene) {
     gs_gpu_native_draw(scene.mesh, t, plain());
 }
 
-/** A size, a present rate and a Render Scale the steady fields run at. */
+/** A field of a match in a buffer: a clear, a mesh and triangles of the world, a draw into another
+ *  target between them, and a HUD at the sides. The passes can be drawn again from a later view. */
+void draw_world(const Scene &scene, const GsTarget &t) {
+    constexpr int kTriangles = 40, kMarks = 12;
+    gs_gpu_draw(sprite(t, 0, 0, float(scene.width), float(scene.height), plain(), 16, 32, 48, 128));
+    gs_gpu_native_draw(scene.turning, t, plain());
+    gs_gpu_native_draw(scene.world, t, plain());
+    GsPixelState tested = plain();
+    tested.zte = true;
+    tested.ztst = 2;
+    for (int i = 0; i < kTriangles; ++i) {
+        if (i == kTriangles / 2) {
+            gs_gpu_draw(sprite(scene.side, 4, 4, 40, 40, plain(), 90, 80, 70, 64));
+        }
+        const float x = float(i * 7 % (scene.width - 24)), y = float(i * 13 % (scene.height - 24));
+        GsDraw triangle = sprite(t, x, y, x + 20, y + 20, tested);
+        triangle.kind = GsPrimitive::Triangle;
+        triangle.vertex_count = 3;
+        triangle.vertices[2] = vertex(x, y + 20);
+        for (uint32_t v = 0; v < 3; ++v) {
+            triangle.vertices[v].z = 30000 + v * 500;
+        }
+        gs_gpu_draw(triangle);
+    }
+    gs_gpu_native_draw(scene.still, t, plain());
+    for (int i = 0; i < kMarks; ++i) {
+        const float x = float(i % 2 == 0 ? 8 : scene.width - 24), y = float(8 + i * 24);
+        GsDraw mark = sprite(t, x, y, x + 16, y + 16, plain());
+        mark.texture = scene.texture;
+        gs_gpu_draw(mark);
+    }
+}
+
+/** A size, a present rate and a Render Scale the steady fields run at, and whether they show a
+ *  world that every present draws again. */
 struct Steady {
     int width, height, hz;
     sys::Scale scale;
+    bool world = false;
 };
+
+/** Shows a field once, a world as a camera that went on sees it. */
+void show_steady(const Steady &c, sys::GpuDisplay out) {
+    static const LaterView later = [](uint64_t, float (&view)[16]) {
+        sys::Pose pose;
+        pose.pos[0] = 0.25f;
+        sys::view_from_pose(pose, view);
+        return true;
+    };
+    if (c.world) {
+        (void)gs_gpu_redraw(out, later); // the first fields have nothing kept
+    }
+    sys::gpu_show(g_uncounted, out, {c.width, c.height}, {}, nullptr);
+}
 
 /** Records one field, ends it and shows it as often as the present rate asks. */
 void play_field(const Scene &scene, const Steady &c, int field, sys::Pacer &pacer) {
     const uint64_t start = uint64_t(field) * sys::kNtscFieldNs;
-    draw_field(scene);
+    const GsTarget &t = c.world && field % 2 != 0 ? scene.other : scene.main;
+    if (c.world) {
+        draw_world(scene, t);
+    } else {
+        draw_field(scene);
+    }
     sys::GpuDisplay out;
-    const GsDisplay display{scene.main.fbp, scene.main.fbw, 0,    0,        0,
-                            scene.width,    scene.height,   true, field & 1};
+    const GsDisplay display{t.fbp, t.fbw, 0, 0, 0, scene.width, scene.height, true, field & 1};
     CHECK(gs_gpu_present(display, out));
-    const sys::Size output{c.width, c.height};
     if (c.hz <= kTickRateHz) {
         if (pacer.due(start, uint32_t(c.hz) * 1000)) {
-            sys::gpu_show(g_uncounted, out, output, {}, nullptr);
+            show_steady(c, out);
         }
         return;
     }
@@ -1334,14 +1398,15 @@ void play_field(const Scene &scene, const Steady &c, int field, sys::Pacer &pace
          next; next = sys::next_extra_present_ns(start, sys::kNtscFieldNs, last,
                                                  uint32_t(c.hz) * 1000, 0)) {
         last = next;
-        sys::gpu_show(g_uncounted, out, output, {}, nullptr);
+        show_steady(c, out);
     }
 }
 
 /** Once warm, a field takes no heap allocation from the first draw to its last show, and the device
  *  is told the same bytes as in the field of the same parity before. */
 void steady_case(const Steady &c) {
-    constexpr int kWarmup = 6, kMeasured = 20;
+    constexpr int kMeasured = 20;
+    const int kWarmup = c.world ? 14 : 6; // a kept frame is let go only four fields later
     test::FakeGpu fake;
     fresh(fake);
     gs_gpu_set_scale(c.scale);
@@ -1355,24 +1420,32 @@ void steady_case(const Steady &c) {
     sys::Pacer pacer;
     uint64_t reference[2] = {};
     uint64_t digest = kHashStart;
-    g_allocations = 0;
+    g_allocations = g_allocated_bytes = 0;
+    uint64_t redraws = 0;
     for (int field = 0; field < kWarmup + kMeasured; ++field) {
         fake.clear();
+        redraws = field == kWarmup ? gs_gpu_counters().redraws : redraws;
         g_counting = field >= kWarmup;
         play_field(scene, c, field, pacer);
         g_counting = false;
         if (field >= kWarmup) {
-            CHECK(stream_of(fake, kHashStart) == reference[field & 1]);
+            // Below the tick rate the shows, and with them the redraws, skip a field now and then.
+            const bool even = !c.world || c.hz > kTickRateHz;
+            CHECK(!even || stream_of(fake, kHashStart) == reference[field & 1]);
         } else if (field >= kWarmup - 2) {
             CHECK(!fake.commands().empty());
             digest = stream_of(fake, digest);
             reference[field & 1] = stream_of(fake, kHashStart);
         }
     }
-    std::printf("steady %dx%d at %d Hz: %llu heap allocations over %d fields, stream %016llx\n",
-                c.width, c.height, c.hz, static_cast<unsigned long long>(g_allocations), kMeasured,
+    std::printf("steady %s %dx%d at %d Hz: %llu heap allocations of %llu bytes over %d fields, "
+                "stream %016llx\n",
+                c.world ? "world" : "field", c.width, c.height, c.hz,
+                static_cast<unsigned long long>(g_allocations),
+                static_cast<unsigned long long>(g_allocated_bytes), kMeasured,
                 static_cast<unsigned long long>(digest));
     CHECK(g_allocations == 0);
+    CHECK((gs_gpu_counters().redraws > redraws) == c.world);
     g_device = &g_record;
     sys::set_gpu_enqueue_hook(serve);
 }
@@ -1382,6 +1455,15 @@ void steady_fields() {
                             Steady{419, 1999, 37, {3, 2}}, Steady{419, 1999, 984, {1, 1}}}) {
         steady_case(c);
     }
+}
+
+/** A match on a wide picture with a safe zone takes no heap allocation either, though each of its
+ *  passes is kept and drawn again and its HUD is placed. */
+void steady_world() {
+    gs_gpu_set_layout(0.75f, true, 5.0f);
+    steady_case({1337, 777, 37, {3, 2}, true});
+    steady_case({419, 1999, 984, {1, 1}, true});
+    gs_gpu_set_layout(1.0f, true, 0.0f);
 }
 
 int test_main(CaseGroup &cases) {
@@ -1411,6 +1493,7 @@ int test_main(CaseGroup &cases) {
     cases.run("flat_scissor_follows", flat_scissor_follows);
     cases.run("flat_hud_through_flash", flat_hud_through_flash);
     cases.run_heavy("steady_fields", steady_fields);
+    cases.run_heavy("steady_world", steady_world);
     g_device = nullptr;
     sys::set_gpu_enqueue_hook(nullptr);
     std::printf("gs gpu bridge ok\n");

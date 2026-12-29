@@ -142,18 +142,39 @@ struct KeptPass {
 struct Recording {
     std::vector<std::shared_ptr<const KeptPass>> passes;
     std::optional<uint64_t> since; /**< The field of the clear, none while nothing is recorded. */
+    /** Lets the passes go and records again from a clear in a field. */
+    void start(uint64_t field) {
+        passes.clear();
+        since = field;
+    }
+    /** Lets the passes go and records nothing until the next clear. */
+    void stop() {
+        passes.clear();
+        since.reset();
+    }
 };
 
 /** The recorded passes of one shown field and the size its target had. */
 struct KeptField {
     sys::Size size{0, 0};
     std::vector<std::shared_ptr<const KeptPass>> passes;
+    /** Shares the passes of a recording, in the storage this has. */
+    void keep(sys::Size target, const Recording &recording) {
+        size = target;
+        passes = recording.passes;
+    }
 };
 
 /** What a display showed. */
 struct KeptFrame {
     uint64_t field = 0; /**< The field of the display, zero for none. */
     KeptField shown, other;
+    /** Lets the passes go and holds no display. */
+    void clear() {
+        field = 0;
+        shown.passes.clear();
+        other.passes.clear();
+    }
 };
 
 /** The shown fields that are kept. The host takes a field a tick after its display and holds it for
@@ -264,8 +285,23 @@ bool world_space(const GsDraw &draw);
 bool covers_width(const FlatBox &box, const FlatFrame &frame);
 /** Says whether a box reaches the top and the bottom edge of the frame. */
 bool covers_height(const FlatBox &box, const FlatFrame &frame);
-/** Joins touching boxes into elements and places each element, one result per box. */
-std::vector<FlatPlace> place_flat(std::span<const FlatBox> boxes, const FlatFrame &frame);
+/** A corner of a 2D draw. */
+struct FlatCorner {
+    float x, y;
+    size_t draw;
+};
+
+/** Room to place the 2D draws of a pass, kept so a steady field allocates nothing. */
+struct FlatRoom {
+    std::vector<FlatCorner> corners;
+    std::vector<size_t> parent; /**< The way from each draw to the root of its element. */
+    std::vector<size_t> order;  /**< The draws from left to right. */
+    std::vector<FlatBox> whole; /**< The box of each element, at its root. */
+    std::vector<FlatPlace> places;
+};
+
+/** Joins touching boxes into elements and places each element. The room holds one place per box. */
+void place_flat(std::span<const FlatBox> boxes, const FlatFrame &frame, FlatRoom &room);
 
 /** One recorded 2D draw: its vertices and the draw of the pass it starts at. */
 struct FlatDraw {
@@ -277,7 +313,7 @@ struct FlatDraw {
 /** Takes out the 2D draws of an effect over the world, such as the damage flash: a mesh that spills
  *  past both sides of the frame. It keeps the whole width and joins no element. */
 void drop_overlays(std::span<const MoTechGpuVertex> vertices, const FlatFrame &frame,
-                   std::vector<FlatDraw> &flat, std::vector<FlatBox> &boxes);
+                   std::vector<FlatDraw> &flat, std::vector<FlatBox> &boxes, FlatRoom &room);
 
 /** The pass the recorder has open: the target it draws into, what it clears first and its draws. */
 struct OpenPass {
@@ -295,6 +331,25 @@ struct OpenPass {
     std::vector<FlatBox> boxes;   /**< The box of each of them. */
     std::vector<PassMesh> meshes; /**< The meshes that can be drawn again. */
     std::vector<WorldRun> worlds; /**< The guest draws that can. */
+};
+
+/** Owns the storage of the kept passes. A pass that no recording and no kept frame shares any more
+ *  is idle, and its storage serves a later one, so a steady field allocates nothing. The bridge
+ *  shares and drops passes under its lock alone, so the count of the sharers is exact. */
+class PassRoom {
+  public:
+    /** Copies a pass into the idle storage that fits it best, or into new storage. */
+    std::shared_ptr<const KeptPass> keep(const MoTechGpuPassCommand &command, const OpenPass &pass);
+    /** Drops the native draws that idle passes still share, so a mesh lives no longer than the
+     *  frames that show it. */
+    void let_go();
+    /** Frees the storage. A pass that is still shared lives until its last sharer is gone. */
+    void clear() {
+        passes_.clear();
+    }
+
+  private:
+    std::vector<std::shared_ptr<KeptPass>> passes_;
 };
 
 /** The pixels a draw can touch, right and bottom excluded. */
@@ -475,6 +530,8 @@ class Bridge {
     sys::GpuList list_;
     OpenPass pass_;
     CoalesceRoom room_;
+    FlatRoom flat_room_;
+    PassRoom pass_room_;
     /** Room that the recording of one draw or upload fills over and over, so it is allocated once
      *  and then only grows. */
     std::vector<MoTechGpuVertex> vertices_;
@@ -516,8 +573,8 @@ class Bridge {
     void note_layout(TargetRec &rec, const GsDraw &draw, const FlatDraw &flat);
     FlatFrame flat_frame(const TargetRec &rec) const;
     void place_flat_draws();
-    void squeeze_scissors(const std::vector<FlatPlace> &places, float kept, const FlatFrame &frame);
-    void add_bars(const std::vector<FlatPlace> &places, float kept, const FlatFrame &frame);
+    void squeeze_scissors(std::span<const FlatPlace> places, float kept, const FlatFrame &frame);
+    void add_bars(std::span<const FlatPlace> places, float kept, const FlatFrame &frame);
     void ensure_rows(TargetRec &rec, int rows);
     void grow(TargetRec &rec, int rows);
     TargetRec *named(uint32_t name);
