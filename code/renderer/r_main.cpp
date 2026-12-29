@@ -56,8 +56,8 @@ struct Session {
     sys::Size automatic{};
     sys::Size held_size{};
     sys::GpuDisplay held_display{};
-    uint64_t held_at_ns{};   /**< When the held frame was shown. */
-    uint64_t held_slot_ns{}; /**< The slot of its last extra present. */
+    uint64_t held_at_ns{}; /**< When the held frame was shown. */
+    sys::Cadence cadence;  /**< What its extra presents keep. */
     PadMemory pad;
     int wallpaper_fields{};         /**< The fields the backdrop stays without a new wallpaper. */
     sys::CloudPhase wallpaper_at{}; /**< Where the waves stood at the last wallpaper. */
@@ -670,7 +670,7 @@ void run_menu(Session &s, Frame frame, OptionsContext current, const ReturnToPar
 void remember_held(Session &s, Frame frame) {
     s.held_display = frame.display;
     s.held_size = frame.size;
-    s.held_at_ns = s.held_slot_ns = sys::monotonic_ns();
+    s.held_at_ns = s.cadence.slot_ns = sys::monotonic_ns();
 }
 
 /** The guest idle: shows the held frame again up to the frame cap until the next field. */
@@ -687,7 +687,7 @@ void idle_present(uint64_t until_ns) {
     const uint64_t tick = s.host.version == kPalBaseVersion ? sys::kPalFieldNs : sys::kNtscFieldNs;
     const sys::IdleSchedule plan{until_ns, s.held_at_ns, tick, *cap, kIdleGuardNs};
     sys::present_between(
-        plan, s.held_slot_ns,
+        plan, s.cadence,
         [](uint64_t wake_ns) {
             sys::sleep_until(wake_ns);
             return sys::monotonic_ns();

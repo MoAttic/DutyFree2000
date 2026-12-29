@@ -24,6 +24,8 @@ constexpr double kFieldRatioHigh = 1.03;
 constexpr uint64_t kFieldLearnMaxPeriods = 2;
 /** The fewest fields per cap period that make a stride of fields. */
 constexpr int kMinStrideFields = 2;
+/** The part of a period, as a divisor, that a tick may miss a whole number of periods by. */
+constexpr uint64_t kPeriodToleranceDivisor = 50;
 } // namespace
 
 /** See the header: a wait that is long enough sleeps coarsely and ends early. */
@@ -114,42 +116,68 @@ uint64_t next_extra_present_ns(uint64_t tick_start, uint64_t tick_ns, uint64_t l
     return end > clear && next < end - clear ? next : 0;
 }
 
+uint64_t picture_period_ns(uint64_t tick_ns, uint32_t cap_mhz) {
+    if (cap_mhz == 0 || cap_mhz == MOTECH_FRAME_LIMIT_UNCAPPED) {
+        return 0;
+    }
+    const uint64_t period = cap_period_ns(cap_mhz);
+    const uint64_t whole = (tick_ns + period / 2) / period * period;
+    const uint64_t off = whole > tick_ns ? whole - tick_ns : tick_ns - whole;
+    return whole != 0 && off <= period / kPeriodToleranceDivisor ? period : 0;
+}
+
+uint64_t PictureTime::picture(uint64_t wake_ns, uint64_t period_ns) {
+    if (!clock_.started) {
+        origin_ns_ = wake_ns;
+    }
+    const double step = motech_picture_clock_step(&clock_, wake_ns, static_cast<double>(period_ns));
+    given_ns_ += step * static_cast<double>(kNsPerSecond);
+    return origin_ns_ + static_cast<uint64_t>(std::llround(given_ns_));
+}
+
 /** Presents with no cap: one draw after another until the wait or the room of the tick ends. */
-static int present_back_to_back(const IdleSchedule &plan, uint64_t &last_ns,
+static int present_back_to_back(const IdleSchedule &plan, Cadence &cadence,
                                 const std::function<uint64_t(uint64_t)> &wait,
                                 const std::function<uint64_t(double)> &draw) {
     const uint64_t room = plan.tick_ns > plan.guard_ns ? plan.tick_ns - plan.guard_ns : 0;
     const uint64_t end = std::min(plan.until_ns, plan.tick_start_ns + room);
     int count = 0;
-    while (std::max(last_ns, plan.tick_start_ns) < end) {
-        const uint64_t at = wait(std::max(last_ns, plan.tick_start_ns));
+    while (std::max(cadence.slot_ns, plan.tick_start_ns) < end) {
+        const uint64_t at = wait(std::max(cadence.slot_ns, plan.tick_start_ns));
         if (at >= end) {
             break;
         }
-        last_ns = draw(alpha_within(at, plan.tick_start_ns, plan.tick_ns));
+        const uint64_t shown = cadence.time.picture(at, 0);
+        cadence.slot_ns = draw(alpha_within(shown, plan.tick_start_ns, plan.tick_ns));
         ++count;
     }
     return count;
 }
 
 /** See the header: the extra presents of one wait, on the cadence of the tick. */
-int present_between(const IdleSchedule &plan, uint64_t &last_ns,
+int present_between(const IdleSchedule &plan, Cadence &cadence,
                     const std::function<uint64_t(uint64_t)> &wait,
                     const std::function<uint64_t(double)> &draw) {
+    const uint64_t step_ns = picture_period_ns(plan.tick_ns, plan.cap_mhz);
+    if (cadence.tick_shown_ns != plan.tick_start_ns) {
+        cadence.tick_shown_ns = plan.tick_start_ns;
+        (void)cadence.time.picture(plan.tick_start_ns, step_ns);
+    }
     if (plan.cap_mhz == MOTECH_FRAME_LIMIT_UNCAPPED) {
-        return present_back_to_back(plan, last_ns, wait, draw);
+        return present_back_to_back(plan, cadence, wait, draw);
     }
     int count = 0;
-    while (const uint64_t next = next_extra_present_ns(plan.tick_start_ns, plan.tick_ns, last_ns,
-                                                       plan.cap_mhz, plan.guard_ns)) {
+    while (const uint64_t next = next_extra_present_ns(
+               plan.tick_start_ns, plan.tick_ns, cadence.slot_ns, plan.cap_mhz, plan.guard_ns)) {
         if (next >= plan.until_ns) {
             break;
         }
         const uint64_t at = wait(next);
-        const uint64_t done = draw(alpha_within(at, plan.tick_start_ns, plan.tick_ns));
+        const uint64_t shown = cadence.time.picture(at, step_ns);
+        const uint64_t done = draw(alpha_within(shown, plan.tick_start_ns, plan.tick_ns));
         ++count;
         const uint64_t period = cap_period_ns(plan.cap_mhz);
-        last_ns = std::max(next, done > period ? done - period : 0);
+        cadence.slot_ns = std::max(next, done > period ? done - period : 0);
         if (done >= plan.until_ns) {
             break;
         }

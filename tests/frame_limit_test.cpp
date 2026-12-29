@@ -10,6 +10,7 @@
 #include "sys/sys_time.h"
 #include "ui/ui_options.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -121,16 +122,66 @@ void unlimited_by_default() {
     CHECK(renderer::frame_cap_mhz(defaults, k60) == std::optional<uint32_t>(0));
     CHECK(renderer::frame_cap_mhz(defaults, 0) == std::optional<uint32_t>(0));
     constexpr uint64_t kDrawNs = 1000000;
-    uint64_t now = 0, last = 0;
+    uint64_t now = 0;
+    sys::Cadence cadence;
     const sys::IdleSchedule plan{sys::kNtscFieldNs, 0, sys::kNtscFieldNs, 0, kGuardNs};
     const int shown = sys::present_between(
-        plan, last,
+        plan, cadence,
         [&](uint64_t wake) {
             now = std::max(now, wake);
             return now;
         },
         [&](double) { return now += kDrawNs; });
     CHECK(shown == 17);
+}
+
+/** The wake up error of the jitter cases. */
+constexpr int64_t kJitterNs = 2000000;
+/** The ticks of one jitter case, each with one extra present. */
+constexpr uint64_t kJitterTicks = 200;
+
+/** The alphas under a cap that fits one extra present in a tick, whose wake ups come late and early
+ *  in turn. */
+std::vector<double> jittered_alphas(uint32_t cap_mhz) {
+    sys::Cadence cadence;
+    std::vector<double> alphas;
+    int64_t jitter = kJitterNs;
+    for (uint64_t tick = 0; tick < kJitterTicks; ++tick) {
+        const uint64_t start = tick * sys::kNtscFieldNs;
+        cadence.slot_ns = start;
+        (void)sys::present_between(
+            {start + sys::kNtscFieldNs, start, sys::kNtscFieldNs, cap_mhz, kGuardNs}, cadence,
+            [&](uint64_t wake) {
+                jitter = -jitter;
+                return uint64_t(int64_t(wake) + jitter);
+            },
+            [&](double alpha) {
+                alphas.push_back(alpha);
+                return cadence.slot_ns;
+            });
+    }
+    return alphas;
+}
+
+/** The picture clock holds the pictures of an even cap still through 2 ms wake up errors, and takes
+ *  the wake ups of an uneven cap as measured. */
+void picture_clock_steadies_the_alpha() {
+    CHECK(sys::picture_period_ns(sys::kNtscFieldNs, 120000) == sys::cap_period_ns(120000));
+    CHECK(sys::picture_period_ns(sys::kPalFieldNs, 100000) == sys::cap_period_ns(100000));
+    CHECK(sys::picture_period_ns(sys::kNtscFieldNs, k144) == 0);
+    CHECK(sys::picture_period_ns(sys::kNtscFieldNs, 0) == 0);
+    CHECK(sys::picture_period_ns(sys::kNtscFieldNs, MOTECH_FRAME_LIMIT_UNCAPPED) == 0);
+    const auto even = jittered_alphas(120000);
+    CHECK(even.size() == kJitterTicks);
+    CHECK(std::all_of(even.begin(), even.end(),
+                      [](double alpha) { return alpha > 0.48 && alpha < 0.52; }));
+    const auto uneven = jittered_alphas(k144);
+    CHECK(uneven.size() == kJitterTicks);
+    const double slot = double(sys::cap_period_ns(k144)) / double(sys::kNtscFieldNs);
+    const double error = double(kJitterNs) / double(sys::kNtscFieldNs);
+    CHECK(std::all_of(uneven.begin(), uneven.end(), [&](double alpha) {
+        return std::abs(std::abs(alpha - slot) - error) < 0.001;
+    }));
 }
 
 /** The menu offers the caps of the monitor, the console rate of the version and Unlimited. */
@@ -269,6 +320,7 @@ int main() {
     auto_display_cap();
     fixed_at_any_rate();
     unlimited_by_default();
+    picture_clock_steadies_the_alpha();
     stops_follow_the_monitor();
     one_setting_each();
     acceptance();

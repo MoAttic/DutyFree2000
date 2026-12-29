@@ -55,9 +55,9 @@ struct FakeClock {
     uint64_t now = 0, late = 0, cost = 0;
     std::vector<uint64_t> drawn;
     std::vector<double> alphas;
-    int run(const sys::IdleSchedule &plan, uint64_t &slot) {
+    int run(const sys::IdleSchedule &plan, sys::Cadence &cadence) {
         return sys::present_between(
-            plan, slot, [this](uint64_t until) { return now = std::max(now, until) + late; },
+            plan, cadence, [this](uint64_t until) { return now = std::max(now, until) + late; },
             [this](double alpha) {
                 drawn.push_back(now);
                 alphas.push_back(alpha);
@@ -67,11 +67,12 @@ struct FakeClock {
     /** Waits for the end of the tick as the guest kernel does, one slice at a time. */
     int tick(uint64_t start, int hz) {
         const uint64_t end = start + sys::kNtscFieldNs;
-        uint64_t slot = start;
+        sys::Cadence cadence;
+        cadence.slot_ns = start;
         int shown = 0;
         for (now = start; now < end;) {
             const uint64_t until = std::min(end, now + kSliceNs);
-            shown += run({until, start, sys::kNtscFieldNs, uint32_t(hz) * 1000, kGuardNs}, slot);
+            shown += run({until, start, sys::kNtscFieldNs, uint32_t(hz) * 1000, kGuardNs}, cadence);
             now = std::max(now, until);
         }
         return shown;
@@ -104,11 +105,12 @@ void slow_and_late_hosts() {
     const sys::IdleSchedule plan{sys::kNtscFieldNs, 0, sys::kNtscFieldNs, 2000000, kGuardNs};
     FakeClock slow;
     slow.cost = kSlowDrawNs;
-    uint64_t slot = 0;
+    sys::Cadence slot;
     const int shown = slow.run(plan, slot);
     CHECK(shown >= 5 && shown <= 6);
 
-    uint64_t now = 0, late_slot = 0;
+    uint64_t now = 0;
+    sys::Cadence late_slot;
     std::vector<uint64_t> drawn;
     (void)sys::present_between(
         plan, late_slot,
@@ -127,7 +129,7 @@ void slow_and_late_hosts() {
     CHECK(drawn.size() > 1 && close <= 1);
 
     FakeClock early;
-    uint64_t early_slot = 0;
+    sys::Cadence early_slot;
     CHECK(early.run({period, 0, sys::kNtscFieldNs, 2000000, kGuardNs}, early_slot) == 0);
 }
 

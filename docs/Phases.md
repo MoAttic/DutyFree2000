@@ -41,7 +41,9 @@ close in order. Stable first light needs all five and the frame time floors.
     vertical field. `dfs_viewSet` passes it and `tanX` follows, so culling matches the picture. `view_test`.
   - Tick grid: `code/sys/sys_interp.h` blends camera and transform poses with a teleport snap guard. `interp_test`.
   - Frame Limit: the host presents the held frame again up to the cap while the guest idles. It ends one cap period
-    before the next tick. `frame_limit_test`.
+    before the next tick. The alpha of each
+    extra present comes from the MoTech picture clock, locked to the cap when a tick holds a whole number of its
+    periods, so a late wake up moves nothing there. `frame_limit_test`.
   - Late look: `renderer::interpolated_view` turns the view by what the mouse did since the tick, as a rotation. Guest
     records do not read it yet, so a picture between two ticks shows the view of the tick.
   - Open: guest records still draw the guest way until each record type feeds `submit_mesh` from interpolated poses.

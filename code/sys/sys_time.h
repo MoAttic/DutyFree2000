@@ -7,8 +7,10 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <optional>
 extern "C" {
 #include <motech/frame_limit.h>
+#include <motech/picture_clock.h>
 #include <motech/step.h>
 }
 
@@ -111,14 +113,40 @@ struct IdleSchedule {
     uint32_t cap_mhz;
     uint64_t guard_ns;
 };
+/** Gives the period the picture clock locks to: the period of the cap when a tick holds a whole
+ *  number of them within 2 percent of one, so the pictures are evenly spaced. Zero for any other
+ * cap and for no cap, where the clock takes the wake ups as measured. */
+uint64_t picture_period_ns(uint64_t tick_ns, uint32_t cap_mhz);
+
+/** The time of the pictures: the MoTech picture clock fed once per picture, so an early or late
+ * wake up does not move what a picture shows. The ticks stay on the time as measured. */
+class PictureTime {
+  public:
+    /** Feeds the clock the wake up of one picture and returns the time that picture stands at. */
+    uint64_t picture(uint64_t wake_ns, uint64_t period_ns);
+
+  private:
+    MoTechPictureClock clock_{};
+    uint64_t origin_ns_ = 0;
+    double given_ns_ = 0.0; // the steps of the clock since the first picture
+};
+
+/** What the extra presents keep from one wait to the next. */
+struct Cadence {
+    uint64_t slot_ns = 0;                  /**< The slot of the last present. */
+    std::optional<uint64_t> tick_shown_ns; /**< The tick picture the clock was last told of. */
+    PictureTime time;
+};
+
 /** Presents again until the wait of the plan ends, as often as its rate allows inside its tick.
- *  last_ns is the slot of the last present, which the caller keeps from one wait to the next. Wait
- *  sleeps until a time and returns the time it woke. Draw presents the picture at an alpha inside
- *  the tick and returns the time after it. Each present is timed from the slot of the one before,
+ *  The caller keeps the cadence from one wait to the next. Wait sleeps until a time and returns the
+ *  time it woke. Draw presents the picture at an alpha inside the tick and returns the time after
+ *  it. The alpha comes from the picture time of the cadence, which is told of the tick picture once
+ *  and of each wake up once. Each present is timed from the slot of the one before,
  * so the cost of a draw and a late wake do not add up, and a host that falls behind makes up one
  *  present at most. A cap of MOTECH_FRAME_LIMIT_UNCAPPED presents back to back until the wait or
  *  the room of the tick ends. Returns the count of presents. */
-int present_between(const IdleSchedule &plan, uint64_t &last_ns,
+int present_between(const IdleSchedule &plan, Cadence &cadence,
                     const std::function<uint64_t(uint64_t until_ns)> &wait,
                     const std::function<uint64_t(double alpha)> &draw);
 
