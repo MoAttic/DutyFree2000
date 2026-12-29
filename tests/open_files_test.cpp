@@ -267,7 +267,7 @@ void the_open_files_of_the_packs_are_written() {
     };
     const Bytes sound = vag({{0x04, 1, 9}});
     // The game searches MISC before every other pack, so the broken file is never looked at.
-    put("/stage/PAK/asset-ANIM.PAK", pack_of({{"textures/0070.qpm", {1, 2}}, {"anim/a.raw", {1}}}));
+    put("/stage/PAK/asset-ANIM.PAK", pack_of({{"textures/0070.qpm", {1, 2}}, {"pad/a.raw", {1}}}));
     put("/stage/PAK/asset-MISC.PAK", pack_of({{"Textures/0070.qpm", mipped()},
                                               {"textures/../x.qpm", mipped()},
                                               {"textures/misc/bad.qpm", {1}}}));
@@ -275,7 +275,7 @@ void the_open_files_of_the_packs_are_written() {
     disk.put("/stage/PAK/asset-TEXT.PAK", "this file is no pack");
     const auto report = df::level::export_open_files("/stage");
     assert(report.converted == 2 && report.refused.size() == 2);
-    assert(report.closed == std::vector<std::string>{"anim/a.raw"});
+    assert(report.closed == std::vector<std::string>{"pad/a.raw"});
     assert(report.refused[0].starts_with("textures/../x.qpm: "));
     assert(report.refused[1].starts_with("textures/misc/bad.qpm: "));
     const std::string png = disk.text("/stage/textures/0070.png");
@@ -306,7 +306,7 @@ void every_kind_converts_both_ways() {
     for (const char *note : {"", "indexed", "indexed ", "indexed 3x", "3"}) {
         assert(refused([&] { (void)texture.kind->close(open.bytes, note); }));
     }
-    assert(df::level::open_place("anim/a.raw").kind == nullptr);
+    assert(df::level::open_place("pad/a.raw").kind == nullptr);
     assert(refused([] { (void)df::level::open_place("sfx/.vag"); }));
 }
 } // namespace

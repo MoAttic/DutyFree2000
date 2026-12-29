@@ -9,6 +9,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -247,7 +248,8 @@ class Reader {
         if (node.contains(name)) {
             other.clear();
             for (const Json &number : node[name]) {
-                other.push_back(number.is_number() ? number.get<double>() : NAN);
+                other.push_back(number.is_number() ? number.get<double>()
+                                                   : std::numeric_limits<double>::quiet_NaN());
             }
         }
         if (other.size() != width) {

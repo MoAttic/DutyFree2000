@@ -163,13 +163,23 @@ void push_nodes(Waiting &waiting, const Json &object, const char *name, const Ma
     }
 }
 
+/** The value of each character as a digit of base64, or one past the last for any other. */
+constexpr auto kValues = [] {
+    std::array<uint8_t, size_t{UINT8_MAX} + 1> out{};
+    out.fill(static_cast<uint8_t>(kDigits.size()));
+    for (size_t i = 0; i < kDigits.size(); ++i) {
+        out[static_cast<uint8_t>(kDigits[i])] = static_cast<uint8_t>(i);
+    }
+    return out;
+}();
+
 /** The value of a digit of base64. */
 uint32_t digit(char c) {
-    const size_t at = kDigits.find(c);
-    if (at == std::string_view::npos) {
+    const uint32_t value = kValues[static_cast<uint8_t>(c)];
+    if (value > kDigitMask) {
         throw std::runtime_error("The extras of the glb file are damaged");
     }
-    return static_cast<uint32_t>(at);
+    return value;
 }
 
 /** Checks the version, the extensions and that the file has its own bytes. */

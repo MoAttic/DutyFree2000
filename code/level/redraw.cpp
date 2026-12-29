@@ -42,9 +42,13 @@ uint32_t field_of(Meaning meaning) {
         return 3;
     case Meaning::bind:
         return 4;
-    default:
+    case Meaning::normal:
         return 5;
+    case Meaning::turn:
+    case Meaning::bare_coord:
+        break;
     }
+    throw std::runtime_error("A part with strips has a stream that no part has");
 }
 
 /** Bytes that go into the file, and the place of the word that names them. */
@@ -271,15 +275,17 @@ class Builder {
             }
         }
     }
-    /** Adds the vertices of a chunk to the bytes of a stream. */
+    /** Adds the vertices of a chunk to the bytes of a stream. The gap of a group that is not full
+     *  goes before the next chunk, so none follows the last one. What the game reads past that one
+     *  it does not draw. */
     void add_vertices(std::vector<uint8_t> &out, size_t stream, const Filling &chunk) const {
+        const size_t bytes = words_of(part_.mesh->streams[stream].meaning) * kWord;
+        out.resize(rounded(out.size() / bytes, kGroup) * bytes);
         for (const uint32_t vertex : chunk.corners) {
             for (const uint32_t word : words(stream, vertex)) {
                 append(out, word);
             }
         }
-        const size_t bytes = words_of(part_.mesh->streams[stream].meaning) * kWord;
-        out.resize(rounded(out.size() / bytes, kGroup) * bytes);
     }
 
     std::span<const uint8_t> file_;

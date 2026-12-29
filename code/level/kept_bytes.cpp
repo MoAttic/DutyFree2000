@@ -84,9 +84,13 @@ size_t numbers_of(Meaning meaning) {
         return kCoordNumbers;
     case Meaning::color:
         return kColors;
-    default:
-        return words_of(meaning);
+    case Meaning::place:
+    case Meaning::normal:
+    case Meaning::turn:
+    case Meaning::bind:
+        break;
     }
+    return words_of(meaning);
 }
 
 /** A color of the disc, of which each byte is brought from 128 to 255 for full. */
@@ -153,9 +157,11 @@ size_t words_of(Meaning meaning) {
         return kCoordWords;
     case Meaning::bare_coord:
         return kCoordNumbers;
-    default:
-        return 1;
+    case Meaning::color:
+    case Meaning::bind:
+        break;
     }
+    return 1;
 }
 
 const char *attribute_of(Meaning meaning) {
@@ -171,9 +177,10 @@ const char *attribute_of(Meaning meaning) {
         return "TEXCOORD_0";
     case Meaning::color:
         return "COLOR_0";
-    default:
-        return "_BIND";
+    case Meaning::bind:
+        break;
     }
+    return "_BIND";
 }
 
 void add_element(Stream &stream, uint64_t at) {

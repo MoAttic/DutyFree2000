@@ -40,6 +40,16 @@ This needs your own disc and a window, so no test runs it.
 - Turning Shadows on is refused, since no character shadow is drawn yet.
 - The picture has no fog on the host's rooms.
 
+## Models, levels and animations as glb files
+
+These need your own disc, so no test runs them. The unit tests use made up files.
+
+- `df_tool open-check <disc> <empty folder>` refuses no file under `ob/`, `front/`, `anim/` or `bg/`, and names none of them as different.
+- `models/chrs/chr01.glb` opens in an editor and stands upright. Its materials carry the numbers of its textures.
+- `levels/level1/level1.glb` opens with one node for each room, which holds its parts, floors, walls and glass panes.
+- An editor must write the custom properties and the attributes back. In Blender both are options of the glTF export. Without the custom properties the game refuses the file. Without the attributes every part gets new strips, and a moved floor is refused.
+- A model with a moved corner shows it in the game. A model with more triangles than fit into the space of the old ones is refused with the bytes it needs.
+
 ## Light scenes of the levels
 
 These need your own disc, so no test runs them. The unit tests use made up level files.

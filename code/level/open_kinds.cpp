@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "open_kinds.h"
+#include "anim_glb.h"
 #include "png.h"
 #include "qpm.h"
+#include "shape_glb.h"
 #include "sound_wav.h"
 #include "texture_png.h"
 #include <array>
@@ -48,9 +50,56 @@ std::vector<uint8_t> close_sound(std::span<const uint8_t> open, std::string_view
     return write_vag(read_wav(open));
 }
 
+/** The notes of a file with geometry, which name its layout. */
+constexpr std::string_view kModel = "model", kLevel = "level";
+
+/** The glb file of an object file. */
+OpenFile open_model(std::span<const uint8_t> disc) {
+    return {open_shapes(disc, kModel, model_shapes), std::string(kModel)};
+}
+
+/** The glb file of a level. */
+OpenFile open_level(std::span<const uint8_t> disc) {
+    return {open_shapes(disc, kLevel, level_shapes), std::string(kLevel)};
+}
+
+/** The glb file of a tile of the map maker, which is a level, or of the small model of one. */
+OpenFile open_tile(std::span<const uint8_t> disc) {
+    return holds_level(disc) ? open_level(disc) : open_model(disc);
+}
+
+/** The object file, the level or the tile of a glb file. */
+std::vector<uint8_t> close_geometry(std::span<const uint8_t> open, std::string_view note) {
+    if (note != kModel && note != kLevel) {
+        throw std::runtime_error("The note of the model is unknown");
+    }
+    return close_shapes(open, note, note == kModel ? model_shapes : level_shapes);
+}
+
+/** The glb file of an animation. The note is the size of the disc file, which a new one keeps. */
+OpenFile open_moves(std::span<const uint8_t> disc) {
+    return {open_animation(disc), std::to_string(disc.size())};
+}
+
+/** The animation of a glb file. */
+std::vector<uint8_t> close_moves(std::span<const uint8_t> open, std::string_view note) {
+    size_t size = 0;
+    const char *const end = note.data() + note.size();
+    const auto read = std::from_chars(note.data(), end, size);
+    if (read.ec != std::errc{} || read.ptr != end) {
+        throw std::runtime_error("The note of the animation is unknown");
+    }
+    return close_animation(open, size);
+}
+
 constexpr std::array kKinds = {
     OpenKind{"textures/", ".qpm", "textures/", ".png", open_texture, close_texture},
-    OpenKind{"sfx/", ".vag", "audio/sfx/", ".wav", open_sound, close_sound}};
+    OpenKind{"sfx/", ".vag", "audio/sfx/", ".wav", open_sound, close_sound},
+    OpenKind{"ob/tile", ".raw", "models/tile", ".glb", open_tile, close_geometry},
+    OpenKind{"ob/", ".raw", "models/", ".glb", open_model, close_geometry},
+    OpenKind{"front/", ".raw", "models/front/", ".glb", open_model, close_geometry},
+    OpenKind{"anim/", ".raw", "models/anim/", ".glb", open_moves, close_moves},
+    OpenKind{"bg/level", ".raw", "levels/level", ".glb", open_level, close_geometry}};
 } // namespace
 
 std::span<const OpenKind> open_kinds() {
