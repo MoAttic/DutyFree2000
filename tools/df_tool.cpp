@@ -231,7 +231,7 @@ int cmd_open_check(const std::vector<std::string> &args) {
     if (!fs::is_directory(root) || !fs::is_empty(root)) {
         throw std::runtime_error("The folder is missing or not empty");
     }
-    std::cout << installer::extract(args[0], root, {}, {}) << "\n";
+    std::cout << installer::extract(args[0], root, {}, {}).version << "\n";
     const df::level::OpenReport report = df::level::check_open_files(root);
     print_names("no open form: ", report.closed);
     print_names("refused: ", report.refused);
