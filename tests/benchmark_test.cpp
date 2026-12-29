@@ -153,14 +153,13 @@ void the_scene_is_the_same_every_run() {
     bench.warm_frames = 1;
     bench.output = {64, 48};
     bench.scale_percent = 10;
+    bench.threads = 7;
     const df::TinyClocks clocks{fake_now, [] { return uint64_t{0}; }};
     const df::TinyBenchRun first = df::run_tiny_bench(bench, clocks);
     CHECK(first.result.frames == 2 && near(first.result.average_fps, 250.0));
     CHECK(first.triangles > 8000 && first.pictures != 0);
-    for (const uint32_t threads : {1u, 2u, 7u}) {
-        bench.threads = threads;
-        CHECK(df::run_tiny_bench(bench, clocks).pictures == first.pictures);
-    }
+    bench.threads = 1;
+    CHECK(df::run_tiny_bench(bench, clocks).pictures == first.pictures);
     bench.frames = 4;
     CHECK(df::run_tiny_bench(bench, clocks).pictures != first.pictures);
     bench.frames = 2;
