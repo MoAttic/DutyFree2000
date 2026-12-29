@@ -19,7 +19,7 @@ inline void append(std::vector<uint8_t> &out, uint32_t value, size_t bytes = siz
     }
 }
 
-/** Appends bytes. */
+/** Appends a run of bytes to the end of a file that is being built. */
 inline void append(std::vector<uint8_t> &out, std::span<const uint8_t> bytes) {
     out.insert(out.end(), bytes.begin(), bytes.end());
 }

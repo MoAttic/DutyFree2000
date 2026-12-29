@@ -99,7 +99,8 @@ Color mean(const Level &from, uint32_t x, uint32_t y) {
     std::array<uint32_t, kAlpha> weighed{}, plain{};
     uint32_t alpha = 0;
     for (uint32_t i = 0; i < pixels; ++i) {
-        const size_t at = size_t{2 * y + i / 2} * from.width + 2 * x + i % 2;
+        const size_t row = size_t{y} * 2 + i / 2;
+        const size_t at = row * from.width + size_t{x} * 2 + i % 2;
         const Color &color = from.colors[at];
         for (size_t c = 0; c < kAlpha; ++c) {
             weighed[c] += uint32_t{color[c]} * color[kAlpha];
@@ -159,6 +160,7 @@ struct Box {
             }
             pixels += count;
         }
+        pixels = std::max<uint64_t>(pixels, 1);
         Color out{};
         for (size_t c = 0; c < sum.size(); ++c) {
             out[c] = static_cast<uint8_t>((sum[c] + pixels / 2) / pixels);

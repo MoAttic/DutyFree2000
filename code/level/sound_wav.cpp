@@ -236,16 +236,16 @@ void put_chunk(std::vector<uint8_t> &out, std::string_view tag, std::span<const 
 }
 
 /** The smpl chunk of a loop, which sound programs show and edit. */
-std::vector<uint8_t> sampler_of(const Sound &sound) {
+std::vector<uint8_t> sampler_of(uint32_t rate, const SoundLoop &loop) {
     constexpr uint32_t second_ns = 1000000000, middle_c = 60;
     std::vector<uint8_t> out;
     // Maker, product, time of a sample, note, its fraction, SMPTE format and offset, loops, extra.
     for (const uint32_t value :
-         {0u, 0u, second_ns / std::max(sound.rate, 1u), middle_c, 0u, 0u, 0u, 1u, 0u}) {
+         {0u, 0u, second_ns / std::max(rate, 1u), middle_c, 0u, 0u, 0u, 1u, 0u}) {
         append(out, value);
     }
     // Name, forward, first and last sample, fraction, endless.
-    for (const uint32_t value : {0u, 0u, sound.loop->first, sound.loop->last, 0u, 0u}) {
+    for (const uint32_t value : {0u, 0u, loop.first, loop.last, 0u, 0u}) {
         append(out, value);
     }
     return out;
@@ -368,7 +368,7 @@ std::vector<uint8_t> write_wav(const Sound &sound) {
     std::vector<uint8_t> chunks;
     put_chunk(chunks, "fmt ", format);
     if (sound.loop) {
-        put_chunk(chunks, "smpl", sampler_of(sound));
+        put_chunk(chunks, "smpl", sampler_of(sound.rate, *sound.loop));
     }
     if (!sound.hidden.empty()) {
         put_chunk(chunks, kHiddenChunk, sound.hidden);

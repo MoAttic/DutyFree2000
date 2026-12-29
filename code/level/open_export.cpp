@@ -21,10 +21,13 @@ constexpr std::string_view kPackPrefix = "asset-";
 bool plain_path(std::string_view path) {
     char before = '/';
     for (const char c : path) {
-        const bool letter = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
-        const bool mark = c == '_' || c == '-' || (c == '.' && before != '/');
-        const bool slash = c == '/' && before != '/';
-        if (!letter && !mark && !slash) {
+        const bool letter = c >= 'a' && c <= 'z';
+        const bool digit = c >= '0' && c <= '9';
+        const bool mark = c == '_' || c == '-';
+        const bool inner = c == '.' || c == '/';
+        const bool inside = inner && before != '/';
+        const bool word = letter || digit;
+        if (!word && !mark && !inside) {
             return false;
         }
         before = c;
@@ -50,36 +53,53 @@ struct Found {
     std::vector<uint8_t> bytes;
 };
 
-/** Walks every pack in the order of the game. each gets a file the first time its name is seen, and
- *  listed gets every file whose open form is there. */
-void walk(const fs::path &root, OpenReport &report, const std::function<void(const Found &)> &each,
-          const std::function<void(const std::string &, const std::string &, const std::string &)>
-              &listed) {
-    std::map<std::string, bool> done; // Open paths, and whether the file was taken.
-    for (const fs::path &path : packs_of(root)) {
-        const std::string name = path.filename().string();
-        std::optional<PackFile> pack;
-        guarded(report, name, [&] { pack = open_pack(path); });
-        for (const p4ck::Entry &entry : pack ? pack->entries : std::vector<p4ck::Entry>{}) {
-            guarded(report, entry.name, [&] {
-                const OpenPlace place = open_place(entry.name);
-                if (place.kind == nullptr) {
-                    report.closed.push_back(entry.name);
-                    return;
-                }
-                const auto [at, fresh] = done.try_emplace(place.path, false);
-                if (fresh) {
-                    each({entry, place, load_entry(*pack, entry)});
-                    at->second = true;
-                    ++report.converted;
-                }
-                if (at->second) {
-                    listed(name, entry.name, place.path);
-                }
-            });
+/** Walks every pack in the order of the game. */
+struct Walk {
+    OpenReport &report;
+    /** Gets a file the first time its name is seen. */
+    std::function<void(const Found &)> each;
+    /** Gets the pack, the disc name and the open path of every file whose open form is there. */
+    std::function<void(const std::string &, const std::string &, const std::string &)> listed;
+    /** The open paths seen, and whether the file was taken. */
+    std::map<std::string, bool> done{};
+
+    /** Takes one file of a pack. */
+    void take(const std::string &name, const PackFile &pack, const p4ck::Entry &entry) {
+        const OpenPlace place = open_place(entry.name);
+        if (place.kind == nullptr) {
+            report.closed.push_back(entry.name);
+            return;
+        }
+        const auto [at, fresh] = done.try_emplace(place.path, false);
+        if (fresh) {
+            each({entry, place, load_entry(pack, entry)});
+            at->second = true;
+            ++report.converted;
+        }
+        if (at->second) {
+            listed(name, entry.name, place.path);
         }
     }
-}
+    /** Takes the files of one pack. A file that is no pack is passed over. */
+    void take_pack(const fs::path &path) {
+        const std::string name = path.filename().string();
+        guarded(report, name, [&] {
+            const std::optional<PackFile> pack = open_pack(path);
+            if (!pack) {
+                return;
+            }
+            for (const p4ck::Entry &entry : pack->entries) {
+                guarded(report, entry.name, [&] { take(name, *pack, entry); });
+            }
+        });
+    }
+    /** Takes the files of every pack under root/PAK. */
+    void take_all(const fs::path &root) {
+        for (const fs::path &path : packs_of(root)) {
+            take_pack(path);
+        }
+    }
+};
 
 /** The text of defs/disc.json. Every name in it is plain, so none needs an escape. */
 class DiscList {
@@ -129,17 +149,17 @@ OpenReport export_open_files(const fs::path &root) {
     OpenReport report;
     DiscList list;
     std::map<std::string, std::string> notes;
-    walk(
-        root, report,
-        [&](const Found &found) {
-            OpenFile open = found.place.kind->open(found.bytes);
-            host::make_dirs((root / found.place.path).parent_path());
-            write_file(root / found.place.path, open.bytes);
-            notes[found.place.path] = std::move(open.note);
-        },
-        [&](const std::string &pack, const std::string &disc, const std::string &file) {
-            list.add(pack, disc, file, notes.at(file));
-        });
+    Walk walk{report,
+              [&](const Found &found) {
+                  OpenFile open = found.place.kind->open(found.bytes);
+                  host::make_dirs((root / found.place.path).parent_path());
+                  write_file(root / found.place.path, open.bytes);
+                  notes[found.place.path] = std::move(open.note);
+              },
+              [&](const std::string &pack, const std::string &disc, const std::string &file) {
+                  list.add(pack, disc, file, notes.at(file));
+              }};
+    walk.take_all(root);
     const std::string text = list.text();
     host::make_dirs(root / "defs");
     write_file(root / "defs" / "disc.json", {text.begin(), text.end()});
@@ -148,15 +168,15 @@ OpenReport export_open_files(const fs::path &root) {
 
 OpenReport check_open_files(const fs::path &root) {
     OpenReport report;
-    walk(
-        root, report,
-        [&](const Found &found) {
-            const OpenFile open = found.place.kind->open(found.bytes);
-            if (found.place.kind->close(open.bytes, open.note) != found.bytes) {
-                report.differing.push_back(found.entry.name);
-            }
-        },
-        [](const std::string &, const std::string &, const std::string &) {});
+    Walk walk{report,
+              [&](const Found &found) {
+                  const OpenFile open = found.place.kind->open(found.bytes);
+                  if (found.place.kind->close(open.bytes, open.note) != found.bytes) {
+                      report.differing.push_back(found.entry.name);
+                  }
+              },
+              [](const std::string &, const std::string &, const std::string &) {}};
+    walk.take_all(root);
     return report;
 }
 

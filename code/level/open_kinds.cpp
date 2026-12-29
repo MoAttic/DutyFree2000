@@ -27,7 +27,7 @@ std::vector<uint8_t> close_texture(std::span<const uint8_t> open, std::string_vi
     TextureKind kind;
     if (note != kDirect) {
         const bool indexed = note.starts_with(kIndexed);
-        const std::string_view digits = indexed ? note.substr(kIndexed.size()) : note;
+        const std::string digits(indexed ? note.substr(kIndexed.size()) : note);
         const char *const end = digits.data() + digits.size();
         const auto read = std::from_chars(digits.data(), end, kind.levels);
         if (!indexed || read.ec != std::errc{} || read.ptr != end) {
