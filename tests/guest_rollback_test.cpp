@@ -32,7 +32,7 @@ constexpr U kFirstPerson = 0x300000;
 /** Two are enough to show that every body comes back, and each costs physics time. */
 constexpr U kPeople = 2;
 /** A heap on one spot, small enough to leave a loaded runner room in the budget. */
-constexpr U kHeap = 8;
+constexpr U kHeap = 6;
 /** The ticks a rollback runs again to correct a guess. */
 constexpr unsigned kCorrection = 8;
 constexpr U offset_of(U index) {

@@ -835,7 +835,7 @@ void a_body_stops_at_a_wall() {
 }
 
 /** Where the parts of a second person come to lie that dies above the spot, with or without a first
- *  one lying there. A replay also runs its fall again from a saved state. */
+ *  one lying there. A replay also runs its fall again from a saved state, to past the landing. */
 std::vector<std::array<float, 3>> second_death(bool on_another, bool replay = false) {
     constexpr float kAbove = 1.2f;
     constexpr U kSecond = kPersonBytes;
@@ -848,9 +848,10 @@ std::vector<std::array<float, 3>> second_death(bool on_another, bool replay = fa
         }
     }
     stand_facing_z(kSecond, kAbove);
+    const int falls = replay ? 60 : 100;
     const auto fall = [&] {
         walk_and_die(0, kSecond);
-        for (int tick = 0; tick < 100; ++tick) {
+        for (int tick = 0; tick < falls; ++tick) {
             bodies::step();
         }
         animate(0, kSecond);
@@ -913,39 +914,59 @@ bool sleeps_again_after_a_nudge(std::array<float, 3> at, float speed) {
     return state.resting == 1;
 }
 
-/** Dead that lie near each other are put to sleep once they have lain for some seconds. The engine
- *  alone needs half a second of stillness, so a slow bone that sleeps again after a quarter of one
- *  was put to sleep. A replay across that ends on the same bytes, and the
- *  one that stays wakes when the other leaves. */
-void a_settled_heap_sleeps() {
-    constexpr U kSecond = kPersonBytes;
+/** A second person that died on the first one, both still awake. */
+constexpr U kOnTop = kPersonBytes;
+void step_ticks(int count) {
+    for (int tick = 0; tick < count; ++tick) {
+        bodies::step();
+    }
+}
+void two_die_in_a_heap() {
     stand_facing_z();
     bodies::start(kRate);
     walk_and_die(0);
-    stand_facing_z(kSecond, 1.2f);
-    walk_and_die(0, kSecond);
-    const auto start = save();
-    const auto lie = [] {
-        for (int tick = 0; tick < 300; ++tick) {
-            bodies::step();
-        }
-        animate(0, kSecond);
-        assert(bodies::asleep() == 2);
-        assert(sleeps_again_after_a_nudge(placed(0, kSecond), 0.3f));
-        (void)sleeps_again_after_a_nudge(placed(0, kSecond), 8.0f);
-        return save();
-    };
-    const auto first = lie();
-    load(start);
-    assert(bodies::asleep() == 0);
-    assert(lie() == first);
-    for (int tick = 0; tick < 100; ++tick) {
-        bodies::step();
-    }
+    stand_facing_z(kOnTop, 1.2f);
+    walk_and_die(0, kOnTop);
+}
+
+/** The ticks in which a heap comes to lie, and those in which it is then put to sleep. */
+constexpr int kLies = 100, kSettles = 200;
+
+/** Dead that lie near each other are put to sleep once they have lain for some seconds. The engine
+ *  alone needs half a second of stillness, so a slow bone that sleeps again after a quarter of one
+ *  was put to sleep. The one that stays wakes when the other leaves. */
+void a_settled_heap_sleeps() {
+    two_die_in_a_heap();
+    step_ticks(kLies + kSettles);
+    animate(0, kOnTop);
+    assert(bodies::asleep() == 2);
+    assert(sleeps_again_after_a_nudge(placed(0, kOnTop), 0.3f));
+    (void)sleeps_again_after_a_nudge(placed(0, kOnTop), 8.0f);
+    step_ticks(100);
     assert(bodies::asleep() == 2);
     put(kState, U{0}); // the first one lives again and takes its ragdoll along
     bodies::step();
     assert(bodies::count() == 1 && bodies::asleep() == 0);
+    bodies::stop();
+}
+
+/** A replay across the moment in which a heap is put to sleep ends on the same bytes. */
+void a_settled_heap_replays() {
+    two_die_in_a_heap();
+    step_ticks(kLies);
+    const auto start = save();
+    const auto settle = [] {
+        assert(bodies::asleep() == 0);
+        step_ticks(kSettles);
+        animate(0, kOnTop);
+        assert(bodies::asleep() == 2);
+        assert(sleeps_again_after_a_nudge(placed(0, kOnTop), 0.3f));
+        (void)sleeps_again_after_a_nudge(placed(0, kOnTop), 8.0f);
+        return save();
+    };
+    const auto first = settle();
+    load(start);
+    assert(settle() == first);
     bodies::stop();
 }
 
@@ -1201,13 +1222,19 @@ void the_corpse_delay_is_ten_minutes_by_default() {
 
 /** With nothing set the corpse lies ten minutes of ticks and then fades as on the console. */
 void a_corpse_lies_ten_minutes_by_default() {
-    // A slow clock, so ten minutes are few ticks.
-    constexpr MoTechTickRate kSlow = {10, MOTECH_NS_PER_SECOND};
-    constexpr int kTenMinutes = 6000;
+    // It falls on the clock of the game and lies on a slow one, so ten minutes are few ticks.
+    constexpr MoTechTickRate kSlow = {1, MOTECH_NS_PER_SECOND};
+    constexpr int kTenMinutes = 600;
     lay_out();
     free_every_slot();
-    bodies::start(kSlow); // nothing sets the delay
+    bodies::start(kRate);
     die_into_corpse(0);
+    const auto lies = save();
+    bodies::stop();
+    bodies::start(kSlow);     // nothing sets the delay
+    assert(bodies::ground()); // a state names the mesh of its level, so that stands first
+    load(lies);
+    assert(bodies::count() == 1 && bodies::asleep() == 1);
     pose_corpse(0);
     assert(slot_of(0) == kSlots && get<U>(corpse_object(0) + 296 + 12) == 0);
     live_again();
@@ -1706,6 +1733,7 @@ int main(int argc, char **argv) {
     cases.run("a_body_lands_on_another", a_body_lands_on_another);
     cases.run("a_death_on_another_replays", a_death_on_another_replays);
     cases.run("a_settled_heap_sleeps", a_settled_heap_sleeps);
+    cases.run("a_settled_heap_replays", a_settled_heap_replays);
     cases.run("the_level_follows_the_guest", the_level_follows_the_guest);
     cases.run("ragdolls_are_on_by_default", ragdolls_are_on_by_default);
     cases.run("keeps_the_pose_at_once", [] { a_corpse_keeps_the_ragdoll_pose(0); });

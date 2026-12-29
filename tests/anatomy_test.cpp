@@ -313,8 +313,11 @@ void hit(MoTechPhysicsWorld *world, const Doll &doll, size_t bone, MoTechVec3 pu
     CHECK(api.ragdoll_destroy(world, id) == MOTECH_OK);
 }
 
-/** Every joint takes every direction, from a pose. */
-void no_joint_goes_the_wrong_way(const char *name, const Turns &turns) {
+/** The hits of one pose cost the most of this file, so each share of the joints is a case. */
+constexpr size_t kShares = 4;
+
+/** Every joint of a share takes every direction, from a pose, and no joint at all may give. */
+void no_joint_goes_the_wrong_way(const char *name, const Turns &turns, size_t share) {
     constexpr float kKick = 5.0f; // the most speed the game lets one push add
     const MoTechPhysicsApi &api = dfs::bodies::plugin();
     MoTechPhysicsConfig config{};
@@ -339,11 +342,11 @@ void no_joint_goes_the_wrong_way(const char *name, const Turns &turns) {
     const Doll doll = make_doll(bones);
     std::array<float, std::size(kBounds)> worst;
     worst.fill(-180);
-    for (const Bound &bound : kBounds) {
+    for (size_t hurt = share; hurt < std::size(kBounds); hurt += kShares) {
         for (int d = 0; d < 27; ++d) {
             const MoTechVec3 raw{float(d % 3 - 1), float(d / 3 % 3 - 1), float(d / 9 - 1)};
             if (d != 13) { // the middle is no direction
-                hit(world, doll, bound.bone,
+                hit(world, doll, kBounds[hurt].bone,
                     motech_vec3_scale(motech_vec3_normalize(raw), kKick * 4), worst);
             }
         }
@@ -444,8 +447,12 @@ int main(int argc, char **argv) {
     cases.run("a_backward_rest_is_refused", a_backward_rest_is_refused);
     cases.run("a_missing_part_is_named", a_missing_part_is_named);
     lay_out();
-    cases.run("hit_as_it_stands", [] { no_joint_goes_the_wrong_way("standing", still()); });
-    cases.run("hit_as_it_aims", [] { no_joint_goes_the_wrong_way("aiming", aiming()); });
+    for (size_t share = 0; share < kShares; ++share) {
+        cases.run("hit_as_it_stands",
+                  [&] { no_joint_goes_the_wrong_way("standing", still(), share); });
+        cases.run("hit_as_it_aims",
+                  [&] { no_joint_goes_the_wrong_way("aiming", aiming(), share); });
+    }
     g_ram = nullptr;
     return test_finish();
 }

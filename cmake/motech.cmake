@@ -53,6 +53,11 @@ foreach(plugin IN ITEMS jolt netudp oled_care ozz)
   add_subdirectory("${DF_MOTECH_TREE}/plugins/${plugin}" "${CMAKE_BINARY_DIR}/motech-${plugin}" EXCLUDE_FROM_ALL)
 endforeach()
 unset(CMAKE_DISABLE_PRECOMPILE_HEADERS)
+# The ragdoll tests step the engine for minutes of a match, so a debug build optimizes Jolt and keeps its
+# asserts. A sanitizer build has flags of its own.
+if(NOT MSVC AND NOT MOTECH_SANITIZE_FLAGS)
+  target_compile_options(Jolt PRIVATE $<$<CONFIG:Debug>:-O2>)
+endif()
 if(MOTECH_PROFILE)
   add_subdirectory("${DF_MOTECH_TREE}/plugins/profiler" "${CMAKE_BINARY_DIR}/motech-profiler" EXCLUDE_FROM_ALL)
 endif()

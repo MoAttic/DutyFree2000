@@ -404,8 +404,8 @@ target_link_libraries(feet_test PRIVATE motech_conformance)
 add_test(NAME feet COMMAND feet_test)
 
 dfs_adapter_test(anatomy dfs_shim)
-foreach(index RANGE 4)
-  add_test(NAME anatomy_${index} COMMAND anatomy_test ${index} 5)
+foreach(index RANGE 10)
+  add_test(NAME anatomy_${index} COMMAND anatomy_test ${index} 11)
 endforeach()
 
 dfs_adapter_test(hands dfs_shim)
@@ -474,8 +474,8 @@ if(TARGET dfs_standalone)
   # Each case of the ragdolls runs as a unit test of its own.
   target_sources(bodies_test PRIVATE tests/fakes/fake_disk.cpp)
   target_include_directories(bodies_test PRIVATE "${_df_committed_dir}")
-  foreach(index RANGE 50)
-    add_test(NAME bodies_${index} COMMAND bodies_test ${index} 51)
+  foreach(index RANGE 51)
+    add_test(NAME bodies_${index} COMMAND bodies_test ${index} 52)
   endforeach()
   # Each case of the guest state saves the whole guest, so each runs as a unit test of its own.
   target_sources(guest_state_test PRIVATE tests/fakes/fake_disk.cpp)
