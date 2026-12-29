@@ -53,14 +53,15 @@ Bytes back(const df::png::Picture &picture, bool indexed, uint32_t levels) {
 
 void a_picture_survives_its_file() {
     df::png::Picture picture;
-    picture.width = 200;
-    picture.height = 100;
-    for (int i = 0; i < 200 * 100 * 4; ++i) {
+    // Just above the bytes that one stored block of the file holds.
+    picture.width = 130;
+    picture.height = 128;
+    for (int i = 0; i < 130 * 128 * 4; ++i) {
         picture.rgba.push_back(static_cast<uint8_t>(i * 7));
     }
     picture.hidden = {1, 2, 3};
     const auto read = df::png::decode(df::png::encode(picture));
-    assert(read.width == 200 && read.height == 100);
+    assert(read.width == 130 && read.height == 128);
     assert(read.rgba == picture.rgba && read.hidden == picture.hidden);
     picture.rgba.pop_back();
     assert(refused([&] { (void)df::png::encode(picture); }));
@@ -131,14 +132,14 @@ void a_painted_texture_gets_new_levels() {
 
 void too_many_colors_become_the_nearest() {
     df::png::Picture picture;
-    picture.width = picture.height = 32;
-    for (int i = 0; i < 32 * 32; ++i) {
-        picture.rgba.insert(picture.rgba.end(), {static_cast<uint8_t>(i % 32 * 8),
-                                                 static_cast<uint8_t>(i / 32 * 8), 0, 255});
+    picture.width = picture.height = 17;
+    for (int i = 0; i < 17 * 17; ++i) {
+        picture.rgba.insert(picture.rgba.end(), {static_cast<uint8_t>(i % 17 * 15),
+                                                 static_cast<uint8_t>(i / 17 * 15), 0, 255});
     }
     const Bytes file = back(picture, true, 1);
     const auto texture = df::qpm::parse(file);
-    for (size_t i = 0; i < size_t{32} * 32; ++i) {
+    for (size_t i = 0; i < size_t{17} * 17; ++i) {
         for (size_t c = 0; c < 2; ++c) {
             const int apart = int{texture.palette[size_t{texture.pixels[i]} * 4 + c]} -
                               int{picture.rgba[i * 4 + c]};
