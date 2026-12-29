@@ -85,6 +85,20 @@
       }
     },
     {
+      "name": "tsan",
+      "inherits": "llvm",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_FLAGS_DEBUG": "-gline-tables-only -O1",
+        "CMAKE_CXX_FLAGS_DEBUG": "-gline-tables-only -O1",
+        "CMAKE_C_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
+        "MOTECH_SANITIZE_FLAGS": "-fsanitize=thread;-fno-omit-frame-pointer",
+        "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=thread"
+      }
+    },
+    {
       "name": "tidy",
       "inherits": "llvm",
       "cacheVariables": {
@@ -112,6 +126,10 @@
     {
       "name": "sanitize",
       "configurePreset": "sanitize"
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan"
     },
     {
       "name": "tidy",
@@ -146,6 +164,10 @@
     {
       "name": "sanitize",
       "configurePreset": "sanitize"
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan"
     },
     {
       "name": "tidy",

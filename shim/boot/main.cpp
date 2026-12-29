@@ -27,6 +27,7 @@ extern "C" {
 #include "sys/sys_presenter.h"
 #include "sys/sys_report.h"
 #include "sys/sys_telemetry.h"
+#include "sys/sys_threads.h"
 #include "sys/sys_time.h"
 #include "sys/sys_watch.h"
 #include "ui/options_store.h"
@@ -600,6 +601,7 @@ static void offer_menu_art(const df::Elf &elf, const std::string &path) {
 
 /** Boots the program the launch names and returns the exit status. */
 static int boot(const dfs::Launch &args) {
+    const dfs::sys::ThreadRole role(dfs::sys::kGuestRole);
 #if MOTECH_PROFILE
     const dfs::sys::ProfileSession profile(dfs::sys::preferences() / dfs::user_dir_name,
                                            DF_APP_VERSION, dfs::sys::kNtscFieldNs);

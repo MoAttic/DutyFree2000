@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "sys/sys_report.h"
+#include "sys/sys_threads.h"
 
 // The MoTech headers carry no linkage marker of their own.
 extern "C" {
@@ -244,6 +245,7 @@ class SongLoader {
 
     /** Loads each request and keeps the answer only while no newer one came. */
     void run() {
+        const dfs::sys::ThreadRole role(dfs::sys::kMusicRole);
         std::unique_lock<std::mutex> lock(mutex_);
         for (;;) {
             changed_.wait(lock, [this] { return stopping_ || wanted_.has_value(); });

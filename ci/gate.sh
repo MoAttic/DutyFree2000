@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The joined gate in one tree. The cheap checks come first, so a change they refuse ends before a long build or
 # test: the repository lint, the MoTech guard and clang-tidy on the files that differ from main. Then sanitize,
-# GCC, headless, the full tidy on Clang, the 100 ms CPU time gate and the Linux package. ci/ci.sh says which tests each preset runs.
+# the thread sanitizer, GCC, headless, the full tidy on Clang, the 100 ms CPU time gate and the Linux package. ci/ci.sh says which tests each preset runs.
 #   ci/gate.sh             every step
-#   ci/gate.sh <step>...   the named steps: lint, guard, changed, sanitize, default, headless, tidy,
+#   ci/gate.sh <step>...   the named steps: lint, guard, changed, sanitize, tsan, default, headless, tidy,
 #                          duration, package
 # Each step is ci/ci.sh or packaging/build.cmake. A preset's build tree is deleted as soon as its tests pass. The
 # guard and changed steps leave the headless and tidy trees, which those presets build on. The first failure
@@ -49,12 +49,12 @@ package_linux() {
         "-DDF_DEPS_DIR=$ROOT/.scratch/deps" ${args[@]+"${args[@]}"} -P packaging/build.cmake
 }
 
-all=(lint guard changed sanitize default headless tidy duration package)
+all=(lint guard changed sanitize tsan default headless tidy duration package)
 [ "$#" -gt 0 ] || set -- "${all[@]}"
 # A wrong name stops the gate before any step has run.
 for name in "$@"; do
     case $name in
-    lint | guard | changed | sanitize | default | headless | tidy | duration | package) ;;
+    lint | guard | changed | sanitize | tsan | default | headless | tidy | duration | package) ;;
     *)
         echo "ci/gate.sh: unknown step '$name'. Steps: ${all[*]}" >&2
         exit 2

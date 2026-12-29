@@ -7,6 +7,7 @@
 #include "sys_overlay.h"
 #include "sys_presenter.h"
 #include "sys_public.h"
+#include "sys_threads.h"
 #include <aaudio/AAudio.h>
 #include <algorithm>
 #include <android/log.h>
@@ -272,6 +273,7 @@ Work wait_for_work(const ANativeWindow *attached, uint64_t &presented) {
  *  queued lists on every wake and shows each new display in the window. Targets and textures
  *  survive a pause, because the context outlives the window surface. */
 void presenter_loop() {
+    const ThreadRole role(kPresenterRole);
     EglHost egl;
     const GlDevice gl = create_gl_device(egl.table());
     const MoTechGpuApi &device = *motech_gpu_gl_api(gl.get());

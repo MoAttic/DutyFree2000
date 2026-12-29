@@ -10,7 +10,8 @@ int main() {
     // The first failing step ends the script, so the order of this list is the order of refusal.
     assert(gate.find("\nset -euo pipefail\n") != std::string::npos);
     assert(
-        gate.find("\nall=(lint guard changed sanitize default headless tidy duration package)\n") !=
+        gate.find(
+            "\nall=(lint guard changed sanitize tsan default headless tidy duration package)\n") !=
         std::string::npos);
 
     // The cache folder, size and compiler check are set only when no ccache configuration names a

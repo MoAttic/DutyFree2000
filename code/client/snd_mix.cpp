@@ -8,6 +8,7 @@
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_public.h"
 #include "sys/sys_report.h"
+#include "sys/sys_threads.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -332,6 +333,7 @@ void AudioState::queue_locked(Command command) {
 }
 
 void AudioState::run() {
+    const dfs::sys::ThreadRole role(dfs::sys::kAudioRole);
     std::unique_lock<std::mutex> lock(mutex);
     try {
         serve(lock);

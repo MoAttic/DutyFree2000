@@ -51,7 +51,8 @@ struct Queue {
     std::atomic<uint32_t> interrupts{0};
     std::atomic<uint64_t> busy_ns{0};
     std::atomic<uint64_t> kind_ns[kKindCount]{}, kind_items[kKindCount]{},
-        kind_max_ns[kKindCount]{}, blocked_ns{0}, blocked_count{0}, gif_bytes{0};
+        kind_max_ns[kKindCount]{}, gif_bytes{0};
+    std::atomic<uint64_t> ring_ns{0}, ring_count{0}, drain_ns{0}, drain_count{0};
     std::mutex frame_lock;
     sys::GpuDisplay frame;
     int frame_w = 0, frame_h = 0;
@@ -124,8 +125,8 @@ uint64_t enqueue(Kind kind, int path, uint32_t offset, uint64_t value,
     if (!room()) {
         const uint64_t waited_from = host::now_ns();
         wait_serving(q, guard, room);
-        q.blocked_ns.fetch_add(host::now_ns() - waited_from, std::memory_order_relaxed);
-        q.blocked_count.fetch_add(1, std::memory_order_relaxed);
+        q.ring_ns.fetch_add(host::now_ns() - waited_from, std::memory_order_relaxed);
+        q.ring_count.fetch_add(1, std::memory_order_relaxed);
     }
     Item item;
     if (!q.spare.empty()) {
@@ -223,7 +224,10 @@ void drain() {
     Queue &q = queue();
     const uint64_t sequence = enqueue(Kind::Barrier, 0, 0, 0, {});
     std::unique_lock<std::mutex> guard(q.lock);
+    const uint64_t waited_from = host::now_ns();
     wait_serving(q, guard, [&] { return q.done >= sequence; });
+    q.drain_ns.fetch_add(host::now_ns() - waited_from, std::memory_order_relaxed);
+    q.drain_count.fetch_add(1, std::memory_order_relaxed);
 }
 
 void stop() {
@@ -266,14 +270,24 @@ void raise_interrupts(uint32_t csr_bits) {
     queue().interrupts.fetch_or(csr_bits, std::memory_order_acq_rel);
 }
 
+ProducerWaits producer_waits() {
+    const Queue &q = queue();
+    return {q.ring_ns.load(), q.ring_count.load(), q.drain_ns.load(), q.drain_count.load()};
+}
+
 void write_stats(std::FILE *out) {
     Queue &q = queue();
+    const ProducerWaits waits = producer_waits();
     static const char *const names[kKindCount] = {"gif", "priv", "present", "barrier"};
     constexpr uint64_t ms = dfs::sys::kNsPerMillisecond;
-    dfs_write_text(out, "gs raster: gif bytes %llu, producer waited %llu ms in %llu stalls\n",
+    dfs_write_text(out,
+                   "gs raster: gif bytes %llu, producer waited %llu ms in %llu stalls and "
+                   "%llu ms in %llu drains\n",
                    static_cast<unsigned long long>(q.gif_bytes.load()),
-                   static_cast<unsigned long long>(q.blocked_ns.load() / ms),
-                   static_cast<unsigned long long>(q.blocked_count.load()));
+                   static_cast<unsigned long long>(waits.ring_ns / ms),
+                   static_cast<unsigned long long>(waits.ring_count),
+                   static_cast<unsigned long long>(waits.drain_ns / ms),
+                   static_cast<unsigned long long>(waits.drain_count));
     for (size_t k = 0; k < kReportedKinds; ++k) {
         dfs_write_text(out, "gs raster: %s items %llu total %llu ms max %llu ms\n", names[k],
                        static_cast<unsigned long long>(q.kind_items[k].load()),

@@ -19,18 +19,23 @@
  */
 inline constexpr int64_t kBudgetUs = 100000;
 inline constexpr int64_t kSlowBuildFactor = 5;
-#if defined(__SANITIZE_ADDRESS__) || !defined(__OPTIMIZE__)
-inline constexpr bool kSlowBuild = true;
-#elif defined(__has_feature)
+/** The thread sanitizer runs the same code slower still. */
+inline constexpr int64_t kThreadCheckFactor = 40;
+#if defined(__has_feature)
 #if __has_feature(address_sanitizer)
-inline constexpr bool kSlowBuild = true;
-#else
-inline constexpr bool kSlowBuild = false;
+#define DFS_ADDRESS_CHECKS 1
 #endif
-#else
-inline constexpr bool kSlowBuild = false;
+#if __has_feature(thread_sanitizer)
+#define DFS_THREAD_CHECKS 1
 #endif
-inline constexpr int64_t kTestBudgetUs = kSlowBuild ? kBudgetUs * kSlowBuildFactor : kBudgetUs;
+#endif
+#if defined(__SANITIZE_THREAD__) || defined(DFS_THREAD_CHECKS)
+inline constexpr int64_t kTestBudgetUs = kBudgetUs * kThreadCheckFactor;
+#elif defined(__SANITIZE_ADDRESS__) || defined(DFS_ADDRESS_CHECKS) || !defined(__OPTIMIZE__)
+inline constexpr int64_t kTestBudgetUs = kBudgetUs * kSlowBuildFactor;
+#else
+inline constexpr int64_t kTestBudgetUs = kBudgetUs;
+#endif
 inline int g_test_failures = 0;
 #define CHECK(cond)                                                                                \
     do {                                                                                           \

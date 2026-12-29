@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The real raster thread, clock and timed wait of the GS queue.
 #include "gs/gs_queue_host.h"
+#include "sys/sys_threads.h"
 #include <chrono>
 #include <thread>
 
@@ -18,7 +19,10 @@ uint64_t now_ns() {
 }
 
 void start_raster(void (*body)()) {
-    g_raster = new std::thread(body);
+    g_raster = new std::thread([body] {
+        const sys::ThreadRole role(sys::kRasterRole);
+        body();
+    });
 }
 
 void join_raster() {

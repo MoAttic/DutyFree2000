@@ -5,6 +5,7 @@
 #include "sys_oled_care.h"
 #include "sys_presenter.h"
 #include "sys_report.h"
+#include "sys_threads.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -724,6 +725,7 @@ void PresenterThread::Impl::take(Frame &frame) {
 
 /** Serves the device: a call first, then the queued lists, then the newest frame. */
 void PresenterThread::Impl::run(const Open &open) {
+    const ThreadRole role(kPresenterRole);
     block_report_signal();
     std::unique_ptr<PresentDevice> device;
     try {

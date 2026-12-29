@@ -3,6 +3,7 @@
 // scheduler calls that move between them. kernel.cpp owns the scheduler and the clock. The traps
 // of kernel_trap.cpp read and change this state through the names below.
 #pragma once
+#include "fiber_watch.h"
 #include "shim.h"
 #include <cstdint>
 #include <deque>
@@ -115,6 +116,7 @@ struct Thread {
 #else
     ucontext_t uc;
     void *host_stack = nullptr;
+    FiberWatch watch;
 #endif
     ~Thread();
 };

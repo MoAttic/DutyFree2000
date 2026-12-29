@@ -11,6 +11,7 @@
 #include "sys/sys_frame.h"
 #include "sys/sys_public.h"
 #include "sys/sys_telemetry.h"
+#include "sys/sys_threads.h"
 #include "sys/sys_time.h"
 #include <time.h>
 #if defined(_WIN32)
@@ -130,6 +131,7 @@ void report_frames() {
                    audio.host_open, (unsigned long long)audio.host_underruns,
                    (unsigned long long)audio.host_frames_queued,
                    (unsigned long long)audio.host_frames_played);
+    dfs::sys::write_thread_times(stderr, g_vblanks);
 }
 
 /** Holds interrupts and thread changes back while it lives. The host runs a guest function on the
@@ -390,6 +392,10 @@ void pass_cpu([[maybe_unused]] Thread *from, Thread *to) {
 #else
     // The host side runs on the own stack of its thread. The profiler keeps one list per stack.
     MOTECH_PROFILE_STACK(to == &g_host ? nullptr : to);
+    if (from == &g_host) {
+        from->watch.adopt();
+    }
+    to->watch.enter();
     swapcontext(&from->uc, &to->uc);
 #endif
 }
@@ -823,6 +829,7 @@ void end_entry_thread() {
         munmap(g_main.host_stack, kEntryStackBytes);
     }
     g_main.host_stack = nullptr;
+    g_main.watch.drop();
 #endif
     g_main.ctx = nullptr;
 }
@@ -853,6 +860,7 @@ bool kern::create_host_context(Thread *t) {
         t->host_stack = nullptr;
         return false;
     }
+    t->watch.make();
     getcontext(&t->uc);
     t->uc.uc_stack.ss_sp = t->host_stack;
     t->uc.uc_stack.ss_size = host_stack_bytes(t);

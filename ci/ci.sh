@@ -6,15 +6,18 @@
 #   ci/ci.sh changed    the first, then clang-tidy on the files that differ from main, on the tidy preset
 #   ci/ci.sh duration   the first, then every unit test of a release build alone within 100 ms of CPU time
 #   ci/ci.sh send       the first, then the guard and the CPU time gate from one release build tree
+#   ci/ci.sh threads    the first, then the frame times of 1 to all cores from a release build
 #   ci/ci.sh <preset>   the first, then configure, build and ctest for a CMake preset
-# Presets: default, headless, release, sanitize, tidy.
+# Presets: default, headless, release, sanitize, tsan, tidy.
 # Each build runs the tests only it can fail. default (GCC) and sanitize (Clang) run them all. headless runs
 # the tests whose program changes without the windowing packages. tidy is the Clang build that sanitize
-# already tests, so it runs none.
+# already tests, so it runs none. tsan builds and runs only the tests that start threads, on the thread
+# sanitizer of Clang, with every library of the game instrumented too.
 # sanitize builds at -O1. ASan checks the accesses left after optimization, so a bad read or write that
 # the compiler removes as unused goes unreported. UBSan adds its checks before optimization.
 # Optional environment:
 #   JOBS                      build width (default: all cores)
+#   BENCH_REPEATS             runs of each setting of threads (default: 5)
 #   DF_SHIMMY_DIR             local Shimmy checkout for offline builds
 #   DF_SDL3_DIR               local SDL3 checkout for offline builds (with DF_SHIMMY_DIR the configure is offline)
 #   DF_MOTECH_DIR             local MoTech checkout at the pinned commit for offline builds
@@ -84,11 +87,52 @@ configure_preset() {
     cmake --preset "$preset" "${args[@]}" "${@:2}"
 }
 
+# Build the tests that start threads on the thread sanitizer and run them. A race fails its test.
+THREADED_TESTS='^(thread_parity|thread_race_.*|threads|audio_path_[0-9]+|audio_lifecycle|music|mixer_[0-9]+|gpu_queue|gs_queue|present)$'
+THREADED_TARGETS=(thread_parity_test thread_race_test thread_bench threads_test audio_path_test audio_lifecycle_test
+    music_test mixer_test gpu_queue_test gs_queue_test present_test)
+run_tsan() {
+    cmake --build --preset tsan --parallel "$1" --target "${THREADED_TARGETS[@]}"
+    TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1:exitcode=66" \
+        ctest --test-dir "$ROOT/.scratch/tsan" --output-on-failure --no-tests=error -R "$THREADED_TESTS"
+}
+
+# Time the made up game of the thread tests on 1, 2, 4 and all cores against one thread on one core. The settings
+# take turns, so a busy moment of the machine does not fall on one of them alone. The lines go to
+# .scratch/threads/bench.jsonl, each with the number of cores in front.
+run_threads() {
+    local n repeat cores clock mode allowed out="$ROOT/.scratch/threads"
+    n=$(jobs)
+    configure_timed
+    cmake --build --preset release --parallel "$n" --target thread_bench
+    mkdir -p "$out"
+    : >"$out/bench.jsonl"
+    mapfile -t allowed < <(taskset -cp $$ | sed 's/.*: //' | tr ',' '\n' |
+        while IFS=- read -r from to; do seq "$from" "${to:-$from}"; done)
+    for repeat in $(seq "${BENCH_REPEATS:-5}"); do
+        for clock in free paced; do
+            for mode in one-1 many-1 many-2 many-4 "many-${#allowed[@]}"; do
+                cores=${mode#*-}
+                [ "$cores" -le "${#allowed[@]}" ] || continue
+                printf '{"repeat":%s,"cores":%s,"load":"%s","run":%s}\n' "$repeat" "$cores" \
+                    "$(cut -d' ' -f1 /proc/loadavg)" \
+                    "$(taskset -c "$(IFS=,; echo "${allowed[*]:0:cores}")" \
+                        "$ROOT/.scratch/release/thread_bench" "${mode%-*}" "$clock" 1200 60000 1000)" |
+                    tee -a "$out/bench.jsonl"
+            done
+        done
+    done
+}
+
 # Configure, build and test one CMake preset.
 run_preset() {
     local preset=$1 n
     n=$(jobs)
     configure_preset "$preset"
+    if [ "$preset" = tsan ]; then
+        run_tsan "$n"
+        return
+    fi
     cmake --build --preset "$preset" --parallel "$n"
     # Every clang-tidy check and the analyzer, held to the baseline of the guard.
     if [ "$preset" = tidy ]; then
@@ -157,7 +201,7 @@ run_changed() {
 
 main() {
     if [ "$#" -gt 1 ]; then
-        echo "usage: ci/ci.sh [guard|changed|duration|send|preset]" >&2
+        echo "usage: ci/ci.sh [guard|changed|duration|send|threads|preset]" >&2
         return 2
     fi
     setup_ccache
@@ -170,6 +214,8 @@ main() {
         run_duration
     elif [ "$#" -eq 1 ] && [ "$1" = "send" ]; then
         run_send
+    elif [ "$#" -eq 1 ] && [ "$1" = "threads" ]; then
+        run_threads
     elif [ "$#" -eq 1 ]; then
         run_preset "$1"
     fi

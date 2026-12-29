@@ -359,6 +359,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     -Wl,--wrap=_ZN3dfs3sys12write_atomicERKNSt10filesystem7__cxx114pathESt17basic_string_viewIcSt11char_traitsIcEE)
   add_test(NAME frame_timing COMMAND frame_timing_test)
 endif()
+# The processor time of the threads by their role.
+add_executable(threads_test tests/threads_test.cpp)
+dfs_house(threads_test)
+target_compile_options(threads_test PRIVATE -UNDEBUG)
+target_link_libraries(threads_test PRIVATE dfs_sys)
+add_test(NAME threads COMMAND threads_test)
 # Nothing of the profiler reaches a build without it.
 add_executable(profiler_test tests/profiler_test.cpp)
 dfs_house(profiler_test)
@@ -567,3 +573,32 @@ foreach(test IN LISTS dfs_all_tests)
     set_tests_properties(${test} PROPERTIES LABELS unit TIMEOUT 5)
   endif()
 endforeach()
+
+# The thread tests run a whole guest with every thread of the game, so they are no unit tests. They
+# carry the label threads and hold no CPU budget. One runs the same fields with one thread and with
+# many and compares them. The other runs all threads at once, which the tsan preset watches. The
+# linker wraps the start of the raster thread and the processor count, so one program does both.
+if(TARGET dfs_standalone AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(thread_rig OBJECT tests/fakes/thread_rig.cpp tests/fakes/fake_diagnostics.cpp
+    tests/fakes/fake_disk.cpp)
+  target_link_libraries(thread_rig PUBLIC dfs_standalone)
+  target_include_directories(thread_rig PUBLIC tests)
+  foreach(name IN ITEMS thread_parity_test thread_race_test thread_bench)
+    add_executable(${name} tests/${name}.cpp)
+    target_link_libraries(${name} PRIVATE thread_rig)
+    foreach(symbol IN ITEMS _ZN3dfs2gs4host12start_rasterEPFvvE _ZN3dfs2gs4host11join_rasterEv
+        _ZN3dfs2gs4host13wait_producerERSt18condition_variableRSt11unique_lockISt5mutexERKSt8functionIFbvEE
+        _ZNSt6thread20hardware_concurrencyEv)
+      target_link_options(${name} PRIVATE "LINKER:--wrap=${symbol}")
+    endforeach()
+  endforeach()
+  foreach(name IN ITEMS thread_rig thread_parity_test thread_race_test thread_bench)
+    dfs_house(${name})
+    target_compile_options(${name} PRIVATE -UNDEBUG)
+  endforeach()
+  add_test(NAME thread_parity COMMAND thread_parity_test)
+  add_test(NAME thread_race_stepped COMMAND thread_race_test stepped)
+  add_test(NAME thread_race_realtime COMMAND thread_race_test realtime)
+  set_tests_properties(thread_parity thread_race_stepped thread_race_realtime
+    PROPERTIES LABELS threads TIMEOUT 300)
+endif()

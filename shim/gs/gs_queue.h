@@ -39,7 +39,14 @@ struct Sink {
 };
 /** Installs the consumer before start. Fails fast when a member is missing or the thread runs. */
 void set_sink(const Sink &sink);
-/** Writes the raster busy time by item kind and the time the producer waited on a full ring. */
+/** The time the producer waited for the raster thread since the process started. */
+struct ProducerWaits {
+    uint64_t ring_ns = 0, ring_count = 0;   /**< On a full ring. */
+    uint64_t drain_ns = 0, drain_count = 0; /**< For every queued item to run. */
+};
+/** Reads the waits of the producer. Any thread. */
+ProducerWaits producer_waits();
+/** Writes the raster busy time by item kind and the time the producer waited. */
 void write_stats(std::FILE *out);
 /** True between start and stop, so a shutdown path stops only a thread that was started. */
 bool running();
