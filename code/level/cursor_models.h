@@ -3,6 +3,7 @@
 // of the disc and writes them as open OBJ files, and the game reads those.
 #pragma once
 #include "cursor_files.h"
+#include "ob_model.h"
 #include "png.h"
 #include "sys/sys_menu_art.h"
 #include "texture_reader.h"
@@ -16,8 +17,8 @@
 
 namespace df::level {
 
-/** The numbers of a place or of a color, and the corners of a triangle. */
-inline constexpr size_t kModelAxes = 3, kTriangleCorners = 3;
+/** The numbers of a place or of a color. */
+inline constexpr size_t kModelAxes = 3;
 
 /** One corner of a model, in the units and the axes of the disc, where y points up. */
 struct ModelCorner {

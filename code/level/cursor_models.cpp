@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The record layouts are those of the TimeSplitters decompilation: ObModel, ObPart, ObGeometry and
-// ObVifChunk.
 #include "cursor_models.h"
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <map>
 #include <stdexcept>
 #include <utility>
 
 namespace df::level {
 namespace {
-/** The most parts, strips and triangles a model of the disc is taken with. */
-constexpr uint32_t kMaxParts = 256, kMaxStrips = 4096;
+/** The most parts and triangles a model of the disc is taken with. */
+constexpr uint32_t kMaxParts = 256;
 constexpr size_t kMaxTriangles = 16384;
-/** The two geometry sets of a part. The second is drawn blended. */
-constexpr uint32_t kGeometrySets = 2;
-constexpr uint32_t kStripCountMask = 0x7fffu, kStripEnd = 0x8000u, kStripFlipShift = 16;
 /** The console vertex colors are of 128 for full. */
 constexpr float kFullTint = 128.0f;
 /** Corners that agree to one part in this many of a unit are one. */
@@ -24,30 +18,8 @@ constexpr float kWeld = 1000.0f;
 /** A triangle whose doubled area is below this only turns a strip. */
 constexpr float kNoArea = 1e-9f;
 
-/** The geometry record of a part: the offsets of its streams. */
-struct Geometry {
-    uint32_t packets, places, coords, tints, unused, normals;
-};
-/** One run of strips that share a texture. A format below zero ends the list. */
-struct Chunk {
-    int32_t texture;
-    uint32_t first_packet, packets, first_vertex, vertices;
-    int32_t format;
-};
-/** The place of the fields of a part, the bytes of one part and of the other records. */
-constexpr uint32_t kPartBytes = 80, kPartChunks = 8, kPartGeometry = 20;
-constexpr uint32_t kPacketBytes = 16, kPlaceBytes = 12, kCoordBytes = 16, kTintBytes = 4;
+/** Where an object file names the header of its model. */
 constexpr uint32_t kHeaderOffset = 4;
-
-/** Reads a record at an offset. Throws when it lies outside the file. */
-template <class T> T record(std::span<const uint8_t> file, uint64_t at) {
-    T out;
-    if (at > file.size() || sizeof out > file.size() - at) {
-        throw std::runtime_error("A cursor model holds a record past its end");
-    }
-    std::memcpy(&out, file.data() + at, sizeof out);
-    return out;
-}
 
 /** A coordinate the host can draw. The console has no infinity, so a few hold its largest one. */
 float finite(float value) {
@@ -55,16 +27,17 @@ float finite(float value) {
 }
 
 /** Reads one vertex. */
-ModelCorner read_corner(std::span<const uint8_t> file, const Geometry &from, uint64_t vertex) {
+ModelCorner read_corner(std::span<const uint8_t> file, const ObGeometry &from, uint64_t vertex) {
     ModelCorner out;
-    out.place = record<std::array<float, kModelAxes>>(file, from.places + vertex * kPlaceBytes);
+    out.place =
+        ob_record<std::array<float, kModelAxes>>(file, from.places + vertex * kObPlaceBytes);
     std::transform(out.place.begin(), out.place.end(), out.place.begin(), finite);
-    out.uv = record<std::array<float, 2>>(file, from.coords + vertex * kCoordBytes);
+    out.uv = ob_record<std::array<float, 2>>(file, from.coords + vertex * kObCoordBytes);
     out.uv = {finite(out.uv[0]), 1.0f - finite(out.uv[1])};
     out.tint.fill(1.0f);
     if (from.tints != 0) {
         const auto color =
-            record<std::array<uint8_t, kTintBytes>>(file, from.tints + vertex * kTintBytes);
+            ob_record<std::array<uint8_t, kObTintBytes>>(file, from.tints + vertex * kObTintBytes);
         for (size_t c = 0; c < out.tint.size(); ++c) {
             out.tint[c] = std::min(static_cast<float>(color[c]) / kFullTint, 1.0f);
         }
@@ -72,54 +45,23 @@ ModelCorner read_corner(std::span<const uint8_t> file, const Geometry &from, uin
     return out;
 }
 
-/** The triangles read so far and the part they are read from. */
-struct Gathered {
-    std::vector<ModelTriangle> triangles;
-    uint32_t part = 0;
-};
-
-/** Adds the triangles of the strips of one chunk. */
-void add_chunk(std::span<const uint8_t> file, const Geometry &from, const Chunk &chunk,
-               Gathered &out) {
-    if (chunk.packets > kMaxStrips) {
-        throw std::runtime_error("A cursor model holds too many strips");
-    }
-    uint64_t vertex = chunk.first_vertex;
-    for (uint32_t strip = 0; strip < chunk.packets; ++strip) {
-        const auto head = record<uint32_t>(
-            file, from.packets + (uint64_t{chunk.first_packet} + strip) * kPacketBytes);
-        const uint32_t count = head & kStripCountMask;
-        uint32_t flip = (head >> kStripFlipShift) & 1u;
-        for (uint32_t i = 0; i + 2 < count; ++i, flip ^= 1u) {
-            const ModelTriangle made{{read_corner(file, from, vertex + i),
-                                      read_corner(file, from, vertex + i + 1 + flip),
-                                      read_corner(file, from, vertex + i + 2 - flip)},
-                                     out.part};
-            if (has_area(made)) {
-                out.triangles.push_back(made);
-            }
+/** Adds the triangles of one chunk that cover anything. */
+void add_chunk(std::span<const uint8_t> file, const ObSet &set, const ObChunk &chunk,
+               std::vector<ModelTriangle> &out) {
+    visit_triangles(file, set.from, chunk, [&](const ObTriangle &corners) {
+        ModelTriangle made;
+        made.part = set.part;
+        for (size_t c = 0; c < corners.size(); ++c) {
+            made.corners[c] =
+                read_corner(file, set.from, uint64_t{chunk.first_vertex} + corners[c]);
         }
-        if (out.triangles.size() > kMaxTriangles) {
+        if (has_area(made)) {
+            out.push_back(made);
+        }
+        if (out.size() > kMaxTriangles) {
             throw std::runtime_error("A cursor model holds too many triangles");
         }
-        vertex += count;
-        if ((head & kStripEnd) != 0) {
-            return;
-        }
-    }
-}
-
-/** Adds one geometry set of the part at an offset. */
-void add_set(std::span<const uint8_t> file, uint32_t part, uint32_t set, Gathered &out) {
-    uint64_t at = record<uint32_t>(file, uint64_t{part} + kPartChunks + set * sizeof(uint32_t));
-    if (at == 0) {
-        return;
-    }
-    const auto from = record<Geometry>(file, part + kPartGeometry + set * sizeof(Geometry));
-    for (auto chunk = record<Chunk>(file, at); chunk.format >= 0; chunk = record<Chunk>(file, at)) {
-        add_chunk(file, from, chunk, out);
-        at += sizeof(Chunk);
-    }
+    });
 }
 
 /** A corner on the grid that welds corners. */
@@ -194,19 +136,17 @@ bool has_area(const ModelTriangle &t) {
 }
 
 std::vector<ModelTriangle> read_model(std::span<const uint8_t> file) {
-    const auto header = record<uint32_t>(file, kHeaderOffset);
-    const auto parts = record<uint32_t>(file, header);
-    if (parts > kMaxParts || parts * kPartBytes > header) {
+    const auto header = ob_record<uint32_t>(file, kHeaderOffset);
+    if (ob_record<uint32_t>(file, header) > kMaxParts) {
         throw std::runtime_error("A cursor model holds too many parts");
     }
-    Gathered out;
-    for (; out.part < parts; ++out.part) {
-        const uint32_t part = header - (parts - out.part) * kPartBytes;
-        for (uint32_t set = 0; set < kGeometrySets; ++set) {
-            add_set(file, part, set, out);
+    std::vector<ModelTriangle> out;
+    for (const ObSet &set : read_sets(file, header)) {
+        for (const ObChunk &chunk : set.chunks) {
+            add_chunk(file, set, chunk, out);
         }
     }
-    return std::move(out.triangles);
+    return out;
 }
 
 std::vector<ModelTriangle> second_piece(const std::vector<ModelTriangle> &model, uint32_t part) {
