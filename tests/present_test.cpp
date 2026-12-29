@@ -218,6 +218,26 @@ void later_lists_wait_for_the_frame() {
     CHECK(sys::gpu_pending() == 0);
 }
 
+/** The same holds for a frame handed over while the presenter is in a round that began without
+ *  one. The call runs in such a round, between the look for a frame and the replay. */
+void a_round_without_a_frame_runs_no_later_list() {
+    test::FakeGpu fake;
+    Seen seen;
+    sys::PresenterThread thread(gated(fake, seen));
+    constexpr uint32_t kShown = 510;
+    enqueue_target(kShown, true);
+    enqueue_pass(kShown);
+    thread.call([&] {
+        thread.submit(display_of(kShown), {1337, 777}, {}, nullptr);
+        enqueue_pass(kShown); // the clear of the next frame
+    });
+    settle(thread);
+    thread.stop();
+    CHECK(seen.passes == std::vector<size_t>{1});
+    CHECK(fake.of(MOTECH_GPU_PASS).size() == 2);
+    CHECK(sys::gpu_pending() == 0);
+}
+
 #ifdef SIGUSR1
 /** The report signal only sets the flag: no call of the device fails, the process lives and the
  *  presenter thread never takes the signal. */
@@ -315,6 +335,7 @@ static int test_main() {
     the_startup_line_tells_the_context_and_the_timer();
     black_frames_are_never_shown();
     later_lists_wait_for_the_frame();
+    a_round_without_a_frame_runs_no_later_list();
 #ifdef SIGUSR1
     the_report_signal_leaves_the_presenter_alone();
 #endif

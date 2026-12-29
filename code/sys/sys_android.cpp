@@ -203,6 +203,7 @@ struct PendingFrame {
     GpuDisplay display;
     Presentation presentation{};
     OverlayFrame overlay;
+    uint64_t lists = 0; /**< The lists queued when the frame was handed over. */
 };
 PendingFrame pending;
 uint64_t pending_seq = 0;
@@ -233,6 +234,7 @@ struct Work {
     ANativeWindow *window = nullptr;
     bool show = false;
     PendingFrame frame;
+    uint64_t lists = 0; /**< The count of lists to stop the replay at. */
 };
 
 /** Moves the pending frame into local and leaves the pending overlay runs empty. The caller holds
@@ -240,6 +242,7 @@ struct Work {
 void take_pending(PendingFrame &local) {
     local.display = pending.display;
     local.presentation = pending.presentation;
+    local.lists = pending.lists;
     local.overlay.design = pending.overlay.design;
     local.overlay.runs.swap(pending.overlay.runs);
     pending.overlay.runs.clear();
@@ -266,6 +269,9 @@ Work wait_for_work(const ANativeWindow *attached, uint64_t &presented) {
         presented = pending_seq;
         work.show = true;
     }
+    // Lists queued after a frame may clear what it shows, so they wait until it is on screen. Without
+    // a frame the replay stops at the lists of now, since one can come once the lock is open.
+    work.lists = work.show ? work.frame.lists : gpu_enqueued();
     return work;
 }
 
@@ -282,7 +288,7 @@ void presenter_loop() {
     for (;;) {
         Work work = wait_for_work(egl.window(), presented);
         egl.attach(work.window);
-        (void)gpu_service(device);
+        (void)gpu_service(device, work.lists);
         if (work.show && work.window) {
             const Size out = egl.output();
             backdrop.show(device, work.frame.display, out, work.frame.presentation,
@@ -315,6 +321,7 @@ void wait_until_visible(std::unique_lock<std::mutex> &lock) {
 void store_pending(const GpuDisplay &display, Presentation placement, const OverlayFrame *overlay) {
     pending.display = display;
     pending.presentation = placement;
+    pending.lists = gpu_enqueued();
     // The quads are copied. The texels stay with the registry, which keeps them until it is
     // cleared.
     if (overlay) {

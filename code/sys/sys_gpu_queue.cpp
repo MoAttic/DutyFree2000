@@ -757,6 +757,10 @@ void PresenterThread::Impl::run(const Open &open) {
             take(frame);
             taken = submitted;
         }
+        // The lists of a frame were queued before the frame was handed over, so they run first.
+        // Later ones may clear what it shows, so they wait until it is on screen. A frame can also be
+        // handed over once the lock is open, so a round without one stops at the lists of now.
+        const uint64_t lists = fresh ? frame.lists : gpu_enqueued();
         guard.unlock();
         if (work) {
             (*work)();
@@ -765,9 +769,7 @@ void PresenterThread::Impl::run(const Open &open) {
             done.notify_all();
             guard.unlock();
         }
-        // The lists of a frame were queued before the frame was handed over, so they run first.
-        // Later ones may clear what it shows, so they wait until it is on screen.
-        (void)gpu_service(device->api(), fresh ? frame.lists : UINT64_MAX);
+        (void)gpu_service(device->api(), lists);
         if (fresh) {
             show(*device, frame);
         }
