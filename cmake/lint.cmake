@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The lint gate. The flags, the bounds traps and the clang-tidy targets are those of the MoTech lint profile,
 # and this game adds no flag of its own. A bad array index stops the program, in player builds too.
-# Test targets stay on dfs_house.
+# The containers of the standard library stop the program in the same way. Test targets stay on dfs_house.
 include_guard(GLOBAL)
 include(${CMAKE_CURRENT_LIST_DIR}/strict_baseline.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/motech_source.cmake)
@@ -11,6 +11,9 @@ include("${DF_MOTECH_TREE}/cmake/MoTechSafety.cmake")
 set(DFS_STRICT_TARGETS dfs_report dfs_sys dfs_renderer dfs_client dfs_ui dfs_qcommon dfs_shim dfs_standalone dfs_game df_tools df_tool
   df_elf df_check_promoted dfs_options df_standalone_extractor df_p4ck df_level dutyfree2000 dutyfree2000_launcher
   dutyfree2000-setup df_host)
+
+# The code of a player build that runs in a match: the game, its shim, its host and the two C++ plugins of MoTech.
+set(DFS_TRAP_PROVEN dfs_game dfs_shim dfs_client dfs_renderer motech_jolt motech_ozz)
 
 # What clang-tidy reads. The other files need Android, Windows or the payload of a package to compile.
 set(DFS_TIDY_FILES code shim tools packaging/native/install.cpp packaging/native/host.cpp
@@ -37,4 +40,11 @@ function(dfs_apply_lint)
     motech_lint_profile(TIER 2 CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/tools/motech_guard.cfg"
                         DIRS ${DFS_TIDY_FILES})
   endif()
+endfunction()
+
+# Test that a bad index stops each proven target, with the very flags it compiles with. Call it after dfs_apply_lint.
+function(dfs_prove_traps)
+  foreach(target IN LISTS DFS_TRAP_PROVEN)
+    motech_lint_trap_proof(${target})
+  endforeach()
 endfunction()
