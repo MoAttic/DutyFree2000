@@ -10,6 +10,7 @@
 #include "fakes/fake_diagnostics.h"
 #include "fakes/fake_disk.h"
 #include "fakes/guest_program.h"
+#include "fakes/mapped_bytes.h"
 #include "g_r5900_interp.h"
 #include "gs/gs_state.h"
 #include "iop/cd.h"
@@ -25,52 +26,31 @@
 #include <random>
 #include <string>
 #include <vector>
-#if defined(__linux__)
-#include <sys/mman.h>
-#endif
 
 using namespace dfs::test;
 using dfs::guest::StateResult;
 
 namespace {
-/** Room for a whole guest state, filled with one byte. Linux maps all pages in the one call, which
- * costs far less CPU than a fault on every page of the several states a case holds. */
+/** Room for a whole guest state, filled with one byte. */
 class Room {
   public:
     explicit Room(uint8_t fill = 0) {
-#if defined(__linux__)
-        void *pages = mmap(nullptr, kGuestStateBytes, PROT_READ | PROT_WRITE,
-                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0);
-        assert(pages != MAP_FAILED);
-        data_ = static_cast<uint8_t *>(pages);
-#else
-        data_ = new uint8_t[kGuestStateBytes]();
-#endif
         if (fill != 0) {
-            std::memset(data_, fill, kGuestStateBytes);
+            std::memset(bytes_.data(), fill, bytes_.size());
         }
     }
-    Room(const Room &) = delete;
-    Room &operator=(const Room &) = delete;
-    ~Room() {
-#if defined(__linux__)
-        munmap(data_, kGuestStateBytes);
-#else
-        delete[] data_;
-#endif
-    }
     uint8_t *begin() {
-        return data_;
+        return bytes_.data();
     }
     uint8_t *end() {
-        return data_ + kGuestStateBytes;
+        return bytes_.data() + bytes_.size();
     }
     bool operator==(const Room &other) const {
-        return std::memcmp(data_, other.data_, kGuestStateBytes) == 0;
+        return std::memcmp(bytes_.data(), other.bytes_.data(), bytes_.size()) == 0;
     }
 
   private:
-    uint8_t *data_ = nullptr;
+    MappedBytes bytes_{kGuestStateBytes};
 };
 
 /** The command of a player in a tick, different for each of both. */

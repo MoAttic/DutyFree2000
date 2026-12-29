@@ -10,6 +10,7 @@
 #include "ee/guest_state.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/guest_program.h"
+#include "fakes/mapped_bytes.h"
 #include "fakes/ragdoll_person.h"
 #include "g_r5900_interp.h"
 #include "gs/gs_state.h"
@@ -20,7 +21,6 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
-#include <memory>
 
 using namespace dfs::test;
 namespace bodies = dfs::bodies;
@@ -63,24 +63,20 @@ void run_ticks(uint64_t &tick, unsigned count) {
     }
 }
 
-/** A buffer for one saved state, whose pages the first save touches. */
+/** A buffer for one saved state. */
 struct Block {
-    std::unique_ptr<uint8_t[]> bytes;
-    size_t capacity, size = 0;
+    MappedBytes bytes{motech_state_bytes(&dfs::sim::ops().state)};
+    size_t size = 0;
 
-    Block()
-        : bytes(std::make_unique_for_overwrite<uint8_t[]>(
-              motech_state_bytes(&dfs::sim::ops().state))),
-          capacity(motech_state_bytes(&dfs::sim::ops().state)) {}
     void save() {
-        assert(motech_state_save(&dfs::sim::ops().state, bytes.get(), capacity, &size) ==
+        assert(motech_state_save(&dfs::sim::ops().state, bytes.data(), bytes.size(), &size) ==
                MOTECH_OK);
     }
     void restore() const {
-        assert(motech_state_restore(&dfs::sim::ops().state, bytes.get(), size) == MOTECH_OK);
+        assert(motech_state_restore(&dfs::sim::ops().state, bytes.data(), size) == MOTECH_OK);
     }
     bool operator==(const Block &other) const {
-        return size == other.size && std::memcmp(bytes.get(), other.bytes.get(), size) == 0;
+        return size == other.size && std::memcmp(bytes.data(), other.bytes.data(), size) == 0;
     }
 };
 
