@@ -37,7 +37,11 @@ int start_engine_sound(const MoTechAudioApi &engine) {
         return samples;
     }();
     static const MoTechPcm pcm{wave.data(), kPeriod, 1, kAudioRateHz};
-    const MoTechPlayDesc play{&pcm, MOTECH_AUDIO_SFX, 0.5f, 0.0f, true};
+    MoTechPlayDesc play{};
+    play.pcm = &pcm;
+    play.audio_class = MOTECH_AUDIO_SFX;
+    play.gain = 0.5f;
+    play.loop = true;
     return engine.play_pcm(engine.self, &play);
 }
 
