@@ -157,6 +157,28 @@ static InputOptions mouse_options(binding::Assignment &devices) {
     return options;
 }
 
+/** The left mouse button fires, on R2, and the right one is the alternate fire, on R1. */
+static void the_mouse_buttons_fire() {
+    constexpr int left = 1, right = 3, r2 = 1 << 9, r1 = 1 << 11;
+    binding::Assignment one{};
+    InputOptions options = mouse_options(one);
+    for (auto &action : options.bindings[0])
+        action[0] = InputOptions::default_binding;
+    auto &input = host_input();
+    input.mouse_button(left, true);
+    frame(options, one, {});
+    assert(pad_held(0) == r2);
+    input.mouse_button(right, true);
+    frame(options, one, {});
+    assert(pad_held(0) == (r2 | r1));
+    input.mouse_button(left, false);
+    frame(options, one, {});
+    assert(pad_held(0) == r1);
+    input.release_all();
+    binding::pads().release();
+    pad_clear();
+}
+
 /** A slow picture may run two ticks on the input of one frame. Only the first turns the view. */
 static void a_frame_of_two_ticks_turns_once() {
     binding::Assignment one{};
@@ -295,6 +317,7 @@ static int test_main() {
     assert(binding::defaults(1, 14)[0] == binding::pad);
 
     host_input_reaches_the_guest_pads();
+    the_mouse_buttons_fire();
     a_frame_of_two_ticks_turns_once();
     a_free_mouse_turns_nothing();
     keys_have_console_names();

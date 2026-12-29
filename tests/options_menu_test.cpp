@@ -993,8 +993,8 @@ int main() {
         assert(menu.rows()[1].value == options_actions()[index]);
         return menu.rows()[3].value;
     };
-    assert(action(8) == "Wheel Up, Q" && action(9) == "Wheel Down, E");
-    assert(action(10) == "RMB, LShift, RShift" && action(11) == "LMB, LCtrl, RCtrl");
+    assert(action(8) == "Wheel Up, Q" && action(9) == "LMB, Wheel Down, E");
+    assert(action(10) == "LShift, RShift" && action(11) == "RMB, LCtrl, RCtrl");
     assert(action(14) == "Space, Enter, KP Enter" && action(15) == "R, F");
     menu.focus(3);
     key(OptionsKey::Confirm);

@@ -110,6 +110,7 @@ const std::array<StickAxis, kStickAxisCount> sticks = {{{letter('J'), letter('L'
 
 const Codes &defaults(unsigned scheme, unsigned action) {
     // Rows follow options_actions. Gamepad offsets follow SDL_GameControllerButton.
+    // A new player of the game fires on R2 and uses the alternate fire on R1.
     static constexpr Codes keyboard[] = {{Tab},
                                          {},
                                          {},
@@ -119,9 +120,9 @@ const Codes &defaults(unsigned scheme, unsigned action) {
                                          {Down},
                                          {Left},
                                          {wheel_up, letter('Q')},
-                                         {wheel_down, letter('E')},
-                                         {mouse + 3, LeftShift, RightShift},
-                                         {mouse + 1, LeftCtrl, RightCtrl},
+                                         {mouse + 1, wheel_down, letter('E')},
+                                         {LeftShift, RightShift},
+                                         {mouse + 3, LeftCtrl, RightCtrl},
                                          {letter('V')},
                                          {letter('C'), Backspace},
                                          {Space, Enter, KeypadEnter},
