@@ -5,7 +5,7 @@
 #   ci/ci.sh guard      the above, then the MoTech guard test on the headless preset
 #   ci/ci.sh changed    the first, then clang-tidy on the files that differ from main, on the tidy preset
 #   ci/ci.sh duration   the first, then every unit test of a release build alone within 100 ms of CPU time
-#   ci/ci.sh send       the first, then the guard and the CPU time gate from one release build tree
+#   ci/ci.sh send       the first, then the guard, the CPU time gate and one thread against many from one release tree
 #   ci/ci.sh threads    the first, then the frame times of 1 to all cores from a release build
 #   ci/ci.sh <preset>   the first, then configure, build and ctest for a CMake preset
 # Presets: default, headless, release, sanitize, tsan, tidy.
@@ -185,11 +185,13 @@ run_duration() {
 }
 
 # The guard reads the sources and its tracked config, not the preset, so it runs from the release tree and no
-# second tree is configured. It still runs first, so what it refuses ends before the long build.
+# second tree is configured. It still runs first, so what it refuses ends before the long build. The parity test
+# needs more processor time than a unit test may use, so it runs here by name.
 run_send() {
     configure_timed
     guard_in release
     time_units
+    ctest --test-dir "$ROOT/.scratch/release" --output-on-failure --no-tests=error -R '^thread_parity$'
 }
 
 # clang-tidy on the C and C++ files that differ from the merge base with main. A file may include the
