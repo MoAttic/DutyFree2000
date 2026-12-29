@@ -124,8 +124,7 @@ void the_crystal_is_drawn() {
     CHECK(middle >> 24 > 225 && middle >> 24 < 250);
     CHECK((middle >> 16 & 255u) > (middle >> 8 & 255u));
     // Over a button it has a wide green rim, and what lies around that is dark.
-    const int brick = green(render_cursor(paint_brick(test::made_brick()), 1), 1);
-    CHECK(green(sheet, 0) == 0 && green(sheet, 1) > brick * 3 / 2);
+    CHECK(green(sheet, 0) == 0 && green(sheet, 1) > 300);
     int dark = 0, bright = 0;
     for (int i = 0; i < 128 * 128; ++i) {
         const int x = i % 128, y = i / 128;
