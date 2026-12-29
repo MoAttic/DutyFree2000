@@ -14,18 +14,19 @@ extern "C" {
 namespace dfs::intake {
 namespace {
 /** The green of the bar and of the prompt once the game takes over. */
-constexpr MoTechExtractColor kAccent{0.27f, 0.83f, 0.38f, 1.0f};
+constexpr float kAccentRed = 0.27f, kAccentGreen = 0.83f, kAccentBlue = 0.38f;
+constexpr MoTechExtractColor kAccent{kAccentRed, kAccentGreen, kAccentBlue, 1.0f};
 /** The height of a capital letter of a line, as a part of the size of the line. */
 constexpr float kCapHeight = 0.7f;
 /** The value of a distance field on an edge and from the edge to its end. */
 constexpr float kEdge = 128.0f, kSpan = 127.0f;
 constexpr float kByte = 255.0f;
 constexpr uint32_t kGreenShift = 8, kBlueShift = 16, kAlphaShift = 24;
-constexpr uint32_t kOpaque = 0xff000000u;
+constexpr uint32_t kOpaque = 0xff000000u, kByteMask = 0xffu;
 
 /** One channel of a pixel, 0 to 255. */
 float channel(uint32_t pixel, uint32_t shift) {
-    return static_cast<float>((pixel >> shift) & 0xffu);
+    return static_cast<float>((pixel >> shift) & kByteMask);
 }
 
 /** A channel from 0 to 255 out of a value that may stray by rounding. */
@@ -39,23 +40,31 @@ void blend(Canvas &canvas, int x, int y, const MoTechExtractColor &color, float 
     if (alpha <= 0.0f) {
         return;
     }
-    uint32_t &pixel =
-        canvas.pixels[static_cast<size_t>(y) * static_cast<size_t>(canvas.width) +
-                      static_cast<size_t>(x)];
+    uint32_t &pixel = canvas.pixels[static_cast<size_t>(y) * static_cast<size_t>(canvas.width) +
+                                    static_cast<size_t>(x)];
     const auto mix = [&](float over, uint32_t shift) {
         return byte_of(over * kByte * alpha + channel(pixel, shift) * (1.0f - alpha)) << shift;
     };
     pixel = kOpaque | mix(color.r, 0) | mix(color.g, kGreenShift) | mix(color.b, kBlueShift);
 }
 
-/** Calls a painter with the center of every pixel of the canvas inside a box. */
+/** A place on the canvas. */
+struct Point {
+    float x, y;
+};
+
+/** The sides of a part of the canvas. */
+struct Bounds {
+    float left, top, right, bottom;
+};
+
+/** Calls a painter with the center of every pixel of the canvas inside some bounds. */
 template <class Painter>
-void each_pixel(const Canvas &canvas, float left, float top, float right, float bottom,
-                Painter &&painter) {
-    const int from_x = std::max(static_cast<int>(std::floor(left)), 0);
-    const int from_y = std::max(static_cast<int>(std::floor(top)), 0);
-    const int to_x = std::min(static_cast<int>(std::ceil(right)), canvas.width);
-    const int to_y = std::min(static_cast<int>(std::ceil(bottom)), canvas.height);
+void each_pixel(const Canvas &canvas, const Bounds &bounds, Painter &&painter) {
+    const int from_x = std::max(static_cast<int>(std::floor(bounds.left)), 0);
+    const int from_y = std::max(static_cast<int>(std::floor(bounds.top)), 0);
+    const int to_x = std::min(static_cast<int>(std::ceil(bounds.right)), canvas.width);
+    const int to_y = std::min(static_cast<int>(std::ceil(bounds.bottom)), canvas.height);
     for (int y = from_y; y < to_y; ++y) {
         for (int x = from_x; x < to_x; ++x) {
             painter(x, y, static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
@@ -71,18 +80,19 @@ float overlap(float center, float from, float to) {
 /** Fills a rectangle with smooth sides. */
 void fill(Canvas &canvas, const MoTechRect &box, const MoTechExtractColor &color) {
     const float right = box.x + box.w, bottom = box.y + box.h;
-    each_pixel(canvas, box.x, box.y, right, bottom, [&](int x, int y, float cx, float cy) {
+    each_pixel(canvas, {box.x, box.y, right, bottom}, [&](int x, int y, float cx, float cy) {
         blend(canvas, x, y, color, overlap(cx, box.x, right) * overlap(cy, box.y, bottom));
     });
 }
 
 /** The distance of a place from a segment. */
-float distance_to(float x, float y, float x0, float y0, float x1, float y1) {
-    const float dx = x1 - x0, dy = y1 - y0;
+float distance_to(Point at, Point from, Point to) {
+    const float dx = to.x - from.x, dy = to.y - from.y;
     const float length = dx * dx + dy * dy;
     const float along =
-        length > 0 ? std::clamp(((x - x0) * dx + (y - y0) * dy) / length, 0.0f, 1.0f) : 0.0f;
-    return std::hypot(x - x0 - along * dx, y - y0 - along * dy);
+        length > 0 ? std::clamp(((at.x - from.x) * dx + (at.y - from.y) * dy) / length, 0.0f, 1.0f)
+                   : 0.0f;
+    return std::hypot(at.x - from.x - along * dx, at.y - from.y - along * dy);
 }
 
 /** Draws the two strokes of a check mark. */
@@ -90,13 +100,15 @@ void stroke(Canvas &canvas, const MoTechExtractMark &mark) {
     const float half = mark.width / 2;
     const auto [left, right] = std::minmax_element(std::begin(mark.x), std::end(mark.x));
     const auto [top, bottom] = std::minmax_element(std::begin(mark.y), std::end(mark.y));
-    each_pixel(canvas, *left - mark.width, *top - mark.width, *right + mark.width,
-               *bottom + mark.width, [&](int x, int y, float cx, float cy) {
-                   const float near =
-                       std::min(distance_to(cx, cy, mark.x[0], mark.y[0], mark.x[1], mark.y[1]),
-                                distance_to(cx, cy, mark.x[1], mark.y[1], mark.x[2], mark.y[2]));
-                   blend(canvas, x, y, mark.color, std::clamp(half - near + 0.5f, 0.0f, 1.0f));
-               });
+    const Bounds bounds{*left - mark.width, *top - mark.width, *right + mark.width,
+                        *bottom + mark.width};
+    const Point first{mark.x[0], mark.y[0]}, elbow{mark.x[1], mark.y[1]},
+        last{mark.x[2], mark.y[2]};
+    each_pixel(canvas, bounds, [&](int x, int y, float cx, float cy) {
+        const float near =
+            std::min(distance_to({cx, cy}, first, elbow), distance_to({cx, cy}, elbow, last));
+        blend(canvas, x, y, mark.color, std::clamp(half - near + 0.5f, 0.0f, 1.0f));
+    });
 }
 
 /** A grid of one byte values. */
@@ -127,7 +139,8 @@ void draw_field(Canvas &canvas, const Field &field, const MoTechFontQuad &quad, 
     if (width <= 0 || height <= 0) {
         return;
     }
-    each_pixel(canvas, quad.x0, quad.y0, quad.x1, quad.y1, [&](int x, int y, float cx, float cy) {
+    const Bounds bounds{quad.x0, quad.y0, quad.x1, quad.y1};
+    each_pixel(canvas, bounds, [&](int x, int y, float cx, float cy) {
         const float u = quad.u0 + (quad.u1 - quad.u0) * (cx - quad.x0) / width;
         const float v = quad.v0 + (quad.v1 - quad.v0) * (cy - quad.y0) / height;
         const float value = field.between(u * static_cast<float>(field.width),
@@ -199,34 +212,38 @@ int walk(const df::level::LetterTable &table, std::string_view text, Visit &&vis
 void draw_letter(Canvas &canvas, const dfs::sys::MenuImage &sheet,
                  const df::level::LetterRecord &letter, const MoTechRect &box,
                  const MoTechExtractColor &color) {
-    if (letter.width <= 0 || letter.height <= 0 || letter.x < 0 || letter.y < 0 ||
-        letter.x + letter.width > sheet.width || letter.y + letter.height > sheet.height) {
+    const bool empty = letter.width <= 0 || letter.height <= 0;
+    const bool before = letter.x < 0 || letter.y < 0;
+    const bool past =
+        letter.x + letter.width > sheet.width || letter.y + letter.height > sheet.height;
+    if (empty || before || past) {
         return;
     }
     const auto alpha = [&](int x, int y) {
-        if (x < 0 || y < 0 || x >= letter.width || y >= letter.height) {
+        const bool below = x < 0 || y < 0;
+        const bool above = x >= letter.width || y >= letter.height;
+        if (below || above) {
             return 0.0f;
         }
         const auto at = static_cast<size_t>(letter.y + y) * static_cast<size_t>(sheet.width) +
                         static_cast<size_t>(letter.x + x);
         return channel(sheet.texels[at], kAlphaShift) / kByte;
     };
-    each_pixel(canvas, box.x, box.y, box.x + box.w, box.y + box.h,
-               [&](int x, int y, float cx, float cy) {
-                   const float tx =
-                       (cx - box.x) / box.w * static_cast<float>(letter.width) - 0.5f;
-                   const float ty =
-                       (cy - box.y) / box.h * static_cast<float>(letter.height) - 0.5f;
-                   const int ix = static_cast<int>(std::floor(tx));
-                   const int iy = static_cast<int>(std::floor(ty));
-                   const float px = tx - static_cast<float>(ix), py = ty - static_cast<float>(iy);
-                   const float upper = alpha(ix, iy) * (1 - px) + alpha(ix + 1, iy) * px;
-                   const float lower = alpha(ix, iy + 1) * (1 - px) + alpha(ix + 1, iy + 1) * px;
-                   blend(canvas, x, y, color, upper * (1 - py) + lower * py);
-               });
+    const Bounds bounds{box.x, box.y, box.x + box.w, box.y + box.h};
+    each_pixel(canvas, bounds, [&](int x, int y, float cx, float cy) {
+        const float tx = (cx - box.x) / box.w * static_cast<float>(letter.width) - 0.5f;
+        const float ty = (cy - box.y) / box.h * static_cast<float>(letter.height) - 0.5f;
+        const int ix = static_cast<int>(std::floor(tx));
+        const int iy = static_cast<int>(std::floor(ty));
+        const float px = tx - static_cast<float>(ix), py = ty - static_cast<float>(iy);
+        const float upper = alpha(ix, iy) * (1 - px) + alpha(ix + 1, iy) * px;
+        const float lower = alpha(ix, iy + 1) * (1 - px) + alpha(ix + 1, iy + 1) * px;
+        blend(canvas, x, y, color, upper * (1 - py) + lower * py);
+    });
 }
 
-/** Draws a line in the font of the disc. Its texels are higher than wide, as the game draws them. */
+/** Draws a line in the font of the disc. Its texels are higher than wide, as the game draws them.
+ */
 void write_game(Canvas &canvas, const GameFont &font, const MoTechExtractLine &line) {
     const auto &capital = letter_of(font.letters, 'H');
     if (capital.height <= 0) {
@@ -260,8 +277,9 @@ void draw_wordmark(Canvas &canvas, const MoTechExtractQuad &part) {
         return;
     }
     const Field atlas{motech_wordmark_atlas(), MOTECH_WORDMARK_ATLAS_W, MOTECH_WORDMARK_ATLAS_H};
-    const MoTechFontQuad quad{part.dst.x, part.dst.y, part.dst.x + part.dst.w,
-                              part.dst.y + part.dst.h, part.u0, part.v0, part.u1, part.v1};
+    const MoTechFontQuad quad{
+        part.dst.x, part.dst.y, part.dst.x + part.dst.w, part.dst.y + part.dst.h, part.u0, part.v0,
+        part.u1,    part.v1};
     draw_field(canvas, atlas, quad, MOTECH_WORDMARK_SPREAD * part.dst.w / texels, part.color);
 }
 } // namespace
@@ -295,19 +313,20 @@ void paint(const MoTechExtractFrame &frame, const GameFont *font, Canvas &canvas
     const uint32_t ground = kOpaque | byte_of(frame.background.r * kByte) |
                             byte_of(frame.background.g * kByte) << kGreenShift |
                             byte_of(frame.background.b * kByte) << kBlueShift;
-    canvas.pixels.assign(
-        static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height), ground);
+    canvas.pixels.assign(static_cast<size_t>(canvas.width) * static_cast<size_t>(canvas.height),
+                         ground);
     fill(canvas, frame.track, frame.track_color);
     fill(canvas, frame.fill, frame.fill_color);
     for (size_t i = 0; i < frame.mark_count; ++i) {
         stroke(canvas, frame.marks[i]);
     }
-    if (frame.font != MOTECH_EXTRACT_BUILTIN_FONT &&
-        (frame.font != kGameFontId || font == nullptr)) {
+    const bool built_in = frame.font == MOTECH_EXTRACT_BUILTIN_FONT;
+    const bool read = frame.font == kGameFontId && font != nullptr;
+    if (!built_in && !read) {
         throw std::logic_error("A frame asks for a font that is not read");
     }
     for (size_t i = 0; i < frame.line_count; ++i) {
-        if (frame.font == MOTECH_EXTRACT_BUILTIN_FONT) {
+        if (built_in) {
             write_built_in(canvas, frame.lines[i]);
         } else {
             write_game(canvas, *font, frame.lines[i]);

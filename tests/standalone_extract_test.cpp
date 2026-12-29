@@ -168,8 +168,7 @@ void the_screen_shows_the_fonts_the_reports_and_the_end_in_order() {
     auto opts = options();
     opts.disc_path = "/media/named.iso";
     CHECK(launch(opts) == 41);
-    CHECK((fake::state.screen ==
-           std::vector<std::string>{"begin eu", "PAK/MISC.PAK", "finish 3"}));
+    CHECK((fake::state.screen == std::vector<std::string>{"begin eu", "PAK/MISC.PAK", "finish 3"}));
     CHECK(fake::state.progress_closed == 1);
 }
 

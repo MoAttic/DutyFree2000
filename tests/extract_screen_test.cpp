@@ -95,7 +95,8 @@ void the_font_and_the_bar_color_swap_together_after_the_pause() {
 
 void every_report_writes_a_plain_line_under_the_bar() {
     MoTechExtractScreen screen = screen_with_the_disc();
-    const installer::Report unpacking{installer::Activity::Unpacking, "PAK/MISC.PAK", 1, 3, 0, 0.5f};
+    const installer::Report unpacking{
+        installer::Activity::Unpacking, "PAK/MISC.PAK", 1, 3, 0, 0.5f};
     MoTechExtractProgress progress = dfs::intake::to_progress(unpacking);
     CHECK(motech_extract_screen_progress(&screen, &progress) == MOTECH_OK);
     CHECK(shows(frame_of(screen), "Unpacking PAK/MISC.PAK  (1 / 3)"));
@@ -133,8 +134,8 @@ void the_game_picture_writes_in_the_font_of_the_disc_in_green() {
     const MoTechExtractLine &prompt = frame.lines[frame.line_count - 1];
     bool green = false;
     for (int dx = -20; dx <= 20; ++dx) {
-        green = green || is_green(pixel(canvas, prompt.x + static_cast<float>(dx),
-                                        prompt.baseline_y - 2));
+        green = green ||
+                is_green(pixel(canvas, prompt.x + static_cast<float>(dx), prompt.baseline_y - 2));
     }
     CHECK(green);
     bool refused = false;
@@ -172,14 +173,14 @@ void only_the_press_of_a_button_counts() {
     CHECK(dfs::intake::is_press(event));
     event.key.repeat = true;
     CHECK(!dfs::intake::is_press(event));
-    for (const uint32_t type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_DOWN,
-                                SDL_EVENT_FINGER_DOWN}) {
+    for (const uint32_t type :
+         {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_EVENT_FINGER_DOWN}) {
         event = {};
         event.type = type;
         CHECK(dfs::intake::is_press(event));
     }
-    for (const uint32_t type : {SDL_EVENT_MOUSE_MOTION, SDL_EVENT_KEY_UP,
-                                SDL_EVENT_GAMEPAD_AXIS_MOTION}) {
+    for (const uint32_t type :
+         {SDL_EVENT_MOUSE_MOTION, SDL_EVENT_KEY_UP, SDL_EVENT_GAMEPAD_AXIS_MOTION}) {
         event = {};
         event.type = type;
         CHECK(!dfs::intake::is_press(event));
@@ -200,8 +201,8 @@ void a_press_on_the_finished_screen_plays_the_sweep_once_and_dismisses() {
 
 /** A program that holds the letter tables, the sound table and the name of a sound. */
 struct FakeProgram {
-    static constexpr uint32_t kFonts = 0x1000, kGlyphs = 0x2000, kSpacing = 0x3000,
-                              kPairs = 0x4000, kSounds = 0x10000, kName = 0x20000;
+    static constexpr uint32_t kFonts = 0x1000, kGlyphs = 0x2000, kSpacing = 0x3000, kPairs = 0x4000,
+                              kSounds = 0x10000, kName = 0x20000;
     std::vector<uint8_t> memory = std::vector<uint8_t>(0x30000, 0);
 
     void put(uint32_t at, uint32_t value) {
@@ -239,12 +240,12 @@ void the_font_and_the_sweep_are_read_from_the_disc() {
         return texture;
     };
     const df::level::Sound sweep{22050, std::vector<int16_t>(56, 1000), std::nullopt};
-    const auto assets = dfs::intake::read_disc_assets(
-        fake.program(), {FakeProgram::kFonts, FakeProgram::kSounds}, textures,
-        [&](const std::string &name) {
-            asked.push_back(name);
-            return df::level::write_vag(sweep);
-        });
+    const auto assets =
+        dfs::intake::read_disc_assets(fake.program(), {FakeProgram::kFonts, FakeProgram::kSounds},
+                                      textures, [&](const std::string &name) {
+                                          asked.push_back(name);
+                                          return df::level::write_vag(sweep);
+                                      });
     CHECK((asked == std::vector<std::string>{"textures/misc/font07.qpm", "sfx/sweep.vag"}));
     CHECK(assets.font.sheet.width == 4 && assets.font.sheet.height == 4);
     CHECK(assets.whoosh.rate == 22050 && assets.whoosh.samples.size() >= 56);

@@ -101,9 +101,9 @@ Extracted extract(const fs::path &source, const fs::path &stage, const Progress 
         copy_image(source, image, progress);
     }
     Extracted made;
-    const auto version = Disc(image).extract(
-        stage, [&](const std::string &pack, unsigned at, unsigned size, uint64_t done,
-                   uint64_t total) {
+    const auto version =
+        Disc(image).extract(stage, [&](const std::string &pack, unsigned at, unsigned size,
+                                       uint64_t done, uint64_t total) {
             made.bytes = total;
             if (progress) {
                 const float part = static_cast<float>(done) / static_cast<float>(total);

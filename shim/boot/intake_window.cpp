@@ -83,9 +83,8 @@ DiscAssets load_assets(const fs::path &path, const std::string &edition) {
             }
             const auto read = reader(pack);
             const auto entries = df::p4ck::directory(read, pack.size);
-            const auto held = std::any_of(entries.begin(), entries.end(), [&name](const auto &e) {
-                return e.name == name;
-            });
+            const auto held = std::any_of(entries.begin(), entries.end(),
+                                          [&name](const auto &e) { return e.name == name; });
             if (held) {
                 return df::p4ck::file(read, entries, name, kMostSoundBytes);
             }
@@ -210,8 +209,8 @@ class Screen {
     /** Opens the sound device at the rate of the sweep. A machine without one stays silent. */
     void open_sound() {
         const SDL_AudioSpec spec{SDL_AUDIO_S16, 1, static_cast<int>(assets_.whoosh.rate)};
-        audio_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr,
-                                           nullptr);
+        audio_ =
+            SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
         if (!audio_) {
             dfs_write_text(stderr, "DutyFree2000: no sound device for the screen: %s\n",
                            SDL_GetError());
