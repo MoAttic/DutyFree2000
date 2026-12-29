@@ -3,6 +3,7 @@
 // SPU RAM uploads and the positions after a jump of the tick clock.
 #pragma once
 #include "snd_music.h"
+#include "snd_voice.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <span>
 #include <string>
 #include <variant>
 #include <vector>
@@ -200,9 +202,11 @@ class Engine {
             report_.track = regs_.track;
             music_.open(disc_, regs_.stream_lsn, regs_.stream_size, seek_frames_);
         }
+        spu_.assign(frames, StereoLevel{});
+        mix_spu(spu_);
         for (size_t f = 0; f < frames; ++f) {
             std::array<StereoLevel, dfs::client::kBusCount> buses{};
-            StereoLevel spu = mix_spu();
+            StereoLevel spu = spu_[f];
             if (tail_at_ < kTailFrames) {
                 spu.left += tail_[tail_at_].left;
                 spu.right += tail_[tail_at_].right;
@@ -256,12 +260,13 @@ class Engine {
     /** Adds the next frames of one voice to a tail under a ramp to silence. */
     void fade_voice(EngineVoice &voice, const SoundVoiceState &vs, const StereoLevel &master,
                     std::array<StereoLevel, kTailFrames> &tail) {
-        for (size_t f = 0; f < kTailFrames && voice.at.playing; ++f) {
+        std::array<StereoLevel, kTailFrames> one{};
+        mix_voice(voice, vs, master, one);
+        for (size_t f = 0; f < kTailFrames; ++f) {
             const float ramp =
                 static_cast<float>(kTailFrames - 1 - f) / static_cast<float>(kTailFrames);
-            const StereoLevel one = mix_voice(voice, vs, master);
-            tail[f].left += one.left * ramp;
-            tail[f].right += one.right * ramp;
+            tail[f].left += one[f].left * ramp;
+            tail[f].right += one[f].right * ramp;
         }
     }
 
@@ -279,12 +284,11 @@ class Engine {
         }
     }
 
-    /** Renders one output frame of one voice at its core's master gain. */
-    StereoLevel mix_voice(EngineVoice &voice, const SoundVoiceState &vs,
-                          const StereoLevel &master) {
+    /** The next mono sample of one voice under its envelope, 0 while it makes no sound. */
+    float voice_sample(EngineVoice &voice, const SoundVoiceState &vs) {
         VoiceCursor &at = voice.at;
         if (!at.playing || !dfs::client::step_envelope(at, vs) || vs.pitch == 0u) {
-            return {};
+            return 0.0f;
         }
         if (at.sample_idx >= kAdpcmSamples) {
             decode_block(voice);
@@ -294,26 +298,32 @@ class Engine {
         const float s = prev + (next - prev) * (static_cast<float>(at.phase) /
                                                 static_cast<float>(dfs::client::kPhaseOne));
         const float env = static_cast<float>(at.level) / dfs::client::kEnvelopeUnit;
-        const StereoLevel out{s * s15_gain(vs.voll) * master.left * env,
-                              s * s15_gain(vs.volr) * master.right * env};
         dfs::client::advance_cursor(
             at, vs.pitch, [&](uint8_t index) { voice.prev_sample = voice.decoded[index]; },
             [&] { decode_block(voice); });
-        return out;
+        return s * env;
     }
 
-    /** Sums every SPU2 voice for one output frame. */
-    StereoLevel mix_spu() {
-        StereoLevel sum;
+    /** Adds the next frames of one voice to a bus at its core's master gain. */
+    void mix_voice(EngineVoice &voice, const SoundVoiceState &vs, const StereoLevel &master,
+                   std::span<StereoLevel> bus) {
+        if (!voice.at.playing) {
+            return;
+        }
+        mono_.resize(bus.size());
+        for (float &sample : mono_) {
+            sample = voice_sample(voice, vs);
+        }
+        split_.add(mono_, {s15_gain(vs.voll) * master.left, s15_gain(vs.volr) * master.right}, bus);
+    }
+
+    /** Adds every SPU2 voice to a silent bus. */
+    void mix_spu(std::span<StereoLevel> bus) {
         for (unsigned c = 0; c < kSoundCores; ++c) {
             for (unsigned v = 0; v < kSoundVoices; ++v) {
-                const StereoLevel one =
-                    mix_voice(voices_[c][v], regs_.voices[c][v], regs_.master[c]);
-                sum.left += one.left;
-                sum.right += one.right;
+                mix_voice(voices_[c][v], regs_.voices[c][v], regs_.master[c], bus);
             }
         }
-        return sum;
     }
 
     /** Counts one rendered frame into the totals and the segment counters. */
@@ -348,6 +358,10 @@ class Engine {
     std::vector<uint8_t> ram_;
     Snapshot regs_{};
     std::array<std::array<EngineVoice, kSoundVoices>, kSoundCores> voices_{};
+    /** The split of a voice, its mono samples and the bus of all voices. */
+    dfs::client::VoiceSplit split_;
+    std::vector<float> mono_;
+    std::vector<StereoLevel> spu_;
     /** The faded ends of the notes a jump took away, and how much of them has played. */
     std::array<StereoLevel, kTailFrames> tail_{};
     size_t tail_at_ = kTailFrames;

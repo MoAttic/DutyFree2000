@@ -18,10 +18,11 @@ add_library(dfs_game STATIC code/game/g_promote.cpp code/game/g_util.c code/game
   code/game/g_actors.c code/game/g_actors_native.cpp
   code/game/g_queries.c code/game/g_queries_native.cpp
   code/game/g_stats_native.cpp code/game/g_world_native.cpp
-  code/game/g_demo.cpp code/game/g_demo_native.cpp code/game/g_rooms_native.cpp code/game/g_look_native.cpp promoted.inc)
+  code/game/g_demo.cpp code/game/g_demo_native.cpp code/game/g_rooms_native.cpp code/game/g_look_native.cpp
+  code/game/g_sound_native.cpp promoted.inc)
 target_compile_options(dfs_game PRIVATE -ffp-contract=off)
 target_include_directories(dfs_game PUBLIC code/game PRIVATE code "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(dfs_game PRIVATE TS_VERSION="${TS_VERSION}")
 # The MoTech headers are C23.
 set_target_properties(dfs_game PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON)
-target_link_libraries(dfs_game PUBLIC motech_rng PRIVATE dfs_report)
+target_link_libraries(dfs_game PUBLIC motech_rng PRIVATE dfs_report motech_audio)

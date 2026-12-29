@@ -124,6 +124,8 @@ struct UtilGlobals {
         splitmsgs, custompalette, curlightcol, zoomdestframes, hr_routes, hr_openlist,
         hr_closedlist, hr_freelist, guns, ammoinfo, loadbuf, comboFieldBytes;
     uint32_t spawngroups, corpseDataUsed;
+    /** The player records and the sound option volume that the volume of a sound reads. */
+    uint32_t players, soundVolume;
 };
 
 constexpr uint32_t kWorldRoomBytes = sizeof(WorldRoom);
@@ -238,6 +240,7 @@ struct Call {
     void soundSetChannel();
     void soundBatchAdd();
     void soundBatchReset();
+    void soundCalcVol();
     void obRestart();
     void obLoadSetClip();
     void obInstDelete();
