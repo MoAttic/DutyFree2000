@@ -39,6 +39,7 @@ struct RoomWorld {
 struct RoomFrame {
     int mode = MOTECH_LIGHT_BACKEND_BAKED;          /**< Baked or Dynamic. */
     float view_projection[sys::kMatrixFloats] = {}; /**< As MeshDraw takes it. */
+    std::optional<sys::TickView> tick_view;         /**< As MeshDraw takes it. */
     std::vector<RoomScale> rooms; /**< The animated color of each room. A room not named is full. */
 };
 
@@ -57,9 +58,9 @@ class RoomPath {
      *  of this level under this choice. The level is read when it or the choice changes. why is set
      * to the reason once, when a level cannot be drawn, and is empty otherwise. */
     bool take(const LightChoice &choice, uint32_t level, const LightFiles &files, std::string &why);
-    /** Takes the camera and the room colors of the view that is drawn next. */
+    /** Takes the camera, its tick and the room colors of the view that is drawn next. */
     void view(std::span<const float, sys::kMatrixFloats> view_projection,
-              std::vector<RoomScale> rooms);
+              const std::optional<sys::TickView> &tick_view, std::vector<RoomScale> rooms);
     /** The id of the draw of one pass of one room, zero for none. */
     uint64_t draw(uint32_t room, uint32_t pass) const;
 

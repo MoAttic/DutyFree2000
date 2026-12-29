@@ -4,9 +4,12 @@
  *  them by the tick alpha when it presents between ticks. Pure arithmetic, no host calls, so tests
  *  drive it directly. */
 #pragma once
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
+#include <optional>
 
 namespace dfs::sys {
 /** How many components a position or a rotation matrix row has. */
@@ -233,10 +236,29 @@ inline void carry_view_projection(const float *view_projection, const float *fro
     }
 }
 
+/** The views the live camera keeps. The picture on screen is a few ticks older than the newest one,
+ *  and the view after its own is needed as well. */
+inline constexpr size_t kViewHistory = 8;
+
+/** The view matrix of one tick of the live camera, by the number of the tick. The first tick is
+ * one.
+ */
+struct TickView {
+    uint64_t tick = 0;
+    float view[kMatrixFloats]{};
+};
+
+/** What the live camera knows after the view of a tick. */
+enum class NextView : uint8_t {
+    Unknown, /**< The tick is not kept, or never was. */
+    Pending, /**< The tick is the newest one. */
+    Known    /**< The tick after it is kept too. */
+};
+
 /** The live camera. The guest thread captures each look at as it runs and commits the last one at
- *  the end of every guest tick, so the track always holds the previous and current tick.
- *  Presentation reads the blend at the tick alpha. A commit with no new capture since the last one
- *  changes nothing, so a second multiply in a tick never advances it. */
+ *  the end of every guest tick. It keeps the views of the last ticks by number, so a picture that
+ *  was drawn at one of them moves on to the view of the next. A commit with no new capture since
+ * the last one changes nothing, so a second multiply in a tick never advances it. */
 class LiveCamera {
   public:
     /** Keeps the view the guest just wrote as the pending look at. */
@@ -246,48 +268,70 @@ class LiveCamera {
         pending_ = pose;
         has_pending_ = true;
     }
-    /** Commits the captured view as the current tick. cut marks a room change or new camera that
-     *  must not blend. The first commit and a step past kTeleportDistance snap to the new pose. */
+    /** Commits the captured view as the next tick. cut marks a room change or new camera that must
+     *  not blend. No view blends into the first commit or over a step past kTeleportDistance. */
     void tick(bool cut = false) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!has_pending_) {
             return;
         }
         has_pending_ = false;
-        previous_ = valid_ ? current_ : pending_;
-        current_ = pending_;
-        cut_ = !valid_ || teleported(previous_, current_, cut);
-        valid_ = true;
+        const bool first = newest_ < oldest_;
+        const bool snaps = first || teleported(at(newest_).pose, pending_, cut);
+        ++newest_;
+        commits_[static_cast<size_t>(newest_ % kViewHistory)] = {pending_, snaps};
     }
-    /** Blends the camera pose at alpha, and false before the first commit. */
-    bool pose_at(float alpha, Pose &out) const {
+    /** The view of the newest tick, nothing before the first commit. */
+    std::optional<TickView> newest() const {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!valid_) {
-            return false;
+        if (newest_ < oldest_) {
+            return std::nullopt;
         }
-        out = interpolate(previous_, current_, alpha, cut_);
-        return true;
+        TickView out{newest_, {}};
+        view_from_pose(at(newest_).pose, out.view);
+        return out;
     }
-    /** Blends the camera at alpha into a view matrix of 16 floats, false before the first commit.
-     */
-    bool view_at(float alpha, float *out) const {
-        Pose pose;
-        if (!pose_at(alpha, pose)) {
-            return false;
+    /** Writes the view at alpha on the way from a tick to the one after it. The view of the tick
+     *  stays when the next one is a cut or is not there yet. Writes nothing for an unknown tick. */
+    NextView view_from(uint64_t tick, float alpha, float *out) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const bool kept = tick >= oldest_ && tick <= newest_ && newest_ - tick < kViewHistory;
+        if (!kept) {
+            return NextView::Unknown;
         }
-        view_from_pose(pose, out);
-        return true;
+        const Pose &from = at(tick).pose;
+        if (tick == newest_) {
+            view_from_pose(from, out);
+            return NextView::Pending;
+        }
+        const Commit &next = at(tick + 1);
+        view_from_pose(next.snaps ? from : interpolate(from, next.pose, alpha), out);
+        return NextView::Known;
     }
-    /** Forgets every commit so the camera reads as not started. */
+    /** Forgets every commit so the camera reads as not started. The numbers go on, so a tick from
+     *  before is never taken for a new one. */
     void reset() {
         std::lock_guard<std::mutex> lock(mutex_);
-        valid_ = has_pending_ = cut_ = false;
+        oldest_ = newest_ + 1;
+        has_pending_ = false;
     }
 
   private:
+    /** The pose of one tick, and whether the one before it must not blend into it. */
+    struct Commit {
+        Pose pose;
+        bool snaps = false;
+    };
+    /** The slot of a tick. The caller holds the lock. */
+    const Commit &at(uint64_t tick) const {
+        return commits_[static_cast<size_t>(tick % kViewHistory)];
+    }
+
     mutable std::mutex mutex_;
-    Pose previous_, current_, pending_;
-    bool valid_ = false, has_pending_ = false, cut_ = false;
+    std::array<Commit, kViewHistory> commits_{};
+    Pose pending_;
+    uint64_t oldest_ = 1, newest_ = 0; // none is kept while the newest is below the oldest
+    bool has_pending_ = false;
 };
 
 /** The one live camera of the process. */

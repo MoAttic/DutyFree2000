@@ -29,7 +29,7 @@ struct Registry {
     std::deque<MaterialDef> materials;
     std::deque<Mesh> meshes;
     std::unordered_multimap<uint64_t, MeshHandle> mesh_by_content;
-    std::deque<std::unique_ptr<NativeDraw>> draws; // ordered by id, front is the oldest kept
+    std::deque<std::shared_ptr<const NativeDraw>> draws; // ordered by id, front is the oldest kept
     uint64_t first_id = 1, next_id = 1;
     uint64_t epoch = 1;
 };
@@ -320,6 +320,11 @@ uint64_t submit_quads(std::span<const Quad> quads, MaterialHandle material, floa
 
 /** Looks up a kept draw by id, null once it was released. */
 const NativeDraw *draw(uint64_t id) {
+    return share_draw(id).get();
+}
+
+/** Shares a kept draw by id, null once it was released. */
+std::shared_ptr<const NativeDraw> share_draw(uint64_t id) {
     auto &r = registry();
     std::lock_guard guard(r.lock);
     if (r.draws.empty() || id < r.first_id) {
@@ -329,7 +334,7 @@ const NativeDraw *draw(uint64_t id) {
     if (offset >= r.draws.size()) {
         return nullptr;
     }
-    return r.draws[static_cast<size_t>(offset)].get();
+    return r.draws[static_cast<size_t>(offset)];
 }
 
 /** Reads the id the next draw will take. */

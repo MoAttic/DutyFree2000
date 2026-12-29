@@ -296,20 +296,37 @@ void view_request() {
     CHECK(renderer::view_request({1920, 1080}, options).fov == 0);
 }
 
-/** The native renderer reads the camera view at the alpha of the present: the current tick when
- *  idle, none before a tick. */
+/** Half a turn around the up axis, as what the mouse did since the tick. */
+MoTechLookRotation half_turn() {
+    return {{-1, 0, 0, 0, 1, 0, 0, 0, -1}};
+}
+
+/** The native renderer reads the view that follows the tick of a drawing at the alpha of the
+ *  present, which is one when idle, and none for a tick the camera does not hold. The mouse stands
+ *  in for a next view that is not there yet, in a running level alone. */
 void interpolated_camera() {
     CHECK(renderer::interpolation_alpha() == 1.0);
     float view[16];
     sys::live_camera().reset();
-    CHECK(!renderer::interpolated_view(view));
+    CHECK(!renderer::interpolated_view(0, view) && !renderer::interpolated_view(1, view));
     float first[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float second[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -4, 0, 0, 1};
     sys::live_camera().capture(first);
     sys::live_camera().tick();
+    const uint64_t tick = sys::live_camera().newest()->tick;
     sys::live_camera().capture(second);
     sys::live_camera().tick();
-    CHECK(renderer::interpolated_view(view) && view[12] == -4.0f);
+    CHECK(renderer::interpolated_view(tick, view) && view[12] == -4.0f && view[0] == 1.0f);
+    renderer::Host host{};
+    host.late_look = half_turn;
+    host.in_gameplay = [] { return false; };
+    renderer::configure(host);
+    CHECK(renderer::interpolated_view(tick + 1, view) && view[0] == 1.0f);
+    host.in_gameplay = [] { return true; };
+    renderer::configure(host);
+    CHECK(renderer::interpolated_view(tick + 1, view) && view[0] == -1.0f);
+    CHECK(renderer::interpolated_view(tick, view) && view[0] == 1.0f);
+    renderer::configure({});
     sys::live_camera().reset();
 }
 } // namespace

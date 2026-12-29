@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/** The private parts of the GS GPU bridge shared by its three sources: the target table and the
+/** The private parts of the GS GPU bridge shared by its sources: the target table and the
  *  recorder in r_gs_gpu.cpp, the pure tables in r_gs_gpu_tables.cpp, the native draws in
- *  r_gs_gpu_native.cpp and the depth the guest reads in r_gs_gpu_depth.cpp. Nothing outside
- * code/renderer includes this header. */
+ *  r_gs_gpu_native.cpp, the kept frame in r_gs_gpu_redraw.cpp and the depth the guest reads in
+ *  r_gs_gpu_depth.cpp. Nothing outside code/renderer includes this header. */
 #pragma once
 #include "r_gs_gpu.h"
 #include <array>
 #include <atomic>
 #include <compare>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -52,6 +53,95 @@ struct TargetKey {
     auto operator<=>(const TargetKey &) const = default;
 };
 
+/** The guest units a color channel and the alpha take for one draw. A textured draw modulates, so
+ *  its color is the quad color as it is. Its alpha multiplies a texel byte that counts to 255, so
+ *  it is brought down to the unit where 128 is one. An untextured draw writes the color as bytes.
+ */
+struct Units {
+    float rgb, alpha;
+};
+
+/** How a clip space vertex lands inside the scissor span of the target. */
+struct SpanMap {
+    float ax, bx, ay, by;
+};
+
+/** How clip depth becomes the stored depth: z = w_share * w + z_share * z. The identity keeps the
+ *  depth of the clip space. */
+struct DepthMap {
+    float w_share = 0, z_share = 1;
+};
+
+/** How a clipped polygon becomes triangles: the culling, the span map, the depth map and the color
+ *  units. */
+struct PolygonFrame {
+    Cull cull;
+    SpanMap map;
+    DepthMap depth;
+    Units units;
+};
+
+/** Appends the triangles of a mesh draw seen through a view projection, clipped and culled. */
+void append_mesh(const MeshDraw &draw, const Mesh &geometry, const float *view_projection,
+                 const PolygonFrame &frame, std::vector<MoTechGpuVertex> &out);
+
+/** One mesh of a native draw, which lives as long as this. */
+struct MeshSource {
+    std::shared_ptr<const NativeDraw> owner;
+    size_t index = 0;
+    /** The mesh draw it names. */
+    const MeshDraw &draw() const {
+        return owner->meshes[index];
+    }
+};
+
+/** A mesh of a pass that knows the view of its tick, so it can be drawn again from another. */
+struct PassMesh {
+    MeshSource source;
+    PolygonFrame frame{};
+    MoTechGpuPipeline pipeline{};
+    bool drawn = false; /**< It has a draw in the pass. One wholly out of view has none. */
+    size_t at = 0;      /**< Its draw, or the draw it comes before. */
+};
+
+/** A closed pass that can be drawn again, its draws in the order they were recorded. */
+struct KeptPass {
+    MoTechGpuPassCommand command{}; /**< What the pass clears. */
+    std::vector<MoTechGpuDraw> draws;
+    std::vector<MoTechGpuVertex> vertices;
+    std::vector<PassMesh> meshes; /**< In the order of their place. */
+};
+
+/** The passes a target took since its last full clear. */
+struct Recording {
+    std::vector<std::shared_ptr<const KeptPass>> passes;
+    std::optional<uint64_t> since; /**< The field of the clear, none while nothing is recorded. */
+};
+
+/** The recorded passes of one shown field and the size its target had. */
+struct KeptField {
+    sys::Size size{0, 0};
+    std::vector<std::shared_ptr<const KeptPass>> passes;
+};
+
+/** What a display showed. */
+struct KeptFrame {
+    uint64_t field = 0; /**< The field of the display, zero for none. */
+    KeptField shown, other;
+};
+
+/** The shown fields that are kept. The host takes a field a tick after its display and holds it for
+ *  one more, while the raster thread goes on. */
+inline constexpr size_t kKeptFrames = 4;
+
+/** A target a kept field is drawn again into. */
+struct RedrawTarget {
+    uint32_t name = MOTECH_GPU_NO_NAME;
+    sys::Size size{0, 0};
+};
+
+class LaterViews;
+
 /** One live color target and the depth attachment that comes with it. */
 struct TargetRec {
     uint32_t name = MOTECH_GPU_NO_NAME;
@@ -67,6 +157,7 @@ struct TargetRec {
     /** The color target that holds the depth as values, made when the guest first reads it. */
     uint32_t depth_view = MOTECH_GPU_NO_NAME;
     uint64_t world_until = 0; /**< Holds world draws for the displays before this one. */
+    Recording recording;      /**< Kept only while meshes that can turn are drawn. */
 };
 
 /** Names a cached texture: the registry epoch and the handle of every mip level. */
@@ -174,8 +265,9 @@ struct OpenPass {
     /** The second halves of bright draws. They wait as long as every draw replaces its pixels, so
      *  that the device can still join neighbors into one call. */
     std::vector<MoTechGpuDraw> second;
-    std::vector<FlatDraw> flat; /**< The 2D draws to place, in the order of their vertices. */
-    std::vector<FlatBox> boxes; /**< The box of each of them. */
+    std::vector<FlatDraw> flat;   /**< The 2D draws to place, in the order of their vertices. */
+    std::vector<FlatBox> boxes;   /**< The box of each of them. */
+    std::vector<PassMesh> meshes; /**< The meshes that can be drawn again. */
 };
 
 /** The pixels a draw can touch, right and bottom excluded. */
@@ -334,6 +426,8 @@ class Bridge {
     std::vector<uint16_t> depth_needed(int psm, uint32_t bp, uint32_t bw, sys::Rect rect);
     /** Ends the field and names the display. */
     bool present(const GsDisplay &display, sys::GpuDisplay &out);
+    /** Draws the kept frame of a display again, its meshes seen from a later view. */
+    bool redraw(sys::GpuDisplay &display, const LaterView &later);
     /** Drops every object and zeroes the counters. */
     void reset();
 
@@ -379,6 +473,10 @@ class Bridge {
     DepthProbe probe_;
     std::vector<MoTechGpuDraw> depth_draws_; /**< Room for the draws of one depth pass. */
     std::vector<MoTechGpuVertex> depth_vertices_;
+    std::array<KeptFrame, kKeptFrames> kept_{};
+    std::array<RedrawTarget, 2> redrawn_{}; /**< Of the shown field and of the other one. */
+    std::vector<MoTechGpuDraw> redraws_;    /**< Room for the draws of one pass drawn again. */
+    uint64_t turning_until_ = 0; /**< Passes are kept for the displays before this one. */
 
     const CachedPlan &plan_of(const GsDraw &draw, sys::Rect scissor,
                               const MoTechGpuSampler *sampler, float strongest);
@@ -397,7 +495,15 @@ class Bridge {
     TargetRec *named(uint32_t name);
     uint32_t pair_fields(TargetRec &rec, uint32_t other);
     void flush_pass();
-    void place_vertices();
+    void place_vertices(std::span<const MoTechGpuVertex> staged, sys::GpuList &list);
+    void note_mesh(PassMesh mesh);
+    void keep_pass(const MoTechGpuPassCommand &pass);
+    uint64_t keep_frame(const sys::GpuDisplay &display, const TargetRec &rec);
+    void forget_kept();
+    void rebuild_mesh(const PassMesh &mesh, LaterViews &views);
+    void rebuild(const KeptPass &pass, LaterViews &views);
+    void redraw_field(const KeptField &field, RedrawTarget &into, LaterViews &views,
+                      sys::GpuList &list);
     void flush_list();
     void clear(TargetRec &rec, std::optional<uint32_t> color, std::optional<float> depth);
     void drop_textures();
@@ -419,7 +525,8 @@ class Bridge {
     void drop_depth_objects();
     NativeSamplers samplers_of(const MaterialDef &material);
     void native_quads(TargetRec &rec, const NativeJob &job, const NativeDraw &draw);
-    void native_mesh(TargetRec &rec, const NativeJob &job, const MeshDraw &draw, const Mesh &mesh);
+    void native_mesh(TargetRec &rec, const NativeJob &job, const MeshSource &source,
+                     const Mesh &geometry);
 };
 
 /** Packs a scale into one word, so another thread can hand it over at once. */

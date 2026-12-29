@@ -9,6 +9,7 @@
 #include "sys/sys_gpu.h"
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -89,7 +90,11 @@ struct GsGpuCounters {
     uint64_t plan_hits, plan_misses;
     /** Readbacks of a depth buffer, which readbacks counts too. */
     uint64_t depth_reads;
+    /** Frames drawn again for a present between two ticks. */
+    uint64_t redraws;
 };
+/** Writes the later view of what was drawn at a camera tick. False when the tick is unknown. */
+using LaterView = std::function<bool(uint64_t tick, float (&view)[sys::kMatrixFloats])>;
 
 /** Sets the internal resolution of the targets over GS pixels, from the next draw on. The bridge
  *  lowers it until every target fits the device. Fails fast on a scale that is not above zero. Any
@@ -119,6 +124,12 @@ std::vector<uint32_t> gs_gpu_vram_needed(int psm, uint32_t bp, uint32_t bw, sys:
 std::vector<uint16_t> gs_gpu_depth_needed(int psm, uint32_t bp, uint32_t bw, sys::Rect rect);
 /** Ends the field: names the display target and flushes the open pass. False with no display. */
 [[nodiscard]] bool gs_gpu_present(const GsDisplay &display, sys::GpuDisplay &out);
+/** Draws the frame of a display that gs_gpu_present named again, its meshes that know their tick
+ *  seen from the later view and everything else as it was. It goes into targets of the bridge,
+ * which the display then names, and the targets of the guest stay as they are. False, with the
+ * display unchanged, when no mesh moves or the frame is not kept: it is too old, it did not start
+ * with a clear of color and depth, or an object it needs is gone. Any thread. */
+[[nodiscard]] bool gs_gpu_redraw(sys::GpuDisplay &display, const LaterView &later);
 /** Drops every target and cached texture and zeroes the counters, for a GS reset and the tests. */
 void gs_gpu_reset();
 /** Reads the counters of the bridge. */

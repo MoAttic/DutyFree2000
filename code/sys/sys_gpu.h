@@ -93,6 +93,8 @@ struct GpuDisplay {
     uint64_t field = 0;
     int target_width = 0; /**< The width the target had, which only the Render Scale changes. */
     int rows = 0;         /**< The GS rows the source shows, whatever the Render Scale. */
+    /** The newest camera tick of the meshes in it that can be drawn again, zero for none. */
+    uint64_t view_tick = 0;
 };
 
 /** The largest side of a target every OpenGL ES 3.0 device takes. It stands in until a device has

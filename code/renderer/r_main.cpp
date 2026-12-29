@@ -57,7 +57,10 @@ struct Session {
     sys::Size held_size{};
     sys::GpuDisplay held_display{};
     uint64_t held_at_ns{}; /**< When the held frame was shown. */
-    sys::Cadence cadence;  /**< What its extra presents keep. */
+    /** The held frame shows the camera tick of the frame before it, whose way to the next view was
+     *  gone already, so it stays at the end of it. */
+    bool held_again = false;
+    sys::Cadence cadence; /**< What its extra presents keep. */
     PadMemory pad;
     int wallpaper_fields{};         /**< The fields the backdrop stays without a new wallpaper. */
     sys::CloudPhase wallpaper_at{}; /**< Where the waves stood at the last wallpaper. */
@@ -230,15 +233,16 @@ double interpolation_alpha() {
     return g_alpha.load(std::memory_order_relaxed);
 }
 
-/** Blends the live camera at the interpolation alpha. */
-bool interpolated_view(float out[sys::kMatrixFloats]) {
-    if (!sys::live_camera().view_at(static_cast<float>(interpolation_alpha()), out)) {
-        return false;
+/** See the header: the way from the view of a tick to the next. */
+bool interpolated_view(uint64_t tick, float (&out)[sys::kMatrixFloats]) {
+    const sys::NextView next =
+        sys::live_camera().view_from(tick, static_cast<float>(interpolation_alpha()), out);
+    const Session &s = session();
+    // A paused level has no next tick either, and there the mouse turns nothing.
+    if (next == sys::NextView::Pending && s.host.late_look && in_gameplay(s)) {
+        sys::turn_view(s.host.late_look().m, out);
     }
-    if (const auto late = session().host.late_look) {
-        sys::turn_view(late().m, out);
-    }
-    return true;
+    return next != sys::NextView::Unknown;
 }
 
 namespace {
@@ -668,12 +672,24 @@ void run_menu(Session &s, Frame frame, OptionsContext current, const ReturnToPar
 
 /** Keeps the display for the idle presents. */
 void remember_held(Session &s, Frame frame) {
+    const uint64_t tick = frame.display.view_tick;
+    s.held_again = tick != 0 && tick == s.held_display.view_tick;
     s.held_display = frame.display;
     s.held_size = frame.size;
     s.held_at_ns = s.cadence.slot_ns = sys::monotonic_ns();
 }
 
-/** The guest idle: shows the held frame again up to the frame cap until the next field. */
+/** The held display with its meshes drawn again for the view of this present, or as it is when
+ *  nothing in it moves. */
+sys::GpuDisplay turned_display(const Session &s) {
+    sys::GpuDisplay display = s.held_display;
+    if (display.view_tick != 0) {
+        (void)gs_gpu_redraw(display, interpolated_view);
+    }
+    return display;
+}
+
+/** The guest idle: draws the held frame again up to the frame cap until the next field. */
 void idle_present(uint64_t until_ns) {
     Session &s = session();
     if (!s.store || menu_open(s) || s.held_size.w <= 0) {
@@ -693,8 +709,8 @@ void idle_present(uint64_t until_ns) {
             return sys::monotonic_ns();
         },
         [&](double alpha) {
-            g_alpha.store(alpha, std::memory_order_relaxed);
-            (void)render_frame(s, s.held_display, s.held_size, options, nullptr);
+            g_alpha.store(s.held_again ? 1.0 : alpha, std::memory_order_relaxed);
+            (void)render_frame(s, turned_display(s), s.held_size, options, nullptr);
             return sys::monotonic_ns();
         });
     g_alpha.store(1.0, std::memory_order_relaxed);
@@ -744,7 +760,9 @@ void rooms_view(const float (&view_projection)[sys::kMatrixFloats],
     for (const RoomColor &color : colors) {
         rooms.push_back({color.room, {color.scale[0], color.scale[1], color.scale[2]}});
     }
-    session().rooms.view(view_projection, std::move(rooms));
+    // The rooms name no camera tick yet, so no present turns them. The props and characters of the
+    // guest cannot turn with them, and rooms that turn alone would slide under them.
+    session().rooms.view(view_projection, std::nullopt, std::move(rooms));
 }
 
 uint64_t rooms_draw(uint32_t room, uint32_t pass) {
@@ -816,7 +834,9 @@ void present(Frame frame) {
         return;
     }
     remember_held(s, frame);
-    host_gameplay_input(s, render_frame(s, frame.display, frame.size, options, nullptr));
+    // A new frame shows the view of its own tick, so only one that repeats a tick is drawn again.
+    const sys::GpuDisplay shown = s.held_again ? turned_display(s) : frame.display;
+    host_gameplay_input(s, render_frame(s, shown, frame.size, options, nullptr));
 }
 
 #ifdef TS_WITH_SDL

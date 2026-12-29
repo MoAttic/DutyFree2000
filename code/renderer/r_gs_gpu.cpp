@@ -191,13 +191,14 @@ void Bridge::flush_pass() {
         pass.clears_depth = pass_.depth ? 1 : 0;
         pass.clear_depth = pass_.depth.value_or(0.0f);
         place_flat_draws();
+        keep_pass(pass);
         coalesce(pass_.draws, pass_.vertices, room_);
         const TargetRec *rec = named(pass_.target);
         const bool viewed = rec && rec->depth_view != MOTECH_GPU_NO_NAME;
         if (viewed) {
             stage_depth_draws();
         }
-        place_vertices();
+        place_vertices(pass_.vertices, list_);
         list_.pass(pass, room_.draws);
         if (viewed) {
             record_depth_pass(*rec, pass_.depth);
@@ -211,6 +212,7 @@ void Bridge::flush_pass() {
     pass_.vertices.clear();
     pass_.flat.clear();
     pass_.boxes.clear();
+    pass_.meshes.clear();
 }
 
 /** The picture of the shown display in a target, in its pixels. */
@@ -352,16 +354,15 @@ void Bridge::add_bars(const std::vector<FlatPlace> &places, float kept, const Fl
     }
 }
 
-/** Appends the vertices of the ordered draws to the list and points the draws at them. Draws that
+/** Appends the vertices of the ordered draws to a list and points the draws at them. Draws that
  *  shared vertices still share them. */
-void Bridge::place_vertices() {
+void Bridge::place_vertices(std::span<const MoTechGpuVertex> staged, sys::GpuList &list) {
     constexpr uint32_t kUnplaced = UINT32_MAX;
-    room_.placed.assign(pass_.vertices.size(), kUnplaced);
-    const std::span<const MoTechGpuVertex> staged(pass_.vertices);
+    room_.placed.assign(staged.size(), kUnplaced);
     for (MoTechGpuDraw &draw : room_.draws) {
         uint32_t &placed = room_.placed[draw.first_vertex];
         if (placed == kUnplaced) {
-            placed = list_.add_vertices(staged.subspan(draw.first_vertex, draw.vertex_count));
+            placed = list.add_vertices(staged.subspan(draw.first_vertex, draw.vertex_count));
         }
         draw.first_vertex = placed;
     }
@@ -448,6 +449,7 @@ void Bridge::grow(TargetRec &rec, int rows) {
     rec.rows = rows;
     rec.size = gs_target_size(rec.key.width, rows, scale_);
     flush_pass();
+    rec.recording = {}; // its passes were placed in the old size
     if (rec.name == MOTECH_GPU_NO_NAME) {
         rec.name = next_name_++;
         list_.create_target(rec.name, rec.size, true);
@@ -526,6 +528,7 @@ void Bridge::apply_scale() {
 /** Resizes a target and stretches its picture along, since the guest may never draw it again. The
  *  device alone would leave the old pixels in the corner. The depth starts over at the farthest. */
 void Bridge::stretch(TargetRec &rec, sys::Size before) {
+    rec.recording = {}; // its passes were placed in the old size
     const uint32_t old = next_name_++;
     list_.create_texture(old, before, 1);
     list_.copy_target(rec.name, old, {0, 0, before.w, before.h});
@@ -572,6 +575,7 @@ void Bridge::reserve(int columns, int rows) {
 /** Destroys every cached texture on the device. */
 void Bridge::drop_textures() {
     flush_pass();
+    forget_kept();
     for (const auto &entry : textures_) {
         list_.destroy_texture(entry.second.name);
     }
@@ -587,6 +591,7 @@ void Bridge::evict_for(uint64_t bytes) {
                 return a.second.used < b.second.used;
             });
         flush_pass();
+        forget_kept();
         list_.destroy_texture(oldest->second.name);
         texture_total_ -= oldest->second.bytes;
         textures_.erase(oldest);
@@ -654,6 +659,7 @@ uint32_t Bridge::copy_of(TargetRec &source, sys::Size region, float &uv_scale) {
     const bool resized = copy.size.w != wanted.w || copy.size.h != wanted.h;
     if (copy.name != MOTECH_GPU_NO_NAME && resized) {
         flush_pass();
+        forget_kept();
         list_.destroy_texture(copy.name);
         copy = {};
     }
@@ -924,6 +930,7 @@ void Bridge::written(int, uint32_t bp, uint32_t bw, sys::Rect rect,
     const Span down = span_of(scale_, top, rect.h, rec->size.h);
     const sys::Rect placed{across.first, down.first, across.count, down.count};
     flush_pass();
+    rec->recording = {}; // a redraw would lose these pixels
     centers_of(scale_, rect.x, rect.w, across, columns_);
     centers_of(scale_, top, rect.h, down, rows_);
     if (stretch_keeps(columns_, across) && stretch_keeps(rows_, down)) {
@@ -1015,6 +1022,7 @@ bool Bridge::present(const GsDisplay &display, sys::GpuDisplay &out) {
     shown_[size_t(out.parity)] = rec.name;
     age_retired();
     flush_list();
+    out.view_tick = keep_frame(out, rec);
     shown_fbw_ = display.fbw;
     shown_size_ = {display.x + display.width, display.y + display.height};
     return true;
@@ -1054,6 +1062,12 @@ void Bridge::reset() {
         list_.destroy_target(name);
     }
     targets_.clear();
+    for (RedrawTarget &redrawn : redrawn_) {
+        if (redrawn.name != MOTECH_GPU_NO_NAME) {
+            retired_.push_back({redrawn.name, kRetiredPresents});
+        }
+        redrawn = {};
+    }
     pending_.clear();
     drop_depth_objects();
     flush_list();
@@ -1172,9 +1186,9 @@ void gs_gpu_report(std::FILE *out) {
     using U = unsigned long long;
     dfs_write_text(out,
                    "gs gpu: draws %llu (sprites %llu, triangles %llu, lines %llu) native %llu "
-                   "clears %llu passes %llu lists %llu\n",
+                   "clears %llu passes %llu lists %llu redraws %llu\n",
                    U(c.draws), U(c.sprites), U(c.triangles), U(c.points_lines), U(c.native_draws),
-                   U(c.clears), U(c.passes), U(c.lists));
+                   U(c.clears), U(c.passes), U(c.lists), U(c.redraws));
     const sys::GpuCounters device = sys::gpu_counters();
     dfs_write_text(out,
                    "gs gpu: draw calls %llu vertices %llu state changes %llu plan hits %llu "

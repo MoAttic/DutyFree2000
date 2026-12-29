@@ -247,6 +247,7 @@ void draws_of(const RoomMesh &mesh, const RoomFrame &frame, std::vector<MeshDraw
     draw.guest_depth = kGuestDepth;
     std::copy(std::begin(frame.view_projection), std::end(frame.view_projection),
               std::begin(draw.view_projection));
+    draw.tick_view = frame.tick_view;
     if (frame.mode != MOTECH_LIGHT_BACKEND_BAKED) {
         draw.material = mesh.albedo;
         draw.colors = live_colors(mesh, frame, mesh.fixed);
@@ -331,8 +332,9 @@ bool RoomPath::take(const LightChoice &choice, uint32_t level, const LightFiles 
 }
 
 void RoomPath::view(std::span<const float, sys::kMatrixFloats> view_projection,
-                    std::vector<RoomScale> rooms) {
+                    const std::optional<sys::TickView> &tick_view, std::vector<RoomScale> rooms) {
     std::copy(view_projection.begin(), view_projection.end(), std::begin(frame_.view_projection));
+    frame_.tick_view = tick_view;
     frame_.rooms = std::move(rooms);
 }
 

@@ -44,8 +44,13 @@ close in order. Stable first light needs all five and the frame time floors.
     before the next tick. The alpha of each
     extra present comes from the MoTech picture clock, locked to the cap when a tick holds a whole number of its
     periods, so a late wake up moves nothing there. `frame_limit_test`.
-  - Late look: `renderer::interpolated_view` turns the view by what the mouse did since the tick, as a rotation. Guest
-    records do not read it yet, so a picture between two ticks shows the view of the tick.
+  - Frame redraw: `gs_gpu_redraw` draws the kept frame again at each extra present, in targets of the bridge. A mesh
+    that knows its camera tick (`MeshDraw::tick_view`) is clipped again for `renderer::interpolated_view`, on the way
+    from the view of its tick to the next. All else is drawn as it was. `world_mesh_test`, `interp_test`.
+  - Gate: `renderer::rooms_view` names no camera tick yet, so nothing turns and each extra present shows the picture of
+    the tick. It opens when props and characters turn too, since rooms that turn alone would slide under them.
+  - Late look: what the mouse turned since the tick stands in only while the next view is not known. The picture on
+    screen is older than the newest tick, so adding it to a known view would count the turn twice.
   - Open: guest records still draw the guest way until each record type feeds `submit_mesh` from interpolated poses.
 - Viewport, built: the frame fit, the menu, the HUD safe area and all text run on MoTech modules at any output size.
   Past 4:3 the guest's 2D draws keep their shape in a centred box, or at the edges with HUD layout Corners.

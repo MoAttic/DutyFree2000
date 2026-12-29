@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -143,6 +144,9 @@ struct MeshDraw {
     /** Stores the depth the guest would, so native and guest geometry hide each other. Empty stores
      *  the depth of the clip space. */
     std::optional<GuestDepth> guest_depth{};
+    /** The view that view_projection was built on and its camera tick. A present between two ticks
+     *  draws the mesh again from a later view. Empty keeps the mesh as it was drawn. */
+    std::optional<sys::TickView> tick_view{};
 };
 
 /** What a submitted draw holds. */
@@ -171,6 +175,8 @@ uint64_t submit_mesh(const MeshDraw &draw);
 uint64_t submit_meshes(std::vector<MeshDraw> draws);
 /** Looks up a kept draw by id, null for a released or unknown id. */
 const NativeDraw *draw(uint64_t id);
+/** Looks up a kept draw by id and shares it, so it outlives its release. */
+std::shared_ptr<const NativeDraw> share_draw(uint64_t id);
 /** Reads the id the next draw will take. A caller keeps it as a mark and releases older draws a
  *  frame or two later. */
 uint64_t next_draw_id();

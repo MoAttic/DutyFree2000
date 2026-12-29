@@ -242,9 +242,13 @@ void the_path_takes_a_level_it_can_draw() {
     CHECK(path.draw(kRoom, kOpaquePass) == 0);
 
     CHECK(path.take(kDynamic, kLevel, reader(files), why) && why.empty());
-    path.view(kIdentity, {});
+    dfs::sys::TickView at_tick{9, {}};
+    std::copy(std::begin(kIdentity), std::end(kIdentity), std::begin(at_tick.view));
+    path.view(kIdentity, at_tick, {});
     const uint64_t first = path.draw(kRoom, kOpaquePass);
     CHECK(first != 0 && draw(first) != nullptr);
+    const auto &seen = draw(first)->meshes.front().tick_view;
+    CHECK(seen && seen->tick == at_tick.tick && seen->view[0] == 1.0f);
     CHECK(path.draw(kRoom, kTranslucentPass) == 0 && path.draw(kOtherRoom, kOpaquePass) == 0);
     // A draw stays through the two ticks in which the guest may still send its list.
     CHECK(path.take(kDynamic, kLevel, reader(files), why) && draw(first) != nullptr);

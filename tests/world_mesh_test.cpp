@@ -526,7 +526,8 @@ void interpolated_pose() {
     dfs::sys::view_from_pose(current, view);
     camera.capture(view);
     camera.tick();
-    CHECK(camera.view_at(0.5f, half) && std::fabs(half[12] + 1.f) < 1e-5f);
+    CHECK(camera.view_from(camera.newest()->tick - 1, 0.5f, half) == dfs::sys::NextView::Known);
+    CHECK(std::fabs(half[12] + 1.f) < 1e-5f);
     CHECK(test::hash_draws(play(submit_mesh(make_draw(wall, mat, Cull::Back, 100, half)))) ==
           hashes[1]);
 
@@ -546,6 +547,172 @@ void interpolated_pose() {
     camera.reset();
 }
 
+/** The tick the meshes of the redraw cases are drawn at. */
+constexpr uint64_t kTick = 41;
+/** The pictures the redraw cases show, by the field parity. */
+constexpr uint32_t kFieldBase[2] = {0, 0x800};
+
+/** Clears the whole frame, color and depth. */
+GsDraw clear_draw(const GsTarget &t) {
+    GsDraw draw{};
+    draw.kind = GsPrimitive::Sprite;
+    draw.vertex_count = 2;
+    draw.vertices[1].x = draw.vertices[1].y = float(kSide);
+    draw.target = t;
+    return draw;
+}
+
+/** A mesh draw at the identity view that knows its tick. */
+MeshDraw ticked(MeshHandle mesh, MaterialHandle material, uint64_t tick = kTick) {
+    MeshDraw d = make_draw(mesh, material);
+    d.tick_view.emplace();
+    d.tick_view->tick = tick;
+    std::copy(std::begin(kIdentity), std::end(kIdentity), std::begin(d.tick_view->view));
+    return d;
+}
+
+/** Shows a field: a clear, the mesh and a sprite of the guest over it. */
+sys::GpuDisplay show_field(uint64_t id, int parity = 0, bool fields = false, bool clears = true) {
+    GsTarget t = frame_target();
+    t.fbp = kFieldBase[parity];
+    if (clears) {
+        gs_gpu_draw(clear_draw(t));
+    }
+    gs_gpu_native_draw(id, t, GsPixelState{});
+    gs_gpu_draw(guest_sprite(t, 4, 4, 12, 12).guest);
+    sys::GpuDisplay shown;
+    CHECK(gs_gpu_present({t.fbp, t.fbw, 0, 0, 0, kSide, kSide, fields, parity}, shown));
+    return shown;
+}
+
+/** A camera moved along x since the tick of the drawing. */
+LaterView moved_to(float x) {
+    return [x](uint64_t, float (&view)[16]) {
+        dfs::sys::Pose pose;
+        pose.pos[0] = x;
+        dfs::sys::view_from_pose(pose, view);
+        return true;
+    };
+}
+
+/** Draws a display again and returns what that recorded, nothing when it was refused. */
+std::vector<RecordedDraw> redrawn(sys::GpuDisplay &shown, const LaterView &later) {
+    g_gpu.clear();
+    return gs_gpu_redraw(shown, later) ? g_gpu.draws() : std::vector<RecordedDraw>{};
+}
+
+/** A present between two ticks draws the held frame again: the wall as the later camera sees it,
+ *  the sprite of the guest where it was, and nothing of it into the target of the guest. */
+void redraw_turns_the_kept_frame() {
+    registry_clear();
+    gs_gpu_reset();
+    const MeshHandle wall = quad_mesh(10, 5, 0, 0, 1, 1); // 32 to 96, 6.4 pixels for each unit
+    const MaterialHandle mat = material_of(Blend::Opaque, true, true);
+    const uint64_t id = submit_mesh(ticked(wall, mat));
+    (void)show_field(id); // the passes are kept from the first mesh on
+    const sys::GpuDisplay held = show_field(id);
+    CHECK(held.view_tick == kTick);
+    release_draws_before(next_draw_id(), DrawKind::Mesh); // the frame owns its meshes
+    CHECK(draw(id) == nullptr);
+
+    sys::GpuDisplay shown = held;
+    const auto drawn = redrawn(shown, moved_to(2));
+    CHECK(shown.target != held.target && shown.source.w == held.source.w);
+    CHECK(g_gpu.size_of(shown.target).width == g_gpu.size_of(held.target).width);
+    const auto passes = g_gpu.of(MOTECH_GPU_PASS);
+    CHECK(passes.size() == 1 && passes[0].as.pass.color == shown.target);
+    CHECK(passes[0].as.pass.clears_color && passes[0].as.pass.clears_depth);
+    CHECK(drawn.size() == 2);
+    // The wall moved 12.8 pixels to the left and the sprite did not.
+    CHECK(lit({drawn[0]}, 22, 64) && !lit({drawn[0]}, 86, 64));
+    CHECK(lit({drawn[1]}, 5, 5) && !lit({drawn[1]}, 13, 13));
+
+    // Each present starts from the frame of the tick and never from the present before.
+    sys::GpuDisplay again = held;
+    const auto third = redrawn(again, moved_to(-2));
+    CHECK(third.size() == 2 && again.target == shown.target);
+    CHECK(lit({third[0]}, 105, 64) && !lit({third[0]}, 42, 64));
+    CHECK(gs_gpu_counters().redraws == 2);
+
+    // A view that did not move, or that nobody knows, keeps the picture of the guest.
+    sys::GpuDisplay same = held;
+    CHECK(redrawn(same, moved_to(0)).empty() && same.target == held.target);
+    CHECK(redrawn(same, [](uint64_t, float (&)[16]) { return false; }).empty());
+}
+
+/** A mesh out of view at the tick has no draw there and comes in with the later camera. */
+void redraw_brings_a_mesh_into_view() {
+    registry_clear();
+    gs_gpu_reset();
+    const MeshHandle behind = quad_mesh(-10, 5, 1, 1, 1, 1);
+    const uint64_t id = submit_mesh(ticked(behind, material_of()));
+    (void)show_field(id);
+    sys::GpuDisplay held = show_field(id);
+    const LaterView back = [](uint64_t, float (&view)[16]) {
+        dfs::sys::Pose pose;
+        pose.pos[2] = -20;
+        dfs::sys::view_from_pose(pose, view);
+        return true;
+    };
+    const auto drawn = redrawn(held, back);
+    CHECK(drawn.size() == 2 && lit({drawn[0]}, 64, 64) && lit({drawn[1]}, 5, 5));
+}
+
+/** Two woven fields are both drawn again, each from the view of its own tick. */
+void redraw_weaves_both_fields() {
+    registry_clear();
+    gs_gpu_reset();
+    const MeshHandle wall = quad_mesh(10, 5, 0, 0, 1, 1);
+    const MaterialHandle mat = material_of();
+    const uint64_t ids[2] = {submit_mesh(ticked(wall, mat)),
+                             submit_mesh(ticked(wall, mat, kTick + 1))};
+    for (int field = 0; field < 3; ++field) {
+        (void)show_field(ids[field % 2], field % 2, true);
+    }
+    const sys::GpuDisplay held = show_field(ids[1], 1, true);
+    CHECK(held.other_field != MOTECH_GPU_NO_NAME && held.view_tick == kTick + 1);
+    std::vector<uint64_t> asked;
+    sys::GpuDisplay shown = held;
+    const auto drawn = redrawn(shown, [&asked](uint64_t tick, float (&view)[16]) {
+        asked.push_back(tick);
+        return moved_to(2)(tick, view);
+    });
+    CHECK(drawn.size() == 4 && (asked == std::vector<uint64_t>{kTick + 1, kTick + 1, kTick} ||
+                                asked == std::vector<uint64_t>{kTick + 1, kTick}));
+    CHECK(shown.target != held.target && shown.other_field != held.other_field);
+    CHECK(shown.target != shown.other_field);
+}
+
+/** A frame is not drawn again when it did not start with a clear, when it is too old or when what
+ * it needs is gone. A frame without such a mesh is not kept at all. */
+void redraw_refuses_what_is_not_kept() {
+    registry_clear();
+    gs_gpu_reset();
+    const MeshHandle wall = quad_mesh(10, 5, 0, 0, 1, 1);
+    const MaterialHandle mat = material_of();
+    const uint64_t id = submit_mesh(ticked(wall, mat));
+    for (int field = 0; field < 8; ++field) {
+        sys::GpuDisplay open = show_field(id, 0, false, false);
+        CHECK(open.view_tick == 0 && redrawn(open, moved_to(2)).empty());
+    }
+    sys::GpuDisplay old = show_field(id);
+    CHECK(old.view_tick == kTick && !redrawn(old, moved_to(2)).empty());
+    old = show_field(id);
+    for (int field = 0; field < 3; ++field) {
+        (void)show_field(id);
+    }
+    sys::GpuDisplay kept = old;
+    CHECK(!redrawn(kept, moved_to(2)).empty());
+    (void)show_field(id);
+    CHECK(redrawn(old, moved_to(2)).empty());
+
+    sys::GpuDisplay lost = show_field(id);
+    registry_clear();
+    CHECK(redrawn(lost, moved_to(2)).empty());
+    const uint64_t plain = submit_mesh(make_draw(quad_mesh(10, 5, 0, 0, 1, 1), material_of()));
+    CHECK(show_field(plain).view_tick == 0);
+}
+
 int test_main(int argc, char **argv) {
     CaseGroup cases(argc, argv);
     sys::set_gpu_enqueue_hook(serve);
@@ -559,6 +726,10 @@ int test_main(int argc, char **argv) {
     cases.run("perspective_interpolation", perspective_interpolation);
     cases.run("blend_modes", blend_modes);
     cases.run("interpolated_pose", interpolated_pose);
+    cases.run("redraw_turns_the_kept_frame", redraw_turns_the_kept_frame);
+    cases.run("redraw_brings_a_mesh_into_view", redraw_brings_a_mesh_into_view);
+    cases.run("redraw_weaves_both_fields", redraw_weaves_both_fields);
+    cases.run("redraw_refuses_what_is_not_kept", redraw_refuses_what_is_not_kept);
     sys::set_gpu_enqueue_hook(nullptr);
     return 0;
 }

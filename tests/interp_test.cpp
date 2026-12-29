@@ -161,6 +161,36 @@ static void look(float *m, float x, float y, float z, float yaw) {
     m[15] = 1;
 }
 
+/** Commits a view as the next tick. */
+static void commit(LiveCamera &camera, const float *view) {
+    camera.capture(view);
+    camera.tick();
+}
+
+/** The picture on screen is two ticks older than the newest view. A steady turn is cut into even
+ *  steps by the presents between the ticks, over the ticks too, at four pictures a tick. */
+static void steady_turn_has_even_steps() {
+    constexpr float kTurn = 0.1f;
+    constexpr int kPictures = 4;
+    LiveCamera camera;
+    float view[16], last = 0.0f;
+    look(view, 0, 0, 0, 0.0f);
+    commit(camera, view);
+    look(view, 0, 0, 0, kTurn);
+    commit(camera, view);
+    for (int tick = 2; tick < 12; ++tick) {
+        look(view, 0, 0, 0, kTurn * float(tick));
+        commit(camera, view);
+        const uint64_t shown = camera.newest()->tick - 2;
+        for (int picture = 0; picture < kPictures; ++picture) {
+            assert(camera.view_from(shown, float(picture) / kPictures, view) == NextView::Known);
+            const float yaw = std::fabs(std::atan2(view[2], view[0]));
+            assert((tick == 2 && picture == 0) || near(yaw - last, kTurn / kPictures, 1e-4f));
+            last = yaw;
+        }
+    }
+}
+
 static void live_camera_track() {
     float a[16], b[16], out[16];
     // The view survives the trip through a pose, for every quaternion branch.
@@ -182,78 +212,63 @@ static void live_camera_track() {
     }
 
     LiveCamera camera;
-    assert(!camera.view_at(0.5f, out));
-    // The first tick has nothing to blend from, so every alpha shows it.
+    assert(!camera.newest() && camera.view_from(0, 0.5f, out) == NextView::Unknown);
+    // The first tick has no next view, so every alpha shows it.
     look(a, 0, 0, 0, 0.0f);
-    camera.capture(a);
-    camera.tick();
-    assert(camera.view_at(0.0f, out) && near(out[12], 0, 1e-4f));
-    assert(camera.view_at(1.0f, out) && near(out[15], 1));
+    commit(camera, a);
+    const uint64_t first = camera.newest()->tick;
+    assert(camera.view_from(first, 0.0f, out) == NextView::Pending && near(out[12], 0, 1e-4f));
+    assert(camera.view_from(first, 1.0f, out) == NextView::Pending && near(out[15], 1));
     // A tick moves the eye 10 units and turns it 0.4 radians. Presenting across unlocked frames
-    // walks between them.
+    // walks from the first view to the second.
     look(b, 10, 0, 0, 0.4f);
-    camera.capture(b);
-    camera.tick();
-    Pose pose;
-    float last_x = -1.0f;
+    commit(camera, b);
+    assert(camera.newest()->tick == first + 1);
     for (int frame = 0; frame <= 8; ++frame) {
         const float alpha = frame / 8.0f;
-        assert(camera.pose_at(alpha, pose));
-        assert(near(pose.pos[0], 10.0f * alpha, 1e-3f));
-        assert(pose.pos[0] >= last_x);
-        last_x = pose.pos[0];
-        // The rotation is the shorter blend and stays unit length.
-        assert(near(pose.rot[0] * pose.rot[0] + pose.rot[1] * pose.rot[1] +
-                        pose.rot[2] * pose.rot[2] + pose.rot[3] * pose.rot[3],
-                    1.0f, 1e-4f));
-        assert(camera.view_at(alpha, out));
+        assert(camera.view_from(first, alpha, out) == NextView::Known);
+        assert(near(pose_from_view(out).pos[0], 10.0f * alpha, 1e-3f));
         float expected[16];
         look(expected, 10.0f * alpha, 0, 0, 0.4f * alpha);
         for (int i = 0; i < 16; ++i)
             assert(near(out[i], expected[i], 2e-2f));
     }
-    assert(camera.view_at(0.0f, out));
-    for (int i = 0; i < 16; ++i)
-        assert(near(out[i], a[i], 1e-4f));
-    assert(camera.view_at(1.0f, out));
-    for (int i = 0; i < 16; ++i)
-        assert(near(out[i], b[i], 1e-4f));
     // A second commit with no new look at never advances the track.
     camera.tick();
-    assert(camera.view_at(0.0f, out));
-    for (int i = 0; i < 16; ++i)
-        assert(near(out[i], a[i], 1e-4f));
-    // The next tick moves previous to current.
-    look(a, 15, 0, 0, 0.6f);
-    camera.capture(a);
-    camera.tick();
-    assert(camera.pose_at(0.0f, pose) && near(pose.pos[0], 10.0f, 1e-3f));
-    assert(camera.pose_at(0.5f, pose) && near(pose.pos[0], 12.5f, 1e-3f));
+    assert(camera.newest()->tick == first + 1);
     // A look at that did not become a tick is not shown yet.
-    look(b, 1100, 0, 0, 0.0f);
+    look(b, 1110, 0, 0, 0.0f);
     camera.capture(b);
-    assert(camera.pose_at(1.0f, pose) && near(pose.pos[0], 15.0f, 1e-3f));
-    // A step past the teleport distance snaps to the new pose at every alpha.
+    assert(camera.view_from(first + 1, 1.0f, out) == NextView::Pending);
+    assert(near(pose_from_view(out).pos[0], 10.0f, 1e-3f));
+    // The view before a step past the teleport distance stays, and so does the one before a cut.
     camera.tick();
-    for (float alpha : {0.0f, 0.5f, 1.0f})
-        assert(camera.pose_at(alpha, pose) && near(pose.pos[0], 1100.0f, 1e-2f));
-    look(a, 1105, 0, 0, 0.0f);
+    look(a, 1115, 0, 0, 0.0f);
     camera.capture(a);
-    camera.tick();
-    assert(camera.pose_at(0.5f, pose) && near(pose.pos[0], 1102.5f, 1e-2f));
-    // A cut flag from the game snaps a short step too.
-    look(b, 1106, 0, 0, 0.0f);
-    camera.capture(b);
     camera.tick(true);
-    assert(camera.pose_at(0.0f, pose) && near(pose.pos[0], 1106.0f, 1e-3f));
-    // A bad alpha is held to the ends. After a reset there is no view.
-    look(a, 1107, 0, 0, 0.0f);
-    camera.capture(a);
-    camera.tick();
-    assert(camera.pose_at(7.0f, pose) && near(pose.pos[0], 1107.0f, 1e-3f));
-    assert(camera.pose_at(-3.0f, pose) && near(pose.pos[0], 1106.0f, 1e-3f));
+    for (float alpha : {0.0f, 0.5f, 1.0f}) {
+        assert(camera.view_from(first + 1, alpha, out) == NextView::Known);
+        assert(near(pose_from_view(out).pos[0], 10.0f, 1e-3f));
+        assert(camera.view_from(first + 2, alpha, out) == NextView::Known);
+        assert(near(pose_from_view(out).pos[0], 1110.0f, 1e-2f));
+    }
+    // A bad alpha is held to the ends.
+    look(b, 1116, 0, 0, 0.0f);
+    commit(camera, b);
+    assert(camera.view_from(first + 3, 7.0f, out) == NextView::Known);
+    assert(near(pose_from_view(out).pos[0], 1116.0f, 1e-2f));
+    assert(camera.view_from(first + 3, -3.0f, out) == NextView::Known);
+    assert(near(pose_from_view(out).pos[0], 1115.0f, 1e-2f));
+    // Only the last ticks are kept, and a reset forgets them without using a number again.
+    for (size_t i = 0; i < kViewHistory; ++i)
+        commit(camera, b);
+    const uint64_t newest = camera.newest()->tick;
+    assert(camera.view_from(newest - kViewHistory, 0.0f, out) == NextView::Unknown);
+    assert(camera.view_from(newest - kViewHistory + 1, 0.0f, out) == NextView::Known);
     camera.reset();
-    assert(!camera.view_at(0.5f, out));
+    assert(!camera.newest() && camera.view_from(newest, 0.0f, out) == NextView::Unknown);
+    commit(camera, a);
+    assert(camera.newest()->tick == newest + 1);
     // The process wide camera is one object.
     assert(&live_camera() == &live_camera());
 }
@@ -311,6 +326,7 @@ static void carried_view_projection() {
 static int test_main() {
     carried_view_projection();
     live_camera_track();
+    steady_turn_has_even_steps();
     odd_tick_rates();
     alpha();
     interpolation();

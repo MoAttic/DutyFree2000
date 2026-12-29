@@ -70,11 +70,13 @@ ViewRequest view_request(sys::Size output, const TsOptions &options);
  *  One outside an extra idle present. A host that draws interpolated state reads it for each
  *  present. */
 double interpolation_alpha();
-/** Writes the camera view matrix (16 floats, row major, the layout the guest look at writes)
- *  blended between the last two guest ticks at interpolation_alpha. A teleport or camera cut draws
- *  the current view. What the mouse turned since the tick turns it further. False before the first
- *  tick. */
-bool interpolated_view(float out[sys::kMatrixFloats]);
+/** Writes the view (16 floats, row major, the layout the guest look at writes) that something drawn
+ *  at a camera tick has in the picture being presented. It lies at interpolation_alpha on the way
+ * to the view of the next tick, which the next picture of the guest shows, so nothing jumps there.
+ * It stays put before a teleport or a camera cut. The picture on screen is older than the newest
+ * tick, so the next view is known as a rule. While it is not, what the mouse turned since the tick
+ * stands in for it in a running level. False for a tick the live camera does not keep. */
+bool interpolated_view(uint64_t tick, float (&out)[sys::kMatrixFloats]);
 /** Turns the Resolution, Display Mode and Sync options into a window request. */
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
 /** The cap in millihertz that Sync and Frame Limit give on a display, or nothing when MoTech

@@ -8,14 +8,6 @@
 
 namespace dfs::renderer::bridge {
 namespace {
-/** The guest units a color channel and the alpha take for one draw. A textured draw modulates, so
- *  its color is the quad color as it is. Its alpha multiplies a texel byte that counts to 255, so
- *  it is brought down to the unit where 128 is one. An untextured draw writes the color as bytes.
- */
-struct Units {
-    float rgb, alpha;
-};
-
 /** The vertices of the two triangles of one quad. */
 constexpr size_t kQuadVertices = 6;
 /** The smallest clip w a vertex keeps, so the divide stays finite. */
@@ -188,23 +180,12 @@ bool faces_front(const ClipVertex &a, const ClipVertex &b, const ClipVertex &c, 
     return area > 0;
 }
 
-/** How a clip space vertex lands inside the scissor span of the target. */
-struct SpanMap {
-    float ax, bx, ay, by;
-};
-
 /** Works out the map from the clip volume to the scissor span, in GS pixels of the target. */
 SpanMap span_map(const GsTarget &gt, float target_w, float target_h) {
     const float span_w = float(gt.sx1 - gt.sx0 + 1), span_h = float(gt.sy1 - gt.sy0 + 1);
     return {span_w / target_w, (2.0f * float(gt.sx0) + span_w) / target_w - 1.0f, span_h / target_h,
             1.0f - (2.0f * float(gt.sy0) + span_h) / target_h};
 }
-
-/** How clip depth becomes the stored depth: z = w_share * w + z_share * z. The identity keeps the
- *  depth of the clip space. */
-struct DepthMap {
-    float w_share = 0, z_share = 1;
-};
 
 /** The map that stores what the guest stores for the same point, in a depth buffer of a format. The
  *  device stores 1 - z / w. */
@@ -225,15 +206,6 @@ SpanMap field_map(const GsTarget &gt, float target_w, float target_h, bool lower
     }
     return map;
 }
-
-/** How a clipped polygon becomes triangles: the culling, the span map, the depth map and the color
- *  units. */
-struct PolygonFrame {
-    Cull cull;
-    SpanMap map;
-    DepthMap depth;
-    Units units;
-};
 
 /** Appends the triangles of a clipped polygon of n corners, culled by the material. */
 void emit_polygon(const ClipVertex *poly, int n, const PolygonFrame &frame,
@@ -344,23 +316,14 @@ Vertex mesh_vertex(const MeshDraw &md, const Mesh &geometry, size_t i) {
 }
 } // namespace
 
-/** Records a native mesh in clip space, clipped at the near plane and culled by the material. It is
- *  a world draw, so the 2D draws over it are placed as over one of the guest, and the depth it
- *  writes is the depth the guest reads. */
-void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const MeshDraw &md,
-                         const Mesh &geometry) {
-    const GsTarget &gt = job.target;
-    const MaterialDef &material = job.material;
+/** See the header: near plane first, then the w plane, then the culling. */
+void append_mesh(const MeshDraw &draw, const Mesh &geometry, const float *view_projection,
+                 const PolygonFrame &frame, std::vector<MoTechGpuVertex> &out) {
     float matrix[kMatrixCells];
-    multiply(md.model, md.view_projection, matrix);
-    const SpanMap map = field_map(gt, float(rec.key.width) * float(kPixelsPerFbw), float(rec.rows),
-                                  fields_ && scale_.above(kWovenScale));
-    const PolygonFrame frame{md.cull, map, depth_map(md.guest_depth, gt.zpsm),
-                             units_for(job.samplers.texture.has_value(), material.blend)};
+    multiply(draw.model, view_projection, matrix);
     const size_t count =
         geometry.indices.empty() ? geometry.vertices.size() : geometry.indices.size();
-    auto vertex = [&](size_t i) { return mesh_vertex(md, geometry, i); };
-    vertices_.clear();
+    auto vertex = [&](size_t i) { return mesh_vertex(draw, geometry, i); };
     for (size_t i = 0; i + kCorners - 1 < count; i += kCorners) {
         ClipVertex a[kClipCapacity] = {to_clip(matrix, vertex(i)), to_clip(matrix, vertex(i + 1)),
                                        to_clip(matrix, vertex(i + 2))};
@@ -370,18 +333,45 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const MeshDraw &m
             n = clip_plane(kWPlane, b, n, a);
         }
         if (n >= kCorners) {
-            emit_polygon(a, n, frame, vertices_);
+            emit_polygon(a, n, frame, out);
         }
     }
-    if (vertices_.empty()) {
+}
+
+/** Records a native mesh in clip space, clipped at the near plane and culled by the material. It is
+ *  a world draw, so the 2D draws over it are placed as over one of the guest, and the depth it
+ *  writes is the depth the guest reads. A mesh that knows its tick is noted for a later view, even
+ * when this one does not see it. */
+void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const MeshSource &source,
+                         const Mesh &geometry) {
+    const MeshDraw &md = source.draw();
+    const GsTarget &gt = job.target;
+    const MaterialDef &material = job.material;
+    const SpanMap map = field_map(gt, float(rec.key.width) * float(kPixelsPerFbw), float(rec.rows),
+                                  fields_ && scale_.above(kWovenScale));
+    const PolygonFrame frame{md.cull, map, depth_map(md.guest_depth, gt.zpsm),
+                             units_for(job.samplers.texture.has_value(), material.blend)};
+    vertices_.clear();
+    append_mesh(md, geometry, md.view_projection, frame, vertices_);
+    const bool drawn = !vertices_.empty();
+    if (!drawn && !md.tick_view) {
         return;
     }
     const MoTechGpuPipeline pipeline =
         native_pipeline(job, scissor_rect(gt, scale_), MOTECH_GPU_SPACE_CLIP);
     begin_pass(rec);
+    rec.world_until = field_ + kWorldFields;
+    if (md.tick_view) {
+        if (!replaces(pipeline)) {
+            settle(); // as add_draw does, so the place of the mesh is final
+        }
+        note_mesh({source, frame, pipeline, drawn});
+    }
+    if (!drawn) {
+        return;
+    }
     const uint32_t first = add_vertices(vertices_);
     add_draw(pipeline, first, uint32_t(vertices_.size()));
-    rec.world_until = field_ + kWorldFields;
     if (pipeline.depth_test || pipeline.depth_write) {
         rec.depth_base = gt.zbp;
         rec.depth_psm = gt.zpsm;
@@ -420,7 +410,7 @@ NativeSamplers Bridge::samplers_of(const MaterialDef &material) {
 
 /** Records the draw of a registered id into the current target. A released id draws nothing. */
 void Bridge::native(uint64_t id, const GsTarget &gt) {
-    const NativeDraw *nd = renderer::draw(id);
+    const std::shared_ptr<const NativeDraw> nd = renderer::share_draw(id);
     if (!nd) {
         return;
     }
@@ -439,12 +429,13 @@ void Bridge::native(uint64_t id, const GsTarget &gt) {
         }
         return;
     }
-    for (const MeshDraw &md : nd->meshes) {
+    for (size_t i = 0; i < nd->meshes.size(); ++i) {
+        const MeshDraw &md = nd->meshes[i];
         const MaterialDef *material = renderer::material(md.material);
         const Mesh *geometry = renderer::mesh(md.mesh);
         if (material && geometry) {
             const NativeSamplers samplers = samplers_of(*material);
-            native_mesh(rec, {gt, *material, samplers}, md, *geometry);
+            native_mesh(rec, {gt, *material, samplers}, {nd, i}, *geometry);
         }
     }
 }
