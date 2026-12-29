@@ -178,10 +178,13 @@ sys::Size overlay_design(sys::Size output, const TsOptions &options) {
 }
 
 /** Works out the scale of the GPU targets: the percent of the option, or one target row for each
- * row the picture has in the output. */
+ * row the picture has in the output. Without a GPU the automatic scale is the frame at its size. */
 sys::Scale target_scale(const TsOptions &options, sys::Size output, int rows) {
     if (options.render_scale != sys::kRenderScaleAutomatic) {
         return sys::percent_scale(std::max(options.render_scale, sys::kRenderScaleMinPercent));
+    }
+    if (sys::kSoftwareVideo) {
+        return sys::Scale{};
     }
     const int placed = sys::fit_output(output, options.widescreen != 0).h;
     return placed > 0 && rows > 0 ? sys::Scale{placed, rows} : sys::Scale{};

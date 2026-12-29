@@ -22,6 +22,10 @@ inline constexpr float kDefaultFovDegrees = 60.0f;
 /** The output assumed for the view request until a window size is known. */
 inline constexpr Size kAssumedOutput{kWidth1080Pixels, kHeight1080Pixels};
 
+/** The sides of the frame the console draws in a match, in pixels before the Render Scale. */
+inline constexpr int kConsoleFrameWidth = 640;
+inline constexpr int kConsoleFrameHeight = 448;
+
 /** The Resolution value that keeps the automatic window. */
 inline constexpr int kResolutionAuto = 0;
 /** The bits of a Resolution value that hold the height, under the width. */

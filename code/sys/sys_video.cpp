@@ -6,7 +6,7 @@
 #include "sys_public.h"
 #include "sys_report.h"
 #include "sys_time.h"
-#include <SDL3/SDL_opengl.h>
+#include "sys_video_host.h"
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -23,8 +23,6 @@ namespace {
 /** The fullscreen mode values of the Display Mode option. */
 constexpr int kModeFullscreenDesktop = 1;
 constexpr int kModeFullscreenExclusive = 2;
-/** The context versions of the two profiles the device runs on. */
-constexpr int kEsMajor = 3, kEsMinor = 0, kCoreMajor = 3, kCoreMinor = 3;
 /** The title of the window. */
 constexpr const char *kWindowTitle = "DutyFree2000";
 
@@ -50,10 +48,9 @@ constexpr int kBeforeEverything = 101;
 }
 
 SDL_Window *g_win;
-SDL_GLContext g_context;
-/** The thread that owns the context. It is never freed, so a late enqueue finds it intact. */
+/** The thread that owns what draws. It is never freed, so a late enqueue finds it intact. */
 PresenterThread *g_presenter;
-/** Whether the swap of the context waits for the display, as the presenter thread last read it. */
+/** Whether a show waits for the display, as the presenter thread last read it. */
 std::atomic<bool> g_vsync{false};
 
 /** The window state saved before a mode change, so a failed change can be undone. */
@@ -79,43 +76,9 @@ std::string closest_mode(Size size, bool exact, SDL_DisplayMode &closest) {
     return {};
 }
 
-/** Creates a window that can hold a context of the profile. */
-SDL_Window *create_window(Size size, MoTechGlProfile profile) {
-    const bool es = profile == MOTECH_GL_ES_30;
-    SDL_GL_ResetAttributes();
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,
-                        es ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, es ? kEsMajor : kCoreMajor);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, es ? kEsMinor : kCoreMinor);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
-    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
-    const SDL_PropertiesID props = SDL_CreateProperties();
-    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, kWindowTitle);
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, size.w);
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, size.h);
-    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
-    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
-    SDL_Window *window = SDL_CreateWindowWithProperties(props);
-    SDL_DestroyProperties(props);
-    return window;
-}
-
-/** Opens a window and a context of the profile, leaving both open on success. */
-bool open_profile(Size size, MoTechGlProfile profile, std::string &error) {
-    g_win = create_window(size, profile);
-    if (g_win) {
-        g_context = SDL_GL_CreateContext(g_win);
-    }
-    if (g_win && g_context) {
-        return true;
-    }
-    error += std::string(error.empty() ? "" : "; ") + SDL_GetError();
-    if (g_win) {
-        SDL_DestroyWindow(g_win);
-    }
-    g_win = nullptr;
-    g_context = nullptr;
-    return false;
+/** Reads whether a show waits for the display. Presenter thread only. */
+void note_vsync() {
+    g_vsync.store(video_waits(g_win), std::memory_order_release);
 }
 
 /** Says whether the window holds the mouse for look input. */
@@ -130,82 +93,6 @@ Size drawable_size() {
     return size;
 }
 
-/** Reads the swap interval of the current context. Presenter thread only. */
-void note_vsync() {
-    int interval = 0;
-    SDL_GL_GetSwapInterval(&interval);
-    g_vsync.store(interval != 0, std::memory_order_release);
-}
-
-/** Reads what the current context is and writes the startup line. Presenter thread only. */
-void log_context(MoTechGlProfile profile, const MoTechGpuApi &device) {
-    const auto get_string =
-        reinterpret_cast<decltype(&glGetString)>(SDL_GL_GetProcAddress("glGetString"));
-    const auto read = [get_string](GLenum name) {
-        return reinterpret_cast<const char *>(get_string(name));
-    };
-    const GlContextReport report{profile, read(GL_VERSION), read(GL_RENDERER), read(GL_VENDOR),
-                                 gpu_timer_available(device)};
-    dfs_write_text(stderr, "%s", gl_context_line(report).c_str());
-}
-
-/** The GL device of the window. It holds the context current on the presenter thread. The window
- *  itself belongs to the guest thread, which reads the drawable size and hands it over with every
- *  frame. */
-class GlPresentDevice final : public PresentDevice {
-  public:
-    /** Takes the context over and creates the device in it. */
-    explicit GlPresentDevice(MoTechGlProfile profile) {
-        if (!SDL_GL_MakeCurrent(g_win, g_context)) {
-            throw std::runtime_error(std::string("Cannot take the GL context: ") + SDL_GetError());
-        }
-        MoTechGlHost host{};
-        host.table = MOTECH_TABLE_HEADER(MoTechGlHost);
-        host.self = this;
-        host.profile = profile;
-        host.load = [](void *, const char *name) { return SDL_GL_GetProcAddress(name); };
-        host.output_size = [](void *self, int32_t *width, int32_t *height) {
-            const Size size = static_cast<const GlPresentDevice *>(self)->output_;
-            *width = size.w;
-            *height = size.h;
-        };
-        host.swap = [](void *) { SDL_GL_SwapWindow(g_win); };
-        gl_ = create_gl_device(host);
-        finish_ = reinterpret_cast<decltype(&glFinish)>(SDL_GL_GetProcAddress("glFinish"));
-        if (!finish_) {
-            throw std::runtime_error("The GL context has no glFinish");
-        }
-        log_context(profile, *motech_gpu_gl_api(gl_.get()));
-        note_vsync();
-    }
-    GlPresentDevice(const GlPresentDevice &) = delete;
-    GlPresentDevice &operator=(const GlPresentDevice &) = delete;
-    /** Destroys the device while its context is current, then lets the context go. */
-    ~GlPresentDevice() override {
-        gl_.reset();
-        (void)SDL_GL_MakeCurrent(g_win, nullptr);
-    }
-    /** The table of the GL device. */
-    const MoTechGpuApi &api() override {
-        return *motech_gpu_gl_api(gl_.get());
-    }
-    /** Shows and swaps in an output of the size the frame came with. */
-    void show(const GpuDisplay &display, Size output, Presentation placement,
-              const OverlayFrame *overlay) override {
-        output_ = output;
-        backdrop_.show(api(), display, output, placement, overlay);
-    }
-    /** Waits for the GPU, which keeps the driver from queuing swaps ahead of the screen. */
-    void finish() override {
-        finish_();
-    }
-
-  private:
-    Size output_{0, 0};
-    GlDevice gl_;
-    decltype(&glFinish) finish_ = nullptr;
-};
-
 /** Wakes the presenter thread after a list was queued. */
 void wake_presenter() {
     g_presenter->wake();
@@ -218,7 +105,7 @@ void end_presenter() {
 }
 
 /** Ends the presenter thread with the thread that opened the window. Its thread storage goes before
- *  any static when the process exits, so the graphics driver is still whole. */
+ *  any static when the process exits, so a graphics driver is still whole. */
 struct PresenterEnd {
     PresenterEnd() = default;
     PresenterEnd(const PresenterEnd &) = delete;
@@ -229,7 +116,7 @@ struct PresenterEnd {
 };
 
 /** Ties the presenter thread to the window. SDL drops the properties of a window before it unloads
- *  GL, so the thread has let go of the context by then, also when SDL quits. */
+ *  what drew into it, so the thread has let go of that by then, also when SDL quits. */
 void end_with_window() {
     const auto cleanup = [](void *, void *) { end_presenter(); };
     if (!SDL_SetPointerPropertyWithCleanup(SDL_GetWindowProperties(g_win), "dutyfree2000.presenter",
@@ -275,34 +162,6 @@ class SdlPresenter final : public Presenter {
 };
 } // namespace
 
-/** See the header: the profile asked for, then the words of the driver. */
-std::string gl_context_line(const GlContextReport &report) {
-    const auto quoted = [](const char *text) {
-        return text ? '"' + std::string(text) + '"' : std::string("unknown");
-    };
-    const char *asked = report.profile == MOTECH_GL_ES_30 ? "OpenGL ES 3.0" : "OpenGL 3.3 core";
-    return std::string("video: asked=\"") + asked + "\" version=" + quoted(report.version) +
-           " renderer=" + quoted(report.renderer) + " vendor=" + quoted(report.vendor) +
-           " gpu_timer=" + (report.gpu_timer ? "available" : "unavailable") + "\n";
-}
-
-/** A device without a timer says so before its first show. */
-bool gpu_timer_available(const MoTechGpuApi &device) {
-    uint64_t ns = 0;
-    return device.gpu_time(device.self, &ns) != MOTECH_ERR_UNSUPPORTED;
-}
-
-/** Tries desktop OpenGL, then OpenGL ES. */
-std::optional<MoTechGlProfile>
-open_desktop_profile(const std::function<bool(MoTechGlProfile)> &open) {
-    for (const MoTechGlProfile profile : {MOTECH_GL_CORE_33, MOTECH_GL_ES_30}) {
-        if (open(profile)) {
-            return profile;
-        }
-    }
-    return std::nullopt;
-}
-
 /** Shows or hides the cursor. */
 void cursor(bool visible) {
     visible ? SDL_ShowCursor() : SDL_HideCursor();
@@ -319,24 +178,29 @@ bool window_open() {
     return g_win != nullptr;
 }
 
-/** Creates the window and the GL context, then the thread that owns the context and its device. */
+/** Creates the window with the title of the game, or gives null when SDL refuses it. */
+SDL_Window *create_video_window(Size size, bool opengl) {
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, kWindowTitle);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, size.w);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, size.h);
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, opengl);
+    SDL_Window *window = SDL_CreateWindowWithProperties(props);
+    SDL_DestroyProperties(props);
+    return window;
+}
+
+/** Creates the window, then the thread that owns what draws into it. */
 void open_window(Size size) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         throw std::runtime_error(SDL_GetError());
     }
-    std::string error;
-    const auto opened = open_desktop_profile(
-        [&](MoTechGlProfile tried) { return open_profile(size, tried, error); });
-    if (!opened) {
-        throw std::runtime_error("No OpenGL 3.3 or OpenGL ES 3.0 context: " + error);
-    }
-    const MoTechGlProfile profile = *opened;
-    // A context is current on one thread at a time, so this one lets it go for the presenter.
-    if (!SDL_GL_MakeCurrent(g_win, nullptr)) {
-        throw std::runtime_error(std::string("Cannot release the GL context: ") + SDL_GetError());
-    }
-    g_presenter = std::make_unique<PresenterThread>([profile] {
-                      return std::make_unique<GlPresentDevice>(profile);
+    g_win = open_video_window(size);
+    g_presenter = std::make_unique<PresenterThread>([] {
+                      auto device = make_video_device(g_win);
+                      note_vsync();
+                      return device;
                   }).release();
     static thread_local const PresenterEnd at_thread_end;
     end_with_window();
@@ -411,11 +275,11 @@ std::vector<MoTechDisplayMode> display_modes() {
     return modes;
 }
 
-/** Turns VSync on or off on the thread that holds the context. */
+/** Turns VSync on or off on the thread that draws. */
 bool set_vsync(bool enabled) {
     bool done = false;
     g_presenter->call([&] {
-        done = SDL_GL_SetSwapInterval(enabled ? 1 : 0);
+        done = video_set_wait(g_win, enabled);
         note_vsync();
     });
     return done;

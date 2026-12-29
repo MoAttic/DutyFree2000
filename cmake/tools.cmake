@@ -3,6 +3,13 @@
 add_library(df_elf STATIC tools/df_elf.cpp)
 target_include_directories(df_elf PUBLIC tools)
 
+# The benchmark of the Tiny target. A cross build has it too, since it runs on the board.
+add_library(df_tiny STATIC tools/df_tiny_bench.cpp)
+target_include_directories(df_tiny PUBLIC tools)
+target_link_libraries(df_tiny PUBLIC dfs_sys)
+add_executable(df_tiny_bench tools/df_tiny_bench_main.cpp)
+target_link_libraries(df_tiny_bench PRIVATE df_tiny)
+
 if(CMAKE_CROSSCOMPILING)
   add_executable(df_check_promoted IMPORTED)
   set_target_properties(df_check_promoted PROPERTIES IMPORTED_LOCATION "${DF_PROMOTER}")

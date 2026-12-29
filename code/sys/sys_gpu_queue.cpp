@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_backdrop.h"
+#include "sys_benchmark.h"
 #include "sys_gpu.h"
 #include "sys_oled_care.h"
 #include "sys_presenter.h"
@@ -700,6 +701,7 @@ struct PresenterThread::Impl {
     /** Shows one frame and records its timing. */
     void show(PresentDevice &device, Frame &frame);
 
+    BenchmarkRun benchmark; /**< The frames of a telemetry run. Presenter thread only. */
     GpuCounters counted{};  /**< The totals at the frame before. Presenter thread only. */
     uint64_t logged_at = 0; /**< When a spike was last printed. Presenter thread only. */
 };
@@ -792,6 +794,9 @@ void PresenterThread::Impl::show(PresentDevice &device, Frame &frame) {
     device.finish();
     const uint64_t drained = monotonic_ns();
     const std::optional<uint64_t> gpu = gpu_time(device.api());
+    if (telemetry_counters().on) {
+        benchmark.frame(drained, process_cpu_ns(), gpu);
+    }
     const GpuCounters now = gpu_counters();
     FrameRecord record;
     record.at_ns = drained;
@@ -897,6 +902,9 @@ void PresenterThread::stop() {
         p.thread.join();
         if (telemetry_counters().on) {
             p.ring.report(stderr);
+            if (const auto result = p.benchmark.result(process_peak_ram_bytes())) {
+                dfs_write_text(stderr, "%s", benchmark_line(*result).c_str());
+            }
         }
     }
 }

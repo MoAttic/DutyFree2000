@@ -99,6 +99,13 @@ inline constexpr int kRenderScaleAutomatic = 0;
 inline constexpr int kRenderScaleMinPercent = 25;
 /** The Render Scale that draws the frame at its own size. */
 inline constexpr int kRenderScaleNativePercent = 100;
+/** Whether the processor draws the game, as DF_VIDEO of the build says. The automatic Render Scale
+ *  is then the frame at its own size, since every pixel costs processor time. */
+#ifdef DF_VIDEO_SOFTWARE
+inline constexpr bool kSoftwareVideo = true;
+#else
+inline constexpr bool kSoftwareVideo = false;
+#endif
 /** The size of a target over its size in GS pixels, as an exact fraction. Every place in a target
  *  comes from the one rule of edge, so two neighbors meet without a gap and without an overlap. */
 struct Scale {

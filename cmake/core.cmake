@@ -22,7 +22,7 @@ target_include_directories(dfs_report PUBLIC code)
 add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sys/sys_input.cpp code/sys/sys_core.cpp code/sys/sys_diagnostics.cpp code/sys/sys_disk.cpp code/sys/sys_file.cpp code/sys/sys_frame.cpp code/sys/sys_telemetry.cpp code/sys/sys_time.cpp code/sys/sys_viewport.cpp
   code/sys/sys_motech.cpp code/sys/sys_state.cpp code/sys/sys_watch.cpp
   code/sys/sys_gpu_queue.cpp code/sys/sys_headless.cpp code/sys/sys_oled_care.cpp
-  code/sys/sys_backdrop.cpp code/sys/sys_menu_art.cpp)
+  code/sys/sys_backdrop.cpp code/sys/sys_menu_art.cpp code/sys/sys_software.cpp code/sys/sys_benchmark.cpp)
 target_include_directories(dfs_sys PUBLIC code)
 target_link_libraries(dfs_sys PUBLIC dfs_report Threads::Threads motech_audio motech_core motech_frame_limit motech_gpu motech_prompt motech_viewport PRIVATE motech_oled_care shimmy_runtime)
 if(MOTECH_PROFILE)
@@ -32,8 +32,11 @@ if(ANDROID)
   target_sources(dfs_sys PRIVATE code/sys/sys_android.cpp code/sys/sys_egl.cpp)
   target_link_libraries(dfs_sys PRIVATE android log aaudio EGL GLESv3)
 else()
-  target_sources(dfs_sys PRIVATE code/sys/sys_video.cpp)
+  target_sources(dfs_sys PRIVATE code/sys/sys_video.cpp code/sys/sys_video_${DF_VIDEO}.cpp)
   target_compile_definitions(dfs_sys PUBLIC TS_WITH_SDL)
+  if(DF_VIDEO STREQUAL "software")
+    target_compile_definitions(dfs_sys PUBLIC DF_VIDEO_SOFTWARE)
+  endif()
 endif()
 
 if(CMAKE_CROSSCOMPILING)
