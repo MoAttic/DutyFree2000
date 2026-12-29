@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
 #include "ee/guest.h"
+#include "fakes/fake_diagnostics.h"
 #include "g_r5900_interp.h"
 #include "shim.h"
 #include <algorithm>
@@ -58,6 +59,9 @@ static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
     R5900Context main;
     g_ram = ram;
     g_rt = &rt;
+    // The clock counts guest work. On the clock of the wall a slow machine reaches the end of a field,
+    // which goes to a raster queue that this test never starts.
+    dfs::sys::fake_diagnostics().realtime = false;
     k_init();
     // A higher priority guest returns to its caller and can reuse its thread slot.
     U fields[] = {0, callee, 0x10000, 0x4000, 0, 0, 0, 0};
