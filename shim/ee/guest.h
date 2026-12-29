@@ -10,7 +10,8 @@ extern void (*k_tick_hook)();
 uint64_t k_vblank_count();
 /** Stops the run with exit 78 and a boot-missing line naming the call the shim does not serve. */
 [[noreturn]] void shim_missing(const std::string &what);
-/** Runs a guest function to its return with up to four arguments in a0 to a3. */
+/** Runs a guest function to its return with up to four arguments in a0 to a3. Interrupts and other
+ *  threads wait until it returns, so the function MUST NOT wait for them. */
 void k_call_guest(uint32_t addr, uint32_t a0, uint32_t a1 = 0, uint32_t a2 = 0, uint32_t a3 = 0);
 
 /** Mask that turns a cached, uncached or physical EE address into an offset of main memory. */

@@ -132,6 +132,22 @@ void report_frames() {
                    (unsigned long long)audio.host_frames_played);
 }
 
+/** Holds interrupts and thread changes back while it lives. The host runs a guest function on the
+ *  stack of the running thread, so nothing else may use that stack before the function returns.
+ * What comes due meanwhile stays pending until the next checkpoint. */
+class InterruptHold {
+  public:
+    InterruptHold() : before_(std::exchange(g_in_irq, true)) {}
+    ~InterruptHold() {
+        g_in_irq = before_;
+    }
+    InterruptHold(const InterruptHold &) = delete;
+    InterruptHold &operator=(const InterruptHold &) = delete;
+
+  private:
+    bool before_;
+};
+
 /** Runs a guest function on a fresh context with its stack below the running thread. */
 void call_handler(uint32_t fn, uint32_t gp, uint32_t a0, uint32_t a1, uint32_t a2) {
     R5900Context hc;
@@ -149,11 +165,10 @@ void call_handler(uint32_t fn, uint32_t gp, uint32_t a0, uint32_t a1, uint32_t a
 /** Runs one list of guest handlers for a cause, on a copy so a handler may edit the list. */
 void run_handlers(std::vector<Handler> &v, int cause, uint32_t addr) {
     std::vector<Handler> copy = v;
-    g_in_irq = true;
+    const InterruptHold hold;
     for (auto &h : copy) {
         call_handler(h.fn, h.gp, (uint32_t)cause, h.arg, addr);
     }
-    g_in_irq = false;
 }
 
 /** Lets the GS interrupts the raster thread raised since the last look reach the guest as INTC 0.
@@ -457,9 +472,8 @@ void run_due_alarms(uint64_t now) {
         }
         Alarm a = g_alarms[i];
         g_alarms.erase(g_alarms.begin() + (std::ptrdiff_t)i);
-        g_in_irq = true;
+        const InterruptHold hold;
         call_handler(a.handler, gpr(g_cur->ctx, kRegGp), (uint32_t)a.id, a.ticks, a.arg);
-        g_in_irq = false;
     }
 }
 
@@ -585,7 +599,8 @@ void kern::setr(R5900Context *c, int r, uint32_t v) {
     c->r[r] = _mm_cvtsi64_si128((int64_t)(int32_t)v);
 }
 
-/** Calls a guest function from the host with up to four arguments and waits for it. */
+/** Calls a guest function from the host with up to four arguments and waits for it. No field starts
+ *  and no other thread runs before it returns. */
 void k_call_guest(uint32_t addr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     R5900Context hc;
     R5900Context *cc = g_cur ? g_cur->ctx : nullptr;
@@ -599,6 +614,7 @@ void k_call_guest(uint32_t addr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t
     setr(&hc, kRegRa, 0);
     hc.pc = addr;
     const HostFrame frame(nullptr);
+    const InterruptHold hold;
     guest_handler(addr & kPhysicalMask)(g_ram, &hc, g_rt);
 }
 
@@ -652,6 +668,9 @@ void kern::preempt() {
 
 /** Runs another thread after the current one blocked, idling the clock when none is ready. */
 void kern::block_cur() {
+    if (g_in_irq) {
+        shim_missing("a guest function that the host called waits");
+    }
     for (int spin = 0;; ++spin) {
         wait_if_paused();
         deliver();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dfs_check.h"
+#include "ee/guest.h"
 #include "g_r5900_interp.h"
 #include "shim.h"
 #include <algorithm>
@@ -18,10 +19,40 @@ constexpr U r(U op, U s, U t, U d, U h, U fn) {
 }
 constexpr U ret = r(0, 31, 0, 0, 0, 8);
 constexpr U callee = base + 0x400;
+constexpr U descriptor = 0x800;
 static void nested(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
     ctx->pc = callee;
     rt->dispatchGuestBranch(ram, ctx,
                             {callee, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "nested"});
+}
+/** A guest function that the host calls ends before a due interrupt or a better thread runs. Both
+ *  would use the stack that it stands on. */
+static void test_host_call(uint8_t *ram, R5900Context &main) {
+    constexpr U host_fn = base + 0x460;
+    constexpr U seen = descriptor + 2;
+    constexpr int thread_mark = 7;
+    static U thread;
+    main.r[4] = _mm_cvtsi32_si128(descriptor);
+    assert(k_syscall("CreateThread", &main));
+    thread = getRegU32(&main, 2);
+    g_ps2RecompiledFunctionTable[(host_fn - base) / 4] = [](uint8_t *bytes, R5900Context *,
+                                                            PS2Runtime *) {
+        R5900Context c;
+        c.r[4] = _mm_cvtsi32_si128(int(thread));
+        c.r[5] = _mm_cvtsi32_si128(thread_mark);
+        assert(k_syscall("StartThread", &c));
+        k_dmac_raise(1);
+        k_checkpoint();
+        bytes[seen] = bytes[descriptor];
+    };
+    ram[descriptor] = 0;
+    ram[seen] = 1;
+    k_call_guest(host_fn, 0);
+    assert(ram[seen] == 0 && ram[descriptor] == 0);
+    k_checkpoint();
+    assert(ram[descriptor] == thread_mark);
+    main.r[4] = _mm_cvtsi32_si128(int(thread));
+    assert(k_syscall("DeleteThread", &main));
 }
 static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
     R5900Context main;
@@ -29,7 +60,6 @@ static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
     g_rt = &rt;
     k_init();
     // A higher priority guest returns to its caller and can reuse its thread slot.
-    constexpr U descriptor = 0x800;
     U fields[] = {0, callee, 0x10000, 0x4000, 0, 0, 0, 0};
     std::memcpy(ram + descriptor, fields, sizeof fields);
     g_ps2RecompiledFunctionTable[(callee - base) / 4] = [](uint8_t *bytes, R5900Context *ctx,
@@ -71,6 +101,7 @@ static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
     assert(ram[descriptor] == 1 && ram[descriptor + 1] == 0);
     main.r[4] = _mm_cvtsi32_si128(alarm_id);
     assert(k_syscall("ReleaseAlarm", &main));
+    test_host_call(ram, main);
     k_shutdown();
     g_ram = nullptr;
     g_rt = nullptr;
