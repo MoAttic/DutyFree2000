@@ -237,13 +237,13 @@ void the_presets_share_sources_and_the_gate_prunes_trees() {
         if (preset.contains("binaryDir"))
             CHECK(preset.at("cacheVariables").at("FETCHCONTENT_BASE_DIR") ==
                   "${sourceDir}/.scratch/deps");
-        if (preset.at("name") == "sanitize")
+        if (preset.at("name") == "sanitize" || preset.at("name") == "tsan")
             for (auto flags : {"CMAKE_C_FLAGS_DEBUG", "CMAKE_CXX_FLAGS_DEBUG"})
                 CHECK(preset.at("cacheVariables").at(flags) == "-gline-tables-only -O1");
     }
     const auto gate = committed("ci/gate.sh");
-    for (const char *needle :
-         {"sanitize default headless tidy", "rm -rf \".scratch/$preset\"", "-DDF_PLATFORM=linux"})
+    for (const char *needle : {"sanitize tsan default headless tidy", "rm -rf \".scratch/$preset\"",
+                               "-DDF_PLATFORM=linux"})
         CHECK(holds(gate, needle));
 }
 
