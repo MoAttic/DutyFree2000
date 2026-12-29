@@ -7,6 +7,7 @@
 #include "sys/sys_display_modes.h"
 #include "sys/sys_gpu.h"
 #include "sys/sys_public.h"
+#include "sys/sys_workers.h"
 #include <cstdint>
 
 namespace df {
@@ -19,6 +20,7 @@ struct TinyBench {
     size_t warm_frames = dfs::sys::kBenchmarkWarmFrames; /**< Frames drawn before the measure. */
     dfs::sys::Size output = dfs::sys::kAssumedOutput; /**< The picture that a window would take. */
     int scale_percent = dfs::sys::kRenderScaleNativePercent; /**< The Render Scale. */
+    uint32_t threads = dfs::sys::processor_workers(); /**< Threads that draw, the caller too. */
 };
 
 /** What a run gave. */

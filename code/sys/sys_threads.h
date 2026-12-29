@@ -16,6 +16,7 @@ inline constexpr const char *kRasterRole = "raster";
 inline constexpr const char *kPresenterRole = "presenter";
 inline constexpr const char *kAudioRole = "audio";
 inline constexpr const char *kMusicRole = "music";
+inline constexpr const char *kPixelRole = "pixels";
 
 /** Gives the calling thread a role for as long as it lives. It must end on the thread that made it.
  *  The first thread of the process keeps its name, since the system shows that one as the name of

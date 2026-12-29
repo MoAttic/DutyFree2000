@@ -5,6 +5,8 @@
 #include "sys/sys_benchmark.h"
 #include "sys/sys_software.h"
 #include "tools/df_tiny_bench.h"
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -96,6 +98,48 @@ void the_software_device_hands_over_the_whole_picture() {
     CHECK(!sys::gpu_time(device.api()));
 }
 
+/** Counts its calls for each part. */
+struct Counted {
+    std::array<std::atomic<int>, 100> calls{};
+    static void work(void *context, uint32_t part) {
+        ++static_cast<Counted *>(context)->calls.at(part);
+    }
+    /** True when each part before the end ran once for each round, and none after it. */
+    bool each(size_t end, int rounds) const {
+        for (size_t i = 0; i < calls.size(); ++i) {
+            if (calls[i] != (i < end ? rounds : 0)) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+void the_workers_do_every_part_once() {
+    CHECK(sys::processor_workers() >= 1 && sys::processor_workers() <= MOTECH_WORKERS_MOST);
+    for (const uint32_t count : {1u, 4u}) {
+        sys::WorkerPool pool(count);
+        const MoTechWorkers table = pool.table();
+        CHECK(table.threads == count);
+        Counted counted;
+        for (int round = 1; round <= 20; ++round) {
+            table.run(table.self, Counted::work, &counted, 37);
+            CHECK(counted.each(37, round));
+        }
+        table.run(table.self, Counted::work, &counted, 0);
+        CHECK(counted.each(37, 20));
+    }
+    for (const uint32_t count : {0u, MOTECH_WORKERS_MOST + 1}) {
+        bool refused = false;
+        try {
+            const sys::WorkerPool pool(count);
+        } catch (const std::invalid_argument &) {
+            refused = true;
+        }
+        CHECK(refused);
+    }
+}
+
 uint64_t g_now = 0;
 
 /** Each reading is 4 ms after the one before. */
@@ -113,7 +157,10 @@ void the_scene_is_the_same_every_run() {
     const df::TinyBenchRun first = df::run_tiny_bench(bench, clocks);
     CHECK(first.result.frames == 2 && near(first.result.average_fps, 250.0));
     CHECK(first.triangles > 8000 && first.pictures != 0);
-    CHECK(df::run_tiny_bench(bench, clocks).pictures == first.pictures);
+    for (const uint32_t threads : {1u, 2u, 7u}) {
+        bench.threads = threads;
+        CHECK(df::run_tiny_bench(bench, clocks).pictures == first.pictures);
+    }
     bench.frames = 4;
     CHECK(df::run_tiny_bench(bench, clocks).pictures != first.pictures);
     bench.frames = 2;
@@ -133,6 +180,7 @@ int main() {
     leaves_the_warm_frames_out();
     a_missing_number_reads_unavailable();
     the_software_device_hands_over_the_whole_picture();
+    the_workers_do_every_part_once();
     the_scene_is_the_same_every_run();
     return test_finish();
 }

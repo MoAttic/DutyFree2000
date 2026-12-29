@@ -4,6 +4,7 @@
 #pragma once
 #include "sys_gpu.h"
 #include "sys_presenter.h"
+#include "sys_workers.h"
 #include <functional>
 #include <memory>
 #include <span>
@@ -15,8 +16,9 @@ class SoftwareDevice final : public PresentDevice {
   public:
     /** Takes a finished picture, 0xAABBGGRR from the top row. The pixels are lent for the call. */
     using Put = std::function<void(std::span<const uint32_t> pixels, Size size)>;
-    /** Makes the device, failing fast when memory is out. */
-    explicit SoftwareDevice(Put put);
+    /** Makes the device and the threads that share its rows, failing fast when memory is out. The
+     *  picture is the same on any number of them. */
+    explicit SoftwareDevice(Put put, uint32_t workers = processor_workers());
     /** The table of the software device. */
     const MoTechGpuApi &api() override;
     /** Draws the display into the picture and hands it over. An output without pixels is skipped.
@@ -31,6 +33,7 @@ class SoftwareDevice final : public PresentDevice {
     MoTechGpuApi capturing_table();
 
     Put put_;
+    WorkerPool workers_;
     std::unique_ptr<MoTechGpuSoft, void (*)(MoTechGpuSoft *)> soft_;
     std::vector<uint32_t> picture_;
     MoTechGpuReadback capture_{};

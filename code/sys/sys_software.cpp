@@ -5,10 +5,15 @@
 
 namespace dfs::sys {
 /** Makes the device. */
-SoftwareDevice::SoftwareDevice(Put put)
-    : put_(std::move(put)), soft_(motech_gpu_soft_create(), motech_gpu_soft_destroy) {
+SoftwareDevice::SoftwareDevice(Put put, uint32_t workers)
+    : put_(std::move(put)), workers_(workers),
+      soft_(motech_gpu_soft_create(), motech_gpu_soft_destroy) {
     if (!soft_) {
         throw std::runtime_error("No memory for the software renderer");
+    }
+    const MoTechWorkers table = workers_.table();
+    if (motech_gpu_soft_set_workers(soft_.get(), &table) != MOTECH_OK) {
+        throw std::runtime_error("The software renderer refuses its threads");
     }
 }
 

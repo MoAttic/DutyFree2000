@@ -325,11 +325,13 @@ TinyBenchRun run_tiny_bench(const TinyBench &bench, const TinyClocks &clocks) {
     const Size target{int(scale.edge(kConsoleFrameWidth)), int(scale.edge(kConsoleFrameHeight))};
     TinyBenchRun run;
     uint32_t frame = 0;
-    dfs::sys::SoftwareDevice device([&](std::span<const uint32_t> pixels, Size) {
-        if (frame == 0 || frame + 1 == bench.frames) {
-            run.pictures = mix_picture(run.pictures, pixels);
-        }
-    });
+    dfs::sys::SoftwareDevice device(
+        [&](std::span<const uint32_t> pixels, Size) {
+            if (frame == 0 || frame + 1 == bench.frames) {
+                run.pictures = mix_picture(run.pictures, pixels);
+            }
+        },
+        bench.threads);
     dfs::sys::gpu_enqueue(first_list(target));
     dfs::sys::GpuDisplay display;
     display.target = kTarget;

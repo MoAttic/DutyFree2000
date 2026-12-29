@@ -30,7 +30,8 @@ list on the software device of MoTech and puts the picture into the window from 
 the automatic Render Scale is the frame at its own size.
 
 - `ci/tiny.sh` cross builds it with the preset `linux-arm64-tiny-release` and starts it under an emulator.
-- `df_tiny_bench` draws a fixed scene in the shape of a match, without a disc. Two runs draw the same pictures.
+- `df_tiny_bench` draws a fixed scene in the shape of a match, without a disc. Two runs draw the same pictures,
+  on any number of `--threads`. The game and the benchmark use every processor for the rows of a picture.
 - The target is 1080p at 60 FPS. No board has run it yet.
 
 ## Stable first light: before Phase 3
