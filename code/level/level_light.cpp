@@ -17,9 +17,12 @@ constexpr uint32_t kByteBits = 8, kWordBytes = 4;
 constexpr size_t kFloorParts = 4;
 /** A vertex colour shows a texture at most twice as bright, and no lamp is brighter than that. */
 constexpr float kMaxIntensity = 2.0f;
+/** Red, green and blue. */
+constexpr size_t kColorChannels = 3;
 
+/** The mean of the channels of a color. */
 float grey(const MoTechVec3 &color) {
-    return (color.x + color.y + color.z) / 3.0f;
+    return (color.x + color.y + color.z) / static_cast<float>(kColorChannels);
 }
 
 /** The light that a lamp of intensity one sends back from a vertex. */
@@ -73,6 +76,7 @@ void fit_vertex(const Scene &scene, const MoTechLightVertex &vertex, float exces
     }
 }
 
+/** Sets the intensity of each lamp to the least squares share of the excess it can explain. */
 void fit_lamps(Scene &scene) {
     const std::map<uint32_t, float> floors = floors_of(scene);
     std::vector<Fit> fits(scene.lights.size());
@@ -104,7 +108,7 @@ MoTechVec3 left_of(const Scene &scene, const MoTechLightVertex &vertex, MoTechVe
 /** The mean of what the lamps leave over the vertices of each room. */
 std::vector<RoomAmbient> ambient_of(const Scene &scene) {
     struct Sum {
-        std::array<double, 3> color{};
+        std::array<double, kColorChannels> color{};
         size_t count = 0;
     };
     std::map<uint32_t, Sum> sums;
