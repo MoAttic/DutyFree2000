@@ -9,6 +9,23 @@
 
 namespace installer {
 
+/** The disk space of an extracted pack with its disc image as a plain ISO: the v2.00 pack measured
+ *  1156 MiB. Raise it when a release makes extract write more. */
+static constexpr uint64_t kPackBytes = uint64_t{1156} * 1024 * 1024;
+
+/** Refuses, before anything is written, a disk that cannot hold the pack of a disc image. */
+static void require_space(const fs::path &source, const fs::path &stage) {
+    // A raw BIN is kept as it is, so it takes its sector headers on top.
+    const uint64_t required = kPackBytes + Disc(source).raw_overhead();
+    const uint64_t available = df::host::free_space(stage);
+    if (available < required) {
+        throw std::runtime_error("Not enough free disk space to extract the game. Required: " +
+                                 std::to_string(required) +
+                                 " bytes. Available: " + std::to_string(available) +
+                                 " bytes. Free some space and try again.");
+    }
+}
+
 /** Copies a disc image that needs no expansion, reporting the share copied. */
 static void copy_image(const fs::path &source, const fs::path &image, const Progress &progress) {
     require(df::host::is_file(source));
@@ -30,6 +47,7 @@ static void copy_image(const fs::path &source, const fs::path &image, const Prog
 
 std::string extract(const fs::path &source, const fs::path &stage, const Progress &progress,
                     const std::string &expected) {
+    require_space(source, stage);
     auto image = stage / "disc.bin";
     int percent = -1;
     auto update = [&](uint64_t done, uint64_t total) {

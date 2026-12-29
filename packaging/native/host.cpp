@@ -53,6 +53,10 @@ std::unique_ptr<std::ostream> create(const fs::path &path) {
     return stream;
 }
 
+uint64_t free_space(const fs::path &folder) {
+    return fs::space(folder).available;
+}
+
 bool make_dir(const fs::path &path) {
     return fs::create_directory(path);
 }

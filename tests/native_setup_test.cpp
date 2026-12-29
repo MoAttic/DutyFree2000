@@ -212,6 +212,27 @@ void bad_discs_are_refused_and_leave_nothing() {
     }
 }
 
+void a_disk_without_room_is_refused_before_anything_is_written() {
+    constexpr uint64_t pack = uint64_t{1156} * 1024 * 1024;
+    // A raw image of 22 sectors keeps 304 bytes of each beside its data.
+    for (const auto &[mode, required] :
+         {std::pair<int, uint64_t>{0, pack}, std::pair<int, uint64_t>{2, pack + 22 * 304}}) {
+        fake_disk().clear();
+        fake_disk().put("/media/game.bin", text_of(make_disc_image("SLES_500.78", "eu", mode)));
+        fake_disk().make_folder("/stage");
+        fake_disk().available = required - 1;
+        const auto files = fake_disk().files.size();
+        const auto folders = fake_disk().folders.size();
+        CHECK(refusal([] { installer::extract("/media/game.bin", "/stage", {}, "eu"); }) ==
+              "Not enough free disk space to extract the game. Required: " +
+                  std::to_string(required) + " bytes. Available: " + std::to_string(required - 1) +
+                  " bytes. Free some space and try again.");
+        CHECK(fake_disk().files.size() == files && fake_disk().folders.size() == folders);
+        fake_disk().available = required;
+        CHECK(refusal([] { installer::extract("/media/game.bin", "/stage", {}, "eu"); }).empty());
+    }
+}
+
 void disc_selection_is_validated() {
     const fs::path disc = fresh("us-1.1");
     CHECK(installer::validate_disc(disc) == "us-1.1");
@@ -304,6 +325,7 @@ int main() {
     every_disc_format_extracts_every_edition();
     extraction_reports_its_progress_and_checks_the_edition();
     bad_discs_are_refused_and_leave_nothing();
+    a_disk_without_room_is_refused_before_anything_is_written();
     disc_selection_is_validated();
     other_command_lines_open_the_window_or_the_uninstaller();
     the_window_installs_the_program_and_keeps_the_saves_of_every_edition();

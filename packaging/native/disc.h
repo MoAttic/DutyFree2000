@@ -100,6 +100,11 @@ class Disc {
 
     explicit Disc(chd::Image &image) : compressed(&image), sectors(image.sector_count()) {}
 
+    /** The bytes a raw image holds beside the 2048 data bytes of each sector. */
+    uint64_t raw_overhead() const {
+        return sectors * (stride - 2048);
+    }
+
     struct Contents {
         const Version &version;
         std::string elf;

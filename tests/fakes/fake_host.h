@@ -3,7 +3,9 @@
 // that links it reads or writes a disk.
 #pragma once
 #include "host.h"
+#include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -17,6 +19,8 @@ struct FakeDisk {
     std::set<std::filesystem::path> links;
     std::set<std::filesystem::path> runnable;
     std::filesystem::path working = "/";
+    /** The free bytes every folder reports. A test lowers it to fill the disk. */
+    uint64_t available = std::numeric_limits<uint64_t>::max();
 
     /** Writes a file and makes the folders above it. */
     void put(const std::filesystem::path &path, const std::string &bytes);

@@ -21,6 +21,8 @@ bool is_link(const std::filesystem::path &path);
 bool exists(const std::filesystem::path &path);
 /** The bytes of a file. Throws when there is none. */
 uint64_t size(const std::filesystem::path &path);
+/** The bytes a user can still write on the disk that holds a folder. Throws when it cannot tell. */
+uint64_t free_space(const std::filesystem::path &folder);
 /** Opens a file to read. A failed open or read throws std::ios_base::failure. */
 std::unique_ptr<std::istream> open_read(const std::filesystem::path &path);
 /** Replaces a file. A failed open or write throws std::ios_base::failure. */

@@ -119,6 +119,12 @@ bool exists(const fs::path &path) {
     return fake_disk().has(path);
 }
 
+uint64_t free_space(const fs::path &folder) {
+    if (!is_dir(folder))
+        refuse(folder);
+    return fake_disk().available;
+}
+
 uint64_t size(const fs::path &path) {
     const auto found = fake_disk().files.find(path);
     if (found == fake_disk().files.end())
