@@ -68,6 +68,9 @@ int apply_low_end_env_hints() {
 
 /** Runs entry on a big stack thread and waits for it, rethrowing what it threw. */
 int run(size_t stack_bytes, const std::function<int()> &entry) {
+    // SDL sets its clock up at the first read without a lock, so that is over before any thread
+    // runs.
+    (void)monotonic_ns();
     Job job{entry, 1, {}};
     const pthread_t thread = start_thread(stack_bytes, job);
     if (pthread_join(thread, nullptr)) {
