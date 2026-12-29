@@ -162,10 +162,39 @@ void a_file_in_the_place_of_the_edition_is_refused() {
     CHECK(fake::state.extracted.empty());
 }
 
+void the_screen_shows_the_fonts_the_reports_and_the_end_in_order() {
+    fake::reset();
+    fake_disk().put("/media/named.iso", "disc");
+    auto opts = options();
+    opts.disc_path = "/media/named.iso";
+    CHECK(launch(opts) == 41);
+    CHECK((fake::state.screen ==
+           std::vector<std::string>{"begin eu", "PAK/MISC.PAK", "finish 3"}));
+    CHECK(fake::state.progress_closed == 1);
+}
+
+void a_screen_closed_at_the_fonts_extracts_nothing_and_at_the_end_keeps_the_edition() {
+    fake::reset();
+    fake_disk().put("/media/named.iso", "disc");
+    auto opts = options();
+    opts.disc_path = "/media/named.iso";
+    fake::state.closes_at_fonts = true;
+    CHECK(launch(opts) == 0);
+    CHECK(fake::state.extracted.empty() && !fake_disk().has(kEdition / "disc.bin"));
+
+    fake::state.closes_at_fonts = false;
+    fake::state.closes_at_end = true;
+    CHECK(launch(opts) == 0);
+    CHECK(fake_disk().has(kEdition / "disc.bin") && !fake_disk().has(kRoot / "packs/eu.stage"));
+    CHECK(fake::state.boots.empty());
+}
+
 } // namespace
 
 int main() {
     test_begin();
+    the_screen_shows_the_fonts_the_reports_and_the_end_in_order();
+    a_screen_closed_at_the_fonts_extracts_nothing_and_at_the_end_keeps_the_edition();
     a_named_disc_extracts_over_a_ready_edition_and_keeps_the_saves();
     an_environment_disc_is_used_only_when_nothing_is_ready();
     the_data_folder_is_scanned_before_the_package_folder();

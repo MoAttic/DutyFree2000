@@ -145,7 +145,7 @@ void every_disc_format_extracts_every_edition() {
             fake_disk().make_folder("/stage");
             std::string version;
             CHECK(refusal([&] {
-                      version = installer::extract("/media/" + name, "/stage", {}, key);
+                      version = installer::extract("/media/" + name, "/stage", {}, key).version;
                   }).empty());
             CHECK(version == key);
             // An expanded disc is the plain ISO. A raw BIN is kept as it is.
@@ -168,20 +168,24 @@ void every_disc_format_extracts_every_edition() {
 void extraction_reports_its_progress_and_checks_the_edition() {
     const fs::path disc = fresh();
     fake_disk().make_folder("/stage");
-    std::vector<std::string> steps;
-    int last = -1;
-    bool rising = true;
-    installer::extract(
+    std::vector<std::string> files;
+    float last = 0;
+    bool rising = true, counted = true;
+    const installer::Extracted made = installer::extract(
         disc, "/stage",
-        [&](int value, const std::string &step) {
-            rising = rising && value >= last;
-            last = value;
-            steps.push_back(step);
+        [&](const installer::Report &report) {
+            rising = rising && report.fraction >= last && report.fraction <= 1;
+            last = report.fraction;
+            counted = counted && (report.activity == installer::Activity::Writing
+                                      ? report.total == 0 && report.rate >= 0
+                                      : report.done <= report.total && report.total > 0);
+            files.push_back(report.file);
         },
         "eu");
-    CHECK(rising && last <= 88);
-    CHECK(std::count(steps.begin(), steps.end(), "Copying disc image") > 0);
-    CHECK(std::count(steps.begin(), steps.end(), "Extracting game files") > 0);
+    CHECK(rising && counted && made.version == "eu" && made.bytes > 0);
+    CHECK(std::count(files.begin(), files.end(), "disc.bin") > 0);
+    CHECK(std::count(files.begin(), files.end(), "PAK/MISC.PAK") > 0);
+    CHECK(std::count(files.begin(), files.end(), "mouse cursors") == 1);
     CHECK(refusal([&] {
               installer::extract(disc, "/stage", {}, "us-2.0");
           }).find("Disc edition changed") != std::string::npos);

@@ -541,6 +541,15 @@ if(TARGET dfs_standalone)
       target_link_libraries(${name}_test PRIVATE motech_core)
       add_test(NAME ${name} COMMAND ${name}_test)
     endforeach()
+    # The extraction screen: its pictures, its press and what it reads from a made up disc.
+    add_executable(extract_screen_test tests/extract_screen_test.cpp tests/fakes/fake_host.cpp
+      shim/boot/extract_view.cpp shim/boot/extract_assets.cpp)
+    dfs_house(extract_screen_test)
+    target_compile_options(extract_screen_test PRIVATE -UNDEBUG)
+    target_include_directories(extract_screen_test PRIVATE tests code shim shim/boot packaging/native
+      "$<TARGET_PROPERTY:SDL3::Headers,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(extract_screen_test PRIVATE df_level df_p4ck df_host motech_ui)
+    add_test(NAME extract_screen COMMAND extract_screen_test)
     # The disc intake of Android, against a faked phone, disc reader and host.
     add_executable(disc_intake_test tests/disc_intake_test.cpp tests/fakes/fake_host.cpp
       shim/boot/intake.cpp packaging/android/disc_intake.cpp)

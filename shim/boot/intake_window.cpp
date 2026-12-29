@@ -1,35 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The window of the game data intake: the system file dialog, a progress bar and a message box.
+// The window of the game data intake: the system file dialog, the MoTech extraction screen and a
+// message box.
+#include "df_elf.h"
+#include "disc.h"
+#include "extract_assets.h"
+#include "extract_view.h"
 #include "intake.h"
+#include "level/p4ck.h"
+#include "sys/sys_report.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
+#include <memory>
 #include <stdexcept>
 
 namespace dfs::intake {
 namespace {
+namespace fs = std::filesystem;
 
 constexpr const char *kTitle = "DutyFree2000";
-/** The left edge, the width, the height and the top of the progress bar, and the text top. */
-constexpr float kBarLeft = 24, kBarWidth = 432, kBarHeight = 20, kBarTop = 60, kTextTop = 32;
-/** The progress window holds the bar with the same margin on both sides. */
-constexpr int kWidth = static_cast<int>(kBarWidth + 2 * kBarLeft);
-constexpr int kHeight = static_cast<int>(kBarTop + 3 * kBarHeight);
-/** The percent of a finished extraction. */
-constexpr int kDonePercent = 100;
-/** The colors of the progress window: behind everything, the filled bar and the frame. */
-constexpr uint32_t kBackgroundRgb = 0x101014;
-constexpr uint32_t kAccentRgb = 0x2563eb;
-constexpr uint32_t kFrameRgb = 0xffffff;
-/** Where red and green sit in a 0xRRGGBB color, in bits. */
-constexpr int kRedShiftBits = 16;
-constexpr int kGreenShiftBits = 8;
+/** The size the window opens with. */
+constexpr int kWidth = 1280, kHeight = 720;
 /** How long one wait for an event of the file dialog lasts, in milliseconds. */
 constexpr int kWaitMs = 100;
-
-/** The progress window, open from the first report of an extraction to its end. */
-SDL_Window *g_window;
-SDL_Renderer *g_renderer;
+/** The wait between two pictures of a moving screen, in milliseconds. */
+constexpr int kFrameMs = 16;
+/** The longest wait for the sweep sound to end after the screen has gone, in milliseconds. */
+constexpr uint64_t kDrainMs = 2000;
+/** The nanoseconds of a second. */
+constexpr double kSecondNs = 1e9;
+/** The most bytes of a sound of the disc. */
+constexpr size_t kMostSoundBytes = 4u * 1024u * 1024u;
 
 /** What the file dialog answered. The callback may run on another thread. */
 struct Picked {
@@ -56,33 +58,234 @@ void start_video() {
     }
 }
 
-/** Opens the progress window, or throws. */
-void open_progress() {
-    start_video();
-    if (!SDL_CreateWindowAndRenderer(kTitle, kWidth, kHeight, 0, &g_window, &g_renderer)) {
-        const std::string reason = SDL_GetError();
-        SDL_QuitSubSystem(SDL_INIT_VIDEO);
-        throw std::runtime_error("Cannot open a window: " + reason);
+/** Reads the font and the sweep sound from a disc image, which stays unexpanded. */
+DiscAssets load_assets(const fs::path &path, const std::string &edition) {
+    chd::Image image(path);
+    std::optional<installer::Disc> disc;
+    if (image.prepare()) {
+        disc.emplace(image);
+    } else {
+        disc.emplace(path);
+    }
+    const auto contents = disc->identify();
+    const df::Elf elf({contents.elf.begin(), contents.elf.end()});
+    const auto reader = [&disc](installer::Entry pack) -> df::p4ck::Reader {
+        return [&disc, pack](size_t offset, size_t size) {
+            const std::string bytes = disc->range(pack, offset, size);
+            return std::vector<uint8_t>(bytes.begin(), bytes.end());
+        };
+    };
+    const installer::Entry front = contents.packs.at("MISC.PAK");
+    const PackFiles files = [&](const std::string &name) {
+        for (const auto &[pack_name, pack] : contents.packs) {
+            if (!pack_name.ends_with(".PAK")) {
+                continue;
+            }
+            const auto read = reader(pack);
+            const auto entries = df::p4ck::directory(read, pack.size);
+            const auto held = std::any_of(entries.begin(), entries.end(), [&name](const auto &e) {
+                return e.name == name;
+            });
+            if (held) {
+                return df::p4ck::file(read, entries, name, kMostSoundBytes);
+            }
+        }
+        throw std::runtime_error("The disc has no " + name);
+    };
+    const DiscProgram program{
+        [&elf](uint32_t address, uint32_t size) { return elf.view(address, size); },
+        [&elf](uint32_t address) { return elf.string_at(address); }};
+    return read_disc_assets(program, disc_addresses(edition),
+                            df::level::pack_textures(reader(front), front.size), files);
+}
+
+/** The name of an edition as the list of the screen shows it. */
+const char *edition_name(const std::string &edition) {
+    for (const auto &version : installer::versions) {
+        if (edition == version.key) {
+            return version.name;
+        }
+    }
+    throw std::runtime_error("No screen is known for the edition " + edition);
+}
+
+/** Throws when a call of the screen refuses. */
+void must(int status) {
+    if (status != MOTECH_OK) {
+        throw std::logic_error(std::string("The extraction screen refused: ") +
+                               motech_status_name(status));
     }
 }
 
-/** False when the player asked to close the progress window. */
-bool still_open() {
-    bool open = true;
-    SDL_Event event;
-    while (SDL_PollEvent(&event)) {
-        open =
-            open && event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+/** The open extraction screen with its window, its sound and what it read from the disc. */
+class Screen {
+  public:
+    /** Opens the window on a screen at the font step, or throws. */
+    Screen() {
+        must(motech_extract_screen_init(&model_, {&Screen::whoosh, this}));
+        start_video();
+        if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
+            dfs_write_text(stderr, "DutyFree2000: no gamepad or sound on the screen: %s\n",
+                           SDL_GetError());
+        }
+        if (!SDL_CreateWindowAndRenderer(kTitle, kWidth, kHeight, SDL_WINDOW_RESIZABLE, &window_,
+                                         &renderer_)) {
+            const std::string reason = SDL_GetError();
+            SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO);
+            throw std::runtime_error("Cannot open a window: " + reason);
+        }
+        last_ = SDL_GetTicksNS();
     }
-    return open;
-}
+    Screen(const Screen &) = delete;
+    Screen &operator=(const Screen &) = delete;
+    ~Screen() {
+        SDL_DestroyAudioStream(audio_);
+        SDL_DestroyTexture(texture_);
+        SDL_DestroyRenderer(renderer_);
+        SDL_DestroyWindow(window_);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO);
+    }
 
-/** Sets the color the renderer draws with. */
-void use_color(uint32_t rgb) {
-    SDL_SetRenderDrawColor(g_renderer, static_cast<Uint8>(rgb >> kRedShiftBits),
-                           static_cast<Uint8>(rgb >> kGreenShiftBits), static_cast<Uint8>(rgb),
-                           SDL_ALPHA_OPAQUE);
-}
+    /** Finds the fonts, waits the pause and adds the disc to the list. False when closed. */
+    bool begin(const fs::path &disc, const std::string &edition) {
+        draw();
+        assets_ = load_assets(disc, edition);
+        open_sound();
+        const MoTechExtractTheme theme = game_theme();
+        must(motech_extract_screen_fonts_ready(&model_, &theme));
+        last_ = SDL_GetTicksNS();
+        while (model_.phase == MOTECH_EXTRACT_PAUSE) {
+            if (!step()) {
+                return false;
+            }
+            SDL_Delay(kFrameMs);
+        }
+        must(motech_extract_screen_add_rom(&model_, edition_name(edition)));
+        return step();
+    }
+
+    /** Shows a report. False when closed. */
+    bool report(const installer::Report &report) {
+        const MoTechExtractProgress progress = to_progress(report);
+        must(motech_extract_screen_progress(&model_, &progress));
+        return step();
+    }
+
+    /** Shows the end, waits for a press and lets the screen sweep away. False when closed. */
+    bool finish(const installer::Extracted &made, double seconds) {
+        const MoTechExtractSummary summary{made.assets, made.bytes, seconds};
+        must(motech_extract_screen_complete(&model_, &summary));
+        // A press made while the disc was read does not dismiss a screen nobody has seen.
+        SDL_PumpEvents();
+        SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP);
+        SDL_FlushEvents(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP);
+        SDL_FlushEvents(SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_UP);
+        SDL_FlushEvents(SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_UP);
+        while (model_.phase != MOTECH_EXTRACT_DISMISSED) {
+            if (!step()) {
+                return false;
+            }
+            SDL_Delay(kFrameMs);
+        }
+        drain();
+        return true;
+    }
+
+  private:
+    /** Plays the sweep sound of the disc. */
+    static void whoosh(void *user) {
+        auto &screen = *static_cast<Screen *>(user);
+        if (!screen.audio_) {
+            return;
+        }
+        const auto &samples = screen.assets_.whoosh.samples;
+        const auto bytes = static_cast<int>(samples.size() * sizeof samples.front());
+        if (!SDL_PutAudioStreamData(screen.audio_, samples.data(), bytes) ||
+            !SDL_FlushAudioStream(screen.audio_) || !SDL_ResumeAudioStreamDevice(screen.audio_)) {
+            dfs_write_text(stderr, "DutyFree2000: the screen sound did not play: %s\n",
+                           SDL_GetError());
+        }
+    }
+
+    /** Opens the sound device at the rate of the sweep. A machine without one stays silent. */
+    void open_sound() {
+        const SDL_AudioSpec spec{SDL_AUDIO_S16, 1, static_cast<int>(assets_.whoosh.rate)};
+        audio_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr,
+                                           nullptr);
+        if (!audio_) {
+            dfs_write_text(stderr, "DutyFree2000: no sound device for the screen: %s\n",
+                           SDL_GetError());
+        }
+    }
+
+    /** Waits until the sweep has been heard. */
+    void drain() {
+        const uint64_t end = SDL_GetTicks() + kDrainMs;
+        while (audio_ && SDL_GetAudioStreamQueued(audio_) > 0 && SDL_GetTicks() < end) {
+            SDL_Delay(kFrameMs);
+        }
+    }
+
+    /** Takes the events, moves the screen on and draws it. False when the player closed it. */
+    bool step() {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                return false;
+            }
+            if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
+                // The subsystem closes its gamepads when it quits.
+                (void)SDL_OpenGamepad(event.gdevice.which);
+            }
+            if (is_press(event)) {
+                motech_extract_screen_press(&model_);
+            }
+        }
+        const uint64_t now = SDL_GetTicksNS();
+        must(motech_extract_screen_advance(&model_, static_cast<double>(now - last_) / kSecondNs));
+        last_ = now;
+        draw();
+        return true;
+    }
+
+    /** Draws the screen at the size of the window. */
+    void draw() {
+        int width = 0, height = 0;
+        if (!SDL_GetRenderOutputSize(renderer_, &width, &height) || width <= 0 || height <= 0) {
+            return;
+        }
+        if (!texture_ || width != canvas_.width || height != canvas_.height) {
+            SDL_DestroyTexture(texture_);
+            texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32,
+                                         SDL_TEXTUREACCESS_STREAMING, width, height);
+            if (!texture_) {
+                throw std::runtime_error(std::string("Cannot draw the screen: ") + SDL_GetError());
+            }
+            canvas_.width = width;
+            canvas_.height = height;
+        }
+        MoTechExtractFrame frame{};
+        must(motech_extract_screen_frame(&model_, static_cast<float>(width),
+                                         static_cast<float>(height), &frame));
+        paint(frame, &assets_.font, canvas_);
+        SDL_UpdateTexture(texture_, nullptr, canvas_.pixels.data(),
+                          width * static_cast<int>(sizeof canvas_.pixels.front()));
+        SDL_RenderTexture(renderer_, texture_, nullptr, nullptr);
+        SDL_RenderPresent(renderer_);
+    }
+
+    MoTechExtractScreen model_{};
+    DiscAssets assets_;
+    Canvas canvas_;
+    SDL_Window *window_ = nullptr;
+    SDL_Renderer *renderer_ = nullptr;
+    SDL_Texture *texture_ = nullptr;
+    SDL_AudioStream *audio_ = nullptr;
+    uint64_t last_ = 0;
+};
+
+/** The screen, open from the start of an extraction to its end. */
+std::unique_ptr<Screen> g_screen;
 } // namespace
 
 /** Asks the player for a disc image. Empty when they cancel. Throws when no window opens. */
@@ -102,38 +305,22 @@ std::optional<std::filesystem::path> pick_disc() {
     return picked.path;
 }
 
-/** Shows how far the extraction is. False when the player closed the window. */
-bool show_progress(int percent, const std::string &step) {
-    if (!g_window) {
-        open_progress();
-    }
-    if (!still_open()) {
-        return false;
-    }
-    const float share = static_cast<float>(std::clamp(percent, 0, kDonePercent)) / kDonePercent;
-    const SDL_FRect frame{kBarLeft, kBarTop, kBarWidth, kBarHeight};
-    const SDL_FRect fill{kBarLeft, kBarTop, kBarWidth * share, kBarHeight};
-    use_color(kBackgroundRgb);
-    SDL_RenderClear(g_renderer);
-    use_color(kAccentRgb);
-    SDL_RenderFillRect(g_renderer, &fill);
-    use_color(kFrameRgb);
-    SDL_RenderRect(g_renderer, &frame);
-    SDL_RenderDebugText(g_renderer, kBarLeft, kTextTop, step.c_str());
-    SDL_RenderPresent(g_renderer);
-    return true;
+bool begin_screen(const std::filesystem::path &disc, const std::string &edition) {
+    g_screen = std::make_unique<Screen>();
+    return g_screen->begin(disc, edition);
 }
 
-/** Closes the progress window. */
+bool show_progress(const installer::Report &report) {
+    return g_screen->report(report);
+}
+
+bool finish_screen(const installer::Extracted &made, double seconds) {
+    return g_screen->finish(made, seconds);
+}
+
+/** Closes the extraction screen. */
 void close_progress() {
-    if (!g_window) {
-        return;
-    }
-    SDL_DestroyRenderer(g_renderer);
-    SDL_DestroyWindow(g_window);
-    g_renderer = nullptr;
-    g_window = nullptr;
-    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    g_screen.reset();
 }
 
 /** Tells the player why the last step failed. */

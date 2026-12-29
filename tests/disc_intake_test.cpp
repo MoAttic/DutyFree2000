@@ -75,8 +75,8 @@ void a_picked_disc_is_extracted_and_its_copy_removed() {
     CHECK(fake_disk().has(kEdition / "disc.bin") && !fake_disk().has(kCopy));
     CHECK(fake.heard("Select your TimeSplitters disc image"));
     // One message for each quarter of the way.
-    CHECK(fake.heard("Extracting 10%") && fake.heard("Extracting 30%"));
-    CHECK(!fake.heard("Extracting 20%"));
+    CHECK(fake.heard("Unpacking PAK/MISC.PAK 10%") && fake.heard("Unpacking PAK/MISC.PAK 30%"));
+    CHECK(!fake.heard("Unpacking PAK/MISC.PAK 20%"));
 }
 
 void a_copy_that_is_already_there_opens_no_picker() {
@@ -148,14 +148,14 @@ std::string validate_disc(const fs::path &path) {
         throw std::runtime_error("Unsupported program.");
     return "eu";
 }
-std::string extract(const fs::path &, const fs::path &stage, const Progress &progress,
-                    const std::string &expected) {
-    for (int percent : {10, 20, 30})
-        progress(percent, "Extracting");
+Extracted extract(const fs::path &, const fs::path &stage, const Progress &progress,
+                  const std::string &expected) {
+    for (float part : {0.1f, 0.2f, 0.3f})
+        progress({Activity::Unpacking, "PAK/MISC.PAK", 1, 2, 0, part});
     if (!g_extract_error.empty())
         throw std::runtime_error(g_extract_error);
     fake_disk().put(stage / "disc.bin", "extracted");
-    return expected;
+    return {expected, 1, 1};
 }
 } // namespace installer
 

@@ -74,8 +74,10 @@ if(ANDROID)
   target_sources(dfs_standalone PRIVATE packaging/android/disc_intake.cpp)
   target_include_directories(dfs_standalone PRIVATE shim/boot "${DF_SHIMMY_DIR}/include")
 else()
-  target_sources(dfs_standalone PRIVATE shim/boot/intake_window.cpp)
-  target_link_libraries(dfs_standalone PUBLIC df_shimmy PRIVATE SDL3::SDL3-static)
+  target_sources(dfs_standalone PRIVATE shim/boot/intake_window.cpp shim/boot/extract_view.cpp
+    shim/boot/extract_assets.cpp)
+  target_link_libraries(dfs_standalone PUBLIC df_shimmy
+    PRIVATE SDL3::SDL3-static df_level df_p4ck df_chd_codecs motech_ui)
 endif()
 if(ANDROID)
   add_library(dutyfree2000 SHARED shim/boot/main.cpp packaging/android/activity.cpp)

@@ -46,6 +46,10 @@ struct State {
     std::vector<std::filesystem::path> picks;
     size_t asked = 0;
     bool window_fails = false, closes_window = false;
+    /** Whether the player closes the screen at the font step or once all is done. */
+    bool closes_at_fonts = false, closes_at_end = false;
+    /** What the extraction screen was asked to show. */
+    std::vector<std::string> screen;
     std::vector<std::string> errors;
     int progress_closed = 0;
 };
@@ -119,15 +123,15 @@ std::string validate_disc(const std::filesystem::path &path) {
         throw std::runtime_error("Cannot read disc image.");
     return fake::state.disc_edition;
 }
-std::string extract(const std::filesystem::path &source, const std::filesystem::path &stage,
-                    const Progress &progress, const std::string &expected) {
+Extracted extract(const std::filesystem::path &source, const std::filesystem::path &stage,
+                  const Progress &progress, const std::string &expected) {
     fake::state.extracted = {source.string(), stage.string(), expected};
     if (progress)
-        progress(50, "Extracting game files");
+        progress({Activity::Unpacking, "PAK/MISC.PAK", 1, 2, 0, 0.5f});
     if (!fake::state.extract_error.empty())
         throw std::runtime_error(fake::state.extract_error);
     fake::put_edition(stage, expected == "eu" ? "SLES_500.78" : "SLUS_200.90");
-    return expected;
+    return {expected, 3, 4};
 }
 } // namespace installer
 
@@ -139,8 +143,17 @@ std::optional<std::filesystem::path> pick_disc() {
         return std::nullopt;
     return fake::state.picks[fake::state.asked++];
 }
-bool show_progress(int, const std::string &) {
+bool begin_screen(const std::filesystem::path &, const std::string &edition) {
+    fake::state.screen.push_back("begin " + edition);
+    return !fake::state.closes_at_fonts;
+}
+bool show_progress(const installer::Report &report) {
+    fake::state.screen.push_back(report.file);
     return !fake::state.closes_window;
+}
+bool finish_screen(const installer::Extracted &made, double seconds) {
+    fake::state.screen.push_back("finish " + std::to_string(made.assets));
+    return seconds >= 0 && !fake::state.closes_at_end;
 }
 void close_progress() {
     ++fake::state.progress_closed;

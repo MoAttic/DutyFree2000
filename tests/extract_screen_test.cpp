@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The extraction screen of the game on a made up disc: the look it swaps to, the lines under its
+// bar, its pixels, the press that dismisses it and what it reads from the disc.
+#include "boot/extract_assets.h"
+#include "boot/extract_view.h"
+#include "dfs_check.h"
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+using dfs::intake::Canvas;
+using dfs::intake::GameFont;
+
+/** The size the screen is drawn at. */
+constexpr int kWide = 640, kHigh = 360;
+
+int g_whooshes = 0;
+
+void count_whoosh(void *) {
+    ++g_whooshes;
+}
+
+MoTechExtractScreen screen_at_the_fonts() {
+    MoTechExtractScreen screen{};
+    CHECK(motech_extract_screen_init(&screen, {count_whoosh, nullptr}) == MOTECH_OK);
+    return screen;
+}
+
+MoTechExtractScreen screen_with_the_disc() {
+    MoTechExtractScreen screen = screen_at_the_fonts();
+    const MoTechExtractTheme theme = dfs::intake::game_theme();
+    CHECK(motech_extract_screen_fonts_ready(&screen, &theme) == MOTECH_OK);
+    CHECK(motech_extract_screen_advance(&screen, MOTECH_EXTRACT_PAUSE_SECONDS) == MOTECH_OK);
+    CHECK(motech_extract_screen_add_rom(&screen, "TimeSplitters (USA)") == MOTECH_OK);
+    return screen;
+}
+
+MoTechExtractFrame frame_of(const MoTechExtractScreen &screen) {
+    MoTechExtractFrame frame{};
+    CHECK(motech_extract_screen_frame(&screen, kWide, kHigh, &frame) == MOTECH_OK);
+    return frame;
+}
+
+bool shows(const MoTechExtractFrame &frame, std::string_view text) {
+    for (size_t i = 0; i < frame.line_count; ++i) {
+        if (std::string_view(frame.lines[i].text).find(text) != std::string_view::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** A font whose every letter is a solid block of 4 by 8 texels. */
+GameFont block_font() {
+    GameFont font;
+    font.sheet = {4, 8, std::vector<uint32_t>(32, 0xffffffffu)};
+    for (auto &letter : font.letters.letters) {
+        letter = {0, 0, 4, 8, 0, 1, 0, 0};
+    }
+    return font;
+}
+
+Canvas drawn(const MoTechExtractScreen &screen, const GameFont *font) {
+    Canvas canvas{kWide, kHigh, {}};
+    dfs::intake::paint(frame_of(screen), font, canvas);
+    return canvas;
+}
+
+uint32_t pixel(const Canvas &canvas, float x, float y) {
+    return canvas.pixels[static_cast<size_t>(y) * kWide + static_cast<size_t>(x)];
+}
+
+/** Tells whether green leads the other colors of a pixel. */
+bool is_green(uint32_t p) {
+    const uint32_t red = p & 0xffu, green = (p >> 8) & 0xffu, blue = (p >> 16) & 0xffu;
+    return green > 150 && red < 120 && blue < 150;
+}
+
+void the_font_and_the_bar_color_swap_together_after_the_pause() {
+    MoTechExtractScreen screen = screen_at_the_fonts();
+    const MoTechExtractTheme theme = dfs::intake::game_theme();
+    CHECK(motech_extract_screen_fonts_ready(&screen, &theme) == MOTECH_OK);
+    CHECK(motech_extract_screen_advance(&screen, 0.49) == MOTECH_OK);
+    MoTechExtractFrame frame = frame_of(screen);
+    CHECK(frame.font == MOTECH_EXTRACT_BUILTIN_FONT && frame.fill_color.r == 1.0f);
+    CHECK(motech_extract_screen_advance(&screen, 0.01) == MOTECH_OK);
+    frame = frame_of(screen);
+    CHECK(frame.font == dfs::intake::kGameFontId && frame.fill_color.g > frame.fill_color.r);
+    CHECK(shows(frame, "Finding font assets...") && !shows(frame, "Font assets found"));
+}
+
+void every_report_writes_a_plain_line_under_the_bar() {
+    MoTechExtractScreen screen = screen_with_the_disc();
+    const installer::Report unpacking{installer::Activity::Unpacking, "PAK/MISC.PAK", 1, 3, 0, 0.5f};
+    MoTechExtractProgress progress = dfs::intake::to_progress(unpacking);
+    CHECK(motech_extract_screen_progress(&screen, &progress) == MOTECH_OK);
+    CHECK(shows(frame_of(screen), "Unpacking PAK/MISC.PAK  (1 / 3)"));
+    const installer::Report writing{installer::Activity::Writing, "disc.bin", 0, 0, 24.6, 0.6f};
+    progress = dfs::intake::to_progress(writing);
+    CHECK(motech_extract_screen_progress(&screen, &progress) == MOTECH_OK);
+    CHECK(shows(frame_of(screen), "Writing disc.bin  24.6 MB/s"));
+}
+
+void the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_in_the_corner() {
+    const MoTechExtractScreen screen = screen_at_the_fonts();
+    MoTechExtractScreen moving = screen;
+    moving.fraction = 0.5f;
+    const Canvas canvas = drawn(moving, nullptr);
+    const MoTechExtractFrame frame = frame_of(moving);
+    CHECK(pixel(canvas, 0, 0) == 0xff000000u && pixel(canvas, kWide - 1, 0) == 0xff000000u);
+    CHECK(pixel(canvas, frame.fill.x + frame.fill.w / 2, frame.fill.y + frame.fill.h / 2) ==
+          0xffffffffu);
+    const MoTechRect mark = frame.wordmark[1].dst;
+    bool inked = false;
+    for (int x = static_cast<int>(mark.x); x < static_cast<int>(mark.x + mark.w); ++x) {
+        inked = inked || pixel(canvas, static_cast<float>(x), mark.y + mark.h / 2) != 0xff000000u;
+    }
+    CHECK(inked);
+}
+
+void the_game_picture_writes_in_the_font_of_the_disc_in_green() {
+    MoTechExtractScreen screen = screen_with_the_disc();
+    const MoTechExtractSummary summary{318, 48 * 1024 * 1024, 1.9};
+    CHECK(motech_extract_screen_complete(&screen, &summary) == MOTECH_OK);
+    const GameFont font = block_font();
+    const Canvas canvas = drawn(screen, &font);
+    const MoTechExtractFrame frame = frame_of(screen);
+    CHECK(shows(frame, "Press any button") && shows(frame, "Complete. 318 assets"));
+    const MoTechExtractLine &prompt = frame.lines[frame.line_count - 1];
+    bool green = false;
+    for (int dx = -20; dx <= 20; ++dx) {
+        green = green || is_green(pixel(canvas, prompt.x + static_cast<float>(dx),
+                                        prompt.baseline_y - 2));
+    }
+    CHECK(green);
+    bool refused = false;
+    try {
+        (void)drawn(screen, nullptr);
+    } catch (const std::logic_error &) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
+void only_the_press_of_a_button_counts() {
+    SDL_Event event{};
+    event.type = SDL_EVENT_KEY_DOWN;
+    CHECK(dfs::intake::is_press(event));
+    event.key.repeat = true;
+    CHECK(!dfs::intake::is_press(event));
+    for (const uint32_t type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_DOWN,
+                                SDL_EVENT_FINGER_DOWN}) {
+        event = {};
+        event.type = type;
+        CHECK(dfs::intake::is_press(event));
+    }
+    for (const uint32_t type : {SDL_EVENT_MOUSE_MOTION, SDL_EVENT_KEY_UP,
+                                SDL_EVENT_GAMEPAD_AXIS_MOTION}) {
+        event = {};
+        event.type = type;
+        CHECK(!dfs::intake::is_press(event));
+    }
+}
+
+void a_press_on_the_finished_screen_plays_the_sweep_once_and_dismisses() {
+    g_whooshes = 0;
+    MoTechExtractScreen screen = screen_with_the_disc();
+    CHECK(!motech_extract_screen_press(&screen) && g_whooshes == 0);
+    const MoTechExtractSummary summary{1, 1, 0};
+    CHECK(motech_extract_screen_complete(&screen, &summary) == MOTECH_OK);
+    CHECK(motech_extract_screen_press(&screen) && g_whooshes == 1);
+    CHECK(!motech_extract_screen_press(&screen) && g_whooshes == 1);
+    CHECK(motech_extract_screen_advance(&screen, MOTECH_EXTRACT_DISMISS_SECONDS) == MOTECH_OK);
+    CHECK(screen.phase == MOTECH_EXTRACT_DISMISSED);
+}
+
+/** A program that holds the letter tables, the sound table and the name of a sound. */
+struct FakeProgram {
+    static constexpr uint32_t kFonts = 0x1000, kGlyphs = 0x2000, kSpacing = 0x3000,
+                              kPairs = 0x4000, kSounds = 0x10000, kName = 0x20000;
+    std::vector<uint8_t> memory = std::vector<uint8_t>(0x30000, 0);
+
+    void put(uint32_t at, uint32_t value) {
+        std::memcpy(&memory[at], &value, sizeof value);
+    }
+
+    FakeProgram() {
+        for (uint32_t face = 0; face < 3; ++face) {
+            put(kFonts + face * 24, kGlyphs);
+            put(kFonts + face * 24 + 4, kSpacing);
+            put(kFonts + face * 24 + 8, kPairs);
+        }
+        put(kSounds + 143 * 36 + 4, kName);
+    }
+
+    dfs::intake::DiscProgram program() {
+        return {[this](uint32_t address, uint32_t size) {
+                    return std::span<const uint8_t>(memory).subspan(address, size);
+                },
+                [](uint32_t address) {
+                    CHECK(address == kName);
+                    return std::string("sfx/sweep.vag");
+                }};
+    }
+};
+
+void the_font_and_the_sweep_are_read_from_the_disc() {
+    FakeProgram fake;
+    const std::string header = "Q6\n4 4\n255\n";
+    std::vector<uint8_t> texture(header.begin(), header.end());
+    texture.resize(header.size() + 4 * 4 * 4, 0x40);
+    std::vector<std::string> asked;
+    const df::level::TextureReader textures = [&](std::string_view name) {
+        asked.emplace_back(name);
+        return texture;
+    };
+    const df::level::Sound sweep{22050, std::vector<int16_t>(56, 1000), std::nullopt};
+    const auto assets = dfs::intake::read_disc_assets(
+        fake.program(), {FakeProgram::kFonts, FakeProgram::kSounds}, textures,
+        [&](const std::string &name) {
+            asked.push_back(name);
+            return df::level::write_vag(sweep);
+        });
+    CHECK((asked == std::vector<std::string>{"textures/misc/font07.qpm", "sfx/sweep.vag"}));
+    CHECK(assets.font.sheet.width == 4 && assets.font.sheet.height == 4);
+    CHECK(assets.whoosh.rate == 22050 && assets.whoosh.samples.size() >= 56);
+}
+
+void an_edition_the_game_does_not_have_is_refused() {
+    CHECK(dfs::intake::disc_addresses("eu").sounds == 0x0031e500);
+    bool refused = false;
+    try {
+        (void)dfs::intake::disc_addresses("us-9.9");
+    } catch (const std::runtime_error &) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
+} // namespace
+
+int main() {
+    test_begin();
+    the_font_and_the_bar_color_swap_together_after_the_pause();
+    every_report_writes_a_plain_line_under_the_bar();
+    the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_in_the_corner();
+    the_game_picture_writes_in_the_font_of_the_disc_in_green();
+    only_the_press_of_a_button_counts();
+    a_press_on_the_finished_screen_plays_the_sweep_once_and_dismisses();
+    the_font_and_the_sweep_are_read_from_the_disc();
+    an_edition_the_game_does_not_have_is_refused();
+    return test_finish();
+}

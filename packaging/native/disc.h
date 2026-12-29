@@ -3,6 +3,7 @@
 #include "chd.h"
 #include "editions.h"
 #include "install.h"
+#include <memory>
 extern "C" {
 #include "qcommon/com_sha256.h"
 }
@@ -110,6 +111,15 @@ class Disc {
         std::string elf;
         Directory packs;
     };
+
+    /** A part of a file of the disc. */
+    std::string range(Entry file, size_t offset, size_t size) {
+        require(offset <= file.size && size <= file.size - offset);
+        const size_t skip = offset % 2048;
+        return read({file.sector + static_cast<unsigned>(offset / 2048),
+                     static_cast<unsigned>(skip + size)})
+            .substr(skip);
+    }
 
     Contents identify() {
         auto pvd = read({16, 2048});

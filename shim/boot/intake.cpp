@@ -4,6 +4,7 @@
 #include "sys/sys_report.h"
 #include "uninstall.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <exception>
 #include <stdexcept>
@@ -67,14 +68,19 @@ fs::path publish(const Request &request, const fs::path &disc) {
     const std::string edition = installer::validate_disc(disc);
     const EditionFolders folders(request.root, edition);
     recover(folders);
+    if (request.display && !begin_screen(disc, edition)) {
+        throw CancelledByPlayer{};
+    }
+    const auto started = std::chrono::steady_clock::now();
+    installer::Extracted made;
     df::host::make_dirs(folders.stage);
     try {
         dfs_write_text(stderr, "DutyFree2000: extracting %s into %s...\n",
                        disc.filename().string().c_str(), folders.target.string().c_str());
-        installer::extract(
+        made = installer::extract(
             disc, folders.stage,
-            [&](int percent, const std::string &step) {
-                if (request.display && !show_progress(percent, step)) {
+            [&](const installer::Report &report) {
+                if (request.display && !show_progress(report)) {
                     throw CancelledByPlayer{};
                 }
             },
@@ -84,6 +90,11 @@ fs::path publish(const Request &request, const fs::path &disc) {
     } catch (...) {
         df::host::remove_all(folders.stage);
         throw;
+    }
+    // The new edition is in place, so a player who closes the screen here keeps it.
+    const std::chrono::duration<double> spent = std::chrono::steady_clock::now() - started;
+    if (request.display && !finish_screen(made, spent.count())) {
+        throw CancelledByPlayer{};
     }
     return folders.target;
 }
