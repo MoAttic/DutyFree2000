@@ -45,6 +45,29 @@ std::vector<uint8_t> inflate(std::span<const uint8_t> deflated, size_t unpacked)
 std::vector<uint8_t> file(const Reader &read, const std::vector<Entry> &entries,
                           std::string_view name, size_t most);
 
+/** A file that goes into a new pack. */
+struct Planned {
+    std::string name;
+    uint32_t size = 0;
+};
+
+/** The bytes and places of a new pack without the bytes of its files. */
+struct Plan {
+    std::vector<uint8_t> header;    /**< The start of the pack. */
+    std::vector<uint32_t> offsets;  /**< Where each file starts, in the order given. */
+    std::vector<uint8_t> directory; /**< The end of the pack. */
+    uint32_t directory_at = 0;      /**< Where the directory starts. */
+    uint32_t size = 0;              /**< The bytes of the whole pack. */
+};
+
+/**
+ * Plans a pack that stores these files as they are. Each file and the directory start at a disc
+ * sector, since the game reads both by sector. Throws std::runtime_error when a name is empty,
+ * longer than 47 bytes or given twice, when the directory is above the 245760 bytes the game takes,
+ * and when the pack passes 4 GiB.
+ */
+Plan plan(std::span<const Planned> files);
+
 /** The CRC-32 of gzip. */
 uint32_t crc32(std::span<const uint8_t> bytes);
 

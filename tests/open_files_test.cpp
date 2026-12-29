@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The open files of the pack: textures as PNG, sounds as WAV and new packs, from made up files held
+// in memory.
+#include "client/snd_adpcm.h"
+#include "fakes/fake_host.h"
+#include "level/open_export.h"
+#include "level/p4ck.h"
+#include "level/png.h"
+#include "level/qpm.h"
+#include "level/sound_wav.h"
+#include "level/texture_png.h"
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using Bytes = std::vector<uint8_t>;
+using df::level::Sound;
+using df::level::SoundLoop;
+
+/** Tells whether a call throws std::runtime_error. */
+bool refused(const std::function<void()> &call) {
+    try {
+        call();
+    } catch (const std::runtime_error &) {
+        return true;
+    }
+    return false;
+}
+
+/** A mipped texture of 8 by 4 whose 256 colors all differ, with 3 levels. */
+Bytes mipped() {
+    const std::string head = "M8\n8 4\n255 v 256 3\n";
+    Bytes out(head.begin(), head.end());
+    for (int i = 0; i < 256; ++i) {
+        out.insert(out.end(), {static_cast<uint8_t>(i), 7, 9, static_cast<uint8_t>(i / 2)});
+    }
+    for (int i = 0; i < 32 + 8 + 2; ++i) {
+        out.push_back(static_cast<uint8_t>(i * 5));
+    }
+    return out;
+}
+
+/** The texture that a picture gives. */
+Bytes back(const df::png::Picture &picture, bool indexed, uint32_t levels) {
+    return df::level::qpm_of(picture, {indexed, levels});
+}
+
+void a_picture_survives_its_file() {
+    df::png::Picture picture;
+    picture.width = 200;
+    picture.height = 100;
+    for (int i = 0; i < 200 * 100 * 4; ++i) {
+        picture.rgba.push_back(static_cast<uint8_t>(i * 7));
+    }
+    picture.hidden = {1, 2, 3};
+    const auto read = df::png::decode(df::png::encode(picture));
+    assert(read.width == 200 && read.height == 100);
+    assert(read.rgba == picture.rgba && read.hidden == picture.hidden);
+    picture.rgba.pop_back();
+    assert(refused([&] { (void)df::png::encode(picture); }));
+    picture.width = 1025;
+    assert(refused([&] { (void)df::png::encode(picture); }));
+}
+
+void an_untouched_texture_comes_back_whole() {
+    const Bytes file = mipped();
+    const auto texture = df::qpm::parse(file);
+    const auto kind = df::level::kind_of(texture);
+    assert(kind.indexed && kind.levels == 3);
+    auto picture = df::png::decode(df::png::encode(df::level::picture_of(texture)));
+    // Index 5 has alpha 2 of 128, which the picture shows as 4 of 255.
+    assert(picture.rgba[4] == 5 && picture.rgba[7] == 4);
+    assert(back(picture, true, 3) == file);
+    picture.hidden.pop_back();
+    assert(refused([&] { (void)back(picture, true, 3); }));
+    assert(refused([&] { (void)back(picture, true, 4); }));
+    assert(refused([&] { (void)back(picture, false, 2); }));
+}
+
+void colors_that_look_alike_keep_their_own_index() {
+    Bytes file = mipped();
+    const size_t palette = std::string("M8\n8 4\n255 v 256 3\n").size();
+    // Colors 5 and 10 differ only in an alpha that is above opaque.
+    for (const size_t index : {size_t{5}, size_t{10}}) {
+        file[palette + index * 4] = 50;
+        file[palette + index * 4 + 3] = static_cast<uint8_t>(190 + index);
+    }
+    const auto picture = df::level::picture_of(df::qpm::parse(file));
+    assert(picture.rgba[7] == 255 && picture.rgba[11] == 255);
+    assert(back(picture, true, 3) == file);
+}
+
+void a_direct_texture_keeps_an_alpha_above_opaque() {
+    const std::string head = "Q6\n2 1\n255\n";
+    Bytes file(head.begin(), head.end());
+    file.insert(file.end(), {1, 2, 3, 128, 4, 5, 6, 64});
+    auto picture = df::level::picture_of(df::qpm::parse(file));
+    assert(picture.hidden.empty() && picture.rgba[3] == 255);
+    assert(back(picture, false, 1) == file);
+    file.back() = 200;
+    picture = df::level::picture_of(df::qpm::parse(file));
+    assert(!picture.hidden.empty() && back(picture, false, 1) == file);
+    // Once painted over, the alpha of the picture counts.
+    picture.rgba[0] = 99;
+    assert(back(picture, false, 1).back() == 128);
+}
+
+void a_painted_texture_gets_new_levels() {
+    auto picture = df::level::picture_of(df::qpm::parse(mipped()));
+    for (size_t i = 0; i < picture.rgba.size(); i += 4) {
+        const bool left = i / 4 % 8 < 4;
+        picture.rgba[i] = left ? 200 : 0;
+        picture.rgba[i + 1] = 0;
+        picture.rgba[i + 2] = left ? 0 : 100;
+        picture.rgba[i + 3] = 255;
+    }
+    const Bytes file = back(picture, true, 3);
+    const auto texture = df::qpm::parse(file);
+    assert(texture.width == 8 && texture.height == 4 && texture.levels == 3);
+    const auto color = [&](size_t at) { return &texture.palette[size_t{texture.pixels[at]} * 4]; };
+    // The first and last pixel of the largest level, and both of the smallest.
+    assert(color(0)[0] == 200 && color(0)[3] == 128 && color(31)[2] == 100);
+    assert(color(40)[0] == 200 && color(41)[2] == 100);
+}
+
+void too_many_colors_become_the_nearest() {
+    df::png::Picture picture;
+    picture.width = picture.height = 32;
+    for (int i = 0; i < 32 * 32; ++i) {
+        picture.rgba.insert(picture.rgba.end(), {static_cast<uint8_t>(i % 32 * 8),
+                                                 static_cast<uint8_t>(i / 32 * 8), 0, 255});
+    }
+    const Bytes file = back(picture, true, 1);
+    const auto texture = df::qpm::parse(file);
+    for (size_t i = 0; i < size_t{32} * 32; ++i) {
+        for (size_t c = 0; c < 2; ++c) {
+            const int apart = int{texture.palette[size_t{texture.pixels[i]} * 4 + c]} -
+                              int{picture.rgba[i * 4 + c]};
+            assert(std::abs(apart) <= 16);
+        }
+    }
+}
+
+/** A sound of these blocks, each a filter and shift, its flags and one byte of steps. */
+Bytes vag(const std::vector<std::array<uint8_t, 3>> &blocks) {
+    Bytes out(64);
+    std::copy_n("VAGp", 4, out.begin());
+    out[18] = 0x56; // 22050, the highest byte first
+    out[19] = 0x22;
+    out[40] = 'x';
+    for (const auto &[head, flags, steps] : blocks) {
+        out.insert(out.end(), {head, flags});
+        for (int i = 0; i < 14; ++i) {
+            out.push_back(static_cast<uint8_t>(steps + i * 17));
+        }
+    }
+    return out;
+}
+
+void an_untouched_sound_comes_back_whole() {
+    // The last block lies behind the end of the sound.
+    const Bytes file = vag({{0x04, 0, 0x21}, {0x15, 0, 0x93}, {0x46, 1, 0x5a}, {0, 7, 0x77}});
+    const Sound sound = df::level::read_vag(file);
+    assert(sound.rate == 22050 && sound.samples.size() == 84 && !sound.loop);
+    const Sound read = df::level::read_wav(df::level::write_wav(sound));
+    assert(read.rate == 22050 && read.samples == sound.samples && !read.loop);
+    assert(df::level::write_vag(read) == file);
+    Sound damaged = read;
+    damaged.hidden.resize(20);
+    assert(refused([&] { (void)df::level::write_vag(damaged); }));
+}
+
+void a_loop_is_seen_and_kept() {
+    const Bytes file = vag({{0x04, 0, 1}, {0x04, 6, 2}, {0x04, 2, 3}, {0x04, 3, 4}});
+    Sound sound = df::level::read_wav(df::level::write_wav(df::level::read_vag(file)));
+    assert(sound.loop == (SoundLoop{28, 111}) && df::level::write_vag(sound) == file);
+    // A moved loop has new flags. The first block repeats now.
+    sound.loop = SoundLoop{0, 55};
+    const Bytes moved = df::level::write_vag(sound);
+    assert(moved.size() == 64 + 2 * 16 && moved[65] == 6 && moved[81] == 3);
+    sound.loop = SoundLoop{0, 5000};
+    assert(refused([&] { (void)df::level::write_vag(sound); }));
+}
+
+void a_new_sound_is_encoded_close_to_its_samples() {
+    Sound sound;
+    sound.rate = 44100;
+    for (int i = 0; i < 300; ++i) {
+        sound.samples.push_back(static_cast<int16_t>(12000 * std::sin(i * 0.1)));
+    }
+    const Bytes file = df::level::write_vag(sound);
+    const Sound heard = df::level::read_vag(file);
+    assert(heard.rate == 44100 && heard.samples.size() == 308 && !heard.loop);
+    for (size_t i = 0; i < sound.samples.size(); ++i) {
+        assert(std::abs(heard.samples[i] - sound.samples[i]) < 400);
+    }
+}
+
+void other_sound_files_are_refused() {
+    Bytes file = vag({{0, 1, 0}});
+    file.pop_back();
+    assert(refused([&] { (void)df::level::read_vag(file); }));
+    file = vag({{0, 1, 0}});
+    file[0] = 'X';
+    assert(refused([&] { (void)df::level::read_vag(file); }));
+    Bytes wav = df::level::write_wav(df::level::read_vag(vag({{0, 1, 0}})));
+    wav[22] = 2; // two channels
+    assert(refused([&] { (void)df::level::read_wav(wav); }));
+    assert(refused([] { (void)df::level::read_wav(Bytes(12)); }));
+    assert(refused([] { (void)df::level::write_vag(Sound{}); }));
+}
+
+/** The bytes of a planned pack and its files. */
+Bytes pack_of(const std::vector<std::pair<std::string, Bytes>> &files) {
+    std::vector<df::p4ck::Planned> planned;
+    for (const auto &[name, bytes] : files) {
+        planned.push_back({name, static_cast<uint32_t>(bytes.size())});
+    }
+    const auto plan = df::p4ck::plan(planned);
+    Bytes out(plan.size);
+    std::ranges::copy(plan.header, out.begin());
+    std::ranges::copy(plan.directory, out.begin() + plan.directory_at);
+    for (size_t i = 0; i < files.size(); ++i) {
+        assert(plan.offsets[i] % 2048 == 0);
+        std::ranges::copy(files[i].second, out.begin() + plan.offsets[i]);
+    }
+    return out;
+}
+
+void a_new_pack_reads_like_one_of_the_disc() {
+    const Bytes pack = pack_of({{"a.raw", Bytes(3000, 1)}, {"b.raw", {}}, {"c.raw", {5, 6}}});
+    const df::p4ck::Reader read = [&](size_t offset, size_t size) {
+        return Bytes(pack.begin() + static_cast<std::ptrdiff_t>(offset),
+                     pack.begin() + static_cast<std::ptrdiff_t>(offset + size));
+    };
+    const auto entries = df::p4ck::directory(read, pack.size());
+    assert(entries.size() == 3 && entries[0].offset == 2048 && entries[2].offset == 6144);
+    assert(df::p4ck::file(read, entries, "a.raw", 4096) == Bytes(3000, 1));
+    assert(df::p4ck::file(read, entries, "c.raw", 4096) == (Bytes{5, 6}));
+    using Files = std::vector<df::p4ck::Planned>;
+    for (const Files &bad :
+         {Files{{"", 1}}, Files{{"a", 1}, {"a", 1}}, Files{{std::string(48, 'a'), 1}},
+          Files{{"a", UINT32_MAX}, {"b", 1}}}) {
+        assert(refused([&] { (void)df::p4ck::plan(bad); }));
+    }
+    Files many;
+    for (int i = 0; i < 4097; ++i) {
+        many.push_back({std::to_string(i), 0});
+    }
+    assert(refused([&] { (void)df::p4ck::plan(many); }));
+    many.pop_back();
+    assert(df::p4ck::plan(many).directory.size() == 0x3c000);
+}
+
+void the_open_files_of_the_packs_are_written() {
+    auto &disk = df::host::fake_disk();
+    disk.clear();
+    const auto put = [&](const char *path, const Bytes &bytes) {
+        disk.put(path, {bytes.begin(), bytes.end()});
+    };
+    const Bytes sound = vag({{0x04, 1, 9}});
+    // The game searches MISC before every other pack, so the broken file is never looked at.
+    put("/stage/PAK/asset-ANIM.PAK", pack_of({{"textures/0070.qpm", {1, 2}}, {"anim/a.raw", {1}}}));
+    put("/stage/PAK/asset-MISC.PAK", pack_of({{"Textures/0070.qpm", mipped()},
+                                              {"textures/../x.qpm", mipped()},
+                                              {"textures/misc/bad.qpm", {1}}}));
+    put("/stage/PAK/asset-SFX.PAK", pack_of({{"sfx/gong.vag", sound}}));
+    disk.put("/stage/PAK/asset-TEXT.PAK", "this file is no pack");
+    const auto report = df::level::export_open_files("/stage");
+    assert(report.converted == 2 && report.refused.size() == 2);
+    assert(report.closed == std::vector<std::string>{"anim/a.raw"});
+    assert(report.refused[0].starts_with("textures/../x.qpm: "));
+    assert(report.refused[1].starts_with("textures/misc/bad.qpm: "));
+    const std::string png = disk.text("/stage/textures/0070.png");
+    assert(back(df::png::decode(Bytes(png.begin(), png.end())), true, 3) == mipped());
+    const std::string wav = disk.text("/stage/audio/sfx/gong.wav");
+    assert(df::level::write_vag(df::level::read_wav(Bytes(wav.begin(), wav.end()))) == sound);
+    // The name of the disc keeps its case, by which the game looks it up.
+    assert(disk.text("/stage/defs/disc.json") ==
+           "{\n"
+           "  \"ANIM.PAK\": [\n"
+           "    {\"disc\": \"textures/0070.qpm\", \"file\": \"textures/0070.png\", \"note\": "
+           "\"indexed 3\"}\n  ],\n"
+           "  \"MISC.PAK\": [\n"
+           "    {\"disc\": \"Textures/0070.qpm\", \"file\": \"textures/0070.png\", \"note\": "
+           "\"indexed 3\"}\n  ],\n"
+           "  \"SFX.PAK\": [\n"
+           "    {\"disc\": \"sfx/gong.vag\", \"file\": \"audio/sfx/gong.wav\", \"note\": \"\"}\n"
+           "  ]\n}\n");
+    const auto check = df::level::check_open_files("/stage");
+    assert(check.converted == 2 && check.differing.empty() && check.refused == report.refused);
+}
+
+void every_kind_converts_both_ways() {
+    const auto texture = df::level::open_place("TEXTURES/misc/a.qpm");
+    assert(texture.path == "textures/misc/a.png");
+    const auto open = texture.kind->open(mipped());
+    assert(open.note == "indexed 3" && texture.kind->close(open.bytes, open.note) == mipped());
+    for (const char *note : {"", "indexed", "indexed ", "indexed 3x", "3"}) {
+        assert(refused([&] { (void)texture.kind->close(open.bytes, note); }));
+    }
+    assert(df::level::open_place("anim/a.raw").kind == nullptr);
+    assert(refused([] { (void)df::level::open_place("sfx/.vag"); }));
+}
+} // namespace
+
+int main() {
+    a_picture_survives_its_file();
+    an_untouched_texture_comes_back_whole();
+    colors_that_look_alike_keep_their_own_index();
+    a_direct_texture_keeps_an_alpha_above_opaque();
+    a_painted_texture_gets_new_levels();
+    too_many_colors_become_the_nearest();
+    an_untouched_sound_comes_back_whole();
+    a_loop_is_seen_and_kept();
+    a_new_sound_is_encoded_close_to_its_samples();
+    other_sound_files_are_refused();
+    a_new_pack_reads_like_one_of_the_disc();
+    the_open_files_of_the_packs_are_written();
+    every_kind_converts_both_ways();
+}

@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <set>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 extern "C" {
 #include "codecs/puff.h"
@@ -63,6 +65,26 @@ uint32_t word(const uint8_t *bytes) {
         value |= static_cast<uint32_t>(bytes[i]) << (i * kByteBits);
     }
     return value;
+}
+
+/** The bytes of a disc sector, and the largest directory the game takes. */
+constexpr uint64_t kSectorBytes = 2048;
+constexpr size_t kMostPlanned = 0x3c000 / kEntryBytes;
+
+/** Writes a little endian word at a position of the bytes. */
+void put_word(std::vector<uint8_t> &bytes, size_t at, uint32_t value) {
+    for (uint32_t i = 0; i < sizeof value; ++i) {
+        bytes[at + i] = static_cast<uint8_t>(value >> (i * kByteBits));
+    }
+}
+
+/** The first sector start at or after a position. Throws when a pack cannot reach it. */
+uint32_t sector_after(uint64_t at) {
+    const uint64_t start = (at + kSectorBytes - 1) / kSectorBytes * kSectorBytes;
+    if (!std::in_range<uint32_t>(start)) {
+        throw std::runtime_error("The new pack is too large");
+    }
+    return static_cast<uint32_t>(start);
 }
 
 /** Decodes one directory entry whose data must end before the directory. */
@@ -155,6 +177,38 @@ std::vector<Entry> directory(const Reader &read, size_t size) {
         entries.push_back(parse_entry(&records[at], start));
     }
     return entries;
+}
+
+Plan plan(std::span<const Planned> files) {
+    if (files.size() > kMostPlanned) {
+        throw std::runtime_error("The new pack holds too many files");
+    }
+    Plan out;
+    out.directory.resize(files.size() * kEntryBytes);
+    std::set<std::string_view> names;
+    uint32_t at = sector_after(kHeaderBytes);
+    for (size_t i = 0; i < files.size(); ++i) {
+        const Planned &file = files[i];
+        const bool named = !file.name.empty() && file.name.size() < kNameBytes;
+        if (!named || !names.insert(file.name).second) {
+            throw std::runtime_error("The new pack cannot hold the name " + file.name);
+        }
+        const size_t record = i * kEntryBytes;
+        std::memcpy(&out.directory[record], file.name.data(), file.name.size());
+        put_word(out.directory, record + kEntryOffset, at);
+        put_word(out.directory, record + kEntryUnpacked, file.size);
+        out.offsets.push_back(at);
+        at = sector_after(uint64_t{at} + file.size);
+    }
+    out.directory_at = at;
+    // The end of the pack is checked by the same rule as the start of a file.
+    (void)sector_after(uint64_t{at} + out.directory.size());
+    out.size = at + static_cast<uint32_t>(out.directory.size());
+    out.header.assign(kMagic.begin(), kMagic.end());
+    out.header.resize(kHeaderBytes);
+    put_word(out.header, kDirStart, at);
+    put_word(out.header, kDirLength, static_cast<uint32_t>(out.directory.size()));
+    return out;
 }
 
 uint32_t crc32(std::span<const uint8_t> bytes) {

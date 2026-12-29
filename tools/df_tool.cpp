@@ -5,6 +5,8 @@
 #include "df_ui_extract.h"
 #include "df_versions.h"
 #include "df_vu1.h"
+#include "install.h"
+#include "level/open_export.h"
 #include "sys/sys_public.h"
 #include <algorithm>
 #include <filesystem>
@@ -286,7 +288,7 @@ int cmd_release(const std::vector<std::string> &args) {
 /** Runs the df_tool command that the first argument names. Returns the exit code. */
 int main(int argc, char **argv) {
     if (argc < 2) {
-        std::cerr << "usage: df_tool <setup|vu1-recomp|extract-ui|build|release> ...\n";
+        std::cerr << "usage: df_tool <setup|vu1-recomp|extract-ui|open-check|build|release> ...\n";
         return kExitUsage;
     }
     std::string sub = argv[1];
@@ -300,6 +302,9 @@ int main(int argc, char **argv) {
         }
         if (sub == "extract-ui") {
             return cmd_extract_ui(args);
+        }
+        if (sub == "open-check") {
+            return cmd_open_check(args);
         }
         if (sub == "build") {
             return cmd_build(args);

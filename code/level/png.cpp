@@ -19,6 +19,8 @@ constexpr std::array<uint8_t, kHeaderBytes - kHeaderTail> kRgba8 = {8, 6, 0, 0, 
 /** The header and the checksum that a zlib stream has around its deflate data. */
 constexpr size_t kZlibHeader = 2, kZlibTrailer = 4;
 constexpr const char *kBroken = "The PNG file is broken";
+/** The chunk of Picture::hidden. Its letters say optional, private and not safe to copy. */
+constexpr std::string_view kHiddenChunk = "dfHD";
 /** The filters of a line. */
 enum Filter : uint8_t { kNone, kSub, kUp, kAverage, kPaeth };
 
@@ -101,17 +103,25 @@ void unfilter(std::span<const uint8_t> raw, Picture &out) {
     }
 }
 
+/** Throws unless both sides of a picture are from 1 to the most. */
+void require_sides(const Picture &picture) {
+    const bool sized = picture.width > 0 && picture.height > 0;
+    require(sized && picture.width <= kMaxSide && picture.height <= kMaxSide,
+            "The PNG file has a side of 0 or above 1024 pixels");
+}
+
 /** Reads the header chunk into the size of the picture. */
 Picture read_header(const Chunk &header) {
     require(header.type == "IHDR" && header.data.size() == kHeaderBytes, kBroken);
     require(std::ranges::equal(header.data.subspan(kHeaderTail), kRgba8),
             "The PNG file is not RGBA with 8 bits a channel and no interlace");
-    Picture out{word(header.data), word(header.data.subspan(kWordBytes)), {}};
-    const bool sized = out.width > 0 && out.height > 0;
-    require(sized && out.width <= kMaxSide && out.height <= kMaxSide,
-            "The PNG file has a side of 0 or above 1024 pixels");
+    Picture out;
+    out.width = word(header.data);
+    out.height = word(header.data.subspan(kWordBytes));
+    require_sides(out);
     return out;
 }
+
 /** Appends a number, its highest byte first. */
 void put_word(std::vector<uint8_t> &out, uint32_t value) {
     for (size_t i = kWordBytes; i > 0; --i) {
@@ -162,12 +172,14 @@ std::vector<uint8_t> store(std::span<const uint8_t> bytes) {
 } // namespace
 
 std::vector<uint8_t> encode(const Picture &picture) {
+    require_sides(picture);
+    const size_t line = size_t{picture.width} * kPixelBytes;
+    require(picture.rgba.size() == line * picture.height, "The pixels do not fill the picture");
     std::vector<uint8_t> header;
     put_word(header, picture.width);
     put_word(header, picture.height);
     header.insert(header.end(), kRgba8.begin(), kRgba8.end());
     std::vector<uint8_t> lines;
-    const size_t line = size_t{picture.width} * kPixelBytes;
     for (size_t y = 0; y < picture.height; ++y) {
         const auto row = std::span<const uint8_t>(picture.rgba).subspan(y * line, line);
         lines.push_back(kNone);
@@ -175,6 +187,9 @@ std::vector<uint8_t> encode(const Picture &picture) {
     }
     std::vector<uint8_t> out(kSignature.begin(), kSignature.end());
     put_chunk(out, "IHDR", header);
+    if (!picture.hidden.empty()) {
+        put_chunk(out, kHiddenChunk, picture.hidden);
+    }
     put_chunk(out, "IDAT", store(lines));
     put_chunk(out, "IEND", {});
     return out;
@@ -190,6 +205,8 @@ Picture decode(std::span<const uint8_t> file) {
     for (Chunk chunk = take_chunk(file); chunk.type != "IEND"; chunk = take_chunk(file)) {
         if (chunk.type == "IDAT") {
             packed.insert(packed.end(), chunk.data.begin(), chunk.data.end());
+        } else if (chunk.type == kHiddenChunk) {
+            out.hidden.assign(chunk.data.begin(), chunk.data.end());
         }
     }
     require(packed.size() > kZlibHeader + kZlibTrailer, kBroken);

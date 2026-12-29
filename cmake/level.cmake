@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The P4CK and QPM readers of the disc, and the light scenes and albedo textures built from them at
-# disc import.
+# The P4CK and QPM readers of the disc, and the open files, light scenes and albedo textures built from
+# them at disc import.
 include(${CMAKE_CURRENT_LIST_DIR}/codecs.cmake)
 add_library(df_p4ck STATIC code/level/p4ck.cpp code/level/png.cpp code/level/qpm.cpp)
 target_include_directories(df_p4ck PUBLIC code)
@@ -9,7 +9,9 @@ target_link_libraries(df_p4ck PRIVATE df_chd_codecs)
 add_library(df_level STATIC
   code/level/level_scene.cpp code/level/level_texture.cpp code/level/level_export.cpp
   code/level/cloud_textures.cpp code/level/menu_textures.cpp
-  code/level/cursor_models.cpp code/level/cursor_obj.cpp code/level/cursor_export.cpp)
+  code/level/cursor_models.cpp code/level/cursor_obj.cpp code/level/cursor_export.cpp
+  code/level/open_export.cpp code/level/open_kinds.cpp code/level/pack_file.cpp
+  code/level/sound_wav.cpp code/level/texture_png.cpp)
 target_include_directories(df_level PUBLIC code)
 target_link_libraries(df_level PUBLIC motech_light_scene PRIVATE df_p4ck df_host)
 if(ANDROID)

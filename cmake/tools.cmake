@@ -25,7 +25,7 @@ target_link_libraries(df_tools PUBLIC df_elf dfs_qcommon df_chd_codecs df_p4ck P
 add_executable(df_hygiene tools/df_hygiene.cpp)
 dfs_house(df_hygiene)
 add_executable(df_tool tools/df_tool.cpp)
-target_link_libraries(df_tool PRIVATE df_tools)
+target_link_libraries(df_tool PRIVATE df_tools df_standalone_extractor df_level)
 target_compile_definitions(df_tool PRIVATE DF_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 include(cmake/promoter.cmake)

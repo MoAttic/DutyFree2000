@@ -55,6 +55,12 @@ dfs_house(level_test)
 target_compile_options(level_test PRIVATE -UNDEBUG)
 target_link_libraries(level_test PRIVATE df_level df_p4ck df_host)
 add_test(NAME level COMMAND level_test)
+# The open files of the pack, both ways, from made up textures, sounds and packs.
+add_executable(open_files_test tests/open_files_test.cpp tests/fakes/fake_host.cpp)
+dfs_house(open_files_test)
+target_compile_options(open_files_test PRIVATE -UNDEBUG)
+target_link_libraries(open_files_test PRIVATE df_level df_p4ck df_host)
+add_test(NAME open_files COMMAND open_files_test)
 # The release tooling and the package files, with the release folder held in memory.
 dfs_tool_test(installer)
 target_include_directories(installer_test PRIVATE "${_df_committed_dir}")
