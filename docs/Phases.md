@@ -99,13 +99,15 @@ Near 75% decomp, a console mode and a deterministic level and mode loader tie in
 - Saved state, built: `shim/ee/guest_state.h` copies the guest or what changed. `guest_state_test`,
   `guest_rollback_test`.
 - Audio, built: exact frames per tick, one mix thread, 5 ms dry fade, 6 dB bus headroom and a -0.3 dBFS
-  limiter. A lost output comes back by itself, and an error on the thread leaves silence. `audio_path_test`.
+  limiter. The MoTech limiter follows the headphone crossfeed. A lost output comes back by itself, and an error on
+  the thread leaves silence. `audio_path_test`, `audio_output_test`.
 - Voices, built: the four phases of the PS2 envelope in integer steps, on the tick clock and on the mix thread alike.
   `audio_clock_test`.
 - Music, built: one MoTech transport track, decoded whole, faded over 5 ms and looped at one exact frame.
   `music_test`.
 - Host mix, built: the SPU2 voices, the stream music and the MoTech mixer, the Audio plugin of the engine, are three
-  buses. `s_volume`, `s_musicvolume` and `s_sfxvolume` apply from the next tick. `client_test`.
+  buses. A stopped engine sound fades over 5 ms and a full mixer gives up its quietest one. `audio_path_test`.
+  `s_volume`, `s_musicvolume` and `s_sfxvolume` apply from the next tick. `client_test`.
 
 ## Android
 

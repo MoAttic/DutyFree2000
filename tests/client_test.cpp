@@ -262,7 +262,13 @@ static void a_gameplay_hold_silences_engine_sounds() {
     const MoTechAudioApi &api = audio_plugin(nullptr);
     static int16_t samples[] = {1000, 1000, 1000, 1000};
     static const MoTechPcm pcm{samples, 4, 1, kAudioRateHz};
-    const MoTechPlayDesc play{&pcm, MOTECH_AUDIO_SFX, 1.0f, 0.0f, true};
+    const MoTechPlayDesc play{.pcm = &pcm,
+                              .audio_class = MOTECH_AUDIO_SFX,
+                              .gain = 1.0f,
+                              .pan = 0.0f,
+                              .loop = true,
+                              .release_us = 0,
+                              .priority = 0};
     assert(api.play_pcm(api.self, &play) > 0);
     std::array<int16_t, 8> out{};
     for (const bool held : {true, false}) {

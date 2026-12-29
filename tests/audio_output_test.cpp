@@ -154,13 +154,41 @@ void layouts_follow_the_config() {
     assert(audio_config_status(config, 6) == MOTECH_ERR_UNSUPPORTED);
 }
 
+/** The highest sample that the limiter lets through. */
+constexpr int kCeiling = 31655;
+
+/** A mix at the ceiling that the crossfeed lifts past full scale comes out under the ceiling, and
+ *  its wave keeps its shape instead of being cut flat. */
+void headphones_never_cut_a_loud_mix() {
+    constexpr int frames = 4096, period = 480, half = period / 2;
+    static std::array<int16_t, frames * 2> in{}, shaped{};
+    for (int f = 0; f < frames; ++f) {
+        const int at = f % period < half ? f % period : period - f % period;
+        const auto value = static_cast<int16_t>((at * 2 - half) * kCeiling / half);
+        in[size_t(f) * 2] = in[size_t(f) * 2 + 1] = value;
+    }
+    static dfs::sys::AudioStage stage;
+    assert(stage.open(MOTECH_SPEAKERS_HEADPHONES, 48000));
+    assert(stage.apply(in.data(), shaped.data(), frames));
+    int peak = 0, flat = 0, longest_flat = 0;
+    for (int f = 1; f < frames; ++f) {
+        const int now = shaped[size_t(f) * 2], before = shaped[size_t(f) * 2 - 2];
+        peak = std::max(peak, std::abs(now));
+        // The first period holds the attack, so the shape is judged after it.
+        flat = f > period && now == before ? flat + 1 : 0;
+        longest_flat = std::max(longest_flat, flat);
+    }
+    assert(peak == kCeiling && longest_flat <= 4);
+    assert(!stage.open(MOTECH_SPEAKERS_STEREO, 4000) && stage.channels() == 0);
+}
+
 /** The stage passes stereo on to the bit, crosses the head on headphones and spreads over 5.1. */
 void stage_shapes_the_mix() {
     constexpr size_t frames = 2048;
     static std::array<int16_t, frames * 2> in{};
     static std::array<int16_t, frames * 8> shaped{};
     for (size_t i = 0; i < in.size(); ++i) {
-        in[i] = static_cast<int16_t>(i % 2 == 0 ? INT16_MIN + static_cast<int>(i) : INT16_MAX);
+        in[i] = static_cast<int16_t>(i % 2 == 0 ? static_cast<int>(i) - kCeiling : kCeiling);
     }
     static dfs::sys::AudioStage stage;
     assert(stage.open(MOTECH_SPEAKERS_STEREO, 48000) && stage.channels() == 2);
@@ -385,6 +413,7 @@ int main() {
     test_begin();
     layouts_follow_the_config();
     stage_shapes_the_mix();
+    headphones_never_cut_a_loud_mix();
     the_boot_lists_the_default_without_a_sound_system();
     a_change_before_the_open_is_kept_for_it();
     an_open_without_a_rate_or_a_pull_is_refused();

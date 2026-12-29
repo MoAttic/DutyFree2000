@@ -261,6 +261,78 @@ std::vector<int16_t> &wave() {
     return samples;
 }
 
+/** A looping sound of a class at a gain, with the shortest release and the lowest priority. */
+MoTechPlayDesc looped(const MoTechPcm &pcm, uint32_t kind, float gain) {
+    return {.pcm = &pcm,
+            .audio_class = kind,
+            .gain = gain,
+            .pan = 0.0f,
+            .loop = true,
+            .release_us = 0,
+            .priority = 0};
+}
+
+/** The loudest left sample of the next frames that the audio thread renders. */
+int rendered_peak(size_t frames) {
+    std::vector<int16_t> out(frames * 2);
+    audio_render_frames(out.data(), frames);
+    int peak = 0;
+    for (size_t f = 0; f < frames; ++f) {
+        peak = std::max(peak, std::abs(int{out[f * 2]}));
+    }
+    return peak;
+}
+
+/** The last sound that stops fades out in the mix instead of standing still until the next one, and
+ *  the Sound switch silences that fade as well. */
+void a_stopped_engine_voice_fades_out() {
+    static int16_t level[] = {16000};
+    static const MoTechPcm pcm{level, 1, 1, kAudioRateHz};
+    constexpr size_t release = kAudioRateHz / 1000 * MOTECH_AUDIO_RELEASE_US / 1000;
+    for (const bool switched : {false, true}) {
+        sound_reset();
+        audio_reset();
+        MoTechCvarRegistry *cvars = motech_cvar_registry_create();
+        const MoTechAudioApi &engine = audio_plugin(cvars);
+        CHECK(motech_cvar_set(cvars, MOTECH_CVAR_S_VOLUME, "1") == MOTECH_OK);
+        CHECK(motech_cvar_set(cvars, MOTECH_CVAR_S_SFXVOLUME, "1") == MOTECH_OK);
+        const MoTechPlayDesc play = looped(pcm, MOTECH_AUDIO_SFX, 1.0f);
+        const int voice = engine.play_pcm(engine.self, &play);
+        CHECK(voice > 0 && rendered_peak(100) == 8000);
+        CHECK(engine.stop_voice(engine.self, voice) == MOTECH_OK);
+        CHECK(engine.stop_voice(engine.self, voice) == MOTECH_ERR_NOT_FOUND);
+        CHECK(motech_cvar_set(cvars, kSoundSwitchCvar, switched ? "0" : "1") == MOTECH_OK);
+        const int fading = rendered_peak(release / 2);
+        CHECK(switched ? fading == 0 : fading > 4000 && fading < 8000);
+        CHECK(motech_cvar_set(cvars, kSoundSwitchCvar, "1") == MOTECH_OK);
+        const int ending = rendered_peak(release / 2);
+        CHECK(ending > 0 && ending <= 4000);
+        CHECK(rendered_peak(release) == 0);
+        audio_plugin(nullptr);
+        motech_cvar_registry_destroy(cvars);
+    }
+}
+
+/** With every voice taken a louder sound steals the quietest one, and a quieter one is refused. */
+void a_full_engine_mixer_steals_the_quietest_voice() {
+    sound_reset();
+    audio_reset();
+    const MoTechAudioApi &engine = audio_plugin(nullptr);
+    static const MoTechPcm pcm{wave().data(), kWavePeriod, 2, kAudioRateHz};
+    const MoTechPlayDesc quiet = looped(pcm, MOTECH_AUDIO_SFX, 0.25f);
+    const MoTechPlayDesc loud = looped(pcm, MOTECH_AUDIO_SFX, 0.5f);
+    const MoTechPlayDesc faint = looped(pcm, MOTECH_AUDIO_SFX, 0.125f);
+    const int first = engine.play_pcm(engine.self, &quiet);
+    CHECK(first > 0);
+    for (size_t i = 1; i < MOTECH_AUDIO_MAX_VOICES; ++i) {
+        CHECK(engine.play_pcm(engine.self, &loud) > 0);
+    }
+    CHECK(engine.play_pcm(engine.self, &faint) == MOTECH_ERR_FULL);
+    CHECK(engine.play_pcm(engine.self, &loud) > 0);
+    CHECK(engine.set_gain(engine.self, first, 1.0f) == MOTECH_ERR_NOT_FOUND);
+    audio_plugin(nullptr);
+}
+
 /** The Sound switch silences the live voices at once and a music voice is refused. */
 void switches_silence_engine_voices() {
     sound_reset();
@@ -268,10 +340,10 @@ void switches_silence_engine_voices() {
     MoTechCvarRegistry *cvars = motech_cvar_registry_create();
     const MoTechAudioApi &engine = audio_plugin(cvars);
     static const MoTechPcm pcm{wave().data(), kWavePeriod, 2, kAudioRateHz};
-    const MoTechPlayDesc song{&pcm, MOTECH_AUDIO_MUSIC, 1.0f, 0.0f, true};
+    const MoTechPlayDesc song = looped(pcm, MOTECH_AUDIO_MUSIC, 1.0f);
     CHECK(engine.play_pcm(engine.self, &song) == MOTECH_ERR_INVALID);
     for (const uint32_t kind : {MOTECH_AUDIO_SFX, MOTECH_AUDIO_VOICE}) {
-        const MoTechPlayDesc play{&pcm, kind, 1.0f, 0.0f, true};
+        const MoTechPlayDesc play = looped(pcm, kind, 1.0f);
         const int voice = engine.play_pcm(engine.self, &play);
         CHECK(voice > 0);
         const auto loud = [&] {
@@ -306,7 +378,7 @@ std::vector<int16_t> loud_mix_keeps_its_shape(uint64_t hz) {
     audio_reset();
     const MoTechAudioApi &engine = audio_plugin(nullptr);
     static const MoTechPcm pcm{wave().data(), kWavePeriod, 2, kAudioRateHz};
-    const MoTechPlayDesc play{&pcm, MOTECH_AUDIO_SFX, 1.0f, 0.0f, true};
+    const MoTechPlayDesc play = looped(pcm, MOTECH_AUDIO_SFX, 1.0f);
     CHECK(engine.play_pcm(engine.self, &play) > 0);
     uint8_t blocks[32]{0, 4};
     std::fill_n(blocks + 2, 14, uint8_t{0x77});
@@ -659,6 +731,8 @@ int main(int argc, char **argv) {
     }
     cases.run("rate_984", [] { odd_rates_play_through(984); });
     cases.run("rate_37", [] { odd_rates_play_through(37); });
+    cases.run("release", a_stopped_engine_voice_fades_out);
+    cases.run("steal", a_full_engine_mixer_steals_the_quietest_voice);
     cases.run("loud", [] {
         const std::vector<int16_t> whole = loud_mix_keeps_its_shape(5);
         CHECK(loud_mix_keeps_its_shape(37) == whole);

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** What the output backends of every platform share: the default device, the playable configs and
- *  the MoTech output stage that the finished stereo mix passes before the device.
+ *  the MoTech output stage and limiter that the finished stereo mix passes before the device.
  */
 #pragma once
 #include "sys_motech.h"
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -74,8 +73,9 @@ inline int audio_config_status(const MoTechAudioOutputConfig &config, uint32_t d
     return MOTECH_OK;
 }
 
-/** The MoTech output stage of one stream, over its 16 bit frames. Open it before the stream starts
- *  and close it after the stream stopped. */
+/** The MoTech output stage of one stream and the limiter behind it, over 16 bit frames. The
+ *  crossfeed can lift a sample past full scale, which the limiter turns down without a cut. Open it
+ *  before the stream starts and close it after the stream stopped. */
 class AudioStage {
   public:
     /** Makes a stage for a MoTechSpeakerLayout at a rate, and false when MoTech refuses it. */
@@ -83,7 +83,13 @@ class AudioStage {
         MoTechSpatialOutput *made = nullptr;
         const int status = motech_spatial_output_create(layout, rate, &made);
         output_.reset(made);
-        return status == MOTECH_OK;
+        if (status == MOTECH_OK &&
+            motech_audio_limiter_init(&limiter_, static_cast<uint32_t>(channels()), rate) ==
+                MOTECH_OK) {
+            return true;
+        }
+        close();
+        return false;
     }
     /** Frees the stage. */
     void close() {
@@ -101,13 +107,14 @@ class AudioStage {
             for (size_t i = 0; i < count * kMixChannels; ++i) {
                 mix_[i] = static_cast<float>(stereo[done * kMixChannels + i]) / kScale;
             }
+            const float *const bus = shaped_.data();
+            const MoTechAudioMix whole{
+                .buses = &bus, .bus_count = 1, .out = shaped_.data(), .frames = count};
             if (motech_spatial_output_apply(output_.get(), mix_.data(), shaped_.data(), count) <
-                0) {
+                    0 ||
+                motech_audio_limit(&limiter_, &whole, &stats_) < 0 ||
+                motech_audio_to_pcm16(shaped_.data(), out + done * wide, count * wide) < 0) {
                 return false;
-            }
-            for (size_t i = 0; i < count * wide; ++i) {
-                const auto sample = static_cast<int32_t>(std::lrintf(shaped_[i] * kScale));
-                out[done * wide + i] = static_cast<int16_t>(std::clamp(sample, kLowest, kHighest));
             }
             done += count;
         }
@@ -117,10 +124,9 @@ class AudioStage {
   private:
     /** The frames shaped at a time. */
     static constexpr size_t kBlock = 512;
-    /** Full scale of a 16 bit sample, so a mix passed on keeps every bit. */
-    static constexpr float kScale = 32768.0f;
-    static constexpr int32_t kLowest = INT16_MIN;
-    static constexpr int32_t kHighest = INT16_MAX;
+    /** Full scale of a 16 bit sample under the headroom that the limiter takes from its bus, so a
+     *  mix under the ceiling keeps every bit. */
+    static constexpr float kScale = 32768.0f * MOTECH_AUDIO_BUS_HEADROOM;
     /** Frees a MoTech stage. */
     struct Destroy {
         /** Destroys the stage and its delay. */
@@ -129,6 +135,8 @@ class AudioStage {
         }
     };
     std::unique_ptr<MoTechSpatialOutput, Destroy> output_;
+    MoTechAudioLimiter limiter_{};
+    MoTechAudioStats stats_{};
     std::array<float, kBlock * kMixChannels> mix_{};
     std::array<float, kBlock * kSurround71Channels> shaped_{};
 };

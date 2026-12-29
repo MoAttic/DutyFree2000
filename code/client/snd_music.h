@@ -140,14 +140,20 @@ inline std::vector<int16_t> to_mix_rate(std::span<const int16_t> source) {
     return out;
 }
 
-/** One decoded track, turned so that it starts at the place it was asked for. */
+/** One decoded track and the frame of its loop where it starts. */
 struct Song {
     std::vector<int16_t> samples;
     MoTechPcm pcm{};
+    size_t start = 0;
 
     /** The whole song as one loop. */
     MoTechMusicTrack track() const {
-        return {&pcm, 0, pcm.frames, true};
+        return {.pcm = &pcm,
+                .loop_start = 0,
+                .loop_end = pcm.frames,
+                .loop = true,
+                .source = nullptr,
+                .start_frame = start};
     }
 };
 
@@ -170,8 +176,7 @@ inline std::unique_ptr<Song> load_song(const SongRequest &request,
     if (frames == 0) {
         return nullptr;
     }
-    const auto first = static_cast<std::ptrdiff_t>((request.start % frames) * kChannels);
-    std::rotate(song->samples.begin(), song->samples.begin() + first, song->samples.end());
+    song->start = static_cast<size_t>(request.start % frames);
     song->pcm = {song->samples.data(), frames, kChannels, kAudioRateHz};
     return song;
 }
@@ -324,9 +329,9 @@ class Music {
             stop();
             return;
         }
-        held_ = state == kStreamPaused;
-        accepted(motech_music_hold(&transport_, held_));
-        if (held_ || !loading_) {
+        const bool held = state == kStreamPaused;
+        accepted(motech_music_hold(&transport_, held));
+        if (held || !loading_) {
             return;
         }
         if (auto loaded = loader_.take(wait)) {
@@ -348,13 +353,8 @@ class Music {
         accepted(motech_music_play(&transport_, &track, 0));
     }
 
-    /** Fades the current track out. A held one is silent already and is dropped at once. */
+    /** Fades the current track out. A held one is silent already, so it ends at once. */
     void stop() {
-        if (held_) {
-            held_ = false;
-            accepted(motech_music_init(&transport_, kAudioRateHz));
-            return;
-        }
         accepted(motech_music_stop(&transport_, 0));
     }
 
@@ -370,6 +370,5 @@ class Music {
     SongLoader loader_;
     uint64_t frames_ = 0;
     bool loading_ = false;
-    bool held_ = false;
 };
 } // namespace dfs::client
