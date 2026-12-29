@@ -242,7 +242,7 @@ void pads_and_the_mouse_reach_the_guest() {
     mouse(EventType::MouseDown, 1);
     motion(0, 0, 400, -400);
     frame();
-    CHECK(pad_held(0) == 0xc800);
+    CHECK(pad_held(0) == 0xc200);
     // The mouse turns the view to the right and up, and the right stick keeps what the pad said.
     CHECK(axes_are(0, 0, 0, 255));
     CHECK(pad_input(0).look.yaw < 0 && pad_input(0).look.pitch > 0);
@@ -258,9 +258,9 @@ void pads_and_the_mouse_reach_the_guest() {
     for (int direction : {1, -1}) {
         wheel(direction);
         frame();
-        CHECK(pad_held(0) == (direction > 0 ? 0x0500 : 0x0600));
+        CHECK(pad_held(0) == (direction > 0 ? 0x0900 : 0x0a00));
         frame();
-        CHECK(pad_held(0) == 0x0400);
+        CHECK(pad_held(0) == 0x0800);
     }
     push(EventType::Blur);
     frame();
@@ -270,14 +270,14 @@ void pads_and_the_mouse_reach_the_guest() {
     CHECK(!pad_held(0) && g_host.mouse_captured);
     mouse(EventType::MouseDown, 1);
     frame();
-    CHECK(pad_held(0) == 0x0800);
+    CHECK(pad_held(0) == 0x0200);
     mouse(EventType::MouseUp, 1);
     frame();
 }
 
 // A press and its release reach the host within one field, well under 16 ms.
 void clicks_shorter_than_a_field_reach_one_field() {
-    constexpr uint16_t kFire = 1u << 11, kAim = 1u << 10, kAction = 1u << 14, kMenu = 1u << 3;
+    constexpr uint16_t kFire = 1u << 9, kAlternate = 1u << 11, kAction = 1u << 14, kMenu = 1u << 3;
     const auto seen_once = [](uint16_t bit) {
         field();
         CHECK(pad_held(0) == bit);
@@ -297,7 +297,7 @@ void clicks_shorter_than_a_field_reach_one_field() {
     seen_once(kFire);
     click(3, 0, 0);
     poll();
-    seen_once(kAim);
+    seen_once(kAlternate);
     press(binding::Space);
     poll();
     seen_once(kAction);
