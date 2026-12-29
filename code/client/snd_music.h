@@ -305,6 +305,10 @@ class Music {
      *  the loader, else the track starts once it is there. */
     StereoLevel frame(unsigned state, const StereoLevel &gain, bool wait) {
         follow(state, wait);
+        if (!motech_music_active(&transport_)) {
+            forget_unused();
+            return {};
+        }
         const size_t before = motech_music_position(&transport_);
         std::array<int32_t, kChannels> sum{};
         accepted(motech_music_mix(&transport_, sum.data(), 1, 1.0f));
