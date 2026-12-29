@@ -9,6 +9,7 @@
 #include "ee/guest_state.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/fake_disk.h"
+#include "fakes/guest_image.h"
 #include "fakes/guest_program.h"
 #include "fakes/mapped_bytes.h"
 #include "g_r5900_interp.h"
@@ -45,8 +46,8 @@ class Room {
     uint8_t *end() {
         return bytes_.data() + bytes_.size();
     }
-    bool operator==(const Room &other) const {
-        return std::memcmp(bytes_.data(), other.bytes_.data(), bytes_.size()) == 0;
+    GuestImage image() const {
+        return image_of({bytes_.data(), bytes_.size()});
     }
 
   private:
@@ -91,11 +92,7 @@ void a_command_keeps_the_pad() {
  * budget. */
 void settle_guest_memory() {
 #if defined(__linux__)
-    const std::span<uint8_t> memories[] = {
-        {g_ram, PS2_RAM_SIZE},
-        {reinterpret_cast<uint8_t *>(gs_vram), kGsVramWords * sizeof(uint32_t)},
-        sound_spu_memory()};
-    for (const auto memory : memories) {
+    for (const auto memory : guest_memories()) {
         assert(madvise(memory.data(), memory.size(), MADV_POPULATE_WRITE) == 0);
     }
 #endif
@@ -104,14 +101,14 @@ void settle_guest_memory() {
 /** Going back and running the same commands gives the same digest. */
 void a_load_replays(uint64_t &tick) {
     settle_guest_memory();
-    Room start;
+    TableRoom tables;
     guest_watch(true);
     run_ticks(tick, 4);
     tick += 4;
     assert(k_flat());
     const U wakes = get(kWakes);
     assert(wakes > 0 && get(kMixed) != 0);
-    assert(guest_save(start) == StateResult::Ok);
+    SparseSave start(tables.now());
     const uint64_t hash = guest_hash();
     run_ticks(tick, 6);
     assert(get(kWakes) > wakes);
@@ -127,11 +124,11 @@ void a_load_replays(uint64_t &tick) {
 /** Going back and running other commands gives another digest. */
 void other_commands_after_a_load_differ(uint64_t &tick) {
     settle_guest_memory();
-    Room start;
+    TableRoom tables;
     guest_watch(true);
     run_ticks(tick, 4);
     tick += 4;
-    assert(guest_save(start) == StateResult::Ok);
+    SparseSave start(tables.now());
     run_ticks(tick, 6);
     const uint64_t ahead = guest_hash();
     assert(guest_load(start) == StateResult::Ok);
@@ -143,22 +140,25 @@ void other_commands_after_a_load_differ(uint64_t &tick) {
 /** A replay ends on the same bytes. */
 void a_replay_has_the_same_bytes(uint64_t &tick) {
     settle_guest_memory();
-    Room start, first;
+    TableRoom tables;
     run_ticks(tick, 2);
     tick += 2;
-    assert(guest_save(start) == StateResult::Ok);
+    SparseSave start(tables.now());
     run_ticks(tick, 3);
-    assert(guest_save(first) == StateResult::Ok && first != start);
+    const SparseSave first(tables.now());
+    assert(!same_image(first.image(), start.image()));
     assert(guest_load(start) == StateResult::Ok);
     run_ticks(tick, 3);
-    // The load is done, so its buffer takes the second save.
-    assert(guest_save(start) == StateResult::Ok && start == first);
+    assert(same_image(first.image(), tables.now()));
 }
 
+/** A full save has every byte of the guest, on which the cases with a sparse save rest. A buffer of
+ * a wrong size, version or length changes nothing. */
 void a_bad_state_changes_nothing() {
-    Room state;
+    Room state(0xA5);
+    TableRoom tables;
     guest_watch(true);
-    assert(guest_save(state) == StateResult::Ok);
+    assert(guest_save(state) == StateResult::Ok && same_image(state.image(), tables.now()));
     const uint64_t hash = guest_hash();
     // A save checks the size first, so the start of the same room is a buffer too small.
     const std::span<uint8_t> small(state.begin(), kGuestStateBytes - 1);
@@ -299,34 +299,38 @@ void a_save_of_changes_misses_nothing(uint64_t &tick, unsigned checked) {
     std::mt19937 random(20);
     // A save that is the first into its slot starts from a dirty one, so a byte it leaves out
     // shows.
-    Room slot(checked < kRingSlots ? 0xA5 : 0), other;
+    Room slot(checked < kRingSlots ? 0xA5 : 0);
+    TableRoom other; // no one reads the memories of the other slot
     guest_watch(true);
     for (unsigned i = 0; i <= checked; ++i) {
         ring_tick(tick, random);
-        auto &turn = i % kRingSlots == checked % kRingSlots ? slot : other;
+        const bool is_checked = i % kRingSlots == checked % kRingSlots;
+        const std::span<uint8_t> turn = is_checked ? std::span(slot) : std::span(other);
         assert(guest_save_changed(turn) == StateResult::Ok);
     }
-    // The other slot has had its turn, so it takes the full save.
-    assert(guest_save(other) == StateResult::Ok && slot == other);
+    // The other slot has had its turn, so it takes the tables of the guest.
+    assert(same_image(slot.image(), other.now()));
     guest_watch(false);
 }
+
+/** The slot of the ring that is loaded: the one of the last tick or the one of the tick before. */
+constexpr size_t kLoadedSlot = 0;
 
 /** A slot of a rotating ring that is loaded leaves the guest with the bytes it holds. */
 void a_load_of_changes_misses_nothing(uint64_t &tick) {
     std::mt19937 random(20);
-    std::array<Room, kRingSlots> slots{{Room(), Room()}};
+    Room back;
+    TableRoom other; // it is never loaded, so no one reads its memories
     guest_watch(true);
     for (unsigned i = 0; i < kRingTicks; ++i) {
         ring_tick(tick, random);
-        assert(guest_save_changed(slots[i % kRingSlots]) == StateResult::Ok);
+        const bool is_loaded = i % kRingSlots == kLoadedSlot;
+        const std::span<uint8_t> turn = is_loaded ? std::span(back) : std::span(other);
+        assert(guest_save_changed(turn) == StateResult::Ok);
     }
-    const size_t picked = random() % kRingSlots;
-    auto &back = slots[picked];
-    auto &other = slots[1 - picked];
     scribble(random, 50);
     assert(guest_load_changed(back) == StateResult::Ok);
-    // The other slot is not loaded, so it takes the full save.
-    assert(guest_save(other) == StateResult::Ok && back == other);
+    assert(same_image(back.image(), other.now()));
     guest_watch(false);
 }
 
@@ -343,7 +347,7 @@ void both_digests_agree(uint64_t &tick) {
 }
 
 /** Saves a slot and then another one a tick later, and then someone else writes the first. */
-void write_over_a_slot(uint64_t &tick, Room &slot, Room &other) {
+void write_over_a_slot(uint64_t &tick, std::span<uint8_t> slot, std::span<uint8_t> other) {
     guest_watch(true);
     assert(guest_save_changed(slot) == StateResult::Ok);
     run_ticks(tick++, 1);
@@ -353,21 +357,23 @@ void write_over_a_slot(uint64_t &tick, Room &slot, Room &other) {
 
 /** A load of a buffer that someone else wrote is refused and changes nothing. */
 void a_refused_load_changes_nothing(uint64_t &tick) {
-    Room slot, other;
+    TableRoom slot; // it is refused before anyone reads its memories
+    Room other;
     write_over_a_slot(tick, slot, other);
     assert(guest_load_changed(slot) == StateResult::WrongSize);
-    // The refused buffer takes the full save.
-    assert(guest_save(slot) == StateResult::Ok && slot == other);
+    // The refused buffer takes the tables of the guest.
+    assert(same_image(other.image(), slot.now()));
     guest_watch(false);
 }
 
 /** A save into a buffer that someone else wrote fills it whole. */
 void a_foreign_buffer_is_filled_whole(uint64_t &tick) {
-    Room slot, other;
+    Room slot;
+    TableRoom other; // no one reads its memories
     write_over_a_slot(tick, slot, other);
     assert(guest_save_changed(slot) == StateResult::Ok);
-    // The later slot has had its turn, so it takes the full save.
-    assert(guest_save(other) == StateResult::Ok && slot == other);
+    // The later slot has had its turn, so it takes the tables of the guest.
+    assert(same_image(slot.image(), other.now()));
     guest_watch(false);
 }
 
@@ -375,7 +381,8 @@ void a_foreign_buffer_is_filled_whole(uint64_t &tick) {
 constexpr U kInto = 0x900000 + 100;
 
 /** Saves two slots, reads the disc image into memory and saves the second slot again. */
-void read_the_disc_between_saves(uint64_t &tick, Room &before, Room &slot) {
+void read_the_disc_between_saves(uint64_t &tick, std::span<uint8_t> before,
+                                 std::span<uint8_t> slot) {
     const std::string content(300 * 2048, 'd');
     fake_disk().put("/disc.iso", content);
     cd_set_region("us"); // the image holds no boot file that names one
@@ -392,19 +399,21 @@ void read_the_disc_between_saves(uint64_t &tick, Room &before, Room &slot) {
 
 /** A load of the slot from before a read of the disc image takes the read back. */
 void a_load_undoes_a_disc_read(uint64_t &tick) {
-    Room before, slot;
+    Room before;
+    TableRoom slot; // no one reads its memories
     read_the_disc_between_saves(tick, before, slot);
-    assert(slot != before);
+    assert(!same_image(before.image(), slot.now()));
     assert(guest_load_changed(before) == StateResult::Ok && g_ram[kInto] == 1);
     guest_watch(false);
 }
 
 /** A read of the disc image by the system reaches watched memory and counts as a change. */
 void a_disc_read_counts(uint64_t &tick) {
-    Room before, slot;
+    TableRoom before; // no one reads its memories
+    Room slot;
     read_the_disc_between_saves(tick, before, slot);
-    // The slot from before the read has had its turn, so it takes the full save.
-    assert(guest_save(before) == StateResult::Ok && slot == before);
+    // The slot from before the read has had its turn, so it takes the tables of the guest.
+    assert(same_image(slot.image(), before.now()));
     guest_watch(false);
 }
 
@@ -434,20 +443,20 @@ void fields_replay_the_digests(uint64_t &tick) {
 
 /** Fields replayed from a save of changes end on the same bytes. */
 void fields_replay_the_bytes(uint64_t &tick) {
-    Room start, first;
+    Room start;
+    TableRoom tables;
     guest_watch(true);
     run_ticks(tick++, 1);
     assert(guest_save_changed(start) == StateResult::Ok);
     for (uint64_t i = 0; i < kFields; ++i) {
         run_ticks(tick + i, 1);
     }
-    assert(guest_save(first) == StateResult::Ok);
+    const SparseSave first(tables.now());
     assert(guest_load_changed(start) == StateResult::Ok);
     for (uint64_t i = 0; i < kFields; ++i) {
         run_ticks(tick + i, 1);
     }
-    // The load is done, so its buffer takes the second save.
-    assert(guest_save(start) == StateResult::Ok && first == start);
+    assert(same_image(first.image(), tables.now()));
     tick += kFields;
     guest_watch(false);
 }

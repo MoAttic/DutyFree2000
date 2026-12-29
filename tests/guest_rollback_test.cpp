@@ -9,6 +9,7 @@
 #include "ee/guest_parts.h"
 #include "ee/guest_state.h"
 #include "fakes/fake_diagnostics.h"
+#include "fakes/guest_image.h"
 #include "fakes/guest_program.h"
 #include "fakes/mapped_bytes.h"
 #include "fakes/ragdoll_person.h"
@@ -75,8 +76,10 @@ struct Block {
     void restore() const {
         assert(motech_state_restore(&dfs::sim::ops().state, bytes.data(), size) == MOTECH_OK);
     }
-    bool operator==(const Block &other) const {
-        return size == other.size && std::memcmp(bytes.data(), other.bytes.data(), size) == 0;
+    /** The guest in the block. It is the one part and stands behind the header, which a restore
+     *  checks. */
+    GuestImage image() const {
+        return image_of({bytes.data() + (size - kGuestStateBytes), kGuestStateBytes});
     }
 };
 
@@ -104,7 +107,8 @@ void everyone_falls(uint64_t &tick) {
 /** A restore gives back every byte that was saved. */
 void a_restore_gives_back_every_byte(uint64_t &tick) {
     guest_watch(true);
-    Block start, again;
+    Block start;
+    TableRoom tables;
     start.save();
     const auto hips = person::origin(0, offset_of(0));
     const U wakes = get(kWakes);
@@ -115,8 +119,7 @@ void a_restore_gives_back_every_byte(uint64_t &tick) {
     start.restore();
     assert(bodies::count() == kPeople && get(kWakes) == wakes);
     assert(person::origin(0, offset_of(0)) == hips);
-    again.save();
-    assert(start == again);
+    assert(same_image(start.image(), tables.now()));
     guest_watch(false);
 }
 
