@@ -8,6 +8,7 @@
 #include "fakes/soft_gpu.h"
 #include "menu_art_fake.h"
 #include "renderer/r_native.h"
+#include "renderer/r_public.h"
 #include "renderer/r_ui.h"
 #include "sys/sys_gpu.h"
 #include "sys/sys_overlay.h"
@@ -424,6 +425,47 @@ static void tabs_and_pages_look_like_the_game() {
     registry_clear();
 }
 
+// Reset to PS2 fidelity goes through on a desktop and on a native host with Skip intro on, and
+// leaves the choices of the game as they were.
+static void reset_passes_the_host_with_skip_intro_on() {
+    struct Host : AudioSettings {
+        TsOptions value;
+        bool native = false;
+        const TsOptions &effective() const override {
+            return value;
+        }
+        std::string request(const TsOptions &next) override {
+            const std::string error = unavailable_option(next, value, 0, native);
+            if (error.empty()) {
+                value = next;
+            }
+            return error;
+        }
+    };
+    for (const bool native : {false, true}) {
+        Host host;
+        host.native = native;
+        TsOptions &saved = host.value;
+        saved.skip_intro = saved.enhanced_menus = saved.cheats = saved.unlocks = 1;
+        saved.language = saved.msaa = 2;
+        saved.diag_audio_stats = 1;
+        saved.hud = 1;
+        saved.brightness = 50;
+        OptionsMenu menu(host);
+        menu.open(OptionsContext::Main);
+        menu.focus(1);
+        menu.step(OptionsKey::Confirm);
+        menu.focus(6);
+        menu.step(OptionsKey::Confirm);
+        menu.focus(1);
+        menu.step(OptionsKey::Confirm);
+        assert(!menu.boxed() && saved.hud == 0 && saved.brightness == 100);
+        assert(saved.skip_intro == 1 && saved.enhanced_menus == 1 && saved.cheats == 1);
+        assert(saved.unlocks == 1 && saved.language == 2 && saved.msaa == 2);
+        assert(saved.diag_audio_stats == 1);
+    }
+}
+
 // A letter keeps its width to height ratio on every shape of output.
 static void text_keeps_its_shape() {
     const auto ratio = [](int w, int h) {
@@ -607,6 +649,7 @@ int main(int argc, char **argv) {
     cases.run("menu_never_stretches", menu_never_stretches);
     cases.run("tabs_and_pages_look_like_the_game", tabs_and_pages_look_like_the_game);
     cases.run("cursor_is_drawn", cursor_is_drawn);
+    cases.run("reset_passes_the_host_with_skip_intro_on", reset_passes_the_host_with_skip_intro_on);
     cases.run("text_keeps_its_shape", text_keeps_its_shape);
     cases.run("overlay_carries_meshes", overlay_carries_meshes);
     cases.run("gpu_overlay_submission", gpu_overlay_submission);

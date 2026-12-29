@@ -600,22 +600,30 @@ void OptionsMenu::add_audio_rows(std::vector<Row> &rows) {
     }
 }
 
+/** True for a page of the Game, Cheats and Developer tabs, which hold no part of the console
+ *  picture. */
+static constexpr bool outlives_reset(Page page) {
+    return page >= Page::Edition;
+}
+
 /** Puts every enhanced setting back to the original console fidelity. */
 void OptionsMenu::reset_enhanced() {
     TsOptions defaults;
     defaults.render_scale = dfs::sys::kRenderScaleNativePercent;
     const auto &current = store_.effective();
-    defaults.base_version = current.base_version;
-    defaults.memory_card_1 = current.memory_card_1;
-    defaults.memory_card_2 = current.memory_card_2;
+    // A host refuses a whole request over one setting it cannot change while it runs, as Skip
+    // intro is, so the reset asks for no change of the game, the cheats or the developer switches.
+    for (const auto &field : options_fields()) {
+        if (outlives_reset(field.page)) {
+            defaults.*field.member = current.*field.member;
+        }
+    }
+    // No host applies MSAA either, so the picture never had the saved value.
+    defaults.msaa = current.msaa;
     defaults.devices = current.devices;
     defaults.plugged = current.plugged;
     defaults.automatic = current.automatic;
     defaults.bindings = current.bindings;
-    defaults.diag_developer = current.diag_developer;
-    // The bodies are a choice of the game and no part of the picture, so they stay as they are.
-    defaults.ragdoll = current.ragdoll;
-    defaults.corpse_fade = current.corpse_fade;
     change(defaults);
     if (auto error = store_.reset_audio(); !error.empty()) {
         error_ = std::move(error);
