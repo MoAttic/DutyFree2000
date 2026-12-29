@@ -203,35 +203,43 @@ class Builder {
     }
     /** The blocks of the part, or none when it draws nothing any more. */
     std::vector<Block> blocks() const {
+        std::vector<Block> out;
+        if (chunks_.empty()) {
+            return out;
+        }
         const uint32_t geometry =
             set_.record + kObPartGeometry + set_.set * static_cast<uint32_t>(sizeof(ObGeometry));
-        std::vector<Block> out(2 + part_.words.size());
-        out[0].named_at = set_.record + kObPartChunks + set_.set * kWord;
-        out[1].named_at = geometry;
-        for (size_t s = 0; s < part_.words.size(); ++s) {
-            out[s + 2].named_at = geometry + field_of(part_.mesh->streams[s].meaning);
-        }
-        uint32_t packets = 0, vertices = 0;
+        out.push_back({list(), set_.record + kObPartChunks + set_.set * kWord});
+        Block packets{{}, geometry};
         for (const Filling &chunk : chunks_) {
-            const auto strips = static_cast<uint32_t>(chunk.heads.size());
-            const auto corners = static_cast<uint32_t>(chunk.corners.size());
-            add_record(out[0].bytes,
-                       {chunk.slot, packets, strips, vertices, corners, chunk.like.format});
-            add_packets(out[1].bytes, chunk);
-            for (size_t s = 0; s < part_.words.size(); ++s) {
-                add_vertices(out[s + 2].bytes, s, chunk);
+            add_packets(packets.bytes, chunk);
+        }
+        out.push_back(std::move(packets));
+        for (size_t s = 0; s < part_.words.size(); ++s) {
+            Block stream{{}, geometry + field_of(part_.mesh->streams[s].meaning)};
+            for (const Filling &chunk : chunks_) {
+                add_vertices(stream.bytes, s, chunk);
             }
-            packets += strips;
-            vertices += static_cast<uint32_t>(rounded(corners, kGroup));
+            out.push_back(std::move(stream));
         }
-        if (chunks_.empty()) {
-            return {};
-        }
-        add_record(out[0].bytes, {kNoSlot, 0, 0, 0, 0, -1});
         return out;
     }
 
   private:
+    /** The list of the chunks. Each names its first strip and its first vertex. */
+    std::vector<uint8_t> list() const {
+        std::vector<uint8_t> out;
+        uint32_t packets = 0, vertices = 0;
+        for (const Filling &chunk : chunks_) {
+            const auto strips = static_cast<uint32_t>(chunk.heads.size());
+            const auto corners = static_cast<uint32_t>(chunk.corners.size());
+            add_record(out, {chunk.slot, packets, strips, vertices, corners, chunk.like.format});
+            packets += strips;
+            vertices += static_cast<uint32_t>(rounded(corners, kGroup));
+        }
+        add_record(out, {kNoSlot, 0, 0, 0, 0, -1});
+        return out;
+    }
     /** The words of a vertex in one stream. */
     std::span<const uint32_t> words(size_t stream, uint32_t vertex) const {
         const size_t step = words_of(part_.mesh->streams[stream].meaning);

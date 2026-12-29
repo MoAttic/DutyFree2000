@@ -46,9 +46,9 @@ std::optional<int32_t> number_of(const std::string &text) {
 
 /** The slot that a material names, or an empty text when it is none of ours. */
 std::string slot_text(const Json &material) {
-    const auto extras = material.find("extras");
-    const bool ours = extras != material.end() && extras->contains("slot");
-    return ours ? glb::text_of(*extras, "slot") : std::string();
+    const Json *const extras = glb::find(material, "extras");
+    const Json *const slot = extras == nullptr ? nullptr : glb::find(*extras, "slot");
+    return slot != nullptr && slot->is_string() ? slot->get<std::string>() : std::string();
 }
 
 /** The part of a matrix that turns normals: its cofactors, and the sign of its determinant. */

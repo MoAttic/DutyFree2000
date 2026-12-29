@@ -365,16 +365,16 @@ void put_extras(glb::File &file, glb::Json extras) {
 
 const glb::Json &extras_of(const glb::File &file, std::string_view kind) {
     const glb::Json &scene = glb::item(file, "scenes", 0);
-    const auto all = scene.find("extras");
-    if (all == scene.end() || !all->contains(kOwner)) {
+    const glb::Json *const all = glb::find(scene, "extras");
+    const glb::Json *const ours = all == nullptr ? nullptr : glb::find(*all, kOwner);
+    if (ours == nullptr) {
         throw std::runtime_error("The glb file lost the extras of its scene. Export it with its "
                                  "custom properties");
     }
-    const glb::Json &extras = (*all)[kOwner];
-    if (glb::text_of(extras, "kind") != kind) {
+    if (glb::text_of(*ours, "kind") != kind) {
         throw std::runtime_error("The glb file belongs to another kind of disc file");
     }
-    return extras;
+    return *ours;
 }
 
 } // namespace df::level

@@ -193,8 +193,8 @@ void check(const File &file) {
     if (file.json.contains("extensionsRequired") && !file.json["extensionsRequired"].empty()) {
         throw std::runtime_error("The glb file needs an extension, such as a compression");
     }
-    const auto buffers = file.json.find("buffers");
-    if (buffers == file.json.end()) {
+    const Json *const buffers = find(file.json, "buffers");
+    if (buffers == nullptr) {
         return;
     }
     const bool one = buffers->is_array() && buffers->size() == 1;
@@ -206,11 +206,17 @@ void check(const File &file) {
 }
 } // namespace
 
+const Json *find(const Json &object, const char *name) {
+    const bool held = object.is_object() && object.contains(name);
+    return held ? &object[name] : nullptr;
+}
+
 const Json &member(const Json &object, const char *name) {
-    if (!object.is_object() || !object.contains(name)) {
+    const Json *const held = find(object, name);
+    if (held == nullptr) {
         throw std::runtime_error(std::string("The glb file lacks the member ") + name);
     }
-    return object[name];
+    return *held;
 }
 
 size_t count_of(const Json &object, const char *name) {
@@ -226,8 +232,8 @@ size_t count_or(const Json &object, const char *name, size_t other) {
 }
 
 size_t node_count(const File &file) {
-    const auto nodes = file.json.find(kNodeList);
-    return nodes == file.json.end() ? 0 : nodes->size();
+    const Json *const nodes = find(file.json, kNodeList);
+    return nodes == nullptr ? 0 : nodes->size();
 }
 
 const Json &node_at(const File &file, size_t index) {

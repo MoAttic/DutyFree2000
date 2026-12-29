@@ -66,6 +66,8 @@ std::span<const uint8_t> view(const File &file, size_t index);
 
 /** The object of a list. Throws std::runtime_error when the list has no such number. */
 const Json &item(const File &file, const char *list, size_t index);
+/** A member, or null when the object lacks it. */
+const Json *find(const Json &object, const char *name);
 /** A member that must be there. */
 const Json &member(const Json &object, const char *name);
 /** A member that must be there and be a whole number of at least 0. */
