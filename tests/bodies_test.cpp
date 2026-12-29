@@ -1222,12 +1222,13 @@ void the_corpse_delay_is_ten_minutes_by_default() {
 
 /** With nothing set the corpse lies ten minutes of ticks and then fades as on the console. */
 void a_corpse_lies_ten_minutes_by_default() {
-    // It falls on the clock of the game and lies on a slow one, so ten minutes are few ticks.
-    constexpr MoTechTickRate kSlow = {1, MOTECH_NS_PER_SECOND};
+    // It falls on a fast clock and lies on a slow one, so ten minutes are few ticks. Both take
+    // collision steps of a 60th of a second, as a saved world asks of the one that loads it.
+    constexpr MoTechTickRate kFast = {60, MOTECH_NS_PER_SECOND}, kSlow = {1, MOTECH_NS_PER_SECOND};
     constexpr int kTenMinutes = 600;
     lay_out();
     free_every_slot();
-    bodies::start(kRate);
+    bodies::start(kFast);
     die_into_corpse(0);
     const auto lies = save();
     bodies::stop();
