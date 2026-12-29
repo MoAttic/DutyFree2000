@@ -223,13 +223,6 @@ struct AudioStats {
     bool host_open = false;
 };
 
-/**
- * Decodes one 16 byte PS2 SPU2 ADPCM block into 28 signed 16 bit samples and returns the block's
- * flag byte.
- */
-uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &hist1,
-                                 int32_t &hist2);
-
 /** Clears the voices, the stream, the counters and the ring but keeps the host device open. */
 void audio_reset();
 /** Closes the host device and finishes the dump file. */

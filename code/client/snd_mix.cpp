@@ -52,15 +52,10 @@ constexpr size_t kSecondsPerMinute = 60;
 constexpr size_t kMaxTickFrames = size_t{kAudioRateHz} * kSecondsPerMinute;
 constexpr uint32_t kStatsTickInterval = 300u;
 constexpr size_t kBytesPerFrame = 4;
-constexpr int32_t kSampleMax = 32767;
-constexpr int32_t kSampleMin = -32768;
 constexpr uint32_t kHalfWordMask = 0xffffu;
 constexpr unsigned kHalfWordBits = 16;
 constexpr size_t kWavWordBytes = 4;
 constexpr size_t kWavTagBytes = 8;
-constexpr uint8_t kNibbleMask = 0x0fu;
-constexpr unsigned kNibbleBits = 4;
-constexpr unsigned kNibbleSignBit = 8u;
 
 /** Passes the result of a MoTech audio call on, and throws when it is a refusal. */
 int accepted(int status) {
@@ -611,46 +606,6 @@ void set_device(bool open) {
     a.device = open;
 }
 } // namespace
-
-uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int32_t &hist1,
-                                 int32_t &hist2) {
-    static constexpr std::array<int32_t, 5> kF0 = {0, 60, 115, 98, 122};
-    static constexpr std::array<int32_t, 5> kF1 = {0, 0, -52, -55, -60};
-    constexpr uint8_t max_shift = 12u;
-    constexpr uint8_t default_shift = 9u;
-    constexpr size_t header_bytes = 2u;
-    constexpr unsigned data_bytes = 14u;
-    constexpr int32_t nibble_range = 16;
-    constexpr unsigned pred_shift = 6u;
-    uint8_t shift = blk[0] & kNibbleMask;
-    uint8_t filter = (blk[0] >> kNibbleBits) & kNibbleMask;
-    if (shift > max_shift) {
-        shift = default_shift;
-    }
-    if (filter >= kF0.size()) {
-        filter = 0u;
-    }
-    const int32_t f0 = kF0[filter];
-    const int32_t f1 = kF1[filter];
-    const int32_t scale = 1 << (max_shift - shift);
-    for (unsigned i = 0; i < data_bytes; ++i) {
-        const uint8_t byte = blk[header_bytes + i];
-        const std::array<uint8_t, 2> nibs = {
-            static_cast<uint8_t>(byte & kNibbleMask),
-            static_cast<uint8_t>((byte >> kNibbleBits) & kNibbleMask)};
-        for (unsigned k = 0; k < 2u; ++k) {
-            const int32_t raw = (nibs[k] & kNibbleSignBit) != 0u
-                                    ? (static_cast<int32_t>(nibs[k]) - nibble_range)
-                                    : static_cast<int32_t>(nibs[k]);
-            const int32_t pred = (hist1 * f0 + hist2 * f1) >> pred_shift;
-            const int32_t sample = std::clamp(raw * scale + pred, kSampleMin, kSampleMax);
-            hist2 = hist1;
-            hist1 = sample;
-            out[i * 2u + k] = static_cast<int16_t>(sample);
-        }
-    }
-    return blk[1];
-}
 
 void audio_declare_cvars(MoTechCvarRegistry *cvars) {
     for (const char *name : kAudioCvars) {

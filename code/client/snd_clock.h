@@ -4,6 +4,7 @@
 // the tick clock never drift, whatever the host device clock does. The cursor of one SPU2 voice is
 // here too, since the tick side and the audio thread move it by the same rules.
 #pragma once
+#include "client/snd_adpcm.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -11,10 +12,6 @@
 namespace dfs::client {
 /** The buses of the final sum: the SPU2 voices, the music and the sounds of the engine. */
 inline constexpr size_t kBusCount = 3;
-/** The source samples one 16 byte SPU2 ADPCM block decodes to. */
-inline constexpr uint8_t kAdpcmSamples = 28;
-/** The bytes of one SPU2 ADPCM block. */
-inline constexpr uint32_t kAdpcmBlockBytes = 16;
 /** Keeps an SPU RAM address inside the memory and on a block boundary. */
 inline constexpr uint32_t kSpuAddrMask = 0x1ffff0u;
 /** The pitch that plays one source sample per output frame. */
