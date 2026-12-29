@@ -212,6 +212,37 @@ std::map<std::string, std::string> parse_release_options(const std::vector<std::
     return options;
 }
 
+/** Prints each name after a title on a line of its own. */
+void print_names(const char *title, const std::vector<std::string> &names) {
+    for (const std::string &name : names) {
+        std::cout << title << name << "\n";
+    }
+}
+
+/** Extracts a disc into an empty folder, then converts each file of its packs to the open form and
+ *  back. Prints what has no open form, was refused or came back different. Returns the exit code.
+ */
+int cmd_open_check(const std::vector<std::string> &args) {
+    if (args.size() != 2) {
+        std::cerr << "usage: df_tool open-check <disc> <empty_dir>\n";
+        return kExitUsage;
+    }
+    const fs::path root = args[1];
+    if (!fs::is_directory(root) || !fs::is_empty(root)) {
+        throw std::runtime_error("The folder is missing or not empty");
+    }
+    std::cout << installer::extract(args[0], root, {}, {}) << "\n";
+    const df::level::OpenReport report = df::level::check_open_files(root);
+    print_names("no open form: ", report.closed);
+    print_names("refused: ", report.refused);
+    print_names("different: ", report.differing);
+    std::cout << "converted " << report.converted << "\n";
+    std::cout << "different " << report.differing.size() << "\n";
+    std::cout << "refused " << report.refused.size() << "\n";
+    std::cout << "no open form " << report.closed.size() << "\n";
+    return report.differing.empty() && report.refused.empty() ? 0 : kExitFailure;
+}
+
 /** The value of a release flag, or empty text when the flag is absent. */
 std::string release_option(const std::map<std::string, std::string> &options, const char *flag) {
     auto it = options.find(flag);
