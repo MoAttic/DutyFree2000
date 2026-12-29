@@ -146,6 +146,26 @@ void the_game_picture_writes_in_the_font_of_the_disc_in_green() {
     CHECK(refused);
 }
 
+void a_space_is_never_drawn() {
+    MoTechExtractScreen screen = screen_with_the_disc();
+    const MoTechExtractSummary summary{1, 1, 0};
+    CHECK(motech_extract_screen_complete(&screen, &summary) == MOTECH_OK);
+    // Only the space has ink, and the H that the size of a line is taken from, which no line holds.
+    GameFont font = block_font();
+    for (size_t at = 1; at < font.letters.letters.size(); ++at) {
+        if (at != 'H' - ' ') {
+            font.letters.letters[at].height = 0;
+        }
+    }
+    const Canvas canvas = drawn(screen, &font);
+    const MoTechExtractFrame frame = frame_of(screen);
+    const MoTechExtractLine &prompt = frame.lines[frame.line_count - 1];
+    for (int dx = -60; dx <= 60; ++dx) {
+        CHECK(pixel(canvas, prompt.x + static_cast<float>(dx), prompt.baseline_y - 2) ==
+              0xff000000u);
+    }
+}
+
 void only_the_press_of_a_button_counts() {
     SDL_Event event{};
     event.type = SDL_EVENT_KEY_DOWN;
@@ -203,7 +223,7 @@ struct FakeProgram {
                 },
                 [](uint32_t address) {
                     CHECK(address == kName);
-                    return std::string("sfx/sweep.vag");
+                    return std::string("host0:sfx/sweep.vag");
                 }};
     }
 };
@@ -249,6 +269,7 @@ int main() {
     every_report_writes_a_plain_line_under_the_bar();
     the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_in_the_corner();
     the_game_picture_writes_in_the_font_of_the_disc_in_green();
+    a_space_is_never_drawn();
     only_the_press_of_a_button_counts();
     a_press_on_the_finished_screen_plays_the_sweep_once_and_dismisses();
     the_font_and_the_sweep_are_read_from_the_disc();

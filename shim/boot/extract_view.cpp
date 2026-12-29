@@ -241,6 +241,10 @@ void write_game(Canvas &canvas, const GameFont &font, const MoTechExtractLine &l
     // The baseline of the font is the foot of its capital H.
     const int foot = capital.down + capital.height;
     walk(font.letters, text, [&](const df::level::LetterRecord &letter, int at) {
+        // The first letter is the space. Its place in the texture is not blank and is never drawn.
+        if (&letter == font.letters.letters.data()) {
+            return;
+        }
         const MoTechRect box{left + static_cast<float>(at) * across,
                              line.baseline_y - static_cast<float>(foot - letter.down) * down,
                              static_cast<float>(letter.width) * across,
