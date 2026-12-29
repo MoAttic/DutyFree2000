@@ -65,10 +65,10 @@ function(df_shared_source_test)
   endfunction()
 
   set_property(GLOBAL PROPERTY FAKE_FOLDERS "")
-  set(ENV{SHARED_SOURCES} "")
+  set(ENV{FETCHCONTENT_BASE_DIR} "")
   df_fake_source_resolves("no folder is named" "" "" "" GIT_REPOSITORY "${url}" GIT_TAG "${pin}")
 
-  set(ENV{SHARED_SOURCES} "/nowhere/shared")
+  set(ENV{FETCHCONTENT_BASE_DIR} "/nowhere/shared")
   df_fake_source_resolves("a tag can move" "" "" "" GIT_REPOSITORY "${url}" GIT_TAG v1.0)
   df_fake_source_resolves("a short commit is no pin" "" "" "" GIT_REPOSITORY "${url}" GIT_TAG 0123abc)
   df_fake_source_resolves("a repository on this machine" "" "" "" GIT_REPOSITORY "/origin" GIT_TAG "${pin}")
@@ -91,6 +91,6 @@ function(df_shared_source_test)
 endfunction()
 
 # The environment belongs to the whole configure, so it is put back.
-set(_df_shared_sources "$ENV{SHARED_SOURCES}")
+set(_df_shared_sources "$ENV{FETCHCONTENT_BASE_DIR}")
 df_shared_source_test()
-set(ENV{SHARED_SOURCES} "${_df_shared_sources}")
+set(ENV{FETCHCONTENT_BASE_DIR} "${_df_shared_sources}")

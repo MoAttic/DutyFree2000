@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # df_shared_source(<out> <host> <name> [FetchContent_Declare options...]): a source pinned by commit, taken from the
-# folder the environment variable SHARED_SOURCES names. It lies there once as <name>-<commit>, for every build tree of
+# folder the environment variable FETCHCONTENT_BASE_DIR names. It lies there once as <name>-<commit>, for every build tree of
 # the machine, and is only read. The first configure that needs it fetches that one commit without its history. <out>
 # is the folder of the source, or empty when the variable is not set, the pin is no full commit or the repository is
 # not on https. FetchContent then fetches into the build tree as usual.
@@ -49,11 +49,11 @@ function(df_shared_source out host name)
   cmake_parse_arguments(PARSE_ARGV 3 pin "" "GIT_REPOSITORY;GIT_TAG" "")
   set(${out} "" PARENT_SCOPE)
   string(LENGTH "${pin_GIT_TAG}" length)
-  if("$ENV{SHARED_SOURCES}" STREQUAL "" OR NOT pin_GIT_REPOSITORY MATCHES "^https://"
+  if("$ENV{FETCHCONTENT_BASE_DIR}" STREQUAL "" OR NOT pin_GIT_REPOSITORY MATCHES "^https://"
      OR NOT length EQUAL 40 OR NOT pin_GIT_TAG MATCHES "^[0-9a-f]+$")
     return()
   endif()
-  file(TO_CMAKE_PATH "$ENV{SHARED_SOURCES}" shared)
+  file(TO_CMAKE_PATH "$ENV{FETCHCONTENT_BASE_DIR}" shared)
   set(source "${shared}/${name}-${pin_GIT_TAG}")
   cmake_language(CALL ${host}_has present "${source}")
   if(NOT present)

@@ -4,7 +4,7 @@
 # another, so every declaration, MoTech's too, gets its build folder inside its own tree. This stands
 # in front of CMake's module on CMAKE_MODULE_PATH: that module redefines its functions at every
 # include, so the override is laid again each time.
-# A source pinned by commit comes from the folder SHARED_SOURCES names, when a machine has one.
+# A source pinned by commit comes from the folder the environment's FETCHCONTENT_BASE_DIR names, when a machine has one.
 include("${CMAKE_ROOT}/Modules/FetchContent.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../shared_source.cmake")
 function(FetchContent_Declare name)
