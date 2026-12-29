@@ -201,6 +201,38 @@ inline void turn_view(const float (&rotation)[kLateCells], float *view) {
     }
 }
 
+/** Moves a view projection built on one view over to another: out = to_view * inverse(from_view) *
+ *  view_projection, all row major for row vectors. Both views MUST be rigid, a rotation and a
+ *  translation, as view_from_pose writes them. A draw recorded with the view of its tick is drawn
+ *  with a later view by this. out MUST NOT overlap an input. */
+inline void carry_view_projection(const float *view_projection, const float *from_view,
+                                  const float *to_view, float *out) {
+    float step[kMatrixFloats] = {}; // to_view * inverse(from_view)
+    for (int row = 0; row < kMatrixSide; ++row) {
+        const float *to = to_view + static_cast<std::ptrdiff_t>(row) * kMatrixSide;
+        const float origin = row == kPositionComponents ? 1.0f : 0.0f;
+        for (int col = 0; col < kPositionComponents; ++col) {
+            float sum = 0.0f;
+            for (int k = 0; k < kPositionComponents; ++k) {
+                // The inverse of a rigid view turns by the transpose and first takes away the move.
+                sum += (to[k] - origin * from_view[kTranslationOffset + k]) *
+                       from_view[col * kMatrixSide + k];
+            }
+            step[row * kMatrixSide + col] = sum;
+        }
+        step[row * kMatrixSide + kPositionComponents] = origin;
+    }
+    for (int row = 0; row < kMatrixSide; ++row) {
+        for (int col = 0; col < kMatrixSide; ++col) {
+            float sum = 0.0f;
+            for (int k = 0; k < kMatrixSide; ++k) {
+                sum += step[row * kMatrixSide + k] * view_projection[k * kMatrixSide + col];
+            }
+            out[row * kMatrixSide + col] = sum;
+        }
+    }
+}
+
 /** The live camera. The guest thread captures each look at as it runs and commits the last one at
  *  the end of every guest tick, so the track always holds the previous and current tick.
  *  Presentation reads the blend at the tick alpha. A commit with no new capture since the last one

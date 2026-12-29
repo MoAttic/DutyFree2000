@@ -283,7 +283,33 @@ static void odd_tick_rates() {
     }
 }
 
+// A view projection carried from the view of a tick to a later view puts every point where building
+// it on the later view would have.
+static void carried_view_projection() {
+    // Row vectors: a perspective with clip w taken from the camera z, which looks back.
+    const float projection[16] = {1.2f, 0, 0, 0, 0, 1.6f, 0, 0, 0, 0, -1.0f, -1, 0, 0, -2.0f, 0};
+    auto product = [](const float *a, const float *b, float *out) {
+        for (int row = 0; row < 4; ++row)
+            for (int col = 0; col < 4; ++col)
+                out[row * 4 + col] = a[row * 4] * b[col] + a[row * 4 + 1] * b[4 + col] +
+                                     a[row * 4 + 2] * b[8 + col] + a[row * 4 + 3] * b[12 + col];
+    };
+    float tick[16], later[16], tick_full[16], later_full[16], carried[16];
+    view_from_pose(pose(3, -2, 7, 0.4f), tick);
+    view_from_pose(pose(3.5f, -2, 6, 1.1f), later);
+    product(tick, projection, tick_full);
+    product(later, projection, later_full);
+    carry_view_projection(tick_full, tick, later, carried);
+    for (int i = 0; i < 16; ++i)
+        assert(near(carried[i], later_full[i], 1e-4f));
+    // The same view changes nothing.
+    carry_view_projection(tick_full, tick, tick, carried);
+    for (int i = 0; i < 16; ++i)
+        assert(near(carried[i], tick_full[i], 1e-4f));
+}
+
 static int test_main() {
+    carried_view_projection();
     live_camera_track();
     odd_tick_rates();
     alpha();
