@@ -37,6 +37,9 @@ constexpr float kLeastHeight = 0.2f;
 /** A sun explains this share of the vertex colors outdoors or more, and is this bright or more. */
 constexpr double kLeastShare = 0.2;
 constexpr float kLeastStrength = 0.25f;
+/** This share of the sunlit corners asks for less light than the sun has, being painted darker.
+ * With it, 1935 Tomb is as bright as in Authentic. */
+constexpr double kCleanShare = 0.7;
 /** With a smaller spread of how the corners face the sun, nothing tells it from ambient light. */
 constexpr double kLeastSpread = 1e-3;
 /** A direction with a longer part than this upward needs another axis beside it. */
@@ -263,12 +266,32 @@ std::optional<MoTechVec3> shaded_color(const std::vector<Sample> &samples, const
     return dark.area > 0 ? std::optional(dark.mean()) : std::nullopt;
 }
 
-/** The color that a sun must have for the sunlit surfaces of the level to be as bright as they are
- *  over the light in its shadow. Each corner counts by its area, since the wide ground makes most
- * of a picture. */
+/** The light that one sunlit corner asks of the sun, and how squarely it faces it. */
+struct Wish {
+    float light, facing;
+};
+
+/** The light that a share of the wishes stays below, each counted by its facing. */
+float clean_light(std::vector<Wish> &wishes, double all) {
+    std::sort(wishes.begin(), wishes.end(),
+              [](const Wish &a, const Wish &b) { return a.light < b.light; });
+    double sum = 0;
+    for (const Wish &wish : wishes) {
+        sum += double{wish.facing};
+        if (sum >= all * kCleanShare) {
+            return std::max(wish.light, 0.0f);
+        }
+    }
+    return 0.0f;
+}
+
+/** The color that a sun must have for the sunlit corners of the level to be as bright as they are
+ *  over the light in its shadow. Authentic's artists painted dirt and dusk over many of them, which
+ *  only darkens them, so the sun is read from the cleaner ones and not from their mean. */
 MoTechVec3 sunlit_color(const Scene &scene, const Shade &shade, const MoTechLight &sun,
                         const MoTechVec3 &shaded) {
-    Mean lit;
+    std::array<std::vector<Wish>, kColorChannels> wishes;
+    double all = 0;
     for (const Surface &surface : scene.surfaces) {
         for (size_t i = 0; is_solid(surface) && i < surface.indices.size(); ++i) {
             const uint32_t v = surface.indices[i];
@@ -277,18 +300,21 @@ MoTechVec3 sunlit_color(const Scene &scene, const Shade &shade, const MoTechLigh
             if (ahead <= 0.0f) {
                 continue;
             }
-            const size_t first = i - i % kCorners;
-            const MoTechVec3 at = inside_corner(vertex.position, middle_of(surface, first));
+            const MoTechVec3 at =
+                inside_corner(vertex.position, middle_of(surface, i - i % kCorners));
             const float facing = ahead * shade.sun_share(sun, at, vertex.normal);
-            const double weight = area_of(surface, first) * double{facing};
+            if (facing <= 0.0f) {
+                continue;
+            }
             MoTechVec3 over = surface.colors[v];
             take(over, shaded, 1.0f);
-            lit.add(over, weight);
-            // The sum of the squares of facing divides at the end, as least squares has it.
-            lit.area += weight * (double{facing} - 1.0);
+            wishes[0].push_back({over.x / facing, facing});
+            wishes[1].push_back({over.y / facing, facing});
+            wishes[2].push_back({over.z / facing, facing});
+            all += double{facing};
         }
     }
-    return lit.area > 0 ? lit.mean() : MoTechVec3{};
+    return {clean_light(wishes[0], all), clean_light(wishes[1], all), clean_light(wishes[2], all)};
 }
 
 /** The sun that Authentic was lit with, found by trying the sky and then closing in. Nothing for a

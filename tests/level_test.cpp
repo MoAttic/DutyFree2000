@@ -423,6 +423,19 @@ void a_sun_comes_from_the_vertex_colors() {
     assert(found.color.x == 1.0f && std::fabs(found.color.z - 0.5f) < 0.05f);
     assert(std::fabs(scene.ambient[0].color.x - 0.5f) < 0.1f);
 
+    // Dusk painted over a third of the paving leaves the sun as bright as the clean paving shows
+    // it.
+    Scene dusky = yard();
+    paint(dusky, sun);
+    for (size_t s = 0; s < 64; s += 3) {
+        for (MoTechVec3 &color : dusky.surfaces[s].colors) {
+            color = {0.5f + (color.x - 0.5f) * 0.4f, 0.5f + (color.y - 0.5f) * 0.4f,
+                     0.5f + (color.z - 0.5f) * 0.4f};
+        }
+    }
+    df::level::derive_light(dusky);
+    assert(dusky.lights.size() == 1 && dusky.lights[0].light.intensity > 0.9f);
+
     // The same colors under a roof show no sun, and neither do even colors in the open.
     Scene roofed = yard();
     paint(roofed, sun);
