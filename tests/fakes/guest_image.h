@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Exact comparisons of whole guests without a second buffer of forty six megabytes for each. A full
-// buffer costs a test a fifth of its CPU budget, most of it for the pages alone.
+// Exact comparisons of whole guests without a second buffer of forty six megabytes for each.
 #pragma once
 #include "client/snd_public.h"
 #include "ee/guest_state.h"
@@ -26,6 +25,17 @@ inline std::array<std::span<uint8_t>, 3> guest_memories() {
     return {{{g_ram, PS2_RAM_SIZE},
              {reinterpret_cast<uint8_t *>(gs_vram), kGsVramWords * sizeof(uint32_t)},
              sound_spu_memory()}};
+}
+
+/** Maps the pages the guest never wrote, which read as zeros, in one call for each memory. Else the
+ * first save or digest faults on each of them. */
+inline void map_guest_memories() {
+#if defined(__linux__)
+    for (const auto memory : guest_memories()) {
+        // A kernel that cannot do it maps them on use.
+        (void)madvise(memory.data(), memory.size(), MADV_POPULATE_READ);
+    }
+#endif
 }
 
 /** Every byte of a guest as a save holds it: its tables and then its memories. */
@@ -69,9 +79,9 @@ class TableRoom {
         bytes_ = static_cast<uint8_t *>(whole);
         const int window = memfd_create("window", MFD_CLOEXEC);
         assert(window >= 0 && ftruncate(window, off_t{kWindow}) == 0);
-        lay(0, kGuestTableBytes, MAP_PRIVATE | MAP_ANONYMOUS, -1);
+        lay(0, kGuestTableBytes, MAP_PRIVATE | MAP_ANONYMOUS, -1); // its zeros take no pages
         for (size_t at = kGuestTableBytes; at < kGuestStateBytes; at += kWindow) {
-            lay(at, kWindow, MAP_SHARED, window);
+            lay(at, kWindow, MAP_SHARED | MAP_POPULATE, window);
         }
         close(window);
 #endif
@@ -101,76 +111,12 @@ class TableRoom {
 
   private:
 #if defined(__linux__)
-    /** Lays pages over a part of the room, all mapped in the one call. */
+    /** Lays pages over a part of the room. */
     void lay(size_t at, size_t size, int kind, int file) {
-        void *const laid = mmap(bytes_ + at, size, PROT_READ | PROT_WRITE,
-                                kind | MAP_FIXED | MAP_POPULATE, file, 0);
+        void *const laid =
+            mmap(bytes_ + at, size, PROT_READ | PROT_WRITE, kind | MAP_FIXED, file, 0);
         assert(laid == bytes_ + at);
     }
-    uint8_t *bytes_ = nullptr;
-#else
-    std::vector<uint8_t> whole_ = std::vector<uint8_t>(kGuestStateBytes);
-    uint8_t *bytes_ = whole_.data();
-#endif
-};
-
-/** The bytes of an image are looked at by page, since most pages of a guest hold only zeros. */
-inline constexpr size_t kImagePage = 4096;
-
-/** Tells whether a page holds only zeros. */
-inline bool is_blank(std::span<const uint8_t> page) {
-    static constexpr std::array<uint8_t, kImagePage> kBlank{};
-    return std::memcmp(page.data(), kBlank.data(), page.size()) == 0;
-}
-
-/**
- * A buffer with exactly the bytes of a full save, written from the image of the guest. The pages of
- * zeros are only read, and Linux gives those no memory. A load takes it like the buffer of a save.
- */
-class SparseSave {
-  public:
-    explicit SparseSave(const GuestImage &image) {
-#if defined(__linux__)
-        void *pages = mmap(nullptr, kGuestStateBytes, PROT_READ | PROT_WRITE,
-                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-        assert(pages != MAP_FAILED);
-        bytes_ = static_cast<uint8_t *>(pages);
-#endif
-        uint8_t *to = bytes_;
-        for (const auto &part : image) {
-            assert(part.size() % kImagePage == 0);
-            for (size_t at = 0; at < part.size(); at += kImagePage) {
-                if (const auto page = part.subspan(at, kImagePage); !is_blank(page)) {
-                    std::memcpy(to + at, page.data(), page.size());
-                }
-            }
-            to += part.size();
-        }
-        assert(to == end());
-#if defined(__linux__)
-        // Reading maps the blank pages in one call. A kernel that cannot do it maps them on use.
-        (void)madvise(bytes_, kGuestStateBytes, MADV_POPULATE_READ);
-#endif
-    }
-    SparseSave(const SparseSave &) = delete;
-    SparseSave &operator=(const SparseSave &) = delete;
-    ~SparseSave() {
-#if defined(__linux__)
-        munmap(bytes_, kGuestStateBytes);
-#endif
-    }
-    uint8_t *begin() {
-        return bytes_;
-    }
-    uint8_t *end() {
-        return bytes_ + kGuestStateBytes;
-    }
-    GuestImage image() const {
-        return image_of({bytes_, kGuestStateBytes});
-    }
-
-  private:
-#if defined(__linux__)
     uint8_t *bytes_ = nullptr;
 #else
     std::vector<uint8_t> whole_ = std::vector<uint8_t>(kGuestStateBytes);

@@ -2,6 +2,7 @@
 // The byte walk of the guest state and its header.
 #include "sys_state.h"
 #include <algorithm>
+#include <array>
 #include <cstring>
 
 namespace dfs::guest {
@@ -13,6 +14,12 @@ constexpr uint64_t kByteMask = 0xFF;
 
 /** The unit that the used bytes of a save are rounded up to. */
 constexpr size_t kUsedUnit = 64;
+
+/** Tells whether a unit or a part of one holds only zeros. */
+bool is_blank(std::span<const uint8_t> unit) {
+    static constexpr std::array<uint8_t, kBlankUnit> kZeros{};
+    return std::memcmp(unit.data(), kZeros.data(), unit.size()) == 0;
+}
 
 /** What stands in front of the parts. */
 struct Header {
@@ -29,6 +36,27 @@ void walk_header(StateIo &io, Header &header) {
 /** The bytes the header takes. */
 constexpr size_t kHeaderBytes = sizeof(Header::version) + sizeof(Header::used);
 } // namespace
+
+void clear_used(std::span<uint8_t> bytes) {
+    for (size_t at = 0; at < bytes.size(); at += kBlankUnit) {
+        const auto unit = bytes.subspan(at, std::min(kBlankUnit, bytes.size() - at));
+        if (!is_blank(unit)) {
+            std::memset(unit.data(), 0, unit.size());
+        }
+    }
+}
+
+void copy_used(std::span<uint8_t> to, std::span<const uint8_t> from) {
+    for (size_t at = 0; at < to.size(); at += kBlankUnit) {
+        const auto unit = to.subspan(at, std::min(kBlankUnit, to.size() - at));
+        const auto source = from.subspan(at, unit.size());
+        if (is_blank(source)) {
+            clear_used(unit);
+        } else {
+            std::memcpy(unit.data(), source.data(), unit.size());
+        }
+    }
+}
 
 std::span<uint8_t> StateIo::take(size_t count) {
     if (!ok_ || count > buffer_.size() - at_) {
@@ -99,8 +127,7 @@ StateResult save_parts(std::span<const StatePart> parts, std::span<uint8_t> buff
     const size_t end = kHeaderBytes + io.used();
     const size_t zeroed = *used == 0 ? buffer.size() : std::min(*used, buffer.size());
     if (zeroed > end) {
-        const auto rest = buffer.subspan(end, zeroed - end);
-        std::fill(rest.begin(), rest.end(), uint8_t{0});
+        clear_used(buffer.subspan(end, zeroed - end));
     }
     // Whole units, so that a digest of the used bytes reads all of them.
     *used = std::min((end + kUsedUnit - 1) / kUsedUnit * kUsedUnit, buffer.size());

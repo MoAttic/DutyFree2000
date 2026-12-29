@@ -107,6 +107,14 @@ class StateIo {
 /** One part of the state: a walk over the fields that its owner keeps. */
 using StatePart = void (*)(StateIo &);
 
+/** The bytes the two calls below look at together, a page of most hosts. */
+inline constexpr size_t kBlankUnit = 4096;
+/** Copies as many bytes as the target has. A unit of zeros is not written where the target holds
+ *  zeros already, so what the guest never used costs a buffer no memory and no page fault. */
+void copy_used(std::span<uint8_t> to, std::span<const uint8_t> from);
+/** Zeroes the bytes and, like the copy, writes no unit that is zero already. */
+void clear_used(std::span<uint8_t> bytes);
+
 /** Writes the header and every part, and zeroes the bytes behind the last one, so equal guests give
  *  equal buffers. The last argument gives how many bytes an older save used, behind which the
  * buffer is zero already, or zero when nothing is known. It takes the bytes this save used. */

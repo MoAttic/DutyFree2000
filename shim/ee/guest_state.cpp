@@ -234,7 +234,7 @@ void remember(std::span<const uint8_t> bytes, size_t used) {
 void restore(const Bank &bank, std::span<const uint8_t> bytes, size_t from, size_t count) {
     const auto live = bank.live.subspan(from, count);
     dfs::sys::watch_touch(live);
-    std::memcpy(live.data(), bytes.data() + bank.offset + from, count);
+    dfs::guest::copy_used(live, bytes.subspan(bank.offset + from, count));
     if (reinterpret_cast<uint8_t *>(gs_vram) == bank.live.data()) {
         gs_vram_replaced(from, count);
     }
@@ -254,7 +254,7 @@ StateResult guest_save(std::span<uint8_t> bytes) {
         return result;
     }
     for (const Bank &bank : banks()) {
-        std::memcpy(bytes.data() + bank.offset, bank.live.data(), bank.live.size());
+        dfs::guest::copy_used(bytes.subspan(bank.offset, bank.live.size()), bank.live);
     }
     return StateResult::Ok;
 }
@@ -309,8 +309,9 @@ StateResult guest_save_changed(std::span<uint8_t> bytes) {
     for (size_t i = 0; i < now.size(); ++i) {
         changed_runs(g_watch.traces[i], since, [&](size_t first, size_t count) {
             const size_t from = first * kWatchBlockBytes;
-            std::memcpy(bytes.data() + now[i].offset + from, now[i].live.data() + from,
-                        count * kWatchBlockBytes);
+            const size_t size = count * kWatchBlockBytes;
+            dfs::guest::copy_used(bytes.subspan(now[i].offset + from, size),
+                                  now[i].live.subspan(from, size));
         });
     }
     remember(bytes, used);

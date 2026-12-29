@@ -183,6 +183,7 @@ int main(int argc, char **argv) {
         (void)game->boot(ram.data(), kBase, [&] {
             open_port(0, 0, kPadBuffer);
             open_port(1, 0, kSecondPad);
+            map_guest_memories();
             cases.run("bytes", [] { in_a_fallen_match(a_restore_gives_back_every_byte); });
             cases.run("replay", [] { in_a_fallen_match(a_replay_ends_the_same); });
             cases.run("heap", [] { in_a_fallen_match(a_heap_runs_a_correction, kHeap); });

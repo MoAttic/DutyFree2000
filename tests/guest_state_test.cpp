@@ -23,7 +23,6 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
-#include <cstring>
 #include <random>
 #include <string>
 #include <vector>
@@ -35,11 +34,7 @@ namespace {
 /** Room for a whole guest state, filled with one byte. */
 class Room {
   public:
-    explicit Room(uint8_t fill = 0) {
-        if (fill != 0) {
-            std::memset(bytes_.data(), fill, bytes_.size());
-        }
-    }
+    explicit Room(uint8_t fill = 0) : bytes_(kGuestStateBytes, fill) {}
     uint8_t *begin() {
         return bytes_.data();
     }
@@ -51,7 +46,7 @@ class Room {
     }
 
   private:
-    MappedBytes bytes_{kGuestStateBytes};
+    MappedBytes bytes_;
 };
 
 /** The command of a player in a tick, different for each of both. */
@@ -87,28 +82,41 @@ void a_command_keeps_the_pad() {
     }
 }
 
-/** Gives every guest memory its own pages before anything reads it. A running game has them, and a
- * full load over pages that were only read faults on each one, which costs a third of the CPU
- * budget. */
-void settle_guest_memory() {
-#if defined(__linux__)
-    for (const auto memory : guest_memories()) {
-        assert(madvise(memory.data(), memory.size(), MADV_POPULATE_WRITE) == 0);
-    }
-#endif
+/** Saves the whole guest. */
+void save(Room &room) {
+    assert(guest_save(room) == StateResult::Ok);
+}
+
+/** A copy gives the bytes of its source and writes nothing where both sides are zero. */
+void a_copy_leaves_blank_units() {
+    constexpr size_t kBlock = dfs::sys::kWatchBlockBytes, kUnit = dfs::guest::kBlankUnit;
+    dfs::sys::WatchedMemory to(3 * kBlock);
+    std::vector<uint8_t> from(to.bytes().size());
+    std::vector<uint32_t> written;
+    to.data()[2 * kBlock + 1] = 7; // the copy has to take this back
+    from[kBlock + kUnit - 1] = 9;
+    to.watch(true);
+    dfs::guest::copy_used(to.bytes(), from);
+    assert(std::equal(from.begin(), from.end(), to.data()));
+    to.collect(written);
+    assert((written == std::vector<uint32_t>{1, 2}));
+    // A clear of a part that ends inside a unit stops at its end.
+    std::fill_n(from.begin(), 2 * kUnit, uint8_t{5});
+    dfs::guest::clear_used(std::span(from).subspan(1, kUnit + 1));
+    assert(from[0] == 5 && from[1] == 0 && from[kUnit + 1] == 0 && from[kUnit + 2] == 5);
+    to.watch(false);
 }
 
 /** Going back and running the same commands gives the same digest. */
 void a_load_replays(uint64_t &tick) {
-    settle_guest_memory();
-    TableRoom tables;
     guest_watch(true);
     run_ticks(tick, 4);
     tick += 4;
     assert(k_flat());
     const U wakes = get(kWakes);
     assert(wakes > 0 && get(kMixed) != 0);
-    SparseSave start(tables.now());
+    Room start;
+    save(start);
     const uint64_t hash = guest_hash();
     run_ticks(tick, 6);
     assert(get(kWakes) > wakes);
@@ -123,12 +131,11 @@ void a_load_replays(uint64_t &tick) {
 
 /** Going back and running other commands gives another digest. */
 void other_commands_after_a_load_differ(uint64_t &tick) {
-    settle_guest_memory();
-    TableRoom tables;
     guest_watch(true);
     run_ticks(tick, 4);
     tick += 4;
-    SparseSave start(tables.now());
+    Room start;
+    save(start);
     run_ticks(tick, 6);
     const uint64_t ahead = guest_hash();
     assert(guest_load(start) == StateResult::Ok);
@@ -139,21 +146,22 @@ void other_commands_after_a_load_differ(uint64_t &tick) {
 
 /** A replay ends on the same bytes. */
 void a_replay_has_the_same_bytes(uint64_t &tick) {
-    settle_guest_memory();
     TableRoom tables;
     run_ticks(tick, 2);
     tick += 2;
-    SparseSave start(tables.now());
+    Room start;
+    save(start);
     run_ticks(tick, 3);
-    const SparseSave first(tables.now());
+    Room first;
+    save(first);
     assert(!same_image(first.image(), start.image()));
     assert(guest_load(start) == StateResult::Ok);
     run_ticks(tick, 3);
     assert(same_image(first.image(), tables.now()));
 }
 
-/** A full save has every byte of the guest, on which the cases with a sparse save rest. A buffer of
- * a wrong size, version or length changes nothing. */
+/** A full save has every byte of the guest, whatever its buffer held. A buffer of a wrong size,
+ * version or length changes nothing. */
 void a_bad_state_changes_nothing() {
     Room state(0xA5);
     TableRoom tables;
@@ -177,7 +185,7 @@ void the_state_set_replays(uint64_t &tick) {
     const MoTechStateSet &set = dfs::sim::ops().state;
     assert(motech_state_check(&set) == MOTECH_OK && set.count == 1);
     guest_watch(true);
-    std::vector<uint8_t> block(motech_state_bytes(&set));
+    const MappedBytes block(motech_state_bytes(&set));
     size_t size = 0;
     MoTechStateHash before{}, ahead{}, back{};
     assert(motech_state_save(&set, block.data(), block.size(), &size) == MOTECH_OK);
@@ -209,7 +217,7 @@ void a_ring_corrects_a_guess(uint64_t &tick) {
     assert(guest_save_changed(start) == StateResult::Ok);
     run_ticks(tick, kTicks);
     const uint64_t straight = set_digest();
-    // Only what the run changed goes back. A full load costs a third of the CPU budget.
+    // Only what the run changed goes back, as in a match.
     assert(guest_load_changed(start) == StateResult::Ok);
 
     MoTechRollbackConfig config{};
@@ -218,8 +226,7 @@ void a_ring_corrects_a_guess(uint64_t &tick) {
     config.authority = 1;
     config.tick_rate = {60000, 1001 * MOTECH_NS_PER_SECOND};
     config.sim = &dfs::sim::ops();
-    // Every tick held for a correction costs the ring one more whole guest state, and a command
-    // that is one tick late needs no more than one tick run again.
+    // A command that is one tick late needs no more than one tick run again.
     config.history_ticks = 2;
     config.resim_ticks = 1;
     MoTechRollback *ring = nullptr;
@@ -352,7 +359,7 @@ void write_over_a_slot(uint64_t &tick, std::span<uint8_t> slot, std::span<uint8_
     assert(guest_save_changed(slot) == StateResult::Ok);
     run_ticks(tick++, 1);
     assert(guest_save_changed(other) == StateResult::Ok);
-    std::fill(slot.begin(), slot.end(), uint8_t{0});
+    dfs::guest::clear_used(slot);
 }
 
 /** A load of a buffer that someone else wrote is refused and changes nothing. */
@@ -451,7 +458,8 @@ void fields_replay_the_bytes(uint64_t &tick) {
     for (uint64_t i = 0; i < kFields; ++i) {
         run_ticks(tick + i, 1);
     }
-    const SparseSave first(tables.now());
+    Room first;
+    save(first);
     assert(guest_load_changed(start) == StateResult::Ok);
     for (uint64_t i = 0; i < kFields; ++i) {
         run_ticks(tick + i, 1);
@@ -486,6 +494,7 @@ int main(int argc, char **argv) {
         (void)game->boot(ram.data(), kBase, [&] {
             open_port(0, 0, kPadBuffer);
             open_port(1, 0, kPadBuffer + 0x100);
+            map_guest_memories();
             uint64_t tick = 0;
             group.run("a load replays", [&] { a_load_replays(tick); });
             group.run("other commands after a load differ",
@@ -511,6 +520,7 @@ int main(int argc, char **argv) {
             group.run("a disc read counts", [&] { a_disc_read_counts(tick); });
             group.run("fields replay the digests", [&] { fields_replay_the_digests(tick); });
             group.run("fields replay the bytes", [&] { fields_replay_the_bytes(tick); });
+            group.run("a copy leaves blank units", a_copy_leaves_blank_units);
             throw Finished{};
         });
         assert(false && "the program returned");
