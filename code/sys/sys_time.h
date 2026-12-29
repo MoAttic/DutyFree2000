@@ -115,14 +115,16 @@ struct IdleSchedule {
 };
 /** Gives the period the picture clock locks to: the period of the cap when a tick holds a whole
  *  number of them within 2 percent of one, so the pictures are evenly spaced. Zero for any other
- * cap and for no cap, where the clock takes the wake ups as measured. */
+ * cap and for no cap, where the pictures stand at their wake ups as measured. */
 uint64_t picture_period_ns(uint64_t tick_ns, uint32_t cap_mhz);
 
 /** The time of the pictures: the MoTech picture clock fed once per picture, so an early or late
  * wake up does not move what a picture shows. The ticks stay on the time as measured. */
 class PictureTime {
   public:
-    /** Feeds the clock the wake up of one picture and returns the time that picture stands at. */
+    /** Feeds the clock the wake up of one picture and returns the time that picture stands at.
+     *  Without a period that is the wake up itself and the clock starts over, since it would even
+     *  out pictures that an uneven cap spaces unevenly. */
     uint64_t picture(uint64_t wake_ns, uint64_t period_ns);
 
   private:

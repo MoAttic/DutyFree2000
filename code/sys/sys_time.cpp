@@ -127,6 +127,10 @@ uint64_t picture_period_ns(uint64_t tick_ns, uint32_t cap_mhz) {
 }
 
 uint64_t PictureTime::picture(uint64_t wake_ns, uint64_t period_ns) {
+    if (period_ns == 0) {
+        *this = {};
+        return wake_ns;
+    }
     if (!clock_.started) {
         origin_ns_ = wake_ns;
     }
