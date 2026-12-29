@@ -68,10 +68,11 @@ struct PointerMenu {
     virtual ~PointerMenu() = default;
 };
 
-/* The menu is laid out on a canvas of 640 by 480 units, the 4:3 picture of the game, where the
- * pause menu of the game has its places. Heights are given in its field lines, of which 224 fill
- * the canvas. One scale turns units into pixels on both axes, so no shape of output stretches
- * anything. */
+/* The menu is laid out on a canvas of 640 by 480 units, the 4:3 picture of the game, on the lines
+ * of its pause menu. The columns of the settings stand 16 units further out on each side than
+ * there, which gives the longest cursor name its room. Heights are given in its field lines, of
+ * which 224 fill the canvas. One scale turns units into pixels on both axes, so no shape of output
+ * stretches anything. */
 inline constexpr float menu_canvas_width = 640.0f, menu_canvas_height = 480.0f;
 /** The height of one field line, in units. */
 inline constexpr float menu_line = dfs::sys::kMenuLine;
@@ -82,16 +83,16 @@ inline constexpr float menu_tab_line = 26.0f, menu_hint_line = 42.0f, menu_link_
 inline constexpr float menu_small_lines = 12.0f, menu_arrow_lines = 8.0f;
 /** The middle of a page, and the columns of its settings, in units from its left edge. */
 inline constexpr float menu_middle = menu_canvas_width / 2;
-inline constexpr float menu_label_x = 128.0f, menu_value_edge = 512.0f, menu_right_arrow_x = 528.0f,
+inline constexpr float menu_label_x = 112.0f, menu_value_edge = 528.0f, menu_right_arrow_x = 544.0f,
                        menu_arrow_width = 32.0f;
 /** The arrows beside the name of a tab, a third of the canvas from the middle. */
 inline constexpr float menu_tab_left_x = menu_middle - menu_canvas_width / 3 - 28.0f,
                        menu_tab_right_x = menu_middle + menu_canvas_width / 3 + 12.0f;
 /** The bar of a slider: its columns, and its lines below the top of its row. */
-inline constexpr float menu_slider_x = 128.0f, menu_slider_right = 384.0f, menu_slider_line = 16.0f,
+inline constexpr float menu_slider_x = 112.0f, menu_slider_right = 368.0f, menu_slider_line = 16.0f,
                        menu_slider_height = 6.0f;
 /** The reach of a row and of the Back hint under the pointer, in units. */
-inline constexpr float menu_row_left = 96.0f, menu_row_right = 568.0f, menu_hint_left = 240.0f,
+inline constexpr float menu_row_left = 80.0f, menu_row_right = 584.0f, menu_hint_left = 240.0f,
                        menu_hint_right = 400.0f;
 /** The field lines of a plain row and of a row with a bar under its label. */
 inline constexpr float menu_row_lines = 14.0f, menu_slider_lines = 28.0f;

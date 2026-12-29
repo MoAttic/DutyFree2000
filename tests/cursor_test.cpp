@@ -97,19 +97,23 @@ void check_sheet(const sys::MenuImage &sheet) {
     CHECK(std::abs(solid_small * 16 - solid) < solid / 10);
 }
 
+/** The solid green texels of the largest cursor in a column: 0 at rest, 1 over a button. */
+int green(const sys::MenuImage &sheet, int column) {
+    int found = 0;
+    for (int i = 0; i < 128 * 128; ++i) {
+        const uint32_t value =
+            sheet.texels[size_t(i / 128) * size_t(sheet.width) + size_t(column * 128 + i % 128)];
+        const uint32_t r = value & 255u, g = value >> 8 & 255u;
+        found += value >> 24 > 200 && g > r + 80 ? 1 : 0;
+    }
+    return found;
+}
+
 void the_brick_is_drawn() {
     const auto sheet = render_cursor(paint_brick(test::made_brick()), 1);
     check_sheet(sheet);
     // Over a button the rim is green, and at rest nothing is.
-    const auto green = [&](int column) {
-        return std::count_if(sheet.texels.begin(), sheet.texels.end(), [&](const uint32_t &value) {
-            const auto at = static_cast<int>(&value - sheet.texels.data());
-            const uint32_t r = value & 255u, g = value >> 8 & 255u;
-            const bool shown = at / 256 < 128 && at % 256 / 128 == column && value >> 24 > 200;
-            return shown && g > r + 80;
-        });
-    };
-    CHECK(green(0) == 0 && green(1) > 100);
+    CHECK(green(sheet, 0) == 0 && green(sheet, 1) > 100);
 }
 
 void the_crystal_is_drawn() {
@@ -119,6 +123,19 @@ void the_crystal_is_drawn() {
     const uint32_t middle = sheet.texels[size_t{60} * 256 + 60];
     CHECK(middle >> 24 > 225 && middle >> 24 < 250);
     CHECK((middle >> 16 & 255u) > (middle >> 8 & 255u));
+    // Over a button it has a wide green rim, and what lies around that is dark.
+    const int brick = green(render_cursor(paint_brick(test::made_brick()), 1), 1);
+    CHECK(green(sheet, 0) == 0 && green(sheet, 1) > brick * 3 / 2);
+    int dark = 0, bright = 0;
+    for (int i = 0; i < 128 * 128; ++i) {
+        const int x = i % 128, y = i / 128;
+        if (alpha_at(sheet, x, y) == 0 && alpha_at(sheet, 128 + x, y) > 100) {
+            const uint32_t value = sheet.texels[size_t(y) * 256 + size_t(128 + x)];
+            const bool is_dark = (value & 255u) < 64 && (value >> 8 & 255u) < 64;
+            (is_dark ? dark : bright) += 1;
+        }
+    }
+    CHECK(dark > 100 && bright < dark / 10);
 }
 
 /** Every mesh and texture reaches the device once, and nothing stays there. */

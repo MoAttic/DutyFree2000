@@ -317,10 +317,16 @@ Vertices line_inside(const Outline &outline, const Line &line) {
 }
 
 /** The glow outside an outline. */
-constexpr float kHaloReach = 5.5f, kHaloStrength = 0.54f, kHaloPower = 1.5f;
+constexpr float kHaloReach = 5.5f, kHaloPower = 1.5f;
 /** The distances from the edge of the canvas between which the glow comes up. */
 constexpr float kHaloClear = 2.1f, kHaloFull = 5.5f;
 constexpr int kHaloAcross = 16, kHaloOut = 8;
+
+/** The color of a glow, and how much it covers at the outline. */
+struct Halo {
+    Vec3 color;
+    float strength;
+};
 
 /** One end of a strip of glow: where it starts and the way out. */
 struct Ray {
@@ -328,14 +334,14 @@ struct Ray {
 };
 
 /** Adds the glow between two rays. */
-void add_glow(Vertices &out, const Ray &a, const Ray &b, const Vec3 &color) {
+void add_glow(Vertices &out, const Ray &a, const Ray &b, const Halo &halo) {
     const auto at = [&](const Ray &ray, int step) {
         const float far = along(0.0f, kHaloReach, step, kHaloOut);
         const Spot spot{ray.from.x + ray.out.x * far, ray.from.y + ray.out.y * far};
         const float side = std::min({spot.x, spot.y, kCanvas - spot.x, kCanvas - spot.y});
-        const float alpha = kHaloStrength * std::pow(1.0f - far / kHaloReach, kHaloPower) *
+        const float alpha = halo.strength * std::pow(1.0f - far / kHaloReach, kHaloPower) *
                             smooth(side, kHaloClear, kHaloFull);
-        return flat(spot, color, alpha);
+        return flat(spot, halo.color, alpha);
     };
     for (int step = 0; step < kHaloOut; ++step) {
         add_quad(out, {at(a, step), at(b, step), at(b, step + 1), at(a, step + 1)});
@@ -343,7 +349,7 @@ void add_glow(Vertices &out, const Ray &a, const Ray &b, const Vec3 &color) {
 }
 
 /** The glow along every side and around every corner. */
-Vertices glow_around(const Outline &outline, const Vec3 &color) {
+Vertices glow_around(const Outline &outline, const Halo &halo) {
     Vertices out;
     for (size_t i = 0; i < outline.sides(); ++i) {
         const Spot a = outline.corner(i), b = outline.corner(i + 1);
@@ -361,8 +367,8 @@ Vertices glow_around(const Outline &outline, const Vec3 &color) {
             return Ray{b, {way.x * c - way.y * s, way.x * s + way.y * c}};
         };
         for (int step = 0; step < kHaloAcross; ++step) {
-            add_glow(out, on_side(step), on_side(step + 1), color);
-            add_glow(out, round_corner(step), round_corner(step + 1), color);
+            add_glow(out, on_side(step), on_side(step + 1), halo);
+            add_glow(out, round_corner(step), round_corner(step + 1), halo);
         }
     }
     return out;
@@ -370,9 +376,12 @@ Vertices glow_around(const Outline &outline, const Vec3 &color) {
 
 /** How a cursor ends at its edge, at rest and over a button. */
 struct Finish {
-    Vec3 ink, rim, halo;
+    Vec3 ink, rim;
+    Halo halo;
     float line, rim_width, lift;
 };
+/** The green of the menus, which marks a cursor over a button. */
+constexpr Vec3 kButtonGreen = bytes(84, 255, 96);
 constexpr float kInkStrength = 0.85f, kInkSolid = 0.6f, kInkGone = 1.4f;
 constexpr float kRimStrength = 0.92f, kRimSolid = 0.7f, kRimGone = 1.5f;
 
@@ -416,8 +425,9 @@ constexpr float kCreaseStrength = 0.95f, kFarCreaseShare = 0.45f;
 constexpr float kCreaseSolid = 0.2f, kCreaseGone = 0.95f;
 /** Two facets whose normals agree this well are one. */
 constexpr float kSameFacet = 0.985f;
+/** The shard is as bright as the text below it, so its rim is wide and its halo dark. */
 constexpr Finish kShardFinish = {
-    bytes(38, 24, 84), bytes(226, 196, 255), bytes(170, 112, 255), 1.35f, 1.2f, 0.10f};
+    bytes(38, 24, 84), kButtonGreen, {bytes(6, 14, 10), 0.9f}, 1.35f, 2.4f, 0.10f};
 /** The textures of the crystal painting. */
 constexpr int kSheenTexture = 0, kFleckTexture = 1;
 
@@ -626,7 +636,7 @@ constexpr Columns kSalmonColumns = {2, 35};
 constexpr Columns kOrangeColumns = {41, 44};
 constexpr Columns kBurntColumns = {90, 38};
 constexpr Finish kBrickFinish = {
-    bytes(40, 14, 22), bytes(84, 255, 96), bytes(84, 255, 96), 0.8f, 1.1f, 0.10f};
+    bytes(40, 14, 22), kButtonGreen, {kButtonGreen, 0.54f}, 0.8f, 1.1f, 0.10f};
 
 /** The faces of the brick by how they are painted. */
 enum class Clay { Rim, End, Side, Floor, Wall };

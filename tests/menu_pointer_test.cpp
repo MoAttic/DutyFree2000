@@ -151,7 +151,7 @@ static void touch_rows() {
 
 static void mapping() {
     const auto layout = menu_layout(MenuPart::Page, 0, 800, 600, false);
-    assert(layout.view.scale == 1.25f && layout.x(menu_label_x) == 160);
+    assert(layout.view.scale == 1.25f && layout.x(menu_label_x) == 140);
     const std::vector<OptionsRow> rows(5);
     const auto placed = layout.place(rows);
     assert(placed.size() == 5 && placed[0].y == layout.y(88) && placed[1].y == layout.y(102));
@@ -210,6 +210,9 @@ static void arrows_stay() {
     const float label = menu_label_x + 5 * (kFakeLetter + kFakeBearing) - 1;
     assert(menu_left_arrow(row) == menu_value_edge - menu_value_room(row) - menu_arrow_width);
     assert(menu_left_arrow(row) > label);
+    // A label of 180 units, the width of Mouse cursor on the disc, leaves 196 for its value.
+    row.label = std::string(16, 'M') + " ";
+    assert(menu_value_room(row) >= 192.0f);
 }
 
 // A zoombox is a compact centred dialog, never the full options panel.

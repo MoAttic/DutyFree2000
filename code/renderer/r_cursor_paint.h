@@ -47,7 +47,7 @@ struct CursorPainting {
     std::vector<MoTechGpuVertex> body;
     std::vector<MoTechGpuVertex> contour; /**< The dark line inside the silhouette. */
     std::vector<MoTechGpuVertex> rim;     /**< The light line of the cursor over a button. */
-    std::vector<MoTechGpuVertex> halo;    /**< The glow around that cursor. */
+    std::vector<MoTechGpuVertex> halo;    /**< The halo around that cursor. */
     float lift = 0.0f;                    /**< The part that cursor is brighter by. */
     uint32_t ink = 0;                     /**< The color of a clear texel, 0x00BBGGRR. */
 };
@@ -55,7 +55,7 @@ struct CursorPainting {
 /** The shares of the light of half range that the groups are drawn with. */
 inline constexpr float kPaintRange = 0.5f;
 
-/** The charged crystal shard with a lilac glow over a button. */
+/** The charged crystal shard with a wide green rim and a dark halo over a button. */
 CursorPainting paint_crystal(const df::level::CursorModel &shard);
 /** The brick with a green rim over a button. */
 CursorPainting paint_brick(const df::level::CursorModel &brick);
