@@ -2,7 +2,7 @@
 # The P4CK and QPM readers of the disc, and the open files, light scenes and albedo textures built from
 # them at disc import.
 include(${CMAKE_CURRENT_LIST_DIR}/codecs.cmake)
-add_library(df_p4ck STATIC code/level/p4ck.cpp code/level/png.cpp code/level/qpm.cpp)
+add_library(df_p4ck STATIC code/level/bytes.cpp code/level/p4ck.cpp code/level/png.cpp code/level/qpm.cpp)
 target_include_directories(df_p4ck PUBLIC code)
 target_link_libraries(df_p4ck PRIVATE df_chd_codecs)
 

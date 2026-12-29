@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Little endian numbers in the files of the disc and the pack.
 #pragma once
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -21,20 +20,13 @@ inline void append(std::vector<uint8_t> &out, uint32_t value, size_t bytes = siz
     }
 }
 
-/** Appends a run of bytes to the end of a file that is being built. It grows the file and then
- *  copies, since GCC takes an insert after a push_back for a write in front of the buffer. */
-inline void append(std::vector<uint8_t> &out, std::span<const uint8_t> bytes) {
-    const size_t start = out.size();
-    out.resize(start + bytes.size());
-    std::ranges::copy(bytes, std::span(out).subspan(start).begin());
-}
+/** Appends a run of bytes to the end of a file that is being built. It lies in a file of its own,
+ * since GCC takes an insert that it inlines behind a push_back for a write in front of the buffer.
+ */
+void append(std::vector<uint8_t> &out, std::span<const uint8_t> bytes);
 
 /** Appends the letters of a tag. */
-inline void append(std::vector<uint8_t> &out, std::string_view letters) {
-    const size_t start = out.size();
-    out.resize(start + letters.size());
-    std::ranges::copy(letters, std::span(out).subspan(start).begin());
-}
+void append(std::vector<uint8_t> &out, std::string_view letters);
 
 /** Takes the next bytes off the front. Throws std::runtime_error when too few are left. */
 inline std::span<const uint8_t> take_bytes(std::span<const uint8_t> &rest, size_t count) {
