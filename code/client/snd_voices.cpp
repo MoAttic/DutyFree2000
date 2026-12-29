@@ -85,6 +85,7 @@ void set_key_on(unsigned core, uint32_t mask) {
         if ((mask & (1u << v)) != 0u) {
             SoundVoiceState &vs = g.voices[core][v];
             vs.active = true;
+            vs.released = false;
             ++vs.key_on_seq;
         }
     }
@@ -99,6 +100,7 @@ void set_key_off(unsigned core, uint32_t mask) {
         if ((mask & (1u << v)) != 0u) {
             SoundVoiceState &vs = g.voices[core][v];
             vs.active = false;
+            vs.released = true;
             ++vs.key_off_seq;
         }
     }
@@ -373,8 +375,9 @@ void walk_mixer(dfs::guest::StateIo &io) {
     SoundClock &clock = sound_clock();
     for (auto &core : clock.voices) {
         for (dfs::client::VoiceCursor &v : core) {
-            fields(io, v.playing, v.releasing, v.end_after_block, v.seen_on_seq, v.seen_off_seq,
-                   v.cur_addr, v.next_addr, v.lsa, v.sample_idx, v.phase, v.env);
+            fields(io, v.playing, v.end_after_block, v.seen_on_seq, v.seen_off_seq, v.start,
+                   v.cur_addr, v.next_addr, v.lsa, v.sample_idx, v.phase, v.stage, v.level,
+                   v.env_clock);
         }
     }
     StreamCursor &music = clock.stream;
@@ -489,7 +492,7 @@ void walk_sound(dfs::guest::StateIo &io) {
         io.block(g.eff_attr[core]);
         for (SoundVoiceState &v : g.voices[core]) {
             fields(io, v.voll, v.volr, v.pitch, v.adsr1, v.adsr2, v.ssa, v.lsa, v.lsa_set, v.active,
-                   v.key_on_seq, v.key_off_seq);
+                   v.key_on_seq, v.key_off_seq, v.released);
         }
         fields(io, g.key_on[core], g.key_off[core], g.endx[core]);
     }

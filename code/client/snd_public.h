@@ -39,6 +39,8 @@ struct SoundVoiceState {
     bool active = false;
     uint64_t key_on_seq = 0;
     uint64_t key_off_seq = 0;
+    /** True when the last key event was a key off, which the two counters alone do not say. */
+    bool released = false;
 };
 
 /** Clears all sound state, as a fresh boot has it. */
@@ -176,7 +178,7 @@ inline constexpr std::array<const char *, 6> kAudioCvars = {
 /** Registers the volumes and switches at the defaults of the game. A second call keeps the values.
  *  Throws when the registry refuses one. */
 void audio_declare_cvars(MoTechCvarRegistry *cvars);
-/** Lets the output ring size itself again after the device was opened anew. */
+/** Follows a device that was opened anew and lets the output ring size itself again. */
 void audio_retune();
 /**
  * Creates the MoTech mixer and returns its table, the Audio plugin of the engine. The mixer adds
@@ -229,18 +231,26 @@ void audio_reset();
 void audio_shutdown();
 /** Moves the sound by the frames one guest tick owes and tells the audio thread about the tick. A
  *  tick that is stepped again is not heard, but its voices still move. Without a device the call
- *  returns once the audio thread has rendered the tick. */
+ *  returns once the audio thread has rendered the tick, and only a headless or dumped run waits for
+ *  a song to load. */
 void audio_tick(bool heard = true);
 /** Sets the guest field period the tick cadence follows. Zero is ignored. */
 void audio_set_tick_ns(uint64_t ns);
 /** The guest field period in nanoseconds. */
 uint64_t audio_tick_ns();
-/** Opens a playback device at a rate and calls pull for the frames it needs. */
-using AudioDeviceOpen = bool (*)(int rate, void (*pull)(int16_t *, size_t));
-/** Opens the host device unless the diagnostics ask for headless. True when it is open. Without
- *  an opener the system device opens. */
-bool audio_host_open(AudioDeviceOpen open = nullptr);
-/** True while the host device is open. */
+/** A playback device of the host. */
+struct AudioHostDevice {
+    /** Asks for sound at a rate from a pull function. False when no device plays it yet. The
+     *  request stays, so a later poll may find it answered. */
+    bool (*open)(int rate, void (*pull)(int16_t *, size_t));
+    /** Brings a lost device back where it can, and answers whether one plays now. */
+    bool (*poll)();
+};
+/** Asks for the system device, or the given one, unless the diagnostics ask for headless. True when
+ *  it plays. Every tick polls a device that was asked for, so one that is lost or that comes later
+ *  is followed. */
+bool audio_host_open(const AudioHostDevice *host = nullptr);
+/** True while the host device plays. */
 bool audio_host_is_open();
 /** Waits until the audio thread has done all it can: it applied every due tick and filled the
  *  ring. */

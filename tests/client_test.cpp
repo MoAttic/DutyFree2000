@@ -218,8 +218,8 @@ static void hold_a_tone() {
     block[17] = 3;
     sound_spu_write(0, block, sizeof block);
     constexpr SoundCommand queue[] = {{1, 0x0980, 0x3fff}, {1, 0x0a80, 0x3fff}, {1, 0x0000, 0x3fff},
-                                      {1, 0x0100, 0x3fff}, {1, 0x0200, 0x1000}, {1, 0x0300, 0x8000},
-                                      {1, 0x0400, 0xc020}, {2, 0x1500, 1}};
+                                      {1, 0x0100, 0x3fff}, {1, 0x0200, 0x1000}, {1, 0x0300, 0x80ff},
+                                      {1, 0x0400, 0xdfe0}, {2, 0x1500, 1}};
     for (const auto &entry : queue)
         sound_command(entry.type, entry.reg, entry.value);
 }
@@ -299,7 +299,7 @@ static int test_main() {
     std::fill_n(block + 2, 14, 0x22);
     sound_spu_write(0, block, sizeof block);
     constexpr SoundCommand queue[] = {{1, 0x0980, 0x3fff}, {1, 0x0a80, 0x3fff}, {1, 0x0000, 0x3fff},
-                                      {1, 0x0200, 0x1000}, {1, 0x0300, 0x8000}, {1, 0x0400, 0xc020},
+                                      {1, 0x0200, 0x1000}, {1, 0x0300, 0x80ff}, {1, 0x0400, 0xdfe0},
                                       {2, 0x1500, 1},      {2, 0x1600, 1},      {2, 0x1500, 1}};
     sound_batch(std::size(queue), [&](uint32_t index, SoundCommand &entry) {
         entry = queue[index];

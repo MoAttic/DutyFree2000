@@ -3,7 +3,7 @@
 // the engine into the final limiter. The guest thread only tells it about ticks, with the registers
 // as they stood, and hands it the bytes written to SPU RAM. With a playback device the thread keeps
 // the output ring full on the device clock. Without one it renders exactly the frames of every
-// tick.
+// tick. An error on the thread silences the run and never ends the game.
 #include "snd_engine.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_public.h"
@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -198,16 +199,19 @@ struct AudioState {
     void stop_thread();
     /** Queues a command and wakes the thread. The caller holds the lock. */
     void queue_locked(Command command);
-    /** The loop of the audio thread. */
+    /** The audio thread: serves until the end, and falls silent for good on an error. */
     void run();
+    /** The loop of the audio thread. */
+    void serve(std::unique_lock<std::mutex> &lock);
     /** Applies the next command when its time has come. */
     bool apply_next(std::unique_lock<std::mutex> &lock);
     /** Renders into the ring when it is below its target. */
     bool fill_ring(std::unique_lock<std::mutex> &lock);
     /** Applies one command without the lock. */
     void execute(Command &command, std::unique_lock<std::mutex> &lock);
-    /** Renders frames without the lock and publishes the counters. */
-    void render(int16_t *out, size_t frames, std::unique_lock<std::mutex> &lock);
+    /** Renders frames without the lock and publishes the counters. With wait set it waits for a
+     *  song that still loads. */
+    void render(int16_t *out, size_t frames, bool wait, std::unique_lock<std::mutex> &lock);
     /** Appends a rendered block to the dump file, opening the file on first use. */
     void dump_block(const int16_t *stereo, size_t frames);
     /** Finishes the dump file with its final header and closes it. */
@@ -219,6 +223,8 @@ struct AudioState {
     std::deque<Command> queue;
     size_t queued_frames = 0;
     bool stopping = false, settled = false, device = false;
+    /** Set when an error ended the audio thread. The next start clears it. */
+    bool failed = false;
     dfs::client::AudioRing ring{kRingCapacityFrames, kAudioRateHz};
     Report published{};
     uint64_t host_queued = 0, host_played = 0;
@@ -236,6 +242,10 @@ struct AudioState {
     EnginePlugin plugin{};
     std::string wav_path;
     bool dumping = false;
+    /** True for a headless or dumped run, whose ticks wait for each song. */
+    bool repeatable = false;
+    /** The device that was asked for, empty before that. */
+    AudioHostDevice host{};
     bool inited = false, atexit_registered = false, stats_logging = false, report_due = false;
     AudioStats view{};
 };
@@ -330,7 +340,7 @@ void AudioState::start_thread() {
     engine = std::make_unique<Engine>(disc, tally, meter, stats_logging);
     timeline = dfs::client::TickTimeline{kBacklogFrames};
     sound_clock().rebased = true;
-    stopping = settled = false;
+    stopping = settled = failed = false;
     thread = std::thread([this] { run(); });
 }
 
@@ -349,8 +359,11 @@ void AudioState::stop_thread() {
     queued_frames = 0;
 }
 
-/** Counts the frames of a tick as waiting and wakes the thread. */
+/** Counts the frames of a tick as waiting and wakes the thread. A thread that failed takes none. */
 void AudioState::queue_locked(Command command) {
+    if (failed) {
+        return;
+    }
     if (const auto *tick = std::get_if<std::unique_ptr<Tick>>(&command)) {
         queued_frames += (*tick)->frames;
     }
@@ -361,6 +374,22 @@ void AudioState::queue_locked(Command command) {
 
 void AudioState::run() {
     std::unique_lock<std::mutex> lock(mutex);
+    try {
+        serve(lock);
+    } catch (const std::exception &error) {
+        // Most of the work runs without the lock, so an error may come from either side of it.
+        if (!lock.owns_lock()) {
+            lock.lock();
+        }
+        failed = true;
+        queue.clear();
+        queued_frames = 0;
+        settled_cv.notify_all();
+        dfs_write_text(stderr, "audio: the sound stops after an error: %s\n", error.what());
+    }
+}
+
+void AudioState::serve(std::unique_lock<std::mutex> &lock) {
     while (!stopping) {
         if (apply_next(lock) || fill_ring(lock)) {
             continue;
@@ -390,18 +419,22 @@ bool AudioState::apply_next(std::unique_lock<std::mutex> &lock) {
     return true;
 }
 
-/** Hands a command to the engine. Without a device a tick renders its frames at once. */
+/** Hands a command to the engine. Without a device a tick renders its frames at once. The memory of
+ *  a jump is copied and freed without the lock, which the device callback needs. */
 void AudioState::execute(Command &command, std::unique_lock<std::mutex> &lock) {
+    lock.unlock();
     if (const auto *upload = std::get_if<Upload>(&command)) {
         engine->apply(*upload);
+        lock.lock();
         return;
     }
     if (auto *rebase = std::get_if<std::unique_ptr<Rebase>>(&command)) {
         engine->apply(**rebase);
+        rebase->reset();
+        lock.lock();
         return;
     }
     const Tick &tick = *std::get<std::unique_ptr<Tick>>(command);
-    lock.unlock();
     engine->apply(tick.regs, print_report);
     lock.lock();
     if (device) {
@@ -410,7 +443,8 @@ void AudioState::execute(Command &command, std::unique_lock<std::mutex> &lock) {
     }
     for (size_t done = 0; done < tick.frames;) {
         const size_t block = std::min(tick.frames - done, kRenderFrames);
-        render(tick.capture != nullptr ? tick.capture + done * kChannels : nullptr, block, lock);
+        render(tick.capture != nullptr ? tick.capture + done * kChannels : nullptr, block,
+               tick.wait, lock);
         if (tick.dump) {
             dump_block(scratch.data(), block);
         }
@@ -431,7 +465,7 @@ bool AudioState::fill_ring(std::unique_lock<std::mutex> &lock) {
     if (!queue.empty() && timeline.remaining() > 0) {
         block = std::min(block, timeline.remaining());
     }
-    render(nullptr, block, lock);
+    render(nullptr, block, false, lock);
     timeline.rendered(block);
     ring.push(scratch.data(), block);
     host_queued += block;
@@ -441,8 +475,8 @@ bool AudioState::fill_ring(std::unique_lock<std::mutex> &lock) {
     return true;
 }
 
-void AudioState::render(int16_t *out, size_t frames, std::unique_lock<std::mutex> &lock) {
-    const bool wait = !device;
+void AudioState::render(int16_t *out, size_t frames, bool wait,
+                        std::unique_lock<std::mutex> &lock) {
     lock.unlock();
     scratch.assign(frames * kChannels, 0);
     engine_bus.assign(frames * kChannels, 0);
@@ -599,11 +633,26 @@ bool device_open() {
     return a.device;
 }
 
-/** Changes whether a device pulls from the ring. */
+/** Changes whether a device pulls from the ring. The engine renders every tick either way, so its
+ *  voices stand where the tick clock has them when a device comes or goes. */
 void set_device(bool open) {
     AudioState &a = audio();
     const std::lock_guard<std::mutex> lock(a.mutex);
+    if (a.device == open) {
+        return;
+    }
     a.device = open;
+    a.ring.clear();
+    a.settled = false;
+    a.work.notify_all();
+}
+
+/** Takes up a device that came back or was lost since the last call. */
+void follow_host() {
+    const AudioHostDevice &host = audio().host;
+    if (host.poll != nullptr) {
+        set_device(host.poll());
+    }
 }
 } // namespace
 
@@ -616,6 +665,7 @@ void audio_declare_cvars(MoTechCvarRegistry *cvars) {
 }
 
 void audio_retune() {
+    follow_host();
     AudioState &a = audio();
     const std::lock_guard<std::mutex> lock(a.mutex);
     a.ring.retune();
@@ -657,6 +707,7 @@ void audio_init(AudioDisc source) {
     a.stats_logging = dfs::sys::diagnostics().audio_stats;
     a.wav_path = dfs::sys::diagnostics().audio_dump;
     a.dumping = !a.wav_path.empty();
+    a.repeatable = a.dumping || dfs::sys::diagnostics().headless;
     register_atexit();
     if (device_open()) {
         a.start_thread();
@@ -694,7 +745,7 @@ void audio_upload(uint32_t spu_addr, const void *src, size_t size) {
     a.queue_locked(std::move(upload));
 }
 
-bool audio_host_open(AudioDeviceOpen open) {
+bool audio_host_open(const AudioHostDevice *host) {
     if (dfs::sys::diagnostics().headless) {
         return false;
     }
@@ -705,17 +756,10 @@ bool audio_host_open(AudioDeviceOpen open) {
     if (!a.inited) {
         audio_init();
     }
-    a.stop_thread();
-    a.ring.clear();
-    set_device(true);
     a.start_thread();
-    const AudioDeviceOpen opener = open != nullptr ? open : dfs::sys::audio_open;
-    if (opener(static_cast<int>(kAudioRateHz), pull_audio)) {
-        return true;
-    }
-    a.stop_thread();
-    set_device(false);
-    return false;
+    a.host = host != nullptr ? *host : AudioHostDevice{dfs::sys::audio_open, dfs::sys::audio_poll};
+    set_device(a.host.open(static_cast<int>(kAudioRateHz), pull_audio));
+    return device_open();
 }
 
 bool audio_host_is_open() {
@@ -728,15 +772,17 @@ void audio_sync() {
     if (!a.thread.joinable()) {
         return;
     }
-    a.settled_cv.wait(lock, [&] { return a.settled; });
+    a.settled_cv.wait(lock, [&] { return a.settled || a.failed; });
 }
 
 void audio_shutdown() {
     AudioState &a = audio();
     const bool open = device_open();
-    if (open) {
+    if (a.host.open != nullptr) {
         dfs::sys::audio_close();
-    } else {
+        a.host = {};
+    }
+    if (!open) {
         audio_sync();
     }
     a.stop_thread();
@@ -760,8 +806,12 @@ void audio_render_frames(int16_t *out_stereo, size_t frames) {
     if (!audio().inited) {
         audio_init();
     }
+    if (out_stereo != nullptr) {
+        std::fill_n(out_stereo, frames * kChannels, int16_t{0}); // what a failed thread leaves
+    }
     auto tick = std::make_unique<Tick>();
     tick->frames = frames;
+    tick->wait = true;
     tick->capture = out_stereo;
     advance(std::move(tick), true);
     audio_sync();
@@ -772,6 +822,7 @@ void audio_tick(bool heard) {
     if (!a.inited) {
         audio_init();
     }
+    follow_host();
     // The frames this tick owes come from the exact rational cadence, never from a device or wall
     // clock.
     SoundClock &clock = sound_clock();
@@ -782,6 +833,7 @@ void audio_tick(bool heard) {
     }
     tick->stamp = clock.vblank_count + 1;
     tick->dump = true;
+    tick->wait = a.repeatable;
     advance(std::move(tick), heard);
     if (!device_open()) {
         audio_sync();

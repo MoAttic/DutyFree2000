@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <vector>
 
 using dfs::client::Music;
@@ -65,6 +66,10 @@ uint32_t read_disc(uint32_t sector, uint32_t count, uint8_t *dst) {
 }
 
 constexpr AudioDisc kDisc{nullptr, read_disc};
+
+/** A disc whose reads end in an error, as a song that finds no memory does. */
+constexpr AudioDisc kBrokenDisc{
+    nullptr, [](uint32_t, uint32_t, uint8_t *) -> uint32_t { throw std::bad_alloc(); }};
 
 /** The left levels of the next frames under a stream state. */
 std::vector<int> play(Music &music, size_t frames, unsigned state = kStreamPlaying) {
@@ -207,6 +212,17 @@ void an_unreadable_track_is_silent() {
     CHECK(steady_from(play(music, kRamp), 0, 0));
     CHECK(music.frames() == 0);
 }
+
+void an_error_while_loading_drops_the_song() {
+    Music music;
+    music.open(kDisc, kLoud, kTrackBytes, 0);
+    play(music, kRamp * 2);
+    music.open(kBrokenDisc, kQuiet, kTrackBytes, 0);
+    CHECK(steady_from(play(music, kRamp * 2), kRamp, 0));
+    // The loader lives on and takes the next song.
+    music.open(kDisc, kQuiet, kTrackBytes, 0);
+    CHECK(steady_from(play(music, kRamp * 2), kRamp, kQuietLevel));
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -220,5 +236,6 @@ int main(int argc, char **argv) {
     cases.run("loop", loop_wraps_without_drift);
     cases.run("seek", a_seek_starts_inside_the_loop);
     cases.run("unreadable", an_unreadable_track_is_silent);
+    cases.run("load_error", an_error_while_loading_drops_the_song);
     return test_finish();
 }

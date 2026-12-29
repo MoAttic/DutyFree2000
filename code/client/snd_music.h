@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -158,7 +159,8 @@ struct SongRequest {
     uint64_t start = 0;
 };
 
-/** Decodes a request. Null when the track cannot be read or stop answers true. */
+/** Decodes a request. Null when the track cannot be read or stop answers true. Throws when the
+ *  memory for it is not there. */
 inline std::unique_ptr<Song> load_song(const SongRequest &request,
                                        const std::function<bool()> &stop) {
     MscDecoder decoder(request.disc, request.lsn, request.size);
@@ -226,6 +228,15 @@ class SongLoader {
     }
 
   private:
+    /** Loads a request. An error is an answer without a song, so it never ends the game. */
+    std::unique_ptr<Song> load(const SongRequest &request, uint64_t generation) {
+        try {
+            return load_song(request, [this, generation] { return generation_ != generation; });
+        } catch (const std::exception &) {
+            return nullptr;
+        }
+    }
+
     /** Loads each request and keeps the answer only while no newer one came. */
     void run() {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -241,8 +252,7 @@ class SongLoader {
             const SongRequest &request = *next;
             const uint64_t generation = generation_;
             lock.unlock();
-            std::unique_ptr<Song> song =
-                load_song(request, [this, generation] { return generation_ != generation; });
+            std::unique_ptr<Song> song = load(request, generation);
             lock.lock();
             if (generation == generation_) {
                 ready_ = std::move(song);
@@ -328,13 +338,14 @@ class Music {
     /** Replaces the current track with the loaded one. */
     void start(std::unique_ptr<Song> song) {
         if (!song) {
-            dfs_write_text(stderr, "audio: cannot read the music track, so it stays silent\n");
+            dfs_write_text(stderr, "audio: cannot load the music track, so it stays silent\n");
             stop();
             return;
         }
-        const MoTechMusicTrack track = song->track();
-        accepted(motech_music_play(&transport_, &track, 0));
+        // Kept first, since the transport borrows the samples from the moment it plays them.
         songs_.push_back(std::move(song));
+        const MoTechMusicTrack track = songs_.back()->track();
+        accepted(motech_music_play(&transport_, &track, 0));
     }
 
     /** Fades the current track out. A held one is silent already and is dropped at once. */

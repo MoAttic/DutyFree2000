@@ -16,37 +16,91 @@ inline constexpr size_t kBusCount = 3;
 inline constexpr uint32_t kSpuAddrMask = 0x1ffff0u;
 /** The pitch that plays one source sample per output frame. */
 inline constexpr uint32_t kPhaseOne = 4096u;
-/** The mask of the attack rate field of the first ADSR register. */
-inline constexpr uint16_t kAttackMask = 0x7fu;
-/** The mask of the release rate field of the second ADSR register. */
-inline constexpr uint16_t kReleaseRateMask = 0x1fu;
-/** The shift of the attack rate field in the first ADSR register. */
-inline constexpr unsigned kAttackShift = 8;
-/** The frames of the shortest release and the frames each rate step adds. */
-inline constexpr float kReleaseBaseFrames = 64.0f, kReleaseStepFrames = 256.0f;
-/** The frames each attack rate step adds. */
-inline constexpr float kAttackStepFrames = 4.0f;
+/** The loudest level of an envelope, and the level its registers and its gain count against. */
+inline constexpr int32_t kEnvelopeMax = 0x7fff;
+inline constexpr float kEnvelopeUnit = 32768.0f;
+/** The level above which an exponential attack rises at a quarter of its rate. */
+inline constexpr int32_t kAttackKnee = 0x6000;
+/** The count of the envelope clock at which the level moves once. */
+inline constexpr uint32_t kEnvelopeCount = 0x8000u;
+/** The rate shift that moves the level by one plain step in every frame. A lower one takes a larger
+ *  step and a higher one waits longer. */
+inline constexpr uint32_t kPlainShift = 11;
 /** The block flags: the end of the sample, repeat at the end and the loop point. */
 inline constexpr uint8_t kBlockEnd = 1u, kBlockRepeat = 2u, kBlockLoopStart = 4u;
+
+/** The four phases of an SPU2 envelope. A key on starts the first and a key off the last. */
+enum class EnvelopePhase : uint8_t { kAttack, kDecay, kSustain, kRelease };
+
+/** How the level moves in one phase, as the ADSR registers say it. */
+struct EnvelopeRate {
+    uint32_t shift = 0;
+    int32_t step = 0;
+    /** A rising exponential phase slows down near the top, and a falling one follows the level. */
+    bool exponential = false;
+    /** The level that ends the phase. The sustain phase has none. */
+    int32_t target = 0;
+    /** The slowest rate of the chip never moves. */
+    bool held = false;
+};
 
 /** Where one SPU2 voice stands: its block, its place in it, its envelope and its key events. */
 struct VoiceCursor {
     bool playing = false;
-    bool releasing = false;
     bool end_after_block = false;
     uint64_t seen_on_seq = 0;
     uint64_t seen_off_seq = 0;
+    /** The address the note started at, which tells it from another note of the same count. */
+    uint32_t start = 0;
     uint32_t cur_addr = 0;
     uint32_t next_addr = 0;
     uint32_t lsa = 0;
     uint8_t sample_idx = kAdpcmSamples;
     uint32_t phase = 0;
-    float env = 0.0f;
+    EnvelopePhase stage = EnvelopePhase::kAttack;
+    uint16_t level = 0;
+    uint16_t env_clock = 0;
 };
 
-/** The attack rate of a voice, zero for an instant attack. */
-template <class Regs> uint16_t attack_rate(const Regs &regs) {
-    return static_cast<uint16_t>((regs.adsr1 >> kAttackShift) & kAttackMask);
+/** A rate of seven bits: a shift, and a step from its two lowest bits. */
+inline EnvelopeRate seven_bit_rate(uint32_t field, bool falling, bool exponential, int32_t target) {
+    constexpr uint32_t mask = 0x7fu, step_mask = 3u;
+    constexpr unsigned step_bits = 2;
+    constexpr int32_t fastest_rise = 7, fastest_fall = -8;
+    const uint32_t rate = field & mask;
+    const auto slower = static_cast<int32_t>(rate & step_mask);
+    return {rate >> step_bits, falling ? fastest_fall + slower : fastest_rise - slower, exponential,
+            target, rate == mask};
+}
+
+/** The rate of a phase from the two ADSR registers of a voice. */
+template <class Regs> EnvelopeRate envelope_rate(EnvelopePhase phase, const Regs &regs) {
+    constexpr uint32_t exponential = 0x8000u, sustain_falls = 0x4000u, release_exponential = 0x20u;
+    constexpr uint32_t level_mask = 0xfu, decay_mask = 0xfu, release_mask = 0x1fu;
+    constexpr unsigned attack_at = 8, decay_at = 4, sustain_at = 6;
+    constexpr int32_t fall = -8, level_step = 0x800;
+    const uint32_t first = regs.adsr1, second = regs.adsr2;
+    switch (phase) {
+    case EnvelopePhase::kAttack:
+        return seven_bit_rate(first >> attack_at, false, (first & exponential) != 0u, kEnvelopeMax);
+    case EnvelopePhase::kDecay:
+        return {(first >> decay_at) & decay_mask, fall, true,
+                (static_cast<int32_t>(first & level_mask) + 1) * level_step, false};
+    case EnvelopePhase::kSustain:
+        return seven_bit_rate(second >> sustain_at, (second & sustain_falls) != 0u,
+                              (second & exponential) != 0u, 0);
+    case EnvelopePhase::kRelease:
+        break;
+    }
+    return {second & release_mask, fall, (second & release_exponential) != 0u, 0, false};
+}
+
+/** Starts the release of a voice, unless it runs. */
+inline void release_cursor(VoiceCursor &at) {
+    if (at.stage != EnvelopePhase::kRelease) {
+        at.stage = EnvelopePhase::kRelease;
+        at.env_clock = 0;
+    }
 }
 
 /** Starts a voice over on a key on: the address and the envelope reset. */
@@ -54,42 +108,66 @@ template <class Regs> void key_on_cursor(VoiceCursor &at, const Regs &regs) {
     at = VoiceCursor{};
     at.seen_on_seq = regs.key_on_seq;
     at.seen_off_seq = regs.key_off_seq;
-    at.cur_addr = regs.ssa & kSpuAddrMask;
+    at.start = at.cur_addr = regs.ssa & kSpuAddrMask;
     at.lsa = regs.lsa_set ? (regs.lsa & kSpuAddrMask) : at.cur_addr;
     at.playing = true;
-    at.env = attack_rate(regs) == 0u ? 1.0f : 0.0f;
 }
 
-/** Takes up the key events of a voice. True when the voice started over. */
+/** Takes up the key events of a voice. True when the voice started over. A note that got its key
+ *  off after its key on in the same tick starts and releases at once. */
 template <class Regs> bool sync_cursor_keys(VoiceCursor &at, const Regs &regs) {
-    if (regs.key_on_seq != at.seen_on_seq) {
+    const bool started = regs.key_on_seq != at.seen_on_seq;
+    if (started) {
         key_on_cursor(at, regs);
-        return true;
     }
-    if (regs.key_off_seq != at.seen_off_seq) {
+    if (started ? regs.released : regs.key_off_seq != at.seen_off_seq) {
         at.seen_off_seq = regs.key_off_seq;
-        at.releasing = at.releasing || at.playing;
+        release_cursor(at);
     }
-    return false;
+    return started;
+}
+
+/** Moves the level by the rate of its phase once the envelope clock is full. */
+inline void move_level(VoiceCursor &at, const EnvelopeRate &rate) {
+    if (rate.held) {
+        return;
+    }
+    constexpr uint32_t slow_shift = 2;
+    constexpr unsigned level_bits = 15;
+    const bool slowed = rate.exponential && rate.step > 0 && at.level > kAttackKnee;
+    const uint32_t wait =
+        std::max(rate.shift, kPlainShift) - kPlainShift + (slowed ? slow_shift : 0u);
+    const uint32_t clock = at.env_clock + std::max(kEnvelopeCount >> wait, 1u);
+    if (clock < kEnvelopeCount) {
+        at.env_clock = static_cast<uint16_t>(clock);
+        return;
+    }
+    at.env_clock = 0;
+    int32_t move = rate.step * (1 << (kPlainShift - std::min(rate.shift, kPlainShift)));
+    if (rate.exponential && move < 0) {
+        move = (move * at.level) >> level_bits;
+    }
+    at.level = static_cast<uint16_t>(std::clamp(at.level + move, 0, kEnvelopeMax));
 }
 
 /** Moves the envelope one frame. False when the release finished and the voice stopped. */
 template <class Regs> bool step_envelope(VoiceCursor &at, const Regs &regs) {
-    if (at.releasing) {
-        const auto rate = static_cast<float>(regs.adsr2 & kReleaseRateMask);
-        at.env -= 1.0f / (kReleaseBaseFrames + rate * kReleaseStepFrames);
-        if (at.env <= 0.0f) {
-            at.env = 0.0f;
-            at.playing = false;
-            at.releasing = false;
-            return false;
-        }
-    } else if (at.env < 1.0f) {
-        const float attack =
-            std::max(1.0f, static_cast<float>(attack_rate(regs)) * kAttackStepFrames);
-        at.env = std::min(1.0f, at.env + 1.0f / attack);
+    const EnvelopeRate rate = envelope_rate(at.stage, regs);
+    move_level(at, rate);
+    switch (at.stage) {
+    case EnvelopePhase::kAttack:
+        at.stage = at.level >= rate.target ? EnvelopePhase::kDecay : at.stage;
+        break;
+    case EnvelopePhase::kDecay:
+        at.stage = at.level <= rate.target ? EnvelopePhase::kSustain : at.stage;
+        break;
+    case EnvelopePhase::kSustain:
+        break;
+    case EnvelopePhase::kRelease:
+        at.playing = at.level > rate.target;
+        break;
     }
-    return true;
+    return at.playing;
 }
 
 /** Enters the block the cursor points at: its flags say where the voice goes after it. */
@@ -128,7 +206,6 @@ bool advance_cursor(VoiceCursor &at, uint32_t pitch, Passed &&passed, Load &&loa
         }
         if (at.end_after_block) {
             at.playing = false;
-            at.releasing = false;
             return true;
         }
         at.cur_addr = at.next_addr;

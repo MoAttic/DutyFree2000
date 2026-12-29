@@ -39,6 +39,8 @@ struct Output {
     bool spatial = false;
     uint32_t latency = MOTECH_AUDIO_LATENCY_BALANCED;
     int rate = 0;
+    /** True while the output holds the sound system open, which then tells of new devices. */
+    bool system = false;
     SDL_AudioStream *stream = nullptr;
     /** The device the stream was asked for. */
     SDL_AudioDeviceID asked = 0;
@@ -52,7 +54,10 @@ Output &output() {
     return *instance;
 }
 
+/** The pull function from open to close. It says that the game wants to play, stream or not. */
 std::atomic<void (*)(int16_t *, size_t)> consume{nullptr};
+/** True while a stream plays. */
+std::atomic<bool> live{false};
 std::atomic<bool> muted{false};
 
 /** Feeds the SDL stream from the pull function through the output stage in chunks until the
@@ -148,6 +153,17 @@ void stop_stream() {
     }
     out.stream = nullptr;
     out.stage.close();
+    live.store(false, std::memory_order_release);
+}
+
+/** Opens the sound system once, and false when the host has none now. */
+bool start_system() {
+    Output &out = output();
+    if (!out.system && SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        out.system = true;
+        out.stale = true;
+    }
+    return out.system;
 }
 
 /** How the chosen output is to be opened. */
@@ -160,7 +176,7 @@ MoTechAudioOutputConfig chosen() {
  *  output stage of the chosen layout. */
 bool start_stream() {
     Output &out = output();
-    const Listed *device = find(out.key);
+    const Listed *device = start_system() ? find(out.key) : nullptr;
     if (device == nullptr) {
         return false;
     }
@@ -178,6 +194,7 @@ bool start_stream() {
         return false;
     }
     if (SDL_ResumeAudioStreamDevice(out.stream)) {
+        live.store(true, std::memory_order_release);
         return true;
     }
     stop_stream();
@@ -206,8 +223,8 @@ uint32_t speaker_layouts(void *) {
     return layouts_for_channels(device != nullptr ? device->channels : 0);
 }
 
-/** Takes a config, and opens a running output anew when anything about the stream changed. A
- *  refused config leaves the previous output playing. */
+/** Takes a config, and opens a wanted output anew when anything about the stream changed or when
+ *  none plays. A refused config leaves the previous output playing. */
 int apply(void *, const MoTechAudioOutputConfig *config) {
     if (config == nullptr || config->device == nullptr) {
         return MOTECH_ERR_INVALID;
@@ -229,7 +246,8 @@ int apply(void *, const MoTechAudioOutputConfig *config) {
                                 prior_spatial != config->spatial ||
                                 prior_latency != config->latency;
     const bool changed = prior_key != config->device || layout_changed;
-    const bool reopen = out.stream != nullptr && changed;
+    const bool wanted = consume.load(std::memory_order_acquire) != nullptr;
+    const bool reopen = wanted && (changed || out.stream == nullptr);
     out.speakers = config->speakers;
     out.spatial = config->spatial;
     out.key = config->device;
@@ -238,7 +256,8 @@ int apply(void *, const MoTechAudioOutputConfig *config) {
         return MOTECH_OK;
     }
     stop_stream();
-    if (start_stream()) {
+    // The config as it was is no refusal, even while no device can play it.
+    if (start_stream() || !changed) {
         return MOTECH_OK;
     }
     out.key = prior_key;
@@ -282,34 +301,37 @@ MoTechAudioOutputConfig audio_opened() {
 /** Closes the stream and drops the pull function so no callback runs after it returns. */
 void audio_close() {
     stop_stream();
-    if (consume.exchange(nullptr, std::memory_order_acq_rel) != nullptr) {
+    consume.store(nullptr, std::memory_order_release);
+    Output &out = output();
+    if (out.system) {
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
     }
+    out.system = false;
 }
 
-/** Opens the chosen device at a rate with the pull function, and false when it cannot. */
+/** Asks for the chosen device at a rate with the pull function, and false when it plays nothing
+ * yet. The sound system stays open then, so it tells of a device that comes. */
 bool audio_open(int rate, void (*pull)(int16_t *, size_t)) {
     if (rate <= 0 || !pull) {
         return false;
     }
     audio_close();
-    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+    output().rate = rate;
+    consume.store(pull, std::memory_order_release);
+    if (!start_system()) {
         return false;
     }
-    Output &out = output();
-    out.rate = rate;
-    out.stale = true;
     (void)audio_opened();
-    consume.store(pull, std::memory_order_release);
-    if (start_stream()) {
-        return true;
-    }
-    audio_close();
-    return false;
+    return start_stream();
+}
+
+/** SDL tells of new devices by events, so there is nothing to try here. */
+bool audio_poll() {
+    return live.load(std::memory_order_acquire);
 }
 
 namespace {
-/** Moves a running output to the default device, which may play fewer layouts. */
+/** Moves a wanted output to the default device, which may play fewer layouts. */
 void follow_default() {
     stop_stream();
     output().key = kDefaultDevice;
@@ -318,7 +340,8 @@ void follow_default() {
 }
 } // namespace
 
-/** Lists the devices anew after a change, and moves off a chosen device that was removed. */
+/** Lists the devices anew after a change, moves off a chosen device that was removed, and starts an
+ *  output that is wanted and does not play. */
 void audio_event(const SDL_Event &event) {
     const bool unrelated =
         event.type != SDL_EVENT_AUDIO_DEVICE_ADDED && event.type != SDL_EVENT_AUDIO_DEVICE_REMOVED;

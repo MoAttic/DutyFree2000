@@ -35,6 +35,34 @@ struct FakeAudio {
     }
 };
 
+/** A lost stream is replaced once, and one that will not start is tried again after a while. */
+static void polls_bring_a_lost_stream_back() {
+    AudioLifecycle<FakeAudio> audio;
+    const FakeAudio::Stream other{};
+    FakeAudio::starts = FakeAudio::stops = 0;
+    assert(!audio.poll(nullptr) && FakeAudio::starts == 0);
+    assert(audio.open(48000, pull));
+    assert(audio.poll(nullptr) && audio.poll(&other) && FakeAudio::starts == 1);
+    assert(audio.poll(&FakeAudio::live) && FakeAudio::starts == 2 && FakeAudio::stops == 1);
+    FakeAudio::fail = true;
+    assert(!audio.poll(&FakeAudio::live) && FakeAudio::starts == 3 && FakeAudio::stops == 2);
+    for (int i = 0; i < kRetryPolls; ++i) {
+        assert(!audio.poll(nullptr) && FakeAudio::starts == 3);
+    }
+    assert(!audio.poll(nullptr) && FakeAudio::starts == 4);
+    FakeAudio::fail = false;
+    for (int i = 0; i < kRetryPolls; ++i) {
+        assert(!audio.poll(nullptr));
+    }
+    assert(audio.poll(nullptr) && FakeAudio::starts == 5);
+    // A suspended stream stays stopped, whatever was lost before.
+    audio.suspend();
+    assert(!audio.poll(&FakeAudio::live) && FakeAudio::starts == 5);
+    assert(audio.resume() && audio.poll(nullptr) && FakeAudio::starts == 6);
+    audio.close();
+    assert(!audio.poll(nullptr) && FakeAudio::starts == 6);
+}
+
 static int test_main() {
     AudioLifecycle<FakeAudio> audio;
     assert(audio.resume() && FakeAudio::starts == 0);
@@ -67,29 +95,34 @@ static int test_main() {
     audio.close();
     assert(audio.resume() && FakeAudio::starts == 4);
 
+    // A refused open is still asked for, so a resume tries again.
     FakeAudio::fail = true;
     assert(!audio.open(48000, pull));
-    assert(audio.resume() && FakeAudio::starts == 5);
+    assert(!audio.resume() && FakeAudio::starts == 6);
+    audio.close();
+    assert(audio.resume() && FakeAudio::starts == 6);
     audio.suspend();
     assert(audio.open(48000, pull));
     assert(!audio.resume());
     FakeAudio::fail = false;
-    assert(audio.resume() && FakeAudio::starts == 7);
+    assert(audio.resume() && FakeAudio::starts == 8);
     audio.close();
     assert(FakeAudio::stops == 5 && pulls == 5);
 
     // A restart opens a running stream anew and leaves a stopped one stopped.
-    assert(audio.restart() && FakeAudio::starts == 7);
+    assert(audio.restart() && FakeAudio::starts == 8);
     assert(audio.open(48000, pull) && audio.restart());
-    assert(FakeAudio::starts == 9 && FakeAudio::stops == 6);
+    assert(FakeAudio::starts == 10 && FakeAudio::stops == 6);
     audio.suspend();
-    assert(audio.restart() && FakeAudio::starts == 9);
-    assert(audio.resume() && FakeAudio::starts == 10);
+    assert(audio.restart() && FakeAudio::starts == 10);
+    assert(audio.resume() && FakeAudio::starts == 11);
     FakeAudio::fail = true;
     assert(!audio.restart());
     FakeAudio::fail = false;
-    assert(audio.resume() && FakeAudio::starts == 12);
+    // A changed setting tries again too, once nothing plays.
+    assert(audio.restart() && FakeAudio::starts == 13);
     audio.close();
+    polls_bring_a_lost_stream_back();
     return 0;
 }
 

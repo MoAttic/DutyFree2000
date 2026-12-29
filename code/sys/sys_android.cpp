@@ -53,6 +53,9 @@ struct Feed {
 Feed feed;
 /** True while the output is silenced. */
 std::atomic<bool> muted{false};
+/** The stream that ended by itself, such as when headphones come or go. A callback names it here
+ * and the next poll replaces it, since a callback may not close its own stream. */
+std::atomic<AAudioStream *> lost_stream{nullptr};
 /** The refresh rate of the display in millihertz, zero until the activity reads it. */
 std::atomic<uint32_t> g_refresh_mhz{0};
 
@@ -63,7 +66,7 @@ constexpr std::array<aaudio_performance_mode_t, MOTECH_AUDIO_LATENCY_COUNT> kMod
 
 /** Pulls the mix through the output stage and keeps the stream running. A muted output still
  *  pulls, so every voice keeps playing. */
-aaudio_data_callback_result_t pull_callback(AAudioStream *, void *context, void *bytes,
+aaudio_data_callback_result_t pull_callback(AAudioStream *stream, void *context, void *bytes,
                                             int32_t count) {
     Feed &from = *static_cast<Feed *>(context);
     int16_t stereo[kPullFrames * kAudioChannels];
@@ -72,6 +75,7 @@ aaudio_data_callback_result_t pull_callback(AAudioStream *, void *context, void 
         const int32_t frames = std::min(kPullFrames, count - done);
         (*from.consume)(stereo, static_cast<size_t>(frames));
         if (!from.stage.apply(stereo, out + done * kAudioChannels, static_cast<size_t>(frames))) {
+            lost_stream.store(stream, std::memory_order_release);
             return AAUDIO_CALLBACK_RESULT_STOP;
         }
         done += frames;
@@ -80,6 +84,11 @@ aaudio_data_callback_result_t pull_callback(AAudioStream *, void *context, void 
         std::memset(bytes, 0, static_cast<size_t>(count) * kAudioChannels * sizeof(int16_t));
     }
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+
+/** Hears that the system ended a stream. It runs on a thread of AAudio. */
+void lost_callback(AAudioStream *stream, void *, aaudio_result_t) {
+    lost_stream.store(stream, std::memory_order_release);
 }
 
 /** The config the next stream opens with. */
@@ -107,6 +116,7 @@ AAudioStream *AndroidAudio::start(int rate, AudioPull *consume) {
                                            kModes[latency_mode.load(std::memory_order_acquire)]);
     // Close waits for callbacks. Never acquire the control mutex here.
     AAudioStreamBuilder_setDataCallback(builder, pull_callback, &feed);
+    AAudioStreamBuilder_setErrorCallback(builder, lost_callback, nullptr);
     AAudioStream *stream = nullptr;
     auto result = AAudioStreamBuilder_openStream(builder, &stream);
     AAudioStreamBuilder_delete(builder);
@@ -378,6 +388,12 @@ bool audio_open(int rate, AudioPull pull) {
     return audio.open(rate, pull);
 }
 
+/** Replaces a stream that AAudio ended, under the control lock. */
+bool audio_poll() {
+    std::lock_guard lock(audio_mutex);
+    return audio.poll(lost_stream.exchange(nullptr, std::memory_order_acq_rel));
+}
+
 /** Suspends host audio under the control lock. */
 void audio_suspend() {
     std::lock_guard lock(audio_mutex);
@@ -389,7 +405,7 @@ void audio_resume() {
     std::lock_guard lock(audio_mutex);
     if (!audio.resume()) {
         __android_log_print(ANDROID_LOG_ERROR, "DutyFree2000",
-                            "AAudio restart failed. Resume the game to retry.");
+                            "AAudio restart failed. The game tries again every second.");
     }
 }
 

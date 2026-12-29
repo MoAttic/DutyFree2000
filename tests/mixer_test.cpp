@@ -158,8 +158,8 @@ static void test_spu2_voices() {
     put(0, 1, 0x0000, 0x3fff); // VOLL
     put(1, 1, 0x0100, 0x0000); // VOLR
     put(2, 1, 0x0200, 0x1000); // PITCH
-    put(3, 1, 0x0300, 0x8000); // ADSR1 (instant attack)
-    put(4, 1, 0x0400, 0xc020); // ADSR2
+    put(3, 1, 0x0300, 0x80ff); // ADSR1 (instant attack, full sustain level)
+    put(4, 1, 0x0400, 0xdfe0); // ADSR2 (held, instant release)
     put(5, 3, 0x2040, 0x5010); // SSA
     put(6, 2, 0x1500, 0x0001); // KON voice 0
     sound_iop_write(0x00240000, batch, sizeof batch);
@@ -243,7 +243,7 @@ static void test_stream_msc_and_saturation() {
         CHECK(sd_call(0x8010, 0x0000 | (v << 1), 0x3fff));
         CHECK(sd_call(0x8010, 0x0100 | (v << 1), 0x3fff));
         CHECK(sd_call(0x8010, 0x0200 | (v << 1), 0x1000));
-        CHECK(sd_call(0x8010, 0x0300 | (v << 1), 0x8000));
+        CHECK(sd_call(0x8010, 0x0300 | (v << 1), 0x80ff));
         CHECK(sd_call(0x8050, 0x2040 | (v << 1), 0x5010));
     }
     CHECK(sd_call(0x8030, 0x1500, 0x7));
@@ -272,7 +272,7 @@ static void test_odd_tick_rate(uint64_t hz) {
         sound_spu_write(0, blocks, sizeof blocks);
         constexpr SoundCommand queue[] = {
             {1, 0x0980, 0x3fff}, {1, 0x0a80, 0x3fff}, {1, 0x0000, 0x3fff}, {1, 0x0100, 0x3fff},
-            {1, 0x0200, 0x1000}, {1, 0x0300, 0x8000}, {1, 0x0400, 0xc020}, {2, 0x1500, 1}};
+            {1, 0x0200, 0x1000}, {1, 0x0300, 0x80ff}, {1, 0x0400, 0xdfe0}, {2, 0x1500, 1}};
         for (const auto &entry : queue)
             sound_command(entry.type, entry.reg, entry.value);
         const uint64_t period = 1000000000ull / hz;

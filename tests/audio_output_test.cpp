@@ -30,6 +30,7 @@ struct FakeSdl {
     int audio_refs = 0;
     int opens = 0;
     int refuse_opens = 0;
+    bool refuse_system = false;
     bool refuse_resume = false;
     bool live = false;
     SDL_AudioDeviceID asked = 0;
@@ -69,6 +70,9 @@ SDL_InitFlags SDL_WasInit(SDL_InitFlags) {
     return (g_sdl.window ? SDL_INIT_VIDEO : 0) | (g_sdl.audio_refs > 0 ? SDL_INIT_AUDIO : 0);
 }
 bool SDL_InitSubSystem(SDL_InitFlags) {
+    if (g_sdl.refuse_system) {
+        return false;
+    }
     ++g_sdl.audio_refs;
     return true;
 }
@@ -319,7 +323,60 @@ void a_stream_that_will_not_resume_fails_the_open() {
     fresh();
     g_sdl.refuse_resume = true;
     assert(!dfs::sys::audio_open(48000, pull));
-    assert(!g_sdl.live && g_sdl.audio_refs == 0);
+    assert(!g_sdl.live && !dfs::sys::audio_poll());
+    dfs::sys::audio_close();
+    assert(g_sdl.audio_refs == 0);
+}
+
+/** Started without a device: the sound system stays open, so a device that comes plays. */
+void a_device_that_comes_late_plays() {
+    fresh();
+    g_sdl.refuse_opens = 1;
+    assert(!dfs::sys::audio_open(48000, pull));
+    assert(!dfs::sys::audio_poll() && !g_sdl.live && g_sdl.audio_refs == 1);
+    devices_changed(SDL_EVENT_AUDIO_DEVICE_ADDED, 11);
+    assert(dfs::sys::audio_poll() && g_sdl.live);
+    assert(g_sdl.asked == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK);
+    dfs::sys::audio_close();
+    assert(!dfs::sys::audio_poll() && g_sdl.audio_refs == 0);
+}
+
+/** A reopen that fails on the new and on the previous device leaves silence until the next choice,
+ *  which may be the same config again. */
+void a_choice_after_a_failed_reopen_plays() {
+    for (const char *next : {"Speakers #2", "default"}) {
+        const MoTechAudioOutputApi &out = playing();
+        const MoTechAudioOutputConfig lost = config_on("Speakers");
+        g_sdl.refuse_opens = 2;
+        assert(out.apply(out.self, &lost) == MOTECH_ERR_IO);
+        assert(!g_sdl.live && !dfs::sys::audio_poll());
+        const MoTechAudioOutputConfig config = config_on(next);
+        assert(out.apply(out.self, &config) == MOTECH_OK);
+        assert(g_sdl.live && dfs::sys::audio_poll());
+    }
+}
+
+/** The config as it was is taken even while no device can play it, and a new one is not. */
+void a_dead_output_says_so_only_for_a_change() {
+    const MoTechAudioOutputApi &out = fresh();
+    g_sdl.refuse_opens = 100;
+    assert(!dfs::sys::audio_open(48000, pull));
+    const MoTechAudioOutputConfig same = config_on("default"), other = config_on("Speakers");
+    assert(out.apply(out.self, &same) == MOTECH_OK);
+    assert(out.apply(out.self, &other) == MOTECH_ERR_IO);
+    assert(std::strcmp(dfs::sys::audio_opened().device, "default") == 0);
+}
+
+/** A host without a sound system at the start gets one at the next choice. */
+void a_choice_starts_a_missing_sound_system() {
+    const MoTechAudioOutputApi &out = fresh();
+    g_sdl.refuse_system = true;
+    assert(!dfs::sys::audio_open(48000, pull) && g_sdl.audio_refs == 0);
+    g_sdl.refuse_system = false;
+    const MoTechAudioOutputConfig same = config_on("default");
+    assert(out.apply(out.self, &same) == MOTECH_OK && dfs::sys::audio_poll());
+    dfs::sys::audio_close();
+    assert(g_sdl.audio_refs == 0);
 }
 } // namespace
 
@@ -343,5 +400,9 @@ int main() {
     a_removed_device_moves_the_output_to_the_default();
     a_close_stops_the_stream_and_the_sound_system();
     a_stream_that_will_not_resume_fails_the_open();
+    a_device_that_comes_late_plays();
+    a_choice_after_a_failed_reopen_plays();
+    a_dead_output_says_so_only_for_a_change();
+    a_choice_starts_a_missing_sound_system();
     return test_finish();
 }

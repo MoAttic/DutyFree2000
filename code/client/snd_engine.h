@@ -23,6 +23,8 @@ inline constexpr uint16_t kLevelMask = 0x7fu;
 inline constexpr float kLevelMax = 127.0f;
 /** How far the music may stand from the tick clock after a jump before it seeks, one second. */
 inline constexpr uint64_t kReseekFrames = kAudioRateHz;
+/** The frames in which a note that a jump took away fades out. */
+inline constexpr size_t kTailFrames = size_t{kAudioRateHz} * kFadeMs / 1000;
 /** The place of each bus in the final sum. */
 enum Bus : size_t { kBusSpu, kBusMusic, kBusEngine };
 
@@ -55,6 +57,8 @@ struct Tick {
     int16_t *capture = nullptr;
     /** True for a tick of the game, which goes into the dump. */
     bool dump = false;
+    /** True when the tick waits for a song that still loads, so that each run renders the same. */
+    bool wait = false;
 };
 
 /** Bytes the guest wrote to SPU RAM. Without bytes the span is cleared. */
@@ -170,8 +174,10 @@ class Engine {
         }
     }
 
-    /** Takes up the tick clock after it jumped. A note that still sounds goes on where it is. */
+    /** Takes up the tick clock after it jumped. A note that still sounds goes on where it is, and
+     *  one that is gone fades out from the memory it played. */
     void apply(Rebase &rebase) {
+        fade_lost_notes(rebase.voices);
         ram_.swap(rebase.ram);
         for (unsigned c = 0; c < kSoundCores; ++c) {
             for (unsigned v = 0; v < kSoundVoices; ++v) {
@@ -195,7 +201,12 @@ class Engine {
         }
         for (size_t f = 0; f < frames; ++f) {
             std::array<StereoLevel, dfs::client::kBusCount> buses{};
-            const StereoLevel spu = mix_spu();
+            StereoLevel spu = mix_spu();
+            if (tail_at_ < kTailFrames) {
+                spu.left += tail_[tail_at_].left;
+                spu.right += tail_[tail_at_].right;
+                ++tail_at_;
+            }
             const StereoLevel str = music_.frame(regs_.stream_state, regs_.stream_gain, wait);
             const float sfx = regs_.volumes.sfx * regs_.volumes.master;
             const float song = regs_.volumes.music * regs_.volumes.master;
@@ -218,9 +229,44 @@ class Engine {
                                  voice.hist2);
     }
 
+    /** True when a voice plays the note that the tick clock has. Two notes may share a count after
+     *  a rollback, and a note may have seen a key off that never came. */
+    static bool same_note(const VoiceCursor &mine, const VoiceCursor &clock) {
+        return mine.seen_on_seq == clock.seen_on_seq && mine.start == clock.start &&
+               mine.seen_off_seq <= clock.seen_off_seq;
+    }
+
+    /** Renders the end of every note that the tick clock lost, under a ramp to silence, on top of
+     *  what is left of the last such end. */
+    void fade_lost_notes(const SoundCursors &clock) {
+        std::array<StereoLevel, kTailFrames> tail{};
+        std::copy(tail_.begin() + static_cast<std::ptrdiff_t>(tail_at_), tail_.end(), tail.begin());
+        for (unsigned c = 0; c < kSoundCores; ++c) {
+            for (unsigned v = 0; v < kSoundVoices; ++v) {
+                if (!same_note(voices_[c][v].at, clock[c][v])) {
+                    fade_voice(voices_[c][v], regs_.voices[c][v], regs_.master[c], tail);
+                }
+            }
+        }
+        tail_ = tail;
+        tail_at_ = 0;
+    }
+
+    /** Adds the next frames of one voice to a tail under a ramp to silence. */
+    void fade_voice(EngineVoice &voice, const SoundVoiceState &vs, const StereoLevel &master,
+                    std::array<StereoLevel, kTailFrames> &tail) {
+        for (size_t f = 0; f < kTailFrames && voice.at.playing; ++f) {
+            const float ramp =
+                static_cast<float>(kTailFrames - 1 - f) / static_cast<float>(kTailFrames);
+            const StereoLevel one = mix_voice(voice, vs, master);
+            tail[f].left += one.left * ramp;
+            tail[f].right += one.right * ramp;
+        }
+    }
+
     /** Moves a voice to where the tick clock has it, when that is another note. */
     void adopt(EngineVoice &voice, const VoiceCursor &at) {
-        if (at.seen_on_seq == voice.at.seen_on_seq) {
+        if (same_note(voice.at, at)) {
             return;
         }
         voice = EngineVoice{};
@@ -246,8 +292,9 @@ class Engine {
         const auto prev = static_cast<float>(voice.prev_sample);
         const float s = prev + (next - prev) * (static_cast<float>(at.phase) /
                                                 static_cast<float>(dfs::client::kPhaseOne));
-        const StereoLevel out{s * s15_gain(vs.voll) * master.left * at.env,
-                              s * s15_gain(vs.volr) * master.right * at.env};
+        const float env = static_cast<float>(at.level) / dfs::client::kEnvelopeUnit;
+        const StereoLevel out{s * s15_gain(vs.voll) * master.left * env,
+                              s * s15_gain(vs.volr) * master.right * env};
         dfs::client::advance_cursor(
             at, vs.pitch, [&](uint8_t index) { voice.prev_sample = voice.decoded[index]; },
             [&] { decode_block(voice); });
@@ -300,6 +347,9 @@ class Engine {
     std::vector<uint8_t> ram_;
     Snapshot regs_{};
     std::array<std::array<EngineVoice, kSoundVoices>, kSoundCores> voices_{};
+    /** The faded ends of the notes a jump took away, and how much of them has played. */
+    std::array<StereoLevel, kTailFrames> tail_{};
+    size_t tail_at_ = kTailFrames;
     Music music_;
     Limiter limiter_;
     uint64_t epoch_ = 0;

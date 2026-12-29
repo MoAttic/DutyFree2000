@@ -49,8 +49,13 @@ std::filesystem::path resolve_portable_dir(const std::filesystem::path &base_dir
 std::filesystem::path resolve_preferences_dir(const std::filesystem::path &exe_dir,
                                               const std::filesystem::path &system_dir);
 
-/** Starts host audio that pulls stereo 16 bit frames from pull, and false when no device opens. */
+/** Asks for host audio that pulls stereo 16 bit frames from pull, and false when no device plays it
+ *  yet. The request stays until audio_close, so a device that comes later or that the player picks
+ *  takes it up. */
 [[nodiscard]] bool audio_open(int rate, void (*pull)(int16_t *, size_t));
+/** Brings an output back that the system took away, where no event tells of a new one, and answers
+ *  whether one plays now. The game calls it at every tick. */
+[[nodiscard]] bool audio_poll();
 /** Stops host audio and forgets the pull function. Safe to call when audio never opened. */
 void audio_close();
 /** The output backend of this platform for the MoTech audio options. */

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The rational tick clock cadence: it owes exact frames with zero drift.
+// The rational tick clock cadence: it owes exact frames with zero drift. The envelope of a voice
+// against times that a separate model of the chip gave.
 #include "client/snd_clock.h"
 #include "client/snd_ring.h"
 #include "dfs_check.h"
@@ -77,6 +78,139 @@ void cadence_follows_arbitrary_rates() {
         }
     }
 }
+/** The registers of a voice as the envelope and the key events read them. */
+struct Regs {
+    uint16_t adsr1 = 0, adsr2 = 0;
+    uint32_t ssa = 0, lsa = 0;
+    bool lsa_set = false, released = false;
+    uint64_t key_on_seq = 1, key_off_seq = 0;
+};
+
+/** The registers as the game sends them for the five numbers of a sound. */
+Regs sound_of(unsigned attack, unsigned decay, unsigned sustain, unsigned level, unsigned release) {
+    Regs regs;
+    regs.adsr1 = static_cast<uint16_t>(0x8000u | (attack << 8) | (decay << 4) | level);
+    regs.adsr2 = static_cast<uint16_t>(0xc020u | (sustain << 6) | release);
+    return regs;
+}
+
+/** The frames until the level of a voice is at most the wanted one. */
+uint64_t frames_down_to(dfs::client::VoiceCursor &at, const Regs &regs, int level) {
+    uint64_t frames = 0;
+    for (; at.level > level; ++frames) {
+        (void)dfs::client::step_envelope(at, regs);
+    }
+    return frames;
+}
+
+/** A voice at full level in a phase. */
+dfs::client::VoiceCursor full_voice(dfs::client::EnvelopePhase phase) {
+    dfs::client::VoiceCursor at;
+    at.playing = true;
+    at.stage = phase;
+    at.level = dfs::client::kEnvelopeMax;
+    return at;
+}
+
+/** The levels 20 dB and 40 dB under the full one. */
+constexpr int kDown20 = 3276, kDown40 = 327;
+
+/** A release falls along the curve of the chip. Rate 13 is what nearly every sound of the game has,
+ *  655 ms to -20 dB and 900 ms to -40 dB. */
+void a_release_takes_its_time() {
+    struct Row {
+        unsigned rate;
+        uint64_t down20, down40, silent;
+    };
+    constexpr Row rows[] = {
+        {0, 4, 7, 15}, {5, 146, 287, 433}, {10, 4261, 6596, 6923}, {13, 31424, 43220, 44528}};
+    for (const Row &row : rows) {
+        const Regs regs = sound_of(0, 15, 127, 15, row.rate);
+        auto at = full_voice(dfs::client::EnvelopePhase::kRelease);
+        const uint64_t down20 = frames_down_to(at, regs, kDown20);
+        const uint64_t down40 = down20 + frames_down_to(at, regs, kDown40);
+        CHECK(down20 == row.down20 && down40 == row.down40 && at.playing);
+        CHECK(down40 + frames_down_to(at, regs, 0) == row.silent && !at.playing);
+    }
+    // A linear release of the same rate.
+    Regs linear = sound_of(0, 15, 127, 15, 13);
+    linear.adsr2 = static_cast<uint16_t>(linear.adsr2 & ~0x20u);
+    auto at = full_voice(dfs::client::EnvelopePhase::kRelease);
+    CHECK(frames_down_to(at, linear, 0) == 16384 && !at.playing);
+    // The gongs release at rate 26, which moves once in 32768 frames.
+    const Regs gong = sound_of(0, 15, 62, 15, 26);
+    at = full_voice(dfs::client::EnvelopePhase::kRelease);
+    for (int i = 0; i < 48000 * 2; ++i) {
+        CHECK(dfs::client::step_envelope(at, gong));
+    }
+    CHECK(at.level == 0x7fff - 2 * 8);
+}
+
+/** A sustain falls at its rate, stays a playing voice at the end, and holds at the last rate. */
+void a_sustain_falls_or_holds() {
+    struct Row {
+        unsigned rate;
+        uint64_t down20, down40, silent;
+    };
+    constexpr Row rows[] = {{0, 4, 7, 15},
+                            {40, 4261, 6596, 6923},
+                            {62, 161648, 208832, 214064},
+                            {64, 251392, 345760, 356224},
+                            {66, 323296, 417664, 428128}};
+    for (const Row &row : rows) {
+        const Regs regs = sound_of(0, 15, row.rate, 15, 13);
+        auto at = full_voice(dfs::client::EnvelopePhase::kSustain);
+        const uint64_t down20 = frames_down_to(at, regs, kDown20);
+        const uint64_t down40 = down20 + frames_down_to(at, regs, kDown40);
+        CHECK(down20 == row.down20 && down40 == row.down40);
+        CHECK(down40 + frames_down_to(at, regs, 0) == row.silent && at.playing);
+    }
+    const Regs held = sound_of(0, 15, 127, 15, 13);
+    auto at = full_voice(dfs::client::EnvelopePhase::kSustain);
+    for (int i = 0; i < 48000 * 2; ++i) {
+        CHECK(dfs::client::step_envelope(at, held));
+    }
+    CHECK(at.level == 0x7fff);
+}
+
+/** An attack rises to the top, slower near it, and a decay falls to the sustain level. */
+void an_attack_and_a_decay_reach_their_levels() {
+    using dfs::client::EnvelopePhase;
+    struct Row {
+        unsigned rate;
+        uint64_t exponential, linear;
+    };
+    constexpr Row rows[] = {{0, 6, 3}, {20, 131, 74}, {40, 4096, 2341}, {60, 131056, 74896}};
+    for (const Row &row : rows) {
+        for (const bool linear : {false, true}) {
+            Regs regs = sound_of(row.rate, 15, 127, 15, 13);
+            regs.adsr1 = static_cast<uint16_t>(linear ? regs.adsr1 & 0x7fffu : regs.adsr1);
+            dfs::client::VoiceCursor at;
+            CHECK(dfs::client::sync_cursor_keys(at, regs) && at.level == 0);
+            uint64_t frames = 0;
+            for (; at.stage == EnvelopePhase::kAttack; ++frames) {
+                CHECK(dfs::client::step_envelope(at, regs));
+            }
+            CHECK(frames == (linear ? row.linear : row.exponential) && at.level == 0x7fff);
+        }
+    }
+    struct Fall {
+        unsigned level;
+        uint64_t frames;
+    };
+    constexpr Fall falls[] = {{0, 4875}, {7, 1358}, {11, 569}, {14, 128}};
+    for (const Fall &fall : falls) {
+        const Regs regs = sound_of(0, 10, 127, fall.level, 13);
+        auto at = full_voice(EnvelopePhase::kDecay);
+        uint64_t frames = 0;
+        for (; at.stage == EnvelopePhase::kDecay; ++frames) {
+            CHECK(dfs::client::step_envelope(at, regs));
+        }
+        const int target = (static_cast<int>(fall.level) + 1) * 0x800;
+        CHECK(frames == fall.frames && at.level <= target && at.level > target - 0x100);
+    }
+}
+
 /** A loud sum is turned down at once on both channels, held, and given back bit exact. */
 void limiter_turns_down_and_recovers() {
     using namespace dfs::client;
@@ -115,6 +249,9 @@ static int test_main() {
     cadence_has_zero_drift();
     cadence_follows_arbitrary_rates();
     limiter_turns_down_and_recovers();
+    a_release_takes_its_time();
+    a_sustain_falls_or_holds();
+    an_attack_and_a_decay_reach_their_levels();
     std::printf("audio clock ok\n");
     return 0;
 }
