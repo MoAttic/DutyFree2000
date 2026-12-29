@@ -21,8 +21,14 @@ constexpr uint32_t kPlayerViewOffset = 0x6e4;
 constexpr int32_t kLoudest = 8191;
 constexpr float kPercent = 100.0f;
 constexpr int kVolumeShift = 4;
-/** The floats of one row of a view matrix. */
-constexpr size_t kRowFloats = 4;
+/** The rows of a view matrix that turn a direction, for the x, y and z of the world. */
+constexpr uint32_t kTurnRows = 3;
+
+/** One row of a guest view matrix. */
+struct ViewRow {
+    MoTechVec3 to;
+    float w;
+};
 
 /** A listener at a place that looks along -z with y up, so its right is +x. */
 MoTechSpatialListener level_listener(MoTechVec3 at) {
@@ -41,71 +47,74 @@ MoTechSpatialPlacement place(const MoTechSpatialListener *listeners, size_t coun
     }
     return placed;
 }
+
+/** The share of its headroom that a sound keeps for the nearest of the players, 1 at an eye and 0
+ *  from the fade distance on. */
+float nearest_fade(const Call &call, const MoTechVec3 &source, uint32_t players, float distance) {
+    if (players > MOTECH_SPATIAL_MAX_SEATS) {
+        std::abort();
+    }
+    std::array<MoTechSpatialListener, MOTECH_SPATIAL_MAX_SEATS> ears{};
+    const uint32_t records = call.word(call.globals.players);
+    for (uint32_t i = 0; i < players; ++i) {
+        ears[i] = level_listener(
+            *call.memory<MoTechVec3>(records + i * kPlayerRecordBytes + kPlayerEyeOffset));
+    }
+    return place(ears.data(), players,
+                 {.position = source,
+                  .radius = 0.0f,
+                  .gain = 1.0f,
+                  .curve = MOTECH_SPATIAL_CURVE_LINEAR,
+                  .distance = distance,
+                  .power = 0.0f,
+                  .floor = 0.0f})
+        .attenuation;
+}
+
+/** The sine of the azimuth of a sound in the view of the one player, positive to the right. */
+float view_pan(const Call &call, const MoTechVec3 &source, uint32_t view) {
+    const ViewRow *const row = call.memory<ViewRow>(view, kTurnRows);
+    const MoTechVec3 eye =
+        *call.memory<MoTechVec3>(call.word(call.globals.players) + kPlayerEyeOffset);
+    const float x = source.x - eye.x, y = source.y - eye.y, z = source.z - eye.z;
+    const MoTechVec3 seen = {row[0].to.x * x + row[1].to.x * y + row[2].to.x * z,
+                             row[0].to.y * x + row[1].to.y * y + row[2].to.y * z,
+                             row[0].to.z * x + row[1].to.z * y + row[2].to.z * z};
+    const MoTechSpatialListener head = level_listener({0.0f, 0.0f, 0.0f});
+    return std::sin(place(&head, 1,
+                          {.position = seen,
+                           .radius = 0.0f,
+                           .gain = 1.0f,
+                           .curve = MOTECH_SPATIAL_CURVE_NONE,
+                           .distance = 0.0f,
+                           .power = 0.0f,
+                           .floor = 0.0f})
+                        .azimuth);
+}
 } // namespace
 
 /** soundCalcVol(entry, pos, left, right, dist, range): the stereo volume of a sound. */
 void Call::soundCalcVol() {
     const uint32_t entry = arg(0), pos = arg(1), left = arg(2), right = arg(3);
-    const float distance = ctx->f[kFpArg0];
     int32_t range = sarg(kArg4);
     const float scale =
         static_cast<float>(*memory<uint16_t>(entry + kEntryRangeScaleOffset)) / kPercent;
     const float headroom = scale * static_cast<float>(kLoudest - range);
-    MoTechVec3 source{};
-    size_t players = 0;
-    if (pos) {
-        players = word(globals.local_count);
-        if (players == 0) {
-            return;
-        }
-        if (players > MOTECH_SPATIAL_MAX_SEATS) {
-            std::abort();
-        }
-        source = *memory<MoTechVec3>(pos);
-        std::array<MoTechSpatialListener, MOTECH_SPATIAL_MAX_SEATS> ears{};
-        const uint32_t records = word(globals.players);
-        for (uint32_t i = 0; i < players; ++i) {
-            ears[i] = level_listener(
-                *memory<MoTechVec3>(records + i * kPlayerRecordBytes + kPlayerEyeOffset));
-        }
-        const MoTechSpatialPlacement near = place(ears.data(), players,
-                                                  {.position = source,
-                                                   .radius = 0.0f,
-                                                   .gain = 1.0f,
-                                                   .curve = MOTECH_SPATIAL_CURVE_LINEAR,
-                                                   .distance = distance,
-                                                   .power = 0.0f,
-                                                   .floor = 0.0f});
-        range += static_cast<int32_t>(headroom * near.attenuation);
-    } else {
-        range += static_cast<int32_t>(headroom);
+    const uint32_t players = pos ? word(globals.local_count) : 0;
+    if (pos && players == 0) {
+        return;
     }
-    int32_t near_side = range, far_side = range;
+    const MoTechVec3 source = pos ? *memory<MoTechVec3>(pos) : MoTechVec3{};
+    const float fade = pos ? nearest_fade(*this, source, players, ctx->f[kFpArg0]) : 1.0f;
+    range += static_cast<int32_t>(headroom * fade);
     const uint32_t view =
         players == 1 ? word(word(globals.env.currentplayer) + kPlayerViewOffset) : uint32_t{0};
-    float pan = 0.0f;
-    if (view) {
-        const float *const m = memory<float>(view, 3 * kRowFloats);
-        const MoTechVec3 eye = *memory<MoTechVec3>(word(globals.players) + kPlayerEyeOffset);
-        const float x = source.x - eye.x, y = source.y - eye.y, z = source.z - eye.z;
-        const MoTechSpatialListener head = level_listener({0.0f, 0.0f, 0.0f});
-        const MoTechSpatialPlacement seen =
-            place(&head, 1,
-                  {.position = {m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z,
-                                m[2] * x + m[6] * y + m[10] * z},
-                   .radius = 0.0f,
-                   .gain = 1.0f,
-                   .curve = MOTECH_SPATIAL_CURVE_NONE,
-                   .distance = 0.0f,
-                   .power = 0.0f,
-                   .floor = 0.0f});
-        pan = std::sin(seen.azimuth);
-        far_side =
-            pan > 0.0f
-                ? static_cast<int32_t>(static_cast<float>(range) * (1.0f - pan))
-                : static_cast<int32_t>(pan * static_cast<float>(range) + static_cast<float>(range));
-    }
+    const float pan = view ? view_pan(*this, source, view) : 0.0f;
+    // The pan takes the far side down and leaves the near one at the whole range.
+    const auto whole = static_cast<float>(range);
+    const int32_t left_level = pan > 0.0f ? static_cast<int32_t>(whole * (1.0f - pan)) : range;
+    const int32_t right_level = pan < 0.0f ? static_cast<int32_t>(pan * whole + whole) : range;
     const int32_t volume = sword(globals.soundVolume);
-    *memory<int32_t>(left) = ((pan > 0.0f ? far_side : near_side) * volume) >> kVolumeShift;
-    *memory<int32_t>(right) = ((pan > 0.0f ? near_side : far_side) * volume) >> kVolumeShift;
+    *memory<int32_t>(left) = (left_level * volume) >> kVolumeShift;
+    *memory<int32_t>(right) = (right_level * volume) >> kVolumeShift;
 }
