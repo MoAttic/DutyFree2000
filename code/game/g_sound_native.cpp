@@ -95,7 +95,7 @@ float view_pan(const Call &call, const MoTechVec3 &source, uint32_t view) {
 
 /** soundCalcVol(entry, pos, left, right, dist, range): the stereo volume of a sound. */
 void Call::soundCalcVol() {
-    const uint32_t entry = arg(0), pos = arg(1), left = arg(2), right = arg(3);
+    const uint32_t entry = arg(0), pos = arg(1), left = arg(2), right = arg(kArg3);
     int32_t range = sarg(kArg4);
     const float scale =
         static_cast<float>(*memory<uint16_t>(entry + kEntryRangeScaleOffset)) / kPercent;
