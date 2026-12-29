@@ -4,6 +4,12 @@ include(${CMAKE_CURRENT_LIST_DIR}/lint.cmake)
 # The house flags, for the test targets. Production targets are on the strict list in cmake/lint.cmake.
 function(dfs_house target)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  # The container checks of the lint profile. With them the standard library builds its templates into each
+  # object. A test without them would link those of the game, and with them the code that its fakes replace.
+  get_property(checks GLOBAL PROPERTY MOTECH_LINT_CXX_DEFINITIONS)
+  foreach(check IN LISTS checks)
+    target_compile_definitions(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${check}>")
+  endforeach()
 endfunction()
 # The VU1 interpreter sources, shared by the shim and the VU1 unit tests. The vu1_*.h files hold the
 # instruction families and the tables, so only the translation units are listed.
