@@ -27,6 +27,8 @@ constexpr U kSceneCount = 16, kSceneShift = 17, kSceneBase = 0x1200000, kReadBac
 constexpr U kReadScene = 7, kReadSide = 32, kReadQuads = kReadSide * kReadSide / 4;
 /** Where the guest counts its fields and keeps its arithmetic. */
 constexpr U kFieldCount = 0x920, kArithmetic = 0x924;
+/** Where the display registers of the two picture buffers lie. */
+constexpr U kDisplayTable = 0x930;
 
 /** Builds one packet stream of A+D register writes and images. */
 class PacketBuilder {
@@ -84,7 +86,14 @@ constexpr uint64_t gs_texel(U u, U v) {
 }
 
 /** The side of the texture each scene uploads and where it lies, in blocks of local memory. */
-constexpr U kTextureSide = 64, kTextureBlock = 0x3000;
+constexpr U kTextureSide = 64, kTextureBlock = 0x3500;
+/** The page of local memory where a scene draws. The scenes take turns with two buffers, so the one
+ *  on screen is never drawn into. */
+constexpr U picture_page(const SceneLoad &load, U scene) {
+    constexpr U kPageWidth = 64, kPageHeight = 32;
+    const U rows = (static_cast<U>(load.height) + kPageHeight - 1) / kPageHeight;
+    return scene % 2 * (static_cast<U>(load.width) / kPageWidth) * rows;
+}
 /** A repeatable number for shape i of a scene, below the limit. */
 constexpr U scattered(U scene, U i, U salt, U limit) {
     U value = (scene + 1) * 2654435761u ^ (i + 7) * 40503u ^ salt * 2246822519u;
@@ -109,11 +118,11 @@ inline void add_texture(PacketBuilder &out, U scene) {
 }
 
 /** Clears the picture and its depth and sets the state of the shapes. */
-inline void add_clear(PacketBuilder &out, const SceneLoad &load) {
-    constexpr uint64_t kDepthPage = 0xA0, kAlways = 1, kGreaterEqual = 2;
+inline void add_clear(PacketBuilder &out, const SceneLoad &load, U scene) {
+    constexpr uint64_t kDepthPage = 0x118, kAlways = 1, kGreaterEqual = 2;
     const auto right = static_cast<U>(load.width), bottom = static_cast<U>(load.height);
     out.registers();
-    out.put(R_FRAME_1, static_cast<uint64_t>(right / 64) << 16);
+    out.put(R_FRAME_1, picture_page(load, scene) | static_cast<uint64_t>(right / 64) << 16);
     out.put(R_ZBUF_1, kDepthPage);
     out.put(R_XYOFFSET_1, 0);
     out.put(R_SCISSOR_1, uint64_t{right - 1} << 16 | uint64_t{bottom - 1} << 48);
@@ -164,7 +173,9 @@ inline void add_read(PacketBuilder &out, const SceneLoad &load, bool reads) {
         }
         return;
     }
-    out.put(R_BITBLTBUF, static_cast<uint64_t>(load.width / 64) << 16);
+    constexpr U kBlocksPerPage = 32;
+    out.put(R_BITBLTBUF, picture_page(load, kReadScene) * kBlocksPerPage |
+                             static_cast<uint64_t>(load.width / 64) << 16);
     out.put(R_TRXPOS, 16 | uint64_t{16} << 16);
     out.put(R_TRXREG, kReadSide | uint64_t{kReadSide} << 32);
     out.put(R_TRXDIR, 1);
@@ -176,7 +187,7 @@ inline U lay_scenes(uint8_t *ram, const SceneLoad &load) {
     for (U scene = 0; scene < kSceneCount; ++scene) {
         PacketBuilder out;
         add_texture(out, scene);
-        add_clear(out, load);
+        add_clear(out, load, scene);
         for (U i = 0; i < load.shapes; ++i) {
             add_shape(out, load, scene, i);
         }
@@ -228,6 +239,9 @@ inline void add_transfers(std::vector<U> &code, U quads) {
                   lui(t0, kSceneBase >> 16), addu(t4, t4, t0), lui(t5, 0x1001),
                   dma(t4, kGifControl + kDmaAddress), li(t0, quads),
                   dma(t0, kGifControl + kDmaCount), li(t0, 0x101), dma(t0, kGifControl)});
+    // The buffer of this scene is on screen from the next field on.
+    append(code, {andi(t4, s1, 1), shift_left(t4, t4, 2), immediate(35, t4, t0, kDisplayTable),
+                  lui(t4, 0x1200), immediate(43, t4, t0, 0x90)});
     append(code, {li(t0, kReadScene), bne(t3, t0, 7), kNop, lui(t4, kReadBack >> 16),
                   dma(t4, kVifControl + kDmaAddress), li(t0, kReadQuads),
                   dma(t0, kVifControl + kDmaCount), li(t0, 0x100), dma(t0, kVifControl)});
@@ -249,6 +263,10 @@ inline void load_scene_program(uint8_t *ram, const SceneLoad &load) {
     assert(load.width % 64 == 0 && load.rounds > 0);
     load_program(ram, true);
     const U quads = lay_scenes(ram, load);
+    for (const U scene : {0u, 1u}) {
+        put(ram, kDisplayTable + scene * 4,
+            picture_page(load, scene) | static_cast<U>(load.width / 64) << 9);
+    }
     assert(quads < 0x8000);
     // The start of the program of guest_program.h makes the semaphore, the worker and the handler.
     constexpr size_t kStartWords = 20;
