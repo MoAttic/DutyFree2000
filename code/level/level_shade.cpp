@@ -26,18 +26,22 @@ constexpr float kInsideShare = 0.1f, kInsideMost = 0.25f;
 
 using Point = std::array<float, kAxes>;
 
+/** A position as an array, so that a loop may walk its axes. */
 Point point_of(const MoTechVec3 &v) {
     return {v.x, v.y, v.z};
 }
 
+/** The vector from b to a. */
 Point minus(const Point &a, const Point &b) {
     return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
 
+/** The cross product, at right angles to both. */
 Point cross(const Point &a, const Point &b) {
     return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
 
+/** The dot product. */
 float dot(const Point &a, const Point &b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
@@ -54,7 +58,9 @@ bool meets(const std::array<Point, kCorners> &triangle, const Point &from, const
     const float a = dot(offset, across) / area;
     const Point turned = cross(offset, u);
     const float b = dot(toward, turned) / area;
-    return a >= 0.0f && b >= 0.0f && a + b <= 1.0f && dot(v, turned) / area > 0.0f;
+    const bool is_past_sides = a >= 0.0f && b >= 0.0f;
+    const bool is_inside = is_past_sides && a + b <= 1.0f;
+    return is_inside && dot(v, turned) / area > 0.0f;
 }
 
 /** The unit vector along another one. */
@@ -65,6 +71,7 @@ Point unit(const Point &v) {
 
 } // namespace
 
+/** The smallest box around some triangles. */
 Shade::Box Shade::box_of(std::span<const Triangle> triangles) {
     constexpr float kFar = std::numeric_limits<float>::max();
     Box box{{kFar, kFar, kFar}, {-kFar, -kFar, -kFar}};

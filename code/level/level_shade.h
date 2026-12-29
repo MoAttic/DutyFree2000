@@ -3,6 +3,7 @@
 // shades the corners of the rooms with it. Baked gets the same shadows from the light baker.
 #pragma once
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -30,8 +31,9 @@ class Shade {
                     const MoTechVec3 &normal) const;
 
   private:
-    using Point = std::array<float, 3>;
-    using Triangle = std::array<Point, 3>;
+    static constexpr size_t kAxisCount = 3, kCornerCount = 3;
+    using Point = std::array<float, kAxisCount>;
+    using Triangle = std::array<Point, kCornerCount>;
     struct Box {
         Point low, high;
     };

@@ -130,10 +130,12 @@ struct Sample {
     MoTechVec3 point, normal, color;
 };
 
+/** The dot product. */
 float dot(const MoTechVec3 &a, const MoTechVec3 &b) {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
+/** The unit vector along another one. */
 MoTechVec3 unit(const MoTechVec3 &v) {
     const float length = std::sqrt(dot(v, v));
     return {v.x / length, v.y / length, v.z / length};
@@ -455,36 +457,52 @@ void take_lamps(const Scene &scene, Colors &colors) {
     }
 }
 
+/** The sums over the corners of one room. */
+struct RoomSum {
+    Mean solid, other, shaded;
+    bool sunny = false;
+
+    /** The light of the room, by the rule of ambient_of. */
+    MoTechVec3 light() const {
+        if (sunny && shaded.area > 0) {
+            return shaded.mean();
+        }
+        return solid.area > 0 ? solid.mean() : other.mean();
+    }
+};
+
+/** Adds one surface to the sums of its room. reached is null in a level without a sun. */
+void add_surface(RoomSum &room, const Surface &surface, const std::vector<MoTechVec3> &left,
+                 const std::vector<bool> *reached) {
+    const bool solid = is_solid(surface);
+    for (size_t i = 0; i < surface.indices.size(); ++i) {
+        const uint32_t v = surface.indices[i];
+        (solid ? room.solid : room.other).add(left[v], area_of(surface, i - i % kCorners));
+        if (!solid) {
+            continue;
+        }
+        if (reached != nullptr && (*reached)[v]) {
+            room.sunny = true;
+        } else {
+            room.shaded.add(left[v], 1.0);
+        }
+    }
+}
+
 /** The light that the sun and the lamps leave each room. In a room that the sun reaches, it is the
  * mean over the corners in the shadow. They count alike there, since the corners of a far dune are
  * few, wide and lit by no rule of ours. In any other room it is the mean over the area. Beams and
  * glass count only in a room that has nothing else. */
 std::vector<RoomAmbient> ambient_of(const Scene &scene, const Colors &left,
                                     const Reached &reached) {
-    struct Room {
-        Mean solid, other, shaded;
-        bool sunny = false;
-    };
-    std::map<uint32_t, Room> sums;
+    std::map<uint32_t, RoomSum> sums;
     for (size_t s = 0; s < scene.surfaces.size(); ++s) {
         const Surface &surface = scene.surfaces[s];
-        Room &room = sums[surface.room];
-        const bool solid = is_solid(surface);
-        for (size_t i = 0; i < surface.indices.size(); ++i) {
-            const uint32_t v = surface.indices[i];
-            (solid ? room.solid : room.other).add(left[s][v], area_of(surface, i - i % kCorners));
-            if (solid && !reached.empty() && reached[s][v]) {
-                room.sunny = true;
-            } else if (solid) {
-                room.shaded.add(left[s][v], 1.0);
-            }
-        }
+        add_surface(sums[surface.room], surface, left[s], reached.empty() ? nullptr : &reached[s]);
     }
     std::vector<RoomAmbient> rooms;
     for (const auto &[room, sum] : sums) {
-        const bool shaded = sum.sunny && sum.shaded.area > 0;
-        const Mean &best = shaded ? sum.shaded : sum.solid.area > 0 ? sum.solid : sum.other;
-        rooms.push_back({room, best.mean()});
+        rooms.push_back({room, sum.light()});
     }
     return rooms;
 }
