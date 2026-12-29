@@ -237,6 +237,16 @@ double interpolation_alpha() {
     return g_alpha.load(std::memory_order_relaxed);
 }
 
+/** See the header: places the picture that is drawn next. */
+PictureAlpha::PictureAlpha(double alpha) {
+    g_alpha.store(alpha, std::memory_order_relaxed);
+}
+
+/** See the header: the extra present is over. */
+PictureAlpha::~PictureAlpha() {
+    g_alpha.store(1.0, std::memory_order_relaxed);
+}
+
 /** See the header: the way from the view of a tick to the next. */
 bool interpolated_view(uint64_t tick, float (&out)[sys::kMatrixFloats]) {
     const sys::NextView next =
@@ -713,11 +723,10 @@ void idle_present(uint64_t until_ns) {
             return sys::monotonic_ns();
         },
         [&](double alpha) {
-            g_alpha.store(s.held_again ? 1.0 : alpha, std::memory_order_relaxed);
+            const PictureAlpha placed(s.held_again ? 1.0 : alpha);
             (void)render_frame(s, turned_display(s), s.held_size, options, nullptr);
             return sys::monotonic_ns();
         });
-    g_alpha.store(1.0, std::memory_order_relaxed);
 }
 
 /** Opens the display and the options once. The guest clock and the frame telemetry skip this, as

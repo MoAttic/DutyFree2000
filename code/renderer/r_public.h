@@ -70,6 +70,15 @@ ViewRequest view_request(sys::Size output, const TsOptions &options);
  *  One outside an extra idle present. A host that draws interpolated state reads it for each
  *  present. */
 double interpolation_alpha();
+/** Holds interpolation_alpha at the place of one extra present while it is drawn. The alpha is one
+ *  again after it. */
+class PictureAlpha {
+  public:
+    explicit PictureAlpha(double alpha);
+    ~PictureAlpha();
+    PictureAlpha(const PictureAlpha &) = delete;
+    PictureAlpha &operator=(const PictureAlpha &) = delete;
+};
 /** Writes the view (16 floats, row major, the layout the guest look at writes) that something drawn
  *  at a camera tick has in the picture being presented. It lies at interpolation_alpha on the way
  * to the view of the next tick, which the next picture of the guest shows, so nothing jumps there.

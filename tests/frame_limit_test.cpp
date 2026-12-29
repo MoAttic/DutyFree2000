@@ -329,6 +329,69 @@ void interpolated_camera() {
     renderer::configure({});
     sys::live_camera().reset();
 }
+
+/** Commits a view turned around the up axis as the next tick of the live camera. */
+void commit_view(float yaw) {
+    sys::Pose pose;
+    pose.rot[1] = std::sin(yaw / 2);
+    pose.rot[3] = std::cos(yaw / 2);
+    float view[16];
+    sys::view_from_pose(pose, view);
+    sys::live_camera().capture(view);
+    sys::live_camera().tick();
+}
+
+/** The yaw of the view that a drawing of a tick has in the picture being presented. */
+float presented_yaw(uint64_t tick) {
+    float view[16];
+    CHECK(renderer::interpolated_view(tick, view));
+    const sys::Pose pose = sys::pose_from_view(view);
+    return 2 * std::atan2(pose.rot[1], pose.rot[3]);
+}
+
+/** A fast turn at four pictures a tick, on the schedule of the host. The picture of a tick shows
+ *  the view of that tick, and each extra present reads a view one even step further, over the ticks
+ *  too. The reads leave the ticks of the camera as they were. */
+void late_pictures_turn_between_ticks() {
+    constexpr float kTurn = 0.2f;
+    constexpr int kPictures = 4, kTurnTicks = 12;
+    constexpr uint32_t kCap = 240000;
+    sys::live_camera().reset();
+    commit_view(0);
+    commit_view(kTurn);
+    sys::Cadence cadence;
+    float last = -kTurn / kPictures;
+    for (int i = 0; i < kTurnTicks; ++i) {
+        commit_view(kTurn * float(i + 2));
+        const uint64_t newest = sys::live_camera().newest()->tick, held = newest - 2;
+        const auto step = [&] {
+            const float yaw = presented_yaw(held);
+            CHECK(std::abs(yaw - last - kTurn / kPictures) < 2e-3f);
+            last = yaw;
+        };
+        {
+            const renderer::PictureAlpha tick_picture(0.0);
+            step();
+        }
+        const uint64_t start = uint64_t(i + 1) * sys::kNtscFieldNs;
+        cadence.slot_ns = start;
+        uint64_t now = start;
+        const sys::IdleSchedule plan{start + sys::kNtscFieldNs, start, sys::kNtscFieldNs, kCap,
+                                     kGuardNs};
+        const int extra = sys::present_between(
+            plan, cadence, [&](uint64_t until) { return now = until; },
+            [&](double alpha) {
+                const renderer::PictureAlpha placed(alpha);
+                CHECK(renderer::interpolation_alpha() == alpha);
+                step();
+                return now;
+            });
+        CHECK(extra == kPictures - 1 && renderer::interpolation_alpha() == 1.0);
+        CHECK(sys::live_camera().newest()->tick == newest);
+        CHECK(std::abs(presented_yaw(held) - kTurn * float(i + 1)) < 1e-3f);
+    }
+    sys::live_camera().reset();
+}
 } // namespace
 
 /** Runs every case inside the budget. */
@@ -344,6 +407,7 @@ int main() {
     fancy_availability();
     view_request();
     interpolated_camera();
+    late_pictures_turn_between_ticks();
     std::puts("frame_limit done");
     return test_finish();
 }

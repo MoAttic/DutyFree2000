@@ -7,6 +7,7 @@
 #include "fakes/gpu_probe.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_native.h"
+#include "renderer/r_public.h"
 #include "sys/sys_interp.h"
 #include <algorithm>
 #include <cmath>
@@ -733,9 +734,9 @@ void redraw_lets_old_meshes_go() {
     CHECK(seen.expired());
 }
 
-/** The mark of a world seen at the tick with the camera of make_draw. */
-uint64_t world_mark() {
-    const MeshDraw seen = ticked(kNoMesh, kNoMaterial);
+/** The mark of a world seen at a tick with the camera of make_draw. */
+uint64_t world_mark(uint64_t tick = kTick) {
+    const MeshDraw seen = ticked(kNoMesh, kNoMaterial, tick);
     WorldMark mark{*seen.tick_view, {}, 1, 100};
     std::copy(std::begin(seen.view_projection), std::end(seen.view_projection),
               std::begin(mark.view_projection));
@@ -858,6 +859,63 @@ void redraw_cuts_the_world_at_the_near_plane() {
     }
 }
 
+/** The live camera turns from one tick to the next. Each picture between them draws the world of
+ * the guest where the presented view puts it, and the HUD where it was. */
+void redraw_follows_the_presented_view() {
+    registry_clear();
+    gs_gpu_reset();
+    constexpr float kTurn = 0.2f;
+    const auto turn = [](float yaw, float (&view)[16]) {
+        dfs::sys::Pose pose;
+        pose.rot[1] = std::sin(yaw / 2);
+        pose.rot[3] = std::cos(yaw / 2);
+        dfs::sys::view_from_pose(pose, view);
+    };
+    auto &camera = dfs::sys::live_camera();
+    camera.reset();
+    camera.capture(kIdentity);
+    camera.tick();
+    const uint64_t tick = camera.newest()->tick;
+    const float points[3][3] = {{-5, -5, 10}, {5, -5, 10}, {5, 5, 40}};
+    const uint64_t world = world_mark(tick), still = submit_mark({});
+    const GsTarget t = frame_target();
+    sys::GpuDisplay held;
+    for (int field = 0; field < 2; ++field) {
+        gs_gpu_draw(clear_draw(t));
+        gs_gpu_native_draw(world, t, GsPixelState{});
+        gs_gpu_draw(guest_triangle(t, points));
+        gs_gpu_native_draw(still, t, GsPixelState{});
+        gs_gpu_draw(guest_triangle(t, points));
+        CHECK(gs_gpu_present({t.fbp, t.fbw, 0, 0, 0, kSide, kSide, false, 0}, held));
+    }
+    CHECK(held.view_tick == tick);
+    float view[16];
+    turn(kTurn, view);
+    camera.capture(view);
+    camera.tick();
+    const GsDraw before = guest_triangle(t, points);
+    for (const float alpha : {0.25f, 0.5f, 0.75f, 1.0f}) {
+        const PictureAlpha placed(alpha);
+        sys::GpuDisplay shown = held;
+        std::vector<MoTechGpuVertex> drawn;
+        for (const RecordedDraw &d : redrawn(shown, interpolated_view)) {
+            drawn.insert(drawn.end(), d.vertices.begin(), d.vertices.end());
+        }
+        CHECK(drawn.size() == 6 && shown.target != held.target);
+        turn(kTurn * alpha, view);
+        for (size_t i = 0; i < 3 && drawn.size() == 6; ++i) {
+            const float *p = points[i];
+            const float x = p[0] * view[0] + p[1] * view[4] + p[2] * view[8];
+            const float z = p[0] * view[2] + p[1] * view[6] + p[2] * view[10];
+            CHECK(std::fabs(drawn[i].x - (64.0f + 64.0f * x / z)) < 0.05f);
+            CHECK(std::fabs(drawn[i].x - before.vertices[i].x) > 1.0f);
+            CHECK(drawn[i + 3].x == before.vertices[i].x && drawn[i + 3].y == before.vertices[i].y);
+        }
+    }
+    CHECK(camera.newest()->tick == tick + 1);
+    camera.reset();
+}
+
 int test_main(int argc, char **argv) {
     CaseGroup cases(argc, argv);
     sys::set_gpu_enqueue_hook(serve);
@@ -878,6 +936,7 @@ int test_main(int argc, char **argv) {
     cases.run("redraw_lets_old_meshes_go", redraw_lets_old_meshes_go);
     cases.run("redraw_moves_the_world_of_the_guest", redraw_moves_the_world_of_the_guest);
     cases.run("redraw_cuts_the_world_at_the_near_plane", redraw_cuts_the_world_at_the_near_plane);
+    cases.run("redraw_follows_the_presented_view", redraw_follows_the_presented_view);
     sys::set_gpu_enqueue_hook(nullptr);
     return 0;
 }
