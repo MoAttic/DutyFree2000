@@ -113,6 +113,7 @@ struct ThreadRole::Row {
     ThreadClock clock;
 };
 
+/** Names the thread and enters it into the table. */
 ThreadRole::ThreadRole(const char *role) : row_(std::make_unique<Row>(Row{role, own_clock()})) {
     show_name(role);
     auto &table = roles<Row>();
@@ -120,6 +121,7 @@ ThreadRole::ThreadRole(const char *role) : row_(std::make_unique<Row>(Row{role, 
     table.live.push_back(row_.get());
 }
 
+/** Books the time of the thread and takes it out of the table. */
 ThreadRole::~ThreadRole() {
     auto &table = roles<Row>();
     const std::lock_guard guard(table.lock);

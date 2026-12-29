@@ -118,7 +118,7 @@ run_threads() {
                 printf '{"repeat":%s,"cores":%s,"load":"%s","run":%s}\n' "$repeat" "$cores" \
                     "$(cut -d' ' -f1 /proc/loadavg)" \
                     "$(taskset -c "$(IFS=,; echo "${allowed[*]:0:cores}")" \
-                        "$ROOT/.scratch/release/thread_bench" "${mode%-*}" "$clock" 1200 60000 1000)" |
+                        "$ROOT/.scratch/release/thread_bench" "${mode%-*}" "$clock" 1200 140000 2300)" |
                     tee -a "$out/bench.jsonl"
             done
         done

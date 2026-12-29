@@ -22,9 +22,12 @@ using namespace dfs::test;
 namespace {
 /** The fields before the timing starts, which build the first textures and start every thread. */
 constexpr uint64_t kWarmFields = 60;
+/** The side of a shape in pixels. Small ones keep the software GPU from taking all the time, which
+ * a real GPU would not take either. */
+constexpr U kShapeSide = 8;
 /** The points of the curve of frame time over a run. */
 constexpr size_t kCurvePoints = 24;
-/** Shares of a sorted run. */
+/** The nanoseconds of a millisecond and of a second. */
 constexpr double kNsPerMs = 1e6, kNsPerS = 1e9;
 
 /** What the counters of the game say at one moment. */
@@ -158,8 +161,7 @@ int main(int argc, char **argv) {
     setup.every_picture = !setup.realtime;
     setup.load.rounds = static_cast<U>(number(4));
     setup.load.shapes = static_cast<U>(number(5));
-    setup.load.width = 640;
-    setup.load.height = 448;
+    setup.load.side = kShapeSide;
     const uint64_t fields = number(3);
     ThreadRig::play(setup, [&](ThreadRig &rig) { measure(rig, fields); });
     return 0;

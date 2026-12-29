@@ -17,12 +17,14 @@ struct SceneLoad {
     int width = 320, height = 224;
     /** Triangles and textured sprites of a field, one of each in turn. */
     U shapes = 200;
+    /** The side of a shape in pixels. */
+    U side = 48;
     /** Rounds of guest arithmetic in a field, at least one. */
     U rounds = 2000;
 };
 
 /** The scenes the main thread goes through, and where they and the pixels read back lie. */
-constexpr U kSceneCount = 16, kSceneShift = 17, kSceneBase = 0x1200000, kReadBack = 0x1500000;
+constexpr U kSceneCount = 16, kSceneShift = 18, kSceneBase = 0x1200000, kReadBack = 0x1700000;
 /** The scene whose field reads pixels back, and the square it reads. */
 constexpr U kReadScene = 7, kReadSide = 32, kReadQuads = kReadSide * kReadSide / 4;
 /** Where the guest counts its fields and keeps its arithmetic. */
@@ -142,9 +144,10 @@ inline void add_clear(PacketBuilder &out, const SceneLoad &load, U scene) {
 
 /** Adds one shaded triangle or one blended sprite with the texture. */
 inline void add_shape(PacketBuilder &out, const SceneLoad &load, U scene, U i) {
-    constexpr U kSpread = 48, kDepths = 1u << 24;
-    const U x = scattered(scene, i, 1, static_cast<U>(load.width) - kSpread);
-    const U y = scattered(scene, i, 2, static_cast<U>(load.height) - kSpread);
+    constexpr U kDepths = 1u << 24;
+    const U side = load.side;
+    const U x = scattered(scene, i, 1, static_cast<U>(load.width) - side);
+    const U y = scattered(scene, i, 2, static_cast<U>(load.height) - side);
     const U z = scattered(scene, i, 3, kDepths);
     const U color = 0x40000000u | scattered(scene, i, 4, 0x808080);
     if (i % 2 == 0) {
@@ -152,9 +155,9 @@ inline void add_shape(PacketBuilder &out, const SceneLoad &load, U scene, U i) {
         out.put(R_RGBAQ, color);
         out.put(R_XYZ2, gs_point(x, y, z));
         out.put(R_RGBAQ, color ^ 0x404040);
-        out.put(R_XYZ2, gs_point(x + kSpread, y + kSpread / 3, z / 2));
+        out.put(R_XYZ2, gs_point(x + side, y + side / 3, z / 2));
         out.put(R_RGBAQ, color ^ 0x007F00);
-        out.put(R_XYZ2, gs_point(x + kSpread / 2, y + kSpread, z));
+        out.put(R_XYZ2, gs_point(x + side / 2, y + side, z));
         return;
     }
     out.put(R_PRIM, 6 | 1 << 4 | 1 << 6 | 1 << 8);
@@ -162,7 +165,7 @@ inline void add_shape(PacketBuilder &out, const SceneLoad &load, U scene, U i) {
     out.put(R_UV, gs_texel(0, 0));
     out.put(R_XYZ2, gs_point(x, y, z));
     out.put(R_UV, gs_texel(kTextureSide, kTextureSide));
-    out.put(R_XYZ2, gs_point(x + kSpread, y + kSpread, z));
+    out.put(R_XYZ2, gs_point(x + side, y + side, z));
 }
 
 /** Ends a scene with a move of pixels to the guest, or with as many writes that do nothing. */

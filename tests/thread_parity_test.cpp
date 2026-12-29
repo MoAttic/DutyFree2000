@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <ranges>
 #include <set>
 #include <string_view>
 
@@ -40,7 +41,8 @@ Outcome outcome(ThreadRig &rig, std::vector<uint8_t> &state, Threads threads, ui
     out.sound.resize(kSoundFrames * 2);
     audio_render_frames(out.sound.data(), kSoundFrames);
     rig.finish_pictures();
-    for (const ShownPicture &picture : rig.display().pictures()) {
+    // A load leaves the GPU as it is, so the first picture is what the run before drew.
+    for (const ShownPicture &picture : rig.display().pictures() | std::views::drop(1)) {
         out.pictures.push_back(picture.digest);
     }
     rig.display().forget();
@@ -71,8 +73,8 @@ void compare(const Outcome &one, const Outcome &many) {
 
 /** Ends the test when a run had nothing to compare: still pictures, silence or an idle guest. */
 void has_content(const Outcome &run, uint64_t fields) {
-    // The first field shows nothing, since no picture was finished before it.
-    if (run.pictures.size() != fields - 1) {
+    // The first field shows nothing, and the second what the run before drew.
+    if (run.pictures.size() != fields - 2) {
         fail("a field was not shown", run.pictures.size());
     }
     const std::set<uint64_t> kinds(run.pictures.begin(), run.pictures.end());
