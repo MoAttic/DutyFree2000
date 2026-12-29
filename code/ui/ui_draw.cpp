@@ -36,6 +36,10 @@ constexpr uint32_t kInkHint = 0xa0a0a0ffu;
 constexpr uint32_t kInkIdle = 0xc7c7c7ffu;
 constexpr uint32_t kInkLocked = 0x6b6b6bffu;
 constexpr uint32_t kOutlineFocus = 0x00009fffu;
+/** The band behind the row in focus, solid so it reads on a television from a couch. */
+constexpr uint32_t kFocusBand = 0x3838c8ffu;
+/** A locked row in focus: still gray, and light enough to read on the band. */
+constexpr uint32_t kInkLockedFocus = 0xa8a8a8ffu;
 /** The green and blue of the label in focus, whose red channel flashes. */
 constexpr uint32_t kInkFocusBase = 0x00efefffu;
 constexpr uint32_t kArrowIdle = 0x00800061u;
@@ -212,7 +216,7 @@ Inks label_inks(const Paint &paint, const OptionsRow &row, bool selected) {
         inks = {kInkFocusBase | (red << kRedShift), kOutlineFocus};
     }
     if (!row.enabled) {
-        inks.face = kInkLocked;
+        inks.face = selected ? kInkLockedFocus : kInkLocked;
     }
     return inks;
 }
@@ -220,8 +224,9 @@ Inks label_inks(const Paint &paint, const OptionsRow &row, bool selected) {
 /** Draws the value of a row between its arrows, or alone over a bar. */
 void draw_value(const Paint &paint, const OptionsRow &row, float line, bool selected) {
     const std::string value = fitted(row.value, menu_value_room(row));
+    const uint32_t locked = selected ? kInkLockedFocus : kInkLocked;
     outlined(paint, MenuFace::Large, {menu_value_edge - width_of(MenuFace::Large, value), line},
-             value, {row.enabled ? kInkIdle : kInkLocked, kBlack});
+             value, {row.enabled ? kInkIdle : locked, kBlack});
     if (!row.enabled || !row.adjustable || row.level >= 0) {
         return;
     }
@@ -233,14 +238,33 @@ void draw_value(const Paint &paint, const OptionsRow &row, float line, bool sele
     arrow(paint, art.right_arrow, {menu_right_arrow_x, line + kArrowDownLine}, color);
 }
 
-/** Draws the rows of a part that are on screen. */
-void draw_rows(const Paint &paint, const std::vector<OptionsRow> &rows, size_t selected) {
+/** Marks the row in focus with a band as wide as the reach of the pointer and an arrow before its
+ *  label, whose left edge is given in units. */
+void focus_mark(const Paint &paint, const PlacedRow &placed, float label_x) {
+    const auto &layout = paint.layout;
+    const bool boxed = layout.part == MenuPart::Box;
+    const int left = layout.x(boxed ? menu_box_edge : menu_row_left);
+    const int right = layout.x(boxed ? menu_box_width - menu_box_edge : menu_row_right);
+    paint.r.sink.fill({left, placed.y, right - left, placed.height}, faded(kFocusBand, paint.fade));
+    arrow(paint, sys::menu_art().right_arrow,
+          {label_x - menu_arrow_width, placed.line + kArrowDownLine}, kArrowFocus);
+}
+
+/** Draws the rows of a part on screen and marks the selected one when it has the focus. */
+void draw_rows(const Paint &paint, const std::vector<OptionsRow> &rows, size_t selected,
+               bool has_focus) {
     const auto &layout = paint.layout;
     const float middle = (layout.part == MenuPart::Box ? menu_box_width : menu_canvas_width) / 2;
     for (const PlacedRow &placed : layout.place(rows)) {
         const OptionsRow &row = rows[placed.row];
         const bool focused = placed.row == selected;
         const Inks inks = label_inks(paint, row, focused);
+        const float label_x = layout.part == MenuPart::Page
+                                  ? menu_label_x
+                                  : middle - width_of(MenuFace::Large, row.label) / 2;
+        if (focused && has_focus) {
+            focus_mark(paint, placed, label_x);
+        }
         if (layout.part != MenuPart::Page) {
             centred(paint, MenuFace::Large, {middle, placed.line}, row.label, inks);
             continue;
@@ -285,7 +309,7 @@ void zoombox(const Paint &paint, OptionsMenu &menu) {
     if (menu.boxed() && menu.grown() >= 1.0f) {
         centred(paint, MenuFace::Small, {menu_box_width / 2, menu_question_line}, menu.question(),
                 {kInkIdle, kBlack});
-        draw_rows(paint, menu.rows(), menu.selected());
+        draw_rows(paint, menu.rows(), menu.selected(), true);
     }
 }
 
@@ -397,7 +421,8 @@ void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, MoTechPromp
         arrow(chrome, art.left_arrow, {menu_tab_left_x, menu_tab_line + kArrowDownLine}, color);
         arrow(chrome, art.right_arrow, {menu_tab_right_x, menu_tab_line + kArrowDownLine}, color);
     }
-    draw_rows(paint, menu.page_rows(), menu.page_selected());
+    // Behind a question the focus is in its box, so the page marks no row.
+    draw_rows(paint, menu.page_rows(), menu.page_selected(), !menu.boxed());
     centred(paint, MenuFace::Small, {menu_middle, page.help_line}, menu.help(), {kInkIdle, kBlack});
     if (menu.boxed()) {
         zoombox({*this, layout, 1.0f, flash}, menu);

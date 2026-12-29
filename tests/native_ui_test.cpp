@@ -105,6 +105,8 @@ struct Fake : AudioSettings {
     }
 };
 
+constexpr uint32_t kBand = 0x3838c8ffu, kMarker = 0x00ff00ffu;
+
 std::vector<Quad> flatten(const std::vector<uint64_t> &ids) {
     std::vector<Quad> all;
     for (auto id : ids) {
@@ -356,8 +358,8 @@ static void menu_layout_parity_and_clip() {
     const sys::MenuRect dark = recorded.events[0].dest;
     assert(dark.x == 0 && dark.y == 0 && dark.w == 640 && dark.h == 480);
     assert(recorded.events[0].rgba == 0x00000080u);
-    // Nothing else is a plain rectangle: no title band and no band behind the row in focus.
-    assert(recorded.of('f').size() == 1);
+    // The only other plain rectangle is the band behind the row in focus: there is no title band.
+    assert(recorded.of('f').size() == 2 && recorded.of('f')[1].rgba == kBand);
     assert(std::all_of(frame.runs.begin(), frame.runs.end(), [](const auto &run) {
         return run.indices.empty() && run.blend == MOTECH_GPU_OVERLAY_BLEND_SOURCE_OVER;
     }));
@@ -402,14 +404,15 @@ static void tabs_and_pages_look_like_the_game() {
     Recorder tab;
     MenuRenderer{tab}.draw(menu, menu_layout(menu.part(), 0, 640, 480), MOTECH_PROMPT_KEYBOARD,
                            std::nullopt);
-    // VIDEO has five letters, and both arrows are half as bright in the first half of a blink.
-    assert(count(tab, 0x00ff00ffu) == 5 && count(tab, 0x00ff0080u) == 2);
+    // VIDEO has five letters and the row in focus its arrow, and both arrows of the tab are half
+    // as bright in the first half of a blink.
+    assert(count(tab, 0x00ff00ffu) == 6 && count(tab, 0x00ff0080u) == 2);
     assert(tab.of('i').empty());
     menu.advance(0.6);
     Recorder later;
     MenuRenderer{later}.draw(menu, menu_layout(menu.part(), 0, 640, 480), MOTECH_PROMPT_KEYBOARD,
                              std::nullopt);
-    assert(count(later, 0x00ff00ffu) == 7);
+    assert(count(later, 0x00ff00ffu) == 8);
     // The name stands in the middle at line 26, and the first row at line 68.
     const auto shapes = tab.of('s');
     const auto face = std::find_if(shapes.begin(), shapes.end(),
@@ -419,9 +422,85 @@ static void tabs_and_pages_look_like_the_game() {
     menu.close();
     menu.advance(1.0);
     const Recorder page = drawn_page(menu, 0, {640, 480});
-    assert(count(page, 0x00ff00ffu) == 5 && page.of('i').size() == 1);
-    // Display has one bar: its edge and its two parts, beside the darkened match.
-    assert(page.of('f').size() == 4);
+    assert(count(page, 0x00ff00ffu) == 6 && page.of('i').size() == 1);
+    // Display has one bar: its edge and its two parts, beside the darkened match and the band.
+    assert(page.of('f').size() == 5);
+    registry_clear();
+}
+
+/** The one band of a drawing, after checking that its arrow follows it, inside it and left of
+ *  every other shape of its row. */
+static sys::MenuRect marked_row(const Recorder &drawn) {
+    const auto at = std::find_if(drawn.events.begin(), drawn.events.end(),
+                                 [](const Event &event) { return event.rgba == kBand; });
+    assert(at != drawn.events.end() && at->kind == 'f' && std::next(at) != drawn.events.end());
+    assert(std::count_if(drawn.events.begin(), drawn.events.end(),
+                         [](const Event &event) { return event.rgba == kBand; }) == 1);
+    const sys::MenuRect band = at->dest;
+    const Event &marker = *std::next(at);
+    const float middle = marker.dest.y + marker.dest.h / 2;
+    assert(marker.kind == 's' && marker.rgba == kMarker);
+    assert(marker.dest.x >= band.x - marker.dest.w / 2 && middle > band.y &&
+           middle < band.y + band.h);
+    for (auto after = std::next(at, 2); after != drawn.events.end(); ++after) {
+        const float y = after->dest.y + after->dest.h / 2;
+        if (after->kind == 's' && y > band.y && y < band.y + band.h) {
+            assert(after->dest.x + after->dest.w / 2 > marker.dest.x + marker.dest.w / 2);
+        }
+    }
+    return band;
+}
+
+static Recorder drawn(OptionsMenu &menu) {
+    Recorder out;
+    MenuRenderer{out}.draw(menu, menu_layout(menu.part(), menu.selected(), 640, 480),
+                           MOTECH_PROMPT_KEYBOARD, std::nullopt);
+    return out;
+}
+
+// The row in focus has a band and an arrow, whether the pad or the pointer chose it, and the page
+// behind a question has neither.
+static void focused_row_is_marked() {
+    for (const auto context : {OptionsContext::Main, OptionsContext::Pause}) {
+        Fake settings;
+        OptionsMenu menu(settings);
+        menu.open(context);
+        menu.advance(kOptionsPageSeconds);
+        const sys::MenuRect first = marked_row(drawn(menu));
+        menu.step(OptionsKey::Down);
+        const sys::MenuRect pad = marked_row(drawn(menu));
+        assert(pad.y > first.y && pad.x == first.x && pad.w == first.w);
+        menu.focus(2);
+        assert(marked_row(drawn(menu)).y > pad.y);
+        menu.focus(1);
+        menu.step(OptionsKey::Confirm);
+        menu.advance(kOptionsPageSeconds);
+        const sys::MenuRect page = marked_row(drawn(menu));
+        menu.focus(6);
+        menu.step(OptionsKey::Confirm);
+        menu.advance(kOptionsBoxSeconds);
+        assert(menu.boxed());
+        const sys::MenuRect answer = marked_row(drawn(menu));
+        assert(answer.w < page.w);
+    }
+    registry_clear();
+}
+
+// A locked row in focus keeps its mark, and its gray is light enough to read on the band.
+static void locked_row_reads_on_the_band() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Pause);
+    menu.step(OptionsKey::Right);
+    menu.step(OptionsKey::Right);
+    menu.focus(0);
+    menu.step(OptionsKey::Confirm);
+    menu.advance(kOptionsPageSeconds);
+    assert(!menu.rows()[menu.selected()].enabled);
+    const Recorder page = drawn(menu);
+    (void)marked_row(page);
+    assert(std::any_of(page.events.begin(), page.events.end(),
+                       [](const Event &event) { return event.rgba == 0xa8a8a8ffu; }));
     registry_clear();
 }
 
@@ -649,6 +728,8 @@ int main(int argc, char **argv) {
     cases.run("menu_never_stretches", menu_never_stretches);
     cases.run("tabs_and_pages_look_like_the_game", tabs_and_pages_look_like_the_game);
     cases.run("cursor_is_drawn", cursor_is_drawn);
+    cases.run("focused_row_is_marked", focused_row_is_marked);
+    cases.run("locked_row_reads_on_the_band", locked_row_reads_on_the_band);
     cases.run("reset_passes_the_host_with_skip_intro_on", reset_passes_the_host_with_skip_intro_on);
     cases.run("text_keeps_its_shape", text_keeps_its_shape);
     cases.run("overlay_carries_meshes", overlay_carries_meshes);
