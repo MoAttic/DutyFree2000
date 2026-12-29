@@ -189,7 +189,7 @@ static const std::vector<OptionsField> &hud_fields() {
          0,
          kCursorNone,
          1,
-         {"Time Crystal", "Brick", "None"}},
+         {"Variant 1", "Variant 2", "Off"}},
         SLIDER(Hud, hud_safe_zone, "HUD safe zone", 0, 0, int(MOTECH_VIEWPORT_MAX_SAFE_PERCENT), 1),
         CHOICE(Hud, oled_care, "OLED care", MOTECH_OLED_CARE_OFF, "Off", "Gentle", "Strong"),
     };

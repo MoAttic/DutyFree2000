@@ -70,7 +70,7 @@ struct PointerMenu {
 
 /* The menu is laid out on a canvas of 640 by 480 units, the 4:3 picture of the game, on the lines
  * of its pause menu. The columns of the settings stand 16 units further out on each side than
- * there, which gives the longest cursor name its room. Heights are given in its field lines, of
+ * there, which gives a long value its room. Heights are given in its field lines, of
  * which 224 fill the canvas. One scale turns units into pixels on both axes, so no shape of output
  * stretches anything. */
 inline constexpr float menu_canvas_width = 640.0f, menu_canvas_height = 480.0f;
