@@ -14,12 +14,19 @@ constexpr uint32_t kMagic = 0x46546c67, kVersion = 2;
 constexpr uint32_t kJsonPart = 0x4e4f534a, kBytesPart = 0x004e4942;
 constexpr size_t kAlign = 4;
 constexpr size_t kHeaderBytes = 12, kPartHeaderBytes = 8;
-/** The numbers of a column of a matrix. */
-constexpr size_t kColumn = 4;
+/** The numbers of a place and of a quaternion. */
+constexpr size_t kPlaceNumbers = 3;
+constexpr size_t kTurnNumbers = 4;
+/** The lists of the file, and where a view and an accessor lie. */
+constexpr const char *kSceneList = "scenes", *kNodeList = "nodes", *kNumberList = "accessors",
+                     *kViewList = "bufferViews";
+constexpr const char *kStart = "byteOffset", *kLength = "byteLength", *kSource = "bufferView";
+constexpr const char *kNameMember = "name", *kScaled = "normalized";
 /** A node nobody moved may come back with this much of a rounding error. */
 constexpr double kStill = 1e-6;
 /** The most elements and the most bytes from one to the next that an accessor is read with. */
-constexpr size_t kMostCount = size_t{1} << 24, kMostStride = 252;
+constexpr size_t kMostCount = 0x1000000;
+constexpr size_t kMostStride = 252;
 constexpr std::string_view kDigits =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 constexpr uint32_t kDigitBits = 6, kDigitMask = 63;
@@ -39,11 +46,6 @@ template <class T> T value_of(const Json &from) {
     } catch (const Json::exception &) {
         throw std::runtime_error("The glb file holds a member of the wrong kind");
     }
-}
-
-/** A whole number of an object, or another one when the object lacks it. */
-size_t count_or(const Json &object, const char *name, size_t other) {
-    return object.contains(name) ? count_of(object, name) : other;
 }
 
 /** The bytes of one number. */
@@ -88,8 +90,9 @@ double number_at(std::span<const uint8_t> from, size_t component, bool normalize
 Matrix times(const Matrix &a, const Matrix &b) {
     Matrix out{};
     for (size_t i = 0; i < out.size(); ++i) {
-        for (size_t k = 0; k < kColumn; ++k) {
-            out[i] += a[k * kColumn + i % kColumn] * b[i / kColumn * kColumn + k];
+        for (size_t k = 0; k < kColumnNumbers; ++k) {
+            out[i] += a[k * kColumnNumbers + i % kColumnNumbers] *
+                      b[i / kColumnNumbers * kColumnNumbers + k];
         }
     }
     return out;
@@ -116,9 +119,9 @@ Matrix local_matrix(const Json &node) {
     if (node.contains("matrix")) {
         return list_or(node, "matrix", kIdentity);
     }
-    const auto t = list_or<3>(node, "translation", {0, 0, 0});
-    const auto [x, y, z, w] = list_or<4>(node, "rotation", {0, 0, 0, 1});
-    const auto s = list_or<3>(node, "scale", {1, 1, 1});
+    const auto t = list_or<kPlaceNumbers>(node, "translation", {0, 0, 0});
+    const auto [x, y, z, w] = list_or<kTurnNumbers>(node, "rotation", {0, 0, 0, 1});
+    const auto s = list_or<kPlaceNumbers>(node, "scale", {1, 1, 1});
     const Matrix turned{1 - 2 * (y * y + z * z),
                         2 * (x * y + z * w),
                         2 * (x * z - y * w),
@@ -190,12 +193,14 @@ void check(const File &file) {
     if (file.json.contains("extensionsRequired") && !file.json["extensionsRequired"].empty()) {
         throw std::runtime_error("The glb file needs an extension, such as a compression");
     }
-    if (!file.json.contains("buffers")) {
+    const auto buffers = file.json.find("buffers");
+    if (buffers == file.json.end()) {
         return;
     }
-    const Json &buffer = item(file, "buffers", 0);
-    const bool own = file.json["buffers"].size() == 1 && !buffer.contains("uri");
-    if (!own || count_of(buffer, "byteLength") > file.bytes.size()) {
+    const bool one = buffers->is_array() && buffers->size() == 1;
+    const Json &buffer = one ? buffers->front() : *buffers;
+    const bool own = one && !buffer.contains("uri");
+    if (!own || count_of(buffer, kLength) > file.bytes.size()) {
         throw std::runtime_error("The glb file keeps its bytes elsewhere");
     }
 }
@@ -214,6 +219,23 @@ size_t count_of(const Json &object, const char *name) {
         throw std::runtime_error(std::string("The glb file has no whole number as ") + name);
     }
     return value_of<size_t>(value);
+}
+
+size_t count_or(const Json &object, const char *name, size_t other) {
+    return object.contains(name) ? count_of(object, name) : other;
+}
+
+size_t node_count(const File &file) {
+    const auto nodes = file.json.find(kNodeList);
+    return nodes == file.json.end() ? 0 : nodes->size();
+}
+
+const Json &node_at(const File &file, size_t index) {
+    return item(file, kNodeList, index);
+}
+
+std::string name_of(const Json &object) {
+    return object.contains(kNameMember) ? text_of(object, kNameMember) : std::string();
 }
 
 std::string text_of(const Json &object, const char *name) {
@@ -280,10 +302,9 @@ File read(std::span<const uint8_t> file) {
 
 File empty() {
     File out;
-    out.json["asset"]["version"] = "2.0";
-    out.json["asset"]["generator"] = "DutyFree2000";
+    out.json["asset"] = {{"version", "2.0"}, {"generator", "DutyFree2000"}};
     out.json["scene"] = size_t{0};
-    out.json["scenes"][0]["nodes"] = Json::array();
+    out.json[kSceneList][0][kNodeList] = Json::array();
     return out;
 }
 
@@ -293,28 +314,44 @@ size_t add(File &file, const char *list, Json object) {
     return items.size() - 1;
 }
 
+Json named(const std::string &name) {
+    Json out;
+    out[kNameMember] = name;
+    return out;
+}
+
+size_t add_node(File &file, Json node, std::optional<size_t> parent) {
+    const size_t index = add(file, kNodeList, std::move(node));
+    if (parent) {
+        file.json[kNodeList][*parent]["children"].push_back(index);
+    } else {
+        file.json[kSceneList][0][kNodeList].push_back(index);
+    }
+    return index;
+}
+
 size_t add_view(File &file, std::span<const uint8_t> bytes) {
     pad(file.bytes, 0);
     const size_t start = file.bytes.size();
     level::append(file.bytes, bytes);
-    file.json["buffers"][0]["byteLength"] = file.bytes.size();
+    file.json["buffers"][0][kLength] = file.bytes.size();
     Json object;
     object["buffer"] = size_t{0};
-    object["byteOffset"] = start;
-    object["byteLength"] = bytes.size();
-    return add(file, "bufferViews", std::move(object));
+    object[kStart] = start;
+    object[kLength] = bytes.size();
+    return add(file, kViewList, std::move(object));
 }
 
 size_t add_accessor(File &file, std::span<const uint8_t> bytes, const Layout &layout) {
     Json object;
-    object["bufferView"] = add_view(file, bytes);
+    object[kSource] = add_view(file, bytes);
     object["componentType"] = static_cast<uint32_t>(layout.component);
     object["count"] = bytes.size() / (layout.width * component_bytes(layout.component));
     object["type"] = layout.type;
     if (layout.normalized) {
-        object["normalized"] = true;
+        object[kScaled] = true;
     }
-    return add(file, "accessors", std::move(object));
+    return add(file, kNumberList, std::move(object));
 }
 
 size_t add_floats(File &file, std::span<const float> values, const Layout &layout) {
@@ -330,14 +367,14 @@ size_t add_floats(File &file, std::span<const float> values, const Layout &layou
         low[axis] = std::min(low[axis], values[i]);
         high[axis] = std::max(high[axis], values[i]);
     }
-    file.json["accessors"][index]["min"] = low;
-    file.json["accessors"][index]["max"] = high;
+    file.json[kNumberList][index]["min"] = low;
+    file.json[kNumberList][index]["max"] = high;
     return index;
 }
 
 std::span<const uint8_t> view(const File &file, size_t index) {
-    const Json &from = item(file, "bufferViews", index);
-    const size_t start = count_or(from, "byteOffset", 0), length = count_of(from, "byteLength");
+    const Json &from = item(file, kViewList, index);
+    const size_t start = count_or(from, kStart, 0), length = count_of(from, kLength);
     if (start > file.bytes.size() || length > file.bytes.size() - start) {
         throw std::runtime_error("The glb file names bytes past its end");
     }
@@ -345,18 +382,18 @@ std::span<const uint8_t> view(const File &file, size_t index) {
 }
 
 Numbers numbers(const File &file, size_t accessor) {
-    const Json &from = item(file, "accessors", accessor);
+    const Json &from = item(file, kNumberList, accessor);
     if (from.contains("sparse")) {
         throw std::runtime_error("The glb file holds a sparse accessor, which is not read");
     }
-    const size_t count = count_of(from, "count"), index = count_of(from, "bufferView");
+    const size_t count = count_of(from, "count"), index = count_of(from, kSource);
     const size_t component = count_of(from, "componentType");
-    const size_t start = count_or(from, "byteOffset", 0);
-    const bool normalized = from.contains("normalized") && value_of<bool>(from["normalized"]);
+    const size_t start = count_or(from, kStart, 0);
+    const bool normalized = from.contains(kScaled) && value_of<bool>(member(from, kScaled));
     Numbers out;
     out.width = type_width(text_of(from, "type"));
     const size_t bytes = component_bytes(component), element = bytes * out.width;
-    const size_t stride = count_or(item(file, "bufferViews", index), "byteStride", element);
+    const size_t stride = count_or(item(file, kViewList, index), "byteStride", element);
     const auto held = view(file, index);
     const bool sane = count <= kMostCount && stride <= kMostStride && start <= held.size();
     const size_t needed = sane && count > 0 ? (count - 1) * stride + element : 0;
@@ -374,12 +411,13 @@ Numbers numbers(const File &file, size_t accessor) {
 std::vector<Placed> placed_nodes(const File &file) {
     std::vector<Placed> out;
     Waiting waiting;
-    push_nodes(waiting, item(file, "scenes", count_or(file.json, "scene", 0)), "nodes", kIdentity);
-    const size_t most = file.json.contains("nodes") ? file.json["nodes"].size() : 0;
+    const Json &scene = item(file, kSceneList, count_or(file.json, "scene", 0));
+    push_nodes(waiting, scene, kNodeList, kIdentity);
+    const size_t most = node_count(file);
     while (!waiting.empty()) {
         const auto [index, parent] = waiting.back();
         waiting.pop_back();
-        const Json &node = item(file, "nodes", index);
+        const Json &node = node_at(file, index);
         if (out.size() == most) {
             throw std::runtime_error("The glb file holds a node twice");
         }

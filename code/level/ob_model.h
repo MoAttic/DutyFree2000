@@ -27,8 +27,8 @@ struct ObChunk {
     int32_t format;
 };
 
-/** The bytes of a part, of the header of a strip and of an entry of the texture list. */
-inline constexpr uint32_t kObPartBytes = 80, kObPacketBytes = 16, kObTextureBytes = 16;
+/** The bytes of a part and of the header of a strip. */
+inline constexpr uint32_t kObPartBytes = 80, kObPacketBytes = 16;
 /** The bytes that each vertex has in the streams. A normal has those of a place, and a matrix
  *  number those of a color. A texture coordinate has four numbers, of which the first two count. */
 inline constexpr uint32_t kObPlaceBytes = 12, kObCoordBytes = 16, kObTintBytes = 4;

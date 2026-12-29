@@ -20,7 +20,8 @@ using glb::Json;
 
 /** The mode of a primitive that lists triangles. */
 constexpr size_t kTriangles = 4;
-constexpr size_t kAxes = 3, kColumn = 4;
+constexpr size_t kAxes = 3;
+constexpr size_t kColumn = glb::kColumnNumbers;
 /** The largest vertex number a float holds exactly. */
 constexpr double kMostIndex = 1u << 24;
 
@@ -41,6 +42,13 @@ std::optional<int32_t> number_of(const std::string &text) {
     const auto read = std::from_chars(text.data(), end, out);
     const bool whole = read.ec == std::errc{} && read.ptr == end && !text.empty();
     return whole ? std::optional(out) : std::nullopt;
+}
+
+/** The slot that a material names, or an empty text when it is none of ours. */
+std::string slot_text(const Json &material) {
+    const auto extras = material.find("extras");
+    const bool ours = extras != material.end() && extras->contains("slot");
+    return ours ? glb::text_of(*extras, "slot") : std::string();
 }
 
 /** The part of a matrix that turns normals: its cofactors, and the sign of its determinant. */
@@ -65,9 +73,13 @@ struct Turned {
 void move_places(glb::Numbers &places, const glb::Matrix &m) {
     for (size_t i = 0; i + kAxes <= places.values.size(); i += kAxes) {
         const double x = places.values[i], y = places.values[i + 1], z = places.values[i + 2];
+        const std::array<double, kColumn> from{x, y, z, 1};
         for (size_t row = 0; row < kAxes; ++row) {
-            places.values[i + row] =
-                m[row] * x + m[kColumn + row] * y + m[2 * kColumn + row] * z + m[3 * kColumn + row];
+            double sum = 0;
+            for (size_t column = 0; column < from.size(); ++column) {
+                sum += m[column * kColumn + row] * from[column];
+            }
+            places.values[i + row] = sum;
         }
     }
 }
@@ -131,7 +143,7 @@ class Reader {
     /** The texture of a primitive. */
     int32_t slot_of(const Json &primitive) const {
         const Json &material = glb::item(file_, "materials", glb::count_of(primitive, "material"));
-        const std::string slot = glb::text_of(glb::member(material, "extras"), "slot");
+        const std::string slot = slot_text(material);
         const std::optional<int32_t> number = number_of(slot);
         if (slot == "none") {
             return kNoSlot;
@@ -370,9 +382,7 @@ class Closer {
     /** The PNG file of a texture. */
     std::span<const uint8_t> picture_file(const std::string &slot) const {
         for (const Json &material : glb::member(file_.json, "materials")) {
-            const bool ours = material.contains("extras") && material["extras"].contains("slot") &&
-                              material["extras"]["slot"] == slot;
-            if (!ours) {
+            if (slot_text(material) != slot) {
                 continue;
             }
             const Json &surface = glb::member(material, "pbrMetallicRoughness");

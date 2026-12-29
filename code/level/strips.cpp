@@ -111,7 +111,8 @@ class Free {
         std::pair<Strip, std::vector<uint32_t>> out;
         auto &[strip, used] = out;
         strip.flip = flip;
-        strip.corners = {corner(0), corner(flip ? 2 : 1), corner(flip ? 1 : 2)};
+        const size_t second = flip ? 2 : 1;
+        strip.corners = {corner(0), corner(second), corner(kTriangleCorners - second)};
         used.push_back(start);
         for (bool other = !flip; strip.corners.size() < most; other = !other) {
             Edge side{strip.corners[strip.corners.size() - 2], strip.corners.back()};

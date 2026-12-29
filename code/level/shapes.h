@@ -24,7 +24,7 @@ struct Piece {
     std::vector<ObTriangle> triangles; /**< The corners count from the first vertex of the mesh. */
 };
 
-/** One mesh. */
+/** One mesh of a disc file, with the places of all its numbers. */
 struct Mesh {
     std::string name;
     std::string group; /**< The room it belongs to, or empty. */

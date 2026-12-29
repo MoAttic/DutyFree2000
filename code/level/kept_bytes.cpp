@@ -13,9 +13,9 @@
 namespace df::level {
 namespace {
 constexpr const char *kDamaged = "The extras of the glb file are damaged";
-constexpr const char *kOwner = "dutyfree2000";
+constexpr const char *kOwner = "dutyfree2000", *kStreams = "streams";
 /** The most bytes a file of the disc is built with. */
-constexpr size_t kMostBytes = size_t{1} << 26;
+constexpr size_t kMostBytes = 0x4000000;
 constexpr size_t kPlaceWords = 3, kTurnWords = 4, kCoordWords = 4, kCoordNumbers = 2;
 constexpr uint32_t kByteMost = 255, kFullColor = 128;
 constexpr size_t kColors = 4, kPlainColors = 3;
@@ -135,7 +135,7 @@ std::vector<Range> runs_of(const std::vector<bool> &mask) {
     return out;
 }
 
-/** Marks bytes. */
+/** Marks a run of bytes that the glb file shows. */
 void mark(std::vector<bool> &mask, uint64_t at, uint64_t size) {
     if (at > mask.size() || size > mask.size() - at) {
         throw std::runtime_error("A file of the disc holds a record past its end");
@@ -302,7 +302,7 @@ glb::Json keep_bytes(std::span<const uint8_t> disc, std::string_view kind,
     out["size"] = disc.size();
     out["cuts"] = sealed(cuts);
     out["rest"] = sealed(rest);
-    out["streams"] = glb::Json::object();
+    out[kStreams] = glb::Json::object();
     return out;
 }
 
@@ -338,12 +338,12 @@ void keep_words(glb::Json &extras, const std::string &name, std::span<const uint
             other.insert(other.end(), {static_cast<uint32_t>(i), disc[i]});
         }
     }
-    extras["streams"][name] = sealed(bytes_of(other));
+    extras[kStreams][name] = sealed(bytes_of(other));
 }
 
 bool mend_words(const glb::Json &extras, const std::string &name, std::vector<uint32_t> &words) {
     const auto other =
-        words_from(unsealed(glb::text_of(glb::member(extras, "streams"), name.c_str())));
+        words_from(unsealed(glb::text_of(glb::member(extras, kStreams), name.c_str())));
     if (other.size() % 2 == 0) {
         throw std::runtime_error(kDamaged);
     }
@@ -365,11 +365,12 @@ void put_extras(glb::File &file, glb::Json extras) {
 
 const glb::Json &extras_of(const glb::File &file, std::string_view kind) {
     const glb::Json &scene = glb::item(file, "scenes", 0);
-    if (!scene.contains("extras") || !scene["extras"].contains(kOwner)) {
+    const auto all = scene.find("extras");
+    if (all == scene.end() || !all->contains(kOwner)) {
         throw std::runtime_error("The glb file lost the extras of its scene. Export it with its "
                                  "custom properties");
     }
-    const glb::Json &extras = scene["extras"][kOwner];
+    const glb::Json &extras = (*all)[kOwner];
     if (glb::text_of(extras, "kind") != kind) {
         throw std::runtime_error("The glb file belongs to another kind of disc file");
     }

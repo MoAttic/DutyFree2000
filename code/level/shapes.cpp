@@ -40,6 +40,9 @@ constexpr size_t kAxes = 3;
 constexpr float kSameSide = 0.99999f;
 /** The three text lines of a texture end within this many bytes. */
 constexpr size_t kTextureHead = 64;
+constexpr size_t kTextureLines = 3;
+/** A texture has no more levels than a side has bits. */
+constexpr uint32_t kMaxLevels = 31;
 
 using File = std::span<const uint8_t>;
 using Vector = std::array<float, kAxes>;
@@ -51,7 +54,7 @@ uint32_t texture_bytes(File file, uint32_t at) {
     }
     const File head = file.subspan(at, std::min<size_t>(kTextureHead, file.size() - at));
     std::istringstream text(std::string(head.begin(), head.end()));
-    std::array<std::string, 3> lines;
+    std::array<std::string, kTextureLines> lines;
     for (std::string &line : lines) {
         std::getline(text, line);
     }
@@ -61,7 +64,7 @@ uint32_t texture_bytes(File file, uint32_t at) {
     std::istringstream(lines[2]) >> most >> flag >> colors >> levels;
     levels = std::max(levels, 1u);
     uint64_t size = lines[0].size() + lines[1].size() + lines[2].size() + lines.size();
-    for (uint32_t i = 0; i < std::min(levels, 32u); ++i) {
+    for (uint32_t i = 0; i < std::min(levels, kMaxLevels); ++i) {
         const uint64_t pixels = uint64_t{width >> i} * (height >> i);
         size += colors != 0 ? pixels : pixels * qpm::kColorBytes;
     }
@@ -77,24 +80,28 @@ uint32_t texture_bytes(File file, uint32_t at) {
     return static_cast<uint32_t>(size);
 }
 
+/** An entry of the texture list: a number, or a place in the file, and how it is drawn. */
+struct TextureEntry {
+    int32_t texture, clamp_s, clamp_t;
+    uint32_t flags;
+};
+
 /** Reads the texture list. */
 void read_textures(File file, Shapes &out) {
     uint64_t at = ob_record<uint32_t>(file, kTextures);
-    for (auto entry = ob_record<std::array<int32_t, 4>>(file, at); entry[0] >= 0;
-         entry = ob_record<std::array<int32_t, 4>>(file, at)) {
+    for (auto entry = ob_record<TextureEntry>(file, at); entry.texture >= 0;
+         entry = ob_record<TextureEntry>(file, at)) {
         if (out.textures.size() == kMaxTextures) {
             throw std::runtime_error("A texture list of the disc has no end");
         }
         const auto slot = static_cast<int32_t>(out.textures.size());
-        out.textures.push_back(entry[0]);
-        if ((static_cast<uint32_t>(entry[3]) & kEmbedded) != 0) {
-            const auto start = static_cast<uint32_t>(entry[0]);
-            const uint32_t size = texture_bytes(file, start);
-            if (size > 0) {
-                out.embedded.push_back({slot, {start, size}});
-            }
+        const auto start = static_cast<uint32_t>(entry.texture);
+        const uint32_t size = (entry.flags & kEmbedded) != 0 ? texture_bytes(file, start) : 0;
+        out.textures.push_back(entry.texture);
+        if (size > 0) {
+            out.embedded.push_back({slot, {start, size}});
         }
-        at += kObTextureBytes;
+        at += sizeof entry;
     }
 }
 

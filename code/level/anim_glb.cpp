@@ -28,7 +28,8 @@ constexpr uint32_t kTrackBytes = 32, kTrackType = 4, kTrackKeys = 12;
 /** The parts of the file start at multiples of this. */
 constexpr uint32_t kAlign = 16;
 constexpr uint32_t kWord = sizeof(uint32_t);
-constexpr double kFramesPerSecond = 60.0;
+/** The file counts the times of its keys in parts of a second. */
+constexpr double kKeyUnitsPerSecond = 60;
 constexpr uint32_t kMaxKeys = 65536, kMaxTracks = 1024;
 constexpr size_t kMoveWords = 3, kTurnWords = 4;
 constexpr const char *kKind = "animation";
@@ -38,10 +39,11 @@ constexpr double kNear = 0.9995;
 /** How the samples of a track are kept. */
 enum Encoding : uint32_t { kStill = 0, kTurns = 2, kMoves = 4, kBoth = 8 };
 
-/** Tells whether an encoding has a place, or a turn, for each key. */
+/** Tells whether an encoding has a place for each key. */
 bool moves(uint32_t type) {
     return type == kMoves || type == kBoth;
 }
+/** Tells whether an encoding has a turn for each key. */
 bool turns(uint32_t type) {
     return type == kTurns || type == kBoth;
 }
@@ -91,7 +93,9 @@ uint64_t add_track(Layout &out, uint32_t type, uint64_t keys, uint64_t at) {
 Layout layout_of(std::span<const uint8_t> file) {
     const auto keys = ob_record<uint32_t>(file, kKeys);
     const auto tracks = ob_record<uint32_t>(file, kTracks);
-    if (keys == 0 || keys > kMaxKeys || tracks == 0 || tracks > kMaxTracks) {
+    const bool keyed = keys > 0 && keys <= kMaxKeys;
+    const bool tracked = tracks > 0 && tracks <= kMaxTracks;
+    if (!keyed || !tracked) {
         throw std::runtime_error("The animation of the disc has no keys or no tracks");
     }
     Layout out;
@@ -108,7 +112,8 @@ Layout layout_of(std::span<const uint8_t> file) {
         const auto type = ob_record<uint32_t>(file, record + kTrackType);
         const auto count = ob_record<uint32_t>(file, record + kTrackKeys);
         const bool known = type == kStill || moves(type) || turns(type);
-        if (!known || (type != kStill && count != keys)) {
+        const bool counted = type == kStill || count == keys;
+        if (!known || !counted) {
             throw std::runtime_error("The animation of the disc has a track of an unknown kind");
         }
         out.end = add_track(out, type, keys, at);
@@ -125,17 +130,28 @@ std::string name_of(size_t track) {
     return "track " + std::to_string(track);
 }
 
+/** What a channel changes about a node. */
+const char *path_of(Meaning meaning) {
+    return meaning == Meaning::place ? "translation" : "rotation";
+}
+
+/** What a channel moves or turns, and the accessor of its times. */
+struct Target {
+    size_t node = 0;
+    size_t times = 0;
+    Meaning meaning = Meaning::place;
+};
+
 /** Adds a channel that moves or turns a node. */
-void add_channel(glb::File &file, Json &animation, size_t node, size_t times,
-                 const glb::Numbers &numbers, Meaning meaning) {
+void add_channel(glb::File &file, Json &animation, const Target &to, const glb::Numbers &numbers) {
+    Json &samplers = animation["samplers"];
     Json sampler;
-    sampler["input"] = times;
-    sampler["output"] = add_numbers(file, meaning, numbers);
-    animation["samplers"].push_back(std::move(sampler));
+    sampler["input"] = to.times;
+    sampler["output"] = add_numbers(file, to.meaning, numbers);
+    samplers.push_back(std::move(sampler));
     Json channel;
-    channel["sampler"] = animation["samplers"].size() - 1;
-    channel["target"]["node"] = node;
-    channel["target"]["path"] = meaning == Meaning::place ? "translation" : "rotation";
+    channel["sampler"] = samplers.size() - 1;
+    channel["target"] = {{"node", to.node}, {"path", path_of(to.meaning)}};
     animation["channels"].push_back(std::move(channel));
 }
 
@@ -200,21 +216,18 @@ class Reader {
     Reader(const glb::File &file, size_t tracks) : file_(file) {
         out_.places.resize(tracks);
         out_.turns.resize(tracks);
-        const Json &nodes = glb::member(file.json, "nodes");
-        for (size_t node = 0; node < nodes.size(); ++node) {
-            const Json &object = glb::item(file, "nodes", node);
-            if (object.contains("name")) {
-                nodes_.emplace(glb::text_of(object, "name"), node);
-            }
+        for (size_t node = 0; node < glb::node_count(file); ++node) {
+            nodes_.emplace(glb::name_of(glb::node_at(file, node)), node);
         }
-        if (glb::member(file.json, "animations").size() != 1) {
+        const Json &all = glb::member(file.json, "animations");
+        if (!all.is_array() || all.size() != 1) {
             throw std::runtime_error("The glb file must hold one animation");
         }
         for (size_t t = 0; t < tracks; ++t) {
             tracks_.emplace(node_of(t), t);
             rest(t);
         }
-        const Json &animation = glb::item(file, "animations", 0);
+        const Json &animation = all.front();
         for (const Json &channel : glb::member(animation, "channels")) {
             add(animation, channel);
         }
@@ -235,9 +248,9 @@ class Reader {
     }
     /** The curves of a node that no channel moves. */
     void rest(size_t track) {
-        const Json &node = glb::item(file_, "nodes", node_of(track));
-        out_.places[track] = still(node, "translation", {0, 0, 0});
-        out_.turns[track] = still(node, "rotation", {0, 0, 0, 1});
+        const Json &node = glb::node_at(file_, node_of(track));
+        out_.places[track] = still(node, path_of(Meaning::place), {0, 0, 0});
+        out_.turns[track] = still(node, path_of(Meaning::turn), {0, 0, 0, 1});
     }
     /** A curve that keeps the place or the turn of a node. */
     static Curve still(const Json &node, const char *name, std::vector<double> other) {
@@ -260,11 +273,11 @@ class Reader {
     /** Takes a channel. Those of other nodes, such as a camera, are no part of the animation. */
     void add(const Json &animation, const Json &channel) {
         const Json &target = glb::member(channel, "target");
-        const auto at =
-            tracks_.find(target.contains("node") ? glb::count_of(target, "node") : SIZE_MAX);
+        const auto at = tracks_.find(glb::count_or(target, "node", SIZE_MAX));
         const std::string path = glb::text_of(target, "path");
-        const bool place = path == "translation";
-        if (at == tracks_.end() || (!place && path != "rotation")) {
+        const bool place = path == path_of(Meaning::place);
+        const bool shown = place || path == path_of(Meaning::turn);
+        if (at == tracks_.end() || !shown) {
             return;
         }
         const Json &samplers = glb::member(animation, "samplers");
@@ -291,11 +304,11 @@ class Reader {
             throw std::runtime_error("The glb file has keys without all of their numbers");
         }
         for (double &time : out.times) {
-            const double frame = std::round(time * kFramesPerSecond);
+            const double frame = std::round(time * kKeyUnitsPerSecond);
             if (!(frame >= 0) || frame > INT32_MAX) {
                 throw std::runtime_error("The glb file has a key at no time of the game");
             }
-            time = time * kFramesPerSecond;
+            time = time * kKeyUnitsPerSecond;
             // The game knows whole frames, and a time next to one is that frame.
             time = std::fabs(time - frame) < kSameFrame ? frame : time;
         }
@@ -442,7 +455,7 @@ std::vector<uint8_t> open_animation(std::span<const uint8_t> disc) {
     glb::File file = glb::empty();
     std::vector<float> times;
     for (const uint32_t key : layout.keys) {
-        times.push_back(static_cast<float>(key / kFramesPerSecond));
+        times.push_back(static_cast<float>(key / kKeyUnitsPerSecond));
     }
     const size_t all = glb::add_floats(file, times, {});
     const size_t first = glb::add_floats(file, std::span(times).first(1), {});
@@ -456,16 +469,14 @@ std::vector<uint8_t> open_animation(std::span<const uint8_t> disc) {
         const Stream &stream = streams[s];
         const std::string name = name_of(s / 2);
         if (s % 2 == 0) {
-            Json node;
-            node["name"] = name;
-            file.json["scenes"][0]["nodes"].push_back(glb::add(file, "nodes", std::move(node)));
+            (void)glb::add_node(file, glb::named(name));
         }
         const auto words = read_words(disc, stream);
         const glb::Numbers numbers = shown_numbers(stream.meaning, words);
         keep_words(extras, name + "/" + attribute_of(stream.meaning),
                    disc_words(stream.meaning, numbers), words);
         const bool one = words.size() == words_of(stream.meaning);
-        add_channel(file, animation, s / 2, one ? first : all, numbers, stream.meaning);
+        add_channel(file, animation, {s / 2, one ? first : all, stream.meaning}, numbers);
     }
     (void)glb::add(file, "animations", std::move(animation));
     put_extras(file, std::move(extras));

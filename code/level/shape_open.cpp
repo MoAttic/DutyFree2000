@@ -15,6 +15,9 @@ namespace df::level {
 namespace {
 using glb::Json;
 
+/** The digits of a texture number in its file name. */
+constexpr size_t kNameDigits = 4;
+
 /** Writes the meshes of one file. */
 class Writer {
   public:
@@ -60,8 +63,7 @@ class Writer {
         if (!std::ranges::equal(qpm_of(picture, kind), bytes)) {
             return false;
         }
-        Json image;
-        image["name"] = "picture " + std::to_string(texture.slot);
+        Json image = glb::named("picture " + std::to_string(texture.slot));
         image["mimeType"] = "image/png";
         image["bufferView"] = glb::add_view(file_, png::encode(picture));
         Json object;
@@ -80,21 +82,14 @@ class Writer {
         if (!fresh) {
             return at->second;
         }
-        Json object;
+        Json object = glb::named(slot == kNoSlot ? "no texture" : texture_name(slot));
         Json &surface = object["pbrMetallicRoughness"];
         surface["metallicFactor"] = 0;
         object["doubleSided"] = true;
         if (blend) {
             object["alphaMode"] = "BLEND";
         }
-        if (slot == kNoSlot) {
-            object["name"] = "no texture";
-            object["extras"]["slot"] = "none";
-        } else {
-            object["name"] = "slot " + std::to_string(slot);
-            object["extras"]["slot"] = std::to_string(slot);
-            name_texture(slot, object);
-        }
+        object["extras"]["slot"] = slot == kNoSlot ? "none" : std::to_string(slot);
         if (textures_.contains(slot)) {
             surface["baseColorTexture"]["index"] = textures_[slot];
         }
@@ -102,16 +97,18 @@ class Writer {
         return at->second;
     }
 
-    /** Names the picture of a texture that lies outside the file, such as textures/0070.png. */
-    void name_texture(int32_t slot, Json &object) const {
+    /** The name of a texture. One that lies outside the file has the name of its picture, such as
+     *  0070 for textures/0070.png. */
+    std::string texture_name(int32_t slot) const {
         const bool known = static_cast<size_t>(slot) < shapes_.textures.size();
         const bool inside = std::ranges::any_of(
             shapes_.embedded, [&](const Embedded &texture) { return texture.slot == slot; });
-        if (known && !inside) {
-            const std::string number = std::to_string(shapes_.textures[static_cast<size_t>(slot)]);
-            const std::string zeros(number.size() < 4 ? 4 - number.size() : 0, '0');
-            object["name"] = "texture " + zeros + number;
+        if (!known || inside) {
+            return "slot " + std::to_string(slot);
         }
+        const std::string number = std::to_string(shapes_.textures[static_cast<size_t>(slot)]);
+        const std::string zeros(kNameDigits - std::min(number.size(), kNameDigits), '0');
+        return "texture " + zeros + number;
     }
 
     /** The triangles of a piece, counted from its own first vertex. */
@@ -149,19 +146,15 @@ class Writer {
 
     /** Adds a node to its room, or to the scene. */
     void add_node(const std::string &group, Json node) {
-        const size_t index = glb::add(file_, "nodes", std::move(node));
         if (group.empty()) {
-            file_.json["scenes"][0]["nodes"].push_back(index);
+            (void)glb::add_node(file_, std::move(node));
             return;
         }
         const auto [at, fresh] = groups_.try_emplace(group, size_t{0});
         if (fresh) {
-            Json room;
-            room["name"] = group;
-            at->second = glb::add(file_, "nodes", std::move(room));
-            file_.json["scenes"][0]["nodes"].push_back(at->second);
+            at->second = glb::add_node(file_, glb::named(group));
         }
-        file_.json["nodes"][at->second]["children"].push_back(index);
+        (void)glb::add_node(file_, std::move(node), at->second);
     }
 
     /** Adds a mesh and notes what glTF cannot say about it. */
@@ -173,13 +166,11 @@ class Writer {
                 disc_words(stream.meaning, shown_numbers(stream.meaning, words.back()));
             keep_words(extras_, mesh.name + "/" + attribute_of(stream.meaning), said, words.back());
         }
-        Json object;
-        object["name"] = mesh.name;
+        Json object = glb::named(mesh.name);
         for (const Piece &piece : mesh.pieces) {
             object["primitives"].push_back(primitive(mesh, piece, words));
         }
-        Json node;
-        node["name"] = mesh.name;
+        Json node = glb::named(mesh.name);
         node["mesh"] = glb::add(file_, "meshes", std::move(object));
         add_node(mesh.group, std::move(node));
     }

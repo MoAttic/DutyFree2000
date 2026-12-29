@@ -4,6 +4,7 @@
 #include "strips.h"
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -18,8 +19,17 @@ namespace {
 struct Limit {
     uint32_t strips, vertices;
 };
-constexpr std::array<Limit, 6> kLimits{
-    {{24, 64}, {16, 48}, {24, 64}, {24, 48}, {32, 36}, {24, 48}}};
+constexpr uint32_t kPlainStrips = 24;
+constexpr uint32_t kPlainVertices = 64;
+constexpr uint32_t kLitVertices = 48;
+constexpr uint32_t kBoundStrips = 16;
+constexpr uint32_t kBoundVertices = 48;
+constexpr uint32_t kLitBoundStrips = 32;
+constexpr uint32_t kLitBoundVertices = 36;
+constexpr std::array kLimits{
+    Limit{kPlainStrips, kPlainVertices},       Limit{kBoundStrips, kBoundVertices},
+    Limit{kPlainStrips, kPlainVertices},       Limit{kPlainStrips, kLitVertices},
+    Limit{kLitBoundStrips, kLitBoundVertices}, Limit{kPlainStrips, kLitVertices}};
 /** The game sends the vertices of a chunk in groups of four, from an address of 16 bytes. */
 constexpr uint32_t kGroup = 4, kAlign = 16;
 constexpr uint32_t kWord = sizeof(uint32_t);
@@ -31,24 +41,32 @@ constexpr uint64_t rounded(uint64_t value, uint64_t to) {
     return (value + to - 1) / to * to;
 }
 
-/** The field of a geometry record that names a stream. The first field names the strips. */
+/** Where a geometry record names a stream. */
 uint32_t field_of(Meaning meaning) {
     switch (meaning) {
     case Meaning::place:
-        return 1;
+        return offsetof(ObGeometry, places);
     case Meaning::coord:
-        return 2;
+        return offsetof(ObGeometry, coords);
     case Meaning::color:
-        return 3;
+        return offsetof(ObGeometry, tints);
     case Meaning::bind:
-        return 4;
+        return offsetof(ObGeometry, binds);
     case Meaning::normal:
-        return 5;
+        return offsetof(ObGeometry, normals);
     case Meaning::turn:
     case Meaning::bare_coord:
         break;
     }
     throw std::runtime_error("A part with strips has a stream that no part has");
+}
+
+/** The start of a stream. */
+uint32_t start_of(const ObGeometry &geometry, Meaning meaning) {
+    uint32_t out = 0;
+    const auto bytes = std::as_bytes(std::span(&geometry, 1));
+    std::memcpy(&out, bytes.subspan(field_of(meaning), sizeof out).data(), sizeof out);
+    return out;
 }
 
 /** Bytes that go into the file, and the place of the word that names them. */
@@ -71,15 +89,9 @@ class Space {
             mark(mask, set.from.packets + uint64_t{chunk.first_packet} * kObPacketBytes,
                  uint64_t{chunk.packets} * kObPacketBytes);
             const uint32_t vertices = held_vertices(set, i);
-            const std::array<uint32_t, 6> starts{0,
-                                                 set.from.places,
-                                                 set.from.coords,
-                                                 set.from.tints,
-                                                 set.from.binds,
-                                                 set.from.normals};
             for (const Stream &stream : streams) {
                 const uint64_t bytes = words_of(stream.meaning) * kWord;
-                mark(mask, starts[field_of(stream.meaning)] + chunk.first_vertex * bytes,
+                mark(mask, start_of(set.from, stream.meaning) + chunk.first_vertex * bytes,
                      vertices * bytes);
             }
         }
@@ -197,7 +209,7 @@ class Builder {
         out[0].named_at = set_.record + kObPartChunks + set_.set * kWord;
         out[1].named_at = geometry;
         for (size_t s = 0; s < part_.words.size(); ++s) {
-            out[s + 2].named_at = geometry + field_of(part_.mesh->streams[s].meaning) * kWord;
+            out[s + 2].named_at = geometry + field_of(part_.mesh->streams[s].meaning);
         }
         uint32_t packets = 0, vertices = 0;
         for (const Filling &chunk : chunks_) {

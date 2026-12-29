@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,7 +18,7 @@ using Json = nlohmann::json;
 /** The component types of an accessor that are read and written. */
 enum Component : uint32_t { kByte = 5121, kShort = 5123, kInt = 5125, kFloat = 5126 };
 
-/** A file. */
+/** A glb file, taken apart into its two parts. */
 struct File {
     Json json;
     std::vector<uint8_t> bytes;
@@ -33,6 +34,10 @@ File read(std::span<const uint8_t> file);
 File empty();
 /** Adds an object to a list of the file, such as nodes, and returns its number. */
 size_t add(File &file, const char *list, Json object);
+/** An object with a name. */
+Json named(const std::string &name);
+/** Adds a node and returns its number. It lies in the scene, or in a node that holds it. */
+size_t add_node(File &file, Json node, std::optional<size_t> parent = std::nullopt);
 /** Adds bytes and returns the number of their view. */
 size_t add_view(File &file, std::span<const uint8_t> bytes);
 
@@ -65,11 +70,21 @@ const Json &item(const File &file, const char *list, size_t index);
 const Json &member(const Json &object, const char *name);
 /** A member that must be there and be a whole number of at least 0. */
 size_t count_of(const Json &object, const char *name);
+/** A whole number, or another one when the object lacks it. */
+size_t count_or(const Json &object, const char *name, size_t other);
+/** The nodes of the file. */
+size_t node_count(const File &file);
+/** A node. */
+const Json &node_at(const File &file, size_t index);
+/** The name of an object, or an empty text. */
+std::string name_of(const Json &object);
 /** A member that must be there and be a text. */
 std::string text_of(const Json &object, const char *name);
 
+/** The numbers of a column of a matrix, and of the whole of it. */
+inline constexpr size_t kColumnNumbers = 4, kMatrixNumbers = kColumnNumbers * kColumnNumbers;
 /** Four columns of four numbers. */
-using Matrix = std::array<double, 16>;
+using Matrix = std::array<double, kMatrixNumbers>;
 /** Where a node lies in the scene. */
 struct Placed {
     size_t node = 0;

@@ -92,14 +92,17 @@ std::vector<uint8_t> close_moves(std::span<const uint8_t> open, std::string_view
     return close_animation(open, size);
 }
 
+/** How the files with geometry or movement end on the disc and in the pack. */
+constexpr std::string_view kRaw = ".raw", kGlb = ".glb";
+
 constexpr std::array kKinds = {
     OpenKind{"textures/", ".qpm", "textures/", ".png", open_texture, close_texture},
     OpenKind{"sfx/", ".vag", "audio/sfx/", ".wav", open_sound, close_sound},
-    OpenKind{"ob/tile", ".raw", "models/tile", ".glb", open_tile, close_geometry},
-    OpenKind{"ob/", ".raw", "models/", ".glb", open_model, close_geometry},
-    OpenKind{"front/", ".raw", "models/front/", ".glb", open_model, close_geometry},
-    OpenKind{"anim/", ".raw", "models/anim/", ".glb", open_moves, close_moves},
-    OpenKind{"bg/level", ".raw", "levels/level", ".glb", open_level, close_geometry}};
+    OpenKind{"ob/tile", kRaw, "models/tile", kGlb, open_tile, close_geometry},
+    OpenKind{"ob/", kRaw, "models/", kGlb, open_model, close_geometry},
+    OpenKind{"front/", kRaw, "models/front/", kGlb, open_model, close_geometry},
+    OpenKind{"anim/", kRaw, "models/anim/", kGlb, open_moves, close_moves},
+    OpenKind{"bg/level", kRaw, "levels/level", kGlb, open_level, close_geometry}};
 } // namespace
 
 std::span<const OpenKind> open_kinds() {
