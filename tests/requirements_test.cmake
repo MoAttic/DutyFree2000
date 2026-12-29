@@ -30,6 +30,9 @@ linux apt cmake
   endfunction()
 
   df_requirements_answers("${good}" apt "cmake;ninja-build" build linux)
+  # A package of another processor carries its name.
+  df_requirements_answers("arm apt libc6-dev:arm64\n" apt "libc6-dev:arm64" arm)
+  df_requirements_refuses("arm apt libc6-dev:\n" apt "ci/requirements.txt: line 1: bad package name libc6-dev:" arm)
   df_requirements_answers("${good}" llvm "clang-22;libclang-rt-22-dev" build)
   df_requirements_answers("${good}" tools "clang" build)
   df_requirements_answers("${good}" toolchain "22" llvm)

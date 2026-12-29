@@ -1,8 +1,8 @@
 {
-  "version": 2,
+  "version": 3,
   "cmakeMinimumRequired": {
     "major": 3,
-    "minor": 20,
+    "minor": 21,
     "patch": 0
   },
   "configurePresets": [
@@ -30,6 +30,21 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "BUILD_TESTING": "ON",
+        "FETCHCONTENT_BASE_DIR": "${sourceDir}/.scratch/deps"
+      }
+    },
+    {
+      "name": "linux-arm64-tiny-release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/.scratch/${presetName}",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-arm64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "DF_VIDEO": "software",
+        "DF_LINKER": "lld",
+        "DF_THIN_LTO": "ON",
+        "DF_REQUIRE_LLD": "ON",
+        "BUILD_TESTING": "OFF",
         "FETCHCONTENT_BASE_DIR": "${sourceDir}/.scratch/deps"
       }
     },
@@ -101,6 +116,14 @@
     {
       "name": "tidy",
       "configurePreset": "tidy"
+    },
+    {
+      "name": "linux-arm64-tiny-release",
+      "configurePreset": "linux-arm64-tiny-release",
+      "targets": [
+        "dutyfree2000",
+        "df_tiny_bench"
+      ]
     }
   ],
   "testPresets": [

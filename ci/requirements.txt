@@ -110,6 +110,45 @@ linux apt libpipewire-0.3-dev
 linux apt libpulse-dev
 linux apt libasound2-dev
 
+# The Tiny target, a cross build for 64-bit ARM Linux that draws on the processor alone (ci/tiny.sh). The host builds the
+# promoter. The arm64 packages come after dpkg --add-architecture arm64.
+linux-arm64-host apt cmake
+linux-arm64-host apt ninja-build
+linux-arm64-host apt g++
+linux-arm64-host apt pkgconf
+linux-arm64-host apt ccache
+linux-arm64-host apt nlohmann-json3-dev
+linux-arm64-host apt libsimde-dev
+linux-arm64-host apt libwayland-bin # wayland-scanner
+linux-arm64-host apt wayland-protocols
+linux-arm64-host apt binutils # readelf
+linux-arm64-host apt qemu-user # starts the programs on the build machine
+linux-arm64-host llvm clang
+linux-arm64-host llvm clang++
+linux-arm64-host llvm ld.lld
+linux-arm64-host llvm llvm-ar
+linux-arm64-host llvm llvm-ranlib
+linux-arm64 apt libc6-dev:arm64
+linux-arm64 apt libgcc-14-dev:arm64
+linux-arm64 apt libstdc++-14-dev:arm64
+linux-arm64 apt libx11-dev:arm64
+linux-arm64 apt libxext-dev:arm64
+linux-arm64 apt libxrandr-dev:arm64
+linux-arm64 apt libxcursor-dev:arm64
+linux-arm64 apt libxi-dev:arm64
+linux-arm64 apt libxfixes-dev:arm64
+linux-arm64 apt libxss-dev:arm64
+linux-arm64 apt libxrender-dev:arm64
+linux-arm64 apt libwayland-dev:arm64
+linux-arm64 apt libxkbcommon-dev:arm64
+linux-arm64 apt libfreetype-dev:arm64
+linux-arm64 apt libfontconfig-dev:arm64
+linux-arm64 apt libasound2-dev:arm64
+linux-arm64 apt libpulse-dev:arm64
+linux-arm64 apt libpipewire-0.3-dev:arm64
+linux-arm64 apt libdbus-1-dev:arm64
+linux-arm64 apt zlib1g-dev:arm64
+
 # The universal APK. The host g++ builds the promoter.
 android toolchain android-cmdline-tools=11076708
 android toolchain android-platform=android-35

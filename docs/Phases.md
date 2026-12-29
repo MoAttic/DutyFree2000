@@ -19,6 +19,20 @@ numbers and gates are those of [CakeUnbake](https://github.com/MoAttic/CakeUnbak
 the steady state: the worst, p99 and p50 of CPU, render, frame interval and GPU time, hitches above 1.5 field periods
 and catch up bursts. A last line counts audio underruns. `frame_timing_test` proves the report on fake clocks.
 
+The `benchmark:` line of the same run counts the frames that were shown: minimum, average and 1 percent low FPS, the
+p50, p95 and p99 frame time, processor time for each frame over all threads, GPU time and peak memory. A number the host
+does not have reads `unavailable`. `benchmark_test`.
+
+## The Tiny target
+
+Tiny is the build for a small 64-bit ARM board with 256 MiB for the game. It uses no GPU: `DF_VIDEO=software` draws every
+list on the software device of MoTech and puts the picture into the window from memory. SDL is built without OpenGL, and
+the automatic Render Scale is the frame at its own size.
+
+- `ci/tiny.sh` cross builds it with the preset `linux-arm64-tiny-release` and starts it under an emulator.
+- `df_tiny_bench` draws a fixed scene in the shape of a match, without a disc. Two runs draw the same pictures.
+- The target is 1080p at 60 FPS. No board has run it yet.
+
 ## Stable first light: before Phase 3
 
 First light follows Port Gate 1: the disc boots over PS2 shims, draws a picture and takes input. Milestones A to E then

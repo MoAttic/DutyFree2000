@@ -23,8 +23,8 @@ if(TS_VU1)
   target_compile_definitions(dfs_shim PRIVATE TS_VU1_GENERATED="${TS_VU1}")
 endif()
 target_compile_definitions(dfs_shim PUBLIC TS_VERSION="${TS_VERSION}")
-if(ANDROID OR (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4))
-  # The vector intrinsics come from the simde headers the packaging build copies into DF_HEADERS.
+if(ANDROID OR CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64" OR (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4))
+  # The vector intrinsics come from the simde headers that the packaging build and ci/tiny.sh copy into DF_HEADERS.
   target_include_directories(dfs_game SYSTEM PUBLIC "${DF_HEADERS}")
 else()
   target_compile_options(dfs_shim PUBLIC -msse4.1)
