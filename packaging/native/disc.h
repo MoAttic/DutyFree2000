@@ -113,10 +113,10 @@ class Disc {
     };
 
     /** A part of a file of the disc. */
-    std::string range(Entry file, size_t offset, size_t size) {
-        require(offset <= file.size && size <= file.size - offset);
-        const size_t skip = offset % 2048;
-        return read({file.sector + static_cast<unsigned>(offset / 2048),
+    std::string range(Entry file, size_t from, size_t size) {
+        require(from <= file.size && size <= file.size - from);
+        const size_t skip = from % 2048;
+        return read({file.sector + static_cast<unsigned>(from / 2048),
                      static_cast<unsigned>(skip + size)})
             .substr(skip);
     }

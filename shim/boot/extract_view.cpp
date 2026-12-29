@@ -4,10 +4,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <motech/font.h>
-#include <motech/wordmark.h>
 #include <stdexcept>
 #include <string_view>
+extern "C" {
+#include <motech/font.h>
+#include <motech/wordmark.h>
+}
 
 namespace dfs::intake {
 namespace {

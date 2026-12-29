@@ -6,8 +6,10 @@
 #include "level/menu_textures.h"
 #include <SDL3/SDL_events.h>
 #include <cstdint>
-#include <motech/extract_screen.h>
 #include <vector>
+extern "C" {
+#include <motech/extract_screen.h>
+}
 
 namespace dfs::intake {
 
