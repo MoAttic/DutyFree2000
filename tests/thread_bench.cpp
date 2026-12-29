@@ -6,6 +6,7 @@
 // console, and the presenter drops a picture that a newer one overtakes. It prints one JSON line.
 #include "fakes/thread_rig.h"
 #include "gs/gs_queue.h"
+#include "sys/sys_benchmark.h"
 #include "sys/sys_frame.h"
 #include "sys/sys_threads.h"
 #include <algorithm>

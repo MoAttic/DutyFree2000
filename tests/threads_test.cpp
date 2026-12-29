@@ -3,6 +3,7 @@
 // summed over the threads that shared it.
 #include "dfs_check.h"
 #include "fakes/captured_log.h"
+#include "sys/sys_benchmark.h"
 #include "sys/sys_threads.h"
 #include <algorithm>
 #include <string>

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_threads.h"
+#include "sys_benchmark.h"
 #include "sys_report.h"
 #include "sys_time.h"
 #include <algorithm>
@@ -142,17 +143,6 @@ std::vector<ThreadTime> thread_times() {
         times.push_back({role, ns});
     }
     return times;
-}
-
-uint64_t process_cpu_ns() {
-#ifdef _WIN32
-    FILETIME created, ended, kernel, user;
-    return GetProcessTimes(GetCurrentProcess(), &created, &ended, &kernel, &user)
-               ? windows_time(kernel, user)
-               : 0;
-#else
-    return read_clock(CLOCK_PROCESS_CPUTIME_ID);
-#endif
 }
 
 void write_thread_times(std::FILE *out, uint64_t fields) {

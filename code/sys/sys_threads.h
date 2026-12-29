@@ -40,10 +40,7 @@ struct ThreadTime {
 };
 /** Reads the processor time of every role so far, in the order of their names. Any thread. */
 std::vector<ThreadTime> thread_times();
-/** Reads the processor time of the whole process. What no role accounts for is the work of threads
- *  that a library started, such as the physics. */
-uint64_t process_cpu_ns();
 /** Writes one line with the processor time of each role per field, and of the threads without a
- *  role. It writes nothing before the first field. */
+ *  role, which a library started, such as the physics. It writes nothing before the first field. */
 void write_thread_times(std::FILE *out, uint64_t fields);
 } // namespace dfs::sys
