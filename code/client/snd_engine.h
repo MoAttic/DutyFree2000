@@ -24,7 +24,8 @@ inline constexpr float kLevelMax = 127.0f;
 /** How far the music may stand from the tick clock after a jump before it seeks, one second. */
 inline constexpr uint64_t kReseekFrames = kAudioRateHz;
 /** The frames in which a note that a jump took away fades out. */
-inline constexpr size_t kTailFrames = size_t{kAudioRateHz} * kFadeMs / 1000;
+inline constexpr uint32_t kTailMsPerSecond = 1000;
+inline constexpr size_t kTailFrames = size_t{kAudioRateHz} * kFadeMs / kTailMsPerSecond;
 /** The place of each bus in the final sum. */
 enum Bus : size_t { kBusSpu, kBusMusic, kBusEngine };
 

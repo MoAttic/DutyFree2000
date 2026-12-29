@@ -389,6 +389,7 @@ void AudioState::run() {
     }
 }
 
+/** Applies what is due and fills the ring, then sleeps until there is more to do. */
 void AudioState::serve(std::unique_lock<std::mutex> &lock) {
     while (!stopping) {
         if (apply_next(lock) || fill_ring(lock)) {

@@ -247,7 +247,8 @@ int apply(void *, const MoTechAudioOutputConfig *config) {
                                 prior_latency != config->latency;
     const bool changed = prior_key != config->device || layout_changed;
     const bool wanted = consume.load(std::memory_order_acquire) != nullptr;
-    const bool reopen = wanted && (changed || out.stream == nullptr);
+    const bool stale = changed || out.stream == nullptr;
+    const bool reopen = wanted && stale;
     out.speakers = config->speakers;
     out.spatial = config->spatial;
     out.key = config->device;
