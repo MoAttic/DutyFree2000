@@ -439,6 +439,8 @@ struct Call {
     void bgGfx();
     void propGfxRoomPreproc();
     void propGfxRoom();
+    void ipGfx();
+    void markWorld(uint64_t id);
     void kickNativeDraw(uint64_t id);
     bool shotCamera(GameRoomShot &shot) const;
     void shotRooms(GameRoomShot &shot);

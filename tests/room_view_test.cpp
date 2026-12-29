@@ -22,15 +22,15 @@ namespace {
 struct Edition {
     const char *name;
     uint32_t gfx, preproc, viewbg, currentplayer, level, rooms, roomdata, roomlights;
-    uint32_t room, gfxtag, curbufat, dballoc;
+    uint32_t room, gfxtag, curbufat, dballoc, effects;
 };
 constexpr Edition kEditions[] = {
     {"us-2.0", 0x00256830, 0x0026FD40, 0x003AE4A4, 0x003AFA24, 0x003AE760, 0x003AEA54, 0x00357330,
-     0x003AFB1C, 0x0026FE08, 0x003ADB90, 0x003AFE14, 0x003AE280},
+     0x003AFB1C, 0x0026FE08, 0x003ADB90, 0x003AFE14, 0x003AE280, 0x00296678},
     {"us-1.1", 0x00253D40, 0x0026CE20, 0x003A250C, 0x003A40A4, 0x003A2A30, 0x003A30C0, 0x0034C140,
-     0x003A4238, 0x0026CEE0, 0x003A22A8, 0x003A4514, 0x003A22F4},
+     0x003A4238, 0x0026CEE0, 0x003A22A8, 0x003A4514, 0x003A22F4, 0x002934E0},
     {"eu", 0x00256B60, 0x00270070, 0x003C86F4, 0x003C9C8C, 0x003C89B0, 0x003C8CBC, 0x003576C0,
-     0x003C9D84, 0x00270138, 0x003C6710, 0x003CA014, 0x003C84D4},
+     0x003C9D84, 0x00270138, 0x003C6710, 0x003CA014, 0x003C84D4, 0x00296998},
 };
 /** The faked records: a player, its two matrices, the room views and the room lights. */
 constexpr uint32_t kPlayer = 0x00700000, kProjection = 0x00701000, kCombined = 0x00701100,
@@ -236,6 +236,48 @@ void the_host_room_goes_into_the_draw_list() {
     assert(g_asked.empty() && get(g_edition->gfxtag) == kTags);
     g_takes = true;
 }
+
+constexpr uint64_t kWorldMark = 71, kStillMark = 72;
+uint64_t marks_world(const GameRoomShot &shot) {
+    g_shots.push_back(shot);
+    return kWorldMark;
+}
+uint64_t marks_still() {
+    return kStillMark;
+}
+
+/** The native draws the packets of the draw list name, in order. */
+std::vector<uint32_t> named() {
+    std::vector<uint32_t> out;
+    for (uint32_t at = kPackets; at < get(g_edition->curbufat); at += kPacketBytes) {
+        out.push_back(get(at + 5 * 4));
+    }
+    return out;
+}
+
+/** The world of a view begins with its rooms, leaves out the weapon and ends at the screen effects,
+ *  with the guest drawing its own rooms too. */
+void the_world_is_marked_around_the_weapon() {
+    game_set_room_hooks({takes, heard, names_room, marks_world, marks_still});
+    g_takes = false;
+    g_shots.clear();
+    tick_drawing(2, 0);
+    assert(g_shots.size() == 1 && near(g_shots[0].near_plane, kNear));
+    assert((named() == std::vector<uint32_t>{kWorldMark}));
+    call(g_edition->room, 201 + kPlayerIndex, 0);
+    assert((named() == std::vector<uint32_t>{kWorldMark, kStillMark, kWorldMark}));
+    call(g_edition->effects);
+    assert(named().size() == 4 && named().back() == kStillMark);
+    // Past its end nothing is marked, and a view without a camera has no world.
+    call(g_edition->effects);
+    call(g_edition->room, 201 + kPlayerIndex, 0);
+    assert(named().size() == 4);
+    put(g_edition->currentplayer, 0);
+    tick_drawing(2, 0);
+    assert(named().empty());
+    put(g_edition->currentplayer, kPlayer);
+    g_takes = true;
+}
 } // namespace
 
 static int test_main() {
@@ -249,6 +291,7 @@ static int test_main() {
         }
         host_takes_the_rooms();
         the_host_room_goes_into_the_draw_list();
+        the_world_is_marked_around_the_weapon();
         game_set_room_hooks({takes, heard});
     }
     views_without_a_camera_tell_nothing();

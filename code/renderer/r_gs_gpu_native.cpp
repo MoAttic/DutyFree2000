@@ -197,16 +197,6 @@ DepthMap depth_map(const std::optional<GuestDepth> &guest, int zpsm) {
     return {1.0f - guest->near_z / largest, guest->span / largest};
 }
 
-/** The span map of a mesh in a target of a size. The guest draws the other field half a row
- *  higher, so a mesh is raised with it unless the guest draws are moved back down to share rows. */
-SpanMap field_map(const GsTarget &gt, float target_w, float target_h, bool lowered) {
-    SpanMap map = span_map(gt, target_w, target_h);
-    if (gt.half_row && !lowered) {
-        map.by += 1.0f / target_h;
-    }
-    return map;
-}
-
 /** Appends the triangles of a clipped polygon of n corners, culled by the material. */
 void emit_polygon(const ClipVertex *poly, int n, const PolygonFrame &frame,
                   std::vector<MoTechGpuVertex> &out) {
@@ -280,6 +270,15 @@ void append_quad(const Quad &q, const QuadFrame &f, std::vector<MoTechGpuVertex>
     out.insert(out.end(), {tl, tr, bl, tr, br, bl});
 }
 } // namespace
+
+/** See the header: the span of the scissor, raised for the other field. */
+SpanMap field_map(const GsTarget &gt, float target_w, float target_h, bool lowered) {
+    SpanMap map = span_map(gt, target_w, target_h);
+    if (gt.half_row && !lowered) {
+        map.by += 1.0f / target_h;
+    }
+    return map;
+}
 
 /** Records the quads of a native draw as triangles in target space. */
 void Bridge::native_quads(TargetRec &rec, const NativeJob &job, const NativeDraw &nd) {
@@ -412,6 +411,10 @@ NativeSamplers Bridge::samplers_of(const MaterialDef &material) {
 void Bridge::native(uint64_t id, const GsTarget &gt) {
     const std::shared_ptr<const NativeDraw> nd = renderer::share_draw(id);
     if (!nd) {
+        return;
+    }
+    if (nd->kind == DrawKind::Mark) {
+        world_ = nd->world ? nd : nullptr;
         return;
     }
     sync();

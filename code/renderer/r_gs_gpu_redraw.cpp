@@ -13,8 +13,8 @@ namespace dfs::renderer::bridge {
  *  does not grow one for good. The bridge also records for this long after the last mesh. */
 constexpr uint64_t kRecordedFields = 4;
 
-/** The later views of the ticks the meshes of a frame were drawn at. Each tick is asked for once,
- *  so every mesh of one tick moves alike. */
+/** The later views of the ticks a frame was drawn at. Each tick is asked for once, so everything of
+ *  one tick moves alike. */
 class LaterViews {
   public:
     /** Asks through a function that MUST outlive this. */
@@ -22,10 +22,38 @@ class LaterViews {
 
     /** Writes the view projection a mesh has in the later view. False when it stays as it was. */
     bool carry(const MeshDraw &mesh, float (&out)[sys::kMatrixFloats]) {
-        if (!mesh.tick_view) {
-            return false;
+        return mesh.tick_view && carry(*mesh.tick_view, mesh.view_projection, out);
+    }
+
+    /** The step of the guest draws after a mark, none when they stay as they were. A frame has few
+     *  marks and many draws, so the last answer is kept. */
+    const WorldStep *step(const std::shared_ptr<const NativeDraw> &mark) {
+        if (stepped_ != mark) {
+            stepped_ = mark;
+            float later[sys::kMatrixFloats];
+            steps_ = mark->world &&
+                     carry(mark->world->tick_view, mark->world->view_projection, later) &&
+                     step_.set(*mark->world, later);
         }
-        const sys::TickView &from = *mesh.tick_view;
+        return steps_ ? &step_ : nullptr;
+    }
+
+    /** Says whether anything of a field moves. */
+    bool turn(const KeptField &field) {
+        float ignored[sys::kMatrixFloats];
+        return std::any_of(field.passes.begin(), field.passes.end(), [&](const auto &pass) {
+            return std::any_of(
+                       pass->meshes.begin(), pass->meshes.end(),
+                       [&](const PassMesh &mesh) { return carry(mesh.source.draw(), ignored); }) ||
+                   std::any_of(pass->worlds.begin(), pass->worlds.end(),
+                               [&](const WorldRun &run) { return step(run.mark) != nullptr; });
+        });
+    }
+
+  private:
+    /** Writes the view projection that one built on the view of a tick has in the later view. */
+    bool carry(const sys::TickView &from, const float *view_projection,
+               float (&out)[sys::kMatrixFloats]) {
         if (asked_ != from.tick) {
             asked_ = from.tick;
             known_ = ask_(from.tick, later_);
@@ -33,29 +61,21 @@ class LaterViews {
         if (!known_ || std::equal(std::begin(later_), std::end(later_), std::begin(from.view))) {
             return false;
         }
-        sys::carry_view_projection(mesh.view_projection, from.view, later_, out);
+        sys::carry_view_projection(view_projection, from.view, later_, out);
         return true;
     }
 
-    /** Says whether any mesh of a field moves. */
-    bool turn(const KeptField &field) {
-        float ignored[sys::kMatrixFloats];
-        return std::any_of(field.passes.begin(), field.passes.end(), [&](const auto &pass) {
-            return std::any_of(pass->meshes.begin(), pass->meshes.end(), [&](const PassMesh &mesh) {
-                return carry(mesh.source.draw(), ignored);
-            });
-        });
-    }
-
-  private:
     const LaterView &ask_;
     std::optional<uint64_t> asked_;
     bool known_ = false;
     float later_[sys::kMatrixFloats]{};
+    std::shared_ptr<const NativeDraw> stepped_;
+    WorldStep step_;
+    bool steps_ = false;
 };
 
 namespace {
-/** The newest tick any mesh of a recording was drawn at, zero for none. */
+/** The newest tick anything in a recording was drawn at, zero for none. */
 uint64_t newest_tick(const Recording &recording) {
     uint64_t newest = 0;
     for (const auto &pass : recording.passes) {
@@ -63,17 +83,25 @@ uint64_t newest_tick(const Recording &recording) {
             const auto &view = mesh.source.draw().tick_view;
             newest = std::max(newest, view ? view->tick : 0);
         }
+        for (const WorldRun &run : pass->worlds) {
+            newest = std::max(newest, run.mark->world ? run.mark->world->tick_view.tick : 0);
+        }
     }
     return newest;
 }
 } // namespace
+
+/** Something that can turn is drawn, so the passes are kept from now on. */
+void Bridge::turn_soon() {
+    turning_until_ = field_ + kRecordedFields;
+}
 
 /** Notes a mesh of the open pass that can be drawn again. It takes the place of the next draw when
  *  it is drawn now. */
 void Bridge::note_mesh(PassMesh mesh) {
     mesh.at = pass_.draws.size();
     pass_.meshes.push_back(std::move(mesh));
-    turning_until_ = field_ + kRecordedFields;
+    turn_soon();
 }
 
 /** Keeps the pass that is being closed, its 2D draws placed and its draws in recorded order. A
@@ -94,7 +122,7 @@ void Bridge::keep_pass(const MoTechGpuPassCommand &pass) {
         return;
     }
     recording.passes.push_back(std::make_shared<const KeptPass>(
-        KeptPass{pass, pass_.draws, pass_.vertices, pass_.meshes}));
+        KeptPass{pass, pass_.draws, pass_.vertices, pass_.meshes, pass_.worlds}));
 }
 
 /** Keeps the recording of the field that is shown now, and the one of its other field. Returns the
@@ -138,15 +166,38 @@ void Bridge::rebuild_mesh(const PassMesh &mesh, LaterViews &views) {
     }
 }
 
-/** Fills the draws of a kept pass again. The vertices of the pass come first, so what the guest
- *  drew keeps its place in them. */
+/** Adds a recorded draw of the guest to the draws: the triangles of the world in the later view,
+ * and any other as it was. */
+void Bridge::rebuild_draw(const KeptPass &pass, const MoTechGpuDraw &draw, LaterViews &views) {
+    const auto past =
+        std::upper_bound(pass.worlds.begin(), pass.worlds.end(), draw.first_vertex,
+                         [](uint32_t vertex, const WorldRun &run) { return vertex < run.first; });
+    const bool in_world = past != pass.worlds.begin() && draw.first_vertex < std::prev(past)->end;
+    const WorldStep *step = in_world ? views.step(std::prev(past)->mark) : nullptr;
+    if (!step) {
+        redraws_.push_back(draw);
+        return;
+    }
+    constexpr uint32_t kCorners = 3;
+    const auto first = uint32_t(vertices_.size());
+    const auto triangles = std::span(pass.vertices).subspan(draw.first_vertex, draw.vertex_count);
+    for (uint32_t i = 0; i + kCorners <= draw.vertex_count; i += kCorners) {
+        append_world(triangles.subspan(i, kCorners), *std::prev(past), *step, vertices_);
+    }
+    if (const uint32_t count = uint32_t(vertices_.size()) - first; count > 0) {
+        redraws_.push_back({draw.pipeline, first, count});
+    }
+}
+
+/** Fills the draws of a kept pass again. The vertices of the pass come first, so a draw that stays
+ *  keeps its place in them. */
 void Bridge::rebuild(const KeptPass &pass, LaterViews &views) {
     vertices_.assign(pass.vertices.begin(), pass.vertices.end());
     redraws_.clear();
     size_t next = 0; // the first recorded draw that is not in yet
     const auto keep_until = [&](size_t end) {
         for (; next < end; ++next) {
-            redraws_.push_back(pass.draws[next]);
+            rebuild_draw(pass, pass.draws[next], views);
         }
     };
     for (const PassMesh &mesh : pass.meshes) {

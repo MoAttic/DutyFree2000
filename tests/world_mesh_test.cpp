@@ -713,6 +713,131 @@ void redraw_refuses_what_is_not_kept() {
     CHECK(show_field(plain).view_tick == 0);
 }
 
+/** The mark of a world seen at the tick with the camera of make_draw. */
+uint64_t world_mark() {
+    const MeshDraw seen = ticked(kNoMesh, kNoMaterial);
+    WorldMark mark{*seen.tick_view, {}, 1, 100};
+    std::copy(std::begin(seen.view_projection), std::end(seen.view_projection),
+              std::begin(mark.view_projection));
+    return submit_mark(mark);
+}
+
+/** A triangle of the guest as its vector unit projects it: screen pixels, the guest depth and one
+ *  over w as q. */
+GsDraw guest_triangle(const GsTarget &t, const float (&points)[3][3]) {
+    GsDraw draw{};
+    draw.kind = GsPrimitive::Triangle;
+    draw.vertex_count = 3;
+    draw.gouraud = true;
+    draw.target = t;
+    draw.state.zte = true;
+    draw.state.ztst = 2;
+    draw.state.colclamp = true;
+    for (int i = 0; i < 3; ++i) {
+        const float *p = points[i];
+        const float depth = 100.0f / 99.0f - 100.0f / (99.0f * p[2]);
+        GsVertex &v = draw.vertices[i];
+        v.x = 64.0f + 64.0f * p[0] / p[2];
+        v.y = 64.0f - 64.0f * p[1] / p[2];
+        v.z = uint32_t(65535.0f - 65534.0f * depth);
+        v.r = v.g = v.b = v.a = 128.0f;
+        v.q = 1.0f / p[2];
+        v.s = 0.5f * v.q;
+    }
+    return draw;
+}
+
+/** What the guest draws of the world lands where a native mesh of the same points does in the later
+ *  view, with the same depth, and what comes after the still mark does not move. */
+void redraw_moves_the_world_of_the_guest() {
+    registry_clear();
+    gs_gpu_reset();
+    const float points[3][3] = {{-5, -5, 10}, {5, -5, 10}, {5, 5, 40}};
+    std::vector<Vertex> corners;
+    for (const auto &p : points) {
+        corners.push_back({p[0], p[1], p[2]});
+    }
+    MeshDraw beside = ticked(register_mesh(corners), material_of(Blend::Opaque, true, true));
+    beside.cull = Cull::None;
+    beside.guest_depth = GuestDepth{65535.0f, 65534.0f};
+    const uint64_t mesh = submit_mesh(beside), world = world_mark(), still = submit_mark({});
+    const GsTarget t = frame_target();
+    sys::GpuDisplay held;
+    for (int field = 0; field < 2; ++field) {
+        gs_gpu_draw(clear_draw(t));
+        gs_gpu_native_draw(mesh, t, GsPixelState{});
+        gs_gpu_native_draw(world, t, GsPixelState{});
+        gs_gpu_draw(guest_triangle(t, points));
+        gs_gpu_native_draw(still, t, GsPixelState{});
+        gs_gpu_draw(guest_triangle(t, points));
+        CHECK(gs_gpu_present({t.fbp, t.fbw, 0, 0, 0, kSide, kSide, false, 0}, held));
+    }
+    CHECK(held.view_tick == kTick);
+    const LaterView later = [](uint64_t, float (&view)[16]) {
+        dfs::sys::Pose pose;
+        pose.pos[0] = 1;
+        pose.pos[2] = 2;
+        pose.rot[1] = std::sin(0.05f);
+        pose.rot[3] = std::cos(0.05f);
+        dfs::sys::view_from_pose(pose, view);
+        return true;
+    };
+    std::vector<MoTechGpuVertex> native, moved, stood;
+    for (const RecordedDraw &d : redrawn(held, later)) {
+        if (d.pipeline.space == MOTECH_GPU_SPACE_CLIP) {
+            native = d.vertices;
+        } else {
+            for (const MoTechGpuVertex &v : d.vertices) {
+                (moved.size() < 3 ? moved : stood).push_back(v);
+            }
+        }
+    }
+    CHECK(native.size() == 3 && moved.size() == 3 && stood.size() == 3);
+    const GsDraw before = guest_triangle(t, points);
+    for (size_t i = 0; i < 3 && native.size() == 3 && moved.size() == 3 && stood.size() == 3; ++i) {
+        const test::Screen at = test::to_screen(native[i], MOTECH_GPU_SPACE_CLIP, kSide, kSide);
+        CHECK(std::fabs(at.x - double(moved[i].x)) < 0.02 &&
+              std::fabs(at.y - double(moved[i].y)) < 0.02);
+        CHECK(std::fabs(moved[i].x - before.vertices[i].x) > 1.0f);
+        CHECK(std::fabs(moved[i].q * native[i].w - 1.0f) < 1e-3f);
+        CHECK(std::fabs(moved[i].s / moved[i].q - 0.5f) < 1e-3f);
+        CHECK(stood[i].x == before.vertices[i].x && stood[i].y == before.vertices[i].y);
+    }
+}
+
+/** A guest triangle that reaches behind the later camera is cut at the near plane, and one wholly
+ *  behind it is gone. */
+void redraw_cuts_the_world_at_the_near_plane() {
+    registry_clear();
+    gs_gpu_reset();
+    const float floor[3][3] = {{-1, -1, 2}, {1, -1, 2}, {0, -1, 30}};
+    const float close[3][3] = {{-1, -1, 2}, {1, -1, 2}, {0, 1, 3}};
+    const uint64_t world = world_mark();
+    const GsTarget t = frame_target();
+    for (const bool gone : {false, true}) {
+        sys::GpuDisplay held;
+        for (int field = 0; field < 2; ++field) {
+            gs_gpu_draw(clear_draw(t));
+            gs_gpu_native_draw(world, t, GsPixelState{});
+            gs_gpu_draw(guest_triangle(t, gone ? close : floor));
+            CHECK(gs_gpu_present({t.fbp, t.fbw, 0, 0, 0, kSide, kSide, false, 0}, held));
+        }
+        const auto drawn = redrawn(held, [](uint64_t, float (&view)[16]) {
+            dfs::sys::Pose pose;
+            pose.pos[2] = 5;
+            dfs::sys::view_from_pose(pose, view);
+            return true;
+        });
+        CHECK(drawn.size() == (gone ? 0u : 1u));
+        for (const RecordedDraw &d : drawn) {
+            CHECK(d.vertices.size() == 3); // one corner is left in front, so the cut is a triangle
+            for (const MoTechGpuVertex &v : d.vertices) {
+                CHECK(std::isfinite(v.x) && std::isfinite(v.y) && v.q > 0 && v.z >= 0);
+            }
+        }
+    }
+}
+
 int test_main(int argc, char **argv) {
     CaseGroup cases(argc, argv);
     sys::set_gpu_enqueue_hook(serve);
@@ -730,6 +855,8 @@ int test_main(int argc, char **argv) {
     cases.run("redraw_brings_a_mesh_into_view", redraw_brings_a_mesh_into_view);
     cases.run("redraw_weaves_both_fields", redraw_weaves_both_fields);
     cases.run("redraw_refuses_what_is_not_kept", redraw_refuses_what_is_not_kept);
+    cases.run("redraw_moves_the_world_of_the_guest", redraw_moves_the_world_of_the_guest);
+    cases.run("redraw_cuts_the_world_at_the_near_plane", redraw_cuts_the_world_at_the_near_plane);
     sys::set_gpu_enqueue_hook(nullptr);
     return 0;
 }

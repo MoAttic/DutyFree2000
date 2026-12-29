@@ -457,6 +457,11 @@ static void heard_room_view(const GameRoomShot &shot) {
     dfs::renderer::rooms_view(shot.view_projection, colors);
 }
 
+/** Marks the world of a view for the renderer. */
+static uint64_t mark_world(const GameRoomShot &shot) {
+    return dfs::renderer::world_begins(shot.view_projection, shot.near_plane, shot.far_plane);
+}
+
 /** Opens the sound, and makes the menu art and the cursors with it so that the first menu opens
  * without a wait. */
 static void open_host() {
@@ -488,7 +493,8 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
                               set_guest_view, dfs::sim::apply_bodies, guest_light_site,
                               game_take_menu_wallpaper, game_menu_clouds, dfs::look::late,
                               play_menu_sound, guest_menu_waits});
-    game_set_room_hooks({dfs::renderer::rooms_take, heard_room_view, dfs::renderer::rooms_draw});
+    game_set_room_hooks({dfs::renderer::rooms_take, heard_room_view, dfs::renderer::rooms_draw,
+                         mark_world, dfs::renderer::world_rests});
 #endif
 }
 

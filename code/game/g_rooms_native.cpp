@@ -16,6 +16,8 @@ namespace {
 constexpr uint32_t kDrawnDepths = 25;
 /** The most rooms a level is read with. The guest draw lists hold 200 rooms for each depth. */
 constexpr int32_t kMaxShotRooms = 200;
+/** The prop lists that hold the weapon of each player start here (gunGfx of gun.c). */
+constexpr uint32_t kWeaponRoom = 201;
 /** The players with a view of their own. */
 constexpr uint32_t kViews = 4;
 /** The bytes of a RoomLight record, and the byte of its packed result. */
@@ -45,6 +47,8 @@ bool g_view_heard;
 /** Whether the host draws the rooms of the views whose draw lists were last built. The camera hook
  *  reads it, so one decision covers both halves of a tick. */
 bool g_rooms_taken;
+/** The mark of the world of the view being drawn, zero outside of it. */
+uint64_t g_world;
 
 /** The share of each colour channel that the animated light of a room leaves this frame. */
 GameRoomLight light_of(uint32_t room, uint32_t packed) {
@@ -79,6 +83,7 @@ void native_clip(const float *combined, float (&out)[kGameMatrixCells]) {
 void game_set_room_hooks(const GameRoomHooks &hooks) {
     g_room_hooks = hooks;
     g_rooms_taken = false;
+    g_world = 0;
 }
 
 /** Builds the draw lists without the room props when the host draws the rooms. The setting is put
@@ -130,10 +135,22 @@ void Call::shotRooms(GameRoomShot &shot) {
     }
 }
 
-/** Tells the host what this view shows, then lets the guest draw what it still draws. */
+/** Puts a mark into the draw list, or nothing for zero. */
+void Call::markWorld(uint64_t id) {
+    if (id) {
+        kickNativeDraw(id);
+    }
+}
+
+/** Tells the host what this view shows, then lets the guest draw what it still draws. The world
+ *  begins here and goes on through the effects that lvGfx draws after it. */
 void Call::bgGfx() {
     GameRoomShot shot;
-    if (g_rooms_taken && g_room_hooks.view && shotCamera(shot)) {
+    const bool asked = g_room_hooks.world || (g_rooms_taken && g_room_hooks.view);
+    const bool seen = asked && shotCamera(shot);
+    g_world = seen && g_room_hooks.world ? g_room_hooks.world(shot) : 0;
+    markWorld(g_world);
+    if (seen && g_rooms_taken && g_room_hooks.view) {
         shot.level = word(globals.level);
         shotRooms(shot);
         g_room_hooks.view(shot);
@@ -170,10 +187,25 @@ void Call::kickNativeDraw(uint64_t id) {
     slot(session().gfxtag) = tag + kDmaTagBytes;
 }
 
+/** Ends the world of a view: lvGfx draws the screen effects, the HUD and the menus from here on. */
+void Call::ipGfx() {
+    if (g_world && g_room_hooks.still) {
+        markWorld(g_room_hooks.still());
+    }
+    g_world = 0;
+    runBody();
+}
+
 /** Names the host's draw of a room where the guest would draw it, then lets the guest draw the
- *  props that stand in it. */
+ *  props that stand in it. The weapon of a player moves with the view, so it stands still. */
 void Call::propGfxRoom() {
     const uint32_t room = arg(0);
+    if (g_world && g_room_hooks.still && room - kWeaponRoom < kViews) {
+        markWorld(g_room_hooks.still());
+        runBody();
+        markWorld(g_world);
+        return;
+    }
     const bool level_room = room >= 1 && sword(globals.bgNumRooms) >= sarg(0);
     if (g_view_heard && g_room_hooks.room && level_room) {
         if (const uint64_t id = g_room_hooks.room(room, arg(1))) {

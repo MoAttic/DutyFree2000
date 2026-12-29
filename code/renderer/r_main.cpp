@@ -65,6 +65,7 @@ struct Session {
     int wallpaper_fields{};         /**< The fields the backdrop stays without a new wallpaper. */
     sys::CloudPhase wallpaper_at{}; /**< Where the waves stood at the last wallpaper. */
     RoomPath rooms;                 /**< The rooms drawn in place of the guest. */
+    bool marks = false;             /**< The guest draws of this tick are marked. */
 };
 
 /** A wallpaper page draws every few fields at most, so the backdrop outlasts a gap this long. */
@@ -737,6 +738,8 @@ void open_session(Session &s, Frame frame) {
 bool rooms_take() {
     Session &s = session();
     const auto site = s.host.light_site ? s.host.light_site() : std::nullopt;
+    // A mark goes through guest memory, which every machine of a match holds alike.
+    s.marks = s.store && site && !site->networked;
     if (!s.store || !site || site->networked) {
         return false;
     }
@@ -760,13 +763,27 @@ void rooms_view(const float (&view_projection)[sys::kMatrixFloats],
     for (const RoomColor &color : colors) {
         rooms.push_back({color.room, {color.scale[0], color.scale[1], color.scale[2]}});
     }
-    // The rooms name no camera tick yet, so no present turns them. The props and characters of the
-    // guest cannot turn with them, and rooms that turn alone would slide under them.
-    session().rooms.view(view_projection, std::nullopt, std::move(rooms));
+    session().rooms.view(view_projection, sys::live_camera().newest(), std::move(rooms));
 }
 
 uint64_t rooms_draw(uint32_t room, uint32_t pass) {
     return session().rooms.draw(room, pass);
+}
+
+uint64_t world_begins(const float (&view_projection)[sys::kMatrixFloats], float near_plane,
+                      float far_plane) {
+    const auto seen = sys::live_camera().newest();
+    if (!session().marks || !seen) {
+        return 0;
+    }
+    WorldMark mark{*seen, {}, near_plane, far_plane};
+    std::copy(std::begin(view_projection), std::end(view_projection),
+              std::begin(mark.view_projection));
+    return submit_mark(mark);
+}
+
+uint64_t world_rests() {
+    return session().marks ? submit_mark(std::nullopt) : 0;
 }
 
 /** Installs the host callbacks. */

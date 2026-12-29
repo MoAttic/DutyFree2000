@@ -213,6 +213,7 @@ void Bridge::flush_pass() {
     pass_.flat.clear();
     pass_.boxes.clear();
     pass_.meshes.clear();
+    pass_.worlds.clear();
 }
 
 /** The picture of the shown display in a target, in its pixels. */
@@ -808,6 +809,10 @@ void Bridge::record(const GsDraw &draw, const PipelinePlan &plan) {
         first = add_vertices(vertices_);
     }
     flat.end = uint32_t(pass_.vertices.size());
+    const bool copy = draw.texture.enabled && draw.texture.levels[0] == kNoTexture;
+    if (world_ && !copy) {
+        note_world(draw.target, flat.first);
+    }
     add_draw(plan.main, first, count);
     flat.at = pass_.draws.size() - 1;
     note_layout(*named(pass_.target), draw, flat);
@@ -1069,6 +1074,7 @@ void Bridge::reset() {
         redrawn = {};
     }
     pending_.clear();
+    world_.reset();
     drop_depth_objects();
     flush_list();
     counters = {};

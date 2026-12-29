@@ -318,6 +318,16 @@ uint64_t submit_quads(std::span<const Quad> quads, MaterialHandle material, floa
     return push_draw(r, std::move(d));
 }
 
+/** Records a mark. */
+uint64_t submit_mark(const std::optional<WorldMark> &world) {
+    auto &r = registry();
+    std::lock_guard guard(r.lock);
+    auto d = std::make_unique<NativeDraw>();
+    d->kind = DrawKind::Mark;
+    d->world = world;
+    return push_draw(r, std::move(d));
+}
+
 /** Looks up a kept draw by id, null once it was released. */
 const NativeDraw *draw(uint64_t id) {
     return share_draw(id).get();

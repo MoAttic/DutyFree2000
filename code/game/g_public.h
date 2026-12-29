@@ -97,8 +97,10 @@ struct GameRoomShot {
     std::vector<uint32_t> rooms;       /**< The rooms the guest draws for this view. */
     std::vector<GameRoomLight> lights; /**< Every room of the level, empty without room lights. */
 };
-/** Lets the host draw the rooms of a level in place of the guest. Empty members leave the guest
- *  drawing them, and then no guest byte changes. */
+/** Lets the host draw the rooms of a level in place of the guest, and hear which draws are the
+ * world and which stand still. Empty members leave the guest as it is, and then no guest byte
+ * changes.
+ */
 struct GameRoomHooks {
     /** Says whether the host draws the rooms of the level in play. The guest then leaves its room
      *  geometry out, and still draws everything that stands in a room. */
@@ -109,6 +111,12 @@ struct GameRoomHooks {
      *  draw list gets a packet that names it where the guest would draw the room, so it lands in
      *  the same target with the same scissor. Pass 0 is opaque and pass 1 translucent. */
     uint64_t (*room)(uint32_t room, uint32_t pass) = nullptr;
+    /** Names the native draw that marks what the guest draws from here on as the world of this
+     * view, zero for no mark. Asked for once for each view, whoever draws the rooms. */
+    uint64_t (*world)(const GameRoomShot &shot) = nullptr;
+    /** Names the one that marks what follows as still: the weapon in the hand of the player, and
+     *  everything from the screen effects on. */
+    uint64_t (*still)() = nullptr;
 };
 /** Installs the room hooks, or takes them away with empty ones. */
 void game_set_room_hooks(const GameRoomHooks &hooks);

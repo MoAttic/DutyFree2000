@@ -308,6 +308,7 @@ bool RoomPath::take(const LightChoice &choice, uint32_t level, const LightFiles 
     // The guest sends the list of a tick as late as the next one, and the raster thread holds a
     // field of packets, so a draw of three ticks ago has been drawn.
     release_draws_before(marks_[0], DrawKind::Mesh);
+    release_draws_before(marks_[0], DrawKind::Mark);
     marks_ = {marks_[1], next_draw_id()};
     if (choice.mode == MOTECH_LIGHT_BACKEND_AUTHENTIC) {
         return false;

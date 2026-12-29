@@ -64,7 +64,11 @@ struct Units {
 /** How a clip space vertex lands inside the scissor span of the target. */
 struct SpanMap {
     float ax, bx, ay, by;
+    bool operator==(const SpanMap &) const = default;
 };
+/** The span map of a mesh in a target of a size. The guest draws the other field half a row
+ *  higher, so a mesh is raised with it unless the guest draws are moved back down to share rows. */
+SpanMap field_map(const GsTarget &gt, float target_w, float target_h, bool lowered);
 
 /** How clip depth becomes the stored depth: z = w_share * w + z_share * z. The identity keeps the
  *  depth of the clip space. */
@@ -104,12 +108,34 @@ struct PassMesh {
     size_t at = 0;      /**< Its draw, or the draw it comes before. */
 };
 
+/** Triangles of the guest in a pass that show the world a mark describes. */
+struct WorldRun {
+    std::shared_ptr<const NativeDraw> mark;
+    SpanMap map{};               /**< From clip space over w to target pixels. */
+    double depth_units = 0;      /**< The guest depth that a vertex depth of one stands for. */
+    uint32_t first = 0, end = 0; /**< Its vertices. */
+};
+
+/** Takes a clip position of a marked draw over to a later view. */
+struct WorldStep {
+    double matrix[sys::kMatrixFloats]{};
+    double scale = 0, offset = 0; /**< The clip depth is scale * w + offset. */
+    /** Works the step out. False when the view projection of the mark has no inverse. */
+    bool set(const WorldMark &mark, const float *view_projection);
+};
+
+/** Appends a triangle of a run as the later view shows it, cut at the near plane. A triangle whose
+ *  depth is none of the world stays as it is. */
+void append_world(std::span<const MoTechGpuVertex> triangle, const WorldRun &run,
+                  const WorldStep &step, std::vector<MoTechGpuVertex> &out);
+
 /** A closed pass that can be drawn again, its draws in the order they were recorded. */
 struct KeptPass {
     MoTechGpuPassCommand command{}; /**< What the pass clears. */
     std::vector<MoTechGpuDraw> draws;
     std::vector<MoTechGpuVertex> vertices;
     std::vector<PassMesh> meshes; /**< In the order of their place. */
+    std::vector<WorldRun> worlds; /**< In the order of their vertices. */
 };
 
 /** The passes a target took since its last full clear. */
@@ -268,6 +294,7 @@ struct OpenPass {
     std::vector<FlatDraw> flat;   /**< The 2D draws to place, in the order of their vertices. */
     std::vector<FlatBox> boxes;   /**< The box of each of them. */
     std::vector<PassMesh> meshes; /**< The meshes that can be drawn again. */
+    std::vector<WorldRun> worlds; /**< The guest draws that can. */
 };
 
 /** The pixels a draw can touch, right and bottom excluded. */
@@ -477,6 +504,7 @@ class Bridge {
     std::array<RedrawTarget, 2> redrawn_{}; /**< Of the shown field and of the other one. */
     std::vector<MoTechGpuDraw> redraws_;    /**< Room for the draws of one pass drawn again. */
     uint64_t turning_until_ = 0; /**< Passes are kept for the displays before this one. */
+    std::shared_ptr<const NativeDraw> world_; /**< The mark in force, none for a still draw. */
 
     const CachedPlan &plan_of(const GsDraw &draw, sys::Rect scissor,
                               const MoTechGpuSampler *sampler, float strongest);
@@ -496,11 +524,14 @@ class Bridge {
     uint32_t pair_fields(TargetRec &rec, uint32_t other);
     void flush_pass();
     void place_vertices(std::span<const MoTechGpuVertex> staged, sys::GpuList &list);
+    void turn_soon();
     void note_mesh(PassMesh mesh);
+    void note_world(const GsTarget &gt, uint32_t first);
     void keep_pass(const MoTechGpuPassCommand &pass);
     uint64_t keep_frame(const sys::GpuDisplay &display, const TargetRec &rec);
     void forget_kept();
     void rebuild_mesh(const PassMesh &mesh, LaterViews &views);
+    void rebuild_draw(const KeptPass &pass, const MoTechGpuDraw &draw, LaterViews &views);
     void rebuild(const KeptPass &pass, LaterViews &views);
     void redraw_field(const KeptField &field, RedrawTarget &into, LaterViews &views,
                       sys::GpuList &list);

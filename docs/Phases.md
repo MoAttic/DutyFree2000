@@ -47,8 +47,11 @@ close in order. Stable first light needs all five and the frame time floors.
   - Frame redraw: `gs_gpu_redraw` draws the kept frame again at each extra present, in targets of the bridge. A mesh
     that knows its camera tick (`MeshDraw::tick_view`) is clipped again for `renderer::interpolated_view`, on the way
     from the view of its tick to the next. All else is drawn as it was. `world_mesh_test`, `interp_test`.
-  - Gate: `renderer::rooms_view` names no camera tick yet, so nothing turns and each extra present shows the picture of
-    the tick. It opens when props and characters turn too, since rooms that turn alone would slide under them.
+  - World marks: a packet in the draw list says that the guest draws after it are the world of a camera tick
+    (`bgGfx`) or stand still (the weapon, and all from `ipGfx` on). The redraw takes each world triangle over to the
+    later view by its depth, in every Lighting mode. Networked matches have no marks. `room_view_test`.
+  - Open: a prop or a character moves by itself once a tick, until its pose is blended too. Split screen stands at the
+    tick, since the live camera follows one player.
   - Late look: what the mouse turned since the tick stands in only while the next view is not known. The picture on
     screen is older than the newest tick, so adding it to a known view would count the turn twice.
   - Open: guest records still draw the guest way until each record type feeds `submit_mesh` from interpolated poses.

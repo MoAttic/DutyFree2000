@@ -149,17 +149,27 @@ struct MeshDraw {
     std::optional<sys::TickView> tick_view{};
 };
 
-/** What a submitted draw holds. */
-enum class DrawKind : uint8_t { Quads, Mesh };
+/** How the guest saw the world it draws from here on: the view of a camera tick, the matrix it
+ * built on that, as MeshDraw takes it, and the planes of its projection. */
+struct WorldMark {
+    sys::TickView tick_view;
+    float view_projection[sys::kMatrixFloats]{};
+    float near_plane = 0, far_plane = 0;
+};
 
-/** One submitted draw: its id and either its quads with their material or its mesh draws. */
+/** What a submitted draw holds. A mark draws nothing. It says how the guest draws after it were
+ *  seen, or that they stand still on the screen. */
+enum class DrawKind : uint8_t { Quads, Mesh, Mark };
+
+/** One submitted draw: its id and its quads with their material, its mesh draws or its mark. */
 struct NativeDraw {
     uint64_t id = 0;
     DrawKind kind = DrawKind::Quads;
     MaterialHandle material = kNoMaterial;
     float ref_width = 0, ref_height = 0;
     std::vector<Quad> quads;
-    std::vector<MeshDraw> meshes; // set when kind is Mesh, drawn in order
+    std::vector<MeshDraw> meshes;   // set when kind is Mesh, drawn in order
+    std::optional<WorldMark> world; // of a mark, empty when what follows stands still
 };
 
 /** Copies the quads into an owned draw and returns its id, which grows by one per draw and is never
@@ -173,6 +183,8 @@ uint64_t submit_mesh(const MeshDraw &draw);
 /** Records mesh draws that one id stands for. Returns 0 for none, or when submit_mesh would refuse
  *  one of them, and records nothing then. */
 uint64_t submit_meshes(std::vector<MeshDraw> draws);
+/** Records a mark with the same id counter. Empty says that what follows stands still. */
+uint64_t submit_mark(const std::optional<WorldMark> &world);
 /** Looks up a kept draw by id, null for a released or unknown id. */
 const NativeDraw *draw(uint64_t id);
 /** Looks up a kept draw by id and shares it, so it outlives its release. */
@@ -181,7 +193,7 @@ std::shared_ptr<const NativeDraw> share_draw(uint64_t id);
  *  frame or two later. */
 uint64_t next_draw_id();
 /** Frees every draw of a kind with an id below mark. A replay that names a released id draws
- *  nothing. The two kinds live by different clocks, so one never frees the other. */
+ *  nothing. The kinds live by different clocks, so one never frees another. */
 void release_draws_before(uint64_t mark, DrawKind kind);
 /** Counts the draws still kept. */
 size_t draw_count();
