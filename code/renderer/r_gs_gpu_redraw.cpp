@@ -234,7 +234,8 @@ bool Bridge::redraw(sys::GpuDisplay &display, const LaterView &later) {
     const KeptFrame &kept = kept_[size_t(display.field % kept_.size())];
     const bool paired = display.other_field != MOTECH_GPU_NO_NAME;
     const bool held = kept.field == display.field && !kept.shown.passes.empty();
-    const bool whole = held && (!paired || !kept.other.passes.empty());
+    const bool other_kept = !paired || !kept.other.passes.empty();
+    const bool whole = held && other_kept;
     // A cleared registry gives the handles of the meshes to others.
     if (!whole || registry_epoch() != epoch_) {
         return false;

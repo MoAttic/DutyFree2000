@@ -146,11 +146,12 @@ void Call::markWorld(uint64_t id) {
  *  begins here and goes on through the effects that lvGfx draws after it. */
 void Call::bgGfx() {
     GameRoomShot shot;
-    const bool asked = g_room_hooks.world || (g_rooms_taken && g_room_hooks.view);
+    const bool hears_rooms = g_rooms_taken && g_room_hooks.view;
+    const bool asked = hears_rooms || g_room_hooks.world;
     const bool seen = asked && shotCamera(shot);
     g_world = seen && g_room_hooks.world ? g_room_hooks.world(shot) : 0;
     markWorld(g_world);
-    if (seen && g_rooms_taken && g_room_hooks.view) {
+    if (seen && hears_rooms) {
         shot.level = word(globals.level);
         shotRooms(shot);
         g_room_hooks.view(shot);
