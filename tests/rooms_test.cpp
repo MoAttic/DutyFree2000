@@ -233,7 +233,8 @@ void a_sun_casts_shadows_on_the_vertices() {
     const Made made{
         .lights = lights, .color = {128, 128, 128, 255}, .baked = false, .ambient = 0.5f};
     CHECK(show(made, kDynamic.mode) == 1);
-    CHECK(middle_is(128, 128, 128));
+    // Light of 1.5 on a half bright texture. A cut at 1 would show 128.
+    CHECK(middle_is(192, 192, 192));
     CHECK(show({.surface = kShaded,
                 .lights = lights,
                 .color = {128, 128, 128, 255},

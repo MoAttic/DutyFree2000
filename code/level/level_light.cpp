@@ -103,6 +103,25 @@ bool is_solid(const Surface &surface) {
     return (surface.flags & MOTECH_SURFACE_CAST_SHADOW) != 0;
 }
 
+/** A sum of colors, each counted by a weight, as the area it covers. */
+struct Mean {
+    std::array<double, kColorChannels> color{};
+    double area = 0;
+
+    void add(const MoTechVec3 &value, double share) {
+        color[0] += double{value.x} * share;
+        color[1] += double{value.y} * share;
+        color[2] += double{value.z} * share;
+        area += share;
+    }
+    MoTechVec3 mean() const {
+        const auto channel = [this](size_t c) {
+            return static_cast<float>(std::max(color[c] / area, 0.0));
+        };
+        return {channel(0), channel(1), channel(2)};
+    }
+};
+
 /** A place under the open sky and the light that Authentic gives it. */
 struct Sample {
     MoTechVec3 point, normal, color;
@@ -231,6 +250,47 @@ MoTechVec3 beside(const MoTechVec3 &way, float turn, float angle) {
                  way.z + right.z * x + up.z * y});
 }
 
+/** The mean color of the samples that a sun does not reach, or nothing when it reaches all. */
+std::optional<MoTechVec3> shaded_color(const std::vector<Sample> &samples, const Shade &shade,
+                                       const MoTechLight &sun) {
+    Mean dark;
+    for (const Sample &sample : samples) {
+        if (-dot(sun.direction, sample.normal) <= 0.0f ||
+            shade.sun_share(sun, sample.point, sample.normal) <= 0.0f) {
+            dark.add(sample.color, 1.0);
+        }
+    }
+    return dark.area > 0 ? std::optional(dark.mean()) : std::nullopt;
+}
+
+/** The color that a sun must have for the sunlit surfaces of the level to be as bright as they are
+ *  over the light in its shadow. Each corner counts by its area, since the wide ground makes most
+ * of a picture. */
+MoTechVec3 sunlit_color(const Scene &scene, const Shade &shade, const MoTechLight &sun,
+                        const MoTechVec3 &shaded) {
+    Mean lit;
+    for (const Surface &surface : scene.surfaces) {
+        for (size_t i = 0; is_solid(surface) && i < surface.indices.size(); ++i) {
+            const uint32_t v = surface.indices[i];
+            const MoTechLightVertex &vertex = surface.vertices[v];
+            const float ahead = -dot(sun.direction, vertex.normal);
+            if (ahead <= 0.0f) {
+                continue;
+            }
+            const size_t first = i - i % kCorners;
+            const MoTechVec3 at = inside_corner(vertex.position, middle_of(surface, first));
+            const float facing = ahead * shade.sun_share(sun, at, vertex.normal);
+            const double weight = area_of(surface, first) * double{facing};
+            MoTechVec3 over = surface.colors[v];
+            take(over, shaded, 1.0f);
+            lit.add(over, weight);
+            // The sum of the squares of facing divides at the end, as least squares has it.
+            lit.area += weight * (double{facing} - 1.0);
+        }
+    }
+    return lit.area > 0 ? lit.mean() : MoTechVec3{};
+}
+
 /** The sun that Authentic was lit with, found by trying the sky and then closing in. Nothing for a
  *  level without an open sky, or whose vertex colors show no sun. */
 std::optional<MoTechLight> find_sun(const Scene &scene, const Shade &shade) {
@@ -254,22 +314,32 @@ std::optional<MoTechLight> find_sun(const Scene &scene, const Shade &shade) {
             attempt(beside(middle, turn, static_cast<float>(i) * kFullTurn / float{kTurns}));
         }
     }
-    const float strength = std::max({best.color.x, best.color.y, best.color.z});
-    if (best.share < kLeastShare || strength < kLeastStrength) {
+    if (best.share < kLeastShare) {
         return std::nullopt;
     }
     MoTechLight sun = sun_toward(best.way);
-    sun.color = {best.color.x / strength, best.color.y / strength, best.color.z / strength};
+    const auto shaded = shaded_color(samples, shade, sun);
+    const MoTechVec3 color = shaded ? sunlit_color(scene, shade, sun, *shaded) : best.color;
+    const float strength = std::max({color.x, color.y, color.z});
+    if (strength < kLeastStrength) {
+        return std::nullopt;
+    }
+    sun.color = {color.x / strength, color.y / strength, color.z / strength};
     sun.intensity = std::min(strength, kMaxIntensity);
     sun.source_radius = kSunRadius;
     return sun;
 }
 
-/** Takes the light of a sun from the vertex colors. */
-void take_sun(const Scene &scene, const Shade &shade, const MoTechLight &sun, Colors &colors) {
+/** The vertices that a sun reaches, one list for each surface. */
+using Reached = std::vector<std::vector<bool>>;
+
+/** Takes the light of a sun from the vertex colors and tells which vertices it reaches. */
+Reached take_sun(const Scene &scene, const Shade &shade, const MoTechLight &sun, Colors &colors) {
+    Reached reached;
     for (size_t s = 0; s < scene.surfaces.size(); ++s) {
         const Surface &surface = scene.surfaces[s];
         std::vector<bool> done(surface.vertices.size());
+        reached.emplace_back(surface.vertices.size());
         for (size_t i = 0; i < surface.indices.size(); ++i) {
             const uint32_t v = surface.indices[i];
             const MoTechLightVertex &vertex = surface.vertices[v];
@@ -281,10 +351,13 @@ void take_sun(const Scene &scene, const Shade &shade, const MoTechLight &sun, Co
             if (grey(sent) > 0.0f) {
                 const MoTechVec3 at =
                     inside_corner(vertex.position, middle_of(surface, i - i % kCorners));
-                take(colors[s][v], sent, sun.intensity * shade.sun_share(sun, at, vertex.normal));
+                const float share = shade.sun_share(sun, at, vertex.normal);
+                take(colors[s][v], sent, sun.intensity * share);
+                reached[s][v] = share > 0.0f;
             }
         }
     }
+    return reached;
 }
 
 /** The grey color of each room that a quarter of its vertices stay below. */
@@ -356,43 +429,36 @@ void take_lamps(const Scene &scene, Colors &colors) {
     }
 }
 
-/** A sum of colors, each counted by the area it covers. */
-struct Mean {
-    std::array<double, kColorChannels> color{};
-    double area = 0;
-
-    void add(const MoTechVec3 &value, double share) {
-        color[0] += double{value.x} * share;
-        color[1] += double{value.y} * share;
-        color[2] += double{value.z} * share;
-        area += share;
-    }
-    MoTechVec3 mean() const {
-        const auto channel = [this](size_t c) {
-            return static_cast<float>(std::max(color[c] / area, 0.0));
-        };
-        return {channel(0), channel(1), channel(2)};
-    }
-};
-
-/** The mean over the area of each room of what the sun and the lamps leave. Beams and glass count
- *  only in a room that has nothing else. */
-std::vector<RoomAmbient> ambient_of(const Scene &scene, const Colors &left) {
+/** The light that the sun and the lamps leave each room. In a room that the sun reaches, it is the
+ * mean over the corners in the shadow. They count alike there, since the corners of a far dune are
+ * few, wide and lit by no rule of ours. In any other room it is the mean over the area. Beams and
+ * glass count only in a room that has nothing else. */
+std::vector<RoomAmbient> ambient_of(const Scene &scene, const Colors &left,
+                                    const Reached &reached) {
     struct Room {
-        Mean solid, other;
+        Mean solid, other, shaded;
+        bool sunny = false;
     };
     std::map<uint32_t, Room> sums;
     for (size_t s = 0; s < scene.surfaces.size(); ++s) {
         const Surface &surface = scene.surfaces[s];
         Room &room = sums[surface.room];
-        Mean &sum = is_solid(surface) ? room.solid : room.other;
+        const bool solid = is_solid(surface);
         for (size_t i = 0; i < surface.indices.size(); ++i) {
-            sum.add(left[s][surface.indices[i]], area_of(surface, i - i % kCorners));
+            const uint32_t v = surface.indices[i];
+            (solid ? room.solid : room.other).add(left[s][v], area_of(surface, i - i % kCorners));
+            if (solid && !reached.empty() && reached[s][v]) {
+                room.sunny = true;
+            } else if (solid) {
+                room.shaded.add(left[s][v], 1.0);
+            }
         }
     }
     std::vector<RoomAmbient> rooms;
     for (const auto &[room, sum] : sums) {
-        rooms.push_back({room, (sum.solid.area > 0 ? sum.solid : sum.other).mean()});
+        const bool shaded = sum.sunny && sum.shaded.area > 0;
+        const Mean &best = shaded ? sum.shaded : sum.solid.area > 0 ? sum.solid : sum.other;
+        rooms.push_back({room, best.mean()});
     }
     return rooms;
 }
@@ -435,12 +501,13 @@ void derive_light(Scene &scene) {
     }
     const Shade shade(surfaces_of(scene));
     const std::optional<MoTechLight> sun = find_sun(scene, shade);
+    Reached reached;
     if (sun) {
-        take_sun(scene, shade, *sun, left);
+        reached = take_sun(scene, shade, *sun, left);
     }
     fit_lamps(scene, left);
     take_lamps(scene, left);
-    scene.ambient = ambient_of(scene, left);
+    scene.ambient = ambient_of(scene, left, reached);
     if (sun) {
         scene.lights.push_back({*sun, 0});
     }

@@ -14,6 +14,9 @@ constexpr float kByteMax = 255.0f;
 constexpr uint32_t kByteBits = 8, kTexelBytes = 4;
 constexpr uint32_t kGreenShift = 8, kBlueShift = 16;
 constexpr uint32_t kOpaqueAlpha = 0xff000000u;
+/** The brightest light of a vertex, as the GS has it. A sun over the ambient light passes 1, and
+ * the device cuts the color only after the texture, so the light keeps its tint. */
+constexpr float kMaxVertexLight = 2.0f;
 /** The image of a mesh that no lightmap binds. */
 constexpr uint32_t kNoImage = UINT32_MAX;
 /** The guest stores Z = 32768 - 32767 * z / w for z / w from -1 to 1 (windowGfx of window.c). Over
@@ -295,7 +298,7 @@ std::vector<Rgb> live_colors(const RoomMesh &mesh, const RoomFrame &frame,
     }
     for (Rgb &color : colors) {
         for (float &channel : color) {
-            channel = std::min(channel, 1.0f);
+            channel = std::min(channel, kMaxVertexLight);
         }
     }
     return colors;
