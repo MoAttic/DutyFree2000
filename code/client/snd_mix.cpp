@@ -76,20 +76,67 @@ struct MixerDelete {
     }
 };
 
+/** Frees a cvar registry. */
+struct RegistryDelete {
+    /** Destroys the registry with its cvars. */
+    void operator()(MoTechCvarRegistry *cvars) const {
+        motech_cvar_registry_destroy(cvars);
+    }
+};
+
 /**
  * The MoTech mixer the engine plays its own sounds through, behind a lock so that the guest thread
- * may start them while the audio thread mixes them.
+ * may start them while the audio thread mixes them. The options menu writes its volumes on the
+ * guest thread without that lock, so the mixer reads a copy of them, which the guest thread brings
+ * up to date under it.
  */
 struct EnginePlugin {
     std::mutex mutex;
+    std::unique_ptr<MoTechCvarRegistry, RegistryDelete> copies; /**< Outlives the mixer. */
     std::unique_ptr<MoTechSoftMixer, MixerDelete> mixer;
     MoTechAudioApi table{};
+    /** The volumes and switches of the options menu. Guest thread only. */
     const MoTechCvar *master = nullptr, *music = nullptr, *sfx = nullptr;
     const MoTechCvar *music_on = nullptr, *sound_on = nullptr;
+    /** A cvar of the options menu and the copy the mixer reads. */
+    struct Followed {
+        const MoTechCvar *from = nullptr, *copy = nullptr;
+    };
+    std::array<Followed, kAudioCvars.size()> followed{};
+    const MoTechCvar *mixed_sound_on = nullptr; /**< The copy of the Sound switch. */
 
     /** True while the Sound switch is on. */
     bool heard() const {
-        return sound_on == nullptr || sound_on->value != 0.0f;
+        return mixed_sound_on == nullptr || mixed_sound_on->value != 0.0f;
+    }
+
+    /** Copies the volumes the player moved since the last call. Guest thread only. */
+    void follow_volumes() {
+        for (const Followed &one : followed) {
+            if (one.from == nullptr || one.from->value == one.copy->value) {
+                continue;
+            }
+            const std::lock_guard<std::mutex> lock(mutex);
+            accepted(motech_cvar_set(copies.get(), one.copy->name, one.from->string));
+        }
+    }
+
+    /** Reads the volumes from a registry from now on, or plays all at one without it. The caller
+     *  has declared the cvars and no mixer runs. */
+    void follow(MoTechCvarRegistry *cvars) {
+        followed = {};
+        mixed_sound_on = nullptr;
+        copies.reset();
+        if (cvars == nullptr) {
+            return;
+        }
+        copies.reset(motech_cvar_registry_create());
+        audio_declare_cvars(copies.get());
+        for (size_t i = 0; i < kAudioCvars.size(); ++i) {
+            followed.at(i) = {motech_cvar_find(cvars, kAudioCvars.at(i)),
+                              motech_cvar_find(copies.get(), kAudioCvars.at(i))};
+        }
+        mixed_sound_on = motech_cvar_find(copies.get(), kSoundSwitchCvar);
     }
 
     /** Mixes every voice, also those that fade out after a stop. With the Sound switch off they all
@@ -140,6 +187,7 @@ int plugin_hold(void *self, bool held) {
 /** Mixes the sounds of the engine. */
 int plugin_mix(void *self, int16_t *out, size_t frames) {
     auto &plugin = *static_cast<EnginePlugin *>(self);
+    plugin.follow_volumes();
     return plugin.locked([&](const MoTechAudioApi &) { return plugin.mix(out, frames); });
 }
 
@@ -300,7 +348,11 @@ void AudioState::start_thread() {
     engine = std::make_unique<Engine>(disc, tally, meter, stats_logging);
     timeline = dfs::client::TickTimeline{kBacklogFrames};
     sound_clock().rebased = true;
-    stopping = settled = failed = false;
+    {
+        // An open device pulls meanwhile and writes one of these.
+        const std::lock_guard<std::mutex> lock(mutex);
+        stopping = settled = failed = false;
+    }
     thread = std::thread([this] { run(); });
 }
 
@@ -572,6 +624,7 @@ std::unique_ptr<Rebase> take_rebase() {
 void advance(std::unique_ptr<Tick> tick, bool heard) {
     AudioState &a = audio();
     a.start_thread();
+    a.plugin.follow_volumes();
     SoundClock &clock = sound_clock();
     sound_clock_sync_stream(a.disc);
     const size_t frames = tick->frames;
@@ -643,7 +696,9 @@ const MoTechAudioApi &audio_plugin(MoTechCvarRegistry *cvars) {
         // First, so the mixer keeps the defaults of the game over its own.
         audio_declare_cvars(cvars);
     }
-    plugin.mixer.reset(motech_soft_mixer_create(kAudioRateHz, cvars));
+    plugin.mixer.reset();
+    plugin.follow(cvars);
+    plugin.mixer.reset(motech_soft_mixer_create(kAudioRateHz, plugin.copies.get()));
     if (!plugin.mixer) {
         throw std::runtime_error("Cannot create the audio mixer");
     }
@@ -684,10 +739,14 @@ void audio_reset() {
     a.tally = Report{};
     a.published = Report{};
     a.meter = {};
-    a.ring.clear();
-    a.ring.reset_counters();
-    a.host_queued = a.host_played = 0;
     a.report_due = false;
+    {
+        // An open device pulls from the ring meanwhile.
+        const std::lock_guard<std::mutex> lock(a.mutex);
+        a.ring.clear();
+        a.ring.reset_counters();
+        a.host_queued = a.host_played = 0;
+    }
     if (device_open()) {
         a.start_thread();
     }
