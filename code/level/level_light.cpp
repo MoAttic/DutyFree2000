@@ -39,7 +39,7 @@ constexpr double kLeastShare = 0.2;
 constexpr float kLeastStrength = 0.25f;
 /** This share of the sunlit corners asks for less light than the sun has, being painted darker.
  * With it, 1935 Tomb is as bright as in Authentic. */
-constexpr double kCleanShare = 0.7;
+constexpr double kCleanShare = 0.72;
 /** With a smaller spread of how the corners face the sun, nothing tells it from ambient light. */
 constexpr double kLeastSpread = 1e-3;
 /** A direction with a longer part than this upward needs another axis beside it. */
