@@ -2,9 +2,9 @@
 /** The world space draw path of Baked and Dynamic lighting, beside the screen space vertices of the
  *  GS path. It turns the light scene of a level into world space meshes, one for each room, pass
  * and material, and submits those of one room as one native draw that the guest packet stream
- * names. Baked draws the albedo times the lightmap and adds the ambient light of the room and the
- * live lights over it. Dynamic lights every vertex. Lamps that never change are worked out once,
- * when the level is built. No shadow is cast and no fog is drawn. */
+ * names. Baked draws the albedo under the ambient light of the room and the live lights, and adds
+ * the albedo times the lightmap over it. Dynamic lights every vertex. Lamps that never change are
+ * worked out once, when the level is built. No shadow is cast and no fog is drawn. */
 #pragma once
 #include "r_lighting.h"
 #include "r_native.h"
@@ -23,9 +23,8 @@ struct LiveLight {
 struct RoomMesh {
     uint32_t room, pass;
     MeshHandle mesh;                     /**< World positions with uv1 and uv2. */
-    MaterialHandle lit = kNoMaterial;    /**< The albedo times the lightmap, or none. */
+    MaterialHandle lit = kNoMaterial;    /**< The albedo times the lightmap, added, or none. */
     MaterialHandle albedo = kNoMaterial; /**< The albedo times the color of a vertex. */
-    MaterialHandle added = kNoMaterial;  /**< The albedo times a color, added over lit. */
     Rgb ambient{};                       /**< The light of the room that no lamp explains. */
     std::vector<Rgb> fixed{};            /**< That light and the lamps that the bake holds. */
     std::vector<LiveLight> live{};       /**< The lights that stay live in every mode. */

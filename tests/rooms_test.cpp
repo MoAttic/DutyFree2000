@@ -40,6 +40,15 @@ const MoTechLightSurface kOpaque{kRoom, 0, kTexture, MOTECH_SURFACE_DEFAULT,
 const MoTechLightSurface kGlass{kRoom, 0, kTexture, MOTECH_SURFACE_RECEIVE_SHADOW,
                                 4,     6, kSquare,  kIndices};
 
+/** The square twice on the same points: with the same winding from another corner, and wound the
+ *  other way. */
+const uint32_t kTwice[] = {0, 1, 2, 0, 2, 3, 1, 2, 0, 2, 3, 0};
+const uint32_t kBothSides[] = {0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2};
+const MoTechLightSurface kStacked{kRoom, 0,  kTexture, MOTECH_SURFACE_DEFAULT,
+                                  4,     12, kSquare,  kTwice};
+const MoTechLightSurface kTwoSided{kRoom, 0,  kTexture, MOTECH_SURFACE_DEFAULT,
+                                   4,     12, kSquare,  kBothSides};
+
 /** A light from +z that gives a facing surface `level` of irradiance. */
 MoTechLight sun(float level) {
     MoTechLight light{};
@@ -65,11 +74,13 @@ std::string scene_bytes(const MoTechLightSurface &surface,
 
 /** A 4 by 2 RGBM8 atlas at range 2: blue on the left, and on the right the rectangle of the
  *  square, which holds 0.5 red and 0.25 green. */
-std::string bake_bytes(const MoTechLightSurface &surface) {
+std::string bake_bytes(const MoTechLightSurface &surface, bool dark) {
     static const uint8_t texels[] = {0,   0,   255, 255, 0,  0,  255, 255, 255, 128, 0,
                                      64,  255, 128, 0,   64, 0,  0,   255, 255, 0,   0,
                                      255, 255, 255, 128, 0,  64, 255, 128, 0,   64};
-    const MoTechLightImage image{MOTECH_LIGHT_ENCODING_RGBM8, 4, 2, sizeof(texels), 2, texels};
+    static const uint8_t black[sizeof(texels)] = {};
+    const MoTechLightImage image{MOTECH_LIGHT_ENCODING_RGBM8, 4, 2, sizeof(texels), 2,
+                                 dark ? black : texels};
     const MoTechLightBinding binding{kRoom, 0, 0, 2,
                                      0,     2, 2, motech_light_surface_layout(&surface)};
     const MoTechLightBake bake{&image, &binding, 1, 1};
@@ -112,6 +123,7 @@ struct Made {
     std::array<uint8_t, 4> color{255, 255, 255, 255};
     bool baked = true;
     float ambient = 0;
+    bool dark = false;
 };
 
 Files files_of(const Made &made) {
@@ -119,7 +131,7 @@ Files files_of(const Made &made) {
                 {"levels/level7.albedo.bin", albedo_bytes(made.color)},
                 {"levels/level7.ambient.bin", ambient_bytes(made.ambient)}};
     if (made.baked) {
-        files["levels/level7.light_bake.bin"] = bake_bytes(made.surface);
+        files["levels/level7.light_bake.bin"] = bake_bytes(made.surface, made.dark);
     }
     return files;
 }
@@ -180,9 +192,9 @@ bool middle_is(int r, int g, int b) {
 /** Baked shows the albedo times the lightmap and adds the light of the live room in its color. */
 void baked_multiplies_the_albedo_by_the_lightmap() {
     const MoTechLightSceneLight fixed[] = {{sun(0.5f), 0}};
-    CHECK(show({.lights = fixed}, kBaked.mode) == 1);
+    CHECK(show({.lights = fixed}, kBaked.mode) == 2);
     CHECK(middle_is(128, 64, 0));
-    CHECK(show({.lights = fixed, .color = {255, 128, 255, 255}}, kBaked.mode) == 1);
+    CHECK(show({.lights = fixed, .color = {255, 128, 255, 255}}, kBaked.mode) == 2);
     CHECK(middle_is(128, 32, 0));
 
     const MoTechLightSceneLight live[] = {{sun(0.5f), 0}, {sun(0.5f), kRoom}};
@@ -208,6 +220,14 @@ void ambient_light_lights_a_room_without_lamps() {
     // Baked adds it over the lightmap.
     CHECK(show({.ambient = 0.25f}, kBaked.mode) == 2);
     CHECK(middle_is(192, 128, 64));
+}
+
+/** Triangles that lie on each other add neither their ambient light nor their lightmap twice. */
+void overlapping_surfaces_add_their_light_once() {
+    CHECK(show({.surface = kStacked, .ambient = 0.25f}, kBaked.mode) == 2);
+    CHECK(middle_is(192, 128, 64));
+    CHECK(show({.surface = kTwoSided, .ambient = 0.25f, .dark = true}, kBaked.mode) == 2);
+    CHECK(middle_is(64, 64, 64));
 }
 
 /** A surface of the translucent pass blends over what is there and writes no depth. */
@@ -323,6 +343,7 @@ int main() {
     baked_multiplies_the_albedo_by_the_lightmap();
     dynamic_lights_the_vertices();
     ambient_light_lights_a_room_without_lamps();
+    overlapping_surfaces_add_their_light_once();
     glass_blends_in_its_own_pass();
     depth_is_that_of_the_guest();
     lightmaps_keep_draws_apart();

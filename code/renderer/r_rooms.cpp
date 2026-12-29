@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_rooms.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <map>
 #include <tuple>
 
@@ -80,12 +82,36 @@ struct LevelTextures {
     std::vector<TextureHandle> lightmaps;
 };
 
+/** The corners of a triangle, and the axes of a corner. */
+constexpr uint32_t kCorners = 3, kAxes = 3;
+/** The positions of a triangle, started at its least one, so that the winding stays. */
+using Corners = std::array<std::array<float, kAxes>, kCorners>;
+
 /** The vertices that are being gathered into one mesh. */
 struct Gathered {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<MoTechVec3> normals;
+    std::map<Corners, size_t> triangles; /**< Where the indices of each triangle start. */
 };
+
+/** Adds a triangle. One that lies on an earlier one with the same winding takes its place, since
+ *  the lightmap pass would add the light of both. */
+void add_triangle(Gathered &mesh, const std::array<uint32_t, kCorners> &triangle) {
+    Corners corners;
+    for (size_t i = 0; i < triangle.size(); ++i) {
+        const Vertex &v = mesh.vertices[triangle[i]];
+        corners[i] = {v.x, v.y, v.z};
+    }
+    std::rotate(corners.begin(), std::min_element(corners.begin(), corners.end()), corners.end());
+    const auto [at, added] = mesh.triangles.try_emplace(corners, mesh.indices.size());
+    if (added) {
+        mesh.indices.insert(mesh.indices.end(), triangle.begin(), triangle.end());
+    } else {
+        std::copy(triangle.begin(), triangle.end(),
+                  mesh.indices.begin() + static_cast<std::ptrdiff_t>(at->second));
+    }
+}
 
 /** A room, a pass, a material tag and a lightmap image. */
 using MeshKey = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>;
@@ -115,8 +141,9 @@ bool gather(const LightLevel &level, const MoTechLightSurface &source,
         mesh.vertices.push_back(v);
         mesh.normals.push_back(from.normal);
     }
-    for (const uint32_t index : std::span{source.indices, source.index_count}) {
-        mesh.indices.push_back(first + index);
+    for (uint32_t i = 0; i + kCorners <= source.index_count; i += kCorners) {
+        add_triangle(mesh, {first + source.indices[i], first + source.indices[i + 1],
+                            first + source.indices[i + 2]});
     }
     return true;
 }
@@ -168,12 +195,10 @@ bool add_mesh(const MeshKey &key, const Gathered &vertices, const LevelTextures 
     const Blend blend = pass == kOpaquePass ? Blend::Opaque : Blend::Alpha;
     RoomMesh mesh{room, pass, register_mesh(vertices.vertices, vertices.indices)};
     mesh.albedo = room_material(albedo, blend, pass, kNoTexture);
-    mesh.added = room_material(albedo, Blend::Add, pass, kNoTexture);
     if (image != kNoImage) {
-        mesh.lit = room_material(albedo, blend, pass, textures.lightmaps[image]);
+        mesh.lit = room_material(albedo, Blend::Add, pass, textures.lightmaps[image]);
     }
-    const bool plain =
-        mesh.mesh != kNoMesh && mesh.albedo != kNoMaterial && mesh.added != kNoMaterial;
+    const bool plain = mesh.mesh != kNoMesh && mesh.albedo != kNoMaterial;
     const bool lit = image == kNoImage || mesh.lit != kNoMaterial;
     world.meshes.push_back(std::move(mesh));
     return plain && lit;
@@ -242,15 +267,9 @@ std::vector<Rgb> live_colors(const RoomMesh &mesh, const RoomFrame &frame,
     return colors;
 }
 
-/** Tells whether any vertex takes light. */
-bool is_lit(const std::vector<Rgb> &colors) {
-    return std::any_of(colors.begin(), colors.end(), [](const Rgb &color) {
-        return std::any_of(color.begin(), color.end(), [](float value) { return value > 0; });
-    });
-}
-
-/** Appends the draws of one mesh: its albedo times its lightmap with the live lights added over
- *  it, or its albedo lit at the vertices. A mesh that no lightmap binds is unlit in Baked. */
+/** Appends the draws of one mesh: its albedo lit at the vertices, and in Baked its albedo times
+ *  its lightmap added over that. The vertex pass comes first and replaces what lies under it, so
+ *  surfaces that overlap do not add up their ambient light. */
 void draws_of(const RoomMesh &mesh, const RoomFrame &frame, std::vector<MeshDraw> &out) {
     MeshDraw draw;
     draw.mesh = mesh.mesh;
@@ -259,21 +278,15 @@ void draws_of(const RoomMesh &mesh, const RoomFrame &frame, std::vector<MeshDraw
     std::copy(std::begin(frame.view_projection), std::end(frame.view_projection),
               std::begin(draw.view_projection));
     draw.tick_view = frame.tick_view;
-    if (frame.mode != MOTECH_LIGHT_BACKEND_BAKED) {
-        draw.material = mesh.albedo;
-        draw.colors = live_colors(mesh, frame, mesh.fixed);
-        out.push_back(std::move(draw));
-        return;
-    }
-    draw.material = mesh.lit == kNoMaterial ? mesh.albedo : mesh.lit;
+    const bool baked = frame.mode == MOTECH_LIGHT_BACKEND_BAKED;
+    draw.material = mesh.albedo;
+    // The bake holds the fixed lamps, so the vertices of Baked start from the ambient light alone.
+    draw.colors = live_colors(
+        mesh, frame, baked ? std::vector<Rgb>(mesh.fixed.size(), mesh.ambient) : mesh.fixed);
     out.push_back(draw);
-    if (mesh.lit == kNoMaterial) {
-        return;
-    }
-    auto colors = live_colors(mesh, frame, std::vector<Rgb>(mesh.fixed.size(), mesh.ambient));
-    if (is_lit(colors)) {
-        draw.material = mesh.added;
-        draw.colors = std::move(colors);
+    if (baked && mesh.lit != kNoMaterial) {
+        draw.material = mesh.lit;
+        draw.colors.clear();
         out.push_back(std::move(draw));
     }
 }
