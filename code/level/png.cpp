@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "png.h"
+#include "bytes.h"
 #include "p4ck.h"
 #include <algorithm>
 #include <array>
@@ -133,8 +134,8 @@ void put_word(std::vector<uint8_t> &out, uint32_t value) {
 void put_chunk(std::vector<uint8_t> &out, std::string_view type, std::span<const uint8_t> data) {
     put_word(out, static_cast<uint32_t>(data.size()));
     const size_t typed = out.size();
-    out.insert(out.end(), type.begin(), type.end());
-    out.insert(out.end(), data.begin(), data.end());
+    level::append(out, type);
+    level::append(out, data);
     put_word(out, p4ck::crc32(std::span<const uint8_t>(out).subspan(typed)));
 }
 
@@ -162,8 +163,7 @@ std::vector<uint8_t> store(std::span<const uint8_t> bytes) {
             out.push_back(static_cast<uint8_t>(half));
             out.push_back(static_cast<uint8_t>(half >> kByteBits));
         }
-        const auto block = bytes.subspan(at, size);
-        out.insert(out.end(), block.begin(), block.end());
+        level::append(out, bytes.subspan(at, size));
         at += size;
     }
     put_word(out, adler32(bytes));
@@ -178,12 +178,11 @@ std::vector<uint8_t> encode(const Picture &picture) {
     std::vector<uint8_t> header;
     put_word(header, picture.width);
     put_word(header, picture.height);
-    header.insert(header.end(), kRgba8.begin(), kRgba8.end());
+    level::append(header, kRgba8);
     std::vector<uint8_t> lines;
     for (size_t y = 0; y < picture.height; ++y) {
-        const auto row = std::span<const uint8_t>(picture.rgba).subspan(y * line, line);
         lines.push_back(kNone);
-        lines.insert(lines.end(), row.begin(), row.end());
+        level::append(lines, std::span<const uint8_t>(picture.rgba).subspan(y * line, line));
     }
     std::vector<uint8_t> out(kSignature.begin(), kSignature.end());
     put_chunk(out, "IHDR", header);
@@ -204,7 +203,7 @@ Picture decode(std::span<const uint8_t> file) {
     std::vector<uint8_t> packed;
     for (Chunk chunk = take_chunk(file); chunk.type != "IEND"; chunk = take_chunk(file)) {
         if (chunk.type == "IDAT") {
-            packed.insert(packed.end(), chunk.data.begin(), chunk.data.end());
+            level::append(packed, chunk.data);
         } else if (chunk.type == kHiddenChunk) {
             out.hidden.assign(chunk.data.begin(), chunk.data.end());
         }

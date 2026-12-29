@@ -78,7 +78,7 @@ double number_at(std::span<const uint8_t> from, size_t component, bool normalize
     if (component == kFloat) {
         float value = 0;
         std::memcpy(&value, from.data(), sizeof value);
-        return value;
+        return static_cast<double>(value);
     }
     const size_t bytes = from.size();
     const uint32_t value = level::take_number(from, bytes);

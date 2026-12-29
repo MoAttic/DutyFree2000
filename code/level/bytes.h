@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Little endian numbers in the files of the disc and the pack.
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace df::level {
@@ -19,9 +21,19 @@ inline void append(std::vector<uint8_t> &out, uint32_t value, size_t bytes = siz
     }
 }
 
-/** Appends a run of bytes to the end of a file that is being built. */
+/** Appends a run of bytes to the end of a file that is being built. It grows the file and then
+ *  copies, since GCC takes an insert after a push_back for a write in front of the buffer. */
 inline void append(std::vector<uint8_t> &out, std::span<const uint8_t> bytes) {
-    out.insert(out.end(), bytes.begin(), bytes.end());
+    const size_t start = out.size();
+    out.resize(start + bytes.size());
+    std::ranges::copy(bytes, std::span(out).subspan(start).begin());
+}
+
+/** Appends the letters of a tag. */
+inline void append(std::vector<uint8_t> &out, std::string_view letters) {
+    const size_t start = out.size();
+    out.resize(start + letters.size());
+    std::ranges::copy(letters, std::span(out).subspan(start).begin());
 }
 
 /** Takes the next bytes off the front. Throws std::runtime_error when too few are left. */

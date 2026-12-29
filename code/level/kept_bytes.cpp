@@ -64,7 +64,7 @@ std::vector<uint8_t> unsealed(const std::string &text) {
 /** A float of the disc. glTF has no infinity, so one shows as 0. */
 double shown_float(uint32_t word) {
     const auto value = std::bit_cast<float>(word);
-    return std::isfinite(value) ? value : 0.0f;
+    return static_cast<double>(std::isfinite(value) ? value : 0.0f);
 }
 
 /** The word of a number that must be finite as a float. */

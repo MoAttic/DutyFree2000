@@ -227,7 +227,7 @@ std::vector<uint8_t> new_blocks(const Sound &sound) {
 
 /** Appends a chunk of a WAV file, filled up to an even length. */
 void put_chunk(std::vector<uint8_t> &out, std::string_view tag, std::span<const uint8_t> data) {
-    out.insert(out.end(), tag.begin(), tag.end());
+    append(out, tag);
     append(out, static_cast<uint32_t>(data.size()));
     append(out, data);
     if (data.size() % 2 != 0) {
@@ -376,9 +376,9 @@ std::vector<uint8_t> write_wav(const Sound &sound) {
     put_chunk(chunks, "data", pcm);
     std::vector<uint8_t> out;
     constexpr std::string_view riff = "RIFF", wave = "WAVE";
-    out.insert(out.end(), riff.begin(), riff.end());
+    append(out, riff);
     append(out, static_cast<uint32_t>(chunks.size() + wave.size()));
-    out.insert(out.end(), wave.begin(), wave.end());
+    append(out, wave);
     append(out, chunks);
     return out;
 }

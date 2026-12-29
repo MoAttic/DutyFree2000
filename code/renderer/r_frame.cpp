@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "level/bytes.h"
 #include "r_public.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_headless.h"
@@ -11,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <string_view>
 #include <vector>
 extern "C" {
 #include <motech/text.h>
@@ -94,8 +96,8 @@ void chunk(std::vector<uint8_t> &png, const char (&type)[kChunkTypeChars + 1],
            const std::vector<uint8_t> &data) {
     put32(png, uint32_t(data.size()));
     const size_t typed = png.size();
-    png.insert(png.end(), type, type + kChunkTypeChars);
-    png.insert(png.end(), data.begin(), data.end());
+    df::level::append(png, std::string_view(type, kChunkTypeChars));
+    df::level::append(png, data);
     put32(png, crc32_update(0, std::span(png).subspan(typed)));
 }
 
@@ -143,8 +145,7 @@ std::vector<uint8_t> zlib_stored(std::span<const uint8_t> raw) {
         z.push_back(byte_of(n, kBitsPerByte));
         z.push_back(byte_of(~n, 0));
         z.push_back(byte_of(~n, kBitsPerByte));
-        z.insert(z.end(), raw.begin() + static_cast<std::ptrdiff_t>(pos),
-                 raw.begin() + static_cast<std::ptrdiff_t>(pos + n));
+        df::level::append(z, raw.subspan(pos, n));
         pos += n;
     }
     put32(z, adler32(raw));
@@ -156,7 +157,7 @@ std::vector<uint8_t> png_bytes(std::span<const uint32_t> pixels, int w, int h) {
     std::vector<uint8_t> ihdr;
     put32(ihdr, static_cast<uint32_t>(w));
     put32(ihdr, static_cast<uint32_t>(h));
-    ihdr.insert(ihdr.end(), kIhdrTail.begin(), kIhdrTail.end());
+    df::level::append(ihdr, kIhdrTail);
     std::vector<uint8_t> png(kPngSignature.begin(), kPngSignature.end());
     chunk(png, "IHDR", ihdr);
     chunk(png, "IDAT", zlib_stored(rgb_scanlines(pixels, w, h)));

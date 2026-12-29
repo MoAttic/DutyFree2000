@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "level_texture.h"
+#include "bytes.h"
 #include "qpm.h"
 #include <algorithm>
 #include <array>
@@ -118,7 +119,7 @@ std::vector<uint8_t> encode_albedo(std::span<const AlbedoTexture> textures) {
         put_u32(out, texture.flags);
         put_u32(out, texture.width);
         put_u32(out, texture.height);
-        out.insert(out.end(), texture.rgba.begin(), texture.rgba.end());
+        append(out, texture.rgba);
     }
     return out;
 }
