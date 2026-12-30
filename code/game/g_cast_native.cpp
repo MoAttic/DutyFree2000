@@ -35,7 +35,9 @@ constexpr std::array kEditions = {
 /** The room for names, right below the first byte of the program. The guest builds one of its two
  *  drawing lists from 0x100000 on, and the other one has room for 240000 words (dmalists of
  * boss.c), so no list gets past 0x1ea600. */
-constexpr uint32_t kRoomStart = 0x001f0000, kRoomEnd = 0x00200000;
+constexpr uint32_t kRoomStart = 0x001ec000, kRoomEnd = 0x001f8000;
+/** The memory that holds the one voice which Character Select sends to the sound chip. */
+constexpr uint32_t kVoiceMemory = kRoomEnd, kVoiceMemoryBytes = 0x8000;
 /** From the prop of a row in a match to the one that Character Select shows. */
 constexpr uint32_t kSelectProps = 80;
 constexpr uint32_t kPropBytes = 28, kPropSkeletonOffset = 16;
@@ -47,7 +49,7 @@ constexpr uint32_t kOrderRows = 64;
 constexpr size_t kPainLines = 18, kDeathLines = 6, kVoiceNumbers = 25;
 /** The sound table, and the first of its rows that only the blank characters use. */
 constexpr uint32_t kSoundBytes = 36, kSoundFileOffset = 4, kSoundPitchOffset = 18,
-                   kSoundVolumeOffset = 20, kFirstVoiceRow = 785;
+                   kSoundVolumeOffset = 20, kSoundDataOffset = 28, kFirstVoiceRow = 785;
 /** The languages of a program, and the texts of each. */
 constexpr uint32_t kLanguages = 5, kTexts = 0x1378 / kWordBytes;
 /** Standing, the turn to the player and standing again. No weapon and no prop come with it. */
@@ -345,4 +347,29 @@ void Call::drawChar() {
     stage.seconds += *memory<float>(globals.env.updateframesf) *
                      field_seconds(pal ? dfs::sys::kPalFieldNs : dfs::sys::kNtscFieldNs);
     shown.drawn = true;
+}
+
+/** Finds a file in the packs that lie in the memory of the guest. Character Select loads no voice
+ *  from the disc and takes it from there. A voice of the host goes into a memory of its own, which
+ *  the guest sends to the sound chip in the same tick. The host alone keeps a name there. */
+void Call::fileGetMem() {
+    const uint32_t name = arg(0);
+    const bool ours = name >= kRoomStart && name < kRoomEnd;
+    const auto file = ours ? hostFile(name) : std::nullopt;
+    if (!file || file->size() > kVoiceMemoryBytes) {
+        return runBody();
+    }
+    std::memcpy(memory<uint8_t>(kVoiceMemory, kVoiceMemoryBytes), file->data(), file->size());
+    result(kVoiceMemory);
+}
+
+/** The guest remembers where it found a sound. The memory of the voices holds another one by the
+ *  next time, so it has to ask again. */
+void Call::soundTick() {
+    for (uint32_t i = 0; !g_rows.empty() && i < kGameCastSounds; ++i) {
+        uint32_t &data =
+            slot(symbols().sounds + (kFirstVoiceRow + i) * kSoundBytes + kSoundDataOffset);
+        data = data == kVoiceMemory ? 0 : data;
+    }
+    runBody();
 }

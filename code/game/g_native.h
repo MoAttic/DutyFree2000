@@ -227,6 +227,8 @@ struct Call {
     void fxSelectCharRight();
     void botsetInit();
     void drawChar();
+    void fileGetMem();
+    void soundTick();
     void poseStage(uint32_t object);
     bool poseWhole(uint32_t object, float frames, const std::function<void()> &read);
     void specialEnd();

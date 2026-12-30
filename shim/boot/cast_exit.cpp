@@ -167,7 +167,7 @@ void ExitStage::upload(Act &act) {
     }
 }
 
-void ExitStage::pose(const GameStage &stage) const {
+void ExitStage::pose(const GameStage &stage) {
     const auto at = acts_.find(stage.row);
     const auto model = figure::peek<uint32_t>(stage.object + figure::kObjectModel);
     const auto skeleton = at != acts_.end() && model ? figure::read_skeleton(*model) : std::nullopt;
@@ -179,14 +179,17 @@ void ExitStage::pose(const GameStage &stage) const {
         places.emplace_back(figure::matrix_of(df::level::pose_of(bone)));
     }
     figure::move_bones(stage.object, *skeleton, places);
+    stands_[stage.object] = figure::drawn_placement(stage.prop);
 }
 
 uint64_t ExitStage::draw(const GameStage &stage) {
     const auto at = acts_.find(stage.row);
-    const auto stand = figure::placement(stage.prop);
-    if (at == acts_.end() || !stage.seen || !stand) {
+    const auto posed = stands_.find(stage.object);
+    const bool stands = posed != stands_.end() && posed->second.has_value();
+    if (at == acts_.end() || !stage.seen || !stands) {
         return 0;
     }
+    const Affine &stand = *posed->second;
     const ExitFrame frame = at->second.show.at(stage.seconds);
     upload(at->second);
     std::vector<renderer::MeshDraw> draws = at->second.prop.draws;
@@ -195,7 +198,7 @@ uint64_t ExitStage::draw(const GameStage &stage) {
         for (MoTechVec3 *axis : {&node.x, &node.y, &node.z}) {
             *axis = motech_vec3_scale(*axis, frame.scale);
         }
-        put_matrix(figure::then(node, *stand), draws[i].model);
+        put_matrix(figure::then(node, stand), draws[i].model);
         std::ranges::copy(stage.view_projection, std::begin(draws[i].view_projection));
     }
     return draws.empty() ? 0 : renderer::submit_meshes(std::move(draws));

@@ -2,6 +2,7 @@
 // Lets a character of a pack leave Character Select as its select_exit.json says. The bones of the
 // guest follow the move of the pack, and the prop is a mesh of the host that moves with them.
 #pragma once
+#include "boot/game_figure.h"
 #include "g_public.h"
 #include "level/body_pose.h"
 #include "qcommon/com_cast.h"
@@ -59,7 +60,7 @@ class ExitStage {
     /** Gives the character of a row its exit. */
     void add(uint32_t row, ExitShow show);
     /** Moves the bones of the character on a stage. */
-    void pose(const GameStage &stage) const;
+    void pose(const GameStage &stage);
     /** Names the native draw of the prop on a stage, zero for none. */
     uint64_t draw(const GameStage &stage);
 
@@ -76,6 +77,9 @@ class ExitStage {
     };
     static void upload(Act &act);
     std::map<uint32_t, Act> acts_;
+    /** Where each posed object stands. The guest turns a character for its animation and turns it
+     *  otherwise later in the tick, so the prop takes the place of the pose. */
+    std::map<uint32_t, std::optional<figure::Affine>> stands_;
 };
 
 } // namespace dfs::cast

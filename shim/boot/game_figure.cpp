@@ -9,7 +9,7 @@
 namespace dfs::figure {
 namespace {
 /** From a prop: its position and its turn in degrees. From an object: its matrices. */
-constexpr uint32_t kPropPosition = 48, kPropTurn = 80, kObjectMatrices = 4;
+constexpr uint32_t kPropPosition = 48, kPropDrawnTurn = 76, kPropTurn = 80, kObjectMatrices = 4;
 /** One part: its bytes, and where its matrix, its first child and its next sibling stand. */
 constexpr uint32_t kPartBytes = 80, kPartMatrix = 1, kPartChild = 3, kPartNext = 4;
 /** The type of a part that is a bone, of one that joins the skin of its first child to its parent,
@@ -321,10 +321,10 @@ void mark_below(const Skeleton &skeleton, size_t start, std::vector<bool> &moved
     }
 }
 
-/** Where a prop stands in the level. */
-std::optional<Affine> placement(uint32_t prop) {
+/** Where a prop stands, turned by the angle that it holds at an offset. */
+static std::optional<Affine> placed(uint32_t prop, uint32_t angle) {
     const auto position = peek<MoTechVec3>(prop + kPropPosition);
-    const auto degrees = peek<float>(prop + kPropTurn);
+    const auto degrees = peek<float>(prop + angle);
     const bool unread = !position || !degrees;
     const bool adrift = unread || !std::isfinite(*degrees) || !std::isfinite(position->x);
     if (adrift || !std::isfinite(position->y) || !std::isfinite(position->z)) {
@@ -332,6 +332,14 @@ std::optional<Affine> placement(uint32_t prop) {
     }
     const auto [s, c] = sine_cosine(*degrees);
     return Affine{{c, 0, -s}, {0, 1, 0}, {s, 0, c}, *position};
+}
+
+std::optional<Affine> placement(uint32_t prop) {
+    return placed(prop, kPropTurn);
+}
+
+std::optional<Affine> drawn_placement(uint32_t prop) {
+    return placed(prop, kPropDrawnTurn);
 }
 
 void move_bones(uint32_t object, const Skeleton &skeleton,

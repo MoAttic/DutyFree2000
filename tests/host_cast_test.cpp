@@ -63,16 +63,21 @@ void guest_body(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     }
 }
 
-void call(uint32_t address, int argument = 0) {
+uint32_t answer(uint32_t address, uint32_t argument) {
     static PS2Runtime runtime{shim_imports()};
     R5900Context ctx{};
     ctx.pc = address;
-    ctx.r[4] = _mm_cvtsi32_si128(argument);
+    ctx.r[4] = _mm_cvtsi32_si128(static_cast<int>(argument));
     const auto handler = game_promote_lookup(address);
     CHECK(handler != nullptr);
     if (handler) {
         handler(g_memory.data(), &ctx, &runtime);
     }
+    return static_cast<uint32_t>(_mm_cvtsi128_si32(ctx.r[2]));
+}
+
+void call(uint32_t address, int argument = 0) {
+    (void)answer(address, static_cast<uint32_t>(argument));
 }
 
 /** The order of the disc: every row that is not blank, as far as the order goes. */
@@ -251,6 +256,34 @@ void shows_stage(const Edition &edition) {
     game_set_stage_show({});
 }
 
+/** Character Select asks for a voice in memory, and gets the one it asks for each time. */
+void gives_voices(const Edition &edition) {
+    begin(edition);
+    game_set_cast(g_memory.data(), two_rows());
+    static const std::vector<uint8_t> first(100, 7), second(50, 9);
+    game_set_file_source([](std::string_view name) -> std::optional<std::span<const uint8_t>> {
+        if (name == "cast/0.vag") {
+            return first;
+        }
+        return name == "cast/1.vag" ? std::optional<std::span<const uint8_t>>(second)
+                                    : std::nullopt;
+    });
+    const uint32_t get = game_symbol_address("fileGetMem"), tick = game_symbol_address("soundTick");
+    const auto sound = [&](uint32_t row) { return edition.sounds + row * 36; };
+    CHECK(answer(get, at<uint32_t>(sound(785) + 4)) == 0x1f8000);
+    CHECK(at<uint8_t>(0x1f8000) == 7 && at<uint8_t>(0x1f8000 + 99) == 7);
+    CHECK(answer(get, at<uint32_t>(sound(786) + 4)) == 0x1f8000 && at<uint8_t>(0x1f8000) == 9);
+    // A name of the program itself, such as that of a model, is no voice.
+    std::memcpy(g_memory.data() + 0x3000, "host0:cast/0.vag", 17);
+    CHECK(answer(get, 0x3000) == 0);
+    // The guest forgets the voice memory and keeps every address of its own.
+    at<uint32_t>(sound(785) + 28) = 0x1f8000;
+    at<uint32_t>(sound(786) + 28) = 0x500000;
+    call(tick);
+    CHECK(at<uint32_t>(sound(785) + 28) == 0 && at<uint32_t>(sound(786) + 28) == 0x500000);
+    game_set_file_source({});
+}
+
 void refuses() {
     begin(kEditions[0]);
     std::vector<GameCastRow> rows = two_rows();
@@ -273,6 +306,7 @@ int main() {
         walks(edition);
         offers_bots(edition);
         shows_stage(edition);
+        gives_voices(edition);
     }
     refuses();
     return test_finish();

@@ -29,8 +29,9 @@ constexpr int32_t kMostPitch = 0x3fff;
 constexpr float kPercent = 100.0f;
 /** A block of the sound chip: its bytes and the samples in it. */
 constexpr size_t kBlockBytes = 16, kBlockSamples = 28;
-/** The room for one spoken line in a match, and on Character Select. */
-constexpr size_t kMatchLineBytes = 0x8000, kSelectLineBytes = 0x40000;
+/** The room for one spoken line. A match has 32 KB for one, and so has the memory from which
+ *  Character Select takes it. The guest reads up to two heads of a file past the end. */
+constexpr size_t kLineBytes = 0x8000 - 0x80;
 
 std::string g_rules;
 
@@ -114,7 +115,7 @@ class RosterMaker {
     void share_sounds() {
         for (size_t i = 0; i < taken_.size(); ++i) {
             if (!lines_[i].select.empty() && sounds_ < kGameCastSounds) {
-                out_.rows[i].select = line(*taken_[i], *lines_[i].select.front(), kSelectLineBytes);
+                out_.rows[i].select = line(*taken_[i], *lines_[i].select.front(), kLineBytes);
             }
         }
         size_t most = 0;
@@ -136,7 +137,7 @@ class RosterMaker {
         if (round >= from.size() || full) {
             return;
         }
-        if (auto made = line(member, *from[round], kMatchLineBytes)) {
+        if (auto made = line(member, *from[round], kLineBytes)) {
             to.push_back(std::move(*made));
         }
     }

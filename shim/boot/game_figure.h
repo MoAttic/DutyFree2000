@@ -90,8 +90,11 @@ std::vector<MoTechPose> place_pose(const Skeleton &skeleton,
                                    const std::vector<MoTechTransform> &pose);
 /** Marks a bone and all that hang on it. */
 void mark_below(const Skeleton &skeleton, size_t start, std::vector<bool> &moved);
-/** Where a prop stands in the level. */
+/** Where a prop stands in the level, turned as it was spawned or last aimed. */
 std::optional<Affine> placement(uint32_t prop);
+/** Where a prop stands as the guest draws it. Character Select spawns a character with its back to
+ *  the player and turns it only for the draw. */
+std::optional<Affine> drawn_placement(uint32_t prop);
 /** Moves bones of an object to new places in the space of the character. Every matrix moves with
  *  the bone it follows, so the skin between two bones follows. A skin join takes the new origin of
  *  its bone, so it never drifts from it. A bone without a place stays, and nothing is written when
