@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../native/install.h"
 #include <cstdlib>
+extern "C" {
 #include <shimmy/desktop.h>
+}
 
 #ifndef DF_SHIMMY_BUNDLE
 extern "C" {

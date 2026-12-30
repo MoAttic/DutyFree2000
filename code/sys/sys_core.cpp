@@ -2,8 +2,10 @@
 #include "sys_public.h"
 #include <exception>
 #include <pthread.h>
+extern "C" {
 #include <shimmy/runtime/clock.h>
 #include <shimmy/runtime/cpu_budget.h>
+}
 #include <system_error>
 
 namespace dfs::sys {

@@ -6,8 +6,10 @@
 #include "install.h"
 #include <cstdlib>
 #include <cstring>
+extern "C" {
 #include <shimmy/paths.h>
 #include <shimmy/payload.h>
+}
 #include <string>
 
 using df::host::fake_disk;

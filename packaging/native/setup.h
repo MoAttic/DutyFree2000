@@ -6,7 +6,9 @@
 #include "install.h"
 #include "uninstall.h"
 #include <cstdio>
+extern "C" {
 #include <shimmy/shimmy.h>
+}
 #include <string>
 #include <vector>
 

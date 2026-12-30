@@ -5,7 +5,9 @@
 #include "intake.h"
 #include <filesystem>
 #include <functional>
+extern "C" {
 #include <shimmy/pick_file.h>
+}
 #include <string>
 
 namespace dfs::android {

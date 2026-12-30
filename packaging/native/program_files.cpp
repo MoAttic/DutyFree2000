@@ -3,7 +3,9 @@
 #include "assets.inc"
 #include "install.h"
 #include <cstdint>
+extern "C" {
 #include <shimmy/paths.h>
+}
 #include <stdexcept>
 
 namespace installer {

@@ -17,7 +17,9 @@
 
 #ifndef __ANDROID__
 #include "intake.h"
+extern "C" {
 #include <shimmy/paths.h>
+}
 #endif
 
 namespace {

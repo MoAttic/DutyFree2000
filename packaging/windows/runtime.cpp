@@ -2,7 +2,9 @@
 #include "../native/install.h"
 #include <cstdint>
 #include <memory>
+extern "C" {
 #include <shimmy/payload.h>
+}
 #include <stdexcept>
 
 // The assembler names are spelled out because 32 bit Windows adds an underscore to a C name, and

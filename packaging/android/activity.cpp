@@ -15,7 +15,9 @@
 #include <exception>
 #include <filesystem>
 #include <mutex>
+extern "C" {
 #include <shimmy/crash.h>
+}
 #include <stdexcept>
 #include <thread>
 #include <unistd.h>

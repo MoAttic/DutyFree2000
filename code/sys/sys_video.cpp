@@ -13,7 +13,9 @@
 #include <cstdlib>
 #include <memory>
 #include <optional>
+extern "C" {
 #include <shimmy/runtime.h>
+}
 #include <stdexcept>
 #include <string>
 #include <unistd.h>

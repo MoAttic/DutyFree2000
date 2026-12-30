@@ -14,7 +14,9 @@
 #include <functional>
 #include <map>
 #include <nlohmann/json.hpp>
+extern "C" {
 #include <shimmy/release.h>
+}
 #include <sstream>
 #include <string>
 #include <vector>

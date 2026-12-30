@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cctype>
 #include <regex>
+extern "C" {
 #include <shimmy/release.h>
+}
 #include <sstream>
 #include <stdexcept>
 

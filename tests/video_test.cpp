@@ -10,7 +10,9 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
 #include <cstring>
+extern "C" {
 #include <shimmy/runtime.h>
+}
 #include <stdexcept>
 #include <string>
 #include <thread>

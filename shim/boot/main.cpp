@@ -45,9 +45,11 @@ extern "C" {
 #include <string>
 #include <vector>
 #ifndef __ANDROID__
+extern "C" {
 #include <shimmy/crash.h>
 #include <shimmy/paths.h>
 #include <shimmy/uninstall.h>
+}
 #endif
 
 #ifdef DFS_STANDALONE

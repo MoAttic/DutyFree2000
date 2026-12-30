@@ -19,7 +19,9 @@
 #include <map>
 #include <optional>
 #include <set>
+extern "C" {
 #include <shimmy/paths.h>
+}
 #include <string>
 #include <vector>
 

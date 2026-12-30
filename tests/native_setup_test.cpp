@@ -13,9 +13,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+extern "C" {
 #include <shimmy/desktop.h>
 #include <shimmy/paths.h>
 #include <shimmy/shimmy.h>
+}
 #include <string>
 #include <vector>
 
