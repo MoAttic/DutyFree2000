@@ -222,6 +222,28 @@ void uv1_comes_from_the_disc() {
     assert((seam.materials == std::map<uint32_t, uint32_t>{{71, df::level::kNearest}}));
 }
 
+/** The alpha of a vertex color says how much a blended strip covers what lies under it, so it comes
+ *  along, and corners of one place that cover differently stay two. */
+void alpha_comes_from_the_disc() {
+    Strip thinned = floor_quad();
+    thinned.colors = {0x00404040u, 0x40404040u, 0x80404040u, 0x00404040u};
+    const Part part{{{1, {floor_quad()}}}, {{1, {thinned}}}, {}};
+    const Scene scene = decode(level_file({{part}}), {});
+    assert(scene.surfaces.size() == 2);
+    assert((scene.surfaces[0].alphas == std::vector<float>(4, 1.0f)));
+    std::vector<float> alphas = scene.surfaces[1].alphas;
+    std::ranges::sort(alphas);
+    assert((alphas == std::vector<float>{0, 0, 0.5f, 1}));
+
+    // A neighbour that shares an edge but covers nothing keeps its own corners on that edge.
+    Strip beside = floor_quad();
+    beside.corners = {{4, 0, 0}, {4, 0, 2}, {8, 0, 0}, {8, 0, 2}};
+    beside.colors = std::vector<uint32_t>(4, 0x00404040u);
+    const Part joined{{{1, {floor_quad(), beside}}}, {}, {}};
+    const Scene seam = decode(level_file({{joined}}), {});
+    assert(seam.surfaces.size() == 1 && seam.surfaces[0].vertices.size() == 8);
+}
+
 /** The disc holds PS2 floats past the range of a host float, which keep their level. */
 void uv1_past_the_host_range_reads_as_zero() {
     constexpr float kHostInfinity = std::numeric_limits<float>::infinity();
@@ -437,13 +459,16 @@ void a_sun_comes_from_the_vertex_colors() {
 
 /** Every vertex keeps the byte of each channel, from black over a night wall to the brightest. */
 void a_painted_light_file_round_trips() {
-    const std::vector<MoTechVec3> colors{{0, 0.25f, 0.5f}, {1, 1.0f / 128.0f, 255.0f / 128.0f}};
+    const std::vector<df::level::Painted> colors{{{0, 0.25f, 0.5f}, 0},
+                                                 {{1, 1.0f / 128.0f, 255.0f / 128.0f}, 1}};
     const Bytes bytes = df::level::encode_painted_light(colors);
-    assert((Bytes{bytes.end() - 6, bytes.end()} == Bytes{0, 32, 64, 128, 1, 255}));
+    assert((Bytes{bytes.end() - 8, bytes.end()} == Bytes{0, 32, 64, 0, 128, 1, 255, 128}));
     const auto read = df::level::read_painted_light(bytes);
     assert(read.size() == 2);
     for (size_t i = 0; i < read.size(); ++i) {
-        assert(read[i].x == colors[i].x && read[i].y == colors[i].y && read[i].z == colors[i].z);
+        const MoTechVec3 &got = read[i].color, &want = colors[i].color;
+        assert(got.x == want.x && got.y == want.y && got.z == want.z);
+        assert(read[i].alpha == colors[i].alpha);
     }
     const auto refused_file = [](const Bytes &file) {
         try {
@@ -457,13 +482,16 @@ void a_painted_light_file_round_trips() {
     bad.pop_back();
     assert(refused_file(bad));
     bad = bytes;
+    bad[4] = 1; // a file of the version without alpha
+    assert(refused_file(bad));
+    bad = bytes;
     bad.push_back(0);
     assert(refused_file(bad));
     bad = bytes;
     bad[0] = 'X';
     assert(refused_file(bad));
     bad = bytes;
-    bad[4] = 2; // another version
+    bad[4] = 3; // another version
     assert(refused_file(bad));
     assert(refused_file(Bytes{bytes.begin(), bytes.begin() + 9}));
 }
@@ -573,7 +601,7 @@ void the_levels_of_the_packs_are_written() {
     }
     disk.put("/stage/levels/level1/level1.glb", "open");
     disk.put("/stage/levels/level.json", "open");
-    disk.put("/stage/levels/lighting_version.txt", "0\n");
+    disk.put("/stage/levels/lighting_version.txt", "2\n");
     assert(!df::level::lighting_is_current("/stage"));
     const auto report = df::level::export_lighting("/stage");
     assert(df::level::lighting_is_current("/stage"));
@@ -896,6 +924,7 @@ int main() {
     cursor_pictures_are_decoded();
     surfaces_and_uv2_are_fixed();
     uv1_comes_from_the_disc();
+    alpha_comes_from_the_disc();
     uv1_past_the_host_range_reads_as_zero();
     textures_decode_to_rgba();
     surfaces_split_where_they_must();

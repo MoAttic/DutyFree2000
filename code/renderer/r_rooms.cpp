@@ -241,10 +241,13 @@ float inside_rect(float at, uint32_t start, uint32_t length, uint32_t side) {
     return std::clamp(at * static_cast<float>(side), first, last) / static_cast<float>(side);
 }
 
-/** Adds one vertex to a mesh, its uv2 moved into the rectangle of its lightmap. */
+/** Adds one vertex to a mesh, its uv2 moved into the rectangle of its lightmap. Its alpha covers
+ *  what lies under it in the blended pass alone. */
 bool gather_vertex(const Source &source, const MoTechLightBinding *binding,
-                   const MoTechLightVertex &from, const MoTechVec3 &painted, Gathered &mesh) {
+                   const MoTechLightVertex &from, const df::level::Painted &painted, uint32_t pass,
+                   Gathered &mesh) {
     Vertex v{from.position.x, from.position.y, from.position.z, from.uv1[0], from.uv1[1]};
+    v.a = pass == kTranslucentPass ? painted.alpha : 1.0f;
     Rgb baked{}, peak{};
     if (binding) {
         float uv[2];
@@ -261,7 +264,7 @@ bool gather_vertex(const Source &source, const MoTechLightBinding *binding,
     }
     mesh.vertices.push_back(v);
     mesh.normals.push_back(from.normal);
-    mesh.painted.push_back({painted.x, painted.y, painted.z});
+    mesh.painted.push_back({painted.color.x, painted.color.y, painted.color.z});
     mesh.baked.push_back(baked);
     mesh.peak.push_back(peak);
     return true;
@@ -269,7 +272,7 @@ bool gather_vertex(const Source &source, const MoTechLightBinding *binding,
 
 /** Adds one surface to the mesh of its key. painted holds the light of its vertices. */
 bool gather(const Source &source, const MoTechLightSurface &surface,
-            std::span<const MoTechVec3> painted, std::map<MeshKey, Gathered> &meshes) {
+            std::span<const df::level::Painted> painted, std::map<MeshKey, Gathered> &meshes) {
     const MoTechLightBinding *binding =
         source.lightmapped
             ? motech_light_bake_find(source.level.bake.get(), surface.room, surface.surface)
@@ -280,7 +283,7 @@ bool gather(const Source &source, const MoTechLightSurface &surface,
         meshes[{surface.room, pass, surface.material, binding ? binding->image : kNoImage}];
     const auto first = static_cast<uint32_t>(mesh.vertices.size());
     for (uint32_t i = 0; i < surface.vertex_count; ++i) {
-        if (!gather_vertex(source, binding, surface.vertices[i], painted[i], mesh)) {
+        if (!gather_vertex(source, binding, surface.vertices[i], painted[i], pass, mesh)) {
             return false;
         }
     }
@@ -293,7 +296,7 @@ bool gather(const Source &source, const MoTechLightSurface &surface,
 
 /** Gathers every surface of a level into the meshes they are drawn as. */
 std::string gather_level(const Source &source, std::map<MeshKey, Gathered> &meshes) {
-    std::span<const MoTechVec3> painted = source.level.painted;
+    std::span<const df::level::Painted> painted = source.level.painted;
     const MoTechLightScene &scene = *source.level.scene;
     for (const auto &surface : std::span{scene.surfaces, scene.surface_count}) {
         const bool textured = surface.material != df::level::kNoMaterial;

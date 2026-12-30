@@ -88,7 +88,7 @@ std::string albedo_bytes() {
 }
 
 std::string painted_bytes() {
-    const std::vector<MoTechVec3> colors(std::size(kFloor), {0.5f, 0.5f, 0.5f});
+    const std::vector<df::level::Painted> colors(std::size(kFloor), {{0.5f, 0.5f, 0.5f}});
     const auto bytes = df::level::encode_painted_light(colors);
     return {bytes.begin(), bytes.end()};
 }
@@ -154,7 +154,7 @@ void missing_data_is_refused() {
 void older_data_is_refused() {
     const std::string why = "The lighting data is from another version of the game";
     Files older = lit_files();
-    older[df::level::kLightingStampFile] = "0\n";
+    older[df::level::kLightingStampFile] = "2\n";
     CHECK(refusal(kBaked, older) == why && refusal(kDynamic, older) == why);
     older.erase(df::level::kLightingStampFile);
     CHECK(refusal(kBaked, older) == why && refusal(kDynamic, older) == why);

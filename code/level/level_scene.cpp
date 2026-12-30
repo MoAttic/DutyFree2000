@@ -153,6 +153,7 @@ struct Triangle {
     std::array<MoTechVec3, kCorners> position{};
     std::array<std::array<float, 2>, kCorners> uv1{};
     std::array<MoTechVec3, kCorners> color{};
+    std::array<float, kCorners> alpha{};
     std::array<Point, kCorners> grid{};
     std::array<int64_t, kAxes> normal{};
     uint32_t material = kNoMaterial;
@@ -240,10 +241,11 @@ std::array<float, 2> read_uv1(const Blob &file, uint64_t at) {
 }
 
 /** The color of one vertex, a byte each of red, green, blue and alpha. */
-MoTechVec3 read_color(const Blob &file, uint64_t at) {
-    return {static_cast<float>(file.u8(at)) * kVertexScale,
-            static_cast<float>(file.u8(at + 1)) * kVertexScale,
-            static_cast<float>(file.u8(at + 2)) * kVertexScale};
+Painted read_color(const Blob &file, uint64_t at) {
+    const auto channel = [&file, at](uint32_t c) {
+        return static_cast<float>(file.u8(at + c)) * kVertexScale;
+    };
+    return {{channel(0), channel(1), channel(2)}, channel(3)};
 }
 
 /** Adds the triangles of one strip, wound as the collision builder of the game winds them. */
@@ -259,7 +261,10 @@ void add_strip(Level &level, const Strip &strip, const Triangle &proto,
         for (uint32_t c = 0; c < kCorners; ++c) {
             t.position[c] = level.file.vec3(strip.vertices + uint64_t{corner[c]} * kVertexBytes);
             t.uv1[c] = read_uv1(level.file, strip.coords + uint64_t{corner[c]} * kCoordBytes);
-            t.color[c] = read_color(level.file, strip.colors + uint64_t{corner[c]} * kColorBytes);
+            const Painted painted =
+                read_color(level.file, strip.colors + uint64_t{corner[c]} * kColorBytes);
+            t.color[c] = painted.color;
+            t.alpha[c] = painted.alpha;
         }
         if (place(t)) {
             out.push_back(t);
@@ -494,10 +499,11 @@ void unwrap(Surface &surface, const std::vector<Point> &points, uint32_t axis) {
     }
 }
 
-/** A corner of a surface: its grid point and the bits of its uv1. */
-using Corner = std::pair<Point, std::array<uint32_t, 2>>;
+/** A corner of a surface: its grid point and the bits of its uv1 and its alpha. Two corners that
+ *  cover what lies under them differently are two. */
+using Corner = std::pair<Point, std::array<uint32_t, 3>>;
 
-/** The corners of a surface found so far, by their grid point and uv1. */
+/** The corners of a surface found so far, by what tells them apart. */
 struct Corners {
     std::map<Corner, uint32_t> index;
     std::vector<Point> points;
@@ -508,13 +514,15 @@ void add_corners(Surface &surface, Corners &corners, const Triangle &t, const Mo
     for (uint32_t c = 0; c < kCorners; ++c) {
         const std::array<float, 2> uv1 = t.uv1[c];
         const Corner key{t.grid[c],
-                         {std::bit_cast<uint32_t>(uv1[0]), std::bit_cast<uint32_t>(uv1[1])}};
+                         {std::bit_cast<uint32_t>(uv1[0]), std::bit_cast<uint32_t>(uv1[1]),
+                          std::bit_cast<uint32_t>(t.alpha[c])}};
         const auto [at, added] =
             corners.index.try_emplace(key, static_cast<uint32_t>(corners.points.size()));
         if (added) {
             corners.points.push_back(t.grid[c]);
             surface.vertices.push_back({t.position[c], normal, {uv1[0], uv1[1]}, {0, 0}});
             surface.colors.push_back(t.color[c]);
+            surface.alphas.push_back(t.alpha[c]);
         }
         surface.indices.push_back(at->second);
     }

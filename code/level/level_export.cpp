@@ -148,9 +148,11 @@ void export_level(const fs::path &root, const Index &index, uint32_t number, con
     const auto binary = encode(scene, MOTECH_LIGHT_FILE_BINARY);
     const auto json = encode(scene, MOTECH_LIGHT_FILE_JSON);
     const auto albedo = encode_albedo(albedo_of(index, scene));
-    std::vector<MoTechVec3> painted;
+    std::vector<Painted> painted;
     for (const Surface &surface : scene.surfaces) {
-        painted.insert(painted.end(), surface.colors.begin(), surface.colors.end());
+        for (size_t i = 0; i < surface.colors.size(); ++i) {
+            painted.push_back({surface.colors[i], surface.alphas[i]});
+        }
     }
     const auto painted_light = encode_painted_light(painted);
     const std::string name = "level" + std::to_string(number);

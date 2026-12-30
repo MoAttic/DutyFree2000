@@ -110,13 +110,15 @@ std::string albedo_bytes(std::array<uint8_t, 4> color, uint32_t material = kText
     return {bytes.begin(), bytes.end()};
 }
 
+using Colors = std::vector<df::level::Painted>;
+
 /** One color on every corner of the square. */
-std::vector<MoTechVec3> evenly(float r, float g, float b) {
-    return std::vector<MoTechVec3>(std::size(kSquare), {r, g, b});
+Colors evenly(float r, float g, float b, float alpha = 1) {
+    return Colors(std::size(kSquare), {{r, g, b}, alpha});
 }
 
 /** A painted light file. */
-std::string painted_bytes(std::span<const MoTechVec3> colors) {
+std::string painted_bytes(std::span<const df::level::Painted> colors) {
     const auto bytes = df::level::encode_painted_light(colors);
     return {bytes.begin(), bytes.end()};
 }
@@ -134,7 +136,7 @@ struct Made {
     const MoTechLightSurface &surface = kOpaque;
     std::span<const MoTechLightSceneLight> lights{};
     std::array<uint8_t, 4> color{255, 255, 255, 255};
-    std::vector<MoTechVec3> painted = evenly(1, 1, 1);
+    Colors painted = evenly(1, 1, 1);
     bool baked = true;
     Bake bake = Bake::Colors;
 };
@@ -242,7 +244,7 @@ void a_night_wall_stays_dark() {
 
 /** A shadow painted over one side of a surface fades to its lit side in both modes. */
 void a_painted_shadow_keeps_its_corners() {
-    const std::vector<MoTechVec3> shadow{{0, 0, 0}, {1, 1, 1}, {1, 1, 1}, {0, 0, 0}};
+    const Colors shadow{{{0, 0, 0}}, {{1, 1, 1}}, {{1, 1, 1}}, {{0, 0, 0}}};
     CHECK(show({.painted = shadow, .baked = false}, kDynamic.mode) == 1);
     CHECK(middle_is(129, 129, 129));
     CHECK(show({.painted = shadow, .bake = Bake::Dark}, kBaked.mode) == 2);
@@ -295,6 +297,27 @@ void glass_blends_in_its_own_pass() {
     CHECK(show({.surface = kGlass, .lights = lights, .color = {255, 255, 255, 128}, .baked = false},
                kDynamic.mode, kTranslucentPass) == 1);
     CHECK(middle_is(128, 128, 128));
+}
+
+/** The painted alpha of a blended surface says how much it covers what is under it, so sand that
+ *  thins out leaves the rubble below to be seen. An opaque surface covers all, whatever its alpha.
+ */
+void painted_alpha_thins_a_blended_surface() {
+    const MoTechLightSceneLight lights[] = {{sun(1.0f), 0}};
+    for (const int mode : {kBaked.mode, kDynamic.mode}) {
+        const size_t passes = mode == kBaked.mode ? 2 : 1;
+        for (const auto &[alpha, shown] : {std::pair{0.0f, 0}, {0.5f, 128}, {1.0f, 255}}) {
+            CHECK(show({.surface = kGlass,
+                        .lights = lights,
+                        .painted = evenly(1, 1, 1, alpha),
+                        .bake = Bake::Dark},
+                       mode, kTranslucentPass) == passes);
+            CHECK(middle_is(shown, shown, shown));
+        }
+        CHECK(show({.lights = lights, .painted = evenly(1, 1, 1, 0), .bake = Bake::Dark}, mode) ==
+              passes);
+        CHECK(middle_is(255, 255, 255));
+    }
 }
 
 /** The depth of a room is the depth the guest would give the same point, one step farther:
@@ -373,8 +396,7 @@ void refusals() {
 
     files = files_of({});
     for (const size_t count : {std::size(kSquare) - 1, std::size(kSquare) + 1}) {
-        files["levels/level7.painted_light.bin"] =
-            painted_bytes(std::vector<MoTechVec3>(count, {1, 1, 1}));
+        files["levels/level7.painted_light.bin"] = painted_bytes(Colors(count, {{1, 1, 1}}));
         LightLevel unmatched;
         CHECK(load_light_level(kLevel, reader(files), unmatched).empty());
         CHECK(build_room_world(unmatched, kBaked.mode, world) ==
@@ -410,6 +432,7 @@ int main() {
     dynamic_draws_the_painted_light();
     overlapping_surfaces_add_their_light_once();
     glass_blends_in_its_own_pass();
+    painted_alpha_thins_a_blended_surface();
     depth_is_that_of_the_guest();
     lightmaps_keep_draws_apart();
     the_path_takes_a_level_it_can_draw();

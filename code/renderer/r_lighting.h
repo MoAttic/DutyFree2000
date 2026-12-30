@@ -39,7 +39,7 @@ struct LightLevel {
         nullptr, motech_light_bake_free};
     std::vector<df::level::AlbedoTexture> albedo;
     /** The vertex colors of Authentic, in the order of the vertices of the scene. */
-    std::vector<MoTechVec3> painted;
+    std::vector<df::level::Painted> painted;
 };
 
 /** Reads levels/levelN.light_scene.bin, levels/levelN.light_bake.bin, levels/levelN.albedo.bin

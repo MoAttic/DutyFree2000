@@ -47,6 +47,15 @@ struct Surface {
     /** The vertex color that Authentic draws, one for each vertex, 1.0 showing a texture as it is.
      */
     std::vector<MoTechVec3> colors;
+    /** The alpha of that color, one for each vertex: how much of what lies under a surface of the
+     *  blended pass the vertex covers, 1.0 being all of it. */
+    std::vector<float> alphas;
+};
+
+/** The vertex color of one vertex as the painted light keeps it. */
+struct Painted {
+    MoTechVec3 color;
+    float alpha = 1.0f;
 };
 
 /** The static surfaces and the lights of a level, in the order of a MoTech light scene. */

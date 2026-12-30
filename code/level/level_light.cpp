@@ -12,7 +12,7 @@ namespace df::level {
 namespace {
 
 constexpr std::array<uint8_t, 4> kMagic{'D', 'F', 'P', 'L'};
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 constexpr uint32_t kByteBits = 8, kWordBytes = 4;
 /** The vertex color byte that shows a texture as it is, and the largest byte. */
 constexpr float kShownByte = 128.0f, kLargestByte = 255.0f;
@@ -22,6 +22,8 @@ constexpr size_t kFloorParts = 4;
 constexpr float kMaxIntensity = 2.0f;
 /** Red, green and blue. */
 constexpr size_t kColorChannels = 3;
+/** The bytes of one vertex of a painted light file, its color and its alpha. */
+constexpr size_t kPaintedChannels = 4;
 constexpr size_t kCorners = 3;
 
 constexpr float kGoldenAngle = 2.39996322972865332f, kFullTurn = 6.28318530717958648f;
@@ -462,12 +464,12 @@ void derive_light(Scene &scene) {
     }
 }
 
-std::vector<uint8_t> encode_painted_light(std::span<const MoTechVec3> colors) {
+std::vector<uint8_t> encode_painted_light(std::span<const Painted> colors) {
     std::vector<uint8_t> out(kMagic.begin(), kMagic.end());
     put_u32(out, kVersion);
     put_u32(out, static_cast<uint32_t>(colors.size()));
-    for (const MoTechVec3 &color : colors) {
-        for (const float channel : {color.x, color.y, color.z}) {
+    for (const auto &[color, alpha] : colors) {
+        for (const float channel : {color.x, color.y, color.z, alpha}) {
             const float byte = std::clamp(channel * kShownByte, 0.0f, kLargestByte);
             out.push_back(static_cast<uint8_t>(std::lround(byte)));
         }
@@ -475,7 +477,7 @@ std::vector<uint8_t> encode_painted_light(std::span<const MoTechVec3> colors) {
     return out;
 }
 
-std::vector<MoTechVec3> read_painted_light(std::span<const uint8_t> file) {
+std::vector<Painted> read_painted_light(std::span<const uint8_t> file) {
     std::span<const uint8_t> rest = file;
     if (rest.size() < kMagic.size() || !std::equal(kMagic.begin(), kMagic.end(), rest.begin())) {
         throw std::runtime_error("no painted light file");
@@ -485,15 +487,14 @@ std::vector<MoTechVec3> read_painted_light(std::span<const uint8_t> file) {
         throw std::runtime_error("no painted light file of this version");
     }
     const size_t count = take_u32(rest);
-    if (rest.size() != count * kColorChannels) {
+    if (rest.size() != count * kPaintedChannels) {
         throw std::runtime_error("painted light file does not hold its count of vertices");
     }
-    std::vector<MoTechVec3> colors;
+    std::vector<Painted> colors;
     colors.reserve(count);
-    for (; !rest.empty(); rest = rest.subspan(kColorChannels)) {
-        colors.push_back({static_cast<float>(rest[0]) / kShownByte,
-                          static_cast<float>(rest[1]) / kShownByte,
-                          static_cast<float>(rest[2]) / kShownByte});
+    for (; !rest.empty(); rest = rest.subspan(kPaintedChannels)) {
+        const auto channel = [&rest](size_t c) { return static_cast<float>(rest[c]) / kShownByte; };
+        colors.push_back({{channel(0), channel(1), channel(2)}, channel(3)});
     }
     return colors;
 }
