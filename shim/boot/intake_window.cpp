@@ -26,6 +26,10 @@ constexpr int kWidth = 1280, kHeight = 720;
 constexpr int kWaitMs = 100;
 /** The wait between two pictures of a moving screen, in milliseconds. */
 constexpr int kFrameMs = 16;
+/** How long the size of a new window must hold before its first picture, in nanoseconds. */
+constexpr uint64_t kQuietNs = 250'000'000;
+/** The longest a new window is given to reach its size, in nanoseconds. */
+constexpr uint64_t kMostSettleNs = 2'000'000'000;
 /** The nanoseconds of a second. */
 constexpr double kSecondNs = 1e9;
 /** The most bytes of a sound of the disc. */
@@ -131,7 +135,6 @@ class Screen {
             SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO);
             throw std::runtime_error("Cannot open a window: " + reason);
         }
-        last_ = SDL_GetTicksNS();
     }
     Screen(const Screen &) = delete;
     Screen &operator=(const Screen &) = delete;
@@ -150,6 +153,7 @@ class Screen {
     /** Lists the disc, finds the fonts and waits the pause. False when closed. */
     bool begin(const fs::path &disc, const std::string &edition) {
         must(motech_extract_screen_add_rom(&model_, edition_name(edition)));
+        settle();
         draw();
         assets_ = load_assets(disc, edition);
         open_sound();
@@ -215,6 +219,37 @@ class Screen {
         if (!audio_) {
             dfs_write_text(stderr, "DutyFree2000: no sound device for the screen: %s\n",
                            SDL_GetError());
+        }
+    }
+
+    /**
+     * Shows the window in black and pumps its events until the compositor leaves its size alone,
+     * so the bar never changes size after its first picture. The events stay queued for step().
+     */
+    void settle() {
+        // A compositor may size a window only once it shows a picture.
+        if (!SDL_SetRenderDrawColor(renderer_, 0, 0, 0, SDL_ALPHA_OPAQUE) ||
+            !SDL_RenderClear(renderer_) || !SDL_RenderPresent(renderer_)) {
+            throw std::runtime_error(std::string("Cannot draw the screen: ") + SDL_GetError());
+        }
+        if (!SDL_SyncWindow(window_)) {
+            dfs_write_text(stderr, "DutyFree2000: the screen window is slow to settle: %s\n",
+                           SDL_GetError());
+        }
+        int width = 0, height = 0;
+        const uint64_t start = SDL_GetTicksNS();
+        uint64_t changed = start;
+        for (uint64_t now = start; now - changed < kQuietNs && now - start < kMostSettleNs;
+             now = SDL_GetTicksNS()) {
+            SDL_PumpEvents();
+            int wide = 0, high = 0;
+            if (SDL_GetRenderOutputSize(renderer_, &wide, &high) &&
+                (wide != width || high != height)) {
+                width = wide;
+                height = high;
+                changed = now;
+            }
+            SDL_Delay(kFrameMs);
         }
     }
 

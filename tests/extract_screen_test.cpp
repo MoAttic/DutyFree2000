@@ -95,6 +95,49 @@ void the_font_swaps_after_the_pause_and_the_bar_stays_white() {
     CHECK(!shows(frame, "font"));
 }
 
+bool same_box(const MoTechRect &a, const MoTechRect &b) {
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+/** Tells whether two frames place every part alike, whatever their fonts. */
+bool same_geometry(const MoTechExtractFrame &a, const MoTechExtractFrame &b) {
+    bool same =
+        same_box(a.track, b.track) && same_box(a.fill, b.fill) && a.line_count == b.line_count;
+    for (size_t i = 0; same && i < a.line_count; ++i) {
+        const MoTechExtractLine &one = a.lines[i], &other = b.lines[i];
+        same = one.x == other.x && one.baseline_y == other.baseline_y && one.size == other.size &&
+               one.centered == other.centered;
+    }
+    for (size_t i = 0; same && i < MOTECH_EXTRACT_WORDMARK_PARTS; ++i) {
+        same = same_box(a.wordmark[i].dst, b.wordmark[i].dst);
+    }
+    return same;
+}
+
+/** Tells whether two canvases are alike on every row of the bar. */
+bool same_bar(const Canvas &a, const Canvas &b, const MoTechRect &track) {
+    const auto from = static_cast<std::ptrdiff_t>(static_cast<size_t>(track.y) * kWide);
+    const auto to = static_cast<std::ptrdiff_t>(static_cast<size_t>(track.y + track.h) * kWide);
+    return std::equal(a.pixels.begin() + from, a.pixels.begin() + to, b.pixels.begin() + from);
+}
+
+void the_font_swap_moves_and_resizes_nothing() {
+    MoTechExtractScreen screen = screen_at_the_fonts();
+    CHECK(motech_extract_screen_add_rom(&screen, "TimeSplitters (USA)") == MOTECH_OK);
+    screen.fraction = 0.5f;
+    const MoTechExtractFrame before = frame_of(screen);
+    const Canvas built_in = drawn(screen, nullptr);
+    const MoTechExtractTheme theme = dfs::intake::game_theme();
+    CHECK(motech_extract_screen_fonts_ready(&screen, &theme) == MOTECH_OK);
+    CHECK(same_geometry(before, frame_of(screen)));
+    CHECK(motech_extract_screen_advance(&screen, MOTECH_EXTRACT_PAUSE_SECONDS) == MOTECH_OK);
+    const MoTechExtractFrame after = frame_of(screen);
+    CHECK(after.font == dfs::intake::kGameFontId && before.font != after.font);
+    CHECK(same_geometry(before, after));
+    const GameFont font = block_font();
+    CHECK(same_bar(built_in, drawn(screen, &font), before.track));
+}
+
 void every_report_writes_a_plain_line_under_the_bar() {
     MoTechExtractScreen screen = screen_with_the_disc();
     const installer::Report unpacking{
@@ -275,6 +318,7 @@ void an_edition_the_game_does_not_have_is_refused() {
 int main() {
     test_begin();
     the_font_swaps_after_the_pause_and_the_bar_stays_white();
+    the_font_swap_moves_and_resizes_nothing();
     every_report_writes_a_plain_line_under_the_bar();
     the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_top_right();
     the_game_picture_writes_in_the_font_of_the_disc_in_white();
