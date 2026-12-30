@@ -449,6 +449,7 @@ void Call::animUpdate() {
     const bool animated = drawn && is_animated(*this, prop);
     const bool rebuilds = character || animated;
     runBody();
+    poseStage(object);
     if (rebuilds && !game_demo_replaying(ram)) {
         tell_rebuilt(*this, object, prop, character);
     }

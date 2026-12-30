@@ -69,8 +69,8 @@ Picture unfolded(const Picture &from, bool across, bool down) {
     return out;
 }
 
-/** The texture file of a material. */
-std::vector<uint8_t> texture_of(const CastMember &member, const MoTechModelMaterial &material) {
+/** The picture of a material, as large as the game takes one. */
+Picture picture_of(const CastMember &member, const MoTechModelMaterial &material) {
     Picture picture;
     if (material.picture[0] == 0) {
         picture = plain(material.color);
@@ -92,7 +92,36 @@ std::vector<uint8_t> texture_of(const CastMember &member, const MoTechModelMater
                                      " pixels, and the game takes 8, 16, 32, 64, 128 or 256");
         }
     }
-    return df::level::qpm_of(picture, {true, 1});
+    return picture;
+}
+
+/** The pages of the memory for textures that one model has, their sides in bytes and the palettes
+ *  that share one. Every texture has a byte for each pixel and a palette. */
+constexpr size_t kModelPages = 16, kPalettesInPage = 8;
+constexpr uint32_t kPageWide = 128, kPageHigh = 64;
+
+/** The pages that a picture takes. */
+size_t pages_of(const Picture &picture) {
+    return size_t{std::max(picture.width / kPageWide, 1u)} *
+           std::max(picture.height / kPageHigh, 1u);
+}
+
+/** A picture of half the size, each pixel the mean of the four that it stands for. */
+Picture halved(const Picture &from) {
+    Picture out{from.width / 2, from.height / 2, {}};
+    for (uint32_t y = 0; y < out.height; ++y) {
+        for (uint32_t x = 0; x < out.width; ++x) {
+            const size_t first = (size_t{2} * y * from.width + size_t{2} * x) * kPixelBytes;
+            const size_t below = first + size_t{from.width} * kPixelBytes;
+            for (size_t c = 0; c < kPixelBytes; ++c) {
+                const uint32_t sum = uint32_t{from.rgba[first + c]} +
+                                     from.rgba[first + kPixelBytes + c] + from.rgba[below + c] +
+                                     from.rgba[below + kPixelBytes + c];
+                out.rgba.push_back(static_cast<uint8_t>((sum + 2) / kPixelBytes));
+            }
+        }
+    }
+    return out;
 }
 
 /** Halves the picture places of every corner whose picture was unfolded. */
@@ -125,6 +154,21 @@ std::vector<size_t> pack_slots(BodyMesh &mesh) {
 }
 } // namespace
 
+void fit_pictures(std::vector<Picture> &pictures) {
+    const size_t palettes = (pictures.size() + kPalettesInPage - 1) / kPalettesInPage;
+    for (;;) {
+        size_t pages = palettes;
+        for (const Picture &picture : pictures) {
+            pages += pages_of(picture);
+        }
+        const auto largest = std::ranges::max_element(pictures, {}, pages_of);
+        if (pages <= kModelPages || largest == pictures.end() || pages_of(*largest) == 1) {
+            return;
+        }
+        *largest = halved(*largest);
+    }
+}
+
 std::string match_model(uint32_t row) {
     return model_name("ob/chrs/chr", row);
 }
@@ -142,9 +186,14 @@ void FileMaker::add(const CastMember &member, uint32_t row) {
     }
     Files made;
     std::vector<BodyTexture> numbered, inside;
-    uint32_t number = next_texture_;
+    std::vector<Picture> pictures;
     for (const size_t material : materials) {
-        std::vector<uint8_t> texture = texture_of(member, member.model->materials[material]);
+        pictures.push_back(picture_of(member, member.model->materials[material]));
+    }
+    fit_pictures(pictures);
+    uint32_t number = next_texture_;
+    for (const Picture &picture : pictures) {
+        std::vector<uint8_t> texture = df::level::qpm_of(picture, {true, 1});
         inside.push_back({0, texture});
         numbered.push_back({number, {}});
         made["textures/" + digits(number, kTextureDigits) + ".qpm"] = std::move(texture);

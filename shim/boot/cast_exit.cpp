@@ -167,23 +167,27 @@ void ExitStage::upload(Act &act) {
     }
 }
 
-uint64_t ExitStage::show(const GameStage &stage) {
+void ExitStage::pose(const GameStage &stage) const {
     const auto at = acts_.find(stage.row);
     const auto model = figure::peek<uint32_t>(stage.object + figure::kObjectModel);
     const auto skeleton = at != acts_.end() && model ? figure::read_skeleton(*model) : std::nullopt;
     if (!skeleton || skeleton->bones.size() != df::level::kBodyBones) {
-        return 0;
+        return;
     }
-    const ExitFrame frame = at->second.show.at(stage.seconds);
     std::vector<std::optional<Affine>> places;
-    for (const df::level::BonePose &bone : frame.bones) {
+    for (const df::level::BonePose &bone : at->second.show.at(stage.seconds).bones) {
         places.emplace_back(figure::matrix_of(df::level::pose_of(bone)));
     }
     figure::move_bones(stage.object, *skeleton, places);
+}
+
+uint64_t ExitStage::draw(const GameStage &stage) {
+    const auto at = acts_.find(stage.row);
     const auto stand = figure::placement(stage.prop);
-    if (!stage.seen || !stand) {
+    if (at == acts_.end() || !stage.seen || !stand) {
         return 0;
     }
+    const ExitFrame frame = at->second.show.at(stage.seconds);
     upload(at->second);
     std::vector<renderer::MeshDraw> draws = at->second.prop.draws;
     for (size_t i = 0; i < draws.size(); ++i) {

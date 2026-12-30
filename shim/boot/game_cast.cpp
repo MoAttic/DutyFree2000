@@ -194,7 +194,8 @@ void show_exits(Cast &cast, Roster &roster, const df::level::BodyPose &rest) {
             roster.faults.push_back(member->name + ": " + fault.what());
         }
     }
-    game_set_stage_show([stage](const GameStage &on) { return stage->show(on); });
+    game_set_stage_show({[stage](const GameStage &on) { stage->pose(on); },
+                         [stage](const GameStage &on) { return stage->draw(on); }});
 }
 
 /** Reads the packs, fits their characters to the skeleton of the disc and prepares their exits. */

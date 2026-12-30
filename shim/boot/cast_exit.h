@@ -58,9 +58,10 @@ class ExitStage {
   public:
     /** Gives the character of a row its exit. */
     void add(uint32_t row, ExitShow show);
-    /** Moves the bones of the character on a stage and names the native draw of its prop, zero for
-     *  none. */
-    uint64_t show(const GameStage &stage);
+    /** Moves the bones of the character on a stage. */
+    void pose(const GameStage &stage) const;
+    /** Names the native draw of the prop on a stage, zero for none. */
+    uint64_t draw(const GameStage &stage);
 
   private:
     /** The meshes of a prop on the device. They live until the renderer forgets its registry. */

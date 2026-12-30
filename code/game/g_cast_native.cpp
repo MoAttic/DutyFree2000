@@ -69,9 +69,15 @@ constexpr float field_seconds(uint64_t nanoseconds) {
                               static_cast<double>(dfs::sys::kNsPerSecond));
 }
 
-/** What shows the characters of the host after a player confirmed one, and for how long it has. */
+/** What shows the characters of the host after a player confirmed one. */
 GameStageShow g_stage_show;
-std::array<float, kPagePlayers> g_shown_seconds{};
+/** The stage of each player as it was last drawn, and the time of its next draw. A stage that was
+ *  not drawn since its last pose takes no other one, so none reaches into a match. */
+struct Shown {
+    GameStage stage;
+    bool drawn = false;
+};
+std::array<Shown, kPagePlayers> g_shown;
 
 /** The rows that a character of the host fills, in the order the players see. */
 std::vector<uint32_t> g_rows;
@@ -294,38 +300,49 @@ void Call::botsetInit() {
 
 void game_set_stage_show(GameStageShow show) {
     g_stage_show = std::move(show);
-    g_shown_seconds = {};
+    g_shown = {};
 }
 
-/** Draws the character of a player on Character Select. From the confirm on the host poses one of
+/** Poses the character of a stage after the guest animated the object of it. */
+void Call::poseStage(uint32_t object) {
+    for (Shown &shown : g_shown) {
+        if (shown.drawn && shown.stage.object == object) {
+            shown.drawn = false;
+            g_stage_show.pose(shown.stage);
+        }
+    }
+}
+
+/** Draws the character of a player on Character Select. From the confirm on the host shows one of
  *  its own. The page would add the step of the root to the place of the character, so there is none
  *  while the host poses it. */
 void Call::drawChar() {
     const uint32_t prop = arg(0), player = word(word(globals.front)) % kPagePlayers;
     const auto row =
         static_cast<uint32_t>(*memory<uint16_t>(word(prop + kPropCharacterAt) + kCharacterRow));
-    const bool ours = g_stage_show && std::ranges::find(g_rows, row) != g_rows.end();
+    const bool ours = g_stage_show.pose && std::ranges::find(g_rows, row) != g_rows.end();
+    Shown &shown = g_shown[player];
     if (!ours || *memory<uint8_t>(symbols().page_states + player) <= kPageChoosing) {
-        g_shown_seconds[player] = 0;
+        shown = {};
         return runBody();
     }
-    const bool pal = symbols().version == "eu";
-    g_shown_seconds[player] += *memory<float>(globals.env.updateframesf) *
-                               field_seconds(pal ? dfs::sys::kPalFieldNs : dfs::sys::kNtscFieldNs);
-    GameStage stage;
+    GameStage &stage = shown.stage;
     stage.row = row;
     stage.prop = prop;
     stage.object = word(prop + kPropObjectAt);
-    stage.seconds = g_shown_seconds[player];
     GameRoomShot shot;
     stage.seen = shotCamera(shot);
     std::ranges::copy(shot.view_projection, std::begin(stage.view_projection));
     float *step = memory<float>(stage.object + kRootStep, kStepFloats);
     const std::array<float, kStepFloats> held{step[0], step[1], step[2]};
     std::fill_n(step, kStepFloats, 0.0f);
-    if (const uint64_t id = g_stage_show(stage)) {
+    if (const uint64_t id = g_stage_show.draw(stage)) {
         kickNativeDraw(id);
     }
     runBody();
     std::ranges::copy(held, step);
+    const bool pal = symbols().version == "eu";
+    stage.seconds += *memory<float>(globals.env.updateframesf) *
+                     field_seconds(pal ? dfs::sys::kPalFieldNs : dfs::sys::kNtscFieldNs);
+    shown.drawn = true;
 }

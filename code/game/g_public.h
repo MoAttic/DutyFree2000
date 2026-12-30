@@ -187,9 +187,14 @@ struct GameStage {
     float view_projection[kGameMatrixCells] = {};
     bool seen = false;
 };
-/** Poses a character on its stage right before the guest draws it, and names the native draw that
- *  comes with it, zero for none. */
-using GameStageShow = std::function<uint64_t(const GameStage &)>;
+/** Shows the characters of the host on their stages. */
+struct GameStageShow {
+    /** Poses a character right after the guest animated it, before the guest copies its bones for
+     *  the draw. */
+    std::function<void(const GameStage &)> pose;
+    /** Names the native draw that comes with a character, zero for none. */
+    std::function<uint64_t(const GameStage &)> draw;
+};
 /** Installs what shows the characters of the host, or takes it away with an empty one. */
 void game_set_stage_show(GameStageShow show);
 /** Writes the characters of the host into the program that lies in ram, before it starts, and

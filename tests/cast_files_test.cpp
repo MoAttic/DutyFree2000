@@ -124,6 +124,27 @@ std::string refusal(const std::function<void(MadePack &)> &change) {
     return {};
 }
 
+/** Five pictures of 23 pages get as small as 15 pages and a page of palettes need. */
+void fits_pictures() {
+    const auto made = [](uint32_t width, uint32_t height) {
+        return df::png::Picture{width, height,
+                                std::vector<uint8_t>(size_t{4} * width * height, 90)};
+    };
+    std::vector<df::png::Picture> pictures = {made(128, 128), made(256, 256), made(128, 256),
+                                              made(64, 64), made(256, 256)};
+    pictures[1].rgba[0] = 94;
+    dfs::cast::fit_pictures(pictures);
+    const uint32_t sides[][2] = {{128, 128}, {128, 128}, {128, 256}, {64, 64}, {128, 128}};
+    for (size_t i = 0; i < pictures.size(); ++i) {
+        CHECK(pictures[i].width == sides[i][0] && pictures[i].height == sides[i][1]);
+        CHECK(pictures[i].rgba.size() == size_t{4} * sides[i][0] * sides[i][1]);
+    }
+    CHECK(pictures[1].rgba[0] == 91 && pictures[1].rgba[4] == 90); // the mean of four pixels
+    std::vector<df::png::Picture> one = {made(256, 256)};
+    dfs::cast::fit_pictures(one);
+    CHECK(one[0].width == 256);
+}
+
 void refuses_what_does_not_fit() {
     CHECK(refusal({}).empty());
     CHECK(refusal([](MadePack &pack) {
@@ -142,6 +163,7 @@ int main() {
     test_begin();
     makes_every_file();
     unfolds_mirrors();
+    fits_pictures();
     refuses_what_does_not_fit();
     return test_finish();
 }

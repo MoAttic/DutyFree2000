@@ -198,8 +198,8 @@ void offers_bots(const Edition &edition) {
     CHECK(at<uint32_t>(edition.count) == 80);
 }
 
-/** The page draws a character: the host poses it from the confirm on, and its root takes no step.
- */
+/** The page draws a character: from the confirm on the host poses it after its animation, and its
+ *  root takes no step. */
 void shows_stage(const Edition &edition) {
     constexpr uint32_t kProp = 0x10000, kBody = 0x11000, kObject = 0x12000, kStep = kObject + 128;
     begin(edition);
@@ -209,32 +209,45 @@ void shows_stage(const Edition &edition) {
     at<uint16_t>(kBody + 4) = 78;
     at<float>(edition.step) = 6;
     at<float>(kStep) = 0.5f;
-    std::vector<float> times;
-    game_set_stage_show([&](const GameStage &stage) {
-        CHECK(stage.row == 78 && stage.object == kObject && stage.prop == kProp && !stage.seen);
-        CHECK(at<float>(kStep) == 0);
-        times.push_back(stage.seconds);
-        return uint64_t{0};
-    });
-    const auto draw = [&](uint8_t state) {
+    std::vector<float> posed, drawn;
+    game_set_stage_show({[&](const GameStage &stage) {
+                             CHECK(stage.row == 78 && stage.object == kObject);
+                             posed.push_back(stage.seconds);
+                         },
+                         [&](const GameStage &stage) {
+                             CHECK(stage.prop == kProp && !stage.seen && at<float>(kStep) == 0);
+                             drawn.push_back(stage.seconds);
+                             return uint64_t{0};
+                         }});
+    const uint32_t update = game_symbol_address("animUpdate");
+    const auto tick = [&](uint8_t state) {
+        call(update, static_cast<int>(kObject));
         at<uint8_t>(edition.states) = state;
         call(edition.draw, static_cast<int>(kProp));
     };
-    draw(2);
-    CHECK(times.empty());
-    for (const uint8_t state : {3, 5}) {
-        draw(state);
+    tick(2);
+    CHECK(drawn.empty());
+    for (const uint8_t state : {3, 5, 5}) {
+        tick(state);
     }
-    const float tick = std::string_view(edition.name) == "eu" ? 0.12f : 0.1f;
-    CHECK(times.size() == 2 && std::fabs(times[0] - tick) < 1e-3f);
-    CHECK(std::fabs(times[1] - 2 * tick) < 1e-3f && at<float>(kStep) == 0.5f);
+    // The bones and the prop of a tick stand at one time, and the first tick lies under the flash.
+    const float step = std::string_view(edition.name) == "eu" ? 0.12f : 0.1f;
+    CHECK(drawn.size() == 3 && posed.size() == 2 && drawn[0] == 0);
+    CHECK(posed[0] == drawn[1] && posed[1] == drawn[2]);
+    CHECK(std::fabs(drawn[2] - 2 * step) < 1e-3f && at<float>(kStep) == 0.5f);
+    // A page that is gone poses at most the tick after it, and never another object.
+    call(update, static_cast<int>(kObject + 0x1000));
+    CHECK(posed.size() == 2);
+    call(update, static_cast<int>(kObject));
+    call(update, static_cast<int>(kObject));
+    CHECK(posed.size() == 3);
     // The player takes the choice back, and the next exit starts anew.
-    draw(2);
-    draw(5);
-    CHECK(times.size() == 3 && std::fabs(times[2] - tick) < 1e-3f);
+    tick(2);
+    tick(5);
+    CHECK(drawn.back() == 0 && drawn.size() == 4);
     at<uint16_t>(kBody + 4) = 3;
-    draw(5);
-    CHECK(times.size() == 3);
+    tick(5);
+    CHECK(drawn.size() == 4);
     game_set_stage_show({});
 }
 

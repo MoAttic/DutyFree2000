@@ -4,6 +4,7 @@
 // reads a model of its own with the pictures inside.
 #pragma once
 #include "level/body_fit.h"
+#include "level/png.h"
 #include "qcommon/com_cast.h"
 #include <cstdint>
 #include <map>
@@ -22,6 +23,11 @@ using Files = std::map<std::string, std::vector<uint8_t>, std::less<>>;
 std::string match_model(uint32_t row);
 /** The name of the model of a row on Character Select. */
 std::string select_model(uint32_t row);
+
+/** Halves the largest pictures of a model until all of them fit into the 16 pages of 128 by 64
+ * bytes that Character Select has for one model. A picture past the last page would show another
+ * one. */
+void fit_pictures(std::vector<df::png::Picture> &pictures);
 
 /** Makes files for one character after the other. */
 class FileMaker {
