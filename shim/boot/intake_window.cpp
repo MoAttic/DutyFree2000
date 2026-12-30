@@ -117,9 +117,9 @@ void must(int status) {
 /** The open extraction screen with its window, its sound and what it read from the disc. */
 class Screen {
   public:
-    /** Opens the window on a screen at the font step, or throws. */
+    /** Opens the window on a screen of one disc, or throws. */
     Screen() {
-        must(motech_extract_screen_init(&model_, {&Screen::whoosh, this}));
+        must(motech_extract_screen_init(&model_, 1, {&Screen::whoosh, this}));
         start_video();
         if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
             dfs_write_text(stderr, "DutyFree2000: no gamepad or sound on the screen: %s\n",
@@ -147,8 +147,9 @@ class Screen {
         }
     }
 
-    /** Finds the fonts, waits the pause and adds the disc to the list. False when closed. */
+    /** Lists the disc, finds the fonts and waits the pause. False when closed. */
     bool begin(const fs::path &disc, const std::string &edition) {
+        must(motech_extract_screen_add_rom(&model_, edition_name(edition)));
         draw();
         assets_ = load_assets(disc, edition);
         open_sound();
@@ -161,7 +162,6 @@ class Screen {
             }
             SDL_Delay(kFrameMs);
         }
-        must(motech_extract_screen_add_rom(&model_, edition_name(edition)));
         return step();
     }
 

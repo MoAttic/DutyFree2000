@@ -45,11 +45,6 @@ void blend(Canvas &canvas, int x, int y, const MoTechExtractColor &color, float 
     pixel = kOpaque | mix(color.r, 0) | mix(color.g, kGreenShift) | mix(color.b, kBlueShift);
 }
 
-/** A place on the canvas. */
-struct Point {
-    float x, y;
-};
-
 /** The sides of a part of the canvas. */
 struct Bounds {
     float left, top, right, bottom;
@@ -79,32 +74,6 @@ void fill(Canvas &canvas, const MoTechRect &box, const MoTechExtractColor &color
     const float right = box.x + box.w, bottom = box.y + box.h;
     each_pixel(canvas, {box.x, box.y, right, bottom}, [&](int x, int y, float cx, float cy) {
         blend(canvas, x, y, color, overlap(cx, box.x, right) * overlap(cy, box.y, bottom));
-    });
-}
-
-/** The distance of a place from a segment. */
-float distance_to(Point at, Point from, Point to) {
-    const float dx = to.x - from.x, dy = to.y - from.y;
-    const float length = dx * dx + dy * dy;
-    const float along =
-        length > 0 ? std::clamp(((at.x - from.x) * dx + (at.y - from.y) * dy) / length, 0.0f, 1.0f)
-                   : 0.0f;
-    return std::hypot(at.x - from.x - along * dx, at.y - from.y - along * dy);
-}
-
-/** Draws the two strokes of a check mark. */
-void stroke(Canvas &canvas, const MoTechExtractMark &mark) {
-    const float half = mark.width / 2;
-    const auto [left, right] = std::minmax_element(std::begin(mark.x), std::end(mark.x));
-    const auto [top, bottom] = std::minmax_element(std::begin(mark.y), std::end(mark.y));
-    const Bounds bounds{*left - mark.width, *top - mark.width, *right + mark.width,
-                        *bottom + mark.width};
-    const Point first{mark.x[0], mark.y[0]}, elbow{mark.x[1], mark.y[1]},
-        last{mark.x[2], mark.y[2]};
-    each_pixel(canvas, bounds, [&](int x, int y, float cx, float cy) {
-        const float near =
-            std::min(distance_to({cx, cy}, first, elbow), distance_to({cx, cy}, elbow, last));
-        blend(canvas, x, y, mark.color, std::clamp(half - near + 0.5f, 0.0f, 1.0f));
     });
 }
 
@@ -314,9 +283,6 @@ void paint(const MoTechExtractFrame &frame, const GameFont *font, Canvas &canvas
                          ground);
     fill(canvas, frame.track, frame.track_color);
     fill(canvas, frame.fill, frame.fill_color);
-    for (size_t i = 0; i < frame.mark_count; ++i) {
-        stroke(canvas, frame.marks[i]);
-    }
     const bool built_in = frame.font == MOTECH_EXTRACT_BUILTIN_FONT;
     const bool read = frame.font == kGameFontId && font != nullptr;
     if (!built_in && !read) {

@@ -26,7 +26,7 @@ void count_whoosh(void *) {
 
 MoTechExtractScreen screen_at_the_fonts() {
     MoTechExtractScreen screen{};
-    CHECK(motech_extract_screen_init(&screen, {count_whoosh, nullptr}) == MOTECH_OK);
+    CHECK(motech_extract_screen_init(&screen, 1, {count_whoosh, nullptr}) == MOTECH_OK);
     return screen;
 }
 
@@ -92,7 +92,7 @@ void the_font_swaps_after_the_pause_and_the_bar_stays_white() {
     CHECK(motech_extract_screen_advance(&screen, 0.01) == MOTECH_OK);
     frame = frame_of(screen);
     CHECK(frame.font == dfs::intake::kGameFontId && frame.fill_color.g == 1.0f);
-    CHECK(shows(frame, "Finding font assets...") && !shows(frame, "Font assets found"));
+    CHECK(!shows(frame, "font"));
 }
 
 void every_report_writes_a_plain_line_under_the_bar() {
