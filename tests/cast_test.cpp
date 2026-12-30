@@ -80,7 +80,7 @@ void leaves_out_one_character() {
          {"bones"}},
         {[](MadePack &p) { p.files.erase("textures/fixture/scout.png"); }, {"scout.png"}},
         {[](MadePack &p) { p.documents["data/fixture/cues.json"]["cues"].erase(0); },
-         {"cues.json"}},
+         {"cues.json: owner scout, cue select is in neither cues nor missing"}},
         {[&](MadePack &p) { p.documents[folder + "select_exit.json"]["move"] = "fly"; },
          {"select_exit.json", "move"}},
         {[](MadePack &p) { p.files.erase("models/fixture/cart.glb"); }, {"cart.glb"}},

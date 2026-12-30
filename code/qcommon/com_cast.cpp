@@ -130,7 +130,8 @@ OpenPack open_pack(const fs::path &folder, const std::string &id) {
     text = out.archive.read(sounds);
     const MoTechCueSource source{text.data(), text.size(), id.c_str(), kCueKinds.data(),
                                  kCueKinds.size()};
-    require(motech_pack_cues_read(&source, out.cues.slot()), sounds);
+    MoTechPackFault fault{};
+    require(motech_pack_cues_read(&source, out.cues.slot(), &fault), sounds, fault);
     return out;
 }
 
@@ -214,7 +215,9 @@ class MemberReader {
         const MoTechCueTable &cues = *pack_.cues;
         const auto *owner = motech_pack_cues_owner(&cues, kCharacterKind, entry_.id);
         if (owner == nullptr) {
-            throw std::runtime_error("cues.json does not answer for its sounds");
+            const char *why = motech_pack_cues_fault(&cues, kCharacterKind, entry_.id);
+            throw std::runtime_error(std::string("cues.json: ") +
+                                     (why != nullptr ? why : "it has no entry in owners"));
         }
         for (uint32_t cue = 0; cue < kCharacterCues.size(); ++cue) {
             for (size_t row = motech_pack_cues_next(&cues, owner, cue, 0); row < cues.row_count;
