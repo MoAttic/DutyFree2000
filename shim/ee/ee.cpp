@@ -261,7 +261,40 @@ bool at_resume_label(const R5900Context *ctx, uint32_t entry_ra,
                      PS2Runtime::RecompiledFunction fn) {
     return ctx->pc != entry_ra && in_function_table(ctx->pc) && table_function(ctx->pc) == fn;
 }
+
+/** Runs a recompiled function until it returns to its caller. A self recursive call is made by the
+ *  generator as a goto inside the function, with $ra set to a label after the call. The function
+ *  returns when the innermost frame does a jr $ra, with pc at that label. The function has a switch
+ *  on pc at its start that resumes at the label. So it is called again while pc stays inside it. */
+void run_recompiled(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime,
+                    PS2Runtime::RecompiledFunction fn, uint32_t address) {
+    const uint32_t entry_ra = (uint32_t)_mm_cvtsi128_si32(ctx->r[kRegRa]);
+    fn(ram, ctx, runtime);
+    // The table lists the resume labels of a function as entries that point at the function itself.
+    while (at_resume_label(ctx, entry_ra, fn)) {
+        static int nr = 0;
+        if (nr++ < 1) {
+            dfs_write_text(stderr,
+                           "run: a self recursive call of function 0x%08x resumed at 0x%08x\n",
+                           address, ctx->pc);
+        }
+        fn(ram, ctx, runtime);
+    }
+}
 } // namespace
+
+/** Runs the recompiled function at the program counter, past any native handler promoted there. */
+void shim_run_recompiled_body(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime) {
+    const uint32_t t = phys(ctx->pc);
+    const auto fn = in_function_table(t) ? table_function(t) : nullptr;
+    if (!fn) {
+        char b[kShortMessageBytes];
+        motech_text_message(b, sizeof b, "no function body at 0x%08x", t);
+        missing(ctx, b);
+    }
+    const HostFrame frame(fn);
+    run_recompiled(ram, ctx, runtime, fn, t);
+}
 
 /** Runs a guest call target, promoted natively or recompiled, and resumes self recursion. */
 bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const GuestBranch &branch) {
@@ -286,22 +319,11 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const Gues
     }
     ++guestCalls;
     trace_call(target);
-    // A self recursive call is made by the generator as a goto inside the function, with $ra set to
-    // a label after the call. The function returns when the innermost frame does a jr $ra, with pc
-    // at that label. The function has a switch on pc at its start that resumes at the label. So the
-    // runtime calls it again while pc stays inside the same function.
-    const uint32_t entry_ra = (uint32_t)_mm_cvtsi128_si32(ctx->r[kRegRa]);
     const HostFrame frame(fn);
-    fn(ram, ctx, this);
-    // The table lists the resume labels of a function as entries that point at the function itself.
-    while (!native && at_resume_label(ctx, entry_ra, fn)) {
-        static int nr = 0;
-        if (nr++ < 1) {
-            dfs_write_text(stderr,
-                           "run: a self recursive call of function 0x%08x resumed at 0x%08x\n", t,
-                           ctx->pc);
-        }
+    if (native) {
         fn(ram, ctx, this);
+    } else {
+        run_recompiled(ram, ctx, this, fn, t);
     }
     return kind == GuestBranchKind::DirectCall || kind == GuestBranchKind::IndirectCall;
 }

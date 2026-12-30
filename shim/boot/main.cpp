@@ -622,6 +622,8 @@ static int boot(const dfs::Launch &args) {
     }
 #ifdef DFS_STANDALONE
     standalone_bind(*elf);
+#else
+    game_set_body_runner(shim_run_recompiled_body);
 #endif
     auto game = GetGameAPI(shim_imports());
     if (!game) {

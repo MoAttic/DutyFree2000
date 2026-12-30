@@ -35,6 +35,9 @@ struct GuestCore {
     game_native_fn run = nullptr;
     game_native_fn resume = nullptr;
 };
+/** Runs the recompiled function at the program counter, past any native handler promoted there.
+ *  The body runner of a program built from generated sources. Stops the run when none is there. */
+void shim_run_recompiled_body(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime);
 /** Names the interpreter. A program without one runs, but its state cannot be saved. */
 void k_set_core(const GuestCore &core);
 /** Makes the entry thread of the program, which runs at the first field. */
