@@ -31,7 +31,7 @@ constexpr uint32_t kWord = sizeof(uint32_t);
 /** The file counts the times of its keys in parts of a second. */
 constexpr double kKeyUnitsPerSecond = 60;
 constexpr uint32_t kMaxKeys = 65536, kMaxTracks = 1024;
-constexpr size_t kMoveWords = 3, kTurnWords = 4;
+constexpr size_t kMoveWords = kPlaceNumbers, kTurnWords = kTurnNumbers;
 constexpr const char *kKind = "animation";
 /** Quaternions whose cosine is above this are mixed in a line. */
 constexpr double kNear = 0.9995;
@@ -503,6 +503,16 @@ std::vector<uint8_t> close_animation(std::span<const uint8_t> open, size_t most)
         throw std::runtime_error("The changed animation has " + std::to_string(out.size()) +
                                  " bytes and the one of the disc " + std::to_string(most) +
                                  ". Use fewer keys");
+    }
+    return out;
+}
+
+std::vector<FirstKey> first_keys(std::span<const uint8_t> disc) {
+    std::vector<FirstKey> out;
+    for (const Track &track : layout_of(disc).tracks) {
+        // The first sample of a track is whole, whatever the later ones hold.
+        out.push_back({ob_record<std::array<float, kMoveWords>>(disc, track.place.at.front()),
+                       ob_record<std::array<float, kTurnWords>>(disc, track.turn.at.front())});
     }
     return out;
 }
