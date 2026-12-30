@@ -34,6 +34,7 @@ env:
 
 jobs:
   tag:
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 5
@@ -120,7 +121,7 @@ jobs:
 
   release:
     needs: [tag, ci]
-    if: needs.tag.outputs.should_release == 'true'
+    if: github.server_url == 'https://github.com' && needs.tag.outputs.should_release == 'true'
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 30

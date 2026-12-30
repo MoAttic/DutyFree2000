@@ -24,6 +24,7 @@ permissions:
 
 jobs:
   format:
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 5
@@ -39,6 +40,7 @@ jobs:
         run: ci/format.sh
 
   test:
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 30
@@ -83,6 +85,7 @@ jobs:
           fi
 
   guard:
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 15
@@ -98,6 +101,7 @@ jobs:
         run: ci/ci.sh guard
 
   installers:
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 30
@@ -212,6 +216,7 @@ jobs:
 
   installers-verify:
     needs: installers
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     container: debian:trixie
     timeout-minutes: 20
