@@ -68,7 +68,7 @@ int list_folder(const fs::path &path, MoTechFsNameFn visit, void *user) {
         return MOTECH_ERR_IO;
     }
     for (const auto &name : names) {
-        if (const int status = visit(user, motech_path(name).c_str()); status != MOTECH_OK) {
+        if (const int status = visit(user, portable_path(name).c_str()); status != MOTECH_OK) {
             return status;
         }
     }
@@ -123,7 +123,7 @@ int table_remove_all(void *self, const char *path) {
 }
 } // namespace
 
-std::string motech_path(const fs::path &path) {
+std::string portable_path(const fs::path &path) {
     const auto text = path.generic_u8string();
     return {text.begin(), text.end()};
 }

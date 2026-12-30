@@ -33,7 +33,7 @@ Vfs::Vfs() : vfs_(motech_vfs_create(), motech_vfs_destroy) {
 }
 
 bool Vfs::add(const std::string &name, const fs::path &dir) {
-    return motech_vfs_add_layer(vfs_.get(), name.c_str(), sys::motech_path(dir).c_str()) ==
+    return motech_vfs_add_layer(vfs_.get(), name.c_str(), sys::portable_path(dir).c_str()) ==
            MOTECH_OK;
 }
 
@@ -68,7 +68,7 @@ std::vector<std::string> Vfs::list() const {
 std::vector<std::string> Vfs::mod_folders(const fs::path &parent) const {
     const MoTechFs &table = *files_.table();
     std::vector<std::string> names;
-    const std::string folder = sys::motech_path(parent);
+    const std::string folder = sys::portable_path(parent);
     const int status = table.list(table.self, folder.c_str(), collect_name, &names);
     if (status == MOTECH_ERR_NOT_FOUND) {
         return {};
@@ -78,7 +78,7 @@ std::vector<std::string> Vfs::mod_folders(const fs::path &parent) const {
     }
     std::erase_if(names, [&](const std::string &name) {
         return !motech_pack_name_valid(name.c_str()) ||
-               table.kind(table.self, sys::motech_path(parent / name).c_str()) != MOTECH_FS_DIR;
+               table.kind(table.self, sys::portable_path(parent / name).c_str()) != MOTECH_FS_DIR;
     });
     std::sort(names.begin(), names.end());
     return names;
@@ -88,7 +88,7 @@ std::optional<std::string> Vfs::read_json(const fs::path &file, size_t max) cons
     const MoTechFs &table = *files_.table();
     void *data = nullptr;
     size_t size = 0;
-    if (table.read(table.self, sys::motech_path(file).c_str(), max, &data, &size) != MOTECH_OK) {
+    if (table.read(table.self, sys::portable_path(file).c_str(), max, &data, &size) != MOTECH_OK) {
         return {};
     }
     const std::unique_ptr<void, decltype(&std::free)> owned(data, std::free);
@@ -99,7 +99,7 @@ std::optional<std::string> Vfs::read_json(const fs::path &file, size_t max) cons
 }
 
 bool Vfs::contained(const fs::path &dir, std::string_view path) const {
-    return motech_fs_contained(files_.table(), sys::motech_path(dir).c_str(),
+    return motech_fs_contained(files_.table(), sys::portable_path(dir).c_str(),
                                std::string(path).c_str());
 }
 } // namespace dfs

@@ -39,7 +39,7 @@ extern "C" {
 
 namespace dfs::sys {
 /** Turns a host path into the UTF-8 text with forward slashes that MoTech takes. */
-std::string motech_path(const std::filesystem::path &path);
+std::string portable_path(const std::filesystem::path &path);
 
 /**
  * The MoTech file table over the host disk. A relative name resolves against the root, and an
