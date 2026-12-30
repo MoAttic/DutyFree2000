@@ -89,7 +89,7 @@ void leaves_out_one_character() {
          },
          {"rolls"}},
         {[](MadePack &p) { p.documents["data/fixture/pack.json"]["characters"][0]["order"] = -1; },
-         {"pack.json"}},
+         {"pack.json: its order is wrong"}},
     };
     for (const auto &test : cases) {
         MadePack pack;

@@ -123,14 +123,16 @@ OpenPack open_pack(const fs::path &folder, const std::string &id) {
     OpenPack out{Archive(path), {}, {}};
     const std::string envelope = "data/" + id + "/pack.json", sounds = "data/" + id + "/cues.json";
     std::string text = out.archive.read(envelope);
-    require(motech_character_pack_read(text.data(), text.size(), out.envelope.slot()), envelope);
+    MoTechPackFault fault{};
+    require(motech_character_pack_read(text.data(), text.size(), out.envelope.slot(), &fault),
+            envelope, fault);
     if (id != out.envelope->id || out.envelope->rompack != (path.extension() == ".rompack")) {
         throw std::runtime_error(envelope + ": it is the envelope of another pack");
     }
     text = out.archive.read(sounds);
     const MoTechCueSource source{text.data(), text.size(), id.c_str(), kCueKinds.data(),
                                  kCueKinds.size()};
-    MoTechPackFault fault{};
+    fault = {};
     require(motech_pack_cues_read(&source, out.cues.slot(), &fault), sounds, fault);
     return out;
 }
@@ -265,7 +267,7 @@ void read_pack(const fs::path &folder, const std::string &id, Cast &out) {
     for (size_t i = 0; i < pack.envelope->character_count; ++i) {
         const MoTechPackCharacter &entry = pack.envelope->characters[i];
         if (entry.hidden) {
-            out.faults.push_back(id + ":" + entry.id + ": its entry in pack.json is wrong");
+            out.faults.push_back(id + ":" + entry.id + ": pack.json: " + entry.fault.text);
         } else if (!entry.boss) {
             order.push_back(i);
         }
