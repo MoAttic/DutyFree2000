@@ -451,14 +451,14 @@ void join_bones(BodyMesh &mesh) {
         mesh.corners[i].bone = bones.of(i);
     }
 }
-std::array<Triple, kBodyBones> read_rest(std::span<const uint8_t> animation, float scale) {
+BodyPose read_rest(std::span<const uint8_t> animation, float scale) {
     const std::vector<FirstKey> keys = first_keys(animation);
     if (keys.size() != kBodyBones) {
         throw std::runtime_error("The skeleton of the disc has other bones than a body");
     }
     std::array<MoTechVec3, kBodyBones> place{};
     std::array<MoTechQuat, kBodyBones> turn{};
-    std::array<Triple, kBodyBones> out{};
+    BodyPose out{};
     for (size_t bone = 0; bone < kBodyBones; ++bone) {
         const auto &[at, spin] = keys[bone];
         const MoTechVec3 step = motech_vec3_scale(motech_vec3(at[0], at[1], at[2]), scale);
@@ -471,8 +471,16 @@ std::array<Triple, kBodyBones> read_rest(std::span<const uint8_t> animation, flo
                                              motech_quat_rotate(base, step));
             turn.at(bone) = motech_quat_mul(base, turn.at(bone));
         }
-        out.at(bone) = {place.at(bone).x, place.at(bone).y, place.at(bone).z};
+        const MoTechQuat &whole = turn.at(bone);
+        out.at(bone) = {{place.at(bone).x, place.at(bone).y, place.at(bone).z},
+                        {whole.x, whole.y, whole.z, whole.w}};
     }
+    return out;
+}
+
+BodyRest places_of(const BodyPose &rest) {
+    BodyRest out;
+    std::ranges::transform(rest, out.begin(), &BonePose::place);
     return out;
 }
 } // namespace df::level

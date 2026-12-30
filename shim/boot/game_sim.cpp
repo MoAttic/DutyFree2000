@@ -4,6 +4,7 @@
 #include "boot/game_sim.h"
 #include "boot/game_bodies.h"
 #include "boot/game_botplayer.h"
+#include "boot/game_cast.h"
 #include "boot/game_feet.h"
 #include "boot/game_look.h"
 #include "boot/game_match.h"
@@ -355,7 +356,7 @@ std::unique_ptr<match::Match> open_match(const Engine &engine, unsigned mode, ui
     setup.rate = k_tick_rate();
     setup.rules = std::string(game_version()) + "|ragdoll " + engine.get(kRagdollCvar) +
                   "|footik " + engine.get(kFootIkCvar) + "|corpsefade " +
-                  engine.get(kCorpseFadeCvar);
+                  engine.get(kCorpseFadeCvar) + "|cast" + cast::rules();
     if (!mc_set_slots(false, false)) {
         throw std::runtime_error("Cannot take the memory cards out");
     }

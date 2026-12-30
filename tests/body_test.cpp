@@ -288,7 +288,7 @@ void reads_rest() {
         }
         file.resize((file.size() + 15) / 16 * 16);
     }
-    const BodyRest rest = read_rest(file, 2);
+    const BodyRest rest = places_of(read_rest(file, 2));
     assert(near(rest[kHips], {0, 2, 0}) && near(rest[kWaist], {-2, 2, 0}) &&
            near(rest[kChest], {-4, 2, 0}));
     file[28] = 17;

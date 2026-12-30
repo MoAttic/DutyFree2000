@@ -222,6 +222,11 @@ struct Call {
     std::optional<std::span<const uint8_t>> hostFile(uint32_t name);
     void fileSize();
     void fileLoadTo();
+    void browseCast(bool forward);
+    void fxSelectCharLeft();
+    void fxSelectCharRight();
+    void botsetInit();
+    void drawChar();
     bool poseWhole(uint32_t object, float frames, const std::function<void()> &read);
     void specialEnd();
     void enemyAddToWeaponList();

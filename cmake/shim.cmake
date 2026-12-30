@@ -9,6 +9,7 @@ add_library(dfs_shim STATIC
   shim/boot/game_corpses.cpp
   shim/boot/game_figure.cpp shim/boot/game_anatomy.cpp shim/boot/game_feet.cpp shim/boot/game_hands.cpp
   shim/boot/game_botplayer.cpp shim/boot/game_look.cpp shim/boot/cast_files.cpp
+  shim/boot/game_cast.cpp shim/boot/cast_exit.cpp shim/boot/disc_files.cpp
   shim/boot/game_level.cpp shim/boot/game_demo.cpp shim/boot/game_menu_art.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp

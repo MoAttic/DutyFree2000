@@ -52,6 +52,18 @@ inline constexpr size_t kAxes = 3;
 /** Three numbers of a corner. */
 using Triple = std::array<float, kAxes>;
 
+/** The numbers of a turn. */
+inline constexpr size_t kQuaternionFloats = 4;
+/** Where a bone stands in the space of the character, and its turn as a quaternion x, y, z, w. */
+struct BonePose {
+    Triple place{};
+    std::array<float, kQuaternionFloats> turn{0, 0, 0, 1};
+};
+/** Every bone of a body. */
+using BodyPose = std::array<BonePose, kBodyBones>;
+/** Where the bones of a body rest. */
+using BodyRest = std::array<Triple, kBodyBones>;
+
 /** One corner of a body. */
 struct BodyCorner {
     Triple place{};  /**< In metres in the resting pose, y up, the face to +z. */
@@ -92,9 +104,12 @@ std::vector<uint8_t> write_body(const BodyMesh &mesh, std::span<const BodyTextur
  */
 void join_bones(BodyMesh &mesh);
 
-/** The places of the bones in the first pose of an animation of a body, such as the resting pose of
- *  a skeleton. The game multiplies each step from bone to bone by the scale of the character.
- * Throws std::runtime_error for a file that is none or has another count of bones. */
-std::array<Triple, kBodyBones> read_rest(std::span<const uint8_t> animation, float scale);
+/** The bones in the first pose of an animation of a body, such as the resting pose of a skeleton.
+ * The game multiplies each step from bone to bone by the scale of the character. Throws
+ * std::runtime_error for a file that is none or has another count of bones. */
+BodyPose read_rest(std::span<const uint8_t> animation, float scale);
+
+/** The places of a resting body alone. */
+BodyRest places_of(const BodyPose &rest);
 
 } // namespace df::level

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Headless boot of the recompiled program. See qcommon for launch syntax.
 #include "boot/game_bodies.h"
+#include "boot/game_cast.h"
 #include "boot/game_demo.h"
 #include "boot/game_feet.h"
 #include "boot/game_look.h"
@@ -652,6 +653,8 @@ static int boot(const dfs::Launch &args) {
         return 1;
     }
     apply_run_limits(diag);
+    dfs::cast::install(dfs::sys::preferences() / dfs::user_dir_name / dfs::kPacksFolder,
+                       ram.data());
     dfs_write_text(stderr, "boot: entry 0x%08x version %s romver %s\n", elf->entry(),
                    game_version(), cd_romver());
     return run_program(*engine, *game, ram, elf->entry());

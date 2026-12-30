@@ -263,6 +263,10 @@ dfs_adapter_test(mod_ingress dfs_options shim/iop/cd.cpp tests/fakes/fake_disk.c
 add_test(NAME mod_ingress COMMAND mod_ingress_test)
 dfs_adapter_test(cast_files dfs_shim tests/fakes/fake_disk.cpp)
 add_test(NAME cast_files COMMAND cast_files_test)
+dfs_adapter_test(game_cast dfs_shim tests/fakes/fake_disk.cpp)
+add_test(NAME game_cast COMMAND game_cast_test)
+dfs_adapter_test(cast_exit dfs_shim tests/fakes/fake_disk.cpp)
+add_test(NAME cast_exit COMMAND cast_exit_test)
 dfs_adapter_test(body df_level)
 add_test(NAME body COMMAND body_test)
 dfs_adapter_test(cast dfs_qcommon tests/fakes/fake_disk.cpp)
@@ -454,6 +458,8 @@ add_test(NAME look COMMAND look_test)
 # The files that the host brings to the guest by name.
 dfs_adapter_test(host_files dfs_shim)
 add_test(NAME host_files COMMAND host_files_test)
+dfs_adapter_test(host_cast dfs_shim)
+add_test(NAME host_cast COMMAND host_cast_test)
 
 # Two machines of a match over the simulated network, in both tiers.
 dfs_adapter_test(match dfs_shim)

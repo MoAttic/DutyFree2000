@@ -5,7 +5,6 @@
 #pragma once
 #include "level/body_fit.h"
 #include "qcommon/com_cast.h"
-#include <array>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -13,9 +12,6 @@
 
 namespace dfs::cast {
 
-/** The rows of the character table that no character of the disc has, in all three editions. */
-inline constexpr std::array<uint32_t, 13> kBlankRows = {25, 39, 59, 65, 66, 67, 68,
-                                                        73, 74, 75, 76, 77, 78};
 /** The first and the last number of a texture that no file of the disc has. */
 inline constexpr uint32_t kFirstTexture = 2480, kLastTexture = 4999;
 

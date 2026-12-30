@@ -15,7 +15,8 @@ add_library(df_level STATIC
   code/level/sound_wav.cpp code/level/texture_png.cpp
   code/level/glb.cpp code/level/kept_bytes.cpp code/level/ob_model.cpp code/level/strips.cpp
   code/level/shapes.cpp code/level/shape_open.cpp code/level/shape_close.cpp code/level/redraw.cpp
-  code/level/anim_glb.cpp code/level/body_mesh.cpp code/level/body_fit.cpp)
+  code/level/anim_glb.cpp code/level/body_mesh.cpp code/level/body_fit.cpp
+  code/level/body_pose.cpp)
 target_include_directories(df_level PUBLIC code)
 target_link_libraries(df_level PUBLIC motech_light_scene motech_pack PRIVATE df_p4ck df_host nlohmann_json::nlohmann_json)
 if(ANDROID)

@@ -4,6 +4,7 @@ extern "C" {
 #include "g_promote.h"
 }
 #include "sys/sys_clouds.h"
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -158,6 +159,42 @@ void game_look_replay(uint32_t record);
 using GameFileSource = std::function<std::optional<std::span<const uint8_t>>(std::string_view)>;
 /** Installs the files of the host, or takes them away with an empty source. */
 void game_set_file_source(GameFileSource source);
+/** The rows of the character table that no character of the disc has, in all three editions. */
+inline constexpr std::array<uint32_t, 13> kGameBlankRows = {25, 39, 59, 65, 66, 67, 68,
+                                                            73, 74, 75, 76, 77, 78};
+/** The sounds that all characters of the host share, since the sound table cannot grow. */
+inline constexpr uint32_t kGameCastSounds = 17;
+/** The most lines of death that one character has, and the most of pain that it is given. */
+inline constexpr size_t kGameCastDeaths = 6;
+/** One line of a character: a file that the host brings, how fast the sound chip plays it and how
+ *  loud, in percent. */
+struct GameCastSound {
+    std::string file;
+    uint16_t pitch = 0, volume = 0;
+};
+/** A character of the host in a blank row of the character table. */
+struct GameCastRow {
+    uint32_t row = 0;
+    std::string title;
+    std::vector<GameCastSound> pain, death;
+    std::optional<GameCastSound> select; /**< Spoken when a player confirms the character. */
+};
+/** A character of the host on Character Select, after its player confirmed it. */
+struct GameStage {
+    uint32_t row = 0, object = 0, prop = 0; /**< Its row and where the guest keeps it. */
+    float seconds = 0;                      /**< Since the player confirmed it. */
+    /** The camera, as GameRoomShot has it. Nothing is seen while seen is false. */
+    float view_projection[kGameMatrixCells] = {};
+    bool seen = false;
+};
+/** Poses a character on its stage right before the guest draws it, and names the native draw that
+ *  comes with it, zero for none. */
+using GameStageShow = std::function<uint64_t(const GameStage &)>;
+/** Installs what shows the characters of the host, or takes it away with an empty one. */
+void game_set_stage_show(GameStageShow show);
+/** Writes the characters of the host into the program that lies in ram, before it starts, and
+ *  offers them on Character Select and for the bots. Throws for a row that is not blank. */
+void game_set_cast(uint8_t *ram, std::span<const GameCastRow> rows);
 /** Installs the listener of the characters, or takes it away with an empty one. */
 void game_set_body_hooks(const GameBodyHooks &hooks);
 /** Tells whether the guest is playing a recorded demo. A replay repeats the console's simulation,

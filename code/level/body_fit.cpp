@@ -37,12 +37,6 @@ constexpr std::array kNeeded = {Needed{kChest, "spine"},
                                 Needed{kLeftFoot, "left ankle"},
                                 Needed{kRightFoot, "right ankle"}};
 
-/** Where a joint stands in the space of the character. */
-struct Stand {
-    MoTechVec3 place{};
-    MoTechQuat turn{0, 0, 0, 1};
-};
-
 /** Three numbers of a mesh as a vector of MoTech. */
 MoTechVec3 vector_of(const Triple &value) {
     return motech_vec3(value[0], value[1], value[2]);
@@ -171,6 +165,19 @@ struct Move {
     }
 };
 
+/** How much larger a resting body is than a character. The size counts from the ankle to the neck,
+ *  which every character has. */
+float size_of(const Pairing &pairs, const std::vector<Stand> &stands, const BodyRest &rest) {
+    const auto height = [&](BodyBone bone) {
+        return stands.at(static_cast<size_t>(pairs.joint.at(bone))).place.y;
+    };
+    const float tall = height(kHead) - height(kLeftFoot);
+    if (!(tall > 0)) {
+        throw std::runtime_error("its neck is not above its ankle");
+    }
+    return (rest.at(kHead)[1] - rest.at(kLeftFoot)[1]) / tall;
+}
+
 /** The move of every bone. */
 std::array<Move, kBodyBones> moves_of(const Pairing &pairs, const std::vector<Stand> &stands,
                                       const BodyRest &rest) {
@@ -178,12 +185,7 @@ std::array<Move, kBodyBones> moves_of(const Pairing &pairs, const std::vector<St
         return stands.at(static_cast<size_t>(pairs.joint.at(static_cast<size_t>(bone)))).place;
     };
     const auto target = [&](int bone) { return vector_of(rest.at(static_cast<size_t>(bone))); };
-    // The size of a body counts from the ankle to the neck, which every character has.
-    const float tall = source(kHead).y - source(kLeftFoot).y;
-    if (!(tall > 0)) {
-        throw std::runtime_error("its neck is not above its ankle");
-    }
-    const float size = (target(kHead).y - target(kLeftFoot).y) / tall;
+    const float size = size_of(pairs, stands, rest);
     std::array<Move, kBodyBones> out{};
     for (int bone = 0; bone < kBodyBones; ++bone) {
         Move &move = out.at(static_cast<size_t>(bone));
@@ -229,6 +231,17 @@ MoTechVec3 to_bone(const float (&m)[MOTECH_MODEL_MATRIX_FLOATS], MoTechVec3 v, f
     return motech_vec3(row(0), row(1), row(2));
 }
 } // namespace
+
+BodyMatch match_body(const MoTechRig &rig, const MoTechDoll &doll, const BodyRest &rest) {
+    BodyMatch out;
+    out.stands = stand(rig);
+    const Pairing pairs = pair_up(rig, doll, out.stands);
+    const std::array<Move, kBodyBones> moves = moves_of(pairs, out.stands, rest);
+    out.joint = pairs.joint;
+    std::ranges::transform(moves, out.turn.begin(), &Move::turn);
+    out.size = size_of(pairs, out.stands, rest);
+    return out;
+}
 
 BodyMesh fit_body(const MoTechRig &rig, const MoTechDoll &doll, const MoTechModel &model,
                   const BodyRest &rest) {
