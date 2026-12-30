@@ -26,10 +26,6 @@ constexpr int kWidth = 1280, kHeight = 720;
 constexpr int kWaitMs = 100;
 /** The wait between two pictures of a moving screen, in milliseconds. */
 constexpr int kFrameMs = 16;
-/** The longest wait for the sweep sound to end after the screen has gone, in milliseconds. */
-constexpr uint64_t kDrainMs = 2000;
-/** The time the sound device takes to play what it has taken from the stream, in milliseconds. */
-constexpr int kTailMs = 100;
 /** The nanoseconds of a second. */
 constexpr double kSecondNs = 1e9;
 /** The most bytes of a sound of the disc. */
@@ -140,11 +136,15 @@ class Screen {
     Screen(const Screen &) = delete;
     Screen &operator=(const Screen &) = delete;
     ~Screen() {
-        SDL_DestroyAudioStream(audio_);
         SDL_DestroyTexture(texture_);
         SDL_DestroyRenderer(renderer_);
         SDL_DestroyWindow(window_);
-        SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD);
+        // A dismissed screen leaves its sweep playing over the game. SDL_Quit closes the stream.
+        if (model_.phase != MOTECH_EXTRACT_DISMISSED) {
+            SDL_DestroyAudioStream(audio_);
+            SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        }
     }
 
     /** Finds the fonts, waits the pause and adds the disc to the list. False when closed. */
@@ -172,8 +172,7 @@ class Screen {
         return step();
     }
 
-    /** Shows the end, waits for a press and hides the window at once while the sweep plays. False
-     *  when closed. */
+    /** Shows the end and waits for a press. False when closed. */
     bool finish(const installer::Extracted &made, double seconds) {
         const MoTechExtractSummary summary{made.assets, made.bytes, seconds};
         must(motech_extract_screen_complete(&model_, &summary));
@@ -189,8 +188,6 @@ class Screen {
             }
             SDL_Delay(kFrameMs);
         }
-        SDL_HideWindow(window_);
-        drain();
         return true;
     }
 
@@ -218,18 +215,6 @@ class Screen {
         if (!audio_) {
             dfs_write_text(stderr, "DutyFree2000: no sound device for the screen: %s\n",
                            SDL_GetError());
-        }
-    }
-
-    /** Waits until the sweep has been heard. */
-    void drain() {
-        const uint64_t end = SDL_GetTicks() + kDrainMs;
-        while (audio_ && SDL_GetAudioStreamQueued(audio_) > 0 && SDL_GetTicks() < end) {
-            SDL_PumpEvents();
-            SDL_Delay(kFrameMs);
-        }
-        if (audio_) {
-            SDL_Delay(kTailMs);
         }
     }
 
