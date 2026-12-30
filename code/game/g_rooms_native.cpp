@@ -29,8 +29,8 @@ constexpr uint32_t kWeaponRoom = 201;
  *  its parts, which lie before it (Prop, ObInst and ObModel of the decompilation). */
 constexpr uint32_t kPropObject = 32;
 /** The bytes of a part, and where it keeps the geometry of its opaque and its translucent pass. */
-constexpr uint32_t kPartBytes = 80;
-constexpr std::array<uint32_t, 2> kPartGeometry{8, 12};
+constexpr uint32_t kPartBytes = 80, kOpaqueOffset = 8, kTranslucentOffset = 12;
+constexpr std::array<uint32_t, 2> kPartGeometry{kOpaqueOffset, kTranslucentOffset};
 /** The most parts of a room. The level export refuses a room of more. */
 constexpr uint32_t kMaxRoomParts = 1024;
 /** The players with a view of their own. */

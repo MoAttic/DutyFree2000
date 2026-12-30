@@ -148,29 +148,36 @@ float area_of(const MoTechVec3 &a, const MoTechVec3 &b, const MoTechVec3 &c) {
     return std::hypot(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x) / 2.0f;
 }
 
+/** One triangle of a surface whose lightmap is read. */
+struct BakedTriangle {
+    const LightLevel &level;
+    const MoTechLightSurface &surface;
+    uint32_t first; /**< Where its indices start. */
+
+    const MoTechLightVertex &corner(uint32_t c) const {
+        return surface.vertices[surface.indices[first + c]];
+    }
+};
+
 /** Adds the lightmap at one place of a triangle, given by its shares of the corners, to those. */
-void add_place(const LightLevel &level, const MoTechLightSurface &surface, uint32_t triangle,
-               const std::array<float, kCorners> &shares, float area, BakedCorners &corners) {
+void add_place(const BakedTriangle &triangle, const std::array<float, kCorners> &shares, float area,
+               BakedCorners &corners) {
     float uv[2] = {};
     for (uint32_t c = 0; c < kCorners; ++c) {
-        const MoTechLightVertex &vertex = surface.vertices[surface.indices[triangle + c]];
-        uv[0] += vertex.uv2[0] * shares[c];
-        uv[1] += vertex.uv2[1] * shares[c];
+        uv[0] += triangle.corner(c).uv2[0] * shares[c];
+        uv[1] += triangle.corner(c).uv2[1] * shares[c];
     }
-    const auto light = sample_lightmap(level, surface.room, surface.surface, uv);
+    const MoTechLightSurface &surface = triangle.surface;
+    const auto light = sample_lightmap(triangle.level, surface.room, surface.surface, uv);
     for (uint32_t c = 0; light && c < kCorners; ++c) {
-        const MoTechLightVertex &vertex = surface.vertices[surface.indices[triangle + c]];
-        corners[corner_key(vertex)].add(*light, shares[c] * area);
+        corners[corner_key(triangle.corner(c))].add(*light, shares[c] * area);
     }
 }
 
 /** Adds the lightmap over one triangle to its corners. */
-void add_baked(const LightLevel &level, const MoTechLightSurface &surface, uint32_t triangle,
-               BakedCorners &corners) {
-    const auto corner = [&](uint32_t c) -> const MoTechVec3 & {
-        return surface.vertices[surface.indices[triangle + c]].position;
-    };
-    const float area = area_of(corner(0), corner(1), corner(2));
+void add_baked(const BakedTriangle &triangle, BakedCorners &corners) {
+    const float area = area_of(triangle.corner(0).position, triangle.corner(1).position,
+                               triangle.corner(2).position);
     constexpr auto kSides = static_cast<float>(kCuts), kThird = 1.0f / static_cast<float>(kCorners);
     for (uint32_t row = 0; row < kCuts; ++row) {
         // Every row holds small triangles that point up and, one fewer, those between them.
@@ -178,7 +185,7 @@ void add_baked(const LightLevel &level, const MoTechLightSurface &surface, uint3
             const float inset = small % 2 == 0 ? kThird : 2.0f * kThird;
             const float b = (static_cast<float>(small / 2) + inset) / kSides;
             const float c = (static_cast<float>(row) + inset) / kSides;
-            add_place(level, surface, triangle, {1.0f - b - c, b, c}, area, corners);
+            add_place(triangle, {1.0f - b - c, b, c}, area, corners);
         }
     }
 }
@@ -191,7 +198,7 @@ BakedCorners baked_corners(const LightLevel &level) {
             continue;
         }
         for (uint32_t i = 0; i + kCorners <= surface.index_count; i += kCorners) {
-            add_baked(level, surface, i, corners);
+            add_baked({level, surface, i}, corners);
         }
     }
     return corners;
