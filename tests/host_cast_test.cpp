@@ -131,9 +131,14 @@ std::string name_of(uint32_t row, uint32_t language) {
     return text_at(at<uint32_t>(table + uint32_t{4} * at<uint16_t>(entry)));
 }
 
+/** The guest writes a drawing list over this memory in every frame. */
+constexpr uint32_t kListStart = 0x100000, kListEnd = 0x1ea600;
+
 void fills_rows(const Edition &edition) {
     begin(edition);
     game_set_cast(g_memory.data(), two_rows());
+    CHECK(std::all_of(g_memory.begin() + kListStart, g_memory.begin() + kListEnd,
+                      [](uint8_t byte) { return byte == 0; }));
     for (uint32_t language = 0; language < 5; ++language) {
         CHECK(name_of(25, language) == "The First" && name_of(78, language) == "The Second");
     }

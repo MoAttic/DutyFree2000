@@ -32,10 +32,12 @@ constexpr std::array kEditions = {
     CastSymbols{"eu", 0x00365470, 44, 0x00359450, 0x00333558, 0x00353378, 0x00353a48, 0x0031e500,
                 0x002f2f98, 0x01fbf5c8, 0x003ca158, 0x003ca130}};
 
-/** The room for names below the first byte of the program, which the guest never touches. */
-constexpr uint32_t kRoomStart = 0x00100000, kRoomEnd = 0x00200000;
-/** The rows of the character table, and the row of the prop that Character Select shows. */
-constexpr uint32_t kRows = 80, kSelectProps = 80;
+/** The room for names, right below the first byte of the program. The guest builds one of its two
+ *  drawing lists from 0x100000 on, and the other one has room for 240000 words (dmalists of
+ * boss.c), so no list gets past 0x1ea600. */
+constexpr uint32_t kRoomStart = 0x001f0000, kRoomEnd = 0x00200000;
+/** From the prop of a row in a match to the one that Character Select shows. */
+constexpr uint32_t kSelectProps = 80;
 constexpr uint32_t kPropBytes = 28, kPropSkeletonOffset = 16;
 constexpr uint32_t kUnlockBytes = 16, kUnlockOpen = 1;
 constexpr uint32_t kNamesBytes = 4, kGenderOffset = 12;
