@@ -64,7 +64,14 @@ void leaves_out_one_character() {
         {[&](MadePack &p) { p.documents.erase(folder + "rig.json"); },
          {"fixture:scout", "rig.json"}},
         {[&](MadePack &p) { p.documents.erase(folder + "ragdoll.json"); }, {"ragdoll.json"}},
-        {[&](MadePack &p) { p.documents[folder + "clips.json"]["joints"] = 3; }, {"clips.json"}},
+        {[&](MadePack &p) { p.documents[folder + "clips.json"]["joints"] = 3; },
+         {"clips.json: 3 joints where the rig has 2"}},
+        {[&](MadePack &p) { p.documents[folder + "rig.json"]["tags"][1]["tag"] = "tag_weapon"; },
+         {"rig.json: tag_weapon stands twice"}},
+        {[&](MadePack &p) {
+             p.documents[folder + "ragdoll.json"]["joints"][1]["anatomy"] = "wing";
+         },
+         {"ragdoll.json: wing is no anatomy of bone top"}},
         {[&](MadePack &p) { p.files.erase(folder + "clips.bin"); }, {"clips.bin"}},
         {[](MadePack &p) { p.files["models/fixture/scout.glb"] = "none"; }, {"scout.glb"}},
         {[](MadePack &p) {

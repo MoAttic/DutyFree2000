@@ -49,6 +49,15 @@ void require(int status, const std::string &file) {
     }
 }
 
+/** Throws with the name of a file and the reason that its reader gave, or the word of its status.
+ */
+void require(int status, const std::string &file, const MoTechPackFault &fault) {
+    if (status != MOTECH_OK && fault.text[0] != 0) {
+        throw std::runtime_error(file + ": " + fault.text);
+    }
+    require(status, file);
+}
+
 /** Copies a range of the archive bytes. MoTech asks for no byte past them. */
 int copy_range(void *self, uint64_t at, void *out, size_t size) {
     std::memcpy(out, static_cast<const std::string *>(self)->data() + at, size);
@@ -175,10 +184,12 @@ class MemberReader {
     void read_body() {
         const std::string rig = document("rig.json");
         const std::string text = pack_.archive.read(rig);
-        require(motech_rig_read(text.data(), text.size(), out_.rig.slot()), rig);
+        MoTechPackFault fault{};
+        require(motech_rig_read(text.data(), text.size(), out_.rig.slot(), &fault), rig, fault);
         const std::string doll = document("ragdoll.json");
         const std::string bones = pack_.archive.read(doll);
-        require(motech_doll_read(bones.data(), bones.size(), &*out_.rig, &out_.doll), doll);
+        require(motech_doll_read(bones.data(), bones.size(), &*out_.rig, &out_.doll, &fault), doll,
+                fault);
         read_model(entry_.model, out_.model);
         if (out_.model->bone_count != out_.rig->joint_count) {
             throw std::runtime_error(std::string(entry_.model) +
@@ -194,7 +205,8 @@ class MemberReader {
         require(motech_clips_tracks(text.data(), text.size(), tracks.data(), tracks.size()), path);
         const std::string keys = pack_.archive.read(tracks.data());
         const MoTechClipFiles files{text.data(), text.size(), keys.data(), keys.size()};
-        require(motech_clips_read(&files, &*out_.rig, out_.clips.slot()), path);
+        MoTechPackFault fault{};
+        require(motech_clips_read(&files, &*out_.rig, out_.clips.slot(), &fault), path, fault);
     }
 
     /** Lists the sounds of every cue that the character has. */
