@@ -22,9 +22,12 @@ constexpr uint32_t kCaptures = 3;
 constexpr uint64_t kLastField = kCaptures + 1;
 /** A run that is still alive here missed its end. */
 constexpr int kMostFields = 12;
-// The GS registers that turn on the first display circuit, and the display of the game.
-constexpr uint32_t kPmode = 0x0000, kSmode2 = 0x0020, kDispfb1 = 0x0070, kDisplay1 = 0x0080;
-constexpr uint64_t kGameDisplay = 0x001bf9ff018322a4ull, kGameDispfb = 0x11460;
+// The GS registers that turn on the first display circuit.
+constexpr uint32_t kPmode = 0x0000, kDispfb1 = 0x0070, kDisplay1 = 0x0080;
+// A small display keeps the PNG files of the run cheap. The registers hold each size less one.
+constexpr int kWidth = 64, kHeight = 32;
+constexpr uint64_t kDisplay = uint64_t{kWidth - 1} << 32 | uint64_t{kHeight - 1} << 44;
+constexpr uint64_t kDispfb = 0x11460;
 
 dfs::test::FakeGpu g_gpu;
 uint64_t g_fields_past_the_picture; // the fields that went on after their picture was taken
@@ -89,15 +92,16 @@ int main() {
     diag.capture_every = 1;
     diag.capture_max = kCaptures;
     dfs::test::fake_disk().make_folders("/captures");
-    g_gpu.answer(std::vector<uint32_t>(size_t{640} * 448, 0xFF000000u));
+    g_gpu.answer(std::vector<uint32_t>(size_t{kWidth} * kHeight, 0xFF000000u));
     sys::install_presenter(&g_screen);
     sys::set_gpu_wait_hook(serve_device);
+    // With the guest named as the core the kernel stands flat, so each field goes back to the host.
+    k_set_core({wait_forever, wait_forever});
     k_init();
     gs_init();
     gs_priv_write(kPmode, 1);
-    gs_priv_write(kSmode2, 3);
-    gs_priv_write(kDispfb1, kGameDispfb);
-    gs_priv_write(kDisplay1, kGameDisplay);
+    gs_priv_write(kDispfb1, kDispfb);
+    gs_priv_write(kDisplay1, kDisplay);
     k_tick_hook = count_field;
     R5900Context entry{};
     k_start(&entry, wait_forever);

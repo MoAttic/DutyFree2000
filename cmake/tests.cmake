@@ -373,10 +373,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(frame_timing_test PRIVATE
     -Wl,--wrap=_ZN3dfs3sys12write_atomicERKNSt10filesystem7__cxx114pathESt17basic_string_viewIcSt11char_traitsIcEE)
   add_test(NAME frame_timing COMMAND frame_timing_test)
-  dfs_adapter_test(capture_exit dfs_shim tests/fakes/fake_disk.cpp)
-  # The process exit is faked, so the test sees the field that ended the run.
-  target_link_options(capture_exit_test PRIVATE -Wl,--wrap=_Exit)
-  add_test(NAME capture_exit COMMAND capture_exit_test)
 endif()
 # The processor time of the threads by their role.
 add_executable(threads_test tests/threads_test.cpp)
@@ -537,6 +533,13 @@ if(TARGET dfs_standalone)
       add_test(NAME ${name} COMMAND ${name}_test)
     endif()
   endforeach()
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # The function table of the program is in dfs_standalone, which only the kernel in dfs_shim asks for.
+    dfs_adapter_test(capture_exit "$<LINK_GROUP:RESCAN,dfs_standalone,dfs_shim>" tests/fakes/fake_disk.cpp)
+    # The process exit is faked, so the test sees the field that ended the run.
+    target_link_options(capture_exit_test PRIVATE -Wl,--wrap=_Exit)
+    add_test(NAME capture_exit COMMAND capture_exit_test)
+  endif()
   # The saved bytes, the replay and the heap of ragdolls each run as a unit test of their own, so
   # each fits the CPU budget.
   foreach(index RANGE 2)
