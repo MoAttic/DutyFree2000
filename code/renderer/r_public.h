@@ -131,8 +131,9 @@ uint64_t captured();
 /** Opens the presenter of a headless run and the hook that serves the device while the raster
  *  thread waits for a read. Call before the first guest field. */
 void open_headless();
-/** Takes a finished guest frame at a vsync for capture and for the window. */
-void submit(uint64_t vsync, Frame frame);
+/** Takes a finished guest frame at a vsync for capture and for the window. True when this frame
+ *  was the last capture the run asked for. It is not shown, and the caller ends the run. */
+bool submit(uint64_t vsync, Frame frame);
 
 /** The function the options menu runs when it closes to hand control back to its parent. */
 using ReturnToParent = std::function<void()>;

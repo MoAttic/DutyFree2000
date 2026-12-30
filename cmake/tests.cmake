@@ -373,6 +373,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(frame_timing_test PRIVATE
     -Wl,--wrap=_ZN3dfs3sys12write_atomicERKNSt10filesystem7__cxx114pathESt17basic_string_viewIcSt11char_traitsIcEE)
   add_test(NAME frame_timing COMMAND frame_timing_test)
+  dfs_adapter_test(capture_exit dfs_shim tests/fakes/fake_disk.cpp)
+  # The process exit is faked, so the test sees the field that ended the run.
+  target_link_options(capture_exit_test PRIVATE -Wl,--wrap=_Exit)
+  add_test(NAME capture_exit COMMAND capture_exit_test)
 endif()
 # The processor time of the threads by their role.
 add_executable(threads_test tests/threads_test.cpp)

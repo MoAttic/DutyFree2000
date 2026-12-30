@@ -172,7 +172,8 @@ void a_frame_that_names_nothing_is_not_shown() {
     assert(rig.screen.presents == 0);
 }
 
-/** The count of saved frames lasts as long as the process, so one method alone submits. */
+/** The count of saved frames lasts as long as the process, so one method alone submits. The field
+ *  of the last capture reports the end of the run and is not shown. */
 void every_second_field_is_saved_until_the_maximum() {
     const Rig rig;
     auto &diag = sys::fake_diagnostics();
@@ -180,9 +181,11 @@ void every_second_field_is_saved_until_the_maximum() {
     diag.capture_dir = kCaptures.string();
     diag.capture_every = 2;
     diag.capture_max = 2;
+    std::vector<bool> ended;
     for (uint64_t vsync : {1, 2, 3, 4, 6})
-        renderer::submit(vsync, frame());
-    assert(rig.screen.presents == 5 && test::fake_disk().files.size() == 2);
+        ended.push_back(renderer::submit(vsync, frame()));
+    assert((ended == std::vector<bool>{false, false, false, true, false}));
+    assert(rig.screen.presents == 4 && test::fake_disk().files.size() == 2);
     assert(test::fake_disk().has(rig.file("frame_000002.png")));
     assert(test::fake_disk().has(rig.file("frame_000004.png")));
 }

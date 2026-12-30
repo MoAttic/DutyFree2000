@@ -17,6 +17,7 @@ Play use cases that span several parts of the program. They are checked by hand 
 - A run without a window and a run in a window save the same picture.
 - With the automatic Render Scale, a window twice the size of the frame saves a picture of that size.
 - With `diag_capture_every` set, a run saves the first field it shows in each interval, even on a slow host.
+- A capture run exits 0 as soon as it wrote frame number `diag_capture_max`, without a timeout or a signal.
 - In a window, a key press reaches the pad of the guest.
 
 ## Ragdolls

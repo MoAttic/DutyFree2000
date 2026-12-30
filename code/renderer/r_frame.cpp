@@ -220,9 +220,9 @@ void open_headless() {
     (void)headless_presenter();
 }
 
-void submit(uint64_t vsync, Frame frame) {
+bool submit(uint64_t vsync, Frame frame) {
     if (!frame.valid()) {
-        return;
+        return false;
     }
     const auto &diag = dfs::sys::diagnostics();
     static uint32_t saved;
@@ -238,17 +238,20 @@ void submit(uint64_t vsync, Frame frame) {
                                               (unsigned long long)vsync) == MOTECH_OK;
         const auto path = std::filesystem::path(dir) / (named ? name : "");
         if (named && capture(path.string().c_str(), frame)) {
-            ++saved;
+            if (++saved == diag.capture_max) {
+                return true;
+            }
         } else {
             dfs_write_text(stderr, "Cannot capture %s\n", path.string().c_str());
         }
     }
     if (diag.headless) {
         (void)headless_presenter().present(frame.display, sys::Presentation{}, nullptr);
-        return;
+        return false;
     }
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     present(frame);
 #endif
+    return false;
 }
 } // namespace dfs::renderer

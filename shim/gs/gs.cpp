@@ -1031,21 +1031,23 @@ void gs_priv_write(uint32_t off, uint64_t v) {
 
 /** Guest thread: raises the vsync event and, on a display field, hands the finished frame to the
  *  host and queues the readout of this field. */
-void gs_tick(bool display) {
+bool gs_tick(bool display) {
     gs_csr.fetch_or(kCsrVsyncBit);
     if (!(g_guest.imr & kImrVsyncMask)) {
         k_intc_raise(0);
     }
     if (!display) {
-        return;
+        return false;
     }
     // The frame the raster thread finished since the last field goes to the host, then this
     // field's readout is queued behind its packets.
     ++g_field;
-    dfs::gs::take_frame([](const dfs::sys::GpuDisplay &shown, int w, int h) {
-        dfs::renderer::submit(k_vblank_count(), {shown, {w, h}});
+    bool captured_last = false;
+    dfs::gs::take_frame([&captured_last](const dfs::sys::GpuDisplay &shown, int w, int h) {
+        captured_last = dfs::renderer::submit(k_vblank_count(), {shown, {w, h}});
     });
     dfs::gs::push_present(g_field);
+    return captured_last;
 }
 
 namespace {

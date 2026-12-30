@@ -320,6 +320,20 @@ bool drain_pending_dmac() {
     return ran;
 }
 
+/** Ends a run that reached its field limit or wrote its last capture. Reports, closes the sinks and
+ *  exits at once, so no further field runs. */
+[[noreturn]] void end_run() {
+    report_frames();
+    gs_stats(stderr);
+    audio_shutdown();
+    bool closed = true;
+#if MOTECH_PROFILE
+    closed = dfs::sys::close_profile();
+#endif
+    const bool flushed = std::fflush(nullptr) == 0;
+    std::_Exit(closed && flushed ? 0 : 1);
+}
+
 /** Books the host time of one field and ends the run when the frame limit is reached. */
 void record_field_stats(uint64_t host_start, uint64_t audio_start) {
     auto &telemetry = dfs::sys::telemetry_counters();
@@ -333,14 +347,7 @@ void record_field_stats(uint64_t host_start, uint64_t audio_start) {
     // A frame statistics limit above one ends the run after that many fields, for the frame
     // timing test.
     if (g_frame_stats_limit > 1 && g_vblanks == g_frame_stats_limit) {
-        report_frames();
-        gs_stats(stderr);
-        bool closed = true;
-#if MOTECH_PROFILE
-        closed = dfs::sys::close_profile();
-#endif
-        const bool flushed = std::fflush(stderr) == 0;
-        std::_Exit(closed && flushed ? 0 : 1);
+        end_run();
     }
 }
 
@@ -349,8 +356,11 @@ void record_field_stats(uint64_t host_start, uint64_t audio_start) {
 uint64_t start_tick(bool shown) {
     ++g_vblanks;
     MOTECH_PROFILE_BEGIN(show_zone, "Field Show", MOTECH_PROFILE_TAG_RENDER, MOTECH_PROFILE_CPU);
-    gs_tick(shown && !g_silent);
+    const bool captured_last = gs_tick(shown && !g_silent);
     MOTECH_PROFILE_END(show_zone);
+    if (captured_last) {
+        end_run();
+    }
     if (k_tick_hook) {
         k_tick_hook();
     }

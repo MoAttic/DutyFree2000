@@ -10,7 +10,7 @@ struct Diagnostics {
     uint32_t telemetry_fields = 0; /**< Fields to run before the telemetry report ends the run. */
     std::string capture_dir;       /**< Frame capture folder, empty for none. */
     uint32_t capture_every = 0;    /**< Fields between captures. */
-    uint32_t capture_max = 0;      /**< Captures before the run stops capturing. */
+    uint32_t capture_max = 0;      /**< Captures before the run ends. */
     std::string gs_log, call_trace, audio_dump; /**< Log sinks, empty for none. */
     bool gs_display_log = false, cd_log = false, rpc_log = false, sound_log = false,
          pad_debug = false, audio_stats = false;
