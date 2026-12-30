@@ -411,14 +411,17 @@ void pass_cpu([[maybe_unused]] Thread *from, Thread *to) {
 }
 
 /** Waits until the host side asks for the next field. False when a stepped field should wait for
- *  a moment without host frames, which a saved state needs. A field that waited long enough
- *  starts anyway, and a save then says that the state is not flat. */
+ *  a moment without host frames, which a saved state needs. Such a moment can come only in a program
+ *  with an interpreter and while a thread can run. When every thread waits, only the field wakes
+ *  one, so it starts at once. A field that waited long enough starts anyway, and a save then says
+ *  that the state is not flat. */
 bool await_grant() {
     if (!g_hosted) {
         return true;
     }
     if (!g_granted) {
-        if (!g_realtime && !k_flat() && ++g_flat_tries < kFlatTries) {
+        const bool can_flatten = !g_realtime && g_core.resume && best_ready(true);
+        if (can_flatten && !k_flat() && ++g_flat_tries < kFlatTries) {
             return false;
         }
         pass_cpu(g_cur, &g_host);

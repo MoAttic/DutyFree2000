@@ -2,12 +2,16 @@
 #include "dfs_check.h"
 #include "ee/guest.h"
 #include "fakes/fake_diagnostics.h"
+#include "fakes/guest_program.h"
 #include "g_r5900_interp.h"
+#include "gs/gs_state.h"
+#include "iop/pad.h"
 #include "shim.h"
 #include <algorithm>
 #include <bit>
 #include <cassert>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 using U = uint32_t;
@@ -111,9 +115,48 @@ static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
     g_rt = nullptr;
 }
 
-int main() {
+/** Ends the program, which never returns by itself. */
+struct Finished {};
+
+/** A program built from generated sources names no interpreter core, so no moment of it is flat.
+ *  When both its threads wait for the vertical blank, the field still starts and wakes them, as it
+ *  does in the standalone build, and the run reports no deadlock. */
+static void test_field_without_core(uint8_t *ram) {
+    auto &diag = dfs::sys::fake_diagnostics();
+    diag.realtime = false;
+    diag.headless = true;
+    diag.native_promote = false;
+    dfs::test::load_program(ram, true);
+    k_set_core({});
+    shim_set_limit(UINT64_MAX);
+    k_init();
+    gs_init();
+    pad_init("");
+    auto game = GetGameAPI(shim_imports());
+    assert(game);
+    try {
+        (void)game->boot(ram, dfs::test::kBase, [] {
+            for (int field = 0; field < 3; ++field) {
+                k_run_field();
+            }
+            assert(dfs::test::get(dfs::test::kWakes) > 0);
+            throw Finished{};
+        });
+        assert(false && "the program returned");
+    } catch (const Finished &) {
+    }
+    k_shutdown();
+}
+
+/** With the argument "field" the run holds the field case alone, because the kernel keeps its thread
+ *  and semaphore numbers for the life of the process. */
+int main(int argc, char **argv) {
     test_begin();
     std::vector<uint8_t> ram(PS2_RAM_SIZE);
+    if (argc > 1 && std::string_view(argv[1]) == "field") {
+        test_field_without_core(ram.data());
+        return test_finish();
+    }
     auto imports = shim_imports();
     imports.kernel_trap = [](int n, R5900Context *c) {
         assert(n == 7);

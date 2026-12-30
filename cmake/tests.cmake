@@ -540,6 +540,8 @@ if(TARGET dfs_standalone)
     target_link_options(capture_exit_test PRIVATE -Wl,--wrap=_Exit)
     add_test(NAME capture_exit COMMAND capture_exit_test)
   endif()
+  # A field wait of a program without an interpreter core, in a process of its own.
+  add_test(NAME r5900_field_without_core COMMAND r5900_interp_test field)
   # The saved bytes, the replay and the heap of ragdolls each run as a unit test of their own, so
   # each fits the CPU budget.
   foreach(index RANGE 2)
