@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Writes the light scene of every level of an extracted disc, in the binary and the JSON form, as
 // levels/levelN.light_scene.bin and .json, and the textures of its surfaces as
-// levels/levelN.albedo.bin (level_texture.h), with the ambient light of its rooms as
-// levels/levelN.ambient.bin (level_light.h). They are built on the player's machine from the
+// levels/levelN.albedo.bin (level_texture.h), with the light painted on its vertices as
+// levels/levelN.painted_light.bin (level_light.h). They are built on the player's machine from the
 // player's disc and are never part of a release or a repository.
 #pragma once
 #include <cstdint>

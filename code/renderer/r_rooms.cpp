@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "r_rooms.h"
-#include "level/level_shade.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,9 +13,10 @@ constexpr float kByteMax = 255.0f;
 constexpr uint32_t kByteBits = 8, kTexelBytes = 4;
 constexpr uint32_t kGreenShift = 8, kBlueShift = 16;
 constexpr uint32_t kOpaqueAlpha = 0xff000000u;
-/** The brightest light of a vertex, as the GS has it. A sun over the ambient light passes 1, and
- * the device cuts the color only after the texture, so the light keeps its tint. */
+/** The brightest light of a vertex, as the GS has it. A sunlit vertex passes 1, and the device cuts
+ * the color only after the texture, so the light keeps its tint. */
 constexpr float kMaxVertexLight = 2.0f;
+constexpr const char *kUnmatched = "The lighting data of this level does not match it";
 /** The image of a mesh that no lightmap binds. */
 constexpr uint32_t kNoImage = UINT32_MAX;
 /** The guest stores Z = 32768 - 32767 * z / w for z / w from -1 to 1 (windowGfx of window.c). Over
@@ -96,9 +96,106 @@ struct Gathered {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<MoTechVec3> normals;
-    std::vector<MoTechVec3> insides;     /**< Each vertex, moved a little into a triangle of it. */
+    std::vector<Rgb> painted;            /**< The light that Authentic shows on each vertex. */
+    std::vector<Rgb> baked;              /**< What the lightmap sends around each vertex. */
+    std::vector<Rgb> peak;               /**< What it sends to the brightest place there. */
     std::map<Corners, size_t> triangles; /**< Where the indices of each triangle start. */
 };
+
+/** A place on a grid and the way its surface faces. Corners of neighbouring surfaces that share
+ * both count as one, so no edge shows between them. */
+using CornerKey = std::array<int32_t, size_t{2} * kAxes>;
+/** The steps of that grid in a world unit, and those of a normal of length one. */
+constexpr float kPlaceSteps = 64.0f, kFacingSteps = 16.0f;
+
+/** The key of a vertex. */
+CornerKey corner_key(const MoTechLightVertex &vertex) {
+    const auto step = [](float value, float steps) {
+        return static_cast<int32_t>(std::lround(value * steps));
+    };
+    const MoTechVec3 &p = vertex.position, &n = vertex.normal;
+    return {step(p.x, kPlaceSteps),  step(p.y, kPlaceSteps),  step(p.z, kPlaceSteps),
+            step(n.x, kFacingSteps), step(n.y, kFacingSteps), step(n.z, kFacingSteps)};
+}
+
+/** The light of the bake around one corner, each place of it counted by its nearness and area. */
+struct CornerLight {
+    Rgb sum{}, peak{};
+    float weight = 0;
+
+    void add(const MoTechVec3 &light, float share) {
+        const Rgb channels{light.x, light.y, light.z};
+        for (size_t c = 0; c < kRgbFloats; ++c) {
+            sum[c] += channels[c] * share;
+            peak[c] = std::max(peak[c], channels[c]);
+        }
+        weight += share;
+    }
+    Rgb mean() const {
+        return {sum[0] / weight, sum[1] / weight, sum[2] / weight};
+    }
+};
+using BakedCorners = std::map<CornerKey, CornerLight>;
+
+/** Each side of a triangle is cut into this many parts, and the lightmap is read in the middle of
+ *  every small triangle. A single texel at a corner often lies in the crease of two walls and tells
+ *  nothing of the light beside it. */
+constexpr uint32_t kCuts = 4;
+
+/** The area of a triangle. */
+float area_of(const MoTechVec3 &a, const MoTechVec3 &b, const MoTechVec3 &c) {
+    const MoTechVec3 u{b.x - a.x, b.y - a.y, b.z - a.z}, v{c.x - a.x, c.y - a.y, c.z - a.z};
+    return std::hypot(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x) / 2.0f;
+}
+
+/** Adds the lightmap at one place of a triangle, given by its shares of the corners, to those. */
+void add_place(const LightLevel &level, const MoTechLightSurface &surface, uint32_t triangle,
+               const std::array<float, kCorners> &shares, float area, BakedCorners &corners) {
+    float uv[2] = {};
+    for (uint32_t c = 0; c < kCorners; ++c) {
+        const MoTechLightVertex &vertex = surface.vertices[surface.indices[triangle + c]];
+        uv[0] += vertex.uv2[0] * shares[c];
+        uv[1] += vertex.uv2[1] * shares[c];
+    }
+    const auto light = sample_lightmap(level, surface.room, surface.surface, uv);
+    for (uint32_t c = 0; light && c < kCorners; ++c) {
+        const MoTechLightVertex &vertex = surface.vertices[surface.indices[triangle + c]];
+        corners[corner_key(vertex)].add(*light, shares[c] * area);
+    }
+}
+
+/** Adds the lightmap over one triangle to its corners. */
+void add_baked(const LightLevel &level, const MoTechLightSurface &surface, uint32_t triangle,
+               BakedCorners &corners) {
+    const auto corner = [&](uint32_t c) -> const MoTechVec3 & {
+        return surface.vertices[surface.indices[triangle + c]].position;
+    };
+    const float area = area_of(corner(0), corner(1), corner(2));
+    constexpr auto kSides = static_cast<float>(kCuts), kThird = 1.0f / static_cast<float>(kCorners);
+    for (uint32_t row = 0; row < kCuts; ++row) {
+        // Every row holds small triangles that point up and, one fewer, those between them.
+        for (uint32_t small = 0; small < 2 * (kCuts - row) - 1; ++small) {
+            const float inset = small % 2 == 0 ? kThird : 2.0f * kThird;
+            const float b = (static_cast<float>(small / 2) + inset) / kSides;
+            const float c = (static_cast<float>(row) + inset) / kSides;
+            add_place(level, surface, triangle, {1.0f - b - c, b, c}, area, corners);
+        }
+    }
+}
+
+/** Works out what the bake of a level sends around each corner of its surfaces. */
+BakedCorners baked_corners(const LightLevel &level) {
+    BakedCorners corners;
+    for (const auto &surface : std::span{level.scene->surfaces, level.scene->surface_count}) {
+        if (!motech_light_bake_find(level.bake.get(), surface.room, surface.surface)) {
+            continue;
+        }
+        for (uint32_t i = 0; i + kCorners <= surface.index_count; i += kCorners) {
+            add_baked(level, surface, i, corners);
+        }
+    }
+    return corners;
+}
 
 /** Adds a triangle. One that lies on an earlier one with the same winding takes its place, since
  *  the lightmap pass would add the light of both. */
@@ -121,92 +218,97 @@ void add_triangle(Gathered &mesh, const std::array<uint32_t, kCorners> &triangle
 /** A room, a pass, a material tag and a lightmap image. */
 using MeshKey = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>;
 
-/** Moves the corners of one triangle a little into it, those that no triangle before it moved. */
-void move_inside(const MoTechLightSurface &source, uint32_t triangle,
-                 std::span<MoTechVec3> insides) {
-    const auto corner = [&](uint32_t c) -> const MoTechVec3 & {
-        return source.vertices[source.indices[triangle + c]].position;
-    };
-    constexpr auto kCount = static_cast<float>(kCorners);
-    const MoTechVec3 &a = corner(0), &b = corner(1), &c = corner(2);
-    const MoTechVec3 middle{(a.x + b.x + c.x) / kCount, (a.y + b.y + c.y) / kCount,
-                            (a.z + b.z + c.z) / kCount};
-    for (uint32_t i = 0; i < kCorners; ++i) {
-        const MoTechVec3 &from = corner(i);
-        MoTechVec3 &inside = insides[source.indices[triangle + i]];
-        if (inside.x == from.x && inside.y == from.y && inside.z == from.z) {
-            inside = df::level::inside_corner(from, middle);
-        }
-    }
+/** What the surfaces of a level are gathered from. */
+struct Source {
+    const LightLevel &level;
+    const std::map<uint32_t, Albedo> &albedos;
+    BakedCorners baked;
+    bool lightmapped; /**< The mode draws the lightmaps. */
+};
+
+/** Moves one coordinate of an image off the outer half texel of a rectangle in it. The rectangles
+ * of other surfaces touch it, and the filter of the device would mix their light in there. */
+float inside_rect(float at, uint32_t start, uint32_t length, uint32_t side) {
+    const auto first = static_cast<float>(start) + 0.5f;
+    const float last = static_cast<float>(start + length) - 0.5f;
+    return std::clamp(at * static_cast<float>(side), first, last) / static_cast<float>(side);
 }
 
-/** Adds one surface to the mesh of its key, its uv2 moved into the rectangle of its lightmap. */
-bool gather(const LightLevel &level, const MoTechLightSurface &source,
-            std::map<MeshKey, Gathered> &meshes) {
-    const MoTechLightBinding *binding =
-        level.bake ? motech_light_bake_find(level.bake.get(), source.room, source.surface)
-                   : nullptr;
-    const uint32_t pass =
-        (source.flags & MOTECH_SURFACE_CAST_SHADOW) != 0 ? kOpaquePass : kTranslucentPass;
-    Gathered &mesh =
-        meshes[{source.room, pass, source.material, binding ? binding->image : kNoImage}];
-    const auto first = static_cast<uint32_t>(mesh.vertices.size());
-    for (const MoTechLightVertex &from : std::span{source.vertices, source.vertex_count}) {
-        Vertex v{from.position.x, from.position.y, from.position.z, from.uv1[0], from.uv1[1]};
-        if (binding) {
-            float uv[2];
-            const MoTechLightImage &image = level.bake->images[binding->image];
-            if (!motech_light_binding_uv(binding, &image, from.uv2, uv)) {
-                return false;
-            }
-            v.u2 = uv[0];
-            v.v2 = uv[1];
+/** Adds one vertex to a mesh, its uv2 moved into the rectangle of its lightmap. */
+bool gather_vertex(const Source &source, const MoTechLightBinding *binding,
+                   const MoTechLightVertex &from, const MoTechVec3 &painted, Gathered &mesh) {
+    Vertex v{from.position.x, from.position.y, from.position.z, from.uv1[0], from.uv1[1]};
+    Rgb baked{}, peak{};
+    if (binding) {
+        float uv[2];
+        const MoTechLightImage &image = source.level.bake->images[binding->image];
+        if (!motech_light_binding_uv(binding, &image, from.uv2, uv)) {
+            return false;
         }
-        mesh.vertices.push_back(v);
-        mesh.normals.push_back(from.normal);
-        mesh.insides.push_back(from.position);
+        v.u2 = inside_rect(uv[0], binding->x, binding->width, image.width);
+        v.v2 = inside_rect(uv[1], binding->y, binding->height, image.height);
+        if (const auto at = source.baked.find(corner_key(from)); at != source.baked.end()) {
+            baked = at->second.mean();
+            peak = at->second.peak;
+        }
     }
-    for (uint32_t i = 0; i + kCorners <= source.index_count; i += kCorners) {
-        move_inside(source, i, std::span{mesh.insides}.subspan(first));
-        add_triangle(mesh, {first + source.indices[i], first + source.indices[i + 1],
-                            first + source.indices[i + 2]});
+    mesh.vertices.push_back(v);
+    mesh.normals.push_back(from.normal);
+    mesh.painted.push_back({painted.x, painted.y, painted.z});
+    mesh.baked.push_back(baked);
+    mesh.peak.push_back(peak);
+    return true;
+}
+
+/** Adds one surface to the mesh of its key. painted holds the light of its vertices. */
+bool gather(const Source &source, const MoTechLightSurface &surface,
+            std::span<const MoTechVec3> painted, std::map<MeshKey, Gathered> &meshes) {
+    const MoTechLightBinding *binding =
+        source.lightmapped
+            ? motech_light_bake_find(source.level.bake.get(), surface.room, surface.surface)
+            : nullptr;
+    const uint32_t pass =
+        (surface.flags & MOTECH_SURFACE_CAST_SHADOW) != 0 ? kOpaquePass : kTranslucentPass;
+    Gathered &mesh =
+        meshes[{surface.room, pass, surface.material, binding ? binding->image : kNoImage}];
+    const auto first = static_cast<uint32_t>(mesh.vertices.size());
+    for (uint32_t i = 0; i < surface.vertex_count; ++i) {
+        if (!gather_vertex(source, binding, surface.vertices[i], painted[i], mesh)) {
+            return false;
+        }
+    }
+    for (uint32_t i = 0; i + kCorners <= surface.index_count; i += kCorners) {
+        add_triangle(mesh, {first + surface.indices[i], first + surface.indices[i + 1],
+                            first + surface.indices[i + 2]});
     }
     return true;
 }
 
 /** Gathers every surface of a level into the meshes they are drawn as. */
-std::string gather_level(const LightLevel &level, const std::map<uint32_t, Albedo> &albedos,
-                         std::map<MeshKey, Gathered> &meshes) {
-    for (const auto &surface : std::span{level.scene->surfaces, level.scene->surface_count}) {
+std::string gather_level(const Source &source, std::map<MeshKey, Gathered> &meshes) {
+    std::span<const MoTechVec3> painted = source.level.painted;
+    const MoTechLightScene &scene = *source.level.scene;
+    for (const auto &surface : std::span{scene.surfaces, scene.surface_count}) {
         const bool textured = surface.material != df::level::kNoMaterial;
-        if (textured && !albedos.contains(surface.material)) {
+        if (textured && !source.albedos.contains(surface.material)) {
             return "The textures of this level do not match it";
         }
-        if (!gather(level, surface, meshes)) {
+        if (painted.size() < surface.vertex_count) {
+            return kUnmatched;
+        }
+        if (!gather(source, surface, painted.first(surface.vertex_count), meshes)) {
             return "A surface of room " + std::to_string(surface.room) + " cannot be drawn";
         }
+        painted = painted.subspan(surface.vertex_count);
     }
-    return {};
+    return painted.empty() ? std::string() : std::string(kUnmatched);
 }
 
-/** Gives a mesh the ambient light of its room. False for a room that has none. */
-bool take_ambient(const LightLevel &level, RoomMesh &mesh) {
-    const auto room = std::find_if(level.ambient.begin(), level.ambient.end(),
-                                   [&mesh](const auto &r) { return r.room == mesh.room; });
-    if (room == level.ambient.end()) {
-        return false;
-    }
-    mesh.ambient = {room->color.x, room->color.y, room->color.z};
-    return true;
-}
-
-/** Registers the lightmaps of the bake of a level, none without a bake. */
-std::vector<TextureHandle> register_lightmaps(const LightLevel &level) {
+/** Registers the lightmaps of a bake. */
+std::vector<TextureHandle> register_lightmaps(const MoTechLightBake &bake) {
     std::vector<TextureHandle> lightmaps;
-    if (level.bake) {
-        for (const auto &image : std::span{level.bake->images, level.bake->image_count}) {
-            lightmaps.push_back(register_lightmap(image));
-        }
+    for (const auto &image : std::span{bake.images, bake.image_count}) {
+        lightmaps.push_back(register_lightmap(image));
     }
     return lightmaps;
 }
@@ -230,15 +332,8 @@ bool add_mesh(const MeshKey &key, const Gathered &vertices, const LevelTextures 
     return plain && lit;
 }
 
-/** Tells whether the level stands in the way of a light. Only a sun has such a shadow, since a
- *  lamp reaches no further than its room. */
-bool is_shaded(const MoTechLight &light) {
-    return light.type == MOTECH_LIGHT_DIRECTIONAL && (light.flags & MOTECH_LIGHT_NO_SHADOW) == 0;
-}
-
 /** Adds what one light sends back from each vertex of a mesh. */
-void add_light(const Gathered &mesh, const MoTechLight &light, const df::level::Shade &shade,
-               std::vector<Rgb> &colors) {
+void add_light(const Gathered &mesh, const MoTechLight &light, std::vector<Rgb> &colors) {
     for (size_t i = 0; i < colors.size(); ++i) {
         const Vertex &at = mesh.vertices[i];
         MoTechLightSample sample{};
@@ -246,45 +341,73 @@ void add_light(const Gathered &mesh, const MoTechLight &light, const df::level::
             continue;
         }
         const MoTechVec3 n = mesh.normals[i], to = sample.to_light;
-        const float facing = n.x * to.x + n.y * to.y + n.z * to.z;
         // A facing lamp of intensity one shows a texture as it is, as the baker has it.
-        float share = std::max(facing, 0.0f);
-        if (share > 0.0f && is_shaded(light)) {
-            share *= shade.sun_share(light, mesh.insides[i], n);
-        }
+        const float share = std::max(n.x * to.x + n.y * to.y + n.z * to.z, 0.0f);
         const Rgb sent{sample.radiance.x, sample.radiance.y, sample.radiance.z};
         std::transform(sent.begin(), sent.end(), colors[i].begin(), colors[i].begin(),
                        [share](float from, float sum) { return sum + from * share; });
     }
 }
 
-/** Works out the light of every lamp of the scene on a mesh. */
-void light_mesh(const MoTechLightScene &scene, const df::level::Shade &shade,
-                const Gathered &gathered, RoomMesh &mesh) {
+/** Works out the light of every live group of the scene on a mesh, at its full color. */
+std::vector<LiveLight> live_lights(const MoTechLightScene &scene, const Gathered &gathered) {
     constexpr LightChoice kBaked{MOTECH_LIGHT_BACKEND_BAKED, false};
-    constexpr LightChoice kDynamic{MOTECH_LIGHT_BACKEND_TRACED, false};
-    mesh.fixed.assign(gathered.vertices.size(), mesh.ambient);
-    std::map<uint32_t, std::vector<Rgb>> live;
+    std::map<uint32_t, std::vector<Rgb>> groups;
     for (const auto &entry : std::span{scene.lights, scene.light_count}) {
-        if (!light_is_live(entry, kDynamic)) {
-            continue;
+        if (light_is_live(entry, kBaked)) {
+            auto &colors = groups[entry.group];
+            colors.resize(gathered.vertices.size(), Rgb{});
+            add_light(gathered, entry.light, colors);
         }
-        if (!light_is_live(entry, kBaked)) {
-            add_light(gathered, entry.light, shade, mesh.fixed);
-            continue;
-        }
-        auto &colors = live[entry.group];
-        colors.resize(gathered.vertices.size(), Rgb{});
-        add_light(gathered, entry.light, shade, colors);
     }
-    for (auto &[group, colors] : live) {
-        mesh.live.push_back({group, std::move(colors)});
+    std::vector<LiveLight> live;
+    for (auto &[group, colors] : groups) {
+        live.push_back({group, std::move(colors)});
+    }
+    return live;
+}
+
+/** The brightest place of a lightmap rises over the painted light by this share of it at most. A
+ * wide triangle that lies partly in a shadow has one painted light and two baked ones, and without
+ * a limit its lit part is far brighter than the artists ever painted it. */
+constexpr float kMostRise = 0.1f;
+
+/** Fits the lights of one channel of one vertex to the light painted there. The rest is ambient,
+ * and lights that send more than was painted are dimmed to it. The mean around the vertex is the
+ * painted light in either case. */
+void fit_channel(const Gathered &gathered, size_t vertex, size_t channel, RoomMesh &mesh) {
+    const float painted = gathered.painted[vertex][channel];
+    const float baked = gathered.baked[vertex][channel];
+    float live = 0;
+    for (const LiveLight &light : mesh.live) {
+        live += light.colors[vertex][channel];
+    }
+    const float sent = baked + live;
+    const float share = sent > painted ? painted / sent : 1.0f;
+    const float rise = gathered.peak[vertex][channel] - baked, most = painted * kMostRise;
+    const float dimmed = share * rise > most ? most / rise : share;
+    mesh.ambient[vertex][channel] = std::max(painted - baked * dimmed - live * share, 0.0f);
+    mesh.dimmed[vertex][channel] = dimmed;
+    for (LiveLight &light : mesh.live) {
+        light.colors[vertex][channel] *= share;
     }
 }
 
-/** The colors of the live lights of a mesh in the room colors of this frame. */
-std::vector<Rgb> live_colors(const RoomMesh &mesh, const RoomFrame &frame,
-                             std::vector<Rgb> colors) {
+/** Works out the light of a mesh, so that all of it together is the light painted on the mesh. */
+void light_mesh(const MoTechLightScene &scene, const Gathered &gathered, RoomMesh &mesh) {
+    mesh.live = live_lights(scene, gathered);
+    mesh.ambient.resize(gathered.vertices.size());
+    mesh.dimmed.resize(gathered.vertices.size());
+    for (size_t vertex = 0; vertex < gathered.vertices.size(); ++vertex) {
+        for (size_t channel = 0; channel < kRgbFloats; ++channel) {
+            fit_channel(gathered, vertex, channel, mesh);
+        }
+    }
+}
+
+/** The ambient light of a mesh and its live lights in the room colors of this frame. */
+std::vector<Rgb> vertex_colors(const RoomMesh &mesh, const RoomFrame &frame) {
+    std::vector<Rgb> colors = mesh.ambient;
     for (const LiveLight &light : mesh.live) {
         const auto room = std::find_if(frame.rooms.begin(), frame.rooms.end(),
                                        [&light](const auto &r) { return r.room == light.group; });
@@ -315,43 +438,41 @@ void draws_of(const RoomMesh &mesh, const RoomFrame &frame, std::vector<MeshDraw
     std::copy(std::begin(frame.view_projection), std::end(frame.view_projection),
               std::begin(draw.view_projection));
     draw.tick_view = frame.tick_view;
-    const bool baked = frame.mode == MOTECH_LIGHT_BACKEND_BAKED;
     draw.material = mesh.albedo;
-    // The bake holds the fixed lamps, so the vertices of Baked start from the ambient light alone.
-    draw.colors = live_colors(
-        mesh, frame, baked ? std::vector<Rgb>(mesh.fixed.size(), mesh.ambient) : mesh.fixed);
+    draw.colors = vertex_colors(mesh, frame);
     out.push_back(draw);
-    if (baked && mesh.lit != kNoMaterial) {
+    if (mesh.lit != kNoMaterial) {
         draw.material = mesh.lit;
-        draw.colors.clear();
+        draw.colors = mesh.dimmed;
         out.push_back(std::move(draw));
     }
 }
 } // namespace
 
-std::string build_room_world(const LightLevel &level, RoomWorld &out) {
+std::string build_room_world(const LightLevel &level, int mode, RoomWorld &out) {
     if (!level.scene) {
         return "No lighting data for this level";
     }
+    const bool lightmapped = mode == MOTECH_LIGHT_BACKEND_BAKED && level.bake;
     LevelTextures textures;
     for (const auto &texture : level.albedo) {
         textures.albedos[texture.material] = {register_albedo(texture), texture.flags};
     }
+    const Source source{level, textures.albedos,
+                        lightmapped ? baked_corners(level) : BakedCorners{}, lightmapped};
     std::map<MeshKey, Gathered> gathered;
-    if (auto error = gather_level(level, textures.albedos, gathered); !error.empty()) {
+    if (auto error = gather_level(source, gathered); !error.empty()) {
         return error;
     }
-    textures.lightmaps = register_lightmaps(level);
-    const df::level::Shade shade({level.scene->surfaces, level.scene->surface_count});
+    if (lightmapped) {
+        textures.lightmaps = register_lightmaps(*level.bake);
+    }
     RoomWorld world;
     for (const auto &[key, vertices] : gathered) {
         if (!add_mesh(key, vertices, textures, world)) {
             return "A surface of room " + std::to_string(std::get<0>(key)) + " cannot be drawn";
         }
-        if (!take_ambient(level, world.meshes.back())) {
-            return "The lighting data of this level does not match it";
-        }
-        light_mesh(*level.scene, shade, vertices, world.meshes.back());
+        light_mesh(*level.scene, vertices, world.meshes.back());
     }
     out = std::move(world);
     return {};
@@ -383,14 +504,13 @@ bool RoomPath::take(const LightChoice &choice, uint32_t level, const LightFiles 
         built_ = wanted;
         world_ = {};
         frame_ = {};
-        frame_.mode = choice.mode;
         LightLevel loaded;
         why = load_light_level(level, files, loaded);
         if (why.empty()) {
             why = missing_lighting(loaded, choice);
         }
         if (why.empty()) {
-            why = build_room_world(loaded, world_);
+            why = build_room_world(loaded, choice.mode, world_);
         }
         ready_ = why.empty();
     }

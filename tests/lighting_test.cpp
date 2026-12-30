@@ -84,15 +84,15 @@ std::string albedo_bytes() {
     return {bytes.begin(), bytes.end()};
 }
 
-std::string ambient_bytes() {
-    const df::level::RoomAmbient room{1, {0.5f, 0.5f, 0.5f}};
-    const auto bytes = df::level::encode_ambient({&room, 1});
+std::string painted_bytes() {
+    const std::vector<MoTechVec3> colors(std::size(kFloor), {0.5f, 0.5f, 0.5f});
+    const auto bytes = df::level::encode_painted_light(colors);
     return {bytes.begin(), bytes.end()};
 }
 
 Files lit_files() {
     return {{"levels/level7.light_scene.bin", scene_bytes()},
-            {"levels/level7.ambient.bin", ambient_bytes()},
+            {"levels/level7.painted_light.bin", painted_bytes()},
             {"levels/level7.light_bake.bin", bake_bytes()},
             {"levels/level7.albedo.bin", albedo_bytes()}};
 }
@@ -120,11 +120,11 @@ void missing_data_is_refused() {
     CHECK(refusal(kDynamic, {}) == "No lighting data for this level");
     Files scene_only{{"levels/level7.light_scene.bin", scene_bytes()}};
     CHECK(refusal(kBaked, scene_only) == "No baked lighting for this level yet");
-    // An export without the ambient light of the rooms lacks lighting data.
+    // An export without the light painted on its vertices lacks lighting data.
     CHECK(refusal(kDynamic, scene_only) == "No lighting data for this level");
-    scene_only["levels/level7.ambient.bin"] = "no ambient light";
+    scene_only["levels/level7.painted_light.bin"] = "no painted light";
     CHECK(refusal(kDynamic, scene_only) == "The lighting data of this level is broken");
-    scene_only["levels/level7.ambient.bin"] = ambient_bytes();
+    scene_only["levels/level7.painted_light.bin"] = painted_bytes();
     CHECK(refusal(kDynamic, scene_only) == "No textures for this level yet");
     scene_only["levels/level7.albedo.bin"] = albedo_bytes();
     CHECK(refusal(kDynamic, scene_only).empty());
@@ -168,7 +168,7 @@ void menu_asks_the_folder() {
     broken["levels/level9.light_scene.bin"] = scene_bytes();
     broken["levels/level9.light_bake.bin"] = bake_bytes();
     broken["levels/level9.albedo.bin"] = albedo_bytes();
-    broken["levels/level9.ambient.bin"] = ambient_bytes();
+    broken["levels/level9.painted_light.bin"] = painted_bytes();
     CHECK(menu_refusal(kBaked, broken).empty());
 }
 

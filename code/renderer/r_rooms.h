@@ -2,9 +2,12 @@
 /** The world space draw path of Baked and Dynamic lighting, beside the screen space vertices of the
  *  GS path. It turns the light scene of a level into world space meshes, one for each room, pass
  * and material, and submits those of one room as one native draw that the guest packet stream
- * names. Baked draws the albedo under the ambient light of the room and the live lights, and adds
- * the albedo times the lightmap over it. Dynamic lights every vertex. Lamps that never change are
- * worked out once, when the level is built. No shadow is cast and no fog is drawn. */
+ * names. Every vertex has a target, the color that the artists of the disc painted on it. What the
+ * lights of the mode send there comes off the target, and the rest is the ambient light of that
+ * vertex. Where they send more than was painted, they are dimmed to it, so a dark wall and a
+ * painted shadow stay dark. Baked draws the albedo under the ambient light and the live lights, and
+ * adds the albedo times the lightmap over it. Dynamic draws the live lights over the painted light.
+ * No character shadow is cast and no fog is drawn. */
 #pragma once
 #include "r_lighting.h"
 #include "r_native.h"
@@ -13,7 +16,7 @@ namespace dfs::renderer {
 /** The passes of a room, as the guest draws them. */
 inline constexpr uint32_t kOpaquePass = 0, kTranslucentPass = 1;
 
-/** The light of one group on each vertex of a mesh, at the full color of its room. */
+/** The dimmed light of one group on each vertex of a mesh, at the full color of its room. */
 struct LiveLight {
     uint32_t group;
     std::vector<Rgb> colors;
@@ -25,8 +28,8 @@ struct RoomMesh {
     MeshHandle mesh;                     /**< World positions with uv1 and uv2. */
     MaterialHandle lit = kNoMaterial;    /**< The albedo times the lightmap, added, or none. */
     MaterialHandle albedo = kNoMaterial; /**< The albedo times the color of a vertex. */
-    Rgb ambient{};                       /**< The light of the room without lamps and sun. */
-    std::vector<Rgb> fixed{};            /**< That light and the lamps that the bake holds. */
+    std::vector<Rgb> ambient{};          /**< The painted light that no light of the mode sends. */
+    std::vector<Rgb> dimmed{};           /**< The share of the lightmap that each vertex lets by. */
     std::vector<LiveLight> live{};       /**< The lights that stay live in every mode. */
 };
 
@@ -37,15 +40,14 @@ struct RoomWorld {
 
 /** How one view is drawn. */
 struct RoomFrame {
-    int mode = MOTECH_LIGHT_BACKEND_BAKED;          /**< Baked or Dynamic. */
     float view_projection[sys::kMatrixFloats] = {}; /**< As MeshDraw takes it. */
     std::optional<sys::TickView> tick_view;         /**< As MeshDraw takes it. */
     std::vector<RoomScale> rooms; /**< The animated color of each room. A room not named is full. */
 };
 
-/** Registers the surfaces, textures and lightmaps of a level. Returns why it cannot, empty when
- *  done, and leaves out alone then. */
-std::string build_room_world(const LightLevel &level, RoomWorld &out);
+/** Registers the surfaces, textures and lightmaps of a level as Baked or Dynamic draws them.
+ * Returns why it cannot, empty when done, and leaves out alone then. */
+std::string build_room_world(const LightLevel &level, int mode, RoomWorld &out);
 
 /** Submits one pass of one room as one native draw and returns its id. Zero for a room that has
  *  nothing in that pass, or whose geometry is no longer registered. */

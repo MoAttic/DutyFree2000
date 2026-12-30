@@ -148,12 +148,16 @@ void export_level(const fs::path &root, const Index &index, uint32_t number, con
     const auto binary = encode(scene, MOTECH_LIGHT_FILE_BINARY);
     const auto json = encode(scene, MOTECH_LIGHT_FILE_JSON);
     const auto albedo = encode_albedo(albedo_of(index, scene));
-    const auto ambient = encode_ambient(scene.ambient);
+    std::vector<MoTechVec3> painted;
+    for (const Surface &surface : scene.surfaces) {
+        painted.insert(painted.end(), surface.colors.begin(), surface.colors.end());
+    }
+    const auto painted_light = encode_painted_light(painted);
     const std::string name = "level" + std::to_string(number);
     write_file(root / kLevelsFolder / (name + ".light_scene.bin"), binary);
     write_file(root / kLevelsFolder / (name + ".light_scene.json"), json);
     write_file(root / kLevelsFolder / (name + ".albedo.bin"), albedo);
-    write_file(root / kLevelsFolder / (name + ".ambient.bin"), ambient);
+    write_file(root / kLevelsFolder / (name + ".painted_light.bin"), painted_light);
 }
 
 } // namespace

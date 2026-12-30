@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** The seam between the Lighting option and a renderer. Authentic is the PS2 vertex lighting of the
  *  GS path and needs nothing here. Baked and Dynamic read the light scene of the level: the
- *  ambient light of its rooms, its albedo textures, its lightmap, the lights that stay live and the
- * shadows they cast. r_rooms.h draws the rooms of a level in world space in place of the guest,
+ *  light painted on its vertices, its albedo textures, its lightmap, the lights that stay live and
+ * the shadows they cast. r_rooms.h draws the rooms of a level in world space in place of the guest,
  * through the room hooks of g_public.h. */
 #pragma once
 #include "level/level_scene.h"
@@ -38,11 +38,12 @@ struct LightLevel {
     std::unique_ptr<MoTechLightBake, decltype(&motech_light_bake_free)> bake{
         nullptr, motech_light_bake_free};
     std::vector<df::level::AlbedoTexture> albedo;
-    std::vector<df::level::RoomAmbient> ambient;
+    /** The vertex colors of Authentic, in the order of the vertices of the scene. */
+    std::vector<MoTechVec3> painted;
 };
 
 /** Reads levels/levelN.light_scene.bin, levels/levelN.light_bake.bin, levels/levelN.albedo.bin
- *  and levels/levelN.ambient.bin into an empty level.
+ *  and levels/levelN.painted_light.bin into an empty level.
  *  Returns why a file that is there cannot be used, empty when done: it is broken, the bake was
  *  made for another scene or its format cannot be sampled. A refused level stays empty. */
 std::string load_light_level(uint32_t number, const LightFiles &files, LightLevel &out);

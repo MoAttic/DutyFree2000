@@ -349,7 +349,8 @@ MoTechLight read_light(const Blob &file, uint64_t at) {
     light.color = {static_cast<float>((colour >> kRedShift) & kByteMask) * kColourScale,
                    static_cast<float>((colour >> kGreenShift) & kByteMask) * kColourScale,
                    static_cast<float>((colour >> kBlueShift) & kByteMask) * kColourScale};
-    // Every lamp of the disc has a brightness byte of 0, so derive_light sets the intensity.
+    // Every lamp of the disc has a brightness byte of 0, which the game fills while it draws the
+    // room, so derive_light sets the intensity.
     light.intensity = 0;
     light.attenuation = {1.0f, 0.0f, 0.0f, kLightRange};
     if (!motech_light_valid(&light)) {

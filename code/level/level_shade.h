@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What stands between a point of a level and its sun. The export fits the sun with it, and Dynamic
-// shades the corners of the rooms with it. Baked gets the same shadows from the light baker.
+// What stands between a point of a level and its sun. The export fits the sun with it. Baked gets
+// the same shadows from the light baker.
 #pragma once
 #include <array>
 #include <cstddef>

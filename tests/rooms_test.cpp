@@ -49,20 +49,6 @@ const MoTechLightSurface kStacked{kRoom, 0,  kTexture, MOTECH_SURFACE_DEFAULT,
 const MoTechLightSurface kTwoSided{kRoom, 0,  kTexture, MOTECH_SURFACE_DEFAULT,
                                    4,     12, kSquare,  kBothSides};
 
-/** The square with a larger one behind it as the eye sees it, which stands in the way of a light
- * from +z. */
-const MoTechLightVertex kScreened[] = {kSquare[0],
-                                       kSquare[1],
-                                       kSquare[2],
-                                       kSquare[3],
-                                       {{-2, -2, 0.9f}, {0, 0, 1}, {0, 0}, {0, 0}},
-                                       {{2, -2, 0.9f}, {0, 0, 1}, {1, 0}, {1, 0}},
-                                       {{2, 2, 0.9f}, {0, 0, 1}, {1, 1}, {1, 1}},
-                                       {{-2, 2, 0.9f}, {0, 0, 1}, {0, 1}, {0, 1}}};
-const uint32_t kScreenedIndices[] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
-const MoTechLightSurface kShaded{kRoom, 0,  kTexture,  MOTECH_SURFACE_DEFAULT,
-                                 8,     12, kScreened, kScreenedIndices};
-
 /** A light from +z that gives a facing surface `level` of irradiance. */
 MoTechLight sun(float level) {
     MoTechLight light{};
@@ -86,15 +72,22 @@ std::string scene_bytes(const MoTechLightSurface &surface,
     return out;
 }
 
+/** What the lightmap holds: two colors, no light, or white light on the left half and a shadow on
+ * the right. */
+enum class Bake : uint8_t { Colors, Dark, HalfShade };
+
 /** A 4 by 2 RGBM8 atlas at range 2: blue on the left, and on the right the rectangle of the
  *  square, which holds 0.5 red and 0.25 green. */
-std::string bake_bytes(const MoTechLightSurface &surface, bool dark) {
+std::string bake_bytes(const MoTechLightSurface &surface, Bake kind) {
     static const uint8_t texels[] = {0,   0,   255, 255, 0,  0,  255, 255, 255, 128, 0,
                                      64,  255, 128, 0,   64, 0,  0,   255, 255, 0,   0,
                                      255, 255, 255, 128, 0,  64, 255, 128, 0,   64};
     static const uint8_t black[sizeof(texels)] = {};
-    const MoTechLightImage image{MOTECH_LIGHT_ENCODING_RGBM8, 4, 2, sizeof(texels), 2,
-                                 dark ? black : texels};
+    static const uint8_t half[] = {0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 128, 0, 0, 0, 0,
+                                   0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 128, 0, 0, 0, 0};
+    static_assert(sizeof half == sizeof texels);
+    const uint8_t *const held = kind == Bake::Colors ? texels : kind == Bake::Dark ? black : half;
+    const MoTechLightImage image{MOTECH_LIGHT_ENCODING_RGBM8, 4, 2, sizeof(texels), 2, held};
     const MoTechLightBinding binding{kRoom, 0, 0, 2,
                                      0,     2, 2, motech_light_surface_layout(&surface)};
     const MoTechLightBake bake{&image, &binding, 1, 1};
@@ -115,10 +108,14 @@ std::string albedo_bytes(std::array<uint8_t, 4> color, uint32_t material = kText
     return {bytes.begin(), bytes.end()};
 }
 
-/** An ambient file of one grey for one room. */
-std::string ambient_bytes(float grey, uint32_t room = kRoom) {
-    const df::level::RoomAmbient ambient{room, {grey, grey, grey}};
-    const auto bytes = df::level::encode_ambient({&ambient, 1});
+/** One color on every corner of the square. */
+std::vector<MoTechVec3> evenly(float r, float g, float b) {
+    return std::vector<MoTechVec3>(std::size(kSquare), {r, g, b});
+}
+
+/** A painted light file. */
+std::string painted_bytes(std::span<const MoTechVec3> colors) {
+    const auto bytes = df::level::encode_painted_light(colors);
     return {bytes.begin(), bytes.end()};
 }
 
@@ -135,17 +132,17 @@ struct Made {
     const MoTechLightSurface &surface = kOpaque;
     std::span<const MoTechLightSceneLight> lights{};
     std::array<uint8_t, 4> color{255, 255, 255, 255};
+    std::vector<MoTechVec3> painted = evenly(1, 1, 1);
     bool baked = true;
-    float ambient = 0;
-    bool dark = false;
+    Bake bake = Bake::Colors;
 };
 
 Files files_of(const Made &made) {
     Files files{{"levels/level7.light_scene.bin", scene_bytes(made.surface, made.lights)},
                 {"levels/level7.albedo.bin", albedo_bytes(made.color)},
-                {"levels/level7.ambient.bin", ambient_bytes(made.ambient)}};
+                {"levels/level7.painted_light.bin", painted_bytes(made.painted)}};
     if (made.baked) {
-        files["levels/level7.light_bake.bin"] = bake_bytes(made.surface, made.dark);
+        files["levels/level7.light_bake.bin"] = bake_bytes(made.surface, made.bake);
     }
     return files;
 }
@@ -166,9 +163,8 @@ void fresh() {
     gs_gpu_reset();
 }
 
-RoomFrame frame_of(int mode, std::vector<RoomScale> rooms = {}) {
+RoomFrame frame_of(std::vector<RoomScale> rooms = {}) {
     RoomFrame frame;
-    frame.mode = mode;
     std::copy(std::begin(kIdentity), std::end(kIdentity), std::begin(frame.view_projection));
     frame.rooms = std::move(rooms);
     return frame;
@@ -182,8 +178,8 @@ size_t show(const Made &made, int mode, uint32_t pass = kOpaquePass,
     LightLevel level;
     CHECK(load_light_level(kLevel, reader(files), level).empty());
     RoomWorld world;
-    CHECK(build_room_world(level, world).empty());
-    const uint64_t id = submit_room(world, frame_of(mode, std::move(rooms)), kRoom, pass);
+    CHECK(build_room_world(level, mode, world).empty());
+    const uint64_t id = submit_room(world, frame_of(std::move(rooms)), kRoom, pass);
     CHECK(id != 0);
     gs_gpu_native_draw(id, target(), {});
     return draw(id)->meshes.size();
@@ -203,67 +199,90 @@ bool middle_is(int r, int g, int b) {
     return same;
 }
 
-/** Baked shows the albedo times the lightmap and adds the light of the live room in its color. */
+/** Where the lights send what was painted, Baked shows the albedo times the lightmap and adds the
+ *  light of the live room in its color. */
 void baked_multiplies_the_albedo_by_the_lightmap() {
     const MoTechLightSceneLight fixed[] = {{sun(0.5f), 0}};
-    CHECK(show({.lights = fixed}, kBaked.mode) == 2);
+    const auto as_baked = evenly(0.5f, 0.25f, 0);
+    CHECK(show({.lights = fixed, .painted = as_baked}, kBaked.mode) == 2);
     CHECK(middle_is(128, 64, 0));
-    CHECK(show({.lights = fixed, .color = {255, 128, 255, 255}}, kBaked.mode) == 2);
+    CHECK(show({.lights = fixed, .color = {255, 128, 255, 255}, .painted = as_baked},
+               kBaked.mode) == 2);
     CHECK(middle_is(128, 32, 0));
 
     const MoTechLightSceneLight live[] = {{sun(0.5f), 0}, {sun(0.5f), kRoom}};
-    CHECK(show({.lights = live}, kBaked.mode, kOpaquePass, {{kRoom, {0.5f, 0.5f, 0.5f}}}) == 2);
+    const auto with_live = evenly(1, 0.75f, 0.5f);
+    CHECK(show({.lights = live, .painted = with_live}, kBaked.mode, kOpaquePass,
+               {{kRoom, {0.5f, 0.5f, 0.5f}}}) == 2);
     CHECK(middle_is(192, 128, 64));
     // A room that the guest animates no light of keeps the full color.
-    CHECK(show({.lights = live}, kBaked.mode) == 2);
+    CHECK(show({.lights = live, .painted = with_live}, kBaked.mode) == 2);
     CHECK(middle_is(255, 192, 128));
 }
 
-/** Dynamic lights the albedo with every light at the vertices and needs no bake. */
-void dynamic_lights_the_vertices() {
-    const MoTechLightSceneLight lights[] = {{sun(0.25f), 0}, {sun(0.25f), 0}};
-    CHECK(show({.lights = lights, .color = {255, 128, 255, 255}, .baked = false}, kDynamic.mode) ==
-          1);
-    CHECK(middle_is(128, 64, 128));
-}
-
-/** A sun lights no vertex behind a wall, where the ambient light stays. */
-void a_sun_casts_shadows_on_the_vertices() {
-    const MoTechLightSceneLight lights[] = {{sun(1.0f), 0}};
-    const Made made{
-        .lights = lights, .color = {128, 128, 128, 255}, .baked = false, .ambient = 0.5f};
-    CHECK(show(made, kDynamic.mode) == 1);
-    // Light of 1.5 on a half bright texture. A cut at 1 would show 128.
-    CHECK(middle_is(192, 192, 192));
-    CHECK(show({.surface = kShaded,
-                .lights = lights,
-                .color = {128, 128, 128, 255},
-                .baked = false,
-                .ambient = 0.5f},
-               kDynamic.mode) == 1);
+/** A night wall that its lights would brighten stays as dark as it was painted, and without the
+ * tint of those lights. */
+void a_night_wall_stays_dark() {
+    const MoTechLightSceneLight lights[] = {{sun(0.5f), 0}, {sun(0.5f), kRoom}};
+    const auto night = evenly(0.25f, 0.25f, 0.25f);
+    CHECK(show({.lights = lights, .painted = night}, kBaked.mode) == 2);
     CHECK(middle_is(64, 64, 64));
-    MoTechLightSceneLight through[] = {{sun(1.0f), 0}};
-    through[0].light.flags = MOTECH_LIGHT_NO_SHADOW;
-    CHECK(
-        show({.surface = kShaded, .lights = through, .color = {128, 128, 128, 255}, .baked = false},
-             kDynamic.mode) == 1);
-    CHECK(middle_is(128, 128, 128));
+    CHECK(show({.lights = lights, .painted = night, .baked = false}, kDynamic.mode) == 1);
+    CHECK(middle_is(64, 64, 64));
+    // The live light is dimmed alike, and still follows the animated color of its room.
+    CHECK(show({.lights = lights, .painted = night, .baked = false}, kDynamic.mode, kOpaquePass,
+               {{kRoom, {0.5f, 0.5f, 0.5f}}}) == 1);
+    CHECK(middle_is(32, 32, 32));
+    CHECK(show({.painted = evenly(0, 0, 0)}, kBaked.mode) == 2);
+    CHECK(middle_is(0, 0, 0));
 }
 
-/** A room with no lamp near it is lit by its ambient light, in both modes. */
-void ambient_light_lights_a_room_without_lamps() {
-    CHECK(show({.baked = false, .ambient = 0.5f}, kDynamic.mode) == 1);
-    CHECK(middle_is(128, 128, 128));
-    // Baked adds it over the lightmap.
-    CHECK(show({.ambient = 0.25f}, kBaked.mode) == 2);
-    CHECK(middle_is(192, 128, 64));
+/** A shadow painted over one side of a surface fades to its lit side in both modes. */
+void a_painted_shadow_keeps_its_corners() {
+    const std::vector<MoTechVec3> shadow{{0, 0, 0}, {1, 1, 1}, {1, 1, 1}, {0, 0, 0}};
+    CHECK(show({.painted = shadow, .baked = false}, kDynamic.mode) == 1);
+    CHECK(middle_is(129, 129, 129));
+    CHECK(show({.painted = shadow, .bake = Bake::Dark}, kBaked.mode) == 2);
+    CHECK(middle_is(129, 129, 129));
+}
+
+/** The red of the target in the middle row. */
+int red_at(int x) {
+    const auto pixels = gs_gpu_vram_needed(0, 0, 1, {x, kHigh / 2, 1, 1});
+    return pixels.empty() ? -1 : static_cast<int>(pixels[0] & 255);
+}
+
+/** The light of another surface that touches it in the lightmap, here a shadow, does not show at
+ * its edge. The lit half of a wide surface that lies partly in a baked shadow stays near its
+ * painted light, where the lightmap alone would show 255, and the other half is darker. */
+void a_half_shaded_surface_is_not_washed_out() {
+    CHECK(show({.painted = evenly(0.5f, 0.5f, 0.5f), .bake = Bake::HalfShade}, kBaked.mode) == 2);
+    const int lit = red_at(kWide / 8), shaded = red_at(kWide - kWide / 8);
+    CHECK(lit > 130 && lit < 150);
+    CHECK(shaded < 126 && shaded > 106);
+}
+
+/** Dynamic draws the painted light and needs no bake. Sunlit corners are brighter than 1. */
+void dynamic_draws_the_painted_light() {
+    const MoTechLightSceneLight lights[] = {{sun(0.25f), 0}, {sun(0.25f), 0}};
+    CHECK(show({.lights = lights,
+                .color = {255, 128, 255, 255},
+                .painted = evenly(0.5f, 0.5f, 0.5f),
+                .baked = false},
+               kDynamic.mode) == 1);
+    CHECK(middle_is(128, 64, 128));
+    // Light of 1.5 on a half bright texture. A cut at 1 would show 128.
+    CHECK(show({.color = {128, 128, 128, 255}, .painted = evenly(1.5f, 1.5f, 1.5f), .baked = false},
+               kDynamic.mode) == 1);
+    CHECK(middle_is(192, 192, 192));
 }
 
 /** Triangles that lie on each other add neither their ambient light nor their lightmap twice. */
 void overlapping_surfaces_add_their_light_once() {
-    CHECK(show({.surface = kStacked, .ambient = 0.25f}, kBaked.mode) == 2);
+    CHECK(show({.surface = kStacked, .painted = evenly(0.75f, 0.5f, 0.25f)}, kBaked.mode) == 2);
     CHECK(middle_is(192, 128, 64));
-    CHECK(show({.surface = kTwoSided, .ambient = 0.25f, .dark = true}, kBaked.mode) == 2);
+    CHECK(show({.surface = kTwoSided, .painted = evenly(0.25f, 0.25f, 0.25f), .bake = Bake::Dark},
+               kBaked.mode) == 2);
     CHECK(middle_is(64, 64, 64));
 }
 
@@ -340,27 +359,31 @@ void the_path_takes_a_level_it_can_draw() {
 void refusals() {
     fresh();
     RoomWorld world;
-    CHECK(build_room_world(LightLevel{}, world) == "No lighting data for this level");
+    CHECK(build_room_world(LightLevel{}, kBaked.mode, world) == "No lighting data for this level");
     Files files = files_of({});
     files["levels/level7.albedo.bin"] = albedo_bytes({255, 255, 255, 255}, kTexture + 1);
     LightLevel level;
     CHECK(load_light_level(kLevel, reader(files), level).empty());
-    CHECK(build_room_world(level, world) == "The textures of this level do not match it");
+    CHECK(build_room_world(level, kBaked.mode, world) ==
+          "The textures of this level do not match it");
     CHECK(world.meshes.empty());
 
     files = files_of({});
-    files["levels/level7.ambient.bin"] = ambient_bytes(0, kOtherRoom);
-    LightLevel unmatched;
-    CHECK(load_light_level(kLevel, reader(files), unmatched).empty());
-    CHECK(build_room_world(unmatched, world) ==
-          "The lighting data of this level does not match it");
+    for (const size_t count : {std::size(kSquare) - 1, std::size(kSquare) + 1}) {
+        files["levels/level7.painted_light.bin"] =
+            painted_bytes(std::vector<MoTechVec3>(count, {1, 1, 1}));
+        LightLevel unmatched;
+        CHECK(load_light_level(kLevel, reader(files), unmatched).empty());
+        CHECK(build_room_world(unmatched, kBaked.mode, world) ==
+              "The lighting data of this level does not match it");
+    }
 
     files = files_of({});
     LightLevel good;
     CHECK(load_light_level(kLevel, reader(files), good).empty());
-    CHECK(build_room_world(good, world).empty());
+    CHECK(build_room_world(good, kBaked.mode, world).empty());
     registry_clear();
-    CHECK(submit_room(world, frame_of(kBaked.mode), kRoom, kOpaquePass) == 0);
+    CHECK(submit_room(world, frame_of(), kRoom, kOpaquePass) == 0);
     MeshDraw short_colors;
     const Vertex corners[] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
     short_colors.mesh = register_mesh(corners);
@@ -378,9 +401,10 @@ int main() {
     sys::set_gpu_enqueue_hook(serve);
     sys::gpu_note_limits(soft.api());
     baked_multiplies_the_albedo_by_the_lightmap();
-    dynamic_lights_the_vertices();
-    a_sun_casts_shadows_on_the_vertices();
-    ambient_light_lights_a_room_without_lamps();
+    a_night_wall_stays_dark();
+    a_painted_shadow_keeps_its_corners();
+    a_half_shaded_surface_is_not_washed_out();
+    dynamic_draws_the_painted_light();
     overlapping_surfaces_add_their_light_once();
     glass_blends_in_its_own_pass();
     depth_is_that_of_the_guest();

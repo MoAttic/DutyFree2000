@@ -324,7 +324,7 @@ std::vector<uint32_t> lit_colors(const Scene &flat, const Lamp &lamp, float base
     return colors;
 }
 
-/** A lamp gets its brightness from the vertex colors, and a room the rest as ambient light. */
+/** A lamp gets its brightness from the vertex colors. */
 void light_comes_from_the_vertex_colors() {
     // Two of the four corners lie far from the lamp and so hold close to the base alone.
     const Strip floor{{{0, 0, 0}, {0, 0, 2}, {14, 0, 0}, {14, 0, 2}}};
@@ -334,16 +334,6 @@ void light_comes_from_the_vertex_colors() {
     room[0].opaque[0].strips[0].colors = lit_colors(flat, lamp, 0.25f, 1.0f);
     const Scene scene = decode(level_file({room}), {});
     assert(scene.lights[0].light.intensity > 0.8f && scene.lights[0].light.intensity < 1.2f);
-    assert(scene.ambient.size() == 1 && scene.ambient[0].room == 1);
-    assert(std::fabs(scene.ambient[0].color.x - 0.25f) < 0.05f);
-
-    // A room that no lamp reaches holds the mean of its vertex colors.
-    Room dark = plain_room();
-    dark[0].lamps.clear();
-    dark[0].opaque[0].strips[0].colors = {0x00ff8040u, 0x00ff8040u, 0x00ff8040u, 0x00ff8040u};
-    const Scene outdoor = decode(level_file({dark}), {});
-    const MoTechVec3 color = outdoor.ambient[0].color;
-    assert(color.x == 0.5f && color.y == 1.0f && color.z == 255.0f / 128.0f);
 }
 
 /** Adds a parallelogram that faces along u cross v. */
@@ -404,8 +394,7 @@ void paint(Scene &scene, const MoTechLight &sun) {
     }
 }
 
-/** The sun of an outdoor level comes back from the vertex colors with its direction and color, and
- *  the light in its shadow is the ambient light. */
+/** The sun of an outdoor level comes back from the vertex colors with its direction and color. */
 void a_sun_comes_from_the_vertex_colors() {
     MoTechLight sun{};
     sun.type = MOTECH_LIGHT_DIRECTIONAL;
@@ -421,7 +410,6 @@ void a_sun_comes_from_the_vertex_colors() {
     assert(found.direction.x * 0.6f - found.direction.y * 0.8f > 0.97f);
     assert(std::fabs(found.intensity - 1.0f) < 0.2f);
     assert(found.color.x == 1.0f && std::fabs(found.color.z - 0.5f) < 0.05f);
-    assert(std::fabs(scene.ambient[0].color.x - 0.5f) < 0.1f);
 
     // Dusk painted over a third of the paving leaves the sun as bright as the clean paving shows
     // it.
@@ -444,17 +432,22 @@ void a_sun_comes_from_the_vertex_colors() {
     assert(roofed.lights.empty());
     Scene even = yard();
     df::level::derive_light(even);
-    assert(even.lights.empty() && std::fabs(even.ambient[0].color.x - 0.5f) < 0.001f);
+    assert(even.lights.empty());
 }
 
-void an_ambient_file_round_trips() {
-    const std::vector<df::level::RoomAmbient> rooms{{1, {0.5f, 0.25f, 0}}, {4, {1, 1, 1}}};
-    const Bytes bytes = df::level::encode_ambient(rooms);
-    const auto read = df::level::read_ambient(bytes);
-    assert(read.size() == 2 && read[1].room == 4 && read[0].color.y == 0.25f);
+/** Every vertex keeps the byte of each channel, from black over a night wall to the brightest. */
+void a_painted_light_file_round_trips() {
+    const std::vector<MoTechVec3> colors{{0, 0.25f, 0.5f}, {1, 1.0f / 128.0f, 255.0f / 128.0f}};
+    const Bytes bytes = df::level::encode_painted_light(colors);
+    assert((Bytes{bytes.end() - 6, bytes.end()} == Bytes{0, 32, 64, 128, 1, 255}));
+    const auto read = df::level::read_painted_light(bytes);
+    assert(read.size() == 2);
+    for (size_t i = 0; i < read.size(); ++i) {
+        assert(read[i].x == colors[i].x && read[i].y == colors[i].y && read[i].z == colors[i].z);
+    }
     const auto refused_file = [](const Bytes &file) {
         try {
-            (void)df::level::read_ambient(file);
+            (void)df::level::read_painted_light(file);
         } catch (const std::runtime_error &) {
             return true;
         }
@@ -472,10 +465,7 @@ void an_ambient_file_round_trips() {
     bad = bytes;
     bad[4] = 2; // another version
     assert(refused_file(bad));
-    bad = bytes;
-    bad[19] = 0xbf; // a negative red
-    assert(refused_file(bad));
-    assert(refused_file(df::level::encode_ambient(std::vector{rooms[1], rooms[0]})));
+    assert(refused_file(Bytes{bytes.begin(), bytes.begin() + 9}));
 }
 
 void live_rooms_stay_out_of_the_bake() {
@@ -585,7 +575,7 @@ void the_levels_of_the_packs_are_written() {
     assert(!binary.empty() && binary == disk.text("/stage/levels/level5.light_scene.bin"));
     assert(disk.text("/stage/levels/level1.light_scene.json").starts_with("{"));
     const std::string albedo = disk.text("/stage/levels/level1.albedo.bin");
-    const std::string ambient = disk.text("/stage/levels/level1.ambient.bin");
+    const std::string painted = disk.text("/stage/levels/level1.painted_light.bin");
     const auto texture = df::level::decode_albedo(indexed_texture(128));
     // Magic, version, count, then material, flags, width and height before the texels.
     assert(albedo.size() == 12 + 16 + texture.rgba.size() && albedo.starts_with("DFAL"));
@@ -616,7 +606,8 @@ void the_levels_of_the_packs_are_written() {
     bad = bytes;
     bad[20] = 3; // a width that is no power of two
     assert(refused(bad));
-    assert(df::level::read_ambient(Bytes{ambient.begin(), ambient.end()}).size() == 1);
+    // One color for each of the four corners of the floor.
+    assert(df::level::read_painted_light(Bytes{painted.begin(), painted.end()}).size() == 4);
     assert(!disk.has("/stage/levels/level6.light_scene.bin"));
     assert(!disk.has("/stage/levels/level8.light_scene.bin"));
 }
@@ -896,7 +887,7 @@ int main() {
     a_light_scene_round_trips();
     light_comes_from_the_vertex_colors();
     a_sun_comes_from_the_vertex_colors();
-    an_ambient_file_round_trips();
+    a_painted_light_file_round_trips();
     live_rooms_stay_out_of_the_bake();
     a_level_keeps_three_hundred_lights();
     corrupt_records_are_refused();

@@ -137,10 +137,10 @@ std::string load_albedo(const std::string &file, LightLevel &level) {
     return {};
 }
 
-/** Reads the ambient light of the rooms of a level. */
-std::string load_ambient(const std::string &file, LightLevel &level) {
+/** Reads the light painted on the vertices of a level. */
+std::string load_painted(const std::string &file, LightLevel &level) {
     try {
-        level.ambient = df::level::read_ambient({bytes_of(file), file.size()});
+        level.painted = df::level::read_painted_light({bytes_of(file), file.size()});
     } catch (const std::runtime_error &) {
         return kBrokenScene;
     }
@@ -160,7 +160,7 @@ std::string missing_lighting(const LightLevel &level, const LightChoice &choice)
     if (needs_bake(choice) && !level.bake) {
         return kNoBake;
     }
-    if (!level.scene || level.ambient.empty()) {
+    if (!level.scene || level.painted.empty()) {
         return kNoScene;
     }
     return level.albedo.empty() ? std::string(kNoAlbedo) : std::string();
@@ -179,8 +179,8 @@ std::string load_light_level(uint32_t number, const LightFiles &files, LightLeve
         return kBrokenScene;
     }
     level.scene.reset(scene);
-    if (const auto ambient_file = files(name + ".ambient.bin")) {
-        if (auto error = load_ambient(*ambient_file, level); !error.empty()) {
+    if (const auto painted_file = files(name + ".painted_light.bin")) {
+        if (auto error = load_painted(*painted_file, level); !error.empty()) {
             return error;
         }
     }

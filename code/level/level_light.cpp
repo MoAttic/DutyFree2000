@@ -3,7 +3,6 @@
 #include "level_shade.h"
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <map>
 #include <optional>
@@ -12,9 +11,11 @@
 namespace df::level {
 namespace {
 
-constexpr std::array<uint8_t, 4> kMagic{'D', 'F', 'A', 'M'};
+constexpr std::array<uint8_t, 4> kMagic{'D', 'F', 'P', 'L'};
 constexpr uint32_t kVersion = 1;
 constexpr uint32_t kByteBits = 8, kWordBytes = 4;
+/** The vertex color byte that shows a texture as it is, and the largest byte. */
+constexpr float kShownByte = 128.0f, kLargestByte = 255.0f;
 /** One vertex in this many of a room is darker than the level its lamps add to. */
 constexpr size_t kFloorParts = 4;
 /** A vertex colour shows a texture at most twice as bright, and no lamp is brighter than that. */
@@ -68,8 +69,7 @@ MoTechVec3 unit_light(const MoTechLight &lamp, const MoTechLightVertex &vertex) 
 /** What is left of the vertex colors of a scene, one list for each surface. */
 using Colors = std::vector<std::vector<MoTechVec3>>;
 
-/** What a light of a color and strength takes from a vertex color. It may fall below zero, so that
- *  the mean of a room stays true. */
+/** What a light of a color and strength takes from a vertex color. It may fall below zero. */
 void take(MoTechVec3 &color, const MoTechVec3 &sent, float strength) {
     color.x -= sent.x * strength;
     color.y -= sent.y * strength;
@@ -87,39 +87,25 @@ MoTechVec3 middle_of(const Surface &surface, size_t first) {
     return {sum.x / kCount, sum.y / kCount, sum.z / kCount};
 }
 
-/** Half the length of the cross product of two sides, which is the area of a triangle. */
-double area_of(const Surface &surface, size_t first) {
-    const auto at = [&surface, first](size_t c) -> const MoTechVec3 & {
-        return surface.vertices[surface.indices[first + c]].position;
-    };
-    const MoTechVec3 &a = at(0), &b = at(1), &c = at(2);
-    const double ux = double{b.x} - double{a.x}, uy = double{b.y} - double{a.y},
-                 uz = double{b.z} - double{a.z};
-    const double vx = double{c.x} - double{a.x}, vy = double{c.y} - double{a.y},
-                 vz = double{c.z} - double{a.z};
-    const double x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
-    return std::sqrt(x * x + y * y + z * z) / 2.0;
-}
-
 /** Tells whether a surface hides what lies behind it. The others are beams and glass. */
 bool is_solid(const Surface &surface) {
     return (surface.flags & MOTECH_SURFACE_CAST_SHADOW) != 0;
 }
 
-/** A sum of colors, each counted by a weight, as the area it covers. */
+/** A sum of colors. */
 struct Mean {
     std::array<double, kColorChannels> color{};
-    double area = 0;
+    double count = 0;
 
-    void add(const MoTechVec3 &value, double share) {
-        color[0] += double{value.x} * share;
-        color[1] += double{value.y} * share;
-        color[2] += double{value.z} * share;
-        area += share;
+    void add(const MoTechVec3 &value) {
+        color[0] += double{value.x};
+        color[1] += double{value.y};
+        color[2] += double{value.z};
+        ++count;
     }
     MoTechVec3 mean() const {
         const auto channel = [this](size_t c) {
-            return static_cast<float>(std::max(color[c] / area, 0.0));
+            return static_cast<float>(std::max(color[c] / count, 0.0));
         };
         return {channel(0), channel(1), channel(2)};
     }
@@ -262,10 +248,10 @@ std::optional<MoTechVec3> shaded_color(const std::vector<Sample> &samples, const
     for (const Sample &sample : samples) {
         if (-dot(sun.direction, sample.normal) <= 0.0f ||
             shade.sun_share(sun, sample.point, sample.normal) <= 0.0f) {
-            dark.add(sample.color, 1.0);
+            dark.add(sample.color);
         }
     }
-    return dark.area > 0 ? std::optional(dark.mean()) : std::nullopt;
+    return dark.count > 0 ? std::optional(dark.mean()) : std::nullopt;
 }
 
 /** The light that one sunlit corner asks of the sun, and how squarely it faces it. */
@@ -358,16 +344,11 @@ std::optional<MoTechLight> find_sun(const Scene &scene, const Shade &shade) {
     return sun;
 }
 
-/** The vertices that a sun reaches, one list for each surface. */
-using Reached = std::vector<std::vector<bool>>;
-
-/** Takes the light of a sun from the vertex colors and tells which vertices it reaches. */
-Reached take_sun(const Scene &scene, const Shade &shade, const MoTechLight &sun, Colors &colors) {
-    Reached reached;
+/** Takes the light of a sun from the vertex colors. */
+void take_sun(const Scene &scene, const Shade &shade, const MoTechLight &sun, Colors &colors) {
     for (size_t s = 0; s < scene.surfaces.size(); ++s) {
         const Surface &surface = scene.surfaces[s];
         std::vector<bool> done(surface.vertices.size());
-        reached.emplace_back(surface.vertices.size());
         for (size_t i = 0; i < surface.indices.size(); ++i) {
             const uint32_t v = surface.indices[i];
             const MoTechLightVertex &vertex = surface.vertices[v];
@@ -381,11 +362,9 @@ Reached take_sun(const Scene &scene, const Shade &shade, const MoTechLight &sun,
                     inside_corner(vertex.position, middle_of(surface, i - i % kCorners));
                 const float share = shade.sun_share(sun, at, vertex.normal);
                 take(colors[s][v], sent, sun.intensity * share);
-                reached[s][v] = share > 0.0f;
             }
         }
     }
-    return reached;
 }
 
 /** The grey color of each room that a quarter of its vertices stay below. */
@@ -445,68 +424,6 @@ void fit_lamps(Scene &scene, const Colors &colors) {
     }
 }
 
-/** Takes the light of the fitted lamps from the vertex colors. */
-void take_lamps(const Scene &scene, Colors &colors) {
-    for (size_t s = 0; s < scene.surfaces.size(); ++s) {
-        for (size_t v = 0; v < colors[s].size(); ++v) {
-            for (const MoTechLightSceneLight &lamp : scene.lights) {
-                take(colors[s][v], unit_light(lamp.light, scene.surfaces[s].vertices[v]),
-                     lamp.light.intensity);
-            }
-        }
-    }
-}
-
-/** The sums over the corners of one room. */
-struct RoomSum {
-    Mean solid, other, shaded;
-    bool sunny = false;
-
-    /** The light of the room, by the rule of ambient_of. */
-    MoTechVec3 light() const {
-        if (sunny && shaded.area > 0) {
-            return shaded.mean();
-        }
-        return solid.area > 0 ? solid.mean() : other.mean();
-    }
-};
-
-/** Adds one surface to the sums of its room. reached is null in a level without a sun. */
-void add_surface(RoomSum &room, const Surface &surface, const std::vector<MoTechVec3> &left,
-                 const std::vector<bool> *reached) {
-    const bool solid = is_solid(surface);
-    for (size_t i = 0; i < surface.indices.size(); ++i) {
-        const uint32_t v = surface.indices[i];
-        (solid ? room.solid : room.other).add(left[v], area_of(surface, i - i % kCorners));
-        if (!solid) {
-            continue;
-        }
-        if (reached != nullptr && (*reached)[v]) {
-            room.sunny = true;
-        } else {
-            room.shaded.add(left[v], 1.0);
-        }
-    }
-}
-
-/** The light that the sun and the lamps leave each room. In a room that the sun reaches, it is the
- * mean over the corners in the shadow. They count alike there, since the corners of a far dune are
- * few, wide and lit by no rule of ours. In any other room it is the mean over the area. Beams and
- * glass count only in a room that has nothing else. */
-std::vector<RoomAmbient> ambient_of(const Scene &scene, const Colors &left,
-                                    const Reached &reached) {
-    std::map<uint32_t, RoomSum> sums;
-    for (size_t s = 0; s < scene.surfaces.size(); ++s) {
-        const Surface &surface = scene.surfaces[s];
-        add_surface(sums[surface.room], surface, left[s], reached.empty() ? nullptr : &reached[s]);
-    }
-    std::vector<RoomAmbient> rooms;
-    for (const auto &[room, sum] : sums) {
-        rooms.push_back({room, sum.light()});
-    }
-    return rooms;
-}
-
 /** Appends a little endian 32 bit word. */
 void put_u32(std::vector<uint8_t> &out, uint32_t value) {
     for (uint32_t i = 0; i < kWordBytes; ++i) {
@@ -517,22 +434,13 @@ void put_u32(std::vector<uint8_t> &out, uint32_t value) {
 /** Takes a little endian 32 bit word. */
 uint32_t take_u32(std::span<const uint8_t> &rest) {
     if (rest.size() < kWordBytes) {
-        throw std::runtime_error("ambient file ends early");
+        throw std::runtime_error("painted light file ends early");
     }
     uint32_t value = 0;
     for (uint32_t i = 0; i < kWordBytes; ++i) {
         value |= uint32_t{rest[i]} << (i * kByteBits);
     }
     rest = rest.subspan(kWordBytes);
-    return value;
-}
-
-/** Takes one channel of a color, which is a number that is not negative. */
-float take_channel(std::span<const uint8_t> &rest) {
-    const auto value = std::bit_cast<float>(take_u32(rest));
-    if (!std::isfinite(value) || value < 0) {
-        throw std::runtime_error("ambient file holds no color");
-    }
     return value;
 }
 
@@ -545,56 +453,49 @@ void derive_light(Scene &scene) {
     }
     const Shade shade(surfaces_of(scene));
     const std::optional<MoTechLight> sun = find_sun(scene, shade);
-    Reached reached;
     if (sun) {
-        reached = take_sun(scene, shade, *sun, left);
+        take_sun(scene, shade, *sun, left);
     }
     fit_lamps(scene, left);
-    take_lamps(scene, left);
-    scene.ambient = ambient_of(scene, left, reached);
     if (sun) {
         scene.lights.push_back({*sun, 0});
     }
 }
 
-std::vector<uint8_t> encode_ambient(std::span<const RoomAmbient> rooms) {
+std::vector<uint8_t> encode_painted_light(std::span<const MoTechVec3> colors) {
     std::vector<uint8_t> out(kMagic.begin(), kMagic.end());
     put_u32(out, kVersion);
-    put_u32(out, static_cast<uint32_t>(rooms.size()));
-    for (const RoomAmbient &room : rooms) {
-        put_u32(out, room.room);
-        put_u32(out, std::bit_cast<uint32_t>(room.color.x));
-        put_u32(out, std::bit_cast<uint32_t>(room.color.y));
-        put_u32(out, std::bit_cast<uint32_t>(room.color.z));
+    put_u32(out, static_cast<uint32_t>(colors.size()));
+    for (const MoTechVec3 &color : colors) {
+        for (const float channel : {color.x, color.y, color.z}) {
+            const float byte = std::clamp(channel * kShownByte, 0.0f, kLargestByte);
+            out.push_back(static_cast<uint8_t>(std::lround(byte)));
+        }
     }
     return out;
 }
 
-std::vector<RoomAmbient> read_ambient(std::span<const uint8_t> file) {
+std::vector<MoTechVec3> read_painted_light(std::span<const uint8_t> file) {
     std::span<const uint8_t> rest = file;
     if (rest.size() < kMagic.size() || !std::equal(kMagic.begin(), kMagic.end(), rest.begin())) {
-        throw std::runtime_error("no ambient file");
+        throw std::runtime_error("no painted light file");
     }
     rest = rest.subspan(kMagic.size());
     if (take_u32(rest) != kVersion) {
-        throw std::runtime_error("no ambient file of this version");
+        throw std::runtime_error("no painted light file of this version");
     }
-    std::vector<RoomAmbient> rooms;
-    for (uint32_t left = take_u32(rest); left > 0; --left) {
-        RoomAmbient room;
-        room.room = take_u32(rest);
-        room.color.x = take_channel(rest);
-        room.color.y = take_channel(rest);
-        room.color.z = take_channel(rest);
-        if (!rooms.empty() && room.room <= rooms.back().room) {
-            throw std::runtime_error("ambient file holds its rooms out of order");
-        }
-        rooms.push_back(room);
+    const size_t count = take_u32(rest);
+    if (rest.size() != count * kColorChannels) {
+        throw std::runtime_error("painted light file does not hold its count of vertices");
     }
-    if (!rest.empty()) {
-        throw std::runtime_error("ambient file holds more than its rooms");
+    std::vector<MoTechVec3> colors;
+    colors.reserve(count);
+    for (; !rest.empty(); rest = rest.subspan(kColorChannels)) {
+        colors.push_back({static_cast<float>(rest[0]) / kShownByte,
+                          static_cast<float>(rest[1]) / kShownByte,
+                          static_cast<float>(rest[2]) / kShownByte});
     }
-    return rooms;
+    return colors;
 }
 
 } // namespace df::level
