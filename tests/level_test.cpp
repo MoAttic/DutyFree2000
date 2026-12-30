@@ -565,7 +565,22 @@ void the_levels_of_the_packs_are_written() {
     disk.put("/stage/PAK/asset-MISC.PAK", "not a pack at all");
     disk.put("/stage/PAK/asset-TEX.PAK", pack({{"Textures/0070.qpm", indexed_texture(128)}}));
     disk.put("/stage/PAK/asset-TORN.PAK", pack({{"a", {1}}}) + "x");
+    // What an earlier export and a bake left is gone afterwards. The open files of a level stay.
+    const std::vector<std::string> stale{"level1.light_bake.bin", "level1.older.bin",
+                                         "level6.light_scene.json", "level40.albedo.bin"};
+    for (const std::string &name : stale) {
+        disk.put("/stage/levels/" + name, "old");
+    }
+    disk.put("/stage/levels/level1/level1.glb", "open");
+    disk.put("/stage/levels/level.json", "open");
+    disk.put("/stage/levels/lighting_version.txt", "0\n");
+    assert(!df::level::lighting_is_current("/stage"));
     const auto report = df::level::export_lighting("/stage");
+    assert(df::level::lighting_is_current("/stage"));
+    for (const std::string &name : stale) {
+        assert(!disk.has("/stage/levels/" + name));
+    }
+    assert(disk.has("/stage/levels/level1/level1.glb") && disk.has("/stage/levels/level.json"));
     assert(report.levels == 2 && report.refused.size() == 4);
     assert(report.refused[0] == "asset-TORN.PAK: Invalid P4CK directory");
     assert(report.refused[1].starts_with("level 6: Invalid compressed P4CK entry"));

@@ -14,9 +14,17 @@
 #include "level_scene.h"
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace df::level {
+
+/** The file that says which lighting data a data folder holds, and its text for the data of this
+ *  program. Raise the number with every change of what the export writes, or of what the light of a
+ *  scene means to a bake. The setup and the first start of a changed program then remove the older
+ *  data and its bakes, and the renderer refuses what is left. */
+inline constexpr const char *kLightingStampFile = "levels/lighting_version.txt";
+inline constexpr std::string_view kLightingStamp = "1\n";
 
 /** Sets the intensity of every lamp of the scene and adds the sun of a level whose vertex colours
  *  show one. */

@@ -2,6 +2,7 @@
 #include "standalone.h"
 #include "host.h"
 #include "level/cursor_files.h"
+#include "level/level_export.h"
 #include "qcommon/com_pack.h"
 #include "standalone_editions.h"
 #include "sys/sys_diagnostics.h"
@@ -216,6 +217,24 @@ dfs::PackCheck checked_pack(const fs::path &folder) {
     return dfs::check_pack(folder, required);
 }
 
+/** Replaces the lighting data of an older program with that of this one, once, from the pack's own
+ *  copy of the disc packs. A folder that refuses it still boots, and the renderer turns the older
+ *  data away. */
+void refresh_lighting(const fs::path &folder) {
+    try {
+        if (df::level::lighting_is_current(folder)) {
+            return;
+        }
+        dfs_write_text(stderr, "DutyFree2000: replacing older lighting data in %s...\n",
+                       folder.string().c_str());
+        for (const auto &reason : df::level::export_lighting(folder).refused) {
+            dfs_write_text(stderr, "DutyFree2000: no lighting data for %s\n", reason.c_str());
+        }
+    } catch (const std::exception &e) {
+        dfs_write_text(stderr, "DutyFree2000: cannot replace the lighting data: %s\n", e.what());
+    }
+}
+
 /** Finds the edition a folder holds a complete install of, or none. */
 const Edition *find_bootable(const fs::path &candidate) {
     if (!df::host::is_file(candidate / "disc.bin")) {
@@ -244,6 +263,7 @@ std::optional<int> boot_candidate(char *program, int (*boot)(const dfs::Launch &
     if (!edition) {
         return std::nullopt;
     }
+    refresh_lighting(candidate);
     if (!df::host::change_dir(candidate)) {
         return 1;
     }

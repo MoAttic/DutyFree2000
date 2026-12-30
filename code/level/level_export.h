@@ -19,10 +19,15 @@ struct ExportReport {
 };
 
 /**
- * Builds the light scenes and albedo files of the packs under root/PAK. A level that does not
- * decode, or names a texture that no pack holds or that does not decode, gets no file and is named
- * in the report. A failed read or write throws std::ios_base::failure.
+ * Builds the light scenes and albedo files of the packs under root/PAK. First it removes every
+ * lighting file of an earlier export, with the bakes made from it. A level that does not decode, or
+ * names a texture that no pack holds or that does not decode, gets no file and is named in the
+ * report. A failed read, write or removal throws std::ios_base::failure, and the folder then does
+ * not count as current.
  */
 ExportReport export_lighting(const std::filesystem::path &root);
+
+/** Tells whether the lighting data of a data folder is a whole export of this program. */
+bool lighting_is_current(const std::filesystem::path &root);
 
 } // namespace df::level

@@ -23,6 +23,7 @@ constexpr const char *kNoScene = "No lighting data for this level";
 constexpr const char *kNoBakeAnywhere = "No level has baked lighting yet";
 constexpr const char *kNoSceneAnywhere = "No level has lighting data yet";
 constexpr const char *kNoAlbedo = "No textures for this level yet";
+constexpr const char *kOlderData = "The lighting data is from another version of the game";
 constexpr const char *kBrokenScene = "The lighting data of this level is broken";
 /** The levels that can have lighting data are numbered below the menus of the guest. */
 constexpr uint32_t kLevelNumbers = 100;
@@ -171,6 +172,9 @@ std::string load_light_level(uint32_t number, const LightFiles &files, LightLeve
     const auto scene_file = files(name + ".light_scene.bin");
     if (!scene_file) {
         return {};
+    }
+    if (files(df::level::kLightingStampFile) != df::level::kLightingStamp) {
+        return kOlderData;
     }
     LightLevel level;
     MoTechLightScene *scene = nullptr;

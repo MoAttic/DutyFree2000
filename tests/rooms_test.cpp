@@ -138,7 +138,8 @@ struct Made {
 };
 
 Files files_of(const Made &made) {
-    Files files{{"levels/level7.light_scene.bin", scene_bytes(made.surface, made.lights)},
+    Files files{{df::level::kLightingStampFile, std::string(df::level::kLightingStamp)},
+                {"levels/level7.light_scene.bin", scene_bytes(made.surface, made.lights)},
                 {"levels/level7.albedo.bin", albedo_bytes(made.color)},
                 {"levels/level7.painted_light.bin", painted_bytes(made.painted)}};
     if (made.baked) {

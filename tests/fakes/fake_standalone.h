@@ -8,6 +8,7 @@
 #include "fake_host.h"
 #include "install.h"
 #include "level/cursor_files.h"
+#include "level/level_export.h"
 #include "qcommon/com_pack.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_report.h"
@@ -17,6 +18,7 @@
 #include <cstring>
 #include <map>
 #include <optional>
+#include <set>
 #include <shimmy/paths.h>
 #include <string>
 #include <vector>
@@ -39,6 +41,10 @@ struct State {
     std::string disc_edition = "eu";
     /** The folders whose missing cursor files can be written, and those that were. */
     std::vector<std::filesystem::path> curable, cured;
+    /** The folders with older lighting data, those that got new data, and why that fails. */
+    std::set<std::filesystem::path> dim;
+    std::vector<std::filesystem::path> relit;
+    std::string relight_error;
     std::vector<std::string> extracted;
     /** Why the extraction fails, or empty when it does not. */
     std::string extract_error;
@@ -114,6 +120,17 @@ std::vector<std::string> export_cursors(const std::filesystem::path &root) {
     fake::state.cured.push_back(root);
     fake::state.packs[root] = dfs::PackState::Ready;
     return {};
+}
+bool lighting_is_current(const std::filesystem::path &root) {
+    return !fake::state.dim.contains(root);
+}
+ExportReport export_lighting(const std::filesystem::path &root) {
+    if (!fake::state.relight_error.empty()) {
+        throw std::ios_base::failure(fake::state.relight_error);
+    }
+    fake::state.relit.push_back(root);
+    fake::state.dim.erase(root);
+    return {1, {"level 6: broken"}};
 }
 } // namespace df::level
 

@@ -127,6 +127,24 @@ void an_incomplete_pack_is_passed_over() {
     CHECK(fake::state.messages.find("needs the disc (/data)") != std::string::npos);
 }
 
+/** The first start of a changed program replaces the lighting data, and only that of the pack it
+ *  boots. A pack that cannot be written still boots. */
+void older_lighting_data_is_replaced_once() {
+    fake::reset();
+    fake::put_edition("/data/packs/eu", "SLES_500.78");
+    fake::state.dim = {"/data/packs/eu"};
+    char program[] = "timesplitters";
+    CHECK(standalone_has_edition("/data") && fake::state.relit.empty());
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 41);
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 42);
+    CHECK(fake::state.relit == std::vector<fs::path>{"/data/packs/eu"});
+    CHECK(fake::state.messages.find("no lighting data for level 6") != std::string::npos);
+    fake::state.dim = {"/data/packs/eu"};
+    fake::state.relight_error = "read only";
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 43);
+    CHECK(fake::state.messages.find("cannot replace the lighting data") != std::string::npos);
+}
+
 void a_pack_from_before_the_cursors_writes_them_once() {
     fake::reset();
     fake::put_edition("/data/packs/eu", "SLES_500.78");
@@ -187,6 +205,7 @@ int main() {
     search_tries_the_folders_in_order();
     an_explicit_folder_boots_its_edition();
     an_incomplete_pack_is_passed_over();
+    older_lighting_data_is_replaced_once();
     a_pack_from_before_the_cursors_writes_them_once();
     a_read_only_system_folder_boots_without_being_written();
     no_data_exits_3_and_tells_where_to_put_the_disc();

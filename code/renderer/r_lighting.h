@@ -44,8 +44,9 @@ struct LightLevel {
 
 /** Reads levels/levelN.light_scene.bin, levels/levelN.light_bake.bin, levels/levelN.albedo.bin
  *  and levels/levelN.painted_light.bin into an empty level.
- *  Returns why a file that is there cannot be used, empty when done: it is broken, the bake was
- *  made for another scene or its format cannot be sampled. A refused level stays empty. */
+ *  Returns why a file that is there cannot be used, empty when done: another version of the game
+ *  wrote it, it is broken, the bake was made for another scene or its format cannot be sampled. A
+ * refused level stays empty. */
 std::string load_light_level(uint32_t number, const LightFiles &files, LightLevel &out);
 
 /** Says what the level lacks for a choice other than Authentic, empty when it has all of it. */

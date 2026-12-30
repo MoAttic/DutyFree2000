@@ -91,7 +91,8 @@ std::string painted_bytes() {
 }
 
 Files lit_files() {
-    return {{"levels/level7.light_scene.bin", scene_bytes()},
+    return {{df::level::kLightingStampFile, std::string(df::level::kLightingStamp)},
+            {"levels/level7.light_scene.bin", scene_bytes()},
             {"levels/level7.painted_light.bin", painted_bytes()},
             {"levels/level7.light_bake.bin", bake_bytes()},
             {"levels/level7.albedo.bin", albedo_bytes()}};
@@ -118,7 +119,8 @@ void authentic_fallback() {
 void missing_data_is_refused() {
     CHECK(refusal(kBaked, {}) == "No baked lighting for this level yet");
     CHECK(refusal(kDynamic, {}) == "No lighting data for this level");
-    Files scene_only{{"levels/level7.light_scene.bin", scene_bytes()}};
+    Files scene_only{{df::level::kLightingStampFile, std::string(df::level::kLightingStamp)},
+                     {"levels/level7.light_scene.bin", scene_bytes()}};
     CHECK(refusal(kBaked, scene_only) == "No baked lighting for this level yet");
     // An export without the light painted on its vertices lacks lighting data.
     CHECK(refusal(kDynamic, scene_only) == "No lighting data for this level");
@@ -143,6 +145,17 @@ void missing_data_is_refused() {
     LightLevel level;
     CHECK(!renderer::load_light_level(kLevel, reader(broken), level).empty());
     CHECK(!level.scene && !level.bake && level.albedo.empty());
+}
+
+/** Data that another version of the game wrote is refused as a whole, its bake included. */
+void older_data_is_refused() {
+    const std::string why = "The lighting data is from another version of the game";
+    Files older = lit_files();
+    older[df::level::kLightingStampFile] = "0\n";
+    CHECK(refusal(kBaked, older) == why && refusal(kDynamic, older) == why);
+    older.erase(df::level::kLightingStampFile);
+    CHECK(refusal(kBaked, older) == why && refusal(kDynamic, older) == why);
+    CHECK(refusal(kAuthentic, older, false, kBaked).empty());
 }
 
 /** The refusal with no level in play, as in the main menu and at boot. */
@@ -253,6 +266,7 @@ int main() {
     test_begin();
     authentic_fallback();
     missing_data_is_refused();
+    older_data_is_refused();
     menu_asks_the_folder();
     lightmap_is_sampled();
     room_lights_compose();

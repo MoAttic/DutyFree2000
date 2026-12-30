@@ -160,11 +160,54 @@ void export_level(const fs::path &root, const Index &index, uint32_t number, con
     write_file(root / kLevelsFolder / (name + ".painted_light.bin"), painted_light);
 }
 
+/** Tells whether a file of the levels folder is lighting data: levelN.<kind>.<ending>. The open
+ *  files of a level lie in a folder of their own. */
+bool is_lighting_file(const std::string &name) {
+    constexpr std::string_view kPrefix = "level";
+    const auto number = number_after(name, kPrefix);
+    if (!number) {
+        return false;
+    }
+    const std::string_view rest =
+        std::string_view(name).substr(kPrefix.size() + std::to_string(*number).size());
+    return rest.starts_with('.') && rest.find('.', 1) != std::string_view::npos;
+}
+
+/** Removes a file and throws when it is still there. */
+void remove_file(const fs::path &path) {
+    host::remove_all(path);
+    if (host::exists(path)) {
+        throw std::ios_base::failure("Cannot remove " + path.string());
+    }
+}
+
+/** Removes the lighting data of every earlier export and the bakes made from it. The stamp goes
+ *  first, so that a removal cut short does not leave a folder that counts as current. */
+void remove_lighting(const fs::path &root) {
+    remove_file(root / kLightingStampFile);
+    for (const fs::path &path : host::list(root / kLevelsFolder)) {
+        if (host::is_file(path) && is_lighting_file(path.filename().string())) {
+            remove_file(path);
+        }
+    }
+}
+
 } // namespace
+
+bool lighting_is_current(const fs::path &root) {
+    const fs::path stamp = root / kLightingStampFile;
+    if (!host::is_file(stamp) || host::size(stamp) != kLightingStamp.size()) {
+        return false;
+    }
+    std::string text(kLightingStamp.size(), '\0');
+    host::open_read(stamp)->read(text.data(), static_cast<std::streamsize>(text.size()));
+    return text == kLightingStamp;
+}
 
 ExportReport export_lighting(const fs::path &root) {
     ExportReport report;
     host::make_dirs(root / kLevelsFolder);
+    remove_lighting(root);
     Index index;
     for (const fs::path &pack : packs_of(root)) {
         index_pack(pack, index, report);
@@ -179,6 +222,7 @@ ExportReport export_lighting(const fs::path &root) {
             report.refused.push_back("level " + std::to_string(number) + ": " + e.what());
         }
     }
+    write_file(root / kLightingStampFile, {kLightingStamp.begin(), kLightingStamp.end()});
     return report;
 }
 
