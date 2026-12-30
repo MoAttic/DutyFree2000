@@ -246,6 +246,10 @@ bool submit(uint64_t vsync, Frame frame) {
         }
     }
     if (diag.headless) {
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
+        // present() never runs here, so the saved options, Lighting among them, open on this path.
+        open_headless_options();
+#endif
         (void)headless_presenter().present(frame.display, sys::Presentation{}, nullptr);
         return false;
     }

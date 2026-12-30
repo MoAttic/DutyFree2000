@@ -483,6 +483,16 @@ foreach(name IN ITEMS backdrop gpu_queue gpu_sizes_rates gs_picture display_extr
     add_test(NAME ${name} COMMAND ${name}_test)
   endif()
 endforeach()
+# The saved Lighting of a headless run. Its options open once in a process, so each choice is a test.
+# Its test names are no target name, so the fake diagnostics are linked here.
+add_executable(headless_lighting_test tests/headless_lighting_test.cpp tests/fakes/fake_disk.cpp
+  tests/fakes/fake_diagnostics.cpp)
+dfs_house(headless_lighting_test)
+target_compile_options(headless_lighting_test PRIVATE -UNDEBUG)
+target_link_libraries(headless_lighting_test PRIVATE dfs_renderer dfs_sys)
+foreach(choice IN ITEMS authentic baked dynamic)
+  add_test(NAME headless_lighting_${choice} COMMAND headless_lighting_test ${choice})
+endforeach()
 # The numbers of a benchmark, the device of a host without a GPU and the scene of the Tiny target.
 add_executable(benchmark_test tests/benchmark_test.cpp)
 dfs_house(benchmark_test)

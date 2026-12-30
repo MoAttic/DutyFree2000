@@ -6,10 +6,12 @@
 #include "r_rooms.h"
 #include "r_ui.h"
 #include "sys/sys_backdrop.h"
+#include "sys/sys_diagnostics.h"
 #include "sys/sys_display_modes.h"
 #include "sys/sys_frame.h"
 #include "sys/sys_interp.h"
 #include "sys/sys_presenter.h"
+#include "sys/sys_report.h"
 #include "ui/options_store.h"
 #include "ui/ui_public.h"
 #include <algorithm>
@@ -249,8 +251,7 @@ PictureAlpha::~PictureAlpha() {
 
 /** See the header: the way from the view of a tick to the next. */
 bool interpolated_view(uint64_t tick, float (&out)[sys::kMatrixFloats]) {
-    const sys::NextView next =
-        sys::live_camera().view_from(tick, interpolation_alpha(), out);
+    const sys::NextView next = sys::live_camera().view_from(tick, interpolation_alpha(), out);
     const Session &s = session();
     // A paused level has no next tick either, and there the mouse turns nothing.
     if (next == sys::NextView::Pending && s.host.late_look && in_gameplay(s)) {
@@ -549,6 +550,11 @@ std::string apply_shared_options(const Session &s, const TsOptions &next,
     return {};
 }
 
+/** Says whether the run has no window, so no display option has anything to apply to. */
+bool headless() {
+    return sys::diagnostics().headless;
+}
+
 /** The apply callback of the options store: checks the change against the host and applies it. */
 std::string apply_options(const TsOptions &next, const TsOptions &previous) {
     Session &s = session();
@@ -563,8 +569,10 @@ std::string apply_options(const TsOptions &next, const TsOptions &previous) {
     if (auto error = apply_cursor(next, previous); !error.empty()) {
         return error;
     }
-    if (auto error = host_apply_display(s, next, previous); !error.empty()) {
-        return error;
+    if (!headless()) {
+        if (auto error = host_apply_display(s, next, previous); !error.empty()) {
+            return error;
+        }
     }
     return apply_shared_options(s, next, previous);
 }
@@ -572,7 +580,9 @@ std::string apply_options(const TsOptions &next, const TsOptions &previous) {
 /** The restore callback of the options store: undoes a refused change. */
 void restore_options(const TsOptions &previous) {
     Session &s = session();
-    host_restore_display(s);
+    if (!headless()) {
+        host_restore_display(s);
+    }
     if (s.host.slots) {
         s.host.slots(previous.memory_card_1, previous.memory_card_2);
     }
@@ -580,24 +590,36 @@ void restore_options(const TsOptions &previous) {
         // The old choice was in force, so a refusal here can only repeat the one being undone.
         (void)s.host.bodies(previous.ragdoll != 0, previous.corpse_fade);
     }
-    host_options_restored(s);
+    if (!headless()) {
+        host_options_restored(s);
+    }
 }
 
-/** Loads the options from the engine and builds the menu over them. */
-void init_options(Session &s) {
+/** Makes the options store over the engine, for a window and for a headless run alike. */
+void make_store(Session &s) {
     if (!s.engine) {
         throw std::logic_error("The renderer opened without an engine");
     }
     s.store = std::make_unique<OptionsStore>(s.engine,
                                              AudioHost{&sys::audio_output(), sys::audio_opened()},
                                              apply_options, restore_options);
-    s.menu = std::make_unique<OptionsMenu>(*s.store);
-    s.menu->play = s.host.menu_sound;
+}
+
+/** Puts the saved options in force and returns why the load was refused, empty when it was not. */
+std::string load_options(Session &s) {
     TsOptions defaults;
     defaults.base_version = s.host.version;
     // The run already drew from its seed, so the reload must not pass through another one.
     defaults.rng_seed = s.store->effective().rng_seed;
-    s.menu->error(s.store->load(defaults));
+    return s.store->load(defaults);
+}
+
+/** Loads the options from the engine and builds the menu over them. */
+void init_options(Session &s) {
+    make_store(s);
+    s.menu = std::make_unique<OptionsMenu>(*s.store);
+    s.menu->play = s.host.menu_sound;
+    s.menu->error(load_options(s));
     host_options_ready(s);
 }
 
@@ -763,7 +785,13 @@ bool rooms_take() {
     const bool taken = s.rooms.take({mode, options.shadows != 0}, site->level.value_or(0),
                                     light_files(site->folder), why);
     if (!why.empty() && s.engine) {
-        s.engine->print(why + ". The game draws its own rooms.");
+        const std::string told = why + ". The game draws its own rooms.";
+        s.engine->print(told);
+        // A headless run has no console to read, and its captures must not pass for the chosen
+        // mode.
+        if (headless()) {
+            dfs_write_text(stderr, "%s\n", told.c_str());
+        }
     }
     return taken;
 }
@@ -796,6 +824,23 @@ uint64_t world_begins(const float (&view_projection)[sys::kMatrixFloats], float 
 
 uint64_t world_rests() {
     return session().marks ? submit_mark(std::nullopt) : 0;
+}
+
+/** See the header: the options of a run with no window. Like the open of the window, the load is
+ *  no guest time. */
+void open_headless_options() {
+    Session &s = session();
+    if (s.store) {
+        return;
+    }
+    const uint64_t opened_at = sys::monotonic_ns();
+    make_store(s);
+    if (const auto refusal = load_options(s); !refusal.empty()) {
+        dfs_write_text(stderr, "%s\n", refusal.c_str());
+    }
+    if (s.host.exclude_time) {
+        s.host.exclude_time(sys::monotonic_ns() - opened_at);
+    }
 }
 
 /** Installs the host callbacks. */
