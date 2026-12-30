@@ -179,6 +179,67 @@ struct MadePack {
         files["audio/fixture/hey.wav"] = make_wav();
     }
 
+    /** One bone that falls. */
+    static Json fall(const std::string &bone, int parent, const char *anatomy) {
+        return {
+            {"bone", bone}, {"parent", parent}, {"anatomy", anatomy}, {"mass", 1}, {"strength", 1}};
+    }
+
+    /** Gives a character every joint of a body in place of its two. Its arms point to its sides. */
+    void stand_up(const std::string &id) {
+        struct Joint {
+            const char *anatomy;
+            int parent;
+            std::array<float, 3> place;
+        };
+        const std::vector<Joint> joints = {
+            {"root", -1, {0, 0.5f, 0}},       {"spine", 0, {0, 0.6f, 0}},
+            {"neck", 1, {0, 0.8f, 0}},        {"shoulder", 1, {0.1f, 0.75f, 0}},
+            {"elbow", 3, {0.25f, 0.75f, 0}},  {"wrist", 4, {0.4f, 0.75f, 0}},
+            {"hip", 0, {0.05f, 0.45f, 0}},    {"knee", 6, {0.05f, 0.25f, 0}},
+            {"ankle", 7, {0.05f, 0.05f, 0}},  {"shoulder", 1, {-0.1f, 0.75f, 0}},
+            {"elbow", 9, {-0.25f, 0.75f, 0}}, {"wrist", 10, {-0.4f, 0.75f, 0}},
+            {"hip", 0, {-0.05f, 0.45f, 0}},   {"knee", 12, {-0.05f, 0.25f, 0}},
+            {"ankle", 13, {-0.05f, 0.05f, 0}}};
+        const std::string folder = "data/fixture/" + id + "/";
+        Json rig = Json::array(), doll = Json::array(), nodes = Json::array();
+        for (size_t i = 0; i < joints.size(); ++i) {
+            const auto &[anatomy, parent, place] = joints[i];
+            std::array<float, 3> step = place;
+            for (size_t axis = 0; parent >= 0 && axis < step.size(); ++axis) {
+                step[axis] -= joints[static_cast<size_t>(parent)].place[axis];
+            }
+            const std::string name = "joint" + std::to_string(i);
+            rig.push_back({{"name", name},
+                           {"parent", parent},
+                           {"position", step},
+                           {"rotation", {0, 0, 0, 1}}});
+            doll.push_back(fall(name, parent, anatomy));
+            nodes.push_back({{"name", name}});
+        }
+        nodes.push_back({{"name", "body"}, {"mesh", 0}});
+        documents[folder + "rig.json"]["joints"] = rig;
+        documents[folder + "rig.json"]["upper"] = {"joint1"};
+        documents[folder + "rig.json"]["lower"] = {"joint6"};
+        for (Json &tag : documents[folder + "rig.json"]["tags"]) {
+            tag["joint"] = "joint2";
+        }
+        documents[folder + "ragdoll.json"]["joints"] = doll;
+        const auto count = static_cast<uint32_t>(joints.size());
+        documents[folder + "clips.json"]["joints"] = count;
+        documents[folder + "clips.json"]["clips"][1]["offset"] = 16 + 28 * count;
+        std::string tracks = "MTCL";
+        for (const uint32_t word : {1u, count, 2u}) {
+            put_number(tracks, word, 4);
+        }
+        for (uint32_t key = 0; key < 2 * count; ++key) {
+            put_floats(tracks, {0, 1, 0, 0, 0, 0, 1});
+        }
+        files[folder + "clips.bin"] = tracks;
+        files["models/fixture/" + id + ".glb"] =
+            make_glb(nodes, "textures/fixture/" + id + ".png", count);
+    }
+
     /** Adds a character of two joints with two moves and one sound. */
     void add_character(const std::string &id, const std::string &title, int order) {
         const Json place = {{"position", {0, 1, 0}}, {"rotation", {0, 0, 0, 1}}};
@@ -191,6 +252,9 @@ struct MadePack {
             tag.update({{"tag", name}, {"joint", "top"}});
             tags.push_back(tag);
         }
+        documents[folder + "ragdoll.json"] = {
+            {"schema", "motech.ragdoll/1"},
+            {"joints", Json::array({fall("hips", -1, "root"), fall("top", 0, "neck")})}};
         documents[folder + "rig.json"] = {{"schema", "motech.rig/1"},
                                           {"joints", {hips, top}},
                                           {"tags", tags},

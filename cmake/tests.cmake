@@ -261,6 +261,8 @@ dfs_adapter_test(demo dfs_shim tests/fakes/fake_disk.cpp)
 add_test(NAME demo COMMAND demo_test)
 dfs_adapter_test(mod_ingress dfs_options shim/iop/cd.cpp tests/fakes/fake_disk.cpp)
 add_test(NAME mod_ingress COMMAND mod_ingress_test)
+dfs_adapter_test(cast_files dfs_shim tests/fakes/fake_disk.cpp)
+add_test(NAME cast_files COMMAND cast_files_test)
 dfs_adapter_test(body df_level)
 add_test(NAME body COMMAND body_test)
 dfs_adapter_test(cast dfs_qcommon tests/fakes/fake_disk.cpp)
@@ -448,6 +450,10 @@ add_test(NAME botplayer COMMAND botplayer_test)
 # The mouse look from the counts to the view angles of a made up guest.
 dfs_adapter_test(look dfs_shim)
 add_test(NAME look COMMAND look_test)
+
+# The files that the host brings to the guest by name.
+dfs_adapter_test(host_files dfs_shim)
+add_test(NAME host_files COMMAND host_files_test)
 
 # Two machines of a match over the simulated network, in both tiers.
 dfs_adapter_test(match dfs_shim)

@@ -16,6 +16,8 @@ extern "C" {
 #include <bit>
 #include <cstdlib>
 #include <initializer_list>
+#include <optional>
+#include <span>
 #include <string_view>
 
 /** Named numbers of the native bridge: argument slots, register numbers, strides and
@@ -217,6 +219,9 @@ struct Call {
     void StatsKillMade();
     /** Runs the guest code of the function a hook stands on. */
     void runBody();
+    std::optional<std::span<const uint8_t>> hostFile(uint32_t name);
+    void fileSize();
+    void fileLoadTo();
     bool poseWhole(uint32_t object, float frames, const std::function<void()> &read);
     void specialEnd();
     void enemyAddToWeaponList();

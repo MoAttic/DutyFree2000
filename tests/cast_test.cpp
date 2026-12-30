@@ -63,6 +63,7 @@ void leaves_out_one_character() {
     } cases[] = {
         {[&](MadePack &p) { p.documents.erase(folder + "rig.json"); },
          {"fixture:scout", "rig.json"}},
+        {[&](MadePack &p) { p.documents.erase(folder + "ragdoll.json"); }, {"ragdoll.json"}},
         {[&](MadePack &p) { p.documents[folder + "clips.json"]["joints"] = 3; }, {"clips.json"}},
         {[&](MadePack &p) { p.files.erase(folder + "clips.bin"); }, {"clips.bin"}},
         {[](MadePack &p) { p.files["models/fixture/scout.glb"] = "none"; }, {"scout.glb"}},

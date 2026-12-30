@@ -170,11 +170,15 @@ class MemberReader {
         }
     }
 
-    /** Reads the rig and the mesh, whose bones are the joints of the rig in their order. */
+    /** Reads the rig, its ragdoll and the mesh, whose bones are the joints of the rig in their
+     * order. */
     void read_body() {
         const std::string rig = document("rig.json");
         const std::string text = pack_.archive.read(rig);
         require(motech_rig_read(text.data(), text.size(), out_.rig.slot()), rig);
+        const std::string doll = document("ragdoll.json");
+        const std::string bones = pack_.archive.read(doll);
+        require(motech_doll_read(bones.data(), bones.size(), &*out_.rig, &out_.doll), doll);
         read_model(entry_.model, out_.model);
         if (out_.model->bone_count != out_.rig->joint_count) {
             throw std::runtime_error(std::string(entry_.model) +

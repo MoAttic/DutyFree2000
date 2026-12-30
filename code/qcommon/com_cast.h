@@ -13,6 +13,7 @@
 #include <vector>
 
 extern "C" {
+#include <motech/character_doll.h>
 #include <motech/character_model.h>
 #include <motech/character_rig.h>
 #include <motech/select_exit.h>
@@ -79,6 +80,7 @@ struct CastMember {
     std::string name; /**< <pack>:<character>, which no other one has. */
     std::string title;
     HeldRig rig;
+    MoTechDoll doll{}; /**< Says which joint is a knee or an elbow. */
     HeldClips clips;
     HeldModel model;
     std::vector<CastSound> sounds;

@@ -7,7 +7,9 @@ extern "C" {
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct R5900Context;
@@ -151,6 +153,11 @@ void game_set_look_hooks(const GameLookHooks &hooks);
 uint32_t game_look_record(uint32_t controller);
 /** Gives the next player tick the turn of a demo record. */
 void game_look_replay(uint32_t record);
+/** Gives the bytes of a file that the host brings, by the name the packs of the disc use, such as
+ *  ob/chrs/chr01.raw, or nothing to let the guest look on the disc. The bytes stay for the run. */
+using GameFileSource = std::function<std::optional<std::span<const uint8_t>>(std::string_view)>;
+/** Installs the files of the host, or takes them away with an empty source. */
+void game_set_file_source(GameFileSource source);
 /** Installs the listener of the characters, or takes it away with an empty one. */
 void game_set_body_hooks(const GameBodyHooks &hooks);
 /** Tells whether the guest is playing a recorded demo. A replay repeats the console's simulation,

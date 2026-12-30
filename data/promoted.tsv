@@ -509,3 +509,5 @@ zbtestEnd	fx/zbtest.c	0x002A6790	0x002A36A0	0x002A6AE8	promoted
 zbtestAdvanceAddPtr	fx/zbtest.c	0x002A7008	0x002A3F68	0x002A7360	promoted
 zbtestAdvanceTestPtr	fx/zbtest.c	0x002A7030	0x002A3F90	0x002A7388	promoted
 zbtestAdvanceDrawPtr	fx/zbtest.c	0x002A7058	0x002A3FB8	0x002A73B0	promoted
+fileSize	file/file.c	0x0021A338	0x00219828	0x0021A330	promoted
+fileLoadTo	file/file.c	0x0021A488	0x00219978	0x0021A480	promoted
