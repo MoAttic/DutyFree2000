@@ -22,8 +22,10 @@ constexpr size_t kFloorParts = 4;
 constexpr float kMaxIntensity = 2.0f;
 /** Red, green and blue. */
 constexpr size_t kColorChannels = 3;
-/** The bytes of one vertex of a painted light file, its color and its alpha. */
-constexpr size_t kPaintedChannels = 4;
+/** The place of the alpha in one vertex of a painted light file, after its color, and the bytes of
+ *  the vertex. */
+constexpr size_t kAlphaAt = kColorChannels;
+constexpr size_t kPaintedChannels = kAlphaAt + 1;
 constexpr size_t kCorners = 3;
 
 constexpr float kGoldenAngle = 2.39996322972865332f, kFullTurn = 6.28318530717958648f;
@@ -494,7 +496,7 @@ std::vector<Painted> read_painted_light(std::span<const uint8_t> file) {
     colors.reserve(count);
     for (; !rest.empty(); rest = rest.subspan(kPaintedChannels)) {
         const auto channel = [&rest](size_t c) { return static_cast<float>(rest[c]) / kShownByte; };
-        colors.push_back({{channel(0), channel(1), channel(2)}, channel(3)});
+        colors.push_back({{channel(0), channel(1), channel(2)}, channel(kAlphaAt)});
     }
     return colors;
 }

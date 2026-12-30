@@ -100,6 +100,7 @@ struct Gathered {
     std::vector<Rgb> baked;              /**< What the lightmap sends around each vertex. */
     std::vector<Rgb> peak;               /**< What it sends to the brightest place there. */
     std::map<Corners, size_t> triangles; /**< Where the indices of each triangle start. */
+    bool blended = false;                /**< The painted alpha covers what lies under it. */
 };
 
 /** A place on a grid and the way its surface faces. Corners of neighbouring surfaces that share
@@ -244,10 +245,10 @@ float inside_rect(float at, uint32_t start, uint32_t length, uint32_t side) {
 /** Adds one vertex to a mesh, its uv2 moved into the rectangle of its lightmap. Its alpha covers
  *  what lies under it in the blended pass alone. */
 bool gather_vertex(const Source &source, const MoTechLightBinding *binding,
-                   const MoTechLightVertex &from, const df::level::Painted &painted, uint32_t pass,
+                   const MoTechLightVertex &from, const df::level::Painted &painted,
                    Gathered &mesh) {
     Vertex v{from.position.x, from.position.y, from.position.z, from.uv1[0], from.uv1[1]};
-    v.a = pass == kTranslucentPass ? painted.alpha : 1.0f;
+    v.a = mesh.blended ? painted.alpha : 1.0f;
     Rgb baked{}, peak{};
     if (binding) {
         float uv[2];
@@ -281,9 +282,10 @@ bool gather(const Source &source, const MoTechLightSurface &surface,
         (surface.flags & MOTECH_SURFACE_CAST_SHADOW) != 0 ? kOpaquePass : kTranslucentPass;
     Gathered &mesh =
         meshes[{surface.room, pass, surface.material, binding ? binding->image : kNoImage}];
+    mesh.blended = pass == kTranslucentPass;
     const auto first = static_cast<uint32_t>(mesh.vertices.size());
     for (uint32_t i = 0; i < surface.vertex_count; ++i) {
-        if (!gather_vertex(source, binding, surface.vertices[i], painted[i], pass, mesh)) {
+        if (!gather_vertex(source, binding, surface.vertices[i], painted[i], mesh)) {
             return false;
         }
     }

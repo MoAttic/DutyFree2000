@@ -73,6 +73,10 @@ constexpr uint32_t kStripEnd = 0x8000u;
 constexpr uint32_t kStripFlipBit = 16;
 constexpr uint32_t kCorners = 3;
 constexpr uint32_t kAxes = 3;
+/** The place of the alpha in a vertex color, after red, green and blue. */
+constexpr uint32_t kAlphaAt = 3;
+/** The values that tell two corners of one place apart: both of uv1 and the alpha. */
+constexpr uint32_t kCornerValues = 3;
 /** Positions are compared on a grid of this many steps a world unit. */
 constexpr double kGrid = 64.0;
 /** A vertex this many grid steps off a plane still lies in it. */
@@ -245,7 +249,7 @@ Painted read_color(const Blob &file, uint64_t at) {
     const auto channel = [&file, at](uint32_t c) {
         return static_cast<float>(file.u8(at + c)) * kVertexScale;
     };
-    return {{channel(0), channel(1), channel(2)}, channel(3)};
+    return {{channel(0), channel(1), channel(2)}, channel(kAlphaAt)};
 }
 
 /** Adds the triangles of one strip, wound as the collision builder of the game winds them. */
@@ -501,7 +505,7 @@ void unwrap(Surface &surface, const std::vector<Point> &points, uint32_t axis) {
 
 /** A corner of a surface: its grid point and the bits of its uv1 and its alpha. Two corners that
  *  cover what lies under them differently are two. */
-using Corner = std::pair<Point, std::array<uint32_t, 3>>;
+using Corner = std::pair<Point, std::array<uint32_t, kCornerValues>>;
 
 /** The corners of a surface found so far, by what tells them apart. */
 struct Corners {
