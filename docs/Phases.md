@@ -54,7 +54,7 @@ close in order. Stable first light needs all five and the frame time floors.
 - Milestone E, interpolation with Widescreen, Field of View and Frame Limit on desktop and native hosts. Built so far:
   - Hor plus: `dfs_matrixPerspective` widens the horizontal axis by the output aspect over 4 by 3 and keeps the
     vertical field. `dfs_viewSet` passes it and `tanX` follows, so culling matches the picture. `view_test`.
-  - Tick grid: `code/sys/sys_interp.h` blends camera and transform poses with a teleport snap guard. `interp_test`.
+  - Tick grid: `code/sys/sys_interp.h` blends the camera through `motech_interp` with a teleport snap guard. `interp_test`.
   - Frame Limit: the host presents the held frame again up to the cap while the guest idles. It ends one cap period
     before the next tick. The alpha of each
     extra present comes from the MoTech picture clock, locked to the cap when a tick holds a whole number of its

@@ -250,7 +250,7 @@ PictureAlpha::~PictureAlpha() {
 /** See the header: the way from the view of a tick to the next. */
 bool interpolated_view(uint64_t tick, float (&out)[sys::kMatrixFloats]) {
     const sys::NextView next =
-        sys::live_camera().view_from(tick, static_cast<float>(interpolation_alpha()), out);
+        sys::live_camera().view_from(tick, interpolation_alpha(), out);
     const Session &s = session();
     // A paused level has no next tick either, and there the mouse turns nothing.
     if (next == sys::NextView::Pending && s.host.late_look && in_gameplay(s)) {

@@ -104,15 +104,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
   # The native setup: its own sources, a fake host and a fake Shimmy.
   add_executable(native_setup_test tests/native_setup_test.cpp tests/fakes/fake_host.cpp
-    packaging/native/install.cpp packaging/native/program_files.cpp packaging/linux/runtime.cpp
-    code/qcommon/com_sha256.c)
+    packaging/native/install.cpp packaging/native/program_files.cpp packaging/linux/runtime.cpp)
   dfs_house(native_setup_test)
   target_compile_options(native_setup_test PRIVATE -UNDEBUG)
   target_include_directories(native_setup_test BEFORE PRIVATE "${_df_synth_dir}")
   target_include_directories(native_setup_test PRIVATE code packaging/native "${DF_SHIMMY_DIR}/include")
   target_compile_definitions(native_setup_test PRIVATE
     DF_SHIMMY_BUNDLE DF_INSTALLER_VERSION="0.1.0-beta.2")
-  target_link_libraries(native_setup_test PRIVATE df_chd_codecs df_level ZLIB::ZLIB)
+  target_link_libraries(native_setup_test PRIVATE df_chd_codecs df_level motech_pack ZLIB::ZLIB)
   add_test(NAME native_setup COMMAND native_setup_test)
 
   # The Windows install step, which takes the place of the Linux one, against a faked unpacker.
@@ -132,7 +131,7 @@ foreach(test IN ITEMS audio_lifecycle audio_clock core core_files game_api game_
   target_compile_options(${test}_test PRIVATE -UNDEBUG)
   add_test(NAME ${test} COMMAND ${test}_test)
 endforeach()
-foreach(test IN ITEMS client core renderer_native native_ui)
+foreach(test IN ITEMS client renderer_native native_ui)
   add_test(NAME ${test}_heavy COMMAND ${test}_test 0 1 heavy)
 endforeach()
 target_include_directories(ps2_float_test PRIVATE code)

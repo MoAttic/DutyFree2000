@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
+#include <stdexcept>
 
 using namespace dfs::sys;
 
@@ -16,16 +17,8 @@ static bool near(float a, float b, float eps = 1e-5f) {
     return std::fabs(a - b) <= eps;
 }
 
-static Pose pose(float x, float y, float z, float angle = 0.0f) {
-    Pose p;
-    p.pos[0] = x;
-    p.pos[1] = y;
-    p.pos[2] = z;
-    p.rot[0] = 0;
-    p.rot[1] = std::sin(angle * 0.5f);
-    p.rot[2] = 0;
-    p.rot[3] = std::cos(angle * 0.5f);
-    return p;
+static MoTechPose pose(float x, float y, float z, float angle = 0.0f) {
+    return {{x, y, z}, {0, std::sin(angle * 0.5f), 0, std::cos(angle * 0.5f)}};
 }
 
 static void alpha() {
@@ -37,55 +30,8 @@ static void alpha() {
     assert(alpha_within(50, 100, 0) == 1.0);
 }
 
-static void interpolation() {
-    assert(clamp_alpha(-1.0f) == 0.0f && clamp_alpha(2.0f) == 1.0f && clamp_alpha(0.25f) == 0.25f);
-    assert(clamp_alpha(std::nanf("")) == 1.0f);
-    const Pose a = pose(0, 10, 0), b = pose(4, 10, -8, 1.0f);
-    // The ends are the two states.
-    Pose at0 = interpolate(a, b, 0.0f), at1 = interpolate(a, b, 1.0f);
-    for (int i = 0; i < 3; ++i)
-        assert(near(at0.pos[i], a.pos[i]) && near(at1.pos[i], b.pos[i]));
-    for (int i = 0; i < 4; ++i)
-        assert(near(at0.rot[i], a.rot[i]) && near(at1.rot[i], b.rot[i]));
-    // The middle is half way, and the rotation stays a unit quaternion.
-    Pose mid = interpolate(a, b, 0.5f);
-    assert(near(mid.pos[0], 2) && near(mid.pos[1], 10) && near(mid.pos[2], -4));
-    float length = 0;
-    for (float q : mid.rot)
-        length += q * q;
-    assert(near(length, 1.0f));
-    assert(near(mid.rot[1], std::sin(0.25f), 1e-3f));
-    // An alpha outside [0, 1] never extrapolates.
-    assert(near(interpolate(a, b, 3.0f).pos[0], 4) && near(interpolate(a, b, -3.0f).pos[0], 0));
-    // The shorter arc: a quaternion and its negation are one rotation, and the blend does not spin
-    // the long way.
-    Pose flipped = b;
-    for (float &q : flipped.rot)
-        q = -q;
-    Pose via = interpolate(a, flipped, 0.5f);
-    assert(near(via.rot[1], mid.rot[1], 1e-5f) && near(via.rot[3], mid.rot[3], 1e-5f));
-    // A zero quaternion falls back to the current rotation.
-    Pose broken = a;
-    for (float &q : broken.rot)
-        q = 0;
-    Pose zero = b;
-    for (float &q : zero.rot)
-        q = 0;
-    assert(near(interpolate(broken, zero, 0.5f).rot[3], 0.0f));
-
-    // Angles take the short way around.
-    constexpr float kPi = 3.14159265f;
-    assert(near(lerp_angle(0.0f, 1.0f, 0.5f), 0.5f));
-    assert(near(lerp_angle(kPi - 0.1f, -kPi + 0.1f, 0.5f), kPi, 1e-4f) ||
-           near(lerp_angle(kPi - 0.1f, -kPi + 0.1f, 0.5f), -kPi, 1e-4f));
-    assert(near(lerp_angle(-3.0f, 3.0f, 0.0f), -3.0f) &&
-           near(lerp_angle(0.1f, 6.2831853f - 0.1f, 1.0f), -0.1f, 1e-4f));
-    assert(near(interpolate_scalar(60, 90, 0.5f), 75) &&
-           interpolate_scalar(60, 90, 0.5f, true) == 90);
-}
-
 static void teleport() {
-    const Pose a = pose(0, 0, 0), near_b = pose(10, 0, 0), far_b = pose(5000, 0, 0);
+    const MoTechPose a = pose(0, 0, 0), near_b = pose(10, 0, 0), far_b = pose(5000, 0, 0);
     assert(!teleported(a, near_b, false));
     assert(teleported(a, far_b, false));
     assert(teleported(a, near_b, true));
@@ -94,14 +40,9 @@ static void teleport() {
     assert(teleported(a, pose(kTeleportDistance + 1, 0, 0), false));
     // A diagonal step counts its whole length.
     assert(teleported(a, pose(800, 800, 0), false));
-    // Snapping draws the current pose at every alpha, so nothing streaks across the map.
-    for (float t : {0.0f, 0.3f, 0.99f, 1.0f}) {
-        assert(interpolate(a, far_b, t).pos[0] == 5000);
-        assert(interpolate(a, near_b, t, true).pos[0] == 10);
-    }
     // Not a number is a teleport too, so a bad value cannot reach the screen as a blend.
-    Pose nan = a;
-    nan.pos[0] = std::nanf("");
+    MoTechPose nan = a;
+    nan.position.x = std::nanf("");
     assert(teleported(a, nan, false));
 }
 
@@ -227,7 +168,7 @@ static void live_camera_track() {
     for (int frame = 0; frame <= 8; ++frame) {
         const float alpha = frame / 8.0f;
         assert(camera.view_from(first, alpha, out) == NextView::Known);
-        assert(near(pose_from_view(out).pos[0], 10.0f * alpha, 1e-3f));
+        assert(near(pose_from_view(out).position.x, 10.0f * alpha, 1e-3f));
         float expected[16];
         look(expected, 10.0f * alpha, 0, 0, 0.4f * alpha);
         for (int i = 0; i < 16; ++i)
@@ -240,7 +181,7 @@ static void live_camera_track() {
     look(b, 1110, 0, 0, 0.0f);
     camera.capture(b);
     assert(camera.view_from(first + 1, 1.0f, out) == NextView::Pending);
-    assert(near(pose_from_view(out).pos[0], 10.0f, 1e-3f));
+    assert(near(pose_from_view(out).position.x, 10.0f, 1e-3f));
     // The view before a step past the teleport distance stays, and so does the one before a cut.
     camera.tick();
     look(a, 1115, 0, 0, 0.0f);
@@ -248,17 +189,33 @@ static void live_camera_track() {
     camera.tick(true);
     for (float alpha : {0.0f, 0.5f, 1.0f}) {
         assert(camera.view_from(first + 1, alpha, out) == NextView::Known);
-        assert(near(pose_from_view(out).pos[0], 10.0f, 1e-3f));
+        assert(near(pose_from_view(out).position.x, 10.0f, 1e-3f));
         assert(camera.view_from(first + 2, alpha, out) == NextView::Known);
-        assert(near(pose_from_view(out).pos[0], 1110.0f, 1e-2f));
+        assert(near(pose_from_view(out).position.x, 1110.0f, 1e-2f));
     }
-    // A bad alpha is held to the ends.
+    // MoTech refuses a bad alpha, and the camera passes the refusal on.
     look(b, 1116, 0, 0, 0.0f);
     commit(camera, b);
-    assert(camera.view_from(first + 3, 7.0f, out) == NextView::Known);
-    assert(near(pose_from_view(out).pos[0], 1116.0f, 1e-2f));
-    assert(camera.view_from(first + 3, -3.0f, out) == NextView::Known);
-    assert(near(pose_from_view(out).pos[0], 1115.0f, 1e-2f));
+    for (double bad : {7.0, -3.0, std::nan("")}) {
+        bool refused = false;
+        try {
+            camera.view_from(first + 3, bad, out);
+        } catch (const std::runtime_error &) {
+            refused = true;
+        }
+        assert(refused);
+    }
+    // Guest axes a little off length one still give unit rotations, so the blend accepts them.
+    LiveCamera skewed;
+    for (float yaw : {0.2f, 0.4f}) {
+        look(a, 0, 0, 0, yaw);
+        for (int i = 0; i < 12; ++i)
+            a[i] *= 1.01f;
+        const MoTechQuat turned = pose_from_view(a).rotation;
+        assert(near(motech_quat_dot(turned, turned), 1.0f));
+        commit(skewed, a);
+    }
+    assert(skewed.view_from(1, 0.5, out) == NextView::Known);
     // Only the last ticks are kept, and a reset forgets them without using a number again.
     for (size_t i = 0; i < kViewHistory; ++i)
         commit(camera, b);
@@ -329,7 +286,6 @@ static int test_main() {
     steady_turn_has_even_steps();
     odd_tick_rates();
     alpha();
-    interpolation();
     teleport();
     extra_present_pacing();
     std::puts("interp ok");

@@ -1259,7 +1259,7 @@ Scene make_scene(int width, int height) {
     CHECK(scene.quads != 0 && scene.mesh != 0);
     scene.other = make_target(width, height, 0x3800, scene.main.fbw);
     sys::TickView seen{1, {}};
-    sys::view_from_pose({}, seen.view);
+    sys::view_from_pose({{}, motech_quat_identity()}, seen.view);
     mesh.tick_view = seen;
     scene.turning = submit_mesh(mesh);
     // A projection of one to one with its planes at 1 and 100.
@@ -1363,8 +1363,7 @@ struct Steady {
 /** Shows a field once, a world as a camera that went on sees it. */
 void show_steady(const Steady &c, sys::GpuDisplay out) {
     static const LaterView later = [](uint64_t, float (&view)[16]) {
-        sys::Pose pose;
-        pose.pos[0] = 0.25f;
+        const MoTechPose pose{{0.25f, 0, 0}, motech_quat_identity()};
         sys::view_from_pose(pose, view);
         return true;
     };

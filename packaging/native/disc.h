@@ -5,7 +5,9 @@
 #include "install.h"
 #include <memory>
 extern "C" {
-#include "qcommon/com_sha256.h"
+extern "C" {
+#include <motech/pack.h>
+}
 }
 #include <algorithm>
 #include <cstdint>
@@ -130,8 +132,10 @@ class Disc {
             if (match == files.end() || match->second.size != v.size)
                 continue;
             auto elf = read(match->second);
+            MoTechDigest digest{};
+            motech_pack_sha256(elf.data(), elf.size(), &digest);
             char hash[65]{};
-            Com_SHA256(elf.data(), elf.size(), hash);
+            motech_pack_digest_hex(&digest, hash);
             if (std::strcmp(hash, v.digest))
                 continue;
             require(files.count("PAK") != 0);

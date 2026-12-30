@@ -499,8 +499,9 @@ void interpolated_pose() {
     registry_clear();
     const MeshHandle wall = quad_mesh(10, 5, 0, 0, 1, 1); // 32 to 96 at the origin pose
     const MaterialHandle mat = material_of();
-    dfs::sys::Pose previous, current;
-    current.pos[0] = 2;
+    MoTechPose previous{{}, motech_quat_identity()};
+    MoTechPose current = previous;
+    current.position.x = 2;
     // The camera moves 2 units along x between ticks: the wall moves 6.4 pixels per unit to the
     // left.
     const int probes[4] = {22, 28, 86, 92};
@@ -510,7 +511,9 @@ void interpolated_pose() {
     uint32_t hashes[3];
     for (int i = 0; i < 3; ++i) {
         float view[16];
-        dfs::sys::view_from_pose(dfs::sys::interpolate(previous, current, alphas[i]), view);
+        MoTechPose between{};
+        CHECK(motech_interp_pose(&previous, &current, alphas[i], &between) == MOTECH_OK);
+        dfs::sys::view_from_pose(between, view);
         const auto drawn = play(submit_mesh(make_draw(wall, mat, Cull::Back, 100, view)));
         hashes[i] = test::hash_draws(drawn);
         for (int p = 0; p < 4; ++p)
@@ -533,19 +536,18 @@ void interpolated_pose() {
     CHECK(test::hash_draws(play(submit_mesh(make_draw(wall, mat, Cull::Back, 100, half)))) ==
           hashes[1]);
 
-    // A teleport draws the current pose with no streak, whatever the alpha.
-    dfs::sys::Pose far_away = current;
-    far_away.pos[0] = 5000;
-    uint32_t cut[2];
-    const float teleports[2] = {0.5f, 1.f};
-    for (int i = 0; i < 2; ++i) {
-        float v[16];
-        const dfs::sys::Pose pose = dfs::sys::interpolate(current, far_away, teleports[i]);
-        CHECK(pose.pos[0] == 5000);
-        dfs::sys::view_from_pose(pose, v);
-        cut[i] = test::hash_draws(play(submit_mesh(make_draw(wall, mat, Cull::Back, 100, v))));
+    // A step past the teleport distance never streaks: the view of the tick stays at every alpha.
+    MoTechPose far_away = current;
+    far_away.position.x = 5000;
+    dfs::sys::view_from_pose(far_away, view);
+    camera.capture(view);
+    camera.tick();
+    for (const float alpha : {0.5f, 1.f}) {
+        CHECK(camera.view_from(camera.newest()->tick - 1, alpha, half) ==
+              dfs::sys::NextView::Known);
+        CHECK(test::hash_draws(play(submit_mesh(make_draw(wall, mat, Cull::Back, 100, half)))) ==
+              hashes[2]);
     }
-    CHECK(cut[0] == cut[1]);
     camera.reset();
 }
 
@@ -590,8 +592,8 @@ sys::GpuDisplay show_field(uint64_t id, int parity = 0, bool fields = false, boo
 /** A camera moved along x since the tick of the drawing. */
 LaterView moved_to(float x) {
     return [x](uint64_t, float (&view)[16]) {
-        dfs::sys::Pose pose;
-        pose.pos[0] = x;
+        MoTechPose pose{{}, motech_quat_identity()};
+        pose.position.x = x;
         dfs::sys::view_from_pose(pose, view);
         return true;
     };
@@ -651,8 +653,8 @@ void redraw_brings_a_mesh_into_view() {
     (void)show_field(id);
     sys::GpuDisplay held = show_field(id);
     const LaterView back = [](uint64_t, float (&view)[16]) {
-        dfs::sys::Pose pose;
-        pose.pos[2] = -20;
+        MoTechPose pose{{}, motech_quat_identity()};
+        pose.position.z = -20;
         dfs::sys::view_from_pose(pose, view);
         return true;
     };
@@ -795,11 +797,11 @@ void redraw_moves_the_world_of_the_guest() {
     }
     CHECK(held.view_tick == kTick);
     const LaterView later = [](uint64_t, float (&view)[16]) {
-        dfs::sys::Pose pose;
-        pose.pos[0] = 1;
-        pose.pos[2] = 2;
-        pose.rot[1] = std::sin(0.05f);
-        pose.rot[3] = std::cos(0.05f);
+        MoTechPose pose{{}, motech_quat_identity()};
+        pose.position.x = 1;
+        pose.position.z = 2;
+        pose.rotation.y = std::sin(0.05f);
+        pose.rotation.w = std::cos(0.05f);
         dfs::sys::view_from_pose(pose, view);
         return true;
     };
@@ -844,8 +846,8 @@ void redraw_cuts_the_world_at_the_near_plane() {
             CHECK(gs_gpu_present({t.fbp, t.fbw, 0, 0, 0, kSide, kSide, false, 0}, held));
         }
         const auto drawn = redrawn(held, [](uint64_t, float (&view)[16]) {
-            dfs::sys::Pose pose;
-            pose.pos[2] = 5;
+            MoTechPose pose{{}, motech_quat_identity()};
+            pose.position.z = 5;
             dfs::sys::view_from_pose(pose, view);
             return true;
         });
@@ -866,9 +868,9 @@ void redraw_follows_the_presented_view() {
     gs_gpu_reset();
     constexpr float kTurn = 0.2f;
     const auto turn = [](float yaw, float (&view)[16]) {
-        dfs::sys::Pose pose;
-        pose.rot[1] = std::sin(yaw / 2);
-        pose.rot[3] = std::cos(yaw / 2);
+        MoTechPose pose{{}, motech_quat_identity()};
+        pose.rotation.y = std::sin(yaw / 2);
+        pose.rotation.w = std::cos(yaw / 2);
         dfs::sys::view_from_pose(pose, view);
     };
     auto &camera = dfs::sys::live_camera();

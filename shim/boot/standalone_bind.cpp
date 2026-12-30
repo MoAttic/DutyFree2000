@@ -8,7 +8,9 @@
 #include "ps2_syscalls.h"
 #include "standalone.h"
 extern "C" {
-#include "qcommon/com_sha256.h"
+extern "C" {
+#include <motech/pack.h>
+}
 }
 #include "shim.h"
 #include "standalone_editions.h"
@@ -81,7 +83,9 @@ constexpr Override overrides[] = {
 const char *edition_of(const df::Elf &elf) {
     const auto &image = elf.bytes();
     char hash[kSha256HexBytes];
-    Com_SHA256(image.data(), image.size(), hash);
+    MoTechDigest digest{};
+    motech_pack_sha256(image.data(), image.size(), &digest);
+    motech_pack_digest_hex(&digest, hash);
     const char *version = TS_VERSION;
     for (const auto &edition : editions) {
         if (!std::strcmp(hash, edition.digest)) {

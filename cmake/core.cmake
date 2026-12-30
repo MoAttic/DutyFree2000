@@ -24,7 +24,7 @@ add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sy
   code/sys/sys_gpu_queue.cpp code/sys/sys_headless.cpp code/sys/sys_oled_care.cpp
   code/sys/sys_backdrop.cpp code/sys/sys_menu_art.cpp code/sys/sys_software.cpp code/sys/sys_workers.cpp code/sys/sys_benchmark.cpp)
 target_include_directories(dfs_sys PUBLIC code)
-target_link_libraries(dfs_sys PUBLIC dfs_report Threads::Threads motech_audio motech_core motech_frame_limit motech_gpu motech_prompt motech_viewport PRIVATE motech_oled_care shimmy_runtime)
+target_link_libraries(dfs_sys PUBLIC dfs_report Threads::Threads motech_audio motech_core motech_frame_limit motech_gpu motech_interp motech_prompt motech_viewport PRIVATE motech_oled_care shimmy_runtime)
 if(MOTECH_PROFILE)
   target_link_libraries(dfs_sys PRIVATE motech_profiler)
 endif()
@@ -47,6 +47,6 @@ else()
 endif()
 add_library(dfs_qcommon STATIC code/qcommon/com_mod.cpp
   code/qcommon/com_main.cpp code/qcommon/com_cmd.cpp code/qcommon/com_cvar.cpp
-  code/qcommon/com_fs.cpp code/qcommon/com_sha256.c
+  code/qcommon/com_fs.cpp
   code/qcommon/com_pack.cpp code/qcommon/com_demo.cpp)
 target_link_libraries(dfs_qcommon PUBLIC dfs_sys motech_core motech_pack PRIVATE nlohmann_json::nlohmann_json)

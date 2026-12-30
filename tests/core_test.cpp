@@ -42,34 +42,11 @@ static int test_main() {
     } catch (const std::runtime_error &) {
     }
 
-    char digest[65];
-    Com_SHA256(nullptr, 0, digest);
-    assert(std::string_view(digest) ==
-           "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-    Com_SHA256("abc", 3, digest);
-    assert(std::string_view(digest) ==
-           "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    // 56 bytes, so the padding takes a second block.
-    Com_SHA256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56, digest);
-    assert(std::string_view(digest) ==
-           "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
     return 0;
 }
 
-/** The million byte vector of SHA-256. */
-static void sha256_long_message() {
-    char digest[65];
-    std::string message(1000000, 'a');
-    Com_SHA256(message.data(), message.size(), digest);
-    assert(std::string_view(digest) ==
-           "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
-}
-
-int main(int argc, char **argv) {
+int main() {
     test_begin();
-    CaseGroup cases(argc, argv);
-    int status = 0;
-    cases.run("core", [&] { status = test_main(); });
-    cases.run_heavy("sha256_long_message", sha256_long_message);
+    const int status = test_main();
     return test_finish() != 0 ? 1 : status;
 }

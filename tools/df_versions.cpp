@@ -4,7 +4,9 @@
 #include "df_elf.h"
 #include "host.h"
 extern "C" {
-#include "qcommon/com_sha256.h"
+extern "C" {
+#include <motech/pack.h>
+}
 }
 #include <algorithm>
 #include <cstring>
@@ -121,8 +123,10 @@ void check_record_length(size_t offset, size_t length, size_t extent_size) {
 } // namespace
 
 std::string sha256_hex(const void *data, size_t size) {
+    MoTechDigest digest{};
+    motech_pack_sha256(data, size, &digest);
     char out[kSha256HexChars + 1]{};
-    Com_SHA256(data, size, out);
+    motech_pack_digest_hex(&digest, out);
     return std::string(out, kSha256HexChars);
 }
 

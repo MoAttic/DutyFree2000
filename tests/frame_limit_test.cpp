@@ -332,9 +332,7 @@ void interpolated_camera() {
 
 /** Commits a view turned around the up axis as the next tick of the live camera. */
 void commit_view(float yaw) {
-    sys::Pose pose;
-    pose.rot[1] = std::sin(yaw / 2);
-    pose.rot[3] = std::cos(yaw / 2);
+    const MoTechPose pose{{}, {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)}};
     float view[16];
     sys::view_from_pose(pose, view);
     sys::live_camera().capture(view);
@@ -345,8 +343,8 @@ void commit_view(float yaw) {
 float presented_yaw(uint64_t tick) {
     float view[16];
     CHECK(renderer::interpolated_view(tick, view));
-    const sys::Pose pose = sys::pose_from_view(view);
-    return 2 * std::atan2(pose.rot[1], pose.rot[3]);
+    const MoTechQuat turn = sys::pose_from_view(view).rotation;
+    return 2 * std::atan2(turn.y, turn.w);
 }
 
 /** A fast turn at four pictures a tick, on the schedule of the host. The picture of a tick shows

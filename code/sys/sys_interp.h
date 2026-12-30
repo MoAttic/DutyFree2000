@@ -10,128 +10,40 @@
 #include <cstdint>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
+extern "C" {
+#include <motech/interp.h>
+}
 
 namespace dfs::sys {
 /** How many components a position or a rotation matrix row has. */
 inline constexpr int kPositionComponents = 3;
-/** How many components a quaternion has. */
-inline constexpr int kRotationComponents = 4;
 /** How many floats make one side of a row major view or projection matrix. */
 inline constexpr int kMatrixSide = 4;
 /** How many floats one view or projection matrix holds. */
 inline constexpr int kMatrixFloats = 16;
 /** The float offset of the translation row in a row major matrix. */
 inline constexpr int kTranslationOffset = 12;
-/** The index of the w term in a quaternion stored as x, y, z, w. */
-inline constexpr int kQuaternionW = 3;
 /** The quaternion scale that turns a trace root into the w term. */
 inline constexpr float kQuaternionRootScale = 4.0f;
 
-/** A position and a unit quaternion rotation, the state one tick keeps of a camera or entity. */
-struct Pose {
-    float pos[kPositionComponents]{};
-    float rot[kRotationComponents]{0, 0, 0, 1}; // unit quaternion x, y, z, w
-};
-
 /** A step longer than this many world units between two ticks is a teleport, not motion. */
 inline constexpr float kTeleportDistance = 1000.0f;
-/** Pi, for angle arithmetic in radians. */
-inline constexpr float kPi = 3.14159265358979f;
-/** The squared length under which a blended quaternion counts as zero. */
-inline constexpr float kZeroLengthSquared = 1e-12f;
-
-/** Clamps a blend factor to [0, 1] and treats NaN as 1 so a bad factor draws the current state. */
-inline float clamp_alpha(float alpha) {
-    const float capped = alpha > 1.0f ? 1.0f : alpha;
-    const float clamped = alpha < 0.0f ? 0.0f : capped;
-    return alpha != alpha ? 1.0f : clamped;
-}
-/** Blends linearly from a at t = 0 to b at t = 1. */
-inline float lerp(float a, float b, float t) {
-    return a + (b - a) * t;
-}
-
-/** Blends angles in radians along the shorter arc, so 350 and 10 degrees meet at 0 and not at 180.
- */
-inline float lerp_angle(float a, float b, float t) {
-    float delta = std::fmod(b - a, 2.0f * kPi);
-    if (delta > kPi) {
-        delta -= 2.0f * kPi;
-    } else if (delta < -kPi) {
-        delta += 2.0f * kPi;
-    }
-    return a + delta * t;
-}
-
 /** Tells when the move from previous to current must not be blended: a cut flag from the game (room
  *  change, camera mode switch, respawn) or a step past max_distance. */
-inline bool teleported(const Pose &previous, const Pose &current, bool cut,
+inline bool teleported(const MoTechPose &previous, const MoTechPose &current, bool cut,
                        float max_distance = kTeleportDistance) {
     if (cut) {
         return true;
     }
-    float sum = 0.0f;
-    for (int i = 0; i < kPositionComponents; ++i) {
-        const float d = current.pos[i] - previous.pos[i];
-        sum += d * d;
-    }
+    const MoTechVec3 step = motech_vec3_sub(current.position, previous.position);
+    const float sum = motech_vec3_dot(step, step);
     return !(sum <= max_distance * max_distance); // also true for NaN
 }
 
-/** Blends two unit quaternions by normalized lerp along the shorter arc. A zero length result falls
- *  back to the current rotation. */
-inline void blend_rotation(const float *a, const float *b, float t, float *out) {
-    float dot = 0.0f;
-    for (int i = 0; i < kRotationComponents; ++i) {
-        dot += a[i] * b[i];
-    }
-    const float sign = dot < 0.0f ? -1.0f : 1.0f;
-    float q[kRotationComponents], length = 0.0f;
-    for (int i = 0; i < kRotationComponents; ++i) {
-        q[i] = lerp(a[i], sign * b[i], t);
-        length += q[i] * q[i];
-    }
-    if (!(length > kZeroLengthSquared)) {
-        for (int i = 0; i < kRotationComponents; ++i) {
-            out[i] = b[i];
-        }
-        return;
-    }
-    const float inverse = 1.0f / std::sqrt(length);
-    for (int i = 0; i < kRotationComponents; ++i) {
-        out[i] = q[i] * inverse;
-    }
-}
-
-/** Picks the pose to draw at alpha between the previous and current tick. At alpha 0 it is the
- *  previous pose, at 1 the current one, and a teleport always draws the current pose so nothing
- *  streaks across the map. */
-inline Pose interpolate(const Pose &previous, const Pose &current, float alpha, bool cut = false) {
-    if (teleported(previous, current, cut)) {
-        return current;
-    }
-    const float t = clamp_alpha(alpha);
-    Pose out;
-    for (int i = 0; i < kPositionComponents; ++i) {
-        out.pos[i] = lerp(previous.pos[i], current.pos[i], t);
-    }
-    blend_rotation(previous.rot, current.rot, t, out.rot);
-    return out;
-}
-
-/** Blends a field of view or any scalar the way interpolate blends a pose, with the same guard. */
-inline float interpolate_scalar(float previous, float current, float alpha, bool cut = false) {
-    return cut ? current : lerp(previous, current, clamp_alpha(alpha));
-}
-
-/** Holds the four rotation terms of a quaternion while it is read from a matrix. */
-struct Quaternion {
-    float x, y, z, w;
-};
-
 /** Reads the rotation of a view matrix as a quaternion. The matrix is row major 4 by 4 and r reads
  *  the upper 3 by 3 by row and column. */
-inline Quaternion quaternion_from_axes(const float *m) {
+inline MoTechQuat quaternion_from_axes(const float *m) {
     auto r = [m](int row, int col) { return m[row * kMatrixSide + col]; };
     const float trace = r(0, 0) + r(1, 1) + r(2, 2);
     if (trace > 0.0f) {
@@ -156,22 +68,20 @@ inline Quaternion quaternion_from_axes(const float *m) {
 
 /** Reads a view matrix as the guest look at writes it: row major 4 by 4, the upper 3 by 3 the
  * camera axes in columns and row 3 the translation, -dot(eye, axis). The pose is the eye and the
- * rotation of the axes. */
-inline Pose pose_from_view(const float *m) {
+ * rotation of the axes, brought to unit length because the guest axes are only close to it. */
+inline MoTechPose pose_from_view(const float *m) {
     auto r = [m](int row, int col) { return m[row * kMatrixSide + col]; };
-    Pose p;
+    float eye[kPositionComponents];
     for (int j = 0; j < kPositionComponents; ++j) {
-        p.pos[j] = -(m[kTranslationOffset] * r(j, 0) + m[kTranslationOffset + 1] * r(j, 1) +
-                     m[kTranslationOffset + 2] * r(j, 2));
+        eye[j] = -(m[kTranslationOffset] * r(j, 0) + m[kTranslationOffset + 1] * r(j, 1) +
+                   m[kTranslationOffset + 2] * r(j, 2));
     }
-    const Quaternion q = quaternion_from_axes(m);
-    p.rot[0] = q.x, p.rot[1] = q.y, p.rot[2] = q.z, p.rot[kQuaternionW] = q.w;
-    return p;
+    return {{eye[0], eye[1], eye[2]}, motech_quat_normalize(quaternion_from_axes(m))};
 }
 
 /** Writes the view matrix of a pose, the inverse of pose_from_view, into 16 floats. */
-inline void view_from_pose(const Pose &p, float *out) {
-    const float x = p.rot[0], y = p.rot[1], z = p.rot[2], w = p.rot[kQuaternionW];
+inline void view_from_pose(const MoTechPose &p, float *out) {
+    const float x = p.rotation.x, y = p.rotation.y, z = p.rotation.z, w = p.rotation.w;
     const float r[kPositionComponents][kPositionComponents] = {
         {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
         {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
@@ -184,7 +94,7 @@ inline void view_from_pose(const Pose &p, float *out) {
     }
     for (int col = 0; col < kPositionComponents; ++col) {
         out[kTranslationOffset + col] =
-            -(p.pos[0] * r[0][col] + p.pos[1] * r[1][col] + p.pos[2] * r[2][col]);
+            -(p.position.x * r[0][col] + p.position.y * r[1][col] + p.position.z * r[2][col]);
     }
     out[kMatrixFloats - 1] = 1.0f;
 }
@@ -263,7 +173,7 @@ class LiveCamera {
   public:
     /** Keeps the view the guest just wrote as the pending look at. */
     void capture(const float *view) {
-        const Pose pose = pose_from_view(view);
+        const MoTechPose pose = pose_from_view(view);
         std::lock_guard<std::mutex> lock(mutex_);
         pending_ = pose;
         has_pending_ = true;
@@ -292,20 +202,25 @@ class LiveCamera {
         return out;
     }
     /** Writes the view at alpha on the way from a tick to the one after it. The view of the tick
-     *  stays when the next one is a cut or is not there yet. Writes nothing for an unknown tick. */
-    NextView view_from(uint64_t tick, float alpha, float *out) const {
+     *  stays when the next one is a cut or is not there yet. Writes nothing for an unknown tick.
+     *  Throws when MoTech refuses the alpha or a rotation of a blend. */
+    NextView view_from(uint64_t tick, double alpha, float *out) const {
         std::lock_guard<std::mutex> lock(mutex_);
         const bool kept = tick >= oldest_ && tick <= newest_ && newest_ - tick < kViewHistory;
         if (!kept) {
             return NextView::Unknown;
         }
-        const Pose &from = at(tick).pose;
+        const MoTechPose &from = at(tick).pose;
         if (tick == newest_) {
             view_from_pose(from, out);
             return NextView::Pending;
         }
         const Commit &next = at(tick + 1);
-        view_from_pose(next.snaps ? from : interpolate(from, next.pose, alpha), out);
+        MoTechPose between = from;
+        if (!next.snaps && motech_interp_pose(&from, &next.pose, alpha, &between) != MOTECH_OK) {
+            throw std::runtime_error("MoTech refused the camera blend");
+        }
+        view_from_pose(between, out);
         return NextView::Known;
     }
     /** Forgets every commit so the camera reads as not started. The numbers go on, so a tick from
@@ -319,7 +234,7 @@ class LiveCamera {
   private:
     /** The pose of one tick, and whether the one before it must not blend into it. */
     struct Commit {
-        Pose pose;
+        MoTechPose pose{};
         bool snaps = false;
     };
     /** The slot of a tick. The caller holds the lock. */
@@ -329,7 +244,7 @@ class LiveCamera {
 
     mutable std::mutex mutex_;
     std::array<Commit, kViewHistory> commits_{};
-    Pose pending_;
+    MoTechPose pending_{};
     uint64_t oldest_ = 1, newest_ = 0; // none is kept while the newest is below the oldest
     bool has_pending_ = false;
 };
