@@ -133,7 +133,7 @@ void refuses_what_does_not_fit() {
               pack.files["textures/fixture/scout.png"] = two_colors(512);
           }).find("512 pixels") != std::string::npos);
     CHECK(refusal([](MadePack &pack) {
-              pack.documents["data/fixture/scout/ragdoll.json"]["joints"].erase(13);
+              pack.documents["data/fixture/scout/ragdoll.json"]["joints"].erase(14);
           }).find("right ankle") != std::string::npos);
 }
 } // namespace

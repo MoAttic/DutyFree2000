@@ -20,6 +20,8 @@ using df::png::Picture;
 constexpr uint32_t kLeastSide = 8, kMostSide = 256;
 /** The bytes of a pixel. */
 constexpr size_t kPixelBytes = 4;
+/** The digits that a file name has for a row and for a texture. */
+constexpr int kRowDigits = 2, kTextureDigits = 4;
 
 /** A number in the two digits or four that a file name has. */
 std::string digits(uint32_t number, int width) {
@@ -30,7 +32,7 @@ std::string digits(uint32_t number, int width) {
 
 /** The name of a model file. The files count from 1 and the rows from 0. */
 std::string model_name(const char *folder, uint32_t row) {
-    return folder + digits(row + 1, 2) + ".raw";
+    return folder + digits(row + 1, kRowDigits) + ".raw";
 }
 
 /** One white pixel block, the picture of a material that has a color alone. */
@@ -48,7 +50,9 @@ Picture plain(const float (&color)[MOTECH_VEC4_FLOATS]) {
 /** Puts the mirror image of a picture beside or below it, so that a texture which repeats shows
  *  what one that mirrors would. */
 Picture unfolded(const Picture &from, bool across, bool down) {
-    Picture out{from.width * (across ? 2 : 1), from.height * (down ? 2 : 1), {}};
+    const uint32_t wide = across ? 2 : 1;
+    const uint32_t high = down ? 2 : 1;
+    Picture out{from.width * wide, from.height * high, {}};
     out.rgba.resize(size_t{out.width} * out.height * kPixelBytes);
     for (uint32_t y = 0; y < out.height; ++y) {
         const uint32_t row = y < from.height ? y : out.height - 1 - y;
@@ -143,7 +147,7 @@ void FileMaker::add(const CastMember &member, uint32_t row) {
         std::vector<uint8_t> texture = texture_of(member, member.model->materials[material]);
         inside.push_back({0, texture});
         numbered.push_back({number, {}});
-        made["textures/" + digits(number, 4) + ".qpm"] = std::move(texture);
+        made["textures/" + digits(number, kTextureDigits) + ".qpm"] = std::move(texture);
         ++number;
     }
     made[match_model(row)] = df::level::write_body(mesh, numbered);
