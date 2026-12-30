@@ -74,13 +74,15 @@ uint32_t pixel(const Canvas &canvas, float x, float y) {
     return canvas.pixels[static_cast<size_t>(y) * kWide + static_cast<size_t>(x)];
 }
 
-/** Tells whether green leads the other colors of a pixel. */
-bool is_green(uint32_t p) {
-    const uint32_t red = p & 0xffu, green = (p >> 8) & 0xffu, blue = (p >> 16) & 0xffu;
-    return green > 150 && red < 120 && blue < 150;
+/** Tells whether every pixel of a canvas is black, white or grey. */
+bool is_monochrome(const Canvas &canvas) {
+    return std::all_of(canvas.pixels.begin(), canvas.pixels.end(), [](uint32_t p) {
+        const uint32_t red = p & 0xffu;
+        return ((p >> 8) & 0xffu) == red && ((p >> 16) & 0xffu) == red;
+    });
 }
 
-void the_font_and_the_bar_color_swap_together_after_the_pause() {
+void the_font_swaps_after_the_pause_and_the_bar_stays_white() {
     MoTechExtractScreen screen = screen_at_the_fonts();
     const MoTechExtractTheme theme = dfs::intake::game_theme();
     CHECK(motech_extract_screen_fonts_ready(&screen, &theme) == MOTECH_OK);
@@ -89,7 +91,7 @@ void the_font_and_the_bar_color_swap_together_after_the_pause() {
     CHECK(frame.font == MOTECH_EXTRACT_BUILTIN_FONT && frame.fill_color.r == 1.0f);
     CHECK(motech_extract_screen_advance(&screen, 0.01) == MOTECH_OK);
     frame = frame_of(screen);
-    CHECK(frame.font == dfs::intake::kGameFontId && frame.fill_color.g > frame.fill_color.r);
+    CHECK(frame.font == dfs::intake::kGameFontId && frame.fill_color.g == 1.0f);
     CHECK(shows(frame, "Finding font assets...") && !shows(frame, "Font assets found"));
 }
 
@@ -106,7 +108,7 @@ void every_report_writes_a_plain_line_under_the_bar() {
     CHECK(shows(frame_of(screen), "Writing disc.bin  24.6 MB/s"));
 }
 
-void the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_in_the_corner() {
+void the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_top_right() {
     const MoTechExtractScreen screen = screen_at_the_fonts();
     MoTechExtractScreen moving = screen;
     moving.fraction = 0.5f;
@@ -121,9 +123,11 @@ void the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_in_the_corn
         inked = inked || pixel(canvas, static_cast<float>(x), mark.y + mark.h / 2) != 0xff000000u;
     }
     CHECK(inked);
+    CHECK(mark.x > kWide / 2.0f && mark.y + mark.h < kHigh / 4.0f);
+    CHECK(is_monochrome(canvas));
 }
 
-void the_game_picture_writes_in_the_font_of_the_disc_in_green() {
+void the_game_picture_writes_in_the_font_of_the_disc_in_white() {
     MoTechExtractScreen screen = screen_with_the_disc();
     const MoTechExtractSummary summary{318, 48 * 1024 * 1024, 1.9};
     CHECK(motech_extract_screen_complete(&screen, &summary) == MOTECH_OK);
@@ -132,12 +136,13 @@ void the_game_picture_writes_in_the_font_of_the_disc_in_green() {
     const MoTechExtractFrame frame = frame_of(screen);
     CHECK(shows(frame, "Press any button") && shows(frame, "Complete. 318 assets"));
     const MoTechExtractLine &prompt = frame.lines[frame.line_count - 1];
-    bool green = false;
+    bool white = false;
     for (int dx = -20; dx <= 20; ++dx) {
-        green = green ||
-                is_green(pixel(canvas, prompt.x + static_cast<float>(dx), prompt.baseline_y - 2));
+        white = white || pixel(canvas, prompt.x + static_cast<float>(dx),
+                               prompt.baseline_y - 2) == 0xffffffffu;
     }
-    CHECK(green);
+    CHECK(white);
+    CHECK(is_monochrome(canvas));
     bool refused = false;
     try {
         (void)drawn(screen, nullptr);
@@ -194,9 +199,12 @@ void a_press_on_the_finished_screen_plays_the_sweep_once_and_dismisses() {
     const MoTechExtractSummary summary{1, 1, 0};
     CHECK(motech_extract_screen_complete(&screen, &summary) == MOTECH_OK);
     CHECK(motech_extract_screen_press(&screen) && g_whooshes == 1);
-    CHECK(!motech_extract_screen_press(&screen) && g_whooshes == 1);
-    CHECK(motech_extract_screen_advance(&screen, MOTECH_EXTRACT_DISMISS_SECONDS) == MOTECH_OK);
     CHECK(screen.phase == MOTECH_EXTRACT_DISMISSED);
+    CHECK(!motech_extract_screen_press(&screen) && g_whooshes == 1);
+    const GameFont font = block_font();
+    const Canvas canvas = drawn(screen, &font);
+    CHECK(std::all_of(canvas.pixels.begin(), canvas.pixels.end(),
+                      [](uint32_t p) { return p == 0xff000000u; }));
 }
 
 /** A program that holds the letter tables, the sound table and the name of a sound. */
@@ -266,10 +274,10 @@ void an_edition_the_game_does_not_have_is_refused() {
 
 int main() {
     test_begin();
-    the_font_and_the_bar_color_swap_together_after_the_pause();
+    the_font_swaps_after_the_pause_and_the_bar_stays_white();
     every_report_writes_a_plain_line_under_the_bar();
-    the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_in_the_corner();
-    the_game_picture_writes_in_the_font_of_the_disc_in_green();
+    the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_top_right();
+    the_game_picture_writes_in_the_font_of_the_disc_in_white();
     a_space_is_never_drawn();
     only_the_press_of_a_button_counts();
     a_press_on_the_finished_screen_plays_the_sweep_once_and_dismisses();

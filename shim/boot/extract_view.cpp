@@ -13,9 +13,6 @@ extern "C" {
 
 namespace dfs::intake {
 namespace {
-/** The green of the bar and of the prompt once the game takes over. */
-constexpr float kAccentRed = 0.27f, kAccentGreen = 0.83f, kAccentBlue = 0.38f;
-constexpr MoTechExtractColor kAccent{kAccentRed, kAccentGreen, kAccentBlue, 1.0f};
 /** The height of a capital letter of a line, as a part of the size of the line. */
 constexpr float kCapHeight = 0.7f;
 /** The value of a distance field on an edge and from the edge to its end. */
@@ -285,7 +282,7 @@ void draw_wordmark(Canvas &canvas, const MoTechExtractQuad &part) {
 } // namespace
 
 MoTechExtractTheme game_theme() {
-    return {kGameFontId, kAccent, false};
+    return {kGameFontId, false};
 }
 
 MoTechExtractProgress to_progress(const installer::Report &report) {

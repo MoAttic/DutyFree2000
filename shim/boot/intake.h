@@ -42,7 +42,7 @@ bool begin_screen(const std::filesystem::path &disc, const std::string &edition)
 /** Shows how far the extraction is. False when the player closed the window. */
 bool show_progress(const installer::Report &report);
 /**
- * Shows that the extraction is done and waits for a press, then sweeps the screen away. False when
+ * Shows that the extraction is done and waits for a press, then removes the screen at once. False when
  * the player closed the window.
  */
 bool finish_screen(const installer::Extracted &made, double seconds);
