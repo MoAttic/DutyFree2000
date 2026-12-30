@@ -3,11 +3,13 @@
 #include "dfs_check.h"
 #include "level/body_fit.h"
 #include "level/body_mesh.h"
+#include <algorithm>
 #include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <set>
 #include <string>
 #include <vector>
@@ -152,6 +154,27 @@ void joins_bones() {
     assert(mesh.corners[0].bone == kChest && mesh.corners[1].bone == kLeftClavicle);
     assert(mesh.corners[again].bone == mesh.corners[1].bone);
     (void)write_body(mesh, std::vector<BodyTexture>{{7}, {9}});
+}
+
+/** The seam of a sleeve moves with the clavicle, and the corners of the arm stay with the arm. */
+void sews_sleeves() {
+    BodyMesh mesh = patch(kChest, kRightArm, 3);
+    std::vector<uint8_t> before;
+    std::ranges::transform(mesh.corners, std::back_inserter(before), &BodyCorner::bone);
+    join_bones(mesh);
+    for (size_t i = 0; i < before.size(); ++i) {
+        assert(mesh.corners[i].bone == (before[i] == kChest ? kRightClavicle : kRightArm));
+    }
+    // A corner that also hangs on the hips cannot follow the clavicle, so there the arm gives way.
+    BodyMesh low = patch(kChest, kRightArm, 3);
+    const auto hip = static_cast<uint32_t>(low.corners.size());
+    low.corners.push_back(low.corners[0]);
+    low.corners.back().place = {9, 9, 9};
+    low.corners.back().bone = kWaist;
+    low.triangles.push_back({{0, hip, hip}, 0});
+    assert(low.corners[0].bone == kChest);
+    join_bones(low);
+    assert(low.corners[0].bone == kChest && low.corners[hip].bone == kWaist);
 }
 
 /** A character half the size of the body, with arms that point to its sides, and one corner at the
@@ -302,6 +325,7 @@ int main() {
     keeps_pictures_inside();
     refuses_wrong_meshes();
     joins_bones();
+    sews_sleeves();
     fits_limbs();
     refuses_other_bodies();
     reads_rest();

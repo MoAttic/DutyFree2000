@@ -99,8 +99,9 @@ std::vector<uint8_t> write_body(const BodyMesh &mesh, std::span<const BodyTextur
 
 /**
  * Moves corners to other bones until the bones of every triangle touch. Corners at one place move
- * together, so no gap opens. The deeper one of two bones that do not touch gives way to the bone
- * above it, so this always ends.
+ * together, so no gap opens. A corner of the chest at the seam of a sleeve goes to the clavicle.
+ * Then the deeper one of two bones that do not touch gives way to the bone above it, so this always
+ * ends.
  */
 void join_bones(BodyMesh &mesh);
 

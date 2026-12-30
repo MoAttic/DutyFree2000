@@ -414,6 +414,31 @@ class SharedBones {
     uint8_t &of(size_t corner) {
         return bone_.at(spot_.at(corner));
     }
+    /** Gives each corner of the chest that a triangle joins to an upper arm to the clavicle between
+     *  the two. It hardly moves against the chest, and the sleeve keeps all of its corners. One
+     * that a triangle joins to any other bone as well stays with the chest. */
+    void sew_arms(const BodyMesh &mesh) {
+        std::vector<uint32_t> beside(bone_.size());
+        for (const auto &[corners, slot] : mesh.triangles) {
+            uint32_t bones = 0;
+            for (const uint32_t corner : corners) {
+                bones |= bit_of(of(corner));
+            }
+            for (const uint32_t corner : corners) {
+                beside.at(spot_.at(corner)) |= bones;
+            }
+        }
+        for (const auto &[clavicle, arm] :
+             {std::pair{kLeftClavicle, kLeftArm}, std::pair{kRightClavicle, kRightArm}}) {
+            const uint32_t allowed = bit_of(kChest) | bit_of(clavicle) | bit_of(arm);
+            for (size_t spot = 0; spot < bone_.size(); ++spot) {
+                const bool seam = bone_[spot] == kChest && (beside[spot] & bit_of(arm)) != 0;
+                if (seam && (beside[spot] & ~allowed) == 0) {
+                    bone_[spot] = clavicle;
+                }
+            }
+        }
+    }
     /** Lets the deeper of two bones that do not touch give way. Tells whether one did. */
     bool settle(size_t corner, size_t other) {
         uint8_t &a = of(corner), &b = of(other);
@@ -426,6 +451,11 @@ class SharedBones {
     }
 
   private:
+    /** The bit of a bone in a set of bones. */
+    static uint32_t bit_of(uint8_t bone) {
+        return uint32_t{1} << bone;
+    }
+
     std::vector<size_t> spot_;
     std::vector<uint8_t> bone_;
 };
@@ -437,6 +467,7 @@ std::vector<uint8_t> write_body(const BodyMesh &mesh, std::span<const BodyTextur
 
 void join_bones(BodyMesh &mesh) {
     SharedBones bones(mesh);
+    bones.sew_arms(mesh);
     // Every change takes one place one bone up the tree, so the passes come to an end.
     for (bool changed = true; changed;) {
         changed = false;
