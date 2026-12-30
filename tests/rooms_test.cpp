@@ -78,7 +78,8 @@ enum class Bake : uint8_t { Colors, Dark, HalfShade };
 
 /** A 4 by 2 RGBM8 atlas at range 2: blue on the left, and on the right the rectangle of the
  *  square, which holds 0.5 red and 0.25 green. */
-std::string bake_bytes(const MoTechLightSurface &surface, Bake kind) {
+std::string bake_bytes(const MoTechLightSurface &surface,
+                       std::span<const MoTechLightSceneLight> lights, Bake kind) {
     static const uint8_t texels[] = {0,   0,   255, 255, 0,  0,  255, 255, 255, 128, 0,
                                      64,  255, 128, 0,   64, 0,  0,   255, 255, 0,   0,
                                      255, 255, 255, 128, 0,  64, 255, 128, 0,   64};
@@ -90,7 +91,8 @@ std::string bake_bytes(const MoTechLightSurface &surface, Bake kind) {
     const MoTechLightImage image{MOTECH_LIGHT_ENCODING_RGBM8, 4, 2, sizeof(texels), 2, held};
     const MoTechLightBinding binding{kRoom, 0, 0, 2,
                                      0,     2, 2, motech_light_surface_layout(&surface)};
-    const MoTechLightBake bake{&image, &binding, 1, 1};
+    const MoTechLightScene scene{&surface, lights.data(), 1, static_cast<uint32_t>(lights.size())};
+    const MoTechLightBake bake{&image, &binding, 1, 1, motech_light_scene_light_signature(&scene)};
     size_t size = 0;
     CHECK(motech_light_bake_write(&bake, MOTECH_LIGHT_FILE_BINARY, nullptr, 0, &size) == MOTECH_OK);
     std::string out(size, '\0');
@@ -143,7 +145,7 @@ Files files_of(const Made &made) {
                 {"levels/level7.albedo.bin", albedo_bytes(made.color)},
                 {"levels/level7.painted_light.bin", painted_bytes(made.painted)}};
     if (made.baked) {
-        files["levels/level7.light_bake.bin"] = bake_bytes(made.surface, made.bake);
+        files["levels/level7.light_bake.bin"] = bake_bytes(made.surface, made.lights, made.bake);
     }
     return files;
 }

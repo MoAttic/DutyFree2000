@@ -24,7 +24,7 @@ namespace df::level {
  *  scene means to a bake. The setup and the first start of a changed program then remove the older
  *  data and its bakes, and the renderer refuses what is left. */
 inline constexpr const char *kLightingStampFile = "levels/lighting_version.txt";
-inline constexpr std::string_view kLightingStamp = "1\n";
+inline constexpr std::string_view kLightingStamp = "2\n";
 
 /** Sets the intensity of every lamp of the scene and adds the sun of a level whose vertex colours
  *  show one. */

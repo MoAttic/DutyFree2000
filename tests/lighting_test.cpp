@@ -63,12 +63,15 @@ std::string scene_bytes(const MoTechLight &first = lamp()) {
 }
 
 /** A 2 by 2 RGBM8 bake of the floor: red, green on top, blue, white below, at range 2. */
-std::string bake_bytes(uint64_t layout = motech_light_surface_layout(&kSurface)) {
+std::string bake_bytes(uint64_t layout = motech_light_surface_layout(&kSurface),
+                       const MoTechLight &first = lamp()) {
     static const uint8_t texels[] = {255, 0, 0,   255, 0,   255, 0,   255,
                                      0,   0, 255, 255, 255, 255, 255, 255};
     const MoTechLightImage image{MOTECH_LIGHT_ENCODING_RGBM8, 2, 2, sizeof(texels), 2, texels};
     const MoTechLightBinding binding{1, 0, 0, 0, 0, 2, 2, layout};
-    const MoTechLightBake bake{&image, &binding, 1, 1};
+    const MoTechLightSceneLight lights[] = {{first, 0}, {first, kLiveRoom}};
+    const MoTechLightScene scene{&kSurface, lights, 1, 2};
+    const MoTechLightBake bake{&image, &binding, 1, 1, motech_light_scene_light_signature(&scene)};
     size_t size = 0;
     CHECK(motech_light_bake_write(&bake, MOTECH_LIGHT_FILE_BINARY, nullptr, 0, &size) == MOTECH_OK);
     std::string out(size, '\0');
@@ -156,6 +159,22 @@ void older_data_is_refused() {
     older.erase(df::level::kLightingStampFile);
     CHECK(refusal(kBaked, older) == why && refusal(kDynamic, older) == why);
     CHECK(refusal(kAuthentic, older, false, kBaked).empty());
+}
+
+/** A bake of other lights is refused although every surface matches, as a copy made by hand is. */
+void bake_of_other_lights_is_refused() {
+    const std::string why = "The baked lighting does not match this level";
+    MoTechLight moved = lamp();
+    moved.position.x = 1;
+    Files copied = lit_files();
+    copied["levels/level7.light_bake.bin"] =
+        bake_bytes(motech_light_surface_layout(&kSurface), moved);
+    CHECK(refusal(kBaked, copied) == why);
+    LightLevel level;
+    CHECK(renderer::load_light_level(kLevel, reader(copied), level) == why);
+    CHECK(!level.scene && !level.bake);
+    copied["levels/level7.light_scene.bin"] = scene_bytes(moved);
+    CHECK(refusal(kBaked, copied).empty());
 }
 
 /** The refusal with no level in play, as in the main menu and at boot. */
@@ -267,6 +286,7 @@ int main() {
     authentic_fallback();
     missing_data_is_refused();
     older_data_is_refused();
+    bake_of_other_lights_is_refused();
     menu_asks_the_folder();
     lightmap_is_sampled();
     room_lights_compose();
