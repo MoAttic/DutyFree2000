@@ -24,6 +24,9 @@ constexpr uint32_t kNoImage = UINT32_MAX;
  *  guest lays on a wall still passes its depth test against it. */
 constexpr float kNearDepthUnits = 65534.0f, kDepthSpanUnits = 65534.0f;
 constexpr GuestDepth kGuestDepth{kNearDepthUnits, kDepthSpanUnits};
+/** A blended surface takes the depth of the guest itself. A pane of glass may lie on an environment
+ *  mapped surface, which the guest draws, and one step farther would hide the pane behind it. */
+constexpr GuestDepth kBlendedDepth{kNearDepthUnits + 1.0f, kDepthSpanUnits};
 
 /** The byte of a linear value, cut at what a target holds. */
 uint32_t byte_of(float value) {
@@ -449,7 +452,7 @@ void draws_of(const RoomMesh &mesh, const RoomFrame &frame, std::vector<MeshDraw
     MeshDraw draw;
     draw.mesh = mesh.mesh;
     draw.cull = Cull::None;
-    draw.guest_depth = kGuestDepth;
+    draw.guest_depth = mesh.pass == kTranslucentPass ? kBlendedDepth : kGuestDepth;
     std::copy(std::begin(frame.view_projection), std::end(frame.view_projection),
               std::begin(draw.view_projection));
     draw.tick_view = frame.tick_view;

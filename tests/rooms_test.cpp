@@ -191,6 +191,11 @@ void glass_blends_in_its_own_pass() {
     CHECK(show({.surface = kGlass, .lights = lights, .color = {255, 255, 255, 128}, .baked = false},
                kDynamic.mode, kTranslucentPass) == 1);
     CHECK(middle_is(128, 128, 128));
+    // A pane lies at the guest's own depth, so one on an environment mapped surface, which the
+    // guest draws, shows over it. An opaque surface stays one step farther, under guest decals.
+    CHECK(draw(next_draw_id() - 1)->meshes.front().guest_depth->near_z == 65535.0f);
+    CHECK(show({.lights = lights, .baked = false}, kDynamic.mode) == 1);
+    CHECK(draw(next_draw_id() - 1)->meshes.front().guest_depth->near_z == 65534.0f);
 }
 
 /** The painted alpha of a blended surface says how much it covers what is under it, so sand that
