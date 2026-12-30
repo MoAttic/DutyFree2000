@@ -43,6 +43,8 @@ struct Strip {
 struct Chunk {
     int texture = 0;
     std::vector<Strip> strips;
+    /** The format of the chunk, 2 being environment mapped. */
+    uint32_t format = 0;
 };
 struct Lamp {
     bool directional = false;
@@ -121,6 +123,7 @@ void put_set(Bytes &out, size_t part, size_t set, const std::vector<Chunk> &chun
             }
         }
         put(out, record + 16, corner - first);
+        put(out, record + 20, chunk.format);
         record += 24;
     }
     put(out, record + 20, UINT32_MAX);
@@ -220,6 +223,20 @@ void uv1_comes_from_the_disc() {
     const Scene seam = decode(level_file({{part}}), {});
     assert(seam.surfaces.size() == 1 && seam.surfaces[0].vertices.size() == 8);
     assert((seam.materials == std::map<uint32_t, uint32_t>{{71, df::level::kNearest}}));
+}
+
+/** A chunk of format 2 is environment mapped. Its surface takes no texture of the level, so no
+ *  normal of the disc is read as a texture coordinate, and it stays a surface of its own. */
+void an_environment_mapped_chunk_takes_no_texture() {
+    Strip beside = floor_quad();
+    beside.corners = {{4, 0, 0}, {4, 0, 2}, {8, 0, 0}, {8, 0, 2}};
+    const Part part{{{0, {floor_quad()}}, {1, {beside}, 2}}, {}, {}};
+    const Scene scene = decode(level_file({{part}}), {});
+    assert(scene.surfaces.size() == 2);
+    assert(scene.surfaces[0].material == 70);
+    assert(scene.surfaces[1].material == df::level::kReflectionMaterial);
+    assert(scene.surfaces[1].flags == MOTECH_SURFACE_DEFAULT);
+    assert((scene.materials == std::map<uint32_t, uint32_t>{{70, df::level::kClampS}}));
 }
 
 /** The alpha of a vertex color says how much a blended strip covers what lies under it, so it comes
@@ -601,7 +618,7 @@ void the_levels_of_the_packs_are_written() {
     }
     disk.put("/stage/levels/level1/level1.glb", "open");
     disk.put("/stage/levels/level.json", "open");
-    disk.put("/stage/levels/lighting_version.txt", "2\n");
+    disk.put("/stage/levels/lighting_version.txt", "3\n");
     assert(!df::level::lighting_is_current("/stage"));
     const auto report = df::level::export_lighting("/stage");
     assert(df::level::lighting_is_current("/stage"));
@@ -925,6 +942,7 @@ int main() {
     surfaces_and_uv2_are_fixed();
     uv1_comes_from_the_disc();
     alpha_comes_from_the_disc();
+    an_environment_mapped_chunk_takes_no_texture();
     uv1_past_the_host_range_reads_as_zero();
     textures_decode_to_rgba();
     surfaces_split_where_they_must();

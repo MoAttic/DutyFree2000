@@ -66,6 +66,8 @@ enum Limit : uint32_t {
     kMaxCoordinate = 8192
 };
 
+/** The format of an environment mapped chunk. */
+constexpr int32_t kReflectiveFormat = 2;
 /** The two geometry sets of a part. The second is drawn after the first, blended. */
 constexpr uint32_t kGeometrySets = 2;
 constexpr uint32_t kStripCountMask = 0x7fffu;
@@ -283,7 +285,9 @@ void add_chunk(Level &level, uint64_t chunk, uint64_t geometry, uint32_t flags,
     const int32_t texture = file.s32(chunk + kChunkTexture);
     Triangle proto;
     proto.flags = flags;
-    if (texture >= 0) {
+    if (file.s32(chunk + kChunkFormat) == kReflectiveFormat) {
+        proto.material = kReflectionMaterial;
+    } else if (texture >= 0) {
         if (static_cast<size_t>(texture) >= level.textures.size()) {
             throw Refused("level chunk names a texture past the list");
         }

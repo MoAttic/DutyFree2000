@@ -275,6 +275,21 @@ void the_path_takes_a_level_it_can_draw() {
     CHECK(!path.take(kAuthentic, kLevel, reader(files), why) && why.empty());
 }
 
+/** The game draws an environment mapped surface itself, so the host draws nothing over it. Its
+ *  painted light is still its own, and a surface after it takes the colors that follow. */
+void an_environment_mapped_surface_is_left_to_the_game() {
+    const MoTechLightSurface reflective{kRoom, 0, df::level::kReflectionMaterial,
+                                        MOTECH_SURFACE_DEFAULT, 4, 6, kSquare, kIndices};
+    for (const int mode : {kBaked.mode, kDynamic.mode}) {
+        fresh();
+        LightLevel level;
+        CHECK(load_light_level(kLevel, reader(files_of({.surface = reflective})), level).empty());
+        RoomWorld world;
+        CHECK(build_room_world(level, mode, world).empty());
+        CHECK(submit_room(world, frame_of(), kRoom, kOpaquePass) == 0);
+    }
+}
+
 /** What cannot be drawn says why and submits nothing. */
 void refusals() {
     fresh();
@@ -330,6 +345,7 @@ int main() {
     depth_is_that_of_the_guest();
     lightmaps_keep_draws_apart();
     the_path_takes_a_level_it_can_draw();
+    an_environment_mapped_surface_is_left_to_the_game();
     refusals();
     gs_gpu_reset();
     sys::set_gpu_enqueue_hook(nullptr);

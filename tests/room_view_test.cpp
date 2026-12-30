@@ -46,6 +46,10 @@ constexpr uint32_t kProps = 0x00705000, kProp = 0x00705100, kObject = 0x00705200
                    kModel = 0x00705400, kLamp = 0x00705500;
 constexpr uint32_t kPropObject = 32, kParts = 2, kPartBytes = 80, kOpaque = 8, kGlass = 12;
 constexpr uint32_t kGeometry = 0x00706000;
+/** The bytes of one geometry list of the faked room, of a chunk record, and where a record keeps its
+ *  format. Each list here holds one chunk of format 0 and its end. */
+constexpr uint32_t kListBytes = 0x100, kChunkBytes = 24, kChunkFormat = 20;
+constexpr uint32_t kListEnd = UINT32_MAX;
 /** Where the draw list of the faked guest takes its tags and its packets. */
 constexpr uint32_t kTags = 0x00710000, kPackets = 0x00711000, kPacketBytes = 48;
 
@@ -61,9 +65,29 @@ std::vector<GameRoomShot> g_shots;
  *  for. */
 std::optional<std::pair<uint32_t, uint32_t>> g_draws_room;
 std::vector<std::pair<uint32_t, uint32_t>> g_asked;
+/** The formats of the chunks of the first opaque list, as the last guest body saw them. */
+std::vector<uint32_t> g_formats_seen;
 
 void put(uint32_t address, uint32_t value) {
     std::memcpy(g_ram.data() + address, &value, sizeof value);
+}
+
+/** Where the opaque and the translucent list of a part lie. */
+uint32_t opaque_list(uint32_t part) {
+    return kGeometry + part * kListBytes;
+}
+uint32_t glass_list(uint32_t part) {
+    return kGeometry + (kParts + part) * kListBytes;
+}
+
+/** Writes a geometry list of one chunk for each format, and its end. */
+void put_list(uint32_t at, const std::vector<uint32_t> &formats) {
+    for (const uint32_t format : formats) {
+        put(at, format * 100 + 7);
+        put(at + kChunkFormat, format);
+        at += kChunkBytes;
+    }
+    put(at + kChunkFormat, kListEnd);
 }
 
 uint32_t get(uint32_t address) {
@@ -92,6 +116,13 @@ uint32_t geometry_lists() {
 
 void guest_body(uint8_t *, R5900Context *ctx, PS2Runtime *) {
     g_body_saw.push_back(geometry_lists());
+    g_formats_seen.clear();
+    for (uint32_t at = get(kModel - kPartBytes + kOpaque);
+         at != 0 && get(at + kChunkFormat) != kListEnd; at += kChunkBytes) {
+        // Each record keeps the rest of its chunk, here its texture.
+        assert(get(at) == get(at + kChunkFormat) * 100 + 7);
+        g_formats_seen.push_back(get(at + kChunkFormat));
+    }
     // partGfx sets the lamp of a part whether or not the part has geometry.
     put(kLamp, 0xFF);
     ctx->pc = getRegU32(ctx, 31);
@@ -110,8 +141,10 @@ void fill_guest(const Edition &edition) {
     put(kObject, kModel);
     put(kModel, kParts);
     for (uint32_t part = 1; part <= kParts; ++part) {
-        put(kModel - part * kPartBytes + kOpaque, kGeometry + part);
-        put(kModel - part * kPartBytes + kGlass, kGeometry + 0x100 + part);
+        put(kModel - part * kPartBytes + kOpaque, opaque_list(part));
+        put(kModel - part * kPartBytes + kGlass, glass_list(part));
+        put_list(opaque_list(part), {0});
+        put_list(glass_list(part), {0});
     }
     put(edition.level, kLevel);
     put(edition.rooms, kRooms);
@@ -280,8 +313,8 @@ void a_taken_room_still_lights_its_lamps() {
         // The lists, then the view, and in it the room with no geometry.
         assert((g_body_saw == std::vector<uint32_t>{4, 4, 0}));
         assert(get(kLamp) == 0xFF && geometry_lists() == 2 * kParts);
-        assert(get(kModel - kPartBytes + kGlass) == kGeometry + 0x101);
-        assert(get(kModel - 2 * kPartBytes + kOpaque) == kGeometry + 2);
+        assert(get(kModel - kPartBytes + kGlass) == glass_list(1));
+        assert(get(kModel - 2 * kPartBytes + kOpaque) == opaque_list(2));
     }
     // The weapon list, and every room that the guest draws itself, keep their geometry.
     g_body_saw.clear();
@@ -290,6 +323,26 @@ void a_taken_room_still_lights_its_lamps() {
     tick_drawing(1, 0);
     assert((g_body_saw == std::vector<uint32_t>{4, 4, 4, 4}));
     g_takes = true;
+}
+
+/** A taken room keeps its environment mapped chunks in the guest's draw. A list that mixes them
+ *  with others is copied without the others into the draw list, and put back afterwards. */
+void the_guest_still_draws_what_is_environment_mapped() {
+    game_set_room_hooks({takes, heard, names_room});
+    g_takes = true;
+    put_list(opaque_list(1), {0, 2, 0, 2});
+    tick_drawing(1, 0);
+    assert((g_formats_seen == std::vector<uint32_t>{2, 2}));
+    // The packet of the host's room, then two records and the end in whole quadwords.
+    assert(get(g_edition->curbufat) == kPackets + kPacketBytes + 80);
+    assert(get(g_edition->dballoc) == kPacketBytes + 80);
+    assert(get(kModel - kPartBytes + kOpaque) == opaque_list(1));
+    // A list of nothing else needs no copy.
+    put_list(opaque_list(1), {2});
+    tick_drawing(1, 0);
+    assert((g_formats_seen == std::vector<uint32_t>{2}));
+    assert(get(g_edition->curbufat) == kPackets + kPacketBytes);
+    put_list(opaque_list(1), {0});
 }
 
 constexpr uint64_t kWorldMark = 71, kStillMark = 72;
@@ -347,6 +400,7 @@ static int test_main() {
         host_takes_the_rooms();
         the_host_room_goes_into_the_draw_list();
         a_taken_room_still_lights_its_lamps();
+        the_guest_still_draws_what_is_environment_mapped();
         the_world_is_marked_around_the_weapon();
         game_set_room_hooks({takes, heard});
     }

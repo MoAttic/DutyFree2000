@@ -460,6 +460,7 @@ struct Call {
     void ipGfx();
     void markWorld(uint64_t id);
     void drawBare(uint32_t room);
+    uint32_t reflective(uint32_t list);
     void kickNativeDraw(uint64_t id);
     bool shotCamera(GameRoomShot &shot) const;
     void shotRooms(GameRoomShot &shot);

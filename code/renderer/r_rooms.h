@@ -7,6 +7,7 @@
  * vertex. Where they send more than was painted, they are dimmed to it, so a dark wall and a
  * painted shadow stay dark. Baked draws the albedo under the ambient light and the live lights, and
  * adds the albedo times the lightmap over it. Dynamic draws the live lights over the painted light.
+ * An environment mapped surface is left out, since the game goes on drawing it itself.
  * No character shadow is cast and no fog is drawn. */
 #pragma once
 #include "r_lighting.h"

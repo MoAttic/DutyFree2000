@@ -27,6 +27,10 @@ struct Refused : std::runtime_error {
 
 /** The material of a surface that has no texture. */
 inline constexpr uint32_t kNoMaterial = UINT32_MAX;
+/** The material of an environment mapped surface, a chunk of format 2. The disc holds its normals
+ *  where other chunks hold texture coordinates, and the game works those out from each view. So it
+ *  casts shadows in a bake, and the game draws it in every lighting mode. */
+inline constexpr uint32_t kReflectionMaterial = UINT32_MAX - 1;
 
 /** The most background lights the game keeps for a level. It drops the rest. */
 inline constexpr uint32_t kMaxLevelLights = 300;

@@ -33,6 +33,13 @@ constexpr uint32_t kPartBytes = 80, kOpaqueOffset = 8, kTranslucentOffset = 12;
 constexpr std::array<uint32_t, 2> kPartGeometry{kOpaqueOffset, kTranslucentOffset};
 /** The most parts of a room. The level export refuses a room of more. */
 constexpr uint32_t kMaxRoomParts = 1024;
+/** A chunk record of a geometry list, and where it keeps its format. A negative format ends the
+ *  list, and format 2 is environment mapped. */
+constexpr uint32_t kChunkBytes = 24, kChunkFormat = 20, kReflectiveFormat = 2;
+/** The most chunks of one list. */
+constexpr uint32_t kMaxChunks = 4096;
+/** The draw list takes its memory in whole quadwords. */
+constexpr uint32_t kQuadBytes = 16;
 /** The players with a view of their own. */
 constexpr uint32_t kViews = 4;
 /** The bytes of a RoomLight record, and the byte of its packed result. */
@@ -107,9 +114,45 @@ void Call::propGfxRoomPreproc() {
     runBody();
 }
 
-/** Lets the guest draw a room with the geometry of its own prop hidden. A part without geometry
- *  draws nothing, and the guest still lights its lamps. The geometry is put back right after, so
- *  nothing else of the guest ever sees it gone. */
+/** The list the guest still draws of a geometry list: its environment mapped chunks, whose texture
+ *  coordinates the game works out from the view. Zero when it has none. A list that also holds
+ *  other chunks is copied without them into the memory of the draw list. */
+uint32_t Call::reflective(uint32_t list) {
+    std::vector<uint32_t> kept;
+    uint32_t count = 0;
+    for (; list && sword(list + count * kChunkBytes + kChunkFormat) >= 0; ++count) {
+        if (count == kMaxChunks) {
+            throw std::runtime_error("The guest holds a geometry list without an end");
+        }
+        if (word(list + count * kChunkBytes + kChunkFormat) == kReflectiveFormat) {
+            kept.push_back(list + count * kChunkBytes);
+        }
+    }
+    if (kept.empty()) {
+        return 0;
+    }
+    if (kept.size() == count) {
+        return list;
+    }
+    const auto records = static_cast<uint32_t>(kept.size());
+    const uint32_t bytes =
+        ((records + 1) * kChunkBytes + kQuadBytes - 1) / kQuadBytes * kQuadBytes;
+    const uint32_t copy = word(session().curbufat);
+    slot(session().curbufat) = copy + bytes;
+    slot(session().dballoc) += bytes;
+    uint8_t *out = memory<uint8_t>(copy, bytes);
+    std::memset(out, 0, bytes);
+    for (const uint32_t record : kept) {
+        std::memcpy(out, memory<uint8_t>(record, kChunkBytes), kChunkBytes);
+        out += kChunkBytes;
+    }
+    slot(copy + records * kChunkBytes + kChunkFormat) = UINT32_MAX;
+    return copy;
+}
+
+/** Lets the guest draw a room with the geometry of its own prop hidden, but for what is environment
+ *  mapped. A part without geometry draws nothing, and the guest still lights its lamps. The
+ *  geometry is put back right after, so nothing else of the guest ever sees it gone. */
 void Call::drawBare(uint32_t room) {
     const uint32_t prop = word(word(globals.roomprops) + room * kWordBytes);
     const uint32_t object = prop ? word(prop + kPropObject) : 0;
@@ -122,7 +165,8 @@ void Call::drawBare(uint32_t room) {
     for (uint32_t i = 0; i < parts; ++i) {
         const uint32_t part = model - (i + 1) * kPartBytes;
         for (size_t pass = 0; pass < kPartGeometry.size(); ++pass) {
-            held[i][pass] = std::exchange(slot(part + kPartGeometry[pass]), 0u);
+            held[i][pass] = word(part + kPartGeometry[pass]);
+            slot(part + kPartGeometry[pass]) = reflective(held[i][pass]);
         }
     }
     runBody();

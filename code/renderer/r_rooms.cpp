@@ -301,14 +301,17 @@ std::string gather_level(const Source &source, std::map<MeshKey, Gathered> &mesh
     std::span<const df::level::Painted> painted = source.level.painted;
     const MoTechLightScene &scene = *source.level.scene;
     for (const auto &surface : std::span{scene.surfaces, scene.surface_count}) {
-        const bool textured = surface.material != df::level::kNoMaterial;
+        const bool textured = surface.material != df::level::kNoMaterial &&
+                              surface.material != df::level::kReflectionMaterial;
         if (textured && !source.albedos.contains(surface.material)) {
             return "The textures of this level do not match it";
         }
         if (painted.size() < surface.vertex_count) {
             return kUnmatched;
         }
-        if (!gather(source, surface, painted.first(surface.vertex_count), meshes)) {
+        // The game draws an environment mapped surface itself, under the light of Authentic.
+        const bool drawn = surface.material != df::level::kReflectionMaterial;
+        if (drawn && !gather(source, surface, painted.first(surface.vertex_count), meshes)) {
             return "A surface of room " + std::to_string(surface.room) + " cannot be drawn";
         }
         painted = painted.subspan(surface.vertex_count);
