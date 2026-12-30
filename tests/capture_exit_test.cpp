@@ -10,11 +10,10 @@
 #include "sys/sys_presenter.h"
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 namespace sys = dfs::sys;
-
-extern "C" [[noreturn]] void __real__Exit(int status);
 
 namespace {
 constexpr uint32_t kCaptures = 3;
@@ -79,8 +78,9 @@ extern "C" [[noreturn]] void __wrap__Exit(int status) {
     CHECK(dfs::test::fake_disk().files.size() == kCaptures);
     CHECK(dfs::test::fake_disk().has("/captures/frame_000004.png"));
     const int failed = test_finish();
-    (void)std::fflush(nullptr);
-    __real__Exit(failed != 0 ? 1 : 0);
+    const bool flushed = std::fflush(nullptr) == 0;
+    // quick_exit does not come back through this wrapper.
+    std::quick_exit(failed == 0 && flushed ? 0 : 1);
 }
 
 int main() {
