@@ -126,6 +126,8 @@ struct UtilGlobals {
     uint32_t spawngroups, corpseDataUsed;
     /** The player records and the sound option volume that the volume of a sound reads. */
     uint32_t players, soundVolume;
+    /** The table that holds the prop of every room. */
+    uint32_t roomprops;
 };
 
 constexpr uint32_t kWorldRoomBytes = sizeof(WorldRoom);
@@ -444,6 +446,7 @@ struct Call {
     void propGfxRoom();
     void ipGfx();
     void markWorld(uint64_t id);
+    void drawBare(uint32_t room);
     void kickNativeDraw(uint64_t id);
     bool shotCamera(GameRoomShot &shot) const;
     void shotRooms(GameRoomShot &shot);

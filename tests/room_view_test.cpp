@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The hooks on the room draw of the guest, on a faked guest memory: what a view tells the host, and
-// that the room geometry is left out only while the host takes the rooms.
+// that the room geometry is hidden only while the host takes the rooms, with the lamps still lit.
 #include "dfs_check.h"
 #include "g_public.h"
 #include "ps2_runtime.h"
@@ -21,15 +21,15 @@ namespace {
 /** Where one edition keeps the functions and the data the hooks use, from the decompilation. */
 struct Edition {
     const char *name;
-    uint32_t gfx, preproc, viewbg, currentplayer, level, rooms, roomdata, roomlights;
+    uint32_t gfx, preproc, roomprops, currentplayer, level, rooms, roomdata, roomlights;
     uint32_t room, gfxtag, curbufat, dballoc, effects;
 };
 constexpr Edition kEditions[] = {
-    {"us-2.0", 0x00256830, 0x0026FD40, 0x003AE4A4, 0x003AFA24, 0x003AE760, 0x003AEA54, 0x00357330,
+    {"us-2.0", 0x00256830, 0x0026FD40, 0x003AEA60, 0x003AFA24, 0x003AE760, 0x003AEA54, 0x00357330,
      0x003AFB1C, 0x0026FE08, 0x003ADB90, 0x003AFE14, 0x003AE280, 0x00296678},
-    {"us-1.1", 0x00253D40, 0x0026CE20, 0x003A250C, 0x003A40A4, 0x003A2A30, 0x003A30C0, 0x0034C140,
+    {"us-1.1", 0x00253D40, 0x0026CE20, 0x003A30CC, 0x003A40A4, 0x003A2A30, 0x003A30C0, 0x0034C140,
      0x003A4238, 0x0026CEE0, 0x003A22A8, 0x003A4514, 0x003A22F4, 0x002934E0},
-    {"eu", 0x00256B60, 0x00270070, 0x003C86F4, 0x003C9C8C, 0x003C89B0, 0x003C8CBC, 0x003576C0,
+    {"eu", 0x00256B60, 0x00270070, 0x003C8CC8, 0x003C9C8C, 0x003C89B0, 0x003C8CBC, 0x003576C0,
      0x003C9D84, 0x00270138, 0x003C6710, 0x003CA014, 0x003C84D4, 0x00296998},
 };
 /** The faked records: a player, its two matrices, the room views and the room lights. */
@@ -39,6 +39,13 @@ constexpr uint32_t kPlayerProjection = 0x6E0, kPlayerCombined = 0x6E8;
 constexpr uint32_t kRoomViewBytes = 20, kRoomLightBytes = 28, kRoomLightCur = 24;
 constexpr uint32_t kLevel = 7, kRooms = 5, kPlayerIndex = 1;
 constexpr float kNear = 0.5f, kFar = 200.0f;
+/** The faked room props: their table, a prop with its object, and the model, which its two parts
+ * lie before. The second part holds a lamp, whose brightness byte the guest sets as it draws the
+ * part. */
+constexpr uint32_t kProps = 0x00705000, kProp = 0x00705100, kObject = 0x00705200,
+                   kModel = 0x00705400, kLamp = 0x00705500;
+constexpr uint32_t kPropObject = 32, kParts = 2, kPartBytes = 80, kOpaque = 8, kGlass = 12;
+constexpr uint32_t kGeometry = 0x00706000;
 /** Where the draw list of the faked guest takes its tags and its packets. */
 constexpr uint32_t kTags = 0x00710000, kPackets = 0x00711000, kPacketBytes = 48;
 
@@ -46,7 +53,8 @@ constexpr uint32_t kTags = 0x00710000, kPackets = 0x00711000, kPacketBytes = 48;
 std::vector<uint8_t> g_ram(PS2_RAM_SIZE);
 const Edition *g_edition;
 bool g_takes;
-/** What viewbg held while each guest body ran, and the views the host heard. */
+/** The parts of the room prop that still had geometry while each guest body ran, and the views the
+ *  host heard. */
 std::vector<uint32_t> g_body_saw;
 std::vector<GameRoomShot> g_shots;
 /** The room and pass the next guest body draws as bgGfx does, and the rooms the host was asked
@@ -72,8 +80,20 @@ void call(uint32_t address, uint32_t first = 0, uint32_t second = 0) {
     game_promote_lookup(address)(g_ram.data(), &ctx, &runtime);
 }
 
+/** The lists of geometry that the parts of the faked room hold. */
+uint32_t geometry_lists() {
+    uint32_t lists = 0;
+    for (uint32_t part = 1; part <= kParts; ++part) {
+        const uint32_t at = kModel - part * kPartBytes;
+        lists += (get(at + kOpaque) != 0 ? 1u : 0u) + (get(at + kGlass) != 0 ? 1u : 0u);
+    }
+    return lists;
+}
+
 void guest_body(uint8_t *, R5900Context *ctx, PS2Runtime *) {
-    g_body_saw.push_back(get(g_edition->viewbg));
+    g_body_saw.push_back(geometry_lists());
+    // partGfx sets the lamp of a part whether or not the part has geometry.
+    put(kLamp, 0xFF);
     ctx->pc = getRegU32(ctx, 31);
     if (const auto draws = std::exchange(g_draws_room, std::nullopt)) {
         call(g_edition->room, draws->first, draws->second);
@@ -82,7 +102,17 @@ void guest_body(uint8_t *, R5900Context *ctx, PS2Runtime *) {
 
 /** Builds one view of a level as the guest holds it just before it draws it. */
 void fill_guest(const Edition &edition) {
-    put(edition.viewbg, 1);
+    put(edition.roomprops, kProps);
+    for (uint32_t room = 1; room <= kRooms; ++room) {
+        put(kProps + room * 4, room == 1 ? kProp : 0);
+    }
+    put(kProp + kPropObject, kObject);
+    put(kObject, kModel);
+    put(kModel, kParts);
+    for (uint32_t part = 1; part <= kParts; ++part) {
+        put(kModel - part * kPartBytes + kOpaque, kGeometry + part);
+        put(kModel - part * kPartBytes + kGlass, kGeometry + 0x100 + part);
+    }
     put(edition.level, kLevel);
     put(edition.rooms, kRooms);
     put(edition.currentplayer, kPlayer);
@@ -147,7 +177,7 @@ void tick() {
     g_shots.clear();
     call(g_edition->preproc);
     call(g_edition->gfx);
-    assert(get(g_edition->viewbg) == 1);
+    assert(geometry_lists() == 2 * kParts);
 }
 
 bool takes() {
@@ -168,11 +198,11 @@ void guest_draws_its_rooms() {
     const std::vector<uint8_t> before = records();
     game_set_room_hooks({});
     tick();
-    assert((g_body_saw == std::vector<uint32_t>{1, 1}) && g_shots.empty());
+    assert((g_body_saw == std::vector<uint32_t>{4, 4}) && g_shots.empty());
     game_set_room_hooks({takes, heard});
     g_takes = false;
     tick();
-    assert((g_body_saw == std::vector<uint32_t>{1, 1}) && g_shots.empty());
+    assert((g_body_saw == std::vector<uint32_t>{4, 4}) && g_shots.empty());
     assert(records() == before);
 }
 
@@ -180,8 +210,8 @@ void host_takes_the_rooms() {
     game_set_room_hooks({takes, heard});
     g_takes = true;
     tick();
-    // Only the draw lists are built without the room props.
-    assert((g_body_saw == std::vector<uint32_t>{0, 1}));
+    // The draw lists hold the room props as ever. Their geometry is hidden room by room.
+    assert((g_body_saw == std::vector<uint32_t>{4, 4}));
     assert(g_shots.size() == 1);
     check_shot(g_shots[0]);
 }
@@ -189,7 +219,7 @@ void host_takes_the_rooms() {
 void views_without_a_camera_tell_nothing() {
     put(g_edition->currentplayer, 0);
     tick();
-    assert((g_body_saw == std::vector<uint32_t>{0, 1}) && g_shots.empty());
+    assert((g_body_saw == std::vector<uint32_t>{4, 4}) && g_shots.empty());
     put(g_edition->currentplayer, kPlayer);
     // A projection without planes is no camera.
     put(kProjection + 14 * 4, 0);
@@ -234,6 +264,31 @@ void the_host_room_goes_into_the_draw_list() {
     g_takes = false;
     tick_drawing(1, 0);
     assert(g_asked.empty() && get(g_edition->gfxtag) == kTags);
+    g_takes = true;
+}
+
+/** The weapon and the characters near a lamp are lit by its brightness byte, which the guest sets
+ *  while it draws the room. So the guest draws a room the host takes too, without its geometry, and
+ *  finds every part as it was afterwards. */
+void a_taken_room_still_lights_its_lamps() {
+    game_set_room_hooks({takes, heard, names_room});
+    g_takes = true;
+    for (const uint32_t pass : {0u, 1u}) {
+        g_body_saw.clear();
+        put(kLamp, 0);
+        tick_drawing(1, pass);
+        // The lists, then the view, and in it the room with no geometry.
+        assert((g_body_saw == std::vector<uint32_t>{4, 4, 0}));
+        assert(get(kLamp) == 0xFF && geometry_lists() == 2 * kParts);
+        assert(get(kModel - kPartBytes + kGlass) == kGeometry + 0x101);
+        assert(get(kModel - 2 * kPartBytes + kOpaque) == kGeometry + 2);
+    }
+    // The weapon list, and every room that the guest draws itself, keep their geometry.
+    g_body_saw.clear();
+    call(g_edition->room, 201 + kPlayerIndex, 0);
+    g_takes = false;
+    tick_drawing(1, 0);
+    assert((g_body_saw == std::vector<uint32_t>{4, 4, 4, 4}));
     g_takes = true;
 }
 
@@ -291,6 +346,7 @@ static int test_main() {
         }
         host_takes_the_rooms();
         the_host_room_goes_into_the_draw_list();
+        a_taken_room_still_lights_its_lamps();
         the_world_is_marked_around_the_weapon();
         game_set_room_hooks({takes, heard});
     }

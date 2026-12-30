@@ -103,7 +103,8 @@ struct GameRoomShot {
  */
 struct GameRoomHooks {
     /** Says whether the host draws the rooms of the level in play. The guest then leaves its room
-     *  geometry out, and still draws everything that stands in a room. */
+     *  geometry out. It still visits every room, which switches the lamps of the room on and draws
+     *  their glow, and draws everything that stands in it. */
     bool (*takes_rooms)() = nullptr;
     /** Hears each view whose rooms the host takes, before the guest draws it. */
     void (*view)(const GameRoomShot &shot) = nullptr;

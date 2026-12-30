@@ -2,14 +2,21 @@
 // The hooks on the room draw of the guest. They read what the view of a player shows and, when the
 // host draws the rooms itself, leave the room geometry out of the guest's draw lists. The guest
 // records, from the TimeSplitters decompilation: CamPlayer (cam.c), RoomData and roomlightTick
-// (bg.c, roomlight.c), propGfxRoomPreproc (prop.c), which skips the room props while viewbg is
-// zero, and propGfxRoom, which bgGfx calls once for each pass of each room it draws. Every other
-// prop of a room is still drawn. The host's rooms go into the draw list of the guest as packets
-// of the shape dlLabel (dl.c) appends: a DMA ref tag at gfxtag to a VIF unpack of one A+D write,
-// which the VU1 kicks to the GS.
+// (bg.c, roomlight.c), propGfxRoomPreproc (prop.c), which starts the draw lists of a tick, and
+// propGfxRoom, which bgGfx calls once for each pass of each room it draws. The room itself is a
+// prop of that room. partGfx (ob.c) does more with it than draw: it sets the brightness byte of
+// every lamp of a part, which lights the weapon, the characters and the casings near it, and it
+// draws the glow of the lamp. So the guest still draws the room prop, with the geometry of its
+// parts hidden. The host's rooms go into the draw list of the guest as packets of the shape dlLabel
+// (dl.c) appends: a DMA ref tag at gfxtag to a VIF unpack of one A+D write, which the VU1 kicks to
+// the GS.
 #include "g_native.h"
 #include "g_public.h"
+#include <array>
 #include <cmath>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace {
 /** The rooms bgGfx draws lie this many portals deep at most. */
@@ -18,6 +25,14 @@ constexpr uint32_t kDrawnDepths = 25;
 constexpr int32_t kMaxShotRooms = 200;
 /** The prop lists that hold the weapon of each player start here (gunGfx of gun.c). */
 constexpr uint32_t kWeaponRoom = 201;
+/** Where a prop keeps its object. The object starts with its model, and the model with the count of
+ *  its parts, which lie before it (Prop, ObInst and ObModel of the decompilation). */
+constexpr uint32_t kPropObject = 32;
+/** The bytes of a part, and where it keeps the geometry of its opaque and its translucent pass. */
+constexpr uint32_t kPartBytes = 80;
+constexpr std::array<uint32_t, 2> kPartGeometry{8, 12};
+/** The most parts of a room. The level export refuses a room of more. */
+constexpr uint32_t kMaxRoomParts = 1024;
 /** The players with a view of their own. */
 constexpr uint32_t kViews = 4;
 /** The bytes of a RoomLight record, and the byte of its packed result. */
@@ -86,18 +101,37 @@ void game_set_room_hooks(const GameRoomHooks &hooks) {
     g_world = 0;
 }
 
-/** Builds the draw lists without the room props when the host draws the rooms. The setting is put
- *  back right after, so the guest and its debug menu never see it changed. */
+/** Asks once for each tick who draws the rooms, before the guest builds its draw lists. */
 void Call::propGfxRoomPreproc() {
     g_rooms_taken = g_room_hooks.takes_rooms && g_room_hooks.takes_rooms();
-    if (!g_rooms_taken) {
-        runBody();
-        return;
-    }
-    const uint32_t shown = word(globals.viewbg);
-    slot(globals.viewbg) = 0;
     runBody();
-    slot(globals.viewbg) = shown;
+}
+
+/** Lets the guest draw a room with the geometry of its own prop hidden. A part without geometry
+ *  draws nothing, and the guest still lights its lamps. The geometry is put back right after, so
+ *  nothing else of the guest ever sees it gone. */
+void Call::drawBare(uint32_t room) {
+    const uint32_t prop = word(word(globals.roomprops) + room * kWordBytes);
+    const uint32_t object = prop ? word(prop + kPropObject) : 0;
+    const uint32_t model = object ? word(object) : 0;
+    const uint32_t parts = model ? word(model) : 0;
+    if (parts > kMaxRoomParts) {
+        throw std::runtime_error("The guest holds a room of too many parts");
+    }
+    std::vector<std::array<uint32_t, kPartGeometry.size()>> held(parts);
+    for (uint32_t i = 0; i < parts; ++i) {
+        const uint32_t part = model - (i + 1) * kPartBytes;
+        for (size_t pass = 0; pass < kPartGeometry.size(); ++pass) {
+            held[i][pass] = std::exchange(slot(part + kPartGeometry[pass]), 0u);
+        }
+    }
+    runBody();
+    for (uint32_t i = 0; i < parts; ++i) {
+        const uint32_t part = model - (i + 1) * kPartBytes;
+        for (size_t pass = 0; pass < kPartGeometry.size(); ++pass) {
+            slot(part + kPartGeometry[pass]) = held[i][pass];
+        }
+    }
 }
 
 /** Fills the camera of the current player into a shot. False while there is none. */
@@ -212,6 +246,10 @@ void Call::propGfxRoom() {
         if (const uint64_t id = g_room_hooks.room(room, arg(1))) {
             kickNativeDraw(id);
         }
+    }
+    if (g_rooms_taken && level_room) {
+        drawBare(room);
+        return;
     }
     runBody();
 }
