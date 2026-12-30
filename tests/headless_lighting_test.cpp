@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Lighting of a headless run. Its frames never reach present(), so submit() has to put the
-// saved choice in force. The options open once in a process, so every choice runs as its own unit
-// test.
+// The Lighting of a headless run. It never presents a frame, so the first take of the rooms has to
+// put the saved choice in force. The options open once in a process, so every choice runs as its
+// own unit test.
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/fake_disk.h"
@@ -9,37 +9,14 @@
 #include "qcommon/com_public.h"
 #include "renderer/r_gs_gpu.h"
 #include "renderer/r_public.h"
-#include "sys/sys_presenter.h"
 #include <memory>
 #include <string_view>
 
-namespace sys = dfs::sys;
 using namespace dfs::renderer;
 using namespace dfs::test::room;
 
 namespace {
-/** A presenter that shows nothing. */
-class NoPresenter final : public sys::Presenter {
-  public:
-    sys::NativeInput present(const sys::GpuDisplay &, sys::Presentation,
-                             const sys::OverlayFrame *) override {
-        return {};
-    }
-    sys::Size output() const override {
-        return {};
-    }
-    uint64_t presented() const override {
-        return 0;
-    }
-    uint64_t last_present_ns() const override {
-        return 0;
-    }
-    std::optional<uint64_t> last_gpu_ns() const override {
-        return std::nullopt;
-    }
-};
-
-/** The level in play, none at the first frame as at the boot of the game. */
+/** The level in play, none at the first tick as at the boot of the game. */
 std::optional<uint32_t> g_level;
 
 std::optional<LightSite> light_site() {
@@ -57,8 +34,8 @@ constexpr Choice kChoices[] = {{"authentic", MOTECH_LIGHT_BACKEND_AUTHENTIC, 0},
                                {"baked", MOTECH_LIGHT_BACKEND_BAKED, 2},
                                {"dynamic", MOTECH_LIGHT_BACKEND_TRACED, 1}};
 
-/** The first headless frame puts the saved choice in force, although the settings also ask for a
- *  Sync and a Display mode that there is no window to take. */
+/** A headless run draws the saved choice from the first level on, although the settings also ask
+ *  for a Sync and a Display mode that there is no window to take. */
 void a_headless_run_draws(const Choice &choice) {
     auto &disk = dfs::test::fake_disk();
     const MoTechLightSceneLight lights[] = {{sun(0.5f), 0}};
@@ -67,20 +44,13 @@ void a_headless_run_draws(const Choice &choice) {
     }
     disk.put("/user/config.cfg", "seta lighting_mode \"" + std::to_string(choice.mode) +
                                      "\"\nseta display_mode \"2\"\nseta sync \"1\"\n");
-    sys::fake_diagnostics().headless = true;
-    NoPresenter screen;
-    sys::install_presenter(&screen);
+    dfs::sys::fake_diagnostics().headless = true;
     Host host{};
     host.light_site = light_site;
     configure(host);
     use_engine(std::make_shared<dfs::Engine>("/user"));
 
-    Frame frame;
-    frame.display.target = 1;
-    frame.display.source = {0, 0, 1, 1};
-    frame.size = {1, 1};
-    CHECK(!submit(1, frame));
-
+    CHECK(!rooms_take()); // no level yet
     g_level = kLevel;
     CHECK(rooms_take() == (choice.draws != 0));
     constexpr float kIdentity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -88,7 +58,6 @@ void a_headless_run_draws(const Choice &choice) {
     const uint64_t id = rooms_draw(kRoom, kOpaquePass);
     CHECK((id != 0) == (choice.draws != 0));
     CHECK(id == 0 || (draw(id) && draw(id)->meshes.size() == choice.draws));
-    sys::install_presenter(nullptr);
 }
 } // namespace
 

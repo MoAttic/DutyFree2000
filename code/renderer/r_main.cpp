@@ -767,10 +767,27 @@ void open_session(Session &s, Frame frame) {
         s.host.exclude_time(sys::monotonic_ns() - opened_at);
     }
 }
+
+/** Puts the saved options in force on a run with no window, which never presents and so never opens
+ *  a session. It opens no window and no menu. Like that open, the load is no guest time. */
+void open_headless_options(Session &s) {
+    const uint64_t opened_at = sys::monotonic_ns();
+    make_store(s);
+    if (const auto refusal = load_options(s); !refusal.empty()) {
+        dfs_write_text(stderr, "%s\n", refusal.c_str());
+    }
+    if (s.host.exclude_time) {
+        s.host.exclude_time(sys::monotonic_ns() - opened_at);
+    }
+}
 } // namespace
 
 bool rooms_take() {
     Session &s = session();
+    // Lighting is read here first, so a headless run opens its options no later than this.
+    if (!s.store && headless()) {
+        open_headless_options(s);
+    }
     const auto site = s.host.light_site ? s.host.light_site() : std::nullopt;
     // A mark goes through guest memory, which every machine of a match holds alike.
     s.marks = s.store && site && !site->networked;
@@ -824,23 +841,6 @@ uint64_t world_begins(const float (&view_projection)[sys::kMatrixFloats], float 
 
 uint64_t world_rests() {
     return session().marks ? submit_mark(std::nullopt) : 0;
-}
-
-/** See the header: the options of a run with no window. Like the open of the window, the load is
- *  no guest time. */
-void open_headless_options() {
-    Session &s = session();
-    if (s.store) {
-        return;
-    }
-    const uint64_t opened_at = sys::monotonic_ns();
-    make_store(s);
-    if (const auto refusal = load_options(s); !refusal.empty()) {
-        dfs_write_text(stderr, "%s\n", refusal.c_str());
-    }
-    if (s.host.exclude_time) {
-        s.host.exclude_time(sys::monotonic_ns() - opened_at);
-    }
 }
 
 /** Installs the host callbacks. */

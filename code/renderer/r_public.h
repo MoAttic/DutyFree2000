@@ -200,9 +200,6 @@ struct Host {
 void configure(Host host);
 /** Lends the engine whose cvars hold the options. Call before the first present. */
 void use_engine(std::shared_ptr<Engine> engine);
-/** Puts the saved options in force on a run with no window, once. It opens no window and no menu,
- *  and the display options apply to nothing. submit() calls it, so no program needs to. */
-void open_headless_options();
 /** Shows one guest frame: opens the display on the first call, runs the options menu when it is
  *  open, paces the gameplay frame cap and hands the frame to the presenter. */
 void present(Frame frame);
