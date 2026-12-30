@@ -243,8 +243,9 @@ class Screen {
              now = SDL_GetTicksNS()) {
             SDL_PumpEvents();
             int wide = 0, high = 0;
-            if (SDL_GetRenderOutputSize(renderer_, &wide, &high) &&
-                (wide != width || high != height)) {
+            const bool read = SDL_GetRenderOutputSize(renderer_, &wide, &high);
+            const bool resized = wide != width || high != height;
+            if (read && resized) {
                 width = wide;
                 height = high;
                 changed = now;
