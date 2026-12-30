@@ -271,17 +271,18 @@ void a_backdrop_needs_its_cache() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    the_clouds_fill_every_shape();
-    the_smoke_is_dark_slate();
-    an_edge_step_is_taken_out();
-    the_clouds_move();
-    the_menu_lies_on_the_clouds();
-    new_layers_replace_the_old();
-    a_wide_picture_keeps_its_middle();
-    fields_weave();
-    the_overlay_stays_in_place();
-    a_backdrop_needs_its_cache();
+    CaseGroup cases(argc, argv);
+    cases.run("the_clouds_fill_every_shape", the_clouds_fill_every_shape);
+    cases.run("the_smoke_is_dark_slate", the_smoke_is_dark_slate);
+    cases.run("an_edge_step_is_taken_out", an_edge_step_is_taken_out);
+    cases.run("the_clouds_move", the_clouds_move);
+    cases.run("the_menu_lies_on_the_clouds", the_menu_lies_on_the_clouds);
+    cases.run("new_layers_replace_the_old", new_layers_replace_the_old);
+    cases.run("a_wide_picture_keeps_its_middle", a_wide_picture_keeps_its_middle);
+    cases.run("fields_weave", fields_weave);
+    cases.run("the_overlay_stays_in_place", the_overlay_stays_in_place);
+    cases.run("a_backdrop_needs_its_cache", a_backdrop_needs_its_cache);
     return test_finish();
 }

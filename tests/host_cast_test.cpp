@@ -3,6 +3,7 @@
 // Select. The guest functions are made up and the memory is empty but for what a case puts there.
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
+#include "fakes/mapped_bytes.h"
 #include "g_native.h"
 #include "g_public.h"
 #include "native_table.h"
@@ -37,7 +38,7 @@ constexpr Edition kEditions[] = {
 constexpr uint32_t kFrontRecord = 0x1000, kProfiles = 0x2000, kTexts = 0x4000, kTextCount = 1246;
 constexpr uint32_t kCharacter = offsetof(Signon, preferences) + 84;
 
-std::vector<uint8_t> g_memory(PS2_RAM_SIZE);
+dfs::test::MappedBytes g_memory(PS2_RAM_SIZE);
 const Edition *g_at = nullptr;
 
 template <class T> T &at(uint32_t address) {
@@ -94,12 +95,12 @@ std::vector<uint8_t> disc_order() {
 /** An empty program of an edition with one player. */
 void begin(const Edition &edition) {
     g_at = &edition;
-    std::ranges::fill(g_memory, uint8_t{0});
+    g_memory.clear();
     CHECK(game_register_native_promotions(edition.name));
     game_set_body_runner(guest_body);
     at<uint32_t>(edition.front) = kFrontRecord;
     at<uint32_t>(edition.signonarray) = kProfiles;
-    std::ranges::copy(disc_order(), g_memory.begin() + edition.order);
+    std::ranges::copy(disc_order(), g_memory.data() + edition.order);
     at<float>(edition.chrs + edition.chr_bytes - 4) = 1.05f;
     for (uint32_t i = 0; edition.languages != 0 && i < 5; ++i) {
         at<uint32_t>(edition.languages + 4 * i) = kTexts + i * kTextCount * 4;
@@ -142,7 +143,7 @@ constexpr uint32_t kListStart = 0x100000, kListEnd = 0x1ea600;
 void fills_rows(const Edition &edition) {
     begin(edition);
     game_set_cast(g_memory.data(), two_rows());
-    CHECK(std::all_of(g_memory.begin() + kListStart, g_memory.begin() + kListEnd,
+    CHECK(std::all_of(g_memory.data() + kListStart, g_memory.data() + kListEnd,
                       [](uint8_t byte) { return byte == 0; }));
     for (uint32_t language = 0; language < 5; ++language) {
         CHECK(name_of(25, language) == "The First" && name_of(78, language) == "The Second");

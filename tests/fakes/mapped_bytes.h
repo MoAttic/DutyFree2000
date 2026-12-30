@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #if defined(__linux__)
 #include <sys/mman.h>
@@ -46,6 +47,17 @@ class MappedBytes {
     }
     size_t size() const {
         return size_;
+    }
+    /** Makes every byte zero again. Linux drops the written pages, which costs far less CPU than
+     * writing over all of a large buffer. */
+    void clear() {
+#if defined(__linux__)
+        if (madvise(data_, size_, MADV_DONTNEED) != 0) {
+            std::abort();
+        }
+#else
+        std::memset(data_, 0, size_);
+#endif
     }
 
   private:

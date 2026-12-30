@@ -474,7 +474,14 @@ foreach(name IN ITEMS backdrop gpu_queue gpu_sizes_rates gs_picture display_extr
   dfs_house(${name}_test)
   target_compile_options(${name}_test PRIVATE -UNDEBUG)
   target_link_libraries(${name}_test PRIVATE dfs_renderer dfs_sys)
-  add_test(NAME ${name} COMMAND ${name}_test)
+  if(name STREQUAL "backdrop")
+    # The pictures of the backdrop take most of the CPU budget, so its cases run as two unit tests.
+    foreach(index RANGE 1)
+      add_test(NAME ${name}_${index} COMMAND ${name}_test ${index} 2)
+    endforeach()
+  else()
+    add_test(NAME ${name} COMMAND ${name}_test)
+  endif()
 endforeach()
 # The numbers of a benchmark, the device of a host without a GPU and the scene of the Tiny target.
 add_executable(benchmark_test tests/benchmark_test.cpp)
