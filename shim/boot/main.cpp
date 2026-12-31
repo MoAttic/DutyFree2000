@@ -486,7 +486,27 @@ static void set_guest_view(float aspect_scale, int fov) {
 }
 #endif
 
-/** Hands the renderer the guest hooks of the options menu and opens it headless on request. */
+/** Counts this boot and, on the third one, hands the renderer the support screen. A headless or
+ *  TestBench run counts none and shows none. */
+static void offer_support_screen([[maybe_unused]] const dfs::sys::Diagnostics &diag) {
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
+    const auto run = support_run(diag.headless, dfs::sys::host_env(SHIMMY_RUNTIME_TESTBENCH_ENV));
+    const auto copy = support_on_boot(dfs::sys::preferences() / dfs::user_dir_name, run);
+    if (!copy) {
+        return;
+    }
+    auto screen = std::make_unique<SupportScreen>(*copy);
+    screen->open_url = [](const char *url) {
+        if (shimmy_runtime_open_url(url) == SHIMMY_OPEN_URL_FAILED) {
+            dfs_write_text(stderr, "DutyFree2000: the browser did not open %s\n", url);
+        }
+    };
+    dfs::renderer::offer_support(std::move(screen));
+#endif
+}
+
+/** Hands the renderer the guest hooks of the options menu and the support screen of this boot, and
+ *  opens the menu headless on request. */
 static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &diag,
                                [[maybe_unused]] std::shared_ptr<dfs::Engine> engine,
                                [[maybe_unused]] const std::string &program) {
@@ -503,26 +523,7 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
                               play_menu_sound, guest_menu_waits});
     game_set_room_hooks({dfs::renderer::rooms_take, heard_room_view, dfs::renderer::rooms_draw,
                          mark_world, dfs::renderer::world_rests});
-#endif
-}
-
-/** Counts this boot and, on the third one, hands the renderer the support screen. A headless or
- *  TestBench run counts none and shows none. */
-static void offer_support_screen([[maybe_unused]] const dfs::sys::Diagnostics &diag) {
-#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
-    const auto run =
-        support_run(diag.headless, dfs::sys::host_env(SHIMMY_RUNTIME_TESTBENCH_ENV));
-    const auto copy = support_on_boot(dfs::sys::preferences() / dfs::user_dir_name, run);
-    if (!copy) {
-        return;
-    }
-    auto screen = std::make_unique<SupportScreen>(*copy);
-    screen->open_url = [](const char *url) {
-        if (shimmy_runtime_open_url(url) == SHIMMY_OPEN_URL_FAILED) {
-            dfs_write_text(stderr, "DutyFree2000: the browser did not open %s\n", url);
-        }
-    };
-    dfs::renderer::offer_support(std::move(screen));
+    offer_support_screen(diag);
 #endif
 }
 
@@ -673,7 +674,6 @@ static int boot(const dfs::Launch &args) {
         }
     } audio;
     configure_renderer(diag, engine, args.elf);
-    offer_support_screen(diag);
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     offer_menu_art(*elf, args.elf);
 #endif

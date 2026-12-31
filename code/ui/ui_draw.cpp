@@ -76,6 +76,8 @@ constexpr float kCursorUnits = 32.0f;
 constexpr float kSupportHeadingLine = 40.0f, kSupportFooterLine = 176.0f;
 constexpr float kSupportTextInset = 20.0f, kSupportLabelLine = 3.0f, kSupportHelpLine = 17.0f;
 constexpr float kSupportIconInset = 55.0f, kSupportIconUnits = 24.0f, kSupportEdgeUnits = 1.5f;
+/** How many strokes and how many gaps of the link sign fit along its side. */
+constexpr int kStrokesPerIconSide = 8, kGapsPerIconSide = 6;
 constexpr uint32_t kPlateEdge = 0xb4b4c8ffu, kPlateEdgeFocus = 0x00efefffu;
 constexpr uint32_t kInkIcon = 0xc0c0e0ffu;
 
@@ -339,9 +341,11 @@ void draw_cursor(dfs::ui::QuadSink &sink, const DrawnCursor &cursor, float scale
                  pixel_rect(cursor.at.x - tip, cursor.at.y - tip, side, side), kWhite);
 }
 
-/** Draws the sign of a link that opens outside the game: an open box with an arrow that leaves it. */
+/** Draws the sign of a link that opens outside the game: an open box with an arrow that leaves it.
+ */
 void external_link(dfs::ui::QuadSink &sink, int left, int top, int side) {
-    const int stroke = std::max(1, side / 8), half = side / 2, gap = side / 6;
+    const int stroke = std::max(1, side / kStrokesPerIconSide), half = side / 2;
+    const int gap = side / kGapsPerIconSide;
     sink.fill({left, top + gap, stroke, side - gap}, kInkIcon);
     sink.fill({left, top + side - stroke, side - gap, stroke}, kInkIcon);
     sink.fill({left + side - gap - stroke, top + half, stroke, side - half}, kInkIcon);
@@ -376,8 +380,8 @@ void link_row(const Paint &paint, const SupportScreen &screen, size_t row) {
     outlined(paint, MenuFace::Small, {text, box.line + kSupportHelpLine}, "Opens " + url,
              {kInkHint, kBlack});
     const int side = layout.length(kSupportIconUnits);
-    external_link(sink, layout.x(box.x + box.width - kSupportIconInset),
-                  top + (height - side) / 2, side);
+    external_link(sink, layout.x(box.x + box.width - kSupportIconInset), top + (height - side) / 2,
+                  side);
 }
 
 /** True when a point lies on something the pointer can press. */
@@ -461,9 +465,9 @@ void MenuRenderer::draw_support(const SupportScreen &screen, const MenuLayout &l
     const OptionsRow named{copy.continue_label, ""};
     if (focused) {
         const int left = swiped.x(box.x), top = swiped.y(box.line);
-        sink.fill({left, top, swiped.x(box.x + box.width) - left,
-                   swiped.y(box.line + box.lines) - top},
-                  kFocusBand);
+        sink.fill(
+            {left, top, swiped.x(box.x + box.width) - left, swiped.y(box.line + box.lines) - top},
+            kFocusBand);
     }
     centred(paint, MenuFace::Large, {menu_middle, box.line}, named.label,
             label_inks(paint, named, focused));

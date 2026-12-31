@@ -39,8 +39,7 @@ struct Edges final : dfs::ui::QuadSink {
     void shape(const sys::MenuRect &, const sys::MenuRect &dest, uint32_t) override {
         lefts.push_back(dest.x);
     }
-    void picture(const sys::MenuImage &, const sys::MenuRect &, sys::Rect dest,
-                 uint32_t) override {
+    void picture(const sys::MenuImage &, const sys::MenuRect &, sys::Rect dest, uint32_t) override {
         lefts.push_back(static_cast<float>(dest.x));
     }
     void icon(sys::Rect, sys::Rect dest, uint32_t) override {
@@ -109,8 +108,10 @@ void the_copy_is_that_of_the_port() {
     CHECK(std::string_view(copy.continue_label) == "Continue");
     CHECK(std::string_view(copy.footer) == "This screen will not show again.");
     CHECK(copy.badge_asset == nullptr);
-    for (const std::string_view text : {std::string_view(copy.heading), {copy.link_label},
-                                        {copy.support_url}, {copy.more_work_url}}) {
+    for (const std::string_view text : {std::string_view(copy.heading),
+                                        {copy.link_label},
+                                        {copy.support_url},
+                                        {copy.more_work_url}}) {
         CHECK(text.find("ko-fi") == std::string_view::npos);
         CHECK(text.find("Ko-fi") == std::string_view::npos);
     }
@@ -194,8 +195,7 @@ void it_starts_off_the_right_edge_and_rests_inside_the_picture() {
     rig.screen.advance(kSupportSlideSeconds);
     const auto rest = drawn(rig.screen);
     CHECK(rest.size() == before.size());
-    CHECK(std::all_of(rest.begin(), rest.end(),
-                      [](float x) { return x >= 0 && x < kWide; }));
+    CHECK(std::all_of(rest.begin(), rest.end(), [](float x) { return x >= 0 && x < kWide; }));
 }
 
 } // namespace

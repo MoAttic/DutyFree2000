@@ -192,8 +192,8 @@ void the_game_picture_writes_in_the_font_of_the_disc_in_white() {
     const MoTechExtractLine &prompt = line_of(frame, "Press any button");
     bool white = false;
     for (int dx = -20; dx <= 20; ++dx) {
-        white = white || pixel(canvas, prompt.x + static_cast<float>(dx),
-                               prompt.baseline_y - 2) == 0xffffffffu;
+        white = white || pixel(canvas, prompt.x + static_cast<float>(dx), prompt.baseline_y - 2) ==
+                             0xffffffffu;
     }
     CHECK(white);
     CHECK(is_monochrome(canvas));
@@ -239,8 +239,8 @@ void every_line_of_the_frame_is_drawn_to_the_last() {
     const Canvas canvas = drawn(screen, &font);
     bool inked = false;
     for (int dx = -20; dx <= 20; ++dx) {
-        inked = inked || pixel(canvas, label.x + static_cast<float>(dx),
-                               label.baseline_y - 2) != 0xff000000u;
+        inked = inked || pixel(canvas, label.x + static_cast<float>(dx), label.baseline_y - 2) !=
+                             0xff000000u;
     }
     CHECK(inked);
 }

@@ -15,16 +15,13 @@ namespace {
 /** The file of the user folder that holds the number of boots. */
 constexpr const char *kBootCountFile = "boot_count";
 /** What the screen of this port says and where its buttons lead. */
-constexpr MoTechSupportSplashConfig kConfig{"DutyFree2000",
-                                            "https://itsmo.me/support",
-                                            "Support appreciated",
-                                            nullptr,
-                                            "Check out my other work",
-                                            "https://itsmo.me/attic"};
+constexpr MoTechSupportSplashConfig kConfig{
+    "DutyFree2000", "https://itsmo.me/support", "Support appreciated",
+    nullptr,        "Check out my other work",  "https://itsmo.me/attic"};
 /** The two link rows in units and lines, and the wider band of Continue. */
-constexpr float kPlateLeft = 140.0f, kPlateWidth = 360.0f, kPlateLines = 30.0f;
-constexpr float kLinkLine = 65.0f, kWorkLine = 101.0f;
-constexpr SupportBox kContinueBox{menu_row_left, 144.0f, menu_row_right - menu_row_left,
+constexpr float kPlateLeft = 140.0f, kPlateWidth = 360.0f, kPlateLines = 32.0f;
+constexpr float kLinkLine = 65.0f, kWorkLine = 101.0f, kContinueLine = 144.0f;
+constexpr SupportBox kContinueBox{menu_row_left, kContinueLine, menu_row_right - menu_row_left,
                                   menu_row_lines};
 
 /** Reads the boots counted so far, none before the first one. */
@@ -37,8 +34,11 @@ uint32_t boots_counted(const std::filesystem::path &file) {
     uint32_t count = 0;
     const char *const end = text.data() + text.size();
     const auto [stop, error] = std::from_chars(text.data(), end, count);
-    if (read != dfs::sys::Read::ok || error != std::errc{} || stop != end || count == 0 ||
-        count == UINT32_MAX) {
+    const bool unread = read != dfs::sys::Read::ok;
+    const bool garbled = error != std::errc{} || stop != end;
+    const bool out_of_range = count == 0 || count == UINT32_MAX;
+    const bool damaged = unread || garbled;
+    if (damaged || out_of_range) {
         throw std::runtime_error("Cannot read the boot count in " + file.string());
     }
     return count;
@@ -48,8 +48,7 @@ uint32_t boots_counted(const std::filesystem::path &file) {
 uint32_t count_boot(const std::filesystem::path &folder) {
     const std::filesystem::path file = folder / kBootCountFile;
     const uint32_t count = boots_counted(file) + 1;
-    if (!dfs::sys::make_folders(folder) ||
-        !dfs::sys::write_atomic(file, std::to_string(count))) {
+    if (!dfs::sys::make_folders(folder) || !dfs::sys::write_atomic(file, std::to_string(count))) {
         throw std::runtime_error("Cannot save the boot count in " + file.string());
     }
     return count;
@@ -105,8 +104,8 @@ void SupportScreen::advance(double seconds) {
 }
 
 float SupportScreen::slide() const {
-    const auto quarter = static_cast<float>(phase_seconds_ / kSupportSlideSeconds) *
-                         (std::numbers::pi_v<float> / 2);
+    const auto quarter =
+        static_cast<float>(phase_seconds_ / kSupportSlideSeconds) * (std::numbers::pi_v<float> / 2);
     switch (phase_) {
     case SupportPhase::In:
         return 1.0f - std::sin(quarter);
@@ -120,6 +119,7 @@ float SupportScreen::slide() const {
     return -1.0f;
 }
 
+/** Plays a sound when the game lends its sounds. */
 void SupportScreen::sound(MenuCue cue) const {
     if (play) {
         play(cue);
@@ -134,6 +134,7 @@ void SupportScreen::dismiss() {
     phase_seconds_ = 0.0;
 }
 
+/** Acts on the row in focus: Continue leaves, a link row opens its page and stays. */
 void SupportScreen::press() {
     if (selected_ == kSupportContinue) {
         sound(MenuCue::Back);
@@ -161,6 +162,7 @@ void SupportScreen::step(OptionsKey key) {
     }
 }
 
+/** The row under a point, none while the screen moves. */
 std::optional<size_t> SupportScreen::row_at(std::optional<MoTechPointerPoint> point,
                                             const MenuLayout &layout) const {
     if (phase_ != SupportPhase::Rest || !point) {

@@ -400,7 +400,8 @@ sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request
     g_marks[0] = g_marks[1];
     g_marks[1] = next_draw_id();
     NativeQuadSink sink(request.size);
-    const bool shown = request.support != nullptr || (menu && menu->visible());
+    const bool menu_up = menu && menu->visible();
+    const bool shown = request.support != nullptr || menu_up;
     switch (overlay(shown, request.fps, request.in_gameplay)) {
     case Overlay::Menu:
         if (request.support != nullptr) {

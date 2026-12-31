@@ -50,7 +50,8 @@ struct Session {
     std::shared_ptr<Engine> engine;
     std::unique_ptr<OptionsStore> store;
     std::unique_ptr<OptionsMenu> menu;
-    std::unique_ptr<SupportScreen> support; /**< The support screen until it has shown. */
+    std::unique_ptr<SupportScreen> support;    /**< The support screen until it opens. */
+    std::unique_ptr<SupportScreen> support_up; /**< The support screen while it is up. */
     TsOptions defaults;
     FramePacer pacer;
     bool opened = false;
@@ -668,18 +669,18 @@ sys::Backdrop backdrop_for(const Session &s, const OptionsMenu *shown, bool game
 /** Draws one frame through the presenter with the overlay the screen needs, and returns what the
  *  host reported. */
 sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::Size size,
-                              const TsOptions &options, OptionsMenu *menu,
-                              const SupportScreen *support = nullptr) {
+                              const TsOptions &options, OptionsMenu *menu) {
     const sys::Size output = known_output();
     // Read at every present, so a resized window has its shape and scale at the next field.
     shape_picture(s, output, options);
     gs_gpu_set_scale(target_scale(options, output, display.rows));
     const bool draw_menu = menu && menu->visible();
+    OptionsMenu *shown = draw_menu ? menu : nullptr;
+    const SupportScreen *support = s.support_up.get();
     const bool gameplay = in_gameplay(s);
     auto placement = presentation(options);
     // The support screen lies on the clouds alone, so the title of the guest does not show.
-    placement.backdrop = support ? sys::Backdrop::Alone
-                                 : backdrop_for(s, draw_menu ? menu : nullptr, gameplay);
+    placement.backdrop = support ? sys::Backdrop::Alone : backdrop_for(s, shown, gameplay);
     if (placement.backdrop != sys::Backdrop::None) {
         // A wallpaper page brings the phase of the guest. A menu of the host has none, so the
         // waves run on the host clock at the speed of the front end.
@@ -696,7 +697,6 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     if (overlay(draw_menu || support, options.fps, gameplay) == Overlay::None) {
         return show(display, placement, nullptr);
     }
-    OptionsMenu *shown = draw_menu ? menu : nullptr;
     const auto view = host_overlay_view(s, size, overlay_design(output, options), shown);
     const auto quads = build_overlay(shown, {options.fps != 0, gameplay, view.design, view.family,
                                              view.cursor, sys::presenter().presented(),
@@ -731,7 +731,8 @@ void run_menu(Session &s, Frame frame, OptionsContext current, const ReturnToPar
 /** Runs the support screen from its swipe in to its swipe out. The guest stands still under it,
  *  so the title has not begun to widen when it leaves. */
 void run_support(Session &s, Frame frame) {
-    const std::unique_ptr<SupportScreen> screen = std::move(s.support);
+    s.support_up = std::move(s.support);
+    SupportScreen *const screen = s.support_up.get();
     screen->play = s.host.menu_sound;
     const uint64_t start = sys::monotonic_ns();
     host_menu_begin(s);
@@ -742,8 +743,7 @@ void run_support(Session &s, Frame frame) {
         screen->advance(static_cast<double>(frame_start - last) /
                         static_cast<double>(sys::kNsPerSecond));
         last = frame_start;
-        const auto input =
-            render_frame(s, frame.display, frame.size, effective(s), nullptr, screen.get());
+        const auto input = render_frame(s, frame.display, frame.size, effective(s), nullptr);
         host_support_step(s, *screen, input);
         if (!screen->done()) {
             host_menu_pace(frame_start);
@@ -753,6 +753,7 @@ void run_support(Session &s, Frame frame) {
         s.host.exclude_time(sys::monotonic_ns() - start);
     }
     host_menu_end(s);
+    s.support_up.reset();
     s.pacer = {};
 }
 
