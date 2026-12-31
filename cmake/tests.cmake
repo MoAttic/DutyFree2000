@@ -556,6 +556,10 @@ if(TARGET dfs_standalone)
     # The process exit is faked, so the test sees the field that ended the run.
     target_link_options(capture_exit_test PRIVATE -Wl,--wrap=_Exit)
     add_test(NAME capture_exit COMMAND capture_exit_test)
+    # The heap of ragdolls counts its CPU time, and physics threads only add to it.
+    target_sources(guest_rollback_test PRIVATE tests/fakes/one_processor.cpp)
+    target_link_options(guest_rollback_test PRIVATE
+      "LINKER:--wrap=_ZNSt6thread20hardware_concurrencyEv")
   endif()
   # A field wait of a program without an interpreter core, in a process of its own.
   add_test(NAME r5900_field_without_core COMMAND r5900_interp_test field)

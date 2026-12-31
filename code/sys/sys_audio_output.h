@@ -83,9 +83,9 @@ class AudioStage {
         MoTechSpatialOutput *made = nullptr;
         const int status = motech_spatial_output_create(layout, rate, &made);
         output_.reset(made);
-        if (status == MOTECH_OK &&
-            motech_audio_limiter_init(&limiter_, static_cast<uint32_t>(channels()), rate) ==
-                MOTECH_OK) {
+        const MoTechAudioLimiterDesc desc{static_cast<uint32_t>(channels()), rate, kCeiling,
+                                          kBusGain};
+        if (status == MOTECH_OK && motech_audio_limiter_init(&limiter_, &desc) == MOTECH_OK) {
             return true;
         }
         close();
@@ -124,9 +124,12 @@ class AudioStage {
   private:
     /** The frames shaped at a time. */
     static constexpr size_t kBlock = 512;
-    /** Full scale of a 16 bit sample under the headroom that the limiter takes from its bus, so a
-     *  mix under the ceiling keeps every bit. */
-    static constexpr float kScale = 32768.0f * MOTECH_AUDIO_BUS_HEADROOM;
+    /** Full scale of a 16 bit sample. */
+    static constexpr float kScale = 32768.0f;
+    /** The level of the limiter of the game's mix, -0.3 dBFS, as in client/snd_ring.h. */
+    static constexpr float kCeiling = 31655.0f / kScale;
+    /** The one bus is the finished mix, so a sample under the ceiling keeps every bit. */
+    static constexpr float kBusGain = 1.0f;
     /** Frees a MoTech stage. */
     struct Destroy {
         /** Destroys the stage and its delay. */

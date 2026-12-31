@@ -698,7 +698,9 @@ const MoTechAudioApi &audio_plugin(MoTechCvarRegistry *cvars) {
     }
     plugin.mixer.reset();
     plugin.follow(cvars);
-    plugin.mixer.reset(motech_soft_mixer_create(kAudioRateHz, plugin.copies.get()));
+    // Full scale, since the game's own limiter holds the ceiling of the whole mix after this bus.
+    constexpr float kFullScale = 1.0f;
+    plugin.mixer.reset(motech_soft_mixer_create(kAudioRateHz, plugin.copies.get(), kFullScale));
     if (!plugin.mixer) {
         throw std::runtime_error("Cannot create the audio mixer");
     }
