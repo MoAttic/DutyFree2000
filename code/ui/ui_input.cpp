@@ -476,6 +476,50 @@ void wait(OptionsContext context) {
     }
 }
 
+/** Where the mouse of an event points in the layout of the support screen. */
+static std::optional<MoTechPointerPoint> support_point(const sys::Event &event,
+                                                       const MenuLayout &layout) {
+    const sys::Rect area = menu_area(sys::window_size());
+    return layout.map({static_cast<float>(event.x - area.x), static_cast<float>(event.y - area.y)},
+                      area.w, area.h);
+}
+
+/** Hands one host event to the support screen. */
+static void support_event(SupportScreen &screen, const sys::Event &event) {
+    const TsOptions &settings = g_store->effective();
+    note_prompt_device(event, settings);
+    if (event.type == Motion || event.type == MouseDown || event.type == MouseUp) {
+        sys::cursor(true);
+        const sys::Rect area = menu_area(sys::window_size());
+        const MenuLayout layout = support_layout(area.w, area.h);
+        const auto point = support_point(event, layout);
+        if (event.type == MouseUp && event.code == kLeftButton) {
+            screen.click(point, layout);
+        } else {
+            screen.hover(point, layout);
+        }
+        return;
+    }
+    const Translated input = translate_event(event, settings, 0);
+    if (input.key != OptionsKey::None) {
+        sys::cursor(false);
+        screen.step(input.key);
+    }
+}
+
+void wait(SupportScreen &screen) {
+    sys::Event event;
+    if (!sys::next_event(event, true)) {
+        screen.dismiss();
+    } else if (event.type != Timeout) {
+        track_focus(event);
+        if (event.type == Devices) {
+            update_devices();
+        }
+        support_event(screen, event);
+    }
+}
+
 void suppress() {
     hold_pads();
 }

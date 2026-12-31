@@ -74,9 +74,11 @@ struct OverlayRequest {
     std::optional<DrawnCursor> cursor;
     uint64_t presented; /**< Displays the presenter has swapped, which the counter measures. */
     float safe_percent = 0.0f; /**< The HUD safe zone of the player. */
+    const SupportScreen *support = nullptr; /**< The support screen while it is up. */
 };
 
-/** Builds the overlay for this frame: the options menu when it is open, else the frame counter
+/** Builds the overlay for this frame: the support screen while it is up, else the options menu
+ *  when it is open, else the frame counter
  *  during gameplay, else an empty frame. Draws older than two calls are released, so storage
  * follows what is on screen. */
 sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request);

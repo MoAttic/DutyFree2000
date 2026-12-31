@@ -131,8 +131,9 @@ dfs::sys::Diagnostics diagnostics_of(const TsOptions &options);
 enum class OptionsBox { None, Reset, Picture };
 /** The sounds of the menu by their number in the sound table of the game: the cursor moves, a tab
  *  flips, a page opens or a question is answered, then a value changes, then a page closes or a
- *  press is refused. */
-enum class MenuCue { Move = 140, Change = 141, Back = 142 };
+ *  press is refused. Unlock is the sound of the unlock notice, which the support screen swipes in
+ *  with. */
+enum class MenuCue { Move = 140, Change = 141, Back = 142, Unlock = 145 };
 /** How long a new picture waits for an answer before the old one returns, in seconds. */
 constexpr double kPictureSeconds = 15.0;
 /** The longest a tab flip, a page change or the opening of the menu takes, in seconds. */

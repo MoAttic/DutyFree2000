@@ -19,6 +19,7 @@ struct TsOptions;
 enum class OptionsContext;
 enum class OptionsKey;
 enum class MenuCue;
+class SupportScreen;
 
 namespace dfs {
 class Engine;
@@ -196,6 +197,10 @@ struct Host {
      *  game. The picture on screen stays until it opens. */
     bool (*menu_waits)() = nullptr;
 };
+/** Hands over the support screen of this boot. It opens once, at the first picture of the menu
+ *  wallpaper outside a level, and holds the guest until it has left. Call before the first
+ *  present. */
+void offer_support(std::unique_ptr<SupportScreen> screen);
 /** Installs the host callbacks. Call before the first present. */
 void configure(Host host);
 /** Lends the engine whose cvars hold the options. Call before the first present. */

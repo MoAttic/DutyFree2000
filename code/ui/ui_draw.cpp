@@ -71,6 +71,13 @@ constexpr float kSliderSide = 2.0f, kSliderEdgeLine = 1.0f;
 /** The most units the picture of the Back hint takes across, and its distance from the word. */
 constexpr float kIconRoom = 40.0f, kIconGap = 8.0f;
 constexpr float kCursorUnits = 32.0f;
+/** The support screen: the lines of its heading and footer, the places inside a link row and the
+ *  edge of its plate. */
+constexpr float kSupportHeadingLine = 40.0f, kSupportFooterLine = 176.0f;
+constexpr float kSupportTextInset = 20.0f, kSupportLabelLine = 3.0f, kSupportHelpLine = 17.0f;
+constexpr float kSupportIconInset = 55.0f, kSupportIconUnits = 24.0f, kSupportEdgeUnits = 1.5f;
+constexpr uint32_t kPlateEdge = 0xb4b4c8ffu, kPlateEdgeFocus = 0x00efefffu;
+constexpr uint32_t kInkIcon = 0xc0c0e0ffu;
 
 /** A color with its alpha cut to a part of itself. */
 uint32_t faded(uint32_t rgba, float part) {
@@ -332,6 +339,47 @@ void draw_cursor(dfs::ui::QuadSink &sink, const DrawnCursor &cursor, float scale
                  pixel_rect(cursor.at.x - tip, cursor.at.y - tip, side, side), kWhite);
 }
 
+/** Draws the sign of a link that opens outside the game: an open box with an arrow that leaves it. */
+void external_link(dfs::ui::QuadSink &sink, int left, int top, int side) {
+    const int stroke = std::max(1, side / 8), half = side / 2, gap = side / 6;
+    sink.fill({left, top + gap, stroke, side - gap}, kInkIcon);
+    sink.fill({left, top + side - stroke, side - gap, stroke}, kInkIcon);
+    sink.fill({left + side - gap - stroke, top + half, stroke, side - half}, kInkIcon);
+    sink.fill({left, top + gap, half - gap, stroke}, kInkIcon);
+    sink.fill({left + half, top, side - half, stroke}, kInkIcon);
+    sink.fill({left + side - stroke, top, stroke, half}, kInkIcon);
+    // The shaft of the arrow is a run of small squares down to the middle of the box.
+    for (int step = stroke; step <= half; step += std::max(1, stroke / 2)) {
+        sink.fill({left + side - stroke - step, top + step, stroke, stroke}, kInkIcon);
+    }
+}
+
+/** Draws one link row of the support screen: its plate, its two lines and the sign of a link. */
+void link_row(const Paint &paint, const SupportScreen &screen, size_t row) {
+    const auto &layout = paint.layout;
+    const SupportBox box = support_box(row);
+    const bool focused = screen.selected() == row;
+    const int left = layout.x(box.x), top = layout.y(box.line);
+    const int width = layout.x(box.x + box.width) - left;
+    const int height = layout.y(box.line + box.lines) - top;
+    const int edge = std::max(1, layout.length(kSupportEdgeUnits * (focused ? 2.0f : 1.0f)));
+    auto &sink = paint.r.sink;
+    sink.fill({left, top, width, height}, focused ? kPlateEdgeFocus : kPlateEdge);
+    sink.fill({left + edge, top + edge, width - 2 * edge, height - 2 * edge}, kBoxFill);
+    const bool support = row == kSupportLink;
+    const auto &copy = screen.copy();
+    const OptionsRow named{support ? copy.link_label : copy.more_work_label, ""};
+    const std::string url = support ? copy.support_url : copy.more_work_url;
+    const float text = box.x + kSupportTextInset;
+    outlined(paint, MenuFace::Large, {text, box.line + kSupportLabelLine}, named.label,
+             label_inks(paint, named, focused));
+    outlined(paint, MenuFace::Small, {text, box.line + kSupportHelpLine}, "Opens " + url,
+             {kInkHint, kBlack});
+    const int side = layout.length(kSupportIconUnits);
+    external_link(sink, layout.x(box.x + box.width - kSupportIconInset),
+                  top + (height - side) / 2, side);
+}
+
 /** True when a point lies on something the pointer can press. */
 bool pressable(const std::vector<MoTechPointerBox> &boxes, MoTechPointerPoint at) {
     size_t found = 0;
@@ -396,6 +444,31 @@ static void back_hint(const Paint &paint, MoTechPromptFamily family) {
               faded(kWhite, paint.fade));
     outlined(paint, MenuFace::Small, {left + wide + kIconGap, menu_hint_line}, "Back",
              {kInkHint, kBlack});
+}
+
+void MenuRenderer::draw_support(const SupportScreen &screen, const MenuLayout &layout) {
+    MenuLayout swiped = layout;
+    swiped.origin_x += screen.slide() * static_cast<float>(layout.view.width);
+    const Paint paint{*this, swiped, 1.0f, flash_at(screen.clock())};
+    sink.clip(nullptr);
+    const auto &copy = screen.copy();
+    centred(paint, MenuFace::Large, {menu_middle, kSupportHeadingLine}, copy.heading,
+            {kWhite, kBlack});
+    link_row(paint, screen, kSupportLink);
+    link_row(paint, screen, kSupportWork);
+    const SupportBox box = support_box(kSupportContinue);
+    const bool focused = screen.selected() == kSupportContinue;
+    const OptionsRow named{copy.continue_label, ""};
+    if (focused) {
+        const int left = swiped.x(box.x), top = swiped.y(box.line);
+        sink.fill({left, top, swiped.x(box.x + box.width) - left,
+                   swiped.y(box.line + box.lines) - top},
+                  kFocusBand);
+    }
+    centred(paint, MenuFace::Large, {menu_middle, box.line}, named.label,
+            label_inks(paint, named, focused));
+    centred(paint, MenuFace::Small, {menu_middle, kSupportFooterLine}, copy.footer,
+            {kInkHint, kBlack});
 }
 
 void MenuRenderer::draw(OptionsMenu &menu, const MenuLayout &layout, MoTechPromptFamily family,

@@ -33,6 +33,7 @@ extern "C" {
 #include "sys/sys_watch.h"
 #include "ui/options_store.h"
 #include "ui/ui_public.h"
+#include "ui/ui_support.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -51,6 +52,9 @@ extern "C" {
 #include <shimmy/uninstall.h>
 }
 #endif
+extern "C" {
+#include <shimmy/runtime/url.h>
+}
 
 #ifdef DFS_STANDALONE
 #include "standalone.h"
@@ -502,6 +506,26 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
 #endif
 }
 
+/** Counts this boot and, on the third one, hands the renderer the support screen. A headless or
+ *  TestBench run counts none and shows none. */
+static void offer_support_screen([[maybe_unused]] const dfs::sys::Diagnostics &diag) {
+#if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
+    const auto run =
+        support_run(diag.headless, dfs::sys::host_env(SHIMMY_RUNTIME_TESTBENCH_ENV));
+    const auto copy = support_on_boot(dfs::sys::preferences() / dfs::user_dir_name, run);
+    if (!copy) {
+        return;
+    }
+    auto screen = std::make_unique<SupportScreen>(*copy);
+    screen->open_url = [](const char *url) {
+        if (shimmy_runtime_open_url(url) == SHIMMY_OPEN_URL_FAILED) {
+            dfs_write_text(stderr, "DutyFree2000: the browser did not open %s\n", url);
+        }
+    };
+    dfs::renderer::offer_support(std::move(screen));
+#endif
+}
+
 /** Picks the region of the disc from the settings or the name of the program. */
 static void select_region(const dfs::sys::Diagnostics &diag, const std::string &program) {
     if (!diag.region.empty()) {
@@ -649,6 +673,7 @@ static int boot(const dfs::Launch &args) {
         }
     } audio;
     configure_renderer(diag, engine, args.elf);
+    offer_support_screen(diag);
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
     offer_menu_art(*elf, args.elf);
 #endif

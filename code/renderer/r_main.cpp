@@ -50,6 +50,7 @@ struct Session {
     std::shared_ptr<Engine> engine;
     std::unique_ptr<OptionsStore> store;
     std::unique_ptr<OptionsMenu> menu;
+    std::unique_ptr<SupportScreen> support; /**< The support screen until it has shown. */
     TsOptions defaults;
     FramePacer pacer;
     bool opened = false;
@@ -383,6 +384,11 @@ void host_menu_step(Session &, OptionsContext context, const sys::NativeInput &)
     ui::wait(context);
 }
 
+/** Waits for one event of the support screen, which also paces the loop. */
+void host_support_step(Session &, SupportScreen &screen, const sys::NativeInput &) {
+    ui::wait(screen);
+}
+
 /** Needs no pause because the event wait paces the loop. */
 void host_menu_pace(uint64_t) {}
 
@@ -460,6 +466,19 @@ void host_menu_step(Session &s, OptionsContext, const sys::NativeInput &input) {
     pad.prev_ly = input.axes[kLeftStickY];
     if (key != OptionsKey::None)
         s.menu->step(key);
+}
+
+/** Turns the pad report of the last frame into a key of the support screen. */
+void host_support_step(Session &s, SupportScreen &screen, const sys::NativeInput &input) {
+    PadMemory &pad = s.pad;
+    const uint16_t pressed = static_cast<uint16_t>(input.buttons & ~pad.prev_buttons);
+    const auto key = menu_key_from_native(pressed, pad.prev_lx, pad.prev_ly,
+                                          input.axes[kLeftStickX], input.axes[kLeftStickY]);
+    pad.prev_buttons = input.buttons;
+    pad.prev_lx = input.axes[kLeftStickX];
+    pad.prev_ly = input.axes[kLeftStickY];
+    if (key != OptionsKey::None)
+        screen.step(key);
 }
 
 /** Holds the menu to one guest field per frame. */
@@ -649,7 +668,8 @@ sys::Backdrop backdrop_for(const Session &s, const OptionsMenu *shown, bool game
 /** Draws one frame through the presenter with the overlay the screen needs, and returns what the
  *  host reported. */
 sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::Size size,
-                              const TsOptions &options, OptionsMenu *menu) {
+                              const TsOptions &options, OptionsMenu *menu,
+                              const SupportScreen *support = nullptr) {
     const sys::Size output = known_output();
     // Read at every present, so a resized window has its shape and scale at the next field.
     shape_picture(s, output, options);
@@ -657,7 +677,9 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     const bool draw_menu = menu && menu->visible();
     const bool gameplay = in_gameplay(s);
     auto placement = presentation(options);
-    placement.backdrop = backdrop_for(s, draw_menu ? menu : nullptr, gameplay);
+    // The support screen lies on the clouds alone, so the title of the guest does not show.
+    placement.backdrop = support ? sys::Backdrop::Alone
+                                 : backdrop_for(s, draw_menu ? menu : nullptr, gameplay);
     if (placement.backdrop != sys::Backdrop::None) {
         // A wallpaper page brings the phase of the guest. A menu of the host has none, so the
         // waves run on the host clock at the speed of the front end.
@@ -671,14 +693,14 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     // The display stays on the GPU and brightness is a shader factor. A menu or counter rides
     // along as native quads, which the presenter draws over the placed display, so no pixel is
     // composed on the CPU.
-    if (overlay(draw_menu, options.fps, gameplay) == Overlay::None) {
+    if (overlay(draw_menu || support, options.fps, gameplay) == Overlay::None) {
         return show(display, placement, nullptr);
     }
     OptionsMenu *shown = draw_menu ? menu : nullptr;
     const auto view = host_overlay_view(s, size, overlay_design(output, options), shown);
     const auto quads = build_overlay(shown, {options.fps != 0, gameplay, view.design, view.family,
                                              view.cursor, sys::presenter().presented(),
-                                             static_cast<float>(options.hud_safe_zone)});
+                                             static_cast<float>(options.hud_safe_zone), support});
     return show(display, placement, &quads);
 }
 
@@ -699,6 +721,34 @@ void run_menu(Session &s, Frame frame, OptionsContext current, const ReturnToPar
         }
     }
     back();
+    if (s.host.exclude_time) {
+        s.host.exclude_time(sys::monotonic_ns() - start);
+    }
+    host_menu_end(s);
+    s.pacer = {};
+}
+
+/** Runs the support screen from its swipe in to its swipe out. The guest stands still under it,
+ *  so the title has not begun to widen when it leaves. */
+void run_support(Session &s, Frame frame) {
+    const std::unique_ptr<SupportScreen> screen = std::move(s.support);
+    screen->play = s.host.menu_sound;
+    const uint64_t start = sys::monotonic_ns();
+    host_menu_begin(s);
+    screen->begin();
+    uint64_t last = sys::monotonic_ns();
+    while (!screen->done()) {
+        const uint64_t frame_start = sys::monotonic_ns();
+        screen->advance(static_cast<double>(frame_start - last) /
+                        static_cast<double>(sys::kNsPerSecond));
+        last = frame_start;
+        const auto input =
+            render_frame(s, frame.display, frame.size, effective(s), nullptr, screen.get());
+        host_support_step(s, *screen, input);
+        if (!screen->done()) {
+            host_menu_pace(frame_start);
+        }
+    }
     if (s.host.exclude_time) {
         s.host.exclude_time(sys::monotonic_ns() - start);
     }
@@ -843,6 +893,10 @@ uint64_t world_rests() {
     return session().marks ? submit_mark(std::nullopt) : 0;
 }
 
+void offer_support(std::unique_ptr<SupportScreen> screen) {
+    session().support = std::move(screen);
+}
+
 /** Installs the host callbacks. */
 void configure(Host callbacks) {
     Session &s = session();
@@ -896,6 +950,10 @@ void present(Frame frame) {
     const auto &options = effective(s);
     if (s.menu && s.menu->visible()) {
         run_menu(s, frame, current, back);
+        return;
+    }
+    if (s.support && s.wallpaper_fields > 0 && !in_gameplay(s)) {
+        run_support(s, frame);
         return;
     }
     if (s.host.menu_waits && s.host.menu_waits()) {

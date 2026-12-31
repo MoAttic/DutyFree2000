@@ -5,6 +5,7 @@
 #include "ui_archive.h"
 #include "ui_button_icons.h"
 #include "ui_options.h"
+#include "ui_support.h"
 #include <span>
 
 namespace dfs::ui {
@@ -58,6 +59,8 @@ struct MenuRenderer {
     /** Draws the backdrop, the tab or its page, any zoombox and the cursor when one is given. */
     void draw(OptionsMenu &menu, const MenuLayout &layout, MoTechPromptFamily family,
               const std::optional<DrawnCursor> &cursor);
+    /** Draws the support screen where its swipe stands, over whatever lies behind. */
+    void draw_support(const SupportScreen &screen, const MenuLayout &layout);
 };
 
 #ifdef TS_WITH_SDL
@@ -76,5 +79,8 @@ void suppress();
 MoTechPromptFamily family();
 /** The cursor in output pixels, when the menu draws its own. */
 std::optional<DrawnCursor> cursor(const MenuLayout &layout);
+/** Waits for one host event and hands it to the support screen, or dismisses the screen when the
+ *  queue fails. */
+void wait(SupportScreen &screen);
 } // namespace dfs::ui
 #endif

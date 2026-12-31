@@ -181,6 +181,12 @@ void draw_menu_overlay(OptionsMenu &menu, NativeQuadSink &sink, sys::Size size,
     MenuRenderer{sink}.draw(menu, layout, family, cursor);
 }
 
+/** Draws the support screen into the sink. The menu counts as showing, so the counter rests. */
+void draw_support_overlay(const SupportScreen &screen, NativeQuadSink &sink, sys::Size size) {
+    g_counter.reset();
+    MenuRenderer{sink}.draw_support(screen, support_layout(size.w, size.h));
+}
+
 /** Draws the frame counter into the sink once it has a rate to show. */
 void draw_fps_overlay(NativeQuadSink &sink, sys::Size size, uint64_t presented,
                       float safe_percent) {
@@ -394,9 +400,14 @@ sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request
     g_marks[0] = g_marks[1];
     g_marks[1] = next_draw_id();
     NativeQuadSink sink(request.size);
-    switch (overlay(menu && menu->visible(), request.fps, request.in_gameplay)) {
+    const bool shown = request.support != nullptr || (menu && menu->visible());
+    switch (overlay(shown, request.fps, request.in_gameplay)) {
     case Overlay::Menu:
-        draw_menu_overlay(*menu, sink, request.size, request.family, request.cursor);
+        if (request.support != nullptr) {
+            draw_support_overlay(*request.support, sink, request.size);
+        } else {
+            draw_menu_overlay(*menu, sink, request.size, request.family, request.cursor);
+        }
         break;
     case Overlay::Fps:
         draw_fps_overlay(sink, request.size, request.presented, request.safe_percent);

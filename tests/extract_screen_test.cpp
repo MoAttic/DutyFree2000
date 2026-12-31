@@ -54,6 +54,17 @@ bool shows(const MoTechExtractFrame &frame, std::string_view text) {
     return false;
 }
 
+/** The line of a frame that holds exactly a text. */
+const MoTechExtractLine &line_of(const MoTechExtractFrame &frame, std::string_view text) {
+    for (size_t i = 0; i < frame.line_count; ++i) {
+        if (std::string_view(frame.lines[i].text) == text) {
+            return frame.lines[i];
+        }
+    }
+    CHECK(!"the frame has the line");
+    return frame.lines[0];
+}
+
 /** A font whose every letter is a solid block of 4 by 8 texels. */
 GameFont block_font() {
     GameFont font;
@@ -178,7 +189,7 @@ void the_game_picture_writes_in_the_font_of_the_disc_in_white() {
     const Canvas canvas = drawn(screen, &font);
     const MoTechExtractFrame frame = frame_of(screen);
     CHECK(shows(frame, "Press any button") && shows(frame, "Complete. 318 assets"));
-    const MoTechExtractLine &prompt = frame.lines[frame.line_count - 1];
+    const MoTechExtractLine &prompt = line_of(frame, "Press any button");
     bool white = false;
     for (int dx = -20; dx <= 20; ++dx) {
         white = white || pixel(canvas, prompt.x + static_cast<float>(dx),
@@ -208,11 +219,30 @@ void a_space_is_never_drawn() {
     }
     const Canvas canvas = drawn(screen, &font);
     const MoTechExtractFrame frame = frame_of(screen);
-    const MoTechExtractLine &prompt = frame.lines[frame.line_count - 1];
+    const MoTechExtractLine &prompt = line_of(frame, "Press any button");
     for (int dx = -60; dx <= 60; ++dx) {
         CHECK(pixel(canvas, prompt.x + static_cast<float>(dx), prompt.baseline_y - 2) ==
               0xff000000u);
     }
+}
+
+/** The frame holds the rows, the status, the prompt and POWERED BY, and all of them are drawn. */
+void every_line_of_the_frame_is_drawn_to_the_last() {
+    MoTechExtractScreen screen = screen_with_the_disc();
+    const MoTechExtractSummary summary{1, 1, 0};
+    CHECK(motech_extract_screen_complete(&screen, &summary) == MOTECH_OK);
+    const MoTechExtractFrame frame = frame_of(screen);
+    CHECK(frame.line_count == 4);
+    const MoTechExtractLine &label = line_of(frame, "POWERED BY");
+    CHECK(label.x > kWide / 2.0f && label.baseline_y < kHigh / 4.0f);
+    const GameFont font = block_font();
+    const Canvas canvas = drawn(screen, &font);
+    bool inked = false;
+    for (int dx = -20; dx <= 20; ++dx) {
+        inked = inked || pixel(canvas, label.x + static_cast<float>(dx),
+                               label.baseline_y - 2) != 0xff000000u;
+    }
+    CHECK(inked);
 }
 
 void only_the_press_of_a_button_counts() {
@@ -323,6 +353,7 @@ int main() {
     the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_top_right();
     the_game_picture_writes_in_the_font_of_the_disc_in_white();
     a_space_is_never_drawn();
+    every_line_of_the_frame_is_drawn_to_the_last();
     only_the_press_of_a_button_counts();
     a_press_on_the_finished_screen_plays_the_sweep_once_and_dismisses();
     the_font_and_the_sweep_are_read_from_the_disc();
