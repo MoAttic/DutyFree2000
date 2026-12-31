@@ -33,13 +33,7 @@ Runs natively on **Linux**, **Windows**, and **Android**.
 
 ## Install
 
-1. Download from [Releases](https://github.com/MoAttic/DutyFree2000/releases):
-   * **Windows or Linux:** the installer, or the portable archive to unpack.
-   * **Android:** the APK.
-2. Install it, start DutyFree2000, and select your *TimeSplitters* disc image when it asks. The game extracts it once.
-3. Adjust **Options** in the game.
-
-For project milestones, see [ROADMAP.md](ROADMAP.md).
+Head over to the [releases page](https://github.com/MoAttic/DutyFree2000/releases).
 
 ## License
 
