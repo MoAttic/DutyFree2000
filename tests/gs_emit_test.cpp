@@ -338,12 +338,14 @@ void depth_reaches_the_guest() {
         reg(R_TEST_1, 1ull << 16 | static_cast<uint64_t>(ztst) << 17);
         reg(R_PRIM, 6);
         reg(R_XYZ2, xyz(0, 0, z));
-        reg(R_XYZ2, xyz(right, float(kFrameHeight), z));
+        reg(R_XYZ2, xyz(right, float(kRead), z));
     };
+    // The walls cover the rows and columns the read asks for. The software device pays for every
+    // pixel of a wall, so a larger one only costs processor time.
     const auto field = [&wall] {
-        wall(float(kFrameWidth), 0, 1);
+        wall(float(kRead), 0, 1);
         wall(float(kHalfRead), 1234, 2);
-        wall(float(kFrameWidth), 500, 2);
+        wall(float(kRead), 500, 2);
     };
     const auto read_back = [] {
         reg(R_BITBLTBUF, kZPage * 32 | uint64_t(kFramePages) << 16 | kZ16 << 24);
