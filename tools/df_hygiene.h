@@ -47,10 +47,10 @@ inline bool hasSuffix(const std::string &text, const std::string &suffix) {
 }
 
 /** Shell is the one scripting language the project allows, and only in the top level ci folder.
- *  ci/build carries no suffix, since the send of a head runs the lint under that name. */
+ *  ci/build and ci/lint carry no suffix, since the runner starts them by those names. */
 inline bool shellAllowed(const std::string &path) {
     const bool script = path.starts_with("ci/") && lower(path).ends_with(".sh");
-    return path == "ci/build" || script;
+    return path == "ci/build" || path == "ci/lint" || script;
 }
 
 /** File suffixes that are scripts or interpreter sources. The interpreter family is built from

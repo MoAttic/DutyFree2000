@@ -108,7 +108,8 @@ void accepts_only_a_posix_shebang_on_an_allowed_script() {
         {"ci/ci.sh", "#!/bin/bash -eu", true},     {"ci/ci.sh", "#!/usr/bin/perl", false},
         {"ci/ci.sh", "# plain comment", true},     {"tools/run.sh", "#!/usr/bin/env bash", false},
         {"code/tool", "#!/bin/sh", false},         {"code/tool.cpp", "// SPDX", true},
-        {"ci/build", "#!/usr/bin/env bash", true}, {"ci/other", "#!/bin/sh", false},
+        {"ci/build", "#!/usr/bin/env bash", true}, {"ci/lint", "#!/bin/sh", true},
+        {"ci/other", "#!/bin/sh", false},
     };
     for (const auto &c : shebangs)
         CHECK(shebangAllowed(c.path, c.line) == c.ok);
