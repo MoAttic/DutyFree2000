@@ -28,6 +28,7 @@
 
 extern "C" {
 #include <motech/death_handoff.h>
+#include <motech/ragdoll.h>
 #include <motech_jolt.h>
 }
 

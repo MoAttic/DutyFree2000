@@ -219,10 +219,9 @@ struct MadePack {
         }
         nodes.push_back({{"name", "body"}, {"mesh", 0}});
         documents[folder + "rig.json"]["joints"] = rig;
-        documents[folder + "rig.json"]["upper"] = {"joint1"};
-        documents[folder + "rig.json"]["lower"] = {"joint6"};
-        for (Json &tag : documents[folder + "rig.json"]["tags"]) {
-            tag["joint"] = "joint2";
+        documents[folder + "rig.json"]["masks"][0]["joints"] = {"joint1"};
+        for (Json &socket : documents[folder + "rig.json"]["sockets"]) {
+            socket["joint"] = "joint2";
         }
         documents[folder + "ragdoll.json"]["joints"] = doll;
         const auto count = static_cast<uint32_t>(joints.size());
@@ -244,22 +243,21 @@ struct MadePack {
     void add_character(const std::string &id, const std::string &title, int order) {
         const Json place = {{"position", {0, 1, 0}}, {"rotation", {0, 0, 0, 1}}};
         const std::string folder = "data/fixture/" + id + "/";
-        Json hips = place, top = place, tags = Json::array();
+        Json hips = place, top = place, sockets = Json::array();
         hips.update({{"name", "hips"}, {"parent", -1}});
         top.update({{"name", "top"}, {"parent", 0}});
         for (const char *name : {"tag_weapon", "tag_muzzle", "tag_head", "tag_chest", "tag_flag"}) {
-            Json tag = place;
-            tag.update({{"tag", name}, {"joint", "top"}});
-            tags.push_back(tag);
+            Json socket = place;
+            socket.update({{"name", name}, {"joint", "top"}});
+            sockets.push_back(socket);
         }
         documents[folder + "ragdoll.json"] = {
             {"schema", "motech.ragdoll/1"},
             {"joints", Json::array({fall("hips", -1, "root"), fall("top", 0, "neck")})}};
         documents[folder + "rig.json"] = {{"schema", "motech.rig/1"},
                                           {"joints", {hips, top}},
-                                          {"tags", tags},
-                                          {"upper", {"top"}},
-                                          {"lower", {"hips"}}};
+                                          {"sockets", sockets},
+                                          {"masks", {{{"name", "upper"}, {"joints", {"top"}}}}}};
         const auto clip = [](const char *name, int offset) {
             return Json{{"name", name}, {"source_clip", 0}, {"frames", 1},
                         {"rate", 30},   {"loop", true},     {"offset", offset}};

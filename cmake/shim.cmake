@@ -30,7 +30,7 @@ if(ANDROID OR CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64" OR (WIN32 AND CMAKE_SIZE
 else()
   target_compile_options(dfs_shim PUBLIC -msse4.1)
 endif()
-target_link_libraries(dfs_shim PUBLIC dfs_renderer dfs_game motech_participant motech_rollback motech_physics motech_animation motech_character_blend motech_session
+target_link_libraries(dfs_shim PUBLIC dfs_renderer dfs_game motech_participant motech_rollback motech_physics motech_animation motech_character motech_character_blend motech_session
                       PRIVATE motech_jolt motech_ozz motech_netudp)
 # Every machine of a match computes the same bits, so no two operations fuse into one.
 set_source_files_properties(shim/boot/game_bodies.cpp shim/boot/game_figure.cpp shim/boot/game_anatomy.cpp shim/boot/game_feet.cpp shim/boot/game_hands.cpp shim/boot/game_level.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)

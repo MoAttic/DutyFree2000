@@ -14,8 +14,8 @@
 
 extern "C" {
 #include <motech/character_doll.h>
-#include <motech/character_model.h>
 #include <motech/character_rig.h>
+#include <motech/mesh_reader.h>
 #include <motech/select_exit.h>
 }
 

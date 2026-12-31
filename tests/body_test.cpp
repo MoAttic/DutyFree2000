@@ -237,7 +237,7 @@ struct Made {
         part.index_count = static_cast<uint32_t>(indices.size());
     }
     BodyMesh fit() {
-        rig = {joints.data(), joints.size(), {}};
+        rig = {joints.data(), joints.size(), {}, 0};
         model = {};
         model.vertices = vertices.data();
         model.vertex_count = vertices.size();

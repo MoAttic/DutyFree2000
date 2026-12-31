@@ -42,6 +42,14 @@ constexpr std::array kCueKinds = {
 /** The place of a character among the kinds. */
 constexpr uint32_t kCharacterKind = 0;
 
+/** The lists of pack.json that belong to the rules of a game on MoTech. This game reads neither,
+ *  and a pack that has them still loads. */
+constexpr std::array kPackLists = {"weapons", "ammo_pools"};
+/** The sockets and joint masks that every rig of a game on MoTech has. */
+constexpr std::array kRigSockets = {"tag_weapon", "tag_muzzle", "tag_head", "tag_chest",
+                                    "tag_flag"};
+constexpr std::array kRigMasks = {"upper"};
+
 /** Throws with the name of a file and the word of MoTech for a status that is no success. */
 void require(int status, const std::string &file) {
     if (status != MOTECH_OK) {
@@ -124,8 +132,10 @@ OpenPack open_pack(const fs::path &folder, const std::string &id) {
     const std::string envelope = "data/" + id + "/pack.json", sounds = "data/" + id + "/cues.json";
     std::string text = out.archive.read(envelope);
     MoTechPackFault fault{};
-    require(motech_character_pack_read(text.data(), text.size(), out.envelope.slot(), &fault),
-            envelope, fault);
+    const MoTechPackLists lists{kPackLists.data(), kPackLists.size()};
+    require(
+        motech_character_pack_read(text.data(), text.size(), &lists, out.envelope.slot(), &fault),
+        envelope, fault);
     if (id != out.envelope->id || out.envelope->rompack != (path.extension() == ".rompack")) {
         throw std::runtime_error(envelope + ": it is the envelope of another pack");
     }
@@ -188,7 +198,10 @@ class MemberReader {
         const std::string rig = document("rig.json");
         const std::string text = pack_.archive.read(rig);
         MoTechPackFault fault{};
-        require(motech_rig_read(text.data(), text.size(), out_.rig.slot(), &fault), rig, fault);
+        const MoTechRigNames names{kRigSockets.data(), kRigSockets.size(), kRigMasks.data(),
+                                   kRigMasks.size()};
+        require(motech_rig_read(text.data(), text.size(), &names, out_.rig.slot(), &fault), rig,
+                fault);
         const std::string doll = document("ragdoll.json");
         const std::string bones = pack_.archive.read(doll);
         require(motech_doll_read(bones.data(), bones.size(), &*out_.rig, &out_.doll, &fault), doll,

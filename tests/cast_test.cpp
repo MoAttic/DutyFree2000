@@ -66,7 +66,9 @@ void leaves_out_one_character() {
         {[&](MadePack &p) { p.documents.erase(folder + "ragdoll.json"); }, {"ragdoll.json"}},
         {[&](MadePack &p) { p.documents[folder + "clips.json"]["joints"] = 3; },
          {"clips.json: 3 joints where the rig has 2"}},
-        {[&](MadePack &p) { p.documents[folder + "rig.json"]["tags"][1]["tag"] = "tag_weapon"; },
+        {[&](MadePack &p) {
+             p.documents[folder + "rig.json"]["sockets"][1]["name"] = "tag_weapon";
+         },
          {"rig.json: tag_weapon stands twice"}},
         {[&](MadePack &p) {
              p.documents[folder + "ragdoll.json"]["joints"][1]["anatomy"] = "wing";

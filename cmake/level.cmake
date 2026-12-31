@@ -18,7 +18,7 @@ add_library(df_level STATIC
   code/level/anim_glb.cpp code/level/body_mesh.cpp code/level/body_fit.cpp
   code/level/body_pose.cpp)
 target_include_directories(df_level PUBLIC code)
-target_link_libraries(df_level PUBLIC motech_light_scene motech_pack PRIVATE df_p4ck df_host nlohmann_json::nlohmann_json)
+target_link_libraries(df_level PUBLIC motech_light_scene motech_pack motech_character PRIVATE df_p4ck df_host nlohmann_json::nlohmann_json)
 if(ANDROID)
   # Both are linked into the game library, which does not export them.
   set_target_properties(df_p4ck df_level PROPERTIES CXX_VISIBILITY_PRESET hidden)
