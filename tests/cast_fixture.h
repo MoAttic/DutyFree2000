@@ -151,10 +151,11 @@ struct MadePack {
                                                {"id", "fixture"},
                                                {"kind", "modpak"},
                                                {"title", "A Pack"},
-                                               {"characters", Json::array()},
-                                               {"arenas", Json::array()},
-                                               {"weapons", Json::array()},
-                                               {"ammo_pools", Json::array()}};
+                                               {"content",
+                                                {{"characters", Json::array()},
+                                                 {"arenas", Json::array()},
+                                                 {"weapons", Json::array()},
+                                                 {"ammo_pools", Json::array()}}}};
         documents["data/fixture/cues.json"] = {{"schema", "motech.cues/1"},
                                                {"pack", "fixture"},
                                                {"owners", Json::array()},
@@ -280,7 +281,7 @@ struct MadePack {
                                                           "textures/fixture/" + id + ".png", 2);
         files["textures/fixture/" + id + ".png"] = make_png();
         const Json owner = {{"kind", "character"}, {"id", id}};
-        documents["data/fixture/pack.json"]["characters"].push_back(
+        documents["data/fixture/pack.json"]["content"]["characters"].push_back(
             {{"id", id},
              {"title", title},
              {"order", order},

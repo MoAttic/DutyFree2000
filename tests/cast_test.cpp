@@ -90,7 +90,9 @@ void leaves_out_one_character() {
              p.documents[folder + "select_exit.json"]["prop"]["rolling"][0]["node"] = "door";
          },
          {"rolls"}},
-        {[](MadePack &p) { p.documents["data/fixture/pack.json"]["characters"][0]["order"] = -1; },
+        {[](MadePack &p) {
+             p.documents["data/fixture/pack.json"]["content"]["characters"][0]["order"] = -1;
+         },
          {"pack.json: its order is wrong"}},
     };
     for (const auto &test : cases) {
@@ -120,7 +122,7 @@ void takes_no_packs() {
     dfs::Cast cast = dfs::read_cast(kPacks);
     assert(cast.members.empty() && cast.faults.empty());
     MadePack pack;
-    pack.documents["data/fixture/pack.json"]["characters"][0]["boss"] = true;
+    pack.documents["data/fixture/pack.json"]["content"]["characters"][0]["boss"] = true;
     cast = cast_of(pack);
     assert(cast.faults.empty() && cast.members.size() == 1);
 }

@@ -42,9 +42,9 @@ constexpr std::array kCueKinds = {
 /** The place of a character among the kinds. */
 constexpr uint32_t kCharacterKind = 0;
 
-/** The lists of pack.json that belong to the rules of a game on MoTech. This game reads neither,
- *  and a pack that has them still loads. */
-constexpr std::array kPackLists = {"weapons", "ammo_pools"};
+/** The lists in the content of pack.json that belong to the rules of a game on MoTech. This game
+ *  reads none of them, and a pack that has them still loads. */
+constexpr std::array kPackLists = {"arenas", "weapons", "ammo_pools", "unlocks", "earned_only"};
 /** The sockets and joint masks that every rig of a game on MoTech has. */
 constexpr std::array kRigSockets = {"tag_weapon", "tag_muzzle", "tag_head", "tag_chest",
                                     "tag_flag"};
