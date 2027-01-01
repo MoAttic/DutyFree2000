@@ -143,14 +143,14 @@ bool is_shared_option(const OptionsField &field, const TsOptions &next, int vers
 bool desktop_applies(const OptionsField &field, const TsOptions &next) {
     const auto member = field.member;
     const bool screen = member == &TsOptions::display_mode || member == &TsOptions::resolution;
-    const bool display = screen || member == &TsOptions::sync;
+    const bool shown = member == &TsOptions::sync || member == &TsOptions::orientation;
     const bool filtered = member == &TsOptions::filter && next.filter != 0;
-    return display || filtered;
+    return screen || shown || filtered;
 }
 
 /** Tells whether a native host can apply an option. */
 bool native_applies(int TsOptions::*member) {
-    return member == &TsOptions::filter;
+    return member == &TsOptions::filter || member == &TsOptions::orientation;
 }
 
 /** Tells whether a host of the given kind can apply a changed option. */

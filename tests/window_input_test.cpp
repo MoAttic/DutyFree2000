@@ -12,6 +12,7 @@
 #include <deque>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -289,6 +290,44 @@ void pads_and_the_mouse_reach_the_guest() {
     CHECK(pad_held(0) == 0x0200);
     mouse(EventType::MouseUp, 1);
     frame();
+}
+
+/** On a turned picture a movement on the glass turns the view as the player sees it: the same
+ *  right and up as on an upright one comes from right and down at 90 and from left and up at 270. */
+void a_turned_picture_turns_the_mouse_movement() {
+    for (const auto &[turns, dx, dy] :
+         {std::tuple{1U, 400.0f, 400.0f}, std::tuple{3U, -400.0f, -400.0f}}) {
+        dfs::sys::set_screen_turns(turns);
+        motion(0, 0, dx, dy);
+        frame();
+        CHECK(pad_input(0).look.yaw < 0 && pad_input(0).look.pitch > 0);
+    }
+    dfs::sys::set_screen_turns(0);
+}
+
+/** At 180 a click on the glass reaches the row that is drawn under it, so the click for the right
+ *  arrow of the tab lies at the mirrored place. */
+void a_turned_picture_turns_the_menu_pointer() {
+    const auto tab_after_click = [](uint32_t turns, int x, int y) {
+        Settings settings;
+        OptionsMenu menu(settings);
+        dfs::ui::attach(menu, settings);
+        dfs::sys::set_screen_turns(turns);
+        menu.open(OptionsContext::Pause);
+        push(EventType::Focus);
+        motion(x, y);
+        click(1, x, y);
+        deliver(menu, OptionsContext::Pause);
+        const std::string title = menu.title();
+        menu.close();
+        dfs::sys::set_screen_turns(0);
+        return title;
+    };
+    const std::string first = tab_after_click(0, 640, 300);
+    const std::string next = tab_after_click(0, 1090, 120);
+    CHECK(next != first);
+    CHECK(tab_after_click(2, 1280 - 1090, 896 - 120) == next);
+    CHECK(tab_after_click(2, 1090, 120) == first);
 }
 
 // A press and its release reach the host within one field, well under 16 ms.
@@ -583,6 +622,7 @@ int main() {
     use_fake_art();
     keys_drive_the_sticks_and_buttons();
     pads_and_the_mouse_reach_the_guest();
+    a_turned_picture_turns_the_mouse_movement();
     clicks_shorter_than_a_field_reach_one_field();
     Settings settings;
     OptionsMenu menu(settings);
@@ -596,5 +636,7 @@ int main() {
     bindings_are_captured_and_played(menu, settings);
     the_gyro_turns_the_view_in_play(menu, settings);
     prompts_rumble_and_a_broken_queue(menu);
+    g_host.queue_broken = false;
+    a_turned_picture_turns_the_menu_pointer();
     return test_finish();
 }

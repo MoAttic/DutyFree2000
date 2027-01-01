@@ -329,6 +329,17 @@ if(NOT ANDROID AND NOT WIN32)
   # The game and menu input against a faked host at the sys seam.
   dfs_adapter_test(window_input dfs_options)
   add_test(NAME window_input COMMAND window_input_test)
+  # Screen Orientation through the renderer of the player. The window calls are faked at the link.
+  dfs_adapter_test(orientation dfs_renderer tests/fakes/fake_disk.cpp)
+  target_link_options(orientation_test PRIVATE
+    -Wl,--wrap=_ZN3dfs3sys11window_openEv
+    -Wl,--wrap=_ZN3dfs3sys11open_windowENS0_4SizeE
+    -Wl,--wrap=_ZN3dfs3sys8set_modeB5cxx11ENS0_4SizeEib
+    -Wl,--wrap=_ZN3dfs3sys7displayEv
+    -Wl,--wrap=_ZN3dfs3sys12save_displayEv
+    -Wl,--wrap=_ZN3dfs3sys15restore_displayEv
+    -Wl,--wrap=_ZN3dfs3sys9set_vsyncEb)
+  add_test(NAME orientation COMMAND orientation_test)
   # The SDL input seam and the SDL window against a faked SDL, so they link no SDL.
   add_executable(input_events_test tests/input_events_test.cpp code/sys/sys_input.cpp
     code/sys/sys_time.cpp)
