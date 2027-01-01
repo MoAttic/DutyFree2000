@@ -181,6 +181,11 @@ void on_window_destroyed(ANativeActivity *act, ANativeWindow *window) {
         dfs::sys::android_surface(nullptr);
 }
 
+// A turn of the phone keeps the window and changes its size, or asks for it to be drawn again.
+void on_window_changed(ANativeActivity *, ANativeWindow *) {
+    dfs::sys::android_resized();
+}
+
 // Tells whether an event is a button, key or finger going down.
 bool is_press(const AInputEvent *event) {
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY)
@@ -399,6 +404,8 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity *activity, void *, size
     activity->instance = app;
     activity->callbacks->onNativeWindowCreated = on_window_created;
     activity->callbacks->onNativeWindowDestroyed = on_window_destroyed;
+    activity->callbacks->onNativeWindowResized = on_window_changed;
+    activity->callbacks->onNativeWindowRedrawNeeded = on_window_changed;
     activity->callbacks->onInputQueueCreated = on_input_created;
     activity->callbacks->onInputQueueDestroyed = on_input_destroyed;
     activity->callbacks->onPause = on_suspend;

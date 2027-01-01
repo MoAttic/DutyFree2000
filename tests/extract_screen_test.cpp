@@ -160,6 +160,19 @@ void every_report_writes_a_plain_line_under_the_bar() {
     CHECK(shows(frame_of(screen), "Unpacking PAK/MISC.PAK  (1 / 3)"));
 }
 
+/** A phone turned to portrait and back keeps the sizes of the bar and lays it on the new width. */
+void a_turned_screen_keeps_its_sizes_and_stays_on_the_surface() {
+    const MoTechExtractScreen screen = screen_with_the_disc();
+    const MoTechExtractFrame wide = frame_of(screen);
+    MoTechExtractFrame tall{};
+    CHECK(motech_extract_screen_frame(&screen, kHigh, kWide, &tall) == MOTECH_OK);
+    CHECK(tall.track.h == wide.track.h);
+    CHECK(tall.track.x >= 0.0f && tall.track.x + tall.track.w <= kHigh);
+    CHECK(tall.track.y > kHigh && tall.track.y + tall.track.h <= kWide);
+    const MoTechExtractFrame back = frame_of(screen);
+    CHECK(back.track.y == wide.track.y && back.track.w == wide.track.w);
+}
+
 void the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_top_right() {
     const MoTechExtractScreen screen = screen_at_the_fonts();
     MoTechExtractScreen moving = screen;
@@ -395,6 +408,7 @@ int main() {
     test_begin();
     the_font_swaps_after_the_pause_and_the_bar_stays_white();
     the_font_swap_moves_and_resizes_nothing();
+    a_turned_screen_keeps_its_sizes_and_stays_on_the_surface();
     every_report_writes_a_plain_line_under_the_bar();
     the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_top_right();
     the_game_picture_writes_in_the_font_of_the_disc_in_white();

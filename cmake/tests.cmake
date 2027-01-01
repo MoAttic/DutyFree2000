@@ -137,7 +137,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME windows_setup COMMAND windows_setup_test)
 endif()
 
-foreach(test IN ITEMS audio_lifecycle audio_clock core core_files game_api game_promote client ui_assets renderer renderer_native native_ui frame_pacing present time game_rng view room_view interp frame_limit ps2_float capture_cadence)
+foreach(test IN ITEMS audio_lifecycle resize_redraw audio_clock core core_files game_api game_promote client ui_assets renderer renderer_native native_ui frame_pacing present time game_rng view room_view interp frame_limit ps2_float capture_cadence)
   add_executable(${test}_test tests/${test}_test.cpp)
   dfs_house(${test}_test)
   target_compile_options(${test}_test PRIVATE -UNDEBUG)
@@ -148,6 +148,7 @@ foreach(test IN ITEMS client renderer_native native_ui)
 endforeach()
 target_include_directories(ps2_float_test PRIVATE code)
 target_include_directories(audio_lifecycle_test PRIVATE code)
+target_include_directories(resize_redraw_test PRIVATE code)
 target_include_directories(audio_clock_test PRIVATE code)
 # The whole host audio path against a device whose clock the test drives, its cases shared out so
 # that each process fits the CPU budget.

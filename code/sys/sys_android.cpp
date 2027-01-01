@@ -7,6 +7,7 @@
 #include "sys_overlay.h"
 #include "sys_presenter.h"
 #include "sys_public.h"
+#include "sys_redraw.h"
 #include "sys_threads.h"
 #include <aaudio/AAudio.h>
 #include <algorithm>
@@ -208,6 +209,8 @@ struct PendingFrame {
 PendingFrame pending;
 uint64_t pending_seq = 0;
 bool presenter_started = false;
+/** The shows a new window size still asks for. The surface lock guards it. */
+ResizeRedraw redraw;
 /** The GPU time of the last present in nanoseconds, and whether the device had a timer. */
 std::atomic<uint64_t> gpu_ns{0};
 std::atomic<bool> gpu_timer{false};
@@ -233,7 +236,6 @@ void wake_presenter() {
 struct Work {
     ANativeWindow *window = nullptr;
     bool show = false;
-    PendingFrame frame;
     uint64_t lists = 0; /**< The count of lists to stop the replay at. */
 };
 
@@ -248,14 +250,16 @@ void take_pending(PendingFrame &local) {
     pending.overlay.runs.clear();
 }
 
-/** Sleeps until lists are queued, the window changed, or a new display can be shown. */
-Work wait_for_work(const ANativeWindow *attached, uint64_t &presented) {
+/** Sleeps until lists are queued, the window changed, or a display can be shown. A new display moves
+ *  into frame. Without one, frame keeps the last, which a new window size shows again. */
+Work wait_for_work(const ANativeWindow *attached, uint64_t &presented, uint64_t replayed,
+                   PendingFrame &frame) {
     std::unique_lock lock(surface_mutex);
     ready.wait(lock, [&] {
         if (gpu_pending() > 0 || surface != attached) {
             return true;
         }
-        return !must_wait() && pending_seq != presented;
+        return !must_wait() && (pending_seq != presented || redraw.due(replayed));
     });
     Work work;
     work.window = surface;
@@ -264,14 +268,15 @@ Work wait_for_work(const ANativeWindow *attached, uint64_t &presented) {
         // reference until the work is done.
         ANativeWindow_acquire(work.window);
     }
-    if (!must_wait() && pending_seq != presented) {
-        take_pending(work.frame);
+    const bool fresh = !must_wait() && pending_seq != presented;
+    if (fresh) {
+        take_pending(frame);
         presented = pending_seq;
-        work.show = true;
     }
+    work.show = fresh || (!must_wait() && redraw.due(replayed));
     // Lists queued after a frame may clear what it shows, so they wait until it is on screen. Without
     // a frame the replay stops at the lists of now, since one can come once the lock is open.
-    work.lists = work.show ? work.frame.lists : gpu_enqueued();
+    work.lists = work.show ? frame.lists : gpu_enqueued();
     return work;
 }
 
@@ -285,16 +290,23 @@ void presenter_loop() {
     const MoTechGpuApi &device = *motech_gpu_gl_api(gl.get());
     BackdropCache backdrop;
     uint64_t presented = 0;
+    uint64_t replayed = 0;
+    PendingFrame frame;
     for (;;) {
-        Work work = wait_for_work(egl.window(), presented);
+        const Work work = wait_for_work(egl.window(), presented, replayed, frame);
         egl.attach(work.window);
         (void)gpu_service(device, work.lists);
+        replayed = work.lists;
         if (work.show && work.window) {
             const Size out = egl.output();
-            backdrop.show(device, work.frame.display, out, work.frame.presentation,
-                          work.frame.overlay.empty() ? nullptr : &work.frame.overlay);
+            backdrop.show(device, frame.display, out, frame.presentation,
+                          frame.overlay.empty() ? nullptr : &frame.overlay);
             egl.require_shown();
             swaps.fetch_add(1, std::memory_order_release);
+            {
+                const std::lock_guard lock(surface_mutex);
+                redraw.shown(work.lists);
+            }
             const auto time = gpu_time(device);
             gpu_timer.store(time.has_value(), std::memory_order_release);
             gpu_ns.store(time.value_or(0), std::memory_order_release);
@@ -473,6 +485,7 @@ void android_surface(ANativeWindow *window) {
         surface = window;
         if (surface) {
             ANativeWindow_acquire(surface);
+            redraw.resized();
         }
         input = {};
     }
@@ -480,6 +493,15 @@ void android_surface(ANativeWindow *window) {
     if (previous) {
         ANativeWindow_release(previous);
     }
+}
+
+/** Owes the last frame a show at the new size and wakes the presenter. */
+void android_resized() {
+    {
+        const std::lock_guard lock(surface_mutex);
+        redraw.resized();
+    }
+    ready.notify_all();
 }
 
 /** Stores the refresh rate the activity read. */

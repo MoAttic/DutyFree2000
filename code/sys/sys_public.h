@@ -180,6 +180,9 @@ void android_paused(bool paused);
 uint64_t android_wait_resumed();
 /** Hands the host the window to draw into, or null when the window is gone. */
 void android_surface(ANativeWindow *window);
+/** The window changed its size or asks to be drawn, as after a turn of the phone. The last frame is
+ *  shown again at the new size, also while the game hands over none. */
+void android_resized();
 /** Stores the refresh rate of the display, which the activity reads from the system. */
 void android_refresh(uint32_t refresh_mhz);
 /** Stores the pad state the next presented frame reports to the game. */
