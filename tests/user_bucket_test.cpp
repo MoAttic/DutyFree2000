@@ -3,6 +3,8 @@
 #include "dfs_check.h"
 #include "fakes/fake_disk.h"
 #include "fakes/fake_pack.h"
+#include "qcommon/com_mod.h"
+#include "qcommon/com_pack.h"
 #include "sys/sys_disk.h"
 #include "ui/options_store.h"
 #include <cassert>
@@ -42,31 +44,42 @@ static void settings_survive_pack_wipe(const fs::path &root) {
     assert(reopened.load().empty() && reopened.effective().fov == 40);
 }
 
-// Only user/mods supplies mods. A mods folder inside a pack is ignored.
+// Only user/mods supplies mods. A mods folder inside a pack is ignored. Every mod is used unless
+// the launch names one, and the highest one wins.
 static void user_mods_only(const fs::path &root) {
     const auto pack = root / "mods-pack", user = root / "mods-user";
     put_pack(pack, "us-2.0", "d");
     put(pack / "textures/a.png", "base");
     put(pack / "mods/zed/textures/a.png", "pack-zed");
-    put(pack / "mods/zed/textures/only-pack.png", "pack");
-    put(user / "mods/alpha/textures/a.png", "user-alpha");
-    put(user / "mods/alpha/mod.json", "{\"name\":\"alpha\"}");
+    for (const std::string name : {"alpha", "beta"}) {
+        put(user / "mods" / name / "textures/a.png", "user-" + name);
+        put(user / "mods" / name / "mod.json", "{\"name\":\"" + name + "\"}");
+    }
+    put(user / "mods/alpha/textures/only-alpha.png", "alpha");
+    put(user / "mods/broken/textures/a.png", "no manifest");
     fake_disk().make_folders(user / "mods/not a name");
 
-    dfs::PackLayers layers(pack, user);
-    assert((layers.layers() == std::vector<std::string>{"base", "alpha"}));
-    assert(get(*layers.resolve("textures/a.png")) == "user-alpha");
-    assert(!layers.resolve("textures/only-pack.png"));
+    dfs::PackLayers layers(pack);
+    assert(layers.layers().size() == 1 && get(*layers.resolve("textures/a.png")) == "base");
 
-    dfs::PackLayers bare(pack);
-    assert(bare.layers().size() == 1 && get(*bare.resolve("textures/a.png")) == "base");
+    const auto read = [](const dfs::ModSet &mods, const char *path) {
+        const auto file = dfs::lookup_mods(mods, path);
+        char text[16]{};
+        return file ? std::string(text, std::fread(text, 1, sizeof text, file.get()))
+                    : std::string("none");
+    };
+    const auto all = dfs::load_mods(user / "mods", "");
+    assert(all.size() == 2);
+    assert(read(all, "TEXTURES/A.PNG") == "user-beta");
+    assert(read(all, "textures/only-alpha.png") == "alpha");
+    const auto one = dfs::load_mods(user / "mods", "alpha");
+    assert(one.size() == 1 && read(one, "textures/a.png") == "user-alpha");
+    assert(dfs::load_mods(user / "absent", "").empty());
 
-    auto mod = OptionsStore::select_mod(user / "mods", "alpha");
-    assert(mod && mod->name() == "alpha");
     put(pack / "mods/zed/mod.json", "{\"name\":\"zed\"}");
     bool refused = false;
     try {
-        OptionsStore::select_mod(user / "mods", "zed");
+        dfs::load_mods(user / "mods", "zed");
     } catch (const std::invalid_argument &) {
         refused = true;
     }

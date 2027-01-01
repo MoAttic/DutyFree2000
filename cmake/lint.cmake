@@ -16,7 +16,7 @@ set(DFS_STRICT_TARGETS dfs_report dfs_sys dfs_renderer dfs_client dfs_ui dfs_qco
 set(DFS_TRAP_PROVEN dfs_game dfs_shim dfs_client dfs_renderer motech_jolt motech_ozz)
 
 # What clang-tidy reads. The other files need Android, Windows or the payload of a package to compile.
-set(DFS_TIDY_FILES code shim tools packaging/native/install.cpp packaging/native/host.cpp
+set(DFS_TIDY_FILES code shim tools packaging/native/install.cpp packaging/native/ui_strings.cpp packaging/native/host.cpp
   ":(exclude)code/sys/sys_android.cpp" ":(exclude)code/sys/sys_egl.cpp")
 
 # Put the profile into every strict target that exists. A build with the guard also gets the targets

@@ -96,6 +96,10 @@ class Elf {
                                   std::optional<size_t> size = std::nullopt) const;
     /** The zero terminated string at an address, or empty for address zero. Throws when invalid. */
     std::string string_at(uint32_t address) const;
+    /** Every zero terminated printable string of a section with its address. Throws when the
+     *  section does not lie in the file. */
+    std::vector<std::pair<uint32_t, std::string>>
+    terminated_strings(const ElfSection &section) const;
 
   private:
     std::vector<uint8_t> data_;

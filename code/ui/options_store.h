@@ -9,10 +9,6 @@
  *  applies at once, the same way as a change in the menu. */
 class OptionsStore : public OptionsSettings {
   public:
-    /** Finds the named mod pack under the user mods directory. An empty name selects none, and a
-     *  bad pack throws. root is <user>/mods. */
-    static std::optional<dfs::ModPack> select_mod(const std::filesystem::path &root,
-                                                  const std::string &name);
     /** Applies new options over the previous ones to the host. Returns a refusal, empty if taken.
      */
     using Apply = std::function<std::string(const TsOptions &, const TsOptions &)>;

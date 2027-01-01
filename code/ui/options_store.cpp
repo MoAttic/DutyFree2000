@@ -302,19 +302,6 @@ class Busy {
 };
 } // namespace
 
-/** Loads the named mod pack, or none when no name is given. Fails fast on a bad pack. */
-std::optional<dfs::ModPack> OptionsStore::select_mod(const std::filesystem::path &root,
-                                                     const std::string &name) {
-    if (name.empty()) {
-        return {};
-    }
-    auto pack = dfs::ModPack::load(root, name);
-    if (!pack) {
-        throw std::invalid_argument("Invalid mod pack. Check the directory and mod.json name.");
-    }
-    return pack;
-}
-
 OptionsStore::OptionsStore(std::shared_ptr<dfs::Engine> engine, const AudioHost &host, Apply apply,
                            Restore restore)
     : engine_(std::move(engine)), apply_(std::move(apply)), restore_(std::move(restore)),

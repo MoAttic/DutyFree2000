@@ -27,6 +27,23 @@ endforeach()
 file(CONFIGURE OUTPUT editions.inc CONTENT "@rows@")
 file(CONFIGURE OUTPUT versions.inc CONTENT "@version_rows@")
 
-add_library(df_standalone_extractor STATIC packaging/native/install.cpp)
+# Where each edition keeps the text of its languages, for ui/strings.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/ui_symbols.tsv)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/data/ui_symbols.tsv" language_rows
+  REGEX "\tdata\t(english|french|italian|german|spanish)\t")
+set(table_rows "")
+foreach(row IN LISTS language_rows)
+  string(REPLACE "\t" ";" field "${row}")
+  list(GET field 0 key)
+  list(GET field 2 language)
+  list(GET field 3 address)
+  list(GET field 4 size)
+  string(APPEND table_rows "{\"${key}\", \"${language}\", ${address}, ${size}},\n")
+endforeach()
+file(CONFIGURE OUTPUT language_tables.inc CONTENT "@table_rows@")
+
+add_library(df_standalone_extractor STATIC packaging/native/install.cpp
+  packaging/native/ui_strings.cpp)
 target_include_directories(df_standalone_extractor PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" code packaging/native)
-target_link_libraries(df_standalone_extractor PRIVATE df_chd_codecs df_level dfs_qcommon)
+target_link_libraries(df_standalone_extractor PRIVATE df_chd_codecs df_level dfs_qcommon df_elf df_host
+  nlohmann_json::nlohmann_json)

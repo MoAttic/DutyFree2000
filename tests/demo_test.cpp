@@ -314,7 +314,7 @@ void folders(const fs::path &dir) {
     for (auto name : {"demo9.raw", "demo00.raw", "demo100.raw", "demo0a.raw", "demo10.bak"}) {
         fake_disk().put(user / name, "ignored");
     }
-    const dfs::DemoLibrary library("demo", user, dfs::ModPack::load(mods, "pack"));
+    const dfs::DemoLibrary library("demo", user, dfs::load_mods(mods, "pack"));
     CHECK((library.found() == std::vector<uint32_t>{1, 8, 12}));
     CHECK((library.cycle() == std::vector<uint32_t>{1, 2, 3, 4, 5, 6, 7, 8, 12}));
     CHECK(library.read(1) == "mod one");
@@ -322,7 +322,7 @@ void folders(const fs::path &dir) {
     CHECK(library.read(12) == "mod twelve");
     CHECK(!library.read(2));
     CHECK(library.file_name(8) == "demo08.raw");
-    const dfs::DemoLibrary european("paldemo", user, dfs::ModPack::load(mods, "pack"));
+    const dfs::DemoLibrary european("paldemo", user, dfs::load_mods(mods, "pack"));
     CHECK((european.found() == std::vector<uint32_t>{30}));
     const dfs::DemoLibrary none("demo", dir / "absent", {});
     CHECK(none.found().empty() && none.cycle().size() == 7);

@@ -16,6 +16,7 @@
 #include "qcommon/com_pack.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_report.h"
+#include "ui_strings.h"
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -34,7 +35,7 @@ namespace fake {
 /** What one boot of the engine was given. */
 struct Boot {
     std::filesystem::path folder;
-    std::string elf, disc;
+    std::string elf, disc, mod;
     size_t stack = 0;
 };
 
@@ -117,6 +118,7 @@ inline void put_edition(const std::filesystem::path &folder, const std::string &
 inline int boot(const dfs::Launch &args) {
     state.boots.back().elf = args.elf;
     state.boots.back().disc = args.disc;
+    state.boots.back().mod = args.mod;
     return 40 + static_cast<int>(state.boots.size());
 }
 
@@ -126,8 +128,13 @@ namespace dfs {
 int run(int argc, char **argv, size_t stack_bytes, int (*boot)(const Launch &)) {
     fake::state.boots.push_back({df::host::fake_disk().working, {}, {}, stack_bytes});
     Launch args;
-    args.elf = argv[1];
-    args.disc = argc > 3 ? argv[3] : "";
+    int at = 1;
+    if (std::string_view(argv[at]) == "--mod") {
+        args.mod = argv[at + 1];
+        at += 2;
+    }
+    args.elf = argv[at];
+    args.disc = argc > at + 2 ? argv[at + 2] : "";
     return boot(args);
 }
 std::optional<PackManifest> read_pack_manifest(const std::filesystem::path &root) {
@@ -185,6 +192,12 @@ ExportReport export_lighting(const std::filesystem::path &root) {
 } // namespace df::level
 
 namespace installer {
+void write_ui_strings(const std::filesystem::path &folder, std::string_view, std::string_view) {
+    const auto file = folder / "ui/strings/english.json";
+    if (!df::host::fake_disk().has(file)) {
+        df::host::fake_disk().put(file, "text");
+    }
+}
 df::level::DiscMusic disc_music(const std::filesystem::path &image) {
     if (df::host::fake_disk().text(image) != "disc") {
         throw std::runtime_error("Invalid disc.");

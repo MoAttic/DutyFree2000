@@ -38,8 +38,10 @@ fs::path expand_home(const std::string &raw) {
 
 void print_help() {
     std::cout
-        << "usage: " << DF_PACKAGE_SLUG << " [--help] [directory] [disc]\n\n"
+        << "usage: " << DF_PACKAGE_SLUG << " [--help] [--mod name] [directory] [disc]\n\n"
         << "Launch DutyFree2000 from an installed system package or a local build directory.\n\n"
+        << "options of the installed game:\n"
+        << "  --mod name  use only that mod of user/mods (default: all of them)\n\n"
         << "positional arguments:\n"
         << "  directory  version directory from df_tool build\n"
         << "  disc       disc image (defaults to user/disc.bin)\n";
@@ -94,7 +96,8 @@ bool wants_system_binary(const std::vector<std::string> &args) {
         return true;
     }
     const std::string_view first = args.front();
-    return first == "--no-dialog" || first == "--disc" || first.starts_with("--disc=");
+    return first == "--no-dialog" || first == "--disc" || first.starts_with("--disc=") ||
+           first == "--mod";
 }
 
 /** True when an argument asks for the help. */

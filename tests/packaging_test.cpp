@@ -88,8 +88,11 @@ void the_installed_game_is_started_with_the_user_folders() {
     fake_disk().put("/usr/lib/games/dutyfree2000/dutyfree2000", "game");
     g_process.may_run = {"/usr/lib/games/dutyfree2000/dutyfree2000"};
     g_process.env = {{"HOME", "/home/p"}, {"XDG_DATA_HOME", "/isolated"}};
-    for (const std::vector<std::string> &words :
-         {std::vector<std::string>{}, {"--no-dialog"}, {"--disc", "/a.iso"}, {"--disc=/a.iso"}}) {
+    for (const std::vector<std::string> &words : {std::vector<std::string>{},
+                                                  {"--no-dialog"},
+                                                  {"--disc", "/a.iso"},
+                                                  {"--disc=/a.iso"},
+                                                  {"--mod", "night"}}) {
         const auto result = launch(words);
         std::vector<std::string> want{"/usr/lib/games/dutyfree2000/dutyfree2000"};
         want.insert(want.end(), words.begin(), words.end());

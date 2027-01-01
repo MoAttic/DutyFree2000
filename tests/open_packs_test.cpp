@@ -133,7 +133,7 @@ void the_sounds_come_from_the_open_files() {
 
 void a_sound_of_the_mod_wins() {
     put_edition();
-    const auto pack = dfs::open_pack_build(kFolder, dfs::ModPack::load(kMods, "loud"))(kPack);
+    const auto pack = dfs::open_pack_build(kFolder, dfs::load_mods(kMods, "loud"))(kPack);
     CHECK(pack && file_of(*pack, "sfx/a.vag") == df::level::write_vag(sound_of(100)));
     CHECK(pack && file_of(*pack, "sfx/b.vag") == df::level::write_vag(sound_of(3000)));
 }
@@ -156,7 +156,7 @@ void a_model_and_a_level_of_an_expansion_and_a_mod_win() {
     fake_disk().put(kMods / "loud/models/b/b.glb", open_of("ob/b/b.raw", model_of(5)));
     fake_disk().put(kMods / "loud/levels/level3/level3.glb",
                     open_of("bg/level3/level3.raw", level));
-    const CdBuild build = dfs::open_pack_build(kFolder, dfs::ModPack::load(kMods, "loud"));
+    const CdBuild build = dfs::open_pack_build(kFolder, dfs::load_mods(kMods, "loud"));
     const auto models = build("PAK/OB.PAK"), levels = build("PAK/BG.PAK");
     CHECK(models && file_of(*models, "ob/a/a.raw") == model_of(3));
     CHECK(models && file_of(*models, "ob/b/b.raw") == model_of(5));
@@ -174,8 +174,7 @@ void the_records_come_from_the_open_files_of_every_layer() {
     }
     fake_disk().put(kMods / "loud/defs/pads/data/level4.json",
                     open_of("pad/a.raw", dfs::test::pad_file(4)));
-    const auto pack =
-        dfs::open_pack_build(kFolder, dfs::ModPack::load(kMods, "loud"))("PAK/MISC.PAK");
+    const auto pack = dfs::open_pack_build(kFolder, dfs::load_mods(kMods, "loud"))("PAK/MISC.PAK");
     CHECK(pack && file_of(*pack, "pad/data/level3.raw") == dfs::test::pad_file(3));
     CHECK(pack && file_of(*pack, "pad/data/level4.raw") == dfs::test::pad_file(4));
 }
@@ -192,7 +191,7 @@ void the_animations_and_the_menu_come_from_the_open_files_of_every_layer() {
     }
     fake_disk().put(kMods / "loud/models/anim/data/walk.glb", open_of("anim/a.raw", moves_of(3)));
     fake_disk().put(kMods / "loud/models/front/a.glb", open_of("front/a.raw", model_of(8)));
-    const CdBuild build = dfs::open_pack_build(kFolder, dfs::ModPack::load(kMods, "loud"));
+    const CdBuild build = dfs::open_pack_build(kFolder, dfs::load_mods(kMods, "loud"));
     const auto moves = build("PAK/ANIM.PAK"), front = build("PAK/FRONTEND.PAK");
     CHECK(moves && file_of(*moves, "anim/data/run.raw") == moves_of(2));
     CHECK(moves && file_of(*moves, "anim/data/walk.raw") == moves_of(3));
@@ -202,7 +201,7 @@ void the_animations_and_the_menu_come_from_the_open_files_of_every_layer() {
 void a_broken_or_missing_file_is_named() {
     put_edition();
     fake_disk().put(kMods / "loud/audio/sfx/b.wav", "no sound");
-    const auto mod = dfs::ModPack::load(kMods, "loud");
+    const auto mod = dfs::load_mods(kMods, "loud");
     CHECK(refusal(dfs::open_pack_build(kFolder, mod)).starts_with("audio/sfx/b.wav: "));
     fake_disk().files.erase((kMods / "loud/audio/sfx/b.wav").string());
     fake_disk().link(kMods / "loud/audio/sfx/b.wav");
@@ -282,7 +281,7 @@ void the_music_comes_from_the_open_files_alone() {
     fake_disk().put(kMods / "loud/audio/music/1003.ogg", "mod");
     fake_disk().put(kMods / "loud/music/1004.msc", "track of the mod");
     fake_disk().put(kMods / "loud/pak/misc.pak", "pack of the mod");
-    const auto mod = dfs::ModPack::load(kMods, "loud");
+    const auto mod = dfs::load_mods(kMods, "loud");
     const CdLookup own = dfs::host_file_lookup(kFolder, {});
     CHECK(found(own, "MUSIC/1001.MSC") == "base" && found(own, "music/1001.msc") == "base");
     CHECK(found(own, "MUSIC/1003.MSC") == "expansion");

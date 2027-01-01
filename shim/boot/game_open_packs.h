@@ -17,18 +17,18 @@ std::optional<CdVolume> edition_volume(const std::filesystem::path &folder);
 
 /**
  * Builds the open packs of the edition in a folder for the disc server. An open file comes from the
- * mod in use when that has it, and else from the layers of the pack. Nothing for a program that
+ * highest mod in use that has it, and else from the layers of the pack. Nothing for a program that
  * runs without a pack. A file that is missing or broken throws std::runtime_error with its name.
  */
-CdBuild open_pack_build(const std::filesystem::path &folder, std::optional<ModPack> mod);
+CdBuild open_pack_build(const std::filesystem::path &folder, ModSet mods);
 
 /**
- * Opens the files of the host that stand for files of the disc. One that the mod in use has under
+ * Opens the files of the host that stand for files of the disc. One that a mod in use has under
  * its disc path comes first. With an edition in the folder a music track is the Ogg file of the
  * mod, and else of the layers of the pack. A track that has none is not there, and the one of the
  * disc is not taken. Nothing for a program that runs without a pack and without a mod.
  */
-CdLookup host_file_lookup(const std::filesystem::path &folder, std::optional<ModPack> mod);
+CdLookup host_file_lookup(const std::filesystem::path &folder, ModSet mods);
 
 /** The console region of a program, eu or us: that of the edition in the pack.json beside it, and
  *  without a pack that of the program itself. Throws std::runtime_error for an edition that no

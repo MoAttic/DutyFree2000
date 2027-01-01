@@ -224,7 +224,8 @@ Size window_size() {
     return size;
 }
 
-/** Finds the folder for settings: the Windows profile, the portable folder or the SDL pref path. */
+/** Finds the data folder, which holds the packs and user/: the Windows profile, the portable folder
+ *  or XDG_DATA_HOME/dutyfree2000, the same folder that the setup writes to. */
 std::filesystem::path preferences() {
 #ifdef _WIN32
     // Keep the profile shared with existing installations and the Windows uninstaller.
@@ -233,7 +234,7 @@ std::filesystem::path preferences() {
         return resolve_preferences_dir(executable_dir(),
                                        std::filesystem::path(local) / "DutyFree2000");
 #endif
-    char *pref = SDL_GetPrefPath("TimeSplitters", "Recomp");
+    char *pref = SDL_GetPrefPath("", "dutyfree2000");
     const auto directory = pref ? std::filesystem::path(pref) : std::filesystem::path{};
     SDL_free(pref);
     // The environment read behind the pref path keeps its string in this thread's TLS, which SDL

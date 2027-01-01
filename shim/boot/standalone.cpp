@@ -227,16 +227,21 @@ void refresh_lighting(const fs::path &folder) {
     }
 }
 
-/** Boots the edition the audit chose. */
-int boot_folder(char *program, int (*boot)(const dfs::Launch &),
+/** Boots the edition the audit chose, with the mod the command line selects or none. */
+int boot_folder(char *program, int (*boot)(const dfs::Launch &), const std::string &mod,
                 const dfs::boot::PackStart &start) {
     refresh_lighting(start.folder);
     if (!df::host::change_dir(start.folder)) {
         return 1;
     }
-    std::string elf = start.boot;
-    char *args[] = {program, elf.data()};
-    return dfs::run(int(std::size(args)), args, kStackBytes, boot);
+    std::string elf = start.boot, name = mod;
+    char flag[] = "--mod";
+    std::vector<char *> args{program};
+    if (!name.empty()) {
+        args.insert(args.end(), {flag, name.data()});
+    }
+    args.push_back(elf.data());
+    return dfs::run(int(args.size()), args.data(), kStackBytes, boot);
 }
 
 /** Tells the player where to put the disc data and returns the exit status for no data. */
@@ -328,7 +333,7 @@ bool goes_on(const dfs::intake::Request &request, const dfs::boot::PackStart &st
 }
 
 /** Boots what the audit found whole, or ends on what it found broken. */
-int boot_audited(char *program, int (*boot)(const dfs::Launch &),
+int boot_audited(char *program, int (*boot)(const dfs::Launch &), const std::string &mod,
                  const dfs::intake::Request &request, const dfs::boot::PackStart &start) {
     if (start.cancelled) {
         return kCancelledExit;
@@ -337,11 +342,11 @@ int boot_audited(char *program, int (*boot)(const dfs::Launch &),
         return start.verdict == MOTECH_PACK_EXIT ? kBrokenExit : kCancelledExit;
     }
     dfs::boot::remember_packs(request.root, start.disc);
-    return boot_folder(program, boot, start);
+    return boot_folder(program, boot, mod, start);
 }
 
 /** Takes in the game data from a disc image, then boots the edition it leaves. */
-int intake_launch(char *program, int (*boot)(const dfs::Launch &),
+int intake_launch(char *program, int (*boot)(const dfs::Launch &), const std::string &mod,
                   const dfs::intake::Request &request) {
     const dfs::intake::Result result = dfs::intake::run(request);
     switch (result.status) {
@@ -353,7 +358,7 @@ int intake_launch(char *program, int (*boot)(const dfs::Launch &),
                            result.folder.string().c_str());
             return 1;
         }
-        return boot_audited(program, boot, request, start);
+        return boot_audited(program, boot, mod, request, start);
     }
     case dfs::intake::Status::Cancelled:
         return kCancelledExit;
@@ -396,8 +401,18 @@ bool take_disc_value(std::string_view value, StandaloneArgs &result) {
     return true;
 }
 
+/** Reads the name that follows --mod. False when it is missing or a mod is already named. */
+bool take_mod_argument(int argc, char **argv, int &i, StandaloneArgs &result) {
+    if (!result.mod.empty() || i + 1 >= argc || !argv[i + 1] || !*argv[i + 1]) {
+        fail_args(result, "DutyFree2000: --mod takes the name of one mod.");
+        return false;
+    }
+    result.mod = argv[++i];
+    return true;
+}
+
 /** How one command line argument relates to the standalone launch. */
-enum class Option { Standalone, Foreign, Invalid };
+enum class Option { Standalone, Mod, Foreign, Invalid };
 
 /** Reads one argument and says whether it is a standalone option, another one, or a bad one. */
 Option parse_option(std::string_view arg, int argc, char **argv, int &i, StandaloneArgs &result) {
@@ -412,11 +427,15 @@ Option parse_option(std::string_view arg, int argc, char **argv, int &i, Standal
         return take_disc_value(arg.substr(kDiscEquals.size()), result) ? Option::Standalone
                                                                        : Option::Invalid;
     }
+    if (arg == "--mod") {
+        return take_mod_argument(argc, argv, i, result) ? Option::Mod : Option::Invalid;
+    }
     return Option::Foreign;
 }
 } // namespace
 
-/** Reads the standalone options of the command line. The first foreign option ends the read. */
+/** Reads the standalone options of the command line. The first foreign option ends the read. A
+ *  --mod alone goes with the standalone launch and with a launch that names a program. */
 StandaloneArgs standalone_parse_args(int argc, char **argv) {
     StandaloneArgs result{};
     if (argc <= 1) {
@@ -430,6 +449,8 @@ StandaloneArgs standalone_parse_args(int argc, char **argv) {
         case Option::Standalone:
             saw_standalone = true;
             break;
+        case Option::Mod:
+            break;
         case Option::Invalid:
             return result;
         case Option::Foreign:
@@ -439,7 +460,7 @@ StandaloneArgs standalone_parse_args(int argc, char **argv) {
             return result;
         }
     }
-    result.use_standalone = saw_standalone;
+    result.use_standalone = saw_standalone || !result.mod.empty();
     return result;
 }
 
@@ -508,11 +529,11 @@ int standalone_launch(char *program, int (*boot)(const dfs::Launch &),
     const dfs::intake::Request request = intake_request(options);
     // A disc the player names is extracted even when an edition is ready.
     if (options.explicit_dir.empty() && !options.disc_path.empty()) {
-        return intake_launch(program, boot, request);
+        return intake_launch(program, boot, options.mod, request);
     }
     const auto start = dfs::boot::audit_packs({standalone_search_dirs(options), request});
     if (start.verdict != MOTECH_PACK_FIRST_START || start.cancelled) {
-        return boot_audited(program, boot, request, start);
+        return boot_audited(program, boot, options.mod, request, start);
     }
 #ifndef __ANDROID__
     // A caller that names a folder with no edition is told, and no dialog opens.
@@ -520,5 +541,5 @@ int standalone_launch(char *program, int (*boot)(const dfs::Launch &),
         return no_data_exit({});
     }
 #endif
-    return intake_launch(program, boot, request);
+    return intake_launch(program, boot, options.mod, request);
 }

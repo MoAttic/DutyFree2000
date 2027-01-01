@@ -49,6 +49,14 @@ foreach(name IN ITEMS recomp ui_extract setup_version)
   target_sources(${name}_test PRIVATE tests/fakes/fake_host.cpp)
 endforeach()
 target_include_directories(setup_version_test PRIVATE "${_df_committed_dir}")
+# The text files of an edition, from a made up program held in memory.
+add_executable(ui_strings_test tests/ui_strings_test.cpp tests/fakes/fake_host.cpp
+  packaging/native/ui_strings.cpp)
+dfs_house(ui_strings_test)
+target_compile_options(ui_strings_test PRIVATE -UNDEBUG)
+target_include_directories(ui_strings_test PRIVATE tests packaging/native "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(ui_strings_test PRIVATE df_elf nlohmann_json::nlohmann_json)
+add_test(NAME ui_strings COMMAND ui_strings_test)
 # Level files and packs made up in memory, so it needs no disc.
 add_executable(level_test tests/level_test.cpp tests/fakes/fake_host.cpp)
 dfs_house(level_test)
@@ -639,7 +647,7 @@ get_directory_property(dfs_all_tests TESTS)
 set(dfs_without_fake_diagnostics
   diagnostics repo_hygiene check_promoted ci_requirements port recomp ui_extract
   vu1_gen setup_version installer packaging native_setup windows_setup standalone_launch standalone_extract
-  disc_intake)
+  disc_intake ui_strings)
 set(dfs_faked_targets)
 foreach(test IN LISTS dfs_all_tests)
   set(target ${test}_test)

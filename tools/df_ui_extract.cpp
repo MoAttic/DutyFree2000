@@ -246,55 +246,12 @@ std::vector<UiRecord> collect_fonts(const Elf &elf, const SymbolIndex &index) {
     return out;
 }
 
-/** True when the byte may start a printable string. */
-bool can_open_string(uint8_t c) {
-    return c >= kFirstPrintable && c != kDeleteCode;
-}
-
-/** True when the byte may continue a printable string. */
-bool can_continue_string(uint8_t c) {
-    const bool spacing = c == '\t' || c == '\r' || c == '\n';
-    return can_open_string(c) || spacing;
-}
-
-/** Finds the end of the terminated string that starts at the index, or returns none. */
-std::optional<size_t> string_end_at(std::span<const uint8_t> rod, size_t index) {
-    if (index != 0 && rod[index - 1] != 0) {
-        return std::nullopt;
-    }
-    if (!can_open_string(rod[index])) {
-        return std::nullopt;
-    }
-    size_t end = index + 1;
-    while (end < rod.size() && can_continue_string(rod[end])) {
-        ++end;
-    }
-    if (end < rod.size() && rod[end] == 0) {
-        return end;
-    }
-    return std::nullopt;
-}
-
 /** Builds one string record for every terminated printable string of the read-only data. */
-std::vector<UiRecord> collect_rodata_strings(const std::vector<uint8_t> &elf_bytes,
-                                             const ElfSection &rodata) {
-    if (static_cast<uint64_t>(rodata.offset) + rodata.size > elf_bytes.size()) {
-        throw std::runtime_error("Invalid .rodata bounds");
-    }
-    std::span<const uint8_t> rod(elf_bytes.data() + rodata.offset, rodata.size);
+std::vector<UiRecord> collect_rodata_strings(const Elf &elf, const ElfSection &rodata) {
     std::vector<UiRecord> out;
-    size_t i = 0;
-    while (i < rod.size()) {
-        std::optional<size_t> end = string_end_at(rod, i);
-        if (!end) {
-            ++i;
-            continue;
-        }
-        std::string text(reinterpret_cast<const char *>(&rod[i]), *end - i);
-        out.push_back(UiRecord{kKindString,
-                               hex_name("string/en/", rodata.addr + static_cast<uint32_t>(i)),
-                               encode_string_table({text})});
-        i = *end + 1;
+    for (const auto &[address, text] : elf.terminated_strings(rodata)) {
+        out.push_back(
+            UiRecord{kKindString, hex_name("string/en/", address), encode_string_table({text})});
     }
     return out;
 }
@@ -319,14 +276,14 @@ std::optional<UiRecord> build_language(const Elf &elf, const SymbolIndex &index,
 }
 
 /** Builds the string records of the program: the rodata strings or the language tables. */
-std::vector<UiRecord> collect_strings(const Elf &elf, const std::vector<uint8_t> &elf_bytes,
-                                      const std::string &version, const SymbolIndex &index) {
+std::vector<UiRecord> collect_strings(const Elf &elf, const std::string &version,
+                                      const SymbolIndex &index) {
     const ElfSection *rodata = elf.section(".rodata");
     if (!rodata) {
         throw std::runtime_error("Missing ELF read-only data");
     }
     if (version == "us-1.1") {
-        return collect_rodata_strings(elf_bytes, *rodata);
+        return collect_rodata_strings(elf, *rodata);
     }
     std::vector<UiRecord> out;
     for (const char *lang : kLanguages) {
@@ -393,7 +350,7 @@ std::vector<UiRecord> extract_program_assets(const std::vector<uint8_t> &elf_byt
     const std::vector<SymRow> symbols = read_symbol_rows(symbols_path, version);
     const SymbolIndex index = index_symbols(symbols);
     std::vector<UiRecord> out = collect_fonts(elf, index);
-    append_records(out, collect_strings(elf, elf_bytes, version, index));
+    append_records(out, collect_strings(elf, version, index));
     append_records(out, collect_layouts(elf, index, symbols));
     return out;
 }

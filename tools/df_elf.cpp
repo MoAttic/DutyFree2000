@@ -49,6 +49,9 @@ constexpr size_t kFdrBytes = 72;
 constexpr size_t kFdrRssOffset = 4;
 constexpr size_t kFdrIssBaseOffset = 8;
 
+constexpr uint8_t kFirstPrintable = 0x20;
+constexpr uint8_t kDeleteCode = 0x7f;
+
 constexpr uint32_t kSyscallWord = 0x0Cu;
 constexpr size_t kSyscallLookback = 4;
 constexpr uint32_t kOpcodeShift = 26;
@@ -60,6 +63,35 @@ constexpr uint32_t kRegisterV1 = 3;
 constexpr uint32_t kImmediateMask = 0xFFFFu;
 constexpr int kImmediateSignBit = 0x8000;
 constexpr int kImmediateRange = 0x10000;
+
+/** True when the byte may start a printable string. */
+bool can_open_string(uint8_t c) {
+    return c >= kFirstPrintable && c != kDeleteCode;
+}
+
+/** True when the byte may continue a printable string. */
+bool can_continue_string(uint8_t c) {
+    const bool spacing = c == '\t' || c == '\r' || c == '\n';
+    return can_open_string(c) || spacing;
+}
+
+/** Finds the end of the terminated string that starts at the index, or returns none. */
+std::optional<size_t> string_end_at(std::span<const uint8_t> bytes, size_t index) {
+    if (index != 0 && bytes[index - 1] != 0) {
+        return std::nullopt;
+    }
+    if (!can_open_string(bytes[index])) {
+        return std::nullopt;
+    }
+    size_t end = index + 1;
+    while (end < bytes.size() && can_continue_string(bytes[end])) {
+        ++end;
+    }
+    if (end < bytes.size() && bytes[end] == 0) {
+        return end;
+    }
+    return std::nullopt;
+}
 
 /** Field positions of a program header, counted in 32 bit words. */
 enum SegmentField {
@@ -465,6 +497,27 @@ std::span<const uint8_t> Elf::view(uint32_t address, std::optional<size_t> size)
     std::ostringstream os;
     os << "ELF address is outside file-backed data: 0x" << std::hex << address;
     throw std::runtime_error(os.str());
+}
+
+std::vector<std::pair<uint32_t, std::string>>
+Elf::terminated_strings(const ElfSection &section) const {
+    if (static_cast<uint64_t>(section.offset) + section.size > data_.size()) {
+        throw std::runtime_error("Invalid " + section.name + " bounds");
+    }
+    const std::span<const uint8_t> bytes(data_.data() + section.offset, section.size);
+    std::vector<std::pair<uint32_t, std::string>> out;
+    size_t i = 0;
+    while (i < bytes.size()) {
+        const std::optional<size_t> end = string_end_at(bytes, i);
+        if (!end) {
+            ++i;
+            continue;
+        }
+        out.emplace_back(section.addr + static_cast<uint32_t>(i),
+                         std::string(reinterpret_cast<const char *>(&bytes[i]), *end - i));
+        i = *end + 1;
+    }
+    return out;
 }
 
 std::string Elf::string_at(uint32_t address) const {

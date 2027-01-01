@@ -59,9 +59,11 @@ static void manifests(const fs::path &root) {
         assert(std::strstr(refused.what(), "upper/pak/BIG.PAK is not a lowercase pack path"));
     }
     assert((ModPack::discover(root) == std::vector<std::string>{"a_1-x", "z"}));
-    assert(!OptionsStore::select_mod(root, ""));
+    // Without a name every mod that loads is used, in name order, and the others are left out.
+    const auto all = dfs::load_mods(root, "");
+    assert(all.size() == 2 && all[0].name() == "a_1-x" && all[1].name() == "z");
     try {
-        OptionsStore::select_mod(root, "bad");
+        dfs::load_mods(root, "bad");
         assert(false);
     } catch (const std::invalid_argument &) {
     }
@@ -85,15 +87,15 @@ static ModPack selection(const fs::path &root) {
     write_file(root / mod / "PAK/BIG.PAK", "x");
     std::string refusal;
     try {
-        OptionsStore::select_mod(root, mod);
+        dfs::load_mods(root, mod);
     } catch (const std::invalid_argument &error) {
         refusal = error.what();
     }
     assert(refusal.find("a_1-x/PAK/BIG.PAK") != refusal.npos);
     assert(dfs::sys::remove_tree(root / mod / "PAK"));
-    auto pack = OptionsStore::select_mod(root, launch->mod);
-    assert(pack && pack->name() == mod && !pack->lookup("mod.json"));
-    return *pack;
+    auto pack = dfs::load_mods(root, launch->mod);
+    assert(pack.size() == 1 && pack[0].name() == mod && !pack[0].lookup("mod.json"));
+    return pack[0];
 }
 
 static void traversal(const fs::path &dir, const ModPack &pack) {

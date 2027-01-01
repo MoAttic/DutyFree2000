@@ -77,14 +77,10 @@ std::string layer_file(const PackLayers &pack, const std::string &path) {
     return text;
 }
 
-/** A file from the mod, or nothing. */
-std::optional<std::vector<uint8_t>> mod_file(const std::optional<ModPack> &mod,
-                                             const std::string &path) {
-    if (!mod) {
-        return std::nullopt;
-    }
+/** A file from the mods, or nothing. */
+std::optional<std::vector<uint8_t>> mod_file(const ModSet &mods, const std::string &path) {
     try {
-        const sys::Asset own = mod->lookup(path);
+        const sys::Asset own = lookup_mods(mods, path);
         return own ? std::optional(asset_bytes(own.get())) : std::nullopt;
     } catch (const std::runtime_error &e) {
         // The disc server takes a system error for a file that is not there.
@@ -92,23 +88,20 @@ std::optional<std::vector<uint8_t>> mod_file(const std::optional<ModPack> &mod,
     }
 }
 
-/** A file from the mod, and else from the pack. */
-std::vector<uint8_t> open_file(const PackLayers &pack, const std::optional<ModPack> &mod,
+/** A file from the mods, and else from the pack. */
+std::vector<uint8_t> open_file(const PackLayers &pack, const ModSet &mods,
                                const std::string &path) {
-    if (auto own = mod_file(mod, path)) {
+    if (auto own = mod_file(mods, path)) {
         return std::move(*own);
     }
     const std::string text = layer_file(pack, path);
     return {text.begin(), text.end()};
 }
 
-/** The Ogg file of a music track from the mod, and else from the pack. */
-sys::Asset open_song(const PackLayers &pack, const std::optional<ModPack> &mod,
-                     const std::string &song) {
-    if (mod) {
-        if (sys::Asset own = mod->lookup(song)) {
-            return own;
-        }
+/** The Ogg file of a music track from the mods, and else from the pack. */
+sys::Asset open_song(const PackLayers &pack, const ModSet &mods, const std::string &song) {
+    if (sys::Asset own = lookup_mods(mods, song)) {
+        return own;
     }
     const auto found = pack.resolve(song);
     sys::Asset file(nullptr, std::fclose);
@@ -131,12 +124,12 @@ std::optional<CdVolume> edition_volume(const std::filesystem::path &folder) {
     return volume_of(*layout);
 }
 
-CdBuild open_pack_build(const std::filesystem::path &folder, std::optional<ModPack> mod) {
+CdBuild open_pack_build(const std::filesystem::path &folder, ModSet mods) {
     if (!read_pack_manifest(folder)) {
         return {};
     }
     return [pack = PackLayers(folder),
-            mod = std::move(mod)](std::string_view path) -> std::optional<std::vector<uint8_t>> {
+            mods = std::move(mods)](std::string_view path) -> std::optional<std::vector<uint8_t>> {
         const bool packed = path.starts_with(kPackFolder);
         const std::string_view name = packed ? path.substr(kPackFolder.size()) : std::string_view();
         if (!df::level::is_open_pack(name)) {
@@ -144,25 +137,25 @@ CdBuild open_pack_build(const std::filesystem::path &folder, std::optional<ModPa
         }
         return df::level::build_open_pack(
             layer_file(pack, df::level::kDiscListFile), name,
-            [&](const std::string &file) { return open_file(pack, mod, file); });
+            [&](const std::string &file) { return open_file(pack, mods, file); });
     };
 }
 
-CdLookup host_file_lookup(const std::filesystem::path &folder, std::optional<ModPack> mod) {
+CdLookup host_file_lookup(const std::filesystem::path &folder, ModSet mods) {
     std::optional<PackLayers> pack;
     if (read_pack_manifest(folder)) {
         pack.emplace(folder);
-    } else if (!mod) {
+    } else if (mods.empty()) {
         return {};
     }
-    return [pack = std::move(pack), mod = std::move(mod)](std::string_view path) {
-        sys::Asset file = mod ? mod->lookup(path) : sys::Asset(nullptr, std::fclose);
+    return [pack = std::move(pack), mods = std::move(mods)](std::string_view path) {
+        sys::Asset file = lookup_mods(mods, path);
         const std::string name = df::level::lower(std::string(path));
         if (file || !pack || !name.starts_with(kMusicFolder)) {
             return file;
         }
         if (const auto song = df::level::music_path(name.substr(kMusicFolder.size()))) {
-            file = open_song(*pack, mod, *song);
+            file = open_song(*pack, mods, *song);
         }
         if (!file) {
             throw std::system_error(std::make_error_code(std::errc::no_such_file_or_directory),

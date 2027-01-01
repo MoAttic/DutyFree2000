@@ -27,6 +27,5 @@ struct Session {
 /** Installs the demo hooks the cvars and the demo files ask for. With no file and no cvar the game
  *  is left as it is. Call it after GetGameAPI. Throws when a cvar asks for what the run cannot
  *  give. */
-void install(const Engine &engine, const std::filesystem::path &user_root,
-             std::optional<ModPack> mod);
+void install(const Engine &engine, const std::filesystem::path &user_root, ModSet mods);
 } // namespace dfs::demos

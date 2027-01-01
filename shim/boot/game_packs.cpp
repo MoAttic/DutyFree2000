@@ -11,6 +11,7 @@
 #include "qcommon/com_mod.h"
 #include "qcommon/com_pack.h"
 #include "sys/sys_report.h"
+#include "ui_strings.h"
 #include <algorithm>
 #include <cstdio>
 #include <map>
@@ -221,6 +222,15 @@ void write_cursors(const fs::path &folder) {
     }
 }
 
+/** A pack from before the text was an open file writes it once from its own program. */
+void write_text_files(const fs::path &folder, const installer::Version &version) {
+    try {
+        installer::write_ui_strings(folder, version.key, version.boot);
+    } catch (const std::exception &e) {
+        dfs_write_text(stderr, "DutyFree2000: cannot write the text files: %s\n", e.what());
+    }
+}
+
 /** An edition from before this pack schema converts its own disc packs and the music of its own
  * disc image once. One that lacks what an open file is made from cannot, and the audit then asks
  * for the disc. */
@@ -280,6 +290,7 @@ struct Store {
             }
             convert_packs(folder);
             write_cursors(folder); // They are made from the open models.
+            write_text_files(folder, *version);
             Installed here{folder, version, expected_files(folder, *version)};
             const bool whole = here.whole();
             if (whole || !game.version) {

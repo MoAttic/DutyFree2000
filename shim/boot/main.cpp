@@ -22,6 +22,7 @@ extern "C" {
 #include "iop/mc.h"
 #include "iop/pad.h"
 #include "ps2_runtime.h"
+#include "qcommon/com_fs.h"
 #include "qcommon/com_pack.h"
 #include "qcommon/com_public.h"
 #include "renderer/r_public.h"
@@ -400,10 +401,15 @@ static bool install_diagnostics(const std::shared_ptr<dfs::Engine> &engine) {
     return true;
 }
 
-/** Loads the mod the launch selects, or none. */
-static std::optional<dfs::ModPack> selected_mod(const dfs::Launch &args) {
-    const auto mods_root = dfs::sys::preferences() / dfs::user_dir_name / "mods";
-    return OptionsStore::select_mod(mods_root, args.mod);
+/** Loads the mods of the launch from user/mods of the data folder: the one --mod selects, else
+ *  all of them. */
+static dfs::ModSet launch_mods(const dfs::Launch &args) {
+    auto mods = dfs::load_mods(dfs::sys::preferences() / dfs::user_dir_name / MOTECH_PACK_MODS_DIR,
+                               args.mod);
+    for (const auto &mod : mods) {
+        dfs_write_text(stderr, "boot: mod %s\n", mod.name().c_str());
+    }
+    return mods;
 }
 
 /** Reads the program file and copies its loadable segments into guest memory. */
@@ -550,7 +556,7 @@ static GameDiscPlace search_disc(const std::string &path) {
 
 /** Opens the edition beside the program, which needs no disc, or the disc image that a run without
  *  an edition names. False when the disc will not open or is one too many. */
-static bool open_disc(const dfs::Launch &args, const std::optional<dfs::ModPack> &mod) {
+static bool open_disc(const dfs::Launch &args, const dfs::ModSet &mods) {
     const auto folder = std::filesystem::absolute(args.elf).parent_path();
     auto volume = dfs::edition_volume(folder);
     if (!volume && args.disc.empty()) {
@@ -561,9 +567,9 @@ static bool open_disc(const dfs::Launch &args, const std::optional<dfs::ModPack>
                        folder.string().c_str(), args.disc.c_str());
         return false;
     }
-    auto files = dfs::host_file_lookup(folder, mod);
+    auto files = dfs::host_file_lookup(folder, mods);
     if (volume) {
-        cd_mount(std::move(*volume), std::move(files), dfs::open_pack_build(folder, mod));
+        cd_mount(std::move(*volume), std::move(files), dfs::open_pack_build(folder, mods));
     } else if (!cd_open(args.disc.c_str(), std::move(files))) {
         dfs_write_text(stderr, "cannot open the disc %s\n", args.disc.c_str());
         return false;
@@ -661,7 +667,7 @@ static int boot(const dfs::Launch &args) {
         return 1;
     }
     engine->boot(kGameId, game_mod());
-    const auto mod = selected_mod(args);
+    const auto mods = launch_mods(args);
     const dfs::sys::WatchedMemory ram(PS2_RAM_SIZE);
     const auto elf = load_program(args.elf, ram.bytes());
     if (!elf) {
@@ -686,7 +692,7 @@ static int boot(const dfs::Launch &args) {
         }
     } kernel;
     const dfs::demos::Session demo_session;
-    dfs::demos::install(*engine, dfs::sys::preferences() / dfs::user_dir_name, mod);
+    dfs::demos::install(*engine, dfs::sys::preferences() / dfs::user_dir_name, mods);
     const auto &diag = dfs::sys::diagnostics();
     start_devices(diag);
     audio_init(cd_audio_source());
@@ -700,7 +706,7 @@ static int boot(const dfs::Launch &args) {
     offer_menu_art(*elf, args.elf);
 #endif
     select_region(diag, args.elf);
-    if (!open_disc(args, mod)) {
+    if (!open_disc(args, mods)) {
         return 1;
     }
     apply_run_limits(diag);
@@ -773,6 +779,7 @@ static int launch_standalone(const StandaloneArgs &args, char *program) {
     }
     StandaloneOptions options{};
     options.disc_path = args.disc_path;
+    options.mod = args.mod;
     options.no_dialog = args.no_dialog;
     return standalone_launch(program, boot, options);
 }

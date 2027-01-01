@@ -10,7 +10,7 @@ The game keeps settings, saves, mods and demos in `user/`, inside its data folde
 | --- | --- |
 | Portable | The folder that holds `portable.txt` |
 | Windows | `%LOCALAPPDATA%\DutyFree2000` |
-| Linux | `~/.local/share/TimeSplitters/Recomp` |
+| Linux | `~/.local/share/dutyfree2000` |
 | Android | The app's private storage |
 
 See `code/sys/sys_video.cpp`, `code/sys/sys_file.cpp` and `packaging/android/activity.cpp`.

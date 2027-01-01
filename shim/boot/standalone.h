@@ -16,6 +16,7 @@ struct StandaloneArgs {
     bool error = false;
     bool no_dialog = false;
     std::filesystem::path disc_path;
+    std::string mod;
     std::string error_message;
 };
 
@@ -23,6 +24,7 @@ struct StandaloneArgs {
 struct StandaloneOptions {
     std::filesystem::path explicit_dir;
     std::filesystem::path disc_path;
+    std::string mod;
     bool no_dialog = false;
     std::optional<std::filesystem::path> exe_dir;
     std::optional<std::string> xdg_data_home;

@@ -36,6 +36,20 @@ void command_line_reads_the_standalone_options() {
     CHECK(a.use_standalone && a.error && a.error_message.find("--unknown") != std::string::npos);
     a = parse({"SLUS_200.90"});
     CHECK(!a.use_standalone && !a.error);
+    a = parse({"--mod", "night"});
+    CHECK(a.use_standalone && !a.error && a.mod == "night");
+    a = parse({"--mod", "night", "--no-dialog", "--disc=/a.iso"});
+    CHECK(a.use_standalone && !a.error && a.mod == "night" && a.no_dialog);
+    // With a program the command line boot takes the mod.
+    a = parse({"--mod", "night", "SLUS_200.90"});
+    CHECK(!a.use_standalone && !a.error);
+    for (const auto &words : {std::vector<std::string>{"--mod"},
+                              {"--mod", ""},
+                              {"--mod", "a", "--mod", "b"},
+                              {"--no-dialog", "--mod", "a", "SLUS_200.90"}}) {
+        a = parse(words);
+        CHECK(a.use_standalone && a.error);
+    }
 }
 
 StandaloneOptions search_options() {
@@ -107,6 +121,12 @@ void an_explicit_folder_boots_its_edition() {
     // The edition has no disc image, and the game is told of none.
     CHECK(started.disc.empty() && started.stack == size_t(512) << 20);
     CHECK(!fake_disk().has("/data/packs/eu/disc.bin"));
+    CHECK(started.mod.empty() && fake_disk().has("/data/packs/eu/ui/strings/english.json"));
+    StandaloneOptions options{};
+    options.explicit_dir = "/data";
+    options.mod = "night";
+    CHECK(standalone_launch(program, fake::boot, options) == 42);
+    CHECK(fake::state.boots.back().mod == "night" && fake::state.boots.back().elf == "SLES_500.78");
 }
 
 void an_incomplete_pack_is_passed_over() {

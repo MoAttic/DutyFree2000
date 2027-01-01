@@ -83,13 +83,12 @@ Session::~Session() {
     finish_recording();
 }
 
-void install(const Engine &engine, const std::filesystem::path &user_root,
-             std::optional<ModPack> mod) {
+void install(const Engine &engine, const std::filesystem::path &user_root, ModSet mods) {
     const uint32_t play = number(engine, kPlayCvar);
     const uint32_t record = number(engine, kRecordCvar);
     const auto user_dir = user_root / "demos";
     const std::string stem = std::string_view(game_version()) == "eu" ? "paldemo" : "demo";
-    const auto library = std::make_shared<const DemoLibrary>(stem, user_dir, std::move(mod));
+    const auto library = std::make_shared<const DemoLibrary>(stem, user_dir, std::move(mods));
     const bool plays = play != 0 || !library->found().empty();
     if (!plays && record == 0) {
         return;

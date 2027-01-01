@@ -7,6 +7,7 @@
 #include "level/open_export.h"
 #include "level/open_pack.h"
 #include "qcommon/com_pack.h"
+#include "ui_strings.h"
 #include <array>
 #include <iostream>
 #include <memory>
@@ -68,15 +69,17 @@ Extracted extract(const fs::path &source, const fs::path &stage, const Progress 
     if (!expected.empty() && expected != version) {
         throw std::runtime_error("Disc edition changed. Restart setup with the selected disc.");
     }
-    std::string digest;
+    std::string digest, program;
     for (const auto &known : versions) {
         if (version == known.key) {
             digest = known.digest;
+            program = known.boot;
         }
     }
     dfs::write_pack(
         stage, version, digest, [](const fs::path &dir) { df::host::make_dirs(dir); },
         [](const fs::path &file) { return df::host::create(file); });
+    write_ui_strings(stage, version, program);
     report_build(progress, "textures, models and sounds", 1);
     df::level::DiscMusic music = disc_music(source);
     music.done = [&progress, all = music.tracks.size()](const std::string &track, size_t done) {

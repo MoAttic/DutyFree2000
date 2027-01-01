@@ -44,44 +44,40 @@ static void manifest_checks(const fs::path &root) {
 }
 
 static void layer_checks(const fs::path &root) {
-    const auto pack = root / "layers", user = root / "layers-user";
+    const auto pack = root / "layers";
     put_pack(pack, "eu", "d");
     put(pack / "textures/a.png", "base");
     put(pack / "textures/only-base.png", "base");
-    // Expansions apply by name and mods apply after every expansion.
+    // Expansions apply by name.
     put(pack / "expansions/b-two/textures/a.png", "b-two");
     put(pack / "expansions/a-one/textures/a.png", "a-one");
     put(pack / "expansions/a-one/textures/exp.png", "a-one");
-    put(user / "mods/zed/textures/a.png", "zed");
-    put(user / "mods/alpha/textures/a.png", "alpha");
-    put(user / "mods/alpha/textures/mod-only.png", "alpha");
-    fake_disk().make_folders(user / "mods/not a name");
-    put(user / "mods/not a name/textures/a.png", "bad");
+    fake_disk().make_folders(pack / "expansions/not a name");
+    put(pack / "expansions/not a name/textures/a.png", "bad");
 
-    dfs::PackLayers layers(pack, user);
-    assert((layers.layers() == std::vector<std::string>{"base", "a-one", "b-two", "alpha", "zed"}));
+    dfs::PackLayers layers(pack);
+    assert((layers.layers() == std::vector<std::string>{"base", "a-one", "b-two"}));
     auto text = [&](std::string_view path) {
         auto found = layers.resolve(path);
         return found ? get(*found) : std::string("none");
     };
-    assert(text("textures/a.png") == "zed");
+    assert(text("textures/a.png") == "b-two");
     assert(text("textures/only-base.png") == "base");
     assert(text("textures/exp.png") == "a-one");
-    assert(text("textures/mod-only.png") == "alpha");
     assert(text("textures/missing.png") == "none");
     assert(text("../escape") == "none" && text("/etc/passwd") == "none");
     // A pack path is lowercase, and a link inside a layer never counts as a file.
     assert(text("textures/A.png") == "none");
-    fake_disk().link(user / "mods/zed/textures/only-base.png");
+    fake_disk().link(pack / "expansions/b-two/textures/only-base.png");
     assert(text("textures/only-base.png") == "base");
     // The same tree resolves the same way every time.
-    dfs::PackLayers again(pack, user);
+    dfs::PackLayers again(pack);
     assert(again.layers() == layers.layers());
 }
 
 // No cap: many layers and many files all resolve, and the last layer wins.
 static void many_layers(const fs::path &root) {
-    const auto many = root / "many", many_user = root / "many-user";
+    const auto many = root / "many";
     put_pack(many, "us-2.0", "d");
     constexpr int count = 260;
     for (int i = 0; i < count; ++i) {
@@ -90,10 +86,10 @@ static void many_layers(const fs::path &root) {
                                        : i < 100 ? "0"
                                                  : "") +
                            std::to_string(i);
-        put(many_user / "mods" / name / "defs/shared.json", name);
-        put(many_user / "mods" / name / ("defs/f" + std::to_string(i) + ".json"), name);
+        put(many / "expansions" / name / "defs/shared.json", name);
+        put(many / "expansions" / name / ("defs/f" + std::to_string(i) + ".json"), name);
     }
-    dfs::PackLayers big(many, many_user);
+    dfs::PackLayers big(many);
     assert(big.layers().size() == count + 1);
     auto shared = big.resolve("defs/shared.json");
     assert(shared && get(*shared) == "m259");

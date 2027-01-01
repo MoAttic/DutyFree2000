@@ -10,7 +10,7 @@
 
 namespace dfs {
 /**
- * The demo files a launch adds to the disc: game/demos/ of the selected mod and the demos folder of
+ * The demo files a launch adds to the disc: game/demos/ of the mods in use and the demos folder of
  * the user. A file is named by the edition and a number of two digits, such as demo08.raw. A mod
  * file wins over a user file, and both win over the disc.
  */
@@ -19,7 +19,7 @@ class DemoLibrary {
     /** The last demo number of the disc and the last number a file can name. */
     static constexpr uint32_t kDiscDemos = 7, kLastNumber = 99;
     /** The stem is demo, or paldemo for the European edition. Scans both places once. */
-    DemoLibrary(std::string stem, std::filesystem::path user_dir, std::optional<ModPack> mod);
+    DemoLibrary(std::string stem, std::filesystem::path user_dir, ModSet mods);
     /** The file name of a demo number. */
     std::string file_name(uint32_t number) const;
     /** The sorted numbers that have a mod or user file. */
@@ -37,7 +37,7 @@ class DemoLibrary {
     uint32_t number_of(std::string_view name) const;
     std::string stem_;
     std::filesystem::path user_dir_;
-    std::optional<ModPack> mod_;
+    ModSet mods_;
     std::vector<uint32_t> found_;
 };
 } // namespace dfs

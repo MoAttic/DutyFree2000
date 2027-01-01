@@ -14,6 +14,7 @@
 #include "record_fixture.h"
 #include "setup.h"
 #include "shape_fixture.h"
+#include "ui_strings.h"
 #include "uninstall.h"
 #include <algorithm>
 #include <cstdlib>
@@ -29,6 +30,16 @@ extern "C" {
 
 namespace fs = std::filesystem;
 using df::host::fake_disk;
+
+// The text files need a whole program, which ui_strings_test makes. The setup is held to the call.
+namespace {
+std::string g_text_call;
+} // namespace
+namespace installer {
+void write_ui_strings(const fs::path &folder, std::string_view edition, std::string_view program) {
+    g_text_call = folder.string() + " " + std::string(edition) + " " + std::string(program);
+}
+} // namespace installer
 
 // The linker defines these from the embedded files. Each pair brackets one short text.
 asm(".section .rodata\n"
@@ -211,6 +222,7 @@ void every_disc_format_extracts_an_edition(const std::string &key) {
                   version = installer::extract("/media/" + name, "/stage", {}, key).version;
               }).empty());
         CHECK(version == key);
+        CHECK(g_text_call == "/stage " + key + " " + boot);
         // The disc is read where it is. The edition keeps no copy and the image does not change.
         CHECK(!fake_disk().has("/stage/disc.bin"));
         CHECK(disk_text("/media/" + name) == text_of(bytes));

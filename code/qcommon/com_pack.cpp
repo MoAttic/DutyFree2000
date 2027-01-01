@@ -12,7 +12,7 @@ namespace dfs {
 namespace fs = std::filesystem;
 
 namespace {
-/** Puts every mod folder under a parent on top of the layers, sorted by name. */
+/** Puts every layer folder under a parent on top of the layers, sorted by name. */
 void add_layers(Vfs &files, const fs::path &parent) {
     for (const auto &name : files.mod_folders(parent)) {
         if (!files.add(name, parent / name)) {
@@ -48,7 +48,7 @@ std::optional<PackManifest> read_pack_manifest(const fs::path &root) {
     return manifest;
 }
 
-PackLayers::PackLayers(const fs::path &root, const fs::path &user_root) {
+PackLayers::PackLayers(const fs::path &root) {
     // The player may reach the pack through a link. Below it, MoTech follows none.
     const auto base = sys::real_path(root);
     auto files = std::make_shared<Vfs>();
@@ -56,9 +56,6 @@ PackLayers::PackLayers(const fs::path &root, const fs::path &user_root) {
         throw std::runtime_error("Cannot open the pack folder");
     }
     add_layers(*files, base / "expansions");
-    if (!user_root.empty()) {
-        add_layers(*files, user_root / MOTECH_PACK_MODS_DIR);
-    }
     files_ = std::move(files);
 }
 

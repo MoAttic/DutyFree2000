@@ -2,6 +2,7 @@
 // Mod packs: manifest checking, discovery and loose file lookup over the MoTech pack rules.
 #include "com_mod.h"
 #include "com_fs.h"
+#include "sys/sys_report.h"
 #include <algorithm>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -83,6 +84,41 @@ std::optional<ModPack> ModPack::load(const fs::path &root, std::string_view name
     }
     require_pack_paths(*files, title);
     return ModPack(dir, std::move(title), std::move(files));
+}
+
+ModSet load_mods(const fs::path &root, const std::string &selected) {
+    ModSet mods;
+    if (!selected.empty()) {
+        auto mod = ModPack::load(root, selected);
+        if (!mod) {
+            throw std::invalid_argument("Invalid mod pack " + selected + " in " + root.string() +
+                                        ". Check the directory and mod.json name.");
+        }
+        mods.push_back(std::move(*mod));
+        return mods;
+    }
+    for (const auto &name : Vfs().mod_folders(root)) {
+        std::string why = "Check the directory and mod.json name.";
+        try {
+            if (auto mod = ModPack::load(root, name)) {
+                mods.push_back(std::move(*mod));
+                continue;
+            }
+        } catch (const std::exception &error) {
+            why = error.what();
+        }
+        dfs_write_text(stderr, "boot: mod %s is not used: %s\n", name.c_str(), why.c_str());
+    }
+    return mods;
+}
+
+sys::Asset lookup_mods(const ModSet &mods, std::string_view path) {
+    for (auto mod = mods.rbegin(); mod != mods.rend(); ++mod) {
+        if (sys::Asset file = mod->lookup(path)) {
+            return file;
+        }
+    }
+    return {nullptr, std::fclose};
 }
 
 std::vector<std::string> ModPack::discover(const fs::path &root) {

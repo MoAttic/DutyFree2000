@@ -9,9 +9,9 @@
 //   ui/strings/                 JSON strings
 //   defs/                       JSON registries
 // Every path in a pack is lowercase. Layers resolve in a fixed order: base, then expansions/<name>
-// by name, then user/mods/<name> by name from the user bucket. A later layer overrides an earlier
-// one. Settings, mods and saves live only under <root>/user. A pack folder never holds them. No
-// layer count or path count has a cap.
+// by name. The mods of user/mods/<name> lie above every layer, by name, and com_mod.h loads them. A
+// later layer overrides an earlier one. Settings, mods and saves live only under <root>/user. A
+// pack folder never holds them. No layer count or path count has a cap.
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -69,12 +69,11 @@ void write_pack(const std::filesystem::path &root, std::string_view edition,
 /** Reads pack.json from a pack root. Empty when it is missing, malformed or for another game. */
 std::optional<PackManifest> read_pack_manifest(const std::filesystem::path &root);
 
-/** The ordered layers of a pack: the base, its expansions, then the user's mods. */
+/** The ordered layers of a pack: the base, then its expansions. */
 class PackLayers {
   public:
-    /** Finds the layers. user_root is the user bucket, empty for a pack with no user bucket. */
-    explicit PackLayers(const std::filesystem::path &root,
-                        const std::filesystem::path &user_root = {});
+    /** Finds the layers. */
+    explicit PackLayers(const std::filesystem::path &root);
     /** The layer names from lowest to highest priority. The first is the base. */
     std::vector<std::string> layers() const;
     /** The file from the highest priority layer that holds it, or nothing. */
