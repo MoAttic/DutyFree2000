@@ -7,10 +7,12 @@
 #include "sys/sys_gpu.h"
 #include "sys/sys_presenter.h"
 #include "sys/sys_public.h"
+#include "sys/sys_video_host.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
 #include <cstring>
 extern "C" {
+#include <motech/orientation.h>
 #include <shimmy/runtime.h>
 }
 #include <stdexcept>
@@ -34,6 +36,8 @@ struct FakeSdl {
 FakeSdl g_sdl;
 int g_window_tag = 0, g_context_tag = 0, g_gl_tag = 0;
 dfs::test::FakeGpu g_gpu;
+/** The host the GL device was made with, as MoTech keeps it. */
+MoTechGlHost g_host;
 
 const GLubyte *fake_get_string(GLenum) {
     return reinterpret_cast<const GLubyte *>("fake");
@@ -45,7 +49,8 @@ SDL_Window *window() {
 } // namespace
 
 extern "C" {
-int motech_gpu_gl_create(const MoTechGlHost *, MoTechGpuGl **out, char *, size_t) {
+int motech_gpu_gl_create(const MoTechGlHost *host, MoTechGpuGl **out, char *, size_t) {
+    g_host = *host;
     *out = reinterpret_cast<MoTechGpuGl *>(&g_gl_tag);
     return MOTECH_OK;
 }
@@ -281,6 +286,33 @@ void display_modes_are_applied_and_restored() {
     CHECK(g_sdl.width == 419 && g_sdl.height == 1999);
     CHECK(g_sdl.fullscreen_calls.back() == "windowed");
 }
+
+/** At every turn the GL device names the window on the glass as its output, which MoTech turns
+ *  upright, and a menu show covers the whole of that upright picture. */
+void the_gl_output_is_the_window_at_every_turn() {
+    g_sdl.width = 960;
+    g_sdl.height = 540;
+    for (uint32_t turns = 0; turns < MOTECH_ORIENTATION_TURNS; ++turns) {
+        sys::set_screen_turns(turns);
+        const sys::Size upright = sys::presenter().output();
+        const auto device = sys::make_video_device(window());
+        sys::Presentation placement;
+        placement.turns = turns;
+        placement.backdrop = sys::Backdrop::Alone;
+        g_gpu.clear();
+        device->show({}, upright, placement, nullptr);
+        int32_t width = 0, height = 0;
+        g_host.output_size(g_host.self, &width, &height);
+        CHECK(width == 1920 && height == 1080);
+        int32_t across = 0, down = 0;
+        CHECK(motech_orientation_size(turns, width, height, &across, &down) == MOTECH_OK);
+        CHECK(across == upright.w && down == upright.h);
+        CHECK(g_gpu.shows().size() == 1);
+        const MoTechGpuRect dest = g_gpu.shows().back().show.dest;
+        CHECK(dest.x == 0 && dest.y == 0 && dest.width == across && dest.height == down);
+    }
+    sys::set_screen_turns(0);
+}
 } // namespace
 
 int main() {
@@ -288,6 +320,7 @@ int main() {
     the_display_is_closed_before_the_window();
     the_window_falls_back_to_es_and_hands_the_context_over();
     display_modes_are_applied_and_restored();
+    the_gl_output_is_the_window_at_every_turn();
     // SDL drops the window properties before it unloads GL, which ends the presenter thread.
     g_sdl.cleanup(nullptr, g_sdl.cleanup_value);
     return test_finish();

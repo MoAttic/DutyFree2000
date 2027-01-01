@@ -106,7 +106,8 @@ class GlPresentDevice final : public PresentDevice {
     /** Shows and swaps in an output of the size the frame came with. */
     void show(const GpuDisplay &display, Size output, Presentation placement,
               const OverlayFrame *overlay) override {
-        output_ = output;
+        // The host tells MoTech the window on the glass, and MoTech turns it upright itself.
+        output_ = turned_size(output, placement.turns);
         backdrop_.show(api(), display, output, placement, overlay);
     }
     /** Waits for the GPU, which keeps the driver from queuing swaps ahead of the screen. */

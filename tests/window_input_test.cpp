@@ -13,6 +13,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -81,8 +82,9 @@ void relative_mouse(bool enabled) {
 Display display() {
     return {{1280, 896}, 0, false};
 }
+// The window on the glass, whose sides a quarter turn swaps.
 Size window_size() {
-    return {1280, 896};
+    return turned_size({1280, 896}, screen_turns());
 }
 } // namespace dfs::sys
 
@@ -305,29 +307,39 @@ void a_turned_picture_turns_the_mouse_movement() {
     dfs::sys::set_screen_turns(0);
 }
 
-/** At 180 a click on the glass reaches the row that is drawn under it, so the click for the right
- *  arrow of the tab lies at the mirrored place. */
+/** At every turn a click on the glass reaches the row that is drawn under it: the click for the
+ *  right arrow of the tab lies where the turn put that arrow. */
 void a_turned_picture_turns_the_menu_pointer() {
-    const auto tab_after_click = [](uint32_t turns, int x, int y) {
+    constexpr int kWide = 1280, kHigh = 896, kArrowX = 1090, kArrowY = 120;
+    const auto on_glass = [](uint32_t turns) {
+        const std::pair<int, int> places[] = {{kArrowX, kArrowY},
+                                              {kHigh - kArrowY, kArrowX},
+                                              {kWide - kArrowX, kHigh - kArrowY},
+                                              {kArrowY, kWide - kArrowX}};
+        return places[turns];
+    };
+    const auto tab_after_click = [](uint32_t turns, std::pair<int, int> at) {
         Settings settings;
         OptionsMenu menu(settings);
         dfs::ui::attach(menu, settings);
         dfs::sys::set_screen_turns(turns);
         menu.open(OptionsContext::Pause);
         push(EventType::Focus);
-        motion(x, y);
-        click(1, x, y);
+        motion(at.first, at.second);
+        click(1, at.first, at.second);
         deliver(menu, OptionsContext::Pause);
         const std::string title = menu.title();
         menu.close();
         dfs::sys::set_screen_turns(0);
         return title;
     };
-    const std::string first = tab_after_click(0, 640, 300);
-    const std::string next = tab_after_click(0, 1090, 120);
+    const std::string first = tab_after_click(0, {640, 300});
+    const std::string next = tab_after_click(0, on_glass(0));
     CHECK(next != first);
-    CHECK(tab_after_click(2, 1280 - 1090, 896 - 120) == next);
-    CHECK(tab_after_click(2, 1090, 120) == first);
+    for (uint32_t turns = 1; turns < 4; ++turns) {
+        CHECK(tab_after_click(turns, on_glass(turns)) == next);
+        CHECK(tab_after_click(turns, on_glass(0)) == first);
+    }
 }
 
 // A press and its release reach the host within one field, well under 16 ms.
