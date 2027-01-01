@@ -295,9 +295,6 @@ MoTechExtractTheme game_theme() {
 }
 
 MoTechExtractProgress to_progress(const installer::Report &report) {
-    if (report.activity == installer::Activity::Writing) {
-        return {MOTECH_EXTRACT_WRITING, report.file.c_str(), 0, 0, report.rate, report.fraction};
-    }
     return {MOTECH_EXTRACT_UNPACKING, report.file.c_str(), report.done, report.total, 0,
             report.fraction};
 }

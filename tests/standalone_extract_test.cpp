@@ -135,9 +135,25 @@ void a_failed_or_cancelled_extraction_keeps_the_installed_edition() {
     fake::state.closes_window = true;
     CHECK(launch(opts) == 0);
     CHECK(fake::state.errors.size() == 1);
-    CHECK(fake_disk().has(kEdition / "disc.bin"));
+    CHECK(fake_disk().has(kEdition / "pack.json"));
     CHECK(!fake_disk().has(kRoot / "packs/eu.stage"));
     CHECK(fake::state.boots.empty());
+}
+
+/** A new extraction keeps every disc image: the one that an older release put into the edition and
+ *  those of the player. */
+void a_new_extraction_keeps_every_disc_image() {
+    fake::reset();
+    fake::put_edition(kEdition, "SLES_500.78");
+    fake_disk().put(kEdition / "disc.bin", "old copy");
+    fake_disk().put(kEdition / "mine.iso", "of the player");
+    fake_disk().put("/media/named.iso", "disc");
+    auto opts = options();
+    opts.disc_path = "/media/named.iso";
+    CHECK(launch(opts) == 41);
+    CHECK(fake_disk().text(kEdition / "disc.bin") == "old copy");
+    CHECK(fake_disk().text(kEdition / "mine.iso") == "of the player");
+    CHECK(fake_disk().text("/media/named.iso") == "disc");
 }
 
 void an_interrupted_swap_is_recovered() {
@@ -180,12 +196,12 @@ void a_screen_closed_at_the_fonts_extracts_nothing_and_at_the_end_keeps_the_edit
     opts.disc_path = "/media/named.iso";
     fake::state.closes_at_fonts = true;
     CHECK(launch(opts) == 0);
-    CHECK(fake::state.extracted.empty() && !fake_disk().has(kEdition / "disc.bin"));
+    CHECK(fake::state.extracted.empty() && !fake_disk().has(kEdition / "pack.json"));
 
     fake::state.closes_at_fonts = false;
     fake::state.closes_at_end = true;
     CHECK(launch(opts) == 0);
-    CHECK(fake_disk().has(kEdition / "disc.bin") && !fake_disk().has(kRoot / "packs/eu.stage"));
+    CHECK(fake_disk().has(kEdition / "pack.json") && !fake_disk().has(kRoot / "packs/eu.stage"));
     CHECK(fake::state.boots.empty());
 }
 
@@ -307,6 +323,7 @@ int main() {
     the_player_picks_until_a_disc_is_supported();
     without_a_window_the_player_is_told_where_to_put_the_disc();
     a_failed_or_cancelled_extraction_keeps_the_installed_edition();
+    a_new_extraction_keeps_every_disc_image();
     an_interrupted_swap_is_recovered();
     a_file_in_the_place_of_the_edition_is_refused();
     an_installed_edition_boots_with_no_disc_and_no_prompt();

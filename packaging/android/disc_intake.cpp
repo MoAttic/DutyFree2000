@@ -63,9 +63,7 @@ bool begin_screen(const fs::path &, const std::string &, const Failure *lost) {
 bool show_progress(const installer::Report &report) {
     const int percent = static_cast<int>(report.fraction * 100);
     if (percent >= running->next_percent) {
-        const char *verb =
-            report.activity == installer::Activity::Writing ? "Writing " : "Unpacking ";
-        running->phone.say(verb + report.file + " " + std::to_string(percent) + "%");
+        running->phone.say("Unpacking " + report.file + " " + std::to_string(percent) + "%");
         running->next_percent = percent - percent % kProgressStep + kProgressStep;
     }
     return true;

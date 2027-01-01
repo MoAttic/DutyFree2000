@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Headless boot of the recompiled program. See qcommon for launch syntax.
+#include "boot/disc_files.h"
 #include "boot/game_bodies.h"
 #include "boot/game_cast.h"
 #include "boot/game_demo.h"
@@ -45,6 +46,7 @@ extern "C" {
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 #ifndef __ANDROID__
 extern "C" {
@@ -530,17 +532,36 @@ static void select_region(const dfs::sys::Diagnostics &diag, const std::string &
     cd_set_region(region.c_str());
 }
 
-/** Opens the disc image. False when the disc will not open. */
+/** Finds a file of the disc for the guest. */
+static GameDiscPlace search_disc(const std::string &path) {
+    const auto file = dfs::find_disc_file(path);
+    if (!file) {
+        throw std::runtime_error("The disc has no " + path);
+    }
+    return {file->start, file->size};
+}
+
+/** Opens the edition beside the program, which needs no disc, or the disc image that a run without
+ *  an edition names. False when the disc will not open or is one too many. */
 static bool open_disc(const dfs::Launch &args, const std::optional<dfs::ModPack> &mod) {
-    if (args.disc.empty()) {
+    const auto folder = std::filesystem::absolute(args.elf).parent_path();
+    auto volume = dfs::edition_volume(folder);
+    if (!volume && args.disc.empty()) {
         return true;
     }
-    const auto folder = std::filesystem::absolute(args.elf).parent_path();
-    if (!cd_open(args.disc.c_str(), dfs::host_file_lookup(folder, mod),
-                 dfs::open_pack_build(folder, mod))) {
+    if (volume && !args.disc.empty()) {
+        dfs_write_text(stderr, "%s has an installed edition, which takes no disc. Leave out %s\n",
+                       folder.string().c_str(), args.disc.c_str());
+        return false;
+    }
+    auto files = dfs::host_file_lookup(folder, mod);
+    if (volume) {
+        cd_mount(std::move(*volume), std::move(files), dfs::open_pack_build(folder, mod));
+    } else if (!cd_open(args.disc.c_str(), std::move(files))) {
         dfs_write_text(stderr, "cannot open the disc %s\n", args.disc.c_str());
         return false;
     }
+    game_set_disc_search(search_disc);
     return true;
 }
 

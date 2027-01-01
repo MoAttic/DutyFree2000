@@ -222,6 +222,7 @@ struct Call {
     std::optional<std::span<const uint8_t>> hostFile(uint32_t name);
     void fileSize();
     void fileLoadTo();
+    void sceeCdSearchFile();
     void browseCast(bool forward);
     void fxSelectCharLeft();
     void fxSelectCharRight();

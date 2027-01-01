@@ -104,7 +104,9 @@ void an_explicit_folder_boots_its_edition() {
         return;
     const auto &started = fake::state.boots[0];
     CHECK(started.folder == "/data/packs/eu" && started.elf == "SLES_500.78");
-    CHECK(started.disc == "disc.bin" && started.stack == size_t(512) << 20);
+    // The edition has no disc image, and the game is told of none.
+    CHECK(started.disc.empty() && started.stack == size_t(512) << 20);
+    CHECK(!fake_disk().has("/data/packs/eu/disc.bin"));
 }
 
 void an_incomplete_pack_is_passed_over() {
@@ -156,6 +158,7 @@ void older_open_files_are_converted_once() {
     fake::reset();
     const fs::path edition = "/data/packs/eu";
     fake::put_edition(edition, "SLES_500.78");
+    fake_disk().put(edition / "disc.bin", "disc"); // An older release kept the disc.
     fake_disk().put(edition / "defs/disc.json",
                     R"({"MISC.PAK": [{"disc": "a.qpm", "file": "textures/misc/a.png"}]})");
     for (const char *pack : {"ANIM", "BG", "FRONTEND", "MISC", "OB"}) {
@@ -191,6 +194,7 @@ void an_edition_with_open_packs_is_converted_without_a_disc() {
     for (const auto &[schema, copies] : releases) {
         fake::reset();
         fake::put_edition(edition, "SLES_500.78");
+        fake_disk().put(edition / "disc.bin", "disc");
         fake_disk().put(edition / "defs/disc.json",
                         R"({"schema": )" + std::to_string(schema) +
                             R"(, "packs": {"MISC.PAK": [], "BG.PAK": [], "OB.PAK": [],
@@ -222,6 +226,20 @@ void an_edition_with_open_packs_is_converted_without_a_disc() {
     }
 }
 
+/** The last release that kept the disc has every file open, so its disc is not read and stays. */
+void a_disc_that_an_edition_still_has_stays_and_is_not_needed() {
+    const fs::path disc = "/data/packs/eu/disc.bin";
+    fake::reset();
+    fake::put_edition("/data/packs/eu", "SLES_500.78");
+    fake_disk().put(disc, "disc");
+    char program[] = "timesplitters";
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 41);
+    CHECK(fake_disk().text(disc) == "disc" && fake::state.boots[0].disc.empty());
+    fake_disk().files.erase(disc);
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 42);
+    CHECK(fake::state.converted.empty() && fake::state.extracted.empty());
+}
+
 void a_ready_system_folder_boots_without_its_edition_being_written() {
     fake::reset();
     fake::put_edition("/sys-share/timesplitters/packs/us-2.0", "SLUS_200.90");
@@ -237,7 +255,7 @@ void a_ready_system_folder_boots_without_its_edition_being_written() {
 
 void no_data_exits_3_and_tells_where_to_put_the_disc() {
     fake::reset();
-    fake_disk().put("/data/SLES_500.78", "program"); // No disc.bin beside it.
+    fake_disk().put("/data/SLES_500.78", "program"); // No pack.json beside it.
     char program[] = "timesplitters";
     CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 3);
     CHECK(fake::state.boots.empty());
@@ -275,6 +293,7 @@ int main() {
     a_pack_from_before_the_cursors_writes_them_once();
     older_open_files_are_converted_once();
     an_edition_with_open_packs_is_converted_without_a_disc();
+    a_disc_that_an_edition_still_has_stays_and_is_not_needed();
     a_ready_system_folder_boots_without_its_edition_being_written();
     no_data_exits_3_and_tells_where_to_put_the_disc();
     the_display_follows_the_environment();

@@ -154,15 +154,10 @@ void the_font_swap_moves_and_resizes_nothing() {
 
 void every_report_writes_a_plain_line_under_the_bar() {
     MoTechExtractScreen screen = screen_with_the_disc();
-    const installer::Report unpacking{
-        installer::Activity::Unpacking, "PAK/MISC.PAK", 1, 3, 0, 0.5f};
-    MoTechExtractProgress progress = dfs::intake::to_progress(unpacking);
+    const installer::Report unpacking{"PAK/MISC.PAK", 1, 3, 0.5f};
+    const MoTechExtractProgress progress = dfs::intake::to_progress(unpacking);
     CHECK(motech_extract_screen_progress(&screen, &progress) == MOTECH_OK);
     CHECK(shows(frame_of(screen), "Unpacking PAK/MISC.PAK  (1 / 3)"));
-    const installer::Report writing{installer::Activity::Writing, "disc.bin", 0, 0, 24.6, 0.6f};
-    progress = dfs::intake::to_progress(writing);
-    CHECK(motech_extract_screen_progress(&screen, &progress) == MOTECH_OK);
-    CHECK(shows(frame_of(screen), "Writing disc.bin  24.6 MB/s"));
 }
 
 void the_built_in_picture_is_black_with_a_white_bar_and_the_wordmark_top_right() {

@@ -66,20 +66,14 @@ void start_video() {
     }
 }
 
-/** Reads the font and the sweep sound from a disc image, which stays unexpanded. */
+/** Reads the font and the sweep sound from a disc image. */
 DiscAssets load_assets(const fs::path &path, const std::string &edition) {
-    chd::Image image(path);
-    std::optional<installer::Disc> disc;
-    if (image.prepare()) {
-        disc.emplace(image);
-    } else {
-        disc.emplace(path);
-    }
-    const auto contents = disc->identify();
+    installer::DiscImage image(path);
+    const auto contents = image.disc.identify();
     const df::Elf elf({contents.elf.begin(), contents.elf.end()});
-    const auto reader = [&disc](installer::Entry pack) -> df::p4ck::Reader {
-        return [&disc, pack](size_t offset, size_t size) {
-            const std::string bytes = disc->range(pack, offset, size);
+    const auto reader = [&image](installer::Entry pack) -> df::p4ck::Reader {
+        return [&image, pack](size_t offset, size_t size) {
+            const std::string bytes = image.disc.range(pack, offset, size);
             return std::vector<uint8_t>(bytes.begin(), bytes.end());
         };
     };

@@ -193,7 +193,6 @@ std::string disk_text(const fs::path &path) {
 
 void every_disc_format_extracts_an_edition(const std::string &key) {
     const std::string boot = boot_of(key);
-    const auto iso = text_of(make_disc_image(boot, key, 0));
     std::vector<std::pair<std::string, std::vector<uint8_t>>> discs{
         {"game.iso", make_disc_image(boot, key, 0)},
         {"mode1.bin", make_disc_image(boot, key, 1)},
@@ -212,9 +211,12 @@ void every_disc_format_extracts_an_edition(const std::string &key) {
                   version = installer::extract("/media/" + name, "/stage", {}, key).version;
               }).empty());
         CHECK(version == key);
-        // An expanded disc is the plain ISO. A raw BIN is kept as it is.
-        const bool raw_bin = name.ends_with(".bin");
-        CHECK(disk_text("/stage/disc.bin") == (raw_bin ? text_of(bytes) : iso));
+        // The disc is read where it is. The edition keeps no copy and the image does not change.
+        CHECK(!fake_disk().has("/stage/disc.bin"));
+        CHECK(disk_text("/media/" + name) == text_of(bytes));
+        const auto music = installer::disc_music("/media/" + name);
+        CHECK(music.tracks == std::vector<std::string>{"1001.MSC"});
+        CHECK(music.read("1001.MSC") == music_track());
         CHECK(disk_text("/stage/" + boot) == key);
         CHECK(!fake_disk().has("/stage/PAK/asset-MISC.PAK"));
         CHECK(disk_text("/stage/defs/disc.json").find("textures/zzz.qpm") != std::string::npos);
@@ -241,23 +243,16 @@ void extraction_reports_its_progress_and_checks_the_edition() {
         [&](const installer::Report &report) {
             rising = rising && report.fraction >= last && report.fraction <= 1;
             last = report.fraction;
-            counted = counted && (report.activity == installer::Activity::Writing
-                                      ? report.total == 0 && report.rate >= 0
-                                      : report.done <= report.total && report.total > 0);
+            counted = counted && report.done <= report.total && report.total > 0;
             files.push_back(report.file);
         },
         "eu");
     CHECK(rising && counted && made.version == "eu" && made.bytes > 0);
-    CHECK(std::count(files.begin(), files.end(), "disc.bin") > 0);
     CHECK(std::count(files.begin(), files.end(), "PAK/MISC.PAK") > 0);
     CHECK(std::count(files.begin(), files.end(), "MUSIC/1001.MSC") == 1);
     const std::string file = disk_text("/stage/audio/music/1001.ogg");
     const std::vector<uint8_t> ogg(file.begin(), file.end());
     CHECK(df::level::music_match(music_track(), ogg) > 3);
-    // The image of the edition gives the track again, as an older edition needs it.
-    const auto music = installer::disc_music("/stage/disc.bin");
-    CHECK(music.tracks == std::vector<std::string>{"1001.MSC"});
-    CHECK(music.read("1001.MSC") == music_track());
     CHECK(std::count(files.begin(), files.end(), "mouse cursors") == 1);
     CHECK(refusal([&] {
               installer::extract(disc, "/stage", {}, "us-2.0");
@@ -286,18 +281,17 @@ void the_open_packs_of_the_disc_stay_as_open_files_alone() {
                           {"OB.PAK", pack_with("ob/box/box.raw", dfs::test::object_file())},
                           {"SFX.PAK", pack_with("sfx/a.vag", sound_file())}};
     CHECK(extract(packs).empty());
-    for (const char *file :
-         {"defs/disc.json", "levels/level3/level3.glb", "models/box/box.glb", "audio/sfx/a.wav",
-          "models/anim/a.glb", "models/front/a.glb", "disc.bin"}) {
+    for (const char *file : {"defs/disc.json", "levels/level3/level3.glb", "models/box/box.glb",
+                             "audio/sfx/a.wav", "models/anim/a.glb", "models/front/a.glb"}) {
         CHECK(fake_disk().has(fs::path("/stage") / file));
     }
     CHECK(fake_disk().has("/media/game.iso"));
     for (const auto &pack : df::level::kOpenPacks) {
         CHECK(!fake_disk().has("/stage/PAK/asset-" + std::string(pack.name)));
     }
-    // The image of the edition still gives the packs, to which the check of a disc holds them.
+    // The image of the player still gives the packs, to which the check of a disc holds them.
     fake_disk().make_folder("/raw");
-    installer::extract_packs("/stage/disc.bin", "/raw");
+    installer::extract_packs("/media/game.iso", "/raw");
     for (const auto &[name, bytes] : packs) {
         CHECK(disk_text("/raw/PAK/asset-" + name) == text_of(bytes));
     }
@@ -337,10 +331,8 @@ void bad_discs_are_refused_and_leave_nothing() {
 }
 
 void a_disk_without_room_is_refused_before_anything_is_written() {
-    constexpr uint64_t pack = uint64_t{1356} * 1024 * 1024;
-    // A raw image of 22 sectors keeps 304 bytes of each beside its data.
-    for (const auto &[mode, required] :
-         {std::pair<int, uint64_t>{0, pack}, std::pair<int, uint64_t>{2, pack + 22 * 304}}) {
+    constexpr uint64_t required = uint64_t{759} * 1024 * 1024;
+    for (const int mode : {0, 2}) {
         fake_disk().clear();
         fake_disk().put("/media/game.bin", text_of(make_disc_image("SLES_500.78", "eu", mode)));
         make_stage();

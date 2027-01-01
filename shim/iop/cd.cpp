@@ -15,6 +15,7 @@ extern "C" {
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -84,13 +85,13 @@ static uint32_t sectors_of(uint32_t bytes) {
     return std::max<uint32_t>(1, bytes / kSectorBytes + (bytes % kSectorBytes != 0 ? 1 : 0));
 }
 
-static bool find_in_image(const std::string &path, uint32_t *size, uint32_t *lsn, uint8_t *date8);
-
-/** Loose files have stable sector addresses for the life of a mount. They lie beyond the image, but
- * a built file that fits takes the place of the one on the disc. */
+/** Loose files have stable sector addresses for the life of a mount. They lie beyond the disc, but
+ * a built file that fits has the place that it had on it. */
 struct LooseDisc {
     CdLookup files;
+    /** Builds the files of an edition that has no disc. Empty for an image and for a folder. */
     CdBuild build;
+    std::map<std::string, CdPlace, std::less<>> places;
     std::filesystem::path base;
     std::map<uint32_t, LooseExtent> extents;
     std::map<std::string, uint32_t> addresses;
@@ -145,17 +146,16 @@ struct LooseDisc {
         return lsn - extent.first < extent.second.sectors ? &extent : nullptr;
     }
 
-    /** Gives a built file the sectors of the one it replaces, since the guest keeps their number
-     * and a recorded guest then finds the file again. One that outgrew them goes behind the image.
+    /** Gives a built file the sectors that it had on the disc, since the guest keeps their number
+     * and a recorded guest then finds the file again. One that outgrew them goes behind the disc.
      */
     std::map<std::string, uint32_t>::iterator add_built(const std::string &path,
                                                         std::vector<uint8_t> bytes) {
         const auto size = static_cast<uint32_t>(bytes.size());
         const uint32_t sectors = sectors_of(size);
-        uint32_t room = 0, start = 0;
-        if (!find_in_image(path, &room, &start, nullptr) || sectors_of(room) < sectors) {
-            start = reserve(sectors);
-        }
+        const auto place = places.find(path);
+        const bool fits = place != places.end() && sectors <= place->second.sectors;
+        const uint32_t start = fits ? place->second.start : reserve(sectors);
         extents.emplace(start, LooseExtent{path, size, sectors, false, std::move(bytes)});
         return addresses.emplace(path, start).first;
     }
@@ -262,7 +262,7 @@ static bool open_image(const char *path) {
         return false;
     }
     probe_raw_image();
-    if (loose.files || loose.build) {
+    if (loose.files) {
         // Every later read seeks first, so the place the stream is left at does not matter.
         const auto bytes = fseeko64(g_disc, 0, SEEK_END) ? -1 : ftello64(g_disc);
         if (bytes < 0 || static_cast<uint64_t>(bytes) / g_sector >= UINT32_MAX - 1) {
@@ -273,8 +273,8 @@ static bool open_image(const char *path) {
     return true;
 }
 
-bool cd_open(const char *path, CdLookup files, CdBuild build) {
-    const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
+/** Forgets the last disc and every sector address of it. */
+static void close_disc() {
     if (g_disc) {
         if (std::fclose(g_disc) != 0) {
             std::perror("cd: cannot close the last disc image");
@@ -282,10 +282,28 @@ bool cd_open(const char *path, CdLookup files, CdBuild build) {
     }
     g_disc = nullptr;
     loose = {};
-    loose.files = std::move(files);
-    loose.build = std::move(build);
     g_sector = kSectorBytes;
     g_user = 0;
+}
+
+/** Tells whether an image, a folder or an installed edition is open. */
+static bool disc_open() {
+    return g_disc || loose.build || !loose.base.empty();
+}
+
+void cd_mount(CdVolume volume, CdLookup files, CdBuild build) {
+    const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
+    close_disc();
+    loose.files = std::move(files);
+    loose.build = std::move(build);
+    loose.places = std::move(volume.places);
+    loose.next = volume.sectors + 1;
+}
+
+bool cd_open(const char *path, CdLookup files) {
+    const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
+    close_disc();
+    loose.files = std::move(files);
     if (dfs::sys::is_folder(path)) {
         loose.base = path;
     } else if (!open_image(path)) {
@@ -323,17 +341,22 @@ static uint32_t read_image_run(uint32_t lsn, uint32_t n, uint8_t *dst) {
 /** Reads n sectors from lsn into dst, with zeros past the end, and returns the file count. */
 uint32_t cd_read_sectors(uint32_t lsn, uint32_t n, uint8_t *dst) {
     const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
-    if (!g_disc && loose.base.empty()) {
+    if (!disc_open()) {
         shim_missing("cd read with no disc open");
     }
     if (const auto *extent = loose.holding(lsn)) {
         return loose.read(extent->first, extent->second, lsn, n, dst);
     }
-    if (!g_disc) {
-        std::memset(dst, 0, size_t(n) * kSectorBytes);
+    if (!n) {
         return 0;
     }
-    if (!n) {
+    if (loose.build) {
+        // Zeros would leave the guest to search for a file for ever.
+        shim_missing("cd read of sector " + std::to_string(lsn) +
+                     ", which no open file of the edition has");
+    }
+    if (!g_disc) {
+        std::memset(dst, 0, size_t(n) * kSectorBytes);
         return 0;
     }
     // One seek and one read for the whole run. A raw image reads its frames into a scratch buffer
@@ -524,15 +547,14 @@ static bool find_loose(const std::string &p, uint32_t *size, uint32_t *lsn, uint
 /** Searches a path like "DIR/NAME.EXT;1" on the disc and fills size and lsn, or returns false. */
 bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date8) {
     const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
-    const bool no_source = !g_disc && loose.base.empty();
-    if (!path || no_source) {
+    if (!path || !disc_open()) {
         return false;
     }
     std::string p = normalize_disc_path(path);
     if (!dfs::sys::valid_asset_path(p) || p.find(';') != p.npos) {
         return false;
     }
-    if (loose.files || loose.build || !loose.base.empty()) {
+    if (loose.files || !g_disc) {
         bool stop = false;
         if (find_loose(p, size, lsn, date8, stop)) {
             return true;

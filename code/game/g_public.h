@@ -161,6 +161,15 @@ void game_look_replay(uint32_t record);
 using GameFileSource = std::function<std::optional<std::span<const uint8_t>>(std::string_view)>;
 /** Installs the files of the host, or takes them away with an empty source. */
 void game_set_file_source(GameFileSource source);
+/** Where a file of the disc starts and how many bytes it has. */
+struct GameDiscPlace {
+    uint32_t sector = 0, size = 0;
+};
+/** Finds a file by its path on the disc, such as \\PAK\\MISC.PAK;1. It throws for one that is not
+ *  there, since the guest would ask again for ever. */
+using GameDiscSearch = std::function<GameDiscPlace(const std::string &)>;
+/** Installs the search of the disc, or takes it away with an empty one. */
+void game_set_disc_search(GameDiscSearch search);
 /** The rows of the character table that no character of the disc has, in all three editions. */
 inline constexpr std::array<uint32_t, 13> kGameBlankRows = {25, 39, 59, 65, 66, 67, 68,
                                                             73, 74, 75, 76, 77, 78};

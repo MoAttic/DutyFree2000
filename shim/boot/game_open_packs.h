@@ -10,6 +10,11 @@
 
 namespace dfs {
 
+/** The disc that the edition in a folder comes from, with the places of its packs. Nothing for a
+ *  program that runs without a pack. Throws std::runtime_error for an edition that no release
+ *  knows. */
+std::optional<CdVolume> edition_volume(const std::filesystem::path &folder);
+
 /**
  * Builds the open packs of the edition in a folder for the disc server. An open file comes from the
  * mod in use when that has it, and else from the layers of the pack. Nothing for a program that

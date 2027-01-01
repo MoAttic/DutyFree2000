@@ -234,8 +234,8 @@ int boot_folder(char *program, int (*boot)(const dfs::Launch &),
     if (!df::host::change_dir(start.folder)) {
         return 1;
     }
-    std::string elf = start.boot, names = "-", disc = "disc.bin";
-    char *args[] = {program, elf.data(), names.data(), disc.data()};
+    std::string elf = start.boot;
+    char *args[] = {program, elf.data()};
     return dfs::run(int(std::size(args)), args, kStackBytes, boot);
 }
 

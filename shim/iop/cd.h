@@ -5,19 +5,32 @@
 #include "sys/sys_asset.h"
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 /** Opens the file of the host that stands for one of the disc, by its disc path: one of a mod, or a
  *  music track of the pack. Null leaves the path to the disc. A std::system_error says that there
  * is no such file, and the one of the disc is not taken either. */
 using CdLookup = std::function<dfs::sys::Asset(std::string_view)>;
-/** Builds a file of the disc by its path from the open files of the pack. Nothing for a file that
- * the disc itself gives. */
+/** Builds a file of the disc by its path from the open files of the pack. Nothing for a path that
+ * is none of them. */
 using CdBuild = std::function<std::optional<std::vector<uint8_t>>(std::string_view)>;
-/** Opens the disc image or folder at a path. A file of the host wins over a built one, and that
- * over the one of the disc. */
-bool cd_open(const char *path, CdLookup files = {}, CdBuild build = {});
+/** The sectors of a file on the disc. */
+struct CdPlace {
+    uint32_t start = 0, sectors = 0;
+};
+/** What the disc of an installed edition looked like. The edition keeps no image of it. */
+struct CdVolume {
+    uint32_t sectors = 0; /**< Of the whole disc. */
+    std::map<std::string, CdPlace, std::less<>> places;
+};
+/** Opens the disc image or folder at a path. A file of the host wins over the one of the disc. */
+bool cd_open(const char *path, CdLookup files = {});
+/** Opens an edition that has no disc. A file of the host wins over a built one. A built file has
+ * the sectors of its place, and one that is too large for it lies behind the disc. */
+void cd_mount(CdVolume volume, CdLookup files, CdBuild build);
 /**
  * Serves a call of a CD, file I/O or STREAM server and returns true. Any other server gives false.
  * A call of those servers that is not listed stops the run through shim_missing.

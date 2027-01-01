@@ -5,6 +5,7 @@
 #include "level/pack_file.h"
 #include "qcommon/com_pack.h"
 #include "sys/sys_public.h"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <stdexcept>
@@ -21,6 +22,36 @@ namespace {
 constexpr std::string_view kPackFolder = "PAK/";
 /** The folder of the music on the disc, in lower case. */
 constexpr std::string_view kMusicFolder = "music/";
+
+/** The sectors of one disc: where each pack starts, in the order of kOpenPacks, where the last of
+ *  them ends and how many there are. */
+struct DiscLayout {
+    std::string_view edition;
+    std::array<uint32_t, df::level::kOpenPacks.size()> starts;
+    uint32_t end, sectors;
+};
+
+/** The three discs, from versions/<edition>/disc.tsv of the decompilation. The guest keeps the
+ *  sectors of the packs, so a state that was saved with a disc stays good. */
+constexpr std::array<DiscLayout, 3> kLayouts = {
+    {{"us-2.0", {235673, 248040, 238994, 270074, 260011, 282307}, 291137, 305911},
+     {"us-1.1", {235640, 248007, 238961, 270041, 259978, 281967}, 290797, 305571},
+     {"eu", {235726, 260326, 251280, 239047, 272297, 282360}, 291190, 305964}}};
+
+/** The places of the packs of a disc. They lie side by side, so each ends where the next starts. */
+CdVolume volume_of(const DiscLayout &layout) {
+    CdVolume volume{layout.sectors, {}};
+    for (size_t i = 0; i < layout.starts.size(); ++i) {
+        const uint32_t start = layout.starts[i];
+        uint32_t end = layout.end;
+        for (const uint32_t other : layout.starts) {
+            end = other > start ? std::min(end, other) : end;
+        }
+        volume.places.emplace(std::string(kPackFolder) + std::string(df::level::kOpenPacks[i].name),
+                              CdPlace{start, end - start});
+    }
+    return volume;
+}
 
 /** The bytes of an open asset. */
 std::vector<uint8_t> asset_bytes(std::FILE *file) {
@@ -87,6 +118,18 @@ sys::Asset open_song(const PackLayers &pack, const std::optional<ModPack> &mod,
     return file;
 }
 } // namespace
+
+std::optional<CdVolume> edition_volume(const std::filesystem::path &folder) {
+    const auto manifest = read_pack_manifest(folder);
+    if (!manifest) {
+        return std::nullopt;
+    }
+    const auto layout = std::ranges::find(kLayouts, manifest->edition, &DiscLayout::edition);
+    if (layout == kLayouts.end()) {
+        throw std::runtime_error("pack.json names the unknown edition " + manifest->edition);
+    }
+    return volume_of(*layout);
+}
 
 CdBuild open_pack_build(const std::filesystem::path &folder, std::optional<ModPack> mod) {
     if (!read_pack_manifest(folder)) {

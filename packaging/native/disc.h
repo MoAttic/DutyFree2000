@@ -103,11 +103,6 @@ class Disc {
 
     explicit Disc(chd::Image &image) : compressed(&image), sectors(image.sector_count()) {}
 
-    /** The bytes a raw image holds beside the 2048 data bytes of each sector. */
-    uint64_t raw_overhead() const {
-        return sectors * (stride - 2048);
-    }
-
     struct Contents {
         const Version &version;
         std::string elf;
@@ -184,6 +179,23 @@ class Disc {
         metadata->flush();
         return v.key;
     }
+};
+
+/** A disc image of the player, an ISO, a raw BIN or a CHD. It is read as it is and never
+ *  written. */
+class DiscImage {
+    chd::Image image;
+    bool packed;
+
+  public:
+    Disc disc;
+
+    explicit DiscImage(const fs::path &path)
+        : image(path), packed(image.prepare()), disc(packed ? Disc(image) : Disc(path)) {}
+
+    // The disc reads through the image beside it.
+    DiscImage(const DiscImage &) = delete;
+    DiscImage &operator=(const DiscImage &) = delete;
 };
 
 } // namespace installer

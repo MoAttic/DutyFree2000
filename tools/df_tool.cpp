@@ -237,12 +237,12 @@ int cmd_open_check(const std::vector<std::string> &args) {
     const auto manifest = dfs::read_pack_manifest(root);
     const std::string region(manifest ? dfs::pack_region(manifest->edition) : "");
     std::cout << "region " << (region.empty() ? "unknown" : region) << "\n";
-    // An edition keeps no copy of the packs that the game builds, so the image gives them again.
+    // An edition keeps no copy of the disc, so the image of the player gives the packs again.
     const fs::path disc = root / "disc_packs";
     fs::create_directory(disc);
-    installer::extract_packs(root / "disc.bin", disc);
+    installer::extract_packs(args[0], disc);
     const df::level::OpenReport report =
-        df::level::check_open_files(root, disc, installer::disc_music(root / "disc.bin"));
+        df::level::check_open_files(root, disc, installer::disc_music(args[0]));
     print_names("no open form: ", report.closed);
     print_names("refused: ", report.refused);
     print_names("different: ", report.differing);

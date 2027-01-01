@@ -17,8 +17,8 @@ inline constexpr std::string_view image_extensions[] = {
     ".z64", ".n64", ".v64", ".nes", ".sfc", ".smc", ".gb",  ".gbc", ".gba", ".nds",  ".gen"};
 
 /**
- * Tells whether a .bin file is one the setup made from the disc: the copy of the disc in an edition
- * folder or a lighting cache of its levels.
+ * Tells whether a .bin file is one the setup made from the disc: the copy of the disc that an
+ * earlier release put in an edition folder, or a lighting cache of its levels.
  */
 inline bool made_by_setup(const fs::path &relative) {
     auto part = relative.begin();

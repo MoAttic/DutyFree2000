@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The packs of the disc that the game gets from the open files of an edition and of a mod, from
 // made up sounds, models, levels and animations on a fake disk.
+#include "boot/disc_files.h"
 #include "boot/game_open_packs.h"
 #include "dfs_check.h"
 #include "fakes/fake_disk.h"
@@ -210,9 +211,49 @@ void a_broken_or_missing_file_is_named() {
     CHECK(refusal(dfs::open_pack_build(kFolder, {})).find("audio/sfx/a.wav") != std::string::npos);
 }
 
+/** The guest finds each pack where the disc of its edition had it, and reads it from there. */
+void an_edition_is_mounted_without_a_disc() {
+    put_edition();
+    struct Place {
+        const char *edition, *pack;
+        uint32_t start, sectors;
+    };
+    for (const Place &at :
+         {Place{"us-2.0", "PAK/MISC.PAK", 270074, 12233},
+          Place{"us-2.0", "PAK/SFX.PAK", 282307, 8830},
+          Place{"us-1.1", "PAK/MISC.PAK", 270041, 11926},
+          Place{"us-1.1", "PAK/ANIM.PAK", 235640, 3321}, Place{"eu", "PAK/MISC.PAK", 239047, 12233},
+          Place{"eu", "PAK/FRONTEND.PAK", 251280, 9046}, Place{"eu", "PAK/OB.PAK", 272297, 10063},
+          Place{"eu", "PAK/BG.PAK", 260326, 11971}}) {
+        dfs::test::put_pack(kFolder, at.edition, "digest");
+        const auto volume = dfs::edition_volume(kFolder);
+        CHECK(volume && volume->places.size() == 6);
+        CHECK(volume && volume->places.at(at.pack).start == at.start &&
+              volume->places.at(at.pack).sectors == at.sectors);
+    }
+    cd_mount(*dfs::edition_volume(kFolder), dfs::host_file_lookup(kFolder, {}),
+             dfs::open_pack_build(kFolder, {}));
+    const auto pack = dfs::find_disc_file("\\PAK\\SFX.PAK;1");
+    CHECK(pack && pack->start == 282360);
+    if (pack) {
+        const Bytes bytes = dfs::read_disc_range(*pack, 0, pack->size);
+        CHECK(file_of(bytes, "sfx/b.vag") == df::level::write_vag(sound_of(200)));
+    }
+    CHECK(!dfs::find_disc_file("\\SYSTEM.CNF;1"));
+    dfs::test::put_pack(kFolder, "jp", "digest");
+    std::string why;
+    try {
+        (void)dfs::edition_volume(kFolder);
+    } catch (const std::runtime_error &e) {
+        why = e.what();
+    }
+    CHECK(why.find("jp") != std::string::npos);
+}
+
 void a_program_without_a_pack_builds_nothing() {
     fake_disk().clear();
     fake_disk().put("/tool/program", "elf");
+    CHECK(!dfs::edition_volume("/tool"));
     CHECK(!dfs::open_pack_build("/tool", {}));
     CHECK(!dfs::host_file_lookup("/tool", {}));
 }
@@ -291,6 +332,7 @@ int main() {
     the_records_come_from_the_open_files_of_every_layer();
     the_animations_and_the_menu_come_from_the_open_files_of_every_layer();
     a_broken_or_missing_file_is_named();
+    an_edition_is_mounted_without_a_disc();
     a_program_without_a_pack_builds_nothing();
     the_music_comes_from_the_open_files_alone();
     the_region_comes_from_the_edition_of_the_pack();

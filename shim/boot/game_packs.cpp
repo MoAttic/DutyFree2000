@@ -28,7 +28,8 @@ using dfs::intake::Status;
 /** The id and the name of the essential pack. */
 constexpr const char *kGameEntry = "timesplitters";
 constexpr const char *kGameTitle = "TimeSplitters";
-/** The disc image of an edition. */
+/** The disc image that an edition of pack schema 1 to 5 kept. Only the conversion of one reads it,
+ * and it stays where it is. */
 constexpr const char *kImage = "disc.bin";
 /** The keys of the list of open files that name the pack schema and the files of each disc pack. */
 constexpr const char *kSchemaKey = "schema", *kPacksKey = "packs";
@@ -128,7 +129,7 @@ Files expected_files(const fs::path &folder, const installer::Version &version) 
     Files files;
     const auto add = [&files](const std::string &path) { files.emplace(pack_path(path), path); };
     for (const char *path :
-         {kImage, version.boot, "version.json", pack_manifest_name, df::level::kDiscListFile}) {
+         {version.boot, "version.json", pack_manifest_name, df::level::kDiscListFile}) {
         add(path);
     }
     for (const auto &path : df::level::cursor_files()) {
@@ -152,9 +153,6 @@ Files expected_files(const fs::path &folder, const installer::Version &version) 
 /** Tells whether the content of a file that is there is what an edition needs. */
 bool sound_content(const fs::path &folder, const installer::Version &version,
                    const std::string &path) {
-    if (path == kImage) {
-        return df::host::size(folder / path) > 0;
-    }
     if (path == version.boot) {
         return df::host::size(folder / path) == version.size;
     }
@@ -188,6 +186,7 @@ const installer::Version *installed_in(const fs::path &folder) {
     if (const auto manifest = read_pack_manifest(folder)) {
         return version_of(manifest->edition);
     }
+    // An edition from before pack.json has the disc image.
     if (!df::host::is_file(folder / kImage)) {
         return nullptr;
     }

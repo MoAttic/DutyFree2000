@@ -269,27 +269,40 @@ int main() {
               tail[4 * 2048 - 1] == 0);
     }
 
-    // A file built from the open files takes the sectors of the one on the disc.
+    // An installed edition has no image. A built file has the sectors that it had on the disc.
     {
         std::vector<uint8_t> built(3000, 0xB1), seen(3 * 2048);
-        CHECK(cd_open(disc.c_str(), {}, [&built](std::string_view path) {
-            return path == "PAK/MISC.PAK" ? std::optional(built) : std::nullopt;
-        }));
+        int builds = 0;
+        const auto mount = [&] {
+            cd_mount({30, {{"PAK/MISC.PAK", {20, 2}}}}, {}, [&](std::string_view path) {
+                builds += path == "PAK/MISC.PAK" ? 1 : 0;
+                return path == "PAK/MISC.PAK" ? std::optional(built) : std::nullopt;
+            });
+        };
+        mount();
         CHECK(cd_find_file("\\PAK\\MISC.PAK;1", &sz, &lsn, nullptr) && sz == 3000 && lsn == 20);
+        CHECK(cd_find_file("PAK/MISC.PAK", &sz, &lsn, nullptr) && lsn == 20 && builds == 1);
         CHECK(cd_read_sectors(20, 2, seen.data()) == 2);
         CHECK(seen[0] == 0xB1 && seen[2999] == 0xB1 && seen[3000] == 0 && seen[4095] == 0);
-        // The sectors around it are those of the image, and so is every other file.
-        CHECK(cd_read_sectors(22, 1, seen.data()) == 1 && seen[0] == 23);
-        CHECK(cd_read_sectors(19, 1, seen.data()) == 1 && seen[0] == 20);
-        CHECK(cd_find_file("SYSTEM.CNF", &sz, &lsn, nullptr) && sz == 5 && lsn == 22);
-        // One that needs more sectors goes behind the image.
+        // Nothing else is there, and a read of it is named. Zeros would let the guest wait for
+        // ever.
+        CHECK(!cd_find_file("SYSTEM.CNF", &sz, &lsn, nullptr));
+        CHECK(cd_read_sectors(16, 0, seen.data()) == 0);
+        std::string why;
+        try {
+            cd_read_sectors(16, 1, seen.data());
+        } catch (const Missing &e) {
+            why = e.what();
+        }
+        CHECK(why.find("sector 16") != std::string::npos);
+        // One that needs more sectors goes behind the disc.
         built.resize(5000, 0xB1);
-        CHECK(cd_open(disc.c_str(), {}, [&built](std::string_view path) {
-            return path == "PAK/MISC.PAK" ? std::optional(built) : std::nullopt;
-        }));
-        CHECK(cd_find_file("PAK/MISC.PAK", &sz, &lsn, nullptr) && sz == 5000 && lsn >= 30);
+        mount();
+        CHECK(cd_find_file("PAK/MISC.PAK", &sz, &lsn, nullptr) && sz == 5000 && lsn == 31);
         CHECK(cd_read_sectors(lsn + 2, 1, seen.data()) == 1 && seen[903] == 0xB1 && seen[904] == 0);
-        CHECK(cd_read_sectors(20, 1, seen.data()) == 1 && seen[0] == 21);
+        // An image that is opened next has none of it.
+        CHECK(cd_open(disc.c_str()) && cd_read_sectors(20, 1, seen.data()) == 1 && seen[0] == 21);
+        CHECK(cd_find_file("PAK/MISC.PAK", &sz, &lsn, nullptr) && sz == 4096 && lsn == 20);
     }
 
     // Nothing wrote to the disk: the image is still the only file.

@@ -102,7 +102,6 @@ inline void put_list(const std::filesystem::path &folder) {
 inline void put_edition(const std::filesystem::path &folder, const std::string &boot) {
     auto &disk = df::host::fake_disk();
     const bool europe = boot == "SLES_500.78";
-    disk.put(folder / "disc.bin", "disc");
     disk.put(folder / boot, europe ? "eu" : "us-elf");
     disk.put(folder / "pack.json", europe ? "eu" : "us-2.0");
     disk.put(folder / "version.json", "{}");
@@ -127,10 +126,8 @@ namespace dfs {
 int run(int argc, char **argv, size_t stack_bytes, int (*boot)(const Launch &)) {
     fake::state.boots.push_back({df::host::fake_disk().working, {}, {}, stack_bytes});
     Launch args;
-    if (argc == 4) {
-        args.elf = argv[1];
-        args.disc = argv[3];
-    }
+    args.elf = argv[1];
+    args.disc = argc > 3 ? argv[3] : "";
     return boot(args);
 }
 std::optional<PackManifest> read_pack_manifest(const std::filesystem::path &root) {
@@ -205,7 +202,7 @@ Extracted extract(const std::filesystem::path &source, const std::filesystem::pa
                   const Progress &progress, const std::string &expected) {
     fake::state.extracted = {source.string(), stage.string(), expected};
     if (progress)
-        progress({Activity::Unpacking, "PAK/MISC.PAK", 1, 2, 0, 0.5f});
+        progress({"PAK/MISC.PAK", 1, 2, 0.5f});
     if (!fake::state.extract_error.empty())
         throw std::runtime_error(fake::state.extract_error);
     fake::put_edition(stage, expected == "eu" ? "SLES_500.78" : "SLUS_200.90");

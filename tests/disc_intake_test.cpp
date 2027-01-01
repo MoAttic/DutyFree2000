@@ -83,7 +83,7 @@ void a_picked_disc_is_extracted_and_its_copy_stays() {
     CHECK(result.status == dfs::intake::Status::Extracted && result.folder == kEdition);
     CHECK((fake.destinations == std::vector<std::string>{"media/disc.bin"}));
     CHECK(fake.waits == 1);
-    CHECK(fake_disk().has(kEdition / "disc.bin") && fake_disk().text(kCopy) == "disc");
+    CHECK(fake_disk().has(kEdition / "pack.json") && fake_disk().text(kCopy) == "disc");
     CHECK(fake.heard("Select your TimeSplitters disc image"));
     // One message for each quarter of the way.
     CHECK(fake.heard("Unpacking PAK/MISC.PAK 10%") && fake.heard("Unpacking PAK/MISC.PAK 30%"));
@@ -114,7 +114,7 @@ void a_cancelled_pick_leaves_nothing() {
     FakePhone fake;
     CHECK(take_in(fake).status ==
           dfs::intake::Status::Cancelled);
-    CHECK(!fake_disk().has(kCopy) && !fake_disk().has(kEdition / "disc.bin"));
+    CHECK(!fake_disk().has(kCopy) && !fake_disk().has(kEdition / "pack.json"));
 }
 
 void an_earlier_pick_is_waited_for() {
@@ -201,10 +201,10 @@ std::string validate_disc(const fs::path &path) {
 Extracted extract(const fs::path &, const fs::path &stage, const Progress &progress,
                   const std::string &expected) {
     for (float part : {0.1f, 0.2f, 0.3f})
-        progress({Activity::Unpacking, "PAK/MISC.PAK", 1, 2, 0, part});
+        progress({"PAK/MISC.PAK", 1, 2, part});
     if (!g_extract_error.empty())
         throw std::runtime_error(g_extract_error);
-    fake_disk().put(stage / "disc.bin", "extracted");
+    fake_disk().put(stage / "pack.json", "extracted");
     return {expected, 1, 1};
 }
 } // namespace installer

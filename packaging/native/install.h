@@ -13,18 +13,10 @@ struct DiscMusic;
 namespace installer {
 namespace fs = std::filesystem;
 
-/** What the extraction is doing. */
-enum class Activity { Unpacking, Writing };
-
-/**
- * One report of a running extraction. Unpacking names what it unpacks and how far of how much it
- * is, Writing names the file and its rate in MB a second and has no count.
- */
+/** One report of a running extraction: what it unpacks and how far of how much it is. */
 struct Report {
-    Activity activity = Activity::Unpacking;
     std::string file;
     uint32_t done = 0, total = 0;
-    double rate = 0;
     /** The part of the whole extraction that is done, 0 to 1. */
     float fraction = 0;
 };
@@ -39,12 +31,14 @@ struct Extracted {
     uint64_t bytes = 0;
 };
 
+/** Makes an edition in the stage from a disc image of the player, which is only read. The edition
+ *  keeps no copy of it. */
 Extracted extract(const fs::path &source, const fs::path &stage, const Progress &progress,
                   const std::string &expected);
-/** Writes the packs of an ISO or a raw BIN into a folder as the disc has them. */
+/** Writes the packs of a disc image into a folder as the disc has them. */
 void extract_packs(const fs::path &image, const fs::path &folder);
-/** The music tracks of an ISO or a raw BIN, which is read while they are. Throws
- *  std::runtime_error when the image is no disc of an edition. */
+/** The music tracks of a disc image, which is read while they are. Throws std::runtime_error when
+ *  the image is no disc of an edition. */
 df::level::DiscMusic disc_music(const fs::path &image);
 std::string validate_disc(const fs::path &path);
 void install_runtime(const fs::path &root);

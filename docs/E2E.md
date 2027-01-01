@@ -64,6 +64,15 @@ These need your own disc, so no test runs them. The unit tests use made up track
 - A level plays its music without a seam where the track starts again.
 - An edited `audio/music/1027.ogg` plays in the main menu, and so does `audio/music/1027.ogg` of the selected mod. Any rate will do, with two channels.
 - The first start after an update turns the music of an older install into Ogg files without the disc. Files that the player edited stay.
+
+## Playing without the disc
+
+These need your own disc, so no test runs them. The unit tests use a made up disc and guest.
+
+- Setting up from a disc writes no `disc.bin`, and the disc image stays as it was. The game then starts with the image moved away.
+- The front end, a story level and an arcade match load. The log names no sector that the edition lacks.
+- An edited open file of each pack shows in the game, such as a texture, a model, a level and a sound.
+- An install of an older release still starts, and its `disc.bin` stays where it is.
 - The music of a level starts within a second of the level, on a phone too.
 
 ## Light scenes of the levels

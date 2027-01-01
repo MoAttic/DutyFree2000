@@ -516,4 +516,5 @@ fxSelectCharRight	front/front_mpg.c	0x00238388	0x00236D18	0x002386C8	promoted
 botsetInit	front/front_mpg.c	0x00234478	0x00232F80	0x002347B8	promoted
 drawChar	front/front_mpg.c	0x002369A0	0x002353A0	0x00236CE0	promoted
 fileGetMem	file/file.c	0x0021A288	0x00219778	0x0021A280	promoted
+sceeCdSearchFile	util/sceecd.c	0x002B3670	0x002AFD00	0x002B39D8	promoted
 soundTick	sound/sound.c	0x00204EC0	0x00204C60	0x00204EC0	promoted

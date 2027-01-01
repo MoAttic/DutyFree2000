@@ -6,18 +6,19 @@
 #include "native_table.h"
 #include <algorithm>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
-/** The two functions in each edition. */
+/** The three functions in each edition. */
 struct Edition {
     const char *name;
-    uint32_t size, load;
+    uint32_t size, load, search;
 };
-constexpr Edition kEditions[] = {{"us-2.0", 0x0021a338, 0x0021a488},
-                                 {"us-1.1", 0x00219828, 0x00219978},
-                                 {"eu", 0x0021a330, 0x0021a480}};
+constexpr Edition kEditions[] = {{"us-2.0", 0x0021a338, 0x0021a488, 0x002b3670},
+                                 {"us-1.1", 0x00219828, 0x00219978, 0x002afd00},
+                                 {"eu", 0x0021a330, 0x0021a480, 0x002b39d8}};
 constexpr uint32_t kName = 0x1000, kTarget = 0x2000, kRoom = 64, kFromDisc = 77;
 constexpr int kAnswer = 2, kFirst = 4;
 
@@ -80,6 +81,35 @@ void serves_by_name(const Edition &at) {
     name_file("host0:ob/a.raw");
     CHECK(call(at.size, kName) == kFromDisc);
 }
+
+/** The guest gets the place of a pack from the host, and never walks the directory of a disc. */
+void finds_by_path(const Edition &at) {
+    CHECK(game_register_native_promotions(at.name));
+    game_set_body_runner(guest_body);
+    game_set_disc_search([](const std::string &path) -> GameDiscPlace {
+        if (path != "\\PAK\\MISC.PAK;1") {
+            throw std::runtime_error("no " + path);
+        }
+        return {270074, 25051500};
+    });
+    g_disc_reads = 0;
+    name_file("\\PAK\\MISC.PAK;1");
+    CHECK(call(at.search, kTarget, kName) == 1);
+    uint32_t place[2];
+    std::memcpy(place, g_memory.data() + kTarget, sizeof place);
+    CHECK(place[0] == 270074 && place[1] == 25051500);
+    // A file that is not there ends the run, since the guest would ask for ever.
+    name_file("\\PAK\\NONE.PAK;1");
+    std::string why;
+    try {
+        call(at.search, kTarget, kName);
+    } catch (const std::runtime_error &e) {
+        why = e.what();
+    }
+    CHECK(why == "no \\PAK\\NONE.PAK;1" && g_disc_reads == 0);
+    game_set_disc_search({});
+    CHECK(call(at.search, kTarget, kName) == kFromDisc);
+}
 } // namespace
 
 int main() {
@@ -87,6 +117,7 @@ int main() {
     dfs::sys::fake_diagnostics().native_promote = true;
     for (const Edition &edition : kEditions) {
         serves_by_name(edition);
+        finds_by_path(edition);
     }
     return test_finish();
 }
