@@ -378,8 +378,10 @@ std::string apply_display(const Session &s, const TsOptions &next, const TsOptio
 
 /** Checks and applies the display options of a change, saving the window so it can be undone. */
 std::string host_apply_display(Session &s, const TsOptions &next, const TsOptions &previous) {
-    if (next.display_mode != previous.display_mode || next.resolution != previous.resolution ||
-        next.sync != previous.sync || next.orientation != previous.orientation) {
+    const bool resized =
+        next.display_mode != previous.display_mode || next.resolution != previous.resolution;
+    const bool redrawn = next.sync != previous.sync || next.orientation != previous.orientation;
+    if (resized || redrawn) {
         sys::save_display();
         s.display_changed = true;
     }
@@ -664,7 +666,7 @@ void restore_options(const TsOptions &previous) {
     if (!headless()) {
         host_restore_display(s);
         if (const auto error = apply_orientation(previous); !error.empty()) {
-            dfs_write_text(stderr, "%s\n", error.c_str());
+            dfs_write_text(stderr, "Screen Orientation was not restored: %s\n", error.c_str());
         }
     }
     if (s.host.slots) {

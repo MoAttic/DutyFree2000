@@ -54,9 +54,9 @@ static constexpr const char *kAutoText = "Auto";
 /** The Screen Orientation of a device that has saved none. */
 static int default_orientation() {
 #ifdef __ANDROID__
-    return motech_orientation_default(MOTECH_ORIENTATION_ANDROID);
+    return static_cast<int>(motech_orientation_default(MOTECH_ORIENTATION_ANDROID));
 #else
-    return motech_orientation_default(MOTECH_ORIENTATION_PC);
+    return static_cast<int>(motech_orientation_default(MOTECH_ORIENTATION_PC));
 #endif
 }
 
@@ -188,10 +188,10 @@ static const std::vector<OptionsField> &video_fields() {
          kFrameLimitUnlimited,
          0,
          {}},
+        SLIDER(Display, brightness, "Brightness", 100, 0, 100, 5),
         {Page::Display, MOTECH_ORIENTATION_CVAR, MOTECH_ORIENTATION_ROW_LABEL,
          &TsOptions::orientation, default_orientation(), 0, MOTECH_ORIENTATION_COUNT - 1, 1,
          orientation_labels()},
-        SLIDER(Display, brightness, "Brightness", 100, 0, 100, 5),
         CHOICE(Graphics, filter, "Texture filter", 2, "Three Point", "Bilinear", "Nearest"),
         CHOICE(Graphics, msaa, "MSAA", 0, "Off", "2x", "4x", "8x"),
         RANGE(Graphics, fov, "Field of view", 0, 0, 110, 5),
