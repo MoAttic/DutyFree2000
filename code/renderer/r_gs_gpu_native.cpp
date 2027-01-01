@@ -356,9 +356,9 @@ MoTechGpuPlacement placement_of(const MeshDraw &draw, const float *view_projecti
     multiply(draw.model, view_projection, m);
     MoTechGpuPlacement out{};
     out.mesh = mesh;
-    for (int row = 0; row < kDim; ++row) {
-        const float *from = m + row * kDim;
-        float *to = out.to_clip + row * kDim;
+    for (size_t cell = 0; cell < kMatrixCells; cell += kDim) {
+        const float *from = m + cell;
+        float *to = out.to_clip + cell;
         const float w = from[kLast];
         to[0] = frame.map.ax * from[0] + frame.map.bx * w;
         to[1] = frame.map.ay * from[1] + frame.map.by * w;

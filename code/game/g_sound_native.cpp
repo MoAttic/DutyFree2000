@@ -43,7 +43,7 @@ MoTechSpatialPlacement place(const MoTechSpatialListener *listeners, size_t coun
     const MoTechSpatialScene scene{.listeners = listeners, .count = count, .hooks = nullptr};
     MoTechSpatialPlacement placed{};
     if (const int status = motech_spatial_place(&scene, &emitter, &placed); status != MOTECH_OK) {
-        std::fprintf(stderr, "sound: MoTech cannot place a sound, status %d\n", status);
+        (void)std::fprintf(stderr, "sound: MoTech cannot place a sound, status %d\n", status);
         std::abort();
     }
     return placed;

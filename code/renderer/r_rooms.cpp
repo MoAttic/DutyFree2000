@@ -232,7 +232,8 @@ void add_baked(const BakedTriangle &triangle, BakedCorners &corners) {
         // Every row holds small triangles that point up and, one fewer, those between them.
         for (uint32_t small = 0; small < 2 * (kCuts - row) - 1; ++small) {
             const float inset = small % 2 == 0 ? kThird : 2.0f * kThird;
-            const float b = (static_cast<float>(small / 2) + inset) / kSides;
+            const uint32_t column = small / 2;
+            const float b = (static_cast<float>(column) + inset) / kSides;
             const float c = (static_cast<float>(row) + inset) / kSides;
             add_place(triangle, {1.0f - b - c, b, c}, area, corners);
         }
