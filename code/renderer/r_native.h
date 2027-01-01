@@ -47,7 +47,9 @@ struct MaterialDef {
     /** A second texture that multiplies the color, read at u2 and v2. kNoTexture for none. It is
      *  sampled linearly and clamped. */
     TextureHandle lightmap = kNoTexture;
-    /** Drops the texels of no alpha in an opaque draw, as a fence or a grate has them. */
+    /** Drops the texels of no alpha in an opaque draw, as a fence or a grate has them. An added
+     * draw then adds its whole color wherever a texel has any alpha, as light on such a surface
+     * does. */
     bool cutout = false;
     /** Compares every field. */
     bool operator==(const MaterialDef &) const = default;
@@ -137,10 +139,15 @@ struct MeshDraw {
     float model[sys::kMatrixFloats] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float view_projection[sys::kMatrixFloats] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     Cull cull = Cull::Back;
-    /** The colors of this draw, one for each vertex of the mesh, in place of the mesh's own. Empty
-     *  keeps those. They live as long as the draw, so a color that changes every frame registers no
-     *  mesh. */
-    std::vector<Rgb> colors;
+    /** What the color and the alpha of every vertex of this draw are multiplied by. A color that
+     *  changes every frame is this one color, so the vertices of the mesh stay as registered. */
+    std::array<float, sys::kColorChannels> tint{1, 1, 1, 1};
+    /** The range of the indices of the mesh that this draws, a whole number of triangles. An
+     *  index_count of 0 draws the whole mesh, and first_index is 0 then. */
+    uint32_t first_index = 0, index_count = 0;
+    /** The mesh stays on the device, is uploaded once and is placed by a matrix and the tint. The
+     *  device culls no face, so cull MUST be Cull::None then. */
+    bool resident = false;
     /** Stores the depth the guest would, so native and guest geometry hide each other. Empty stores
      *  the depth of the clip space. */
     std::optional<GuestDepth> guest_depth{};
@@ -177,12 +184,19 @@ struct NativeDraw {
 uint64_t submit_quads(std::span<const Quad> quads, MaterialHandle material, float ref_width,
                       float ref_height);
 /** Records a mesh draw with the same id counter as submit_quads, so the two interleave and
- *  release_draws_before frees both. Returns 0 for an unregistered mesh or material, or colors that
- *  are not one for each vertex. */
+ *  release_draws_before frees both. Returns 0 for an unregistered mesh or material, or a range that
+ *  is not whole triangles of the indices of the mesh. */
 uint64_t submit_mesh(const MeshDraw &draw);
 /** Records mesh draws that one id stands for. Returns 0 for none, or when submit_mesh would refuse
  *  one of them, and records nothing then. */
 uint64_t submit_meshes(std::vector<MeshDraw> draws);
+/** The bit of a draw name, which no draw id has. */
+inline constexpr uint64_t kDrawNameBit = uint64_t{1} << 63;
+/** Gives a kept draw a name that its caller works out from the game alone, so the name may be
+ *  written where every machine of a match must hold the same, which an id of this process may not.
+ *  The name MUST have kDrawNameBit set. A later draw of the name takes its place. share_draw and
+ *  draw take the name as they take an id. Returns the name, or 0 for the id 0. */
+uint64_t name_draw(uint64_t name, uint64_t id);
 /** Records a mark with the same id counter. Empty says that what follows stands still. */
 uint64_t submit_mark(const std::optional<WorldMark> &world);
 /** Looks up a kept draw by id, null for a released or unknown id. */

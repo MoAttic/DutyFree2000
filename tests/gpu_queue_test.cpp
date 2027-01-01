@@ -268,6 +268,15 @@ void calls_follow_the_pipeline() {
     other.depth_write = 1;
     const MoTechGpuDraw run[] = {{p, 0, 3}, {p, 3, 3}, {other, 6, 3}, {p, 9, 3}, {p, 15, 3}};
     CHECK(sys::gpu_call_count(run) == 4);
+    // A draw of a static mesh is a call of its own, though its range follows that of the one
+    // before.
+    const MoTechGpuPlacement at{}, beside{};
+    MoTechGpuPipeline placed = p, moved = p;
+    placed.placement = &at;
+    moved.placement = &beside;
+    CHECK(!sys::gpu_same_pipeline(placed, p) && !sys::gpu_same_pipeline(placed, moved));
+    const MoTechGpuDraw meshes[] = {{p, 0, 3}, {placed, 3, 3}, {placed, 6, 3}, {moved, 9, 3}};
+    CHECK(sys::gpu_call_count(meshes) == 4);
 }
 
 /** Text keeps a sharp edge at every size: more ink than edge, on a picture of any size. */

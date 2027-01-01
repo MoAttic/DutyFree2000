@@ -11,11 +11,13 @@ extern "C" {
 }
 
 namespace dfs::test {
-/** One draw of a recorded pass with the vertices it indexes. */
+/** One draw of a recorded pass with the vertices it indexes. Those of a static mesh are where its
+ *  placement puts them. The placement itself is gone. */
 struct RecordedDraw {
     uint32_t target = MOTECH_GPU_NO_NAME;
     MoTechGpuPipeline pipeline{};
     std::vector<MoTechGpuVertex> vertices;
+    bool placed = false;
 };
 
 /** One command with copies of what it borrowed. The pointers inside `as` are gone. */
@@ -121,6 +123,30 @@ class FakeGpu {
         ++gpu.replays_;
         return MOTECH_OK;
     }
+    /** Copies a draw. A static mesh that is not there throws. */
+    RecordedDraw recorded(uint32_t target, const MoTechGpuDraw &d, const MoTechGpuList &list) {
+        RecordedDraw out{target, d.pipeline, {}, d.pipeline.placement != nullptr};
+        if (!out.placed) {
+            const MoTechGpuVertex *first = list.vertices + d.first_vertex;
+            out.vertices.assign(first, first + d.vertex_count);
+            return out;
+        }
+        const MoTechGpuPlacement &at = *d.pipeline.placement;
+        const std::vector<MoTechGpuVertex> &corners = meshes_.at(at.mesh);
+        for (uint32_t i = 0; i < d.vertex_count; ++i) {
+            const MoTechGpuVertex &from = corners.at(d.first_vertex + i);
+            const auto row = [&at, &from](size_t r) {
+                const float *m = at.to_clip + r;
+                return m[0] * from.x + m[4] * from.y + m[8] * from.z + m[12] * from.w;
+            };
+            MoTechGpuVertex v = from;
+            v.x = row(0), v.y = row(1), v.z = row(2), v.w = row(3);
+            v.r *= at.color[0], v.g *= at.color[1], v.b *= at.color[2], v.a *= at.color[3];
+            out.vertices.push_back(v);
+        }
+        out.pipeline.placement = nullptr;
+        return out;
+    }
     /** Records one command, refusing an object past the size limit. */
     int keep(const MoTechGpuCommand &c, const MoTechGpuList &list) {
         RecordedCommand kept;
@@ -142,11 +168,17 @@ class FakeGpu {
             kept.pixels.assign(c.as.upload.pixels, c.as.upload.pixels + c.as.upload.pixel_count);
         } else if (c.kind == MOTECH_GPU_PASS) {
             for (size_t i = 0; i < c.as.pass.draw_count; ++i) {
-                const MoTechGpuDraw &d = c.as.pass.draws[i];
-                const MoTechGpuVertex *first = list.vertices + d.first_vertex;
-                kept.draws.push_back(
-                    {c.as.pass.color, d.pipeline, {first, first + d.vertex_count}});
+                kept.draws.push_back(recorded(c.as.pass.color, c.as.pass.draws[i], list));
             }
+        } else if (c.kind == MOTECH_GPU_CREATE_MESH) {
+            const MoTechGpuMeshCommand &m = c.as.mesh;
+            std::vector<MoTechGpuVertex> &corners = meshes_[m.mesh];
+            corners.clear();
+            for (uint32_t i = 0; i < m.index_count; ++i) {
+                corners.push_back(m.vertices[m.indices[i]]);
+            }
+        } else if (c.kind == MOTECH_GPU_DESTROY_MESH) {
+            meshes_.erase(c.as.mesh.mesh);
         } else if (c.kind == MOTECH_GPU_READBACK) {
             for (size_t i = 0; i < c.as.readback.pixel_count; ++i) {
                 c.as.readback.pixels[i] = answer_.empty() ? 0 : answer_[i % answer_.size()];
@@ -188,6 +220,7 @@ class FakeGpu {
     std::vector<RecordedCommand> commands_;
     std::vector<RecordedShow> shows_;
     std::map<uint32_t, MoTechGpuRect> sizes_;
+    std::map<uint32_t, std::vector<MoTechGpuVertex>> meshes_; /**< In the order of the indices. */
     size_t replays_ = 0;
 };
 } // namespace dfs::test

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/** The seam between the Lighting option and a renderer. Authentic is the PS2 vertex lighting of the
- *  GS path and needs nothing here. Baked and Dynamic read the light scene of the level: the
- *  light painted on its vertices, its albedo textures, its lightmap, the lights that stay live and
- * the shadows they cast. r_rooms.h draws the rooms of a level in world space in place of the guest,
- * through the room hooks of g_public.h. */
+/** The seam between the Lighting option and a renderer. Authentic is the PS2 vertex lighting, which
+ *  reads the light painted on the vertices and the albedo textures of a level where it has them.
+ *  Baked and Dynamic read the light scene of the level: that, its lightmap, the lights that stay
+ *  live and the shadows they cast. r_rooms.h draws the rooms of a level in world space in place of
+ *  the guest, through the room hooks of g_public.h. */
 #pragma once
 #include "level/level_scene.h"
 #include "level/level_texture.h"
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -75,6 +76,9 @@ std::optional<MoTechVec3> sample_lightmap(const LightLevel &level, uint32_t room
 struct RoomScale {
     uint32_t room;
     MoTechVec3 scale;
+    /** What the game multiplies the painted colors of the room by, above the least light that it
+     *  leaves them: red, green, blue and alpha. All 1 is a room that it does not tint. */
+    std::array<float, 4> painted{1, 1, 1, 1};
 };
 
 /** What changes from frame to frame. */

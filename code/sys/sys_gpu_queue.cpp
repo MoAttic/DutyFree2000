@@ -123,9 +123,11 @@ void note_targets(std::map<uint32_t, Target> &targets, const GpuList &list) {
     }
 }
 
-/** True when a draw shares the GL call that ends at a vertex with a pipeline. */
-bool joins(const MoTechGpuPipeline &call, uint32_t end, const MoTechGpuDraw &next) {
-    return next.first_vertex == end && gpu_same_pipeline(call, next.pipeline);
+/** True when a draw shares the GL call that ends at a vertex, begun by a draw. A draw of a static
+ *  mesh is a call of its own. */
+bool joins(const MoTechGpuDraw &call, uint32_t end, const MoTechGpuDraw &next) {
+    const bool listed = !call.pipeline.placement && !next.pipeline.placement;
+    return listed && next.first_vertex == end && gpu_same_pipeline(call.pipeline, next.pipeline);
 }
 
 /** Adds the passes of a replayed list to the totals, with the calls the GL backend makes. */
@@ -137,13 +139,14 @@ void count_list(GpuQueue &q, const GpuList &list) {
         }
         const std::span<const MoTechGpuDraw> draws(c.as.pass.draws, c.as.pass.draw_count);
         uint64_t vertices = 0, changes = 0;
-        const MoTechGpuPipeline *call = nullptr;
+        const MoTechGpuDraw *call = nullptr;
         uint32_t end = 0;
         for (const MoTechGpuDraw &draw : draws) {
             vertices += draw.vertex_count;
             if (!call || !joins(*call, end, draw)) {
                 changes += uint64_t(!last || !gpu_same_pipeline(*last, draw.pipeline));
-                call = last = &draw.pipeline;
+                call = &draw;
+                last = &draw.pipeline;
             }
             end = draw.first_vertex + draw.vertex_count;
         }
@@ -246,6 +249,30 @@ void GpuList::clear() {
     texels_.clear();
     give_back(pixels_, spare_pixels_);
     give_back(draws_, spare_draws_);
+    give_back(placements_, spare_placements_);
+    mesh_vertices_.clear();
+    mesh_indices_.clear();
+}
+
+/** Records a new static mesh. */
+void GpuList::create_mesh(uint32_t name, std::span<const MoTechGpuVertex> vertices,
+                          std::span<const uint32_t> indices) {
+    const auto &points = mesh_vertices_.emplace_back(vertices.begin(), vertices.end());
+    const auto &corners = mesh_indices_.emplace_back(indices.begin(), indices.end());
+    MoTechGpuMeshCommand mesh{};
+    mesh.mesh = name;
+    mesh.vertices = points.data();
+    mesh.vertex_count = uint32_t(points.size());
+    mesh.indices = corners.data();
+    mesh.index_count = uint32_t(corners.size());
+    add(MOTECH_GPU_CREATE_MESH).as.mesh = mesh;
+}
+
+/** Records the end of a static mesh. */
+void GpuList::destroy_mesh(uint32_t name) {
+    MoTechGpuMeshCommand mesh{};
+    mesh.mesh = name;
+    add(MOTECH_GPU_DESTROY_MESH).as.mesh = mesh;
 }
 
 /** Records a new target. */
@@ -308,6 +335,14 @@ void GpuList::copy_target(uint32_t target, uint32_t texture, Rect rect) {
 void GpuList::pass(MoTechGpuPassCommand pass, std::span<const MoTechGpuDraw> draws) {
     std::vector<MoTechGpuDraw> &kept = draws_.emplace_back(reuse(spare_draws_));
     kept.assign(draws.begin(), draws.end());
+    std::vector<MoTechGpuPlacement> &placed = placements_.emplace_back(reuse(spare_placements_));
+    placed.clear();
+    placed.reserve(kept.size()); // so no later one moves those that draws point at
+    for (MoTechGpuDraw &draw : kept) {
+        if (draw.pipeline.placement) {
+            draw.pipeline.placement = &placed.emplace_back(*draw.pipeline.placement);
+        }
+    }
     pass.draws = kept.data();
     pass.draw_count = kept.size();
     add(MOTECH_GPU_PASS).as.pass = pass;
@@ -583,7 +618,7 @@ bool gpu_same_pipeline(const MoTechGpuPipeline &a, const MoTechGpuPipeline &b) {
     const bool same_light = !a.lightmapped || gpu_same_sampler(a.lightmap, b.lightmap);
     const bool light = a.lightmapped == b.lightmapped && same_light;
     const bool texture = a.textured == b.textured && same_texels && light;
-    const bool state = a.space == b.space && a.one == b.one && fog;
+    const bool state = a.space == b.space && a.one == b.one && fog && a.placement == b.placement;
     const bool tested = state && texture && same_tests(a, b);
     return tested && same_blend(a.blend, b.blend);
 }
@@ -594,8 +629,7 @@ size_t gpu_call_count(std::span<const MoTechGpuDraw> draws) {
     for (size_t i = 0; i < draws.size();) {
         const MoTechGpuDraw &first = draws[i];
         uint32_t count = first.vertex_count;
-        for (++i; i < draws.size() && joins(first.pipeline, first.first_vertex + count, draws[i]);
-             ++i) {
+        for (++i; i < draws.size() && joins(first, first.first_vertex + count, draws[i]); ++i) {
             count += draws[i].vertex_count;
         }
         calls += size_t(count > 0);

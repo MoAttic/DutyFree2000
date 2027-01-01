@@ -5,6 +5,7 @@
 #include "fakes/room_level.h"
 #include "fakes/soft_gpu.h"
 #include "renderer/r_gs_gpu.h"
+#include <algorithm>
 #include <cstdlib>
 
 using namespace dfs;
@@ -23,8 +24,21 @@ constexpr LightChoice kDynamic{MOTECH_LIGHT_BACKEND_TRACED, false};
 constexpr float kIdentity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
 test::SoftGpu *g_soft = nullptr;
+/** The vertices that came with the lists since the last reset, and the static meshes made. */
+size_t g_streamed = 0, g_meshes_made = 0;
+
+/** Counts what a list brings and hands it to the device. */
+int replay(void *, const MoTechGpuList *list) {
+    g_streamed += list->vertex_count;
+    g_meshes_made += static_cast<size_t>(
+        std::count_if(list->commands, list->commands + list->command_count,
+                      [](const auto &c) { return c.kind == MOTECH_GPU_CREATE_MESH; }));
+    return g_soft->api().replay(g_soft->api().self, list);
+}
 void serve() {
-    (void)sys::gpu_service(g_soft->api());
+    MoTechGpuApi counted = g_soft->api();
+    counted.replay = replay;
+    (void)sys::gpu_service(counted);
 }
 
 const MoTechLightSurface kGlass{kRoom, 0, kTexture, MOTECH_SURFACE_RECEIVE_SHADOW,
@@ -98,6 +112,12 @@ bool middle_is(int r, int g, int b) {
     return same;
 }
 
+/** The red of the target in the middle row. */
+int red_at(int x) {
+    const auto pixels = gs_gpu_vram_needed(0, 0, 1, {x, kHigh / 2, 1, 1});
+    return pixels.empty() ? -1 : static_cast<int>(pixels[0] & 255);
+}
+
 /** Where the lights send what was painted, Baked shows the albedo times the lightmap and adds the
  *  light of the live room in its color. */
 void baked_multiplies_the_albedo_by_the_lightmap() {
@@ -112,10 +132,10 @@ void baked_multiplies_the_albedo_by_the_lightmap() {
     const MoTechLightSceneLight live[] = {{sun(0.5f), 0}, {sun(0.5f), kRoom}};
     const auto with_live = evenly(1, 0.75f, 0.5f);
     CHECK(show({.lights = live, .painted = with_live}, kBaked.mode, kOpaquePass,
-               {{kRoom, {0.5f, 0.5f, 0.5f}}}) == 2);
+               {{kRoom, {0.5f, 0.5f, 0.5f}}}) == 3);
     CHECK(middle_is(192, 128, 64));
     // A room that the guest animates no light of keeps the full color.
-    CHECK(show({.lights = live, .painted = with_live}, kBaked.mode) == 2);
+    CHECK(show({.lights = live, .painted = with_live}, kBaked.mode) == 3);
     CHECK(middle_is(255, 192, 128));
 }
 
@@ -124,16 +144,69 @@ void baked_multiplies_the_albedo_by_the_lightmap() {
 void a_night_wall_stays_dark() {
     const MoTechLightSceneLight lights[] = {{sun(0.5f), 0}, {sun(0.5f), kRoom}};
     const auto night = evenly(0.25f, 0.25f, 0.25f);
-    CHECK(show({.lights = lights, .painted = night}, kBaked.mode) == 2);
+    CHECK(show({.lights = lights, .painted = night}, kBaked.mode) == 3);
     CHECK(middle_is(64, 64, 64));
-    CHECK(show({.lights = lights, .painted = night, .baked = false}, kDynamic.mode) == 1);
+    CHECK(show({.lights = lights, .painted = night, .baked = false}, kDynamic.mode) == 2);
     CHECK(middle_is(64, 64, 64));
     // The live light is dimmed alike, and still follows the animated color of its room.
     CHECK(show({.lights = lights, .painted = night, .baked = false}, kDynamic.mode, kOpaquePass,
-               {{kRoom, {0.5f, 0.5f, 0.5f}}}) == 1);
+               {{kRoom, {0.5f, 0.5f, 0.5f}}}) == 2);
     CHECK(middle_is(32, 32, 32));
     CHECK(show({.painted = evenly(0, 0, 0)}, kBaked.mode) == 2);
     CHECK(middle_is(0, 0, 0));
+}
+
+/** An opaque surface shows its live light whole, whatever the alpha of its texture. */
+void live_light_is_added_whole() {
+    const MoTechLightSceneLight live[] = {{sun(0.5f), kRoom}};
+    CHECK(show({.lights = live, .color = {255, 255, 255, 128}, .baked = false}, kDynamic.mode) ==
+          2);
+    CHECK(middle_is(255, 255, 255));
+}
+
+/** Authentic draws the painted light in one pass and needs no bake. While the game tints the room
+ *  it takes two, which together are the lesser of c and 15 + (c - 15) * f of 128. */
+void authentic_tints_a_room_as_the_game_does() {
+    const Made made{.painted = evenly(0.5f, 0.25f, 0.75f), .baked = false};
+    CHECK(show(made, kAuthentic.mode) == 1);
+    CHECK(middle_is(128, 64, 191));
+    const RoomScale pulse{kRoom, {1, 1, 1}, {0.5f, 0.25f, 0, 1}};
+    CHECK(show(made, kAuthentic.mode, kOpaquePass, {pulse}) == 2);
+    CHECK(middle_is(79, 38, 30));
+    // A channel darker than the floor keeps its light, and another room changes nothing here.
+    const RoomScale out{kRoom, {0, 0, 0}, {0, 0, 0, 0}};
+    CHECK(show({.painted = evenly(0.05f, 0.05f, 1), .baked = false}, kAuthentic.mode, kOpaquePass,
+               {out}) == 2);
+    CHECK(middle_is(13, 13, 30));
+    CHECK(show(made, kAuthentic.mode, kOpaquePass, {{kOtherRoom, {0, 0, 0}, {0, 0, 0, 0}}}) == 1);
+    CHECK(middle_is(128, 64, 191));
+    // The game tints the alpha of a pane as well, so half of it is gone here.
+    CHECK(show({.surface = kGlass, .baked = false}, kAuthentic.mode, kTranslucentPass,
+               {{kRoom, {1, 1, 1}, {1, 1, 1, 0.5f}}}) == 2);
+    CHECK(middle_is(128, 128, 128));
+}
+
+/** The vertices of a level go to the device once. Every later picture, also one in which the light
+ *  of the room changed, streams none. */
+void no_room_vertex_is_streamed_after_the_load() {
+    const MoTechLightSceneLight lights[] = {{sun(0.5f), 0}, {sun(0.25f), kRoom}};
+    const Files files = files_of({.lights = lights});
+    for (const int mode : {kAuthentic.mode, kBaked.mode, kDynamic.mode}) {
+        fresh();
+        LightLevel level;
+        CHECK(load_light_level(kLevel, reader(files), level).empty());
+        RoomWorld world;
+        CHECK(build_room_world(level, mode, world).empty());
+        g_streamed = g_meshes_made = 0;
+        for (const float share : {1.0f, 0.5f, 0.25f}) {
+            const RoomScale room{kRoom, {share, share, share}, {share, share, share, share}};
+            const uint64_t id = submit_room(world, frame_of({room}), kRoom, kOpaquePass);
+            CHECK(id != 0);
+            gs_gpu_native_draw(id, target(), {});
+            CHECK(red_at(kWide / 2) > 0);
+        }
+        CHECK(g_streamed == 0 && g_meshes_made == 1);
+    }
 }
 
 /** A shadow painted over one side of a surface fades to its lit side in both modes. */
@@ -143,12 +216,6 @@ void a_painted_shadow_keeps_its_corners() {
     CHECK(middle_is(129, 129, 129));
     CHECK(show({.painted = shadow, .bake = Bake::Dark}, kBaked.mode) == 2);
     CHECK(middle_is(129, 129, 129));
-}
-
-/** The red of the target in the middle row. */
-int red_at(int x) {
-    const auto pixels = gs_gpu_vram_needed(0, 0, 1, {x, kHigh / 2, 1, 1});
-    return pixels.empty() ? -1 : static_cast<int>(pixels[0] & 255);
 }
 
 /** The light of another surface that touches it in the lightmap, here a shadow, does not show at
@@ -254,7 +321,8 @@ void the_path_takes_a_level_it_can_draw() {
     const Files none;
     RoomPath path;
     std::string why;
-    CHECK(!path.take(kAuthentic, kLevel, reader(files), why) && why.empty());
+    // Authentic starts on a level without light data, so it says nothing of it.
+    CHECK(!path.take(kAuthentic, kLevel, reader(none), why) && why.empty());
     CHECK(!path.take(kBaked, kLevel, reader(none), why));
     CHECK(why == "No baked lighting for this level yet");
     CHECK(!path.take(kBaked, kLevel, reader(none), why) && why.empty());
@@ -277,14 +345,45 @@ void the_path_takes_a_level_it_can_draw() {
     registry_clear();
     CHECK(path.take(kDynamic, kLevel, reader(files), why));
     CHECK(path.draw(kRoom, kOpaquePass) != 0);
-    CHECK(!path.take(kAuthentic, kLevel, reader(files), why) && why.empty());
+    CHECK(path.take(kAuthentic, kLevel, reader(files), why) && why.empty());
+    CHECK(path.draw(kRoom, kOpaquePass) != 0);
+    CHECK(!path.take(kAuthentic, std::nullopt, reader(files), why) && why.empty());
+}
+
+/** The names of draws and marks follow from the game alone. Two hosts that play the same ticks get
+ *  the same ones, whatever either of them drew before. */
+void names_hold_no_count_of_the_process() {
+    const Files files = files_of({});
+    std::vector<uint64_t> names[2];
+    uint64_t first_ids[2] = {};
+    for (size_t host = 0; host < 2; ++host) {
+        fresh();
+        first_ids[host] = next_draw_id();
+        RoomPath path;
+        std::string why;
+        for (int tick = 0; tick < 3; ++tick) {
+            CHECK(path.take(kAuthentic, kLevel, reader(files), why));
+            for (int view = 0; view < 2; ++view) {
+                path.view(kIdentity, {}, {});
+                names[host].push_back(path.mark(WorldMark{}));
+                names[host].push_back(path.draw(kRoom, kOpaquePass));
+                names[host].push_back(path.mark(std::nullopt));
+            }
+        }
+    }
+    CHECK(first_ids[0] != first_ids[1] && names[0] == names[1]);
+    for (const uint64_t name : names[1]) {
+        CHECK((name & kDrawNameBit) && draw(name));
+    }
+    std::sort(names[0].begin(), names[0].end());
+    CHECK(std::adjacent_find(names[0].begin(), names[0].end()) == names[0].end());
 }
 
 /** The game draws an environment mapped surface itself, so the host draws nothing over it. Its
  *  painted light is still its own, and a surface after it takes the colors that follow. */
 void an_environment_mapped_surface_is_left_to_the_game() {
-    const MoTechLightSurface reflective{kRoom, 0, df::level::kReflectionMaterial,
-                                        MOTECH_SURFACE_DEFAULT, 4, 6, kSquare, kIndices};
+    const MoTechLightSurface reflective{
+        kRoom, 0, df::level::kReflectionMaterial, MOTECH_SURFACE_DEFAULT, 4, 6, kSquare, kIndices};
     for (const int mode : {kBaked.mode, kDynamic.mode}) {
         fresh();
         LightLevel level;
@@ -306,7 +405,7 @@ void refusals() {
     CHECK(load_light_level(kLevel, reader(files), level).empty());
     CHECK(build_room_world(level, kBaked.mode, world) ==
           "The textures of this level do not match it");
-    CHECK(world.meshes.empty());
+    CHECK(!world.geometry);
 
     files = files_of({});
     for (const size_t count : {std::size(kSquare) - 1, std::size(kSquare) + 1}) {
@@ -323,12 +422,12 @@ void refusals() {
     CHECK(build_room_world(good, kBaked.mode, world).empty());
     registry_clear();
     CHECK(submit_room(world, frame_of(), kRoom, kOpaquePass) == 0);
-    MeshDraw short_colors;
+    MeshDraw past_the_end;
     const Vertex corners[] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
-    short_colors.mesh = register_mesh(corners);
-    short_colors.material = register_material({});
-    short_colors.colors.resize(2);
-    CHECK(submit_mesh(short_colors) == 0 && submit_meshes({short_colors}) == 0);
+    past_the_end.mesh = register_mesh(corners);
+    past_the_end.material = register_material({});
+    past_the_end.index_count = 3; // the mesh has no indices
+    CHECK(submit_mesh(past_the_end) == 0 && submit_meshes({past_the_end}) == 0);
     CHECK(submit_meshes({}) == 0);
 }
 } // namespace
@@ -341,6 +440,9 @@ int main() {
     sys::gpu_note_limits(soft.api());
     baked_multiplies_the_albedo_by_the_lightmap();
     a_night_wall_stays_dark();
+    live_light_is_added_whole();
+    authentic_tints_a_room_as_the_game_does();
+    no_room_vertex_is_streamed_after_the_load();
     a_painted_shadow_keeps_its_corners();
     a_half_shaded_surface_is_not_washed_out();
     dynamic_draws_the_painted_light();
@@ -350,6 +452,7 @@ int main() {
     depth_is_that_of_the_guest();
     lightmaps_keep_draws_apart();
     the_path_takes_a_level_it_can_draw();
+    names_hold_no_count_of_the_process();
     an_environment_mapped_surface_is_left_to_the_game();
     refusals();
     gs_gpu_reset();

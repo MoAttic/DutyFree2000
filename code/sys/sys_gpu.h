@@ -52,7 +52,13 @@ class GpuList {
     void upload_target(uint32_t name, Rect rect, Size grid, std::span<const uint32_t> pixels);
     /** Copies a rectangle of a target to the top left of a texture. */
     void copy_target(uint32_t target, uint32_t texture, Rect rect);
-    /** Adds a pass with a copy of its draws. The draws of the command itself are not read. */
+    /** Makes a static mesh of a triangle list. The list copies the vertices and the indices. */
+    void create_mesh(uint32_t name, std::span<const MoTechGpuVertex> vertices,
+                     std::span<const uint32_t> indices);
+    /** Drops a static mesh. */
+    void destroy_mesh(uint32_t name);
+    /** Adds a pass with a copy of its draws and of their placements. The draws of the command
+     *  itself are not read. */
     void pass(MoTechGpuPassCommand pass, std::span<const MoTechGpuDraw> draws);
     /** Adds a readback. The caller owns its pixels until the readback is done. */
     void readback(const MoTechGpuReadback &readback);
@@ -81,6 +87,11 @@ class GpuList {
      *  clear took back. The last one back is the first one of the list, so each is used alike. */
     std::vector<std::vector<uint32_t>> pixels_, spare_pixels_;
     std::vector<std::vector<MoTechGpuDraw>> draws_, spare_draws_;
+    /** The placements of the draws of each pass, which the draws point into. */
+    std::vector<std::vector<MoTechGpuPlacement>> placements_, spare_placements_;
+    /** The vertices and indices of new meshes, which are rare, so they are freed by a clear. */
+    std::vector<std::vector<MoTechGpuVertex>> mesh_vertices_;
+    std::vector<std::vector<uint32_t>> mesh_indices_;
 };
 
 /** What a present shows: the target rectangle in target pixels, and a second target of the other

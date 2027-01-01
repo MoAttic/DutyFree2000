@@ -196,7 +196,7 @@ void Bridge::flush_pass() {
         const TargetRec *rec = named(pass_.target);
         const bool viewed = rec && rec->depth_view != MOTECH_GPU_NO_NAME;
         if (viewed) {
-            stage_depth_draws();
+            stage_resident_depth();
         }
         place_vertices(pass_.vertices, list_);
         list_.pass(pass, room_.draws);
@@ -214,6 +214,32 @@ void Bridge::flush_pass() {
     pass_.boxes.clear();
     pass_.meshes.clear();
     pass_.worlds.clear();
+    pass_.placements.clear();
+    pass_.residents.clear();
+}
+
+/** Stages the depth draws of the ordered pass. The depth ramp takes the depth of each vertex, which
+ *  the placement of a resident draw leaves to the device, so the ramp alone gets the triangles of
+ *  such a draw worked out here and recorded for as long as the staging runs. */
+void Bridge::stage_resident_depth() {
+    const std::vector<MoTechGpuDraw> ordered = room_.draws;
+    const size_t recorded = pass_.vertices.size();
+    for (MoTechGpuDraw &draw : room_.draws) {
+        if (!draw.pipeline.placement) {
+            continue;
+        }
+        const ResidentDraw &resident = *std::find_if(
+            pass_.residents.begin(), pass_.residents.end(),
+            [&draw](const ResidentDraw &r) { return r.placement == draw.pipeline.placement; });
+        const MeshDraw &md = resident.source.draw();
+        draw.pipeline.placement = nullptr;
+        draw.first_vertex = uint32_t(pass_.vertices.size());
+        append_mesh(md, *resident.geometry, md.view_projection, resident.frame, pass_.vertices);
+        draw.vertex_count = uint32_t(pass_.vertices.size()) - draw.first_vertex;
+    }
+    stage_depth_draws();
+    pass_.vertices.resize(recorded);
+    room_.draws = ordered;
 }
 
 /** The picture of the shown display in a target, in its pixels. */
@@ -302,7 +328,9 @@ void Bridge::squeeze_scissors(std::span<const FlatPlace> places, float kept,
         const auto past = std::upper_bound(
             pass_.flat.begin(), pass_.flat.end(), draw.first_vertex,
             [](uint32_t vertex, const FlatDraw &flat) { return vertex < flat.first; });
-        if (past == pass_.flat.begin() || draw.first_vertex >= std::prev(past)->end) {
+        const bool outside =
+            past == pass_.flat.begin() || draw.first_vertex >= std::prev(past)->end;
+        if (draw.pipeline.placement || outside) {
             continue;
         }
         auto &scissor = draw.pipeline.scissor;
@@ -362,6 +390,9 @@ void Bridge::place_vertices(std::span<const MoTechGpuVertex> staged, sys::GpuLis
     constexpr uint32_t kUnplaced = UINT32_MAX;
     room_.placed.assign(staged.size(), kUnplaced);
     for (MoTechGpuDraw &draw : room_.draws) {
+        if (draw.pipeline.placement) {
+            continue; // its range counts in the indices of its mesh
+        }
         uint32_t &placed = room_.placed[draw.first_vertex];
         if (placed == kUnplaced) {
             placed = list.add_vertices(staged.subspan(draw.first_vertex, draw.vertex_count));
@@ -584,6 +615,10 @@ void Bridge::drop_textures() {
     }
     textures_.clear();
     texture_total_ = 0;
+    for (const auto &entry : mesh_names_) {
+        list_.destroy_mesh(entry.second);
+    }
+    mesh_names_.clear();
 }
 
 /** Drops the least recently used textures until the new bytes fit the budget. */

@@ -10,6 +10,7 @@
 #include "renderer/r_public.h"
 #include "sys/sys_interp.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -717,6 +718,66 @@ void redraw_refuses_what_is_not_kept() {
     CHECK(show_field(plain).view_tick == 0);
 }
 
+/** A resident mesh is uploaded once and placed by every later picture, in the tint and the range of
+ *  its draw, and covers what the same mesh does when it is placed here. */
+void resident_meshes_stay_on_the_device() {
+    registry_clear();
+    gs_gpu_reset();
+    MeshDraw wall = ticked(quad_mesh(10, 5, 1, 1, 1, 1), material_of());
+    wall.cull = Cull::None;
+    const auto pixels = [](const std::vector<RecordedDraw> &draws) {
+        return std::array{lit(draws, 33, 64), lit(draws, 95, 64), lit(draws, 31, 64),
+                          lit(draws, 97, 64)};
+    };
+    const auto placed_here = play(submit_mesh(wall));
+    wall.resident = true;
+    wall.tint = {0.5f, 0.25f, 0, 1};
+    gs_gpu_reset();
+    g_gpu.clear();
+    const uint64_t id = submit_mesh(wall);
+    for (int field = 0; field < 3; ++field) {
+        (void)show_field(id);
+    }
+    CHECK(g_gpu.of(MOTECH_GPU_CREATE_MESH).size() == 1);
+    std::vector<RecordedDraw> placed;
+    for (const RecordedDraw &d : g_gpu.draws()) {
+        if (d.placed) {
+            placed.push_back(d);
+        }
+    }
+    CHECK(placed.size() == 3 && placed[0].vertices.size() == 6);
+    CHECK(pixels({placed.back()}) == pixels(placed_here));
+    const MoTechGpuVertex &v = placed.back().vertices.front();
+    const float full = placed_here.front().vertices.front().r;
+    CHECK(v.r == full * 0.5f && v.g == full * 0.25f && v.b == 0);
+
+    // A later view moves it without another upload.
+    sys::GpuDisplay held = show_field(id);
+    const auto moved = redrawn(held, moved_to(2));
+    CHECK(moved.size() == 2 && moved[0].placed && lit({moved[0]}, 22, 64));
+    CHECK(!lit({moved[0]}, 86, 64) && g_gpu.of(MOTECH_GPU_CREATE_MESH).empty());
+
+    // Half of it, and what cannot be drawn.
+    wall.first_index = 3;
+    wall.index_count = 3;
+    const auto half = play(submit_mesh(wall));
+    CHECK(half.size() == 1 && half[0].vertices.size() == 3);
+    wall.index_count = 4;
+    CHECK(submit_mesh(wall) == 0);
+    wall.index_count = 6;
+    CHECK(submit_mesh(wall) == 0);
+    wall.first_index = wall.index_count = 0;
+    wall.cull = Cull::Back;
+    CHECK(submit_mesh(wall) == 0);
+    wall.cull = Cull::None;
+    wall.model[0] = std::nanf("");
+    CHECK(play(submit_mesh(wall)).empty());
+    registry_clear();
+    g_gpu.clear();
+    (void)show_field(submit_mesh(make_draw(quad_mesh(10, 5, 0, 0, 1, 1), material_of())));
+    CHECK(g_gpu.of(MOTECH_GPU_DESTROY_MESH).size() == 1);
+}
+
 /** A mesh is let go once the last frame that shows it is, though the room of its pass is reused. */
 void redraw_lets_old_meshes_go() {
     registry_clear();
@@ -935,6 +996,7 @@ int test_main(int argc, char **argv) {
     cases.run("redraw_brings_a_mesh_into_view", redraw_brings_a_mesh_into_view);
     cases.run("redraw_weaves_both_fields", redraw_weaves_both_fields);
     cases.run("redraw_refuses_what_is_not_kept", redraw_refuses_what_is_not_kept);
+    cases.run("resident_meshes_stay_on_the_device", resident_meshes_stay_on_the_device);
     cases.run("redraw_lets_old_meshes_go", redraw_lets_old_meshes_go);
     cases.run("redraw_moves_the_world_of_the_guest", redraw_moves_the_world_of_the_guest);
     cases.run("redraw_cuts_the_world_at_the_near_plane", redraw_cuts_the_world_at_the_near_plane);

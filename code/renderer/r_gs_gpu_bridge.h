@@ -99,6 +99,19 @@ struct MeshSource {
     }
 };
 
+/** Where the device puts a resident mesh seen through a view projection. The span map and the
+ *  depth map are folded into the matrix, and the tint and the color units into its color. The
+ * device cuts at the near plane of the mapped depth. */
+MoTechGpuPlacement placement_of(const MeshDraw &draw, const float *view_projection,
+                                const PolygonFrame &frame, uint32_t mesh);
+
+/** Says whether every number of a placement is finite. The device refuses a whole list for one that
+ *  is not. */
+bool placeable(const MoTechGpuPlacement &placement);
+
+/** The first index a draw of a mesh reads, and how many. */
+std::pair<uint32_t, uint32_t> index_range(const MeshDraw &draw, const Mesh &geometry);
+
 /** A mesh of a pass that knows the view of its tick, so it can be drawn again from another. */
 struct PassMesh {
     MeshSource source;
@@ -136,6 +149,8 @@ struct KeptPass {
     std::vector<MoTechGpuVertex> vertices;
     std::vector<PassMesh> meshes; /**< In the order of their place. */
     std::vector<WorldRun> worlds; /**< In the order of their vertices. */
+    /** What the draws of resident meshes point at. */
+    std::vector<std::shared_ptr<const MoTechGpuPlacement>> placements;
 };
 
 /** The passes a target took since its last full clear. */
@@ -315,6 +330,15 @@ struct FlatDraw {
 void drop_overlays(std::span<const MoTechGpuVertex> vertices, const FlatFrame &frame,
                    std::vector<FlatDraw> &flat, std::vector<FlatBox> &boxes, FlatRoom &room);
 
+/** A resident draw of the open pass, with what it takes to work out its triangles on the CPU. The
+ *  registry keeps the geometry in place until it is cleared, and a clear ends the pass first. */
+struct ResidentDraw {
+    const MoTechGpuPlacement *placement = nullptr;
+    const Mesh *geometry = nullptr;
+    MeshSource source;
+    PolygonFrame frame{};
+};
+
 /** The pass the recorder has open: the target it draws into, what it clears first and its draws. */
 struct OpenPass {
     uint32_t target = MOTECH_GPU_NO_NAME;
@@ -331,6 +355,9 @@ struct OpenPass {
     std::vector<FlatBox> boxes;   /**< The box of each of them. */
     std::vector<PassMesh> meshes; /**< The meshes that can be drawn again. */
     std::vector<WorldRun> worlds; /**< The guest draws that can. */
+    /** What the draws of resident meshes point at. */
+    std::vector<std::shared_ptr<const MoTechGpuPlacement>> placements;
+    std::vector<ResidentDraw> residents; /**< For a depth that the guest reads. */
 };
 
 /** Owns the storage of the kept passes. A pass that no recording and no kept frame shares any more
@@ -542,7 +569,10 @@ class Bridge {
     std::vector<RetiredTarget> retired_;
     std::map<uint32_t, CopyRec> copies_;
     std::map<TextureKey, TextureRec> textures_;
-    uint32_t next_name_ = 1; /**< One counter for targets and textures, so no two share a name. */
+    std::map<MeshHandle, uint32_t> mesh_names_; /**< The resident meshes of this registry epoch. */
+    /** What the draws of resident meshes of a redrawn pass point at. */
+    std::vector<std::shared_ptr<const MoTechGpuPlacement>> redraw_placements_;
+    uint32_t next_name_ = 1; /**< One counter for targets, textures and meshes. */
     uint64_t texture_tick_ = 0, texture_total_ = 0, epoch_ = 0, field_ = 0;
     sys::Scale scale_;         /**< The scale every target has now. */
     sys::Size reserved_{0, 0}; /**< The most GS columns and rows of any target or copy. */
@@ -615,6 +645,10 @@ class Bridge {
     void native_quads(TargetRec &rec, const NativeJob &job, const NativeDraw &draw);
     void native_mesh(TargetRec &rec, const NativeJob &job, const MeshSource &source,
                      const Mesh &geometry);
+    uint32_t mesh_of(MeshHandle handle, const Mesh &geometry);
+    void add_resident(const MoTechGpuPipeline &pipeline, const MeshSource &source,
+                      const PolygonFrame &frame, const Mesh &geometry);
+    void stage_resident_depth();
 };
 
 /** Packs a scale into one word, so another thread can hand it over at once. */

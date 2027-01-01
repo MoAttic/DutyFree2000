@@ -6,8 +6,44 @@
 #include <cstddef>
 #include <map>
 #include <tuple>
+#include <utility>
+
+extern "C" {
+#include <motech/mat4.h>
+#include <motech/world.h>
+}
 
 namespace dfs::renderer {
+/** When a chunk is drawn, and the color that its room gives it then. */
+enum class Tint : uint8_t {
+    Still,     /**< Always, as it is. */
+    Live,      /**< Always, in the color of the lights of its room. */
+    Untinted,  /**< Under Authentic while the game does not tint its room. */
+    Floor,     /**< While it does: the part of the painted light that no tint takes away. */
+    AboveFloor /**< While it does: the rest, in the tint. */
+};
+
+/** One chunk of the World. Its material number is its place in the list, so the chunks stand in the
+ *  order of the pieces and their vertices follow one another as the pieces have them. */
+struct RoomChunk {
+    MaterialHandle material = kNoMaterial;
+    uint32_t pass = kOpaquePass;
+    Tint tint = Tint::Still;
+    uint32_t room = 0; /**< The room whose color tints it. */
+};
+
+struct RoomGeometry {
+    std::vector<RoomChunk> chunks;
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> groups; /**< The group of a room and pass. */
+    std::vector<std::array<float, 2>> uv2; /**< The lightmap place of each vertex, until load. */
+    MeshHandle mesh = kNoMesh;
+    const RoomFrame *frame = nullptr;     /**< Of the draw that runs. */
+    std::vector<MeshDraw> *out = nullptr; /**< Of the draw that runs. */
+    /** Declared last, so it goes before what its device reads. */
+    std::unique_ptr<MoTechWorld, decltype(&motech_world_destroy)> world{nullptr,
+                                                                        motech_world_destroy};
+};
+
 namespace {
 constexpr float kByteMax = 255.0f;
 constexpr uint32_t kByteBits = 8, kTexelBytes = 4;
@@ -16,6 +52,9 @@ constexpr uint32_t kOpaqueAlpha = 0xff000000u;
 /** The brightest light of a vertex, as the GS has it. A sunlit vertex passes 1, and the device cuts
  * the color only after the texture, so the light keeps its tint. */
 constexpr float kMaxVertexLight = 2.0f;
+/** The least light that a tint leaves a painted channel: 15 of the 128 that count as full, the mask
+ *  of every RoomLight (roomlightRestart of roomlight.c). */
+constexpr float kTintFloor = 15.0f / 128.0f;
 constexpr const char *kUnmatched = "The lighting data of this level does not match it";
 /** The image of a mesh that no lightmap binds. */
 constexpr uint32_t kNoImage = UINT32_MAX;
@@ -64,7 +103,8 @@ struct Albedo {
     uint32_t flags = 0;
 };
 
-/** The material of one pass over an albedo. It tests depth, and the opaque pass writes it. */
+/** The material of one pass over an albedo. It tests depth, and the opaque pass writes it. Light
+ *  added to an opaque surface is added whole, since the surface shows whole whatever its alpha. */
 MaterialHandle room_material(const Albedo &albedo, Blend blend, uint32_t pass,
                              TextureHandle lightmap) {
     const auto wraps = [&albedo](uint32_t clamp) {
@@ -79,7 +119,7 @@ MaterialHandle room_material(const Albedo &albedo, Blend blend, uint32_t pass,
     def.depth_test = true;
     def.depth_write = blend == Blend::Opaque && pass == kOpaquePass;
     def.lightmap = lightmap;
-    def.cutout = blend == Blend::Opaque;
+    def.cutout = pass == kOpaquePass && lightmap == kNoTexture;
     return register_material(def);
 }
 
@@ -331,24 +371,18 @@ std::vector<TextureHandle> register_lightmaps(const MoTechLightBake &bake) {
     return lightmaps;
 }
 
-/** Registers one gathered mesh with its materials and appends it, its lights not yet worked out.
- *  False when the registry refuses any part of it. */
-bool add_mesh(const MeshKey &key, const Gathered &vertices, const LevelTextures &textures,
-              RoomWorld &world) {
-    const auto &[room, pass, material, image] = key;
-    const Albedo albedo =
-        material == df::level::kNoMaterial ? Albedo{} : textures.albedos.at(material);
-    const Blend blend = pass == kOpaquePass ? Blend::Opaque : Blend::Alpha;
-    RoomMesh mesh{room, pass, register_mesh(vertices.vertices, vertices.indices)};
-    mesh.albedo = room_material(albedo, blend, pass, kNoTexture);
-    if (image != kNoImage) {
-        mesh.lit = room_material(albedo, Blend::Add, pass, textures.lightmaps[image]);
-    }
-    const bool plain = mesh.mesh != kNoMesh && mesh.albedo != kNoMaterial;
-    const bool lit = image == kNoImage || mesh.lit != kNoMaterial;
-    world.meshes.push_back(std::move(mesh));
-    return plain && lit;
-}
+/** The dimmed light of one group on each vertex of a mesh, at the full color of its room. */
+struct LiveLight {
+    uint32_t group;
+    std::vector<Rgb> colors;
+};
+
+/** The parts of the light of a mesh, which together are the light painted on it. */
+struct MeshLight {
+    std::vector<Rgb> ambient{};    /**< The painted light that no light of the mode sends. */
+    std::vector<Rgb> dimmed{};     /**< The share of the lightmap that each vertex lets by. */
+    std::vector<LiveLight> live{}; /**< The lights that stay live in every mode. */
+};
 
 /** Adds what one light sends back from each vertex of a mesh. */
 void add_light(const Gathered &mesh, const MoTechLight &light, std::vector<Rgb> &colors) {
@@ -393,7 +427,7 @@ constexpr float kMostRise = 0.1f;
 /** Fits the lights of one channel of one vertex to the light painted there. The rest is ambient,
  * and lights that send more than was painted are dimmed to it. The mean around the vertex is the
  * painted light in either case. */
-void fit_channel(const Gathered &gathered, size_t vertex, size_t channel, RoomMesh &mesh) {
+void fit_channel(const Gathered &gathered, size_t vertex, size_t channel, MeshLight &mesh) {
     const float painted = gathered.painted[vertex][channel];
     const float baked = gathered.baked[vertex][channel];
     float live = 0;
@@ -412,7 +446,8 @@ void fit_channel(const Gathered &gathered, size_t vertex, size_t channel, RoomMe
 }
 
 /** Works out the light of a mesh, so that all of it together is the light painted on the mesh. */
-void light_mesh(const MoTechLightScene &scene, const Gathered &gathered, RoomMesh &mesh) {
+MeshLight light_mesh(const MoTechLightScene &scene, const Gathered &gathered) {
+    MeshLight mesh;
     mesh.live = live_lights(scene, gathered);
     mesh.ambient.resize(gathered.vertices.size());
     mesh.dimmed.resize(gathered.vertices.size());
@@ -421,50 +456,224 @@ void light_mesh(const MoTechLightScene &scene, const Gathered &gathered, RoomMes
             fit_channel(gathered, vertex, channel, mesh);
         }
     }
+    return mesh;
 }
 
-/** The ambient light of a mesh and its live lights in the room colors of this frame. */
-std::vector<Rgb> vertex_colors(const RoomMesh &mesh, const RoomFrame &frame) {
-    std::vector<Rgb> colors = mesh.ambient;
-    for (const LiveLight &light : mesh.live) {
-        const auto room = std::find_if(frame.rooms.begin(), frame.rooms.end(),
-                                       [&light](const auto &r) { return r.room == light.group; });
-        const MoTechVec3 scale = room == frame.rooms.end() ? MoTechVec3{1, 1, 1} : room->scale;
-        const Rgb scales{scale.x, scale.y, scale.z};
-        for (size_t i = 0; i < colors.size(); ++i) {
-            for (size_t c = 0; c < kRgbFloats; ++c) {
-                colors[i][c] += light.colors[i][c] * scales[c];
-            }
-        }
+/** The pieces of a level as World takes them, which borrow these lists. */
+struct Pieces {
+    std::vector<std::vector<MoTechSceneVertex>> vertices;
+    std::vector<std::vector<uint32_t>> indices;
+    std::vector<uint32_t> groups;
+};
+
+/** Adds one pass over a gathered mesh with these colors on its vertices. */
+void add_piece(const Gathered &mesh, const std::vector<Rgb> &colors, uint32_t group,
+               const RoomChunk &chunk, Pieces &pieces, RoomGeometry &geometry) {
+    std::vector<MoTechSceneVertex> &out = pieces.vertices.emplace_back();
+    out.reserve(mesh.vertices.size());
+    for (size_t i = 0; i < mesh.vertices.size(); ++i) {
+        const Vertex &from = mesh.vertices[i];
+        const auto cut = [&colors, i](size_t c) { return std::min(colors[i][c], kMaxVertexLight); };
+        out.push_back({{from.x, from.y, from.z},
+                       mesh.normals[i],
+                       from.u,
+                       from.v,
+                       {cut(0), cut(1), cut(2), from.a}});
+        geometry.uv2.push_back({from.u2, from.v2});
     }
-    for (Rgb &color : colors) {
-        for (float &channel : color) {
-            channel = std::min(channel, kMaxVertexLight);
-        }
-    }
-    return colors;
+    pieces.indices.push_back(mesh.indices);
+    pieces.groups.push_back(group);
+    geometry.chunks.push_back(chunk);
 }
 
-/** Appends the draws of one mesh: its albedo lit at the vertices, and in Baked its albedo times
- *  its lightmap added over that. The vertex pass comes first and replaces what lies under it, so
- *  surfaces that overlap do not add up their ambient light. */
-void draws_of(const RoomMesh &mesh, const RoomFrame &frame, std::vector<MeshDraw> &out) {
+/** Says whether a light sends anything to a mesh. */
+bool reaches(const LiveLight &light) {
+    return std::any_of(light.colors.begin(), light.colors.end(),
+                       [](const Rgb &color) { return color != Rgb{}; });
+}
+
+/** The two parts of the painted light of a tinted room. The game shows a channel c under a share f
+ *  as the lesser of c and 15 + (c - 15) * f (vtxlistcolour of roomlight.c), which is the part of c
+ *  up to 15 and f times the part above it. */
+std::array<std::vector<Rgb>, 2> split_at_floor(const std::vector<Rgb> &painted) {
+    std::array<std::vector<Rgb>, 2> parts{painted, painted};
+    for (size_t i = 0; i < painted.size(); ++i) {
+        for (size_t c = 0; c < kRgbFloats; ++c) {
+            const float light = std::min(painted[i][c], kMaxVertexLight);
+            parts[0][i][c] = std::min(light, kTintFloor);
+            parts[1][i][c] = light - parts[0][i][c];
+        }
+    }
+    return parts;
+}
+
+/** Adds the passes of one gathered mesh. First its albedo under the ambient light, which replaces
+ *  what lies under it, so surfaces that overlap do not add up their ambient light. Then its albedo
+ *  under each live light, added. In Baked the albedo times the lightmap is added last. Authentic
+ *  has the painted light as one pass, and as two for the ticks in which the game tints the room.
+ *  False when the registry refuses a material. */
+bool add_mesh(const MeshKey &key, const Gathered &mesh, const LevelTextures &textures,
+              const MoTechLightScene &scene, int mode, Pieces &pieces, RoomGeometry &geometry) {
+    const auto &[room, pass, material, image] = key;
+    const Albedo albedo =
+        material == df::level::kNoMaterial ? Albedo{} : textures.albedos.at(material);
+    const Blend blend = pass == kOpaquePass ? Blend::Opaque : Blend::Alpha;
+    const uint32_t group =
+        geometry.groups.try_emplace({room, pass}, static_cast<uint32_t>(geometry.groups.size()))
+            .first->second;
+    const MaterialHandle base = room_material(albedo, blend, pass, kNoTexture);
+    const MaterialHandle over = room_material(albedo, Blend::Add, pass, kNoTexture);
+    bool registered = base != kNoMaterial && over != kNoMaterial;
+    const auto add = [&](const std::vector<Rgb> &colors, MaterialHandle handle, Tint tint,
+                         uint32_t from) {
+        add_piece(mesh, colors, group, {handle, pass, tint, from}, pieces, geometry);
+    };
+    if (mode == MOTECH_LIGHT_BACKEND_AUTHENTIC) {
+        const auto parts = split_at_floor(mesh.painted);
+        add(mesh.painted, base, Tint::Untinted, room);
+        add(parts[0], base, Tint::Floor, room);
+        add(parts[1], over, Tint::AboveFloor, room);
+        return registered;
+    }
+    const MeshLight light = light_mesh(scene, mesh);
+    add(light.ambient, base, Tint::Still, room);
+    for (const LiveLight &live : light.live) {
+        if (reaches(live)) {
+            add(live.colors, over, Tint::Live, live.group);
+        }
+    }
+    if (image != kNoImage) {
+        const MaterialHandle lit =
+            room_material(albedo, Blend::Add, pass, textures.lightmaps[image]);
+        registered = registered && lit != kNoMaterial;
+        add(light.dimmed, lit, Tint::Still, room);
+    }
+    return registered;
+}
+
+/** Registers the one mesh of the level, with the lightmap place that World does not carry. Every
+ *  piece is a recolor piece, so World welds no vertex and keeps them in the order of the pieces,
+ *  which is the order of uv2. */
+int create_room_mesh(void *self, const MoTechWorldMesh *from, uint32_t *out) {
+    auto &geometry = *static_cast<RoomGeometry *>(self);
+    if (from->vertex_count != geometry.uv2.size()) {
+        return MOTECH_ERR_CONTRACT;
+    }
+    std::vector<Vertex> vertices;
+    vertices.reserve(from->vertex_count);
+    for (uint32_t i = 0; i < from->vertex_count; ++i) {
+        const MoTechSceneVertex &v = from->vertices[i];
+        vertices.push_back({v.position.x, v.position.y, v.position.z, v.u, v.v, v.color[0],
+                            v.color[1], v.color[2], v.color[3], geometry.uv2[i][0],
+                            geometry.uv2[i][1]});
+    }
+    geometry.mesh = register_mesh(vertices, {from->indices, from->index_count});
+    if (geometry.mesh == kNoMesh) {
+        return MOTECH_ERR_INVALID;
+    }
+    *out = geometry.mesh + 1; // World takes 0 for no mesh
+    return MOTECH_OK;
+}
+
+/** No vertex of a room changes after the load. */
+int recolor_room_mesh(void *, uint32_t, uint32_t, const float *, uint32_t) {
+    return MOTECH_ERR_UNSUPPORTED;
+}
+
+/** A submit has one view, and its frame is set before the draw. */
+int begin_room_view(void *, size_t, const MoTechWorldView *) {
+    return MOTECH_OK;
+}
+
+/** The registry owns the mesh and drops it at registry_clear. */
+void destroy_room_mesh(void *, uint32_t) {}
+
+/** The color and the alpha that a draw is multiplied by. */
+using TintColor = std::array<float, sys::kColorChannels>;
+constexpr TintColor kNoTint{1, 1, 1, 1};
+
+/** The color of a chunk in this frame, none when it is not drawn. A room that is not named is full
+ *  and not tinted. The game tints the alpha too, which shows in the blended pass alone. */
+std::optional<TintColor> tint_of(const RoomFrame &frame, const RoomChunk &chunk) {
+    if (chunk.tint == Tint::Still) {
+        return kNoTint;
+    }
+    const auto named = std::find_if(frame.rooms.begin(), frame.rooms.end(),
+                                    [&chunk](const auto &r) { return r.room == chunk.room; });
+    const RoomScale room = named == frame.rooms.end() ? RoomScale{chunk.room, {1, 1, 1}} : *named;
+    if (chunk.tint == Tint::Live) {
+        return TintColor{room.scale.x, room.scale.y, room.scale.z, 1};
+    }
+    const bool tinted = room.painted != kNoTint;
+    if (tinted == (chunk.tint == Tint::Untinted)) {
+        return std::nullopt;
+    }
+    TintColor color = chunk.tint == Tint::AboveFloor ? room.painted : kNoTint;
+    color.back() = chunk.pass == kTranslucentPass ? room.painted.back() : 1.0f;
+    return color;
+}
+
+/** Takes one chunk of the World as one mesh draw. */
+int draw_room_chunk(void *self, const MoTechWorldDraw *from) {
+    auto &geometry = *static_cast<RoomGeometry *>(self);
+    const RoomChunk &chunk = geometry.chunks[from->material];
+    const RoomFrame &frame = *geometry.frame;
+    const auto tint = tint_of(frame, chunk);
+    if (!tint) {
+        return MOTECH_OK;
+    }
     MeshDraw draw;
-    draw.mesh = mesh.mesh;
+    draw.mesh = geometry.mesh;
+    draw.material = chunk.material;
+    draw.first_index = from->first_index;
+    draw.index_count = from->index_count;
     draw.cull = Cull::None;
-    draw.guest_depth = mesh.pass == kTranslucentPass ? kBlendedDepth : kGuestDepth;
+    draw.resident = true;
+    draw.guest_depth = chunk.pass == kTranslucentPass ? kBlendedDepth : kGuestDepth;
     std::copy(std::begin(frame.view_projection), std::end(frame.view_projection),
               std::begin(draw.view_projection));
     draw.tick_view = frame.tick_view;
-    draw.material = mesh.albedo;
-    draw.colors = vertex_colors(mesh, frame);
-    out.push_back(draw);
-    if (mesh.lit != kNoMaterial) {
-        draw.material = mesh.lit;
-        draw.colors = mesh.dimmed;
-        out.push_back(std::move(draw));
-    }
+    draw.tint = *tint;
+    geometry.out->push_back(std::move(draw));
+    return MOTECH_OK;
 }
+
+/** Uploads the pieces of a level as its World. */
+bool load_world(const Pieces &pieces, RoomGeometry &geometry) {
+    std::vector<MoTechWorldPiece> list;
+    list.reserve(pieces.groups.size());
+    for (size_t i = 0; i < pieces.groups.size(); ++i) {
+        list.push_back({pieces.vertices[i].data(), pieces.indices[i].data(),
+                        static_cast<uint32_t>(pieces.vertices[i].size()),
+                        static_cast<uint32_t>(pieces.indices[i].size()), static_cast<uint32_t>(i),
+                        pieces.groups[i], 1});
+    }
+    const MoTechWorldLevel level{MOTECH_TABLE_HEADER(MoTechWorldLevel),
+                                 list.data(),
+                                 nullptr,
+                                 static_cast<uint32_t>(list.size()),
+                                 0,
+                                 static_cast<uint32_t>(geometry.groups.size()),
+                                 0};
+    const MoTechWorldDevice device{MOTECH_TABLE_HEADER(MoTechWorldDevice),
+                                   &geometry,
+                                   create_room_mesh,
+                                   recolor_room_mesh,
+                                   begin_room_view,
+                                   draw_room_chunk,
+                                   destroy_room_mesh};
+    MoTechWorld *world = nullptr;
+    if (motech_world_create(&level, &device, &world) != MOTECH_OK) {
+        return false;
+    }
+    geometry.world.reset(world);
+    geometry.uv2 = {};
+    return true;
+}
+
+/** A view that sees every point, column major. The guest names the rooms to draw, and a mesh that
+ *  the view of its tick misses may be seen by a later view, so World culls no chunk here. */
+constexpr float kSeeAll[MOTECH_MATRIX_FLOATS] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5f, 1};
 } // namespace
 
 std::string build_room_world(const LightLevel &level, int mode, RoomWorld &out) {
@@ -485,52 +694,83 @@ std::string build_room_world(const LightLevel &level, int mode, RoomWorld &out) 
     if (lightmapped) {
         textures.lightmaps = register_lightmaps(*level.bake);
     }
-    RoomWorld world;
-    for (const auto &[key, vertices] : gathered) {
-        if (!add_mesh(key, vertices, textures, world)) {
+    auto geometry = std::make_shared<RoomGeometry>();
+    Pieces pieces;
+    for (const auto &[key, mesh] : gathered) {
+        if (!add_mesh(key, mesh, textures, *level.scene, mode, pieces, *geometry)) {
             return "A surface of room " + std::to_string(std::get<0>(key)) + " cannot be drawn";
         }
-        light_mesh(*level.scene, vertices, world.meshes.back());
     }
-    out = std::move(world);
+    // A level whose surfaces the guest all draws itself has no World.
+    if (!pieces.groups.empty() && !load_world(pieces, *geometry)) {
+        return "The rooms of this level cannot be loaded";
+    }
+    out.geometry = std::move(geometry);
     return {};
 }
 
 uint64_t submit_room(const RoomWorld &world, const RoomFrame &frame, uint32_t room, uint32_t pass) {
-    std::vector<MeshDraw> draws;
-    for (const RoomMesh &mesh : world.meshes) {
-        if (mesh.room == room && mesh.pass == pass) {
-            draws_of(mesh, frame, draws);
-        }
+    RoomGeometry *geometry = world.geometry.get();
+    if (!geometry || !geometry->world) {
+        return 0;
     }
-    return submit_meshes(std::move(draws));
+    const auto group = geometry->groups.find({room, pass});
+    if (group == geometry->groups.end()) {
+        return 0;
+    }
+    constexpr uint32_t kWordBits = 32;
+    std::vector<uint32_t> shown((geometry->groups.size() + kWordBits - 1) / kWordBits);
+    shown[group->second / kWordBits] = 1u << (group->second % kWordBits);
+    MoTechWorldView view{};
+    std::copy(std::begin(kSeeAll), std::end(kSeeAll), std::begin(view.world_to_clip));
+    view.groups = shown.data();
+    std::vector<MeshDraw> draws;
+    geometry->frame = &frame;
+    geometry->out = &draws;
+    const int status = motech_world_draw(geometry->world.get(), &view, 1, 0.0f);
+    geometry->frame = nullptr;
+    geometry->out = nullptr;
+    return status == MOTECH_OK ? submit_meshes(std::move(draws)) : 0;
 }
 
-bool RoomPath::take(const LightChoice &choice, uint32_t level, const LightFiles &files,
-                    std::string &why) {
+namespace {
+/** Where the parts of a name lie. The guest sends the list of a tick as late as the next one, so a
+ *  name holds its tick too, and one of four ticks ago is free again. */
+constexpr uint32_t kMarkShift = 56, kTickShift = 48, kViewShift = 40, kRoomShift = 8;
+constexpr uint64_t kTickNames = 4;
+} // namespace
+
+bool RoomPath::take(const LightChoice &choice, std::optional<uint32_t> level,
+                    const LightFiles &files, std::string &why) {
     why.clear();
     // The guest sends the list of a tick as late as the next one, and the raster thread holds a
     // field of packets, so a draw of three ticks ago has been drawn.
     release_draws_before(marks_[0], DrawKind::Mesh);
     release_draws_before(marks_[0], DrawKind::Mark);
     marks_ = {marks_[1], next_draw_id()};
-    if (choice.mode == MOTECH_LIGHT_BACKEND_AUTHENTIC) {
+    views_ = 0;
+    named_ = 0;
+    ++ticks_;
+    if (!level) {
         return false;
     }
-    const Built wanted{level, choice.mode, registry_epoch()};
+    const Built wanted{*level, choice.mode, registry_epoch()};
     if (built_ != wanted) {
         built_ = wanted;
+        ticks_ = 0;
         world_ = {};
         frame_ = {};
         LightLevel loaded;
-        why = load_light_level(level, files, loaded);
-        if (why.empty()) {
-            why = missing_lighting(loaded, choice);
+        why = load_light_level(*level, files, loaded);
+        const std::string missing = why.empty() ? missing_lighting(loaded, choice) : why;
+        // A level without light data is how Authentic starts, so it says nothing then.
+        if (why.empty() && choice.mode != MOTECH_LIGHT_BACKEND_AUTHENTIC) {
+            why = missing;
         }
-        if (why.empty()) {
+        if (missing.empty()) {
             why = build_room_world(loaded, choice.mode, world_);
         }
-        ready_ = why.empty();
+        ready_ = why.empty() && missing.empty();
     }
     return ready_;
 }
@@ -540,9 +780,21 @@ void RoomPath::view(std::span<const float, sys::kMatrixFloats> view_projection,
     std::copy(view_projection.begin(), view_projection.end(), std::begin(frame_.view_projection));
     frame_.tick_view = tick_view;
     frame_.rooms = std::move(rooms);
+    ++views_;
 }
 
 uint64_t RoomPath::draw(uint32_t room, uint32_t pass) const {
-    return ready_ ? submit_room(world_, frame_, room, pass) : 0;
+    if (!ready_) {
+        return 0;
+    }
+    const uint64_t name = kDrawNameBit | (ticks_ % kTickNames) << kTickShift |
+                          views_ << kViewShift | uint64_t{room} << kRoomShift | pass;
+    return name_draw(name, submit_room(world_, frame_, room, pass));
+}
+
+uint64_t RoomPath::mark(const std::optional<WorldMark> &world) {
+    const uint64_t name =
+        kDrawNameBit | uint64_t{1} << kMarkShift | (ticks_ % kTickNames) << kTickShift | named_++;
+    return name_draw(name, submit_mark(world));
 }
 } // namespace dfs::renderer

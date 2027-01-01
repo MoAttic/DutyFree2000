@@ -30,6 +30,7 @@ struct Registry {
     std::deque<Mesh> meshes;
     std::unordered_multimap<uint64_t, MeshHandle> mesh_by_content;
     std::deque<std::shared_ptr<const NativeDraw>> draws; // ordered by id, front is the oldest kept
+    std::unordered_map<uint64_t, uint64_t> named;        // the id of each named draw
     uint64_t first_id = 1, next_id = 1;
     uint64_t epoch = 1;
 };
@@ -141,7 +142,16 @@ bool draw_is_valid(const Registry &r, const MeshDraw &draw) {
     if (draw.mesh >= r.meshes.size() || draw.material >= r.materials.size()) {
         return false;
     }
-    return draw.colors.empty() || draw.colors.size() == r.meshes[draw.mesh].vertices.size();
+    if (draw.resident && draw.cull != Cull::None) {
+        return false;
+    }
+    if (draw.index_count == 0) {
+        return draw.first_index == 0;
+    }
+    const uint64_t end = uint64_t{draw.first_index} + draw.index_count;
+    const bool whole =
+        draw.first_index % kTriangleVertices == 0 && draw.index_count % kTriangleVertices == 0;
+    return whole && end <= r.meshes[draw.mesh].indices.size();
 }
 } // namespace
 
@@ -288,6 +298,7 @@ void registry_clear() {
     r.meshes.clear();
     r.mesh_by_content.clear();
     r.draws.clear();
+    r.named.clear();
     r.first_id = r.next_id;
     ++r.epoch;
 }
@@ -337,6 +348,13 @@ const NativeDraw *draw(uint64_t id) {
 std::shared_ptr<const NativeDraw> share_draw(uint64_t id) {
     auto &r = registry();
     std::lock_guard guard(r.lock);
+    if (id & kDrawNameBit) {
+        const auto found = r.named.find(id);
+        if (found == r.named.end()) {
+            return nullptr;
+        }
+        id = found->second;
+    }
     if (r.draws.empty() || id < r.first_id) {
         return nullptr;
     }
@@ -345,6 +363,17 @@ std::shared_ptr<const NativeDraw> share_draw(uint64_t id) {
         return nullptr;
     }
     return r.draws[static_cast<size_t>(offset)];
+}
+
+/** Points a name at a draw. */
+uint64_t name_draw(uint64_t name, uint64_t id) {
+    if (id == 0) {
+        return 0;
+    }
+    auto &r = registry();
+    std::lock_guard guard(r.lock);
+    r.named.insert_or_assign(name, id);
+    return name;
 }
 
 /** Reads the id the next draw will take. */

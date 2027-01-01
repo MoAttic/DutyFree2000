@@ -5,6 +5,7 @@
 #include "r_gs_gpu_bridge.h"
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 namespace dfs::renderer::bridge {
 namespace {
@@ -71,7 +72,8 @@ MoTechGpuPipeline native_pipeline(const NativeJob &job, sys::Rect scissor, MoTec
     p.color_mask = color_mask(gt, ignored);
     if (material.blend != Blend::Opaque) {
         p.blend.enabled = 1;
-        p.blend.source = MOTECH_GPU_FACTOR_SOURCE_ALPHA;
+        const bool whole = material.blend == Blend::Add && material.cutout;
+        p.blend.source = whole ? MOTECH_GPU_FACTOR_ONE : MOTECH_GPU_FACTOR_SOURCE_ALPHA;
         p.blend.destination = material.blend == Blend::Alpha
                                   ? MOTECH_GPU_FACTOR_ONE_MINUS_SOURCE_ALPHA
                                   : MOTECH_GPU_FACTOR_ONE;
@@ -302,15 +304,14 @@ void Bridge::native_quads(TargetRec &rec, const NativeJob &job, const NativeDraw
 }
 
 namespace {
-/** Corner i of a mesh, in index order when it has indices, with the colors of the draw. */
+/** Corner i of a mesh, in index order when it has indices, in the tint of the draw. */
 Vertex mesh_vertex(const MeshDraw &md, const Mesh &geometry, size_t i) {
     const size_t at = geometry.indices.empty() ? i : geometry.indices[i];
     Vertex v = geometry.vertices[at];
-    if (!md.colors.empty()) {
-        v.r = md.colors[at][0];
-        v.g = md.colors[at][1];
-        v.b = md.colors[at][2];
-    }
+    v.r *= md.tint[0];
+    v.g *= md.tint[1];
+    v.b *= md.tint[2];
+    v.a *= md.tint[kLast];
     return v;
 }
 } // namespace
@@ -320,10 +321,11 @@ void append_mesh(const MeshDraw &draw, const Mesh &geometry, const float *view_p
                  const PolygonFrame &frame, std::vector<MoTechGpuVertex> &out) {
     float matrix[kMatrixCells];
     multiply(draw.model, view_projection, matrix);
-    const size_t count =
+    const size_t whole =
         geometry.indices.empty() ? geometry.vertices.size() : geometry.indices.size();
+    const size_t end = draw.index_count == 0 ? whole : size_t{draw.first_index} + draw.index_count;
     auto vertex = [&](size_t i) { return mesh_vertex(draw, geometry, i); };
-    for (size_t i = 0; i + kCorners - 1 < count; i += kCorners) {
+    for (size_t i = draw.first_index; i + kCorners - 1 < end; i += kCorners) {
         ClipVertex a[kClipCapacity] = {to_clip(matrix, vertex(i)), to_clip(matrix, vertex(i + 1)),
                                        to_clip(matrix, vertex(i + 2))};
         ClipVertex b[kClipCapacity];
@@ -337,10 +339,92 @@ void append_mesh(const MeshDraw &draw, const Mesh &geometry, const float *view_p
     }
 }
 
-/** Records a native mesh in clip space, clipped at the near plane and culled by the material. It is
- *  a world draw, so the 2D draws over it are placed as over one of the guest, and the depth it
- *  writes is the depth the guest reads. A mesh that knows its tick is noted for a later view, even
- * when this one does not see it. */
+/** See the header. */
+std::pair<uint32_t, uint32_t> index_range(const MeshDraw &draw, const Mesh &geometry) {
+    if (draw.index_count != 0) {
+        return {draw.first_index, draw.index_count};
+    }
+    const size_t all =
+        geometry.indices.empty() ? geometry.vertices.size() : geometry.indices.size();
+    return {0, uint32_t(all)};
+}
+
+/** See the header. A column of the row vector matrix is one clip component. */
+MoTechGpuPlacement placement_of(const MeshDraw &draw, const float *view_projection,
+                                const PolygonFrame &frame, uint32_t mesh) {
+    float m[kMatrixCells];
+    multiply(draw.model, view_projection, m);
+    MoTechGpuPlacement out{};
+    out.mesh = mesh;
+    for (int row = 0; row < kDim; ++row) {
+        const float *from = m + row * kDim;
+        float *to = out.to_clip + row * kDim;
+        const float w = from[kLast];
+        to[0] = frame.map.ax * from[0] + frame.map.bx * w;
+        to[1] = frame.map.ay * from[1] + frame.map.by * w;
+        to[2] = frame.depth.z_share * from[2] + frame.depth.w_share * w;
+        to[kLast] = w;
+    }
+    for (int channel = 0; channel < kLast; ++channel) {
+        out.color[channel] = draw.tint[size_t(channel)] * frame.units.rgb;
+    }
+    out.color[kLast] = draw.tint[kLast] * frame.units.alpha;
+    return out;
+}
+
+/** See the header. */
+bool placeable(const MoTechGpuPlacement &placement) {
+    const auto finite = [](float value) { return std::isfinite(value); };
+    return std::all_of(std::begin(placement.to_clip), std::end(placement.to_clip), finite) &&
+           std::all_of(std::begin(placement.color), std::end(placement.color), finite);
+}
+
+/** Uploads a mesh the first time a resident draw names it. */
+uint32_t Bridge::mesh_of(MeshHandle handle, const Mesh &geometry) {
+    const auto [at, added] = mesh_names_.try_emplace(handle, MOTECH_GPU_NO_NAME);
+    if (!added) {
+        return at->second;
+    }
+    std::vector<MoTechGpuVertex> points;
+    points.reserve(geometry.vertices.size());
+    constexpr Units kAsRegistered{1.0f, 1.0f};
+    for (const Vertex &v : geometry.vertices) {
+        const float color[kDim] = {v.r, v.g, v.b, v.a};
+        points.push_back(
+            make_vertex({v.x, v.y, v.z, 1.0f, v.u, v.v, color, v.u2, v.v2}, kAsRegistered));
+    }
+    std::vector<uint32_t> indices = geometry.indices;
+    if (indices.empty()) {
+        indices.resize(points.size());
+        std::iota(indices.begin(), indices.end(), 0u);
+    }
+    at->second = next_name_++;
+    list_.create_mesh(at->second, points, indices);
+    return at->second;
+}
+
+/** Adds the draw of a resident mesh to the open pass. No vertex of it is streamed. A matrix that is
+ *  not finite draws nothing, as for a mesh that is placed here. */
+void Bridge::add_resident(const MoTechGpuPipeline &pipeline, const MeshSource &source,
+                          const PolygonFrame &frame, const Mesh &geometry) {
+    const MeshDraw &md = source.draw();
+    const auto placement = std::make_shared<const MoTechGpuPlacement>(
+        placement_of(md, md.view_projection, frame, mesh_of(md.mesh, geometry)));
+    if (!placeable(*placement)) {
+        return;
+    }
+    const auto [first, count] = index_range(md, geometry);
+    MoTechGpuPipeline placed = pipeline;
+    placed.placement = placement.get();
+    add_draw(placed, first, count);
+    pass_.placements.push_back(placement);
+    pass_.residents.push_back({placement.get(), &geometry, source, frame});
+}
+
+/** Records a native mesh in clip space, clipped at the near plane and culled by the material, or a
+ *  resident one by its placement. It is a world draw, so the 2D draws over it are placed as over
+ *  one of the guest, and the depth it writes is the depth the guest reads. A mesh that knows its
+ *  tick is noted for a later view, even when this one does not see it. */
 void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const MeshSource &source,
                          const Mesh &geometry) {
     const MeshDraw &md = source.draw();
@@ -351,8 +435,10 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const MeshSource 
     const PolygonFrame frame{md.cull, map, depth_map(md.guest_depth, gt.zpsm),
                              units_for(job.samplers.texture.has_value(), material.blend)};
     vertices_.clear();
-    append_mesh(md, geometry, md.view_projection, frame, vertices_);
-    const bool drawn = !vertices_.empty();
+    if (!md.resident) {
+        append_mesh(md, geometry, md.view_projection, frame, vertices_);
+    }
+    const bool drawn = md.resident || !vertices_.empty();
     if (!drawn && !md.tick_view) {
         return;
     }
@@ -369,8 +455,12 @@ void Bridge::native_mesh(TargetRec &rec, const NativeJob &job, const MeshSource 
     if (!drawn) {
         return;
     }
-    const uint32_t first = add_vertices(vertices_);
-    add_draw(pipeline, first, uint32_t(vertices_.size()));
+    if (md.resident) {
+        add_resident(pipeline, source, frame, geometry);
+    } else {
+        const uint32_t first = add_vertices(vertices_);
+        add_draw(pipeline, first, uint32_t(vertices_.size()));
+    }
     if (pipeline.depth_test || pipeline.depth_write) {
         rec.depth_base = gt.zbp;
         rec.depth_psm = gt.zpsm;

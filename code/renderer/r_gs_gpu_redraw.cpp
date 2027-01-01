@@ -124,6 +124,7 @@ std::shared_ptr<const KeptPass> PassRoom::keep(const MoTechGpuPassCommand &comma
     best->vertices = pass.vertices;
     best->meshes = pass.meshes;
     best->worlds = pass.worlds;
+    best->placements = pass.placements;
     return best;
 }
 
@@ -207,6 +208,20 @@ void Bridge::rebuild_mesh(const PassMesh &mesh, LaterViews &views) {
     }
     float carried[sys::kMatrixFloats];
     const float *seen = views.carry(draw, carried) ? carried : draw.view_projection;
+    if (draw.resident) {
+        // The mesh was uploaded when the pass was recorded, and a texture drop forgets the pass.
+        const auto &placement =
+            redraw_placements_.emplace_back(std::make_shared<const MoTechGpuPlacement>(
+                placement_of(draw, seen, mesh.frame, mesh_names_.at(draw.mesh))));
+        if (!placeable(*placement)) {
+            return;
+        }
+        const auto [at, count] = index_range(draw, *geometry);
+        MoTechGpuPipeline placed = mesh.pipeline;
+        placed.placement = placement.get();
+        redraws_.push_back({placed, at, count});
+        return;
+    }
     const auto first = uint32_t(vertices_.size());
     append_mesh(draw, *geometry, seen, mesh.frame, vertices_);
     if (const uint32_t count = uint32_t(vertices_.size()) - first; count > 0) {
@@ -220,7 +235,8 @@ void Bridge::rebuild_draw(const KeptPass &pass, const MoTechGpuDraw &draw, Later
     const auto past =
         std::upper_bound(pass.worlds.begin(), pass.worlds.end(), draw.first_vertex,
                          [](uint32_t vertex, const WorldRun &run) { return vertex < run.first; });
-    const bool in_world = past != pass.worlds.begin() && draw.first_vertex < std::prev(past)->end;
+    const bool in_world = !draw.pipeline.placement && past != pass.worlds.begin() &&
+                          draw.first_vertex < std::prev(past)->end;
     const WorldStep *step = in_world ? views.step(std::prev(past)->mark) : nullptr;
     if (!step) {
         redraws_.push_back(draw);
@@ -242,6 +258,7 @@ void Bridge::rebuild_draw(const KeptPass &pass, const MoTechGpuDraw &draw, Later
 void Bridge::rebuild(const KeptPass &pass, LaterViews &views) {
     vertices_.assign(pass.vertices.begin(), pass.vertices.end());
     redraws_.clear();
+    redraw_placements_.clear();
     size_t next = 0; // the first recorded draw that is not in yet
     const auto keep_until = [&](size_t end) {
         for (; next < end; ++next) {
