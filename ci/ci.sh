@@ -195,7 +195,7 @@ run_duration() {
 run_budget() {
     configure_preset profile -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
     cmake --build --preset profile --parallel "$(jobs)" --target render_budget_test
-    ctest --test-dir "$ROOT/.scratch/profile" --output-on-failure --no-tests=error -R '^render_budget$'
+    ctest --test-dir "$ROOT/.scratch/profile" --output-on-failure --no-tests=error -R '^render_budget_'
 }
 
 run_send() {
