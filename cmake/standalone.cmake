@@ -48,6 +48,8 @@ else()
     shim/boot/extract_assets.cpp)
   target_link_libraries(dfs_standalone PUBLIC df_shimmy
     PRIVATE SDL3::SDL3-static df_level df_p4ck df_chd_codecs motech_ui)
+  # The extraction screen shows the release of the game in its top left corner.
+  target_compile_definitions(dfs_standalone PRIVATE DF_APP_VERSION="${DF_APP_VERSION}")
 endif()
 if(ANDROID)
   add_library(dutyfree2000 SHARED shim/boot/main.cpp packaging/android/activity.cpp)

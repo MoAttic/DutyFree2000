@@ -23,13 +23,15 @@ constexpr int kWide = 640, kHigh = 360;
 
 int g_whooshes = 0;
 
+constexpr const char *kRelease = "0.1.0-unstable.7";
+
 void count_whoosh(void *) {
     ++g_whooshes;
 }
 
 MoTechExtractScreen screen_at_the_fonts() {
     MoTechExtractScreen screen{};
-    CHECK(motech_extract_screen_init(&screen, 1, {count_whoosh, nullptr}) == MOTECH_OK);
+    CHECK(motech_extract_screen_init(&screen, 1, {count_whoosh, nullptr}, kRelease) == MOTECH_OK);
     return screen;
 }
 
@@ -237,13 +239,16 @@ void a_space_is_never_drawn() {
     }
 }
 
-/** The frame holds the rows, the status, the prompt and POWERED BY, and all of them are drawn. */
+/** The frame holds the rows, the status, the prompt, POWERED BY and the release, all drawn. */
 void every_line_of_the_frame_is_drawn_to_the_last() {
     MoTechExtractScreen screen = screen_with_the_disc();
     const MoTechExtractSummary summary{1, 1, 0};
     CHECK(motech_extract_screen_complete(&screen, &summary) == MOTECH_OK);
     const MoTechExtractFrame frame = frame_of(screen);
-    CHECK(frame.line_count == 4);
+    CHECK(frame.line_count == 5);
+    const MoTechExtractLine &release = line_of(frame, kRelease);
+    CHECK(release.align == MOTECH_EXTRACT_ALIGN_LEFT);
+    CHECK(release.x < kWide / 4.0f && release.baseline_y < kHigh / 4.0f);
     const MoTechExtractLine &label = line_of(frame, "POWERED BY");
     CHECK(label.x > kWide / 2.0f && label.baseline_y < kHigh / 4.0f);
     CHECK(label.align == MOTECH_EXTRACT_ALIGN_RIGHT);
@@ -275,7 +280,7 @@ bool shows_check(const Canvas &canvas, const MoTechExtractLine &line, float text
 
 void a_finished_row_ends_with_a_check_mark_in_both_fonts() {
     MoTechExtractScreen screen{};
-    CHECK(motech_extract_screen_init(&screen, 2, {count_whoosh, nullptr}) == MOTECH_OK);
+    CHECK(motech_extract_screen_init(&screen, 2, {count_whoosh, nullptr}, kRelease) == MOTECH_OK);
     CHECK(motech_extract_screen_add_rom(&screen, "TimeSplitters (USA)") == MOTECH_OK);
     // The next ROM finishes the row above it, here still before the font swap.
     CHECK(motech_extract_screen_add_rom(&screen, "TimeSplitters 2 (USA)") == MOTECH_OK);

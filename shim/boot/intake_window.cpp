@@ -123,7 +123,7 @@ class Screen {
   public:
     /** Opens the window on a screen with a place for that many rows, or throws. */
     explicit Screen(size_t rows) {
-        must(motech_extract_screen_init(&model_, rows, {&Screen::whoosh, this}));
+        must(motech_extract_screen_init(&model_, rows, {&Screen::whoosh, this}, DF_APP_VERSION));
         start_video();
         if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
             dfs_write_text(stderr, "DutyFree2000: no gamepad or sound on the screen: %s\n",
