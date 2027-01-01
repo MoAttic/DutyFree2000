@@ -121,11 +121,15 @@ void an_explicit_folder_boots_its_edition() {
     // The edition has no disc image, and the game is told of none.
     CHECK(started.disc.empty() && started.stack == size_t(512) << 20);
     CHECK(!fake_disk().has("/data/packs/eu/disc.bin"));
-    CHECK(started.mod.empty() && fake_disk().has("/data/packs/eu/ui/strings/english.json"));
+    CHECK(started.mod.empty());
+    // An edition from before the text was an open file writes it at this start.
+    const auto text = fs::path("/data/packs/eu/ui/strings/english.json");
+    fake_disk().remove_tree(text);
     StandaloneOptions options{};
     options.explicit_dir = "/data";
     options.mod = "night";
     CHECK(standalone_launch(program, fake::boot, options) == 42);
+    CHECK(fake_disk().has(text));
     CHECK(fake::state.boots.back().mod == "night" && fake::state.boots.back().elf == "SLES_500.78");
 }
 

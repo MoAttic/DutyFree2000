@@ -109,6 +109,7 @@ inline void put_edition(const std::filesystem::path &folder, const std::string &
     put_list(folder);
     disk.put(folder / kTexture, "png");
     disk.put(folder / kSong, "ogg");
+    disk.put(folder / "ui/strings/english.json", "text");
     for (const auto &path : df::level::cursor_files()) {
         disk.put(folder / path, "cursor");
     }
@@ -126,7 +127,7 @@ inline int boot(const dfs::Launch &args) {
 
 namespace dfs {
 int run(int argc, char **argv, size_t stack_bytes, int (*boot)(const Launch &)) {
-    fake::state.boots.push_back({df::host::fake_disk().working, {}, {}, stack_bytes});
+    fake::state.boots.push_back({df::host::fake_disk().working, {}, {}, {}, stack_bytes});
     Launch args;
     int at = 1;
     if (std::string_view(argv[at]) == "--mod") {
