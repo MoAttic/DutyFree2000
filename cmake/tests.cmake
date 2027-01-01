@@ -434,7 +434,9 @@ if(MOTECH_PROFILE)
   target_compile_options(render_budget_test PRIVATE -UNDEBUG)
   target_include_directories(render_budget_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(render_budget_test PRIVATE df_tiny motech_frame_budget)
-  add_test(NAME render_budget COMMAND render_budget_test)
+  foreach(case IN ITEMS play over)
+    add_test(NAME render_budget_${case} COMMAND render_budget_test ${case})
+  endforeach()
 endif()
 # A raster test with many cases runs as several unit tests, each taking an index and a count and
 # running its share of the cases inside the budget.
