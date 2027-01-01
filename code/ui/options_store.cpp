@@ -102,7 +102,7 @@ Slot orientation_slot(const OptionsField &field) {
                 if (motech_orientation_parse(text, &value) != MOTECH_OK) {
                     return false;
                 }
-                options.orientation = value;
+                options.orientation = static_cast<int>(value);
                 return true;
             }};
 }
