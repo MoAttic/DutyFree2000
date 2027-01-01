@@ -29,6 +29,7 @@ extern "C" {
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_presenter.h"
 #include "sys/sys_report.h"
+#include "sys/sys_tap.h"
 #include "sys/sys_telemetry.h"
 #include "sys/sys_threads.h"
 #include "sys/sys_time.h"
@@ -495,7 +496,13 @@ static void offer_support_screen([[maybe_unused]] const dfs::sys::Diagnostics &d
     }
     auto screen = std::make_unique<SupportScreen>(*copy);
     screen->open_url = [](const char *url) {
-        if (shimmy_runtime_open_url(url) == SHIMMY_OPEN_URL_FAILED) {
+#ifdef __ANDROID__
+        // The game holds no SDL activity, so its own activity opens the link.
+        const bool failed = !dfs::sys::activity_opener()(url);
+#else
+        const bool failed = shimmy_runtime_open_url(url) == SHIMMY_OPEN_URL_FAILED;
+#endif
+        if (failed) {
             dfs_write_text(stderr, "DutyFree2000: the browser did not open %s\n", url);
         }
     };

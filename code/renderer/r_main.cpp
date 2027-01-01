@@ -12,6 +12,7 @@
 #include "sys/sys_interp.h"
 #include "sys/sys_presenter.h"
 #include "sys/sys_report.h"
+#include "sys/sys_tap.h"
 #include "ui/options_store.h"
 #include "ui/ui_public.h"
 #include <algorithm>
@@ -388,7 +389,7 @@ void host_menu_step(Session &, OptionsContext context, const sys::NativeInput &)
 }
 
 /** Waits for one event of the support screen, which also paces the loop. */
-void host_support_step(Session &, SupportScreen &screen, const sys::NativeInput &) {
+void host_support_step(Session &, SupportScreen &screen, sys::Size, const sys::NativeInput &) {
     ui::wait(screen);
 }
 
@@ -471,8 +472,24 @@ void host_menu_step(Session &s, OptionsContext, const sys::NativeInput &input) {
         s.menu->step(key);
 }
 
-/** Turns the pad report of the last frame into a key of the support screen. */
-void host_support_step(Session &s, SupportScreen &screen, const sys::NativeInput &input) {
+/** Hands the touches that waited to the support screen, which is drawn in a design of the frame
+ *  size inside the placed picture. */
+void take_support_taps(const Session &s, SupportScreen &screen, sys::Size design) {
+    const sys::Rect placed =
+        sys::fit_output(known_output(), presentation(effective(s)).widescreen);
+    const MenuLayout layout = support_layout(design.w, design.h);
+    sys::Event event;
+    while (sys::tap_box().take(event)) {
+        const auto at = support_placed_point(placed, design, static_cast<float>(event.x),
+                                             static_cast<float>(event.y));
+        screen.touch(static_cast<uint64_t>(event.code), support_phase(event.type), at, layout);
+    }
+}
+
+/** Turns the pad report of the last frame into a key of the support screen and takes its taps. */
+void host_support_step(Session &s, SupportScreen &screen, sys::Size design,
+                       const sys::NativeInput &input) {
+    take_support_taps(s, screen, design);
     PadMemory &pad = s.pad;
     const uint16_t pressed = static_cast<uint16_t>(input.buttons & ~pad.prev_buttons);
     const auto key = menu_key_from_native(pressed, pad.prev_lx, pad.prev_ly,
@@ -739,6 +756,8 @@ void run_support(Session &s, Frame frame) {
     const uint64_t start = sys::monotonic_ns();
     host_menu_begin(s);
     screen->begin();
+    // Touches are kept from here to the end of the screen and at no other time.
+    sys::tap_box().open(true);
     uint64_t last = sys::monotonic_ns();
     while (!screen->done()) {
         const uint64_t frame_start = sys::monotonic_ns();
@@ -746,11 +765,12 @@ void run_support(Session &s, Frame frame) {
                         static_cast<double>(sys::kNsPerSecond));
         last = frame_start;
         const auto input = render_frame(s, frame.display, frame.size, effective(s), nullptr);
-        host_support_step(s, *screen, input);
+        host_support_step(s, *screen, frame.size, input);
         if (!screen->done()) {
             host_menu_pace(frame_start);
         }
     }
+    sys::tap_box().open(false);
     if (s.host.exclude_time) {
         s.host.exclude_time(sys::monotonic_ns() - start);
     }

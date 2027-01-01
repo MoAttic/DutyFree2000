@@ -66,6 +66,30 @@ MenuLayout support_layout(int width, int height) {
     return menu_layout(MenuPart::Tab, 0, width, height);
 }
 
+std::optional<MoTechPointerPoint> support_placed_point(dfs::sys::Rect placed, dfs::sys::Size design,
+                                                       float x, float y) {
+    const float across = x - static_cast<float>(placed.x);
+    const float down = y - static_cast<float>(placed.y);
+    const bool before = across < 0.0f || down < 0.0f;
+    const bool past =
+        across >= static_cast<float>(placed.w) || down >= static_cast<float>(placed.h);
+    if (before || past) {
+        return std::nullopt;
+    }
+    return MoTechPointerPoint{across * static_cast<float>(design.w) / static_cast<float>(placed.w),
+                              down * static_cast<float>(design.h) / static_cast<float>(placed.h)};
+}
+
+MoTechSupportTouchPhase support_phase(dfs::sys::EventType type) {
+    if (type == dfs::sys::EventType::TouchDown) {
+        return MOTECH_SUPPORT_TOUCH_DOWN;
+    }
+    if (type == dfs::sys::EventType::TouchUp) {
+        return MOTECH_SUPPORT_TOUCH_UP;
+    }
+    return MOTECH_SUPPORT_TOUCH_CANCEL;
+}
+
 MoTechSupportSplashRun support_run(bool headless, const char *testbench) {
     return {headless, testbench != nullptr};
 }
@@ -186,6 +210,33 @@ void SupportScreen::hover(std::optional<MoTechPointerPoint> point, const MenuLay
     if (row && *row != selected_) {
         selected_ = *row;
         sound(MenuCue::Move);
+    }
+}
+
+void SupportScreen::touch(uint64_t finger, MoTechSupportTouchPhase phase,
+                          std::optional<MoTechPointerPoint> point, const MenuLayout &layout) {
+    if (phase_ != SupportPhase::Rest) {
+        tap_ = {};
+        return;
+    }
+    const auto rect = [&layout](size_t row) {
+        const SupportBox box = support_box(row);
+        const auto left = static_cast<float>(layout.x(box.x));
+        const auto top = static_cast<float>(layout.y(box.line));
+        return MoTechRect{left, top, static_cast<float>(layout.x(box.x + box.width)) - left,
+                          static_cast<float>(layout.y(box.line + box.lines)) - top};
+    };
+    const MoTechSupportRows rows{rect(kSupportLink), rect(kSupportWork), rect(kSupportContinue)};
+    // A finger off the layout lies in no row, so it starts no tap and ends one without a press.
+    const MoTechPointerPoint at = point.value_or(MoTechPointerPoint{-1.0f, -1.0f});
+    const MoTechSupportTouch sample{finger, phase, at.x, at.y};
+    MoTechSupportTapped tapped{};
+    if (motech_support_tap_step(&tap_, &copy_, &rows, &sample, &tapped) != MOTECH_OK) {
+        throw std::logic_error("The support screen refused a touch");
+    }
+    if (tapped.row != MOTECH_SUPPORT_ROW_NONE) {
+        selected_ = static_cast<size_t>(tapped.row) - MOTECH_SUPPORT_ROW_LINK;
+        press();
     }
 }
 

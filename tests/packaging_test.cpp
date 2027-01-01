@@ -181,12 +181,20 @@ void the_readme_credits_and_names_the_game() {
     CHECK(!holds(readme, "Install portable mode"));
 }
 
-void the_android_activity_pauses_audio_and_reads_no_pointer() {
+void the_android_activity_pauses_audio_and_reads_a_pointer_for_the_support_screen_alone() {
     const auto source = committed("packaging/android/activity.cpp");
     CHECK(holds(source, "AINPUT_SOURCE_CLASS_JOYSTICK"));
-    for (const char *absent :
-         {"AMotionEvent_getX(", "AMotionEvent_getY(", "AMOTION_EVENT_ACTION_UP"})
-        CHECK(!holds(source, absent));
+    // The one reader of a finger position posts to the box, and reads nothing while it is shut.
+    const auto gate = source.find("!dfs::sys::tap_box().is_open())");
+    const auto forward = source.find("bool forward_touch(");
+    const auto handler = source.find("bool handle_input(");
+    CHECK(forward < gate && gate < handler);
+    const auto post = source.find("void post_touch(");
+    CHECK(post < forward);
+    for (const char *read : {"AMotionEvent_getX(", "AMotionEvent_getY("}) {
+        const auto at = source.find(read);
+        CHECK(at > post && at < forward && source.find(read, at + 1) == std::string::npos);
+    }
     const auto create = source.find("void ANativeActivity_onCreate(");
     CHECK(create != std::string::npos);
     if (create == std::string::npos)
@@ -349,7 +357,7 @@ int main() {
     a_version_folder_is_started_from_its_run_folder();
     refusals_exit_2_with_their_reason();
     the_readme_credits_and_names_the_game();
-    the_android_activity_pauses_audio_and_reads_no_pointer();
+    the_android_activity_pauses_audio_and_reads_a_pointer_for_the_support_screen_alone();
     the_package_build_publishes_installers_and_archives();
     the_presets_share_sources_and_the_gate_prunes_trees();
     the_system_package_installs_its_files();

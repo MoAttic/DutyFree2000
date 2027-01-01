@@ -2,6 +2,7 @@
 #include "boot/standalone.h"
 #include "disc_intake.h"
 #include "sys/sys_public.h"
+#include "sys/sys_tap.h"
 #include <algorithm>
 #include <android/input.h>
 #include <android/keycodes.h>
@@ -18,6 +19,7 @@
 #include <mutex>
 extern "C" {
 #include <shimmy/crash.h>
+#include <shimmy/runtime/url.h>
 }
 #include <stdexcept>
 #include <thread>
@@ -132,6 +134,13 @@ dfs::android::Phone phone_of(AndroidApp *app) {
 // Audits the packs, takes in the disc data when there is none, then runs the game. The game ends
 // with the Activity when the player picks no disc or an essential pack failed.
 void run_game(AndroidApp *app) {
+    // The support screen opens its links through the running Activity.
+    dfs::sys::activity_opener() = [app](const char *url) {
+        std::lock_guard lock(app->mu);
+        return app->activity &&
+               shimmy_android_open_url(app->activity->vm, app->activity->clazz, url) !=
+                   SHIMMY_OPEN_URL_FAILED;
+    };
     const int status = dfs::android::launch(app->root, phone_of(app),
                                             [app] { return android_boot(app->root); });
     if (status != 0 && status != kStoppedExit)
@@ -195,12 +204,48 @@ bool is_press(const AInputEvent *event) {
            (AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK) == AMOTION_EVENT_ACTION_DOWN;
 }
 
+// Posts one pointer of a touch screen event to the box of the support screen.
+void post_touch(const AInputEvent *event, dfs::sys::EventType type, size_t pointer) {
+    dfs::sys::Event touch;
+    touch.type = type;
+    touch.code = AMotionEvent_getPointerId(event, pointer);
+    touch.x = static_cast<int>(AMotionEvent_getX(event, pointer));
+    touch.y = static_cast<int>(AMotionEvent_getY(event, pointer));
+    // A full box drops the touch, and the player taps again.
+    (void)dfs::sys::tap_box().post(touch);
+}
+
+// Hands a touch to the support screen while it is up. At any other time the touch is not read.
+bool forward_touch(const AInputEvent *event) {
+    const bool screen = (AInputEvent_getSource(event) & AINPUT_SOURCE_TOUCHSCREEN) ==
+                        AINPUT_SOURCE_TOUCHSCREEN;
+    if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_MOTION || !screen ||
+        !dfs::sys::tap_box().is_open())
+        return false;
+    using dfs::sys::EventType;
+    const int32_t action = AMotionEvent_getAction(event);
+    const int32_t kind = action & AMOTION_EVENT_ACTION_MASK;
+    const auto index = static_cast<size_t>((action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >>
+                                           AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+    if (kind == AMOTION_EVENT_ACTION_DOWN || kind == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+        post_touch(event, EventType::TouchDown, index);
+    } else if (kind == AMOTION_EVENT_ACTION_UP || kind == AMOTION_EVENT_ACTION_POINTER_UP) {
+        post_touch(event, EventType::TouchUp, index);
+    } else if (kind == AMOTION_EVENT_ACTION_CANCEL) {
+        for (size_t i = 0; i < AMotionEvent_getPointerCount(event); ++i)
+            post_touch(event, EventType::TouchCancel, i);
+    }
+    return true;
+}
+
 bool handle_input(AndroidApp *app, AInputEvent *event) {
     if (is_press(event))
         ++app->presses;
     std::lock_guard lock(app->mu);
     if (!app->window)
         return false;
+    if (forward_touch(event))
+        return true;
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) {
         const int code = AKeyEvent_getKeyCode(event);
         int bit = -1;

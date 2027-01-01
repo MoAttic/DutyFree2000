@@ -7,6 +7,7 @@
  * right and out to the left, each half a second on a sine.
  */
 #include "client/in_pointer.h"
+#include "sys/sys_public.h"
 #include "ui/ui_options.h"
 #include <cstddef>
 #include <filesystem>
@@ -14,6 +15,7 @@
 #include <optional>
 extern "C" {
 #include <motech/support_splash.h>
+#include <motech/support_tap.h>
 }
 
 /** The rows of the screen from the top, and how many there are. */
@@ -28,6 +30,14 @@ struct SupportBox {
 SupportBox support_box(size_t row);
 /** The layout the screen is drawn and pointed at in, for an output of the given size. */
 MenuLayout support_layout(int width, int height);
+
+/** The point of a window inside a picture that is placed in that window and drawn in a design of
+ *  its own size, in the pixels of the design. None outside the picture. */
+std::optional<MoTechPointerPoint> support_placed_point(dfs::sys::Rect placed, dfs::sys::Size design,
+                                                       float x, float y);
+
+/** The phase of a touch event: TouchDown, TouchUp, and a cancel for any other. */
+MoTechSupportTouchPhase support_phase(dfs::sys::EventType type);
 
 /** Where the screen stands. */
 enum class SupportPhase { In, Rest, Out, Done };
@@ -50,6 +60,10 @@ class SupportScreen {
     void hover(std::optional<MoTechPointerPoint> point, const MenuLayout &layout);
     /** Presses the row under a point of the layout. */
     void click(std::optional<MoTechPointerPoint> point, const MenuLayout &layout);
+    /** Takes one finger at a point of the layout, none for a finger off it. A finger that goes down
+     *  and comes up in one row presses it. This screen alone takes touch. */
+    void touch(uint64_t finger, MoTechSupportTouchPhase phase,
+               std::optional<MoTechPointerPoint> point, const MenuLayout &layout);
     /** Sends the screen on its way out. */
     void dismiss();
     SupportPhase phase() const {
@@ -79,6 +93,7 @@ class SupportScreen {
     void sound(MenuCue cue) const;
 
     MoTechSupportSplash copy_;
+    MoTechSupportTap tap_{};
     SupportPhase phase_ = SupportPhase::In;
     size_t selected_ = kSupportContinue;
     double phase_seconds_ = 0.0, clock_ = 0.0;

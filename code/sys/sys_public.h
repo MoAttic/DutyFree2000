@@ -242,13 +242,18 @@ enum class EventType {
     Button,
     Axis,
     Sensor,
-    Timeout
+    Timeout,
+    /** A finger on a touch screen. The support screen alone takes it, and no other menu does. */
+    TouchDown,
+    TouchUp,
+    TouchCancel
 };
 /** One event with the fields its type uses and zero in the rest. */
 struct Event {
     EventType type{};
-    int code{}, value{}, x{}, y{};
-    float dx{}, dy{}; /**< Mouse travel in raw counts, or wheel clicks. */
+    int code{}, value{}, x{}, y{}; /**< A touch holds its finger in code. */
+    /** Mouse travel in raw counts, wheel clicks, or a touch as fractions of the window. */
+    float dx{}, dy{};
     bool repeat{};
     MoTechSensorEvent reading{}; /**< One reading of a motion sensor. */
 };

@@ -4,6 +4,7 @@
 #include "dfs_check.h"
 #include "fakes/fake_disk.h"
 #include "menu_art_fake.h"
+#include "sys/sys_tap.h"
 #include "ui/ui_public.h"
 #include "ui/ui_support.h"
 #include <algorithm>
@@ -179,6 +180,71 @@ void the_pointer_focuses_and_presses_a_row() {
     CHECK(rig.screen.phase() == SupportPhase::Out);
 }
 
+/** A finger that goes down on one point and comes up on another. */
+void swipe(SupportScreen &screen, const MenuLayout &layout,
+           std::optional<MoTechPointerPoint> down, std::optional<MoTechPointerPoint> up) {
+    screen.touch(3, MOTECH_SUPPORT_TOUCH_DOWN, down, layout);
+    screen.touch(3, MOTECH_SUPPORT_TOUCH_UP, up, layout);
+}
+
+void a_tap_opens_a_link_and_continue_dismisses() {
+    Rig rig(third_boot());
+    const MenuLayout layout = support_layout(kWide, kHigh);
+    const auto link = middle_of(layout, kSupportLink), work = middle_of(layout, kSupportWork);
+    swipe(rig.screen, layout, link, link);
+    CHECK(rig.opened.empty());
+    rig.screen.advance(kSupportSlideSeconds);
+    swipe(rig.screen, layout, link, link);
+    swipe(rig.screen, layout, work, work);
+    CHECK((rig.opened ==
+           std::vector<std::string>{"https://itsmo.me/support", "https://itsmo.me/attic"}));
+    CHECK(rig.screen.phase() == SupportPhase::Rest);
+    const auto leave = middle_of(layout, kSupportContinue);
+    swipe(rig.screen, layout, leave, leave);
+    CHECK(rig.screen.phase() == SupportPhase::Out && rig.opened.size() == 2);
+}
+
+void a_finger_dragged_off_a_row_presses_nothing() {
+    Rig rig(third_boot());
+    rig.screen.advance(kSupportSlideSeconds);
+    const MenuLayout layout = support_layout(kWide, kHigh);
+    const auto link = middle_of(layout, kSupportLink), work = middle_of(layout, kSupportWork);
+    const auto leave = middle_of(layout, kSupportContinue);
+    swipe(rig.screen, layout, link, work);
+    swipe(rig.screen, layout, link, std::nullopt);
+    swipe(rig.screen, layout, std::nullopt, link);
+    swipe(rig.screen, layout, leave, link);
+    rig.screen.touch(3, MOTECH_SUPPORT_TOUCH_DOWN, link, layout);
+    rig.screen.touch(3, MOTECH_SUPPORT_TOUCH_CANCEL, link, layout);
+    rig.screen.touch(3, MOTECH_SUPPORT_TOUCH_UP, link, layout);
+    CHECK(rig.opened.empty() && rig.screen.phase() == SupportPhase::Rest);
+}
+
+void a_point_of_the_window_maps_into_the_placed_picture() {
+    const dfs::sys::Rect placed{100, 50, 800, 600};
+    const dfs::sys::Size design{400, 300};
+    const auto at = support_placed_point(placed, design, 500.0f, 350.0f);
+    CHECK(at && near(at->x, 200.0f) && near(at->y, 150.0f));
+    CHECK(!support_placed_point(placed, design, 99.0f, 350.0f));
+    CHECK(!support_placed_point(placed, design, 500.0f, 650.0f));
+}
+
+void a_shut_tap_box_keeps_no_touch() {
+    dfs::sys::TapBox box;
+    dfs::sys::Event touch;
+    CHECK(!box.post(touch) && !box.take(touch));
+    box.open(true);
+    CHECK(box.is_open() && box.post(touch) && box.take(touch) && !box.take(touch));
+    CHECK(box.post(touch));
+    box.open(false);
+    box.open(true);
+    CHECK(!box.take(touch));
+    for (size_t i = 0; i < dfs::sys::TapBox::kMost; ++i) {
+        CHECK(box.post(touch));
+    }
+    CHECK(!box.post(touch));
+}
+
 /** The left edges of all the screen draws now. */
 std::vector<float> drawn(const SupportScreen &screen) {
     Edges edges;
@@ -209,6 +275,10 @@ int main() {
     it_swipes_in_from_the_right_and_out_to_the_left();
     the_keys_open_the_links_and_back_continues();
     the_pointer_focuses_and_presses_a_row();
+    a_tap_opens_a_link_and_continue_dismisses();
+    a_finger_dragged_off_a_row_presses_nothing();
+    a_point_of_the_window_maps_into_the_placed_picture();
+    a_shut_tap_box_keeps_no_touch();
     it_starts_off_the_right_edge_and_rests_inside_the_picture();
     return test_finish();
 }

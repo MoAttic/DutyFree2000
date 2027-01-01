@@ -532,10 +532,25 @@ static std::optional<MoTechPointerPoint> support_point(const sys::Event &event,
                       area.w, area.h);
 }
 
+/** Hands a touch to the support screen, the one screen that takes it. */
+static void support_touch(SupportScreen &screen, const sys::Event &event) {
+    const sys::Size window = sys::window_size();
+    const sys::Rect area = menu_area(window);
+    const MenuLayout layout = support_layout(area.w, area.h);
+    const float x = event.dx * static_cast<float>(window.w) - static_cast<float>(area.x);
+    const float y = event.dy * static_cast<float>(window.h) - static_cast<float>(area.y);
+    screen.touch(static_cast<uint64_t>(event.code), support_phase(event.type),
+                 layout.map({x, y}, area.w, area.h), layout);
+}
+
 /** Hands one host event to the support screen. */
 static void support_event(SupportScreen &screen, const sys::Event &event) {
     const TsOptions &settings = g_store->effective();
     note_prompt_device(event, settings);
+    if (event.type == TouchDown || event.type == TouchUp || event.type == TouchCancel) {
+        support_touch(screen, event);
+        return;
+    }
     if (event.type == Motion || event.type == MouseDown || event.type == MouseUp) {
         sys::cursor(true);
         const sys::Rect area = menu_area(sys::window_size());

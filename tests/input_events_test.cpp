@@ -117,6 +117,10 @@ bool SDL_SetGamepadSensorEnabled(SDL_Gamepad *pad, SDL_SensorType type, bool ena
 const char *SDL_GetScancodeName(SDL_Scancode code) {
     return code == SDL_SCANCODE_W ? "W" : "?";
 }
+// Device 1 is a touch screen and any other a trackpad.
+SDL_TouchDeviceType SDL_GetTouchDeviceType(SDL_TouchID touch) {
+    return touch == 1 ? SDL_TOUCH_DEVICE_DIRECT : SDL_TOUCH_DEVICE_INDIRECT_ABSOLUTE;
+}
 
 namespace {
 using dfs::sys::Event;
@@ -177,6 +181,34 @@ void window_key_and_mouse_events_are_mapped() {
     wheel.wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
     CHECK(translated(wheel).dy == -1);
     CHECK(g_sdl.audio_events > 0);
+}
+
+/** A finger on a screen is a touch and never a click, also when SDL makes a mouse event of it. */
+void touches_are_mapped_and_make_no_click() {
+    SDL_Event finger = of(SDL_EVENT_FINGER_DOWN);
+    finger.tfinger.touchID = 1;
+    finger.tfinger.fingerID = 7;
+    finger.tfinger.x = 0.25f;
+    finger.tfinger.y = 0.5f;
+    Event out = translated(finger);
+    CHECK(out.type == EventType::TouchDown && out.code == 7 && out.dx == 0.25f && out.dy == 0.5f);
+    finger.type = SDL_EVENT_FINGER_UP;
+    CHECK(translated(finger).type == EventType::TouchUp);
+    finger.type = SDL_EVENT_FINGER_CANCELED;
+    CHECK(translated(finger).type == EventType::TouchCancel);
+    finger.type = SDL_EVENT_FINGER_MOTION;
+    CHECK(translated(finger).type == EventType::Other);
+    finger.type = SDL_EVENT_FINGER_DOWN;
+    finger.tfinger.touchID = 2;
+    CHECK(translated(finger).type == EventType::Other);
+    SDL_Event motion = of(SDL_EVENT_MOUSE_MOTION);
+    motion.motion.which = SDL_TOUCH_MOUSEID;
+    CHECK(translated(motion).type == EventType::Other);
+    for (const Uint32 type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
+        SDL_Event button = of(type);
+        button.button.which = SDL_TOUCH_MOUSEID;
+        CHECK(translated(button).type == EventType::Other);
+    }
 }
 
 void an_empty_queue_waits_one_field_or_marks_the_poll() {
@@ -264,6 +296,7 @@ void scan_codes_are_named_inside_the_table() {
 int main() {
     test_begin();
     window_key_and_mouse_events_are_mapped();
+    touches_are_mapped_and_make_no_click();
     an_empty_queue_waits_one_field_or_marks_the_poll();
     a_gamepad_is_opened_once_and_read_through();
     sensor_readings_are_mapped();

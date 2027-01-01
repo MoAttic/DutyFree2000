@@ -430,6 +430,30 @@ void the_pointer_works_the_menu(OptionsMenu &menu, Settings &settings) {
     CHECK(settings.shown(5) == "90" && settings.shown(1) == "100");
 }
 
+/** No menu of the game takes touch: fingers on a tab, a page and a row change nothing. */
+void the_menu_ignores_touch(OptionsMenu &menu, Settings &settings) {
+    menu.open(OptionsContext::Pause);
+    const Page page = menu.page();
+    const auto selected = menu.selected();
+    const std::string row = settings.shown(5);
+    // Where the_pointer_works_the_menu clicks, as fractions of the 1280 by 896 window.
+    for (const auto &[x, y] : {std::pair{1090, 120}, std::pair{640, 348}, std::pair{330, 428}}) {
+        for (const EventType type :
+             {EventType::TouchDown, EventType::TouchUp, EventType::TouchCancel}) {
+            Event e;
+            e.type = type;
+            e.dx = static_cast<float>(x) / 1280.0f;
+            e.dy = static_cast<float>(y) / 896.0f;
+            g_host.events.push_back(e);
+        }
+    }
+    deliver(menu, OptionsContext::Pause);
+    CHECK(g_host.events.empty());
+    CHECK(menu.open() && menu.page() == page && menu.selected() == selected);
+    CHECK(settings.shown(5) == row);
+    menu.close();
+}
+
 /** The menu draws its own cursor in a style that has pictures, and the system shows none then. */
 void the_menu_draws_its_cursor(OptionsMenu &menu, Settings &settings) {
     const auto shown = [&](int style) {
@@ -567,6 +591,7 @@ int main() {
     a_guest_menu_takes_the_keys_without_the_mouse();
     the_menu_owns_the_devices(menu, settings);
     the_pointer_works_the_menu(menu, settings);
+    the_menu_ignores_touch(menu, settings);
     the_menu_draws_its_cursor(menu, settings);
     bindings_are_captured_and_played(menu, settings);
     the_gyro_turns_the_view_in_play(menu, settings);

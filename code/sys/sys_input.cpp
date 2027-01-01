@@ -122,9 +122,48 @@ bool translate_keyboard(const SDL_Event &event, Event &out) {
     return true;
 }
 
+/** Tells whether SDL made a mouse event out of a touch. No menu takes one as a click. */
+bool from_touch(const SDL_Event &event) {
+    if (event.type == SDL_EVENT_MOUSE_MOTION) {
+        return event.motion.which == SDL_TOUCH_MOUSEID;
+    }
+    const bool button =
+        event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP;
+    return button && event.button.which == SDL_TOUCH_MOUSEID;
+}
+
+/** Maps a finger on a touch screen, and false when the event is none. A finger on a trackpad moves
+ *  the mouse and is no touch. */
+bool translate_touch(const SDL_Event &event, Event &out) {
+    using enum EventType;
+    EventType type = Other;
+    if (event.type == SDL_EVENT_FINGER_DOWN) {
+        type = TouchDown;
+    } else if (event.type == SDL_EVENT_FINGER_UP) {
+        type = TouchUp;
+    } else if (event.type == SDL_EVENT_FINGER_CANCELED) {
+        type = TouchCancel;
+    }
+    if (type == Other ||
+        SDL_GetTouchDeviceType(event.tfinger.touchID) != SDL_TOUCH_DEVICE_DIRECT) {
+        return false;
+    }
+    // An event holds an int, so the high half of the finger folds into the low one.
+    constexpr unsigned kHalfIdBits = 32;
+    const uint64_t finger = event.tfinger.fingerID;
+    out.type = type;
+    out.code = static_cast<int>(static_cast<uint32_t>(finger ^ (finger >> kHalfIdBits)));
+    out.dx = event.tfinger.x;
+    out.dy = event.tfinger.y;
+    return true;
+}
+
 /** Maps the mouse events, and false when the event is not one of them. */
 bool translate_mouse(const SDL_Event &event, Event &out) {
     using enum EventType;
+    if (from_touch(event)) {
+        return false;
+    }
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION:
         out = {Motion,           0, 0, int(event.motion.x), int(event.motion.y), event.motion.xrel,
@@ -294,7 +333,7 @@ bool next_event(Event &out, bool wait) {
     out = {};
     // An event no table knows stays EventType::Other.
     const bool keyed = translate_window(event, out) || translate_keyboard(event, out);
-    const bool pointed = keyed || translate_mouse(event, out);
+    const bool pointed = keyed || translate_mouse(event, out) || translate_touch(event, out);
     (void)(pointed || translate_gamepad(event, out) || translate_sensor(event, out));
     return true;
 }
