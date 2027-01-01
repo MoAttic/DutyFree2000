@@ -453,10 +453,8 @@ void fit_channel(const Gathered &gathered, size_t vertex, size_t channel, MeshLi
 
 /** Works out the light of a mesh, so that all of it together is the light painted on the mesh. */
 MeshLight light_mesh(const MoTechLightScene &scene, const Gathered &gathered) {
-    MeshLight mesh;
-    mesh.live = live_lights(scene, gathered);
-    mesh.ambient.resize(gathered.vertices.size());
-    mesh.dimmed.resize(gathered.vertices.size());
+    MeshLight mesh{std::vector<Rgb>(gathered.vertices.size()),
+                   std::vector<Rgb>(gathered.vertices.size()), live_lights(scene, gathered)};
     for (size_t vertex = 0; vertex < gathered.vertices.size(); ++vertex) {
         for (size_t channel = 0; channel < kRgbFloats; ++channel) {
             fit_channel(gathered, vertex, channel, mesh);
