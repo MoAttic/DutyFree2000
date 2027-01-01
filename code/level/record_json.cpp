@@ -49,16 +49,16 @@ Record number_of(float value) {
         return std::to_string(std::bit_cast<uint32_t>(value));
     }
     if (value == 0) {
-        return double{value}; // A whole number would lose the sign of a zero.
+        return static_cast<double>(value); // A whole number would lose the sign of a zero.
     }
     std::array<char, kFloatText> text{};
     const auto wrote = std::to_chars(text.data(), text.data() + text.size(), value);
     Record number = Record::parse(text.data(), wrote.ptr);
     // The short text of the largest float lies above it, so that one is written in full.
     const auto near = number.get<double>();
-    const bool inside = std::abs(near) <= double{std::numeric_limits<float>::max()};
+    const bool inside = std::abs(near) <= static_cast<double>(std::numeric_limits<float>::max());
     const bool same = inside && static_cast<float>(near) == value;
-    return same ? number : Record(double{value});
+    return same ? number : Record(static_cast<double>(value));
 }
 
 /** The bits of such a number. */
@@ -77,7 +77,7 @@ uint32_t float_bits(const Record &number) {
         throw std::runtime_error("A number is missing");
     }
     const auto value = number.get<double>();
-    if (std::abs(value) > double{std::numeric_limits<float>::max()}) {
+    if (std::abs(value) > static_cast<double>(std::numeric_limits<float>::max())) {
         throw std::runtime_error("A number is too large");
     }
     return std::bit_cast<uint32_t>(static_cast<float>(value));
