@@ -130,6 +130,9 @@ struct PS2Runtime {
     void handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encoded);
     void handleBreak(uint8_t *rdram, R5900Context *ctx);
     void SignalException(R5900Context *ctx, PS2Exception e);
+    /** Stops the run on a program counter that left the program. The source is the address of the
+     * jump or native routine that moved it there, and zero for the entry of a run. */
+    [[noreturn]] void jumpOutsideProgram(R5900Context *ctx, uint32_t source, uint32_t instruction);
     bool eeCheckpointDue();
     void executeVU0Microprogram(uint8_t *rdram, R5900Context *ctx, uint32_t address);
 

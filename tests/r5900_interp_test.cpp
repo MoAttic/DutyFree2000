@@ -148,14 +148,32 @@ static void test_field_without_core(uint8_t *ram) {
     k_shutdown();
 }
 
+/** A jump out of the program ends the process with exit 78, naming the jump and its address. */
+static void test_jump_outside(uint8_t *ram) {
+    PS2Runtime rt(shim_imports());
+    rt.rdram = ram;
+    std::fill_n(g_ps2RecompiledFunctionTable, g_ps2RecompiledFunctionTableSlotCount,
+                r5900_interpret);
+    constexpr U program[] = {r(0, 10, 0, 0, 0, 8), 0};
+    std::memcpy(ram + base, program, sizeof program);
+    R5900Context c;
+    c.pc = base;
+    c.r[10] = _mm_cvtsi32_si128(0x100000);
+    r5900_interpret(ram, &c, &rt);
+    assert(false && "the jump ran on");
+}
+
 /** With the argument "field" the run holds the field case alone, because the kernel keeps its thread
- *  and semaphore numbers for the life of the process. */
+ *  and semaphore numbers for the life of the process. With "jump" it holds the jump case. */
 int main(int argc, char **argv) {
     test_begin();
     std::vector<uint8_t> ram(PS2_RAM_SIZE);
     if (argc > 1 && std::string_view(argv[1]) == "field") {
         test_field_without_core(ram.data());
         return test_finish();
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "jump") {
+        test_jump_outside(ram.data());
     }
     auto imports = shim_imports();
     imports.kernel_trap = [](int n, R5900Context *c) {

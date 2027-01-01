@@ -599,6 +599,10 @@ if(TARGET dfs_standalone)
   endif()
   # A field wait of a program without an interpreter core, in a process of its own.
   add_test(NAME r5900_field_without_core COMMAND r5900_interp_test field)
+  # A jump out of the program ends the run, so it needs a process of its own.
+  add_test(NAME r5900_jump_outside COMMAND r5900_interp_test jump)
+  set_tests_properties(r5900_jump_outside PROPERTIES PASS_REGULAR_EXPRESSION
+    "jump outside the program to 0x00100000 from 0x00200000 \\(instruction 0x01400008")
   # The saved bytes, the replay and the heap of ragdolls each run as a unit test of their own, so
   # each fits the CPU budget.
   foreach(index RANGE 2)

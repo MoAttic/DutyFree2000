@@ -338,6 +338,16 @@ void PS2Runtime::SignalException(R5900Context *c, PS2Exception e) {
     missing(c, "exception " + std::to_string((int)e));
 }
 
+/** Stops the run on a jump out of the program and names the jump. */
+void PS2Runtime::jumpOutsideProgram(R5900Context *c, uint32_t source, uint32_t instruction) {
+    char b[kJumpMessageBytes];
+    motech_text_message(b, sizeof b,
+                        "jump outside the program to 0x%08x from 0x%08x (instruction 0x%08x, "
+                        "ra 0x%08x, sp 0x%08x)",
+                        c->pc, source, instruction, getRegU32(c, kRegRa), getRegU32(c, kRegSp));
+    missing(c, b);
+}
+
 /** Stops the run on a VU0 microprogram, which the shim does not run. */
 void PS2Runtime::executeVU0Microprogram(uint8_t *, R5900Context *c, uint32_t a) {
     char b[kShortMessageBytes];

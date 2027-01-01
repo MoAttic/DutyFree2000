@@ -19,6 +19,7 @@ inline constexpr size_t kLineBytes = 256;
 inline constexpr size_t kNameBytes = 128;
 inline constexpr size_t kMessageBytes = 96;
 inline constexpr size_t kShortMessageBytes = 64;
+inline constexpr size_t kJumpMessageBytes = 128;
 inline constexpr size_t kMaxTraceWindows = 100000;
 
 /** Widths and sizes of guest memory accesses and quad words. */

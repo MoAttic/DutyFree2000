@@ -400,6 +400,9 @@ struct Cpu {
     PS2Runtime &rt;
     u32 w = 0, s = 0, t = 0, d = 0, h = 0, f = 0;
     u32 next = 0;
+    /** The address of the last jump or native routine that moved the program counter, and zero
+     * before the first one of this run. */
+    u32 source = 0;
     bool delay = false, transfer = false;
     u64 reg(unsigned i) const {
         u64 v;
@@ -1649,24 +1652,30 @@ struct Cpu {
             unsupported();
         }
     }
+    /** Stops the run on a program counter that left the program and names where it came from. */
+    [[noreturn]] void jumpOutside() {
+        u32 instruction = 0;
+        if (source) {
+            std::memcpy(&instruction, ram + (source & kPhysMask), sizeof instruction);
+        }
+        rt.jumpOutsideProgram(&c, source, instruction);
+    }
     /** What the run loop does after it looks for a native routine at the program counter. */
     enum class Step { Execute, Again, Done };
     /** Finds the native routine for a physical address: a promoted one first, then the recompiled
-     * one. A mapped address with neither raises an address error. */
+     * one. An address with neither is outside the program and stops the run. */
     game_native_fn findNative(u32 physical, const game_native_fn *promote, u32 promote_count) {
-        game_native_fn fn = nullptr;
         const u32 base = g_ps2RecompiledFunctionTableBase;
-        if (physical >= base && physical < g_ps2RecompiledFunctionTableEnd) {
-            const u32 slot = (physical - base) >> 2;
-            if (slot < promote_count) {
-                fn = promote[slot];
-            }
-            if (!fn) {
-                fn = g_ps2RecompiledFunctionTable[slot];
-                if (!fn) {
-                    rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
-                }
-            }
+        if (physical < base || physical >= g_ps2RecompiledFunctionTableEnd) {
+            jumpOutside();
+        }
+        const u32 slot = (physical - base) >> 2;
+        game_native_fn fn = slot < promote_count ? promote[slot] : nullptr;
+        if (!fn) {
+            fn = g_ps2RecompiledFunctionTable[slot];
+        }
+        if (!fn) {
+            jumpOutside();
         }
         return fn;
     }
@@ -1674,7 +1683,7 @@ struct Cpu {
     Step callNative(u32 pc, u32 physical, u32 resume, const game_native_fn *&promote,
                     u32 &promote_count) {
         const game_native_fn fn = findNative(physical, promote, promote_count);
-        if (!fn || fn == r5900_interpret) {
+        if (fn == r5900_interpret) {
             return Step::Execute;
         }
         rt.dispatchGuestBranch(ram, &c,
@@ -1683,6 +1692,7 @@ struct Cpu {
         if (c.pc == resume) {
             return Step::Done;
         }
+        source = pc;
         c.r[0] = _mm_setzero_si128();
         promote = game_promote_table(&promote_count);
         return Step::Again;
@@ -1694,6 +1704,9 @@ struct Cpu {
         c.pc = pc + kInsnBytes;
         execute(load<u32>(c.pc));
         c.in_delay_slot = false;
+        if (transfer) {
+            source = pc;
+        }
         if (transfer && next == resume) {
             c.pc = next;
             return true;
@@ -1714,7 +1727,7 @@ struct Cpu {
         while (!rt.stopRequested) {
             u32 pc = c.pc, physical = pc & kPhysMask;
             if ((pc & kInsnAlignMask) || physical >= PS2_RAM_SIZE) {
-                rt.SignalException(&c, EXCEPTION_ADDRESS_ERROR);
+                jumpOutside();
             }
             if (lookup) {
                 const Step step = callNative(pc, physical, resume, promote, promote_count);
