@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "standalone.h"
+#include "game_packs.h"
 #include "host.h"
-#include "level/cursor_files.h"
+#include "intake.h"
 #include "level/level_export.h"
-#include "qcommon/com_pack.h"
 #include "standalone_editions.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_report.h"
@@ -16,7 +16,6 @@
 #include <vector>
 
 #ifndef __ANDROID__
-#include "intake.h"
 extern "C" {
 #include <shimmy/paths.h>
 }
@@ -37,8 +36,15 @@ constexpr size_t kErrorBytes = 256;
 #endif
 /** Bytes of stack the boot thread runs on. */
 constexpr size_t kStackBytes = size_t(512) << 20;
-/** The exit status when no disc data is found. */
-constexpr int kNoDataExit = 3;
+/** The exit status of a player who closed the game before it started, and of a pack that stops it.
+ *  A phone tells both apart from a run of the game, so it gets its own status. */
+#ifdef __ANDROID__
+constexpr int kCancelledExit = kStoppedExit;
+constexpr int kBrokenExit = kStoppedExit;
+#else
+constexpr int kCancelledExit = 0;
+constexpr int kBrokenExit = 1;
+#endif
 /** The prefix of the command line option that carries its disc path. */
 constexpr std::string_view kDiscEquals = "--disc=";
 /** The message of a disc option with no path. */
@@ -201,24 +207,6 @@ void push_system_dirs(std::vector<fs::path> &out, const StandaloneOptions &optio
 #endif
 #endif
 
-/** Checks the pack in a folder. One from before the cursors were open files writes them once from
- *  its own copy of the disc packs. */
-dfs::PackCheck checked_pack(const fs::path &folder) {
-    const std::vector<std::string> required = df::level::cursor_files();
-    auto check = dfs::check_pack(folder, required);
-    if (check.state != dfs::PackState::MissingAssets) {
-        return check;
-    }
-    try {
-        for (const auto &reason : df::level::export_cursors(folder)) {
-            dfs_write_text(stderr, "DutyFree2000: no mouse cursor from %s\n", reason.c_str());
-        }
-    } catch (const std::exception &e) {
-        dfs_write_text(stderr, "DutyFree2000: cannot write the mouse cursors: %s\n", e.what());
-    }
-    return dfs::check_pack(folder, required);
-}
-
 /** Replaces the lighting data of an older program with that of this one, once, from the pack's own
  *  copy of the disc packs. A folder that refuses it still boots, and the renderer turns the older
  *  data away. */
@@ -237,39 +225,13 @@ void refresh_lighting(const fs::path &folder) {
     }
 }
 
-/** Finds the edition a folder holds a complete install of, or none. */
-const Edition *find_bootable(const fs::path &candidate) {
-    if (!df::host::is_file(candidate / "disc.bin")) {
-        return nullptr;
-    }
-    for (const auto &edition : editions) {
-        if (!df::host::is_file(candidate / edition.boot)) {
-            continue;
-        }
-        // An older or incomplete install never boots. The search moves on and the player is asked
-        // to supply the disc again. Saves and settings stay where they are.
-        if (auto check = checked_pack(candidate); check.state != dfs::PackState::Ready) {
-            dfs_write_text(stderr, "DutyFree2000: %s (%s)\n", dfs::pack_prompt(check.state).c_str(),
-                           candidate.string().c_str());
-            return nullptr;
-        }
-        return &edition;
-    }
-    return nullptr;
-}
-
-/** Boots the edition a folder holds. Nothing when the folder holds none. */
-std::optional<int> boot_candidate(char *program, int (*boot)(const dfs::Launch &),
-                                  const fs::path &candidate) {
-    const Edition *edition = find_bootable(candidate);
-    if (!edition) {
-        return std::nullopt;
-    }
-    refresh_lighting(candidate);
-    if (!df::host::change_dir(candidate)) {
+/** Boots the edition the audit chose. */
+int boot_folder(char *program, int (*boot)(const dfs::Launch &), const dfs::boot::PackStart &start) {
+    refresh_lighting(start.folder);
+    if (!df::host::change_dir(start.folder)) {
         return 1;
     }
-    std::string elf = edition->boot, names = "-", disc = "disc.bin";
+    std::string elf = start.boot, names = "-", disc = "disc.bin";
     char *args[] = {program, elf.data(), names.data(), disc.data()};
     return dfs::run(int(std::size(args)), args, kStackBytes, boot);
 }
@@ -283,7 +245,7 @@ int no_data_exit(const fs::path &target) {
                    "extracted disc files in %s, "
                    "pass --disc <path>, or set DUTYFREE2000_DISC.\n",
                    where.c_str());
-    return kNoDataExit;
+    return kStoppedExit;
 }
 
 #ifndef __ANDROID__
@@ -318,41 +280,85 @@ bool may_show_window(const StandaloneOptions &options) {
     }
     return options.has_display.has_value() ? *options.has_display : standalone_has_display();
 }
+#endif
 
-/** Boots the edition an intake extracted, or says it has no boot image. */
-int boot_extracted(char *program, int (*boot)(const dfs::Launch &), const fs::path &folder) {
-    if (auto rc = boot_candidate(program, boot, folder)) {
-        return *rc;
+/** What the intake of one launch works from. */
+dfs::intake::Request intake_request(const StandaloneOptions &options) {
+    dfs::intake::Request request;
+    request.root = options.explicit_dir;
+#ifdef __ANDROID__
+    // The picked disc is copied here, and the copy stays.
+    request.scan_dirs = {options.explicit_dir / "media"};
+    request.display = true;
+    request.pick_after_failure = true;
+#else
+    if (request.root.empty()) {
+        const DataRoot data = resolve_data_root(options, path_env(options));
+        request.root = data.path;
+        request.scan_dirs = package_data_dirs(options, data);
     }
-    dfs_write_text(stderr, "DutyFree2000: the disc data in %s has no boot image.\n",
-                   folder.string().c_str());
-    return 1;
+    request.disc = requested_media(options);
+    request.display = may_show_window(options);
+#endif
+    request.remembered = dfs::boot::remembered_disc(request.root);
+    return request;
+}
+
+/** Says what the failed packs lack and, with a window, waits for a press. False ends the game. */
+bool goes_on(const dfs::intake::Request &request, const dfs::boot::PackStart &start) {
+    for (const auto &failure : start.failed) {
+        for (const auto &line : dfs::intake::describe(failure)) {
+            dfs_write_text(stderr, "DutyFree2000: %s\n", line.c_str());
+        }
+    }
+    const bool stops = start.verdict == MOTECH_PACK_EXIT;
+    if (start.failed.empty() || !request.display) {
+        return !stops;
+    }
+    return dfs::intake::show_failures(start.failed) && !stops;
+}
+
+/** Boots what the audit found whole, or ends on what it found broken. */
+int boot_audited(char *program, int (*boot)(const dfs::Launch &),
+                 const dfs::intake::Request &request, const dfs::boot::PackStart &start) {
+    if (start.cancelled) {
+        return kCancelledExit;
+    }
+    if (!goes_on(request, start)) {
+        return start.verdict == MOTECH_PACK_EXIT ? kBrokenExit : kCancelledExit;
+    }
+    dfs::boot::remember_packs(request.root, start.disc);
+    return boot_folder(program, boot, start);
 }
 
 /** Takes in the game data from a disc image, then boots the edition it leaves. */
 int intake_launch(char *program, int (*boot)(const dfs::Launch &),
-                  const StandaloneOptions &options) {
-    const DataRoot data = resolve_data_root(options, path_env(options));
-    const dfs::intake::Request request{data.path, requested_media(options),
-                                       package_data_dirs(options, data), may_show_window(options)};
+                  const dfs::intake::Request &request) {
     const dfs::intake::Result result = dfs::intake::run(request);
     switch (result.status) {
-    case dfs::intake::Status::Extracted:
-        return boot_extracted(program, boot, result.folder);
+    case dfs::intake::Status::Extracted: {
+        dfs::boot::remember_packs(request.root, result.disc);
+        const auto start = dfs::boot::audit_packs({{result.folder}, request});
+        if (start.verdict == MOTECH_PACK_FIRST_START) {
+            dfs_write_text(stderr, "DutyFree2000: the disc data in %s has no boot image.\n",
+                           result.folder.string().c_str());
+            return 1;
+        }
+        return boot_audited(program, boot, request, start);
+    }
     case dfs::intake::Status::Cancelled:
-        return 0;
+        return kCancelledExit;
     case dfs::intake::Status::Failed:
         dfs_write_text(stderr, "DutyFree2000: %s\n", result.error.c_str());
-        return 1;
+        return kBrokenExit;
     case dfs::intake::Status::NoMedia:
         if (!result.error.empty()) {
             dfs_write_text(stderr, "DutyFree2000: %s\n", result.error.c_str());
         }
-        return no_data_exit(data.path);
+        return no_data_exit(request.root);
     }
     return 1;
 }
-#endif
 
 /** Marks the arguments as a standalone launch with an error. */
 void fail_args(StandaloneArgs &result, std::string message) {
@@ -480,38 +486,30 @@ std::vector<fs::path> standalone_search_dirs(const StandaloneOptions &options) {
     return candidates;
 }
 
-/** Tells whether a data folder holds an edition that boots. */
-bool standalone_has_edition(const fs::path &directory) {
-    StandaloneOptions options{};
-    options.explicit_dir = directory;
-    const auto dirs = standalone_search_dirs(options);
-    return std::any_of(dirs.begin(), dirs.end(),
-                       [](const fs::path &dir) { return find_bootable(dir) != nullptr; });
-}
-
-/** Boots the edition in a folder, or names the data it needs when none is there. */
+/** Audits the packs of a folder and boots its edition, or names the data it needs. */
 int standalone_launch(char *program, int (*boot)(const dfs::Launch &), fs::path dir) {
     StandaloneOptions options{};
     options.explicit_dir = std::move(dir);
     return standalone_launch(program, boot, options);
 }
 
-/** Boots the edition the search finds. Without one, takes in the data from a disc image. */
+/** Audits the packs the search finds and boots. Without any, takes in the data from a disc. */
 int standalone_launch(char *program, int (*boot)(const dfs::Launch &),
                       const StandaloneOptions &options) {
+    const dfs::intake::Request request = intake_request(options);
     // A disc the player names is extracted even when an edition is ready.
-    const bool forced = options.explicit_dir.empty() && !options.disc_path.empty();
-    if (!forced) {
-        for (const auto &candidate : standalone_search_dirs(options)) {
-            if (auto rc = boot_candidate(program, boot, candidate)) {
-                return *rc;
-            }
-        }
+    if (options.explicit_dir.empty() && !options.disc_path.empty()) {
+        return intake_launch(program, boot, request);
+    }
+    const auto start = dfs::boot::audit_packs({standalone_search_dirs(options), request});
+    if (start.verdict != MOTECH_PACK_FIRST_START || start.cancelled) {
+        return boot_audited(program, boot, request, start);
     }
 #ifndef __ANDROID__
-    if (options.explicit_dir.empty()) {
-        return intake_launch(program, boot, options);
+    // A folder the caller names is only booted, never extracted into.
+    if (!options.explicit_dir.empty()) {
+        return no_data_exit({});
     }
 #endif
-    return no_data_exit({});
+    return intake_launch(program, boot, request);
 }

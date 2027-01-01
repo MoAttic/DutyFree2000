@@ -14,6 +14,9 @@ class Vfs;
 /** True for a mod name of at most 64 lowercase letters, digits, dashes and underscores. */
 bool valid_mod_name(std::string_view name);
 
+/** True when the named mod under a folder loads. A bad one does not throw. */
+bool mod_loads(const std::filesystem::path &root, const std::string &name);
+
 /**
  * A mod pack: a folder whose mod.json holds only {"name":"<name>"} in at most 4096 bytes. Loose
  * files mirror disc paths beneath the folder in lowercase, so PAK/MISC.PAK is pak/misc.pak.

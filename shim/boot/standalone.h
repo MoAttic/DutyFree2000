@@ -33,6 +33,10 @@ struct StandaloneOptions {
     std::optional<bool> has_display;
 };
 
+/** The exit status when no disc data is found. A phone also gets it when the game ends before it
+ *  starts: the player cancelled, or an essential pack failed. */
+inline constexpr int kStoppedExit = 3;
+
 /** Binds the function table to the program: the edition, the executable section and syscalls. */
 void standalone_bind(const df::Elf &elf);
 /** Reads the standalone options of the command line. The first foreign option ends the read. */
@@ -41,12 +45,10 @@ StandaloneArgs standalone_parse_args(int argc, char **argv);
 bool standalone_has_display();
 /** Lists the folders that may hold the disc data, in the order the search tries them. */
 std::vector<std::filesystem::path> standalone_search_dirs(const StandaloneOptions &options);
-/** Tells whether a data folder holds an edition that boots. */
-bool standalone_has_edition(const std::filesystem::path &directory);
-/** Boots the edition in a folder, or names the data it needs when none is there. */
+/** Audits the packs of a folder and boots its edition, or names the data it needs. */
 int standalone_launch(char *program, int (*boot)(const dfs::Launch &),
                       std::filesystem::path directory = {});
-/** Boots the edition the search finds. Without one, takes in the data from a disc image. */
+/** Audits the packs the search finds and boots. Without any, takes in the data from a disc. */
 int standalone_launch(char *program, int (*boot)(const dfs::Launch &),
                       const StandaloneOptions &options);
 #ifdef __ANDROID__

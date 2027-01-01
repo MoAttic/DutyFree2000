@@ -1,0 +1,387 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "game_packs.h"
+#include "editions.h"
+#include "host.h"
+#include "level/cursor_files.h"
+#include "level/level_export.h"
+#include "qcommon/com_mod.h"
+#include "qcommon/com_pack.h"
+#include "sys/sys_report.h"
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <stdexcept>
+
+namespace dfs::boot {
+namespace {
+namespace fs = std::filesystem;
+using dfs::intake::Status;
+
+/** The id and the name of the essential pack. */
+constexpr const char *kGameEntry = "timesplitters";
+constexpr const char *kGameTitle = "TimeSplitters";
+/** The disc image of an edition and the list of its open files. */
+constexpr const char *kImage = "disc.bin";
+constexpr const char *kDiscList = "defs/disc.json";
+/** The folder of the disc packs of an edition and what comes before their names. */
+constexpr const char *kPakPrefix = "PAK/asset-";
+/** The manifest of a mod. */
+constexpr const char *kModManifest = "mod.json";
+
+/** The files of an edition, each under the lowercase path the audit knows it by. */
+using Files = std::map<std::string, std::string>;
+
+/** A path of a pack as MoTech takes it. */
+std::string pack_path(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    return text;
+}
+
+/** The text of a file, or nothing when it cannot be read. */
+std::string read_text(const fs::path &path) {
+    if (!df::host::is_file(path)) {
+        return {};
+    }
+    std::string text(df::host::size(path), '\0');
+    df::host::open_read(path)->read(text.data(), static_cast<std::streamsize>(text.size()));
+    return text;
+}
+
+/** The list of the open files, discarded when it is missing or not an object. */
+nlohmann::json disc_list(const fs::path &folder) {
+    auto list = nlohmann::json::parse(read_text(folder / kDiscList), nullptr, false);
+    return list.is_object() ? list : nlohmann::json(nlohmann::json::value_t::discarded);
+}
+
+/** Every file an edition should hold. Its list of open files names most of them. */
+Files expected_files(const fs::path &folder, const installer::Version &version) {
+    Files files;
+    const auto add = [&files](const std::string &path) { files.emplace(pack_path(path), path); };
+    for (const char *path : {kImage, version.boot, "version.json", pack_manifest_name, kDiscList}) {
+        add(path);
+    }
+    add(std::string(kPakPrefix) + "MISC.PAK");
+    for (const auto &path : df::level::cursor_files()) {
+        add(path);
+    }
+    const auto list = disc_list(folder);
+    if (list.is_discarded()) {
+        return files;
+    }
+    for (const auto &[pack, entries] : list.items()) {
+        add(kPakPrefix + pack);
+        for (const auto &entry : entries) {
+            add(entry.value("file", std::string(kDiscList)));
+        }
+    }
+    return files;
+}
+
+/** Tells whether the content of a file that is there is what an edition needs. */
+bool sound_content(const fs::path &folder, const installer::Version &version,
+                   const std::string &path) {
+    if (path == kImage) {
+        return df::host::size(folder / path) > 0;
+    }
+    if (path == version.boot) {
+        return df::host::size(folder / path) == version.size;
+    }
+    if (path == pack_manifest_name) {
+        const auto manifest = read_pack_manifest(folder);
+        return manifest && manifest->edition == version.key;
+    }
+    return path != kDiscList || !disc_list(folder).is_discarded();
+}
+
+/** Looks at one expected file of an edition. */
+int look_at(const fs::path &folder, const installer::Version &version, const std::string &path) {
+    if (!df::host::is_file(folder / path)) {
+        return MOTECH_ERR_NOT_FOUND;
+    }
+    return sound_content(folder, version, path) ? MOTECH_OK : MOTECH_ERR_FORMAT;
+}
+
+/** The edition of a key, or null. */
+const installer::Version *version_of(const std::string &key) {
+    for (const auto &version : installer::versions) {
+        if (key == version.key) {
+            return &version;
+        }
+    }
+    return nullptr;
+}
+
+/** The edition installed in a folder, or null when the folder holds none. */
+const installer::Version *installed_in(const fs::path &folder) {
+    if (const auto manifest = read_pack_manifest(folder)) {
+        return version_of(manifest->edition);
+    }
+    if (!df::host::is_file(folder / kImage)) {
+        return nullptr;
+    }
+    // Two editions share a program name, so the name of the folder decides first.
+    const auto *named = version_of(folder.filename().string());
+    if (named && df::host::is_file(folder / named->boot)) {
+        return named;
+    }
+    for (const auto &version : installer::versions) {
+        if (df::host::is_file(folder / version.boot)) {
+            return &version;
+        }
+    }
+    return nullptr;
+}
+
+/** A pack from before the cursors were open files writes them once from its own disc packs. */
+void write_cursors(const fs::path &folder) {
+    const auto cursors = df::level::cursor_files();
+    const bool whole = std::all_of(cursors.begin(), cursors.end(), [&folder](const auto &path) {
+        return df::host::is_file(folder / path);
+    });
+    if (whole) {
+        return;
+    }
+    try {
+        for (const auto &reason : df::level::export_cursors(folder)) {
+            dfs_write_text(stderr, "DutyFree2000: no mouse cursor from %s\n", reason.c_str());
+        }
+    } catch (const std::exception &e) {
+        dfs_write_text(stderr, "DutyFree2000: cannot write the mouse cursors: %s\n", e.what());
+    }
+}
+
+/** An installed edition with the files it should hold. */
+struct Installed {
+    fs::path folder;
+    const installer::Version *version = nullptr;
+    Files files;
+
+    bool whole() const {
+        return std::all_of(files.begin(), files.end(), [this](const auto &file) {
+            return look_at(folder, *version, file.second) == MOTECH_OK;
+        });
+    }
+};
+
+/** A mod of the player, with the id and the name of its pack. */
+struct Mod {
+    std::string folder, id, title;
+};
+
+/** Everything the calls of the MoTech pack store work on. */
+struct Store {
+    const PackHome &home;
+    fs::path mods_root;
+    std::vector<Mod> mods;
+    Installed game;  // The edition of the essential pack, no version when none is installed.
+    fs::path mod;    // The folder of the mod that is looked at.
+    fs::path found;  // The disc the ROM search found.
+    fs::path reread; // The disc that was read again.
+    bool cancelled = false;
+
+    /** The first whole edition in the order of the search, else the first installed one. */
+    void choose() {
+        game = {};
+        for (const auto &folder : home.folders) {
+            const auto *version = installed_in(folder);
+            if (!version) {
+                continue;
+            }
+            write_cursors(folder);
+            Installed here{folder, version, expected_files(folder, *version)};
+            const bool whole = here.whole();
+            if (whole || !game.version) {
+                game = std::move(here);
+            }
+            if (whole) {
+                return;
+            }
+        }
+    }
+
+    const Mod *mod_of(const char *id) const {
+        const auto at = std::find_if(mods.begin(), mods.end(),
+                                     [id](const Mod &one) { return one.id == id; });
+        return at == mods.end() ? nullptr : &*at;
+    }
+};
+
+Store &store_of(void *self) {
+    return *static_cast<Store *>(self);
+}
+
+const char *game_file(void *self, size_t index) {
+    const auto &files = store_of(self).game.files;
+    return std::next(files.begin(), static_cast<std::ptrdiff_t>(index))->first.c_str();
+}
+
+int check_game_file(void *self, const char *path) {
+    const Installed &game = store_of(self).game;
+    return look_at(game.folder, *game.version, game.files.at(path));
+}
+
+const char *mod_file(void *, size_t) {
+    return kModManifest;
+}
+
+int check_mod(void *self, const char *) {
+    const Store &store = store_of(self);
+    return mod_loads(store.mods_root, store.mod.filename().string()) ? MOTECH_OK : MOTECH_ERR_FORMAT;
+}
+
+int open_pack_view(void *self, const char *id, MoTechPackView *out) {
+    Store &store = store_of(self);
+    if (const Mod *mod = store.mod_of(id)) {
+        store.mod = store.mods_root / mod->folder;
+        *out = {self, 1, mod_file, check_mod, nullptr};
+        return MOTECH_OK;
+    }
+    store.choose();
+    if (!store.game.version) {
+        return MOTECH_ERR_NOT_FOUND;
+    }
+    *out = {self, store.game.files.size(), game_file, check_game_file, nullptr};
+    return MOTECH_OK;
+}
+
+bool had_game(void *self, const char *id) {
+    const Store &store = store_of(self);
+    const fs::path &root = store.home.request.root;
+    return !store.mod_of(id) && !root.empty() &&
+           df::host::is_file(root / user_dir_name / "disc_source");
+}
+
+/** Only the game comes from a disc. Where no folder holds it, a phone asks the player for one. */
+bool disc_found(void *self, const char *id) {
+    Store &store = store_of(self);
+    if (store.mod_of(id)) {
+        return false;
+    }
+    const std::string edition = store.game.version ? store.game.version->key : "";
+    auto disc = dfs::intake::find_disc(store.home.request, edition);
+    if (!disc && (store.game.version || had_game(self, id))) {
+        disc = dfs::intake::fetch_disc();
+    }
+    if (!disc) {
+        return false;
+    }
+    store.found = *disc;
+    return true;
+}
+
+/** Reads the found disc again: the lost files of an installed edition, else the whole of it. */
+int read_again(void *self, const char *, const MoTechPackResult *lost) {
+    Store &store = store_of(self);
+    dfs::intake::Result result;
+    if (store.game.version) {
+        const Installed &game = store.game;
+        const auto sound = [&game](const fs::path &path) {
+            const auto at = game.files.find(pack_path(path.generic_string()));
+            return at == game.files.end() ||
+                   look_at(game.folder, *game.version, at->second) == MOTECH_OK;
+        };
+        result = dfs::intake::repair(store.home.request, store.found, game.folder, sound,
+                                     {kGameTitle, *lost, true});
+        if (result.status == Status::Failed) {
+            dfs_write_text(stderr, "DutyFree2000: %s\n", result.error.c_str());
+        }
+    } else {
+        dfs::intake::Request request = store.home.request;
+        request.disc = store.found;
+        result = dfs::intake::run(request);
+    }
+    store.cancelled = result.status == Status::Cancelled;
+    if (result.status != Status::Extracted) {
+        return MOTECH_ERR_IO;
+    }
+    store.reread = result.disc;
+    return MOTECH_OK;
+}
+
+/** The name of a mod in printable ASCII, which a row of the screen holds. */
+std::string printable(std::string name) {
+    std::replace_if(
+        name.begin(), name.end(), [](char c) { return c < ' ' || c > '~'; }, '?');
+    return name;
+}
+
+/** The mods of the player in name order, each a pack of its own. */
+std::vector<Mod> mods_in(const fs::path &root) {
+    std::vector<Mod> mods;
+    if (!df::host::is_dir(root)) {
+        return mods;
+    }
+    auto entries = df::host::list(root);
+    std::sort(entries.begin(), entries.end());
+    for (const auto &entry : entries) {
+        const std::string name = entry.filename().string();
+        if (!name.starts_with('.') && df::host::is_dir(entry)) {
+            mods.push_back(
+                {name, "mod-" + std::to_string(mods.size()), "mod " + printable(name)});
+        }
+    }
+    return mods;
+}
+} // namespace
+
+PackStart audit_packs(const PackHome &home) {
+    Store store{home, {}, {}, {}, {}, {}, {}, false};
+    if (!home.request.root.empty()) {
+        store.mods_root = home.request.root / user_dir_name / MOTECH_PACK_MODS_DIR;
+        store.mods = mods_in(store.mods_root);
+    }
+    std::vector<MoTechPackEntry> entries{{kGameEntry, kGameTitle, MOTECH_PACK_ESSENTIAL}};
+    for (const Mod &mod : store.mods) {
+        entries.push_back({mod.id.c_str(), mod.title.c_str(), MOTECH_PACK_OPTIONAL});
+    }
+    const MoTechPackSet set{entries.data(),
+                            entries.size(),
+                            {&store, open_pack_view, nullptr, had_game, disc_found, read_again}};
+    std::vector<MoTechPackResult> results(entries.size());
+    if (const int status = motech_pack_audit(&set, results.data()); status != MOTECH_OK) {
+        throw std::runtime_error(std::string("The pack audit refused: ") +
+                                 motech_status_name(status));
+    }
+    PackStart start;
+    start.verdict = motech_pack_verdict(&set, results.data());
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (results[i].state == MOTECH_PACK_FAILED) {
+            start.failed.push_back(
+                {entries[i].title, results[i], entries[i].need == MOTECH_PACK_ESSENTIAL});
+        }
+    }
+    if (store.game.version) {
+        start.folder = store.game.folder;
+        start.boot = store.game.version->boot;
+    }
+    start.disc = store.reread;
+    start.cancelled = store.cancelled;
+    return start;
+}
+
+void remember_packs(const fs::path &root, const fs::path &disc) {
+    if (root.empty()) {
+        return;
+    }
+    const fs::path record = root / user_dir_name / "disc_source";
+    if (disc.empty() && df::host::is_file(record)) {
+        return;
+    }
+    try {
+        df::host::make_dirs(record.parent_path());
+        auto out = df::host::create(record);
+        *out << disc.string();
+        out->flush();
+    } catch (const std::exception &e) {
+        dfs_write_text(stderr, "DutyFree2000: cannot record the installed game: %s\n", e.what());
+    }
+}
+
+fs::path remembered_disc(const fs::path &root) {
+    return root.empty() ? fs::path{} : fs::path(read_text(root / user_dir_name / "disc_source"));
+}
+
+} // namespace dfs::boot

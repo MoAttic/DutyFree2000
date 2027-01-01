@@ -8,6 +8,7 @@
 #include <android/looper.h>
 #include <android/native_activity.h>
 #include <android/native_window.h>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -62,6 +63,7 @@ struct AndroidApp {
     ANativeActivity *activity = nullptr;
     std::vector<std::string> messages; // Waiting for the thread of the screen.
     int message_pipe[2]{-1, -1};
+    std::atomic<uint32_t> presses{0}; // Buttons and touches that went down.
     uint16_t key_buttons = 0, axis_buttons = 0;
     dfs::sys::NativeInput input;
 };
@@ -113,25 +115,31 @@ dfs::android::Phone phone_of(AndroidApp *app) {
     };
     phone.wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); };
     phone.say = [app](const std::string &text) { say(app, text); };
+    phone.wait_press = [app] {
+        const uint32_t before = app->presses;
+        while (app->presses == before) {
+            {
+                std::lock_guard lock(app->mu);
+                if (!app->activity)
+                    return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    };
     return phone;
 }
 
-// Takes in the disc data when there is none, then runs the game. The game ends with the Activity
-// when the player picks no disc.
+// Audits the packs, takes in the disc data when there is none, then runs the game. The game ends
+// with the Activity when the player picks no disc or an essential pack failed.
 void run_game(AndroidApp *app) {
-    if (!standalone_has_edition(app->root) &&
-        dfs::android::take_in_disc(app->root, phone_of(app)).status !=
-            dfs::intake::Status::Extracted) {
-        std::lock_guard lock(app->mu);
-        app->started = false;
-        if (app->activity)
-            ANativeActivity_finish(app->activity);
-        return;
-    }
-    if (android_boot(app->root))
+    const int status = dfs::android::launch(app->root, phone_of(app),
+                                            [app] { return android_boot(app->root); });
+    if (status != 0 && status != kStoppedExit)
         throw std::runtime_error("DutyFree2000 boot failed");
     std::lock_guard lock(app->mu);
     app->started = false;
+    if (status == kStoppedExit && app->activity)
+        ANativeActivity_finish(app->activity);
 }
 
 void on_window_created(ANativeActivity *act, ANativeWindow *win) {
@@ -173,7 +181,18 @@ void on_window_destroyed(ANativeActivity *act, ANativeWindow *window) {
         dfs::sys::android_surface(nullptr);
 }
 
+// Tells whether an event is a button, key or finger going down.
+bool is_press(const AInputEvent *event) {
+    if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY)
+        return AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN &&
+               AKeyEvent_getRepeatCount(event) == 0;
+    return AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION &&
+           (AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK) == AMOTION_EVENT_ACTION_DOWN;
+}
+
 bool handle_input(AndroidApp *app, AInputEvent *event) {
+    if (is_press(event))
+        ++app->presses;
     std::lock_guard lock(app->mu);
     if (!app->window)
         return false;

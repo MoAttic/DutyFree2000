@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 extern "C" {
 #include <motech/audio_spatial.h>
@@ -51,10 +52,7 @@ MoTechSpatialPlacement place(const MoTechSpatialListener *listeners, size_t coun
 /** The share of its headroom that a sound keeps for the nearest of the players, 1 at an eye and 0
  *  from the fade distance on. */
 float nearest_fade(const Call &call, const MoTechVec3 &source, uint32_t players, float distance) {
-    if (players > MOTECH_SPATIAL_MAX_SEATS) {
-        std::abort();
-    }
-    std::array<MoTechSpatialListener, MOTECH_SPATIAL_MAX_SEATS> ears{};
+    std::vector<MoTechSpatialListener> ears(players);
     const uint32_t records = call.word(call.globals.players);
     for (uint32_t i = 0; i < players; ++i) {
         ears[i] = level_listener(

@@ -56,6 +56,9 @@ extern "C" {
 #include <shimmy/runtime/url.h>
 }
 
+#ifndef __ANDROID__
+#include "uninstall.h"
+#endif
 #ifdef DFS_STANDALONE
 #include "standalone.h"
 #endif
@@ -703,10 +706,29 @@ int android_boot(const std::filesystem::path &directory) {
 /** The accent color of the windows, as red, green and blue bytes. */
 static constexpr uint32_t kAccentRgb = 0x2563eb;
 
+/** What an uninstall that keeps the user data keeps: saves, settings, mods and every disc image the
+ *  player put beside the program. */
+static const std::vector<const char *> &preserved_paths() {
+    static std::vector<std::string> paths{"memcards",      "mods",        "settings",
+                                          "settings.json", "options.cfg", "user"};
+    static const std::vector<const char *> keep = [] {
+        char folder[SHIMMY_PATHS_MAX];
+        if (shimmy_paths_binary_dir(folder, sizeof folder)) {
+            for (auto &image : installer::disc_images(folder)) {
+                paths.push_back(std::move(image));
+            }
+        }
+        std::vector<const char *> out;
+        for (const auto &path : paths) {
+            out.push_back(path.c_str());
+        }
+        return out;
+    }();
+    return keep;
+}
+
 /** Describes the program to the installer, the uninstaller and the crash reporter. */
 static const ShimmyGameDescriptor &dutyfree2000_descriptor() {
-    static constexpr const char *kPreserved[] = {"memcards",      "mods",        "settings",
-                                                 "settings.json", "options.cfg", "user"};
     static const ShimmyGameDescriptor desc = [] {
         ShimmyGameDescriptor d{};
         d.id = kGameId;
@@ -720,8 +742,8 @@ static const ShimmyGameDescriptor &dutyfree2000_descriptor() {
         d.installer_icon_png = kDfInstallerIconPng;
         d.installer_icon_png_size = sizeof(kDfInstallerIconPng);
 #endif
-        d.preserved_user_paths = kPreserved;
-        d.preserved_user_path_count = std::size(kPreserved);
+        d.preserved_user_paths = preserved_paths().data();
+        d.preserved_user_path_count = preserved_paths().size();
         d.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
         d.support_url = "https://ko-fi.com/moalawi";
         return d;

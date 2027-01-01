@@ -9,6 +9,7 @@
 #include "install.h"
 #include "level/cursor_files.h"
 #include "level/level_export.h"
+#include "qcommon/com_mod.h"
 #include "qcommon/com_pack.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_report.h"
@@ -39,7 +40,6 @@ struct State {
     std::map<std::string, std::string> env;
     std::string messages;
     std::vector<Boot> boots;
-    std::map<std::filesystem::path, dfs::PackState> packs;
     std::string disc_edition = "eu";
     /** The folders whose missing cursor files can be written, and those that were. */
     std::vector<std::filesystem::path> curable, cured;
@@ -60,6 +60,10 @@ struct State {
     std::vector<std::string> screen;
     std::vector<std::string> errors;
     int progress_closed = 0;
+    /** The mods that do not load, the failed packs shown, and whether the player goes on. */
+    std::set<std::string> broken_mods;
+    std::vector<dfs::intake::Failure> shown;
+    bool closes_failures = false;
 };
 
 /** The one record of the fakes of this test. */
@@ -71,10 +75,24 @@ inline void reset() {
     df::host::fake_disk().clear();
 }
 
-/** Puts a bootable edition folder on the fake host. */
+/** The open file of a made up edition that its list of open files names. */
+inline constexpr const char *kTexture = "textures/misc/a.png";
+
+/** Puts a whole edition folder on the fake host, with the program of the synthetic edition. */
 inline void put_edition(const std::filesystem::path &folder, const std::string &boot) {
-    df::host::fake_disk().put(folder / "disc.bin", "disc");
-    df::host::fake_disk().put(folder / boot, "program");
+    auto &disk = df::host::fake_disk();
+    const bool europe = boot == "SLES_500.78";
+    disk.put(folder / "disc.bin", "disc");
+    disk.put(folder / boot, europe ? "eu" : "us-elf");
+    disk.put(folder / "pack.json", europe ? "eu" : "us-2.0");
+    disk.put(folder / "version.json", "{}");
+    disk.put(folder / "PAK/asset-MISC.PAK", "pak");
+    disk.put(folder / "defs/disc.json",
+             R"({"MISC.PAK": [{"disc": "a.qpm", "file": "textures/misc/a.png", "note": ""}]})");
+    disk.put(folder / kTexture, "png");
+    for (const auto &path : df::level::cursor_files()) {
+        disk.put(folder / path, "cursor");
+    }
 }
 
 /** The boot callback of the tests: it answers 40 plus the number of boots. */
@@ -96,14 +114,15 @@ int run(int argc, char **argv, size_t stack_bytes, int (*boot)(const Launch &)) 
     }
     return boot(args);
 }
-PackCheck check_pack(const std::filesystem::path &root, const std::vector<std::string> &) {
-    PackCheck check;
-    const auto found = fake::state.packs.find(root);
-    check.state = found == fake::state.packs.end() ? PackState::Ready : found->second;
-    return check;
+std::optional<PackManifest> read_pack_manifest(const std::filesystem::path &root) {
+    const std::string edition = df::host::fake_disk().text(root / "pack.json");
+    if (edition.empty()) {
+        return {};
+    }
+    return PackManifest{"dutyfree2000", edition, "digest"};
 }
-std::string pack_prompt(PackState state) {
-    return state == PackState::NeedsDisc ? "needs the disc" : "missing assets";
+bool mod_loads(const std::filesystem::path &, const std::string &name) {
+    return !fake::state.broken_mods.contains(name);
 }
 namespace sys {
 const char *host_env(const char *name) {
@@ -120,7 +139,9 @@ std::vector<std::string> export_cursors(const std::filesystem::path &root) {
         return {"ob/brick/brick.raw: the disc has no asset-OB.PAK"};
     }
     fake::state.cured.push_back(root);
-    fake::state.packs[root] = dfs::PackState::Ready;
+    for (const auto &path : cursor_files()) {
+        df::host::fake_disk().put(root / path, "cursor");
+    }
     return {};
 }
 bool lighting_is_current(const std::filesystem::path &root) {
@@ -162,8 +183,11 @@ std::optional<std::filesystem::path> pick_disc() {
         return std::nullopt;
     return fake::state.picks[fake::state.asked++];
 }
-bool begin_screen(const std::filesystem::path &, const std::string &edition) {
-    fake::state.screen.push_back("begin " + edition);
+std::optional<std::filesystem::path> fetch_disc() {
+    return std::nullopt;
+}
+bool begin_screen(const std::filesystem::path &, const std::string &edition, const Failure *lost) {
+    fake::state.screen.push_back((lost ? "repair " : "begin ") + edition);
     return !fake::state.closes_at_fonts;
 }
 bool show_progress(const installer::Report &report) {
@@ -179,6 +203,10 @@ void close_progress() {
 }
 void show_error(const std::string &message) {
     fake::state.errors.push_back(message);
+}
+bool show_failures(const std::vector<Failure> &failed) {
+    fake::state.shown = failed;
+    return !fake::state.closes_failures;
 }
 } // namespace dfs::intake
 

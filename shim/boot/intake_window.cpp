@@ -14,6 +14,10 @@
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
+#include <vector>
+extern "C" {
+#include <motech/extract_packs.h>
+}
 
 namespace dfs::intake {
 namespace {
@@ -121,9 +125,9 @@ void must(int status) {
 /** The open extraction screen with its window, its sound and what it read from the disc. */
 class Screen {
   public:
-    /** Opens the window on a screen of one disc, or throws. */
-    Screen() {
-        must(motech_extract_screen_init(&model_, 1, {&Screen::whoosh, this}));
+    /** Opens the window on a screen with a place for that many rows, or throws. */
+    explicit Screen(size_t rows) {
+        must(motech_extract_screen_init(&model_, rows, {&Screen::whoosh, this}));
         start_video();
         if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
             dfs_write_text(stderr, "DutyFree2000: no gamepad or sound on the screen: %s\n",
@@ -151,7 +155,13 @@ class Screen {
     }
 
     /** Lists the disc, finds the fonts and waits the pause. False when closed. */
-    bool begin(const fs::path &disc, const std::string &edition) {
+    bool begin(const fs::path &disc, const std::string &edition, const Failure *lost) {
+        if (lost) {
+            const auto items = item_names(*lost);
+            const MoTechExtractFailure again = shown(*lost, items);
+            must(motech_extract_screen_add_repair(&model_, &again));
+            kept_ = plain(disc.filename().string());
+        }
         must(motech_extract_screen_add_rom(&model_, edition_name(edition)));
         settle();
         draw();
@@ -179,7 +189,61 @@ class Screen {
     /** Shows the end and waits for a press. False when closed. */
     bool finish(const installer::Extracted &made, double seconds) {
         const MoTechExtractSummary summary{made.assets, made.bytes, seconds};
+        if (!kept_.empty()) {
+            must(motech_extract_screen_add_kept(&model_, kept_.c_str()));
+        }
         must(motech_extract_screen_complete(&model_, &summary));
+        return await_press() == MOTECH_EXTRACT_PRESS_CONTINUE;
+    }
+
+    /** Lists the failed packs and waits for a press. True when the game goes on. */
+    bool stop(const std::vector<Failure> &failed) {
+        for (const Failure &failure : failed) {
+            const auto items = item_names(failure);
+            const MoTechExtractFailure row = shown(failure, items);
+            must(motech_extract_screen_add_failure(&model_, &row));
+        }
+        must(motech_extract_screen_stop(&model_));
+        settle();
+        last_ = SDL_GetTicksNS();
+        draw();
+        return await_press() == MOTECH_EXTRACT_PRESS_CONTINUE;
+    }
+
+  private:
+    /** The paths a failure names, as a row of the screen takes them. */
+    static std::vector<const char *> item_names(const Failure &failure) {
+        std::vector<const char *> items;
+        for (size_t i = 0; i < failure.result.item_count; ++i) {
+            items.push_back(failure.result.items[i]);
+        }
+        return items;
+    }
+
+    /** A failed pack as the screen shows it. It points into the failure and the items. */
+    static MoTechExtractFailure shown(const Failure &failure,
+                                      const std::vector<const char *> &items) {
+        const MoTechPackResult &result = failure.result;
+        MoTechExtractFault fault = MOTECH_EXTRACT_FAULT_FILES;
+        if (result.whole) {
+            fault = result.status == MOTECH_ERR_NOT_FOUND ? MOTECH_EXTRACT_FAULT_PACK_MISSING
+                                                          : MOTECH_EXTRACT_FAULT_PACK_CORRUPT;
+        }
+        const char *rom =
+            failure.essential && !result.rom_found ? "TimeSplitters disc image" : nullptr;
+        return {failure.pack.c_str(), result.missing, result.corrupt, items.data(),
+                items.size(),         rom,            fault,          failure.essential};
+    }
+
+    /** A file name in printable ASCII, which a row of the screen holds. */
+    static std::string plain(std::string name) {
+        std::replace_if(
+            name.begin(), name.end(), [](char c) { return c < ' ' || c > '~'; }, '?');
+        return name;
+    }
+
+    /** Waits for a press and says what it did. PRESS_NONE when the player closed the window. */
+    MoTechExtractPress await_press() {
         // A press made while the disc was read does not dismiss a screen nobody has seen.
         SDL_PumpEvents();
         SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP);
@@ -188,14 +252,13 @@ class Screen {
         SDL_FlushEvents(SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_UP);
         while (model_.phase != MOTECH_EXTRACT_DISMISSED) {
             if (!step()) {
-                return false;
+                return MOTECH_EXTRACT_PRESS_NONE;
             }
             SDL_Delay(kFrameMs);
         }
-        return true;
+        return press_;
     }
 
-  private:
     /** Plays the sweep sound of the disc. */
     static void whoosh(void *user) {
         auto &screen = *static_cast<Screen *>(user);
@@ -266,7 +329,8 @@ class Screen {
                 (void)SDL_OpenGamepad(event.gdevice.which);
             }
             if (is_press(event)) {
-                motech_extract_screen_press(&model_);
+                const MoTechExtractPress press = motech_extract_screen_press(&model_);
+                press_ = press == MOTECH_EXTRACT_PRESS_NONE ? press_ : press;
             }
         }
         const uint64_t now = SDL_GetTicksNS();
@@ -303,6 +367,8 @@ class Screen {
     }
 
     MoTechExtractScreen model_{};
+    MoTechExtractPress press_ = MOTECH_EXTRACT_PRESS_NONE;
+    std::string kept_; // The disc a repair keeps, as the screen names it.
     DiscAssets assets_;
     Canvas canvas_;
     SDL_Window *window_ = nullptr;
@@ -333,9 +399,20 @@ std::optional<std::filesystem::path> pick_disc() {
     return picked.path;
 }
 
-bool begin_screen(const std::filesystem::path &disc, const std::string &edition) {
-    g_screen = std::make_unique<Screen>();
-    return g_screen->begin(disc, edition);
+/** A player of a desktop puts the disc image in a folder, so nothing is asked for. */
+std::optional<std::filesystem::path> fetch_disc() {
+    return std::nullopt;
+}
+
+bool begin_screen(const std::filesystem::path &disc, const std::string &edition,
+                  const Failure *lost) {
+    // A repair also lists the lost pack and the disc it keeps.
+    g_screen = std::make_unique<Screen>(lost ? size_t{3} : size_t{1});
+    return g_screen->begin(disc, edition, lost);
+}
+
+bool show_failures(const std::vector<Failure> &failed) {
+    return Screen(MOTECH_EXTRACT_FAILURE_ROWS).stop(failed);
 }
 
 bool show_progress(const installer::Report &report) {

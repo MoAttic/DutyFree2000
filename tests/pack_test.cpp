@@ -101,43 +101,6 @@ static void many_layers(const fs::path &root) {
         assert(big.resolve("defs/f" + std::to_string(i) + ".json"));
 }
 
-static void state_checks(const fs::path &root) {
-    // No pack.json means an older or incomplete install and the player is asked for the disc.
-    const auto old = root / "old";
-    put(old / "disc.bin", "disc");
-    auto check = dfs::check_pack(old);
-    assert(check.state == dfs::PackState::NeedsDisc);
-    const auto prompt = dfs::pack_prompt(check.state);
-    assert(prompt.find("disc") != std::string::npos &&
-           prompt.find("reinstall") != std::string::npos);
-    assert(prompt.find("saves and settings are kept") != std::string::npos);
-    assert(dfs::check_pack(root / "absent").state == dfs::PackState::NeedsDisc);
-
-    const auto good = root / "good";
-    put_pack(good, "us-2.0", "d");
-    put(good / "textures/hud.png", "png");
-    assert(dfs::check_pack(good).state == dfs::PackState::Ready);
-    assert(dfs::pack_prompt(dfs::PackState::Ready).empty());
-    assert(dfs::check_pack(good, {"textures/hud.png"}).state == dfs::PackState::Ready);
-
-    // A required asset that no layer holds is reported by name.
-    check = dfs::check_pack(good, {"textures/hud.png", "audio/sfx/shot.wav"});
-    assert(check.state == dfs::PackState::MissingAssets);
-    assert(check.missing == std::vector<std::string>{"audio/sfx/shot.wav"});
-    assert(dfs::pack_prompt(check.state).find("disc") != std::string::npos);
-    // An expansion layer can satisfy it.
-    put(good / "expansions/sound/audio/sfx/shot.wav", "wav");
-    assert(dfs::check_pack(good, {"audio/sfx/shot.wav"}).state == dfs::PackState::Ready);
-
-    // A removed standard directory is missing assets, and saves in the tree are not touched.
-    put(good / "memcards/card1.bin", "save");
-    assert(dfs::sys::remove_tree(good / "models"));
-    check = dfs::check_pack(good);
-    assert(check.state == dfs::PackState::MissingAssets && check.missing.size() == 1 &&
-           check.missing[0] == "models");
-    assert(get(good / "memcards/card1.bin") == "save");
-}
-
 int main(int argc, char **argv) {
     test_begin();
     const fs::path root = "/pack";
@@ -146,6 +109,5 @@ int main(int argc, char **argv) {
     cases.run("manifest", [&] { manifest_checks(root); });
     cases.run("layers", [&] { layer_checks(root); });
     cases.run("many_layers", [&] { many_layers(root); });
-    cases.run("state", [&] { state_checks(root); });
     return test_finish();
 }

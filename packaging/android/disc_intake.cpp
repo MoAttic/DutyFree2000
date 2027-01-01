@@ -40,8 +40,23 @@ std::optional<fs::path> pick_disc() {
     return running->files / dfs::android::kPickedDisc;
 }
 
+/** The copy of the picked disc stays, so one that is not there is picked again. */
+std::optional<fs::path> fetch_disc() {
+    try {
+        return pick_disc();
+    } catch (const std::exception &e) {
+        show_error(e.what());
+        return std::nullopt;
+    }
+}
+
 /** A phone has no window while the disc is taken in, so it is told in messages instead. */
-bool begin_screen(const fs::path &, const std::string &) {
+bool begin_screen(const fs::path &, const std::string &, const Failure *lost) {
+    if (lost) {
+        for (const auto &line : describe(*lost)) {
+            running->phone.say(line);
+        }
+    }
     return true;
 }
 
@@ -65,22 +80,27 @@ void close_progress() {}
 void show_error(const std::string &message) {
     running->phone.say(message);
 }
+
+bool show_failures(const std::vector<Failure> &failed) {
+    bool goes_on = true;
+    for (const Failure &failure : failed) {
+        goes_on = goes_on && !failure.essential;
+        for (const auto &line : describe(failure)) {
+            running->phone.say(line);
+        }
+    }
+    running->phone.say(goes_on ? "Press any button to continue" : "Press any button to exit");
+    running->phone.wait_press();
+    return goes_on;
+}
 } // namespace dfs::intake
 
 namespace dfs::android {
-dfs::intake::Result take_in_disc(const fs::path &files, const Phone &phone) {
+int launch(const fs::path &files, const Phone &phone, const std::function<int()> &start) {
     Intake intake{phone, files};
     running = &intake;
-    const fs::path copy = files / kPickedDisc;
-    const dfs::intake::Result result = dfs::intake::run({files, {}, {copy.parent_path()}, true});
+    const int status = start();
     running = nullptr;
-    if (result.status == dfs::intake::Status::NoMedia && !result.error.empty()) {
-        phone.say(result.error);
-    }
-    if (result.status == dfs::intake::Status::Extracted ||
-        result.status == dfs::intake::Status::Failed) {
-        df::host::remove_all(copy);
-    }
-    return result;
+    return status;
 }
 } // namespace dfs::android

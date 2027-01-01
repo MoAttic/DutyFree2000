@@ -48,40 +48,6 @@ std::optional<PackManifest> read_pack_manifest(const fs::path &root) {
     return manifest;
 }
 
-PackCheck check_pack(const fs::path &root, const std::vector<std::string> &required) {
-    PackCheck result;
-    if (!read_pack_manifest(root)) {
-        return result;
-    }
-    for (const char *dir : pack_dirs) {
-        if (!sys::is_folder(root / dir)) {
-            result.missing.push_back(dir);
-        }
-    }
-    const PackLayers layers(root);
-    for (const auto &path : required) {
-        if (!layers.resolve(path)) {
-            result.missing.push_back(path);
-        }
-    }
-    result.state = result.missing.empty() ? PackState::Ready : PackState::MissingAssets;
-    return result;
-}
-
-std::string pack_prompt(PackState state) {
-    switch (state) {
-    case PackState::Ready:
-        return {};
-    case PackState::MissingAssets:
-        return "Some game files are missing. Supply your disc or reinstall DutyFree2000 to restore "
-               "them. Your saves and settings are kept.";
-    case PackState::NeedsDisc:
-        break;
-    }
-    return "This install is older or incomplete. Supply your disc or reinstall DutyFree2000 to "
-           "rebuild it. Your saves and settings are kept.";
-}
-
 PackLayers::PackLayers(const fs::path &root, const fs::path &user_root) {
     // The player may reach the pack through a link. Below it, MoTech follows none.
     const auto base = sys::real_path(root);

@@ -18,13 +18,17 @@ struct Phone {
     std::function<ShimmyPickFileState()> picker_state;
     std::function<void()> wait; // Pauses between two looks at the picker.
     std::function<void(const std::string &)> say;
+    std::function<void()> wait_press; // Returns once the player pressed a button or left.
 };
 
 /** Where the picked disc is copied to, under the files folder of the app. */
 inline constexpr const char *kPickedDisc = "media/disc.bin";
 
-/** Extracts a disc image that is already copied, else the one the player picks, into
- *  files/packs/<edition>. The copy is removed after the extraction ran. */
-dfs::intake::Result take_in_disc(const std::filesystem::path &files, const Phone &phone);
+/**
+ * Runs the start of the game with the phone at hand for the disc intake: it opens the picker for a
+ * disc where none is copied, and shows what the audit found. The copy of a picked disc stays.
+ */
+int launch(const std::filesystem::path &files, const Phone &phone,
+           const std::function<int()> &start);
 
 } // namespace dfs::android

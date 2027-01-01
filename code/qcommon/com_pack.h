@@ -60,26 +60,6 @@ void write_pack(const std::filesystem::path &root, std::string_view edition,
 /** Reads pack.json from a pack root. Empty when it is missing, malformed or for another game. */
 std::optional<PackManifest> read_pack_manifest(const std::filesystem::path &root);
 
-/** How healthy an install is. */
-enum class PackState {
-    Ready, // The manifest is valid and every standard directory and required asset is there.
-    MissingAssets, // The manifest is valid but a directory or required asset is gone.
-    NeedsDisc // No valid manifest. An older or incomplete install must be rebuilt from the disc.
-};
-
-/** The result of a pack check: the state and the directories and assets that are missing. */
-struct PackCheck {
-    PackState state = PackState::NeedsDisc;
-    std::vector<std::string> missing;
-};
-
-/** Checks a pack. Required assets are pack relative paths that must resolve in some layer. */
-PackCheck check_pack(const std::filesystem::path &root,
-                     const std::vector<std::string> &required = {});
-
-/** The text shown to the player for a state. Saves and settings are never touched. */
-std::string pack_prompt(PackState state);
-
 /** The ordered layers of a pack: the base, its expansions, then the user's mods. */
 class PackLayers {
   public:

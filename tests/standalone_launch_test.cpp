@@ -52,15 +52,6 @@ size_t at(const std::vector<fs::path> &dirs, const fs::path &folder) {
     return static_cast<size_t>(std::find(dirs.begin(), dirs.end(), folder) - dirs.begin());
 }
 
-void an_edition_is_found_only_when_it_boots() {
-    fake::reset();
-    CHECK(!standalone_has_edition("/data/files"));
-    fake::put_edition("/data/files/packs/eu", "SLES_500.78");
-    CHECK(standalone_has_edition("/data/files"));
-    fake::state.packs["/data/files/packs/eu"] = dfs::PackState::NeedsDisc;
-    CHECK(!standalone_has_edition("/data/files"));
-}
-
 void search_tries_the_folders_in_order() {
     fake::reset();
     const auto dirs = standalone_search_dirs(search_options());
@@ -120,11 +111,11 @@ void an_incomplete_pack_is_passed_over() {
     fake::reset();
     fake::put_edition("/data", "SLUS_200.90");
     fake::put_edition("/data/packs/eu", "SLES_500.78");
-    fake::state.packs["/data"] = dfs::PackState::NeedsDisc;
+    fake_disk().remove_tree(fs::path("/data") / fake::kTexture);
     char program[] = "timesplitters";
     CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 41);
     CHECK(!fake::state.boots.empty() && fake::state.boots[0].folder == "/data/packs/eu");
-    CHECK(fake::state.messages.find("needs the disc (/data)") != std::string::npos);
+    CHECK(fake::state.shown.empty() && fake::state.extracted.empty());
 }
 
 /** The first start of a changed program replaces the lighting data, and only that of the pack it
@@ -134,7 +125,6 @@ void older_lighting_data_is_replaced_once() {
     fake::put_edition("/data/packs/eu", "SLES_500.78");
     fake::state.dim = {"/data/packs/eu"};
     char program[] = "timesplitters";
-    CHECK(standalone_has_edition("/data") && fake::state.relit.empty());
     CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 41);
     CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 42);
     CHECK(fake::state.relit == std::vector<fs::path>{"/data/packs/eu"});
@@ -148,16 +138,20 @@ void older_lighting_data_is_replaced_once() {
 void a_pack_from_before_the_cursors_writes_them_once() {
     fake::reset();
     fake::put_edition("/data/packs/eu", "SLES_500.78");
-    fake::state.packs["/data/packs/eu"] = dfs::PackState::MissingAssets;
-    CHECK(!standalone_has_edition("/data"));
+    const auto cursor = fs::path("/data/packs/eu") / df::level::cursor_files().front();
+    fake_disk().remove_tree(cursor);
+    char program[] = "timesplitters";
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 1);
     CHECK(fake::state.messages.find("no mouse cursor from ob/brick") != std::string::npos);
-    CHECK(fake::state.messages.find("missing assets (/data/packs/eu)") != std::string::npos);
+    CHECK(fake::state.messages.find("1 files missing") != std::string::npos);
+    CHECK(fake::state.boots.empty());
     fake::state.curable = {"/data/packs/eu"};
-    CHECK(standalone_has_edition("/data") && standalone_has_edition("/data"));
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 41);
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 42);
     CHECK(fake::state.cured.size() == 1);
 }
 
-void a_read_only_system_folder_boots_without_being_written() {
+void a_ready_system_folder_boots_without_its_edition_being_written() {
     fake::reset();
     fake::put_edition("/sys-share/timesplitters/packs/us-2.0", "SLUS_200.90");
     const auto before = fake_disk().files;
@@ -165,7 +159,9 @@ void a_read_only_system_folder_boots_without_being_written() {
     opts.explicit_dir = "/sys-share/timesplitters";
     char program[] = "timesplitters";
     CHECK(standalone_launch(program, fake::boot, opts) == 41);
-    CHECK(fake_disk().files == before);
+    for (const auto &[path, bytes] : before) {
+        CHECK(fake_disk().text(path) == bytes);
+    }
 }
 
 void no_data_exits_3_and_tells_where_to_put_the_disc() {
@@ -201,13 +197,12 @@ void the_display_follows_the_environment() {
 int main() {
     test_begin();
     command_line_reads_the_standalone_options();
-    an_edition_is_found_only_when_it_boots();
     search_tries_the_folders_in_order();
     an_explicit_folder_boots_its_edition();
     an_incomplete_pack_is_passed_over();
     older_lighting_data_is_replaced_once();
     a_pack_from_before_the_cursors_writes_them_once();
-    a_read_only_system_folder_boots_without_being_written();
+    a_ready_system_folder_boots_without_its_edition_being_written();
     no_data_exits_3_and_tells_where_to_put_the_disc();
     the_display_follows_the_environment();
     return test_finish();

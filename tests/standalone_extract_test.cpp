@@ -47,7 +47,8 @@ void a_named_disc_extracts_over_a_ready_edition_and_keeps_the_saves() {
         (fake::state.extracted ==
          std::vector<std::string>{"/media/named.chd", (kRoot / "packs/eu.stage").string(), "eu"}));
     CHECK(fake_disk().text(kEdition / "memcards/card1") == "save");
-    CHECK(!fake_disk().has(kEdition / "old.bin"));
+    // A file that the new extraction does not write stays.
+    CHECK(fake_disk().text(kEdition / "old.bin") == "old");
     CHECK(!fake_disk().has(kRoot / "packs/eu.stage"));
     CHECK(!fake_disk().has(kRoot / "packs/eu.previous"));
     CHECK(fake::state.boots.size() == 1 && fake::state.boots[0].folder == kEdition);
@@ -188,6 +189,87 @@ void a_screen_closed_at_the_fonts_extracts_nothing_and_at_the_end_keeps_the_edit
     CHECK(fake::state.boots.empty());
 }
 
+const fs::path kLost = kEdition / fake::kTexture;
+const fs::path kOwnDisc = kRoot / "own.iso";
+
+void an_installed_edition_boots_with_no_disc_and_no_prompt() {
+    fake::reset();
+    fake::put_edition(kEdition, "SLES_500.78");
+    fake_disk().put(kEdition / "textures/added.png", "of another release");
+    CHECK(launch(options()) == 41);
+    CHECK(fake::state.extracted.empty() && fake::state.shown.empty());
+    CHECK(fake::state.screen.empty() && fake::state.asked == 0);
+}
+
+void a_lost_file_is_read_again_and_the_changes_of_the_player_stay() {
+    fake::reset();
+    fake::put_edition(kEdition, "SLES_500.78");
+    fake_disk().put(kEdition / "PAK/asset-MISC.PAK", "modded");
+    fake_disk().put(kEdition / "textures/added.png", "added");
+    fake_disk().remove_tree(kLost);
+    fake_disk().put(kOwnDisc, "disc");
+    CHECK(launch(options()) == 41);
+    CHECK(fake_disk().text(kLost) == "png");
+    CHECK(fake_disk().text(kEdition / "PAK/asset-MISC.PAK") == "modded");
+    CHECK(fake_disk().text(kEdition / "textures/added.png") == "added");
+    CHECK(fake_disk().text(kOwnDisc) == "disc");
+    CHECK(!fake_disk().has(kEdition / ".repair"));
+    CHECK((fake::state.screen == std::vector<std::string>{"repair eu", "PAK/MISC.PAK", "finish 3"}));
+}
+
+void a_broken_file_is_written_over_from_the_remembered_disc() {
+    fake::reset();
+    fake_disk().put("/media/far.iso", "disc");
+    auto opts = options();
+    opts.disc_path = "/media/far.iso";
+    CHECK(launch(opts) == 41);
+    fake_disk().put(kEdition / "SLES_500.78", "cut short");
+    CHECK(launch(options()) == 42);
+    CHECK(fake_disk().text(kEdition / "SLES_500.78") == "eu");
+    CHECK(fake_disk().text("/media/far.iso") == "disc");
+}
+
+void a_lost_file_with_no_disc_exits_and_touches_nothing() {
+    fake::reset();
+    fake::put_edition(kEdition, "SLES_500.78");
+    fake_disk().remove_tree(kLost);
+    const auto before = fake_disk().files;
+    CHECK(launch(options()) == 1);
+    CHECK(fake::state.boots.empty() && fake::state.extracted.empty());
+    CHECK(fake::state.shown.size() == 1 && fake::state.shown[0].essential);
+    CHECK(fake::state.messages.find("textures/misc/a.png") != std::string::npos);
+    CHECK(fake_disk().files == before);
+}
+
+void a_game_that_is_gone_exits_where_a_first_start_asks() {
+    fake::reset();
+    fake_disk().put("/media/named.iso", "disc");
+    auto opts = options();
+    opts.disc_path = "/media/named.iso";
+    CHECK(launch(opts) == 41);
+    fake_disk().remove_tree("/media/named.iso");
+    fake_disk().remove_tree(kEdition);
+    CHECK(launch(options()) == 1);
+    CHECK(fake::state.asked == 0);
+    CHECK(fake::state.shown.size() == 1 && fake::state.shown[0].result.whole);
+}
+
+void a_broken_mod_is_named_and_the_game_goes_on_without_it() {
+    fake::reset();
+    fake::put_edition(kEdition, "SLES_500.78");
+    fake_disk().put(kRoot / "user/mods/good/mod.json", "{}");
+    fake_disk().put(kRoot / "user/mods/worse/mod.json", "{}");
+    fake::state.broken_mods = {"worse"};
+    CHECK(launch(options()) == 41);
+    CHECK(fake::state.shown.size() == 1 && !fake::state.shown[0].essential);
+    CHECK(fake::state.shown[0].pack == "mod worse");
+    CHECK(fake_disk().has(kRoot / "user/mods/worse/mod.json"));
+
+    fake::state.closes_failures = true;
+    CHECK(launch(options()) == 0);
+    CHECK(fake::state.boots.size() == 1);
+}
+
 } // namespace
 
 int main() {
@@ -203,5 +285,11 @@ int main() {
     a_failed_or_cancelled_extraction_keeps_the_installed_edition();
     an_interrupted_swap_is_recovered();
     a_file_in_the_place_of_the_edition_is_refused();
+    an_installed_edition_boots_with_no_disc_and_no_prompt();
+    a_lost_file_is_read_again_and_the_changes_of_the_player_stay();
+    a_broken_file_is_written_over_from_the_remembered_disc();
+    a_lost_file_with_no_disc_exits_and_touches_nothing();
+    a_game_that_is_gone_exits_where_a_first_start_asks();
+    a_broken_mod_is_named_and_the_game_goes_on_without_it();
     return test_finish();
 }

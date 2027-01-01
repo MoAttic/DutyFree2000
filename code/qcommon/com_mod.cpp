@@ -45,15 +45,6 @@ void require_pack_paths(const Vfs &files, const std::string &name) {
     }
 }
 
-/** True when the pack loads. A bad pack does not hide its siblings. */
-bool loads(const fs::path &root, const std::string &name) {
-    try {
-        return ModPack::load(root, name).has_value();
-    } catch (const std::exception &) {
-        return false;
-    }
-}
-
 /** Turns a disc path into the lowercase form that packs use. */
 std::string pack_path(std::string_view path) {
     std::string out(path);
@@ -66,6 +57,14 @@ std::string pack_path(std::string_view path) {
 
 bool valid_mod_name(std::string_view name) {
     return name.find('\0') == name.npos && motech_pack_name_valid(std::string(name).c_str());
+}
+
+bool mod_loads(const fs::path &root, const std::string &name) {
+    try {
+        return ModPack::load(root, name).has_value();
+    } catch (const std::exception &) {
+        return false;
+    }
 }
 
 std::optional<ModPack> ModPack::load(const fs::path &root, std::string_view name) {
@@ -88,7 +87,7 @@ std::optional<ModPack> ModPack::load(const fs::path &root, std::string_view name
 
 std::vector<std::string> ModPack::discover(const fs::path &root) {
     auto names = Vfs().mod_folders(root);
-    std::erase_if(names, [&](const std::string &name) { return !loads(root, name); });
+    std::erase_if(names, [&](const std::string &name) { return !mod_loads(root, name); });
     return names;
 }
 

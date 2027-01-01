@@ -319,12 +319,12 @@ void only_the_press_of_a_button_counts() {
 void a_press_on_the_finished_screen_plays_the_sweep_once_and_dismisses() {
     g_whooshes = 0;
     MoTechExtractScreen screen = screen_with_the_disc();
-    CHECK(!motech_extract_screen_press(&screen) && g_whooshes == 0);
+    CHECK(motech_extract_screen_press(&screen) == MOTECH_EXTRACT_PRESS_NONE && g_whooshes == 0);
     const MoTechExtractSummary summary{1, 1, 0};
     CHECK(motech_extract_screen_complete(&screen, &summary) == MOTECH_OK);
-    CHECK(motech_extract_screen_press(&screen) && g_whooshes == 1);
+    CHECK(motech_extract_screen_press(&screen) == MOTECH_EXTRACT_PRESS_CONTINUE && g_whooshes == 1);
     CHECK(screen.phase == MOTECH_EXTRACT_DISMISSED);
-    CHECK(!motech_extract_screen_press(&screen) && g_whooshes == 1);
+    CHECK(motech_extract_screen_press(&screen) == MOTECH_EXTRACT_PRESS_NONE && g_whooshes == 1);
     const GameFont font = block_font();
     const Canvas canvas = drawn(screen, &font);
     CHECK(std::all_of(canvas.pixels.begin(), canvas.pixels.end(),
