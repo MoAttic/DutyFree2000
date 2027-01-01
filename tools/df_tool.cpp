@@ -220,8 +220,8 @@ void print_names(const char *title, const std::vector<std::string> &names) {
 }
 
 /** Extracts a disc into an empty folder, then converts each file of its packs to the open form and
- *  back. Prints what has no open form, was refused or came back different. Returns the exit code.
- */
+ *  back. Prints what has no open form, was refused or came back different. The extraction itself
+ *  holds the packs of open_pack.h to the disc and fails on a difference. Returns the exit code. */
 int cmd_open_check(const std::vector<std::string> &args) {
     if (args.size() != 2) {
         std::cerr << "usage: df_tool open-check <disc> <empty_dir>\n";

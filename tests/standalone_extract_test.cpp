@@ -214,7 +214,8 @@ void a_lost_file_is_read_again_and_the_changes_of_the_player_stay() {
     CHECK(fake_disk().text(kEdition / "textures/added.png") == "added");
     CHECK(fake_disk().text(kOwnDisc) == "disc");
     CHECK(!fake_disk().has(kEdition / ".repair"));
-    CHECK((fake::state.screen == std::vector<std::string>{"repair eu", "PAK/MISC.PAK", "finish 3"}));
+    CHECK(
+        (fake::state.screen == std::vector<std::string>{"repair eu", "PAK/MISC.PAK", "finish 3"}));
 }
 
 void a_broken_file_is_written_over_from_the_remembered_disc() {
@@ -242,7 +243,8 @@ void a_lost_file_with_no_disc_exits_and_touches_nothing() {
 
     // A list of open files that names no file is corrupt.
     fake_disk().put(kLost, "png");
-    fake_disk().put(kEdition / "defs/disc.json", R"({"MISC.PAK": [1]})");
+    fake_disk().put(kEdition / "defs/disc.json",
+                    R"({"schema": 2, "packs": {"MISC.PAK": [1], "SFX.PAK": []}})");
     CHECK(launch(options()) == 1);
     CHECK(fake::state.messages.find("1 files corrupt") != std::string::npos);
 }

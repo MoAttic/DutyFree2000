@@ -123,6 +123,8 @@ Texture parse(std::span<const uint8_t> data) {
     }
     parse_dimensions(lines[1], texture);
     parse_options(magic, split_words(lines[2]), texture);
+    // The scan of the lines ends long before the count passes a byte.
+    texture.blanks = static_cast<uint8_t>(lines[2].size() - (lines[2].find_last_not_of(' ') + 1));
     const auto most = std::bit_width(std::min(texture.width, texture.height));
     if (texture.levels == 0 || texture.levels > static_cast<uint32_t>(most)) {
         throw std::runtime_error("QPM mip levels exceed the image");

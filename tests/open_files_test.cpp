@@ -4,6 +4,7 @@
 #include "client/snd_adpcm.h"
 #include "fakes/fake_host.h"
 #include "level/open_export.h"
+#include "level/open_pack.h"
 #include "level/p4ck.h"
 #include "level/png.h"
 #include "level/qpm.h"
@@ -177,6 +178,27 @@ void an_untouched_sound_comes_back_whole() {
     assert(refused([&] { (void)df::level::write_vag(damaged); }));
 }
 
+void a_sound_at_full_volume_comes_back_whole() {
+    // Past the loudest sample several steps sound the same, so the samples do not tell which.
+    const Bytes file = vag({{0x10, 0, 0x77}, {0x40, 0, 0x66}, {0x10, 1, 0x88}});
+    const Sound sound = df::level::read_vag(file);
+    assert(std::ranges::count(sound.samples, INT16_MAX) > 1);
+    assert(sound.hidden.size() > 4 + 64 + 3 * 2 + 4);
+    assert(df::level::write_vag(df::level::read_wav(df::level::write_wav(sound))) == file);
+}
+
+void a_header_keeps_its_blanks() {
+    for (const auto &[head, bytes] :
+         {std::pair(std::string("Q6\n1 1\n255   \n"), size_t{4}),
+          std::pair(std::string("Q8\n2 1\n255 v 256 \n"), size_t{1024 + 2})}) {
+        Bytes file(head.begin(), head.end());
+        file.resize(head.size() + bytes, 9);
+        const auto texture = df::qpm::parse(file);
+        const auto picture = df::png::decode(df::png::encode(df::level::picture_of(texture)));
+        assert(back(picture, texture.colors != 0, 1) == file);
+    }
+}
+
 void a_loop_is_seen_and_kept() {
     const Bytes file = vag({{0x04, 0, 1}, {0x04, 6, 2}, {0x04, 2, 3}, {0x04, 3, 4}});
     Sound sound = df::level::read_wav(df::level::write_wav(df::level::read_vag(file)));
@@ -271,7 +293,7 @@ void the_open_files_of_the_packs_are_written() {
     put("/stage/PAK/asset-MISC.PAK", pack_of({{"Textures/0070.qpm", mipped()},
                                               {"textures/../x.qpm", mipped()},
                                               {"textures/misc/bad.qpm", {1}}}));
-    put("/stage/PAK/asset-SFX.PAK", pack_of({{"sfx/gong.vag", sound}}));
+    put("/stage/PAK/asset-SFX.PAK", pack_of({{"sfx/gong.vag", sound}, {"sfx/none.vag", {}}}));
     disk.put("/stage/PAK/asset-TEXT.PAK", "this file is no pack");
     const auto report = df::level::export_open_files("/stage");
     assert(report.converted == 2 && report.refused.size() == 2);
@@ -284,18 +306,70 @@ void the_open_files_of_the_packs_are_written() {
     assert(df::level::write_vag(df::level::read_wav(Bytes(wav.begin(), wav.end()))) == sound);
     // The name of the disc keeps its case, by which the game looks it up.
     assert(disk.text("/stage/defs/disc.json") ==
-           "{\n"
-           "  \"ANIM.PAK\": [\n"
-           "    {\"disc\": \"textures/0070.qpm\", \"file\": \"textures/0070.png\", \"note\": "
-           "\"indexed 3\"}\n  ],\n"
-           "  \"MISC.PAK\": [\n"
-           "    {\"disc\": \"Textures/0070.qpm\", \"file\": \"textures/0070.png\", \"note\": "
-           "\"indexed 3\"}\n  ],\n"
-           "  \"SFX.PAK\": [\n"
-           "    {\"disc\": \"sfx/gong.vag\", \"file\": \"audio/sfx/gong.wav\", \"note\": \"\"}\n"
-           "  ]\n}\n");
+           "{\n  \"schema\": 2,\n  \"packs\": {\n"
+           "    \"ANIM.PAK\": [\n"
+           "      {\"disc\": \"textures/0070.qpm\", \"file\": \"textures/0070.png\", \"note\": "
+           "\"indexed 3\"}\n    ],\n"
+           "    \"MISC.PAK\": [\n"
+           "      {\"disc\": \"Textures/0070.qpm\", \"file\": \"textures/0070.png\", \"note\": "
+           "\"indexed 3\"}\n    ],\n"
+           "    \"SFX.PAK\": [\n"
+           "      {\"disc\": \"sfx/gong.vag\", \"file\": \"audio/sfx/gong.wav\", \"note\": \"\"},\n"
+           "      {\"disc\": \"sfx/none.vag\", \"file\": \"\", \"note\": \"empty\"}\n"
+           "    ]\n  }\n}\n");
     const auto check = df::level::check_open_files("/stage");
     assert(check.converted == 2 && check.differing.empty() && check.refused == report.refused);
+}
+
+/** Reads the files of the fake stage. */
+Bytes stage_file(const std::string &path) {
+    const std::string text = df::host::fake_disk().text(std::filesystem::path("/stage") / path);
+    return {text.begin(), text.end()};
+}
+
+/** Puts one pack with sounds on an empty fake stage. */
+void put_sounds(const Bytes &pack) {
+    auto &disk = df::host::fake_disk();
+    disk.clear();
+    disk.put("/stage/PAK/asset-SFX.PAK", {pack.begin(), pack.end()});
+}
+
+void the_sounds_give_their_pack_again() {
+    const Bytes gong = vag({{0x04, 0, 9}, {0x04, 1, 7}}), full = vag({{0x10, 1, 0x77}});
+    const Bytes pack = pack_of({{"sfx/gong.vag", gong}, {"sfx/none.vag", {}}, {"sfx/a.vag", full}});
+    put_sounds(pack);
+    df::level::export_open_files("/stage");
+    const Bytes list = stage_file(df::level::kDiscListFile);
+    const std::string text(list.begin(), list.end());
+    assert(df::level::build_open_pack(text, "SFX.PAK", stage_file) == pack);
+    // A sound the player changed is the only part that differs.
+    Sound other = df::level::read_vag(gong);
+    std::ranges::fill(other.samples, int16_t{0});
+    const Bytes wav = df::level::write_wav(other);
+    const auto changed = [&](const std::string &path) {
+        return path == "audio/sfx/gong.wav" ? wav : stage_file(path);
+    };
+    assert(df::level::build_open_pack(text, "SFX.PAK", changed) ==
+           pack_of({{"sfx/gong.vag", df::level::write_vag(other)},
+                    {"sfx/none.vag", {}},
+                    {"sfx/a.vag", full}}));
+    assert(refused([&] { (void)df::level::build_open_pack(text, "MISC.PAK", stage_file); }));
+    for (const char *bad : {"", "[]", R"({"schema": 1, "packs": {"SFX.PAK": []}})",
+                            R"({"schema": 2, "packs": {"SFX.PAK": [1]}})",
+                            R"({"schema": 2, "packs": {"SFX.PAK": [
+                                {"disc": "pad/a.raw", "file": "pad/a", "note": ""}]}})"}) {
+        assert(refused([&] { (void)df::level::build_open_pack(bad, "SFX.PAK", stage_file); }));
+    }
+}
+
+void a_sound_pack_that_does_not_convert_stops_the_setup() {
+    const Bytes sound = vag({{0x04, 1, 9}});
+    for (const Bytes &pack : {pack_of({{"sfx/a.vag", sound}, {"pad/a.raw", {1}}}),
+                              pack_of({{"sfx/a.vag", sound}, {"sfx/b.vag", {1}}}), Bytes(40, 1)}) {
+        put_sounds(pack);
+        assert(refused([] { (void)df::level::export_open_files("/stage"); }));
+        assert(!df::host::fake_disk().has("/stage/defs/disc.json"));
+    }
 }
 
 void every_kind_converts_both_ways() {
@@ -319,10 +393,14 @@ int main() {
     a_painted_texture_gets_new_levels();
     too_many_colors_become_the_nearest();
     an_untouched_sound_comes_back_whole();
+    a_sound_at_full_volume_comes_back_whole();
+    a_header_keeps_its_blanks();
     a_loop_is_seen_and_kept();
     a_new_sound_is_encoded_close_to_its_samples();
     other_sound_files_are_refused();
     a_new_pack_reads_like_one_of_the_disc();
     the_open_files_of_the_packs_are_written();
+    the_sounds_give_their_pack_again();
+    a_sound_pack_that_does_not_convert_stops_the_setup();
     every_kind_converts_both_ways();
 }

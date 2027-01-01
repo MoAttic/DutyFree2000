@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The hidden bytes of a sound are the checksum of its samples, the 64 byte header of its VAG file,
-// the filter, shift and flags of each block, and the blocks after the end of the sound. With them
+// the filter, shift and flags of each block, the bytes of the blocks that the samples alone would
+// give another way, and the blocks after the end of the sound. With them
 // the samples of the disc give the same blocks again. Other samples are encoded anew.
 #include "sound_wav.h"
 #include "bytes.h"
@@ -137,9 +138,12 @@ template <class Flags> std::optional<SoundLoop> loop_of(size_t blocks, Flags fla
 /** What the hidden bytes hold after their checksum. */
 struct Hidden {
     std::span<const uint8_t> header;
-    std::span<const uint8_t> heads; /**< Two bytes for each block. */
+    std::span<const uint8_t> heads;   /**< Two bytes for each block. */
+    std::span<const uint8_t> repairs; /**< Places among the blocks, each with its byte. */
     std::span<const uint8_t> tail;
 };
+/** The bytes of a repair: its place and its byte. */
+constexpr size_t kRepairBytes = sizeof(uint32_t) + 1;
 
 /** The hidden bytes, or nothing when the sound was changed. */
 std::optional<Hidden> trusted(const Sound &sound) {
@@ -162,25 +166,57 @@ std::optional<Hidden> trusted(const Sound &sound) {
     Hidden out;
     out.header = take_bytes(rest, kVagHeaderBytes);
     out.heads = take_bytes(rest, blocks * kAdpcmHeaderBytes);
+    const uint32_t repairs = take_number(rest);
+    out.repairs = take_bytes(rest, size_t{repairs} * kRepairBytes);
     out.tail = rest;
     const auto loop =
         loop_of(blocks, [&](size_t block) { return out.heads[block * kAdpcmHeaderBytes + 1]; });
     return loop == sound.loop ? std::optional(out) : std::nullopt;
 }
 
-/** The blocks of a sound of the disc. */
-std::vector<uint8_t> old_blocks(const Sound &sound, const Hidden &hidden) {
+/** Codes samples with the filter, shift and flags that their blocks had. */
+std::vector<uint8_t> coded_again(std::span<const int16_t> samples, std::span<const uint8_t> heads) {
     std::vector<uint8_t> out;
     History history;
-    for (size_t at = 0; at < hidden.heads.size(); at += kAdpcmHeaderBytes) {
-        const auto samples = block_of(sound.samples, at / kAdpcmHeaderBytes);
-        Coded coded = code(hidden.heads[at], samples, history, 0);
+    for (size_t at = 0; at < heads.size(); at += kAdpcmHeaderBytes) {
+        Coded coded = code(heads[at], block_of(samples, at / kAdpcmHeaderBytes), history, 0);
         if (coded.error != 0) {
             throw std::runtime_error(kDamaged);
         }
-        coded.bytes[1] = hidden.heads[at + 1];
+        coded.bytes[1] = heads[at + 1];
         history = coded.history;
         append(out, coded.bytes);
+    }
+    return out;
+}
+
+/** The bytes to repair in blocks coded again. At the loudest sample two steps sound the same, and
+ *  the disc may hold the other one. */
+std::vector<uint8_t> repairs_of(std::span<const uint8_t> again, std::span<const uint8_t> disc) {
+    std::vector<uint8_t> out;
+    uint32_t count = 0;
+    for (size_t at = 0; at < again.size(); ++at) {
+        if (again[at] != disc[at]) {
+            append(out, static_cast<uint32_t>(at));
+            out.push_back(disc[at]);
+            ++count;
+        }
+    }
+    std::vector<uint8_t> counted;
+    append(counted, count);
+    append(counted, out);
+    return counted;
+}
+
+/** The blocks of a sound of the disc. */
+std::vector<uint8_t> old_blocks(const Sound &sound, const Hidden &hidden) {
+    std::vector<uint8_t> out = coded_again(sound.samples, hidden.heads);
+    for (std::span<const uint8_t> rest = hidden.repairs; !rest.empty();) {
+        const uint32_t at = take_number(rest);
+        if (at >= out.size()) {
+            throw std::runtime_error(kDamaged);
+        }
+        out[at] = static_cast<uint8_t>(take_number(rest, 1));
     }
     append(out, hidden.tail);
     return out;
@@ -309,6 +345,7 @@ Sound read_vag(std::span<const uint8_t> file) {
     append(out.hidden, p4ck::crc32(pcm));
     append(out.hidden, file.first(kVagHeaderBytes));
     append(out.hidden, heads);
+    append(out.hidden, repairs_of(coded_again(out.samples, heads), body.first(at)));
     append(out.hidden, body.subspan(at));
     return out;
 }

@@ -4,6 +4,8 @@
 #include "host.h"
 #include "level/cursor_files.h"
 #include "level/level_export.h"
+#include "level/open_export.h"
+#include "level/open_pack.h"
 #include "qcommon/com_mod.h"
 #include "qcommon/com_pack.h"
 #include "sys/sys_report.h"
@@ -24,9 +26,10 @@ using dfs::intake::Status;
 /** The id and the name of the essential pack. */
 constexpr const char *kGameEntry = "timesplitters";
 constexpr const char *kGameTitle = "TimeSplitters";
-/** The disc image of an edition and the list of its open files. */
+/** The disc image of an edition. */
 constexpr const char *kImage = "disc.bin";
-constexpr const char *kDiscList = "defs/disc.json";
+/** The keys of the list of open files that name the pack schema and the files of each disc pack. */
+constexpr const char *kSchemaKey = "schema", *kPacksKey = "packs";
 /** The folder of the disc packs of an edition and what comes before their names. */
 constexpr const char *kPakPrefix = "PAK/asset-";
 /** The key of the list of open files that names the file of an entry. */
@@ -64,19 +67,37 @@ bool names_files(const nlohmann::json &entries) {
            });
 }
 
-/** The list of the open files, discarded when it is missing or not such a list. */
+/** Tells whether the open files of every pack that the game builds from them are listed. */
+bool lists_open_packs(const nlohmann::json &packs) {
+    const auto &open = df::level::kOpenPacks;
+    return std::all_of(open.begin(), open.end(), [&packs](std::string_view pack) {
+        return packs.contains(std::string(pack));
+    });
+}
+
+/** The open files of each disc pack. Discarded when their list is missing, not whole or of another
+ *  pack schema. */
 nlohmann::json disc_list(const fs::path &folder) {
-    auto list = nlohmann::json::parse(read_text(folder / kDiscList), nullptr, false);
-    const bool whole =
-        list.is_object() && std::all_of(list.begin(), list.end(), names_files);
-    return whole ? list : nlohmann::json(nlohmann::json::value_t::discarded);
+    const auto list =
+        nlohmann::json::parse(read_text(folder / df::level::kDiscListFile), nullptr, false);
+    const bool current = list.is_object() && list.contains(kSchemaKey) &&
+                         list[kSchemaKey] == DF_PACK_SCHEMA_VERSION && list.contains(kPacksKey);
+    nlohmann::json none(nlohmann::json::value_t::discarded);
+    if (!current) {
+        return none;
+    }
+    const nlohmann::json &packs = list[kPacksKey];
+    const bool whole = packs.is_object() && std::all_of(packs.begin(), packs.end(), names_files) &&
+                       lists_open_packs(packs);
+    return whole ? packs : none;
 }
 
 /** Every file an edition should hold. Its list of open files names most of them. */
 Files expected_files(const fs::path &folder, const installer::Version &version) {
     Files files;
     const auto add = [&files](const std::string &path) { files.emplace(pack_path(path), path); };
-    for (const char *path : {kImage, version.boot, "version.json", pack_manifest_name, kDiscList}) {
+    for (const char *path :
+         {kImage, version.boot, "version.json", pack_manifest_name, df::level::kDiscListFile}) {
         add(path);
     }
     add(std::string(kPakPrefix) + "MISC.PAK");
@@ -88,9 +109,14 @@ Files expected_files(const fs::path &folder, const installer::Version &version) 
         return files;
     }
     for (const auto &[pack, entries] : list.items()) {
-        add(kPakPrefix + pack);
+        if (!df::level::is_open_pack(pack)) {
+            add(kPakPrefix + pack);
+        }
         for (const auto &entry : entries) {
-            add(entry[kFileKey].template get<std::string>());
+            // A file of the disc without a byte has no open file.
+            if (const auto file = entry[kFileKey].template get<std::string>(); !file.empty()) {
+                add(file);
+            }
         }
     }
     return files;
@@ -109,7 +135,7 @@ bool sound_content(const fs::path &folder, const installer::Version &version,
         const auto manifest = read_pack_manifest(folder);
         return manifest && manifest->edition == version.key;
     }
-    return path != kDiscList || !disc_list(folder).is_discarded();
+    return path != df::level::kDiscListFile || !disc_list(folder).is_discarded();
 }
 
 /** Looks at one expected file of an edition. */
@@ -169,6 +195,27 @@ void write_cursors(const fs::path &folder) {
     }
 }
 
+/** An edition from before this pack schema converts its own disc packs once. One without the copy
+ * of an open pack cannot, and the audit then asks for the disc. */
+void convert_packs(const fs::path &folder) {
+    const auto &open = df::level::kOpenPacks;
+    const bool held = std::all_of(open.begin(), open.end(), [&folder](std::string_view pack) {
+        return df::host::is_file(folder / (kPakPrefix + std::string(pack)));
+    });
+    if (!held || !disc_list(folder).is_discarded()) {
+        return;
+    }
+    dfs_write_text(stderr, "DutyFree2000: converting the game files in %s once...\n",
+                   folder.string().c_str());
+    try {
+        for (const auto &reason : df::level::export_open_files(folder).refused) {
+            dfs_write_text(stderr, "DutyFree2000: not converted: %s\n", reason.c_str());
+        }
+    } catch (const std::exception &e) {
+        dfs_write_text(stderr, "DutyFree2000: cannot convert the game files: %s\n", e.what());
+    }
+}
+
 /** An installed edition with the files it should hold. */
 struct Installed {
     fs::path folder;
@@ -207,6 +254,7 @@ struct Store {
                 continue;
             }
             write_cursors(folder);
+            convert_packs(folder);
             Installed here{folder, version, expected_files(folder, *version)};
             const bool whole = here.whole();
             if (whole || !game.version) {
@@ -219,8 +267,8 @@ struct Store {
     }
 
     const Mod *mod_of(const char *id) const {
-        const auto at = std::find_if(mods.begin(), mods.end(),
-                                     [id](const Mod &one) { return one.id == id; });
+        const auto at =
+            std::find_if(mods.begin(), mods.end(), [id](const Mod &one) { return one.id == id; });
         return at == mods.end() ? nullptr : &*at;
     }
 };
@@ -250,7 +298,8 @@ const char *mod_file(void *, size_t) {
 /** A mod is sound when it loads. */
 int check_mod(void *self, const char *) {
     const Store &store = store_of(self);
-    return mod_loads(store.mods_root, store.mod.filename().string()) ? MOTECH_OK : MOTECH_ERR_FORMAT;
+    return mod_loads(store.mods_root, store.mod.filename().string()) ? MOTECH_OK
+                                                                     : MOTECH_ERR_FORMAT;
 }
 
 /** Gives the view of a mod, or of the installed edition when there is one. */
@@ -329,8 +378,7 @@ int read_again(void *self, const char *, const MoTechPackResult *lost) {
 
 /** The name of a mod in printable ASCII, which a row of the screen holds. */
 std::string printable(std::string name) {
-    std::replace_if(
-        name.begin(), name.end(), [](char c) { return c < ' ' || c > '~'; }, '?');
+    std::replace_if(name.begin(), name.end(), [](char c) { return c < ' ' || c > '~'; }, '?');
     return name;
 }
 
@@ -345,8 +393,7 @@ std::vector<Mod> mods_in(const fs::path &root) {
     for (const auto &entry : entries) {
         const std::string name = entry.filename().string();
         if (!name.starts_with('.') && df::host::is_dir(entry)) {
-            mods.push_back(
-                {name, "mod-" + std::to_string(mods.size()), "mod " + printable(name)});
+            mods.push_back({name, "mod-" + std::to_string(mods.size()), "mod " + printable(name)});
         }
     }
     return mods;

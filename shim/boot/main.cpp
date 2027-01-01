@@ -6,6 +6,7 @@
 #include "boot/game_feet.h"
 #include "boot/game_look.h"
 #include "boot/game_mod.h"
+#include "boot/game_open_packs.h"
 #include "boot/game_sim.h"
 #include "client/in_events.h"
 #include "client/snd_public.h"
@@ -542,11 +543,12 @@ static void select_region(const dfs::sys::Diagnostics &diag, const std::string &
 }
 
 /** Opens the disc image. False when the disc will not open. */
-static bool open_disc(const dfs::Launch &args, CdModLookup mod) {
+static bool open_disc(const dfs::Launch &args, const std::optional<dfs::ModPack> &mod) {
     if (args.disc.empty()) {
         return true;
     }
-    if (!cd_open(args.disc.c_str(), std::move(mod))) {
+    const auto folder = std::filesystem::absolute(args.elf).parent_path();
+    if (!cd_open(args.disc.c_str(), disc_lookup(mod), dfs::open_pack_build(folder, mod))) {
         dfs_write_text(stderr, "cannot open the disc %s\n", args.disc.c_str());
         return false;
     }
@@ -681,7 +683,7 @@ static int boot(const dfs::Launch &args) {
     offer_menu_art(*elf, args.elf);
 #endif
     select_region(diag, args.elf);
-    if (!open_disc(args, disc_lookup(mod))) {
+    if (!open_disc(args, mod)) {
         return 1;
     }
     apply_run_limits(diag);

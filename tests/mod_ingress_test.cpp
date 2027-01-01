@@ -175,6 +175,14 @@ static void image(const fs::path &dir, const ModPack &pack) {
     assert(cd_read_sectors(sector, 1, data) == 1 && !std::memcmp(data, "loose", 5));
     assert(cd_find_file("BASE", &size, &sector, nullptr) && size == 4 && sector == 18);
     assert(cd_read_sectors(sector, 1, data) == 1 && !std::memcmp(data, "disc", 4));
+    // A file of the mod wins over a built one, and that over the one of the disc.
+    const CdBuild build = [](std::string_view) {
+        return std::optional(std::vector<uint8_t>{'b', 'u', 'i', 'l', 't', '!'});
+    };
+    assert(cd_open((dir / "base.iso").c_str(), lookup_of(pack), build));
+    assert(cd_find_file("ITEM;1", &size, &sector, nullptr) && size == 5 && sector >= 19);
+    assert(cd_find_file("BASE", &size, &sector, nullptr) && size == 6 && sector == 18);
+    assert(cd_read_sectors(sector, 1, data) == 1 && !std::memcmp(data, "built!", 6));
 }
 
 int main() {

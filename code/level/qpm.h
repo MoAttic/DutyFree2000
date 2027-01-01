@@ -20,6 +20,7 @@ struct Texture {
     uint32_t colors = 0;              /**< 256 for an indexed texture, else 0. */
     std::span<const uint8_t> palette; /**< colors times kColorBytes bytes. */
     std::span<const uint8_t> pixels;  /**< Every level, the largest first. */
+    uint8_t blanks = 0;               /**< The blanks that end the last text line. */
 };
 
 /** Reads a texture. Throws std::runtime_error for a bad header or a length that differs from it. */

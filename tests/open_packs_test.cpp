@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The packs of the disc that the game gets from the open files of an edition and of a mod, from
+// made up sounds on a fake disk.
+#include "boot/game_open_packs.h"
+#include "dfs_check.h"
+#include "fakes/fake_disk.h"
+#include "fakes/fake_pack.h"
+#include "level/p4ck.h"
+#include "level/sound_wav.h"
+#include <stdexcept>
+#include <string>
+
+namespace fs = std::filesystem;
+using dfs::test::fake_disk;
+
+namespace {
+using Bytes = std::vector<uint8_t>;
+const fs::path kFolder = "/packs/eu", kMods = "/user/mods";
+constexpr const char *kPack = "PAK/SFX.PAK";
+
+/** A sound of one block that holds one value. */
+df::level::Sound sound_of(int16_t value) {
+    df::level::Sound sound;
+    sound.rate = 22050;
+    sound.samples.assign(28, value);
+    return sound;
+}
+
+/** The text of the WAV file of a sound. */
+std::string wav_of(int16_t value) {
+    const Bytes wav = df::level::write_wav(sound_of(value));
+    return {wav.begin(), wav.end()};
+}
+
+/** An edition with two sounds and a mod that has one of them. */
+void put_edition() {
+    fake_disk().clear();
+    dfs::test::put_pack(kFolder, "eu", "digest");
+    fake_disk().put(kFolder / "defs/disc.json", R"({"schema": 2, "packs": {"SFX.PAK": [
+        {"disc": "sfx/a.vag", "file": "audio/sfx/a.wav", "note": ""},
+        {"disc": "sfx/b.vag", "file": "audio/sfx/b.wav", "note": ""}]}})");
+    fake_disk().put(kFolder / "audio/sfx/a.wav", wav_of(100));
+    fake_disk().put(kFolder / "audio/sfx/b.wav", wav_of(200));
+    fake_disk().put(kMods / "loud/mod.json", R"({"name":"loud"})");
+    fake_disk().put(kMods / "loud/audio/sfx/b.wav", wav_of(3000));
+}
+
+/** A file of a built pack. */
+Bytes file_of(const Bytes &pack, const char *name) {
+    const df::p4ck::Reader read = [&pack](size_t offset, size_t size) {
+        const auto from = pack.begin() + static_cast<std::ptrdiff_t>(offset);
+        return Bytes(from, from + static_cast<std::ptrdiff_t>(size));
+    };
+    return df::p4ck::file(read, df::p4ck::directory(read, pack.size()), name, 4096);
+}
+
+/** What a build throws, or nothing. */
+std::string refusal(const CdBuild &build) {
+    try {
+        (void)build(kPack);
+    } catch (const std::system_error &) {
+        return "a system error, which the disc server takes for a missing file";
+    } catch (const std::runtime_error &e) {
+        return e.what();
+    }
+    return {};
+}
+
+void the_sounds_come_from_the_open_files() {
+    put_edition();
+    const CdBuild build = dfs::open_pack_build(kFolder, {});
+    const auto pack = build(kPack);
+    CHECK(pack && file_of(*pack, "sfx/a.vag") == df::level::write_vag(sound_of(100)));
+    CHECK(pack && file_of(*pack, "sfx/b.vag") == df::level::write_vag(sound_of(200)));
+    for (const char *other : {"PAK/MISC.PAK", "SFX.PAK", "MUSIC/1027.MSC", "PAK/"}) {
+        CHECK(!build(other));
+    }
+}
+
+void a_sound_of_the_mod_wins() {
+    put_edition();
+    const auto pack = dfs::open_pack_build(kFolder, dfs::ModPack::load(kMods, "loud"))(kPack);
+    CHECK(pack && file_of(*pack, "sfx/a.vag") == df::level::write_vag(sound_of(100)));
+    CHECK(pack && file_of(*pack, "sfx/b.vag") == df::level::write_vag(sound_of(3000)));
+}
+
+void a_broken_or_missing_file_is_named() {
+    put_edition();
+    fake_disk().put(kMods / "loud/audio/sfx/b.wav", "no sound");
+    const auto mod = dfs::ModPack::load(kMods, "loud");
+    CHECK(refusal(dfs::open_pack_build(kFolder, mod)).starts_with("audio/sfx/b.wav: "));
+    fake_disk().files.erase((kMods / "loud/audio/sfx/b.wav").string());
+    fake_disk().link(kMods / "loud/audio/sfx/b.wav");
+    CHECK(refusal(dfs::open_pack_build(kFolder, mod)).starts_with("audio/sfx/b.wav of the mod: "));
+    fake_disk().files.erase((kFolder / "audio/sfx/a.wav").string());
+    CHECK(refusal(dfs::open_pack_build(kFolder, {})).find("audio/sfx/a.wav") != std::string::npos);
+}
+
+void a_program_without_a_pack_builds_nothing() {
+    fake_disk().clear();
+    fake_disk().put("/tool/program", "elf");
+    CHECK(!dfs::open_pack_build("/tool", {}));
+}
+} // namespace
+
+int main() {
+    test_begin();
+    the_sounds_come_from_the_open_files();
+    a_sound_of_the_mod_wins();
+    a_broken_or_missing_file_is_named();
+    a_program_without_a_pack_builds_nothing();
+    return test_finish();
+}

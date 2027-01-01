@@ -7,6 +7,8 @@
 #include "disc.h"
 #include "fakes/fake_host.h"
 #include "install.h"
+#include "level/p4ck.h"
+#include "level/sound_wav.h"
 #include "setup.h"
 #include "uninstall.h"
 #include <algorithm>
@@ -52,7 +54,8 @@ void put_u32(std::vector<uint8_t> &b, size_t off, uint32_t v) {
 }
 
 std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string &program, int mode,
-                                     const std::string &asset_name = "MISC.PAK") {
+                                     const std::string &asset_name = "MISC.PAK",
+                                     const std::vector<uint8_t> &sounds = {}) {
     auto entry = [](const std::string &name, uint32_t sector, uint32_t size) {
         std::vector<uint8_t> d(33 + name.size(), 0);
         d[0] = static_cast<uint8_t>(d.size());
@@ -73,6 +76,15 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
     std::memcpy(blocks[17].data() + r1.size(), r2.data(), r2.size());
     auto pk = entry(asset_name + ";1", 20, 2050);
     std::memcpy(blocks[18].data(), pk.data(), pk.size());
+    if (!sounds.empty()) {
+        auto sfx = entry("SFX.PAK;1", 22, static_cast<uint32_t>(sounds.size()));
+        std::memcpy(blocks[18].data() + pk.size(), sfx.data(), sfx.size());
+        for (size_t at = 0; at < sounds.size(); at += 2048) {
+            blocks.emplace_back(2048, uint8_t{0});
+            const size_t size = std::min<size_t>(2048, sounds.size() - at);
+            std::memcpy(blocks.back().data(), sounds.data() + at, size);
+        }
+    }
     std::memcpy(blocks[19].data(), program.data(), program.size());
     std::memset(blocks[20].data(), 'a', 2048);
     blocks[21][0] = 'b';
@@ -191,6 +203,37 @@ void extraction_reports_its_progress_and_checks_the_edition() {
     CHECK(refusal([&] {
               installer::extract(disc, "/stage", {}, "us-2.0");
           }).find("Disc edition changed") != std::string::npos);
+}
+
+/** A pack with one made up sound. */
+std::vector<uint8_t> sound_pack() {
+    df::level::Sound sound;
+    sound.rate = 22050;
+    sound.samples.assign(56, int16_t{99});
+    const std::vector<uint8_t> file = df::level::write_vag(sound);
+    const std::vector<df::p4ck::Planned> planned{{"sfx/a.vag", static_cast<uint32_t>(file.size())}};
+    const auto plan = df::p4ck::plan(planned);
+    std::vector<uint8_t> out(plan.size);
+    std::copy(plan.header.begin(), plan.header.end(), out.begin());
+    std::copy(plan.directory.begin(), plan.directory.end(), out.begin() + plan.directory_at);
+    std::copy(file.begin(), file.end(), out.begin() + plan.offsets[0]);
+    return out;
+}
+
+void the_sounds_of_the_disc_stay_as_open_files_alone() {
+    const auto extract = [](const std::vector<uint8_t> &sounds) {
+        fake_disk().clear();
+        fake_disk().put("/media/game.iso",
+                        text_of(make_disc_image("SLES_500.78", "eu", 0, "MISC.PAK", sounds)));
+        fake_disk().make_folder("/stage");
+        return refusal([] { installer::extract("/media/game.iso", "/stage", {}, "eu"); });
+    };
+    CHECK(extract(sound_pack()).empty());
+    CHECK(fake_disk().has("/stage/audio/sfx/a.wav") && fake_disk().has("/stage/defs/disc.json"));
+    CHECK(!fake_disk().has("/stage/PAK/asset-SFX.PAK"));
+    CHECK(fake_disk().has("/stage/PAK/asset-MISC.PAK"));
+    CHECK(fake_disk().has("/media/game.iso") && fake_disk().has("/stage/disc.bin"));
+    CHECK(extract(std::vector<uint8_t>(3000, 'x')).find("SFX.PAK") != std::string::npos);
 }
 
 void bad_discs_are_refused_and_leave_nothing() {
@@ -359,6 +402,7 @@ int main() {
     test_begin();
     every_disc_format_extracts_every_edition();
     extraction_reports_its_progress_and_checks_the_edition();
+    the_sounds_of_the_disc_stay_as_open_files_alone();
     bad_discs_are_refused_and_leave_nothing();
     a_disk_without_room_is_refused_before_anything_is_written();
     disc_selection_is_validated();

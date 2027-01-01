@@ -269,6 +269,29 @@ int main() {
               tail[4 * 2048 - 1] == 0);
     }
 
+    // A file built from the open files takes the sectors of the one on the disc.
+    {
+        std::vector<uint8_t> built(3000, 0xB1), seen(3 * 2048);
+        CHECK(cd_open(disc.c_str(), {}, [&built](std::string_view path) {
+            return path == "PAK/MISC.PAK" ? std::optional(built) : std::nullopt;
+        }));
+        CHECK(cd_find_file("\\PAK\\MISC.PAK;1", &sz, &lsn, nullptr) && sz == 3000 && lsn == 20);
+        CHECK(cd_read_sectors(20, 2, seen.data()) == 2);
+        CHECK(seen[0] == 0xB1 && seen[2999] == 0xB1 && seen[3000] == 0 && seen[4095] == 0);
+        // The sectors around it are those of the image, and so is every other file.
+        CHECK(cd_read_sectors(22, 1, seen.data()) == 1 && seen[0] == 23);
+        CHECK(cd_read_sectors(19, 1, seen.data()) == 1 && seen[0] == 20);
+        CHECK(cd_find_file("SYSTEM.CNF", &sz, &lsn, nullptr) && sz == 5 && lsn == 22);
+        // One that needs more sectors goes behind the image.
+        built.resize(5000, 0xB1);
+        CHECK(cd_open(disc.c_str(), {}, [&built](std::string_view path) {
+            return path == "PAK/MISC.PAK" ? std::optional(built) : std::nullopt;
+        }));
+        CHECK(cd_find_file("PAK/MISC.PAK", &sz, &lsn, nullptr) && sz == 5000 && lsn >= 30);
+        CHECK(cd_read_sectors(lsn + 2, 1, seen.data()) == 1 && seen[903] == 0xB1 && seen[904] == 0);
+        CHECK(cd_read_sectors(20, 1, seen.data()) == 1 && seen[0] == 21);
+    }
+
     // Nothing wrote to the disk: the image is still the only file.
     CHECK(dfs::test::fake_disk().files.size() == 1);
     return test_finish();

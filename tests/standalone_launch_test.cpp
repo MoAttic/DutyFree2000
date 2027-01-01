@@ -151,6 +151,31 @@ void a_pack_from_before_the_cursors_writes_them_once() {
     CHECK(fake::state.cured.size() == 1);
 }
 
+/** An edition of an older release converts its own packs, and keeps every file it had. */
+void older_open_files_are_converted_once() {
+    fake::reset();
+    const fs::path edition = "/data/packs/eu";
+    fake::put_edition(edition, "SLES_500.78");
+    fake_disk().put(edition / "defs/disc.json",
+                    R"({"MISC.PAK": [{"disc": "a.qpm", "file": "textures/misc/a.png"}]})");
+    char program[] = "timesplitters";
+    // Without its copy of the sounds it has to be read from a disc again.
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 1);
+    CHECK(fake::state.converted.empty());
+    fake_disk().put(edition / "PAK/asset-SFX.PAK", "sounds");
+    fake::state.convert_error = "read only";
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 1);
+    CHECK(fake::state.messages.find("cannot convert the game files: read only") !=
+          std::string::npos);
+    fake::state.convert_error.clear();
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 41);
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 42);
+    CHECK(fake::state.converted == std::vector<fs::path>{edition});
+    CHECK(fake::state.messages.find("not converted: textures/bad.qpm") != std::string::npos);
+    CHECK(fake_disk().text(edition / "disc.bin") == "disc" && fake::state.extracted.empty());
+    CHECK(fake_disk().text(edition / "PAK/asset-SFX.PAK") == "sounds");
+}
+
 void a_ready_system_folder_boots_without_its_edition_being_written() {
     fake::reset();
     fake::put_edition("/sys-share/timesplitters/packs/us-2.0", "SLUS_200.90");
@@ -202,6 +227,7 @@ int main() {
     an_incomplete_pack_is_passed_over();
     older_lighting_data_is_replaced_once();
     a_pack_from_before_the_cursors_writes_them_once();
+    older_open_files_are_converted_once();
     a_ready_system_folder_boots_without_its_edition_being_written();
     no_data_exits_3_and_tells_where_to_put_the_disc();
     the_display_follows_the_environment();

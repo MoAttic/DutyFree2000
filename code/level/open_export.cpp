@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "open_export.h"
 #include "host.h"
+#include "open_pack.h"
 #include "pack_file.h"
 #include <functional>
 #include <ios>
@@ -15,6 +16,11 @@ namespace fs = std::filesystem;
 
 /** What the setup puts before the name of a pack, since Windows reserves some names. */
 constexpr std::string_view kPackPrefix = "asset-";
+
+/** The name that a pack has on the disc. */
+std::string disc_pack(const std::string &name) {
+    return name.substr(name.starts_with(kPackPrefix) ? kPackPrefix.size() : size_t{0});
+}
 
 /** Tells whether a text is a relative path of lowercase letters, digits, dots, dashes and
  *  underscores in which no part starts with a dot. */
@@ -51,6 +57,7 @@ struct Found {
     const p4ck::Entry &entry;
     const OpenPlace &place;
     std::vector<uint8_t> bytes;
+    bool sole; /**< The edition keeps no other copy of it. */
 };
 
 /** Walks every pack in the order of the game. */
@@ -58,40 +65,60 @@ struct Walk {
     OpenReport &report;
     /** Gets a file the first time its name is seen. */
     std::function<void(const Found &)> each;
-    /** Gets the pack, the disc name and the open path of every file whose open form is there. */
+    /** Gets the pack, the disc name and the open path of every file whose open form is there. The
+     *  path of a file without a byte is empty. */
     std::function<void(const std::string &, const std::string &, const std::string &)> listed;
     /** The open paths seen, and whether the file was taken. */
     std::map<std::string, bool> done{};
+    /** The files listed so far, and the open packs of which a file is not. */
+    size_t listings = 0;
+    std::vector<std::string> torn{};
+
+    /** Lists a file of a pack. */
+    void list(const std::string &name, const p4ck::Entry &entry, const std::string &path) {
+        listed(name, entry.name, path);
+        ++listings;
+    }
 
     /** Takes one file of a pack. */
     void take(const std::string &name, const PackFile &pack, const p4ck::Entry &entry) {
         const OpenPlace place = open_place(entry.name);
+        if (entry.unpacked == 0) {
+            list(name, entry, {});
+            return;
+        }
         if (place.kind == nullptr) {
             report.closed.push_back(entry.name);
             return;
         }
         const auto [at, fresh] = done.try_emplace(place.path, false);
         if (fresh) {
-            each({entry, place, load_entry(pack, entry)});
+            each({entry, place, load_entry(pack, entry), is_open_pack(name)});
             at->second = true;
             ++report.converted;
         }
         if (at->second) {
-            listed(name, entry.name, place.path);
+            list(name, entry, place.path);
         }
     }
     /** Takes the files of one pack. A file that is no pack is passed over. */
     void take_pack(const fs::path &path) {
-        const std::string name = path.filename().string();
+        const std::string name = disc_pack(path.filename().string());
+        bool whole = false;
         guarded(report, name, [&] {
             const std::optional<PackFile> pack = open_pack(path);
             if (!pack) {
                 return;
             }
+            const size_t before = listings;
             for (const p4ck::Entry &entry : pack->entries) {
                 guarded(report, entry.name, [&] { take(name, *pack, entry); });
             }
+            whole = listings - before == pack->entries.size();
         });
+        if (!whole && is_open_pack(name)) {
+            torn.push_back(name);
+        }
     }
     /** Takes the files of every pack under root/PAK. */
     void take_all(const fs::path &root) {
@@ -107,20 +134,20 @@ class DiscList {
     /** Adds a file of a pack. */
     void add(const std::string &pack, const std::string &disc, const std::string &file,
              const std::string &note) {
-        std::string &files =
-            packs_[pack.substr(pack.starts_with(kPackPrefix) ? kPackPrefix.size() : size_t{0})];
+        std::string &files = packs_[pack];
         files += files.empty() ? "\n" : ",\n";
-        files += R"(    {"disc": ")" + disc + R"(", "file": ")" + file + R"(", "note": ")" + note +
-                 "\"}";
+        files += R"(      {"disc": ")" + disc + R"(", "file": ")" + file + R"(", "note": ")" +
+                 note + "\"}";
     }
     /** The whole text. */
     std::string text() const {
-        std::string out = "{";
+        std::string packs;
         for (const auto &[pack, files] : packs_) {
-            out += out.size() > 1 ? ",\n" : "\n";
-            out += "  \"" + pack + "\": [" + files + "\n  ]";
+            packs += packs.empty() ? "\n" : ",\n";
+            packs += "    \"" + pack + "\": [" + files + "\n    ]";
         }
-        return out + "\n}\n";
+        return "{\n  \"schema\": " + std::to_string(DF_PACK_SCHEMA_VERSION) + ",\n  \"packs\": {" +
+               packs + "\n  }\n}\n";
     }
 
   private:
@@ -152,17 +179,24 @@ OpenReport export_open_files(const fs::path &root) {
     Walk walk{report,
               [&](const Found &found) {
                   OpenFile open = found.place.kind->open(found.bytes);
+                  if (found.sole && found.place.kind->close(open.bytes, open.note) != found.bytes) {
+                      throw std::runtime_error("the open form loses a part of the file");
+                  }
                   host::make_dirs((root / found.place.path).parent_path());
                   write_file(root / found.place.path, open.bytes);
                   notes[found.place.path] = std::move(open.note);
               },
               [&](const std::string &pack, const std::string &disc, const std::string &file) {
-                  list.add(pack, disc, file, notes.at(file));
+                  list.add(pack, disc, file, file.empty() ? "empty" : notes.at(file));
               }};
     walk.take_all(root);
+    if (!walk.torn.empty()) {
+        throw std::runtime_error("Cannot convert every file of " + walk.torn.front() +
+                                 (report.refused.empty() ? "" : ": " + report.refused.back()));
+    }
     const std::string text = list.text();
-    host::make_dirs(root / "defs");
-    write_file(root / "defs" / "disc.json", {text.begin(), text.end()});
+    host::make_dirs((root / kDiscListFile).parent_path());
+    write_file(root / kDiscListFile, {text.begin(), text.end()});
     return report;
 }
 

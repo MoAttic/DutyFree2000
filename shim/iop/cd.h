@@ -5,11 +5,17 @@
 #include "sys/sys_asset.h"
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string_view>
+#include <vector>
 /** Opens a loose file of the mounted mod pack by disc path. Null means the pack lacks the file. */
 using CdModLookup = std::function<dfs::sys::Asset(std::string_view)>;
-/** Opens the disc image or folder at a path and applies the optional mod pack lookup. */
-bool cd_open(const char *path, CdModLookup mod = {});
+/** Builds a file of the disc by its path from the open files of the pack. Nothing for a file that
+ * the disc itself gives. */
+using CdBuild = std::function<std::optional<std::vector<uint8_t>>(std::string_view)>;
+/** Opens the disc image or folder at a path. A file of the mod pack wins over a built one, and that
+ *  over the one of the disc. */
+bool cd_open(const char *path, CdModLookup mod = {}, CdBuild build = {});
 /**
  * Serves a call of a CD, file I/O or STREAM server and returns true. Any other server gives false.
  * A call of those servers that is not listed stops the run through shim_missing.

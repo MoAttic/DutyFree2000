@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Writes the open files of the pack from the packs of an extracted disc, one for each file that has
-// a kind in open_kinds.h, and defs/disc.json. That file names, for each pack of the disc and in the
-// order of its directory, the disc name, the open file and the note of the kind:
-//   {"MISC.PAK": [{"disc": "textures/0070.qpm", "file": "textures/0070.png", "note": "indexed 3"}]}
+// a kind in open_kinds.h, and defs/disc.json. That file names the schema of the pack and, for each
+// pack of the disc and in the order of its directory, the disc name, the open file and the note of
+// the kind. A file without a byte has no open file and the note empty:
+//   {"schema": 2, "packs": {"MISC.PAK": [
+//     {"disc": "textures/0070.qpm", "file": "textures/0070.png", "note": "indexed 3"}]}}
 // They are built on the player's machine and are never part of a release or a repository.
 #pragma once
 #include "open_kinds.h"
@@ -37,7 +39,8 @@ OpenPlace open_place(std::string_view disc_name);
 
 /**
  * Converts the files of the packs under root/PAK. Of two files with one name the one the game finds
- * is taken. A failed read or write throws std::ios_base::failure.
+ * is taken. Throws std::runtime_error, and writes no list, when a file of an open pack
+ * (open_pack.h) does not convert both ways. A failed read or write throws std::ios_base::failure.
  */
 OpenReport export_open_files(const std::filesystem::path &root);
 

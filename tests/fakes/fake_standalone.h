@@ -9,6 +9,8 @@
 #include "install.h"
 #include "level/cursor_files.h"
 #include "level/level_export.h"
+#include "level/open_export.h"
+#include "level/open_pack.h"
 #include "qcommon/com_mod.h"
 #include "qcommon/com_pack.h"
 #include "sys/sys_diagnostics.h"
@@ -43,6 +45,9 @@ struct State {
     std::string disc_edition = "eu";
     /** The folders whose missing cursor files can be written, and those that were. */
     std::vector<std::filesystem::path> curable, cured;
+    /** The folders whose open files were converted again, and why that fails. */
+    std::vector<std::filesystem::path> converted;
+    std::string convert_error;
     /** The folders with older lighting data, those that got new data, and why that fails. */
     std::set<std::filesystem::path> dim;
     std::vector<std::filesystem::path> relit;
@@ -78,6 +83,15 @@ inline void reset() {
 /** The open file of a made up edition that its list of open files names. */
 inline constexpr const char *kTexture = "textures/misc/a.png";
 
+/** Puts the list of the open files of this release into an edition folder. */
+inline void put_list(const std::filesystem::path &folder) {
+    df::host::fake_disk().put(
+        folder / df::level::kDiscListFile,
+        R"({"schema": )" + std::to_string(DF_PACK_SCHEMA_VERSION) +
+            R"(, "packs": {"MISC.PAK": [{"disc": "a.qpm", "file": "textures/misc/a.png", )"
+            R"("note": ""}], "SFX.PAK": [{"disc": "a.vag", "file": "", "note": "empty"}]}})");
+}
+
 /** Puts a whole edition folder on the fake host, with the program of the synthetic edition. */
 inline void put_edition(const std::filesystem::path &folder, const std::string &boot) {
     auto &disk = df::host::fake_disk();
@@ -87,8 +101,7 @@ inline void put_edition(const std::filesystem::path &folder, const std::string &
     disk.put(folder / "pack.json", europe ? "eu" : "us-2.0");
     disk.put(folder / "version.json", "{}");
     disk.put(folder / "PAK/asset-MISC.PAK", "pak");
-    disk.put(folder / "defs/disc.json",
-             R"({"MISC.PAK": [{"disc": "a.qpm", "file": "textures/misc/a.png", "note": ""}]})");
+    put_list(folder);
     disk.put(folder / kTexture, "png");
     for (const auto &path : df::level::cursor_files()) {
         disk.put(folder / path, "cursor");
@@ -143,6 +156,14 @@ std::vector<std::string> export_cursors(const std::filesystem::path &root) {
         df::host::fake_disk().put(root / path, "cursor");
     }
     return {};
+}
+OpenReport export_open_files(const std::filesystem::path &root) {
+    if (!fake::state.convert_error.empty()) {
+        throw std::runtime_error(fake::state.convert_error);
+    }
+    fake::state.converted.push_back(root);
+    fake::put_list(root);
+    return {1, {}, {"textures/bad.qpm: broken"}, {}};
 }
 bool lighting_is_current(const std::filesystem::path &root) {
     return !fake::state.dim.contains(root);

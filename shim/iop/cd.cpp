@@ -17,10 +17,12 @@ extern "C" {
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 /** Sector and frame sizes of the disc formats, in bytes. */
@@ -67,16 +69,28 @@ static FILE *g_disc;
 /** Guards the image and the loose files, which the music reader thread reads beside the guest. */
 static std::recursive_mutex g_disc_mutex;
 
-/** One file of the loose disc with its path, size and origin. */
+/** One file of the loose disc with its path, size, sectors and origin. */
 struct LooseExtent {
     std::string path;
     uint32_t size;
+    uint32_t sectors;
     bool override_file;
+    /** The bytes of a file that was built, which no file of the host holds. */
+    std::optional<std::vector<uint8_t>> built{};
 };
 
-/** Loose files have stable sector addresses beyond the image for the life of a mount. */
+/** The sectors that a file takes, at least one. */
+static uint32_t sectors_of(uint32_t bytes) {
+    return std::max<uint32_t>(1, bytes / kSectorBytes + (bytes % kSectorBytes != 0 ? 1 : 0));
+}
+
+static bool find_in_image(const std::string &path, uint32_t *size, uint32_t *lsn, uint8_t *date8);
+
+/** Loose files have stable sector addresses for the life of a mount. They lie beyond the image, but
+ * a built file that fits takes the place of the one on the disc. */
 struct LooseDisc {
     CdModLookup mod;
+    CdBuild build;
     std::filesystem::path base;
     std::map<uint32_t, LooseExtent> extents;
     std::map<std::string, uint32_t> addresses;
@@ -93,6 +107,12 @@ struct LooseDisc {
         if (offset >= asset.size) {
             return 0;
         }
+        const auto bytes = static_cast<size_t>(
+            std::min<uint64_t>(uint64_t(n) * kSectorBytes, asset.size - offset));
+        if (asset.built) {
+            std::memcpy(dst, asset.built->data() + offset, bytes);
+            return static_cast<uint32_t>((bytes + kSectorBytes - 1) / kSectorBytes);
+        }
         if (current != start) {
             stream = asset.override_file ? mod(asset.path) : dfs::sys::open_asset(base, asset.path);
             current = start;
@@ -100,18 +120,53 @@ struct LooseDisc {
         if (!stream || fseeko64(stream.get(), static_cast<int64_t>(offset), SEEK_SET)) {
             return 0;
         }
-        const auto bytes = static_cast<size_t>(
-            std::min<uint64_t>(uint64_t(n) * kSectorBytes, asset.size - offset));
         dfs::sys::watch_touch({dst, bytes}); // the system writes into guest memory here
         auto count = std::fread(dst, 1, bytes, stream.get());
         return static_cast<uint32_t>(count == bytes ? (count + kSectorBytes - 1) / kSectorBytes
                                                     : count / kSectorBytes);
     }
 
+    /** Takes a run of sectors behind every other file. */
+    uint32_t reserve(uint32_t sectors) {
+        if (sectors >= UINT32_MAX - next) {
+            throw std::runtime_error("Disc address space exhausted");
+        }
+        return std::exchange(next, next + sectors);
+    }
+
+    /** The file that holds a sector, or null. */
+    const std::pair<const uint32_t, LooseExtent> *holding(uint32_t lsn) const {
+        const auto after = extents.upper_bound(lsn);
+        if (after == extents.begin()) {
+            return nullptr;
+        }
+        const auto &extent = *std::prev(after);
+        return lsn - extent.first < extent.second.sectors ? &extent : nullptr;
+    }
+
+    /** Gives a built file the sectors of the one it replaces, since the guest keeps their number
+     * and a recorded guest then finds the file again. One that outgrew them goes behind the image.
+     */
+    std::map<std::string, uint32_t>::iterator add_built(const std::string &path,
+                                                        std::vector<uint8_t> bytes) {
+        const auto size = static_cast<uint32_t>(bytes.size());
+        const uint32_t sectors = sectors_of(size);
+        uint32_t room = 0, start = 0;
+        if (!find_in_image(path, &room, &start, nullptr) || sectors_of(room) < sectors) {
+            start = reserve(sectors);
+        }
+        extents.emplace(start, LooseExtent{path, size, sectors, false, std::move(bytes)});
+        return addresses.emplace(path, start).first;
+    }
+
     /** Opens a path and gives it a sector range, or returns the end iterator when it is absent. */
     std::map<std::string, uint32_t>::iterator add(const std::string &path) {
         auto file = mod ? mod(path) : dfs::sys::Asset(nullptr, std::fclose);
         bool override_file = bool(file);
+        auto built = !file && build ? build(path) : std::nullopt;
+        if (built) {
+            return add_built(path, std::move(*built));
+        }
         if (!file && !base.empty()) {
             file = dfs::sys::open_asset(base, path);
         }
@@ -125,16 +180,12 @@ struct LooseDisc {
         if (length < 0 || length > UINT32_MAX) {
             throw std::runtime_error("Invalid disc asset size");
         }
-        auto sectors = std::max<int64_t>(1, (length + kSectorBytes - 1) / kSectorBytes);
-        if (sectors >= UINT32_MAX - next) {
-            throw std::runtime_error("Disc address space exhausted");
-        }
-        auto at = addresses.emplace(path, next).first;
-        extents.emplace(next, LooseExtent{path, static_cast<uint32_t>(length), override_file});
+        const auto size = static_cast<uint32_t>(length);
+        const uint32_t sectors = sectors_of(size);
+        current = reserve(sectors);
         stream = std::move(file);
-        current = next;
-        next += static_cast<uint32_t>(sectors);
-        return at;
+        extents.emplace(current, LooseExtent{path, size, sectors, override_file});
+        return addresses.emplace(path, current).first;
     }
 
     /** Looks a path up and fills its size, start sector and date when the caller wants them. */
@@ -210,7 +261,7 @@ static bool open_image(const char *path) {
         return false;
     }
     probe_raw_image();
-    if (loose.mod) {
+    if (loose.mod || loose.build) {
         // Every later read seeks first, so the place the stream is left at does not matter.
         const auto bytes = fseeko64(g_disc, 0, SEEK_END) ? -1 : ftello64(g_disc);
         if (bytes < 0 || static_cast<uint64_t>(bytes) / g_sector >= UINT32_MAX - 1) {
@@ -239,7 +290,7 @@ static void detect_region_from_disc() {
     }
 }
 
-bool cd_open(const char *path, CdModLookup mod) {
+bool cd_open(const char *path, CdModLookup mod, CdBuild build) {
     const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
     if (g_disc) {
         if (std::fclose(g_disc) != 0) {
@@ -249,6 +300,7 @@ bool cd_open(const char *path, CdModLookup mod) {
     g_disc = nullptr;
     loose = {};
     loose.mod = std::move(mod);
+    loose.build = std::move(build);
     g_sector = kSectorBytes;
     g_user = 0;
     if (dfs::sys::is_folder(path)) {
@@ -294,10 +346,8 @@ uint32_t cd_read_sectors(uint32_t lsn, uint32_t n, uint8_t *dst) {
     if (!g_disc && loose.base.empty()) {
         shim_missing("cd read with no disc open");
     }
-    auto extent = loose.extents.upper_bound(lsn);
-    if (extent != loose.extents.begin()) {
-        const auto &[start, asset] = *std::prev(extent);
-        return loose.read(start, asset, lsn, n, dst);
+    if (const auto *extent = loose.holding(lsn)) {
+        return loose.read(extent->first, extent->second, lsn, n, dst);
     }
     if (!g_disc) {
         std::memset(dst, 0, size_t(n) * kSectorBytes);
@@ -474,6 +524,12 @@ static bool find_in_iso(const std::vector<std::string> &parts, uint32_t *size, u
     return false;
 }
 
+/** Searches the image alone for a path. */
+static bool find_in_image(const std::string &path, uint32_t *size, uint32_t *lsn, uint8_t *date8) {
+    const auto parts = split_path(path);
+    return g_disc && !parts.empty() && find_in_iso(parts, size, lsn, date8);
+}
+
 /** Looks a path up among the loose files and tells with stop whether the search must end. */
 static bool find_loose(const std::string &p, uint32_t *size, uint32_t *lsn, uint8_t *date8,
                        bool &stop) {
@@ -496,7 +552,7 @@ bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date
     if (!dfs::sys::valid_asset_path(p) || p.find(';') != p.npos) {
         return false;
     }
-    if (loose.mod || !loose.base.empty()) {
+    if (loose.mod || loose.build || !loose.base.empty()) {
         bool stop = false;
         if (find_loose(p, size, lsn, date8, stop)) {
             return true;
@@ -505,11 +561,7 @@ bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date
             return false;
         }
     }
-    auto parts = split_path(p);
-    if (parts.empty()) {
-        return false;
-    }
-    return find_in_iso(parts, size, lsn, date8);
+    return find_in_image(p, size, lsn, date8);
 }
 
 /** First handle number given to an opened file. */

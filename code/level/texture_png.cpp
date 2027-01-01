@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The hidden bytes of a picture start with the checksum of its pixels, so a changed picture is told
-// from one of the disc. After it, an indexed texture has its palette and the indices of the smaller
-// levels, and the indices of the largest too when two of its colors look the same in the picture. A
-// direct texture has the alpha of every pixel, and only when one is above opaque.
+// from one of the disc. Then comes the count of blanks that end the header of the texture. After
+// it, an indexed texture has its palette and the indices of the smaller levels, and the indices of
+// the largest too when the picture alone cannot give them. A direct texture has the alpha of every
+// pixel, and only when one is above opaque.
 #include "texture_png.h"
 #include "bytes.h"
 #include "p4ck.h"
@@ -65,15 +66,13 @@ std::array<uint8_t, kPaletteColors> first_alike(std::span<const uint8_t> palette
     return first;
 }
 
-/** Tells whether the picture alone cannot say which color of the palette a pixel has. */
+/** Tells whether the picture alone cannot say which index a pixel has. */
 bool ambiguous(std::span<const uint8_t> palette, std::span<const uint8_t> indices) {
     const auto first = first_alike(palette);
-    return std::ranges::any_of(indices, [&](uint8_t index) {
-        return color_at(palette, first[index]) != color_at(palette, index);
-    });
+    return std::ranges::any_of(indices, [&](uint8_t index) { return first[index] != index; });
 }
 
-/** What the picture of a texture does not show, without the checksum. */
+/** What the picture of a texture does not show, without the checksum and the blanks. */
 std::vector<uint8_t> unseen(const qpm::Texture &texture) {
     std::vector<uint8_t> out;
     const size_t count = size_t{texture.width} * texture.height;
@@ -313,7 +312,7 @@ std::span<const uint8_t> trusted(const png::Picture &picture) {
 }
 
 /** The three text lines of a texture file. */
-std::string header_of(const png::Picture &picture, TextureKind kind) {
+std::string header_of(const png::Picture &picture, TextureKind kind, uint8_t blanks) {
     std::string magic = "Q6", options = "255";
     if (kind.indexed) {
         magic = kind.levels > 1 ? "M8" : "Q8";
@@ -321,7 +320,7 @@ std::string header_of(const png::Picture &picture, TextureKind kind) {
         options += kind.levels > 1 ? " " + std::to_string(kind.levels) : "";
     }
     return magic + "\n" + std::to_string(picture.width) + " " + std::to_string(picture.height) +
-           "\n" + options + "\n";
+           "\n" + options + std::string(blanks, ' ') + "\n";
 }
 } // namespace
 
@@ -340,8 +339,9 @@ png::Picture picture_of(const qpm::Texture &texture) {
                                                    : color_at(texture.pixels, i)));
     }
     const std::vector<uint8_t> rest = unseen(texture);
-    if (!rest.empty()) {
+    if (!rest.empty() || texture.blanks > 0) {
         append(out.hidden, p4ck::crc32(out.rgba));
+        append(out.hidden, texture.blanks, 1);
         append(out.hidden, rest);
     }
     return out;
@@ -353,9 +353,10 @@ std::vector<uint8_t> qpm_of(const png::Picture &picture, TextureKind kind) {
     if (kind.levels == 0 || kind.levels > (kind.indexed ? most : 1u)) {
         throw std::runtime_error("The picture is too small for its mip levels");
     }
-    const std::string header = header_of(picture, kind);
+    auto hidden = trusted(picture);
+    const auto blanks = static_cast<uint8_t>(hidden.empty() ? 0 : take_number(hidden, 1));
+    const std::string header = header_of(picture, kind, blanks);
     std::vector<uint8_t> out(header.begin(), header.end());
-    const auto hidden = trusted(picture);
     if (!kind.indexed) {
         append(out, direct(picture, hidden));
     } else if (!hidden.empty()) {
