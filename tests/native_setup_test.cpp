@@ -303,6 +303,35 @@ void the_window_installs_the_program_and_keeps_the_saves_of_every_edition() {
     CHECK(opened);
 }
 
+/* The rule the uninstaller asks for every file below a folder it removes. */
+void the_images_of_the_player_are_told_apart_from_the_files_of_the_setup() {
+    for (const char *path :
+         {"game.iso", "GAME.CHD", "disc.bin", "user/disc.bin", "media/disc.bin", "a/b/c/dump.bin",
+          "roms/other.z64", "game.cue", "packs/eu/mine.bin", "packs/eu/extra/disc.bin",
+          "packs/eu/own.iso", "levels/level1.albedo.bin"}) {
+        CHECK(installer::is_player_image(path, nullptr));
+    }
+    for (const char *path :
+         {"dutyfree2000", "version.txt", "video.cfg", "memcards/card.mcd", "README.txt",
+          "packs/eu/disc.bin", "packs/us-2.0.stage/disc.bin", "packs/eu/.repair/disc.bin",
+          "packs/eu/levels/level1.albedo.bin", "packs/eu/levels/level12.light_scene.bin",
+          "packs/eu/PAK/asset-01.PAK"}) {
+        CHECK(!installer::is_player_image(path, nullptr));
+    }
+}
+
+void the_uninstaller_is_told_to_keep_player_images() {
+    fresh();
+    bool opened = false;
+    g_shimmy.window = [&](const ShimmyGameDescriptor &game) {
+        opened = true;
+        CHECK(game.is_player_image == installer::is_player_image);
+    };
+    CHECK(run_main({"/games/uninstall-dutyfree2000", "--silent", "--remove-everything"}) == 5);
+    CHECK(opened);
+    g_shimmy.window = nullptr;
+}
+
 } // namespace
 
 extern "C" {
@@ -335,5 +364,7 @@ int main() {
     disc_selection_is_validated();
     other_command_lines_open_the_window_or_the_uninstaller();
     the_window_installs_the_program_and_keeps_the_saves_of_every_edition();
+    the_images_of_the_player_are_told_apart_from_the_files_of_the_setup();
+    the_uninstaller_is_told_to_keep_player_images();
     return test_finish();
 }

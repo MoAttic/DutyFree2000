@@ -30,16 +30,6 @@ inline size_t bytes(const uint8_t *first, const uint8_t *last) {
     return reinterpret_cast<uintptr_t>(last) - reinterpret_cast<uintptr_t>(first);
 }
 
-/** The folder an uninstall works on: the one the command names, else the one of the program. */
-inline fs::path install_folder(int argc, char **argv) {
-    for (int i = 1; i + 1 < argc; ++i) {
-        if (std::string_view(argv[i]) == "--install-dir") {
-            return argv[i + 1];
-        }
-    }
-    return fs::path(argv[0]).parent_path();
-}
-
 inline int run_setup(int argc, char **argv) {
     ShimmyGameDescriptor game{};
     game.id = "dutyfree2000";
@@ -60,15 +50,12 @@ inline int run_setup(int argc, char **argv) {
         for (const auto &edition : versions)
             paths.emplace_back(std::string("packs/") + edition.key + "/" + name);
     }
-    // A disc image the player put there stays too.
-    for (const auto &image : disc_images(install_folder(argc, argv))) {
-        paths.push_back(image);
-    }
     std::vector<const char *> keep;
     for (auto &path : paths)
         keep.push_back(path.c_str());
     game.preserved_user_paths = keep.data();
     game.preserved_user_path_count = keep.size();
+    game.is_player_image = is_player_image;
     game.issue_url = "https://github.com/MoAttic/DutyFree2000/issues/new";
     game.support_url = "https://ko-fi.com/moalawi";
     game.install_binary = [](const ShimmyGameDescriptor *, const char *root, char *error,
