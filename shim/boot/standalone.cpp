@@ -403,7 +403,8 @@ bool take_disc_value(std::string_view value, StandaloneArgs &result) {
 
 /** Reads the name that follows --mod. False when it is missing or a mod is already named. */
 bool take_mod_argument(int argc, char **argv, int &i, StandaloneArgs &result) {
-    if (!result.mod.empty() || i + 1 >= argc || !argv[i + 1] || !*argv[i + 1]) {
+    const bool named = i + 1 < argc && argv[i + 1] && *argv[i + 1];
+    if (!named || !result.mod.empty()) {
         fail_args(result, "DutyFree2000: --mod takes the name of one mod.");
         return false;
     }

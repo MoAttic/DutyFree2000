@@ -64,9 +64,11 @@ static void user_mods_only(const fs::path &root) {
 
     const auto read = [](const dfs::ModSet &mods, const char *path) {
         const auto file = dfs::lookup_mods(mods, path);
-        char text[16]{};
-        return file ? std::string(text, std::fread(text, 1, sizeof text, file.get()))
-                    : std::string("none");
+        std::string text;
+        for (int c = file ? std::getc(file.get()) : EOF; c != EOF; c = std::getc(file.get())) {
+            text += static_cast<char>(c);
+        }
+        return file ? text : std::string("none");
     };
     const auto all = dfs::load_mods(user / "mods", "");
     assert(all.size() == 2);
