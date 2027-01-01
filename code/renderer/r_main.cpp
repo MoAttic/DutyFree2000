@@ -198,12 +198,11 @@ static std::string apply_orientation(const TsOptions &options) {
 
 /** Reduces the options to what the GPU needs to put a frame on screen. */
 sys::Presentation presentation(const TsOptions &options) {
-    return {options.widescreen != 0,
-            options.filter == kFilterLinear,
-            brightness_byte(options),
-            static_cast<uint32_t>(options.crt),
-            static_cast<uint32_t>(options.oled_care),
-            .turns = turns_of(options)};
+    sys::Presentation result{options.widescreen != 0, options.filter == kFilterLinear,
+                             brightness_byte(options), static_cast<uint32_t>(options.crt),
+                             static_cast<uint32_t>(options.oled_care)};
+    result.turns = turns_of(options);
+    return result;
 }
 
 /** The overlay covers the placed picture pixel for pixel. */
