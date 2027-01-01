@@ -12,6 +12,9 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
+extern "C" {
+#include <motech/pack.h>
+}
 
 namespace dfs::boot {
 namespace {
@@ -26,8 +29,12 @@ constexpr const char *kImage = "disc.bin";
 constexpr const char *kDiscList = "defs/disc.json";
 /** The folder of the disc packs of an edition and what comes before their names. */
 constexpr const char *kPakPrefix = "PAK/asset-";
+/** The key of the list of open files that names the file of an entry. */
+constexpr const char *kFileKey = "file";
 /** The manifest of a mod. */
 constexpr const char *kModManifest = "mod.json";
+/** The record in the user folder that the player has the game, with the disc it came from. */
+constexpr const char *kDiscRecord = "disc_source";
 
 /** The files of an edition, each under the lowercase path the audit knows it by. */
 using Files = std::map<std::string, std::string>;
@@ -50,10 +57,19 @@ std::string read_text(const fs::path &path) {
     return text;
 }
 
-/** The list of the open files, discarded when it is missing or not an object. */
+/** Tells whether the entries of one disc pack each name their open file. */
+bool names_files(const nlohmann::json &entries) {
+    return entries.is_array() && std::all_of(entries.begin(), entries.end(), [](const auto &entry) {
+               return entry.is_object() && entry.contains(kFileKey) && entry[kFileKey].is_string();
+           });
+}
+
+/** The list of the open files, discarded when it is missing or not such a list. */
 nlohmann::json disc_list(const fs::path &folder) {
     auto list = nlohmann::json::parse(read_text(folder / kDiscList), nullptr, false);
-    return list.is_object() ? list : nlohmann::json(nlohmann::json::value_t::discarded);
+    const bool whole =
+        list.is_object() && std::all_of(list.begin(), list.end(), names_files);
+    return whole ? list : nlohmann::json(nlohmann::json::value_t::discarded);
 }
 
 /** Every file an edition should hold. Its list of open files names most of them. */
@@ -74,7 +90,7 @@ Files expected_files(const fs::path &folder, const installer::Version &version) 
     for (const auto &[pack, entries] : list.items()) {
         add(kPakPrefix + pack);
         for (const auto &entry : entries) {
-            add(entry.value("file", std::string(kDiscList)));
+            add(entry[kFileKey].template get<std::string>());
         }
     }
     return files;
@@ -209,29 +225,35 @@ struct Store {
     }
 };
 
+/** The store behind the self pointer of a call. */
 Store &store_of(void *self) {
     return *static_cast<Store *>(self);
 }
 
+/** The expected file of the edition at an index. */
 const char *game_file(void *self, size_t index) {
     const auto &files = store_of(self).game.files;
     return std::next(files.begin(), static_cast<std::ptrdiff_t>(index))->first.c_str();
 }
 
+/** Looks at one expected file of the edition. */
 int check_game_file(void *self, const char *path) {
     const Installed &game = store_of(self).game;
     return look_at(game.folder, *game.version, game.files.at(path));
 }
 
+/** A mod expects its manifest. */
 const char *mod_file(void *, size_t) {
     return kModManifest;
 }
 
+/** A mod is sound when it loads. */
 int check_mod(void *self, const char *) {
     const Store &store = store_of(self);
     return mod_loads(store.mods_root, store.mod.filename().string()) ? MOTECH_OK : MOTECH_ERR_FORMAT;
 }
 
+/** Gives the view of a mod, or of the installed edition when there is one. */
 int open_pack_view(void *self, const char *id, MoTechPackView *out) {
     Store &store = store_of(self);
     if (const Mod *mod = store.mod_of(id)) {
@@ -247,11 +269,14 @@ int open_pack_view(void *self, const char *id, MoTechPackView *out) {
     return MOTECH_OK;
 }
 
+/** Tells whether the player ever had the game. A mod that is gone is no loss. */
 bool had_game(void *self, const char *id) {
     const Store &store = store_of(self);
     const fs::path &root = store.home.request.root;
-    return !store.mod_of(id) && !root.empty() &&
-           df::host::is_file(root / user_dir_name / "disc_source");
+    if (store.mod_of(id) || root.empty()) {
+        return false;
+    }
+    return df::host::is_file(root / user_dir_name / kDiscRecord);
 }
 
 /** Only the game comes from a disc. Where no folder holds it, a phone asks the player for one. */
@@ -262,7 +287,8 @@ bool disc_found(void *self, const char *id) {
     }
     const std::string edition = store.game.version ? store.game.version->key : "";
     auto disc = dfs::intake::find_disc(store.home.request, edition);
-    if (!disc && (store.game.version || had_game(self, id))) {
+    const bool installed = store.game.version || had_game(self, id);
+    if (!disc && installed) {
         disc = dfs::intake::fetch_disc();
     }
     if (!disc) {
@@ -366,7 +392,7 @@ void remember_packs(const fs::path &root, const fs::path &disc) {
     if (root.empty()) {
         return;
     }
-    const fs::path record = root / user_dir_name / "disc_source";
+    const fs::path record = root / user_dir_name / kDiscRecord;
     if (disc.empty() && df::host::is_file(record)) {
         return;
     }
@@ -381,7 +407,7 @@ void remember_packs(const fs::path &root, const fs::path &disc) {
 }
 
 fs::path remembered_disc(const fs::path &root) {
-    return root.empty() ? fs::path{} : fs::path(read_text(root / user_dir_name / "disc_source"));
+    return root.empty() ? fs::path{} : fs::path(read_text(root / user_dir_name / kDiscRecord));
 }
 
 } // namespace dfs::boot

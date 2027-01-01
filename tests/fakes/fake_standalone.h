@@ -159,7 +159,9 @@ ExportReport export_lighting(const std::filesystem::path &root) {
 
 namespace installer {
 std::string validate_disc(const std::filesystem::path &path) {
-    if (!df::host::is_file(path))
+    const auto extension = path.extension();
+    const bool image = extension == ".iso" || extension == ".bin" || extension == ".chd";
+    if (!image || !df::host::is_file(path))
         throw std::runtime_error("Cannot read disc image.");
     return fake::state.disc_edition;
 }

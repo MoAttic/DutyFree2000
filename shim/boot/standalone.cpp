@@ -45,6 +45,8 @@ constexpr int kBrokenExit = kStoppedExit;
 constexpr int kCancelledExit = 0;
 constexpr int kBrokenExit = 1;
 #endif
+/** A line that tells the player one thing. */
+constexpr const char *kMessageLine = "DutyFree2000: %s\n";
 /** The prefix of the command line option that carries its disc path. */
 constexpr std::string_view kDiscEquals = "--disc=";
 /** The message of a disc option with no path. */
@@ -308,14 +310,20 @@ dfs::intake::Request intake_request(const StandaloneOptions &options) {
 bool goes_on(const dfs::intake::Request &request, const dfs::boot::PackStart &start) {
     for (const auto &failure : start.failed) {
         for (const auto &line : dfs::intake::describe(failure)) {
-            dfs_write_text(stderr, "DutyFree2000: %s\n", line.c_str());
+            dfs_write_text(stderr, kMessageLine, line.c_str());
         }
     }
     const bool stops = start.verdict == MOTECH_PACK_EXIT;
     if (start.failed.empty() || !request.display) {
         return !stops;
     }
-    return dfs::intake::show_failures(start.failed) && !stops;
+    try {
+        return dfs::intake::show_failures(start.failed) && !stops;
+    } catch (const std::exception &e) {
+        // The lines above already say what failed, so a window that does not open changes nothing.
+        dfs_write_text(stderr, kMessageLine, e.what());
+        return !stops;
+    }
 }
 
 /** Boots what the audit found whole, or ends on what it found broken. */
@@ -349,11 +357,11 @@ int intake_launch(char *program, int (*boot)(const dfs::Launch &),
     case dfs::intake::Status::Cancelled:
         return kCancelledExit;
     case dfs::intake::Status::Failed:
-        dfs_write_text(stderr, "DutyFree2000: %s\n", result.error.c_str());
+        dfs_write_text(stderr, kMessageLine, result.error.c_str());
         return kBrokenExit;
     case dfs::intake::Status::NoMedia:
         if (!result.error.empty()) {
-            dfs_write_text(stderr, "DutyFree2000: %s\n", result.error.c_str());
+            dfs_write_text(stderr, kMessageLine, result.error.c_str());
         }
         return no_data_exit(request.root);
     }
@@ -506,7 +514,7 @@ int standalone_launch(char *program, int (*boot)(const dfs::Launch &),
         return boot_audited(program, boot, request, start);
     }
 #ifndef __ANDROID__
-    // A folder the caller names is only booted, never extracted into.
+    // A caller that names a folder with no edition is told, and no dialog opens.
     if (!options.explicit_dir.empty()) {
         return no_data_exit({});
     }

@@ -36,6 +36,8 @@ constexpr uint64_t kQuietNs = 250'000'000;
 constexpr uint64_t kMostSettleNs = 2'000'000'000;
 /** The nanoseconds of a second. */
 constexpr double kSecondNs = 1e9;
+/** The rows of a screen that repairs: the lost pack, the disc and the disc it keeps. */
+constexpr size_t kRepairRows = 3;
 /** The most bytes of a sound of the disc. */
 constexpr size_t kMostSoundBytes = 4u * 1024u * 1024u;
 
@@ -407,7 +409,7 @@ std::optional<std::filesystem::path> fetch_disc() {
 bool begin_screen(const std::filesystem::path &disc, const std::string &edition,
                   const Failure *lost) {
     // A repair also lists the lost pack and the disc it keeps.
-    g_screen = std::make_unique<Screen>(lost ? size_t{3} : size_t{1});
+    g_screen = std::make_unique<Screen>(lost ? kRepairRows : size_t{1});
     return g_screen->begin(disc, edition, lost);
 }
 

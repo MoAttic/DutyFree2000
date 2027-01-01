@@ -184,6 +184,8 @@ Result ask(const Request &request) {
             return extract_disc(request, *picked);
         }
     } catch (const std::exception &e) {
+        // A phone has no other place to say why no disc could be picked.
+        show_error(e.what());
         return {Status::NoMedia, {}, e.what(), {}};
     }
     return {Status::Cancelled, {}, {}, {}};
@@ -192,13 +194,16 @@ Result ask(const Request &request) {
 /** Moves every file of a staged tree over the installed one that is missing or not sound. */
 void restore(const fs::path &staged, const fs::path &folder, const fs::path &below,
              const Sound &sound) {
-    for (const auto &entry : df::host::list(staged / below)) {
+    const fs::path folder_of_stage = below.empty() ? staged : staged / below;
+    for (const auto &entry : df::host::list(folder_of_stage)) {
         const fs::path path = below / entry.filename();
         if (df::host::is_dir(entry)) {
             df::host::make_dirs(folder / path);
             restore(staged, folder, path, sound);
-        } else if (!df::host::is_file(folder / path) || !sound(path)) {
+        } else if (!df::host::is_file(folder / path)) {
             df::host::rename(entry, folder / path);
+        } else if (!sound(path)) {
+            df::host::copy_file(entry, folder / path);
         }
     }
 }

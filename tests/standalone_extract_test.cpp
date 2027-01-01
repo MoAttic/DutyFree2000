@@ -239,6 +239,12 @@ void a_lost_file_with_no_disc_exits_and_touches_nothing() {
     CHECK(fake::state.shown.size() == 1 && fake::state.shown[0].essential);
     CHECK(fake::state.messages.find("textures/misc/a.png") != std::string::npos);
     CHECK(fake_disk().files == before);
+
+    // A list of open files that names no file is corrupt.
+    fake_disk().put(kLost, "png");
+    fake_disk().put(kEdition / "defs/disc.json", R"({"MISC.PAK": [1]})");
+    CHECK(launch(options()) == 1);
+    CHECK(fake::state.messages.find("1 files corrupt") != std::string::npos);
 }
 
 void a_game_that_is_gone_exits_where_a_first_start_asks() {
