@@ -46,8 +46,9 @@ static constexpr int kGyroSensitivityMax = static_cast<int>(MOTECH_GYRO_SENSITIV
 static constexpr int kGyroSensitivityStep = 25;
 static constexpr int kGyroVerticalMin = static_cast<int>(MOTECH_GYRO_VERTICAL_MIN * kFull);
 static constexpr int kGyroVerticalMax = static_cast<int>(MOTECH_GYRO_VERTICAL_MAX * kFull);
-/** The Gyro page names every mode and space of MoTech. */
-static_assert(MOTECH_GYRO_MODE_COUNT == 5 && MOTECH_GYRO_SPACE_COUNT == 2);
+/** How many modes and spaces the Gyro page names, which is every one of MoTech. */
+static constexpr int kGyroModes = 5, kGyroSpaces = 2;
+static_assert(MOTECH_GYRO_MODE_COUNT == kGyroModes && MOTECH_GYRO_SPACE_COUNT == kGyroSpaces);
 /** The value a setting shows while the program picks for itself. */
 static constexpr const char *kAutoText = "Auto";
 /** See the header: the MoTech choices of the monitor as setting values. */

@@ -117,7 +117,7 @@ uint64_t next_extra_present_ns(uint64_t tick_start, uint64_t tick_ns, uint64_t l
 }
 
 uint64_t picture_period_ns(uint64_t tick_ns, uint32_t cap_mhz) {
-    if (cap_mhz == 0 || cap_mhz == MOTECH_FRAME_LIMIT_UNCAPPED) {
+    if (cap_mhz == MOTECH_FRAME_LIMIT_UNCAPPED) {
         return 0;
     }
     const uint64_t period = cap_period_ns(cap_mhz);

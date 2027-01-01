@@ -180,11 +180,14 @@ bool translate_gamepad(const SDL_Event &event, Event &out) {
  *  reports the axes, the units and the time of the hardware as MoTech takes them. */
 bool translate_sensor(const SDL_Event &event, Event &out) {
     const SDL_GamepadSensorEvent &from = event.gsensor;
-    if (event.type != SDL_EVENT_GAMEPAD_SENSOR_UPDATE ||
-        (from.sensor != SDL_SENSOR_GYRO && from.sensor != SDL_SENSOR_ACCEL)) {
+    if (event.type != SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
         return false;
     }
-    const auto type = from.sensor == SDL_SENSOR_GYRO ? MOTECH_INPUT_GYRO : MOTECH_INPUT_ACCEL;
+    const bool gyro = from.sensor == SDL_SENSOR_GYRO;
+    if (!gyro && from.sensor != SDL_SENSOR_ACCEL) {
+        return false;
+    }
+    const auto type = gyro ? MOTECH_INPUT_GYRO : MOTECH_INPUT_ACCEL;
     out.type = EventType::Sensor;
     out.reading = {from.sensor_timestamp,
                    from.which,
@@ -291,8 +294,8 @@ bool next_event(Event &out, bool wait) {
     out = {};
     // An event no table knows stays EventType::Other.
     const bool keyed = translate_window(event, out) || translate_keyboard(event, out);
-    (void)(keyed || translate_mouse(event, out) || translate_gamepad(event, out) ||
-           translate_sensor(event, out));
+    const bool pointed = keyed || translate_mouse(event, out);
+    (void)(pointed || translate_gamepad(event, out) || translate_sensor(event, out));
     return true;
 }
 } // namespace dfs::sys

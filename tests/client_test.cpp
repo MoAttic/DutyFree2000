@@ -235,6 +235,8 @@ static InputOptions gyro_options(binding::Assignment &devices) {
     options.gyro_mode = MOTECH_GYRO_ALWAYS_ON;
     options.gyro_sensitivity = options.gyro_vertical_ratio = 100;
     options.bindings[1][kGyroAction][0] = InputOptions::default_binding;
+    // No gamepad holds the seat for a frame, which forgets what an earlier case measured.
+    frame(options, devices, {});
     devices[0] = {true, true, 0, kFirstPad};
     // The first reading of a gamepad has no time before it, so it only starts the clock.
     frame(options, devices, {PadSnapshot{}});
@@ -389,7 +391,7 @@ static void the_plugin_offers_sensors() {
     info.api = &api;
     assert(motech_input_sensors(&info) == &api);
     assert(api.set_sensor_enabled(api.self, kFirstPad, true) == MOTECH_ERR_NOT_FOUND);
-    host_input().sensor_switch([](uint32_t device, bool enabled) {
+    host_input().sensor_switch([](uint32_t device, bool enabled) -> int {
         return device == kFirstPad && enabled ? MOTECH_OK : MOTECH_ERR_UNSUPPORTED;
     });
     assert(api.set_sensor_enabled(api.self, kFirstPad, true) == MOTECH_OK);
