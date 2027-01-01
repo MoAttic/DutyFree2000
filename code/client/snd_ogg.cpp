@@ -14,6 +14,9 @@
 
 namespace dfs::client {
 namespace {
+/** The integer that the library counts with, whose size depends on the host. */
+using Count = decltype(vorbis_info::rate);
+
 constexpr size_t kStereo = 2;
 /** The quality of the encoder, from -0.1 to 1. This one is near 192 kbit a second. */
 constexpr float kQuality = 0.6f;
@@ -73,8 +76,8 @@ int seek_source(void *from, ogg_int64_t offset, int origin) {
 }
 
 /** Tells the library the place. */
-long tell_source(void *from) {
-    return static_cast<long>(static_cast<Source *>(from)->at);
+Count tell_source(void *from) {
+    return static_cast<Count>(static_cast<Source *>(from)->at);
 }
 
 /** An open file, closed at the end. */
@@ -107,8 +110,8 @@ class Decoder {
         std::array<char, kDecodeBytes> bytes{};
         int stream = 0;
         // Little endian samples of two bytes with a sign, which every host of the game uses.
-        const long got = ov_read(&file_, bytes.data(), static_cast<int>(bytes.size()), 0,
-                                 sizeof(int16_t), 1, &stream);
+        const Count got = ov_read(&file_, bytes.data(), static_cast<int>(bytes.size()), 0,
+                                  sizeof(int16_t), 1, &stream);
         require(got >= 0, kDamaged);
         const size_t start = samples.size();
         const auto size = static_cast<size_t>(got);
@@ -132,8 +135,8 @@ class OggWriter::Encoder {
     explicit Encoder(uint32_t rate) {
         vorbis_info_init(&info_);
         vorbis_comment_init(&comment_);
-        started_ = vorbis_encode_init_vbr(&info_, static_cast<long>(kStereo),
-                                          static_cast<long>(rate), kQuality) == 0 &&
+        started_ = vorbis_encode_init_vbr(&info_, static_cast<Count>(kStereo),
+                                          static_cast<Count>(rate), kQuality) == 0 &&
                    vorbis_analysis_init(&state_, &info_) == 0;
         if (started_) {
             vorbis_block_init(&state_, &block_);

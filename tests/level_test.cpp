@@ -614,7 +614,7 @@ void put_level_list(const std::vector<uint32_t> &numbers) {
     auto &disk = df::host::fake_disk();
     disk.put("/stage/" + place.path, {open.bytes.begin(), open.bytes.end()});
     disk.put("/stage/defs/disc.json",
-             R"({"schema": 5, "packs": {"BG.PAK": [)" + files +
+             R"({"schema": 6, "packs": {"BG.PAK": [)" + files +
                  R"(], "MISC.PAK": [{"disc": "Textures/0070.qpm", "file": ")" + place.path +
                  R"(", "note": ")" + open.note + R"("}]}})");
 }

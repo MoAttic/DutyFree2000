@@ -107,7 +107,7 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
         std::memcpy(&d[33], name.data(), name.size());
         return d;
     };
-    std::vector<std::vector<uint8_t>> blocks(24, std::vector<uint8_t>(2048, 0));
+    std::vector<std::vector<uint8_t>> blocks(22, std::vector<uint8_t>(2048, 0));
     const char magic[7] = {'\1', 'C', 'D', '0', '0', '1', '\1'};
     std::memcpy(blocks[16].data(), magic, 7);
     put_u32(blocks[16], 158, 17);
@@ -116,14 +116,15 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
     auto r2 = entry("PAK", 18, 2048);
     std::memcpy(blocks[17].data(), r1.data(), r1.size());
     std::memcpy(blocks[17].data() + r1.size(), r2.data(), r2.size());
-    auto r3 = entry(music_name, 20, 2048);
+    // The sectors before the volume descriptor are free on a made up disc.
+    auto r3 = entry(music_name, 14, 2048);
     std::memcpy(blocks[17].data() + r1.size() + r2.size(), r3.data(), r3.size());
     const std::vector<uint8_t> track = music_track();
-    auto song = entry("1001.MSC;1", 21, static_cast<uint32_t>(track.size()));
-    std::memcpy(blocks[20].data(), song.data(), song.size());
-    std::memcpy(blocks[21].data(), track.data(), track.size());
+    auto song = entry("1001.MSC;1", 15, static_cast<uint32_t>(track.size()));
+    std::memcpy(blocks[14].data(), song.data(), song.size());
+    std::memcpy(blocks[15].data(), track.data(), track.size());
     const std::vector<uint8_t> first = first_pack();
-    auto pk = entry(asset_name + ";1", 22, static_cast<uint32_t>(first.size()));
+    auto pk = entry(asset_name + ";1", 20, static_cast<uint32_t>(first.size()));
     std::memcpy(blocks[18].data(), pk.data(), pk.size());
     size_t record = pk.size();
     for (const auto &[name, bytes] : packs) {
@@ -138,8 +139,8 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
         }
     }
     std::memcpy(blocks[19].data(), program.data(), program.size());
-    std::memcpy(blocks[22].data(), first.data(), 2048);
-    std::memcpy(blocks[23].data(), first.data() + 2048, first.size() - 2048);
+    std::memcpy(blocks[20].data(), first.data(), 2048);
+    std::memcpy(blocks[21].data(), first.data() + 2048, first.size() - 2048);
     std::vector<uint8_t> out;
     if (mode == 0) {
         for (const auto &b : blocks)
@@ -341,9 +342,9 @@ void bad_discs_are_refused_and_leave_nothing() {
 
 void a_disk_without_room_is_refused_before_anything_is_written() {
     constexpr uint64_t pack = uint64_t{1356} * 1024 * 1024;
-    // A raw image of 24 sectors keeps 304 bytes of each beside its data.
+    // A raw image of 22 sectors keeps 304 bytes of each beside its data.
     for (const auto &[mode, required] :
-         {std::pair<int, uint64_t>{0, pack}, std::pair<int, uint64_t>{2, pack + 24 * 304}}) {
+         {std::pair<int, uint64_t>{0, pack}, std::pair<int, uint64_t>{2, pack + 22 * 304}}) {
         fake_disk().clear();
         fake_disk().put("/media/game.bin", text_of(make_disc_image("SLES_500.78", "eu", mode)));
         make_stage();

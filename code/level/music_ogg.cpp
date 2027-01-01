@@ -112,6 +112,7 @@ class Conversion {
         fs::path unfinished = file;
         unfinished += kUnfinished;
         write_file(unfinished, ogg);
+        host::remove_all(file); // one that cannot be played
         host::rename(unfinished, file);
         tell(first.track);
     }

@@ -10,7 +10,6 @@
 #include "level/sound_wav.h"
 #include "record_fixture.h"
 #include "shape_fixture.h"
-#include <array>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -222,9 +221,11 @@ void a_program_without_a_pack_builds_nothing() {
 std::string found(const CdLookup &files, std::string_view path) {
     try {
         const dfs::sys::Asset file = files(path);
-        std::array<char, 32> text{};
-        return file ? std::string(text.data(), std::fread(text.data(), 1, text.size(), file.get()))
-                    : "the disc";
+        std::string text;
+        for (int c = file ? std::getc(file.get()) : EOF; c != EOF; c = std::getc(file.get())) {
+            text += static_cast<char>(c);
+        }
+        return file ? text : "the disc";
     } catch (const std::system_error &) {
         return "no file";
     }

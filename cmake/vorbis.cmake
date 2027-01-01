@@ -18,7 +18,8 @@ FetchContent_Declare(ogg GIT_REPOSITORY https://github.com/xiph/ogg.git
   GIT_TAG be05b13e98b048f0b5a0f5fa8ce514d56db5f822 SOURCE_SUBDIR include)
 FetchContent_Declare(vorbis GIT_REPOSITORY https://github.com/xiph/vorbis.git
   GIT_TAG 0657aee69dec8508a0011f47f3b69d7538e9d262 SOURCE_SUBDIR include)
-FetchContent_MakeAvailable(ogg vorbis)
+cuf_fetch_third_party(ogg)
+cuf_fetch_third_party(vorbis)
 
 # The one header that the configure script of libogg writes. Windows does not read it.
 set(_df_ogg_types "${CMAKE_CURRENT_BINARY_DIR}/ogg-types")
@@ -43,11 +44,9 @@ endforeach()
 target_include_directories(df_vorbis SYSTEM PUBLIC "${ogg_SOURCE_DIR}/include" "${vorbis_SOURCE_DIR}/include"
   "${_df_ogg_types}")
 target_include_directories(df_vorbis PRIVATE "${vorbis_SOURCE_DIR}/lib")
-if(MSVC)
-  target_compile_options(df_vorbis PRIVATE /w)
-else()
+if(NOT MSVC)
   # The tests encode and decode tracks, so a debug build optimizes the codec too.
-  target_compile_options(df_vorbis PRIVATE -w $<$<CONFIG:Debug>:-O2>)
+  target_compile_options(df_vorbis PRIVATE $<$<CONFIG:Debug>:-O2>)
   target_link_libraries(df_vorbis PUBLIC m)
 endif()
 cuf_third_party_no_lto(df_vorbis)
