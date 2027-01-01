@@ -150,9 +150,11 @@ inline constexpr int kRoomColorChannels = 3;
 struct RoomColor {
     uint32_t room;
     float scale[kRoomColorChannels];
+    float painted[kRoomColorChannels + 1]; /**< As RoomScale has it. */
 };
-/** Starts a tick of the guest and says whether the host draws the rooms of the level in play. */
-bool rooms_take();
+/** Starts a tick of the guest and says whether the host draws the rooms of the level in play. The
+ *  host draws no fog, so Authentic leaves the rooms of a fogged level to the game. */
+bool rooms_take(bool fogged);
 /** Takes the camera, as MeshDraw takes it, and the room colors of the view drawn next. */
 void rooms_view(const float (&view_projection)[sys::kMatrixFloats],
                 std::span<const RoomColor> colors);
@@ -160,8 +162,8 @@ void rooms_view(const float (&view_projection)[sys::kMatrixFloats],
 uint64_t rooms_draw(uint32_t room, uint32_t pass);
 /** Marks what the guest draws from here on as the world seen by its newest camera tick: the camera
  * as MeshDraw takes it and the planes of its projection. A present between two ticks then moves it
- * with the rooms. Returns the native draw that names the mark, zero while rooms_take did not start
- * the tick of a local game. */
+ * with the rooms. Returns the name of the mark, which no process counts, zero while rooms_take did
+ * not start the tick of a local game. */
 uint64_t world_begins(const float (&view_projection)[sys::kMatrixFloats], float near_plane,
                       float far_plane);
 /** Marks what the guest draws from here on as still on the screen, as the weapon, the screen

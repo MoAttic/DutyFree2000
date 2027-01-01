@@ -901,7 +901,7 @@ void open_headless_options(Session &s) {
 }
 } // namespace
 
-bool rooms_take() {
+bool rooms_take(bool fogged) {
     Session &s = session();
     // Lighting is read here first, so a headless run opens its options no later than this.
     if (!s.store && headless()) {
@@ -916,10 +916,10 @@ bool rooms_take() {
     const auto &options = s.store->effective();
     std::string why;
     // With no level in play there are no rooms to take, and the path only releases its old draws.
-    const int mode =
-        site->level ? options.lighting_mode : static_cast<int>(MOTECH_LIGHT_BACKEND_AUTHENTIC);
-    const bool taken = s.rooms.take({mode, options.shadows != 0}, site->level.value_or(0),
-                                    light_files(site->folder), why);
+    const bool left = fogged && options.lighting_mode == MOTECH_LIGHT_BACKEND_AUTHENTIC;
+    const bool taken =
+        s.rooms.take({options.lighting_mode, options.shadows != 0},
+                     left ? std::nullopt : site->level, light_files(site->folder), why);
     if (!why.empty() && s.engine) {
         const std::string told = why + ". The game draws its own rooms.";
         s.engine->print(told);
@@ -937,7 +937,10 @@ void rooms_view(const float (&view_projection)[sys::kMatrixFloats],
     std::vector<RoomScale> rooms;
     rooms.reserve(colors.size());
     for (const RoomColor &color : colors) {
-        rooms.push_back({color.room, {color.scale[0], color.scale[1], color.scale[2]}});
+        const auto &painted = color.painted;
+        rooms.push_back({color.room,
+                         {color.scale[0], color.scale[1], color.scale[2]},
+                         {painted[0], painted[1], painted[2], painted[3]}});
     }
     session().rooms.view(view_projection, sys::live_camera().newest(), std::move(rooms));
 }
@@ -955,11 +958,11 @@ uint64_t world_begins(const float (&view_projection)[sys::kMatrixFloats], float 
     WorldMark mark{*seen, {}, near_plane, far_plane};
     std::copy(std::begin(view_projection), std::end(view_projection),
               std::begin(mark.view_projection));
-    return submit_mark(mark);
+    return session().rooms.mark(mark);
 }
 
 uint64_t world_rests() {
-    return session().marks ? submit_mark(std::nullopt) : 0;
+    return session().marks ? session().rooms.mark(std::nullopt) : 0;
 }
 
 void offer_support(std::unique_ptr<SupportScreen> screen) {

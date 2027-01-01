@@ -462,6 +462,11 @@ struct Call {
     void markWorld(uint64_t id);
     void drawBare(uint32_t room);
     uint32_t reflective(uint32_t list);
+    uint32_t roomModel(uint32_t room);
+    bool chunkFogged(uint32_t chunk, uint32_t packets);
+    bool listFogged(uint32_t list, uint32_t packets);
+    bool roomFogged(uint32_t room);
+    bool levelFogged();
     void kickNativeDraw(uint64_t id);
     bool shotCamera(GameRoomShot &shot) const;
     void shotRooms(GameRoomShot &shot);

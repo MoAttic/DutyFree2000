@@ -46,17 +46,23 @@ constexpr uint32_t kProps = 0x00705000, kProp = 0x00705100, kObject = 0x00705200
                    kModel = 0x00705400, kLamp = 0x00705500;
 constexpr uint32_t kPropObject = 32, kParts = 2, kPartBytes = 80, kOpaque = 8, kGlass = 12;
 constexpr uint32_t kGeometry = 0x00706000;
-/** The bytes of one geometry list of the faked room, of a chunk record, and where a record keeps its
- *  format. Each list here holds one chunk of format 0 and its end. */
+/** The bytes of one geometry list of the faked room, of a chunk record, and where a record keeps
+ * its format. Each list here holds one chunk of format 0 and its end. */
 constexpr uint32_t kListBytes = 0x100, kChunkBytes = 24, kChunkFormat = 20;
 constexpr uint32_t kListEnd = UINT32_MAX;
+/** Where the faked room keeps its strips, which start with a GIF tag each, and where a part names
+ *  them for each pass. */
+constexpr uint32_t kStrips = 0x00707000, kStripBytes = 16, kStripEnd = 0x8000;
+constexpr uint32_t kPartStreams = 20, kStreamsBytes = 24, kChunkFirstStrip = 4, kChunkStrips = 8;
+/** The second word of the GIF tag of a strip: textured and shaded, and the same with fog. */
+constexpr uint32_t kPlainTag = 0x302EC000, kFogTag = kPlainTag | 0x00100000;
 /** Where the draw list of the faked guest takes its tags and its packets. */
 constexpr uint32_t kTags = 0x00710000, kPackets = 0x00711000, kPacketBytes = 48;
 
 /** The one guest memory of this test. A second one would not fit the CPU budget. */
 std::vector<uint8_t> g_ram(PS2_RAM_SIZE);
 const Edition *g_edition;
-bool g_takes;
+bool g_takes, g_fogged;
 /** The parts of the room prop that still had geometry while each guest body ran, and the views the
  *  host heard. */
 std::vector<uint32_t> g_body_saw;
@@ -200,6 +206,12 @@ void check_shot(const GameRoomShot &shot) {
     assert(shot.lights.size() == kRooms);
     assert(shot.lights[0].room == 1 && shot.lights[0].scale[0] == 1 &&
            shot.lights[0].scale[2] == 1);
+    for (const float share : shot.lights[0].painted) {
+        assert(share == 1);
+    }
+    // The game tints painted colours from the low byte on, red first, in parts of 256.
+    const float (&tint)[4] = shot.lights[1].painted;
+    assert(tint[0] == 0 && tint[1] == 0 && tint[2] == 51 / 256.0f && tint[3] == 255 / 256.0f);
     assert(shot.lights[1].room == 2 && shot.lights[1].scale[0] == 1);
     assert(near(shot.lights[1].scale[1], 0.2f) && shot.lights[1].scale[2] == 0);
 }
@@ -213,7 +225,8 @@ void tick() {
     assert(geometry_lists() == 2 * kParts);
 }
 
-bool takes() {
+bool takes(bool fogged) {
+    g_fogged = fogged;
     return g_takes;
 }
 
@@ -345,6 +358,37 @@ void the_guest_still_draws_what_is_environment_mapped() {
     put_list(opaque_list(1), {0});
 }
 
+/** Writes the strips of the translucent list of the first part and says what the host hears. */
+bool hears_fog(uint32_t format, const std::vector<std::pair<uint32_t, uint32_t>> &tags) {
+    put(kModel - kPartBytes + kPartStreams + kStreamsBytes, kStrips);
+    put_list(glass_list(1), {format});
+    put(glass_list(1) + kChunkFirstStrip, 1);
+    put(glass_list(1) + kChunkStrips, static_cast<uint32_t>(tags.size()));
+    for (uint32_t i = 0; i < tags.size(); ++i) {
+        put(kStrips + (i + 1) * kStripBytes, tags[i].first);
+        put(kStrips + (i + 1) * kStripBytes + 4, tags[i].second);
+    }
+    game_set_room_hooks({takes, heard, names_room});
+    call(g_edition->preproc);
+    return g_fogged;
+}
+
+/** The host hears whether the disc turns fog on for a surface that it would draw. */
+void the_host_hears_of_fog() {
+    assert(!hears_fog(0, {{4, kPlainTag}, {4 | kStripEnd, kPlainTag}}));
+    assert(hears_fog(0, {{4, kPlainTag}, {4 | kStripEnd, kFogTag}}));
+    // The strips are read once for a level.
+    put(kStrips + 2 * kStripBytes + 4, kPlainTag);
+    call(g_edition->preproc);
+    assert(g_fogged);
+    // Nothing past the last strip counts, and the guest itself draws an environment mapped chunk.
+    assert(!hears_fog(0, {{4 | kStripEnd, kPlainTag}, {4, kFogTag}}));
+    assert(!hears_fog(2, {{4 | kStripEnd, kFogTag}}));
+    put(glass_list(1) + kChunkStrips, 0);
+    put(glass_list(1) + kChunkFirstStrip, 0);
+    put_list(glass_list(1), {0});
+}
+
 constexpr uint64_t kWorldMark = 71, kStillMark = 72;
 uint64_t marks_world(const GameRoomShot &shot) {
     g_shots.push_back(shot);
@@ -402,6 +446,7 @@ static int test_main() {
         a_taken_room_still_lights_its_lamps();
         the_guest_still_draws_what_is_environment_mapped();
         the_world_is_marked_around_the_weapon();
+        the_host_hears_of_fog();
         game_set_room_hooks({takes, heard});
     }
     views_without_a_camera_tell_nothing();

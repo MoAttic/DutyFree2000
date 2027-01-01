@@ -89,6 +89,9 @@ inline constexpr int kGameMatrixCells = 16;
 struct GameRoomLight {
     uint32_t room = 0;
     float scale[kGameColourChannels] = {1, 1, 1};
+    /** What the guest itself multiplies the painted colours of the room by, above the least light
+     *  that it leaves them: red, green, blue and alpha. All 1 is a room that it does not tint. */
+    float painted[kGameColourChannels + 1] = {1, 1, 1, 1};
 };
 /** What the view of one player shows in this tick. */
 struct GameRoomShot {
@@ -105,15 +108,18 @@ struct GameRoomShot {
  * changes.
  */
 struct GameRoomHooks {
-    /** Says whether the host draws the rooms of the level in play. The guest then leaves its room
+    /** Says whether the host draws the rooms of the level in play. fogged tells that the disc turns
+     *  the fog of the GS on for a surface of these rooms. The guest then leaves its room
      *  geometry out. It still visits every room, which switches the lamps of the room on and draws
      *  their glow, and draws everything that stands in it. */
-    bool (*takes_rooms)() = nullptr;
+    bool (*takes_rooms)(bool fogged) = nullptr;
     /** Hears each view whose rooms the host takes, before the guest draws it. */
     void (*view)(const GameRoomShot &shot) = nullptr;
     /** Names the native draw of one pass of a room of the view last heard, zero for none. The guest
      *  draw list gets a packet that names it where the guest would draw the room, so it lands in
-     *  the same target with the same scissor. Pass 0 is opaque and pass 1 translucent. */
+     *  the same target with the same scissor. Pass 0 is opaque and pass 1 translucent. The value
+     *  goes into guest memory, so it MUST be the same on every machine of a match: a name that the
+     *  host works out from the game, never an id that its own process counts. */
     uint64_t (*room)(uint32_t room, uint32_t pass) = nullptr;
     /** Names the native draw that marks what the guest draws from here on as the world of this
      * view, zero for no mark. Asked for once for each view, whoever draws the rooms. */

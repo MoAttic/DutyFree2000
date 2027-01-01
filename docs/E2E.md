@@ -41,7 +41,8 @@ This needs your own disc and a window, so no test runs it.
 - In a level that lacks a file, and in the main menu, the choice keeps Authentic and says why on the help line.
 - A level without the files that is entered with Baked or Dynamic on draws its own rooms and says why once in the console.
 - Turning Shadows on is refused, since no character shadow is drawn yet.
-- The picture has no fog on the host's rooms.
+- In Baked and Dynamic the picture has no fog on the host's rooms. A level whose disc turns fog on for a room surface keeps its own rooms in Authentic, with their fog.
+- In a level with its light scene and textures, the host draws the rooms of Authentic too. They look as the game draws them, also where the light of a room pulses, flickers or goes out.
 
 ## Models, levels and animations as glb files
 

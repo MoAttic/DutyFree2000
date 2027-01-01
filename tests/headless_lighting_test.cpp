@@ -18,19 +18,20 @@ using namespace dfs::test::room;
 namespace {
 /** The level in play, none at the first tick as at the boot of the game. */
 std::optional<uint32_t> g_level;
+bool g_networked = false;
 
 std::optional<LightSite> light_site() {
-    return LightSite{g_level, "/data", false};
+    return LightSite{g_level, "/data", g_networked};
 }
 
-/** A saved Lighting choice and the draws one pass of the room then takes: none when the guest draws
- *  it, one lit at the vertices in Dynamic and one more for the lightmap in Baked. */
+/** A saved Lighting choice and the draws one pass of the room then takes: one lit at the vertices,
+ *  and one more for the lightmap in Baked. */
 struct Choice {
     std::string_view name;
     int mode;
     size_t draws;
 };
-constexpr Choice kChoices[] = {{"authentic", MOTECH_LIGHT_BACKEND_AUTHENTIC, 0},
+constexpr Choice kChoices[] = {{"authentic", MOTECH_LIGHT_BACKEND_AUTHENTIC, 1},
                                {"baked", MOTECH_LIGHT_BACKEND_BAKED, 2},
                                {"dynamic", MOTECH_LIGHT_BACKEND_TRACED, 1}};
 
@@ -50,14 +51,22 @@ void a_headless_run_draws(const Choice &choice) {
     configure(host);
     use_engine(std::make_shared<dfs::Engine>("/user"));
 
-    CHECK(!rooms_take()); // no level yet
+    CHECK(!rooms_take(false)); // no level yet
     g_level = kLevel;
-    CHECK(rooms_take() == (choice.draws != 0));
+    CHECK(rooms_take(false));
     constexpr float kIdentity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     rooms_view(kIdentity, {});
     const uint64_t id = rooms_draw(kRoom, kOpaquePass);
-    CHECK((id != 0) == (choice.draws != 0));
-    CHECK(id == 0 || (draw(id) && draw(id)->meshes.size() == choice.draws));
+    CHECK(draw(id) && draw(id)->meshes.size() == choice.draws);
+    // What goes into guest memory is a name, and never an id that this process counts.
+    const uint64_t still = world_rests();
+    CHECK((id & kDrawNameBit) && (still & kDrawNameBit) && still != id);
+    CHECK(draw(still) && draw(still)->kind == DrawKind::Mark);
+    // The host draws no fog, so the game keeps the rooms that Authentic shows with fog.
+    CHECK(rooms_take(true) == (choice.mode != MOTECH_LIGHT_BACKEND_AUTHENTIC));
+    // Every machine of a match holds the same guest memory, so nothing is named there.
+    g_networked = true;
+    CHECK(!rooms_take(false) && world_rests() == 0);
 }
 } // namespace
 
