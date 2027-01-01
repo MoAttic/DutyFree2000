@@ -299,6 +299,7 @@ void the_system_package_installs_its_files() {
     const auto app = nlohmann::json::parse(declared);
     CHECK(app.at("Name") == "TimeSplitters" && app.at("Kind") == "Program");
     CHECK(app.at("Instances") == "Many" && app.at("HostGamepads") == true);
+    CHECK(app.at("Category") == "Games");
     CHECK(!app.contains("Owner"));
     CHECK(app.at("Command") == nlohmann::json::array({"/usr/lib/games/timesplitters/launch"}));
     const std::string summary = app.at("Summary");
