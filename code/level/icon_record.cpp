@@ -35,11 +35,17 @@ constexpr std::array kAnimationHead{Member{"length", Cell::Unsigned32},
                                     Member{"start", Cell::Unsigned32}};
 constexpr std::array kKey{Member{"time", Cell::Float}, Member{"value", Cell::Float}};
 
+/** The numbers of a place or a normal, of a place in the picture, and of a color. */
+constexpr size_t kPlaceNumbers = 4, kPictureAxes = 2, kColorBytes = 4;
+/** The members of a corner. */
+constexpr size_t kCornerMembers = 4;
+
 /** A corner of a triangle of an icon with this many shapes. */
-std::array<Member, 4> corner_of(uint32_t shapes) {
-    return {Member{"places", Cell::Signed16, size_t{shapes} * 4},
-            Member{"normal", Cell::Signed16, 4}, Member{"uv", Cell::Signed16, 2},
-            Member{"color", Cell::Unsigned8, 4}};
+std::array<Member, kCornerMembers> corner_of(uint32_t shapes) {
+    return {Member{"places", Cell::Signed16, size_t{shapes} * kPlaceNumbers},
+            Member{"normal", Cell::Signed16, kPlaceNumbers},
+            Member{"uv", Cell::Signed16, kPictureAxes},
+            Member{"color", Cell::Unsigned8, kColorBytes}};
 }
 
 /** Takes the animation off the front, or nothing when these bytes are none. */
@@ -126,7 +132,7 @@ void take_picture(Record &file, std::span<const uint8_t> &rest, uint32_t texture
     file[kPixels] = std::move(rows);
 }
 
-/** Appends pixels. */
+/** Appends the pixels of a list to a picture. */
 void put_pixels(std::vector<uint8_t> &out, const Record &pixels) {
     constexpr std::array kPixel{Member{"pixel", Cell::Unsigned16}};
     for (const Record &pixel : pixels) {
@@ -200,6 +206,7 @@ void put_animation(std::vector<uint8_t> &out, const Record &file) {
 }
 } // namespace
 
+/** Writes the icon of a memory card as JSON. */
 std::vector<uint8_t> open_icon(std::span<const uint8_t> disc) {
     if (take_number(disc) != kIconTag) {
         throw std::runtime_error("The file is no icon of a memory card");
@@ -219,6 +226,7 @@ std::vector<uint8_t> open_icon(std::span<const uint8_t> disc) {
     return text_of(file);
 }
 
+/** Builds the icon of a memory card from its JSON. */
 std::vector<uint8_t> close_icon(std::span<const uint8_t> open) {
     const Record file = parse_record(open);
     std::vector<uint8_t> out;

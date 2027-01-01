@@ -82,11 +82,12 @@ struct Index {
     std::map<uint32_t, Place> textures;
 };
 
-/** Notes the files that the list of the open files names for a pack, by the numbers in their disc
- *  names. */
-void index_open_files(const fs::path &root, const char *pack,
-                      std::optional<uint32_t> (*number_of)(const std::string &),
-                      std::map<uint32_t, Listed> &files, ExportReport &report) {
+/** The files that the list of the open files names for a pack, by the numbers in their disc names.
+ *  None and a note in the report when there is no such list. */
+std::map<uint32_t, Listed> numbered_files(const fs::path &root, const char *pack,
+                                          std::optional<uint32_t> (*number_of)(const std::string &),
+                                          ExportReport &report) {
+    std::map<uint32_t, Listed> files;
     try {
         for (const Listed &file : listed_in(root, pack)) {
             if (const auto number = number_of(file.disc)) {
@@ -98,6 +99,7 @@ void index_open_files(const fs::path &root, const char *pack,
     } catch (const std::runtime_error &e) {
         report.refused.push_back(std::string(pack) + ": " + e.what());
     }
+    return files;
 }
 
 /** Opens a pack and notes its textures. Other files are not packs. */
@@ -243,8 +245,8 @@ ExportReport export_lighting(const fs::path &root) {
             index_pack(pack, index, report);
         }
     }
-    index_open_files(root, kLevelPack, level_of, index.levels, report);
-    index_open_files(root, kTexturePack, texture_of, index.open_textures, report);
+    index.levels = numbered_files(root, kLevelPack, level_of, report);
+    index.open_textures = numbered_files(root, kTexturePack, texture_of, report);
     for (const auto &[number, level] : index.levels) {
         try {
             export_level(index, number, level);

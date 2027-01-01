@@ -21,6 +21,11 @@ constexpr uint32_t kLowHead = 0xc2, kHighHead = 0xc3;
 /** Enough room for every float as text. */
 constexpr size_t kFloatText = 32;
 
+/** What a call throws for a member that does not fit. */
+std::runtime_error bad_member(const std::string &name, const std::string &why) {
+    return std::runtime_error("The member " + name + " " + why);
+}
+
 /** The bytes of a number. */
 size_t size_of(Cell cell) {
     switch (cell) {
@@ -29,9 +34,12 @@ size_t size_of(Cell cell) {
     case Cell::Unsigned16:
     case Cell::Signed16:
         return sizeof(uint16_t);
-    default:
-        return sizeof(uint32_t);
+    case Cell::Unsigned32:
+    case Cell::Signed32:
+    case Cell::Float:
+        break;
     }
+    return sizeof(uint32_t);
 }
 
 /** A float as the shortest number that reads back as the same one. One that is no number is kept
@@ -46,7 +54,11 @@ Record number_of(float value) {
     std::array<char, kFloatText> text{};
     const auto wrote = std::to_chars(text.data(), text.data() + text.size(), value);
     Record number = Record::parse(text.data(), wrote.ptr);
-    return static_cast<float>(number.get<double>()) == value ? number : Record(double{value});
+    // The short text of the largest float lies above it, so that one is written in full.
+    const auto near = number.get<double>();
+    const bool inside = std::abs(near) <= double{std::numeric_limits<float>::max()};
+    const bool same = inside && static_cast<float>(near) == value;
+    return same ? number : Record(double{value});
 }
 
 /** The bits of such a number. */
@@ -94,9 +106,12 @@ Record take_cell(std::span<const uint8_t> &rest, Cell cell) {
         return static_cast<int16_t>(bits);
     case Cell::Signed32:
         return static_cast<int32_t>(bits);
-    default:
-        return bits;
+    case Cell::Unsigned8:
+    case Cell::Unsigned16:
+    case Cell::Unsigned32:
+        break;
     }
+    return bits;
 }
 
 /** The bits of one number. */
@@ -112,9 +127,10 @@ uint32_t cell_bits(const Record &number, Cell cell) {
         return whole_bits<int32_t>(number);
     case Cell::Float:
         return float_bits(number);
-    default:
-        return whole_bits<uint32_t>(number);
+    case Cell::Unsigned32:
+        break;
     }
+    return whole_bits<uint32_t>(number);
 }
 
 /** Appends one number. */
@@ -153,7 +169,9 @@ std::vector<uint8_t> disc_letters(const std::string &text) {
             out.push_back(static_cast<uint8_t>(head));
             continue;
         }
-        if ((head != kLowHead && head != kHighHead) || i + 1 == text.size()) {
+        const bool known = head == kLowHead || head == kHighHead;
+        const bool cut = i + 1 == text.size();
+        if (!known || cut) {
             throw std::runtime_error("The text " + text + " has a letter that the game lacks");
         }
         const uint32_t tail = static_cast<uint8_t>(text[++i]);
@@ -256,7 +274,7 @@ Record parse_record(std::span<const uint8_t> text) {
 
 const Record &part_of(const Record &record, const char *name) {
     if (!record.is_object() || !record.contains(name)) {
-        throw std::runtime_error(std::string("The member ") + name + " is missing");
+        throw bad_member(name, "is missing");
     }
     return record.at(name);
 }
@@ -264,7 +282,7 @@ const Record &part_of(const Record &record, const char *name) {
 const Record &list_of(const Record &record, const char *name) {
     const Record &list = part_of(record, name);
     if (!list.is_array()) {
-        throw std::runtime_error(std::string("The member ") + name + " is no list");
+        throw bad_member(name, "is no list");
     }
     return list;
 }
@@ -301,7 +319,7 @@ void put_rest(std::vector<uint8_t> &out, const Record &file) {
         return;
     }
     if (!file.at(kRest).is_string()) {
-        throw std::runtime_error("The member rest is no text");
+        throw bad_member(kRest, "is no text");
     }
     append(out, std::span<const uint8_t>(glb::from_base64(file.at(kRest).get<std::string>())));
 }
@@ -319,7 +337,7 @@ void put_letters(std::vector<uint8_t> &out, const Record &file, const std::strin
                  size_t size) {
     const Record &text = part_of(file, name.c_str());
     if (!text.is_string()) {
-        throw std::runtime_error("The member " + name + " is no text");
+        throw bad_member(name, "is no text");
     }
     std::vector<uint8_t> field(size);
     if (file.contains(name + kField)) {
@@ -328,8 +346,7 @@ void put_letters(std::vector<uint8_t> &out, const Record &file, const std::strin
     }
     const std::vector<uint8_t> letters = disc_letters(text.get<std::string>());
     if (letters.size() > size || field.size() != size) {
-        throw std::runtime_error("The member " + name + " does not fit its " +
-                                 std::to_string(size) + " letters");
+        throw bad_member(name, "does not fit its " + std::to_string(size) + " letters");
     }
     std::ranges::copy(letters, field.begin());
     if (letters.size() < size) {

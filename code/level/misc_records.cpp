@@ -15,34 +15,48 @@ constexpr const char *kPads = "pads", *kLinks = "links", *kProps = "props", *kFr
                      *kFrameNames = "frame_names", *kTiles = "tiles", *kItems = "items";
 /** Other members. */
 constexpr const char *kRevision = "revision", *kMatch = "match", *kName = "name",
-                     *kDescription = "description", *kModes = "modes", *kEnd = "end";
+                     *kDescription = "description", *kModes = "modes", *kEnd = "end",
+                     *kFlags = "flags", *kSpare = "spare";
+/** The numbers of a place, the team numbers and bot skills of a match, its teams, and the bytes
+ * that fill up its settings. */
+constexpr size_t kAxes = 3, kTeamSlots = 33, kSkillSlots = 15, kTeams = 5, kFillBytes = 3;
+/** The bytes that name the corner of a tile: x, level, z and turns. */
+constexpr size_t kCornerBytes = 4;
 
 /** A pad. Links and the setup of a level name it by its id. */
-constexpr std::array kPad{Member{"id", Cell::Signed32},       Member{"flags", Cell::Unsigned32},
-                          Member{"hall", Cell::Signed16},     Member{"room", Cell::Signed16},
-                          Member{"position", Cell::Float, 3}, Member{"heading", Cell::Float}};
+constexpr std::array kPad{Member{"id", Cell::Signed32},           Member{kFlags, Cell::Unsigned32},
+                          Member{"hall", Cell::Signed16},         Member{"room", Cell::Signed16},
+                          Member{"position", Cell::Float, kAxes}, Member{"heading", Cell::Float}};
 /** A link of two pads, by their ids. */
-constexpr std::array kLink{Member{"flags", Cell::Unsigned32}, Member{"from", Cell::Signed32},
+constexpr std::array kLink{Member{kFlags, Cell::Unsigned32}, Member{"from", Cell::Signed32},
                            Member{"to", Cell::Signed32}, Member{"cost", Cell::Float},
-                           Member{"spare", Cell::Unsigned32}};
+                           Member{kSpare, Cell::Unsigned32}};
 /** The most pads and links of a level. The game stops when a level has more. */
 constexpr size_t kMostPads = 2400, kMostLinks = 4400;
 
 /** A prop that stands in a level. */
 constexpr std::array kProp{Member{"id", Cell::Signed32}, Member{"prop", Cell::Signed32},
-                           Member{"position", Cell::Float, 3}, Member{"heading", Cell::Float}};
+                           Member{"position", Cell::Float, kAxes}, Member{"heading", Cell::Float}};
 
 /** The settings of the match that a demo shows. */
-constexpr std::array kMatchSettings{
-    Member{"players", Cell::Signed32},     Member{"local_players", Cell::Signed32},
-    Member{"bots", Cell::Signed32},        Member{"team_count", Cell::Signed32},
-    Member{"teams", Cell::Unsigned8, 33},  Member{"bot_skills", Cell::Unsigned8, 15},
-    Member{"level", Cell::Signed32},       Member{"challenge", Cell::Signed32},
-    Member{"game_type", Cell::Signed32},   Member{"difficulty", Cell::Signed32},
-    Member{"flags", Cell::Unsigned32},     Member{"time_warned", Cell::Unsigned32},
-    Member{"time_limit", Cell::Signed32},  Member{"kill_limit", Cell::Signed32},
-    Member{"score_limit", Cell::Signed32}, Member{"active_teams", Cell::Unsigned8, 5},
-    Member{"spare", Cell::Unsigned8, 3},   Member{"skill_total", Cell::Signed32}};
+constexpr std::array kMatchSettings{Member{"players", Cell::Signed32},
+                                    Member{"local_players", Cell::Signed32},
+                                    Member{"bots", Cell::Signed32},
+                                    Member{"team_count", Cell::Signed32},
+                                    Member{"teams", Cell::Unsigned8, kTeamSlots},
+                                    Member{"bot_skills", Cell::Unsigned8, kSkillSlots},
+                                    Member{"level", Cell::Signed32},
+                                    Member{"challenge", Cell::Signed32},
+                                    Member{"game_type", Cell::Signed32},
+                                    Member{"difficulty", Cell::Signed32},
+                                    Member{kFlags, Cell::Unsigned32},
+                                    Member{"time_warned", Cell::Unsigned32},
+                                    Member{"time_limit", Cell::Signed32},
+                                    Member{"kill_limit", Cell::Signed32},
+                                    Member{"score_limit", Cell::Signed32},
+                                    Member{"active_teams", Cell::Unsigned8, kTeams},
+                                    Member{kSpare, Cell::Unsigned8, kFillBytes},
+                                    Member{"skill_total", Cell::Signed32}};
 /** What one player holds in one frame of a demo. The game ends the demo when its random numbers
  *  are not at the seed. */
 constexpr std::array kFrame{
@@ -52,7 +66,7 @@ constexpr std::array kFrame{
     Member{"released", Cell::Unsigned16}, Member{"stick_0", Cell::Unsigned8},
     Member{"stick_1", Cell::Unsigned8},   Member{"stick_2", Cell::Unsigned8},
     Member{"stick_3", Cell::Unsigned8},   Member{"seed", Cell::Unsigned32},
-    Member{"spare", Cell::Unsigned32}};
+    Member{kSpare, Cell::Unsigned32}};
 
 /** A map of the map maker: a chunk that opens it, one with its settings, one with its tiles when it
  *  has any, and one that ends it. Each starts with its tag and its size. */
@@ -64,12 +78,13 @@ constexpr size_t kMostMapBytes = 8188;
 constexpr std::array kMapLook{Member{"tile_set", Cell::Unsigned16},
                               Member{"tune", Cell::Unsigned16}};
 /** A tile, in two parts around the count of the items on it. */
-constexpr std::array kTileHead{Member{"type", Cell::Signed32}, Member{"corner", Cell::Unsigned8, 4},
+constexpr std::array kTileHead{Member{"type", Cell::Signed32},
+                               Member{"corner", Cell::Unsigned8, kCornerBytes},
                                Member{"seals", Cell::Unsigned16}};
 constexpr std::array kTileTail{Member{"light", Cell::Unsigned32},
                                Member{"light_type", Cell::Unsigned8},
                                Member{"light_phase", Cell::Unsigned8},
-                               Member{"spare", Cell::Unsigned16},
+                               Member{kSpare, Cell::Unsigned16},
                                Member{"x", Cell::Signed32},
                                Member{"level", Cell::Signed32},
                                Member{"z", Cell::Signed32},
@@ -129,6 +144,7 @@ void put_tile(std::vector<uint8_t> &out, const Record &tile) {
 }
 } // namespace
 
+/** Writes the pads and links of a level as JSON. */
 std::vector<uint8_t> open_pads(std::span<const uint8_t> disc) {
     Record file;
     file[kRevision] = take_number(disc);
@@ -139,6 +155,7 @@ std::vector<uint8_t> open_pads(std::span<const uint8_t> disc) {
     return text_of(file);
 }
 
+/** Builds the pad file of a level from its JSON. */
 std::vector<uint8_t> close_pads(std::span<const uint8_t> open) {
     const Record file = parse_record(open);
     const Record &pads = short_list(file, kPads, kMostPads);
@@ -153,6 +170,7 @@ std::vector<uint8_t> close_pads(std::span<const uint8_t> open) {
     return out;
 }
 
+/** Writes the props of a level as JSON. */
 std::vector<uint8_t> open_props(std::span<const uint8_t> disc) {
     Record file;
     file[kRevision] = take_number(disc);
@@ -162,6 +180,7 @@ std::vector<uint8_t> open_props(std::span<const uint8_t> disc) {
     return text_of(file);
 }
 
+/** Builds the prop file of a level from its JSON. */
 std::vector<uint8_t> close_props(std::span<const uint8_t> open) {
     const Record file = parse_record(open);
     const Record &props = list_of(file, kProps);
@@ -173,6 +192,7 @@ std::vector<uint8_t> close_props(std::span<const uint8_t> open) {
     return out;
 }
 
+/** Writes the match and the frames of a demo as JSON. */
 std::vector<uint8_t> open_demo(std::span<const uint8_t> disc) {
     Record file;
     file[kMatch] = take_record(disc, kMatchSettings);
@@ -186,6 +206,7 @@ std::vector<uint8_t> open_demo(std::span<const uint8_t> disc) {
     return text_of(file);
 }
 
+/** Builds a demo from its JSON. */
 std::vector<uint8_t> close_demo(std::span<const uint8_t> open) {
     const Record file = parse_record(open);
     if (part_of(file, kFrameNames) != names_of(kFrame)) {
@@ -200,6 +221,7 @@ std::vector<uint8_t> close_demo(std::span<const uint8_t> open) {
     return out;
 }
 
+/** Writes a map of the map maker as JSON. */
 std::vector<uint8_t> open_map(std::span<const uint8_t> disc) {
     if (take_chunk(disc, kMapTag) != kMapVersion ||
         take_chunk(disc, kSettingsTag) != kSettingsBytes) {
@@ -229,6 +251,7 @@ std::vector<uint8_t> open_map(std::span<const uint8_t> disc) {
     return text_of(file);
 }
 
+/** Builds a map of the map maker from its JSON. */
 std::vector<uint8_t> close_map(std::span<const uint8_t> open) {
     const Record file = parse_record(open);
     const Record &tiles = list_of(file, kTiles);
