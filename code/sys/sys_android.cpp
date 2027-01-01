@@ -259,7 +259,10 @@ Work wait_for_work(const ANativeWindow *attached, uint64_t &presented, uint64_t 
         if (gpu_pending() > 0 || surface != attached) {
             return true;
         }
-        return !must_wait() && (pending_seq != presented || redraw.due(replayed));
+        const bool unshown = pending_seq != presented;
+        const bool owed = redraw.due(replayed);
+        const bool wanted = unshown || owed;
+        return !must_wait() && wanted;
     });
     Work work;
     work.window = surface;
@@ -268,12 +271,14 @@ Work wait_for_work(const ANativeWindow *attached, uint64_t &presented, uint64_t 
         // reference until the work is done.
         ANativeWindow_acquire(work.window);
     }
-    const bool fresh = !must_wait() && pending_seq != presented;
+    const bool visible = !must_wait();
+    const bool fresh = visible && pending_seq != presented;
     if (fresh) {
         take_pending(frame);
         presented = pending_seq;
     }
-    work.show = fresh || (!must_wait() && redraw.due(replayed));
+    const bool repeat = visible && redraw.due(replayed);
+    work.show = fresh || repeat;
     // Lists queued after a frame may clear what it shows, so they wait until it is on screen. Without
     // a frame the replay stops at the lists of now, since one can come once the lock is open.
     work.lists = work.show ? frame.lists : gpu_enqueued();
