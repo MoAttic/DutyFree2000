@@ -161,6 +161,13 @@ bool centered_inside(sys::Rect r, sys::Size out) {
 
 /** The picture is the largest 4:3 area, or with Widescreen the largest from 16:9 to 32:9. */
 void placement() {
+    // A quarter turn swaps the sides of the picture, and the kept turn reads back.
+    const sys::Size upright{1920, 1080};
+    CHECK(sys::turned_size(upright, 1).w == 1080 && sys::turned_size(upright, 3).h == 1920);
+    CHECK(sys::turned_size(upright, 0).w == 1920 && sys::turned_size(upright, 2).h == 1080);
+    sys::set_screen_turns(3);
+    CHECK(sys::screen_turns() == 3);
+    sys::set_screen_turns(0);
     for (const sys::Size out : kOutputs) {
         const sys::Rect base = sys::fit_output(out, false);
         CHECK(centered_inside(base, out));

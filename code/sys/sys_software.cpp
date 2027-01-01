@@ -49,18 +49,19 @@ void SoftwareDevice::show(const GpuDisplay &display, Size output, Presentation p
     if (output.w < 1 || output.h < 1) {
         return;
     }
-    if (motech_gpu_soft_set_output(soft_.get(), output.w, output.h) != MOTECH_OK) {
+    const Size glass = turned_size(output, placement.turns);
+    if (motech_gpu_soft_set_output(soft_.get(), glass.w, glass.h) != MOTECH_OK) {
         throw std::invalid_argument("The software renderer refuses the size of the output");
     }
-    picture_.resize(size_t(output.w) * size_t(output.h));
+    picture_.resize(size_t(glass.w) * size_t(glass.h));
     // A refused show throws below with the words of the device, so the capture has nothing to add.
     capture_ = {.target = MOTECH_GPU_NO_NAME,
-                .rect = {0, 0, output.w, output.h},
+                .rect = {0, 0, glass.w, glass.h},
                 .pixels = picture_.data(),
                 .pixel_count = picture_.size(),
                 .done = [](void *, int) {},
                 .user = nullptr};
     backdrop_.show(capturing_table(), display, output, placement, overlay);
-    put_(picture_, output);
+    put_(picture_, glass);
 }
 } // namespace dfs::sys

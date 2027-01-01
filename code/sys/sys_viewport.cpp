@@ -2,6 +2,7 @@
 // Where the picture of the game lands in an output of any size, by the MoTech viewport math.
 #include "sys_public.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace dfs::sys {
@@ -10,12 +11,26 @@ namespace {
 constexpr float kWideAspect = 16.0f / 9.0f, kUltrawideAspect = 32.0f / 9.0f;
 /** The rounding of a float edge that still counts as the whole pixel above it. */
 constexpr float kEdgeSlack = 0.01f;
+/** The turn of the picture, which the drawing and the event threads read. */
+std::atomic<uint32_t> g_turns{0};
 
 /** The whole pixels in a fitted length. */
 int whole(float length) {
     return static_cast<int>(std::floor(length + kEdgeSlack));
 }
 } // namespace
+
+Size turned_size(Size size, uint32_t turns) {
+    return turns % 2 == 0 ? size : Size{size.h, size.w};
+}
+
+void set_screen_turns(uint32_t turns) {
+    g_turns.store(turns, std::memory_order_release);
+}
+
+uint32_t screen_turns() {
+    return g_turns.load(std::memory_order_acquire);
+}
 
 Rect fit_output(Size output, bool widescreen) {
     const Rect all{0, 0, std::max(output.w, 0), std::max(output.h, 0)};

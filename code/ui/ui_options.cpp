@@ -51,6 +51,24 @@ static constexpr int kGyroModes = 5, kGyroSpaces = 2;
 static_assert(MOTECH_GYRO_MODE_COUNT == kGyroModes && MOTECH_GYRO_SPACE_COUNT == kGyroSpaces);
 /** The value a setting shows while the program picks for itself. */
 static constexpr const char *kAutoText = "Auto";
+/** The Screen Orientation of a device that has saved none. */
+static int default_orientation() {
+#ifdef __ANDROID__
+    return motech_orientation_default(MOTECH_ORIENTATION_ANDROID);
+#else
+    return motech_orientation_default(MOTECH_ORIENTATION_PC);
+#endif
+}
+
+/** The Screen Orientation choices in the words and order of MoTech. */
+static std::vector<const char *> orientation_labels() {
+    std::vector<const char *> labels;
+    for (uint32_t value = 0; value < MOTECH_ORIENTATION_COUNT; ++value) {
+        labels.push_back(motech_orientation_label(static_cast<MoTechOrientation>(value)));
+    }
+    return labels;
+}
+
 /** See the header: the MoTech choices of the monitor as setting values. */
 std::vector<int> frame_limit_stops(const MonitorModes &monitor, int base_version) {
     const uint32_t console = base_version == kPalBaseVersion ? kPalConsoleHz : kNtscConsoleHz;
@@ -170,6 +188,9 @@ static const std::vector<OptionsField> &video_fields() {
          kFrameLimitUnlimited,
          0,
          {}},
+        {Page::Display, MOTECH_ORIENTATION_CVAR, MOTECH_ORIENTATION_ROW_LABEL,
+         &TsOptions::orientation, default_orientation(), 0, MOTECH_ORIENTATION_COUNT - 1, 1,
+         orientation_labels()},
         SLIDER(Display, brightness, "Brightness", 100, 0, 100, 5),
         CHOICE(Graphics, filter, "Texture filter", 2, "Three Point", "Bilinear", "Nearest"),
         CHOICE(Graphics, msaa, "MSAA", 0, "Off", "2x", "4x", "8x"),

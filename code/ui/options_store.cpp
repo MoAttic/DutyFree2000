@@ -86,6 +86,27 @@ Slot sync_slot(const OptionsField &field) {
             }};
 }
 
+/** Describes the Screen Orientation setting in the words MoTech saves. */
+Slot orientation_slot(const OptionsField &field) {
+    return {field.key,
+            [](const TsOptions &options) {
+                const auto value = static_cast<MoTechOrientation>(options.orientation);
+                const char *key = motech_orientation_key(value);
+                if (!key) {
+                    throw std::logic_error("The Screen Orientation holds a bad value");
+                }
+                return std::string(key);
+            },
+            [](TsOptions &options, const char *text) {
+                MoTechOrientation value{};
+                if (motech_orientation_parse(text, &value) != MOTECH_OK) {
+                    return false;
+                }
+                options.orientation = value;
+                return true;
+            }};
+}
+
 /** Describes the Frame Limit setting in the text MoTech saves, which takes any numeric cap in its
  *  range, listed by the menu or not. */
 Slot frame_limit_slot(const OptionsField &field) {
@@ -219,6 +240,8 @@ std::vector<Slot> build_slots() {
             all.push_back(sync_slot(field));
         } else if (field.member == &TsOptions::frame_limit) {
             all.push_back(frame_limit_slot(field));
+        } else if (field.member == &TsOptions::orientation) {
+            all.push_back(orientation_slot(field));
         } else if (field.member == &TsOptions::resolution) {
             all.push_back(resolution_slot(field));
         } else if (field.member == &TsOptions::corpse_fade) {
@@ -484,6 +507,7 @@ std::string OptionsStore::load(const TsOptions &defaults) {
         effective_.display_mode = defaults.display_mode;
         effective_.resolution = defaults.resolution;
         effective_.sync = defaults.sync;
+        effective_.orientation = defaults.orientation;
         unlit = take_saved_lighting(next, defaults);
         refusal = apply(next);
     }

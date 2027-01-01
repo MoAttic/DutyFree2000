@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <stdexcept>
 #include <utility>
 
 namespace dfs::ui {
@@ -112,15 +113,33 @@ MenuLayout sync_pointer() {
     return layout;
 }
 
+/** The size of the window as the upright picture has it. */
+static sys::Size upright_window() {
+    return sys::turned_size(sys::window_size(), sys::screen_turns());
+}
+
+/** Where a place in the window on the glass lies on the upright picture. */
+static MoTechOrientationPoint upright_place(float x, float y) {
+    const sys::Size glass = sys::window_size();
+    MoTechOrientationPoint place{};
+    if (motech_orientation_point(sys::screen_turns(),
+                                 {static_cast<float>(glass.w), static_cast<float>(glass.h)}, {x, y},
+                                 &place) != MOTECH_OK) {
+        throw std::logic_error("No such place on the turned picture");
+    }
+    return place;
+}
+
 /** Hands a motion, button or wheel event to the pointer over the menu. */
 void pointer_event(const sys::Event &event, const MenuLayout &layout) {
     const bool not_button = event.type != MouseDown && event.type != MouseUp;
     if (event.type != Motion && not_button && event.type != Wheel) {
         return;
     }
-    const sys::Rect area = menu_area(sys::window_size());
-    g_pointer_position = {static_cast<float>(event.x - area.x),
-                          static_cast<float>(event.y - area.y)};
+    const sys::Rect area = menu_area(upright_window());
+    const auto place = upright_place(static_cast<float>(event.x), static_cast<float>(event.y));
+    g_pointer_position = {place.x - static_cast<float>(area.x),
+                          place.y - static_cast<float>(area.y)};
     const auto point = layout.map(g_pointer_position, area.w, area.h);
     if (event.type == Motion) {
         g_pointer.motion(*g_menu, point, layout);
@@ -196,7 +215,11 @@ void report_to_game(const sys::Event &event, OptionsContext context) {
         return;
     }
     if (event.type == Motion) {
-        input.motion(event.dx, event.dy);
+        MoTechOrientationPoint moved{};
+        if (motech_orientation_delta(sys::screen_turns(), {event.dx, event.dy}, &moved) ==
+            MOTECH_OK) {
+            input.motion(moved.x, moved.y);
+        }
     } else if (event.type == MouseDown || event.type == MouseUp) {
         input.mouse_button(event.code, event.type == MouseDown);
     } else if (event.type == Wheel && event.dy != 0) {
@@ -527,18 +550,22 @@ void wait(OptionsContext context) {
 /** Where the mouse of an event points in the layout of the support screen. */
 static std::optional<MoTechPointerPoint> support_point(const sys::Event &event,
                                                        const MenuLayout &layout) {
-    const sys::Rect area = menu_area(sys::window_size());
-    return layout.map({static_cast<float>(event.x - area.x), static_cast<float>(event.y - area.y)},
-                      area.w, area.h);
+    const sys::Rect area = menu_area(upright_window());
+    const auto place = upright_place(static_cast<float>(event.x), static_cast<float>(event.y));
+    return layout.map(
+        {place.x - static_cast<float>(area.x), place.y - static_cast<float>(area.y)}, area.w,
+        area.h);
 }
 
 /** Hands a touch to the support screen, the one screen that takes it. */
 static void support_touch(SupportScreen &screen, const sys::Event &event) {
-    const sys::Size window = sys::window_size();
-    const sys::Rect area = menu_area(window);
+    const sys::Size glass = sys::window_size();
+    const sys::Rect area = menu_area(upright_window());
     const MenuLayout layout = support_layout(area.w, area.h);
-    const float x = event.dx * static_cast<float>(window.w) - static_cast<float>(area.x);
-    const float y = event.dy * static_cast<float>(window.h) - static_cast<float>(area.y);
+    const auto place = upright_place(event.dx * static_cast<float>(glass.w),
+                                     event.dy * static_cast<float>(glass.h));
+    const float x = place.x - static_cast<float>(area.x);
+    const float y = place.y - static_cast<float>(area.y);
     screen.touch(static_cast<uint64_t>(event.code), support_phase(event.type),
                  layout.map({x, y}, area.w, area.h), layout);
 }
@@ -553,7 +580,7 @@ static void support_event(SupportScreen &screen, const sys::Event &event) {
     }
     if (event.type == Motion || event.type == MouseDown || event.type == MouseUp) {
         sys::cursor(true);
-        const sys::Rect area = menu_area(sys::window_size());
+        const sys::Rect area = menu_area(upright_window());
         const MenuLayout layout = support_layout(area.w, area.h);
         const auto point = support_point(event, layout);
         if (event.type == MouseUp && event.code == kLeftButton) {
@@ -595,7 +622,7 @@ std::optional<DrawnCursor> cursor(const MenuLayout &layout) {
     if (!g_pointer.visible()) {
         return {};
     }
-    const sys::Rect area = menu_area(sys::window_size());
+    const sys::Rect area = menu_area(upright_window());
     const sys::MenuImage *sheet = own_cursor();
     const auto at = layout.map(g_pointer_position, area.w, area.h);
     return at && sheet != nullptr ? std::optional(DrawnCursor{*at, sheet}) : std::nullopt;

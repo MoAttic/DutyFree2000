@@ -250,8 +250,8 @@ void take_pending(PendingFrame &local) {
     pending.overlay.runs.clear();
 }
 
-/** Sleeps until lists are queued, the window changed, or a display can be shown. A new display moves
- *  into frame. Without one, frame keeps the last, which a new window size shows again. */
+/** Sleeps until lists are queued, the window changed, or a display can be shown. A new display
+ * moves into frame. Without one, frame keeps the last, which a new window size shows again. */
 Work wait_for_work(const ANativeWindow *attached, uint64_t &presented, uint64_t replayed,
                    PendingFrame &frame) {
     std::unique_lock lock(surface_mutex);
@@ -279,8 +279,9 @@ Work wait_for_work(const ANativeWindow *attached, uint64_t &presented, uint64_t 
     }
     const bool repeat = visible && redraw.due(replayed);
     work.show = fresh || repeat;
-    // Lists queued after a frame may clear what it shows, so they wait until it is on screen. Without
-    // a frame the replay stops at the lists of now, since one can come once the lock is open.
+    // Lists queued after a frame may clear what it shows, so they wait until it is on screen.
+    // Without a frame the replay stops at the lists of now, since one can come once the lock is
+    // open.
     work.lists = work.show ? frame.lists : gpu_enqueued();
     return work;
 }
@@ -303,7 +304,7 @@ void presenter_loop() {
         (void)gpu_service(device, work.lists);
         replayed = work.lists;
         if (work.show && work.window) {
-            const Size out = egl.output();
+            const Size out = turned_size(egl.output(), frame.presentation.turns);
             backdrop.show(device, frame.display, out, frame.presentation,
                           frame.overlay.empty() ? nullptr : &frame.overlay);
             egl.require_shown();
@@ -367,7 +368,8 @@ class AndroidPresenter final : public Presenter {
         store_pending(display, placement, overlay);
         ready.notify_all();
         NativeInput result = input;
-        result.output = {ANativeWindow_getWidth(surface), ANativeWindow_getHeight(surface)};
+        result.output = turned_size(
+            {ANativeWindow_getWidth(surface), ANativeWindow_getHeight(surface)}, placement.turns);
         output_ = result.output;
         last_present_ns_ = monotonic_ns() - start;
         return result;
@@ -525,6 +527,22 @@ std::vector<MoTechDisplayMode> display_modes() {
 }
 
 /** Stores the pad state the next frame reports. */
+namespace {
+/** How the activity of the process is asked for an orientation. */
+std::mutex orientation_mutex;
+std::function<bool(int)> orientation_request;
+} // namespace
+
+void android_orientation_host(std::function<bool(int)> request) {
+    const std::lock_guard lock(orientation_mutex);
+    orientation_request = std::move(request);
+}
+
+bool android_request_orientation(int request) {
+    const std::lock_guard lock(orientation_mutex);
+    return orientation_request && orientation_request(request);
+}
+
 void android_input(NativeInput value) {
     std::lock_guard lock(surface_mutex);
     input = value;

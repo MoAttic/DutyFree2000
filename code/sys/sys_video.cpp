@@ -95,11 +95,11 @@ bool mouse_captured() {
     return SDL_GetWindowRelativeMouseMode(g_win);
 }
 
-/** Reads the drawable size of the window in pixels. */
+/** Reads the size of the upright picture in pixels: that of the window turned back. */
 Size drawable_size() {
     Size size{};
     SDL_GetWindowSizeInPixels(g_win, &size.w, &size.h);
-    return size;
+    return turned_size(size, screen_turns());
 }
 
 /** Wakes the presenter thread after a list was queued. */
@@ -294,7 +294,8 @@ bool set_vsync(bool enabled) {
 /** Applies a size and fullscreen mode, windowed first so the resize takes. */
 std::string set_mode(Size size, int display_mode, bool exact) {
     if (!shimmy_video_fullscreen(g_win, false, nullptr) ||
-        !shimmy_video_resize(g_win, size.w, size.h)) {
+        !shimmy_video_resize(g_win, turned_size(size, screen_turns()).w,
+                             turned_size(size, screen_turns()).h)) {
         return "Cannot change display mode";
     }
     SDL_DisplayMode closest{};

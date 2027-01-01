@@ -172,10 +172,38 @@ Layout layout(sys::Size, sys::Size output, const TsOptions &options) {
             brightness_byte(options)};
 }
 
+/** The quarter turns of the picture that Screen Orientation asks for. */
+static uint32_t turns_of(const TsOptions &options) {
+    uint32_t turns = 0;
+    if (motech_orientation_turns(static_cast<MoTechOrientation>(options.orientation), &turns) !=
+        MOTECH_OK) {
+        throw std::logic_error("The Screen Orientation holds a bad value");
+    }
+    return turns;
+}
+
+/** Turns the picture as Screen Orientation says, and on Android asks the activity for it. */
+static std::string apply_orientation(const TsOptions &options) {
+#ifdef __ANDROID__
+    int32_t request = 0;
+    if (motech_orientation_android_request(static_cast<MoTechOrientation>(options.orientation),
+                                           &request) != MOTECH_OK ||
+        !sys::android_request_orientation(request)) {
+        return "Screen Orientation is unavailable";
+    }
+#endif
+    sys::set_screen_turns(turns_of(options));
+    return {};
+}
+
 /** Reduces the options to what the GPU needs to put a frame on screen. */
 sys::Presentation presentation(const TsOptions &options) {
-    return {options.widescreen != 0, options.filter == kFilterLinear, brightness_byte(options),
-            static_cast<uint32_t>(options.crt), static_cast<uint32_t>(options.oled_care)};
+    return {options.widescreen != 0,
+            options.filter == kFilterLinear,
+            brightness_byte(options),
+            static_cast<uint32_t>(options.crt),
+            static_cast<uint32_t>(options.oled_care),
+            .turns = turns_of(options)};
 }
 
 /** The overlay covers the placed picture pixel for pixel. */
@@ -330,7 +358,14 @@ void host_open_display(Session &s, Frame) {
 /** Applies the resolution, display mode and Sync changes to the window. */
 std::string apply_display(const Session &s, const TsOptions &next, const TsOptions &previous) {
     const auto request = display_request(s.automatic, next);
-    if (next.resolution != previous.resolution || next.display_mode != previous.display_mode) {
+    const bool turned = next.orientation != previous.orientation;
+    if (turned) {
+        if (auto error = apply_orientation(next); !error.empty()) {
+            return error;
+        }
+    }
+    if (turned || next.resolution != previous.resolution ||
+        next.display_mode != previous.display_mode) {
         auto error = sys::set_mode(request.size, request.mode, next.resolution != 0);
         if (!error.empty()) {
             return error;
@@ -345,7 +380,7 @@ std::string apply_display(const Session &s, const TsOptions &next, const TsOptio
 /** Checks and applies the display options of a change, saving the window so it can be undone. */
 std::string host_apply_display(Session &s, const TsOptions &next, const TsOptions &previous) {
     if (next.display_mode != previous.display_mode || next.resolution != previous.resolution ||
-        next.sync != previous.sync) {
+        next.sync != previous.sync || next.orientation != previous.orientation) {
         sys::save_display();
         s.display_changed = true;
     }
@@ -433,9 +468,9 @@ bool host_display_open(const Session &s) {
 /** The native window comes from the activity, so there is nothing to open. */
 void host_open_display(Session &, Frame) {}
 
-/** The native window has no display options to apply. */
-std::string host_apply_display(Session &, const TsOptions &, const TsOptions &) {
-    return {};
+/** The one display option of the native window is its orientation. */
+std::string host_apply_display(Session &, const TsOptions &next, const TsOptions &previous) {
+    return next.orientation == previous.orientation ? std::string{} : apply_orientation(next);
 }
 
 /** The native window is never changed, so there is nothing to restore. */
@@ -475,13 +510,21 @@ void host_menu_step(Session &s, OptionsContext, const sys::NativeInput &input) {
 /** Hands the touches that waited to the support screen, which is drawn in a design of the frame
  *  size inside the placed picture. */
 void take_support_taps(const Session &s, SupportScreen &screen, sys::Size design) {
-    const sys::Rect placed =
-        sys::fit_output(known_output(), presentation(effective(s)).widescreen);
+    const sys::Rect placed = sys::fit_output(known_output(), presentation(effective(s)).widescreen);
     const MenuLayout layout = support_layout(design.w, design.h);
     sys::Event event;
+    // A touch is a place on the glass, and the picture may be turned on it.
+    const uint32_t turns = sys::screen_turns();
+    const sys::Size glass = sys::turned_size(known_output(), turns);
     while (sys::tap_box().take(event)) {
-        const auto at = support_placed_point(placed, design, static_cast<float>(event.x),
-                                             static_cast<float>(event.y));
+        MoTechOrientationPoint place{};
+        if (motech_orientation_point(turns,
+                                     {static_cast<float>(glass.w), static_cast<float>(glass.h)},
+                                     {static_cast<float>(event.x), static_cast<float>(event.y)},
+                                     &place) != MOTECH_OK) {
+            throw std::logic_error("No such place on the turned picture");
+        }
+        const auto at = support_placed_point(placed, design, place.x, place.y);
         screen.touch(static_cast<uint64_t>(event.code), support_phase(event.type), at, layout);
     }
 }
@@ -621,6 +664,9 @@ void restore_options(const TsOptions &previous) {
     Session &s = session();
     if (!headless()) {
         host_restore_display(s);
+        if (const auto error = apply_orientation(previous); !error.empty()) {
+            dfs_write_text(stderr, "%s\n", error.c_str());
+        }
     }
     if (s.host.slots) {
         s.host.slots(previous.memory_card_1, previous.memory_card_2);

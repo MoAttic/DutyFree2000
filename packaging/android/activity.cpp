@@ -19,6 +19,7 @@
 #include <mutex>
 extern "C" {
 #include <shimmy/crash.h>
+#include <shimmy/runtime/orientation.h>
 #include <shimmy/runtime/url.h>
 }
 #include <stdexcept>
@@ -137,12 +138,11 @@ void run_game(AndroidApp *app) {
     // The support screen opens its links through the running Activity.
     dfs::sys::activity_opener() = [app](const char *url) {
         std::lock_guard lock(app->mu);
-        return app->activity &&
-               shimmy_android_open_url(app->activity->vm, app->activity->clazz, url) !=
-                   SHIMMY_OPEN_URL_FAILED;
+        return app->activity && shimmy_android_open_url(app->activity->vm, app->activity->clazz,
+                                                        url) != SHIMMY_OPEN_URL_FAILED;
     };
-    const int status = dfs::android::launch(app->root, phone_of(app),
-                                            [app] { return android_boot(app->root); });
+    const int status =
+        dfs::android::launch(app->root, phone_of(app), [app] { return android_boot(app->root); });
     if (status != 0 && status != kStoppedExit)
         throw std::runtime_error("DutyFree2000 boot failed");
     std::lock_guard lock(app->mu);
@@ -217,8 +217,8 @@ void post_touch(const AInputEvent *event, dfs::sys::EventType type, size_t point
 
 // Hands a touch to the support screen while it is up. At any other time the touch is not read.
 bool forward_touch(const AInputEvent *event) {
-    const bool screen = (AInputEvent_getSource(event) & AINPUT_SOURCE_TOUCHSCREEN) ==
-                        AINPUT_SOURCE_TOUCHSCREEN;
+    const bool screen =
+        (AInputEvent_getSource(event) & AINPUT_SOURCE_TOUCHSCREEN) == AINPUT_SOURCE_TOUCHSCREEN;
     if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_MOTION || !screen ||
         !dfs::sys::tap_box().is_open())
         return false;
@@ -447,6 +447,9 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity *activity, void *, size
     }
     app->activity = activity;
     activity->instance = app;
+    dfs::sys::android_orientation_host([vm = activity->vm, object = activity->clazz](int request) {
+        return shimmy_android_set_orientation(vm, object, request);
+    });
     activity->callbacks->onNativeWindowCreated = on_window_created;
     activity->callbacks->onNativeWindowDestroyed = on_window_destroyed;
     activity->callbacks->onNativeWindowResized = on_window_changed;

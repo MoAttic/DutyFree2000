@@ -8,6 +8,9 @@ struct ANativeWindow;
 #include "sys_motech.h"
 extern "C" {
 #include <motech/frame_limit.h>
+extern "C" {
+#include <motech/orientation.h>
+}
 }
 #include <array>
 #include <cstdint>
@@ -89,6 +92,12 @@ inline constexpr size_t kPadAxisCount = 6;
  *  the game draws: 4 by 3, or with widescreen no narrower than 16 by 9 and no wider than 32 by 9.
  */
 Rect fit_output(Size output, bool widescreen);
+/** A size turned by quarter turns: an odd turn swaps width and height. */
+Size turned_size(Size size, uint32_t turns);
+/** Keeps the turn of the picture in force, which the window size and the pointer follow. */
+void set_screen_turns(uint32_t turns);
+/** The turn set_screen_turns keeps, zero at start. */
+uint32_t screen_turns();
 /** Tells how much wider than the original 4 by 3 the picture is shown, so the game can widen its
  *  horizontal view and the stretched frame keeps true shapes. One with Widescreen off. */
 float view_aspect_scale(Size output, bool widescreen);
@@ -160,6 +169,7 @@ struct Presentation {
     Backdrop backdrop = Backdrop::None;
     CloudPhase clouds_at{};            /**< Where the waves of the smoke stand. */
     const CloudPair *clouds = nullptr; /**< The layers of the disc, or null for made smoke. */
+    uint32_t turns = 0;                /**< Quarter turns clockwise of the picture on the glass. */
 };
 /** What a presenter reports back after each frame: the pad as the game reads it and the window. */
 struct NativeInput {
@@ -187,6 +197,10 @@ void android_resized();
 void android_refresh(uint32_t refresh_mhz);
 /** Stores the pad state the next presented frame reports to the game. */
 void android_input(NativeInput input);
+/** Stores how the activity is asked for an ActivityInfo screen orientation. */
+void android_orientation_host(std::function<bool(int)> request);
+/** Asks the activity for a screen orientation. False without an activity or when it refuses. */
+bool android_request_orientation(int request);
 /** Silences host audio while the activity is in the background. */
 void audio_suspend();
 /** Starts host audio again after audio_suspend. */

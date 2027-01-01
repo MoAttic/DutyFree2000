@@ -926,6 +926,14 @@ int main() {
         OptionsStore kept(std::make_shared<dfs::Engine>(root / "caps"), fake_audio());
         assert(kept.load().empty() && kept.effective().frame_limit == 2000);
         assert(kept.effective().sync == MOTECH_SYNC_VRR);
+        // Screen Orientation takes the words of MoTech, starts at 0 on a PC and is kept.
+        assert(kept.effective().orientation == MOTECH_ORIENTATION_0);
+        assert(!caps->exec("seta r_orientation 45") && !caps->exec("seta r_orientation 3"));
+        assert(caps->exec("seta r_orientation 270"));
+        assert(capped.effective().orientation == MOTECH_ORIENTATION_270);
+        OptionsStore turned(std::make_shared<dfs::Engine>(root / "caps"), fake_audio());
+        assert(turned.load().empty());
+        assert(turned.effective().orientation == MOTECH_ORIENTATION_270);
     }
     // The boot reads config.cfg into the engine before the window opens. The store made with the
     // window must still hand the saved display to the host.

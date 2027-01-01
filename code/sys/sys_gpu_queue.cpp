@@ -481,6 +481,7 @@ void show_call(const MoTechGpuApi &device, const ShowCall &call) {
     }
     show.source = gpu_rect(source);
     show.parity = uint32_t(display.parity & 1);
+    show.turns = placement.turns;
     Rect dest = fit_output(output, placement.widescreen);
     OverlayFrame moved;
     if (smoky) {
@@ -758,8 +759,8 @@ void PresenterThread::Impl::run(const Open &open) {
             taken = submitted;
         }
         // The lists of a frame were queued before the frame was handed over, so they run first.
-        // Later ones may clear what it shows, so they wait until it is on screen. A frame can also be
-        // handed over once the lock is open, so a round without one stops at the lists of now.
+        // Later ones may clear what it shows, so they wait until it is on screen. A frame can also
+        // be handed over once the lock is open, so a round without one stops at the lists of now.
         const uint64_t lists = fresh ? frame.lists : gpu_enqueued();
         guard.unlock();
         if (work) {

@@ -79,6 +79,8 @@ struct TsOptions : InputOptions {
     int ragdoll{}, corpse_fade{};
     /** Recentres the view while walking. */
     int auto_lookahead{};
+    /** A MoTechOrientation value. A PC starts at 0 degrees and Android at landscape. */
+    int orientation{};
     int skip_intro{}, base_version{}, language{}, mod_pack{}, memory_card_1{}, memory_card_2{},
         enhanced_menus{}, cheats{}, unlocks{};
     int diag_realtime{}, diag_headless{}, diag_telemetry_fields{}, diag_capture_every{},
