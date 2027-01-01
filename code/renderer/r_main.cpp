@@ -519,10 +519,9 @@ void take_support_taps(const Session &s, SupportScreen &screen, sys::Size design
     const sys::Size glass = sys::turned_size(known_output(), turns);
     while (sys::tap_box().take(event)) {
         MoTechOrientationPoint place{};
-        if (motech_orientation_point(turns,
-                                     {static_cast<float>(glass.w), static_cast<float>(glass.h)},
-                                     {static_cast<float>(event.x), static_cast<float>(event.y)},
-                                     &place) != MOTECH_OK) {
+        if (motech_orientation_point(
+                turns, {static_cast<float>(glass.w), static_cast<float>(glass.h)},
+                {static_cast<float>(event.x), static_cast<float>(event.y)}, &place) != MOTECH_OK) {
             throw std::logic_error("No such place on the turned picture");
         }
         const auto at = support_placed_point(placed, design, place.x, place.y);

@@ -552,9 +552,8 @@ static std::optional<MoTechPointerPoint> support_point(const sys::Event &event,
                                                        const MenuLayout &layout) {
     const sys::Rect area = menu_area(upright_window());
     const auto place = upright_place(static_cast<float>(event.x), static_cast<float>(event.y));
-    return layout.map(
-        {place.x - static_cast<float>(area.x), place.y - static_cast<float>(area.y)}, area.w,
-        area.h);
+    return layout.map({place.x - static_cast<float>(area.x), place.y - static_cast<float>(area.y)},
+                      area.w, area.h);
 }
 
 /** Hands a touch to the support screen, the one screen that takes it. */
