@@ -114,7 +114,7 @@ void package_files_carry_art_notices_and_schema() {
     for (const char *use : {"kNoticeBytes", "THIRD_PARTY.txt=", "portable/LICENSE"})
         CHECK(package.find(use) != std::string::npos);
     const auto manifest = nlohmann::json::parse(committed("packaging/install-manifest.json"));
-    CHECK(manifest.at("pack_schema_version") == 4 && manifest.at("user_bucket") == "user");
+    CHECK(manifest.at("pack_schema_version") == 5 && manifest.at("user_bucket") == "user");
 }
 
 void versions_registry_lists_the_three_editions() {

@@ -20,7 +20,7 @@ namespace fs = std::filesystem;
 constexpr size_t kMaxAlbedoBytes = 256ull * 1024ull * 1024ull;
 /** The folder of the stage that takes the light scenes and albedo files. */
 constexpr const char *kLevelsFolder = "levels";
-/** The packs of the disc that hold the levels and most textures. Both are read from open files. */
+/** The packs of the disc that hold the levels and their textures. */
 constexpr const char *kLevelPack = "BG.PAK", *kTexturePack = "MISC.PAK";
 
 /** The number after a prefix of a name, when the name starts so. */
@@ -66,20 +66,10 @@ std::optional<uint32_t> texture_of(const std::string &entry) {
     return number;
 }
 
-/** An entry of a pack of the index. */
-struct Place {
-    size_t pack;
-    size_t entry;
-};
-
-/** Where the levels and the numbered textures are. An open texture wins, since the game looks into
- *  its pack first, and then the first other pack that holds one. */
+/** The open files of the levels and of the numbered textures. */
 struct Index {
     fs::path root;
-    std::vector<PackFile> packs;
-    std::map<uint32_t, Listed> levels;
-    std::map<uint32_t, Listed> open_textures;
-    std::map<uint32_t, Place> textures;
+    std::map<uint32_t, Listed> levels, textures;
 };
 
 /** The files that the list of the open files names for a pack, by the numbers in their disc names.
@@ -102,41 +92,13 @@ std::map<uint32_t, Listed> numbered_files(const fs::path &root, const char *pack
     return files;
 }
 
-/** Opens a pack and notes its textures. Other files are not packs. */
-void index_pack(const fs::path &path, Index &index, ExportReport &report) {
-    std::optional<PackFile> pack;
-    try {
-        pack = open_pack(path);
-    } catch (const std::ios_base::failure &) {
-        throw;
-    } catch (const std::runtime_error &e) {
-        report.refused.push_back(path.filename().string() + ": " + e.what());
-        return;
-    }
-    if (!pack) {
-        return;
-    }
-    const size_t at = index.packs.size();
-    for (size_t i = 0; i < pack->entries.size(); ++i) {
-        if (const auto texture = texture_of(pack->entries[i].name)) {
-            index.textures.try_emplace(*texture, Place{at, i});
-        }
-    }
-    index.packs.push_back(std::move(*pack));
-}
-
-/** The disc form of a texture. Throws std::runtime_error when no pack has it. */
+/** The disc form of a texture. Throws std::runtime_error when its pack does not have it. */
 std::vector<uint8_t> load_texture(const Index &index, uint32_t material) {
-    const auto open = index.open_textures.find(material);
-    if (open != index.open_textures.end()) {
-        return disc_form(open->second, files_under(index.root));
+    const auto texture = index.textures.find(material);
+    if (texture == index.textures.end()) {
+        throw std::runtime_error("it is not in " + std::string(kTexturePack));
     }
-    const auto place = index.textures.find(material);
-    if (place == index.textures.end()) {
-        throw std::runtime_error("it is in no pack");
-    }
-    const PackFile &pack = index.packs[place->second.pack];
-    return load_entry(pack, pack.entries[place->second.entry]);
+    return disc_form(texture->second, files_under(index.root));
 }
 
 /** The decoded texture of one material. Its refusal names the texture. */
@@ -238,15 +200,9 @@ ExportReport export_lighting(const fs::path &root) {
     ExportReport report;
     host::make_dirs(root / kLevelsFolder);
     remove_lighting(root);
-    Index index{root, {}, {}, {}, {}};
-    for (const fs::path &pack : packs_of(root)) {
-        // An older release left its copy of an open pack, which nothing reads any more.
-        if (!is_open_pack(name_on_disc(pack))) {
-            index_pack(pack, index, report);
-        }
-    }
+    Index index{root, {}, {}};
     index.levels = numbered_files(root, kLevelPack, level_of, report);
-    index.open_textures = numbered_files(root, kTexturePack, texture_of, report);
+    index.textures = numbered_files(root, kTexturePack, texture_of, report);
     for (const auto &[number, level] : index.levels) {
         try {
             export_level(index, number, level);

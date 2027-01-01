@@ -5,11 +5,13 @@
 #include "pack_file.h"
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <ios>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -47,56 +49,35 @@ void guarded(OpenReport &report, const std::string &name, const std::function<vo
     }
 }
 
-/** A file of the disc with its kind, its open path and its bytes. */
+/** A file of a pack with its kind, its open path and its bytes, of which it may have none. */
 struct Found {
-    const p4ck::Entry &entry;
+    const std::string &pack;
+    const std::string &name;
     const OpenPlace &place;
     std::vector<uint8_t> bytes;
-    bool sole; /**< The edition keeps no other copy of it. */
 };
 
 /** Walks every pack in the order of the game. */
 struct Walk {
     OpenReport &report;
-    /** Gets a file the first time its name is seen. */
+    /** Gets every file that has an open form or no byte. */
     std::function<void(const Found &)> each;
-    /** Gets the pack, the disc name and the open path of every file whose open form is there. The
-     *  path of a file without a byte is empty. */
-    std::function<void(const std::string &, const std::string &, const std::string &)> listed;
-    /** The open paths seen, and whether the file was taken. */
-    std::map<std::string, bool> done{};
-    /** The files listed so far, and the open packs of which a file is not. */
-    size_t listings = 0;
-    std::vector<std::string> torn{};
     /** The packs that are passed over, since their open files stay as they are. */
     std::map<std::string, std::vector<Listed>> kept{};
-
-    /** Lists a file of a pack. */
-    void list(const std::string &name, const p4ck::Entry &entry, const std::string &path) {
-        listed(name, entry.name, path);
-        ++listings;
-    }
+    /** The files taken so far, and the open packs of which a file is not. */
+    size_t taken = 0;
+    std::vector<std::string> torn{};
 
     /** Takes one file of a pack. */
     void take(const std::string &name, const PackFile &pack, const p4ck::Entry &entry) {
         const OpenPlace place = open_place(entry.name);
-        if (entry.unpacked == 0) {
-            list(name, entry, {});
-            return;
-        }
-        if (place.kind == nullptr) {
+        const bool bare = entry.unpacked == 0;
+        if (place.kind == nullptr && !bare) {
             report.closed.push_back(entry.name);
             return;
         }
-        const auto [at, fresh] = done.try_emplace(place.path, false);
-        if (fresh) {
-            each({entry, place, load_entry(pack, entry), is_open_pack(name)});
-            at->second = true;
-            ++report.converted;
-        }
-        if (at->second) {
-            list(name, entry, place.path);
-        }
+        each({name, entry.name, place, bare ? std::vector<uint8_t>() : load_entry(pack, entry)});
+        ++taken;
     }
     /** Takes the files of one pack. A file that is no pack is passed over. */
     void take_pack(const fs::path &path) {
@@ -110,11 +91,11 @@ struct Walk {
             if (!pack) {
                 return;
             }
-            const size_t before = listings;
+            const size_t before = taken;
             for (const p4ck::Entry &entry : pack->entries) {
                 guarded(report, entry.name, [&] { take(name, *pack, entry); });
             }
-            whole = listings - before == pack->entries.size();
+            whole = taken - before == pack->entries.size();
         });
         if (!whole && is_open_pack(name)) {
             torn.push_back(name);
@@ -128,6 +109,86 @@ struct Walk {
     }
 };
 
+/** Writes the open files of an edition and gives each file of the disc its own. */
+class Writer {
+  public:
+    /** kept names the packs whose open files stay as they are. */
+    Writer(fs::path root, const std::map<std::string, std::vector<Listed>> &kept)
+        : root_(std::move(root)), keeps_edits_(!kept.empty()) {
+        for (const auto &[pack, files] : kept) {
+            for (const Listed &file : files) {
+                kept_.insert(file.file);
+            }
+        }
+    }
+
+    /** Gives a file its open file, and writes that one unless it is there. */
+    Listed put(const Found &found) {
+        const OpenKind &kind = *found.place.kind;
+        OpenFile open = kind.open(found.bytes);
+        if (is_open_pack(found.pack) && kind.close(open.bytes, open.note) != found.bytes) {
+            throw std::runtime_error("the open form loses a part of the file");
+        }
+        const Sum sum{found.bytes.size(), p4ck::crc32(found.bytes)};
+        uint32_t number = 1;
+        std::string path = found.place.path;
+        while (!takes(path, found, open, sum)) {
+            path = found.place.path;
+            path.insert(path.size() - kind.suffix.size(), "." + std::to_string(++number));
+        }
+        return {found.name, std::move(path), std::move(open.note)};
+    }
+
+    /** The open files that the files given so far have. */
+    size_t count() const {
+        return written_.size();
+    }
+
+  private:
+    /** The size and the checksum of a file of the disc. */
+    using Sum = std::pair<size_t, uint32_t>;
+
+    /** Lets a file have an open path, unless another one with other bytes has it. */
+    bool takes(const std::string &path, const Found &found, const OpenFile &open, const Sum &sum) {
+        if (const auto other = written_.find(path); other != written_.end()) {
+            return other->second == sum;
+        }
+        if (kept_.contains(path)) {
+            return form_at(path, found, open.note) == found.bytes;
+        }
+        if (!keeps_edits_ || !usable(path, found, open.note)) {
+            host::make_dirs((root_ / path).parent_path());
+            write_file(root_ / path, open.bytes);
+        }
+        written_.emplace(path, sum);
+        return true;
+    }
+
+    /** The disc form of an open file that is there, or nothing when it gives none. */
+    std::optional<std::vector<uint8_t>> form_at(const std::string &path, const Found &found,
+                                                std::string_view note) const {
+        try {
+            return found.place.kind->close(files_under(root_)(path), note);
+        } catch (const std::ios_base::failure &) {
+            throw;
+        } catch (const std::runtime_error &) {
+            return std::nullopt;
+        }
+    }
+
+    /** Tells whether the game can use the open file that is there. In a pack that it keeps in
+     *  memory the file must not need more of it than the one of the disc. */
+    bool usable(const std::string &path, const Found &found, std::string_view note) const {
+        const auto form = form_at(path, found, note);
+        return form && (room_of(found.pack) == 0 || form->size() <= found.bytes.size());
+    }
+
+    fs::path root_;
+    bool keeps_edits_;
+    std::set<std::string> kept_;
+    std::map<std::string, Sum> written_;
+};
+
 /** A text as JSON writes it. */
 std::string quoted(const std::string &text) {
     return nlohmann::json(text).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
@@ -137,12 +198,11 @@ std::string quoted(const std::string &text) {
 class DiscList {
   public:
     /** Adds a file of a pack. */
-    void add(const std::string &pack, const std::string &disc, const std::string &file,
-             const std::string &note) {
+    void add(const std::string &pack, const Listed &file) {
         std::string &files = packs_[pack];
         files += files.empty() ? "\n" : ",\n";
-        files += R"(      {"disc": )" + quoted(disc) + R"(, "file": )" + quoted(file) +
-                 R"(, "note": )" + quoted(note) + "}";
+        files += R"(      {"disc": )" + quoted(file.disc) + R"(, "file": )" + quoted(file.file) +
+                 R"(, "note": )" + quoted(file.note) + "}";
     }
     /** The whole text. */
     std::string text() const {
@@ -219,31 +279,23 @@ OpenPlace open_place(std::string_view disc_name) {
 OpenReport export_open_files(const fs::path &root) {
     OpenReport report;
     DiscList list;
-    std::map<std::string, std::string> notes;
+    const auto kept = kept_packs(list_text(root));
+    Writer writer(root, kept);
     Walk walk{report,
               [&](const Found &found) {
-                  OpenFile open = found.place.kind->open(found.bytes);
-                  if (found.sole && found.place.kind->close(open.bytes, open.note) != found.bytes) {
-                      throw std::runtime_error("the open form loses a part of the file");
-                  }
-                  host::make_dirs((root / found.place.path).parent_path());
-                  write_file(root / found.place.path, open.bytes);
-                  notes[found.place.path] = std::move(open.note);
+                  list.add(found.pack, found.bytes.empty() ? Listed{found.name, {}, "empty"}
+                                                           : writer.put(found));
               },
-              [&](const std::string &pack, const std::string &disc, const std::string &file) {
-                  list.add(pack, disc, file, file.empty() ? "empty" : notes.at(file));
-              }};
-    walk.kept = kept_packs(list_text(root));
+              kept};
     walk.take_all(root);
     if (!walk.torn.empty()) {
         throw std::runtime_error("Cannot convert every file of " + walk.torn.front() +
                                  (report.refused.empty() ? "" : ": " + report.refused.back()));
     }
-    for (const auto &[pack, files] : walk.kept) {
+    report.converted = static_cast<uint32_t>(writer.count());
+    for (const auto &[pack, files] : kept) {
         for (const Listed &file : files) {
-            // A file that an open pack holds too has just been written anew.
-            const auto fresh = notes.find(file.file);
-            list.add(pack, file.disc, file.file, fresh == notes.end() ? file.note : fresh->second);
+            list.add(pack, file);
         }
     }
     const std::string text = list.text();
@@ -254,14 +306,16 @@ OpenReport export_open_files(const fs::path &root) {
 
 OpenReport check_open_files(const fs::path &root, const fs::path &disc) {
     OpenReport report;
-    Walk walk{report,
-              [&](const Found &found) {
+    Walk walk{report, [&](const Found &found) {
+                  if (found.bytes.empty()) {
+                      return;
+                  }
                   const OpenFile open = found.place.kind->open(found.bytes);
                   if (found.place.kind->close(open.bytes, open.note) != found.bytes) {
-                      report.differing.push_back(found.entry.name);
+                      report.differing.push_back(found.name);
                   }
-              },
-              [](const std::string &, const std::string &, const std::string &) {}};
+                  ++report.converted;
+              }};
     walk.take_all(disc);
     compare_open_packs(report, root, disc);
     return report;

@@ -60,13 +60,19 @@ struct Plan {
     uint32_t size = 0;              /**< The bytes of the whole pack. */
 };
 
+/** How the game reads a pack, which says where a file in it may start. */
+enum class Held {
+    OnDisc,  /**< Each file and the directory by their sectors. */
+    InMemory /**< Once as a whole, and then each file by its quadword. */
+};
+
 /**
- * Plans a pack that stores these files as they are. Each file and the directory start at a disc
- * sector, since the game reads both by sector. Throws std::runtime_error when a name is empty,
- * longer than 47 bytes or given twice, when the directory is above the 245760 bytes the game takes,
- * and when the pack passes 4 GiB.
+ * Plans a pack that stores these files as they are, at the places that the disc gives them. Two
+ * files may have one name, as on the disc, and the game finds the first. Throws std::runtime_error
+ * when a name is empty or longer than 47 bytes, when the directory is above the 245760 bytes the
+ * game takes, and when the pack passes 4 GiB.
  */
-Plan plan(std::span<const Planned> files);
+Plan plan(std::span<const Planned> files, Held held);
 
 /** The CRC-32 of gzip. */
 uint32_t crc32(std::span<const uint8_t> bytes);

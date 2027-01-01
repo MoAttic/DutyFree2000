@@ -158,9 +158,9 @@ void older_open_files_are_converted_once() {
     fake::put_edition(edition, "SLES_500.78");
     fake_disk().put(edition / "defs/disc.json",
                     R"({"MISC.PAK": [{"disc": "a.qpm", "file": "textures/misc/a.png"}]})");
-    fake_disk().put(edition / "PAK/asset-BG.PAK", "levels");
-    fake_disk().put(edition / "PAK/asset-MISC.PAK", "textures");
-    fake_disk().put(edition / "PAK/asset-OB.PAK", "models");
+    for (const char *pack : {"ANIM", "BG", "FRONTEND", "MISC", "OB"}) {
+        fake_disk().put(edition / ("PAK/asset-" + std::string(pack) + ".PAK"), "pack");
+    }
     char program[] = "timesplitters";
     // Without its copy of the sounds it has to be read from a disc again.
     CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 1);
@@ -182,15 +182,18 @@ void older_open_files_are_converted_once() {
 /** An edition of an earlier release has some packs as open files alone. */
 void an_edition_with_open_packs_is_converted_without_a_disc() {
     const fs::path edition = "/data/packs/eu";
-    // The packs that each release kept its copy of. The one without an open form is no part of it.
+    // The packs that each release kept its copy of.
     const std::vector<std::pair<int, std::vector<std::string>>> releases{
-        {2, {"BG.PAK", "MISC.PAK", "OB.PAK"}}, {3, {"MISC.PAK"}}};
+        {2, {"BG.PAK", "MISC.PAK", "OB.PAK", "ANIM.PAK", "FRONTEND.PAK"}},
+        {3, {"MISC.PAK", "ANIM.PAK", "FRONTEND.PAK"}},
+        {4, {"ANIM.PAK", "FRONTEND.PAK"}}};
     for (const auto &[schema, copies] : releases) {
         fake::reset();
         fake::put_edition(edition, "SLES_500.78");
         fake_disk().put(edition / "defs/disc.json",
                         R"({"schema": )" + std::to_string(schema) +
                             R"(, "packs": {"MISC.PAK": [], "BG.PAK": [], "OB.PAK": [],
+                            "ANIM.PAK": [], "FRONTEND.PAK": [],
                             "SFX.PAK": [{"disc": "a.vag", "file": "", "note": "empty"}]}})");
         char program[] = "timesplitters";
         int boots = 40;

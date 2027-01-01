@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "open_pack.h"
 #include "open_export.h"
-#include "p4ck.h"
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
@@ -76,6 +75,17 @@ std::vector<uint8_t> disc_form(const Listed &listed, const OpenFileReader &read)
     }
 }
 
+p4ck::Plan plan_pack(std::string_view name, std::span<const p4ck::Planned> files) {
+    const uint32_t room = room_of(name);
+    p4ck::Plan plan = p4ck::plan(files, room == 0 ? p4ck::Held::OnDisc : p4ck::Held::InMemory);
+    if (room != 0 && plan.size > room) {
+        throw std::runtime_error("The files of " + std::string(name) + " take " +
+                                 std::to_string(plan.size) + " bytes and the game has room for " +
+                                 std::to_string(room) + ". Make an edited file smaller");
+    }
+    return plan;
+}
+
 std::vector<uint8_t> build_open_pack(std::string_view list, std::string_view name,
                                      const OpenFileReader &read) {
     const std::vector<Listed> files = listed_files(list, name);
@@ -85,7 +95,7 @@ std::vector<uint8_t> build_open_pack(std::string_view list, std::string_view nam
         forms.push_back(disc_form(file, read));
         planned.push_back({file.disc, static_cast<uint32_t>(forms.back().size())});
     }
-    const p4ck::Plan plan = p4ck::plan(planned);
+    const p4ck::Plan plan = plan_pack(name, planned);
     std::vector<uint8_t> out(plan.size);
     std::ranges::copy(plan.header, out.begin());
     std::ranges::copy(plan.directory, out.begin() + plan.directory_at);

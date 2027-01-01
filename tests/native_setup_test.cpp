@@ -58,7 +58,7 @@ void put_u32(std::vector<uint8_t> &b, size_t off, uint32_t v) {
 /** A pack with one file. */
 std::vector<uint8_t> pack_with(const std::string &name, const std::vector<uint8_t> &file) {
     const std::vector<df::p4ck::Planned> planned{{name, static_cast<uint32_t>(file.size())}};
-    const auto plan = df::p4ck::plan(planned);
+    const auto plan = df::p4ck::plan(planned, df::p4ck::Held::OnDisc);
     std::vector<uint8_t> out(plan.size);
     std::copy(plan.header.begin(), plan.header.end(), out.begin());
     std::copy(plan.directory.begin(), plan.directory.end(), out.begin() + plan.directory_at);
@@ -240,27 +240,27 @@ std::vector<uint8_t> sound_file() {
 }
 
 void the_open_packs_of_the_disc_stay_as_open_files_alone() {
-    // The first pack of this disc is one that the game still reads itself.
     const auto extract = [](const DiscPacks &packs) {
         fake_disk().clear();
         fake_disk().put("/media/game.iso",
-                        text_of(make_disc_image("SLES_500.78", "eu", 0, "ANIM.PAK", packs)));
+                        text_of(make_disc_image("SLES_500.78", "eu", 0, "MISC.PAK", packs)));
         fake_disk().make_folder("/stage");
         return refusal([] { installer::extract("/media/game.iso", "/stage", {}, "eu"); });
     };
-    const DiscPacks packs{{"BG.PAK", pack_with("bg/level3/level3.raw", dfs::test::level_file())},
-                          {"MISC.PAK", pack_with("pad/data/level3.raw", dfs::test::pad_file())},
+    const DiscPacks packs{{"ANIM.PAK", pack_with("anim/a.raw", dfs::test::animation_file())},
+                          {"BG.PAK", pack_with("bg/level3/level3.raw", dfs::test::level_file())},
+                          {"FRONTEND.PAK", pack_with("front/a.raw", dfs::test::object_file())},
                           {"OB.PAK", pack_with("ob/box/box.raw", dfs::test::object_file())},
                           {"SFX.PAK", pack_with("sfx/a.vag", sound_file())}};
     CHECK(extract(packs).empty());
     for (const char *file :
          {"defs/disc.json", "levels/level3/level3.glb", "models/box/box.glb", "audio/sfx/a.wav",
-          "defs/pads/data/level3.json", "PAK/asset-ANIM.PAK", "disc.bin"}) {
+          "models/anim/a.glb", "models/front/a.glb", "disc.bin"}) {
         CHECK(fake_disk().has(fs::path("/stage") / file));
     }
     CHECK(fake_disk().has("/media/game.iso"));
-    for (const auto &[name, bytes] : packs) {
-        CHECK(!fake_disk().has("/stage/PAK/asset-" + name));
+    for (const auto &pack : df::level::kOpenPacks) {
+        CHECK(!fake_disk().has("/stage/PAK/asset-" + std::string(pack.name)));
     }
     // The image of the edition still gives the packs, to which the check of a disc holds them.
     fake_disk().make_folder("/raw");

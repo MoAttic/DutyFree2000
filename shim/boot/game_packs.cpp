@@ -30,7 +30,7 @@ constexpr const char *kGameTitle = "TimeSplitters";
 constexpr const char *kImage = "disc.bin";
 /** The keys of the list of open files that name the pack schema and the files of each disc pack. */
 constexpr const char *kSchemaKey = "schema", *kPacksKey = "packs";
-/** The folder of the disc packs of an edition and what comes before their names. */
+/** The folder of the disc packs that an earlier release kept and what comes before their names. */
 constexpr const char *kPakPrefix = "PAK/asset-";
 /** The key of the list of open files that names the file of an entry. */
 constexpr const char *kFileKey = "file";
@@ -132,9 +132,6 @@ Files expected_files(const fs::path &folder, const installer::Version &version) 
         return files;
     }
     for (const auto &[pack, entries] : list.items()) {
-        if (!df::level::is_open_pack(pack)) {
-            add(kPakPrefix + pack);
-        }
         for (const auto &entry : entries) {
             // A file of the disc without a byte has no open file.
             if (const auto file = entry[kFileKey].template get<std::string>(); !file.empty()) {

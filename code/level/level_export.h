@@ -3,7 +3,7 @@
 // levels/levelN.light_scene.bin and .json, and the textures of its surfaces as
 // levels/levelN.albedo.bin (level_texture.h), with the light painted on its vertices as
 // levels/levelN.painted_light.bin (level_light.h). They are built on the player's machine from the
-// player's disc and are never part of a release or a repository.
+// open files and are never part of a release or a repository.
 #pragma once
 #include <cstdint>
 #include <filesystem>
@@ -12,18 +12,18 @@
 
 namespace df::level {
 
-/** The levels that were written and why each other pack or level was refused. */
+/** The levels that were written and why each other level, or a whole pack, was refused. */
 struct ExportReport {
     uint32_t levels = 0;
     std::vector<std::string> refused;
 };
 
 /**
- * Builds the light scenes and albedo files of the packs under root/PAK. First it removes every
- * lighting file of an earlier export, with the bakes made from it. A level that does not decode, or
- * names a texture that no pack holds or that does not decode, gets no file and is named in the
- * report. A failed read, write or removal throws std::ios_base::failure, and the folder then does
- * not count as current.
+ * Builds the light scenes and albedo files from the open levels and textures under root. First it
+ * removes every lighting file of an earlier export, with the bakes made from it. A level that does
+ * not decode, or names a texture that is not there or that does not decode, gets no file and is
+ * named in the report. A failed read, write or removal throws std::ios_base::failure, and the
+ * folder then does not count as current.
  */
 ExportReport export_lighting(const std::filesystem::path &root);
 

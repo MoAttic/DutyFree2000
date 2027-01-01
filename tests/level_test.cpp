@@ -614,7 +614,7 @@ void put_level_list(const std::vector<uint32_t> &numbers) {
     auto &disk = df::host::fake_disk();
     disk.put("/stage/" + place.path, {open.bytes.begin(), open.bytes.end()});
     disk.put("/stage/defs/disc.json",
-             R"({"schema": 4, "packs": {"BG.PAK": [)" + files +
+             R"({"schema": 5, "packs": {"BG.PAK": [)" + files +
                  R"(], "MISC.PAK": [{"disc": "Textures/0070.qpm", "file": ")" + place.path +
                  R"(", "note": ")" + open.note + R"("}]}})");
 }
@@ -629,19 +629,11 @@ void the_levels_of_the_open_files_are_written() {
     put_level(5, level_file({plain_room()}));
     disk.put("/stage/levels/level6/level6.glb", "no glb file");
     put_level(8, level_file({other}));
-    // An older release left its copy of the pack, which nothing reads any more.
+    // An older release left its copies of the packs, which nothing reads any more.
     disk.put("/stage/PAK/asset-BG.PAK",
              pack({{"bg/level9/level9.raw", level_file({plain_room()})}}));
-    // A level finds its textures in any pack, and an open one wins over that of another pack.
-    const Bytes picture = indexed_texture(128);
-    Bytes damaged = gzip(picture);
-    damaged.back() ^= 1;
-    const auto size = static_cast<uint32_t>(picture.size());
+    disk.put("/stage/PAK/asset-FRONTEND.PAK", pack({{"textures/0071.qpm", indexed_texture(128)}}));
     disk.put("/stage/PAK/asset-MISC.PAK", "not a pack at all");
-    disk.put("/stage/PAK/asset-TEX.PAK", pack({{"textures/x.qpm", {1}},
-                                               {"textures/0070.qpm", damaged, size},
-                                               {"textures/0071.qpm", damaged, size}}));
-    disk.put("/stage/PAK/asset-TORN.PAK", pack({{"a", {1}}}) + "x");
     // What an earlier export and a bake left is gone afterwards. The open files of a level stay.
     const std::vector<std::string> stale{"level1.light_bake.bin", "level1.older.bin",
                                          "level6.light_scene.json", "level40.albedo.bin"};
@@ -657,11 +649,10 @@ void the_levels_of_the_open_files_are_written() {
         assert(!disk.has("/stage/levels/" + name));
     }
     assert(disk.has("/stage/levels/level1/level1.glb") && disk.has("/stage/levels/level.json"));
-    assert(report.levels == 2 && report.refused.size() == 4);
-    assert(report.refused[0] == "asset-TORN.PAK: Invalid P4CK directory");
-    assert(report.refused[1].starts_with("level 6: levels/level6/level6.glb: "));
-    assert(report.refused[2] == "level 7: The pack has no levels/level7/level7.glb");
-    assert(report.refused[3] == "level 8: texture 71: Invalid compressed P4CK entry");
+    assert(report.levels == 2 && report.refused.size() == 3);
+    assert(report.refused[0].starts_with("level 6: levels/level6/level6.glb: "));
+    assert(report.refused[1] == "level 7: The pack has no levels/level7/level7.glb");
+    assert(report.refused[2] == "level 8: texture 71: it is not in MISC.PAK");
     const std::string binary = disk.text("/stage/levels/level1.light_scene.bin");
     assert(!binary.empty() && binary == disk.text("/stage/levels/level5.light_scene.bin"));
     assert(disk.text("/stage/levels/level1.light_scene.json").starts_with("{"));
@@ -703,10 +694,6 @@ void the_levels_of_the_open_files_are_written() {
     assert(!disk.has("/stage/levels/level8.light_scene.bin"));
     assert(!disk.has("/stage/levels/level9.light_scene.bin"));
 
-    disk.files.erase("/stage/PAK/asset-TEX.PAK");
-    put_level_list({8});
-    assert(df::level::export_lighting("/stage").refused.back() ==
-           "level 8: texture 71: it is in no pack");
     disk.files.erase("/stage/defs/disc.json");
     assert(df::level::export_lighting("/stage").refused.back() ==
            "MISC.PAK: The pack has no defs/disc.json");
@@ -939,7 +926,20 @@ void the_cursors_of_the_packs_are_written() {
     disk.clear();
     const auto model = dfs::test::model_file(
         {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}}, {{5, 5, 5}, {6, 5, 5}, {5, 6, 5}}});
-    disk.put("/stage/PAK/asset-MISC.PAK", pack({{"textures/0781.qpm", indexed_texture(128)},
+    // A pack may hold a file compressed. A damaged one stops the setup.
+    const Bytes picture = indexed_texture(128);
+    const auto size = static_cast<uint32_t>(picture.size());
+    Bytes damaged = gzip(picture);
+    damaged.back() ^= 1;
+    disk.put("/stage/PAK/asset-MISC.PAK", pack({{"textures/0781.qpm", damaged, size}}));
+    std::string why;
+    try {
+        (void)df::level::export_open_files("/stage");
+    } catch (const std::runtime_error &e) {
+        why = e.what();
+    }
+    assert(why.ends_with("textures/0781.qpm: Invalid compressed P4CK entry"));
+    disk.put("/stage/PAK/asset-MISC.PAK", pack({{"textures/0781.qpm", gzip(picture), size},
                                                 {"textures/0708.qpm", indexed_texture(128)},
                                                 {"textures/0709.qpm", indexed_texture(128)}}));
     auto refused = df::level::export_cursors("/stage");

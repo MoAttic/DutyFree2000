@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -67,8 +66,8 @@ uint32_t word(const uint8_t *bytes) {
     return value;
 }
 
-/** The bytes of a disc sector, and the largest directory the game takes. */
-constexpr uint64_t kSectorBytes = 2048;
+/** The bytes of a disc sector and of a quadword, and the most files the game takes. */
+constexpr uint64_t kSectorBytes = 2048, kQuadBytes = 16;
 constexpr size_t kMostPlanned = 0x3c000 / kEntryBytes;
 
 /** Writes a little endian word at a position of the bytes. */
@@ -78,9 +77,9 @@ void put_word(std::vector<uint8_t> &bytes, size_t at, uint32_t value) {
     }
 }
 
-/** The first sector start at or after a position. Throws when a pack cannot reach it. */
-uint32_t sector_after(uint64_t at) {
-    const uint64_t start = (at + kSectorBytes - 1) / kSectorBytes * kSectorBytes;
+/** The first multiple of a step at or after a position. Throws when a pack cannot reach it. */
+uint32_t start_after(uint64_t at, uint64_t step) {
+    const uint64_t start = (at + step - 1) / step * step;
     if (!std::in_range<uint32_t>(start)) {
         throw std::runtime_error("The new pack is too large");
     }
@@ -179,18 +178,17 @@ std::vector<Entry> directory(const Reader &read, size_t size) {
     return entries;
 }
 
-Plan plan(std::span<const Planned> files) {
+Plan plan(std::span<const Planned> files, Held held) {
+    const uint64_t step = held == Held::OnDisc ? kSectorBytes : kQuadBytes;
     if (files.size() > kMostPlanned) {
         throw std::runtime_error("The new pack holds too many files");
     }
     Plan out;
     out.directory.resize(files.size() * kEntryBytes);
-    std::set<std::string_view> names;
-    uint32_t at = sector_after(kHeaderBytes);
+    uint32_t at = start_after(kHeaderBytes, step);
     for (size_t i = 0; i < files.size(); ++i) {
         const Planned &file = files[i];
-        const bool named = !file.name.empty() && file.name.size() < kNameBytes;
-        if (!named || !names.insert(file.name).second) {
+        if (file.name.empty() || file.name.size() >= kNameBytes) {
             throw std::runtime_error("The new pack cannot hold the name " + file.name);
         }
         const size_t record = i * kEntryBytes;
@@ -198,11 +196,11 @@ Plan plan(std::span<const Planned> files) {
         put_word(out.directory, record + kEntryOffset, at);
         put_word(out.directory, record + kEntryUnpacked, file.size);
         out.offsets.push_back(at);
-        at = sector_after(uint64_t{at} + file.size);
+        at = start_after(uint64_t{at} + file.size, step);
     }
     out.directory_at = at;
     // The end of the pack is checked by the same rule as the start of a file.
-    (void)sector_after(uint64_t{at} + out.directory.size());
+    (void)start_after(uint64_t{at} + out.directory.size(), step);
     out.size = at + static_cast<uint32_t>(out.directory.size());
     out.header.assign(kMagic.begin(), kMagic.end());
     out.header.resize(kHeaderBytes);

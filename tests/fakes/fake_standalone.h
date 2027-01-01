@@ -89,7 +89,7 @@ inline void put_list(const std::filesystem::path &folder) {
         folder / df::level::kDiscListFile,
         R"({"schema": )" + std::to_string(DF_PACK_SCHEMA_VERSION) +
             R"(, "packs": {"MISC.PAK": [{"disc": "a.qpm", "file": "textures/misc/a.png", )"
-            R"("note": ""}], "BG.PAK": [], "OB.PAK": [], )"
+            R"("note": ""}], "ANIM.PAK": [], "BG.PAK": [], "FRONTEND.PAK": [], "OB.PAK": [], )"
             R"("SFX.PAK": [{"disc": "a.vag", "file": "", "note": "empty"}]}})");
 }
 

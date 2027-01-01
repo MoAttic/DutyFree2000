@@ -48,7 +48,8 @@ This needs your own disc and a window, so no test runs it.
 These need your own disc, so no test runs them. The unit tests use made up files.
 
 - `df_tool open-check <disc> <empty folder>` refuses no file under `ob/`, `front/`, `anim/` or `bg/`, and names none of them as different.
-- The same check names no difference in `BG.PAK`, `MISC.PAK`, `OB.PAK` and `SFX.PAK`, which the game gets from the open files, and no file of them without an open form.
+- The same check names no difference in the six packs, which the game gets from the open files, and no file of them without an open form.
+- The main menu shows its models and plays its animations, and a match starts from it. An edited `models/front` or `models/anim` file shows in the game.
 - A pad of `defs/pads/data/level1.json` with another position is where the computer players walk. An edited picture of `textures/misc` shows in the menus.
 - `models/chrs/chr01.glb` opens in an editor and stands upright. Its materials carry the numbers of its textures.
 - `levels/level1/level1.glb` opens with one node for each room, which holds its parts, floors, walls and glass panes.

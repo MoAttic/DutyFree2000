@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The packs of the disc that the game gets from the open files of an edition and of a mod, from
-// made up sounds, models and levels on a fake disk.
+// made up sounds, models, levels and animations on a fake disk.
 #include "boot/game_open_packs.h"
 #include "dfs_check.h"
 #include "fakes/fake_disk.h"
@@ -48,11 +48,18 @@ Bytes model_of(uint32_t word) {
     return model;
 }
 
-/** An edition with two sounds, two models and a level, and a mod that has one of the sounds. */
+/** An animation whose tag of a foot has this value. */
+Bytes moves_of(uint32_t tag) {
+    Bytes moves = dfs::test::animation_file();
+    dfs::test::put(moves, 12, tag);
+    return moves;
+}
+
+/** An edition with files of each pack, and a mod that has one of the sounds. */
 void put_edition() {
     fake_disk().clear();
     dfs::test::put_pack(kFolder, "eu", "digest");
-    fake_disk().put(kFolder / "defs/disc.json", R"({"schema": 4, "packs": {"SFX.PAK": [
+    fake_disk().put(kFolder / "defs/disc.json", R"({"schema": 5, "packs": {"SFX.PAK": [
         {"disc": "sfx/a.vag", "file": "audio/sfx/a.wav", "note": ""},
         {"disc": "sfx/b.vag", "file": "audio/sfx/b.wav", "note": ""}], "OB.PAK": [
         {"disc": "ob/a/a.raw", "file": "models/a/a.glb", "note": "model"},
@@ -61,7 +68,19 @@ void put_edition() {
         "MISC.PAK": [
         {"disc": "pad/data/level3.raw", "file": "defs/pads/data/level3.json", "note": ""},
         {"disc": "pad/data/level4.raw", "file": "defs/pads/data/level4.json", "note": ""},
-        {"disc": "mcard/a.ico", "file": "defs/icons/a.json", "note": ""}]}})");
+        {"disc": "mcard/a.ico", "file": "defs/icons/a.json", "note": ""}], "ANIM.PAK": [
+        {"disc": "anim/data/run.raw", "file": "models/anim/data/run.glb", "note": "4096"},
+        {"disc": "anim/data/walk.raw", "file": "models/anim/data/walk.glb", "note": "4096"}],
+        "FRONTEND.PAK": [
+        {"disc": "front/a.raw", "file": "models/front/a.glb", "note": "model"},
+        {"disc": "anim/data/menu.raw", "file": "models/anim/data/menu.glb", "note": "4096"},
+        {"disc": "sfx/b.vag", "file": "audio/sfx/b.2.wav", "note": ""}]}})");
+    for (const char *name : {"run", "walk", "menu"}) {
+        fake_disk().put(kFolder / "models/anim/data" / (std::string(name) + ".glb"),
+                        open_of("anim/a.raw", moves_of(1)));
+    }
+    fake_disk().put(kFolder / "models/front/a.glb", open_of("front/a.raw", model_of(6)));
+    fake_disk().put(kFolder / "audio/sfx/b.2.wav", wav_of(700));
     fake_disk().put(kFolder / "defs/pads/data/level3.json",
                     open_of("pad/data/level3.raw", dfs::test::pad_file(1)));
     fake_disk().put(kFolder / "defs/pads/data/level4.json",
@@ -104,7 +123,7 @@ void the_sounds_come_from_the_open_files() {
     const auto pack = build(kPack);
     CHECK(pack && file_of(*pack, "sfx/a.vag") == df::level::write_vag(sound_of(100)));
     CHECK(pack && file_of(*pack, "sfx/b.vag") == df::level::write_vag(sound_of(200)));
-    for (const char *other : {"PAK/ANIM.PAK", "SFX.PAK", "MUSIC/1027.MSC", "PAK/"}) {
+    for (const char *other : {"PAK/TEXT.PAK", "SFX.PAK", "MUSIC/1027.MSC", "PAK/"}) {
         CHECK(!build(other));
     }
 }
@@ -158,6 +177,25 @@ void the_records_come_from_the_open_files_of_every_layer() {
     CHECK(pack && file_of(*pack, "pad/data/level4.raw") == dfs::test::pad_file(4));
 }
 
+void the_animations_and_the_menu_come_from_the_open_files_of_every_layer() {
+    put_edition();
+    const auto own = dfs::open_pack_build(kFolder, {})("PAK/FRONTEND.PAK");
+    CHECK(own && file_of(*own, "front/a.raw") == model_of(6));
+    CHECK(own && file_of(*own, "anim/data/menu.raw") == moves_of(1));
+    CHECK(own && file_of(*own, "sfx/b.vag") == df::level::write_vag(sound_of(700)));
+    for (const char *name : {"run.glb", "walk.glb"}) {
+        fake_disk().put(kFolder / "expansions/more/models/anim/data" / name,
+                        open_of("anim/a.raw", moves_of(2)));
+    }
+    fake_disk().put(kMods / "loud/models/anim/data/walk.glb", open_of("anim/a.raw", moves_of(3)));
+    fake_disk().put(kMods / "loud/models/front/a.glb", open_of("front/a.raw", model_of(8)));
+    const CdBuild build = dfs::open_pack_build(kFolder, dfs::ModPack::load(kMods, "loud"));
+    const auto moves = build("PAK/ANIM.PAK"), front = build("PAK/FRONTEND.PAK");
+    CHECK(moves && file_of(*moves, "anim/data/run.raw") == moves_of(2));
+    CHECK(moves && file_of(*moves, "anim/data/walk.raw") == moves_of(3));
+    CHECK(front && file_of(*front, "front/a.raw") == model_of(8));
+}
+
 void a_broken_or_missing_file_is_named() {
     put_edition();
     fake_disk().put(kMods / "loud/audio/sfx/b.wav", "no sound");
@@ -184,6 +222,7 @@ int main() {
     the_models_and_levels_come_from_the_open_files();
     a_model_and_a_level_of_an_expansion_and_a_mod_win();
     the_records_come_from_the_open_files_of_every_layer();
+    the_animations_and_the_menu_come_from_the_open_files_of_every_layer();
     a_broken_or_missing_file_is_named();
     a_program_without_a_pack_builds_nothing();
     return test_finish();
