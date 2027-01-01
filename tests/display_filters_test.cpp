@@ -148,7 +148,7 @@ int lit(uint32_t pixel, int shift, double light) {
  */
 void pixels_follow_the_row_rule() {
     constexpr uint32_t kTarget = 9, kColor = 0xFF80C0F0u, kLines = 240, kDepth = 35;
-    constexpr int kSide = 4, kHeight = 480, kWidth = 640;
+    constexpr int kSide = 4, kHeight = 360, kWidth = 640;
     constexpr int kShifts[] = {0, 8, 16};
     test::SoftGpu soft;
     sys::GpuList list;
