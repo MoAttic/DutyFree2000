@@ -175,6 +175,6 @@ release apt default-jdk-headless
 
 # Pinned sources. cmake/shimmy.cmake and cmake/motech_source.cmake fetch them, or DF_SHIMMY_DIR, DF_SDL3_DIR and
 # DF_MOTECH_DIR name local checkouts for an offline build.
-source dep Shimmy=https://github.com/MoAttic/Shimmy.git@530ae014adbfbc90e60a6d7e929d6ca55a9ea393
+source dep Shimmy=https://github.com/MoAttic/Shimmy.git@dafaaa2c299e3e564a8ae0d16f7d0c61582d214c
 source dep SDL3=https://github.com/libsdl-org/SDL.git@7f3ae3d57459e59943a4ecfefc8f6277ec6bf540
 source dep MoTech=https://github.com/MoAttic/MoTech.git@ac8f4daf948a4f1ac99d931396033f85192a420e
