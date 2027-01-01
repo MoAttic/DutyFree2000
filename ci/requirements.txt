@@ -178,6 +178,6 @@ release apt default-jdk-headless
 # and DF_VORBIS_DIR name them.
 source dep Shimmy=https://github.com/MoAttic/Shimmy.git@3b98054b37dc7d99173457fdcf1bb8214830d2f1
 source dep SDL3=https://github.com/libsdl-org/SDL.git@7f3ae3d57459e59943a4ecfefc8f6277ec6bf540
-source dep MoTech=https://github.com/MoAttic/MoTech.git@fe220b0e8fb1e04f4c8b9be66d6bbd7c35fd7f88
+source dep MoTech=https://github.com/MoAttic/MoTech.git@0376ec763f8026a3c5a18bf316b0a7e95c315378
 source dep ogg=https://github.com/xiph/ogg.git@be05b13e98b048f0b5a0f5fa8ce514d56db5f822
 source dep vorbis=https://github.com/xiph/vorbis.git@0657aee69dec8508a0011f47f3b69d7538e9d262
