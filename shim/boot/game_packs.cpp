@@ -75,21 +75,41 @@ bool lists_open_packs(const nlohmann::json &packs) {
     });
 }
 
-/** The open files of each disc pack. Discarded when their list is missing, not whole or of another
- *  pack schema. */
-nlohmann::json disc_list(const fs::path &folder) {
+/** The open files of each disc pack from a list of one pack schema. Discarded when the list is
+ *  missing, broken or of another schema. */
+nlohmann::json list_of(const fs::path &folder, int schema) {
     const auto list =
         nlohmann::json::parse(read_text(folder / df::level::kDiscListFile), nullptr, false);
     const bool keyed = list.is_object() && list.contains(kSchemaKey) && list.contains(kPacksKey);
-    const bool current = keyed && list[kSchemaKey] == DF_PACK_SCHEMA_VERSION;
     nlohmann::json none(nlohmann::json::value_t::discarded);
-    if (!current) {
+    if (!keyed || list[kSchemaKey] != schema) {
         return none;
     }
     const nlohmann::json &packs = list[kPacksKey];
-    const bool whole = packs.is_object() && std::all_of(packs.begin(), packs.end(), names_files) &&
-                       lists_open_packs(packs);
-    return whole ? packs : none;
+    const bool sound = packs.is_object() && std::all_of(packs.begin(), packs.end(), names_files);
+    return sound ? packs : none;
+}
+
+/** The open files of each disc pack. Discarded when their list is missing, not whole or of another
+ *  pack schema. */
+nlohmann::json disc_list(const fs::path &folder) {
+    auto packs = list_of(folder, DF_PACK_SCHEMA_VERSION);
+    if (!packs.is_discarded() && !lists_open_packs(packs)) {
+        return nlohmann::json(nlohmann::json::value_t::discarded);
+    }
+    return packs;
+}
+
+/** Tells whether an edition of an earlier release holds what the open packs are made from: the open
+ *  files that stay in use, and its own copy of every other pack. */
+bool holds_open_packs(const fs::path &folder) {
+    const auto kept = list_of(folder, df::level::kKeptSchema);
+    const auto &open = df::level::kOpenPacks;
+    return std::all_of(open.begin(), open.end(), [&](std::string_view pack) {
+        const std::string name(pack);
+        const bool stays = !df::level::is_opened_since(pack) && kept.contains(name);
+        return stays || df::host::is_file(folder / (kPakPrefix + name));
+    });
 }
 
 /** Every file an edition should hold. Its list of open files names most of them. */
@@ -177,7 +197,7 @@ const installer::Version *installed_in(const fs::path &folder) {
     return nullptr;
 }
 
-/** A pack from before the cursors were open files writes them once from its own disc packs. */
+/** A pack from before the cursors were open files writes them once from its own files. */
 void write_cursors(const fs::path &folder) {
     const auto cursors = df::level::cursor_files();
     const bool whole = std::all_of(cursors.begin(), cursors.end(), [&folder](const auto &path) {
@@ -195,14 +215,10 @@ void write_cursors(const fs::path &folder) {
     }
 }
 
-/** An edition from before this pack schema converts its own disc packs once. One without the copy
- * of an open pack cannot, and the audit then asks for the disc. */
+/** An edition from before this pack schema converts its own disc packs once. One that lacks what an
+ *  open pack is made from cannot, and the audit then asks for the disc. */
 void convert_packs(const fs::path &folder) {
-    const auto &open = df::level::kOpenPacks;
-    const bool held = std::all_of(open.begin(), open.end(), [&folder](std::string_view pack) {
-        return df::host::is_file(folder / (kPakPrefix + std::string(pack)));
-    });
-    if (!held || !disc_list(folder).is_discarded()) {
+    if (!disc_list(folder).is_discarded() || !holds_open_packs(folder)) {
         return;
     }
     dfs_write_text(stderr, "DutyFree2000: converting the game files in %s once...\n",
@@ -253,8 +269,8 @@ struct Store {
             if (!version) {
                 continue;
             }
-            write_cursors(folder);
             convert_packs(folder);
+            write_cursors(folder); // They are made from the open models.
             Installed here{folder, version, expected_files(folder, *version)};
             const bool whole = here.whole();
             if (whole || !game.version) {

@@ -209,9 +209,9 @@ void push_system_dirs(std::vector<fs::path> &out, const StandaloneOptions &optio
 #endif
 #endif
 
-/** Replaces the lighting data of an older program with that of this one, once, from the pack's own
- *  copy of the disc packs. A folder that refuses it still boots, and the renderer turns the older
- *  data away. */
+/** Replaces the lighting data of an older program with that of this one, once, from the files of
+ * the pack itself. A folder that refuses it still boots, and the renderer turns the older data
+ * away. */
 void refresh_lighting(const fs::path &folder) {
     try {
         if (df::level::lighting_is_current(folder)) {
@@ -228,7 +228,8 @@ void refresh_lighting(const fs::path &folder) {
 }
 
 /** Boots the edition the audit chose. */
-int boot_folder(char *program, int (*boot)(const dfs::Launch &), const dfs::boot::PackStart &start) {
+int boot_folder(char *program, int (*boot)(const dfs::Launch &),
+                const dfs::boot::PackStart &start) {
     refresh_lighting(start.folder);
     if (!df::host::change_dir(start.folder)) {
         return 1;

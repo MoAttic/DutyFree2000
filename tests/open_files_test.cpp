@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The open files of the pack: textures as PNG, sounds as WAV and new packs, from made up files held
-// in memory.
+// The open files of the pack: textures as PNG, sounds as WAV and new packs, also of levels and
+// models, from made up files held in memory.
 #include "client/snd_adpcm.h"
 #include "fakes/fake_host.h"
 #include "level/open_export.h"
@@ -10,6 +10,7 @@
 #include "level/qpm.h"
 #include "level/sound_wav.h"
 #include "level/texture_png.h"
+#include "shape_fixture.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -306,7 +307,7 @@ void the_open_files_of_the_packs_are_written() {
     assert(df::level::write_vag(df::level::read_wav(Bytes(wav.begin(), wav.end()))) == sound);
     // The name of the disc keeps its case, by which the game looks it up.
     assert(disk.text("/stage/defs/disc.json") ==
-           "{\n  \"schema\": 2,\n  \"packs\": {\n"
+           "{\n  \"schema\": 3,\n  \"packs\": {\n"
            "    \"ANIM.PAK\": [\n"
            "      {\"disc\": \"textures/0070.qpm\", \"file\": \"textures/0070.png\", \"note\": "
            "\"indexed 3\"}\n    ],\n"
@@ -317,7 +318,7 @@ void the_open_files_of_the_packs_are_written() {
            "      {\"disc\": \"sfx/gong.vag\", \"file\": \"audio/sfx/gong.wav\", \"note\": \"\"},\n"
            "      {\"disc\": \"sfx/none.vag\", \"file\": \"\", \"note\": \"empty\"}\n"
            "    ]\n  }\n}\n");
-    const auto check = df::level::check_open_files("/stage");
+    const auto check = df::level::check_open_files("/stage", "/stage");
     assert(check.converted == 2 && check.differing.empty() && check.refused == report.refused);
 }
 
@@ -354,19 +355,116 @@ void the_sounds_give_their_pack_again() {
                     {"sfx/none.vag", {}},
                     {"sfx/a.vag", full}}));
     assert(refused([&] { (void)df::level::build_open_pack(text, "MISC.PAK", stage_file); }));
-    for (const char *bad : {"", "[]", R"({"schema": 1, "packs": {"SFX.PAK": []}})",
-                            R"({"schema": 2, "packs": {"SFX.PAK": [1]}})",
-                            R"({"schema": 2, "packs": {"SFX.PAK": [
+    for (const char *bad : {"", "[]", R"({"schema": 2, "packs": {"SFX.PAK": []}})",
+                            R"({"schema": 3, "packs": {"SFX.PAK": [1]}})",
+                            R"({"schema": 3, "packs": {"SFX.PAK": [
                                 {"disc": "pad/a.raw", "file": "pad/a", "note": ""}]}})"}) {
         assert(refused([&] { (void)df::level::build_open_pack(bad, "SFX.PAK", stage_file); }));
     }
 }
 
-void a_sound_pack_that_does_not_convert_stops_the_setup() {
-    const Bytes sound = vag({{0x04, 1, 9}});
-    for (const Bytes &pack : {pack_of({{"sfx/a.vag", sound}, {"pad/a.raw", {1}}}),
-                              pack_of({{"sfx/a.vag", sound}, {"sfx/b.vag", {1}}}), Bytes(40, 1)}) {
-        put_sounds(pack);
+/** Puts a file on the fake stage. */
+void put_stage(const std::string &path, const Bytes &bytes) {
+    df::host::fake_disk().put(std::filesystem::path("/stage") / path, {bytes.begin(), bytes.end()});
+}
+
+/** The text of the list of the fake stage. */
+std::string stage_list() {
+    return df::host::fake_disk().text("/stage/defs/disc.json");
+}
+
+/** The made up packs of a disc that the game gets from open files. */
+struct OpenPacks {
+    Bytes levels = pack_of({{"bg/level3/level3.raw", dfs::test::level_file()}});
+    Bytes models = pack_of({{"ob/tile1_2/tile1_2.raw", dfs::test::level_file()},
+                            {"ob/box/box.raw", dfs::test::object_file()},
+                            {"ob/zzz.raw", {}}});
+    Bytes sounds = pack_of({{"sfx/a.vag", vag({{0x04, 1, 9}})}});
+
+    /** Puts them on the fake stage as the setup keeps them, with a pack of textures. */
+    void put() const {
+        df::host::fake_disk().clear();
+        put_stage("PAK/asset-BG.PAK", levels);
+        put_stage("PAK/asset-OB.PAK", models);
+        put_stage("PAK/asset-SFX.PAK", sounds);
+        put_stage("PAK/asset-MISC.PAK", pack_of({{"textures/0070.qpm", mipped()}}));
+    }
+};
+
+void the_levels_and_models_give_their_packs_again() {
+    const OpenPacks packs;
+    packs.put();
+    const auto report = df::level::export_open_files("/stage");
+    assert(report.converted == 5 && report.refused.empty() && report.closed.empty());
+    assert(df::level::build_open_pack(stage_list(), "BG.PAK", stage_file) == packs.levels);
+    assert(df::level::build_open_pack(stage_list(), "OB.PAK", stage_file) == packs.models);
+    assert(df::level::check_open_files("/stage", "/stage").differing.empty());
+    // The check names the pack that the game gets other than the disc has it.
+    Bytes other = dfs::test::object_file();
+    dfs::test::put(other, 8, 0xbeefu);
+    const auto box = df::level::open_place("ob/box/box.raw");
+    put_stage(box.path, box.kind->open(other).bytes);
+    assert(df::level::check_open_files("/stage", "/stage").differing ==
+           std::vector<std::string>{"OB.PAK"});
+    df::host::fake_disk().files.erase("/stage/levels/level3/level3.glb");
+    assert(df::level::check_open_files("/stage", "/stage").refused ==
+           std::vector<std::string>{"BG.PAK: The pack has no levels/level3/level3.glb"});
+}
+
+void an_earlier_list_keeps_its_files_and_gains_the_open_packs() {
+    const OpenPacks packs;
+    packs.put();
+    df::level::export_open_files("/stage");
+    const std::string current = stage_list();
+    std::string earlier = current;
+    earlier.replace(earlier.find("\"schema\": 3"), 11, "\"schema\": 2");
+    auto &disk = df::host::fake_disk();
+    disk.put("/stage/defs/disc.json", earlier);
+    // That release kept no pack with the sounds. The player changed a sound and a texture since.
+    disk.files.erase("/stage/PAK/asset-SFX.PAK");
+    disk.put("/stage/audio/sfx/a.wav", "edited sound");
+    disk.put("/stage/textures/0070.png", "edited texture");
+    disk.put("/stage/models/box/box.glb", "a model that no release has read");
+    const auto report = df::level::export_open_files("/stage");
+    assert(report.converted == 3 && report.refused.empty());
+    assert(stage_list() == current);
+    assert(disk.text("/stage/audio/sfx/a.wav") == "edited sound");
+    assert(disk.text("/stage/textures/0070.png") == "edited texture");
+    assert(df::level::build_open_pack(current, "OB.PAK", stage_file) == packs.models);
+
+    // A pack that does not convert leaves the earlier list, so that the next start tries again.
+    disk.put("/stage/defs/disc.json", earlier);
+    put_stage("PAK/asset-BG.PAK", pack_of({{"bg/level3/level3.raw", {1}}}));
+    assert(refused([] { (void)df::level::export_open_files("/stage"); }));
+    assert(stage_list() == earlier);
+}
+
+void only_a_whole_list_of_the_earlier_schema_is_kept() {
+    const auto kept = df::level::kept_packs(R"({"schema": 2, "packs": {
+        "BG.PAK": [], "MISC.PAK": [], "OB.PAK": [],
+        "SFX.PAK": [{"disc": "sfx/a.vag", "file": "audio/sfx/a.wav", "note": ""}]}})");
+    assert(kept.size() == 2 && kept.contains("MISC.PAK"));
+    assert(kept.at("SFX.PAK").at(0).file == "audio/sfx/a.wav");
+    for (const char *other : {"", "[]", R"({"schema": 1, "packs": {"SFX.PAK": []}})",
+                              R"({"schema": 3, "packs": {"SFX.PAK": []}})",
+                              R"({"schema": 2, "packs": {"MISC.PAK": []}})",
+                              R"({"schema": 2, "packs": {"SFX.PAK": [1]}})"}) {
+        assert(df::level::kept_packs(other).empty());
+    }
+}
+
+void an_open_pack_that_does_not_convert_stops_the_setup() {
+    const Bytes sound = vag({{0x04, 1, 9}}), model = dfs::test::object_file();
+    const std::vector<std::pair<std::string, Bytes>> bad{
+        {"SFX.PAK", pack_of({{"sfx/a.vag", sound}, {"pad/a.raw", {1}}})},
+        {"SFX.PAK", pack_of({{"sfx/a.vag", sound}, {"sfx/b.vag", {1}}})},
+        {"SFX.PAK", Bytes(40, 1)},
+        {"OB.PAK", pack_of({{"ob/a.raw", model}, {"ob/b.raw", {1}}})},
+        {"OB.PAK", pack_of({{"ob/a.raw", model}, {"pad/a.raw", {1}}})},
+        {"BG.PAK", pack_of({{"bg/level3/level3.raw", model}, {"bg/sky.raw", model}})}};
+    for (const auto &[name, pack] : bad) {
+        df::host::fake_disk().clear();
+        put_stage("PAK/asset-" + name, pack);
         assert(refused([] { (void)df::level::export_open_files("/stage"); }));
         assert(!df::host::fake_disk().has("/stage/defs/disc.json"));
     }
@@ -401,6 +499,9 @@ int main() {
     a_new_pack_reads_like_one_of_the_disc();
     the_open_files_of_the_packs_are_written();
     the_sounds_give_their_pack_again();
-    a_sound_pack_that_does_not_convert_stops_the_setup();
+    the_levels_and_models_give_their_packs_again();
+    an_earlier_list_keeps_its_files_and_gains_the_open_packs();
+    only_a_whole_list_of_the_earlier_schema_is_kept();
+    an_open_pack_that_does_not_convert_stops_the_setup();
     every_kind_converts_both_ways();
 }

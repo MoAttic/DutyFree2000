@@ -3,6 +3,7 @@
 #include "cursor_models.h"
 #include "host.h"
 #include "menu_textures.h"
+#include "pack_file.h"
 #include "png.h"
 #include <ios>
 #include <memory>
@@ -14,8 +15,10 @@ namespace df::level {
 namespace {
 namespace fs = std::filesystem;
 
-/** The packs of the disc as the setup names them. */
-constexpr const char *kObjectPack = "PAK/asset-OB.PAK", *kTexturePack = "PAK/asset-MISC.PAK";
+/** The pack of the disc that holds the models, which are read from its open files. */
+constexpr const char *kModelPack = "OB.PAK";
+/** The pack of the disc with the textures, as the setup names it. */
+constexpr const char *kTexturePack = "PAK/asset-MISC.PAK";
 constexpr const char *kBrickModel = "ob/brick/brick.raw";
 constexpr const char *kCrystalModel = "ob/defend/crystals.raw";
 /** The part of the crystals that shows them whole. The later ones show them shattered. */
@@ -31,8 +34,19 @@ constexpr std::array<Origin, 2> kOrigins{
     {{kCrystalFiles, kCrystalModel, {"textures/0781.qpm", nullptr}},
      {kBrickFiles, kBrickModel, {"textures/0709.qpm", "textures/0708.qpm"}}}};
 
-/** Reads the files of a pack of the disc. */
-TextureReader open_pack(const fs::path &path) {
+/** The disc form of a model of an edition, from its open file. */
+std::vector<uint8_t> model_bytes(const fs::path &root, std::string_view name) {
+    const std::vector<Listed> models = listed_in(root, kModelPack);
+    const auto found =
+        std::ranges::find_if(models, [name](const Listed &file) { return file.disc == name; });
+    if (found == models.end()) {
+        throw std::runtime_error(std::string("no such model in ") + kModelPack);
+    }
+    return disc_form(*found, files_under(root));
+}
+
+/** Reads the textures of a pack of the disc. */
+TextureReader textures_of(const fs::path &path) {
     if (!host::is_file(path)) {
         throw std::runtime_error("the disc has no " + path.filename().string());
     }
@@ -75,9 +89,8 @@ bool lacks(const fs::path &root, const CursorFiles &files) {
 
 /** Writes the files of one cursor. All of them are built before any is written. */
 void export_cursor(const fs::path &root, const Origin &from) {
-    const TextureReader objects = open_pack(root / kObjectPack);
-    const TextureReader textures = open_pack(root / kTexturePack);
-    auto model = read_model(objects(from.model));
+    const TextureReader textures = textures_of(root / kTexturePack);
+    auto model = read_model(model_bytes(root, from.model));
     if (std::string_view(from.model) == kCrystalModel) {
         model = second_piece(model, kWholeCrystals);
     }

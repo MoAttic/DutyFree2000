@@ -20,6 +20,8 @@ namespace fs = std::filesystem;
 constexpr size_t kMaxAlbedoBytes = 256ull * 1024ull * 1024ull;
 /** The folder of the stage that takes the light scenes and albedo files. */
 constexpr const char *kLevelsFolder = "levels";
+/** The pack of the disc that holds the levels. They are read from its open files. */
+constexpr const char *kLevelPack = "BG.PAK";
 
 /** The number after a prefix of a name, when the name starts so. */
 std::optional<uint32_t> number_after(const std::string &name, std::string_view prefix) {
@@ -32,7 +34,7 @@ std::optional<uint32_t> number_after(const std::string &name, std::string_view p
     return number;
 }
 
-/** The level number of a pack entry that is a level background file. */
+/** The level number of a disc name that is a level background file. */
 std::optional<uint32_t> level_of(const std::string &entry) {
     const std::string name = lower(entry);
     const auto number = number_after(name, "bg/level");
@@ -70,14 +72,30 @@ struct Place {
     size_t entry;
 };
 
-/** Where the levels and numbered textures of all packs are. The first pack that holds one wins. */
+/** Where the open files of the levels are, and the numbered textures of all packs. The first pack
+ *  that holds a texture wins. */
 struct Index {
     std::vector<PackFile> packs;
-    std::map<uint32_t, Place> levels;
+    std::map<uint32_t, Listed> levels;
     std::map<uint32_t, Place> textures;
 };
 
-/** Opens a pack and notes what it holds. Other files are not packs. */
+/** Notes the levels that the list of the open files names. */
+void index_levels(const fs::path &root, Index &index, ExportReport &report) {
+    try {
+        for (const Listed &file : listed_in(root, kLevelPack)) {
+            if (const auto level = level_of(file.disc)) {
+                index.levels.try_emplace(*level, file);
+            }
+        }
+    } catch (const std::ios_base::failure &) {
+        throw;
+    } catch (const std::runtime_error &e) {
+        report.refused.push_back(std::string(kLevelPack) + ": " + e.what());
+    }
+}
+
+/** Opens a pack and notes its textures. Other files are not packs. */
 void index_pack(const fs::path &path, Index &index, ExportReport &report) {
     std::optional<PackFile> pack;
     try {
@@ -93,9 +111,7 @@ void index_pack(const fs::path &path, Index &index, ExportReport &report) {
     }
     const size_t at = index.packs.size();
     for (size_t i = 0; i < pack->entries.size(); ++i) {
-        if (const auto level = level_of(pack->entries[i].name)) {
-            index.levels.try_emplace(*level, Place{at, i});
-        } else if (const auto texture = texture_of(pack->entries[i].name)) {
+        if (const auto texture = texture_of(pack->entries[i].name)) {
             index.textures.try_emplace(*texture, Place{at, i});
         }
     }
@@ -142,9 +158,9 @@ std::vector<AlbedoTexture> albedo_of(const Index &index, const Scene &scene) {
 }
 
 /** Decodes one level and writes its files. All of them are built before any is written. */
-void export_level(const fs::path &root, const Index &index, uint32_t number, const Place &place) {
+void export_level(const fs::path &root, const Index &index, uint32_t number, const Listed &level) {
     // Story and arcade levels never call roomlightSet, so none of their rooms is live.
-    const Scene scene = decode(load(index, place), {});
+    const Scene scene = decode(disc_form(level, files_under(root)), {});
     const auto binary = encode(scene, MOTECH_LIGHT_FILE_BINARY);
     const auto json = encode(scene, MOTECH_LIGHT_FILE_JSON);
     const auto albedo = encode_albedo(albedo_of(index, scene));
@@ -214,9 +230,10 @@ ExportReport export_lighting(const fs::path &root) {
     for (const fs::path &pack : packs_of(root)) {
         index_pack(pack, index, report);
     }
-    for (const auto &[number, place] : index.levels) {
+    index_levels(root, index, report);
+    for (const auto &[number, level] : index.levels) {
         try {
-            export_level(root, index, number, place);
+            export_level(root, index, number, level);
             ++report.levels;
         } catch (const std::ios_base::failure &) {
             throw;

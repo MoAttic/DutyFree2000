@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The packs of the disc that the game gets from the open files of an edition and of a mod, from
-// made up sounds on a fake disk.
+// made up sounds, models and levels on a fake disk.
 #include "boot/game_open_packs.h"
 #include "dfs_check.h"
 #include "fakes/fake_disk.h"
 #include "fakes/fake_pack.h"
+#include "level/open_export.h"
 #include "level/p4ck.h"
 #include "level/sound_wav.h"
+#include "shape_fixture.h"
 #include <stdexcept>
 #include <string>
 
@@ -32,13 +34,33 @@ std::string wav_of(int16_t value) {
     return {wav.begin(), wav.end()};
 }
 
-/** An edition with two sounds and a mod that has one of them. */
+/** The text of the open file of a file of the disc. */
+std::string open_of(const char *name, const Bytes &disc) {
+    const Bytes open = df::level::open_place(name).kind->open(disc).bytes;
+    return {open.begin(), open.end()};
+}
+
+/** A model whose one word without a meaning has this value. */
+Bytes model_of(uint32_t word) {
+    Bytes model = dfs::test::object_file();
+    dfs::test::put(model, 8, word);
+    return model;
+}
+
+/** An edition with two sounds, two models and a level, and a mod that has one of the sounds. */
 void put_edition() {
     fake_disk().clear();
     dfs::test::put_pack(kFolder, "eu", "digest");
-    fake_disk().put(kFolder / "defs/disc.json", R"({"schema": 2, "packs": {"SFX.PAK": [
+    fake_disk().put(kFolder / "defs/disc.json", R"({"schema": 3, "packs": {"SFX.PAK": [
         {"disc": "sfx/a.vag", "file": "audio/sfx/a.wav", "note": ""},
-        {"disc": "sfx/b.vag", "file": "audio/sfx/b.wav", "note": ""}]}})");
+        {"disc": "sfx/b.vag", "file": "audio/sfx/b.wav", "note": ""}], "OB.PAK": [
+        {"disc": "ob/a/a.raw", "file": "models/a/a.glb", "note": "model"},
+        {"disc": "ob/b/b.raw", "file": "models/b/b.glb", "note": "model"}], "BG.PAK": [
+        {"disc": "bg/level3/level3.raw", "file": "levels/level3/level3.glb", "note": "level"}]}})");
+    fake_disk().put(kFolder / "models/a/a.glb", open_of("ob/a/a.raw", model_of(1)));
+    fake_disk().put(kFolder / "models/b/b.glb", open_of("ob/b/b.raw", model_of(2)));
+    fake_disk().put(kFolder / "levels/level3/level3.glb",
+                    open_of("bg/level3/level3.raw", dfs::test::level_file()));
     fake_disk().put(kFolder / "audio/sfx/a.wav", wav_of(100));
     fake_disk().put(kFolder / "audio/sfx/b.wav", wav_of(200));
     fake_disk().put(kMods / "loud/mod.json", R"({"name":"loud"})");
@@ -51,7 +73,7 @@ Bytes file_of(const Bytes &pack, const char *name) {
         const auto from = pack.begin() + static_cast<std::ptrdiff_t>(offset);
         return Bytes(from, from + static_cast<std::ptrdiff_t>(size));
     };
-    return df::p4ck::file(read, df::p4ck::directory(read, pack.size()), name, 4096);
+    return df::p4ck::file(read, df::p4ck::directory(read, pack.size()), name, 65536);
 }
 
 /** What a build throws, or nothing. */
@@ -84,6 +106,31 @@ void a_sound_of_the_mod_wins() {
     CHECK(pack && file_of(*pack, "sfx/b.vag") == df::level::write_vag(sound_of(3000)));
 }
 
+void the_models_and_levels_come_from_the_open_files() {
+    put_edition();
+    const CdBuild build = dfs::open_pack_build(kFolder, {});
+    const auto models = build("PAK/OB.PAK"), levels = build("PAK/BG.PAK");
+    CHECK(models && file_of(*models, "ob/a/a.raw") == model_of(1));
+    CHECK(models && file_of(*models, "ob/b/b.raw") == model_of(2));
+    CHECK(levels && file_of(*levels, "bg/level3/level3.raw") == dfs::test::level_file());
+}
+
+void a_model_and_a_level_of_an_expansion_and_a_mod_win() {
+    put_edition();
+    Bytes level = dfs::test::level_file();
+    dfs::test::put(level, 12, 7); // a word without a meaning
+    fake_disk().put(kFolder / "expansions/more/models/a/a.glb", open_of("ob/a/a.raw", model_of(3)));
+    fake_disk().put(kFolder / "expansions/more/models/b/b.glb", open_of("ob/b/b.raw", model_of(4)));
+    fake_disk().put(kMods / "loud/models/b/b.glb", open_of("ob/b/b.raw", model_of(5)));
+    fake_disk().put(kMods / "loud/levels/level3/level3.glb",
+                    open_of("bg/level3/level3.raw", level));
+    const CdBuild build = dfs::open_pack_build(kFolder, dfs::ModPack::load(kMods, "loud"));
+    const auto models = build("PAK/OB.PAK"), levels = build("PAK/BG.PAK");
+    CHECK(models && file_of(*models, "ob/a/a.raw") == model_of(3));
+    CHECK(models && file_of(*models, "ob/b/b.raw") == model_of(5));
+    CHECK(levels && file_of(*levels, "bg/level3/level3.raw") == level);
+}
+
 void a_broken_or_missing_file_is_named() {
     put_edition();
     fake_disk().put(kMods / "loud/audio/sfx/b.wav", "no sound");
@@ -107,6 +154,8 @@ int main() {
     test_begin();
     the_sounds_come_from_the_open_files();
     a_sound_of_the_mod_wins();
+    the_models_and_levels_come_from_the_open_files();
+    a_model_and_a_level_of_an_expansion_and_a_mod_win();
     a_broken_or_missing_file_is_named();
     a_program_without_a_pack_builds_nothing();
     return test_finish();

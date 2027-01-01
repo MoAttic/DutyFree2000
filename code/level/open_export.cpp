@@ -3,9 +3,12 @@
 #include "host.h"
 #include "open_pack.h"
 #include "pack_file.h"
+#include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <ios>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -13,14 +16,6 @@
 namespace df::level {
 namespace {
 namespace fs = std::filesystem;
-
-/** What the setup puts before the name of a pack, since Windows reserves some names. */
-constexpr std::string_view kPackPrefix = "asset-";
-
-/** The name that a pack has on the disc. */
-std::string disc_pack(const std::string &name) {
-    return name.substr(name.starts_with(kPackPrefix) ? kPackPrefix.size() : size_t{0});
-}
 
 /** Tells whether a text is a relative path of lowercase letters, digits, dots, dashes and
  *  underscores in which no part starts with a dot. */
@@ -73,6 +68,8 @@ struct Walk {
     /** The files listed so far, and the open packs of which a file is not. */
     size_t listings = 0;
     std::vector<std::string> torn{};
+    /** The packs that are passed over, since their open files stay as they are. */
+    std::map<std::string, std::vector<Listed>> kept{};
 
     /** Lists a file of a pack. */
     void list(const std::string &name, const p4ck::Entry &entry, const std::string &path) {
@@ -103,7 +100,10 @@ struct Walk {
     }
     /** Takes the files of one pack. A file that is no pack is passed over. */
     void take_pack(const fs::path &path) {
-        const std::string name = disc_pack(path.filename().string());
+        const std::string name = name_on_disc(path);
+        if (kept.contains(name)) {
+            return;
+        }
         bool whole = false;
         guarded(report, name, [&] {
             const std::optional<PackFile> pack = open_pack(path);
@@ -128,7 +128,12 @@ struct Walk {
     }
 };
 
-/** The text of defs/disc.json. Every name in it is plain, so none needs an escape. */
+/** A text as JSON writes it. */
+std::string quoted(const std::string &text) {
+    return nlohmann::json(text).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+/** The text of defs/disc.json. */
 class DiscList {
   public:
     /** Adds a file of a pack. */
@@ -136,15 +141,15 @@ class DiscList {
              const std::string &note) {
         std::string &files = packs_[pack];
         files += files.empty() ? "\n" : ",\n";
-        files += R"(      {"disc": ")" + disc + R"(", "file": ")" + file + R"(", "note": ")" +
-                 note + "\"}";
+        files += R"(      {"disc": )" + quoted(disc) + R"(, "file": )" + quoted(file) +
+                 R"(, "note": )" + quoted(note) + "}";
     }
     /** The whole text. */
     std::string text() const {
         std::string packs;
         for (const auto &[pack, files] : packs_) {
             packs += packs.empty() ? "\n" : ",\n";
-            packs += "    \"" + pack + "\": [" + files + "\n    ]";
+            packs += "    " + quoted(pack) + ": [" + files + "\n    ]";
         }
         return "{\n  \"schema\": " + std::to_string(DF_PACK_SCHEMA_VERSION) + ",\n  \"packs\": {" +
                packs + "\n  }\n}\n";
@@ -153,6 +158,45 @@ class DiscList {
   private:
     std::map<std::string, std::string> packs_;
 };
+
+/** The text of the list of an edition, or nothing when it has none. */
+std::string list_text(const fs::path &root) {
+    if (!host::is_file(root / kDiscListFile)) {
+        return {};
+    }
+    const std::vector<uint8_t> list = files_under(root)(kDiscListFile);
+    return {list.begin(), list.end()};
+}
+
+/** Tells whether a built pack has the files of the one of the disc, each at its place. */
+bool same_pack(const std::vector<uint8_t> &built, const PackFile &disc) {
+    const auto read = [&built](size_t offset, size_t size) {
+        const auto from = built.begin() + static_cast<std::ptrdiff_t>(offset);
+        return std::vector<uint8_t>(from, from + static_cast<std::ptrdiff_t>(size));
+    };
+    const std::vector<p4ck::Entry> entries = p4ck::directory(read, built.size());
+    return std::ranges::equal(entries, disc.entries, [&](const auto &ours, const auto &theirs) {
+        const bool placed = ours.name == theirs.name && ours.offset == theirs.offset;
+        return placed && read(ours.offset, ours.stored) == load_entry(disc, theirs);
+    });
+}
+
+/** Holds the open packs of a disc to those that the game gets from the open files of an edition. */
+void compare_open_packs(OpenReport &report, const fs::path &root, const fs::path &disc) {
+    const std::string list = list_text(root);
+    for (const fs::path &path : packs_of(disc)) {
+        const std::string name = name_on_disc(path);
+        if (!is_open_pack(name)) {
+            continue;
+        }
+        guarded(report, name, [&] {
+            const std::optional<PackFile> pack = open_pack(path);
+            if (!pack || !same_pack(build_open_pack(list, name, files_under(root)), *pack)) {
+                report.differing.push_back(name);
+            }
+        });
+    }
+}
 } // namespace
 
 OpenPlace open_place(std::string_view disc_name) {
@@ -189,10 +233,18 @@ OpenReport export_open_files(const fs::path &root) {
               [&](const std::string &pack, const std::string &disc, const std::string &file) {
                   list.add(pack, disc, file, file.empty() ? "empty" : notes.at(file));
               }};
+    walk.kept = kept_packs(list_text(root));
     walk.take_all(root);
     if (!walk.torn.empty()) {
         throw std::runtime_error("Cannot convert every file of " + walk.torn.front() +
                                  (report.refused.empty() ? "" : ": " + report.refused.back()));
+    }
+    for (const auto &[pack, files] : walk.kept) {
+        for (const Listed &file : files) {
+            // A file that an open pack holds too has just been written anew.
+            const auto fresh = notes.find(file.file);
+            list.add(pack, file.disc, file.file, fresh == notes.end() ? file.note : fresh->second);
+        }
     }
     const std::string text = list.text();
     host::make_dirs((root / kDiscListFile).parent_path());
@@ -200,7 +252,7 @@ OpenReport export_open_files(const fs::path &root) {
     return report;
 }
 
-OpenReport check_open_files(const fs::path &root) {
+OpenReport check_open_files(const fs::path &root, const fs::path &disc) {
     OpenReport report;
     Walk walk{report,
               [&](const Found &found) {
@@ -210,7 +262,8 @@ OpenReport check_open_files(const fs::path &root) {
                   }
               },
               [](const std::string &, const std::string &, const std::string &) {}};
-    walk.take_all(root);
+    walk.take_all(disc);
+    compare_open_packs(report, root, disc);
     return report;
 }
 

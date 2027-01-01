@@ -9,6 +9,7 @@
 #include "level/level_shade.h"
 #include "level/level_texture.h"
 #include "level/menu_textures.h"
+#include "level/open_export.h"
 #include "level/p4ck.h"
 #include "level/png.h"
 #include <algorithm>
@@ -590,25 +591,49 @@ std::string pack(const std::vector<Stored> &files) {
     return {out.begin(), out.end()};
 }
 
-void the_levels_of_the_packs_are_written() {
+/** Puts the open file of a level with this number on the fake stage. */
+void put_level(uint32_t number, const Bytes &level) {
+    const std::string name = "level" + std::to_string(number);
+    const auto place = df::level::open_place("bg/" + name + "/" + name + ".raw");
+    const Bytes open = place.kind->open(level).bytes;
+    df::host::fake_disk().put("/stage/" + place.path, {open.begin(), open.end()});
+}
+
+/** Puts the list of the open files on the fake stage, with the levels of these numbers. */
+void put_level_list(const std::vector<uint32_t> &numbers) {
+    std::string files =
+        R"({"disc": "bg/level2/level3.raw", "file": "levels/none.glb", "note": ""})";
+    for (const uint32_t number : numbers) {
+        const std::string name = "level" + std::to_string(number);
+        files += R"(, {"disc": "bg/)" + name + "/" + name + R"(.raw", "file": "levels/)" + name +
+                 "/" + name + R"(.glb", "note": "level"})";
+    }
+    df::host::fake_disk().put("/stage/defs/disc.json",
+                              R"({"schema": 3, "packs": {"BG.PAK": [)" + files + "]}}");
+}
+
+void the_levels_of_the_open_files_are_written() {
     auto &disk = df::host::fake_disk();
     disk.clear();
-    const Bytes level = level_file({plain_room()});
-    Bytes damaged = gzip(level);
-    damaged.back() ^= 1;
     Room other = plain_room();
     other[0].opaque[0].texture = 1;
-    const auto size = static_cast<uint32_t>(level.size());
-    disk.put("/stage/PAK/asset-L1.PAK", pack({{"bg/level1/level1.raw", level},
-                                              {"textures/x.qpm", {1}},
-                                              {"bg/level2/level3.raw", {1}}}));
-    disk.put("/stage/PAK/asset-L2.PAK", pack({{"bg/level5/level5.raw", gzip(level), size},
-                                              {"bg/level6/level6.raw", damaged, size},
-                                              {"bg/level7/level7.raw", {1, 2, 3}},
-                                              {"bg/level8/level8.raw", level_file({other})}}));
+    put_level_list({1, 5, 6, 7, 8});
+    put_level(1, level_file({plain_room()}));
+    put_level(5, level_file({plain_room()}));
+    disk.put("/stage/levels/level6/level6.glb", "no glb file");
+    put_level(8, level_file({other}));
+    // An older release left its copy of the pack, which nothing reads any more.
+    disk.put("/stage/PAK/asset-BG.PAK",
+             pack({{"bg/level9/level9.raw", level_file({plain_room()})}}));
     // A level finds its textures in any pack, and the first pack that holds one wins.
+    const Bytes picture = indexed_texture(128);
+    Bytes damaged = gzip(picture);
+    damaged.back() ^= 1;
+    const auto size = static_cast<uint32_t>(picture.size());
     disk.put("/stage/PAK/asset-MISC.PAK", "not a pack at all");
-    disk.put("/stage/PAK/asset-TEX.PAK", pack({{"Textures/0070.qpm", indexed_texture(128)}}));
+    disk.put("/stage/PAK/asset-TEX.PAK", pack({{"textures/x.qpm", {1}},
+                                               {"Textures/0070.qpm", gzip(picture), size},
+                                               {"textures/0071.qpm", damaged, size}}));
     disk.put("/stage/PAK/asset-TORN.PAK", pack({{"a", {1}}}) + "x");
     // What an earlier export and a bake left is gone afterwards. The open files of a level stay.
     const std::vector<std::string> stale{"level1.light_bake.bin", "level1.older.bin",
@@ -616,7 +641,6 @@ void the_levels_of_the_packs_are_written() {
     for (const std::string &name : stale) {
         disk.put("/stage/levels/" + name, "old");
     }
-    disk.put("/stage/levels/level1/level1.glb", "open");
     disk.put("/stage/levels/level.json", "open");
     disk.put("/stage/levels/lighting_version.txt", "3\n");
     assert(!df::level::lighting_is_current("/stage"));
@@ -628,9 +652,9 @@ void the_levels_of_the_packs_are_written() {
     assert(disk.has("/stage/levels/level1/level1.glb") && disk.has("/stage/levels/level.json"));
     assert(report.levels == 2 && report.refused.size() == 4);
     assert(report.refused[0] == "asset-TORN.PAK: Invalid P4CK directory");
-    assert(report.refused[1].starts_with("level 6: Invalid compressed P4CK entry"));
-    assert(report.refused[2].starts_with("level 7: "));
-    assert(report.refused[3] == "level 8: texture 71 is in no pack");
+    assert(report.refused[1].starts_with("level 6: levels/level6/level6.glb: "));
+    assert(report.refused[2] == "level 7: The pack has no levels/level7/level7.glb");
+    assert(report.refused[3] == "level 8: texture 71: Invalid compressed P4CK entry");
     const std::string binary = disk.text("/stage/levels/level1.light_scene.bin");
     assert(!binary.empty() && binary == disk.text("/stage/levels/level5.light_scene.bin"));
     assert(disk.text("/stage/levels/level1.light_scene.json").starts_with("{"));
@@ -670,6 +694,15 @@ void the_levels_of_the_packs_are_written() {
     assert(df::level::read_painted_light(Bytes{painted.begin(), painted.end()}).size() == 4);
     assert(!disk.has("/stage/levels/level6.light_scene.bin"));
     assert(!disk.has("/stage/levels/level8.light_scene.bin"));
+    assert(!disk.has("/stage/levels/level9.light_scene.bin"));
+
+    disk.files.erase("/stage/PAK/asset-TEX.PAK");
+    put_level_list({8});
+    assert(df::level::export_lighting("/stage").refused.back() ==
+           "level 8: texture 71 is in no pack");
+    disk.files.erase("/stage/defs/disc.json");
+    assert(df::level::export_lighting("/stage").refused.back() ==
+           "BG.PAK: The pack has no defs/disc.json");
 }
 
 /** A white 16 by 16 indexed texture whose color i has alpha i. */
@@ -903,9 +936,16 @@ void the_cursors_of_the_packs_are_written() {
                                                 {"textures/0708.qpm", indexed_texture(128)},
                                                 {"textures/0709.qpm", indexed_texture(128)}}));
     auto refused = df::level::export_cursors("/stage");
-    assert(refused.size() == 2 && refused[1].ends_with("the disc has no asset-OB.PAK"));
+    assert(refused.size() == 2 && refused[1].ends_with("The pack has no defs/disc.json"));
+    disk.put("/stage/PAK/asset-OB.PAK", pack({{"ob/brick/brick.raw", model}}));
+    df::level::export_open_files("/stage");
+    refused = df::level::export_cursors("/stage");
+    assert(refused == std::vector<std::string>{"ob/defend/crystals.raw: no such model in OB.PAK"});
     disk.put("/stage/PAK/asset-OB.PAK",
              pack({{"ob/brick/brick.raw", model}, {"ob/defend/crystals.raw", model}}));
+    df::level::export_open_files("/stage");
+    // The setup drops its copy of the pack before it makes the cursors.
+    disk.files.erase("/stage/PAK/asset-OB.PAK");
     assert(df::level::export_cursors("/stage").empty());
     for (const std::string &file : df::level::cursor_files()) {
         assert(disk.has(std::filesystem::path("/stage") / file));
@@ -953,6 +993,6 @@ int main() {
     live_rooms_stay_out_of_the_bake();
     a_level_keeps_three_hundred_lights();
     corrupt_records_are_refused();
-    the_levels_of_the_packs_are_written();
+    the_levels_of_the_open_files_are_written();
     the_cursors_of_the_packs_are_written();
 }

@@ -8,32 +8,57 @@
 namespace df::level {
 namespace {
 
-/** A file of a pack as the list names it. The path of a file without a byte is empty. */
-struct Listed {
-    std::string disc, file, note;
-};
+/** The keys of the list. */
+constexpr const char *kSchema = "schema", *kPacks = "packs";
 
-/** The files of a pack in the order of its directory. */
-std::vector<Listed> files_of(std::string_view list, std::string_view name) {
+/** The files that the entries of a pack name. */
+std::vector<Listed> files_of(const nlohmann::json &entries) {
+    std::vector<Listed> files;
+    for (const auto &entry : entries) {
+        files.push_back({entry.at("disc").get<std::string>(), entry.at("file").get<std::string>(),
+                         entry.at("note").get<std::string>()});
+    }
+    return files;
+}
+} // namespace
+
+std::vector<Listed> listed_files(std::string_view list, std::string_view name) {
     try {
         const auto json = nlohmann::json::parse(list);
-        if (json.at("schema") != DF_PACK_SCHEMA_VERSION) {
+        if (json.at(kSchema) != DF_PACK_SCHEMA_VERSION) {
             throw std::runtime_error(std::string(kDiscListFile) + " is of another release");
         }
-        std::vector<Listed> files;
-        for (const auto &entry : json.at("packs").at(std::string(name))) {
-            files.push_back({entry.at("disc").get<std::string>(),
-                             entry.at("file").get<std::string>(),
-                             entry.at("note").get<std::string>()});
-        }
-        return files;
+        return files_of(json.at(kPacks).at(std::string(name)));
     } catch (const nlohmann::json::exception &) {
         throw std::runtime_error(std::string(kDiscListFile) + " does not list " +
                                  std::string(name));
     }
 }
 
-/** The disc form of a listed file. */
+std::map<std::string, std::vector<Listed>> kept_packs(std::string_view list) {
+    std::map<std::string, std::vector<Listed>> kept;
+    try {
+        const auto json = nlohmann::json::parse(list);
+        if (json.at(kSchema) != kKeptSchema) {
+            return {};
+        }
+        for (const auto &[name, entries] : json.at(kPacks).items()) {
+            if (!is_opened_since(name)) {
+                kept.emplace(name, files_of(entries));
+            }
+        }
+    } catch (const nlohmann::json::exception &) {
+        return {};
+    }
+    const bool whole = std::ranges::all_of(kOpenPacks, [&kept](std::string_view name) {
+        return is_opened_since(name) || kept.contains(std::string(name));
+    });
+    if (!whole) {
+        kept.clear();
+    }
+    return kept;
+}
+
 std::vector<uint8_t> disc_form(const Listed &listed, const OpenFileReader &read) {
     if (listed.file.empty()) {
         return {};
@@ -49,11 +74,10 @@ std::vector<uint8_t> disc_form(const Listed &listed, const OpenFileReader &read)
         throw std::runtime_error(listed.file + ": " + e.what());
     }
 }
-} // namespace
 
 std::vector<uint8_t> build_open_pack(std::string_view list, std::string_view name,
                                      const OpenFileReader &read) {
-    const std::vector<Listed> files = files_of(list, name);
+    const std::vector<Listed> files = listed_files(list, name);
     std::vector<std::vector<uint8_t>> forms;
     std::vector<p4ck::Planned> planned;
     for (const Listed &file : files) {

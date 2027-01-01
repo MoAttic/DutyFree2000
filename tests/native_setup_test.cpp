@@ -10,6 +10,7 @@
 #include "level/p4ck.h"
 #include "level/sound_wav.h"
 #include "setup.h"
+#include "shape_fixture.h"
 #include "uninstall.h"
 #include <algorithm>
 #include <cstdlib>
@@ -53,9 +54,12 @@ void put_u32(std::vector<uint8_t> &b, size_t off, uint32_t v) {
         b[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu);
 }
 
+/** The packs of a made up disc beside its first one. */
+using DiscPacks = std::vector<std::pair<std::string, std::vector<uint8_t>>>;
+
 std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string &program, int mode,
                                      const std::string &asset_name = "MISC.PAK",
-                                     const std::vector<uint8_t> &sounds = {}) {
+                                     const DiscPacks &packs = {}) {
     auto entry = [](const std::string &name, uint32_t sector, uint32_t size) {
         std::vector<uint8_t> d(33 + name.size(), 0);
         d[0] = static_cast<uint8_t>(d.size());
@@ -76,13 +80,16 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
     std::memcpy(blocks[17].data() + r1.size(), r2.data(), r2.size());
     auto pk = entry(asset_name + ";1", 20, 2050);
     std::memcpy(blocks[18].data(), pk.data(), pk.size());
-    if (!sounds.empty()) {
-        auto sfx = entry("SFX.PAK;1", 22, static_cast<uint32_t>(sounds.size()));
-        std::memcpy(blocks[18].data() + pk.size(), sfx.data(), sfx.size());
-        for (size_t at = 0; at < sounds.size(); at += 2048) {
+    size_t record = pk.size();
+    for (const auto &[name, bytes] : packs) {
+        const auto one = entry(name + ";1", static_cast<uint32_t>(blocks.size()),
+                               static_cast<uint32_t>(bytes.size()));
+        std::memcpy(blocks[18].data() + record, one.data(), one.size());
+        record += one.size();
+        for (size_t at = 0; at < bytes.size(); at += 2048) {
             blocks.emplace_back(2048, uint8_t{0});
-            const size_t size = std::min<size_t>(2048, sounds.size() - at);
-            std::memcpy(blocks.back().data(), sounds.data() + at, size);
+            const size_t size = std::min<size_t>(2048, bytes.size() - at);
+            std::memcpy(blocks.back().data(), bytes.data() + at, size);
         }
     }
     std::memcpy(blocks[19].data(), program.data(), program.size());
@@ -205,13 +212,17 @@ void extraction_reports_its_progress_and_checks_the_edition() {
           }).find("Disc edition changed") != std::string::npos);
 }
 
-/** A pack with one made up sound. */
-std::vector<uint8_t> sound_pack() {
+/** The bytes of one made up sound. */
+std::vector<uint8_t> sound_file() {
     df::level::Sound sound;
     sound.rate = 22050;
     sound.samples.assign(56, int16_t{99});
-    const std::vector<uint8_t> file = df::level::write_vag(sound);
-    const std::vector<df::p4ck::Planned> planned{{"sfx/a.vag", static_cast<uint32_t>(file.size())}};
+    return df::level::write_vag(sound);
+}
+
+/** A pack with one file. */
+std::vector<uint8_t> pack_with(const std::string &name, const std::vector<uint8_t> &file) {
+    const std::vector<df::p4ck::Planned> planned{{name, static_cast<uint32_t>(file.size())}};
     const auto plan = df::p4ck::plan(planned);
     std::vector<uint8_t> out(plan.size);
     std::copy(plan.header.begin(), plan.header.end(), out.begin());
@@ -220,20 +231,37 @@ std::vector<uint8_t> sound_pack() {
     return out;
 }
 
-void the_sounds_of_the_disc_stay_as_open_files_alone() {
-    const auto extract = [](const std::vector<uint8_t> &sounds) {
+void the_open_packs_of_the_disc_stay_as_open_files_alone() {
+    const auto extract = [](const DiscPacks &packs) {
         fake_disk().clear();
         fake_disk().put("/media/game.iso",
-                        text_of(make_disc_image("SLES_500.78", "eu", 0, "MISC.PAK", sounds)));
+                        text_of(make_disc_image("SLES_500.78", "eu", 0, "MISC.PAK", packs)));
         fake_disk().make_folder("/stage");
         return refusal([] { installer::extract("/media/game.iso", "/stage", {}, "eu"); });
     };
-    CHECK(extract(sound_pack()).empty());
-    CHECK(fake_disk().has("/stage/audio/sfx/a.wav") && fake_disk().has("/stage/defs/disc.json"));
-    CHECK(!fake_disk().has("/stage/PAK/asset-SFX.PAK"));
-    CHECK(fake_disk().has("/stage/PAK/asset-MISC.PAK"));
-    CHECK(fake_disk().has("/media/game.iso") && fake_disk().has("/stage/disc.bin"));
-    CHECK(extract(std::vector<uint8_t>(3000, 'x')).find("SFX.PAK") != std::string::npos);
+    const DiscPacks packs{{"BG.PAK", pack_with("bg/level3/level3.raw", dfs::test::level_file())},
+                          {"OB.PAK", pack_with("ob/box/box.raw", dfs::test::object_file())},
+                          {"SFX.PAK", pack_with("sfx/a.vag", sound_file())}};
+    CHECK(extract(packs).empty());
+    for (const char *file : {"defs/disc.json", "levels/level3/level3.glb", "models/box/box.glb",
+                             "audio/sfx/a.wav", "PAK/asset-MISC.PAK", "disc.bin"}) {
+        CHECK(fake_disk().has(fs::path("/stage") / file));
+    }
+    CHECK(fake_disk().has("/media/game.iso"));
+    for (const auto &[name, bytes] : packs) {
+        CHECK(!fake_disk().has("/stage/PAK/asset-" + name));
+    }
+    // The image of the edition still gives the packs, to which the check of a disc holds them.
+    fake_disk().make_folder("/raw");
+    installer::extract_packs("/stage/disc.bin", "/raw");
+    for (const auto &[name, bytes] : packs) {
+        CHECK(disk_text("/raw/PAK/asset-" + name) == text_of(bytes));
+    }
+    // A pack that does not convert is named, and the image of the player stays.
+    for (const char *name : {"BG.PAK", "OB.PAK", "SFX.PAK"}) {
+        CHECK(extract({{name, std::vector<uint8_t>(3000, 'x')}}).find(name) != std::string::npos);
+        CHECK(fake_disk().has("/media/game.iso"));
+    }
 }
 
 void bad_discs_are_refused_and_leave_nothing() {
@@ -402,7 +430,7 @@ int main() {
     test_begin();
     every_disc_format_extracts_every_edition();
     extraction_reports_its_progress_and_checks_the_edition();
-    the_sounds_of_the_disc_stay_as_open_files_alone();
+    the_open_packs_of_the_disc_stay_as_open_files_alone();
     bad_discs_are_refused_and_leave_nothing();
     a_disk_without_room_is_refused_before_anything_is_written();
     disc_selection_is_validated();

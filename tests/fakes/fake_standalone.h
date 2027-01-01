@@ -89,7 +89,8 @@ inline void put_list(const std::filesystem::path &folder) {
         folder / df::level::kDiscListFile,
         R"({"schema": )" + std::to_string(DF_PACK_SCHEMA_VERSION) +
             R"(, "packs": {"MISC.PAK": [{"disc": "a.qpm", "file": "textures/misc/a.png", )"
-            R"("note": ""}], "SFX.PAK": [{"disc": "a.vag", "file": "", "note": "empty"}]}})");
+            R"("note": ""}], "BG.PAK": [], "OB.PAK": [], )"
+            R"("SFX.PAK": [{"disc": "a.vag", "file": "", "note": "empty"}]}})");
 }
 
 /** Puts a whole edition folder on the fake host, with the program of the synthetic edition. */
@@ -149,7 +150,7 @@ namespace df::level {
 std::vector<std::string> export_cursors(const std::filesystem::path &root) {
     auto &curable = fake::state.curable;
     if (std::find(curable.begin(), curable.end(), root) == curable.end()) {
-        return {"ob/brick/brick.raw: the disc has no asset-OB.PAK"};
+        return {"ob/brick/brick.raw: no such model in OB.PAK"};
     }
     fake::state.cured.push_back(root);
     for (const auto &path : cursor_files()) {

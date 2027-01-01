@@ -36,9 +36,9 @@ inline std::vector<std::string> cursor_files() {
 }
 
 /**
- * Writes the cursor files that a pack lacks from the packs of the disc under root/PAK. A file that
- * is there stays as it is, so an edit of the player is kept. Returns why a cursor has no files. A
- * failed write throws std::ios_base::failure.
+ * Writes the cursor files that a pack lacks, from its open models and from the textures of the disc
+ * under root/PAK. A file that is there stays as it is, so an edit of the player is kept. Returns
+ * why a cursor has no files. A failed write throws std::ios_base::failure.
  */
 std::vector<std::string> export_cursors(const std::filesystem::path &root);
 

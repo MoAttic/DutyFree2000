@@ -3,7 +3,7 @@
 // a kind in open_kinds.h, and defs/disc.json. That file names the schema of the pack and, for each
 // pack of the disc and in the order of its directory, the disc name, the open file and the note of
 // the kind. A file without a byte has no open file and the note empty:
-//   {"schema": 2, "packs": {"MISC.PAK": [
+//   {"schema": 3,"packs": {"MISC.PAK": [
 //     {"disc": "textures/0070.qpm", "file": "textures/0070.png", "note": "indexed 3"}]}}
 // They are built on the player's machine and are never part of a release or a repository.
 #pragma once
@@ -23,7 +23,8 @@ struct OpenReport {
     std::vector<std::string> closed;
     /** The packs and files that were refused, each with the reason. */
     std::vector<std::string> refused;
-    /** The files whose disc form came back with other bytes. Only check_open_files fills it. */
+    /** The files whose disc form came back with other bytes, and the open packs that are not built
+     *  as the disc has them. Only check_open_files fills it. */
     std::vector<std::string> differing;
 };
 
@@ -39,13 +40,16 @@ OpenPlace open_place(std::string_view disc_name);
 
 /**
  * Converts the files of the packs under root/PAK. Of two files with one name the one the game finds
- * is taken. Throws std::runtime_error, and writes no list, when a file of an open pack
- * (open_pack.h) does not convert both ways. A failed read or write throws std::ios_base::failure.
+ * is taken. Beside a list of the kept schema (open_pack.h) only the packs that became open since
+ * are converted, and every other open file stays as it is. Throws std::runtime_error, and writes no
+ * list, when a file of an open pack does not convert both ways. A failed read or write throws
+ * std::ios_base::failure.
  */
 OpenReport export_open_files(const std::filesystem::path &root);
 
-/** Converts every file of the packs under root/PAK to its open form and back, and writes nothing.
- */
-OpenReport check_open_files(const std::filesystem::path &root);
+/** Converts every file of the packs under disc/PAK to its open form and back. Then builds each open
+ *  pack among them from the open files under root, and holds its files and their places to those of
+ *  the disc. Writes nothing. */
+OpenReport check_open_files(const std::filesystem::path &root, const std::filesystem::path &disc);
 
 } // namespace df::level

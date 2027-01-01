@@ -220,8 +220,8 @@ void print_names(const char *title, const std::vector<std::string> &names) {
 }
 
 /** Extracts a disc into an empty folder, then converts each file of its packs to the open form and
- *  back. Prints what has no open form, was refused or came back different. The extraction itself
- *  holds the packs of open_pack.h to the disc and fails on a difference. Returns the exit code. */
+ *  back, and holds the packs that the game builds from the open files to those of the disc. Prints
+ *  what has no open form, was refused or came back different. Returns the exit code. */
 int cmd_open_check(const std::vector<std::string> &args) {
     if (args.size() != 2) {
         std::cerr << "usage: df_tool open-check <disc> <empty_dir>\n";
@@ -232,7 +232,11 @@ int cmd_open_check(const std::vector<std::string> &args) {
         throw std::runtime_error("The folder is missing or not empty");
     }
     std::cout << installer::extract(args[0], root, {}, {}).version << "\n";
-    const df::level::OpenReport report = df::level::check_open_files(root);
+    // An edition keeps no copy of the packs that the game builds, so the image gives them again.
+    const fs::path disc = root / "disc_packs";
+    fs::create_directory(disc);
+    installer::extract_packs(root / "disc.bin", disc);
+    const df::level::OpenReport report = df::level::check_open_files(root, disc);
     print_names("no open form: ", report.closed);
     print_names("refused: ", report.refused);
     print_names("different: ", report.differing);

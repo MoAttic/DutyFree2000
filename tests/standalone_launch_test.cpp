@@ -158,6 +158,8 @@ void older_open_files_are_converted_once() {
     fake::put_edition(edition, "SLES_500.78");
     fake_disk().put(edition / "defs/disc.json",
                     R"({"MISC.PAK": [{"disc": "a.qpm", "file": "textures/misc/a.png"}]})");
+    fake_disk().put(edition / "PAK/asset-BG.PAK", "levels");
+    fake_disk().put(edition / "PAK/asset-OB.PAK", "models");
     char program[] = "timesplitters";
     // Without its copy of the sounds it has to be read from a disc again.
     CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 1);
@@ -174,6 +176,27 @@ void older_open_files_are_converted_once() {
     CHECK(fake::state.messages.find("not converted: textures/bad.qpm") != std::string::npos);
     CHECK(fake_disk().text(edition / "disc.bin") == "disc" && fake::state.extracted.empty());
     CHECK(fake_disk().text(edition / "PAK/asset-SFX.PAK") == "sounds");
+}
+
+/** An edition of the release before this one has its sounds as open files alone. */
+void an_edition_with_open_sounds_is_converted_without_a_disc() {
+    fake::reset();
+    const fs::path edition = "/data/packs/eu";
+    fake::put_edition(edition, "SLES_500.78");
+    fake_disk().put(edition / "defs/disc.json",
+                    R"({"schema": 2, "packs": {"MISC.PAK": [], "BG.PAK": [], "OB.PAK": [],
+                        "SFX.PAK": [{"disc": "a.vag", "file": "", "note": "empty"}]}})");
+    fake_disk().put(edition / "PAK/asset-BG.PAK", "levels");
+    char program[] = "timesplitters";
+    // The list of that release does not stand in for the models.
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 1);
+    CHECK(fake::state.converted.empty());
+    fake_disk().put(edition / "PAK/asset-OB.PAK", "models");
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 41);
+    CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 42);
+    CHECK(fake::state.converted == std::vector<fs::path>{edition});
+    CHECK(fake::state.extracted.empty());
+    CHECK(fake_disk().text(edition / "disc.bin") == "disc");
 }
 
 void a_ready_system_folder_boots_without_its_edition_being_written() {
@@ -228,6 +251,7 @@ int main() {
     older_lighting_data_is_replaced_once();
     a_pack_from_before_the_cursors_writes_them_once();
     older_open_files_are_converted_once();
+    an_edition_with_open_sounds_is_converted_without_a_disc();
     a_ready_system_folder_boots_without_its_edition_being_written();
     no_data_exits_3_and_tells_where_to_put_the_disc();
     the_display_follows_the_environment();

@@ -124,7 +124,7 @@ Extracted extract(const fs::path &source, const fs::path &stage, const Progress 
     dfs::write_pack(
         stage, version, digest, [](const fs::path &dir) { df::host::make_dirs(dir); },
         [](const fs::path &file) { return df::host::create(file); });
-    report_build(progress, "textures and sounds", 1);
+    report_build(progress, "textures, models and sounds", 1);
     const auto open = df::level::export_open_files(stage);
     made.assets = open.converted;
     for (const auto &reason : open.refused) {
@@ -146,6 +146,10 @@ Extracted extract(const fs::path &source, const fs::path &stage, const Progress 
     }
     made.version = version;
     return made;
+}
+
+void extract_packs(const fs::path &image, const fs::path &folder) {
+    Disc(image).extract(folder, [](const std::string &, unsigned, unsigned, uint64_t, uint64_t) {});
 }
 
 std::string validate_disc(const fs::path &path) {

@@ -13,6 +13,8 @@ namespace fs = std::filesystem;
 
 constexpr uint32_t kMaxFileBytes = 64u * 1024u * 1024u;
 constexpr size_t kPackHeadBytes = 12;
+/** What the setup puts before the name of a pack, since Windows reserves some names. */
+constexpr std::string_view kStoredPrefix = "asset-";
 
 /** A reader of byte ranges of a file. */
 p4ck::Reader reader_of(std::istream &in) {
@@ -26,10 +28,9 @@ p4ck::Reader reader_of(std::istream &in) {
 
 /** The place of a pack in the search of the game. */
 size_t rank(const fs::path &path) {
-    constexpr std::array<std::string_view, 4> resident = {"asset-MISC.PAK", "asset-BG.PAK",
-                                                          "asset-OB.PAK", "asset-SFX.PAK"};
-    const std::string name = path.filename().string();
-    return static_cast<size_t>(std::ranges::find(resident, name) - resident.begin());
+    constexpr std::array<std::string_view, 4> resident = {"MISC.PAK", "BG.PAK", "OB.PAK",
+                                                          "SFX.PAK"};
+    return static_cast<size_t>(std::ranges::find(resident, name_on_disc(path)) - resident.begin());
 }
 } // namespace
 
@@ -58,6 +59,29 @@ std::vector<fs::path> packs_of(const fs::path &root) {
     std::vector<fs::path> packs = host::list(root / "PAK");
     std::ranges::sort(packs, {}, [](const fs::path &path) { return std::pair(rank(path), path); });
     return packs;
+}
+
+std::string name_on_disc(const fs::path &path) {
+    const std::string stored = path.filename().string();
+    return stored.substr(stored.starts_with(kStoredPrefix) ? kStoredPrefix.size() : size_t{0});
+}
+
+OpenFileReader files_under(const fs::path &root) {
+    return [root](const std::string &name) {
+        const fs::path path = root / name;
+        if (!host::is_file(path)) {
+            throw std::runtime_error("The pack has no " + name);
+        }
+        std::vector<uint8_t> bytes(static_cast<size_t>(host::size(path)));
+        host::open_read(path)->read(reinterpret_cast<char *>(bytes.data()),
+                                    static_cast<std::streamsize>(bytes.size()));
+        return bytes;
+    };
+}
+
+std::vector<Listed> listed_in(const fs::path &root, std::string_view name) {
+    const std::vector<uint8_t> list = files_under(root)(kDiscListFile);
+    return listed_files({reinterpret_cast<const char *>(list.data()), list.size()}, name);
 }
 
 void write_file(const fs::path &path, const std::vector<uint8_t> &bytes) {

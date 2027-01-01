@@ -61,7 +61,7 @@ These need your own disc, so no test runs them. The unit tests use made up level
 - Each of those levels also gets `levels/levelN.painted_light.bin`, and its rooms draw lit in Baked and Dynamic, outdoor rooms with no lamp nearby too.
 - The last light of an outdoor level is its sun. On 1935 Tomb the ground is as bright as in Authentic, the pillars cast shadows the way Authentic's do, and rooms below ground get no sun.
 - Setting up twice from one disc writes the same bytes, on every machine.
-- `levels/lighting_version.txt` names the version of this data. The first start after an update that changes it removes every `levels/levelN.*.*` file, bakes included, and writes new ones from the packs of the install. Baked then needs a new bake of each level.
+- `levels/lighting_version.txt` names the version of this data. The first start after an update that changes it removes every `levels/levelN.*.*` file, bakes included, and writes new ones from the open levels and the textures of the install. Baked then needs a new bake of each level.
 - Each surface of a room faces into the room.
 - Torches and flares are not in a light scene. The game queues them anew every frame, so no level file holds them.
 - Lights of props that the level setup places are not in a light scene, and Map Maker levels get none.

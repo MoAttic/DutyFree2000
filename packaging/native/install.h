@@ -37,6 +37,8 @@ struct Extracted {
 
 Extracted extract(const fs::path &source, const fs::path &stage, const Progress &progress,
                   const std::string &expected);
+/** Writes the packs of an ISO or a raw BIN into a folder as the disc has them. */
+void extract_packs(const fs::path &image, const fs::path &folder);
 std::string validate_disc(const fs::path &path);
 void install_runtime(const fs::path &root);
 void write_runtime(const fs::path &binary, const char *first, const char *last);
