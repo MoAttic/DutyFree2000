@@ -310,7 +310,7 @@ void a_turned_picture_turns_the_mouse_movement() {
 /** At every turn a click on the glass reaches the row that is drawn under it: the click for the
  *  right arrow of the tab lies where the turn put that arrow. */
 void a_turned_picture_turns_the_menu_pointer() {
-    constexpr int kWide = 1280, kHigh = 896, kArrowX = 1090, kArrowY = 120;
+    static constexpr int kWide = 1280, kHigh = 896, kArrowX = 1090, kArrowY = 120;
     const auto on_glass = [](uint32_t turns) {
         const std::pair<int, int> places[] = {{kArrowX, kArrowY},
                                               {kHigh - kArrowY, kArrowX},
