@@ -64,6 +64,13 @@ struct DisplaySnapshot {
 };
 std::optional<DisplaySnapshot> g_prior_display;
 
+/** An SDL mode in the terms of MoTech, whose rate is in millihertz. */
+MoTechDisplayMode listed_mode(const SDL_DisplayMode &mode) {
+    const auto mhz = std::lround(mode.refresh_rate * float(MOTECH_MILLIHERTZ_PER_HERTZ));
+    return {static_cast<uint32_t>(mode.w), static_cast<uint32_t>(mode.h),
+            static_cast<uint32_t>(std::max(mhz, 0L))};
+}
+
 /** Finds the fullscreen mode nearest to size and returns error text when none fits. */
 std::string closest_mode(Size size, bool exact, SDL_DisplayMode &closest) {
     const bool found = SDL_GetClosestFullscreenDisplayMode(SDL_GetDisplayForWindow(g_win), size.w,
@@ -269,10 +276,7 @@ std::vector<MoTechDisplayMode> display_modes() {
     const std::unique_ptr<SDL_DisplayMode *, decltype(&SDL_free)> listed(
         SDL_GetFullscreenDisplayModes(SDL_GetDisplayForWindow(g_win), &count), SDL_free);
     for (int i = 0; listed && i < count; ++i) {
-        const SDL_DisplayMode &mode = *listed.get()[i];
-        const auto mhz = std::lround(mode.refresh_rate * float(MOTECH_MILLIHERTZ_PER_HERTZ));
-        modes.push_back({static_cast<uint32_t>(mode.w), static_cast<uint32_t>(mode.h),
-                         static_cast<uint32_t>(std::max(mhz, 0L))});
+        modes.push_back(listed_mode(*listed.get()[i]));
     }
     return modes;
 }
@@ -300,7 +304,8 @@ std::string set_mode(Size size, int display_mode, bool exact) {
         }
     }
     const bool exclusive = display_mode == kModeFullscreenExclusive;
-    if (display_mode && !shimmy_video_fullscreen(g_win, true, exclusive ? &closest : nullptr)) {
+    const MoTechDisplayMode wanted = listed_mode(closest);
+    if (display_mode && !shimmy_video_fullscreen(g_win, true, exclusive ? &wanted : nullptr)) {
         return "Cannot change display mode";
     }
     return {};
@@ -331,7 +336,8 @@ void restore_display() {
     SDL_SetWindowPosition(g_win, saved.x, saved.y);
     SDL_SetWindowSize(g_win, saved.width, saved.height);
     const bool exclusive = saved.fullscreen == kModeFullscreenExclusive;
-    if (!shimmy_video_fullscreen(g_win, saved.fullscreen != 0, exclusive ? &saved.mode : nullptr) ||
+    const MoTechDisplayMode prior = listed_mode(saved.mode);
+    if (!shimmy_video_fullscreen(g_win, saved.fullscreen != 0, exclusive ? &prior : nullptr) ||
         !set_vsync(saved.vsync)) {
         dfs_write_text(stderr, "Cannot restore display settings\n");
     }

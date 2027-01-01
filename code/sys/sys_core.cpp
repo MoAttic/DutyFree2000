@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_public.h"
+#include <cmath>
 #include <exception>
 #include <pthread.h>
 extern "C" {
@@ -48,9 +49,10 @@ pthread_t start_thread(size_t stack_bytes, Job &job) {
 }
 } // namespace
 
-/** Reads the shimmy clock. */
+/** Reads the shimmy clock, which answers in seconds. */
 uint64_t monotonic_ns() {
-    return shimmy_clock_now();
+    constexpr double kNsPerSecond = 1e9;
+    return static_cast<uint64_t>(std::llround(shimmy_clock_now(nullptr) * kNsPerSecond));
 }
 
 /** Asks the processor itself, so this file is built without any of those instructions. */

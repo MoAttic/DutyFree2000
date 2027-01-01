@@ -224,7 +224,7 @@ void SDL_free(void *memory) {
     std::free(memory);
 }
 void SDL_CleanupTLS() {}
-bool shimmy_video_fullscreen(SDL_Window *, bool on, const SDL_DisplayMode *mode) {
+bool shimmy_video_fullscreen(SDL_Window *, bool on, const MoTechDisplayMode *mode) {
     g_sdl.fullscreen_calls.push_back(!on ? "windowed" : mode ? "exclusive" : "desktop");
     return true;
 }
