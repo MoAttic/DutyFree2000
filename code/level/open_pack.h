@@ -35,6 +35,11 @@ inline constexpr std::array<OpenPack, 6> kOpenPacks = {{{"ANIM.PAK", 5, 6800436}
                                                         {"OB.PAK", 3, 0},
                                                         {"SFX.PAK", 2, 0}}};
 
+/** What the list names the music tracks of the disc by, and the first pack schema that had them as
+ *  open files. */
+inline constexpr std::string_view kMusicList = "MUSIC";
+inline constexpr int kMusicSince = 6;
+
 /** The first schema whose open files stay in use, as those of every later one do. */
 inline constexpr int kFirstKeptSchema =
     std::ranges::min_element(kOpenPacks, {}, &OpenPack::since)->since;
@@ -62,9 +67,9 @@ using OpenFileReader = std::function<std::vector<uint8_t>(const std::string &pat
  *  std::runtime_error when the list is of another schema or does not name the pack. */
 std::vector<Listed> listed_files(std::string_view list, std::string_view name);
 
-/** The packs of a list of an earlier schema whose open files stay as they are: all but those that
- *  became open since. Nothing for a list from before the first kept schema and for any other text.
- */
+/** The packs, and the music, of a list of an earlier schema whose open files stay as they are: all
+ *  but those that became open since. Nothing for a list from before the first kept schema and for
+ *  any other text. */
 std::map<std::string, std::vector<Listed>> kept_packs(std::string_view list);
 
 /** The form that a listed file has on the disc. Throws std::runtime_error and names an open file

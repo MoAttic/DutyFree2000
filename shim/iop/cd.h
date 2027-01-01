@@ -8,14 +8,16 @@
 #include <optional>
 #include <string_view>
 #include <vector>
-/** Opens a loose file of the mounted mod pack by disc path. Null means the pack lacks the file. */
-using CdModLookup = std::function<dfs::sys::Asset(std::string_view)>;
+/** Opens the file of the host that stands for one of the disc, by its disc path: one of a mod, or a
+ *  music track of the pack. Null leaves the path to the disc. A std::system_error says that there
+ * is no such file, and the one of the disc is not taken either. */
+using CdLookup = std::function<dfs::sys::Asset(std::string_view)>;
 /** Builds a file of the disc by its path from the open files of the pack. Nothing for a file that
  * the disc itself gives. */
 using CdBuild = std::function<std::optional<std::vector<uint8_t>>(std::string_view)>;
-/** Opens the disc image or folder at a path. A file of the mod pack wins over a built one, and that
- *  over the one of the disc. */
-bool cd_open(const char *path, CdModLookup mod = {}, CdBuild build = {});
+/** Opens the disc image or folder at a path. A file of the host wins over a built one, and that
+ * over the one of the disc. */
+bool cd_open(const char *path, CdLookup files = {}, CdBuild build = {});
 /**
  * Serves a call of a CD, file I/O or STREAM server and returns true. Any other server gives false.
  * A call of those servers that is not listed stops the run through shim_missing.

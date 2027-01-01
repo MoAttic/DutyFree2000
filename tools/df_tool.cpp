@@ -7,6 +7,7 @@
 #include "df_vu1.h"
 #include "install.h"
 #include "level/open_export.h"
+#include "qcommon/com_pack.h"
 #include "sys/sys_public.h"
 #include <algorithm>
 #include <filesystem>
@@ -220,8 +221,9 @@ void print_names(const char *title, const std::vector<std::string> &names) {
 }
 
 /** Extracts a disc into an empty folder, then converts each file of its packs to the open form and
- *  back, and holds the packs that the game builds from the open files to those of the disc. Prints
- *  what has no open form, was refused or came back different. Returns the exit code. */
+ *  back, and holds the packs that the game builds from the open files to those of the disc, and the
+ *  open music to its tracks. Prints what has no open form, was refused or came back different, and
+ *  the region that the game reads from pack.json. Returns the exit code. */
 int cmd_open_check(const std::vector<std::string> &args) {
     if (args.size() != 2) {
         std::cerr << "usage: df_tool open-check <disc> <empty_dir>\n";
@@ -232,19 +234,25 @@ int cmd_open_check(const std::vector<std::string> &args) {
         throw std::runtime_error("The folder is missing or not empty");
     }
     std::cout << installer::extract(args[0], root, {}, {}).version << "\n";
+    const auto manifest = dfs::read_pack_manifest(root);
+    const std::string region(manifest ? dfs::pack_region(manifest->edition) : "");
+    std::cout << "region " << (region.empty() ? "unknown" : region) << "\n";
     // An edition keeps no copy of the packs that the game builds, so the image gives them again.
     const fs::path disc = root / "disc_packs";
     fs::create_directory(disc);
     installer::extract_packs(root / "disc.bin", disc);
-    const df::level::OpenReport report = df::level::check_open_files(root, disc);
+    const df::level::OpenReport report =
+        df::level::check_open_files(root, disc, installer::disc_music(root / "disc.bin"));
     print_names("no open form: ", report.closed);
     print_names("refused: ", report.refused);
     print_names("different: ", report.differing);
     std::cout << "converted " << report.converted << "\n";
+    std::cout << "music " << report.tracks << ", least match " << report.least_match << " dB\n";
     std::cout << "different " << report.differing.size() << "\n";
     std::cout << "refused " << report.refused.size() << "\n";
     std::cout << "no open form " << report.closed.size() << "\n";
-    return report.differing.empty() && report.refused.empty() ? 0 : kExitFailure;
+    const bool same = report.differing.empty() && report.refused.empty();
+    return same && !region.empty() ? 0 : kExitFailure;
 }
 
 /** The value of a release flag, or empty text when the flag is absent. */

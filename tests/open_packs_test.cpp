@@ -10,8 +10,11 @@
 #include "level/sound_wav.h"
 #include "record_fixture.h"
 #include "shape_fixture.h"
+#include <array>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 
 namespace fs = std::filesystem;
 using dfs::test::fake_disk;
@@ -59,7 +62,7 @@ Bytes moves_of(uint32_t tag) {
 void put_edition() {
     fake_disk().clear();
     dfs::test::put_pack(kFolder, "eu", "digest");
-    fake_disk().put(kFolder / "defs/disc.json", R"({"schema": 5, "packs": {"SFX.PAK": [
+    fake_disk().put(kFolder / "defs/disc.json", R"({"schema": 6, "packs": {"SFX.PAK": [
         {"disc": "sfx/a.vag", "file": "audio/sfx/a.wav", "note": ""},
         {"disc": "sfx/b.vag", "file": "audio/sfx/b.wav", "note": ""}], "OB.PAK": [
         {"disc": "ob/a/a.raw", "file": "models/a/a.glb", "note": "model"},
@@ -212,6 +215,69 @@ void a_program_without_a_pack_builds_nothing() {
     fake_disk().clear();
     fake_disk().put("/tool/program", "elf");
     CHECK(!dfs::open_pack_build("/tool", {}));
+    CHECK(!dfs::host_file_lookup("/tool", {}));
+}
+
+/** The text of the file that stands for a path of the disc, or why there is none. */
+std::string found(const CdLookup &files, std::string_view path) {
+    try {
+        const dfs::sys::Asset file = files(path);
+        std::array<char, 32> text{};
+        return file ? std::string(text.data(), std::fread(text.data(), 1, text.size(), file.get()))
+                    : "the disc";
+    } catch (const std::system_error &) {
+        return "no file";
+    }
+}
+
+void the_music_comes_from_the_open_files_alone() {
+    put_edition();
+    fake_disk().put(kFolder / "audio/music/1001.ogg", "base");
+    fake_disk().put(kFolder / "audio/music/1002.ogg", "base");
+    fake_disk().put(kFolder / "audio/music/1003.ogg", "base");
+    fake_disk().put(kFolder / "expansions/more/audio/music/1002.ogg", "expansion");
+    fake_disk().put(kFolder / "expansions/more/audio/music/1003.ogg", "expansion");
+    fake_disk().put(kMods / "loud/audio/music/1003.ogg", "mod");
+    fake_disk().put(kMods / "loud/music/1004.msc", "track of the mod");
+    fake_disk().put(kMods / "loud/pak/misc.pak", "pack of the mod");
+    const auto mod = dfs::ModPack::load(kMods, "loud");
+    const CdLookup own = dfs::host_file_lookup(kFolder, {});
+    CHECK(found(own, "MUSIC/1001.MSC") == "base" && found(own, "music/1001.msc") == "base");
+    CHECK(found(own, "MUSIC/1003.MSC") == "expansion");
+    const CdLookup modded = dfs::host_file_lookup(kFolder, mod);
+    CHECK(found(modded, "MUSIC/1002.MSC") == "expansion" &&
+          found(modded, "MUSIC/1003.MSC") == "mod");
+    CHECK(found(modded, "MUSIC/1004.MSC") == "track of the mod");
+    CHECK(found(modded, "PAK/MISC.PAK") == "pack of the mod");
+    // The track of the disc never stands in for one that the pack lacks.
+    for (const char *path : {"MUSIC/1004.MSC", "MUSIC/1001.TXT", "MUSIC/.MSC", "MUSIC/A/B.MSC"}) {
+        CHECK(found(own, path) == "no file");
+    }
+    CHECK(found(own, "PAK/MISC.PAK") == "the disc" && found(own, "SYSTEM.CNF") == "the disc");
+    // Without a pack only the files of the mod come from the host.
+    const CdLookup bare = dfs::host_file_lookup("/tool", mod);
+    CHECK(found(bare, "MUSIC/1003.MSC") == "the disc");
+    CHECK(found(bare, "MUSIC/1004.MSC") == "track of the mod");
+}
+
+void the_region_comes_from_the_edition_of_the_pack() {
+    fake_disk().clear();
+    const auto region = [](const char *edition, const char *program) {
+        dfs::test::put_pack(kFolder, edition, "digest");
+        return dfs::console_region(kFolder / program);
+    };
+    CHECK(region("eu", "SLES_500.78") == "eu" && region("us-1.1", "SLUS_200.90") == "us");
+    // The pack decides and not the name of the program.
+    CHECK(region("us-2.0", "SLES_500.78") == "us");
+    std::string why;
+    try {
+        (void)region("jp", "SLUS_200.90");
+    } catch (const std::runtime_error &e) {
+        why = e.what();
+    }
+    CHECK(why == "pack.json names the unknown edition jp");
+    CHECK(dfs::console_region("/tool/SLES_500.78") == "eu");
+    CHECK(dfs::console_region("/tool/SLUS_200.90") == "us");
 }
 } // namespace
 
@@ -225,5 +291,7 @@ int main() {
     the_animations_and_the_menu_come_from_the_open_files_of_every_layer();
     a_broken_or_missing_file_is_named();
     a_program_without_a_pack_builds_nothing();
+    the_music_comes_from_the_open_files_alone();
+    the_region_comes_from_the_edition_of_the_pack();
     return test_finish();
 }

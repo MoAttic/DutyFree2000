@@ -3,17 +3,21 @@
 #include "disc.h"
 #include "level/cursor_files.h"
 #include "level/level_export.h"
+#include "level/music_ogg.h"
 #include "level/open_export.h"
 #include "level/open_pack.h"
 #include "qcommon/com_pack.h"
+#include <array>
 #include <chrono>
 #include <iostream>
+#include <memory>
 
 namespace installer {
 
 /** The disk space of an extracted pack with its disc image as a plain ISO: the v2.00 pack measured
- *  1156 MiB. Raise it when a release makes extract write more. */
-static constexpr uint64_t kPackBytes = uint64_t{1156} * 1024 * 1024;
+ *  1156 MiB, and its two hours of music take about 200 MiB as Ogg files. Raise it when a release
+ *  makes extract write more. */
+static constexpr uint64_t kPackBytes = uint64_t{1156 + 200} * 1024 * 1024;
 
 /** Refuses, before anything is written, a disk that cannot hold the pack of a disc image. */
 static void require_space(const fs::path &source, const fs::path &stage) {
@@ -29,9 +33,14 @@ static void require_space(const fs::path &source, const fs::path &stage) {
 }
 
 /** The shares of the whole extraction that the image and the packs of the disc take. */
-static constexpr float kImageShare = 0.60f, kPackShare = 0.28f;
-/** The steps that build files from the packs, which share the rest. */
+static constexpr float kImageShare = 0.50f, kPackShare = 0.22f;
+/** The steps that build files from those, and the part of the whole that is done when each starts.
+ */
 static constexpr uint32_t kBuildSteps = 3;
+static constexpr std::array<float, kBuildSteps> kBuildStarts = {kImageShare + kPackShare, 0.94f,
+                                                                0.97f};
+/** Where the music starts in the first of them, which ends with it. */
+static constexpr float kMusicStart = 0.78f;
 static constexpr uint64_t kMiB = 1024 * 1024;
 
 /** A file name in printable ASCII, which the line under the bar holds. */
@@ -53,9 +62,7 @@ static uint32_t mebibytes(uint64_t bytes) {
 /** Reports one of the steps that build files from the packs. */
 static void report_build(const Progress &progress, const char *what, uint32_t step) {
     if (progress) {
-        const float start = kImageShare + kPackShare;
-        progress({Activity::Unpacking, what, step, kBuildSteps, 0,
-                  start + (1 - start) * static_cast<float>(step - 1) / kBuildSteps});
+        progress({Activity::Unpacking, what, step, kBuildSteps, 0, kBuildStarts.at(step - 1)});
     }
 }
 
@@ -125,7 +132,16 @@ Extracted extract(const fs::path &source, const fs::path &stage, const Progress 
         stage, version, digest, [](const fs::path &dir) { df::host::make_dirs(dir); },
         [](const fs::path &file) { return df::host::create(file); });
     report_build(progress, "textures, models and sounds", 1);
-    const auto open = df::level::export_open_files(stage);
+    df::level::DiscMusic music = disc_music(image);
+    music.done = [&progress, all = music.tracks.size()](const std::string &track, size_t done) {
+        if (progress) {
+            const float part = static_cast<float>(done) / static_cast<float>(all);
+            progress({Activity::Unpacking, "MUSIC/" + track, static_cast<uint32_t>(done),
+                      static_cast<uint32_t>(all), 0,
+                      kMusicStart + (kBuildStarts[1] - kMusicStart) * part});
+        }
+    };
+    const auto open = df::level::export_open_files(stage, music);
     made.assets = open.converted;
     for (const auto &reason : open.refused) {
         std::cerr << "DutyFree2000: not converted: " << reason << '\n';
@@ -150,6 +166,21 @@ Extracted extract(const fs::path &source, const fs::path &stage, const Progress 
 
 void extract_packs(const fs::path &image, const fs::path &folder) {
     Disc(image).extract(folder, [](const std::string &, unsigned, unsigned, uint64_t, uint64_t) {});
+}
+
+df::level::DiscMusic disc_music(const fs::path &image) {
+    auto disc = std::make_shared<Disc>(image);
+    const Directory files = disc->identify().music;
+    df::level::DiscMusic music;
+    for (const auto &[name, entry] : files) {
+        music.tracks.push_back(name);
+    }
+    music.read = [disc, files](const std::string &track) {
+        const Entry entry = files.at(track);
+        const std::string bytes = disc->range(entry, 0, entry.size);
+        return std::vector<uint8_t>(bytes.begin(), bytes.end());
+    };
+    return music;
 }
 
 std::string validate_disc(const fs::path &path) {

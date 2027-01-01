@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The stream music against a disc held in memory: one current track through every replace, stop and
-// hold, and a loop that wraps at one exact frame with no drift.
+// hold, and a loop that wraps at one exact frame with no drift, for a track of the disc and for an
+// Ogg file of the pack.
 #include "client/snd_music.h"
 #include "dfs_check.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <numbers>
+#include <utility>
 #include <vector>
 
 using dfs::client::Music;
@@ -22,6 +26,9 @@ constexpr uint64_t kLoop = 152;
 constexpr size_t kRamp = kAudioRateHz * MOTECH_MUSIC_DECLICK_MS / 1000;
 /** The sectors of the test disc: a steady quiet track, a steady loud one and one that moves. */
 constexpr uint32_t kQuiet = 1, kLoud = 2, kMoving = 3, kMissing = 4;
+/** The sector from which on the disc holds an Ogg file, and the frames of its track. */
+constexpr uint32_t kSong = 100;
+constexpr size_t kSongFrames = 2205;
 constexpr int kQuietLevel = 1024, kLoudLevel = 1792;
 
 /** A track whose block at index holds nibble(index) on the left and its negative on the right. */
@@ -56,7 +63,43 @@ const std::vector<uint8_t> *on_disc(uint32_t sector) {
     }
 }
 
+/** The Ogg file on the disc, which a case replaces. */
+std::vector<uint8_t> &song() {
+    static std::vector<uint8_t> file;
+    return file;
+}
+
+/** An Ogg file with a tone on the left and a lower one on the right. */
+std::vector<uint8_t> song_at(uint32_t rate) {
+    std::vector<int16_t> samples;
+    for (size_t i = 0; i < kSongFrames; ++i) {
+        const double turn = 2 * std::numbers::pi * static_cast<double>(i) / kSongFrames;
+        samples.push_back(static_cast<int16_t>(std::lround(8000 * std::sin(turn * 20))));
+        samples.push_back(static_cast<int16_t>(std::lround(4000 * std::sin(turn * 10))));
+    }
+    dfs::client::OggWriter writer(rate);
+    writer.put(samples);
+    return writer.finish();
+}
+
+/** Reads sectors of the Ogg file, the last one filled up with zeros. */
+uint32_t read_song(size_t sector, uint32_t count, uint8_t *dst) {
+    for (uint32_t i = 0; i < count; ++i, dst += dfs::client::kDiscSectorBytes) {
+        const size_t at = (sector + i) * dfs::client::kDiscSectorBytes;
+        if (at >= song().size()) {
+            return i;
+        }
+        std::memset(dst, 0, dfs::client::kDiscSectorBytes);
+        std::memcpy(dst, song().data() + at,
+                    std::min<size_t>(song().size() - at, dfs::client::kDiscSectorBytes));
+    }
+    return count;
+}
+
 uint32_t read_disc(uint32_t sector, uint32_t count, uint8_t *dst) {
+    if (sector >= kSong) {
+        return read_song(sector - kSong, count, dst);
+    }
     const std::vector<uint8_t> *bytes = on_disc(sector);
     if (bytes == nullptr) {
         return 0;
@@ -97,12 +140,11 @@ int loudest(const std::vector<int> &levels) {
 
 /** The left channel of the moving track as one loop at the mix rate. */
 std::vector<int> moving_loop() {
-    dfs::client::MscDecoder decoder(kDisc, kMoving, kTrackBytes);
-    const std::vector<int16_t> mixed =
-        dfs::client::to_mix_rate(decoder.decode([] { return false; }));
+    const auto moving =
+        dfs::client::load_song({kDisc, kMoving, kTrackBytes, 0}, [] { return false; });
     std::vector<int> left;
-    for (size_t i = 0; i < mixed.size(); i += dfs::client::kChannels) {
-        left.push_back(mixed[i]);
+    for (size_t i = 0; i < moving->samples.size(); i += dfs::client::kChannels) {
+        left.push_back(moving->samples[i]);
     }
     return left;
 }
@@ -223,6 +265,71 @@ void an_error_while_loading_drops_the_song() {
     music.open(kDisc, kQuiet, kTrackBytes, 0);
     CHECK(steady_from(play(music, kRamp * 2), kRamp, kQuietLevel));
 }
+
+/** Starts the Ogg file on the disc. */
+void open_song(Music &music) {
+    music.open(kDisc, kSong, static_cast<uint32_t>(song().size()), 0);
+}
+
+void an_ogg_file_loops_at_its_exact_length() {
+    // The same frames at two rates, so the loops have another length at the mix rate.
+    for (const auto &[rate, loop] : {std::pair<uint32_t, size_t>{44100, 2400}, {48000, 2205}}) {
+        song() = song_at(rate);
+        CHECK(song().size() > dfs::client::kDiscSectorBytes);
+        Music music;
+        open_song(music);
+        const std::vector<int> levels = play(music, loop * 3);
+        const int top = loudest(levels);
+        CHECK(top > 7000 && top < 9000);
+        bool same = true;
+        for (size_t i = kRamp; i + loop < levels.size(); ++i) {
+            same = same && levels[i] == levels[i + loop];
+        }
+        CHECK(same && music.frames() == loop * 3);
+    }
+}
+
+void a_broken_ogg_file_is_silent() {
+    const std::vector<uint8_t> whole = song_at(44100);
+    std::vector<uint8_t> half = whole, torn = whole;
+    half.resize(half.size() / 2);
+    std::fill(torn.begin() + 200, torn.end(), uint8_t{7});
+    for (const auto &bytes : {half, torn, std::vector<uint8_t>{'O', 'g', 'g', 'S', 1, 2, 3, 4}}) {
+        song() = bytes;
+        song().resize(std::max<size_t>(song().size(), kStreamMinBytes));
+        Music music;
+        open_song(music);
+        CHECK(steady_from(play(music, kRamp), 0, 0));
+    }
+}
+
+void a_loaded_state_finds_its_track_again() {
+    static uint32_t place = 0;
+    constexpr AudioDisc moved{[](const char *, uint32_t *size, uint32_t *sector) {
+                                  *size = 64;
+                                  *sector = place;
+                                  return place != 0;
+                              },
+                              nullptr};
+    sound_clock_reset();
+    const auto &stream = sound_clock().stream;
+    sound_track("MUSIC/1001.MSC");
+    sound_clock().rebased = false;
+    place = 7;
+    sound_clock_sync_stream(moved);
+    CHECK(stream.disc_lsn == 7 && stream.file_size == 64);
+    // Nothing looks for a track that plays on.
+    place = 9;
+    sound_clock_sync_stream(moved);
+    CHECK(stream.disc_lsn == 7);
+    sound_clock().stream.frames = 5;
+    sound_clock().rebased = true;
+    sound_clock_sync_stream(moved);
+    CHECK(stream.disc_lsn == 9 && stream.frames == 5);
+    place = 0;
+    sound_clock_sync_stream(moved);
+    CHECK(stream.disc_lsn == 0 && stream.file_size == 0);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -237,5 +344,8 @@ int main(int argc, char **argv) {
     cases.run("seek", a_seek_starts_inside_the_loop);
     cases.run("unreadable", an_unreadable_track_is_silent);
     cases.run("load_error", an_error_while_loading_drops_the_song);
+    cases.run("ogg", an_ogg_file_loops_at_its_exact_length);
+    cases.run("broken_ogg", a_broken_ogg_file_is_silent);
+    cases.run("loaded_state", a_loaded_state_finds_its_track_again);
     return test_finish();
 }

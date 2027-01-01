@@ -9,6 +9,7 @@
 #include "install.h"
 #include "level/cursor_files.h"
 #include "level/level_export.h"
+#include "level/music_ogg.h"
 #include "level/open_export.h"
 #include "level/open_pack.h"
 #include "qcommon/com_mod.h"
@@ -83,12 +84,16 @@ inline void reset() {
 /** The open file of a made up edition that its list of open files names. */
 inline constexpr const char *kTexture = "textures/misc/a.png";
 
+/** Its music track. */
+inline constexpr const char *kSong = "audio/music/1001.ogg";
+
 /** Puts the list of the open files of this release into an edition folder. */
 inline void put_list(const std::filesystem::path &folder) {
     df::host::fake_disk().put(
         folder / df::level::kDiscListFile,
         R"({"schema": )" + std::to_string(DF_PACK_SCHEMA_VERSION) +
             R"(, "packs": {"MISC.PAK": [{"disc": "a.qpm", "file": "textures/misc/a.png", )"
+            R"("note": ""}], "MUSIC": [{"disc": "1001.MSC", "file": "audio/music/1001.ogg", )"
             R"("note": ""}], "ANIM.PAK": [], "BG.PAK": [], "FRONTEND.PAK": [], "OB.PAK": [], )"
             R"("SFX.PAK": [{"disc": "a.vag", "file": "", "note": "empty"}]}})");
 }
@@ -103,6 +108,7 @@ inline void put_edition(const std::filesystem::path &folder, const std::string &
     disk.put(folder / "version.json", "{}");
     put_list(folder);
     disk.put(folder / kTexture, "png");
+    disk.put(folder / kSong, "ogg");
     for (const auto &path : df::level::cursor_files()) {
         disk.put(folder / path, "cursor");
     }
@@ -157,12 +163,15 @@ std::vector<std::string> export_cursors(const std::filesystem::path &root) {
     }
     return {};
 }
-OpenReport export_open_files(const std::filesystem::path &root) {
+OpenReport export_open_files(const std::filesystem::path &root, const DiscMusic &music) {
     if (!fake::state.convert_error.empty()) {
         throw std::runtime_error(fake::state.convert_error);
     }
     fake::state.converted.push_back(root);
     fake::put_list(root);
+    for (const std::string &track : music.tracks) {
+        df::host::fake_disk().put(root / "audio/music" / (track + ".ogg"), "ogg");
+    }
     return {1, {}, {"textures/bad.qpm: broken"}, {}};
 }
 bool lighting_is_current(const std::filesystem::path &root) {
@@ -179,6 +188,12 @@ ExportReport export_lighting(const std::filesystem::path &root) {
 } // namespace df::level
 
 namespace installer {
+df::level::DiscMusic disc_music(const std::filesystem::path &image) {
+    if (df::host::fake_disk().text(image) != "disc") {
+        throw std::runtime_error("Invalid disc.");
+    }
+    return {{"1001"}, {}};
+}
 std::string validate_disc(const std::filesystem::path &path) {
     const auto extension = path.extension();
     const bool image = extension == ".iso" || extension == ".bin" || extension == ".chd";

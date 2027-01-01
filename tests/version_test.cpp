@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Unit tests for multi-version region handling (ROMVER, SYSTEM.CNF detection) and PAL/NTSC audio
-// vblank timing. The disc images live on the fake disk.
+// Unit tests for multi-version region handling (ROMVER) and PAL/NTSC audio vblank timing. The disc
+// image lives on the fake disk.
 #include "client/snd_public.h"
 #include "dfs_check.h"
 #include "fakes/fake_disk.h"
@@ -101,20 +101,16 @@ int main() {
     read_romver(rv);
     CHECK(std::strcmp(rv, "0200AC20040614") == 0);
 
-    // Disc SYSTEM.CNF auto-detection when region is unset.
-    std::string eu_iso = make_cnf_iso("/disc/ver_eu.iso",
-                                      "BOOT2 = cdrom0:\\SLES_500.78;1\nVER = 1.00\nVMODE = PAL\n");
+    // The region belongs to the console, so no boot file of a disc changes it.
+    const std::string iso = make_cnf_iso(
+        "/disc/ver_eu.iso", "BOOT2 = cdrom0:\\SLES_500.78;1\nVER = 1.00\nVMODE = PAL\n");
     cd_reset_state();
-    CHECK(cd_open(eu_iso.c_str()));
-    CHECK(std::strcmp(cd_romver(), "0200EC20040614") == 0);
+    CHECK(cd_open(iso.c_str()));
+    CHECK(std::strcmp(cd_romver(), "0200AC20040614") == 0);
+    cd_set_region("eu");
+    CHECK(cd_open(iso.c_str()));
     read_romver(rv);
     CHECK(std::strcmp(rv, "0200EC20040614") == 0);
-
-    std::string us_iso = make_cnf_iso("/disc/ver_us.iso",
-                                      "BOOT2 = cdrom0:\\SLUS_200.90;1\nVER = 1.10\nVMODE = NTSC\n");
-    cd_reset_state();
-    CHECK(cd_open(us_iso.c_str()));
-    CHECK(std::strcmp(cd_romver(), "0200AC20040614") == 0);
 
     // PAL (50 Hz) vs NTSC (59.94 Hz) vblank audio timing.
     sound_reset_state();

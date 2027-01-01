@@ -56,6 +56,9 @@ std::vector<uint8_t> load_entry(const PackFile &pack, const p4ck::Entry &entry) 
 }
 
 std::vector<fs::path> packs_of(const fs::path &root) {
+    if (!host::is_dir(root / "PAK")) {
+        return {};
+    }
     std::vector<fs::path> packs = host::list(root / "PAK");
     std::ranges::sort(packs, {}, [](const fs::path &path) { return std::pair(rank(path), path); });
     return packs;

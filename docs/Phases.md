@@ -123,8 +123,8 @@ Near 75% decomp, a console mode and a deterministic level and mode loader tie in
   the thread leaves silence. `audio_path_test`, `audio_output_test`.
 - Voices, built: the four phases of the PS2 envelope in integer steps, on the tick clock and on the mix thread alike.
   `audio_clock_test`.
-- Music, built: one MoTech transport track, decoded whole, faded over 5 ms and looped at one exact frame.
-  `music_test`.
+- Music, built: one MoTech transport track, decoded whole, faded over 5 ms and looped at one exact frame. The
+  setup turns each track of the disc into an Ogg Vorbis file, which the game plays. `music_test`.
 - Host mix, built: the SPU2 voices, the stream music and the MoTech mixer, the Audio plugin of the engine, are three
   buses. A stopped engine sound fades over 5 ms and a full mixer gives up its quietest one. `audio_path_test`.
   `s_volume`, `s_musicvolume` and `s_sfxvolume` apply from the next tick. `client_test`.

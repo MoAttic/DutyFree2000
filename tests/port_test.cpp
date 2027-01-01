@@ -3,6 +3,7 @@
 // the test, so it opens nothing.
 #include "committed_files.h"
 #include "dfs_check.h"
+#include "qcommon/com_pack.h"
 #include <algorithm>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -33,9 +34,12 @@ int main() {
 
     const auto registry = nlohmann::ordered_json::parse(dfs::test::kVersionsJson);
     std::vector<std::string> registered;
-    for (const auto &[version, unused] : registry.at(dumps.substr(hash + 1)).items()) {
+    for (const auto &[version, entry] : registry.at(dumps.substr(hash + 1)).items()) {
         registered.push_back(version);
+        // The game takes the region from the edition that pack.json names.
+        CHECK(dfs::pack_region(version) == entry.at("region").get<std::string>());
     }
+    CHECK(dfs::pack_region("").empty() && dfs::pack_region("jp").empty());
     const auto versions = port.at("game").at("versions").get<std::vector<std::string>>();
     CHECK(versions == registered);
     CHECK((versions == std::vector<std::string>{"us-2.0", "us-1.1", "eu"}));

@@ -3,6 +3,7 @@
 // models, from made up files held in memory.
 #include "client/snd_adpcm.h"
 #include "fakes/fake_host.h"
+#include "level/music_ogg.h"
 #include "level/open_export.h"
 #include "level/open_pack.h"
 #include "level/p4ck.h"
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -304,7 +306,7 @@ void the_open_files_of_the_packs_are_written() {
     put("/stage/PAK/asset-MISC.PAK", pack_of({{"Textures/0070.qpm", mipped()}}));
     put("/stage/PAK/asset-SFX.PAK", pack_of({{"sfx/gong.vag", sound}, {"sfx/none.vag", {}}}));
     disk.put("/stage/PAK/asset-TEXT.PAK", "this file is no pack");
-    const auto report = df::level::export_open_files("/stage");
+    const auto report = df::level::export_open_files("/stage", {});
     assert(report.converted == 2 && report.refused.size() == 2);
     assert(report.closed == std::vector<std::string>{"new/a.raw"});
     assert(report.refused[0].starts_with("textures/../x.qpm: "));
@@ -315,7 +317,7 @@ void the_open_files_of_the_packs_are_written() {
     assert(df::level::write_vag(df::level::read_wav(Bytes(wav.begin(), wav.end()))) == sound);
     // The name of the disc keeps its case, by which the game looks it up.
     assert(disk.text("/stage/defs/disc.json") ==
-           "{\n  \"schema\": 5,\n  \"packs\": {\n"
+           "{\n  \"schema\": 6,\n  \"packs\": {\n"
            "    \"EXTRA.PAK\": [\n"
            "      {\"disc\": \"textures/0070.qpm\", \"file\": \"textures/0070.png\", \"note\": "
            "\"indexed 3\"}\n    ],\n"
@@ -326,7 +328,7 @@ void the_open_files_of_the_packs_are_written() {
            "      {\"disc\": \"sfx/gong.vag\", \"file\": \"audio/sfx/gong.wav\", \"note\": \"\"},\n"
            "      {\"disc\": \"sfx/none.vag\", \"file\": \"\", \"note\": \"empty\"}\n"
            "    ]\n  }\n}\n");
-    const auto check = df::level::check_open_files("/stage", "/stage");
+    const auto check = df::level::check_open_files("/stage", "/stage", {});
     // The check converts the texture of each pack.
     assert(check.converted == 3 && check.differing.empty() && check.refused == report.refused);
 }
@@ -348,7 +350,7 @@ void the_sounds_give_their_pack_again() {
     const Bytes gong = vag({{0x04, 0, 9}, {0x04, 1, 7}}), full = vag({{0x10, 1, 0x77}});
     const Bytes pack = pack_of({{"sfx/gong.vag", gong}, {"sfx/none.vag", {}}, {"sfx/a.vag", full}});
     put_sounds(pack);
-    df::level::export_open_files("/stage");
+    df::level::export_open_files("/stage", {});
     const Bytes list = stage_file(df::level::kDiscListFile);
     const std::string text(list.begin(), list.end());
     assert(df::level::build_open_pack(text, "SFX.PAK", stage_file) == pack);
@@ -364,9 +366,9 @@ void the_sounds_give_their_pack_again() {
                     {"sfx/none.vag", {}},
                     {"sfx/a.vag", full}}));
     assert(refused([&] { (void)df::level::build_open_pack(text, "MISC.PAK", stage_file); }));
-    for (const char *bad : {"", "[]", R"({"schema": 4, "packs": {"SFX.PAK": []}})",
-                            R"({"schema": 5, "packs": {"SFX.PAK": [1]}})",
-                            R"({"schema": 5, "packs": {"SFX.PAK": [
+    for (const char *bad : {"", "[]", R"({"schema": 5, "packs": {"SFX.PAK": []}})",
+                            R"({"schema": 6, "packs": {"SFX.PAK": [1]}})",
+                            R"({"schema": 6, "packs": {"SFX.PAK": [
                                 {"disc": "new/a.raw", "file": "new/a", "note": ""}]}})"}) {
         assert(refused([&] { (void)df::level::build_open_pack(bad, "SFX.PAK", stage_file); }));
     }
@@ -422,7 +424,7 @@ struct OpenPacks {
 void the_open_files_give_their_packs_again() {
     const OpenPacks packs;
     packs.put();
-    const auto report = df::level::export_open_files("/stage");
+    const auto report = df::level::export_open_files("/stage", {});
     assert(report.converted == 14 && report.refused.empty() && report.closed.empty());
     assert(df::level::build_open_pack(stage_list(), "BG.PAK", stage_file) == packs.levels);
     assert(df::level::build_open_pack(stage_list(), "OB.PAK", stage_file) == packs.models);
@@ -432,7 +434,7 @@ void the_open_files_give_their_packs_again() {
     assert(df::host::fake_disk().has("/stage/defs/icons/tssave.json"));
     assert(df::host::fake_disk().has("/stage/audio/sfx/a.2.wav"));
     assert(!df::host::fake_disk().has("/stage/models/anim/data/run.2.glb"));
-    assert(df::level::check_open_files("/stage", "/stage").differing.empty());
+    assert(df::level::check_open_files("/stage", "/stage", {}).differing.empty());
     // The check names the packs that the game gets other than the disc has them.
     const auto pads = df::level::open_place("pad/data/level3.raw");
     put_stage(pads.path, pads.kind->open(dfs::test::pad_file(7)).bytes);
@@ -445,10 +447,10 @@ void the_open_files_give_their_packs_again() {
     dfs::test::put(step, 12, 78); // the tag of a foot
     put_stage("models/anim/data/walk.glb",
               df::level::open_place("anim/a.raw").kind->open(step).bytes);
-    assert(df::level::check_open_files("/stage", "/stage").differing ==
+    assert(df::level::check_open_files("/stage", "/stage", {}).differing ==
            std::vector<std::string>({"MISC.PAK", "OB.PAK", "ANIM.PAK", "FRONTEND.PAK"}));
     df::host::fake_disk().files.erase("/stage/levels/level3/level3.glb");
-    assert(df::level::check_open_files("/stage", "/stage").refused ==
+    assert(df::level::check_open_files("/stage", "/stage", {}).refused ==
            std::vector<std::string>{"BG.PAK: The pack has no levels/level3/level3.glb"});
 }
 
@@ -461,12 +463,12 @@ void files_of_one_name_keep_their_own_bytes() {
                                 {"sfx/a.vag", three},
                                 {"sfx/A.vag", two}});
     put_sounds(pack);
-    assert(df::level::export_open_files("/stage").converted == 3);
+    assert(df::level::export_open_files("/stage", {}).converted == 3);
     const auto files = df::level::listed_files(stage_list(), "SFX.PAK");
     assert(files[1].file == "audio/sfx/a.wav" && files[2].file == "audio/sfx/a.2.wav");
     assert(files[3].file == "audio/sfx/a.3.wav" && files[4].file == "audio/sfx/a.2.wav");
     assert(df::level::build_open_pack(stage_list(), "SFX.PAK", stage_file) == pack);
-    assert(df::level::check_open_files("/stage", "/stage").differing.empty());
+    assert(df::level::check_open_files("/stage", "/stage", {}).differing.empty());
 }
 
 void a_pack_above_its_memory_is_refused() {
@@ -484,13 +486,150 @@ void a_pack_above_its_memory_is_refused() {
                   "Make an edited file smaller");
 }
 
+/** A track of the disc: a steady level on the left, and the same one below zero on the right. */
+Bytes track_of(uint8_t step, size_t blocks) {
+    Bytes track(blocks * 2 * 16);
+    for (size_t block = 0; block < blocks * 2; ++block) {
+        // Two blocks up and two down, so that the level is no constant.
+        const bool low = (block / 2 + block / blocks) % 2 == 1;
+        const auto nibble = static_cast<uint8_t>(low ? 16 - step : step);
+        track[block * 16] = 2;
+        std::fill_n(track.begin() + static_cast<std::ptrdiff_t>(block * 16 + 2), 14,
+                    static_cast<uint8_t>(nibble | nibble << 4));
+    }
+    return track;
+}
+
+/** The music of a made up disc. */
+struct Tracks {
+    std::map<std::string, Bytes> files{{"1001.MSC", track_of(3, 40)},
+                                       {"1002.MSC", track_of(5, 70)}};
+    std::vector<std::string> told{};
+
+    /** Gives it to an export or a check. */
+    df::level::DiscMusic music() {
+        df::level::DiscMusic out;
+        for (const auto &[name, bytes] : files) {
+            out.tracks.push_back(name);
+        }
+        out.read = [this](const std::string &track) { return files.at(track); };
+        out.done = [this](const std::string &track, size_t done) {
+            told.push_back(track + " " + std::to_string(done));
+        };
+        return out;
+    }
+};
+
+/** The message that an export of the fake stage ends with, or nothing. */
+std::string export_refusal(const df::level::DiscMusic &music) {
+    try {
+        (void)df::level::export_open_files("/stage", music);
+    } catch (const std::exception &e) {
+        return e.what();
+    }
+    return {};
+}
+
+void the_music_becomes_ogg_files() {
+    auto &disk = df::host::fake_disk();
+    disk.clear();
+    Tracks tracks;
+    const auto report = df::level::export_open_files("/stage", tracks.music());
+    assert(report.converted == 2);
+    assert((tracks.told == std::vector<std::string>{"1001.MSC 1", "1002.MSC 2"}));
+    assert(stage_list().find("\"MUSIC\": [\n      {\"disc\": \"1001.MSC\", \"file\": "
+                             "\"audio/music/1001.ogg\", \"note\": \"\"}") != std::string::npos);
+    assert(disk.has("/stage/audio/music/1002.ogg") &&
+           !disk.has("/stage/audio/music/1002.ogg.part"));
+    const auto check = df::level::check_open_files("/stage", "/stage", tracks.music());
+    assert(check.tracks == 2 && check.differing.empty() && check.refused.empty());
+    assert(check.least_match > 10 && check.least_match < 99);
+
+    // The check names a file of other music of the same length, a shorter one and a lost one.
+    const auto whole = [] { return false; };
+    tracks.files["1001.MSC"] = track_of(13, 40); // the same levels below zero
+    tracks.files["1002.MSC"] = track_of(5, 71);
+    auto other = df::level::check_open_files("/stage", "/stage", tracks.music());
+    assert(other.differing == std::vector<std::string>{"MUSIC/1001.MSC"} && other.least_match < 0);
+    assert(other.refused == std::vector<std::string>{"MUSIC/1002.MSC: the open file is shorter"});
+    put_stage("audio/music/1002.ogg", df::level::ogg_of(track_of(5, 72), whole));
+    disk.files.erase("/stage/audio/music/1001.ogg");
+    other = df::level::check_open_files("/stage", "/stage", tracks.music());
+    assert((other.refused ==
+            std::vector<std::string>{"MUSIC/1001.MSC: The pack has no audio/music/1001.ogg",
+                                     "MUSIC/1002.MSC: the open file is longer"}));
+}
+
+void a_track_that_does_not_convert_stops_the_setup() {
+    auto &disk = df::host::fake_disk();
+    disk.clear();
+    Tracks tracks;
+    tracks.files["1003.MSC"] = {1, 2, 3};
+    assert(export_refusal(tracks.music()) == "1003.MSC: The track has no frame");
+    tracks.files.erase("1003.MSC");
+    tracks.files["A B.MSC"] = track_of(3, 2);
+    assert(export_refusal(tracks.music()).starts_with("A B.MSC: the name"));
+    tracks.files.erase("A B.MSC");
+    // The player may close the window while a track is converted.
+    auto music = tracks.music();
+    music.done = [](const std::string &, size_t) { throw std::logic_error("closed"); };
+    assert(export_refusal(music) == "closed");
+    assert(!disk.has("/stage/defs/disc.json"));
+    for (const char *name : {"1001", "1001.TXT", ".MSC", "a/1001.MSC"}) {
+        assert(!df::level::music_path(name));
+    }
+    assert(df::level::music_path("1001.MSC") == "audio/music/1001.ogg");
+}
+
+/** An edition of the schema before the music keeps every open file, edited ones too, and needs
+ *  none of its packs again. */
+void an_edition_with_every_pack_open_gains_the_music() {
+    const OpenPacks packs;
+    packs.put();
+    Tracks tracks;
+    df::level::export_open_files("/stage", tracks.music());
+    const std::string current = stage_list();
+    auto &disk = df::host::fake_disk();
+    std::string earlier = current;
+    earlier.replace(earlier.find("\"schema\": 6"), 11, "\"schema\": 5");
+    const size_t music = earlier.find("    \"MUSIC\": ["), next = earlier.find("    \"OB.PAK\"");
+    earlier.erase(music, next - music);
+    disk.put("/stage/defs/disc.json", earlier);
+    disk.remove_tree("/stage/PAK");
+    // What the player edited stays, also where the game cannot use it. An Ogg file is the one of
+    // the player, and one that cannot be played is no music.
+    for (const char *file : {"audio/sfx/a.2.wav", "models/front/menu/menu.glb",
+                             "levels/level3/level3.glb", "defs/icons/tssave.json"}) {
+        disk.put(std::filesystem::path("/stage") / file, "edited");
+    }
+    const Bytes own = df::level::ogg_of(track_of(6, 9), [] { return false; });
+    put_stage("audio/music/1001.ogg", own);
+    disk.put("/stage/audio/music/1002.ogg", "no music");
+    const auto before = disk.files;
+    assert(df::level::export_open_files("/stage", tracks.music()).converted == 2);
+    assert(stage_list() == current);
+    for (const auto &[path, bytes] : before) {
+        const bool changed =
+            path == "/stage/defs/disc.json" || path == "/stage/audio/music/1002.ogg";
+        assert((disk.text(path) == bytes) != changed);
+    }
+    assert(df::level::music_match(tracks.files.at("1002.MSC"), stage_file("audio/music/1002.ogg")) >
+           10);
+    // An image that gives no music leaves the earlier list, so that the next start tries again.
+    disk.put("/stage/defs/disc.json", earlier);
+    disk.files.erase("/stage/audio/music/1002.ogg");
+    tracks.files["1002.MSC"] = {1};
+    assert(export_refusal(tracks.music()).starts_with("1002.MSC: "));
+    assert(stage_list() == earlier);
+}
+
 /** Puts the files of an edition of an earlier schema on the fake stage, without its copies of the
  *  packs that it read from open files. The player changed some files since. Returns its list. */
 std::string put_earlier(const OpenPacks &packs, int schema, const Bytes &walk) {
     packs.put();
-    df::level::export_open_files("/stage");
+    df::level::export_open_files("/stage", {});
     std::string earlier = stage_list();
-    earlier.replace(earlier.find("\"schema\": 5"), 11, "\"schema\": " + std::to_string(schema));
+    earlier.replace(earlier.find("\"schema\": 6"), 11, "\"schema\": " + std::to_string(schema));
     // Those releases gave the two sounds one file.
     earlier.replace(earlier.find("a.2.wav"), 7, "a.wav");
     auto &disk = df::host::fake_disk();
@@ -514,7 +653,7 @@ std::string put_earlier(const OpenPacks &packs, int schema, const Bytes &walk) {
 template <int schema> void an_earlier_list_keeps_its_files_and_gains_the_open_packs() {
     const OpenPacks packs;
     packs.put();
-    df::level::export_open_files("/stage");
+    df::level::export_open_files("/stage", {});
     const std::string current = stage_list();
     auto &disk = df::host::fake_disk();
     Bytes step = dfs::test::animation_file();
@@ -522,7 +661,7 @@ template <int schema> void an_earlier_list_keeps_its_files_and_gains_the_open_pa
     const Bytes walk = df::level::open_place("anim/a.raw").kind->open(step).bytes;
     const std::string earlier = put_earlier(packs, schema, walk);
     disk.files.erase("/stage/models/anim/data/run.glb");
-    const auto report = df::level::export_open_files("/stage");
+    const auto report = df::level::export_open_files("/stage", {});
     // Two animations, the model and the sound, then six files of MISC, and the level and the
     // two models of the oldest.
     assert(report.converted == (schema == 4 ? 4u : schema == 3 ? 10u : 13u));
@@ -542,7 +681,7 @@ template <int schema> void an_earlier_list_keeps_its_files_and_gains_the_open_pa
     // A pack that does not convert leaves the earlier list, so that the next start tries again.
     disk.put("/stage/defs/disc.json", earlier);
     put_stage("PAK/asset-ANIM.PAK", pack_of({{"anim/data/run.raw", {1}}}, Held::InMemory));
-    assert(refused([] { (void)df::level::export_open_files("/stage"); }));
+    assert(refused([] { (void)df::level::export_open_files("/stage", {}); }));
     assert(stage_list() == earlier);
 }
 
@@ -557,8 +696,9 @@ void only_a_whole_list_of_an_earlier_schema_is_kept() {
     const auto records = df::level::kept_packs(R"({"schema": 4)" + packs);
     assert(records.size() == 5 && records.contains("MISC.PAK"));
     assert(!records.contains("ANIM.PAK") && !records.contains("FRONTEND.PAK"));
+    assert(df::level::kept_packs(R"({"schema": 5)" + packs).size() == 7);
     for (const std::string &other :
-         {std::string(), std::string("[]"), R"({"schema": 1)" + packs, R"({"schema": 5)" + packs,
+         {std::string(), std::string("[]"), R"({"schema": 1)" + packs, R"({"schema": 6)" + packs,
           R"({"schema": "3")" + packs, std::string(R"({"schema": 2, "packs": {"MISC.PAK": []}})"),
           std::string(R"({"schema": 3, "packs": {"SFX.PAK": [], "BG.PAK": []}})"),
           std::string(R"({"schema": 2, "packs": {"SFX.PAK": [1]}})")}) {
@@ -584,7 +724,7 @@ void an_open_pack_that_does_not_convert_stops_the_setup() {
     for (const auto &[name, pack] : bad) {
         df::host::fake_disk().clear();
         put_stage("PAK/asset-" + name, pack);
-        assert(refused([] { (void)df::level::export_open_files("/stage"); }));
+        assert(refused([] { (void)df::level::export_open_files("/stage", {}); }));
         assert(!df::host::fake_disk().has("/stage/defs/disc.json"));
     }
 }
@@ -605,7 +745,7 @@ void every_kind_converts_both_ways() {
 /** Runs the cases from an index on, each a count after the last, so that they share the work. */
 int main(int argc, char **argv) {
     assert(argc == 3);
-    const std::array<void (*)(), 24> cases{
+    const std::array<void (*)(), 27> cases{
         a_picture_survives_its_file,
         an_untouched_texture_comes_back_whole,
         colors_that_look_alike_keep_their_own_index,
@@ -629,7 +769,10 @@ int main(int argc, char **argv) {
         an_earlier_list_keeps_its_files_and_gains_the_open_packs<4>,
         only_a_whole_list_of_an_earlier_schema_is_kept,
         an_open_pack_that_does_not_convert_stops_the_setup,
-        every_kind_converts_both_ways};
+        every_kind_converts_both_ways,
+        the_music_becomes_ogg_files,
+        a_track_that_does_not_convert_stops_the_setup,
+        an_edition_with_every_pack_open_gains_the_music};
     const size_t count = std::stoul(argv[2]);
     for (size_t i = std::stoul(argv[1]); i < cases.size(); i += count) {
         cases[i]();

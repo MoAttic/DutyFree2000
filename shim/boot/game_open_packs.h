@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The packs of the disc that the game gets from the open files of the installed edition.
+// What the game gets from the open files of the installed edition instead of the disc: the packs,
+// the music and the region.
 #pragma once
 #include "iop/cd.h"
 #include "qcommon/com_mod.h"
 #include <filesystem>
 #include <optional>
+#include <string>
 
 namespace dfs {
 
@@ -14,5 +16,18 @@ namespace dfs {
  * runs without a pack. A file that is missing or broken throws std::runtime_error with its name.
  */
 CdBuild open_pack_build(const std::filesystem::path &folder, std::optional<ModPack> mod);
+
+/**
+ * Opens the files of the host that stand for files of the disc. One that the mod in use has under
+ * its disc path comes first. With an edition in the folder a music track is the Ogg file of the
+ * mod, and else of the layers of the pack. A track that has none is not there, and the one of the
+ * disc is not taken. Nothing for a program that runs without a pack and without a mod.
+ */
+CdLookup host_file_lookup(const std::filesystem::path &folder, std::optional<ModPack> mod);
+
+/** The console region of a program, eu or us: that of the edition in the pack.json beside it, and
+ *  without a pack that of the program itself. Throws std::runtime_error for an edition that no
+ *  release knows. */
+std::string console_region(const std::filesystem::path &program);
 
 } // namespace dfs

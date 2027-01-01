@@ -934,7 +934,7 @@ void the_cursors_of_the_packs_are_written() {
     disk.put("/stage/PAK/asset-MISC.PAK", pack({{"textures/0781.qpm", damaged, size}}));
     std::string why;
     try {
-        (void)df::level::export_open_files("/stage");
+        (void)df::level::export_open_files("/stage", {});
     } catch (const std::runtime_error &e) {
         why = e.what();
     }
@@ -945,12 +945,12 @@ void the_cursors_of_the_packs_are_written() {
     auto refused = df::level::export_cursors("/stage");
     assert(refused.size() == 2 && refused[1].ends_with("The pack has no defs/disc.json"));
     disk.put("/stage/PAK/asset-OB.PAK", pack({{"ob/brick/brick.raw", model}}));
-    df::level::export_open_files("/stage");
+    df::level::export_open_files("/stage", {});
     refused = df::level::export_cursors("/stage");
     assert(refused == std::vector<std::string>{"ob/defend/crystals.raw: no such file in OB.PAK"});
     disk.put("/stage/PAK/asset-OB.PAK",
              pack({{"ob/brick/brick.raw", model}, {"ob/defend/crystals.raw", model}}));
-    df::level::export_open_files("/stage");
+    df::level::export_open_files("/stage", {});
     // The setup drops its copies of the packs before it makes the cursors.
     disk.files.erase("/stage/PAK/asset-OB.PAK");
     disk.files.erase("/stage/PAK/asset-MISC.PAK");

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The STREAM .MSC music as the audio thread plays it: the whole track decoded on its own thread,
-// resampled from 44.1 kHz to the mix rate and played by the MoTech music transport. That keeps at
-// most one track current, fades on every change and loops the song at one exact frame.
+// The stream music as the audio thread plays it: the whole track decoded on its own thread,
+// resampled to the mix rate and played by the MoTech music transport. That keeps at most one track
+// current, fades on every change and loops the song at one exact frame. A track is an Ogg Vorbis
+// file of the pack, or a .MSC file of a bare disc image that runs without a pack.
 #pragma once
+#include "snd_msc.h"
+#include "snd_ogg.h"
 #include "snd_public.h"
 #include "snd_ring.h"
 #include <algorithm>
@@ -36,100 +39,22 @@ extern "C" {
 namespace dfs::client {
 /** The mix is stereo. */
 inline constexpr size_t kChannels = 2;
-inline constexpr uint32_t kStreamRateHz = 44100;
-inline constexpr uint32_t kRateDivisor = std::gcd(kStreamRateHz, kAudioRateHz);
-/** Source frames per output frame as a fraction in lowest terms. */
-inline constexpr uint32_t kResampleNum = kStreamRateHz / kRateDivisor;
-inline constexpr uint32_t kResampleDen = kAudioRateHz / kRateDivisor;
-inline constexpr uint32_t kStreamChunkPairBytes = 0x10000u;
 inline constexpr uint32_t kDiscSectorBytes = 2048u;
 inline constexpr uint32_t kStreamSectorsPerPair = kStreamChunkPairBytes / kDiscSectorBytes;
-/** The decoder keeps two past samples for each channel. */
-inline constexpr size_t kHistoryPerChannel = 2;
-
-/** The bytes of each half of the stream pair at an offset, zero when too few are left. */
-inline uint32_t pair_half_at(uint32_t size, uint32_t off) {
-    constexpr uint32_t block_mask = ~(kAdpcmBlockBytes - 1u);
-    if (off >= size) {
-        return 0;
-    }
-    const uint32_t avail = std::min<uint32_t>(kStreamChunkPairBytes, size - off);
-    return (avail / 2u) & block_mask;
-}
-
-/** The source frames of a whole track, which loops after them. */
-inline uint64_t track_frames(uint32_t size) {
-    uint64_t total = 0;
-    uint32_t off = 0;
-    for (uint32_t half = pair_half_at(size, off); half != 0; half = pair_half_at(size, off)) {
-        total += uint64_t{half / kAdpcmBlockBytes} * kAdpcmSamples;
-        off += half * 2u;
-    }
-    return total;
-}
-
-/** Decodes a .MSC track, one left and right pair of chunks at a time. */
-class MscDecoder {
-  public:
-    MscDecoder(AudioDisc disc, uint32_t lsn, uint32_t size)
-        : disc_(disc), lsn_(lsn), size_(size), pair_(kStreamChunkPairBytes) {}
-
-    /** The whole track as interleaved stereo. Empty when the disc cannot be read or stop answers
-     *  true before the end. */
-    std::vector<int16_t> decode(const std::function<bool()> &stop) {
-        std::vector<int16_t> out;
-        out.reserve(static_cast<size_t>(track_frames(size_) * kChannels));
-        uint32_t off = 0;
-        for (uint32_t half = pair_half_at(size_, off); half != 0; half = pair_half_at(size_, off)) {
-            if (stop() || !read_pair(off, half)) {
-                return {};
-            }
-            decode_pair(half, out);
-            off += half * 2u;
-        }
-        return out;
-    }
-
-  private:
-    /** Reads the pair at an offset from the disc. */
-    bool read_pair(uint32_t off, uint32_t half) {
-        const uint32_t need = (half * 2u + kDiscSectorBytes - 1u) / kDiscSectorBytes;
-        const uint32_t count = std::min(need, kStreamSectorsPerPair);
-        return disc_.read != nullptr &&
-               disc_.read(lsn_ + off / kDiscSectorBytes, count, pair_.data()) == count;
-    }
-
-    /** Decodes every left and right block of the pair in the buffer. */
-    void decode_pair(uint32_t half, std::vector<int16_t> &out) {
-        std::array<int16_t, kAdpcmSamples> left{}, right{};
-        for (uint32_t off = 0; off < half; off += kAdpcmBlockBytes) {
-            audio_decode_adpcm_block(pair_.data() + off, left.data(), left_hist_[0], left_hist_[1]);
-            audio_decode_adpcm_block(pair_.data() + half + off, right.data(), right_hist_[0],
-                                     right_hist_[1]);
-            for (size_t i = 0; i < kAdpcmSamples; ++i) {
-                out.push_back(left[i]);
-                out.push_back(right[i]);
-            }
-        }
-    }
-
-    AudioDisc disc_;
-    uint32_t lsn_, size_;
-    std::array<int32_t, kHistoryPerChannel> left_hist_{}, right_hist_{};
-    std::vector<uint8_t> pair_;
-};
-
-/** A looping track at the mix rate, blended linearly from its 44.1 kHz samples. Its last frame
- *  blends toward its first, so the loop has no seam. */
-inline std::vector<int16_t> to_mix_rate(std::span<const int16_t> source) {
+/** A looping track at the mix rate, blended linearly from its samples. Its last frame blends toward
+ *  its first, so the loop has no seam. */
+inline std::vector<int16_t> to_mix_rate(std::span<const int16_t> source, uint32_t rate) {
+    // Source frames per output frame as a fraction in lowest terms.
+    const uint32_t divisor = std::gcd(rate, kAudioRateHz);
+    const uint64_t num = rate / divisor, den = kAudioRateHz / divisor;
     const uint64_t count = source.size() / kChannels;
-    const uint64_t frames = count * kResampleDen / kResampleNum;
+    const uint64_t frames = count * den / num;
     std::vector<int16_t> out(static_cast<size_t>(frames * kChannels));
     for (uint64_t i = 0; i < frames; ++i) {
-        const uint64_t at = i * kResampleNum;
-        const uint64_t from = at / kResampleDen;
+        const uint64_t at = i * num;
+        const uint64_t from = at / den;
         const uint64_t to = from + 1 == count ? 0 : from + 1;
-        const float part = static_cast<float>(at % kResampleDen) / static_cast<float>(kResampleDen);
+        const float part = static_cast<float>(at % den) / static_cast<float>(den);
         for (size_t ch = 0; ch < kChannels; ++ch) {
             const auto prev =
                 static_cast<float>(source[static_cast<size_t>(from * kChannels) + ch]);
@@ -166,13 +91,54 @@ struct SongRequest {
     uint64_t start = 0;
 };
 
-/** Decodes a request. Null when the track cannot be read or stop answers true. Throws when the
- *  memory for it is not there. */
+/** Reads bytes of the track at an offset that starts a sector. The buffer has room for the last
+ *  sector as a whole. Throws when the disc ends first. */
+inline void read_track(const SongRequest &request, uint32_t off, uint32_t bytes, uint8_t *dst) {
+    for (uint32_t done = 0; done < bytes;) {
+        // In parts, since the guest waits for the disc while one is read.
+        const uint32_t part = std::min(bytes - done, kStreamSectorsPerPair * kDiscSectorBytes);
+        const uint32_t count = (part + kDiscSectorBytes - 1u) / kDiscSectorBytes;
+        const uint32_t sector = request.lsn + (off + done) / kDiscSectorBytes;
+        if (request.disc.read == nullptr || request.disc.read(sector, count, dst + done) != count) {
+            throw std::runtime_error("the disc ends inside the track");
+        }
+        done += part;
+    }
+}
+
+/** The whole track of a request. Empty when stop answers true before the end. Throws when it cannot
+ *  be read or is broken. */
+inline OggTrack load_track(const SongRequest &request, const std::function<bool()> &stop) {
+    const uint32_t sectors = (request.size + kDiscSectorBytes - 1u) / kDiscSectorBytes;
+    std::vector<uint8_t> file(kDiscSectorBytes);
+    read_track(request, 0, std::min(request.size, kDiscSectorBytes), file.data());
+    if (is_ogg(file)) {
+        file.resize(size_t{sectors} * kDiscSectorBytes);
+        read_track(request, 0, request.size, file.data());
+        return read_ogg(std::span(file).first(request.size), stop);
+    }
+    MscDecoder decoder([&request](uint32_t off, uint32_t bytes,
+                                  uint8_t *dst) { read_track(request, off, bytes, dst); },
+                       request.size);
+    OggTrack track{kStreamRateHz, {}};
+    while (decoder.next(track.samples)) {
+        if (stop()) {
+            return {};
+        }
+    }
+    return track;
+}
+
+/** Decodes a request. Null when the track has no frame or stop answers true. Throws when the track
+ *  cannot be read, when it is broken or when the memory for it is not there. */
 inline std::unique_ptr<Song> load_song(const SongRequest &request,
                                        const std::function<bool()> &stop) {
-    MscDecoder decoder(request.disc, request.lsn, request.size);
+    const OggTrack track = load_track(request, stop);
+    if (track.samples.empty()) {
+        return nullptr;
+    }
     auto song = std::make_unique<Song>();
-    song->samples = to_mix_rate(decoder.decode(stop));
+    song->samples = to_mix_rate(track.samples, track.rate);
     const size_t frames = song->samples.size() / kChannels;
     if (frames == 0) {
         return nullptr;
@@ -234,11 +200,13 @@ class SongLoader {
     }
 
   private:
-    /** Loads a request. An error is an answer without a song, so it never ends the game. */
+    /** Loads a request. An error is an answer without a song, so it never ends the game. The
+     *  reason is told, since a player may have edited the file. */
     std::unique_ptr<Song> load(const SongRequest &request, uint64_t generation) {
         try {
             return load_song(request, [this, generation] { return generation_ != generation; });
-        } catch (const std::exception &) {
+        } catch (const std::exception &e) {
+            dfs_write_text(stderr, "audio: the music track: %s\n", e.what());
             return nullptr;
         }
     }

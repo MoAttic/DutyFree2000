@@ -135,7 +135,7 @@ if(df_ccache AND NOT DEFINED ENV{CMAKE_C_COMPILER_LAUNCHER})
   list(APPEND common "-DCMAKE_C_COMPILER_LAUNCHER=${df_ccache}" "-DCMAKE_CXX_COMPILER_LAUNCHER=${df_ccache}")
 endif()
 # Local copies of what the build otherwise fetches, for a build without a network.
-foreach(name IN ITEMS JOLTPHYSICS=DF_JOLT_DIR OZZ=DF_OZZ_DIR)
+foreach(name IN ITEMS JOLTPHYSICS=DF_JOLT_DIR OZZ=DF_OZZ_DIR OGG=DF_OGG_DIR VORBIS=DF_VORBIS_DIR)
   string(REPLACE "=" ";" name "${name}")
   list(GET name 0 library)
   list(GET name 1 from)

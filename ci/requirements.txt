@@ -174,7 +174,10 @@ release apt xz-utils # the raw LZMA encoder of the CHD fixtures
 release apt default-jdk-headless
 
 # Pinned sources. cmake/shimmy.cmake and cmake/motech_source.cmake fetch them, or DF_SHIMMY_DIR, DF_SDL3_DIR and
-# DF_MOTECH_DIR name local checkouts for an offline build.
+# DF_MOTECH_DIR name local checkouts for an offline build. cmake/vorbis.cmake fetches ogg and vorbis, or DF_OGG_DIR
+# and DF_VORBIS_DIR name them.
 source dep Shimmy=https://github.com/MoAttic/Shimmy.git@dafaaa2c299e3e564a8ae0d16f7d0c61582d214c
 source dep SDL3=https://github.com/libsdl-org/SDL.git@7f3ae3d57459e59943a4ecfefc8f6277ec6bf540
 source dep MoTech=https://github.com/MoAttic/MoTech.git@72a485bd26ebe5c0c74fda3087e42af5fd499a01
+source dep ogg=https://github.com/xiph/ogg.git@be05b13e98b048f0b5a0f5fa8ce514d56db5f822
+source dep vorbis=https://github.com/xiph/vorbis.git@0657aee69dec8508a0011f47f3b69d7538e9d262

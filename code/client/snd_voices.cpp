@@ -327,14 +327,19 @@ void sound_clock_reset() {
 }
 
 void sound_clock_sync_stream(const AudioDisc &disc) {
-    StreamCursor &music = sound_clock().stream;
+    SoundClock &clock = sound_clock();
+    StreamCursor &music = clock.stream;
     const uint64_t epoch = sound_stream_epoch();
-    if (epoch == music.seen_epoch) {
+    // A state that was loaded names the place its track had when it was saved.
+    if (epoch == music.seen_epoch && !clock.rebased) {
         return;
     }
-    music = StreamCursor{};
-    music.seen_epoch = epoch;
-    music.track = sound_stream_track();
+    if (epoch != music.seen_epoch) {
+        music = StreamCursor{};
+        music.seen_epoch = epoch;
+        music.track = sound_stream_track();
+    }
+    music.disc_lsn = music.file_size = 0;
     uint32_t size = 0;
     uint32_t lsn = 0;
     if (!music.track.empty() && disc.find != nullptr &&

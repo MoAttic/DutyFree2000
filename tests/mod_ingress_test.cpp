@@ -114,7 +114,7 @@ static void traversal(const fs::path &dir, const ModPack &pack) {
 }
 
 /** Wraps a pack as the lookup the CD server takes. */
-static CdModLookup lookup_of(const ModPack &pack) {
+static CdLookup lookup_of(const ModPack &pack) {
     return [pack](std::string_view path) { return pack.lookup(path); };
 }
 

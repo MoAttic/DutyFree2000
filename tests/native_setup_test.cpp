@@ -7,6 +7,7 @@
 #include "disc.h"
 #include "fakes/fake_host.h"
 #include "install.h"
+#include "level/music_ogg.h"
 #include "level/open_pack.h"
 #include "level/p4ck.h"
 #include "level/sound_wav.h"
@@ -73,12 +74,30 @@ std::vector<uint8_t> first_pack() {
     return pack_with("textures/zzz.qpm", {});
 }
 
+/** The one music track of a made up disc: two blocks for each side. */
+std::vector<uint8_t> music_track() {
+    std::vector<uint8_t> track(64);
+    for (size_t block = 0; block < 4; ++block) {
+        track[block * 16] = 3;
+        std::fill_n(track.begin() + static_cast<std::ptrdiff_t>(block * 16 + 2), 14,
+                    static_cast<uint8_t>(block % 2 == 0 ? 0x44 : 0xcc));
+    }
+    return track;
+}
+
+/** An empty stage whose music is there already, since the encoder takes longer than the rest. */
+void make_stage() {
+    static const std::vector<uint8_t> ogg = df::level::ogg_of(music_track(), [] { return false; });
+    fake_disk().put("/stage/audio/music/1001.ogg", {ogg.begin(), ogg.end()});
+}
+
 /** The packs of a made up disc beside its first one. */
 using DiscPacks = std::vector<std::pair<std::string, std::vector<uint8_t>>>;
 
 std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string &program, int mode,
                                      const std::string &asset_name = "MISC.PAK",
-                                     const DiscPacks &packs = {}) {
+                                     const DiscPacks &packs = {},
+                                     const std::string &music_name = "MUSIC") {
     auto entry = [](const std::string &name, uint32_t sector, uint32_t size) {
         std::vector<uint8_t> d(33 + name.size(), 0);
         d[0] = static_cast<uint8_t>(d.size());
@@ -88,7 +107,7 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
         std::memcpy(&d[33], name.data(), name.size());
         return d;
     };
-    std::vector<std::vector<uint8_t>> blocks(22, std::vector<uint8_t>(2048, 0));
+    std::vector<std::vector<uint8_t>> blocks(24, std::vector<uint8_t>(2048, 0));
     const char magic[7] = {'\1', 'C', 'D', '0', '0', '1', '\1'};
     std::memcpy(blocks[16].data(), magic, 7);
     put_u32(blocks[16], 158, 17);
@@ -97,8 +116,14 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
     auto r2 = entry("PAK", 18, 2048);
     std::memcpy(blocks[17].data(), r1.data(), r1.size());
     std::memcpy(blocks[17].data() + r1.size(), r2.data(), r2.size());
+    auto r3 = entry(music_name, 20, 2048);
+    std::memcpy(blocks[17].data() + r1.size() + r2.size(), r3.data(), r3.size());
+    const std::vector<uint8_t> track = music_track();
+    auto song = entry("1001.MSC;1", 21, static_cast<uint32_t>(track.size()));
+    std::memcpy(blocks[20].data(), song.data(), song.size());
+    std::memcpy(blocks[21].data(), track.data(), track.size());
     const std::vector<uint8_t> first = first_pack();
-    auto pk = entry(asset_name + ";1", 20, static_cast<uint32_t>(first.size()));
+    auto pk = entry(asset_name + ";1", 22, static_cast<uint32_t>(first.size()));
     std::memcpy(blocks[18].data(), pk.data(), pk.size());
     size_t record = pk.size();
     for (const auto &[name, bytes] : packs) {
@@ -113,8 +138,8 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
         }
     }
     std::memcpy(blocks[19].data(), program.data(), program.size());
-    std::memcpy(blocks[20].data(), first.data(), 2048);
-    std::memcpy(blocks[21].data(), first.data() + 2048, first.size() - 2048);
+    std::memcpy(blocks[22].data(), first.data(), 2048);
+    std::memcpy(blocks[23].data(), first.data() + 2048, first.size() - 2048);
     std::vector<uint8_t> out;
     if (mode == 0) {
         for (const auto &b : blocks)
@@ -182,7 +207,7 @@ void every_disc_format_extracts_every_edition() {
         for (const auto &[name, bytes] : discs) {
             fake_disk().clear();
             fake_disk().put("/media/" + name, text_of(bytes));
-            fake_disk().make_folder("/stage");
+            make_stage();
             std::string version;
             CHECK(refusal([&] {
                       version = installer::extract("/media/" + name, "/stage", {}, key).version;
@@ -194,6 +219,8 @@ void every_disc_format_extracts_every_edition() {
             CHECK(disk_text("/stage/" + boot) == key);
             CHECK(!fake_disk().has("/stage/PAK/asset-MISC.PAK"));
             CHECK(disk_text("/stage/defs/disc.json").find("textures/zzz.qpm") != std::string::npos);
+            CHECK(disk_text("/stage/defs/disc.json").find("audio/music/1001.ogg") !=
+                  std::string::npos);
             CHECK(disk_text("/stage/pack.json") == "{\"game\":\"dutyfree2000\",\"edition\":\"" +
                                                        key + "\",\"sha256\":\"" +
                                                        installer::versions[key == "us-2.0"   ? 0
@@ -226,6 +253,13 @@ void extraction_reports_its_progress_and_checks_the_edition() {
     CHECK(rising && counted && made.version == "eu" && made.bytes > 0);
     CHECK(std::count(files.begin(), files.end(), "disc.bin") > 0);
     CHECK(std::count(files.begin(), files.end(), "PAK/MISC.PAK") > 0);
+    CHECK(std::count(files.begin(), files.end(), "MUSIC/1001.MSC") == 1);
+    const std::string ogg = disk_text("/stage/audio/music/1001.ogg");
+    CHECK(df::level::music_match(music_track(), {ogg.begin(), ogg.end()}) > 3);
+    // The image of the edition gives the track again, as an older edition needs it.
+    const auto music = installer::disc_music("/stage/disc.bin");
+    CHECK(music.tracks == std::vector<std::string>{"1001.MSC"});
+    CHECK(music.read("1001.MSC") == music_track());
     CHECK(std::count(files.begin(), files.end(), "mouse cursors") == 1);
     CHECK(refusal([&] {
               installer::extract(disc, "/stage", {}, "us-2.0");
@@ -245,7 +279,7 @@ void the_open_packs_of_the_disc_stay_as_open_files_alone() {
         fake_disk().clear();
         fake_disk().put("/media/game.iso",
                         text_of(make_disc_image("SLES_500.78", "eu", 0, "MISC.PAK", packs)));
-        fake_disk().make_folder("/stage");
+        make_stage();
         return refusal([] { installer::extract("/media/game.iso", "/stage", {}, "eu"); });
     };
     const DiscPacks packs{{"ANIM.PAK", pack_with("anim/a.raw", dfs::test::animation_file())},
@@ -291,6 +325,7 @@ void bad_discs_are_refused_and_leave_nothing() {
         make_disc_image("SLUS_200.90", "us-2.1", 0),
         cut(),
         make_disc_image("SLES_500.78", "eu", 0, "../MISC.PAK"),
+        make_disc_image("SLES_500.78", "eu", 0, "MISC.PAK", {}, "SOUND"),
         fixture::image(make_disc_image("SLES_500.78", "ev", 1), fixture::Format::Cdlz),
         torn,
     };
@@ -304,13 +339,13 @@ void bad_discs_are_refused_and_leave_nothing() {
 }
 
 void a_disk_without_room_is_refused_before_anything_is_written() {
-    constexpr uint64_t pack = uint64_t{1156} * 1024 * 1024;
-    // A raw image of 22 sectors keeps 304 bytes of each beside its data.
+    constexpr uint64_t pack = uint64_t{1356} * 1024 * 1024;
+    // A raw image of 24 sectors keeps 304 bytes of each beside its data.
     for (const auto &[mode, required] :
-         {std::pair<int, uint64_t>{0, pack}, std::pair<int, uint64_t>{2, pack + 22 * 304}}) {
+         {std::pair<int, uint64_t>{0, pack}, std::pair<int, uint64_t>{2, pack + 24 * 304}}) {
         fake_disk().clear();
         fake_disk().put("/media/game.bin", text_of(make_disc_image("SLES_500.78", "eu", mode)));
-        fake_disk().make_folder("/stage");
+        make_stage();
         fake_disk().available = required - 1;
         const auto files = fake_disk().files.size();
         const auto folders = fake_disk().folders.size();

@@ -38,6 +38,15 @@ struct PackManifest {
     std::string game, edition, sha256;
 };
 
+/** The console region of an edition that pack.json names, eu or us. Empty for an edition that no
+ *  release knows. */
+inline std::string_view pack_region(std::string_view edition) {
+    if (edition == "eu") {
+        return "eu";
+    }
+    return edition.starts_with("us-") ? "us" : "";
+}
+
 /** The text of pack.json. Edition keys and digests are plain tokens, so no escaping is needed. */
 inline std::string pack_manifest_text(std::string_view edition, std::string_view sha256) {
     return std::string("{\"game\":\"") + pack_game + "\",\"edition\":\"" + std::string(edition) +

@@ -159,7 +159,8 @@ struct SoundClock {
 SoundClock &sound_clock();
 /** Puts the tick clock back to the start of a run. */
 void sound_clock_reset();
-/** Follows the guest's track selection, finding a new track on the disc. */
+/** Follows the guest's track selection, finding a new track on the disc, and the current one
+ *  again after the positions jumped. */
 void sound_clock_sync_stream(const AudioDisc &disc);
 /** Moves every voice and the music by the frames one tick owes, raising ENDX where voices end. */
 void sound_clock_run(size_t frames);

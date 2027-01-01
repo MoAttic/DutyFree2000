@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "boot/game_open_packs.h"
+#include "game/g_promote.h"
+#include "level/music_ogg.h"
 #include "level/open_pack.h"
+#include "level/pack_file.h"
 #include "qcommon/com_pack.h"
 #include "sys/sys_public.h"
 #include <array>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 
 namespace dfs {
 namespace {
 /** The folder of the packs on the disc. */
 constexpr std::string_view kPackFolder = "PAK/";
+/** The folder of the music on the disc, in lower case. */
+constexpr std::string_view kMusicFolder = "music/";
 
 /** The bytes of an open asset. */
 std::vector<uint8_t> asset_bytes(std::FILE *file) {
@@ -62,6 +68,22 @@ std::vector<uint8_t> open_file(const PackLayers &pack, const std::optional<ModPa
     const std::string text = layer_file(pack, path);
     return {text.begin(), text.end()};
 }
+
+/** The Ogg file of a music track from the mod, and else from the pack. */
+sys::Asset open_song(const PackLayers &pack, const std::optional<ModPack> &mod,
+                     const std::string &song) {
+    if (mod) {
+        if (sys::Asset own = mod->lookup(song)) {
+            return own;
+        }
+    }
+    const auto found = pack.resolve(song);
+    sys::Asset file(nullptr, std::fclose);
+    if (found) {
+        file = sys::open_asset(found->parent_path(), found->filename().string());
+    }
+    return file;
+}
 } // namespace
 
 CdBuild open_pack_build(const std::filesystem::path &folder, std::optional<ModPack> mod) {
@@ -79,6 +101,43 @@ CdBuild open_pack_build(const std::filesystem::path &folder, std::optional<ModPa
             layer_file(pack, df::level::kDiscListFile), name,
             [&](const std::string &file) { return open_file(pack, mod, file); });
     };
+}
+
+CdLookup host_file_lookup(const std::filesystem::path &folder, std::optional<ModPack> mod) {
+    std::optional<PackLayers> pack;
+    if (read_pack_manifest(folder)) {
+        pack.emplace(folder);
+    } else if (!mod) {
+        return {};
+    }
+    return [pack = std::move(pack), mod = std::move(mod)](std::string_view path) {
+        sys::Asset file = mod ? mod->lookup(path) : sys::Asset(nullptr, std::fclose);
+        const std::string name = df::level::lower(std::string(path));
+        if (file || !pack || !name.starts_with(kMusicFolder)) {
+            return file;
+        }
+        if (const auto song = df::level::music_path(name.substr(kMusicFolder.size()))) {
+            file = open_song(*pack, mod, *song);
+        }
+        if (!file) {
+            throw std::system_error(std::make_error_code(std::errc::no_such_file_or_directory),
+                                    std::string(path));
+        }
+        return file;
+    };
+}
+
+std::string console_region(const std::filesystem::path &program) {
+    if (const auto manifest = read_pack_manifest(program.parent_path())) {
+        const std::string_view region = pack_region(manifest->edition);
+        if (region.empty()) {
+            throw std::runtime_error("pack.json names the unknown edition " + manifest->edition);
+        }
+        return std::string(region);
+    }
+    const bool europe = std::string_view(game_version()) == "eu" ||
+                        program.filename().string().starts_with("SLES_");
+    return europe ? "eu" : "us";
 }
 
 } // namespace dfs

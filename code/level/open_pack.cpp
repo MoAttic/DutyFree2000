@@ -3,12 +3,22 @@
 #include "open_export.h"
 #include <nlohmann/json.hpp>
 #include <stdexcept>
+#include <utility>
 
 namespace df::level {
 namespace {
 
 /** The keys of the list. */
 constexpr const char *kSchema = "schema", *kPacks = "packs";
+
+/** Everything that a list of an open edition names, with the schema since when it does. */
+std::vector<std::pair<std::string, int>> listed_since() {
+    std::vector<std::pair<std::string, int>> names{{std::string(kMusicList), kMusicSince}};
+    for (const OpenPack &pack : kOpenPacks) {
+        names.emplace_back(pack.name, pack.since);
+    }
+    return names;
+}
 
 /** The files that the entries of a pack name. */
 std::vector<Listed> files_of(const nlohmann::json &entries) {
@@ -45,9 +55,8 @@ std::map<std::string, std::vector<Listed>> kept_packs(std::string_view list) {
         for (const auto &[name, entries] : json.at(kPacks).items()) {
             kept.emplace(name, files_of(entries));
         }
-        for (const OpenPack &pack : kOpenPacks) {
-            const std::string name(pack.name);
-            if (pack.since > schema) {
+        for (const auto &[name, since] : listed_since()) {
+            if (since > schema) {
                 kept.erase(name);
             } else if (!kept.contains(name)) {
                 return {};

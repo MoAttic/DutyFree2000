@@ -111,7 +111,7 @@ class Disc {
     struct Contents {
         const Version &version;
         std::string elf;
-        Directory packs;
+        Directory packs, music;
     };
 
     /** A part of a file of the disc. */
@@ -140,14 +140,17 @@ class Disc {
                 continue;
             require(files.count("PAK") != 0);
             auto packs = directory(files.at("PAK"));
-            require(packs.count("MISC.PAK") != 0);
-            return {v, std::move(elf), std::move(packs)};
+            require(packs.count("MISC.PAK") != 0 && files.count("MUSIC") != 0);
+            auto music = directory(files.at("MUSIC"));
+            std::erase_if(music, [](const auto &file) { return !file.first.ends_with(".MSC"); });
+            require(!music.empty());
+            return {v, std::move(elf), std::move(packs), std::move(music)};
         }
         throw std::runtime_error("Unsupported program. Choose USA v2.00, USA v1.10 or Europe.");
     }
 
     template <class Report> std::string extract(const fs::path &stage, Report report) {
-        auto [v, elf, packs] = identify();
+        auto [v, elf, packs, music] = identify();
         df::host::make_dir(stage / "PAK");
         uint64_t bytes = 0;
         for (const auto &[name, e] : packs)

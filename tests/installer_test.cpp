@@ -109,12 +109,13 @@ void package_files_carry_art_notices_and_schema() {
     CHECK(committed("assets/dutyfree2000-game-icon.png").starts_with("\x89PNG\r\n\x1a\n"));
     // Every package carries the notices of the libraries inside the game, and one schema of a pack.
     const auto notices = committed("packaging/THIRD_PARTY.txt");
-    for (const char *owner : {"Jorrit Rouwe", "Loup Vaillant", "Guillaume Blanc"})
+    for (const char *owner :
+         {"Jorrit Rouwe", "Loup Vaillant", "Guillaume Blanc", "2002-2020 Xiph.org Foundation"})
         CHECK(notices.find(owner) != std::string::npos);
     for (const char *use : {"kNoticeBytes", "THIRD_PARTY.txt=", "portable/LICENSE"})
         CHECK(package.find(use) != std::string::npos);
     const auto manifest = nlohmann::json::parse(committed("packaging/install-manifest.json"));
-    CHECK(manifest.at("pack_schema_version") == 5 && manifest.at("user_bucket") == "user");
+    CHECK(manifest.at("pack_schema_version") == 6 && manifest.at("user_bucket") == "user");
 }
 
 void versions_registry_lists_the_three_editions() {

@@ -2,8 +2,10 @@
 #include "game_packs.h"
 #include "editions.h"
 #include "host.h"
+#include "install.h"
 #include "level/cursor_files.h"
 #include "level/level_export.h"
+#include "level/music_ogg.h"
 #include "level/open_export.h"
 #include "level/open_pack.h"
 #include "qcommon/com_mod.h"
@@ -67,12 +69,14 @@ bool names_files(const nlohmann::json &entries) {
            });
 }
 
-/** Tells whether the open files of every pack that the game builds from them are listed. */
+/** Tells whether the open files of every pack that the game builds from them are listed, and those
+ *  of the music. */
 bool lists_open_packs(const nlohmann::json &packs) {
     const auto &open = df::level::kOpenPacks;
-    return std::all_of(open.begin(), open.end(), [&packs](const auto &pack) {
-        return packs.contains(std::string(pack.name));
-    });
+    return packs.contains(std::string(df::level::kMusicList)) &&
+           std::all_of(open.begin(), open.end(), [&packs](const auto &pack) {
+               return packs.contains(std::string(pack.name));
+           });
 }
 
 /** The open files of each disc pack from a list of one pack schema. Discarded when the list is
@@ -100,20 +104,23 @@ nlohmann::json disc_list(const fs::path &folder) {
     return packs;
 }
 
-/** Tells whether an edition of an earlier release holds what the open packs are made from: the open
- *  files that stay in use, and its own copy of every other pack. */
-bool holds_open_packs(const fs::path &folder) {
+/** Tells whether an edition of an earlier release holds what its open files are made from: those
+ *  that stay in use, its own copy of every other pack, and the disc image for the music. */
+bool holds_sources(const fs::path &folder) {
     nlohmann::json kept(nlohmann::json::value_t::discarded);
     int schema = DF_PACK_SCHEMA_VERSION;
     while (kept.is_discarded() && schema > df::level::kFirstKeptSchema) {
         kept = list_of(folder, --schema);
     }
+    const auto holds = [&](std::string_view list, int since, const std::string &source) {
+        const bool stays = since <= schema && kept.contains(std::string(list));
+        return stays || df::host::is_file(folder / source);
+    };
     const auto &open = df::level::kOpenPacks;
-    return std::all_of(open.begin(), open.end(), [&](const auto &pack) {
-        const std::string name(pack.name);
-        const bool stays = pack.since <= schema && kept.contains(name);
-        return stays || df::host::is_file(folder / (kPakPrefix + name));
-    });
+    return holds(df::level::kMusicList, df::level::kMusicSince, kImage) &&
+           std::all_of(open.begin(), open.end(), [&](const auto &pack) {
+               return holds(pack.name, pack.since, kPakPrefix + std::string(pack.name));
+           });
 }
 
 /** Every file an edition should hold. Its list of open files names most of them. */
@@ -215,16 +222,19 @@ void write_cursors(const fs::path &folder) {
     }
 }
 
-/** An edition from before this pack schema converts its own disc packs once. One that lacks what an
- *  open pack is made from cannot, and the audit then asks for the disc. */
+/** An edition from before this pack schema converts its own disc packs and the music of its own
+ * disc image once. One that lacks what an open file is made from cannot, and the audit then asks
+ * for the disc. */
 void convert_packs(const fs::path &folder) {
-    if (!disc_list(folder).is_discarded() || !holds_open_packs(folder)) {
+    if (!disc_list(folder).is_discarded() || !holds_sources(folder)) {
         return;
     }
-    dfs_write_text(stderr, "DutyFree2000: converting the game files in %s once...\n",
+    dfs_write_text(stderr,
+                   "DutyFree2000: converting the game files in %s once. This may take minutes...\n",
                    folder.string().c_str());
     try {
-        for (const auto &reason : df::level::export_open_files(folder).refused) {
+        const auto music = installer::disc_music(folder / kImage);
+        for (const auto &reason : df::level::export_open_files(folder, music).refused) {
             dfs_write_text(stderr, "DutyFree2000: not converted: %s\n", reason.c_str());
         }
     } catch (const std::exception &e) {

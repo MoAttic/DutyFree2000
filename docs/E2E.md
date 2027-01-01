@@ -56,6 +56,16 @@ These need your own disc, so no test runs them. The unit tests use made up files
 - An editor must write the custom properties and the attributes back. In Blender both are options of the glTF export. Without the custom properties the game refuses the file. Without the attributes every part gets new strips, and a moved floor is refused.
 - A model with a moved corner shows it in the game. A model with more triangles than fit into the space of the old ones is refused with the bytes it needs.
 
+## Music as Ogg files
+
+These need your own disc, so no test runs them. The unit tests use made up tracks.
+
+- `df_tool open-check <disc> <empty folder>` compares 27 music tracks with their open files and names none of them as different. It also prints the region that the game reads from `pack.json`.
+- A level plays its music without a seam where the track starts again.
+- An edited `audio/music/1027.ogg` plays in the main menu, and so does `audio/music/1027.ogg` of the selected mod. Any rate will do, with two channels.
+- The first start after an update turns the music of an older install into Ogg files without the disc. Files that the player edited stay.
+- The music of a level starts within a second of the level, on a phone too.
+
 ## Light scenes of the levels
 
 These need your own disc, so no test runs them. The unit tests use made up level files.

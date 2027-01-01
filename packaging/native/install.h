@@ -6,6 +6,10 @@
 #include <functional>
 #include <string>
 
+namespace df::level {
+struct DiscMusic;
+}
+
 namespace installer {
 namespace fs = std::filesystem;
 
@@ -39,6 +43,9 @@ Extracted extract(const fs::path &source, const fs::path &stage, const Progress 
                   const std::string &expected);
 /** Writes the packs of an ISO or a raw BIN into a folder as the disc has them. */
 void extract_packs(const fs::path &image, const fs::path &folder);
+/** The music tracks of an ISO or a raw BIN, which is read while they are. Throws
+ *  std::runtime_error when the image is no disc of an edition. */
+df::level::DiscMusic disc_music(const fs::path &image);
 std::string validate_disc(const fs::path &path);
 void install_runtime(const fs::path &root);
 void write_runtime(const fs::path &binary, const char *first, const char *last);

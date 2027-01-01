@@ -36,6 +36,8 @@ cp -r /usr/include/nlohmann /usr/include/simde "$headers/"
 [ -z "${DF_SDL3_DIR:-}" ] || args+=("-DDF_SDL3_DIR=$DF_SDL3_DIR")
 [ -z "${DF_JOLT_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_JOLTPHYSICS=$DF_JOLT_DIR")
 [ -z "${DF_OZZ_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_OZZ=$DF_OZZ_DIR")
+[ -z "${DF_OGG_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_OGG=$DF_OGG_DIR")
+[ -z "${DF_VORBIS_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_VORBIS=$DF_VORBIS_DIR")
 cmake --preset "$preset" "-DDF_ARM64_SYSROOT=$sysroot" "-DDF_HEADERS=$ROOT/$headers" \
     "-DDF_PROMOTER=$ROOT/$host/df_check_promoted" "${args[@]}"
 cmake --build --preset "$preset" --parallel "$JOBS"

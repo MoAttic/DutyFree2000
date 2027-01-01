@@ -186,7 +186,8 @@ void an_edition_with_open_packs_is_converted_without_a_disc() {
     const std::vector<std::pair<int, std::vector<std::string>>> releases{
         {2, {"BG.PAK", "MISC.PAK", "OB.PAK", "ANIM.PAK", "FRONTEND.PAK"}},
         {3, {"MISC.PAK", "ANIM.PAK", "FRONTEND.PAK"}},
-        {4, {"ANIM.PAK", "FRONTEND.PAK"}}};
+        {4, {"ANIM.PAK", "FRONTEND.PAK"}},
+        {5, {}}};
     for (const auto &[schema, copies] : releases) {
         fake::reset();
         fake::put_edition(edition, "SLES_500.78");
@@ -195,6 +196,8 @@ void an_edition_with_open_packs_is_converted_without_a_disc() {
                             R"(, "packs": {"MISC.PAK": [], "BG.PAK": [], "OB.PAK": [],
                             "ANIM.PAK": [], "FRONTEND.PAK": [],
                             "SFX.PAK": [{"disc": "a.vag", "file": "", "note": "empty"}]}})");
+        // Those releases played the music from the disc image that the edition keeps.
+        fake_disk().files.erase(edition / fake::kSong);
         char program[] = "timesplitters";
         int boots = 40;
         for (const std::string &copy : copies) {
@@ -203,11 +206,19 @@ void an_edition_with_open_packs_is_converted_without_a_disc() {
             CHECK(fake::state.converted.empty());
             fake_disk().put(edition / ("PAK/asset-" + copy), "pack");
         }
+        fake_disk().files.erase(edition / "disc.bin");
+        CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 1);
+        CHECK(fake::state.converted.empty());
+        fake_disk().put(edition / "disc.bin", "disc");
         CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == ++boots);
         CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == ++boots);
         CHECK(fake::state.converted == std::vector<fs::path>{edition});
         CHECK(fake::state.extracted.empty());
         CHECK(fake_disk().text(edition / "disc.bin") == "disc");
+        // A track that is lost later needs the disc again, and is named.
+        fake_disk().files.erase(edition / fake::kSong);
+        CHECK(standalone_launch(program, fake::boot, fs::path("/data")) == 1);
+        CHECK(fake::state.messages.find(fake::kSong) != std::string::npos);
     }
 }
 

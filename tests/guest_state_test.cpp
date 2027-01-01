@@ -392,7 +392,6 @@ void read_the_disc_between_saves(uint64_t &tick, std::span<uint8_t> before,
                                  std::span<uint8_t> slot) {
     const std::string content(300 * 2048, 'd');
     fake_disk().put("/disc.iso", content);
-    cd_set_region("us"); // the image holds no boot file that names one
     assert(cd_open("/disc.iso"));
     guest_watch(true);
     run_ticks(tick++, 1);

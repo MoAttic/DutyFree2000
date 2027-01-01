@@ -9,7 +9,7 @@ include("${DF_MOTECH_TREE}/cmake/MoTechSafety.cmake")
 
 # Every target below takes the profile. A new target joins this list and never the baseline.
 set(DFS_STRICT_TARGETS dfs_report dfs_sys dfs_renderer dfs_client dfs_ui dfs_qcommon dfs_shim dfs_standalone dfs_game df_tools df_tool df_tiny df_tiny_bench
-  df_elf df_check_promoted dfs_options df_standalone_extractor df_p4ck df_level dutyfree2000 dutyfree2000_launcher
+  df_elf df_check_promoted dfs_options df_standalone_extractor df_p4ck df_level df_ogg dutyfree2000 dutyfree2000_launcher
   dutyfree2000-setup df_host)
 
 # The code of a player build that runs in a match: the game, its shim, its host and the two C++ plugins of MoTech.

@@ -89,7 +89,7 @@ static bool find_in_image(const std::string &path, uint32_t *size, uint32_t *lsn
 /** Loose files have stable sector addresses for the life of a mount. They lie beyond the image, but
  * a built file that fits takes the place of the one on the disc. */
 struct LooseDisc {
-    CdModLookup mod;
+    CdLookup files;
     CdBuild build;
     std::filesystem::path base;
     std::map<uint32_t, LooseExtent> extents;
@@ -114,7 +114,8 @@ struct LooseDisc {
             return static_cast<uint32_t>((bytes + kSectorBytes - 1) / kSectorBytes);
         }
         if (current != start) {
-            stream = asset.override_file ? mod(asset.path) : dfs::sys::open_asset(base, asset.path);
+            stream =
+                asset.override_file ? files(asset.path) : dfs::sys::open_asset(base, asset.path);
             current = start;
         }
         if (!stream || fseeko64(stream.get(), static_cast<int64_t>(offset), SEEK_SET)) {
@@ -161,7 +162,7 @@ struct LooseDisc {
 
     /** Opens a path and gives it a sector range, or returns the end iterator when it is absent. */
     std::map<std::string, uint32_t>::iterator add(const std::string &path) {
-        auto file = mod ? mod(path) : dfs::sys::Asset(nullptr, std::fclose);
+        auto file = files ? files(path) : dfs::sys::Asset(nullptr, std::fclose);
         bool override_file = bool(file);
         auto built = !file && build ? build(path) : std::nullopt;
         if (built) {
@@ -261,7 +262,7 @@ static bool open_image(const char *path) {
         return false;
     }
     probe_raw_image();
-    if (loose.mod || loose.build) {
+    if (loose.files || loose.build) {
         // Every later read seeks first, so the place the stream is left at does not matter.
         const auto bytes = fseeko64(g_disc, 0, SEEK_END) ? -1 : ftello64(g_disc);
         if (bytes < 0 || static_cast<uint64_t>(bytes) / g_sector >= UINT32_MAX - 1) {
@@ -272,25 +273,7 @@ static bool open_image(const char *path) {
     return true;
 }
 
-/** Reads the region from the boot file of the disc when no region was set. */
-static void detect_region_from_disc() {
-    uint32_t sz = 0, lsn = 0;
-    if (!cd_find_file("SYSTEM.CNF", &sz, &lsn, nullptr) || sz == 0) {
-        return;
-    }
-    uint8_t buf[kSectorBytes]{};
-    if (cd_read_sectors(lsn, 1, buf) != 1) {
-        return;
-    }
-    std::string cnf((const char *)buf, sz < sizeof buf ? sz : sizeof buf);
-    if (cnf.find("SLES_") != std::string::npos || cnf.find("PAL") != std::string::npos) {
-        g_region = kRegionEu;
-    } else if (cnf.find("SLUS_") != std::string::npos || cnf.find("NTSC") != std::string::npos) {
-        g_region = kRegionUs;
-    }
-}
-
-bool cd_open(const char *path, CdModLookup mod, CdBuild build) {
+bool cd_open(const char *path, CdLookup files, CdBuild build) {
     const std::lock_guard<std::recursive_mutex> lock(g_disc_mutex);
     if (g_disc) {
         if (std::fclose(g_disc) != 0) {
@@ -299,7 +282,7 @@ bool cd_open(const char *path, CdModLookup mod, CdBuild build) {
     }
     g_disc = nullptr;
     loose = {};
-    loose.mod = std::move(mod);
+    loose.files = std::move(files);
     loose.build = std::move(build);
     g_sector = kSectorBytes;
     g_user = 0;
@@ -307,9 +290,6 @@ bool cd_open(const char *path, CdModLookup mod, CdBuild build) {
         loose.base = path;
     } else if (!open_image(path)) {
         return false;
-    }
-    if (g_region.empty()) {
-        detect_region_from_disc();
     }
     return true;
 }
@@ -552,7 +532,7 @@ bool cd_find_file(const char *path, uint32_t *size, uint32_t *lsn, uint8_t *date
     if (!dfs::sys::valid_asset_path(p) || p.find(';') != p.npos) {
         return false;
     }
-    if (loose.mod || loose.build || !loose.base.empty()) {
+    if (loose.files || loose.build || !loose.base.empty()) {
         bool stop = false;
         if (find_loose(p, size, lsn, date8, stop)) {
             return true;

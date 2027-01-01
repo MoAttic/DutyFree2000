@@ -403,14 +403,6 @@ static std::optional<dfs::ModPack> selected_mod(const dfs::Launch &args) {
     return OptionsStore::select_mod(mods_root, args.mod);
 }
 
-/** Looks up the files of a mod for the disc, or of none. */
-static CdModLookup disc_lookup(const std::optional<dfs::ModPack> &pack) {
-    if (!pack) {
-        return {};
-    }
-    return [mounted = *pack](std::string_view path) { return mounted.lookup(path); };
-}
-
 /** Reads the program file and copies its loadable segments into guest memory. */
 static std::optional<df::Elf> load_program(const std::string &path, std::span<uint8_t> ram) {
     std::string image;
@@ -531,15 +523,11 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
 #endif
 }
 
-/** Picks the region of the disc from the settings or the name of the program. */
+/** Sets the region of the console from the settings, and else from the edition of the program. */
 static void select_region(const dfs::sys::Diagnostics &diag, const std::string &program) {
-    if (!diag.region.empty()) {
-        cd_set_region(diag.region.c_str());
-        return;
-    }
-    if (std::strcmp(game_version(), "eu") == 0 || program.find("SLES_") != program.npos) {
-        cd_set_region("eu");
-    }
+    const std::string region =
+        diag.region.empty() ? dfs::console_region(std::filesystem::absolute(program)) : diag.region;
+    cd_set_region(region.c_str());
 }
 
 /** Opens the disc image. False when the disc will not open. */
@@ -548,7 +536,8 @@ static bool open_disc(const dfs::Launch &args, const std::optional<dfs::ModPack>
         return true;
     }
     const auto folder = std::filesystem::absolute(args.elf).parent_path();
-    if (!cd_open(args.disc.c_str(), disc_lookup(mod), dfs::open_pack_build(folder, mod))) {
+    if (!cd_open(args.disc.c_str(), dfs::host_file_lookup(folder, mod),
+                 dfs::open_pack_build(folder, mod))) {
         dfs_write_text(stderr, "cannot open the disc %s\n", args.disc.c_str());
         return false;
     }

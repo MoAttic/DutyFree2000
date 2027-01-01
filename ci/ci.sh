@@ -23,6 +23,8 @@
 #   DF_MOTECH_DIR             local MoTech checkout at the pinned commit for offline builds
 #   DF_JOLT_DIR               local Jolt Physics checkout at the commit MoTech pins
 #   DF_OZZ_DIR                local ozz-animation checkout at the commit MoTech pins
+#   DF_OGG_DIR                local libogg checkout at the commit cmake/vorbis.cmake pins
+#   DF_VORBIS_DIR             local libvorbis checkout at the commit cmake/vorbis.cmake pins
 #   CUF_THINLTO_CACHE_DIR     shared lld ThinLTO cache (default: the build dir)
 # ccache is used when installed, unless CMAKE_C_COMPILER_LAUNCHER names another launcher. A configured cache
 # folder is kept as it is.
@@ -84,6 +86,8 @@ configure_preset() {
     [ -z "${DF_MOTECH_DIR:-}" ] || args+=("-DMOTECH_SOURCE_DIR=$DF_MOTECH_DIR")
     [ -z "${DF_JOLT_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_JOLTPHYSICS=$DF_JOLT_DIR")
     [ -z "${DF_OZZ_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_OZZ=$DF_OZZ_DIR")
+    [ -z "${DF_OGG_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_OGG=$DF_OGG_DIR")
+    [ -z "${DF_VORBIS_DIR:-}" ] || args+=("-DFETCHCONTENT_SOURCE_DIR_VORBIS=$DF_VORBIS_DIR")
     cmake --preset "$preset" "${args[@]}" "${@:2}"
 }
 

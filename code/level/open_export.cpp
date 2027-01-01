@@ -19,6 +19,10 @@ namespace df::level {
 namespace {
 namespace fs = std::filesystem;
 
+/** The least match of the open file of a music track, in decibels. Vorbis loses more in noise than
+ *  in music. A file of another track, or one that is moved against its own, falls below 0. */
+constexpr double kLeastMatch = 3;
+
 /** Tells whether a text is a relative path of lowercase letters, digits, dots, dashes and
  *  underscores in which no part starts with a dot. */
 bool plain_path(std::string_view path) {
@@ -260,6 +264,22 @@ void compare_open_packs(OpenReport &report, const fs::path &root, const fs::path
         });
     }
 }
+
+/** Holds the music tracks of a disc to their open files in an edition. */
+void compare_music(OpenReport &report, const fs::path &root, const DiscMusic &music) {
+    for (const std::string &track : music.tracks) {
+        const std::string name = std::string(kMusicList) + "/" + track;
+        guarded(report, name, [&] {
+            const double match =
+                music_match(music.read(track), files_under(root)(music_path(track).value()));
+            report.least_match = report.tracks == 0 ? match : std::min(report.least_match, match);
+            ++report.tracks;
+            if (match < kLeastMatch) {
+                report.differing.push_back(name);
+            }
+        });
+    }
+}
 } // namespace
 
 OpenPlace open_place(std::string_view disc_name) {
@@ -279,7 +299,7 @@ OpenPlace open_place(std::string_view disc_name) {
     return {};
 }
 
-OpenReport export_open_files(const fs::path &root) {
+OpenReport export_open_files(const fs::path &root, const DiscMusic &music) {
     OpenReport report;
     DiscList list;
     const auto kept = kept_packs(list_text(root));
@@ -296,6 +316,13 @@ OpenReport export_open_files(const fs::path &root) {
                                  (report.refused.empty() ? "" : ": " + report.refused.back()));
     }
     report.converted = static_cast<uint32_t>(writer.count());
+    const std::string songs(kMusicList);
+    if (!kept.contains(songs)) {
+        for (const Listed &file : export_music(root, music)) {
+            list.add(songs, file);
+            ++report.converted;
+        }
+    }
     for (const auto &[pack, files] : kept) {
         for (const Listed &file : files) {
             list.add(pack, file);
@@ -307,7 +334,7 @@ OpenReport export_open_files(const fs::path &root) {
     return report;
 }
 
-OpenReport check_open_files(const fs::path &root, const fs::path &disc) {
+OpenReport check_open_files(const fs::path &root, const fs::path &disc, const DiscMusic &music) {
     OpenReport report;
     Walk walk{report, [&](const Found &found) {
                   if (found.bytes.empty()) {
@@ -321,6 +348,7 @@ OpenReport check_open_files(const fs::path &root, const fs::path &disc) {
               }};
     walk.take_all(disc);
     compare_open_packs(report, root, disc);
+    compare_music(report, root, music);
     return report;
 }
 

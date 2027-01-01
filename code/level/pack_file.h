@@ -29,7 +29,7 @@ std::optional<PackFile> open_pack(const std::filesystem::path &path);
 std::vector<uint8_t> load_entry(const PackFile &pack, const p4ck::Entry &entry);
 
 /** The packs under root/PAK in the order the game searches them: MISC, BG, OB, SFX, and then the
- *  others by name. */
+ *  others by name. None without that folder, since an edition needs none of them. */
 std::vector<std::filesystem::path> packs_of(const std::filesystem::path &root);
 
 /** The name on the disc of a file under root/PAK. */
