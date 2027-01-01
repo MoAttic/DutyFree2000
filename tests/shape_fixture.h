@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Made up object files, levels and animations in the layouts of the disc, for the glb tests. */
 #pragma once
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace dfs::test {
@@ -30,10 +32,12 @@ inline float get_float(const Bytes &from, size_t at) {
 }
 /** Adds bytes at the next multiple of 16 and returns where they start. */
 inline uint32_t grow(Bytes &out, size_t bytes) {
-    out.resize((out.size() + 15) / 16 * 16);
-    const auto at = static_cast<uint32_t>(out.size());
-    out.resize(out.size() + bytes);
-    return at;
+    const size_t at = (out.size() + 15) / 16 * 16;
+    // GCC 14 warns of a write past the end when a vector of a known size grows in its own room.
+    Bytes longer(at + bytes);
+    std::copy(out.begin(), out.end(), longer.begin());
+    out = std::move(longer);
+    return static_cast<uint32_t>(at);
 }
 
 /** A chunk of strips. */
