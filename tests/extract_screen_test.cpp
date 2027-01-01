@@ -268,9 +268,10 @@ bool shows_check(const Canvas &canvas, const MoTechExtractLine &line, float text
 void a_finished_row_ends_with_a_check_mark_in_both_fonts() {
     MoTechExtractScreen screen = screen_at_the_fonts();
     CHECK(motech_extract_screen_add_rom(&screen, "TimeSplitters (USA)") == MOTECH_OK);
-    const MoTechExtractSummary summary{1, 1, 0};
-    CHECK(motech_extract_screen_complete(&screen, &summary) == MOTECH_OK);
+    // The next ROM finishes the row above it, here still before the font swap.
+    CHECK(motech_extract_screen_add_rom(&screen, "TimeSplitters 2 (USA)") == MOTECH_OK);
     MoTechExtractFrame frame = frame_of(screen);
+    CHECK(frame.font == MOTECH_EXTRACT_BUILTIN_FONT);
     const MoTechExtractLine &plain = line_of(frame, "Extracting TimeSplitters (USA)");
     CHECK(plain.checked);
     float width = 0;
