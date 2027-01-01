@@ -180,7 +180,10 @@ class Writer {
      *  memory the file must not need more of it than the one of the disc. */
     bool usable(const std::string &path, const Found &found, std::string_view note) const {
         const auto form = form_at(path, found, note);
-        return form && (room_of(found.pack) == 0 || form->size() <= found.bytes.size());
+        if (!form) {
+            return false;
+        }
+        return room_of(found.pack) == 0 || form->size() <= found.bytes.size();
     }
 
     fs::path root_;

@@ -62,7 +62,9 @@ add_executable(open_files_test tests/open_files_test.cpp tests/fakes/fake_host.c
 dfs_house(open_files_test)
 target_compile_options(open_files_test PRIVATE -UNDEBUG)
 target_link_libraries(open_files_test PRIVATE df_level df_p4ck df_host)
-add_test(NAME open_files COMMAND open_files_test)
+foreach(index RANGE 3)
+  add_test(NAME open_files_${index} COMMAND open_files_test ${index} 4)
+endforeach()
 # The records of the game as JSON, both ways, from made up files.
 add_executable(records_test tests/records_test.cpp)
 dfs_house(records_test)

@@ -13,6 +13,7 @@
 #include "record_fixture.h"
 #include "shape_fixture.h"
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
@@ -509,7 +510,8 @@ std::string put_earlier(const OpenPacks &packs, int schema, const Bytes &walk) {
     return earlier;
 }
 
-void an_earlier_list_keeps_its_files_and_gains_the_open_packs() {
+/** An edition of an earlier schema converts what became open since. */
+template <int schema> void an_earlier_list_keeps_its_files_and_gains_the_open_packs() {
     const OpenPacks packs;
     packs.put();
     df::level::export_open_files("/stage");
@@ -518,32 +520,30 @@ void an_earlier_list_keeps_its_files_and_gains_the_open_packs() {
     Bytes step = dfs::test::animation_file();
     dfs::test::put(step, 12, 78); // the tag of a foot
     const Bytes walk = df::level::open_place("anim/a.raw").kind->open(step).bytes;
-    for (const int schema : {2, 3, 4}) {
-        const std::string earlier = put_earlier(packs, schema, walk);
-        disk.files.erase("/stage/models/anim/data/run.glb");
-        const auto report = df::level::export_open_files("/stage");
-        // Two animations, the model and the sound, then six files of MISC, and the level and the
-        // two models of the oldest.
-        assert(report.converted == (schema == 4 ? 4u : schema == 3 ? 10u : 13u));
-        assert(report.refused.empty() && stage_list() == current);
-        // An edit stays, also one that the game did not read before. One that it cannot use does
-        // not, in a pack that it now reads.
-        assert(disk.text("/stage/audio/sfx/a.wav") == "edited sound");
-        assert(stage_file("models/anim/data/walk.glb") == walk);
-        assert((disk.text("/stage/levels/level3/level3.glb") == "edited level") == (schema >= 3));
-        assert(df::level::build_open_pack(current, "FRONTEND.PAK", stage_file) == packs.front);
-        assert(df::level::build_open_pack(current, "ANIM.PAK", stage_file) ==
-               pack_of({{"anim/data/run.raw", dfs::test::animation_file()},
-                        {"anim/data/walk.raw", step}},
-                       Held::InMemory));
-        assert(df::level::build_open_pack(current, "MISC.PAK", stage_file) == packs.records);
+    const std::string earlier = put_earlier(packs, schema, walk);
+    disk.files.erase("/stage/models/anim/data/run.glb");
+    const auto report = df::level::export_open_files("/stage");
+    // Two animations, the model and the sound, then six files of MISC, and the level and the
+    // two models of the oldest.
+    assert(report.converted == (schema == 4 ? 4u : schema == 3 ? 10u : 13u));
+    assert(report.refused.empty() && stage_list() == current);
+    // An edit stays, also one that the game did not read before. One that it cannot use does
+    // not, in a pack that it now reads.
+    assert(disk.text("/stage/audio/sfx/a.wav") == "edited sound");
+    assert(stage_file("models/anim/data/walk.glb") == walk);
+    assert((disk.text("/stage/levels/level3/level3.glb") == "edited level") == (schema >= 3));
+    assert(df::level::build_open_pack(current, "FRONTEND.PAK", stage_file) == packs.front);
+    assert(
+        df::level::build_open_pack(current, "ANIM.PAK", stage_file) ==
+        pack_of({{"anim/data/run.raw", dfs::test::animation_file()}, {"anim/data/walk.raw", step}},
+                Held::InMemory));
+    assert(df::level::build_open_pack(current, "MISC.PAK", stage_file) == packs.records);
 
-        // A pack that does not convert leaves the earlier list, so that the next start tries again.
-        disk.put("/stage/defs/disc.json", earlier);
-        put_stage("PAK/asset-ANIM.PAK", pack_of({{"anim/data/run.raw", {1}}}, Held::InMemory));
-        assert(refused([] { (void)df::level::export_open_files("/stage"); }));
-        assert(stage_list() == earlier);
-    }
+    // A pack that does not convert leaves the earlier list, so that the next start tries again.
+    disk.put("/stage/defs/disc.json", earlier);
+    put_stage("PAK/asset-ANIM.PAK", pack_of({{"anim/data/run.raw", {1}}}, Held::InMemory));
+    assert(refused([] { (void)df::level::export_open_files("/stage"); }));
+    assert(stage_list() == earlier);
 }
 
 void only_a_whole_list_of_an_earlier_schema_is_kept() {
@@ -602,27 +602,36 @@ void every_kind_converts_both_ways() {
 }
 } // namespace
 
-int main() {
-    a_picture_survives_its_file();
-    an_untouched_texture_comes_back_whole();
-    colors_that_look_alike_keep_their_own_index();
-    a_direct_texture_keeps_an_alpha_above_opaque();
-    a_painted_texture_gets_new_levels();
-    too_many_colors_become_the_nearest();
-    an_untouched_sound_comes_back_whole();
-    a_sound_at_full_volume_comes_back_whole();
-    a_header_keeps_its_blanks();
-    a_loop_is_seen_and_kept();
-    a_new_sound_is_encoded_close_to_its_samples();
-    other_sound_files_are_refused();
-    a_new_pack_reads_like_one_of_the_disc();
-    the_open_files_of_the_packs_are_written();
-    the_sounds_give_their_pack_again();
-    the_open_files_give_their_packs_again();
-    files_of_one_name_keep_their_own_bytes();
-    a_pack_above_its_memory_is_refused();
-    an_earlier_list_keeps_its_files_and_gains_the_open_packs();
-    only_a_whole_list_of_an_earlier_schema_is_kept();
-    an_open_pack_that_does_not_convert_stops_the_setup();
-    every_kind_converts_both_ways();
+/** Runs the cases from an index on, each a count after the last, so that they share the work. */
+int main(int argc, char **argv) {
+    assert(argc == 3);
+    const std::array<void (*)(), 24> cases{
+        a_picture_survives_its_file,
+        an_untouched_texture_comes_back_whole,
+        colors_that_look_alike_keep_their_own_index,
+        a_direct_texture_keeps_an_alpha_above_opaque,
+        a_painted_texture_gets_new_levels,
+        too_many_colors_become_the_nearest,
+        an_untouched_sound_comes_back_whole,
+        a_sound_at_full_volume_comes_back_whole,
+        a_header_keeps_its_blanks,
+        a_loop_is_seen_and_kept,
+        a_new_sound_is_encoded_close_to_its_samples,
+        other_sound_files_are_refused,
+        a_new_pack_reads_like_one_of_the_disc,
+        the_open_files_of_the_packs_are_written,
+        the_sounds_give_their_pack_again,
+        the_open_files_give_their_packs_again,
+        files_of_one_name_keep_their_own_bytes,
+        a_pack_above_its_memory_is_refused,
+        an_earlier_list_keeps_its_files_and_gains_the_open_packs<2>,
+        an_earlier_list_keeps_its_files_and_gains_the_open_packs<3>,
+        an_earlier_list_keeps_its_files_and_gains_the_open_packs<4>,
+        only_a_whole_list_of_an_earlier_schema_is_kept,
+        an_open_pack_that_does_not_convert_stops_the_setup,
+        every_kind_converts_both_ways};
+    const size_t count = std::stoul(argv[2]);
+    for (size_t i = std::stoul(argv[1]); i < cases.size(); i += count) {
+        cases[i]();
+    }
 }
